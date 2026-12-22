@@ -5,7 +5,7 @@ mod Loops {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 use Rattle.pool.crate.needs {𝓁} as goal
 from Rattle.pool.crate.proofs.Counts use
-    as_it_was, count-other, count-same, grows_one, in_uses, is_next, last_split, less, not_yet, same_take, shares, shorter, was_held
+    as_it_was, count-other, count-same, forks, grows_one, in_uses, is_next, last_split, less, not_yet, same_take, shares, shorter, was_held
 from Rattle.pool.crate.proofs.Moves {𝓁} use read
 from Rattle.pool.crate.proofs.Steps {𝓁} use is_there
 from Rattle.pool.specs use Accounts, count, last, uses, without_last
@@ -102,7 +102,7 @@ impl-Pool-shrink-returns it =
 pub impl-Pool-share-loop-at-init : goal.impl-Pool-share-loop-at-init-goal
 impl-Pool-share-loop-at-init it =
     let old = it.args.self.old.tables in
-    (sym (ap (set old it.args.to) (sym it.requires.is_empty) ∙ set-get_or old it.args.to []), omega)
+    (sym (ap (set old it.args.to) (sym it.requires.is_empty) ∙ set-get_or old it.args.to []), omega, refl)
 
 -- An empty table is not the one that has the pages.
 differ : {tables : List (List ℕ)} {to from at pages : ℕ} → get_or tables to [] ≡ []
@@ -136,13 +136,29 @@ impl-Pool-share-loop-at-preserved it =
     let apart = differ it.requires.is_empty it.loop-at-test.is it.requires.are_there in
     let from_has = ap (λ those. get_or those it.args.from []) it.loop-at.invariant.0
         ∙ get_or-set-ne old it.args.to it.args.from _ [] apart in
-    (it.share_page.ensures.value
+    (it.share_page.ensures.shares
         ∙ ap (λ those. set those it.args.to (take (it.loop-at.at + 1) (get_or it.loop-at.self.tables it.args.from [])))
           it.loop-at.invariant.0
         ∙ set-set old it.args.to _ _
         ∙ ap (set old it.args.to) (ap (take (it.loop-at.at + 1)) from_has
           ∙ ap (λ n. take n (get_or old it.args.from [])) (sym it.at.is)),
-      omega only (it.at.is, it.loop-at-test.is))
+      omega only (it.at.is, it.loop-at-test.is),
+      it.share_page.ensures.uses_none ∙ it.loop-at.invariant.2)
+
+-- ## Forking
+
+pub impl-Pool-fork-returns-clause-forks : goal.impl-Pool-fork-returns-clause-forks-goal
+impl-Pool-fork-returns-clause-forks it grown =
+    forks it.requires.here.0 it.requires.is_empty it.requires.are_there it.requires.no_fewer
+      it.share.ensures.shares (it.grow.ensures.grown grown)
+
+pub impl-Pool-fork-returns-clause-refused : goal.impl-Pool-fork-returns-clause-refused-goal
+impl-Pool-fork-returns-clause-refused it refused =
+    let old = it.args.self.old.tables in
+    let has = has_now it.requires.here.0 it.share.ensures.shares in
+    absurd (omega only ((it.grow.ensures.refused refused).1, ap length it.share.ensures.uses_none, ap length has,
+      length-take_of_le it.args.shared (get_or old it.args.from []) it.requires.are_there,
+      it.if-len-needed.is, it.len.ensures.value))
 
 -- ## One shared page
 
@@ -205,8 +221,8 @@ impl-Pool-share_page-invariant_of-self it =
         it.push.ensures.value, table_was, longer) in
     record { accounts = rw (holders, tables) after }
 
-pub impl-Pool-share_page-returns : goal.impl-Pool-share_page-returns-goal
-impl-Pool-share_page-returns it =
+pub impl-Pool-share_page-returns-clause-shares : goal.impl-Pool-share_page-returns-clause-shares-goal
+impl-Pool-share_page-returns-clause-shares it =
     let was = read [] it.requires.here.1 it.deref.ensures.value it.element-value.is in
     let (_, _, _, longer) = shared_page it.ranges.self-invariant.accounts it.requires.here.0
       (it.deref-page.ensures.value ∙ was) it.element-value-2.is it.requires.so_far in

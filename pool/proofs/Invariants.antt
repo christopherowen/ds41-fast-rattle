@@ -37,6 +37,8 @@ abbrev pub impl-Pool-share {𝓁} : impl-Pool-share-given {𝓁, _}
 impl-Pool-share = record {
   loop-at = λ now.
       let old = now.args.self.old.tables in
-      (now.self.old.tables ≡ set old now.to (take now.at (get_or old now.from []))) × (now.at ≤ now.pages);
+      (now.self.old.tables ≡ set old now.to (take now.at (get_or old now.from [])))
+      × (now.at ≤ now.pages)
+      × (now.self.old.free ≡ now.args.self.old.free);
   loop-at-measure = λ now. now.pages - now.at;
 }

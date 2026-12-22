@@ -10,7 +10,7 @@ function states what it does, and the build fails unless a proof shows that it d
 | :--- | :--- | :--- |
 | `plan` | KV pages and capacity; which prefill slices share a forward pass, with every slice in one pass exactly once and no pass that could have been fuller | Proved |
 | `order` | Which prompt prefills next, and that a long one waits for at most 3 short turns | Proved |
-| `pool` | The page tables: no page is lost, given out twice, or in one table twice, through growth, truncation, prefix sharing and the copy before a write | Proved |
+| `pool` | The page tables: no page is lost, given out twice, or in one table twice, through growth, truncation, prefix sharing, forks and the copy before a write | Proved |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
 | `kernels` | Two CUDA kernels, in Rust for NVIDIA's cuda-oxide, whose verifier checks that they stay inside their buffers | Verified; not run on a GPU |
 
@@ -33,7 +33,7 @@ authors say isn't maintained or audited.
 - All proofs, by a full build. No axioms are added, and nothing is left out.
 - `passes` against ds41-fast's `group_prefill_slices`, byte for byte: 16,000 random requests with the x86-64
   executable, and 2,400 with the ARM64 one under QEMU.
-- `pool` with 11 bugs put in, one at a time. The proofs refuse 10. The last one changes no result.
+- `pool` with 14 bugs put in, one at a time. The proofs refuse 13. The other one changes no result.
 
 Not checked: anything on a DGX Spark. Its pages have 64 KiB, as the theorem assumes, but QEMU ran with 4 KiB.
 

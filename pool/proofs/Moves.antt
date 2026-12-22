@@ -146,4 +146,3 @@ impl-Pool-drop_page-returns-clause-drops it =
       it.pop.ensures.rest ∙ ap without_last was in
     cc only (ap (λ those. those.tables) it.end-self, it.deref_mut.ensures.after, it.end-value,
       it.deref_mut.ensures.before, kept)
-

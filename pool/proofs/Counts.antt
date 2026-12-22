@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Counts ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not, take_next
-from Rattle.pool.specs use Accounts, Grows, count, empties, uses, without_last
+from Rattle.pool.specs use Accounts, Forks, Grows, count, empties, uses, without_last
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length, length-append, length-set, length-take_of_le, set, set-get_or, set-set, take, take-append-drop, take-length,
@@ -365,3 +365,34 @@ as_it_was table pages tables enough = record {
   enough = omega only enough;
   were_unused = λ page. omega;
 }
+
+pub forks : {to from shared needed : ℕ} {old middle after : List (List ℕ)}
+    → to < length old
+    → get_or old to [] ≡ []
+    → shared ≤ length (get_or old from [])
+    → shared ≤ needed
+    → middle ≡ set old to (take shared (get_or old from []))
+    → Grows to needed middle after
+    → Forks to from shared needed old after
+forks {to} {from} {shared} {needed} {old} {middle} inside is_empty are_there no_fewer shares grows = record {
+  fresh = grows.fresh;
+  extends =
+      grows.extends
+      ∙ ap (λ those. set those to (get_or those to [] ++ grows.fresh)) shares
+      ∙ set-set old to _ _
+      ∙ ap (λ those. set old to (those ++ grows.fresh)) (get_or-set_same old to first [] inside);
+  enough =
+      let size : length (get_or middle to []) ≡ shared =
+        ap (λ those. length (get_or those to [])) shares
+        ∙ ap length (get_or-set_same old to first [] inside)
+        ∙ length-take_of_le shared (get_or old from []) are_there in
+      omega only (grows.enough, size, no_fewer);
+  were_unused = λ page.
+      let more : uses page middle ≡ uses page old + count page first =
+        ap (uses page) shares
+        ∙ omega only (uses-set page old to first inside, ap (count page) is_empty) in
+      grind (grows.were_unused page, more);
+}
+  where
+    first : List ℕ
+    first = take shared (get_or old from [])

@@ -43,3 +43,15 @@
         let page = self.tables[from][at];
 =>
         let page = self.tables[from][0];
+----
+        if self.free.len() < needed - shared {
+=>
+        if self.free.len() < needed {
+----
+        self.grow(to, needed)
+=>
+        self.grow(to, needed - shared)
+----
+        self.share(to, from, shared);
+=>
+        self.share(to, from, 0);

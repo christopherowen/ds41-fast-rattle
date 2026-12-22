@@ -44,6 +44,13 @@ pub record Grows (table pages : ℕ) (before after : List (List ℕ)) : Type 0 w
       length (get_or before table []) + length fresh ≡ max pages (length (get_or before table []))
   pub were_unused : (page : ℕ) → count page fresh ≤ cond (eqb (uses page before) 0) 1 0
 
+-- `to` has the pages that it shares with `from`, and then ones that were in no table.
+pub record Forks (to from shared needed : ℕ) (before after : List (List ℕ)) : Type 0 where
+  pub fresh : List ℕ
+  pub extends : after ≡ set before to (take shared (get_or before from []) ++ fresh)
+  pub enough : shared + length fresh ≡ needed
+  pub were_unused : (page : ℕ) → count page fresh ≤ cond (eqb (uses page before) 0) 1 0
+
 abbrev pub last : List ℕ → Option ℕ
 last pages = get_elem? pages (length pages - 1)
 

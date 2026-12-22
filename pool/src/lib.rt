@@ -118,13 +118,32 @@ impl Pool {
         requires here { (to < length self.old.tables) × (from < length self.old.tables) }
         requires is_empty { get_or self.old.tables to [] ≡ [] }
         requires are_there { pages ≤ length (get_or self.old.tables from []) }
-        ensures { self.new.tables ≡ set self.old.tables to (take pages (get_or self.old.tables from [])) }
+        ensures shares { self.new.tables ≡ set self.old.tables to (take pages (get_or self.old.tables from [])) }
+        ensures uses_none { self.new.free ≡ self.old.free }
     {
         let mut at = 0;
         while at < pages {
             self.share_page(to, from, at);
             at += 1;
         }
+    }
+
+    /// Makes an empty table a fork of another: it has the first `shared` pages of that, and then free ones,
+    /// `needed` in all. It does nothing if too few are free.
+    #[total]
+    pub fn fork(&mut self, to: usize, from: usize, shared: usize, needed: usize) -> bool
+        requires here { (to < length self.old.tables) × (from < length self.old.tables) }
+        requires is_empty { get_or self.old.tables to [] ≡ [] }
+        requires are_there { shared ≤ length (get_or self.old.tables from []) }
+        requires no_fewer { shared ≤ needed }
+        ensures forks { result ≡ true → specs.Forks to from shared needed self.old.tables self.new.tables }
+        ensures refused { result ≡ false → (self.new.tables ≡ self.old.tables) × (length self.old.free + shared < needed) }
+    {
+        if self.free.len() < needed - shared {
+            return false;
+        }
+        self.share(to, from, shared);
+        self.grow(to, needed)
     }
 
     /// Before a write into a table's last page: if another table has the page too, a free one takes its
@@ -189,7 +208,8 @@ impl Pool {
         requires here { (to < length self.old.tables) × (from < length self.old.tables) }
         requires is_there { at < length (get_or self.old.tables from []) }
         requires so_far { get_or self.old.tables to [] ≡ take at (get_or self.old.tables from []) }
-        ensures { self.new.tables ≡ set self.old.tables to (take (at + 1) (get_or self.old.tables from [])) }
+        ensures shares { self.new.tables ≡ set self.old.tables to (take (at + 1) (get_or self.old.tables from [])) }
+        ensures uses_none { self.new.free ≡ self.old.free }
     {
         let page = self.tables[from][at];
         self.holders[page as usize] += 1;
