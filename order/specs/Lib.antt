@@ -1,0 +1,102 @@
+-- Which prompt runs first, what a whole turn is, and when a prompt has to leave the next turn to another.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌-◌,
+    ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.order.types use Order, Rank, Shape, Slice, Turn, Waiting
+from native.List use get_elem?
+from std.Logic use ◌⊎◌
+
+-- The first number that differs decides.
+abbrev pub before : List ℕ → List ℕ → Bool
+before [] _ = false
+before (_ ∷ _) [] = false
+before (one ∷ ones) (other ∷ others) = cond (eqb one other) (before ones others) (ltb one other)
+
+abbrev pub fields : Rank → List ℕ
+fields rank = [ rank.class, rank.unblock, rank.remaining, rank.patience, rank.id ]
+
+-- In a shortest-first queue, a prompt that has waited too long goes before one that others wait for, and that
+-- before the rest. Each kind has its own order, and then the longer wait and the lesser id go first.
+abbrev pub key : Order → Waiting → List ℕ
+key order item =
+    cond (order.shortest_first && ltb item.turns order.max_turns)
+      (cond (ltb 0 item.unblock)
+        [ 1, item.unblock, item.remaining, 4294967295 - item.turns, item.id ]
+        [ 2, 0, item.remaining, 4294967295 - item.turns, item.id ])
+      [ 0, 0, 0, 4294967295 - item.turns, item.id ]
+
+-- The prompt at this place has the least key of those that `Fits` holds of, or it holds of none.
+abbrev pub Least : (Waiting → Type 0) → (Waiting → List ℕ) → List Waiting → Option ℕ → Type 0
+Least Fits rank queue None = (i : ℕ) (item : Waiting) → get_elem? queue i ≡ Some item → Fits item → ⊥
+Least Fits rank queue (Some at) =
+    (chosen : Waiting) × (get_elem? queue at ≡ Some chosen) × Fits chosen
+    × ((i : ℕ) (item : Waiting) → get_elem? queue i ≡ Some item → Fits item → before (rank item) (rank chosen) ≡ false)
+
+abbrev pub Long : ℕ → Waiting → Type 0
+Long short item = (0 < item.remaining) × (short < item.total)
+
+-- The long prompt that runs next.
+abbrev pub First : Order → ℕ → List Waiting → Option ℕ → Type 0
+First order short = Least (Long short) (key order)
+
+abbrev pub After : Option ℕ → ℕ → Type 0
+After None _ = ⊤
+After (Some last) id = last < id
+
+abbrev pub Short : ℕ → Option ℕ → Waiting → Type 0
+Short short after item = (0 < item.remaining) × (item.total ≤ short) × After after item.id
+
+-- The short prompt with the next id.
+abbrev pub FirstShort : ℕ → Option ℕ → List Waiting → Option ℕ → Type 0
+FirstShort short after = Least (Short short after) (λ item. [ item.id ])
+
+-- The short prompts by id, each with all its tokens, until none is left or there is no more room.
+abbrev pub Shorts : ℕ → List Waiting → Option ℕ → ℕ → List Slice → Type 0
+Shorts short queue after room [] = (room ≡ 0) ⊎ FirstShort short after queue None
+Shorts short queue after room (slice ∷ rest) =
+    (0 < room)
+    × ((at : ℕ) × (chosen : Waiting) × FirstShort short after queue (Some at) × (get_elem? queue at ≡ Some chosen)
+        × (slice ≡ record { id = chosen.id; chunk = chosen.remaining; is_short = true }))
+    × Shorts short queue (Some slice.id) (room - 1) rest
+
+-- A long prompt runs alone, and its chunk depends only on its own length.
+abbrev pub Alone : Shape → List Waiting → Option ℕ → List Slice → Type 0
+Alone _ _ None slices = slices ≡ []
+Alone shape queue (Some at) slices =
+    (chosen : Waiting) × (get_elem? queue at ≡ Some chosen)
+    × (slices ≡ [ record { id = chosen.id; chunk = min chosen.remaining shape.chunk; is_short = false } ])
+
+-- How many turns in a row have gone to short prompts. Only turns that a long one waits through count.
+abbrev pub streak : Option ℕ → Option ℕ → ℕ
+streak None _ = 0
+streak (Some _) None = 0
+streak (Some _) (Some turns) = turns
+
+abbrev pub longer : Option ℕ → ℕ → ℕ
+longer None _ = 0
+longer (Some _) turns = turns + 1
+
+-- A turn goes to the short prompts, unless none waits or a long one has waited through 3 such turns.
+abbrev pub Planned : Order → Shape → List Waiting → Option ℕ → Turn → Type 0
+Planned order shape queue short_turns turn =
+    (long : Option ℕ) × First order shape.short queue long
+    × (((streak long short_turns < 3) × (0 < length turn.slices)
+          × Shorts shape.short queue None shape.max_short turn.slices
+          × (turn.short_turns ≡ longer long (streak long short_turns)))
+        ⊎ (((3 ≤ streak long short_turns) ⊎ Shorts shape.short queue None shape.max_short [])
+          × Alone shape queue long turn.slices × (turn.short_turns ≡ 0)))
+
+-- Whether this prompt makes prompt `id` leave the next turn once it has run `chunk` tokens. `only` says that
+-- the queue has no other.
+abbrev pub asks : Order → ℕ → ℕ → ℕ → Bool → Waiting → Bool
+asks order id short chunk only item =
+    ltb 0 item.remaining
+      && cond (eqb item.id id)
+        ((order.shortest_first && leb order.max_turns item.turns && not only)
+          || (ltb 0 item.unblock && leb item.unblock chunk))
+        (not order.shortest_first || leb item.total short || leb order.max_turns (item.turns + 1))
+
+abbrev pub any : (Waiting → Bool) → List Waiting → Bool
+any _ [] = false
+any holds (item ∷ rest) = holds item || any holds rest

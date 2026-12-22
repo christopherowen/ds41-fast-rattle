@@ -1,0 +1,20 @@
+-- What `passes` claims.
+
+from Rattle.passes.specs use Exits
+from Rattle.passes.specs.Streams use UsesOnlyStreams
+from Rattle.std.specs.Lemmas.Claims use AlwaysOfCalls, EndsOfCalls
+from RattleGenerated.Logic.Special use Both
+from RattleGuarantees.Guarantee use Claim
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use false, true
+from std.Option use none
+
+abbrev pub claim : Inputs → Claim {0, 0}
+claim _ = record {
+  always = AlwaysOfCalls UsesOnlyStreams;
+  ensures = EndsOfCalls UsesOnlyStreams λ status calls. Both {0, _, _} (Unit {0}) (Exits status calls);
+  may_panic = false;
+  total = none;
+  detaches = true;
+  limit = none;
+}

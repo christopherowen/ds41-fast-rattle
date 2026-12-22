@@ -1,0 +1,8 @@
+/bazel-*
+/build/
+/MODULE.bazel.lock
+/kernels/target/
+/kernels/*.ll
+/kernels/.oxide-artifacts/
+/kernels/.*.oxide-pipeline.lock
+__pycache__/

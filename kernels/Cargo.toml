@@ -1,0 +1,20 @@
+[package]
+name = "ds41-oxide"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "ds41-fast's CUDA kernels in Rust, built by NVIDIA's cuda-oxide."
+
+# The checkout below lies inside this folder and has a workspace of its own.
+[workspace]
+exclude = ["target"]
+
+# cuda-oxide from our fork, whose one commit over NVIDIA's lets `verify` prove a kernel that has `mma`.
+# cargo-oxide builds its compiler from the same checkout. Make it once, and again after `cargo clean`:
+#
+#   git clone --branch register-mma-verify https://github.com/christopherowen/cuda-rust.git target/cuda-rust
+#   git -C target/cuda-rust checkout e4e69c825fdefb63e749a787f02727e23d578a15
+[dependencies]
+cuda-core = { path = "target/cuda-rust/cuda-core" }
+cuda-device = { path = "target/cuda-rust/cuda-oxide/crates/cuda-device" }
+cuda-host = { path = "target/cuda-rust/cuda-oxide/crates/cuda-host" }

@@ -1,0 +1,60 @@
+-- What the pool's contracts mean.
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.pool.types use Own
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, set, take
+from std.Bool use ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, some
+from std.Path use ◌≡◌
+
+-- How often a list has this page.
+abbrev pub count : (page : ℕ) → List ℕ → ℕ
+count _ [] = 0
+count page (one ∷ rest) = cond (eqb one page) 1 0 + count page rest
+
+abbrev pub uses : (page : ℕ) → (tables : List (List ℕ)) → ℕ
+uses _ [] = 0
+uses page (table ∷ rest) = count page table + uses page rest
+
+abbrev pub empties : ℕ → List (List ℕ)
+empties zero = []
+empties (suc count) = [] ∷ empties count
+
+-- No page is lost, free twice, or both free and in use.
+pub record Accounts (free holders : List ℕ) (tables : List (List ℕ)) : Type 0 where
+  pub held : (page : ℕ) → get_or holders page 0 ≡ uses page tables
+  pub unused : (page : ℕ)
+      → count page free ≡ cond (ltb page (length holders) && eqb (uses page tables) 0) 1 0
+  -- No table has a page twice, so no two entries of a slot lie in one place.
+  pub once : (page table : ℕ) → count page (get_or tables table []) ≤ 1
+  pub few : length tables < 2 ^ 32
+
+-- One table has one more page at its end, and nothing else differs.
+abbrev pub Adds : (page table : ℕ) → (before after : List (List ℕ)) → Type 0
+Adds page table before after = after ≡ set before table (get_or before table [] ++ [ page ])
+
+-- The table has at least `pages` pages, and the ones that it has more were in no table.
+pub record Grows (table pages : ℕ) (before after : List (List ℕ)) : Type 0 where
+  pub fresh : List ℕ
+  pub extends : after ≡ set before table (get_or before table [] ++ fresh)
+  pub enough :
+      length (get_or before table []) + length fresh ≡ max pages (length (get_or before table []))
+  pub were_unused : (page : ℕ) → count page fresh ≤ cond (eqb (uses page before) 0) 1 0
+
+abbrev pub last : List ℕ → Option ℕ
+last pages = get_elem? pages (length pages - 1)
+
+abbrev pub without_last : List ℕ → List ℕ
+without_last pages = take (length pages - 1) pages
+
+-- After it, the table's last page is in no other table, unless it says that no page is free.
+abbrev pub Owned : Own → (table : ℕ) → (before after : List (List ℕ)) → Type 0
+Owned Own.Ours table before after = (after ≡ before)
+    × ((page : ℕ) → last (get_or before table []) ≡ some page → uses page before ≡ 1)
+Owned Own.Full _ before after = after ≡ before
+Owned (Own.Copy from to) table before after = (last (get_or before table []) ≡ some from)
+    × (after ≡ set before table (without_last (get_or before table []) ++ [ to ]))
+    × (uses to before ≡ 0)

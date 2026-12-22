@@ -1,0 +1,75 @@
+-- The goals of the steps that move one page.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Steps {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌<◌
+use Rattle.pool.crate.needs {𝓁} as goal
+from Rattle.pool.crate.proofs.Counts use fills, one_more_empty, starts, IsFilled
+from Rattle.pool.specs use Accounts, empties
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length
+from std.List use List, []
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Two reads of one item give the same.
+pub is_there : {A : Type 0} {found : _} {one other : A} → found ≡ some one → found ≡ some other → other ≡ one
+is_there one other = cc only (one, other)
+
+pub impl-Pool-new-loop-left-init : goal.impl-Pool-new-loop-left-init-goal
+impl-Pool-new-loop-left-init it = rw (it.new.ensures.value, it.new-2.ensures.value) (record {
+  size = omega;
+  known = omega;
+  free_once = λ page. grind;
+  none_held = λ page. grind;
+})
+
+pub impl-Pool-new-loop-left-preserved : goal.impl-Pool-new-loop-left-preserved-goal
+impl-Pool-new-loop-left-preserved it =
+    let next : it.loop-left.left ≡ suc it.left.result = omega only (it.left.is, it.loop-left-test.is) in
+    rw (it.push.ensures.value, it.push-2.ensures.value)
+      (fills it.args.pages it.left.result it.loop-left.free it.loop-left.holders
+        (subst (λ left. IsFilled it.args.pages left it.loop-left.free it.loop-left.holders) next
+          it.loop-left.invariant))
+
+pub impl-Pool-new-loop-count-preserved : goal.impl-Pool-new-loop-count-preserved-goal
+impl-Pool-new-loop-count-preserved it =
+    let next : it.count.result ≡ suc it.loop-count.count = omega only it.count.is in
+    rw (it.push-3.ensures.value, it.new-4.ensures.value, it.loop-count.invariant.0, next)
+      (one_more_empty it.loop-count.count, omega only it.loop-count-test.is)
+
+pub impl-Pool-new-invariant_of-result : goal.impl-Pool-new-invariant_of-result-goal
+impl-Pool-new-invariant_of-result it =
+    let done : it.loop-left.left ≡ 0 = omega only it.loop-left-test.is in
+    record {
+      accounts =
+          subst (Accounts it.loop-left.free it.loop-left.holders) (sym it.loop-count.invariant.0)
+            (starts it.args.pages it.loop-count.count it.loop-left.free it.loop-left.holders
+              (omega only (it.requires, it.loop-count.invariant.1))
+              (subst (λ left. IsFilled it.args.pages left it.loop-left.free it.loop-left.holders) done
+                it.loop-left.invariant));
+    }
+
+pub impl-Pool-table-returns : goal.impl-Pool-table-returns-goal
+impl-Pool-table-returns it =
+    let tables = it.args.self.now.tables in
+    let found = subst (λ those. get_elem? those it.args.table ≡ some it.element-value.value) it.deref.ensures.value it.element-value.is in
+    it.as_slice.ensures.value
+    ∙ is_there (get_elem?-eq-get_or tables [] it.requires) found
+
+pub impl-Pool-holders-returns : goal.impl-Pool-holders-returns-goal
+impl-Pool-holders-returns it =
+    let holders = it.args.self.now.holders in
+    let held = it.ranges.self-invariant.accounts.held it.args.page in
+    let count : it.len.result ≡ length holders = it.len.ensures.value in
+    elim it.if-page-len.branch [
+      | inl way ↦
+          let found = subst (λ those. get_elem? those it.page.result ≡ some way.element-value.value) way.deref.ensures.value way.element-value.is in
+          way.value-is
+          ∙ is_there (get_elem?-eq-get_or holders 0 (omega only (way.if-page-len.is, count))) found
+          ∙ ap (λ n. get_or holders n 0) it.page.is ∙ held
+      | inr way ↦
+          way.value-is
+          ∙ sym (get_or-eq_default holders 0 (omega only (way.if-page-len.is, count)))
+          ∙ ap (λ n. get_or holders n 0) it.page.is ∙ held
+    ]

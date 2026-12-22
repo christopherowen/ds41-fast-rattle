@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.plan.crate.given use batch_end-given, group_prefill-given
+from Rattle.plan.specs use Every, Fits, Full, NonZero, Shares, Sound, members, pending, tokens
+from RattleGenerated.Prelude use length, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use drop, take
+
+-- Every slice from `from` to `end` may share, and `tokens` is what they run.
+abbrev pub batch_end {𝓁} : batch_end-given {𝓁, _}
+batch_end = record {
+  loop-end = λ now.
+    (now.from < now.end) × (now.end ≤ length now.chunks.now) × (now.tokens ≤ now.limits.now.batch)
+      × NonZero (take (now.end - now.from) (drop now.from now.chunks.now))
+      × (now.tokens ≡ tokens now.limits.now.chunk (take (now.end - now.from) (drop now.from now.chunks.now)))
+      × ((i : ℕ) → now.from ≤ i → i < now.end → Shares now.limits.now now.chunks.now now.solo.now i);
+  loop-end-measure = λ now. length now.chunks - now.end;
+}
+
+-- What has been grouped, and then what is still pending, is what was pending at the start.
+abbrev pub group_prefill {𝓁} : group_prefill-given {𝓁, _}
+group_prefill = record {
+  loop-index = λ now.
+    (now.index ≤ length now.chunks.now) × Fits now.limits.now.chunk now.groups
+      × Every (Sound now.limits.now now.chunks.now now.solo.now now.batching) now.groups
+      × Every (Full now.limits.now now.chunks.now now.solo.now now.batching) now.groups
+      × (members now.groups ++ pending now.index (drop now.index now.chunks.now) ≡ pending 0 now.chunks.now);
+  loop-index-measure = λ now. length now.chunks - now.index;
+}

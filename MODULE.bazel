@@ -1,0 +1,7 @@
+"""The parts of ds41-fast that Rattle proves. They need an x86-64 Linux host; see README.md."""
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",  # anthropics/rattle at 3237c1496bb7566637d2bacf51c67d8c984d4e56
+)

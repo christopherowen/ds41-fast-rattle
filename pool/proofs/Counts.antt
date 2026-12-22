@@ -1,0 +1,367 @@
+-- What one more page, or one page less, does to the accounts.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Counts ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not, take_next
+from Rattle.pool.specs use Accounts, Grows, count, empties, uses, without_last
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length, length-append, length-set, length-take_of_le, set, set-get_or, set-set, take, take-append-drop, take-length,
+    take-take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub count-append : (page : ℕ) (a b : List ℕ) → count page (a ++ b) ≡ count page a + count page b
+count-append _ [] _ = omega
+count-append page (_ ∷ a) b = grind (count-append page a b)
+
+pub count-same : (page : ℕ) → count page [ page ] ≡ 1
+count-same page = grind
+
+pub count-other : (page other : ℕ) → page ≢ other → count page [ other ] ≡ 0
+count-other page other differs = grind
+
+pub uses-set : (page : ℕ) (tables : List (List ℕ)) (at : ℕ) (new : List ℕ) → at < length tables
+    → uses page (set tables at new) + count page (get_or tables at []) ≡ uses page tables + count page new
+uses-set _ [] _ _ below = absurd (omega only below)
+uses-set page (table ∷ rest) zero new _ = grind
+uses-set page (table ∷ rest) (suc at) new below = grind (uses-set page rest at new (omega only below))
+
+-- A table's part of the uses.
+pub in_uses : (page : ℕ) (tables : List (List ℕ)) (at : ℕ)
+    → count page (get_or tables at []) ≤ uses page tables
+in_uses _ [] _ = grind
+in_uses _ (_ ∷ _) zero = omega
+in_uses page (_ ∷ rest) (suc at) = omega only (in_uses page rest at)
+
+-- What no table has twice has at most as many uses as there are tables.
+pub few_uses : (page : ℕ) (tables : List (List ℕ))
+    → ((table : ℕ) → count page (get_or tables table []) ≤ 1)
+    → uses page tables ≤ length tables
+few_uses _ [] _ = omega
+few_uses page (_ ∷ rest) once = omega only (once zero, few_uses page rest λ table. once (suc table))
+
+pub once-set : {tables : List (List ℕ)} (at : ℕ) (new : List ℕ) → at < length tables
+    → ((page table : ℕ) → count page (get_or tables table []) ≤ 1)
+    → ((page : ℕ) → count page new ≤ 1)
+    → (page table : ℕ) → count page (get_or (set tables at new) table []) ≤ 1
+once-set {tables} at new inside once new_once page table = elim (same_or_not table at) [
+  | inl same ↦ rw (same, get_or-set_same tables at new [] inside) (new_once page)
+  | inr differs ↦
+      rw (get_or-set-ne tables at table new [] λ same. differs (sym same)) (once page table)
+]
+
+pub count-take : (page n : ℕ) (list : List ℕ) → count page (take n list) ≤ count page list
+count-take page n list =
+    omega only (count-append page (take n list) (drop n list), ap (count page) (take-append-drop n list))
+
+is_some : (test : Bool) {more : ℕ} → suc more ≡ cond test 1 0 → (test ≡ true) × (more ≡ 0)
+is_some true one = (refl, omega only one)
+is_some false none = absurd (omega only none)
+
+both : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+both true true _ = (refl, refl)
+both true false never = absurd (cc only never)
+both false _ never = absurd (cc only never)
+
+mod _ {holders : List ℕ} {tables : List (List ℕ)} (page at : ℕ) (inside : at < length tables) where
+  abbrev pub table : List ℕ
+  table = get_or tables at []
+
+  more : (other : ℕ)
+      → uses other (set tables at (table ++ [ page ])) ≡ uses other tables + count other [ page ]
+  more other =
+      omega only (uses-set other tables at (table ++ [ page ]) inside, count-append other table [ page ])
+
+  -- A page that the table doesn't have yet.
+  once_more : ((page table : ℕ) → count page (get_or tables table []) ≤ 1) → count page table ≡ 0
+      → (other in_table : ℕ) → count other (get_or (set tables at (table ++ [ page ])) in_table []) ≤ 1
+  once_more once new = once-set at (table ++ [ page ]) inside once λ other.
+      elim (same_or_not other page) [
+        | inl same ↦ rw same (omega only (count-append page table [ page ], count-same page, new))
+        | inr differs ↦
+            omega only (count-append other table [ page ], count-other other page differs, once other at)
+      ]
+
+  mod _ {free : List ℕ} (accounts : Accounts (free ++ [ page ]) holders tables) where
+    was_unused : (count page free ≡ 0) × (page < length holders) × (uses page tables ≡ 0)
+    was_unused =
+        let one : suc (count page free) ≡ count page (free ++ [ page ]) =
+          omega only (count-append page free [ page ], count-same page) in
+        let (is, none) = is_some _ (one ∙ accounts.unused page) in
+        let (known, unused) = both (ltb page (length holders)) (eqb (uses page tables) 0) is in
+        (none, grind only known, grind only unused)
+
+    pub adds : (page < length holders) × (uses page tables ≡ 0)
+        × Accounts free (set holders page 1) (set tables at (table ++ [ page ]))
+    adds = (was_unused.1, was_unused.2, record {
+      held = held;
+      unused = unused;
+      once = once_more accounts.once (omega only (in_uses page tables at, was_unused.2));
+      few = omega only (accounts.few, length-set tables at (table ++ [ page ]));
+    })
+      where
+        held : (other : ℕ) → get_or (set holders page 1) other 0 ≡ uses other (set tables at (table ++ [ page ]))
+        held other = elim (same_or_not other page) [
+          | inl same ↦
+              rw same (omega only (get_or-set_same holders page 1 0 was_unused.1, more page, count-same page, was_unused.2))
+          | inr differs ↦ grind (accounts.held other, more other, count-other other page differs, get_or-set-ne)
+        ]
+        unused : (other : ℕ) → count other free ≡
+            cond (ltb other (length (set holders page 1)) && eqb (uses other (set tables at (table ++ [ page ]))) 0) 1 0
+        unused other = elim (same_or_not other page) [
+          | inl same ↦ rw same (grind (was_unused, more page, count-same page, length-set))
+          | inr differs ↦
+              grind (accounts.unused other, more other, count-other other page differs,
+                count-append other free [ page ], length-set)
+        ]
+
+  mod _ {free kept : List ℕ} (accounts : Accounts free holders tables) (is_last : table ≡ kept ++ [ page ]) where
+    pub less : (other : ℕ)
+        → uses other (set tables at kept) + count other [ page ] ≡ uses other tables
+    less other =
+        omega only (uses-set other tables at kept inside, ap (count other) is_last, count-append other kept [ page ])
+
+    pub was_held : (page < length holders) × (0 < get_or holders page 0)
+    was_held =
+        let some_use : 0 < get_or holders page 0 = omega only (accounts.held page, less page, count-same page) in
+        (grind (some_use, get_or-eq_default), some_use)
+
+    abbrev pub after_less : ℕ → List ℕ
+    after_less left = cond (eqb left 0) (free ++ [ page ]) free
+
+    pub drops : {left : ℕ} → suc left ≡ get_or holders page 0
+        → Accounts (after_less left) (set holders page left) (set tables at kept)
+    drops {left} one_less = record {
+      held = held;
+      unused = unused;
+      once = once-set at kept inside accounts.once λ other.
+          omega only (accounts.once other at, ap (count other) is_last, count-append other kept [ page ]);
+      few = omega only (accounts.few, length-set tables at kept);
+    }
+      where
+        left_over : uses page (set tables at kept) ≡ left
+        left_over = omega only (accounts.held page, less page, count-same page, one_less)
+        held : (other : ℕ) → get_or (set holders page left) other 0 ≡ uses other (set tables at kept)
+        held other = elim (same_or_not other page) [
+          | inl same ↦ rw same (get_or-set_same holders page left 0 was_held.0 ∙ sym left_over)
+          | inr differs ↦ grind (accounts.held other, less other, count-other other page differs, get_or-set-ne)
+        ]
+        free_before : count page free ≡ 0
+        free_before = grind (accounts.unused page, accounts.held page, was_held)
+        unused : (other : ℕ) → count other (after_less left) ≡
+            cond (ltb other (length (set holders page left)) && eqb (uses other (set tables at kept)) 0) 1 0
+        unused other = elim (same_or_not other page) [
+          | inl same ↦
+              rw same (grind (free_before, left_over, was_held.0, count-append page free [ page ], count-same page, length-set))
+          | inr differs ↦
+              grind (accounts.unused other, less other, count-other other page differs,
+                count-append other free [ page ], length-set)
+        ]
+
+  -- A page that another table has too.
+  mod _ {free : List ℕ} (accounts : Accounts free holders tables) (new : count page table ≡ 0)
+      (is_used : 0 < uses page tables) where
+    was_there : (page < length holders) × (0 < get_or holders page 0)
+    was_there =
+        let some_use : 0 < get_or holders page 0 = omega only (accounts.held page, is_used) in
+        (grind (some_use, get_or-eq_default), some_use)
+
+    pub shares : (page < length holders) × (get_or holders page 0 + 1 < 2 ^ 32)
+        × Accounts free (set holders page (get_or holders page 0 + 1)) (set tables at (table ++ [ page ]))
+    shares = (was_there.0, not_many, record {
+      held = held;
+      unused = unused;
+      once = once_more accounts.once new;
+      few = omega only (accounts.few, length-set tables at (table ++ [ page ]));
+    })
+      where
+        not_many : get_or holders page 0 + 1 < 2 ^ 32
+        not_many =
+            omega only (accounts.held page, more page, count-same page, accounts.few,
+              length-set tables at (table ++ [ page ]),
+              few_uses page (set tables at (table ++ [ page ])) (once_more accounts.once new page))
+        held : (other : ℕ) → get_or (set holders page (get_or holders page 0 + 1)) other 0
+            ≡ uses other (set tables at (table ++ [ page ]))
+        held other = elim (same_or_not other page) [
+          | inl same ↦
+              rw same (omega only (get_or-set_same holders page (get_or holders page 0 + 1) 0 was_there.0,
+                more page, count-same page, accounts.held page))
+          | inr differs ↦ grind (accounts.held other, more other, count-other other page differs, get_or-set-ne)
+        ]
+        unused : (other : ℕ) → count other free ≡
+            cond (ltb other (length (set holders page (get_or holders page 0 + 1)))
+              && eqb (uses other (set tables at (table ++ [ page ]))) 0) 1 0
+        unused other = elim (same_or_not other page) [
+          | inl same ↦ rw same (grind (accounts.unused page, is_used, more page, count-same page, length-set))
+          | inr differs ↦
+              grind (accounts.unused other, more other, count-other other page differs, length-set)
+        ]
+
+-- ## A new pool
+
+-- The pages from `left` on are free, and none has a holder.
+pub record IsFilled (pages left : ℕ) (free holders : List ℕ) : Type 0 where
+  pub size : length free + left ≡ pages
+  pub known : length holders + left ≡ pages
+  pub free_once : (page : ℕ) → count page free ≡ cond (ltb page pages && ltb left (suc page)) 1 0
+  pub none_held : (page : ℕ) → get_or holders page 0 ≡ 0
+
+pub fills : (pages left : ℕ) (free holders : List ℕ) → IsFilled pages (suc left) free holders
+    → IsFilled pages left (free ++ [ left ]) (holders ++ [ 0 ])
+fills pages left free holders so_far = record {
+  size = omega only (so_far.size, length-append free [ left ]);
+  known = omega only (so_far.known, length-append holders [ 0 ]);
+  free_once = λ page. elim (same_or_not page left) [
+    | inl same ↦ rw same (grind (so_far.free_once left, so_far.size, count-append left free [ left ], count-same left))
+    | inr differs ↦ grind (so_far.free_once page, count-append page free [ left ], count-other page left differs)
+  ];
+  none_held = λ page. more_zeros holders page (so_far.none_held page);
+}
+  where
+    more_zeros : (zeros : List ℕ) (page : ℕ) → get_or zeros page 0 ≡ 0 → get_or (zeros ++ [ 0 ]) page 0 ≡ 0
+    more_zeros [] zero _ = refl
+    more_zeros [] (suc _) _ = grind
+    more_zeros (_ ∷ _) zero is = is
+    more_zeros (_ ∷ rest) (suc page) is = more_zeros rest page is
+
+pub one_more_empty : (tables : ℕ) → empties tables ++ [ [] ] ≡ empties (suc tables)
+one_more_empty zero = refl
+one_more_empty (suc tables) = ap ([] ∷◌) (one_more_empty tables)
+
+unused_by_empty : (page tables : ℕ) → uses page (empties tables) ≡ 0
+unused_by_empty _ zero = refl
+unused_by_empty page (suc tables) = grind (unused_by_empty page tables)
+
+length-empties : (tables : ℕ) → length (empties tables) ≡ tables
+length-empties zero = refl
+length-empties (suc tables) = omega only (length-empties tables)
+
+pub starts : (pages tables : ℕ) (free holders : List ℕ) → tables < 2 ^ 32 → IsFilled pages 0 free holders
+    → Accounts free holders (empties tables)
+starts pages tables free holders few all = record {
+  once = λ page table.
+      omega only (in_uses page (empties tables) table, unused_by_empty page tables);
+  few = omega only (few, length-empties tables);
+  held = λ page. all.none_held page ∙ sym (unused_by_empty page tables);
+  unused = λ page. grind (all.free_once page, all.known, unused_by_empty page tables);
+}
+
+-- ## Taking the last item
+
+pub split_last : (items : List ℕ) {last : ℕ} → get_elem? items (length items - 1) ≡ some last
+    → take (length items - 1) items ++ [ last ] ≡ items
+split_last items found =
+    sym (take_next items (length items - 1) found)
+    ∙ ap (λ n. take n items) (omega only (at_bound items _ found))
+    ∙ take-length items
+
+pub last_split : (items : List ℕ) {last : ℕ} → get_elem? items (length items - 1) ≡ some last
+    → items ≡ without_last items ++ [ last ]
+last_split items found = sym (split_last items found)
+
+-- ## Tables that grow, shrink and are shared
+
+pub same_take : (a b : ℕ) (items : List ℕ) → min a (length items) ≡ min b (length items)
+    → take a items ≡ take b items
+same_take a b items same =
+    ap (take a) (sym (take-length items)) ∙ take-take a (length items) items
+    ∙ ap (λ n. take n items) same
+    ∙ sym (take-take b (length items) items) ∙ ap (take b) (take-length items)
+
+pub shorter : (has : ℕ) (items : List ℕ) → 0 < has → has ≤ length items
+    → without_last (take has items) ≡ take (has - 1) items
+shorter has items some_left inside =
+    ap (λ n. take (n - 1) (take has items)) (length-take_of_le has items inside)
+    ∙ take-take (has - 1) has items
+    ∙ ap (λ n. take n items) (omega only some_left)
+
+-- The page at `at` is not among those before it.
+pub is_next : (items : List ℕ) (at : ℕ) {page : ℕ} → get_elem? items at ≡ some page
+    → count page items ≤ 1
+    → (take (at + 1) items ≡ take at items ++ [ page ]) × (count page (take at items) ≡ 0)
+      × (0 < count page items)
+is_next items at {page} found once =
+    let next : take (at + 1) items ≡ take at items ++ [ page ] =
+      ap (λ n. take n items) omega ∙ take_next items at found in
+    let one_more : count page (take (at + 1) items) ≡ count page (take at items) + 1 =
+      ap (count page) next
+      ∙ omega only (count-append page (take at items) [ page ], count-same page) in
+    let some : count page (take (at + 1) items) ≤ count page items = count-take page (at + 1) items in
+    (next, omega only (one_more, some, once), omega only (one_more, some))
+
+pub record Growing (table pages : ℕ) (old now : List (List ℕ)) (free : List ℕ) (left : ℕ) : Type 0 where
+  pub fresh : List ℕ
+  pub extends : now ≡ set old table (get_or old table [] ++ fresh)
+  pub size : length (get_or old table []) + length fresh + left ≡ pages
+  pub enough : left ≤ length free
+  pub were_unused : (page : ℕ) → count page fresh ≤ cond (eqb (uses page old) 0) 1 0
+
+pub not_yet : (table pages : ℕ) (old : List (List ℕ)) (free : List ℕ) (left : ℕ)
+    → length (get_or old table []) + left ≡ pages
+    → left ≤ length free
+    → Growing table pages old old free left
+not_yet table pages old free left size enough = record {
+  fresh = [];
+  extends = sym (set-get_or old table []) ∙ ap (set old table) (sym (append-nil _));
+  size = omega only size;
+  enough = enough;
+  were_unused = λ page. omega;
+}
+
+pub grows_one : {table pages : ℕ} {old now after : List (List ℕ)} {free rest : List ℕ} {before left page : ℕ}
+    → table < length old
+    → Growing table pages old now free before
+    → before ≡ suc left
+    → after ≡ set now table (get_or now table [] ++ [ page ])
+    → uses page now ≡ 0
+    → length rest + 1 ≡ length free
+    → Growing table pages old after rest left
+grows_one {table} {old} {now} {page} inside so_far one_less adds new rest = record {
+  fresh = so_far.fresh ++ [ page ];
+  extends =
+      adds
+      ∙ ap (λ those. set those table (get_or those table [] ++ [ page ])) so_far.extends
+      ∙ set-set old table _ _
+      ∙ ap (λ those. set old table (those ++ [ page ])) (get_or-set_same old table _ [] inside)
+      ∙ ap (set old table) (append_assoc (get_or old table []) so_far.fresh [ page ]);
+  size = omega only (so_far.size, one_less, length-append so_far.fresh [ page ]);
+  enough = omega only (so_far.enough, one_less, rest);
+  were_unused = λ other. elim (same_or_not other page) [
+    | inl same ↦ rw same (grind (nowhere, count-append page so_far.fresh [ page ], count-same page))
+    | inr differs ↦
+        grind (so_far.were_unused other, count-append other so_far.fresh [ page ], count-other other page differs)
+  ];
+}
+  where
+    nowhere : (uses page old ≡ 0) × (count page so_far.fresh ≡ 0)
+    nowhere =
+        let both : uses page old + count page so_far.fresh ≡ 0 =
+          omega only (new, ap (uses page) so_far.extends,
+            uses-set page old table (get_or old table [] ++ so_far.fresh) inside,
+            count-append page (get_or old table []) so_far.fresh) in
+        (omega only both, omega only both)
+
+pub has_grown : {table pages : ℕ} {old now : List (List ℕ)} {free : List ℕ} {left : ℕ}
+    → Growing table pages old now free left
+    → left ≡ 0
+    → Grows table pages old now
+has_grown so_far none_left = record {
+  fresh = so_far.fresh;
+  extends = so_far.extends;
+  enough = omega only (so_far.size, none_left);
+  were_unused = so_far.were_unused;
+}
+
+pub as_it_was : (table pages : ℕ) (tables : List (List ℕ)) → pages ≤ length (get_or tables table [])
+    → Grows table pages tables tables
+as_it_was table pages tables enough = record {
+  fresh = [];
+  extends = sym (set-get_or tables table []) ∙ ap (set tables table) (sym (append-nil _));
+  enough = omega only enough;
+  were_unused = λ page. omega;
+}

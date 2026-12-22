@@ -1,0 +1,151 @@
+-- The steps of the two searches: what one has found among the prompts seen so far, once it sees one more.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], drop, false, length, take, true, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, take_next
+from Rattle.order.crate.proofs.Ranks use before-best, before-self
+from Rattle.order.specs use First, FirstShort, Least, Long, Short, before, key
+from Rattle.order.types use Order, Waiting
+from native.List use get_elem?, length-take_of_le, take-append-drop
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- An element of a longer list is one of the earlier ones, or the last.
+split : (seen : List Waiting) (last : Waiting) (i : ℕ) (item : Waiting) → get_elem? (seen ++ [ last ]) i ≡ Some item
+    → (get_elem? seen i ≡ Some item) ⊎ (item ≡ last)
+split [] last zero item at = inr (grind only at)
+split [] last (suc i) item at = absurd (grind only at)
+split (_ ∷ _) last zero item at = inl at
+split (_ ∷ seen) last (suc i) item at = split seen last i item at
+
+-- So what holds of the earlier ones and of the last holds of all.
+every : (P : Waiting → Type 0) (seen : List Waiting) (last : Waiting)
+    → ((i : ℕ) (item : Waiting) → get_elem? seen i ≡ Some item → P item) → P last
+    → (i : ℕ) (item : Waiting) → get_elem? (seen ++ [ last ]) i ≡ Some item → P item
+every P seen last earlier new i item at =
+    elim (split seen last i item at) [ inl there ↦ earlier i item there | inr same ↦ subst P (sym same) new ]
+
+least-none : (Fits : Waiting → Type 0) (rank : Waiting → List ℕ) → Least Fits rank [] None
+least-none Fits rank i item at _ = absurd (grind only at)
+
+least-skip : (Fits : Waiting → Type 0) (rank : Waiting → List ℕ) (seen : List Waiting) (last : Waiting) (best : Option ℕ)
+    → (Fits last → ⊥) → Least Fits rank seen best → Least Fits rank (seen ++ [ last ]) best
+least-skip Fits rank seen last None unfit none = every (λ item. Fits item → ⊥) seen last none unfit
+least-skip Fits rank seen last (Some at) unfit (chosen, here, fits, least) =
+    (chosen, at_front seen [ last ] at (at_bound seen at here) ∙ here, fits,
+     every (λ item. Fits item → before (rank item) (rank chosen) ≡ false) seen last least (λ fits. absurd (unfit fits)))
+
+least-new : (Fits : Waiting → Type 0) (rank : Waiting → List ℕ) (seen : List Waiting) (last : Waiting)
+    → Fits last → Least Fits rank seen None → Least Fits rank (seen ++ [ last ]) (Some (length seen))
+least-new Fits rank seen last fits none =
+    (last, at_end seen last, fits,
+     every (λ item. Fits item → before (rank item) (rank last) ≡ false) seen last
+       (λ i item at other. absurd (none i item at other)) (λ _. before-self (rank last)))
+
+least-better : (Fits : Waiting → Type 0) (rank : Waiting → List ℕ) (seen : List Waiting) (last : Waiting) (at : ℕ)
+    (held : Waiting) → get_elem? seen at ≡ Some held → Fits last → before (rank last) (rank held) ≡ true
+    → Least Fits rank seen (Some at) → Least Fits rank (seen ++ [ last ]) (Some (length seen))
+least-better Fits rank seen last at held here fits better (chosen, there, _, least) =
+    let same : chosen ≡ held = grind only (here, there) in
+    (last, at_end seen last, fits,
+     every (λ item. Fits item → before (rank item) (rank last) ≡ false) seen last
+       (λ i item place other. before-best (rank item) (rank last) (rank held) better
+         (subst (λ it. before (rank item) (rank it) ≡ false) same (least i item place other)))
+       (λ _. before-self (rank last)))
+
+least-keep : (Fits : Waiting → Type 0) (rank : Waiting → List ℕ) (seen : List Waiting) (last : Waiting) (at : ℕ)
+    (held : Waiting) → get_elem? seen at ≡ Some held → before (rank last) (rank held) ≡ false
+    → Least Fits rank seen (Some at) → Least Fits rank (seen ++ [ last ]) (Some at)
+least-keep Fits rank seen last at held here worse (chosen, there, fits, least) =
+    let same : chosen ≡ held = grind only (here, there) in
+    (chosen, at_front seen [ last ] at (at_bound seen at there) ∙ there, fits,
+     every (λ item. Fits item → before (rank item) (rank chosen) ≡ false) seen last least
+       (λ _. subst (λ it. before (rank last) (rank it) ≡ false) (sym same) worse))
+
+-- What a search does with the next prompt: it passes it over, takes it, or keeps the one that it had.
+abbrev pub Outcome : (Waiting → Type 0) → (Waiting → List ℕ) → List Waiting → ℕ → Waiting → (best after : Option ℕ)
+    → Type 0
+Outcome Fits rank queue index item best after =
+    ((Fits item → ⊥) × (after ≡ best))
+    ⊎ (Fits item × (best ≡ None) × (after ≡ Some index))
+    ⊎ ((at : ℕ) × (held : Waiting) × (best ≡ Some at) × (get_elem? queue at ≡ Some held)
+        × ((Fits item × (before (rank item) (rank held) ≡ true) × (after ≡ Some index))
+          ⊎ ((before (rank item) (rank held) ≡ false) × (after ≡ best))))
+
+pub least-step : (Fits : Waiting → Type 0) (rank : Waiting → List ℕ) (queue : List Waiting) (index : ℕ) (item : Waiting)
+    (best after : Option ℕ) → get_elem? queue index ≡ Some item → Outcome Fits rank queue index item best after
+    → Least Fits rank (take index queue) best → Least Fits rank (take (index + 1) queue) after
+least-step Fits rank queue index item best after here outcome found =
+    let seen = take index queue in
+    let longer : seen ++ [ item ] ≡ take (index + 1) queue = sym (take_next queue index here) in
+    let count : length seen ≡ index = length-take_of_le index queue (omega only (at_bound queue index here)) in
+    -- A place among those seen so far is the same place in the whole queue.
+    let whole : (at : ℕ) (one : Waiting) → get_elem? seen at ≡ Some one → get_elem? queue at ≡ Some one =
+        λ at one there.
+          subst (λ list. get_elem? list at ≡ Some one) (take-append-drop index queue)
+            (at_front seen (drop index queue) at (at_bound seen at there) ∙ there) in
+    let held_there : (at : ℕ) (held : Waiting) → get_elem? queue at ≡ Some held → Least Fits rank seen (Some at)
+        → get_elem? seen at ≡ Some held =
+        λ at held there (chosen, place, _, _).
+          place ∙ grind_qf only (whole at chosen place, there) in
+    subst (λ list. Least Fits rank list after) longer (elim outcome [
+      inl (unfit, same) ↦ subst (Least Fits rank (seen ++ [ item ])) (sym same) (least-skip Fits rank seen item best unfit found)
+    | inr (inl (fits, none, new)) ↦
+        subst (Least Fits rank (seen ++ [ item ])) (ap Some count ∙ sym new)
+          (least-new Fits rank seen item fits (subst (Least Fits rank seen) none found))
+    | inr (inr (at, held, is, there, inl (fits, better, new))) ↦
+        let earlier = subst (Least Fits rank seen) is found in
+        subst (Least Fits rank (seen ++ [ item ])) (ap Some count ∙ sym new)
+          (least-better Fits rank seen item at held (held_there at held there earlier) fits better earlier)
+    | inr (inr (at, held, is, there, inr (worse, same))) ↦
+        let earlier = subst (Least Fits rank seen) is found in
+        subst (Least Fits rank (seen ++ [ item ])) (sym is ∙ sym same)
+          (least-keep Fits rank seen item at held (held_there at held there earlier) worse earlier) ])
+
+-- The same for long prompts, by `key`.
+pub first-none : (order : Order) (short : ℕ) → First order short [] None
+first-none order short = least-none (Long short) (key order)
+
+pub first-skip : (order : Order) (short : ℕ) (seen : List Waiting) (last : Waiting) (best : Option ℕ)
+    → (Long short last → ⊥) → First order short seen best → First order short (seen ++ [ last ]) best
+first-skip order short = least-skip (Long short) (key order)
+
+pub first-new : (order : Order) (short : ℕ) (seen : List Waiting) (last : Waiting)
+    → Long short last → First order short seen None → First order short (seen ++ [ last ]) (Some (length seen))
+first-new order short = least-new (Long short) (key order)
+
+pub first-better : (order : Order) (short : ℕ) (seen : List Waiting) (last : Waiting) (at : ℕ) (held : Waiting)
+    → get_elem? seen at ≡ Some held → Long short last → before (key order last) (key order held) ≡ true
+    → First order short seen (Some at) → First order short (seen ++ [ last ]) (Some (length seen))
+first-better order short = least-better (Long short) (key order)
+
+pub first-keep : (order : Order) (short : ℕ) (seen : List Waiting) (last : Waiting) (at : ℕ) (held : Waiting)
+    → get_elem? seen at ≡ Some held → before (key order last) (key order held) ≡ false
+    → First order short seen (Some at) → First order short (seen ++ [ last ]) (Some at)
+first-keep order short = least-keep (Long short) (key order)
+
+-- And for short ones, by id.
+pub short-none : (short : ℕ) (after : Option ℕ) → FirstShort short after [] None
+short-none short after = least-none (Short short after) (λ item. [ item.id ])
+
+pub short-skip : (short : ℕ) (after : Option ℕ) (seen : List Waiting) (last : Waiting) (best : Option ℕ)
+    → (Short short after last → ⊥) → FirstShort short after seen best → FirstShort short after (seen ++ [ last ]) best
+short-skip short after = least-skip (Short short after) (λ item. [ item.id ])
+
+pub short-new : (short : ℕ) (after : Option ℕ) (seen : List Waiting) (last : Waiting)
+    → Short short after last → FirstShort short after seen None
+    → FirstShort short after (seen ++ [ last ]) (Some (length seen))
+short-new short after = least-new (Short short after) (λ item. [ item.id ])
+
+pub short-better : (short : ℕ) (after : Option ℕ) (seen : List Waiting) (last : Waiting) (at : ℕ) (held : Waiting)
+    → get_elem? seen at ≡ Some held → Short short after last → last.id < held.id
+    → FirstShort short after seen (Some at) → FirstShort short after (seen ++ [ last ]) (Some (length seen))
+short-better short after seen last at held here fits less =
+    least-better (Short short after) (λ item. [ item.id ]) seen last at held here fits (grind only less)
+
+pub short-keep : (short : ℕ) (after : Option ℕ) (seen : List Waiting) (last : Waiting) (at : ℕ) (held : Waiting)
+    → get_elem? seen at ≡ Some held → held.id ≤ last.id
+    → FirstShort short after seen (Some at) → FirstShort short after (seen ++ [ last ]) (Some at)
+short-keep short after seen last at held here more =
+    least-keep (Short short after) (λ item. [ item.id ]) seen last at held here (grind only more)

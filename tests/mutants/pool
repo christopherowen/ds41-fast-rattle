@@ -1,0 +1,45 @@
+        if has >= pages {
+=>
+        if has > pages {
+----
+        if self.free.len() < left {
+=>
+        if self.free.len() + 1 < left {
+----
+        while has > keep {
+=>
+        while has >= keep {
+----
+            self.share_page(to, from, at);
+=>
+            self.share_page(from, to, at);
+----
+        if self.holders[from as usize] == 1 {
+=>
+        if self.holders[from as usize] <= 2 {
+----
+        self.drop_page(table);
+        let to = self.add_page(table);
+=>
+        let to = self.add_page(table);
+----
+                self.holders[page as usize] = 1;
+=>
+                self.holders[page as usize] = 0;
+----
+            if left == 0 {
+=>
+            if left <= 1 {
+----
+            self.holders[page as usize] = left;
+=>
+            self.holders[page as usize] = 0;
+----
+        self.holders[page as usize] += 1;
+        self.tables[to].push(page);
+=>
+        self.tables[to].push(page);
+----
+        let page = self.tables[from][at];
+=>
+        let page = self.tables[from][0];

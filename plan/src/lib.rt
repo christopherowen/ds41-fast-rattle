@@ -1,0 +1,224 @@
+//! The integer planning that all four ranks have to agree on: KV pages, capacity, and which
+//! prefill slices share a forward pass.
+//!
+//! Ports of `include/ds41_kv_layout.hpp` and `include/ds41_sched.hpp`.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use drop, get_or, take };
+
+use std::vec::Vec;
+
+/// A page holds 64 entries.
+pub const PAGE_ENTRIES: u64 = 64;
+
+/// Independent KV sources per slot.
+pub const SOURCES: u64 = 4;
+
+pub const MAX_SLOTS: u64 = 64;
+
+pub const MAX_CONTEXT: u64 = 1_048_576;
+
+/// Page numbers and row numbers are `int32_t` in the runtime.
+pub const MAX_ROWS: u64 = 2_147_483_648;
+
+/// The pages that hold `entries` entries: `kv_pages_for_entries`.
+#[total]
+pub fn pages_for(entries: u64) -> u64
+    ensures { result ≡ specs.pages entries }
+{
+    let full = entries / 64;
+    if entries % 64 == 0 { full } else { full + 1 }
+}
+
+/// What a speculative fork shares with its parent, and what it has to own.
+#[derive(Drop)]
+pub struct ForkPages {
+    pub shared: u64,
+    pub needed: u64,
+    pub copy_tail: bool,
+}
+
+/// `kv_fork_pages`. A fork may share only pages that are full and committed, since either side
+/// may still append to a page that is partly full.
+#[total]
+pub fn fork_pages(base: u64, end: u64, ratio: u64, available: u64) -> ForkPages
+    requires some_ratio { 0 < ratio }
+    ensures shares_only_full_pages { result.shared * 64 ≤ base / ratio }
+    ensures shares_only_held_pages { result.shared ≤ available }
+    ensures covers_the_fork { end / ratio ≤ result.needed * 64 }
+    ensures keeps_what_it_shares { result.shared ≤ result.needed }
+    ensures copies_only_a_page_it_owns { result.copy_tail ≡ true → result.shared < result.needed }
+{
+    let committed = base / ratio;
+    let full = committed / 64;
+    let shared = if available < full { available } else { full };
+    let pages = pages_for(end / ratio);
+    let needed = if pages < shared { shared } else { pages };
+    let copy_tail = committed % 64 != 0 && shared < available && shared < pages;
+    ForkPages { shared, needed, copy_tail }
+}
+
+/// `kv_valid_capacity`. If it holds, every row number of the pool fits an `int32_t`.
+#[total]
+pub fn valid_capacity(slots: u64, tokens: u64, context: u64) -> bool
+    ensures rows_fit { result ≡ true → specs.pool_pages slots tokens * 64 ≤ 2147483648 }
+    ensures table_fits { result ≡ true → slots * 4 * specs.pages context < 2147483648 }
+{
+    if slots == 0 || slots > MAX_SLOTS {
+        return false;
+    }
+    if tokens == 0 || tokens >= MAX_ROWS {
+        return false;
+    }
+    if context == 0 || context > MAX_CONTEXT {
+        return false;
+    }
+    let sources = slots * SOURCES;
+    let pages = pages_for((5 * tokens + 1) / 2) + sources;
+    pages <= MAX_ROWS / PAGE_ENTRIES && sources * pages_for(context) < MAX_ROWS
+}
+
+/// `effective_prefill_chunk_cap`. A long prompt's chunk is even, because the 2:1 KV sources pair
+/// tokens, and its size never depends on other requests.
+#[total]
+pub fn chunk_cap(max_chunk: u32, is_short: bool) -> u32
+    ensures runs { 0 < result }
+    ensures bounded { result ≤ max 1 max_chunk }
+    ensures even { is_short ≡ false → 1 < max_chunk → result % 2 ≡ 0 }
+{
+    if max_chunk <= 1 {
+        1
+    } else if is_short {
+        max_chunk
+    } else {
+        max_chunk / 2 * 2
+    }
+}
+
+/// How many tokens a chunk, a batch and a batched slice may have.
+#[derive(Drop)]
+pub struct Limits {
+    chunk: u32,
+    batch: u32,
+    slice: u32,
+    ghost ordered: { 0 < chunk × batch ≤ chunk × slice ≤ batch },
+}
+
+impl Limits {
+    #[total]
+    pub fn new(max_chunk: u32, max_batch: u32, max_slice: u32) -> Limits
+        requires runs { 0 < max_chunk }
+        ensures { result.chunk ≡ max_chunk }
+        ensures batch { result.batch ≡ min max_chunk (max 1 max_batch) }
+        ensures slice { result.slice ≡ min result.batch (max 1 max_slice) }
+    {
+        let batch = smaller(max_chunk, larger(1, max_batch));
+        let slice = smaller(batch, larger(1, max_slice));
+        Limits { chunk: max_chunk, batch, slice }
+    }
+}
+
+#[total]
+pub fn smaller(a: u32, b: u32) -> u32
+    ensures { result ≡ min a b }
+{
+    if a < b { a } else { b }
+}
+
+#[total]
+pub fn larger(a: u32, b: u32) -> u32
+    ensures { result ≡ max a b }
+{
+    if a < b { b } else { a }
+}
+
+/// Slices `start..start + count` run in one forward pass.
+#[derive(Drop)]
+pub struct Group {
+    pub start: usize,
+    pub count: usize,
+    pub tokens: u32,
+    pub batched: bool,
+}
+
+#[total]
+fn runs_alone(solo: &[bool], index: usize) -> bool
+    ensures { result ≡ get_or solo.now index false }
+{
+    index < solo.len() && solo[index]
+}
+
+/// How many tokens this slice runs if it may share a pass, and 0 if it may not.
+#[total]
+fn shared(chunks: &[u32], solo: &[bool], limits: &Limits, index: usize) -> u32
+    ensures only {
+        0 < result → specs.Shares limits.now chunks.now solo.now index
+            × (result ≡ specs.run limits.now.chunk chunks.now index)
+    }
+    ensures all { specs.Shares limits.now chunks.now solo.now index → 0 < result }
+{
+    if index >= chunks.len() || runs_alone(solo, index) {
+        return 0;
+    }
+    let tokens = smaller(chunks[index], limits.chunk);
+    if tokens > limits.slice { 0 } else { tokens }
+}
+
+/// Where the batch that starts at `from` ends, and how many tokens it has. `first` is its first slice's.
+#[total]
+fn batch_end(chunks: &[u32], solo: &[bool], limits: &Limits, from: usize, first: u32) -> (usize, u32)
+    requires here { from < length chunks.now }
+    requires shares { specs.Shares limits.now chunks.now solo.now from }
+    requires counts { first ≡ specs.tokens limits.now.chunk (take 1 (drop from chunks.now)) }
+    requires fits { first ≤ limits.now.batch }
+    requires pending { specs.NonZero (take 1 (drop from chunks.now)) }
+    ensures ends { from < result.0 × result.0 ≤ length chunks.now }
+    ensures within { result.1 ≤ limits.now.batch }
+    ensures no_empty { specs.NonZero (take (result.0 - from) (drop from chunks.now)) }
+    ensures sums { result.1 ≡ specs.tokens limits.now.chunk (take (result.0 - from) (drop from chunks.now)) }
+    ensures share { (i : ℕ) → from ≤ i → i < result.0 → specs.Shares limits.now chunks.now solo.now i }
+    ensures full {
+        specs.Shares limits.now chunks.now solo.now result.0
+            → limits.now.batch < result.1 + specs.run limits.now.chunk chunks.now result.0
+    }
+{
+    let mut end = from + 1;
+    let mut tokens = first;
+    while end < chunks.len() {
+        let next = shared(chunks, solo, limits, end);
+        if next == 0 || next > limits.batch - tokens {
+            return (end, tokens);
+        }
+        tokens += next;
+        end += 1;
+    }
+    (end, tokens)
+}
+
+/// `group_prefill_slices`. Every slice with tokens to run is in exactly one group, in order. Slices
+/// share a group only if each of them may, and a group takes as many as fit.
+#[total]
+pub fn group_prefill(chunks: &[u32], solo: &[bool], limits: &Limits, batching: bool) -> Vec<Group>
+    ensures exactly_once { specs.members result ≡ specs.pending 0 chunks.now }
+    ensures fits { specs.Fits limits.now.chunk result }
+    ensures sound { specs.Every (specs.Sound limits.now chunks.now solo.now batching) result }
+    ensures full { specs.Every (specs.Full limits.now chunks.now solo.now batching) result }
+{
+    let mut groups = Vec::new();
+    let mut index = 0;
+    while index < chunks.len() {
+        let first = smaller(chunks[index], limits.chunk);
+        if first == 0 {
+            index += 1;
+        } else if !batching || shared(chunks, solo, limits, index) == 0 {
+            groups.push(Group { start: index, count: 1, tokens: first, batched: false });
+            index += 1;
+        } else {
+            let (end, tokens) = batch_end(chunks, solo, limits, index, first);
+            groups.push(Group { start: index, count: end - index, tokens, batched: end - index > 1 });
+            index = end;
+        }
+    }
+    groups
+}

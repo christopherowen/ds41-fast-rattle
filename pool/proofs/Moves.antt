@@ -1,0 +1,149 @@
+-- The goals of the two steps that move a page between the free list and a table.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Moves {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌<◌
+use Rattle.pool.crate.needs {𝓁} as goal
+from Rattle.pool.crate.proofs.Counts use adds, after_less, drops, split_last, was_held
+from Rattle.pool.crate.proofs.Steps {𝓁} use is_there
+from Rattle.pool.specs use Accounts, uses, without_last
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-set_same, length, set, set-get_or, set-set, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What an index of a `Vec` gives, through the slice of its items.
+pub read : {A : Type 0} {items slice : List A} {at : ℕ} {item : A} (other : A) → at < length items
+    → slice ≡ items
+    → get_elem? slice at ≡ some item
+    → item ≡ get_or items at other
+read {items} {at} {item} other inside same found =
+    is_there (get_elem?-eq-get_or items other inside)
+      (subst (λ those. get_elem? those at ≡ some item) same found)
+
+-- ## Adding
+
+-- With the page back at the end of the free list, the accounts are as they were.
+before : {free left holders : List ℕ} {tables : List (List ℕ)} {page : ℕ}
+    → get_elem? free (length free - 1) ≡ some page
+    → left ≡ take (length free - 1) free
+    → Accounts free holders tables
+    → Accounts (left ++ [ page ]) holders tables
+before {free} {holders} {tables} {page} found rest accounts =
+    subst (λ those. Accounts those holders tables) (sym (ap (◌++ [ page ]) rest ∙ split_last free found)) accounts
+
+pub impl-Pool-add_page-in_bounds-value : goal.impl-Pool-add_page-in_bounds-value-goal
+impl-Pool-add_page-in_bounds-value it =
+    let popped =
+      before (sym it.pop.ensures.last ∙ it.in-Some.is) it.pop.ensures.rest it.ranges.self-invariant.accounts in
+    omega only ((adds it.in-Some.field-0 it.args.table it.requires.here popped).0,
+      ap length it.deref_mut.ensures.before)
+
+pub impl-Pool-add_page-invariant_of-self : goal.impl-Pool-add_page-invariant_of-self-goal
+impl-Pool-add_page-invariant_of-self it = elim it.match-pop.branch [
+  | inl way ↦
+      let page = way.in-Some.field-0 in
+      let old = it.args.self.old in
+      let popped = before (sym it.pop.ensures.last ∙ way.in-Some.is) it.pop.ensures.rest it.ranges.self-invariant.accounts in
+      let was : way.element-value-2.value ≡ get_or old.tables it.args.table [] =
+        read [] it.requires.here way.deref_mut-in-Some.ensures.before way.element-value-2.is in
+      let holders : it.match-pop.self-holders ≡ set old.holders page 1 =
+        cc only (way.self-holders-is, way.deref_mut.ensures.after, way.end-value, way.deref_mut.ensures.before) in
+      let tables : it.match-pop.self-tables
+          ≡ set old.tables it.args.table (get_or old.tables it.args.table [] ++ [ page ]) =
+        cc only (way.self-tables-is, way.deref_mut-in-Some.ensures.after, way.end-value-2,
+          way.deref_mut-in-Some.ensures.before, way.push.ensures.value, was) in
+      record { accounts = rw (holders, tables) (adds page it.args.table it.requires.here popped).2 }
+  | inr way ↦ absurd (omega only (it.requires.some_free, it.pop.ensures.some way.in-None.is))
+]
+
+pub impl-Pool-add_page-returns-clause-adds : goal.impl-Pool-add_page-returns-clause-adds-goal
+impl-Pool-add_page-returns-clause-adds it = elim it.match-pop.branch [
+  | inl way ↦
+      let page = way.in-Some.field-0 in
+      let old = it.args.self.old in
+      let popped = before (sym it.pop.ensures.last ∙ way.in-Some.is) it.pop.ensures.rest it.ranges.self-invariant.accounts in
+      let was : way.element-value-2.value ≡ get_or old.tables it.args.table [] =
+        read [] it.requires.here way.deref_mut-in-Some.ensures.before way.element-value-2.is in
+      let tables : it.match-pop.self-tables
+          ≡ set old.tables it.args.table (get_or old.tables it.args.table [] ++ [ page ]) =
+        cc only (way.self-tables-is, way.deref_mut-in-Some.ensures.after, way.end-value-2,
+          way.deref_mut-in-Some.ensures.before, way.push.ensures.value, was) in
+      rw (it.end-self, way.value-is) (tables, (adds page it.args.table it.requires.here popped).1)
+  | inr way ↦ absurd (omega only (it.requires.some_free, it.pop.ensures.some way.in-None.is))
+]
+
+-- ## Dropping
+
+-- A table is what is left of it, and then the page that was its last.
+last_of : {table value kept : List ℕ} {page : ℕ} → value ≡ table
+    → get_elem? value (length value - 1) ≡ some page
+    → kept ≡ take (length value - 1) value
+    → table ≡ kept ++ [ page ]
+last_of {value} {page} same found rest =
+    sym same ∙ sym (split_last value found) ∙ ap (◌++ [ page ]) (sym rest)
+
+pub impl-Pool-drop_page-in_bounds-value-2 : goal.impl-Pool-drop_page-in_bounds-value-2-goal
+impl-Pool-drop_page-in_bounds-value-2 it =
+    let was = read [] it.requires.here it.deref_mut.ensures.before it.element-value.is in
+    let is_last = last_of was (sym it.pop.ensures.last ∙ it.in-Some.is) it.pop.ensures.rest in
+    omega only
+      ((was_held it.in-Some.field-0 it.args.table it.requires.here it.ranges.self-invariant.accounts is_last).0,
+        ap length it.deref.ensures.value)
+
+pub impl-Pool-drop_page-overflow_sub-left : goal.impl-Pool-drop_page-overflow_sub-left-goal
+impl-Pool-drop_page-overflow_sub-left it =
+    let was = read [] it.requires.here it.deref_mut.ensures.before it.element-value.is in
+    let is_last = last_of was (sym it.pop.ensures.last ∙ it.in-Some.is) it.pop.ensures.rest in
+    let held =
+      was_held it.in-Some.field-0 it.args.table it.requires.here it.ranges.self-invariant.accounts is_last in
+    omega only (held.1, read 0 held.0 it.deref.ensures.value it.element-value-2.is)
+
+pub impl-Pool-drop_page-in_bounds-value-3 : goal.impl-Pool-drop_page-in_bounds-value-3-goal
+impl-Pool-drop_page-in_bounds-value-3 it =
+    let was = read [] it.requires.here it.deref_mut.ensures.before it.element-value.is in
+    let is_last = last_of was (sym it.pop.ensures.last ∙ it.in-Some.is) it.pop.ensures.rest in
+    omega only
+      ((was_held it.in-Some.field-0 it.args.table it.requires.here it.ranges.self-invariant.accounts is_last).0,
+        ap length it.deref_mut-in-Some.ensures.before)
+
+pub impl-Pool-drop_page-invariant_of-self : goal.impl-Pool-drop_page-invariant_of-self-goal
+impl-Pool-drop_page-invariant_of-self it =
+    let old = it.args.self.old in
+    let was = read [] it.requires.here it.deref_mut.ensures.before it.element-value.is in
+    elim it.after-match-pop.branch [
+      | inl way ↦
+          let page = way.in-Some.field-0 in
+          let left = way.left.result in
+          let accounts = it.ranges.self-invariant.accounts in
+          let is_last = last_of was (sym it.pop.ensures.last ∙ way.in-Some.is) it.pop.ensures.rest in
+          let held = was_held page it.args.table it.requires.here accounts is_last in
+          let one_less : suc left ≡ get_or old.holders page 0 =
+            omega only (held.1, read 0 held.0 way.deref.ensures.value way.element-value-2.is, way.left.is) in
+          let holders : it.after-match-pop.self-holders ≡ set old.holders page left =
+            cc only (way.self-holders-is, way.deref_mut-in-Some.ensures.after, way.end-value-2,
+              way.deref_mut-in-Some.ensures.before) in
+          let tables : it.borrow-deref_mut.new ≡ set old.tables it.args.table it.borrow-pop.new =
+            cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
+          let free : it.after-match-pop.self-free ≡ after_less page it.args.table it.requires.here accounts is_last left =
+            way.self-free-is ∙ elim way.if-left-eq0.branch [
+              | inl none ↦ none.self-free-is ∙ none.push.ensures.value ∙ (rw none.if-left-eq0.is refl)
+              | inr shared ↦ shared.self-free-is ∙ grind only shared.if-left-eq0.is
+            ] in
+          record {
+            accounts = rw (free, holders, tables) (drops page it.args.table it.requires.here accounts is_last one_less);
+          }
+      | inr way ↦ absurd (omega only (it.requires.some_page, ap length was, it.pop.ensures.some way.in-None.is))
+    ]
+
+pub impl-Pool-drop_page-returns-clause-drops : goal.impl-Pool-drop_page-returns-clause-drops-goal
+impl-Pool-drop_page-returns-clause-drops it =
+    let old = it.args.self.old in
+    let was = read [] it.requires.here it.deref_mut.ensures.before it.element-value.is in
+    let kept : it.borrow-pop.new ≡ without_last (get_or old.tables it.args.table []) =
+      it.pop.ensures.rest ∙ ap without_last was in
+    cc only (ap (λ those. those.tables) it.end-self, it.deref_mut.ensures.after, it.end-value,
+      it.deref_mut.ensures.before, kept)
+

@@ -1,0 +1,19 @@
+-- `before` is a strict order.
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use List, [], false, refl, true, ◌∷◌, ◌≡◌
+from Rattle.order.specs use before
+
+pub before-self : (rank : List ℕ) → before rank rank ≡ false
+before-self [] = refl
+before-self (_ ∷ rest) = grind (before-self rest)
+
+pub before-trans : (one two three : List ℕ) → before one two ≡ true → before two three ≡ true → before one three ≡ true
+before-trans [] _ _ sooner _ = grind only sooner
+before-trans (_ ∷ _) [] _ sooner _ = grind only sooner
+before-trans (_ ∷ _) (_ ∷ _) [] _ later = grind only later
+before-trans (x ∷ one) (y ∷ two) (z ∷ three) sooner later = grind (before-trans one two three, sooner, later)
+
+-- What the search for the least needs: once `two` replaces `three`, nothing seen before goes before it.
+pub before-best : (one two three : List ℕ) → before two three ≡ true → before one three ≡ false → before one two ≡ false
+before-best one two three better least = grind (before-trans one two three, better, least)

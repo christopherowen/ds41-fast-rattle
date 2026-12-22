@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Main {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.passes.crate.needs {𝓁} as goal
+from Rattle.std.specs.Lemmas.Claims use only_own
+
+pub main-returns : goal.main-returns-goal
+main-returns known _ ends = rw (only_own ends) (record {
+  plain = tt;
+  io = λ is_zero.
+      let (moved, ended) = known.write_output.ensures.io is_zero in
+      (moved.none_failed, ended,
+        rw (moved.reads, moved.writes, known.as_slice.ensures.value)
+          (known.plan_passes-output.ensures.value _ known.in-Some-plan_passes.is));
+})

@@ -1,0 +1,77 @@
+-- The goals that the default tactic leaves open.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use zero
+use Rattle.plan.crate.needs as needs
+from Rattle.plan.crate.proofs.Groups use nonzero-next, shares-next, tokens-next
+from Rattle.plan.specs use Shares, run
+from Rattle.plan.types use Limits
+from RattleGenerated.Prelude use Bool, List, false, length, min, refl, ℕ, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌
+
+-- Past the last slice there is nothing to share.
+none-past : (limits : Limits) (chunks : List ℕ) (solo : List Bool) (index : ℕ)
+    → length chunks ≤ index → Shares limits chunks solo index → ⊥
+none-past limits chunks solo index past (some_tokens, _, _) =
+    omega only (some_tokens, get_or-eq_default chunks 0 past)
+
+pub runs_alone-returns {𝓁} : needs.runs_alone-returns-goal {𝓁}
+runs_alone-returns it =
+    let solo = it.args.solo.now in
+    let count : it.len.result ≡ length solo = it.len.ensures.value in
+    elim it.after-if-index-len.branch [
+      inl way ↦
+        grind_qf only
+          (way.value-is, way.if-solo.is, way.element-solo.is, way.if-index-len.is, count,
+            get_elem?-eq-get_or solo false {n = it.args.index})
+    | inr way ↦ elim way.not-then-index-len.branch [
+        inl past ↦
+          way.value-is ∙ sym (get_or-eq_default solo false (omega only (past.if-index-len.is, count)))
+      | inr here ↦
+          grind_qf only
+            (way.value-is, here.if-solo.is, here.element-solo.is, here.if-index-len.is, count,
+              get_elem?-eq-get_or solo false {n = it.args.index}) ] ]
+
+pub shared-returns-then-runs_alone-clause-all {𝓁} :
+    needs.shared-returns-then-runs_alone-clause-all-goal {𝓁}
+shared-returns-then-runs_alone-clause-all it shares =
+    let count : it.len.result ≡ length it.args.chunks.now = it.len.ensures.value in
+    elim it.after-if-index-len-2.branch [
+      inl past ↦
+        absurd
+          (none-past it.args.limits.now it.args.chunks.now it.args.solo.now it.args.index
+            (omega only (past.if-index-len.is, count)) shares)
+    | inr alone ↦
+        absurd (cc only (alone.runs_alone.ensures.value, alone.if-runs_alone.is, shares.2)) ]
+
+pub batch_end-loop-end-preserved {𝓁} : needs.batch_end-loop-end-preserved-goal {𝓁}
+batch_end-loop-end-preserved it =
+    let chunks = it.args.chunks.now in
+    let limits = it.args.limits.now in
+    let from = it.args.from in
+    let end = it.loop-end.end in
+    let (forward, _, fits, none_empty, sums, shares) = it.loop-end.invariant in
+    let count : it.len.result ≡ length chunks = it.len.ensures.value in
+    let inside : end < length chunks = omega only (it.loop-end-test.is, count) in
+    let some_tokens : 0 < it.shared-next.result = omega only it.if-next-eq0.is in
+    let (may, runs) = it.shared-next.ensures.only some_tokens in
+    let here : get_elem? chunks end ≡ some (get_or chunks end 0) = get_elem?-eq-get_or chunks 0 inside in
+    let later : from ≤ end = omega only forward in
+    rw (it.end-2.is, it.tokens.is)
+      (omega only forward, omega only inside,
+        omega only (it.if-next-batch.is, fits),
+        nonzero-next chunks from end later here (omega only may.0) none_empty,
+        omega only (sums, runs, tokens-next limits.chunk chunks from end later here),
+        shares-next limits chunks it.args.solo.now from end shares may)
+
+pub batch_end-returns-clause-full {𝓁} : needs.batch_end-returns-clause-full-goal {𝓁}
+batch_end-returns-clause-full it shares =
+    let count : it.len.result ≡ length it.args.chunks.now = it.len.ensures.value in
+    absurd
+      (none-past it.args.limits.now it.args.chunks.now it.args.solo.now it.loop-end.end
+        (omega only (it.loop-end-test.is, count)) shares)

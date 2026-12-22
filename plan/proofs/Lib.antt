@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, take_next
+from native.List use get_elem?-eq-get_or, get_or-eq_default
+from std.List use append-nil, append_assoc
+
+pub mod Goals
+pub mod Groups
+pub from Rattle.plan.crate.proofs.Goals use
+    batch_end-loop-end-preserved, batch_end-returns-clause-full, runs_alone-returns,
+    shared-returns-then-runs_alone-clause-all
+from Rattle.plan.crate.proofs.Groups use
+    fits-append, full-append, full-batch, members-append, nonzero-append, nonzero-next, pending-append,
+    pending-batch, pending-one, pending-skip, pending-span, run-here, shares-next, shares-one, sound-append,
+    sound-batch, sound-one, tokens-next, tokens-one
+
+pub ruleset default_tactic =
+    (auto, append-nil, append_assoc, at_bound, drop_next, take_next,
+     fits-append, full-append, full-batch, members-append, nonzero-append, nonzero-next, pending-append,
+     pending-batch, pending-one, pending-skip, pending-span, run-here, shares-next, shares-one, sound-append,
+     sound-batch, sound-one, tokens-next, tokens-one)

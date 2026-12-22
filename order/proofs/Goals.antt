@@ -1,0 +1,109 @@
+-- The goals that the default tactic leaves open: the three loops take one more step.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+use Rattle.order.crate.needs as needs
+from Rattle.order.crate.proofs.Search use Outcome, least-step
+from Rattle.order.crate.proofs.Turns use Begins, begins-next, begins-stop
+from Rattle.order.specs use FirstShort, Long, Short, before, fields, key
+from Rattle.order.types use Waiting
+from RattleGenerated.Prelude use List, [], length, refl, ◌∷◌, ◌<◌, ◌≡◌, ◌≤◌
+from std.Logic use inl, inr
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub next_long-loop-index-preserved {𝓁} : needs.next_long-loop-index-preserved-goal {𝓁}
+next_long-loop-index-preserved it =
+    let queue = it.args.queue.now in
+    let order = it.args.order.now in
+    let short = it.args.short in
+    let index = it.loop-index.index in
+    let item = it.element-queue.value in
+    let best = it.loop-index.best in
+    let after = it.after-if-remaining-gt0.best in
+    let count : it.len.result ≡ length queue = it.len.ensures.value in
+    let outcome : Outcome (Long short) (key order) queue index item best after =
+        elim it.after-if-remaining-gt0.branch [
+          inl way ↦
+            let fits : Long short item = (way.if-remaining-gt0.is, way.if-total-short.is) in
+            elim way.match-best.branch [
+              inl first ↦ elim way.if-sooner.branch [
+                inl new ↦ inr (inl (fits, first.in-None.is, way.best-is ∙ new.best-is))
+              | inr old ↦ absurd (cc only (first.sooner-is, old.if-sooner.is)) ]
+            | inr other ↦
+                let held = other.element-queue-2.value in
+                let compared : way.match-best.sooner ≡ before (key order item) (key order held) =
+                    other.sooner-is ∙ other.before-sooner.ensures.value
+                    ∙ ap (λ one. before one (fields other.rank-in-Some.result)) other.rank.ensures.value
+                    ∙ ap (before (key order item)) other.rank-in-Some.ensures.value in
+                inr (inr (other.in-Some.field-0, held, other.in-Some.is, other.element-queue-2.is,
+                  elim way.if-sooner.branch [
+                    inl new ↦ inl (fits, sym compared ∙ new.if-sooner.is, way.best-is ∙ new.best-is)
+                  | inr old ↦ inr (sym compared ∙ old.if-sooner.is, way.best-is ∙ old.best-is) ])) ]
+        | inr way ↦
+            inl
+              (λ (some_tokens, is_long). elim way.not-then-remaining-gt0.branch [
+                  inl none ↦ omega only (none.if-remaining-gt0.is, some_tokens)
+                | inr is_short ↦ omega only (is_short.if-total-short.is, is_long) ],
+                way.best-is) ] in
+    let next = least-step (Long short) (key order) queue index item best after it.element-queue.is outcome
+        it.loop-index.invariant.1 in
+    rw it.index.is (omega only (it.loop-index-test.is, count), next)
+
+pub next_short-loop-index-preserved {𝓁} : needs.next_short-loop-index-preserved-goal {𝓁}
+next_short-loop-index-preserved it =
+    let queue = it.args.queue.now in
+    let short = it.args.short in
+    let last = it.args.after in
+    let index = it.loop-index.index in
+    let item = it.element-queue.value in
+    let best = it.loop-index.best in
+    let after = it.after-if-remaining-gt0.best in
+    let rank : Waiting → List ℕ = λ item. [ item.id ] in
+    let count : it.len.result ≡ length queue = it.len.ensures.value in
+    let outcome : Outcome (Short short last) rank queue index item best after =
+        elim it.after-if-remaining-gt0.branch [
+          inl way ↦
+            let fits : Short short last item =
+                (way.if-remaining-gt0.is, way.if-total-short.is, way.is_after.ensures.value.0 way.if-is_after.is) in
+            elim way.match-best.branch [
+              inl first ↦ elim way.if-sooner.branch [
+                inl new ↦ inr (inl (fits, first.in-None.is, way.best-is ∙ new.best-is))
+              | inr old ↦ absurd (cc only (first.sooner-is, old.if-sooner.is)) ]
+            | inr other ↦
+                let held = other.element-queue-2.value in
+                inr (inr (other.in-Some.field-0, held, other.in-Some.is, other.element-queue-2.is,
+                  elim way.if-sooner.branch [
+                    inl new ↦ inl (fits, grind_qf only (other.sooner-is, other.sooner.is, new.if-sooner.is), way.best-is ∙ new.best-is)
+                  | inr old ↦ inr (grind_qf only (other.sooner-is, other.sooner.is, old.if-sooner.is), way.best-is ∙ old.best-is) ])) ]
+        | inr way ↦
+            inl
+              (λ (some_tokens, is_short, is_later). elim way.not-then-remaining-gt0.branch [
+                  inl none ↦ omega only (none.if-remaining-gt0.is, some_tokens)
+                | inr (inl is_long) ↦ omega only (is_long.if-total-short.is, is_short)
+                | inr (inr early) ↦ cc only (early.is_after.ensures.value.1 is_later, early.if-is_after.is) ],
+                way.best-is) ] in
+    let next = least-step (Short short last) rank queue index item best after it.element-queue.is outcome
+        it.loop-index.invariant.1 in
+    rw it.index.is (omega only (it.loop-index-test.is, count), next)
+
+pub short_slices-loop-room-preserved {𝓁} : needs.short_slices-loop-room-preserved-goal {𝓁}
+short_slices-loop-room-preserved it =
+    let queue = it.args.queue.now in
+    let short = it.args.shape.now.short in
+    let most = it.args.shape.now.max_short in
+    let slices = it.loop-room.slices in
+    let after = it.loop-room.after in
+    let room = it.loop-room.room in
+    let first : FirstShort short after queue it.next_short.result = it.next_short.ensures.first in
+    elim it.match-next_short.branch [
+      inl way ↦
+        rw (way.slices-is, way.after-is, way.room-is)
+          (begins-stop short queue most slices after room (subst (FirstShort short after queue) way.in-None.is first)
+            it.loop-room.invariant)
+    | inr way ↦
+        rw (way.slices-is, way.after-is, way.room-is, way.room.is, way.push.ensures.value)
+          (begins-next short queue most slices after room way.in-Some.field-0 way.element-queue.value
+            it.loop-room-test.is (subst (FirstShort short after queue) way.in-Some.is first) way.element-queue.is
+            it.loop-room.invariant) ]

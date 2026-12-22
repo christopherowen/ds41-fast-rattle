@@ -1,0 +1,73 @@
+-- How a turn's short slices add up, and why a long prompt never waits through more than 3 turns.
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], false, refl, true, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌
+from Rattle.order.specs use FirstShort, Long, Planned, Shorts
+from Rattle.order.types use Order, Shape, Slice, Turn, Waiting
+from native.List use get_elem?
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use subst, sym
+
+-- `slices` are the first of the turn: whatever may follow them completes it.
+abbrev pub Begins : ℕ → List Waiting → ℕ → List Slice → Option ℕ → ℕ → Type 0
+Begins short queue most slices after room =
+    (rest : List Slice) → Shorts short queue after room rest → Shorts short queue None most (slices ++ rest)
+
+pub begins : (short : ℕ) (queue : List Waiting) (most : ℕ) → Begins short queue most [] None most
+begins short queue most rest shorts = shorts
+
+pub begins-next : (short : ℕ) (queue : List Waiting) (most : ℕ) (slices : List Slice) (after : Option ℕ) (room : ℕ)
+    (at : ℕ) (chosen : Waiting) → 0 < room → FirstShort short after queue (Some at) → get_elem? queue at ≡ Some chosen
+    → Begins short queue most slices after room
+    → Begins short queue most (slices ++ [ record { id = chosen.id; chunk = chosen.remaining; is_short = true } ])
+        (Some chosen.id) (room - 1)
+begins-next short queue most slices after room at chosen some first here begun rest shorts =
+    let slice : Slice = record { id = chosen.id; chunk = chosen.remaining; is_short = true } in
+    subst (Shorts short queue None most) (sym (append_assoc slices [ slice ] rest))
+      (begun (slice ∷ rest) (some, (at, chosen, first, here, refl), shorts))
+
+-- Once no short prompt is left, nothing follows.
+pub begins-stop : (short : ℕ) (queue : List Waiting) (most : ℕ) (slices : List Slice) (after : Option ℕ) (room : ℕ)
+    → FirstShort short after queue None → Begins short queue most slices after room
+    → Begins short queue most slices after 0
+begins-stop short queue most slices after room none begun [] _ = begun [] (inr none)
+begins-stop short queue most slices after room none begun (_ ∷ _) (some, _, _) = absurd (omega some)
+
+pub begins-ends : (short : ℕ) (queue : List Waiting) (most : ℕ) (slices : List Slice) (after : Option ℕ)
+    → Begins short queue most slices after 0 → Shorts short queue None most slices
+begins-ends short queue most slices after begun =
+    subst (Shorts short queue None most) (append-nil slices) (begun [] (inl refl))
+
+abbrev pub Waits : Shape → List Waiting → Type 0
+Waits shape queue = (i : ℕ) × (item : Waiting) × (get_elem? queue i ≡ Some item) × Long shape.short item
+
+abbrev pub RunsLong : Turn → Type 0
+RunsLong turn = (slice : Slice) × (turn.slices ≡ [ slice ]) × (slice.is_short ≡ false)
+
+-- While a long prompt waits, a turn is a long one's, or the count goes up by 1 and stays within 3.
+pub counts : (order : Order) (shape : Shape) (queue : List Waiting) (turns : ℕ) (turn : Turn)
+    → Waits shape queue → Planned order shape queue (Some turns) turn
+    → RunsLong turn ⊎ ((turns < 3) × (turn.short_turns ≡ turns + 1))
+counts order shape queue turns turn (i, item, at, long) (None, none, _) = absurd (none i item at long)
+counts order shape queue turns turn _ (Some _, _, inl (few, _, _, count)) = inr (few, count)
+counts order shape queue turns turn _ (Some _, _, inr (_, (chosen, _, slices), _)) =
+    inl (record { id = chosen.id; chunk = _; is_short = false }, slices, refl)
+
+-- So of any 4 turns in a row that a long prompt waits through, one is a long prompt's.
+pub long-in-four : (order : Order) (shape : Shape) (q1 q2 q3 q4 : List Waiting) (turns : ℕ) (t1 t2 t3 t4 : Turn)
+    → Waits shape q1 → Waits shape q2 → Waits shape q3 → Waits shape q4
+    → Planned order shape q1 (Some turns) t1 → Planned order shape q2 (Some t1.short_turns) t2
+    → Planned order shape q3 (Some t2.short_turns) t3 → Planned order shape q4 (Some t3.short_turns) t4
+    → RunsLong t1 ⊎ RunsLong t2 ⊎ RunsLong t3 ⊎ RunsLong t4
+long-in-four order shape q1 q2 q3 q4 turns t1 t2 t3 t4 w1 w2 w3 w4 p1 p2 p3 p4 =
+    elim (counts order shape q1 turns t1 w1 p1) [
+      inl long ↦ inl long
+    | inr (_, one) ↦ elim (counts order shape q2 t1.short_turns t2 w2 p2) [
+        inl long ↦ inr (inl long)
+      | inr (_, two) ↦ elim (counts order shape q3 t2.short_turns t3 w3 p3) [
+          inl long ↦ inr (inr (inl long))
+        | inr (_, three) ↦ elim (counts order shape q4 t3.short_turns t4 w4 p4) [
+            inl long ↦ inr (inr (inr long))
+          | inr (few, _) ↦ absurd (omega (one, two, three, few)) ] ] ] ]

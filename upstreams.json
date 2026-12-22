@@ -1,0 +1,22 @@
+{
+  "ds41-fast": {
+    "url": "https://github.com/knapcio/ds41-fast",
+    "revision": "6ada1863ec705541301b5a4add0eb77bd7961249",
+    "use": "The engine that is being ported. The tests compare with its C++ and CUDA."
+  },
+  "rattle": {
+    "url": "https://github.com/anthropics/rattle",
+    "revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "use": "The language, its prover and its library."
+  },
+  "rattle-arm64": {
+    "url": "https://github.com/christopherowen/rattle-arm64",
+    "revision": "c36080b246b55ea6cd85908d73f9db15fdc75489",
+    "use": "The verified ARM64 Linux backend, in rattle/ports/arm64."
+  },
+  "cuda-rust": {
+    "url": "https://github.com/christopherowen/cuda-rust",
+    "revision": "e4e69c825fdefb63e749a787f02727e23d578a15",
+    "use": "cuda-oxide, which compiles the kernels, with our proof rules for mma."
+  }
+}

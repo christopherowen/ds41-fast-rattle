@@ -1,0 +1,117 @@
+-- The loops that read slices from bytes, and write passes to them.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Bytes {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+use Rattle.passes.crate.needs {𝓁} as goal
+from Rattle.passes.specs use chunks, encoded, solo
+from Rattle.plan.types use Group
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use drop, length
+from std.Bool use Bool, not
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## Reading
+
+no_chunk : (bytes : List ℕ) → length bytes < 8 → chunks bytes ≡ []
+no_chunk [] _ = refl
+no_chunk [ _ ] _ = refl
+no_chunk [ _, _ ] _ = refl
+no_chunk [ _, _, _ ] _ = refl
+no_chunk [ _, _, _, _ ] _ = refl
+no_chunk [ _, _, _, _, _ ] _ = refl
+no_chunk [ _, _, _, _, _, _ ] _ = refl
+no_chunk [ _, _, _, _, _, _, _ ] _ = refl
+no_chunk (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) few = absurd (omega only few)
+
+no_solo : (bytes : List ℕ) → length bytes < 8 → solo bytes ≡ []
+no_solo [] _ = refl
+no_solo [ _ ] _ = refl
+no_solo [ _, _ ] _ = refl
+no_solo [ _, _, _ ] _ = refl
+no_solo [ _, _, _, _ ] _ = refl
+no_solo [ _, _, _, _, _ ] _ = refl
+no_solo [ _, _, _, _, _, _ ] _ = refl
+no_solo [ _, _, _, _, _, _, _ ] _ = refl
+no_solo (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) few = absurd (omega only few)
+
+-- One more item is taken from the front of what is left.
+one_more : {A : Type 0} {items after : List A} (item : A) (left : List A) {before all : List A}
+    → after ≡ items ++ [ item ]
+    → before ≡ item ∷ left
+    → items ++ before ≡ all
+    → after ++ left ≡ all
+one_more {items} item left pushed taken so_far =
+    ap (◌++ left) pushed ∙ append_assoc items [ item ] left ∙ ap (items ++◌) (sym taken) ∙ so_far
+
+pub read_slices-loop-rest-preserved : goal.read_slices-loop-rest-preserved-goal
+read_slices-loop-rest-preserved it =
+    let rest = it.loop-rest.rest.now in
+    let later = it.middle-later.result.now in
+    let split : rest ≡
+        it.element-rest.value ∷ it.element-rest-2.value ∷ it.element-rest-3.value ∷ it.element-rest-4.value
+          ∷ it.element-rest-5.value ∷ it.element-rest-6.value ∷ it.element-rest-7.value ∷ it.element-rest-8.value
+          ∷ later =
+      cc only (it.element-rest.starts, it.element-rest-2.starts, it.element-rest-3.starts,
+        it.element-rest-4.starts, it.element-rest-5.starts, it.element-rest-6.starts,
+        it.element-rest-7.starts, it.element-rest-8.starts, it.middle-later.ensures.rest) in
+    let chunk = it.from_le_bytes in
+    let alone = it.from_le_bytes-then-len-ge8 in
+    (one_more chunk.result (chunks later) it.push.ensures.value
+        (ap chunks split ∙ ap (◌∷ chunks later) (sym chunk.ensures.value.0)) it.loop-rest.invariant.0,
+      one_more (not (eqb alone.result 0)) (solo later) it.push-then-len-ge8.ensures.value
+        (ap solo split ∙ ap (λ n. not (eqb n 0) ∷ solo later) (sym alone.ensures.value.0))
+        it.loop-rest.invariant.1)
+
+pub read_slices-returns : goal.read_slices-returns-goal
+read_slices-returns it =
+    let rest = it.loop-rest.rest.now in
+    let few : length rest < 8 = it.if-len-ge8.is in
+    (sym (append-nil _) ∙ ap (it.loop-rest.chunks ++◌) (sym (no_chunk rest few)) ∙ it.loop-rest.invariant.0,
+      sym (append-nil _) ∙ ap (it.loop-rest.solo ++◌) (sym (no_solo rest few)) ∙ it.loop-rest.invariant.1)
+
+-- ## Writing
+
+four_more : (all a b c d left : List ℕ)
+    → ((((all ++ a) ++ b) ++ c) ++ d) ++ left ≡ all ++ (a ++ b ++ c ++ d ++ left)
+four_more _ _ _ _ _ _ = grind only append_assoc
+
+pub encode-loop-index-preserved : goal.encode-loop-index-preserved-goal
+encode-loop-index-preserved it =
+    let groups = it.args.groups.now in
+    let group = it.element-groups.value in
+    let left = drop (suc it.loop-index.index) groups in
+    let count : it.len.result ≡ length groups = it.len.ensures.value in
+    let next : it.index.result ≡ suc it.loop-index.index = omega only it.index.is in
+    let batched : it.if-batched.batched ≡ cond group.batched 1 0 =
+      elim it.if-batched.branch [
+        | inl way ↦ way.batched-is ∙ ap (λ test. cond test 1 0) (sym way.if-batched.is)
+        | inr way ↦ way.batched-is ∙ ap (λ test. cond test 1 0) (sym way.if-batched.is)
+      ] in
+    let taken : drop it.loop-index.index groups ≡ group ∷ left =
+      drop_at groups it.loop-index.index it.element-groups.is in
+    (omega only (next, it.loop-index-test.is, count),
+      rw (next, it.extend_from_copies-4.ensures.value, it.extend_from_copies-3.ensures.value,
+          it.extend_from_copies-2.ensures.value, it.extend_from_copies.ensures.value,
+          it.to_le_bytes.ensures.value, it.to_le_bytes-2.ensures.value, it.to_le_bytes-3.ensures.value,
+          it.to_le_bytes-4.ensures.value, batched)
+        (four_more it.loop-index.bytes _ _ _ _ (encoded left)
+          ∙ ap (λ those. it.loop-index.bytes ++ encoded those) (sym taken)
+          ∙ it.loop-index.invariant.1))
+
+past : (groups : List Group) (index : ℕ) → length groups ≤ index → encoded (drop index groups) ≡ []
+past [] _ _ = grind
+past (_ ∷ _) zero none = absurd (omega only none)
+past (_ ∷ rest) (suc index) none = past rest index (omega only none)
+
+pub encode-returns : goal.encode-returns-goal
+encode-returns it =
+    let groups = it.args.groups.now in
+    let count : it.len.result ≡ length groups = it.len.ensures.value in
+    sym (append-nil it.loop-index.bytes)
+    ∙ ap (it.loop-index.bytes ++◌) (sym (past groups it.loop-index.index (omega only (it.loop-index-test.is, count))))
+    ∙ it.loop-index.invariant.1

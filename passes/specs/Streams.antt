@@ -1,0 +1,44 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+--
+-- From Rattle's `compiler/cli/verified`. It leaves out the compiler's arguments.
+
+-- The standard input, output and error.
+
+from Prim.Native.Nat use zero, ℕ
+from Rattle.std.specs.System.Io use Exchange, bytes_in, bytes_out, is_transfer
+from RattleIntegers.Integer use negsuc, pos
+from RattleLanguage.Options use all
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub is_standard : Exchange → Bool
+is_standard call =
+    is_transfer "read" 0 call || (is_transfer "write" 1 call || is_transfer "write" 2 call)
+
+abbrev pub UsesOnlyStreams : List Exchange → Type 0
+UsesOnlyStreams calls = all is_standard calls ≡ true
+
+abbrev pub has_succeeded : Exchange → Bool
+has_succeeded call = elim call.result [ pos _ ↦ true | negsuc _ ↦ false ]
+
+abbrev pub NoneFailed : List Exchange → Type 0
+NoneFailed calls = all has_succeeded calls ≡ true
+
+-- A read gave 0, which is the end of the input, and none after it gave more.
+pub record HasEnded (calls : List Exchange) : Type 0 where
+  pub earlier : List Exchange
+  pub last : Exchange
+  pub later : List Exchange
+  pub is_split : (earlier ++ [ last ]) ++ later ≡ calls
+  pub is_read : is_transfer "read" 0 last ≡ true
+  pub is_empty : last.result ≡ pos 0
+  pub is_all : bytes_in 0 calls ≡ bytes_in 0 (earlier ++ [ last ])
+
+-- Only the functions below `main` use this.
+pub record Moved (input output : List ℕ) (calls : List Exchange) : Type 0 where
+  pub only_streams : UsesOnlyStreams calls
+  pub none_failed : NoneFailed calls
+  pub reads : bytes_in 0 calls ≡ input
+  pub writes : bytes_out 1 calls ≡ output

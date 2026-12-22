@@ -1,0 +1,62 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// From Rattle's `compiler/cli/verified`. Only the names of its specs have changed.
+
+//! All of the program's system calls.
+
+ghost { from Rattle.std.specs.System.Io use Own };
+ghost { from Rattle.passes.specs.Streams use HasEnded, Moved, UsesOnlyStreams };
+
+use std::io;
+
+const INPUT: u32 = 0;
+const OUTPUT: u32 = 1;
+const ERRORS: u32 = 2;
+
+pub fn read_input() -> Option<Vec<u8>>
+    requires io { [] ≡ io.old }
+    always io { Own UsesOnlyStreams io.log }
+    ensures io { (input : _) → result ≡ Some input → Moved input [] io.new × HasEnded io.new }
+{
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(INPUT, &mut buffer) else {
+            report("error: can't read the input\n".as_bytes());
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+/// Returns the exit status. A write may take only some of the bytes.
+pub fn write_output(input: &[u8], output: &[u8]) -> u8
+    requires io { Moved input.now [] io.old × HasEnded io.old }
+    always io { Own UsesOnlyStreams io.log }
+    ensures io { result ≡ 0 → Moved input.now output.now io.new × HasEnded io.new }
+{
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(OUTPUT, rest) else {
+            report("error: can't write the output\n".as_bytes());
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}
+
+pub fn report(mut text: &[u8])
+    requires io { UsesOnlyStreams io.old }
+    always io { Own UsesOnlyStreams io.log }
+{
+    while text.len() > 0 {
+        let Ok(count) = io::write(ERRORS, text) else {
+            return
+        };
+        text = text.split_at(count).1;
+    }
+}

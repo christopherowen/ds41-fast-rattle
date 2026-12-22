@@ -1,0 +1,293 @@
+-- The goals of the steps that move many pages: growing, shrinking, sharing and the copy before a write.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Loops {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.pool.crate.needs {𝓁} as goal
+from Rattle.pool.crate.proofs.Counts use
+    as_it_was, count-other, count-same, grows_one, in_uses, is_next, last_split, less, not_yet, same_take, shares, shorter, was_held
+from Rattle.pool.crate.proofs.Moves {𝓁} use read
+from Rattle.pool.crate.proofs.Steps {𝓁} use is_there
+from Rattle.pool.specs use Accounts, count, last, uses, without_last
+from native.List use
+    get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-take_of_le, set, set-get_or, set-set,
+    take, take_of_length-le
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Growing
+
+pub impl-Pool-grow-returns-then-has-pages-clause-grown :
+    goal.impl-Pool-grow-returns-then-has-pages-clause-grown-goal
+impl-Pool-grow-returns-then-has-pages-clause-grown it _ =
+    let old = it.args.self.old.tables in
+    let was = read [] it.requires.here it.deref.ensures.value it.element-value.is in
+    rw it.end-self (as_it_was it.args.table it.args.pages old
+      (omega only (it.if-has-pages.is, it.len-has.ensures.value, ap length was)))
+
+pub impl-Pool-grow-returns-then-len-left-clause-refused :
+    goal.impl-Pool-grow-returns-then-len-left-clause-refused-goal
+impl-Pool-grow-returns-then-len-left-clause-refused it _ =
+    let was = read [] it.requires.here it.deref.ensures.value it.element-value.is in
+    (ap (λ those. those.tables) it.end-self,
+      omega only (it.if-len-left.is, it.len.ensures.value, it.left.is, it.if-has-pages.is,
+        it.len-has.ensures.value, ap length was))
+
+pub impl-Pool-grow-loop-left-init : goal.impl-Pool-grow-loop-left-init-goal
+impl-Pool-grow-loop-left-init it =
+    let was = read [] it.requires.here it.deref.ensures.value it.element-value.is in
+    not_yet it.args.table it.args.pages it.args.self.old.tables it.args.self.old.free it.left.result
+      (omega only (it.left.is, it.if-has-pages.is, it.len-has.ensures.value, ap length was))
+      (omega only (it.if-len-left.is, it.len.ensures.value))
+
+pub impl-Pool-grow-loop-left-preserved : goal.impl-Pool-grow-loop-left-preserved-goal
+impl-Pool-grow-loop-left-preserved it =
+    grows_one it.requires.here it.loop-left.invariant (omega only (it.left-2.is, it.loop-left-test.is))
+      it.add_page.ensures.adds.0 it.add_page.ensures.adds.1 it.add_page.ensures.uses_one
+
+-- ## Shrinking
+
+pub impl-Pool-shrink-loop-has-init : goal.impl-Pool-shrink-loop-has-init-goal
+impl-Pool-shrink-loop-has-init it =
+    let old = it.args.self.old.tables in
+    let was = read [] it.requires.here it.deref.ensures.value it.element-value.is in
+    let all : it.len-has.result ≡ length (get_or old it.args.table []) = it.len-has.ensures.value ∙ ap length was in
+    (sym (ap (set old it.args.table) (take_of_length-le (get_or old it.args.table []) (omega only all))
+        ∙ set-get_or old it.args.table []),
+      omega only all,
+      omega only all)
+
+-- What the table has in the loop.
+abbrev has_now : {old now : List (List ℕ)} {table : ℕ} {new : List ℕ} → table < length old
+    → now ≡ set old table new
+    → get_or now table [] ≡ new
+has_now {old} {table} {new} inside same =
+    ap (λ those. get_or those table []) same ∙ get_or-set_same old table new [] inside
+
+pub impl-Pool-shrink-drop_page-requires-clause-some_page :
+    goal.impl-Pool-shrink-drop_page-requires-clause-some_page-goal
+impl-Pool-shrink-drop_page-requires-clause-some_page it =
+    let (same, inside, _) = it.loop-has.invariant in
+    omega only (ap length (has_now it.requires.here same),
+      length-take_of_le it.loop-has.has (get_or it.args.self.old.tables it.args.table []) inside,
+      it.loop-has-test.is)
+
+pub impl-Pool-shrink-loop-has-preserved : goal.impl-Pool-shrink-loop-has-preserved-goal
+impl-Pool-shrink-loop-has-preserved it =
+    let old = it.args.self.old.tables in
+    let table = it.args.table in
+    let (same, inside, enough) = it.loop-has.invariant in
+    (it.drop_page.ensures.drops
+        ∙ ap (λ those. set those table (without_last (get_or it.loop-has.self.tables table []))) same
+        ∙ set-set old table _ _
+        ∙ ap (set old table) (ap without_last (has_now it.requires.here same)
+          ∙ shorter it.loop-has.has (get_or old table []) (omega only it.loop-has-test.is) inside
+          ∙ ap (λ n. take n (get_or old table [])) (sym it.has.is)),
+      omega only (inside, it.has.is),
+      omega only (enough, it.has.is, it.loop-has-test.is))
+
+pub impl-Pool-shrink-returns : goal.impl-Pool-shrink-returns-goal
+impl-Pool-shrink-returns it =
+    let old = it.args.self.old.tables in
+    let (same, inside, enough) = it.loop-has.invariant in
+    ap (λ those. those.tables) it.end-self ∙ same
+    ∙ ap (set old it.args.table)
+      (same_take it.loop-has.has it.args.keep (get_or old it.args.table [])
+        (omega only (inside, enough, it.loop-has-test.is)))
+
+-- ## Sharing
+
+pub impl-Pool-share-loop-at-init : goal.impl-Pool-share-loop-at-init-goal
+impl-Pool-share-loop-at-init it =
+    let old = it.args.self.old.tables in
+    (sym (ap (set old it.args.to) (sym it.requires.is_empty) ∙ set-get_or old it.args.to []), omega)
+
+-- An empty table is not the one that has the pages.
+differ : {tables : List (List ℕ)} {to from at pages : ℕ} → get_or tables to [] ≡ []
+    → at < pages
+    → pages ≤ length (get_or tables from [])
+    → to ≢ from
+differ {tables} is_empty some_left enough same =
+    omega only (some_left, enough, ap length is_empty, ap (λ table. length (get_or tables table [])) same)
+
+pub impl-Pool-share-share_page-requires-clause-is_there :
+    goal.impl-Pool-share-share_page-requires-clause-is_there-goal
+impl-Pool-share-share_page-requires-clause-is_there it =
+    let old = it.args.self.old.tables in
+    let apart = differ it.requires.is_empty it.loop-at-test.is it.requires.are_there in
+    let from_has = ap (λ those. get_or those it.args.from []) it.loop-at.invariant.0
+        ∙ get_or-set-ne old it.args.to it.args.from _ [] apart in
+    omega only (ap length from_has, it.loop-at-test.is, it.requires.are_there)
+
+pub impl-Pool-share-share_page-requires-clause-so_far :
+    goal.impl-Pool-share-share_page-requires-clause-so_far-goal
+impl-Pool-share-share_page-requires-clause-so_far it =
+    let old = it.args.self.old.tables in
+    let apart = differ it.requires.is_empty it.loop-at-test.is it.requires.are_there in
+    let from_has = ap (λ those. get_or those it.args.from []) it.loop-at.invariant.0
+        ∙ get_or-set-ne old it.args.to it.args.from _ [] apart in
+    has_now it.requires.here.0 it.loop-at.invariant.0 ∙ ap (take it.loop-at.at) (sym from_has)
+
+pub impl-Pool-share-loop-at-preserved : goal.impl-Pool-share-loop-at-preserved-goal
+impl-Pool-share-loop-at-preserved it =
+    let old = it.args.self.old.tables in
+    let apart = differ it.requires.is_empty it.loop-at-test.is it.requires.are_there in
+    let from_has = ap (λ those. get_or those it.args.from []) it.loop-at.invariant.0
+        ∙ get_or-set-ne old it.args.to it.args.from _ [] apart in
+    (it.share_page.ensures.value
+        ∙ ap (λ those. set those it.args.to (take (it.loop-at.at + 1) (get_or it.loop-at.self.tables it.args.from [])))
+          it.loop-at.invariant.0
+        ∙ set-set old it.args.to _ _
+        ∙ ap (set old it.args.to) (ap (take (it.loop-at.at + 1)) from_has
+          ∙ ap (λ n. take n (get_or old it.args.from [])) (sym it.at.is)),
+      omega only (it.at.is, it.loop-at-test.is))
+
+-- ## One shared page
+
+pub impl-Pool-share_page-in_bounds-value-2 : goal.impl-Pool-share_page-in_bounds-value-2-goal
+impl-Pool-share_page-in_bounds-value-2 it =
+    let was = read [] it.requires.here.1 it.deref.ensures.value it.element-value.is in
+    omega only (it.requires.is_there, ap length (it.deref-page.ensures.value ∙ was))
+
+-- What is known of the page that the other table has at `at`.
+shared_page : {free holders : List ℕ} {tables : List (List ℕ)} {to from at page : ℕ} {slice : List ℕ}
+    → Accounts free holders tables
+    → to < length tables
+    → slice ≡ get_or tables from []
+    → get_elem? slice at ≡ some page
+    → get_or tables to [] ≡ take at (get_or tables from [])
+    → (page < length holders) × (get_or holders page 0 + 1 < 2 ^ 32)
+      × Accounts free (set holders page (get_or holders page 0 + 1))
+        (set tables to (take (at + 1) (get_or tables from [])))
+      × (get_or tables to [] ++ [ page ] ≡ take (at + 1) (get_or tables from []))
+shared_page {free} {holders} {tables} {to} {from} {at} {page} accounts inside same found so_far =
+    let there = subst (λ those. get_elem? those at ≡ some page) same found in
+    let (next, new, used) = is_next (get_or tables from []) at there (accounts.once page from) in
+    let longer : get_or tables to [] ++ [ page ] ≡ take (at + 1) (get_or tables from []) =
+      ap (◌++ [ page ]) so_far ∙ sym next in
+    let (known, small, after) =
+      shares page to inside accounts (ap (count page) so_far ∙ new) (omega only (used, in_uses page tables from)) in
+    (known, small,
+      subst (λ those. Accounts free (set holders page (get_or holders page 0 + 1)) (set tables to those)) longer after,
+      longer)
+
+pub impl-Pool-share_page-in_bounds-value-3 : goal.impl-Pool-share_page-in_bounds-value-3-goal
+impl-Pool-share_page-in_bounds-value-3 it =
+    let was = read [] it.requires.here.1 it.deref.ensures.value it.element-value.is in
+    let (known, _, _, _) = shared_page it.ranges.self-invariant.accounts it.requires.here.0
+      (it.deref-page.ensures.value ∙ was) it.element-value-2.is it.requires.so_far in
+    omega only (known, ap length it.deref_mut.ensures.before)
+
+pub impl-Pool-share_page-overflow_add-deref_mut : goal.impl-Pool-share_page-overflow_add-deref_mut-goal
+impl-Pool-share_page-overflow_add-deref_mut it =
+    let was = read [] it.requires.here.1 it.deref.ensures.value it.element-value.is in
+    let (known, small, _, _) = shared_page it.ranges.self-invariant.accounts it.requires.here.0
+      (it.deref-page.ensures.value ∙ was) it.element-value-2.is it.requires.so_far in
+    omega only (small, read 0 known it.deref_mut.ensures.before it.element-value-3.is)
+
+pub impl-Pool-share_page-invariant_of-self : goal.impl-Pool-share_page-invariant_of-self-goal
+impl-Pool-share_page-invariant_of-self it =
+    let old = it.args.self.old in
+    let page = it.element-value-2.value in
+    let was = read [] it.requires.here.1 it.deref.ensures.value it.element-value.is in
+    let (known, _, after, longer) = shared_page it.ranges.self-invariant.accounts it.requires.here.0
+      (it.deref-page.ensures.value ∙ was) it.element-value-2.is it.requires.so_far in
+    let count_was = read 0 known it.deref_mut.ensures.before it.element-value-3.is in
+    let table_was = read [] it.requires.here.0 it.deref_mut-2.ensures.before it.element-value-4.is in
+    let holders : it.borrow-deref_mut.new ≡ set old.holders page (get_or old.holders page 0 + 1) =
+      cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before,
+        ap (◌+ 1) count_was) in
+    let tables : it.borrow-deref_mut-2.new
+        ≡ set old.tables it.args.to (take (it.args.at + 1) (get_or old.tables it.args.from [])) =
+      cc only (it.deref_mut-2.ensures.after, it.end-value-2, it.deref_mut-2.ensures.before,
+        it.push.ensures.value, table_was, longer) in
+    record { accounts = rw (holders, tables) after }
+
+pub impl-Pool-share_page-returns : goal.impl-Pool-share_page-returns-goal
+impl-Pool-share_page-returns it =
+    let was = read [] it.requires.here.1 it.deref.ensures.value it.element-value.is in
+    let (_, _, _, longer) = shared_page it.ranges.self-invariant.accounts it.requires.here.0
+      (it.deref-page.ensures.value ∙ was) it.element-value-2.is it.requires.so_far in
+    let table_was = read [] it.requires.here.0 it.deref_mut-2.ensures.before it.element-value-4.is in
+    cc only (ap (λ those. those.tables) it.end-self, it.deref_mut-2.ensures.after, it.end-value-2,
+      it.deref_mut-2.ensures.before, it.push.ensures.value, table_was, longer)
+
+-- ## Before a write
+
+pub impl-Pool-own_last-overflow_sub-last : goal.impl-Pool-own_last-overflow_sub-last-goal
+impl-Pool-own_last-overflow_sub-last it =
+    let was = read [] it.requires.here it.deref.ensures.value it.element-value.is in
+    omega only (it.requires.some_page, it.len.ensures.value, ap length was)
+
+pub impl-Pool-own_last-in_bounds-value-3 : goal.impl-Pool-own_last-in_bounds-value-3-goal
+impl-Pool-own_last-in_bounds-value-3 it =
+    let was = read [] it.requires.here it.deref.ensures.value it.element-value.is in
+    let again = read [] it.requires.here it.deref-2.ensures.value it.element-value-2.is in
+    omega only (it.requires.some_page, it.last.is, it.len.ensures.value, ap length was,
+      ap length (it.deref-from.ensures.value ∙ again))
+
+is_last : {slice table : List ℕ} {at length_was page : ℕ} → slice ≡ table
+    → at ≡ length_was - 1
+    → length_was ≡ length table
+    → get_elem? slice at ≡ some page
+    → last table ≡ some page
+is_last {table} {at} {page} same place size found =
+    subst (λ n. get_elem? table n ≡ some page) (place ∙ ap (λ n. n - 1) size)
+      (subst (λ those. get_elem? those at ≡ some page) same found)
+
+pub impl-Pool-own_last-in_bounds-value-4 : goal.impl-Pool-own_last-in_bounds-value-4-goal
+impl-Pool-own_last-in_bounds-value-4 it =
+    let table = get_or it.args.self.old.tables it.args.table [] in
+    let was = read [] it.requires.here it.deref.ensures.value it.element-value.is in
+    let again = read [] it.requires.here it.deref-2.ensures.value it.element-value-2.is in
+    let from = is_last (it.deref-from.ensures.value ∙ again) it.last.is (it.len.ensures.value ∙ ap length was)
+        it.element-value-3.is in
+    let held = was_held it.element-value-3.value it.args.table it.requires.here
+        it.ranges.self-invariant.accounts (last_split table from) in
+    omega only (held.0, ap length it.deref-3.ensures.value)
+
+pub impl-Pool-own_last-returns-then-deref-eq1 : goal.impl-Pool-own_last-returns-then-deref-eq1-goal
+impl-Pool-own_last-returns-then-deref-eq1 it =
+    let table = get_or it.args.self.old.tables it.args.table [] in
+    let accounts = it.ranges.self-invariant.accounts in
+    let was = read [] it.requires.here it.deref.ensures.value it.element-value.is in
+    let again = read [] it.requires.here it.deref-2.ensures.value it.element-value-2.is in
+    let from = is_last (it.deref-from.ensures.value ∙ again) it.last.is (it.len.ensures.value ∙ ap length was)
+        it.element-value-3.is in
+    let held = was_held it.element-value-3.value it.args.table it.requires.here accounts (last_split table from) in
+    let one : uses it.element-value-3.value it.args.self.old.tables ≡ 1 =
+      omega only (accounts.held it.element-value-3.value,
+        read 0 held.0 it.deref-3.ensures.value it.element-value-4.is, it.if-deref-eq1.is) in
+    (ap (λ those. those.tables) it.end-self,
+      λ page is_page. ap (λ those. uses those it.args.self.old.tables) (is_there from is_page) ∙ one)
+
+pub impl-Pool-own_last-returns : goal.impl-Pool-own_last-returns-goal
+impl-Pool-own_last-returns it =
+    let old = it.args.self.old.tables in
+    let at = it.args.table in
+    let table = get_or old at [] in
+    let page = it.element-value-3.value in
+    let to = it.add_page-to.result in
+    let accounts = it.ranges.self-invariant.accounts in
+    let was = read [] it.requires.here it.deref.ensures.value it.element-value.is in
+    let again = read [] it.requires.here it.deref-2.ensures.value it.element-value-2.is in
+    let from = is_last (it.deref-from.ensures.value ∙ again) it.last.is (it.len.ensures.value ∙ ap length was)
+        it.element-value-3.is in
+    let held = was_held page at it.requires.here accounts (last_split table from) in
+    let dropped = it.drop_page.ensures.drops in
+    let (added, unused) = it.add_page-to.ensures.adds in
+    let others : (other : ℕ) → uses other it.borrow-drop_page.new.tables + count other [ page ] ≡ uses other old =
+      λ other. ap (λ those. uses other those + count other [ page ]) dropped
+        ∙ less page at it.requires.here accounts (last_split table from) other in
+    let shared : 0 < uses page it.borrow-drop_page.new.tables =
+      omega only (others page, count-same page, accounts.held page, held.1,
+        read 0 held.0 it.deref-3.ensures.value it.element-value-4.is, it.if-deref-eq1.is) in
+    let differs : to ≢ page = λ same. omega only (ap (λ those. uses those it.borrow-drop_page.new.tables) same, unused, shared) in
+    (from,
+      added
+        ∙ ap (λ those. set those at (get_or those at [] ++ [ to ])) dropped
+        ∙ set-set old at _ _
+        ∙ ap (λ those. set old at (those ++ [ to ])) (get_or-set_same old at (without_last table) [] it.requires.here),
+      omega only (others to, unused, count-other to page differs))

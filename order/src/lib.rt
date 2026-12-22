@@ -1,0 +1,248 @@
+//! Which prompts run in the next prefill turn, and whether the one after has to be another's.
+//!
+//! Ports of `plan_interleaved_prefill` and `prefill_must_yield_after_chunk` in `include/ds41_sched.hpp`.
+//! No two prompts of a queue have the same id.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem? };
+
+use std::vec::Vec;
+
+/// While a long prompt waits, at most this many turns in a row go to short ones.
+pub const MAX_SHORT_TURNS: u32 = 3;
+
+/// `PrefillQueueItem`: a prompt with tokens left to prefill.
+#[derive(Drop)]
+pub struct Waiting {
+    pub id: u64,
+    pub remaining: u32,
+    pub total: u32,
+    /// How many turns have passed it over.
+    pub turns: u32,
+    /// How many tokens until a request that shares its prefix can go on, or 0 if none waits.
+    pub unblock: u32,
+}
+
+/// `PrefillOrder`: the longest wait first, or the shortest prompt with a bound on the wait.
+#[derive(Drop)]
+pub struct Order {
+    pub shortest_first: bool,
+    pub max_turns: u32,
+}
+
+/// A long prompt's place. The first field that differs decides, and the lesser one runs first.
+#[derive(Drop)]
+struct Rank {
+    class: u32,
+    unblock: u32,
+    remaining: u32,
+    patience: u32,
+    id: u64,
+}
+
+#[total]
+fn rank(order: &Order, item: &Waiting) -> Rank
+    ensures { specs.fields result ≡ specs.key order.now item.now }
+{
+    let patience = 4_294_967_295 - item.turns;
+    if !order.shortest_first || item.turns >= order.max_turns {
+        Rank { class: 0, unblock: 0, remaining: 0, patience, id: item.id }
+    } else if item.unblock > 0 {
+        Rank { class: 1, unblock: item.unblock, remaining: item.remaining, patience, id: item.id }
+    } else {
+        Rank { class: 2, unblock: 0, remaining: item.remaining, patience, id: item.id }
+    }
+}
+
+#[total]
+fn before(a: &Rank, b: &Rank) -> bool
+    ensures { result ≡ specs.before (specs.fields a.now) (specs.fields b.now) }
+{
+    if a.class != b.class {
+        a.class < b.class
+    } else if a.unblock != b.unblock {
+        a.unblock < b.unblock
+    } else if a.remaining != b.remaining {
+        a.remaining < b.remaining
+    } else if a.patience != b.patience {
+        a.patience < b.patience
+    } else {
+        a.id < b.id
+    }
+}
+
+/// The long prompt that runs next.
+#[total]
+pub fn next_long(queue: &[Waiting], order: &Order, short: u32) -> Option<usize>
+    ensures first { specs.First order.now short queue.now result }
+{
+    let mut best: Option<usize> = None;
+    let mut index = 0;
+    while index < queue.len() {
+        let item = &queue[index];
+        if item.remaining > 0 && item.total > short {
+            let sooner = match best {
+                None => true,
+                Some(at) => before(&rank(order, item), &rank(order, &queue[at])),
+            };
+            if sooner {
+                best = Some(index);
+            }
+        }
+        index += 1;
+    }
+    best
+}
+
+#[total]
+fn is_after(id: u64, after: Option<u64>) -> bool
+    ensures { result ≡ true ↔ specs.After after id }
+{
+    match after {
+        None => true,
+        Some(last) => id > last,
+    }
+}
+
+/// The short prompt with the least id after `after`.
+#[total]
+fn next_short(queue: &[Waiting], short: u32, after: Option<u64>) -> Option<usize>
+    ensures first { specs.FirstShort short after queue.now result }
+{
+    let mut best: Option<usize> = None;
+    let mut index = 0;
+    while index < queue.len() {
+        let item = &queue[index];
+        if item.remaining > 0 && item.total <= short && is_after(item.id, after) {
+            let sooner = match best {
+                None => true,
+                Some(at) => item.id < queue[at].id,
+            };
+            if sooner {
+                best = Some(index);
+            }
+        }
+        index += 1;
+    }
+    best
+}
+
+/// `PrefillSlicePlan`: what one prompt runs in this turn.
+#[derive(Drop)]
+pub struct Slice {
+    pub id: u64,
+    pub chunk: u32,
+    pub is_short: bool,
+}
+
+/// What a turn may hold. A prompt is short up to `short` tokens. `chunk` is a long prompt's, and
+/// never depends on what else waits.
+#[derive(Drop)]
+pub struct Shape {
+    pub short: u32,
+    pub max_short: u32,
+    pub chunk: u32,
+}
+
+#[derive(Drop)]
+pub struct Turn {
+    pub slices: Vec<Slice>,
+    /// How many turns in a row have now gone to short prompts while a long one waited.
+    pub short_turns: u32,
+}
+
+#[total]
+fn short_slices(queue: &[Waiting], shape: &Shape) -> Vec<Slice>
+    ensures all { specs.Shorts shape.now.short queue.now None shape.now.max_short result }
+{
+    let mut slices = Vec::new();
+    let mut after: Option<u64> = None;
+    let mut room = shape.max_short;
+    while room > 0 {
+        match next_short(queue, shape.short, after) {
+            None => {
+                room = 0;
+            }
+            Some(at) => {
+                let item = &queue[at];
+                slices.push(Slice { id: item.id, chunk: item.remaining, is_short: true });
+                after = Some(item.id);
+                room -= 1;
+            }
+        }
+    }
+    slices
+}
+
+/// The long prompt's slice, or none if no long prompt waits.
+#[total]
+fn long_slice(queue: &[Waiting], long: Option<usize>, shape: &Shape) -> Vec<Slice>
+    requires there { (at : ℕ) → long ≡ Some at → at < length queue.now }
+    ensures alone { specs.Alone shape.now queue.now long result }
+{
+    let mut slices = Vec::new();
+    match long {
+        None => {}
+        Some(at) => {
+            let item = &queue[at];
+            let chunk = if item.remaining < shape.chunk { item.remaining } else { shape.chunk };
+            slices.push(Slice { id: item.id, chunk, is_short: false });
+        }
+    }
+    slices
+}
+
+/// `plan_interleaved_prefill`. `short_turns` is the last turn's, or none if short prompts always go first.
+#[total]
+pub fn plan_turn(queue: &[Waiting], order: &Order, shape: &Shape, short_turns: Option<u32>) -> Turn
+    ensures planned { specs.Planned order.now shape.now queue.now short_turns result }
+    ensures bounded { result.short_turns ≤ 3 }
+{
+    let long = next_long(queue, order, shape.short);
+    let long_waits = match long {
+        None => false,
+        Some(_) => true,
+    };
+    let turns = match short_turns {
+        None => 0,
+        Some(turns) => if long_waits { turns } else { 0 },
+    };
+    if turns < MAX_SHORT_TURNS {
+        let slices = short_slices(queue, shape);
+        if slices.len() > 0 {
+            return Turn { slices, short_turns: if long_waits { turns + 1 } else { 0 } };
+        }
+    }
+    Turn { slices: long_slice(queue, long, shape), short_turns: 0 }
+}
+
+/// Whether `item` makes prompt `id` leave the next turn. `only` says that the queue has no other prompt.
+#[total]
+fn asks(item: &Waiting, id: u64, order: &Order, short: u32, chunk: u32, only: bool) -> bool
+    ensures { result ≡ specs.asks order.now id short chunk only item.now }
+{
+    if item.remaining == 0 {
+        false
+    } else if item.id == id {
+        let aged = order.shortest_first && item.turns >= order.max_turns;
+        aged && !only || item.unblock > 0 && item.unblock <= chunk
+    } else {
+        !order.shortest_first || item.total <= short || item.turns as u64 + 1 >= order.max_turns as u64
+    }
+}
+
+/// `prefill_must_yield_after_chunk`: whether prompt `id`, once it has run `chunk` tokens, has to leave
+/// the next turn to another. If not, it may run two chunks as one.
+#[total]
+pub fn must_yield(queue: &[Waiting], id: u64, order: &Order, short: u32, chunk: u32) -> bool
+    ensures { result ≡ specs.any (specs.asks order.now id short chunk (leb (length queue.now) 1)) queue.now }
+{
+    let only = queue.len() <= 1;
+    for item in queue {
+        if asks(item, id, order, short, chunk, only) {
+            return true;
+        }
+    }
+    false
+}

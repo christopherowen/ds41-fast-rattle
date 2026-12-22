@@ -1,0 +1,80 @@
+//! Which of the waiting prefill slices share each forward pass.
+//!
+//! It reads four numbers, for the most tokens of a chunk, of a batch and of a batched slice, and for
+//! whether batches are on. Two more follow for each slice: its tokens, and whether it must run alone.
+//! Each has four bytes, the lowest first. For each pass it writes its first slice and its count of
+//! slices, of eight bytes each, and its tokens and whether it is a batch, of four.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+ghost { from Rattle.passes.specs.Streams use UsesOnlyStreams };
+ghost { from Rattle.std.specs.System.Io use Own, all_calls };
+
+mod streams;
+
+use plan::{Group, Limits};
+use std::vec::Vec;
+
+fn main() -> u8
+    always io { Own UsesOnlyStreams io.log }
+    ensures io { specs.Exits result (all_calls io.log) }
+{
+    let Some(input) = streams::read_input() else {
+        return 1
+    };
+    let input = input.as_slice();
+    let Some(output) = plan_passes(input) else {
+        streams::report("error: the input isn't a list of slices\n".as_bytes());
+        return 2;
+    };
+    streams::write_output(input, output.as_slice())
+}
+
+/// Nothing if the input ends in the middle of a slice, or has no limits.
+fn plan_passes(input: &[u8]) -> Option<Vec<u8>>
+    ensures { (output : _) → result ≡ Some output → specs.Plans input.now output }
+{
+    let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, slices @ ..] = input else {
+        return None
+    };
+    let most = u32::from_le_bytes([*a, *b, *c, *d]);
+    if most == 0 || slices.len() % 8 != 0 {
+        return None;
+    }
+    let limits = Limits::new(most, u32::from_le_bytes([*e, *f, *g, *h]), u32::from_le_bytes([*i, *j, *k, *l]));
+    let batching = u32::from_le_bytes([*m, *n, *o, *p]) != 0;
+    let (chunks, solo) = read_slices(slices);
+    let groups = plan::group_prefill(chunks.as_slice(), solo.as_slice(), &limits, batching);
+    Some(encode(groups.as_slice()))
+}
+
+fn read_slices(bytes: &[u8]) -> (Vec<u32>, Vec<bool>)
+    ensures { (result.0 ≡ specs.chunks bytes.now) × (result.1 ≡ specs.solo bytes.now) }
+{
+    let (mut chunks, mut solo) = (Vec::new(), Vec::new());
+    let mut rest = bytes;
+    while let [a, b, c, d, e, f, g, h, later @ ..] = rest {
+        chunks.push(u32::from_le_bytes([*a, *b, *c, *d]));
+        solo.push(u32::from_le_bytes([*e, *f, *g, *h]) != 0);
+        rest = later;
+    }
+    (chunks, solo)
+}
+
+fn encode(groups: &[Group]) -> Vec<u8>
+    ensures { result ≡ specs.encoded groups.now }
+{
+    let mut bytes = Vec::new();
+    let mut index = 0;
+    while index < groups.len() {
+        let group = &groups[index];
+        bytes.extend_from_copies(&group.start.to_le_bytes());
+        bytes.extend_from_copies(&group.count.to_le_bytes());
+        bytes.extend_from_copies(&group.tokens.to_le_bytes());
+        let batched: u32 = if group.batched { 1 } else { 0 };
+        bytes.extend_from_copies(&batched.to_le_bytes());
+        index += 1;
+    }
+    bytes
+}

@@ -1,0 +1,109 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+--
+-- From Rattle's `compiler/cli/verified`. Only the names of its specs have changed.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Streams {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.std.specs.Lemmas.Io use append_assoc, append_nothing, take-drop
+use Rattle.passes.crate.needs {𝓁} as goal
+from Rattle.passes.crate.proofs.Calls use
+    read_is_standard, report_is_standard, was_read, was_written, write_is_standard
+from Rattle.passes.specs.Streams use Moved
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use drop, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+at_first : Moved [] [] []
+at_first = record { only_streams = refl; none_failed = refl; reads = refl; writes = refl }
+
+is_empty : {A : Type 0} (items : List A) → length items ≡ 0 → items ≡ []
+is_empty [] _ = refl
+is_empty (_ ∷ _) none = absurd omega
+
+-- ## Reading
+
+pub streams-read_input-loop-buffer-init : goal.streams-read_input-loop-buffer-init-goal
+streams-read_input-loop-buffer-init known =
+    (rw known.new.ensures.value (subst (Moved [] []) known.requires.io at_first), grind auto)
+
+pub streams-read_input-read-count-always : goal.streams-read_input-read-count-always-goal
+streams-read_input-read-count-always known =
+    own_steps λ _. read_is_standard known.loop-buffer.invariant.0.only_streams
+
+pub streams-read_input-report-requires : goal.streams-read_input-report-requires-goal
+streams-read_input-report-requires known = record {
+  plain = tt;
+  io = read_is_standard known.loop-buffer.invariant.0.only_streams known.read-count.ensures.io.0;
+}
+
+pub streams-read_input-returns-then-count-eq0 : goal.streams-read_input-returns-then-count-eq0-goal
+streams-read_input-returns-then-count-eq0 known =
+    let (moved, ends) =
+      was_read {error = λ n. record { field-0 = n }} known.in-Ok.is known.loop-buffer.invariant.0
+        known.read-count.ensures.io in
+    let same =
+      ap (λ n. known.loop-buffer.input ++ take n known.borrow-read.new) known.if-count-eq0.is
+      ∙ append_nothing _ in
+    record {
+      plain = tt;
+      io = λ input is.
+          let is_input : known.loop-buffer.input ≡ input = cc only is in
+          (subst (λ it. Moved it [] known.read-count.io) (same ∙ is_input) moved,
+            ends known.if-count-eq0.is);
+    }
+
+pub streams-read_input-loop-buffer-preserved : goal.streams-read_input-loop-buffer-preserved-goal
+streams-read_input-loop-buffer-preserved known =
+    let (moved, _) =
+      was_read {error = λ n. record { field-0 = n }} known.in-Ok.is known.loop-buffer.invariant.0
+        known.read-count.ensures.io in
+    (subst (λ it. Moved it [] known.read-count.io) cc moved, grind_qf)
+
+-- ## Writing
+
+pub streams-write_output-loop-rest-init : goal.streams-write_output-loop-rest-init-goal
+streams-write_output-loop-rest-init known = ([], refl, known.requires.io)
+
+pub streams-write_output-write-count-always : goal.streams-write_output-write-count-always-goal
+streams-write_output-write-count-always known =
+    own_steps λ _. write_is_standard known.loop-rest.invariant.2.0.only_streams
+
+pub streams-write_output-report-requires : goal.streams-write_output-report-requires-goal
+streams-write_output-report-requires known = record {
+  plain = tt;
+  io = write_is_standard known.loop-rest.invariant.2.0.only_streams known.write-count.ensures.io.0;
+}
+
+pub streams-write_output-loop-rest-preserved : goal.streams-write_output-loop-rest-preserved-goal
+streams-write_output-loop-rest-preserved known =
+    let (done, is_all, (moved, ended)) = known.loop-rest.invariant in
+    let count = known.in-Ok.field-0 in
+    let rest = known.loop-rest.rest.now in
+    let left : known.split_at-rest.result.1.now ≡ drop count rest = cc in
+    (done ++ take count rest,
+      append_assoc done _ _
+        ∙ ap (done ++◌) (ap (take count rest ++◌) left ∙ take-drop count rest)
+        ∙ is_all,
+      was_written {error = λ n. record { field-0 = n }} known.in-Ok.is moved ended
+        known.write-count.ensures.io)
+
+pub streams-write_output-returns : goal.streams-write_output-returns-goal
+streams-write_output-returns known =
+    let (done, is_all, (moved, ended)) = known.loop-rest.invariant in
+    let same : done ≡ known.args.output.now =
+      cc only (is_all, is_empty known.loop-rest.rest.now omega, append_nothing done) in
+    record {
+      plain = tt;
+      io = λ _. (subst (λ it. Moved known.args.input.now it known.loop-rest.io) same moved, ended);
+    }
+
+pub streams-report-write-count-always : goal.streams-report-write-count-always-goal
+streams-report-write-count-always known =
+    own_steps λ _. report_is_standard known.loop-text.invariant
+
+pub streams-report-loop-text-preserved : goal.streams-report-loop-text-preserved-goal
+streams-report-loop-text-preserved known =
+    report_is_standard known.loop-text.invariant known.write-count.ensures.io.0

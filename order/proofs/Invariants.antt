@@ -1,0 +1,38 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.order.crate.given use must_yield-given, next_long-given, next_short-given, short_slices-given
+from Rattle.order.crate.proofs.Turns use Begins
+from Rattle.order.specs use First, FirstShort, any, asks
+from RattleGenerated.Prelude use leb, length, take, ℕ, ◌-◌, ◌≡◌, ◌≤◌
+
+-- `best` is the first of the prompts seen so far.
+abbrev pub next_long {𝓁} : next_long-given {𝓁, _}
+next_long = record {
+  loop-index = λ now.
+    (now.index ≤ length now.queue.now)
+      × First now.order.now now.short (take now.index now.queue.now) now.best;
+  loop-index-measure = λ now. length now.queue - now.index;
+}
+
+abbrev pub next_short {𝓁} : next_short-given {𝓁, _}
+next_short = record {
+  loop-index = λ now.
+    (now.index ≤ length now.queue.now) × FirstShort now.short now.after (take now.index now.queue.now) now.best;
+  loop-index-measure = λ now. length now.queue - now.index;
+}
+
+abbrev pub short_slices {𝓁} : short_slices-given {𝓁, _}
+short_slices = record {
+  loop-room = λ now.
+    Begins now.shape.now.short now.queue.now now.shape.now.max_short now.slices now.after now.room;
+  loop-room-measure = λ now. now.room;
+}
+
+-- Nothing seen so far asks, so the answer is that of the rest.
+abbrev pub must_yield {𝓁} : must_yield-given {𝓁, _}
+must_yield = record {
+  loop-item = λ now.
+    let holds = asks now.order.now now.id now.short now.chunk (leb (length now.queue.now) 1) in
+    any holds now.queue.now ≡ any holds now.item-iterator;
+}

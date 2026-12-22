@@ -1,0 +1,42 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.pool.crate.given use
+    impl-Pool-grow-given, impl-Pool-new-given, impl-Pool-share-given, impl-Pool-shrink-given
+from Rattle.pool.crate.proofs.Counts use Growing, IsFilled
+from Rattle.pool.specs use empties
+from RattleGenerated.Prelude use min, ◌-◌, ◌≤◌, ◌≡◌
+from native.List use get_or, length, set, take
+from std.List use []
+
+abbrev pub impl-Pool-new {𝓁} : impl-Pool-new-given {𝓁, _}
+impl-Pool-new = record {
+  loop-left = λ now. IsFilled now.args.pages now.left now.free now.holders;
+  loop-left-measure = λ now. now.left;
+  loop-count = λ now. (now.all ≡ empties now.count) × (now.count ≤ now.args.tables);
+  loop-count-measure = λ now. now.args.tables - now.count;
+}
+
+abbrev pub impl-Pool-grow {𝓁} : impl-Pool-grow-given {𝓁, _}
+impl-Pool-grow = record {
+  loop-left = λ now.
+      Growing now.table now.pages now.args.self.old.tables now.self.old.tables now.self.old.free now.left;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub impl-Pool-shrink {𝓁} : impl-Pool-shrink-given {𝓁, _}
+impl-Pool-shrink = record {
+  loop-has = λ now.
+      let was = get_or now.args.self.old.tables now.table [] in
+      (now.self.old.tables ≡ set now.args.self.old.tables now.table (take now.has was))
+      × (now.has ≤ length was)
+      × (min now.keep (length was) ≤ now.has);
+  loop-has-measure = λ now. now.has;
+}
+
+abbrev pub impl-Pool-share {𝓁} : impl-Pool-share-given {𝓁, _}
+impl-Pool-share = record {
+  loop-at = λ now.
+      let old = now.args.self.old.tables in
+      (now.self.old.tables ≡ set old now.to (take now.at (get_or old now.from []))) × (now.at ≤ now.pages);
+  loop-at-measure = λ now. now.pages - now.at;
+}

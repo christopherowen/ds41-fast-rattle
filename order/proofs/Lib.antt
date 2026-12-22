@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, take_next
+from native.List use length-take_of_le, take-length
+
+pub mod Goals
+pub mod Ranks
+pub mod Search
+pub mod Turns
+pub from Rattle.order.crate.proofs.Goals use
+    next_long-loop-index-preserved, next_short-loop-index-preserved, short_slices-loop-room-preserved
+from Rattle.order.crate.proofs.Search use
+    first-better, first-keep, first-new, first-none, first-skip, short-better, short-keep, short-new, short-none,
+    short-skip
+from Rattle.order.crate.proofs.Turns use begins, begins-ends, begins-next, begins-stop
+
+pub ruleset default_tactic =
+    (auto, at_bound, length-take_of_le, take-length, take_next,
+     first-better, first-keep, first-new, first-none, first-skip,
+     short-better, short-keep, short-new, short-none, short-skip,
+     begins, begins-ends, begins-next, begins-stop)

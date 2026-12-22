@@ -1,0 +1,15 @@
+-- The types of `plan` that its specs name, as the compiler makes them from `plan/src/lib.rt`.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from std.Bool use Bool
+
+pub record Group : Type 0 where
+  pub start : ℕ
+  pub count : ℕ
+  pub tokens : ℕ
+  pub batched : Bool
+
+pub record Limits : Type 0 where
+  pub chunk : ℕ
+  pub batch : ℕ
+  pub slice : ℕ

@@ -1,0 +1,134 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+--
+-- From Rattle's `compiler/cli/verified`. Only the names of its specs have changed.
+
+-- What one more read or write does to the calls so far.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Calls ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.std.specs.Lemmas.Io use
+    all_and_one_more, append_nothing, count_is, is_a_read, is_a_write, or_true, read_adds_input,
+    read_adds_no_output, write_adds_no_input, write_adds_output
+from Rattle.std.specs.System.Io use
+    Exchange, Reads, StartsWith, Writes, bytes_in, decode, is_transfer
+from Rattle.passes.specs.Streams use
+    HasEnded, Moved, NoneFailed, UsesOnlyStreams, has_succeeded, is_standard
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Options use all
+from native.List use take
+from std.Bool use Bool, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+joined : {A : Type 0} (a b c : List A) → a ++ (b ++ c) ≡ (a ++ b) ++ c
+joined [] _ _ = refl
+joined (x ∷ a) b c = ap (x ∷◌) (joined a b c)
+
+alone : {A : Type 0} (a : List A) → a ++ [] ≡ a
+alone [] = refl
+alone (x ∷ a) = ap (x ∷◌) (alone a)
+
+answered : {E : Type 0} {count : ℕ} {error : ℕ → E} (answer : ℤ)
+    → Ok count ≡ decode {A = Result ℕ E} Ok (λ n. Err (error n)) answer
+    → answer ≡ pos count
+answered (pos _) is = cc only is
+answered (negsuc _) is = absurd (cc only is)
+
+mod _ {before after : List Exchange} where
+  one_more : (test : Exchange → Bool) (call : Exchange)
+      → before ++ [ call ] ≡ after
+      → test call ≡ true
+      → all test before ≡ true
+      → all test after ≡ true
+  one_more test call is_next passes earlier =
+      ap (all test) (sym is_next) ∙ all_and_one_more test before call passes ∙ earlier
+
+  pub read_is_standard :
+      {size : ℕ} → UsesOnlyStreams before → Reads 0 size before after → UsesOnlyStreams after
+  read_is_standard earlier it =
+      one_more is_standard it.call it.is_next
+        (ap (◌|| (is_transfer "write" 1 it.call || is_transfer "write" 2 it.call)) (is_a_read it))
+        earlier
+
+  pub write_is_standard : {bytes : List ℕ}
+      → UsesOnlyStreams before
+      → Writes 1 bytes before after
+      → UsesOnlyStreams after
+  write_is_standard earlier it =
+      let passes =
+        ap (λ own. is_transfer "read" 0 it.call || (own || is_transfer "write" 2 it.call))
+          (is_a_write it)
+        ∙ or_true _ in
+      one_more is_standard it.call it.is_next passes earlier
+
+  pub report_is_standard : {bytes : List ℕ}
+      → UsesOnlyStreams before
+      → Writes 2 bytes before after
+      → UsesOnlyStreams after
+  report_is_standard earlier it =
+      let writes = ap (is_transfer "write" 1 it.call ||◌) (is_a_write it) ∙ or_true _ in
+      one_more is_standard it.call it.is_next
+        (ap (is_transfer "read" 0 it.call ||◌) writes ∙ or_true _) earlier
+
+  succeeds : {count : ℕ} (call : Exchange)
+      → before ++ [ call ] ≡ after
+      → call.result ≡ pos count
+      → NoneFailed before
+      → NoneFailed after
+  succeeds call is_next is =
+      one_more has_succeeded call is_next λ i. has_succeeded (record call { result = is i })
+
+  mod _ {E : Type 0} {error : ℕ → E} {result : Result ℕ E} {count : ℕ}
+      (is_ok : result ≡ Ok count) where
+    pub was_read : {size : ℕ} {input buffer : List ℕ}
+        → Moved input [] before
+        → (it : Reads 0 size before after) × StartsWith buffer it.call
+          × (result ≡ decode Ok (λ n. Err (error n)) it.call.result)
+        → Moved (input ++ take count buffer) [] after × (count ≡ 0 → HasEnded after)
+    was_read {input} {buffer} moved (it, starts, is) =
+        let gave = answered {error = error} it.call.result (sym is_ok ∙ is) in
+        let bytes = sym starts ∙ ap (λ n. take n buffer) (count_is it.call count gave) in
+        (record {
+          only_streams = read_is_standard moved.only_streams it;
+          none_failed = succeeds it.call it.is_next gave moved.none_failed;
+          reads = read_adds_input it ∙ λ i. moved.reads i ++ bytes i;
+          writes = read_adds_no_output it 1 ∙ append_nothing _ ∙ moved.writes;
+        },
+          λ is_zero. record {
+            earlier = before;
+            last = it.call;
+            later = [];
+            is_split = alone _ ∙ it.is_next;
+            is_read = is_a_read it;
+            is_empty = gave ∙ ap pos is_zero;
+            is_all = ap (bytes_in 0) (sym it.is_next);
+          })
+
+    pub was_written : {input output rest : List ℕ}
+        → Moved input output before
+        → HasEnded before
+        → (it : Writes 1 rest before after) × (result ≡ decode Ok
+              (λ n. Err (error n))
+              it.call.result)
+        → Moved input (output ++ take count rest) after × HasEnded after
+    was_written {rest} moved ended (it, is) =
+        let gave = answered {error = error} it.call.result (sym is_ok ∙ is) in
+        (record {
+          only_streams = write_is_standard moved.only_streams it;
+          none_failed = succeeds it.call it.is_next gave moved.none_failed;
+          reads = write_adds_no_input it 0 ∙ append_nothing _ ∙ moved.reads;
+          writes = write_adds_output it ∙ λ i.
+              moved.writes i ++ take (count_is it.call count gave i) rest;
+        },
+          record {
+            earlier = ended.earlier;
+            last = ended.last;
+            later = ended.later ++ [ it.call ];
+            is_split = joined _ ended.later _ ∙ ap (◌++ [ it.call ]) ended.is_split ∙ it.is_next;
+            is_read = ended.is_read;
+            is_empty = ended.is_empty;
+            is_all = write_adds_no_input it 0 ∙ append_nothing _ ∙ ended.is_all;
+          })

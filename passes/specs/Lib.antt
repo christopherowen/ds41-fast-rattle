@@ -1,0 +1,56 @@
+-- What `passes` claims of its system calls. Start at `Exits`.
+
+pub mod Streams
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.passes.specs.Streams use HasEnded, NoneFailed
+from Rattle.plan.specs use Every, Fits, Full, Sound, members, pending
+from Rattle.plan.types use Group, Limits
+from Rattle.std.specs.System.Io use Exchange, bytes_in, bytes_out
+from RattleGenerated.Prelude use cond, max, min
+from native.Bool use eqb
+from native.List use drop, length, take
+from std.Bool use Bool, false, not
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- The number that has its lowest byte at this offset.
+abbrev pub word : (offset : ℕ) → List ℕ → ℕ
+word offset bytes = of_little_endian (take 4 (drop offset bytes))
+
+-- How many tokens each slice has.
+abbrev pub chunks : List ℕ → List ℕ
+chunks (a ∷ b ∷ c ∷ d ∷ _ ∷ _ ∷ _ ∷ _ ∷ rest) = of_little_endian [ a, b, c, d ] ∷ chunks rest
+chunks _ = []
+
+-- Whether each slice must run alone.
+abbrev pub solo : List ℕ → List Bool
+solo (_ ∷ _ ∷ _ ∷ _ ∷ e ∷ f ∷ g ∷ h ∷ rest) = not (eqb (of_little_endian [ e, f, g, h ]) 0) ∷ solo rest
+solo _ = []
+
+abbrev pub encoded : List Group → List ℕ
+encoded [] = []
+encoded (group ∷ rest) =
+    little_endian 8 group.start ++ little_endian 8 group.count ++ little_endian 4 group.tokens
+      ++ little_endian 4 (cond group.batched 1 0) ++ encoded rest
+
+-- The output is a plan of the slices in the input: `plan`'s specs say what each part means.
+pub record Plans (input output : List ℕ) : Type 0 where
+  pub limits : Limits
+  pub groups : List Group
+  pub has_limits : 16 ≤ length input
+  pub is_chunk : limits.chunk ≡ word 0 input
+  pub is_batch : limits.batch ≡ min (word 0 input) (max 1 (word 4 input))
+  pub is_slice : limits.slice ≡ min limits.batch (max 1 (word 8 input))
+  pub exactly_once : members groups ≡ pending 0 (chunks (drop 16 input))
+  pub fits : Fits limits.chunk groups
+  pub sound : Every
+    (Sound limits (chunks (drop 16 input)) (solo (drop 16 input)) (not (eqb (word 12 input) 0))) groups
+  pub full : Every
+    (Full limits (chunks (drop 16 input)) (solo (drop 16 input)) (not (eqb (word 12 input) 0))) groups
+  pub is_output : output ≡ encoded groups
+
+-- If it succeeds, then it has read all its input, and written the whole plan of that.
+abbrev pub Exits : (status : ℕ) → List Exchange → Type 0
+Exits status calls =
+    status ≡ 0 → NoneFailed calls × HasEnded calls × Plans (bytes_in 0 calls) (bytes_out 1 calls)

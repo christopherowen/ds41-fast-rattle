@@ -1,0 +1,4 @@
+passes ..
+plan ../../plan
+std library/std
+core library/core

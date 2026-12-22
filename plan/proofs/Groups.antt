@@ -1,0 +1,150 @@
+-- Facts about groups and pending slices, by induction on their lists.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], drop, false, length, ltb, min, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, same_or_not
+from Rattle.plan.specs use Every, Fits, Full, NonZero, Shares, Sound, members, pending, run, span, tokens
+from Rattle.plan.types use Group, Limits
+from native.List use drop-drop, get_elem?, length-drop, length-take_of_le, take-add, take-append-drop
+from std.Logic use inl, inr
+from std.List use append_assoc
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub members-append : (front back : List Group) → members (front ++ back) ≡ members front ++ members back
+members-append [] _ = refl
+members-append (group ∷ rest) back = grind (append_assoc, members-append rest back)
+
+pub fits-append : (limit : ℕ) (front back : List Group) → Fits limit front → Fits limit back → Fits limit (front ++ back)
+fits-append _ [] _ _ those = those
+fits-append limit (_ ∷ rest) back (this, these) those = (this, fits-append limit rest back these those)
+
+pub nonzero-append : (front back : List ℕ) → NonZero front → NonZero back → NonZero (front ++ back)
+nonzero-append [] _ _ those = those
+nonzero-append (_ ∷ rest) back (this, these) those = (this, nonzero-append rest back these those)
+
+pub pending-append : (index : ℕ) (front back : List ℕ)
+    → pending index (front ++ back) ≡ pending index front ++ pending (index + length front) back
+pending-append index [] back = grind
+pending-append index (chunk ∷ rest) back = grind (append_assoc, pending-append (index + 1) rest back)
+
+-- With no empty slice among them, the pending ones are all of them.
+pub pending-span : (index : ℕ) (chunks : List ℕ) → NonZero chunks → pending index chunks ≡ span index (length chunks)
+pending-span _ [] _ = refl
+pending-span index (chunk ∷ rest) (this, these) = grind (pending-span (index + 1) rest these)
+
+-- The steps of `group_prefill`: an empty slice, one that runs alone, and a batch.
+
+pub pending-skip : (chunks : List ℕ) (index : ℕ) → get_elem? chunks index ≡ some 0
+    → pending index (drop index chunks) ≡ pending (index + 1) (drop (index + 1) chunks)
+pending-skip chunks index here = grind (drop_next chunks index here)
+
+pub pending-one : (chunks : List ℕ) (index : ℕ) {chunk : ℕ} → get_elem? chunks index ≡ some chunk → 0 < chunk
+    → pending index (drop index chunks) ≡ span index 1 ++ pending (index + 1) (drop (index + 1) chunks)
+pending-one chunks index here some_tokens = grind (drop_next chunks index here, some_tokens)
+
+pub pending-batch : (chunks : List ℕ) (from end : ℕ) → from ≤ end → end ≤ length chunks
+    → NonZero (take (end - from) (drop from chunks))
+    → pending from (drop from chunks) ≡ span from (end - from) ++ pending end (drop end chunks)
+pending-batch chunks from end forward within none_empty =
+    let batch = take (end - from) (drop from chunks) in
+    let size : length batch ≡ end - from =
+        length-take_of_le (end - from) (drop from chunks) (grind (length-drop from chunks, forward, within)) in
+    let rest : drop (end - from) (drop from chunks) ≡ drop end chunks =
+        drop-drop (end - from) from chunks ∙ ap (λ n. drop n chunks) (omega only forward) in
+    let split = pending-append from batch (drop (end - from) (drop from chunks)) in
+    let whole = take-append-drop (end - from) (drop from chunks) in
+    let all = pending-span from batch none_empty in
+    grind (size, rest, split, whole, all, forward)
+
+-- The steps of `batch_end`: the batch takes one more slice.
+
+take-next : (chunks : List ℕ) (from end : ℕ) {chunk : ℕ} → from ≤ end → get_elem? chunks end ≡ some chunk
+    → take (end + 1 - from) (drop from chunks) ≡ take (end - from) (drop from chunks) ++ [ chunk ]
+take-next chunks from end {chunk} forward here =
+    let rest : drop (end - from) (drop from chunks) ≡ chunk ∷ drop (end + 1) chunks =
+        drop-drop (end - from) from chunks ∙ ap (λ n. drop n chunks) (omega only forward) ∙ drop_next chunks end here in
+    ap (λ n. take n (drop from chunks)) (omega only forward)
+    ∙ take-add (end - from) 1 (drop from chunks)
+    ∙ ap (λ list. take (end - from) (drop from chunks) ++ take 1 list) rest
+
+pub nonzero-next : (chunks : List ℕ) (from end : ℕ) {chunk : ℕ} → from ≤ end → get_elem? chunks end ≡ some chunk
+    → 0 < chunk → NonZero (take (end - from) (drop from chunks)) → NonZero (take (end + 1 - from) (drop from chunks))
+nonzero-next chunks from end {chunk} forward here some_tokens none_empty =
+    subst NonZero (sym (take-next chunks from end forward here))
+      (nonzero-append (take (end - from) (drop from chunks)) [ chunk ] none_empty (some_tokens, tt))
+
+tokens-append : (limit : ℕ) (front back : List ℕ) → tokens limit (front ++ back) ≡ tokens limit front + tokens limit back
+tokens-append _ [] _ = grind
+tokens-append limit (_ ∷ rest) back = grind (tokens-append limit rest back)
+
+pub tokens-next : (limit : ℕ) (chunks : List ℕ) (from end : ℕ) {chunk : ℕ} → from ≤ end
+    → get_elem? chunks end ≡ some chunk
+    → tokens limit (take (end + 1 - from) (drop from chunks))
+        ≡ tokens limit (take (end - from) (drop from chunks)) + min chunk limit
+tokens-next limit chunks from end {chunk} forward here =
+    ap (tokens limit) (take-next chunks from end forward here)
+    ∙ grind (tokens-append limit (take (end - from) (drop from chunks)) [ chunk ])
+
+pub tokens-one : (limit : ℕ) (chunks : List ℕ) (index : ℕ) {chunk : ℕ} → get_elem? chunks index ≡ some chunk
+    → tokens limit (take 1 (drop index chunks)) ≡ min chunk limit
+tokens-one limit chunks index here = grind (drop_next chunks index here)
+
+pub run-here : (limit : ℕ) (chunks : List ℕ) (index : ℕ) {chunk : ℕ} → get_elem? chunks index ≡ some chunk
+    → run limit chunks index ≡ min chunk limit
+run-here limit (_ ∷ _) zero here = grind only here
+run-here limit (_ ∷ rest) (suc index) here = run-here limit rest index here
+run-here limit [] index here = absurd (grind only here)
+
+pub shares-one : (limits : Limits) (chunks : List ℕ) (solo : List Bool) (from : ℕ) → Shares limits chunks solo from
+    → (i : ℕ) → from ≤ i → i < from + 1 → Shares limits chunks solo i
+shares-one limits chunks solo from this i more less = subst (Shares limits chunks solo) (omega only (more, less)) this
+
+pub shares-next : (limits : Limits) (chunks : List ℕ) (solo : List Bool) (from end : ℕ)
+    → ((i : ℕ) → from ≤ i → i < end → Shares limits chunks solo i) → Shares limits chunks solo end
+    → (i : ℕ) → from ≤ i → i < end + 1 → Shares limits chunks solo i
+shares-next limits chunks solo from end these this i more less =
+    elim (same_or_not i end) [
+      inl same ↦ subst (Shares limits chunks solo) (sym same) this
+    | inr other ↦ these i more (omega only (less, other)) ]
+
+-- What `group_prefill` adds: a slice on its own, or a batch.
+
+every-append : (Holds : Group → Type 0) (front back : List Group) → Every Holds front → Every Holds back
+    → Every Holds (front ++ back)
+every-append Holds [] _ _ those = those
+every-append Holds (_ ∷ rest) back (this, these) those = (this, every-append Holds rest back these those)
+
+pub sound-append : (limits : Limits) (chunks : List ℕ) (solo : List Bool) (batching : Bool) (groups : List Group)
+    (group : Group) → Every (Sound limits chunks solo batching) groups → Sound limits chunks solo batching group
+    → Every (Sound limits chunks solo batching) (groups ++ [ group ])
+sound-append limits chunks solo batching groups group these this =
+    every-append (Sound limits chunks solo batching) groups [ group ] these (this, tt)
+
+pub full-append : (limits : Limits) (chunks : List ℕ) (solo : List Bool) (batching : Bool) (groups : List Group)
+    (group : Group) → Every (Full limits chunks solo batching) groups → Full limits chunks solo batching group
+    → Every (Full limits chunks solo batching) (groups ++ [ group ])
+full-append limits chunks solo batching groups group these this =
+    every-append (Full limits chunks solo batching) groups [ group ] these (this, tt)
+
+pub sound-one : (limits : Limits) (chunks : List ℕ) (solo : List Bool) (batching : Bool) (index : ℕ) {chunk : ℕ}
+    → get_elem? chunks index ≡ some chunk
+    → Sound limits chunks solo batching (record { start = index; count = 1; tokens = min chunk limits.chunk; batched = false })
+sound-one limits chunks solo batching index here =
+    (omega, sym (tokens-one limits.chunk chunks index here), refl, λ many. absurd (omega only many))
+
+pub sound-batch : (limits : Limits) (chunks : List ℕ) (solo : List Bool) (index end sum : ℕ) → index < end
+    → sum ≡ tokens limits.chunk (take (end - index) (drop index chunks)) → sum ≤ limits.batch
+    → ((i : ℕ) → index ≤ i → i < end → Shares limits chunks solo i)
+    → Sound limits chunks solo true
+        (record { start = index; count = end - index; tokens = sum; batched = ltb 1 (end - index) })
+sound-batch limits chunks solo index end sum forward sums within shares =
+    (omega only forward, sums, refl, λ _. (refl, within, λ i more less. shares i more (omega only (less, forward))))
+
+pub full-batch : (limits : Limits) (chunks : List ℕ) (solo : List Bool) (index end sum : ℕ) (batched : Bool) → index < end
+    → (Shares limits chunks solo end → limits.batch < sum + run limits.chunk chunks end)
+    → Full limits chunks solo true (record { start = index; count = end - index; tokens = sum; batched = batched })
+full-batch limits chunks solo index end sum batched forward full _ _ =
+    let after : end ≡ index + (end - index) = omega only forward in
+    subst (λ at. Shares limits chunks solo at → limits.batch < sum + run limits.chunk chunks at) after full

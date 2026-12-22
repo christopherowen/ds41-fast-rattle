@@ -1,0 +1,40 @@
+-- The loops of `streams` are Rattle's, from `compiler/cli/verified`: Copyright 2026 Anthropic PBC, Apache-2.0.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.passes.crate.given as given
+from Rattle.passes.specs use chunks, encoded, solo
+from Rattle.passes.specs.Streams use HasEnded, Moved, UsesOnlyStreams
+from RattleGenerated.Prelude use ◌≤◌
+from native.List use drop, length, take
+from std.List use [], ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub read_slices {𝓁} : given.read_slices-given {𝓁, _}
+read_slices = record {
+  loop-rest = λ now.
+      (now.chunks ++ chunks now.rest.now ≡ chunks now.bytes.now)
+      × (now.solo ++ solo now.rest.now ≡ solo now.bytes.now);
+}
+
+abbrev pub encode {𝓁} : given.encode-given {𝓁, _}
+encode = record {
+  loop-index = λ now.
+      (now.index ≤ length now.groups.now)
+      × (now.bytes ++ encoded (drop now.index now.groups.now) ≡ encoded now.groups.now);
+}
+
+abbrev pub streams-read_input {𝓁} : given.streams-read_input-given {𝓁, _}
+streams-read_input = record {
+  loop-buffer = λ now. Moved now.input [] now.io.now × (length now.buffer ≡ 65536);
+}
+
+abbrev pub streams-write_output {𝓁} : given.streams-write_output-given {𝓁, _}
+streams-write_output = record {
+  loop-rest = λ now.
+      (done : _) × (done ++ now.rest.now ≡ now.args.output.now)
+      × (Moved now.args.input.now done now.io.now × HasEnded now.io.now);
+}
+
+abbrev pub streams-report {𝓁} : given.streams-report-given {𝓁, _}
+streams-report = record { loop-text = λ now. UsesOnlyStreams now.io.now }

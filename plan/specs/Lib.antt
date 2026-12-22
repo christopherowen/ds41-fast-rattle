@@ -1,0 +1,71 @@
+-- What the planner's contracts mean.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, drop, eqb, false, ltb, min, take, true, ℕ, ⊤, ◌*◌, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.plan.types use Group, Limits
+from native.List use get_or
+
+-- The pages that hold this many entries, at 64 to a page.
+abbrev pub pages : ℕ → ℕ
+pages entries = (entries + 63) / 64
+
+-- The pool's pages: 5/2 entries for each token, and a spare page for each of a slot's 4 sources.
+abbrev pub pool_pages : ℕ → ℕ → ℕ
+pool_pages slots tokens = pages ((5 * tokens + 1) / 2) + slots * 4
+
+-- first, first + 1, ..
+abbrev pub span : ℕ → ℕ → List ℕ
+span _ zero = []
+span first (suc count) = first ∷ span (first + 1) count
+
+-- The slices that these groups run, in the order that they run them.
+abbrev pub members : List Group → List ℕ
+members [] = []
+members (group ∷ rest) = span group.start group.count ++ members rest
+
+-- The slices that have tokens to run. The first one is number `index`.
+abbrev pub pending : ℕ → List ℕ → List ℕ
+pending _ [] = []
+pending index (chunk ∷ rest) = cond (eqb chunk 0) [] [ index ] ++ pending (index + 1) rest
+
+abbrev pub Fits : ℕ → List Group → Type 0
+Fits _ [] = ⊤
+Fits limit (group ∷ rest) = (group.tokens ≤ limit) × Fits limit rest
+
+abbrev pub NonZero : List ℕ → Type 0
+NonZero [] = ⊤
+NonZero (chunk ∷ rest) = (0 < chunk) × NonZero rest
+
+-- The tokens that these slices run. None runs more than a chunk may have.
+abbrev pub tokens : ℕ → List ℕ → ℕ
+tokens _ [] = 0
+tokens limit (chunk ∷ rest) = min chunk limit + tokens limit rest
+
+-- What slice number `index` runs, or 0 past the last.
+abbrev pub run : ℕ → List ℕ → ℕ → ℕ
+run limit chunks index = min (get_or chunks index 0) limit
+
+-- Slice number `index` may share a pass.
+abbrev pub Shares : Limits → List ℕ → List Bool → ℕ → Type 0
+Shares limits chunks solo index =
+    (0 < run limits.chunk chunks index) × (run limits.chunk chunks index ≤ limits.slice) × (get_or solo index false ≡ false)
+
+-- A group counts its slices' tokens. Slices run together only if each may, and all of them fit a batch.
+abbrev pub Sound : Limits → List ℕ → List Bool → Bool → Group → Type 0
+Sound limits chunks solo batching group =
+    (0 < group.count)
+    × (group.tokens ≡ tokens limits.chunk (take group.count (drop group.start chunks)))
+    × (group.batched ≡ ltb 1 group.count)
+    × (1 < group.count → (batching ≡ true) × (group.tokens ≤ limits.batch)
+        × ((i : ℕ) → group.start ≤ i → i < group.start + group.count → Shares limits chunks solo i))
+
+-- No pass ends early: if the next slice may share too, then it is too large for what is left of the batch.
+abbrev pub Full : Limits → List ℕ → List Bool → Bool → Group → Type 0
+Full limits chunks solo batching group =
+    batching ≡ true → Shares limits chunks solo group.start → Shares limits chunks solo (group.start + group.count)
+    → limits.batch < group.tokens + run limits.chunk chunks (group.start + group.count)
+
+abbrev pub Every : (Group → Type 0) → List Group → Type 0
+Every _ [] = ⊤
+Every Holds (group ∷ rest) = Holds group × Every Holds rest
