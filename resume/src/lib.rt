@@ -1,0 +1,236 @@
+//! Where a prompt goes on when it shares a prefix with a slot that still has its pages.
+//!
+//! Ports of `Provenance`, `plan_strict`, `plan_cone` and `plan_best` in `include/ds41_prefix_resume.hpp`.
+//! There, comments argue that enough rows run again for the rest to be exact. Here that is `specs.Reuses`,
+//! and each plan is proved to meet it.
+
+#![targets("x86_64-linux")]
+
+/// What all ranks and all prompts have in common.
+#[derive(Drop)]
+pub struct Engine {
+    /// The most rows of a chunk.
+    pub chunk: u32,
+    /// From this many rows on, the ranks share a chunk's rows.
+    pub parallel_rows: u32,
+    /// From this many rows on, two halves of a chunk take turns.
+    pub paired_rows: u32,
+    /// From this many rows on, the wide MoE kernels run.
+    pub wide_rows: u32,
+}
+
+/// A chunk that a slot has run.
+#[derive(Drop)]
+pub struct Piece {
+    pub start: u32,
+    pub rows: u32,
+    /// How long its prompt is in all.
+    pub prompt: u32,
+    /// Whether it ran a full chunk's kernels although it has at most 1024 rows.
+    pub small_as_full: bool,
+}
+
+/// Which of a slot's entries are those of a prompt that reuses nothing: `Provenance`.
+#[derive(Drop)]
+pub struct Proven {
+    /// Entries before this one come from the very chunks that such a prompt runs.
+    pub same_chunks: u32,
+    /// Entries before this one come from chunks that ran a full chunk's kernels.
+    pub same_class: u32,
+    /// Whether `same_chunks` can't grow any more.
+    pub frozen: bool,
+}
+
+#[derive(Drop)]
+pub struct Case {
+    /// How many tokens the prompt has.
+    pub prompt: u32,
+    /// How many of them, from the first on, are also the slot's.
+    pub shared: u32,
+    /// How many tokens the slot has.
+    pub held: u32,
+    pub proven: Proven,
+}
+
+/// A slot keeps its entries before `kept`, and computes from `start` on. Its first chunk has `first` rows.
+#[derive(Drop)]
+pub struct Plan {
+    pub start: u32,
+    pub kept: u32,
+    pub first: u32,
+}
+
+#[total]
+fn smaller(a: u32, b: u32) -> u32
+    ensures { result ≡ min a b }
+{
+    if a < b { a } else { b }
+}
+
+#[total]
+fn floor_to(value: u32, step: u32) -> u32
+    requires { 0 < step }
+    ensures { result ≡ specs.floor step value }
+{
+    value - value % step
+}
+
+#[total]
+fn runs_like_full(engine: &Engine, rows: u32) -> bool
+    ensures { result ≡ true ↔ specs.Same engine.now rows }
+{
+    (rows > 1024) == (engine.chunk > 1024)
+        && (rows >= engine.parallel_rows) == (engine.chunk >= engine.parallel_rows)
+        && (rows >= engine.paired_rows) == (engine.chunk >= engine.paired_rows)
+        && (rows >= engine.wide_rows) == (engine.chunk >= engine.wide_rows)
+}
+
+#[total]
+fn is_usable(engine: &Engine, case: &Case) -> bool
+    ensures { result ≡ true ↔ specs.Usable engine.now case.now }
+{
+    engine.chunk >= 2688 && engine.chunk % 128 == 0 && case.shared <= case.prompt && case.shared <= case.held
+}
+
+/// The least replay for which every row that counts is exact.
+#[total]
+pub fn plan_near(engine: &Engine, case: &Case) -> Option<Plan>
+    requires fits { (engine.now.chunk < 2 ^ 31) × (case.now.prompt < 2 ^ 31) }
+    ensures best { specs.Best (specs.Near engine.now case.now) result }
+    ensures exact { (plan : _) → result ≡ Some plan → specs.Reuses case.now.shared case.now.prompt plan }
+{
+    if !is_usable(engine, case) {
+        return None;
+    }
+    let most = floor_to(smaller(case.shared, case.proven.same_class), 128);
+    if most < 2540 || case.prompt < 5100 {
+        return None;
+    }
+    let mut start = floor_to(smaller(most - 2540, case.prompt - 5100), 128);
+    while start >= 128 {
+        let place = floor_to(start, engine.chunk);
+        let end = smaller(place + engine.chunk, case.prompt);
+        let kept = smaller(most, floor_to(end, 128));
+        // The C++ also tests that this chunk has more than 1024 rows, and that the chunk with its rows in a
+        // prompt that reuses nothing runs the same kernels. Both follow.
+        if start + 2540 <= kept && runs_like_full(engine, end - start) {
+            return Some(Plan { start, kept, first: end - start });
+        }
+        start -= 128;
+    }
+    None
+}
+
+/// The least replay that runs the very chunks of a prompt that reuses nothing.
+#[total]
+pub fn plan_strict(engine: &Engine, case: &Case) -> Option<Plan>
+    requires fits { (engine.now.chunk < 2 ^ 31) × (case.now.prompt < 2 ^ 31) }
+    ensures best { specs.Best (specs.Strict engine.now case.now) result }
+    ensures exact { (plan : _) → result ≡ Some plan → specs.Reuses case.now.shared case.now.prompt plan }
+{
+    if !is_usable(engine, case) {
+        return None;
+    }
+    let shared = floor_to(case.shared, 128);
+    let chunk = engine.chunk;
+    if shared < 2560 || case.proven.same_chunks < chunk || case.prompt < chunk + 2560 {
+        return None;
+    }
+    let latest = smaller(shared - 2560, smaller(case.proven.same_chunks - chunk, case.prompt - 2560 - chunk));
+    let start = floor_to(latest, chunk);
+    if start == 0 {
+        return None;
+    }
+    Some(Plan { start, kept: smaller(shared, start + chunk), first: chunk })
+}
+
+/// The plan that computes the fewest rows again, of both kinds.
+#[total]
+pub fn plan(engine: &Engine, case: &Case) -> Option<Plan>
+    requires fits { (engine.now.chunk < 2 ^ 31) × (case.now.prompt < 2 ^ 31) }
+    ensures best { specs.Chosen engine.now case.now result }
+    ensures exact { (plan : _) → result ≡ Some plan → specs.Reuses case.now.shared case.now.prompt plan }
+{
+    let near = plan_near(engine, case);
+    let strict = plan_strict(engine, case);
+    match (near, strict) {
+        (Some(near), Some(strict)) => Some(if strict.start > near.start { strict } else { near }),
+        (Some(near), None) => Some(near),
+        (None, strict) => strict,
+    }
+}
+
+impl Proven {
+    /// Nothing is known of an empty slot.
+    #[total]
+    pub fn new() -> Proven
+        ensures { (engine : _) → specs.Knows engine result [] }
+    {
+        Proven { same_chunks: 0, same_class: 0, frozen: false }
+    }
+
+    /// The slot goes on after `length` tokens, from a checkpoint or after a cut.
+    #[total]
+    pub fn go_on_after(&mut self, engine: &Engine, length: u32)
+        requires some_chunk { 0 < engine.now.chunk }
+        ensures knows { (history : _) → specs.Knows engine.now self.old history → specs.Knows engine.now self.new history }
+        ensures class { self.new.same_class ≡ min self.old.same_class length }
+        ensures chunks { self.new.same_chunks ≡ min self.old.same_chunks (specs.floor engine.now.chunk length) }
+        ensures freezes { self.new.frozen ≡ true }
+    {
+        self.same_class = smaller(self.same_class, length);
+        self.same_chunks = smaller(self.same_chunks, floor_to(length, engine.chunk));
+        self.frozen = true;
+    }
+
+    /// The slot has run a piece.
+    #[total]
+    pub fn add(&mut self, engine: &Engine, piece: &Piece)
+        requires some_chunk { 0 < engine.now.chunk }
+        requires some_rows { 0 < piece.now.rows }
+        requires fits { piece.now.start + piece.now.rows < 2 ^ 32 }
+        ensures knows {
+            (history : _) → specs.Knows engine.now self.old history → specs.Knows engine.now self.new (piece.now ∷ history)
+        }
+        ensures class { specs.class_after engine.now piece.now self.old.same_class self.new.same_class }
+        ensures chunks {
+            specs.chunks_after engine.now piece.now self.old.frozen self.old.same_chunks self.new.same_chunks
+        }
+        ensures stays { self.new.frozen ≡ self.old.frozen }
+    {
+        let end = piece.start + piece.rows;
+        let is_full = if piece.rows > 1024 { runs_like_full(engine, piece.rows) } else { piece.small_as_full };
+        self.same_class = known_after(self.same_class, piece.start, end, is_full, is_full);
+        let is_whole = is_whole(engine, piece);
+        self.same_chunks = known_after(self.same_chunks, piece.start, end, is_whole, is_whole && !self.frozen);
+    }
+}
+
+#[total]
+fn is_whole(engine: &Engine, piece: &Piece) -> bool
+    requires some_chunk { 0 < engine.now.chunk }
+    requires fits { piece.now.start + piece.now.rows < 2 ^ 32 }
+    ensures { result ≡ true ↔ specs.Whole engine.now piece.now }
+{
+    let end = piece.start + piece.rows;
+    piece.start % engine.chunk == 0
+        && piece.rows == engine.chunk
+        && piece.prompt >= end
+        && piece.prompt - end >= 2560
+}
+
+/// How far a property is known to hold after a piece at `start..end` that has it or not.
+#[total]
+fn known_after(before: u32, start: u32, end: u32, holds: bool, may_grow: bool) -> u32
+    ensures lost { holds ≡ false → result ≡ min before start }
+    ensures grows { holds ≡ true → may_grow ≡ true → start ≤ before → result ≡ max before end }
+    ensures stays { holds ≡ true → (may_grow ≡ false) ⊎ (before < start) → result ≡ before }
+{
+    if !holds {
+        smaller(before, start)
+    } else if may_grow && start <= before && end > before {
+        end
+    } else {
+        before
+    }
+}

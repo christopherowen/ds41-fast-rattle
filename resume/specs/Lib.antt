@@ -1,0 +1,133 @@
+-- When a prompt may go on from pages that another one computed, and why its entries are then those that it
+-- would have computed itself. Start at `Reuses`.
+
+from Prim.Native.Nat use suc
+from Rattle.resume.types use Case, Engine, Piece, Plan, Proven
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, leb, ltb, max, min, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌%◌, ◌∷◌,
+    ◌≡◌, ◌≤◌
+from std.Logic use ◌⊎◌
+
+-- ## Which rows are exact
+
+-- A slot goes on at `start` with empty windows. It keeps the entries of the positions before `kept`, and
+-- computes all later ones. This says that a row's input to a layer is the one it has when nothing is reused.
+--
+-- A layer reads the inputs of its row and of the 127 before it. It also reads the entries of all positions up
+-- to its row, which come from its own input or from an earlier layer's.
+pub data Exact (start kept : ℕ) : (layer row : ℕ) → Type 0 where
+  embedded : {row : ℕ} → start ≤ row → Exact start kept 0 row
+  attended : {layer row : ℕ}
+      → ((other : ℕ) → row ≤ other + 127 → other ≤ row → Exact start kept layer other)
+      → ((source position : ℕ) → source ≤ layer → kept ≤ position → position ≤ row
+          → Exact start kept source position)
+      → Exact start kept (suc layer) row
+
+-- What a plan is for. Entries are written from the input of layer 20 or of an earlier one. The layers after 20
+-- run on the last 2541 rows of the prompt only.
+pub record Reuses (shared prompt : ℕ) (plan : Plan) : Type 0 where
+  pub kept_are_shared : plan.kept ≤ shared
+  pub entries : (layer position : ℕ) → layer ≤ 20 → plan.kept ≤ position → Exact plan.start plan.kept layer position
+  pub last_rows : (row : ℕ) → prompt ≤ row + 2541 → Exact plan.start plan.kept 20 row
+  -- An entry has two or more positions, and a page 64 entries.
+  pub starts_a_page : plan.start % 128 ≡ 0
+  pub ends_a_page : plan.kept % 128 ≡ 0
+
+-- ## Which kernels a chunk runs
+
+-- The kernels change at these counts of rows, and other kernels may round differently.
+abbrev pub class : Engine → (rows : ℕ) → List Bool
+class engine rows =
+    [ ltb 1024 rows, leb engine.parallel_rows rows, leb engine.paired_rows rows, leb engine.wide_rows rows ]
+
+abbrev pub Same : Engine → (rows : ℕ) → Type 0
+Same engine rows = class engine rows ≡ class engine engine.chunk
+
+-- A small chunk can run a full one's kernels too, if it is told to.
+abbrev pub Full : Engine → Piece → Type 0
+Full engine piece =
+    ((1024 < piece.rows) × Same engine piece.rows) ⊎ ((piece.rows ≤ 1024) × (piece.small_as_full ≡ true))
+
+-- ## What is known of a slot's entries
+
+-- The latest piece that wrote this position, where the latest is first.
+abbrev pub writer : List Piece → (position : ℕ) → Option Piece
+writer [] _ = None
+writer (piece ∷ earlier) position =
+    cond (leb piece.start position && ltb position (piece.start + piece.rows)) (Some piece) (writer earlier position)
+
+-- A whole chunk at its place, which isn't the prompt's last and which the last layers' cut doesn't touch.
+pub record Whole (engine : Engine) (piece : Piece) : Type 0 where
+  pub at_its_place : piece.start % engine.chunk ≡ 0
+  pub is_whole : piece.rows ≡ engine.chunk
+  pub not_last : piece.start + piece.rows + 2560 ≤ piece.prompt
+
+-- What holds of a slot that has run these pieces.
+pub record Knows (engine : Engine) (proven : Proven) (history : List Piece) : Type 0 where
+  pub same_class : (position : ℕ) → position < proven.same_class
+      → (piece : Piece) × (writer history position ≡ Some piece) × Full engine piece
+  pub same_chunks : (position : ℕ) → position < proven.same_chunks
+      → (piece : Piece) × (writer history position ≡ Some piece) × Whole engine piece
+
+-- A piece that ran other kernels ends what is known where it starts. One that ran a full chunk's adds to it,
+-- unless it leaves a gap.
+abbrev pub class_after : Engine → Piece → (before after : ℕ) → Type 0
+class_after engine piece before after =
+    ((Full engine piece → ⊥) → after ≡ min before piece.start)
+    × (Full engine piece → piece.start ≤ before → after ≡ max before (piece.start + piece.rows))
+    × (Full engine piece → before < piece.start → after ≡ before)
+
+abbrev pub chunks_after : Engine → Piece → (frozen : Bool) → (before after : ℕ) → Type 0
+chunks_after engine piece frozen before after =
+    ((Whole engine piece → ⊥) → after ≡ min before piece.start)
+    × (Whole engine piece → frozen ≡ false → piece.start ≤ before → after ≡ max before (piece.start + piece.rows))
+    × (Whole engine piece → (frozen ≡ true) ⊎ (before < piece.start) → after ≡ before)
+
+-- ## Plans
+
+abbrev pub floor : (step value : ℕ) → ℕ
+floor step value = value / step * step
+
+pub record Usable (engine : Engine) (case : Case) : Type 0 where
+  pub chunk : 2688 ≤ engine.chunk
+  pub whole_pages : engine.chunk % 128 ≡ 0
+  pub in_prompt : case.shared ≤ case.prompt
+  pub is_held : case.shared ≤ case.held
+
+-- From `start` on, the first chunk ends where a chunk ends when nothing is reused, so all later chunks are the
+-- same. The first one, the chunk that has its rows when nothing is reused, and a whole one run the same kernels.
+pub record Near (engine : Engine) (case : Case) (plan : Plan) : Type 0 where
+  pub usable : Usable engine case
+  pub not_first : 0 < plan.start
+  pub starts_a_page : plan.start % 128 ≡ 0
+  pub ends : plan.start + plan.first ≡ min (floor engine.chunk plan.start + engine.chunk) case.prompt
+  pub keeps : plan.kept ≡ min (floor 128 (min case.shared case.proven.same_class)) (floor 128 (plan.start + plan.first))
+  pub covers : plan.start + 2540 ≤ plan.kept
+  pub replays : plan.start + 5100 ≤ case.prompt
+  pub is_long : 1024 < plan.first
+  pub same : Same engine plan.first
+  pub same_as_cold : Same engine (min engine.chunk (case.prompt - floor engine.chunk plan.start))
+
+-- All chunks from `start` on are those that run when nothing is reused, and the kept entries of the first one
+-- come from the very same chunk.
+pub record Strict (engine : Engine) (case : Case) (plan : Plan) : Type 0 where
+  pub usable : Usable engine case
+  pub not_first : 0 < plan.start
+  pub at_its_place : plan.start % engine.chunk ≡ 0
+  pub is_whole : plan.first ≡ engine.chunk
+  pub same_chunks : plan.start + engine.chunk ≤ case.proven.same_chunks
+  pub not_last : plan.start + engine.chunk + 2560 ≤ case.prompt
+  pub covers : plan.start + 2560 ≤ floor 128 case.shared
+  pub keeps : plan.kept ≡ min (floor 128 case.shared) (plan.start + engine.chunk)
+
+-- The plan that computes the fewest rows again. The rest of it follows from its start.
+abbrev pub Best : (Plan → Type 0) → Option Plan → Type 0
+Best Fits None = (plan : Plan) → Fits plan → ⊥
+Best Fits (Some best) = Fits best × ((plan : Plan) → Fits plan → plan.start ≤ best.start)
+
+-- The one that computes fewer rows. If both compute the same, the near one.
+abbrev pub Chosen : (Engine) → Case → Option Plan → Type 0
+Chosen engine case None = Best (Near engine case) None × Best (Strict engine case) None
+Chosen engine case (Some best) =
+    (Best (Near engine case) (Some best) × ((plan : Plan) → Strict engine case plan → plan.start ≤ best.start))
+    ⊎ (Best (Strict engine case) (Some best) × ((plan : Plan) → Near engine case plan → plan.start < best.start))

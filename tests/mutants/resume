@@ -1,0 +1,59 @@
+        let end = smaller(place + engine.chunk, case.prompt);
+=>
+        let end = place + engine.chunk;
+----
+        if start + 2540 <= kept && runs
+=>
+        if start + 2412 <= kept && runs
+----
+        start -= 128;
+=>
+        start -= 256;
+----
+    let mut start = floor_to(smaller(most - 2540, case.prompt - 5100), 128);
+=>
+    let mut start = floor_to(smaller(most - 2540, case.prompt - 5228), 128);
+----
+    if most < 2540 || case.prompt < 5100 {
+=>
+    if most < 2540 || case.prompt < 6000 {
+----
+        && (rows >= engine.wide_rows) == (engine.chunk >= engine.wide_rows)
+=>
+
+----
+    let start = floor_to(latest, chunk);
+=>
+    let start = floor_to(latest, 128);
+----
+    Some(Plan { start, kept: smaller(shared, start + chunk), first: chunk })
+=>
+    Some(Plan { start, kept: shared, first: chunk })
+----
+        (Some(near), Some(strict)) => Some(if strict.start > near.start { strict } else { near }),
+=>
+        (Some(near), Some(strict)) => Some(if strict.start >= near.start { strict } else { near }),
+----
+        (Some(near), None) => Some(near),
+=>
+        (Some(_), None) => None,
+----
+        self.same_class = smaller(self.same_class, length);
+=>
+
+----
+        self.frozen = true;
+=>
+
+----
+        self.same_chunks = known_after(self.same_chunks, piece.start, end, is_whole, is_whole && !self.frozen);
+=>
+        self.same_chunks = known_after(self.same_chunks, piece.start, end, is_full, is_whole && !self.frozen);
+----
+        && piece.prompt - end >= 2560
+=>
+
+----
+    } else if may_grow && start <= before && end > before {
+=>
+    } else if may_grow && end > before {

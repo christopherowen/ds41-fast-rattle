@@ -1,0 +1,34 @@
+-- Why 2540 rows are enough before the first entry that is computed again, and 5100 before the prompt's end.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.resume.specs use Exact, Reuses, attended, embedded
+from Rattle.resume.types use Plan
+from RattleGenerated.Prelude use refl, ℕ, ◌*◌, ◌+◌, ◌≡◌, ◌≤◌, ◌%◌
+
+-- Each layer needs 127 rows more than the one before it. The bound is only what the recursion is on.
+upto : {start kept : ℕ} → start + 2540 ≤ kept → (bound layer row : ℕ) → layer ≤ bound → layer ≤ 20
+    → start + 127 * layer ≤ row → Exact start kept layer row
+upto _ _ zero row _ _ from_start = embedded (omega only from_start)
+upto _ zero (suc _) _ below _ _ = absurd (omega only below)
+upto far (suc bound) (suc layer) row below early from_start =
+    attended
+      (λ other near _. upto far bound layer other (omega only below) (omega only early)
+        (omega only (from_start, near)))
+      (λ source position before kept _. upto far bound source position (omega only (below, before))
+        (omega only (early, before)) (omega only (far, kept, early, before)))
+
+pub reuses : (shared prompt : ℕ) (plan : Plan)
+    → plan.kept ≤ shared
+    → plan.start + 2540 ≤ plan.kept
+    → plan.start + 5100 ≤ prompt
+    → plan.start % 128 ≡ 0
+    → plan.kept % 128 ≡ 0
+    → Reuses shared prompt plan
+reuses shared prompt plan inside far replays starts ends = record {
+  kept_are_shared = inside;
+  entries = λ layer position early kept.
+      upto far 20 layer position early early (omega only (far, early, kept));
+  last_rows = λ row last. upto far 20 20 row (omega only) (omega only) (omega only (replays, last));
+  starts_a_page = starts;
+  ends_a_page = ends;
+}

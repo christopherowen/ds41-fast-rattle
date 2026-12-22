@@ -1,0 +1,19 @@
+-- That what a plan computes again is enough.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.resume.crate.needs {𝓁} as goal
+from Rattle.resume.crate.proofs.Cone use reuses
+from Rattle.resume.crate.proofs.Floors use floor-pages
+
+pub plan_near-returns-then-runs_like_full-clause-exact :
+    goal.plan_near-returns-then-runs_like_full-clause-exact-goal
+plan_near-returns-then-runs_like_full-clause-exact it plan same =
+    grind only (same, it, reuses)
+
+pub plan_strict-returns-clause-exact : goal.plan_strict-returns-clause-exact-goal
+plan_strict-returns-clause-exact it plan same =
+    let usable = it.is_usable.ensures.value.0 it.if-not-is_usable.is in
+    let pages = floor-pages it.args.engine.now.chunk it.smaller-latest.result usable.whole_pages in
+    reuses _ _ plan (grind only (it, same)) (grind only (it, same, usable)) (grind only (it, same, usable))
+      (grind only (it, same, pages)) (grind only (it, same, usable, pages))

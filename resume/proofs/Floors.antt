@@ -1,0 +1,19 @@
+-- Rounding down to a multiple.
+
+from Prim.Native.Nat use zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌%◌, ◌≤◌
+from Rattle.resume.specs use floor
+from native.Nat use div-add-mod', div-mul-le_self, lt-div-mul-add, mul-mod
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+pub floor-le : (step value : ℕ) → floor step value ≤ value
+floor-le step value = div-mul-le_self value step
+
+pub floor-lt : {step : ℕ} (value : ℕ) → 0 < step → value < floor step value + step
+floor-lt value some = lt-div-mul-add some
+
+-- A multiple of a multiple.
+pub floor-pages : (step value : ℕ) → step % 128 ≡ 0 → floor step value % 128 ≡ 0
+floor-pages step value pages =
+    mul-mod (value / step) step 128
+    ∙ ap (λ left. value / step % 128 * left % 128) pages
+    ∙ omega
