@@ -235,6 +235,8 @@ fn readers_share_the_work() {
 }
 
 /// The kernel doesn't know this buffer. If a read into it never ends, then it must not be freed: the stand-in looks.
+/// But if the kernel is only too busy to take all reads, then those that it has can be cancelled, and the others never
+/// begin.
 #[test]
 fn another_buffer() {
     let folder = Folder::new("another");
@@ -242,8 +244,11 @@ fn another_buffer() {
     let mut reader = Reader::open(&folder.file(1024), &room).unwrap();
     let reads: Vec<_> = (0..1024).map(|page| Read { from: 4096 * (1023 - page), to: 4096 * page, len: 4096 }).collect();
     let is_well = reader.read(&reads, &other);
-    assert_eq!(is_well.is_err(), std::env::var("DISK_FAIL").is_ok_and(|fails| fails.starts_with("dead")));
-    assert_eq!(is_well.is_err(), reader.has_lost());
+    let fails = std::env::var("DISK_FAIL").unwrap_or_default();
+    // The failure may have hit the probe, and then the reader begins again.
+    println!("lost: {}, {}", reader.has_lost(), if is_well.is_ok() { "Ok" } else { "Err" });
+    assert!(is_well.is_ok() || !fails.is_empty());
+    assert_eq!(reader.has_lost(), fails.starts_with("dead"));
     if is_well.is_ok() {
         // SAFETY: the reads are over.
         let found = unsafe { bytes(&*other, 0..other.len()) };
@@ -251,6 +256,18 @@ fn another_buffer() {
             found.chunks(4096).zip(&reads).all(|(page, read)| page[..4] == ((read.from / 4096) as u32).to_ne_bytes())
         );
     }
+}
+
+/// Cancelling has to reach the fillers too.
+#[test]
+fn many_small_batches() {
+    let folder = Folder::new("small");
+    let room = room(1 << 20);
+    let mut reader = Reader::open(&folder.file(64), &room).unwrap();
+    let reads: Vec<_> = (0..9).map(|page| Read { from: 4096 * page, to: 4096 * page, len: 4096 }).collect();
+    let all_well = (0..4).all(|_| reader.read(&reads, &room).is_ok());
+    assert_eq!(all_well, std::env::var("DISK_FAIL").is_err());
+    assert!(!reader.has_lost());
 }
 
 #[test]

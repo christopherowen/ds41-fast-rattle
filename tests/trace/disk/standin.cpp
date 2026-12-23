@@ -12,7 +12,8 @@
 //   DISK_FAIL=WHAT:N   the Nth time something goes wrong. A call: `setup`, `register`, `mmap`, `enter`, `open`. A read of the ring:
 //                      `eio`, `short`, `twice` (two answers), `stranger` (an answer to nothing), `stuck` (no answer until it is
 //                      cancelled), `dead` (no answer ever, and the bytes come late). A call of `enter`: `partial` (it takes only
-//                      some requests), `intr`, `again`. And once the program says "begin": `pread`, `pwrite`, `fdatasync`, `half`
+//                      some requests), `intr`, `again`, `busy` (it takes some, one of which is stuck, and no more until
+//                      the program wants something cancelled). And once the program says "begin": `pread`, `pwrite`, `fdatasync`, `half`
 //                      (such a call does only half of it), `eintr`
 #include <cerrno>
 #include <cstdarg>
@@ -187,6 +188,8 @@ void take(Ring& ring, Request request) {
     ring.flying.push_back({request, fate});
 }
 
+bool g_busy = false;
+
 long enter(int fd, uint32_t submit, uint32_t wait, uint32_t flags, const void* extra, size_t extra_len) {
     const auto found = g_rings.find(fd);
     if (found == g_rings.end()) { errno = EBADF; return -1; }
@@ -196,6 +199,11 @@ long enter(int fd, uint32_t submit, uint32_t wait, uint32_t flags, const void* e
     if (timed && (extra_len != sizeof(Until) || !until || !until->time || until->least != 0)) { errno = EINVAL; return -1; }
     // How long is chance, but it is never more than 15 seconds and never less than one millisecond.
     if (timed && (until->time->tv_sec > 15 || (until->time->tv_sec == 0 && until->time->tv_nsec < 1000000))) wrong("a strange time");
+    if (submit > 0 && g_busy) {
+        const uint32_t last = (__atomic_load_n(ring.word(ring.found.asked.at[1]), __ATOMIC_ACQUIRE) - 1) & (ring.entries - 1);
+        g_busy = ring.requests[ring.word(ring.found.asked.at[6])[last]].opcode != 14;
+        if (g_busy) { usleep(1000); errno = EBUSY; return -1; }
+    }
     trace("enter submit=%u wait=%u flags=%x", submit, wait, flags);
     if (fails("intr")) { errno = EINTR; return -1; }
     if (fails("again")) { errno = below(2) ? EAGAIN : EBUSY; return -1; }
@@ -204,8 +212,8 @@ long enter(int fd, uint32_t submit, uint32_t wait, uint32_t flags, const void* e
     if (tail - *head > ring.entries) wrong("%u requests in a queue of %u", tail - *head, ring.entries);
     if (submit > tail - *head) wrong("%u requests asked for, but there are %u", submit, tail - *head);
     uint32_t count = std::min(submit, tail - *head);
-    const bool breaks = fails("enter");
-    if (count > 1 && (breaks || fails("partial") || (g_fail != "calm" && below(12) == 0))) count = 1 + uint32_t(below(count - 1));
+    const bool breaks = fails("enter"), gets_busy = count > 1 && fails("busy");
+    if (count > 1 && (breaks || gets_busy || fails("partial") || (g_fail != "calm" && below(12) == 0))) count = 1 + uint32_t(below(count - 1));
     else if (breaks) count = 0;
     std::vector<Request> taken;
     for (uint32_t i = 0; i < count; ++i) {
@@ -215,6 +223,7 @@ long enter(int fd, uint32_t submit, uint32_t wait, uint32_t flags, const void* e
     }
     __atomic_store_n(head, *head + count, __ATOMIC_RELEASE);
     for (const Request& request : taken) take(ring, request);
+    if (gets_busy) { ring.flying.back().fate = Fate::kStuck; ring.flying.back().request.fd = dup(ring.flying.back().request.fd); g_busy = true; }
     if (g_slow && ring.flying.size() % 8 != 0) usleep(1000);
     if (breaks) { errno = EIO; return -1; }
     // Some answers come on their own, and the kernel waits until there are enough.

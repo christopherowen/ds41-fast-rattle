@@ -31,6 +31,8 @@ decide which operation it asks for. SparkNet, the neighbour ring, and rings of t
 - **Every wait ends.** In the C++, `accept` and the reads from a socket while the ranks find each other have no limit.
   Here the whole start has 180 s.
 - **A wait for 5 s counts from the last thing that moved**, and not from the start of an operation.
+- **A link is set up once.** In the C++ the higher rank of a pair begins again up to 20 times, whatever went wrong. Here
+  only the connection of the sockets is tried again, and all ranks stop at once if one of them ends.
 - **The first fault stays.** The C++ ORs a new one onto it, and the codes aren't bits.
 - **Settings have to be the same on all ranks.** The C++ agrees on one of them without a word.
 - **What nobody asks for is refused**: the operations 2, 5, 9 and 13, the splits 4096 and 3840 into two waves, and sums
@@ -50,4 +52,6 @@ See `run.py` for the ways to run it.
 
 `layout.sh` there compares the header that the stand-in is built from with the real one of libibverbs.
 
-Not checked: a real card, ARM64, and any speed.
+The unit tests also passed as an ARM64 program, in an emulator.
+
+Not checked: a real card, a whole ring on ARM64, and any speed.

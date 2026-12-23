@@ -46,7 +46,8 @@ conversation stays, and how fast it is written belong to the engine.
   some of the requests, and lets calls fail. `run.py` there lets ds41-fast's readers and these do the same work, and
   compares every call, all bytes, all sums and the file.
 - `tests/files.rs` has what no script uses: who may open the file, room on the disk, wrong sums, the keep-alive reads,
-  and four readers at once. It runs with and without the stand-in.
+  and four readers at once. It runs with and without the stand-in. Without it, it also passed as an ARM64 program in an
+  emulator, with that computer's instructions for CRC32C.
 
 Not checked: `io_uring` of a real kernel, as the container that all of this ran in refuses it, a real disk that is slow
-with few reads, ARM64's instructions for CRC32C, and any speed.
+with few reads, and any speed.
