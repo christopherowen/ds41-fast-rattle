@@ -4,19 +4,24 @@ from RattleGenerated.Prelude use ThisTarget
 mod Steps ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.copies.specs use found_by
+from Rattle.copies.types use Copy
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.chances.types use Heat
 from Rattle.drafts.specs use
-    All_there, Each_few, Inside, Whole, block, count_of, deepest, depth_left, depth_of, depths, depths_from, drafting,
-    drafts_of, equal_part, flat, flat_all, flat_one, greater, is_drafter, lesser, means_of, most_of, next_source,
-    own_depth, picked, places_of, room_of, rows_of, source_of, sources_from, the_copy
+    All_there, Each_few, Each_most, Inside, Whole, added, all_chances, block, chances_for, chances_from, count_of,
+    deepest, depth_left, depth_of, depths, depths_from, drafting, drafts_of, equal_part, filled, flat, flat_all,
+    flat_one, greater, is_copy, is_drafter, lesser, matched_of, means_of, most_of, next_chance, next_source,
+    own_chance, own_depth, picked, places_of, room_of, rows_of, source_of, sources_from, the_copy
 from Rattle.drafts.types use Limits, Request, Source
-from Rattle.habits.specs use best_of, cap_of, choose, is_better, takes_all, time_at, tokens_at
+from Rattle.habits.specs use
+    best_of, cap_of, chance_at, chances_of, choose, is_better, part_of, takes_all, time_at, tokens_at
 from Rattle.habits.types use Outcome
-from RattleGenerated.Prelude use None, Some, ⊤, cond, leb
+from Rattle.shares.specs use Fair, lowest
+from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length
-from std.Bool use Bool, false, true, ◌&&◌
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 
@@ -31,6 +36,40 @@ pub or-found : (list : List ℕ) (at : ℕ) {one : ℕ} → get_elem? list at �
 or-found [] _ never = absurd (grind only never)
 or-found (_ ∷ _) zero found = grind only found
 or-found (_ ∷ rest) (suc at) found = or-found rest at found
+
+pub pick-one : {A : Type 0} {b : Bool} {x y : A} → b ≡ true → cond b x y ≡ x
+pick-one {x} {y} is-so = ap (λ b. cond b x y) is-so
+
+pub pick-two : {A : Type 0} {b : Bool} {x y : A} → b ≡ false → cond b x y ≡ y
+pick-two {x} {y} not-so = ap (λ b. cond b x y) not-so
+
+-- A loop has put one more into its list: what is there and what is still to come are still the whole.
+pub push-on : {A : Type 0} {old new rest rest-too all : List A} {one : A} → new ≡ old ++ (one ∷ [])
+    → rest ≡ one ∷ rest-too → old ++ rest ≡ all → new ++ rest-too ≡ all
+push-on {old} {rest-too} {one} is split before =
+    ap (λ l. l ++ rest-too) is ∙ append_assoc old (one ∷ []) rest-too ∙ ap (λ l. old ++ l) (sym split) ∙ before
+
+pub append-on : {A : Type 0} {old new own rest rest-too all : List A} → new ≡ old ++ own → rest ≡ own ++ rest-too
+    → old ++ rest ≡ all → new ++ rest-too ≡ all
+append-on {old} {own} {rest-too} is split before =
+    ap (λ l. l ++ rest-too) is ∙ append_assoc old own rest-too ∙ ap (λ l. old ++ l) (sym split) ∙ before
+
+pub some-same : {A : Type 0} {a b : A} → Some a ≡ Some b → a ≡ b
+some-same {a} same = ap (or-else a) same
+  where
+    or-else : {A : Type 0} → A → Option A → A
+    or-else other None = other
+    or-else _ (Some one) = one
+
+pub few-rows : (slots rows : ℕ) → slots ≤ lesser 64 rows → slots ≤ lesser 192 rows
+few-rows _ _ few = grind only few
+
+pub most-rows : (rows : ℕ) {used more : ℕ} → used + more ≤ lesser 192 rows → used ≤ 192
+most-rows rows few = grind only few
+
+pub added-none : (text tokens : List ℕ) → length tokens ≡ 0 → added text tokens ≡ text
+added-none _ [] _ = refl
+added-none _ (_ ∷ _) never = absurd (omega only never)
 
 -- ## Requests
 
@@ -192,8 +231,8 @@ copy-few request most =
     let found = found_by tokens tail in
     one (leb 1 most && leb 5 (length tokens) && leb 4 (length tail)) (eqb found.1 3) (length tokens - (found.0 + 1))
   where
-    one : (a b : Bool) (left : ℕ) {most from from-too matched : ℕ}
-        → (cond a
+    one : (a b : Bool) (left : ℕ) {most from matched : ℕ}
+        → (cond {A = Copy} a
             (cond b (record { from = 0; count = 0; matched = 0; })
               (record { from = from; count = Rattle.copies.specs.lesser left (Rattle.copies.specs.lesser most 8);
                         matched = matched; }))
@@ -214,8 +253,8 @@ source-few depth most request few =
         → count_of (cond a Source.Nothing (cond b (Source.Drafter depth)
             (Source.Copy (record { from = from; count = count; matched = matched; })))) ≤ most
     one true _ _ _ = omega only
-    one false true _ two = two
-    one false false one _ = one
+    one false true _ less = less
+    one false false less _ = less
 
 -- ## One slot after the other
 
@@ -293,6 +332,107 @@ sources-good limits slots used (depth ∷ rest) (request ∷ requests) (room, se
         (omega only long) (omega only small) in
     (ap suc as-long, omega only rows, (in-room limits.places count request own, inside), (eight, few))
 
+-- ## Loops over the slots
+
+pub length-both : {A : Type 0} (one two : List A) → length (one ++ two) ≡ length one + length two
+length-both [] two = sym (plain (length two))
+length-both (_ ∷ rest) two = let more = length-both rest two in omega only more
+
+pub length-next : {A : Type 0} {old new : List A} {one : A} {n next : ℕ} → new ≡ old ++ (one ∷ []) → length old ≡ n
+    → next ≡ n + 1 → length new ≡ next
+length-next {old} {one} is long more =
+    let both = length-both old (one ∷ []) in
+    ap length is ∙ omega only (both, long, more)
+
+pub length-drop : {A : Type 0} (list : List A) (at : ℕ) → length (drop at list) ≡ length list - at
+length-drop [] zero = refl
+length-drop [] (suc _) = omega only
+length-drop (_ ∷ _) zero = omega only
+length-drop (_ ∷ rest) (suc at) = let more = length-drop rest at in omega only more
+
+pub drop-next : {A : Type 0} (list : List A) (at : ℕ) {one : A} {next : ℕ} → get_elem? list at ≡ Some one
+    → next ≡ at + 1 → drop at list ≡ one ∷ drop next list
+drop-next list at {one} found more = drop_next list at found ∙ ap (λ n. one ∷ drop n list) (sym more)
+
+pub picked-on : (all : List Request) (who : List ℕ) (at : ℕ) {slot next : ℕ} {request : Request}
+    → get_elem? who at ≡ Some slot → get_elem? all slot ≡ Some request → next ≡ at + 1
+    → picked all (drop at who) ≡ request ∷ picked all (drop next who)
+picked-on all who at {request} found is more =
+    picked-next all who at found is ∙ ap (λ n. request ∷ picked all (drop n who)) (sym more)
+
+pub picked-end : (all : List Request) (who : List ℕ) (at : ℕ) → length who ≤ at → picked all (drop at who) ≡ []
+picked-end all who at few = ap (picked all) (drop-all who at few)
+
+-- The drafter's depth for each slot has room.
+pub own-fits : (all : List Request) (who : List ℕ) (limits : Limits) (slots means turn index at : ℕ) {slot own : ℕ}
+    {request : Request} → All_there all who → get_elem? who at ≡ Some slot → get_elem? all slot ≡ Some request
+    → get_elem? (depths_from slots means limits turn index (picked all who)) at ≡ Some own
+    → (own ≤ room_of limits.places request) × (own ≤ 7)
+own-fits all [] _ _ _ _ _ _ _ never _ _ = absurd (grind only never)
+own-fits all (one ∷ rest) limits slots means turn index zero {slot} {own} {request} there found is known =
+    let same : one ≡ slot = grind only found in
+    let whole : get_elem? all one ≡ Some request = ap (get_elem? all) same ∙ is in
+    let list : picked all (one ∷ rest) ≡ request ∷ picked all rest =
+        ap (λ o. Rattle.drafts.specs.with_picked o (picked all rest)) whole in
+    let first : Some (depth_of slots means limits turn index request) ≡ Some own =
+        ap (λ l. get_elem? (depths_from slots means limits turn index l) 0) (sym list) ∙ known in
+    let (room, seven, _) = depths-room slots means limits turn index (request ∷ []) in
+    subst (λ n. (n ≤ room_of limits.places request) × (n ≤ 7)) (inside first) (room, seven)
+  where
+    inside : {a b : ℕ} → Some a ≡ Some b → a ≡ b
+    inside is = grind only is
+own-fits all (one ∷ rest) limits slots means turn index (suc at) {slot} {own} {request} there found is known =
+    let (other, whole, _) = there-at all (one ∷ rest) 0 there refl in
+    let list : picked all (one ∷ rest) ≡ other ∷ picked all rest =
+        ap (λ o. Rattle.drafts.specs.with_picked o (picked all rest)) whole in
+    own-fits all rest limits slots means turn (suc index) at there.1 found is
+      (ap (λ l. get_elem? (depths_from slots means limits turn index l) (suc at)) (sym list) ∙ known)
+
+pub depth-few : (all : List Request) (who : List ℕ) (limits : Limits) (turn at : ℕ) {own : ℕ} → All_there all who
+    → get_elem? (depths all who limits turn) at ≡ Some own → own ≤ 7
+depth-few all who limits turn at there found =
+    let requests = picked all who in
+    room-seven limits.places requests (depths all who limits turn) at
+      (depths-room (length who) (means_of requests) limits turn 0 requests)
+      (depths-length (length who) (means_of requests) limits turn 0 requests) found
+
+pub ahead-few : (all : List Request) (who : List ℕ) (limits : Limits) (turn at : ℕ) → All_there all who
+    → length who ≤ 64 → rows_of (drop at (depths all who limits turn)) ≤ 512
+ahead-few all who limits turn at there few =
+    let requests = picked all who in
+    let found = depths all who limits turn in
+    let long = depths-length (length who) (means_of requests) limits turn 0 requests in
+    let most = rows-most limits.places requests found
+        (depths-room (length who) (means_of requests) limits turn 0 requests) long in
+    omega only (less found at, most, long, picked-length all who there, few)
+  where
+    less : (list : List ℕ) (at : ℕ) → rows_of (drop at list) ≤ rows_of list
+    less [] zero = omega only
+    less [] (suc _) = omega only
+    less (_ ∷ _) zero = omega only
+    less (_ ∷ rest) (suc at) = omega only (less rest at)
+
+-- `plan` has all sources when its loop ends.
+pub plan-end : (all : List Request) (who : List ℕ) (limits : Limits) (turn used at : ℕ) {sources : List Source}
+    {found : List ℕ} → found ≡ depths all who limits turn → length found ≡ length who → length who ≤ at
+    → sources ++ sources_from limits (length who) used (drop at found) (picked all (drop at who))
+      ≡ sources_from limits (length who) 0 found (picked all who)
+    → sources ≡ sources_from limits (length who) 0 (depths all who limits turn) (picked all who)
+plan-end all who limits turn used at {sources} {found} is long done whole =
+    let none : drop at found ≡ [] = drop-all found at (omega only (long, done)) in
+    sym (append-nil sources)
+      ∙ ap (λ l. sources ++ sources_from limits (length who) used l (picked all (drop at who))) (sym none) ∙ whole
+      ∙ ap (λ l. sources_from limits (length who) 0 l (picked all who)) is
+
+pub deepest-few : (sources : List Source) → Each_few sources → deepest sources ≤ 8
+deepest-few [] _ = omega only
+deepest-few (source ∷ rest) (few, others) =
+    pick (is_drafter source) (count_of source) (deepest rest) few (deepest-few rest others)
+  where
+    pick : (a : Bool) (one two : ℕ) → one ≤ 8 → two ≤ 8 → cond a (greater one two) two ≤ 8
+    pick true one two few less = grind only (few, less)
+    pick false _ _ _ less = less
+
 -- ## The drafter's rectangle
 
 flat-less : (most : ℕ) (source : Source) → count_of (flat_one most source) ≤ count_of source
@@ -332,11 +472,12 @@ drafting-few (source ∷ rest) = pick (is_drafter source) (drafting-few rest)
     pick false few = omega only few
 
 pub plan-good : (all : List Request) (who : List ℕ) (limits : Limits) (turn : ℕ) → All_there all who
-    → length who ≤ lesser 192 limits.rows
+    → length who ≤ lesser 64 limits.rows
     → let sources = Rattle.drafts.specs.plan all who limits turn in
       (length sources ≡ length who) × (length sources + drafts_of sources ≤ lesser 192 limits.rows)
         × Inside limits.places (picked all who) sources × Each_few sources
-plan-good all who limits turn there fits =
+plan-good all who limits turn there small =
+    let fits = few-rows (length who) limits.rows small in
     let requests = picked all who in
     let found = depths all who limits turn in
     let many : length requests ≡ length who = picked-length all who there in
@@ -359,3 +500,139 @@ plan-good all who limits turn there fits =
           × Inside places requests (cond a one two) × Each_few (cond a one two)
     out true is _ = is
     out false _ is = is
+
+-- ## What is checked
+
+-- The list is after `before`, so its places come that much later.
+get-after : (before list : List ℕ) (at : ℕ) → get_or (before ++ list) (length before + at) 0 ≡ get_or list at 0
+get-after [] list at = ap (λ n. get_or list n 0) (plain at)
+get-after (first ∷ rest) list at =
+    let next : suc (length rest) + at ≡ suc (length rest + at) = omega only in
+    ap (λ n. get_or (first ∷ (rest ++ list)) n 0) next ∙ get-after rest list at
+
+get-in : (list after : List ℕ) (at : ℕ) → at < length list → get_or (list ++ after) at 0 ≡ get_or list at 0
+get-in [] _ _ never = absurd (omega only never)
+get-in (_ ∷ _) _ zero _ = refl
+get-in (_ ∷ rest) after (suc at) few = get-in rest after at (omega only few)
+
+filled-length : (own : List ℕ) (at left : ℕ) → length (filled own at left) ≡ left
+filled-length _ _ zero = refl
+filled-length own at (suc left) = ap suc (filled-length own (suc at) left)
+
+filled-none : (own : List ℕ) (at left index : ℕ) → length own ≤ at + index → index < left
+    → get_or (filled own at left) index 0 ≡ 0
+filled-none own at zero _ _ never = absurd (omega only never)
+filled-none own at (suc left) zero after _ = grind only after
+filled-none own at (suc left) (suc index) after few =
+    filled-none own (suc at) left index (omega only after) (omega only few)
+
+from-length : (source : Source) (heat : Heat) (seen sure : List ℕ) (from at all left : ℕ)
+    → length (chances_from source heat seen sure from at all left) ≡ left
+from-length _ _ _ _ _ _ _ zero = refl
+from-length source heat seen sure from at all (suc left) =
+    ap suc (from-length source heat seen sure from (suc at) (next_chance source heat seen sure from at all) left)
+
+from-none : (source : Source) (heat : Heat) (seen sure : List ℕ) (from at all left index : ℕ)
+    → count_of source ≤ at + index → index < left
+    → get_or (chances_from source heat seen sure from at all left) index 0 ≡ 0
+from-none _ _ _ _ _ _ _ zero _ _ never = absurd (omega only never)
+from-none source heat seen sure from at all (suc left) zero after _ =
+    let is-so : leb (count_of source) at ≡ true = grind only after in
+    ap (λ b. cond b 0 (all * own_chance source heat seen sure from at / 1073741824)) is-so
+from-none source heat seen sure from at all (suc left) (suc index) after few =
+    from-none source heat seen sure from (suc at) (next_chance source heat seen sure from at all) left index
+      (omega only after) (omega only few)
+
+copies-length : (copies : List Outcome) (part count : ℕ) → length (chances_of copies part count) ≡ count
+copies-length copies part zero = refl
+copies-length copies part (suc count) =
+    let both = length-both (chances_of copies part count) (chance_at copies part (suc count) ∷ []) in
+    omega only (both, copies-length copies part count)
+
+pub for-length : (request : Request) (source : Source) (wide : Bool) (seen sure : List ℕ) (from : ℕ)
+    → length (chances_for request source wide seen sure from) ≡ 8
+for-length request source wide seen sure from =
+    pick (is_copy source && wide)
+      (filled-length
+        (chances_of request.copying.copies.outcomes (part_of (matched_of source)) (lesser (count_of source) 8)) 0 8)
+      (from-length source request.heat seen sure from 0 1073741824 8)
+  where
+    pick : (a : Bool) {one two : List ℕ} → length one ≡ 8 → length two ≡ 8 → length (cond a one two) ≡ 8
+    pick true is _ = is
+    pick false _ is = is
+
+-- A draft that isn't there has no chance.
+for-none : (request : Request) (source : Source) (wide : Bool) (seen sure : List ℕ) (from index : ℕ)
+    → count_of source ≤ index → index < 8 → get_or (chances_for request source wide seen sure from) index 0 ≡ 0
+for-none request source wide seen sure from index after few =
+    let copies = request.copying.copies.outcomes in
+    let part = part_of (matched_of source) in
+    let long = copies-length copies part (lesser (count_of source) 8) in
+    pick (is_copy source && wide)
+      (filled-none (chances_of copies part (lesser (count_of source) 8)) 0 8 index (grind only (long, after)) few)
+      (from-none source request.heat seen sure from 0 1073741824 8 index (omega only after) few)
+  where
+    pick : (a : Bool) {one two : List ℕ} {index : ℕ} → get_or one index 0 ≡ 0 → get_or two index 0 ≡ 0
+        → get_or (cond a one two) index 0 ≡ 0
+    pick true is _ = is
+    pick false _ is = is
+
+lowest-none : (chances : List ℕ) (slot count at : ℕ) → at < count → get_or chances (8 * slot + at) 0 ≡ 0
+    → lowest chances slot count ≡ 0
+lowest-none _ _ zero _ never _ = absurd (omega only never)
+lowest-none chances slot (suc count) at few none = elim (true_or_not (eqb at count)) [
+  | inl is ↦
+      let same : at ≡ count = grind only is in
+      let here : get_or chances (8 * slot + count) 0 ≡ 0 =
+          ap (λ n. get_or chances (8 * slot + n) 0) (sym same) ∙ none in
+      first (get_or chances (8 * slot + count) 0) (lowest chances slot count) here
+  | inr isnt ↦
+      let before = lowest-none chances slot count at (grind only (isnt, few)) none in
+      second (get_or chances (8 * slot + count) 0) (lowest chances slot count) before
+]
+  where
+    first : (a b : ℕ) → a ≡ 0 → Rattle.shares.specs.lesser a b ≡ 0
+    first a b is = grind only is
+    second : (a b : ℕ) → b ≡ 0 → Rattle.shares.specs.lesser a b ≡ 0
+    second a b is = grind only is
+
+-- Whoever shares out the rows by these chances gives no slot more than it has drafts.
+pub fair-most : (wide : Bool) (seen sure : List ℕ) (deep from slot : ℕ) (before : List ℕ) (requests : List Request)
+    (sources : List Source) (counts : List ℕ) → length before ≡ 8 * slot → length sources ≡ length requests
+    → Fair (before ++ all_chances wide seen sure deep from requests sources) slot counts → Each_most counts sources
+fair-most _ _ _ _ _ _ _ _ _ [] _ _ _ = tt
+fair-most _ _ _ _ _ _ _ _ [] (_ ∷ _) _ _ _ = tt
+fair-most _ _ _ _ _ _ _ [] (_ ∷ _) (_ ∷ _) _ never _ = absurd (omega only never)
+fair-most wide seen sure deep from slot before (request ∷ requests) (source ∷ rest) (count ∷ counts) long same
+    (few, some, others) =
+    let own = chances_for request source wide seen sure from in
+    let next = from + cond (is_drafter source) deep 0 in
+    let more = all_chances wide seen sure deep next requests rest in
+    let eight : length own ≡ 8 = for-length request source wide seen sure from in
+    let one : count ≤ count_of source = elim (true_or_not (leb count (count_of source))) [
+      | inl is ↦ grind only is
+      | inr isnt ↦
+          let at = count_of source in
+          let over : at < count = grind only isnt in
+          let place : 8 * slot + at ≡ length before + at = omega only long in
+          let none : get_or (before ++ (own ++ more)) (8 * slot + at) 0 ≡ 0 =
+              ap (λ n. get_or (before ++ (own ++ more)) n 0) place ∙ get-after before (own ++ more) at
+                ∙ get-in own more at (omega only (eight, over, few))
+                ∙ for-none request source wide seen sure from at (omega only) (omega only (over, few)) in
+          absurd (omega only (some, lowest-none (before ++ (own ++ more)) slot count at over none))
+    ] in
+    (one, fair-most wide seen sure deep next (suc slot) (before ++ own) requests rest counts
+      (omega only (length-both before own, eight, long)) (omega only same)
+      (subst (λ l. Fair l (suc slot) counts) (sym (append_assoc before own more)) others))
+
+pub chances-length : (wide : Bool) (seen sure : List ℕ) (deep from : ℕ) (requests : List Request)
+    (sources : List Source) → length sources ≡ length requests
+    → length (all_chances wide seen sure deep from requests sources) ≡ 8 * length requests
+chances-length _ _ _ _ _ [] _ _ = refl
+chances-length _ _ _ _ _ (_ ∷ _) [] never = absurd (omega only never)
+chances-length wide seen sure deep from (request ∷ requests) (source ∷ rest) same =
+    let next = from + cond (is_drafter source) deep 0 in
+    let own = chances_for request source wide seen sure from in
+    omega only (length-both own (all_chances wide seen sure deep next requests rest),
+      for-length request source wide seen sure from,
+      chances-length wide seen sure deep next requests rest (omega only same))
