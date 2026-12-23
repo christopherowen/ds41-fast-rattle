@@ -164,7 +164,6 @@ impl Span<Quad> {
 
 impl Span<f32> {
     /// Reads one past the first-level cache, as `__ldcg` does. Only the kernels of `kernels/streams` need it.
-    #[allow(dead_code)]
     #[inline(always)]
     pub fn past(self, i: usize) -> f32 {
         assert!(i < self.len);
