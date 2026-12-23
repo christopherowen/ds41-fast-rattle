@@ -4,7 +4,7 @@
 //! The paths and lines are those of ds41-fast.
 
 use ds41_common::put;
-use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, verify};
+use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread};
 
 /// The experts that a row chooses from, and how many it takes.
 const EXPERTS: usize = 384;
@@ -90,8 +90,9 @@ mod step {
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
         bias.len() == 384, scores.len() == 64 * experts.len(), weights.len() == experts.len(),
     ))]
-    #[verify(no_oob_idx(scores, bias, experts, weights), disjoint_writes(experts, weights))]
-    pub fn choose_six(scores: &[f32], bias: &[f32], experts: &mut [i32], weights: &mut [f32]) {
+    pub fn choose_six(
+        scores: &[f32], bias: &[f32], mut experts: DisjointSlice<i32>, mut weights: DisjointSlice<f32>,
+    ) {
         let _ = launch;
         let row = thread::blockIdx_x() as usize;
         if row * PICKS + PICKS > experts.len() || thread::threadIdx_x() != 0 {
@@ -136,8 +137,8 @@ mod step {
         }
         #[unroll]
         for k in 0..6usize {
-            experts[row * PICKS + k] = best[k].expert;
-            weights[row * PICKS + k] = (best[k].score as f64 / sum * 1.5) as f32;
+            put!(experts, row * PICKS + k, best[k].expert);
+            put!(weights, row * PICKS + k, (best[k].score as f64 / sum * 1.5) as f32);
         }
     }
 
