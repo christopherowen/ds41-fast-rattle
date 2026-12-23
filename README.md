@@ -22,7 +22,9 @@ function states what it does, and the build fails unless a proof shows that it d
 | `step` | What the GPU does next, from all of these: a pass, or some layers of a long chunk. Each brings the end nearer, so the loop always ends. After each piece of a chunk, those that make tokens go first, and the chunk never waits for more than three passes in a row | Proved |
 | `share` | What rank 0 tells the other ranks of each pass: the pages to copy, the tokens, and what has changed in the page tables. A rank accepts exactly the messages that rank 0 writes, and finds the very same work in them | Proved |
 | `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass | Proved |
-| `reads` | Reads from the disk: how they are cut up, and when a batch is there. The pieces are the bytes that were asked for, each once and in its place, and a batch counts as read only if each piece had exactly one answer, with all its bytes | Proved. The calls to `io_uring` are missing |
+| `reads` | Reads from the disk: how they are cut up, and when a batch is there. The pieces are the bytes that were asked for, each once and in its place, and a batch counts as read only if each piece had exactly one answer, with all its bytes | Proved. `mover-disk` makes the calls |
+| `rounds` | What the four ranks send each other in the ring: which piece goes to whom, in which step, on which rail and to which place. Then each rank has every byte exactly once and in its place, each sum has each rank's part once, and no two ranks send to the same one in a step | Proved. `mover-ring` makes the calls |
+| `mover-ring`, `mover-disk` | The calls to the network cards and to the disk, in Rust. They decide nothing: `rounds`, `reads` and `store` do | [Tested](mover-ring/README.md) on [stand-ins](mover-disk/README.md) for libibverbs and the kernel, and not on a Spark |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order | Proved, for text generation. Images, grammars and a few others are missing |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
 | `kernels` | 31 CUDA kernels, in Rust for NVIDIA's cuda-oxide: those that copy and check a slot's state, the mixes of the four streams around a layer, the choice of a token, and small ones of the embedding, the quantizers and the MoE router. Its verifier checks that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier and those of a warp at each shuffle and vote | Verified; not run on a GPU |
@@ -62,6 +64,7 @@ research preview that its authors say isn't maintained or audited.
 | `cut` | The adaptive policy of `ds41_prefill_slice.hpp` | 2.6 million pieces, 860,000 times to wait or not, and 5.5 million costs, which differ by 0.006 ms at most. 48 choices differ by rounding, 24 on purpose, and 8,570 because the C++ [stops too late](docs/ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could) |
 | `wire` | The C++ encoders and decoders, and which way a message goes | 3.5 million requests, all the same |
 | `reads` | `split_requests_for_mdts`, `pad_count_mod8` and `CqeBatchTracker` | 800,000 questions, all the same |
+| `rounds` | What four `GpuDirectRingProxy` post, for all sizes that the engine asks for and for others | 29,516 questions. 24,869 of them need 844,140 pieces, and all are the same |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 
 `accept`, `serve`, `weave` and `step` have no counterpart in the C++ that could be called alone: there they are in the
@@ -93,9 +96,21 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `share` | 29 of 29 | |
 | `lead` | 10 of 10 | |
 | `reads` | 22 of 22 | |
+| `rounds` | 30 of 30 | |
 | `wire` | 23 of 23 | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
+- `mover-ring` and ds41-fast's ring, on a [stand-in](tests/trace/verbs) for libibverbs that connects four processes and
+  delivers writes in any order that RDMA allows. 60 rings with ranks of both, 40 with the port's only and 10 with
+  ds41-fast's only did 1,130 operations for the GPU and 614 exchanges between CPUs. Each result was the one that plain
+  arithmetic gives. In 12 more scripts both posted the same 19,974 writes and calls. In 90 rings one call failed in one
+  rank, or its cable was pulled. In 82 of them all four ranks stopped, and in 8 the rank could do without that call, as
+  ds41-fast's does.
+- `mover-disk` and ds41-fast's readers, on a [stand-in](tests/trace/disk) for the kernel. They made the same 124,128
+  calls in 100 scripts, with the same bytes and files. In 200 more scripts, with 228,375 calls, a call or a read failed
+  in 159. Again there was no difference, but for 22 that failed while the reader started only the results were compared.
+- 62 bugs that were put into `mover-ring` and `mover-disk`, one at a time. The checks missed 17 of them at first and were
+  made sharper. Now they find all.
 - How lanes, blocks, kernels, the CPU and the network card hand data over, against NVIDIA's memory model:
   [tests/litmus](tests/litmus) has each pattern of ds41-fast and of our kernels as a small test, and two model checkers
   say if the reader can miss the data. Ours are sound. Three of the original's aren't, and are in the bug list.
@@ -116,7 +131,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //reads //wire //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //reads //rounds //wire //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

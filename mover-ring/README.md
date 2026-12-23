@@ -26,6 +26,12 @@ These environment variables are gone, and their defaults are the code: `DS41_ROC
 between the ways to do a collective (24,576 and 524,288 items, and pieces of 12 MiB) belong to the caller, as they
 decide which operation it asks for. SparkNet, the neighbour ring, and rings of two or three aren't here.
 
+## What the caller still has to do
+
+As in the C++, a rank goes on if it can't set up its queue pair for messages, and only that rank knows. So before any rank
+uses `messages`, all have to agree over the sockets that each has its own. In the C++ that is
+`exchange_and_agree_capabilities`, which isn't here.
+
 ## Where it differs from the C++ on purpose
 
 - **Every wait ends.** In the C++, `accept` and the reads from a socket while the ranks find each other have no limit.
@@ -52,7 +58,7 @@ delivers writes in any order that RDMA allows, late, or not at all. `run.py` the
   As soon as a slot may be filled again, the simulated kernels spoil it;
 - compares what this ring and ds41-fast's post, queue pair by queue pair;
 - lets a call fail in one rank, or pulls a cable, and looks at how all four end, and at what is left of the card's
-  objects;
+  objects. All have to stop, except when a queue pair could be made with less room, or the one for messages is missing;
 - looks whether two ranks ever send something long to the same one at once, in operations that go in phases.
 
 `layout.sh` there compares the header that the stand-in is built from with the real one of libibverbs.

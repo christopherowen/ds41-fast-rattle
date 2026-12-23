@@ -528,7 +528,8 @@ impl Link {
         }
     }
 
-    /// The queue pair for messages, if both ends have one.
+    /// The queue pair for messages, if this end could set it up. The peer's end may lack its own, so the ranks have to
+    /// agree over the sockets before they use it: `exchange_and_agree_capabilities`, which isn't in this crate.
     pub fn messages(&mut self) -> Option<&mut Messages> {
         self.rails[0].messages.as_mut()
     }
