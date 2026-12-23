@@ -22,6 +22,11 @@ impl-Pass-parts-returns-clause-apart it =
       (apart it.ranges.self-engine-invariant.sane it.ranges.self-engine-memory-invariant.sound
         it.ranges.self-engine-memory-invariant.kept it.ranges.self-invariant.planned)
 
+pub impl-Pass-parts-returns-clause-planned : goal.impl-Pass-parts-returns-clause-planned-goal
+impl-Pass-parts-returns-clause-planned it =
+    let self = it.args.self.now in
+    subst (Planned self.engine) (sym it.as_slice.ensures.value) it.ranges.self-invariant.planned
+
 pub impl-Pass-take-take_part-requires-clause-some : goal.impl-Pass-take-take_part-requires-clause-some-goal
 impl-Pass-take-take_part-requires-clause-some it late =
     let part = it.element-value.value in

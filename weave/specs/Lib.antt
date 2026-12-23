@@ -1,0 +1,37 @@
+-- The chunk that the GPU has begun, and what a pass runs beside it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.serve.specs use nothing_wanted, part_of
+from Rattle.serve.types use Engine, Part, Want
+from Rattle.weave.types use Begun, Loop
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use length, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- What is wanted of the chunk's slot in the pass that ends it.
+abbrev pub chunk : (rows : ℕ) → Want
+chunk rows = record { rows = rows; drafts = [] }
+
+abbrev pub is_begun : (slot : ℕ) → Option Begun → Bool
+is_begun _ None = false
+is_begun slot (Some one) = eqb one.slot slot
+
+abbrev pub part_from : Option Begun → Engine → Option Part
+part_from None _ = None
+part_from (Some one) engine = part_of (chunk one.rows) one.slot engine
+
+abbrev pub begun_part : Loop → Option Part
+begun_part loop = part_from loop.begun loop.engine
+
+-- So many slots of which nothing is wanted.
+abbrev pub idle : (count : ℕ) → List Want
+idle zero = []
+idle (suc count) = nothing_wanted ∷ idle count
+
+-- The chunk's slot runs all of the chunk, or nothing.
+abbrev pub wants_with : Option Begun → (ends : Bool) → List Want → List Want
+wants_with None _ wants = wants
+wants_with (Some one) ends wants =
+    set (wants ++ idle (one.slot + 1 - length wants)) one.slot (chunk (cond ends one.rows 0))

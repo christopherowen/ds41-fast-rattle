@@ -12,10 +12,10 @@
 
 ghost {
     from Rattle.serve.specs use
-        Beside, Cancelled, IsPart, Passed, Planned, Reaches_end, Refused, Restarted, Sane, Submitted, Took, enough, held_by, job_of, part_of, parts_of, sensible, shares,
+        Beside, Cancelled, IsPart, Passed, Planned, Reaches_end, Refused, Restarted, Runs_on, Sane, Submitted, Took, enough, held_by, job_of, part_of, parts_of, sensible, shares,
         starts_same, text_of, work
 };
-ghost { from Rattle.serve.specs.Right use Apart, Ran, Right };
+ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right };
 ghost { from Rattle.accept.specs use Model, run };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost { from native.List use drop, get_elem?, get_or, length, take };
@@ -146,6 +146,7 @@ impl Engine {
             → Submitted (record { id = id; prompt = length prompt; end = length prompt + most; stop = stop; })
                 prompt choices.now got self.old self.new
         }
+        ensures running { (other : _) (one : _) → job_of other self.old ≡ Some one → Runs_on other self.old self.new }
         ensures right {
             (got : _) → result ≡ Some got
             → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.old
@@ -213,6 +214,25 @@ impl Engine {
         Pass { engine: self, parts }
     }
 
+    /// What `plan` would run of one slot. The GPU may begin it before its pass and take its time: other passes may run and
+    /// requests may come and go meanwhile, as long as this one stays. Then the pass that has this part ends it.
+    #[total]
+    pub fn begin(&self, slot: u32, want: &Want) -> Option<Part>
+        requires inside { slot < self.now.memory.count }
+        ensures part { result ≡ part_of want.now slot self.now }
+        ensures alone {
+            (part : _) (other : _) → result ≡ Some part → IsPart self.now other → other.slot ≢ slot
+            → Clear self.now.memory.slots.pool.tables part other × Clear self.now.memory.slots.pool.tables other part
+        }
+        ensures right {
+            (part : _) → result ≡ Some part
+            → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.now
+            → Partly self.now.memory.slots.pool.tables part before after → Right model rows after self.now
+        }
+    {
+        self.part(slot, want)
+    }
+
     /// Ends the request that a slot runs, before its text does. The slot is parked with what it has if `keep`.
     #[total]
     pub fn cancel(&mut self, slot: u32, keep: bool) -> bool
@@ -245,6 +265,9 @@ impl Engine {
                 × ((job : _) → job_of slot self.old ≡ Some job → length (text_of slot self.old) ≢ job.prompt)
         }
         ensures restarted { (got : _) → result ≡ Some got → Restarted slot choices.now got self.old self.new }
+        ensures running {
+            (other : _) (one : _) → other ≢ slot → job_of other self.old ≡ Some one → Runs_on other self.old self.new
+        }
         ensures right {
             (got : _) → result ≡ Some got
             → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.old
@@ -334,6 +357,7 @@ impl Pass {
     #[total]
     pub fn parts(&self) -> &[Part]
         ensures is { result.now ≡ self.now.parts }
+        ensures planned { Planned self.now.engine result.now }
         ensures apart { Apart self.now.engine.memory.slots.pool.tables result.now }
     {
         self.parts.as_slice()

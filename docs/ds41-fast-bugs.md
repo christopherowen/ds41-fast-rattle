@@ -22,6 +22,7 @@ keep the entry.
 | 9 | [Lanes write to a send buffer after a vote](#9-lanes-write-to-a-send-buffer-after-a-vote) | The card could send zeros in place of old data | Read. A model checker allows it, and nobody has seen it on a GPU | Yes, in a sharded prefill whose rows aren't a multiple of 4 |
 | 10 | [A wave flag comes from a relaxed counter](#10-a-wave-flag-comes-from-a-relaxed-counter) | A reader could miss a part of the wave | Read. Two model checkers allow it | No, only tests use the flag |
 | 11 | [The shutdown can overtake earlier commands](#11-the-shutdown-can-overtake-earlier-commands) | Some ranks keep the last conversations on disk and others don't | Read | Yes, but unlikely |
+| 12 | [A long prompt stops later than it could](#12-a-long-prompt-stops-later-than-it-could) | The next tokens of the other requests are late, never wrong | Confirmed | Yes, when another long prompt waits, or if a chunk runs more than one layer at a time |
 
 ## 1. Some long continuations are refused
 
@@ -124,3 +125,17 @@ Rank 0 waits until the card has sent the RDMA commands, and workers look at RDMA
 restore votes, so a record that only some ranks have costs time and gives no wrong output.
 
 A fix: send it as all other commands are sent, with `force_tcp`.
+
+## 12. A long prompt stops later than it could
+
+`include/ds41_prefill_slice.hpp:578`, `plan_cut`. It looks for the last layer that the chunk can run before the other
+requests need their next tokens. No chunk may stop before layer 14, because a read from disk belongs to that one. If the
+search ends there, the loop moves the stop on to 15, and so past the time that it has just computed. The chunk could stop
+before 13, which is in time.
+
+`tests/cut_diff.cpp` compares it with `cut`, which takes the latest stop that is in time. Of 847,000 stops with random
+costs and times, the C++ made 8,570 too late in this way, by up to 248 ms. With the costs that it starts with, a layer of
+16,384 rows takes 55 ms, so there it is about one or two of these.
+
+A fix: move on only the stop that the chunk makes by itself, and take the deadline's stop back to 13 if that is still
+ahead.

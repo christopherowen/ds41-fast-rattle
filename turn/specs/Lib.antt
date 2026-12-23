@@ -23,6 +23,11 @@ abbrev pub is_reading : (id held : ℕ) → Option Job → Bool
 is_reading _ _ None = false
 is_reading id held (Some job) = eqb job.id id && ltb held job.prompt
 
+-- The prompt is read, so the request makes tokens.
+abbrev pub makes : (held : ℕ) → Option Job → Bool
+makes _ None = false
+makes held (Some job) = not (ltb held job.prompt)
+
 abbrev pub is_free : Option Hold → Bool
 is_free None = true
 is_free (Some _) = false

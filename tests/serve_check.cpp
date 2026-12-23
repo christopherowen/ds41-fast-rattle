@@ -1,14 +1,19 @@
 // Plays the GPU for the step loop, and checks that each request gets the model's tokens.
 //
-//   g++ -std=c++17 -O2 serve_check.cpp -o serve_check && ./serve_check REQUESTS SEED ./serve_run [copy|cell|draft]
+//   g++ -std=c++17 -O2 serve_check.cpp -o serve_check && ./serve_check REQUESTS SEED ./serve_run [copy|cell|draft|piece]
 //
 // The model here is a toy, but it depends on all that a slot has: an entry of a page is a hash of the entries before it
 // and of its own tokens, and a token is a hash of all entries. A part finds them only through the page tables that the
 // engine gave it, and the parts of a pass run in any order. So a page that is wrong, stale, shared by mistake or not
 // copied changes the tokens. What each request should get is computed apart from that, one token at a time.
 //
+// A chunk may also run in pieces, with other passes between them. Here a piece is some of its rows, and not some layers of
+// all: 20 of 21 parts of them after layer 20, and the last rows with the end. Each piece finds what the ones before it wrote
+// only in the pages, and the entries of the rows that didn't run yet are garbage until then.
+//
 // The last argument breaks something now and then, to see that this notices: it leaves a copy out, changes an entry that
-// a slot has, or takes a draft that the model wouldn't give for the model's token.
+// a slot has, takes a draft that the model wouldn't give for the model's token, or changes an entry that a chunk wrote
+// before another pass.
 
 #include <algorithm>
 #include <array>
@@ -132,14 +137,17 @@ static u64 &entry(const Part &part, int source, u32 i) {
     return page(part.tables[source][i / 64])[i % 64];
 }
 
-static List run_part(const Part &part, u32 before, u32 words) {
+// Runs the rows of a part from the `first` one, and until `end` if it is a piece.
+static List run_part(const Part &part, u32 before, u32 words, u32 first = 0, u32 end = ~0u) {
     State state;
+    const u32 start = part.from + first;
+    if (first) before = part.tokens[first - 1];
     for (int source = 0; source < 4; ++source)
-        for (u32 i = 0; i < (source < 3 ? part.from / 2 : part.from); ++i)
+        for (u32 i = 0; i < (source < 3 ? start / 2 : start); ++i)
             state.sums[source] = mix(state.sums[source], entry(part, source, i));
     List rows = part.tokens, given;
     rows.insert(rows.end(), part.drafts.begin(), part.drafts.end());
-    for (u32 row = 0; row < rows.size(); ++row) {
+    for (u32 row = first; row < rows.size() && row < end; ++row) {
         u32 at = part.from + row;
         u64 entries[4];
         state.add(at, before, rows[row], entries);
@@ -169,15 +177,23 @@ int main(int argc, char **argv) {
     close(in[0]); close(out[1]);
     to_engine = in[1]; from_engine = out[0];
 
-    u32 slots = 1 + below(8), capacity = 60 + below(3000), words = 2 + below(40);
-    // Half of the schedules leave it to `turn` which rows run.
+    // A few schedules have chunks that are long enough for a last piece of their own.
+    const bool large = below(12) == 0;
+    u32 slots = 1 + below(8), capacity = large ? 6000 + below(8000) : 60 + below(3000), words = 2 + below(40);
+    // Half of the schedules leave it to `step` what runs.
     const bool turns = below(2);
-    send({slots, capacity, below(2), below(12), below(100), 1 + below(6), 1 + below(150)});
+    const u32 least = below(8) ? 1 + below(large ? 3000 : 60) : 4000;
+    send({slots, capacity, turns, below(2), below(12), below(100), 1 + below(6), 1 + below(large ? 5000 : 150), least, below(3) ? 0 : below(3000000)});
     receive();
     std::vector<Request> requests;
     std::vector<List> texts(slots);
     std::vector<int> running(slots, -1);
     std::vector<Hold> holds(slots);
+    // The chunk that is under way, how many of its rows ran, the next layer, and how many passes it has waited.
+    Part chunk;
+    bool begun = false;
+    u32 ran = 0, layer = 0, passed = 0, now = 0;
+    size_t begins = 0, pieces = 0, dropped = 0, between = 0;
     size_t waited = 0, went_on = 0, passes = 0, parts_run = 0, tokens = 0, refused = 0, shared = 0, copies = 0, drafted = 0, kept_drafts = 0, broken = 0, bad = 0, done = 0, cancelled = 0;
     auto wrong = [&](const char *what, size_t id) {
         if (bad++ < 5) printf("request %zu: %s\n", id, what);
@@ -210,6 +226,7 @@ int main(int argc, char **argv) {
                 u32 n = 1 + below(texts[like].size());
                 one.prompt.assign(texts[like].begin(), texts[like].begin() + n);
             }
+            if (large && below(8) == 0) for (u32 left = 2000 + below(4000); left; --left) one.prompt.push_back(below(words));
             for (u32 left = below(one.prompt.empty() ? 200 : 40) + (one.prompt.empty() ? 1 : 0); left; --left) one.prompt.push_back(below(words));
             one.most = 1 + below(below(5) ? 30 : 200);
             one.has_stop = below(2);
@@ -264,9 +281,18 @@ int main(int argc, char **argv) {
         if (below(60) == 0) {
             u32 slot = below(slots + 1);
             bool runs = slot < slots && running[slot] >= 0;
+            const bool its_chunk = runs && begun && chunk.slot == slot;
+            if (its_chunk && !turns) {
+                // First the GPU has to drop it.
+                send({3, slot, 1});
+                if (receive() != List{0u}) wrong("cancelled a chunk that runs", slot);
+                send({8});
+                receive();
+            }
             send({3, slot, below(4) != 0});
             List answer = receive();
             if (answer != List{runs}) wrong("cancelled what doesn't run, or didn't", slot);
+            if (its_chunk) begun = false, ++dropped;
             if (runs) { requests[running[slot]].done = true; running[slot] = -1; ++done; ++cancelled; }
             continue;
         }
@@ -300,7 +326,58 @@ int main(int argc, char **argv) {
                 ++went_on;
             }
         }
-        List message{turns ? 2u : 1u, below(4) != 0};
+        // The GPU runs so many layers of the chunk that was begun.
+        auto run_layers = [&](u32 to) {
+            const List &text = texts[chunk.slot];
+            const u32 rows = chunk.tokens.size(), end = std::max<u32>(ran, (u64)rows * to / 21);
+            run_part(chunk, chunk.from ? text[chunk.from - 1] : 0, words, ran, end);
+            // The layers after these didn't write yet, so what is there may be anything.
+            for (u32 at = chunk.from + end; at < chunk.from + rows; ++at)
+                if (below(3) == 0) entry(chunk, 3, at) = random();
+            ran = end; layer = to; ++pieces;
+            if (breaks == "piece" && ran && below(10) == 0) { ++broken; entry(chunk, 3, chunk.from + below(ran)) ^= 1; }
+        };
+        auto read_part = [&](Reader &reader) {
+            Part part;
+            part.slot = reader.one(); part.from = reader.one();
+            part.tokens = reader.list(); part.drafts = reader.list();
+            for (List &table : part.tables) table = reader.list();
+            return part;
+        };
+        auto check_part = [&](const Part &part) {
+            if (part.slot >= slots || running[part.slot] < 0) { wrong("a part of no request", part.slot); exit(1); }
+            Request &one = requests[running[part.slot]];
+            const List &text = texts[part.slot];
+            if (one.seen && part.from != one.held) wrong("it has other rows than it ran", running[part.slot]);
+            if (!one.seen) shared += part.from > 0;
+            one.seen = true; one.held = part.from;
+            if (part.from + part.tokens.size() > text.size() || !std::equal(part.tokens.begin(), part.tokens.end(), text.begin() + part.from)) {
+                wrong("a part has other tokens than the text", running[part.slot]); exit(1);
+            }
+        };
+        if (!turns && below(4) == 0) {
+            if (begun && below(3)) {
+                if (layer < 20) run_layers(layer + 1 + below(20 - layer));
+                if (below(8) == 0) { send({8}); receive(); begun = false; ++dropped; }
+            } else {
+                u32 slot = below(slots + 1), rows = below(4) ? 1 + below(300) : below(3);
+                bool can = !begun && slot < slots && running[slot] >= 0 && rows;
+                send({7, slot, rows});
+                List answer = receive();
+                Reader reader{answer};
+                if ((reader.one() == 1) != can) wrong(can ? "didn't begin a chunk" : "began a chunk that can't run", slot);
+                if (answer[0]) {
+                    chunk = read_part(reader); begun = true; ran = layer = 0; ++begins;
+                    check_part(chunk);
+                    if (chunk.slot != slot || !chunk.drafts.empty()) wrong("another chunk", slot);
+                    if (chunk.tokens.size() != std::min<size_t>(rows, texts[slot].size() - chunk.from)) wrong("a chunk with other rows", slot);
+                }
+            }
+            continue;
+        }
+        const bool ends = begun && below(4) == 0;
+        now += below(40000);
+        List message = turns ? List{2, below(4) != 0, now, below(3) ? below(600000) : 0, below(2)} : List{1, below(4) != 0, ends};
         for (u32 slot = 0; slot < slots; ++slot) {
             static const u32 sizes[] = {0, 1, 2, 7, 64, 100, 4000};
             u32 rows = sizes[below(7)];
@@ -318,20 +395,50 @@ int main(int argc, char **argv) {
         send(message);
         List answer = receive();
         Reader reader{answer};
+        u32 what = 0, from = 0;
+        if (turns && reader.one() == 1) {
+            from = reader.one();
+            const u32 to = reader.one();
+            if (reader.one() != 1) { wrong("layers of no chunk", passes); break; }
+            Part part = read_part(reader);
+            check_part(part);
+            if (holds[part.slot].donor >= 0) wrong("begins although it waits", part.slot);
+            if (!requests[running[part.slot]].given.empty()) wrong("a chunk of a request that makes tokens", part.slot);
+            if (begun) {
+                if (part.slot != chunk.slot || part.from != chunk.from || part.tokens != chunk.tokens) { wrong("another chunk", part.slot); break; }
+                for (int source = 0; source < 4; ++source) if (part.tables[source] != chunk.tables[source]) wrong("the chunk has other pages now", part.slot);
+            } else ran = layer = 0, ++begins;
+            if (from != layer || to <= from || to > 20) wrong("a piece of other layers", part.slot);
+            if (part.tokens.size() < least) wrong("a short chunk stops", part.slot);
+            chunk = part; begun = true; passed = 0;
+            run_layers(to);
+            send({1 + below(200000)});
+            receive();
+            continue;
+        }
+        if (turns) { what = reader.one(); from = reader.one(); }
+        const bool last = turns ? what == 2 : ends;
+        if (last && (!begun || (turns && from != layer))) { wrong("the end of no chunk", passes); break; }
         std::vector<Part> parts(reader.one());
-        for (Part &part : parts) {
-            part.slot = reader.one(); part.from = reader.one();
-            part.tokens = reader.list(); part.drafts = reader.list();
-            for (List &table : part.tables) table = reader.list();
+        for (Part &part : parts) part = read_part(reader);
+        if (begun) {
+            size_t its = 0;
+            for (const Part &part : parts) its += part.slot == chunk.slot;
+            if (its != last) wrong("the chunk runs in another pass, or not in its own", chunk.slot);
+            between += !last;
         }
         ++passes;
         if (turns) {
             // Each request whose prompt is read has to be there, and something has to run if there is a request.
             size_t reading = 0, making = 0, made = 0;
+            if (begun && !last && what != 1) wrong("a new turn before the chunk ends", passes);
+            passed = what == 1 ? passed + 1 : 0;
+            if (passed > 3) wrong("the prompts wait too long", passes);
             for (u32 slot = 0; slot < slots; ++slot) if (running[slot] >= 0) ++(requests[running[slot]].given.empty() ? reading : making);
             for (const Part &part : parts) if (part.slot < slots && holds[part.slot].donor >= 0) wrong("runs although it waits", part.slot);
             for (const Part &part : parts) made += part.slot < slots && running[part.slot] >= 0 && !requests[running[part.slot]].given.empty();
-            if (made != making) wrong("a request that makes tokens doesn't run", passes);
+            if (last ? made || parts.size() != 1 : made != making) wrong("a request that makes tokens doesn't run, or runs with a chunk", passes);
+            if (what == 1 && made != parts.size()) wrong("a prompt runs with the others", passes);
             if (parts.empty() && reading + making) wrong("nothing runs", passes);
         }
         std::vector<List> given(parts.size());
@@ -340,20 +447,17 @@ int main(int argc, char **argv) {
         std::shuffle(order.begin(), order.end(), random);
         for (size_t i : order) {
             const Part &part = parts[i];
-            if (part.slot >= slots || running[part.slot] < 0) { wrong("a part of no request", part.slot); return 1; }
-            Request &one = requests[running[part.slot]];
+            check_part(part);
             const List &text = texts[part.slot];
-            if (one.seen && part.from != one.held) wrong("it has other rows than it ran", running[part.slot]);
-            if (!one.seen) shared += part.from > 0;
-            one.seen = true;
-            if (part.from + part.tokens.size() > text.size() || !std::equal(part.tokens.begin(), part.tokens.end(), text.begin() + part.from)) {
-                wrong("a part has other tokens than the text", running[part.slot]); return 1;
-            }
+            const bool rest = last && part.slot == chunk.slot;
+            if (rest && (part.from != chunk.from || part.tokens != chunk.tokens || !part.drafts.empty())) { wrong("another chunk ends", part.slot); return 1; }
+            for (int source = 0; rest && source < 4; ++source) if (part.tables[source] != chunk.tables[source]) wrong("the chunk has other pages now", part.slot);
             if (breaks == "cell" && part.from && below(200) == 0) { ++broken; entry(part, 3, below(part.from)) ^= 1; }
-            given[i] = run_part(part, part.from ? text[part.from - 1] : 0, words);
+            given[i] = run_part(part, part.from ? text[part.from - 1] : 0, words, rest ? ran : 0);
             if (breaks == "draft" && part.drafts.size() && part.drafts[0] != given[i][0] && below(20) == 0) { ++broken; given[i][0] = part.drafts[0]; }
         }
-        message = {(u32)given.size()};
+        if (last) begun = false;
+        message = {1 + below(200000), (u32)given.size()};
         for (const List &list : given) put(message, list);
         send(message);
         answer = receive();
@@ -384,8 +488,8 @@ int main(int argc, char **argv) {
     wait(&status);
     if (status) ++bad;
     printf("%zu requests in %u slots of %u tokens, %zu passes with %zu parts, %zu tokens, %zu of %zu drafts kept, %zu began "
-           "with another's rows, %zu pages copied, %zu refused, %zu cancelled, %s, %zu waited, %zu went on, %zu broken on purpose, exit %d: %zu wrong\n",
+           "with another's rows, %zu pages copied, %zu refused, %zu cancelled, %s, %zu waited, %zu went on, %zu chunks with %zu pieces and %zu passes between, %zu dropped, %zu broken on purpose, exit %d: %zu wrong\n",
            done, slots, capacity, passes, parts_run, tokens, kept_drafts, drafted, shared, copies, refused, cancelled,
-           turns ? "rows by turn" : "any rows", waited, went_on, broken, status, bad);
+           turns ? "rows by step" : "any rows", waited, went_on, begins, pieces, between, dropped, broken, status, bad);
     return bad != 0;
 }

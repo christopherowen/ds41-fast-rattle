@@ -1,0 +1,102 @@
+Some(one) => one.slot == slot,
+=>
+Some(one) => one.slot != slot,
+----
+            Some(one) => one.slot == slot,
+            None => false,
+=>
+            Some(one) => one.slot == slot,
+            None => true,
+----
+self.engine.begin(one.slot, &Want { rows: one.rows,
+=>
+self.engine.begin(one.slot, &Want { rows: one.rows + 1,
+----
+        if let Some(_) = self.begun {
+            return None;
+        }
+
+=>
+
+----
+        if slot >= self.engine.memory().count() {
+            return None;
+        }
+
+=>
+
+----
+let part = self.engine.begin(slot, &Want { rows,
+=>
+let part = self.engine.begin(slot, &Want { rows: 1,
+----
+        if let Some(_) = part {
+            self.begun = Some(Begun { slot, rows });
+        }
+=>
+        self.begun = Some(Begun { slot, rows });
+----
+self.begun = Some(Begun { slot, rows });
+=>
+self.begun = Some(Begun { slot, rows: 1 });
+----
+self.begun = Some(Begun { slot, rows });
+=>
+
+----
+        self.begun = None;
+
+=>
+
+----
+        if self.is_begun(slot) {
+            return None;
+        }
+        self.engine.restart(slot, choices)
+=>
+        self.engine.restart(slot, choices)
+----
+        if self.is_begun(slot) {
+            return false;
+        }
+
+=>
+
+----
+pass: engine.plan(wants.as_slice()), begun: None };
+        };
+=>
+pass: engine.plan(&[]), begun: None };
+        };
+----
+wants.len() <= one.slot as usize
+=>
+wants.len() < one.slot as usize
+----
+wants.push(Want { rows: 0,
+=>
+wants.push(Want { rows: 1,
+----
+rows: if ends { one.rows } else { 0 }
+=>
+rows: if ends { 0 } else { one.rows }
+----
+rows: if ends { one.rows } else { 0 }
+=>
+rows: one.rows
+----
+rows: if ends { one.rows } else { 0 }
+=>
+rows: 0
+----
+begun: if ends { None } else { Some(one) }
+=>
+begun: Some(one)
+----
+begun: if ends { None } else { Some(one) }
+=>
+begun: None
+----
+        (Loop { engine, begun }, answers)
+=>
+        (Loop { engine, begun: None }, answers)

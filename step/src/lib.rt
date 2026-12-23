@@ -1,0 +1,608 @@
+//! One step after another, until each request has its last token.
+//!
+//! This is what `step_tp4` in `src/engine/12_step_tp4.cuh` decides. `turn` says which prompts run, `cut` where a long chunk
+//! of one stops so that the others get their tokens, and `weave` keeps such a chunk whole until its last piece. The GPU
+//! gets one thing at a time: a pass, or some layers of a chunk. Each brings the end nearer, so the loop always ends. And a
+//! chunk waits for the others for at most three passes in a row.
+
+#![targets("x86_64-linux")]
+
+ghost {
+    from Rattle.step.specs use
+        Begins, Does, Goes_on, Is_own, Legal_piece, Lets_others, Makes_all, Rest, Runs_all, Runs_layers, asked, choice, held_after,
+        is_others, learned, left, left_before, makers_of, patience
+};
+ghost { from Rattle.step.types use Choice, Kind, Next };
+ghost { from Rattle.accept.specs use Model, run };
+ghost { from Rattle.cut.specs use Legal, at_first, has_tail, with_piece, with_stop };
+ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
+ghost {
+    from Rattle.serve.specs use Beside, Cancelled, Passed, Reaches_end, Refused, Restarted, Submitted, enough, held_by,
+        job_of, nothing, nothing_wanted, part_of, text_of
+};
+ghost { from Rattle.serve.specs.Right use Apart, Ran, Right };
+ghost { from Rattle.turn.specs use Turned, hold_of, is_free };
+ghost { from Rattle.turn.specs use stays as stays_there };
+ghost { from Rattle.weave.specs use begun_part, is_begun, part_from };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from std.Bool use not, ◌&&◌ };
+ghost { from std.List use [] };
+ghost { from std.Logic use ◌≢◌, ◌⊎◌ };
+
+use admit::{Admitted, Start};
+use cut::{Chunk, Config, Pacer};
+use order::{Order, Shape};
+use serve::{Answer, Engine, Part, Want};
+use std::vec::Vec;
+use turn::{hold_of, makes, others, stays, wishes, Hold, Waits};
+use weave::{Begun, Loop, Step};
+
+/// When a prompt began, in microseconds.
+#[derive(Clone, Copy)]
+pub struct Started {
+    pub id: u64,
+    pub at: u64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Times {
+    pub now: u64,
+    /// The time until the first request misses its next token.
+    pub slack: u32,
+    /// The server reported it, so it knows how many tokens it still has to send.
+    pub paced: bool,
+}
+
+/// Layers `from` to `to` of the chunk that `Stepper::part` says.
+#[derive(Clone, Copy)]
+pub struct Piece {
+    pub slot: u32,
+    pub chunk: Chunk,
+    pub from: u32,
+    pub to: u32,
+}
+
+/// What a pass is for: the requests that make tokens, the end of a chunk from this layer on, or a turn of all.
+#[derive(Clone, Copy)]
+pub enum Kind {
+    Others,
+    End(Chunk, u32),
+    All,
+}
+
+/// The chunk that may run next: its next layer, and what `cut` has to know of it.
+#[derive(Clone, Copy)]
+struct Asked {
+    own: Begun,
+    chunk: Chunk,
+    from: u32,
+    queued: bool,
+    /// How long ago its prompt began, for the question whether it waits.
+    early: u32,
+    /// The same, for the question where it stops.
+    since: u32,
+}
+
+#[derive(Clone, Copy)]
+enum Choice {
+    Others,
+    Stop(Asked, u32),
+    Go,
+}
+
+#[derive(Drop)]
+pub struct Stepper {
+    inner: Loop,
+    waits: Waits,
+    pacer: Pacer,
+    /// The next layer of the chunk that was begun.
+    layer: u32,
+    /// A piece of a prompt ran last, so the others go first now.
+    owed: bool,
+    started: Option<Started>,
+    ghost low: { layer ≤ 20 },
+}
+
+#[derive(Drop)]
+pub struct Running {
+    step: Step,
+    waits: Waits,
+    pacer: Pacer,
+    layer: u32,
+    owed: bool,
+    started: Option<Started>,
+    kind: Kind,
+    ghost low: { layer ≤ 20 },
+    ghost from: { (chunk : _) (from : _) → kind ≡ Kind.End chunk from → from ≤ 20 },
+}
+
+/// What the GPU does next.
+#[derive(Drop)]
+pub enum Next {
+    /// Some layers of a chunk. Then `took`, and `next` again.
+    Layers(Stepper, Piece),
+    /// The parts of a pass. Then `take`. At the end of a chunk its part is there, and layers from where it stopped are left.
+    Pass(Running),
+}
+
+impl Stepper {
+    #[total]
+    pub fn new(count: u32, capacity: u32, config: Config) -> Stepper
+        requires few { count ≤ 2 ^ 16 }
+        ensures nobody { (slot : _) → job_of slot result.inner.engine ≡ None }
+        ensures start {
+            (result.inner.begun ≡ None) × (result.owed ≡ false) × (result.started ≡ None)
+                × (result.waits ≡ record { holds = []; turns = []; short_turns = 0 }) × (result.pacer ≡ record { config = config; costs = at_first; held = 0 })
+        }
+    {
+        Stepper { inner: Loop::new(count, capacity), waits: Waits::new(), pacer: Pacer::new(config), layer: 0, owed: false, started: None }
+    }
+
+    #[total]
+    pub fn engine(&self) -> &Engine
+        ensures { result.now ≡ self.now.inner.engine }
+    {
+        self.inner.engine()
+    }
+
+    /// The chunk that the GPU has begun, if there is one.
+    #[total]
+    pub fn part(&self) -> Option<Part>
+        ensures { result ≡ begun_part self.now.inner }
+    {
+        self.inner.part()
+    }
+
+    /// As `Loop::submit`.
+    #[total]
+    pub fn submit(&mut self, id: u64, prompt: Vec<u32>, most: u32, stop: Option<u32>, choices: &[Start]) -> Option<Admitted>
+        requires some { (0 < length prompt) × (0 < most) }
+        requires fits { length prompt + most < 2 ^ 32 }
+        ensures refused { result ≡ None → (self.new ≡ self.old) × Refused (length prompt + most) self.old.inner.engine }
+        ensures admitted {
+            (got : _) → result ≡ Some got
+            → Submitted (record { id = id; prompt = length prompt; end = length prompt + most; stop = stop; })
+                prompt choices.now got self.old.inner.engine self.new.inner.engine
+        }
+        ensures right {
+            (got : _) → result ≡ Some got
+            → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.old.inner.engine
+            → Made got.copies before after → Right model rows after self.new.inner.engine
+        }
+        ensures waits { (got : _) → result ≡ Some got → Begins got.slot None self.old.waits self.new.waits }
+        ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
+        ensures rest { Rest self.old self.new }
+    {
+        let got = self.inner.submit(id, prompt, most, stop, choices);
+        if let Some(one) = &got {
+            self.waits.begins(one.slot, None);
+        }
+        got
+    }
+
+    /// Lets the request in a slot wait until another one has computed what they have in common. It does only if
+    /// `turn::stays` holds.
+    #[total]
+    pub fn wait(&mut self, slot: u32, hold: Hold) -> bool
+        ensures same { (self.new.inner ≡ self.old.inner) × Rest self.old self.new }
+        ensures waits {
+            (then : _) × Begins slot (Some hold) self.old.waits then × (result ≡ stays_there slot self.old.inner.engine then.holds)
+        }
+        ensures begins { Begins slot (cond result (Some hold) None) self.old.waits self.new.waits }
+    {
+        self.waits.begins(slot, Some(hold));
+        let waits = stays(self.inner.engine(), self.waits.holds.as_slice(), slot);
+        if !waits {
+            self.waits.begins(slot, None);
+        }
+        waits
+    }
+
+    /// Whether a request has waited, and doesn't have to any more. Then it should begin again.
+    #[total]
+    pub fn has_waited(&self, slot: u32) -> bool
+        ensures {
+            result ≡ (not (is_free (hold_of slot self.now.waits.holds)) && not (stays_there slot self.now.inner.engine self.now.waits.holds))
+        }
+    {
+        match hold_of(self.waits.holds.as_slice(), slot) {
+            Some(_) => !stays(self.inner.engine(), self.waits.holds.as_slice(), slot),
+            None => false,
+        }
+    }
+
+    /// As `Loop::restart`.
+    #[total]
+    pub fn restart(&mut self, slot: u32, choices: &[Start]) -> Option<Admitted>
+        ensures not_there {
+            result ≡ None → (self.new ≡ self.old)
+                × ((job : _) → job_of slot self.old.inner.engine ≡ Some job → is_begun slot self.old.inner.begun ≡ false
+                    → length (text_of slot self.old.inner.engine) ≢ job.prompt)
+        }
+        ensures restarted { (got : _) → result ≡ Some got → Restarted slot choices.now got self.old.inner.engine self.new.inner.engine }
+        ensures right {
+            (got : _) → result ≡ Some got
+            → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.old.inner.engine
+            → Made got.copies before after → Right model rows after self.new.inner.engine
+        }
+        ensures waits { (got : _) → result ≡ Some got → Begins got.slot None self.old.waits self.new.waits }
+        ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
+        ensures rest { Rest self.old self.new }
+    {
+        let got = self.inner.restart(slot, choices);
+        if let Some(one) = &got {
+            self.waits.begins(one.slot, None);
+        }
+        got
+    }
+
+    /// Ends a request before its last token, also in the middle of a chunk.
+    #[total]
+    pub fn cancel(&mut self, slot: u32, keep: bool) -> bool
+        ensures nobody { result ≡ false → (self.new ≡ self.old) × (job_of slot self.old.inner.engine ≡ None) }
+        ensures cancelled { result ≡ true → Cancelled keep slot self.old.inner.engine self.new.inner.engine }
+        ensures others { Beside slot self.old.inner.engine self.new.inner.engine }
+        ensures right {
+            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.inner.engine
+            → Right model rows cells self.new.inner.engine
+        }
+        ensures begun {
+            is_begun slot self.old.inner.begun ≡ false
+            → (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner)
+        }
+        ensures stopped { is_begun slot self.old.inner.begun ≡ true → self.new.inner.begun ≡ None }
+        ensures rest {
+            (self.new.waits ≡ self.old.waits) × Rest (record self.old { layer = cond (is_begun slot self.old.inner.begun) 0 self.old.layer }) self.new
+        }
+    {
+        if self.inner.is_begun(slot) {
+            self.inner.abandon();
+            self.layer = 0;
+        }
+        self.inner.cancel(slot, keep)
+    }
+
+    /// What the GPU does next. `drafts` has what was guessed for each slot.
+    #[total]
+    pub fn next(self, order: &Order, shape: &Shape, drafts: &[Vec<u32>], times: &Times) -> Next
+        ensures does {
+            (wants : _) × (after : _) × Turned self.inner.engine order.now shape.now drafts.now wants self.waits after
+                × Does self (asked self wants order.now times.now) wants after drafts.now times.now
+                  (choice self (asked self wants order.now times.now) times.now) result
+        }
+        ensures goes_on {
+            (0 < shape.now.max_short) × (0 < shape.now.chunk) → (slot : _) (job : _) → job_of slot self.inner.engine ≡ Some job
+            → Goes_on self result
+        }
+        ensures legal { Legal_piece self result }
+        ensures patient {
+            (run : _) → result ≡ Next.Pass run → is_others run.kind ≡ true → patience run.owed run.pacer < patience self.owed self.pacer
+        }
+        ensures tokens { Makes_all self result }
+    {
+        let mut after = self.waits.copy();
+        let wants = wishes(self.inner.engine(), &mut after, order, shape, drafts);
+        let asked = self.ask(wants.as_slice(), order, times);
+        let mut this = self;
+        match this.choose(&asked, times) {
+            Choice::Others => Next::Pass(this.let_others(drafts)),
+            Choice::Stop(one, to) => {
+                let piece = Piece { slot: one.own.slot, chunk: one.chunk, from: one.from, to };
+                Next::Layers(this.run_layers(one, to, after, times.now), piece)
+            }
+            Choice::Go => Next::Pass(this.run_all(asked, wants, after, times.now)),
+        }
+    }
+
+    /// The chunk that is under way, or else the long one of this turn.
+    #[total]
+    fn ask(&self, wants: &[Want], order: &Order, times: &Times) -> Option<Asked>
+        ensures { result ≡ asked self.now wants.now order.now times.now }
+        ensures own { (one : _) → result ≡ Some one → Is_own self.now one }
+        ensures none { result ≡ None → self.now.inner.begun ≡ None }
+    {
+        let engine = self.inner.engine();
+        if let Some(own) = self.inner.begun() {
+            let since = since(engine, self.started, own.slot, times.now);
+            let queued = order.shortest_first && is_queued(engine, own.slot, self.pacer.min_rows());
+            return Some(Asked { own, chunk: chunk_of(engine, own), from: self.layer, queued, early: since, since });
+        }
+        let Some(own) = long_one(engine, wants, self.pacer.min_rows()) else {
+            return None;
+        };
+        let since = since(engine, renew(engine, self.started, own.slot, times.now), own.slot, times.now);
+        let queued = order.shortest_first && is_queued(engine, own.slot, self.pacer.min_rows());
+        Some(Asked { own, chunk: chunk_of(engine, own), from: 0, queued, early: 0, since })
+    }
+
+    /// Whether the others go first, and where the chunk stops if not.
+    #[total]
+    fn choose(&mut self, asked: &Option<Asked>, times: &Times) -> Choice
+        requires inside { (one : _) → asked.now ≡ Some one → one.from ≤ 20 }
+        ensures { result ≡ choice self.old asked.now times.now }
+        ensures legal {
+            (one : _) (to : _) → result ≡ Choice.Stop one to
+            → (asked.now ≡ Some one) × (one.from < to) × Legal (has_tail one.chunk) to
+        }
+        ensures patient {
+            result ≡ Choice.Others → (0 < makers_of self.old.inner.engine self.old.inner.begun self.old.inner.engine.memory.count)
+                × (patience false self.new.pacer < patience self.old.owed self.old.pacer)
+        }
+        ensures same {
+            (self.new.inner ≡ self.old.inner) × (self.new.waits ≡ self.old.waits) × (self.new.layer ≡ self.old.layer)
+                × (self.new.owed ≡ self.old.owed) × (self.new.started ≡ self.old.started)
+                × (self.new.pacer ≡ record self.old.pacer { held = held_after self.old asked.now times.now })
+        }
+    {
+        let makers = makers(&self.inner);
+        if self.owed && makers > 0 {
+            return Choice::Others;
+        }
+        let Some(one) = *asked else {
+            self.pacer.none_waits();
+            return Choice::Go;
+        };
+        if self.pacer.hold(&one.chunk, one.from, makers, times.slack, times.paced, one.early) {
+            return Choice::Others;
+        }
+        match self.pacer.cut(&one.chunk, one.from, makers, times.slack, one.queued, one.since) {
+            Some(to) => Choice::Stop(one, to),
+            None => Choice::Go,
+        }
+    }
+
+    /// Only the requests that make tokens run, and the turn of the prompts isn't taken.
+    #[total]
+    fn let_others(self, drafts: &[Vec<u32>]) -> Running
+        ensures does { Lets_others self drafts.now result }
+        ensures some {
+            0 < makers_of self.inner.engine self.inner.begun self.inner.engine.memory.count → 0 < length result.step.pass.parts
+        }
+        ensures tokens { Makes_all self (Next.Pass result) }
+    {
+        let Stepper { inner, waits, pacer, layer, owed: _, started } = self;
+        let wants = others(inner.engine(), drafts);
+        Running { step: inner.plan(wants, false), waits, pacer, layer, owed: false, started, kind: Kind::Others }
+    }
+
+    /// Some layers of the chunk run. It may begin with them.
+    #[total]
+    fn run_layers(self, one: Asked, to: u32, after: Waits, now: u64) -> Stepper
+        requires inside { (one.from < to) × (to ≤ 20) }
+        requires own { Is_own self one }
+        ensures does { Runs_layers self one to after now result }
+    {
+        let Stepper { inner, waits, pacer, layer: _, owed: _, started } = self;
+        let mut inner = inner;
+        if let Some(_) = inner.begun() {
+            return Stepper { inner, waits, pacer, layer: to, owed: true, started };
+        }
+        let started = renew(inner.engine(), started, one.own.slot, now);
+        inner.begin(one.own.slot, one.own.rows);
+        Stepper { inner, waits: after, pacer, layer: to, owed: true, started }
+    }
+
+    /// All that is left of the chunk that is under way runs, or if there is none, what this turn has for each slot.
+    #[total]
+    fn run_all(self, asked: Option<Asked>, wants: Vec<Want>, after: Waits, now: u64) -> Running
+        requires inside { (one : _) → asked ≡ Some one → one.from ≤ 20 }
+        requires own { (one : _) → asked ≡ Some one → Is_own self one }
+        requires none { asked ≡ None → self.inner.begun ≡ None }
+        ensures does { Runs_all self asked wants after now result }
+        ensures ends { (0 < length result.step.pass.parts) ⊎ (self.inner.begun ≡ None) }
+        ensures tokens {
+            length wants ≡ self.inner.engine.memory.count
+            → ((slot : _) (job : _) → job_of slot self.inner.engine ≡ Some job → job.prompt ≤ held_by slot self.inner.engine
+                → (part : _) × (part_of (get_or wants slot nothing_wanted) slot self.inner.engine ≡ Some part)
+                    × Reaches_end self.inner.engine part)
+            → Makes_all self (Next.Pass result)
+        }
+    {
+        let Stepper { inner, waits, pacer, layer: _, owed: _, started } = self;
+        let kind = match asked {
+            Some(one) => Kind::End(one.chunk, one.from),
+            None => Kind::All,
+        };
+        if let Some(_) = inner.begun() {
+            return Running { step: inner.plan(Vec::new(), true), waits, pacer, layer: 0, owed: true, started, kind };
+        }
+        let started = match asked {
+            Some(one) => renew(inner.engine(), started, one.own.slot, now),
+            None => started,
+        };
+        Running { step: inner.plan(wants, false), waits: after, pacer, layer: 0, owed: false, started, kind: Kind::All }
+    }
+
+    /// The GPU has run a piece, in so many microseconds.
+    #[total]
+    pub fn took(&mut self, piece: &Piece, us: u32)
+        requires inside { (piece.now.from ≤ piece.now.to) × (piece.now.to ≤ 20) }
+        ensures {
+            self.new ≡ record self.old {
+                pacer = record self.old.pacer { costs = with_piece piece.now.chunk piece.now.from (Some piece.now.to) us self.old.pacer.costs }
+            }
+        }
+    {
+        self.pacer.note_piece(&piece.chunk, piece.from, Some(piece.to), us);
+    }
+
+    /// It took so long to put a chunk away and to get it back.
+    #[total]
+    pub fn stop_took(&mut self, us: u32)
+        ensures { self.new ≡ record self.old { pacer = record self.old.pacer { costs = with_stop us self.old.pacer.costs } } }
+    {
+        self.pacer.note_stop(us);
+    }
+}
+
+impl Running {
+    #[total]
+    pub fn engine(&self) -> &Engine
+        ensures { result.now ≡ self.now.step.pass.engine }
+    {
+        self.step.engine()
+    }
+
+    /// What the GPU has to run now.
+    #[total]
+    pub fn parts(&self) -> &[Part]
+        ensures is { result.now ≡ self.now.step.pass.parts }
+        ensures apart { Apart self.now.step.pass.engine.memory.slots.pool.tables result.now }
+    {
+        self.step.parts()
+    }
+
+    #[total]
+    pub fn kind(&self) -> Kind
+        ensures { result ≡ self.now.kind }
+    {
+        self.kind
+    }
+
+    /// Ends the pass, as `Pass::take`. It took so many microseconds.
+    #[total]
+    pub fn take(self, given: &[Vec<u32>], keep: bool, us: u32) -> (Stepper, Vec<Answer>)
+        requires all { length given.now ≡ length self.step.pass.parts }
+        requires some { enough self.step.pass.engine self.step.pass.parts given.now }
+        ensures passed { Passed keep self.step.pass.parts given.now result.1 self.step.pass.engine result.0.inner.engine }
+        ensures nearer {
+            0 < length self.step.pass.parts → left result.0.inner result.0.layer < left_before self.step.pass.engine
+        }
+        ensures right {
+            (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.step.pass.engine
+            → Ran model rows self.step.pass.engine.memory.slots.pool.tables self.step.pass.parts given.now before after
+            → Right model rows after result.0.inner.engine
+                × ((at : _) (part : _) → get_elem? self.step.pass.parts at ≡ Some part
+                  → (get_or result.1 at nothing).tokens
+                    ≡ run model (text_of part.slot self.step.pass.engine) (length (get_or result.1 at nothing).tokens))
+        }
+        ensures begun {
+            (result.0.inner.begun ≡ self.step.begun)
+                × (part_from result.0.inner.begun result.0.inner.engine ≡ part_from self.step.begun self.step.pass.engine)
+        }
+        ensures rest {
+            (result.0.waits ≡ self.waits) × (result.0.layer ≡ self.layer) × (result.0.owed ≡ self.owed) × (result.0.started ≡ self.started)
+                × (result.0.pacer ≡ record self.pacer { costs = learned self.kind us self.pacer.costs })
+        }
+    {
+        let Running { step, waits, pacer, layer, owed, started, kind } = self;
+        let mut pacer = pacer;
+        match kind {
+            Kind::Others => pacer.note_decode(us),
+            Kind::End(chunk, from) => pacer.note_piece(&chunk, from, None, us),
+            Kind::All => {}
+        }
+        let (inner, answers) = step.take(given, keep);
+        (Stepper { inner, waits, pacer, layer, owed, started }, answers)
+    }
+}
+
+/// How many requests make tokens, without that of the chunk.
+#[total]
+fn makers(inner: &Loop) -> u32
+    ensures { result ≡ specs.makers_of inner.now.engine inner.now.begun inner.now.engine.memory.count }
+{
+    let count = inner.engine().memory().count();
+    let (mut found, mut slot) = (0, 0);
+    while slot < count {
+        if makes(inner.engine(), slot) && !inner.is_begun(slot) {
+            found += 1;
+        }
+        slot += 1;
+    }
+    found
+}
+
+/// The first prompt with a chunk of so many rows in this turn. `order` never gives more than one of that size.
+#[total]
+fn long_one(engine: &Engine, wants: &[Want], least: u32) -> Option<Begun>
+    ensures { result ≡ specs.long_one engine.now wants.now least engine.now.memory.count }
+{
+    let count = engine.memory().count();
+    let (mut found, mut slot) = (None, 0);
+    while slot < count {
+        if let None = found {
+            if (slot as usize) < wants.len() && !makes(engine, slot) {
+                if let Some(_) = engine.job(slot) {
+                    let rows = wants[slot as usize].rows;
+                    if rows > 0 && rows >= least {
+                        found = Some(Begun { slot, rows });
+                    }
+                }
+            }
+        }
+        slot += 1;
+    }
+    found
+}
+
+/// What there is of a chunk, and after it.
+#[total]
+fn chunk_of(engine: &Engine, one: Begun) -> Chunk
+    requires { one.slot < engine.now.memory.count }
+    ensures { result ≡ specs.chunk_of engine.now one }
+{
+    let from = engine.held(one.slot);
+    let left = engine.text(one.slot).len() - from as usize;
+    if left <= one.rows as usize {
+        Chunk { rows: left as u32, first: from == 0, last: true, next_rows: 0 }
+    } else {
+        let after = left - one.rows as usize;
+        let next_rows = if after > 4294967295 { 4294967295 } else { after as u32 };
+        Chunk { rows: one.rows, first: from == 0, last: false, next_rows }
+    }
+}
+
+/// When the prompt in a slot began: now, if this is its first chunk, or if another one ran last.
+#[total]
+fn renew(engine: &Engine, started: Option<Started>, slot: u32, now: u64) -> Option<Started>
+    requires { slot < engine.now.memory.count }
+    ensures { result ≡ specs.renew engine.now started slot now }
+{
+    let Some(job) = engine.job(slot) else {
+        return started;
+    };
+    if let Some(old) = started {
+        if old.id == job.id && engine.held(slot) > 0 {
+            return started;
+        }
+    }
+    Some(Started { id: job.id, at: now })
+}
+
+/// The time since the prompt in a slot began, or 0 if that isn't known.
+#[total]
+fn since(engine: &Engine, started: Option<Started>, slot: u32, now: u64) -> u32
+    requires { slot < engine.now.memory.count }
+    ensures { result ≡ specs.since engine.now started slot now }
+{
+    let (Some(job), Some(old)) = (engine.job(slot), started) else {
+        return 0;
+    };
+    if old.id != job.id || now < old.at {
+        return 0;
+    }
+    let us = now - old.at;
+    if us > 4294967295 { 4294967295 } else { us as u32 }
+}
+
+/// Whether another prompt has so many rows left.
+#[total]
+fn is_queued(engine: &Engine, own: u32, least: u32) -> bool
+    ensures { result ≡ specs.is_queued engine.now own least engine.now.memory.count }
+{
+    let count = engine.memory().count();
+    let (mut found, mut slot) = (false, 0);
+    while slot < count {
+        if slot != own {
+            if let Some(job) = engine.job(slot) {
+                let held = engine.held(slot);
+                if held < job.prompt && job.prompt - held >= least {
+                    found = true;
+                }
+            }
+        }
+        slot += 1;
+    }
+    found
+}

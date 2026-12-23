@@ -1,0 +1,324 @@
+-- Which stops there are, and the search for the latest one.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Stops ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.cut.specs use
+    Legal, cut, down, first_cut, from_first, has_tail, is_late, is_legal, latest, layer_us, may_stop, next_cut, own_cut, piece_us, reserve_us,
+    sooner, step
+from Rattle.cut.types use Chunk, Costs, Pacer
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.Nat use lt-div-mul-add, mul-le-mul_right
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+which : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+which true = inl refl
+which false = inr refl
+
+not-none : {A : Type 0} {one : A} → Some one ≡ None → ⊥
+not-none never = grind only never
+
+same-some : {A : Type 0} {one other : A} → Some one ≡ Some other → one ≡ other
+same-some same = cc only same
+
+pub yes : {A : Type 0} {a b : A} (test : Bool) → test ≡ true → cond {A = A} test a b ≡ a
+yes true _ = refl
+yes false never = absurd (grind only never)
+
+no' : {A : Type 0} {a b : A} (test : Bool) → test ≡ false → cond {A = A} test a b ≡ b
+no' false _ = refl
+no' true never = absurd (grind only never)
+
+both : {a b : Bool} → a && b ≡ true → (a ≡ true) × (b ≡ true)
+both {a = true} is = (refl, is)
+both {a = false} never = absurd (grind only never)
+
+-- ## Which
+
+legal : (tail : Bool) (layer : ℕ) → is_legal tail layer ≡ true → Legal tail layer
+legal tail layer is = record {
+  first = grind only is;
+  last = grind only is;
+  not_engram = λ same. grind only (is, same);
+  works = λ same. grind only (is, same);
+}
+
+is-legal : (tail : Bool) (layer : ℕ) → Legal tail layer → is_legal tail layer ≡ true
+is-legal tail layer good = elim (which tail) [
+  | inl is ↦ grind only (good.first, good.last, good.not_engram, is)
+  | inr is ↦
+      let less : layer ≢ 20 = λ same. absurd (grind only (good.works same, is)) in
+      grind only (good.first, good.last, good.not_engram, less)
+]
+
+-- The next stop is legal, and none is before it.
+pub record IsNext (tail : Bool) (layer : ℕ) (found : Option ℕ) : Type 0 where
+  pub good : (stop : ℕ) → found ≡ Some stop → (layer ≤ stop) × Legal tail stop
+  pub none : found ≡ None → (stop : ℕ) → layer ≤ stop → Legal tail stop → ⊥
+  pub least : (stop other : ℕ) → found ≡ Some stop → layer ≤ other → Legal tail other → stop ≤ other
+
+pub next : (tail : Bool) (layer : ℕ) → IsNext tail layer (next_cut tail layer)
+next tail layer = on (ltb 2 layer) refl
+  where
+    is-some : (stop : ℕ) → layer ≤ stop → Legal tail stop → ((other : ℕ) → layer ≤ other → Legal tail other → stop ≤ other)
+        → IsNext tail layer (Some stop)
+    is-some stop after good least = record {
+      good = λ other is. subst (λ it. (layer ≤ it) × Legal tail it) (same-some is) (after, good);
+      none = λ never. absurd (not-none never);
+      least = λ one other is later fine. omega only (same-some is, least other later fine);
+    }
+    last : (2 < layer) → (layer ≢ 14) → (test : Bool) → (ltb layer 20 || (eqb layer 20 && tail)) ≡ test
+        → IsNext tail layer (cond test (Some layer) None)
+    last more other true is = is-some layer omega (record {
+      first = omega only more;
+      last = grind only is;
+      not_engram = other;
+      works = λ same. grind only (is, same);
+    }) (λ _ later _. later)
+    last more other false is = record {
+      good = λ _ never. absurd (not-none (sym never));
+      none = λ _ stop later good.
+        let end : layer ≡ 20 = grind only (is, later, good.last) in
+        grind only (is, end, good.works (omega only (end, later, good.last)));
+      least = λ _ _ never. absurd (not-none (sym never));
+    }
+    engram : (2 < layer) → (test : Bool) → eqb layer 14 ≡ test
+        → IsNext tail layer (cond test (Some 15) (cond (ltb layer 20 || (eqb layer 20 && tail)) (Some layer) None))
+    engram more true is =
+      let same : layer ≡ 14 = grind only is in
+      is-some 15 (omega only same) (record { first = omega; last = omega; not_engram = λ never. omega only never; works = λ never. absurd (omega only never) })
+        (λ other later good. let differs = good.not_engram in elim (which (eqb other 14)) [
+          | inl never ↦ absurd (differs (grind only never))
+          | inr differs' ↦ grind only (differs', later, same)
+        ])
+    engram more false is = last more (grind only is) (ltb layer 20 || (eqb layer 20 && tail)) refl
+    on : (test : Bool) → ltb 2 layer ≡ test
+        → IsNext tail layer (cond test (cond (eqb layer 14) (Some 15) (cond (ltb layer 20 || (eqb layer 20 && tail)) (Some layer) None)) (Some 2))
+    on true is = engram (grind only is) (eqb layer 14) refl
+    on false is =
+      let few : layer ≤ 2 = grind only is in
+      is-some 2 few (record { first = omega; last = omega; not_engram = λ never. omega only never; works = λ never. absurd (omega only never) })
+        (λ _ _ good. good.first)
+
+-- ## The search
+
+pub down-low : (tail : Bool) (late : ℕ → Bool) (first layer : ℕ) → layer ≤ first → down tail late first layer ≡ first
+down-low _ _ _ zero _ = refl
+down-low tail late first (suc layer) low =
+    let test : ltb first (suc layer) ≡ false = grind only low in
+    ap (λ test. cond (test && (is_legal tail (suc layer) && not (late (suc layer)))) (suc layer) (down tail late first layer)) test
+      ∙ down-low tail late first layer (omega only low)
+
+pub down-found : (tail : Bool) (late : ℕ → Bool) (first layer : ℕ) → first < layer → is_legal tail layer ≡ true → late layer ≡ false
+    → down tail late first layer ≡ layer
+down-found _ _ _ zero never _ _ = absurd (omega only never)
+down-found tail late first (suc layer) more good on_time =
+    yes (ltb first (suc layer) && (is_legal tail (suc layer) && not (late (suc layer)))) (grind only (more, good, on_time))
+
+pub down-skip : (tail : Bool) (late : ℕ → Bool) (first layer : ℕ) → (is_legal tail layer ≡ false) ⊎ (late layer ≡ true)
+    → down tail late first layer ≡ down tail late first (layer - 1)
+down-skip _ _ _ zero _ = refl
+down-skip tail late first (suc layer) bad =
+    no' (ltb first (suc layer) && (is_legal tail (suc layer) && not (late (suc layer)))) (elim bad [
+      | inl never ↦ grind only never
+      | inr never ↦ grind only never
+    ]) ∙ ap (down tail late first) {x = layer} {y = suc layer - 1} omega
+
+-- What it finds is the first stop or one in time, and every later one is late.
+abbrev Good : (tail : Bool) → (late : ℕ → Bool) → (first layer found : ℕ) → Type 0
+Good tail late first layer found =
+    ((found ≡ first) ⊎ ((first < found) × (is_legal tail found ≡ true) × (late found ≡ false)))
+      × ((later : ℕ) → later ≤ layer → found < later → is_legal tail later ≡ true → late later ≡ true)
+
+down-good : (tail : Bool) (late : ℕ → Bool) (first layer : ℕ) → Good tail late first layer (down tail late first layer)
+down-good _ _ _ zero = (inl refl, λ _ low more _. absurd (omega only (low, more)))
+down-good tail late first (suc layer) =
+    on (ltb first (suc layer) && (is_legal tail (suc layer) && not (late (suc layer)))) refl (down-good tail late first layer)
+  where
+    on : (test : Bool) → (ltb first (suc layer) && (is_legal tail (suc layer) && not (late (suc layer)))) ≡ test
+        → Good tail late first layer (down tail late first layer)
+        → Good tail late first (suc layer) (cond test (suc layer) (down tail late first layer))
+    on true is _ =
+        let (more, rest) = both is in
+        let (good, on_time) = both rest in
+        (inr (grind only more, good, grind only on_time), λ _ low more' _. absurd (omega only (low, more')))
+    on false is (found, rest) =
+        (found, λ later low more good. elim (which (eqb later (suc layer))) [
+          | inl same ↦
+              let at : later ≡ suc layer = grind only same in
+              let above : first < suc layer = elim found [
+                | inl first_is ↦ omega only (first_is, more, at)
+                | inr (before, _, _) ↦ omega only (before, more, at)
+              ] in
+              elim (which (late later)) [
+                | inl is_late ↦ is_late
+                | inr on_time ↦ absurd (grind only (is, above, subst (λ n. is_legal tail n ≡ true) at good, subst (λ n. late n ≡ false) at on_time))
+              ]
+          | inr differs ↦ rest later (grind only (low, differs)) more good
+        ])
+
+-- ## What a stop is worth
+
+quotient : (rows : ℕ) → 0 < rows → rows < 4096 → 0 < 4096 / rows
+quotient rows some few = on (4096 / rows) refl
+  where
+    on : (times : ℕ) → 4096 / rows ≡ times → 0 < times
+    on zero is = absurd (omega only (few, subst (λ times. 4096 < times * rows + rows) is (lt-div-mul-add {a = 4096} {b = rows} some)))
+    on (suc _) _ = omega
+
+some-step : (rows : ℕ) → 0 < step rows
+some-step rows = on (ltb 585 rows) refl (ltb rows 4096) refl
+  where
+    on : (test : Bool) → ltb 585 rows ≡ test → (test' : Bool) → ltb rows 4096 ≡ test' → 0 < cond test (cond test' (4096 / rows) 1) 7
+    on false _ _ _ = omega
+    on true _ false _ = omega
+    on true is true is' = quotient rows (grind only is) (grind only is')
+
+mod _ {costs : Costs} {chunk : Chunk} {from slack : ℕ} where
+  not-late : {piece piece' : ℕ} → piece' ≤ piece → ltb slack (piece + reserve_us costs) ≡ false
+      → ltb slack (piece' + reserve_us costs) ≡ false
+  not-late less on_time = grind only (less, on_time)
+
+  -- An earlier stop is in time if a later one is.
+  earlier : (stop later : ℕ) → stop ≤ later → is_late costs chunk from (Some later) slack ≡ false
+      → is_late costs chunk from (Some stop) slack ≡ false
+  earlier stop later less =
+      let one = layer_us costs chunk.rows in
+      let start = cond (eqb from 0 && chunk.first) costs.start 0 in
+      not-late {piece = start + (later - from) * one} {piece' = start + (stop - from) * one}
+        (omega only (mul-le-mul_right {m = stop - from} {n = later - from} one (omega only less)))
+
+  -- Any stop is in time if the whole rest is.
+  within : (stop : ℕ) → stop ≤ 20 → is_late costs chunk from None slack ≡ false → is_late costs chunk from (Some stop) slack ≡ false
+  within stop less =
+      let one = layer_us costs chunk.rows in
+      let start = cond (eqb from 0 && chunk.first) costs.start 0 in
+      not-late {piece = start + ((20 - from) * one + cond (has_tail chunk) costs.tail 0)} {piece' = start + (stop - from) * one}
+        (omega only (mul-le-mul_right {m = stop - from} {n = 20 - from} one (omega only less)))
+
+  -- A stop that a piece may make: legal, and in time if any is.
+  pub record Fine (found : Option ℕ) : Type 0 where
+    pub legal : (stop : ℕ) → found ≡ Some stop → (from < stop) × Legal (has_tail chunk) stop
+    pub in_time : (is_late costs chunk from found slack ≡ false) ⊎ (found ≡ first_cut chunk from)
+
+  pub Last : (found : Option ℕ) → Type 0
+  Last found = (stop later : ℕ) → found ≡ Some stop → Legal (has_tail chunk) later → stop < later
+      → is_late costs chunk from (Some later) slack ≡ true
+
+  pub latest-fine : Fine (latest costs chunk from slack) × Last (latest costs chunk from slack)
+  unfolding Last
+  latest-fine = on (is_late costs chunk from None slack) refl (first_cut chunk from) refl
+    where
+      late : ℕ → Bool
+      late layer = is_late costs chunk from (Some layer) slack
+      on : (test : Bool) → is_late costs chunk from None slack ≡ test → (first : Option ℕ) → first_cut chunk from ≡ first
+          → Fine (cond test (from_first (has_tail chunk) late first) None) × Last (cond test (from_first (has_tail chunk) late first) None)
+      on false is _ _ =
+          (record { legal = λ _ never. absurd (not-none (sym never)); in_time = inl is }, λ _ _ never. absurd (not-none (sym never)))
+      on true _ None first_is =
+          (record { legal = λ _ never. absurd (not-none (sym never)); in_time = inr (sym first_is) }, λ _ _ never. absurd (not-none (sym never)))
+      on true _ (Some first) first_is =
+          let (after, good) = (next (has_tail chunk) (from + 1)).good first first_is in
+          let (found, rest) = down-good (has_tail chunk) late first 20 in
+          (record {
+            legal = λ stop is. subst (λ it. (from < it) × Legal (has_tail chunk) it) (same-some is) (elim found [
+              | inl same ↦ (omega only (after, same), subst (Legal (has_tail chunk)) (sym same) good)
+              | inr (more, fine, _) ↦ (omega only (after, more), legal (has_tail chunk) _ fine)
+            ]);
+            in_time = elim found [
+              | inl same ↦ inr (ap Some same ∙ sym first_is)
+              | inr (_, _, on_time) ↦ inl on_time
+            ];
+          }, λ stop later is good' more. rest later good'.last (omega only (same-some is, more)) (is-legal (has_tail chunk) later good'))
+
+  -- With a stop that is due anyway.
+  pub sooner-fine : {one other : Option ℕ} → Fine one → ((stop : ℕ) → other ≡ Some stop → (from < stop) × Legal (has_tail chunk) stop)
+      → (one ≡ None → (is_late costs chunk from None slack ≡ false) ⊎ (other ≡ None)) → Fine (sooner one other)
+  sooner-fine {one = None} {other = None} fine _ _ = fine
+  sooner-fine {one = None} {other = Some stop} _ legal' whole = record {
+    legal = legal';
+    in_time = elim (whole refl) [
+      | inl on_time ↦ inl (within stop (legal' stop refl).1.last on_time)
+      | inr never ↦ absurd (not-none never)
+    ];
+  }
+  sooner-fine {one = Some _} {other = None} fine _ _ = fine
+  sooner-fine {one = Some stop} {other = Some stop'} fine legal' _ = on (ltb stop stop') refl
+    where
+      on : (test : Bool) → ltb stop stop' ≡ test → Fine (Some (cond test stop stop'))
+      on true _ = fine
+      on false is =
+          let less : stop' ≤ stop = grind only is in
+          let (after, good) = legal' stop' refl in
+          record {
+            legal = legal';
+            in_time = elim fine.in_time [
+              | inl on_time ↦ inl (earlier stop' stop less on_time)
+              | inr first ↦
+                  let least = (next (has_tail chunk) (from + 1)).least stop stop' (sym first) (omega only after) good in
+                  inr (ap Some (omega only (less, least)) ∙ first)
+            ];
+          }
+
+  own-legal : from < 20 → (stop : ℕ) → own_cut chunk from ≡ Some stop → (from < stop) × Legal (has_tail chunk) stop
+  own-legal below stop is =
+      let (after, good) = (next (has_tail chunk) (min 20 (from + step chunk.rows))).good stop is in
+      (omega only (after, below, some-step chunk.rows), good)
+
+  -- If nothing of the search is left but the whole rest, it is in time or can't stop anymore, and then nothing else is due.
+  no-stop : from < 20 → latest costs chunk from slack ≡ None
+      → (is_late costs chunk from None slack ≡ false) ⊎ (own_cut chunk from ≡ None)
+  no-stop below none = elim (latest-fine.0).in_time [
+    | inl on_time ↦ inl (subst (λ it. is_late costs chunk from it slack ≡ false) none on_time)
+    | inr first ↦ inr (on (sym first ∙ none) (own_cut chunk from) refl)
+  ]
+    where
+      on : first_cut chunk from ≡ None → (own : Option ℕ) → own_cut chunk from ≡ own → own ≡ None
+      on _ None _ = refl
+      on never (Some stop) is =
+          let (after, good) = own-legal below stop is in
+          absurd ((next (has_tail chunk) (from + 1)).none never stop (omega only after) good)
+
+alone : (one : Option ℕ) → sooner one None ≡ one
+alone None = refl
+alone (Some _) = refl
+
+under : (from : ℕ) (queued : Bool) → (queued || not (ltb from 20)) ≡ false → from < 20
+under _ true never = absurd (grind only never)
+under _ false is = grind only is
+
+mod _ (pacer : Pacer) (chunk : Chunk) (from decoders slack : ℕ) (since : ℕ) where
+  pub cut-fine : (queued : Bool) → may_stop pacer chunk from decoders since ≡ true
+      → Fine {costs = pacer.costs} {chunk = chunk} {from = from} {slack = slack} (cut pacer chunk from decoders slack queued since)
+  cut-fine queued may =
+      subst (Fine {costs = pacer.costs} {chunk = chunk} {from = from} {slack = slack}) (sym (yes (may_stop pacer chunk from decoders since) may))
+        (on (queued || not (ltb from 20)) refl)
+    where
+      searched : Option ℕ
+      searched = latest pacer.costs chunk from slack
+      on : (test : Bool) → (queued || not (ltb from 20)) ≡ test
+          → Fine {costs = pacer.costs} {chunk = chunk} {from = from} {slack = slack} (sooner searched (cond test None (own_cut chunk from)))
+      on true _ = subst (Fine {costs = pacer.costs} {chunk = chunk} {from = from} {slack = slack}) (sym (alone searched)) latest-fine.0
+      on false is =
+          let below : from < 20 = under from queued is in
+          sooner-fine latest-fine.0 (own-legal {costs = pacer.costs} {chunk = chunk} {from = from} {slack = slack} below) (no-stop {costs = pacer.costs} {chunk = chunk} {from = from} {slack = slack} below)
+
+  pub cut-legal : (queued : Bool) (stop : ℕ) → cut pacer chunk from decoders slack queued since ≡ Some stop
+      → (from < stop) × Legal (has_tail chunk) stop
+  cut-legal queued stop is = elim (which (may_stop pacer chunk from decoders since)) [
+    | inl may ↦ (cut-fine queued may).legal stop is
+    | inr never ↦ absurd (not-none (sym is ∙ no' (may_stop pacer chunk from decoders since) never))
+  ]
+
+  -- With another prompt waiting there is no later stop that would do.
+  pub cut-last : (stop later : ℕ) → cut pacer chunk from decoders slack true since ≡ Some stop → Legal (has_tail chunk) later → stop < later
+      → is_late pacer.costs chunk from (Some later) slack ≡ true
+  unfolding Last
+  cut-last stop later is = elim (which (may_stop pacer chunk from decoders since)) [
+    | inl may ↦ (latest-fine {costs = pacer.costs} {chunk = chunk} {from = from} {slack = slack}).1 stop later (sym (alone (latest pacer.costs chunk from slack))
+        ∙ sym (yes (may_stop pacer chunk from decoders since) may) ∙ is)
+    | inr never ↦ absurd (not-none (sym is ∙ no' (may_stop pacer chunk from decoders since) never))
+  ]

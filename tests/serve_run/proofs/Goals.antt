@@ -8,7 +8,7 @@ from RattleGenerated.Prelude use Some
 from native.List use get_elem?, get_or, length
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
-from std.Path use ap, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, ◌∙◌, ◌≡◌
 
 is-item : {A : Type 0} (all : List A) (at : ℕ) {one : A} (other : A) → get_elem? all at ≡ Some one
     → (at < length all) × (get_or all at other ≡ one)
@@ -23,11 +23,21 @@ each_some-loop-at-preserved it at before = elim (same_or_not at it.loop-at.at) [
   | inr differs ↦ it.loop-at.invariant at (omega only (before, it.at.is, differs))
 ]
 
+-- What `read_given` says is enough for each part.
+some-for : {A : Type 0} (parts : List A) (given now : List (List ℕ)) {count : ℕ} {one : A} → (length given ≡ count) × Each given
+    → count ≡ length parts → now ≡ given → (at : ℕ) → get_elem? parts at ≡ Some one → 0 < length (get_or now at [])
+some-for parts given now {one} (size, each) same is at there =
+    omega only (each at (omega only ((is-item parts at one there).0, size, same)), ap (λ lists. length (get_or lists at [])) is)
+
 pub main-take-after-requires-clause-some : goal.main-take-after-requires-clause-some-goal
-main-take-after-requires-clause-some it at part is _ =
-    let same = it.as_slice-else-kind-eq6-2.ensures.value ∙ sym it.as_slice-else-len-len.ensures.value in
-    let count = ap length same in
-    let inside = (is-item it.plan-pass.result.parts at part is).0 in
-    let all = it.each_some.ensures.value it.if-not-each_some.is at (omega only (inside, it.if-len-len.is, it.len.ensures.value,
-      it.len-else-kind-eq6.ensures.value, ap length it.parts-else-kind-eq6.ensures.is, ap length it.as_slice-else-len-len.ensures.value)) in
-    omega only (all, ap (λ lists. length (get_or lists at [])) same)
+main-take-after-requires-clause-some it at part there _ =
+    let given = it.in-Some-read_given.field-0 in
+    some-for it.plan-step.result.pass.parts given.1 it.as_slice.result.now (it.read_given-given.ensures.plain.each given it.in-Some-read_given.is)
+      (it.len.ensures.value ∙ ap length it.parts-in-Any.ensures.is) it.as_slice.ensures.value at there
+
+pub main-take-after-in-Pass-requires-clause-some : goal.main-take-after-in-Pass-requires-clause-some-goal
+main-take-after-in-Pass-requires-clause-some it at part there _ =
+    let given = it.in-Some-read_given-2.field-0 in
+    some-for it.in-Pass.field-0.step.pass.parts given.1 it.as_slice-in-Pass.result.now
+      (it.read_given-us.ensures.plain.each given it.in-Some-read_given-2.is)
+      (it.len-in-Pass.ensures.value ∙ ap length it.parts-in-Pass-2.ensures.is) it.as_slice-in-Pass.ensures.value at there

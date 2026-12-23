@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "weave",
+    deps = [
+        "//accept",
+        "//admit",
+        "//pool",
+        "//serve",
+        "@rattle//library/std",
+    ],
+)

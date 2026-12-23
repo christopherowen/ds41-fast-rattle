@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Answers questions about where a chunk stops for tests/cut_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "cut_run",
+    deps = [
+        "//cut",
+        "@rattle//library/std",
+    ],
+)

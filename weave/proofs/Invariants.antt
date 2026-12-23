@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.weave.crate.given use impl-Loop-plan-given
+from Rattle.weave.specs use idle
+from native.List use length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub impl-Loop-plan {𝓁} : impl-Loop-plan-given {𝓁, _}
+impl-Loop-plan = record {
+  loop-wants = λ now.
+    now.wants ++ idle (now.one.slot + 1 - length now.wants) ≡ now.args.wants ++ idle (now.one.slot + 1 - length now.args.wants);
+  loop-wants-measure = λ now. now.one.slot + 1 - length now.wants;
+}

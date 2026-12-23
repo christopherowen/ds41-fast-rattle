@@ -1,0 +1,426 @@
+//! Where a long chunk of a prompt stops for the requests that make tokens.
+//!
+//! A port of the adaptive policy in `include/ds41_prefill_slice.hpp`: `plan_cut`, `hold_for_decode`, `in_grace` and
+//! `CostModel`. A chunk may stop before layers 2 to 20, but not before layer 14, whose Engram rows are under way then. It
+//! stops before 20 only if layers 20 to 39 have work. Times are whole microseconds here, and doubles in the C++. They
+//! decide where a chunk stops, and never what it computes.
+//!
+//! In one thing this differs. If the time is up before layer 14, the C++ goes on to layer 15 and is late by a layer. This
+//! stops before 13.
+
+#![targets("x86_64-linux")]
+
+ghost { from Rattle.cut.specs use Legal, first_cut, is_late };
+ghost { from std.Logic use ◌⊎◌ };
+
+/// The part of a prompt that runs next, or is under way.
+#[derive(Clone, Copy)]
+pub struct Chunk {
+    pub rows: u32,
+    /// It is the first of its prompt.
+    pub first: bool,
+    /// It is the last one, which gives the first token.
+    pub last: bool,
+    /// The rows of the prompt after it.
+    pub next_rows: u32,
+}
+
+/// The rows at the end of a prompt that layers 20 to 39 run.
+pub const TAIL_ROWS: u32 = 2541;
+
+/// Whether layers 20 to 39 have work: the end of the prompt is near.
+#[total]
+pub fn has_tail(chunk: &Chunk) -> bool
+    ensures { result ≡ specs.has_tail chunk.now }
+{
+    chunk.last || chunk.next_rows < TAIL_ROWS
+}
+
+/// Whether a chunk may stop before this layer.
+#[total]
+pub fn is_legal(layer: u32, tail: bool) -> bool
+    ensures { result ≡ specs.is_legal tail layer }
+{
+    layer >= 2 && layer != 14 && (layer < 20 || (layer == 20 && tail))
+}
+
+/// The first layer from this one on that a chunk may stop before.
+#[total]
+fn next_cut(layer: u32, tail: bool) -> Option<u32>
+    ensures { result ≡ specs.next_cut tail layer }
+{
+    if layer <= 2 {
+        Some(2)
+    } else if layer == 14 {
+        Some(15)
+    } else if layer < 20 || (layer == 20 && tail) {
+        Some(layer)
+    } else {
+        None
+    }
+}
+
+/// How many layers a chunk runs before it stops by itself: `adaptive_slice_step`.
+#[total]
+pub fn step(rows: u32) -> u32
+    ensures { result ≡ specs.step rows }
+{
+    if rows <= 585 {
+        7
+    } else if rows >= 4096 {
+        1
+    } else {
+        4096 / rows
+    }
+}
+
+/// What things take, in microseconds. It learns from what they took.
+#[derive(Drop)]
+pub struct Costs {
+    /// One of the first 20 layers, for 16,384 rows.
+    layer: u32,
+    /// Layers 20 to 39 of a prompt's last chunk, and its token.
+    tail: u32,
+    /// The start of a prompt.
+    start: u32,
+    decode: u32,
+    /// One stop: to put the chunk away and to get it back.
+    stop: u32,
+    ghost sane: {
+        ((5000 ≤ layer) × (layer ≤ 400000)) × ((5000 ≤ tail) × (tail ≤ 2000000)) × (start ≤ 500000)
+        × ((2000 ≤ decode) × (decode ≤ 1000000)) × ((200 ≤ stop) × (stop ≤ 20000))
+    },
+}
+
+/// `old + 0.3 (new - old)`, within bounds.
+#[total]
+fn blend(old: u32, new: u32, least: u32, most: u32) -> u32
+    requires some { least ≤ most }
+    ensures { result ≡ specs.blend old new least most }
+    ensures inside { (least ≤ result) × (result ≤ most) }
+{
+    let mixed = ((old as u64 * 7 + new as u64 * 3) / 10) as u32;
+    if mixed < least {
+        least
+    } else if mixed > most {
+        most
+    } else {
+        mixed
+    }
+}
+
+impl Costs {
+    #[total]
+    pub fn new() -> Costs
+        ensures { result ≡ specs.at_first }
+    {
+        Costs { layer: 55_000, tail: 150_000, start: 50_000, decode: 30_000, stop: 3_000 }
+    }
+
+    /// A layer, the tail, a start, a decode step and a stop.
+    #[total]
+    pub fn all(&self) -> (u32, u32, u32, u32, u32)
+        ensures { result ≡ (self.now.layer, self.now.tail, self.now.start, self.now.decode, self.now.stop) }
+    {
+        (self.layer, self.tail, self.start, self.decode, self.stop)
+    }
+
+    /// One of the first 20 layers.
+    #[total]
+    pub fn layer_us(&self, rows: u32) -> u64
+        ensures { result ≡ specs.layer_us self.now rows }
+        ensures few { result < 2 ^ 40 }
+    {
+        let us = self.layer as u64 * rows as u64 / 16384;
+        if us < 500 { 500 } else { us }
+    }
+
+    /// From one layer to the one before which the chunk stops, or to its end.
+    #[total]
+    pub fn piece_us(&self, chunk: &Chunk, from: u32, to: Option<u32>) -> u64
+        requires inside { from ≤ 20 }
+        requires forwards { (layer : _) → to ≡ Some layer → (from ≤ layer) × (layer ≤ 20) }
+        ensures { result ≡ specs.piece_us self.now chunk.now from to }
+        ensures few { result < 2 ^ 46 }
+    {
+        let start = if from == 0 && chunk.first { self.start as u64 } else { 0 };
+        let layer = self.layer_us(chunk.rows);
+        match to {
+            Some(stop) => start + (stop - from) as u64 * layer,
+            None => start + (20 - from) as u64 * layer + if has_tail(chunk) { self.tail as u64 } else { 0 },
+        }
+    }
+
+    /// What has to be left when the chunk stops: the decode step that refills the reserve, the stop itself, and 16 ms for
+    /// what varies.
+    #[total]
+    fn reserve_us(&self) -> u64
+        ensures { result ≡ specs.reserve_us self.now }
+        ensures few { result < 2 ^ 22 }
+    {
+        self.decode as u64 * 6 / 5 + self.stop as u64 + 16_000
+    }
+
+    /// Whether a piece takes longer than there is time until a request misses its next token.
+    #[total]
+    pub fn is_late(&self, chunk: &Chunk, from: u32, to: Option<u32>, slack: u32) -> bool
+        requires inside { from ≤ 20 }
+        requires forwards { (layer : _) → to ≡ Some layer → (from ≤ layer) × (layer ≤ 20) }
+        ensures { result ≡ specs.is_late self.now chunk.now from to slack }
+    {
+        (slack as u64) < self.piece_us(chunk, from, to) + self.reserve_us()
+    }
+
+    /// All that is left until the prompt's first token.
+    #[total]
+    pub fn left_us(&self, chunk: &Chunk, from: u32) -> u64
+        requires inside { from ≤ 20 }
+        ensures { result ≡ specs.left_us self.now chunk.now from }
+        ensures few { result < 2 ^ 47 }
+    {
+        let this = self.piece_us(chunk, from, None);
+        if chunk.last {
+            this
+        } else {
+            this + 20 * self.layer_us(chunk.next_rows) + self.tail as u64
+        }
+    }
+
+    /// The latest layer before which the chunk can stop in time. If there is none, the first one. `None`: all of it is in
+    /// time, or it can't stop anymore.
+    #[total]
+    pub fn latest(&self, chunk: &Chunk, from: u32, slack: u32) -> Option<u32>
+        requires inside { from ≤ 20 }
+        ensures { result ≡ specs.latest self.now chunk.now from slack }
+    {
+        if !self.is_late(chunk, from, None, slack) {
+            return None;
+        }
+        let tail = has_tail(chunk);
+        let Some(first) = next_cut(from + 1, tail) else {
+            return None;
+        };
+        let mut layer = 20;
+        while layer > first {
+            if is_legal(layer, tail) && !self.is_late(chunk, from, Some(layer), slack) {
+                return Some(layer);
+            }
+            layer -= 1;
+        }
+        Some(first)
+    }
+
+    /// Some layers took so long. One stall, of a disk say, may not make every later piece short.
+    #[total]
+    pub fn note_layers(&mut self, rows: u32, layers: u32, us: u32)
+        ensures { self.new ≡ specs.with_layers rows layers us self.old }
+    {
+        if rows == 0 || layers == 0 || layers > 20 || us == 0 {
+            return;
+        }
+        let one = us as u64 * 16384 / (layers as u64 * rows as u64);
+        let most = self.layer * 3;
+        let one = if one < most as u64 { one as u32 } else { most };
+        self.layer = blend(self.layer, one, 5_000, 400_000);
+    }
+
+    #[total]
+    pub fn note_tail(&mut self, us: u32)
+        ensures { self.new ≡ specs.with_tail us self.old }
+    {
+        if us > 0 {
+            let most = self.tail * 3;
+            self.tail = blend(self.tail, if us < most { us } else { most }, 5_000, 2_000_000);
+        }
+    }
+
+    /// The first piece of a prompt took so long beyond its layers.
+    #[total]
+    pub fn note_start(&mut self, us: u32)
+        ensures { self.new ≡ specs.with_start us self.old }
+    {
+        let most = self.start * 3 + 10_000;
+        self.start = blend(self.start, if us < most { us } else { most }, 0, 500_000);
+    }
+
+    #[total]
+    pub fn note_decode(&mut self, us: u32)
+        ensures { self.new ≡ specs.with_decode us self.old }
+    {
+        if us > 0 {
+            let most = self.decode * 3;
+            self.decode = blend(self.decode, if us < most { us } else { most }, 2_000, 1_000_000);
+        }
+    }
+
+    #[total]
+    pub fn note_stop(&mut self, us: u32)
+        ensures { self.new ≡ specs.with_stop us self.old }
+    {
+        self.stop = blend(self.stop, if us < 20_000 { us } else { 20_000 }, 200, 20_000);
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Config {
+    /// A shorter chunk never stops.
+    pub min_rows: u32,
+    /// A prompt that ends within this time of its start is never stopped, in microseconds.
+    pub grace: u32,
+}
+
+/// Decides at each step whether the prompt or the others go first, and where the prompt's chunk stops.
+#[derive(Drop)]
+pub struct Pacer {
+    config: Config,
+    costs: Costs,
+    /// How many steps in a row the prompt has let the others go first.
+    held: u32,
+    ghost few: { held ≤ 2 },
+}
+
+impl Pacer {
+    #[total]
+    pub fn new(config: Config) -> Pacer
+        ensures { result ≡ record { config = config; costs = specs.at_first; held = 0; } }
+    {
+        Pacer { config, costs: Costs::new(), held: 0 }
+    }
+
+    #[total]
+    pub fn min_rows(&self) -> u32
+        ensures { result ≡ self.now.config.min_rows }
+    {
+        self.config.min_rows
+    }
+
+    #[total]
+    pub fn costs(&self) -> &Costs
+        ensures { result.now ≡ self.now.costs }
+    {
+        &self.costs
+    }
+
+    /// A decode step took so long.
+    #[total]
+    pub fn note_decode(&mut self, us: u32)
+        ensures { self.new ≡ record self.old { costs = specs.with_decode us self.old.costs } }
+    {
+        self.costs.note_decode(us);
+    }
+
+    /// To put a chunk away and to get it back took so long.
+    #[total]
+    pub fn note_stop(&mut self, us: u32)
+        ensures { self.new ≡ record self.old { costs = specs.with_stop us self.old.costs } }
+    {
+        self.costs.note_stop(us);
+    }
+
+    /// Whether anything can stop this chunk now: somebody makes tokens, it is long, and its prompt won't end soon.
+    #[total]
+    pub fn may_stop(&self, chunk: &Chunk, from: u32, decoders: u32, since: u32) -> bool
+        requires inside { from ≤ 20 }
+        ensures { result ≡ specs.may_stop self.now chunk.now from decoders since }
+    {
+        decoders > 0 && chunk.rows >= self.config.min_rows
+            && since as u64 + self.costs.left_us(chunk, from) > self.config.grace as u64
+    }
+
+    /// Where the piece that runs next stops, or `None` if it ends the chunk. It started at layer `from`, which is 0 for a
+    /// new chunk. `slack` is the time until a request misses its next token, and `since` the time since the prompt began. If
+    /// another long prompt waits, each stop delays both, so there are only the stops that the others need.
+    #[total]
+    pub fn cut(&self, chunk: &Chunk, from: u32, decoders: u32, slack: u32, queued: bool, since: u32) -> Option<u32>
+        requires inside { from ≤ 20 }
+        ensures { result ≡ specs.cut self.now chunk.now from decoders slack queued since }
+        ensures legal { (layer : _) → result ≡ Some layer → (from < layer) × Legal (specs.has_tail chunk.now) layer }
+        ensures in_time {
+            specs.may_stop self.now chunk.now from decoders since ≡ true
+            → (is_late self.now.costs chunk.now from result slack ≡ false) ⊎ (result ≡ first_cut chunk.now from)
+        }
+        ensures no_sooner {
+            queued ≡ true → (layer later : _) → result ≡ Some layer → Legal (specs.has_tail chunk.now) later → layer < later
+            → is_late self.now.costs chunk.now from (Some later) slack ≡ true
+        }
+    {
+        self.decide(chunk, from, decoders, slack, queued, since)
+    }
+
+    #[total]
+    fn decide(&self, chunk: &Chunk, from: u32, decoders: u32, slack: u32, queued: bool, since: u32) -> Option<u32>
+        requires inside { from ≤ 20 }
+        ensures { result ≡ specs.cut self.now chunk.now from decoders slack queued since }
+    {
+        if !self.may_stop(chunk, from, decoders, since) {
+            return None;
+        }
+        let latest = self.costs.latest(chunk, from, slack);
+        if queued || from >= 20 {
+            return latest;
+        }
+        let own = from + step(chunk.rows);
+        let own = next_cut(if own < 20 { own } else { 20 }, has_tail(chunk));
+        match (latest, own) {
+            (Some(one), Some(other)) => Some(if one < other { one } else { other }),
+            (Some(one), None) => Some(one),
+            (None, own) => own,
+        }
+    }
+
+    /// Whether this step runs no prompt, so that the others get their tokens first. `paced` says that `slack` is what the
+    /// server reported. Without that a wait gains nothing once a token is due. The prompt never waits for more than two
+    /// steps in a row.
+    #[total]
+    pub fn hold(&mut self, chunk: &Chunk, from: u32, decoders: u32, slack: u32, paced: bool, since: u32) -> bool
+        requires inside { from ≤ 20 }
+        ensures { result ≡ specs.holds self.old chunk.now from decoders slack paced since }
+        ensures at_most_two { self.old.held ≡ 2 → result ≡ false }
+        ensures count { self.new ≡ record self.old { held = cond result (self.old.held + 1) 0 } }
+    {
+        let must = self.may_stop(chunk, from, decoders, since)
+            && if paced {
+                self.held < 2 && self.costs.is_late(chunk, from, next_cut(from + 1, has_tail(chunk)), slack)
+            } else {
+                self.held < 1 && slack == 0
+            };
+        self.held = if must { self.held + 1 } else { 0 };
+        must
+    }
+
+    /// No long prompt could run in this step, so none has waited.
+    #[total]
+    pub fn none_waits(&mut self)
+        ensures { self.new ≡ record self.old { held = 0 } }
+    {
+        self.held = 0;
+    }
+
+    /// Learns from a piece of a chunk that ran from one layer to another, or to its end.
+    #[total]
+    pub fn note_piece(&mut self, chunk: &Chunk, from: u32, to: Option<u32>, us: u32)
+        requires inside { from ≤ 20 }
+        requires forwards { (layer : _) → to ≡ Some layer → (from ≤ layer) × (layer ≤ 20) }
+        ensures { self.new ≡ record self.old { costs = specs.with_piece chunk.now from to us self.old.costs } }
+    {
+        let tail = has_tail(chunk);
+        let stop = match to {
+            Some(layer) => layer,
+            None => {
+                if tail {
+                    if chunk.last && from == 20 {
+                        self.costs.note_tail(us);
+                    }
+                    return;
+                }
+                20
+            }
+        };
+        if from == 0 && chunk.first {
+            let layers = stop as u64 * self.costs.layer_us(chunk.rows);
+            self.costs.note_start(if (us as u64) < layers { 0 } else { (us as u64 - layers) as u32 });
+        } else {
+            self.costs.note_layers(chunk.rows, stop - from, us);
+        }
+    }
+}

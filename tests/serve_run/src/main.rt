@@ -1,20 +1,27 @@
 //! Runs the step loop for a program that plays the GPU, `tests/serve_check.cpp`.
 //!
 //! Both sides send messages in turn: a count, and then so many numbers, all of four bytes with the lowest first. A list
-//! is its count and its items. The first message has the count of slots, the capacity, and for `turn` whether
-//! the shortest prompt goes first, how many turns it may pass others over, how long a short one is, how many of these run
-//! together, and the chunk of a long one. It gets an empty answer. Then there are these kinds.
+//! is its count and its items. The first message has the count of slots, the capacity, and 0 if this program says which
+//! rows run, or 1 if `step` decides that. Then it has for `step` whether the shortest prompt goes first, how many turns it
+//! may pass others over, how long a short one is, how many of these run together, the chunk of a long one, how many rows
+//! make a chunk that may stop, and how soon a prompt must end so that it doesn't, in microseconds. It gets an empty answer.
+//! Then there are these kinds.
 //!
 //! 0, an id, the most tokens to make, 1 and the token that ends the text or 0 and 0, the prompt, and a list of choices,
 //! each with its kind, slot and tokens. The answer is 0, or 1, the slot, the choice, and a list of the pages to copy, each
 //! from and to.
 //!
-//! 1, whether to keep slots of requests that end, and for each slot the rows that it may run and a list of drafts. The
-//! answer is a list of parts, each with its slot, the rows it has, its tokens, its drafts, and the pages of its four
-//! tables. The next message is the list of what the model gave for each part, each a list. The answer to that is a list,
-//! for each part its id, its tokens, and 0, or 1 at the token that ends a text, or 2 at its length.
+//! 1, whether to keep slots of requests that end, whether the chunk that was begun ends, and for each slot the rows that it
+//! may run and a list of drafts. The answer is a list of parts, each with its slot, the rows it has, its tokens, its
+//! drafts, and the pages of its four tables. The next message is how long it took, and the list of what the model gave for
+//! each part, each a list. The answer to that is a list, for each part its id, its tokens, and 0, or 1 at the token that
+//! ends a text, or 2 at its length.
 //!
-//! 2, the same, but `turn` says which rows run: only the drafts of each slot follow.
+//! 2, whether to keep slots, the time, the time until a token is late, and whether the server says so. Then the drafts of
+//! each slot. `step` decides what runs. The answer is 0, and 0 for a turn of all, 1 for only those that make tokens, or 2
+//! for the end of a chunk, then the layer from which it runs, and the parts and the rest as before. Or it is 1, the
+//! first layer of the chunk that runs, the layer it stops before, and a list with the chunk's part. The next message is how
+//! long that took, and the answer to it is empty.
 //!
 //! 3, a slot whose request ends now, and whether to keep it. The answer is 1, or 0 if it ran none.
 //!
@@ -23,20 +30,36 @@
 //! 5. The answer is the slots whose requests waited, and don't any more.
 //!
 //! 6, a slot whose request begins again, and a list of choices. The answer is as for a new one.
+//!
+//! 7, a slot and how many rows of it begin to run now. The answer is a list with its part, or an empty one.
+//!
+//! 8. The chunk that was begun is forgotten. The answer is empty.
 
 #![targets("x86_64-linux")]
 #![never_panics]
 
 ghost { from Rattle.serve_run.specs use Each, UsesOnlyStreams };
 ghost { from Rattle.std.specs.System.Io use Own };
+ghost { from native.List use length };
 
 use accept::Reason;
 use admit::{Admitted, Start};
+use cut::Config;
 use order::{Order, Shape};
 use serve::{Answer, Engine, Part, Want};
 use std::io;
 use std::vec::Vec;
-use turn::{stays, wishes, Hold, Waits};
+use step::{Kind, Next, Stepper, Times};
+use turn::Hold;
+use weave::Loop;
+
+#[derive(Drop)]
+enum Machine {
+    /// The other program says which rows run.
+    Any(Loop),
+    /// `step` does.
+    Turns(Stepper),
+}
 
 fn main() -> u8
     always io { Own UsesOnlyStreams io.log }
@@ -45,14 +68,18 @@ fn main() -> u8
         return 1;
     };
     let mut at = 0;
-    let (count, capacity) = (next(&first, &mut at), next(&first, &mut at));
+    let (count, capacity, turns) = (next(&first, &mut at), next(&first, &mut at), next(&first, &mut at) != 0);
     if count > 65536 {
         return 2;
     }
-    let mut engine = Engine::new(count, capacity);
-    let mut waits = Waits::new();
     let order = Order { shortest_first: next(&first, &mut at) != 0, max_turns: next(&first, &mut at) };
     let shape = Shape { short: next(&first, &mut at), max_short: next(&first, &mut at), chunk: next(&first, &mut at) };
+    let config = Config { min_rows: next(&first, &mut at), grace: next(&first, &mut at) };
+    let mut machine = if turns {
+        Machine::Turns(Stepper::new(count, capacity, config))
+    } else {
+        Machine::Any(Loop::new(count, capacity))
+    };
     if !write_message(&Vec::new()) {
         return 3;
     }
@@ -63,96 +90,148 @@ fn main() -> u8
         let mut at = 0;
         let kind = next(&message, &mut at);
         let mut answer = Vec::new();
-        if kind == 0 {
-            submit(&mut engine, &mut waits, &message, &mut at, &mut answer);
-        } else if kind == 3 {
-            let slot = next(&message, &mut at);
-            answer.push(engine.cancel(slot, next(&message, &mut at) != 0) as u32);
-        } else if kind == 4 {
-            let (slot, donor, kept) = (next(&message, &mut at), next(&message, &mut at), next(&message, &mut at));
-            answer.push(wait(&engine, &mut waits, slot, donor, kept) as u32);
-        } else if kind == 5 {
-            answer = that_waited(&engine, &waits);
-        } else if kind == 6 {
-            let slot = next(&message, &mut at);
-            let choices = read_choices(&message, &mut at);
-            match engine.restart(slot, choices.as_slice()) {
-                Some(got) => {
-                    waits.begins(got.slot, None);
-                    write_admitted(&mut answer, &got);
-                }
-                None => answer.push(0),
-            }
-        } else {
-            let keep = next(&message, &mut at) != 0;
-            let wants = if kind == 1 {
-                read_wants(&message, &mut at)
-            } else {
-                let drafts = read_all(&message, &mut at);
-                wishes(&engine, &mut waits, &order, &shape, drafts.as_slice())
-            };
-            let pass = engine.plan(wants.as_slice());
-            write_parts(&mut answer, pass.engine(), pass.parts());
+        if kind != 1 && kind != 2 {
+            other(&mut machine, kind, &message, &mut at, &mut answer);
             if !write_message(&answer) {
                 return 3;
             }
-            let Some(message) = read_message() else {
-                return 4;
-            };
-            let mut at = 0;
-            let given = read_lists(&message, &mut at);
-            if given.len() != pass.parts().len() || !each_some(given.as_slice()) {
-                return 5;
+        } else {
+            let keep = next(&message, &mut at) != 0;
+            match machine {
+                Machine::Any(inner) => {
+                    let ends = next(&message, &mut at) != 0;
+                    let step = inner.plan(read_wants(&message, &mut at), ends);
+                    write_parts(&mut answer, step.engine(), step.parts());
+                    if !write_message(&answer) {
+                        return 3;
+                    }
+                    let Some((_, given)) = read_given(step.parts().len()) else {
+                        return 4;
+                    };
+                    let (after, answers) = step.take(given.as_slice(), keep);
+                    machine = Machine::Any(after);
+                    if !write_answers(answers.as_slice()) {
+                        return 3;
+                    }
+                }
+                Machine::Turns(stepper) => {
+                    let (now, slack) = (next(&message, &mut at) as u64, next(&message, &mut at));
+                    let times = Times { now, slack, paced: next(&message, &mut at) != 0 };
+                    let drafts = read_all(&message, &mut at);
+                    match stepper.next(&order, &shape, drafts.as_slice(), &times) {
+                        Next::Layers(after, piece) => {
+                            let mut after = after;
+                            answer.push(1);
+                            answer.push(piece.from);
+                            answer.push(piece.to);
+                            write_part(&mut answer, after.engine(), &after.part());
+                            if !write_message(&answer) {
+                                return 3;
+                            }
+                            let Some(message) = read_message() else {
+                                return 4;
+                            };
+                            let mut at = 0;
+                            after.took(&piece, next(&message, &mut at));
+                            machine = Machine::Turns(after);
+                            if !write_message(&Vec::new()) {
+                                return 3;
+                            }
+                        }
+                        Next::Pass(run) => {
+                            answer.push(0);
+                            let (kind, from) = match run.kind() {
+                                Kind::All => (0, 0),
+                                Kind::Others => (1, 0),
+                                Kind::End(_, from) => (2, from),
+                            };
+                            answer.push(kind);
+                            answer.push(from);
+                            write_parts(&mut answer, run.engine(), run.parts());
+                            if !write_message(&answer) {
+                                return 3;
+                            }
+                            let Some((us, given)) = read_given(run.parts().len()) else {
+                                return 4;
+                            };
+                            let (after, answers) = run.take(given.as_slice(), keep, us);
+                            machine = Machine::Turns(after);
+                            if !write_answers(answers.as_slice()) {
+                                return 3;
+                            }
+                        }
+                    }
+                }
             }
-            let (after, answers) = pass.take(given.as_slice(), keep);
-            engine = after;
-            answer = Vec::new();
-            write_answers(&mut answer, answers.as_slice());
-        }
-        if !write_message(&answer) {
-            return 3;
         }
     }
 }
 
-fn wait(engine: &Engine, waits: &mut Waits, slot: u32, donor: u32, kept: u32) -> bool {
-    let count = engine.memory().count();
+// All but the passes.
+fn other(machine: &mut Machine, kind: u32, message: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>) {
+    if kind == 0 {
+        submit(machine, message, at, answer);
+        return;
+    }
+    if kind == 5 {
+        that_waited(machine, answer);
+        return;
+    }
+    let slot = next(message, at);
+    if kind == 3 {
+        let keep = next(message, at) != 0;
+        answer.push(match machine {
+            Machine::Any(inner) => inner.cancel(slot, keep),
+            Machine::Turns(stepper) => stepper.cancel(slot, keep),
+        } as u32);
+    } else if kind == 4 {
+        let (donor, kept) = (next(message, at), next(message, at));
+        answer.push(wait(machine, slot, donor, kept) as u32);
+    } else if kind == 6 {
+        let choices = read_choices(message, at);
+        let got = match machine {
+            Machine::Any(inner) => inner.restart(slot, choices.as_slice()),
+            Machine::Turns(stepper) => stepper.restart(slot, choices.as_slice()),
+        };
+        write_admitted(answer, &got);
+    } else if let Machine::Any(inner) = machine {
+        if kind == 7 {
+            let part = inner.begin(slot, next(message, at));
+            write_part(answer, inner.engine(), &part);
+        } else {
+            inner.abandon();
+        }
+    }
+}
+
+fn wait(machine: &mut Machine, slot: u32, donor: u32, kept: u32) -> bool {
+    let Machine::Turns(stepper) = machine else {
+        return false;
+    };
+    let count = stepper.engine().memory().count();
     if slot >= count || donor >= count {
         return false;
     }
-    let (Some(own), Some(other)) = (engine.job(slot), engine.job(donor)) else {
+    let (Some(own), Some(other)) = (stepper.engine().job(slot), stepper.engine().job(donor)) else {
         return false;
     };
-    waits.begins(slot, Some(Hold { request: own.id, slot: donor, donor: other.id, kept }));
-    let waits_now = stays(engine, waits.holds.as_slice(), slot);
-    if !waits_now {
-        waits.begins(slot, None);
-    }
-    waits_now
+    stepper.wait(slot, Hold { request: own.id, slot: donor, donor: other.id, kept })
 }
 
-fn that_waited(engine: &Engine, waits: &Waits) -> Vec<u32> {
-    let (count, mut slots, mut slot) = (engine.memory().count(), Vec::new(), 0);
+fn that_waited(machine: &Machine, slots: &mut Vec<u32>) {
+    let Machine::Turns(stepper) = machine else {
+        return;
+    };
+    let (count, mut slot) = (stepper.engine().memory().count(), 0);
     while slot < count {
-        if has_waited(engine, waits, slot) {
+        if stepper.has_waited(slot) {
             slots.push(slot);
         }
         slot += 1;
     }
-    slots
 }
 
-fn has_waited(engine: &Engine, waits: &Waits, slot: u32) -> bool {
-    if (slot as usize) >= waits.holds.len() {
-        return false;
-    }
-    match waits.holds[slot as usize] {
-        Some(_) => !stays(engine, waits.holds.as_slice(), slot),
-        None => false,
-    }
-}
-
-fn submit(engine: &mut Engine, waits: &mut Waits, message: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>) {
+fn submit(machine: &mut Machine, message: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>) {
     let id = next(message, at) as u64;
     let most = next(message, at);
     let (has_stop, stop) = (next(message, at), next(message, at));
@@ -163,13 +242,30 @@ fn submit(engine: &mut Engine, waits: &mut Waits, message: &Vec<u32>, at: &mut u
         return;
     }
     let stop = if has_stop == 0 { None } else { Some(stop) };
-    match engine.submit(id, prompt, most, stop, choices.as_slice()) {
-        Some(got) => {
-            waits.begins(got.slot, None);
-            write_admitted(answer, &got);
-        }
-        None => answer.push(0),
+    let got = match machine {
+        Machine::Any(inner) => inner.submit(id, prompt, most, stop, choices.as_slice()),
+        Machine::Turns(stepper) => stepper.submit(id, prompt, most, stop, choices.as_slice()),
+    };
+    write_admitted(answer, &got);
+}
+
+// How long a pass took, and what the model gave for each of so many parts, which is something for each.
+fn read_given(parts: usize) -> Option<(u32, Vec<Vec<u32>>)>
+    requires io { UsesOnlyStreams io.old }
+    always io { Own UsesOnlyStreams io.log }
+    ensures io { UsesOnlyStreams io.new }
+    ensures each { (given : _) → result ≡ Some given → (length given.1 ≡ parts) × Each given.1 }
+{
+    let Some(message) = read_message() else {
+        return None;
+    };
+    let mut at = 0;
+    let us = next(&message, &mut at);
+    let given = read_lists(&message, &mut at);
+    if given.len() != parts || !each_some(given.as_slice()) {
+        return None;
     }
+    Some((us, given))
 }
 
 // Whether no list is empty.
@@ -255,7 +351,11 @@ fn write_list(answer: &mut Vec<u32>, list: &[u32]) {
     answer.extend_from_copies(list);
 }
 
-fn write_admitted(answer: &mut Vec<u32>, got: &Admitted) {
+fn write_admitted(answer: &mut Vec<u32>, got: &Option<Admitted>) {
+    let Some(got) = got else {
+        answer.push(0);
+        return;
+    };
     answer.push(1);
     answer.push(got.slot);
     answer.push(low(got.choice as u64));
@@ -272,29 +372,47 @@ fn write_parts(answer: &mut Vec<u32>, engine: &Engine, parts: &[Part]) {
     answer.push(low(parts.len() as u64));
     let mut at = 0;
     while at < parts.len() {
-        let part = &parts[at];
-        answer.push(part.slot);
-        answer.push(part.from);
-        write_list(answer, part.tokens.as_slice());
-        write_list(answer, part.drafts.as_slice());
-        let mut source = 0;
-        while source < 4 {
-            if part.slot < engine.memory().count() {
-                write_list(answer, engine.memory().slots().row(part.slot as usize, source));
-            }
-            source += 1;
-        }
+        write_one(answer, engine, &parts[at]);
         at += 1;
     }
 }
 
-fn write_answers(answer: &mut Vec<u32>, answers: &[Answer]) {
+fn write_part(answer: &mut Vec<u32>, engine: &Engine, part: &Option<Part>) {
+    match part {
+        Some(part) => {
+            answer.push(1);
+            write_one(answer, engine, part);
+        }
+        None => answer.push(0),
+    }
+}
+
+fn write_one(answer: &mut Vec<u32>, engine: &Engine, part: &Part) {
+    answer.push(part.slot);
+    answer.push(part.from);
+    write_list(answer, part.tokens.as_slice());
+    write_list(answer, part.drafts.as_slice());
+    let mut source = 0;
+    while source < 4 {
+        if part.slot < engine.memory().count() {
+            write_list(answer, engine.memory().slots().row(part.slot as usize, source));
+        }
+        source += 1;
+    }
+}
+
+fn write_answers(answers: &[Answer]) -> bool
+    requires io { UsesOnlyStreams io.old }
+    always io { Own UsesOnlyStreams io.log }
+    ensures io { UsesOnlyStreams io.new }
+{
+    let mut answer = Vec::new();
     answer.push(low(answers.len() as u64));
     let mut at = 0;
     while at < answers.len() {
         let one = &answers[at];
         answer.push(low(one.id));
-        write_list(answer, one.tokens.as_slice());
+        write_list(&mut answer, one.tokens.as_slice());
         answer.push(match one.reason {
             None => 0,
             Some(Reason::End) => 1,
@@ -302,6 +420,7 @@ fn write_answers(answer: &mut Vec<u32>, answers: &[Answer]) {
         });
         at += 1;
     }
+    write_message(&answer)
 }
 
 // One message, without its count. The other side waits for an answer to it, so nothing comes after it.

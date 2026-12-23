@@ -11,9 +11,10 @@
 
 #![targets("x86_64-linux")]
 
-ghost { from Rattle.turn.specs use Turned, chunk_of, hold_of, is_reading, queue_of, stays, turns_for, unblocks, want_for };
+ghost { from Rattle.turn.specs use Turned, chunk_of, hold_of, is_reading, makes, queue_of, stays, turns_for, unblocks, want_for };
 ghost { from Rattle.serve.specs use Reaches_end, held_by, job_of, nothing_wanted, part_of, parts_of };
 ghost { from native.List use get_or, length };
+ghost { from std.List use [] };
 ghost { from std.Logic use ◌≢◌ };
 
 use order::{plan_turn, Order, Shape, Slice, Waiting};
@@ -49,6 +50,17 @@ impl Waits {
         ensures { (result.holds ≡ []) × (result.turns ≡ []) × (result.short_turns ≡ 0) }
     {
         Waits { holds: Vec::new(), turns: Vec::new(), short_turns: 0 }
+    }
+
+    /// To see what would run, without taking the turn.
+    #[total]
+    pub fn copy(&self) -> Waits
+        ensures { result ≡ self.now }
+    {
+        let (mut holds, mut turns) = (Vec::new(), Vec::new());
+        holds.extend_from_copies(self.holds.as_slice());
+        turns.extend_from_copies(self.turns.as_slice());
+        Waits { holds, turns, short_turns: self.short_turns }
     }
 
     /// A request got this slot, and may wait for another one.
@@ -102,6 +114,39 @@ pub fn wishes(engine: &Engine, waits: &mut Waits, order: &Order, shape: &Shape, 
     wants
 }
 
+/// What a pass runs that is only for the requests whose prompt is read: all of these, and nothing of a prompt.
+#[total]
+pub fn others(engine: &Engine, drafts: &[Vec<u32>]) -> Vec<Want>
+    ensures each {
+        (length result ≡ engine.now.memory.count) × ((slot : _) → slot < engine.now.memory.count
+            → get_or result slot nothing_wanted ≡ want_for [] (get_or drafts.now slot []) true (held_by slot engine.now) (job_of slot engine.now))
+    }
+    ensures tokens {
+        (slot : _) (job : _) → job_of slot engine.now ≡ Some job → job.prompt ≤ held_by slot engine.now
+        → (part : _) × (part_of (get_or result slot nothing_wanted) slot engine.now ≡ Some part) × Reaches_end engine.now part
+    }
+{
+    let count = engine.memory().count();
+    let (mut wants, mut slot) = (Vec::new(), 0);
+    while slot < count {
+        wants.push(want(engine, &[], drafts, true, slot));
+        slot += 1;
+    }
+    wants
+}
+
+/// Whether the prompt of the request in a slot is read, so that it makes tokens.
+#[total]
+pub fn makes(engine: &Engine, slot: u32) -> bool
+    requires { slot < engine.now.memory.count }
+    ensures { result ≡ makes (held_by slot engine.now) (job_of slot engine.now) }
+{
+    match engine.job(slot) {
+        Some(job) => engine.held(slot) >= job.prompt,
+        None => false,
+    }
+}
+
 /// Whether the request in a slot still waits for another: that one computes what they have in common, isn't there yet,
 /// and doesn't wait itself. Once this is false, the request should begin again, from the other one's rows if it can.
 #[total]
@@ -123,8 +168,9 @@ pub fn stays(engine: &Engine, holds: &[Option<Hold>], slot: u32) -> bool
     }
 }
 
+/// Whom the request in a slot waits for, if it does.
 #[total]
-fn hold_of(holds: &[Option<Hold>], slot: u32) -> Option<Hold>
+pub fn hold_of(holds: &[Option<Hold>], slot: u32) -> Option<Hold>
     ensures { result ≡ get_or holds.now slot None }
 {
     if (slot as usize) < holds.len() { holds[slot as usize] } else { None }

@@ -1,0 +1,284 @@
+//! The step loop with a long chunk that the others don't wait for.
+//!
+//! A long chunk of a prompt can take the GPU a second. The C++ stops it between two layers, lets the other requests make
+//! tokens, and goes on with it (`include/ds41_prefill_slice.hpp`). Here such a chunk is a part that the GPU begins before
+//! its pass. There is at most one, as in the C++. While it runs, others are admitted, run, end, and lose their pages, but
+//! the slot of the chunk isn't touched, so the part stays the same until the pass that ends it. What the GPU has written
+//! of it by then does no harm, and neither do the parts of the passes in between: nobody writes what another reads.
+
+#![targets("x86_64-linux")]
+
+ghost { from Rattle.weave.specs use begun_part, chunk, is_begun, wants_with };
+ghost { from Rattle.accept.specs use Model, run };
+ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
+ghost {
+    from Rattle.serve.specs use
+        Beside, Cancelled, IsPart, Passed, Refused, Restarted, Submitted, enough, job_of, nothing, nothing_wanted, part_of, parts_of, text_of, work
+};
+ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from std.Logic use ◌≢◌ };
+
+use admit::{Admitted, Start};
+use serve::{Answer, Engine, Part, Pass, Want};
+use std::vec::Vec;
+
+/// A chunk that the GPU has begun: the next `rows` tokens of this slot.
+#[derive(Clone, Copy)]
+pub struct Begun {
+    pub slot: u32,
+    pub rows: u32,
+}
+
+#[derive(Drop)]
+pub struct Loop {
+    engine: Engine,
+    begun: Option<Begun>,
+    ghost there: { (one : _) → begun ≡ Some one → (part : _) × part_of (chunk one.rows) one.slot engine ≡ Some part },
+}
+
+/// A pass of the others, or the one that ends the chunk.
+#[derive(Drop)]
+pub struct Step {
+    pass: Pass,
+    begun: Option<Begun>,
+    ghost there: { (one : _) → begun ≡ Some one → (part : _) × part_of (chunk one.rows) one.slot pass.engine ≡ Some part },
+    ghost waits: {
+        (one : _) → begun ≡ Some one → (at : ℕ) (other : _) → get_elem? pass.parts at ≡ Some other → one.slot ≢ other.slot
+    },
+}
+
+impl Loop {
+    #[total]
+    pub fn new(count: u32, capacity: u32) -> Loop
+        requires few { count ≤ 2 ^ 16 }
+        ensures nobody { (slot : _) → job_of slot result.engine ≡ None }
+        ensures nothing { result.begun ≡ None }
+    {
+        Loop { engine: Engine::new(count, capacity), begun: None }
+    }
+
+    #[total]
+    pub fn engine(&self) -> &Engine
+        ensures { result.now ≡ self.now.engine }
+    {
+        &self.engine
+    }
+
+    #[total]
+    pub fn begun(&self) -> Option<Begun>
+        ensures { result ≡ self.now.begun }
+    {
+        self.begun
+    }
+
+    /// Whether the GPU has begun a chunk of this slot.
+    #[total]
+    pub fn is_begun(&self, slot: u32) -> bool
+        ensures { result ≡ is_begun slot self.now.begun }
+    {
+        match self.begun {
+            Some(one) => one.slot == slot,
+            None => false,
+        }
+    }
+
+    /// The part that the GPU has begun. In every state of the loop it is still the one that `begin` gave. No part of
+    /// another slot writes what it touches, or the other way round. And it may have written some of its entries, right or
+    /// wrong.
+    #[total]
+    pub fn part(&self) -> Option<Part>
+        ensures part { result ≡ begun_part self.now }
+        ensures there { result ≡ None → self.now.begun ≡ None }
+        ensures alone {
+            (part : _) (other : _) → result ≡ Some part → IsPart self.now.engine other → is_begun other.slot self.now.begun ≡ false
+            → Clear self.now.engine.memory.slots.pool.tables part other × Clear self.now.engine.memory.slots.pool.tables other part
+        }
+        ensures right {
+            (part : _) → result ≡ Some part
+            → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.now.engine
+            → Partly self.now.engine.memory.slots.pool.tables part before after → Right model rows after self.now.engine
+        }
+    {
+        let Some(one) = self.begun else {
+            return None;
+        };
+        self.engine.begin(one.slot, &Want { rows: one.rows, drafts: Vec::new() })
+    }
+
+    /// Lets the GPU begin a chunk: the next `rows` tokens of a slot, or fewer if it has no more. Only one at a time.
+    #[total]
+    pub fn begin(&mut self, slot: u32, rows: u32) -> Option<Part>
+        ensures no {
+            result ≡ None → (self.new ≡ self.old)
+                × (self.old.begun ≡ None → slot < self.old.engine.memory.count → part_of (chunk rows) slot self.old.engine ≡ None)
+        }
+        ensures begun {
+            (part : _) → result ≡ Some part
+            → (self.old.begun ≡ None) × (self.new.engine ≡ self.old.engine)
+                × (self.new.begun ≡ Some (record { slot = slot; rows = rows })) × (begun_part self.new ≡ Some part)
+        }
+    {
+        if let Some(_) = self.begun {
+            return None;
+        }
+        if slot >= self.engine.memory().count() {
+            return None;
+        }
+        let part = self.engine.begin(slot, &Want { rows, drafts: Vec::new() });
+        if let Some(_) = part {
+            self.begun = Some(Begun { slot, rows });
+        }
+        part
+    }
+
+    /// Forgets the chunk. The GPU must have stopped it before that.
+    #[total]
+    pub fn abandon(&mut self)
+        ensures { (self.new.engine ≡ self.old.engine) × (self.new.begun ≡ None) }
+    {
+        self.begun = None;
+    }
+
+    /// As `Engine::submit`.
+    #[total]
+    pub fn submit(&mut self, id: u64, prompt: Vec<u32>, most: u32, stop: Option<u32>, choices: &[Start]) -> Option<Admitted>
+        requires some { (0 < length prompt) × (0 < most) }
+        requires fits { length prompt + most < 2 ^ 32 }
+        ensures refused { result ≡ None → (self.new ≡ self.old) × Refused (length prompt + most) self.old.engine }
+        ensures admitted {
+            (got : _) → result ≡ Some got
+            → Submitted (record { id = id; prompt = length prompt; end = length prompt + most; stop = stop; })
+                prompt choices.now got self.old.engine self.new.engine
+        }
+        ensures right {
+            (got : _) → result ≡ Some got
+            → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.old.engine
+            → Made got.copies before after → Right model rows after self.new.engine
+        }
+        ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+    {
+        self.engine.submit(id, prompt, most, stop, choices)
+    }
+
+    /// As `Engine::restart`.
+    #[total]
+    pub fn restart(&mut self, slot: u32, choices: &[Start]) -> Option<Admitted>
+        ensures not_there {
+            result ≡ None → (self.new ≡ self.old)
+                × ((job : _) → job_of slot self.old.engine ≡ Some job → is_begun slot self.old.begun ≡ false
+                    → length (text_of slot self.old.engine) ≢ job.prompt)
+        }
+        ensures restarted { (got : _) → result ≡ Some got → Restarted slot choices.now got self.old.engine self.new.engine }
+        ensures right {
+            (got : _) → result ≡ Some got
+            → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.old.engine
+            → Made got.copies before after → Right model rows after self.new.engine
+        }
+        ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+    {
+        if self.is_begun(slot) {
+            return None;
+        }
+        self.engine.restart(slot, choices)
+    }
+
+    /// As `Engine::cancel`, but not while the GPU runs a chunk of the slot. That has to end first, or be stopped and
+    /// abandoned.
+    #[total]
+    pub fn cancel(&mut self, slot: u32, keep: bool) -> bool
+        ensures not_now {
+            result ≡ false → (self.new ≡ self.old) × (is_begun slot self.old.begun ≡ false → job_of slot self.old.engine ≡ None)
+        }
+        ensures cancelled { result ≡ true → Cancelled keep slot self.old.engine self.new.engine }
+        ensures others { Beside slot self.old.engine self.new.engine }
+        ensures right {
+            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.engine
+            → Right model rows cells self.new.engine
+        }
+        ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+    {
+        if self.is_begun(slot) {
+            return false;
+        }
+        self.engine.cancel(slot, keep)
+    }
+
+    /// Begins a pass, as `Engine::plan`. If `ends`, it is the one in which the chunk ends, and the chunk is one of its
+    /// parts. If not, nothing of the chunk's slot is.
+    #[total]
+    pub fn plan(self, wants: Vec<Want>, ends: bool) -> Step
+        ensures same { result.pass.engine ≡ self.engine }
+        ensures parts {
+            result.pass.parts ≡ parts_of self.engine (wants_with self.begun ends wants) self.engine.memory.count
+        }
+        ensures goes_on { ends ≡ false → result.begun ≡ self.begun }
+        ensures others {
+            (slot : _) (part : _) → is_begun slot self.begun ≡ false → slot < length wants
+            → part_of (get_or wants slot nothing_wanted) slot self.engine ≡ Some part
+            → (at : ℕ) × (get_elem? result.pass.parts at ≡ Some part)
+        }
+        ensures ended {
+            ends ≡ true → (result.begun ≡ None)
+                × ((part : _) → begun_part self ≡ Some part → (at : ℕ) × (get_elem? result.pass.parts at ≡ Some part))
+        }
+    {
+        let Loop { engine, begun } = self;
+        let mut wants = wants;
+        let Some(one) = begun else {
+            return Step { pass: engine.plan(wants.as_slice()), begun: None };
+        };
+        while wants.len() <= one.slot as usize {
+            wants.push(Want { rows: 0, drafts: Vec::new() });
+        }
+        wants[one.slot as usize] = Want { rows: if ends { one.rows } else { 0 }, drafts: Vec::new() };
+        Step { pass: engine.plan(wants.as_slice()), begun: if ends { None } else { Some(one) } }
+    }
+}
+
+impl Step {
+    #[total]
+    pub fn engine(&self) -> &Engine
+        ensures { result.now ≡ self.now.pass.engine }
+    {
+        self.pass.engine()
+    }
+
+    /// What the GPU has to run now.
+    #[total]
+    pub fn parts(&self) -> &[Part]
+        ensures is { result.now ≡ self.now.pass.parts }
+        ensures apart { Apart self.now.pass.engine.memory.slots.pool.tables result.now }
+    {
+        self.pass.parts()
+    }
+
+    /// Ends the pass, as `Pass::take`.
+    #[total]
+    pub fn take(self, given: &[Vec<u32>], keep: bool) -> (Loop, Vec<Answer>)
+        requires all { length given.now ≡ length self.pass.parts }
+        requires some { enough self.pass.engine self.pass.parts given.now }
+        ensures passed { Passed keep self.pass.parts given.now result.1 self.pass.engine result.0.engine }
+        ensures nearer {
+            0 < length self.pass.parts
+            → work result.0.engine result.0.engine.memory.count < work self.pass.engine self.pass.engine.memory.count
+        }
+        ensures right {
+            (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.pass.engine
+            → Ran model rows self.pass.engine.memory.slots.pool.tables self.pass.parts given.now before after
+            → Right model rows after result.0.engine
+                × ((at : _) (part : _) → get_elem? self.pass.parts at ≡ Some part
+                  → (get_or result.1 at nothing).tokens
+                    ≡ run model (text_of part.slot self.pass.engine) (length (get_or result.1 at nothing).tokens))
+        }
+        ensures begun {
+            (result.0.begun ≡ self.begun)
+                × ((one : _) → self.begun ≡ Some one
+                  → part_of (chunk one.rows) one.slot result.0.engine ≡ part_of (chunk one.rows) one.slot self.pass.engine)
+        }
+    {
+        let Step { pass, begun } = self;
+        let (engine, answers) = pass.take(given, keep);
+        (Loop { engine, begun }, answers)
+    }
+}

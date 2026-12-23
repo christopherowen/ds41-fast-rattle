@@ -12,7 +12,7 @@ from Rattle.pool.specs.Cells use
 from Rattle.pool.specs.Slots use Carries, Holds, HasRoom, Kept, entries_of, pages
 from Rattle.serve.crate.proofs.Lists use is-item, not-none, same-some, which
 from Rattle.serve.specs use IsPart, Passed, Planned, Sane, Took, held_by, job_of, nothing, text_of, tokens_of
-from Rattle.serve.specs.Right use Apart, Ran, Right, Touches, Writes, all_rows
+from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Touches, Writes, all_rows
 from Rattle.serve.types use Answer, Engine, Job, Part
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
@@ -148,6 +148,40 @@ mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
             | inr after ↦ omega only (plan.ordered at' at part' part is' is (grind only (after, differs)), same)
           ])
       ], same_source, same_i)
+
+-- ## A part that was begun
+
+mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
+    (sound : Sound engine.memory.slots engine.memory.parked engine.memory.active engine.memory.count engine.memory.capacity)
+    (kept : Kept engine.memory.slots.pool.tables engine.memory.slots.entries) where
+
+  pub clear : {part other : Part} → IsPart engine part → IsPart engine other → part.slot ≢ other.slot
+      → Clear engine.memory.slots.pool.tables part other
+  clear {part} {other} good good' differs source source' i i' writes (below', fits') same_page same_entry =
+      differs (alone sane sound kept {part = part} other.slot source source' i i' good writes below'
+        (omega only (fits', part-room sane sound kept {part = other} {n = all_rows other} good' omega source' below'))
+        same_page same_entry).0
+
+  -- What it has written so far is no row that counts.
+  pub partly-right : {part : Part} {model : Model} {rows : Rows ℕ} {cells cells' : Cells ℕ} → IsPart engine part
+      → Right model rows cells engine → Partly engine.memory.slots.pool.tables part cells cells' → Right model rows cells' engine
+  partly-right {part} {model} {rows} {cells} {cells'} good right partly = record {
+    reads = λ slot inside.
+      let now = engine.memory.slots.pool.tables in
+      let history = take (held_by slot engine) (text_of slot engine) in
+      let size : length history ≡ held_by slot engine = length-take_of_le _ (text_of slot engine) (sane.known slot inside) in
+      reads-same {rows = rows} {cells = cells} {cells' = cells'} {tables = now} {tables' = now} {slot = slot} {slot' = slot} history
+        (λ source i below small. partly (page_of now slot source i) (i % 64) (λ source' i' writes same_page same_entry.
+          let small' : i < entries_of (held_by slot engine) source = omega only (small, ap (λ n. entries_of n source) size) in
+          let (same_slot, same_source, same_i) = alone sane sound kept {part = part} slot source' source i' i good writes below
+            (omega only (small', slot-room sane sound kept slot inside source below)) same_page same_entry in
+          let from : entries_of part.from source' ≡ entries_of (held_by slot engine) source =
+            ap (entries_of part.from) same_source ∙ ap (λ n. entries_of n source) (good.from ∙ ap (λ it. held_by it engine) same_slot) in
+          let (_, late, _) = writes in
+          omega only (late, from, small', same_i)))
+        (right.reads slot inside);
+    made = right.made;
+  }
 
 -- ## After a pass
 

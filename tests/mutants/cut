@@ -1,0 +1,328 @@
+chunk.next_rows < TAIL_ROWS
+=>
+chunk.next_rows <= TAIL_ROWS
+----
+        self.held = 0;
+=>
+
+----
+chunk.last || chunk.next_rows
+=>
+chunk.next_rows
+----
+TAIL_ROWS: u32 = 2541
+=>
+TAIL_ROWS: u32 = 2560
+----
+layer >= 2 && layer != 14
+=>
+layer >= 1 && layer != 14
+----
+layer >= 2 && layer != 14
+=>
+layer >= 2 && layer != 15
+----
+layer != 14 && (layer < 20 || (layer == 20 && tail))
+=>
+layer != 14 && layer <= 20
+----
+    if layer <= 2 {
+        Some(2)
+=>
+    if layer <= 1 {
+        Some(1)
+----
+        Some(15)
+
+=>
+        Some(14)
+
+----
+        Some(15)
+
+=>
+        Some(13)
+
+----
+    } else if layer < 20 || (layer == 20 && tail) {
+=>
+    } else if layer < 20 {
+----
+rows <= 585
+=>
+rows < 512
+----
+        7
+    } else
+=>
+        8
+    } else
+----
+rows >= 4096
+=>
+rows > 8192
+----
+4096 / rows
+=>
+4095 / rows
+----
+old as u64 * 7 + new as u64 * 3
+=>
+old as u64 * 3 + new as u64 * 7
+----
+    if mixed < least {
+        least
+=>
+    if mixed < least {
+        mixed
+----
+mixed > most {
+        most
+=>
+mixed > most {
+        mixed
+----
+layer: 55_000
+=>
+layer: 50_000
+----
+(self.layer, self.tail, self.start,
+=>
+(self.layer, self.start, self.tail,
+----
+rows as u64 / 16384
+=>
+rows as u64 / 16000
+----
+if us < 500 { 500 } else { us }
+=>
+us
+----
+if from == 0 && chunk.first { self.start as u64 }
+=>
+if from == 0 { self.start as u64 }
+----
+if from == 0 && chunk.first { self.start as u64 }
+=>
+if chunk.first { self.start as u64 }
+----
+start + (stop - from) as u64 * layer
+=>
+start + stop as u64 * layer
+----
+start + (20 - from) as u64 * layer
+=>
+start + (21 - from) as u64 * layer
+----
+if has_tail(chunk) { self.tail as u64 } else { 0 }
+=>
+self.tail as u64
+----
+if has_tail(chunk) { self.tail as u64 } else { 0 }
+=>
+if chunk.last { self.tail as u64 } else { 0 }
+----
+self.decode as u64 * 6 / 5
+=>
+self.decode as u64
+----
++ self.stop as u64 + 16_000
+=>
++ 16_000
+----
++ self.stop as u64 + 16_000
+=>
++ self.stop as u64
+----
+(slack as u64) < self.piece_us
+=>
+(slack as u64) <= self.piece_us
+----
+self.piece_us(chunk, from, to) + self.reserve_us()
+=>
+self.piece_us(chunk, from, to)
+----
+        if chunk.last {
+            this
+
+=>
+        if has_tail(chunk) {
+            this
+
+----
+20 * self.layer_us(chunk.next_rows)
+=>
+20 * self.layer_us(chunk.rows)
+----
+next_rows) + self.tail as u64
+=>
+next_rows)
+----
+next_cut(from + 1, tail) else
+=>
+next_cut(from, tail) else
+----
+let mut layer = 20;
+=>
+let mut layer = 19;
+----
+            if is_legal(layer, tail) && !self
+=>
+            if !self
+----
+&& !self.is_late(chunk, from, Some(layer), slack) {
+=>
+&& self.is_late(chunk, from, Some(layer), slack) {
+----
+            layer -= 1;
+        }
+        Some(first)
+=>
+            layer -= 1;
+        }
+        None
+----
+        if !self.is_late(chunk, from, None, slack) {
+            return None;
+        }
+
+=>
+
+----
+|| layers > 20 ||
+=>
+||
+----
+us as u64 * 16384 / (layers
+=>
+us as u64 * 16384 / (1 + layers
+----
+let most = self.layer * 3;
+=>
+let most = self.layer * 4;
+----
+self.layer = blend(self.layer, one, 5_000,
+=>
+self.layer = blend(self.layer, one, 6_000,
+----
+let most = self.tail * 3;
+=>
+let most = self.tail * 2;
+----
+let most = self.start * 3 + 10_000;
+=>
+let most = self.start * 3;
+----
+let most = self.decode * 3;
+=>
+let most = self.decode;
+----
+if us < 20_000 { us } else { 20_000 }, 200,
+=>
+if us < 20_000 { us } else { 20_000 }, 0,
+----
+chunk.rows >= self.config.min_rows
+=>
+chunk.rows > self.config.min_rows
+----
+        decoders > 0 && chunk.rows
+=>
+        chunk.rows
+----
+since as u64 + self.costs.left_us(chunk, from) >
+=>
+self.costs.left_us(chunk, from) >
+----
+since as u64 + self.costs.left_us(chunk, from) >
+=>
+since as u64 + self.costs.left_us(chunk, from) >=
+----
+if queued || from >= 20 {
+=>
+if from >= 20 {
+----
+if queued || from >= 20 {
+            return latest;
+        }
+        let own = from + step(chunk.rows);
+=>
+if queued || from >= 20 {
+            return latest;
+        }
+        let own = from + step(chunk.rows) + 1;
+----
+next_cut(if own < 20 { own } else { 20 }, has_tail(chunk))
+=>
+next_cut(own, has_tail(chunk))
+----
+Some(if one < other { one } else { other })
+=>
+Some(if one < other { other } else { one })
+----
+            (Some(one), None) => Some(one),
+
+=>
+            (Some(one), None) => None,
+
+----
+            (None, own) => own,
+=>
+            (None, own) => None,
+----
+self.held < 2 && self.costs
+=>
+self.held < 3 && self.costs
+----
+self.held < 2 && self.costs
+=>
+self.costs
+----
+self.held < 1 && slack == 0
+=>
+slack == 0
+----
+self.held < 1 && slack == 0
+=>
+self.held < 1
+----
+next_cut(from + 1, has_tail(chunk)), slack)
+=>
+next_cut(from + 2, has_tail(chunk)), slack)
+----
+if must { self.held + 1 } else { 0 }
+=>
+if must { self.held + 1 } else { self.held }
+----
+if must { self.held + 1 } else { 0 }
+=>
+if must { 1 } else { 0 }
+----
+if chunk.last && from == 20 {
+=>
+if chunk.last {
+----
+if chunk.last && from == 20 {
+=>
+if from == 20 {
+----
+                20
+            }
+        };
+        if from == 0 && chunk.first {
+=>
+                20
+            }
+        };
+        if from == 0 {
+----
+stop as u64 * self.costs.layer_us(chunk.rows)
+=>
+20 * self.costs.layer_us(chunk.rows)
+----
+self.costs.note_layers(chunk.rows, stop - from, us)
+=>
+self.costs.note_layers(chunk.rows, stop, us)
+----
+        self.costs.note_decode(us);
+=>
+        self.costs.note_stop(us);

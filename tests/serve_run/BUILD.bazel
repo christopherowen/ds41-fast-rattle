@@ -6,10 +6,13 @@ rattle_binary(
     deps = [
         "//accept",
         "//admit",
+        "//cut",
         "//order",
         "//pool",
         "//serve",
+        "//step",
         "//turn",
+        "//weave",
         "@rattle//library/std",
     ],
 )

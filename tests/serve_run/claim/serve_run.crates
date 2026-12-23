@@ -1,4 +1,7 @@
 serve_run ..
+step ../../../step
+weave ../../../weave
+cut ../../../cut
 turn ../../../turn
 serve ../../../serve
 admit ../../../admit

@@ -1,0 +1,131 @@
+-- What a pass runs of each slot.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Plans ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.serve.specs use held_by, if_some, job_of, nothing_wanted, part_for, part_of, parts_of, text_of
+from Rattle.serve.types use Engine, Job, Part, Want
+from Rattle.weave.specs use idle
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub not-none : {A : Type 0} {one : A} → Some one ≡ None → ⊥
+not-none never = grind only never
+
+pub same-some : {A : Type 0} {one other : A} → Some one ≡ Some other → one ≡ other
+same-some same = cc only same
+
+yes : {A : Type 0} {a b : A} (test : Bool) → test ≡ true → cond {A = A} test a b ≡ a
+yes true _ = refl
+yes false never = absurd (grind only never)
+
+-- ## Lists
+
+in-either : {A : Type 0} (one other : List A) (at : ℕ) {found : A} → get_elem? (one ++ other) at ≡ Some found
+    → (get_elem? one at ≡ Some found) ⊎ ((i : ℕ) × (get_elem? other i ≡ Some found))
+in-either [] _ at is = inr (at, is)
+in-either (_ ∷ _) _ zero is = inl is
+in-either (_ ∷ rest) other (suc at) is = in-either rest other at is
+
+in-first : {A : Type 0} (one other : List A) (at : ℕ) {found : A} → get_elem? one at ≡ Some found
+    → get_elem? (one ++ other) at ≡ Some found
+in-first [] _ _ never = absurd (grind only never)
+in-first (_ ∷ _) _ zero is = is
+in-first (_ ∷ rest) other (suc at) is = in-first rest other at is
+
+in-second : {A : Type 0} (one other : List A) {found : A} → get_elem? other 0 ≡ Some found
+    → get_elem? (one ++ other) (length one) ≡ Some found
+in-second [] _ is = is
+in-second (_ ∷ rest) other is = in-second rest other is
+
+only-one : {part other : Part} (at : ℕ) → get_elem? [ part ] at ≡ Some other → part ≡ other
+only-one zero is = same-some is
+only-one (suc _) never = absurd (grind only never)
+
+pub one-more : (wants : List Want) (n : ℕ) → (wants ++ [ nothing_wanted ]) ++ idle n ≡ wants ++ idle (suc n)
+one-more [] _ = refl
+one-more (first ∷ rest) n = ap (first ∷◌) (one-more rest n)
+
+pub longer : (wants : List Want) (n : ℕ) → length (wants ++ idle n) ≡ length wants + n
+longer [] zero = refl
+longer [] (suc n) = omega only (longer [] n)
+longer (_ ∷ rest) n = omega only (longer rest n)
+
+-- ## Parts
+
+part-slot : (want : Want) (slot from : ℕ) (text : List ℕ) (job : Option Job) {part : Part}
+    → part_for want slot from text job ≡ Some part → part.slot ≡ slot
+part-slot _ _ _ _ None never = absurd (not-none (sym never))
+part-slot want slot from text (Some job) is = on (eqb (min want.rows (length text - from)) 0) refl is
+  where
+    on : {one part : Part} (test : Bool) → one.slot ≡ slot → cond test None (Some one) ≡ Some part → part.slot ≡ slot
+    on true _ never = absurd (not-none (sym never))
+    on false same found = ap (λ (it : Part). it.slot) (sym (same-some found)) ∙ same
+
+runs-nothing : (want : Want) (slot from : ℕ) (text : List ℕ) (job : Option Job) → want.rows ≡ 0
+    → part_for want slot from text job ≡ None
+runs-nothing _ _ _ _ None _ = refl
+runs-nothing want slot from text (Some job) none =
+    let zero_is : min want.rows (length text - from) ≡ 0 = omega only none in
+    yes (eqb (min want.rows (length text - from)) 0) (grind only zero_is)
+
+-- No part comes from a slot of which nothing is wanted.
+pub no-part : {engine : Engine} (want : Want) (slot : ℕ) {part : Part} → want.rows ≡ 0 → part_of want slot engine ≡ Some part → ⊥
+no-part want slot none is = not-none (sym is ∙ runs-nothing want slot _ _ _ none)
+
+-- A slot with a part runs a request.
+pub part-job : {engine : Engine} (want : Want) (slot : ℕ) {part : Part} → part_of want slot engine ≡ Some part
+    → (job : Job) × (job_of slot engine ≡ Some job)
+part-job {engine} want slot {part} is = on (job_of slot engine) refl is
+  where
+    on : (job : Option Job) → job_of slot engine ≡ job → part_for want slot (held_by slot engine) (text_of slot engine) job ≡ Some part
+        → (job : Job) × (job_of slot engine ≡ Some job)
+    on None _ never = absurd (not-none (sym never))
+    on (Some job) has _ = (job, has)
+
+-- Every part is what its slot does.
+pub from-slot : {engine : Engine} (wants : List Want) (n at : ℕ) {part : Part}
+    → get_elem? (parts_of engine wants n) at ≡ Some part
+    → (part.slot < n) × (part_of (get_or wants part.slot nothing_wanted) part.slot engine ≡ Some part)
+from-slot _ zero _ never = absurd (grind only never)
+from-slot {engine} wants (suc n) at {part} is =
+    elim (in-either (parts_of engine wants n) _ at is) [
+      | inl old ↦ let (early, same) = from-slot {engine = engine} wants n at old in (omega only early, same)
+      | inr (i, new) ↦ on (ltb n (length wants)) (part_of (get_or wants n nothing_wanted) n engine) refl i new
+    ]
+  where
+    on : (test : Bool) (found : Option Part) → part_of (get_or wants n nothing_wanted) n engine ≡ found
+        → (i : ℕ) → get_elem? (cond test (if_some found) []) i ≡ Some part
+        → (part.slot < suc n) × (part_of (get_or wants part.slot nothing_wanted) part.slot engine ≡ Some part)
+    on false _ _ _ never = absurd (grind only never)
+    on true None _ _ never = absurd (grind only never)
+    on true (Some one) found i there =
+        let same : one ≡ part = only-one i there in
+        let slot : part.slot ≡ n = part-slot (get_or wants n nothing_wanted) n _ _ _ (found ∙ ap Some same) in
+        (omega only slot,
+          subst (λ m. part_of (get_or wants m nothing_wanted) m engine ≡ Some part) (sym slot) (found ∙ ap Some same))
+
+-- What a slot does is one of the parts.
+pub has-part : {engine : Engine} (wants : List Want) (n : ℕ) (slot : ℕ) {part : Part} → slot < n → slot < length wants
+    → part_of (get_or wants slot nothing_wanted) slot engine ≡ Some part
+    → (at : ℕ) × (get_elem? (parts_of engine wants n) at ≡ Some part)
+has-part _ zero _ never _ _ = absurd (omega only never)
+has-part {engine} wants (suc n) slot {part} early inside is =
+    elim (same_or_not slot n) [
+      | inl same ↦
+          let test : ltb n (length wants) ≡ true = grind only (inside, same) in
+          let last : part_of (get_or wants n nothing_wanted) n engine ≡ Some part =
+            subst (λ m. part_of (get_or wants m nothing_wanted) m engine ≡ Some part) same is in
+          (length (parts_of engine wants n),
+            in-second (parts_of engine wants n) _
+              (ap (λ those. get_elem? those 0) (yes (ltb n (length wants)) test ∙ ap if_some last)))
+      | inr differs ↦
+          let (at, there) = has-part {engine = engine} wants n slot (omega only (early, differs)) inside is in
+          (at, in-first (parts_of engine wants n) _ at there)
+    ]

@@ -165,6 +165,17 @@ wishes-loop-slot-preserved it =
         λ slot below. next-one {all = it.loop-slot.holds} {at = slot} {n = at} {one = it.if-stays.value} None
           {Is = λ i one. one ≡ after_hold (stays i engine old.holds) (hold_of i old.holds)} size'' holds hold below)
 
+pub others-loop-slot-preserved : goal.others-loop-slot-preserved-goal
+others-loop-slot-preserved it =
+    let (_, size, each) = it.loop-slot.invariant in
+    let engine = it.args.engine.now in
+    rw (it.slot.is, it.push.ensures.value)
+      (omega only it.loop-slot-test.is,
+        omega only (size, length-append it.loop-slot.wants [ it.want.result ]),
+        λ slot below. next-one {all = it.loop-slot.wants} {at = slot} {n = it.loop-slot.slot} {one = it.want.result} nothing_wanted
+          {Is = λ i one. one ≡ want_for [] (get_or it.args.drafts.now i []) true (held_by i engine) (job_of i engine)}
+          size each it.want.ensures.value below)
+
 is-item : {A : Type 0} {all : List A} {at : ℕ} {one : A} (other : A) → get_elem? all at ≡ Some one
     → (at < length all) × (get_or all at other ≡ one)
 is-item {all = []} _ never = absurd (grind only never)

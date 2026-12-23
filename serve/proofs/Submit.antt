@@ -4,6 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Submit {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.accept.specs use Model, run
+from Rattle.admit.specs use parked_at
 from Rattle.admit.specs.Memory use
     Evicted, Fits, Granted, HasPages, IsNext, Reaches, Sound, Usable, active_of, active_slots, donor_number, donor_tokens, is_parked, parked_slots,
     start_at, tokens_in, users, without
@@ -18,7 +19,7 @@ use Rattle.serve.crate.needs {𝓁} as goal
 from Rattle.serve.crate.proofs.Exact use more-entries, slot-room
 from Rattle.serve.crate.proofs.Lists use both, not-none, same-long, same-some, which
 from Rattle.serve.crate.proofs.State use active-append, active-new, others-set, sane-one
-from Rattle.serve.specs use Runs, Sane, Submitted, held_by, is_sensible, job_of, sensible, shares, starts_same, text_of
+from Rattle.serve.specs use Runs, Runs_on, Sane, Submitted, held_by, is_sensible, job_of, sensible, shares, starts_same, text_of
 from Rattle.serve.specs.Right use Right
 from Rattle.serve.types use Engine, Job
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -61,6 +62,20 @@ parked-less gone slot (first ∷ rest) is_in = on (eqb first.slot gone) (eqb fir
     on false false other more is =
         more (sym (ap (λ test. cond test true (is_parked slot (without gone rest))) other) ∙ is)
 
+parked-at : (all : List Parked) (at : ℕ) → at < length all → is_parked (parked_at all at).slot all ≡ true
+parked-at [] _ never = absurd (omega only never)
+parked-at (first ∷ rest) zero _ = on (eqb first.slot first.slot) refl
+  where
+    on : (test : Bool) → eqb first.slot first.slot ≡ test → cond test true (is_parked first.slot rest) ≡ true
+    on true _ = refl
+    on false never = absurd (grind only never)
+parked-at (first ∷ rest) (suc at) below = on (eqb first.slot (parked_at rest at).slot) (parked-at rest at (omega only below))
+  where
+    on : (test : Bool) → is_parked (parked_at rest at).slot rest ≡ true
+        → cond test true (is_parked (parked_at rest at).slot rest) ≡ true
+    on true _ = refl
+    on false is = is
+
 -- ## The evictions
 
 -- The slot's tables and entries are as before.
@@ -73,20 +88,21 @@ Kept_as slot before after =
 record Left (before after : Memory) : Type 0 where
   pub active : after.active ≡ before.active
   pub count : after.count ≡ before.count
-  pub slots : (slot : ℕ) → Kept_as slot before after ⊎ (tokens_in slot after.slots.entries ≡ 0)
+  pub slots : (slot : ℕ) → Kept_as slot before after ⊎ ((tokens_in slot after.slots.entries ≡ 0) × (is_parked slot before.parked ≡ true))
   pub parked : (slot : ℕ) → is_parked slot after.parked ≡ true → is_parked slot before.parked ≡ true
 
-left-one : {gone : ℕ} {before now after : Memory} → Left before now → Evicted gone now after → Left before after
-left-one {gone} {before} {now} {after} so_far out = record {
+left-one : {gone : ℕ} {before now after : Memory} → Left before now → is_parked gone now.parked ≡ true → Evicted gone now after → Left before after
+left-one {gone} {before} {now} {after} so_far was out = record {
   active = out.same.0 ∙ so_far.active;
   count = out.same.2.0 ∙ so_far.count;
   slots = λ slot. elim (same_or_not slot gone) [
-    | inl same ↦ inr (ap (λ it. tokens_in it after.slots.entries) same ∙ out.empty.1 3 omega)
+    | inl same ↦ inr (ap (λ it. tokens_in it after.slots.entries) same ∙ out.empty.1 3 omega,
+        so_far.parked slot (ap (λ it. is_parked it now.parked) same ∙ was))
     | inr differs ↦ elim (so_far.slots slot) [
         | inl (tables, entries) ↦ inl (
             λ table is. out.others.0 table (λ it. differs (sym is ∙ it)) ∙ tables table is,
             λ table is. out.others.1 table (λ it. differs (sym is ∙ it)) ∙ entries table is)
-        | inr none ↦ inr (out.others.1 (4 * slot + 3) (omega only differs) ∙ none)
+        | inr (none, was') ↦ inr (out.others.1 (4 * slot + 3) (omega only differs) ∙ none, was')
       ]
   ];
   parked = λ slot is. so_far.parked slot (parked-less gone slot now.parked (ap (is_parked slot) (sym out.goes) ∙ is));
@@ -95,7 +111,7 @@ left-one {gone} {before} {now} {after} so_far out = record {
 left : {choices : List Start} {end : ℕ} {before : Memory} {choice : ℕ} {gone : List ℕ} {last : Memory} → Reaches choices end before choice gone last
     → Left before last
 left Reaches.begins = record { active = refl; count = refl; slots = λ _. inl (λ _ _. refl, λ _ _. refl); parked = λ _ is. is }
-left (Reaches.evicts so_far _ _ _ out) = left-one (left so_far) out
+left (Reaches.evicts {at = at} {now = now} so_far _ _ victim out) = left-one (left so_far) (parked-at now.parked at victim.0) out
 left (Reaches.gives_up so_far _) = left so_far
 
 -- ## What the choice gives
@@ -194,15 +210,16 @@ mod _ {before after : Engine} {last : Memory} {prompt : List ℕ} {job : Job} {s
   abbrev new_active : Active
   new_active = record { slot = slot; end = end; donor = donor_number start last.parked; shared = donor_tokens start }
 
-  no-parked : is_parked slot before.memory.parked ≡ true → (slot < before.memory.count) × (active_of slot before.memory.active ≡ None)
-  no-parked is =
+  no-parked : (slot : ℕ) → is_parked slot before.memory.parked ≡ true
+      → (slot < before.memory.count) × (active_of slot before.memory.active ≡ None)
+  no-parked slot is =
       let one = some-parked slot before.memory.parked is in
       let most = sound.apart slot in
       (sound.inside slot (omega only one), none-active slot before.memory.active (omega only (one, most)))
 
   was-free : (slot < before.memory.count) × (active_of slot before.memory.active ≡ None)
   was-free = elim begins.free [
-    | inl parked ↦ no-parked (rest.parked slot parked)
+    | inl parked ↦ no-parked slot (rest.parked slot parked)
     | inr (inside, nobody) ↦ (omega only (inside, rest.count),
         ap (active_of slot) (sym rest.active) ∙ none-active slot last.active (omega only nobody))
   ]
@@ -240,8 +257,21 @@ mod _ {before after : Engine} {last : Memory} {prompt : List ℕ} {job : Job} {s
   fewer : (other : ℕ) → tokens_in other last.slots.entries ≤ held_by other before
   fewer other = elim (rest.slots other) [
     | inl (_, entries) ↦ omega only (entries (4 * other + 3) omega)
-    | inr none ↦ omega only none
+    | inr (none, _) ↦ omega only none
   ]
+
+  runs-on : (other : ℕ) (one : Job) → job_of other before ≡ Some one → Runs_on other before after
+  runs-on other one is =
+      let differs : other ≢ slot = λ same. not-none (sym is ∙ ap (λ it. job_of it before) same ∙ no-job) in
+      elim (rest.slots other) [
+        | inl (tables, entries) ↦ record {
+            text = others-set [] texts other differs;
+            job = others-set None jobs other differs;
+            tables = λ table of_it. granted.others.0 table (λ it. differs (sym of_it ∙ it)) ∙ tables table of_it;
+            entries = λ table of_it. granted.others.1 table (λ it. differs (sym of_it ∙ it)) ∙ entries table of_it;
+          }
+        | inr (_, parked) ↦ absurd (not-none (sym (sane.runs other one is).active ∙ (no-parked other parked).1))
+      ]
 
   now-sane : Sane after.memory after.texts after.jobs
   now-sane = sane-one {memory = before.memory} {memory' = after.memory} {texts = before.texts} {texts' = after.texts}
@@ -297,7 +327,7 @@ mod _ {before after : Engine} {last : Memory} {prompt : List ℕ} {job : Job} {s
               omega only (slot-room {engine = before} sane sound kept from inside source below,
                 more-entries {a = n} {b = held_by from before} source (omega only (few, same)),
                 ap length (tables (4 * from + source) (omega only below))))
-      | inr none ↦
+      | inr (none, _) ↦
           let zero_is : n ≡ 0 = omega only (few, none) in
           (rw zero_is (reads-none {rows = rows} {cells = cells} {tables = last_tables} {slot = from}),
             λ source below. omega only (more-entries {a = n} {b = 0} source (omega only zero_is), entries-none source))
@@ -491,6 +521,35 @@ impl-Engine-submit-returns-clause-admitted it other is =
       was_free = no-job {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
       it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good;
     }))
+
+pub impl-Engine-submit-returns-clause-running : goal.impl-Engine-submit-returns-clause-running-goal
+impl-Engine-submit-returns-clause-running it other one is =
+    let old = it.args.self.old in
+    let prompt = it.args.prompt in
+    let got = it.in-Some.field-0 in
+    let job : Job = record { id = it.args.id; prompt = length prompt; end = length prompt + it.args.most; stop = it.args.stop } in
+    let those = it.as_slice-2.ensures.value ∙ it.sensible-choices.ensures.value
+      ∙ ap (λ tokens. sensible old.texts tokens it.args.choices.now) it.as_slice.ensures.value in
+    let end = it.end.is ∙ ap (◌+ it.args.most) it.len.ensures.value in
+    let step : Submission old prompt it.args.most it.args.choices.now got it.borrow-admit.new =
+      submission those end (it.admit.ensures.admitted got it.in-Some.is) in
+    let good : (job.end ≡ length prompt + it.args.most) × (job.prompt ≡ length prompt) × (0 < length prompt)
+        × (length prompt < length prompt + it.args.most) =
+      (refl, refl, it.requires.some.0, omega only it.requires.some.1) in
+    let made_job : Option Job =
+      Some (record { id = it.args.id; prompt = it.len-2.result; end = it.end.result; stop = it.args.stop }) in
+    let is_job : made_job ≡ Some job =
+      ap (λ n. Some (record { id = it.args.id; prompt = n; end = it.end.result; stop = it.args.stop })) it.len-2.ensures.value
+        ∙ ap (λ n. Some (record { id = it.args.id; prompt = length prompt; end = n; stop = it.args.stop })) end in
+    let is_jobs : it.borrow-deref_mut.new ≡ set old.jobs got.slot (Some job) =
+      sym it.deref_mut.ensures.after ∙ it.end-value ∙ ap (λ those. set those it.slot.result made_job) it.deref_mut.ensures.before
+        ∙ ap (λ i. set old.jobs i made_job) it.slot.is ∙ ap (set old.jobs got.slot) is_job in
+    let is_texts : it.borrow-deref_mut-2.new ≡ set old.texts got.slot prompt =
+      sym it.deref_mut-2.ensures.after ∙ it.end-value-2 ∙ ap (λ those. set those it.slot.result prompt) it.deref_mut-2.ensures.before
+        ∙ ap (λ i. set old.texts i prompt) it.slot.is in
+    let after : Engine = record { memory = it.borrow-admit.new; texts = it.borrow-deref_mut-2.new; jobs = it.borrow-deref_mut.new } in
+    rw it.end-self (runs-on {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
+      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good other one is)
 
 pub impl-Engine-submit-returns-clause-right : goal.impl-Engine-submit-returns-clause-right-goal
 impl-Engine-submit-returns-clause-right it other is model rows cells cells' right made =

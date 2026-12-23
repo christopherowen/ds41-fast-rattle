@@ -1,0 +1,350 @@
+pacer: Pacer::new(config), layer: 0, owed: false,
+=>
+pacer: Pacer::new(config), layer: 0, owed: true,
+----
+            self.pacer.none_waits();
+=>
+
+----
+        let got = self.inner.submit(id, prompt, most, stop, choices);
+        if let Some(one) = &got {
+            self.waits.begins(one.slot, None);
+        }
+
+=>
+        let got = self.inner.submit(id, prompt, most, stop, choices);
+
+----
+        let got = self.inner.submit(id, prompt, most, stop, choices);
+        if let Some(one) = &got {
+            self.waits.begins(one.slot, None);
+        }
+
+=>
+        let got = self.inner.submit(id, prompt, most, stop, choices);
+        if let Some(one) = &got {
+            self.owed = true;
+            self.waits.begins(one.slot, None);
+        }
+
+----
+        let got = self.inner.restart(slot, choices);
+        if let Some(one) = &got {
+            self.waits.begins(one.slot, None);
+        }
+
+=>
+        let got = self.inner.restart(slot, choices);
+
+----
+        let got = self.inner.restart(slot, choices);
+        if let Some(one) = &got {
+            self.waits.begins(one.slot, None);
+        }
+
+=>
+        let got = self.inner.restart(slot, choices);
+        if let Some(one) = &got {
+            self.waits.begins(slot, None);
+        }
+
+----
+        self.waits.begins(slot, Some(hold));
+        let waits = stays(
+=>
+        let waits = stays(
+----
+        if !waits {
+            self.waits.begins(slot, None);
+        }
+
+=>
+
+----
+            Some(_) => !stays(self.inner.engine(), self.waits.holds.as_slice(), slot),
+=>
+            Some(_) => stays(self.inner.engine(), self.waits.holds.as_slice(), slot),
+----
+            Some(_) => !stays(self.inner.engine(), self.waits.holds.as_slice(), slot),
+=>
+            Some(_) => false,
+----
+            self.inner.abandon();
+            self.layer = 0;
+
+=>
+            self.layer = 0;
+
+----
+            self.inner.abandon();
+            self.layer = 0;
+
+=>
+            self.inner.abandon();
+
+----
+        if self.inner.is_begun(slot) {
+            self.inner.abandon();
+            self.layer = 0;
+        }
+
+=>
+        self.inner.abandon();
+        self.layer = 0;
+
+----
+let mut after = self.waits.copy();
+=>
+let mut after = Waits::new();
+----
+chunk: one.chunk, from: one.from, to };
+=>
+chunk: one.chunk, from: 0, to };
+----
+Next::Layers(this.run_layers(one, to, after, times.now), piece)
+=>
+{
+                    let waits = this.waits.copy();
+                    Next::Layers(this.run_layers(one, to, waits, times.now), piece)
+                }
+----
+Choice::Go => Next::Pass(this.run_all(asked, wants, after, times.now)),
+=>
+Choice::Go => Next::Pass(this.let_others(drafts)),
+----
+Choice::Go => Next::Pass(this.run_all(asked, wants, after, times.now)),
+=>
+Choice::Go => {
+                let waits = this.waits.copy();
+                Next::Pass(this.run_all(asked, wants, waits, times.now))
+            }
+----
+from: self.layer, queued, early: since, since });
+=>
+from: 0, queued, early: since, since });
+----
+from: self.layer, queued, early: since, since });
+=>
+from: self.layer, queued, early: 0, since });
+----
+let since = since(engine, self.started, own.slot, times.now);
+=>
+let since = since(engine, renew(engine, self.started, own.slot, times.now), own.slot, times.now);
+----
+since(engine, renew(engine, self.started, own.slot, times.now), own.slot, times.now)
+=>
+since(engine, self.started, own.slot, times.now)
+----
+from: 0, queued, early: 0, since })
+=>
+from: 0, queued, early: since, since })
+----
+            let queued = order.shortest_first && is_queued(
+=>
+            let queued = is_queued(
+----
+        let queued = order.shortest_first && is_queued(engine, own.slot, self.pacer.min_rows());
+        Some(
+=>
+        let queued = is_queued(engine, own.slot, self.pacer.min_rows());
+        Some(
+----
+        if self.owed && makers > 0 {
+=>
+        if self.owed {
+----
+        if self.owed && makers > 0 {
+=>
+        if makers > 0 {
+----
+        if self.owed && makers > 0 {
+            return Choice::Others;
+        }
+
+=>
+
+----
+if self.pacer.hold(&one.chunk, one.from, makers, times.slack, times.paced, one.early) {
+=>
+if self.pacer.hold(&one.chunk, one.from, makers, times.slack, times.paced, one.since) {
+----
+        if self.pacer.hold(&one.chunk, one.from, makers, times.slack, times.paced, one.early) {
+            return Choice::Others;
+        }
+
+=>
+
+----
+Some(to) => Choice::Stop(one, to),
+=>
+Some(_) => Choice::Go,
+----
+one.queued, one.since) {
+=>
+false, one.since) {
+----
+others(inner.engine(), drafts)
+=>
+others(inner.engine(), &[])
+----
+Running { step: inner.plan(wants, false), waits, pacer, layer, owed: false, started, kind: Kind::Others }
+=>
+Running { step: inner.plan(wants, false), waits, pacer, layer: 0, owed: false, started, kind: Kind::Others }
+----
+layer, owed: false, started, kind: Kind::Others }
+=>
+layer, owed: true, started, kind: Kind::Others }
+----
+started, kind: Kind::Others }
+=>
+started, kind: Kind::All }
+----
+return Stepper { inner, waits, pacer, layer: to, owed: true, started };
+=>
+return Stepper { inner, waits: after, pacer, layer: to, owed: true, started };
+----
+return Stepper { inner, waits, pacer, layer: to, owed: true, started };
+=>
+return Stepper { inner, waits, pacer, layer: to, owed: false, started };
+----
+        let started = renew(inner.engine(), started, one.own.slot, now);
+        inner.begin(
+=>
+        inner.begin(
+----
+        inner.begin(one.own.slot, one.own.rows);
+
+=>
+
+----
+inner.begin(one.own.slot, one.own.rows);
+=>
+inner.begin(one.own.slot, one.chunk.rows);
+----
+waits: after, pacer, layer: to, owed: true, started }
+=>
+waits, pacer, layer: to, owed: true, started }
+----
+waits: after, pacer, layer: to, owed: true, started }
+=>
+waits: after, pacer, layer: one.from, owed: true, started }
+----
+Some(one) => Kind::End(one.chunk, one.from),
+=>
+Some(one) => Kind::End(one.chunk, 0),
+----
+inner.plan(Vec::new(), true)
+=>
+inner.plan(wants, true)
+----
+inner.plan(Vec::new(), true)
+=>
+inner.plan(Vec::new(), false)
+----
+inner.plan(Vec::new(), true), waits, pacer, layer: 0, owed: true,
+=>
+inner.plan(Vec::new(), true), waits, pacer, layer: 0, owed: false,
+----
+Some(one) => renew(inner.engine(), started, one.own.slot, now),
+=>
+Some(_) => started,
+----
+step: inner.plan(wants, false), waits: after,
+=>
+step: inner.plan(wants, false), waits,
+----
+started, kind: Kind::All }
+=>
+started, kind }
+----
+piece.from, Some(piece.to), us);
+=>
+piece.from, None, us);
+----
+            Kind::Others => pacer.note_decode(us),
+=>
+            Kind::Others => {}
+----
+            Kind::All => {}
+=>
+            Kind::All => pacer.note_decode(us),
+----
+pacer.note_piece(&chunk, from, None, us)
+=>
+pacer.note_piece(&chunk, 0, None, us)
+----
+        (Stepper { inner, waits, pacer, layer, owed, started }, answers)
+=>
+        (Stepper { inner, waits, pacer, layer: 0, owed, started }, answers)
+----
+        (Stepper { inner, waits, pacer, layer, owed, started }, answers)
+=>
+        (Stepper { inner, waits, pacer, layer, owed: true, started }, answers)
+----
+makes(inner.engine(), slot) && !inner.is_begun(slot)
+=>
+makes(inner.engine(), slot)
+----
+(slot as usize) < wants.len() && !makes(engine, slot)
+=>
+(slot as usize) < wants.len()
+----
+rows > 0 && rows >= least
+=>
+rows >= least
+----
+rows > 0 && rows >= least
+=>
+rows > least
+----
+        if let None = found {
+            if (slot as usize)
+=>
+        {
+            if (slot as usize)
+----
+Chunk { rows: left as u32,
+=>
+Chunk { rows: one.rows,
+----
+if left <= one.rows as usize {
+=>
+if left < one.rows as usize {
+----
+first: from == 0, last: true,
+=>
+first: true, last: true,
+----
+first: from == 0, last: false,
+=>
+first: false, last: false,
+----
+let after = left - one.rows as usize;
+=>
+let after = left;
+----
+old.id == job.id && engine.held(slot) > 0
+=>
+old.id == job.id
+----
+old.id == job.id && engine.held(slot) > 0
+=>
+engine.held(slot) > 0
+----
+if old.id != job.id || now < old.at {
+=>
+if now < old.at {
+----
+        if slot != own {
+
+=>
+        if slot != own || slot == 0 {
+
+----
+held < job.prompt && job.prompt - held >= least
+=>
+held < job.prompt && job.prompt >= least
+----
+held < job.prompt && job.prompt - held >= least
+=>
+held < job.prompt && job.prompt - held > least

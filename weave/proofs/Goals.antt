@@ -1,0 +1,185 @@
+-- The goals of a plan.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.serve.specs use nothing_wanted, part_of, parts_of
+from Rattle.serve.types use Engine, Part, Want
+use Rattle.weave.crate.needs {𝓁} as goal
+from Rattle.weave.crate.proofs.Plans use from-slot, has-part, longer, no-part, not-none, one-more, part-job, same-some
+from Rattle.weave.specs use chunk, idle, is_begun, part_from, wants_with
+from Rattle.weave.types use Begun
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.List use get_elem?, get_or, get_or-append, get_or-set-ne, get_or-set_same, length, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-Loop-plan-loop-wants-preserved : goal.impl-Loop-plan-loop-wants-preserved-goal
+impl-Loop-plan-loop-wants-preserved it =
+    let slot = it.in-Some.field-0.slot in
+    let old = it.loop-wants.wants in
+    let few : length old ≤ slot = omega only (it.loop-wants-test.is, it.len.ensures.value) in
+    let pushed = it.push.ensures.value ∙ ap (λ drafts. old ++ [ record { rows = 0; drafts = drafts } ]) it.new.ensures.value in
+    rw pushed
+      (ap (λ n. (old ++ [ nothing_wanted ]) ++ idle n) {y = slot - length old} (omega only (few, length-more old))
+        ∙ one-more old (slot - length old)
+        ∙ ap (λ n. old ++ idle n) {x = suc (slot - length old)} {y = slot + 1 - length old} (omega only few)
+        ∙ it.loop-wants.invariant)
+  where
+    length-more : (all : List Want) → length (all ++ [ nothing_wanted ]) ≡ length all + 1
+    length-more all = longer all 1
+
+-- The list that the pass is planned with.
+made : {wants now : List Want} {one : Begun} {ends : Bool} {rows : ℕ}
+    → now ++ idle (one.slot + 1 - length now) ≡ wants ++ idle (one.slot + 1 - length wants) → one.slot < length now
+    → rows ≡ cond ends one.rows 0 → set now one.slot (chunk rows) ≡ wants_with (Some one) ends wants
+made {wants} {now} {one} {ends} {rows} same long is =
+    let done : one.slot + 1 - length now ≡ 0 = omega only long in
+    let all : now ≡ wants ++ idle (one.slot + 1 - length wants) =
+      sym (append-nil now) ∙ ap (λ n. now ++ idle n) (sym done) ∙ same in
+    ap (λ those. set those one.slot (chunk rows)) all
+      ∙ ap (λ n. set (wants ++ idle (one.slot + 1 - length wants)) one.slot (chunk n)) is
+
+-- The chunk's slot has its place in it.
+long-enough : (wants : List Want) (one : Begun) → one.slot < length (wants ++ idle (one.slot + 1 - length wants))
+long-enough wants one = omega only (longer wants (one.slot + 1 - length wants))
+
+its-want : (wants : List Want) (one : Begun) (ends : Bool)
+    → (one.slot < length (wants_with (Some one) ends wants))
+      × (get_or (wants_with (Some one) ends wants) one.slot nothing_wanted ≡ chunk (cond ends one.rows 0))
+its-want wants one ends =
+    let all = wants ++ idle (one.slot + 1 - length wants) in
+    let long = long-enough wants one in
+    (omega only (long, length-set all one.slot (chunk (cond ends one.rows 0))),
+      get_or-set_same all one.slot (chunk (cond ends one.rows 0)) nothing_wanted long)
+
+-- What `plan` hands to the engine, by the steps of the code.
+handed : {wants now old new borrowed given : List Want} {one : Begun} {ends : Bool} {rows : ℕ} {drafts : List ℕ}
+    → now ++ idle (one.slot + 1 - length now) ≡ wants ++ idle (one.slot + 1 - length wants) → one.slot < length now
+    → rows ≡ cond ends one.rows 0 → drafts ≡ [] → old ≡ now → new ≡ set old one.slot (record { rows = rows; drafts = drafts })
+    → new ≡ borrowed → given ≡ borrowed → given ≡ wants_with (Some one) ends wants
+handed {wants} {now} {one} {ends} {rows} same long is none before put after slice =
+    slice ∙ sym after ∙ put ∙ ap (λ those. set those one.slot (record { rows = rows; drafts = _ })) before
+      ∙ ap (λ drafts. set now one.slot (record { rows = rows; drafts = drafts })) none ∙ made {wants = wants} {now = now} {one = one} {ends = ends} {rows = rows} same long is
+
+pub impl-Loop-plan-returns-clause-parts : goal.impl-Loop-plan-returns-clause-parts-goal
+impl-Loop-plan-returns-clause-parts it =
+    let rows : it.if-ends.value ≡ cond it.args.ends it.in-Some.field-0.rows 0 = elim it.if-ends.branch [
+      | inl way ↦ way.value-is ∙ ap (λ test. cond test it.in-Some.field-0.rows 0) (sym way.if-ends.is)
+      | inr way ↦ way.value-is ∙ ap (λ test. cond test it.in-Some.field-0.rows 0) (sym way.if-ends.is)
+    ] in
+    let given = handed {one = it.in-Some.field-0} {ends = it.args.ends} it.loop-wants.invariant (omega only (it.loop-wants-test.is, it.len.ensures.value)) rows it.new-2.ensures.value
+      it.deref_mut.ensures.before it.end-value it.deref_mut.ensures.after it.as_slice-2.ensures.value in
+    it.plan-2.ensures.parts
+      ∙ ap (λ those. parts_of it.args.self.engine those it.args.self.engine.memory.count)
+        (given ∙ ap (λ begun. wants_with begun it.args.ends it.args.wants) (sym it.in-Some.is))
+
+-- What the parts are then.
+mod _ {engine : Engine} {wants : List Want} {one : Begun} {count : ℕ} where
+  -- None of them is in the chunk's slot, while it goes on.
+  elsewhere : (at : ℕ) {other : Part} → get_elem? (parts_of engine (wants_with (Some one) false wants) count) at ≡ Some other
+      → one.slot ≢ other.slot
+  elsewhere at {other} is same =
+      let all = wants_with (Some one) false wants in
+      let (_, does) = from-slot {engine = engine} all count at is in
+      no-part {engine = engine} (get_or all other.slot nothing_wanted) other.slot
+        (ap (λ slot. (get_or all slot nothing_wanted).rows) (sym same) ∙ ap (λ (it : Want). it.rows) (its-want wants one false).1)
+        does
+
+  -- The chunk is one of them, when it ends.
+  is-one-of : {part : Part} → one.slot < count → part_of (chunk one.rows) one.slot engine ≡ Some part
+      → (at : ℕ) × (get_elem? (parts_of engine (wants_with (Some one) true wants) count) at ≡ Some part)
+  is-one-of below is =
+      let all = wants_with (Some one) true wants in
+      let (long, want) = its-want wants one true in
+      has-part {engine = engine} all count one.slot below long (ap (λ want. part_of want one.slot engine) want ∙ is)
+
+-- What a slot does that isn't the chunk's.
+other-want : (wants : List Want) (one : Begun) (ends : Bool) (slot : ℕ) → one.slot ≢ slot → slot < length wants
+    → (slot < length (wants_with (Some one) ends wants))
+      × (get_or (wants_with (Some one) ends wants) slot nothing_wanted ≡ get_or wants slot nothing_wanted)
+other-want wants one ends slot differs inside =
+    let more = idle (one.slot + 1 - length wants) in
+    let own = chunk (cond ends one.rows 0) in
+    (omega only (inside, length-set (wants ++ more) one.slot own, longer wants (one.slot + 1 - length wants)),
+      get_or-set-ne (wants ++ more) one.slot slot own nothing_wanted differs ∙ get_or-append wants more nothing_wanted slot inside)
+
+pub impl-Loop-plan-returns-else-begun-clause-others : goal.impl-Loop-plan-returns-else-begun-clause-others-goal
+impl-Loop-plan-returns-else-begun-clause-others it slot part _ inside does =
+    let engine = it.args.self.engine in
+    let wants = it.args.wants in
+    let (job, has) = part-job {engine = engine} (get_or wants slot nothing_wanted) slot does in
+    let below = (it.ranges.self-engine-invariant.sane.runs slot job has).inside in
+    let (at, there) = has-part {engine = engine} wants engine.memory.count slot below inside does in
+    (at, ap (λ those. get_elem? those at) (it.plan.ensures.parts
+      ∙ ap (λ those. parts_of engine those engine.memory.count) it.as_slice.ensures.value) ∙ there)
+
+pub impl-Loop-plan-returns-clause-others : goal.impl-Loop-plan-returns-clause-others-goal
+impl-Loop-plan-returns-clause-others it slot part apart inside does =
+    let one = it.in-Some.field-0 in
+    let engine = it.args.self.engine in
+    let wants = it.args.wants in
+    let ends = it.args.ends in
+    let rows : it.if-ends.value ≡ cond ends one.rows 0 = elim it.if-ends.branch [
+      | inl way ↦ way.value-is ∙ ap (λ test. cond test one.rows 0) (sym way.if-ends.is)
+      | inr way ↦ way.value-is ∙ ap (λ test. cond test one.rows 0) (sym way.if-ends.is)
+    ] in
+    let given = handed {one = one} {ends = ends} it.loop-wants.invariant (omega only (it.loop-wants-test.is, it.len.ensures.value)) rows it.new-2.ensures.value
+      it.deref_mut.ensures.before it.end-value it.deref_mut.ensures.after it.as_slice-2.ensures.value in
+    let differs : one.slot ≢ slot = λ same. grind only (ap (is_begun slot) (sym it.in-Some.is) ∙ apart, same) in
+    let (inside', same) = other-want wants one ends slot differs inside in
+    let (job, has) = part-job {engine = engine} (get_or wants slot nothing_wanted) slot does in
+    let below = (it.ranges.self-engine-invariant.sane.runs slot job has).inside in
+    let (at, there) = has-part {engine = engine} (wants_with (Some one) ends wants) engine.memory.count slot below inside'
+      (ap (λ want. part_of want slot engine) same ∙ does) in
+    (at, ap (λ those. get_elem? those at) (it.plan-2.ensures.parts ∙ ap (λ those. parts_of engine those engine.memory.count) given) ∙ there)
+
+pub impl-Loop-plan-invariant_of-result-2 : goal.impl-Loop-plan-invariant_of-result-2-goal
+impl-Loop-plan-invariant_of-result-2 it =
+    let one = it.in-Some.field-0 in
+    let engine = it.args.self.engine in
+    let still : (one' : Begun) → it.if-ends-2.value ≡ Some one' → (it.args.ends ≡ false) × (one ≡ one') = λ one' is.
+      elim it.if-ends-2.branch [
+        | inl way ↦ absurd (not-none (sym is ∙ way.value-is))
+        | inr way ↦ (way.if-ends-2.is, same-some (sym way.value-is ∙ is))
+      ] in
+    record {
+      there = λ one' is.
+        let (_, same) = still one' is in
+        subst (λ (it : Engine). (part : Part) × part_of (chunk one'.rows) one'.slot it ≡ Some part) (sym it.plan-2.ensures.same)
+          (it.ranges.self-invariant.there one' (it.in-Some.is ∙ ap Some same));
+      waits = λ one' is at other there same_slot.
+        let (goes_on, same) = still one' is in
+        let rows : it.if-ends.value ≡ 0 = elim it.if-ends.branch [
+          | inl way ↦ absurd (grind only (way.if-ends.is, goes_on))
+          | inr way ↦ way.value-is
+        ] in
+        let given = handed {one = one} {ends = false} it.loop-wants.invariant (omega only (it.loop-wants-test.is, it.len.ensures.value)) rows it.new-2.ensures.value
+          it.deref_mut.ensures.before it.end-value it.deref_mut.ensures.after it.as_slice-2.ensures.value in
+        elsewhere {engine = engine} {wants = it.args.wants} {one = one} {count = engine.memory.count} at
+          (ap (λ those. get_elem? those at) (sym (it.plan-2.ensures.parts ∙ ap (λ those. parts_of engine those engine.memory.count) given)) ∙ there)
+          (ap (λ (it : Begun). it.slot) same ∙ same_slot);
+    }
+
+pub impl-Loop-plan-returns-clause-ended : goal.impl-Loop-plan-returns-clause-ended-goal
+impl-Loop-plan-returns-clause-ended it ends =
+    let one = it.in-Some.field-0 in
+    let engine = it.args.self.engine in
+    let none : it.if-ends-2.value ≡ None = elim it.if-ends-2.branch [
+      | inl way ↦ way.value-is
+      | inr way ↦ absurd (grind only (way.if-ends-2.is, ends))
+    ] in
+    (none, λ part is.
+      let does : part_of (chunk one.rows) one.slot engine ≡ Some part = ap (λ begun. part_from begun engine) (sym it.in-Some.is) ∙ is in
+      let (job, has) = part-job {engine = engine} (chunk one.rows) one.slot does in
+      let below = (it.ranges.self-engine-invariant.sane.runs one.slot job has).inside in
+      let rows : it.if-ends.value ≡ one.rows = elim it.if-ends.branch [
+        | inl way ↦ way.value-is
+        | inr way ↦ absurd (grind only (way.if-ends.is, ends))
+      ] in
+      let given = handed {one = one} {ends = true} it.loop-wants.invariant (omega only (it.loop-wants-test.is, it.len.ensures.value)) rows it.new-2.ensures.value
+        it.deref_mut.ensures.before it.end-value it.deref_mut.ensures.after it.as_slice-2.ensures.value in
+      let (at, there) = is-one-of {engine = engine} {wants = it.args.wants} {one = one} {count = engine.memory.count} below does in
+      (at, ap (λ those. get_elem? those at) (it.plan-2.ensures.parts ∙ ap (λ those. parts_of engine those engine.memory.count) given) ∙ there))

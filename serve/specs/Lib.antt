@@ -85,6 +85,15 @@ pub record Submitted (job : Job) (prompt : List ℕ) (choices : List Start) (got
   -- Nobody loses a slot.
   pub was_free : job_of got.slot before ≡ None
 
+-- A slot that runs isn't touched. (Whether slots are parked may change, but this one isn't.)
+pub record Runs_on (slot : ℕ) (before after : Engine) : Type 0 where
+  pub text : text_of slot after ≡ text_of slot before
+  pub job : job_of slot after ≡ job_of slot before
+  pub tables : (table : ℕ) → table / 4 ≡ slot
+      → get_or after.memory.slots.pool.tables table [] ≡ get_or before.memory.slots.pool.tables table []
+  pub entries : (table : ℕ) → table / 4 ≡ slot
+      → get_or after.memory.slots.entries table 0 ≡ get_or before.memory.slots.entries table 0
+
 -- ## A pass
 
 abbrev pub part_for : Want → (slot from : ℕ) → (text : List ℕ) → Option Job → Option Part

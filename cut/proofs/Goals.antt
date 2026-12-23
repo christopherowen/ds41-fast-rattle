@@ -1,0 +1,47 @@
+-- The goals of the search and of a stop.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌
+use Rattle.cut.crate.needs {𝓁} as goal
+from Rattle.cut.crate.proofs.Stops use cut-fine, cut-last, cut-legal, down-low, yes
+from Rattle.cut.specs use cut, down, first_cut, from_first, has_tail, is_late, next_cut
+from RattleGenerated.Prelude use None, Some
+from std.Bool use false
+from std.Logic use ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-Pacer-cut-returns-clause-legal : goal.impl-Pacer-cut-returns-clause-legal-goal
+impl-Pacer-cut-returns-clause-legal it stop is =
+    cut-legal it.args.self.now it.args.chunk.now it.args.from it.args.decoders it.args.slack it.args.since it.args.queued stop
+      (sym it.decide.ensures.value ∙ is)
+
+pub impl-Pacer-cut-returns-clause-in_time : goal.impl-Pacer-cut-returns-clause-in_time-goal
+impl-Pacer-cut-returns-clause-in_time it may =
+    let costs = it.args.self.now.costs in
+    let chunk = it.args.chunk.now in
+    subst (λ found. (is_late costs chunk it.args.from found it.args.slack ≡ false) ⊎ (found ≡ first_cut chunk it.args.from))
+      (sym it.decide.ensures.value)
+      (cut-fine it.args.self.now chunk it.args.from it.args.decoders it.args.slack it.args.since it.args.queued may).in_time
+
+pub impl-Pacer-cut-returns-clause-no_sooner : goal.impl-Pacer-cut-returns-clause-no_sooner-goal
+impl-Pacer-cut-returns-clause-no_sooner it queued stop later is =
+    cut-last it.args.self.now it.args.chunk.now it.args.from it.args.decoders it.args.slack it.args.since stop later
+      (ap (λ queued. cut it.args.self.now it.args.chunk.now it.args.from it.args.decoders it.args.slack queued it.args.since) (sym queued)
+        ∙ sym it.decide.ensures.value ∙ is)
+
+pub impl-Costs-latest-returns : goal.impl-Costs-latest-returns-goal
+impl-Costs-latest-returns it =
+    let costs = it.args.self.now in
+    let chunk = it.args.chunk.now in
+    let first = it.in-Some.field-0 in
+    let tail = it.has_tail-tail.ensures.value in
+    let late = λ (layer : ℕ). is_late costs chunk it.args.from (Some layer) it.args.slack in
+    let (_, _, _, same) = it.loop-layer.invariant in
+    let found : first_cut chunk it.args.from ≡ Some first =
+      ap (λ tail. next_cut tail (it.args.from + 1)) (sym tail) ∙ sym it.next_cut-first.ensures.value ∙ it.in-Some.is in
+    let is_first : first ≡ down (has_tail chunk) late first 20 =
+      sym (down-low it.has_tail-tail.result late first it.loop-layer.layer it.loop-layer-test.is) ∙ sym same
+        ∙ ap (λ tail. down tail late first 20) tail in
+    ap Some is_first ∙ sym (ap (from_first (has_tail chunk) late) found)
+      ∙ sym (yes (is_late costs chunk it.args.from None it.args.slack) (sym it.is_late.ensures.value ∙ it.if-not-is_late.is))

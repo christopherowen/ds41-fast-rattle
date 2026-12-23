@@ -1,0 +1,144 @@
+-- The goals of a step.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.serve.specs use held_by, job_of, nothing_wanted, part_of
+from Rattle.serve.types use Engine, Part, Want
+use Rattle.step.crate.needs {𝓁} as goal
+from Rattle.step.crate.proofs.Slots use all-five, long-is, made, maker, not-all, part-there, same-some, some-in
+from Rattle.step.specs use Is_own, has_job, long_one, or_else
+from Rattle.step.types use Asked, Stepper
+from Rattle.turn.specs use makes
+from Rattle.weave.specs use chunk
+from Rattle.weave.types use Begun, Loop
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+is-item : {A : Type 0} {all : List A} {at : ℕ} {one : A} (other : A) → get_elem? all at ≡ Some one
+    → (at < length all) × (get_or all at other ≡ one)
+is-item {all = []} _ never = absurd (grind only never)
+is-item {all = _ ∷ _} {at = zero} _ found = grind only found
+is-item {all = _ ∷ rest} {at = suc at} other found =
+    let (inside, is) = is-item {all = rest} {at = at} other found in (omega only inside, is)
+
+first-inside : {engine : Engine} {wants : List Want} {least : ℕ} {found : Option Begun} {one : Begun}
+    → found ≡ long_one engine wants least engine.memory.count → found ≡ Some one → one.slot < engine.memory.count
+first-inside {engine} {wants} {least} is some = (long-is engine wants least engine.memory.count (sym is ∙ some)).inside
+
+pub long_one-loop-slot-preserved : goal.long_one-loop-slot-preserved-goal
+long_one-loop-slot-preserved it =
+    let engine = it.args.engine.now in
+    let wants = it.args.wants.now in
+    let least = it.args.least in
+    let slot = it.loop-slot.slot in
+    let rows = (get_or wants slot nothing_wanted).rows in
+    let a = ltb slot (length wants) in
+    let b = not (makes (held_by slot engine) (job_of slot engine)) in
+    let c = has_job (job_of slot engine) in
+    let d = ltb 0 rows in
+    let e = not (ltb rows least) in
+    let mine : Option Begun = Some (record { slot = slot; rows = rows }) in
+    let last : Option Begun = cond (a && (b && (c && (d && e)))) mine None in
+    let so_far = it.loop-slot.invariant.1 in
+    let found : it.after-match-found.found ≡ or_else it.loop-slot.found last = elim it.after-match-found.branch [
+      | inr way ↦ way.found-is ∙ way.in-Some.is ∙ sym (ap (λ first. or_else first last) way.in-Some.is)
+      | inl way ↦
+          let start : or_else it.loop-slot.found last ≡ last = ap (λ first. or_else first last) way.in-None.is in
+          way.found-is ∙ elim way.after-if-slot-len.branch [
+            | inr isnt ↦ isnt.found-is ∙ way.in-None.is ∙ sym (start ∙ not-all a b c d e (elim isnt.not-then-slot-len.branch [
+                | inl past ↦ inl (let past' : length wants ≤ slot = omega only (past.if-slot-len.is, way.len.ensures.value) in grind only past')
+                | inr tokens ↦ inr (inl (ap not (sym tokens.makes.ensures.value ∙ tokens.if-not-makes.is)))
+              ]))
+            | inl inside ↦
+                let here : a ≡ true = (let here' : slot < length wants = omega only (inside.if-slot-len.is, way.len.ensures.value) in grind only here') in
+                let reads : b ≡ true = ap not (sym inside.makes.ensures.value ∙ inside.if-not-makes.is) in
+                inside.found-is ∙ elim inside.after-match-job.branch [
+                  | inr isnt ↦ isnt.found-is ∙ way.in-None.is ∙ sym (start ∙ not-all a b c d e
+                      (inr (inr (inl (ap has_job (sym inside.job.ensures.value ∙ isnt.in-None-job.is))))))
+                  | inl has ↦
+                      let is_job : c ≡ true = ap has_job (sym inside.job.ensures.value ∙ has.in-Some-job.is) in
+                      let is_rows : has.element-wants.value.rows ≡ rows =
+                        ap (λ (it : Want). it.rows) (sym (is-item {all = wants} {at = slot} nothing_wanted has.element-wants.is).1) in
+                      has.found-is ∙ elim has.after-if-rows-gt0.branch [
+                        | inl long ↦
+                            let some : d ≡ true = (let some' : 0 < rows = omega only (long.if-rows-gt0.is, is_rows) in grind only some') in
+                            let enough : e ≡ true = (let enough' : least ≤ rows = omega only (long.if-rows-least.is, is_rows) in grind only enough') in
+                            long.found-is ∙ ap (λ rows. Some (record { slot = slot; rows = rows })) is_rows
+                              ∙ sym (start ∙ all-five here reads is_job some enough)
+                        | inr isnt ↦ isnt.found-is ∙ way.in-None.is ∙ sym (start ∙ not-all a b c d e (inr (inr (inr (elim isnt.not-then-rows-gt0.branch [
+                            | inl none ↦ inl (let none' : rows ≤ 0 = omega only (none.if-rows-gt0.is, is_rows) in grind only none')
+                            | inr few ↦ inr (let few' : rows < least = omega only (few.if-rows-least.is, is_rows) in grind only few')
+                          ])))))
+                      ]
+                ]
+          ]
+    ] in
+    rw it.slot.is (omega only it.loop-slot-test.is,
+      found ∙ ap (λ first. or_else first last) so_far
+        ∙ ap (long_one engine wants least) {x = suc slot} {y = slot + 1} omega)
+
+-- ## The chunk that may run
+
+pub impl-Stepper-ask-renew-requires : goal.impl-Stepper-ask-renew-requires-goal
+impl-Stepper-ask-renew-requires it = first-inside {engine = it.engine-engine.result.now} it.long_one-own.ensures.value it.in-Some-long_one.is
+
+pub impl-Stepper-ask-since-since-2-requires : goal.impl-Stepper-ask-since-since-2-requires-goal
+impl-Stepper-ask-since-since-2-requires it = first-inside {engine = it.engine-engine.result.now} it.long_one-own.ensures.value it.in-Some-long_one.is
+
+pub impl-Stepper-ask-chunk_of-2-requires : goal.impl-Stepper-ask-chunk_of-2-requires-goal
+impl-Stepper-ask-chunk_of-2-requires it = first-inside {engine = it.engine-engine.result.now} it.long_one-own.ensures.value it.in-Some-long_one.is
+
+-- ## The others
+
+pub impl-Stepper-let_others-returns-clause-some : goal.impl-Stepper-let_others-returns-clause-some-goal
+impl-Stepper-let_others-returns-clause-some it some =
+    let engine = it.args.self.inner.engine in
+    let begun = it.args.self.inner.begun in
+    let (slot, inside, tokens, other) = maker engine begun engine.memory.count some in
+    let (job, is, read) = made (job_of slot engine) tokens in
+    let same : it.engine.result.now ≡ engine = it.engine.ensures.value in
+    let (part, does, _) = it.others-wants.ensures.tokens slot job (ap (job_of slot) same ∙ is) (omega only (read, ap (held_by slot) same)) in
+    let size : length it.others-wants.result ≡ engine.memory.count =
+      it.others-wants.ensures.each.0 ∙ ap (λ (it : Engine). it.memory.count) same in
+    let (at, there) = it.plan.ensures.others slot part other (omega only (inside, size))
+      (ap (part_of (get_or it.others-wants.result slot nothing_wanted) slot) (sym same) ∙ does) in
+    some-in it.plan.result.pass.parts at there
+
+-- ## Whose piece it is
+
+pub impl-Stepper-ask-returns-clause-own : goal.impl-Stepper-ask-returns-clause-own-goal
+impl-Stepper-ask-returns-clause-own it one is =
+    let engine = it.engine-engine.result.now in
+    let own = it.in-Some-long_one.field-0 in
+    let wants = it.args.wants.now in
+    let mine : it.args.self.now.inner.engine ≡ engine = sym it.engine-engine.ensures.value in
+    let long = long-is engine wants it.min_rows-2.result engine.memory.count (sym it.long_one-own.ensures.value ∙ it.in-Some-long_one.is) in
+    let there = part-there engine own.slot (chunk own.rows) long.job long.is long.some
+      (it.engine-engine.range-invariant.sane.runs own.slot long.job long.is).waits in
+    subst (λ (it' : Begun). Of it.args.self.now.inner.begun it.args.self.now.inner.engine it') (ap (λ (it : Asked). it.own) (same-some is))
+      (subst (λ engine. Of it.args.self.now.inner.begun engine own) (sym mine)
+        (inr (sym it.begun.ensures.value ∙ it.in-None.is, long.inside, there)))
+  where
+    Of : Option Begun → Engine → Begun → Type 0
+    Of begun engine it = (begun ≡ Some it) ⊎ ((begun ≡ None) × (it.slot < engine.memory.count)
+      × ((part : Part) × (part_of (chunk it.rows) it.slot engine ≡ Some part)))
+
+own-in : {self this : Stepper} {one : Asked} → this.inner ≡ self.inner → Is_own self one → Is_own this one
+own-in {one} same is = subst (λ (it : Loop). (it.begun ≡ Some one.own) ⊎ ((it.begun ≡ None) × (one.own.slot < it.engine.memory.count)
+    × ((part : Part) × (part_of (chunk one.own.rows) one.own.slot it.engine ≡ Some part)))) (sym same) is
+
+pub impl-Stepper-next-run_layers-requires-clause-own : goal.impl-Stepper-next-run_layers-requires-clause-own-goal
+impl-Stepper-next-run_layers-requires-clause-own it =
+    let (is, _, _) = it.choose.ensures.legal it.in-Stop.field-0 it.in-Stop.field-1 it.in-Stop.is in
+    own-in {self = it.args.self} {this = it.borrow-choose.new} {one = it.in-Stop.field-0} it.choose.ensures.same.0
+      (it.ask-asked.ensures.own it.in-Stop.field-0 is)
+
+pub impl-Stepper-next-run_all-requires-clause-own : goal.impl-Stepper-next-run_all-requires-clause-own-goal
+impl-Stepper-next-run_all-requires-clause-own it one is =
+    own-in {self = it.args.self} {this = it.borrow-choose.new} {one = one} it.choose.ensures.same.0 (it.ask-asked.ensures.own one is)

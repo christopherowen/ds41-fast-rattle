@@ -1,0 +1,287 @@
+-- What a step chooses, and how near the end is. Start at `Does`.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cut.specs use Legal, cut, has_tail, holds, with_decode, with_piece
+from Rattle.cut.types use Chunk, Costs, Pacer
+from Rattle.order.types use Order
+from Rattle.serve.specs use Reaches_end, held_by, job_of, nothing_wanted, part_of, parts_of, text_of, work
+from Rattle.serve.types use Engine, Job, Part, Want
+from Rattle.step.types use Asked, Choice, Kind, Next, Piece, Running, Started, Stepper, Times
+from Rattle.turn.specs use hold_of, makes, want_for
+from Rattle.turn.types use Hold, Waits
+from Rattle.weave.specs use begun_part, chunk, is_begun, wants_with
+from Rattle.weave.types use Begun, Loop
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, []
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ## What is known of the slots
+
+abbrev pub makers_of : Engine → Option Begun → (count : ℕ) → ℕ
+makers_of _ _ zero = 0
+makers_of engine begun (suc slot) =
+    makers_of engine begun slot + cond (makes (held_by slot engine) (job_of slot engine) && not (is_begun slot begun)) 1 0
+
+abbrev pub has_job : Option Job → Bool
+has_job None = false
+has_job (Some _) = true
+
+abbrev pub or_else : Option Begun → Option Begun → Option Begun
+or_else None other = other
+or_else (Some one) _ = Some one
+
+abbrev pub long_one : Engine → List Want → (least count : ℕ) → Option Begun
+long_one _ _ _ zero = None
+long_one engine wants least (suc slot) =
+    let rows = (get_or wants slot nothing_wanted).rows in
+    or_else (long_one engine wants least slot)
+      (cond (ltb slot (length wants) && (not (makes (held_by slot engine) (job_of slot engine))
+          && (has_job (job_of slot engine) && (ltb 0 rows && not (ltb rows least)))))
+        (Some (record { slot = slot; rows = rows })) None)
+
+abbrev pub chunk_of : Engine → Begun → Chunk
+chunk_of engine one =
+    let left = length (text_of one.slot engine) - held_by one.slot engine in
+    record {
+      rows = min one.rows left; first = eqb (held_by one.slot engine) 0; last = not (ltb one.rows left);
+      next_rows = min (left - one.rows) 4294967295;
+    }
+
+abbrev pub is_same : Option Started → (id : ℕ) → Bool
+is_same None _ = false
+is_same (Some old) id = eqb old.id id
+
+abbrev pub renew_for : Option Started → (held now : ℕ) → Option Job → Option Started
+renew_for started _ _ None = started
+renew_for started held now (Some job) =
+    cond (is_same started job.id && ltb 0 held) started (Some (record { id = job.id; at = now }))
+
+abbrev pub renew : Engine → Option Started → (slot now : ℕ) → Option Started
+renew engine started slot now = renew_for started (held_by slot engine) now (job_of slot engine)
+
+abbrev pub since_for : Option Started → (now : ℕ) → Option Job → ℕ
+since_for _ _ None = 0
+since_for None _ (Some _) = 0
+since_for (Some old) now (Some job) = cond (eqb old.id job.id) (min (now - old.at) 4294967295) 0
+
+abbrev pub since : Engine → Option Started → (slot now : ℕ) → ℕ
+since engine started slot now = since_for started now (job_of slot engine)
+
+abbrev pub has_left : (least held : ℕ) → Option Job → Bool
+has_left _ _ None = false
+has_left least held (Some job) = ltb held job.prompt && not (ltb (job.prompt - held) least)
+
+abbrev pub is_queued : Engine → (own least count : ℕ) → Bool
+is_queued _ _ _ zero = false
+is_queued engine own least (suc slot) =
+    is_queued engine own least slot || (not (eqb slot own) && has_left least (held_by slot engine) (job_of slot engine))
+
+-- ## The choice
+
+abbrev pub first_of : Stepper → List Want → Option Begun
+first_of self wants = long_one self.inner.engine wants self.pacer.config.min_rows self.inner.engine.memory.count
+
+abbrev pub queued_for : Stepper → Order → (slot : ℕ) → Bool
+queued_for self order slot =
+    order.shortest_first && is_queued self.inner.engine slot self.pacer.config.min_rows self.inner.engine.memory.count
+
+-- The next piece of the chunk that is under way.
+abbrev pub asked_more : Stepper → Order → Times → Begun → Asked
+asked_more self order times own =
+    let time = since self.inner.engine self.started own.slot times.now in
+    record { own = own; chunk = chunk_of self.inner.engine own; from = self.layer; queued = queued_for self order own.slot; early = time; since = time }
+
+-- The first piece of a new one.
+abbrev pub asked_first : Stepper → Order → Times → Begun → Asked
+asked_first self order times own = record {
+  own = own; chunk = chunk_of self.inner.engine own; from = 0; queued = queued_for self order own.slot; early = 0;
+  since = since self.inner.engine (renew self.inner.engine self.started own.slot times.now) own.slot times.now;
+}
+
+abbrev pub map : {A B : Type 0} → (A → B) → Option A → Option B
+map _ None = None
+map f (Some one) = Some (f one)
+
+abbrev pub asked_from : Stepper → List Want → Order → Times → Option Begun → Option Asked
+asked_from self wants order times None = map (asked_first self order times) (first_of self wants)
+asked_from self _ order times (Some own) = Some (asked_more self order times own)
+
+abbrev pub asked : Stepper → List Want → Order → Times → Option Asked
+asked self wants order times = asked_from self wants order times self.inner.begun
+
+abbrev pub stop_or_go : Asked → Option ℕ → Choice
+stop_or_go _ None = Choice.Go
+stop_or_go one (Some to) = Choice.Stop one to
+
+abbrev pub choice_for : Pacer → (makers : ℕ) → Times → Option Asked → Choice
+choice_for _ _ _ None = Choice.Go
+choice_for pacer makers times (Some one) =
+    cond (holds pacer one.chunk one.from makers times.slack times.paced one.early) Choice.Others
+      (stop_or_go one (cut pacer one.chunk one.from makers times.slack one.queued one.since))
+
+abbrev pub choice : Stepper → Option Asked → Times → Choice
+choice self asked times =
+    let makers = makers_of self.inner.engine self.inner.begun self.inner.engine.memory.count in
+    cond (self.owed && ltb 0 makers) Choice.Others (choice_for self.pacer makers times asked)
+
+-- How many passes in a row the chunk has waited for then.
+abbrev pub held_for : Pacer → (makers : ℕ) → Times → Option Asked → ℕ
+held_for _ _ _ None = 0
+held_for pacer makers times (Some one) =
+    cond (holds pacer one.chunk one.from makers times.slack times.paced one.early) (pacer.held + 1) 0
+
+abbrev pub held_after : Stepper → Option Asked → Times → ℕ
+held_after self asked times =
+    let makers = makers_of self.inner.engine self.inner.begun self.inner.engine.memory.count in
+    cond (self.owed && ltb 0 makers) self.pacer.held (held_for self.pacer makers times asked)
+
+-- ## What is done then
+
+abbrev pub if_begun : {A : Type 0} → Option Begun → A → A → A
+if_begun None _ other = other
+if_begun (Some _) one _ = one
+
+-- A pass of these parts, after which this chunk is under way.
+pub record Passes (self : Stepper) (wants : List Want) (one : Option Begun) (ends : Bool) (run : Running) : Type 0 where
+  pub engine : run.step.pass.engine ≡ self.inner.engine
+  pub begun : run.step.begun ≡ one
+  pub parts : run.step.pass.parts
+      ≡ parts_of self.inner.engine (wants_with self.inner.begun ends wants) self.inner.engine.memory.count
+
+pub record Lets_others (self : Stepper) (drafts : List (List ℕ)) (run : Running) : Type 0 where
+  pub wants : List Want
+  pub each : (slot : ℕ) → slot < self.inner.engine.memory.count
+      → get_or wants slot nothing_wanted
+        ≡ want_for [] (get_or drafts slot []) true (held_by slot self.inner.engine) (job_of slot self.inner.engine)
+  pub passes : Passes self wants self.inner.begun false run
+  pub kind : run.kind ≡ Kind.Others
+  pub waits : run.waits ≡ self.waits
+  pub layer : run.layer ≡ self.layer
+  pub owed : run.owed ≡ false
+  pub started : run.started ≡ self.started
+  pub pacer : run.pacer ≡ self.pacer
+
+-- This chunk is under way, or could begin.
+abbrev pub Is_own : Stepper → Asked → Type 0
+Is_own self one =
+    (self.inner.begun ≡ Some one.own) ⊎ ((self.inner.begun ≡ None) × (one.own.slot < self.inner.engine.memory.count)
+      × ((part : Part) × (part_of (chunk one.own.rows) one.own.slot self.inner.engine ≡ Some part)))
+
+pub record Runs_layers (self : Stepper) (one : Asked) (to : ℕ) (after : Waits) (now : ℕ) (then : Stepper) : Type 0 where
+  pub engine : then.inner.engine ≡ self.inner.engine
+  pub begun : then.inner.begun ≡ Some one.own
+  pub layer : then.layer ≡ to
+  pub owed : then.owed ≡ true
+  pub waits : then.waits ≡ if_begun self.inner.begun self.waits after
+  pub started : then.started ≡ if_begun self.inner.begun self.started (renew self.inner.engine self.started one.own.slot now)
+  pub pacer : then.pacer ≡ self.pacer
+
+abbrev pub kind_for : Option Begun → Option Asked → Kind
+kind_for None _ = Kind.All
+kind_for (Some _) None = Kind.All
+kind_for (Some _) (Some one) = Kind.End one.chunk one.from
+
+-- The prompt of the long chunk begins, although it needn't stop.
+abbrev pub started_after : Stepper → Option Asked → (now : ℕ) → Option Started
+started_after self None _ = self.started
+started_after self (Some one) now = renew self.inner.engine self.started one.own.slot now
+
+pub record Runs_all (self : Stepper) (asked : Option Asked) (wants : List Want) (after : Waits) (now : ℕ) (run : Running) : Type 0 where
+  pub passes : Passes self (if_begun self.inner.begun [] wants) None (if_begun self.inner.begun true false) run
+  pub kind : run.kind ≡ kind_for self.inner.begun asked
+  pub waits : run.waits ≡ if_begun self.inner.begun self.waits after
+  pub layer : run.layer ≡ 0
+  pub owed : run.owed ≡ if_begun self.inner.begun true false
+  pub started : run.started ≡ if_begun self.inner.begun self.started (started_after self asked now)
+  pub pacer : run.pacer ≡ self.pacer
+
+-- Only how often the chunk has waited differs.
+pub record Same (self : Stepper) (held : ℕ) (this : Stepper) : Type 0 where
+  pub inner : this.inner ≡ self.inner
+  pub waits : this.waits ≡ self.waits
+  pub layer : this.layer ≡ self.layer
+  pub started : this.started ≡ self.started
+  pub pacer : this.pacer ≡ record self.pacer { held = held }
+
+abbrev pub Does : Stepper → Option Asked → List Want → (after : Waits) → (drafts : List (List ℕ)) → Times → Choice → Next → Type 0
+Does self asked _ _ drafts times Choice.Others next =
+    (this : Stepper) × (run : Running) × (next ≡ Next.Pass run) × Same self (held_after self asked times) this × Lets_others this drafts run
+Does self asked _ after _ times (Choice.Stop one to) next =
+    (this : Stepper) × (then : Stepper) × (next ≡ Next.Layers then (record { slot = one.own.slot; chunk = one.chunk; from = one.from; to = to }))
+      × Same self (held_after self asked times) this × Runs_layers this one to after times.now then
+Does self asked wants after _ times Choice.Go next =
+    (this : Stepper) × (run : Running) × (next ≡ Next.Pass run) × Same self (held_after self asked times) this
+      × Runs_all this asked wants after times.now run
+
+-- ## Between two steps
+
+-- A request begins in a slot, and waits for this one.
+pub record Begins (slot : ℕ) (whom : Option Hold) (before after : Waits) : Type 0 where
+  pub hold : hold_of slot after.holds ≡ whom
+  pub turns : get_or after.turns slot 0 ≡ 0
+  pub others : (other : ℕ) → other ≢ slot
+      → (hold_of other after.holds ≡ hold_of other before.holds) × (get_or after.turns other 0 ≡ get_or before.turns other 0)
+  pub short_turns : after.short_turns ≡ before.short_turns
+
+-- All but the requests and whom they wait for.
+pub record Rest (before after : Stepper) : Type 0 where
+  pub pacer : after.pacer ≡ before.pacer
+  pub layer : after.layer ≡ before.layer
+  pub owed : after.owed ≡ before.owed
+  pub started : after.started ≡ before.started
+
+-- What a pass teaches of the costs.
+abbrev pub learned : Kind → (us : ℕ) → Costs → Costs
+learned Kind.Others us costs = with_decode us costs
+learned (Kind.End chunk from) us costs = with_piece chunk from None us costs
+learned Kind.All _ costs = costs
+
+-- ## The end
+
+abbrev pub is_others : Kind → Bool
+is_others Kind.Others = true
+is_others (Kind.End _ _) = false
+is_others Kind.All = false
+
+abbrev pub is_end : Kind → Bool
+is_end Kind.Others = false
+is_end (Kind.End _ _) = true
+is_end Kind.All = false
+
+-- What is left of a chunk, or more than that before one begins.
+abbrev pub layers_left : Option Begun → (layer : ℕ) → ℕ
+layers_left None _ = 31
+layers_left (Some _) layer = 21 - layer
+
+abbrev pub left_before : Engine → ℕ
+left_before engine = work engine engine.memory.count * 32
+
+abbrev pub left : Loop → (layer : ℕ) → ℕ
+left inner layer = left_before inner.engine + layers_left inner.begun layer
+
+-- A piece brings the end nearer, and a pass has something to run, so `Running::take` does.
+abbrev pub Goes_on : Stepper → Next → Type 0
+Goes_on self (Next.Layers now _) = left now.inner now.layer < left self.inner self.layer
+Goes_on _ (Next.Pass run) = 0 < length run.step.pass.parts
+
+-- A piece goes on where the last one stopped, and stops before a layer where it may.
+abbrev pub Legal_piece : Stepper → Next → Type 0
+Legal_piece self (Next.Layers now piece) =
+    (piece.from ≡ if_begun self.inner.begun self.layer 0) × (piece.from < piece.to) × (piece.to ≡ now.layer)
+      × Legal (has_tail piece.chunk) piece.to × ((part : Part) × (begun_part now.inner ≡ Some part))
+Legal_piece _ (Next.Pass _) = ⊤
+
+-- How many passes the chunk may still wait for.
+abbrev pub patience : (owed : Bool) → Pacer → ℕ
+patience owed pacer = cond owed 1 0 + (2 - pacer.held)
+
+-- Each request that makes tokens gets at least one from a pass, unless that pass only ends a chunk.
+abbrev pub Makes_all : Stepper → Next → Type 0
+Makes_all _ (Next.Layers _ _) = ⊤
+Makes_all self (Next.Pass run) = is_end run.kind ≡ false → (slot : ℕ) → slot < self.inner.engine.memory.count
+    → makes (held_by slot self.inner.engine) (job_of slot self.inner.engine) ≡ true → is_begun slot self.inner.begun ≡ false
+    → (at : ℕ) × (part : Part) × (get_elem? run.step.pass.parts at ≡ Some part) × (part.slot ≡ slot) × Reaches_end self.inner.engine part

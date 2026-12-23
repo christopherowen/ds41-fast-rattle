@@ -1,0 +1,140 @@
+-- What the loops over the slots find.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Slots ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.serve.specs use held_by, job_of, nothing_wanted, part_for, part_of, text_of
+from Rattle.serve.types use Engine, Job, Part, Want
+from Rattle.step.specs use long_one, makers_of, or_else
+from Rattle.turn.specs use makes
+from Rattle.weave.specs use is_begun
+from Rattle.weave.types use Begun
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub same-some : {A : Type 0} {one other : A} → Some one ≡ Some other → one ≡ other
+same-some same = cc only same
+
+pub not-none : {A : Type 0} {one : A} → Some one ≡ None → ⊥
+not-none never = grind only never
+
+pub both : {a b : Bool} → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both {a = true} is = (refl, is)
+both {a = false} never = absurd (grind only never)
+
+pub is-not : {a : Bool} → not a ≡ true → a ≡ false
+is-not {a = true} never = absurd (grind only never)
+is-not {a = false} _ = refl
+
+pub some-in : {A : Type 0} (all : List A) (at : ℕ) {one : A} → get_elem? all at ≡ Some one → 0 < length all
+some-in [] _ never = absurd (grind only never)
+some-in (_ ∷ _) _ _ = omega
+
+-- ## The five questions about a slot
+
+pub all-five : {A : Type 0} {x y : A} {a b c d e : Bool} → a ≡ true → b ≡ true → c ≡ true → d ≡ true → e ≡ true
+    → cond (a && (b && (c && (d && e)))) x y ≡ x
+all-five a b c d e = rw (a, b, c, d, e) refl
+
+pub not-all : {A : Type 0} {x y : A} (a b c d e : Bool)
+    → (a ≡ false) ⊎ (b ≡ false) ⊎ (c ≡ false) ⊎ (d ≡ false) ⊎ (e ≡ false) → cond (a && (b && (c && (d && e)))) x y ≡ y
+not-all false _ _ _ _ _ = refl
+not-all true false _ _ _ _ = refl
+not-all true true false _ _ _ = refl
+not-all true true true false _ _ = refl
+not-all true true true true false _ = refl
+not-all true true true true true never = absurd (grind only never)
+
+-- ## The long one
+
+pub record Long (engine : Engine) (wants : List Want) (count : ℕ) (one : Begun) : Type 0 where
+  pub inside : one.slot < count
+  pub rows : one.rows ≡ (get_or wants one.slot nothing_wanted).rows
+  pub some : 0 < one.rows
+  pub job : Job
+  pub is : job_of one.slot engine ≡ Some job
+
+there-is : (it : Option Job) → Rattle.step.specs.has_job it ≡ true → (job : Job) × (it ≡ Some job)
+there-is None never = absurd (grind only never)
+there-is (Some job) _ = (job, refl)
+
+if-true : {A : Type 0} (test : Bool) {x : A} {one : A} → cond test (Some x) None ≡ Some one → (test ≡ true) × (x ≡ one)
+if-true true is = (refl, same-some is)
+if-true false never = absurd (grind only never)
+
+one-of : (first other : Option Begun) {one : Begun} → or_else first other ≡ Some one → (first ≡ Some one) ⊎ (other ≡ Some one)
+one-of None _ is = inr is
+one-of (Some _) _ is = inl is
+
+pub long-is : (engine : Engine) (wants : List Want) (least count : ℕ) {one : Begun} → long_one engine wants least count ≡ Some one
+    → Long engine wants count one
+long-is _ _ _ zero never = absurd (grind only never)
+long-is engine wants least (suc slot) {one} is =
+    let rows = (get_or wants slot nothing_wanted).rows in
+    let test = ltb slot (length wants) && (not (makes (held_by slot engine) (job_of slot engine))
+      && (Rattle.step.specs.has_job (job_of slot engine) && (ltb 0 rows && not (ltb rows least)))) in
+    elim (one-of (long_one engine wants least slot) (cond test (Some (record { slot = slot; rows = rows })) None) is) [
+      | inl before ↦
+          let old = long-is engine wants least slot before in
+          record { inside = omega only old.inside; rows = old.rows; some = old.some; job = old.job; is = old.is; }
+      | inr here ↦
+          let (holds, same) = if-true test here in
+          let (_, more) = both holds in
+          let (_, more) = both more in
+          let (has, more) = both more in
+          let (some, _) = both {a = ltb 0 rows} {b = not (ltb rows least)} more in
+          let (job, is) = there-is (job_of slot engine) has in
+          let some' : 0 < rows = grind only some in
+          let at : one.slot ≡ slot = ap (λ (it : Begun). it.slot) (sym same) in
+          let size : one.rows ≡ rows = ap (λ (it : Begun). it.rows) (sym same) in
+          record {
+            inside = omega only at;
+            rows = size ∙ ap (λ slot. (get_or wants slot nothing_wanted).rows) (sym at);
+            some = omega only (size, some');
+            job = job;
+            is = ap (λ slot. job_of slot engine) at ∙ is;
+          }
+    ]
+
+-- ## Those that make tokens
+
+pub made : {held : ℕ} (it : Option Job) → makes held it ≡ true → (job : Job) × (it ≡ Some job) × (job.prompt ≤ held)
+made None never = absurd (grind only never)
+made (Some job) is = (job, refl, grind only (is-not is))
+
+pub maker : (engine : Engine) (begun : Option Begun) (count : ℕ) → 0 < makers_of engine begun count
+    → (slot : ℕ) × (slot < count) × (makes (held_by slot engine) (job_of slot engine) ≡ true) × (is_begun slot begun ≡ false)
+maker _ _ zero never = absurd (omega only never)
+maker engine begun (suc last) some =
+    on (maker engine begun last) (makes (held_by last engine) (job_of last engine) && not (is_begun last begun)) refl some
+  where
+    Found : (count : ℕ) → Type 0
+    Found count = (slot : ℕ) × (slot < count) × (makes (held_by slot engine) (job_of slot engine) ≡ true) × (is_begun slot begun ≡ false)
+    on : (0 < makers_of engine begun last → Found last) → (test : Bool) → (makes (held_by last engine) (job_of last engine) && not (is_begun last begun)) ≡ test
+        → 0 < makers_of engine begun last + cond test 1 0
+        → Found (suc last)
+    on _ true is _ = let (tokens, other) = both is in (last, omega, tokens, is-not other)
+    on before false _ some =
+        let (slot, inside, tokens, other) = before (omega only some) in
+        (slot, omega only inside, tokens, other)
+
+-- ## A part
+
+pub part-there : (engine : Engine) (slot : ℕ) (want : Want) (job : Job) → job_of slot engine ≡ Some job → 0 < want.rows
+    → held_by slot engine < length (text_of slot engine) → (part : Part) × (part_of want slot engine ≡ Some part)
+part-there engine slot want job is some room =
+    let text = text_of slot engine in
+    let from = held_by slot engine in
+    let rows = min want.rows (length text - from) in
+    let part : Part = record {
+      slot = slot; from = from; tokens = take rows (drop from text);
+      drafts = cond (eqb rows (length text - from)) (take (job.end - length text - 1) want.drafts) [];
+    } in
+    let test : eqb rows 0 ≡ false = (let there : 0 < rows = omega only (some, room) in grind only there) in
+    (part, ap (part_for want slot from text) is ∙ ap (λ test. cond test None (Some part)) test)

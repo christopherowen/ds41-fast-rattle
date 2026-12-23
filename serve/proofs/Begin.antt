@@ -1,0 +1,28 @@
+-- The goals of a part that the GPU begins before its pass.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Begin {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Exact use clear, partly-right
+from Rattle.serve.crate.proofs.Plan {𝓁} use good-part
+from std.Path use sym, ◌∙◌
+
+pub impl-Engine-begin-returns-clause-alone : goal.impl-Engine-begin-returns-clause-alone-goal
+impl-Engine-begin-returns-clause-alone it part other is good' differs =
+    let engine = it.args.self.now in
+    let sane = it.ranges.self-invariant.sane in
+    let sound = it.ranges.self-memory-invariant.sound in
+    let kept = it.ranges.self-memory-invariant.kept in
+    let (good, same) = good-part {want = it.args.want.now} {slot = it.args.slot} {engine = engine} {part = part} sane
+      (it.part.ensures.value ∙ is) in
+    (clear sane sound kept good good' (λ both. differs (sym both ∙ same)),
+      clear sane sound kept good' good (λ both. differs (both ∙ same)))
+
+pub impl-Engine-begin-returns-clause-right : goal.impl-Engine-begin-returns-clause-right-goal
+impl-Engine-begin-returns-clause-right it part is model rows cells cells' right partly =
+    let engine = it.args.self.now in
+    let sane = it.ranges.self-invariant.sane in
+    let (good, _) = good-part {want = it.args.want.now} {slot = it.args.slot} {engine = engine} {part = part} sane
+      (it.part.ensures.value ∙ is) in
+    partly-right sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
+      {part = part} {model = model} {rows = rows} {cells = cells} {cells' = cells'} good right partly

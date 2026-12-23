@@ -213,7 +213,7 @@ upto-more {engine} {parts} {n} {one} upto good last = record {
 }
 
 -- What a slot does is a part.
-good-part : {want : Want} {slot : ℕ} {engine : Engine} {part : Part} → Sane engine.memory engine.texts engine.jobs
+pub good-part : {want : Want} {slot : ℕ} {engine : Engine} {part : Part} → Sane engine.memory engine.texts engine.jobs
     → part_of want slot engine ≡ Some part → IsPart engine part × (part.slot ≡ slot)
 good-part {want} {slot} {engine} {part} sane is = on (job_of slot engine) refl is
   where

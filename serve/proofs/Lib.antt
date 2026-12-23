@@ -1,5 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Begin
 pub mod Cancel
 pub mod Exact
 pub mod Goals

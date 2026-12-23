@@ -16,7 +16,10 @@ function states what it does, and the build fails unless a proof shows that it d
 | `store` | Where the checkpoints near the end of each prompt lie in memory: a slot only reads what was computed for its own tokens and has not been overwritten, exactly one rank keeps each row, and all that can be kept is, unless there is no room | Proved |
 | `accept` | Which draft tokens a slot takes after a pass that verified them: for any model, exactly those that it gives one at a time. Each row that the slot keeps was computed from those tokens | Proved, for drafts that are compared with the model's own tokens |
 | `serve` | The loop that ties `admit`, `pool` and `accept` together, from a request to its last token: if the GPU computes each part of a pass rightly from the rows that the part reads, every request gets exactly the tokens that the model gives one at a time. That holds whatever else runs, whatever it shares with other requests, whatever is evicted, and whichever drafts it gets, also after others were cancelled, and if it waited for another request and then went on from that one's rows. No part of a pass writes to a place that another one reads or writes. Each pass that runs something brings the end nearer | Proved, for drafts that are compared with the model's own tokens. Not in it yet: the ring of a slot's last rows, and the other ranks |
-| `turn` | Which slots run in the next pass, by the rules of `order`. Each request whose prompt is read gets at least one token from every pass. A prompt can wait for another one with the same start. While any request is left, something runs, whoever waits for whom. So with `serve` the loop never stalls | Proved. Not in it yet: the policy that holds a long chunk back while others make tokens |
+| `weave` | A long chunk of a prompt may stop between two layers, let other passes run, and go on. Meanwhile requests come, end and begin again. The chunk still has the same rows and pages when it goes on, nothing else writes what it reads or reads what it writes, and what it has half written spoils nothing for the others | Proved |
+| `cut` | Where such a chunk stops: only before a layer where it may, and if another long prompt waits, at the last one that is in time for the next tokens of the others. It learns from each piece what a layer costs | Proved, in whole microseconds |
+| `turn` | Which slots run in the next pass, by the rules of `order`. Each request whose prompt is read gets at least one token from every pass. A prompt can wait for another one with the same start. While any request is left, something runs, whoever waits for whom. So with `serve` the loop never stalls | Proved |
+| `step` | What the GPU does next, from all of these: a pass, or some layers of a long chunk. Each brings the end nearer, so the loop always ends. After each piece of a chunk, those that make tokens go first, and the chunk never waits for more than three passes in a row | Proved. Not in it yet: what the other ranks do |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order | Proved, for text generation. Images, grammars and a few others are missing |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
 | `kernels` | 28 CUDA kernels, in Rust for NVIDIA's cuda-oxide: those that copy and check a slot's state, the mixes of the four streams around a layer, the choice of a token, and small ones of the embedding, the quantizers and the MoE router. Its verifier checks that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier and those of a warp at each shuffle and vote | Verified; not run on a GPU |
@@ -53,16 +56,19 @@ research preview that its authors say isn't maintained or audited.
 | `order` and `plan` | `plan_interleaved_prefill`, `prefill_must_yield_after_chunk`, `kv_fork_pages` and `kv_valid_capacity` | 1.1 million turns and 640,000 page counts, all the same |
 | `resume` | `Provenance`, `plan_best`, `checkpoint_gate`, `choose_live_donor`, `run_resume_admission`, and the plans, costs and boundaries of Layer-20 checkpoints | 5.5 million questions. The same, but `resume` finds a way for some long continuations that the C++ refuses |
 | `store` | `l20_ckpt::Store`: every block, share, window and eviction | 6.5 million operations with 42 million numbers, all the same |
+| `cut` | The adaptive policy of `ds41_prefill_slice.hpp` | 2.6 million pieces, 860,000 times to wait or not, and 5.5 million costs, which differ by 0.006 ms at most. 48 choices differ by rounding, 24 on purpose, and 8,570 because the C++ [stops too late](docs/ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could) |
 | `wire` | The C++ encoders and decoders | 3.5 million requests, all the same |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 
-`accept` and `serve` have no counterpart in the C++ that could be called alone: there they are in the middle of files of
-thousands of lines. For `serve` and `turn`, `tests/serve_check.cpp` plays the GPU with a toy model whose every token
-depends on all that a slot reads through its page tables, and runs the parts of a pass in any order. In 200 random
-schedules with 400,000 requests and 8.1 million tokens, each request got the tokens that the model gives alone. 16,000
-of them were cancelled, and 8,800 waited for another one. If it leaves out a copy of a page, changes an entry or takes a
-wrong draft, on purpose, the tokens differ. The ARM64 executable of the same program, under QEMU, gave the same as the
-x86-64 one in 40 other schedules of 1,000 requests.
+`accept`, `serve`, `weave` and `step` have no counterpart in the C++ that could be called alone: there they are in the
+middle of files of thousands of lines. For the last three and `turn`, `tests/serve_check.cpp` plays the GPU with a toy
+model whose every token depends on all that a slot reads through its page tables. It runs the parts of a pass in any
+order, and a long chunk in pieces with other passes between them. In 200 random schedules with 400,000 requests and 7.6
+million tokens, each request got the tokens that the model gives alone. 22,700 of them were cancelled, and 15,200 waited
+for another one. 134,000 chunks ran with 170,000 stops and 405,000 passes in between, and 13,000 of them were dropped in
+the middle. If it leaves out a copy of a page, changes an entry, also one of a chunk that has stopped, or takes a wrong
+draft, on purpose, the tokens differ. The ARM64 executable of the same program, under QEMU, gave the same as the x86-64
+one in 40 other schedules of 1,000 requests.
 
 - With bugs put in, one at a time, to see if the proofs refuse them:
 
@@ -73,8 +79,11 @@ x86-64 one in 40 other schedules of 1,000 requests.
 | `resume` | 55 of 55 | |
 | `store` | 88 of 88 | |
 | `accept` | 13 of 13 | |
-| `serve` | 58 of 58 | |
+| `serve` | 59 of 59 | |
 | `turn` | 40 of 40 | |
+| `weave` | 21 of 21 | |
+| `cut` | 73 of 73 | |
+| `step` | 72 of 72 | |
 | `wire` | 20 of 20 | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
@@ -92,7 +101,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //wire //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //wire //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

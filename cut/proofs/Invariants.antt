@@ -1,0 +1,13 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.cut.crate.given use impl-Costs-latest-given
+from Rattle.cut.specs use down, is_late
+from RattleGenerated.Prelude use Some, ℕ, ◌<◌, ◌≡◌, ◌≤◌
+
+abbrev pub impl-Costs-latest {𝓁} : impl-Costs-latest-given {𝓁, _}
+impl-Costs-latest = record {
+  loop-layer = λ now.
+    let late = λ (layer : ℕ). is_late now.self.now now.chunk.now now.from (Some layer) now.slack in
+    (now.layer ≤ 20) × (now.first ≤ 20) × (now.from < now.first) × (down now.tail late now.first 20 ≡ down now.tail late now.first now.layer);
+  loop-layer-measure = λ now. now.layer;
+}

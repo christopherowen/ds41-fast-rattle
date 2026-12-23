@@ -1,0 +1,146 @@
+-- Where a chunk stops, and what its pieces take.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.cut.types use Chunk, Costs, Pacer
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+-- ## Layers
+
+abbrev pub has_tail : Chunk → Bool
+has_tail chunk = chunk.last || ltb chunk.next_rows 2541
+
+-- A chunk may stop before layers 2 to 20, but not before 14, and before 20 only if the layers after it have work.
+pub record Legal (tail : Bool) (layer : ℕ) : Type 0 where
+  pub first : 2 ≤ layer
+  pub last : layer ≤ 20
+  pub not_engram : layer ≢ 14
+  pub works : layer ≡ 20 → tail ≡ true
+
+abbrev pub is_legal : (tail : Bool) → (layer : ℕ) → Bool
+is_legal tail layer = not (ltb layer 2) && (not (eqb layer 14) && (ltb layer 20 || (eqb layer 20 && tail)))
+
+abbrev pub next_cut : (tail : Bool) → (layer : ℕ) → Option ℕ
+next_cut tail layer =
+    cond (ltb 2 layer)
+      (cond (eqb layer 14) (Some 15) (cond (ltb layer 20 || (eqb layer 20 && tail)) (Some layer) None))
+      (Some 2)
+
+-- The first stop after layer `from`.
+abbrev pub first_cut : Chunk → (from : ℕ) → Option ℕ
+first_cut chunk from = next_cut (has_tail chunk) (from + 1)
+
+abbrev pub step : (rows : ℕ) → ℕ
+step rows = cond (ltb 585 rows) (cond (ltb rows 4096) (4096 / rows) 1) 7
+
+-- ## Times
+
+abbrev pub at_first : Costs
+at_first = record { layer = 55000; tail = 150000; start = 50000; decode = 30000; stop = 3000 }
+
+abbrev pub at_least : (least value : ℕ) → ℕ
+at_least least value = cond (ltb value least) least value
+
+abbrev pub layer_us : Costs → (rows : ℕ) → ℕ
+layer_us costs rows = at_least 500 (costs.layer * rows / 16384)
+
+abbrev pub layers_us : Costs → Chunk → (from : ℕ) → Option ℕ → ℕ
+layers_us costs chunk from None = (20 - from) * layer_us costs chunk.rows + cond (has_tail chunk) costs.tail 0
+layers_us costs chunk from (Some stop) = (stop - from) * layer_us costs chunk.rows
+
+abbrev pub piece_us : Costs → Chunk → (from : ℕ) → Option ℕ → ℕ
+piece_us costs chunk from to = cond (eqb from 0 && chunk.first) costs.start 0 + layers_us costs chunk from to
+
+abbrev pub reserve_us : Costs → ℕ
+reserve_us costs = costs.decode * 6 / 5 + costs.stop + 16000
+
+abbrev pub is_late : Costs → Chunk → (from : ℕ) → Option ℕ → (slack : ℕ) → Bool
+is_late costs chunk from to slack = ltb slack (piece_us costs chunk from to + reserve_us costs)
+
+abbrev pub left_us : Costs → Chunk → (from : ℕ) → ℕ
+left_us costs chunk from =
+    piece_us costs chunk from None + cond chunk.last 0 (20 * layer_us costs chunk.next_rows + costs.tail)
+
+-- ## Stops
+
+-- The latest of the layers up to `layer` that is legal and in time, or else `first`.
+abbrev pub down : (tail : Bool) → (late : ℕ → Bool) → (first layer : ℕ) → ℕ
+down _ _ first zero = first
+down tail late first (suc layer) =
+    cond (ltb first (suc layer) && (is_legal tail (suc layer) && not (late (suc layer)))) (suc layer) (down tail late first layer)
+
+abbrev pub from_first : (tail : Bool) → (late : ℕ → Bool) → Option ℕ → Option ℕ
+from_first _ _ None = None
+from_first tail late (Some first) = Some (down tail late first 20)
+
+abbrev pub latest : Costs → Chunk → (from slack : ℕ) → Option ℕ
+latest costs chunk from slack =
+    cond (is_late costs chunk from None slack)
+      (from_first (has_tail chunk) (λ layer. is_late costs chunk from (Some layer) slack) (first_cut chunk from)) None
+
+abbrev pub sooner : (one other : Option ℕ) → Option ℕ
+sooner None other = other
+sooner (Some one) None = Some one
+sooner (Some one) (Some other) = Some (cond (ltb one other) one other)
+
+abbrev pub may_stop : Pacer → Chunk → (from decoders since : ℕ) → Bool
+may_stop pacer chunk from decoders since =
+    ltb 0 decoders && (not (ltb chunk.rows pacer.config.min_rows)
+      && ltb pacer.config.grace (since + left_us pacer.costs chunk from))
+
+-- The stop that is due without any deadline.
+abbrev pub own_cut : Chunk → (from : ℕ) → Option ℕ
+own_cut chunk from = next_cut (has_tail chunk) (min 20 (from + step chunk.rows))
+
+abbrev pub cut : Pacer → Chunk → (from decoders slack : ℕ) → (queued : Bool) → (since : ℕ) → Option ℕ
+cut pacer chunk from decoders slack queued since =
+    cond (may_stop pacer chunk from decoders since)
+      (sooner (latest pacer.costs chunk from slack) (cond (queued || not (ltb from 20)) None (own_cut chunk from))) None
+
+abbrev pub holds : Pacer → Chunk → (from decoders slack : ℕ) → (paced : Bool) → (since : ℕ) → Bool
+holds pacer chunk from decoders slack paced since =
+    may_stop pacer chunk from decoders since
+      && cond paced (ltb pacer.held 2 && is_late pacer.costs chunk from (first_cut chunk from) slack)
+        (ltb pacer.held 1 && eqb slack 0)
+
+-- ## What it learns
+
+abbrev pub at_most : (most value : ℕ) → ℕ
+at_most most value = cond (ltb value most) value most
+
+abbrev pub blend : (old new least most : ℕ) → ℕ
+blend old new least most =
+    let mixed = (old * 7 + new * 3) / 10 in
+    cond (ltb mixed least) least (cond (ltb most mixed) most mixed)
+
+abbrev pub with_layers : (rows layers us : ℕ) → Costs → Costs
+with_layers rows layers us old =
+    cond (eqb rows 0 || (eqb layers 0 || (ltb 20 layers || eqb us 0))) old
+      (record old { layer = blend old.layer (at_most (old.layer * 3) (us * 16384 / (layers * rows))) 5000 400000 })
+
+abbrev pub with_tail : (us : ℕ) → Costs → Costs
+with_tail us old = cond (ltb 0 us) (record old { tail = blend old.tail (at_most (old.tail * 3) us) 5000 2000000 }) old
+
+abbrev pub with_start : (us : ℕ) → Costs → Costs
+with_start us old = record old { start = blend old.start (at_most (old.start * 3 + 10000) us) 0 500000 }
+
+abbrev pub with_decode : (us : ℕ) → Costs → Costs
+with_decode us old = cond (ltb 0 us) (record old { decode = blend old.decode (at_most (old.decode * 3) us) 2000 1000000 }) old
+
+abbrev pub with_stop : (us : ℕ) → Costs → Costs
+with_stop us old = record old { stop = blend old.stop (at_most 20000 us) 200 20000 }
+
+-- The first piece of a prompt tells of its start, and any other of its layers. The layers from 20 on tell only of a whole
+-- end.
+abbrev pub with_run : Chunk → (from stop us : ℕ) → Costs → Costs
+with_run chunk from stop us old =
+    cond (eqb from 0 && chunk.first) (with_start (us - stop * layer_us old chunk.rows) old)
+      (with_layers chunk.rows (stop - from) us old)
+
+abbrev pub with_piece : Chunk → (from : ℕ) → Option ℕ → (us : ℕ) → Costs → Costs
+with_piece chunk from (Some stop) us old = with_run chunk from stop us old
+with_piece chunk from None us old =
+    cond (has_tail chunk) (cond (chunk.last && eqb from 20) (with_tail us old) old) (with_run chunk from 20 us old)

@@ -25,7 +25,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 28 of 744 |
-| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run. Left: see below |
+| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. Left: see below |
 
 ## What `serve` ties together, and what it assumes
 
@@ -37,6 +37,11 @@ request to the last one.
 part finds the right entries before its own, its own are right, and so are its tokens. The kernels, the tables that they
 get, and the copies of pages have to do that. A pass is a type of its own, so nothing can be submitted or finished
 between a plan and its answers.
+
+A long chunk of a prompt may stop before most layers (`ds41_prefill_slice.hpp`), and its pass goes on later. For `serve`
+that is one pass, begun early: what it has written may be anything until the pass ends. `weave` proves that no request
+that comes, ends or runs meanwhile touches the chunk's entries. So what a piece leaves for the next one is still there.
+The runtime has to keep the rows themselves, as they are between two layers.
 
 A request may wait until another one has computed the start that they share. In the C++ it keeps its slot meanwhile, and
 the pages are attached to that later. Here it keeps its slot too, with nothing in it, and then `restart` admits it again,
@@ -50,7 +55,6 @@ Not in it yet:
   a slot that shares a prefix gets them.
 - Which parts of a pass run in one forward. `serve` proves that they don't touch each other, so any grouping gives the
   same. `plan` makes the groups of the prompts.
-- The policy that holds a long chunk back while others make tokens (`ds41_prefill_slice.hpp`).
 - The other ranks. `wire` has their messages.
 
 ## Where it differs from the C++ on purpose
@@ -80,6 +84,17 @@ Not in it yet:
   says that `touch` sets a new time, and not that this is later than all others. The comparison covers that.
 - **`store`, a resume that is refused.** Looking a checkpoint up changes nothing, so nothing has to be undone. The C++
   clears the whole store then.
+- **`cut`, whole microseconds.** The C++ counts in fractions of milliseconds. The costs differ by less than 0.01 ms.
+- **`cut`, a stop that has to be in time.** It takes the latest layer that is. The C++ can take a later one:
+  [bug 12](ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could).
+- **`cut`, an end without the last 20 layers.** The C++ counts a tenth of a layer for it when it asks if the chunk should
+  wait, and nothing elsewhere. Here it is nothing everywhere.
+- **`cut`, what it leaves out.** The older rule without `DS41_PREFILL_SLICE_ADAPTIVE`, the fixed stops for tests, and
+  prefill without the shortcut for the last 20 layers (`DS41_CED_PREFILL=0`).
+- **`step`, which chunk it is about.** It asks `turn` which prompt would run now, and then whether that one should wait.
+  Without shortest-first, the C++ guesses here: the prompt with the most rows left, and none while a short one waits.
+- **`step`, how long ago a prompt began.** It counts from the prompt's first chunk. The C++ counts from the first one that
+  ran while others made tokens.
 - **`wire`** refuses flags that it doesn't know, slots from 64 on, and padding that isn't zero. The C++ ignores the
   first and doesn't check the second.
 

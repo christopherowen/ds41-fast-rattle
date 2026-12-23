@@ -271,3 +271,7 @@ self.submit(job.id, prompt, 1, job.stop, choices)
 self.submit(job.id, prompt, job.end - job.prompt, job.stop, choices)
 =>
 self.submit(job.id, prompt, job.end - job.prompt, job.stop, &[])
+----
+        self.part(slot, want)
+=>
+        None

@@ -41,6 +41,18 @@ Apart tables parts = (at at' : ℕ) (part part' : Part) (source source' i i' : �
     → page_of tables part.slot source i ≡ page_of tables part'.slot source' i' → i % 64 ≡ i' % 64
     → (at ≡ at') × (source ≡ source') × (i ≡ i')
 
+-- One part writes nothing that the other one reads or writes.
+abbrev pub Clear : (tables : List (List ℕ)) → (part other : Part) → Type 0
+Clear tables part other = (source source' i i' : ℕ) → Writes part source i → Touches other source' i'
+    → page_of tables part.slot source i ≡ page_of tables other.slot source' i' → i % 64 ≡ i' % 64 → ⊥
+
+-- What the GPU may have done of a part that it began: it has written some of the part's new entries, right or wrong, and
+-- nothing else.
+abbrev pub Partly : (tables : List (List ℕ)) → Part → (before after : Cells ℕ) → Type 0
+Partly tables part before after = (page entry : ℕ)
+    → ((source i : ℕ) → Writes part source i → page_of tables part.slot source i ≡ page → i % 64 ≡ entry → ⊥)
+    → after page entry ≡ before page entry
+
 -- What a pass does.
 pub record Ran (model : Model) (rows : Rows ℕ) (tables : List (List ℕ)) (parts : List Part) (given : List (List ℕ))
     (before after : Cells ℕ) : Type 0 where
