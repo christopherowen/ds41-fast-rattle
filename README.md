@@ -144,7 +144,7 @@ busy computer, the latest answer came LATEST s after its deadline.
 | `cut` | 73 of 73 | |
 | `step` | 72 of 72 | |
 | `share` | 29 of 29 | |
-| `lead` | 17 of 17 | |
+| `lead` | 10 of 10 | |
 | `orders` | 29 of 29 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `reads` | 22 of 22 | |
 | `calls` | 24 of 24 | |
