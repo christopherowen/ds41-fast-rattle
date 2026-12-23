@@ -6,8 +6,8 @@ ROWS, WIDTH = 32320, 5120
 def pack_int8(l):
     weights, _, scales, norms, bounds, rows, width = l.arguments
     rows, l.stream = int(rows), 'default'
-    return 'pack_int8', [weights, rows * int(width), 'head.int8', rows * int(width), scales, rows, norms, rows, bounds, rows,
-                         width]
+    size = rows * int(width)
+    return 'pack_int8', [weights, size, 'head.int8', size, scales, rows, norms, rows, bounds, rows, width]
 
 @same.launch('pack_draft5_kernel')
 def pack_draft(l):
