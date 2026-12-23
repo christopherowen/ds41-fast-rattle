@@ -1,16 +1,41 @@
 // Runs ds41-fast's own CUDA kernels on the inputs that kernels/ wrote, and compares their outputs with
 // those of the Rust kernels, byte for byte. DS41 is a checkout of ds41-fast at the commit in upstreams.json.
-//   nvcc -std=c++17 -O3 -gencode arch=compute_121a,code=sm_121a -I$DS41 -I$DS41/include tests/kernel_parity.cu
+// The kernels of src/runtime can't be included without the whole runtime, so awk copies those that this
+// file names, with the helper dev_copy_comp_kv_entry, into kernel_parity.inc:
+//   awk 'FNR == NR { while (match($0, /rt_[a-z0-9_]+_kernel|dev_copy_[a-z_]+/)) { want[substr($0, RSTART, RLENGTH)]; $0 = substr($0, RSTART + RLENGTH) } next }
+//        match($0, /void [a-z0-9_]+\(/) && (substr($0, RSTART + 5, RLENGTH - 6) in want) { if (last ~ /^template/) print last; on = 1 }
+//        on { print } /^}/ { on = 0 } { last = $0 }' tests/kernel_parity.cu $DS41/src/runtime/*.cuh > kernel_parity.inc
+//   nvcc -std=c++17 -O3 -gencode arch=compute_121a,code=sm_121a -I. -I$DS41 -I$DS41/include tests/kernel_parity.cu
 //   ds41-oxide FOLDER && ./a.out FOLDER
 #include "kernels/ds41_mxfp4_blackwell_mma.cu"
+
+#include "ds41_tp4_runtime.hpp"
+#include "ds41_cuda_primitives.cuh"
+#include "ds41_csa2_longctx.cuh"
+#include "ds41_kv_layout.hpp"
+#include "ds41_moe_tetris.hpp"
+#include "ds41_multislot_sync.hpp"
+#include "ds41_numeric_guard.hpp"
+#include "ds41_pack.h"
+#include "ds41_prefill_cqsp64_enc.cuh"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 #include <string>
 #include <vector>
+
+namespace ds41::runtime {
+namespace {
+#define DS41_TP4_RUNTIME_TU 1
+#include "src/runtime/01_device_primitives.cuh"
+static constexpr int kCsrParallelBlocks = 48; // as in 12_moe_router_csr.cuh
+#include "kernel_parity.inc"
+} // namespace
+} // namespace ds41::runtime
 
 __global__ void tile_kernel(const uint32_t* a, const uint32_t* b, const uint32_t* sa, const uint32_t* sb, float* out) {
     const int lane = blockIdx.x * 32 + threadIdx.x;
@@ -63,7 +88,184 @@ void compare(const char* name, const void* on_device) {
     std::printf("[%s] %s: %zu bytes, %zu differ\n", wrong ? "FAIL" : "PASS", name, cpp.size(), wrong);
     failures += wrong != 0;
 }
+
+// An input that the Rust program wrote, or a buffer of zeros.
+template <class T>
+T* given(const char* name) {
+    return device<T>(read(name));
+}
+
+template <class T>
+T* zeros(size_t count) {
+    return device<T>(std::vector<char>(count * sizeof(T)));
+}
 } // namespace
+
+namespace ds41::runtime {
+namespace {
+using Bf16 = __nv_bfloat16;
+
+void slots() {
+    // Entry 64 + 37 of a slot is entry 37 of its second page: page 2 for slot 1, and page 0 for slot 0.
+    std::vector<int32_t> tables(2 * kNumKvSources * 2, -1);
+    tables[(1 * kNumKvSources + 3) * 2 + 1] = 2;
+    tables[(0 * kNumKvSources + 3) * 2 + 1] = 0;
+    int32_t* on_device = nullptr;
+    must(cudaMalloc(&on_device, tables.size() * 4));
+    must(cudaMemcpy(on_device, tables.data(), tables.size() * 4, cudaMemcpyHostToDevice));
+    auto* fp4 = given<uint8_t>("entry.fp4.before");
+    auto* index = given<ds41::longctx::PackedIndexPage>("entry.index.before");
+    auto* key = given<Bf16>("entry.key.before");
+    auto* wide = given<Bf16>("entry.wide.before");
+    rt_fork_copy_single_comp_entry_kernel<<<1, 256>>>(on_device, key, fp4, wide, index, 1, 0, 64 + 37, 3, 2);
+    must(cudaGetLastError());
+    compare("entry.fp4", fp4);
+    compare("entry.index", index);
+    compare("entry.key", key);
+    compare("entry.wide", wide);
+
+    auto* ring = given<Bf16>("ring.before");
+    auto* saved = given<Bf16>("ring.saved.before");
+    rt_fork_commit_win_ring_kernel<<<40, 256>>>(ring, 1, 0, 4094, 40, 4);
+    compare("ring.commit", ring);
+    rt_kv_win_ring_snapshot_kernel<<<dim3(2, 40, 5), 256>>>(ring, saved, 1, 125, 5, 40);
+    compare("ring.saved", saved);
+    ring = given<Bf16>("ring.later");
+    rt_kv_win_ring_restore_kernel<<<dim3(2, 40, 3), 256>>>(saved, ring, 1, 125, 127, 3, 40);
+    must(cudaGetLastError());
+    compare("ring.restored", ring);
+
+    ds41::multislot_sync::SpecSnapshotBatchMeta meta;
+    meta.count = 2;
+    meta.items[0] = {2, 300, 4};
+    meta.items[1] = {0, 125, 9};
+    auto* batch = given<Bf16>("batch.saved.before");
+    auto* batch_key = given<float>("batch.key.before");
+    auto* batch_score = given<float>("batch.score.before");
+    auto* batch_at = given<int32_t>("batch.at.before");
+    auto* batch_base = given<int32_t>("batch.base.before");
+    auto* batch_even = given<int32_t>("batch.even.before");
+    rt_kv_spec_snapshot_batch_kernel<<<dim3(41, 2), 256>>>(
+        given<Bf16>("batch.ring"), batch, given<float>("batch.key.live"), given<float>("batch.score.live"),
+        given<int32_t>("batch.at.live"), batch_key, batch_score, batch_at, batch_base, batch_even, meta, 40);
+    must(cudaGetLastError());
+    compare("batch.saved", batch);
+    compare("batch.key", batch_key);
+    compare("batch.score", batch_score);
+    compare("batch.at", batch_at);
+    compare("batch.base", batch_base);
+    compare("batch.even", batch_even);
+
+    auto* carry_key = given<float>("carry.key.before");
+    auto* carry_score = given<float>("carry.score.before");
+    auto* carry_at = given<int32_t>("carry.at.before");
+    auto* even_key = given<float>("carry.even_key");
+    auto* even_score = given<float>("carry.even_score");
+    for (const auto& [slot, length] : {std::pair{1, 9}, std::pair{0, 7}}) {
+        rt_kv_restore_carry_kernel<<<3, 256>>>(
+            given<float>("carry.saved_key"), given<float>("carry.saved_score"), given<int32_t>("carry.saved_at"),
+            even_key, even_score, given<int32_t>("carry.even_at"), carry_key, carry_score, carry_at, slot, length);
+    }
+    must(cudaGetLastError());
+    compare("carry.key", carry_key);
+    compare("carry.score", carry_score);
+    compare("carry.at", carry_at);
+    carry_at = given<int32_t>("fork.at.before");
+    rt_fork_commit_carry_from_spec_even_kernel<<<3, 256>>>(even_key, even_score, given<int32_t>("fork.even_at"),
+                                                           carry_key, carry_score, carry_at, 1, 0, 10);
+    must(cudaGetLastError());
+    compare("fork.key", carry_key);
+    compare("fork.score", carry_score);
+    compare("fork.at", carry_at);
+
+    auto* streams = given<Bf16>("gather.streams.before");
+    auto* mix = given<float>("gather.mix.before");
+    rt_gather_slots_last_hidden_h4_kernel<<<4, 256>>>(given<Bf16>("gather.hidden"), given<int32_t>("gather.slots"),
+                                                      streams, mix, 4, 3);
+    must(cudaGetLastError());
+    compare("gather.streams", streams);
+    compare("gather.mix", mix);
+
+    auto* values = zeros<Bf16>(13 * 512);
+    ds41::prefill_cqsp64::rt_kv_win_mxfp8_dequant_to_bf16_kernel<<<2, 256>>>(given<uint8_t>("window.packed"), values,
+                                                                             13);
+    must(cudaGetLastError());
+    compare("window.values", values);
+
+    auto* faults = zeros<uint32_t>(6);
+    rt_row_fault_kernel<<<6, 256>>>(given<Bf16>("faults.rows"), faults, 6, 5120);
+    must(cudaGetLastError());
+    compare("faults.out", faults);
+
+    auto* scores = given<double>("pack.scores");
+    auto* ids = given<int32_t>("pack.ids");
+    auto* out = zeros<DistributedArgmaxCandidate>(70);
+    rt_lm_head_pack_arg_cands_kernel<<<3, 32>>>(
+        scores, ids, out, 70, nullptr, 0u, given<uint32_t>("pack.faults"), given<uint32_t>("pack.fault_at"),
+        given<uint32_t>("pack.cleared"), given<int32_t>("pack.slots"), given<int32_t>("pack.positions"));
+    compare("pack.out", out);
+    const uint32_t newer = 5;
+    auto* fault = device<uint32_t>(std::vector<char>(reinterpret_cast<const char*>(&newer),
+                                                     reinterpret_cast<const char*>(&newer + 1)));
+    rt_lm_head_pack_arg_cands_kernel<<<3, 32>>>(scores, ids, out, 70, fault, 4u);
+    compare("pack.all", out);
+    rt_lm_head_pack_arg_cands_kernel<<<3, 32>>>(scores, ids, out, 70, fault, 5u);
+    must(cudaGetLastError());
+    compare("pack.none", out);
+}
+
+void small() {
+    auto* tokens = given<int32_t>("embed.tokens");
+    for (const bool is_wide : {true, false}) {
+        auto* streams = zeros<Bf16>(7 * 4 * 5120);
+        auto* mix = zeros<float>(28);
+        const void* table = is_wide ? given<char>("embed.wide") : given<char>("embed.narrow");
+        rt_embed_mhc_init_kernel<<<dim3(20, 7), 256>>>(
+            tokens, table, is_wide ? ds41::pack::DTYPE_F32 : ds41::pack::DTYPE_BF16, streams, mix, 7, 5120, 11);
+        must(cudaGetLastError());
+        compare(is_wide ? "embed.wide.streams" : "embed.narrow.streams", streams);
+        compare(is_wide ? "embed.wide.mix" : "embed.narrow.mix", mix);
+    }
+
+    auto* scales = zeros<float>(3);
+    rt_mhc_rsqrt_kernel<<<3, 256>>>(given<Bf16>("rms.streams"), scales, 3, 20480, 1e-6f);
+    must(cudaGetLastError());
+    compare("rms.scales", scales);
+
+    auto* fp8 = given<Bf16>("round.values");
+    auto* fp4 = given<Bf16>("round.values");
+    rt_act_quant_dequant_fp8_inplace_kernel<<<10, 128>>>(fp8, 37, 32);
+    rt_fp4_quant_dequant_ue8m0_inplace_kernel<<<10, 128>>>(fp4, 37, 32);
+    must(cudaGetLastError());
+    compare("round.fp8", fp8);
+    compare("round.fp4", fp4);
+
+    auto* experts = given<int32_t>("route.experts");
+    auto* packed = zeros<uint16_t>(5000);
+    rt_tetris_pack_eids_kernel<<<40, 128>>>(experts, packed, 5000);
+    compare("route.packed", packed);
+    auto* counts = zeros<int32_t>(48 * 384);
+    rt_moe_pack_csr_hist_kernel<<<48, 256>>>(experts, 5000, counts);
+    must(cudaGetLastError());
+    compare("route.counts", counts);
+    auto* active = zeros<int32_t>(384);
+    auto* starts = zeros<int32_t>(385);
+    auto* actives = zeros<int32_t>(1);
+    auto* tile_expert = zeros<int32_t>(2048);
+    auto* tile_first = zeros<int32_t>(2048);
+    auto* tiles = zeros<int32_t>(1);
+    rt_moe_pack_csr_scan_kernel<<<1, 384>>>(counts, active, starts, actives, 5, tile_expert, tile_first, tiles);
+    must(cudaGetLastError());
+    compare("route.places", counts);
+    compare("route.active", active);
+    compare("route.starts", starts);
+    compare("route.actives", actives);
+    compare("route.tile_expert", tile_expert);
+    compare("route.tile_first", tile_first);
+    compare("route.tiles", tiles);
+}
+} // namespace
+} // namespace ds41::runtime
 
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
@@ -89,5 +291,7 @@ int main(int argc, char** argv) {
     compare("quant.fp8", fp8);
     compare("quant.scales", scales);
     compare("tile.out", out);
+    ds41::runtime::slots();
+    ds41::runtime::small();
     return failures != 0;
 }

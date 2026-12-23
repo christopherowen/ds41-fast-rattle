@@ -6,3 +6,4 @@
 /kernels/.oxide-artifacts/
 /kernels/.*.oxide-pipeline.lock
 __pycache__/
+/kernel_parity.inc

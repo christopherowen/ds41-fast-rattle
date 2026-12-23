@@ -1,21 +1,41 @@
-//! The first of ds41-fast's kernels in Rust, and their check.
+//! ds41-fast's first kernels in Rust, and their check.
 //!
 //! - `act_quant_mxfp8` ports `ds41_act_quant_mxfp8_kernel`: e4m3 activations with a ue8m0 scale for
 //!   each 32 of them.
 //! - `mxfp8_mxfp4_tile` ports the step at the centre of the MoE kernels: `dev_expand_8fp4_to_mxf8f6f4_b`,
 //!   and then `dev_mma_m16n8k32_e4m3_e2m1`, on one 16 x 8 tile of 32 inner elements.
+//! - `slots` has the kernels that copy and check a slot's state.
+//! - `small` has small ones of the embedding, the quantizers and the MoE router.
 //!
 //! The program compares each with a reference on the CPU, bit for bit. With a folder as its argument
 //! it also writes the inputs and outputs there, for `tests/kernel_parity.cu` to compare with the
 //! C++ kernels.
 
-use cuda_core::{CudaContext, DeviceBuffer, LaunchConfig1D};
+use cuda_core::{CudaContext, CudaStream, DeviceBuffer, DeviceCopy, LaunchConfig1D};
 use cuda_device::{
     DisjointSlice, convert, cuda_module, kernel, launch_bounds, launch_contract, prmt, thread, verify, warp,
     wmma,
 };
 use std::error::Error;
 use std::path::Path;
+use std::sync::Arc;
+
+mod slots;
+mod small;
+
+/// Four words that the GPU loads and stores at once, which it does only for elements aligned to 16 bytes.
+/// Lean takes a kernel that copies or writes a whole one. One that reads a field looks to it like a cast, so
+/// the kernels that do take `u128`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, DeviceCopy)]
+pub struct Quad(pub u32, pub u32, pub u32, pub u32);
+
+impl Quad {
+    /// From a chunk of four.
+    fn of(words: &[u32]) -> Self {
+        Self(words[0], words[1], words[2], words[3])
+    }
+}
 
 /// Threads in a block of `act_quant_mxfp8`: 4 warps.
 const QUANT_BLOCK: u32 = 128;
@@ -156,6 +176,110 @@ fn e4m3(value: f32) -> u8 {
     sign | ((((exponent + 7) as u32) << 3) + kept + up as u32) as u8
 }
 
+/// The value of an e4m3 code that is no NaN.
+fn of_e4m3(code: u8) -> f32 {
+    let (exponent, rest) = ((code >> 3 & 15) as i32, (code & 7) as f32);
+    let size = if exponent == 0 { rest / 512.0 } else { (1.0 + rest / 8.0) * 2.0f32.powi(exponent - 7) };
+    if code & 0x80 == 0 { size } else { -size }
+}
+
+/// Four words as one number.
+fn join(words: &[u32]) -> u128 {
+    words.iter().rev().fold(0, |all, &word| all << 32 | word as u128)
+}
+
+fn float(bf16: u16) -> f32 {
+    f32::from_bits((bf16 as u32) << 16)
+}
+
+/// bf16 of a value that is no NaN, rounding to nearest and ties to even.
+fn bf16(value: f32) -> u16 {
+    let bits = value.to_bits();
+    ((bits >> 16) + ((bits & 0xFFFF) + (bits >> 16 & 1) > 0x8000) as u32) as u16
+}
+
+/// What the checks of `slots` and `small` share: random inputs, the folder and the result so far.
+struct Check<'a> {
+    stream: Arc<CudaStream>,
+    folder: Option<&'a Path>,
+    random: Random,
+    passed: bool,
+}
+
+/// A value as its bytes in memory.
+trait Plain: DeviceCopy {
+    fn put(self, bytes: &mut Vec<u8>);
+}
+
+macro_rules! plain {
+    ($($number:ty)+) => {
+        $(impl Plain for $number {
+            fn put(self, bytes: &mut Vec<u8>) {
+                bytes.extend(self.to_le_bytes());
+            }
+        })+
+    };
+}
+
+plain!(u16 u32 u64 u128 f32);
+
+impl Plain for Quad {
+    fn put(self, bytes: &mut Vec<u8>) {
+        [self.0, self.1, self.2, self.3].into_iter().for_each(|word| word.put(bytes));
+    }
+}
+
+impl Plain for slots::Candidate {
+    fn put(self, bytes: &mut Vec<u8>) {
+        self.0.put(bytes);
+        self.1.put(bytes);
+        self.2.put(bytes);
+    }
+}
+
+fn plain_bytes<T: Plain>(values: &[T]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(size_of_val(values));
+    values.iter().for_each(|value| value.put(&mut bytes));
+    bytes
+}
+
+impl Check<'_> {
+    fn words(&mut self, count: usize) -> Vec<u32> {
+        (0..count).map(|_| self.random.next()).collect()
+    }
+
+    fn halves(&mut self, count: usize) -> Vec<u16> {
+        (0..count).map(|_| self.random.next() as u16).collect()
+    }
+
+    fn longs(&mut self, count: usize) -> Vec<u64> {
+        (0..count).map(|_| (self.random.next() as u64) << 32 | self.random.next() as u64).collect()
+    }
+
+    fn quads(&mut self, count: usize) -> Vec<Quad> {
+        self.words(4 * count).chunks(4).map(Quad::of).collect()
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), Box<dyn Error>> {
+        self.folder.map_or(Ok(()), |folder| Ok(std::fs::write(folder.join(name), bytes)?))
+    }
+
+    /// Puts an input on the GPU and in the folder.
+    fn give<T: Plain>(&self, name: &str, values: &[T]) -> Result<DeviceBuffer<T>, Box<dyn Error>> {
+        self.write(name, &plain_bytes(values))?;
+        Ok(DeviceBuffer::from_host(&self.stream, values)?)
+    }
+
+    /// Compares an output with the CPU's byte for byte, and puts it in the folder.
+    fn same<T: Plain>(&mut self, name: &str, on_gpu: &DeviceBuffer<T>, expected: &[T]) -> Result<(), Box<dyn Error>> {
+        let (got, expected) = (plain_bytes(&on_gpu.to_host_vec(&self.stream)?), plain_bytes(expected));
+        let wrong = got.iter().zip(&expected).filter(|(one, other)| one != other).count();
+        println!("{name}: {} bytes, {wrong} differ from the CPU's", got.len());
+        self.passed &= wrong == 0 && got.len() == expected.len();
+        self.write(name, &got)
+    }
+}
+
 /// The scale by the C++ kernel's rule.
 fn scale_of(amax: f32) -> u32 {
     let bits = (amax.max(1e-4) * (1.0 / 448.0)).to_bits();
@@ -187,7 +311,7 @@ fn bytes<T: Copy>(values: &[T], each: impl Fn(T) -> Vec<u8>) -> Vec<u8> {
     values.iter().flat_map(|&it| each(it)).collect()
 }
 
-fn check_quantizer(ctx: &std::sync::Arc<CudaContext>, folder: Option<&Path>) -> Result<bool, Box<dyn Error>> {
+fn check_quantizer(ctx: &Arc<CudaContext>, folder: Option<&Path>) -> Result<bool, Box<dyn Error>> {
     const ROWS: usize = 257;
     const COLS: usize = 5120;
     let mut random = Random(0x1214);
@@ -229,7 +353,7 @@ fn check_quantizer(ctx: &std::sync::Arc<CudaContext>, folder: Option<&Path>) -> 
     Ok(wrong == 0)
 }
 
-fn check_tile(ctx: &std::sync::Arc<CudaContext>, folder: Option<&Path>) -> Result<bool, Box<dyn Error>> {
+fn check_tile(ctx: &Arc<CudaContext>, folder: Option<&Path>) -> Result<bool, Box<dyn Error>> {
     const TILES: usize = 4096;
     const E2M1: [f32; 8] = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0];
     let mut random = Random(0x41);
@@ -302,6 +426,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     if !matches!(version, (12, 0 | 1)) {
         return Err(format!("the tile needs sm_120 or sm_121, and this GPU is sm_{}{}", version.0, version.1).into());
     }
-    let passed = [scales_agree, check_quantizer(&ctx, folder)?, check_tile(&ctx, folder)?];
+    let mut check = Check { stream: ctx.default_stream(), folder, random: Random(0x35), passed: true };
+    slots::check(&ctx, &mut check)?;
+    small::check(&ctx, &mut check)?;
+    let passed = [scales_agree, check_quantizer(&ctx, folder)?, check_tile(&ctx, folder)?, check.passed];
     if passed.contains(&false) { Err("a kernel differs".into()) } else { Ok(()) }
 }

@@ -15,7 +15,7 @@ function states what it does, and the build fails unless a proof shows that it d
 | `accept` | Which draft tokens a slot takes after a pass that verified them: for any model, exactly those that it gives one at a time. Each row that the slot keeps was computed from those tokens | Proved, for drafts that are compared with the model's own tokens |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order | Proved, for text generation. Images, grammars and a few others are missing |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
-| `kernels` | Two CUDA kernels, in Rust for NVIDIA's cuda-oxide, whose verifier checks that they stay inside their buffers | Verified; not run on a GPU |
+| `kernels` | 20 CUDA kernels, in Rust for NVIDIA's cuda-oxide: those that copy and check a slot's state, and small ones of the embedding, the quantizers and the MoE router. Its verifier checks that they stay inside their buffers and that no two threads write to the same place | Verified; not run on a GPU |
 
 [docs/port.md](docs/port.md) has what comes next, and how much of ds41-fast is left: nearly all of it.
 [docs/ds41-fast-bugs.md](docs/ds41-fast-bugs.md) lists the bugs that the port found in the original.
@@ -28,8 +28,8 @@ proof checker that Rattle is built on, checks that these bytes, run by Linux, ke
 Rattle's compiler nor the backend has to be right for that.
 
 What does have to be right: the claim itself (`passes/claim` and the specs that it names), the models of ARM64's
-instructions, of Linux's calls and of its loader, Rattle's semantics, and AnTT. The process gets no arguments and no
-environment, has one thread, and may stop if its stack or memory runs out. Rattle is a research preview that its
+instructions, of Linux's calls and of its loader, Rattle's semantics, and AnTT. The claim holds for all
+arguments and every environment. The process has one thread, and may stop if its stack or memory runs out. Rattle is a research preview that its
 authors say isn't maintained or audited.
 
 ## What was checked
@@ -55,6 +55,7 @@ authors say isn't maintained or audited.
 | `resume` | 38 of 38 | |
 | `accept` | 13 of 13 | |
 | `wire` | 20 of 20 | |
+| `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 Not checked: anything on a DGX Spark. Its pages have 64 KiB, as the theorem assumes, but QEMU ran with 4 KiB.
 
