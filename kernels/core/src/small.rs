@@ -2,7 +2,7 @@
 //!
 //! The paths and lines are those of ds41-fast's src/runtime, at the commit in upstreams.json.
 
-use crate::{Check, bf16, e4m3, float, join, of_e4m3};
+use crate::{Check, bf16, float, join};
 use cuda_core::{CudaContext, DeviceBuffer, LaunchConfig1D, LaunchConfig2D};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32};
 use cuda_device::{SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp};
@@ -41,7 +41,7 @@ macro_rules! e2m1 {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// One over a ue8m0 scale. 254 and 255 both give the least normal value, as in the C++.
@@ -434,7 +434,7 @@ fn e2m1(value: f32) -> f32 {
 }
 
 /// Runs each kernel on random inputs, and compares its output with plain loops on the CPU.
-pub fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
+pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
     let stream = ctx.default_stream();
     // SAFETY: the module is the one built from this file's `kernels`.
     let module = unsafe { kernels::load(ctx) }?;

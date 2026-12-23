@@ -1,0 +1,223 @@
+For each function of `src/runtime` from 20 on it lists the lines that ran, as ranges, and how many of its lines that are
+code did. Lines that aren't code are part of a range. What runs only when something fails is not there, since nothing
+does. What runs only while ds41-fast starts and tries itself out is there too.
+
+20_weights.cuh: 273 of 654
+  release 14-36: 17 of 20: 14-15 18-22 26-36
+  build_lmhead_g16_from_bf16 311-344: 16 of 20: 311-313 318-321 326-338 342-343
+  bind_dense 490-514: 12 of 16: 490-498 502-503 507-513
+  decode_or_bind_fp8 516-596: 33 of 50: 516-526 530-532 536-544 557-561 568-570 574-576 581-593
+  bind_experts_with_prefix 598-772: 85 of 97: 598-605 609-629 633-665 670-697 705-711 715-721 726-732 740-772
+  bind_layer_experts 774-782: 3 of 3: 774-781
+  build_engram_weight_product 804-838: 18 of 23: 804-813 819-831 835-837
+  bind_dspark_from_pack 840-986: 44 of 74: 840-850 856 861-862 869-883 895-896 907-910 923 930-932 939 953 957-962 967-968 972-979 983-985
+  bind_from_pack 988-1179: 42 of 77: 988-996 1000-1006 1023-1024 1032-1042 1049-1118 1149-1167 1174-1178
+  never: load_cert_int8_head build_cert_int8_head_from_bf16 load_dspark_svd_head set_manual_global set_manual_layer set_manual_dspark build_manual_expert_tma_tables
+
+21_kv_pool.cuh: 647 of 954
+  kv_vmm_read_proc_memavailable_mib 317-319: 2 of 2: 317-318
+  vmm_destroy_ 341-383: 23 of 26: 341-359 363 369-382
+  init 385-552: 67 of 90: 385-413 418-422 430 437-442 448 465-472 481 505 510-512 517-545
+  vmm_map_slabs 554-592: 14 of 19: 554-576 582-584
+  destroy 639-699: 53 of 53: 639-699
+  reset_slot 701-765: 33 of 40: 701-713 721 727-758 762-764
+  snapshot_slot_for_spec 767-805: 15 of 17: 767-779 789-790 797-804
+  snapshot_slots_for_spec_batch 807-877: 25 of 31: 807-828 842-854 863-877
+  truncate_slot 904-998: 38 of 50: 904-943 952-959 970-986 993
+  ensure_compressed_capacity 1000-1058: 24 of 38: 1000-1018 1026-1036
+  prepare_fork_slots 1060-1292: 83 of 110: 1060-1093 1103-1135 1158 1165-1188 1205 1217-1229 1233-1246 1253-1263 1269 1273-1281 1288
+  finish_fork_slots 1298-1464: 65 of 76: 1298-1317 1322-1325 1331-1354 1383-1411 1418-1431 1438-1459
+  set_slot_seq_len 1475-1480: 5 of 5: 1475-1480
+  slot_seq_len 1482-1484: 2 of 2: 1482-1483
+  slot_comp_len 1486-1489: 3 of 3: 1486-1488
+  set_slot_comp_len 1491-1496: 5 of 5: 1491-1496
+  slot_reset_epoch 1498-1500: 2 of 2: 1498-1499
+  release_page_ 1506-1508: 3 of 3: 1506-1508
+  share_prefix_pages 1510-1560: 25 of 29: 1510-1536 1541-1550 1556-1559
+  arm_resume_redirect 1682-1755: 38 of 52: 1682-1710 1718-1721 1730-1740 1744 1748-1755
+  apply_resume_redirect 1757-1769: 8 of 8: 1757-1767
+  disarm_resume_redirect 1771-1780: 5 of 5: 1771-1779
+  disarm_completed_resume_redirects 1782-1789: 5 of 5: 1782-1786
+  never: quarantine_vmm_state_ set_vmm_gpu_sync_lost vmm_validate_shrink_slabs vmm_unmap_slabs ensure_vmm_local_free_pages_ queue_c1_rollback prepare_fork_slot finish_fork_slot cow_shared_tail_pages_ clone_prefix_pages
+
+22_init_lifecycle.cuh: 1248 of 2043
+  init 230-2028: 548 of 789: 230-237 243-245 249 254-263 267-272 279 284-285 290-297 306 313-315 322-323 331 356-357 367-372 394-396 410-413 419-438 441-442 449-474 482-493 500-521 624-627 633 652-658 663-688 693 731-734 753-755 763-764 774-775 784-798 810-848 857-867 885-887 893-923 930 936-943 948 967-991 1005-1012 1019-1023 1033-1043 1048-1083 1088 1093-1102 1120-1130 1149-1164 1168-1171 1176-1193 1208-1218 1225-1233 1235 1243-1245 1252-1274 1281-1284 1291-1294 1300-1320 1329 1363-1388 1413-1436 1441 1464-1486 1488-1494 1502-1561 1565 1592-1595 1608-1616 1620 1625-1670 1684-1692 1698 1711 1724-1731 1757-1761 1766-1789 1791-1798 1804 1810-1817 1826-1827 1834 1838-1861 1865-1869 1873-1898 1904-1923 1931-1950 1961-1964 2013-2022
+  prewarm_prefill_cluster_agreed 2030-2108: 41 of 48: 2030-2033 2041-2055 2059-2092 2095 2102-2105
+  load_dspark_overrides_from_env 2110-2498: 23 of 207: 2110-2140 2498
+  prewarm_prefill_cublaslt 2500-2706: 85 of 106: 2500-2507 2510-2546 2549-2570 2577-2608 2614-2623 2630 2634-2641 2648 2654-2662 2668 2674-2678 2684 2690 2695 2706
+  reset_w2_l2_pin_limit 2718-2728: 2 of 8: 2718-2719
+  sync_decode_output_stream 2769-2775: 3 of 4: 2769-2770 2774
+  destroy 2777-3389: 516 of 535: 2777-2778 2803 2808-2820 2824 2830-3113 3120-3208 3216-3257 3261-3331 3338-3389
+  clear_glp 3391-3405: 11 of 14: 3391-3392 3397-3405
+  invalidate_decode_graphs 3478-3481: 4 of 4: 3478-3481
+  destroy_pb_cert_head 3540-3580: 8 of 8: 3540-3580
+  init_pb_cert_head 3584-3748: 4 of 64: 3584-3587
+  never: prefill_w2_startup_digest prefill_transport_hw_digest ensure_w2_l2_pin_limit sync_all_streams_for_vmm_unmap set_glp reset_hfd_slot prime_hfd_slot
+
+23_cqsp_comm.cuh: 137 of 386
+  release_enc_cqsp64_weights 5-19: 12 of 13: 5-6 9-19
+  read_host_mem_available_mib_cqsp64 21-23: 2 of 2: 21-22
+  init_enc_cqsp64_weights 36-93: 33 of 35: 36-63 69-91
+  run_allreduce_f32 295-317: 6 of 13: 295-301
+  run_sp_allgather_bytes 346-371: 8 of 13: 346-354 358-363 367
+  run_sp_alltoall_bytes 373-398: 8 of 13: 373-381 385-390 394
+  launch_prefill_mxf4_full_indexer 547-690: 40 of 56: 547-583 615-671
+  run_allgather_bf16 692-710: 5 of 9: 692-700 704-705
+  engram_wkv_head_span 713-723: 5 of 5: 713-721
+  run_engram_wkv_proj 725-797: 18 of 19: 725-747 756-788
+  never: cqsp64_shard_eligible gather_cqsp64_range ensure_enc_cqsp64_sharded_gathered ensure_dec_cqsp64_sharded_gathered decode_graph_stats run_sp_reducescatter_f32_to_bf16 run_sp_strided_idx_q_a2a run_sp_strided_idx_topk_a2a
+
+24_engram_kv_write.cuh: 233 of 307
+  run_engram_layer 5-152: 42 of 51: 5-27 35-70 73 81-99 109-118 129-138 151
+  run_kv_source_write 160-211: 20 of 26: 160-190 194-198 203-205
+  run_kv_source_write_impl 213-830: 171 of 230: 213-245 249-325 331-337 343-351 358-375 381-387 394-456 461-468 473-481 488-523 533-549 556-576 582-585 591-632 650 657-681 687-701 708 720-725 730-780 802-822 829
+
+25_attention.cuh: 695 of 1126
+  stamp_decode 7-21: 2 of 9: 7-8
+  l2pf_w2_will_fire 23-57: 10 of 11: 23-28 36-56
+  wq_b_slice_span 59-72: 10 of 11: 59-65 69-71
+  run_attention_sublayer 74-2794: 673 of 1095: 74-153 162 213-216 224-225 229-235 238-256 261-263 268-269 273-275 284-290 295 302-352 355-356 374-402 412-415 419-423 433-453 473-484 511-530 551-566 587 613-622 644 648-710 718-735 744 750-752 764-784 788-798 809 813-824 830 900 904-911 921 936 1023-1049 1070-1089 1111 1114-1126 1133-1177 1222-1272 1276-1308 1314 1318-1330 1338-1351 1377-1408 1425 1440-1446 1462-1479 1485-1486 1494-1510 1582-1588 1621-1625 1630 1638-1646 1652-1655 1672 1693-1731 1741-1742 1751-1777 1831-1855 1876-1898 1908 1957-2037 2045-2059 2067-2124 2131-2167 2216-2242 2312-2351 2355-2384 2397-2417 2438-2439 2443-2531 2537-2603 2658-2671 2694-2696 2702-2704 2724-2749 2757-2761 2771-2775 2786-2794
+
+26_moe.cuh: 456 of 953
+  run_moe_sublayer 201-2523: 456 of 865: 201-250 275-279 288-316 318-346 355-438 447-457 469 476-493 518-519 536-539 541-599 603-661 687-706 733 748-749 753-763 776 784 820-835 847-888 901 905-911 922-931 938-951 955 964-965 977 981-983 986-1043 1048-1054 1059-1100 1156-1211 1221-1236 1306-1310 1317 1321 1335-1343 1358-1374 1383-1384 1576-1601 1615-1628 1635-1653 1660-1679 1686 1697-1709 1718-1737 1739-1741 1747 1804-1806 1815-1816 1821-1822 1840-1843 1921 1925 1930-1931 1936 1949-1951 1961-1962 1969-1971 1981-1984 1992 1996 2000-2006 2131-2137 2140-2148 2155-2190 2194-2204 2226-2232 2239-2279 2296-2308 2311-2320 2326-2334 2341-2349 2355-2358
+  never: run_w2_direct_mr_cdfp16_bands
+
+27_layer_forward.cuh: 423 of 704
+  rejoin_aux_stream_checked 5-73: 10 of 45: 5-6 24-25 41 45-51
+  forward_single_layer_impl 110-1723: 413 of 642: 110-134 138 142-148 155-204 217-227 236-262 267 272 277 282 287-325 353 360-362 405-467 469-483 487-496 500-501 506-509 514-517 522-582 586-590 595-622 643-648 665-724 732-773 784-785 813-825 832-842 874-904 909 929-987 990-1006 1024-1033 1068 1086-1088 1139-1140 1172-1181 1189-1191 1199 1217-1221 1224 1241-1248 1257 1291-1333 1338-1375 1445 1463-1465 1536-1543 1548-1556 1564-1566 1574-1576 1584 1603 1606 1623-1640 1654 1657-1660 1671 1686-1694 1714 1719-1723
+  never: forward_single_layer_device
+
+27b_prefill_slice.cuh: 142 of 317
+  sp_prefill_eligible_for_rows 48-57: 5 of 5: 48-52
+  prefill_slice_events_ready 199-206: 2 of 2: 199-200
+  destroy_prefill_slice_events 208-222: 14 of 14: 208-222
+  ensure_prefill_slice_events 224-241: 6 of 8: 224-231
+  prefill_join_streams_to_main 243-262: 10 of 12: 243-249 252-255 260-261
+  prefill_drain_streams 264-274: 5 of 7: 264-269
+  append_prefill_common_live 277-295: 10 of 11: 277-292 295
+  prefill_slice_point 348-546: 90 of 121: 348-359 377-396 400-406 421-442 446-496 502-504 512-518 522-531 538-546
+  never: rt_prefill_slice_sum_kernel rt_prefill_slice_page_sum_kernel pp_transport_eligible prefill_slice_supported prefill_slice_exec_caps consume_prefill_resume_ms poison_prefill_dead_scratch slot_state_digest
+
+28_prefill_pingpong.cuh: 875 of 2074
+  read_host_mem_available_mib 15-17: 2 of 2: 15-16
+  cluster_min_host_mem_available_mib 19-47: 10 of 22: 19-28
+  cluster_min_free_and_pp_scratch 49-86: 19 of 27: 49-60 65-78
+  cluster_vote_ranks 88-105: 9 of 12: 88-92 96-101
+  cluster_all_ranks_ok 107-123: 5 of 12: 107-111
+  cluster_agree_prefill_transport 152-188: 15 of 19: 152-161 165-171 175-181
+  ensure_cqsp64_phys_cache 190-217: 12 of 19: 190-201 208 213-216
+  ensure_pingpong_scratch 219-267: 25 of 26: 219-255 262-266
+  forward_prefill_pingpong_range 269-4689: 778 of 1921: 269-290 301-333 336 338-350 355-378 380-385 444-525 555-572 593-616 619-621 631-634 645-647 651 659-678 681-682 686-688 693 698-710 801 803-804 812-823 851 934-941 949-971 991-993 998 1237 1396-1416 1431-1468 1485-1510 1514-1522 1528-1529 1537-1540 1606-1613 1629-1657 1664-1689 1699-1715 1729-1749 1770-1792 1820 1838 1845-1851 1855 1863-1868 1881 1907 1925 2496-2499 2505-2539 2545-2556 2561-2579 2587-2682 2712-2723 2733-2748 2766-2777 2782-2787 2793-2794 2802-2807 2812-2817 2823-2824 2832-2837 2842-2853 2858-2876 2899 3035 3090-3096 3107-3108 3116-3127 3137-3139 3170-3179 3218 3401-3431 3446-3480 3488-3490 3492 3502-3518 3522-3537 3562-3584 3592-3600 3607 3621-3624 3632-3651 3654-3655 3693-3696 3700-3706 3711-3718 3724-3725 3730 3736-3737 3746-3747 3751-3752 3819-3820 3824-3825 3941-3951 3971-3976 3982 4012-4018 4027-4043 4053-4054 4063 4095-4107 4111-4130 4135 4154-4190 4198-4199 4205-4208 4214-4233 4240 4251-4265 4273-4284 4290 4306-4307 4345-4346 4350 4355-4358 4363 4376-4378 4388 4398-4400 4410-4417 4426-4427 4431-4433 4624-4630 4634-4635 4639-4642 4644-4645 4655 4659-4660 4664-4667 4669-4670 4679-4683 4687-4689
+  never: cluster_agree_pingpong
+
+28b_prefill_paired_32k.cuh: 22 of 1002
+  release_paired_32k_scratch 11-35: 22 of 24: 11-13 17-35
+  never: ensure_paired_32k_scratch init_paired_32k_cluster_agreed forward_prefill_pingpong_paired_32k_range
+
+29_decode_forward.cuh: 1280 of 2405
+  run_decode_graph_segment 5-327: 82 of 129: 5-18 22 34 41-58 67-81 86-116 123-125 135-138 142-157 162-178 183-196 200 223 241-243 250-254 263-283 288-295 300 307 320-326
+  lm_head_first_span 329-347: 8 of 12: 329-337 345
+  run_lmhead_g16 349-388: 30 of 32: 349-381 385
+  log_new_faults 408-428: 8 of 12: 408-414 423 425
+  forward_tokens 456-4068: 1152 of 1843: 456-485 489-491 495 499 503 507-508 513 518-521 529 533-547 561-569 580-598 607-623 629-662 669-701 713-728 734-843 845 871-904 908 934-937 940 947-948 981 1000-1149 1154-1166 1172-1183 1187-1205 1216-1227 1242-1250 1257-1305 1311 1325-1334 1338-1347 1362-1462 1473 1535-1589 1596-1600 1604-1613 1620-1627 1656-1711 1714-1721 1726 1754 1765-1778 1804-1807 1809-1812 1814-1835 1837-1879 1881-1902 1918-1923 1941-1964 1970-2015 2035 2046-2125 2148-2163 2167 2171-2193 2198 2204-2258 2279-2280 2285-2299 2304 2311 2328 2333-2341 2353-2362 2367 2398-2501 2507-2541 2557-2595 2636-2637 2649-2658 2665-2685 2722-2733 2738 2750 2778-2799 2810-2812 2842 2918-2942 2949 2972-2973 2979-2986 3012-3060 3159-3162 3184-3196 3221-3246 3250-3260 3278-3287 3291-3310 3328-3333 3338 3359-3388 3414-3424 3431-3495 3500-3552 3560-3565 3567-3582 3585-3632 3642-3644 3652-3657 3661-3669 3680 3694-3737 3749-3760 3767-3787 3794 3831 3857-3858 3865-3875 3881 3890-3894 3903-3906 3915 3928-3931 3954-3969 3974 3985-3991 3995-4000 4003-4007 4014-4016 4020 4026-4052 4068
+  never: run_decode_graph_body clear_slot_state_fault forward_tokens_paired_32k
+
+30_dspark_window.cuh: 319 of 899
+  commit_slot_tap_from_batch 9-43: 7 of 12: 9-14 18 23 27-35
+  sync_dspark_slot_state 45-64: 6 of 15: 45-50 54
+  record_dspark_win_pos 66-83: 12 of 12: 66-81
+  defer_dspark_seed_enabled 85-87: 2 of 2: 85-86
+  effective_dspark_ring_graph 93-96: 3 of 3: 93-95
+  effective_dspark_graph 98-101: 3 of 3: 98-100
+  effective_batch_invariant_exact 115-117: 2 of 2: 115-116
+  m192_on 119-122: 2 of 2: 119-120
+  effective_dspark_win_kv 124-127: 3 of 3: 124-126
+  effective_dspark_mk_int8_tristate 139-142: 3 of 3: 139-141
+  flush_and_sync_pending_dspark_window 148-179: 6 of 13: 148-156 163 179
+  reset_dspark_window_slot 181-234: 24 of 36: 181-187 189-193 198-214 229-233
+  truncate_dspark_window_slot 236-297: 9 of 40: 236-239 254 270 286-289 292
+  should_shard_dspark_main_proj 299-308: 3 of 3: 299-301
+  should_shard_dspark_qkv 310-328: 5 of 6: 310-319
+  mark_inflight_dspark_win_slots 342-350: 6 of 6: 342-347
+  clear_inflight_dspark_win_slot 352-356: 4 of 4: 352-356
+  has_inflight_dspark_win_slots 358-360: 2 of 2: 358-359
+  clear_inflight_dspark_win_slots 367-369: 2 of 2: 367-369
+  flush_pending_dspark_seed_with_reason 439-551: 33 of 57: 439-458 480-497 507-540 548-551
+  flush_pending_dspark_seed 553-556: 2 of 2: 553-554
+  defer_dspark_window_from_batch 558-591: 15 of 21: 558-565 569-570 574-576 583-590
+  dspark_seed_fp4_main 593-599: 2 of 2: 593-594
+  project_dspark_seed_main 603-666: 17 of 25: 603-621 627-640 654-655 665
+  launch_dspark_seed_wkv 668-682: 7 of 8: 668-673 679-682
+  seed_dspark_window_from_taps_dev 684-784: 19 of 54: 684-694 698-699 704-705 755 765-774 779-783
+  commit_dspark_window_from_batch 877-887: 2 of 2: 877-885
+  commit_dspark_window_from_batch_impl 889-1000: 27 of 59: 889-898 902-903 906 910-912 920 934-945 961-977 993-1000
+  stamp_dspark_body 1045-1050: 3 of 4: 1045-1046 1050
+  ensure_cert_int8_head 1311-1389: 22 of 53: 1311-1312 1316-1323 1328-1335 1346-1348 1355-1362
+  target_int8_head 1391-1395: 3 of 3: 1391-1394
+  lm_head_caps 1397-1409: 12 of 12: 1397-1408
+  lm_head_path 1411-1413: 2 of 2: 1411-1412
+  prepare_lm_head 1415-1443: 2 of 15: 1415-1416
+  active_dspark_int8_head 1445-1453: 4 of 4: 1445-1450
+  ensure_dspark_mk_int8_head 1560-1616: 25 of 32: 1560-1592 1599-1602 1608-1615
+  release_dspark_dense_fp4 1646-1657: 9 of 10: 1646-1647 1650-1657
+  invalidate_dspark_full_graphs 1722-1726: 5 of 5: 1722-1726
+  invalidate_dspark_body_graphs 1728-1731: 4 of 4: 1728-1731
+  never: effective_dspark_fast_p17f effective_tc_decode_gemv effective_decode_fused effective_dspark_body_opt effective_dspark_dense_fp4_want effective_dspark_direct_mr effective_dspark_c16_blk invalidate_dspark_win_slots has_inflight_dspark_win_slot invalidate_inflight_dspark_win_slots flush_pending_batch_win_commit seed_dspark_window_prologue_graphed can_defer_dspark_window_commit debug_run_dspark_bidir_attn run_dspark_attention_sublayer run_dspark_moe_sublayer ensure_dspark_int4_head ensure_dspark_svd_scratch ensure_dspark_shortlist_scratch ensure_dspark_dense_fp4
+
+31_dspark_body.cuh: 318 of 503
+  dspark_m3_aligned16 21-23: 1 of 1: 22
+  dspark_m3_aligned4 25-27: 1 of 1: 26
+  build_dspark_moe_m3_layer_params 31-96: 28 of 28: 31-95
+  run_dspark_body_eager 99-1069: 285 of 411: 99-202 207-208 229-230 239-241 246 276 282-298 304-319 323-410 419-457 465-479 491-521 526-588 599-602 606 613-674 682-723 730-741 745-768 770-780 784 812 826-834 840-869 872-898 900-909 914 950 953-964 977-982 987
+  never: dspark_moe_m3_pdl_pdl_enabled dspark_moe_m3_pdl_control_flags dspark_moe_m3_pdl_layer_geometry_digest dspark_moe_m3_pdl_ineligible_reason dspark_moe_m3_pdl_eligible_layer_mask
+
+32_dspark_draft.cuh: 459 of 1326
+  unpack_top8_draft 5-35: 25 of 25: 5-35
+  draft_dspark_block 72-2530: 434 of 1186: 72-87 91 96-116 125 132-134 141-152 160-207 212 218-225 233-238 242-250 256-281 285-317 321-329 336 341-345 350-377 501-521 525-529 543-545 558-566 571-657 675-678 685-691 709-731 736-747 757-818 827-850 856 860 869 879 883-884 890-891 897 901 913 918-927 945 949 956-963 978 999-1014 1048-1057 1065 1075-1103 1151-1152 1157 1167-1176 1190-1191 1370 1381 1396-1419 1425 1441-1487 1490-1509 1515-1516 1524-1526 1539-1557 1610-1632 1636-1666 1669 1677 1685-1693 1697-1718 1722 1726 1734 1741-1742 1746-1750 1763-1767 1776 1783-1784 1788-1793 1865 2530
+  never: try_reuse_c1_draft draft_dspark_fork_continuation
+
+33_verify.cuh: 18 of 1568
+  set_proposal_scales 246-272: 5 of 11: 246-255
+  set_p19c_draft_state 448-486: 5 of 14: 448-460
+  set_p25b_draft_state 529-582: 8 of 18: 529-549
+  never: ensure_block_verify_scratch ensure_p19c_draft_scratch ensure_p19c_r2_scratch ensure_p25b_draft_scratch get_last_p19c_step_out get_last_draft_top8_fork get_last_draft_top16_pi1 get_last_draft_sparse_support capture_last_dspark_x_norm eval_dspark_token_probs_distributed compute_chunk_prompt_logprobs extract_local_top32_logits extract_global_top32_lse_distributed extract_dspark_top2_for_fork copy_fork_logits_to_host_w1 verify_dspark_block_distributed verify_dspark_block_impl
+
+34_eagle3.cuh: 5 of 297
+  unload_eagle3 9-21: 5 of 5: 9-21
+  never: load_eagle3 draft_eagle3_block
+
+35_slot_state.cuh: 178 of 544
+  checkpoint_slot_state 9-162: 51 of 73: 9-16 20-21 24-27 34-36 41-56 71-83 89-104 118-135 149-156 160-162
+  restore_slot_state 452-572: 28 of 52: 452-457 461-462 467-469 499 505 509-522 526-527 541-567 571
+  arm_prefix_resume 583-649: 20 of 36: 583-589 593-594 597 602 607-611 615-616 621-625 628-631 641-644 648
+  vote_all_ranks 651-682: 7 of 24: 651-654 658-660
+  prefix_resume_dispatch_thresholds 684-706: 7 of 7: 684-705
+  micro_cont_runtime_ready 708-720: 7 of 7: 708-718
+  sample_from_slot_last_hidden 722-912: 58 of 92: 722-733 737-739 742 749-761 765 772-781 785-793 799-804 811-823 829-832 880-886 893-904 909-912
+  never: begin_async_checkpoint_slot_state finish_pending_async_checkpoint cancel_pending_async_checkpoint rt_gather_slots_last_hidden_h4_kernel sample_from_slots_last_hidden_batch
+
+35b_l20_ckpt.cuh: 12 of 156
+  init_l20_ckpt 19-43: 3 of 17: 19-22
+  l20_tap_window 79-100: 3 of 13: 79-82
+  l20_capture_frontier 104-122: 3 of 11: 104-106
+  l20_publish_capture 125-139: 3 of 11: 125-127
+  never: l20_ckpt_startup_tag l20_ckpt_meta l20_ckpt_inherit l20_begin_capture prepare_l20_resume run_l20_resume
+
+36_debug.cuh: 0 of 545
+  never: debug_act_quant_mxfp8 debug_linear_fp8_prequant debug_verify_cert_int8_wide_parity_gpu p17c_l2_flush_kernel debug_verify_p17c_cert_head_gpu debug_verify_fused_router_m8_parity_gpu
+
+37_early_work.cuh: 125 of 141
+  rt_dspark_commit_staged_kernel 10-26: 3 of 3: 10-26
+  rt_early_l2_prefetch_kernel 30-64: 3 of 3: 30-64
+  init_early_work 66-120: 22 of 26: 66-70 72 74-92 107-114
+  clear_seed_graphs 124-135: 9 of 9: 124-135
+  destroy_early_work 137-151: 11 of 11: 137-151
+  start_early_prefetch 154-161: 6 of 7: 154-156 158-160
+  stop_early_prefetch 163-165: 3 of 3: 163-165
+  start_l1_gap_prefetch 167-174: 7 of 7: 167-173
+  start_seam_prefetch 176-190: 11 of 11: 176-189
+  early_l14_active 192-201: 3 of 3: 192-199
+  run_engram_l14_early 205-239: 12 of 16: 205-207 216-218 222-223 228-236
+  run_seed_stage_body 243-254: 9 of 9: 243-253
+  stage_dspark_seed 256-291: 18 of 25: 256-272 279-282 288-290
+  commit_staged_seed 293-306: 8 of 8: 293-305

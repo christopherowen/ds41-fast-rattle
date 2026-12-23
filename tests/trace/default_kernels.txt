@@ -5,104 +5,116 @@
 # The phases are in `original.cu`. They are a sample of widths and lengths, so only the order of size says something.
 # The kernels of the ring are missing, since the hooks that launch them are stand-ins here (see `kernels/ring`).
 #   all  start prefill   one  many crate       state  kernel
-   4011      0    1338   567  2106 core        ported rt_mhc_pre_mix_rmsnorm_kernel
-   3920      0    1280   560  2080 core        ported rt_mhc_post_update_kernel
-   3920      0    1280   560  2080 core        ported rt_mhc_split_sinkhorn_kernel
    2970      0    2970     0     0 -           -      rt_prefill_moe_w2_p24a_kernel  (include/ds41_prefill_w2_l2reuse.cuh)
    2934      0       0   560  2374 -           -      rt_linear_mxfp8_tc_decode_p12_kernel  (include/ds41_decode_fused.cuh)
-   2822      0     182   560  2080 streams     todo   rt_mhc_project_smallm_bf16_kernel
-   2822      0     182   560  2080 core        ported rt_mhc_rsqrt_kernel
+   2358      0     158   280  1920 -           -      rt_mhc_project_hilo_tc_split40_kernel  (include/ds41_mhc_split40.cuh)
    1371      0      51   280  1040 streams     todo   rt_router_topk6_csr_pdl_p15i_kernel
    1348      0       0   292  1056 -           -      rt_fused_qkv_shard_mxfp8_p12_kernel  (include/ds41_decode_fused.cuh)
    1320      0       0   280  1040 attention   never  lctx_csa2_flash_decode_cqsp_splitk_kernel
    1320      0       0   280  1040 streams     todo   rt_fused_qkv_post_norms_pdl_p15i_kernel
    1159      0      39   280   840 moe         never  rt_moe_decode_w1w3_lpt_redasync_kernel
    1159      0      39   280   840 moe         never  rt_moe_decode_w2_lpt_redasync_kernel
-   1098      0    1098     0     0 streams     todo   rt_mhc_project_fused_large_kernel
+   1146      0    1146     0     0 prefill     todo   rt_mhc_p21b_128t_kernel
+   1068      0     760     0   308 attention   todo   rt_prefill_bf16_64x128_k64_opt_kernel
    1064      0       0   266   798 attention   never  lctx_csa2_flash_split_merge_pdl_kernel
     967      0     967     0     0 attention   todo   rt_prefill_mxfp8_128x128_k64_s3_kernel
-    948      0     640     0   308 attention   todo   rt_prefill_bf16_64x128_k64_opt_kernel
+    906      0     906     0     0 prefill     todo   rt_mhc_presplit_hc_fn_f32_p21b_kernel
+    790      0     760    12    18 attention   todo   rt_rmsnorm_bf16_and_quant_fp8_inplace_kernel
     760      0       0     0   760 -           -      z2b_mxfp8_decode_wide_allwarp_kernel  (include/ds41_z2b_mxfp8_cuda.cuh)
     737      0     386    40   311 attention   todo   lctx_radix_topk_filter_kernel
     737      0     386    40   311 attention   todo   lctx_radix_topk_finalize_kernel
     720      0       0   280   440 moe         todo   p20b_attn_window_l2pf_kernel
-    670      0     640    12    18 attention   todo   rt_rmsnorm_bf16_and_quant_fp8_inplace_kernel
+    696      0     696     0     0 prefill     never  rt_tma_256t_dense_kernel
     663      0     448     0   215 -           -      rt_moe_decode_w1w3_p13c_k32pp_kernel  (include/ds41_decode_moe_opt.cuh)
+    658      0     658     0     0 attention   todo   rt_prefill_shared_w1w3_128x64_k64_s3_kernel
+    657      0     545     0   112 moe         todo   rt_linear_mxfp8_mma_tiled_kernel
     652      0       0   292   360 -           -      z2b_mxfp8_decode_seq16_kernel  (include/ds41_z2b_mxfp8_cuda.cuh)
-    647      0     535     0   112 moe         todo   rt_linear_mxfp8_mma_tiled_kernel
     640      0       0   280   360 moe         never  router_shared_ldg256
     640      0       0   280   360 moe         never  wide
+    600      0       0   280   320 streams     todo   rt_mhc_shard_dmr_rx_sinkhorn_kernel
+    600      0       0   280   320 streams     todo   rt_mhc_shard_split30_dmr_kernel
     599      0     599     0     0 prefill     todo   rt_prefill_moe_w1w3_p24d_384t_kernel
     595      0     595     0     0 -           -      rt_ced_w2_direct_mr_p24b_kernel  (include/ds41_ced_w2_tiled.cuh)
-    540      0     540     0     0 moe         todo   rt_router_topk6_canonical_kernel
-    539      0     539     0     0 core        ported rt_moe_pack_csr_hist_kernel
-    539      0     539     0     0 core        ported rt_moe_pack_csr_scan_kernel
-    539      0     539     0     0 moe         todo   rt_moe_pack_csr_scatter_kernel
-    538      0     538     0     0 attention   todo   rt_prefill_shared_w1w3_128x64_k64_s3_kernel
     523      0      92    46   385 -           -      rt_linear_mxfp8_tc_decode_kernel  (src/runtime/07_linear_mxfp8.cuh)
+    497      0     497     0     0 prefill     todo   rt_kv_win_norm_rope_mxfp8_emit_kernel
+    497      0     497     0     0 prefill     todo   rt_prefill_cqsp64_inv_rope_table_kernel
     469      0       0     0   469 attention   todo   lctx_csa2_indexer_grouped_radix_score_kernel
-    456      0     456     0     0 prefill     never  rt_tma_256t_dense_kernel
-    453      0     453     0     0 streams     todo   rt_sp_pack_moe_ag_kernel
+    457      0     457     0     0 prefill     todo   rt_prefill_kv_win_ring_commit_mxfp8_contig_kernel
     451      0     386    55    10 -           -      lctx_csa2_indexer_mq_mxf4_radix_score_kernel  (include/ds41_csa2_longctx.cuh)
+    420      0     420     0     0 moe         todo   rt_router_topk6_canonical_kernel
+    419      0     419     0     0 core        ported rt_moe_pack_csr_hist_kernel
+    419      0     419     0     0 core        ported rt_moe_pack_csr_scan_kernel
+    419      0     419     0     0 moe         todo   rt_moe_pack_csr_scatter_kernel
     410      0     338     5    67 attention   todo   lctx_select_l20_blocks_kernel
     400      0       0     0   400 -           -      rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel  (include/ds41_decode_fused.cuh)
-    377      0     377     0     0 prefill     todo   rt_kv_win_norm_rope_mxfp8_emit_kernel
-    377      0     377     0     0 prefill     todo   rt_prefill_cqsp64_inv_rope_table_kernel
-    337      0     337     0     0 prefill     todo   rt_prefill_kv_win_ring_commit_mxfp8_contig_kernel
-    334      0     334     0     0 streams     todo   rt_sp_unpack_moe_ag_kernel
+    385      0     385     0     0 prefill     todo   rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel
+    374      0     374     0     0 core        ported rt_mhc_split_sinkhorn_kernel
+    319      0     319     0     0 prefill     todo   rt_moe_build_tiles_seq_kernel
+    315      0     315     0     0 prefill     never  rt_tma_256t_wq_a_wkv_kernel
     313      0     171    14   128 attention   todo   rt_kv_win_ring_commit_kernel
-    313      0     313     0     0 prefill     todo   rt_p24d_build_work_96_kernel
     291      0     291     0     0 attention   todo   rt_prefill_mxfp8_narrow_k64_s4_kernel
     280      0       0     0   280 -           -      rt_shared_w1w3_swiglu_quant_decode_kernel  (src/runtime/15_moe_exact_shared.cuh)
+    275      0     275     0     0 prefill     todo   rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel
     265      0     225     0    40 moe         todo   rt_moe_split_sparse_dense_w1w3_kernel
-    265      0     265     0     0 prefill     todo   rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel
     265      0     225     0    40 -           -      rt_prefill_moe_w1w3_a4_opt_kernel  (include/ds41_prefill_opt.cuh)
     263      0     263     0     0 prefill     todo   rt_p15k_csa2_flash_attn_opt_kernel
+    261      0     106    40   115 attention   todo   lctx_pack_iq_bf16_to_mxf4_kernel
+    261      0     106    40   115 attention   todo   lctx_scale_index_weights_kernel
     250      0      50     0   200 -           -      rt_moe_decode_w2_wormhole_p15o_kernel  (include/ds41_wormhole_roce.cuh)
-    243      0      88    40   115 attention   todo   lctx_pack_iq_bf16_to_mxf4_kernel
-    243      0      88    40   115 attention   todo   lctx_scale_index_weights_kernel
+    240      0     240     0     0 prefill     todo   rt_prefill_p39e_router_packed_kernel
+    240      0     240     0     0 prefill     todo   rt_swa_boundary_scatter_mxfp8_kernel
     237      0       0    68   169 -           -      rt_linear_bf16_tc_decode_kernel  (src/runtime/08_linear_bf16.cuh)
+    227      0      95    28   104 attention   todo   rt_rmsnorm_bf16_inplace_kernel
     224      0       0    56   168 attention   never  lctx_resolve_topk_phys_rows_pdl_kernel
     222      0     222     0     0 prefill     todo   rt_prefill_wob_canon4_128x128_persist_2cta_kernel
+    214      0     214     0     0 streams     todo   rt_sp_unpack_moe_ag_kernel
     210    210       0     0     0 prefill     todo   sb_swizzle_sfb_blk32_kernel
-    203      0      71    28   104 attention   todo   rt_rmsnorm_bf16_inplace_kernel
-    195      0     195     0     0 prefill     never  rt_tma_256t_wq_a_wkv_kernel
+    208      0     168     0    40 attention   todo   lctx_resolve_topk_phys_rows_kernel
+    199      0     199     0     0 streams     todo   rt_mhc_post_update_next_fused_p13e_kernel
+    196      0      64    28   104 core        ported rt_mhc_pre_mix_rmsnorm_kernel
+    193      0     193     0     0 prefill     todo   rt_p24d_build_work_96_kernel
     190      0       0     0   190 attention   todo   lctx_csa2_flash_split_merge_kernel
-    190      0     150     0    40 attention   todo   lctx_resolve_topk_phys_rows_kernel
     187      0     187     0     0 attention   todo   rt_kv_win_norm_rope_fp8qdq_kernel
     185      0      69    32    84 draft_body  todo   rt_dspark_kv_norm_rope_qdq_scatter_kernel
     185      0       0    48   137 moe         never  z2b_mxfp8_decode_tide_sma_kernel
     183      0       0    15   168 attention   todo   lctx_decode_cutoffs_kernel
-    176      0     152     0    24 moe         todo   rt_linear_bf16_mma_large_kernel
-    160      0      59    22    79 head        todo   rt_act_quant_mxfp8_bf16_kernel
+    178      0     154     0    24 moe         todo   rt_linear_bf16_mma_large_kernel
+    168      0      69    21    78 moe         todo   rt_linear_dense_kernel
+    166      0      65    22    79 head        todo   rt_act_quant_mxfp8_bf16_kernel
+    158      0     158     0     0 streams     todo   rt_mhc_prefill_premix_kernel
     156      0      24    28   104 attention   todo   rt_csa2_write_compressed_pool_kernel
-    155      0     155     0     0 prefill     todo   rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel
-    150      0      51    21    78 moe         todo   rt_linear_dense_kernel
     147      0      38    16    93 draft_body  todo   rt_csa2_indexer_fast_small_ctx_kernel
     138      0      39    21    78 draft_body  todo   rt_capture_mhc_mean_tap_kernel
     132      0     132     0     0 prefill     todo   rt_prefill_kv_win_ring_commit_contig_kernel
+    124      0      25    21    78 core        ported rt_mhc_post_update_kernel
+    120      0     120     0     0 prefill     todo   rt_moe_pack_csr_hist_ab_packed_kernel
+    120      0     120     0     0 prefill     todo   rt_moe_pack_csr_scan_ab_kernel
+    120      0     120     0     0 prefill     todo   rt_moe_pack_csr_scatter_ab_packed_kernel
     119      0     119     0     0 prefill     todo   rt_cyclic4_extract_meta_kernel
     119      0     119     0     0 prefill     todo   rt_cyclic4_unpack_moe_ag_kernel
-    119      0     119     0     0 prefill     todo   rt_moe_build_tiles_seq_kernel
     119      0      27    16    76 ring        todo   rt_unpack_rowshard_bf16
     117      0      18    21    78 draft_body  todo   rt_csa2_check_even_carry_kernel
     117      0      18    21    78 attention   todo   rt_csa2_pool_2to1_kernel
     117      0      18    21    78 attention   todo   rt_csa2_save_even_carry_kernel
     117      0     117     0     0 prefill     todo   rt_cyclic4_unpack_kv_mxfp8_kernel
+    113      0      97     0    16 prefill     todo   rt_prefill_rope_tail64_bf16_kernel
     112      0     112     0     0 prefill     todo   rt_prefill_csa2_flash_attn_cqsp64_kernel
     100    100       0     0     0 moe         todo   z2b_verify_roundtrip_gpu_kernel
+     99      0       0    21    78 core        ported rt_mhc_rsqrt_kernel
      98      0      98     0     0 -           -      rt_moe_decode_w2_fast_p13c_kernel  (include/ds41_decode_moe_opt.cuh)
-     95      0      79     0    16 prefill     todo   rt_prefill_rope_tail64_bf16_kernel
      76      0      76     0     0 prefill     todo   rt_p15k_kv_win_norm_rope_qkv_ag_pack_kernel
      76      0      76     0     0 prefill     todo   rt_p15k_wo_a_quant_sp_a2a_kernel
      76      0      76     0     0 prefill     todo   rt_p15k_wo_b_sp_a2a_64x128_k128_kernel
      74      0      74     0     0 prefill     todo   rt_p15k_sp_unpack_qkv_ag_mxfp8_kernel
+     74      0      74     0     0 prefill     todo   rt_prefill_csa2_pack_356b_local_kernel
+     74     19      55     0     0 prefill     todo   sb_swizzle_sfa_kernel
+     72      0      72     0     0 streams     todo   rt_mhc_post_update_skip_h4b_kernel
+     71      0      71     0     0 prefill     todo   rt_prefill_csa2_scatter_356b_to_pools_kernel
      66      0      18     0    48 attention   todo   lctx_cand_radix_kernel
      66      0      18     0    48 attention   todo   lctx_csa2_indexer_cand_mxf4_kernel
      64      0       0    14    50 streams     never  rt_engram_gate_add_fast_kernel
      60      0       0    24    36 draft_body  todo   dspark_mhc_project_sinkhorn_kernel
-     60      0      60     0     0 prefill     never  rt_prefill_moe_w1w3_p24d_ws_kernel
-     60     19      41     0     0 prefill     todo   sb_swizzle_sfa_kernel
+     60      0      60     0     0 prefill     todo   rt_prefill_moe_w1w3_pipe_kernel
      55      0      23     8    24 draft_body  todo   dspark_main_norm_quant_5120_kernel
      54      0       0    24    30 draft_body  todo   dspark_asym_lse_final_pack_p17f_kernel
      54      0       0    24    30 draft_body  todo   dspark_markov_asym_p17f_part_kernel
@@ -116,15 +128,14 @@
      54      0       0    24    30 draft_body  todo   rt_dspark_confidence_step_kernel
      51      0       9     0    42 attention   todo   rt_rope_tail64_bf16_kernel
      50      0      17     7    26 core        ported rt_embed_mhc_init_kernel
-     50      0      50     0     0 prefill     todo   rt_prefill_csa2_pack_356b_local_kernel
      49      0      49     0     0 moe         todo   rt_router_topk6_pack_csr_fused_kernel
      48      0      15     7    26 draft_body  todo   rt_capture_last_hidden_kernel
+     48      0      46     0     2 attention   todo   rt_engram_gate_add_prefill_kernel
      48      0      15     7    26 core        ported rt_lm_head_pack_arg_cands_kernel
-     47      0      47     0     0 prefill     todo   rt_prefill_csa2_scatter_356b_to_pools_kernel
+     48      0      48     0     0 prefill     todo   rt_prefill_csa2_local_pool_2to1_kernel
      42      0       0    11    31 streams     todo   rt_early_l2_prefetch_kernel
-     42      0      40     0     2 attention   todo   rt_engram_gate_add_prefill_kernel
-     41      0      41     0     0 prefill     todo   rt_prefill_linear_mxfp8_64x128_k128_kernel
      40     40       0     0     0 moe         todo   build_w2_table
+     40      0      40     0     0 attention   todo   lctx_csa2_indexer_prefill_mxf4_q8_512t_kernel
      40      0      40     0     0 core        ported rt_kv_win_mxfp8_dequant_to_bf16_kernel
      38      0       0     7    31 head        never  g16_merge_kernel
      33      0       0     0    33 draft_body  todo   dspark_sinkhorn_tiles_kernel
@@ -134,13 +145,12 @@
      30      0       0    12    18 draft_body  todo   dspark_inv_rope_tail64_quant_fp8_kernel
      30      0       0    12    18 draft_body  todo   rt_dspark_bidir_attn_kernel
      30      0       0     0    30 head        todo   rt_dspark_publish_step_toks_host_kernel
-     30      0      30     0     0 prefill     todo   rt_prefill_csa2_local_pool_2to1_kernel
      28      0       0    12    16 ring        todo   rt_unpack_qkv_ag_bf16
-     25      0      25     0     0 attention   todo   lctx_csa2_indexer_prefill_mxf4_q8_512t_kernel
      22      0       1     0    21 head        never  g16_filter_wide_kernel
      21      0      18     0     3 attention   todo   rt_csa2_build_pairs_kernel
      21      0       0    15     6 draft_body  todo   rt_csa2_record_spec_even_kernel
      18      0      18     0     0 attention   todo   rt_rebase_batch_win_prev_kernel
+     17      0      17     0     0 streams     todo   rt_mhc_project_and_pre_mix_fused_hilo_kernel
      15      0       0    12     3 -           -      dspark_moe_w1w3_fused_pdl_kernel  (include/ds41_dspark_body_opt.cuh)
      15      0       0    12     3 -           -      dspark_moe_w2_compact_pdl_kernel  (include/ds41_dspark_body_opt.cuh)
      15      0       0     0    15 -           -      dspark_moe_w2_fused_combine_kernel  (include/ds41_dspark_body_opt.cuh)
@@ -151,12 +161,12 @@
      15      0       0     0    15 draft_body  todo   dspark_shared_w1w3_swiglu_quant_m32_kernel
      15      0       0    12     3 moe         never  z2b_mxfp8_decode_woa_atomic_quant_kernel
      13      0      13     0     0 moe         todo   rt_moe_decode_w1w3_p15i_k16seq_kernel
+     12      0      12     0     0 attention   todo   csa2_build_page_certs_kernel
+     10      0      10     0     0 attention   todo   csa2_prefill_indexer_mxf4_pruned_q8_512t_kernel
      10      0       0     4     6 draft_body  todo   dspark_dedup_embed_mhc_init_norm_quant_kernel
      10      0       0     4     6 draft_body  todo   dspark_dedup_kv_norm_rope_qdq_kernel
      10      0       0     4     6 draft_body  todo   dspark_unpack_meta_slab_kernel
-      9      0       9     0     0 attention   todo   csa2_build_page_certs_kernel
       9      0       0     4     5 -           -      dspark_dedup_wq_b_rope_kernel  (include/ds41_dspark_body_opt.cuh)
-      9      0       9     0     0 prefill     todo   p15o_idx_strided_gather_meta_kernel
       9      0       9     0     0 prefill     todo   rt_cyclic4_pack_block_to_c4_h4_kernel
       9      0       9     0     0 prefill     todo   rt_cyclic4_pack_h4_pm_kernel
       9      0       9     0     0 prefill     todo   rt_cyclic4_pack_idx_topk_kernel
@@ -164,7 +174,6 @@
       9      0       9     0     0 prefill     todo   rt_cyclic4_unpack_h4_pm_kernel
       9      0       9     0     0 prefill     todo   rt_cyclic4_unpack_idx_topk_kernel
       8      0       0     8     0 -           -      dspark_int8_head_gemv_kernel  (include/ds41_dspark_int8_head.cuh)
-      7      0       7     0     0 attention   todo   csa2_prefill_indexer_mxf4_pruned_q8_512t_kernel
       6      0       0     0     6 -           -      dspark_int8_head_mma_kernel  (include/ds41_dspark_int8_head.cuh)
       6      0       0     0     6 draft_body  todo   dspark_mhc_post_update_norm_quant_256t_kernel
       6      0       0     4     2 streams     todo   rt_dspark_commit_staged_kernel
@@ -175,7 +184,6 @@
       4      0       4     0     0 streams     todo   rt_engram_gather_quant_mxfp8_kernel
       4      0       0     4     0 draft_body  todo   rt_fork_sync_prefix_comp_kv_kernel
       4      0       0     0     4 head        todo   rt_gather_slot_taps_kernel
-      4      0       4     0     0 prefill     todo   rt_prefill_bf16_gemm_64x64_kernel
       3      0       0     3     0 core        ported rt_kv_restore_carry_kernel
       3      0       0     3     0 core        ported rt_kv_win_ring_restore_kernel
       3      0       3     0     0 prefill     todo   rt_prefill_csa2_local_pool_2to1_off_kernel
@@ -198,3 +206,16 @@
       1      0       0     0     1 core        ported rt_row_fault_kernel
       1      0       1     0     0 core        ported rt_vision_inject_mhc_kernel
       1      0       0     0     1 draft_body  todo   unpack_head7_kernel
+
+# What cuBLASLt multiplies by default: `cublasLtMatmul` in place of a kernel, in long prefills. It picks its way itself,
+# and ds41-fast only takes one that doesn't split K. If it offers none, a kernel of ds41-fast does it: here one was
+# always offered, since the library is a stand-in. Columns as above, then the weight, its rows and columns, the result.
+     40      7      33     0     0 layers.N.attn.compressor.wkv.weight 512x5120 f32
+     36      3      33     0     0 layers.N.attn.indexer.wq_b.weight 4096x1280 bf16
+     29      7      22     0     0 layers.N.engram.wkv.weight 25600x6144 bf16
+     18      7      11     0     0 layers.N.attn.compressor.wkv.weight 512x5120 bf16
+      3      3       0     0     0 layers.N.attn.wkv.weight 512x5120 bf16
+      3      3       0     0     0 layers.N.ffn.shared_experts.w1.weight 576x5120 bf16
+      3      3       0     0     0 layers.N.ffn.shared_experts.w2.weight 5120x576 f32
+      2      2       0     0     0 layers.N.attn.wq_a.weight 1280x5120 bf16
+      2      2       0     0     0 layers.N.attn.wq_b.weight 8192x1280 bf16

@@ -15,7 +15,7 @@ const WEIGHTS: usize = 8;
 const FOUND: usize = 128;
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `ds41_ring_stage_tx_alltoall_bytes_kernel` (line 5497): `from` has a part for each rank, `apart` bytes from each
