@@ -5,4 +5,5 @@ from std.List use append-nil, append_assoc
 
 pub mod Content
 pub mod Parts
+pub mod Tools
 pub ruleset default_tactic = (auto, append-nil, append_assoc)

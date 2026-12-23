@@ -18,15 +18,13 @@ characters (Prim.Native.String.◌∷◌ (char code _) rest) = code ∷ characte
 abbrev pub utf8 : String → List ℕ
 utf8 text = encode_all (characters text)
 
--- The lines of a text, or pieces of them.
-abbrev pub all_of : List String → List ℕ
-all_of [] = []
-all_of (text ∷ later) = utf8 text ++ all_of later
-
 -- ## Parts
 
 abbrev pub plain : List ℕ → Part
 plain text = record { special = false; text = text; }
+
+abbrev pub says : String → Part
+says text = plain (utf8 text)
 
 -- A special token.
 abbrev pub special : List ℕ → Part

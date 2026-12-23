@@ -3,9 +3,11 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.chat.crate.given as given
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
 from Rattle.chat.specs.Content use content, content_from, grounding, starts_with, token_at
-from Rattle.chat.specs.Parts use add, add_all, plain
+from Rattle.chat.specs.Parts use add, add_all, dsml, plain, says
+from Rattle.chat.specs.Tools use all_calls_said, call_said, calls_said, params_said
 from Rattle.core.specs.Sequences.Slice use between
 from native.List use drop, length
+from std.List use [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
 -- ## What the model said
@@ -32,4 +34,20 @@ content-push_content = record {
       × (add_all (add now.parts.old (plain (between now.text.now now.start now.at))) (content_from 0 (drop now.at now.text.now))
           ≡ add_all now.args.parts.old (content now.text.now));
   loop-at-measure = λ now. length now.text - now.at;
+}
+
+-- ## Tools
+
+abbrev pub tools-push_calls {𝓁} : given.tools-push_calls-given {𝓁, _}
+tools-push_calls = record {
+  loop-call = λ now.
+      add_all now.parts.old (all_calls_said now.call-iterator ++ [ says "</", dsml, says " calls>" ])
+      ≡ add_all now.args.parts.old (calls_said now.calls.now);
+}
+
+abbrev pub tools-push_call {𝓁} : given.tools-push_call-given {𝓁, _}
+tools-push_call = record {
+  loop-param = λ now.
+      add_all now.parts.old (params_said now.param-iterator ++ [ says "</", dsml, says " invoke>\n" ])
+      ≡ add_all now.args.parts.old (call_said now.call.now);
 }
