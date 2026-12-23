@@ -8,6 +8,7 @@
 //! The paths and lines are those of include/ds41_dspark_int8_head.cuh of ds41-fast, at the commit in upstreams.json.
 
 use crate::hint;
+use crate::values::{adapt, from_int8};
 use cuda_core::DeviceCopy;
 use cuda_device::bf16x2::{mul_bf16x2, sub_bf16x2};
 use cuda_device::{
@@ -31,19 +32,6 @@ pub struct Tile {
 pub struct Draft5 {
     pub codes: [[u32; 2]; 32],
     pub meta: [u16; 32],
-}
-
-/// The four bytes of a word as numbers with a sign.
-#[inline(always)]
-fn signed(word: u32) -> [f32; 4] {
-    [word as i8 as f32, (word >> 8) as i8 as f32, (word >> 16) as i8 as f32, (word >> 24) as i8 as f32]
-}
-
-/// Eight values of the matrix, from two words of int8.
-#[inline(always)]
-fn from_int8(low: u32, high: u32) -> [f32; 8] {
-    let ([a, b, c, d], [e, f, g, h]) = (signed(low), signed(high));
-    [a, b, c, d, e, f, g, h]
 }
 
 /// Eight values of the matrix, from a word of codes for -8 to 7.
@@ -119,26 +107,6 @@ fn sum_of_warp(value: f32) -> f32 {
     let value = value + warp::shuffle_down_f32(value, 4);
     let value = value + warp::shuffle_down_f32(value, 2);
     value + warp::shuffle_down_f32(value, 1)
-}
-
-/// What the rank-16 adapter adds to a logit (`res16_apply_u4_f32`, include/ds41_res16_adapter.hpp:1620): `by` times the
-/// tanh of a row of `u` times a row of `h`.
-#[inline(always)]
-fn adapt(value: f32, u: &[u128], h: &[f32], by: &[f32], row: usize, column: usize) -> f32 {
-    let by = by[row];
-    if by == 0.0 {
-        return value;
-    }
-    let keep = hint::evict_last();
-    let (a, b) = (hint::load4(&u[2 * column], keep), hint::load4(&u[2 * column + 1], keep));
-    let h = &h[row * 16..row * 16 + 16];
-    let two = |word: u32, at: usize| {
-        let (low, high) = convert::cvt_f32x2_bf16x2(word);
-        low.mul_add(h[at], high * h[at + 1])
-    };
-    let first = (two(a[0], 0) + two(a[1], 2)) + (two(a[2], 4) + two(a[3], 6));
-    let second = (two(b[0], 8) + two(b[1], 10)) + (two(b[2], 12) + two(b[3], 14));
-    by.mul_add((first + second).tanh(), value)
 }
 
 /// Two int8 as bf16. 0x43 before the seven low bits of a byte is 128 more than those, and before the sign it is 128, or
@@ -277,7 +245,7 @@ macro_rules! rows {
                         if lane == 0 {
                             let mut value = sum * scales[row];
                             if by.len() > 0 {
-                                value = adapt(value, u, h, by, i, row);
+                                value = adapt(value, u, &h.as_chunks().0[i], by[i], row);
                             }
                             put!(y, i * n + row, value);
                         }
@@ -896,7 +864,7 @@ macro_rules! tiles {
                                 let scale = if $int4 { scales[column] * (1.0 / 7.0) } else { scales[column] };
                                 let mut value = sums[i][j][side] * scale;
                                 if !$int4 && by.len() > 0 {
-                                    value = adapt(value, u, h, by, row, column);
+                                    value = adapt(value, u, &h.as_chunks().0[row], by[row], column);
                                 }
                                 put!(y, row * n + column, value);
                             }

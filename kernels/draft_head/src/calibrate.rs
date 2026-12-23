@@ -6,6 +6,7 @@
 
 use crate::learned::{finite, finite64};
 use crate::noise::*;
+use crate::values::to_bf16;
 use cuda_core::DeviceCopy;
 use cuda_device::atomic::SystemAtomicU32;
 use cuda_device::{
@@ -110,17 +111,6 @@ fn times(a: f64, b: f64) -> f64 {
         ptx_asm!("mul.f64 %0, %1, %2;", out("=d") product, in("d") a, in("d") b, options(register_only));
     }
     product
-}
-
-/// `__float2bfloat16`: the nearest bf16, ties to even. A NaN becomes 0x7FFF, as the instruction has it, and not what
-/// `convert::f32_to_bf16_rne` makes of it.
-#[inline(always)]
-fn to_bf16(value: f32) -> u16 {
-    let twice: u32;
-    unsafe {
-        ptx_asm!("cvt.rn.bf16x2.f32 %0, %1, %1;", out("=r") twice, in("f") value, options(register_only));
-    }
-    twice as u16
 }
 
 /// `bv_clamp01` (include/ds41_block_verify.hpp:80).
@@ -667,7 +657,7 @@ mod kernels {
             });
         }
         if drafts == 1 && published.len() > 0 {
-            crate::mail!(put, mail, published, depth as usize, token);
+            crate::mail!(mail, published, depth as usize, token);
         }
     }
 }

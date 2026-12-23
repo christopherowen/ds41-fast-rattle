@@ -318,4 +318,94 @@ for rows, columns, up, across, stages in ((16, 64, 1, 8, 2), (32, 64, 2, 4, 2), 
             Call(f'int4_tiles{rows}', grid, block, [Slice(k) for k in ('x', 'w', 'groups', 'scales', 'y')] + [Slice('none', 0)] * 3 + [m, n])
 
 
+# ---------------------------------------------------------------- markov.rs
+def flag(x): return str(x).lower()
+
+
+def markov(rng, drafts, wide, int8, vocabulary, first, depths, adapted=False, short=False, scaled=False, rows=70):
+    """The logits and the Markov head's two matrices, with a head for the whole vocabulary or for this rank's part."""
+    b = dict(logits=floats(rng, (drafts * depths, vocabulary), -2, 4), previous=rng.integers(0, rows, drafts).astype(np.int32), embedding=bf16(rng, (rows, wide), -5, -1), head=bf16(rng, (vocabulary, wide), -5, 0))
+    if short: b['head'] = b['head'][:vocabulary - 45]
+    if drafts > 2: b['previous'][1:3] = -1, rows
+    b['logits'][:, 5] = np.nan; b['logits'][:, 77] = np.inf; b['logits'][-1, 20:300] = 7.5
+    if int8: b |= dict(int8=np.clip(np.rint(rng.normal(0, 22, (vocabulary, wide))), -128, 127).astype(np.int8), int8_scales=np.abs(floats(rng, vocabulary, -9, -5, 0)))
+    if adapted: b |= dict(u=bf16(rng, (vocabulary, 16), -4, 0), h=floats(rng, (drafts, 16), -4, 0), by=np.where(np.arange(drafts) % 3 == 1, 0, floats(rng, drafts, -1, 1)).astype(np.float32))
+    if scaled: b |= dict(base_scales=floats(rng, drafts, -1, 1, 0), scales=floats(rng, drafts, -1, 1, 0))
+    return b
+
+
+def given(b, *names): return [k if k in b else None for k in names]
+def slices(b, *names): return [Slice(k) if k in b else Slice(next(iter(b)), 0) for k in names]
+
+
+for rows, warps, tile, wide in ((1, 32, 32, 256), (1, 32, 32, 512), (4, 32, 32, 256), (4, 32, 32, 512), (8, 24, 32, 256), (8, 16, 32, 512), (16, 24, 16, 256)):
+    for int8 in (False, True):
+        @test(f'best{rows}{"_wide" * (wide == 512)}{"_int8" * int8}', flips=12, cases=[
+            dict(noise=1.0), dict(noise=0.4, adapted=True, scaled=True, extra=True), dict(noise=0.0, fewer=True, base_scale=0.7), dict(noise=1.0, short=not int8, fewer=True, extra=True, bare=True)])
+        def _(rng, noise, rows=rows, warps=warps, tile=tile, wide=wide, int8=int8, fewer=False, extra=False, bare=False, base_scale=1.0, first=64640, vocabulary=1501, depths=3, depth=1, parts=2, **how):
+            drafts = max(1, rows - 3) if fewer else rows + 2 * (rows > 4)
+            b = markov(rng, drafts, wide, int8, vocabulary, first, depths, **how) | dict(seeds=rng.integers(0, 2**64, drafts, np.uint64), positions=rng.integers(0, 2**40, drafts, np.uint64), temperatures=rng.choice([0.7, 1.3, 0.05, 0, np.inf], drafts, p=[.4, .3, .1, .1, .1]).astype(np.float32),
+                                                                                         scores=junk(rng, (drafts, parts), np.float64), tokens=junk(rng, (drafts, parts), np.int32))
+            if extra: b |= dict(mixed=junk(rng, b['logits'].shape, np.float32), added=junk(rng, b['logits'].shape, np.uint16))
+            if not bare: b['temperatures'][0] = 0.7
+            if bare: del b['seeds'], b['positions'], b['temperatures']
+            stride, base = (2, 0) if noise == 0.4 else (-1, -1); real = (2, 0) if noise == 0.4 else (depths, depth); grid = (parts, -(-drafts // rows))
+            return b, Call(f'dspark_markov_argmax_batched_part_kernel<{rows}, {warps}, {tile}, {wide}, {flag(int8)}>', grid, warps * 32, [
+                'logits', 'previous', 'embedding', len(b['embedding']), 'head', len(b['head']), *given(b, 'seeds', 'positions', 'temperatures'), noise, 'scores', 'tokens', *given(b, 'mixed'), drafts, depths, depth, vocabulary, first, wide, parts, base_scale, 1.0, stride, base,
+                *given(b, 'base_scales', 'scales', 'added', 'u', 'h', 'by', 'int8', 'int8_scales')]), \
+                Call(f'best{rows}{"_wide" * (wide == 512)}{"_int8" * int8}', grid, warps * 32, slices(b, 'logits', 'previous', 'embedding', 'head', 'int8', 'int8_scales', 'seeds', 'positions', 'temperatures', 'base_scales', 'scales', 'u', 'h', 'by', 'scores', 'tokens', 'mixed', 'added') +
+                     [noise, base_scale, 1.0, drafts, depths, depth, *real, vocabulary, first, parts])
+
+
+for most, rows, warps, tile, wide in ((12, 1, 32, 32, 256), (12, 1, 32, 32, 512), (12, 4, 32, 32, 256), (12, 4, 24, 32, 512), (12, 8, 16, 32, 256), (12, 16, 10, 16, 256), (4, 4, 32, 32, 512), (4, 8, 24, 32, 256), (4, 8, 16, 32, 512), (4, 16, 16, 16, 256)):
+    for int8 in (False, True):
+        name = f'{"many" if most == 12 else "few"}{rows}{"_wide" * (wide == 512)}{"_int8" * int8}'
+        # The tilings that all counts share have a case for each.
+        counts = (4, 1, 2, 4) if most == 4 else (12, 1, 2, 4) if rows == 1 or (rows, wide) == (4, 256) else (12,) * 4
+        @test(name, flips=12, cases=[dict(count=counts[0]), dict(count=counts[1], adapted=True, scaled=True, extra=True), dict(count=counts[2], fewer=True, base_scale=0.7), dict(count=counts[3], short=not int8, fewer=True, extra=True, bare=True)])
+        def _(rng, count, name=name, rows=rows, warps=warps, tile=tile, wide=wide, int8=int8, fewer=False, extra=False, bare=False, base_scale=1.0, first=64640, vocabulary=1501, depths=3, depth=1, parts=2, scaled=False, **how):
+            drafts = max(1, rows - 3) if fewer else rows + 2 * (rows > 4)
+            b = markov(rng, drafts, wide, int8, vocabulary, first, depths, **how) | dict(temperatures=rng.choice([0.7, 1.3, 0.05, 0, np.inf], drafts).astype(np.float32), out=junk(rng, (drafts, parts, 28), np.uint32))
+            if extra: b |= dict(mixed=junk(rng, b['logits'].shape, np.float32))
+            if scaled: b |= dict(base_scales=floats(rng, drafts, -1, 1, 0))
+            if bare: del b['temperatures']
+            stride, base = (2, 0) if scaled else (-1, -1); real = (2, 0) if scaled else (depths, depth); grid = (parts, -(-drafts // rows)); scale = 1.3 if scaled else 1.0
+            return b, Call(f'dspark_markov_asym_lse_clean_batched_part_kernel<{rows}, {warps}, {tile}, {wide}, {count}, {flag(int8)}>', grid, warps * 32, [
+                'logits', 'previous', 'embedding', len(b['embedding']), 'head', len(b['head']), *given(b, 'temperatures'), 'out', *given(b, 'mixed'), drafts, depths, depth, vocabulary, first, wide, parts, base_scale, scale, stride, base,
+                *given(b, 'base_scales', 'u', 'h', 'by'), None, None, *given(b, 'int8', 'int8_scales')]), \
+                Call(name, grid, warps * 32, slices(b, 'logits', 'previous', 'embedding', 'head', 'int8', 'int8_scales', 'temperatures', 'base_scales', 'u', 'h', 'by', 'out', 'mixed') + [base_scale, scale, drafts, depths, depth, *real, vocabulary, first, parts, count])
+
+
+# ---------------------------------------------------------------- candidates.rs
+FOUND = np.dtype([('values', '<f4', 12), ('tokens', '<i4', 12), ('log', '<f4'), ('most', '<f4'), ('sum', '<f4'), ('by', '<f4')])
+
+
+def found(rng, shape, counts, by, first=0):
+    """Lists of the best tokens of parts of the vocabulary, sorted, with what the rest weighs."""
+    it = np.zeros(shape, FOUND).reshape(-1); by = np.broadcast_to(by, shape).reshape(-1); counts = np.broadcast_to(counts, shape).reshape(-1)
+    for i, one in enumerate(it):
+        n = counts[i]; one['values'] = -np.inf; one['tokens'] = -1; values = np.sort(rng.normal(4, 3, n).astype(np.float32))[::-1]; values[:2] = values[0] if i % 3 == 0 else values[:2]
+        one['values'][:n] = values; one['tokens'][:n] = np.sort(rng.choice(2000, n, replace=False)) + 2000 * i + first
+        most, total = ((values[-1] if n else 2) - 0.3) * by[i], rng.uniform(1, 40)
+        one['most'], one['sum'], one['by'], one['log'] = (most, total, by[i], most + np.log(total)) if i % 5 != 4 else (-np.inf, 0, by[i], -np.inf)
+    return it.reshape(shape)
+
+
+@test('join_parts', cases=[dict(count=12), dict(count=4), dict(count=2), dict(count=1, parts=64)])
+def _(rng, count, parts=19, drafts=3, first=2):
+    b = dict(found=found(rng, (drafts, parts), rng.integers(0, count + 1, (drafts, parts)), np.array([[1.4], [1.0], [0.8]], np.float32)), out=junk(rng, (8, 28), np.uint32))
+    return b, Call(f'dspark_asym_lse_final_pack_kernel<{count}>', drafts, 64, ['found', 'out', drafts, parts, first]), Call('join_parts', drafts, 64, [Slice('found', drafts * parts), Slice('out', 8), drafts, parts, first, count])
+
+
+@test('best_of_rank', cases=[dict(count=12), dict(count=4), dict(count=2), dict(count=1), dict(count=12, deep=True), dict(count=12, clean=8), dict(count=4, clean=4), dict(count=2, clean=4), dict(count=1, clean=4), dict(count=12, bare=True)])
+def _(rng, count, clean=0, deep=False, bare=False, vocabulary=2000, depths=3, depth=1, first_token=64640, first=2):
+    drafts = 1 if deep else 4; rows = 1 if not deep else depths; depth = 0 if deep else depth
+    b = dict(logits=floats(rng, (drafts * depths, vocabulary), -2, 4), temperatures=np.array([0.7, 1.3, 0, 0.05], np.float32)[:drafts], seeds=rng.integers(0, 2**64, drafts, np.uint64), positions=rng.integers(0, 2**40, drafts, np.uint64), out=junk(rng, (8, 28), np.uint32))
+    b['logits'][:, 5] = np.nan; b['logits'][:, 77] = np.inf; b['logits'][-2, 20:300] = 7.5
+    if bare: del b['temperatures']
+    kind = f'{count}, {clean or count}, {4 if clean else 0}, {flag(deep)}'; noise = ('seeds', 'positions')
+    return b, Call(f'dspark_local_asym_lse_strided_pack_kernel<{kind}>', (drafts, rows), 256, ['logits', *given(b, 'temperatures'), 'out', drafts, depths, depth, vocabulary, first_token, first, *(noise if clean else (None, None))]), \
+        Call('best_of_rank', (drafts, rows), 256, [*slices(b, 'logits', 'temperatures', *noise), Slice('out', 8), drafts, depths, depth, vocabulary, first_token, first, count, clean])
+
+
 if __name__ == '__main__': main('draft_head')

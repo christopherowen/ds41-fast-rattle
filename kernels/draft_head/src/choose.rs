@@ -15,12 +15,6 @@ macro_rules! choice {
     };
 }
 
-macro_rules! set {
-    ($to:ident, $at:expr, $value:expr) => {
-        $to[$at] = $value
-    };
-}
-
 #[cuda_module]
 mod kernels {
     use super::*;
@@ -79,10 +73,9 @@ mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(1)]
     #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (gathered.len() == 4 * drafts,))]
-    #[verify(no_oob_idx(gathered, out, previous, mail, published), disjoint_writes(out, previous, mail))]
     pub fn best_of_ranks(
-        gathered: &[u128], out: &mut [u128], previous: &mut [i32], mail: &mut [i32], published: &[SystemAtomicU32],
-        drafts: u32, rank: u32, first: u32,
+        gathered: &[u128], mut out: DisjointSlice<u128>, mut previous: DisjointSlice<i32>,
+        mut mail: DisjointSlice<i32>, published: &[SystemAtomicU32], drafts: u32, rank: u32, first: u32,
     ) {
         let _ = launch;
         let draft = thread::blockIdx_x() as usize;
@@ -107,13 +100,13 @@ mod kernels {
         };
         let to = first as usize + draft;
         if to < out.len() {
-            out[to] = best.to_bits() as u128 | (chosen as u32 as u128) << 64 | mine >> 96 << 96;
+            put!(out, to, best.to_bits() as u128 | (chosen as u32 as u128) << 64 | mine >> 96 << 96);
         }
         if draft < previous.len() {
-            previous[draft] = chosen;
+            put!(previous, draft, chosen);
         }
         if drafts == 1 && published.len() > 0 {
-            crate::mail!(set, mail, published, first as usize, chosen);
+            crate::mail!(mail, published, first as usize, chosen);
         }
     }
 

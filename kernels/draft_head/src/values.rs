@@ -1,0 +1,54 @@
+//! The matrices' numbers as f32, and the adapter.
+
+use crate::hint;
+use cuda_device::{convert, ptx_asm};
+
+/// The four bytes of a word as numbers with a sign.
+#[inline(always)]
+fn signed(word: u32) -> [f32; 4] {
+    [word as i8 as f32, (word >> 8) as i8 as f32, (word >> 16) as i8 as f32, (word >> 24) as i8 as f32]
+}
+
+/// Eight int8 as f32.
+#[inline(always)]
+pub fn from_int8(low: u32, high: u32) -> [f32; 8] {
+    let ([a, b, c, d], [e, f, g, h]) = (signed(low), signed(high));
+    [a, b, c, d, e, f, g, h]
+}
+
+/// Eight bf16 as f32.
+#[inline(always)]
+pub fn from_bf16(a: u32, b: u32, c: u32, d: u32) -> [f32; 8] {
+    let (a, b) = (convert::cvt_f32x2_bf16x2(a), convert::cvt_f32x2_bf16x2(b));
+    let (c, d) = (convert::cvt_f32x2_bf16x2(c), convert::cvt_f32x2_bf16x2(d));
+    [a.0, a.1, b.0, b.1, c.0, c.1, d.0, d.1]
+}
+
+/// `__float2bfloat16`: the nearest bf16, ties to even. A NaN becomes 0x7FFF, as the instruction has it, and not what
+/// `convert::f32_to_bf16_rne` makes of it.
+#[inline(always)]
+pub fn to_bf16(value: f32) -> u16 {
+    let twice: u32;
+    unsafe {
+        ptx_asm!("cvt.rn.bf16x2.f32 %0, %1, %1;", out("=r") twice, in("f") value, options(register_only));
+    }
+    twice as u16
+}
+
+/// What the rank-16 adapter adds to a logit (`res16_apply_f32`, include/ds41_res16_adapter.hpp:1631): `by` times the
+/// tanh of the token's row of `u` times `h`.
+#[inline(always)]
+pub fn adapt(value: f32, u: &[u128], h: &[f32; 16], by: f32, token: usize) -> f32 {
+    if by == 0.0 {
+        return value;
+    }
+    let keep = hint::evict_last();
+    let (a, b) = (hint::load4(&u[2 * token], keep), hint::load4(&u[2 * token + 1], keep));
+    let two = |word: u32, at: usize| {
+        let (low, high) = convert::cvt_f32x2_bf16x2(word);
+        low.mul_add(h[at], high * h[at + 1])
+    };
+    let first = (two(a[0], 0) + two(a[1], 2)) + (two(a[2], 4) + two(a[3], 6));
+    let second = (two(b[0], 8) + two(b[1], 10)) + (two(b[2], 12) + two(b[3], 14));
+    by.mul_add((first + second).tanh(), value)
+}
