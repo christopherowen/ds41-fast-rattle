@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Joining
+pub mod Once
+pub mod Turn
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.forwards.crate.proofs.Joining use
+    all_fine-last, all_parts-last, all_plain-last, all_write-last, any_ends-last, rows_in-last, those-next
+from native.List use get_elem?-eq-get_or, get_or-eq_default, length, set
+from std.List use List, [], append-nil, append_assoc, ◌∷◌
+from std.Path use ap, refl, ◌≡◌
+
+-- Setting an item that isn't there changes nothing.
+pub set-beyond : {A : Type 0} (items : List A) (at : ℕ) (item : A) → length items ≤ at → set items at item ≡ items
+set-beyond [] _ _ _ = refl
+set-beyond (first ∷ rest) (suc at) item out = ap (first ∷◌) (set-beyond rest at item (omega only (out)))
+set-beyond (_ ∷ _) zero _ out = absurd (omega only (out))
+
+pub ruleset default_tactic =
+    (auto, all_fine-last, all_parts-last, all_plain-last, all_write-last, any_ends-last, append-nil, append_assoc,
+     get_elem?-eq-get_or, get_or-eq_default, rows_in-last, set-beyond, those-next)
