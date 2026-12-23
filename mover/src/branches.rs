@@ -14,6 +14,7 @@ use crate::model::{HEAD_WIDTH, HIDDEN, LAYERS, PAGE, SOURCES, halves};
 use crate::mover::Loaded;
 use crate::orders::{Answer, Branch, Cut};
 use crate::pass::{BRANCHES, Branched};
+use crate::passes::pause;
 use crate::slots::{CARRY, HALVED, Known, RING, Slots, TABLE, TAP, TAPPED, UNSURE, UNSURE_PAIRS};
 use crate::work::{LONGEST, SLOTS, Work};
 use std::ops::Range;
@@ -28,6 +29,8 @@ pub type Stays = (u32, u32, u32, u32);
 
 /// `Order::Cut`. `exec_worker_truncate_locked`.
 pub fn cut(all: &mut Loaded, slots: &[Cut]) -> Result<Answer> {
+    pause::give_up(all, slots.iter().map(|cut| cut.slot))?;
+    slots.iter().try_for_each(|cut| drafter::forget(all, cut.slot, cut.length))?;
     let on = all.gpu.on();
     let stay = slots.iter().map(|cut| all.slots.cut(on, cut)).collect::<Result<Vec<_>>>()?;
     let stay: Vec<Stays> = stay.into_iter().filter(|&(.., count)| count > 0).collect();
@@ -39,6 +42,7 @@ pub fn cut(all: &mut Loaded, slots: &[Cut]) -> Result<Answer> {
 
 /// `Order::Branch`. `exec_prepare_fork_locked`.
 pub fn branch(all: &mut Loaded, slot: u32, base: u32, branches: Vec<Branch>) -> Result<Answer> {
+    pause::check_whole(all, branches.iter().map(|branch| branch.slot).chain([slot]))?;
     all.slots.split(&all.gpu.stream, slot, base, branches)?;
     Ok(Answer::Done)
 }
@@ -54,12 +58,15 @@ pub fn join(all: &mut Loaded, slot: u32, winner: Option<u32>, kept: u32) -> Resu
 
 /// `Order::Reset`. `reset_slot` and `reset_dspark_window_slot`.
 pub fn reset(all: &mut Loaded, slots: &[u32]) -> Result<Answer> {
+    pause::give_up(all, slots.iter().copied())?;
+    slots.iter().try_for_each(|&slot| drafter::forget(all, slot, 0))?;
     slots.iter().try_for_each(|&slot| all.slots.reset(&all.gpu.stream, slot as usize))?;
     Ok(Answer::Done)
 }
 
 /// `Order::Replay`. `arm_prefix_resume`.
 pub fn replay(all: &mut Loaded, slot: u32, from: u32, kept: u32) -> Result<Answer> {
+    pause::check_whole(all, [slot])?;
     all.slots.replay(&all.gpu.stream, slot as usize, from, kept)?;
     Ok(Answer::Done)
 }
@@ -178,6 +185,7 @@ impl Slots {
             self.take_last(on.stream, slot, row + rows - 1)?;
         }
         self.go_back(on, slot, cut.length)?;
+        self.faults.go_back(slot, cut.length);
         self.known[slot].rows = 0;
         Ok((cut.slot, row as u32, from, cut.rows))
     }
@@ -309,6 +317,7 @@ impl Slots {
             check!(first.from == all.base && before as usize <= first.rows, "slot {slot} has no row before {from}");
             stays = Some([(slot, first.row as u32, all.base, before), (slot, row, from, kept)]);
             self.go_back(on, to, from)?;
+            self.faults.go_back(to, from);
             self.take_branch(on, one, to, from..from + kept)?;
         }
         for one in all.branches.iter().rev() {
@@ -318,6 +327,7 @@ impl Slots {
                 stream.fill(&mut self.unsure.base, old..old + 1, 0xFF)?;
             }
             self.known[old] = Known { begun: self.known[old].begun + 1, ..Known::default() };
+            self.faults.forget(old);
         }
         stream.put(&mut self.reads, 0, &self.reads_itself, ..)?;
         if let Some([_, (_, row, _, count)]) = stays {
@@ -399,6 +409,7 @@ impl Slots {
         let branches = self.branched.as_ref().is_some_and(|all| all.slot as usize == slot);
         check!(!branches && self.branch(slot as u32).is_none(), "slot {slot} starts over, and still has a branch");
         self.known[slot] = Known { begun: self.known[slot].begun + 1, ..Known::default() };
+        self.faults.forget(slot);
         let at = slot * HALVED..(slot + 1) * HALVED;
         stream.fill(&mut self.carry_at, at.clone(), 0xFF)?;
         stream.fill(&mut self.unsure.carry_at, at, 0xFF)?;

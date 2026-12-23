@@ -7,11 +7,9 @@ rattle_binary(
         "//cards",
         "//crew",
         "//links",
-        "//orders",
         "//pipes",
         "//ranks",
         "//settings",
-        "//wire",
         "@rattle//library/std",
     ],
 )

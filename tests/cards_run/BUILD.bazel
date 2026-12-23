@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Asks the package `cards`, for tests of the mover. The engine doesn't have it.
+rattle_binary(
+    name = "cards_run",
+    deps = [
+        "//cards",
+        "//wire",
+        "@rattle//library/std",
+    ],
+)

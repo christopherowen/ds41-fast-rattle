@@ -105,6 +105,10 @@
 =>
         _ if i > HELPERS => count / LINE * LINE,
 ----
-                for (key, rail) in slab.keys.into_iter().zip(rails) {
+            *key = direct.register(slab)?;
+        }
+        Ok(keys)
 =>
-                for (key, rail) in [slab.keys[0]; 2].into_iter().zip(rails) {
+            *key = direct.register(slab)?;
+        }
+        Ok([keys[0]; 2])

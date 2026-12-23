@@ -6,34 +6,25 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
-use cards::Rails;
+use cards::{Rails, What};
 use crew::follower::Follower;
 use links::clock::{self, SECOND};
-use links::meet::{self, Home, Started};
+use links::meet::Started;
 use links::star::Links;
 use pipes::Pipes;
 use ranks::follow::{self, End};
 use ranks::ring::{self, Apart};
+use ranks::start;
 use settings::{Settings, Why};
 use std::env;
 use std::io;
 use std::vec::Vec;
-use wire::agreement::{Agreement, HAS_WHOLE_EMBEDDING};
-use wire::handshake::{Greeting, Transport};
 
 const PIPES: Pipes = Pipes { orders: 3, answers: 4 };
-const RANKS: u32 = 4;
-/// How many layers have their weights.
-const LAYERS: u32 = 40;
-/// The program's own version of what the ranks say to each other.
-const VERSION: u32 = 1;
-/// No pass that writes text has more rows.
-const ROWS: u16 = 512;
-/// What a slab of 2,048 pages needs at most: 22,784 bytes a page, and a granule of 2 MiB at each end of both buffers.
-pub const SLAB_BYTES: u64 = 2048 * 22_784 + 4 * 2_097_152;
-
-/// How long the ranks wait for each other at the start, and for the network cards of all.
+/// How long the ranks wait for each other at the start.
 const MEETING: u64 = 120 * SECOND;
+/// How long a mover may take for each step until its network cards are connected.
+const CARDS: u64 = 60 * SECOND;
 /// How long the rest of a message may take once it has begun.
 const MESSAGE: u64 = 10 * SECOND;
 
@@ -62,30 +53,18 @@ fn main() -> u8
     let Some(links) = meet(&settings) else {
         return 1;
     };
+    if links.rank() == 0 {
+        say(&[b"the program for rank 0 isn't written yet"]);
+        return 1;
+    }
     follow_all(&settings, links)
 }
 
-/// Meets the other ranks, which have to run the same program with the same settings.
+/// Meets the other ranks, which have to run the same programs with the same settings.
 fn meet(settings: &Settings) -> Option<Links>
     always io { ⊤ }
 {
-    let greeting = Greeting { transport: Transport::Roce, rank: settings.rank, ranks: RANKS, layers: LAYERS };
-    let home = Home { job: settings.job, greeting, address: settings.leader.address, port: settings.leader.port };
-    let own = Agreement {
-        version: VERSION,
-        ranks: 4,
-        slots: (settings.slots % 256) as u8,
-        rows: ROWS,
-        context: settings.longest,
-        pool_tokens: settings.tokens,
-        flags: HAS_WHOLE_EMBEDDING,
-        table_layout: settings.table,
-        pack: settings.weights,
-        guide: 0,
-        binary: settings.build,
-        table: settings.table,
-    };
-    match meet::start(&home, &own, after(MEETING)) {
+    match start::meet(settings, after(MEETING)) {
         Started::Ready(links) => Some(links),
         Started::Differ(problems) => {
             for problem in problems.as_slice() {
@@ -102,16 +81,17 @@ fn meet(settings: &Settings) -> Option<Links>
 
 /// What a rank other than 0 does.
 fn follow_all(settings: &Settings, links: Links) -> u8
+    requires worker { links.old.rank ≡ 0 → ⊥ }
     always io { ⊤ }
 {
     let mut links = links;
-    let mut follower = Follower::new(settings.rank, copy(settings.pack.as_slice()), SLAB_BYTES, settings.floor as u64);
+    let mut follower = Follower::new(settings.rank, copy(settings.pack.as_slice()), start::SLAB_BYTES, settings.floor as u64);
     let end = follow::run(&mut links, PIPES, &mut follower, MESSAGE, true);
     let End::Loaded = end else {
         return over(end);
     };
     let rails = Rails { first: copy(settings.card.as_slice()), second: copy(settings.other_card.as_slice()), index: settings.index };
-    if let Err(apart) = ring::connect(&mut links, PIPES, &rails, settings.cpu, after(MEETING)) {
+    if let Err(apart) = ring::connect(&mut links, PIPES, &rails, settings.cpu, CARDS) {
         tell(&apart);
         return 1;
     }
@@ -136,11 +116,13 @@ fn tell(apart: &Apart)
 {
     match apart {
         Apart::Names => say(&[b"no network cards have such names"]),
-        Apart::NoMover => say(&[b"the mover is gone, or it failed"]),
         Apart::NoLinks => say(&[b"a rank is gone"]),
         Apart::Trouble(troubles) => {
             for trouble in troubles.as_slice() {
-                say(&[b"the network cards of rank ", digit(trouble.rank as usize).as_slice(), b" don't fit"]);
+                say(&[b"the network cards of rank ", digit(trouble.rank as usize).as_slice(), match trouble.what {
+                    What::Failed => b" can't be used",
+                    _ => b" don't fit to the others",
+                }]);
             }
         }
     }

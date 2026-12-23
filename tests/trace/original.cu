@@ -66,6 +66,23 @@ extern "C" FILE* fopen(const char* path, const char* mode) {
     return next(std::strcmp(path, "/proc/meminfo") ? path : memory(), mode);
 }
 
+// With `mesh.cu` the hooks that work on a stream are those of ds41-fast. The others ask the hosts of the other ranks.
+Tp4CommHooks real_ring(int rank) __attribute__((weak));
+static Tp4CommHooks with_ring(Tp4CommHooks hooks, int rank) {
+    if (!real_ring) return hooks;
+    auto real = real_ring(rank);
+    real.allreduce_argmax = hooks.allreduce_argmax;
+    real.allgather_host_small = hooks.allgather_host_small;
+    real.vote_bool = hooks.vote_bool;
+    real.check_queued_fault = hooks.check_queued_fault;
+    real.check_fault = hooks.check_fault;
+    real.probe_fault = hooks.probe_fault;
+    real.check_fault_joined = hooks.check_fault_joined;
+    real.poison_ring = hooks.poison_ring;
+    real.abort_transport = hooks.abort_transport;
+    return real;
+}
+
 static Ds41Tp4Runtime rt;
 static std::string error;
 
@@ -306,7 +323,7 @@ int main(int argc, char** argv) {
     config.max_batch_tokens = 16384;
     config.min_free_ram_mib = 3072;
     config.decode_max_m = conc_unify::decode_max_m(std::getenv("DS41_DECODE_MAX_M"));
-    static auto hooks = trace::hooks(rank);
+    static auto hooks = with_ring(trace::hooks(rank), rank);
     static auto engram = trace::engram();
     need(rt.init(&weights, config, hooks, engram, &error), "init");
     rt.set_vision_enabled(true);
@@ -412,6 +429,8 @@ int main(int argc, char** argv) {
     run("fork_whole", [] { branch({0, 4}, {3, 1}, 0, 3); });
     run("fork_second", [] { branch({1, 3}, {1, 1}, 1, 1); });
     run("fork_nothing", [] { branch({2}, {2}, -1, 1); });
+    // Between 2561 and 4095 rows the first step of the experts has a kernel that no other prompt here needs.
+    run("prefill_3000", [] { prefill(50, 3000, 16384); });
     phase("stop");
     rt.destroy();
     trace_write(argv[2]);

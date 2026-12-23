@@ -40,6 +40,36 @@ all ranks have the same slabs again. `ranks` has the loops around it, `guide` fo
 contract is about the bytes in the pipe to a rank's mover: at every moment they are a front of the orders that `crew` gives
 it. `pipes` has the calls for that.
 
+## How the ranks connect
+
+The movers send their bytes by RDMA, but none of them opens a socket, and none decides whether the four fit together. Each
+engine does the same after its mover's answer to `Load`, in `ranks::ring`. All words of a message count here, also the first two.
+
+```
+let mut meeting = cards::Meeting::new(cpu);             // DS41_PIN_CPU, as ds41-fast reads it
+let mut order = cards::open(&rails)?;                   // DS41_VERBS. Nothing if these aren't names of two cards
+loop {
+    // Write `order` to the mover. `cards::front` finds the answer in the bytes from its pipe.
+    // If the mover ends or is silent, `answer` is empty. The others have to hear of that too.
+    let told = meeting.tell(answer);
+    let all = links.gather(told, deadline)?;            // each rank tells as many words, whatever its mover said
+    match meeting.hear(all) {
+        Step::Give(next) => order = next,
+        Step::Ready { messages } => break,              // from here on rank 0 gives the orders
+        Step::Stop(troubles) => return,                 // the same list on all ranks
+    }
+}
+```
+
+| | The mover gets | It answers with | Then all ranks look |
+| :--- | :--- | :--- | :--- |
+| 1 | `Open`: which two network cards, and which address of theirs | `Opened`: its addresses, keys and sizes | that each says the rank that it is, that the slabs have the same layout, that all cut what they send at the same places, and that no two have the same address |
+| 2 | `Connect`: what all four said | `Connected`: which ranks it can exchange messages with | whether every rank can with every other one. Else none uses messages |
+| 3 | `Start`: whether there are messages, and the CPU of its main thread | `Started`, once it has heard from all others over the ring | nothing more |
+
+All ranks hear the same words and decide by the same function, `hears` in `cards/specs`. So they are always at the same step,
+and if one can't go on, all stop, with the same reasons. `cards/proofs/Together.antt` has what follows from that.
+
 ## What an engine knows
 
 `drive` is a machine without any system calls. It gets events, and gives orders and what the requests get. It is written
@@ -131,6 +161,7 @@ at most one answer for each request that it sent.
 
 ## Programs
 
+- `engine` on all ranks: `ranks::start` until they have met, and `ranks::ring` after the first order, which is `Load`.
 - `engine` on rank 0: `desk`, `drive`, `ranks::guide`, and the loop around `ppoll`. (Not written.)
 - `engine` on ranks 1 to 3: `links`, and the loop of `ranks::follow`. An order is checked with `orders::order_of`, passed on,
   and its answer sent back.

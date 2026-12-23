@@ -9,6 +9,8 @@
 
 pub mod follow;
 pub mod guide;
+pub mod ring;
+pub mod start;
 
 ghost { from Rattle.links.specs.Silent use Silent };
 ghost { from Rattle.std.specs.System.Io use Own };

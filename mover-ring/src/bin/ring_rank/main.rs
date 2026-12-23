@@ -4,11 +4,15 @@
 //! Only what a GPU does is written here: fill a slot, raise the flag, wait for the others' flags, and read. Each result
 //! is compared with plain arithmetic on what all ranks sent, which anybody can compute.
 
+mod net;
+mod sockets;
+
 use mover_ring::error::Result;
 use mover_ring::hosts::{Candidate, ENTRY, ROW};
 use mover_ring::layout::{Flag, fault, reached, slot_of};
-use mover_ring::mesh::{Addresses, Mesh};
+use mover_ring::mesh::Mesh;
 use mover_ring::slab::{Slab, is_up};
+use sockets::Addresses;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::net::Ipv4Addr;
@@ -405,7 +409,7 @@ fn run() {
     let known = Known { me: u64::from(me), seed };
     let addresses = Addresses { ranks: [Ipv4Addr::LOCALHOST; 4], port };
     let slab = known.need(Slab::ordinary(me));
-    let mut mesh = known.need(Mesh::connect(me, &addresses, 43, slab, None));
+    let (mut mesh, sockets) = known.need(sockets::connect(me, &addresses, 43, slab));
     let slab = mesh.slab().clone();
     let mut gpu = Gpu { known, slab: &slab, pending: VecDeque::new(), spent: RefCell::default(), order: seed };
     let mut number = 0;
@@ -432,7 +436,7 @@ fn run() {
     }
     known.need(mesh.hosts(|hosts| hosts.small(&1u64.to_le_bytes())));
     known.need(mesh.drain());
-    known.need(mesh.sockets().meet(Instant::now() + Duration::from_secs(20)));
+    known.need(sockets.meet(Instant::now() + Duration::from_secs(20)));
     let counts = mesh.counts();
     assert!(reached(counts.operations, slab.control().begun.load(Relaxed)));
     drop(mesh.close());

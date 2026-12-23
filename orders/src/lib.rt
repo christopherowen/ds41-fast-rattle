@@ -565,7 +565,7 @@ fn bytes_after(bytes: &[u8], count: usize) -> &[u8]
 
 /// Text as a count of bytes, and then its bytes, four in a word. The last word is filled up with zeros.
 #[total]
-fn push_text(words: &mut Vec<u32>, text: &[u8])
+pub fn push_text(words: &mut Vec<u32>, text: &[u8])
     requires { short (length text.now) ≡ true }
     ensures { words.new ≡ words.old ++ text_words text.now }
 {

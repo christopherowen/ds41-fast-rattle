@@ -98,6 +98,13 @@ Not in it yet:
   ranks could disagree on. A pass costs a message of about 70 words in the tests. How that grows with real prompts, and
   what it costs next to the C++, hasn't been measured.
 - **`reads`, a read outside of the buffer.** It is refused with the alignment. In the C++ the reader checks that apart.
+- **`cards`, ranks with other settings.** From which size on both rails are used, up to which size something is sent in one
+  phase, and the layout of the slab have to be the same on all ranks, or none starts. The C++ takes the most careful value
+  of all ranks, or goes without RDMA from slab to slab, and only says so in the log.
+- **`cards`, a rank without a ring.** All ranks stop, and say which one it is. In the C++ a rank without its slab or its
+  thread only warns, and all ranks then use a slower way through the hosts.
+- **`cards`, the names of the network cards.** Both have to be given, they have to differ, and both use the same index of an
+  address. The C++ uses one card for both rails if only one is given, and ignores a second index.
 - **`rounds`, sums of fewer than 16 numbers.** They are refused. The engine never asks for so few, because its rule
   (`select_ring_direct_mode`) then lets each GPU add up all numbers itself.
 - **`rounds`, operations that nobody asks for.** 2, 5, 9 and 13 are refused, and so are two waves that split the 5,120

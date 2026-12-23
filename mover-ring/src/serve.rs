@@ -111,7 +111,7 @@ impl Server {
             if reached(self.seen.last.load(Acquire), begun) && self.seen.pending.load(Acquire) == 0 {
                 return Ok(());
             }
-            crate::check!(self.slab.fault() == fault::NONE, "the ring has stopped: fault {}", self.slab.fault());
+            self.slab.is_well()?;
             crate::check!(patience.lasts(), "the ring didn't finish in time");
             crate::check!(
                 self.thread.as_ref().is_some_and(|thread| !thread.is_finished()),
@@ -469,6 +469,7 @@ impl Worker {
 
     fn say(&self, error: &Error) -> u32 {
         eprintln!("rank {}: {error}", self.me);
+        self.slab.note(error.0.clone());
         fault::NETWORK
     }
 

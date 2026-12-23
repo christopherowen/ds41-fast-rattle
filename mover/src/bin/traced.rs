@@ -1,24 +1,32 @@
 //! Runs parts of the mover with the stand-ins of `tests/trace` in place of the GPU, and writes what it asked of CUDA:
 //! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work.
+//!
+//! With a folder in `TRACE_RING`, it has the real ring. Then four of these run at the same time, each with its `RANK`.
 
 use cuda_core::DeviceBuffer;
 use ds41_ring::state::{BALANCE, op};
+use mover::cards;
 use mover::check;
+use mover::cluster::Cluster;
 use mover::device::{Device, Named, Stream};
 use mover::engram::fours::{Four, IMAGE};
 use mover::engram::store::Store;
 use mover::error::{Error, Result, leave_out_what_is_missing};
+use mover::kernels::Kernels;
 use mover::memory::{Read, Write};
 use mover::model::{HIDDEN, LAYERS, PAGE};
 use mover::mover::Mover;
 use mover::orders::{Answer, Asked, Branch, Cut, Drafting, Order, Sample, Sampling};
 use mover::pipe::Obey;
-use mover::ring::{DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Then, Way};
+use mover::ring::{Band, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Then, Way};
 use mover::work::{Copied, Kind, Rows, Tables, Work};
+use mover_ring::link::Cards;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// The other three ranks, as `hooks.hpp` has them: a call leaves its name and what it was given.
 struct Told {
@@ -104,7 +112,11 @@ impl Ring for Told {
         meanwhile.map_or(Ok(()), |run| run(on))
     }
 
-    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>, meanwhile: Meanwhile<'_>) -> Result<()> {
+    fn wait_for_parts(&self, on: &Stream, _rows: usize, _sent: Sent) -> Result<()> {
+        self.tell(Some(on), "sum_mix_wait", &[])
+    }
+
+    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
         let mut said = vec![
             At(rows.streams.cu_deviceptr()), At(rows.shares.cu_deviceptr()), At(rows.crossed.cu_deviceptr()),
             At(rows.weighed.cu_deviceptr()), At(rows.norm.cu_deviceptr()), At(rows.next.cu_deviceptr()),
@@ -117,8 +129,7 @@ impl Ring for Told {
             Sent::Waves { halves } => { said.push(Number(halves.into())); "wave_sum_mix" }
             Sent::TwoWaves => "two_waves_sum_mix",
         };
-        self.tell(Some(on), name, &said)?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.tell(Some(on), name, &said)
     }
 
     fn wait_for_draft(&self, on: &Stream, _values: usize, _way: Way) -> Result<()> {
@@ -158,6 +169,51 @@ impl Ring for Told {
         check!(all.len().is_multiple_of(4), "quarters of {} bytes", all.len());
         let at = At(all.cu_deviceptr());
         self.tell(Some(on), "gather", &[at, at, Number(all.len() as u64 / 4)])
+    }
+
+    fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
+        check!(all.len() == 4 * own.len(), "quarters of {} bytes for {}", own.len(), all.len());
+        let said = [At(own.cu_deviceptr()), At(all.cu_deviceptr()), Number(own.len() as u64)];
+        self.tell(Some(on), "gather", &said)
+    }
+
+    fn reserve_band(&self, on: &Stream, band: Band, own: &mut Write<'_, f32>) -> Result<()> {
+        check!(own.len() == band.values, "{} own values of a band of {}", own.len(), band.values);
+        let [at, ranks] = [band.at, band.ranks].map(|number| Number(number.into()));
+        let [values, empty, empties] = [band.values, band.empty, band.empties].map(|number| Number(number as u64));
+        let said = [at, values, empty, empties, At(own.cu_deviceptr()), ranks, Number(band.ahead)];
+        self.tell(Some(on), "w2_reserve", &said)
+    }
+
+    fn send_band(&self, on: &Stream, values: usize, at: u32) -> Result<()> {
+        self.tell(Some(on), "w2_send", &[Number(values as u64), Number(at.into())])
+    }
+
+    fn sum_band(
+        &self, on: &Stream, own: &Read<'_, f32>, values: usize, to: &mut Write<'_, u16>, columns: Columns,
+    ) -> Result<()> {
+        check!(own.len() == values, "{} own values of a band of {values}", own.len());
+        let second = match columns.split * columns.row {
+            0 => Number(0),
+            numbers => At(to.cu_deviceptr() + 2 * numbers as u64),
+        };
+        let mut said = vec![At(own.cu_deviceptr()), At(to.cu_deviceptr()), second];
+        let numbers = [values, columns.row, columns.count, columns.from, columns.split, columns.lag as usize];
+        said.extend(numbers.map(|number| Number(number as u64)));
+        self.tell(Some(on), "w2_sum", &said)
+    }
+
+    fn send_band_in(&self, on: &Stream, values: usize, at: u32, slot: usize) -> Result<()> {
+        self.tell(Some(on), "w2_send_band", &[Number(values as u64), Number(at.into()), Number(slot as u64)])
+    }
+
+    fn sum_band_in(
+        &self, on: &Stream, own: &Read<'_, f32>, to: &mut Write<'_, u16>, columns: Columns, slot: usize,
+    ) -> Result<()> {
+        let mut said = vec![At(own.cu_deviceptr()), At(to.cu_deviceptr()), Number(0)];
+        let numbers = [own.len(), columns.row, columns.count, columns.from, columns.split, slot];
+        said.extend(numbers.map(|number| Number(number as u64)));
+        self.tell(Some(on), "w2_sum_band", &said)
     }
 
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
@@ -359,6 +415,31 @@ impl Engine {
         Ok(())
     }
 
+    /// A long prompt stops between two layers, and its request is cancelled before it has ended. In ds41-fast the pass
+    /// itself fails then, so there is nothing to compare, but that each order is taken or refused.
+    fn given_up(&mut self) -> Result<()> {
+        self.phase("given_up");
+        self.reset(&[9])?;
+        let mut work = self.work(Kind::Prompt, &[(9, 0, 9000)]);
+        (work.from, work.to) = (0, 5);
+        self.run(&work, ROWS, SAMPLE)?;
+        // Another slot goes on, and is cut, and the chunk isn't touched.
+        let other = self.length(8);
+        let beside = self.work(Kind::Decode, &[(8, other, 1)]);
+        self.run(&beside, 0, SAMPLE)?;
+        let experts = self.order(Order::Experts)?;
+        check!(matches!(&experts, Answer::Experts(of) if of.len() == 12), "{experts:?} for the experts of one row");
+        self.order(Order::Cut { slots: vec![Cut { slot: 8, length: other as u32 + 1, rows: 1 }] })?;
+        (work.from, work.to) = (5, 12);
+        self.run(&work, ROWS, SAMPLE)?;
+        self.order(Order::Cut { slots: vec![Cut { slot: 9, length: 0, rows: 0 }] })?;
+        self.go_back(9, 0);
+        self.prompt(3, 1000)?;
+        (work.from, work.to) = (12, 40);
+        check!(self.run(&work, ROWS, SAMPLE).is_err(), "a chunk goes on that was given up");
+        Ok(())
+    }
+
     /// A pass over so many rows, up to six for each slot.
     fn wide(&mut self, count: usize, sample: Sample) -> Result<()> {
         let of = |slot: usize| (slot as u32, self.length(slot as u32), (count - slot * 6).min(6));
@@ -537,17 +618,55 @@ fn text(text: &str) -> CString {
     CString::new(text).expect("names have no zeros")
 }
 
+/// The real ring, connected with those of three other processes like this one.
+fn real(device: &Device, kernels: &Rc<Kernels>, rank: u32, folder: &Path) -> Result<Cluster> {
+    let ring = Cluster::new(device, kernels, rank)?;
+    let names = ["rocep1s0f0", "roceP2p1s0f0"].map(String::from);
+    let cards::Answer::Opened(own) = ring.meet(cards::Order::Open(Cards { gid: 3, names }))? else {
+        return Err(Error::new("the ring has no addresses"));
+    };
+    let told = through(folder, rank, "offer", &cards::Answer::Opened(own).words())?;
+    ring.meet(cards::Order::read(34, &told)?)?;
+    ring.meet(cards::Order::Start { messages: true, cpu: None })?;
+    Ok(ring)
+}
+
+/// Exchanges words with three other processes like this one, by files. It returns those of all ranks, in their order.
+fn through(folder: &Path, rank: u32, what: &str, own: &[u32]) -> Result<Vec<u32>> {
+    let failed = |error: std::io::Error| Error::new(format!("{}: {error}", folder.display()));
+    let bytes: Vec<u8> = own.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let (whole, part) = (|rank| folder.join(format!("{what}.{rank}")), folder.join(format!("{what}.{rank}.part")));
+    std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, whole(rank))).map_err(failed)?;
+    let (mut all, start) = (Vec::new(), Instant::now());
+    for rank in 0..4 {
+        while !whole(rank).exists() {
+            check!(start.elapsed().as_secs() < 300, "rank {rank} says nothing");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let bytes = std::fs::read(whole(rank)).map_err(failed)?;
+        all.extend(bytes.chunks_exact(4).map(|word| u32::from_le_bytes(word.try_into().expect("four bytes"))));
+    }
+    Ok(all)
+}
+
 fn run(recorder: Recorder, pack: &str) -> Result<()> {
     leave_out_what_is_missing();
     let names = Rc::new(move |what, name: &str| recorder.named(what, name));
-    let connect = Box::new(move |device: &Device| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
-        recorder.phase("start");
-        let told = Rc::new(Told::new(recorder, device)?);
-        Ok((told.clone(), told))
-    });
+    let folder = std::env::var("TRACE_RING").ok().filter(|folder| !folder.is_empty()).map(PathBuf::from);
+    let rank = std::env::var("RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
+    let connect = Box::new(
+        move |device: &Device, kernels: &Rc<Kernels>, rank: u32| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
+            recorder.phase("start");
+            let told = Rc::new(Told::new(recorder, device)?);
+            match folder {
+                Some(folder) => Ok((Rc::new(real(device, kernels, rank, &folder)?), told)),
+                None => Ok((told.clone(), told)),
+            }
+        },
+    );
     let mut all = Engine::new(recorder, Mover::new(Some(names), connect));
     all.phase("load");
-    all.order(Order::Load { rank: 0, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
+    all.order(Order::Load { rank, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
     all.order(Order::Map { slabs: vec![0, 1, 2, 3] })?;
     all.phase("warm");
     all.order(Order::Warm)?;
@@ -644,6 +763,9 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         all.phase(name);
         all.branch(branches, ends)?;
     }
+    all.phase("prefill_3000");
+    all.prompt(50, 3000)?;
+    all.given_up()?;
     all.phase("stop");
     all.order(Order::Stop)?;
     Ok(())
