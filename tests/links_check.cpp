@@ -82,6 +82,7 @@ struct Rank {
     pid_t pid = 0;
     int in = -1, out = -1;
     double deadline = 0;
+    bool is_halted = false;
 };
 
 static const char *program;
@@ -98,7 +99,7 @@ static Rank begin() {
     }
     close(in[0]);
     close(out[1]);
-    return Rank{pid, in[1], out[0], 0};
+    return Rank{pid, in[1], out[0], 0, false};
 }
 
 static void end(Rank &rank) {
@@ -142,7 +143,7 @@ static std::optional<List> answer(Rank &rank) {
         have += count;
         if (have == 4 && words.size() == 1) words.resize(1 + (size_t)words[0]);
     }
-    latest = std::max(latest, now_ms() - rank.deadline);
+    if (!rank.is_halted) latest = std::max(latest, now_ms() - rank.deadline);
     return List(words.begin() + 1, words.end());
 }
 
@@ -558,6 +559,7 @@ static void halted() {
     c.all_start(10000, 10);
     int victim = below(kRanks);
     pid_t pid = c.ranks[victim].pid;
+    c.ranks[victim].is_halted = true;
     bad_rounds(c, 250, [&](Cluster &c, std::vector<int> &) {
         kill(pid, SIGSTOP);
         // It goes on later than all deadlines.
