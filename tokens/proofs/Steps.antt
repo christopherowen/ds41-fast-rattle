@@ -1,10 +1,17 @@
--- One step of a loop that adds to a list what each item gives.
+-- Lemmas that loops and copies need in more than one place.
 
 from RattleGenerated.Prelude use ThisTarget
 mod Steps {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Clone use AreClones, Equal, all_equal, same
 from std.List use List, append_assoc, ◌++◌
 from std.Path use ap, ◌∙◌, ◌≡◌
 
+-- One step of a loop that adds to a list what each item gives.
 pub grown : {A : Type 0} (out more rest : List A) {new whole : List A}
     → new ≡ out ++ more → out ++ (more ++ rest) ≡ whole → new ++ rest ≡ whole
 grown out more rest is same = ap (λ it. it ++ rest) is ∙ append_assoc out more rest ∙ same
+
+-- A copy of a list of numbers is the same list.
+pub copied : {one other : List ℕ} → AreClones Equal one other → other ≡ one
+copied are = all_equal same _ _ are

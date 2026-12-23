@@ -139,11 +139,11 @@ impl Texts {
 #[derive(Drop)]
 pub struct Vocabulary {
     /// By ID.
-    names: Vec<Name>,
-    specials: Vec<Listed>,
+    pub(crate) names: Vec<Name>,
+    pub(crate) specials: Vec<Listed>,
     /// The token of each byte.
-    starts: Vec<u32>,
-    merges: Merges,
+    pub(crate) starts: Vec<u32>,
+    pub(crate) merges: Merges,
     ghost whole: { Whole names specials starts merges },
 }
 

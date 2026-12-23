@@ -4,8 +4,7 @@ from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, drop_next, same_or_not, take_next
 from Rattle.tokens.crate.proofs.Alphabet {𝓁} use bytes-append, there-and-back
 use Rattle.tokens.crate.needs {𝓁} as goal
-from Rattle.core.specs.Traits.Clone use AreClones, Equal, all_equal
-from Rattle.core.specs.Traits.Clone use same as same_item
+from Rattle.tokens.crate.proofs.Steps {𝓁} use copied
 from Rattle.tokens.specs.Alphabet use bytes_of, letter_of
 from Rattle.tokens.specs.Vocabulary use Holds, Joins, Whole, and_then, find, hash, if_some, known, merge_of, merges_of, named, or_wrong, place_of, placed, put, resolve, same, starts_of, text_at, with_merges, with_special, with_specials, with_starts, with_text, with_texts
 from Rattle.tokens.types use
@@ -116,9 +115,6 @@ vocabulary-impl-Texts-add-returns it list holds =
       ]
 
 -- ## Names
-
-copied : {one other : List ℕ} → AreClones Equal one other → other ≡ one
-copied are = all_equal same_item _ _ are
 
 -- Out of the list, all are free.
 known-past : (names : List Name) (id : ℕ) → length names ≤ id → known names id ≡ Free

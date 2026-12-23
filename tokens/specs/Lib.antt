@@ -8,3 +8,4 @@ pub mod Table
 pub mod Tree
 pub mod Utf8
 pub mod Vocabulary
+pub mod Words

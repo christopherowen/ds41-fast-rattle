@@ -12,3 +12,4 @@ mod split;
 mod tree;
 mod utf8;
 pub mod vocabulary;
+mod words;

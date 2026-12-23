@@ -1,0 +1,70 @@
+//! The tokens of a text.
+//!
+//! Ports of `encode_literal_bpe_serial` and `encode_chunk_bpe`.
+
+ghost { from Rattle.tokens.specs.Kinds use kind };
+ghost { from Rattle.tokens.specs.Words use text_tokens, token_of, word_tokens };
+ghost { from std.List use map, ◌++◌ };
+
+use crate::kinds::kind_of;
+use crate::split::piece;
+use crate::tree::join_many;
+use crate::utf8::characters;
+use crate::vocabulary::Vocabulary;
+use std::string::String;
+use std::vec::Vec;
+
+#[total]
+fn kinds_of(codes: &[char]) -> Vec<u32>
+    ensures { result ≡ map kind codes.now }
+{
+    let mut kinds = Vec::new();
+    let mut at = 0;
+    while at < codes.len() {
+        kinds.push(kind_of(codes[at] as u32));
+        at += 1;
+    }
+    kinds
+}
+
+impl Vocabulary {
+    #[total]
+    fn push_word(&self, word: &[char], tokens: &mut Vec<u32>)
+        ensures { tokens.new ≡ tokens.old ++ word_tokens self.now word.now }
+    {
+        let mut spelled = String::new();
+        let mut at = 0;
+        while at < word.len() {
+            spelled.push(word[at]);
+            at += 1;
+        }
+        let bytes = spelled.as_bytes();
+        let mut some = Vec::new();
+        let mut next = 0;
+        while next < bytes.len() {
+            some.push(self.starts[bytes[next] as usize]);
+            next += 1;
+        }
+        if some.len() <= 32 {
+            self.merges.join_few(&mut some);
+        } else {
+            join_many(&self.merges, &mut some);
+        }
+        tokens.extend_from_slice(&some);
+    }
+
+    /// Adds the tokens of a text. None of them is special, whatever the text says.
+    #[total]
+    pub fn push_text(&self, text: &[u8], tokens: &mut Vec<u32>)
+        ensures { tokens.new ≡ tokens.old ++ text_tokens self.now text.now }
+    {
+        let codes = characters(text);
+        let kinds = kinds_of(&codes);
+        let mut at = 0;
+        while at < codes.len() {
+            let len = piece(&kinds[at..]);
+            self.push_word(&codes[at..at + len], tokens);
+            at += len;
+        }
+    }
+}

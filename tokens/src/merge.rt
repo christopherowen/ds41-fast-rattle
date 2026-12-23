@@ -135,7 +135,7 @@ impl Merges {
 
     /// Joins the tokens of a short piece. The time grows with the square of their number.
     #[total]
-    fn join_few(&self, tokens: &mut Vec<u32>)
+    pub(crate) fn join_few(&self, tokens: &mut Vec<u32>)
         ensures { tokens.new ≡ encoded self.now tokens.old }
     {
         while let Some((at, token)) = self.next(tokens) {
