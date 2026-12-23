@@ -96,6 +96,15 @@ pub fn own(form: Form, rank: usize, first: usize, end: usize) -> Range<usize> {
     }
 }
 
+/// How many of a long prompt's rows are in the first of its two batches: about half of them, in whole tiles of the
+/// products. From 12,288 rows on it gets more, so that its own work covers the time in which the network brings what
+/// the experts of the second one need. `compute_microbatch_split` and `compute_h16_asymmetric_split`.
+pub fn first_batch(rows: usize) -> usize {
+    const TILE: usize = 128;
+    let first = if rows < 12288 { rows / 2 + TILE / 2 } else { rows * 563 / 1000 };
+    first / TILE * TILE
+}
+
 /// How many tokens at the end of a prompt go into a layer. As many come out as go into the next one.
 /// `ced_exact_win_tail_for_layer` and `ced_exact_compute_tail_for_layer`.
 fn tail(layer: usize) -> usize {
@@ -158,6 +167,12 @@ pub fn plan(kind: Kind, rows: usize, after: Option<usize>) -> Result<Vec<Halves>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_prompt_has_two_batches() {
+        let rows = [7168, 7232, 7296, 9000, 12287, 12288, 16384];
+        assert_eq!(rows.map(super::first_batch), [3584, 3584, 3712, 4480, 6144, 6912, 9216]);
+    }
+
     use super::*;
     use Form::*;
 

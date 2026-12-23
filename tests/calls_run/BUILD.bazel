@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Reads answers of the model for tests/calls_diff.rs. The engine doesn't have it.
+rattle_binary(
+    name = "calls_run",
+    deps = [
+        "//calls",
+        "@rattle//library/std",
+    ],
+)

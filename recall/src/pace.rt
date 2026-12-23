@@ -1,0 +1,84 @@
+//! How fast to write, so that the engine's own work doesn't wait for the disk. All times are in nanoseconds.
+
+ghost { from Rattle.recall.specs.Pace use Run, act, as_long_as, next_due };
+
+/// An engine that did something less than 200 ms ago is busy.
+pub const BUSY: u64 = 200_000_000;
+/// Time that wasn't used is made up for, but at most 5 ms of it.
+pub const CREDIT: u64 = 5_000_000;
+
+/// In bytes per second.
+#[derive(Clone, Copy)]
+pub struct Speeds {
+    pub idle: u64,
+    /// While the engine is busy. 0 is not at all.
+    pub busy: u64,
+}
+
+/// What the engine is doing.
+#[derive(Clone, Copy)]
+pub struct Work {
+    /// When it did something last.
+    pub last: u64,
+    /// A record is being read.
+    pub paused: bool,
+    /// The engine is about to end, so nothing has to wait.
+    pub fast: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Act {
+    /// Write so many bytes now.
+    Write(u32),
+    /// Ask again at this time.
+    Wait(u64),
+}
+
+#[derive(Clone, Copy)]
+pub struct Pace {
+    /// Nothing is written before this time.
+    pub due: u64,
+}
+
+impl Pace {
+    /// `Writer::pace`, for the rest of a block: `left` bytes.
+    #[total]
+    pub fn next(&mut self, now: u64, left: u32, speeds: Speeds, work: Work) -> Act
+        requires { (0 < left) × (left ≤ 1048576) }
+        requires early { (now < 2 ^ 62) × (self.old.due < 2 ^ 63) }
+        ensures { result ≡ act self.old.due now left speeds work }
+        ensures due { self.new.due ≡ next_due self.old.due now left speeds work }
+        ensures early { self.new.due < 2 ^ 63 }
+        ensures rate {
+            (speed first due bytes : ℕ) → 0 < speed → Run speed first due bytes
+                → bytes * 1000000000 ≤ speed * (due + 5000000 - first)
+        }
+    {
+        let busy = now < work.last || now - work.last < BUSY;
+        if work.fast && !work.paused {
+            self.due = now;
+            return Act::Write(left);
+        }
+        if work.paused || (busy && speeds.busy == 0) {
+            return Act::Wait(now + 20_000_000);
+        }
+        if now < self.due {
+            return Act::Wait(if self.due < now + 100_000_000 { self.due } else { now + 100_000_000 });
+        }
+        let piece = if busy && 131_072 < left { 131_072 } else { left };
+        let from = if self.due + CREDIT < now { now - CREDIT } else { self.due };
+        self.due = from + as_long_as(piece, if busy { speeds.busy } else { speeds.idle });
+        Act::Write(piece)
+    }
+}
+
+/// How long so many bytes take, rounded up.
+#[total]
+fn as_long_as(bytes: u32, speed: u64) -> u64
+    requires { bytes ≤ 1048576 }
+    ensures { result ≡ as_long_as bytes speed }
+{
+    let speed = if speed == 0 { 1 } else { speed };
+    let whole = bytes as u64 * 1_000_000_000;
+    if whole % speed == 0 { whole / speed } else { whole / speed + 1 }
+}

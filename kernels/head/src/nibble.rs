@@ -9,7 +9,7 @@ use cuda_device::bf16x2::Bf16x2;
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, float, kernel, launch_bounds, launch_contract, thread, warp, wmma,
 };
-use ds41_common::put;
+use ds41_common::{Grid, put};
 
 /// 16 bytes in a token's row of a plane, and words in a row of X.
 const PLANE: usize = WIDTH / 32;
@@ -155,7 +155,7 @@ pub mod multiply_planes {
         logits.len() == rows * scales.len(),
     ))]
     pub fn multiply_planes(
-        x: &[u128], high: &[u128], low: &[u128], scales: &[f32], mut logits: DisjointSlice<f32>, rows: u32,
+        x: &[u128], high: &[u128], low: &[u128], scales: &[f32], mut logits: DisjointSlice<f32, Grid>, rows: u32,
     ) {
         static mut BOARD: SharedArray<u128, 1280, 16> = SharedArray::UNINIT;
         let _ = launch;

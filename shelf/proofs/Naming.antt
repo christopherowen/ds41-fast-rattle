@@ -1,0 +1,175 @@
+-- What holds of the places and marks still holds when one of them changes.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Naming ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.shelf.crate.proofs.Owning use place-here, place-other
+from Rattle.shelf.specs.Calls use blocks_of, is_describing, is_full, is_working_on, mark_at, place_at, what_of
+from Rattle.shelf.specs.Sane use Before, Fits, Named, Next, Owned, Sane, Settled, Suits, Working
+from Rattle.shelf.types use
+    Bits, Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Entry, Held, Idle, Job, Kept, Mark, Owner, Place,
+    Progress, Record, Same, Sealing, Stage, Stale, Step, Stored, Sync, Usage, Writing, Zero
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub mark-here : (marks : List Mark) (entry : ℕ) (mark : Mark) → entry < length marks
+    → mark_at entry (set marks entry mark) ≡ mark
+mark-here marks entry mark inside = get_or-set_same marks entry mark Clean inside
+
+pub mark-other : (marks : List Mark) (entry other : ℕ) (mark : Mark) → other ≢ entry
+    → mark_at other (set marks entry mark) ≡ mark_at other marks
+mark-other marks entry other mark differs = get_or-set-ne marks entry other mark Clean λ same. differs (sym same)
+
+-- ## Names
+
+-- Nobody but `entry` has this name or this number.
+abbrev pub Alone : (entry : ℕ) → Record → List Place → Type 0
+Alone entry what places = (other : ℕ) (that : Record) → other ≢ entry → what_of (place_at other places) ≡ some that
+    → (what.meta.uid ≢ that.meta.uid) × (what.meta.seq ≢ that.meta.seq)
+
+pub named-change : (entry : ℕ) (place : Place) {places : List Place} {seq seq' : ℕ} → entry < length places → seq ≤ seq'
+    → ((what : Record) → what_of place ≡ some what → Alone entry what places × (what.meta.seq ≤ seq') × Fits what)
+    → ((kept : Kept) → place ≡ Stored kept → length kept.what.sums ≡ length kept.what.blocks)
+    → Named places seq → Named (set places entry place) seq'
+named-change entry place {places} {seq} {seq'} here more new whole named = record {
+  names = λ one other what that this those same. pair one other this those
+      (λ alone. absurd (alone.0 same)) (λ alone. absurd (alone.0 (sym same)))
+          (λ this those. named.names one other what that this those same);
+  numbers = λ one other what that this those same. pair one other this those
+      (λ alone. absurd (alone.1 same)) (λ alone. absurd (alone.1 (sym same)))
+          (λ this those. named.numbers one other what that this those same);
+  counted = λ other what this. elim (same_or_not other entry) [
+    | inl same ↦ (new what (sym (at-entry other same) ∙ this)).1
+    | inr differs ↦ omega only (more, named.counted other what (sym (elsewhere other differs) ∙ this))
+  ];
+  fits = λ other what this. elim (same_or_not other entry) [
+    | inl same ↦ (new what (sym (at-entry other same) ∙ this)).2
+    | inr differs ↦ named.fits other what (sym (elsewhere other differs) ∙ this)
+  ];
+  whole = λ other kept this. elim (same_or_not other entry) [
+    | inl same ↦ whole kept (sym (place-here places entry place here) ∙ ap (λ e. place_at e _) (sym same) ∙ this)
+    | inr differs ↦ named.whole other kept (sym (place-other places entry other place differs) ∙ this)
+  ];
+}
+  where
+    at-entry : (other : ℕ) → other ≡ entry → what_of (place_at other (set places entry place)) ≡ what_of place
+    at-entry other same = ap (λ e. what_of (place_at e (set places entry place))) same ∙ ap what_of
+        (place-here places entry place here)
+    elsewhere : (other : ℕ) → other ≢ entry → what_of (place_at other (set places entry place)) ≡ what_of
+        (place_at other places)
+    elsewhere other differs = ap what_of (place-other places entry other place differs)
+    pair : (one other : ℕ) {what that : Record} → what_of (place_at one (set places entry place)) ≡ some what
+        → what_of (place_at other (set places entry place)) ≡ some that
+        → ((what.meta.uid ≢ that.meta.uid) × (what.meta.seq ≢ that.meta.seq) → one ≡ other)
+        → ((that.meta.uid ≢ what.meta.uid) × (that.meta.seq ≢ what.meta.seq) → one ≡ other)
+        → (what_of (place_at one places) ≡ some what → what_of (place_at other places) ≡ some that → one ≡ other)
+            → one ≡ other
+    pair one other {what} {that} this those first second both =
+        elim (same_or_not one entry) [
+          | inl same ↦ elim (same_or_not other entry) [
+              | inl also ↦ same ∙ sym also
+              | inr differs ↦ first ((new what (sym (at-entry one same) ∙ this)).0 other that differs
+                  (sym (elsewhere other differs) ∙ those))
+            ]
+          | inr differs ↦ elim (same_or_not other entry) [
+              | inl same ↦ second ((new that (sym (at-entry other same) ∙ those)).0 one what differs
+                  (sym (elsewhere one differs) ∙ this))
+              | inr also ↦ both (sym (elsewhere one differs) ∙ this) (sym (elsewhere other also) ∙ those)
+            ]
+        ]
+
+-- The record itself stays, with more sums or other times.
+pub alone-same : (entry : ℕ) {what that : Record} {places : List Place} {seq : ℕ} → Named places seq
+    → what_of (place_at entry places) ≡ some that → what.meta ≡ that.meta → Alone entry what places
+alone-same entry {what} {that} named there meta other those differs is =
+    (λ same. differs (sym (named.names entry other that those there is (sym (ap (λ m. m.uid) meta) ∙ same))),
+      λ same. differs (sym (named.numbers entry other that those there is (sym (ap (λ m. m.seq) meta) ∙ same))))
+
+-- ## The job that is being written
+
+pub working-idle : {places : List Place} {marks : List Mark} {full : List Bool} {bits : Progress}
+    → Working places marks full bits Idle
+working-idle = record {
+  job = λ _ never. absurd (grind only never);
+  ready = λ _ _ _ never _. absurd (grind only never);
+  writing = λ _ never. absurd (grind only never);
+  describing = λ _ never. absurd (grind only never);
+  written = λ _ _ never _. absurd (grind only never);
+}
+
+pub is-writing : {entry : ℕ} {stage : Stage} → stage ≡ Writing entry → is_working_on entry stage ≡ true
+is-writing {entry} is = grind only is
+
+pub is-describing : (entry : ℕ) (stage : Stage) → is_describing entry stage ≡ true → is_working_on entry stage ≡ true
+is-describing _ Idle is = is
+is-describing _ (Clearing _) never = absurd (grind only never)
+is-describing _ (Writing _) never = absurd (grind only never)
+is-describing _ (Describing _) is = is
+is-describing _ (Sealing _) is = is
+
+-- Nothing of it changes.
+pub working-same : {places places' : List Place} {marks marks' : List Mark} {full : List Bool} {bits : Progress}
+    {stage : Stage}
+    → ((entry : ℕ) → is_working_on entry stage ≡ true
+      → (place_at entry places' ≡ place_at entry places) × (mark_at entry marks' ≡ mark_at entry marks))
+    → Working places marks full bits stage → Working places' marks' full bits stage
+working-same {stage} same working = record {
+  job = λ entry is. let (one, there) = working.job entry is in (one, (same entry is).0 ∙ there);
+  ready = λ entry index block is there.
+      working.ready entry index block is (ap (λ p. get_elem? (blocks_of p) index) (sym (same entry is).0) ∙ there);
+  writing = λ entry is. let (clean, done) = working.writing entry is in ((same entry (is-writing is)).1 ∙ clean, done);
+  describing = λ entry is.
+      let (clean, done) = working.describing entry is in ((same entry (is-describing entry stage is)).1 ∙ clean, done);
+  written = λ entry what is there.
+      working.written entry what is (ap what_of (sym (same entry (is-describing entry stage is)).0) ∙ there);
+}
+
+-- ## The step that is being carried out
+
+pub before-idle : Before Idle
+before-idle = record { writing = λ _ never. absurd (grind only never); describing = λ _. refl; }
+
+pub before-clearing : (entry : ℕ) → Before (Clearing entry)
+before-clearing _ = record { writing = λ _ never. absurd (grind only never); describing = λ _. refl; }
+
+pub suits-same : (doing : Option Step) {places places' : List Place} {marks marks' : List Mark} {full : List Bool}
+    {bits : Progress} {zeroed : List ℕ} {stage : Stage}
+    → ((entry : ℕ) → is_working_on entry stage ≡ true → place_at entry places' ≡ place_at entry places)
+    → ((entry : ℕ) → mark_at entry marks ≡ Stale → mark_at entry marks' ≡ Stale)
+    → Suits doing places marks full bits zeroed stage → Suits doing places' marks' full bits zeroed stage
+suits-same none _ _ _ = tt
+suits-same (some (Clear entry)) _ stale (is, inside, before) = (stale entry is, inside, before)
+suits-same (some Bits) _ _ suits = suits
+suits-same (some Sync) same _ (not_yet, all) =
+    (not_yet, λ entry what is there. all entry what is (ap what_of (sym (same entry (is-writing is))) ∙ there))
+suits-same (some (Data _ _ _ _)) same _ (is_full, empty, inl idle) = (is_full, empty, inl idle)
+suits-same (some (Data _ _ _ _)) same _ (is_full, empty, inr next) =
+    (is_full, empty, inr (record {
+      entry = next.entry; what = next.what; writing = next.writing;
+      there = ap what_of (same next.entry (is-writing next.writing)) ∙ next.there;
+      seq_is = next.seq_is; index_is = next.index_is; block_is = next.block_is;
+    }))
+suits-same (some (Entry _)) _ _ suits = suits
+suits-same (some (Zero _)) _ _ suits = suits
+suits-same (some Usage) _ _ suits = suits
+
+-- The job ends early.
+pub suits-idle : (doing : Option Step) {places places' : List Place} {marks marks' : List Mark} {full : List Bool}
+    {bits : Progress} {zeroed : List ℕ} {stage : Stage} → ((entry : ℕ) → doing ≡ some (Entry entry) → ⊥)
+    → ((entry : ℕ) → mark_at entry marks ≡ Stale → mark_at entry marks' ≡ Stale)
+    → Suits doing places marks full bits zeroed stage → Suits doing places' marks' full bits zeroed Idle
+suits-idle none _ _ _ = tt
+suits-idle (some (Clear entry)) _ stale (is, inside, _) = (stale entry is, inside, before-idle)
+suits-idle (some Bits) _ _ (behind, _) = (behind, before-idle)
+suits-idle (some Sync) _ _ _ = (λ _ never. grind only never, λ _ _ never _. absurd (grind only never))
+suits-idle (some (Data _ _ _ _)) _ _ (is_full, empty, _) = (is_full, empty, inl refl)
+suits-idle (some (Entry entry)) never _ _ = absurd (never entry refl)
+suits-idle (some (Zero _)) _ _ (_, is_full, after) = (refl, is_full, after)
+suits-idle (some Usage) _ _ _ = refl

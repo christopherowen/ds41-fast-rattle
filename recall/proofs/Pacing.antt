@@ -1,0 +1,69 @@
+-- The disk isn't written faster than it should be.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Pacing ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.recall.specs.Pace use Begin, More, Run, after_write, as_long_as
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.Nat use div-add-mod', lt-div-mul-add
+from std.Bool use Bool, false, true
+from std.Path use refl, subst, sym, ◌≡◌
+
+the : (A : Type 0) → A → A
+the _ it = it
+
+pub long-enough : (bytes speed : ℕ) → 0 < speed → bytes * 1000000000 ≤ speed * as_long_as bytes speed
+long-enough bytes speed some =
+    subst (λ s. bytes * 1000000000
+        ≤ speed * cond (eqb (bytes * 1000000000 % s) 0) (bytes * 1000000000 / s) (bytes * 1000000000 / s + 1))
+            (sym usual)
+      (on (eqb (bytes * 1000000000 % speed) 0) refl)
+  where
+    usual : cond (eqb speed 0) 1 speed ≡ speed
+    usual = grind only some
+    on : (test : Bool) → eqb (bytes * 1000000000 % speed) 0 ≡ test
+        → bytes * 1000000000 ≤ speed * cond test (bytes * 1000000000 / speed) (bytes * 1000000000 / speed + 1)
+    on true is =
+        let whole : bytes * 1000000000 % speed ≡ 0 = grind only is in
+        omega only (div-add-mod' (bytes * 1000000000) speed, whole)
+    on false _ = omega only (lt-div-mul-add {a = bytes * 1000000000} {b = speed} some)
+
+abbrev Slow : (speed first due bytes : ℕ) → Type 0
+Slow speed first due bytes = (first ≤ due + 5000000) × (bytes * 1000000000 ≤ speed * (due + 5000000 - first))
+
+after-write : (due now bytes speed : ℕ) → (now - 5000000 + as_long_as bytes speed ≤ after_write due now bytes speed)
+    × (due + as_long_as bytes speed ≤ after_write due now bytes speed)
+after-write due now bytes speed = on (ltb (due + 5000000) now) refl
+  where
+    on : (test : Bool) → ltb (due + 5000000) now ≡ test
+        → (now - 5000000 + as_long_as bytes speed ≤ cond test (now - 5000000) due + as_long_as bytes speed)
+          × (due + as_long_as bytes speed ≤ cond test (now - 5000000) due + as_long_as bytes speed)
+    on true is = (omega only, omega only (the (due + 5000000 < now) (grind only is)))
+    on false is = (omega only (the (now ≤ due + 5000000) (grind only is)), omega only)
+
+slow : (speed first : ℕ) {due bytes : ℕ} → 0 < speed → Run speed first due bytes → Slow speed first due bytes
+slow speed first some (Begin due bytes _) =
+    let (late, _) = after-write due first bytes speed in
+    let long = long-enough bytes speed some in
+    (omega only late, more-time speed _ _ _ (omega only late) long)
+  where
+    more-time : (speed time long whole : ℕ) → time ≤ long → whole ≤ speed * time → whole ≤ speed * long
+    more-time speed time long whole more enough = omega only (native.Nat.mul-le-mul_left speed more, enough)
+slow speed first some (More due bytes now more before _) =
+    let (sooner, enough) = slow speed first some before in
+    let (_, late) = after-write due now more speed in
+    let long = long-enough more speed some in
+    let whole : (bytes + more) * 1000000000 ≡ bytes * 1000000000 + more * 1000000000 = omega in
+    (omega only (sooner, late),
+      subst (λ n. n ≤ speed * (after_write due now more speed + 5000000 - first)) (sym whole)
+        (adds speed _ _ _ (bytes * 1000000000) more (omega only (sooner, late)) enough long))
+  where
+    adds : (speed one two long whole other : ℕ) → one + two ≤ long → whole ≤ speed * one
+        → other * 1000000000 ≤ speed * two
+        → (whole + other * 1000000000) ≤ speed * long
+    adds speed one two long whole other fits this that = omega only (native.Nat.mul-le-mul_left speed fits, this, that)
+
+pub not-faster : (speed first due bytes : ℕ) → 0 < speed → Run speed first due bytes
+    → bytes * 1000000000 ≤ speed * (due + 5000000 - first)
+not-faster speed first _ _ some run = (slow speed first some run).1

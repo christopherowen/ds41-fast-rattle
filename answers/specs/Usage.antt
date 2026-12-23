@@ -1,0 +1,35 @@
+-- The numbers of tokens, as each interface tells them.
+
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌
+from Rattle.answers.specs.Write use ascii, escapes, field, listed, object, quoted
+from Rattle.answers.types use usage-Counts as Counts
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from RattleGenerated.Prelude use None, Option, Some
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- The part of the prompt that was there is never more than the prompt.
+abbrev pub reused : Counts → ℕ
+reused counts = min counts.cached counts.prompt
+
+abbrev pub thought_field : Option ℕ → List (List ℕ)
+thought_field None = []
+thought_field (Some thought) =
+    [ field "completion_tokens_details" (object [ field "reasoning_tokens" (of_natural thought) ]) ]
+
+unfoldable pub openai_usage : Counts → List ℕ
+openai_usage counts = object ([
+  field "prompt_tokens" (of_natural counts.prompt),
+  field "completion_tokens" (of_natural counts.written),
+  field "total_tokens" (of_natural (counts.prompt + counts.written)),
+  field "prompt_tokens_details" (object [ field "cached_tokens" (of_natural (reused counts)) ])
+] ++ thought_field counts.thought)
+
+-- Here the part of the prompt that was there isn't counted as input. `input_tokens` and `cache_read_input_tokens` add
+-- up to the prompt.
+unfoldable pub anthropic_usage : (prompt cached written : ℕ) → List ℕ
+anthropic_usage prompt cached written = object [
+  field "input_tokens" (of_natural (prompt - min cached prompt)),
+  field "cache_creation_input_tokens" (of_natural 0),
+  field "cache_read_input_tokens" (of_natural (min cached prompt)),
+  field "output_tokens" (of_natural written)
+]

@@ -1,0 +1,32 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.recall_run.crate.given as given
+from Prim.Native.Nat use ◌≤◌
+from Rattle.recall.specs.Fetch use Sound
+from Rattle.recall.specs.Payload use InMemory
+from RattleGenerated.Prelude use ⊤
+from native.List use length
+
+abbrev pub main {𝓁} : given.main-given {𝓁, _}
+main = record { questions = λ now. Sound now.fetch; }
+
+abbrev pub as_tokens {𝓁} : given.as_tokens-given {𝓁, _}
+as_tokens = record { loop-number = λ _. ⊤; }
+
+abbrev pub hashes {𝓁} : given.hashes-given {𝓁, _}
+hashes = record { loop-count = λ _. ⊤; }
+
+abbrev pub pieces {𝓁} : given.pieces-given {𝓁, _}
+pieces = record { loop-left = λ now. InMemory now.payload; loop-rest = λ _. ⊤; loop-copy = λ _. ⊤; }
+
+abbrev pub slots {𝓁} : given.slots-given {𝓁, _}
+slots = record { loop-left = λ _. ⊤; loop-seen = λ _. ⊤; }
+
+abbrev pub numbers {𝓁} : given.numbers-given {𝓁, _}
+numbers = record { loop-left = λ _. ⊤; }
+
+abbrev pub number {𝓁} : given.number-given {𝓁, _}
+number = record { loop-all = λ now. length now.all ≤ 8; }
+
+abbrev pub say {𝓁} : given.say-given {𝓁, _}
+say = record { loop-number = λ _. ⊤; loop-rest = λ _. ⊤; }

@@ -1,0 +1,444 @@
+-- What a call of the engine changes in memory, a crash can't tell.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Calling ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.shelf.crate.proofs.Naming use is-describing, is-writing, mark-here
+from Rattle.shelf.crate.proofs.Owning use place-here, place-other
+from Rattle.shelf.crate.proofs.Reserving use
+    asks, count_stored, empty-found, evicted-fits, few-stored, fits-is, oldest-found, sane-evicted-one
+from Rattle.shelf.crate.proofs.Vacating use
+    MayGo, marked-other, retimed-stored, sane-timed, sane-vacated, stored-inside, stored-rests, true-or-not, works-on
+from Rattle.shelf.specs.Calls use
+    aged, aged_place, blocks_of, cancelled, dropped, dropped_at, empty_at, evicted, fits, held_at, is_describing,
+    is_old, is_working_on, listed, mark_at, may_cancel, needed, oldest, place_at, refuses, reserved, retained,
+    retained_at, retained_place, retimed, stored, tick, timed, touched, touched_at, vacated, what_of
+from Rattle.shelf.specs.Disk use Cell, Disk, Last, May
+from Rattle.shelf.specs.Safe use Entries, Kept_on, Marks, Safe, Sound, Tries, Writes
+from Rattle.shelf.specs.Sane use Sane, Suits
+from Rattle.shelf.types use
+    Bits, Clean, Clear, Cleared, Clearing, Data, Describing, Empty, Entry, Held, Idle, Job, Kept, Live, Mark, Meta,
+    Place, Record, Sealing, Shelf, Stage, Stale, Step, Stored, Sync, Usage, Writing, Zero
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, length-set, set
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub safe-flags : (late tidy : Bool) (clock : ℕ) {shelf : Shelf} {disk : Disk} → Safe shelf disk
+    → Safe (record shelf { late = late; tidy = tidy; clock = clock; }) disk
+safe-flags _ _ _ safe = record {
+  sound = safe.sound; has = safe.has; entries = safe.entries; marks = safe.marks; writes = safe.writes; tries =
+      safe.tries;
+}
+
+pub writes-idle : {places : List Place} {disk : Disk} → Writes places Idle disk
+writes-idle = record {
+  apart_writing = λ _ _ _ _ never _ _. absurd (grind only never);
+  apart_describing = λ _ _ _ _ never _ _ _. absurd (grind only never);
+  written = λ _ _ _ _ _ never _ _ _ _ _. absurd (grind only never);
+  there = λ _ _ _ _ _ never _ _ _ _ _. absurd (grind only never);
+  may_be = λ _ _ never _. absurd (grind only never);
+  described = λ _ never _ _. absurd (grind only never);
+}
+
+pub writes-clearing : {entry : ℕ} {places : List Place} {disk : Disk} → Writes places (Clearing entry) disk
+writes-clearing = record {
+  apart_writing = λ _ _ _ _ never _ _. absurd (grind only never);
+  apart_describing = λ _ _ _ _ never _ _ _. absurd (grind only never);
+  written = λ _ _ _ _ _ never _ _ _ _ _. absurd (grind only never);
+  there = λ _ _ _ _ _ never _ _ _ _ _. absurd (grind only never);
+  may_be = λ _ _ never _. absurd (grind only never);
+  described = λ _ never _ _. absurd (grind only never);
+}
+
+-- The record of the job stays as it is.
+pub writes-same : {places places' : List Place} {stage : Stage} {disk : Disk}
+    → ((entry : ℕ) → is_working_on entry stage ≡ true → what_of (place_at entry places') ≡ what_of
+        (place_at entry places))
+    → Writes places stage disk → Writes places' stage disk
+writes-same {stage} same writes = record {
+  apart_writing = λ entry other what that is there.
+      writes.apart_writing entry other what that is (sym (same entry (is-writing is)) ∙ there);
+  apart_describing = λ entry other what that is there.
+      writes.apart_describing entry other what that is (sym (same entry (is-describing entry stage is)) ∙ there);
+  written = λ entry index block what sum is there.
+      writes.written entry index block what sum is (sym (same entry (is-writing is)) ∙ there);
+  there = λ entry index block what sum is there.
+      writes.there entry index block what sum is (sym (same entry (is-describing entry stage is)) ∙ there);
+  may_be = λ entry that is may. same entry (is-describing entry stage is) ∙ writes.may_be entry that is may;
+  described = λ entry is x last. writes.described entry is x last ∙ sym (same entry (rw is (grind only)));
+}
+
+pub tries-same : (doing : Option Step) {places places' : List Place} {full : List Bool} {disk : Disk}
+    → ((entry : ℕ) → doing ≡ some (Entry entry) → what_of (place_at entry places') ≡ what_of (place_at entry places))
+    → Tries doing places full disk → Tries doing places' full disk
+tries-same none _ _ = tt
+tries-same (some (Clear _)) _ tries = tries
+tries-same (some (Entry entry)) same (cell, is) = (cell, is ∙ ap (λ what. Cell.Tried what cell) (sym (same entry refl)))
+tries-same (some Bits) _ tries = tries
+tries-same (some (Data _ _ _ _)) _ tries = tries
+tries-same (some (Zero _)) _ tries = tries
+tries-same (some Sync) _ _ = tt
+tries-same (some Usage) _ _ = tt
+
+-- The step that writes an entry is that of the job.
+pub entry-works : {shelf : Shelf} (entry : ℕ) → Sane shelf → shelf.doing ≡ some (Entry entry)
+    → shelf.stage ≡ Describing entry
+entry-works {shelf} entry sane is =
+    subst (λ d. Suits d shelf.places shelf.marks shelf.full shelf.bits shelf.zeroed shelf.stage) is sane.suits
+
+-- ## An entry is given up
+
+-- What the disk may have gets the mark.
+abbrev pub Marks_it : (entry : ℕ) → (stale : Bool) → Shelf → Type 0
+Marks_it entry stale shelf =
+    (stale ≡ true) ⊎ (((kept : Kept) → place_at entry shelf.places ≢ Stored kept)
+        × (is_describing entry shelf.stage ≡ false))
+
+pub has-vacated : (entry : ℕ) {places : List Place} {entries : ℕ → Cell (Option Record)} → entry < length places
+    → Kept_on entries places → Kept_on entries (set places entry Empty)
+has-vacated entry {places} here has other kept is = elim (same_or_not other entry) [
+  | inl same ↦ absurd (grind only (sym (place-here places entry Empty here) ∙ ap (λ e. place_at e _) (sym same) ∙ is))
+  | inr differs ↦ has other kept (sym (place-other places entry other Empty differs) ∙ is)
+]
+
+pub entries-vacated : (entry : ℕ) (stale : Bool) {shelf : Shelf} {entries : ℕ → Cell (Option Record)} → entry < 512
+    → Marks_it entry stale shelf → Sane shelf → Entries shelf.places shelf.marks shelf.stage entries
+    → Entries (vacated entry stale shelf).places (vacated entry stale shelf).marks
+        (vacated entry stale shelf).stage entries
+entries-vacated entry stale {shelf} {entries} here marks sane known = record {
+  clean = λ other clean not_stored rests. elim (same_or_not other entry) [
+    | inl same ↦ at-entry stale marks other same clean
+    | inr differs ↦
+        known.clean other (sym (marked-other stale entry other shelf.marks differs) ∙ clean)
+          (λ kept there. not_stored kept (place-other shelf.places entry other Empty differs ∙ there))
+          (elim (true-or-not (is_describing other shelf.stage)) [
+            | inr isnt ↦ isnt
+            | inl describes ↦ elim (true-or-not (is_working_on entry shelf.stage)) [
+                | inl works ↦ absurd
+                    (differs (works-on other entry shelf.stage (is-describing other shelf.stage describes) works))
+                | inr isnt ↦ absurd
+                    (grind only (ap (λ w. is_describing other (cond w Idle shelf.stage)) isnt, rests, describes))
+              ]
+          ])
+  ];
+  cleared = λ other cleared. elim (same_or_not other entry) [
+    | inl same ↦ also-cleared stale other same cleared
+    | inr differs ↦ known.cleared other (sym (marked-other stale entry other shelf.marks differs) ∙ cleared)
+  ];
+}
+  where
+    here' : entry < length shelf.marks
+    here' = omega only (here, sane.marked)
+    at-entry : (stale : Bool) → Marks_it entry stale shelf → (other : ℕ) → other ≡ entry
+        → mark_at other (cond stale (set shelf.marks entry Stale) shelf.marks) ≡ Clean
+        → (x : Option Record) → May (entries other) x → x ≡ none
+    at-entry true _ other same clean _ _ =
+        absurd (grind only (sym (mark-here shelf.marks entry Stale here') ∙ ap (λ e. mark_at e _) (sym same) ∙ clean))
+    at-entry false (inl never) _ _ _ _ _ = absurd (grind only never)
+    at-entry false (inr (not_stored, rests)) other same clean x may =
+        known.clean other clean (λ kept there. not_stored kept (ap (λ e. place_at e shelf.places) (sym same) ∙ there))
+          (ap (λ e. is_describing e shelf.stage) same ∙ rests) x may
+    also-cleared : (stale : Bool) → (other : ℕ) → other ≡ entry
+        → mark_at other (cond stale (set shelf.marks entry Stale) shelf.marks) ≡ Cleared
+        → (x : Option Record) → Last (entries other) x → x ≡ none
+    also-cleared true other same cleared _ _ =
+        absurd (grind only (sym (mark-here shelf.marks entry Stale here') ∙ ap (λ e. mark_at e _) (sym same) ∙ cleared))
+    also-cleared false other _ cleared x last = known.cleared other cleared x last
+
+-- All but what is known of the job.
+pub record Almost (shelf : Shelf) (disk : Disk) : Type 0 where
+  pub sound : Sound disk
+  pub has : Kept_on disk.entries shelf.places
+  pub entries : Entries shelf.places shelf.marks shelf.stage disk.entries
+  pub marks : Marks shelf.full shelf.bits shelf.zeroed disk
+
+pub almost : {shelf : Shelf} {disk : Disk} → Safe shelf disk → Almost shelf disk
+almost safe = record { sound = safe.sound; has = safe.has; entries = safe.entries; marks = safe.marks; }
+
+vacated-with : (entry : ℕ) (stale : Bool) {shelf : Shelf} {disk : Disk} → entry < 512 → Marks_it entry stale shelf
+    → Sane shelf
+    → Almost shelf disk → Writes (vacated entry stale shelf).places (vacated entry stale shelf).stage disk
+    → Tries shelf.doing (vacated entry stale shelf).places shelf.full disk → Safe (vacated entry stale shelf) disk
+vacated-with entry stale {shelf} {disk} here marks sane safe writes tries = record {
+  sound = safe.sound;
+  has = has-vacated entry {places = shelf.places} {entries = disk.entries} (omega only (here, sane.entries)) safe.has;
+  entries = entries-vacated entry stale here marks sane safe.entries;
+  marks = safe.marks; writes = writes; tries = tries;
+}
+
+-- The job that is being written is given up.
+pub safe-ended : (entry : ℕ) (stale : Bool) {shelf : Shelf} {disk : Disk} → entry < 512
+    → is_working_on entry shelf.stage ≡ true
+    → shelf.doing ≡ none → Marks_it entry stale shelf → Sane shelf → Almost shelf disk
+        → Safe (vacated entry stale shelf) disk
+safe-ended entry stale {shelf} {disk} here works idle marks sane safe =
+    vacated-with entry stale here marks sane safe
+      (subst (λ w. Writes (set shelf.places entry Empty) (cond w Idle shelf.stage) disk) (sym works) writes-idle)
+      (rw idle tt)
+
+pub safe-vacated : (entry : ℕ) (stale : Bool) {shelf : Shelf} {disk : Disk} → entry < 512
+    → is_describing entry shelf.stage ≡ false → Marks_it entry stale shelf → Sane shelf → Safe shelf disk
+    → Safe (vacated entry stale shelf) disk
+safe-vacated entry stale {shelf} {disk} here rests marks sane safe = vacated-with entry stale here marks sane
+    (almost safe)
+    (elim (true-or-not (is_working_on entry shelf.stage)) [
+      | inl works ↦ subst (λ w. Writes (set shelf.places entry Empty) (cond w Idle shelf.stage) disk)
+          (sym works) writes-idle
+      | inr isnt ↦ subst (λ w. Writes (set shelf.places entry Empty) (cond w Idle shelf.stage) disk) (sym isnt)
+          (writes-same
+              (λ other works. elsewhere other
+              (λ same. grind only (ap (λ e. is_working_on e shelf.stage) same, works, isnt))) safe.writes)
+    ])
+    (tries-same shelf.doing (λ other is. elsewhere other (λ same.
+        grind only (entry-works other sane is, ap (λ e. is_describing e shelf.stage) same, rests))) safe.tries)
+  where
+    elsewhere : (other : ℕ) → other ≢ entry → what_of (place_at other (set shelf.places entry Empty)) ≡ what_of
+        (place_at other shelf.places)
+    elsewhere other differs = ap what_of (place-other shelf.places entry other Empty differs)
+
+-- ## Other times
+
+pub safe-timed : (entry used last : ℕ) {shelf : Shelf} {disk : Disk} → entry < 512 → Sane shelf → Safe shelf disk
+    → Safe (timed entry used last shelf) disk
+safe-timed entry used last {shelf} {disk} here sane safe = record {
+  sound = safe.sound;
+  has = λ other kept is x may. let (before, was, same) = was-stored other is in safe.has other before was x may
+      ∙ ap some (sym same);
+  entries = record {
+    clean = λ other clean not_stored. safe.entries.clean other clean
+        (λ kept there. let (after, is) = is-stored other there in not_stored after is);
+    cleared = safe.entries.cleared;
+  };
+  marks = safe.marks;
+  writes = writes-same (λ other _. what-same other) safe.writes;
+  tries = tries-same shelf.doing (λ other _. what-same other) safe.tries;
+}
+  where
+    here' : entry < length shelf.places
+    here' = omega only (here, sane.entries)
+    places' : List Place
+    places' = set shelf.places entry (retimed used last (place_at entry shelf.places))
+    at-it : (other : ℕ) → other ≡ entry
+        → place_at other (set shelf.places entry (retimed used last (place_at entry shelf.places)))
+        ≡ retimed used last (place_at other shelf.places)
+    at-it other same =
+        ap (λ e. place_at e (set shelf.places entry (retimed used last (place_at entry shelf.places)))) same
+        ∙ place-here shelf.places entry _ here' ∙ ap (λ e. retimed used last (place_at e shelf.places)) (sym same)
+    retimed-what : (place : Place) → what_of (retimed used last place) ≡ what_of place
+    retimed-what Empty = refl
+    retimed-what (Stored _) = refl
+    retimed-what (Held _) = refl
+    what-same : (other : ℕ)
+        → what_of (place_at other (set shelf.places entry (retimed used last (place_at entry shelf.places))))
+        ≡ what_of (place_at other shelf.places)
+    what-same other = elim (same_or_not other entry) [
+      | inl same ↦ ap what_of (at-it other same) ∙ retimed-what (place_at other shelf.places)
+      | inr differs ↦ ap what_of (place-other shelf.places entry other _ differs)
+    ]
+    was-stored : (other : ℕ) {kept : Kept}
+        → place_at other (set shelf.places entry (retimed used last (place_at entry shelf.places))) ≡ Stored kept
+        → (before : Kept) × (place_at other shelf.places ≡ Stored before) × (kept.what ≡ before.what)
+    was-stored other {kept} is = elim (same_or_not other entry) [
+      | inl same ↦ retimed-stored used last (place_at other shelf.places) (sym (at-it other same) ∙ is)
+      | inr differs ↦ (kept, sym (place-other shelf.places entry other _ differs) ∙ is, refl)
+    ]
+    is-stored : (other : ℕ) {kept : Kept} → place_at other shelf.places ≡ Stored kept
+        → (after : Kept) × (place_at other (set shelf.places entry (retimed used last (place_at entry shelf.places)))
+            ≡ Stored after)
+    is-stored other {kept} is = elim (same_or_not other entry) [
+      | inl same ↦ (record kept { used = used; last = last; }, at-it other same ∙ ap (retimed used last) is)
+      | inr differs ↦ (kept, place-other shelf.places entry other _ differs ∙ is)
+    ]
+
+-- ## All calls
+
+-- Both hold.
+abbrev pub Good : Shelf → Disk → Type 0
+Good shelf disk = Sane shelf × Safe shelf disk
+
+pub good-dropped-at : (entry : ℕ) {kept : Kept} {shelf : Shelf} {disk : Disk} → entry < 512
+    → place_at entry shelf.places ≡ Stored kept
+    → Good shelf disk → Good (vacated entry true shelf) disk
+good-dropped-at entry here there (sane, safe) =
+    let rests = stored-rests entry sane there in
+    (sane-vacated entry true here (inl rests) sane, safe-vacated entry true here rests (inl refl) sane safe)
+
+pub good-dropped : (uid : ℕ) {shelf : Shelf} {disk : Disk} → Good shelf disk → Good (dropped uid shelf) disk
+good-dropped uid {shelf} {disk} good = on (stored uid 0 shelf.places) refl
+  where
+    on : (found : Option ℕ) → stored uid 0 shelf.places ≡ found → Good (dropped_at found shelf) disk
+    on none _ = good
+    on (some entry) is =
+        let (here, _, there, _) = stored-inside {shelf = shelf} good.0.entries is in
+            good-dropped-at entry here there good
+
+pub good-timed : (entry used last : ℕ) {shelf : Shelf} {disk : Disk} → entry < 512 → Good shelf disk
+    → Good (timed entry used last shelf) disk
+good-timed entry used last here (sane, safe) =
+    (sane-timed entry used last here sane, safe-timed entry used last here sane safe)
+
+pub safe-touched : (uid now : ℕ) {shelf : Shelf} {disk : Disk} → Good shelf disk → Safe (touched uid now shelf) disk
+safe-touched uid now {shelf} {disk} good = on (stored uid 0 shelf.places) refl
+  where
+    on : (found : Option ℕ) → stored uid 0 shelf.places ≡ found → Safe (touched_at found now shelf) disk
+    on none _ = good.1
+    on (some entry) is =
+        let (here, _, _, _) = stored-inside {shelf = shelf} good.0.entries is in
+        safe-flags true shelf.tidy (tick shelf.clock) (good-timed entry (tick shelf.clock) now here good).1
+
+pub good-aged-place : (now entry : ℕ) {shelf : Shelf} {disk : Disk} → entry < 512 → Good shelf disk
+    → Good (aged_place now entry (place_at entry shelf.places) shelf) disk
+good-aged-place now entry {shelf} {disk} here good = on (place_at entry shelf.places) refl
+  where
+    on : (place : Place) → place_at entry shelf.places ≡ place → Good (aged_place now entry place shelf) disk
+    on Empty _ = good
+    on (Held _) _ = good
+    on (Stored kept) there = ways (ltb now kept.last) (is_old shelf.ttl now kept.last)
+      where
+        ways : (early old : Bool)
+            → Good (cond early (timed entry kept.used now shelf) (cond old (vacated entry true shelf) shelf)) disk
+        ways true _ = good-timed entry kept.used now here good
+        ways false true = good-dropped-at entry here there good
+        ways false false = good
+
+pub good-aged : (left entry now : ℕ) {shelf : Shelf} {disk : Disk} → entry + left ≤ 512 → Good shelf disk
+    → Good (aged left entry now shelf) disk
+good-aged zero _ _ _ good = good
+good-aged (suc left) entry now few good =
+    good-aged left (suc entry) now (omega only few) (good-aged-place now entry (omega only few) good)
+
+pub good-retained-at : (list : List Live) (entry : ℕ) {shelf : Shelf} {disk : Disk} → entry < 512 → Good shelf disk
+    → Good (retained_at list entry (place_at entry shelf.places) shelf) disk
+good-retained-at list entry {shelf} {disk} here good = on (place_at entry shelf.places) refl
+  where
+    on : (place : Place) → place_at entry shelf.places ≡ place → Good (retained_at list entry place shelf) disk
+    on Empty _ = good
+    on (Held _) _ = good
+    on (Stored kept) there = ways (listed kept.what.meta.uid list none)
+      where
+        same : (last : ℕ) → (test : Bool) → Good (cond test shelf (timed entry kept.used last shelf)) disk
+        same _ true = good
+        same last false = good-timed entry kept.used last here good
+        ways : (found : Option ℕ) → Good (retained_place found entry kept shelf) disk
+        ways none = good-dropped-at entry here there good
+        ways (some last) = same last (eqb last kept.last)
+
+pub good-retained : (left entry : ℕ) (list : List Live) {shelf : Shelf} {disk : Disk} → entry + left ≤ 512
+    → Good shelf disk
+    → Good (retained left entry list shelf) disk
+good-retained zero _ _ _ good = good
+good-retained (suc left) entry list few good =
+    good-retained left (suc entry) list (omega only few) (good-retained-at list entry (omega only few) good)
+
+pub good-cancelled-at : (slot : Option ℕ) (entry : ℕ) {shelf : Shelf} {disk : Disk} → entry < 512 → Good shelf disk
+    → Good (cond (may_cancel slot entry shelf.stage (place_at entry shelf.places))
+        (vacated entry false shelf) shelf) disk
+good-cancelled-at slot entry {shelf} {disk} here good =
+    on (true-or-not (may_cancel slot entry shelf.stage (place_at entry shelf.places)))
+  where
+    allowed : (place : Place) → may_cancel slot entry shelf.stage place ≡ true
+        → ((kept : Kept) → place ≢ Stored kept) × (is_describing entry shelf.stage ≡ false)
+    allowed Empty never = absurd (grind only never)
+    allowed (Stored _) never = absurd (grind only never)
+    allowed (Held job) is = (λ _ never. grind only never, grind only is)
+    on : (may_cancel slot entry shelf.stage (place_at entry shelf.places) ≡ true)
+        ⊎ (may_cancel slot entry shelf.stage (place_at entry shelf.places) ≡ false)
+        → Good (cond (may_cancel slot entry shelf.stage (place_at entry shelf.places))
+            (vacated entry false shelf) shelf) disk
+    on (inr isnt) = subst (λ test. Good (cond test (vacated entry false shelf) shelf) disk) (sym isnt) good
+    on (inl is) =
+        let (not_stored, rests) = allowed (place_at entry shelf.places) is in
+        subst (λ test. Good (cond test (vacated entry false shelf) shelf) disk) (sym is)
+          (sane-vacated entry false here (inl rests) good.0,
+            safe-vacated entry false here rests (inr (not_stored, rests)) good.0 good.1)
+
+pub good-cancelled : (left entry : ℕ) (slot : Option ℕ) {shelf : Shelf} {disk : Disk} → entry + left ≤ 512
+    → Good shelf disk
+    → Good (cancelled left entry slot shelf) disk
+good-cancelled zero _ _ _ good = good
+good-cancelled (suc left) entry slot few good =
+    good-cancelled left (suc entry) slot (omega only few) (good-cancelled-at slot entry (omega only few) good)
+
+-- ## A new job
+
+pub good-evicted : (most need : ℕ) {shelf : Shelf} {disk : Disk} → Good shelf disk → Good (evicted most need shelf) disk
+good-evicted zero _ good = good
+good-evicted (suc most) need {shelf} {disk} good =
+    on (fits need shelf) (good-evicted most need (one (oldest 0 shelf.places none 0) refl))
+  where
+    one : (found : Option ℕ) → oldest 0 shelf.places none 0 ≡ found → Good (dropped_at found shelf) disk
+    one none _ = good
+    one (some entry) is =
+        let (here, _, there) = oldest-found good.0.entries is in good-dropped-at entry here there good
+    on : (enough : Bool) → Good (evicted most need (dropped_at (oldest 0 shelf.places none 0) shelf)) disk
+        → Good (cond enough shelf (evicted most need (dropped_at (oldest 0 shelf.places none 0) shelf))) disk
+    on true _ = good
+    on false less = less
+
+pub safe-held : (entry need : ℕ) (meta : Meta) (slot : ℕ) (replaces : List ℕ) {shelf : Shelf} {disk : Disk}
+    → entry < 512
+    → place_at entry shelf.places ≡ Empty → Sane shelf → Safe shelf disk
+        → Safe (held_at (some entry) need meta slot replaces shelf) disk
+safe-held entry need meta slot replaces {shelf} {disk} here empty sane safe = record {
+  sound = safe.sound;
+  has = λ other kept is. elim (same_or_not other entry) [
+    | inl same ↦ absurd (grind only (sym (at-it other same) ∙ is))
+    | inr differs ↦ safe.has other kept (sym (place-other shelf.places entry other _ differs) ∙ is)
+  ];
+  entries = record {
+    clean = λ other clean not_stored. safe.entries.clean other clean (λ kept there. elim (same_or_not other entry) [
+      | inl same ↦ grind only (ap (λ e. place_at e shelf.places) same, empty, there)
+      | inr differs ↦ not_stored kept (place-other shelf.places entry other _ differs ∙ there)
+    ]);
+    cleared = safe.entries.cleared;
+  };
+  marks = safe.marks;
+  writes = writes-same elsewhere safe.writes;
+  tries = tries-same shelf.doing (λ other is. elsewhere other (rw (entry-works other sane is) (grind only))) safe.tries;
+}
+  where
+    here' : entry < length shelf.places
+    here' = omega only (here, sane.entries)
+    new : Place
+    new = place_at entry (held_at (some entry) need meta slot replaces shelf).places
+    at-it : (other : ℕ) → other ≡ entry → place_at other (held_at (some entry) need meta slot replaces shelf).places
+        ≡ Held (record {
+            what = record { meta = record meta { seq = shelf.seq + 1; }; blocks =
+                Rattle.shelf.specs.Calls.picked need shelf; sums = []; };
+            slot = slot; replaces = replaces;
+          })
+    at-it other same = ap (λ e. place_at e (held_at (some entry) need meta slot replaces shelf).places) same
+        ∙ place-here shelf.places entry _ here'
+    elsewhere : (other : ℕ) → is_working_on other shelf.stage ≡ true
+        → what_of (place_at other (held_at (some entry) need meta slot replaces shelf).places) ≡ what_of
+            (place_at other shelf.places)
+    elsewhere other works = elim (same_or_not other entry) [
+      | inl same ↦
+          let (job, held) = sane.working.job other works in
+          absurd (grind only (ap (λ e. place_at e shelf.places) same, held, empty))
+      | inr differs ↦ ap what_of (place-other shelf.places entry other _ differs)
+    ]
+
+pub safe-reserved : (meta : Meta) (slot : ℕ) (replaces : List ℕ) {shelf : Shelf} {disk : Disk} → Good shelf disk
+    → Safe (reserved meta slot replaces shelf) disk
+safe-reserved meta slot replaces {shelf} {disk} good =
+    on (refuses meta shelf) (empty_at 0 ready.places) refl
+  where
+    ready : Shelf
+    ready = evicted 512 (needed meta.bytes) shelf
+    good' : Good (evicted 512 (needed meta.bytes) shelf) disk
+    good' = good-evicted 512 (needed meta.bytes) good
+    on : (refused : Bool) (found : Option ℕ) → empty_at 0 (evicted 512 (needed meta.bytes) shelf).places ≡ found
+        → Safe (cond refused shelf (held_at found (needed meta.bytes) meta slot replaces
+            (evicted 512 (needed meta.bytes) shelf))) disk
+    on true _ _ = good.1
+    on false none _ = good'.1
+    on false (some entry) found =
+        let (here, empty) = empty-found good'.0.entries found in
+        safe-held entry (needed meta.bytes) meta slot replaces here empty good'.0 good'.1

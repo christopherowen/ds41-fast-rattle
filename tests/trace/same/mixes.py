@@ -16,7 +16,8 @@ def project(l):
     assert set(l.arguments[5:]) == {'0'}
     l.grid = '3x40'
     m = int(rows)
-    return f'project_{16 * int(l.template[0])}', [streams, 2560 * m, function, 24 * ROW, parts, 960 * m]
+    return f'project_{16 * int(l.template[0])}_in_40', [streams, 2560 * m, function, 24 * ROW, m, parts, 960 * m,
+                                                        *same.nothing * 7]
 
 @same.launch('rt_mhc_split_sinkhorn_kernel')
 def balance_mixes(l):
@@ -42,8 +43,8 @@ def mix_and_quantize(l):
     if l.template == ['false']:
         assert (output, shares, crossed, out) == ('0',) * 4
         return 'mix_and_quantize', [streams, 2560 * m, weighed, 4 * m, norm, 640, *made]
-    return 'update_mix_quantize', [streams, 2560 * m, output, 1280 * m, shares, 4 * m, crossed, 16 * m,
-                                   weighed, 4 * m, norm, 640, out, 2560 * m, *made]
+    return 'update_mix_and_quantize', [streams, 2560 * m, output, 1280 * m, shares, 4 * m, crossed, 16 * m,
+                                       weighed, 4 * m, norm, 640, out, 2560 * m, *made]
 
 @same.launch('rt_mhc_pre_mix_rmsnorm_kernel')
 def mix_norm_quantize(l):
@@ -72,8 +73,9 @@ def update_mix_project(l):
     # Without the output of the experts in bands, or packed for the other ranks.
     assert (whole, bands, packed) == ('1', '0', '0')
     m = int(rows)
-    return 'update_mix_project', [streams, 2560 * m, output, 1280 * m, shares, 4 * m, crossed, 16 * m, weighed, 4 * m,
-                                  function, 24 * ROW, norm, 640, out, 2560 * m, mixes, 24 * m, input, 640 * m,
-                                  codes, 640 * m, scales, 160 * m, epsilon]
+    return 'update_wide_and_norm_exact', [streams, 2560 * m, output, 1280 * m, shares, 4 * m, crossed, 16 * m,
+                                          weighed, 4 * m, function, 24 * ROW, norm, 640, out, 2560 * m, mixes, 24 * m,
+                                          input, 640 * m, codes, 640 * m, scales, 160 * m, *same.nothing, m, epsilon,
+                                          whole]
 
-same.covers('prefill_100', '^launch rt_mhc_|^ring (sum_bf16|wave_)')
+same.covers('prefill_(12|100)', '^launch rt_mhc_')
