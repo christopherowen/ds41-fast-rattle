@@ -104,8 +104,10 @@ struct Breaker {
     std::string kind;
     u64 which = ~0ull, seen = 0;
     bool done = false;
-    bool now(const char *what) {
+    u32 slot = kSlots;  // where it went wrong, if that is one slot
+    bool now(const char *what, u32 where = kSlots) {
         if (kind != what || seen++ != which) return false;
+        slot = where;
         return done = true;
     }
 };
@@ -122,6 +124,7 @@ struct Entry {
     u32 pass = 0, by = 0;       // when it was written, and for which request: the low half of the seed
     u8 slot = 0;
     bool bad = false;           // whether it comes from numbers that aren't any
+    bool usual = false;         // whether the kernels wrote it that run a whole chunk
 };
 
 struct Page {
@@ -254,6 +257,7 @@ struct Seen {
     bool starts;                    // whether it is the slot's first pass since it started over or got a checkpoint
     const std::vector<u32> &others; // the requests that wrote what it reads, but only if it starts
     u32 spoiled;                    // one of these whose rows had no numbers, or 0
+    u32 unusual;                    // one of these whose entries come from other kernels than a whole chunk's, or 0
     bool struck;                    // whether one of its own rows had none now, and not only what it read
 };
 
@@ -265,8 +269,11 @@ public:
     u32 bad_once = 0;
     u64 chance = 0;
     std::function<void(const Seen &)> watch;
-    // For each token that is asked for: the low half of its sample's seed, and whether the row had no numbers.
-    std::function<void(u32, bool)> told;
+    // Whether a part runs the kernels that a whole chunk does.
+    std::function<bool(const Work &, const Part &)> is_usual;
+    // For each token that is asked for: the low half of its sample's seed, after how many tokens it comes, what all
+    // ranks say about it, and whether the row had no numbers.
+    std::function<void(u32, u32, u64, bool)> told;
     // Counts for whoever wants to know what happened.
     u64 passes = 0, runs = 0, copies = 0, stops = 0, replays = 0, restores = 0, keeps = 0, cuts = 0, forks = 0;
 
@@ -310,7 +317,7 @@ public:
         List tokens;
         for (size_t at = 0; at < sums.size(); ++at) {
             tokens.push_back(bad_rows_[at] ? kAbsent : token_of(sums[at], words_));
-            if (rank_ == 0 && told) told(asked_[at], bad_rows_[at]);
+            if (rank_ == 0 && told) told(asked_[at], asked_at_[at], sums[at], bad_rows_[at]);
         }
         if (rank_ == 0 && breaker_ && !tokens.empty()) wrong_row(tokens);
         List words;
@@ -341,7 +348,7 @@ private:
     List answer_;
     // The rows whose tokens are asked for: which have no numbers, and whose they are.
     std::vector<bool> bad_rows_;
-    List asked_;
+    List asked_, asked_at_;
 
     // ---- Loading, and memory
 
@@ -462,7 +469,8 @@ private:
         const Kept *kept = &found->second;
         // Another one's rows, if there is another one.
         for (const auto &[other, all] : kept_) {
-            if (breaker_ && all.state.text != found->second.state.text && breaker_->now("checkpoint")) { kept = &all;
+            if (breaker_ && all.state.text != found->second.state.text && breaker_->now("checkpoint", number)) {
+                kept = &all;
                 break; }
         }
         one.clear();
@@ -768,6 +776,7 @@ private:
                 const Entry &entry = one.entries[at];
                 if (by->empty() || by->back() != entry.by) by->push_back(entry.by);
                 if (entry.bad && spoiled_ == 0) spoiled_ = entry.by;
+                if (!entry.usual && unusual_ == 0) unusual_ = entry.by;
             }
             found.sum += all.value * power(first);
             found.end = all.after;
@@ -776,7 +785,7 @@ private:
         return found;
     }
     Page::Sum sum_{};
-    u32 spoiled_ = 0;
+    u32 spoiled_ = 0, unusual_ = 0;
 
     std::vector<u64> run(Words &from) {
         const Work work = read_work(from);
@@ -788,7 +797,7 @@ private:
             const Page &old = page(of, "copy");
             Page &next = page(to, "copy to");
             ++copies;
-            if (breaker_ && breaker_->now("copy")) continue;
+            if (breaker_ && breaker_->now("copy", owner(work, to))) continue;
             next = old;
         }
         for (const Part &part : work.parts) slots_[part.slot].tables = part.tables;
@@ -814,10 +823,13 @@ private:
         std::vector<u64> all;
         bad_rows_.clear();
         asked_.clear();
+        asked_at_.clear();
         for (u32 at = 0; at < shares.size(); ++at) {
             all.insert(all.end(), shares[at].begin(), shares[at].end());
             bad_rows_.insert(bad_rows_.end(), bad[at].begin(), bad[at].end());
             asked_.insert(asked_.end(), shares[at].size(), work.parts[at].sample[0]);
+            const u32 end = work.parts[at].from + work.parts[at].rows();
+            for (u32 left = shares[at].size(); left > 0; --left) asked_at_.push_back(end - left + 1);
         }
         // Without tokens the answer has none.
         if (all.empty()) answer_ = message(kTokens, {0});
@@ -853,12 +865,13 @@ private:
         // The slot begins anew, but with the rows of its old text.
         if (length == 0 && work.from == 0 && old_.count(part.slot)) {
             const State &old = old_[part.slot];
-            if (breaker_->now("reset")) { one.now.low = old.low; one.now.high = old.high; one.now.waits = old.waits; }
+            if (breaker_->now("reset", part.slot)) { one.now.low = old.low; one.now.high = old.high;
+                one.now.waits = old.waits; }
         }
         old_.erase(part.slot);
         const bool starts = one.rows == 0 && one.from == 0 && work.from == 0 && length > 0;
         std::vector<u32> others;
-        spoiled_ = 0;
+        spoiled_ = unusual_ = 0;
         std::array<Found, kSources> found;
         for (int source = 0; source < kSources; ++source) {
             if (kSourceLayer[source] < work.from || kSourceLayer[source] >= work.to) continue;
@@ -893,6 +906,7 @@ private:
                 texts.push_back(text_with(texts[at], tokens[at]));
             }
         }
+        const bool usual = is_usual && is_usual(work, part);
         // From this row on the numbers aren't any.
         u32 bad_from = now.bad ? 0 : rows;
         const bool struck = bad_once && work.to == kLayers && mix(mix(chance, pass_), part.slot) % bad_once == 0;
@@ -938,6 +952,7 @@ private:
                     entry.by = part.sample[0];
                     entry.slot = part.slot;
                     entry.bad = at >= bad_from;
+                    entry.usual = usual;
                     to.write(number % kPage, entry);
                 }
                 sum += value * power(number);
@@ -984,7 +999,7 @@ private:
         one.unsure = !part.drafts.empty() && !own;
         if (one.length >= one.again) one.again = 0;
         one.learn(tokens);
-        if (rank_ == 0 && watch) watch({work, part, now.text, starts, others, spoiled_, struck});
+        if (rank_ == 0 && watch) watch({work, part, now.text, starts, others, spoiled_, unusual_, struck});
     }
 
     // ---- Tokens from states that are there, and drafts
@@ -996,6 +1011,7 @@ private:
         std::vector<u64> shares;
         bad_rows_.clear();
         asked_.clear();
+        asked_at_.clear();
         for (u32 at = 0; at < count; ++at) {
             const u32 number = from.one(), position = from.one();
             const Sample sample = from.sample();
@@ -1006,6 +1022,7 @@ private:
             shares.push_back(share_of(rank_, one.now.last, position, sample));
             bad_rows_.push_back(one.now.bad);
             asked_.push_back(sample[0]);
+            asked_at_.push_back(position + 1);
         }
         return shares;
     }
@@ -1102,11 +1119,19 @@ private:
 
     // ---- Broken on purpose
 
+    // The slot of this pass that has a page.
+    static u32 owner(const Work &work, u32 page) {
+        for (const Part &part : work.parts) {
+            for (const List &table : part.tables) if (std::count(table.begin(), table.end(), page)) return part.slot;
+        }
+        return kSlots;
+    }
+
     // Changes a bit of an entry that a part of this pass has from an earlier one.
     void change_an_entry(const Work &work) {
         for (const Part &part : work.parts) {
             const Slot &one = slots_[part.slot];
-            if (one.length == 0 || !breaker_->now("entry")) continue;
+            if (one.length == 0 || !breaker_->now("entry", part.slot)) continue;
             const u64 which = mix(breaker_->which, 5);
             const int source = one.length > 1 ? which % kSources : 3;
             const u32 at = mix(which, 6) % entries_of(source, one.length);

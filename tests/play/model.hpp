@@ -112,11 +112,13 @@ public:
             ++back) four[back] = text_[at - back];
         for (Rank &one : ranks_) one.add(at, four);
     }
-    u32 next(const Sample &sample, u32 words) const {
+    // What all ranks together say about the next token.
+    u64 sum(const Sample &sample) const {
         u64 sum = 0;
         for (const Rank &one : ranks_) sum += share_of(one.rank, one.state, text_.size() - 1, sample);
-        return token_of(sum, words);
+        return sum;
     }
+    u32 next(const Sample &sample, u32 words) const { return token_of(sum(sample), words); }
 
 private:
     struct Rank {
