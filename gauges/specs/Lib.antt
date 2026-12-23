@@ -1,16 +1,19 @@
 -- What `/metrics` says. Start at `page_rows`, which has every line, and at `samples`, which reads a text.
+-- `counted` says what the server's own numbers are.
 
 from Prim.Native.Char use char
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌≤◌
 from Prim.Native.String use String
 from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.decimal.specs use last_digits, millionths, quotient, six_places
 from Rattle.gauges.types use
-    Engine, Event, Outcome, Prefix, Requests, times-Bucket as Bucket, times-Times as Times, Vision, write-Kind as Kind
-from RattleGenerated.Prelude use None, Option, Some, cond
+    Engine, Front, Outcome, Prefix, times-Bucket as Bucket, times-Times as Times, Vision, write-Kind as Kind
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use eqb, ltb
 from native.List use length
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
 
 abbrev pub ascii : String → List ℕ
 ascii Prim.Native.String.[] = []
@@ -18,26 +21,9 @@ ascii (Prim.Native.String.◌∷◌ (char code _) rest) = code ∷ ascii rest
 
 -- ## Numbers
 
--- The last digits of a number.
-abbrev pub digits : (count n : ℕ) → List ℕ
-digits zero _ = []
-digits (suc count) n = digits count (n / 10) ++ [ 48 + n % 10 ]
-
--- So many numbers have that many digits.
-abbrev pub power : (count : ℕ) → ℕ
-power zero = 1
-power (suc count) = 10 * power count
-
-abbrev pub parts : (whole rest : ℕ) → List ℕ
-parts whole rest = of_natural whole ++ (b'.' ∷ digits 6 rest)
-
--- `part / all` in millionths, rounded to the nearest, and a half to the even one.
-abbrev pub rounded : (part all : ℕ) → ℕ
-rounded part all =
-    let down = part * 1000000 / all in
-    let left = part * 1000000 % all in
-    cond (eqb all 0) 0
-      (cond (ltb (all - left) left || (eqb left (all - left) && eqb (down % 2) 1)) (down + 1) down)
+-- `part as f64 / all as f64` in millionths, as `{:.6}` rounds it. Without `all` it is 0.
+abbrev pub shown : (part all : ℕ) → ℕ
+shown part all = cond (eqb all 0) 0 (millionths (quotient part all))
 
 -- ## Lines
 
@@ -56,7 +42,7 @@ abbrev pub line : Row → List ℕ
 line (Help name help) = ascii "# HELP " ++ (name ++ (b' ' ∷ help))
 line (IsKind name kind) = ascii "# TYPE " ++ (name ++ kind_name kind)
 line (Count name n) = name ++ (b' ' ∷ of_natural n)
-line (Millionths name n) = name ++ (b' ' ∷ parts (n / 1000000) (n % 1000000))
+line (Millionths name n) = name ++ (b' ' ∷ six_places n)
 
 abbrev pub row : Row → List ℕ
 row one = line one ++ [ b'\n' ]
@@ -109,12 +95,27 @@ times_after nanos times =
       micros = capped (times.micros + nanos / 1000);
     }
 
+abbrev pub most_of : List Bucket → List ℕ
+most_of [] = []
+most_of (bucket ∷ rest) = bucket.most ∷ most_of rest
+
+-- The counts of the buckets, and behind them the one of all times.
+abbrev pub counts_of : List Bucket → (count : ℕ) → List ℕ
+counts_of [] count = [ count ]
+counts_of (bucket ∷ rest) count = bucket.count ∷ counts_of rest count
+
+-- No number is less than the one before it, and the last one is `top`.
+abbrev pub Climbs : List ℕ → (top : ℕ) → Type 0
+Climbs [] _ = ⊥
+Climbs (one ∷ []) top = one ≡ top
+Climbs (one ∷ (next ∷ rest)) top = (one ≤ next) × Climbs (next ∷ rest) top
+
 abbrev pub seconds : (millis : ℕ) → List ℕ
 seconds millis =
     let rest = millis % 1000 in
     of_natural (millis / 1000) ++ cond (eqb rest 0) []
-      (b'.' ∷ cond (eqb (rest % 100) 0) (digits 1 (rest / 100))
-        (cond (eqb (rest % 10) 0) (digits 2 (rest / 10)) (digits 3 rest)))
+      (b'.' ∷ cond (eqb (rest % 100) 0) (last_digits 1 (rest / 100))
+        (cond (eqb (rest % 10) 0) (last_digits 2 (rest / 10)) (last_digits 3 rest)))
 
 abbrev pub bucket_row : (name : List ℕ) → Bucket → Row
 bucket_row name bucket = Count (name ++ (ascii "_bucket{le=\"" ++ (seconds bucket.most ++ ascii "\"}"))) bucket.count
@@ -127,25 +128,72 @@ abbrev pub times_rows : (name help : List ℕ) → Times → List Row
 times_rows name help times =
     Help name help ∷ (IsKind name Kind.Histogram ∷ (bucket_rows name times.buckets ++ [
       Count (name ++ ascii "_bucket{le=\"+Inf\"}") times.count,
-      Millionths (name ++ ascii "_sum") times.micros,
+      Millionths (name ++ ascii "_sum") (shown times.micros 1000000),
       Count (name ++ ascii "_count") times.count
     ]))
 
--- ## Requests
+-- ## What the server counts
 
-abbrev pub no_requests : Requests
-no_requests =
-    record { prompt_tokens = 0; whole = 0; cancelled = 0; failed = 0; first = no_times; last = no_times }
+-- What happens to a request, with the time since it came, in nanoseconds.
+pub data Event : Type 0 where
+  Admitted : (tokens : ℕ) → Event
+  First : (nanos : ℕ) → Event
+  Done : (outcome : Outcome) (nanos : ℕ) → Event
 
-abbrev pub over : Outcome → Requests → Requests
-over Outcome.Whole requests = record requests { whole = capped (requests.whole + 1) }
-over Outcome.Cancelled requests = record requests { cancelled = capped (requests.cancelled + 1) }
-over Outcome.Failed requests = record requests { failed = capped (requests.failed + 1) }
+abbrev pub tokens_in : List Event → ℕ
+tokens_in [] = 0
+tokens_in (Admitted tokens ∷ rest) = tokens + tokens_in rest
+tokens_in (First _ ∷ rest) = tokens_in rest
+tokens_in (Done _ _ ∷ rest) = tokens_in rest
 
-abbrev pub after : Event → Requests → Requests
-after (Event.Admitted tokens) requests = record requests { prompt_tokens = capped (requests.prompt_tokens + tokens) }
-after (Event.Began nanos) requests = record requests { first = times_after nanos requests.first }
-after (Event.Ended outcome nanos) requests = over outcome (record requests { last = times_after nanos requests.last })
+-- The times to the first tokens.
+abbrev pub firsts : List Event → List ℕ
+firsts [] = []
+firsts (Admitted _ ∷ rest) = firsts rest
+firsts (First nanos ∷ rest) = nanos ∷ firsts rest
+firsts (Done _ _ ∷ rest) = firsts rest
+
+-- The times to the ends.
+abbrev pub lasts : List Event → List ℕ
+lasts [] = []
+lasts (Admitted _ ∷ rest) = lasts rest
+lasts (First _ ∷ rest) = lasts rest
+lasts (Done _ nanos ∷ rest) = nanos ∷ lasts rest
+
+abbrev pub is_same : (one other : Outcome) → Bool
+is_same Outcome.Whole Outcome.Whole = true
+is_same Outcome.Cancelled Outcome.Cancelled = true
+is_same Outcome.Failed Outcome.Failed = true
+is_same _ _ = false
+
+-- How many requests ended like this.
+abbrev pub ended : Outcome → List Event → ℕ
+ended _ [] = 0
+ended outcome (Admitted _ ∷ rest) = ended outcome rest
+ended outcome (First _ ∷ rest) = ended outcome rest
+ended outcome (Done other _ ∷ rest) = cond (is_same outcome other) 1 0 + ended outcome rest
+
+-- The server's numbers after all that has happened.
+abbrev pub counted : List Event → Front
+counted events =
+    record {
+      prompt_tokens = capped (tokens_in events);
+      whole = capped (ended Outcome.Whole events);
+      cancelled = capped (ended Outcome.Cancelled events);
+      failed = capped (ended Outcome.Failed events);
+      first = summary (firsts events);
+      last = summary (lasts events);
+    }
+
+abbrev pub over : Outcome → Front → Front
+over Outcome.Whole front = record front { whole = capped (front.whole + 1) }
+over Outcome.Cancelled front = record front { cancelled = capped (front.cancelled + 1) }
+over Outcome.Failed front = record front { failed = capped (front.failed + 1) }
+
+abbrev pub after : Event → Front → Front
+after (Admitted tokens) front = record front { prompt_tokens = capped (front.prompt_tokens + tokens) }
+after (First nanos) front = record front { first = times_after nanos front.first }
+after (Done outcome nanos) front = over outcome (record front { last = times_after nanos front.last })
 
 -- ## The page
 
@@ -154,7 +202,7 @@ abbrev pub single : (name : List ℕ) → Kind → (n : ℕ) → List Row
 single name kind n = [ IsKind name kind, Count name n ]
 
 abbrev pub share : (name : List ℕ) → (part all : ℕ) → List Row
-share name part all = [ IsKind name Kind.Gauge, Millionths name (rounded part all) ]
+share name part all = [ IsKind name Kind.Gauge, Millionths name (shown part all) ]
 
 abbrev pub engine_rows : Engine → List Row
 engine_rows engine =
@@ -163,7 +211,7 @@ engine_rows engine =
       ++ (single (ascii "ds41_accepted_tokens_total") Kind.Counter engine.accepted
       ++ (single (ascii "ds41_emitted_tokens_total") Kind.Counter engine.emitted
       ++ (single (ascii "ds41_spec_slot_steps_total") Kind.Counter engine.slot_steps
-      ++ (single (ascii "ds41_sam_accepted_total") Kind.Counter engine.sam_accepted
+      ++ (single (ascii "ds41_sam_accepted_total") Kind.Counter engine.copied
       ++ (single (ascii "ds41_prefix_cache_hits") Kind.Counter engine.hits
       ++ (single (ascii "ds41_prefix_cache_misses") Kind.Counter engine.misses
       ++ (share (ascii "ds41_avg_accepted_drafts_per_step") engine.accepted engine.slot_steps
@@ -222,27 +270,36 @@ last_help =
     ascii "Time from before queueing until the frontend receives the final token or terminates the request (includes "
       ++ ascii "queue wait; excludes delivery to the client)."
 
-abbrev pub requests_rows : Requests → List Row
-requests_rows requests =
+abbrev pub first_name : List ℕ
+first_name = ascii "ds41_time_to_first_token_seconds"
+
+abbrev pub last_name : List ℕ
+last_name = ascii "ds41_request_duration_seconds"
+
+abbrev pub request_rows : Front → List Row
+request_rows front =
     Help (ascii "ds41_prompt_tokens_total")
         (ascii "Total prompt tokens admitted to the inference engine across HTTP API requests.")
-      ∷ (single (ascii "ds41_prompt_tokens_total") Kind.Counter requests.prompt_tokens
+      ∷ (single (ascii "ds41_prompt_tokens_total") Kind.Counter front.prompt_tokens
       ++ (Help (ascii "ds41_requests_completed_total") completed_help
       ∷ (IsKind (ascii "ds41_requests_completed_total") Kind.Counter
-      ∷ (Count (ascii "ds41_requests_completed_total{outcome=\"ok\"}") requests.whole
-      ∷ (Count (ascii "ds41_requests_completed_total{outcome=\"cancelled\"}") requests.cancelled
-      ∷ (Count (ascii "ds41_requests_completed_total{outcome=\"error\"}") requests.failed
-      ∷ (times_rows (ascii "ds41_time_to_first_token_seconds") first_help requests.first
-      ++ times_rows (ascii "ds41_request_duration_seconds") last_help requests.last)))))))
+      ∷ [
+        Count (ascii "ds41_requests_completed_total{outcome=\"ok\"}") front.whole,
+        Count (ascii "ds41_requests_completed_total{outcome=\"cancelled\"}") front.cancelled,
+        Count (ascii "ds41_requests_completed_total{outcome=\"error\"}") front.failed
+      ])))
 
-abbrev pub if_some : {A : Type 0} → (A → List Row) → Option A → List Row
-if_some _ None = []
-if_some rows (Some it) = rows it
+abbrev pub front_rows : Front → List Row
+front_rows front =
+    request_rows front ++ (times_rows first_name first_help front.first ++ times_rows last_name last_help front.last)
 
-abbrev pub page_rows : Engine → Option Prefix → Option Vision → Option Requests → List Row
-page_rows engine prefix vision requests =
-    engine_rows engine
-      ++ (if_some prefix_rows prefix ++ (if_some vision_rows vision ++ if_some requests_rows requests))
+abbrev pub image_rows : Option Vision → List Row
+image_rows None = []
+image_rows (Some vision) = vision_rows vision
+
+abbrev pub page_rows : Engine → Front → List Row
+page_rows engine front =
+    engine_rows engine ++ (prefix_rows engine.prefixes ++ (image_rows engine.images ++ front_rows front))
 
 -- ## Reading it
 
@@ -301,3 +358,21 @@ told_by (Millionths name n) = [ (name, n) ]
 abbrev pub told : List Row → List (List ℕ × ℕ)
 told [] = []
 told (one ∷ rest) = told_by one ++ told rest
+
+-- ## Reading a histogram
+
+abbrev pub starts : (start text : List ℕ) → Bool
+starts [] _ = true
+starts (_ ∷ _) [] = false
+starts (one ∷ start) (other ∷ text) = eqb one other && starts start text
+
+-- The numbers whose names start like this.
+abbrev pub values_of : (start : List ℕ) → List (List ℕ × ℕ) → List ℕ
+values_of _ [] = []
+values_of start (one ∷ rest) = cond (starts start one.0) (one.1 ∷ values_of start rest) (values_of start rest)
+
+-- A reader finds one count. The buckets never fall from one bound to the next, and the last one has the count.
+abbrev pub IsHistogram : (name text : List ℕ) → Type 0
+IsHistogram name text =
+    (count : ℕ) × (values_of (name ++ ascii "_count") (samples text) ≡ [ count ])
+      × Climbs (values_of (name ++ ascii "_bucket{") (samples text)) count

@@ -6,5 +6,5 @@ from RattleGenerated.Prelude use ⊤
 abbrev pub main {𝓁} : given.main-given {𝓁, _}
 main = record { loop-at = λ _. ⊤; }
 
-abbrev pub counted {𝓁} : given.counted-given {𝓁, _}
-counted = record { loop-left = λ _. ⊤; }
+abbrev pub answer {𝓁} : given.answer-given {𝓁, _}
+answer = record { loop-left = λ _. ⊤; }

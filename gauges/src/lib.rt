@@ -1,6 +1,7 @@
 //! The text of `/metrics`: how much work the engine and the server have done, and how long the requests took.
 //!
-//! Start at `push_page`. `write` has the lines, and `times` the histograms.
+//! Start at `page`. `Engine` has the engine's numbers and `Front` the server's. `write` has the lines, and `times` the
+//! histograms.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -8,159 +9,248 @@
 pub mod times;
 pub mod write;
 
-ghost { from Prim.Native.Nat use ◌+◌ };
-ghost { from Rattle.gauges.specs use after, engine_rows, page_rows, prefix_rows, requests_rows, samples, text_of };
-ghost { from Rattle.gauges.specs use told, vision_rows };
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
+ghost {
+    from Rattle.gauges.specs use
+        Admitted, Done, Event, First, IsHistogram, after, counted, engine_rows, first_name, front_rows, last_name,
+        page_rows, prefix_rows, samples, text_of, told, vision_rows
+};
+ghost { from Rattle.http.specs use IsAnswer, answer, endless };
+ghost { from Rattle.http.types use Fine, PlainText };
+ghost { from native.List use length };
+ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
 
+use http::answer::push_answer;
+use http::{Kind as Body, Status};
 use std::vec::Vec;
 use times::Times;
 use write::{push_count, push_help, push_of_kind, push_ratio, push_type, Kind};
 
-/// `Ds41Metrics`, `EngineLimits` and `NUMERICAL_FAULTS`: what the engine counts.
+/// The engine's numbers: `Ds41Metrics`, `EngineLimits`, `NUMERICAL_FAULTS`, and what stands below. Whoever has the
+/// engine counts them. `/metrics` only writes them.
+///
+/// The totals count from the engine's start and never fall. Each field says when the original adds to it, in
+/// `src/engine`.
 #[derive(Clone, Copy)]
 pub struct Engine {
+    /// `steps_total`: the steps that went well. One that did only a part of a prompt counts, too, but not one without
+    /// any request.
     pub steps: u64,
+    /// `draft_tokens_total`: the drafted tokens that a step tried. A slot adds all its drafts after a step with drafts
+    /// that gave out at least one of its tokens.
     pub drafts: u64,
+    /// `accepted_tokens_total`: the ones of `drafts` that were given out. The token that the model itself adds behind
+    /// them isn't one.
     pub accepted: u64,
+    /// `emitted_tokens_total`: all tokens given out, with and without drafts. The first one after a prompt counts, too.
     pub emitted: u64,
+    /// `spec_slot_steps_total`: 1 for each slot and step that added to `drafts`. `accepted` is divided by it.
     pub slot_steps: u64,
-    pub sam_accepted: u64,
+    /// `sam_accepted_total`: the ones of `accepted` that were copied from the text before, not drafted by the model.
+    pub copied: u64,
+    /// `prefix_cache_hits`: the requests that began with rows of an earlier one, from its checkpoint or by a resume.
     pub hits: u64,
+    /// `prefix_cache_misses`: the prompts that began at row 0. They count when their first chunk is done.
     pub misses: u64,
+    /// `active_slots`: the requests that the engine has now, waiting ones too.
     pub active_slots: u32,
+    /// `max_slots`: how many it can have.
     pub slots: u32,
+    /// `queue_depth`: the requests that wait for the driver to hand them to the engine.
     pub queued: u64,
+    /// `kv_used_tokens`: the rows that the slots of the present requests hold together. Parked slots don't count.
     pub kv_used: u32,
+    /// `kv_pool_tokens`: the rows that there are for all slots.
     pub kv_pool: u32,
+    /// `NUMERICAL_FAULTS`: the requests that ended with `FINISH_REASON_FAULT`, but not the ones whose grammar failed.
     pub faults: u64,
+    /// The original asks the engine for these in each `/metrics`, and always has them.
+    pub prefixes: Prefix,
+    /// The original leaves these lines out as long as `vision_cache::global().is_active()` is false.
+    pub images: Option<Vision>,
 }
 
-/// `Ds41PrefixStats`: what the prompts reused.
+/// `Ds41PrefixStats`: what the prompts reused. `note_prefix_outcome_locked` adds to the first six, once for each
+/// request that the engine took in. It does so when it is final how many rows the request reuses. This is at once, or
+/// when a request that was held is let go, even if it was cancelled.
 #[derive(Clone, Copy)]
 pub struct Prefix {
+    /// `exact_hits`: its whole prompt was there in a checkpoint.
     pub exact: u64,
+    /// `ckpt_hits`: a checkpoint had a part of its prompt.
     pub checkpoint: u64,
+    /// `resume_hits`: it went on with the rows of another one, without a checkpoint.
     pub resume: u64,
+    /// `misses`: it reused nothing.
     pub miss: u64,
+    /// `reused_tokens_total`: the tokens of the prompts whose rows were there.
     pub reused: u64,
+    /// `prefilled_tokens_total`: the other tokens of the prompts.
     pub prefilled: u64,
+    /// `cancel_parks`: the cancelled requests whose slot was kept with a checkpoint.
     pub parks: u64,
+    /// `cancel_parks_resume_only`: the cancelled requests whose slot was kept, but only for a resume.
     pub resume_parks: u64,
+    /// `shared_adoptions`: the requests that copied the rows of a checkpoint, so that the kept slot stayed as it was.
     pub shared: u64,
+    /// `gate_not_prompt_end`: this one and the next three count how often the longest checkpoint was refused, by the
+    /// reason. A refusal because of an image counts in none of them. Here the checkpoint had the whole prompt, but was
+    /// made at the end of an answer.
     pub not_prompt_end: u64,
+    /// `gate_provenance`: not all rows below its end came from full chunks of a prompt.
     pub provenance: u64,
+    /// `gate_small_continuation`: a chunk of what was left to do would have been too small.
     pub small: u64,
+    /// `gate_cold_final_chunk`: without the checkpoint, the prompt's last chunk would have been too small.
     pub cold: u64,
 }
 
-/// The counters of `FeatureCache`, and what it has.
+/// `Counters` of `FeatureCache`, and what the cache has.
 #[derive(Clone, Copy)]
 pub struct Vision {
+    /// `skipped`: the images of the requests that the engine took in. For these the rows were there, so that it needed
+    /// no features.
     pub skipped: u64,
+    /// `cached`: the ones whose features were in the cache.
     pub cached: u64,
+    /// `encoded`: the ones that had to be encoded.
     pub encoded: u64,
+    /// `late_decodes`: the images that were decoded only after the engine asked for them.
     pub late: u64,
+    /// `evicted`: the features that the cache dropped to have room.
     pub evicted: u64,
+    /// The bytes that the cache has now.
     pub bytes: u64,
+    /// The images whose features it has now.
     pub images: u64,
 }
 
-/// `RequestOutcome`.
+/// `RequestOutcome`: how a request ended.
 #[derive(Clone, Copy)]
 pub enum Outcome {
+    /// `Ok`: the engine finished it.
     Whole,
+    /// `Cancelled`: the engine says so, or the client went away.
     Cancelled,
+    /// `Error`: a fault of the engine, or a timeout.
     Failed,
 }
 
-/// `FrontendMetrics`: what the server counts.
+/// `FrontendMetrics`: what the server counts itself. All numbers stop at 2^64 - 1.
+///
+/// `counted` says what they are after all that has happened. Each function keeps that up.
 #[derive(Drop)]
-pub struct Requests {
+pub struct Front {
     prompt_tokens: u64,
     whole: u64,
     cancelled: u64,
     failed: u64,
     /// The time to the first token.
     first: Times,
-    /// The time to the last one.
+    /// The time to the end.
     last: Times,
 }
 
-/// What happens to a request, with the time since it came in nanoseconds.
-#[derive(Clone, Copy)]
-pub enum Event {
-    /// `record_admitted`, with the tokens of its prompt.
-    Admitted(u64),
-    /// `record_ttft`: its first token is here.
-    Began(u64),
-    /// `record_completed`: it is over.
-    Ended(Outcome, u64),
-}
-
-impl Requests {
+impl Front {
     #[total]
-    pub fn new() -> Requests
-        ensures { result ≡ specs.no_requests }
+    pub fn new() -> Front
+        ensures { result ≡ counted [] }
     {
-        Requests { prompt_tokens: 0, whole: 0, cancelled: 0, failed: 0, first: Times::new(), last: Times::new() }
+        Front { prompt_tokens: 0, whole: 0, cancelled: 0, failed: 0, first: Times::new(), last: Times::new() }
     }
 
-    /// Counts what happened. All numbers stop at 2^64 - 1.
+    /// `record_admitted`: a request goes to the engine, with so many tokens in its prompt.
     #[total]
-    pub fn count(&mut self, event: Event)
-        ensures { self.new ≡ after event self.old }
-    {
-        match event {
-            Event::Admitted(tokens) => self.prompt_tokens = self.prompt_tokens.saturating_add(tokens),
-            Event::Began(nanos) => self.first.add(nanos),
-            Event::Ended(outcome, nanos) => {
-                match outcome {
-                    Outcome::Whole => self.whole = self.whole.saturating_add(1),
-                    Outcome::Cancelled => self.cancelled = self.cancelled.saturating_add(1),
-                    Outcome::Failed => self.failed = self.failed.saturating_add(1),
-                }
-                self.last.add(nanos);
-            }
+    pub fn admitted(&mut self, tokens: u64)
+        ensures { self.new ≡ after (Admitted tokens) self.old }
+        ensures counts {
+            (events : List Event) → self.old ≡ counted events → self.new ≡ counted (events ++ [ Admitted tokens ])
         }
+    {
+        self.prompt_tokens = self.prompt_tokens.saturating_add(tokens);
+    }
+
+    /// `record_ttft`: a request has its first token, so many nanoseconds after it came. The original counts each
+    /// request once. The time begins before the request waits.
+    #[total]
+    pub fn first(&mut self, nanos: u64)
+        ensures { self.new ≡ after (First nanos) self.old }
+        ensures counts {
+            (events : List Event) → self.old ≡ counted events → self.new ≡ counted (events ++ [ First nanos ])
+        }
+    {
+        self.first.add(nanos);
+    }
+
+    /// `record_completed`: a request is over, so many nanoseconds after it came. The original counts each request once,
+    /// also one that never got to the engine.
+    #[total]
+    pub fn done(&mut self, outcome: Outcome, nanos: u64)
+        ensures { self.new ≡ after (Done outcome nanos) self.old }
+        ensures counts {
+            (events : List Event) → self.old ≡ counted events → self.new ≡ counted (events ++ [ Done outcome nanos ])
+        }
+    {
+        match outcome {
+            Outcome::Whole => self.whole = self.whole.saturating_add(1),
+            Outcome::Cancelled => self.cancelled = self.cancelled.saturating_add(1),
+            Outcome::Failed => self.failed = self.failed.saturating_add(1),
+        }
+        self.last.add(nanos);
     }
 }
 
-/// `GET /metrics`: the whole text. What the engine or the server doesn't count is left out.
+/// `GET /metrics`: the whole answer with its head.
 ///
-/// `reads`: whoever takes the text apart line by line finds each name with its number, in this order, and no others.
+/// - `read`: whoever reads the head finds the text's length in it.
+/// - `short`: this is the most that the text can have, whatever the numbers are.
+/// - `reads`: whoever takes the text apart line by line finds each name with its number, in this order, and no others.
+/// - `histograms`: in both of them the buckets never fall from one bound to the next, and the last one has the count.
 #[total]
-pub fn push_page(
-    out: &mut Vec<u8>, engine: &Engine, prefix: &Option<Prefix>, vision: &Option<Vision>, requests: &Option<Requests>,
-)
-    ensures { out.new ≡ out.old ++ text_of (page_rows engine.now prefix.now vision.now requests.now) }
+pub fn page(engine: &Engine, front: &Front) -> Vec<u8>
+    ensures { result ≡ answer Fine PlainText (text_of (page_rows engine.now front.now)) }
+    ensures read { IsAnswer result Fine PlainText (text_of (page_rows engine.now front.now)) }
+    ensures short { length (text_of (page_rows engine.now front.now)) ≤ 12000 }
     ensures reads {
-        samples (text_of (page_rows engine.now prefix.now vision.now requests.now))
-          ≡ told (page_rows engine.now prefix.now vision.now requests.now)
+        samples (text_of (page_rows engine.now front.now)) ≡ told (page_rows engine.now front.now)
+    }
+    ensures histograms {
+        IsHistogram first_name (text_of (page_rows engine.now front.now))
+          × IsHistogram last_name (text_of (page_rows engine.now front.now))
     }
 {
+    let mut text = Vec::new();
+    push_page(&mut text, engine, front);
+    let mut out = Vec::new();
+    push_answer(&mut out, Status::Fine, Body::PlainText, text.as_slice());
+    out
+}
+
+#[total]
+fn push_page(out: &mut Vec<u8>, engine: &Engine, front: &Front)
+    ensures { out.new ≡ out.old ++ text_of (page_rows engine.now front.now) }
+    ensures short { length out.new ≤ length out.old + 12000 }
+{
     push_engine(out, engine);
-    if let Some(prefix) = prefix {
-        push_prefix(out, prefix);
-    }
-    if let Some(vision) = vision {
+    push_prefix(out, &engine.prefixes);
+    if let Some(vision) = &engine.images {
         push_vision(out, vision);
     }
-    if let Some(requests) = requests {
-        push_requests(out, requests);
-    }
+    push_front(out, front);
 }
 
 /// `format_prometheus_with_limits`.
 #[total]
 fn push_engine(out: &mut Vec<u8>, engine: &Engine)
     ensures { out.new ≡ out.old ++ text_of (engine_rows engine.now) }
+    ensures short { length out.new ≤ length out.old + 2600 }
 {
     push_of_kind(out, b"ds41_steps_total", Kind::Counter, engine.steps);
     push_of_kind(out, b"ds41_draft_tokens_total", Kind::Counter, engine.drafts);
     push_of_kind(out, b"ds41_accepted_tokens_total", Kind::Counter, engine.accepted);
     push_of_kind(out, b"ds41_emitted_tokens_total", Kind::Counter, engine.emitted);
     push_of_kind(out, b"ds41_spec_slot_steps_total", Kind::Counter, engine.slot_steps);
-    push_of_kind(out, b"ds41_sam_accepted_total", Kind::Counter, engine.sam_accepted);
+    push_of_kind(out, b"ds41_sam_accepted_total", Kind::Counter, engine.copied);
     push_of_kind(out, b"ds41_prefix_cache_hits", Kind::Counter, engine.hits);
     push_of_kind(out, b"ds41_prefix_cache_misses", Kind::Counter, engine.misses);
     push_type(out, b"ds41_avg_accepted_drafts_per_step", Kind::Gauge);
@@ -179,6 +269,7 @@ fn push_engine(out: &mut Vec<u8>, engine: &Engine)
 #[total]
 fn push_prefix(out: &mut Vec<u8>, prefix: &Prefix)
     ensures { out.new ≡ out.old ++ text_of (prefix_rows prefix.now) }
+    ensures short { length out.new ≤ length out.old + 2000 }
 {
     push_type(out, b"ds41_prefix_requests_total", Kind::Counter);
     push_count(out, b"ds41_prefix_requests_total{outcome=\"exact\"}", prefix.exact);
@@ -202,6 +293,7 @@ fn push_prefix(out: &mut Vec<u8>, prefix: &Prefix)
 #[total]
 fn push_vision(out: &mut Vec<u8>, vision: &Vision)
     ensures { out.new ≡ out.old ++ text_of (vision_rows vision.now) }
+    ensures short { length out.new ≤ length out.old + 1000 }
 {
     push_type(out, b"ds41_vision_images_total", Kind::Counter);
     push_count(out, b"ds41_vision_images_total{result=\"skipped\"}", vision.skipped);
@@ -215,15 +307,16 @@ fn push_vision(out: &mut Vec<u8>, vision: &Vision)
 
 /// `format_frontend_prometheus`.
 #[total]
-fn push_requests(out: &mut Vec<u8>, requests: &Requests)
-    ensures { out.new ≡ out.old ++ text_of (requests_rows requests.now) }
+fn push_front(out: &mut Vec<u8>, front: &Front)
+    ensures { out.new ≡ out.old ++ text_of (front_rows front.now) }
+    ensures short { length out.new ≤ length out.old + 6000 }
 {
     push_help(
         out,
         b"ds41_prompt_tokens_total",
         b"Total prompt tokens admitted to the inference engine across HTTP API requests.",
     );
-    push_of_kind(out, b"ds41_prompt_tokens_total", Kind::Counter, requests.prompt_tokens);
+    push_of_kind(out, b"ds41_prompt_tokens_total", Kind::Counter, front.prompt_tokens);
     push_help(
         out,
         b"ds41_requests_completed_total",
@@ -231,16 +324,16 @@ fn push_requests(out: &mut Vec<u8>, requests: &Requests)
           and engine errors.",
     );
     push_type(out, b"ds41_requests_completed_total", Kind::Counter);
-    push_count(out, b"ds41_requests_completed_total{outcome=\"ok\"}", requests.whole);
-    push_count(out, b"ds41_requests_completed_total{outcome=\"cancelled\"}", requests.cancelled);
-    push_count(out, b"ds41_requests_completed_total{outcome=\"error\"}", requests.failed);
-    requests.first.push(
+    push_count(out, b"ds41_requests_completed_total{outcome=\"ok\"}", front.whole);
+    push_count(out, b"ds41_requests_completed_total{outcome=\"cancelled\"}", front.cancelled);
+    push_count(out, b"ds41_requests_completed_total{outcome=\"error\"}", front.failed);
+    front.first.push(
         out,
         b"ds41_time_to_first_token_seconds",
         b"Time from before queueing until the frontend receives the first emitted token (includes queue wait; excludes \
           delivery to the client).",
     );
-    requests.last.push(
+    front.last.push(
         out,
         b"ds41_request_duration_seconds",
         b"Time from before queueing until the frontend receives the final token or terminates the request (includes \

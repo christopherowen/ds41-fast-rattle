@@ -168,9 +168,9 @@ busy computer, the latest answer came LATEST s after its deadline.
 | `pace` | 30 of 30 | |
 | `replies` | 30 of 30 | |
 | `gauges` | 22 of 22 | |
-| `digest` | 24 of 24 | |
 | `images` | 54 of 54 | |
 | `gallery` | 64 of 64 | |
+| `digest` | 24 of 24 | |
 | `tokens` | 26 of 26 | |
 | `chat` | 30 of 30 | |
 | `shelf` | 30 of 30 | |
@@ -216,6 +216,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //orders //reads //rounds //wire //digest //shelf //label //recall //json //decimal //http //tokens //lists //chat //calls //stops //answers //pace //replies //gauges //passes //begin //forwards //stage //drive //images //gallery //ask //links //crew //pipes //ranks //settings //cards   # checks every proof
 bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //orders //reads //rounds //wire //digest //shelf //label //recall //json //decimal //http //tokens //lists //chat //calls //stops //answers //pace //replies //gauges //passes //begin //forwards //stage //drive //images //gallery //ask //links //crew //pipes //ranks //settings //cards   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
