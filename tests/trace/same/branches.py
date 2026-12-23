@@ -66,8 +66,8 @@ def copy_entry(l):
 
 STATE = r'd_(carry_(ckv|cscore|pos)|snap_carry_(ckv|cscore|pos)|slot_snap_base|spec_even_pos|slot_swa_src)\b'
 same.covers('prefill_.*|resume|image', rf'^fill-async {STATE}')
-same.covers('prefill_(2000|5000|24x64)|decode_.*|verify_.*|fork.*|resume|image', '^(copy|copy-async) h2d d_page_tables')
-same.covers('prefill_(2000|5000|9000|13001|16384|40000)', '^finish stream$')
+same.covers('prefill_(2000|3000|5000|24x64)|decode_.*|verify_.*|fork.*|resume|image', '^(copy|copy-async) h2d d_page_tables')
+same.covers('prefill_(2000|3000|5000|9000|13001|16384|40000)', '^finish stream$')
 same.covers(r'decode_(\d+_rows|greedy|logits|1_again|4_again)', '^(record|finish) ev_fwd_out|^finish stream$')
 same.covers('verify_.*', '^(record|finish) ev_fwd_out')
 same.covers('verify_.*|fork.*', rf'^(copy-async|fill-async) (h2d |d2d )?(d_slot_(taps|last_hidden)|{STATE})|'
@@ -107,7 +107,8 @@ for source in range(4):
     same.only('cpp', rf'^copy h2d d_page_tables\+{start} <- host {4 * end} ', why, 'resume')
     same.only('cpp', rf'^copy-async h2d d_page_tables\+{start + 4 * end} <- h_page_tables\+\d+ 4 ', why, 'resume')
     same.only('rust', rf'^copy-async h2d d_page_tables\+{start} <- h_page_tables\+\d+ {4 * end + 4} ', why, 'resume')
-same.only('cpp', '^finish stream$', "a slot that starts over or gets pages waits for copies to the tables", 'resume')
+same.only('cpp', '^finish stream$', "a slot that starts over or gets pages waits for copies to the tables",
+          'resume|fork_(whole|second|nothing)')
 same.only('rust', '^finish stream$', "a pass ends with it, and the rest of these isn't here",
           'resume|image|prefill_24x64')
 same.only('cpp', r'^copy-async h2d d_page_tables\+1835008 <- h_page_tables\+1835008 40 ', "slot 7 starts over, gets the "

@@ -101,9 +101,8 @@ def prefetch_early(l):
 
 # How many rows a phase has.
 MANY = {'prefill_12': 12, 'prefill_100': 100, 'prefill_600': 600, 'prefill_1000': 1000, 'prefill_1500': 1500,
-        'prefill_2000': 2000, 'prefill_5000': 5000, 'prefill_3x300': 900, 'prefill_24x64': 1536, 'resume': 296,
-        'image': 1200}
-same.covers('prefill_sliced', '^ring engram_(start|arm|finish)')
+        'prefill_2000': 2000, 'prefill_3000': 3000, 'prefill_5000': 5000, 'prefill_3x300': 900,
+        'prefill_24x64': 1536, 'resume': 296, 'image': 1200}
 FEW = {'decode_1': 1, 'decode_4': 4, 'verify_1': 6, 'verify_4': 24, 'verify_1_deep': 8, 'decode_1_again': 1,
        'decode_4_again': 4, 'verify_1_again': 6, 'verify_4_again': 24, 'verify_1_deep_again': 8, 'decode_greedy': 6,
        'decode_logits': 6, 'fork': 8, 'fork_deep': 10, 'fork_whole': 10, 'fork_second': 8, 'fork_nothing': 8}
@@ -114,7 +113,7 @@ for phase, rows in MANY.items():
     mine = LINES.replace('{quarter}', str(rows * 6400))
     same.covers(phase, rf'^ring engram_|d_engram_dedup|h2d d_vis_row_mask|^({mine})')
 # Long prompts gather nothing, since a rank needs the numbers of its own rows alone.
-same.covers('prefill_(9000|13001|16384|40000)', rf'^ring engram_|d_engram_dedup|^({LINES})')
+same.covers('prefill_(9000|13001|16384|40000|sliced)', rf'^ring engram_|d_engram_dedup|^({LINES})')
 for phase, rows in FEW.items():
     mine = LINES.replace('{quarter}', str(rows * 6400))
     same.covers(phase, rf'^ring engram_|\b(s|ev|h)_early|^ring gather_host \({rows * 12800}\)|^([|>] )?({mine})')
