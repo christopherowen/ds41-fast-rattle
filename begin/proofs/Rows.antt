@@ -40,7 +40,8 @@ take-both (suc a) b (one ∷ rest) =
 -- ## One part
 
 -- With the rows that run again, the part begins where the mover's slot is, and all its tokens are the slot's.
-goes : (past : Past) (held prompt : ℕ) (text : List ℕ) (part : Part) (place : Place) → Placed past held prompt text place
+goes : (past : Past) (held prompt : ℕ) (text : List ℕ) (part : Part) (place : Place)
+    → Placed past held prompt text place
     → part.from ≡ held → 0 < length part.tokens → part.from + length part.tokens ≤ length text
     → part.tokens ≡ take (length part.tokens) (drop part.from text)
     → Goes_with place (widened past text part) text
@@ -49,10 +50,12 @@ goes : (past : Past) (held prompt : ℕ) (text : List ℕ) (part : Part) (place 
 goes past held _ text part (Place.Has tokens) placed from_ _ fits are =
     let is : eqb past.again 0 ≡ true = grind only placed.0 in
     let same : tokens ≡ take part.from text = placed.1 ∙ ap (λ n. take n text) (sym from_) in
-    subst (λ part. Goes_with (Place.Has tokens) part text × (part.tokens ≡ take (length part.tokens) (drop part.from text)))
+    subst (λ part. Goes_with (Place.Has tokens) part text
+        × (part.tokens ≡ take (length part.tokens) (drop part.from text)))
       {x = part} {y = widened past text part}
       (sym (ap (λ test. cond test part (record {
-        slot = part.slot; from = past.again; tokens = take (part.from - past.again) (drop past.again text) ++ part.tokens;
+        slot = part.slot; from = past.again; tokens =
+            take (part.from - past.again) (drop past.again text) ++ part.tokens;
         drafts = part.drafts;
       })) is))
       ((ap length same ∙ long-take part.from text (omega only fits), same), are)
@@ -81,7 +84,8 @@ same-slot : (past : Past) (text : List ℕ) (part : Part) → (widened past text
 same-slot past text part = on (eqb past.again 0)
   where
     on : (test : Bool) → (cond test part (record {
-        slot = part.slot; from = past.again; tokens = take (part.from - past.again) (drop past.again text) ++ part.tokens;
+        slot = part.slot; from = past.again; tokens =
+            take (part.from - past.again) (drop past.again text) ++ part.tokens;
         drafts = part.drafts;
       })).slot ≡ part.slot
     on true = refl
@@ -89,7 +93,8 @@ same-slot past text part = on (eqb past.again 0)
 
 each : (pasts : Pasts) (engine : Engine) (parts : List Part) (at : ℕ) (part : Part)
     → get_elem? (all_widened pasts engine parts) at ≡ Some part
-    → (own : Part) × (get_elem? parts at ≡ Some own) × (part ≡ widened (past_at own.slot pasts) (text_of own.slot engine) own)
+    → (own : Part) × (get_elem? parts at ≡ Some own)
+        × (part ≡ widened (past_at own.slot pasts) (text_of own.slot engine) own)
 each _ _ [] _ _ never = absurd (grind only never)
 each _ _ (own ∷ _) zero _ found = (own, refl, grind only found)
 each pasts engine (_ ∷ rest) (suc at) part found = each pasts engine rest at part found
@@ -99,7 +104,8 @@ impl-Pasts-rows-returns-clause-takes it world fits are at part found =
     let engine = it.args.engine.now in
     let pasts = it.args.self.now in
     let parts = it.args.parts.now in
-    let (own, there, is) = each pasts engine parts at part (ap (λ all. get_elem? all at) (sym (impl-Pasts-rows-returns-clause-is it)) ∙ found) in
+    let (own, there, is) = each pasts engine parts at part
+        (ap (λ all. get_elem? all at) (sym (impl-Pasts-rows-returns-clause-is it)) ∙ found) in
     let its = are at own there in
     let slot = fits.slots own.slot (omega only (it.requires.inside at own there, fits.size.0)) in
     let of = slot.used (ap (λ job. has_job job || is_kept own.slot engine) its.is_job) in

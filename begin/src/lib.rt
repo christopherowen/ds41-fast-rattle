@@ -224,7 +224,8 @@ impl Pasts {
             × (result ≡ whole_for (length prompt.now) best)
         }
         ensures right {
-            (it : _) → result ≡ Some it → (world : World) → Fits self.now engine.now world → Is_clean self.now engine.now
+            (it : _) → result ≡ Some it
+            → (world : World) → Fits self.now engine.now world → Is_clean self.now engine.now
             → Obeys it.orders world × Fits self.now engine.now (after it.orders world)
                 × ((after it.orders world).places it.slot ≡ Place.Has prompt.now)
         }
@@ -239,7 +240,9 @@ impl Pasts {
 
     /// What a request can begin with, the best first. `text` is its prompt, and then the tokens that it has already.
     /// `limits` says for each slot how many of its tokens may be used at most, where a number that isn't there counts
-    /// as 0. So a prompt with images uses nothing after the first one that differs.
+    /// as 0. So a prompt with images uses nothing after the first one that differs. And it mustn't go on from a
+    /// checkpoint with 1024 rows or fewer, since the mover runs these with other kernels then. The caller leaves such
+    /// choices out: what is said of each choice doesn't depend on the others.
     #[total]
     pub fn ways(&self, engine: &Engine, text: &[u32], prompt: u32, salt: u64, limits: &[u32]) -> Vec<Way>
         requires some { (0 < prompt) × (prompt ≤ length text.now) }
@@ -420,7 +423,8 @@ impl Pasts {
     }
 
     /// The parts have run, and `engine` is what `take` gave after them. `alone` says for each part whether the mover
-    /// ran it in a pass without others.
+    /// ran it in a pass without others. For a chunk with 1024 rows or fewer of a prompt with images say `false` too:
+    /// then nothing is learned of its entries, which other kernels wrote than those of a full chunk.
     #[total]
     pub fn ran(&mut self, engine: &Engine, parts: &[Part], alone: &[bool]) -> Vec<Order>
         requires size { length self.old.slots ≡ engine.now.memory.count }
@@ -551,7 +555,8 @@ fn from_pages(pages: &Option<Offer>, checkpoint: &Option<Offer>) -> Option<Way>
     ensures exact {
         (prompt : _)
         → ((offer : _) → pages.now ≡ Some offer
-          → Reuses offer.kept prompt (plan_of offer) × (offer.saves + 2540 ≤ offer.kept) × (offer.saves + 5100 ≤ prompt))
+          → Reuses offer.kept prompt (plan_of offer) × (offer.saves + 2540 ≤ offer.kept)
+            × (offer.saves + 5100 ≤ prompt))
         → Runs_enough prompt result
     }
 {

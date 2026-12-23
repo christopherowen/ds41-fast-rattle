@@ -11,7 +11,8 @@ from Rattle.begin.crate.proofs.Orders use after-both, at-other, at-same, obeys-b
 from Rattle.begin.crate.proofs.Slots use Same_world
 from Rattle.begin.crate.proofs.Sweep use no-number, some-number
 from Rattle.begin.specs use
-    Fits_slot, Numbered, Of_slot, Placed, forget, has_job, is_full, is_kept, is_used, known_next, least_of, max_of, orders_after,
+    Fits_slot, Numbered, Of_slot, Placed, forget, has_job, is_full, is_kept, is_used, known_next, least_of, max_of,
+    orders_after,
     past_after, piece_for, still_full
 from Rattle.begin.specs.Mover use Check, Obeys, Place, Was, World, after, begins_at, check_of
 from Rattle.begin.types use Past
@@ -34,7 +35,8 @@ outside : (piece : Piece) (runs : List Piece) (position : ℕ)
     → (position < piece.from) ⊎ (piece.start + piece.rows ≤ position)
     → writer (piece ∷ runs) position ≡ writer runs position
 outside piece runs position apart =
-    ap (λ test. cond test (Some piece) (writer runs position)) {x = leb piece.from position && ltb position (piece.start + piece.rows)}
+    ap (λ test. cond test (Some piece) (writer runs position))
+        {x = leb piece.from position && ltb position (piece.start + piece.rows)}
       {y = false} (elim apart [
         | inl before ↦
             let is : leb piece.from position ≡ false = grind only before in
@@ -48,7 +50,8 @@ outside piece runs position apart =
     on true = refl
     on false = refl
 
-within : (piece : Piece) (runs : List Piece) (position : ℕ) → piece.from ≤ position → position < piece.start + piece.rows
+within : (piece : Piece) (runs : List Piece) (position : ℕ) → piece.from ≤ position
+    → position < piece.start + piece.rows
     → writer (piece ∷ runs) position ≡ Some piece
 within piece runs position from_ below =
     let is : leb piece.from position ≡ true = grind only from_ in
@@ -56,7 +59,8 @@ within piece runs position from_ below =
     ap (λ test. cond test (Some piece) (writer runs position)) (conj is is')
 
 -- It only wrote entries of which nothing was known.
-pub knows-beyond : {rules : Rules} {known : ℕ} {runs : List Piece} (piece : Piece) → Knows rules known runs → known ≤ piece.from
+pub knows-beyond : {rules : Rules} {known : ℕ} {runs : List Piece} (piece : Piece) → Knows rules known runs
+    → known ≤ piece.from
     → Knows rules known (piece ∷ runs)
 knows-beyond {runs} piece knows far position below =
     let (by, wrote, full) = knows position below in
@@ -81,7 +85,8 @@ knows-next {rules} {known} {runs} piece knows position below =
                       old (inl far) (omega only (far, close))
                   | inr from_ ↦ elim (which (ltb position (piece.start + piece.rows))) [
                       | inl inside ↦
-                          (piece, within piece runs position (grind only from_) (grind only inside), full-if rules piece full)
+                          (piece, within piece runs position (grind only from_) (grind only inside),
+                              full-if rules piece full)
                       | inr past ↦
                           let far : piece.start + piece.rows ≤ position = grind only past in
                           old (inr far) (omega only (far, below, is', most))
@@ -110,7 +115,8 @@ pub known-most : (rules : Rules) (piece : Piece) (known most : ℕ) → known �
     → known_next rules piece known ≤ most
 known-most rules piece known most few ends = on (is_full rules piece) (leb piece.from known)
   where
-    on : (full near : Bool) → cond full (cond near (max_of known (piece.start + piece.rows)) known) (min known piece.from) ≤ most
+    on : (full near : Bool) → cond full (cond near (max_of known (piece.start + piece.rows)) known)
+        (min known piece.from) ≤ most
     on true true = omega only (sym (is-max known (piece.start + piece.rows)), few, ends)
     on true false = few
     on false _ = omega only few
@@ -156,7 +162,8 @@ pub record Ready (rules : Rules) (before engine : Engine) (first : World) (alone
   pub checks : world.checks part.slot ≡ first.checks part.slot
   pub ended : is_kept part.slot engine ≡ true → job_of part.slot engine ≡ None
 
-pub ready-on : {rules : Rules} {before engine : Engine} {first : World} {alone alone' : Bool} {part : Part} {past past' : Past}
+pub ready-on : {rules : Rules} {before engine : Engine} {first : World} {alone alone' : Bool} {part : Part}
+    {past past' : Past}
     {world world' : World} → Ready rules before engine first alone part past world → alone' ≡ alone → past' ≡ past
     → Same_world part.slot world world' → world'.opens part.slot ≡ world.opens part.slot
     → Ready rules before engine first alone' part past' world'
@@ -168,7 +175,8 @@ ready-on {rules} {before} {engine} {first} {part} ready alone_is past_is same op
   piece = ready.piece;
   runs = same.runs ∙ ready.runs;
   was_piece = λ job is.
-    subst (λ alone. Was alone job.prompt (first.places part.slot) part ready.piece) (sym alone_is) (ready.was_piece job is);
+    subst (λ alone. Was alone job.prompt (first.places part.slot) part ready.piece) (sym alone_is)
+        (ready.was_piece job is);
   closed = opens ∙ ready.closed;
   salts = same.salts ∙ ready.salts;
   checks = same.checks ∙ ready.checks;
@@ -189,17 +197,20 @@ what-left : {keep : Bool} {part : Part} {given : List ℕ} {answer : Answer} {be
 what-left {part} {answer} {before} {engine} is_part took = elim (none-or answer.reason) [
   | inl none ↦
       let goes = took.goes_on none in
-      stays (omega only goes.holds) (omega only (goes.holds, is_part.fits, long-both (text_of part.slot before) answer.tokens))
+      stays (omega only goes.holds) (omega only
+          (goes.holds, is_part.fits, long-both (text_of part.slot before) answer.tokens))
         (λ job is. same-some (sym goes.job ∙ is))
   | inr some ↦
       let ends = took.ends some in
       elim ends.leaves [
         | inl (_, _, holds, _) ↦
-            stays (omega only holds) (omega only (holds, is_part.fits, long-both (text_of part.slot before) answer.tokens))
+            stays (omega only holds) (omega only
+                (holds, is_part.fits, long-both (text_of part.slot before) answer.tokens))
               (λ job is. absurd (not-none (sym is ∙ ends.job)))
         | inr (_, none, _) ↦ leaves none
             (ap (λ job. has_job job || is_kept part.slot engine) ends.job
-              ∙ ap (λ n. is_parked part.slot engine.memory.parked && ltb 0 n) none ∙ on (is_parked part.slot engine.memory.parked))
+              ∙ ap (λ n. is_parked part.slot engine.memory.parked && ltb 0 n) none
+                  ∙ on (is_parked part.slot engine.memory.parked))
       ]
 ]
   where
@@ -209,7 +220,8 @@ what-left {part} {answer} {before} {engine} is_part took = elim (none-or answer.
 
 -- ## What the mover's state says of the next chunk
 
-no-rows-again : (past : Past) (held prompt : ℕ) (text : List ℕ) (place : Place) → Placed past held prompt text place → prompt ≤ held
+no-rows-again : (past : Past) (held prompt : ℕ) (text : List ℕ) (place : Place) → Placed past held prompt text place
+    → prompt ≤ held
     → past.again ≡ 0
 no-rows-again _ _ _ _ (Place.Has _) placed _ = placed.0
 no-rows-again _ _ _ _ (Place.Again _ _ _) placed later = absurd (omega only (placed.5, later))
@@ -228,7 +240,8 @@ nothing-here = record {
   same = λ _ _. record { checks = refl; salts = refl; runs = refl; places = refl }; opens = λ _ _. refl;
 }
 
-mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {part : Part} {past : Past} {world : World}
+mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {part : Part} {past : Past}
+    {world : World}
     (ready : Ready rules before engine first alone part past world) where
   abbrev pub slot : ℕ
   slot = part.slot
@@ -265,14 +278,16 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
   -- What is left of a slot, whatever happened to its checkpoint.
   abbrev pub Fits_after : List Order → Past → Type 0
   Fits_after orders past =
-      Obeys orders world × Fits_slot rules slot past engine (after orders world) × Only_here slot world (after orders world)
+      Obeys orders world × Fits_slot rules slot past engine (after orders world)
+          × Only_here slot world (after orders world)
 
   number : Numbered past.kept (world.checks slot)
   number = subst (Numbered past.kept) (sym ready.checks) ready.was.number
 
   -- ### It is empty
 
-  empty : (past' : Past) → past'.kept ≡ past.kept → is_used slot engine ≡ false → Fits_slot rules slot past' engine world
+  empty : (past' : Past) → past'.kept ≡ past.kept → is_used slot engine ≡ false
+      → Fits_slot rules slot past' engine world
   empty past' kept unused = record {
     number = subst (λ kept. Numbered kept (world.checks slot)) (sym kept) number;
     used = λ is. absurd (cc only (is, unused));
@@ -296,7 +311,8 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
   when_empty none unused = elim (which (eqb past.reads 0)) [
     | inl read ↦
         subst (λ orders. Fits_after orders next)
-          (sym (ap (λ test. cond (not test && (not (ltb held past.reads) && leb (least_of going) held)) given_up []) read))
+          (sym (ap (λ test. cond (not test && (not (ltb held past.reads) && leb (least_of going) held)) given_up
+              []) read))
           (_, empty next (ap (λ test. (cond test past if_empty).kept) read) unused, nothing-here)
     | inr reads ↦
         let few : ltb held past.reads ≡ true = grind only (none, reads) in
@@ -388,9 +404,11 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
             (forget (cond (eqb past.kept 0) [] [ slot ]) ++ [ Order.Keep slot held slot ]) []) read))
           ( _
           , subst (λ past. Fits_slot rules slot past engine world) (sym (ap (λ test. cond test past if_empty) read))
-              (live past world nothing refl knew (omega only (its.known, from_, more)) (omega only (its.kept, from_, more))
+              (live past world nothing refl knew (omega only (its.known, from_, more))
+                  (omega only (its.kept, from_, more))
                 number old_check
-                (no-rows-again past (held_by slot before) one.prompt (text_of slot before) (first.places slot) goes.0 past_it)
+                (no-rows-again past (held_by slot before) one.prompt (text_of slot before)
+                    (first.places slot) goes.0 past_it)
                 (inl until) (none ∙ sym (ap (λ test. cond test one.prompt 0) done)))
           , nothing-here )
 
@@ -425,7 +443,8 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
 
       abbrev piece_to : (start prompt : ℕ) → Piece
       piece_to start prompt = record {
-        start = start; rows = part.from + length part.tokens - start; from = part.from; prompt = prompt; small_as_full = true;
+        start = start; rows = part.from + length part.tokens - start; from = part.from; prompt =
+            prompt; small_as_full = true;
       }
 
       piece_is : alone ≡ true → ready.piece ≡ piece_for past part
@@ -463,7 +482,8 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
           on false = refl
 
       until_next : (cond (still_full held past) past.until 0 ≡ 0)
-          ⊎ ((held < cond (still_full held past) past.until 0) × (cond (still_full held past) past.until 0 ≤ one.prompt))
+          ⊎ ((held < cond (still_full held past) past.until 0)
+              × (cond (still_full held past) past.until 0 ≤ one.prompt))
       until_next = on (still_full held past) refl goes.2
         where
           on : (test : Bool) → still_full held past ≡ test
@@ -477,7 +497,8 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
 
       is_next : (keeps : Bool) → (not (ltb held past.reads) && leb (least_of going) held) ≡ keeps
           → next ≡ later (cond keeps held past.kept)
-      is_next keeps is = ap (λ test. cond test past (later (cond (not (ltb held past.reads) && leb (least_of going) held) held past.kept))) reads
+      is_next keeps is = ap (λ test. cond test past
+          (later (cond (not (ltb held past.reads) && leb (least_of going) held) held past.kept))) reads
             ∙ ap (λ test. later (cond test held past.kept)) is
 
       abbrev those : List Order
@@ -511,7 +532,8 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
               else_ = record { places = refl; salts = refl; runs = refl; opens = refl };
               here = record {
                 same = λ other differs.
-                  record { checks = at-other slot other None world.checks differs; salts = refl; runs = refl; places = refl };
+                  record { checks = at-other slot other None world.checks differs; salts = refl; runs = refl;
+                      places = refl };
                 opens = λ _ _. refl;
               };
             })
@@ -520,12 +542,14 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
       in_prompt : Fits_after orders next
       in_prompt = on (not (ltb held past.reads) && leb (least_of going) held) refl
         where
-          on : (keeps : Bool) → (not (ltb held past.reads) && leb (least_of going) held) ≡ keeps → Fits_after orders next
+          on : (keeps : Bool) → (not (ltb held past.reads) && leb (least_of going) held) ≡ keeps
+              → Fits_after orders next
           on false is =
               subst (λ orders. Fits_after orders next) (sym (are_orders false is))
                 ( _
                 , subst (λ past. Fits_slot rules slot past engine world) (sym (is_next false is))
-                    (live (later past.kept) world nothing refl knows_now.0 knows_now.1 (omega only (its.kept, from_, more))
+                    (live (later past.kept) world nothing refl knows_now.0 knows_now.1
+                        (omega only (its.kept, from_, more))
                       number old_check refl until_next reads_next)
                 , nothing-here )
           on true is =

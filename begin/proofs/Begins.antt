@@ -92,7 +92,8 @@ impl-Pasts-begins-returns-clause-clean it slot unused =
       cc only (used, unused) in
     ap (λ slots. get_or slots slot nobody) begins.slots ∙ set-beside begins.swept mine slot _ nobody apart
       ∙ elim (which (ltb slot engine.memory.count)) [
-        | inl below ↦ swept-goes {slots = old.slots} {now = begins.swept} {engine = engine} {new = new_slot way mine} slot
+        | inl below ↦ swept-goes {slots = old.slots} {now = begins.swept} {engine = engine}
+            {new = new_slot way mine} slot
             begins.sweeps (grind only below) (ap (λ test. test && not (is_slot (new_slot way mine) slot)) unused)
         | inr later ↦
             let past : engine.memory.count ≤ slot = grind only later in
@@ -148,7 +149,8 @@ impl-Pasts-begins-returns-clause-right it before world job text limits fits shor
 
 -- ## The same request again
 
-mod _ {old : Pasts} {before : Engine} {slot : ℕ} {starts : List Start} {got : Admitted} {engine : Engine} {world : World}
+mod _ {old : Pasts} {before : Engine} {slot : ℕ} {starts : List Start} {got : Admitted} {engine : Engine}
+    {world : World}
     (fits : Fits old before world) (restarted : Restarted slot starts got before engine) where
   abbrev pub between : Engine
   between = restarted.between
@@ -207,13 +209,15 @@ mod _ {old : Pasts} {before : Engine} {slot : ℕ} {starts : List Start} {got : 
         (record {
           closed = λ other below is.
             let differs : other ≢ slot = λ same. not_kept (ap (λ slot. is_kept slot between) (sym same) ∙ is) in
-            (fits.slots other (omega only (below, restarted.ends.1.same_size.0))).closed (sym (same_kept other differs) ∙ is);
+            (fits.slots other (omega only (below, restarted.ends.1.same_size.0))).closed
+                (sym (same_kept other differs) ∙ is);
           same = λ _. (refl, refl, refl, refl);
         })
         (λ other below is.
           let differs : other ≢ slot = λ same. not_kept (ap (λ slot. is_kept slot between) (sym same) ∙ is) in
           (rest other differs).job
-            ∙ (fits.slots other (omega only (below, restarted.ends.1.same_size.0))).ended (sym (same_kept other differs) ∙ is))
+            ∙ (fits.slots other (omega only (below, restarted.ends.1.same_size.0))).ended
+                (sym (same_kept other differs) ∙ is))
 
   mod _ {prompt salt : ℕ} {text limits : List ℕ} where
     lends-between : {donor tokens : ℕ} → donor ≢ slot → Lends old before text salt limits donor tokens
@@ -246,7 +250,8 @@ mod _ {old : Pasts} {before : Engine} {slot : ℕ} {starts : List Start} {got : 
         let held = same_held donor differs in
         (omega only (inside, restarted.ends.1.same_size.0), omega only (less, held), same_salt,
           (job, (rest donor differs).job ∙ is, id, omega only (reads, held)), doesnt)
-    sound-between (Way.Replay donor _ _ _) _ usable (lends, far, before_kept, some, fits_in, in_chunk, ends, known, exact) =
+    sound-between (Way.Replay donor _ _ _) _ usable
+        (lends, far, before_kept, some, fits_in, in_chunk, ends, known, exact) =
         let differs : donor ≢ slot = λ same.
           let none : tokens_in slot restarted.begins.last.slots.entries ≡ 0 = elim (had slot restarted.begins.reaches) [
               | inl (tokens, _) ↦ tokens ∙ empty
@@ -289,15 +294,18 @@ impl-Pasts-begins-returns-clause-again it before world slot job limits fits shor
     let plain : sensible between.texts text (all_starts ways) ≡ all_starts ways =
       all-sensible between.texts text ways (λ at way found.
         sound-sensible {pasts = old} {engine = before} {texts = between.texts} {prompt = job.prompt} {salt = salt}
-          {limits = limits} way (long ∙ restarted.ends.1.same_size.0) (same_text fits restarted) (sound at way found)) in
-    let start : start_at (sensible between.texts text (all_starts ways)) got.choice ≡ start_for (way_at ways got.choice) =
+          {limits = limits} way (long ∙ restarted.ends.1.same_size.0) (same_text fits restarted)
+              (sound at way found)) in
+    let start : start_at (sensible between.texts text (all_starts ways)) got.choice ≡ start_for
+        (way_at ways got.choice) =
       ap (λ those. start_at those got.choice) plain ∙ start-is ways got.choice in
     subst (λ start. Obeys it.borrow-push_first.new (admitted start got.slot salt world)
         × Fits new engine (after it.borrow-push_first.new (admitted start got.slot salt world))
         × Waits_well got.slot engine it.hold_for.result)
       (sym (start-is ways got.choice))
       (all-well {old = old} {before = between} {engine = engine} {world = world} {got = got} {ways = ways} {salt = salt}
-        {job = job} {text = text} {limits = limits} now short runs.prompt.0 (omega only (runs.prompt.1, ap length is_text))
+        {job = job} {text = text} {limits = limits} now short runs.prompt.0
+            (omega only (runs.prompt.1, ap length is_text))
         plain sub count inside is_job is_text
         (λ slot is. (it.sweep-orders.ensures.ended slot (both {a = is_parked slot engine.memory.parked} is).0).1)
         {new = new} {result = record { orders = it.borrow-push_first.new; hold = it.hold_for.result }}

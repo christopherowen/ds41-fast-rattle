@@ -22,7 +22,8 @@ common-short [] _ = omega
 common-short (_ ∷ _) [] = omega
 common-short (a ∷ rest) (b ∷ others) = on (eqb a b) (common-short rest others)
   where
-    on : (test : Bool) → common rest others ≤ length others → cond test (suc (common rest others)) 0 ≤ suc (length others)
+    on : (test : Bool) → common rest others ≤ length others
+        → cond test (suc (common rest others)) 0 ≤ suc (length others)
     on true few = omega only few
     on false _ = omega
 
@@ -37,7 +38,8 @@ pub no-worse-alike : (a b c : Offer) → No_worse a b → Alike b c → No_worse
 no-worse-alike _ _ _ one same = omega only (one, same)
 
 -- One slot more is looked at. `other` is what it offers, and `next` the better one of that and the best so far.
-pub one-more : (Offers : Parked → Offer → Type 0) (all : List Parked) (at : ℕ) (one : Parked) → (best other next : Option Offer)
+pub one-more : (Offers : Parked → Offer → Type 0) (all : List Parked) (at : ℕ) (one : Parked)
+    → (best other next : Option Offer)
     → get_elem? all at ≡ Some one
     → ((offer : Offer) → other ≡ Some offer → Offers one offer)
     → (other ≡ None → (offer : Offer) → Offers one offer → ⊥)
@@ -58,15 +60,18 @@ one-more _ _ _ _ None (Some _) None _ _ _ _ both _ _ _ _ = absurd (not-none (bot
 one-more _ _ _ _ None None (Some next) _ _ _ _ _ from_ _ _ _ =
     absurd (elim (from_ next refl) [ inl is ↦ not-none (sym is) | inr is ↦ not-none (sym is) ])
 one-more Offers all at one None (Some other) (Some next) here only _ alike _ from_ _ second so_far =
-    let is : next ≡ other = elim (from_ next refl) [ inl is ↦ absurd (not-none (sym is)) | inr is ↦ sym (same-some is) ] in
+    let is : next ≡ other = elim (from_ next refl)
+        [ inl is ↦ absurd (not-none (sym is)) | inr is ↦ sym (same-some is) ] in
     ((at, one, omega, here, subst (Offers one) (sym is) (only other refl)),
       λ place it below found offer offers. elim (same_or_not place at) [
         | inl same ↦ no-worse-alike next other offer (second next other refl refl) (alike other offer (only other refl)
             (subst (λ it. Offers it offer) (same-some (sym found ∙ ap (get_elem? all) same ∙ here)) offers))
         | inr differs ↦ absurd (so_far place it (omega only (below, differs)) found offer offers)
       ])
-one-more Offers all at one (Some best) None (Some next) here _ none _ _ from_ first _ ((place', it', below', found', offered), so_far) =
-    let is : next ≡ best = elim (from_ next refl) [ inl is ↦ sym (same-some is) | inr is ↦ absurd (not-none (sym is)) ] in
+one-more Offers all at one (Some best) None (Some next) here _ none _ _ from_ first _
+    ((place', it', below', found', offered), so_far) =
+    let is : next ≡ best = elim (from_ next refl)
+        [ inl is ↦ sym (same-some is) | inr is ↦ absurd (not-none (sym is)) ] in
     ((place', it', omega only below', found', subst (Offers it') (sym is) offered),
       λ place it below found offer offers. elim (same_or_not place at) [
         | inl same ↦ absurd (none refl offer (subst (λ it. Offers it offer)

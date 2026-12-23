@@ -150,7 +150,8 @@ Sound pasts engine prompt text salt limits (Way.Wait slot donor kept) =
       × ((past_at slot pasts).waits ≡ false)
 Sound pasts engine prompt text salt limits (Way.Replay slot from_ kept first) =
     Lends pasts engine text salt limits slot kept
-      × (128 ≤ from_) × (from_ < kept) × (0 < first) × (kept + first ≤ prompt) × (kept + first ≤ from_ + pasts.rules.chunk)
+      × (128 ≤ from_) × (from_ < kept) × (0 < first) × (kept + first ≤ prompt)
+          × (kept + first ≤ from_ + pasts.rules.chunk)
       -- It ends where a chunk ends when nothing is reused.
       × ((kept + first ≡ prompt) ⊎ ((kept + first) % pasts.rules.chunk ≡ 0))
       × (kept ≤ (past_at slot pasts).known)
@@ -438,7 +439,8 @@ abbrev pub Waits_well : (slot : ℕ) → Engine → Option Hold → Type 0
 Waits_well _ _ None = ⊤
 Waits_well slot engine (Some hold) =
     (hold.slot ≢ slot)
-      × (job : Job) × (job_of hold.slot engine ≡ Some job) × (job.id ≡ hold.donor) × (held_by hold.slot engine < hold.kept)
+      × (job : Job) × (job_of hold.slot engine ≡ Some job) × (job.id ≡ hold.donor)
+          × (held_by hold.slot engine < hold.kept)
 
 -- What all this is for: the mover takes the orders, and then it has what is remembered.
 abbrev pub Begins_well : Pasts → Engine → Admitted → List Way → (salt : ℕ) → Begun → World → Type 0

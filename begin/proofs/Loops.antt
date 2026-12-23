@@ -10,7 +10,8 @@ from Rattle.begin.crate.proofs.Lists use
     append-more, append-nil, drop-found, drop-more, first-of, long-set, no-more, read, set-beside, set-here
 from Rattle.begin.crate.proofs.Offers use Alike, one-more
 from Rattle.begin.specs use
-    By_checkpoint, By_pages, Offers_checkpoint, Offers_pages, Swept, all_orders_after, all_widened, donor_of, donors_of, forget,
+    By_checkpoint, By_pages, Offers_checkpoint, Offers_pages, Swept, all_orders_after, all_widened, donor_of,
+    donors_of, forget,
     has_job, left_over, nobody, orders_after, past_after, past_at, slots_after, stays, widened
 from Rattle.begin.types use Past, Pasts, parked-Offer as Offer
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
@@ -37,7 +38,8 @@ impl-Pasts-donors-loop-at-preserved it =
     let all = it.active-active.result.now in
     let at = it.loop-at.at in
     let give = donors_of it.args.self.now it.args.engine.now it.args.salt it.args.limits.now in
-    let one = donor_of it.args.self.now it.args.engine.now it.args.salt it.args.limits.now it.element-active.value.slot in
+    let one = donor_of it.args.self.now it.args.engine.now it.args.salt it.args.limits.now
+        it.element-active.value.slot in
     rw it.at.is
       (omega only (it.loop-at-test.is, it.len.ensures.value),
         ap (◌++ give (drop (at + 1) all))
@@ -124,7 +126,8 @@ sweep-slots {before} {now} {after} {engine} {new} {slot} test is inside so_far e
     other : (test : Bool) → after ≡ cond test now (set now slot nobody) → place ≢ slot
         → get_or after place nobody ≡ get_or now place nobody
     other true end _ = ap (λ those. get_or those place nobody) end
-    other false end differs = ap (λ those. get_or those place nobody) end ∙ set-beside now slot place nobody nobody differs
+    other false end differs = ap (λ those. get_or those place nobody) end
+        ∙ set-beside now slot place nobody nobody differs
 
 next-left : (slots : List Past) (engine : Engine) (new : Option ℕ) (slot : ℕ)
     → left_over slots engine new (slot + 1)
@@ -147,7 +150,8 @@ impl-Pasts-sweep-loop-slot-preserved it =
         long, it.requires.size) in
     let own : get_or now slot nobody ≡ get_or before slot nobody =
       let not_yet : ltb slot slot ≡ false = grind in
-      so_far slot ∙ ap (λ test. cond (test && not (stays new slot engine)) nobody (get_or before slot nobody)) not_yet in
+      so_far slot ∙ ap (λ test. cond (test && not (stays new slot engine)) nobody (get_or before slot nobody))
+          not_yet in
     rw it.slot.is (elim it.if-not-stays.branch [
       | inl way ↦
           let goes : stays new slot engine ≡ false = sym it.stays.ensures.value ∙ way.if-not-stays.is in
@@ -177,7 +181,8 @@ impl-Pasts-sweep-loop-slot-preserved it =
       | inr way ↦
           let keeps : stays new slot engine ≡ true = sym it.stays.ensures.value ∙ way.if-not-stays.is in
           (omega only it.loop-slot-test.is, refl, ap length way.self-slots-is ∙ long,
-            sweep-slots {before = before} {now = now} {engine = engine} {new = new} true keeps inside so_far way.self-slots-is,
+            sweep-slots {before = before} {now = now} {engine = engine}
+                {new = new} true keeps inside so_far way.self-slots-is,
             way.numbers-is ∙ numbers ∙ sym (append-nil _)
               ∙ sym (next-left before engine new slot
                 ∙ ap (λ keeps. more keeps (ltb 0 (get_or before slot nobody).kept)) keeps))
@@ -208,7 +213,8 @@ impl-Pasts-ran-loop-at-preserved it =
       sym it.deref_mut.ensures.after ∙ it.end-value ∙ ap (λ those. set those part.slot it.past_after-deref_mut.result)
           it.deref_mut.ensures.before
         ∙ ap (set now part.slot) (it.past_after-deref_mut.ensures.value
-          ∙ ap (λ test. past_after rules test it.held.result it.is_true.result part it.past.result) it.has_job.ensures.value
+          ∙ ap (λ test. past_after rules test it.held.result it.is_true.result part it.past.result)
+              it.has_job.ensures.value
           ∙ ap (λ n. past_after rules runs n it.is_true.result part it.past.result) it.held.ensures.value
           ∙ ap (λ test. past_after rules runs held test part it.past.result) it.is_true.ensures.value
           ∙ ap (past_after rules runs held (get_or alone at false) part) it.past.ensures.value) in
@@ -251,7 +257,8 @@ impl-Pasts-ran-returns-clause-goes_by it =
       sym (ap (λ those. slots_after rules engine those (drop it.loop-at.at alone) now) none) ∙ slots in
     let given : it.loop-at.orders ≡ all_orders_after rules engine all alone first =
       sym (append-nil it.loop-at.orders)
-        ∙ sym (ap (λ those. it.loop-at.orders ++ all_orders_after rules engine those (drop it.loop-at.at alone) now) none)
+        ∙ sym (ap (λ those. it.loop-at.orders ++ all_orders_after rules engine those
+            (drop it.loop-at.at alone) now) none)
         ∙ orders in
     record {
       rules = ap (λ it. it.rules) it.end-self ∙ it.sweep-last.ensures.rules;
@@ -307,7 +314,8 @@ parked-best_checkpoint-loop-at-preserved it =
         ≡ Its (past_at one.slot pasts) (text_of one.slot engine) (get_or it.args.limits.now one.slot 0) offer =
       λ offer. ap (λ past. Its past it.text-own.result.now it.number-limit.result offer) it.past-past.ensures.value
         ∙ ap (λ own. Its (past_at one.slot pasts) own it.number-limit.result offer) it.text-own.ensures.value
-        ∙ ap (λ limit. Its (past_at one.slot pasts) (text_of one.slot engine) limit offer) it.number-limit.ensures.value in
+        ∙ ap (λ limit. Its (past_at one.slot pasts) (text_of one.slot engine) limit offer)
+            it.number-limit.ensures.value in
     rw it.at.is
       (omega only (it.loop-at-test.is, it.len.ensures.value),
         one-more Offers it.parked-parked.result.now it.loop-at.at one it.loop-at.best it.by_checkpoint.result
@@ -345,7 +353,8 @@ parked-best_replay-loop-at-preserved it =
       (omega only (it.loop-at-test.is, it.len.ensures.value),
         one-more Offers it.parked-parked.result.now it.loop-at.at one it.loop-at.best it.by_pages.result
           it.better-best.result it.element-parked.is
-          (λ offer is. let (slot, time, its) = it.by_pages.ensures.only offer is in (slot, time, subst (λ T. T) (turn offer) its))
+          (λ offer is. let (slot, time, its) = it.by_pages.ensures.only offer is in
+              (slot, time, subst (λ T. T) (turn offer) its))
           (λ none offer (_, _, its). it.by_pages.ensures.all none offer (subst (λ T. T) (sym (turn offer)) its))
           (pages-alike {pasts = pasts} {engine = engine} {asked = asked} {salt = it.args.salt}
             {limits = it.args.limits.now} {one = one})
