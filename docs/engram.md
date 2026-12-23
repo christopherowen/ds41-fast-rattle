@@ -64,7 +64,7 @@ header. Both can be read here, since the file itself says which it is.
 | Part | Where | Why not |
 |---|---|---|
 | The table in the released `safetensors` files, `parse_safetensors_tensor_offsets` | `store:35`, `store:319`, `store:2126` | `DS41_ENGRAM_DIR` is unset, and it is the only caller |
-| The CPU makes bf16 of the rows: `host_ue8m0_to_float`, `host_fp8_e4m3_to_float`, `dequant_row_to_bf16` | `store:15`, `store:29`, `store:1578` | `DS41_ENGRAM_GPU_DEQUANT` is on. The tests have the same function as the kernel |
+| The CPU makes bf16 of the rows: `host_ue8m0_to_float`, `host_fp8_e4m3_to_float`, `dequant_row_to_bf16` | `store:15`, `store:29`, `store:1578` | `DS41_ENGRAM_GPU_DEQUANT` is on. The kernel is `decode_rows` in `kernels/streams` |
 | Gathers of bf16 rows with zeros for those that others have | `store:2228`, `store:2615` | They need `DS41_ENGRAM_GPU_DEQUANT=0`, `DS41_ENGRAM_SPARSE_A2A=0` or `DS41_ENGRAM_DECODE_COMPACT_ROCE=0` |
 | One gather for both layers of a decode pass | `store:3515` | `DS41_ENGRAM_FUSE_DECODE` is unset, and `DS41_GRAPH_ENGRAM_SPLIT` is on |
 | The exchange of a prompt in the threads: `arm_async_prefill_roce` | `store:1086` | `DS41_ENGRAM_ASYNC_ROCE_PREFILL` is off |

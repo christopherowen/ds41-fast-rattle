@@ -23,7 +23,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 3 | The page pool's tables | `src/runtime/21_kv_pool.cuh` | `pool`. The calls that map memory are left |
 | 4 | Admission, accept, rollback and prefix reuse, with Layer-20 checkpoints | `14_c_api.cuh`, `ds41_sched.hpp`, `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, the plans of Layer-20 checkpoints, slots that still run, and the vote of the ranks. `store` has the memory of Layer-20 checkpoints. `admit` has what a request falls back to when a plan can't be used, and what is evicted for it. `serve` ends a cancelled request and keeps its pages. `turn` and `serve` have requests that wait for a running one. Left: which checkpoints of a cancelled slot stay exact. `accept` takes draft tokens that the model gives too. Left: block verify, which accepts by chance, and grammars |
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
-| 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `reads` has how the Engram reads are cut up, filled up and counted. `shelf` has the directory of the file with parked conversations, and every step that changes it. `label` has the file's bytes, and `recall` chooses the records, says what to read when, and how the ranks agree. For these the originals are `ds41_nvme_kv_store.hpp`, `ds41_nvme_kv_tier.hpp` and `10b_nvme_kv.cuh`. Left: the calls to `io_uring`, the Engram reader's timeouts and its probe of the disk, the process that moves the data of the KV files, and the whole ring |
+| 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `reads` has how the Engram reads are cut up, filled up and counted. `engram` has the rules of the Engram's store, and `mover-engram` what moves its rows: [engram.md](engram.md). `shelf` has the directory of the file with parked conversations, and every step that changes it. `label` has the file's bytes, and `recall` chooses the records, says what to read when, and how the ranks agree. For these the originals are `ds41_nvme_kv_store.hpp`, `ds41_nvme_kv_tier.hpp` and `10b_nvme_kv.cuh`. Left: the calls to `io_uring`, the Engram reader's timeouts and its probe of the disk, the process that moves the data of the KV files, and the whole ring |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 251 of the 614 that ds41-fast launches: all of the ring's, the LM head's, the vision's, the drafter's body's and those of a slot's state, and a part of the streams'. Those that [nothing launches](ds41-fast-bugs.md#kernels-that-nothing-launches) stay out |
 | 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. Left: see below |
 
@@ -92,6 +92,22 @@ Not in it yet:
   ranks could disagree on. A pass costs a message of about 70 words in the tests. How that grows with real prompts, and
   what it costs next to the C++, hasn't been measured.
 - **`reads`, a read outside of the buffer.** It is refused with the alignment. In the C++ the reader checks that apart.
+- **`engram`, who exchanges the rows.** The mover's thread does it when a pass fetches them. In the C++ the threads that
+  read also exchange the rows of decode passes, a little earlier.
+- **`engram`, a cache for each layer.** Each has half of the memory, and one list of what was used last. The C++ has one
+  cache for both, in 16 parts with a list each. So other rows stay in memory, and the same ones are found.
+- **`engram`, what is read ahead.** Drafted tokens and the next chunk of a prompt go straight into the cache, for both
+  layers. The C++ keeps them in tables of their own first, and reads layer 14's drafted rows only for a single stream.
+- **`engram`, rows that can't be read ahead.** The next fetch fails. The C++ goes on, and reads them again.
+- **`engram`, what a row is sent with.** Its number in the pass, and the receiver knows which numbers have to come. The
+  C++ sends its token's place in the receiver's quarter and its head, and only counts the rows that come.
+- **`engram`, files.** A file that isn't as it should be is refused. The C++ also takes the released `safetensors` files,
+  and takes any file without the mark of a header for one of the older kind. A header has to have the same heads as the
+  hash, and its rows have to start at 4096.
+- **`engram`, the ranks compare their files at the start.** All four must have the same hash and share both tables out in
+  the same way. The C++ compares the hash, the kind of the files and their number of rows, and not who has which heads.
+- **`engram`, memory that nobody can count.** If the system doesn't say how much is left, the store doesn't start. The
+  C++ takes a fixed size.
 - **`kernels`, an image's rows.** `place_image` gets for each row of the chunk its row of the image. The C++ has the list
   the other way round, and two blocks would write the same row if it named one twice.
 - **`cut`, whole microseconds.** The C++ counts in fractions of milliseconds. The costs differ by less than 0.01 ms.
