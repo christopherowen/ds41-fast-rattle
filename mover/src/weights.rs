@@ -416,7 +416,7 @@ fn bind_engram(pack: &Pack, kernels: &Kernels, layer: &str) -> Result<Engram> {
         &*stream.nothing()?,
         &*stream.read(&key, ..)?,
         &mut *stream.write(&mut product, ..)?,
-        &*stream.write(&mut inexact, ..)?.shared(),
+        &*stream.write(&mut inexact, ..)?.shared()?,
     )?;
     let inexact = device.get_now(&inexact, ..)?[0];
     check!(inexact == 0, "{inexact} products of the weights of `{layer}engram` don't fit a float");

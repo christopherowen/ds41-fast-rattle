@@ -276,6 +276,7 @@ dependencies = [
  "ds41-moe",
  "ds41-pending",
  "ds41-ring",
+ "ds41-streams",
  "libc",
 ]
 
@@ -297,6 +298,18 @@ dependencies = [
  "cuda-device",
  "cuda-host",
  "ds41-common",
+]
+
+[[package]]
+name = "ds41-streams"
+version = "0.1.0"
+dependencies = [
+ "cuda-core",
+ "cuda-device",
+ "cuda-host",
+ "ds41-common",
+ "ds41-ring",
+ "libm",
 ]
 
 [[package]]
@@ -400,6 +413,12 @@ dependencies = [
  "cfg-if",
  "windows-link",
 ]
+
+[[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "libnvvm-sys"

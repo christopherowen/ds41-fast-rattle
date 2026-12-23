@@ -16,7 +16,7 @@ use crate::device::{Device, Named, Stream};
 use crate::error::{During, Result};
 use crate::order::{Held, Log};
 use cuda_core::sys::{self, CUdeviceptr};
-use cuda_core::{CudaContext, DeviceAllocation, DeviceBuffer, DeviceCopy, DeviceRepr, IntoResult, RawDeviceBuffer};
+use cuda_core::{CudaContext, DeviceAllocation, DeviceBuffer, DeviceCopy, IntoResult, RawDeviceBuffer};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -63,8 +63,10 @@ macro_rules! shared {
 // A crate of kernels that has types of its own for this adds them here.
 shared! {
     cuda_device::atomic::DeviceAtomicU32
+    cuda_device::atomic::SystemAtomicU32
     ds41_ring::state::Control
     ds41_ring::state::State
+    ds41_streams::wire::Waves
 }
 
 /// Bytes on the GPU, as cuda-core wants to know them.
@@ -434,20 +436,6 @@ impl<'a, T: Plain> Write<'a, T> {
         // SAFETY: any bits are a `U`, and only this launch has the part. `from_storage` checks the rest.
         let view = unsafe { DeviceBuffer::from_storage(self.view.into_storage(), bytes / size_of::<U>()) }?;
         Ok(Read { view, from: PhantomData })
-    }
-}
-
-impl<'a, T> Read<'a, T> {
-    /// The same memory for a kernel that takes it as atomics, or as another type around `T`.
-    pub fn shared<W: DeviceRepr<T>>(self) -> Read<'a, W> {
-        Read { view: self.view.wrap_elem(), from: PhantomData }
-    }
-}
-
-impl<'a, T> Write<'a, T> {
-    /// The same memory for a kernel that takes it as atomics, or as another type around `T`.
-    pub fn shared<W: DeviceRepr<T>>(self) -> Write<'a, W> {
-        Write { view: self.view.wrap_elem(), from: PhantomData }
     }
 }
 

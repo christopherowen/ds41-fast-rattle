@@ -57,7 +57,7 @@ impl Rows {
                     kept as u32,
                     &mut *parts,
                     // The last block could balance the mixes too. `balance` does it here.
-                    &*stream.nothing::<u32>()?.shared(),
+                    &*stream.nothing_mut::<u32>()?.shared()?,
                     &*stream.nothing()?,
                     &*stream.nothing()?,
                     &*stream.nothing()?,
