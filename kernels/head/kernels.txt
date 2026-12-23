@@ -12,6 +12,7 @@ include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_hi4_m16_pass1_kernel todo 206
 include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_lo4_refine_m16_kernel todo 110 lines
 include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_nibble_build_from_bf16_kernel todo 76 lines
 include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_reconstruct_row_int8_kernel never 8 lines
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_int8_wide_fused_pass1_kernel todo launched when DS41_CERT_INT8_WIDE_FUSED is on
 include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_wide_yhat_kernel todo 126 lines
 include/ds41_pb_cert_bv_cuda.cuh pb_cert_base_gemv_kernel todo 133 lines
 include/ds41_pb_cert_bv_cuda.cuh pb_cert_bv_merge_r1_kernel todo 95 lines
@@ -27,8 +28,8 @@ include/ds41_pb_cert_bv_cuda.cuh pb_cert_prepare_x_kernel todo 54 lines
 include/ds41_pb_cert_bv_cuda.cuh pb_cert_rescore_active_bf16_kernel todo 107 lines
 include/ds41_pb_cert_bv_cuda.cuh pb_cert_rescore_sparse_support_kernel todo 24 lines
 include/ds41_pb_cert_bv_cuda.cuh pb_cert_select_active_hist_kernel todo 77 lines
-include/ds41_tap_quant.cuh rt_act_quant_mxfp8_bf16_kernel todo 31 lines
-include/ds41_tap_quant.cuh rt_gather_slot_taps_kernel todo 16 lines
+include/ds41_tap_quant.cuh rt_act_quant_mxfp8_bf16_kernel ported taps::quantize_rows (<false>), taps::quantize_chosen_rows (<true>)
+include/ds41_tap_quant.cuh rt_gather_slot_taps_kernel ported taps::gather_taps
 src/runtime/16_lm_head.cuh rt_cert_int8_bounds_from_yhat_kernel todo 125 lines
 src/runtime/16_lm_head.cuh rt_cert_int8_build_kernel todo 78 lines
 src/runtime/16_lm_head.cuh rt_cert_int8_filter_kernel todo 33 lines
@@ -39,17 +40,17 @@ src/runtime/16_lm_head.cuh rt_cert_int8_rescore_part_m96_kernel todo 107 lines
 src/runtime/16_lm_head.cuh rt_cert_int8_rescore_part_wide_kernel todo 104 lines
 src/runtime/16_lm_head.cuh rt_cert_int8_seed_rescore_kernel todo 27 lines
 src/runtime/16_lm_head.cuh rt_cert_int8_xnorm_init_kernel todo 33 lines
-src/runtime/16_lm_head.cuh rt_dspark_publish_step_toks_host_kernel todo 30 lines
+src/runtime/16_lm_head.cuh rt_dspark_publish_step_toks_host_kernel ported taps::publish_tokens
 src/runtime/16b_lm_head_g16.cuh g16_build_kernel todo 31 lines
-src/runtime/16b_lm_head_g16.cuh g16_exact_kernel never 33 lines
-src/runtime/16b_lm_head_g16.cuh g16_filter_wide_kernel never 16 lines
-src/runtime/16b_lm_head_g16.cuh g16_final_kernel never 16 lines
-src/runtime/16b_lm_head_g16.cuh g16_merge_kernel never 8 lines
-src/runtime/16b_lm_head_g16.cuh g16_seed_kernel never 40 lines
-src/runtime/16b_lm_head_g16.cuh g16_stage1_kernel never 30 lines
-src/runtime/16b_lm_head_g16.cuh g16_stage2_kernel never 35 lines
-src/runtime/16c_dspark_head_g16.cuh g16d_scan_kernel never 13 lines
-src/runtime/16c_dspark_head_g16.cuh g16d_scan_wide_kernel never 78 lines
-src/runtime/16c_dspark_head_g16.cuh g16d_select_kernel never 56 lines
-src/runtime/16c_dspark_head_g16.cuh g16d_refine_gemv_kernel never 20 lines
-src/runtime/16c_dspark_head_g16.cuh g16d_refine_tc_kernel never 45 lines
+src/runtime/16b_lm_head_g16.cuh g16_exact_kernel todo launched by default through launch_pdl_kernel
+src/runtime/16b_lm_head_g16.cuh g16_filter_wide_kernel todo launched by default through launch_pdl_kernel
+src/runtime/16b_lm_head_g16.cuh g16_final_kernel todo launched by default through launch_pdl_kernel
+src/runtime/16b_lm_head_g16.cuh g16_merge_kernel todo launched by default through launch_pdl_kernel
+src/runtime/16b_lm_head_g16.cuh g16_seed_kernel todo launched by default through launch_pdl_kernel
+src/runtime/16b_lm_head_g16.cuh g16_stage1_kernel todo launched by default through launch_pdl_kernel
+src/runtime/16b_lm_head_g16.cuh g16_stage2_kernel todo launched by default through launch_pdl_kernel
+src/runtime/16c_dspark_head_g16.cuh g16d_scan_kernel todo off DS41_DSPARK_HEAD_G16
+src/runtime/16c_dspark_head_g16.cuh g16d_scan_wide_kernel todo off DS41_DSPARK_HEAD_G16
+src/runtime/16c_dspark_head_g16.cuh g16d_select_kernel todo off DS41_DSPARK_HEAD_G16
+src/runtime/16c_dspark_head_g16.cuh g16d_refine_gemv_kernel todo off DS41_DSPARK_HEAD_G16
+src/runtime/16c_dspark_head_g16.cuh g16d_refine_tc_kernel todo off DS41_DSPARK_HEAD_G16
