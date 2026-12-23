@@ -30,7 +30,6 @@ same.only('rust', r'^launch (project_16|balance_mixes|update_mix_project|update_
           "nothing turns the streams in the layers before the last one yet",
           '.*_(600|[1-9]\\d{3,}|sliced)|resume|image')
 for side in 'cpp', 'rust':
-    same.only(side, '.*', LATER, 'warm|prefill_sliced')
     same.only(side, '.*', "no order asks for logits yet", 'decode_logits')
 same.only('cpp', '^finish stream', "nothing has gone to these buffers that would still be on its way",
           'prefill_24x64|image')

@@ -283,7 +283,9 @@ impl Slots {
                 "slot {slot} can take back {:?}, and has {} drafts from {} on",
                 known.unsure, part.drafts.len(), part.from
             );
-            (known.row, known.from, known.rows) = (row, part.from, part.len());
+            // A pass that stops between two layers leaves no rows that could stay.
+            let rows = if work.to as usize == LAYERS { part.len() } else { 0 };
+            (known.row, known.from, known.rows) = (row, part.from, rows);
             known.pages = part.tables.each_ref().map(Vec::len);
             known.again = known.again.take().filter(|again| part.from < again.end);
             if work.to as usize == LAYERS {

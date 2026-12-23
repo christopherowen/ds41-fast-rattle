@@ -14,6 +14,7 @@ use crate::model::{HEAD_WIDTH, HIDDEN, LAYERS, PAGE, SOURCES, halves};
 use crate::mover::Loaded;
 use crate::orders::{Answer, Branch, Cut};
 use crate::pass::{BRANCHES, Branched};
+use crate::passes::pause;
 use crate::slots::{CARRY, HALVED, Known, RING, Slots, TABLE, TAP, TAPPED, UNSURE, UNSURE_PAIRS};
 use crate::work::{LONGEST, SLOTS, Work};
 use std::ops::Range;
@@ -28,6 +29,7 @@ pub type Stays = (u32, u32, u32, u32);
 
 /// `Order::Cut`. `exec_worker_truncate_locked`.
 pub fn cut(all: &mut Loaded, slots: &[Cut]) -> Result<Answer> {
+    pause::give_up(all, slots.iter().map(|cut| cut.slot))?;
     let on = all.gpu.on();
     let stay = slots.iter().map(|cut| all.slots.cut(on, cut)).collect::<Result<Vec<_>>>()?;
     let stay: Vec<Stays> = stay.into_iter().filter(|&(.., count)| count > 0).collect();
@@ -39,6 +41,7 @@ pub fn cut(all: &mut Loaded, slots: &[Cut]) -> Result<Answer> {
 
 /// `Order::Branch`. `exec_prepare_fork_locked`.
 pub fn branch(all: &mut Loaded, slot: u32, base: u32, branches: Vec<Branch>) -> Result<Answer> {
+    pause::check_whole(all, branches.iter().map(|branch| branch.slot).chain([slot]))?;
     all.slots.split(&all.gpu.stream, slot, base, branches)?;
     Ok(Answer::Done)
 }
@@ -54,12 +57,14 @@ pub fn join(all: &mut Loaded, slot: u32, winner: Option<u32>, kept: u32) -> Resu
 
 /// `Order::Reset`. `reset_slot` and `reset_dspark_window_slot`.
 pub fn reset(all: &mut Loaded, slots: &[u32]) -> Result<Answer> {
+    pause::give_up(all, slots.iter().copied())?;
     slots.iter().try_for_each(|&slot| all.slots.reset(&all.gpu.stream, slot as usize))?;
     Ok(Answer::Done)
 }
 
 /// `Order::Replay`. `arm_prefix_resume`.
 pub fn replay(all: &mut Loaded, slot: u32, from: u32, kept: u32) -> Result<Answer> {
+    pause::check_whole(all, [slot])?;
     all.slots.replay(&all.gpu.stream, slot as usize, from, kept)?;
     Ok(Answer::Done)
 }

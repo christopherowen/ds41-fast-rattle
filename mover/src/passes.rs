@@ -5,6 +5,7 @@ mod decode;
 mod graphs;
 mod head;
 mod moves;
+pub mod pause;
 mod prompt;
 mod states;
 
@@ -14,9 +15,8 @@ use crate::error::Result;
 use crate::kernels::On;
 use crate::layers::Layers;
 use crate::memory::Pinned;
-use crate::model::{HIDDEN, VOCABULARY};
+use crate::model::{HIDDEN, RANKS, VOCABULARY};
 use crate::mover::Loaded;
-use crate::not_ported;
 use crate::orders::{Answer, Asked, Sampling};
 use crate::pass::{Part, Pass};
 use crate::slots::Slots;
@@ -24,6 +24,7 @@ use crate::weights::Weights;
 use crate::work::{Kind, SLOTS};
 use graphs::Graphs;
 use head::{Head, Suspects};
+use pause::Paused;
 
 /// What passes have on the GPU for themselves: what the head needs, and the graphs of decode passes.
 pub struct Passes {
@@ -31,6 +32,8 @@ pub struct Passes {
     head: Head,
     /// When a pass with drafts has ended but for what the drafter gets of it. `ev_fwd_out`.
     ended: Event,
+    /// A chunk of a prompt that has stopped between two layers.
+    paused: Option<Paused>,
     /// For each slot the weights 1, 0, 0 and 0.
     first: Pinned<f32>,
 }
@@ -39,17 +42,22 @@ impl Passes {
     pub fn new(device: &Device) -> Result<Self> {
         let mut first = device.pinned("h_first_stream", 4 * SLOTS)?;
         first.values_mut(..)?.iter_mut().step_by(4).for_each(|weight| *weight = 1.0);
-        Ok(Self { graphs: Graphs::default(), head: Head::new(device)?, ended: device.event("ev_fwd_out")?, first })
+        let (graphs, head, ended) = (Graphs::default(), Head::new(device)?, device.event("ev_fwd_out")?);
+        Ok(Self { graphs, head, ended, paused: None, first })
     }
 }
 
 /// `Order::Run`. `work` are the words that rank 0 wrote for all ranks.
 pub fn run(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32]) -> Result<Answer> {
     let work = all.tables.follow(work)?;
+    check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());
+    pause::follow(all, &work)?;
     let on = all.gpu.on();
     all.slots.save(on, &work)?;
     all.slots.send(on.stream, &work)?;
-    all.pass.send(on.stream, &work, asked, &all.slots)?;
+    if work.from == 0 {
+        all.pass.send(on.stream, &work, asked, &all.slots)?;
+    }
     match work.kind()? {
         Kind::Decode => decode::run(all, &work),
         Kind::Prompt | Kind::PromptEnd => prompt::run(all, &work, asked),
@@ -75,9 +83,21 @@ fn embed(on: On<'_>, weights: &Weights, pass: &Pass, layers: &mut Layers) -> Res
     Ok(())
 }
 
-/// `Order::Warm`. `prewarm_prefill_cluster_agreed`.
-pub fn warm(_all: &mut Loaded) -> Result<Answer> {
-    not_ported!("warming up")?;
+/// `Order::Warm`: all ranks are ready, and will launch the same for the same work. `prewarm_prefill_cluster_agreed`.
+///
+/// Whatever a rank has found out about its own machine, and goes by when it launches, belongs into `own`.
+pub fn warm(all: &mut Loaded) -> Result<Answer> {
+    let Loaded { gpu, slots, pass, .. } = all;
+    let own = [pass.most(), slots.pages.count(), slots.pages.slab()];
+    let bytes: Vec<u8> = own.iter().flat_map(|&number| (number as u64).to_le_bytes()).collect();
+    let said = gpu.ring.gather_host(&bytes)?;
+    check!(said.len() == RANKS * bytes.len(), "{} bytes from all ranks", said.len());
+    for (rank, theirs) in said.chunks_exact(bytes.len()).enumerate() {
+        check!(theirs == bytes, "rank {rank} has other room for rows and pages than {own:?}");
+    }
+    gpu.stream.finish()?;
+    gpu.ring.check()?;
+    check!(gpu.ring.vote(true)?, "another rank isn't ready");
     Ok(Answer::Done)
 }
 
@@ -88,6 +108,7 @@ pub fn warm(_all: &mut Loaded) -> Result<Answer> {
 pub fn sample(all: &mut Loaded, asked: &[Sampling]) -> Result<Answer> {
     let count = asked.len();
     check!(0 < count && count <= SLOTS, "a token for {count} slots");
+    pause::check_whole(all, asked.iter().map(|of| of.slot))?;
     let Loaded { gpu, weights, slots, pass, layers, passes, .. } = &mut *all;
     let (on, stream, rows) = (gpu.on(), &gpu.stream, &mut layers.rows);
     stream.fill(&mut rows.streams, ..count * 4 * HIDDEN, 0)?;
