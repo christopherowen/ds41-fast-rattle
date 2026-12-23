@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Star {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
-from Rattle.links.crate.proofs.Calls use one_more, talks_timely, timely, timely_later, timely_then
+from Rattle.links.crate.proofs.Calls use if_false, if_none, one_more, talks_timely, timely, timely_later, timely_then
 use Rattle.links.crate.needs {𝓁} as goal
 from Rattle.links.specs.Frame use HeardAs, IsStrange, IsWanted, MissedBy, frame_bytes
 from Rattle.links.specs.Round use Closes, HeardPart, Passed, Talks, ToldPart, and_then, heard, nobody_yet, told
@@ -11,29 +11,10 @@ from Rattle.std.specs.System.Io use Exchange
 from RattleStatements.Proofs.OwnCalls use own_steps
 from native.List use drop, 
     drop, drop-append_of_le, length, length-append, length-drop, take, take-append_of_le, take-length
-from std.Bool use Bool, false, true
+from std.Bool use false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
-pub if_false : {A B : Type 0} (result : Bool) → result ≡ false → elim result [ true ↦ A | false ↦ B ] → B
-if_false true same _ = absurd (grind only same)
-if_false false _ it = it
-
-pub if_true : {A B : Type 0} (result : Bool) → result ≡ true → elim result [ true ↦ A | false ↦ B ] → A
-if_true true _ it = it
-if_true false same _ = absurd (grind only same)
-
-pub if_none : {X : Type 0} {A : X → Type 0} {B : Type 0} (result : Option X) → result ≡ none
-    → elim result [ some x ↦ A x | none ↦ B ] → B
-if_none (some _) same _ = absurd (grind only same)
-if_none none _ it = it
-
-pub if_some : {X : Type 0} {A : X → Type 0} {B : Type 0} (result : Option X) {x : X} → result ≡ some x
-    → elim result [ some x ↦ A x | none ↦ B ] → A x
-if_some {A} (some _) same it = subst A (grind only same) it
-if_some none same _ = absurd (grind only same)
 
 -- One more socket at the end.
 heard_more : (turn kind count : ℕ) (done all : List ℕ) (socket : ℕ) (body : List ℕ)

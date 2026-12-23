@@ -2,8 +2,9 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.wire.specs use AreWords, bytes
-from native.List use length
+from Rattle.wire.specs use AreWords, bytes, starts_with
+from native.List use drop, length, take
+from std.Bool use false, true
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -43,3 +44,23 @@ same_words (word ∷ words) (other ∷ others) rest after (small, are) (small_to
 pub length_bytes : (words : List ℕ) → length (bytes words) ≡ 4 * length words
 length_bytes [] = refl
 length_bytes (word ∷ words) = grind (length_bytes words)
+
+-- ## The front and the back of a list
+
+pub front_of : (first second : List ℕ) → take (length first) (first ++ second) ≡ first
+front_of [] _ = refl
+front_of (one ∷ first) second = ap (one ∷◌) (front_of first second)
+
+pub back_of : (first second : List ℕ) → drop (length first) (first ++ second) ≡ second
+back_of [] _ = refl
+back_of (_ ∷ first) second = back_of first second
+
+pub starts : (words start : List ℕ) → starts_with words start ≡ true → take (length start) words ≡ start
+starts _ [] _ = refl
+starts [] (_ ∷ _) not_so = absurd (grind only not_so)
+starts (word ∷ words) (first ∷ start) is = grind (starts words start)
+
+pub starts_again : (words start : List ℕ) → take (length start) words ≡ start → starts_with words start ≡ true
+starts_again _ [] _ = refl
+starts_again [] (_ ∷ _) not_so = absurd (grind only not_so)
+starts_again (word ∷ words) (first ∷ start) is = grind (starts_again words start)

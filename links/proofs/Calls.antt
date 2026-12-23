@@ -14,6 +14,7 @@ from RattleIntegers.Integer use neg_ℤ, negsuc, pos, positive_part, ℤ, ◌<�
 from native.List use get_or, take
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {before : List Exchange} where
@@ -157,3 +158,31 @@ pub talks_timely : {deadline : ℕ} {before : List Exchange} {done : List Passed
     → Talks deadline before done now → Timely deadline before now
 talks_timely nobody_yet = nothing_yet
 talks_timely (and_then _ earlier talk) = timely_then (talks_timely earlier) (timely talk)
+
+pub talks_all : {deadline : ℕ} {before : List Exchange} {done : List Passed} {middle : List Exchange} {more : List Passed}
+    {now : List Exchange}
+    → Talks deadline before done middle → Talks deadline middle more now → Talks deadline before (done ++ more) now
+talks_all {deadline} {before} {done} {now = now} first nobody_yet =
+    subst (λ those. Talks deadline before those now) (sym (append-nil done)) first
+talks_all {deadline} {before} {done} {now = now} first (and_then {done = more} next rest talk) =
+    subst (λ those. Talks deadline before those now) (append_assoc done more [ next ]) (and_then next (talks_all first rest) talk)
+
+-- ## Which way a result went
+
+pub if_false : {A B : Type 0} (result : Bool) → result ≡ false → elim result [ true ↦ A | false ↦ B ] → B
+if_false true same _ = absurd (grind only same)
+if_false false _ it = it
+
+pub if_true : {A B : Type 0} (result : Bool) → result ≡ true → elim result [ true ↦ A | false ↦ B ] → A
+if_true true _ it = it
+if_true false same _ = absurd (grind only same)
+
+pub if_none : {X : Type 0} {A : X → Type 0} {B : Type 0} (result : Option X) → result ≡ none
+    → elim result [ some x ↦ A x | none ↦ B ] → B
+if_none (some _) same _ = absurd (grind only same)
+if_none none _ it = it
+
+pub if_some : {X : Type 0} {A : X → Type 0} {B : Type 0} (result : Option X) {x : X} → result ≡ some x
+    → elim result [ some x ↦ A x | none ↦ B ] → A x
+if_some {A} (some _) same it = subst A (grind only same) it
+if_some none same _ = absurd (grind only same)

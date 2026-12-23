@@ -6,6 +6,7 @@ from std.List use append-nil, append_assoc
 pub mod Calls
 pub mod Clock
 pub mod Frame
+pub mod Gather
 pub mod Star
 pub mod Talk
 pub mod Words

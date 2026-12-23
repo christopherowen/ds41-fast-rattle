@@ -1,0 +1,265 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Gather {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.links.crate.proofs.Calls use if_some, talks_all, talks_timely, timely_later, timely_then
+from Rattle.links.crate.proofs.Words use back_of, front_of, starts, starts_again
+use Rattle.links.crate.needs {𝓁} as goal
+from Rattle.links.specs.Round use
+    Breaks, Closes, Fits, Gathers, HeardPart, Hears, RootBreaks, RoundBreaks, Says, Talks, ToldPart, WorkerBreaks, after_turn,
+    broken, heard, misquoted, next, part, round, told, while_asking, while_hearing, while_telling, while_waiting
+from Rattle.links.types use star-Links as Links
+from Rattle.std.specs.System.Io use Exchange
+from RattleGenerated.Prelude use cond, ⊤
+from Rattle.wire.specs use starts_with
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.Bool use eqb
+from native.List use drop, length, length-append, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {deadline kind : ℕ} {body : List ℕ} {old new : Links} {before after : List Exchange} where
+  said : {result : Bool} → result ≡ true → Says deadline kind body old new before after result
+      → Says deadline kind body old new before after true
+  said is = subst (Says deadline kind body old new before after) is
+
+  not_said : {result : Bool} → result ≡ false → Says deadline kind body old new before after result
+      → Says deadline kind body old new before after false
+  not_said is = subst (Says deadline kind body old new before after) is
+
+mod _ {deadline kind count : ℕ} {old new : Links} {before after : List Exchange} where
+  heard_all : {result : Option (List ℕ)} {all : List ℕ} → result ≡ some all
+      → Hears deadline kind count old new before after result → Hears deadline kind count old new before after (some all)
+  heard_all is = subst (Hears deadline kind count old new before after) is
+
+  not_heard : {result : Option (List ℕ)} → result ≡ none
+      → Hears deadline kind count old new before after result → Hears deadline kind count old new before after none
+  not_heard is = subst (Hears deadline kind count old new before after) is
+
+is_zero : {rank : ℕ} → rank ≡ 0 → eqb rank 0 ≡ true
+is_zero is = ap (λ rank. eqb rank 0) is
+
+is_not_zero : (rank : ℕ) → (rank ≡ 0 → ⊥) → eqb rank 0 ≡ false
+is_not_zero zero not_so = absurd (not_so refl)
+is_not_zero (suc _) _ = grind
+
+many : (count : ℕ) (links : Links) → Fits links.rank links.ranks links.sockets → (links.sockets ≡ [] → ⊥)
+    → links.rank ≡ 0 → count + count * length links.sockets ≡ links.ranks * count
+many count links (_, _, _, inl none_left) works _ = absurd (works none_left)
+many count links (_, more, _, inr size) works is =
+    ap (λ workers. count + count * workers) (size ∙ ap (λ test. cond test (links.ranks - 1) 1) (is_zero is))
+      ∙ one_more count links.ranks more
+  where
+    one_more : (count ranks : ℕ) → 1 < ranks → count + count * (ranks - 1) ≡ ranks * count
+    one_more count zero few = absurd (omega only few)
+    one_more count (suc others) _ = grind
+
+no_offset : (count : ℕ) → count * 0 ≡ 0
+no_offset count = grind
+
+one : (links : Links) → Fits links.rank links.ranks links.sockets → (links.sockets ≡ [] → ⊥)
+    → (links.rank ≡ 0 → ⊥) → length links.sockets ≡ 1
+one links (_, _, _, inl none_left) works _ = absurd (works none_left)
+one links (_, _, _, inr size) _ not_so =
+    size ∙ ap (λ test. cond test (links.ranks - 1) 1) (is_not_zero links.rank not_so)
+
+mod _ {deadline kind : ℕ} {own : List ℕ} {old : Links} {before after : List Exchange} where
+  root_breaks : old.rank ≡ 0 → RootBreaks deadline kind own old before after → RoundBreaks deadline kind own old before after
+  root_breaks is = subst (λ (test : Bool). elim test [
+        | true ↦ RootBreaks deadline kind own old before after
+        | false ↦ WorkerBreaks deadline kind own old before after
+      ]) (sym (is_zero is))
+
+  worker_breaks : (old.rank ≡ 0 → ⊥) → WorkerBreaks deadline kind own old before after
+      → RoundBreaks deadline kind own old before after
+  worker_breaks not_so = subst (λ (test : Bool). elim test [
+        | true ↦ RootBreaks deadline kind own old before after
+        | false ↦ WorkerBreaks deadline kind own old before after
+      ]) (sym (is_not_zero old.rank not_so))
+
+  root_round : {all : List ℕ} → old.rank ≡ 0
+      → Talks deadline before
+          (heard old.turn kind (length own) old.sockets (drop (length own) all) ++ told (next old.turn) kind all old.sockets) after
+      → Talks deadline before (round old kind own all) after
+  root_round {all} is = subst (λ test. Talks deadline before
+      (cond test
+        (heard old.turn kind (length own) old.sockets (drop (length own) all) ++ told (next old.turn) kind all old.sockets)
+        (told old.turn kind own old.sockets ++ heard (next old.turn) kind (old.ranks * length own) old.sockets all)) after)
+    (sym (is_zero is))
+
+  worker_round : {all : List ℕ} → (old.rank ≡ 0 → ⊥)
+      → Talks deadline before
+          (told old.turn kind own old.sockets ++ heard (next old.turn) kind (old.ranks * length own) old.sockets all) after
+      → Talks deadline before (round old kind own all) after
+  worker_round {all} not_so = subst (λ test. Talks deadline before
+      (cond test
+        (heard old.turn kind (length own) old.sockets (drop (length own) all) ++ told (next old.turn) kind all old.sockets)
+        (told old.turn kind own old.sockets ++ heard (next old.turn) kind (old.ranks * length own) old.sockets all)) after)
+    (sym (is_not_zero old.rank not_so))
+
+-- ## The steps together
+
+mod _ {deadline kind : ℕ} {own others : List ℕ} {old asked new : Links} {before middle after : List Exchange} where
+  root_told : Fits old.rank old.ranks old.sockets → (old.sockets ≡ [] → ⊥) → old.rank ≡ 0
+      → Hears deadline kind (length own) old asked before middle (some others)
+      → Says deadline kind (own ++ others) asked new middle after true
+      → Gathers deadline kind own old new before after (some (own ++ others))
+  root_told fits works is hears says =
+      let (asked_is, size, first) = hears.outcome in
+      let (new_is, second) = (subst (λ asked. Says deadline kind (own ++ others) asked new middle after true) asked_is says).outcome in
+      record { outcome = (new_is, (length-append own others ∙ ap (length own +◌) size ∙ many (length own) old fits works is,
+        ap (λ offset. take (length own) (drop offset (own ++ others)))
+            (ap (length own *◌) is ∙ no_offset (length own)) ∙ front_of own others,
+        root_round is (talks_all
+          (subst (λ those. Talks deadline before (heard old.turn kind (length own) old.sockets those) middle)
+            (sym (back_of own others)) first)
+          second))); }
+
+  root_stopped : old.rank ≡ 0
+      → Hears deadline kind (length own) old asked before middle (some others)
+      → Says deadline kind (own ++ others) asked new middle after false
+      → Gathers deadline kind own old new before after none
+  root_stopped is hears says =
+      let (asked_is, _, first) = hears.outcome in
+      let (new_is, breaks) = (subst (λ asked. Says deadline kind (own ++ others) asked new middle after false) asked_is says).outcome in
+      record { outcome = (ap (λ links. links.sockets) new_is, root_breaks is (while_telling others middle first breaks)); }
+
+mod _ {deadline kind : ℕ} {own all : List ℕ} {old asked new : Links} {before middle after : List Exchange} where
+  worker_heard : Fits old.rank old.ranks old.sockets → (old.sockets ≡ [] → ⊥) → (old.rank ≡ 0 → ⊥)
+      → Says deadline kind own old asked before middle true
+      → Hears deadline kind (asked.ranks * length own) asked new middle after (some all)
+      → (new ≡ after_turn (after_turn old)) × (length all ≡ old.ranks * length own)
+        × Talks deadline before (round old kind own all) after
+  worker_heard fits works not_so says hears =
+      let (asked_is, first) = says.outcome in
+      let (new_is, size, second) =
+        (subst (λ asked. Hears deadline kind (asked.ranks * length own) asked new middle after (some all)) asked_is hears).outcome in
+      (new_is, size ∙ ap ((old.ranks * length own) *◌) (one old fits works not_so) ∙ once (old.ranks * length own),
+        worker_round not_so (talks_all first second))
+    where
+      once : (count : ℕ) → count * 1 ≡ count
+      once count = grind
+
+mod _ {deadline kind : ℕ} {own : List ℕ} {old asked new : Links} {before middle after : List Exchange} where
+  worker_stopped : (old.rank ≡ 0 → ⊥)
+      → Says deadline kind own old asked before middle true
+      → Hears deadline kind (asked.ranks * length own) asked new middle after none
+      → Gathers deadline kind own old new before after none
+  worker_stopped not_so says hears =
+      let (asked_is, first) = says.outcome in
+      let (new_is, breaks) =
+        (subst (λ asked. Hears deadline kind (asked.ranks * length own) asked new middle after none) asked_is hears).outcome in
+      record { outcome = (ap (λ links. links.sockets) new_is, worker_breaks not_so (while_waiting middle first breaks)); }
+
+-- ## Rank 0
+
+pub star-impl-Links-gather_as-say-always : goal.star-impl-Links-gather_as-say-always-goal
+star-impl-Links-gather_as-say-always it =
+    let (_, _, talks) = (heard_all it.in_ok-others.is it.hear-others.ensures.io).outcome in
+    own_steps λ _. timely_then (talks_timely talks)
+
+-- How the code comes to its count and its list.
+as_count : {deadline kind count right : ℕ} {old new : Links} {before after : List Exchange} {result : Option (List ℕ)}
+    → count ≡ right → Hears deadline kind count old new before after result
+    → Hears deadline kind right old new before after result
+as_count {deadline} {kind} {old} {new} {before} {after} {result} is =
+    subst (λ count. Hears deadline kind count old new before after result) is
+
+pub star-impl-Links-gather_as-returns-then-not-say : goal.star-impl-Links-gather_as-returns-then-not-say-goal
+star-impl-Links-gather_as-returns-then-not-say it =
+    let all_is : it.as_slice-then-rank-eq0.result.now ≡ it.args.own.now ++ it.in_ok-others.field-0 =
+      grind only (it.as_slice-then-rank-eq0.ensures.value, it.extend_from_copies-then-rank-eq0.ensures.value,
+        it.as_slice.ensures.value, it.extend_from_copies.ensures.value, it.new-all.ensures.value) in
+    record {
+      plain = tt;
+      io = root_stopped {asked = it.borrow-hear.new} it.if-rank-eq0.is
+        (as_count (it.count.is ∙ it.len.ensures.value)
+          (heard_all it.in_ok-others.is it.hear-others.ensures.io))
+        (subst (λ all. Says it.args.deadline it.args.kind all it.borrow-hear.new it.args.self.new it.hear-others.io it.say.io false)
+          all_is (not_said it.if-not-say.is it.say.ensures.io));
+    }
+
+pub star-impl-Links-gather_as-returns-then-rank-eq0 : goal.star-impl-Links-gather_as-returns-then-rank-eq0-goal
+star-impl-Links-gather_as-returns-then-rank-eq0 it =
+    let all_is : it.as_slice-then-rank-eq0.result.now ≡ it.args.own.now ++ it.in_ok-others.field-0 =
+      grind only (it.as_slice-then-rank-eq0.ensures.value, it.extend_from_copies-then-rank-eq0.ensures.value,
+        it.as_slice.ensures.value, it.extend_from_copies.ensures.value, it.new-all.ensures.value) in
+    record {
+      plain = tt;
+      io = subst (λ all. Gathers it.args.deadline it.args.kind it.args.own.now it.args.self.old it.args.self.new it.io.old it.say.io (some all))
+        (sym all_is ∙ it.as_slice-then-rank-eq0.ensures.value)
+        (root_told {asked = it.borrow-hear.new} it.ranges.self-invariant.fits
+          (if_some {B = ⊤} it.hear-others.result it.in_ok-others.is it.hear-others.ensures.plain.works) it.if-rank-eq0.is
+          (as_count (it.count.is ∙ it.len.ensures.value)
+            (heard_all it.in_ok-others.is it.hear-others.ensures.io))
+          (subst (λ all. Says it.args.deadline it.args.kind all it.borrow-hear.new it.args.self.new it.hear-others.io it.say.io true)
+            all_is (said it.if-not-say.is it.say.ensures.io)));
+    }
+
+-- ## A worker
+
+pub star-impl-Links-gather_as-hear-all-always : goal.star-impl-Links-gather_as-hear-all-always-goal
+star-impl-Links-gather_as-hear-all-always it =
+    let (_, talks) = (said it.if-not-say-2.is it.say-2.ensures.io).outcome in
+    own_steps λ _. timely_then (talks_timely talks)
+
+pub star-impl-Links-gather_as-returns-in_err-all : goal.star-impl-Links-gather_as-returns-in_err-all-goal
+star-impl-Links-gather_as-returns-in_err-all it =
+    record {
+      plain = tt;
+      io = subst (λ new. Gathers it.args.deadline it.args.kind it.args.own.now it.args.self.old new it.io.old it.hear-all.io none)
+        (sym it.end-self)
+        (worker_stopped it.if-rank-eq0.is (said it.if-not-say-2.is it.say-2.ensures.io)
+          (as_count (ap (it.borrow-say-2.new.ranks *◌) (it.count.is ∙ it.len.ensures.value))
+            (not_heard it.in_err-all.is it.hear-all.ensures.io)));
+    }
+
+pub star-impl-Links-gather_as-close-always : goal.star-impl-Links-gather_as-close-always-goal
+star-impl-Links-gather_as-close-always it =
+    let (_, first) = (said it.if-not-say-2.is it.say-2.ensures.io).outcome in
+    let (_, _, second) = (heard_all it.in_ok-all.is it.hear-all.ensures.io).outcome in
+    own_steps λ _ closed. timely_then (timely_then (talks_timely first) (talks_timely second)) (timely_later omega closed)
+
+-- Where the code looks for this rank's words.
+quoted : {old new : Links} {count size : ℕ} {all copy found : List ℕ}
+    → new ≡ after_turn (after_turn old) → count ≡ size → copy ≡ all → found ≡ drop (count * new.rank) copy
+    → found ≡ drop (size * old.rank) all
+quoted {old} {new} {count} {size} {all} {copy} new_is count_is copy_is found_is =
+    found_is ∙ ap (λ those. drop (count * new.rank) those) copy_is ∙ ap (λ count. drop (count * new.rank) all) count_is
+      ∙ ap (λ links. drop (size * links.rank) all) new_is
+
+pub star-impl-Links-gather_as-returns-then-not-starts_with : goal.star-impl-Links-gather_as-returns-then-not-starts_with-goal
+star-impl-Links-gather_as-returns-then-not-starts_with it =
+    let first = said it.if-not-say-2.is it.say-2.ensures.io in
+    let (new_is, _, talks) = worker_heard it.ranges.self-invariant.fits (it.say-2.ensures.plain.works it.if-not-say-2.is) it.if-rank-eq0.is
+      first (as_count (ap (it.borrow-say-2.new.ranks *◌) (it.count.is ∙ it.len.ensures.value))
+        (heard_all it.in_ok-all.is it.hear-all.ensures.io)) in
+    let differs : part (length it.args.own.now) it.args.self.old.rank it.in_ok-all.field-0 ≡ it.args.own.now → ⊥ = λ same.
+      let is_same : it.starts_with.result ≡ true =
+        it.starts_with.ensures.value ∙ ap (λ words. starts_with words it.args.own.now)
+            (quoted new_is it.len-2.ensures.value it.as_slice-2.ensures.value it.after.ensures.value)
+          ∙ starts_again _ it.args.own.now same in
+      grind only (is_same, it.if-not-starts_with.is) in
+    record {
+      plain = tt;
+      io = record {
+        outcome = (ap (λ links. links.sockets) it.close.ensures.plain.value,
+          worker_breaks it.if-rank-eq0.is (misquoted it.in_ok-all.field-0 it.hear-all.io talks differs
+            (subst (λ sockets. Closes sockets it.hear-all.io it.close.io) (ap (λ links. links.sockets) new_is) it.close.ensures.io)));
+      };
+    }
+
+pub star-impl-Links-gather_as-returns : goal.star-impl-Links-gather_as-returns-goal
+star-impl-Links-gather_as-returns it =
+    let first = said it.if-not-say-2.is it.say-2.ensures.io in
+    let (new_is, size, talks) = worker_heard it.ranges.self-invariant.fits (it.say-2.ensures.plain.works it.if-not-say-2.is) it.if-rank-eq0.is
+      first (as_count (ap (it.borrow-say-2.new.ranks *◌) (it.count.is ∙ it.len.ensures.value))
+        (heard_all it.in_ok-all.is it.hear-all.ensures.io)) in
+    let quotes : part (length it.args.own.now) it.args.self.old.rank it.in_ok-all.field-0 ≡ it.args.own.now =
+      starts _ it.args.own.now
+        (sym (it.starts_with.ensures.value ∙ ap (λ words. starts_with words it.args.own.now)
+            (quoted new_is it.len-2.ensures.value it.as_slice-2.ensures.value it.after.ensures.value))
+          ∙ it.if-not-starts_with.is) in
+    record { plain = tt; io = record { outcome = (it.end-self ∙ new_is, (size, quotes, talks)); }; }
