@@ -49,6 +49,12 @@ books-impl-Books-blame = record {
   loop-at-measure = λ now. length now.parts - now.at;
 }
 
+abbrev pub books-note {𝓁} : given.books-note-given {𝓁, _}
+books-note = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.lines - now.at;
+}
+
 abbrev pub books-ended_in {𝓁} : given.books-ended_in-given {𝓁, _}
 books-ended_in = record {
   loop-at = λ now. ⊤;

@@ -1,0 +1,171 @@
+-- Votes and commands.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Commands {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.links.crate.proofs.Calls use closes_timely, talks_timely, timely, timely_later, timely_then
+from Rattle.links.crate.proofs.Words use one_frame
+use Rattle.links.crate.needs {𝓁} as goal
+from Rattle.links.specs.Frame use HeardAs, frame_bytes
+from Rattle.links.specs.Round use Breaks, Gathers, IsRound, ToldPart, after_turn
+from Rattle.links.specs.Talk use Talk, Timely, nothing_yet
+from Rattle.links.specs.Votes use IsNoCommand, Tells, is_among
+from Rattle.links.types use commands-Told as Told, star-Links as Links
+from Rattle.std.specs.System.Io use Exchange
+from Rattle.wire.specs.Command use command_fits, command_words
+from Rattle.wire.types use command-Command as Command
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use drop, get_elem?, get_or, length
+from RattleLanguage.Options use all
+from std.Bool use false, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Votes
+
+pub votes-all_among-loop-vote-init : goal.votes-all_among-loop-vote-init-goal
+votes-all_among-loop-vote-init it = grind (it.into_iter.ensures.value)
+
+is_wrong : (most vote : ℕ) → (vote ≡ 0) ⊎ (most < vote) → is_among most vote ≡ false
+is_wrong most zero _ = refl
+is_wrong most (suc vote) (inl is) = absurd (grind only is)
+is_wrong most (suc vote) (inr above) = grind
+
+pub votes-all_among-returns-then-vote-most : goal.votes-all_among-returns-then-vote-most-goal
+votes-all_among-returns-then-vote-most it =
+    let step : it.loop-vote.vote-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
+      grind (it.next.ensures.value, it.in-Some.is) in
+    let wrong : is_among it.args.most it.in-Some.field-0.now ≡ false = is_wrong it.args.most it.in-Some.field-0.now
+      (elim it.after-if-vote-eq0-2.branch [ inl way ↦ inl way.if-vote-eq0.is | inr way ↦ inr way.if-vote-most.is ]) in
+    sym (it.loop-vote.invariant ∙ ap (all (is_among it.args.most)) step ∙ ap (◌&& all (is_among it.args.most) it.borrow-next.new) wrong)
+
+pub votes-all_among-returns : goal.votes-all_among-returns-goal
+votes-all_among-returns it =
+    let none_left : it.loop-vote.vote-iterator ≡ [] = grind (it.next.ensures.value, it.in-None.is) in
+    sym (it.loop-vote.invariant ∙ ap (all (is_among it.args.most)) none_left)
+
+-- How long a round took, whatever came of it.
+pub gathered : {deadline kind : ℕ} {own : List ℕ} {old new : Links} {before after : List Exchange} {result : Option (List ℕ)}
+    {all : List ℕ} → result ≡ some all → Gathers deadline kind own old new before after result
+    → (new ≡ after_turn (after_turn old)) × IsRound deadline kind own old all before after
+gathered {deadline} {kind} {own} {old} {new} {before} {after} is it =
+    (subst (Gathers deadline kind own old new before after) is it).outcome
+
+pub votes-impl-Links-count-close-always : goal.votes-impl-Links-count-close-always-goal
+votes-impl-Links-count-close-always it =
+    let (_, (_, _, _, _, talks)) = gathered it.in-Some.is it.gather_as-votes.ensures.io in
+    own_steps λ _ closed. timely_then (talks_timely talks) (timely_later omega closed)
+
+-- ## Commands
+
+pub commands-whole-returns-in_err-command-clause-all_of_these :
+    goal.commands-whole-returns-in_err-command-clause-all_of_these-goal
+commands-whole-returns-in_err-command-clause-all_of_these it command fits same =
+    let (_, found, _, _) = it.decode-command.ensures.all_of_these command [] fits (same ∙ sym (append-nil (command_words command))) in
+    absurd (grind only (found, it.in_err-command.is))
+
+pub commands-whole-returns-clause-only_these : goal.commands-whole-returns-clause-only_these-goal
+commands-whole-returns-clause-only_these it command found =
+    let (fits, words_are) = it.decode-command.ensures.only_these it.in_ok-command.field-0 it.in_ok-command.is in
+    elim it.if-used-len.branch [
+      | inl way ↦
+          let same : it.in_ok-command.field-0.0 ≡ command = grind only (found, way.value-is) in
+          let no_more : drop it.in_ok-command.field-0.1 it.args.words.now ≡ [] =
+            ap (λ count. drop count it.args.words.now) (way.if-used-len.is ∙ it.len.ensures.value) ∙ none_after it.args.words.now in
+          (ap command_fits (sym same) ∙ fits,
+            words_are ∙ ap (command_words it.in_ok-command.field-0.0 ++◌) no_more ∙ append-nil _ ∙ ap command_words same)
+      | inr way ↦ absurd (grind only (found, way.value-is))
+    ]
+  where
+    none_after : (list : List ℕ) → drop (length list) list ≡ []
+    none_after [] = refl
+    none_after (_ ∷ rest) = none_after rest
+
+pub commands-whole-returns-clause-all_of_these : goal.commands-whole-returns-clause-all_of_these-goal
+commands-whole-returns-clause-all_of_these it command fits same =
+    let (those, found, command_is, count_is) =
+      it.decode-command.ensures.all_of_these command [] fits (same ∙ sym (append-nil (command_words command))) in
+    let those_are : it.in_ok-command.field-0 ≡ those = grind only (found, it.in_ok-command.is) in
+    let count : it.in_ok-command.field-0.1 ≡ it.len.result =
+      ap (λ pair. pair.1) those_are ∙ count_is ∙ ap length (sym same) ∙ sym it.len.ensures.value in
+    elim it.if-used-len.branch [
+      | inl way ↦ way.value-is ∙ ap some (ap (λ pair. pair.0) those_are ∙ command_is)
+      | inr way ↦ absurd (way.if-used-len.is count)
+    ]
+
+first_socket : {copy sockets : List ℕ} {socket : ℕ} → copy ≡ sockets → get_elem? copy 0 ≡ some socket
+    → socket ≡ get_or sockets 0 0
+first_socket {copy} {sockets} {socket} same is = grind
+
+has_one : (copy sockets : List ℕ) {socket : ℕ} → copy ≡ sockets → get_elem? copy 0 ≡ some socket → 0 < length sockets
+has_one [] _ _ is = absurd (grind only is)
+has_one (_ ∷ _) _ same _ = omega only (ap length same)
+
+pub commands-impl-Links-poll-returns-in-Nothing : goal.commands-impl-Links-poll-returns-in-Nothing-goal
+commands-impl-Links-poll-returns-in-Nothing it =
+    let (came, talk, shape) = it.take.ensures.io in
+    let (nothing, late) = subst
+      (HeardAs (record { turn = it.turn.result; kind = 4; fewest = 0; most = 16777216 }) it.args.first it.args.last came it.take.io)
+      it.in-Nothing.is shape in
+    record {
+      plain = tt;
+      io = record {
+        outcome = (has_one _ it.args.self.old.sockets it.sockets-2.ensures.value it.element-value.is, it.end-self, subst (λ those. Talk (get_or it.args.self.old.sockets 0 0) it.args.last it.io.old [] those it.take.io) nothing
+          (subst (λ socket. Talk socket it.args.last it.io.old [] came it.take.io) (first_socket it.sockets-2.ensures.value it.element-value.is) talk),
+          late);
+      };
+    }
+
+pub commands-impl-Links-poll-close-always : goal.commands-impl-Links-poll-close-always-goal
+commands-impl-Links-poll-close-always it =
+    own_steps λ _ closed. timely_then (timely it.take.ensures.io.1) (timely_later omega closed)
+
+pub commands-impl-Links-poll-close-else-whole-always : goal.commands-impl-Links-poll-close-else-whole-always-goal
+commands-impl-Links-poll-close-else-whole-always it =
+    own_steps λ _ closed. timely_then (timely it.take.ensures.io.1) (timely_later omega closed)
+
+pub commands-impl-Links-poll-returns-else-whole : goal.commands-impl-Links-poll-returns-else-whole-goal
+commands-impl-Links-poll-returns-else-whole it =
+    let (came, talk, shape) = it.take.ensures.io in
+    let ((_, most), small, came_is) = subst
+      (HeardAs (record { turn = it.turn.result; kind = 4; fewest = 0; most = 16777216 }) it.args.first it.args.last came it.take.io)
+      it.in-Whole.is shape in
+    let body = it.in-Whole.field-0 in
+    let no_command : IsNoCommand it.args.self.old.turn came = λ command rest fits command_small short same.
+      let (_, _, body_is, _) = one_frame {turn = it.args.self.old.turn} {kind = 4} {other_turn = it.args.self.old.turn} {other_kind = 4}
+        body (command_words command) rest []
+        (omega only most, (it.ranges.self-turn, (omega, small)))
+        (omega only short, (it.ranges.self-turn, (omega, command_small)))
+        (ap (λ turn. frame_bytes turn 4 body ++ rest) (sym it.turn.ensures.value) ∙ ap (◌++ rest) (sym came_is) ∙ same ∙ sym (append-nil _)) in
+      grind only (it.whole-command.ensures.all_of_these command fits (it.as_slice.ensures.value ∙ body_is), it.in-None.is) in
+    record {
+      plain = tt;
+      io = record {
+        outcome = (it.close-else-whole.ensures.plain.value,
+          inr (it.take.io,
+            (came, subst (λ socket. Talk socket it.args.last it.io.old [] came it.take.io)
+              (first_socket it.sockets-2.ensures.value it.element-value.is) talk, inr no_command),
+            it.close-else-whole.ensures.io));
+      };
+    }
+
+told_timely : {deadline : ℕ} {command : Command} {old new : Links} {before after : List Exchange} (result : Told)
+    → Tells deadline command old new before after result → Timely deadline before after
+told_timely Told.Yes it = talks_timely it.outcome.3
+told_timely {deadline} {before} Told.NoSuch it = subst (Timely deadline before) it.outcome.1 nothing_yet
+told_timely {deadline} {old} Told.Broken it = broken_off old it.outcome.1
+  where
+    broken_off : (old : Links) → {turn kind : ℕ} {body : List ℕ} {before after : List Exchange}
+        → Breaks old (ToldPart deadline turn kind body old.sockets) before after → Timely deadline before after
+    broken_off _ {before} (inl (_, same)) = subst (Timely deadline before) same nothing_yet
+    broken_off old (inr (_, part, closed)) = timely_then (talks_timely part.talks) (closes_timely old.sockets closed)
+
+pub commands-impl-Links-stop-close-always : goal.commands-impl-Links-stop-close-always-goal
+commands-impl-Links-stop-close-always it =
+    let told : Timely it.args.deadline it.io.old it.if-rank-eq0.io = elim it.if-rank-eq0.branch [
+      | inl way ↦ subst (Timely it.args.deadline it.io.old) (sym way.io-is) (told_timely way.tell.result way.tell.ensures.io)
+      | inr way ↦ subst (Timely it.args.deadline it.io.old) (sym way.io-is) nothing_yet
+    ] in
+    own_steps λ _ closed. timely_then told (timely_later omega closed)

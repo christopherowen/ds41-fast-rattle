@@ -1,0 +1,197 @@
+-- What holds of the slabs that are chosen: `have-none` and `then-enough` for those that get memory, `are-spare` and
+-- `least-stay` for those that lose it, and `not-again` after a refusal.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.pool.specs use AddsSlab, pages_in
+from Rattle.pool.types use Backing, Pool
+from Rattle.slabs.crate.proofs.Steps use empty-few, one-stays
+from Rattle.slabs.specs use
+    Added, Each, Rising, all_but, allows, choose, empty_slabs, is_empty, mapped_slabs, pages_of, spare_slabs, wanted_in
+from Rattle.slabs.types use Refused, Slabs
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use ltb
+from native.List use drop, get_or, length, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The slabs to map
+
+pub rises-from : {less more : ℕ} (list : List ℕ) → less ≤ more → Rising more list → Rising less list
+rises-from [] _ _ = tt
+rises-from (_ ∷ _) below (here, later) = (omega only (below, here), later)
+
+-- An order for the movers has its slabs in this order, and each once.
+pub rises : (size pages : ℕ) (mapped : List Bool) (slab left more : ℕ) → Rising slab (choose size pages mapped slab left more)
+rises _ _ [] _ _ _ = tt
+rises size pages (true ∷ rest) slab left more =
+    rises-from (choose size pages rest (suc slab) left more) omega (rises size pages rest (suc slab) left more)
+rises _ _ (false ∷ _) _ zero zero = tt
+rises size pages (false ∷ rest) slab zero (suc more) = (omega, rises size pages rest (suc slab) zero more)
+rises size pages (false ∷ rest) slab (suc left) more =
+    (omega, rises size pages rest (suc slab) (suc left - pages_in slab size pages) more)
+
+each-map : {P Q : ℕ → Type 0} (list : List ℕ) → ((slab : ℕ) → P slab → Q slab) → Each P list → Each Q list
+each-map [] _ _ = tt
+each-map (slab ∷ rest) turn (here, later) = (turn slab here, each-map rest turn later)
+
+-- The slab is `at` places after the first one of the list, and has no memory.
+abbrev pub Lacks : (mapped : List Bool) → (first slab : ℕ) → Type 0
+Lacks mapped first slab = (first ≤ slab) × (slab - first < length mapped) × (get_or mapped (slab - first) false ≡ false)
+
+lacks-later : {one : Bool} {rest : List Bool} {first : ℕ} (slab : ℕ) → Lacks rest (suc first) slab → Lacks (one ∷ rest) first slab
+lacks-later {one} {rest} {first} slab (after, inside, lacks) =
+    (omega only after, omega only (after, inside),
+      ap (λ n. get_or (one ∷ rest) n false) {x = slab - first} {y = suc (slab - suc first)} (omega only after) ∙ lacks)
+
+lacks-here : {rest : List Bool} (first : ℕ) → Lacks (false ∷ rest) first first
+lacks-here {rest} first = (omega, omega, ap (λ n. get_or (false ∷ rest) n false) {x = first - first} {y = 0} omega)
+
+-- Only slabs without memory get some, so the mover takes the order, and the pool each of them.
+pub have-none : (size pages : ℕ) (mapped : List Bool) (first left more : ℕ)
+    → Each (Lacks mapped first) (choose size pages mapped first left more)
+have-none _ _ [] _ _ _ = tt
+have-none size pages (true ∷ rest) first left more =
+    each-map (choose size pages rest (suc first) left more) lacks-later (have-none size pages rest (suc first) left more)
+have-none _ _ (false ∷ _) _ zero zero = tt
+have-none size pages (false ∷ rest) first zero (suc more) =
+    (lacks-here first, each-map (choose size pages rest (suc first) zero more) lacks-later (have-none size pages rest (suc first) zero more))
+have-none size pages (false ∷ rest) first (suc left) more =
+    (lacks-here first, each-map (choose size pages rest (suc first) (suc left - pages_in first size pages) more) lacks-later
+      (have-none size pages rest (suc first) (suc left - pages_in first size pages) more))
+
+-- The pages of all slabs without memory.
+abbrev pub all_away : (size pages : ℕ) → (mapped : List Bool) → (slab : ℕ) → ℕ
+all_away _ _ [] _ = 0
+all_away size pages (one ∷ rest) slab = cond one 0 (pages_in slab size pages) + all_away size pages rest (suc slab)
+
+-- They have as many pages as are lacking, or they are all that there are.
+pub enough : (size pages : ℕ) (mapped : List Bool) (slab left more : ℕ)
+    → min left (all_away size pages mapped slab) ≤ pages_of size pages (choose size pages mapped slab left more)
+enough _ _ [] _ _ _ = omega
+enough size pages (true ∷ rest) slab left more = omega only (enough size pages rest (suc slab) left more)
+enough _ _ (false ∷ _) _ zero zero = omega
+enough size pages (false ∷ rest) slab zero (suc more) = omega
+enough size pages (false ∷ rest) slab (suc left) more =
+    omega only (enough size pages rest (suc slab) (suc left - pages_in slab size pages) more)
+
+-- When the pool has added these slabs, so many more of its pages are free, and so many fewer are away.
+pub then-free : (slabs : List ℕ) {before after : Pool} → Added slabs before after
+    → (length after.free ≡ length before.free + pages_of before.backing.slab (length before.holders) slabs)
+      × (length after.backing.away + pages_of before.backing.slab (length before.holders) slabs ≡ length before.backing.away)
+      × (after.tables ≡ before.tables) × (length after.holders ≡ length before.holders)
+then-free [] {before} {after} same = rw same (omega, omega, refl, refl)
+then-free (slab ∷ rest) {before} {after} (next, adds, later) =
+    let (free, away, tables, holders) = then-free rest later in
+    let same : pages_of next.backing.slab (length next.holders) rest ≡ pages_of before.backing.slab (length before.holders) rest =
+      ap (λ size. pages_of size (length next.holders) rest) adds.same.size
+        ∙ ap (λ holders. pages_of before.backing.slab (length holders) rest) adds.same.holders in
+    (omega only (free, same, adds.free), omega only (away, same, adds.away), tables ∙ adds.same.tables,
+      holders ∙ ap length adds.same.holders)
+
+-- So once the slabs that `wanted` names have memory, as many pages more are free as were lacking, or no page is away.
+pub then-enough : (lacks more : ℕ) {before after : Pool}
+    → Added (choose before.backing.slab (length before.holders) before.backing.mapped 0 lacks more) before after
+    → length before.free + min lacks (all_away before.backing.slab (length before.holders) before.backing.mapped 0) ≤ length after.free
+then-enough lacks more {before} added =
+    let slabs = choose before.backing.slab (length before.holders) before.backing.mapped 0 lacks more in
+    omega only ((then-free slabs added).0, enough before.backing.slab (length before.holders) before.backing.mapped 0 lacks more)
+
+-- ## After a refusal
+
+-- As long as no rank has more memory, fewer slabs are asked for than were refused.
+pub not-again : (slabs : Slabs) (backing : Backing) (pages lacks free : ℕ) (last : Refused)
+    → slabs.refused ≡ Some last → free ≤ last.free
+    → (wanted_in slabs backing pages lacks free ≡ []) ⊎ (length (wanted_in slabs backing pages lacks free) < last.slabs)
+not-again _ _ _ zero _ _ _ _ = inl refl
+not-again slabs backing pages (suc lacks) free last was no_more =
+    on (choose backing.slab pages backing.mapped 0 (suc lacks) slabs.config.more) (choose backing.slab pages backing.mapped 0 (suc lacks) 0)
+  where
+    fewer : (list : List ℕ) → allows slabs.refused (length list) free ≡ true → length list < last.slabs
+    fewer list may = grind only (subst (λ refused. allows refused (length list) free ≡ true) was may, no_more)
+    on : (many few : List ℕ)
+        → let list = cond (allows slabs.refused (length many) free) many (cond (allows slabs.refused (length few) free) few []) in
+          (list ≡ []) ⊎ (length list < last.slabs)
+    on many few = one (allows slabs.refused (length many) free) (allows slabs.refused (length few) free) refl refl
+      where
+        one : (first second : Bool) → allows slabs.refused (length many) free ≡ first → allows slabs.refused (length few) free ≡ second
+            → (cond first many (cond second few []) ≡ []) ⊎ (length (cond first many (cond second few [])) < last.slabs)
+        one true _ may _ = inr (fewer many may)
+        one false true _ may = inr (fewer few may)
+        one false false _ _ = inl refl
+
+-- ## The slabs that lose their memory
+
+abbrev pub Spare : (mapped used : List Bool) → (first slab : ℕ) → Type 0
+Spare mapped used first slab = (first ≤ slab) × (get_or mapped (slab - first) false ≡ true) × (get_or used (slab - first) false ≡ false)
+
+-- Each of them has memory, and no slot has a page of it. So the pool lets go of it, and the mover takes the order.
+pub are-spare : (mapped used : List Bool) (first stay : ℕ) → Each (Spare mapped used first) (spare_slabs mapped used first stay)
+are-spare [] _ _ _ = tt
+are-spare (one ∷ rest) used first stay = on (are-spare rest (drop 1 used) (suc first)) (is_empty one used) refl stay
+  where
+    later : (slab : ℕ) → Spare rest (drop 1 used) (suc first) slab → Spare (one ∷ rest) used first slab
+    later slab (after, has, none) =
+        let next : slab - first ≡ suc (slab - suc first) = omega only after in
+        (omega only after, ap (λ n. get_or (one ∷ rest) n false) next ∙ has,
+          ap (λ n. get_or used n false) next ∙ sym (shifted used (slab - suc first)) ∙ none)
+      where
+        shifted : (used : List Bool) (at : ℕ) → get_or (drop 1 used) at false ≡ get_or used (suc at) false
+        shifted [] _ = refl
+        shifted (_ ∷ _) _ = refl
+    rest-of : (stay : ℕ) → Each (Spare rest (drop 1 used) (suc first)) (spare_slabs rest (drop 1 used) (suc first) stay)
+        → Each (Spare (one ∷ rest) used first) (spare_slabs rest (drop 1 used) (suc first) stay)
+    rest-of stay = each-map (spare_slabs rest (drop 1 used) (suc first) stay) later
+    both : (has here : Bool) → has && not here ≡ true → (has ≡ true) × (here ≡ false)
+    both true false _ = (refl, refl)
+    both true true never = absurd (cc only never)
+    both false _ never = absurd (cc only never)
+    here : is_empty one used ≡ true → Spare (one ∷ rest) used first first
+    here holds =
+        let (has, none) = both one (get_or used 0 false) holds in
+        (omega, ap (λ n. get_or (one ∷ rest) n false) {x = first - first} {y = 0} omega ∙ has,
+          ap (λ n. get_or used n false) {x = first - first} {y = 0} omega ∙ none)
+    on : ((stay : ℕ) → Each (Spare rest (drop 1 used) (suc first)) (spare_slabs rest (drop 1 used) (suc first) stay))
+        → (test : Bool) → is_empty one used ≡ test → (stay : ℕ) → Each (Spare (one ∷ rest) used first) (cond test
+        (cond (ltb 0 stay) (spare_slabs rest (drop 1 used) (suc first) (stay - 1)) (first ∷ spare_slabs rest (drop 1 used) (suc first) 0))
+        (spare_slabs rest (drop 1 used) (suc first) stay))
+    on more true holds zero = (here holds, rest-of 0 (more 0))
+    on more true _ (suc stay) = subst (Each (Spare (one ∷ rest) used first))
+      (sym (one-stays (spare_slabs rest (drop 1 used) (suc first)) stay)) (rest-of stay (more stay))
+    on more false _ stay = rest-of stay (more stay)
+
+pub spare-rises : (mapped used : List Bool) (first stay : ℕ) → Rising first (spare_slabs mapped used first stay)
+spare-rises [] _ _ _ = tt
+spare-rises (one ∷ rest) used first stay = on (spare-rises rest (drop 1 used) (suc first)) (is_empty one used) stay
+  where
+    after : (stay : ℕ) → Rising (suc first) (spare_slabs rest (drop 1 used) (suc first) stay)
+        → Rising first (spare_slabs rest (drop 1 used) (suc first) stay)
+    after stay = rises-from (spare_slabs rest (drop 1 used) (suc first) stay) omega
+    on : ((stay : ℕ) → Rising (suc first) (spare_slabs rest (drop 1 used) (suc first) stay)) → (test : Bool) (stay : ℕ) → Rising first (cond test
+        (cond (ltb 0 stay) (spare_slabs rest (drop 1 used) (suc first) (stay - 1)) (first ∷ spare_slabs rest (drop 1 used) (suc first) 0))
+        (spare_slabs rest (drop 1 used) (suc first) stay))
+    on more true zero = (omega, more 0)
+    on more true (suc stay) = subst (Rising first) (sym (one-stays (spare_slabs rest (drop 1 used) (suc first)) stay)) (after stay (more stay))
+    on more false stay = after stay (more stay)
+
+-- How many they are.
+pub spare-many : (mapped used : List Bool) (first stay : ℕ)
+    → length (spare_slabs mapped used first stay) ≡ empty_slabs mapped used - stay
+spare-many [] _ _ _ = omega
+spare-many (one ∷ rest) used first stay = on (spare-many rest (drop 1 used) (suc first)) (is_empty one used) stay
+  where
+    on : ((stay : ℕ) → length (spare_slabs rest (drop 1 used) (suc first) stay) ≡ empty_slabs rest (drop 1 used) - stay)
+        → (test : Bool) (stay : ℕ) → length (cond test
+        (cond (ltb 0 stay) (spare_slabs rest (drop 1 used) (suc first) (stay - 1)) (first ∷ spare_slabs rest (drop 1 used) (suc first) 0))
+        (spare_slabs rest (drop 1 used) (suc first) stay)) ≡ cond test 1 0 + empty_slabs rest (drop 1 used) - stay
+    on more true zero = omega only (more 0)
+    on more true (suc stay) = ap length (one-stays (spare_slabs rest (drop 1 used) (suc first)) stay) ∙ omega only (more stay)
+    on more false stay = omega only (more stay)
+
+-- So many slabs keep their memory, if so many have some.
+pub least-stay : (keep least : ℕ) (mapped used : List Bool)
+    → min least (mapped_slabs mapped) + length (all_but keep least mapped used) ≤ mapped_slabs mapped
+least-stay keep least mapped used =
+    omega only (empty-few mapped used,
+      spare-many mapped used 0 (empty_slabs mapped used - min (empty_slabs mapped used - keep) (mapped_slabs mapped - least)))

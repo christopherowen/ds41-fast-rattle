@@ -37,7 +37,8 @@ impl-Pass-take-loop-at-preserved it =
         passes it.ranges.self-invariant.planned there it.loop-at.invariant.1
           (subst (λ given. Took it.args.keep part given it.take_part.result it.loop-at.engine it.borrow-take_part.new)
             (it.as_slice.ensures.value ∙ read {all = it.args.given.now} {at = it.loop-at.at} [] refl refl it.element-given.is) it.take_part.ensures.took)
-          it.take_part.ensures.others)
+          it.take_part.ensures.others,
+        it.take_part.ensures.backing ∙ it.loop-at.invariant.2)
 
 pub impl-Pass-take-returns-clause-passed : goal.impl-Pass-take-returns-clause-passed-goal
 impl-Pass-take-returns-clause-passed it =

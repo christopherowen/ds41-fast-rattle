@@ -2,18 +2,22 @@
 
 pub mod Agreement
 pub mod Command
+pub mod Defer
 pub mod Draft
 pub mod Forward
 pub mod Handshake
+pub mod Images
 pub mod Kept
+pub mod Logits
 pub mod Order
 pub mod Parts
 pub mod Trailer
+pub mod Verify
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 from RattleGenerated.Prelude use cond, ⊤
 from native.Bool use eqb, ltb
-from native.List use get_or
+from native.List use drop, get_or, take
 from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -72,3 +76,19 @@ are_slots (slot ∷ rest) = ltb slot 64 && are_slots rest
 abbrev pub is_none : {A : Type 0} → Option A → Bool
 is_none none = true
 is_none (some _) = false
+
+-- The first `size` numbers, and the filler in the place of those that aren't there.
+abbrev pub padded : (size filler : ℕ) → List ℕ → List ℕ
+padded zero _ _ = []
+padded (suc size) filler numbers = get_or numbers 0 filler ∷ padded size filler (drop 1 numbers)
+
+-- ## Bytes in words
+
+abbrev pub packed : (count : ℕ) → List ℕ → List ℕ
+packed zero _ = []
+packed (suc count) bytes =
+    (get_or bytes 0 0 + 256 * get_or bytes 1 0 + 65536 * get_or bytes 2 0 + 16777216 * get_or bytes 3 0)
+      ∷ packed count (drop 4 bytes)
+
+abbrev pub read_packed : (count : ℕ) → List ℕ → List ℕ
+read_packed count words = take count (bytes (take ((count + 3) / 4) words))

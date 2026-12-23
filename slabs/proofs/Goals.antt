@@ -1,0 +1,73 @@
+-- The goals of the loops.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.slabs.crate.needs {𝓁} as goal
+from Rattle.slabs.crate.proofs.Steps use at-elem, counted, if-none, if-some, spare-one
+from Rattle.slabs.specs use spare_slabs
+from native.List use drop, get_or, get_or-eq_default, length
+from std.Bool use false, true
+from std.List use [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub counts-loop-at-preserved : goal.counts-loop-at-preserved-goal
+counts-loop-at-preserved it =
+    let mapped = it.args.mapped.now in
+    let used = it.args.used.now in
+    let below : it.loop-at.at < length mapped = omega only (it.loop-at-test.is, it.len.ensures.value) in
+    elim it.if-mapped.branch [
+      | inl way ↦
+          let has = at-elem mapped it.loop-at.at it.element-mapped.is ∙ way.if-mapped.is in
+          elim way.after-if-at-len.branch [
+            | inl none ↦
+                let here : get_or used it.loop-at.at false ≡ false = elim none.after-if-at-len-then-mapped.branch [
+                  | inl after ↦ get_or-eq_default used false (omega only (after.if-at-len.is, way.len-then-mapped.ensures.value))
+                  | inr said ↦ at-elem used it.loop-at.at said.element-used.is ∙ said.if-not-used.is
+                ] in
+                counted mapped used below it.at.is true false has here (omega only (way.all-is, way.all.is))
+                  (omega only (way.empty-is, none.empty-is, none.empty.is)) it.loop-at.invariant
+            | inr some ↦
+                counted mapped used below it.at.is true true has (at-elem used it.loop-at.at some.element-used.is ∙ some.if-not-used.is)
+                  (omega only (way.all-is, way.all.is)) (omega only (way.empty-is, some.empty-is)) it.loop-at.invariant
+          ]
+      | inr way ↦
+          counted mapped used below it.at.is false (get_or used it.loop-at.at false)
+            (at-elem mapped it.loop-at.at it.element-mapped.is ∙ way.if-mapped.is) refl (omega only way.all-is) (omega only way.empty-is)
+            it.loop-at.invariant
+    ]
+
+pub spare-loop-at-preserved : goal.spare-loop-at-preserved-goal
+spare-loop-at-preserved it =
+    let mapped = it.args.mapped.now in
+    let used = it.args.used.now in
+    let at = it.loop-at.at in
+    let next = it.at.result in
+    let stay = it.loop-at.stay in
+    let old = it.loop-at.spare in
+    let below : at < length mapped = omega only (it.loop-at-test.is, it.len.ensures.value) in
+    let (so_far, _) = it.loop-at.invariant in
+    (elim it.after-if-mapped.branch [
+      | inl way ↦
+          let has = at-elem mapped at it.element-mapped.is ∙ way.if-mapped.is in
+          let here : get_or used at false ≡ false = elim way.after-if-at-len.branch [
+            | inl after ↦ get_or-eq_default used false (omega only (after.if-at-len.is, way.len-then-mapped.ensures.value))
+            | inr said ↦ at-elem used at said.element-used.is ∙ said.if-not-used.is
+          ] in
+          let line = spare-one mapped used below it.at.is true false has here stay in
+          elim way.if-stay-gt0.branch [
+            | inl some ↦ rw (way.spare-is ∙ some.spare-is, way.stay-is ∙ some.stay-is ∙ some.stay.is)
+                (ap (old ++◌) (sym (line ∙ if-some stay some.if-stay-gt0.is)) ∙ so_far)
+            | inr none ↦ rw (way.spare-is ∙ none.spare-is ∙ none.push.ensures.value, way.stay-is ∙ none.stay-is)
+                (append_assoc old [ at ] (spare_slabs (drop next mapped) (drop next used) next stay)
+                  ∙ ap (λ stay. old ++ (at ∷ spare_slabs (drop next mapped) (drop next used) next stay)) {x = stay} {y = 0} (omega only none.if-stay-gt0.is)
+                  ∙ ap (old ++◌) (sym (line ∙ if-none stay none.if-stay-gt0.is)) ∙ so_far)
+          ]
+      | inr way ↦ rw (way.spare-is, way.stay-is) (elim way.not-then-mapped.branch [
+          | inl off ↦ ap (old ++◌) (sym (spare-one mapped used below it.at.is false (get_or used at false)
+                (at-elem mapped at it.element-mapped.is ∙ off.if-mapped.is) refl stay)) ∙ so_far
+          | inr some ↦ ap (old ++◌) (sym (spare-one mapped used below it.at.is true true
+                (at-elem mapped at it.element-mapped.is ∙ some.if-mapped.is) (at-elem used at some.element-used.is ∙ some.if-not-used.is) stay)) ∙ so_far
+        ])
+    ], omega only (below, it.at.is))
