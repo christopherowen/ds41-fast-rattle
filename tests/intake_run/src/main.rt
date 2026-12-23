@@ -1,0 +1,146 @@
+//! Says what requests want, for a comparison with the server's Rust.
+//!
+//! The input is words of four bytes, the lowest first, and texts with their length before them. `one` has the order.
+
+#![targets("x86_64-linux")]
+
+use ask::{Options, Params};
+use http::Reader;
+use intake::{read, Asking, Task};
+use job::shape::Kind;
+use job::Wish;
+use std::io;
+use std::vec::Vec;
+use tokens::built_in::built_in;
+use tokens::vocabulary::Vocabulary;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let Ok(vocabulary) = built_in() else {
+        return 2
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() {
+        one(&vocabulary, input.as_slice(), &mut at, &mut output);
+    }
+    write_output(output.as_slice())
+}
+
+fn one(vocabulary: &Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u8>) {
+    let (most, remote) = (next(input, at), next(input, at));
+    let size = next(input, at);
+    let mut reader = Reader::new(33_554_432);
+    reader.feed(some(input, at, size as usize));
+    let Ok(request) = reader.finish() else {
+        put(9, output);
+        return;
+    };
+    let mut task = read(&request, vocabulary, most, false, remote != 0);
+    if let Task::Look(draft) = task {
+        task = draft.settle(vocabulary, &[], most);
+    }
+    match task {
+        Task::Say(said) => {
+            put(0, output);
+            put_text(said.as_slice(), output);
+        }
+        Task::Go(asking) => {
+            put(1, output);
+            put_asking(asking, output);
+        }
+        Task::Health => put(2, output),
+        Task::Probe => put(3, output),
+        Task::Metrics => put(4, output),
+        Task::Look(_) => put(5, output),
+    }
+}
+
+fn put_asking(asking: Asking, output: &mut Vec<u8>) {
+    let Asking { prompt, starts, most, params, options, wish } = asking;
+    let Params { seed, temperature, top_p, top_k, effort, .. } = params;
+    let Options { salt, ignore_eos } = options;
+    let Wish { kind, streams, tools, stops, .. } = wish;
+    put(small(prompt.len()), output);
+    for &token in &prompt {
+        put(token, output);
+    }
+    put(small(starts.len()), output);
+    put(most, output);
+    put(seed.is_some() as u32, output);
+    let seed = seed.unwrap_or(0);
+    put((seed % 4294967296) as u32, output);
+    put((seed / 4294967296) as u32, output);
+    put(temperature, output);
+    put(top_p, output);
+    put(top_k, output);
+    put(effort, output);
+    put(ignore_eos as u32, output);
+    put_text(salt.unwrap_or(Vec::new()).as_slice(), output);
+    put(match kind { Kind::Chat => 0, Kind::Message => 1, Kind::Text => 2 }, output);
+    put(streams as u32, output);
+    put(tools as u32, output);
+    put(small(stops.len()), output);
+    for stop in &stops {
+        put(small(stop.len()), output);
+        for &code in stop {
+            put(code as u32, output);
+        }
+    }
+}
+
+fn put_text(text: &[u8], output: &mut Vec<u8>) {
+    put(small(text.len()), output);
+    output.extend_from_copies(text);
+}
+
+fn some<'a>(input: &'a [u8], at: &mut usize, len: usize) -> &'a [u8] {
+    if *at > input.len() {
+        return input.split_at(0).0;
+    }
+    let left = input.split_at(*at).1;
+    let count = if len < left.len() { len } else { left.len() };
+    *at += count;
+    left.split_at(count).0
+}
+
+fn next(input: &[u8], at: &mut usize) -> u32 {
+    if let [a, b, c, d] = some(input, at, 4) { u32::from_le_bytes([*a, *b, *c, *d]) } else { 0 }
+}
+
+fn small(count: usize) -> u32 {
+    if count < 0xffff_ffff { count as u32 } else { 0xffff_ffff }
+}
+
+fn put(number: u32, output: &mut Vec<u8>) {
+    output.extend_from_copies(&number.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}
