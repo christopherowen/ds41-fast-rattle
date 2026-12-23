@@ -1,0 +1,272 @@
+-- What a session's tokens say of its answer.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from Rattle.grammar.specs use Accepts, Begun, GoodGrammar, complete, is_state, may_end, run, run_from, start, step
+from Rattle.grammar.specs.Lemmas.Runs use goes-on, may-end, reads-word
+from Rattle.grammar.types use node-Grammar as Grammar, state-Place as Place, state-State as State
+from Rattle.masks.specs.Lemmas.Filling use a-token
+from Rattle.masks.specs.Lemmas.Meanings use may-fits, row-right, uncovered
+from Rattle.masks.specs.Lemmas.Rows use some-token
+from Rattle.masks.specs.Meaning use Covers, Fits, FitsAs, RowFits
+from Rattle.masks.specs.Rows use RowFor, inside, some_below, width_of
+from Rattle.masks.specs.Sessions use
+    AdvanceRight, Advances, IsAt, IsStuck, RowIs, RowMeans, RowsAre, RowsRight, advanced, advanced_from, after_drafts, after_word, answer, at,
+    drafted, drafted_from, first_state, if_any, is_after, is_begun, is_it, is_over, is_token, not_over, one_draft, read_word
+from Rattle.masks.specs.Tokens use is_empty, may_come, may_follow, size_of, word_of
+from Rattle.masks.types use session-Advance as Advance, session-Session as Session
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## One token
+
+-- What the state after a word says.
+read-more : (g : Grammar) (text : List ℕ) (state next : State) (word : List ℕ) → run g text ≡ some state
+    → read_word g state word ≡ some next → (is_empty word ≡ false) × (run g (text ++ word) ≡ some next)
+read-more g text state next word is reads = go (is_empty word) refl reads
+  where
+    go : (empty : Bool) → empty ≡ is_empty word → cond empty none (run_from g (some state) word) ≡ some next
+        → (is_empty word ≡ false) × (run g (text ++ word) ≡ some next)
+    go true _ never = absurd (grind_qf only never)
+    go false full there = (sym full, goes-on g text state word is ∙ there)
+
+over-ends : (g : Grammar) (state : State) → is_over state ≡ true → complete g state ≡ true
+over-ends g state is = go state.place (eqb (length state.stack) 0) is
+  where
+    go : (place : Place) (empty : Bool) → (is_after place && empty) ≡ true → (empty && may_end g.nodes place) ≡ true
+    go Place.After true _ = refl
+    go Place.After false never = never
+    go (Place.Value _) _ never = absurd (grind_qf only never)
+    go (Place.Word _ _) _ never = absurd (grind_qf only never)
+    go (Place.Text _ _ _ _) _ never = absurd (grind_qf only never)
+    go (Place.TextOf _ _ _) _ never = absurd (grind_qf only never)
+    go (Place.Number _ _) _ never = absurd (grind_qf only never)
+    go (Place.NumberOf _ _ _) _ never = absurd (grind_qf only never)
+    go (Place.Object _) _ never = absurd (grind_qf only never)
+    go (Place.Next _ _) _ never = absurd (grind_qf only never)
+    go (Place.Name _ _ _ _) _ never = absurd (grind_qf only never)
+    go (Place.AnyName _ _ _ _) _ never = absurd (grind_qf only never)
+    go (Place.Colon _ _ _) _ never = absurd (grind_qf only never)
+    go (Place.List _) _ never = absurd (grind_qf only never)
+
+mod _ (words : List (List ℕ)) (end : ℕ) (session : Session) (good : GoodGrammar session.grammar) (token : ℕ) where
+  -- If the text had begun.
+  begun-right : (state : State) (text : List ℕ) → session.state ≡ some state → run session.grammar text ≡ some state
+      → Advances words end session token text (advanced_from words end session (some state) token)
+  begun-right state text state-is is = go (eqb token end) refl
+    where
+      begun : is_begun session.state ≡ true
+      begun = ap is_begun state-is
+      fits : (may_follow session.grammar words end state token ≡ true) ↔ Fits session.grammar words end text token
+      fits = may-fits session.grammar good words end text state is token
+      Goal : Advance → Type 0
+      Goal it = Advances words end session token text it
+
+      go : (last : Bool) → last ≡ eqb token end
+          → Goal (cond last (cond (complete session.grammar state) Advance.Complete Advance.DeadEnd)
+              (after_word words end session (read_word session.grammar state (word_of words token))))
+      go true last = at_end (complete session.grammar state) refl
+        where
+          at_end : (it : Bool) → it ≡ complete session.grammar state → Goal (cond it Advance.Complete Advance.DeadEnd)
+          at_end true done =
+              let right = (may-end session.grammar good text state is).0 (sym done) in
+              (begun, subst (FitsAs session.grammar words text token) last right,
+                subst (λ last. Accepts session.grammar (cond last text (text ++ word_of words token))) last right)
+          at_end false open_yet = λ _. inr (inl (begun, λ it.
+              let right : Accepts session.grammar text = subst (FitsAs session.grammar words text token) (sym last) it in
+              absurd (grind_qf only ((may-end session.grammar good text state is).1 right, open_yet))))
+      go false other = read (read_word session.grammar state (word_of words token)) refl
+        where
+          read : (it : Option State) → it ≡ read_word session.grammar state (word_of words token) → Goal (after_word words end session it)
+          read none refused = λ _. inr (inl (begun, λ it.
+              let (full, more) : FitsAs session.grammar words text token false =
+                  subst (FitsAs session.grammar words text token) (sym other) it in
+              let can = (reads-word session.grammar good text state is (word_of words token)).1 more in
+              absurd (none_read (is_empty (word_of words token)) (run_from session.grammar (some state) (word_of words token)) full can refused)))
+            where
+              none_read : (empty : Bool) (it : Option State) → empty ≡ false → is_state it ≡ true → none ≡ cond empty none it → ⊥
+              none_read true _ never _ _ = absurd (grind_qf only never)
+              none_read false none _ never _ = absurd (grind_qf only never)
+              none_read false (some _) _ _ never = absurd (grind_qf only never)
+          read (some next) taken = more (is_over next) refl
+            where
+              after : (is_empty (word_of words token) ≡ false) × (run session.grammar (text ++ word_of words token) ≡ some next)
+              after = read-more session.grammar text state next (word_of words token) is (sym taken)
+              fine : Fits session.grammar words end text token
+              fine = subst (FitsAs session.grammar words text token) other
+                (after.0, (reads-word session.grammar good text state is (word_of words token)).0
+                  (ap is_state (sym (goes-on session.grammar text state (word_of words token) is) ∙ after.1)))
+              more : (over : Bool) → over ≡ is_over next
+                  → Goal (cond over Advance.Complete
+                      (cond (some_below (size_of words end) (may_follow session.grammar words end next))
+                        (Advance.Continue (at session (some next))) Advance.DeadEnd))
+              more true over =
+                  (begun, fine, subst (λ last. Accepts session.grammar (cond last text (text ++ word_of words token))) other
+                    ((may-end session.grammar good (text ++ word_of words token) next (after.1)).0
+                      (over-ends session.grammar next (sym over))))
+              more false _ = on (some_below (size_of words end) (may_follow session.grammar words end next)) refl
+                where
+                  on : (any : Bool) → any ≡ some_below (size_of words end) (may_follow session.grammar words end next)
+                      → Goal (cond any (Advance.Continue (at session (some next))) Advance.DeadEnd)
+                  on true _ =
+                      (refl, refl, sym other, λ _. fine,
+                        subst (λ begun. IsAt session.grammar (some next) (answer words session.until begun text [ token ])) (sym begun) (after.1))
+                  on false nothing = λ _. inr (inr (stuck, uncovered session.grammar good words end (width_of (size_of words end))
+                      (text ++ word_of words token) next (after.1) λ other _. stuck other))
+                    where
+                      stuck : IsStuck session.grammar words end (text ++ word_of words token)
+                      stuck other it =
+                          let may = (may-fits session.grammar good words end (text ++ word_of words token) next (after.1) other).1 it in
+                          let below = a-token session.grammar next words end other may in
+                          grind_qf only (some-token (size_of words end) (may_follow session.grammar words end next) other below may, nothing)
+
+  -- If it hadn't.
+  before-right : (text : List ℕ) → session.state ≡ none → text ≡ [] → Advances words end session token text (advanced_from words end session none token)
+  before-right text state-is empty = go (eqb token end) refl
+    where
+      begun : is_begun session.state ≡ false
+      begun = ap is_begun state-is
+      go : (last : Bool) → last ≡ eqb token end
+          → Advances words end session token text (cond last Advance.DeadEnd (Advance.Continue (at session (first_state session token))))
+      go true last = λ _. inl (begun, sym last)
+      go false other =
+          (refl, refl, sym other, λ never. absurd (grind_qf only (begun, never)),
+            subst (λ begun. IsAt session.grammar (first_state session token) (answer words session.until begun text [ token ])) (sym begun)
+              (first (is_it session.until token)))
+        where
+          first : (it : Bool) → IsAt session.grammar (cond it (some (start session.grammar)) none) (answer words session.until it text [])
+          first true = ap (run session.grammar) empty
+          first false = empty
+
+pub advance-right : (words : List (List ℕ)) (end : ℕ) (session : Session) (token : ℕ)
+    → AdvanceRight words end session token (advanced words end session token)
+advance-right words end session token good text = go (is_token token) refl session.state refl
+  where
+    go : (small : Bool) → small ≡ is_token token → (state : Option State) → state ≡ session.state → IsAt session.grammar state text
+        → Advances words end session token text (cond small (advanced_from words end session state token) Advance.DeadEnd)
+    go false not_one _ _ _ = λ never. absurd (grind_qf only (not_one, never))
+    go true _ none state-is is = before-right words end session good token text (sym state-is) is
+    go true _ (some state) state-is is = begun-right words end session good token state text (sym state-is) is
+
+-- ## Drafts
+
+mod _ (words : List (List ℕ)) (end width : ℕ) (session : Session) where
+  pub fold-more : (it : Option (Option State)) (drafts : List ℕ) (i : ℕ) {draft next : ℕ} → get_elem? drafts i ≡ some draft → next ≡ i + 1
+      → after_drafts words end width session it (take next drafts)
+        ≡ one_draft words end width session (after_drafts words end width session it (take i drafts)) draft
+  fold-more it drafts i {draft} there later =
+      let same : _ ≡ suc i = omega only later in ap (λ n. after_drafts words end width session it (take n drafts)) same ∙ go it drafts i there
+    where
+      go : (it : Option (Option State)) (drafts : List ℕ) (i : ℕ) → get_elem? drafts i ≡ some draft
+          → after_drafts words end width session it (take (suc i) drafts)
+            ≡ one_draft words end width session (after_drafts words end width session it (take i drafts)) draft
+      go _ [] _ never = absurd (grind_qf only never)
+      go it (one ∷ _) zero is = ap (one_draft words end width session it) (grind_qf only is)
+      go it (one ∷ rest) (suc i) is = go (one_draft words end width session it one) rest i is
+
+  mod _ (good : GoodGrammar session.grammar) where
+    one-more : (state : Option State) (text : List ℕ) (draft : ℕ) (next : Option State) → IsAt session.grammar state text
+        → drafted words end session state draft ≡ some next
+        → (begun : Bool) × (begun ≡ is_begun next)
+          × ((rest : List ℕ) → (after : List ℕ)
+            × (answer words session.until (is_begun state) text (draft ∷ rest) ≡ answer words session.until begun after rest)
+            × IsAt session.grammar next after)
+    one-more state text draft next is goes = go (is_token draft && not (eqb draft end)) state is goes
+      where
+        Out : Option State → Type 0
+        Out state = (begun : Bool) × (begun ≡ is_begun next)
+            × ((rest : List ℕ) → (after : List ℕ)
+              × (answer words session.until (is_begun state) text (draft ∷ rest) ≡ answer words session.until begun after rest)
+              × IsAt session.grammar next after)
+        go : (it : Bool) (state : Option State) → IsAt session.grammar state text
+            → cond it (drafted_from words session state draft) none ≡ some next → Out state
+        go false _ _ never = absurd (grind_qf only never)
+        go true none empty first = begins (is_it session.until draft) refl
+          where
+            begins : (it : Bool) → it ≡ is_it session.until draft → Out none
+            begins it same =
+                let next-is : cond it (some (start session.grammar)) none ≡ next =
+                    ap (λ it. cond it (some (start session.grammar)) none) same ∙ inside_some first in
+                (it, begun-is it ∙ ap is_begun next-is, λ rest.
+                  (text, ap (λ it. answer words session.until it text rest) (sym same),
+                    subst (λ next. IsAt session.grammar next text) next-is (at_it it)))
+              where
+                inside_some : {a b : Option State} → some a ≡ some b → a ≡ b
+                inside_some it = grind_qf only it
+                begun-is : (it : Bool) → it ≡ is_begun (cond it (some (start session.grammar)) none)
+                begun-is true = refl
+                begun-is false = refl
+                at_it : (it : Bool) → IsAt session.grammar (cond it (some (start session.grammar)) none) text
+                at_it true = ap (run session.grammar) empty
+                at_it false = empty
+        go true (some state) here reads = read (read_word session.grammar state (word_of words draft)) refl reads
+          where
+            read : (it : Option State) → it ≡ read_word session.grammar state (word_of words draft) → not_over it ≡ some next → Out (some state)
+            read none _ never = absurd (grind_qf only never)
+            read (some later) taken goes = more (is_over later) goes
+              where
+                more : (over : Bool) → cond over none (some (some later)) ≡ some next → Out (some state)
+                more true never = absurd (grind_qf only never)
+                more false goes =
+                    let next-is : some later ≡ next = grind_qf only goes in
+                    let after = read-more session.grammar text state later (word_of words draft) here (sym taken) in
+                    (true, ap is_begun next-is, λ rest.
+                      (text ++ word_of words draft, refl, subst (λ next. IsAt session.grammar next (text ++ word_of words draft)) next-is (after.1)))
+
+    -- The state after some drafts is that of the text with them.
+    pub drafts-at : (tokens : List ℕ) (state : Option State) (text : List ℕ) (last : Option State) → IsAt session.grammar state text
+        → after_drafts words end width session (some state) tokens ≡ some last
+        → IsAt session.grammar last (answer words session.until (is_begun state) text tokens)
+    drafts-at [] state text last is same =
+        let one : state ≡ last = grind_qf only same in subst (λ state. IsAt session.grammar state text) one is
+    drafts-at (draft ∷ tokens) state text last is goes =
+        go (λ next after at. drafts-at tokens next after last at) (drafted words end session state draft) refl goes
+      where
+        nothing-more : (tokens : List ℕ) → after_drafts words end width session none tokens ≡ none
+        nothing-more [] = refl
+        nothing-more (_ ∷ tokens) = nothing-more tokens
+        go : ((next : Option State) (after : List ℕ) → IsAt session.grammar next after
+                → after_drafts words end width session (some next) tokens ≡ some last
+                → IsAt session.grammar last (answer words session.until (is_begun next) after tokens))
+            → (it : Option (Option State)) → it ≡ drafted words end session state draft
+            → after_drafts words end width session (if_any words end width session it) tokens ≡ some last
+            → IsAt session.grammar last (answer words session.until (is_begun state) text (draft ∷ tokens))
+        go _ none _ never = absurd (grind_qf only (never, nothing-more tokens))
+        go later (some next) goes there = row (some_below (32 * width) (may_come session.grammar words end next)) there
+          where
+            row : (any : Bool) → after_drafts words end width session (cond any (some next) none) tokens ≡ some last
+                → IsAt session.grammar last (answer words session.until (is_begun state) text (draft ∷ tokens))
+            row false never = absurd (grind_qf only (never, nothing-more tokens))
+            row true there =
+                let (begun, begun-is, all) = one-more state text draft next is (sym goes) in
+                let (after, answer-is, at) = all tokens in
+                subst (IsAt session.grammar last) (ap (λ it. answer words session.until it after tokens) (sym begun-is) ∙ sym answer-is)
+                  (later next after at there)
+
+pub rows-right : (words : List (List ℕ)) (end : ℕ) (session : Session) (drafts : List ℕ) (width : ℕ) (rows : Option (List (Option (List ℕ))))
+    → RowsAre words end session drafts width rows → RowsRight words end session drafts width rows
+rows-right words end session drafts width none empty = λ good text is begun. go good text session.state is begun empty
+  where
+    go : GoodGrammar session.grammar → (text : List ℕ) → (state : Option State) → IsAt session.grammar state text → is_begun state ≡ true
+        → some_below (32 * width) (may_come session.grammar words end state) ≡ false → ¬ (Covers session.grammar words end width)
+    go _ _ none _ never _ = absurd (grind_qf only never)
+    go good text (some state) is _ empty = λ covers. (row-right session.grammar words end width (some state) none empty good text is).1 covers refl
+rows-right words end session drafts width (some rows) (_, _, all) = λ good text is r fits.
+    go good text is r (after_drafts words end width session (some session.state) (take r drafts)) refl (get_or rows r none) (all r fits)
+  where
+    go : GoodGrammar session.grammar → (text : List ℕ) → IsAt session.grammar session.state text → (r : ℕ)
+        → (place : Option (Option State)) → place ≡ after_drafts words end width session (some session.state) (take r drafts)
+        → (row : Option (List ℕ)) → RowIs words end width session place row
+        → RowMeans words end width session place (answer words session.until (is_begun session.state) text (take r drafts)) row
+    go _ _ _ _ none _ _ _ = tt
+    go _ _ _ _ (some none) _ _ _ = tt
+    go _ _ _ _ (some (some _)) _ none _ = tt
+    go good text is r (some (some state)) place-is (some row) row-is =
+        let at = drafts-at words end width session good (take r drafts) session.state text (some state) is (sym place-is) in
+        (row-right session.grammar words end width (some state) (some row) row-is good
+          (answer words session.until (is_begun session.state) text (take r drafts)) at).0

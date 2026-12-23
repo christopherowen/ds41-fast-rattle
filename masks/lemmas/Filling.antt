@@ -216,6 +216,28 @@ mod _ (g : Grammar) (state : State) (words : List (List ℕ)) (end : ℕ) (order
 
 -- ## If anything may come
 
+-- Other tokens never come.
+pub a-token : (g : Grammar) (state : State) (words : List (List ℕ)) (end token : ℕ) → may_follow g words end state token ≡ true
+    → token < size_of words end
+a-token g state words end token fine = cases (same_or_not token end)
+  where
+    size-end : end < size_of words end
+    size-end = grind_qf
+    size-words : length words ≤ size_of words end
+    size-words = grind_qf
+    inside_or : (token : ℕ) → (token < length words) ⊎ (length words ≤ token)
+    inside_or token = grind_qf
+    cases : (token ≡ end) ⊎ ¬ (token ≡ end) → token < size_of words end
+    cases (inl same) = omega only (same, size-end)
+    cases (inr differs) = within (inside_or token)
+      where
+        within : (token < length words) ⊎ (length words ≤ token) → token < size_of words end
+        within (inl below) = omega only (below, size-words)
+        within (inr over) =
+            let empty : word_of words token ≡ [] = get_or-eq_default words [] over in
+            let equal : eqb token end ≡ false = grind_qf only differs in
+            let never : may_follow g words end state token ≡ false = rw (equal, empty) refl in absurd (grind_qf only (fine, never))
+
 pub at-the-end : (g : Grammar) (state : State) (words : List (List ℕ)) (end : ℕ) → complete g state ≡ true
     → some_below (size_of words end) (may_follow g words end state) ≡ true
 at-the-end g state words end is =
@@ -230,28 +252,6 @@ can-go-on g state words end order good ends first rest is = go first is
   where
     may : ℕ → Bool
     may = may_follow g words end state
-    small : (token : ℕ) → may token ≡ true → token < size_of words end
-    small token fine = cases (same_or_not token end)
-      where
-        size-end : end < size_of words end
-        size-end = grind_qf
-        size-words : length words ≤ size_of words end
-        size-words = grind_qf
-        cases : (token ≡ end) ⊎ ¬ (token ≡ end) → token < size_of words end
-        cases (inl same) = omega only (same, size-end)
-        cases (inr _) = within (inside_or token)
-          where
-            inside_or : (token : ℕ) → (token < length words) ⊎ (length words ≤ token)
-            inside_or token = grind_qf
-            within : (token < length words) ⊎ (length words ≤ token) → token < size_of words end
-            within (inl below) = omega only (below, size-words)
-            within (inr over) =
-                let empty : word_of words token ≡ [] = get_or-eq_default words [] over in
-                let equal : may token ≡ false = rw (empty) (none-there (eqb token end)) in absurd (grind_qf only (fine, equal))
-              where
-                none-there : (it : Bool) → cond it (complete g state) false ≡ false
-                none-there true = ends
-                none-there false = refl
     at-end : may end ≡ false
     at-end = let equal : eqb end end ≡ true = grind_qf in rw (equal) ends
     go : (it : Option ℕ) → followers g state words order ≡ found it rest
@@ -263,7 +263,7 @@ can-go-on g state words end order good ends first rest is = go first is
         never_may token (inr differs) =
             let equal : eqb token end ≡ false = grind_qf only differs in
             sym (all-found g state words end order good token equal) ∙ ap (is_among token) nothing-is
-    go (some token) one-is = sym (some-token (size_of words end) may token (small token fine) fine)
+    go (some token) one-is = sym (some-token (size_of words end) may token (a-token g state words end token fine) fine)
       where
         among : is_among token (followers g state words order) ≡ true
         among = ap (is_among token) one-is ∙ grind_qf

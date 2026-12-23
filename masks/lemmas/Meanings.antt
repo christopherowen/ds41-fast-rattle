@@ -34,6 +34,22 @@ may-fits g good words end text state is token = go (eqb token end)
         let two = both (is_empty (word_of words token)) (can_read g state (word_of words token)) in
         (λ it. let (full, can) = two.0 it in (full, reads.0 can), λ (full, begun). two.1 (full, reads.1 begun))
 
+-- If each byte is a token, some token may come after each text that has a state.
+pub uncovered : (g : Grammar) → GoodGrammar g → (words : List (List ℕ)) (end width : ℕ) (text : List ℕ) (state : State)
+    → run g text ≡ some state → ((token : ℕ) → inside width token ≡ true → ¬ (Fits g words end text token)) → ¬ (Covers g words end width)
+uncovered g good words end width text state is never (last, bytes) = go (can-end g good text state is)
+  where
+    go : (rest : List ℕ) × Accepts g (text ++ rest) → ⊥
+    go ([], done) =
+        let equal : true ≡ eqb end end = grind_qf in
+        never end last (subst (FitsAs g words text end) equal (subst (Accepts g) (append-nil text) done))
+    go (byte ∷ rest, done) =
+        let begun : Begun g (text ++ [ byte ]) = (rest, subst (Accepts g) (sym (append_assoc text [ byte ] rest)) done) in
+        let taken : is_state (step g state byte) ≡ true = (reads-word g good text state is [ byte ]).1 begun in
+        let (token, inner, other, word-is) = bytes state byte taken in
+        never token inner (subst (FitsAs g words text token) (sym other)
+          (subst (λ word. (is_empty word ≡ false) × Begun g (text ++ word)) (sym word-is) (refl, begun)))
+
 pub row-right : (g : Grammar) (words : List (List ℕ)) (end width : ℕ) (state : Option State) (row : Option (List ℕ))
     → RowFor (may_come g words end state) width row → RowRight g words end width state row
 row-right _ _ _ _ none _ _ = tt
@@ -42,22 +58,7 @@ row-right g words end width (some state) none empty = λ good text is.
     let never : (token : ℕ) → inside width token ≡ true → ¬ (Fits g words end text token) = λ token inner it.
         let small = in-row width token (grind_qf only inner) in
         grind_qf only (some-token (32 * width) (may_follow g words end state) token small ((fits token).1 it), empty) in
-    (never, λ (last, bytes) _. go last bytes good text is never (can-end g good text state is))
-  where
-    go : inside width end ≡ true
-        → ((state : State) (byte : ℕ) → is_state (step g state byte) ≡ true
-          → (token : ℕ) × (inside width token ≡ true) × (eqb token end ≡ false) × (word_of words token ≡ [ byte ]))
-        → GoodGrammar g → (text : List ℕ) → run g text ≡ some state → ((token : ℕ) → inside width token ≡ true → ¬ (Fits g words end text token))
-        → (rest : List ℕ) × Accepts g (text ++ rest) → ⊥
-    go last _ _ text _ never ([], done) =
-        let equal : true ≡ eqb end end = grind_qf in
-        never end last (subst (FitsAs g words text end) equal (subst (Accepts g) (append-nil text) done))
-    go _ bytes good text is never (byte ∷ rest, done) =
-        let begun : Begun g (text ++ [ byte ]) = (rest, subst (Accepts g) (sym (append_assoc text [ byte ] rest)) done) in
-        let taken : is_state (step g state byte) ≡ true = (reads-word g good text state is [ byte ]).1 begun in
-        let (token, inner, other, word-is) = bytes state byte taken in
-        never token inner (subst (FitsAs g words text token) (sym other)
-          (subst (λ word. (is_empty word ≡ false) × Begun g (text ++ word)) (sym word-is) (refl, begun)))
+    (never, λ covers _. uncovered g good words end width text state is never covers)
 row-right g words end width (some state) (some row) (_, _, all) = λ good text is.
     let fits = may-fits g good words end text state is in
     (λ token.

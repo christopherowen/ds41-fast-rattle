@@ -2,20 +2,22 @@ from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌%◌
 use Rattle.masks.crate.needs {𝓁} as goal
+from Rattle.masks.specs.Lemmas.Answers use advance-right, fold-more, rows-right
 from Rattle.masks.specs.Lemmas.Filling use Any, Filled, all-in, at-the-end, can-go-on, free-row, no-free-row, no-zero as nothing-in, nothing-yet, one-found, with-end
 from Rattle.masks.specs.Lemmas.Sorting use good-order, has-none, has-some, none-collected, one-collected, reordered
 from Rattle.masks.specs.Lemmas.Meanings use row-right
 from Rattle.masks.specs.Lemmas.Rows use adds, in-word, is-at, one-allowed, resized-same
 from Rattle.masks.specs.Lemmas.Trails use common-here, common-over, common-there, nothing-left, one-more-state, over, refused, same-end, stopped, taken, went
-from Rattle.grammar.specs use complete, step
-from Rattle.masks.specs use Collected, GoodOrder, Going, RowFor, allows, can_read, common, entries, followers, found, inside, is_empty, may_follow, size_of, trail, word_of, zeros
-from native.List use drop, get_elem?, get_or, get_or-eq_default, length, length-replicate, length-take, replicate, take, take_of_length-le
+from Rattle.grammar.specs use complete, run_from, step
+from Rattle.grammar.types use node-Grammar as Grammar
+from Rattle.masks.specs use AdvanceRight, Collected, GoodOrder, Going, RowFor, RowIs, after_drafts, allows, can_read, common, entries, followers, found, inside, is_empty, may_follow, one_draft, size_of, trail, word_of, zeros
+from native.List use drop, get_elem?, get_or, get_or-append, get_or-eq_default, length, length-append, length-replicate, length-take, replicate, take, take_of_length-le
 from Rattle.masks.types use vocabulary-Entry as Entry
-from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at, same_or_not
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
-from std.Option use none, some
+from std.Option use Option, none, some
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -431,3 +433,84 @@ vocabulary-impl-Vocabulary-row-returns-clause-right known =
     let it = known.args.self.now in
     row-right known.args.grammar.now it.words it.end known.args.width known.args.state.now known.row_at.result
       known.row_at.ensures.value
+
+-- ## A session
+
+pub session-read_word-returns-in_err-state : goal.session-read_word-returns-in_err-state-goal
+session-read_word-returns-in_err-state known =
+    let g = known.args.grammar.now in
+    let word = known.args.word.now in
+    let i = known.loop-i.i in
+    let full : is_empty word ≡ false =
+        has-some word (omega only (known.loop-i-test.is, known.len.ensures.value)) in
+    let stops : step g known.loop-i.state known.element-word.value ≡ none =
+        sym known.step-state.ensures.value ∙ known.in_err-state.is in
+    let ends : run_from g (some known.loop-i.state) (drop i word) ≡ none =
+        ap (run_from g (some known.loop-i.state)) (drop_at word i known.element-word.is)
+          ∙ ap (λ it. run_from g it (drop (suc i) word)) stops ∙ after-none g (drop (suc i) word) in
+    sym (ap (λ empty. cond empty none (run_from g (some known.args.state) word)) full ∙ known.loop-i.invariant ∙ ends)
+  where
+    after-none : (g : Grammar) (word : List ℕ) → run_from g none word ≡ none
+    after-none _ [] = refl
+    after-none _ (_ ∷ _) = refl
+
+pub session-read_word-loop-i-preserved : goal.session-read_word-loop-i-preserved-goal
+session-read_word-loop-i-preserved known =
+    let g = known.args.grammar.now in
+    let word = known.args.word.now in
+    let i = known.loop-i.i in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    let goes : step g known.loop-i.state known.element-word.value ≡ some known.in_ok-state.field-0 =
+        sym known.step-state.ensures.value ∙ known.in_ok-state.is in
+    known.loop-i.invariant
+      ∙ ap (run_from g (some known.loop-i.state)) (drop_at word i known.element-word.is)
+      ∙ ap (λ it. run_from g it (drop (suc i) word)) goes
+      ∙ ap (λ next. run_from g (some known.in_ok-state.field-0) (drop next word)) (sym next)
+
+pub session-impl-Session-advance-returns-clause-right : goal.session-impl-Session-advance-returns-clause-right-goal
+session-impl-Session-advance-returns-clause-right known =
+    let it = known.args.vocabulary.now in
+    subst (AdvanceRight it.words it.end known.args.self known.args.token) (sym known.advance_at.ensures.value)
+      (advance-right it.words it.end known.args.self known.args.token)
+
+pub session-impl-Session-rows-returns-clause-right : goal.session-impl-Session-rows-returns-clause-right-goal
+session-impl-Session-rows-returns-clause-right known =
+    let it = known.args.vocabulary.now in
+    rows-right it.words it.end known.args.self.now known.args.drafts.now known.args.width known.rows_at.result known.rows_at.ensures.value
+
+pub session-impl-Session-rows_at-loop-i-preserved : goal.session-impl-Session-rows_at-loop-i-preserved-goal
+session-impl-Session-rows_at-loop-i-preserved known =
+    let it = known.args.vocabulary.now in
+    let session = known.args.self.now in
+    let drafts = known.args.drafts.now in
+    let width = known.args.width in
+    let i = known.loop-i.i in
+    let (below, long, place-is, any, all) = known.loop-i.invariant in
+    let next : known.i.result ≡ i + 1 = known.i.is in
+    let after = λ (r : ℕ). after_drafts it.words it.end width session (some session.state) (take r drafts) in
+    let place-now : known.after_draft-next.result.0 ≡ after known.i.result =
+        known.after_draft-next.ensures.value ∙ ap (λ place. one_draft it.words it.end width session place known.element-drafts.value) place-is
+          ∙ sym (fold-more it.words it.end width session (some session.state) drafts i known.element-drafts.is next) in
+    let rows-are = known.push-2.ensures.value in
+    let row = known.after_draft-next.result.1 in
+    (omega only (next, known.loop-i-test.is, known.len.ensures.value),
+      ap length rows-are ∙ length-append known.loop-i.rows [ row ] ∙ (let count : length known.loop-i.rows + 1 ≡ known.i.result + 1 = omega only (long, next) in count),
+      place-now, any, λ r fits.
+        elim (same_or_not r known.i.result) [
+          | inl last ↦
+              let at : r ≡ length known.loop-i.rows = omega only (last, next, long) in
+              let row-is : get_or known.borrow-push-2.new r none ≡ row =
+                  ap (λ rows. get_or rows r none) rows-are ∙ ap (λ r. get_or (known.loop-i.rows ++ [ row ]) r none) at ∙ last-one known.loop-i.rows row in
+              subst (RowIs it.words it.end width session (after r)) (sym row-is)
+                (subst (λ place. RowIs it.words it.end width session place row) (place-now ∙ ap after (sym last)) known.after_draft-next.ensures.row)
+          | inr differs ↦
+              let before : r ≤ i = omega only (fits, differs, next) in
+              let row-is : get_or known.borrow-push-2.new r none ≡ get_or known.loop-i.rows r none =
+                  ap (λ rows. get_or rows r none) rows-are
+                    ∙ get_or-append known.loop-i.rows [ row ] none r (omega only (before, long)) in
+              subst (RowIs it.words it.end width session (after r)) (sym row-is) (all r before)
+        ])
+  where
+    last-one : {A : Type 0} (rows : List (Option A)) (row : Option A) → get_or (rows ++ [ row ]) (length rows) none ≡ row
+    last-one [] _ = refl
+    last-one (_ ∷ rest) row = last-one rest row

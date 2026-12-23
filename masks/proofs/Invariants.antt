@@ -2,12 +2,14 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.masks.crate.given as given
 use Rattle.masks.specs as specs
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.grammar.specs use run_from
 from Rattle.grammar.types use state-State as State
-from native.List use drop, length
+from native.List use drop, get_or, length, take
 from std.List use List, [], ◌++◌, ◌∷◌
 from native.Bool use eqb, ltb
 from std.Bool use false, not, true, ◌&&◌, ◌||◌
+from std.Option use none, some
 from std.Path use ◌≡◌
 
 abbrev pub walk-common {𝓁} : given.walk-common-given {𝓁, _}
@@ -77,4 +79,24 @@ abbrev pub vocabulary-linked {𝓁} : given.vocabulary-linked-given {𝓁, _}
 vocabulary-linked = record {
   loop-i = λ now. now.order ++ specs.entries now.before.now (drop now.i now.all.now) ≡ specs.entries [] now.all.now;
   loop-i-measure = λ now. length now.all - now.i;
+}
+
+abbrev pub session-read_word {𝓁} : given.session-read_word-given {𝓁, _}
+session-read_word = record {
+  loop-i = λ now.
+      run_from now.grammar.now (some now.args.state) now.word.now
+      ≡ run_from now.grammar.now (some now.state) (drop now.i now.word.now);
+  loop-i-measure = λ now. length now.word - now.i;
+}
+
+abbrev pub session-impl-Session-rows_at {𝓁} : given.session-impl-Session-rows_at-given {𝓁, _}
+session-impl-Session-rows_at = record {
+  loop-i = λ now.
+      let words = now.vocabulary.now.words in
+      let end = now.vocabulary.now.end in
+      let after = λ (r : ℕ). specs.after_drafts words end now.width now.self.now (some now.self.now.state) (take r now.drafts.now) in
+      (now.i ≤ length now.drafts.now) × (length now.rows ≡ now.i + 1) × (now.place ≡ after now.i)
+        × (specs.some_below (32 * now.width) (specs.may_come now.self.now.grammar words end now.self.now.state) ≡ true)
+        × ((r : ℕ) → r ≤ now.i → specs.RowIs words end now.width now.self.now (after r) (get_or now.rows r none));
+  loop-i-measure = λ now. length now.drafts - now.i;
 }
