@@ -13,7 +13,7 @@ exclude = ["target"]
 # cargo-oxide builds its compiler from the same checkout. Make it once, and again after `cargo clean`:
 #
 #   git clone --branch register-mma-verify https://github.com/christopherowen/cuda-rust.git ../target/cuda-rust
-#   git -C ../target/cuda-rust checkout 07933ae37bd62fa26b21db31fb5ddfd37c2aa11f
+#   git -C ../target/cuda-rust checkout c7da8e0677654f18b31f2c091b32d70a42ca5970
 [dependencies]
 ds41-common = { path = "../common" }
 cuda-core = { path = "../target/cuda-rust/cuda-core" }

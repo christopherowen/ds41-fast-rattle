@@ -1,0 +1,16 @@
+# The phase `load`: `mover/src/weights.rs`.
+
+ROW, HEAD = 5120, 32320
+
+same.only('cpp', r'^finish device$', "the device is waited for by waiting for its streams, and only one is in use")
+same.only('rust', r'^finish default$', "the mover waits for its own stream before others may read the weights")
+
+@same.launch('rt_engram_weight_product_kernel')
+def multiply_engram(l):
+    # Both weights are bf16 (type 1) with four numbers for each column, one for a stream.
+    assert [l[i] for i in (1, 2, 4, 5, 8, 9)] == ['1', '1', '1', '1', '4', str(ROW)]
+    return 'multiply_engram', [l[0], 4 * ROW, l[3], 4 * ROW, l[6], 4 * ROW, l[7], 1]
+
+@same.launch('g16_build_kernel')
+def pack_head(l):
+    return 'pack_head', [l[0], HEAD * ROW, l[1], HEAD * 1440, l[2], HEAD * 1440, l[3], HEAD, l[4], HEAD]

@@ -4,7 +4,10 @@
 
 use crate::{Check, bf16, e4m3, float, join};
 use cuda_core::{CudaContext, DeviceBuffer, LaunchConfig1D, LaunchConfig2D};
-use cuda_device::{SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp};
+use cuda_device::{
+    SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, programmatic_dependent_launch,
+    thread, verify, warp,
+};
 use ds41_common::{let_the_next_kernel_start, wait_for_the_kernel_before};
 use std::error::Error;
 use std::sync::Arc;
@@ -145,7 +148,7 @@ macro_rules! line {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// One over a ue8m0 scale. 254 and 255 both give the least normal value, as in the C++.
@@ -374,12 +377,12 @@ fn mixed(row: &[u16], weights: &[f32], epsilon: f32) -> (Vec<u16>, f32) {
 
 /// The kernel that ends with the final norm, in a module of its own, with what it does first and last.
 macro_rules! mix_and_norm {
-    ($(#[$doc:meta])* $name:ident, { $($before:tt)* }, { $($after:tt)* }) => {
+    ($(#[$also:meta])* $name:ident, { $($before:tt)* }, { $($after:tt)* }) => {
         #[cuda_module]
         pub mod $name {
             use super::*;
 
-            $(#[$doc])*
+            $(#[$also])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -469,9 +472,10 @@ mix_and_norm!(
     mix_and_norm, {}, {});
 mix_and_norm!(
     /// `mix_and_norm` for a launch while the kernel before still runs. It waits for that, and lets the next one start.
+    #[programmatic_dependent_launch]
     mix_and_norm_early, { wait_for_the_kernel_before(); }, { let_the_next_kernel_start(); });
 
-pub fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
+pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
     const ROWS: usize = 3;
     let stream = check.stream.clone();
     // SAFETY: the module is the one built from this file's `kernels`.

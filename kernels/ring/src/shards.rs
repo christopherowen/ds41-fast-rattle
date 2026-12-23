@@ -9,7 +9,7 @@ use cuda_device::{thread, wmma};
 use ds41_common::{HIDDEN, NOTHING, Quad, put};
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `rt_unpack_rowshard_bf16` (line 545): `gathered` has `rows` rows of `width` chunks from each rank in turn, and
@@ -82,7 +82,7 @@ fn load_once(from: &Quad, policy: u64) -> Quad {
 macro_rules! multiply_q_and_kv {
     ($name:ident, $threads:literal, $rows:literal, $columns:literal, $step:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]

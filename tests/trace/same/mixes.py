@@ -1,0 +1,79 @@
+# `mover/src/layers/mixes.rs`. Rows of 5120 numbers in four streams: 2560 words of 16 bytes for each.
+
+ROW, EPSILON = 5120, '0x1e3ce508'
+
+@same.launch('rt_mhc_rsqrt_kernel')
+def inverse_rms(l):
+    streams, scale, rows, width, epsilon = l.arguments
+    assert (int(width), epsilon) == (4 * ROW, EPSILON)
+    return 'inverse_rms', [streams, 2560 * int(rows), scale, rows, epsilon]
+
+@same.launch('rt_mhc_project_hilo_tc_split40_kernel')
+def project(l):
+    # Without the part that balances the last block's rows. What is `blockIdx.z` there is y here.
+    streams, function, parts, rows, width = l.arguments[:5]
+    assert (l.template[1:], l.grid, int(width)) == (['true', 'false'], '3x1x40', ROW)
+    assert set(l.arguments[5:]) == {'0'}
+    l.grid = '3x40'
+    m = int(rows)
+    return f'project_{16 * int(l.template[0])}', [streams, 2560 * m, function, 24 * ROW, parts, 960 * m]
+
+@same.launch('rt_mhc_split_sinkhorn_kernel')
+def balance_mixes(l):
+    # The factors and offsets are f32 (type 0). The mixes are whole, or in 40 parts and not scaled yet.
+    mixes, factors, f, offsets, o, before, after, matrix, rows, split, scales, parts = l.arguments
+    assert (f, o) == ('0', '0')
+    m = int(rows)
+    if split == '0':
+        given = [mixes, 24 * m, *same.nothing, *same.nothing]
+    else:
+        assert (parts, split) == ('40', mixes)
+        given = [*same.nothing, split, 240 * m, scales, m]
+    return 'balance_mixes', [*given, factors, 3, offsets, 24, before, 4 * m, after, 4 * m, matrix, 16 * m, parts]
+
+@same.launch('rt_mhc_prefill_premix_kernel')
+def mix_and_quantize(l):
+    (streams, output, shares, crossed, weighed, norm, out, scale, input, codes, scales, rows, epsilon,
+     whole) = l.arguments
+    assert epsilon == EPSILON
+    m = int(rows)
+    made = [scale, m, *((input, 640 * m) if whole == '1' else same.nothing), codes, 640 * m, scales, 160 * m,
+            epsilon, whole]
+    if l.template == ['false']:
+        assert (output, shares, crossed, out) == ('0',) * 4
+        return 'mix_and_quantize', [streams, 2560 * m, weighed, 4 * m, norm, 640, *made]
+    return 'update_mix_quantize', [streams, 2560 * m, output, 1280 * m, shares, 4 * m, crossed, 16 * m,
+                                   weighed, 4 * m, norm, 640, out, 2560 * m, *made]
+
+@same.launch('rt_mhc_pre_mix_rmsnorm_kernel')
+def mix_norm_quantize(l):
+    streams, weighed, norm, is_bf16, out, rows, width, epsilon, codes, scales, before = l.arguments
+    assert (is_bf16, int(width), epsilon, before) == ('1', ROW, EPSILON, '0')
+    m = int(rows)
+    if codes == '0':
+        return 'mix_and_norm', [streams, 2560 * m, weighed, m, norm, 640, out, 640 * m, *same.nothing, epsilon]
+    return 'mix_norm_quantize', [streams, 2560 * m, weighed, m, norm, ROW, out, ROW * m, codes, ROW * m,
+                                 scales, 160 * m, epsilon]
+
+@same.launch('rt_mhc_post_update_kernel')
+def update_streams(l):
+    streams, output, shares, crossed, out, rows, width, bands = l.arguments
+    assert (int(width), bands) == (ROW, '0')
+    m = int(rows)
+    # `true` has the output in bf16.
+    given = [output, 640 * m, *same.nothing] if l.template == ['true'] else [*same.nothing, output, 1280 * m]
+    return 'update_streams', [streams, 2560 * m, *given, shares, m, crossed, 4 * m, out, 2560 * m, 1, 640]
+
+@same.launch('rt_mhc_post_update_next_fused_p13e_kernel')
+def update_mix_project(l):
+    (streams, output, shares, crossed, weighed, function, norm, out, mixes, input, codes, scales, rows, width, epsilon,
+     whole, bands, packed, _) = l.arguments
+    assert (l.template, int(width), epsilon) == (['false', 'true'], ROW, EPSILON)
+    # Without the output of the experts in bands, or packed for the other ranks.
+    assert (whole, bands, packed) == ('1', '0', '0')
+    m = int(rows)
+    return 'update_mix_project', [streams, 2560 * m, output, 1280 * m, shares, 4 * m, crossed, 16 * m, weighed, 4 * m,
+                                  function, 24 * ROW, norm, 640, out, 2560 * m, mixes, 24 * m, input, 640 * m,
+                                  codes, 640 * m, scales, 160 * m, epsilon]
+
+same.covers('prefill_100', '^launch rt_mhc_|^ring (sum_bf16|wave_)')
