@@ -210,7 +210,7 @@ impl Ring for Told {
     }
 
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
-        check!(own.len() <= 4096 && all.len() == 4 * own.len(), "{} bytes for {}", own.len(), all.len());
+        check!(own.len() <= 8192 && all.len() == 4 * own.len(), "{} bytes for {}", own.len(), all.len());
         let said = [At(own.cu_deviceptr()), At(all.cu_deviceptr()), Number(own.len() as u64)];
         self.tell(Some(on), "gather_small", &said)
     }
@@ -680,8 +680,11 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     all.phase("decode_greedy");
     all.wide(6, GREEDY)?;
-    // Here ds41-fast also keeps the logits. There is no order for that yet, nor for the mask of `decode_grammar`.
+    // Here ds41-fast also keeps the logits. There is no order for that yet, nor for the mask of `decode_grammar`, which
+    // has another name here.
     all.phase("decode_logits");
+    all.wide(6, SAMPLE)?;
+    all.phase("decode_unmasked");
     all.wide(6, SAMPLE)?;
 
     all.phase("fork");

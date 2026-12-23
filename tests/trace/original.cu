@@ -287,10 +287,21 @@ static void branch(std::vector<int> depth, std::vector<int> lengths, int winner,
     forward(r, {});
     if (winner >= 0) need(pool.truncate_slot(9, base + depth[winner] + 1, rt.stream()), "truncate");
     need(pool.finish_fork_slots(9, winner, rt.stream(), kept), "finish_fork");
-    if (winner < 0) {
-        need(rt.commit_slot_tap_from_batch(9, kept, &error), "commit_slot_tap");
-        need(pool.truncate_slot(9, base + kept + 1, rt.stream()), "truncate");
+    // The rows that stay go into the drafter's window, as in `exec_finish_fork_locked` and `exec_worker_truncate_locked`.
+    int first = 6;
+    for (int i = 0; i < winner; ++i) first += lengths[i];
+    const int own = winner >= 0 ? depth[winner] + 1 : kept + 1, of_branch = winner >= 0 ? kept : 0;
+    need(rt.commit_slot_tap_from_batch(9, winner >= 0 ? first + kept - 1 : kept, &error), "commit_slot_tap");
+    if (winner < 0) need(pool.truncate_slot(9, base + kept + 1, rt.stream()), "truncate");
+    rt.truncate_dspark_window_slot(9, base + own);
+    std::vector<int32_t> window_slots, window_rows, window_positions;
+    for (int i = 0; i < own + of_branch; ++i) {
+        window_slots.push_back(9);
+        window_rows.push_back(i < own ? i : first + i - own);
+        window_positions.push_back(base + i);
     }
+    need(rt.commit_dspark_window_from_batch(window_slots.data(), window_rows.data(), window_positions.data(),
+                                            own + of_branch, &error, rt.dspark_fast_p17f_enabled()), "window");
 }
 
 int main(int argc, char** argv) {
