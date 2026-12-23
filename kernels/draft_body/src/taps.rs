@@ -161,7 +161,8 @@ mod kernels {
         even_keys.len() == 512 * even_positions.len(),
     ))]
     pub fn record_evens(
-        keys: &[f32], scores: &[f32], slots: &[u32], positions: &[i32], bases: &[i32], mut even_keys: DisjointSlice<f32>,
+        keys: &[f32], scores: &[f32], slots: &[u32], positions: &[i32], bases: &[i32],
+        mut even_keys: DisjointSlice<f32>,
         mut even_scores: DisjointSlice<f32>, mut even_positions: DisjointSlice<i32>, rows: u32, source: u32, width: u32,
     ) {
         let _ = launch;
@@ -194,14 +195,18 @@ mod kernels {
     }
 
     /// `rt_csa2_check_even_carry_kernel` (18_dspark_kernels.cuh:317): reports a NaN or an infinity in the compressed key
-    /// or the scores of a row at an even position, which a later row will need. One at an odd position passes. `slots` or `positions` may be empty,
+    /// or the scores of a row at an even position, which a later row will need. One at an odd position passes. `slots`
+    /// or `positions` may be empty,
     /// and then `slot` and `position` hold for the row. The number of the pass is in `passes`, or else `pass`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         keys.len() == 512 * rows,
     ))]
-    #[verify(no_oob_idx(keys, scores, slots, positions, faults, fault_at, passes, SEEN), no_data_race(SEEN), uniform_barriers)]
+    #[verify(
+        no_oob_idx(keys, scores, slots, positions, faults, fault_at, passes, SEEN), no_data_race(SEEN),
+        uniform_barriers,
+    )]
     pub fn check_carry(
         keys: &[f32], scores: &[f32], slots: &[u32], positions: &[i32], rows: u32, width: u32,
         faults: &[SystemAtomicU32], fault_at: &[SystemAtomicU32], passes: &[SystemAtomicU32], pass: u32, slot: u32,

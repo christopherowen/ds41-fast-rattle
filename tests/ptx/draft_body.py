@@ -251,4 +251,157 @@ def _(rng, given, n=30):
     return b, Call('rt_p25b_combine_scales_kernel', 1, n, [*(k if k in given else None for k in 'bmt'), 1.25, 0.8, 'base', 'markov', n]), Call('combine_scales', 1, 256, [*(some(k, k in given) for k in 'bmt'), 1.25, 0.8, *outs(b, 'base', 'markov')])
 
 
+# ---------------------------------------------------------------- rows.rs
+KEPT = [dict(kept=5), dict(kept=7), dict(kept=1)]
+
+
+@test('keep_streams', cases=KEPT)
+def _(rng, kept, n=2, length=7):
+    b = dict(streams=junk(rng, (n * length, 4 * HIDDEN), np.uint16), norms=junk(rng, n * length, np.float32), positions=junk(rng, n * length, np.int32), kept_streams=junk(rng, (n * kept, 4 * HIDDEN), np.uint16),
+             kept_norms=junk(rng, n * kept, np.float32), kept_positions=junk(rng, n * kept, np.int32))
+    return b, Call('rt_dspark_compact_mtp2_h4_meta_kernel', (4, n * kept), 256, [*b, n, length, kept, 4 * HIDDEN]), \
+        Call('keep_streams', (4, n * kept), 256, [*slices('streams', 'norms', 'positions'), Slice('kept_streams', 2560 * n * kept), *outs(b, 'kept_norms', 'kept_positions'), length, kept])
+
+
+@test('keep_rows', cases=KEPT)
+def _(rng, kept, n=2, length=7, width=1536):
+    b = dict(rows=junk(rng, (n * length, width), np.uint16), kept_rows=junk(rng, (n * kept, width), np.uint16))
+    return b, Call('rt_dspark_compact_mtp2_rows_bf16_kernel', (1, n * kept), 256, [*b, n, length, kept, width]), Call('keep_rows', (1, n * kept), 256, [Slice('rows'), Slice('kept_rows', n * kept * width // 8), n, length, kept, width // 8])
+
+
+@test('keep_codes', cases=KEPT)
+def _(rng, kept, n=2, length=7):
+    b = dict(codes=junk(rng, (n * length, HIDDEN), np.uint8), scales=junk(rng, (n * length, 160), np.uint8), kept_codes=junk(rng, (n * kept, HIDDEN), np.uint8), kept_scales=junk(rng, (n * kept, 160), np.uint8))
+    return b, Call('rt_dspark_compact_mtp2_act_fp8_kernel', (2, n * kept), 256, [*b, n, length, kept, HIDDEN]), \
+        Call('keep_codes', (2, n * kept), 256, [*slices('codes', 'scales'), Slice('kept_codes', n * kept * 320), *outs(b, 'kept_scales'), n, length, kept])
+
+
+@test('gather_rows', cases=[dict(first=0), dict(first=2)])
+def _(rng, first, n=2, length=7, kept=4):
+    b = dict(rows=junk(rng, ((first + n) * length, HIDDEN), np.uint16), kept_rows=junk(rng, (n * kept, HIDDEN), np.uint16))
+    return b, Call('rt_dspark_gather_bk_hidden_kernel', (20, n * kept), 256, [*b, first, n, length, kept, HIDDEN]), Call('gather_rows', (20, n * kept), 256, [Slice('rows'), *outs(b, 'kept_rows'), first, n, length, kept])
+
+
+# ---------------------------------------------------------------- attention.rs
+def unit(rng, shape): return bf16(rng, shape, -7, -2)
+
+
+@test('attend', cases=[dict(kind='F32'), dict(kind='BF16', rows=5), dict(kind='F32', heads=2, per=2), dict(kind='BF16', heads=1, per=1)])
+def _(rng, kind, rows=7, heads=8, per=4, n=4, length=7, first_head=8):
+    b = dict(queries=unit(rng, (n * rows, heads, 512)), windows=unit(rng, (4, 128, 512)), slots=i32(2, 0, 3, 1), firsts=i32(0, 126, 5, 0), spans=i32(6, 5 | 3 << 8, 7 | 6 << 8 | 1 << 16, 1 << 16 | 7 << 8), draft_keys=unit(rng, (n * length, 512)),
+             wide=floats(rng, 80, -2, 2), narrow=bf16(rng, 80, -2, 2), out=junk(rng, (n * rows, heads, 512), np.uint16))
+    grid, block, f = (heads // per, n * rows), (32, per), kind == 'F32'; first = [*b][:6]
+    return b, Call('rt_dspark_bidir_attn_kernel', grid, block, [*first, 'wide' if f else 'narrow', DTYPE[kind], 'out', 11.3, n, length, heads, first_head, 0 if rows == length else rows]), \
+        Call(f'attend_{per}', grid, block, [*slices(*first), some('wide', f), some('narrow', not f), Slice('out', n * rows * heads * 64), 11.3, length, heads, first_head, rows])
+
+
+@test('spread_queries')
+def _(rng, n=2, length=5, heads=3):
+    b = dict(queries=bf16(rng, (n + 1, heads, 512)), positions=places(rng, n * length), turns=TURNS, full=junk(rng, (n * length, heads, 512), np.uint16))
+    return b, Call('dspark_dedup_scatter_rope_tail64_bf16_kernel', (heads, n * length), 64, [*b, n, length, heads, 512]), Call('spread_queries', (heads, n * length), 64, [*slices('queries', 'positions', 'turns'), Slice('full', n * length * heads * 64), n, length, heads])
+
+
+@test('turn_back_and_quantize')
+def _(rng, n=7, heads=3):
+    b = dict(results=bf16(rng, (n, heads, 512), -9, 3), positions=places(rng, n), turns=TURNS, codes=junk(rng, (n, heads * 512), np.uint8), scales=junk(rng, (n, heads * 16), np.uint8)); b['results'][1] = bf16(rng, (heads, 512), -100, 60); b['results'][2, 0] = 0
+    return b, Call('dspark_inv_rope_tail64_quant_fp8_kernel', (heads, n), 128, [*b, n, heads]), Call('turn_back_and_quantize', (heads, n), 128, [*slices('results', 'positions', 'turns'), Slice('codes', n * heads * 128), *outs(b, 'scales'), heads])
+
+
+# ---------------------------------------------------------------- routing.rs
+@test('route', cases=[dict(kind='F32'), dict(kind='BF16'), dict(kind='F32', experts=384, count=6), dict(kind='BF16', experts=100, count=8)])
+def _(rng, kind, experts=128, count=3, n=9):
+    bias, name, both = dense(rng, experts, kind, -6, -2)
+    b = dict(scores=(1 / (1 + np.exp(-rng.normal(-2, 2, (n, experts))))).astype(np.float32), **bias, chosen=junk(rng, (n, count), np.int32), weights=junk(rng, (n, count), np.float32)); s = b['scores']
+    s[1] = np.nan; s[2] = np.nan; s[2, 5] = 0.5; s[3, rng.integers(0, experts, 40)] = np.nan; s[4] = np.round(s[4] * 4) / 4; s[5, 40:42] = np.inf; s[6] = -np.inf; s[6, 33] = 1; s[7] = np.nan; s[7, 1] = 0.25
+    return b, Call('rt_router_topk_generic_canonical_kernel', n, 32, ['scores', name, DTYPE[kind], 'chosen', 'weights', n, experts, count]), Call('route', n, 32, [Slice('scores'), *both, *outs(b, 'chosen', 'weights'), n, experts, count])
+
+
+@test('list_rows', cases=[dict(), dict(experts=384, count=6, n=60), dict(experts=128, count=3, n=100)])
+def _(rng, experts=20, count=3, n=7):
+    chosen = np.stack([np.sort(rng.permutation(experts)[:count]) for _ in range(n)]).astype(np.int32)
+    b = dict(chosen=chosen, weights=floats(rng, (n, count)), actives=junk(rng, experts, np.int32), starts=junk(rng, experts + 1, np.int32), rows=junk(rng, n * count, np.int32), pair_weights=junk(rng, n * count, np.float32),
+             pair_of=junk(rng, n * count, np.int32), active_count=junk(rng, 1, np.int32)); o = [*b][2:]
+    return b, Call('rt_moe_pack_csr_generic_kernel', 1, 256, ['chosen', 'weights', n, experts, count, *o]), Call('list_rows', 1, 256, [*slices('chosen', 'weights'), *outs(b, *o), count])
+
+
+@test('combine', cases=[dict(shared=1), dict(shared=0)])
+def _(rng, shared, n=5, count=3):
+    b = dict(results=floats(rng, (n * count, HIDDEN)), pair_of=rng.permutation(n * count).astype(np.int32), shared=floats(rng, (n, HIDDEN)), out=junk(rng, (n, HIDDEN), np.float32)); b['pair_of'][4] = -1
+    return b, Call('rt_moe_canonical_combine_generic_kernel', (20, n), 256, ['results', 'pair_of', 'shared' if shared else None, 'out', n, HIDDEN, count]), \
+        Call('combine', (20, n), 256, [*slices('results', 'pair_of'), some('shared', shared), *outs(b, 'out'), n, count])
+
+
+# ---------------------------------------------------------------- logits.rs
+@test('scale_logits')
+def _(rng, n=3000): b = dict(logits=floats(rng, n)); return b, Call('rt_scale_f32_inplace_kernel', 4, 256, ['logits', n, 1.37]), Call('scale_logits', 4, 256, [*outs(b, 'logits'), 1.37])
+
+
+@test('scale_logits_by', cases=[dict(there=1), dict(there=1, wide=4)])
+def _(rng, there, wide=12, n=3000):
+    b = dict(logits=floats(rng, n), scales=np.array([0.77, 1.2], np.float32))
+    return b, Call('rt_scale_f32_inplace_devscale_kernel', wide, 256, ['logits', n, 'scales']), Call('scale_logits_by', wide, 256, [*outs(b, 'logits'), Slice('scales', 1)])
+
+
+MARKOV = [dict(kinds='FF'), dict(kinds='BB'), dict(kinds='BF', first=0), dict(kinds='BB', scales=(1, 1)), dict(kinds='FB', first=3)]
+
+
+def markov(rng, by, kinds, first=77, scales=(0.8, 1.3), n=6, depths=3, step=1, words=70, known=40, width=256):
+    e, h = (('wide' if k == 'F' else 'narrow') for k in kinds); rows = words if first == 3 else words + first - 9; at = 0 if first == 3 else first
+    b = dict(logits=floats(rng, (n * depths, words)), tokens=i32(0, -1, 39, 40, 5, 6), wide_e=floats(rng, (known, width), -6, 0), narrow_e=bf16(rng, (known, width), -6, 0), wide_h=floats(rng, (rows, width), -6, 0), narrow_h=bf16(rng, (rows, width), -6, 0),
+             scales=np.array(scales, np.float32))
+    t = lambda n, k: [some(f'{x}_{n}', x == k) for x in ('wide', 'narrow')]
+    return b, Call('rt_dspark_markov_add_devscale_kernel' if by else 'rt_dspark_markov_add_kernel', (18, n), (32, 4), ['logits', 'tokens', f'{e}_e', int(e != 'wide'), known, f'{h}_h', int(h != 'wide'), rows, n, depths, step, words, first, width,
+                *(['scales'] if by else scales)]), Call('add_markov_by' if by else 'add_markov', (18, n), (32, 4), [*outs(b, 'logits'), Slice('tokens'), *t('e', e), *t('h', h), depths, step, words, at, width, *([Slice('scales', 1)] if by else scales)])
+
+
+@test('add_markov', cases=MARKOV)
+def _(rng, scales=(0.8, 1.3), **how): return markov(rng, False, scales=tuple(map(float, scales)), **how)
+@test('add_markov_by', cases=MARKOV)
+def _(rng, **how): return markov(rng, True, **how)
+
+
+@test('confidence', cases=[dict(kinds='BB'), dict(kinds='FF'), dict(kinds='BF', longer=0), dict(kinds='FB', longer=5)])
+def _(rng, kinds, longer=256, n=6, length=3, step=1, known=40, width=256):
+    e, h = (('wide' if k == 'F' else 'narrow') for k in kinds); size = HIDDEN + longer; t = lambda n, k: [some(f'{x}_{n}', x == k) for x in ('wide', 'narrow')]
+    b = dict(states=bf16(rng, (n * length, HIDDEN), -5, 1), tokens=i32(0, -1, 39, 40, 5, 6), wide_e=floats(rng, (known, width), -5, 1), narrow_e=bf16(rng, (known, width), -5, 1), wide_p=floats(rng, size, -8, -2), narrow_p=bf16(rng, size, -8, -2), out=junk(rng, n, np.float32))
+    b['states'][5 * length + step, 100] = 0x7F80
+    return b, Call('rt_dspark_confidence_step_kernel', n, 256, ['states', 'tokens', f'{e}_e', int(e != 'wide'), known, width, f'{h}_p', int(h != 'wide'), size, 'out', n, length, step, HIDDEN]), \
+        Call('confidence', n, 256, [*slices('states', 'tokens'), *t('e', e), *t('p', h), *outs(b, 'out'), length, step, width])
+
+
+@test('start_second', cases=[dict(fork=7), dict(fork=-1)])
+def _(rng, fork):
+    b = dict(root=np.array([(5, fork, *rng.integers(0, 99, 10))], np.int32), tokens=junk(rng, 3, np.int32), seeds=junk(rng, 3, np.uint64), positions=junk(rng, 3, np.uint64), temperatures=junk(rng, 3, np.float32), top_ps=junk(rng, 3, np.float32))
+    return b, Call('rt_dspark_seed_y_kernel', 1, 1, [*b]), Call('start_second', 1, 1, [Slice('root', 1), *outs(b, *[*b][1:])])
+
+
+@test('best_two', cases=[dict(), dict(temperature=0.0), dict(coupling=1.7, words=300), dict(coupling=0.0), dict(words=90)])
+def _(rng, temperature=0.8, coupling=0.6, words=1500, n=4, first=4000):
+    b = dict(logits=rng.normal(0, 4, (n, words)).astype(np.float32), out=junk(rng, n * 64, np.uint8).view('V64')); x = b['logits']; x[1] = np.round(x[1]); x[2, rng.integers(0, words, words // 3)] = -np.inf; x[3] = np.nan; x[3, 7] = 1; x[0, 11] = x[0].min() - 3000
+    seed, at = np.uint64(0x1234567890ABCDEF), np.uint64(105_700)
+    return b, Call('rt_dspark_local_top2_lse_kernel', n, 256, ['logits', n, words, first, seed, at, np.float64(temperature), np.float64(coupling), 'out']), \
+        Call('best_two', n, 256, [Slice('logits'), Slice('out', n), words, first, seed, at, np.float64(temperature), np.float64(coupling)])
+
+
+# ---------------------------------------------------------------- forks.rs
+def forks(count, slot, first, slots, shared): return i32(count, slot, first, *slots, *shared, 0, 0, 0, 0, 0)
+
+
+@test('pair_forks', cases=[dict(count=2), dict(count=9), dict(count=0), dict(count=1)])
+def _(rng, count, n=11):
+    b = dict(forks=forks(count, 1, 100, (4, 5, 6, 7), (2, 4, 1, 6)), slots=i32(1, 1, 1, 4, 5, 5, 6, 7, 4, 4, 7), positions=i32(100, 101, 103, 103, 105, 106, 102, 107, 105, 103, 107), pairs=junk(rng, n, np.int32))
+    if count == 0: b['slots'][:] = 1
+    return b, Call('rt_fork_fix_pair_kernel', 1, 32, [*b, n]), Call('pair_forks', 1, 32, [Slice('forks', 1), *slices('slots', 'positions'), *outs(b, 'pairs')])
+
+
+@test('share_entries', cases=[dict(ratio=2, first=130, wide=1), dict(ratio=1, first=61, wide=0), dict(ratio=2, first=120, wide=1, count=4)])
+def _(rng, ratio, first, wide, count=2, source=1, pages=2, pool=10):
+    tables = rng.permutation(pool)[:0]; t = np.full((8, 4, pages), -1, np.int32); free = iter(rng.permutation(pool).tolist()); t[2, source] = [next(free), next(free)]
+    for s in (3, 5, 6): t[s, source] = [next(free), next(free)]
+    t[6, source, 0] = t[2, source, 0]; t[4, source] = [next(free), -1]
+    b = dict(forks=forks(count, 2, first, (3, 5, 6, 4), (7, 3, 5, 7)), tables=t, key=junk(rng, pool * 64 * 512, np.uint16), fp4=junk(rng, pool * 64 * 288, np.uint8), wide=junk(rng, pool * 64 * 128, np.uint16), index=junk(rng, pool * 4352, np.uint8))
+    return b, Call('rt_fork_sync_prefix_comp_kv_kernel', 8, 256, ['forks', 'tables', 'key', 'fp4', 'wide' if wide else None, 'index', source, ratio, pages]), \
+        Call('share_entries', 8, 256, [Slice('forks', 1), Slice('tables'), Slice('key', pool * 16384), Slice('fp4', pool * 4608), Slice('wide', pool * 4096 * wide), Slice('index', pool * 1088), source, ratio, pages])
+
+
 if __name__ == '__main__': main('draft_body')

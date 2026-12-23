@@ -5,7 +5,12 @@
 #[macro_use]
 mod parts;
 mod adapter;
+mod attention;
 mod extras;
+mod forks;
+mod logits;
+mod routing;
+mod rows;
 mod keys;
 mod taps;
 

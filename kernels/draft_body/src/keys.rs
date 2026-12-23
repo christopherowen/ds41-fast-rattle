@@ -3,7 +3,7 @@
 
 use crate::parts::{e4m3x2, largest, of_scale, scale_for, sin_cos, through_e4m3};
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
+    DisjointSlice, SharedArray, convert, cuda_module, float, kernel, launch_bounds, launch_contract, thread, warp,
 };
 use ds41_common::{HIDDEN, inverse, put};
 
@@ -36,7 +36,8 @@ macro_rules! key {
             let at = HEAD - 64 + 2 * $thread;
             let (x, y) = unsafe { (convert::bf16_to_f32(KEY[at]), convert::bf16_to_f32(KEY[at + 1])) };
             unsafe {
-                KEY[at] = convert::f32_to_bf16_rne(x * cosine - y * sine);
+                // Two products and a difference: nvcc fuses these only in the second line.
+                KEY[at] = convert::f32_to_bf16_rne(float::mul_rn_f32(x, cosine) - float::mul_rn_f32(y, sine));
                 KEY[at + 1] = convert::f32_to_bf16_rne(x.mul_add(sine, y * cosine));
             }
         }

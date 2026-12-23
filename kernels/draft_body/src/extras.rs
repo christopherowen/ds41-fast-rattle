@@ -76,7 +76,8 @@ pub struct Outcome {
     residual: [f64; 9],
 }
 
-/// `SoftPriorHashEntry` (include/ds41_oco_sam_hfd.hpp:563): what followed some tokens. A hash of zero is an empty place.
+/// `SoftPriorHashEntry` (include/ds41_oco_sam_hfd.hpp:563): what followed some tokens. A hash of zero is an empty
+/// place.
 #[repr(C)]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Follower {
@@ -420,7 +421,8 @@ mod kernels {
         }
         let by = if scales.is_empty() { scale } else { scales[draft] };
         let by = if !by.is_finite() || by.abs() < 1e-4 { 1.0 } else { by };
-        let at = (draft * depths as usize + step as usize) * vocabulary as usize + (token as u32 - first_token) as usize;
+        let row = draft * depths as usize + step as usize;
+        let at = row * vocabulary as usize + (token as u32 - first_token) as usize;
         assert!(at < logits.len());
         let logit = unsafe { logits.get_unchecked_mut(at) };
         if logit.is_finite() {
