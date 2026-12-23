@@ -53,7 +53,7 @@ no-sign tools Place.InValue letter text loose never = grind_qf only never
 still-loose : (state : State) (letter : Letter) → is_strict state.place ≡ false → is_strict (plain state letter).1.place ≡ false
 still-loose state letter loose = grind_qf only loose
 
-one-plain : (state : State) (letter : Letter) (text : List Letter) → is_strict state.place ≡ false
+pub one-plain : (state : State) (letter : Letter) (text : List Letter) → is_strict state.place ≡ false
     → find (signs state.tools state.place) (letter ∷ text) ≡ None
     → read state 0 (letter ∷ text) ≡ (plain state letter).0 ++ read (plain state letter).1 0 text
 one-plain _ _ _ loose none = rw (loose, none) refl

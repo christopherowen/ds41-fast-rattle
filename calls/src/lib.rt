@@ -1,23 +1,23 @@
 //! Finds the thinking, the text and the tool calls in what the model writes, while it writes.
 //!
-//! `read` in `specs` says what a whole text means. A `Reader` gets the text in pieces, and gives the same events in the end,
-//! however it is cut.
+//! `read` in `specs` says what a whole text means. A `Reader` gets the text in pieces, and gives the same events in the
+//! end, however it is cut.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
 
 ghost { from native.List use length };
-ghost { from Rattle.calls.types use Letter };
+ghost { from Rattle.calls.types use Call, Letter };
 ghost {
     from Rattle.calls.specs use
-        begins, could, could_be, fault, find, first, has_name, InOrder, is_broken, means, pass, plain, same, same_text, sign_at, signs,
-        state_for, step, text_of, Waits
+        before_calls, begins, could, could_be, fault, find, first, gather, has_name, InOrder, is_broken, means,
+        parts_of, pass, plain, same, same_text, sign_at, signs, state_for, step, text_of, Waits, writable, written
 };
 
 use std::vec::Vec;
 
-/// A character that the model wrote. `control` says that it is from a control token, `｜DSML｜` or `</think>`. Other tokens
-/// can spell the same characters, and those mean nothing.
+/// A character that the model wrote. `control` says that it is from a control token, `｜DSML｜` or `</think>`. Other
+/// tokens can spell the same characters, and those mean nothing.
 #[derive(Clone, Copy)]
 pub struct Letter {
     pub code: char,
@@ -489,24 +489,30 @@ pub struct Reader {
 impl Reader {
     /// `thinks` says that the prompt already began the model's thinking.
     ///
-    /// `in_order` holds for all that comes until the end: a call's parameters come only in that call, a value's characters only
-    /// in that value, and each call that begins is over before anything else comes.
+    /// `in_order` holds for all that comes until the end: a call's parameters come only in that call, a value's
+    /// characters only in that value, and each call that begins is over before anything else comes.
+    ///
+    /// `finds`: calls that the model writes as it should (`written`) are found as they are, and nothing else is.
     #[total]
     pub fn new(thinks: bool, tools: bool) -> Reader
         ensures reads { (text : List Letter) → means result text ≡ specs.read (state_for thinks tools) 0 text }
         ensures in_order { (text : List Letter) → InOrder (means result text) }
+        ensures finds {
+            (calls : List Call) → tools ≡ true → writable calls ≡ true
+              → parts_of (gather (means result (before_calls thinks ++ written calls))) ≡ (calls, [], [], false)
+        }
     {
         let place = if thinks { Place::InThought } else { Place::InText };
         let state = State { tools, place, started: false, spaces: Vec::new(), names: Vec::new(), word: Vec::new() };
         Reader { state, held: Vec::new() }
     }
 
-    /// `StreamingDsmlSseState::push`: what the next piece of the text says. `same` is the heart of this crate: however the text
-    /// goes on, what was found and what is still to come are together what they were before. So nothing depends on how the text
-    /// is cut, nothing is lost or said twice, and nothing has to be taken back.
+    /// `StreamingDsmlSseState::push`: what the next piece of the text says. `same` is the heart of this crate: however
+    /// the text goes on, what was found and what is still to come are together what they were before. So nothing
+    /// depends on how the text is cut, nothing is lost or said twice, and nothing has to be taken back.
     ///
-    /// `soon` says that nothing waits without need. If only one thing can come next, whatever the model writes, then that is
-    /// not part of its text, a name or an end, but only the news that a call is broken.
+    /// `soon` says that nothing waits without need. If only one thing can come next, whatever the model writes, then
+    /// that is not part of its text, a name or an end, but only the news that a call is broken.
     #[total]
     pub fn push(&mut self, piece: &[Letter]) -> Vec<Event>
         ensures same { (rest : List Letter) → means self.old (piece.now ++ rest) ≡ result ++ means self.new rest }
@@ -620,7 +626,8 @@ struct Open {
 pub fn gather(events: &[Event]) -> Answer
     ensures { result ≡ specs.gather events.now }
 {
-    let mut answer = Answer { thought: Vec::new(), said: Vec::new(), calls: Vec::new(), segments: Vec::new(), broken: false };
+    let mut answer =
+        Answer { thought: Vec::new(), said: Vec::new(), calls: Vec::new(), segments: Vec::new(), broken: false };
     let mut open = no_call(&[]);
     for event in events {
         match event {

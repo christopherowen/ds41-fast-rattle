@@ -4,6 +4,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.calls.crate.needs {𝓁} as goal
 from Rattle.calls.crate.proofs.Meaning use end-read, soon, step-read
 from Rattle.calls.crate.proofs.Order use all-in-order
+from Rattle.calls.crate.proofs.Written use written-found
 from Rattle.calls.specs use all_are, pass, plain, read, same_text, say, spelled, step
 from Rattle.calls.types use Letter, Segment
 from Rattle.core.specs.Text.Utf8 use encode
@@ -60,6 +61,9 @@ same_text-loop-at-preserved it =
 
 pub impl-Reader-new-returns-clause-in_order : goal.impl-Reader-new-returns-clause-in_order-goal
 impl-Reader-new-returns-clause-in_order it text = grind (all-in-order it.args.thinks it.args.tools text)
+
+pub impl-Reader-new-returns-clause-finds : goal.impl-Reader-new-returns-clause-finds-goal
+impl-Reader-new-returns-clause-finds it calls tools are = grind (tools, written-found it.args.thinks calls are)
 
 pub impl-Reader-letter-returns-clause-then : goal.impl-Reader-letter-returns-clause-then-goal
 impl-Reader-letter-returns-clause-then it = grind_qf (without-last it.args.self.old.held it.args.letter)

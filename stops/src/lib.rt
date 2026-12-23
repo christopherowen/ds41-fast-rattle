@@ -1,10 +1,10 @@
 //! Stop sequences: a request names texts at which its answer is over. The answer ends before the first one of them.
 //!
-//! The model's thinking is no part of the answer, so a stop sequence in it doesn't count. What a stop sequence is made of
-//! doesn't matter: ordinary text and control tokens are compared by their characters.
+//! The model's thinking is no part of the answer, so a stop sequence in it doesn't count. What a stop sequence is made
+//! of doesn't matter: ordinary text and control tokens are compared by their characters.
 //!
-//! An answer is sent while the model writes, and a stop sequence may come in pieces. So a character waits as long as a stop
-//! sequence could begin with it, and no longer.
+//! An answer is sent while the model writes, and a stop sequence may come in pieces. So a character waits as long as a
+//! stop sequence could begin with it, and no longer.
 //!
 //! Start at `Filter::push` for the text, and at `Run::step` for the tokens that the engine gives.
 
@@ -17,8 +17,8 @@ ghost { from native.List use length };
 ghost { from Rattle.calls.types use Letter };
 ghost {
     from Rattle.stops.specs use
-        after, could, ended, ends, filter_for, first, goes_on, has_end, is_some, joined, meets, run_for, says, sent, settle, shortest, starts,
-        step, stop_of, takes, takes_one, tells, to_end, Waits, why, written
+        after, could, ended, ends, filter_for, first, goes_on, has_end, is_some, joined, meets, run_for, says, sent,
+        settle, shortest, starts, step, stop_of, takes, takes_one, tells, to_end, Waits, why, written
 };
 
 use calls::Letter;
@@ -64,7 +64,8 @@ fn goes_on(text: &[Letter], stop: &[char]) -> bool
     stop.len() > 0
 }
 
-/// The stop sequence that the text begins with: the shortest one, since that is there first. An empty one doesn't count.
+/// The stop sequence that the text begins with: the shortest one, since that is there first. An empty one doesn't
+/// count.
 #[total]
 fn shortest(stops: &[Vec<char>], text: &[Letter]) -> Option<Vec<char>>
     ensures { result ≡ shortest stops.now text.now }
@@ -148,19 +149,25 @@ impl Filter {
 
     /// `PostThinkStopFilter::push`: the part of the next piece that is certainly sent, after what was held.
     ///
-    /// `same` and `stop` say that it doesn't matter how the text is cut: however it goes on, what was let through and what is
-    /// still to come are together the text before the first stop sequence, and it is the same stop sequence.
+    /// `same` and `stop` say that it doesn't matter how the text is cut: however it goes on, what was let through and
+    /// what is still to come are together the text before the first stop sequence, and it is the same stop sequence.
     ///
-    /// `soon` says that no character is held without need: for each there is a way to go on with which it is never sent.
-    /// `known` says the same of the stop sequence.
+    /// `soon` says that no character is held without need: for each there is a way to go on with which it is never
+    /// sent. `known` says the same of the stop sequence.
     #[total]
     pub fn push(&mut self, piece: &[Letter], out: &mut Vec<Letter>)
         ensures then { self.new ≡ (after self.old piece.now).1 }
         ensures found { out.new ≡ out.old ++ (after self.old piece.now).0 }
-        ensures same { (rest : List Letter) → out.old ++ says self.old (piece.now ++ rest) ≡ out.new ++ says self.new rest }
+        ensures same {
+            (rest : List Letter)
+              → out.old ++ says self.old (piece.now ++ rest) ≡ out.new ++ says self.new rest
+        }
         ensures stop { (rest : List Letter) → meets self.old (piece.now ++ rest) ≡ meets self.new rest }
         ensures soon { (letter : Letter) → ((rest : List Letter) → first (says self.new rest) ≡ Some letter) → ⊥ }
-        ensures known { (stop : List ℕ) → ((rest : List Letter) → meets self.new rest ≡ Some stop) → self.new.hit ≡ Some stop }
+        ensures known {
+            (stop : List ℕ) → ((rest : List Letter) → meets self.new rest ≡ Some stop)
+              → self.new.hit ≡ Some stop
+        }
     {
         for &letter in piece {
             self.letter(letter, out);
@@ -200,8 +207,8 @@ impl Filter {
         self.settle(held.as_slice(), false, out);
     }
 
-    /// Holds the end of this text that could be the beginning of a stop sequence, and lets the rest go. When the model has
-    /// stopped, nothing could be.
+    /// Holds the end of this text that could be the beginning of a stop sequence, and lets the rest go. When the model
+    /// has stopped, nothing could be.
     #[total]
     fn settle(&mut self, held: &[Letter], ends: bool, out: &mut Vec<Letter>)
         requires { self.old.thinks ≡ false }
@@ -289,15 +296,18 @@ impl Run {
 
     /// `decode_step_with_stop_filter`: takes the tokens of the next step, and gives the text that is certainly sent.
     ///
-    /// `same` and `stop` say that it doesn't matter which tokens come in one step: what was sent and what is still to come
-    /// are together the text of all tokens before the first stop sequence, and it is over for the same reason. `then` has
-    /// the counts too. `over` says that it doesn't miss the last token.
+    /// `same` and `stop` say that it doesn't matter which tokens come in one step: what was sent and what is still to
+    /// come are together the text of all tokens before the first stop sequence, and it is over for the same reason.
+    /// `then` has the counts too. `over` says that it doesn't miss the last token.
     #[total]
     pub fn step(&mut self, tokens: &[Token], out: &mut Vec<Letter>)
         requires { self.old.used + length tokens.now < 2 ^ 64 }
         requires { self.old.thought ≤ self.old.used }
         ensures then { self.new ≡ (takes self.old tokens.now).1 }
-        ensures same { (rest : List Token) → out.old ++ tells self.old (tokens.now ++ rest) ≡ out.new ++ tells self.new rest }
+        ensures same {
+            (rest : List Token)
+              → out.old ++ tells self.old (tokens.now ++ rest) ≡ out.new ++ tells self.new rest
+        }
         ensures stop { (rest : List Token) → ends self.old (tokens.now ++ rest) ≡ ends self.new rest }
         ensures over { has_end tokens.now ≡ true → is_some self.new.end ≡ true }
         ensures used { self.new.used ≤ self.old.used + length tokens.now }
@@ -346,7 +356,10 @@ impl Run {
 pub fn rehearse(thinks: bool, stops: Vec<Vec<char>>, steps: &[Vec<Token>]) -> (Vec<Letter>, Run)
     requires { length (joined steps.now) < 2 ^ 64 }
     ensures then { result.1 ≡ (takes (run_for thinks stops) (joined steps.now)).1 }
-    ensures text { has_end (joined steps.now) ≡ true → result.0 ≡ sent thinks stops (written (to_end (joined steps.now))) }
+    ensures text {
+        has_end (joined steps.now) ≡ true
+          → result.0 ≡ sent thinks stops (written (to_end (joined steps.now)))
+    }
     ensures end {
         has_end (joined steps.now) ≡ true
             → result.1.end ≡ why (stop_of thinks stops (written (to_end (joined steps.now)))) (joined steps.now)

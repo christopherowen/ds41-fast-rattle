@@ -1,0 +1,283 @@
+-- Calls that are written as they should be are found as they are.
+
+from Prim.Native.Nat use ℕ
+from Rattle.calls.crate.proofs.Meaning use one-plain, sign-read
+from Rattle.calls.specs use
+    before_calls, fault, find, gather, gather_all, go, has_name, new_names, no_call, ordinary, parts_of, quoteless,
+    read, sign_at, signs, state_for, text_of, writable, written, written_call, written_calls, written_param,
+    written_params
+from Rattle.calls.types use Answer, Call, Event, Letter, Open, Param, Place, Sign, State
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use eqb
+from std.Bool use Bool, false, not, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## The events of written calls
+
+abbrev parts : List ℕ → List Event
+parts [] = []
+parts (code ∷ rest) = Event.Part code ∷ parts rest
+
+abbrev param_events : Param → List Event
+param_events param = Event.Given param.name param.is_text ∷ (parts param.value ++ [ Event.Whole ])
+
+abbrev params_events : List Param → List Event
+params_events [] = []
+params_events (param ∷ rest) = param_events param ++ params_events rest
+
+abbrev call_events : Call → List Event
+call_events call = Event.Called call.name ∷ (params_events call.params ++ [ Event.Ended true ])
+
+abbrev calls_events : List Call → List Event
+calls_events [] = []
+calls_events (call ∷ rest) = call_events call ++ calls_events rest
+
+-- ## Names and values
+
+-- A state at a place, in the middle of a call.
+abbrev at : State → Place → (names : List (List ℕ)) (word : List ℕ) → State
+at state place names word = record state { place = place; names = names; word = word }
+
+abbrev ord : ℕ → Letter
+ord code = record { code = code; control = false }
+
+name-goes : (tools : Bool) (code : ℕ) (name : List ℕ) (rest : List Letter) → eqb code 34 ≡ false
+    → find (signs tools Place.InName) (ord code ∷ (ordinary name ++ (text_of Sign.EndName ++ rest))) ≡ None
+name-goes _ _ [] _ never = grind_qf only never
+name-goes _ _ (_ ∷ []) _ never = grind_qf only never
+name-goes _ _ (_ ∷ (_ ∷ _)) _ never = grind_qf only never
+
+key-goes : (tools : Bool) (code : ℕ) (name : List ℕ) (rest : List Letter) → eqb code 34 ≡ false
+    → find (signs tools Place.InKey) (ord code ∷ (ordinary name ++ (text_of Sign.EndKey ++ rest))) ≡ None
+key-goes _ _ [] _ never = grind_qf only never
+key-goes _ _ (_ ∷ []) _ never = grind_qf only never
+key-goes _ _ (_ ∷ (_ ∷ _)) _ never = grind_qf only never
+
+value-goes : (tools : Bool) (code : ℕ) (value : List ℕ) (rest : List Letter)
+    → find (signs tools Place.InValue) (ord code ∷ (ordinary value ++ (text_of Sign.CloseValue ++ rest))) ≡ None
+value-goes _ _ [] _ = grind_qf only
+value-goes _ _ (_ ∷ []) _ = grind_qf only
+value-goes _ _ (_ ∷ (_ ∷ _)) _ = grind_qf only
+
+name-read : (state : State) (names : List (List ℕ)) (before name : List ℕ) (rest : List Letter) → quoteless name ≡ true
+    → read (at state Place.InName names before) 0 (ordinary name ++ (text_of Sign.EndName ++ rest))
+      ≡ read (at state Place.InName names (before ++ name)) 0 (text_of Sign.EndName ++ rest)
+name-read state names before [] rest _ =
+    ap (λ word. read (at state Place.InName names word) 0 (text_of Sign.EndName ++ rest)) (sym (append-nil before))
+name-read state names before (code ∷ name) rest is =
+    one-plain (at state Place.InName names before) (ord code) (ordinary name ++ (text_of Sign.EndName ++ rest)) refl
+        (name-goes state.tools code name rest (grind_qf only is))
+      ∙ name-read state names (before ++ [ code ]) name rest (grind_qf only is)
+      ∙ ap (λ word. read (at state Place.InName names word) 0 (text_of Sign.EndName ++ rest))
+          (append_assoc before [ code ] name)
+
+key-read : (state : State) (names : List (List ℕ)) (before name : List ℕ) (rest : List Letter) → quoteless name ≡ true
+    → read (at state Place.InKey names before) 0 (ordinary name ++ (text_of Sign.EndKey ++ rest))
+      ≡ read (at state Place.InKey names (before ++ name)) 0 (text_of Sign.EndKey ++ rest)
+key-read state names before [] rest _ =
+    ap (λ word. read (at state Place.InKey names word) 0 (text_of Sign.EndKey ++ rest)) (sym (append-nil before))
+key-read state names before (code ∷ name) rest is =
+    one-plain (at state Place.InKey names before) (ord code) (ordinary name ++ (text_of Sign.EndKey ++ rest)) refl
+        (key-goes state.tools code name rest (grind_qf only is))
+      ∙ key-read state names (before ++ [ code ]) name rest (grind_qf only is)
+      ∙ ap (λ word. read (at state Place.InKey names word) 0 (text_of Sign.EndKey ++ rest))
+          (append_assoc before [ code ] name)
+
+value-read : (state : State) (value : List ℕ) (rest : List Letter)
+    → read (go state Place.InValue) 0 (ordinary value ++ (text_of Sign.CloseValue ++ rest))
+      ≡ parts value ++ read (go state Place.InValue) 0 (text_of Sign.CloseValue ++ rest)
+value-read _ [] _ = refl
+value-read state (code ∷ value) rest =
+    one-plain (go state Place.InValue) (ord code) (ordinary value ++ (text_of Sign.CloseValue ++ rest)) refl
+        (value-goes state.tools code value rest)
+      ∙ ap (Event.Part code ∷◌) (value-read state value rest)
+
+-- ## A parameter
+
+key-over : (state : State) (names : List (List ℕ)) (name : List ℕ) (rest : List Letter) → has_name names name ≡ false
+    → read (at state Place.InKey names name) 0 (text_of Sign.EndKey ++ rest)
+        ≡ read (at state Place.AtKind names name) 0 rest
+key-over state names name rest is_new =
+    let now = at state Place.InKey names name in
+    let next : Bool → List Event × State =
+        λ is. cond is (fault Place.InKey, go now Place.InCalls) ([], go now Place.AtKind) in
+    sign-read now (text_of Sign.EndKey) rest Sign.EndKey refl refl
+      ∙ ap (λ is. (next is).0 ++ read (next is).1 0 rest) is_new
+
+kind-read : (state : State) (names : List (List ℕ)) (name : List ℕ) (is_text : Bool) (rest : List Letter)
+    → read (at state Place.AtKind names name) 0 (text_of (cond is_text Sign.IsText Sign.IsJson) ++ rest)
+      ≡ Event.Given name is_text ∷ read (at state Place.InValue (names ++ [ name ]) name) 0 rest
+kind-read state names name true rest =
+    sign-read (at state Place.AtKind names name) (text_of Sign.IsText) rest Sign.IsText refl refl
+kind-read state names name false rest =
+    sign-read (at state Place.AtKind names name) (text_of Sign.IsJson) rest Sign.IsJson refl refl
+
+-- A line end between two signs of a call means nothing.
+line-in-call : (state : State) (rest : List Letter)
+    → read (go state Place.InCall) 0 (ordinary [ 10 ] ++ rest) ≡ read (go state Place.InCall) 0 rest
+line-in-call state rest = one-plain (go state Place.InCall) (ord 10) rest refl (grind_qf only)
+
+line-in-calls : (state : State) (rest : List Letter)
+    → read (go state Place.InCalls) 0 (ordinary [ 10 ] ++ rest) ≡ read (go state Place.InCalls) 0 rest
+line-in-calls state rest = one-plain (go state Place.InCalls) (ord 10) rest refl (grind_qf only)
+
+param-read : (state : State) (names : List (List ℕ)) (word : List ℕ) (param : Param) (rest : List Letter)
+    → quoteless param.name ≡ true → has_name names param.name ≡ false
+    → read (at state Place.InCall names word) 0 (written_param param ++ rest)
+      ≡ param_events param ++ read (at state Place.InCall (names ++ [ param.name ]) param.name) 0 rest
+param-read state names word param rest quotes is_new =
+    let last = ordinary [ 10 ] ++ rest in
+    let five = ordinary param.value ++ (text_of Sign.CloseValue ++ last) in
+    let four = text_of (cond param.is_text Sign.IsText Sign.IsJson) ++ five in
+    let three = text_of Sign.EndKey ++ four in
+    let two = ordinary param.name ++ three in
+    let flat : written_param param ++ rest ≡ text_of Sign.OpenTag ++ (text_of Sign.TagKey ++ two) =
+        simp (append_assoc) in
+    let now = at state Place.InValue (names ++ [ param.name ]) param.name in
+    let later = read (go now Place.InCall) 0 rest in
+    ap (λ text. read (at state Place.InCall names word) 0 text) flat
+      ∙ sign-read (at state Place.InCall names word) (text_of Sign.OpenTag) (text_of Sign.TagKey
+          ++ two) Sign.OpenTag refl
+          refl
+      ∙ sign-read (at state Place.AtTag names word) (text_of Sign.TagKey) two Sign.TagKey refl refl
+      ∙ key-read state names [] param.name four quotes
+      ∙ key-over state names param.name four is_new
+      ∙ kind-read state names param.name param.is_text five
+      ∙ ap (Event.Given param.name param.is_text ∷◌)
+          (value-read now param.value last
+            ∙ ap (parts param.value ++◌)
+                (sign-read now (text_of Sign.CloseValue) last Sign.CloseValue refl refl
+                  ∙ ap (Event.Whole ∷◌) (line-in-call now rest))
+            ∙ sym (append_assoc (parts param.value) [ Event.Whole ] later))
+
+-- `found` is what the rest says, whatever the parameters were.
+params-read : (state : State) (names : List (List ℕ)) (word : List ℕ) (params : List Param) (rest : List Letter)
+    (found : List Event) → new_names names params ≡ true
+    → ((names : List (List ℕ)) (word : List ℕ) → read (at state Place.InCall names word) 0 rest ≡ found)
+    → read (at state Place.InCall names word) 0 (written_params params ++ rest) ≡ params_events params ++ found
+params-read _ names word [] _ _ _ after = after names word
+params-read state names word (param ∷ params) rest found are after =
+    ap (λ text. read (at state Place.InCall names word) 0 text)
+        (append_assoc (written_param param) (written_params params) rest)
+      ∙ param-read state names word param (written_params params ++ rest) (grind_qf only are) (grind_qf only are)
+      ∙ ap (param_events param ++◌)
+          (params-read state (names ++ [ param.name ]) param.name params rest found (grind_qf only are) after)
+      ∙ sym (append_assoc (param_events param) (params_events params) found)
+
+-- ## Calls
+
+call-read : (state : State) (call : Call) (rest : List Letter) (found : List Event)
+    → quoteless call.name ≡ true → new_names [] call.params ≡ true
+    → ((state : State) → read (go state Place.InCalls) 0 rest ≡ found)
+    → read (go state Place.InCalls) 0 (written_call call ++ rest) ≡ call_events call ++ found
+call-read state call rest found quotes are after =
+    let three = text_of Sign.CloseCall ++ (ordinary [ 10 ] ++ rest) in
+    let two = ordinary [ 10 ] ++ (written_params call.params ++ three) in
+    let one = ordinary call.name ++ (text_of Sign.EndName ++ two) in
+    let flat : written_call call ++ rest ≡ text_of Sign.OpenCall ++ (text_of Sign.NameIs ++ one) =
+        simp (append_assoc) in
+    let over : (names : List (List ℕ)) (word : List ℕ)
+          → read (at state Place.InCall names word) 0 three ≡ Event.Ended true ∷ found =
+        λ names word.
+          sign-read (at state Place.InCall names word) (text_of Sign.CloseCall) (ordinary [ 10 ] ++ rest) Sign.CloseCall
+              refl refl
+            ∙ ap (Event.Ended true ∷◌) (line-in-calls (at state Place.InCall names word) rest
+                ∙ after (at state Place.InCall names word)) in
+    ap (λ text. read (go state Place.InCalls) 0 text) flat
+      ∙ sign-read (go state Place.InCalls) (text_of Sign.OpenCall) (text_of Sign.NameIs ++ one) Sign.OpenCall refl refl
+      ∙ sign-read (go state Place.AtCall) (text_of Sign.NameIs) one Sign.NameIs refl refl
+      ∙ name-read state state.names [] call.name two quotes
+      ∙ sign-read (at state Place.InName state.names call.name) (text_of Sign.EndName) two Sign.EndName refl refl
+      ∙ ap (Event.Called call.name ∷◌)
+          (line-in-call (at state Place.InCall [] call.name) (written_params call.params ++ three)
+            ∙ params-read state [] call.name call.params three (Event.Ended true ∷ found) are over
+            ∙ sym (append_assoc (params_events call.params) [ Event.Ended true ] found))
+
+calls-read : (state : State) (calls : List Call) → writable calls ≡ true
+    → read (go state Place.InCalls) 0 (written_calls calls ++ text_of Sign.CloseCalls) ≡ calls_events calls
+calls-read state [] _ =
+    ap (λ text. read (go state Place.InCalls) 0 text) (sym (append-nil (text_of Sign.CloseCalls)))
+      ∙ sign-read (go state Place.InCalls) (text_of Sign.CloseCalls) [] Sign.CloseCalls refl refl
+calls-read state (call ∷ calls) are =
+    ap (λ text. read (go state Place.InCalls) 0 text)
+        (append_assoc (written_call call) (written_calls calls) (text_of Sign.CloseCalls))
+      ∙ call-read state call (written_calls calls ++ text_of Sign.CloseCalls) (calls_events calls) (grind_qf only are)
+          (grind_qf only are) (λ state. calls-read state calls (grind_qf only are))
+
+written-read : (state : State) (calls : List Call) → state.tools ≡ true → writable calls ≡ true
+    → read (go state Place.InText) 0 (written calls) ≡ calls_events calls
+written-read state calls tools are =
+    sign-read (go state Place.InText) (text_of Sign.OpenCalls)
+        (ordinary [ 10 ] ++ (written_calls calls ++ text_of Sign.CloseCalls)) Sign.OpenCalls refl (rw tools refl)
+      ∙ line-in-calls state (written_calls calls ++ text_of Sign.CloseCalls)
+      ∙ calls-read state calls are
+
+all-read : (thinks : Bool) (calls : List Call) → writable calls ≡ true
+    → read (state_for thinks true) 0 (before_calls thinks ++ written calls) ≡ calls_events calls
+all-read true calls are =
+    sign-read (state_for true true) (text_of Sign.EndThought) (written calls) Sign.EndThought refl refl
+      ∙ written-read (state_for true true) calls refl are
+all-read false calls are = written-read (state_for false true) calls refl are
+
+-- ## What the events give
+
+value-kept : (answer : Answer) (call : Call) (name : List ℕ) (is_text : Bool) (before value : List ℕ) (rest : List Event)
+    → gather_all answer (record { call = call; param = record { name = name; is_text = is_text; value = before } })
+        (parts value ++ rest)
+      ≡ gather_all answer
+        (record { call = call; param = record { name = name; is_text = is_text; value = before ++ value } }) rest
+value-kept answer call name is_text before [] rest =
+    ap (λ value. gather_all answer
+        (record { call = call; param = record { name = name; is_text = is_text; value = value } }) rest)
+      (sym (append-nil before))
+value-kept answer call name is_text before (code ∷ value) rest =
+    value-kept answer call name is_text (before ++ [ code ]) value rest
+      ∙ ap (λ value. gather_all answer
+          (record { call = call; param = record { name = name; is_text = is_text; value = value } }) rest)
+        (append_assoc before [ code ] value)
+
+params-kept : (answer : Answer) (name : List ℕ) (before params : List Param) (param : Param) (rest : List Event)
+    (last : Answer)
+    → ((param : Param) → gather_all answer
+        (record { call = record { name = name; params = before ++ params }; param = param }) rest ≡ last)
+    → gather_all answer (record { call = record { name = name; params = before }; param = param })
+        (params_events params ++ rest) ≡ last
+params-kept answer name before [] param rest last after =
+    ap (λ params. gather_all answer (record { call = record { name = name; params = params }; param = param }) rest)
+        (sym (append-nil before))
+      ∙ after param
+params-kept answer name before (one ∷ params) param rest last after =
+    let call : Call = record { name = name; params = before } in
+    let flat : params_events (one ∷ params) ++ rest
+          ≡ Event.Given one.name one.is_text ∷ (parts one.value ++ (Event.Whole ∷ (params_events params ++ rest))) =
+        simp (append_assoc) in
+    ap (λ events. gather_all answer (record { call = call; param = param }) events) flat
+      ∙ value-kept answer call one.name one.is_text [] one.value (Event.Whole ∷ (params_events params ++ rest))
+      ∙ params-kept answer name (before ++ [ one ]) params _ rest last
+          (λ param. ap (λ params. gather_all answer
+              (record { call = record { name = name; params = params }; param = param }) rest)
+              (append_assoc before [ one ] params)
+            ∙ after param)
+
+calls-kept : (answer : Answer) (open_one : Open) (calls : List Call)
+    → parts_of (gather_all answer open_one (calls_events calls))
+      ≡ (answer.calls ++ calls, answer.thought, answer.said, answer.broken)
+calls-kept answer _ [] =
+    ap (λ calls. (calls, answer.thought, answer.said, answer.broken)) (sym (append-nil answer.calls))
+calls-kept answer open_one (call ∷ calls) =
+    let next = (gather_all answer (record (no_call call.name) { call.params = call.params }) [ Event.Ended true ]) in
+    let flat : calls_events (call ∷ calls)
+          ≡ Event.Called call.name ∷ (params_events call.params ++ (Event.Ended true ∷ calls_events calls)) =
+        simp (append_assoc) in
+    ap (λ events. parts_of (gather_all answer open_one events)) flat
+      ∙ ap parts_of (params-kept answer call.name [] call.params _ (Event.Ended true ∷ calls_events calls)
+          (gather_all next (no_call []) (calls_events calls)) (λ _. refl))
+      ∙ calls-kept next (no_call []) calls
+      ∙ ap (λ calls. (calls, answer.thought, answer.said, answer.broken)) (append_assoc answer.calls [ call ] calls)
+
+pub written-found : (thinks : Bool) (calls : List Call) → writable calls ≡ true
+    → parts_of (gather (read (state_for thinks true) 0 (before_calls thinks ++ written calls))) ≡ (calls, [], [], false)
+written-found thinks calls are =
+    ap (λ events. parts_of (gather events)) (all-read thinks calls are)
+      ∙ calls-kept (record { thought = []; said = []; calls = []; segments = []; broken = false }) (no_call []) calls

@@ -36,7 +36,8 @@ shorter stop (Some other) = cond (ltb (length other) (length stop)) (Some other)
 -- The shortest of the stop sequences that the text begins with.
 abbrev pub shortest : (stops : List (List ℕ)) (text : List Letter) → Option (List ℕ)
 shortest [] _ = None
-shortest (stop ∷ stops) text = cond (is_full stop && starts text stop) (shorter stop (shortest stops text)) (shortest stops text)
+shortest (stop ∷ stops) text =
+    cond (is_full stop && starts text stop) (shorter stop (shortest stops text)) (shortest stops text)
 
 abbrev pub unless : Option (List ℕ) → List Letter → List Letter
 unless None text = text
@@ -80,10 +81,12 @@ settle_at (Some stop) _ _ _ _ = ([], Some stop, [])
 settle_at None true first rest _ = ([], None, first ∷ rest)
 settle_at None false first _ (found, hit, held) = (first ∷ found, hit, held)
 
-abbrev pub settle : (ends : Bool) (stops : List (List ℕ)) (held : List Letter) → List Letter × Option (List ℕ) × List Letter
+abbrev pub settle : (ends : Bool) (stops : List (List ℕ)) (held : List Letter)
+    → List Letter × Option (List ℕ) × List Letter
 settle _ _ [] = ([], None, [])
 settle ends stops (first ∷ rest) =
-    settle_at (shortest stops (first ∷ rest)) (not ends && could stops (first ∷ rest)) first rest (settle ends stops rest)
+    settle_at (shortest stops (first ∷ rest)) (not ends && could stops (first ∷ rest)) first rest
+      (settle ends stops rest)
 
 abbrev pub step_open : Filter → Letter → List Letter × Filter
 step_open filter letter =
