@@ -45,6 +45,7 @@
 #include "ds41_engram_hash_exact.hpp"
 #undef private
 #undef class
+#include "decoded.hpp"
 
 using namespace ds41;
 using namespace ds41::engram;
