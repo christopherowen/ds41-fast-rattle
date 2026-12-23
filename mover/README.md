@@ -259,8 +259,10 @@ Notes for them:
 - 5 comes to `28_prefill_pingpong` last, because that calls what 1 and 2 make. It takes prompts from 7,168 rows on.
 - cuBLASLt needs `unsafe`. Keep it in `products.rs`, with one safe function that takes `Read` and `Write` (1). The
   Engram's product uses it too (5). `same/base.py` leaves its lines at the start out until then.
-- 3 owns the graphs. `Stream::capture` takes the other streams that wait for events in it, since CUDA then captures them
-  too. Decode passes are cut into three or four graphs, so that the Engram's rows may come in between.
+- 3 owns the graphs. `Stream::capture` records what a stream is given. Another stream joins when it waits for an event
+  that was recorded in the graph, and from then on its work is in the graph too. In the end the first stream has to
+  have waited for all of that. What would go wrong is refused: work on a stream that isn't in the graph, a wait in the
+  graph for an event outside of it, and a wait outside for an event of the graph.  Decode passes are cut into three or four graphs, so that the Engram's rows may come in between.
 - `Rows::sum_and_go_on` is the end of a half in decode passes, for 1 and 2. The drafter's own, `sum_mix_draft` and
   `sum_mix_draft_wait` in the trace, isn't in `Ring` yet (4).
 - Many kernels of 1, 2 and 4 read the ring's own memory, `ring_control` and `ring_state` in the trace. The ported ones

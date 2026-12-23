@@ -159,7 +159,7 @@ fn mix_layers(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, length: us
 fn mix_decode(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, count: usize) -> Result<()> {
     let sent = Sent::Placed { halves: count > 1 };
     for part in [0..1, 1..14, 14..LAYERS] {
-        let graph = on.stream.capture(&[], || {
+        let graph = on.stream.capture(|| {
             for number in part.clone() {
                 rows.sum_and_go_on(on, &weights.layers[number].forward_mix, count, sent, None)?;
                 if number + 1 < part.end {
