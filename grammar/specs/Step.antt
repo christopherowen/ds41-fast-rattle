@@ -1,0 +1,80 @@
+-- How `src/step.rt` reads a byte.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Chars use bytes_of, step_char
+from Rattle.grammar.specs.Names use has, with
+from Rattle.grammar.specs.Search use find_word, first_of, goes_on, same_bytes
+from Rattle.grammar.specs.Texts use is_space
+from Rattle.grammar.types use
+    chars-Char as Char, chars-Means as Means, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node,
+    node-Numbers as Numbers, node-Object as Object, node-Texts as Texts, state-Like as Like, state-Open as Open, state-Place as Place,
+    state-Stage as Stage, state-State as State, state-Used as Used, state-Word as Word
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub ended : List Open → State
+ended stack = record { stack = stack; place = Place.After; gap = cond (eqb (length stack) 0) 0 8; }
+
+abbrev pub at : List Open → Place → State
+at stack place = record { stack = stack; place = place; gap = 8; }
+
+abbrev pub spaced : List Open → Place → ℕ → Option State
+spaced stack place gap = cond (eqb gap 0) none (some (record { stack = stack; place = place; gap = gap - 1; }))
+
+abbrev pub room_in : List Open → ℕ
+room_in stack = cond (ltb (length stack) 12) (12 - length stack - 1) 0
+
+abbrev pub next_count : ℕ → Option ℕ → ℕ → ℕ
+next_count least none count = cond (ltb count least) (count + 1) count
+next_count _ (some most) count = cond (ltb count most) (count + 1) count
+
+-- ## Words
+
+abbrev pub letter : Word → ℕ → ℕ
+letter Word.True at = cond (eqb at 1) 114 (cond (eqb at 2) 117 101)
+letter Word.False at = cond (eqb at 1) 97 (cond (eqb at 2) 108 (cond (eqb at 3) 115 101))
+letter Word.Null at = cond (eqb at 1) 117 108
+
+abbrev pub word_length : Word → ℕ
+word_length Word.True = 4
+word_length Word.False = 5
+word_length Word.Null = 4
+
+-- ## Numbers
+
+abbrev pub is_digit : ℕ → Bool
+is_digit c = leb 48 c && leb c 57
+
+abbrev pub is_e : ℕ → Bool
+is_e c = eqb c 101 || eqb c 69
+
+abbrev pub to_fraction : Bool → ℕ → Option Stage
+to_fraction fractions c =
+    cond (fractions && eqb c 46) (some Stage.Dot) (cond (fractions && is_e c) (some Stage.E) none)
+
+abbrev pub to_digit : Stage → ℕ → Option Stage
+to_digit next c = cond (is_digit c) (some next) none
+
+abbrev pub stage_next : Bool → Stage → ℕ → Option Stage
+stage_next _ Stage.Start c =
+    cond (eqb c 45) (some Stage.Minus) (cond (eqb c 48) (some Stage.Zero) (to_digit Stage.Whole c))
+stage_next _ Stage.Minus c = cond (eqb c 48) (some Stage.Zero) (to_digit Stage.Whole c)
+stage_next fractions Stage.Zero c = to_fraction fractions c
+stage_next fractions Stage.Whole c = cond (is_digit c) (some Stage.Whole) (to_fraction fractions c)
+stage_next _ Stage.Dot c = to_digit Stage.Fraction c
+stage_next _ Stage.Fraction c = cond (is_digit c) (some Stage.Fraction) (cond (is_e c) (some Stage.E) none)
+stage_next _ Stage.E c = cond (is_digit c) (some Stage.Exponent) (cond (eqb c 43 || eqb c 45) (some Stage.Sign) none)
+stage_next _ Stage.Sign c = to_digit Stage.Exponent c
+stage_next _ Stage.Exponent c = to_digit Stage.Exponent c
+
+abbrev pub stage_ends : Stage → Bool
+stage_ends Stage.Zero = true
+stage_ends Stage.Whole = true
+stage_ends Stage.Fraction = true
+stage_ends Stage.Exponent = true
+stage_ends _ = false

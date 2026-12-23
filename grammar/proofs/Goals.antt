@@ -1,0 +1,174 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.grammar.crate.needs {𝓁} as goal
+from Rattle.grammar.crate.proofs.Search use
+    all-same, all-the-same, at-node, first-here, first-later, no-node, one-bit, other-byte, other-length, same-so-far, still-same, too-short
+from Rattle.grammar.specs use goes_on, is_left, is_missing, same_bytes
+from Rattle.grammar.types use node-Name as Name
+from native.List use get_elem?, get_elem?-eq-none, length, length-take, take
+from std.Bool use false, true, ◌&&◌
+from std.List use List
+from std.Option use none
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- ## Looking for a text
+
+there-long : (like : List ℕ) (at : ℕ) → at ≤ length like → length (take at like) ≡ at
+there-long like at fits = omega only (length-take at like, fits)
+
+pub find-goes_on-returns-then-len-at : goal.find-goes_on-returns-then-len-at-goal
+find-goes_on-returns-then-len-at known =
+    let long = there-long known.args.like.now known.args.at known.requires in
+    sym (too-short (take known.args.at known.args.like.now) known.args.byte known.args.word.now
+      (omega only (long, known.len.ensures.value, known.if-len-at.is)))
+
+pub find-goes_on-returns-then-word-byte : goal.find-goes_on-returns-then-word-byte-goal
+find-goes_on-returns-then-word-byte known =
+    let long = there-long known.args.like.now known.args.at known.requires in
+    sym (other-byte (take known.args.at known.args.like.now) known.args.byte known.args.word.now
+      (ap (get_elem? known.args.word.now) long ∙ known.element-word.is) known.if-word-byte.is)
+
+pub find-goes_on-returns-then-word-like : goal.find-goes_on-returns-then-word-like-goal
+find-goes_on-returns-then-word-like known =
+    grind_qf (same-so-far known.args.like.now known.args.at known.args.byte known.args.word.now known.loop-i.i
+      known.loop-i-test.is known.element-like.is known.element-word-2.is)
+
+pub find-goes_on-loop-i-preserved : goal.find-goes_on-loop-i-preserved-goal
+find-goes_on-loop-i-preserved known =
+    let next : known.i.result ≡ suc known.loop-i.i = omega in
+    grind_qf (next, same-so-far known.args.like.now known.args.at known.args.byte known.args.word.now known.loop-i.i
+      known.loop-i-test.is known.element-like.is known.element-word-2.is)
+
+pub find-goes_on-returns : goal.find-goes_on-returns-goal
+find-goes_on-returns known =
+    let last = all-the-same known.args.like.now known.args.at known.args.byte known.args.word.now known.requires known.element-word.is in
+    grind_qf (last)
+
+pub find-same-returns-then-len-at : goal.find-same-returns-then-len-at-goal
+find-same-returns-then-len-at known =
+    let long = there-long known.args.like.now known.args.at known.requires in
+    sym (other-length (take known.args.at known.args.like.now) known.args.word.now
+      λ is. known.if-len-at.is (known.len.ensures.value ∙ is ∙ long))
+
+pub find-same-returns-then-word-like : goal.find-same-returns-then-word-like-goal
+find-same-returns-then-word-like known =
+    grind_qf (still-same known.args.like.now known.args.at known.args.word.now known.loop-i.i known.loop-i-test.is known.element-like.is known.element-word.is)
+
+pub find-same-loop-i-preserved : goal.find-same-loop-i-preserved-goal
+find-same-loop-i-preserved known =
+    let next : known.i.result ≡ suc known.loop-i.i = omega in
+    grind_qf (next, still-same known.args.like.now known.args.at known.args.word.now known.loop-i.i known.loop-i-test.is known.element-like.is known.element-word.is)
+
+pub find-same-returns : goal.find-same-returns-goal
+find-same-returns known =
+    grind_qf (all-same known.args.like.now known.args.at known.args.word.now known.requires (sym known.len.ensures.value ∙ known.if-len-at.is))
+
+pub find-find_word-returns-then-goes_on : goal.find-find_word-returns-then-goes_on-goal
+find-find_word-returns-then-goes_on known =
+    let fits = λ (_ : ℕ) (word : List ℕ). goes_on (take known.args.at known.args.like.now) known.args.byte word in
+    let is : fits known.loop-i.i known.element-words.value ≡ true = grind_qf only (known.deref.ensures, known.goes_on.ensures, known.if-goes_on.is) in
+    grind_qf (first-here fits known.args.words.now known.loop-i.i known.element-words.is is)
+
+pub find-find_word-loop-i-preserved : goal.find-find_word-loop-i-preserved-goal
+find-find_word-loop-i-preserved known =
+    let fits = λ (_ : ℕ) (word : List ℕ). goes_on (take known.args.at known.args.like.now) known.args.byte word in
+    let is : fits known.loop-i.i known.element-words.value ≡ false = grind_qf only (known.deref.ensures, known.goes_on.ensures, known.if-goes_on.is) in
+    grind_qf (first-later fits known.args.words.now known.loop-i.i known.element-words.is is known.i.is)
+
+pub find-has_word-returns-then-same : goal.find-has_word-returns-then-same-goal
+find-has_word-returns-then-same known =
+    let fits = λ (_ : ℕ) (word : List ℕ). same_bytes (take known.args.at known.args.like.now) word in
+    let is : fits known.loop-i.i known.element-words.value ≡ true = grind_qf only (known.deref.ensures, known.same.ensures, known.if-same.is) in
+    grind_qf (first-here fits known.args.words.now known.loop-i.i known.element-words.is is)
+
+pub find-has_word-loop-i-preserved : goal.find-has_word-loop-i-preserved-goal
+find-has_word-loop-i-preserved known =
+    let fits = λ (_ : ℕ) (word : List ℕ). same_bytes (take known.args.at known.args.like.now) word in
+    let is : fits known.loop-i.i known.element-words.value ≡ false = grind_qf only (known.deref.ensures, known.same.ensures, known.if-same.is) in
+    grind_qf (first-later fits known.args.words.now known.loop-i.i known.element-words.is is known.i.is)
+
+pub find-find_name-returns-then-goes_on : goal.find-find_name-returns-then-goes_on-goal
+find-find_name-returns-then-goes_on known =
+    let fits = λ (_ : ℕ) (name : Name). goes_on (take known.args.at known.args.like.now) known.args.byte name.name in
+    let is : fits known.loop-i.i known.element-names.value ≡ true = grind_qf only (known.deref.ensures, known.goes_on.ensures, known.if-goes_on.is) in
+    grind_qf (first-here fits known.args.names.now known.loop-i.i known.element-names.is is)
+
+pub find-find_name-loop-i-preserved : goal.find-find_name-loop-i-preserved-goal
+find-find_name-loop-i-preserved known =
+    let fits = λ (_ : ℕ) (name : Name). goes_on (take known.args.at known.args.like.now) known.args.byte name.name in
+    let is : fits known.loop-i.i known.element-names.value ≡ false = grind_qf only (known.deref.ensures, known.goes_on.ensures, known.if-goes_on.is) in
+    grind_qf (first-later fits known.args.names.now known.loop-i.i known.element-names.is is known.i.is)
+
+pub find-find_whole-returns-then-same : goal.find-find_whole-returns-then-same-goal
+find-find_whole-returns-then-same known =
+    let fits = λ (_ : ℕ) (name : Name). same_bytes (take known.args.at known.args.like.now) name.name in
+    let is : fits known.loop-i.i known.element-names.value ≡ true = grind_qf only (known.deref.ensures, known.same.ensures, known.if-same.is) in
+    grind_qf (first-here fits known.args.names.now known.loop-i.i known.element-names.is is)
+
+pub find-find_whole-loop-i-preserved : goal.find-find_whole-loop-i-preserved-goal
+find-find_whole-loop-i-preserved known =
+    let fits = λ (_ : ℕ) (name : Name). same_bytes (take known.args.at known.args.like.now) name.name in
+    let is : fits known.loop-i.i known.element-names.value ≡ false = grind_qf only (known.deref.ensures, known.same.ensures, known.if-same.is) in
+    grind_qf (first-later fits known.args.names.now known.loop-i.i known.element-names.is is known.i.is)
+
+pub find-all_there-returns-then-not-has : goal.find-all_there-returns-then-not-has-goal
+find-all_there-returns-then-not-has known =
+    let fits = is_missing known.args.used in
+    let is : fits known.loop-i.i known.element-names.value ≡ true = grind_qf only (known.if-required.is, known.has.ensures, known.if-not-has.is) in
+    grind_qf (first-here fits known.args.names.now known.loop-i.i known.element-names.is is)
+
+pub find-all_there-loop-i-preserved : goal.find-all_there-loop-i-preserved-goal
+find-all_there-loop-i-preserved known =
+    let fits = is_missing known.args.used in
+    let is : fits known.loop-i.i known.element-names.value ≡ false = grind_qf only (known.not-then-required) in
+    grind_qf (first-later fits known.args.names.now known.loop-i.i known.element-names.is is known.i.is)
+
+pub find-any_left-returns-then-not-has : goal.find-any_left-returns-then-not-has-goal
+find-any_left-returns-then-not-has known =
+    let fits = is_left known.args.nodes.now known.args.used known.args.room in
+    let is : fits known.loop-i.i known.element-names.value ≡ true = grind_qf only (known.has.ensures, known.if-not-has.is, known.fits.ensures, known.if-fits.is) in
+    grind_qf (first-here fits known.args.names.now known.loop-i.i known.element-names.is is)
+
+pub find-any_left-loop-i-preserved : goal.find-any_left-loop-i-preserved-goal
+find-any_left-loop-i-preserved known =
+    let fits = is_left known.args.nodes.now known.args.used known.args.room in
+    let is : fits known.loop-i.i known.element-names.value ≡ false = grind_qf only (known.fits.ensures, known.not-then-fits) in
+    grind_qf (first-later fits known.args.names.now known.loop-i.i known.element-names.is is known.i.is)
+
+pub find-find_left-returns-then-fits : goal.find-find_left-returns-then-fits-goal
+find-find_left-returns-then-fits known =
+    let fits = λ (i : ℕ) (name : Name).
+        goes_on (take known.args.at known.args.like.now) known.args.byte name.written
+        && is_left known.args.nodes.now known.args.used known.args.room i name in
+    let is : fits known.loop-i.i known.element-names.value ≡ true = grind_qf only (known.deref.ensures, known.goes_on.ensures, known.if-goes_on.is, known.has.ensures, known.if-not-has.is, known.fits.ensures, known.if-fits.is) in
+    grind_qf (first-here fits known.args.names.now known.loop-i.i known.element-names.is is)
+
+pub find-find_left-loop-i-preserved : goal.find-find_left-loop-i-preserved-goal
+find-find_left-loop-i-preserved known =
+    let fits = λ (i : ℕ) (name : Name).
+        goes_on (take known.args.at known.args.like.now) known.args.byte name.written
+        && is_left known.args.nodes.now known.args.used known.args.room i name in
+    let is : fits known.loop-i.i known.element-names.value ≡ false = grind_qf only (known.deref, known.goes_on, known.not-then-goes_on) in
+    grind_qf (first-later fits known.args.names.now known.loop-i.i known.element-names.is is known.i.is)
+
+pub find-fits-returns : goal.find-fits-returns-goal
+find-fits-returns known =
+    grind_qf (at-node known.args.nodes.now known.args.which, no-node known.args.nodes.now known.args.which)
+
+pub find-grow-returns-then-name-len : goal.find-grow-returns-then-name-len-goal
+find-grow-returns-then-name-len known =
+    let nowhere : get_elem? known.args.names.now known.in-Some.field-0.name ≡ none =
+        get_elem?-eq-none known.args.names.now (omega only (known.len.ensures.value, known.if-name-len.is)) in
+    grind_qf (nowhere)
+
+-- ## Which names are there
+
+pub state-impl-Used-with-returns : goal.state-impl-Used-with-returns-goal
+state-impl-Used-with-returns known = grind_qf (one-bit known.args.name, one-bit (known.args.name - 64))
+
+pub find-whole_name-returns-then-name-len : goal.find-whole_name-returns-then-name-len-goal
+find-whole_name-returns-then-name-len known =
+    let nowhere : get_elem? known.args.names.now known.in-Some.field-0.name ≡ none =
+        get_elem?-eq-none known.args.names.now (omega only (known.len.ensures.value, known.if-name-len.is)) in
+    grind_qf (nowhere)

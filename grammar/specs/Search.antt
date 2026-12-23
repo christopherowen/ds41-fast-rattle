@@ -1,0 +1,112 @@
+-- Looking for a text that goes on like the one so far.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Names use has
+from Rattle.grammar.types use
+    node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts,
+    state-Like as Like, state-Used as Used
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## Nodes
+
+-- What a value is whose node isn't there. No text is right.
+abbrev pub nothing : Node
+nothing = record {
+  yes = false;
+  no = false;
+  null = false;
+  text = Texts.Never;
+  number = Numbers.Never;
+  object = none;
+  list = none;
+  from = 0;
+}
+
+abbrev pub look : List Node → ℕ → Node
+look nodes which = elim (get_elem? nodes which) [ none ↦ nothing | some node ↦ node ]
+
+abbrev pub from_of : List Node → ℕ → ℕ
+from_of nodes which = (look nodes which).from
+
+-- ## Searching
+
+abbrev pub same_bytes : List ℕ → List ℕ → Bool
+same_bytes [] [] = true
+same_bytes [] (_ ∷ _) = false
+same_bytes (_ ∷ _) [] = false
+same_bytes (a ∷ there) (c ∷ word) = eqb c a && same_bytes there word
+
+-- Whether the word begins with what is there and then this byte.
+abbrev pub goes_on : List ℕ → ℕ → List ℕ → Bool
+goes_on _ _ [] = false
+goes_on [] byte (c ∷ _) = eqb c byte
+goes_on (a ∷ there) byte (c ∷ word) = eqb c a && goes_on there byte word
+
+-- The number of the first one that fits, if they are numbered from `i` on.
+abbrev pub first_of : {A : Type 0} → (ℕ → A → Bool) → ℕ → List A → Option ℕ
+first_of _ _ [] = none
+first_of fits i (x ∷ rest) = cond (fits i x) (some i) (first_of fits (suc i) rest)
+
+abbrev pub is_some : Option ℕ → Bool
+is_some none = false
+is_some (some _) = true
+
+abbrev pub find_word : List ℕ → ℕ → ℕ → List (List ℕ) → Option ℕ
+find_word like at byte words = cond (ltb (length like) at) none (first_of (λ _. goes_on (take at like) byte) 0 words)
+
+abbrev pub has_word : List ℕ → ℕ → List (List ℕ) → Bool
+has_word like at words = cond (ltb (length like) at) false (is_some (first_of (λ _. same_bytes (take at like)) 0 words))
+
+-- ## Names
+
+abbrev pub is_missing : Used → ℕ → Name → Bool
+is_missing used i name = name.required && not (has used i)
+
+abbrev pub all_there : List Name → Used → Bool
+all_there names used = not (is_some (first_of (is_missing used) 0 names))
+
+-- Whether this name may come now.
+abbrev pub is_left : List Node → Used → ℕ → ℕ → Name → Bool
+is_left nodes used room i name = not (has used i) && leb (from_of nodes name.value) room
+
+abbrev pub any_left : List Node → List Name → Used → ℕ → Bool
+any_left nodes names used room = is_some (first_of (is_left nodes used room) 0 names)
+
+abbrev pub find_left : List Node → List Name → Used → ℕ → List ℕ → ℕ → ℕ → Option ℕ
+find_left nodes names used room like at byte =
+    cond (ltb (length like) at) none
+      (first_of (λ i name. goes_on (take at like) byte name.written && is_left nodes used room i name) 0 names)
+
+abbrev pub find_name : List Name → List ℕ → ℕ → ℕ → Option ℕ
+find_name names like at byte =
+    cond (ltb (length like) at) none (first_of (λ _ name. goes_on (take at like) byte name.name) 0 names)
+
+abbrev pub grown : ℕ → Option ℕ → Option Like
+grown _ none = none
+grown at (some name) = some (record { name = name; at = at + 1; })
+
+abbrev pub grow_from : List Name → Like → Option Name → ℕ → Option Like
+grow_from _ _ none _ = none
+grow_from names like (some name) byte = grown like.at (find_name names name.name like.at byte)
+
+abbrev pub grow : List Name → Option Like → ℕ → Option Like
+grow _ none _ = none
+grow names (some like) byte = grow_from names like (get_elem? names like.name) byte
+
+abbrev pub find_whole : List Name → List ℕ → ℕ → Option ℕ
+find_whole names like at =
+    cond (ltb (length like) at) none (first_of (λ _ name. same_bytes (take at like) name.name) 0 names)
+
+abbrev pub whole_from : List Name → Like → Option Name → Option ℕ
+whole_from _ _ none = none
+whole_from names like (some name) = find_whole names name.name like.at
+
+abbrev pub whole_name : List Name → Option Like → Option ℕ
+whole_name _ none = none
+whole_name names (some like) = whole_from names like (get_elem? names like.name)

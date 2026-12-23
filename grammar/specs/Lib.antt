@@ -1,5 +1,11 @@
 -- What a grammar accepts is in `Texts` and `Meaning`. What the code computes is in the other files.
 pub mod Texts
 pub mod Chars
+pub mod Names
+pub mod Search
+pub mod Step
 pub from Texts use *
 pub from Chars use *
+pub from Names use *
+pub from Search use *
+pub from Step use *

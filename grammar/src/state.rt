@@ -1,0 +1,116 @@
+//! What is known of a text so far.
+
+ghost { from Rattle.grammar.specs use has, with };
+
+use super::chars::Char;
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub struct State {
+    /// The objects and lists that aren't over, the outermost first. They wait for the end of a value.
+    pub stack: Vec<Open>,
+    pub place: Place,
+    /// How many spaces may come here.
+    pub gap: u8,
+}
+
+/// Each has the number of its node.
+#[derive(Clone, Copy)]
+pub enum Open {
+    Object { which: usize, used: Used },
+    /// With the value it waits for, it has `count` values.
+    List { which: usize, count: u64 },
+}
+
+/// Which names of an object are there: one bit for each.
+#[derive(Clone, Copy)]
+pub struct Used {
+    pub low: u64,
+    pub high: u64,
+}
+
+#[derive(Clone, Copy)]
+pub enum Place {
+    /// Before a value.
+    Value { which: usize },
+    /// After a value.
+    After,
+    /// In `true`, `false` or `null`.
+    Word { word: Word, at: usize },
+    Text { least: u64, most: Option<u64>, count: u64, char: Char },
+    /// In one of the node's texts. The first `at` bytes are those of the text `like`.
+    TextOf { which: usize, like: usize, at: usize },
+    Number { fractions: bool, stage: Stage },
+    NumberOf { which: usize, like: usize, at: usize },
+    /// After `{`.
+    Object { which: usize },
+    /// After a comma in an object.
+    Next { which: usize, used: Used },
+    /// In a name of an object that has no others. The first `at` bytes are those of the name `like`.
+    Name { which: usize, used: Used, like: usize, at: usize },
+    /// In a name of an object that may have others. `like` is a name that begins with what is there, if there is one.
+    AnyName { which: usize, used: Used, char: Char, like: Option<Like> },
+    /// After a name.
+    Colon { which: usize, used: Used, value: usize },
+    /// After `[`.
+    List { which: usize },
+}
+
+/// The first `at` bytes of the name with this number.
+#[derive(Clone, Copy)]
+pub struct Like {
+    pub name: usize,
+    pub at: usize,
+}
+
+#[derive(Clone, Copy)]
+pub enum Word {
+    True,
+    False,
+    Null,
+}
+
+/// How far a number is.
+#[derive(Clone, Copy)]
+pub enum Stage {
+    Start,
+    Minus,
+    Zero,
+    Whole,
+    Dot,
+    Fraction,
+    E,
+    Sign,
+    Exponent,
+}
+
+impl Used {
+    /// If the name with the number `name` is there.
+    #[total]
+    #[inline]
+    pub fn has(self, name: usize) -> bool
+        ensures { result ≡ has self name }
+    {
+        if name < 64 {
+            (self.low >> name as u32) & 1 == 1
+        } else if name < 128 {
+            (self.high >> (name - 64) as u32) & 1 == 1
+        } else {
+            false
+        }
+    }
+
+    #[total]
+    #[inline]
+    pub fn with(self, name: usize) -> Used
+        ensures { result ≡ with self name }
+    {
+        if name < 64 {
+            Used { low: self.low | 1 << name as u32, high: self.high }
+        } else if name < 128 {
+            Used { low: self.low, high: self.high | 1 << (name - 64) as u32 }
+        } else {
+            self
+        }
+    }
+}

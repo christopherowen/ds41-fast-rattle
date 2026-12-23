@@ -1,0 +1,152 @@
+//! One more byte.
+//!
+//! Each function reads a byte at one kind of place. It gives nothing if no right text goes on like that.
+
+ghost { from Rattle.grammar.specs use ended, is_space, letter, next_count, room_in, spaced, stage_ends, stage_next, word_length };
+
+use super::node::DEEPEST;
+use super::state::{Open, Place, Stage, State, Word};
+use std::vec::Vec;
+
+#[total]
+#[inline]
+pub fn is_space(byte: u8) -> bool
+    ensures { result ≡ is_space byte }
+{
+    byte == b' ' || byte == b'\t' || byte == b'\n' || byte == b'\r'
+}
+
+/// After a value. After the outermost one nothing may come.
+#[total]
+fn ended(stack: Vec<Open>) -> State
+    ensures { result ≡ ended stack }
+{
+    let gap = if stack.is_empty() { 0 } else { 8 };
+    State { stack, place: Place::After, gap }
+}
+
+/// After a space.
+#[total]
+fn spaced(stack: Vec<Open>, place: Place, gap: u8) -> Option<State>
+    ensures { result ≡ spaced stack place gap }
+{
+    if gap == 0 {
+        return None;
+    }
+    Some(State { stack, place, gap: gap - 1 })
+}
+
+/// How many objects and lists may be inside of each other in the next object or list.
+#[total]
+fn room_in(stack: &Vec<Open>) -> usize
+    ensures { result ≡ room_in stack.now }
+{
+    if stack.len() < DEEPEST { DEEPEST - stack.len() - 1 } else { 0 }
+}
+
+/// The count of values with one more. If there may be any number of them, all counts from the least on are the same.
+#[total]
+fn next_count(least: u64, most: Option<u64>, count: u64) -> u64
+    ensures { result ≡ next_count least most count }
+{
+    match most {
+        None => if count < least { count + 1 } else { count },
+        Some(most) => if count < most { count + 1 } else { count },
+    }
+}
+
+impl Word {
+    #[total]
+    fn letter(self, at: usize) -> u8
+        ensures { result ≡ letter self at }
+    {
+        match self {
+            Word::True => if at == 1 { b'r' } else if at == 2 { b'u' } else { b'e' },
+            Word::False => if at == 1 { b'a' } else if at == 2 { b'l' } else if at == 3 { b's' } else { b'e' },
+            Word::Null => if at == 1 { b'u' } else { b'l' },
+        }
+    }
+
+    #[total]
+    fn length(self) -> usize
+        ensures { result ≡ word_length self }
+    {
+        match self {
+            Word::True => 4,
+            Word::False => 5,
+            Word::Null => 4,
+        }
+    }
+}
+
+impl Stage {
+    /// The next stage, if the number goes on with this byte.
+    #[total]
+    fn next(self, fractions: bool, byte: u8) -> Option<Stage>
+        ensures { result ≡ stage_next fractions self byte }
+    {
+        let digit = byte >= b'0' && byte <= b'9';
+        let e = byte == b'e' || byte == b'E';
+        match self {
+            Stage::Start => {
+                if byte == b'-' {
+                    Some(Stage::Minus)
+                } else if byte == b'0' {
+                    Some(Stage::Zero)
+                } else if digit {
+                    Some(Stage::Whole)
+                } else {
+                    None
+                }
+            }
+            Stage::Minus => if byte == b'0' { Some(Stage::Zero) } else if digit { Some(Stage::Whole) } else { None },
+            Stage::Zero => {
+                if fractions && byte == b'.' {
+                    Some(Stage::Dot)
+                } else if fractions && e {
+                    Some(Stage::E)
+                } else {
+                    None
+                }
+            }
+            Stage::Whole => {
+                if digit {
+                    Some(Stage::Whole)
+                } else if fractions && byte == b'.' {
+                    Some(Stage::Dot)
+                } else if fractions && e {
+                    Some(Stage::E)
+                } else {
+                    None
+                }
+            }
+            Stage::Dot => if digit { Some(Stage::Fraction) } else { None },
+            Stage::Fraction => if digit { Some(Stage::Fraction) } else if e { Some(Stage::E) } else { None },
+            Stage::E => {
+                if digit {
+                    Some(Stage::Exponent)
+                } else if byte == b'+' || byte == b'-' {
+                    Some(Stage::Sign)
+                } else {
+                    None
+                }
+            }
+            Stage::Sign => if digit { Some(Stage::Exponent) } else { None },
+            Stage::Exponent => if digit { Some(Stage::Exponent) } else { None },
+        }
+    }
+
+    /// Whether the number may end here.
+    #[total]
+    fn ends(self) -> bool
+        ensures { result ≡ stage_ends self }
+    {
+        match self {
+            Stage::Zero => true,
+            Stage::Whole => true,
+            Stage::Fraction => true,
+            Stage::Exponent => true,
+            _ => false,
+        }
+    }
+}

@@ -1,0 +1,86 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.grammar.crate.given as given
+use Rattle.grammar.specs as specs
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌-◌, ◌≤◌
+from native.List use length, drop, take
+from std.Bool use true, ◌&&◌
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub find-goes_on {𝓁} : given.find-goes_on-given {𝓁, _}
+find-goes_on = record {
+  loop-i = λ now.
+      (now.i ≤ now.at)
+      × (specs.goes_on (take now.at now.like.now) now.byte now.word.now
+        ≡ specs.goes_on (drop now.i (take now.at now.like.now)) now.byte (drop now.i now.word.now));
+  loop-i-measure = λ now. now.at - now.i;
+}
+
+abbrev pub find-same {𝓁} : given.find-same-given {𝓁, _}
+find-same = record {
+  loop-i = λ now.
+      (now.i ≤ now.at)
+      × (specs.same_bytes (take now.at now.like.now) now.word.now
+        ≡ specs.same_bytes (drop now.i (take now.at now.like.now)) (drop now.i now.word.now));
+  loop-i-measure = λ now. now.at - now.i;
+}
+
+-- Each search is as good as one of the rest.
+abbrev pub find-find_word {𝓁} : given.find-find_word-given {𝓁, _}
+find-find_word = record {
+  loop-i = λ now.
+      specs.first_of (λ _. specs.goes_on (take now.at now.like.now) now.byte) 0 now.words.now
+      ≡ specs.first_of (λ _. specs.goes_on (take now.at now.like.now) now.byte) now.i (drop now.i now.words.now);
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+abbrev pub find-has_word {𝓁} : given.find-has_word-given {𝓁, _}
+find-has_word = record {
+  loop-i = λ now.
+      specs.first_of (λ _. specs.same_bytes (take now.at now.like.now)) 0 now.words.now
+      ≡ specs.first_of (λ _. specs.same_bytes (take now.at now.like.now)) now.i (drop now.i now.words.now);
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+abbrev pub find-all_there {𝓁} : given.find-all_there-given {𝓁, _}
+find-all_there = record {
+  loop-i = λ now.
+      specs.first_of (specs.is_missing now.used) 0 now.names.now
+      ≡ specs.first_of (specs.is_missing now.used) now.i (drop now.i now.names.now);
+  loop-i-measure = λ now. length now.names - now.i;
+}
+
+abbrev pub find-any_left {𝓁} : given.find-any_left-given {𝓁, _}
+find-any_left = record {
+  loop-i = λ now.
+      specs.first_of (specs.is_left now.nodes.now now.used now.room) 0 now.names.now
+      ≡ specs.first_of (specs.is_left now.nodes.now now.used now.room) now.i (drop now.i now.names.now);
+  loop-i-measure = λ now. length now.names - now.i;
+}
+
+abbrev pub find-find_left {𝓁} : given.find-find_left-given {𝓁, _}
+find-find_left = record {
+  loop-i = λ now.
+      specs.first_of (λ i name. specs.goes_on (take now.at now.like.now) now.byte name.written
+          && specs.is_left now.nodes.now now.used now.room i name) 0 now.names.now
+      ≡ specs.first_of (λ i name. specs.goes_on (take now.at now.like.now) now.byte name.written
+          && specs.is_left now.nodes.now now.used now.room i name) now.i (drop now.i now.names.now);
+  loop-i-measure = λ now. length now.names - now.i;
+}
+
+abbrev pub find-find_name {𝓁} : given.find-find_name-given {𝓁, _}
+find-find_name = record {
+  loop-i = λ now.
+      specs.first_of (λ _ name. specs.goes_on (take now.at now.like.now) now.byte name.name) 0 now.names.now
+      ≡ specs.first_of (λ _ name. specs.goes_on (take now.at now.like.now) now.byte name.name) now.i (drop now.i now.names.now);
+  loop-i-measure = λ now. length now.names - now.i;
+}
+
+abbrev pub find-find_whole {𝓁} : given.find-find_whole-given {𝓁, _}
+find-find_whole = record {
+  loop-i = λ now.
+      specs.first_of (λ _ name. specs.same_bytes (take now.at now.like.now) name.name) 0 now.names.now
+      ≡ specs.first_of (λ _ name. specs.same_bytes (take now.at now.like.now) name.name) now.i (drop now.i now.names.now);
+  loop-i-measure = λ now. length now.names - now.i;
+}
