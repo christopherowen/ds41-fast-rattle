@@ -63,10 +63,10 @@ self.begun = Some(Begun { slot, rows });
 =>
         self.engine.cancel(slot, keep)
 ----
-pass: engine.plan(wants.as_slice()), begun: None };
+pass: engine.plan(wants.as_slice()), begun: None, ended: false };
         };
 =>
-pass: engine.plan(&[]), begun: None };
+pass: engine.plan(&[]), begun: None, ended: false };
         };
 ----
 wants.len() <= one.slot as usize
@@ -100,6 +100,26 @@ begun: None
         (Loop { engine, begun }, answers)
 =>
         (Loop { engine, begun: None }, answers)
+----
+(Loop { engine, begun }, answer, won)
+=>
+(Loop { engine, begun: None }, answer, won)
+----
+(Loop { engine, begun }, answer, won)
+=>
+(Loop { engine, begun }, answer, None)
+----
+        self.pass.branch(if self.ended { none.as_slice() } else { others })
+=>
+        Vec::new()
+----
+        self.pass.branch(if self.ended { none.as_slice() } else { others })
+=>
+        self.pass.branch(others)
+----
+ended: ends }
+=>
+ended: false }
 ----
         if self.is_begun(slot) {
             return false;

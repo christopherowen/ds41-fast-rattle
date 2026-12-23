@@ -2,8 +2,8 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.serve.specs use nothing_wanted, part_of, parts_of
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.serve.specs use Beside, Untouched, held_by, job_of, nothing_wanted, part_for, part_of, parts_of, text_of
 from Rattle.serve.types use Engine, Part, Want
 use Rattle.weave.crate.needs {𝓁} as goal
 from Rattle.weave.crate.proofs.Plans use from-slot, has-part, longer, no-part, not-none, one-more, part-job, same-some
@@ -171,7 +171,7 @@ impl-Loop-plan-returns-clause-ended it ends =
       | inl way ↦ way.value-is
       | inr way ↦ absurd (grind only (way.if-ends-2.is, ends))
     ] in
-    (none, λ part is.
+    (none, λ _ _. ends, λ part is.
       let does : part_of (chunk one.rows) one.slot engine ≡ Some part = ap (λ begun. part_from begun engine) (sym it.in-Some.is) ∙ is in
       let (job, has) = part-job {engine = engine} (chunk one.rows) one.slot does in
       let below = (it.ranges.self-engine-invariant.sane.runs one.slot job has).inside in
@@ -183,3 +183,33 @@ impl-Loop-plan-returns-clause-ended it ends =
         it.deref_mut.ensures.before it.end-value it.deref_mut.ensures.after it.as_slice-2.ensures.value in
       let (at, there) = is-one-of {engine = engine} {wants = it.args.wants} {one = one} {count = engine.memory.count} below does in
       (at, ap (λ those. get_elem? those at) (it.plan-2.ensures.parts ∙ ap (λ those. parts_of engine those engine.memory.count) given) ∙ there))
+
+-- ## What a pass with branches leaves to the chunk
+
+same-part : {slot : ℕ} {before after : Engine} (want : Want) → Untouched slot before after → part_of want slot after ≡ part_of want slot before
+same-part {slot} {before} {after} want still =
+    ap (λ held. part_for want slot held (text_of slot after) (job_of slot after)) (still.entries (4 * slot + 3) omega)
+      ∙ ap (λ text. part_for want slot (held_by slot before) text (job_of slot after)) still.text
+      ∙ ap (part_for want slot (held_by slot before) (text_of slot before)) still.job
+
+mod _ {engine after : Engine} {parts : List Part} {begun : Option Begun} {part : Part} (alone : parts ≡ [ part ])
+    (waits : (one : Begun) → begun ≡ Some one → (at : ℕ) (other : Part) → get_elem? parts at ≡ Some other → one.slot ≢ other.slot)
+    (beside : Beside part.slot engine after) where
+  goes-on : (one : Begun) → begun ≡ Some one → part_of (chunk one.rows) one.slot after ≡ part_of (chunk one.rows) one.slot engine
+  goes-on one is = same-part (chunk one.rows)
+    (beside.others one.slot (waits one is 0 part (ap (λ those. get_elem? those 0) alone)))
+
+pub impl-Step-take_branched-invariant_of-result : goal.impl-Step-take_branched-invariant_of-result-goal
+impl-Step-take_branched-invariant_of-result it =
+    let mine = it.ranges.self-invariant in
+    let fit = it.requires.fit in
+    record {
+      there = λ one is.
+        let (part, known) = mine.there one is in
+        (part, goes-on fit.alone mine.waits (it.take_branched-engine.ensures.took fit.part fit.alone).1 one is ∙ known);
+    }
+
+pub impl-Step-take_branched-returns-clause-begun : goal.impl-Step-take_branched-returns-clause-begun-goal
+impl-Step-take_branched-returns-clause-begun it =
+    let fit = it.requires.fit in
+    (refl, goes-on fit.alone it.ranges.self-invariant.waits (it.take_branched-engine.ensures.took fit.part fit.alone).1)

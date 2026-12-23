@@ -10,18 +10,26 @@
 
 ghost { from Rattle.weave.specs use begun_part, chunk, is_begun, wants_with };
 ghost { from Rattle.accept.specs use Model, run };
+ghost { from Rattle.accept.specs.Along use given_on };
 ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost {
     from Rattle.serve.specs use
-        Beside, Cancelled, IsPart, Passed, Refused, Restarted, Submitted, job_of, nothing, nothing_wanted, part_of, parts_of, text_of, work
+        Beside, Cancelled, IsPart, Passed, Refused, Restarted, Submitted, Took, job_of, nothing, nothing_wanted, on_branch, part_of,
+        parts_of, text_of, work
+};
+ghost {
+    from Rattle.serve.specs.Forks use
+        Apart_forks, Forked, Joined, Ran_with, branches_of, chosen, copies_of, forks_of, won_of
 };
 ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Says };
+ghost { from RattleGenerated.Prelude use cond };
 ghost { from native.List use get_elem?, get_or, length };
+ghost { from std.List use [] };
 ghost { from std.Logic use ◌≢◌ };
 
 use admit::{Admitted, Start};
-use serve::{Answer, Engine, Part, Pass, Want};
+use serve::{Answer, Engine, Fork, Part, Pass, Try, Want, Won};
 use std::vec::Vec;
 
 /// A chunk that the GPU has begun: the next `rows` tokens of this slot.
@@ -43,6 +51,8 @@ pub struct Loop {
 pub struct Step {
     pass: Pass,
     begun: Option<Begun>,
+    /// Whether the chunk ends in this pass.
+    ended: bool,
     ghost there: { (one : _) → begun ≡ Some one → (part : _) × part_of (chunk one.rows) one.slot pass.engine ≡ Some part },
     ghost waits: {
         (one : _) → begun ≡ Some one → (at : ℕ) (other : _) → get_elem? pass.parts at ≡ Some other → one.slot ≢ other.slot
@@ -270,26 +280,27 @@ impl Loop {
             result.pass.parts ≡ parts_of self.engine (wants_with self.begun ends wants) self.engine.memory.count
         }
         ensures goes_on { ends ≡ false → result.begun ≡ self.begun }
+        ensures whole { self.begun ≡ None → result.ended ≡ false }
         ensures others {
             (slot : _) (part : _) → is_begun slot self.begun ≡ false → slot < length wants
             → part_of (get_or wants slot nothing_wanted) slot self.engine ≡ Some part
             → (at : ℕ) × (get_elem? result.pass.parts at ≡ Some part)
         }
         ensures ended {
-            ends ≡ true → (result.begun ≡ None)
+            ends ≡ true → (result.begun ≡ None) × ((one : _) → self.begun ≡ Some one → result.ended ≡ true)
                 × ((part : _) → begun_part self ≡ Some part → (at : ℕ) × (get_elem? result.pass.parts at ≡ Some part))
         }
     {
         let Loop { engine, begun } = self;
         let mut wants = wants;
         let Some(one) = begun else {
-            return Step { pass: engine.plan(wants.as_slice()), begun: None };
+            return Step { pass: engine.plan(wants.as_slice()), begun: None, ended: false };
         };
         while wants.len() <= one.slot as usize {
             wants.push(Want { rows: 0, drafts: Vec::new() });
         }
         wants[one.slot as usize] = Want { rows: if ends { one.rows } else { 0 }, drafts: Vec::new() };
-        Step { pass: engine.plan(wants.as_slice()), begun: if ends { None } else { Some(one) } }
+        Step { pass: engine.plan(wants.as_slice()), begun: if ends { None } else { Some(one) }, ended: ends }
     }
 }
 
@@ -337,8 +348,61 @@ impl Step {
                   → part_of (chunk one.rows) one.slot result.0.engine ≡ part_of (chunk one.rows) one.slot self.pass.engine)
         }
     {
-        let Step { pass, begun } = self;
+        let Step { pass, begun, ended: _ } = self;
         let (engine, answers) = pass.take(given, keep);
         (Loop { engine, begun }, answers)
+    }
+
+    /// Branches for this pass, as `Pass::branch`. The pass that ends a chunk has none: the GPU ran the chunk's first
+    /// layers before, and a branch would miss them.
+    #[total]
+    pub fn branch(&self, others: &[Try]) -> Vec<Fork>
+        ensures is { result ≡ forks_of self.now.pass.engine self.now.pass.parts (cond self.now.ended [] others.now) }
+        ensures fit { result ≢ [] → Forked self.now.pass.engine self.now.pass.parts result }
+        ensures apart {
+            (part : _) → self.now.pass.parts ≡ [ part ] → Apart_forks self.now.pass.engine.memory.slots.pool.tables part result
+        }
+        ensures right {
+            (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.now.pass.engine
+            → Made (copies_of result) before after → Right model rows after self.now.pass.engine
+        }
+    {
+        let none: Vec<Try> = Vec::new();
+        self.pass.branch(if self.ended { none.as_slice() } else { others })
+    }
+
+    /// Ends a pass with the branches that `branch` gave, as `Pass::take_branched`.
+    #[total]
+    pub fn take_branched(
+        self, forks: &[Fork], given: &[Option<u32>], forked: &[Vec<Option<u32>>], keep: bool,
+    ) -> (Loop, Answer, Option<Won>)
+        requires fit { Forked self.pass.engine self.pass.parts forks.now }
+        requires all { length forked.now ≡ length forks.now }
+        ensures took {
+            (part : _) → self.pass.parts ≡ [ part ]
+            → let won = chosen (job_of part.slot self.pass.engine) part (text_of part.slot self.pass.engine) given.now
+                (branches_of 0 forks.now forked.now) in
+              Took keep (on_branch won part) (given_on won given.now) result.1 self.pass.engine result.0.engine
+                × Beside part.slot self.pass.engine result.0.engine × (result.2 ≡ won_of won result.1.reason result.1.tokens)
+        }
+        ensures nearer { work result.0.engine result.0.engine.memory.count < work self.pass.engine self.pass.engine.memory.count }
+        ensures right {
+            (part : _) → self.pass.parts ≡ [ part ]
+            → (model : Model) (rows : Rows _) (before start ran after : Cells _) → Right model rows before self.pass.engine
+            → Made (copies_of forks.now) before start
+            → Ran_with model rows self.pass.engine.memory.slots.pool.tables part forks.now given.now forked.now start ran
+            → Joined self.pass.engine.memory.slots.pool.tables part forks.now result.2 ran after
+            → Right model rows after result.0.engine
+                × (result.1.tokens ≡ run model (text_of part.slot self.pass.engine) (length result.1.tokens))
+        }
+        ensures begun {
+            (result.0.begun ≡ self.begun)
+                × ((one : _) → self.begun ≡ Some one
+                  → part_of (chunk one.rows) one.slot result.0.engine ≡ part_of (chunk one.rows) one.slot self.pass.engine)
+        }
+    {
+        let Step { pass, begun, ended: _ } = self;
+        let (engine, answer, won) = pass.take_branched(forks, given, forked, keep);
+        (Loop { engine, begun }, answer, won)
     }
 }
