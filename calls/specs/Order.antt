@@ -2,9 +2,10 @@
 
 mod Order where
 from Prim.Native.Nat use suc, zero, ℕ
-from Rattle.calls.crate.proofs.Meaning use true_or_not
+from Rattle.calls.specs.Meaning use true_or_not
 from Rattle.calls.specs use
-    Depth, begins, find, fault, follow, follows, go, goes_on, look, plain, read, said, settle, sign_at, signs, state_for, text_of, turn_for
+    Depth, begins, find, fault, follow, follows, go, goes_on, look, plain, read, said, settle, sign_at, signs,
+    state_for, text_of, turn_for
 from Rattle.calls.types use Event, Letter, Place, Sign, State
 from RattleGenerated.Prelude use None, Option, Some, cond
 from std.Bool use Bool, false, true
@@ -77,7 +78,8 @@ sign-leads state sign among = by state.tools state.place refl refl
     by _ Place.AtKind here at = grind only (among, here, at)
     by _ Place.InValue here at = grind only (among, here, at)
 
-said-leads : (codes : List ℕ) (more : List Event) → follows Depth.NoCall (said codes ++ more) ≡ follows Depth.NoCall more
+said-leads : (codes : List ℕ) (more : List Event)
+    → follows Depth.NoCall (said codes ++ more) ≡ follows Depth.NoCall more
 said-leads [] _ = refl
 said-leads (_ ∷ codes) more = said-leads codes more
 
@@ -96,7 +98,8 @@ plain-leads state letter = by state.place refl
     by Place.AtKind at = grind only (at)
     by Place.InValue at = grind only (at)
 
-settle-leads : (state : State) (text : List Letter) → Leads state.place (settle state text).0 (settle state text).1.place
+settle-leads : (state : State) (text : List Letter)
+    → Leads state.place (settle state text).0 (settle state text).1.place
 settle-leads state text = grind only (fault-leads state.place)
 
 look-leads : (state : State) (first : Letter) (rest : List Letter)
@@ -112,7 +115,8 @@ joins : (place middle : Place) (one other : List Event) → Leads place one midd
     → follows (depth_of middle) other ≡ Some Depth.NoCall → follows (depth_of place) (one ++ other) ≡ Some Depth.NoCall
 joins place middle one other first then = grind only (follows-append (depth_of place) one other, first, then)
 
-pub in-order : (state : State) (skip : ℕ) (text : List Letter) → follows (depth_of state.place) (read state skip text) ≡ Some Depth.NoCall
+pub in-order : (state : State) (skip : ℕ) (text : List Letter)
+    → follows (depth_of state.place) (read state skip text) ≡ Some Depth.NoCall
 in-order state _ [] = fault-leads state.place
 in-order state (suc skip) (_ ∷ text) = in-order state skip text
 in-order state zero (first ∷ text) =
@@ -122,6 +126,7 @@ in-order state zero (first ∷ text) =
       (joins now.place next (look now first text).0 _ (look-leads now first text)
         (in-order (look now first text).1 (look now first text).2 text))
 
-pub all-in-order : (thinks tools : Bool) (text : List Letter) → follows Depth.NoCall (read (state_for thinks tools) 0 text) ≡ Some Depth.NoCall
+pub all-in-order : (thinks tools : Bool) (text : List Letter)
+    → follows Depth.NoCall (read (state_for thinks tools) 0 text) ≡ Some Depth.NoCall
 all-in-order true tools text = in-order (state_for true tools) 0 text
 all-in-order false tools text = in-order (state_for false tools) 0 text

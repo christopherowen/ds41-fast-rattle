@@ -19,7 +19,8 @@ abbrev pub find {𝓁} : given.find-given {𝓁, 0}
 find = record { loop-sign = λ now. specs.find now.sign-iterator now.text.now ≡ specs.find now.signs.now now.text.now; }
 
 abbrev pub could {𝓁} : given.could-given {𝓁, 0}
-could = record { loop-sign = λ now. specs.could now.sign-iterator now.text.now ≡ specs.could now.signs.now now.text.now; }
+could = record { loop-sign =
+    λ now. specs.could now.sign-iterator now.text.now ≡ specs.could now.signs.now now.text.now; }
 
 abbrev pub same_text {𝓁} : given.same_text-given {𝓁, _}
 same_text = record {
@@ -51,8 +52,12 @@ impl-State-pass = record {
 abbrev pub impl-Reader-push {𝓁} : given.impl-Reader-push-given {𝓁, _}
 impl-Reader-push = record {
   loop-letter = λ now.
-      (rest : List Letter)
-      → specs.means now.args.self.old (now.piece.now ++ rest) ≡ now.found ++ specs.means now.self.old (now.letter-iterator ++ rest);
+      ((rest : List Letter)
+        → specs.means now.args.self.old (now.piece.now ++ rest)
+          ≡ now.found ++ specs.means now.self.old (now.letter-iterator ++ rest))
+      × (specs.steps now.args.self.old.state now.args.self.old.held now.piece.now
+        ≡ (let (more, state, held) = specs.steps now.self.old.state now.self.old.held now.letter-iterator in
+          (now.found ++ more, state, held)));
 }
 
 abbrev pub letters {𝓁} : given.letters-given {𝓁, _}
