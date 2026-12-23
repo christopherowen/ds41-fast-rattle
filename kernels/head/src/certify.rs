@@ -158,7 +158,7 @@ best_of_parts! {
 /// A place in a list for each lane of the warp that has something to add, in the lanes' order. `count` counts on when
 /// the list is full.
 #[inline(always)]
-fn place(count: &DeviceAtomicU32, adds: bool) -> usize {
+pub fn place(count: &DeviceAtomicU32, adds: bool) -> usize {
     let adding = warp::ballot(adds);
     if adding == 0 {
         return usize::MAX;
@@ -221,7 +221,7 @@ keep_tokens! {
     keep_tokens_16_chained chained 16 u32, "`p17c_cert_filter_f32_m16_kernel<true>` (ds41_cert_head_tc_cuda.cuh:1044)."
     keep_tokens_64 alone 64 u64, "`p17c_cert_filter_f32_wide_kernel` (ds41_cert_head_tc_cuda.cuh:1090)."
     keep_tokens_64_chained chained 64 u64,
-        "`g16_filter_wide_kernel` (16b_lm_head_g16.cuh:346), whose list has room for all."
+        "`g16_filter_wide_kernel` (16b_lm_head_g16.cuh:312), whose list has room for all."
 }
 
 #[cuda_module]

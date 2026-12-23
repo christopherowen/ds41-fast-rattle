@@ -31,7 +31,7 @@ struct Bests {
 }
 
 /// One turn of the search for the best of `count` tokens that is worse than `last`, by 256 threads: `next_best`
-/// (16b_lm_head_g16.cuh:388). `$load` gives the token of a place.
+/// (16b_lm_head_g16.cuh:352). `$load` gives the token of a place.
 macro_rules! next_best {
     ($count:expr, $last:expr, $bests:ident, |$at:ident| $load:expr) => {{
         let (count, last, thread) = ($count, $last, thread::threadIdx_x() as usize);
@@ -81,7 +81,7 @@ struct Board {
 }
 
 impl Board {
-    /// `ExactSmem` (16b_lm_head_g16.cuh:375), in no more bytes than the C++ has.
+    /// `ExactSmem` (16b_lm_head_g16.cuh:339), in no more bytes than the C++ has.
     #[inline(always)]
     fn of(tiles: usize) -> Self {
         let steps = if tiles == 1 { 80 } else { 40 };
@@ -103,7 +103,7 @@ impl Board {
     }
 
     /// Exact products of `rows` rows of X from `first` on and the board's eight tokens, by 256 threads: `exact_rows`
-    /// (16b_lm_head_g16.cuh:416). Warp j of `TILES` takes the rows from 16 j on. Its steps go up the columns from zero
+    /// (16b_lm_head_g16.cuh:378). Warp j of `TILES` takes the rows from 16 j on. Its steps go up the columns from zero
     /// as in the dense head, so the sums have the same bits. Every other thread only moves data: the head is one part
     /// ahead, and so is X if it has one tile. A lane gets rows g and g + 8 of its tile and tokens 2 t and 2 t + 1.
     #[inline(always)]
@@ -217,7 +217,7 @@ impl Board {
 pub mod seed_rows {
     use super::*;
 
-    /// `g16_seed_kernel` (16b_lm_head_g16.cuh:491): the exact scores of a row's eight best tokens of a scan. The one at
+    /// `g16_seed_kernel` (16b_lm_head_g16.cuh:441): the exact scores of a row's eight best tokens of a scan. The one at
     /// `top`, counted from 1, is a lower bound for the row's score of that rank, and goes to the other ranks as an f32.
     /// With `top` 0 the bound is open. `all` gets the eight scores, if it isn't empty.
     #[kernel(launch_context = launch)]
@@ -302,7 +302,7 @@ macro_rules! or_theirs {
     };
 }
 
-/// `g16_merge_kernel` (16b_lm_head_g16.cuh:534): raises each row's bound to the greatest that a rank sent. A row has a
+/// `g16_merge_kernel` (16b_lm_head_g16.cuh:487): raises each row's bound to the greatest that a rank sent. A row has a
 /// thread.
 macro_rules! join_bounds {
     ($($name:ident $threads:literal $doc:literal)*) => {$(
@@ -337,11 +337,11 @@ macro_rules! join_bounds {
     )*};
 }
 join_bounds! {
-    join_bounds_16 16 "`g16_merge_kernel` (16b_lm_head_g16.cuh:534) for up to 16 rows."
-    join_bounds_64 64 "`g16_merge_kernel` (16b_lm_head_g16.cuh:534) for up to 64 rows."
+    join_bounds_16 16 "`g16_merge_kernel` (16b_lm_head_g16.cuh:487) for up to 16 rows."
+    join_bounds_64 64 "`g16_merge_kernel` (16b_lm_head_g16.cuh:487) for up to 64 rows."
 }
 
-/// `g16_exact_kernel` (16b_lm_head_g16.cuh:545): the exact score of each token of a list for each row of X that needs
+/// `g16_exact_kernel` (16b_lm_head_g16.cuh:498): the exact score of each token of a list for each row of X that needs
 /// it. The scores of a token are together, with room for `$room` rows, and one that no row needs is -1e300.
 macro_rules! score_list {
     ($($name:ident $tiles:literal $room:literal $mask:ty, $bytes:literal $doc:literal)*) => {$(
@@ -402,17 +402,17 @@ macro_rules! score_list {
     )*};
 }
 score_list! {
-    score_list_16 1 16 u32, 61696 "`g16_exact_kernel<16>` (16b_lm_head_g16.cuh:545)."
-    score_list_32 2 64 u64, 51456 "`g16_exact_kernel<32>` (16b_lm_head_g16.cuh:545)."
-    score_list_48 3 64 u64, 71936 "`g16_exact_kernel<48>` (16b_lm_head_g16.cuh:545)."
-    score_list_64 4 64 u64, 92416 "`g16_exact_kernel<64>` (16b_lm_head_g16.cuh:545)."
+    score_list_16 1 16 u32, 61696 "`g16_exact_kernel<16>` (16b_lm_head_g16.cuh:498)."
+    score_list_32 2 64 u64, 51456 "`g16_exact_kernel<32>` (16b_lm_head_g16.cuh:498)."
+    score_list_48 3 64 u64, 71936 "`g16_exact_kernel<48>` (16b_lm_head_g16.cuh:498)."
+    score_list_64 4 64 u64, 92416 "`g16_exact_kernel<64>` (16b_lm_head_g16.cuh:498)."
 }
 
 #[cuda_module]
 pub mod best_of_list {
     use super::*;
 
-    /// `g16_final_kernel` (16b_lm_head_g16.cuh:578): the `top` best tokens of a list for each row, `stride` places to a
+    /// `g16_final_kernel` (16b_lm_head_g16.cuh:539): the `top` best tokens of a list for each row, `stride` places to a
     /// row. `room` is 16 for `g16_final_kernel<16>` and 64 for `<64>`. A row whose tokens all lost to those of other
     /// ranks gets -1e300, and one that breaks the certificate an infinity, which is reported if there is where to.
     #[kernel(launch_context = launch)]
