@@ -3,13 +3,16 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 pub mod Lowest
 use Rattle.tokens.crate.given as given
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.crate.declarations use slice-RefSlice-Value
 from Rattle.tokens.crate.invariants.Lowest use lowest
 from Rattle.tokens.specs.Kinds use line_end, runs, space
 from Rattle.tokens.specs.Merge use encoded, joined, rank
 from Rattle.tokens.specs.Split use run, upto_last
 from Rattle.tokens.specs.Table use found
-from Rattle.tokens.types use merge-Entry as Entry, merge-Merge as Merge
+from Rattle.tokens.specs.Tree use size
+from Rattle.tokens.types use merge-Entry as Entry, merge-Merge as Merge, tree-Tree as Tree
 from RattleGenerated.Prelude use Some
+from RattleOwnership.References use MutValue, RefValue
 from native.List use drop, get_elem?, length, take
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
@@ -74,3 +77,17 @@ merge-impl-Merges-join_few = record {
   loop-self = λ now. encoded now.self.now now.tokens.old ≡ encoded now.self.now now.args.tokens.old;
   loop-self-measure = λ now. length now.tokens;
 }
+
+-- ## Trees. Each recursive call has a smaller one.
+
+abbrev pub tree-Tree-impl-Drop-drop-size : Tree → ℕ
+tree-Tree-impl-Drop-drop-size = size
+
+abbrev pub tree-planted-size : RefValue (List Merge) → slice-RefSlice-Value ℕ → ℕ
+tree-planted-size merges tokens = length tokens.now
+
+abbrev pub tree-set_last-size : RefValue (List Merge) → MutValue Tree → ℕ → ℕ
+tree-set_last-size merges tree token = size tree.old
+
+abbrev pub tree-remove_first-size : RefValue (List Merge) → MutValue Tree → ℕ
+tree-remove_first-size merges tree = size tree.old

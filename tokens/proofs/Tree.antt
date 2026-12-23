@@ -1,0 +1,83 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Tree {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.tokens.crate.needs {𝓁} as goal
+from Rattle.tokens.crate.invariants.Lowest use lowest, lowest_from
+from Rattle.tokens.specs.Merge use encoded, fits, joined, joined_from, next_merge, occurs, occurs_from, rank
+from Rattle.tokens.specs.Tree use Sound, best_of, best_with, end_of, leaves, size, start_of, tail_of, with_last
+from Rattle.tokens.types use merge-Merge as Merge, tree-Tree as Tree, Fork, Leaf
+from RattleGenerated.Prelude use Some
+from native.List use drop, get_elem?, length, take, take-append-drop
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A tree has a first leaf.
+some-leaf : (tree : Tree) → (first : ℕ) × (rest : List ℕ) × (leaves tree ≡ first ∷ rest)
+some-leaf (Leaf token) = (token, [], refl)
+some-leaf (Fork _ _ _ left right) =
+    let (first, rest, is) = some-leaf left in (first, rest ++ leaves right, ap (λ one. one ++ leaves right) is)
+
+with_last-append : (token : ℕ) (one rest : List ℕ) (next : ℕ)
+    → with_last token (one ++ next ∷ rest) ≡ one ++ with_last token (next ∷ rest)
+with_last-append token [] rest next = refl
+with_last-append token (first ∷ []) rest next = refl
+with_last-append token (first ∷ second ∷ one) rest next = grind only (with_last-append token (second ∷ one) rest next)
+
+with_last-fork : (token : ℕ) (left right : Tree)
+    → with_last token (leaves left ++ leaves right) ≡ leaves left ++ with_last token (leaves right)
+with_last-fork token left right =
+    let (next, rest, is) = some-leaf right in grind only (is, with_last-append token (leaves left) rest next)
+
+tail-fork : (left right : Tree) → tail_of (leaves left ++ leaves right) ≡ tail_of (leaves left) ++ leaves right
+tail-fork left right = let (first, rest, is) = some-leaf left in grind only (is)
+
+pub tree-planted-returns-clause-leaves : goal.tree-planted-returns-clause-leaves-goal
+tree-planted-returns-clause-leaves it =
+    grind (it.split_at-left.ensures.front, it.split_at-left.ensures.rest, it.planted.ensures.leaves,
+      it.planted-2.ensures.leaves, take-append-drop (it.len-2.result / 2) it.args.tokens.now)
+
+pub tree-set_last-returns-clause-sound : goal.tree-set_last-returns-clause-sound-goal
+tree-set_last-returns-clause-sound it = elim it.match-tree.branch [
+    | inl leaf ↦ grind (leaf, it.end-tree)
+    | inr fork ↦
+        let merges = it.args.merges.now in
+        let sound : Sound merges (Fork fork.in-Fork.field-0 fork.in-Fork.field-1 fork.in-Fork.field-2
+            fork.in-Fork.field-3 fork.in-Fork.field-4) = subst (Sound merges) fork.in-Fork.is it.requires in
+        let (first, last, best, left, right) = sound in
+        let new = it.end-tree ∙ fork.tree-is in
+        let same_left : fork.borrow-left.new ≡ fork.in-Fork.field-3 = fork.end-left in
+        subst (Sound merges) (sym new)
+          (first ∙ ap start_of (sym same_left),
+            grind (fork.end-last, fork.set_last.ensures.last, fork.end-right, fork.deref_mut-right.ensures),
+            grind (fork.end-best, fork.best_with-best.ensures.value, fork.end-right, fork.end-left, fork.deref-left.ensures.value,
+              fork.deref-right.ensures.value),
+            subst (Sound merges) (sym same_left) left,
+            let same_right : fork.deref_mut-right.result.new ≡ fork.borrow-right.new =
+                grind (fork.end-right, fork.deref_mut-right.ensures) in
+            subst (Sound merges) same_right fork.set_last.ensures.sound)
+  ]
+
+pub tree-set_last-returns-clause-leaves : goal.tree-set_last-returns-clause-leaves-goal
+tree-set_last-returns-clause-leaves it = elim it.match-tree.branch [
+    | inl leaf ↦ grind (leaf, it.end-tree)
+    | inr fork ↦ grind (it.end-tree, fork.tree-is, fork.in-Fork.is, fork.set_last.ensures.leaves,
+        fork.end-left, fork.end-right, fork.deref_mut-right.ensures,
+        with_last-fork it.args.token fork.in-Fork.field-3 fork.in-Fork.field-4)
+  ]
+
+pub tree-remove_first-returns-clause-leaves : goal.tree-remove_first-returns-clause-leaves-goal
+tree-remove_first-returns-clause-leaves it is = elim it.match-tree.branch [
+    | inl leaf ↦ grind (leaf, is)
+    | inr fork ↦ elim fork.if-remove_first.branch [
+        | inl more ↦
+            grind (it.end-tree, fork.tree-is, more.tree-is, fork.in-Fork.is, fork.remove_first.ensures.leaves,
+              more.if-remove_first.is, more.end-left, more.end-right, fork.deref_mut-left.ensures,
+              tail-fork fork.in-Fork.field-3 fork.in-Fork.field-4)
+        | inr none ↦
+            grind (it.end-tree, fork.tree-is, none.tree-is, fork.in-Fork.is, fork.remove_first.ensures.none,
+              none.if-remove_first.is, none.replace-rest.ensures, none.deref_mut-right.ensures, fork.deref_mut-left.ensures,
+              tail-fork fork.in-Fork.field-3 fork.in-Fork.field-4)
+      ]
+  ]
