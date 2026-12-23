@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.accept.crate.given use find-given, walk-given
 use Rattle.accept.specs as specs
-from Rattle.accept.specs use walked
+from Rattle.accept.specs use lacks, walked
 from RattleGenerated.Prelude use length, ◌++◌, ◌-◌, ◌<◌, ◌≡◌
 
 -- What is still to come is what the rest gives.
@@ -12,7 +12,9 @@ walk = record {
     (length now.tokens.old < now.stop.now.left)
       × (now.tokens.old ++ walked now.stop.now.end (now.stop.now.left - length now.tokens.old) now.drafts.now now.given.now
           ≡ now.tokens-initial.old
-            ++ walked now.stop.now.end (now.stop.now.left - length now.tokens-initial.old) now.args.drafts.now now.args.given.now);
+            ++ walked now.stop.now.end (now.stop.now.left - length now.tokens-initial.old) now.args.drafts.now now.args.given.now)
+      × (lacks now.stop.now.end (now.stop.now.left - length now.tokens.old) now.drafts.now now.given.now
+          ≡ lacks now.stop.now.end (now.stop.now.left - length now.tokens-initial.old) now.args.drafts.now now.args.given.now);
   loop-given-measure = λ now. length now.given;
 }
 

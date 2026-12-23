@@ -1,0 +1,215 @@
+-- Which features are kept, call by call.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
+from Rattle.gallery.types use Kept, Known, Unknown, cache-Found as Found, cache-Gallery as Gallery, cache-Picture as Picture
+from Rattle.gallery.types use key-Key as Key
+from Rattle.images.types use grid-Grid as Grid
+from RattleGenerated.Prelude use None, Option, Some, leb, not, ◌&&◌, ◌||◌
+from native.Bool use eqb, ltb
+from native.List use get_or, length, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ## Pictures by their place
+
+abbrev pub nothing : Picture
+nothing = record {
+  key = record { hash = [] };
+  grid = record { rows = 0; columns = 0; height = 0; width = 0; tokens = 0 };
+  used = 0;
+  features = None;
+}
+
+abbrev pub picture_at : (at : ℕ) → List Picture → Picture
+picture_at at pictures = get_or pictures at nothing
+
+abbrev pub features_at : (at : ℕ) → List Picture → Option ℕ
+features_at at pictures = (picture_at at pictures).features
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (one ∷ rest) (other ∷ others) = eqb one other && same rest others
+
+-- The first picture whose key has this hash, or the count of all.
+abbrev pub place_of : (hash : List ℕ) → List Picture → ℕ
+place_of _ [] = 0
+place_of hash (one ∷ rest) = cond (same hash one.key.hash) 0 (suc (place_of hash rest))
+
+-- ## Bytes
+
+abbrev pub is_kept : Option ℕ → Bool
+is_kept None = false
+is_kept (Some _) = true
+
+-- The features have 5120 numbers of 2 bytes for each token.
+abbrev pub bytes_of : Picture → ℕ
+bytes_of one = cond (is_kept one.features) (one.grid.tokens * 10240) 0
+
+abbrev pub kept_bytes : List Picture → ℕ
+kept_bytes [] = 0
+kept_bytes (one ∷ rest) = bytes_of one + kept_bytes rest
+
+abbrev pub kept_count : List Picture → ℕ
+kept_count [] = 0
+kept_count (one ∷ rest) = cond (is_kept one.features) 1 0 + kept_count rest
+
+-- What may be kept if `held` bytes are: all that the machine still has, less what is for others, and at most `most`.
+abbrev pub target_of : (most reserve : ℕ) (available : Option ℕ) (held : ℕ) → ℕ
+target_of most _ None _ = most
+target_of most reserve (Some available) held = min (held + available - reserve) most
+
+-- ## A lookup
+
+-- The time doesn't go on after 2⁶⁴ - 1.
+abbrev pub tick : ℕ → ℕ
+tick clock = min (clock + 1) 18446744073709551615
+
+abbrev pub told : Grid → Option ℕ → Found
+told grid None = Known grid
+told grid (Some number) = Kept grid number
+
+abbrev pub found : (hash : List ℕ) → List Picture → Found
+found hash pictures = cond (ltb (place_of hash pictures) (length pictures))
+    (told (picture_at (place_of hash pictures) pictures).grid (features_at (place_of hash pictures) pictures)) Unknown
+
+abbrev pub seen_at : (at now : ℕ) → List Picture → List Picture
+seen_at at now pictures = set pictures at (record (picture_at at pictures) { used = now; })
+
+abbrev pub looked : (hash : List ℕ) → Gallery → Gallery
+looked hash old = record old {
+  clock = tick old.clock;
+  pictures = cond (ltb (place_of hash old.pictures) (length old.pictures)) (seen_at (place_of hash old.pictures) (tick old.clock) old.pictures)
+    old.pictures;
+}
+
+-- ## Forgetting
+
+-- The picture that wasn't used for the longest time, and the first one of several. If `kept`, only those with features
+-- count.
+-- `best` is the one so far, last used at `age`.
+abbrev pub eldest : (kept : Bool) (at : ℕ) → List Picture → (best : Option ℕ) (age : ℕ) → Option ℕ
+eldest _ _ [] best _ = best
+eldest kept at (one ∷ rest) best age = cond ((not kept || is_kept one.features) && (not (is_kept best) || ltb one.used age))
+    (eldest kept (suc at) rest (Some at) one.used) (eldest kept (suc at) rest best age)
+
+-- The number of a picture's features, if it has some.
+abbrev pub listed : Option ℕ → List ℕ
+listed None = []
+listed (Some number) = number ∷ []
+
+abbrev pub names : (at : ℕ) → List Picture → List ℕ
+names at pictures = listed (features_at at pictures)
+
+abbrev pub emptied : (at : ℕ) → Gallery → Gallery
+emptied at old = record old {
+  held = old.held - bytes_of (picture_at at old.pictures);
+  pictures = set old.pictures at (record (picture_at at old.pictures) { features = None; });
+}
+
+abbrev pub or_first : Option ℕ → ℕ
+or_first None = 0
+or_first (Some at) = at
+
+abbrev pub oldest_kept : List Picture → Option ℕ
+oldest_kept pictures = eldest true 0 pictures None 0
+
+-- The features of the oldest pictures go, at most `left` of them, until no more than `target` bytes are held.
+abbrev pub evicted : (left target : ℕ) → Gallery → Gallery
+evicted zero _ old = old
+evicted (suc left) target old = cond (not (leb old.held target) && is_kept (oldest_kept old.pictures))
+    (evicted left target (emptied (or_first (oldest_kept old.pictures)) old)) old
+
+-- Their numbers.
+abbrev pub forgotten : (left target : ℕ) → Gallery → List ℕ
+forgotten zero _ _ = []
+forgotten (suc left) target old = cond (not (leb old.held target) && is_kept (oldest_kept old.pictures))
+    (names (or_first (oldest_kept old.pictures)) old.pictures
+      ++ forgotten left target (emptied (or_first (oldest_kept old.pictures)) old)) []
+
+abbrev pub trimmed : (available : Option ℕ) → Gallery → Gallery
+trimmed available old = evicted (length old.pictures) (target_of old.most old.reserve available old.held) old
+
+abbrev pub trimmed_off : (available : Option ℕ) → Gallery → List ℕ
+trimmed_off available old = forgotten (length old.pictures) (target_of old.most old.reserve available old.held) old
+
+-- ## A new picture
+
+abbrev pub fresh : Key → Grid → (now : ℕ) → Picture
+fresh key' grid' now = record { key = key'; grid = grid'; used = now; features = None }
+
+-- Which picture leaves if there are 4096.
+abbrev pub leaving : List Picture → ℕ
+leaving pictures = or_first (eldest false 0 pictures None 0)
+
+abbrev pub is_new : (hash : List ℕ) → List Picture → Bool
+is_new hash pictures = leb (length pictures) (place_of hash pictures)
+
+abbrev pub entry_place : (hash : List ℕ) → Gallery → ℕ
+entry_place hash old = cond (is_new hash old.pictures) (cond (ltb (length old.pictures) 4096) (length old.pictures) (leaving old.pictures))
+    (place_of hash old.pictures)
+
+abbrev pub entered : (key : Key) (grid : Grid) → Gallery → Gallery
+entered key grid old = cond (is_new key.hash old.pictures)
+    (cond (ltb (length old.pictures) 4096)
+      (record old { clock = tick old.clock; pictures = old.pictures ++ fresh key grid (tick old.clock) ∷ []; })
+      (record (emptied (leaving old.pictures) old) {
+        clock = tick old.clock;
+        pictures = set (emptied (leaving old.pictures) old).pictures (leaving old.pictures) (fresh key grid (tick old.clock));
+      }))
+    (record old { clock = tick old.clock; pictures = seen_at (place_of key.hash old.pictures) (tick old.clock) old.pictures; })
+
+abbrev pub left_out : (hash : List ℕ) → Gallery → List ℕ
+left_out hash old = cond (is_new hash old.pictures && leb 4096 (length old.pictures)) (names (leaving old.pictures) old.pictures) []
+
+-- ## New features
+
+abbrev pub need_of : (at : ℕ) → Gallery → ℕ
+need_of at old = (picture_at at old.pictures).grid.tokens * 10240
+
+-- The new features have their memory already. So it isn't available any more, but it may be used.
+abbrev pub room_for : (at : ℕ) (available : Option ℕ) → Gallery → ℕ
+room_for at available old = target_of old.most old.reserve available (old.held + need_of at old)
+
+-- Features are kept if the picture has none, if there is room, and if there is a number for them.
+abbrev pub is_taken : (at : ℕ) (available : Option ℕ) → Gallery → Bool
+is_taken at available old = not (is_kept (features_at at old.pictures)) && leb (need_of at old) (room_for at available old)
+    && not (eqb old.next 18446744073709551615)
+
+abbrev pub filled : (at need : ℕ) → Gallery → Gallery
+filled at need old = record old {
+  held = old.held + need;
+  next = old.next + 1;
+  pictures = set old.pictures at (record (picture_at at old.pictures) { features = Some old.next; });
+}
+
+abbrev pub kept : (at : ℕ) (available : Option ℕ) → Gallery → Gallery
+kept at available old = cond (is_taken at available old)
+    (filled at (need_of at old) (evicted (length old.pictures) (room_for at available old - need_of at old) old))
+    (evicted (length old.pictures) (room_for at available old) old)
+
+abbrev pub number_of : (at : ℕ) (available : Option ℕ) → Gallery → Option ℕ
+number_of at available old = cond (is_taken at available old) (Some old.next) None
+
+abbrev pub pushed_out : (at : ℕ) (available : Option ℕ) → Gallery → List ℕ
+pushed_out at available old = cond (is_taken at available old)
+    (forgotten (length old.pictures) (room_for at available old - need_of at old) old)
+    (forgotten (length old.pictures) (room_for at available old) old)
+
+-- ## A picture with or without features
+
+abbrev pub admitted : (key : Key) (grid : Grid) (with_features : Bool) (available : Option ℕ) → Gallery → Gallery
+admitted key grid with_features available old = cond with_features (kept (entry_place key.hash old) available (entered key grid old))
+    (trimmed available (entered key grid old))
+
+abbrev pub given : (key : Key) (grid : Grid) (with_features : Bool) (available : Option ℕ) → Gallery → Option ℕ
+given key grid with_features available old = cond with_features (number_of (entry_place key.hash old) available (entered key grid old)) None
+
+abbrev pub lost : (key : Key) (grid : Grid) (with_features : Bool) (available : Option ℕ) → Gallery → List ℕ
+lost key grid with_features available old = left_out key.hash old ++ cond with_features
+    (pushed_out (entry_place key.hash old) available (entered key grid old)) (trimmed_off available (entered key grid old))
+
+-- The bytes of the features that the mover has beside those that are held.
+abbrev pub needed : (key : Key) (grid : Grid) (with_features : Bool) → Gallery → ℕ
+needed key grid with_features old = cond with_features (need_of (entry_place key.hash old) (entered key grid old)) 0

@@ -1,0 +1,161 @@
+//! Plans the patches of images, reads their sizes and finds their rows, for a comparison with the C++.
+//!
+//! The input and the output are words of four bytes, the lowest first.
+//!
+//! - 0, `width`, `height`. The answer is 0 and the plan's rows, columns, height, width and tokens, or the reason.
+//! - 1, `width`, `low`, `high`. The answer is one number for all plans of images with that width and a height from
+//!   `low` to before `high`.
+//! - 2, a count, and that many bytes, up to a whole word. The answer is 0 and the width and the height, or the reason.
+//! - 3, a count, the prompt, a count, the start and the count of each image, `kept`, and `step`. The answer is whether
+//!   the prompt may have the images. If so, it says for each image whether it is needed. Then it has the first
+//!   row and the count of rows for each part of `step` tokens.
+
+#![targets("x86_64-linux")]
+
+use images::grid::{plan, NoPlan};
+use images::size::{size, Refusal};
+use images::spans::{may_have, needs, rows_within, Span};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        let kind = next(&input, &mut at);
+        if kind == 0 {
+            let (width, height) = (next(&input, &mut at), next(&input, &mut at));
+            for word in planned(width, height) {
+                put(&mut output, word);
+            }
+        } else if kind == 1 {
+            put(&mut output, many(&input, &mut at));
+        } else if kind == 2 {
+            measure(&input, &mut at, &mut output);
+        } else {
+            place(&input, &mut at, &mut output);
+        }
+    }
+    write_output(output.as_slice())
+}
+
+fn planned(width: u32, height: u32) -> [u32; 6] {
+    match plan(width, height) {
+        Ok(grid) => [0, grid.rows, grid.columns, grid.height, grid.width, grid.tokens],
+        Err(NoPlan::Empty) => [1, 0, 0, 0, 0, 0],
+        Err(NoPlan::TooLarge) => [2, 0, 0, 0, 0, 0],
+        Err(NoPlan::TooManyTokens) => [3, 0, 0, 0, 0, 0],
+    }
+}
+
+fn many(input: &Vec<u8>, at: &mut usize) -> u32 {
+    let (width, low, high) = (next(input, at), next(input, at), next(input, at));
+    let mut mixed = 2166136261;
+    let mut height = low;
+    while height < high {
+        for word in planned(width, height) {
+            mixed = ((mixed ^ word) as u64 * 16777619 % 4294967296) as u32;
+        }
+        height += 1;
+    }
+    mixed
+}
+
+fn measure(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let count = next(input, at) as usize;
+    if *at > input.len() / 4 || count > input.len() - 4 * *at {
+        return;
+    }
+    let start = 4 * *at;
+    let file = input.as_slice().split_at(start).1.split_at(count).0;
+    *at += count.div_ceil(4);
+    let reason = match size(file) {
+        Ok(size) => {
+            put(output, 0);
+            put(output, size.width);
+            put(output, size.height);
+            return;
+        }
+        Err(Refusal::Empty) => 1,
+        Err(Refusal::TooLong) => 2,
+        Err(Refusal::Unknown) => 3,
+        Err(Refusal::Header) => 4,
+        Err(Refusal::TooLarge) => 5,
+    };
+    put(output, reason);
+}
+
+fn place(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let (mut prompt, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        prompt.push(next(input, at));
+        left -= 1;
+    }
+    let (mut spans, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        spans.push(Span { start: next(input, at), count: next(input, at) });
+        left -= 1;
+    }
+    let (kept, step) = (next(input, at), next(input, at));
+    if !may_have(prompt.as_slice(), spans.as_slice()) || step == 0 {
+        put(output, 0);
+        return;
+    }
+    put(output, 1);
+    for span in spans.as_slice() {
+        put(output, needs(span, kept) as u32);
+    }
+    let length = (prompt.len() % 4294967296) as u32;
+    let mut low = kept;
+    while low < length {
+        let high = if step < length - low { low + step } else { length };
+        let rows = rows_within(spans.as_slice(), kept, low, high);
+        put(output, rows.first);
+        put(output, rows.count);
+        low = high;
+    }
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

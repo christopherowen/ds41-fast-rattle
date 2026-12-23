@@ -1,0 +1,21 @@
+//! From text to tokens and back.
+
+ghost { from Rattle.core.specs.Text.Utf8 use encode_all };
+ghost { from Rattle.tokens.specs.Trip use AreTexts, codes, letters, texts };
+
+use crate::decode::{decode, Letter};
+use crate::prompt::Part;
+use crate::vocabulary::Vocabulary;
+use std::vec::Vec;
+
+/// The text of the tokens of a prompt. It is the prompt's own text: each part says what it said, and only a special
+/// part can say something with control tokens.
+#[total]
+pub fn rehearse(vocabulary: &Vocabulary, parts: &[Part]) -> Vec<Letter>
+    ensures { result ≡ letters vocabulary.now parts.now }
+    ensures same { AreTexts parts.now → encode_all (codes result) ≡ texts parts.now }
+{
+    let mut steps = Vec::new();
+    steps.push(vocabulary.encode(parts));
+    decode(vocabulary, &steps)
+}

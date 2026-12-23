@@ -1,0 +1,118 @@
+return if more > 2 { 3 } else { 1 + more };
+=>
+return if more > 3 { 4 } else { 1 + more };
+----
+if kind & SIGN != 0 || kind & BLANK != 0 && run(rest, SIGN) > 0 {
+=>
+if kind & SIGN != 0 || kind & SPACE != 0 && run(rest, SIGN) > 0 {
+----
+            lines = more + 2;
+=>
+            lines = more + 1;
+----
+kinds.len() > 0 && kinds[0] & NUMBER == 0 && kinds[0] & HAN == 0
+=>
+kinds.len() > 0 && kinds[0] & NUMBER == 0
+----
+            if rank <= best {
+=>
+            if rank < best {
+----
+                at = right - 1;
+=>
+                at = right - 2;
+----
+if entry.left == left && entry.right == right {
+=>
+if entry.left == left || entry.right == right {
+----
+            tokens.remove(at + 1);
+=>
+            tokens.remove(at);
+----
+            if best(merges, left) == rank {
+=>
+            if best(merges, right) != rank {
+----
+            *end = last(right);
+
+=>
+
+----
+                *head = first(left);
+                *best = best_with(merges, left, right);
+=>
+                *best = best_with(merges, left, right);
+----
+        let low = if byte == 0xe0 { 0xa0 } else { 0x80 };
+=>
+        let low = 0x80;
+----
+        let high = if byte == 0xf4 { 0x8f } else { 0xbf };
+=>
+        let high = if byte == 0xf3 { 0x8f } else { 0xbf };
+----
+        out.push(BAD);
+        return begin(byte, out);
+=>
+        return begin(byte, out);
+----
+                self.finish(out);
+
+=>
+
+----
+push_letters(text, is_control(text), out);
+=>
+push_letters(text, true, out);
+----
+        self.started = NOTHING;
+    }
+=>
+    }
+----
+    let result = resolve(names, list, &both)?;
+=>
+    let result = resolve(names, list, &pair.right)?;
+----
+Name::Special(text) => return if same(text, &listed.text) { Ok(()) } else { Err(Wrong::Twice(id)) },
+=>
+Name::Special(_) => return Ok(()),
+----
+        Name::Text(_) => Some(id),
+        _ => None,
+=>
+        Name::Free => None,
+        _ => Some(id),
+----
+        if some.len() <= 32 {
+            self.merges.join_few(&mut some);
+        } else {
+            join_many(&self.merges, &mut some);
+        }
+=>
+        if some.len() <= 32 {
+            self.merges.join_few(&mut some);
+        }
+----
+some.push(self.starts[bytes[next] as usize]);
+=>
+some.push(bytes[next] as u32);
+----
+if starts.len() >= sizes.len() {
+=>
+if starts.len() > sizes.len() {
+----
+starts.push(tokens.len());
+                push_image(size, &mut tokens);
+=>
+push_image(size, &mut tokens);
+                starts.push(tokens.len());
+----
+            if same(&some[at].text, text) {
+=>
+            if some[at].text.len() == text.len() {
+----
+    part.special && same(&characters(&part.text), &IMAGE)
+=>
+    same(&characters(&part.text), &IMAGE)

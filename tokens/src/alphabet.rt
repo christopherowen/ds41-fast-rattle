@@ -1,0 +1,78 @@
+//! The characters that a vocabulary writes for bytes.
+//!
+//! Ports of `build_byte_unicode_tables`.
+
+ghost { from Rattle.tokens.specs.Alphabet use byte_of, bytes_of, letter_of };
+ghost { from native.List use length };
+ghost { from std.List use ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+use std::string::String;
+use std::vec::Vec;
+
+/// The character that stands for a byte.
+#[total]
+pub(crate) fn letter_of(byte: u8) -> char
+    ensures { result ≡ letter_of byte }
+{
+    let code = byte as u32;
+    let letter = if code < 33 {
+        code + 256
+    } else if code < 127 {
+        code
+    } else if code < 161 {
+        code + 162
+    } else if code == 173 {
+        323
+    } else {
+        code
+    };
+    char::from_u32(letter).unwrap_or('?')
+}
+
+/// The byte that a character stands for, or 256.
+#[total]
+fn byte_of(letter: char) -> u32
+    ensures { result ≡ byte_of letter }
+{
+    let code = letter as u32;
+    if code < 33 {
+        256
+    } else if code < 127 {
+        code
+    } else if code < 161 || code == 173 {
+        256
+    } else if code < 256 {
+        code
+    } else if code < 289 {
+        code - 256
+    } else if code < 323 {
+        code - 162
+    } else if code == 323 {
+        173
+    } else {
+        256
+    }
+}
+
+/// The bytes of a token that a vocabulary writes this way. A character that stands for no byte means its own in UTF-8.
+#[total]
+pub(crate) fn bytes_of(spelled: &[char]) -> Vec<u8>
+    ensures { result ≡ bytes_of spelled.now }
+{
+    let mut bytes = Vec::new();
+    let mut at = 0;
+    while at < spelled.len() {
+        let letter = spelled[at];
+        let byte = byte_of(letter);
+        if byte < 256 {
+            bytes.push(byte as u8);
+        } else {
+            let mut own = String::new();
+            own.push(letter);
+            bytes.extend_from_slice(own.as_bytes());
+        }
+        at += 1;
+    }
+    bytes
+}

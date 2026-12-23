@@ -1,0 +1,223 @@
+//! Makes tokens and texts with a vocabulary, for a comparison with the original.
+//!
+//! The input has a vocabulary: its tokens, its special tokens, and its merges, or 2^32 - 1 for the one that is built
+//! in. Then come prompts, tokens to read, and IDs to ask about. Each list has its length before it. Numbers have four
+//! bytes, the lowest first. The answers come in the same order.
+
+#![targets("x86_64-linux")]
+
+use std::io;
+use std::vec::Vec;
+use tokens::built_in::built_in;
+use tokens::decode::{Decoder, Letter};
+use tokens::prompt::{Misfit, Part};
+use tokens::trip::rehearse;
+use tokens::utf8::characters;
+use tokens::vocabulary::{Listed, Pair, Vocabulary, Wrong};
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    answer(input.as_slice(), &mut output);
+    write_output(output.as_slice())
+}
+
+fn answer(input: &[u8], output: &mut Vec<u8>) {
+    let mut at = 0;
+    let vocabulary = match load(input, &mut at) {
+        Ok(vocabulary) => vocabulary,
+        Err(wrong) => {
+            match wrong {
+                Wrong::TooLarge(id) => put_two(1, id, output),
+                Wrong::Twice(id) => put_two(2, id, output),
+                Wrong::NoByte(byte) => put_two(3, byte as u32, output),
+                Wrong::TooMany => put_two(4, 0, output),
+                Wrong::NoToken(merge) => put_two(5, small(merge), output),
+            }
+            return;
+        }
+    };
+    put(0, output);
+    put(vocabulary.has_controls() as u32, output);
+    put(vocabulary.first(), output);
+    put(vocabulary.ends_right() as u32, output);
+    let mut count = next(input, &mut at);
+    while 0 < count && at < input.len() {
+        prompt(&vocabulary, input, &mut at, output);
+        count -= 1;
+    }
+    let mut count = next(input, &mut at);
+    while 0 < count && at < input.len() {
+        text(&vocabulary, input, &mut at, output);
+        count -= 1;
+    }
+    for &id in numbers(input, &mut at).as_slice() {
+        put(vocabulary.has(id) as u32, output);
+        match vocabulary.bytes(id) {
+            Some(bytes) => {
+                put(small(bytes.len()), output);
+                output.extend_from_copies(bytes);
+            }
+            None => put(0, output),
+        }
+    }
+}
+
+fn load(input: &[u8], at: &mut usize) -> Result<Vocabulary, Wrong> {
+    let mut start = *at;
+    if next(input, &mut start) == 0xffff_ffff {
+        *at = start;
+        return built_in();
+    }
+    let texts = listed(input, at);
+    let specials = listed(input, at);
+    let pairs = pairs(input, at);
+    Vocabulary::load(texts.as_slice(), specials, pairs.as_slice())
+}
+
+// The tokens of a prompt, those with images, and the text of the tokens.
+fn prompt(vocabulary: &Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u8>) {
+    let (mut parts, mut count) = (Vec::new(), next(input, at));
+    while 0 < count && *at < input.len() {
+        let special = next(input, at) == 1;
+        parts.push(Part { special, text: bytes(input, at) });
+        count -= 1;
+    }
+    let sizes = numbers(input, at);
+    put_all(vocabulary.encode(parts.as_slice()).as_slice(), output);
+    match vocabulary.encode_with_images(parts.as_slice(), sizes.as_slice()) {
+        Ok(made) => {
+            put(0, output);
+            put_all(made.tokens.as_slice(), output);
+            put(small(made.starts.len()), output);
+            for &start in made.starts.as_slice() {
+                put(small(start), output);
+            }
+        }
+        Err(Misfit::More) => put(1, output),
+        Err(Misfit::Only(count)) => put_two(2, small(count), output),
+    }
+    put_letters(rehearse(vocabulary, parts.as_slice()).as_slice(), output);
+}
+
+// The text of tokens that come in steps: what each step gives, and what the end does.
+fn text(vocabulary: &Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u8>) {
+    let (mut decoder, mut count) = (Decoder::new(), next(input, at));
+    while 0 < count && *at < input.len() {
+        let mut letters = Vec::new();
+        decoder.push(vocabulary, numbers(input, at).as_slice(), &mut letters);
+        put_letters(letters.as_slice(), output);
+        count -= 1;
+    }
+    let mut letters = Vec::new();
+    decoder.finish(&mut letters);
+    put_letters(letters.as_slice(), output);
+}
+
+fn listed(input: &[u8], at: &mut usize) -> Vec<Listed> {
+    let (mut list, mut count) = (Vec::new(), next(input, at));
+    while 0 < count && *at < input.len() {
+        let id = next(input, at);
+        list.push(Listed { text: characters(bytes(input, at).as_slice()), id });
+        count -= 1;
+    }
+    list
+}
+
+fn pairs(input: &[u8], at: &mut usize) -> Vec<Pair> {
+    let (mut list, mut count) = (Vec::new(), next(input, at));
+    while 0 < count && *at < input.len() {
+        let left = characters(bytes(input, at).as_slice());
+        list.push(Pair { left, right: characters(bytes(input, at).as_slice()) });
+        count -= 1;
+    }
+    list
+}
+
+fn numbers(input: &[u8], at: &mut usize) -> Vec<u32> {
+    let (mut list, mut count) = (Vec::new(), next(input, at));
+    while 0 < count && *at < input.len() {
+        list.push(next(input, at));
+        count -= 1;
+    }
+    list
+}
+
+fn bytes(input: &[u8], at: &mut usize) -> Vec<u8> {
+    let len = next(input, at) as usize;
+    let mut list = Vec::new();
+    list.extend_from_copies(some(input, at, len));
+    list
+}
+
+// The next bytes, or as many as there are.
+fn some<'a>(input: &'a [u8], at: &mut usize, len: usize) -> &'a [u8] {
+    if *at > input.len() {
+        return input.split_at(0).0;
+    }
+    let left = input.split_at(*at).1;
+    let count = if len < left.len() { len } else { left.len() };
+    *at += count;
+    left.split_at(count).0
+}
+
+fn next(input: &[u8], at: &mut usize) -> u32 {
+    if let [a, b, c, d] = some(input, at, 4) { u32::from_le_bytes([*a, *b, *c, *d]) } else { 0 }
+}
+
+fn small(count: usize) -> u32 {
+    if count < 0xffff_ffff { count as u32 } else { 0xffff_ffff }
+}
+
+fn put(number: u32, output: &mut Vec<u8>) {
+    output.extend_from_copies(&number.to_le_bytes());
+}
+
+fn put_two(one: u32, other: u32, output: &mut Vec<u8>) {
+    put(one, output);
+    put(other, output);
+}
+
+fn put_all(numbers: &[u32], output: &mut Vec<u8>) {
+    put(small(numbers.len()), output);
+    for &number in numbers {
+        put(number, output);
+    }
+}
+
+// The highest bit says that a character is from a control token.
+fn put_letters(letters: &[Letter], output: &mut Vec<u8>) {
+    put(small(letters.len()), output);
+    for letter in letters {
+        put(letter.code as u32 | if letter.control { 0x8000_0000 } else { 0 }, output);
+    }
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}
