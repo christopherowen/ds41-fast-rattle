@@ -140,8 +140,10 @@ To port a phase:
 `tests/trace/same/mixes.py`. They cover all that mixes the streams
 in the phase `prefill_100`, and the sums that do so in `decode_1` and `decode_4`, which run in graphs.
 
-A line of a copy from the host ends in a digest of the bytes, so what goes to the GPU is compared too. What kernels
-compute isn't: `tests/ptx` compares that for each kernel.
+A line of a copy from the host ends in a digest of the bytes, so what goes to the GPU is compared too. Of an address
+only its place in the buffer counts. The tables here have slices, where those of ds41-fast have addresses. If all slices
+of a table are equally long, the digest is that of the addresses, and the length comes after it (`each 92160`). What
+kernels compute isn't compared: `tests/ptx` does that for each kernel.
 
 `failures.py` lets the first, the middle and the last call of each kind fail. After that the mover may only clean up,
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
@@ -408,7 +410,7 @@ default, of all that are code (`tests/trace/default_lines.txt`).
 | Package | Files here | From `src/runtime` | Lines |
 |---|---|---|---|
 | 1 Attention | `layers/attention.rs`, `layers/attention/`, `products.rs` | `25_attention`; `run_kv_source_write` and `_impl` of `24_engram_kv_write`; `23_cqsp_comm` but for the Engram; cuBLASLt with `prewarm_prefill_cublaslt` of `22_init_lifecycle` | 1,060 of 1,610 |
-| 2 Experts and the layer | `layers/experts.rs`, `layers/experts/`, `layers/mod.rs`, `layers/mixes.rs` | `26_moe`, `27_layer_forward` | 880 of 1,660 |
+| 2 Experts and the layer, which are there | `layers/experts.rs`, `layers/experts/`, `layers/mod.rs`, `layers/shared.rs`, `layers/ahead.rs`, `layers/mixes.rs`, `packed.rs` | `26_moe`, `27_layer_forward` | 880 of 1,660 |
 | 3 Passes and the head, which are there | `passes.rs`, `passes/`, `faults.rs` | `29_decode_forward`, `27b_prefill_slice`; `prewarm_prefill_cluster_agreed` of `22_init_lifecycle`; `sample_from_slot_last_hidden` of `35_slot_state` | 1,520 of 2,860 |
 | 4 Drafter | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
 | 5 Long prompts, which is here but for what it needs of 1 and 3 | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
