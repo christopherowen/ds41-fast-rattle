@@ -1,14 +1,14 @@
 # FILE KERNEL STATE, where STATE is: ported RUST_KERNEL | off SWITCH (launched only with it) | never (nothing launches it) | todo
-include/ds41_block_verify_cuda.cuh bv_merge4_choose_depth_and_token_kernel todo 63 lines
-include/ds41_block_verify_cuda.cuh bv_merge4_lse_compute_w_kernel todo 81 lines
-include/ds41_block_verify_cuda.cuh bv_merge4_sparse_ot_fork_decision_kernel todo 34 lines
-include/ds41_block_verify_cuda.cuh bv_unpack_r2_piggyback_kernel todo 14 lines
-include/ds41_block_verify_cuda.cuh rt_sharded_logsumexp_and_tok_final_kernel todo 34 lines
-include/ds41_block_verify_cuda.cuh rt_sharded_logsumexp_and_tok_part_kernel todo 146 lines
-include/ds41_block_verify_cuda.cuh rt_sharded_residual_gumbel_argmax_final_kernel todo 74 lines
-include/ds41_block_verify_cuda.cuh rt_sharded_residual_gumbel_argmax_part_kernel todo 327 lines
-include/ds41_block_verify_cuda.cuh rt_sharded_sparse_fork_r2_final_kernel todo 46 lines
-include/ds41_block_verify_cuda.cuh rt_sharded_sparse_fork_r2_part_kernel todo 167 lines
+include/ds41_block_verify_cuda.cuh bv_merge4_choose_depth_and_token_kernel ported verify::choose off DS41_SPEC_VERIFY_MODE
+include/ds41_block_verify_cuda.cuh bv_merge4_lse_compute_w_kernel ported verify::weigh off DS41_SPEC_VERIFY_MODE
+include/ds41_block_verify_cuda.cuh bv_merge4_sparse_ot_fork_decision_kernel ported verify::resolve_fork off DS41_SPEC_VERIFY_MODE
+include/ds41_block_verify_cuda.cuh bv_unpack_r2_piggyback_kernel ported verify::unpack off DS41_SPEC_VERIFY_MODE
+include/ds41_block_verify_cuda.cuh rt_sharded_logsumexp_and_tok_final_kernel ported verify::sum_parts off DS41_SPEC_VERIFY_MODE
+include/ds41_block_verify_cuda.cuh rt_sharded_logsumexp_and_tok_part_kernel ported verify::sum_part off DS41_SPEC_VERIFY_MODE
+include/ds41_block_verify_cuda.cuh rt_sharded_residual_gumbel_argmax_final_kernel ported verify::draw_parts off DS41_SPEC_VERIFY_MODE
+include/ds41_block_verify_cuda.cuh rt_sharded_residual_gumbel_argmax_part_kernel ported verify::draw_part off DS41_SPEC_VERIFY_MODE
+include/ds41_block_verify_cuda.cuh rt_sharded_sparse_fork_r2_final_kernel ported verify::fork_parts off DS41_SPEC_VERIFY_MODE
+include/ds41_block_verify_cuda.cuh rt_sharded_sparse_fork_r2_part_kernel ported verify::fork_part off DS41_SPEC_VERIFY_MODE
 include/ds41_csa2_longctx.cuh lctx_cand_radix_kernel todo 81 lines
 include/ds41_csa2_longctx.cuh lctx_csa2_flash_decode_cqsp_serial3_kernel todo 492 lines
 include/ds41_csa2_longctx.cuh lctx_csa2_flash_decode_cqsp_splitk_kernel never 629 lines
