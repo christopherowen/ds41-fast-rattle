@@ -901,12 +901,13 @@ def _(rng, step, chosen=1, head=64, heads=4, key_heads=2, passes=2, most=8, draf
 
 
 def best_token(name, most, cpp):
-    @test(name, cases=[*cases(most, dict(), dict(coupling=0.6)), *cases(most, dict(coupling=0.0), dict(rank=128 if most == 16 else 256, words=300))])
-    def _(rng, drafts, rank=96, words=1000, parts=3, coupling=1.0, step=2):
-        w, ws = e2m1(rng, words, rank, 'codes'); heats = np.where(np.arange(drafts) % 4 == 3, rng.choice([0, np.nan, -1], drafts), 0.7 + 0.1 * np.arange(drafts)).astype(np.float32); heats[0] = rng.choice([0.8, 0])
+    @test(name, cases=[*cases(most, dict(), dict(coupling=0.6)), dict(drafts=most, coupling=0.6, warm=True), *cases(most, dict(coupling=0.0), dict(rank=128 if most == 16 else 256, words=300))])
+    def _(rng, drafts, rank=96, words=1000, parts=3, coupling=1.0, step=2, warm=False):
+        # If `warm`, all drafts have a race among numbers.
+        w, ws = e2m1(rng, words, rank, 'codes'); heats = np.where((np.arange(drafts) % 4 == 3) & (not warm), rng.choice([0, np.nan, -1], drafts), 0.7 + 0.1 * np.arange(drafts)).astype(np.float32); heats[0] = 0.8 if warm else rng.choice([0.8, 0])
         b = dict(vectors=floats(rng, (drafts, rank), -7, -2), **w, bias=f16(rng, words), seeds=rng.integers(0, 2**64, drafts, np.uint64), positions=rng.integers(0, 2**40, drafts, np.uint64), heats=heats, scores=junk(rng, (drafts, parts), np.float64), ids=junk(rng, (drafts, parts), np.int32))
         b['bias'][::97] = 0x7E00; grid = (parts, -(-drafts // most)); g = ['seeds', 'positions', 'heats']
-        if drafts > 2: b['vectors'][2] = np.nan; b['vectors'][1] = 0; b['bias'][5:400] = b['bias'][5]
+        if drafts > 2 and not warm: b['vectors'][2] = np.nan; b['vectors'][1] = 0; b['bias'][5:400] = b['bias'][5]
         return b, Call(cpp, grid, 128, ['vectors', *ws, 'bias', *g, coupling, step, 'scores', 'ids', drafts, words, rank], 128 * (rank // 2 + rank // 32)), Call(name, grid, 128, [*slices('vectors', *ws, 'bias', *g), *outs(b, 'scores', 'ids'), coupling, step, drafts, rank, parts])
 for n in (1, 8): best_token(f'best_token_{n}', n, f'rt_eag3_vocab_head_part_kernel<{n}, 256>')
 best_token('best_token_16', 16, 'rt_eag3_vocab_head_part_tc_kernel')
