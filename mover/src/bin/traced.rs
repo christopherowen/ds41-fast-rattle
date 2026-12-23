@@ -408,6 +408,31 @@ impl Engine {
         Ok(())
     }
 
+    /// A long prompt stops between two layers, and its request is cancelled before it has ended. In ds41-fast the pass
+    /// itself fails then, so there is nothing to compare, but that each order is taken or refused.
+    fn given_up(&mut self) -> Result<()> {
+        self.phase("given_up");
+        self.reset(&[9])?;
+        let mut work = self.work(Kind::Prompt, &[(9, 0, 9000)]);
+        (work.from, work.to) = (0, 5);
+        self.run(&work, ROWS, SAMPLE)?;
+        // Another slot goes on, and is cut, and the chunk isn't touched.
+        let other = self.length(8);
+        let beside = self.work(Kind::Decode, &[(8, other, 1)]);
+        self.run(&beside, 0, SAMPLE)?;
+        let experts = self.order(Order::Experts)?;
+        check!(matches!(&experts, Answer::Experts(of) if of.len() == 12), "{experts:?} for the experts of one row");
+        self.order(Order::Cut { slots: vec![Cut { slot: 8, length: other as u32 + 1, rows: 1 }] })?;
+        (work.from, work.to) = (5, 12);
+        self.run(&work, ROWS, SAMPLE)?;
+        self.order(Order::Cut { slots: vec![Cut { slot: 9, length: 0, rows: 0 }] })?;
+        self.go_back(9, 0);
+        self.prompt(3, 1000)?;
+        (work.from, work.to) = (12, 40);
+        check!(self.run(&work, ROWS, SAMPLE).is_err(), "a chunk goes on that was given up");
+        Ok(())
+    }
+
     /// A pass over so many rows, up to six for each slot.
     fn wide(&mut self, count: usize, sample: Sample) -> Result<()> {
         let of = |slot: usize| (slot as u32, self.length(slot as u32), (count - slot * 6).min(6));
@@ -695,6 +720,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     all.phase("prefill_3000");
     all.prompt(50, 3000)?;
+    all.given_up()?;
     all.phase("stop");
     all.order(Order::Stop)?;
     Ok(())

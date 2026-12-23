@@ -168,6 +168,11 @@ pub fn plan(kind: Kind, rows: usize, after: Option<usize>) -> Result<Vec<Halves>
     Ok(layers)
 }
 
+/// The same layers for a prompt with images, which runs in one batch however long it is. `vis_chunk_active_`.
+pub fn in_one_batch(layers: &mut [Halves]) {
+    layers.iter_mut().filter(|half| half.form == Form::Two).for_each(|half| half.form = Form::Blocks);
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -244,6 +249,10 @@ mod tests {
         let long = changes(Kind::PromptEnd, 5000, Some(0));
         assert_eq!(long[..3], [(0, Blocks, 0, 0), (20, Fourths, 2459, 2586), (21, Fourths, 2586, 2713)]);
         assert_eq!(changes(Kind::PromptEnd, 9000, Some(0))[..2], [(0, Two, 0, 0), (20, Fourths, 6459, 6586)]);
+        let mut images = plan(Kind::PromptEnd, 9000, Some(0)).unwrap();
+        in_one_batch(&mut images);
+        let forms = images.iter().map(|half| half.form);
+        assert!(forms.eq([(20, Blocks), (17, Fourths), (3, Many)].iter().flat_map(|&(n, form)| vec![form; n])));
     }
 
     #[test]

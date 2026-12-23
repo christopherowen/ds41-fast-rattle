@@ -78,7 +78,14 @@ pub struct Rows {
     /// What attention, the Engram and the experts take turns with. None of them finds anything in it. In the original
     /// each of them has its own names for parts of it: `ds41_scratch_arena.hpp`. The first is `d_q_local`.
     pub shared: Buffer<u8>,
+    /// Which six experts each row of a decode pass got in the layers `ROUTED`, one layer after the other, with room for
+    /// `ROUTES` rows each. Rank 0 only keeps them for up to so many rows. `d_tetris_eids`.
+    pub routes: Buffer<u16>,
 }
+
+/// The layers whose experts the engine gets to know, and of how many rows. `kTapLayers` and `kMaxTetrisM`.
+pub const ROUTED: [usize; 4] = [8, 16, 24, 36];
+pub const ROUTES: usize = 64;
 
 /// What attention has in `Rows::shared` for each row, as it needs the most: the heads' queries and outputs, the halfway
 /// points on the way back to a row and to the queries, a row's own key and value, and what it searches the index with.
@@ -100,6 +107,7 @@ impl Rows {
             streams: device.zeros("d_h4_a", most * 4 * HIDDEN)?,
             next: device.zeros("d_h4_b", (most + 8) * 4 * HIDDEN)?,
             weighed: device.zeros("d_pre_mix_a", most * 4)?,
+            routes: device.zeros("d_tetris_eids", ROUTED.len() * ROUTES * 6)?,
             next_weighed: device.zeros("d_pre_mix_b", most * 4)?,
             mixes: device.zeros("d_hc_mixes", most * 24)?,
             parts: device.zeros("d_mhc_split_scratch", 1 << 17)?,

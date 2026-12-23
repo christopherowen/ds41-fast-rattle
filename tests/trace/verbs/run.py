@@ -129,6 +129,14 @@ def failed(seed, programs, said, codes, why):
     print(f"ring {seed} {programs}: {why}; ends {codes}")
     for text in said: print("    " + "\n    ".join(text.strip().splitlines()[-4:]))
 
+def went_around(trace):
+    """Whether a rank did without the call that failed: a queue pair with less room in its requests is made instead, or
+    there is no pair for messages, and they go over the sockets."""
+    rest = trace[next(i for i, line in enumerate(trace) if line.startswith("FAIL")) + 1:]
+    setup = rest[:next((i for i, line in enumerate(rest) if line.startswith("post")), len(rest))]
+    again = re.match(r"create_qp .*inline=64 ", rest[0])
+    return bool(again) or any(line.startswith("destroy_comp_channel") for line in setup)
+
 if kind in ("original", "ported", "mixed"):
     writes = 0
     for seed in range(seed0, seed0 + rounds):
@@ -174,6 +182,7 @@ elif kind == "broken":
         "query_gid": 6, "modify_qp": 45,
              "post_recv": 385, "post_send": 60, "poll_cq": 3000, "wc": 40, "cut": 30, "mute": 30, "note": 8}
     program, ends = os.environ.get("RING_BROKEN", "ported"), collections.Counter()
+    came = stopped = around = 0
     for seed in range(seed0, seed0 + rounds):
         r = random.Random(seed)
         call = list(calls)[seed % len(calls)]
@@ -185,6 +194,8 @@ elif kind == "broken":
         # A rank may end well (0) or say that it stops (3). It never says that a result is right when it isn't (5),
         # waits for ever or dies of a signal.
         for code in codes: ends[code] += 1
+        came += hit
+        stopped += hit and codes == [3, 3, 3, 3]
         left = [line for trace, code in zip(traces, codes) if code in (0, 3) for line in trace
             if line.startswith("left") and re.search(r"=[1-9]", line)]
         if any(code not in (0, 3) for code in codes) or any("WRONG" in text for text in said):
@@ -194,11 +205,15 @@ elif kind == "broken":
             failed(seed, [f"{call}:{nth}"], said, codes, "the kernels of that rank weren't told")
         elif program == "ported" and hit and call == "wc" and not re.search(r"a (write|message).*(fail|n't)", said[1]):
             failed(seed, [f"{call}:{nth}"], said, codes, "the ring didn't look at how a write ended")
-        elif hit and codes[1] == 0 and call not in ("create_qp", "post_recv", "modify_qp", "create_cq", "reg_mr"):
+        # ds41-fast tries some calls again. The port goes on in two cases only.
+        elif hit and codes[1] == 0 and (not went_around(traces[1]) if program == "ported"
+                else call not in ("create_qp", "post_recv", "modify_qp", "create_cq", "reg_mr")):
             failed(seed, [f"{call}:{nth}"], said, codes, "the failure went unseen")
+        around += hit and codes == [0, 0, 0, 0]
         if os.environ.get("RING_SAY"):
             print(f"{call}:{nth} hit={hit} {codes} {time.time() - start:.1f} s",
             [text.strip().splitlines()[-1:] for text in said])
-    print(f"{rounds} rings with a failure, {bad} bad. Ends: {dict(ends)}")
+    print(f"{rounds} rings, a failure came in {came}: all ranks stopped in {stopped}, and all ended well in {around}. "
+        f"{bad} bad. Ends: {dict(ends)}")
 else: sys.exit(__doc__)
 sys.exit(bad != 0)

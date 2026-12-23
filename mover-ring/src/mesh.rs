@@ -324,7 +324,8 @@ impl Mesh {
         done
     }
 
-    /// The queue pair for messages to or from another rank, if there is one.
+    /// The queue pair for messages to or from another rank, if this rank could set it up. See `Link::messages` for what
+    /// the ranks have to agree on first.
     pub fn messages(&mut self, rank: u32) -> Option<&mut Messages> {
         self.links.get_mut(((self.me ^ rank) as usize).checked_sub(1)?)?.messages()
     }

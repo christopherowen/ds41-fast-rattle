@@ -1,13 +1,14 @@
 //! A pass over a chunk of a prompt, or over several short prompts. `forward_tokens` with `is_prefill_chunk`.
 
 use super::head::{self, Suspects};
+use super::pause::Paused;
 use super::{moves, states};
-use crate::check;
+use crate::drafter;
 use crate::error::Result;
 use crate::kernels::On;
 use crate::layers::plan::{self, TRIMS};
 use crate::layers::{Form, Halves, Layers};
-use crate::model::LAYERS;
+use crate::model::{LAYERS, WINDOW};
 use crate::mover::Loaded;
 use crate::orders::{Answer, Asked};
 use crate::pass::Pass;
@@ -28,8 +29,11 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         ([part], [asked]) => Some((asked.prompt as usize).saturating_sub(part.from as usize + part.len())),
         _ => None,
     };
-    let halves = plan::plan(work.kind()?, rows, after)?;
-    let Loaded { gpu, weights, slots, pass, layers, engram, passes, .. } = &mut *all;
+    let mut halves = plan::plan(work.kind()?, rows, after)?;
+    if all.pass.images().is_some() {
+        plan::in_one_batch(&mut halves);
+    }
+    let Loaded { gpu, weights, slots, pass, layers, engram, .. } = &mut *all;
     let (on, rank) = (gpu.on(), weights.rank);
     let (from, to) = (work.from as usize, work.to as usize);
     if from == 0 {
@@ -37,9 +41,6 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         engram.begin(on, take(&mut slots.fours), halves[0].form, first)?;
         super::embed(on, weights, pass, layers)?;
         pass.send_images(on.stream, work)?;
-    }
-    if from == 0 && halves[0].form == Form::Two {
-        check!(to >= TRIMS, "the first {to} layers of a long prompt, whose two batches go on together");
     }
     // If no layer from 20 on has anything to do, the entries for later rows are still made.
     if (from..to).contains(&TRIMS) && halves.len() == TRIMS {
@@ -59,20 +60,29 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         states::keep_means(on, *half, rank, &mut layers.rows, pass, slots)?;
         layers.run(on, *half, weights, slots, pass, engram)?;
     }
-    let last = halves.last().filter(|half| to == LAYERS && half.layer + 1 == LAYERS && half.kept() > 0);
+    if to < LAYERS {
+        all.passes.paused = Some(Paused::stop(all, work, &halves)?);
+        return Ok(Answer::Tokens(Vec::new()));
+    }
+    let last = halves.last().filter(|half| half.layer + 1 == LAYERS && half.kept() > 0);
     if let Some(last) = last {
         if last.form == Form::Blocks {
             moves::gather_blocks(on, rank, &mut layers.rows, 0..rows, last.first)?;
         }
         states::keep_last(on, last.first..last.end, &layers.rows, pass, slots, false)?;
     }
-    if last.is_none() || work.kind()? == Kind::Prompt {
+    let chooses = last.is_some() && work.kind()? == Kind::PromptEnd;
+    // The drafter reads what has gone into the last layers.
+    if let Some(half) = halves.last().filter(|half| half.layer + 1 == LAYERS) {
+        drafter::seed_prompts(all, work, half.rows().min(WINDOW), chooses)?;
+    }
+    let Loaded { gpu, weights, slots, pass, layers, engram, passes, .. } = &mut *all;
+    let on = gpu.on();
+    if !chooses {
         on.side.join(on.stream)?;
         on.stream.finish()?;
         on.ring.check()?;
-        if to == LAYERS {
-            engram.end()?;
-        }
+        engram.end()?;
         return Ok(Answer::Tokens(Vec::new()));
     }
 
@@ -110,8 +120,8 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
     Ok(Answer::Tokens(tokens))
 }
 
-/// Makes the entries of all rows for the layers from 20 on, as the layer before has left the rows. They come from a norm
-/// of their own in all forms, so that a prompt has the same ones whether it is alone in a pass or not.
+/// Makes the entries of all rows for the layers from 20 on, as the layer before has left the rows. They come from a
+/// norm of their own in all forms, so that a prompt has the same ones whether it is alone in a pass or not.
 fn compress(
     on: On<'_>, before: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass, layers: &mut Layers,
 ) -> Result<()> {

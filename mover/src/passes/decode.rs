@@ -11,7 +11,7 @@ use crate::check;
 use crate::drafter;
 use crate::error::Result;
 use crate::kernels::On;
-use crate::layers::{Form, Rows, plan};
+use crate::layers::{Form, ROUTES, Rows, plan};
 use crate::model::{ENGRAM_LAYERS, LAYERS, WINDOW};
 use crate::mover::Loaded;
 use crate::orders::Answer;
@@ -63,6 +63,10 @@ pub fn run(all: &mut Loaded, work: &Work) -> Result<Answer> {
         drafter::seed(all, work)?;
     }
     all.passes.head.send(all.gpu.on(), rows)?;
+    if all.weights.rank == 0 && rows <= ROUTES {
+        all.gpu.stream.get(&mut all.passes.routes, 0, &all.layers.rows.routes, ..)?;
+        all.passes.routed = Some(rows);
+    }
     if sure || rows > SEEDED {
         all.gpu.stream.finish()?;
     } else {

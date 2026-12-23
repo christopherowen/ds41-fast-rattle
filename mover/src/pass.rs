@@ -169,6 +169,15 @@ pub struct Pass {
     has_images: bool,
 }
 
+/// What is known here of a prompt's pass that has stopped between two layers. The rest is on the GPU, and stays there
+/// while passes run that have their rows in `few`.
+#[derive(Clone, Copy)]
+pub struct Stopped {
+    rows: usize,
+    inline: Option<u32>,
+    has_images: bool,
+}
+
 impl Block {
     fn new(device: &Device, name: &str, most: usize) -> Result<Self> {
         let words = Part::Window.words(most, most).end;
@@ -198,6 +207,11 @@ impl Pass {
             images_here: device.pinned("h_vis_row_mask", most)?,
             has_images: false,
         })
+    }
+
+    /// How many rows a pass can have.
+    pub fn most(&self) -> usize {
+        self.many.most
     }
 
     pub fn rows(&self) -> usize {
@@ -263,7 +277,6 @@ impl Pass {
         let rows = work.rows();
         check!(0 < rows && rows <= self.many.most, "a pass of {rows} rows");
         check!(!decodes || rows <= FEW, "{rows} rows with drafts");
-        check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());
         let few = rows <= FEW;
         let inline = !few && !decodes && branched.is_none() && work.parts.len() == 1 && rows > 1024;
         (self.rows, self.is_few) = (rows, few);
@@ -310,8 +323,8 @@ impl Pass {
         put(words(Part::Last))
     }
 
-    /// Leaves out the first rows, those from `from` to `to`, for all layers that follow. The numbers of rows in `Window`
-    /// count from the first one that is left. `CedRowView::advance_meta_and_win`.
+    /// Leaves out the first rows, those from `from` to `to`, for all layers that follow. The numbers of rows in
+    /// `Window` count from the first one that is left. `CedRowView::advance_meta_and_win`.
     pub fn leave_out(&mut self, on: On<'_>, from: usize, to: usize) -> Result<()> {
         check!(from <= to && to < self.rows, "rows {from}..{to} of {} go", self.rows);
         if from == to {
@@ -332,6 +345,15 @@ impl Pass {
             (to - from) as i32,
         )?;
         Ok(())
+    }
+
+    pub fn stop(&self) -> Result<Stopped> {
+        check!(!self.is_few && self.alike.is_none(), "a pass of {} rows stops", self.rows);
+        Ok(Stopped { rows: self.rows, inline: self.inline, has_images: self.has_images })
+    }
+
+    pub fn go_on(&mut self, Stopped { rows, inline, has_images }: Stopped) {
+        (self.rows, self.is_few, self.has_images, self.alike, self.inline) = (rows, false, has_images, None, inline);
     }
 
     /// Forgets the last pass, for so many rows that only choose a token from what their slots have.
