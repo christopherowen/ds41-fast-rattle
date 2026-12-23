@@ -169,7 +169,8 @@ rows.
 `bin/traced.rs` has a stand-in for the ring, and so has the traced original. Three more checks have the real one:
 
 ```sh
-tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR    # fills the folder FOUR
+tests/trace/engram/build.sh ORIG MADE && tests/trace/engram/tables.sh MADE TABLES    # small tables of the Engram
+tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR TABLES    # fills the folder FOUR
 tests/trace/four.py FOUR start                          # four movers connect through their pipes, and stop
 tests/trace/four.py FOUR exam                           # they use the ring in every way, and compare each result
 tests/trace/four.py FOUR prompt 100                     # they run a prompt and one more token, and give the same answers
