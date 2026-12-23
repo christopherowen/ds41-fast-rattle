@@ -334,7 +334,7 @@ public:
         }
         if (rank_ == 0 && breaker_ && !tokens.empty()) wrong_row(tokens);
         List words;
-        if (rank_ == 0) put(words, tokens); else words.push_back(0);
+        put(words, tokens);
         answer_ = message(kTokens, words);
         return {};
     }
@@ -1128,7 +1128,6 @@ private:
             tokens.insert(tokens.end(), one.made.begin(), one.made.end());
             sure.insert(sure.end(), one.sure.begin(), one.sure.end());
         }
-        if (rank_ != 0) tokens.clear(), sure.clear();
         put(words, tokens);
         put(words, sure);
         answer_ = message(kDrafts, words);

@@ -91,8 +91,8 @@ private:
                 rank);
             sums = next;
         }
-        for (int rank = 1; rank < count; ++rank) fail_unless(ranks[rank].answer()[0] == ranks[0].answer()[0],
-            "two ranks answer in other ways");
+        for (int rank = 1; rank < count; ++rank) fail_unless(ranks[rank].answer()[0] == ranks[0].answer()[0]
+            && ranks[rank].answer().size() == ranks[0].answer().size(), "two ranks answer in other ways");
         return ranks[0].answer();
     }
 

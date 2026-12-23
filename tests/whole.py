@@ -65,6 +65,9 @@ SAYS = {**{token: text.encode() for text, token in SPECIALS.items()},
         **{token: bytes([byte]) for byte, token in TOKEN_OF.items()}}
 FEW, ALL = FIRST + len(READABLE), FIRST + 256
 
+# What Rust's `trim` cuts. Python's `strip` takes more.
+BLANKS = '\t\n\v\f\r \x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000' + ''.join(map(chr, range(0x2000, 0x200b)))
+
 
 def tokenizer():
     """A `tokenizer.json` without merges. A byte is written as the letter that GPT-2 has for it."""
@@ -112,6 +115,7 @@ class Model:
 
     def close(self):
         self.process.stdin.close()
+        self.process.stdout.close()
         self.process.wait()
 
     def says(self, prompt, most, seed=0, temperature=0.0, top_p=1.0, top_k=0, stop=END):
@@ -129,7 +133,7 @@ class Wanted:
     def __init__(self, tokens, most, stops=()):
         self.why = 'stop' if tokens[-1] == END else 'length'
         self.tokens, self.text, self.stop = tokens, text_of(tokens), None
-        for count in range(1, len(tokens) + 1):
+        for count in range(1, len(tokens) + 1) if stops else ():
             # A stop text counts from the token on that ends it.
             text = text_of(tokens[:count])
             found = [(text.find(stop), stop) for stop in stops if stop in text]
@@ -321,10 +325,16 @@ class Whole(unittest.TestCase):
 
     def check(self, answer, want, prompt, kind, streams, thinks=False, cached=None):
         """Compares an answer with what it should be. `cached` is how many tokens may have been there, at least."""
+        if answer.status is None:
+            # The engine is gone. The keepers soon write how it ended.
+            time.sleep(5)
+            self.fail(self.logs())
         self.assertEqual(answer.status, 200, answer.bytes)
         text, thought, why, usage = getattr(self, f'{kind}_{"stream" if streams else "whole"}')(answer)
-        mine = (thought, text) if thinks else (text, thought)
-        self.assertEqual(mine, (want.text, ''))
+        # As in ds41-fast: `parse_completion` and `emit_prose_segment` cut the blanks at both ends of a chat's text, and the
+        # line feeds before a thought.
+        said = want.text if kind == 'text' else want.text.lstrip('\n') if thinks else want.text.strip(BLANKS)
+        self.assertEqual((text, thought), ('', said) if thinks else (said, ''))
         self.assertEqual(why, want.why)
         self.assertEqual((usage['prompt'], usage['written']), (len(prompt), len(want.tokens)))
         self.assertLessEqual(usage['cached'], len(prompt))
@@ -413,7 +423,8 @@ class Whole(unittest.TestCase):
         most = most or dice.choice([1, 2, 7, 40, 120, 300])
         sampled = dice.random() < 0.5 if sampled is None else sampled
         sample = {'seed': dice.randrange(1 << 53), 'temperature': 0.0}
-        if sampled: sample.update(temperature=dice.choice([0.25, 0.5, 1.0]), top_p=dice.choice([0.5, 0.75, 1.0]))
+        # Four machines sample without `top_p` and `top_k`.
+        if sampled: sample['temperature'] = dice.choice([0.25, 0.5, 1.0])
         prompt = prompt if prompt is not None else words(dice, dice.choice([1, 5, 40, 200, 1500, 6000]))
         body = {'model': 'toy', 'max_tokens': most, 'stream': streams, **sample}
         if kind == 'text':
@@ -437,8 +448,7 @@ class Whole(unittest.TestCase):
                 if system: body['system'] = system[0]
                 if thinks: body['thinking'] = {'type': 'enabled', 'budget_tokens': 9000}
                 if stops: body['stop_sequences'] = list(stops)
-        want = Wanted(self.model.says(tokens, most, sample['seed'], sample['temperature'], sample.get('top_p', 1.0)),
-                      most, stops)
+        want = Wanted(self.model.says(tokens, most, sample['seed'], sample['temperature']), most, stops)
         return path, body, tokens, want
 
     def ask(self, dice, kind, streams, cached=None, **how):
@@ -449,12 +459,21 @@ class Whole(unittest.TestCase):
         """It still answers as it should."""
         self.ask(random.Random(time.time_ns()), 'text', False, prompt='does it still work?', most=20)
 
+    def numbers(self):
+        """What `/metrics` says."""
+        text, found = Answer('/metrics').whole().bytes.decode(), {}
+        for line in text.splitlines():
+            if line and not line.startswith('#'):
+                name, value = line.rsplit(' ', 1)
+                found[name] = float(value)
+        return found
+
     def quiet(self, seconds=SOON):
         """Waits until no request runs."""
         end = time.time() + seconds
         while time.time() < end:
-            numbers = metrics(Answer('/metrics').whole().bytes.decode())
-            if all(value == 0 for name, value in numbers.items() if 'running' in name or 'waiting' in name): return
+            numbers = self.numbers()
+            if numbers['ds41_active_slots'] == numbers['ds41_queue_depth'] == 0: return
             time.sleep(0.2)
         self.fail('a request still runs')
 
@@ -468,8 +487,12 @@ class Whole(unittest.TestCase):
         self.assertEqual(models['object'], 'list')
         self.assertTrue(models['data'][0]['id'])
         self.assertEqual(Answer('/nowhere').whole().status, 404)
-        numbers = metrics(Answer('/metrics').whole().bytes.decode())
-        self.assertTrue(numbers)
+        before = self.numbers()
+        self.assertEqual((before['ds41_slots_total'], before['ds41_active_slots']), (6, 0))
+        path, body, tokens, want = self.request(random.Random(0), 'text', False, prompt='a', most=40)
+        self.check(Answer(path, body).whole(), want, tokens, 'text', False)
+        self.assertEqual(self.numbers()['ds41_emitted_tokens_total'] - before['ds41_emitted_tokens_total'],
+                         len(want.tokens))
         self.stop()
 
     def test_each_interface(self):
@@ -532,7 +555,7 @@ class Whole(unittest.TestCase):
             path, body, tokens, want = self.request(dice, 'chat', True, prompt=turns, most=90)
             self.check(Answer(path, body).whole(), want, tokens, 'chat', True, cached=before)
             before = len(tokens) // 2
-            turns = turns + [('assistant', want.text), ('user', words(dice, 200))]
+            turns = turns + [('assistant', want.text.strip(BLANKS)), ('user', words(dice, 200))]
         # Somebody with another salt gets nothing of it.
         path, body, tokens, want = self.request(dice, 'text', False, prompt=prompt, most=5)
         self.check(Answer(path, body).whole(), want, tokens, 'text', False)
@@ -576,6 +599,7 @@ class Whole(unittest.TestCase):
         self.start()
         for path, body, status in (
             ('/v1/completions', {'prompt': 'a', 'max_tokens': 5, 'temperature': -1}, 400),
+            ('/v1/completions', {'prompt': 'a', 'max_tokens': 5, 'temperature': 1, 'top_p': 0.5}, 400),
             ('/v1/completions', {'max_tokens': 5}, 400),
             ('/v1/chat/completions', {'messages': 'none'}, 400),
             ('/v1/messages', {'messages': [], 'max_tokens': 5}, 400),
@@ -671,16 +695,6 @@ def words(dice, count):
     out = ''
     while len(out) < count: out += dice.choice(['the ', 'cat ', 'sat, ', 'über ', 'zu ', '42 ', 'no.\n', '∀x ', 'and '])
     return out[:count].strip() or 'a'
-
-
-def metrics(text):
-    """The numbers of `/metrics`."""
-    found = {}
-    for line in text.splitlines():
-        if line and not line.startswith('#'):
-            name, value = line.rsplit(' ', 1)
-            found[name] = float(value)
-    return found
 
 
 if __name__ == '__main__':
