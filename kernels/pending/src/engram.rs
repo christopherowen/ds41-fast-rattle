@@ -19,20 +19,8 @@ pub struct Heads {
 pub mod kernels {
     use super::*;
 
-    /// `rt_act_quant_mxfp8_bf16_kernel<false>` (include/ds41_tap_quant.cuh:6), in `kernels/head`: rows in fp8, with a
-    /// scale for each 32 numbers.
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(128)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
-        x.len() == codes.len(), codes.len() == 8 * scales.len(),
-    ))]
-    pub fn quantize_rows(x: &[u64], codes: DisjointSlice<u32>, scales: DisjointSlice<u8>) {
-        let _ = (launch, x, codes, scales);
-        panic!();
-    }
-
-    /// `rt_engram_gather_quant_mxfp8_kernel` (include/ds41_engram_dedup.hpp:196), in `kernels/streams`: the same for
-    /// the rows `which` of `x`, which have `groups` scales each.
+    /// `rt_engram_gather_quant_mxfp8_kernel` (include/ds41_engram_dedup.hpp:196), in `kernels/streams`:
+    /// `quantize_rows` of `kernels/head` for the rows `which` of `x`, which have `groups` scales each.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (codes.len() == 8 * scales.len()))]

@@ -35,6 +35,7 @@ type Prepared<L> = std::result::Result<L, LaunchContractError>;
 
 pub struct Kernels {
     pub core: ds41_core::Programs,
+    pub head: ds41_head::Programs,
     pub moe: ds41_moe::Programs,
     pub ring: ds41_ring::Programs,
     /// What isn't ported yet. These stop the GPU.
@@ -48,6 +49,7 @@ impl Kernels {
         let context = device.context();
         Ok(Self {
             core: ds41_core::Programs::load(context).during("load the kernels of `core`")?,
+            head: ds41_head::Programs::load(context).during("load the kernels of `head`")?,
             moe: ds41_moe::Programs::load(context).during("load the kernels of `moe`")?,
             ring: ds41_ring::Programs::load(context).during("load the kernels of `ring`")?,
             pending: ds41_pending::Programs::load(context).during("load the kernels of `pending`")?,
