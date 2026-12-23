@@ -63,6 +63,8 @@ def script(seed, small=False, lines=14):
         if r.random() < 0.15:
             out.append(f"message {r.choice([1, 200, 256, 257, 5000, 300_000])} {message}"); message += 1
         out += random_line(r, small)
+    # Exchanges that have to be cut into several pieces of 12 MiB.
+    if not small: out += [f"sparse {r.randrange(60_000, 70_000)}", f"gather {4 * r.randrange(1_600_000, 3_000_000)}"]
     return out + ["small 8"]
 
 def ring(programs, lines, seed, settings={}, trace=False, wait=240, each={}):
