@@ -1,0 +1,108 @@
+//! The bytes that wait for a client, and the times by which something has to happen.
+
+ghost { from Prim.Native.Nat use ◌<◌, ◌≤◌ };
+ghost { from Rattle.seat.specs use added, later, left, view_line };
+ghost { from native.List use drop, length };
+
+use std::vec::Vec;
+
+/// Bytes that have gone out are kept until there are so many of them.
+const KEPT: usize = 65536;
+
+/// What waits for a client.
+#[derive(Drop)]
+pub struct Line {
+    bytes: Vec<u8>,
+    /// The socket has taken so many of them.
+    sent: usize,
+    /// The client has to take some by this time, if any wait.
+    pub patience: u64,
+    /// If nothing goes out up to this time, a comment does.
+    pub alive: u64,
+    ghost some: { sent ≤ length bytes },
+}
+
+/// A time that comes so much after another one.
+#[total]
+pub fn later(now: u64, time: u64) -> u64
+    ensures { result ≡ later now time }
+    ensures after { now ≤ result }
+{
+    if u64::MAX - now < time { u64::MAX } else { now + time }
+}
+
+impl Line {
+    #[total]
+    pub fn new() -> Line
+        ensures { view_line result ≡ record { left = []; patience = 0; alive = 0; } }
+    {
+        Line { bytes: Vec::new(), sent: 0, patience: 0, alive: 0 }
+    }
+
+    /// What the socket hasn't taken.
+    #[total]
+    pub fn left(&self) -> &[u8]
+        ensures { result.now ≡ left self.now }
+    {
+        self.bytes.as_slice().split_at(self.sent).1
+    }
+
+    #[total]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ specs.is_none_left self.now }
+    {
+        self.sent == self.bytes.len()
+    }
+
+    /// Whether the client has let bytes wait too long.
+    #[total]
+    pub fn is_stuck(&self, now: u64) -> bool
+        ensures { result ≡ specs.is_stuck now (view_line self.now) }
+    {
+        !self.is_empty() && self.patience <= now
+    }
+
+    /// The socket took so many bytes.
+    #[total]
+    pub fn took(&mut self, count: usize, until: u64)
+        ensures { view_line self.new ≡ specs.took count until (view_line self.old) }
+    {
+        let left = self.bytes.len() - self.sent;
+        self.sent += if count < left { count } else { left };
+        self.patience = until;
+    }
+
+    /// Adds bytes. `write` says how long the client may take for some of them, and `alive` when there should be more.
+    #[total]
+    pub fn add(&mut self, bytes: Vec<u8>, now: u64, write: u64, alive: u64)
+        ensures { view_line self.new ≡ added now write alive bytes (view_line self.old) }
+    {
+        if bytes.is_empty() {
+            return;
+        }
+        if self.is_empty() {
+            self.patience = later(now, write);
+            self.bytes = bytes;
+            self.sent = 0;
+        } else {
+            self.shorten();
+            let mut bytes = bytes;
+            self.bytes.append(&mut bytes);
+        }
+        self.alive = later(now, alive);
+    }
+
+    /// Forgets what has gone out, if that is most of it.
+    #[total]
+    fn shorten(&mut self)
+        ensures { view_line self.new ≡ view_line self.old }
+    {
+        if self.sent < KEPT || self.sent < self.bytes.len() / 2 {
+            return;
+        }
+        let mut rest = Vec::new();
+        rest.extend_from_copies(self.left());
+        self.bytes = rest;
+        self.sent = 0;
+    }
+}
