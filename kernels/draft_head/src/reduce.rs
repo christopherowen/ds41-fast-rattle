@@ -9,7 +9,7 @@
 use crate::candidates::{Candidates, better, luck};
 use crate::network;
 use crate::noise::*;
-use crate::values::{finite, finite64, share, times};
+use crate::values::{finite, finite64, less_times, share, times, times_less64};
 use cuda_core::DeviceCopy;
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp};
 use ds41_common::put;
@@ -393,14 +393,15 @@ pub mod kernels {
         }
         if lane < TOKENS && count > 0 {
             let there = lane < count;
-            let log = times(token(if there { lane } else { count - 1 }).value as f64, by);
+            let value = token(if there { lane } else { count - 1 }).value as f64;
+            let log = times(value, by);
             let noise = if noisy && there {
                 gumbel!(random_bits!(seed, position, token(lane).token as u32))
             } else {
                 0.0
             };
             unsafe {
-                WEIGHTS[lane] = if there { exp(log - most) } else { 0.0 };
+                WEIGHTS[lane] = if there { exp(times_less64(value, by, most)) } else { 0.0 };
                 LOGITS[lane] = if there { log as f32 } else { log as f32 - 20.0 };
                 NOISE[lane] = noise;
                 SHORT_NOISE[lane] = noise as f32;
@@ -581,11 +582,11 @@ pub mod kernels {
                 let share = log.exp();
                 unsafe { (SUMS[k], SHARES[k]) = (score, share) };
                 sum += share;
-                entropy = (-share).mul_add(log, entropy);
+                entropy = less_times(entropy, share, log);
                 k += 1;
             }
             let others = clamp(1.0 - clamp(sum, 0.0, 1.0), 1e-7, 1.0);
-            let entropy = (-others).mul_add(others.ln(), entropy);
+            let entropy = less_times(entropy, others, others.ln());
             it.entropy = clamp(entropy * 0.2, 0.0, 3.0);
             it.sure = if sure >= 0.0 { sure } else { unsafe { SHARES[0] } };
             unsafe { SEEN[0] = it };

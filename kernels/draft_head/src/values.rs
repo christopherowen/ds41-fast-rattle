@@ -106,6 +106,32 @@ pub fn times_less(a: f32, b: f32, c: f32) -> f32 {
     it
 }
 
+/// `c - a * b` in the same way.
+#[inline(always)]
+pub fn less_times(c: f32, a: f32, b: f32) -> f32 {
+    let it: f32;
+    unsafe {
+        ptx_asm!(
+            "{ .reg .f32 one; mul.f32 one, %2, %3; sub.f32 %0, %1, one; }",
+            out("=f") it, in("f") c, in("f") a, in("f") b, options(register_only),
+        )
+    };
+    it
+}
+
+/// `times_less` with f64.
+#[inline(always)]
+pub fn times_less64(a: f64, b: f64, c: f64) -> f64 {
+    let it: f64;
+    unsafe {
+        ptx_asm!(
+            "{ .reg .f64 one; mul.f64 one, %1, %2; sub.f64 %0, one, %3; }",
+            out("=d") it, in("d") a, in("d") b, in("d") c, options(register_only),
+        )
+    };
+    it
+}
+
 /// `spread`: gives each of four nibbles a byte.
 #[inline(always)]
 pub fn spread(x: u32) -> u32 {

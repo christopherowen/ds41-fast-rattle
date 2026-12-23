@@ -49,12 +49,16 @@ macro_rules! ordered {
 /// -3.4e38 as `ordered` has it, a bound that no score is below.
 pub const LOWEST: i32 = (0xFF7F_C99Eu32 ^ 0x7FFF_FFFF) as i32;
 
-/// An f32 that isn't above an f64, and at most two steps below it. The C++ rounds down instead (`cvt.rm`), but any
-/// bound from below will do.
+/// The greatest f32 that isn't above an f64.
 macro_rules! below {
     ($value:expr) => {{
-        let near = $value as f32;
-        near - near.abs() * 2.4e-7
+        let value: f64 = $value;
+        let it: f32;
+        // SAFETY: it only converts a number.
+        unsafe {
+            cuda_device::ptx_asm!("cvt.rm.f32.f64 %0, %1;", out("=f") it, in("d") value, options(register_only))
+        };
+        it
     }};
 }
 
@@ -69,7 +73,8 @@ macro_rules! above {
 /// `philox_gumbel_f64_update_pruned` (include/ds41_dspark_int8_head.cuh:259): makes `token` the best one if its logit
 /// and its noise beat `$best`. `$bound` is an atomic that has the greatest score of the block, from below. Three
 /// bounds for this token's score, each closer than the one before and slower, may show that it can't win. So how many
-/// tokens get noise in f64 depends on the lanes' timing, but not which one is the best of the block.
+/// tokens get noise in f64 depends on the lanes' timing, but not which one is the best of the block. The products in
+/// the bounds round by themselves, as `ptxas` leaves them apart from the sums in the C++.
 macro_rules! consider {
     (
         $seed:expr, $position:expr, $token:expr, $logit:expr, $by:expr, $noise:expr, $bound:expr, $best:ident,
@@ -83,16 +88,32 @@ macro_rules! consider {
         }
         let finite = logit.to_bits() & 0x7F80_0000 != 0x7F80_0000;
         let prune = finite && bound > -1e37;
-        let term = logit * by as f32;
-        let most = above!(term, noise_f32 * 36.8);
+        let term = cuda_device::float::mul_rn_f32(logit, by as f32);
+        let most = above!(term, cuda_device::float::mul_rn_f32(noise_f32, 36.8));
         if !(prune && most < bound) {
-            const LN_2: f32 = std::f32::consts::LN_2;
             let bits = random_bits!($seed, $position, token);
             let high = (bits >> 28) as u32;
-            let log = cuda_device::float::lg2_approx_f32((high + 1) as f32 * (1.0 / 16_777_216.0)) * -LN_2;
-            let near = cuda_device::float::lg2_approx_f32(log).mul_add(-LN_2, 0.05);
-            let most = above!(term, noise_f32 * near);
-            let open = !(prune && high < 0xFF_0000 && most < bound);
+            let mut open = true;
+            if prune && high < 0xFF_0000 {
+                let quick = if high < 0x80_0000 {
+                    0.4
+                } else if high < 0xDE_0000 {
+                    2.0
+                } else if high < 0xFD_70A3 {
+                    4.65
+                } else {
+                    6.95
+                };
+                let most = above!(term, cuda_device::float::mul_rn_f32(noise_f32, quick));
+                open = !(most < bound);
+                if open {
+                    const LN_2: f32 = std::f32::consts::LN_2;
+                    let log = cuda_device::float::lg2_approx_f32((high + 1) as f32 * (1.0 / 16_777_216.0)) * -LN_2;
+                    let near = cuda_device::float::lg2_approx_f32(log).mul_add(-LN_2, 0.05);
+                    let most = above!(term, cuda_device::float::mul_rn_f32(noise_f32, near));
+                    open = !(most < bound);
+                }
+            }
             if open {
                 let value = if finite { logit as f64 } else { -1e300 };
                 let score = noise.mul_add(gumbel!(bits), value * by);

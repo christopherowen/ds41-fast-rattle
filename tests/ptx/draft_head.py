@@ -330,7 +330,11 @@ def markov(rng, drafts, wide, int8, vocabulary, first, depths, adapted=False, sh
     if drafts > 2: b['previous'][1:3] = -1, rows
     b['logits'][:, 5] = np.nan; b['logits'][:, 77] = np.inf; b['logits'][-1, 20:300] = 7.5
     if int8: b |= dict(int8=np.clip(np.rint(rng.normal(0, 22, (vocabulary, wide))), -128, 127).astype(np.int8), int8_scales=np.abs(floats(rng, vocabulary, -9, -5, 0)))
+    # Tokens that the head doesn't change, many of them with the same logit.
+    b['logits'][:, 300:600] = np.round(b['logits'][:, 300:600] * 2) / 2; b['head'][300:600] = 0
+    if int8: b['int8'][300:600] = 0
     if adapted: b |= dict(u=bf16(rng, (vocabulary, 16), -4, 0), h=floats(rng, (drafts, 16), -4, 0), by=np.where(np.arange(drafts) % 3 == 1, 0, floats(rng, drafts, -1, 1)).astype(np.float32))
+    if adapted: b['u'][300:600] = 0
     if scaled: b |= dict(base_scales=floats(rng, drafts, -1, 1, 0), scales=floats(rng, drafts, -1, 1, 0))
     return b
 
@@ -342,7 +346,7 @@ def slices(b, *names): return [Slice(k) if k in b else Slice(next(iter(b)), 0) f
 for rows, warps, tile, wide in ((1, 32, 32, 256), (1, 32, 32, 512), (4, 32, 32, 256), (4, 32, 32, 512), (8, 24, 32, 256), (8, 16, 32, 512), (16, 24, 16, 256)):
     for int8 in (False, True):
         @test(f'top_token{rows}{"_wide" * (wide == 512)}{"_int8" * int8}', flips=12, cases=[
-            dict(noise=1.0), dict(noise=0.4, adapted=True, scaled=True, extra=True), dict(noise=0.0, fewer=True, base_scale=0.7), dict(noise=1.0, short=not int8, fewer=True, extra=True, bare=True)])
+            dict(noise=1.0), dict(noise=0.4, adapted=True, scaled=True, extra=True), dict(noise=0.0, fewer=True, base_scale=0.7), dict(noise=1.0, short=not int8, fewer=True, extra=True, bare=True), dict(noise=1.0, vocabulary=3500 if rows == 1 else 2600)])
         def _(rng, noise, rows=rows, warps=warps, tile=tile, wide=wide, int8=int8, fewer=False, extra=False, bare=False, base_scale=1.0, first=64640, vocabulary=1501, depths=3, depth=1, parts=2, **how):
             drafts = max(1, rows - 3) if fewer else rows + 2 * (rows > 4)
             b = markov(rng, drafts, wide, int8, vocabulary, first, depths, **how) | dict(seeds=rng.integers(0, 2**64, drafts, np.uint64), positions=rng.integers(0, 2**40, drafts, np.uint64), temperatures=rng.choice([0.7, 1.3, 0.05, 0, np.inf], drafts, p=[.4, .3, .1, .1, .1]).astype(np.float32),
@@ -363,12 +367,13 @@ for most, rows, warps, tile, wide in ((12, 1, 32, 32, 256), (12, 1, 32, 32, 512)
         name = f'{"many" if most == 12 else "few"}{rows}{"_wide" * (wide == 512)}{"_int8" * int8}'
         # The tilings that all counts share have a case for each.
         counts = (4, 1, 2, 4) if most == 4 else (12, 1, 2, 4) if rows == 1 or (rows, wide) == (4, 256) else (12,) * 4
-        @test(name, flips=12, cases=[dict(count=counts[0]), dict(count=counts[1], adapted=True, scaled=True, extra=True), dict(count=counts[2], fewer=True, base_scale=0.7), dict(count=counts[3], short=not int8, fewer=True, extra=True, bare=True)])
+        @test(name, flips=12, cases=[dict(count=counts[0]), dict(count=counts[1], adapted=True, scaled=True, extra=True), dict(count=counts[2], fewer=True, base_scale=0.7), dict(count=counts[3], short=not int8, fewer=True, extra=True, bare=True), dict(count=counts[3], vocabulary=2600)])
         def _(rng, count, name=name, rows=rows, warps=warps, tile=tile, wide=wide, int8=int8, fewer=False, extra=False, bare=False, base_scale=1.0, first=64640, vocabulary=1501, depths=3, depth=1, parts=2, scaled=False, **how):
             drafts = max(1, rows - 3) if fewer else rows + 2 * (rows > 4)
             b = markov(rng, drafts, wide, int8, vocabulary, first, depths, **how) | dict(temperatures=rng.choice([0.7, 1.3, 0.05, 0, np.inf], drafts).astype(np.float32), out=junk(rng, (drafts, parts, 28), np.uint32))
             if extra: b |= dict(mixed=junk(rng, b['logits'].shape, np.float32))
             if scaled: b |= dict(base_scales=floats(rng, drafts, -1, 1, 0))
+            b['temperatures'][0] = 0.7
             if bare: del b['temperatures']
             stride, base = (2, 0) if scaled else (-1, -1); real = (2, 0) if scaled else (depths, depth); grid = (parts, -(-drafts // rows)); scale = 1.3 if scaled else 1.0
             return b, Call(f'dspark_markov_asym_lse_clean_batched_part_kernel<{rows}, {warps}, {tile}, {wide}, {count}, {flag(int8)}>', grid, warps * 32, [
@@ -386,6 +391,7 @@ def found(rng, shape, counts, by, first=0):
     it = np.zeros(shape, FOUND).reshape(-1); by = np.broadcast_to(by, shape).reshape(-1); counts = np.broadcast_to(counts, shape).reshape(-1)
     for i, one in enumerate(it):
         n = counts[i]; one['values'] = -np.inf; one['tokens'] = -1; values = np.sort(rng.normal(4, 3, n).astype(np.float32))[::-1]; values[:2] = values[:1] if n and i % 3 == 0 else values[:2]
+        if i % 7 in (0, 3): values = np.round(values * 2) / 2  # so that lists have the same values
         one['values'][:n] = values; one['tokens'][:n] = np.sort(rng.choice(2000, n, replace=False)) + 2000 * i + first
         most, total = ((values[-1] if n else 2) - 0.3) * by[i], rng.uniform(1, 40)
         one['most'], one['sum'], one['by'], one['log'] = (most, total, by[i], most + np.log(total)) if i % 5 != 4 else (-np.inf, 0, by[i], -np.inf)
@@ -398,11 +404,11 @@ def _(rng, count, parts=19, drafts=3, first=2):
     return b, Call(f'dspark_asym_lse_final_pack_kernel<{count}>', drafts, 64, ['found', 'out', drafts, parts, first]), Call('join_parts', drafts, 64, [Slice('found', drafts * parts), Slice('out', 8), drafts, parts, first, count])
 
 
-@test('best_of_rank', cases=[dict(count=12), dict(count=4), dict(count=2), dict(count=1), dict(count=12, deep=True), dict(count=12, clean=8), dict(count=4, clean=4), dict(count=2, clean=4), dict(count=1, clean=4), dict(count=12, bare=True)])
-def _(rng, count, clean=0, deep=False, bare=False, vocabulary=2000, depths=3, depth=1, first_token=64640, first=2):
+@test('best_of_rank', pairs='ptxas 13.5.79 fuses none of them in either kernel, so that ptx.py compares what runs; without noise the temperature is one, and the products are exact', cases=[dict(count=12), dict(count=4), dict(count=2), dict(count=1), dict(count=12, deep=True), dict(count=12, clean=8), dict(count=4, clean=4), dict(count=2, clean=4), dict(count=1, clean=4), dict(count=12, bare=True)])
+def _(rng, count, clean=0, deep=False, bare=False, vocabulary=5000, depths=3, depth=1, first_token=64640, first=2):
     drafts = 1 if deep else 4; rows = 1 if not deep else depths; depth = 0 if deep else depth
     b = dict(logits=floats(rng, (drafts * depths, vocabulary), -2, 4), temperatures=np.array([0.7, 1.3, 0, 0.05], np.float32)[:drafts], seeds=rng.integers(0, 2**64, drafts, np.uint64), positions=rng.integers(0, 2**40, drafts, np.uint64), out=junk(rng, (8, 28), np.uint32))
-    b['logits'][:, 5] = np.nan; b['logits'][:, 77] = np.inf; b['logits'][-2, 20:300] = 7.5
+    b['logits'][:, ::3] = np.round(b['logits'][:, ::3] * 2) / 2; b['logits'][:, 5] = np.nan; b['logits'][:, 77] = np.inf; b['logits'][-2, 20:300] = 7.5
     if bare: del b['temperatures']
     kind = f'{count}, {clean or count}, {4 if clean else 0}, {flag(deep)}'; noise = ('seeds', 'positions')
     return b, Call(f'dspark_local_asym_lse_strided_pack_kernel<{kind}>', (drafts, rows), 256, ['logits', *given(b, 'temperatures'), 'out', drafts, depths, depth, vocabulary, first_token, first, *(noise if clean else (None, None))]), \
@@ -435,7 +441,7 @@ def _(rng, ranks=4, each=60, depths=3, base_scale=1.1, scale=1.3, mailed=True, p
 def rules(shares=True, learned=True, race=False, two=False): return struct.pack('<7d4?B3xQ', 1.5, 0.2, 1.3, 1.1, 0.05, 3.5, 0.85, shares, learned, race, two, 0, 0)
 
 
-@test('choose_from_lists', flips=40, cases=[
+@test('choose_from_lists', pairs='ptxas 13.5.79 fuses none of them in either kernel, so that ptx.py compares what runs; the only one that it fuses is a product taken from 0, where it makes no difference; nothing runs those of a first list with more than 16 tokens, since a list has 12', flips=40, cases=[
     dict(), dict(step=9, sure=False), dict(ranks=1), dict(ranks=3, each=12), dict(each=12, race=True), dict(each=12, race=True, close=True), dict(each=3, race=True), dict(each=2, ranks=2),
     dict(learned=False), dict(learned=False, close=True), dict(learned=False, two=True, close=True), dict(learned=False, limit=0.9, close=True), dict(learned=False, each=12, race=True),
     dict(cold=True), dict(cold=True, each=12), dict(shares=False), dict(each=0), dict(each=1, ranks=1), dict(each=1, ranks=1, cold=True), dict(bare=True)])
@@ -596,7 +602,7 @@ def _(rng, wide, first=101, vocabulary=150, more=20):
     return b, Call('dspark_quant_mk_head_bf16_to_i8_kernel', grid, 128, ['head', len(head), first, 'out', 'scales', vocabulary, wide]), Call('shorten_head', grid, 128, [Slice('head'), Slice('out'), Slice('scales'), len(head), first, vocabulary, wide])
 
 
-@test('shorten_bytes', cases=[dict(), dict(rows=33, columns=320)])
+@test('shorten_bytes', pairs='the product of an FP4 number and a scale, which is a power of two, is exact', cases=[dict(), dict(rows=33, columns=320)])
 def _(rng, rows=64, columns=512):
     tiles = columns // 32; w = fp8(rng, (rows, columns)); w[1] = raw(rng, columns); w[2] = 0; w[3] = w[3] & 0x8F; w[4:20] = np.clip(rng.normal(0x30, 6, (16, columns)), 0, 0x7E).astype(np.uint8) ^ rng.choice([0, 0x80], (16, columns)).astype(np.uint8)
     s = scales(rng, ((rows + 31) // 32, tiles)); s[0, :6] = (0, 1, 2, 3, 254, 255); s[-1, :2] = (7, 8)
