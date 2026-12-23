@@ -1,6 +1,7 @@
 #!/bin/bash
 # In the container, in the original's tree: host_only.sh FILE.cu OUT.o compiles for the host only. The GPU's code is
-# left empty, since nothing runs it. OUT.o.ptx gets the kernels with their parameters.
+# left empty, since nothing runs it. OUT.o.ptx gets the kernels with their parameters. MORE is for the compiler, such as
+# --coverage for `lines.py`.
 set -e
 src=$1; out=$(realpath -m "$2"); name=$(basename "$src" .cu); work=$(mktemp -d)
 root=/usr/local/cuda; inc="$INC -I. -Iinclude -I$root/targets/x86_64-linux/include -isystem \
@@ -26,7 +27,7 @@ $root/nvvm/bin/cicc $fe -arch compute_121a -m64 --no-version-ident -ftz=0 -prec_
 printf '.version 9.0\n.target sm_121a\n.address_size 64\n' > $work/empty.ptx
 $root/bin/fatbinary -64 "--image3=kind=ptx,sm=121a,file=$work/empty.ptx" --embedded-fatbin=$work/k.fatbin.c
 # Unused bytes in structs are zero, or two runs would differ in them.
-gcc -std=c++17 $arch -c -x c++ -DCUDA_DOUBLE_MATH_FUNCTIONS -O1 -g1 -Wno-psabi -ftrivial-auto-var-init=zero $inc \
+gcc -std=c++17 $arch -c -x c++ -DCUDA_DOUBLE_MATH_FUNCTIONS -O1 -g1 -Wno-psabi -ftrivial-auto-var-init=zero $MORE $inc \
     -I$work $defs -m64 $work/k.cudafe1.cpp -o "$out"
 cp $work/k.cudafe1.stub.c "$out.stub.c"; cp $work/k.ptx "$out.ptx" || true
 rm -rf $work

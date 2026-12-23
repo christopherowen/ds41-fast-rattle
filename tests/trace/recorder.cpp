@@ -252,6 +252,26 @@ void run_graph(Stream* s, const Graph* graph) {
     }
 }
 
+// What a copy brings to the GPU, so that two traces with the same line had the same bytes. Buffers have other addresses
+// in each program, so of an address only the place in its buffer counts.
+std::string digest(const void* from, size_t bytes) {
+    uint64_t sum = 14695981039346656037u;
+    for (size_t at = 0; at < bytes; at += 8) {
+        uint64_t word = 0;
+        std::memcpy(&word, static_cast<const uint8_t*>(from) + at, std::min<size_t>(8, bytes - at));
+        uint64_t start;
+        size_t size;
+        int number;
+        if (word >> 40 && word >> 47 == 0 && whole(reinterpret_cast<const void*>(word), &start, &size, &number))
+            word -= start;
+        sum = (sum ^ word) * 1099511628211u;
+        sum ^= sum >> 29;
+    }
+    char text[20];
+    std::snprintf(text, sizeof text, " = %08x", static_cast<uint32_t>(sum ^ sum >> 32));
+    return text;
+}
+
 void copy(Stream* s, const char* how, void* to, const void* from, size_t bytes, bool waits) {
     // Memory that isn't a buffer is copied now, since it may be gone when a graph runs.
     std::vector<uint8_t> now;
@@ -263,7 +283,7 @@ void copy(Stream* s, const char* how, void* to, const void* from, size_t bytes, 
         std::abort();
     }
     step(s, std::string(waits ? "copy " : "copy-async ") + how + " " + at(to) + " <- " + at(from) + " "
-         + std::to_string(bytes),
+         + std::to_string(bytes) + (*how == 'h' && bytes <= kReallyCopied ? digest(from, bytes) : ""),
          [=, now = std::move(now)] {
              if (bytes > kReallyCopied) {
                  // The host must not see old bytes, so what it could read becomes zeros.

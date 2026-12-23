@@ -158,6 +158,8 @@ static const SampleParams* params(size_t count) {
 enum Head { None, Last, Tails, All };   // for which rows the next token is sampled
 struct How { uint32_t prompt = 0; Head head = All; bool logits = false; bool greedy = false; };
 static void forward(const Rows& rows, How how) {
+    // What earlier passes left here is copied too, though nobody reads it. Without it the bytes can be compared.
+    std::memset(static_cast<void*>(rt.h_dec_meta_slab_), 0, sizeof *rt.h_dec_meta_slab_);
     ForwardOutput out;
     out.lm_head_last_row_only = how.head == Last;
     out.lm_head_slice_tails_only = how.head == Tails;

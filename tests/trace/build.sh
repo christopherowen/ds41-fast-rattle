@@ -1,7 +1,8 @@
 #!/bin/bash
 # In the container: build.sh ORIG OBJ OUT builds the stand-ins and the traced original. ORIG is the tree of
 # ds41-fast. OBJ keeps `runtime.o`, which takes five minutes and is made once. OUT gets the libraries and the
-# program. With ONLY_STAND_INS=1 it makes just the libraries, which is all that the mover needs.
+# program. With ONLY_STAND_INS=1 it makes just the libraries, which is all that the mover needs. With MORE=--coverage
+# and folders of its own, the program notes which lines of ds41-fast run, for `lines.py`.
 set -e
 here=$(cd "$(dirname "$0")" && pwd); orig=$1; obj=$(realpath -m "$2"); out=$(realpath -m "$3"); root=/usr/local/cuda
 inc="-I$root/include -I$root/include/cccl"
@@ -19,5 +20,5 @@ cd "$orig"
 for f in src/pack_vmm_loader.cpp src/ds41_glp.cpp; do g++ -std=c++17 -O1 -g $defs $inc -I. -Iinclude -c $f -o \
     "$out/$(basename $f .cpp).o"; done
 INC="-I$out -I$here" "$here/host_only.sh" "$here/original.cu" "$out/original.o"
-g++ -rdynamic "$out"/{original,pack_vmm_loader,ds41_glp}.o "$obj/runtime.o" -L"$out" -l:libcuda.so.1 \
+g++ $MORE -rdynamic "$out"/{original,pack_vmm_loader,ds41_glp}.o "$obj/runtime.o" -L"$out" -l:libcuda.so.1 \
     -Wl,-rpath,"$out" -ldl -lpthread -o "$out/original"
