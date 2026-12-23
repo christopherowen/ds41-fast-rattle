@@ -450,7 +450,7 @@ impl Engine {
     /// The same if some slots have asked for fewer.
     fn draft_uneven(&mut self, slots: &[u32], count: u32, own: &[u32]) -> Result<()> {
         let of = |(&slot, &depth): (&u32, &u32)| Drafting {
-            slot, token: 1000, position: self.length(slot) as u32 - 1, depth, sample: SAMPLE,
+            slot, token: 1000, position: self.length(slot) as u32, depth, sample: SAMPLE,
         };
         let slots = slots.iter().zip(own).map(of).collect();
         self.order(Order::Draft { count, slots })?;

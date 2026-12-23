@@ -25,8 +25,9 @@ use std::collections::HashMap;
 const TAP: usize = TAPS * HIDDEN;
 /// The most rows with drafts whose keys are made before anybody knows which of them stay. `kStageRows`.
 pub const STAGED: usize = 64;
-/// How often the host can say which rows it means before it has to wait for the GPU.
-const TURNS: usize = 8;
+/// How often the host can say which rows it means before it has to wait for the GPU: twice for each 128 rows that a
+/// pass keeps, and some more.
+const TURNS: usize = 40;
 
 /// What a slot's window has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

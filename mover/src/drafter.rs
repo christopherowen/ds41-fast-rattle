@@ -20,7 +20,7 @@ use crate::kernels::On;
 use crate::model::{VOCABULARY, WINDOW};
 use crate::mover::Loaded;
 use crate::orders::{Answer, Drafting, Drafts, Guess};
-use crate::pass::Pass;
+use crate::pass::{FEW, Pass};
 use crate::slots::{Slots, TAPPED};
 use crate::weights::Weights;
 use crate::work::{SLOTS, Work};
@@ -209,28 +209,37 @@ pub fn stage(all: &mut Loaded, work: &Work) -> Result<()> {
 
 /// The same for the last 128 rows of each prompt in a pass. If a prompt is alone, the last layers may have had fewer
 /// than its rows in this pass: `kept` of them. If `later`, the pass has chosen tokens, which shouldn't wait for this.
-/// Then it only notes the rows, and `catch_up` does it. `defer_dspark_window_from_batch`.
+/// Then it only notes the rows, and `catch_up` does it. `commit_batched_prefill_dspark_window_locked` in the engine, and
+/// `defer_dspark_window_from_batch`.
 pub fn seed_prompts(all: &mut Loaded, work: &Work, kept: usize, later: bool) -> Result<()> {
     let rows = work.rows();
     check!(0 < kept && kept <= WINDOW.min(rows), "the last {kept} of {rows} rows");
     let (window, mut tools, slots, _) = windows(all)?;
-    window.note_tail(rows_of(work).skip(rows - kept));
-    // Those of the prompts that are longer than that, or end before. They were kept with the other rows of the pass, of
-    // which there is room for so many.
-    let mut first = 0;
-    for part in &work.parts {
-        let end = (first + part.len()).min(TAPPED);
-        let start = first.max(end.saturating_sub(WINDOW));
-        if start < end.min(rows - kept) {
-            let row = |row: usize| (Row { slot: part.slot, position: part.from + (row - first) as u32 }, row as u32);
-            window.note((start..end).map(row));
-        }
-        first += part.len();
-    }
+    // The last rows of the pass have a place of their own. If several prompts with more than a few rows get tokens,
+    // ds41-fast doesn't use it.
+    let tail = if work.parts.len() > 1 && later && rows > FEW { rows } else { rows - kept };
+    window.note_tail(rows_of(work).skip(tail));
+    window.note(before_tail(work, tail).into_iter());
     if !later {
         window.catch_up(&mut tools, slots)?;
     }
     Ok(())
+}
+
+/// The last 128 rows of each prompt that has some of them before row `tail`, with their places in the pass, which keeps
+/// so many of its rows. A prompt that is alone has all of them behind that.
+fn before_tail(work: &Work, tail: usize) -> Vec<(Row, u32)> {
+    let (mut all, mut first) = (Vec::new(), 0);
+    for part in &work.parts {
+        let (begin, end) = (first, first + part.len());
+        first = end;
+        let start = begin.max(end.saturating_sub(WINDOW));
+        if work.parts.len() > 1 && start < tail && end <= TAPPED {
+            let row = |place: usize| Row { slot: part.slot, position: part.from + (place - begin) as u32 };
+            all.extend((start..end).map(|place| (row(place), place as u32)));
+        }
+    }
+    all
 }
 
 /// Does what `seed_prompts` and `take_rows` have put off. It comes before the next pass, as that has rows of its own,
@@ -294,6 +303,37 @@ mod tests {
             third_p: 0.0625,
             zeros: [0; 2],
         }
+    }
+
+    /// The slots, the first and the last position and place of each run of rows.
+    fn before(prompts: &[(u32, usize)], tail: usize) -> Vec<(u32, u32, u32, u32, u32)> {
+        let part = |&(slot, rows): &(u32, usize)| crate::work::Rows {
+            slot, from: 7, tokens: vec![1; rows], drafts: Vec::new(), tables: Default::default(), same: [0; 4],
+        };
+        let work = Work { copies: Vec::new(), kind: 1, from: 0, to: 40, parts: prompts.iter().map(part).collect() };
+        let rows = before_tail(&work, tail);
+        let runs = rows.chunk_by(|a, b| a.0.slot == b.0.slot && a.1 + 1 == b.1);
+        runs.map(|run| {
+            let (first, last) = (run[0], run[run.len() - 1]);
+            (first.0.slot, first.0.position, last.0.position, first.1, last.1)
+        }).collect()
+    }
+
+    #[test]
+    fn a_prompt_that_is_alone_has_all_its_last_rows_at_the_end() {
+        for rows in [1, 128, 2048, 5000] {
+            assert!(before(&[(3, rows)], rows - WINDOW.min(rows)).is_empty(), "{rows} rows");
+        }
+    }
+
+    #[test]
+    fn each_prompt_of_a_pass_gives_its_last_rows() {
+        let two = [(3, 300), (5, 40)];
+        assert_eq!(before(&two, 340), [(3, 179, 306, 172, 299), (5, 7, 46, 300, 339)]);
+        // The second one is all in the tail, and the first one only in part.
+        assert_eq!(before(&two, 212), [(3, 179, 306, 172, 299)]);
+        // Nobody keeps the rows past 2048.
+        assert_eq!(before(&[(3, 300), (5, 1800)], 2100), [(3, 179, 306, 172, 299)]);
     }
 
     #[test]
