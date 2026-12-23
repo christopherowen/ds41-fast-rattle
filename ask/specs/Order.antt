@@ -10,6 +10,7 @@ from native.Bool use eqb
 from native.List use length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
 
 -- The last place of a call's name.
 abbrev pub last_place : (id : List ℕ) → List (List ℕ) → Option ℕ
@@ -83,6 +84,20 @@ abbrev pub ordered_messages : (ids : List (List ℕ)) → List Message → List 
 ordered_messages _ [] = []
 ordered_messages ids (m ∷ rest) =
     cond (has_calls m) (m ∷ ordered_messages m.call_ids rest) (ordered_message ids m ∷ ordered_messages ids rest)
+
+abbrev pub count_of : (is : Block → Bool) → List Block → ℕ
+count_of _ [] = 0
+count_of is (block ∷ rest) = cond (is block) 1 0 + count_of is rest
+
+-- Whatever one counts, there are as many. So nothing is lost, and nothing comes twice.
+abbrev pub SameBlocks : (one other : List Block) → Type 0
+SameBlocks one other = (is : Block → Bool) → count_of is one ≡ count_of is other
+
+abbrev pub AllKept : (before after : List Message) → Type 0
+AllKept [] [] = ⊤
+AllKept (m ∷ before) (n ∷ after) = SameBlocks m.blocks n.blocks × (m.role ≡ n.role) × AllKept before after
+AllKept [] (_ ∷ _) = ⊥
+AllKept (_ ∷ _) [] = ⊥
 
 -- ---- Pictures
 

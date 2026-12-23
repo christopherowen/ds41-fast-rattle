@@ -1,0 +1,8 @@
+//! The images of earlier requests: their features, so that the same image isn't encoded again, and which rows of an
+//! earlier prompt a new one may use if images lie in them.
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod cache;
+pub mod key;
+pub mod prefix_image;

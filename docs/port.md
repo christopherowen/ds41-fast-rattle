@@ -24,8 +24,8 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 4 | Admission, accept, rollback and prefix reuse, with Layer-20 checkpoints | `14_c_api.cuh`, `ds41_sched.hpp`, `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, the plans of Layer-20 checkpoints, slots that still run, and the vote of the ranks. `store` has the memory of Layer-20 checkpoints. `admit` has what a request falls back to when a plan can't be used, and what is evicted for it. `serve` ends a cancelled request and keeps its pages. `turn` and `serve` have requests that wait for a running one. Left: which checkpoints of a cancelled slot stay exact. `accept` takes draft tokens that the model gives too. Left: block verify, which accepts by chance, and grammars |
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `rdma_direct4.cpp`, `06_cluster_mesh.cuh`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `rounds` has which bytes go from which rank to which, and `mover-ring` sends them. `reads` has how the Engram reads are cut up, filled up and counted, and `mover-disk` makes them, reads and writes the KV files, and keeps the disk awake. `shelf` has the directory of the file with parked conversations, and every step that changes it. `label` has the file's bytes, and `recall` chooses the records, says what to read when, and how the ranks agree. For these the originals are `ds41_nvme_kv_store.hpp`, `ds41_nvme_kv_tier.hpp` and `10b_nvme_kv.cuh`. Left: the process that moves the pages of parked conversations, what the ranks tell each other when they start, and a run on real cards and disks |
-| 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 251 of the 614 that ds41-fast launches: all of the ring's, the LM head's, the vision's, the drafter's body's and those of a slot's state, and a part of the streams'. Those that [nothing launches](ds41-fast-bugs.md#kernels-that-nothing-launches) stay out |
-| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. `replies` keeps earlier answers with their conversations. `gauges` writes `/metrics`. `http` reads requests and writes responses and events, `json` reads and writes their bodies, and `decimal` the numbers in them. `chat` makes the prompt of a conversation, and `tokens` turns text into tokens and back. Left: see below |
+| 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 577 of the 612 that ds41-fast can reach. What is left is 34 of the MoE's, and one of the drafter's that does nothing. Those that [nothing launches](ds41-fast-bugs.md#kernels-that-nothing-launches) stay out |
+| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. `replies` keeps earlier answers with their conversations. `gauges` writes `/metrics`. `http` reads requests and writes responses and events, `json` reads and writes their bodies, and `decimal` the numbers in them. `ask` says what a request asks for. `chat` makes the prompt of a conversation, and `tokens` turns text into tokens and back. Left: see below |
 
 ## What `serve` ties together, and what it assumes
 
@@ -59,6 +59,8 @@ Not in it yet:
   same. `plan` makes the groups of the prompts.
 - Values of tool parameters that aren't text. `answers` leaves them to a trait, `Tidy`, which the package that reads JSON
   has to give. The calls of custom tools in `/v1/responses` need that reader too, so they are left.
+- Images. `images` plans their patches, `gallery` says which features are kept and which rows can be used again, and the
+  program `pictures` makes the numbers that the model reads. Nothing calls them yet.
 - How a message gets to the other ranks. `wire` has the formats and the order, and the sockets are left.
 
 ## Where it differs from the C++ on purpose
@@ -100,6 +102,29 @@ Not in it yet:
   columns after 3,840 or 4,096. Nothing on the default path asks for them.
 - **`mover-ring` and `mover-disk`** have lists of their own: [the ring](../mover-ring/README.md) and
   [the disk](../mover-disk/README.md).
+- **`images`, exact numbers.** The original plans the patches with `f64`. `images` computes each step's `f64` with whole
+  numbers, so the plan is the same for every size.
+- **`images`, the size of a file.** It is read from the header, before any pixel. A file that is wrong further on still
+  gets a size, and `pictures` refuses it later. The original also looks at what stands before the pixels, such as the
+  tables.
+- **`images`, parts before the size.** There may be 1000 of them. The original has no such limit.
+- **`images`, a side over 16384 pixels.** The reason is always that the image is too large. For some PNGs the original
+  says that the header is wrong.
+- **`pictures`, a process.** The original decodes in the threads of its requests, two at a time. Here a process of its
+  own does that, one at a time, and the engine doesn't wait for it.
+- **`pictures`, a color past the palette of a PNG.** It is black. The original takes whatever is in memory there.
+- **`pictures`, a JPEG table with all 256 codes of at most 9 bits.** The file is refused. The original ends the whole
+  server.
+- **`pictures`, a PNG of many empty blocks.** The fixed codes are made once. The original makes them for each block, so
+  one file can keep it busy for two minutes.
+- **`gallery`, features have numbers.** The mover has their bytes. The original holds a pointer for as long as a request
+  uses them. Here a number is good until a call says to forget it.
+- **`gallery`, when bytes go.** After every call that adds an image, no more are held than the memory allows, also if
+  that image has no features or they aren't kept. In the original that can take two seconds more.
+- **`gallery`, an image without a source.** There is none. The original has a key of 32 zeros for it, which equals
+  nothing.
+- **`gallery`, how rows after a checkpoint are cut.** As in `resume`, the second way is half of the rest and a whole
+  chunk.
 - **`kernels`, an image's rows.** `place_image` gets for each row of the chunk its row of the image. The C++ has the list
   the other way round, and two blocks would write the same row if it named one twice.
 - **`cut`, whole microseconds.** The C++ counts in fractions of milliseconds. The costs differ by less than 0.01 ms.
@@ -195,6 +220,12 @@ Not in it yet:
 - **`chat`, answers of tools in answers of tools.** They are one flat list with a mark where one begins and ends, so
   nothing here calls itself.
 - **`chat`, what is wrong with a message.** The error has the place of the message. The server has a text without it.
+- **`ask`, numbers of more than 1100 digits.** As a parameter they aren't a finite number. In the text for the model they stay
+  as they are, and the original rounds them.
+- **`ask`, an `f32`.** `temperature` and `top_p` are the nearest ones to the text, as in `decimal`.
+- **`ask`, pictures.** They are only taken out of the request here. Whoever makes the pixels counts their tokens then, and
+  says if a file is broken. So with two mistakes in a request, the answer may name the other one.
+- **`ask`, the seed.** If the request has none, the answer is that it has none, and the caller draws one.
 
 ## What Rattle and its ARM64 backend still lack for this
 
@@ -217,7 +248,7 @@ Not in it yet:
    of one block, `verify` and the tests that are there are enough. Anything else, such as a counter or a flag between
    blocks, a fence, or a word for the CPU, needs a test of its own, and one with a part taken away that then fails.
 4. The port follows upstream's `main`. After an update, compare the C++ files in the table above, and port any change
-   to code that is already here.
+   to code that is already here. v0.16.0 (`6517c77`), which adds clusters of three nodes, isn't ported yet.
 5. A kernel states its block and its buffers' lengths in `launch_contract`, so the host checks each launch, and no
    launch is `unsafe`. Where Lean can follow the kernel, `verify` proves its accesses and removes the bounds checks.
    With our fork it also proves that lanes meet: at a barrier even in a loop, and at each shuffle, vote and reduction.

@@ -221,7 +221,7 @@ from_running-returns-else-job-clause-is it =
       it.memory-in-Later.range-invariant.sound it.memory-in-Later.ensures.value
       it.ranges.engine-invariant.sane it.in-Later.field-0.donor
       (ap (λ all. get_elem? all it.in-Later.field-0.donor) (sym it.active-slot.ensures.value) ∙ it.element-value.is)
-      (sym it.job-job.ensures.value ∙ it.in-None.is))
+      (sym it.job-job.ensures.is ∙ it.in-None.is))
 
 pub from_running-returns-clause-is : goal.from_running-returns-clause-is-goal
 from_running-returns-clause-is it =
@@ -244,7 +244,7 @@ from_running-returns-clause-is it =
               ∙ slot-is way.active-slot.result.now offer.donor way.element-value.is in
           let held = held_by way.element-value.value.slot engine in
           let job : id_of (job_of way.element-value.value.slot engine) ≡ way.in-Some.field-0.id =
-            ap id_of (sym way.job-job.ensures.value ∙ way.in-Some.is) in
+            ap id_of (sym way.job-job.ensures.is ∙ way.in-Some.is) in
           let kept : max_of offer.plan.kept (held + 1) ≡ way.if-kept-held.kept = elim way.if-kept-held.branch [
               | inl more ↦ elim (which (ltb offer.plan.kept (held + 1))) [
                   | inl less ↦

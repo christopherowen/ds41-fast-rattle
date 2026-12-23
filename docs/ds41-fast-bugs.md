@@ -1,40 +1,53 @@
 # Bugs found in ds41-fast
 
-What the port found in the original's C++, at `6ada186` (v0.15.0), and one that it missed. A place in the code is a file
-and a line of that commit, or from 15 on, of `d29e908`. Up to `d29e908`, upstream has fixed 13 and none of the others. Add an entry when you find
-something, and say how you know. When upstream fixes one, name the commit here and keep the entry.
-Kernels that nothing launches have [a list of their own](#kernels-that-nothing-launches).
+What the port found in the original's code, and one bug that it missed. A place is a file and a line: of `6ada186` (v0.15.0) in
+entries 1 to 14, and of `d29e908` from 15 on. All entries were compared with v0.16.0 (`6517c77`) by reading, on 2026-12-23. It
+fixes 1 and 3 to 13, and most of that is in `f3b6f71`. Add an entry when you find something, and say how you know. When upstream
+fixes one, name the commit here and keep the entry. Kernels that nothing launches have
+[a list of their own](#kernels-that-nothing-launches), which is of `d29e908`.
 
 - **Confirmed**: a test shows the wrong behaviour in the original code.
 - **Read**: it follows from the code, and nobody has run it.
 - **Reachable** says if the engine itself can get there. A decoder that accepts nonsense isn't a live bug as long as
   only its own encoder writes to it.
 
-| | What | Effect | How sure | Reachable |
-| ---: | :--- | :--- | :--- | :--- |
-| 1 | [Some long continuations are refused](#1-some-long-continuations-are-refused) | Slower, never wrong | Confirmed | Yes, for long prompts. Rarely with the default chunk |
-| 2 | [Each rank picks its chunk size alone](#2-each-rank-picks-its-chunk-size-alone) | The cluster doesn't start | Read | Yes, if free memory differs between the nodes |
-| 3 | [A failed append keeps pages](#3-a-failed-append-keeps-pages) | Pages are out of use for a while | Confirmed for the pool | Not traced |
-| 4 | [A worker doesn't check slot numbers](#4-a-worker-doesnt-check-slot-numbers) | Depends on who uses the slot | Read | Only with a damaged or foreign message |
-| 5 | [The inline trailer ignores unknown flags](#5-the-inline-trailer-ignores-unknown-flags) | A new flag is lost without an error | Read | Only with a mixed build, which the startup check may catch |
-| 6 | [Bytes after a command are ignored](#6-bytes-after-a-command-are-ignored) | A wrong length isn't noticed there | Read | Only with a damaged or foreign message |
-| 7 | [A draft command can announce a mask that it doesn't send](#7-a-draft-command-can-announce-a-mask-that-it-doesnt-send) | The worker stops | Read | No, the only caller sends it |
-| 8 | [The last block may miss what the others wrote](#8-the-last-block-may-miss-what-the-others-wrote) | A row could be computed from old values, without an error | Read. Two model checkers allow it, and nobody has seen it on a GPU | Yes, in normal decoding |
-| 9 | [Lanes write to a send buffer after a vote](#9-lanes-write-to-a-send-buffer-after-a-vote) | The card could send zeros in place of old data | Read. A model checker allows it, and nobody has seen it on a GPU | Yes, in a sharded prefill whose rows aren't a multiple of 4 |
-| 10 | [A wave flag comes from a relaxed counter](#10-a-wave-flag-comes-from-a-relaxed-counter) | A reader could miss a part of the wave | Read. Two model checkers allow it | No, only tests use the flag |
-| 11 | [The shutdown can overtake earlier commands](#11-the-shutdown-can-overtake-earlier-commands) | Some ranks keep the last conversations on disk and others don't | Read | Yes, but unlikely |
-| 12 | [A long prompt stops later than it could](#12-a-long-prompt-stops-later-than-it-could) | The next tokens of the other requests are late, never wrong | Confirmed | Yes, when another long prompt waits, or if a chunk runs more than one layer at a time |
-| 13 | [A long command doesn't fit in sparknet's ring](#13-a-long-command-doesnt-fit-in-sparknets-ring) | The engine stops until it is restarted | Reported by a user, and fixed upstream | Yes, with sparknet, when a command has 113 to 9,101 rows |
-| 14 | [Two kernels overwrite a sum that others may still read](#14-two-kernels-overwrite-a-sum-that-others-may-still-read) | None | Confirmed: the race detector reports it | Yes, while the INT8 head is built |
-| 15 | [A dropped conversation is erased while it still counts](#15-a-dropped-conversation-is-erased-while-it-still-counts) | After a crash the file offers a conversation whose data is zeros | Confirmed, with the original's own crash hook | Yes, with `DS41_NVME_KV` |
-| 16 | [An entry that can't be read counts as free](#16-an-entry-that-cant-be-read-counts-as-free) | Later it may point to the data of another conversation | Confirmed | Yes, with `DS41_NVME_KV`, after a read error |
-| 17 | [A failed sync forgets which entries to clear](#17-a-failed-sync-forgets-which-entries-to-clear) | As in 15 | Confirmed | Yes, with `DS41_NVME_KV`, after a failed sync |
-| 18 | [A failed wipe leaves data that nothing erases](#18-a-failed-wipe-leaves-data-that-nothing-erases) | Conversations stay on the disk | Confirmed | Yes, with `DS41_NVME_KV`, if the wipe can't read or write the file |
-| 19 | [The search on the disk ignores short continuations](#19-the-search-on-the-disk-ignores-short-continuations) | Slower, never wrong | Confirmed | Yes, with `DS41_NVME_KV` |
-| 20 | [A rank that stops during the setup leaves the others waiting](#20-a-rank-that-stops-during-the-setup-leaves-the-others-waiting) | The other ranks hang until somebody stops them | Confirmed on a stand-in for the network cards | Yes, if a rank ends while the links are set up |
-| 21 | [Two faults of the ring make a third](#21-two-faults-of-the-ring-make-a-third) | The log names a fault that didn't happen | Confirmed on the same stand-in | Yes, after a failure in the ring |
-| 22 | [Reads that hang are never cancelled](#22-reads-that-hang-are-never-cancelled) | The Engram reader and its buffer are lost after one stuck read | Confirmed on a stand-in for the kernel | Yes, if the disk doesn't answer in time |
-| 23 | [A bad score in an image leaves old values](#23-a-bad-score-in-an-image-leaves-old-values) | A row of an image keeps what an earlier layer left there | Read | Only after a number that isn't one, and only if the image runs on one rank |
+| | What | Effect | How sure | Reachable | Upstream |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| 1 | [Some long continuations are refused](#1-some-long-continuations-are-refused) | Slower, never wrong | Confirmed | Yes, for long prompts. Rarely with the default chunk | Fixed in v0.16.0 |
+| 2 | [Each rank picks its chunk size alone](#2-each-rank-picks-its-chunk-size-alone) | The cluster doesn't start | Read | Yes, if free memory differs between the nodes | Open. v0.16.0 says in both messages what to look at |
+| 3 | [A failed append keeps pages](#3-a-failed-append-keeps-pages) | Pages are out of use for a while | Confirmed for the pool | Not traced | Fixed in v0.16.0 |
+| 4 | [A worker doesn't check slot numbers](#4-a-worker-doesnt-check-slot-numbers) | Depends on who uses the slot | Read | Only with a damaged or foreign message | Fixed in v0.16.0 |
+| 5 | [The inline trailer ignores unknown flags](#5-the-inline-trailer-ignores-unknown-flags) | A new flag is lost without an error | Read | Only with a mixed build, which the startup check may catch | Fixed in v0.16.0 |
+| 6 | [Bytes after a command are ignored](#6-bytes-after-a-command-are-ignored) | A wrong length isn't noticed there | Read | Only with a damaged or foreign message | Fixed in v0.16.0 |
+| 7 | [A draft command can announce a mask that it doesn't send](#7-a-draft-command-can-announce-a-mask-that-it-doesnt-send) | The worker stops | Read | No, the only caller sends it | Fixed in v0.16.0 |
+| 8 | [The last block may miss what the others wrote](#8-the-last-block-may-miss-what-the-others-wrote) | A row could be computed from old values, without an error | Read. Two model checkers allow it, and nobody has seen it on a GPU | Yes, in normal decoding | Fixed in v0.16.0 |
+| 9 | [Lanes write to a send buffer after a vote](#9-lanes-write-to-a-send-buffer-after-a-vote) | The card could send zeros in place of old data | Read. A model checker allows it, and nobody has seen it on a GPU | Yes, in a sharded prefill whose rows aren't a multiple of 4 | Fixed in v0.16.0 |
+| 10 | [A wave flag comes from a relaxed counter](#10-a-wave-flag-comes-from-a-relaxed-counter) | A reader could miss a part of the wave | Read. Two model checkers allow it | No, only tests use the flag | Fixed in v0.16.0 |
+| 11 | [The shutdown can overtake earlier commands](#11-the-shutdown-can-overtake-earlier-commands) | Some ranks keep the last conversations on disk and others don't | Read | Yes, but unlikely | Fixed in v0.16.0 |
+| 12 | [A long prompt stops later than it could](#12-a-long-prompt-stops-later-than-it-could) | The next tokens of the other requests are late, never wrong | Confirmed | Yes, when another long prompt waits, or if a chunk runs more than one layer at a time | Fixed in v0.16.0 |
+| 13 | [A long command doesn't fit in sparknet's ring](#13-a-long-command-doesnt-fit-in-sparknets-ring) | The engine stops until it is restarted | Reported by a user | Yes, with sparknet, when a command has 113 to 9,101 rows | Fixed in v0.16.0 |
+| 14 | [Two kernels overwrite a sum that others may still read](#14-two-kernels-overwrite-a-sum-that-others-may-still-read) | None | Confirmed: the race detector reports it | Yes, while the INT8 head is built | Open |
+| 15 | [A dropped conversation is erased while it still counts](#15-a-dropped-conversation-is-erased-while-it-still-counts) | After a crash the file offers a conversation whose data is zeros | Confirmed, with the original's own crash hook | Yes, with `DS41_NVME_KV` | Open |
+| 16 | [An entry that can't be read counts as free](#16-an-entry-that-cant-be-read-counts-as-free) | Later it may point to the data of another conversation | Confirmed | Yes, with `DS41_NVME_KV`, after a read error | Open |
+| 17 | [A failed sync forgets which entries to clear](#17-a-failed-sync-forgets-which-entries-to-clear) | As in 15 | Confirmed | Yes, with `DS41_NVME_KV`, after a failed sync | Open |
+| 18 | [A failed wipe leaves data that nothing erases](#18-a-failed-wipe-leaves-data-that-nothing-erases) | Conversations stay on the disk | Confirmed | Yes, with `DS41_NVME_KV`, if the wipe can't read or write the file | Open |
+| 19 | [The search on the disk ignores short continuations](#19-the-search-on-the-disk-ignores-short-continuations) | Slower, never wrong | Confirmed | Yes, with `DS41_NVME_KV` | Open |
+| 20 | [A rank that stops during the setup leaves the others waiting](#20-a-rank-that-stops-during-the-setup-leaves-the-others-waiting) | The other ranks hang until somebody stops them | Confirmed on a stand-in for the network cards | Yes, if a rank ends while the links are set up | Open |
+| 21 | [Two faults of the ring make a third](#21-two-faults-of-the-ring-make-a-third) | The log names a fault that didn't happen | Confirmed on the same stand-in | Yes, after a failure in the ring | Open |
+| 22 | [Reads that hang are never cancelled](#22-reads-that-hang-are-never-cancelled) | The Engram reader and its buffer are lost after one stuck read | Confirmed on a stand-in for the kernel | Yes, if the disk doesn't answer in time | Open |
+| 23 | [A bad score in an image leaves old values](#23-a-bad-score-in-an-image-leaves-old-values) | A row of an image keeps what an earlier layer left there | Read | Only after a number that isn't one, and only if the image runs on one rank | Open |
+| 24 | [The drafter's head ignores the scale of each draft](#24-the-drafters-head-ignores-the-scale-of-each-draft) | Worse drafts, never wrong | Read | Only with `DS41_DSPARK_FAST_P17F=0` | Open |
+| 25 | [Shared arrays may be misaligned](#25-shared-arrays-may-be-misaligned) | The GPU stops with an error | Read | Yes, if the compiler places them so. All but one only with a causal refiner | Open |
+| 26 | [A merge whose result isn't a token gives other bytes](#26-a-merge-whose-result-isnt-a-token-gives-other-bytes) | Wrong tokens | Read | Only with an odd `tokenizer.json` | Open |
+| 27 | [An image in a reminder is refused for the wrong reason](#27-an-image-in-a-reminder-is-refused-for-the-wrong-reason) | A confusing message | Read | Yes | Open |
+| 28 | [A search for keys can read a counter too late](#28-a-search-for-keys-can-read-a-counter-too-late) | A row looks at the wrong keys, without an error | Confirmed: the race detector reports it, and one order of the threads gives wrong keys. Nobody has seen it on a GPU | Yes, when one pass has rows of several prompts | Open |
+| 29 | [The merge of a split search counts wrong](#29-the-merge-of-a-split-search-counts-wrong) | As in 28 | Confirmed in an interpreter: wrong keys | Only with `DS41_LONGCTX_OPT=0` | Open |
+| 30 | [The same broken call is failed or incomplete](#30-the-same-broken-call-is-failed-or-incomplete) | `/v1/responses` gives another status and another error | Confirmed | Yes | Open |
+| 31 | [A small JPEG stops the server](#31-a-small-jpeg-stops-the-server) | The process ends, with all its requests | Confirmed | Yes, for anybody who may send an image | Open |
+| 32 | [Some images are decoded with old memory](#32-some-images-are-decoded-with-old-memory) | Colors are random | Confirmed | Yes, with a damaged PNG | Open |
+| 33 | [A PNG can keep a decoder busy for minutes](#33-a-png-can-keep-a-decoder-busy-for-minutes) | Other images wait | Confirmed | Yes, with a PNG made for it | Open |
+| 34 | [Tools in a developer message vanish](#34-tools-in-a-developer-message-vanish) | The model doesn't know the tools | Read | Yes, with `tools` inside of a message | Open |
+| 35 | [Small ones](#35-small-ones) | Little | Read, but for one | Some, see there | One fixed, the others open |
 
 ## 1. Some long continuations are refused
 
@@ -50,6 +63,8 @@ Found by `tests/resume_diff.cpp`: in 80,000 rounds, `resume` allows 5,268 checkp
 A fix: give the first chunk half of a whole chunk and the rest, rounded up. `resume/src/checkpoint.rt` does that, and
 it is proved that no first chunk works with as few chunks where that one doesn't.
 
+**Fixed** in `f3b6f71` (v0.16.0), with that first chunk.
+
 ## 2. Each rank picks its chunk size alone
 
 `src/engine/14_c_api.cuh:484`. With more than 8192 rows in a chunk, which is the default, each rank reads its own
@@ -58,6 +73,9 @@ at startup (`:1003`), so if one node goes down and another doesn't, the cluster 
 (`include/ds41_startup_agree.hpp:478`) names a digest, and not the chunk size.
 
 A fix: agree on the least chunk size of all ranks first, or name the setting in the refusal.
+
+**Open.** Since `f3b6f71` (v0.16.0), the warning of the rank that goes down and the refusal both say that this may be the reason.
+The cluster still doesn't start.
 
 ## 3. A failed append keeps pages
 
@@ -71,24 +89,37 @@ aren't empty although its length is 0 (`:1510`). A reset frees them.
 Found by `tests/slots_diff.cu`. Not traced: what the engine does with the slot after the error. If it always resets the
 slot, nothing is lost.
 
+**Fixed** in `f3b6f71` (v0.16.0). All callers now give the pages and the counts of the earlier tables back
+(`ensure_compressed_capacity_all_sources`, and lists of what to undo in the two passes).
+
 ## 4. A worker doesn't check slot numbers
 
 `src/engine/06_cluster_mesh.cuh:3302`, `:3327` and after. The worker checks how many slots a command has, and not that
 each is below `kMaxSlots`. `truncate_slot` checks again. The other users weren't traced.
+
+**Fixed** in `f3b6f71` (v0.16.0). Each command that names a slot is refused if the slot is out of range. `CMD_NVME_KV` is still
+tested only where it is carried out, which is enough.
 
 ## 5. The inline trailer ignores unknown flags
 
 `include/ds41_ctrl_fastpath.hpp:740`, `read_inline_trailer`. It looks at one bit of `flags`. It also passes on the
 slots of the items unchecked, as in 4.
 
+**Fixed** in `f3b6f71` (v0.16.0). Unknown flags are refused, and so are slots out of range.
+
 ## 6. Bytes after a command are ignored
 
 `src/engine/06_cluster_mesh.cuh`. Only `CMD_SAMPLE_FROM_HIDDEN_BATCH` (`:3302`) tests that nothing is left after it.
+
+**Fixed** in `f3b6f71` (v0.16.0) for commands over RDMA. Over TCP there is no length to compare with, and extra bytes would be
+refused as the start of the next command.
 
 ## 7. A draft command can announce a mask that it doesn't send
 
 `src/engine/06_cluster_mesh.cuh:2315`. The flags say "enabled, some allowed, not all" even if the list of masked slots
 is null, and then the list isn't sent. The worker reads it all the same (`:3414`) and gives up.
+
+**Fixed** in `f3b6f71` (v0.16.0). Rank 0 refuses to send it.
 
 ## 8. The last block may miss what the others wrote
 
@@ -108,6 +139,9 @@ the same way after a relaxed `atomicInc`. So this is a promise that is missing, 
 A fix: `last_arrival()` in all of them. `tests/litmus` has the pattern as it is (`01-counter-relaxed`, possible) and
 with the fix (`01-counter-acqrel`, never).
 
+**Fixed** in `f3b6f71` (v0.16.0), in all of these places. The new `ds41::prim::last_arrival_gpu` counts with `acq_rel`. The relaxed
+counters that are left only hand out work, reset themselves, or have a fence on both sides.
+
 ## 9. Lanes write to a send buffer after a vote
 
 `include/ds41_gpu_direct_ring.hpp:2588` and `include/ds41_prefill_w2_cdfp16_cuda.cuh:349`. Lane 0 waits until the card
@@ -118,6 +152,8 @@ would have to finish a store before the vote that decides on it, which is unlike
 A fix: `__syncwarp()` before `ds41_ring_wait_send_credit_warp_device` returns. The other callers have a barrier, or
 only lane 0 writes. Tests: `08-send-credit-vote-only` and `08-send-credit`.
 
+**Fixed** in `f3b6f71` (v0.16.0), with that barrier. The ways out without one only return "no", and then nobody writes.
+
 ## 10. A wave flag comes from a relaxed counter
 
 `include/ds41_z2b_mxfp8_cuda.cuh:724` and `include/ds41_wormhole_roce.cuh:223`. As in 8, and here the last block also
@@ -125,6 +161,8 @@ sets a flag for another kernel that is already running. Its `st.release.gpu` onl
 needn't be what the others wrote. The engine passes no flag there (`src/runtime/26_moe.cuh:2215`).
 
 Test: `02-last-sets-flag-relaxed`.
+
+**Fixed** in `f3b6f71` (v0.16.0), as 8.
 
 ## 11. The shutdown can overtake earlier commands
 
@@ -137,6 +175,8 @@ Rank 0 waits until the card has sent the RDMA commands, and workers look at RDMA
 restore votes, so a record that only some ranks have costs time and gives no wrong output.
 
 A fix: send it as all other commands are sent, with `force_tcp`.
+
+**Fixed** in `f3b6f71` (v0.16.0), with `force_tcp` and a limit of 5 seconds. If that fails, it sends the command as before.
 
 ## 12. A long prompt stops later than it could
 
@@ -152,13 +192,15 @@ costs and times, the C++ made 8,570 too late in this way, by up to 248 ms. With 
 A fix: move on only the stop that the chunk makes by itself, and take the deadline's stop back to 13 if that is still
 ahead.
 
+**Fixed** in `f3b6f71` (v0.16.0), in this way.
+
 ## 13. A long command doesn't fit in sparknet's ring
 
 `include/ds41_ctrl_fastpath.hpp:593`, `plan_ctrl_send`. Since v0.12.0, commands of up to 327,664 bytes go over RDMA. That
 is what fits in a place of the engine's own ring. sparknet's has places of 4,080 bytes, and refuses a longer command. A
 prefill of 113 to 9,101 rows has one, and then rank 0 gives up.
 
-A user reported it ([issue 54](https://github.com/knapcio/ds41-fast/issues/54)), and `c3394cd` fixed it. The port had the
+A user reported it ([issue 54](https://github.com/knapcio/ds41-fast/issues/54)), and `c3394cd` fixed it, which is in v0.16.0. The port had the
 same limit and didn't notice: the contract of `is_short` repeated the number, and didn't ask whose ring it is. Now it
 does.
 
@@ -253,6 +295,151 @@ A fix: test for the kernel's version or `IORING_ASYNC_CANCEL_ALL`, which is a ma
 weights is above zero. If a score is infinite or no number, the sum isn't a number, and the row keeps what an earlier layer
 left in the buffer. Then the image goes on with numbers that look fine. The kernel for images on several ranks had the same
 fault: it writes zeros there now, and a comment says why (`:526`). The fix is the same.
+
+## 24. The drafter's head ignores the scale of each draft
+
+`dspark_markov_asym_lse_clean_batched_part_kernel` (`include/ds41_dspark_int8_head.cuh:4182`) gets a scale for each draft in
+`mk_scale_vec`, and its caller passes one (`src/runtime/32_dspark_draft.cuh:1119`). The kernel only uses it to decide that
+the scales aren't all 1 (`:4239`). The sums at `:4517` and `:4603` multiply by `mk_scale`, the one scale for all, instead.
+The kernel that takes the best token does it right (`:2021`, `:2278`). `:3148` and `:3728`, in kernels that nothing launches,
+have the same fault.
+
+This path runs only with `DS41_DSPARK_FAST_P17F=0`, and wrong scales make worse drafts, not wrong answers. The port leaves
+the argument out. A fix: `sm_mscale`, as in the kernel for the best token.
+
+## 25. Shared arrays may be misaligned
+
+`include/ds41_causal_refiner.cuh` declares `sm_x` (`:1186`) as an array of `__nv_bfloat16`, and `sm_emk`, `sm_tbn` (`:1344`),
+`sm_u` and `sm_h` (`:1521`, `:1618`) as arrays of `float`. That promises 2 or 4 bytes of alignment, but the kernels read them
+as `uint4` and `float4`, which need 16. It works as long as the compiler happens to put them on a multiple of 16. If a change
+moves them, the GPU stops with an error. They are used with a pack that has the causal refiner's tensors.
+
+`csa2_build_page_certs_kernel` (`include/ds41_csa2_prefill_prune.cuh:434`) has the same fault, and it runs by default in long
+prompts. `sm_val` and `sm_sc` are arrays of bytes, and it writes them as `uint4` and `uint32_t` (`:447` to `:451`).
+
+A fix: `alignas(16)`, which the port has.
+
+## 26. A merge whose result isn't a token gives other bytes
+
+If two parts merge into something that the vocabulary lacks, `front/src/tokenizer1214.rs:485` keeps the bytes of its spelling
+in the alphabet that `tokenizer.json` uses for bytes, and `emit_sym` (`:769`) gives their tokens. But that alphabet writes a
+space as `Ġ`, so a space and an `a` come out as the bytes C4 A0 61 and not 20 61. It needs a vocabulary with such a merge.
+Two more things there need an odd file as well: if two texts have the same ID, the order in a `HashMap` decides what it reads
+as (`:466`), and `from_hf_json` (`:552`) finds its parts by searching the text for `"vocab"` and the like, so a token with
+that text before them misleads it.
+
+The port refuses such a vocabulary when it starts.
+
+## 27. An image in a reminder is refused for the wrong reason
+
+`front/src/main.rs:1038` refuses images in system, developer and assistant messages, but not in `latest_reminder`. There the
+prompt leaves the image out (`front/src/encoding1214.rs:355`), while it still counts. So the request fails later with `image
+placeholder count (0) does not match decoded images (1)`. A fix: add the role to the list.
+
+## 28. A search for keys can read a counter too late
+
+Three kernels look for the 512 best keys of a row. They gather candidates, and when there are many, all threads merge them into
+the best so far. Each thread decides that by itself from a counter in shared memory. After the last barrier of one page, a fast
+warp can already add the candidates of the next page while a slow warp still reads the counter for this one. Then the
+threads disagree on whether to merge, and wait at different barriers.
+
+- `rt_csa2_indexer_tc_kernel` (`src/runtime/10_csa2_indexer.cuh:436`): read at `:658`, added to at `:643`. By reading, it runs by default
+  in a prefill on several ranks if one pass has rows of several prompts (`src/runtime/25_attention.cuh:1613`).
+- `rt_csa2_indexer_q4_tc_kernel` (`:153`): read at `:381`, added to at `:367`. Only with `DS41_LONGCTX_OPT=0`.
+- `lctx_csa2_indexer_prefill_mxf4_kernel` (`include/ds41_csa2_longctx.cuh:5251`): read at `:5487`, written at `:5481`. For more than 131,072
+  keys, and only if neither the pruned search nor the one for eight rows is used. With four ranks that takes a setting. With three
+  ranks, v0.16.0 doesn't prune by default, so there a chunk of fewer than 384 rows gets there.
+
+The race detector of `tests/ptx` reports it in the C++ of all three. With one order of the threads, the last one gave rows with only
+425 to 458 different keys among their 512. On a GPU, a warp would have to be late by the work of a whole page, so it should be
+rare. But nothing would notice it: the answer is just a bit worse.
+
+`lctx_csa2_indexer_prefill_mxf4_q4_256t_kernel` had the same fault, and upstream has fixed it there (`:6143`), with a comment that says why. The fix is
+the same: decide with `__syncthreads_or`, and put a barrier after the last read of the counter.
+
+## 29. The merge of a split search counts wrong
+
+`rt_csa2_indexer_split_merge_kernel` (`src/runtime/10_csa2_indexer.cuh:705`) joins the best keys of several parts. Before it takes a part, each
+thread tests `sm_n_cand + cnt > 512` (`:743`), while threads that are done with the test already count up `sm_n_cand` (`:761`). If the part fits, but
+not twice, a slow thread sees a sum that is too high and merges, while the others go on. A first part with 512 keys is enough.
+
+Unlike in 28, the test and the counting are close together, so this could well happen on a GPU. In the interpreter of `tests/ptx`, a row
+got wrong keys, and the same search in one part agrees with the port. It runs only with `DS41_LONGCTX_OPT=0`, for fewer than 48 rows.
+
+A fix: read the counter once behind a barrier, and put another barrier before anybody counts.
+
+## 30. The same broken call is failed or incomplete
+
+`front/src/responses.rs:1142`, `generate`. It looks for a broken tool call after each batch of tokens. If the call breaks in the same batch in
+which the answer reaches its limit, the status is `incomplete`. If the batch ends in between, it is `failed` with `The model produced a
+malformed tool call`. How many tokens come at once depends on the drafts and on the load, so the same answer can get either.
+
+Found by the comparison of `answers`, which cuts the same answers into different batches. A fix: say `failed` for a broken call in both
+cases, or look at the tokens one by one.
+
+## 31. A small JPEG stops the server
+
+`front/img/vendor/stb_image.h:2148`, `stbi__jpeg_huff_decode`. The fast table marks a code that it doesn't know with 255. In a Huffman
+table with 256 codes that all have at most 9 bits, 255 is also the place of the last code. The decoder takes that one for an unknown code,
+searches among the longer ones, finds a wrong place, and its assertion fails. `front/build.rs:15` compiles it without `NDEBUG`, so
+`abort` ends the whole process.
+
+A JPEG of about 700 bytes does it (exit code 134). No real encoder writes such a table, but anybody who may send an image can. It is
+the most urgent one of this list. A fix: `-DNDEBUG` in `front/build.rs`, and `return -1` where the assertion is. The port refuses such a
+table, and decodes in a process of its own.
+
+## 32. Some images are decoded with old memory
+
+`front/img/vendor/stb_image.h:5109`, `stbi__parse_png_file`. `palette[1024]` is on the stack and isn't cleared. If a PNG has a color whose number is past
+the end of its palette, `stbi__expand_png_palette` (`:4985`) takes what was there before. Two runs gave different pixels, with
+addresses of the stack among them. So the same image can give different answers. A fix: `palette[1024] = {0}`. The port takes black.
+
+## 33. A PNG can keep a decoder busy for minutes
+
+`front/img/vendor/stb_image.h:4526`, `stbi__parse_zlib`. For each block with fixed codes it makes the same two tables again, also if the
+block is empty. A PNG of 18 MiB, the largest that is accepted, has room for 15 million of those. It took 127.6 s on a busy host, and 0.36 s in
+the port, which makes the tables once. Meanwhile it holds one of the two permits to decode (`front/src/vision.rs:23`), so two such images
+hold up all others.
+
+## 34. Tools in a developer message vanish
+
+`front/src/main.rs:1056`. A message can have `tools` of its own, as in DeepSeek's format. They only go into the prompt if the role is
+`system`. A `developer` message is a system message as well (`front/src/encoding1214.rs:185` renames it), but its tools are left out without
+an error. If it is the first message, the `tools` of the request are left out too: `has_tools` is set for any role (`:1072`), so it looks as if
+the message had brought its own (`:1086`). The same goes for a `response_format` in such a message (`:1061`), but without the second part.
+
+The port does the same for now, so that both can be compared.
+
+## 35. Small ones
+
+Most of these were found by reading. None of them makes an answer wrong with the default settings.
+
+| Where | What |
+|---|---|
+| `src/runtime/34_eagle3.cuh:590` | Copies the confidences also if the head has fewer than two features. Then no kernel has written them (`:523`), and the copy has old numbers. Only with `DS41_EAGLE3_PATH` |
+| `include/ds41_nvme_kv_store.hpp:570` | `flush_usage` notes that the times are written before it writes them. If the write fails, they are lost until the next use of any entry |
+| `include/ds41_dspark_svd_head.cuh:706` | Some threads of a warp may leave before a shuffle that names all 32 (`:712`). It needs a rank whose part of the vocabulary isn't a multiple of 4, as with three ranks |
+| `include/ds41_dspark_diet_cuda.cuh:1153` | **Fixed** in `f3b6f71` (v0.16.0), as 8. The last block to arrive reads what the others wrote, but its `atomicAdd` is relaxed and has no fence after it. The memory model of PTX doesn't promise that it sees their writes |
+| `include/ds41_dspark_diet_cuda.cuh:1418` | Publishes a draft without clearing its two alternatives, unlike `publish_single`. The disk may prefetch for old ones. Only with `DS41_DSPARK_MK_SHORTLIST_1AG` |
+| `front/src/dsml_parser.rs:1195` | If one stop sequence is the beginning of another, the name of the one that is reported depends on how the text arrived. The text is the same |
+| `front/src/dsml_parser.rs:749` | After a broken call, the later calls of an answer have other numbers in a stream (`call_N_I`) than in a whole answer, because the stream has already sent the broken one |
+| `front/src/pace.rs:189` | `deadline_us` counts a pause before each token that waits, but the first token of an answer goes out at once. Until it has, the engine believes that it has up to 0.9 of the gap more time than it has, 225 ms by default. That lasts only until the thread that sends has woken up |
+| `include/ds41_nvme_kv_store.hpp:319` | `reserve` evicts one conversation after another until the new one fits. If conversations that are still being written hold the space, it evicts all and then says no. Only with `DS41_NVME_KV`, and a small file |
+| `include/ds41_nvme_kv_tier.hpp:727` | One read that takes longer than `DS41_NVME_KV_DEADLINE_MS` (2.5 s) turns reading off until the next start, also if the disk answers later. The code means to do that, but nothing in the log says that it is for good |
+| `src/engine/10b_nvme_kv.cuh:588` | A rank compares its record with rank 0's before a restore, but not `strict_chunk` and `strict_frozen`, which are sent as well. A difference would go unnoticed |
+| `src/engine/06_cluster_mesh.cuh:1784` | `hypercube_allgather_compact_268b` checks how many rows came, and that each number is in range. If a row came twice in place of another, the other would keep old bytes. It takes a rank that sends nonsense |
+| `include/ds41_engram_uring.hpp:1218` | The test read at the start counts every answer as one of its own. It runs before any other read, so it can't meet a foreign one today |
+| `src/runtime/34_eagle3.cuh:401` | The stride of the features is the smaller one of what the file says and what the engine has. If they differ, the rows are read at the wrong places, where an error would be better. Only with `DS41_EAGLE3_PATH` |
+| `include/ds41_csa2_longctx.cuh:3549` | The comment says that this sum has the same bits as the one of `lctx_csa2_flash_split_merge_kernel`. The compiler fuses a product into it here and not there, so the last bit can differ. Only with `DS41_ATTN_SERIAL3_M16` |
+| `include/ds41_prefill_attn_opt.cuh:214`, `:587` | If N isn't a multiple of 128, threads of the first one wait for each other for ever. If it isn't one of 64, the second one writes past the end. The shapes of this model are multiples |
+| `include/ds41_prefill_opt.cuh:528`, `include/ds41_prefill_superbatch.cuh:1043` | If cuBLASLt offers no plan without a split K, a prefill takes another way without a word. So a new cuBLASLt could make it slower, or change last bits, and the log wouldn't show it. The port refuses to start |
+| `include/ds41_oco_sam_hfd.hpp:8`, `:166`, `:175` | The comments say that `DS41_OCO_GUMBEL_CAL` and `DS41_OCO_LOGIT_TEMP` are on by default. They are off (`:196`) |
+| `front/src/main.rs:7639`, `:7651`, `:7487`, `:7563` | **Confirmed** by a comparison. Whether a request passes depends on how the network cut it. The check of the size also counts bytes after the request's end, and the limits for the lines between chunks only apply while the end of the line is missing. So a request just below 32 MiB is sometimes refused with 413 |
+| `front/src/main.rs:7664` | Lines of the head may end without CR, a name may have a space before its colon, and lines without a colon are skipped. A proxy in front could read the same bytes in another way. The server closes the connection after each answer, so that has little effect |
+| `front/src/main.rs:931`, `:941` | A `tool_choice` that is an object without a `type` counts as forced when it is checked against a `response_format`, and as no choice when the prompt is made. So with only a `name` in it, the model isn't told to use that tool |
+| `front/src/main.rs:7721`, `:7730` | Sends `100 Continue` to clients of HTTP/1.0 too, which don't know it. They would have to ask for it first |
+| `src/engine/12_step_tp4.cuh:130`, `:138` | When a request's numbers turn out to be damaged, the slot that it took entries from is dropped, so that a retry begins anew. But that slot may have taken the entries from another one itself, and others may have them from it. Those stay, so a retry can meet the same damaged entries, and it fails again. Each failure drops one more. The port marks all slots that may have them |
+| `front/src/encoding1214.rs:219` | Putting the answers of tools in order compares each with all calls, several times. With tens of thousands of both in one request that takes long. It isn't measured, and the port does the same |
 
 ## Kernels that nothing launches
 

@@ -112,3 +112,57 @@ ones: 254 }
     if n >= least && n <= most { Some(n) } else { None }
 =>
     if n <= most { Some(n) } else { None }
+----
+    if is_below && (!is_above || is_nearer) {
+        return Some(low);
+=>
+    if is_below {
+        return Some(low);
+----
+    if is_above { Some(low + 1) } else { None }
+=>
+    None
+----
+    let is_nearer = !at_most(&middle, &times(&scales.value, 2, 0));
+=>
+    let is_nearer = !at_most(&middle, &scales.value);
+----
+    if bits % 2 == 1 {
+        !at_most(twice, before) && !at_most(after, twice)
+=>
+    if bits % 2 == 1 {
+        at_most(before, twice) && at_most(twice, after)
+----
+        at_most(before, twice) && at_most(twice, after)
+    }
+=>
+        !at_most(twice, before) && !at_most(after, twice)
+    }
+----
+    let after = plus(&value, &units_of(DOUBLE, bits + 1, &den));
+=>
+    let after = plus(&value, &units_of(DOUBLE, bits, &den));
+----
+    let above = plus(&middle, &scales.unit);
+=>
+    let above = plus(&below, &scales.unit);
+----
+        low = low_from(bits, &scales, low * 10);
+=>
+        low = low_from(bits, &scales, low);
+----
+    while at_most(&times_long(&scales.unit, low + 1), &scales.value) {
+=>
+    while !at_most(&scales.value, &times_long(&scales.unit, low + 1)) {
+----
+    let after = times(&scales.after, 10, 0);
+=>
+    let after = times(&scales.after, 9, 0);
+----
+    Some(Size { negative: number.negative, bits })
+=>
+    Some(Size { negative: false, bits })
+----
+    Some(Both { negative: number.negative, double, single })
+=>
+    Some(Both { negative: number.negative, double, single: single + 1 })

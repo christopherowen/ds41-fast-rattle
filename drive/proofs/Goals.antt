@@ -8,15 +8,17 @@ from Rattle.accept.types use Stop
 from Rattle.begin.specs use has_job, nobody, past_after, slots_after
 from Rattle.begin.types use Past
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.orders.types use Asked
 from Rattle.resume.types use Engine as Rules
+from Rattle.drive.specs use Asks
 from Rattle.serve.specs use held_by, job_of, text_of
 from Rattle.serve.types use Engine, Part
 from RattleGenerated.Prelude use None, Some, cond
 from native.Bool use leb
 from native.List use drop, get_elem?, get_or, length, length-set, set
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌∷◌
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.List use List, [], append-nil, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub books-impl-Books-restart-ways-ways-requires-clause-fits : goal.books-impl-Books-restart-ways-ways-requires-clause-fits-goal
 books-impl-Books-restart-ways-ways-requires-clause-fits it =
@@ -29,7 +31,15 @@ books-impl-Books-restart-ways-ways-requires-clause-fits it =
 pub books-impl-Books-admit-begins-begun-requires-clause-there : goal.books-impl-Books-admit-begins-begun-requires-clause-there-goal
 books-impl-Books-admit-begins-begun-requires-clause-there it =
     let got = it.in-Some-submit_text.field-0 in
-    (_, ap (job_of got.slot) it.engine-3.ensures.value ∙ it.submit_text-got.ensures.there got it.in-Some-submit_text.is)
+    (_, ap (job_of got.slot) it.engine-4.ensures.value ∙ it.submit_text-got.ensures.there got it.in-Some-submit_text.is)
+
+-- At the end of the loop there is nothing left to ask for.
+pub flying-asked_for-returns-clause-own : goal.flying-asked_for-returns-clause-own-goal
+flying-asked_for-returns-clause-own it all is =
+    let asks : List ℕ → List Asked → Type 0 = Asks it.args.engine.now it.args.lines.now it.args.kind it.args.parts.now in
+    let done : it.loop-at.at-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
+    let every = it.loop-at.invariant.1 [] (subst (λ rest. asks rest []) (sym done) refl) in
+    subst (asks it.args.which.now) (grind (is, append-nil it.loop-at.all)) every
 
 -- A token that doesn't end the text isn't the last one that the request gets.
 goes-on : (stop : Stop) (tokens : List ℕ) → length tokens ≡ 1 → reason stop tokens ≡ None → 1 < stop.left
@@ -56,9 +66,9 @@ pub books-impl-Books-land-invariant_of-self : goal.books-impl-Books-land-invaria
 books-impl-Books-land-invariant_of-self it =
     let goes = it.ran-orders.ensures.goes_by in
     let old = it.args.self.old in
-    let (lines, slots) = it.ranges.self-invariant.sizes in
+    let slots = it.ranges.self-invariant.sizes in
     record {
-      sizes = (lines, goes.sweeps.0
-        ∙ slots-length old.pasts.rules it.engine-2.result.now it.as_slice-4.result.now it.as_slice-5.result.now old.pasts.slots ∙ slots);
+      sizes = goes.sweeps.0
+        ∙ slots-length old.pasts.rules it.engine-2.result.now it.as_slice-4.result.now it.as_slice-5.result.now old.pasts.slots ∙ slots;
       bounded = it.ranges.self-invariant.bounded;
     }

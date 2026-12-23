@@ -6,6 +6,7 @@ use Rattle.ask.crate.needs {𝓁} as goal
 from Rattle.ask.crate.proofs.Texts use
     base64-back, line-ends, line-goes-on, no-comma, parts-step, skip-blank, solid-blank, solid-solid, with-comma
 from Rattle.ask.crate.proofs.Drops use block-smaller
+from Rattle.ask.crate.proofs.Kept use all-kept
 from Rattle.ask.crate.proofs.Orders use
     put, beside, answers-other, answers-put, beside-done, beside-empties, empties, empties-end, empties-length,
     place-found, place-none, put-length
@@ -16,7 +17,8 @@ from Rattle.ask.crate.proofs.Talks use
     put-set, same-eq, same-turned
 from Rattle.core.specs.Lemmas.Numbers.Decimal use value_grows
 from Rattle.ask.specs use
-    Agrees, IsApart, IsFine, Kept, asked, kept_of, noted, number_in, talk_of, all_answers, entry_at, has, if_text,
+    Agrees, AllKept, ordered_messages, IsApart, IsFine, Kept, asked, kept_of, noted, number_in, talk_of, all_answers,
+      entry_at, has, if_text,
     is_chosen, laid_out, or_empty, pointed, schema_of, slot, slots, blocks_of, with_items, with_value, without, text_in,
     text_of, with_schema, depth_block, is_answer, last_place, place, pythonic_entries, pythonic_items, trimmed_text
 from Rattle.ask.types use Talk
@@ -447,6 +449,13 @@ tool-schemas_of-loop-tool-preserved it =
         grind only (is, way.lines-is, way.is_none-is)
     ] in
     grind (schema, next)
+
+-- ---- Nothing is lost in the order of the answers
+
+pub order-ordered_messages-returns-clause-kept : goal.order-ordered_messages-returns-clause-kept-goal
+order-ordered_messages-returns-clause-kept it =
+    let is : ordered_messages [] it.args.messages ≡ it.loop-message.out = grind (append-nil it.loop-message.out) in
+    subst (AllKept it.args.messages) is (all-kept [] it.args.messages)
 
 -- ---- Salts
 
