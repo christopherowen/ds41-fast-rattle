@@ -412,6 +412,9 @@ impl Answer {
 }
 
 #[cfg(test)]
+mod both_sides;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
 
