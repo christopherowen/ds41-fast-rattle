@@ -1,0 +1,350 @@
+//! Rank 0 decides what each pass runs, and tells the other ranks. They run the very same.
+//!
+//! In the C++ each rank has a pool of pages of its own, and commands that keep the four pools the same. Here only rank 0
+//! has one. The others know the page tables as they were in the last pass of each slot, and so does rank 0. A message has
+//! only what differs from them.
+//!
+//! To read a message, `read_*` takes the words apart without looking for mistakes. Then the work is written again, and it
+//! is accepted only if that gives the same words, as in `wire`.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from native.List use drop, get_or, length };
+ghost {
+    from Rattle.share.specs use
+        after, copies_words, empties, fits, list_rest, list_words, part_fits, part_rest, part_words, parts_fit,
+        parts_words, read_copies, read_list, read_part, read_parts, read_table, read_tables, read_work, same_front,
+        set_tables, short, table_words, tables_rest, tables_short, tables_words, work_words
+};
+
+use pool::Copied;
+use std::vec::Vec;
+use wire::words::{after, at, front, starts_with};
+
+/// What one slot runs.
+#[derive(Drop)]
+pub struct Rows {
+    pub slot: u32,
+    /// How many tokens the slot has already.
+    pub from: u32,
+    pub tokens: Vec<u32>,
+    /// Drafts that nobody has checked.
+    pub drafts: Vec<u32>,
+    /// The pages of the slot's four tables.
+    pub tables: Vec<Vec<u32>>,
+}
+
+/// What each rank gives to its GPU.
+#[derive(Drop)]
+pub struct Work {
+    /// The pages to copy before anything runs, in this order.
+    pub copies: Vec<Copied>,
+    /// What the pass is for, which the runtime of each rank understands.
+    pub kind: u32,
+    /// The first layer that runs.
+    pub from: u32,
+    /// The layer before which it stops.
+    pub to: u32,
+    pub parts: Vec<Rows>,
+}
+
+/// The page tables that all ranks know: four for each slot.
+#[derive(Drop)]
+pub struct Tables {
+    pub lists: Vec<Vec<u32>>,
+}
+
+impl Tables {
+    #[total]
+    pub fn new(slots: u32) -> Tables
+        ensures { result.lists ≡ empties (4 * slots) }
+    {
+        let (mut lists, mut left) = (Vec::new(), 4 * slots as usize);
+        while 0 < left {
+            lists.push(Vec::new());
+            left -= 1;
+        }
+        Tables { lists }
+    }
+
+    /// Rank 0: the message that has this work. Nothing if it is too long for one, or if there is no such slot.
+    #[total]
+    pub fn tell(&mut self, work: &Work) -> Option<Vec<u32>>
+        ensures says { result ≡ cond (fits self.old.lists work.now) (Some (work_words self.old.lists work.now)) None }
+        ensures then { self.new.lists ≡ cond (fits self.old.lists work.now) (after self.old.lists work.now.parts) self.old.lists }
+    {
+        if !fits(self.lists.as_slice(), work) {
+            return None;
+        }
+        let words = work_words(self.lists.as_slice(), work);
+        self.set(work.parts.as_slice());
+        Some(words)
+    }
+
+    /// Another rank: the work that a message has. Nothing if no rank 0 with these tables writes such a message.
+    #[total]
+    pub fn follow(&mut self, words: &[u32]) -> Option<Work>
+        ensures only_these {
+            (work : _) → result ≡ Some work
+            → (fits self.old.lists work ≡ true) × (words.now ≡ work_words self.old.lists work)
+                × (self.new.lists ≡ after self.old.lists work.parts)
+        }
+        ensures all_of_these {
+            (work : _) → fits self.old.lists work ≡ true → words.now ≡ work_words self.old.lists work
+            → result ≡ Some work
+        }
+        ensures otherwise { result ≡ None → self.new.lists ≡ self.old.lists }
+    {
+        let work = read_work(self.lists.as_slice(), words);
+        if !fits(self.lists.as_slice(), &work) {
+            return None;
+        }
+        let again = work_words(self.lists.as_slice(), &work);
+        if again.len() != words.len() || !starts_with(words, again.as_slice()) {
+            return None;
+        }
+        self.set(work.parts.as_slice());
+        Some(work)
+    }
+
+    #[total]
+    fn set(&mut self, parts: &[Rows])
+        requires { parts_fit self.old.lists parts.now ≡ true }
+        ensures { self.new.lists ≡ after self.old.lists parts.now }
+    {
+        for part in parts {
+            let start = 4 * part.slot as usize;
+            let mut source = 0;
+            while source < 4 {
+                let mut list = Vec::new();
+                list.extend_from_copies(part.tables[source].as_slice());
+                self.lists[start + source] = list;
+                source += 1;
+            }
+        }
+    }
+}
+
+/// All that rank 0 sends for these passes, one after the other, and what another rank finds in it.
+#[total]
+pub fn rehearse(slots: u32, works: &[Work]) -> Option<Vec<Work>>
+    ensures { (found : _) → result ≡ Some found → found ≡ works.now }
+{
+    let (mut leader, mut other) = (Tables::new(slots), Tables::new(slots));
+    let mut found = Vec::new();
+    for work in works {
+        let message = leader.tell(work)?;
+        found.push(other.follow(message.as_slice())?);
+    }
+    Some(found)
+}
+
+// ## Whether it fits
+
+#[total]
+fn short(count: usize) -> bool
+    ensures { result ≡ short count }
+{
+    count < 4_294_967_296
+}
+
+#[total]
+fn fits(tables: &[Vec<u32>], work: &Work) -> bool
+    ensures { result ≡ fits tables.now work.now }
+{
+    short(work.copies.len()) && short(work.parts.len()) && parts_fit(tables, work.parts.as_slice())
+}
+
+#[total]
+fn parts_fit(tables: &[Vec<u32>], parts: &[Rows]) -> bool
+    ensures { result ≡ parts_fit tables.now parts.now }
+{
+    for part in parts {
+        if !part_fits(tables, part) {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn part_fits(tables: &[Vec<u32>], part: &Rows) -> bool
+    ensures { result ≡ part_fits tables.now part.now }
+{
+    4 * part.slot as usize + 4 <= tables.len() && short(part.tokens.len()) && short(part.drafts.len())
+        && part.tables.len() == 4 && tables_short(part.tables.as_slice())
+}
+
+#[total]
+fn tables_short(lists: &[Vec<u32>]) -> bool
+    ensures { result ≡ tables_short lists.now }
+{
+    for list in lists {
+        if !short(list.len()) {
+            return false;
+        }
+    }
+    true
+}
+
+// ## Writing
+
+#[total]
+fn work_words(tables: &[Vec<u32>], work: &Work) -> Vec<u32>
+    requires { fits tables.now work.now ≡ true }
+    ensures { result ≡ work_words tables.now work.now }
+{
+    let mut words = Vec::new();
+    words.extend_from_copies(&[work.kind, work.from, work.to, work.copies.len() as u32, work.parts.len() as u32]);
+    for &copied in work.copies.as_slice() {
+        words.push(copied.from);
+        words.push(copied.to);
+    }
+    for part in work.parts.as_slice() {
+        push_part(&mut words, tables, part);
+    }
+    words
+}
+
+#[total]
+fn push_part(words: &mut Vec<u32>, tables: &[Vec<u32>], part: &Rows)
+    requires { part_fits tables.now part.now ≡ true }
+    ensures { words.new ≡ words.old ++ part_words tables.now part.now }
+{
+    words.push(part.slot);
+    words.push(part.from);
+    push_list(words, part.tokens.as_slice());
+    push_list(words, part.drafts.as_slice());
+    let mut at = 4 * part.slot as usize;
+    for list in part.tables.as_slice() {
+        push_table(words, table_of(tables, at), list.as_slice());
+        at += 1;
+    }
+}
+
+#[total]
+fn push_list(words: &mut Vec<u32>, list: &[u32])
+    requires { short (length list.now) ≡ true }
+    ensures { words.new ≡ words.old ++ list_words list.now }
+{
+    words.push(list.len() as u32);
+    words.extend_from_copies(list);
+}
+
+/// How much of a table stays, and the pages that come after that.
+#[total]
+fn push_table(words: &mut Vec<u32>, old: &[u32], new: &[u32])
+    requires { short (length new.now) ≡ true }
+    ensures { words.new ≡ words.old ++ table_words old.now new.now }
+{
+    let same = same_front(old, new);
+    let fresh = after(new, same);
+    words.push(same as u32);
+    push_list(words, fresh);
+}
+
+#[total]
+fn same_front(old: &[u32], new: &[u32]) -> usize
+    ensures is { result ≡ same_front old.now new.now }
+    ensures inside { result ≤ length new.now }
+{
+    let mut same = 0;
+    while same < old.len() && same < new.len() && old[same] == new[same] {
+        same += 1;
+    }
+    same
+}
+
+#[total]
+fn table_of(tables: &[Vec<u32>], at: usize) -> &[u32]
+    ensures { result.now ≡ get_or tables.now at [] }
+{
+    if at < tables.len() { tables[at].as_slice() } else { &[] }
+}
+
+// ## Reading
+
+#[total]
+fn read_work(tables: &[Vec<u32>], words: &[u32]) -> Work
+    ensures { result ≡ read_work tables.now words.now }
+{
+    let (mut copies, mut parts) = (Vec::new(), Vec::new());
+    let (mut rest, mut left) = (after(words, 5), at(words, 3));
+    while 0 < left && 0 < rest.len() {
+        copies.push(Copied { from: at(rest, 0), to: at(rest, 1) });
+        rest = after(rest, 2);
+        left -= 1;
+    }
+    left = at(words, 4);
+    while 0 < left && 0 < rest.len() {
+        parts.push(read_part(tables, rest));
+        rest = part_rest(rest);
+        left -= 1;
+    }
+    Work { copies, kind: at(words, 0), from: at(words, 1), to: at(words, 2), parts }
+}
+
+#[total]
+fn read_part(tables: &[Vec<u32>], words: &[u32]) -> Rows
+    ensures { result ≡ read_part tables.now words.now }
+{
+    let slot = at(words, 0);
+    let tokens = after(words, 2);
+    let drafts = list_rest(tokens);
+    let (mut lists, mut rest, mut source) = (Vec::new(), list_rest(drafts), 0);
+    while source < 4 {
+        lists.push(read_table(table_of(tables, 4 * slot as usize + source), rest));
+        rest = table_rest(rest);
+        source += 1;
+    }
+    Rows { slot, from: at(words, 1), tokens: read_list(tokens), drafts: read_list(drafts), tables: lists }
+}
+
+/// The words after a part.
+#[total]
+fn part_rest(words: &[u32]) -> &[u32]
+    ensures { result.now ≡ part_rest words.now }
+{
+    let mut rest = list_rest(list_rest(after(words, 2)));
+    let mut left: u32 = 4;
+    while 0 < left {
+        rest = table_rest(rest);
+        left -= 1;
+    }
+    rest
+}
+
+#[total]
+fn read_list(words: &[u32]) -> Vec<u32>
+    ensures { result ≡ read_list words.now }
+{
+    let mut list = Vec::new();
+    list.extend_from_copies(front(after(words, 1), at(words, 0) as usize));
+    list
+}
+
+#[total]
+fn list_rest(words: &[u32]) -> &[u32]
+    ensures { result.now ≡ list_rest words.now }
+{
+    after(after(words, 1), at(words, 0) as usize)
+}
+
+#[total]
+fn read_table(old: &[u32], words: &[u32]) -> Vec<u32>
+    ensures { result ≡ read_table old.now words.now }
+{
+    let mut list = Vec::new();
+    list.extend_from_copies(front(old, at(words, 0) as usize));
+    let later = after(words, 1);
+    list.extend_from_copies(front(after(later, 1), at(later, 0) as usize));
+    list
+}
+
+#[total]
+fn table_rest(words: &[u32]) -> &[u32]
+    ensures { result.now ≡ list_rest (drop 1 words.now) }
+{
+    list_rest(after(words, 1))
+}

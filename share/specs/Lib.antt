@@ -1,0 +1,147 @@
+-- What the words of a message are, and which work a message has.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from Rattle.pool.types use Copied
+from Rattle.share.types use Rows, Work
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, set, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub empties : (count : ℕ) → List (List ℕ)
+empties zero = []
+empties (suc count) = [] ∷ empties count
+
+-- ## What fits
+
+abbrev pub short : (count : ℕ) → Bool
+short count = ltb count 4294967296
+
+abbrev pub tables_short : List (List ℕ) → Bool
+tables_short [] = true
+tables_short (list ∷ rest) = short (length list) && tables_short rest
+
+abbrev pub part_fits : (tables : List (List ℕ)) → Rows → Bool
+part_fits tables part =
+    leb (4 * part.slot + 4) (length tables)
+      && (short (length part.tokens)
+        && (short (length part.drafts) && (eqb (length part.tables) 4 && tables_short part.tables)))
+
+abbrev pub parts_fit : (tables : List (List ℕ)) → List Rows → Bool
+parts_fit tables [] = true
+parts_fit tables (part ∷ rest) = part_fits tables part && parts_fit tables rest
+
+abbrev pub fits : (tables : List (List ℕ)) → Work → Bool
+fits tables work = short (length work.copies) && (short (length work.parts) && parts_fit tables work.parts)
+
+-- ## Its words
+
+abbrev pub list_words : List ℕ → List ℕ
+list_words list = length list ∷ list
+
+abbrev pub same_front : (old new : List ℕ) → ℕ
+same_front [] _ = 0
+same_front (_ ∷ _) [] = 0
+same_front (one ∷ old) (other ∷ new) = cond (eqb one other) (suc (same_front old new)) 0
+
+abbrev pub table_words : (old new : List ℕ) → List ℕ
+table_words old new = same_front old new ∷ list_words (drop (same_front old new) new)
+
+-- The lists are the tables from `at` on.
+abbrev pub tables_words : (tables : List (List ℕ)) → (at : ℕ) → List (List ℕ) → List ℕ
+tables_words _ _ [] = []
+tables_words tables at (list ∷ rest) = table_words (get_or tables at []) list ++ tables_words tables (suc at) rest
+
+abbrev pub part_words : (tables : List (List ℕ)) → Rows → List ℕ
+part_words tables part =
+    part.slot ∷ part.from
+      ∷ (list_words part.tokens ++ (list_words part.drafts ++ tables_words tables (4 * part.slot) part.tables))
+
+abbrev pub parts_words : (tables : List (List ℕ)) → List Rows → List ℕ
+parts_words _ [] = []
+parts_words tables (part ∷ rest) = part_words tables part ++ parts_words tables rest
+
+abbrev pub copies_words : List Copied → List ℕ
+copies_words [] = []
+copies_words (copied ∷ rest) = copied.from ∷ copied.to ∷ copies_words rest
+
+abbrev pub work_words : (tables : List (List ℕ)) → Work → List ℕ
+work_words tables work =
+    [ work.kind, work.from, work.to, length work.copies, length work.parts ]
+      ++ (copies_words work.copies ++ parts_words tables work.parts)
+
+-- ## The tables after it
+
+abbrev pub set_tables : (tables : List (List ℕ)) → (at : ℕ) → List (List ℕ) → List (List ℕ)
+set_tables tables _ [] = tables
+set_tables tables at (list ∷ rest) = set_tables (set tables at list) (suc at) rest
+
+abbrev pub after : (tables : List (List ℕ)) → List Rows → List (List ℕ)
+after tables [] = tables
+after tables (part ∷ rest) = after (set_tables tables (4 * part.slot) part.tables) rest
+
+-- ## Reading it
+
+abbrev pub read_list : List ℕ → List ℕ
+read_list words = take (get_or words 0 0) (drop 1 words)
+
+abbrev pub list_rest : List ℕ → List ℕ
+list_rest words = drop (get_or words 0 0) (drop 1 words)
+
+abbrev pub read_table : (old words : List ℕ) → List ℕ
+read_table old words = take (get_or words 0 0) old ++ read_list (drop 1 words)
+
+abbrev pub read_tables : (tables : List (List ℕ)) → (at count : ℕ) → List ℕ → List (List ℕ)
+read_tables _ _ zero _ = []
+read_tables tables at (suc count) words =
+    read_table (get_or tables at []) words ∷ read_tables tables (suc at) count (list_rest (drop 1 words))
+
+abbrev pub tables_rest : (count : ℕ) → List ℕ → List ℕ
+tables_rest zero words = words
+tables_rest (suc count) words = tables_rest count (list_rest (drop 1 words))
+
+-- Where the four tables of a part begin.
+abbrev pub tables_from : List ℕ → List ℕ
+tables_from words = list_rest (list_rest (drop 2 words))
+
+abbrev pub read_part : (tables : List (List ℕ)) → List ℕ → Rows
+read_part tables words = record {
+  slot = get_or words 0 0;
+  from = get_or words 1 0;
+  tokens = read_list (drop 2 words);
+  drafts = read_list (list_rest (drop 2 words));
+  tables = read_tables tables (4 * get_or words 0 0) 4 (tables_from words);
+}
+
+abbrev pub part_rest : List ℕ → List ℕ
+part_rest words = tables_rest 4 (tables_from words)
+
+abbrev pub read_parts : (tables : List (List ℕ)) → (count : ℕ) → List ℕ → List Rows
+read_parts _ zero _ = []
+read_parts _ (suc _) [] = []
+read_parts tables (suc count) (word ∷ words) =
+    read_part tables (word ∷ words) ∷ read_parts tables count (part_rest (word ∷ words))
+
+abbrev pub read_copies : (count : ℕ) → List ℕ → List Copied
+read_copies zero _ = []
+read_copies (suc _) [] = []
+read_copies (suc count) (word ∷ words) =
+    record { from = word; to = get_or words 0 0; } ∷ read_copies count (drop 1 words)
+
+-- What is left after so many copies.
+abbrev pub copies_rest : (count : ℕ) → List ℕ → List ℕ
+copies_rest zero words = words
+copies_rest (suc _) [] = []
+copies_rest (suc count) (_ ∷ words) = copies_rest count (drop 1 words)
+
+abbrev pub read_work : (tables : List (List ℕ)) → List ℕ → Work
+read_work tables words =
+    let count = get_or words 3 0 in
+    record {
+      copies = read_copies count (drop 5 words);
+      kind = get_or words 0 0;
+      from = get_or words 1 0;
+      to = get_or words 2 0;
+      parts = read_parts tables (get_or words 4 0) (copies_rest count (drop 5 words));
+    }

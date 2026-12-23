@@ -1,0 +1,87 @@
+-- What is written and then read is the same again.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.pool.types use Copied
+from Rattle.share.specs use
+    copies_rest, copies_words, fits, list_rest, list_words, part_fits, part_rest, part_words, parts_fit, parts_words,
+    read_copies, read_list, read_part, read_parts, read_table, read_tables, read_work, same_front, table_words,
+    tables_from, tables_rest, tables_words, work_words
+from Rattle.share.types use Rows, Work
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use drop, drop_left, get_or, length, take, take_left
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Lists
+
+pub list_again : (list rest : List ℕ)
+    → (read_list (list_words list ++ rest) ≡ list) × (list_rest (list_words list ++ rest) ≡ rest)
+list_again list rest = (take_left list rest, drop_left list rest)
+
+-- ## Tables
+
+-- The front that is the same, and what comes after it, make the new list.
+pub joined : (old new : List ℕ) → take (same_front old new) old ++ drop (same_front old new) new ≡ new
+joined [] new = refl
+joined (_ ∷ _) [] = refl
+joined (one ∷ old) (other ∷ new) = grind (joined old new)
+
+pub table_again : (old new rest : List ℕ)
+    → (read_table old (table_words old new ++ rest) ≡ new) × (list_rest (drop 1 (table_words old new ++ rest)) ≡ rest)
+table_again old new rest =
+    let fresh = drop (same_front old new) new in
+    let again = list_again fresh rest in
+    (ap (λ those. take (same_front old new) old ++ those) again.0 ∙ joined old new, again.1)
+
+pub tables_again : (tables : List (List ℕ)) (at : ℕ) (news : List (List ℕ)) (rest : List ℕ)
+    → (read_tables tables at (length news) (tables_words tables at news ++ rest) ≡ news)
+      × (tables_rest (length news) (tables_words tables at news ++ rest) ≡ rest)
+tables_again tables at [] rest = (refl, refl)
+tables_again tables at (new ∷ news) rest =
+    let later = tables_words tables (suc at) news ++ rest in
+    let first = table_again (get_or tables at []) new later in
+    let others = tables_again tables (suc at) news rest in
+    let moved = append_assoc (table_words (get_or tables at []) new) (tables_words tables (suc at) news) rest in
+    grind only (first, others, moved)
+
+-- ## Parts
+
+pub part_again : (tables : List (List ℕ)) (part : Rows) (rest : List ℕ)
+    → part_fits tables part ≡ true
+    → (read_part tables (part_words tables part ++ rest) ≡ part) × (part_rest (part_words tables part ++ rest) ≡ rest)
+part_again tables part rest fits =
+    let four : length part.tables ≡ 4 = grind only fits in
+    let lists = tables_words tables (4 * part.slot) part.tables ++ rest in
+    let drafts = list_words part.drafts ++ lists in
+    let whole : (list_words part.tokens ++ (list_words part.drafts ++ tables_words tables (4 * part.slot) part.tables)) ++ rest
+        ≡ list_words part.tokens ++ drafts =
+      grind only append_assoc in
+    let one = list_again part.tokens drafts in
+    let two = list_again part.drafts lists in
+    let three = tables_again tables (4 * part.slot) part.tables rest in
+    grind only (four, whole, one, two, three)
+
+pub parts_again : (tables : List (List ℕ)) (parts : List Rows) (rest : List ℕ)
+    → parts_fit tables parts ≡ true → read_parts tables (length parts) (parts_words tables parts ++ rest) ≡ parts
+parts_again tables [] rest _ = refl
+parts_again tables (part ∷ parts) rest fits =
+    let first = part_again tables part (parts_words tables parts ++ rest) (grind only fits) in
+    let others = parts_again tables parts rest (grind only fits) in
+    let moved = append_assoc (part_words tables part) (parts_words tables parts) rest in
+    grind only (first, others, moved)
+
+pub copies_again : (copies : List Copied) (rest : List ℕ)
+    → (read_copies (length copies) (copies_words copies ++ rest) ≡ copies)
+      × (copies_rest (length copies) (copies_words copies ++ rest) ≡ rest)
+copies_again [] rest = (refl, refl)
+copies_again (copied ∷ copies) rest = grind only (copies_again copies rest)
+
+pub work_again : (tables : List (List ℕ)) (work : Work)
+    → fits tables work ≡ true → read_work tables (work_words tables work) ≡ work
+work_again tables work is_true =
+    let parts = parts_again tables work.parts [] (grind only is_true) in
+    let same = append-nil (parts_words tables work.parts) in
+    let copies = copies_again work.copies (parts_words tables work.parts) in
+    grind only (parts, same, copies)

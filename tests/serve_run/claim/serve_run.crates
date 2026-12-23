@@ -1,10 +1,13 @@
 serve_run ..
+lead ../../../lead
 step ../../../step
 weave ../../../weave
 cut ../../../cut
 turn ../../../turn
 serve ../../../serve
 admit ../../../admit
+share ../../../share
+wire ../../../wire
 order ../../../order
 accept ../../../accept
 pool ../../../pool

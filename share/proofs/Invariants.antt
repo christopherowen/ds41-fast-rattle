@@ -1,0 +1,104 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.share.crate.given as given
+use Rattle.share.specs as specs
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from native.List use drop, get_or, length
+from std.Bool use true
+from std.List use ◌++◌, ◌∷◌, []
+from std.Path use ◌≡◌
+
+abbrev pub impl-Tables-new {𝓁} : given.impl-Tables-new-given {𝓁, _}
+impl-Tables-new = record {
+  loop-left = λ now. now.lists ++ specs.empties now.left ≡ specs.empties (4 * now.slots);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub impl-Tables-set {𝓁} : given.impl-Tables-set-given {𝓁, _}
+impl-Tables-set = record {
+  loop-part = λ now.
+      (specs.after now.self.old.lists now.part-iterator ≡ specs.after now.args.self.old.lists now.parts.now)
+      × (specs.parts_fit now.self.old.lists now.part-iterator ≡ true);
+  loop-source = λ now.
+      (specs.after
+        (specs.set_tables now.self.old.lists (4 * now.part.now.slot + now.source) (drop now.source now.part.now.tables))
+        now.part-iterator
+        ≡ specs.after now.args.self.old.lists now.parts.now)
+      × (specs.parts_fit now.self.old.lists now.part-iterator ≡ true)
+      × (4 * now.part.now.slot + 4 ≤ length now.self.old.lists)
+      × (length now.part.now.tables ≡ 4)
+      × (now.source ≤ 4);
+  loop-source-measure = λ now. 4 - now.source;
+}
+
+abbrev pub rehearse {𝓁} : given.rehearse-given {𝓁, _}
+rehearse = record {
+  loop-work = λ now. (now.found ++ now.work-iterator ≡ now.works.now) × (now.leader.lists ≡ now.other.lists);
+}
+
+abbrev pub parts_fit {𝓁} : given.parts_fit-given {𝓁, 0}
+parts_fit = record { loop-part = λ now. specs.parts_fit now.tables.now now.part-iterator ≡ specs.parts_fit now.tables.now now.parts.now; }
+
+abbrev pub tables_short {𝓁} : given.tables_short-given {𝓁, 0}
+tables_short = record { loop-list = λ now. specs.tables_short now.list-iterator ≡ specs.tables_short now.lists.now; }
+
+abbrev pub work_words {𝓁} : given.work_words-given {𝓁, _}
+work_words = record {
+  loop-copied = λ now.
+      now.words ++ specs.copies_words now.copied-iterator
+      ≡ [ now.work.now.kind, now.work.now.from, now.work.now.to, length now.work.now.copies, length now.work.now.parts ]
+        ++ specs.copies_words now.work.now.copies;
+  loop-part = λ now.
+      (now.words ++ specs.parts_words now.tables.now now.part-iterator
+        ≡ [ now.work.now.kind, now.work.now.from, now.work.now.to, length now.work.now.copies, length now.work.now.parts ]
+          ++ (specs.copies_words now.work.now.copies ++ specs.parts_words now.tables.now now.work.now.parts))
+      × (specs.parts_fit now.tables.now now.part-iterator ≡ true);
+}
+
+abbrev pub push_part {𝓁} : given.push_part-given {𝓁, _}
+push_part = record {
+  loop-list = λ now.
+      (now.words.old ++ specs.tables_words now.tables.now now.at now.list-iterator
+        ≡ now.args.words.old ++ specs.part_words now.tables.now now.part.now)
+      × (now.at + length now.list-iterator ≡ 4 * now.part.now.slot + 4)
+      × (specs.tables_short now.list-iterator ≡ true);
+}
+
+abbrev pub same_front {𝓁} : given.same_front-given {𝓁, _}
+same_front = record {
+  loop-same = λ now.
+      (now.same + specs.same_front (drop now.same now.old.now) (drop now.same now.new.now)
+        ≡ specs.same_front now.old.now now.new.now)
+      × (now.same ≤ length now.old.now)
+      × (now.same ≤ length now.new.now);
+  loop-same-measure = λ now. length now.old - now.same;
+}
+
+abbrev pub read_work {𝓁} : given.read_work-given {𝓁, _}
+read_work = record {
+  loop-left = λ now.
+      let count = get_or now.words.now 3 0 in
+      (now.copies ++ specs.read_copies now.left now.rest.now ≡ specs.read_copies count (drop 5 now.words.now))
+      × (specs.copies_rest now.left now.rest.now ≡ specs.copies_rest count (drop 5 now.words.now));
+  loop-left-measure = λ now. now.left;
+  loop-left-2 = λ now.
+      now.parts ++ specs.read_parts now.tables.now now.left now.rest.now
+      ≡ specs.read_parts now.tables.now (get_or now.words.now 4 0)
+        (specs.copies_rest (get_or now.words.now 3 0) (drop 5 now.words.now));
+  loop-left-2-measure = λ now. now.left;
+}
+
+abbrev pub read_part {𝓁} : given.read_part-given {𝓁, _}
+read_part = record {
+  loop-source = λ now.
+      (now.lists ++ specs.read_tables now.tables.now (4 * now.slot + now.source) (4 - now.source) now.rest.now
+        ≡ specs.read_tables now.tables.now (4 * now.slot) 4 (specs.tables_from now.words.now))
+      × (now.source ≤ 4);
+  loop-source-measure = λ now. 4 - now.source;
+}
+
+abbrev pub part_rest {𝓁} : given.part_rest-given {𝓁, _}
+part_rest = record {
+  loop-left = λ now. specs.tables_rest now.left now.rest.now ≡ specs.tables_rest 4 (specs.tables_from now.words.now);
+  loop-left-measure = λ now. now.left;
+}

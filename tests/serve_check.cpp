@@ -1,19 +1,22 @@
-// Plays the GPU for the step loop, and checks that each request gets the model's tokens.
+// Plays the GPUs of four ranks for the step loop, and checks that each request gets the model's tokens.
 //
-//   g++ -std=c++17 -O2 serve_check.cpp -o serve_check && ./serve_check REQUESTS SEED ./serve_run [copy|cell|draft|piece]
+//   g++ -std=c++17 -O2 serve_check.cpp -o serve_check && ./serve_check REQUESTS SEED ./serve_run [copy|cell|draft|piece|word]
 //
 // The model here is a toy, but it depends on all that a slot has: an entry of a page is a hash of the entries before it
 // and of its own tokens, and a token is a hash of all entries. A part finds them only through the page tables that the
 // engine gave it, and the parts of a pass run in any order. So a page that is wrong, stale, shared by mistake or not
 // copied changes the tokens. What each request should get is computed apart from that, one token at a time.
 //
+// Each rank has pages of its own with other entries, and each token depends on those of all four. Rank 0 does what the
+// step loop says. The others do only what they find in the messages that rank 0 has for them.
+//
 // A chunk may also run in pieces, with other passes between them. Here a piece is some of its rows, and not some layers of
 // all: 20 of 21 parts of them after layer 20, and the last rows with the end. Each piece finds what the ones before it wrote
 // only in the pages, and the entries of the rows that didn't run yet are garbage until then.
 //
 // The last argument breaks something now and then, to see that this notices: it leaves a copy out, changes an entry that
-// a slot has, takes a draft that the model wouldn't give for the model's token, or changes an entry that a chunk wrote
-// before another pass.
+// a slot has, takes a draft that the model wouldn't give for the model's token, changes an entry that a chunk wrote
+// before another pass, or changes a bit of a message to another rank. The first two and the fourth do so on any rank.
 
 #include <algorithm>
 #include <array>
@@ -21,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <random>
 #include <signal.h>
 #include <string>
@@ -40,8 +44,12 @@ static u64 mix(u64 a, u64 b) {
 
 // ---- The model
 
+static const int kRanks = 4;
+
+// What one rank has of a slot.
 struct State {
     std::array<u64, 4> sums{1, 2, 3, 4};
+    explicit State(int rank) { for (u64 &sum : sums) sum += 10 * rank; }
     // Adds the token at `at`, and gives the entries that it completes.
     void add(u32 at, u32 before, u32 token, u64 entries[4]) {
         for (int source = 0; source < 4; ++source) {
@@ -50,9 +58,8 @@ struct State {
             sums[source] = mix(sums[source], entries[source]);
         }
     }
-    u32 next(u32 last, u32 words) const {
-        return mix(mix(mix(sums[0], sums[1]), mix(sums[2], sums[3])), last) % words;
-    }
+    // Its share of the next token. All ranks add theirs up.
+    u64 next(u32 last) const { return mix(mix(mix(sums[0], sums[1]), mix(sums[2], sums[3])), last); }
 };
 
 // The request in a slot waits until another one has computed `kept` tokens.
@@ -70,13 +77,16 @@ struct Request {
 };
 
 static void run_model(Request &one, u32 words) {
-    State state;
+    std::vector<State> states;
+    for (int rank = 0; rank < kRanks; ++rank) states.emplace_back(rank);
     u32 at = 0, before = 0;
     u64 entries[4];
-    auto add = [&](u32 token) { state.add(at++, before, token, entries); before = token; };
+    auto add = [&](u32 token) { for (State &state : states) state.add(at, before, token, entries); ++at; before = token; };
     for (u32 token : one.prompt) add(token);
     while (true) {
-        u32 token = state.next(before, words);
+        u64 sum = 0;
+        for (const State &state : states) sum += state.next(before);
+        u32 token = sum % words;
         one.wanted.push_back(token);
         if (one.has_stop && token == one.stop) { one.reason = 1; return; }
         if (one.wanted.size() == one.most) { one.reason = 2; return; }
@@ -86,28 +96,48 @@ static void run_model(Request &one, u32 words) {
 
 // ---- The engine
 
-static int to_engine, from_engine;
-static void all(bool out, void *data, size_t size) {
-    char *p = (char *)data;
-    while (size) {
-        ssize_t n = out ? write(to_engine, p, size) : read(from_engine, p, size);
-        if (n <= 0) { printf("the engine ended\n"); exit(1); }
-        p += n; size -= n;
+struct Program {
+    int to, from;
+    explicit Program(const char *path) {
+        int in[2], out[2];
+        if (pipe2(in, O_CLOEXEC) || pipe2(out, O_CLOEXEC)) exit(2);
+        if (fork() == 0) {
+            dup2(in[0], 0); dup2(out[1], 1);
+            execl(path, path, (char *)nullptr);
+            _exit(127);
+        }
+        close(in[0]); close(out[1]);
+        to = in[1]; from = out[0];
     }
-}
-static void send(const List &message) {
-    u32 count = message.size();
-    List framed{count};
-    framed.insert(framed.end(), message.begin(), message.end());
-    all(true, framed.data(), 4 * framed.size());
-}
-static List receive() {
-    u32 count;
-    all(false, &count, 4);
-    List message(count);
-    all(false, message.data(), 4 * (size_t)count);
-    return message;
-}
+    void all(bool out, void *data, size_t size) {
+        char *p = (char *)data;
+        while (size) {
+            ssize_t n = out ? write(to, p, size) : read(from, p, size);
+            if (n <= 0) { printf("the engine ended\n"); exit(1); }
+            p += n; size -= n;
+        }
+    }
+    void send(const List &message) {
+        u32 count = message.size();
+        List framed{count};
+        framed.insert(framed.end(), message.begin(), message.end());
+        all(true, framed.data(), 4 * framed.size());
+    }
+    List receive() {
+        u32 count;
+        all(false, &count, 4);
+        List message(count);
+        all(false, message.data(), 4 * (size_t)count);
+        return message;
+    }
+    // Whether it ended well.
+    bool ends() {
+        close(to);
+        int status = 0;
+        wait(&status);
+        return status == 0;
+    }
+};
 static void put(List &message, const List &list) {
     message.push_back(list.size());
     message.insert(message.end(), list.begin(), list.end());
@@ -119,42 +149,44 @@ struct Reader {
     List list() { List some(one()); for (u32 &x : some) x = one(); return some; }
 };
 
-// ---- The GPU
+// ---- The GPUs
 
-static std::vector<std::array<u64, 64>> pages;
-static std::array<u64, 64> &page(u32 id) {
-    while (pages.size() <= id) {
-        pages.emplace_back();
-        for (u64 &x : pages.back()) x = mix(pages.size(), 77);
+static std::vector<std::array<u64, 64>> pages[kRanks];
+static std::array<u64, 64> &page(int rank, u32 id) {
+    auto &all = pages[rank];
+    while (all.size() <= id) {
+        all.emplace_back();
+        for (u64 &x : all.back()) x = mix(all.size(), 77 + rank);
     }
-    return pages[id];
+    return all[id];
 }
 
 struct Part { u32 slot, from; List tokens, drafts; List tables[4]; };
 
-static u64 &entry(const Part &part, int source, u32 i) {
+static u64 &entry(int rank, const Part &part, int source, u32 i) {
     if (i / 64 >= part.tables[source].size()) { printf("no page for entry %u of slot %u\n", i, part.slot); exit(1); }
-    return page(part.tables[source][i / 64])[i % 64];
+    return page(rank, part.tables[source][i / 64])[i % 64];
 }
 
-// Runs the rows of a part from the `first` one, and until `end` if it is a piece.
-static List run_part(const Part &part, u32 before, u32 words, u32 first = 0, u32 end = ~0u) {
-    State state;
+// Runs the rows of a part on a rank, from the `first` one, and until `end` if it is a piece. Gives its share of the tokens.
+static std::vector<u64> run_part(int rank, const Part &part, u32 before, u32 first = 0, u32 end = ~0u) {
+    State state(rank);
     const u32 start = part.from + first;
     if (first) before = part.tokens[first - 1];
     for (int source = 0; source < 4; ++source)
         for (u32 i = 0; i < (source < 3 ? start / 2 : start); ++i)
-            state.sums[source] = mix(state.sums[source], entry(part, source, i));
-    List rows = part.tokens, given;
+            state.sums[source] = mix(state.sums[source], entry(rank, part, source, i));
+    List rows = part.tokens;
+    std::vector<u64> given;
     rows.insert(rows.end(), part.drafts.begin(), part.drafts.end());
     for (u32 row = first; row < rows.size() && row < end; ++row) {
         u32 at = part.from + row;
         u64 entries[4];
         state.add(at, before, rows[row], entries);
         for (int source = 0; source < 4; ++source)
-            if (source == 3 || at % 2) entry(part, source, source < 3 ? at / 2 : at) = entries[source];
+            if (source == 3 || at % 2) entry(rank, part, source, source < 3 ? at / 2 : at) = entries[source];
         before = rows[row];
-        if (row + 1 >= part.tokens.size()) given.push_back(state.next(before, words));
+        if (row + 1 >= part.tokens.size()) given.push_back(state.next(before));
     }
     return given;
 }
@@ -166,16 +198,10 @@ int main(int argc, char **argv) {
     std::mt19937_64 random(strtoull(argv[2], nullptr, 10));
     std::string breaks = argc > 4 ? argv[4] : "";
     auto below = [&](u64 n) { return (u32)(random() % n); };
-    int in[2], out[2];
-    if (pipe(in) || pipe(out)) return 2;
-    if (fork() == 0) {
-        dup2(in[0], 0); dup2(out[1], 1);
-        close(in[1]); close(out[0]);
-        execl(argv[3], argv[3], (char *)nullptr);
-        _exit(127);
-    }
-    close(in[0]); close(out[1]);
-    to_engine = in[1]; from_engine = out[0];
+    std::vector<Program> ranks;
+    for (int rank = 0; rank < kRanks; ++rank) ranks.emplace_back(argv[3]);
+    auto send = [&](const List &message) { ranks[0].send(message); };
+    auto receive = [&]() { return ranks[0].receive(); };
 
     // A few schedules have chunks that are long enough for a last piece of their own.
     const bool large = below(12) == 0;
@@ -185,12 +211,14 @@ int main(int argc, char **argv) {
     const u32 least = below(8) ? 1 + below(large ? 3000 : 60) : 4000;
     send({slots, capacity, turns, below(2), below(12), below(100), 1 + below(6), 1 + below(large ? 5000 : 150), least, below(3) ? 0 : below(3000000)});
     receive();
+    for (int rank = 1; rank < kRanks; ++rank) { ranks[rank].send({slots, 0, 2}); ranks[rank].receive(); }
     std::vector<Request> requests;
     std::vector<List> texts(slots);
     std::vector<int> running(slots, -1);
     std::vector<Hold> holds(slots);
     // The chunk that is under way, how many of its rows ran, the next layer, and how many passes it has waited.
-    Part chunk;
+    Part chunk, chunks[kRanks];
+    size_t told = 0;
     bool begun = false;
     u32 ran = 0, layer = 0, passed = 0, now = 0;
     size_t begins = 0, pieces = 0, dropped = 0, between = 0;
@@ -207,11 +235,11 @@ int main(int argc, char **argv) {
         for (u32 &x : pairs) x = reader.one();
         // All at once: what is copied is what was there before.
         std::vector<std::array<u64, 64>> sources;
-        for (size_t i = 0; i < pairs.size(); i += 2) sources.push_back(page(pairs[i]));
+        for (size_t i = 0; i < pairs.size(); i += 2) sources.push_back(page(0, pairs[i]));
         for (size_t i = 0; i < pairs.size(); i += 2) {
             ++copies;
             if (breaks == "copy" && below(20) == 0) { ++broken; continue; }
-            page(pairs[i + 1]) = sources[i / 2];
+            page(0, pairs[i + 1]) = sources[i / 2];
         }
         running[slot] = id;
         holds[slot] = {};
@@ -330,12 +358,14 @@ int main(int argc, char **argv) {
         auto run_layers = [&](u32 to) {
             const List &text = texts[chunk.slot];
             const u32 rows = chunk.tokens.size(), end = std::max<u32>(ran, (u64)rows * to / 21);
-            run_part(chunk, chunk.from ? text[chunk.from - 1] : 0, words, ran, end);
-            // The layers after these didn't write yet, so what is there may be anything.
-            for (u32 at = chunk.from + end; at < chunk.from + rows; ++at)
-                if (below(3) == 0) entry(chunk, 3, at) = random();
+            for (int rank = 0; rank < kRanks; ++rank) {
+                run_part(rank, chunks[rank], chunk.from ? text[chunk.from - 1] : 0, ran, end);
+                // The layers after these didn't write yet, so what is there may be anything.
+                for (u32 at = chunk.from + end; at < chunk.from + rows; ++at)
+                    if (below(3) == 0) entry(rank, chunks[rank], 3, at) = random();
+            }
             ran = end; layer = to; ++pieces;
-            if (breaks == "piece" && ran && below(10) == 0) { ++broken; entry(chunk, 3, chunk.from + below(ran)) ^= 1; }
+            if (breaks == "piece" && ran && below(10) == 0) { ++broken; const u32 rank = below(kRanks); entry(rank, chunks[rank], 3, chunk.from + below(ran)) ^= 1; }
         };
         auto read_part = [&](Reader &reader) {
             Part part;
@@ -343,6 +373,32 @@ int main(int argc, char **argv) {
             part.tokens = reader.list(); part.drafts = reader.list();
             for (List &table : part.tables) table = reader.list();
             return part;
+        };
+        // Each other rank gets the message for a pass, copies its pages and finds its parts.
+        auto tell = [&](u32 kind, u32 from, u32 to, const std::vector<Part> &parts) {
+            const List message = receive();
+            std::vector<std::vector<Part>> all{parts};
+            told += message.size();
+            for (int rank = 1; rank < kRanks; ++rank) {
+                List sent = message;
+                if (breaks == "word" && below(100) == 0) { ++broken; sent[below(sent.size())] ^= 1u << below(4); }
+                ranks[rank].send(sent);
+                const List answer = ranks[rank].receive();
+                Reader reader{answer};
+                if (reader.one() != 1) { wrong("a rank can't read its message", rank); exit(1); }
+                if (reader.one() != kind || reader.one() != from || reader.one() != to) { wrong("a rank does another pass", rank); exit(1); }
+                for (u32 left = reader.one(); left; --left) {
+                    const u32 source = reader.one(), target = reader.one();
+                    if (breaks == "copy" && below(20) == 0) { ++broken; continue; }
+                    const std::array<u64, 64> copied = page(rank, source);
+                    page(rank, target) = copied;
+                }
+                std::vector<Part> its(reader.one());
+                for (Part &part : its) part = read_part(reader);
+                if (its.size() != parts.size()) { wrong("a rank has other parts", rank); exit(1); }
+                all.push_back(its);
+            }
+            return all;
         };
         auto check_part = [&](const Part &part) {
             if (part.slot >= slots || running[part.slot] < 0) { wrong("a part of no request", part.slot); exit(1); }
@@ -371,6 +427,8 @@ int main(int argc, char **argv) {
                     check_part(chunk);
                     if (chunk.slot != slot || !chunk.drafts.empty()) wrong("another chunk", slot);
                     if (chunk.tokens.size() != std::min<size_t>(rows, texts[slot].size() - chunk.from)) wrong("a chunk with other rows", slot);
+                    const auto theirs = tell(3, 0, 0, {chunk});
+                    for (int rank = 0; rank < kRanks; ++rank) chunks[rank] = theirs[rank][0];
                 }
             }
             continue;
@@ -410,6 +468,8 @@ int main(int argc, char **argv) {
             } else ran = layer = 0, ++begins;
             if (from != layer || to <= from || to > 20) wrong("a piece of other layers", part.slot);
             if (part.tokens.size() < least) wrong("a short chunk stops", part.slot);
+            const auto theirs = tell(3, from, to, {part});
+            for (int rank = 0; rank < kRanks; ++rank) chunks[rank] = theirs[rank][0];
             chunk = part; begun = true; passed = 0;
             run_layers(to);
             send({1 + below(200000)});
@@ -421,6 +481,7 @@ int main(int argc, char **argv) {
         if (last && (!begun || (turns && from != layer))) { wrong("the end of no chunk", passes); break; }
         std::vector<Part> parts(reader.one());
         for (Part &part : parts) part = read_part(reader);
+        const auto theirs = tell(what, from, 0, parts);
         if (begun) {
             size_t its = 0;
             for (const Part &part : parts) its += part.slot == chunk.slot;
@@ -452,8 +513,16 @@ int main(int argc, char **argv) {
             const bool rest = last && part.slot == chunk.slot;
             if (rest && (part.from != chunk.from || part.tokens != chunk.tokens || !part.drafts.empty())) { wrong("another chunk ends", part.slot); return 1; }
             for (int source = 0; rest && source < 4; ++source) if (part.tables[source] != chunk.tables[source]) wrong("the chunk has other pages now", part.slot);
-            if (breaks == "cell" && part.from && below(200) == 0) { ++broken; entry(part, 3, below(part.from)) ^= 1; }
-            given[i] = run_part(part, part.from ? text[part.from - 1] : 0, words, rest ? ran : 0);
+            std::vector<u64> sums;
+            for (int rank = 0; rank < kRanks; ++rank) {
+                const Part &its = theirs[rank][i];
+                if (breaks == "cell" && its.from && below(800) == 0) { ++broken; entry(rank, its, 3, below(its.from)) ^= 1; }
+                const std::vector<u64> share = run_part(rank, its, part.from ? text[part.from - 1] : 0, rest ? ran : 0);
+                if (rank && share.size() != sums.size()) { wrong("a rank has other rows", rank); return 1; }
+                sums.resize(share.size());
+                for (size_t at = 0; at < share.size(); ++at) sums[at] += share[at];
+            }
+            for (u64 sum : sums) given[i].push_back(sum % words);
             if (breaks == "draft" && part.drafts.size() && part.drafts[0] != given[i][0] && below(20) == 0) { ++broken; given[i][0] = part.drafts[0]; }
         }
         if (last) begun = false;
@@ -483,13 +552,12 @@ int main(int argc, char **argv) {
         }
         if (passes > 400 * count + 100000) { wrong("it doesn't end", 0); break; }
     }
-    close(to_engine);
     int status = 0;
-    wait(&status);
+    for (Program &rank : ranks) status += !rank.ends();
     if (status) ++bad;
     printf("%zu requests in %u slots of %u tokens, %zu passes with %zu parts, %zu tokens, %zu of %zu drafts kept, %zu began "
-           "with another's rows, %zu pages copied, %zu refused, %zu cancelled, %s, %zu waited, %zu went on, %zu chunks with %zu pieces and %zu passes between, %zu dropped, %zu broken on purpose, exit %d: %zu wrong\n",
+           "with another's rows, %zu pages copied, %zu refused, %zu cancelled, %s, %zu waited, %zu went on, %zu chunks with %zu pieces and %zu passes between, %zu dropped, %zu words told, %zu broken on purpose, exit %d: %zu wrong\n",
            done, slots, capacity, passes, parts_run, tokens, kept_drafts, drafted, shared, copies, refused, cancelled,
-           turns ? "rows by step" : "any rows", waited, went_on, begins, pieces, between, dropped, broken, status, bad);
+           turns ? "rows by step" : "any rows", waited, went_on, begins, pieces, between, dropped, told, broken, status, bad);
     return bad != 0;
 }

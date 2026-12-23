@@ -1,0 +1,138 @@
+4 * slots as usize);
+
+=>
+3 * slots as usize);
+
+----
+            return None;
+        }
+        let words = work_words
+=>
+            return Some(Vec::new());
+        }
+        let words = work_words
+----
+        let words = work_words(self.lists.as_slice(), work);
+        self.set(work.parts.as_slice());
+=>
+        self.set(work.parts.as_slice());
+        let words = work_words(self.lists.as_slice(), work);
+----
+    list.extend_from_copies(front(old, at(words, 0) as usize));
+
+=>
+
+----
+        self.set(work.parts.as_slice());
+        Some(words)
+=>
+        Some(words)
+----
+        self.set(work.parts.as_slice());
+        Some(work)
+=>
+        Some(work)
+----
+again.len() != words.len() || !starts_with(words, again.as_slice())
+=>
+!starts_with(words, again.as_slice())
+----
+again.len() != words.len() || !starts_with(words, again.as_slice())
+=>
+again.len() != words.len()
+----
+        if !fits(self.lists.as_slice(), &work) {
+            return None;
+        }
+        let again
+=>
+        let again
+----
+            let mut source = 0;
+            while source < 4 {
+                let mut list
+=>
+            let mut source = 1;
+            while source < 4 {
+                let mut list
+----
+self.lists[start + source] = list;
+=>
+self.lists[start] = list;
+----
+part.tables[source].as_slice()
+=>
+part.tables[0].as_slice()
+----
+        found.push(other.follow(message.as_slice())?);
+=>
+        other.follow(message.as_slice())?;
+----
+    count < 4_294_967_296
+=>
+    count <= 4_294_967_296
+----
+4 * part.slot as usize + 4 <= tables.len()
+=>
+4 * part.slot as usize + 3 <= tables.len()
+----
+        && part.tables.len() == 4 &&
+=>
+        &&
+----
+    words.extend_from_copies(&[work.kind, work.from, work.to, work.copies.len() as u32, work.parts.len() as u32]);
+=>
+    words.extend_from_copies(&[work.kind, work.to, work.from, work.copies.len() as u32, work.parts.len() as u32]);
+----
+        words.push(copied.from);
+        words.push(copied.to);
+=>
+        words.push(copied.to);
+        words.push(copied.from);
+----
+        push_table(words, table_of(tables, at), list.as_slice());
+        at += 1;
+=>
+        push_table(words, table_of(tables, at), list.as_slice());
+----
+    let fresh = after(new, same);
+=>
+    let fresh = new;
+----
+    words.push(same as u32);
+=>
+    words.push(0);
+----
+same < old.len() && same < new.len() && old[same] == new[same]
+=>
+same < old.len() && same < new.len()
+----
+    while 0 < left && 0 < rest.len() {
+        copies
+=>
+    while 1 < left && 0 < rest.len() {
+        copies
+----
+    left = at(words, 4);
+=>
+    left = at(words, 3);
+----
+        rest = part_rest(rest);
+=>
+        rest = after(rest, 2);
+----
+4 * slot as usize + source), rest)
+=>
+4 * slot as usize), rest)
+----
+from: at(words, 1), tokens: read_list(tokens), drafts: read_list(drafts)
+=>
+from: at(words, 1), tokens: read_list(drafts), drafts: read_list(tokens)
+----
+    let mut left: u32 = 4;
+=>
+    let mut left: u32 = 3;
+----
+front(after(words, 1), at(words, 0) as usize)
+=>
+front(words, at(words, 0) as usize)

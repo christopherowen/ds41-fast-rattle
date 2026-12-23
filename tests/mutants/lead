@@ -1,0 +1,44 @@
+        self.copies.extend_from_copies(copies);
+=>
+        self.copies = Vec::new();
+        self.copies.extend_from_copies(copies);
+----
+part.slot >= engine.memory().count()
+=>
+part.slot > engine.memory().count()
+----
+            rows.push(rows_of(engine, part));
+
+=>
+
+----
+        copies.extend_from_copies(self.copies.as_slice());
+
+=>
+
+----
+from: span.from, to: span.to,
+=>
+from: span.to, to: span.from,
+----
+        self.copies = Vec::new();
+
+=>
+
+----
+slots.row(slot, 1)
+=>
+slots.row(slot, 0)
+----
+    tables.push(copy(slots.row(slot, 3)));
+
+=>
+
+----
+tokens: copy(part.tokens.as_slice()), drafts: copy(part.drafts.as_slice())
+=>
+tokens: copy(part.tokens.as_slice()), drafts: Vec::new()
+----
+from: part.from, tokens
+=>
+from: 0, tokens

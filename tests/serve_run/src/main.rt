@@ -1,4 +1,4 @@
-//! Runs the step loop for a program that plays the GPU, `tests/serve_check.cpp`.
+//! Runs the step loop for a program that plays the GPUs, `tests/serve_check.cpp`.
 //!
 //! Both sides send messages in turn: a count, and then so many numbers, all of four bytes with the lowest first. A list
 //! is its count and its items. The first message has the count of slots, the capacity, and 0 if this program says which
@@ -34,6 +34,11 @@
 //! 7, a slot and how many rows of it begin to run now. The answer is a list with its part, or an empty one.
 //!
 //! 8. The chunk that was begun is forgotten. The answer is empty.
+//!
+//! After an answer with parts or a chunk's part comes one more message, which is for the other ranks. They run this
+//! program too: 2 for who decides, and then only the count of slots matters. It gets those messages, and answers with 1,
+//! the kind of pass, its first layer and the one it stops before, the pages to copy, and the parts, or with 0 if it can't
+//! read the message.
 
 #![targets("x86_64-linux")]
 #![never_panics]
@@ -45,8 +50,11 @@ ghost { from native.List use length };
 use accept::Reason;
 use admit::{Admitted, Start};
 use cut::Config;
+use lead::{Others, Span};
 use order::{Order, Shape};
+use pool::Copied;
 use serve::{Answer, Engine, Part, Want};
+use share::{Rows, Tables};
 use std::io;
 use std::vec::Vec;
 use step::{Kind, Next, Stepper, Times};
@@ -68,14 +76,18 @@ fn main() -> u8
         return 1;
     };
     let mut at = 0;
-    let (count, capacity, turns) = (next(&first, &mut at), next(&first, &mut at), next(&first, &mut at) != 0);
+    let (count, capacity, who) = (next(&first, &mut at), next(&first, &mut at), next(&first, &mut at));
     if count > 65536 {
         return 2;
+    }
+    if who == 2 {
+        return follow(count);
     }
     let order = Order { shortest_first: next(&first, &mut at) != 0, max_turns: next(&first, &mut at) };
     let shape = Shape { short: next(&first, &mut at), max_short: next(&first, &mut at), chunk: next(&first, &mut at) };
     let config = Config { min_rows: next(&first, &mut at), grace: next(&first, &mut at) };
-    let mut machine = if turns {
+    let mut others = Others::new(count);
+    let mut machine = if who == 1 {
         Machine::Turns(Stepper::new(count, capacity, config))
     } else {
         Machine::Any(Loop::new(count, capacity))
@@ -91,9 +103,14 @@ fn main() -> u8
         let kind = next(&message, &mut at);
         let mut answer = Vec::new();
         if kind != 1 && kind != 2 {
-            other(&mut machine, kind, &message, &mut at, &mut answer);
+            let told = other(&mut machine, &mut others, kind, &message, &mut at, &mut answer);
             if !write_message(&answer) {
                 return 3;
+            }
+            if let Some(told) = told {
+                if !write_message(&told) {
+                    return 3;
+                }
             }
         } else {
             let keep = next(&message, &mut at) != 0;
@@ -102,7 +119,10 @@ fn main() -> u8
                     let ends = next(&message, &mut at) != 0;
                     let step = inner.plan(read_wants(&message, &mut at), ends);
                     write_parts(&mut answer, step.engine(), step.parts());
-                    if !write_message(&answer) {
+                    let Some(told) = others.tell(step.engine(), &Span { kind: 0, from: 0, to: 0 }, step.parts()) else {
+                        return 5;
+                    };
+                    if !write_message(&answer) || !write_message(&told) {
                         return 3;
                     }
                     let Some((_, given)) = read_given(step.parts().len()) else {
@@ -124,8 +144,13 @@ fn main() -> u8
                             answer.push(1);
                             answer.push(piece.from);
                             answer.push(piece.to);
-                            write_part(&mut answer, after.engine(), &after.part());
-                            if !write_message(&answer) {
+                            let part = after.part();
+                            write_part(&mut answer, after.engine(), &part);
+                            let span = Span { kind: 3, from: piece.from, to: piece.to };
+                            let Some(told) = tell_part(&mut others, after.engine(), &span, part) else {
+                                return 5;
+                            };
+                            if !write_message(&answer) || !write_message(&told) {
                                 return 3;
                             }
                             let Some(message) = read_message() else {
@@ -148,7 +173,10 @@ fn main() -> u8
                             answer.push(kind);
                             answer.push(from);
                             write_parts(&mut answer, run.engine(), run.parts());
-                            if !write_message(&answer) {
+                            let Some(told) = others.tell(run.engine(), &Span { kind, from, to: 0 }, run.parts()) else {
+                                return 5;
+                            };
+                            if !write_message(&answer) || !write_message(&told) {
                                 return 3;
                             }
                             let Some((us, given)) = read_given(run.parts().len()) else {
@@ -167,15 +195,63 @@ fn main() -> u8
     }
 }
 
-// All but the passes.
-fn other(machine: &mut Machine, kind: u32, message: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>) {
+// Another rank.
+fn follow(count: u32) -> u8
+    requires io { UsesOnlyStreams io.old }
+    always io { Own UsesOnlyStreams io.log }
+    ensures io { UsesOnlyStreams io.new }
+{
+    let mut tables = Tables::new(count);
+    if !write_message(&Vec::new()) {
+        return 3;
+    }
+    loop {
+        let Some(message) = read_message() else {
+            return 0;
+        };
+        let mut answer = Vec::new();
+        match tables.follow(message.as_slice()) {
+            Some(work) => {
+                answer.extend_from_copies(&[1, work.kind, work.from, work.to]);
+                write_copies(&mut answer, work.copies.as_slice());
+                write_rows(&mut answer, work.parts.as_slice());
+            }
+            None => answer.push(0),
+        }
+        if !write_message(&answer) {
+            return 3;
+        }
+    }
+}
+
+fn write_rows(answer: &mut Vec<u32>, parts: &[Rows]) {
+    answer.push(low(parts.len() as u64));
+    for part in parts {
+        answer.push(part.slot);
+        answer.push(part.from);
+        write_list(answer, part.tokens.as_slice());
+        write_list(answer, part.drafts.as_slice());
+        for table in part.tables.as_slice() {
+            write_list(answer, table.as_slice());
+        }
+    }
+}
+
+fn tell_part(others: &mut Others, engine: &Engine, span: &Span, part: Option<Part>) -> Option<Vec<u32>> {
+    let mut parts = Vec::new();
+    parts.push(part?);
+    others.tell(engine, span, parts.as_slice())
+}
+
+// All but the passes. Gives what the other ranks have to know, if there is something.
+fn other(machine: &mut Machine, others: &mut Others, kind: u32, message: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>) -> Option<Vec<u32>> {
     if kind == 0 {
-        submit(machine, message, at, answer);
-        return;
+        submit(machine, others, message, at, answer);
+        return None;
     }
     if kind == 5 {
         that_waited(machine, answer);
-        return;
+        return None;
     }
     let slot = next(message, at);
     if kind == 3 {
@@ -193,15 +269,16 @@ fn other(machine: &mut Machine, kind: u32, message: &Vec<u32>, at: &mut usize, a
             Machine::Any(inner) => inner.restart(slot, choices.as_slice()),
             Machine::Turns(stepper) => stepper.restart(slot, choices.as_slice()),
         };
-        write_admitted(answer, &got);
+        write_admitted(answer, others, &got);
     } else if let Machine::Any(inner) = machine {
         if kind == 7 {
             let part = inner.begin(slot, next(message, at));
             write_part(answer, inner.engine(), &part);
-        } else {
-            inner.abandon();
+            return tell_part(others, inner.engine(), &Span { kind: 3, from: 0, to: 0 }, part);
         }
+        inner.abandon();
     }
+    None
 }
 
 fn wait(machine: &mut Machine, slot: u32, donor: u32, kept: u32) -> bool {
@@ -231,7 +308,7 @@ fn that_waited(machine: &Machine, slots: &mut Vec<u32>) {
     }
 }
 
-fn submit(machine: &mut Machine, message: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>) {
+fn submit(machine: &mut Machine, others: &mut Others, message: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>) {
     let id = next(message, at) as u64;
     let most = next(message, at);
     let (has_stop, stop) = (next(message, at), next(message, at));
@@ -246,7 +323,7 @@ fn submit(machine: &mut Machine, message: &Vec<u32>, at: &mut usize, answer: &mu
         Machine::Any(inner) => inner.submit(id, prompt, most, stop, choices.as_slice()),
         Machine::Turns(stepper) => stepper.submit(id, prompt, most, stop, choices.as_slice()),
     };
-    write_admitted(answer, &got);
+    write_admitted(answer, others, &got);
 }
 
 // How long a pass took, and what the model gave for each of so many parts, which is something for each.
@@ -351,7 +428,7 @@ fn write_list(answer: &mut Vec<u32>, list: &[u32]) {
     answer.extend_from_copies(list);
 }
 
-fn write_admitted(answer: &mut Vec<u32>, got: &Option<Admitted>) {
+fn write_admitted(answer: &mut Vec<u32>, others: &mut Others, got: &Option<Admitted>) {
     let Some(got) = got else {
         answer.push(0);
         return;
@@ -359,12 +436,15 @@ fn write_admitted(answer: &mut Vec<u32>, got: &Option<Admitted>) {
     answer.push(1);
     answer.push(got.slot);
     answer.push(low(got.choice as u64));
-    answer.push(low(got.copies.len() as u64));
-    let mut at = 0;
-    while at < got.copies.len() {
-        answer.push(got.copies[at].from);
-        answer.push(got.copies[at].to);
-        at += 1;
+    others.copy(got.copies.as_slice());
+    write_copies(answer, got.copies.as_slice());
+}
+
+fn write_copies(answer: &mut Vec<u32>, copies: &[Copied]) {
+    answer.push(low(copies.len() as u64));
+    for copied in copies {
+        answer.push(copied.from);
+        answer.push(copied.to);
     }
 }
 

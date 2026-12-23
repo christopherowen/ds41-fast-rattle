@@ -33,11 +33,11 @@ pub main-take-after-requires-clause-some : goal.main-take-after-requires-clause-
 main-take-after-requires-clause-some it at part there _ =
     let given = it.in-Some-read_given.field-0 in
     some-for it.plan-step.result.pass.parts given.1 it.as_slice.result.now (it.read_given-given.ensures.plain.each given it.in-Some-read_given.is)
-      (it.len.ensures.value ∙ ap length it.parts-in-Any.ensures.is) it.as_slice.ensures.value at there
+      (it.len.ensures.value ∙ ap length it.parts-in-Any-2.ensures.is) it.as_slice.ensures.value at there
 
 pub main-take-after-in-Pass-requires-clause-some : goal.main-take-after-in-Pass-requires-clause-some-goal
 main-take-after-in-Pass-requires-clause-some it at part there _ =
     let given = it.in-Some-read_given-2.field-0 in
     some-for it.in-Pass.field-0.step.pass.parts given.1 it.as_slice-in-Pass.result.now
       (it.read_given-us.ensures.plain.each given it.in-Some-read_given-2.is)
-      (it.len-in-Pass.ensures.value ∙ ap length it.parts-in-Pass-2.ensures.is) it.as_slice-in-Pass.ensures.value at there
+      (it.len-in-Pass.ensures.value ∙ ap length it.parts-in-Pass-3.ensures.is) it.as_slice-in-Pass.ensures.value at there

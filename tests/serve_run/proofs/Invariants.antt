@@ -15,5 +15,8 @@ read_message = record { loop-words = λ now. UsesOnlyStreams now.io.now; loop-at
 abbrev pub write_message {𝓁} : given.write_message-given {𝓁, _}
 write_message = record { loop-rest = λ now. UsesOnlyStreams now.io.now; loop-at = λ now. UsesOnlyStreams now.io.now; }
 
+abbrev pub follow {𝓁} : given.follow-given {𝓁, _}
+follow = record { loop-tables = λ now. UsesOnlyStreams now.io.now; }
+
 abbrev pub main {𝓁} : given.main-given {𝓁, _}
 main = record { loop-machine = λ now. UsesOnlyStreams now.io.now; }

@@ -1,0 +1,117 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+use Rattle.share.crate.needs {𝓁} as goal
+from Rattle.share.crate.proofs.Again use work_again
+from Rattle.share.specs use after, fits, part_fits, parts_fit, read_work, same_front, set_tables, work_words
+from Rattle.share.types use Rows, Work
+from Rattle.wire.specs use starts_with
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Lists
+
+drop-found : {A : Type 0} (all : List A) (at : ℕ) {one : A} → get_elem? all at ≡ Some one
+    → drop at all ≡ one ∷ drop (suc at) all
+drop-found [] _ never = absurd (grind only never)
+drop-found (_ ∷ _) zero found = grind only found
+drop-found (_ ∷ rest) (suc at) found = drop-found rest at found
+
+begins : (start : List ℕ) → starts_with start start ≡ true
+begins [] = refl
+begins (first ∷ start) = grind (begins start)
+
+-- A list that starts with another one of its length is that one.
+whole : (words start : List ℕ) → length start ≡ length words → starts_with words start ≡ true → words ≡ start
+whole [] [] _ _ = refl
+whole (_ ∷ _) [] long _ = absurd (omega only long)
+whole [] (_ ∷ _) long _ = absurd (omega only long)
+whole (word ∷ words) (first ∷ start) long same = grind (whole words start)
+
+-- ## Tables
+
+-- Whether parts fit only depends on how many tables there are.
+fits-long : (one other : List (List ℕ)) → length one ≡ length other
+    → (parts : List Rows) → parts_fit one parts ≡ parts_fit other parts
+fits-long _ _ _ [] = refl
+fits-long one other long (part ∷ parts) = grind (fits-long one other long parts, long)
+
+pub same_front-loop-same-preserved : goal.same_front-loop-same-preserved-goal
+same_front-loop-same-preserved it =
+    let old = drop-found it.args.old.now it.loop-same.same it.element-old.is in
+    let new = drop-found it.args.new.now it.loop-same.same it.element-new.is in
+    grind (old, new, it.loop-same.invariant, it.if-old-new.is)
+
+no-more : (all : List ℕ) {at : ℕ} → length all ≤ at → drop at all ≡ []
+no-more [] _ = grind
+no-more (_ ∷ rest) {at = zero} short = absurd (omega only short)
+no-more (_ ∷ rest) {at = suc at} short = no-more rest {at = at} (omega only short)
+
+none-same : (old : List ℕ) → same_front old [] ≡ 0
+none-same [] = refl
+none-same (_ ∷ _) = refl
+
+pub same_front-returns-clause-is : goal.same_front-returns-clause-is-goal
+same_front-returns-clause-is it =
+    let at = it.loop-same.same in
+    let stops : same_front (drop at it.args.old.now) (drop at it.args.new.now) ≡ 0 =
+      elim it.not-then-same-len.branch [
+        | inl way ↦ ap (λ those. same_front those (drop at it.args.new.now)) (no-more it.args.old.now {at = at} (grind (way)))
+        | inr (inl way) ↦
+            ap (same_front (drop at it.args.old.now)) (no-more it.args.new.now {at = at} (grind (way)))
+            ∙ none-same (drop at it.args.old.now)
+        | inr (inr way) ↦
+            grind (drop-found it.args.old.now at way.element-old.is, drop-found it.args.new.now at way.element-new.is, way.if-old-new.is)
+      ] in
+    grind (stops, it.loop-same.invariant)
+
+pub table_of-returns : goal.table_of-returns-goal
+table_of-returns it =
+    elim it.if-at-len.branch [
+      | inl way ↦ grind (get_elem?-eq-get_or, way)
+      | inr way ↦ grind (get_or-eq_default, way)
+    ]
+
+pub impl-Tables-set-loop-source-preserved : goal.impl-Tables-set-loop-source-preserved-goal
+impl-Tables-set-loop-source-preserved it =
+    let before = it.loop-source.self-lists in
+    let place = 4 * it.in-Some.field-0.now.slot + it.loop-source.source in
+    let list = it.borrow-extend_from_copies.new in
+    let next = drop-found it.in-Some.field-0.now.tables it.loop-source.source {one = it.element-value.value} (grind) in
+    let long = length-set before place list in
+    let fit = fits-long (set before place list) before long in
+    grind (next, long, fit, it.loop-source.invariant)
+
+-- ## The worker
+
+-- If the words are those of some work, then that is what is read, and it is written the same again.
+ours : (tables : List (List ℕ)) (words : List ℕ) (work found : Work)
+    → fits tables work ≡ true → words ≡ work_words tables work → found ≡ read_work tables words → found ≡ work
+ours tables words work found is_true same is_found =
+    is_found ∙ ap (read_work tables) same ∙ work_again tables work is_true
+
+pub impl-Tables-follow-returns-then-not-fits-clause-all_of_these : goal.impl-Tables-follow-returns-then-not-fits-clause-all_of_these-goal
+impl-Tables-follow-returns-then-not-fits-clause-all_of_these it =
+    λ work is_true same.
+      let found = ours it.args.self.old.lists it.args.words.now work it.read_work-work.result is_true same (grind) in
+      absurd (grind (found, is_true))
+
+pub impl-Tables-follow-returns-then-not-starts_with-clause-all_of_these : goal.impl-Tables-follow-returns-then-not-starts_with-clause-all_of_these-goal
+impl-Tables-follow-returns-then-not-starts_with-clause-all_of_these it =
+    λ work is_true same.
+      let found = ours it.args.self.old.lists it.args.words.now work it.read_work-work.result is_true same (grind) in
+      let again : it.work_words-again.result ≡ it.args.words.now = grind (found, same) in
+      absurd (grind (again, begins it.args.words.now))
+
+pub impl-Tables-follow-returns-clause-all_of_these : goal.impl-Tables-follow-returns-clause-all_of_these-goal
+impl-Tables-follow-returns-clause-all_of_these it =
+    λ work is_true same.
+      ap Some (ours it.args.self.old.lists it.args.words.now work it.read_work-work.result is_true same (grind))
+
+pub impl-Tables-follow-returns-clause-only_these : goal.impl-Tables-follow-returns-clause-only_these-goal
+impl-Tables-follow-returns-clause-only_these it = grind (whole it.args.words.now it.work_words-again.result)
