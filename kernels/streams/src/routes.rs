@@ -488,4 +488,4 @@ macro_rules! route_row {
         }
     };
 }
-kernels!(route_row: route_row / route_row_early);
+kernels!(route_row: route_row_in_96 / route_row_in_96_early);

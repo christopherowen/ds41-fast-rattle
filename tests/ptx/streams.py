@@ -523,13 +523,13 @@ for most_, threads_, early_ in ((16, 256, (False, True)), (64, 512, (False, True
 
 
 
-@test('route_row', cases=[dict(kind='F32'), dict(kind='BF16', early=True, more=False), dict(kind='F32', early=True, bad=True), dict(kind='BF16', bad=True, more=False)], handover=LAST)
+@test('route_row_in_96', cases=[dict(kind='F32'), dict(kind='BF16', early=True, more=False), dict(kind='F32', early=True, bad=True), dict(kind='BF16', bad=True, more=False)], handover=LAST)
 def _(rng, kind, early=False, more=True, bad=False):
     k = 1536; it = picked(gate(rng, 1, kind), 'bias sink') | lists(rng, 1) | dict(x=bf16(rng, k, -6, 1), w=bf16(rng, (384, k), -6, 1), scores=junk(rng, 384, np.float32)); it['work'] = junk(rng, 27, np.uint32); it['work'][26] = 0
     if bad: it['w'][3:, 9] = 0x7FC0; it['w'][0, :] = it['w'][1, :]
     names = ['ids', 'weights', 'active', 'starts', 'rows', 'listed', 'places']
     return it, Call(f'rt_router_rides_96cta_fused_kernel<1, true, {low(early)}>', 96, (32, 4), ['x', 'w', 'bias', int(kind != 'F32'), 'scores'] + names + [some('slots', more), 'actives', 'work', 1, k], sets=FAULTS if more else {}), \
-        Call('route_row' + soon(early), 96, (32, 4), [Slice('x'), Slice('w')] + either('bias', kind) + [Slice('scores')] + [Slice(n) for n in names] + [part('slots', more), Slice('actives'), Slice('work'), k, Slice('sink', int(more), 4 * ROUTER_ROW)])
+        Call('route_row_in_96' + soon(early), 96, (32, 4), [Slice('x'), Slice('w')] + either('bias', kind) + [Slice('scores')] + [Slice(n) for n in names] + [part('slots', more), Slice('actives'), Slice('work'), k, Slice('sink', int(more), 4 * ROUTER_ROW)])
 
 
 # ---------------------------------------------------------------- normed.rs
@@ -646,7 +646,7 @@ def _(rng, first, all):
 
 
 # ---------------------------------------------------------------- bringup.rs
-@test('balance_logits', module='engine')
+@test('balance_logits', module='engine', pairs='one factor is a power of two, so the products are exact. One too small for that goes into a sum with the largest, which is 1')
 def _(rng, m=3):
     return dict(logits=rng.normal(0, 3, (m, 16)).astype(np.float32), out=junk(rng, (m, 16), np.float32)), Call('ds41_mhc_sinkhorn20_kernel', m, 16, ['logits', 'out', m]), Call('balance_logits', m, 16, [Slice('logits'), Slice('out')])
 

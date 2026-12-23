@@ -120,5 +120,5 @@ include/ds41_mhc_split40.cuh rt_mhc_project_hilo_tc_split40_kernel ported projec
 src/runtime/05_embed_mhc.cuh rt_mhc_project_smallm_f32_kernel ported project::{project_few_wide_rows, project_row_in_8, project_4_in_8, project_6_in_8, project_8_in_8, project_16_in_8, project_many_in_8}
 include/ds41_decode_fused.cuh rt_mhc_project_split8_gemv_p12_kernel never launched
 include/ds41_decode_fused.cuh rt_router_gemv_p12_kernel ported shared::router_{6,8,16} off DS41_BATCH_INVARIANT_EXACT=0
-include/ds41_decode_fused.cuh rt_router_rides_96cta_fused_kernel ported routes::route_row off DS41_BATCH_INVARIANT_EXACT=0
+include/ds41_decode_fused.cuh rt_router_rides_96cta_fused_kernel ported routes::route_row_in_96 off DS41_BATCH_INVARIANT_EXACT=0
 include/ds41_decode_fused.cuh rt_shared_w1w3_swiglu_quant_144cta_p12_kernel ported shared::shared_{8,16,32,48}
