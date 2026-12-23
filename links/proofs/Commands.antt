@@ -99,6 +99,10 @@ first_socket : {copy sockets : List ℕ} {socket : ℕ} → copy ≡ sockets →
     → socket ≡ get_or sockets 0 0
 first_socket {copy} {sockets} {socket} same is = grind
 
+has_one : (copy sockets : List ℕ) {socket : ℕ} → copy ≡ sockets → get_elem? copy 0 ≡ some socket → 0 < length sockets
+has_one [] _ _ is = absurd (grind only is)
+has_one (_ ∷ _) _ same _ = omega only (ap length same)
+
 pub commands-impl-Links-poll-returns-in-Nothing : goal.commands-impl-Links-poll-returns-in-Nothing-goal
 commands-impl-Links-poll-returns-in-Nothing it =
     let (came, talk, shape) = it.take.ensures.io in
@@ -108,7 +112,7 @@ commands-impl-Links-poll-returns-in-Nothing it =
     record {
       plain = tt;
       io = record {
-        outcome = (it.end-self, subst (λ those. Talk (get_or it.args.self.old.sockets 0 0) it.args.last it.io.old [] those it.take.io) nothing
+        outcome = (has_one _ it.args.self.old.sockets it.sockets-2.ensures.value it.element-value.is, it.end-self, subst (λ those. Talk (get_or it.args.self.old.sockets 0 0) it.args.last it.io.old [] those it.take.io) nothing
           (subst (λ socket. Talk socket it.args.last it.io.old [] came it.take.io) (first_socket it.sockets-2.ensures.value it.element-value.is) talk),
           late);
       };
@@ -149,7 +153,7 @@ commands-impl-Links-poll-returns-else-whole it =
 
 told_timely : {deadline : ℕ} {command : Command} {old new : Links} {before after : List Exchange} (result : Told)
     → Tells deadline command old new before after result → Timely deadline before after
-told_timely Told.Yes it = talks_timely it.outcome.2
+told_timely Told.Yes it = talks_timely it.outcome.3
 told_timely {deadline} {before} Told.NoSuch it = subst (Timely deadline before) it.outcome.1 nothing_yet
 told_timely {deadline} {old} Told.Broken it = broken_off old it.outcome.1
   where

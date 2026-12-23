@@ -1,0 +1,435 @@
+-- From what a rank's round guarantees to what passed over each of its links.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.links.crate.proofs.Calls use talks_all
+from Rattle.links.crate.proofs.Words use are_words_append, back_of, front_of, is_not_zero, no_offset, one_more
+from Rattle.links.specs.Frame use frame_bytes
+from Rattle.links.specs.Round use
+    Breaks, Fits, Gathers, HeardPart, IsRound, Passed, RootBreaks, Talks, ToldPart, WorkerBreaks, heard, misquoted, next, nobody_yet,
+    part, round, told, while_asking, while_hearing, while_telling, while_waiting
+from Rattle.links.specs.Together use
+    AreDistinct, Lacks, Ready, RootPassed, Sends, Shows, WorkerPassed, came_over, is_none, over, went_over
+from Rattle.links.types use star-Links as Links
+from Rattle.std.specs.System.Io use Exchange
+from Rattle.wire.specs use AreWords
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, length-append, take, take-length
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Sums over lists of what passed
+
+went_append : (socket : ℕ) (first second : List Passed)
+    → went_over socket (first ++ second) ≡ went_over socket first ++ went_over socket second
+went_append _ [] _ = refl
+went_append socket (one ∷ first) second =
+    ap (cond (eqb one.socket socket) one.went [] ++◌) (went_append socket first second)
+      ∙ sym (append_assoc (cond (eqb one.socket socket) one.went []) (went_over socket first) (went_over socket second))
+
+came_append : (socket : ℕ) (first second : List Passed)
+    → came_over socket (first ++ second) ≡ came_over socket first ++ came_over socket second
+came_append _ [] _ = refl
+came_append socket (one ∷ first) second =
+    ap (cond (eqb one.socket socket) one.came [] ++◌) (came_append socket first second)
+      ∙ sym (append_assoc (cond (eqb one.socket socket) one.came []) (came_over socket first) (came_over socket second))
+
+same_socket : (socket : ℕ) → eqb socket socket ≡ true
+same_socket socket = grind
+
+nothing_if : (test : Bool) → cond {A = List ℕ} test [] [] ≡ []
+nothing_if true = refl
+nothing_if false = refl
+
+mod _ {turn kind : ℕ} where
+  -- Nothing goes out while a rank hears, and nothing comes in while it tells.
+  heard_went : (count socket : ℕ) (sockets all : List ℕ) → went_over socket (heard turn kind count sockets all) ≡ []
+  heard_went _ _ [] _ = refl
+  heard_went count socket (one ∷ sockets) all =
+      ap (◌++ went_over socket (heard turn kind count sockets (drop count all))) (nothing_if (eqb one socket))
+        ∙ heard_went count socket sockets (drop count all)
+
+  told_came : (socket : ℕ) (body sockets : List ℕ) → came_over socket (told turn kind body sockets) ≡ []
+  told_came _ _ [] = refl
+  told_came socket body (one ∷ sockets) =
+      ap (◌++ came_over socket (told turn kind body sockets)) (nothing_if (eqb one socket)) ∙ told_came socket body sockets
+
+  -- Nothing passes over a socket that isn't in the list.
+  heard_lacks : (count socket : ℕ) (sockets all : List ℕ) → Lacks socket sockets
+      → came_over socket (heard turn kind count sockets all) ≡ []
+  heard_lacks _ _ [] _ _ = refl
+  heard_lacks count socket (one ∷ sockets) all (other, _, more) =
+      ap (λ test. cond test (frame_bytes turn kind (take count all)) []
+          ++ came_over socket (heard turn kind count sockets (drop count all))) other
+        ∙ heard_lacks count socket sockets (drop count all) more
+
+  told_lacks : (socket : ℕ) (body sockets : List ℕ) → Lacks socket sockets
+      → went_over socket (told turn kind body sockets) ≡ []
+  told_lacks _ _ [] _ = refl
+  told_lacks socket body (one ∷ sockets) (other, _, more) =
+      ap (λ test. cond test (frame_bytes turn kind body) [] ++ went_over socket (told turn kind body sockets)) other
+        ∙ told_lacks socket body sockets more
+
+lacks_at : (one : ℕ) (sockets : List ℕ) (place : ℕ) {socket : ℕ} → Lacks one sockets
+    → get_elem? sockets place ≡ some socket → eqb one socket ≡ false
+lacks_at _ [] _ _ is = absurd (grind only is)
+lacks_at one (_ ∷ _) zero (_, other, _) is = grind only (other, is)
+lacks_at one (_ ∷ sockets) (suc place) (_, _, more) is = lacks_at one sockets place more is
+
+same_place : {one socket : ℕ} {rest : List ℕ} → get_elem? (one ∷ rest) 0 ≡ some socket → one ≡ socket
+same_place is = grind only is
+
+no_more : (count : ℕ) → drop {A = ℕ} count [] ≡ []
+no_more zero = refl
+no_more (suc _) = refl
+
+drop_both : (first second : ℕ) (all : List ℕ) → drop second (drop first all) ≡ drop (second + first) all
+drop_both zero second all = ap (λ count. drop count all) omega
+drop_both (suc first) second [] = no_more second ∙ sym (no_more (second + suc first))
+drop_both (suc first) second (word ∷ all) =
+    drop_both first second all ∙ ap (λ count. drop count (word ∷ all)) (later second first)
+  where
+    later : (second first : ℕ) → suc (second + first) ≡ second + suc first
+    later second first = omega
+
+drop_more : (count place : ℕ) (all : List ℕ) → drop (count * place) (drop count all) ≡ drop (count * suc place) all
+drop_more count place all = drop_both count (count * place) all ∙ ap (λ count. drop count all) (one_place count place)
+  where
+    one_place : (count place : ℕ) → count * place + count ≡ count * suc place
+    one_place count place = grind
+
+mod _ {turn kind : ℕ} where
+  heard_at : (count : ℕ) (sockets all : List ℕ) (place : ℕ) {socket : ℕ} → AreDistinct sockets
+      → get_elem? sockets place ≡ some socket
+      → came_over socket (heard turn kind count sockets all) ≡ frame_bytes turn kind (part count place all)
+  heard_at _ [] _ _ _ is = absurd (grind only is)
+  heard_at count (one ∷ sockets) all zero (lacks, _) is =
+      subst (λ socket. came_over socket (heard turn kind count (one ∷ sockets) all) ≡ frame_bytes turn kind (part count 0 all))
+        (same_place {rest = sockets} is)
+        (ap (λ test. cond test (frame_bytes turn kind (take count all)) []
+            ++ came_over one (heard turn kind count sockets (drop count all))) (same_socket one)
+          ∙ ap (frame_bytes turn kind (take count all) ++◌) (heard_lacks count one sockets (drop count all) lacks)
+          ∙ append-nil (frame_bytes turn kind (take count all))
+          ∙ ap (λ offset. frame_bytes turn kind (take count (drop offset all))) (sym (no_offset count)))
+  heard_at count (one ∷ sockets) all (suc place) {socket} (lacks, distinct) is =
+      ap (λ test. cond test (frame_bytes turn kind (take count all)) []
+          ++ came_over socket (heard turn kind count sockets (drop count all))) (lacks_at one sockets place lacks is)
+        ∙ heard_at count sockets (drop count all) place distinct is
+        ∙ ap (λ words. frame_bytes turn kind (take count words)) (drop_more count place all)
+
+  told_at : (body sockets : List ℕ) (place : ℕ) {socket : ℕ} → AreDistinct sockets → get_elem? sockets place ≡ some socket
+      → went_over socket (told turn kind body sockets) ≡ frame_bytes turn kind body
+  told_at _ [] _ _ is = absurd (grind only is)
+  told_at body (one ∷ sockets) zero (lacks, _) is =
+      subst (λ socket. went_over socket (told turn kind body (one ∷ sockets)) ≡ frame_bytes turn kind body) (same_place {rest = sockets} is)
+        (ap (λ test. cond test (frame_bytes turn kind body) [] ++ went_over one (told turn kind body sockets)) (same_socket one)
+          ∙ ap (frame_bytes turn kind body ++◌) (told_lacks one body sockets lacks) ∙ append-nil (frame_bytes turn kind body))
+  told_at body (one ∷ sockets) (suc place) {socket} (lacks, distinct) is =
+      ap (λ test. cond test (frame_bytes turn kind body) [] ++ went_over socket (told turn kind body sockets))
+          (lacks_at one sockets place lacks is)
+        ∙ told_at body sockets place distinct is
+
+-- ## A round of rank 0
+
+-- The sockets of a part of what it told: up to `done` they got all, the next one the beginning, and the others nothing.
+mod _ {turn kind : ℕ} (body went left : List ℕ) (part_is : went ++ left ≡ frame_bytes turn kind body) where
+  part_lacks : (one : ℕ) (done : List ℕ) (socket : ℕ) (rest : List ℕ) → Lacks one (done ++ socket ∷ rest)
+      → went_over one (told turn kind body done ++ [ record { socket = socket; went = went; came = [] } ]) ≡ []
+  part_lacks one [] socket _ (other, _, _) = ap (λ test. cond test went [] ++ []) other
+  part_lacks one (first ∷ done) socket rest (other, _, more) =
+      ap (λ test. cond test (frame_bytes turn kind body) []
+          ++ went_over one (told turn kind body done ++ [ record { socket = socket; went = went; came = [] } ])) other
+        ∙ part_lacks one done socket rest more
+
+  part_at : (done : List ℕ) (socket : ℕ) (rest : List ℕ) (place : ℕ) {one : ℕ} → AreDistinct (done ++ socket ∷ rest)
+      → get_elem? (done ++ socket ∷ rest) place ≡ some one
+      → (later : List ℕ)
+        × (went_over one (told turn kind body done ++ [ record { socket = socket; went = went; came = [] } ]) ++ later
+          ≡ frame_bytes turn kind body)
+  part_at [] socket rest zero {one} _ is =
+      (left, ap (λ test. (cond test went [] ++ []) ++ left) (ap (λ one. eqb socket one) (sym (same_place {rest = rest} is)) ∙ same_socket socket)
+        ∙ ap (◌++ left) (append-nil went) ∙ part_is)
+  part_at [] socket rest (suc place) {one} (lacks, _) is =
+      (frame_bytes turn kind body,
+        ap (λ test. (cond test went [] ++ []) ++ frame_bytes turn kind body) (lacks_at socket rest place lacks is))
+  part_at (first ∷ done) socket rest zero {one} (lacks, _) is =
+      ([], append-nil _
+        ∙ subst (λ one. went_over one (told turn kind body (first ∷ done) ++ [ record { socket = socket; went = went; came = [] } ])
+            ≡ frame_bytes turn kind body) (same_place {rest = done ++ socket ∷ rest} is)
+          (ap (λ test. cond test (frame_bytes turn kind body) []
+              ++ went_over first (told turn kind body done ++ [ record { socket = socket; went = went; came = [] } ])) (same_socket first)
+            ∙ ap (frame_bytes turn kind body ++◌) (part_lacks first done socket rest lacks) ∙ append-nil (frame_bytes turn kind body)))
+  part_at (first ∷ done) socket rest (suc place) {one} (lacks, distinct) is =
+      let (later, whole) = part_at done socket rest place distinct is in
+      (later, ap (λ test. (cond test (frame_bytes turn kind body) []
+          ++ went_over one (told turn kind body done ++ [ record { socket = socket; went = went; came = [] } ])) ++ later)
+          (lacks_at first (done ++ socket ∷ rest) place lacks is) ∙ whole)
+
+has_place : (sockets : List ℕ) (place : ℕ) → place < length sockets → (socket : ℕ) × (get_elem? sockets place ≡ some socket)
+has_place [] _ below = absurd (omega only below)
+has_place (socket ∷ _) zero _ = (socket, refl)
+has_place (_ ∷ sockets) (suc place) below = has_place sockets place (omega only below)
+
+-- What went or came over a link that works is what went or came over its socket.
+over_is : {side : (socket : ℕ) → List Passed → List ℕ} (links : Links) (place : ℕ) (passed : List Passed) {socket : ℕ}
+    → get_elem? links.sockets place ≡ some socket → over side links place passed ≡ side socket passed
+over_is {side} links place passed is =
+    ap (λ found. elim found [ some socket ↦ side socket passed | none ↦ [] ]) is
+
+-- Nothing passed over any link if nothing passed over any socket.
+over_nothing : {side : (socket : ℕ) → List Passed → List ℕ} (links : Links) (place : ℕ) (passed : List Passed)
+    → ((socket : ℕ) → side socket passed ≡ []) → over side links place passed ≡ []
+over_nothing {side} links place passed each = of_place (get_elem? links.sockets place)
+  where
+    of_place : (found : Option ℕ) → elim found [ some socket ↦ side socket passed | none ↦ [] ] ≡ []
+    of_place none = refl
+    of_place (some socket) = each socket
+
+for_this : {P : List ℕ → Type 0} {all : List ℕ} → P all → (those : List ℕ) → some all ≡ some those → P those
+for_this {P} {all} it those is =
+    let same : all ≡ those = grind only is in
+    subst P same it
+
+all_sockets : {ranks : ℕ} {sockets : List ℕ} → Fits 0 ranks sockets → 0 < length sockets → length sockets ≡ ranks - 1
+all_sockets (_, _, _, inl nothing) works = absurd (omega only (ap length nothing, works))
+all_sockets (_, _, _, inr size) _ = size
+
+mod _ {deadline ranks kind : ℕ} {own : List ℕ} {links : Links} {before after : List Exchange}
+    (ready : Ready ranks 0 kind own links) where
+  -- After a whole round of rank 0.
+  root_done : (all : List ℕ) → IsRound deadline kind own links all before after
+      → (passed : List Passed) × Shows deadline links passed before after × RootPassed ranks kind own links (some all) passed
+  root_done all (works, size, small, quotes, talks) =
+      let count = length own in
+      let hearing = heard links.turn kind count links.sockets (drop count all) in
+      let telling = told (next links.turn) kind all links.sockets in
+      let talks_are = subst (λ test. Talks deadline before
+          (cond test (hearing ++ telling)
+            (told links.turn kind own links.sockets ++ heard (next links.turn) kind (links.ranks * count) links.sockets all)) after)
+        (ap (λ rank. eqb rank 0) ready.is_rank) talks in
+      (hearing ++ telling, (after, talks_are, inl refl), record {
+        words = some all;
+        gives = λ _ is. is;
+        silent = λ bad. absurd (grind only bad);
+        right = for_this
+          {P = λ all. (length all ≡ ranks * length own) × AreWords all × (part (length own) 0 all ≡ own)}
+          (size ∙ ap (◌* length own) ready.are_ranks, small, ap (λ rank. part (length own) rank all) (sym ready.is_rank) ∙ quotes);
+        tells = λ those is place below. for_this
+          {P = λ those. (over came_over links place (hearing ++ telling) ≡ frame_bytes links.turn kind (part count (suc place) those))
+            × Sends false (over went_over links place (hearing ++ telling)) (frame_bytes (next links.turn) kind those)}
+          (let (socket, at) = has_place links.sockets place (omega only (below, all_sockets ready.fits works)) in
+            (over_is {side = came_over} links place (hearing ++ telling) at ∙ came_append socket hearing telling
+                ∙ ap (came_over socket hearing ++◌) (told_came socket all links.sockets) ∙ append-nil (came_over socket hearing)
+                ∙ heard_at count links.sockets (drop count all) place ready.distinct at
+                ∙ ap (λ words. frame_bytes links.turn kind (take count words)) (drop_more count place all),
+              ([], append-nil _ ∙ over_is {side = went_over} links place (hearing ++ telling) at
+                ∙ went_append socket hearing telling
+                ∙ ap (◌++ went_over socket telling) (heard_went count socket links.sockets (drop count all))
+                ∙ told_at all links.sockets place ready.distinct at, λ _. refl)))
+          those is;
+      })
+
+  told_nobody : (passed : List Passed) → ((socket : ℕ) → went_over socket passed ≡ [])
+      → RootPassed ranks kind own links none passed
+  told_nobody passed nothing = record {
+    words = none;
+    gives = λ _ bad. absurd (grind only bad);
+    silent = λ _ place. over_nothing {side = went_over} links place passed nothing;
+    right = λ _ bad. absurd (grind only bad);
+    tells = λ _ bad. absurd (grind only bad);
+  }
+
+  -- After one that stopped while rank 0 heard from the others, so it told them nothing.
+  stopped_hearing : Breaks links (HeardPart deadline links.turn kind (length own) links.sockets) before after
+      → (passed : List Passed) × Shows deadline links passed before after × RootPassed ranks kind own links none passed
+  stopped_hearing (inl (_, same)) = ([], (before, nobody_yet, inl same), told_nobody [] (λ _. refl))
+  stopped_hearing (inr (middle, it, closed)) =
+      let hearing = heard links.turn kind (length own) it.done it.all in
+      let last : Passed = record { socket = it.socket; went = []; came = it.came; } in
+      (hearing ++ [ last ], (middle, it.talks, inr closed), told_nobody (hearing ++ [ last ]) (λ socket.
+        went_append socket hearing [ last ] ∙ ap (◌++ went_over socket [ last ]) (heard_went (length own) socket it.done it.all)
+          ∙ ap (◌++ []) (nothing_if (eqb it.socket socket))))
+
+  -- After one that stopped while it told them what it heard from all.
+  stopped_telling : (others : List ℕ) (middle : List Exchange)
+      → length others ≡ length own * length links.sockets → AreWords others
+      → Talks deadline before (heard links.turn kind (length own) links.sockets others) middle
+      → Breaks links (ToldPart deadline (next links.turn) kind (own ++ others) links.sockets) middle after
+      → (passed : List Passed) × Shows deadline links passed before after × RootPassed ranks kind own links none passed
+  stopped_telling others middle _ _ talks (inl (_, same)) =
+      let hearing = heard links.turn kind (length own) links.sockets others in
+      (hearing, (middle, talks, inl same), told_nobody hearing (λ socket. heard_went (length own) socket links.sockets others))
+  stopped_telling others middle size small talks (inr (last_seen, it, closed)) =
+      let count = length own in
+      let all = own ++ others in
+      let hearing = heard links.turn kind count links.sockets others in
+      let last : Passed = record { socket = it.socket; went = it.went; came = []; } in
+      let telling = told (next links.turn) kind all it.done ++ [ last ] in
+      let works : 0 < length links.sockets =
+        omega only (ap length it.are, length-append it.done (it.socket ∷ it.rest)) in
+      let workers = all_sockets ready.fits works in
+      (hearing ++ telling, (last_seen, talks_all talks it.talks, inr closed), record {
+        words = some all;
+        gives = λ _ bad. absurd (grind only bad);
+        silent = λ bad. absurd (grind only bad);
+        right = for_this
+          {P = λ all. (length all ≡ ranks * length own) × AreWords all × (part (length own) 0 all ≡ own)}
+          (length-append own others ∙ ap (count +◌) (size ∙ ap (count *◌) workers) ∙ one_more count ranks ready.fits.1,
+            are_words_append own others ready.words small,
+            ap (λ offset. take count (drop offset all)) (no_offset count) ∙ front_of own others);
+        tells = λ those is place below. for_this
+          {P = λ those. (over came_over links place (hearing ++ telling) ≡ frame_bytes links.turn kind (part count (suc place) those))
+            × Sends true (over went_over links place (hearing ++ telling)) (frame_bytes (next links.turn) kind those)}
+          (let (socket, at) = has_place links.sockets place (omega only (below, workers)) in
+            let (left, whole) = part_at {turn = next links.turn} {kind = kind} all it.went it.left it.part it.done it.socket it.rest place
+              (subst AreDistinct (sym it.are) ready.distinct) (ap (λ sockets. get_elem? sockets place) it.are ∙ at) in
+            (over_is {side = came_over} links place (hearing ++ telling) at ∙ came_append socket hearing telling
+                ∙ ap (came_over socket hearing ++◌) (came_append socket (told (next links.turn) kind all it.done) [ last ]
+                  ∙ ap (◌++ came_over socket [ last ]) (told_came socket all it.done) ∙ ap (◌++ []) (nothing_if (eqb it.socket socket)))
+                ∙ append-nil (came_over socket hearing) ∙ heard_at count links.sockets others place ready.distinct at
+                ∙ ap (λ words. frame_bytes links.turn kind (take count (drop (count * place) words))) (sym (back_of own others))
+                ∙ ap (λ words. frame_bytes links.turn kind (take count words)) (drop_more count place all),
+              (left, ap (◌++ left) (over_is {side = went_over} links place (hearing ++ telling) at ∙ went_append socket hearing telling
+                ∙ ap (◌++ went_over socket telling) (heard_went count socket links.sockets others)) ∙ whole,
+                λ bad. absurd (grind only bad))))
+          those is;
+      })
+
+  root_stopped : RootBreaks deadline kind own links before after
+      → (passed : List Passed) × Shows deadline links passed before after × RootPassed ranks kind own links none passed
+  root_stopped (while_hearing broke) = stopped_hearing broke
+  root_stopped (while_telling others middle size small talks broke) = stopped_telling others middle size small talks broke
+
+-- ## A round of a worker
+
+one_socket : {rank ranks : ℕ} {sockets : List ℕ} → (rank ≡ 0 → ⊥) → Fits rank ranks sockets → 0 < length sockets
+    → length sockets ≡ 1
+one_socket _ (_, _, _, inl nothing) works = absurd (omega only (ap length nothing, works))
+one_socket {rank} {ranks} worker (_, _, _, inr size) _ =
+    size ∙ ap (λ test. cond test (ranks - 1) 1) (is_not_zero rank worker)
+
+mod _ {deadline ranks rank kind : ℕ} {own : List ℕ} {links : Links} {before after : List Exchange}
+    (worker : rank ≡ 0 → ⊥) (ready : Ready ranks rank kind own links) where
+  -- It told all it had to, and then only heard something.
+  has_asked : (rest : List Passed) → ((socket : ℕ) → went_over socket rest ≡ [])
+      → {socket : ℕ} → get_elem? links.sockets 0 ≡ some socket
+      → over went_over links 0 (told links.turn kind own links.sockets ++ rest) ≡ frame_bytes links.turn kind own
+  has_asked rest nothing {socket} at =
+      let telling = told links.turn kind own links.sockets in
+      over_is {side = went_over} links 0 (telling ++ rest) at ∙ went_append socket telling rest
+        ∙ ap (went_over socket telling ++◌) (nothing socket) ∙ append-nil (went_over socket telling)
+        ∙ told_at own links.sockets 0 ready.distinct at
+
+  gave_up : (passed : List Passed) → Sends true (over went_over links 0 passed) (frame_bytes links.turn kind own)
+      → WorkerPassed ranks kind own links none passed
+  gave_up passed asks = record { asks = asks; hears = λ _ bad. absurd (grind only bad); }
+
+  worker_talks : (all : List ℕ) → {now : List Exchange} → Talks deadline before (round links kind own all) now
+      → Talks deadline before
+          (told links.turn kind own links.sockets ++ heard (next links.turn) kind (links.ranks * length own) links.sockets all) now
+  worker_talks all {now} = subst (λ test. Talks deadline before
+      (cond test
+        (heard links.turn kind (length own) links.sockets (drop (length own) all) ++ told (next links.turn) kind all links.sockets)
+        (told links.turn kind own links.sockets ++ heard (next links.turn) kind (links.ranks * length own) links.sockets all)) now)
+    (ap (λ rank. eqb rank 0) ready.is_rank ∙ is_not_zero rank worker)
+
+  worker_done : (all : List ℕ) → IsRound deadline kind own links all before after
+      → (passed : List Passed) × Shows deadline links passed before after × WorkerPassed ranks kind own links (some all) passed
+  worker_done all (works, size, small, _, talks) =
+      let hearing = heard (next links.turn) kind (links.ranks * length own) links.sockets all in
+      let telling = told links.turn kind own links.sockets in
+      let (socket, at) = has_place links.sockets 0 works in
+      (telling ++ hearing, (after, worker_talks all talks, inl refl), record {
+        asks = ([], append-nil _ ∙ has_asked hearing (λ socket. heard_went (links.ranks * length own) socket links.sockets all) at,
+          λ _. refl);
+        hears = for_this
+          {P = λ all. (length all ≡ ranks * length own) × AreWords all
+            × (over came_over links 0 (telling ++ hearing) ≡ frame_bytes (next links.turn) kind all)}
+          (size ∙ ap (◌* length own) ready.are_ranks, small,
+            over_is {side = came_over} links 0 (telling ++ hearing) at ∙ came_append socket telling hearing
+              ∙ ap (◌++ came_over socket hearing) (told_came socket own links.sockets)
+              ∙ heard_at (links.ranks * length own) links.sockets all 0 ready.distinct at
+              ∙ ap (λ words. frame_bytes (next links.turn) kind words)
+                  (ap (λ offset. take (links.ranks * length own) (drop offset all)) (no_offset (links.ranks * length own))
+                    ∙ ap (λ count. take count all) (sym size) ∙ take-length all));
+      })
+
+  -- The question went out whole. The links worked, or else there was nobody to ask.
+  asked_whole : (rest : List Passed) → ((socket : ℕ) → went_over socket rest ≡ [])
+      → Sends true (over went_over links 0 (told links.turn kind own links.sockets ++ rest)) (frame_bytes links.turn kind own)
+  asked_whole rest nothing = of_first (get_elem? links.sockets 0) refl
+    where
+      passed : List Passed
+      passed = told links.turn kind own links.sockets ++ rest
+
+      of_first : (found : Option ℕ) → get_elem? links.sockets 0 ≡ found
+          → Sends true (over went_over links 0 (told links.turn kind own links.sockets ++ rest)) (frame_bytes links.turn kind own)
+      of_first (some _) at = ([], append-nil _ ∙ has_asked rest nothing at, λ _. refl)
+      of_first none no_link =
+          (frame_bytes links.turn kind own,
+            ap (λ found. elim found [
+                | some socket ↦ went_over socket (told links.turn kind own links.sockets ++ rest)
+                | none ↦ []
+              ] ++ frame_bytes links.turn kind own) no_link,
+            λ bad. absurd (grind only bad))
+
+  worker_stopped : WorkerBreaks deadline kind own links before after
+      → (passed : List Passed) × Shows deadline links passed before after × WorkerPassed ranks kind own links none passed
+  worker_stopped (while_asking (inl (_, same))) =
+      ([], (before, nobody_yet, inl same), gave_up []
+        (frame_bytes links.turn kind own,
+          ap (◌++ frame_bytes links.turn kind own) (over_nothing {side = went_over} links 0 [] (λ _. refl)),
+          λ bad. absurd (grind only bad)))
+  worker_stopped (while_asking (inr (middle, it, closed))) =
+      let last : Passed = record { socket = it.socket; went = it.went; came = []; } in
+      let telling = told links.turn kind own it.done ++ [ last ] in
+      let works : 0 < length links.sockets =
+        omega only (ap length it.are, length-append it.done (it.socket ∷ it.rest)) in
+      let (socket, at) = has_place links.sockets 0 works in
+      let (left, whole) = part_at {turn = links.turn} {kind = kind} own it.went it.left it.part it.done it.socket it.rest 0
+        (subst AreDistinct (sym it.are) ready.distinct) (ap (λ sockets. get_elem? sockets 0) it.are ∙ at) in
+      (telling, (middle, it.talks, inr closed), gave_up telling
+        (left, ap (◌++ left) (over_is {side = went_over} links 0 telling at) ∙ whole, λ bad. absurd (grind only bad)))
+  worker_stopped (while_waiting middle talks (inl (_, same))) =
+      let telling = told links.turn kind own links.sockets in
+      (telling ++ [], (middle, subst (λ passed. Talks deadline before passed middle) (sym (append-nil telling)) talks, inl same),
+        gave_up (telling ++ []) (asked_whole [] (λ _. refl)))
+  worker_stopped (while_waiting middle talks (inr (last_seen, it, closed))) =
+      let count = links.ranks * length own in
+      let hearing = heard (next links.turn) kind count it.done it.all in
+      let last : Passed = record { socket = it.socket; went = []; came = it.came; } in
+      let telling = told links.turn kind own links.sockets in
+      (telling ++ (hearing ++ [ last ]), (last_seen, talks_all talks it.talks, inr closed),
+        gave_up (telling ++ (hearing ++ [ last ])) (asked_whole (hearing ++ [ last ]) (λ socket.
+          went_append socket hearing [ last ] ∙ ap (◌++ went_over socket [ last ]) (heard_went count socket it.done it.all)
+            ∙ ap (◌++ []) (nothing_if (eqb it.socket socket)))))
+  worker_stopped (misquoted all middle talks _ closed) =
+      let hearing = heard (next links.turn) kind (links.ranks * length own) links.sockets all in
+      let telling = told links.turn kind own links.sockets in
+      (telling ++ hearing, (middle, worker_talks all talks, inr closed),
+        gave_up (telling ++ hearing) (asked_whole hearing (λ socket. heard_went (links.ranks * length own) socket links.sockets all)))
+
+-- ## All that a rank's round shows
+
+mod _ {deadline ranks rank kind : ℕ} {own : List ℕ} {links new : Links} {before after : List Exchange} where
+  pub root_shows : (result : Option (List ℕ)) → Ready ranks 0 kind own links → Gathers deadline kind own links new before after result
+      → (passed : List Passed) × Shows deadline links passed before after × RootPassed ranks kind own links result passed
+  root_shows (some all) ready it = root_done ready all it.outcome.1
+  root_shows none ready it = root_stopped ready
+      (subst (λ test. elim test [
+          | true ↦ RootBreaks deadline kind own links before after
+          | false ↦ WorkerBreaks deadline kind own links before after
+        ]) (ap (λ rank. eqb rank 0) ready.is_rank) it.outcome.1)
+
+  pub worker_shows : (result : Option (List ℕ)) → (rank ≡ 0 → ⊥) → Ready ranks rank kind own links
+      → Gathers deadline kind own links new before after result
+      → (passed : List Passed) × Shows deadline links passed before after × WorkerPassed ranks kind own links result passed
+  worker_shows (some all) worker ready it = worker_done worker ready all it.outcome.1
+  worker_shows none worker ready it = worker_stopped worker ready
+      (subst (λ (test : Bool). elim test [
+          | true ↦ RootBreaks deadline kind own links before after
+          | false ↦ WorkerBreaks deadline kind own links before after
+        ]) (ap (λ rank. eqb rank 0) ready.is_rank ∙ is_not_zero rank worker) it.outcome.1)

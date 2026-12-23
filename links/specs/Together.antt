@@ -1,15 +1,17 @@
 -- Several ranks in the same round, each with its own calls. A TCP connection joins rank 0 and each worker.
 
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.links.specs.Round use Fits, Passed, next, part
+from Rattle.links.specs.Round use Closes, Fits, Passed, Talks, next, part
 from Rattle.links.specs.Frame use frame_bytes
 from Rattle.links.types use star-Links as Links
+from Rattle.std.specs.System.Io use Exchange
 from Rattle.wire.specs use AreWords
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb
 from native.List use get_elem?, length
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -52,6 +54,12 @@ pub record Ready (ranks rank kind : ℕ) (own : List ℕ) (links : Links) : Type
 abbrev pub is_none : Option (List ℕ) → Bool
 is_none none = true
 is_none (some _) = false
+
+-- What a rank's calls in a round show. Afterwards it may have closed its links.
+abbrev pub Shows : (deadline : ℕ) → Links → (passed : List Passed) → (before after : List Exchange) → Type 0
+Shows deadline links passed before after =
+    (middle : List Exchange) × Talks deadline before passed middle
+    × ((middle ≡ after) ⊎ Closes links.sockets middle after)
 
 -- A message went out, or the beginning of one if the round didn't get further.
 abbrev pub Sends : (stopped : Bool) (went whole : List ℕ) → Type 0

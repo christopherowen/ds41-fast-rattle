@@ -1,9 +1,10 @@
 -- Words, their bytes, and that no two messages look alike.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.links.specs.Frame use frame_bytes, framed
 from Rattle.wire.specs use AreWords, bytes, starts_with
+from native.Bool use eqb
 from native.List use drop, get_elem?, get_or, length, take
 from std.Bool use false, true
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
@@ -87,3 +88,16 @@ one_frame {turn} {kind} {other_turn} {other_kind} body other more later
     let size : length body ≡ length other = ap (λ those. get_or those 0 0) heads in
     let (bodies, left) = same_words body other more later small other_small size rest in
     (ap (λ those. get_or those 1 0) heads, ap (λ those. get_or those 2 0) heads, bodies, left)
+
+-- ## Numbers
+
+pub is_not_zero : (rank : ℕ) → (rank ≡ 0 → ⊥) → eqb rank 0 ≡ false
+is_not_zero zero not_so = absurd (not_so refl)
+is_not_zero (suc _) _ = grind
+
+pub one_more : (count ranks : ℕ) → 1 < ranks → count + count * (ranks - 1) ≡ ranks * count
+one_more count zero few = absurd (omega only few)
+one_more count (suc others) _ = grind
+
+pub no_offset : (count : ℕ) → count * 0 ≡ 0
+no_offset count = grind

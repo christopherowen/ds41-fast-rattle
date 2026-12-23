@@ -2,7 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Gather {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.links.crate.proofs.Calls use if_some, talks_all, talks_timely, timely_later, timely_then
-from Rattle.links.crate.proofs.Words use are_words, are_words_append, back_of, front_of, starts, starts_again
+from Rattle.links.crate.proofs.Words use
+    are_words, are_words_append, back_of, front_of, is_not_zero, no_offset, one_more, starts, starts_again
 use Rattle.links.crate.needs {𝓁} as goal
 from Rattle.links.specs.Round use
     Breaks, Closes, Fits, Gathers, HeardPart, Hears, RootBreaks, RoundBreaks, Says, Talks, ToldPart, WorkerBreaks, after_turn,
@@ -41,23 +42,12 @@ mod _ {deadline kind count : ℕ} {old new : Links} {before after : List Exchang
 is_zero : {rank : ℕ} → rank ≡ 0 → eqb rank 0 ≡ true
 is_zero is = ap (λ rank. eqb rank 0) is
 
-is_not_zero : (rank : ℕ) → (rank ≡ 0 → ⊥) → eqb rank 0 ≡ false
-is_not_zero zero not_so = absurd (not_so refl)
-is_not_zero (suc _) _ = grind
-
 many : (count : ℕ) (links : Links) → Fits links.rank links.ranks links.sockets → (links.sockets ≡ [] → ⊥)
     → links.rank ≡ 0 → count + count * length links.sockets ≡ links.ranks * count
 many count links (_, _, _, inl none_left) works _ = absurd (works none_left)
 many count links (_, more, _, inr size) works is =
     ap (λ workers. count + count * workers) (size ∙ ap (λ test. cond test (links.ranks - 1) 1) (is_zero is))
       ∙ one_more count links.ranks more
-  where
-    one_more : (count ranks : ℕ) → 1 < ranks → count + count * (ranks - 1) ≡ ranks * count
-    one_more count zero few = absurd (omega only few)
-    one_more count (suc others) _ = grind
-
-no_offset : (count : ℕ) → count * 0 ≡ 0
-no_offset count = grind
 
 one : (links : Links) → Fits links.rank links.ranks links.sockets → (links.sockets ≡ [] → ⊥)
     → (links.rank ≡ 0 → ⊥) → length links.sockets ≡ 1
