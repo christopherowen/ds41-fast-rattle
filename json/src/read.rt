@@ -200,13 +200,15 @@ fn read_object(text: &[u8], at: usize, levels: u32) -> Result<(Json, usize), Wro
     }
 }
 
-/// `parse_json`. It gives a value exactly if the text means that value by the grammar, and so each text has one meaning at most.
-/// `document` says which error there is otherwise.
+/// `parse_json`. It gives a value exactly if the text means that value by the grammar, and so each text has one meaning
+/// at most. `document` says which error there is otherwise.
 #[total]
 pub fn parse_json(text: &[u8]) -> Result<Json, Wrong>
     ensures { result ≡ document text.now }
     ensures whole { (value : Json) → result ≡ Ok value → Whole 65 value }
-    ensures means { (value : Json) → (result ≡ Ok value → Means text.now value) × (Means text.now value → result ≡ Ok value) }
+    ensures means {
+        (value : Json) → (result ≡ Ok value → Means text.now value) × (Means text.now value → result ≡ Ok value)
+    }
 {
     let (value, after) = read_value(text, 0, LEVELS)?;
     if skip_blanks(text, after) != text.len() {

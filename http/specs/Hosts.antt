@@ -56,11 +56,14 @@ is_octet text = at_most 255 text && no_zero text
 -- So many of them with a dot behind each, and one more.
 abbrev pub octets : (dots : ℕ) → List ℕ → Bool
 octets zero text = is_octet text
-octets (suc dots) text = is_octet (front (isnt 46) text) && (starts [ 46 ] (behind (isnt 46) text) && octets dots (drop 1 (behind (isnt 46) text)))
+octets (suc dots) text =
+    is_octet (front (isnt 46) text) && (starts [ 46 ] (behind (isnt 46) text)
+      && octets dots (drop 1 (behind (isnt 46) text)))
 
 -- `localhost` in any case, `[::1]`, or an address that begins with 127.
 abbrev pub is_local : List ℕ → Bool
-is_local name = is_word localhost name || (is_same name loopback_six || (starts loopback_four name && octets 2 (drop 4 name)))
+is_local name =
+    is_word localhost name || (is_same name loopback_six || (starts loopback_four name && octets 2 (drop 4 name)))
 
 -- Nothing, or a colon and a port.
 abbrev pub is_port : List ℕ → Bool

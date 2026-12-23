@@ -3,16 +3,22 @@ from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.ask.crate.needs {𝓁} as goal
-from Rattle.ask.crate.proofs.Texts use base64-back, line-ends, line-goes-on, no-comma, parts-step, skip-blank, solid-blank, solid-solid, with-comma
+from Rattle.ask.crate.proofs.Texts use
+    base64-back, line-ends, line-goes-on, no-comma, parts-step, skip-blank, solid-blank, solid-solid, with-comma
 from Rattle.ask.crate.proofs.Drops use block-smaller
-from Rattle.ask.crate.proofs.Orders use put, beside, answers-other, answers-put, beside-done, beside-empties, empties, empties-end, empties-length, place-found, place-none, put-length
+from Rattle.ask.crate.proofs.Orders use
+    put, beside, answers-other, answers-put, beside-done, beside-empties, empties, empties-end, empties-length,
+    place-found, place-none, put-length
 from Rattle.ask.crate.proofs.Places use Shows, talk-shows
 from Rattle.ask.crate.proofs.Salts use Roomy, apart, none-from, roomy-first, roomy-last
 from Rattle.ask.crate.proofs.Talks use
-    blocks-next, colons-short, entries-back, entry-next, has-value, items-back, place-first, place-is, pointed-long, put-set, same-eq, same-turned
+    blocks-next, colons-short, entries-back, entry-next, has-value, items-back, place-first, place-is, pointed-long,
+    put-set, same-eq, same-turned
 from Rattle.core.specs.Lemmas.Numbers.Decimal use value_grows
 from Rattle.ask.specs use
-    Agrees, IsApart, IsFine, Kept, asked, kept_of, noted, number_in, talk_of, all_answers, entry_at, has, if_text, is_chosen, laid_out, or_empty, pointed, schema_of, slot, slots, blocks_of, with_items, with_value, without, text_in, text_of, with_schema, depth_block, is_answer, last_place, place, pythonic_entries, pythonic_items, trimmed_text
+    Agrees, IsApart, IsFine, Kept, asked, kept_of, noted, number_in, talk_of, all_answers, entry_at, has, if_text,
+    is_chosen, laid_out, or_empty, pointed, schema_of, slot, slots, blocks_of, with_items, with_value, without, text_in,
+    text_of, with_schema, depth_block, is_answer, last_place, place, pythonic_entries, pythonic_items, trimmed_text
 from Rattle.ask.types use Talk
 from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
 from Rattle.core.specs.Traits.Cmp use text_cmp
@@ -29,11 +35,14 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Numbers
 
-pub whole-size_of-returns-then-value-gt1844674407370955161 : goal.whole-size_of-returns-then-value-gt1844674407370955161-goal
-whole-size_of-returns-then-value-gt1844674407370955161 it = grind (value_grows (it.loop-digit.value * 10 + (it.in-Some-next.field-0.now - 48)))
+pub whole-size_of-returns-then-value-gt1844674407370955161 :
+  goal.whole-size_of-returns-then-value-gt1844674407370955161-goal
+whole-size_of-returns-then-value-gt1844674407370955161 it =
+    grind (value_grows (it.loop-digit.value * 10 + (it.in-Some-next.field-0.now - 48)))
 
 pub whole-size_of-returns-then-tens-more : goal.whole-size_of-returns-then-tens-more-goal
-whole-size_of-returns-then-tens-more it = grind (value_grows (it.loop-digit.value * 10 + (it.in-Some-next.field-0.now - 48)))
+whole-size_of-returns-then-tens-more it =
+    grind (value_grows (it.loop-digit.value * 10 + (it.in-Some-next.field-0.now - 48)))
 
 pub whole-whole_of-returns-in_err-size : goal.whole-whole_of-returns-in_err-size-goal
 whole-whole_of-returns-in_err-size it =
@@ -55,20 +64,24 @@ text-begin_of-loop-at-preserved it =
 
 pub text-end_of-loop-at-preserved : goal.text-end_of-loop-at-preserved-goal
 text-end_of-loop-at-preserved it =
-    let text = it.args.text.now in let at = it.loop-at.at in let last = it.loop-at.last in let size = it.blank_size-size.result in
+    let text = it.args.text.now in let at = it.loop-at.at in let last = it.loop-at.last in
+      let size = it.blank_size-size.result in
     let there : 0 < length (drop at text) = grind (length-drop at text) in
-    grind (solid-blank at last (drop at text) size, solid-solid at last (drop at text), drop-drop size at text, drop-drop 1 at text, length-drop at text, there)
+    grind (solid-blank at last (drop at text) size, solid-solid at last (drop at text), drop-drop size at text,
+      drop-drop 1 at text, length-drop at text, there)
 
 pub text-trimmed_text-returns : goal.text-trimmed_text-returns-goal
 text-trimmed_text-returns it =
-    let whole : take it.len.result it.args.text.now ≡ it.args.text.now = take_of_length-le it.args.text.now {i = it.len.result} (omega) in grind (whole)
+    let whole : take it.len.result it.args.text.now
+      ≡ it.args.text.now = take_of_length-le it.args.text.now {i = it.len.result} (omega) in grind (whole)
 
 pub text-line_end-loop-end-preserved : goal.text-line_end-loop-end-preserved-goal
 text-line_end-loop-end-preserved it =
     let text = it.args.text.now in let end = it.loop-end.end in
     let next : it.end.result ≡ suc end = omega in
     let before : it.end.result - 1 ≡ end = omega in
-    let here : get_elem? text end ≡ Some it.element-text.value = subst (λ at. get_elem? text at ≡ Some it.element-text.value) before it.element-text.is in
+    let here : get_elem? text end ≡ Some it.element-text.value = subst
+      (λ at. get_elem? text at ≡ Some it.element-text.value) before it.element-text.is in
     grind (line-goes-on text it.args.at end it.element-text.value (grind) here (grind), next)
 
 pub text-line_end-returns-then-text-eq10 : goal.text-line_end-returns-then-text-eq10-goal
@@ -76,7 +89,8 @@ text-line_end-returns-then-text-eq10 it =
     let text = it.args.text.now in let end = it.loop-end.end in
     let next : it.end.result ≡ suc end = omega in
     let before : it.end.result - 1 ≡ end = omega in
-    let here : get_elem? text end ≡ Some it.element-text.value = subst (λ at. get_elem? text at ≡ Some it.element-text.value) before it.element-text.is in
+    let here : get_elem? text end ≡ Some it.element-text.value = subst
+      (λ at. get_elem? text at ≡ Some it.element-text.value) before it.element-text.is in
     grind (line-ends text it.args.at end it.element-text.value (grind) here (grind), next)
 
 -- ---- Pictures
@@ -85,17 +99,20 @@ pub image-from_base64-returns-clause-inverse : goal.image-from_base64-returns-cl
 image-from_base64-returns-clause-inverse it = λ bytes all there short is.
     let back = base64-back it.args.text.now bytes all there short is in grind (back)
 
-pub image-from_base64-returns-then-len-ne0-clause-inverse : goal.image-from_base64-returns-then-len-ne0-clause-inverse-goal
+pub image-from_base64-returns-then-len-ne0-clause-inverse :
+  goal.image-from_base64-returns-then-len-ne0-clause-inverse-goal
 image-from_base64-returns-then-len-ne0-clause-inverse it = λ bytes all there short is.
     let back = base64-back it.args.text.now bytes all there short is in grind (back)
 
 pub image-parts_say-loop-at-preserved : goal.image-parts_say-loop-at-preserved-goal
 image-parts_say-loop-at-preserved it =
-    let next : it.loop-at.at + 1 ≡ suc it.loop-at.at = omega in grind (parts-step it.args.parts.now it.loop-at.at (omega), next)
+    let next : it.loop-at.at + 1 ≡ suc it.loop-at.at = omega in
+      grind (parts-step it.args.parts.now it.loop-at.at (omega), next)
 
 pub image-parts_say-returns-then-is_named : goal.image-parts_say-returns-then-is_named-goal
 image-parts_say-returns-then-is_named it =
-    let next : it.loop-at.at + 1 ≡ suc it.loop-at.at = omega in grind (parts-step it.args.parts.now it.loop-at.at (omega), next)
+    let next : it.loop-at.at + 1 ≡ suc it.loop-at.at = omega in
+      grind (parts-step it.args.parts.now it.loop-at.at (omega), next)
 
 pub image-from_url-returns-then-comma-len : goal.image-from_url-returns-then-comma-len-goal
 image-from_url-returns-then-comma-len it =
@@ -117,8 +134,10 @@ image-from_url-returns-then-not-is_picture it =
     let small : comma < length (drop 5 url) = grind (rest) in
     let there : drop comma (drop 5 url) ≡ behind (isnt 44) (drop 5 url) = grind (rest) in
     let next : comma + 1 ≡ suc comma = omega in
-    let all : take (length (drop 5 url)) (drop 5 url) ≡ drop 5 url = take_of_length-le (drop 5 url) {i = length (drop 5 url)} (omega) in
-    let header : take (length (front (isnt 44) (drop 5 url))) (front (isnt 44) (drop 5 url)) ≡ front (isnt 44) (drop 5 url)
+    let all : take (length (drop 5 url)) (drop 5 url)
+      ≡ drop 5 url = take_of_length-le (drop 5 url) {i = length (drop 5 url)} (omega) in
+    let header : take (length (front (isnt 44) (drop 5 url))) (front (isnt 44) (drop 5 url))
+      ≡ front (isnt 44) (drop 5 url)
           = take_of_length-le (front (isnt 44) (drop 5 url)) {i = length (front (isnt 44) (drop 5 url))} (omega) in
     grind (rest, with-comma (drop 5 url) comma there small, next, all, header)
 
@@ -131,8 +150,10 @@ image-from_url-returns-then-not-parts_say it =
     let small : comma < length (drop 5 url) = grind (rest) in
     let there : drop comma (drop 5 url) ≡ behind (isnt 44) (drop 5 url) = grind (rest) in
     let next : comma + 1 ≡ suc comma = omega in
-    let all : take (length (drop 5 url)) (drop 5 url) ≡ drop 5 url = take_of_length-le (drop 5 url) {i = length (drop 5 url)} (omega) in
-    let header : take (length (front (isnt 44) (drop 5 url))) (front (isnt 44) (drop 5 url)) ≡ front (isnt 44) (drop 5 url)
+    let all : take (length (drop 5 url)) (drop 5 url)
+      ≡ drop 5 url = take_of_length-le (drop 5 url) {i = length (drop 5 url)} (omega) in
+    let header : take (length (front (isnt 44) (drop 5 url))) (front (isnt 44) (drop 5 url))
+      ≡ front (isnt 44) (drop 5 url)
           = take_of_length-le (front (isnt 44) (drop 5 url)) {i = length (front (isnt 44) (drop 5 url))} (omega) in
     grind (rest, with-comma (drop 5 url) comma there small, next, all, header)
 
@@ -145,8 +166,10 @@ image-from_url-returns it =
     let small : comma < length (drop 5 url) = grind (rest) in
     let there : drop comma (drop 5 url) ≡ behind (isnt 44) (drop 5 url) = grind (rest) in
     let next : comma + 1 ≡ suc comma = omega in
-    let all : take (length (drop 5 url)) (drop 5 url) ≡ drop 5 url = take_of_length-le (drop 5 url) {i = length (drop 5 url)} (omega) in
-    let header : take (length (front (isnt 44) (drop 5 url))) (front (isnt 44) (drop 5 url)) ≡ front (isnt 44) (drop 5 url)
+    let all : take (length (drop 5 url)) (drop 5 url)
+      ≡ drop 5 url = take_of_length-le (drop 5 url) {i = length (drop 5 url)} (omega) in
+    let header : take (length (front (isnt 44) (drop 5 url))) (front (isnt 44) (drop 5 url))
+      ≡ front (isnt 44) (drop 5 url)
           = take_of_length-le (front (isnt 44) (drop 5 url)) {i = length (front (isnt 44) (drop 5 url))} (omega) in
     grind (rest, with-comma (drop 5 url) comma there small, next, all, header)
 
@@ -158,10 +181,12 @@ python-push_pointed-returns it =
     let whole : take it.len-2.result digits ≡ digits = take_of_length-le digits {i = it.len-2.result} (omega) in
     let rest : it.index.result.now ≡ drop 1 digits = grind (whole) in
     let two : 2 ≤ length digits = omega in
-    let laid : pointed digits ≡ it.element-digits.value ∷ 46 ∷ drop 1 digits = pointed-long it.element-digits.value digits it.element-digits.is two in
+    let laid : pointed digits ≡ it.element-digits.value ∷ 46 ∷ drop 1 digits =
+      pointed-long it.element-digits.value digits it.element-digits.is two in
     let first = it.element-digits.value in let old = it.args.out.old in
     let all : it.args.out.new ≡ ((old ++ [ first ]) ++ [ 46 ]) ++ drop 1 digits = grind (rest) in
-    all ∙ (append_assoc (old ++ [ first ]) [ 46 ] (drop 1 digits) ∙ (append_assoc old [ first ] (46 ∷ drop 1 digits) ∙ ap (λ text. old ++ text) (sym laid)))
+    all ∙ (append_assoc (old ++ [ first ]) [ 46 ] (drop 1 digits)
+      ∙ (append_assoc old [ first ] (46 ∷ drop 1 digits) ∙ ap (λ text. old ++ text) (sym laid)))
 
 pub python-push_laid_out-returns : goal.python-push_laid_out-returns-goal
 python-push_laid_out-returns it =
@@ -170,14 +195,17 @@ python-push_laid_out-returns it =
     let picked : it.index-2.result.now ≡ drop point (take it.len.result digits) = grind in
     let rest : it.index-2.result.now ≡ drop (it.args.top - 399) digits = grind (picked ∙ ap (drop point) whole) in
     let first : it.index.result.now ≡ take (it.args.top - 399) digits = grind in
-    let old = it.args.out.old in let left = take (it.args.top - 399) digits in let right = drop (it.args.top - 399) digits in
+    let old = it.args.out.old in let left = take (it.args.top - 399) digits in
+      let right = drop (it.args.top - 399) digits in
     let all : it.args.out.new ≡ ((old ++ left) ++ [ 46 ]) ++ right = grind (rest, first) in
     let small : ltb it.args.top 396 ≡ false = grind only (it.if-top-lt396.is) in
     let large : leb 416 it.args.top ≡ false = grind only (it.if-top-ge416.is) in
     let one : ltb it.args.top 400 ≡ false = grind only (it.if-top-lt400.is) in
     let pointed-in : leb 400 it.args.place ≡ false = grind only (it.if-place-ge400.is) in
-    let laid : laid_out digits it.args.place it.args.top ≡ left ++ (46 ∷ right) = grind only (small, large, one, pointed-in) in
-    all ∙ (append_assoc (old ++ left) [ 46 ] right ∙ (append_assoc old left (46 ∷ right) ∙ ap (λ text. old ++ text) (sym laid)))
+    let laid : laid_out digits it.args.place it.args.top
+      ≡ left ++ (46 ∷ right) = grind only (small, large, one, pointed-in) in
+    all ∙ (append_assoc (old ++ left) [ 46 ] right
+      ∙ (append_assoc old left (46 ∷ right) ∙ ap (λ text. old ++ text) (sym laid)))
 
 pub python-pythonic-returns : goal.python-pythonic-returns-goal
 python-pythonic-returns it = elim it.match-value.branch [
@@ -189,39 +217,48 @@ python-pythonic-returns it = elim it.match-value.branch [
       let items = pythonic_items (Json-list-back way.in-Arr.field-0) in
       let end : way.loop-item.item-iterator ≡ [] = grind in
       let same : way.loop-item.out ++ [] ≡ Json-list-view items
-            = subst (λ rest. way.loop-item.out ++ Json-list-view (pythonic_items (Json-list-back rest)) ≡ Json-list-view items) end way.loop-item.invariant.0 in
+            = subst (λ rest. way.loop-item.out ++ Json-list-view (pythonic_items (Json-list-back rest))
+              ≡ Json-list-view items) end way.loop-item.invariant.0 in
       let whole : way.loop-item.out ≡ Json-list-view items = sym (append-nil way.loop-item.out) ∙ same in
       let back : Json-list-back way.loop-item.out ≡ items = ap Json-list-back whole ∙ items-back items in grind (back)
   | inr (inr (inr (inr (inr way)))) ↦
       let entries = pythonic_entries (Entry-list-back way.in-Obj.field-0) in
       let end : way.loop-entry.entry-iterator ≡ [] = grind in
       let same : way.loop-entry.out ++ [] ≡ Entry-list-view entries
-            = subst (λ rest. way.loop-entry.out ++ Entry-list-view (pythonic_entries (Entry-list-back rest)) ≡ Entry-list-view entries) end way.loop-entry.invariant.0 in
+            = subst (λ rest. way.loop-entry.out ++ Entry-list-view (pythonic_entries (Entry-list-back rest))
+              ≡ Entry-list-view entries) end way.loop-entry.invariant.0 in
       let whole : way.loop-entry.out ≡ Entry-list-view entries = sym (append-nil way.loop-entry.out) ∙ same in
-      let back : Entry-list-back way.loop-entry.out ≡ entries = ap Entry-list-back whole ∙ entries-back entries in grind (back)
+      let back : Entry-list-back way.loop-entry.out ≡ entries = ap Entry-list-back whole ∙ entries-back entries in
+        grind (back)
 ]
 
 -- ---- Blocks
 
 pub block-blocks_of-returns-in_err-push_item : goal.block-blocks_of-returns-in_err-push_item-goal
 block-blocks_of-returns-in_err-push_item it =
-    let strip = it.args.strip in let mark = it.args.mark in let sees = it.args.sees in let before = it.args.pictures.old in
-    let inner = blocks_of (it.args.levels - 1) false true sees in let items = it.in-Arr.field-0 in let wrong = it.in_err-push_item.field-0 in
+    let strip = it.args.strip in let mark = it.args.mark in let sees = it.args.sees in
+      let before = it.args.pictures.old in
+    let inner = blocks_of (it.args.levels - 1) false true sees in let items = it.in-Arr.field-0 in
+      let wrong = it.in_err-push_item.field-0 in
     let next = blocks-next it.args.levels strip mark sees it.args.value.now before (omega) in
     let all : with_items inner strip mark sees items (Ok ([], before)) ≡ Err wrong = grind in
-    let value : with_value inner strip mark sees it.args.value.now ([], before) ≡ Err wrong = grind only (it.in-Arr.is, all, Json-list-view-back items) in
+    let value : with_value inner strip mark sees it.args.value.now ([], before)
+      ≡ Err wrong = grind only (it.in-Arr.is, all, Json-list-view-back items) in
     sym (sym next ∙ value)
 
 pub block-blocks_of-returns : goal.block-blocks_of-returns-goal
 block-blocks_of-returns it =
-    let strip = it.args.strip in let mark = it.args.mark in let sees = it.args.sees in let before = it.args.pictures.old in
+    let strip = it.args.strip in let mark = it.args.mark in let sees = it.args.sees in
+      let before = it.args.pictures.old in
     let inner = blocks_of (it.args.levels - 1) false true sees in
     let next = blocks-next it.args.levels strip mark sees it.args.value.now before (omega) in
-    let value : with_value inner strip mark sees it.args.value.now ([], before) ≡ Ok (it.match-value.blocks, it.args.pictures.new) = elim it.match-value.branch [
+    let value : with_value inner strip mark sees it.args.value.now ([], before)
+      ≡ Ok (it.match-value.blocks, it.args.pictures.new) = elim it.match-value.branch [
       | inl way ↦ grind
       | inr (inl way) ↦
           let items = way.in-Arr.field-0 in
-          let all : with_items inner strip mark sees items (Ok ([], before)) ≡ Ok (it.match-value.blocks, it.args.pictures.new) = grind in
+          let all : with_items inner strip mark sees items (Ok ([], before))
+            ≡ Ok (it.match-value.blocks, it.args.pictures.new) = grind in
           grind only (way.in-Arr.is, all, Json-list-view-back items)
       | inr (inr way) ↦ grind
     ] in
@@ -234,7 +271,8 @@ order-place-returns-then-is_same it =
     let ids = it.args.ids.now in let id = it.args.id.now in let at = it.at.result in
     let next : suc at ≡ it.loop-at.at = omega in
     let none : last_place id (drop (suc at) ids) ≡ None = grind (next) in
-    let there : 0 < length id = grind in place-is ids id at there (place-found id ids at it.element-ids.value it.element-ids.is (grind) none)
+    let there : 0 < length id = grind in place-is ids id at there
+      (place-found id ids at it.element-ids.value it.element-ids.is (grind) none)
 
 pub order-ordered-loop-left-preserved : goal.order-ordered-loop-left-preserved-goal
 order-ordered-loop-left-preserved it =
@@ -253,10 +291,12 @@ order-ordered-loop-some-init it =
 
 pub order-ordered-loop-block-preserved : goal.order-ordered-loop-block-preserved-goal
 order-ordered-loop-block-preserved it =
-    let ids = it.args.ids.now in let block = it.in-Some.field-0 in let rest = it.borrow-next.new in let answers = it.loop-block.answers in
+    let ids = it.args.ids.now in let block = it.in-Some.field-0 in let rest = it.borrow-next.new in
+      let answers = it.loop-block.answers in
     let count = length ids in
     let next : it.loop-block.block-iterator ≡ block ∷ rest = grind in
-    let before : beside answers (all_answers ids count 0 (block ∷ rest)) ≡ all_answers ids count 0 it.args.blocks = grind (next) in
+    let before : beside answers (all_answers ids count 0 (block ∷ rest))
+      ≡ all_answers ids count 0 it.args.blocks = grind (next) in
     let former : it.loop-block.slots ++ (slot block ∷ slots rest) ≡ slots it.args.blocks
           = subst (λ all. it.loop-block.slots ++ slots all ≡ slots it.args.blocks) next it.loop-block.invariant.2 in
     elim it.match-block.branch [
@@ -264,16 +304,20 @@ order-ordered-loop-block-preserved it =
           | inl way ↦
               let same : way.in-Some-at.field-0 ≡ place ids found.in-Results.field-0 = grind in
               let one = way.element-value.value in
-              let new : it.match-at.answers ≡ put way.in-Some-at.field-0 block answers = grind (put-set answers way.in-Some-at.field-0 one block) in
-              let is : (other : ℕ) → is_answer ids other block ≡ eqb (0 + way.in-Some-at.field-0) other = λ other. grind (same) in
+              let new : it.match-at.answers ≡ put way.in-Some-at.field-0 block answers = grind
+                (put-set answers way.in-Some-at.field-0 one block) in
+              let is : (other : ℕ) → is_answer ids other block
+                ≡ eqb (0 + way.in-Some-at.field-0) other = λ other. grind (same) in
               let small : way.in-Some-at.field-0 < count = grind (same) in
               let step = answers-put ids block answers way.in-Some-at.field-0 count 0 rest is small (grind) in
-              let whole : beside it.match-at.answers (all_answers ids count 0 rest) ≡ all_answers ids count 0 it.args.blocks = grind only (new, step, before) in
+              let whole : beside it.match-at.answers (all_answers ids count 0 rest)
+                ≡ all_answers ids count 0 it.args.blocks = grind only (new, step, before) in
               let none : slot block ≡ None = grind only (found.in-Results.is) in
               let slot-in : it.match-at.slots ≡ it.loop-block.slots ++ [ None ] = grind in
               let filled : it.match-at.slots ++ slots rest ≡ slots it.args.blocks
                     = grind only (slot-in, append_assoc it.loop-block.slots [ None ] (slots rest), former, none) in
-              let long : length it.match-at.answers ≡ count = grind (new, put-length way.in-Some-at.field-0 block answers) in
+              let long : length it.match-at.answers ≡ count = grind
+                (new, put-length way.in-Some-at.field-0 block answers) in
               (long, whole, filled)
           | inr way ↦ absurd (grind)
         ]
@@ -283,12 +327,14 @@ order-ordered-loop-block-preserved it =
           elim it.match-at.branch [
             | inl way ↦ absurd (grind)
             | inr way ↦
-                let whole : beside it.match-at.answers (all_answers ids count 0 rest) ≡ all_answers ids count 0 it.args.blocks
+                let whole : beside it.match-at.answers (all_answers ids count 0 rest)
+                  ≡ all_answers ids count 0 it.args.blocks
                       = grind only (way.answers-is, same, before) in
                 let some : slot block ≡ Some block = grind in
                 let slot-in : it.match-at.slots ≡ it.loop-block.slots ++ [ Some block ] = grind in
                 let filled : it.match-at.slots ++ slots rest ≡ slots it.args.blocks
-                      = grind only (slot-in, append_assoc it.loop-block.slots [ Some block ] (slots rest), former, some) in
+                      = grind only (slot-in, append_assoc it.loop-block.slots [ Some block ] (slots rest), former, some)
+                        in
                 let long : length it.match-at.answers ≡ count = grind in
                 (long, whole, filled)
           ]
@@ -298,7 +344,8 @@ order-ordered-loop-block-preserved it =
 
 pub tool-colons-returns : goal.tool-colons-returns-goal
 tool-colons-returns it =
-    let text = it.args.text.now in grind (colons-short (drop it.loop-at.at text) (omega (length-drop it.loop-at.at text)))
+    let text = it.args.text.now in grind (colons-short (drop it.loop-at.at text)
+      (omega (length-drop it.loop-at.at text)))
 
 pub tool-qualified-returns : goal.tool-qualified-returns-goal
 tool-qualified-returns it =
@@ -306,7 +353,8 @@ tool-qualified-returns it =
     let whole : take it.len.result name ≡ name = take_of_length-le name {i = it.len.result} (omega) in
     let picked : it.index-2.result.now ≡ drop (at + 2) (take it.len.result name) = grind in
     let next : at + 2 ≡ suc (suc at) = omega in
-    let rest : it.index-2.result.now ≡ drop (suc (suc at)) name = picked ∙ (ap (drop (at + 2)) whole ∙ ap (λ from. drop from name) next) in
+    let rest : it.index-2.result.now ≡ drop (suc (suc at)) name = picked
+      ∙ (ap (drop (at + 2)) whole ∙ ap (λ from. drop from name) next) in
     let own : it.index.result.now ≡ take at name = grind in
     grind (rest, own)
 
@@ -323,24 +371,29 @@ tool-picked_out-loop-entry-preserved it =
       | inl way ↦
           let entry = make it.fields_of-entry.key it.fields_of-entry.value in
           let same : it.loop-entry.entry-iterator ≡ entry ∷ it.borrow-next.new = grind in
-          let first : without it.args.name.now (entry ∷ it.borrow-next.new) ≡ entry ∷ without it.args.name.now it.borrow-next.new = grind in
+          let first : without it.args.name.now (entry ∷ it.borrow-next.new)
+            ≡ entry ∷ without it.args.name.now it.borrow-next.new = grind in
           let out : it.if-not-is_same.out ≡ it.loop-entry.out ++ [ entry ] = grind in
-          let all : it.if-not-is_same.out ++ without it.args.name.now it.borrow-next.new ≡ without it.args.name.now it.args.entries
-                = grind only (out, first, same, it.loop-entry.invariant.0, append_assoc it.loop-entry.out [ entry ] (without it.args.name.now it.borrow-next.new)) in
+          let all : it.if-not-is_same.out ++ without it.args.name.now it.borrow-next.new
+            ≡ without it.args.name.now it.args.entries
+                = grind only (out, first, same, it.loop-entry.invariant.0,
+                  append_assoc it.loop-entry.out [ entry ] (without it.args.name.now it.borrow-next.new)) in
           (all, grind (step))
       | inr way ↦ elim way.if-is_none.branch [ inl first ↦ grind (step) | inr other ↦ grind (step) ]
     ]
 
 pub tool-described-returns-then-is_some : goal.tool-described-returns-then-is_some-goal
 tool-described-returns-then-is_some it =
-    let entries = it.args.entries in let space = it.in-Some.field-0.now in let first = it.in-Some-some_text.field-0.now in
+    let entries = it.args.entries in let space = it.in-Some.field-0.now in
+      let first = it.in-Some-some_text.field-0.now in
     let said : if_text (text_of "description" space) ≡ Some first = grind in
     let joined : it.after-match-text_in.joined ≡ first ++ (10 ∷ or_empty (text_in (entry_at "description" entries)))
           = elim it.after-match-text_in.branch [
       | inl way ↦
           let more = way.in-Some-text_in.field-0.now in
           let text : text_in (entry_at "description" entries) ≡ Some more = grind in
-          let all : it.after-match-text_in.joined ≡ (first ++ [ 10 ]) ++ more = grind in grind only (all ∙ append_assoc first [ 10 ] more, text)
+          let all : it.after-match-text_in.joined ≡ (first ++ [ 10 ]) ++ more = grind in
+            grind only (all ∙ append_assoc first [ 10 ] more, text)
       | inr way ↦
           let text : text_in (entry_at "description" entries) ≡ None = grind in
           let all : it.after-match-text_in.joined ≡ first ++ [ 10 ] = grind in grind only (all, text)
@@ -350,14 +403,16 @@ tool-described-returns-then-is_some it =
 
 pub tool-described-returns : goal.tool-described-returns-goal
 tool-described-returns it =
-    let entries = it.args.entries in let space = it.in-Some.field-0.now in let first = it.in-Some-some_text.field-0.now in
+    let entries = it.args.entries in let space = it.in-Some.field-0.now in
+      let first = it.in-Some-some_text.field-0.now in
     let said : if_text (text_of "description" space) ≡ Some first = grind in
     let joined : it.after-match-text_in.joined ≡ first ++ (10 ∷ or_empty (text_in (entry_at "description" entries)))
           = elim it.after-match-text_in.branch [
       | inl way ↦
           let more = way.in-Some-text_in.field-0.now in
           let text : text_in (entry_at "description" entries) ≡ Some more = grind in
-          let all : it.after-match-text_in.joined ≡ (first ++ [ 10 ]) ++ more = grind in grind only (all ∙ append_assoc first [ 10 ] more, text)
+          let all : it.after-match-text_in.joined ≡ (first ++ [ 10 ]) ++ more = grind in
+            grind only (all ∙ append_assoc first [ 10 ] more, text)
       | inr way ↦
           let text : text_in (entry_at "description" entries) ≡ None = grind in
           let all : it.after-match-text_in.joined ≡ first ++ [ 10 ] = grind in grind only (all, text)
@@ -370,77 +425,101 @@ tool-schemas_of-loop-tool-preserved it =
     let forced : Option (List ℕ) = elim it.args.forced [ Some name ↦ Some name.now | None ↦ None ] in
     let line = it.in_ok-line.field-0.0 in let name = it.in_ok-line.field-0.1 in
     let schema : schema_of it.in-Some.field-0.now ≡ Ok (line, name) = grind in
-    let chosen : it.match-forced.is_chosen ≡ is_chosen forced name = elim it.match-forced.branch [ inl way ↦ grind | inr way ↦ grind ] in
-    let next : with_schema forced (Ok (line, name)) (it.loop-tool.lines, it.loop-tool.is_none) ≡ Ok (it.if-is_chosen.lines, it.if-is_chosen.is_none)
+    let chosen : it.match-forced.is_chosen ≡ is_chosen forced name =
+      elim it.match-forced.branch [ inl way ↦ grind | inr way ↦ grind ] in
+    let next : with_schema forced (Ok (line, name)) (it.loop-tool.lines, it.loop-tool.is_none)
+      ≡ Ok (it.if-is_chosen.lines, it.if-is_chosen.is_none)
           = elim it.if-is_chosen.branch [
       | inl way ↦
           let is : is_chosen forced name ≡ true = sym chosen ∙ way.if-is_chosen.is in
           elim way.if-not-is_none.branch [
             | inl first ↦
                 let all : it.if-is_chosen.lines ≡ (it.loop-tool.lines ++ [ 10 ]) ++ line = grind in
-                let lines : it.if-is_chosen.lines ≡ it.loop-tool.lines ++ (10 ∷ line) = all ∙ append_assoc it.loop-tool.lines [ 10 ] line in
+                let lines : it.if-is_chosen.lines ≡ it.loop-tool.lines ++ (10 ∷ line) = all
+                  ∙ append_assoc it.loop-tool.lines [ 10 ] line in
                 grind only (is, first.if-not-is_none.is, lines, way.is_none-is)
             | inr first ↦
                 let none : it.loop-tool.lines ≡ [] = grind in
-                let lines : it.if-is_chosen.lines ≡ line = grind (none) in grind only (is, first.if-not-is_none.is, lines, way.is_none-is)
+                let lines : it.if-is_chosen.lines ≡ line = grind (none) in
+                  grind only (is, first.if-not-is_none.is, lines, way.is_none-is)
           ]
-      | inr way ↦ let is : is_chosen forced name ≡ false = sym chosen ∙ way.if-is_chosen.is in grind only (is, way.lines-is, way.is_none-is)
+      | inr way ↦ let is : is_chosen forced name ≡ false = sym chosen ∙ way.if-is_chosen.is in
+        grind only (is, way.lines-is, way.is_none-is)
     ] in
     grind (schema, next)
 
 -- ---- Salts
 
-pub salts-impl-Salts-number_of-returns-in-Some-clause-apart : goal.salts-impl-Salts-number_of-returns-in-Some-clause-apart-goal
+pub salts-impl-Salts-number_of-returns-in-Some-clause-apart :
+  goal.salts-impl-Salts-number_of-returns-in-Some-clause-apart-goal
 salts-impl-Salts-number_of-returns-in-Some-clause-apart it = λ past agrees.
-    let salt = it.args.salt.now in let old = it.args.self.old in let answer : Option ℕ × Kept = (Some it.in-Some.field-0.now, kept_of it.args.self.new) in
+    let salt = it.args.salt.now in let old = it.args.self.old in
+      let answer : Option ℕ × Kept = (Some it.in-Some.field-0.now, kept_of it.args.self.new) in
     let is : answer ≡ asked salt (kept_of old) = grind in
     subst (λ answer. IsApart past salt answer.0 × Agrees (noted salt answer.0 past) answer.1) (sym is)
       (apart salt old.order old.next it.requires.0 past agrees)
 
 pub salts-impl-Salts-number_of-returns-clause-apart : goal.salts-impl-Salts-number_of-returns-clause-apart-goal
 salts-impl-Salts-number_of-returns-clause-apart it = λ past agrees.
-    let salt = it.args.salt.now in let old = it.args.self.old in let answer : Option ℕ × Kept = (Some old.next, kept_of it.args.self.new) in
+    let salt = it.args.salt.now in let old = it.args.self.old in
+      let answer : Option ℕ × Kept = (Some old.next, kept_of it.args.self.new) in
     let is : answer ≡ asked salt (kept_of old) = grind in
     subst (λ answer. IsApart past salt answer.0 × Agrees (noted salt answer.0 past) answer.1) (sym is)
       (apart salt old.order old.next it.requires.0 past agrees)
 
 pub salts-impl-Salts-number_of-returns-clause-fine : goal.salts-impl-Salts-number_of-returns-clause-fine-goal
 salts-impl-Salts-number_of-returns-clause-fine it =
-    let salt = it.args.salt.now in let old = it.args.self.old in let fine = it.requires in let room = it.if-len-ge16384 in
+    let salt = it.args.salt.now in let old = it.args.self.old in let fine = it.requires in
+      let room = it.if-len-ge16384 in
     let own : it.words-own.result ≡ salt = grind only (it.words-own.ensures.value) in
-    let none : number_in salt (old.next - length old.order) old.order ≡ None = grind only (it.get.ensures.value, it.in-None.is, fine.3 salt, own) in
+    let none : number_in salt (old.next - length old.order) old.order
+      ≡ None = grind only (it.get.ensures.value, it.in-None.is, fine.3 salt, own) in
     let roomy : Roomy salt room.self-numbers old.next room.self-order = elim room.branch [
       | inl way ↦ elim way.after-match-pop_front.branch [
           | inl first ↦
               let oldest = first.in-Some-pop_front.field-0 in let removes = first.remove.ensures.removes.1 in
-              let there : get_elem? old.order 0 ≡ Some oldest = grind only (way.pop_front.ensures.first, first.in-Some-pop_front.is) in
-              let rest : room.self-order ≡ drop 1 old.order = grind only (way.pop_front.ensures.rest, way.self-order-is) in
-              let removed : (name : List ℕ) → lookup (text_cmp name) room.self-numbers ≡ cond (same name oldest) None (lookup (text_cmp name) old.numbers)
-                    = λ name. grind only (lookup-removed text_total oldest name old.numbers removes.0.0.ascends, removes.1, first.self-numbers-is, way.self-numbers-is) in
+              let there : get_elem? old.order 0 ≡ Some oldest = grind only
+                (way.pop_front.ensures.first, first.in-Some-pop_front.is) in
+              let rest : room.self-order ≡ drop 1 old.order = grind only
+                (way.pop_front.ensures.rest, way.self-order-is) in
+              let removed : (name : List ℕ) → lookup (text_cmp name) room.self-numbers
+                ≡ cond (same name oldest) None (lookup (text_cmp name) old.numbers)
+                    = λ name. grind only (lookup-removed text_total oldest name old.numbers removes.0.0.ascends,
+                      removes.1, first.self-numbers-is, way.self-numbers-is) in
               subst (Roomy salt room.self-numbers old.next) (sym rest)
-                (roomy-first salt oldest old.numbers room.self-numbers old.next old.order fine.0 fine.1 fine.2 none fine.3 there removed)
+                (roomy-first salt oldest old.numbers room.self-numbers old.next old.order fine.0 fine.1 fine.2 none
+                  fine.3 there removed)
           | inr first ↦ absurd (grind (first.in-None-pop_front.is, way.pop_front.ensures.first, way.if-len-ge16384.is))
         ]
       | inr way ↦
           let small : length old.order < 16384 = grind in
-          let all : Roomy salt old.numbers old.next old.order = (fine.0, small, fine.2, none-from salt (old.next - length old.order) 0 old.order none, fine.3) in
+          let all : Roomy salt old.numbers old.next old.order =
+            (fine.0, small, fine.2, none-from salt (old.next - length old.order) 0 old.order none, fine.3) in
           subst (λ numbers. Roomy salt numbers old.next room.self-order) (sym way.self-numbers-is)
             (subst (Roomy salt old.numbers old.next) (sym way.self-order-is) all)
     ] in
     let inserts = it.insert.ensures.value.1 in
-    let added : (name : List ℕ) → lookup (text_cmp name) it.borrow-insert.new ≡ cond (same name salt) (Some old.next) (lookup (text_cmp name) room.self-numbers)
-          = λ name. grind only (lookup-inserted text_total it.words-own.result old.next name room.self-numbers inserts.0.0.ascends, inserts.1, own) in
+    let added : (name : List ℕ) → lookup (text_cmp name) it.borrow-insert.new
+      ≡ cond (same name salt) (Some old.next) (lookup (text_cmp name) room.self-numbers)
+          = λ name. grind only (lookup-inserted text_total it.words-own.result old.next name room.self-numbers
+            inserts.0.0.ascends, inserts.1, own) in
     let all = roomy-last salt room.self-numbers it.borrow-insert.new old.next room.self-order roomy added in
-    let order : it.borrow-push_back.new ≡ room.self-order ++ [ salt ] = grind only (it.push_back.ensures.value, it.words.ensures.value) in
+    let order : it.borrow-push_back.new ≡ room.self-order
+      ++ [ salt ] = grind only (it.push_back.ensures.value, it.words.ensures.value) in
     let next : old.next + 1 ≡ suc old.next = omega only in
-    let fine-new : IsFine (record { order = room.self-order ++ [ salt ]; numbers = it.borrow-insert.new; next = suc old.next; }) = all in
+    let fine-new : IsFine (record { order = room.self-order ++ [ salt ]; numbers = it.borrow-insert.new;
+      next = suc old.next; }) = all in
     subst IsFine (sym it.end-self)
-      (subst (λ order. IsFine (record { order = order; numbers = it.borrow-insert.new; next = old.next + 1; })) (sym order)
-        (subst (λ next. IsFine (record { order = room.self-order ++ [ salt ]; numbers = it.borrow-insert.new; next = next; })) (sym next) fine-new))
+      (subst (λ order. IsFine (record { order = order; numbers = it.borrow-insert.new; next = old.next + 1; }))
+        (sym order)
+        (subst (λ next. IsFine (record { order = room.self-order ++ [ salt ]; numbers = it.borrow-insert.new;
+          next = next; })) (sym next) fine-new))
 
 -- ---- Pictures that are shown
 
 pub message-talk_of-returns-clause-places : goal.message-talk_of-returns-clause-places-goal
 message-talk_of-returns-clause-places it =
-    let talk : Talk = record { messages = it.with_tools-messages.result; pictures = it.loop-item.pictures; shown = it.shown_in-shown.result; } in
-    let is : talk_of it.args.sees it.args.root.now ≡ Ok talk = grind in subst Shows is (talk-shows it.args.sees it.args.root.now)
+    let talk : Talk = record { messages = it.with_tools-messages.result; pictures = it.loop-item.pictures;
+      shown = it.shown_in-shown.result; } in
+    let is : talk_of it.args.sees it.args.root.now ≡ Ok talk = grind in
+      subst Shows is (talk-shows it.args.sees it.args.root.now)

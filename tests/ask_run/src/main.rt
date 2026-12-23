@@ -1,8 +1,8 @@
 //! Reads what requests ask for, for a comparison with the original.
 //!
-//! The input is a list of orders. 0 is for a body. Its answer is a 0 if it isn't JSON, and otherwise a 1 and what each reader finds:
-//! a 0 and its values, or a 1 and the whole answer that refuses the request. 1 is for a block with a picture, with a 0 and its
-//! bytes, or a 1 and what is wrong. 2 is for a text, which comes back without its bill.
+//! The input is a list of orders. 0 is for a body. Its answer is a 0 if it isn't JSON, and otherwise a 1 and what each
+//! reader finds: a 0 and its values, or a 1 and the whole answer that refuses the request. 1 is for a block with a
+//! picture, with a 0 and its bytes, or a 1 and what is wrong. 2 is for a text, which comes back without its bill.
 
 #![targets("x86_64-linux")]
 

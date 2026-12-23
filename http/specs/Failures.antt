@@ -16,19 +16,23 @@ two name value next other = Obj (Entry-list-cons (make name value) (Entry-list-c
 -- {"error":{"type":TYPE,"code":CODE,"message":MESSAGE}}
 abbrev pub open_failure : (kind code message : List ℕ) → Json
 open_failure kind code message =
-    one (ascii "error") (Obj (Entry-list-cons (make (ascii "type") (Str kind)) (Entry-list-cons (make (ascii "code") (Str code))
+    one (ascii "error") (Obj (Entry-list-cons (make (ascii "type") (Str kind))
+      (Entry-list-cons (make (ascii "code") (Str code))
       (Entry-list-cons (make (ascii "message") (Str message)) Entry-list-nil))))
 
 -- {"error":{"type":"invalid_request_error","param":PARAM,"code":CODE,"message":MESSAGE}}
 abbrev pub open_refusal : (param code message : List ℕ) → Json
 open_refusal param code message =
-    one (ascii "error") (Obj (Entry-list-cons (make (ascii "type") (Str (ascii "invalid_request_error"))) (Entry-list-cons (make (ascii "param") (Str param))
-      (Entry-list-cons (make (ascii "code") (Str code)) (Entry-list-cons (make (ascii "message") (Str message)) Entry-list-nil)))))
+    one (ascii "error") (Obj (Entry-list-cons (make (ascii "type") (Str (ascii "invalid_request_error")))
+      (Entry-list-cons (make (ascii "param") (Str param))
+      (Entry-list-cons (make (ascii "code") (Str code))
+        (Entry-list-cons (make (ascii "message") (Str message)) Entry-list-nil)))))
 
 -- {"type":"error","error":{"type":TYPE,"message":MESSAGE}}
 abbrev pub other_failure : (kind message : List ℕ) → Json
 other_failure kind message =
-    two (ascii "type") (Str (ascii "error")) (ascii "error") (two (ascii "type") (Str kind) (ascii "message") (Str message))
+    two (ascii "type") (Str (ascii "error")) (ascii "error")
+      (two (ascii "type") (Str kind) (ascii "message") (Str message))
 
 abbrev pub failed : Json → Event
 failed value = record { kind = ascii "error"; text = written false value; }

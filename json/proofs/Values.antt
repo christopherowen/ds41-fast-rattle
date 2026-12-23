@@ -3,13 +3,15 @@ from RattleGenerated.Prelude use ThisTarget
 mod Values where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.json.specs use
-    All, Answer, IsNumber, IsWhole, Listed, Means, Named, Padded, Quotes, Spells, after_number, and_then, array, begun, colon, document, ended,
-    is_blank, is_digit, list, literal, member, number, object, once, quoted, skip, starts, string, value
+    All, Answer, IsNumber, IsWhole, Listed, Means, Named, Padded, Quotes, Spells, after_number, and_then, array, begun,
+    colon, document, ended, is_blank, is_digit, list, literal, member, number, object, once, quoted, skip, starts,
+    string, value
 from Rattle.json.types use
-    Arr, Bool as Truth, Colon, Entries, Entry, Entry-list, Entry-list-back, Items, Json, Json-list, Json-list-back, Json-list-cons, Json-list-nil,
-    Json-list-view, Json-list-view-back, Null, Num, Obj, Str, Wrong, make
+    Arr, Bool as Truth, Colon, Entries, Entry, Entry-list, Entry-list-back, Items, Json, Json-list, Json-list-back,
+    Json-list-cons, Json-list-nil, Json-list-view, Json-list-view-back, Null, Num, Obj, Str, Wrong, make
 from Rattle.json.crate.proofs.Digits use number-end, number-split, stops
-from Rattle.json.crate.proofs.Lists use Begins, Explains, Finds, SkipsBlanks, all-append, blanks-stop, list-end, list-split, skip-blanks, skip-split
+from Rattle.json.crate.proofs.Lists use
+    Begins, Explains, Finds, SkipsBlanks, all-append, blanks-stop, list-end, list-split, skip-blanks, skip-split
 from Rattle.json.crate.proofs.Shorter use Shortens, and_then-ok, member-shorter, value-shorter
 from Rattle.json.crate.proofs.Strings use quotes-end, quotes-split
 from RattleGenerated.Prelude use Bool, Err, Ok, Result, cond, false, inl, inr, not, true, ◌&&◌, ◌||◌, ◌⊎◌
@@ -20,15 +22,19 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- What a value begins with
 
-number-begins : (text : List ℕ) → IsNumber text → (c : ℕ) × (more : List ℕ) × (text ≡ c ∷ more) × ((eqb c 45 || is_digit c) ≡ true)
-number-begins text (minus, whole, fraction, exponent, is, inr sign, _, _, _) = (45, whole ++ (fraction ++ exponent), grind only (is, sign), refl)
+number-begins : (text : List ℕ) → IsNumber text
+  → (c : ℕ) × (more : List ℕ) × (text ≡ c ∷ more) × ((eqb c 45 || is_digit c) ≡ true)
+number-begins text (minus, whole, fraction, exponent, is, inr sign, _, _, _) =
+    (45, whole ++ (fraction ++ exponent), grind only (is, sign), refl)
 number-begins text (minus, whole, fraction, exponent, is, inl none-is, is-whole, _, _) = go whole is is-whole
   where
     go : (whole : List ℕ) → text ≡ minus ++ (whole ++ (fraction ++ exponent)) → IsWhole whole
         → (c : ℕ) × (more : List ℕ) × (text ≡ c ∷ more) × ((eqb c 45 || is_digit c) ≡ true)
     go [] _ never = absurd never
-    go (c ∷ more) is (inl (zero-is, _)) = (c, more ++ (fraction ++ exponent), grind only (is, none-is), grind only (zero-is))
-    go (c ∷ more) is (inr (_, (digit, _))) = (c, more ++ (fraction ++ exponent), grind only (is, none-is), grind only (digit))
+    go (c ∷ more) is (inl (zero-is, _)) =
+        (c, more ++ (fraction ++ exponent), grind only (is, none-is), grind only (zero-is))
+    go (c ∷ more) is (inr (_, (digit, _))) =
+        (c, more ++ (fraction ++ exponent), grind only (is, none-is), grind only (digit))
 
 spells-begin : (levels : ℕ) → Begins (Spells levels) 93
 spells-begin zero _ _ never = absurd never
@@ -36,7 +42,8 @@ spells-begin (suc _) Null word is = (110, [ 117, 108, 108 ], is, refl, refl)
 spells-begin (suc _) (Truth true) word is = (116, [ 114, 117, 101 ], is, refl, refl)
 spells-begin (suc _) (Truth false) word is = (102, [ 97, 108, 115, 101 ], is, refl, refl)
 spells-begin (suc _) (Num number) word (is, right) =
-    let (c, more, number-is, first) = number-begins number right in (c, more, is ∙ number-is, grind only (first), grind only (first))
+    let (c, more, number-is, first) = number-begins number right in
+      (c, more, is ∙ number-is, grind only (first), grind only (first))
 spells-begin (suc _) (Str means) word (pieces, is, _, _, _) = (34, _, is, refl, refl)
 spells-begin (suc _) (Arr items) word (inside, is, _) = (91, _, is, refl, refl)
 spells-begin (suc _) (Obj entries) word (inside, all, is, _, _) = (123, _, is, refl, refl)
@@ -52,7 +59,8 @@ number-found text rest is ends =
     let count : length (text ++ rest) - length rest ≡ length text = omega only (length-append text rest) in
     let said : number (text ++ rest) ≡ Ok (Num (take (length (text ++ rest) - length rest) (text ++ rest)), rest)
           = grind only (number-end text rest is ends) in
-    said ∙ ap (λ count. Ok (Num (take count (text ++ rest)), rest)) count ∙ ap (λ front. Ok (Num front, rest)) (take-front text rest)
+    said ∙ ap (λ count. Ok (Num (take count (text ++ rest)), rest)) count
+      ∙ ap (λ front. Ok (Num front, rest)) (take-front text rest)
   where
     take-front : (a b : List ℕ) → take (length a) (a ++ b) ≡ a
     take-front [] _ = refl
@@ -69,12 +77,15 @@ mod _ (inner : List ℕ → Answer Json) (One : Json → List ℕ → Type 0) (s
           and_then (inner rest) λ value rest. Ok (make key value, rest)) (skip-blanks before text blank)
 
   member-finds : Finds inner One → SkipsBlanks inner → Finds (member inner) (Named One)
-  member-finds finds skips (make name value) word rest (key, before, after, inside, is, quotes, blank, blanks, inside-is) ends =
+  member-finds finds skips (make name value) word rest
+    (key, before, after, inside, is, quotes, blank, blanks, inside-is) ends =
       let left : List ℕ = before ++ (58 ∷ (after ++ (inside ++ rest))) in
       let text : word ++ rest ≡ key ++ left = grind only (is, append_assoc) in
       let front : skip (key ++ left) ≡ key ++ left = first-stays quotes left in
-      let sign : colon inner (skip left) ≡ Ok ([], after ++ (inside ++ rest)) = grind only (skip-blanks before (58 ∷ (after ++ (inside ++ rest))) blank) in
-      let last : inner (after ++ (inside ++ rest)) ≡ Ok (value, rest) = skips after (inside ++ rest) blanks ∙ finds value inside rest inside-is ends in
+      let sign : colon inner (skip left) ≡ Ok ([], after ++ (inside ++ rest)) = grind only
+        (skip-blanks before (58 ∷ (after ++ (inside ++ rest))) blank) in
+      let last : inner (after ++ (inside ++ rest))
+        ≡ Ok (value, rest) = skips after (inside ++ rest) blanks ∙ finds value inside rest inside-is ends in
       ap (member inner) text ∙ grind only (front, quotes-end key name left quotes, sign, last)
     where
       first-stays : {key name : List ℕ} → Quotes key name → (left : List ℕ) → skip (key ++ left) ≡ key ++ left
@@ -105,24 +116,30 @@ value-finds (suc levels) found word rest is ends =
         let said = quotes-end word means rest quotes in
         let (pieces, is, _, _, _) = quotes in grind only (is, said)
     by-kind finds (Arr items) (inside, is, items-are) =
-        let said = list-end (value levels) (Spells levels) (value-shorter levels) 93 Items finds (value-skips levels) (refl, (λ _. refl), (λ never. absurd (omega only never)))
+        let said = list-end (value levels) (Spells levels) (value-shorter levels) 93 Items finds (value-skips levels)
+          (refl, (λ _. refl), (λ never. absurd (omega only never)))
               (spells-begin levels) (Json-list-view items) inside rest items-are in
         let text : word ++ rest ≡ 91 ∷ (inside ++ (93 ∷ rest)) = grind only (is, append_assoc) in
-        ap (begun (value levels)) text ∙ ap (λ says. and_then says λ items rest. Ok (Arr (Json-list-back items), rest)) said
+        ap (begun (value levels)) text ∙ ap (λ says. and_then says λ items rest. Ok (Arr (Json-list-back items), rest))
+          said
           ∙ ap (λ items. Ok (Arr items, rest)) (items-again items)
     by-kind finds (Obj entries) (inside, all, is, entries-are, once-is) =
-        let said = list-end (member (value levels)) (Named (Spells levels)) (member-shorter (value levels) (value-shorter levels)) 125 Entries
+        let said = list-end (member (value levels)) (Named (Spells levels))
+          (member-shorter (value levels) (value-shorter levels)) 125 Entries
               (member-finds (value levels) (Spells levels) (value-shorter levels) finds (value-skips levels))
-              (member-skips (value levels) (Spells levels) (value-shorter levels)) (refl, (λ _. refl), (λ never. absurd (omega only never)))
+              (member-skips (value levels) (Spells levels) (value-shorter levels))
+                (refl, (λ _. refl), (λ never. absurd (omega only never)))
               (named-begin (Spells levels)) all inside rest entries-are in
         let text : word ++ rest ≡ 123 ∷ (inside ++ (125 ∷ rest)) = grind only (is, append_assoc) in
-        ap (begun (value levels)) text ∙ ap (λ says. and_then says λ entries rest. Ok (Obj (Entry-list-back (once entries)), rest)) said
+        ap (begun (value levels)) text ∙ ap (λ says. and_then says λ entries rest. Ok
+          (Obj (Entry-list-back (once entries)), rest)) said
           ∙ ap (λ entries. Ok (Obj entries, rest)) (sym once-is)
 
 pub document-finds : (text : List ℕ) (found : Json) → Means text found → document text ≡ Ok found
 document-finds text found (before, inside, after, is, blank, inside-is, blanks) =
     let read : value 65 text ≡ Ok (found, after)
-          = ap (value 65) is ∙ value-skips 65 before (inside ++ after) blank ∙ value-finds 65 found inside after inside-is (ends after blanks) in
+          = ap (value 65) is ∙ value-skips 65 before (inside ++ after) blank
+            ∙ value-finds 65 found inside after inside-is (ends after blanks) in
     let left : skip after ≡ [] = ap skip (sym (append-nil after)) ∙ skip-blanks after [] blanks in
     grind only (read, left)
   where
@@ -132,7 +149,8 @@ document-finds text found (before, inside, after, is, blank, inside-is, blanks) 
 
 -- ---- What is found is in the grammar
 
-literal-split : (word : List ℕ) (means : Json) (text rest : List ℕ) (found : Json) → literal word means text ≡ Ok (found, rest)
+literal-split : (word : List ℕ) (means : Json) (text rest : List ℕ) (found : Json)
+  → literal word means text ≡ Ok (found, rest)
     → (text ≡ word ++ rest) × (means ≡ found)
 literal-split word means text rest found is = go (starts word text) refl
   where
@@ -151,23 +169,29 @@ number-explains text rest found is = go (after_number text) refl
     take-front : (a b : List ℕ) → take (length a) (a ++ b) ≡ a
     take-front [] _ = refl
     take-front (x ∷ a) b = ap (λ rest. x ∷ rest) (take-front a b)
-    go : (says : Result (List ℕ) Wrong) → after_number text ≡ says → (word : List ℕ) × (text ≡ word ++ rest) × IsNumber word × (Num word ≡ found)
+    go : (says : Result (List ℕ) Wrong) → after_number text ≡ says
+      → (word : List ℕ) × (text ≡ word ++ rest) × IsNumber word × (Num word ≡ found)
     go (Err _) said = absurd (grind only (said, is))
     go (Ok left) said =
         let left-is : left ≡ rest = grind only (said, is) in
         let (word, whole, right) = number-split text rest (said ∙ ap Ok left-is) in
-        let count : length text - length left ≡ length word = omega only (length-append word rest, ap length whole, ap length left-is) in
-        let front : take (length text - length left) text ≡ word = ap (λ count. take count text) count ∙ ap (take (length word)) whole ∙ take-front word rest in
+        let count : length text - length left ≡ length word = omega only
+          (length-append word rest, ap length whole, ap length left-is) in
+        let front : take (length text - length left) text
+          ≡ word = ap (λ count. take count text) count ∙ ap (take (length word)) whole ∙ take-front word rest in
         (word, whole, right, grind only (said, is, front))
 
 mod _ (inner : List ℕ → Answer Json) (One : Json → List ℕ → Type 0) (explains : Explains inner One) where
   member-explains : Explains (member inner) (Named One)
   member-explains text rest found is =
-      let ((name, left), key-said, more) = and_then-ok (quoted (skip text)) (λ key rest. and_then (colon inner (skip rest)) λ _ rest.
+      let ((name, left), key-said, more) = and_then-ok (quoted (skip text))
+        (λ key rest. and_then (colon inner (skip rest)) λ _ rest.
             and_then (inner rest) λ value rest. Ok (make key value, rest)) {done = (found, rest)} is in
-      let ((_, left-2), sign-said, last) = and_then-ok (colon inner (skip left)) (λ _ rest. and_then (inner rest) λ value rest. Ok (make name value, rest))
+      let ((_, left-2), sign-said, last) = and_then-ok (colon inner (skip left))
+        (λ _ rest. and_then (inner rest) λ value rest. Ok (make name value, rest))
             {done = (found, rest)} more in
-      let ((value, left-3), value-said, whole) = and_then-ok (inner left-2) (λ value rest. Ok (make name value, rest)) {done = (found, rest)} last in
+      let ((value, left-3), value-said, whole) = and_then-ok (inner left-2)
+        (λ value rest. Ok (make name value, rest)) {done = (found, rest)} last in
       let (blanks, text-is, are) = skip-split text in
       let (key, key-is, quotes) = quotes-split (skip text) left name key-said in
       let (before, left-is, before-are) = skip-split left in
@@ -175,7 +199,8 @@ mod _ (inner : List ℕ → Answer Json) (One : Json → List ℕ → Type 0) (e
       let sign : skip left ≡ 58 ∷ left-2 = colon-is (skip left) left-2 sign-said in
       let rest-is : left-3 ≡ rest = grind only whole in
       let found-is : make name value ≡ found = grind only whole in
-      (blanks, key ++ (before ++ (58 ∷ (after ++ word))), grind only (text-is, key-is, left-is, sign, left-2-is, rest-is, append_assoc), are,
+      (blanks, key ++ (before ++ (58 ∷ (after ++ word))),
+        grind only (text-is, key-is, left-is, sign, left-2-is, rest-is, append_assoc), are,
         subst (λ found. Named One found (key ++ (before ++ (58 ∷ (after ++ word))))) found-is
           (key, before, after, word, refl, quotes, before-are, after-are, word-is))
     where
@@ -187,47 +212,61 @@ mod _ (levels : ℕ) (explains : Explains (value levels) (Spells levels)) where
   abbrev Word : (text rest : List ℕ) (found : Json) → Type 0
   Word text rest found = (word : List ℕ) × (text ≡ word ++ rest) × Spells (suc levels) found word
 
-  array-explains : (text rest : List ℕ) (found : Json) → array (value levels) text ≡ Ok (found, rest) → Word (91 ∷ text) rest found
+  array-explains : (text rest : List ℕ) (found : Json) → array (value levels) text ≡ Ok (found, rest)
+    → Word (91 ∷ text) rest found
   array-explains text rest found is =
-      let ((items, left), said, whole) = and_then-ok (list (value levels) 93 Items text) (λ items rest. Ok (Arr (Json-list-back items), rest))
+      let ((items, left), said, whole) = and_then-ok (list (value levels) 93 Items text)
+        (λ items rest. Ok (Arr (Json-list-back items), rest))
             {done = (found, rest)} is in
-      let (inside, text-is, items-are) = list-split (value levels) (Spells levels) (value-shorter levels) 93 Items explains refl text left items said in
+      let (inside, text-is, items-are) = list-split (value levels) (Spells levels)
+        (value-shorter levels) 93 Items explains refl text left items said in
       let again : Listed (Spells levels) (Json-list-view (Json-list-back items)) inside
             = subst (λ items. Listed (Spells levels) items inside) (sym (Json-list-view-back items)) items-are in
       let found-is : Arr (Json-list-back items) ≡ found = grind only whole in
       (91 ∷ (inside ++ [ 93 ]), grind only (text-is, whole, append_assoc),
         subst (λ found. Spells (suc levels) found (91 ∷ (inside ++ [ 93 ]))) found-is (inside, refl, again))
 
-  object-explains : (text rest : List ℕ) (found : Json) → object (value levels) text ≡ Ok (found, rest) → Word (123 ∷ text) rest found
+  object-explains : (text rest : List ℕ) (found : Json) → object (value levels) text ≡ Ok (found, rest)
+    → Word (123 ∷ text) rest found
   object-explains text rest found is =
       let ((entries, left), said, whole) = and_then-ok (list (member (value levels)) 125 Entries text)
             (λ entries rest. Ok (Obj (Entry-list-back (once entries)), rest)) {done = (found, rest)} is in
       let (inside, text-is, entries-are) = list-split (member (value levels)) (Named (Spells levels))
-            (member-shorter (value levels) (value-shorter levels)) 125 Entries (member-explains (value levels) (Spells levels) explains) refl
+            (member-shorter (value levels) (value-shorter levels)) 125 Entries
+              (member-explains (value levels) (Spells levels) explains) refl
             text left entries said in
       let found-is : Obj (Entry-list-back (once entries)) ≡ found = grind only whole in
       (123 ∷ (inside ++ [ 125 ]), grind only (text-is, whole, append_assoc),
-        subst (λ found. Spells (suc levels) found (123 ∷ (inside ++ [ 125 ]))) found-is (inside, entries, refl, entries-are, refl))
+        subst (λ found. Spells (suc levels) found (123 ∷ (inside ++ [ 125 ]))) found-is
+          (inside, entries, refl, entries-are, refl))
 
-  begun-explains : (text rest : List ℕ) (found : Json) → begun (value levels) text ≡ Ok (found, rest) → Word text rest found
+  begun-explains : (text rest : List ℕ) (found : Json) → begun (value levels) text ≡ Ok (found, rest)
+    → Word text rest found
   begun-explains [] _ _ is = absurd (grind only is)
   begun-explains (c ∷ after) rest found is = quote-or (eqb c 34) refl
     where
-      known : {to : Json} (word : List ℕ) → (c ∷ after ≡ word ++ rest) × (to ≡ found) → Spells (suc levels) to word → Word (c ∷ after) rest found
-      known word (text-is, found-is) spelled = (word, text-is, subst (λ found. Spells (suc levels) found word) found-is spelled)
-      number-or : ¬ (c ≡ 34) → ¬ (c ≡ 123) → ¬ (c ≡ 91) → ¬ (c ≡ 116) → ¬ (c ≡ 102) → ¬ (c ≡ 110) → (says : Bool) → (eqb c 45 || is_digit c) ≡ says
+      known : {to : Json} (word : List ℕ) → (c ∷ after ≡ word ++ rest) × (to ≡ found) → Spells (suc levels) to word
+        → Word (c ∷ after) rest found
+      known word (text-is, found-is) spelled =
+          (word, text-is, subst (λ found. Spells (suc levels) found word) found-is spelled)
+      number-or : ¬ (c ≡ 34) → ¬ (c ≡ 123) → ¬ (c ≡ 91) → ¬ (c ≡ 116) → ¬ (c ≡ 102) → ¬ (c ≡ 110) → (says : Bool)
+        → (eqb c 45 || is_digit c) ≡ says
           → Word (c ∷ after) rest found
       number-or q o a t f n true first =
-          let (word, text-is, right, found-is) = number-explains (c ∷ after) rest found (grind only (q, o, a, t, f, n, first, is)) in
+          let (word, text-is, right, found-is) = number-explains (c ∷ after) rest found
+            (grind only (q, o, a, t, f, n, first, is)) in
           known word (text-is, found-is) (refl, right)
       number-or q o a t f n false first = absurd (grind only (q, o, a, t, f, n, first, is))
-      null-or : ¬ (c ≡ 34) → ¬ (c ≡ 123) → ¬ (c ≡ 91) → ¬ (c ≡ 116) → ¬ (c ≡ 102) → (says : Bool) → eqb c 110 ≡ says → Word (c ∷ after) rest found
+      null-or : ¬ (c ≡ 34) → ¬ (c ≡ 123) → ¬ (c ≡ 91) → ¬ (c ≡ 116) → ¬ (c ≡ 102) → (says : Bool) → eqb c 110 ≡ says
+        → Word (c ∷ after) rest found
       null-or q o a t f true n = known [ 110, 117, 108, 108 ]
           (literal-split [ 110, 117, 108, 108 ] Null (c ∷ after) rest found (grind only (q, o, a, t, f, n, is))) refl
       null-or q o a t f false n = number-or q o a t f (grind only n) (eqb c 45 || is_digit c) refl
-      false-or : ¬ (c ≡ 34) → ¬ (c ≡ 123) → ¬ (c ≡ 91) → ¬ (c ≡ 116) → (says : Bool) → eqb c 102 ≡ says → Word (c ∷ after) rest found
+      false-or : ¬ (c ≡ 34) → ¬ (c ≡ 123) → ¬ (c ≡ 91) → ¬ (c ≡ 116) → (says : Bool) → eqb c 102 ≡ says
+        → Word (c ∷ after) rest found
       false-or q o a t true f = known [ 102, 97, 108, 115, 101 ]
-          (literal-split [ 102, 97, 108, 115, 101 ] (Truth false) (c ∷ after) rest found (grind only (q, o, a, t, f, is))) refl
+          (literal-split [ 102, 97, 108, 115, 101 ] (Truth false) (c ∷ after) rest found
+            (grind only (q, o, a, t, f, is))) refl
       false-or q o a t false f = null-or q o a t (grind only f) (eqb c 110) refl
       true-or : ¬ (c ≡ 34) → ¬ (c ≡ 123) → ¬ (c ≡ 91) → (says : Bool) → eqb c 116 ≡ says → Word (c ∷ after) rest found
       true-or q o a true t = known [ 116, 114, 117, 101 ]
@@ -243,7 +282,8 @@ mod _ (levels : ℕ) (explains : Explains (value levels) (Spells levels)) where
       object-or q false o = array-or q (grind only o) (eqb c 91) refl
       quote-or : (says : Bool) → eqb c 34 ≡ says → Word (c ∷ after) rest found
       quote-or true q =
-          let ((means, left), said, whole) = and_then-ok (string (length after) [] after) (λ found rest. Ok (Str found, rest))
+          let ((means, left), said, whole) = and_then-ok (string (length after) [] after)
+            (λ found rest. Ok (Str found, rest))
                 {done = (found, rest)} (grind only (q, is)) in
           let (part, text-is, quotes) = quotes-split (c ∷ after) left means (grind only (q, said)) in
           known {to = Str means} part (grind only (text-is, whole), grind only whole) quotes

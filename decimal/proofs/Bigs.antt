@@ -28,7 +28,8 @@ pub times-step : (out low rest by carry weight : ℕ) → low < limb → by < li
       × (out + weight * ((low * by + carry) % limb) + limb * weight * (rest * by + (low * by + carry) / limb)
         ≡ out + weight * ((low + limb * rest) * by + carry))
 times-step out low rest by carry weight low-fits by-fits carry-fits =
-    let product : low * by ≤ (limb - 1) * (limb - 1) = mul-le-mul {n₁ = low} {m₁ = by} {n₂ = limb - 1} {m₂ = limb - 1} (omega only low-fits) (omega only by-fits) in
+    let product : low * by ≤ (limb - 1) * (limb - 1) = mul-le-mul {n₁ = low} {m₁ = by} {n₂ = limb - 1} {m₂ = limb - 1}
+      (omega only low-fits) (omega only by-fits) in
     let split : low * by + carry ≡ limb * ((low * by + carry) / limb) + (low * by + carry) % limb = omega only in
     (omega only (product, carry-fits), omega only (ap (λ sum. weight * sum) split))
 
@@ -44,23 +45,29 @@ get-none (_ ∷ rest) (suc at) past = get-none rest at (omega only past)
 
 pub times-on : (out rest : List ℕ) (low by carry : ℕ) → low < limb → by < limb → carry < limb
     → ((low * by + carry) / limb < limb)
-      × (big (out ++ [ (low * by + carry) % limb ]) + weight (length (out ++ [ (low * by + carry) % limb ])) * (big rest * by + (low * by + carry) / limb)
+      × (big (out ++ [ (low * by + carry) % limb ]) + weight (length (out ++ [ (low * by + carry) % limb ])) *
+        (big rest * by + (low * by + carry) / limb)
         ≡ big out + weight (length out) * (big (low ∷ rest) * by + carry))
 times-on out rest low by carry low-fits by-fits carry-fits =
     let step = times-step (big out) low (big rest) by carry (weight (length out)) low-fits by-fits carry-fits in
-    (step.0, grind only (step.1, big-pushed out ((low * by + carry) % limb), length-append out [ (low * by + carry) % limb ]))
+    (step.0, grind only (step.1, big-pushed out ((low * by + carry) % limb),
+      length-append out [ (low * by + carry) % limb ]))
 
 pub times-end : (out : List ℕ) (carry : ℕ) → big (out ++ [ carry ]) ≡ big out + weight (length out) * (0 + carry)
 times-end out carry = omega only (big-pushed out carry)
 
 -- One step of `minus`.
-minus-core : (weight out from what a b borrow : ℕ) → a < limb → b < limb → borrow ≤ 1 → from + weight * borrow ≡ out + what
-    → from + weight * a + limb * weight * (1 - (limb + a - b - borrow) / limb) ≡ out + weight * ((limb + a - b - borrow) % limb) + (what + weight * b)
+minus-core : (weight out from what a b borrow : ℕ) → a < limb → b < limb → borrow ≤ 1
+  → from + weight * borrow ≡ out + what
+    → from + weight * a + limb * weight * (1 - (limb + a - b - borrow) / limb)
+      ≡ out + weight * ((limb + a - b - borrow) % limb) + (what + weight * b)
 minus-core weight out from what a b borrow a-fits b-fits one so-far =
-    let digit : a + limb * (1 - (limb + a - b - borrow) / limb) ≡ (limb + a - b - borrow) % limb + b + borrow = omega only (a-fits, b-fits, one) in
+    let digit : a + limb * (1 - (limb + a - b - borrow) / limb)
+      ≡ (limb + a - b - borrow) % limb + b + borrow = omega only (a-fits, b-fits, one) in
     omega only (ap (λ sum. weight * sum) digit, so-far)
 
-pub minus-on : (out from what : List ℕ) (borrow a b : ℕ) → a < limb → b < limb → borrow ≤ 1 → big out < weight (length out)
+pub minus-on : (out from what : List ℕ) (borrow a b : ℕ) → a < limb → b < limb → borrow ≤ 1
+  → big out < weight (length out)
     → get_or from (length out) 0 ≡ a → get_or what (length out) 0 ≡ b
     → big (take (length out) from) + weight (length out) * borrow ≡ big out + big (take (length out) what)
     → (big (out ++ [ (limb + a - b - borrow) % limb ]) < weight (suc (length out)))
@@ -69,12 +76,15 @@ pub minus-on : (out from what : List ℕ) (borrow a b : ℕ) → a < limb → b 
 minus-on out from what borrow a b a-fits b-fits one small a-is b-is so-far =
     let digit = (limb + a - b - borrow) % limb in
     let fits : digit + 1 ≤ limb = omega only in
-    let top : weight (length out) * (digit + 1) ≤ weight (length out) * limb = mul-le-mul {n₁ = weight (length out)} {m₁ = digit + 1} (omega only) fits in
+    let top : weight (length out) * (digit + 1) ≤ weight (length out) * limb =
+      mul-le-mul {n₁ = weight (length out)} {m₁ = digit + 1} (omega only) fits in
     (omega only (top, small, big-pushed out digit),
-      grind only (minus-core (weight (length out)) (big out) (big (take (length out) from)) (big (take (length out) what)) a b borrow a-fits b-fits one so-far,
+      grind only (minus-core (weight (length out)) (big out) (big (take (length out) from))
+        (big (take (length out) what)) a b borrow a-fits b-fits one so-far,
         big-pushed out digit, big-take from (length out), big-take what (length out), a-is, b-is))
 
-pub minus-end : (out from what : List ℕ) (borrow : ℕ) → borrow ≤ 1 → big out < weight (length out) → length from ≤ length out → length what ≤ length out
+pub minus-end : (out from what : List ℕ) (borrow : ℕ) → borrow ≤ 1 → big out < weight (length out)
+  → length from ≤ length out → length what ≤ length out
     → big (take (length out) from) + weight (length out) * borrow ≡ big out + big (take (length out) what)
     → (borrow ≡ 0 → big out + big what ≡ big from) × (¬ (borrow ≡ 0) → big from < big what)
 minus-end out from what borrow one small from-ends what-ends so-far =
@@ -93,11 +103,13 @@ pub plus-on : (out one other : List ℕ) (carry a b : ℕ) → a < limb → b < 
 plus-on out one other carry a b a-fits b-fits few a-is b-is so-far =
     let digit : limb * ((a + b + carry) / limb) + (a + b + carry) % limb ≡ a + b + carry = omega only in
     (omega only (a-fits, b-fits, few),
-      grind only (plus-core (weight (length out)) (big out) (big (take (length out) one)) (big (take (length out) other)) a b carry so-far,
+      grind only (plus-core (weight (length out)) (big out) (big (take (length out) one))
+        (big (take (length out) other)) a b carry so-far,
         big-pushed out ((a + b + carry) % limb), big-take one (length out), big-take other (length out), a-is, b-is))
   where
     plus-core : (weight out one other a b carry : ℕ) → out + weight * carry ≡ one + other
-        → out + weight * ((a + b + carry) % limb) + limb * weight * ((a + b + carry) / limb) ≡ one + weight * a + (other + weight * b)
+        → out + weight * ((a + b + carry) % limb) + limb * weight * ((a + b + carry) / limb)
+          ≡ one + weight * a + (other + weight * b)
     plus-core weight out one other a b carry so-far =
         let digit : limb * ((a + b + carry) / limb) + (a + b + carry) % limb ≡ a + b + carry = omega only in
         omega only (ap (λ sum. weight * sum) digit, so-far)
@@ -114,5 +126,6 @@ plus-end out one other carry one-ends other-ends so-far =
 pub limb-more : (out : List ℕ) (left whole : ℕ) → 32 ≤ left → big out ≡ 0 → weight (length out) * 2 ^ left ≡ whole
     → (big (out ++ [ 0 ]) ≡ 0) × (weight (length (out ++ [ 0 ])) * 2 ^ (left - 32) ≡ whole)
 limb-more out left whole enough none so-far =
-    let split : 2 ^ left ≡ 2 ^ 32 * 2 ^ (left - 32) = (let same : left ≡ 32 + (left - 32) = omega only (enough) in ap (λ n. 2 ^ n) same) ∙ pow-add 2 32 (left - 32) in
+    let split : 2 ^ left ≡ 2 ^ 32 * 2 ^ (left - 32) =
+      (let same : left ≡ 32 + (left - 32) = omega only (enough) in ap (λ n. 2 ^ n) same) ∙ pow-add 2 32 (left - 32) in
     (grind only (big-pushed out 0, none), grind only (split, so-far, length-append out [ 0 ]))

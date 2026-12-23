@@ -27,7 +27,8 @@ fn place(ids: &[Vec<u8>], id: &[u8]) -> usize
     0
 }
 
-/// `sort_tool_results_by_call_order`: the answers of tools in the order of their calls. Everything else stays where it is.
+/// `sort_tool_results_by_call_order`: the answers of tools in the order of their calls. Everything else stays where it
+/// is.
 #[total]
 fn ordered(ids: &[Vec<u8>], blocks: Vec<Block>) -> Vec<Block>
     requires { 0 < length ids.now }

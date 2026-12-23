@@ -32,7 +32,8 @@ abbrev pub asked : (salt : List ℕ) → Kept → Option ℕ × Kept
 asked salt (order, next) =
     elim (number_in salt (next - length order) order) [
       | Some number ↦ (Some number, (order, next))
-      | None ↦ cond (eqb next 18446744073709551615) (None, (order, next)) (Some next, (room_in order ++ [ salt ], suc next))
+      | None ↦ cond (eqb next 18446744073709551615) (None, (order, next))
+        (Some next, (room_in order ++ [ salt ], suc next))
     ]
 
 -- No salt is there twice.
@@ -44,7 +45,8 @@ Once (one ∷ rest) = (number_in one 0 rest ≡ None) × Once rest
 abbrev pub IsFine : salts-Salts → Type 0
 IsFine salts =
     (length salts.order < salts.next) × (length salts.order ≤ 16384) × Once salts.order
-      × ((salt : List ℕ) → lookup (text_cmp salt) (entries salts.numbers) ≡ number_in salt (salts.next - length salts.order) salts.order)
+      × ((salt : List ℕ) → lookup (text_cmp salt) (entries salts.numbers)
+        ≡ number_in salt (salts.next - length salts.order) salts.order)
 
 -- ---- What was given so far
 
@@ -59,7 +61,8 @@ Among salt number ((one, other) ∷ rest) = ((salt ≡ one) × (number ≡ other
 abbrev pub Agrees : (past : Given) → Kept → Type 0
 Agrees past (order, next) =
     (salt : List ℕ) (number : ℕ) → Among salt number past
-      → (number < next) × ((at : ℕ) (one : List ℕ) → get_elem? order at ≡ Some one → next - length order + at ≡ number → one ≡ salt)
+      → (number < next) × ((at : ℕ) (one : List ℕ) → get_elem? order at ≡ Some one → next - length order + at ≡ number
+        → one ≡ salt)
 
 -- No other salt was ever given the number.
 abbrev pub IsApart : (past : Given) (salt : List ℕ) → Option ℕ → Type 0

@@ -29,11 +29,13 @@ same-is a b is = go a b (same-eq a b ∙ is)
 mod _ (name : List ℕ) (key : List ℕ) (value : Json) (rest : List Entry) where
   -- The two ways in which a name is found at a place.
   found-at : (at : ℕ) → place_of name (make key value ∷ rest) ≡ some at
-      → ((same name key ≡ true) × (at ≡ 0)) ⊎ ((below : ℕ) × (same name key ≡ false) × (place_of name rest ≡ some below) × (at ≡ suc below))
+      → ((same name key ≡ true) × (at ≡ 0)) ⊎ ((below : ℕ) × (same name key ≡ false) × (place_of name rest ≡ some below)
+        × (at ≡ suc below))
   found-at at is = go (same name key) (place_of name rest) refl refl
     where
       go : (here : Bool) (later : Option ℕ) → same name key ≡ here → place_of name rest ≡ later
-          → ((same name key ≡ true) × (at ≡ 0)) ⊎ ((below : ℕ) × (same name key ≡ false) × (place_of name rest ≡ some below) × (at ≡ suc below))
+          → ((same name key ≡ true) × (at ≡ 0)) ⊎ ((below : ℕ) × (same name key ≡ false)
+            × (place_of name rest ≡ some below) × (at ≡ suc below))
       go true _ here _ = inl (here, grind only (here, is))
       go false none here later = absurd (grind only (here, later, is))
       go false (some below) here later = inr (below, here, later, grind only (here, later, is))
@@ -41,7 +43,8 @@ mod _ (name : List ℕ) (key : List ℕ) (value : Json) (rest : List Entry) wher
   pub not-found : place_of name (make key value ∷ rest) ≡ none → (same name key ≡ false) × (place_of name rest ≡ none)
   not-found is = go (same name key) (place_of name rest) refl refl
     where
-      go : (here : Bool) (later : Option ℕ) → same name key ≡ here → place_of name rest ≡ later → (same name key ≡ false) × (place_of name rest ≡ none)
+      go : (here : Bool) (later : Option ℕ) → same name key ≡ here → place_of name rest ≡ later
+        → (same name key ≡ false) × (place_of name rest ≡ none)
       go true _ here _ = absurd (grind only (here, is))
       go false (some _) here later = absurd (grind only (here, later, is))
       go false none here later = (here, later)
@@ -65,11 +68,13 @@ put-known key value (make first old ∷ rest) at is name before here = elim (fou
 ]
 
 -- A new value under a name leaves all names where they are.
-pub place-kept : (name : List ℕ) (found : List Entry) (at : ℕ) (key : List ℕ) (old value : Json) → get_elem? found at ≡ some (make key old)
+pub place-kept : (name : List ℕ) (found : List Entry) (at : ℕ) (key : List ℕ) (old value : Json)
+  → get_elem? found at ≡ some (make key old)
     → place_of name (set found at (make key value)) ≡ place_of name found
 place-kept _ [] _ _ _ _ is = absurd (grind only is)
 place-kept name (make first was ∷ rest) zero key old value is = grind only is
-place-kept name (make first was ∷ rest) (suc at) key old value is = grind only (place-kept name rest at key old value is)
+place-kept name (make first was ∷ rest) (suc at) key old value is =
+    grind only (place-kept name rest at key old value is)
 
 pub put-new : (key : List ℕ) (value : Json) (found : List Entry) → place_of key found ≡ none
     → put found (make key value) ≡ found ++ [ make key value ]

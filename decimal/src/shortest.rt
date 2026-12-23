@@ -31,7 +31,10 @@ pub struct Scales {
 fn first_scales(bits: u64) -> Scales
     requires { 0 < bits × bits < 9218868437227405312 }
     ensures scaled { AreScales bits result }
-    ensures place { 17 < result.place × result.place + result.more ≤ 750 × size bits < step result.place × step (result.place - 1) ≤ size bits }
+    ensures place {
+        17 < result.place × result.place + result.more ≤ 750 × size bits < step result.place
+          × step (result.place - 1) ≤ size bits
+    }
 {
     let mut one: Vec<u32> = Vec::new();
     one.push(1);
@@ -88,7 +91,9 @@ fn is_within(bits: u64, twice: &[u32], before: &[u32], after: &[u32]) -> bool
 #[total]
 fn chosen(low: u64, is_below: bool, is_above: bool, is_nearer: bool) -> Option<u64>
     requires { low < 10 ^ 18 }
-    ensures { result ≡ cond (is_below || is_above) (Some (cond (is_below && (not is_above || is_nearer)) low (low + 1))) None }
+    ensures {
+        result ≡ cond (is_below || is_above) (Some (cond (is_below && (not is_above || is_nearer)) low (low + 1))) None
+    }
 {
     if is_below && (!is_above || is_nearer) {
         return Some(low);
@@ -114,7 +119,10 @@ fn digits_at(bits: u64, scales: &Scales, low: u64) -> Option<u64>
 /// The digits at a place that aren't above the float, from those at the place before.
 #[total]
 fn low_from(bits: u64, scales: &Scales, before: u64) -> u64
-    requires { AreScales bits scales.now × before * step scales.now.place ≤ size bits × size bits < 10 ^ 18 * step scales.now.place }
+    requires {
+        AreScales bits scales.now × before * step scales.now.place ≤ size bits
+          × size bits < 10 ^ 18 * step scales.now.place
+    }
     ensures { result ≡ low_at bits scales.now.place }
 {
     let mut low = before;

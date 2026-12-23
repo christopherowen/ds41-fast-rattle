@@ -18,5 +18,6 @@ block-smaller (_ ∷ rest) (suc at) block found = omega only (block-smaller rest
 
 pub Block-impl-Drop-drop-drop-value-field-1-ends : goal.Block-impl-Drop-drop-drop-value-field-1-ends-goal
 Block-impl-Drop-drop-drop-value-field-1-ends it _ limit within =
-    ((λ at block found. (record {}, omega only (block-smaller it.in-Results.field-1 at block found, ap depth_block it.in-Results.is, within))),
+    ((λ at block found. (record {}, omega only
+      (block-smaller it.in-Results.field-1 at block found, ap depth_block it.in-Results.is, within))),
       ((λ _ _ _. tt), ((λ _ _ _ _. tt), ((λ _ _ _. tt), ((λ _ _ _ _ _. tt), tt)))), λ _. tt)

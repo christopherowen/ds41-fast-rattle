@@ -143,7 +143,8 @@ fn opened(value: &Json) -> Option<Json>
     }
 }
 
-/// `tool_arguments_to_params`: arguments are an object, or its text, or the text of that. Anything else is one parameter.
+/// `tool_arguments_to_params`: arguments are an object, or its text, or the text of that. Anything else is one
+/// parameter.
 #[total]
 pub fn params_of(raw: Option<&Json>) -> Vec<Param>
     ensures { result ≡ params_of (elim raw [ Some raw ↦ Some raw.now | None ↦ None ]) }

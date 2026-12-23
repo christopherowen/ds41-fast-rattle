@@ -1,8 +1,8 @@
 //! HTTP/1.1: reading a request, and writing a response and its events.
 //!
-//! What is refused is refused so that no two readers can take the same bytes for different requests: a line of the head ends
-//! with CR and LF and with nothing else, a name stands right before its colon, a line isn't continued on the next one, there
-//! is one length or none, and never one beside a transfer coding.
+//! What is refused is refused so that no two readers can take the same bytes for different requests: a line of the head
+//! ends with CR and LF and with nothing else, a name stands right before its colon, a line isn't continued on the next
+//! one, there is one length or none, and never one beside a transfer coding.
 #![targets("x86_64-linux")]
 #![total(derives)]
 

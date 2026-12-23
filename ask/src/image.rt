@@ -2,8 +2,9 @@
 
 ghost {
     from Rattle.ask.specs use
-        base64_source, four, fours, from_base64, from_letters, from_url, from_url_parts, from_url_rest, image_block, is_byte, is_gap, is_picture, last_byte,
-        next_byte, one_byte, parts_say, picture_of, says_base64, six_of, source_of_kind, to_base64, url_block, without_gaps
+        base64_source, four, fours, from_base64, from_letters, from_url, from_url_parts, from_url_rest, image_block,
+        is_byte, is_gap, is_picture, last_byte, next_byte, one_byte, parts_say, picture_of, says_base64, six_of,
+        source_of_kind, to_base64, url_block, without_gaps
 };
 ghost { from Rattle.http.specs use All };
 ghost { from Rattle.json.specs use ascii };
@@ -142,11 +143,15 @@ fn without_gaps(text: &[u8]) -> Vec<u8>
 
 /// The bytes that a text in base64 stands for. Blanks may stand anywhere, and `=` has to fill the last four letters.
 ///
-/// The original is `decode_base64`. Its limits for the bytes themselves can't be passed by a text within the first limit.
+/// The original is `decode_base64`. Its limits for the bytes themselves can't be passed by a text within the first
+/// limit.
 #[total]
 pub fn from_base64(text: &[u8]) -> Result<Vec<u8>, Vec<u8>>
     ensures { result ≡ from_base64 text.now }
-    ensures inverse { (bytes : List ℕ) → All is_byte bytes → 0 < length bytes → length text.now ≤ 25165824 → text.now ≡ to_base64 bytes → result ≡ Ok bytes }
+    ensures inverse {
+        (bytes : List ℕ) → All is_byte bytes → 0 < length bytes → length text.now ≤ 25165824
+          → text.now ≡ to_base64 bytes → result ≡ Ok bytes
+    }
 {
     if text.len() > LONGEST_BASE64 {
         return Err(words(b"image base64 payload exceeds limit (25165824 bytes)"));
@@ -287,8 +292,8 @@ fn image_block(source: Option<&Json>, item: &Json) -> Result<Vec<u8>, Vec<u8>>
     }
 }
 
-/// The bytes of the picture in a block. The original is `parse_image_block_to_prepared`, which then also makes the pixels from
-/// them. Here the caller does that.
+/// The bytes of the picture in a block. The original is `parse_image_block_to_prepared`, which then also makes the
+/// pixels from them. Here the caller does that.
 #[total]
 pub fn picture_of(is_url: bool, item: &Json) -> Result<Vec<u8>, Vec<u8>>
     ensures { result ≡ picture_of is_url item.now }

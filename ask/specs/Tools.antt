@@ -23,7 +23,8 @@ from std.Option use none, some
 abbrev pub colons : List ℕ → Option ℕ
 colons [] = None
 colons (_ ∷ []) = None
-colons (c ∷ d ∷ rest) = cond (eqb c 58 && eqb d 58) (Some 0) (elim (colons (d ∷ rest)) [ None ↦ None | Some at ↦ Some (suc at) ])
+colons (c ∷ d ∷ rest) =
+    cond (eqb c 58 && eqb d 58) (Some 0) (elim (colons (d ∷ rest)) [ None ↦ None | Some at ↦ Some (suc at) ])
 
 abbrev pub has_colons : List ℕ → Bool
 has_colons text = elim (colons text) [ None ↦ false | Some _ ↦ true ]
@@ -38,7 +39,9 @@ abbrev pub bare_name : (name : List ℕ) → Said (List ℕ)
 bare_name name = Ok name
 
 abbrev pub spaced_name : (name space bare : List ℕ) → Said (List ℕ)
-spaced_name name space bare = cond (has_colons bare || has_colons space) (Err (about_name (ascii "invalid tool name '") name)) (Ok (joined_name space bare))
+spaced_name name space bare =
+    cond (has_colons bare || has_colons space) (Err (about_name (ascii "invalid tool name '") name))
+      (Ok (joined_name space bare))
 
 -- `space` is what is said besides the name. A name with "::" has its own, and both have to be the same.
 abbrev pub qualified : (name : List ℕ) (space : Option (List ℕ)) → Said (List ℕ)
@@ -47,7 +50,8 @@ qualified name space =
       | None ↦ elim space [ None ↦ Ok name | Some space ↦ spaced_name name space name ]
       | Some at ↦ elim space [
           | None ↦ spaced_name name (take at name) (drop (suc (suc at)) name)
-          | Some space ↦ cond (is_same (take at name) space) (spaced_name name (take at name) (drop (suc (suc at)) name))
+          | Some space ↦ cond (is_same (take at name) space)
+            (spaced_name name (take at name) (drop (suc (suc at)) name))
               (Err (about_name (ascii "conflicting tool namespaces in '") name))
         ]
     ]
@@ -59,7 +63,9 @@ or_other None second = second
 -- A name space is a text, or an object with a name.
 abbrev pub space_of : Option Json → Said (Option (List ℕ))
 space_of None = Ok None
-space_of (Some value) = elim (or_other (text_in (Some value)) (text_of "name" value)) [ None ↦ Err (ascii "invalid tool namespace") | Some space ↦ Ok (Some space) ]
+space_of (Some value) =
+    elim (or_other (text_in (Some value)) (text_of "name" value))
+      [ None ↦ Err (ascii "invalid tool namespace") | Some space ↦ Ok (Some space) ]
 
 abbrev pub name_with : (name : List ℕ) → Said (Option (List ℕ)) → Said (List ℕ)
 name_with _ (Err wrong) = Err wrong
@@ -94,7 +100,8 @@ params_or raw _ = [ param_of_value (ascii "arguments") raw ]
 abbrev pub params_of : Option Json → List Param
 params_of None = []
 params_of (Some raw) =
-    elim (opened raw) [ None ↦ params_or raw raw | Some one ↦ elim (opened one) [ None ↦ params_or raw one | Some two ↦ params_or raw two ] ]
+    elim (opened raw) [ None ↦ params_or raw raw
+      | Some one ↦ elim (opened one) [ None ↦ params_or raw one | Some two ↦ params_or raw two ] ]
 
 abbrev pub or_json : (first second : Option Json) → Option Json
 or_json (Some value) _ = Some value
@@ -115,14 +122,16 @@ Calls = List Call × List (List ℕ)
 abbrev pub call_from : (call func : Json) → Said (List ℕ) → Calls → Said Calls
 call_from _ _ (Err wrong) _ = Err wrong
 call_from call func (Ok name) (calls, ids) =
-    Ok (calls ++ [ record { name = name; params = params_of (or_json (field_of "arguments" func) (field_of "input" func)); } ],
+    Ok (calls ++ [ record { name = name; params = params_of
+      (or_json (field_of "arguments" func) (field_of "input" func)); } ],
       ids ++ [ or_empty (or_other (if_text (text_of "id" call)) (text_of "id" func)) ])
 
 abbrev pub with_call : (call func : Json) → Calls → Said Calls
 with_call call func calls =
     elim (text_of "name" func) [
       | None ↦ Ok calls
-      | Some name ↦ call_from call func (qualified_name name (or_json (given "namespace" call) (field_of "namespace" func))) calls
+      | Some name ↦ call_from call func (qualified_name name
+        (or_json (given "namespace" call) (field_of "namespace" func))) calls
     ]
 
 abbrev pub with_calls : List Json → Said Calls → Said Calls
@@ -136,10 +145,13 @@ is_use item = elim (text_of "type" item) [ None ↦ false | Some kind ↦ is_sam
 abbrev pub with_uses : List Json → Said Calls → Said Calls
 with_uses _ (Err wrong) = Err wrong
 with_uses [] (Ok calls) = Ok calls
-with_uses (item ∷ rest) (Ok calls) = with_uses rest (cond (is_use item) (with_call item (or_value (field_of "function" item) item) calls) (Ok calls))
+with_uses (item ∷ rest) (Ok calls) =
+    with_uses rest (cond (is_use item) (with_call item (or_value (field_of "function" item) item) calls) (Ok calls))
 
 abbrev pub calls_of : (message : Json) → Said Calls
-calls_of message = with_uses (list_of (field_of "content" message)) (with_calls (list_of (field_of "tool_calls" message)) (Ok ([], [])))
+calls_of message =
+    with_uses (list_of (field_of "content" message))
+      (with_calls (list_of (field_of "tool_calls" message)) (Ok ([], [])))
 
 -- ---- Definitions
 
@@ -179,7 +191,8 @@ plain_fields tool =
       | None ↦ Err (ascii "missing tool name")
       | Some name ↦ elim (field_of "input_schema" tool) [
           | None ↦ Err (ascii "missing input_schema")
-          | Some schema ↦ Ok ([ entry "name" name ] ++ (optional_entry "description" (field_of "description" tool) ++ [ entry "parameters" schema ]))
+          | Some schema ↦ Ok ([ entry "name" name ]
+            ++ (optional_entry "description" (field_of "description" tool) ++ [ entry "parameters" schema ]))
         ]
     ]
 
@@ -197,7 +210,8 @@ described space entries =
     elim (if_text (elim space [ None ↦ None | Some space ↦ text_of "description" space ])) [
       | None ↦ entries
       | Some first ↦ let joined : Json = Str (first ++ (10 ∷ or_empty (text_in (entry_at "description" entries)))) in
-          cond (has (ascii "description") entries) (renewed (ascii "description") joined entries) (entries ++ [ make (ascii "description") joined ])
+          cond (has (ascii "description") entries) (renewed (ascii "description") joined entries)
+            (entries ++ [ make (ascii "description") joined ])
     ]
 
 -- A line for the model, and the name of the tool.
@@ -218,7 +232,8 @@ named_schema space entries =
 
 abbrev pub schema_from : (tool : Json) → Said (List Entry) → Said Schema
 schema_from _ (Err wrong) = Err wrong
-schema_from tool (Ok entries) = named_schema (or_json (given "namespace" tool) (entry_at "namespace" entries)) (without (ascii "namespace") entries)
+schema_from tool (Ok entries) =
+    named_schema (or_json (given "namespace" tool) (entry_at "namespace" entries)) (without (ascii "namespace") entries)
 
 abbrev pub schema_of : (tool : Json) → Said Schema
 schema_of tool = schema_from tool (fields_of tool)
@@ -239,7 +254,8 @@ Lines = List ℕ × Bool
 
 abbrev pub with_schema : (forced : Option (List ℕ)) → Said Schema → Lines → Said Lines
 with_schema _ (Err wrong) _ = Err wrong
-with_schema forced (Ok (line, name)) (lines, is_first) = Ok (cond (is_chosen forced name) (with_line lines is_first line, false) (lines, is_first))
+with_schema forced (Ok (line, name)) (lines, is_first) =
+    Ok (cond (is_chosen forced name) (with_line lines is_first line, false) (lines, is_first))
 
 abbrev pub with_schemas : (forced : Option (List ℕ)) → List Json → Said Lines → Said Lines
 with_schemas _ _ (Err wrong) = Err wrong
@@ -260,13 +276,15 @@ forced_from (Some name) = Ok (MustCallThis name)
 abbrev pub choice_of_kind : (choice : Json) (kind : List ℕ) → Said Choice
 choice_of_kind choice kind =
     cond (is_same kind (ascii "none")) (Ok NoTools)
-      (cond (is_same kind (ascii "function") || is_same kind (ascii "tool")) (forced_from (text_of "name" (or_value (field_of "function" choice) choice)))
+      (cond (is_same kind (ascii "function") || is_same kind (ascii "tool"))
+        (forced_from (text_of "name" (or_value (field_of "function" choice) choice)))
         (cond (is_same kind (ascii "required") || is_same kind (ascii "any")) (Ok MustCall)
           (cond (is_same kind (ascii "auto")) (Ok MayCall) (Err (ascii "unsupported tool_choice")))))
 
 abbrev pub choice_of : Option Json → Said Choice
 choice_of None = Ok MayCall
-choice_of (Some choice) = elim (kind_of_choice (Some choice)) [ None ↦ Ok MayCall | Some kind ↦ choice_of_kind choice kind ]
+choice_of (Some choice) =
+    elim (kind_of_choice (Some choice)) [ None ↦ Ok MayCall | Some kind ↦ choice_of_kind choice kind ]
 
 abbrev pub tools_of : Option Json → Said (List Json)
 tools_of None = Ok []
@@ -284,11 +302,14 @@ abbrev pub made_forced : (name : List ℕ) → Said Lines → Made
 made_forced _ (Err wrong) = Err wrong
 made_forced name (Ok (lines, is_none)) =
     cond is_none no_match
-      (Ok (Some (Tools lines (ascii "You MUST call the tool \"" ++ (escapes name ++ (ascii "\" in your next response." ++ [ 10 ]))))))
+      (Ok (Some (Tools lines (ascii "You MUST call the tool \""
+        ++ (escapes name ++ (ascii "\" in your next response." ++ [ 10 ]))))))
 
 abbrev pub made_any : Said Lines → Made
 made_any (Err wrong) = Err wrong
-made_any (Ok (lines, is_none)) = cond is_none no_match (Ok (Some (Tools lines (ascii "You MUST call at least one tool in your next response." ++ [ 10 ]))))
+made_any (Ok (lines, is_none)) =
+    cond is_none no_match (Ok (Some (Tools lines
+      (ascii "You MUST call at least one tool in your next response." ++ [ 10 ]))))
 
 abbrev pub made_free : Said Lines → Made
 made_free (Err wrong) = Err wrong
@@ -307,7 +328,8 @@ made_by (MustCallThis name) tools = made_this tools (qualified name None)
 abbrev pub made_with : (root : Json) → Said Choice → Made
 made_with _ (Err wrong) = Err wrong
 made_with _ (Ok NoTools) = Ok None
-made_with root (Ok choice) = elim (tools_of (field_of "tools" root)) [ Err wrong ↦ Err wrong | Ok tools ↦ made_by choice tools ]
+made_with root (Ok choice) =
+    elim (tools_of (field_of "tools" root)) [ Err wrong ↦ Err wrong | Ok tools ↦ made_by choice tools ]
 
 -- What the system message gets for the tools of the whole request.
 abbrev pub tools_block : (root : Json) → Made
@@ -326,7 +348,8 @@ is_none_kind (Some kind) = is_same kind (ascii "none")
 
 abbrev pub has_tools_on : (root : Json) → Bool
 has_tools_on root =
-    not (is_none_kind (kind_of_choice (field_of "tool_choice" root))) && (declares root || any_declares (list_of (field_of "messages" root)))
+    not (is_none_kind (kind_of_choice (field_of "tool_choice" root)))
+      && (declares root || any_declares (list_of (field_of "messages" root)))
 
 abbrev pub is_object : Option Json → Bool
 is_object (Some (Obj _)) = true

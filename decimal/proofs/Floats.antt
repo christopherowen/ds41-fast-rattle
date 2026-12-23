@@ -8,7 +8,9 @@ from Rattle.decimal.crate.proofs.Near use units-grow
 from Rattle.decimal.types use number-Number
 from Rattle.decimal.crate.proofs.Digits use nearest-is
 from native.Bool use ltb
-from Rattle.decimal.specs use nearest_to, number, size_in, BothOf, FloatOf, Sees, SizeOf, IsNearest, IsUsual, Parts, front, infinity, is_digit, num, den, downs, significant, units, ups
+from Rattle.decimal.specs use
+    nearest_to, number, size_in, BothOf, FloatOf, Sees, SizeOf, IsNearest, IsUsual, Parts, front, infinity, is_digit,
+    num, den, downs, significant, units, ups
 from RattleGenerated.Prelude use Bool, None, Some, cond, false, inl, inr, true
 from native.List use drop, length
 from native.Nat use mul-le-mul, mul_assoc, pow-add, pow-le-pow_right
@@ -23,21 +25,27 @@ front-digits [] = tt
 front-digits (c ∷ rest) = go (is_digit c) refl (front-digits rest)
   where
     go : (is : Bool) → is_digit c ≡ is → AreDigits (front rest) → AreDigits (front (c ∷ rest))
-    go true is more = let same : front (c ∷ rest) ≡ c ∷ front rest = grind only is in subst AreDigits (sym same) (grind only is, more)
+    go true is more = let same : front (c ∷ rest) ≡ c ∷ front rest = grind only is in
+      subst AreDigits (sym same) (grind only is, more)
     go false is _ = let same : front (c ∷ rest) ≡ [] = grind only is in subst AreDigits (sym same) tt
 
 pub both-digits : (one other : List ℕ) → AreDigits one → AreDigits other → AreDigits (one ++ other)
 both-digits [] other _ more = more
 both-digits (c ∷ rest) other (is, all) more = (is, both-digits rest other all more)
 
-pub value-fits : (earlier : ℕ) (digits : List ℕ) → AreDigits digits → value_after earlier digits < suc earlier * 10 ^ length digits
+pub value-fits : (earlier : ℕ) (digits : List ℕ) → AreDigits digits
+  → value_after earlier digits < suc earlier * 10 ^ length digits
 value-fits earlier [] _ = omega only
 value-fits earlier (c ∷ rest) ((_, high), all) =
-    let more = mul-le-mul {n₁ = suc (earlier * 10 + (c - 48))} {m₁ = 10 ^ length rest} {n₂ = suc earlier * 10} {m₂ = 10 ^ length rest} (omega only (high)) (omega only) in
+    let more = mul-le-mul {n₁ = suc (earlier * 10 + (c - 48))} {m₁ = 10 ^ length rest} {n₂ = suc earlier * 10}
+      {m₂ = 10 ^ length rest} (omega only (high)) (omega only) in
     omega only (value-fits (earlier * 10 + (c - 48)) rest all, more)
 
-pub value-some : (digits : List ℕ) (first : ℕ) (rest : List ℕ) → digits ≡ first ∷ rest → 48 < first → 0 < value_after 0 digits
-value-some digits first rest is more = let same : value_after 0 digits ≡ value_after (0 + (first - 48)) rest = ap (value_after 0) is in omega only (same, value_grows (0 + (first - 48)) rest, more)
+pub value-some : (digits : List ℕ) (first : ℕ) (rest : List ℕ) → digits ≡ first ∷ rest → 48 < first
+  → 0 < value_after 0 digits
+value-some digits first rest is more =
+    let same : value_after 0 digits ≡ value_after (0 + (first - 48)) rest = ap (value_after 0) is in
+      omega only (same, value_grows (0 + (first - 48)) rest, more)
 
 pub significant-first : (first : ℕ) (rest : List ℕ) → ¬ (first ≡ 48) → significant (first ∷ rest) ≡ first ∷ rest
 significant-first first rest other = grind only (other)
@@ -48,47 +56,60 @@ ten : 0 < 10
 ten = omega only
 
 mod _ (hidden low ones : ℕ) (usual : IsUsual hidden low ones) where
-  pub huge : (digits rise : ℕ) → 0 < digits → 310 ≤ rise → IsNearest hidden low ones (digits * 10 ^ rise) (10 ^ 0) (infinity hidden low ones)
+  pub huge : (digits rise : ℕ) → 0 < digits → 310 ≤ rise
+    → IsNearest hidden low ones (digits * 10 ^ rise) (10 ^ 0) (infinity hidden low ones)
   huge digits rise there large = (omega only, above (infinity hidden low ones) refl, inl refl)
     where
-      above : (bits : ℕ) → bits ≡ infinity hidden low ones → Rattle.decimal.specs.Above hidden low ones (digits * 10 ^ rise) (10 ^ 0) bits
+      above : (bits : ℕ) → bits ≡ infinity hidden low ones
+        → Rattle.decimal.specs.Above hidden low ones (digits * 10 ^ rise) (10 ^ 0) bits
       above zero _ = tt
       above (suc before) is =
           let far : 309 ≤ rise = omega only (large) in
           let tens : 10 ^ 309 ≤ digits * 10 ^ rise
                 = omega only (pow-le-pow_right {n = 10} ten far,
-                    mul-le-mul {n₁ = 1} {m₁ = 10 ^ rise} {n₂ = digits} {m₂ = 10 ^ rise} (omega only (there)) (omega only)) in
+                    mul-le-mul {n₁ = 1} {m₁ = 10 ^ rise} {n₂ = digits} {m₂ = 10 ^ rise} (omega only (there))
+                      (omega only)) in
           let enough : units hidden low ones (suc before) ≤ digits * 10 ^ rise * 2 ^ low
                 = omega only (ap (units hidden low ones) is, usual,
-                    mul-le-mul {n₁ = 10 ^ 309} {m₁ = 2 ^ low} {n₂ = digits * 10 ^ rise} {m₂ = 2 ^ low} tens (omega only)) in
+                    mul-le-mul {n₁ = 10 ^ 309} {m₁ = 2 ^ low} {n₂ = digits * 10 ^ rise} {m₂ = 2 ^ low} tens
+                      (omega only)) in
           omega only (enough, units-grow hidden low ones (omega only (usual)) before)
 
-  pub tiny : (digits count fall : ℕ) → digits < 10 ^ count → count + 330 ≤ fall → IsNearest hidden low ones (digits * 10 ^ 0) (10 ^ fall) 0
+  pub tiny : (digits count fall : ℕ) → digits < 10 ^ count → count + 330 ≤ fall
+    → IsNearest hidden low ones (digits * 10 ^ 0) (10 ^ fall) 0
   tiny digits count fall fits small = (omega only, tt, inr below)
     where
       unit : units hidden low ones 1 ≡ 1
       unit = grind only (usual)
       below : Rattle.decimal.specs.Below hidden low ones (digits * 10 ^ 0) (10 ^ fall) 0
       below =
-          let product : digits * (2 * 2 ^ low) ≤ 10 ^ count * 10 ^ 330 = mul-le-mul {n₁ = digits} {m₁ = 2 * 2 ^ low} (omega only (fits)) (omega only (usual)) in
-          let power : 10 ^ count * 10 ^ 330 ≤ 10 ^ fall = omega only (sym (pow-add 10 count 330), pow-le-pow_right {n = 10} ten small) in
+          let product : digits * (2 * 2 ^ low) ≤ 10 ^ count * 10 ^ 330 = mul-le-mul {n₁ = digits} {m₁ = 2 * 2 ^ low}
+            (omega only (fits)) (omega only (usual)) in
+          let power : 10 ^ count * 10 ^ 330 ≤ 10 ^ fall = omega only
+            (sym (pow-add 10 count 330), pow-le-pow_right {n = 10} ten small) in
           let one : units hidden low ones 0 + units hidden low ones 1 ≡ 1 = grind only (unit, usual) in
-          let whole : (units hidden low ones 0 + units hidden low ones 1) * 10 ^ fall ≡ 10 ^ fall = omega only (ap (λ n. n * 10 ^ fall) one) in
+          let whole : (units hidden low ones 0 + units hidden low ones 1) * 10 ^ fall
+            ≡ 10 ^ fall = omega only (ap (λ n. n * 10 ^ fall) one) in
           omega only (product, power, whole)
 
-  pub sized-huge : (n : Parts) → 0 < value_after 0 n.digits → downs n + 310 ≤ ups n → IsNearest hidden low ones (num n) (den n) (infinity hidden low ones)
+  pub sized-huge : (n : Parts) → 0 < value_after 0 n.digits → downs n + 310 ≤ ups n
+    → IsNearest hidden low ones (num n) (den n) (infinity hidden low ones)
   sized-huge n there large =
       let none : downs n - ups n ≡ 0 = omega only (large) in
-      subst (λ fall. IsNearest hidden low ones (num n) (10 ^ fall) (infinity hidden low ones)) (sym none) (huge (value_after 0 n.digits) (ups n - downs n) there (omega only (large)))
+      subst (λ fall. IsNearest hidden low ones (num n) (10 ^ fall) (infinity hidden low ones)) (sym none)
+        (huge (value_after 0 n.digits) (ups n - downs n) there (omega only (large)))
 
-  pub sized-tiny : (n : Parts) (count : ℕ) → value_after 0 n.digits < 10 ^ count → ups n + count + 330 ≤ downs n → IsNearest hidden low ones (num n) (den n) 0
+  pub sized-tiny : (n : Parts) (count : ℕ) → value_after 0 n.digits < 10 ^ count → ups n + count + 330 ≤ downs n
+    → IsNearest hidden low ones (num n) (den n) 0
   sized-tiny n count fits small =
       let none : ups n - downs n ≡ 0 = omega only (small) in
-      subst (λ rise. IsNearest hidden low ones (value_after 0 n.digits * 10 ^ rise) (den n) 0) (sym none) (tiny (value_after 0 n.digits) count (downs n - ups n) fits (omega only (small)))
+      subst (λ rise. IsNearest hidden low ones (value_after 0 n.digits * 10 ^ rise) (den n) 0) (sym none)
+        (tiny (value_after 0 n.digits) count (downs n - ups n) fits (omega only (small)))
 
 -- ---- With the sign
 
-mod _ (hidden low ones : ℕ) (found : Option Parts) (seen : number-Number) (is : Sees found (Some seen)) (answer : RattleGenerated.Prelude.Option ℕ)
+mod _ (hidden low ones : ℕ) (found : Option Parts) (seen : number-Number) (is : Sees found (Some seen))
+  (answer : RattleGenerated.Prelude.Option ℕ)
     (sized : (n : Parts) → Sees (some n) (Some seen) → SizeOf hidden low ones n answer) where
   pub size-bound : (size : ℕ) → answer ≡ Some size → size ≤ infinity hidden low ones
   size-bound size same = go found is
@@ -97,12 +118,15 @@ mod _ (hidden low ones : ℕ) (found : Option Parts) (seen : number-Number) (is 
       go none never = absurd never
       go (some n) is = (subst (SizeOf hidden low ones n) same (sized n is)).0
 
-  pub float-is : (sign size : ℕ) (text : List ℕ) → answer ≡ Some size → FloatOf hidden low ones sign text found (Some (cond seen.negative sign 0 + size))
+  pub float-is : (sign size : ℕ) (text : List ℕ) → answer ≡ Some size
+    → FloatOf hidden low ones sign text found (Some (cond seen.negative sign 0 + size))
   float-is sign size text same = go found is
     where
-      go : (found : Option Parts) → Sees found (Some seen) → FloatOf hidden low ones sign text found (Some (cond seen.negative sign 0 + size))
+      go : (found : Option Parts) → Sees found (Some seen)
+        → FloatOf hidden low ones sign text found (Some (cond seen.negative sign 0 + size))
       go none never = absurd never
-      go (some n) is = (size, ap (λ negative. cond negative sign 0 + size) is.0, subst (SizeOf hidden low ones n) same (sized n is))
+      go (some n) is = (size, ap (λ negative. cond negative sign 0 + size) is.0,
+        subst (SizeOf hidden low ones n) same (sized n is))
 
   pub float-isnt : (sign : ℕ) (text : List ℕ) → answer ≡ None → FloatOf hidden low ones sign text found None
   float-isnt sign text same = go found is
@@ -111,20 +135,23 @@ mod _ (hidden low ones : ℕ) (found : Option Parts) (seen : number-Number) (is 
       go none never = absurd never
       go (some n) is = inr (subst (SizeOf hidden low ones n) same (sized n is))
 
-pub float-long : (hidden low ones sign : ℕ) (text : List ℕ) (found : Option Parts) → 4294967296 < length text → FloatOf hidden low ones sign text found None
+pub float-long : (hidden low ones sign : ℕ) (text : List ℕ) (found : Option Parts) → 4294967296 < length text
+  → FloatOf hidden low ones sign text found None
 float-long _ _ _ _ _ none _ = tt
 float-long _ _ _ _ _ (some _) long = inl long
 
 -- ---- Both floats at once
 
-pub both-is : (found : Option Parts) (seen : number-Number) → Sees found (Some seen) → (double single : ℕ) (text : List ℕ)
+pub both-is : (found : Option Parts) (seen : number-Number) → Sees found (Some seen)
+  → (double single : ℕ) (text : List ℕ)
     → ((n : Parts) → Sees (some n) (Some seen) → SizeOf 4503599627370496 1074 2047 n (Some double))
     → ((n : Parts) → Sees (some n) (Some seen) → SizeOf 8388608 149 255 n (Some single))
     → BothOf text found (Some (record { negative = seen.negative; double = double; single = single; }))
 both-is none _ never _ _ _ _ _ = absurd never
 both-is (some n) seen is double single text long short = (is.0, long n is, short n is)
 
-pub both-isnt : (found : Option Parts) (seen : number-Number) → Sees found (Some seen) → (text : List ℕ) (hidden low ones : ℕ)
+pub both-isnt : (found : Option Parts) (seen : number-Number) → Sees found (Some seen)
+  → (text : List ℕ) (hidden low ones : ℕ)
     → ((n : Parts) → Sees (some n) (Some seen) → SizeOf hidden low ones n None) → BothOf text found None
 both-isnt none _ never _ _ _ _ _ = absurd never
 both-isnt (some n) seen is _ _ _ _ long = inr (long n is)
@@ -135,7 +162,8 @@ both-long _ (some _) long = inl long
 
 -- ---- As a function of the text
 
-pub size-is : (found : Option Parts) (seen : number-Number) (text : List ℕ) (bits : ℕ) → number text ≡ found → Sees found (Some seen)
+pub size-is : (found : Option Parts) (seen : number-Number) (text : List ℕ) (bits : ℕ) → number text ≡ found
+  → Sees found (Some seen)
     → ((n : Parts) → Sees (some n) (Some seen) → SizeOf 4503599627370496 1074 2047 n (Some bits))
     → length text ≤ 4294967296 → length (significant seen.digits) ≤ 1100
     → Some (record { negative = seen.negative; bits = bits; }) ≡ size_in text
@@ -148,13 +176,16 @@ size-is (some n) seen text bits found is nearest short few =
     let many : ltb 1100 (length (significant n.digits)) ≡ false = grind only (count) in
     grind only (found, same, long, many, sign)
 
-pub size-isnt : (found : Option Parts) (seen : number-Number) (text : List ℕ) → number text ≡ found → Sees found (Some seen)
+pub size-isnt : (found : Option Parts) (seen : number-Number) (text : List ℕ) → number text ≡ found
+  → Sees found (Some seen)
     → 1100 < length (significant seen.digits) → size_in text ≡ None
 size-isnt none _ _ _ never _ = absurd never
 size-isnt (some n) seen text found is many =
     let count : 1100 < length (significant n.digits) = subst (λ digits. 1100 < length (significant digits)) is.1 many in
     let long : ltb 1100 (length (significant n.digits)) ≡ true = grind only (count) in grind only (found, long)
 
-pub size-long : (found : Option Parts) (text : List ℕ) → number text ≡ found → 4294967296 < length text → size_in text ≡ None
+pub size-long : (found : Option Parts) (text : List ℕ) → number text ≡ found → 4294967296 < length text
+  → size_in text ≡ None
 size-long none _ found _ = grind only (found)
-size-long (some _) text found many = let long : ltb 4294967296 (length text) ≡ true = grind only (many) in grind only (found, long)
+size-long (some _) text found many =
+    let long : ltb 4294967296 (length text) ≡ true = grind only (many) in grind only (found, long)

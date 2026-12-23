@@ -1,6 +1,9 @@
 //! Blanks at the ends of a text, and lines that aren't for the model.
 
-ghost { from Rattle.ask.specs use blank_size, billing, is_wide, kept, skip, solid_end, trimmed_text, unbilled, without_end };
+ghost {
+    from Rattle.ask.specs use
+        blank_size, billing, is_wide, kept, skip, solid_end, trimmed_text, unbilled, without_end
+};
 
 use http::bytes::stands_at;
 use std::vec::Vec;
@@ -97,8 +100,8 @@ pub fn trimmed_text(text: &[u8]) -> Vec<u8>
     out
 }
 
-/// If a line has the name of the header with the bill for a request. It changes with each request, and would be in the way
-/// of a prompt that is kept.
+/// If a line has the name of the header with the bill for a request. It changes with each request, and would be in the
+/// way of a prompt that is kept.
 #[total]
 fn is_bill(line: &[u8]) -> bool
     ensures { kept line.now ≡ cond result [] line.now }

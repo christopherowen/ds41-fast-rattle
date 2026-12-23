@@ -3,8 +3,8 @@
 ghost { from Rattle.core.specs.Text.Str use is_utf8 };
 ghost {
     from Rattle.http.specs use
-        Complete, Explained, Sound, at_stage, behind_size, begin_body, endless, finished, fresh, has_word, hex_value, in_size_line, in_trailer, is_hex, is_over,
-        matched, new_line, refuse, run, sized, step, taken, waits
+        Complete, Explained, Sound, at_stage, behind_size, begin_body, endless, finished, fresh, has_word, hex_value,
+        in_size_line, in_trailer, is_hex, is_over, matched, new_line, refuse, run, sized, step, taken, waits
 };
 
 use crate::bytes::{is_blank_byte, is_named, is_value_byte};
@@ -42,7 +42,9 @@ pub fn any_is(values: &Vec<Vec<u8>>, word: &[u8]) -> bool
 
 #[total]
 fn hex_digit(c: u8) -> Option<usize>
-    ensures { elim result [ Some value ↦ (is_hex c ≡ true) × (value ≡ hex_value c) × (value < 16) | None ↦ is_hex c ≡ false ] }
+    ensures {
+        elim result [ Some value ↦ (is_hex c ≡ true) × (value ≡ hex_value c) × (value < 16) | None ↦ is_hex c ≡ false ]
+    }
 {
     if b'0' <= c && c <= b'9' {
         Some((c - b'0') as usize)
@@ -164,7 +166,10 @@ impl Reader {
     /// The line with a chunk's size is over.
     #[total]
     fn sized(&mut self, size: usize)
-        requires { (self.old.most ≤ endless) × (size ≤ self.old.most) × (length self.old.head + length self.old.body ≤ self.old.most) }
+        requires {
+            (self.old.most ≤ endless) × (size ≤ self.old.most)
+              × (length self.old.head + length self.old.body ≤ self.old.most)
+        }
         ensures { self.new ≡ sized self.old size }
     {
         if size == 0 {
@@ -344,7 +349,8 @@ impl Reader {
         at
     }
 
-    /// If the sender waits for `100 Continue` before it sends the rest. The caller asks after each piece and answers once.
+    /// If the sender waits for `100 Continue` before it sends the rest. The caller asks after each piece and answers
+    /// once.
     #[total]
     pub fn waits(&self) -> bool
         ensures { result ≡ waits self.now }
@@ -380,8 +386,8 @@ impl Reader {
     }
     /// The request, if all of it was read, or why there is none.
     ///
-    /// If there is one, then the bytes that were taken are this request by the grammar, and no byte more. And every request that isn't
-    /// too long is found, whatever comes after it.
+    /// If there is one, then the bytes that were taken are this request by the grammar, and no byte more. And every
+    /// request that isn't too long is found, whatever comes after it.
     #[total]
     pub fn finish(self) -> Result<Request, Why>
         ensures { result ≡ finished self }

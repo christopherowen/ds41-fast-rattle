@@ -35,11 +35,13 @@ thought_of item = cond (is_text_kind "thinking" item) (text_of "thinking" item) 
 
 abbrev pub thoughts_from : (thoughts : Option (List ℕ)) → List Json → Option (List ℕ)
 thoughts_from thoughts [] = thoughts
-thoughts_from thoughts (item ∷ rest) = thoughts_from (elim (thought_of item) [ None ↦ thoughts | Some text ↦ with_thought thoughts text ]) rest
+thoughts_from thoughts (item ∷ rest) =
+    thoughts_from (elim (thought_of item) [ None ↦ thoughts | Some text ↦ with_thought thoughts text ]) rest
 
 abbrev pub reasoning_of : (item : Json) → Option (List ℕ)
 reasoning_of item =
-    or_other (text_of "reasoning_content" item) (or_other (text_of "reasoning" item) (thoughts_from None (list_of (field_of "content" item))))
+    or_other (text_of "reasoning_content" item)
+      (or_other (text_of "reasoning" item) (thoughts_from None (list_of (field_of "content" item))))
 
 abbrev pub is_truth : Option Json → Bool
 is_truth (Some (Truth is)) = is
@@ -63,7 +65,8 @@ checked role before (Ok state) =
 -- Without content a message of the user has one empty text.
 abbrev pub content_of : (role : List ℕ) (sees : Bool) → Option Json → (pictures : List (List ℕ)) → Stated
 content_of role _ None pictures = Ok (cond (is_role "user" role) [ Text [] ] [], pictures)
-content_of role sees (Some Null) pictures = cond (is_role "user" role) (Ok ([ Text [] ], pictures)) (blocks_of 64 (strips role) (marks role) sees Null pictures)
+content_of role sees (Some Null) pictures =
+    cond (is_role "user" role) (Ok ([ Text [] ], pictures)) (blocks_of 64 (strips role) (marks role) sees Null pictures)
 content_of role sees (Some value) pictures = blocks_of 64 (strips role) (marks role) sees value pictures
 
 abbrev pub calls_in : (role : List ℕ) → Json → Said Calls
@@ -106,14 +109,16 @@ message_from _ _ (Err wrong) = Err wrong
 message_from role item (Ok state) =
     elim (calls_in role item) [
       | Err wrong ↦ Err wrong
-      | Ok calls ↦ elim (blocks_in role item) [ Err wrong ↦ Err wrong | Ok more ↦ Ok (message_with role item state calls more) ]
+      | Ok calls ↦ elim (blocks_in role item) [ Err wrong ↦ Err wrong
+        | Ok more ↦ Ok (message_with role item state calls more) ]
     ]
 
 abbrev pub message_of_item : (sees : Bool) (item : Json) (pictures : List (List ℕ)) → Read-one
 message_of_item sees item pictures =
     elim (text_of "role" item) [
       | None ↦ Err (ascii "message missing string 'role'")
-      | Some role ↦ message_from role item (checked role (length pictures) (content_of role sees (field_of "content" item) pictures))
+      | Some role ↦ message_from role item (checked role (length pictures)
+        (content_of role sees (field_of "content" item) pictures))
     ]
 
 -- ---- Messages that belong together
@@ -121,7 +126,8 @@ message_of_item sees item pictures =
 abbrev pub plain_message : (role : List ℕ) (blocks : List Block) → Message
 plain_message role blocks =
     record {
-      role = role; blocks = blocks; reasoning = None; calls = []; call_ids = []; call_id = []; has_tools = false; task = None; is_open = false;
+      role = role; blocks = blocks; reasoning = None; calls = []; call_ids = []; call_id = []; has_tools = false;
+        task = None; is_open = false;
     }
 
 abbrev pub is_free : Option (List ℕ) → Bool
@@ -131,14 +137,16 @@ is_free (Some _) = false
 abbrev pub more_blocks : Message → List Block → Message
 more_blocks m more =
     record {
-      role = m.role; blocks = m.blocks ++ more; reasoning = m.reasoning; calls = m.calls; call_ids = m.call_ids; call_id = m.call_id;
+      role = m.role; blocks = m.blocks ++ more; reasoning = m.reasoning; calls = m.calls; call_ids = m.call_ids;
+        call_id = m.call_id;
       has_tools = m.has_tools; task = m.task; is_open = m.is_open;
     }
 
 abbrev pub in_role : (role : List ℕ) → Message → Message
 in_role role m =
     record {
-      role = role; blocks = m.blocks; reasoning = m.reasoning; calls = m.calls; call_ids = m.call_ids; call_id = m.call_id;
+      role = role; blocks = m.blocks; reasoning = m.reasoning; calls = m.calls; call_ids = m.call_ids;
+        call_id = m.call_id;
       has_tools = m.has_tools; task = m.task; is_open = m.is_open;
     }
 
@@ -160,16 +168,20 @@ result_block m = Results m.call_id (Block-list-back m.blocks)
 abbrev pub join_tool : Joining → Message → Joining
 join_tool (done, None) m = (done, Some (plain_message (ascii "user") [ result_block m ]))
 join_tool (done, Some last) m =
-    cond (is_role "user" last.role) (done, Some (more_blocks last [ result_block m ])) (done ++ [ last ], Some (plain_message (ascii "user") [ result_block m ]))
+    cond (is_role "user" last.role) (done, Some (more_blocks last [ result_block m ]))
+      (done ++ [ last ], Some (plain_message (ascii "user") [ result_block m ]))
 
 abbrev pub join_user : Joining → Message → Joining
 join_user (done, None) m = (done, Some m)
-join_user (done, Some last) m = cond (is_role "user" last.role && is_free last.task) (done, Some (more_blocks last m.blocks)) (done ++ [ last ], Some m)
+join_user (done, Some last) m =
+    cond (is_role "user" last.role && is_free last.task) (done, Some (more_blocks last m.blocks))
+      (done ++ [ last ], Some m)
 
 abbrev pub join : Joining → Message → Joining
 join joining m =
     cond (is_role "developer" m.role) (next_message joining (in_role (ascii "system") m))
-      (cond (is_role "tool" m.role) (join_tool joining m) (cond (is_role "user" m.role) (join_user joining m) (next_message joining m)))
+      (cond (is_role "tool" m.role) (join_tool joining m)
+        (cond (is_role "user" m.role) (join_user joining m) (next_message joining m)))
 
 abbrev pub system_message : (blocks : List Block) → Joining
 system_message [] = ([], None)
@@ -185,7 +197,8 @@ joined_one joining (Ok (m, pictures)) = Ok (join joining m, pictures)
 abbrev pub messages_from : (sees : Bool) → List Json → Reading → Reading
 messages_from _ _ (Err wrong) = Err wrong
 messages_from _ [] (Ok reading) = Ok reading
-messages_from sees (item ∷ rest) (Ok (joining, pictures)) = messages_from sees rest (joined_one joining (message_of_item sees item pictures))
+messages_from sees (item ∷ rest) (Ok (joining, pictures)) =
+    messages_from sees rest (joined_one joining (message_of_item sees item pictures))
 
 abbrev pub begun_with : Stated → Said Joining
 begun_with (Err wrong) = Err wrong
@@ -203,7 +216,8 @@ items_of _ = Err (ascii "missing or non-array 'messages' field")
 abbrev pub reading_from : (sees : Bool) (root : Json) → Said Joining → Reading
 reading_from _ _ (Err wrong) = Err wrong
 reading_from sees root (Ok joining) =
-    elim (items_of (field_of "messages" root)) [ Err wrong ↦ Err wrong | Ok items ↦ messages_from sees items (Ok (joining, [])) ]
+    elim (items_of (field_of "messages" root))
+      [ Err wrong ↦ Err wrong | Ok items ↦ messages_from sees items (Ok (joining, [])) ]
 
 abbrev pub reading_of : (sees : Bool) (root : Json) → Reading
 reading_of sees root = reading_from sees root (begun sees (field_of "system" root))
@@ -220,7 +234,8 @@ with_tools_block tools (block ∷ rest) = block ∷ with_tools_block tools rest
 abbrev pub armed : (tools : Block) → Message → Message
 armed tools m =
     cond m.has_tools m (record {
-      role = m.role; blocks = with_tools_block tools m.blocks; reasoning = m.reasoning; calls = m.calls; call_ids = m.call_ids; call_id = m.call_id;
+      role = m.role; blocks = with_tools_block tools m.blocks; reasoning = m.reasoning; calls = m.calls;
+        call_ids = m.call_ids; call_id = m.call_id;
       has_tools = true; task = m.task; is_open = m.is_open;
     })
 
@@ -234,13 +249,15 @@ abbrev pub talk_with : (messages : List Message) (pictures : List (List ℕ)) �
 talk_with _ _ (Err wrong) = Err wrong
 talk_with messages pictures (Ok tools) =
     Ok (record {
-      messages = with_tools tools (ordered_messages [] messages); pictures = pictures; shown = shown_in (with_tools tools (ordered_messages [] messages));
+      messages = with_tools tools (ordered_messages [] messages); pictures = pictures;
+        shown = shown_in (with_tools tools (ordered_messages [] messages));
     })
 
 abbrev pub talk_from : (root : Json) → Reading → Said Talk
 talk_from _ (Err wrong) = Err wrong
 talk_from root (Ok (joining, pictures)) =
-    elim (all_of joining) [ [] ↦ Err (ascii "'messages' must not be empty") | m ∷ rest ↦ talk_with (m ∷ rest) pictures (tools_block root) ]
+    elim (all_of joining) [ [] ↦ Err (ascii "'messages' must not be empty")
+      | m ∷ rest ↦ talk_with (m ∷ rest) pictures (tools_block root) ]
 
 abbrev pub talk_of : (sees : Bool) (root : Json) → Said Talk
 talk_of sees root = talk_from root (reading_of sees root)

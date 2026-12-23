@@ -76,7 +76,13 @@ fn kind_of(item: &Json) -> Vec<u8>
 }
 
 #[total]
-fn push_picture(blocks: &mut Vec<Block>, pictures: &mut Vec<Vec<u8>>, sees: bool, kind: &[u8], item: &Json) -> Result<(), Vec<u8>>
+fn push_picture(
+    blocks: &mut Vec<Block>,
+    pictures: &mut Vec<Vec<u8>>,
+    sees: bool,
+    kind: &[u8],
+    item: &Json,
+) -> Result<(), Vec<u8>>
     ensures {
         elim result [ Ok _ ↦ Ok (blocks.new, pictures.new) | Err wrong ↦ Err wrong ]
         ≡ picture_item sees kind.now item.now (blocks.old, pictures.old)
@@ -95,10 +101,19 @@ fn push_picture(blocks: &mut Vec<Block>, pictures: &mut Vec<Vec<u8>>, sees: bool
 }
 
 #[total]
-fn push_item(blocks: &mut Vec<Block>, pictures: &mut Vec<Vec<u8>>, strip: bool, mark: bool, sees: bool, levels: u32, item: &Json) -> Result<(), Vec<u8>>
+fn push_item(
+    blocks: &mut Vec<Block>,
+    pictures: &mut Vec<Vec<u8>>,
+    strip: bool,
+    mark: bool,
+    sees: bool,
+    levels: u32,
+    item: &Json,
+) -> Result<(), Vec<u8>>
     ensures {
         elim result [ Ok _ ↦ Ok (blocks.new, pictures.new) | Err wrong ↦ Err wrong ]
-        ≡ with_item (blocks_of levels false true sees) strip mark sees (kind_of item.now) item.now (blocks.old, pictures.old)
+        ≡ with_item (blocks_of levels false true sees) strip mark sees (kind_of item.now) item.now
+            (blocks.old, pictures.old)
     }
 {
     let kind = kind_of(item);
@@ -134,9 +149,17 @@ fn push_item(blocks: &mut Vec<Block>, pictures: &mut Vec<Vec<u8>>, strip: bool, 
 
 /// `parse_content_blocks_with_images`. The pictures go behind those of the messages before.
 ///
-/// `strip` takes the lines of a bill out, and `mark` names what can't be shown. `sees` is false for a model without vision.
+/// `strip` takes the lines of a bill out, and `mark` names what can't be shown. `sees` is false for a model without
+/// vision.
 #[total]
-pub fn blocks_of(value: &Json, strip: bool, mark: bool, sees: bool, levels: u32, pictures: &mut Vec<Vec<u8>>) -> Result<Vec<Block>, Vec<u8>>
+pub fn blocks_of(
+    value: &Json,
+    strip: bool,
+    mark: bool,
+    sees: bool,
+    levels: u32,
+    pictures: &mut Vec<Vec<u8>>,
+) -> Result<Vec<Block>, Vec<u8>>
     ensures {
         elim result [ Ok blocks ↦ Ok (blocks, pictures.new) | Err wrong ↦ Err wrong ]
         ≡ blocks_of levels strip mark sees value.now pictures.old

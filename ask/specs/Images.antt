@@ -25,7 +25,8 @@ say text = Err (ascii text)
 -- The six bits that a letter stands for.
 abbrev pub six_of : ℕ → Option ℕ
 six_of c =
-    cond (leb 65 c && leb c 90) (Some (c - 65)) (cond (leb 97 c && leb c 122) (Some (c - 71)) (cond (leb 48 c && leb c 57) (Some (c + 4))
+    cond (leb 65 c && leb c 90) (Some (c - 65))
+      (cond (leb 97 c && leb c 122) (Some (c - 71)) (cond (leb 48 c && leb c 57) (Some (c + 4))
       (cond (eqb c 43) (Some 62) (cond (eqb c 47) (Some 63) None))))
 
 abbrev pub wrong_letter : {A : Type 0} → Said A
@@ -62,7 +63,8 @@ joined _ (Err wrong) = Err wrong
 joined bytes (Ok rest) = Ok (bytes ++ rest)
 
 abbrev pub fours : List ℕ → Said (List ℕ)
-fours (a ∷ b ∷ c ∷ d ∷ rest) = elim (four (is_empty rest) a b c d) [ Err wrong ↦ Err wrong | Ok bytes ↦ joined bytes (fours rest) ]
+fours (a ∷ b ∷ c ∷ d ∷ rest) =
+    elim (four (is_empty rest) a b c d) [ Err wrong ↦ Err wrong | Ok bytes ↦ joined bytes (fours rest) ]
 fours _ = Ok []
 
 abbrev pub is_gap : ℕ → Bool
@@ -78,14 +80,18 @@ from_letters letters =
       (cond (eqb (length letters % 4) 0) (fours letters) (say "invalid base64 length (must be multiple of 4)"))
 
 abbrev pub from_base64 : List ℕ → Said (List ℕ)
-from_base64 text = cond (ltb 25165824 (length text)) (say "image base64 payload exceeds limit (25165824 bytes)") (from_letters (without_gaps text))
+from_base64 text =
+    cond (ltb 25165824 (length text)) (say "image base64 payload exceeds limit (25165824 bytes)")
+      (from_letters (without_gaps text))
 
 abbrev pub is_byte : ℕ → Bool
 is_byte c = ltb c 256
 
 -- How bytes are written by RFC 4648.
 abbrev pub letter : ℕ → ℕ
-letter value = cond (ltb value 26) (65 + value) (cond (ltb value 52) (71 + value) (cond (ltb value 62) (value - 4) (cond (eqb value 62) 43 47)))
+letter value =
+    cond (ltb value 26) (65 + value) (cond (ltb value 52) (71 + value)
+      (cond (ltb value 62) (value - 4) (cond (eqb value 62) 43 47)))
 
 abbrev pub to_base64 : List ℕ → List ℕ
 to_base64 [] = []
@@ -98,13 +104,15 @@ to_base64 (x ∷ y ∷ z ∷ rest) =
 
 abbrev pub is_picture : List ℕ → Bool
 is_picture kind =
-    is_word (ascii "image/png") (trimmed_text kind) || (is_word (ascii "image/jpeg") (trimmed_text kind) || is_word (ascii "image/jpg") (trimmed_text kind))
+    is_word (ascii "image/png") (trimmed_text kind)
+      || (is_word (ascii "image/jpeg") (trimmed_text kind) || is_word (ascii "image/jpg") (trimmed_text kind))
 
 -- One of the parts between semicolons is "base64".
 abbrev pub says_base64 : (part : List ℕ) → List ℕ → Bool
 says_base64 part [] = is_word (ascii "base64") (trimmed_text part)
 says_base64 part (c ∷ rest) =
-    cond (eqb c 59) (is_word (ascii "base64") (trimmed_text part) || says_base64 [] rest) (says_base64 (part ++ [ c ]) rest)
+    cond (eqb c 59) (is_word (ascii "base64") (trimmed_text part) || says_base64 [] rest)
+      (says_base64 (part ++ [ c ]) rest)
 
 abbrev pub parts_say : List ℕ → Bool
 parts_say [] = false
@@ -118,7 +126,8 @@ from_url_parts kind is_base64 payload =
 abbrev pub from_url_rest : List ℕ → Said (List ℕ)
 from_url_rest rest = elim (behind (isnt 44) rest) [
   | [] ↦ say "malformed data: URL (missing comma separator)"
-  | _ ∷ payload ↦ from_url_parts (front (isnt 59) (front (isnt 44) rest)) (parts_say (behind (isnt 59) (front (isnt 44) rest))) payload
+  | _ ∷ payload ↦ from_url_parts (front (isnt 59) (front (isnt 44) rest))
+    (parts_say (behind (isnt 59) (front (isnt 44) rest))) payload
 ]
 
 -- `data:image/png;base64,` and the picture. The server fetches nothing.
@@ -136,18 +145,21 @@ needed (Some text) _ next = next text
 abbrev pub url_block : Option Json → Said (List ℕ)
 url_block None = say "image_url block missing 'image_url' field"
 url_block (Some (Str url)) = from_url url
-url_block (Some (Obj entries)) = needed (text_in (field_of "url" (Obj entries))) "image_url object missing string 'url' field" from_url
+url_block (Some (Obj entries)) =
+    needed (text_in (field_of "url" (Obj entries))) "image_url object missing string 'url' field" from_url
 url_block (Some _) = say "invalid 'image_url' field type"
 
 abbrev pub base64_source : Json → Said (List ℕ)
-base64_source source = needed (text_in (field_of "media_type" source)) "base64 image source missing 'media_type'" (λ kind.
+base64_source source =
+    needed (text_in (field_of "media_type" source)) "base64 image source missing 'media_type'" (λ kind.
     cond (is_picture kind) (needed (text_in (field_of "data" source)) "base64 image source missing 'data'" from_base64)
       (Err (ascii "unsupported image media_type '" ++ (kind ++ ascii "' (expected image/png or image/jpeg)"))))
 
 abbrev pub source_of_kind : (kind : List ℕ) → Json → Said (List ℕ)
 source_of_kind kind source =
     cond (is_same kind (ascii "url")) (needed (text_in (field_of "url" source)) "image source missing 'url'" from_url)
-      (cond (is_same kind (ascii "base64")) (base64_source source) (Err (ascii "unsupported Anthropic image source type '" ++ (kind ++ [ 39 ]))))
+      (cond (is_same kind (ascii "base64")) (base64_source source)
+        (Err (ascii "unsupported Anthropic image source type '" ++ (kind ++ [ 39 ]))))
 
 abbrev pub or_text : Option (List ℕ) → (usual : String) → List ℕ
 or_text None usual = ascii usual

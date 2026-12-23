@@ -62,7 +62,8 @@ if_over [] then = then
 if_over (_ ∷ _) _ = none
 
 abbrev pub with_exponent : (negative : Bool) (digits : List ℕ) (places : ℕ) → List ℕ → Option Parts
-with_exponent negative digits places [] = some (record { negative = negative; digits = digits; places = places; falls = false; exponent = 0; })
+with_exponent negative digits places [] =
+    some (record { negative = negative; digits = digits; places = places; falls = false; exponent = 0; })
 with_exponent negative digits places (c ∷ rest) =
     cond (is_e c)
       (if_some (front (drop_one is_sign rest)) (if_over (behind (drop_one is_sign rest)) (some (record {
@@ -73,7 +74,8 @@ with_exponent negative digits places (c ∷ rest) =
 abbrev pub with_fraction : (negative : Bool) (whole : List ℕ) → List ℕ → Option Parts
 with_fraction negative whole [] = with_exponent negative whole 0 []
 with_fraction negative whole (c ∷ rest) =
-    cond (is_point c) (if_some (front rest) (with_exponent negative (whole ++ front rest) (length (front rest)) (behind rest)))
+    cond (is_point c) (if_some (front rest) (with_exponent negative (whole ++ front rest) (length (front rest))
+      (behind rest)))
       (with_exponent negative whole 0 (c ∷ rest))
 
 abbrev pub number : List ℕ → Option Parts

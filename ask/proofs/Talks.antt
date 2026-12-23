@@ -10,8 +10,8 @@ from Rattle.ask.types use Block
 from Rattle.http.specs use is_same
 from Rattle.json.specs use same, value_of
 from Rattle.json.types use
-    Entry, Entry-list, Entry-list-back, Entry-list-cons, Entry-list-nil, Entry-list-view, Json, Json-list, Json-list-back, Json-list-cons, Json-list-nil,
-    Json-list-view, make
+    Entry, Entry-list, Entry-list-back, Entry-list-cons, Entry-list-nil, Entry-list-view, Json, Json-list,
+    Json-list-back, Json-list-cons, Json-list-nil, Json-list-view, make
 from RattleGenerated.Prelude use Bool, None, Option, Some, cond, false, true, ◌&&◌
 from native.Bool use eqb
 from native.List use drop, get_elem?, length, set, take
@@ -30,7 +30,8 @@ entries-back (Entry-list-cons entry rest) = ap (Entry-list-cons entry) (entries-
 
 -- ---- Numbers
 
-pub pointed-long : (first : ℕ) (digits : List ℕ) → get_elem? digits 0 ≡ Some first → 2 ≤ length digits → pointed digits ≡ first ∷ 46 ∷ drop 1 digits
+pub pointed-long : (first : ℕ) (digits : List ℕ) → get_elem? digits 0 ≡ Some first → 2 ≤ length digits
+  → pointed digits ≡ first ∷ 46 ∷ drop 1 digits
 pointed-long _ [] never _ = absurd (grind only (never))
 pointed-long _ (_ ∷ []) _ never = absurd (omega only (never))
 pointed-long _ (_ ∷ _ ∷ _) is _ = grind only (is)
@@ -38,10 +39,12 @@ pointed-long _ (_ ∷ _ ∷ _) is _ = grind only (is)
 -- ---- Blocks
 
 pub blocks-next : (levels : ℕ) (strip mark sees : Bool) (value : Json) (pictures : List (List ℕ)) → 0 < levels
-    → with_value (blocks_of (levels - 1) false true sees) strip mark sees value ([], pictures) ≡ blocks_of levels strip mark sees value pictures
+    → with_value (blocks_of (levels - 1) false true sees) strip mark sees value ([], pictures)
+      ≡ blocks_of levels strip mark sees value pictures
 blocks-next zero _ _ _ _ _ never = absurd (omega only (never))
 blocks-next (suc levels) strip mark sees value pictures _ =
-    let less : suc levels - 1 ≡ levels = omega only in ap (λ levels. with_value (blocks_of levels false true sees) strip mark sees value ([], pictures)) less
+    let less : suc levels - 1 ≡ levels = omega only in
+      ap (λ levels. with_value (blocks_of levels false true sees) strip mark sees value ([], pictures)) less
 
 pub put-set : (some : List (List Block)) (at : ℕ) (one : List Block) (block : Block) → get_elem? some at ≡ Some one
     → set some at (one ++ [ block ]) ≡ put at block some
@@ -49,7 +52,8 @@ put-set [] _ _ _ never = absurd (grind only (never))
 put-set (_ ∷ some) zero one block is = grind only (is)
 put-set (first ∷ some) (suc at) one block is = ap (λ rest. first ∷ rest) (put-set some at one block is)
 
-pub place-is : (ids : List (List ℕ)) (id : List ℕ) (at : ℕ) → 0 < length id → last_place id ids ≡ Some at → at ≡ place ids id
+pub place-is : (ids : List (List ℕ)) (id : List ℕ) (at : ℕ) → 0 < length id → last_place id ids ≡ Some at
+  → at ≡ place ids id
 place-is _ [] _ never _ = absurd (omega only (never))
 place-is ids (_ ∷ _) at _ is = grind only (is)
 
@@ -76,7 +80,8 @@ turned (x ∷ a) (y ∷ b) = let first : eqb x y ≡ eqb y x = grind in grind on
 pub same-turned : (a b : List ℕ) → same a b ≡ is_same b a
 same-turned a b = sym (same-eq a b) ∙ turned a b
 
-pub has-value : (name : List ℕ) (entries : List Entry) → elim (entry_in name entries) [ Some _ ↦ true | None ↦ false ] ≡ has name entries
+pub has-value : (name : List ℕ) (entries : List Entry)
+  → elim (entry_in name entries) [ Some _ ↦ true | None ↦ false ] ≡ has name entries
 has-value _ [] = refl
 has-value name (make key value ∷ rest) = grind only (same-turned name key, has-value name rest)
 

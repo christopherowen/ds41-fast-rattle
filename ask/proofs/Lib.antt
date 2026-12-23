@@ -13,5 +13,6 @@ pub mod Places
 pub mod Salts
 pub mod Talks
 pub mod Texts
-pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le, Entry-list-view-back, Json-list-view-back,
+pub ruleset default_tactic =
+    (auto, append-nil, append_assoc, drop_next, drop_of_length-le, Entry-list-view-back, Json-list-view-back,
     Block-list-view-back)

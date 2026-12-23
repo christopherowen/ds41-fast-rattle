@@ -48,7 +48,8 @@ impl Sender {
             elim result [
               | Done ↦ length self.now.bytes ≤ self.now.sent
               | Late ↦ (self.now.sent < length self.now.bytes) × (self.now.until ≤ now)
-              | Write from left ↦ (from ≡ self.now.sent) × (from < length self.now.bytes) × (now + left ≡ self.now.until) × (0 < left)
+              | Write from left ↦ (from ≡ self.now.sent) × (from < length self.now.bytes)
+                × (now + left ≡ self.now.until) × (0 < left)
             ]
         }
     {
@@ -66,7 +67,10 @@ impl Sender {
     pub fn wrote(&mut self, n: usize)
         requires { self.old.sent + n ≤ length self.old.bytes }
         ensures { self.new ≡ record { bytes = self.old.bytes; sent = self.old.sent + n; until = self.old.until; } }
-        ensures front { take self.new.sent self.new.bytes ≡ take self.old.sent self.old.bytes ++ take n (drop self.old.sent self.old.bytes) }
+        ensures front {
+            take self.new.sent self.new.bytes
+              ≡ take self.old.sent self.old.bytes ++ take n (drop self.old.sent self.old.bytes)
+        }
     {
         self.sent += n;
     }

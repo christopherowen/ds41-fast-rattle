@@ -1,7 +1,8 @@
 -- The head of a request. `IsHead` says which texts are heads, and `head_of` finds the only head that a text can be.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
-from Rattle.http.specs.Bytes use All, Some-of, behind, front, is_blank, is_token, is_value, is_visible, starts, trim, trim_end
+from Rattle.http.specs.Bytes use
+    All, Some-of, behind, front, is_blank, is_token, is_value, is_visible, starts, trim, trim_end
 from Rattle.http.types use Field, Head
 from native.Bool use eqb
 from native.List use drop, length
@@ -28,17 +29,20 @@ IsTrimmed (c ∷ rest) = (is_blank c ≡ false) × (trim_end (c ∷ rest) ≡ c 
 -- `Name: value`, with blanks around the value or without. The value has none at its ends.
 abbrev pub IsField : Field → List ℕ → Type 0
 IsField field line =
-    (before after : List ℕ) × (line ≡ field.name ++ (58 ∷ (before ++ (field.value ++ after)))) × Some-of is_token field.name
+    (before after : List ℕ) × (line ≡ field.name ++ (58 ∷ (before ++ (field.value ++ after))))
+      × Some-of is_token field.name
       × All is_blank before × All is_blank after × All is_value field.value × IsTrimmed field.value
 
 -- Each of them on a line, and then an empty line.
 abbrev pub AreFields : List Field → List ℕ → Type 0
 AreFields [] text = text ≡ end_of_line
-AreFields (field ∷ rest) text = (line others : List ℕ) × (text ≡ line ++ (end_of_line ++ others)) × IsField field line × AreFields rest others
+AreFields (field ∷ rest) text =
+    (line others : List ℕ) × (text ≡ line ++ (end_of_line ++ others)) × IsField field line × AreFields rest others
 
 abbrev pub IsHead : Head → List ℕ → Type 0
 IsHead head text =
-    (others : List ℕ) × (text ≡ head.method ++ (32 ∷ (head.target ++ (version head.newer ++ others)))) × Some-of is_token head.method
+    (others : List ℕ) × (text ≡ head.method ++ (32 ∷ (head.target ++ (version head.newer ++ others))))
+      × Some-of is_token head.method
       × Some-of is_visible head.target × AreFields head.fields others
 
 -- ---- Finding it
@@ -70,11 +74,13 @@ fields_of (suc most) text =
 
 abbrev pub versioned : {A : Type 0} (text : List ℕ) → (Bool → List ℕ → Option A) → Option A
 versioned text next =
-    cond (starts (version true) text) (next true (drop 11 text)) (cond (starts (version false) text) (next false (drop 11 text)) none)
+    cond (starts (version true) text) (next true (drop 11 text))
+      (cond (starts (version false) text) (next false (drop 11 text)) none)
 
 abbrev pub head_of : List ℕ → Option Head
 head_of text =
     if_some (front is_token text) (after_word [ 32 ] (behind is_token text) λ from_target.
       if_some (front is_visible from_target) (versioned (behind is_visible from_target) λ newer rest.
         and_then (fields_of (length text) rest) λ fields.
-          some (record { method = front is_token text; target = front is_visible from_target; newer = newer; fields = fields; })))
+          some (record { method = front is_token text; target = front is_visible from_target; newer = newer;
+            fields = fields; })))

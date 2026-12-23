@@ -5,7 +5,9 @@ from Prim.Native.String use String
 from Rattle.core.specs.Numbers.Decimal use of_natural
 from Rattle.http.specs.Heads use AreFields, end_of_line
 from Rattle.http.specs.Lengths use framing_of
-from Rattle.http.types use Bare, EventStream, Field, JsonText, Kind, Length, PlainText, Status, BadRequest, Fine, Forbidden, GatewayTimeout, Internal, NotFound, NotImplemented, Overloaded, PayloadTooLarge, Timeout, Unavailable
+from Rattle.http.types use
+    Bare, EventStream, Field, JsonText, Kind, Length, PlainText, Status, BadRequest, Fine, Forbidden, GatewayTimeout,
+    Internal, NotFound, NotImplemented, Overloaded, PayloadTooLarge, Timeout, Unavailable
 from Rattle.json.specs use ascii
 from RattleGenerated.Prelude use Ok
 from native.List use length
@@ -37,9 +39,11 @@ kind_fields Bare = []
 -- The connection is closed after every response.
 abbrev pub answer_fields : Kind → (size : ℕ) → List Field
 answer_fields kind size =
-    kind_fields kind ++ (record { name = ascii "Content-Length"; value = of_natural size; } ∷ field "Connection" "close" ∷ [])
+    kind_fields kind ++ (record { name = ascii "Content-Length"; value = of_natural size; } ∷ field "Connection" "close"
+      ∷ [])
 
--- A stream of events has no length. It ends with the connection. The last but one field asks a proxy not to hold it back.
+-- A stream of events has no length. It ends with the connection. The last but one field asks a proxy not to hold it
+-- back.
 abbrev pub stream_fields : List Field
 stream_fields = kind_fields EventStream ++ (field "X-Accel-Buffering" "no" ∷ field "Connection" "close" ∷ [])
 
@@ -56,10 +60,12 @@ answer status kind body = status_line status ++ (fields_text (answer_fields kind
 abbrev pub stream_head : List ℕ
 stream_head = status_line Fine ++ fields_text stream_fields
 
--- By the same rules that hold for a request's head, the text has these fields, and the body's length is the one that they say.
+-- By the same rules that hold for a request's head, the text has these fields, and the body's length is the one that
+-- they say.
 abbrev pub IsAnswer : (text : List ℕ) → Status → Kind → (body : List ℕ) → Type 0
 IsAnswer text status kind body =
-    (fields : List ℕ) × (text ≡ status_line status ++ (fields ++ body)) × AreFields (answer_fields kind (length body)) fields
+    (fields : List ℕ) × (text ≡ status_line status ++ (fields ++ body))
+      × AreFields (answer_fields kind (length body)) fields
       × (framing_of (answer_fields kind (length body)) ≡ Ok (Length (length body)))
 
 abbrev pub IsStreamHead : List ℕ → Type 0

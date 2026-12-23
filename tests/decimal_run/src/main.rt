@@ -1,7 +1,7 @@
 //! Reads numbers, for a comparison with the original.
 //!
-//! Each frame of the input is a text. The answer is four times a 1 and a value in eight bytes, or a 0: the bits of the `f64` and
-//! of the `f32`, and the whole number as a `u64` and as an `i64`.
+//! Each frame of the input is a text. The answer is four times a 1 and a value in eight bytes, or a 0: the bits of the
+//! `f64` and of the `f32`, and the whole number as a `u64` and as an `i64`.
 
 #![targets("x86_64-linux")]
 

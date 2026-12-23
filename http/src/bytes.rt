@@ -1,6 +1,10 @@
 //! Bytes of a request's head, and runs of them.
 
-ghost { from Rattle.http.specs use All, behind, front, is_blank, is_digit, is_same, is_token, is_value, is_visible, is_word, lower, starts, trim, trim_end };
+ghost {
+    from Rattle.http.specs use
+        All, behind, front, is_blank, is_digit, is_same, is_token, is_value, is_visible, is_word, lower, starts, trim,
+        trim_end
+};
 
 use std::vec::Vec;
 
@@ -9,7 +13,8 @@ use std::vec::Vec;
 pub fn is_token_byte(c: u8) -> bool
     ensures { result ≡ is_token c }
 {
-    c.is_ascii_alphanumeric() || c == b'!' || c == b'#' || c == b'$' || c == b'%' || c == b'&' || c == b'\'' || c == b'*' || c == b'+'
+    c.is_ascii_alphanumeric() || c == b'!' || c == b'#' || c == b'$' || c == b'%' || c == b'&' || c == b'\'' || c == b'*'
+        || c == b'+'
         || c == b'-' || c == b'.' || c == b'^' || c == b'_' || c == b'`' || c == b'|' || c == b'~'
 }
 

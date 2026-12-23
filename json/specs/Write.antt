@@ -2,8 +2,8 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌
 from Rattle.json.types use
-    Arr, Bool as Truth, Entry, Entry-list, Entry-list-cons, Entry-list-nil, Json, Json-list, Json-list-cons, Json-list-nil, Null, Num, Obj,
-    Str, make
+    Arr, Bool as Truth, Entry, Entry-list, Entry-list-cons, Entry-list-nil, Json, Json-list, Json-list-cons,
+    Json-list-nil, Null, Num, Obj, Str, make
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌

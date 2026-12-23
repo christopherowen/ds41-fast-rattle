@@ -15,7 +15,8 @@ pub record Event : Type 0 where
   pub kind : List ℕ
   pub text : List ℕ
 
--- Someone who listens: the line so far, if a CR was the last byte, the kind and the text of the event so far, and all events.
+-- Someone who listens: the line so far, if a CR was the last byte, the kind and the text of the event so far, and all
+-- events.
 pub record Listener : Type 0 where
   pub line : List ℕ
   pub after_return : Bool
@@ -36,10 +37,12 @@ without_last (c ∷ d ∷ rest) = c ∷ without_last (d ∷ rest)
 -- An empty line ends an event. Without text there is none.
 abbrev pub dispatched : Listener → List ℕ → Listener
 dispatched listener [] = quiet listener.events
-dispatched listener (c ∷ rest) = quiet (listener.events ++ [ record { kind = listener.kind; text = without_last (c ∷ rest); } ])
+dispatched listener (c ∷ rest) =
+    quiet (listener.events ++ [ record { kind = listener.kind; text = without_last (c ∷ rest); } ])
 
 abbrev pub next_line : Listener → Listener
-next_line listener = record { line = []; after_return = false; kind = listener.kind; text = listener.text; events = listener.events; }
+next_line listener =
+    record { line = []; after_return = false; kind = listener.kind; text = listener.text; events = listener.events; }
 
 abbrev pub without_blank : List ℕ → List ℕ
 without_blank [] = []
@@ -47,8 +50,11 @@ without_blank (c ∷ rest) = cond (eqb c 32) rest (c ∷ rest)
 
 abbrev pub told : Listener → (name value : List ℕ) → Listener
 told listener name value =
-    cond (is_same name (ascii "event")) (record { line = []; after_return = false; kind = value; text = listener.text; events = listener.events; })
-      (cond (is_same name (ascii "data")) (record { line = []; after_return = false; kind = listener.kind; text = listener.text ++ (value ++ [ 10 ]); events = listener.events; })
+    cond (is_same name (ascii "event")) (record
+      { line = []; after_return = false; kind = value; text = listener.text; events = listener.events; })
+      (cond (is_same name (ascii "data")) (record
+        { line = []; after_return = false; kind = listener.kind; text = listener.text ++ (value ++ [ 10 ]);
+          events = listener.events; })
         (next_line listener))
 
 -- A line is `name: value`, and nothing if it begins with a colon.
@@ -59,11 +65,14 @@ line_told listener (c ∷ rest) =
       (told listener (front (isnt 58) (c ∷ rest)) (without_blank (drop 1 (behind (isnt 58) (c ∷ rest)))))
 
 abbrev pub after_cr : Listener → Listener
-after_cr listener = record { line = listener.line; after_return = true; kind = listener.kind; text = listener.text; events = listener.events; }
+after_cr listener =
+    record { line = listener.line; after_return = true; kind = listener.kind; text = listener.text;
+      events = listener.events; }
 
 abbrev pub with_letter : Listener → ℕ → Listener
 with_letter listener c =
-    record { line = listener.line ++ [ c ]; after_return = false; kind = listener.kind; text = listener.text; events = listener.events; }
+    record { line = listener.line ++ [ c ]; after_return = false; kind = listener.kind; text = listener.text;
+      events = listener.events; }
 
 -- A line ends with LF, with CR, or with both.
 abbrev pub hear_one : Listener → ℕ → Listener
@@ -91,4 +100,6 @@ keepalive = 58 ∷ (ascii " keepalive" ++ (10 ∷ [ 10 ]))
 
 -- Whoever has heard whole events so far and nothing else hears this one next, and then nothing else.
 abbrev pub Heard : (before after : List ℕ) → (more : List Event) → Type 0
-Heard before after more = (listener : Listener) (events : List Event) → hear listener before ≡ quiet events → hear listener after ≡ quiet (events ++ more)
+Heard before after more =
+    (listener : Listener) (events : List Event) → hear listener before ≡ quiet events
+      → hear listener after ≡ quiet (events ++ more)

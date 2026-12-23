@@ -13,7 +13,8 @@ from std.Path use ◌≡◌
 
 -- A run of bytes of a kind goes on.
 abbrev pub RunsTo : (is : ℕ → std.Bool.Bool) (text : List ℕ) (at end : ℕ) → Type 0
-RunsTo is text at end = (at ≤ end) × (end ≤ length text) × (specs.behind is (drop end text) ≡ specs.behind is (drop at text))
+RunsTo is text at end =
+    (at ≤ end) × (end ≤ length text) × (specs.behind is (drop end text) ≡ specs.behind is (drop at text))
     × (drop at (take end text) ++ specs.front is (drop end text) ≡ specs.front is (drop at text))
 
 abbrev pub bytes-token_end {𝓁} : given.bytes-token_end-given {𝓁, _}
@@ -37,7 +38,8 @@ bytes-value_end = record {
 abbrev pub bytes-stands_at {𝓁} : given.bytes-stands_at-given {𝓁, _}
 bytes-stands_at = record {
   loop-same = λ now. (now.same ≤ length now.word.now)
-      × (specs.starts (drop now.same now.word.now) (drop (now.at + now.same) now.text.now) ≡ specs.starts now.word.now (drop now.at now.text.now));
+      × (specs.starts (drop now.same now.word.now) (drop (now.at + now.same) now.text.now)
+        ≡ specs.starts now.word.now (drop now.at now.text.now));
   loop-same-measure = λ now. length now.word - now.same;
 }
 
@@ -54,7 +56,8 @@ bytes-trimmed = record {
 abbrev pub bytes-is_named {𝓁} : given.bytes-is_named-given {𝓁, _}
 bytes-is_named = record {
   loop-same = λ now. (now.same ≤ length now.word.now)
-      × (specs.is_word (drop now.same now.word.now) (drop now.same now.name.now) ≡ specs.is_word now.word.now now.name.now);
+      × (specs.is_word (drop now.same now.word.now) (drop now.same now.name.now)
+        ≡ specs.is_word now.word.now now.name.now);
   loop-same-measure = λ now. length now.word - now.same;
 }
 
@@ -65,19 +68,22 @@ joined before (some after) = some (before ++ after)
 abbrev pub head-read_fields {𝓁} : given.head-read_fields-given {𝓁, _}
 head-read_fields = record {
   loop-most = λ now. (now.now ≤ length now.text.now)
-      × (joined now.fields (specs.fields_of now.most (drop now.now now.text.now)) ≡ specs.fields_of (length now.text.now) (drop now.at now.text.now));
+      × (joined now.fields (specs.fields_of now.most (drop now.now now.text.now))
+        ≡ specs.fields_of (length now.text.now) (drop now.at now.text.now));
   loop-most-measure = λ now. now.most;
 }
 
 abbrev pub framing-values_of {𝓁} : given.framing-values_of-given {𝓁, _}
 framing-values_of = record {
-  loop-field = λ now. now.found ++ specs.named now.word.now now.field-iterator ≡ specs.named now.word.now now.fields.now;
+  loop-field = λ now. now.found ++ specs.named now.word.now now.field-iterator
+    ≡ specs.named now.word.now now.fields.now;
 }
 
 abbrev pub framing-read_length {𝓁} : given.framing-read_length-given {𝓁, _}
 framing-read_length = record {
   loop-c = λ now. specs.all_digits now.c-iterator ≡ specs.all_digits now.text.now;
-  loop-digit = λ now. (now.value ≤ specs.endless) × (value_after now.value now.digit-iterator ≡ value_after 0 now.text.now);
+  loop-digit = λ now. (now.value ≤ specs.endless)
+    × (value_after now.value now.digit-iterator ≡ value_after 0 now.text.now);
 }
 
 abbrev pub framing-framing_from {𝓁} : given.framing-framing_from-given {𝓁, _}
@@ -109,18 +115,21 @@ host-mark_end = record {
 abbrev pub bytes-is_same {𝓁} : given.bytes-is_same-given {𝓁, _}
 bytes-is_same = record {
   loop-same = λ now. (now.same ≤ length now.one.now)
-      × (specs.is_same (drop now.same now.one.now) (drop now.same now.other.now) ≡ specs.is_same now.one.now now.other.now);
+      × (specs.is_same (drop now.same now.one.now) (drop now.same now.other.now)
+        ≡ specs.is_same now.one.now now.other.now);
   loop-same-measure = λ now. length now.one - now.same;
 }
 
 abbrev pub host-are_octets {𝓁} : given.host-are_octets-given {𝓁, _}
 host-are_octets = record {
-  loop-dots = λ now. (now.at ≤ length now.text.now) × (specs.octets now.dots (drop now.at now.text.now) ≡ specs.octets 2 now.text.now);
+  loop-dots = λ now. (now.at ≤ length now.text.now)
+    × (specs.octets now.dots (drop now.at now.text.now) ≡ specs.octets 2 now.text.now);
   loop-dots-measure = λ now. now.dots;
 }
 
 abbrev pub events-is_line {𝓁} : given.events-is_line-given {𝓁, _}
 events-is_line = record {
-  loop-at = λ now. (now.at ≤ length now.text.now) × (specs.All specs.in_line now.text.now ↔ specs.All specs.in_line (drop now.at now.text.now));
+  loop-at = λ now. (now.at ≤ length now.text.now)
+    × (specs.All specs.in_line now.text.now ↔ specs.All specs.in_line (drop now.at now.text.now));
   loop-at-measure = λ now. length now.text - now.at;
 }

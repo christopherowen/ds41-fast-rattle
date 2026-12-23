@@ -74,7 +74,12 @@ fn reasoning_of(item: &Json) -> Option<Vec<u8>>
 
 /// The pieces of a message. Without content, a message of the user has one empty text.
 #[total]
-fn content_of(role: &[u8], sees: bool, content: Option<&Json>, pictures: &mut Vec<Vec<u8>>) -> Result<Vec<Block>, Vec<u8>>
+fn content_of(
+    role: &[u8],
+    sees: bool,
+    content: Option<&Json>,
+    pictures: &mut Vec<Vec<u8>>,
+) -> Result<Vec<Block>, Vec<u8>>
     ensures {
         elim result [ Ok blocks ↦ Ok (blocks, pictures.new) | Err wrong ↦ Err wrong ]
         ≡ content_of role.now sees (elim content [ Some value ↦ Some value.now | None ↦ None ]) pictures.old
@@ -330,15 +335,17 @@ fn with_tools(tools: Option<Block>, messages: Vec<Message>) -> Vec<Message>
 
 /// `parse_chat_messages_with_images`: the messages in the form in which the model gets them.
 ///
-/// `sees` is false for a model without vision. The caller reads the pictures, and counts their tokens. Each place that is shown is
-/// that of a picture.
+/// `sees` is false for a model without vision. The caller reads the pictures, and counts their tokens. Each place that
+/// is shown is that of a picture.
 #[total]
 pub fn talk_of(sees: bool, root: &Json) -> Result<Talk, Vec<u8>>
     ensures value { result ≡ talk_of sees root.now }
     ensures places { elim result [ Ok talk ↦ Below (length talk.pictures) talk.shown | Err _ ↦ ⊤ ] }
 {
     let mut last = begun(sees, field(root, b"system"))?;
-    let Some(Json::Arr(items)) = field(root, b"messages") else { return Err(words(b"missing or non-array 'messages' field")) };
+    let Some(Json::Arr(items)) = field(root, b"messages") else {
+        return Err(words(b"missing or non-array 'messages' field"));
+    };
     let mut done = Vec::new();
     let mut pictures = Vec::new();
     for item in items {

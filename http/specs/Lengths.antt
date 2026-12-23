@@ -25,7 +25,8 @@ endless = 576460752303423488
 abbrev pub length_of : List ℕ → Result ℕ Why
 length_of [] = Err BadLength
 length_of (c ∷ rest) =
-    cond (all_digits (c ∷ rest)) (cond (leb (value_after 0 (c ∷ rest)) endless) (Ok (value_after 0 (c ∷ rest))) (Err TooLarge)) (Err BadLength)
+    cond (all_digits (c ∷ rest)) (cond (leb (value_after 0 (c ∷ rest)) endless) (Ok (value_after 0 (c ∷ rest)))
+      (Err TooLarge)) (Err BadLength)
 
 -- The others say the same length.
 abbrev pub same_length : ℕ → List (List ℕ) → Result ℕ Why

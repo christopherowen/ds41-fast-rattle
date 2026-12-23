@@ -1,7 +1,7 @@
 //! Reads and writes JSON, for a comparison with the original.
 //!
-//! Each frame of the input is a text. The answer is a 0 and two frames, the value as `to_json_string` writes it and with
-//! blanks, or a 1 and a frame with the error.
+//! Each frame of the input is a text. The answer is a 0 and two frames, the value as `to_json_string` writes it and
+//! with blanks, or a 1 and a frame with the error.
 
 #![targets("x86_64-linux")]
 

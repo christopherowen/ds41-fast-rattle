@@ -75,7 +75,8 @@ fn push_mark(out: &mut Vec<u8>, c: u8, spaced: bool)
     }
 }
 
-/// `to_json_string` if it isn't `spaced`. Reading the text gives the same value again, if it is one that a text can mean.
+/// `to_json_string` if it isn't `spaced`. Reading the text gives the same value again, if it is one that a text can
+/// mean.
 #[total]
 pub fn to_json(value: &Json, spaced: bool) -> Vec<u8>
     ensures { result ≡ written spaced value.now }

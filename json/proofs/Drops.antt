@@ -24,10 +24,12 @@ entry-smaller (_ ∷ rest) (suc at) entry found = omega only (entry-smaller rest
 
 pub Json-impl-Drop-drop-drop-value-field-0-ends : goal.Json-impl-Drop-drop-drop-value-field-0-ends-goal
 Json-impl-Drop-drop-drop-value-field-0-ends it _ limit within =
-    ((λ at item found. (record {}, omega only (item-smaller it.in-Arr.field-0 at item found, ap size it.in-Arr.is, within))),
+    ((λ at item found. (record {}, omega only
+      (item-smaller it.in-Arr.field-0 at item found, ap size it.in-Arr.is, within))),
       ((λ _ _ _. tt), ((λ _ _ _ _. tt), ((λ _ _ _. tt), ((λ _ _ _ _ _. tt), tt)))), λ _. tt)
 
 pub Json-impl-Drop-drop-drop-value-field-0-ends-2 : goal.Json-impl-Drop-drop-drop-value-field-0-ends-2-goal
 Json-impl-Drop-drop-drop-value-field-0-ends-2 it _ limit within =
-    ((λ at item found. (record {}, omega only (entry-smaller it.in-Obj.field-0 at item found, ap size it.in-Obj.is, within))),
+    ((λ at item found. (record {}, omega only
+      (entry-smaller it.in-Obj.field-0 at item found, ap size it.in-Obj.is, within))),
       ((λ _ _ _. tt), ((λ _ _ _ _. tt), ((λ _ _ _. tt), ((λ _ _ _ _ _. tt), tt)))), λ _. tt)

@@ -1,8 +1,9 @@
 //! Reads the messages and the tools of requests, for a comparison with the original.
 //!
-//! The input is a list of orders. 0 is for a body, and says if the model has eyes. Its answer is a 0 if it isn't JSON, and otherwise a 1,
-//! if there are tools, if one has to be called, and then a 0 and the messages, or a 1 and what is wrong. 1 is for a number and 2 for a
-//! value, which come back as Python writes them. 3 is for a salt, and gives its number.
+//! The input is a list of orders. 0 is for a body, and says if the model has eyes. Its answer is a 0 if it isn't JSON,
+//! and otherwise a 1, if there are tools, if one has to be called, and then a 0 and the messages, or a 1 and what is
+//! wrong. 1 is for a number and 2 for a value, which come back as Python writes them. 3 is for a salt, and gives its
+//! number.
 
 #![targets("x86_64-linux")]
 

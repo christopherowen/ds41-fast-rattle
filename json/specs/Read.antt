@@ -5,8 +5,9 @@ from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Text.Utf8 use encode
 from Rattle.json.specs.Names use once
 from Rattle.json.types use
-    Arr, BadLow, Bool as Truth, Colon, Control, Digit, End, Entries, Entry, Entry-list-back, Escape, Hex, Items, Json, Json-list-back,
-    Literal, NoLow, NotUtf8, Null, Num, Obj, OpenEscape, OpenString, Quote, Scalar, Str, Token, TooDeep, Trailing, Wrong, make
+    Arr, BadLow, Bool as Truth, Colon, Control, Digit, End, Entries, Entry, Entry-list-back, Escape, Hex, Items, Json,
+    Json-list-back, Literal, NoLow, NotUtf8, Null, Num, Obj, OpenEscape, OpenString, Quote, Scalar, Str, Token, TooDeep,
+    Trailing, Wrong, make
 from RattleGenerated.Prelude use Err, Ok, Result, leb
 from native.Bool use eqb, ltb
 from native.List use drop, length, take

@@ -3,10 +3,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod Heading where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.http.crate.proofs.Words use
-    all-append, behind-ends, behind-is, drop-word, ends, front-all, front-is, run-parts, some-all, starts-word, trim-around, trim-parts, word-parts
+    all-append, behind-ends, behind-is, drop-word, ends, front-all, front-is, run-parts, some-all, starts-word,
+    trim-around, trim-parts, word-parts
 from Rattle.http.specs use
-    All, AreFields, IsField, IsHead, Some-of, after_word, and_then, behind, end_of_line, field_of, fields_of, front, head_of, if_some, is_blank,
-    is_token, is_value, is_visible, starts, trim, version, versioned
+    All, AreFields, IsField, IsHead, Some-of, after_word, and_then, behind, end_of_line, field_of, fields_of, front,
+    head_of, if_some, is_blank, is_token, is_value, is_visible, starts, trim, version, versioned
 from Rattle.http.types use Field, Head
 from RattleGenerated.Prelude use Bool, cond, false, true, ◌||◌
 from native.Bool use eqb
@@ -17,22 +18,26 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Steps of the reader
 
-pub word-on : {A : Type 0} (word rest : List ℕ) (next : List ℕ → Option A) → after_word word (word ++ rest) next ≡ next rest
+pub word-on : {A : Type 0} (word rest : List ℕ) (next : List ℕ → Option A)
+  → after_word word (word ++ rest) next ≡ next rest
 word-on word rest next = grind only (starts-word word rest, drop-word word rest)
 
 pub word-off : {A : Type 0} (word text : List ℕ) (next : List ℕ → Option A) (a : A) → after_word word text next ≡ some a
     → (text ≡ word ++ drop (length word) text) × (next (drop (length word) text) ≡ some a)
 word-off word text next a found = go (starts word text) refl
   where
-    go : (says : Bool) → starts word text ≡ says → (text ≡ word ++ drop (length word) text) × (next (drop (length word) text) ≡ some a)
+    go : (says : Bool) → starts word text ≡ says
+      → (text ≡ word ++ drop (length word) text) × (next (drop (length word) text) ≡ some a)
     go true says = (word-parts word text says, grind only (says, found))
     go false says = absurd (grind only (says, found))
 
-pub some-on : {A : Type 0} (is : ℕ → Bool) (list : List ℕ) (then : Option A) → Some-of is list → if_some list then ≡ then
+pub some-on : {A : Type 0} (is : ℕ → Bool) (list : List ℕ) (then : Option A) → Some-of is list
+  → if_some list then ≡ then
 some-on _ [] _ never = absurd never
 some-on _ (_ ∷ _) _ _ = refl
 
-pub some-off : {A : Type 0} (is : ℕ → Bool) (list : List ℕ) (then : Option A) (a : A) → All is list → if_some list then ≡ some a
+pub some-off : {A : Type 0} (is : ℕ → Bool) (list : List ℕ) (then : Option A) (a : A) → All is list
+  → if_some list then ≡ some a
     → Some-of is list × (then ≡ some a)
 some-off _ [] _ _ _ never = absurd (grind only never)
 some-off _ (_ ∷ _) _ _ all found = (all, found)
@@ -46,21 +51,27 @@ blanks-value (c ∷ rest) (blank, all) = (blank-value c blank, blanks-value rest
 
 -- ---- A field
 
-pub field-finds : (field : Field) (line others : List ℕ) → IsField field line → field_of (line ++ (end_of_line ++ others)) ≡ some (field, others)
+pub field-finds : (field : Field) (line others : List ℕ) → IsField field line
+  → field_of (line ++ (end_of_line ++ others)) ≡ some (field, others)
 field-finds field line others (before, after, is, name-is, before-is, after-is, value-is, trimmed) =
     let raw = before ++ (field.value ++ after) in
     let raw-is : All is_value raw = all-append is_value before (field.value ++ after) (blanks-value before before-is)
           (all-append is_value field.value after value-is (blanks-value after after-is)) in
     let text : line ++ (end_of_line ++ others) ≡ field.name ++ (58 ∷ (raw ++ (end_of_line ++ others)))
-          = ap (λ line. line ++ (end_of_line ++ others)) is ∙ append_assoc field.name (58 ∷ raw) (end_of_line ++ others) in
-    let name-front = front-is is_token field.name (58 ∷ (raw ++ (end_of_line ++ others))) (some-all is_token field.name name-is) refl in
-    let name-behind = behind-is is_token field.name (58 ∷ (raw ++ (end_of_line ++ others))) (some-all is_token field.name name-is) refl in
+          = ap (λ line. line ++ (end_of_line ++ others)) is
+            ∙ append_assoc field.name (58 ∷ raw) (end_of_line ++ others) in
+    let name-front = front-is is_token field.name (58 ∷ (raw ++ (end_of_line ++ others)))
+      (some-all is_token field.name name-is) refl in
+    let name-behind = behind-is is_token field.name (58 ∷ (raw ++ (end_of_line ++ others)))
+      (some-all is_token field.name name-is) refl in
     let raw-front = front-is is_value raw (end_of_line ++ others) raw-is refl in
     let raw-behind = behind-is is_value raw (end_of_line ++ others) raw-is refl in
     let value-found = trim-around before field.value after before-is after-is trimmed in
     let after_colon : List ℕ → Option (Field × List ℕ) = λ raw.
-          after_word end_of_line (behind is_value raw) λ rest. some (record { name = field.name; value = trim (front is_value raw); }, rest) in
-    ap field_of text ∙ (grind only (name-front, name-behind, some-on is_token field.name (after_word [ 58 ] ([ 58 ] ++ (raw ++ (end_of_line ++ others))) after_colon) name-is)
+          after_word end_of_line (behind is_value raw) λ rest. some
+            (record { name = field.name; value = trim (front is_value raw); }, rest) in
+    ap field_of text ∙ (grind only (name-front, name-behind,
+      some-on is_token field.name (after_word [ 58 ] ([ 58 ] ++ (raw ++ (end_of_line ++ others))) after_colon) name-is)
       ∙ (word-on [ 58 ] (raw ++ (end_of_line ++ others)) after_colon ∙ grind only (raw-front, raw-behind, value-found)))
 
 pub field-explains : (text others : List ℕ) (field : Field) → field_of text ≡ some (field, others)
@@ -68,18 +79,24 @@ pub field-explains : (text others : List ℕ) (field : Field) → field_of text 
 field-explains text others field found =
     let name = front is_token text in
     let after_colon : List ℕ → Option (Field × List ℕ) = λ raw.
-          after_word end_of_line (behind is_value raw) λ rest. some (record { name = name; value = trim (front is_value raw); }, rest) in
-    let named = some-off is_token name (after_word [ 58 ] (behind is_token text) after_colon) (field, others) (front-all is_token text) found in
+          after_word end_of_line (behind is_value raw) λ rest. some
+            (record { name = name; value = trim (front is_value raw); }, rest) in
+    let named = some-off is_token name (after_word [ 58 ] (behind is_token text) after_colon) (field, others)
+      (front-all is_token text) found in
     let colon = word-off [ 58 ] (behind is_token text) after_colon (field, others) named.1 in
     let raw = drop 1 (behind is_token text) in
-    let ended = word-off end_of_line (behind is_value raw) (λ rest. some (record { name = name; value = trim (front is_value raw); }, rest)) (field, others) colon.1 in
-    let read : Field × List ℕ = (record { name = name; value = trim (front is_value raw); }, drop 2 (behind is_value raw)) in
+    let ended = word-off end_of_line (behind is_value raw)
+      (λ rest. some (record { name = name; value = trim (front is_value raw); }, rest)) (field, others) colon.1 in
+    let read : Field × List ℕ = (record { name = name; value = trim (front is_value raw); },
+      drop 2 (behind is_value raw)) in
     let same : read ≡ (field, others) = grind only (ended.1) in
     let parts = trim-parts (front is_value raw) in
     let line = name ++ (58 ∷ front is_value raw) in
     (line, grind only (run-parts is_token text, colon.0, run-parts is_value raw, ended.0, same, append_assoc),
       subst (λ found. IsField found.0 line) same
-        (parts.0, parts.1, ap (λ raw. name ++ (58 ∷ raw)) parts.2, named.0, parts.3, parts.4, inside parts.0 (trim (front is_value raw)) parts.1 (front is_value raw) parts.2 (front-all is_value raw), parts.5))
+        (parts.0, parts.1, ap (λ raw. name ++ (58 ∷ raw)) parts.2, named.0, parts.3, parts.4,
+          inside parts.0 (trim (front is_value raw)) parts.1 (front is_value raw) parts.2 (front-all is_value raw),
+            parts.5))
   where
     right : (a b : List ℕ) → All is_value (a ++ b) → All is_value b
     right [] _ all = all
@@ -87,19 +104,23 @@ field-explains text others field found =
     left : (a b : List ℕ) → All is_value (a ++ b) → All is_value a
     left [] _ _ = tt
     left (_ ∷ a) b (first, all) = (first, left a b all)
-    inside : (before value after raw : List ℕ) → raw ≡ before ++ (value ++ after) → All is_value raw → All is_value value
-    inside before value after raw is all = left value after (right before (value ++ after) (subst (All is_value) is all))
+    inside : (before value after raw : List ℕ) → raw ≡ before ++ (value ++ after) → All is_value raw
+      → All is_value value
+    inside before value after raw is all =
+        left value after (right before (value ++ after) (subst (All is_value) is all))
 
 -- ---- All fields
 
 field-starts : (field : Field) (line rest : List ℕ) → IsField field line → starts end_of_line (line ++ rest) ≡ false
 field-starts field line rest (before, after, is, name-is, _, _, _, _) = go field.name name-is is
   where
-    go : (name : List ℕ) → Some-of is_token name → line ≡ name ++ (58 ∷ (before ++ (field.value ++ after))) → starts end_of_line (line ++ rest) ≡ false
+    go : (name : List ℕ) → Some-of is_token name → line ≡ name ++ (58 ∷ (before ++ (field.value ++ after)))
+      → starts end_of_line (line ++ rest) ≡ false
     go [] never _ = absurd never
     go (c ∷ name) (token, _) is = grind only (is, token)
 
-pub fields-find : (most : ℕ) (fields : List Field) (text : List ℕ) → length fields < most → AreFields fields text → fields_of most text ≡ some fields
+pub fields-find : (most : ℕ) (fields : List Field) (text : List ℕ) → length fields < most → AreFields fields text
+  → fields_of most text ≡ some fields
 fields-find zero _ _ never _ = absurd (omega only never)
 fields-find (suc most) [] text _ is = ap (fields_of (suc most)) is
 fields-find (suc most) (field ∷ rest) text few (line, others, is, field-is, rest-are) =
@@ -108,24 +129,30 @@ fields-find (suc most) (field ∷ rest) text few (line, others, is, field-is, re
     let kind = field-starts field line (end_of_line ++ others) field-is in
     ap (fields_of (suc most)) is ∙ grind only (kind, first, later)
 
-pub fields-explain : (most : ℕ) (fields : List Field) (text : List ℕ) → fields_of most text ≡ some fields → AreFields fields text
+pub fields-explain : (most : ℕ) (fields : List Field) (text : List ℕ) → fields_of most text ≡ some fields
+  → AreFields fields text
 fields-explain zero _ _ never = absurd (grind only never)
 fields-explain (suc most) fields text found =
     go (starts end_of_line text) refl (field_of text) refl (λ others fields. fields-explain most fields others)
   where
-    empty : (rest : List ℕ) → text ≡ end_of_line ++ rest → fields_of (suc most) text ≡ elim rest [ [] ↦ some [] | _ ∷ _ ↦ none ] → AreFields fields text
-    empty [] is says = let none-left : [] ≡ fields = grind only (says, found) in subst (λ fields. AreFields fields text) none-left is
+    empty : (rest : List ℕ) → text ≡ end_of_line ++ rest
+      → fields_of (suc most) text ≡ elim rest [ [] ↦ some [] | _ ∷ _ ↦ none ] → AreFields fields text
+    empty [] is says = let none-left : [] ≡ fields = grind only (says, found) in
+      subst (λ fields. AreFields fields text) none-left is
     empty (_ ∷ _) _ says = absurd (grind only (says, found))
-    others-are : (field : Field) (others : List ℕ) (rest : Option (List Field)) → fields_of most others ≡ rest → field_of text ≡ some (field, others)
+    others-are : (field : Field) (others : List ℕ) (rest : Option (List Field)) → fields_of most others ≡ rest
+      → field_of text ≡ some (field, others)
         → fields_of (suc most) text ≡ and_then rest (λ rest. some (field ∷ rest))
-        → ((fields : List Field) → fields_of most others ≡ some fields → AreFields fields others) → AreFields fields text
+        → ((fields : List Field) → fields_of most others ≡ some fields → AreFields fields others)
+          → AreFields fields text
     others-are field others none _ _ says _ = absurd (grind only (says, found))
     others-are field others (some rest) later first says before =
         let parts = field-explains text others field first in
         let same : field ∷ rest ≡ fields = grind only (says, found) in
         subst (λ fields. AreFields fields text) same (parts.0, others, parts.1, parts.2, before rest later)
     go : (says : Bool) → starts end_of_line text ≡ says → (first : Option (Field × List ℕ)) → field_of text ≡ first
-        → ((others : List ℕ) (fields : List Field) → fields_of most others ≡ some fields → AreFields fields others) → AreFields fields text
+        → ((others : List ℕ) (fields : List Field) → fields_of most others ≡ some fields → AreFields fields others)
+          → AreFields fields text
     go true says _ _ _ = empty (drop 2 text) (word-parts end_of_line text says) (grind only (says))
     go false says none first _ = absurd (grind only (says, first, found))
     go false says (some (field, others)) first later =
@@ -144,19 +171,27 @@ head-finds head text (others, is, method-is, target-is, fields-are) =
     let after_blank : List ℕ → Option Head = λ from_target.
           if_some (front is_visible from_target) (versioned (behind is_visible from_target) λ newer rest.
             and_then (fields_of (length text) rest) λ fields.
-              some (record { method = head.method; target = front is_visible from_target; newer = newer; fields = fields; })) in
+              some (record { method = head.method; target = front is_visible from_target; newer = newer;
+                fields = fields; })) in
     let long : length head.fields < length text
-          = omega only (fields-long head.fields others fields-are, ap length is, length-append head.method (32 ∷ from_target),
+          = omega only (fields-long head.fields others fields-are, ap length is,
+            length-append head.method (32 ∷ from_target),
               length-append head.target (version head.newer ++ others)) in
     let later = fields-find (length text) head.fields others long fields-are in
-    let method-front = front-is is_token head.method (32 ∷ from_target) (some-all is_token head.method method-is) refl in
-    let method-behind = behind-is is_token head.method (32 ∷ from_target) (some-all is_token head.method method-is) refl in
-    let target-front = front-is is_visible head.target (version head.newer ++ others) (some-all is_visible head.target target-is) refl in
-    let target-behind = behind-is is_visible head.target (version head.newer ++ others) (some-all is_visible head.target target-is) refl in
+    let method-front = front-is is_token head.method (32 ∷ from_target)
+      (some-all is_token head.method method-is) refl in
+    let method-behind = behind-is is_token head.method (32 ∷ from_target)
+      (some-all is_token head.method method-is) refl in
+    let target-front = front-is is_visible head.target (version head.newer ++ others)
+      (some-all is_visible head.target target-is) refl in
+    let target-behind = behind-is is_visible head.target (version head.newer ++ others)
+      (some-all is_visible head.target target-is) refl in
     let there = some-on {A = Head} is_visible head.target (versioned (version head.newer ++ others) λ newer rest.
-          and_then (fields_of (length text) rest) λ fields. some (record { method = head.method; target = head.target; newer = newer; fields = fields; })) target-is in
+          and_then (fields_of (length text) rest) λ fields. some
+            (record { method = head.method; target = head.target; newer = newer; fields = fields; })) target-is in
     let ending : head_of text ≡ after_blank from_target
-          = grind only (is, method-front, method-behind, some-on is_token head.method (after_word [ 32 ] ([ 32 ] ++ from_target) after_blank) method-is,
+          = grind only (is, method-front, method-behind,
+            some-on is_token head.method (after_word [ 32 ] ([ 32 ] ++ from_target) after_blank) method-is,
               word-on [ 32 ] from_target after_blank) in
     ending ∙ (grind only (target-front, target-behind, there) ∙ versions head.newer refl later)
   where
@@ -173,33 +208,47 @@ head-explains head text found =
           and_then (fields_of (length text) rest) λ fields.
             some (record { method = method; target = front is_visible from_target; newer = newer; fields = fields; }) in
     let after_blank : List ℕ → Option Head = λ from_target.
-          if_some (front is_visible from_target) (versioned (behind is_visible from_target) (after_target from_target)) in
-    let method-is = some-off is_token method (after_word [ 32 ] (behind is_token text) after_blank) head (front-all is_token text) found in
+          if_some (front is_visible from_target) (versioned (behind is_visible from_target) (after_target from_target))
+            in
+    let method-is = some-off is_token method (after_word [ 32 ] (behind is_token text) after_blank) head
+      (front-all is_token text) found in
     let blank = word-off [ 32 ] (behind is_token text) after_blank head method-is.1 in
     let from_target = drop 1 (behind is_token text) in
-    let target-is = some-off is_visible (front is_visible from_target) (versioned (behind is_visible from_target) (after_target from_target)) head
+    let target-is = some-off is_visible (front is_visible from_target)
+      (versioned (behind is_visible from_target) (after_target from_target)) head
           (front-all is_visible from_target) blank.1 in
     let start : text ≡ method ++ (32 ∷ (front is_visible from_target ++ behind is_visible from_target))
           = grind only (run-parts is_token text, blank.0, run-parts is_visible from_target) in
-    ending method (front is_visible from_target) (behind is_visible from_target) start method-is.0 target-is.0 target-is.1
+    ending method (front is_visible from_target)
+      (behind is_visible from_target) start method-is.0 target-is.0 target-is.1
   where
-    fields-there : (method target rest behind : List ℕ) (newer : Bool) → text ≡ method ++ (32 ∷ (target ++ (version newer ++ rest))) → Some-of is_token method
+    fields-there : (method target rest behind : List ℕ) (newer : Bool)
+      → text ≡ method ++ (32 ∷ (target ++ (version newer ++ rest))) → Some-of is_token method
         → Some-of is_visible target → (fields : Option (List Field)) → fields_of (length text) rest ≡ fields
-        → and_then fields (λ fields. some (record { method = method; target = target; newer = newer; fields = fields; })) ≡ some head → IsHead head text
+        → and_then fields (λ fields. some (record
+          { method = method; target = target; newer = newer; fields = fields; })) ≡ some head → IsHead head text
     fields-there _ _ _ _ _ _ _ _ none _ never = absurd (grind only never)
     fields-there method target rest _ newer is method-is target-is (some fields) later says =
-        let same : record { method = method; target = target; newer = newer; fields = fields; } ≡ head = grind only says in
-        subst (λ head. IsHead head text) same (rest, is, method-is, target-is, fields-explain (length text) fields rest later)
-    ending : (method target behind : List ℕ) → text ≡ method ++ (32 ∷ (target ++ behind)) → Some-of is_token method → Some-of is_visible target
+        let same : record { method = method; target = target; newer = newer; fields = fields; }
+          ≡ head = grind only says in
+        subst (λ head. IsHead head text) same (rest, is, method-is, target-is,
+          fields-explain (length text) fields rest later)
+    ending : (method target behind : List ℕ) → text ≡ method ++ (32 ∷ (target ++ behind)) → Some-of is_token method
+      → Some-of is_visible target
         → versioned behind (λ newer rest. and_then (fields_of (length text) rest) λ fields.
-            some (record { method = method; target = target; newer = newer; fields = fields; })) ≡ some head → IsHead head text
-    ending method target behind is method-is target-is says = go (starts (version true) behind) refl (starts (version false) behind) refl
+            some (record { method = method; target = target; newer = newer; fields = fields;
+              })) ≡ some head → IsHead head text
+    ending method target behind is method-is target-is says =
+        go (starts (version true) behind) refl (starts (version false) behind) refl
       where
-        go : (new : Bool) → starts (version true) behind ≡ new → (old : Bool) → starts (version false) behind ≡ old → IsHead head text
+        go : (new : Bool) → starts (version true) behind ≡ new → (old : Bool) → starts (version false) behind ≡ old
+          → IsHead head text
         go true new _ _ =
-            fields-there method target (drop 11 behind) behind true (grind only (is, word-parts (version true) behind new)) method-is target-is
+            fields-there method target (drop 11 behind) behind true
+              (grind only (is, word-parts (version true) behind new)) method-is target-is
               (fields_of (length text) (drop 11 behind)) refl (grind only (new, says))
         go false new true old =
-            fields-there method target (drop 11 behind) behind false (grind only (is, word-parts (version false) behind old)) method-is target-is
+            fields-there method target (drop 11 behind) behind false
+              (grind only (is, word-parts (version false) behind old)) method-is target-is
               (fields_of (length text) (drop 11 behind)) refl (grind only (new, old, says))
         go false new false old = absurd (grind only (new, old, says))

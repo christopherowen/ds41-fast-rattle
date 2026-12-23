@@ -20,8 +20,8 @@ pub fn is_line(text: &[u8]) -> bool
     true
 }
 
-/// Adds an event. It has no kind if that is empty. JSON has no line ends, so it may be the text. The original's frames are
-/// `event: KIND`, `data: TEXT` and an empty line.
+/// Adds an event. It has no kind if that is empty. JSON has no line ends, so it may be the text. The original's frames
+/// are `event: KIND`, `data: TEXT` and an empty line.
 #[total]
 pub fn push_event(out: &mut Vec<u8>, kind: &[u8], text: &[u8])
     requires { All in_line kind.now }

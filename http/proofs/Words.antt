@@ -32,7 +32,8 @@ pub run-parts : (is : ℕ → Bool) (text : List ℕ) → text ≡ front is text
 run-parts is [] = refl
 run-parts is (c ∷ rest) = go (is c) refl (run-parts is rest)
   where
-    go : (says : Bool) → is c ≡ says → rest ≡ front is rest ++ behind is rest → c ∷ rest ≡ front is (c ∷ rest) ++ behind is (c ∷ rest)
+    go : (says : Bool) → is c ≡ says → rest ≡ front is rest ++ behind is rest
+      → c ∷ rest ≡ front is (c ∷ rest) ++ behind is (c ∷ rest)
     go true says parts = grind only (says, parts)
     go false says _ = grind only (says)
 
@@ -41,7 +42,8 @@ front-all is [] = tt
 front-all is (c ∷ rest) = go (is c) refl (front-all is rest)
   where
     go : (says : Bool) → is c ≡ says → All is (front is rest) → All is (front is (c ∷ rest))
-    go true says all = let same : front is (c ∷ rest) ≡ c ∷ front is rest = grind only says in subst (All is) (sym same) (says, all)
+    go true says all = let same : front is (c ∷ rest) ≡ c ∷ front is rest = grind only says in
+      subst (All is) (sym same) (says, all)
     go false says _ = let same : front is (c ∷ rest) ≡ [] = grind only says in subst (All is) (sym same) tt
 
 pub behind-ends : (is : ℕ → Bool) (text : List ℕ) (c : ℕ) (rest : List ℕ) → behind is text ≡ c ∷ rest → is c ≡ false
@@ -85,9 +87,11 @@ skip-blanks : (before text : List ℕ) → All is_blank before → behind is_bla
 skip-blanks [] _ _ = refl
 skip-blanks (c ∷ before) text (blank, all) = grind only (blank, skip-blanks before text all)
 
-pub trim-around : (before value after : List ℕ) → All is_blank before → All is_blank after → IsTrimmed value → trim (before ++ (value ++ after)) ≡ value
+pub trim-around : (before value after : List ℕ) → All is_blank before → All is_blank after → IsTrimmed value
+  → trim (before ++ (value ++ after)) ≡ value
 trim-around before [] after some all _ =
-    ap trim_end (skip-blanks before after some ∙ (ap (behind is_blank) (sym (append-nil after)) ∙ skip-blanks after [] all))
+    ap trim_end (skip-blanks before after some
+      ∙ (ap (behind is_blank) (sym (append-nil after)) ∙ skip-blanks after [] all))
 trim-around before (c ∷ value) after some all (solid, same) =
     let kept : behind is_blank ((c ∷ value) ++ after) ≡ (c ∷ value) ++ after = grind only (solid) in
     ap trim_end (skip-blanks before ((c ∷ value) ++ after) some ∙ kept) ∙ (trim_end-gone (c ∷ value) after all ∙ same)
@@ -96,7 +100,8 @@ end-parts : (text : List ℕ) → (after : List ℕ) × (text ≡ trim_end text 
 end-parts [] = ([], refl, tt)
 end-parts (c ∷ rest) = go (trim_end rest) refl (is_blank c) refl (end-parts rest)
   where
-    go : (kept : List ℕ) → trim_end rest ≡ kept → (blank : Bool) → is_blank c ≡ blank → (after : List ℕ) × (rest ≡ trim_end rest ++ after) × All is_blank after
+    go : (kept : List ℕ) → trim_end rest ≡ kept → (blank : Bool) → is_blank c ≡ blank
+      → (after : List ℕ) × (rest ≡ trim_end rest ++ after) × All is_blank after
         → (after : List ℕ) × (c ∷ rest ≡ trim_end (c ∷ rest) ++ after) × All is_blank after
     go [] none true blank (after, is, all) = (c ∷ after, grind only (none, blank, is), (blank, all))
     go [] none false blank (after, is, all) = (after, grind only (none, blank, is), all)
@@ -106,13 +111,15 @@ end-same : (text : List ℕ) → trim_end (trim_end text) ≡ trim_end text
 end-same [] = refl
 end-same (c ∷ rest) = go (trim_end rest) refl (is_blank c) refl (end-same rest)
   where
-    go : (kept : List ℕ) → trim_end rest ≡ kept → (blank : Bool) → is_blank c ≡ blank → trim_end (trim_end rest) ≡ trim_end rest
+    go : (kept : List ℕ) → trim_end rest ≡ kept → (blank : Bool) → is_blank c ≡ blank
+      → trim_end (trim_end rest) ≡ trim_end rest
         → trim_end (trim_end (c ∷ rest)) ≡ trim_end (c ∷ rest)
     go [] none true blank _ = grind only (none, blank)
     go [] none false blank _ = grind only (none, blank)
     go (d ∷ kept) more _ _ same = grind only (more, same)
 
-pub trim-parts : (raw : List ℕ) → (before after : List ℕ) × (raw ≡ before ++ (trim raw ++ after)) × All is_blank before × All is_blank after × IsTrimmed (trim raw)
+pub trim-parts : (raw : List ℕ) → (before after : List ℕ) × (raw ≡ before ++ (trim raw ++ after)) × All is_blank before
+  × All is_blank after × IsTrimmed (trim raw)
 trim-parts raw = go (behind is_blank raw) refl (end-parts (behind is_blank raw))
   where
     trimmed : (solid : List ℕ) → behind is_blank raw ≡ solid → IsTrimmed (trim_end solid)
@@ -126,8 +133,11 @@ trim-parts raw = go (behind is_blank raw) refl (end-parts (behind is_blank raw))
         kept (d ∷ more) is =
             let same : d ≡ c = grind only (is, first) in
             subst IsTrimmed (sym is) (grind only (same, first), sym (ap trim_end is) ∙ (end-same (c ∷ rest) ∙ is))
-    go : (solid : List ℕ) → behind is_blank raw ≡ solid → (after : List ℕ) × (behind is_blank raw ≡ trim raw ++ after) × All is_blank after
-        → (before after : List ℕ) × (raw ≡ before ++ (trim raw ++ after)) × All is_blank before × All is_blank after × IsTrimmed (trim raw)
+    go : (solid : List ℕ) → behind is_blank raw ≡ solid
+      → (after : List ℕ) × (behind is_blank raw ≡ trim raw ++ after) × All is_blank after
+        → (before after : List ℕ) × (raw ≡ before ++ (trim raw ++ after)) × All is_blank before × All is_blank after
+          × IsTrimmed (trim raw)
     go solid is (after, parts, all) =
-        (front is_blank raw, after, run-parts is_blank raw ∙ ap (λ rest. front is_blank raw ++ rest) parts, front-all is_blank raw, all,
+        (front is_blank raw, after, run-parts is_blank raw
+          ∙ ap (λ rest. front is_blank raw ++ rest) parts, front-all is_blank raw, all,
           subst (λ solid. IsTrimmed (trim_end solid)) (sym is) (trimmed solid is))

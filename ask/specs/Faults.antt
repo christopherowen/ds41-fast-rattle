@@ -2,8 +2,8 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.ask.types use
-    Effort, EosGiven, Fault, IgnoreEos, MaxCompletion, MaxTokens, Salt, SaltEmpty, SaltGiven, SaltLong, Seed, Stop, StopMany, StopText, Temperature,
-    TemperatureNumber, TopK, TopP, TopPNumber, WithTopK, WithTopP
+    Effort, EosGiven, Fault, IgnoreEos, MaxCompletion, MaxTokens, Salt, SaltEmpty, SaltGiven, SaltLong, Seed, Stop,
+    StopMany, StopText, Temperature, TemperatureNumber, TopK, TopP, TopPNumber, WithTopK, WithTopP
 from Rattle.http.specs use open_refusal, other_failure
 from Rattle.json.specs use ascii
 from Rattle.json.types use Json

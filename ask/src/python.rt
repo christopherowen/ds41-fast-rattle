@@ -134,7 +134,8 @@ fn push_size(out: &mut Vec<u8>, bits: u64)
 
 /// `python_number`: `repr` of the number that Python reads from a text.
 ///
-/// The text of a number without a point and an exponent stays. So does one with more than 1100 digits, which the original rounds.
+/// The text of a number without a point and an exponent stays. So does one with more than 1100 digits, which the
+/// original rounds.
 #[total]
 pub fn number_text(text: &[u8]) -> Vec<u8>
     ensures { result ≡ python_number text.now }

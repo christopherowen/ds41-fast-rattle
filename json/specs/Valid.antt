@@ -1,4 +1,5 @@
--- The values that a text can mean: strings are UTF-8, numbers are numbers, each name is there once, and nothing is too deep.
+-- The values that a text can mean: strings are UTF-8, numbers are numbers, each name is there once, and nothing is too
+-- deep.
 
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.core.specs.Text.Str use is_utf8
@@ -25,4 +26,6 @@ Whole (suc _) (Truth _) = Unit {0}
 Whole (suc _) (Num number) = IsNumber number
 Whole (suc _) (Str text) = is_utf8 text ≡ true
 Whole (suc levels) (Arr items) = Each (Whole levels) (Json-list-view items)
-Whole (suc levels) (Obj entries) = Each (WholeEntry (Whole levels)) (Entry-list-view entries) × (once (Entry-list-view entries) ≡ Entry-list-view entries)
+Whole (suc levels) (Obj entries) =
+    Each (WholeEntry (Whole levels)) (Entry-list-view entries)
+      × (once (Entry-list-view entries) ≡ Entry-list-view entries)

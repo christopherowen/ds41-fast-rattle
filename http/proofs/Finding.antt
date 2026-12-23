@@ -3,7 +3,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Finding where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.http.specs use
-    after_word, and_then, behind, end_of_line, field_of, fields_of, front, head_of, if_some, is_token, is_value, is_visible, starts, trim, version, versioned
+    after_word, and_then, behind, end_of_line, field_of, fields_of, front, head_of, if_some, is_token, is_value,
+    is_visible, starts, trim, version, versioned
 from Rattle.http.types use Field, Head
 from RattleGenerated.Prelude use Bool, cond, false, true
 from native.List use drop, length
@@ -23,19 +24,24 @@ if-there (_ ∷ _) _ _ = refl
 -- ---- A field
 
 abbrev behind_colon : (name raw : List ℕ) → Option (Field × List ℕ)
-behind_colon name raw = after_word end_of_line (behind is_value raw) λ rest. some (record { name = name; value = trim (front is_value raw); }, rest)
+behind_colon name raw =
+    after_word end_of_line (behind is_value raw) λ rest. some
+      (record { name = name; value = trim (front is_value raw); }, rest)
 
-pub field-none : (text raw : List ℕ) → drop 1 (behind is_token text) ≡ raw → starts end_of_line (behind is_value raw) ≡ false → field_of text ≡ none
+pub field-none : (text raw : List ℕ) → drop 1 (behind is_token text) ≡ raw
+  → starts end_of_line (behind is_value raw) ≡ false → field_of text ≡ none
 field-none text raw is ends =
     let nothing : behind_colon (front is_token text) (drop 1 (behind is_token text)) ≡ none = grind only (is, ends) in
     ap (λ then. if_some (front is_token text) (cond (starts [ 58 ] (behind is_token text)) then none)) nothing
       ∙ if-nothing (front is_token text) (starts [ 58 ] (behind is_token text))
 
 pub field-some : (text raw rest : List ℕ) → ¬ (front is_token text ≡ []) → starts [ 58 ] (behind is_token text) ≡ true
-    → drop 1 (behind is_token text) ≡ raw → starts end_of_line (behind is_value raw) ≡ true → drop 2 (behind is_value raw) ≡ rest
+    → drop 1 (behind is_token text) ≡ raw → starts end_of_line (behind is_value raw) ≡ true
+      → drop 2 (behind is_value raw) ≡ rest
     → field_of text ≡ some (record { name = front is_token text; value = trim (front is_value raw); }, rest)
 field-some text raw rest named colon is ends rest-is =
-    let found : behind_colon (front is_token text) (drop 1 (behind is_token text)) ≡ some (record { name = front is_token text; value = trim (front is_value raw); }, rest)
+    let found : behind_colon (front is_token text) (drop 1 (behind is_token text))
+      ≡ some (record { name = front is_token text; value = trim (front is_value raw); }, rest)
           = grind only (is, ends, rest-is) in
     if-there (front is_token text) (after_word [ 58 ] (behind is_token text) (behind_colon (front is_token text))) named
       ∙ (ap (λ says. cond says (behind_colon (front is_token text) (drop 1 (behind is_token text))) none) colon ∙ found)
@@ -45,47 +51,63 @@ field-some text raw rest named colon is ends rest-is =
 mod _ (text : List ℕ) where
   abbrev with_fields : (target : List ℕ) (newer : Bool) (rest : List ℕ) → Option Head
   with_fields target newer rest =
-      and_then (fields_of (length text) rest) λ fields. some (record { method = front is_token text; target = target; newer = newer; fields = fields; })
+      and_then (fields_of (length text) rest) λ fields. some
+        (record { method = front is_token text; target = target; newer = newer; fields = fields; })
 
   abbrev behind_blank : List ℕ → Option Head
-  behind_blank raw = if_some (front is_visible raw) (versioned (behind is_visible raw) (with_fields (front is_visible raw)))
+  behind_blank raw = if_some (front is_visible raw)
+    (versioned (behind is_visible raw) (with_fields (front is_visible raw)))
 
-  pub head-nothing : (raw : List ℕ) → drop 1 (behind is_token text) ≡ raw → behind_blank raw ≡ none → head_of text ≡ none
+  pub head-nothing : (raw : List ℕ) → drop 1 (behind is_token text) ≡ raw → behind_blank raw ≡ none
+    → head_of text ≡ none
   head-nothing raw is nothing =
-      ap (λ then. if_some (front is_token text) (cond (starts [ 32 ] (behind is_token text)) then none)) (ap behind_blank is ∙ nothing)
+      ap (λ then. if_some (front is_token text) (cond (starts [ 32 ] (behind is_token text)) then none))
+        (ap behind_blank is ∙ nothing)
         ∙ if-nothing (front is_token text) (starts [ 32 ] (behind is_token text))
 
   pub no-target : (raw : List ℕ) → front is_visible raw ≡ [] → behind_blank raw ≡ none
-  no-target raw empty = ap (λ list. if_some list (versioned (behind is_visible raw) (with_fields (front is_visible raw)))) empty
+  no-target raw empty = ap (λ list. if_some list
+    (versioned (behind is_visible raw) (with_fields (front is_visible raw)))) empty
 
-  pub no-version : (raw : List ℕ) → starts (version true) (behind is_visible raw) ≡ false → starts (version false) (behind is_visible raw) ≡ false → behind_blank raw ≡ none
+  pub no-version : (raw : List ℕ) → starts (version true) (behind is_visible raw) ≡ false
+    → starts (version false) (behind is_visible raw) ≡ false → behind_blank raw ≡ none
   no-version raw new old =
-      let nothing : versioned (behind is_visible raw) (with_fields (front is_visible raw)) ≡ cond true none none = grind only (new, old) in
+      let nothing : versioned (behind is_visible raw) (with_fields (front is_visible raw))
+        ≡ cond true none none = grind only (new, old) in
       ap (if_some (front is_visible raw)) nothing ∙ if-nothing (front is_visible raw) true
 
-  pub no-fields : (raw : List ℕ) → fields_of (length text) (drop 11 (behind is_visible raw)) ≡ none → behind_blank raw ≡ none
+  pub no-fields : (raw : List ℕ) → fields_of (length text) (drop 11 (behind is_visible raw)) ≡ none
+    → behind_blank raw ≡ none
   no-fields raw nothing = 
       let same : versioned (behind is_visible raw) (with_fields (front is_visible raw)) ≡ cond true none none
-            = go (starts (version true) (behind is_visible raw)) refl (starts (version false) (behind is_visible raw)) refl in
+            = go (starts (version true) (behind is_visible raw)) refl
+              (starts (version false) (behind is_visible raw)) refl in
       ap (if_some (front is_visible raw)) same ∙ if-nothing (front is_visible raw) true
     where
-      go : (new : Bool) → starts (version true) (behind is_visible raw) ≡ new → (old : Bool) → starts (version false) (behind is_visible raw) ≡ old
+      go : (new : Bool) → starts (version true) (behind is_visible raw) ≡ new → (old : Bool)
+        → starts (version false) (behind is_visible raw) ≡ old
           → versioned (behind is_visible raw) (with_fields (front is_visible raw)) ≡ none
       go true new _ _ = grind only (new, nothing)
       go false new true old = grind only (new, old, nothing)
       go false new false old = grind only (new, old)
 
-  pub head-there : (raw : List ℕ) (newer : Bool) (fields : List Field) → ¬ (front is_token text ≡ []) → starts [ 32 ] (behind is_token text) ≡ true
-      → drop 1 (behind is_token text) ≡ raw → ¬ (front is_visible raw ≡ []) → starts (version true) (behind is_visible raw) ≡ newer
-      → (newer ≡ false → starts (version false) (behind is_visible raw) ≡ true) → fields_of (length text) (drop 11 (behind is_visible raw)) ≡ some fields
-      → head_of text ≡ some (record { method = front is_token text; target = front is_visible raw; newer = newer; fields = fields; })
+  pub head-there : (raw : List ℕ) (newer : Bool) (fields : List Field) → ¬ (front is_token text ≡ [])
+    → starts [ 32 ] (behind is_token text) ≡ true
+      → drop 1 (behind is_token text) ≡ raw → ¬ (front is_visible raw ≡ [])
+        → starts (version true) (behind is_visible raw) ≡ newer
+      → (newer ≡ false → starts (version false) (behind is_visible raw) ≡ true)
+        → fields_of (length text) (drop 11 (behind is_visible raw)) ≡ some fields
+      → head_of text ≡ some (record { method = front is_token text; target = front is_visible raw; newer = newer;
+        fields = fields; })
   head-there raw newer fields named blank is targeted new old fields-are =
       if-there (front is_token text) (after_word [ 32 ] (behind is_token text) behind_blank) named
         ∙ (ap (λ says. cond says (behind_blank (drop 1 (behind is_token text))) none) blank
         ∙ (ap behind_blank is
-        ∙ (if-there (front is_visible raw) (versioned (behind is_visible raw) (with_fields (front is_visible raw))) targeted ∙ go newer refl)))
+        ∙ (if-there (front is_visible raw) (versioned (behind is_visible raw) (with_fields (front is_visible raw)))
+          targeted ∙ go newer refl)))
     where
       go : (says : Bool) → newer ≡ says → versioned (behind is_visible raw) (with_fields (front is_visible raw))
-          ≡ some (record { method = front is_token text; target = front is_visible raw; newer = newer; fields = fields; })
+          ≡ some (record { method = front is_token text; target = front is_visible raw; newer = newer; fields = fields;
+            })
       go true says = grind only (says, new, fields-are)
       go false says = grind only (says, new, old says, fields-are)

@@ -1,7 +1,7 @@
 //! What a request asks for: its parameters, its stop texts, its tools and its messages.
 //!
-//! There are two interfaces. `Open` has the errors and the names of the parameters of `/v1/chat/completions`, and `Other` those
-//! of `/v1/messages`.
+//! There are two interfaces. `Open` has the errors and the names of the parameters of `/v1/chat/completions`, and
+//! `Other` those of `/v1/messages`.
 #![targets("x86_64-linux")]
 #![total(derives)]
 

@@ -6,7 +6,8 @@ from Rattle.decimal.specs use infinite, is_e, is_point, short_of, size_in
 from Rattle.decimal.types use Short, Size
 from Rattle.json.specs use written
 from Rattle.json.types use
-    Arr, Entry, Entry-list, Entry-list-cons, Entry-list-nil, Json, Json-list, Json-list-cons, Json-list-nil, Null, Num, Obj, Str, make
+    Arr, Entry, Entry-list, Entry-list-cons, Entry-list-nil, Json, Json-list, Json-list-cons, Json-list-nil, Null, Num,
+    Obj, Str, make
 from Rattle.json.types use Bool as Truth
 from RattleGenerated.Prelude use None, Some, leb
 from native.Bool use eqb, ltb
@@ -45,7 +46,9 @@ short_text short = laid_out (of_natural short.digits) short.place (short.place +
 
 -- "0.0" and "Infinity"
 abbrev pub size_text : (bits : ℕ) → List ℕ
-size_text bits = cond (eqb bits 0) [ 48, 46, 48 ] (cond (eqb bits infinite) [ 73, 110, 102, 105, 110, 105, 116, 121 ] (short_text (short_of bits)))
+size_text bits =
+    cond (eqb bits 0) [ 48, 46, 48 ] (cond (eqb bits infinite) [ 73, 110, 102, 105, 110, 105, 116, 121 ]
+      (short_text (short_of bits)))
 
 abbrev pub float_text : Size → List ℕ
 float_text size = cond size.negative (45 ∷ size_text size.bits) (size_text size.bits)

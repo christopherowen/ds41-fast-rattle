@@ -2,9 +2,10 @@
 
 ghost {
     from Rattle.ask.specs use
-        IsFloat, allowed, allowed_in, allows, bits_of, effort_by, effort_from, effort_number, effort_of, effort_said, effort_word, eos_of, field_at, field_of, given,
-        in_field, in_field_at, is_on, is_there, open_params, open_rest, options_of, other_effort, other_options, other_params, other_rest, read_or, salt_of, sampling_fault,
-        seed_from, seed_of, thinking_allowed, tokens_from, text_in, tokens_of, top_k_from, top_k_of, unless_null, usual_heat
+        IsFloat, allowed, allowed_in, allows, bits_of, effort_by, effort_from, effort_number, effort_of, effort_said,
+        effort_word, eos_of, field_at, field_of, given, in_field, in_field_at, is_on, is_there, open_params, open_rest,
+        options_of, other_effort, other_options, other_params, other_rest, read_or, salt_of, sampling_fault, seed_from,
+        seed_of, thinking_allowed, tokens_from, text_in, tokens_of, top_k_from, top_k_of, unless_null, usual_heat
 };
 ghost { from Rattle.ask.types use Float };
 
@@ -33,7 +34,10 @@ pub fn field<'a>(value: &'a Json, name: &[u8]) -> Option<&'a Json>
 /// The text of a field that is one.
 #[total]
 pub fn text_in<'a>(value: Option<&'a Json>) -> Option<&'a Vec<u8>>
-    ensures { elim result [ Some text ↦ Some text.now | None ↦ None ] ≡ text_in (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+    ensures {
+        elim result [ Some text ↦ Some text.now | None ↦ None ]
+          ≡ text_in (elim value [ Some value ↦ Some value.now | None ↦ None ])
+    }
 {
     match value {
         Some(Json::Str(text)) => Some(text),
@@ -220,13 +224,15 @@ fn bits_of(both: Both) -> u32
     if both.negative { 2_147_483_648 + both.single } else { both.single }
 }
 
-/// The parameters of `/v1/chat/completions`, or the first thing that is wrong with them. The original is `parse_chat_req_params`.
+/// The parameters of `/v1/chat/completions`, or the first thing that is wrong with them. The original is
+/// `parse_chat_req_params`.
 ///
 /// The contract names what the two fields say as numbers, and gives the rest as a function of them and of the request.
 #[total]
 pub fn open_params(root: &Json) -> Result<Params, Fault>
     ensures {
-        (temperature top_p : Float) × IsFloat (field_of "temperature" root.now) temperature × IsFloat (field_of "top_p" root.now) top_p
+        (temperature top_p : Float) × IsFloat (field_of "temperature" root.now) temperature
+            × IsFloat (field_of "top_p" root.now) top_p
           × (result ≡ open_params temperature top_p root.now)
     }
 {
@@ -265,15 +271,24 @@ pub fn open_params(root: &Json) -> Result<Params, Fault>
 #[total]
 pub fn completion_params(root: &Json) -> Result<Params, Fault>
     ensures {
-        (temperature top_p : Float) × IsFloat (field_of "temperature" root.now) temperature × IsFloat (field_of "top_p" root.now) top_p
+        (temperature top_p : Float) × IsFloat (field_of "temperature" root.now) temperature
+            × IsFloat (field_of "top_p" root.now) top_p
           × (result ≡ elim (open_params temperature top_p root.now) [
               | Err fault ↦ Err fault
-              | Ok it ↦ Ok (record { seed = it.seed; temperature = it.temperature; top_p = it.top_p; top_k = it.top_k; max_tokens = it.max_tokens; effort = 0; })
+              | Ok it ↦ Ok (record { seed = it.seed; temperature = it.temperature; top_p = it.top_p; top_k = it.top_k;
+                max_tokens = it.max_tokens; effort = 0; })
             ])
     }
 {
     let it = open_params(root)?;
-    Ok(Params { seed: it.seed, temperature: it.temperature, top_p: it.top_p, top_k: it.top_k, max_tokens: it.max_tokens, effort: 0 })
+    Ok(Params {
+        seed: it.seed,
+        temperature: it.temperature,
+        top_p: it.top_p,
+        top_k: it.top_k,
+        max_tokens: it.max_tokens,
+        effort: 0,
+    })
 }
 
 #[total]
@@ -361,12 +376,15 @@ fn other_effort(budget: Float, root: &Json) -> u32
     effort_said(effort_by(budget), in_field(b"effort", field(root, b"output_config")))
 }
 
-/// The parameters of `/v1/messages`, or the first thing that is wrong with them. The original is `parse_anthropic_req_params`.
+/// The parameters of `/v1/messages`, or the first thing that is wrong with them. The original is
+/// `parse_anthropic_req_params`.
 #[total]
 pub fn other_params(root: &Json) -> Result<Params, Fault>
     ensures {
-        (temperature top_p budget : Float) × IsFloat (field_of "temperature" root.now) temperature × IsFloat (field_of "top_p" root.now) top_p
-          × IsFloat (in_field "budget_tokens" (field_of "thinking" root.now)) budget × (result ≡ other_params temperature top_p budget root.now)
+        (temperature top_p budget : Float) × IsFloat (field_of "temperature" root.now) temperature
+            × IsFloat (field_of "top_p" root.now) top_p
+          × IsFloat (in_field "budget_tokens" (field_of "thinking" root.now)) budget
+            × (result ≡ other_params temperature top_p budget root.now)
     }
 {
     let temperature = float_of(field(root, b"temperature"));
@@ -382,7 +400,11 @@ pub fn other_params(root: &Json) -> Result<Params, Fault>
     let Some(k) = top_k_of(given(root, b"top_k")) else {
         return Err(Fault::TopK);
     };
-    let usual = if p.negative || p.double < ONE || k > 0 { Both { negative: false, double: 0, single: 0 } } else { float_one };
+    let usual = if p.negative || p.double < ONE || k > 0 {
+        Both { negative: false, double: 0, single: 0 }
+    } else {
+        float_one
+    };
     let Some(t) = read_or(usual, temperature) else {
         return Err(Fault::TemperatureNumber);
     };
@@ -392,7 +414,8 @@ pub fn other_params(root: &Json) -> Result<Params, Fault>
     let Some(seed) = seed_of(given(root, b"seed")) else {
         return Err(Fault::Seed);
     };
-    Ok(Params { seed, temperature: bits_of(t), top_p: p.single, top_k: k, max_tokens, effort: other_effort(budget, root) })
+    let effort = other_effort(budget, root);
+    Ok(Params { seed, temperature: bits_of(t), top_p: p.single, top_k: k, max_tokens, effort })
 }
 
 #[total]
@@ -437,7 +460,8 @@ pub fn options_of(root: &Json) -> Result<Options, Fault>
     Ok(Options { salt, ignore_eos })
 }
 
-/// What of them the other interface was given, which has none. The original is `reject_unsupported_anthropic_submit_opts`.
+/// What of them the other interface was given, which has none. The original is
+/// `reject_unsupported_anthropic_submit_opts`.
 #[total]
 pub fn other_options(root: &Json) -> Option<Fault>
     ensures { result ≡ other_options root.now }

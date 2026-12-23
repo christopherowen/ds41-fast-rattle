@@ -1,9 +1,12 @@
 //! What a request is for, and whether it may come in by the host that it names.
 //!
-//! A page in a browser may send requests to this machine under a name of its own. So a request that changes something has to
-//! name this machine, if the server isn't open to others.
+//! A page in a browser may send requests to this machine under a name of its own. So a request that changes something
+//! has to name this machine, if the server isn't open to others.
 
-ghost { from Rattle.http.specs use access_of, at_most, behind, front, is_local, is_loopback, is_octet, is_port, isnt, needs_host, octets, path_of };
+ghost {
+    from Rattle.http.specs use
+        access_of, at_most, behind, front, is_local, is_loopback, is_octet, is_port, isnt, needs_host, octets, path_of
+};
 
 use crate::bytes::{is_named, is_same, stands_at};
 use crate::framing::{read_length, values_of};
@@ -96,8 +99,8 @@ fn is_port(text: &[u8]) -> bool
     at_most(65535, &text[1..text.len()])
 }
 
-/// If a `Host` names this machine: `localhost`, `[::1]` or an address that begins with 127, with a port or without. The original
-/// is `loopback_host`.
+/// If a `Host` names this machine: `localhost`, `[::1]` or an address that begins with 127, with a port or without. The
+/// original is `loopback_host`.
 #[total]
 pub fn is_loopback(host: &[u8]) -> bool
     ensures { result ≡ is_loopback host.now }

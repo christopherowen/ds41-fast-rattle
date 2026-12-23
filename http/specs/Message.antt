@@ -22,7 +22,8 @@ hex_of earlier (c ∷ rest) = hex_of (earlier * 16 + hex_value c) rest
 -- Behind a size: blanks, and perhaps a `;` and anything but control characters.
 abbrev pub IsExtension : List ℕ → Type 0
 IsExtension text =
-    (blanks more : List ℕ) × (text ≡ blanks ++ more) × All is_blank blanks × ((more ≡ []) ⊎ ((rest : List ℕ) × (more ≡ 59 ∷ rest) × All is_value rest))
+    (blanks more : List ℕ) × (text ≡ blanks ++ more) × All is_blank blanks
+      × ((more ≡ []) ⊎ ((rest : List ℕ) × (more ≡ 59 ∷ rest) × All is_value rest))
 
 pub record Chunk : Type 0 where
   pub digits : List ℕ
@@ -34,7 +35,8 @@ size_line digits extension = digits ++ (extension ++ end_of_line)
 
 abbrev pub IsChunk : Chunk → Type 0
 IsChunk chunk =
-    Some-of is_hex chunk.digits × IsExtension chunk.extension × (hex_of 0 chunk.digits ≡ length chunk.bytes) × (0 < length chunk.bytes)
+    Some-of is_hex chunk.digits × IsExtension chunk.extension × (hex_of 0 chunk.digits ≡ length chunk.bytes)
+      × (0 < length chunk.bytes)
 
 abbrev pub AreChunks : List Chunk → Type 0
 AreChunks [] = Unit {0}
@@ -42,7 +44,8 @@ AreChunks (chunk ∷ rest) = IsChunk chunk × AreChunks rest
 
 abbrev pub chunks_text : List Chunk → List ℕ
 chunks_text [] = []
-chunks_text (chunk ∷ rest) = size_line chunk.digits chunk.extension ++ (chunk.bytes ++ (end_of_line ++ chunks_text rest))
+chunks_text (chunk ∷ rest) =
+    size_line chunk.digits chunk.extension ++ (chunk.bytes ++ (end_of_line ++ chunks_text rest))
 
 abbrev pub chunks_data : List Chunk → List ℕ
 chunks_data [] = []
@@ -62,7 +65,8 @@ abbrev pub IsChunked : (text body : List ℕ) → Type 0
 IsChunked text body =
     (chunks : List Chunk) × (digits extension : List ℕ) × (trailers : List (List ℕ))
       × (text ≡ chunks_text chunks ++ (size_line digits extension ++ (trailers_text trailers ++ end_of_line)))
-      × AreChunks chunks × Some-of is_hex digits × (hex_of 0 digits ≡ 0) × IsExtension extension × AreTrailers trailers × (body ≡ chunks_data chunks)
+      × AreChunks chunks × Some-of is_hex digits × (hex_of 0 digits ≡ 0) × IsExtension extension × AreTrailers trailers
+        × (body ≡ chunks_data chunks)
 
 abbrev pub IsBody : Framing → (text body : List ℕ) → Type 0
 IsBody (Length n) text body = (text ≡ body) × (length body ≡ n)
@@ -71,7 +75,8 @@ IsBody Chunked text body = IsChunked text body
 -- These bytes and no others are a request with this head and this body.
 abbrev pub IsRequest : (bytes : List ℕ) → Head → (body : List ℕ) → Type 0
 IsRequest bytes head body =
-    (head_text rest : List ℕ) × (framing : Framing) × (bytes ≡ head_text ++ rest) × IsHead head head_text × (framing_of head.fields ≡ Ok framing)
+    (head_text rest : List ℕ) × (framing : Framing) × (bytes ≡ head_text ++ rest) × IsHead head head_text
+      × (framing_of head.fields ≡ Ok framing)
       × IsBody framing rest body
 
 -- ---- Requests that aren't too long
@@ -89,10 +94,12 @@ ShortTrailers (line ∷ rest) = (length line ≤ longest_trailer) × ShortTraile
 abbrev pub ShortBody : (most : ℕ) (framing : Framing) (text body : List ℕ) → IsBody framing text body → Type 0
 ShortBody _ (Length _) _ _ _ = Unit {0}
 ShortBody most Chunked text body (chunks, digits, extension, trailers, _, _, _, _, _, _, _) =
-    (length text ≤ length body + max most 4096) × ShortChunks chunks × (length digits + length extension ≤ longest_size) × ShortTrailers trailers
+    (length text ≤ length body + max most 4096) × ShortChunks chunks × (length digits + length extension ≤ longest_size)
+      × ShortTrailers trailers
 
 abbrev pub Fits : (most : ℕ) (bytes : List ℕ) (head : Head) (body : List ℕ) → IsRequest bytes head body → Type 0
-Fits most _ _ body (head_text, rest, framing, _, _, _, is) = (length head_text + length body ≤ most) × ShortBody most framing rest body is
+Fits most _ _ body (head_text, rest, framing, _, _, _, is) =
+    (length head_text + length body ≤ most) × ShortBody most framing rest body is
 
 -- The head and the body are UTF-8.
 abbrev pub IsText : (bytes : List ℕ) (head : Head) (body : List ℕ) → IsRequest bytes head body → Type 0
@@ -109,6 +116,7 @@ Explained self result =
 -- Every request that isn't too long is found, and its end too, whatever comes after it.
 abbrev pub Complete : Reader → Result Request Why → Type 0
 Complete self result =
-    (bytes rest : List ℕ) (head : Head) (body : List ℕ) (is : IsRequest bytes head body) → Fits self.most bytes head body is → IsText bytes head body is
+    (bytes rest : List ℕ) (head : Head) (body : List ℕ) (is : IsRequest bytes head body)
+      → Fits self.most bytes head body is → IsText bytes head body is
       → self ≡ run (fresh self.most) (bytes ++ rest)
       → (result ≡ Ok (record { head = head; body = body; })) × (taken (fresh self.most) (bytes ++ rest) ≡ length bytes)

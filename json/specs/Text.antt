@@ -5,8 +5,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌
 from Prim.Native.String use String
 from Rattle.core.specs.Numbers.Decimal use of_natural
 from Rattle.json.types use
-    BadLow, Colon, Control, Digit, End, Entries, Escape, Hex, Items, Literal, NoLow, NotUtf8, OpenEscape, OpenString, Quote, Scalar, Token,
-    TooDeep, Trailing, Wrong
+    BadLow, Colon, Control, Digit, End, Entries, Escape, Hex, Items, Literal, NoLow, NotUtf8, OpenEscape, OpenString,
+    Quote, Scalar, Token, TooDeep, Trailing, Wrong
 from native.Bool use ltb
 from native.List use drop, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌
@@ -45,8 +45,10 @@ message _ NoLow = ascii "missing low surrogate"
 message _ BadLow = ascii "invalid low surrogate"
 message _ Scalar = ascii "invalid Unicode escape"
 message _ OpenEscape = ascii "unterminated escape"
-message text (Escape left) = ascii "invalid JSON escape '\\" ++ (first_character (drop (length text - left) text) ++ [ 39 ])
-message _ (Control c) = ascii "unescaped control character U+00" ++ (hex_large (c / 16) ∷ (hex_large (c % 16) ∷ ascii " in JSON string"))
+message text (Escape left) =
+    ascii "invalid JSON escape '\\" ++ (first_character (drop (length text - left) text) ++ [ 39 ])
+message _ (Control c) =
+    ascii "unescaped control character U+00" ++ (hex_large (c / 16) ∷ (hex_large (c % 16) ∷ ascii " in JSON string"))
 message _ OpenString = ascii "unterminated JSON string"
 message _ NotUtf8 = ascii "a JSON string has to be UTF-8"
 message _ Items = ascii "expected ',' or ']' in JSON array"

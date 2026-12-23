@@ -6,13 +6,14 @@ from std.Bool use cond
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
--- The least number above 0 is 2 ^ -`low`. `hidden` is 2 to the number of bits below the exponent, and `ones` is the exponent of
--- infinity. The bits of a number without its sign, taken as an integer, are in the order of the numbers.
+-- The least number above 0 is 2 ^ -`low`. `hidden` is 2 to the number of bits below the exponent, and `ones` is the
+-- exponent of infinity. The bits of a number without its sign, taken as an integer, are in the order of the numbers.
 mod _ (hidden low ones : ℕ) where
   abbrev pub infinity : ℕ
   infinity = ones * hidden
 
-  -- What bits stand for, in units of the least number above 0. For infinity it is what would come after the largest number.
+  -- What bits stand for, in units of the least number above 0. For infinity it is what would come after the largest
+  -- number.
   abbrev pub units : (bits : ℕ) → ℕ
   units bits = cond (ltb bits hidden) bits ((hidden + bits % hidden) * 2 ^ (bits / hidden - 1))
 
@@ -29,6 +30,7 @@ mod _ (hidden low ones : ℕ) where
   abbrev pub Below : (num den bits : ℕ) → Type 0
   Below num den bits = 2 * scaled num + bits % 2 ≤ (units bits + units (suc bits)) * den
 
-  -- No float is nearer to `num / den`. Beyond the middle of the largest number and what would come next, it is infinity.
+  -- No float is nearer to `num / den`. Beyond the middle of the largest number and what would come next, it is
+  -- infinity.
   abbrev pub IsNearest : (num den bits : ℕ) → Type 0
   IsNearest num den bits = (bits ≤ infinity) × Above num den bits × ((bits ≡ infinity) ⊎ Below num den bits)

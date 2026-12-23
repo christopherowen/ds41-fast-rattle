@@ -6,7 +6,8 @@ from Rattle.core.specs.Lemmas.Numbers.Decimal use value_grows
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.core.specs.Numbers.Decimal use value_after
 from Rattle.decimal.specs use
-    begins, behind, drop_one, front, if_over, if_some, is_digit, is_e, is_minus, is_point, is_sign, number, with_exponent, with_fraction
+    begins, behind, drop_one, front, if_over, if_some, is_digit, is_e, is_minus, is_point, is_sign, number,
+    with_exponent, with_fraction
 from RattleGenerated.Prelude use Bool, Some, cond, false, true, ◌||◌
 from native.Bool use eqb
 from native.List use drop, drop-drop, get_elem?, length, take
@@ -26,7 +27,8 @@ pub over-off : {A : Type 0} (list : List ℕ) (then : Option A) → 0 < length l
 over-off [] _ never = absurd (omega only never)
 over-off (_ ∷ _) _ _ = refl
 
-pub take-more : (list : List ℕ) (at : ℕ) (x : ℕ) → get_elem? list at ≡ Some x → take (suc at) list ≡ take at list ++ [ x ]
+pub take-more : (list : List ℕ) (at : ℕ) (x : ℕ) → get_elem? list at ≡ Some x
+  → take (suc at) list ≡ take at list ++ [ x ]
 take-more [] _ _ never = absurd (grind only never)
 take-more (_ ∷ _) zero _ is = grind only is
 take-more (y ∷ rest) (suc at) x is = ap (λ list. y ∷ list) (take-more rest at x is)
@@ -34,24 +36,30 @@ take-more (y ∷ rest) (suc at) x is = ap (λ list. y ∷ list) (take-more rest 
 pub get-behind : (list : List ℕ) (from at : ℕ) → from ≤ at → get_elem? (drop from list) (at - from) ≡ get_elem? list at
 get-behind list zero at _ = ap (get_elem? list) (omega only)
 get-behind [] (suc from) (suc at) _ = refl
-get-behind (x ∷ rest) (suc from) (suc at) more = ap (get_elem? (drop from rest)) (omega only) ∙ get-behind rest from at (omega only more)
+get-behind (x ∷ rest) (suc from) (suc at) more =
+    ap (get_elem? (drop from rest)) (omega only) ∙ get-behind rest from at (omega only more)
 get-behind _ (suc _) zero never = absurd (omega only never)
 
 pub digits-next : (text : List ℕ) (at end x : ℕ) → at ≤ end → get_elem? text end ≡ Some x → is_digit x ≡ true
-    → take (suc end - at) (drop at text) ++ front (drop (suc end) text) ≡ take (end - at) (drop at text) ++ front (drop end text)
+    → take (suc end - at) (drop at text) ++ front (drop (suc end) text)
+      ≡ take (end - at) (drop at text) ++ front (drop end text)
 digits-next text at end x more is digit =
-    let count : take (suc end - at) (drop at text) ≡ take (suc (end - at)) (drop at text) = (let same : suc end - at ≡ suc (end - at) = omega only (more) in ap (λ n. take n (drop at text)) same) in
+    let count : take (suc end - at) (drop at text)
+      ≡ take (suc (end - at)) (drop at text) =
+          (let same : suc end - at ≡ suc (end - at) = omega only (more) in ap (λ n. take n (drop at text)) same) in
     let one = take-more (drop at text) (end - at) x (get-behind text at end more ∙ is) in
     let next : front (drop end text) ≡ x ∷ front (drop (suc end) text) = grind only (drop_next text end, is, digit) in
     grind only (count, one, next, append_assoc (take (end - at) (drop at text)) [ x ] (front (drop (suc end) text)))
 
 -- Once a value is `most` or more, it stays there.
-pub capped : (value digit : ℕ) (rest : List ℕ) (most : ℕ) → most < value → min (value_after most rest) most ≡ min (value_after value rest) most
+pub capped : (value digit : ℕ) (rest : List ℕ) (most : ℕ) → most < value
+  → min (value_after most rest) most ≡ min (value_after value rest) most
 capped value digit rest most more = omega only (value_grows most rest, value_grows value rest, more)
 
 -- ---- What follows is skipped, or not
 
-pub one-dropped : (is : ℕ → Bool) (text : List ℕ) (at : ℕ) → drop_one is (drop at text) ≡ cond (begins is (drop at text)) (drop (suc at) text) (drop at text)
+pub one-dropped : (is : ℕ → Bool) (text : List ℕ) (at : ℕ)
+  → drop_one is (drop at text) ≡ cond (begins is (drop at text)) (drop (suc at) text) (drop at text)
 one-dropped is [] zero = refl
 one-dropped is [] (suc at) = refl
 one-dropped is (c ∷ rest) zero = refl
@@ -63,17 +71,23 @@ sign-begins (c ∷ _) = grind only
 
 -- ---- The exponent
 
-pub exponent-on : (negative : Bool) (digits : List ℕ) (places e : ℕ) (rest signed : List ℕ) → is_e e ≡ true → drop_one is_sign rest ≡ signed
+pub exponent-on : (negative : Bool) (digits : List ℕ) (places e : ℕ) (rest signed : List ℕ) → is_e e ≡ true
+  → drop_one is_sign rest ≡ signed
     → 0 < length (front signed) → behind signed ≡ []
     → with_exponent negative digits places (e ∷ rest)
-      ≡ some (record { negative = negative; digits = digits; places = places; falls = begins is_minus rest; exponent = value_after 0 (front signed); })
-exponent-on negative digits places e rest signed letter is some-there over = grind only (letter, is, over, some-on (front signed) _ some-there)
+      ≡ some (record { negative = negative; digits = digits; places = places; falls = begins is_minus rest;
+        exponent = value_after 0 (front signed); })
+exponent-on negative digits places e rest signed letter is some-there over =
+    grind only (letter, is, over, some-on (front signed) _ some-there)
 
-pub exponent-none : (negative : Bool) (digits : List ℕ) (places e : ℕ) (rest signed : List ℕ) → is_e e ≡ true → drop_one is_sign rest ≡ signed
+pub exponent-none : (negative : Bool) (digits : List ℕ) (places e : ℕ) (rest signed : List ℕ) → is_e e ≡ true
+  → drop_one is_sign rest ≡ signed
     → length (front signed) ≡ 0 → with_exponent negative digits places (e ∷ rest) ≡ none
-exponent-none negative digits places e rest signed letter is off = grind only (letter, is, some-off (front signed) _ off)
+exponent-none negative digits places e rest signed letter is off =
+    grind only (letter, is, some-off (front signed) _ off)
 
-pub exponent-more : (negative : Bool) (digits : List ℕ) (places e : ℕ) (rest signed : List ℕ) → is_e e ≡ true → drop_one is_sign rest ≡ signed
+pub exponent-more : (negative : Bool) (digits : List ℕ) (places e : ℕ) (rest signed : List ℕ) → is_e e ≡ true
+  → drop_one is_sign rest ≡ signed
     → 0 < length (behind signed) → with_exponent negative digits places (e ∷ rest) ≡ none
 exponent-more negative digits places e rest signed letter is more = go (front signed) refl
   where
@@ -83,13 +97,15 @@ exponent-more negative digits places e rest signed letter is more = go (front si
 
 -- ---- The fraction
 
-pub fraction-none : (negative : Bool) (whole rest : List ℕ) → begins is_point rest ≡ false → with_fraction negative whole rest ≡ with_exponent negative whole 0 rest
+pub fraction-none : (negative : Bool) (whole rest : List ℕ) → begins is_point rest ≡ false
+  → with_fraction negative whole rest ≡ with_exponent negative whole 0 rest
 fraction-none negative whole [] _ = refl
 fraction-none negative whole (c ∷ rest) off = grind only (off)
 
 pub fraction-on : (negative : Bool) (whole text : List ℕ) (at : ℕ) → begins is_point (drop at text) ≡ true
     → with_fraction negative whole (drop at text)
-      ≡ if_some (front (drop (suc at) text)) (with_exponent negative (whole ++ front (drop (suc at) text)) (length (front (drop (suc at) text))) (behind (drop (suc at) text)))
+      ≡ if_some (front (drop (suc at) text)) (with_exponent negative (whole ++ front (drop (suc at) text))
+        (length (front (drop (suc at) text))) (behind (drop (suc at) text)))
 fraction-on negative whole [] zero off = absurd (grind only off)
 fraction-on negative whole [] (suc _) off = absurd (grind only off)
 fraction-on negative whole (c ∷ rest) zero is = grind only (is)

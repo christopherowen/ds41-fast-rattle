@@ -5,9 +5,10 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Numbers.Decimal use is_numeral
 from Rattle.core.specs.Numbers.Decimal use AreDigits, IsNumeral, of_natural, value_after
 from Rattle.http.specs use
-    All, AreFields, Event, Heard, IsAnswer, IsStreamHead, IsTrimmed, Listener, Some-of, answer, answer_fields, all_digits, dispatched, endless,
-    end_of_line, event_text, field, fields_text, framing_of, hear, hear_one, in_line, is_blank, is_token, is_value, keepalive, kind_line, length_of, line_told,
-    one, open_failure, other_failure, quiet, status_line, stream_fields, stream_head, trim_end, two, without_last
+    All, AreFields, Event, Heard, IsAnswer, IsStreamHead, IsTrimmed, Listener, Some-of, answer, answer_fields,
+    all_digits, dispatched, endless, end_of_line, event_text, field, fields_text, framing_of, hear, hear_one, in_line,
+    is_blank, is_token, is_value, keepalive, kind_line, length_of, line_told, one, open_failure, other_failure, quiet,
+    status_line, stream_fields, stream_head, trim_end, two, without_last
 from Rattle.json.specs use ascii, escape, escapes, quote, written, written_entries, written_entry
 from Rattle.json.types use Entry, Entry-list, Entry-list-cons, Entry-list-nil, Json, Obj, Str, make
 from Rattle.http.types use Bare, EventStream, Field, JsonText, Kind, Length, PlainText, Status
@@ -76,7 +77,9 @@ length-found n small = go (of_natural n) (is_numeral n)
     go (c ∷ rest) (_, digits, value) = grind only (digits-all (c ∷ rest) digits, value, small)
 
 size-fine : (n : ℕ) → Fine (record { name = ascii "Content-Length"; value = of_natural n; })
-size-fine n = let is = is_numeral n in (by-every is_token (ascii "Content-Length") refl, digits-value (of_natural n) is.1, digits-trimmed (of_natural n) is.1)
+size-fine n =
+    let is = is_numeral n in (by-every is_token (ascii "Content-Length") refl, digits-value (of_natural n) is.1,
+      digits-trimmed (of_natural n) is.1)
 
 close-fine : Fine (field "Connection" "close")
 close-fine = (by-every is_token (ascii "Connection") refl, by-every is_value (ascii "close") refl, (refl, refl))
@@ -88,9 +91,11 @@ events-fine =
 
 answer-fine : (kind : Kind) (n : ℕ) → AreFine (answer_fields kind n)
 answer-fine JsonText n =
-    ((by-every is_token (ascii "Content-Type") refl, by-every is_value (ascii "application/json") refl, (refl, refl)), (size-fine n, (close-fine, tt)))
+    ((by-every is_token (ascii "Content-Type") refl, by-every is_value (ascii "application/json") refl, (refl, refl)),
+      (size-fine n, (close-fine, tt)))
 answer-fine PlainText n =
-    ((by-every is_token (ascii "Content-Type") refl, by-every is_value (ascii "text/plain") refl, (refl, refl)), (size-fine n, (close-fine, tt)))
+    ((by-every is_token (ascii "Content-Type") refl, by-every is_value (ascii "text/plain") refl, (refl, refl)),
+      (size-fine n, (close-fine, tt)))
 answer-fine EventStream n = (events-fine.0, (events-fine.1.0, (size-fine n, (close-fine, tt))))
 answer-fine Bare n = (size-fine n, (close-fine, tt))
 
@@ -100,16 +105,19 @@ answer-framed PlainText n small = grind only (length-found n small)
 answer-framed EventStream n small = grind only (length-found n small)
 answer-framed Bare n small = grind only (length-found n small)
 
-pub answer-read : (status : Status) (kind : Kind) (body : List ℕ) → length body ≤ endless → IsAnswer (answer status kind body) status kind body
+pub answer-read : (status : Status) (kind : Kind) (body : List ℕ) → length body ≤ endless
+  → IsAnswer (answer status kind body) status kind body
 answer-read status kind body small =
-    (fields_text (answer_fields kind (length body)), refl, fields-are (answer_fields kind (length body)) (answer-fine kind (length body)),
+    (fields_text (answer_fields kind (length body)), refl,
+      fields-are (answer_fields kind (length body)) (answer-fine kind (length body)),
       answer-framed kind (length body) small)
 
 pub stream-read : IsStreamHead stream_head
 stream-read =
     (fields_text stream_fields, refl, fields-are stream_fields
       (events-fine.0, (events-fine.1.0,
-        ((by-every is_token (ascii "X-Accel-Buffering") refl, by-every is_value (ascii "no") refl, (refl, refl)), (close-fine, tt)))))
+        ((by-every is_token (ascii "X-Accel-Buffering") refl, by-every is_value (ascii "no") refl, (refl, refl)),
+          (close-fine, tt)))))
 
 -- ---- Events
 
@@ -125,11 +133,14 @@ letter-heard : (line kind text : List ℕ) (events : List Event) (c : ℕ) → i
 letter-heard line kind text events c is = grind only (is)
 
 line-heard : (before line kind text : List ℕ) (events : List Event) → All in_line line
-    → hear (at-line before kind text events) (line ++ [ 10 ]) ≡ line_told (at-line (before ++ line) kind text events) (before ++ line)
-line-heard before [] kind text events _ = ap (λ line. line_told (at-line line kind text events) line) (sym (append-nil before))
+    → hear (at-line before kind text events) (line ++ [ 10 ])
+      ≡ line_told (at-line (before ++ line) kind text events) (before ++ line)
+line-heard before [] kind text events _ =
+    ap (λ line. line_told (at-line line kind text events) line) (sym (append-nil before))
 line-heard before (c ∷ line) kind text events (is, all) =
     ap (λ listener. hear listener (line ++ [ 10 ])) (letter-heard before kind text events c is)
-      ∙ (line-heard (before ++ [ c ]) line kind text events all ∙ ap (λ line. line_told (at-line line kind text events) line) (append_assoc before [ c ] line))
+      ∙ (line-heard (before ++ [ c ]) line kind text events all
+        ∙ ap (λ line. line_told (at-line line kind text events) line) (append_assoc before [ c ] line))
 
 last-gone : (text : List ℕ) → without_last (text ++ [ 10 ]) ≡ text
 last-gone [] = refl
@@ -141,15 +152,20 @@ joined-lines _ [] _ _ all = all
 joined-lines is (_ ∷ a) b (first, rest) all = (first, joined-lines is a b rest all)
 
 data-heard : (kind text : List ℕ) (events : List Event) → All in_line text
-    → hear (at-line [] kind [] events) (ascii "data: " ++ (text ++ (10 ∷ [ 10 ]))) ≡ quiet (events ++ [ record { kind = kind; text = text; } ])
+    → hear (at-line [] kind [] events) (ascii "data: " ++ (text ++ (10 ∷ [ 10 ])))
+      ≡ quiet (events ++ [ record { kind = kind; text = text; } ])
 data-heard kind text events all =
     let whole : ascii "data: " ++ (text ++ (10 ∷ [ 10 ])) ≡ ((ascii "data: " ++ text) ++ [ 10 ]) ++ [ 10 ]
-          = sym (append_assoc (ascii "data: " ++ text) [ 10 ] [ 10 ] ∙ append_assoc (ascii "data: ") text (10 ∷ [ 10 ])) in
-    let first : hear (at-line [] kind [] events) ((ascii "data: " ++ text) ++ [ 10 ]) ≡ at-line [] kind (text ++ [ 10 ]) events
-          = line-heard [] (ascii "data: " ++ text) kind [] events (joined-lines in_line (ascii "data: ") text (by-every in_line (ascii "data: ") refl) all) in
+          = sym (append_assoc (ascii "data: " ++ text) [ 10 ] [ 10 ] ∙ append_assoc (ascii "data: ") text (10 ∷ [ 10 ]))
+            in
+    let first : hear (at-line [] kind [] events) ((ascii "data: " ++ text) ++ [ 10 ])
+      ≡ at-line [] kind (text ++ [ 10 ]) events
+          = line-heard [] (ascii "data: " ++ text) kind [] events
+            (joined-lines in_line (ascii "data: ") text (by-every in_line (ascii "data: ") refl) all) in
     ap (hear (at-line [] kind [] events)) whole
       ∙ (hear-append (at-line [] kind [] events) ((ascii "data: " ++ text) ++ [ 10 ]) [ 10 ]
-      ∙ (ap (λ listener. hear listener [ 10 ]) first ∙ (ended text ∙ ap (λ text. quiet (events ++ [ record { kind = kind; text = text; } ])) (last-gone text))))
+      ∙ (ap (λ listener. hear listener [ 10 ]) first
+        ∙ (ended text ∙ ap (λ text. quiet (events ++ [ record { kind = kind; text = text; } ])) (last-gone text))))
   where
     ended : (text : List ℕ) → dispatched (at-line [] kind (text ++ [ 10 ]) events) (text ++ [ 10 ])
         ≡ quiet (events ++ [ record { kind = kind; text = without_last (text ++ [ 10 ]); } ])
@@ -157,26 +173,33 @@ data-heard kind text events all =
     ended (_ ∷ _) = refl
 
 one-heard : (kind text : List ℕ) (events : List Event) → All in_line kind → All in_line text
-    → hear (quiet events) (event_text (record { kind = kind; text = text; })) ≡ quiet (events ++ [ record { kind = kind; text = text; } ])
+    → hear (quiet events) (event_text (record { kind = kind; text = text; }))
+      ≡ quiet (events ++ [ record { kind = kind; text = text; } ])
 one-heard [] text events _ all = data-heard [] text events all
 one-heard (c ∷ kind) text events kind-is all =
     let line = ascii "event: " ++ (c ∷ kind) in
     let rest = ascii "data: " ++ (text ++ (10 ∷ [ 10 ])) in
-    let whole : kind_line (c ∷ kind) ++ rest ≡ (line ++ [ 10 ]) ++ rest = ap (λ list. list ++ rest) (sym (append_assoc (ascii "event: ") (c ∷ kind) [ 10 ])) in
+    let whole : kind_line (c ∷ kind) ++ rest
+      ≡ (line ++ [ 10 ]) ++ rest = ap (λ list. list ++ rest) (sym (append_assoc (ascii "event: ") (c ∷ kind) [ 10 ])) in
     let first : hear (quiet events) (line ++ [ 10 ]) ≡ at-line [] (c ∷ kind) [] events
-          = line-heard [] line [] [] events (joined-lines in_line (ascii "event: ") (c ∷ kind) (by-every in_line (ascii "event: ") refl) kind-is) in
+          = line-heard [] line [] [] events (joined-lines in_line (ascii "event: ") (c ∷ kind)
+            (by-every in_line (ascii "event: ") refl) kind-is) in
     ap (hear (quiet events)) whole
-      ∙ (hear-append (quiet events) (line ++ [ 10 ]) rest ∙ (ap (λ listener. hear listener rest) first ∙ data-heard (c ∷ kind) text events all))
+      ∙ (hear-append (quiet events) (line ++ [ 10 ]) rest
+        ∙ (ap (λ listener. hear listener rest) first ∙ data-heard (c ∷ kind) text events all))
 
 pub event-heard : (before kind text : List ℕ) → All in_line kind → All in_line text
-    → Heard before (before ++ event_text (record { kind = kind; text = text; })) [ record { kind = kind; text = text; } ]
+    → Heard before (before ++ event_text (record { kind = kind; text = text; }))
+      [ record { kind = kind; text = text; } ]
 event-heard before kind text kind-is text-is listener events so-far =
     hear-append listener before (event_text (record { kind = kind; text = text; }))
-      ∙ (ap (λ listener. hear listener (event_text (record { kind = kind; text = text; }))) so-far ∙ one-heard kind text events kind-is text-is)
+      ∙ (ap (λ listener. hear listener (event_text (record { kind = kind; text = text; }))) so-far
+        ∙ one-heard kind text events kind-is text-is)
 
 pub keepalive-heard : (before : List ℕ) → Heard before (before ++ keepalive) []
 keepalive-heard before listener events so-far =
-    hear-append listener before keepalive ∙ (ap (λ listener. hear listener keepalive) so-far ∙ ap quiet (sym (append-nil events)))
+    hear-append listener before keepalive ∙ (ap (λ listener. hear listener keepalive) so-far
+      ∙ ap quiet (sym (append-nil events)))
 
 -- ---- JSON is one line
 
@@ -190,30 +213,39 @@ escapes-line (c ∷ rest) = joined-lines in_line (escape c) (escapes rest) (esca
 quote-line : (text : List ℕ) → All in_line (quote text)
 quote-line text = (refl, joined-lines in_line (escapes text) [ 34 ] (escapes-line text) (refl, tt))
 
-entry-line : (name : List ℕ) (value : Json) → All in_line (written false value) → All in_line (written_entry false (make name value))
+entry-line : (name : List ℕ) (value : Json) → All in_line (written false value)
+  → All in_line (written_entry false (make name value))
 entry-line name value all = joined-lines in_line (quote name) (58 ∷ written false value) (quote-line name) (refl, all)
 
-entries-line : (first : Bool) (entry : Entry) (rest : Entry-list) → All in_line (written_entry false entry) → All in_line (written_entries false false rest)
+entries-line : (first : Bool) (entry : Entry) (rest : Entry-list) → All in_line (written_entry false entry)
+  → All in_line (written_entries false false rest)
     → All in_line (written_entries false first (Entry-list-cons entry rest))
-entries-line true entry rest one others = joined-lines in_line (written_entry false entry) (written_entries false false rest) one others
-entries-line false entry rest one others = (refl, joined-lines in_line (written_entry false entry) (written_entries false false rest) one others)
+entries-line true entry rest one others =
+    joined-lines in_line (written_entry false entry) (written_entries false false rest) one others
+entries-line false entry rest one others =
+    (refl, joined-lines in_line (written_entry false entry) (written_entries false false rest) one others)
 
-object-line : (entries : Entry-list) → All in_line (written_entries false true entries) → All in_line (written false (Obj entries))
+object-line : (entries : Entry-list) → All in_line (written_entries false true entries)
+  → All in_line (written false (Obj entries))
 object-line entries all = (refl, joined-lines in_line (written_entries false true entries) [ 125 ] all (refl, tt))
 
 text-entry : (name text : List ℕ) → All in_line (written_entry false (make name (Str text)))
 text-entry name text = entry-line name (Str text) (quote-line text)
 
-one-line : (name : List ℕ) (value : Json) → All in_line (written false value) → All in_line (written false (one name value))
+one-line : (name : List ℕ) (value : Json) → All in_line (written false value)
+  → All in_line (written false (one name value))
 one-line name value all =
-    object-line (Entry-list-cons (make name value) Entry-list-nil) (entries-line true (make name value) Entry-list-nil (entry-line name value all) tt)
+    object-line (Entry-list-cons (make name value) Entry-list-nil)
+      (entries-line true (make name value) Entry-list-nil (entry-line name value all) tt)
 
-two-line : (name : List ℕ) (value : Json) (next : List ℕ) (other : Json) → All in_line (written false value) → All in_line (written false other)
+two-line : (name : List ℕ) (value : Json) (next : List ℕ) (other : Json) → All in_line (written false value)
+  → All in_line (written false other)
     → All in_line (written false (two name value next other))
 two-line name value next other all more =
     let last = Entry-list-cons (make next other) Entry-list-nil in
     object-line (Entry-list-cons (make name value) last)
-      (entries-line true (make name value) last (entry-line name value all) (entries-line false (make next other) Entry-list-nil (entry-line next other more) tt))
+      (entries-line true (make name value) last (entry-line name value all)
+        (entries-line false (make next other) Entry-list-nil (entry-line next other more) tt))
 
 pub open-failure-line : (kind code message : List ℕ) → All in_line (written false (open_failure kind code message))
 open-failure-line kind code message =
@@ -223,11 +255,13 @@ open-failure-line kind code message =
     one-line (ascii "error") (Obj all)
       (object-line all (entries-line true (make (ascii "type") (Str kind)) second (text-entry (ascii "type") kind)
         (entries-line false (make (ascii "code") (Str code)) third (text-entry (ascii "code") code)
-          (entries-line false (make (ascii "message") (Str message)) Entry-list-nil (text-entry (ascii "message") message) tt))))
+          (entries-line false (make (ascii "message") (Str message)) Entry-list-nil
+            (text-entry (ascii "message") message) tt))))
 
 pub other-failure-line : (kind message : List ℕ) → All in_line (written false (other_failure kind message))
 other-failure-line kind message =
-    two-line (ascii "type") (Str (ascii "error")) (ascii "error") (two (ascii "type") (Str kind) (ascii "message") (Str message)) (quote-line (ascii "error"))
+    two-line (ascii "type") (Str (ascii "error")) (ascii "error")
+      (two (ascii "type") (Str kind) (ascii "message") (Str message)) (quote-line (ascii "error"))
       (two-line (ascii "type") (Str kind) (ascii "message") (Str message) (quote-line kind) (quote-line message))
 
 pub error-line : All in_line (ascii "error")

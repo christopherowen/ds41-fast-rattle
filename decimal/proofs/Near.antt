@@ -14,27 +14,32 @@ mod _ (hidden low ones : ℕ) (some : 0 < hidden) where
   pub units-small : (bits : ℕ) → bits < hidden → units hidden low ones bits ≡ bits
   units-small bits small = grind only (small)
 
-  pub units-large : (left exponent : ℕ) → left < hidden → units hidden low ones (left + hidden * suc exponent) ≡ (hidden + left) * 2 ^ exponent
+  pub units-large : (left exponent : ℕ) → left < hidden
+    → units hidden low ones (left + hidden * suc exponent) ≡ (hidden + left) * 2 ^ exponent
   units-large left exponent small =
       let large : hidden ≤ left + hidden * suc exponent = omega only in
       let quotient : (left + hidden * suc exponent) / hidden ≡ suc exponent
             = omega only (add-mul-div_left left (suc exponent) some, div-eq_of_lt small) in
-      let rest : (left + hidden * suc exponent) % hidden ≡ left = omega only (add-mul-mod_self_left left hidden (suc exponent), mod-eq_of_lt small) in
+      let rest : (left + hidden * suc exponent) % hidden
+        ≡ left = omega only (add-mul-mod_self_left left hidden (suc exponent), mod-eq_of_lt small) in
       grind only (large, quotient, rest)
 
   -- Each float is above the one before.
   pub units-grow : (bits : ℕ) → units hidden low ones bits < units hidden low ones (suc bits)
   units-grow bits = go (bits / hidden) (bits % hidden) (omega only) (omega only (some))
     where
-      go : (exponent left : ℕ) → bits ≡ left + hidden * exponent → left < hidden → units hidden low ones bits < units hidden low ones (suc bits)
+      go : (exponent left : ℕ) → bits ≡ left + hidden * exponent → left < hidden
+        → units hidden low ones bits < units hidden low ones (suc bits)
       go zero left is small = last (omega only)
         where
-          last : (suc left < hidden) ⊎ (hidden ≤ suc left) → units hidden low ones bits < units hidden low ones (suc bits)
+          last : (suc left < hidden) ⊎ (hidden ≤ suc left)
+            → units hidden low ones bits < units hidden low ones (suc bits)
           last (inl more) = grind only (units-small bits, units-small (suc bits), is, more, small)
           last (inr none) = grind only (units-small bits, units-large 0 0 some, is, none, small)
       go (suc exponent) left is small = last (omega only)
         where
-          last : (suc left < hidden) ⊎ (hidden ≤ suc left) → units hidden low ones bits < units hidden low ones (suc bits)
+          last : (suc left < hidden) ⊎ (hidden ≤ suc left)
+            → units hidden low ones bits < units hidden low ones (suc bits)
           last (inl more) = grind only (units-large left exponent small, units-large (suc left) exponent more, is)
           last (inr none) =
               let next : suc bits ≡ 0 + hidden * suc (suc exponent) = omega only (is, none, small) in
@@ -45,13 +50,17 @@ mod _ (hidden low ones : ℕ) (some : 0 < hidden) where
                 ap (units hidden low ones) next ∙ units-large 0 (suc exponent) some, doubled, less)
 
   -- The search ends with the float below, or with one that is the nearest because of the middle.
-  pub nearest-down : (num den bits : ℕ) → 0 < den → units hidden low ones bits * den ≤ scaled hidden low ones num → bits < infinity hidden low ones
+  pub nearest-down : (num den bits : ℕ) → 0 < den → units hidden low ones bits * den ≤ scaled hidden low ones num
+    → bits < infinity hidden low ones
       → 2 * scaled hidden low ones num ≤ (units hidden low ones bits + units hidden low ones (suc bits)) * den
-      → (bits % 2 ≡ 1 → 2 * scaled hidden low ones num < (units hidden low ones bits + units hidden low ones (suc bits)) * den)
+      → (bits % 2 ≡ 1 → 2 * scaled hidden low ones num <
+        (units hidden low ones bits + units hidden low ones (suc bits)) * den)
       → IsNearest hidden low ones num den bits
-  nearest-down num den bits here below inside not-above odd = (omega only (inside), above bits below, inr (beside (omega only)))
+  nearest-down num den bits here below inside not-above odd =
+      (omega only (inside), above bits below, inr (beside (omega only)))
     where
-      above : (bits : ℕ) → units hidden low ones bits * den ≤ scaled hidden low ones num → Above hidden low ones num den bits
+      above : (bits : ℕ) → units hidden low ones bits * den ≤ scaled hidden low ones num
+        → Above hidden low ones num den bits
       above zero _ = tt
       above (suc before) below = omega only (below, mul-lt-mul_of_pos_right {k = den} (units-grow before) here)
       beside : (bits % 2 ≡ 0) ⊎ (bits % 2 ≡ 1) → Below hidden low ones num den bits
@@ -61,16 +70,19 @@ mod _ (hidden low ones : ℕ) (some : 0 < hidden) where
   pub nearest-up : (num den bits : ℕ) → 0 < den → bits < infinity hidden low ones
       → (suc bits ≡ infinity hidden low ones) ⊎ (scaled hidden low ones num < units hidden low ones (suc bits) * den)
       → ((units hidden low ones bits + units hidden low ones (suc bits)) * den < 2 * scaled hidden low ones num)
-        ⊎ ((bits % 2 ≡ 1) × ((units hidden low ones bits + units hidden low ones (suc bits)) * den ≤ 2 * scaled hidden low ones num))
+        ⊎ ((bits % 2 ≡ 1) × ((units hidden low ones bits + units hidden low ones (suc bits)) * den ≤ 2 * scaled hidden
+          low ones num))
       → IsNearest hidden low ones num den (suc bits)
   nearest-up num den bits here inside ends above = (inside, over above, end ends)
     where
       over : ((units hidden low ones bits + units hidden low ones (suc bits)) * den < 2 * scaled hidden low ones num)
-          ⊎ ((bits % 2 ≡ 1) × ((units hidden low ones bits + units hidden low ones (suc bits)) * den ≤ 2 * scaled hidden low ones num))
+          ⊎ ((bits % 2 ≡ 1) × ((units hidden low ones bits + units hidden low ones (suc bits)) * den ≤ 2 * scaled hidden
+            low ones num))
           → Above hidden low ones num den (suc bits)
       over (inl more) = omega only (more)
       over (inr (odd, middle)) = omega only (odd, middle)
-      end : (suc bits ≡ infinity hidden low ones) ⊎ (scaled hidden low ones num < units hidden low ones (suc bits) * den)
+      end : (suc bits ≡ infinity hidden low ones)
+        ⊎ (scaled hidden low ones num < units hidden low ones (suc bits) * den)
           → (suc bits ≡ infinity hidden low ones) ⊎ Below hidden low ones num den (suc bits)
       end (inl is) = inl is
       end (inr below) = inr (omega only (below, mul-lt-mul_of_pos_right {k = den} (units-grow (suc bits)) here))
@@ -86,7 +98,8 @@ mod _ (hidden low ones : ℕ) (some : 0 < hidden) where
       go (inr still) before = omega only (before still, units-grow other)
 
   -- Only one float is the nearest.
-  not-both : (num den one other : ℕ) → 0 < den → one < other → IsNearest hidden low ones num den one → IsNearest hidden low ones num den other → ⊥
+  not-both : (num den one other : ℕ) → 0 < den → one < other → IsNearest hidden low ones num den one
+    → IsNearest hidden low ones num den other → ⊥
   not-both num den one other here more (_, _, inl is) (inside, _, _) = omega only (is, inside, more)
   not-both num den one zero here more _ _ = omega only (more)
   not-both num den one (suc before) here more (_, _, inr below) (_, above, _) = go (omega only (more))
@@ -94,17 +107,20 @@ mod _ (hidden low ones : ℕ) (some : 0 < hidden) where
       go : (one ≡ before) ⊎ (suc one ≤ before) → ⊥
       go (inl same) =
           let odd : (one % 2 ≡ 0) ⊎ (one % 2 ≡ 1) = omega only in
-          let sums : (units hidden low ones one + units hidden low ones (suc one)) * den ≡ (units hidden low ones before + units hidden low ones (suc before)) * den
+          let sums : (units hidden low ones one + units hidden low ones (suc one)) * den
+            ≡ (units hidden low ones before + units hidden low ones (suc before)) * den
                 = ap (λ n. (units hidden low ones n + units hidden low ones (suc n)) * den) same in
           omega only (below, above, same, odd, sums)
       go (inr far) =
           let first : units hidden low ones one * den < units hidden low ones before * den
-                = mul-lt-mul_of_pos_right {k = den} (omega only (units-grow one, units-rise (suc one) before far)) here in
+                = mul-lt-mul_of_pos_right {k = den} (omega only (units-grow one, units-rise (suc one) before far)) here
+                  in
           let second : units hidden low ones (suc one) * den ≤ units hidden low ones (suc before) * den
                 = mul-le-mul_right den (units-rise (suc one) (suc before) (omega only (far))) in
           omega only (below, above, first, second)
 
-  pub only-one : (num den one other : ℕ) → 0 < den → IsNearest hidden low ones num den one → IsNearest hidden low ones num den other → one ≡ other
+  pub only-one : (num den one other : ℕ) → 0 < den → IsNearest hidden low ones num den one
+    → IsNearest hidden low ones num den other → one ≡ other
   only-one num den one other here one-is other-is = go (omega only)
     where
       go : (one ≡ other) ⊎ ((one < other) ⊎ (other < one)) → one ≡ other
@@ -113,15 +129,20 @@ mod _ (hidden low ones : ℕ) (some : 0 < hidden) where
       go (inr (inr more)) = absurd (not-both num den other one here more other-is one-is)
 
   -- What the search has found, and which way it goes.
-  pub settled : (num den low' high : ℕ) (up : Bool) → 0 < den → low' < high → high ≤ low' + 1 → high ≤ infinity hidden low ones
+  pub settled : (num den low' high : ℕ) (up : Bool) → 0 < den → low' < high → high ≤ low' + 1
+    → high ≤ infinity hidden low ones
       → units hidden low ones low' * den ≤ scaled hidden low ones num
       → (high ≡ infinity hidden low ones) ⊎ (scaled hidden low ones num < units hidden low ones high * den)
-      → up ≡ cond (eqb (low' % 2) 1) (leb ((units hidden low ones low' + units hidden low ones (low' + 1)) * den) (2 * scaled hidden low ones num))
-          (not (leb (2 * scaled hidden low ones num) ((units hidden low ones low' + units hidden low ones (low' + 1)) * den)))
+      → up ≡ cond (eqb (low' % 2) 1) (leb ((units hidden low ones low' + units hidden low ones (low' + 1)) * den)
+        (2 * scaled hidden low ones num))
+          (not (leb (2 * scaled hidden low ones num)
+            ((units hidden low ones low' + units hidden low ones (low' + 1)) * den)))
       → IsNearest hidden low ones num den (cond up (suc low') low')
   settled num den at high true here more close inside below above is =
       let next : high ≡ suc at = omega only (more, close) in
-      nearest-up num den at here (omega only (more, inside)) (subst (λ high. (high ≡ infinity hidden low ones) ⊎ (scaled hidden low ones num < units hidden low ones high * den)) next above)
+      nearest-up num den at here (omega only (more, inside))
+        (subst (λ high. (high ≡ infinity hidden low ones)
+          ⊎ (scaled hidden low ones num < units hidden low ones high * den)) next above)
         (grind only (is))
   settled num den at high false here more close inside below above is =
       nearest-down num den at here below (omega only (more, inside)) (grind only (is)) (grind only (is))

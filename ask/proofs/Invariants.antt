@@ -19,7 +19,8 @@ from std.Path use ◌≡◌
 abbrev pub whole-size_of {𝓁} : given.whole-size_of-given {𝓁, _}
 whole-size_of = record {
   loop-c = λ now. all_digits now.c-iterator ≡ all_digits now.text.now;
-  loop-digit = λ now. (now.value ≤ 18446744073709551615) × (value_after now.value now.digit-iterator ≡ value_after 0 now.text.now);
+  loop-digit = λ now. (now.value ≤ 18446744073709551615)
+    × (value_after now.value now.digit-iterator ≡ value_after 0 now.text.now);
 }
 
 abbrev pub stops-some_texts {𝓁} : given.stops-some_texts-given {𝓁, _}
@@ -29,7 +30,8 @@ stops-some_texts = record {
 
 abbrev pub text-begin_of {𝓁} : given.text-begin_of-given {𝓁, _}
 text-begin_of = record {
-  loop-at = λ now. (now.at ≤ length now.text.now) × (specs.skip 0 (drop now.at now.text.now) ≡ specs.skip 0 now.text.now);
+  loop-at = λ now. (now.at ≤ length now.text.now)
+    × (specs.skip 0 (drop now.at now.text.now) ≡ specs.skip 0 now.text.now);
   loop-at-measure = λ now. length now.text - now.at;
 }
 
@@ -42,14 +44,17 @@ text-end_of = record {
 
 abbrev pub text-line_end {𝓁} : given.text-line_end-given {𝓁, _}
 text-line_end = record {
-  loop-end = λ now. (now.args.at ≤ now.end) × (now.end ≤ length now.text.now) × ((now.args.at ≡ now.end) ⊎ (now.args.at < now.end))
-      × (specs.unbilled_from (drop now.args.at (take now.end now.text.now)) (drop now.end now.text.now) ≡ specs.unbilled (drop now.args.at now.text.now));
+  loop-end = λ now. (now.args.at ≤ now.end) × (now.end ≤ length now.text.now)
+    × ((now.args.at ≡ now.end) ⊎ (now.args.at < now.end))
+      × (specs.unbilled_from (drop now.args.at (take now.end now.text.now)) (drop now.end now.text.now)
+        ≡ specs.unbilled (drop now.args.at now.text.now));
   loop-end-measure = λ now. length now.text - now.end;
 }
 
 abbrev pub text-unbilled {𝓁} : given.text-unbilled-given {𝓁, _}
 text-unbilled = record {
-  loop-at = λ now. (now.at ≤ length now.text.now) × (now.out ++ specs.unbilled (drop now.at now.text.now) ≡ specs.unbilled now.text.now);
+  loop-at = λ now. (now.at ≤ length now.text.now)
+    × (now.out ++ specs.unbilled (drop now.at now.text.now) ≡ specs.unbilled now.text.now);
   loop-at-measure = λ now. length now.text - now.at;
 }
 
@@ -61,11 +66,13 @@ image-fours = record {
 }
 
 abbrev pub image-without_gaps {𝓁} : given.image-without_gaps-given {𝓁, _}
-image-without_gaps = record { loop-c = λ now. now.out ++ specs.without_gaps now.c-iterator ≡ specs.without_gaps now.text.now; }
+image-without_gaps =
+    record { loop-c = λ now. now.out ++ specs.without_gaps now.c-iterator ≡ specs.without_gaps now.text.now; }
 
 abbrev pub image-parts_say {𝓁} : given.image-parts_say-given {𝓁, _}
 image-parts_say = record {
-  loop-at = λ now. (now.at ≤ length now.parts.now) × (specs.parts_say (drop now.at now.parts.now) ≡ specs.parts_say now.parts.now);
+  loop-at = λ now. (now.at ≤ length now.parts.now)
+    × (specs.parts_say (drop now.at now.parts.now) ≡ specs.parts_say now.parts.now);
   loop-at-measure = λ now. length now.parts - now.at;
 }
 
@@ -76,7 +83,8 @@ Block-impl-Drop-drop-size = specs.depth_block
 
 abbrev pub python-push_zeros {𝓁} : given.python-push_zeros-given {𝓁, _}
 python-push_zeros = record {
-  loop-left = λ now. (now.out.new ≡ now.args.out.new) × (now.out.old ++ specs.zeros now.left ≡ now.args.out.old ++ specs.zeros now.count);
+  loop-left = λ now. (now.out.new ≡ now.args.out.new)
+    × (now.out.old ++ specs.zeros now.left ≡ now.args.out.old ++ specs.zeros now.count);
   loop-left-measure = λ now. now.left;
 }
 
@@ -100,17 +108,21 @@ python-pythonic = record {
 
 abbrev pub block-push_all {𝓁} : given.block-push_all-given {𝓁, _}
 block-push_all = record {
-  loop-block = λ now. (now.blocks.new ≡ now.args.blocks.new) × (now.blocks.old ++ now.block-iterator ≡ now.args.blocks.old ++ now.args.more);
+  loop-block = λ now. (now.blocks.new ≡ now.args.blocks.new)
+    × (now.blocks.old ++ now.block-iterator ≡ now.args.blocks.old ++ now.args.more);
 }
 
-abbrev pub block-push_item-size : (blocks : MutValue (List Block)) (pictures : MutValue (List (List ℕ))) (strip mark sees : Bool) (levels : ℕ) (item : RefValue Json) → ℕ
+abbrev pub block-push_item-size : (blocks : MutValue (List Block)) (pictures : MutValue (List (List ℕ)))
+  (strip mark sees : Bool) (levels : ℕ) (item : RefValue Json) → ℕ
 block-push_item-size _ _ _ _ _ levels _ = suc (2 * levels)
-abbrev pub block-blocks_of-size : (value : RefValue Json) (strip mark sees : Bool) (levels : ℕ) (pictures : MutValue (List (List ℕ))) → ℕ
+abbrev pub block-blocks_of-size : (value : RefValue Json) (strip mark sees : Bool) (levels : ℕ)
+  (pictures : MutValue (List (List ℕ))) → ℕ
 block-blocks_of-size _ _ _ _ levels _ = 2 * levels
 
 abbrev pub block-blocks_of {𝓁} : given.block-blocks_of-given {𝓁, _}
 block-blocks_of = record {
-  loop-item = λ now. let inner = specs.blocks_of (now.levels - 1) false true now.sees in (now.pictures.new ≡ now.args.pictures.new)
+  loop-item = λ now. let inner = specs.blocks_of (now.levels - 1) false true now.sees in
+    (now.pictures.new ≡ now.args.pictures.new)
       × (specs.with_items inner now.strip now.mark now.sees now.item-iterator (Ok (now.blocks, now.pictures.old))
         ≡ specs.with_items inner now.strip now.mark now.sees now.items.now (Ok ([], now.args.pictures.old)));
 }
@@ -120,12 +132,15 @@ block-blocks_of = record {
 abbrev pub tool-colons {𝓁} : given.tool-colons-given {𝓁, _}
 tool-colons = record {
   loop-at = λ now. (now.at ≤ length now.text.now)
-      × (elim (specs.colons (drop now.at now.text.now)) [ None ↦ None | Some more ↦ Some (now.at + more) ] ≡ specs.colons now.text.now);
+      × (elim (specs.colons (drop now.at now.text.now)) [ None ↦ None | Some more ↦ Some (now.at + more) ]
+        ≡ specs.colons now.text.now);
   loop-at-measure = λ now. length now.text - now.at;
 }
 
 abbrev pub tool-params_or {𝓁} : given.tool-params_or-given {𝓁, _}
-tool-params_or = record { loop-entry = λ now. now.out ++ specs.entry_params now.entry-iterator ≡ specs.entry_params now.entries.now; }
+tool-params_or =
+    record { loop-entry = λ now. now.out ++ specs.entry_params now.entry-iterator ≡ specs.entry_params now.entries.now;
+      }
 
 abbrev pub tool-calls_of {𝓁} : given.tool-calls_of-given {𝓁, _}
 tool-calls_of = record {
@@ -141,29 +156,35 @@ tool-fields_of = record {
 }
 
 abbrev pub tool-entry_at {𝓁} : given.tool-entry_at-given {𝓁, _}
-tool-entry_at = record { loop-entry = λ now. value_of now.name.now now.entry-iterator ≡ value_of now.name.now now.entries.now; }
+tool-entry_at =
+    record { loop-entry = λ now. value_of now.name.now now.entry-iterator ≡ value_of now.name.now now.entries.now; }
 
 abbrev pub tool-picked_out {𝓁} : given.tool-picked_out-given {𝓁, _}
 tool-picked_out = record {
-  loop-entry = λ now. (now.out ++ specs.without now.name.now now.entry-iterator ≡ specs.without now.name.now now.args.entries)
-      × (specs.or_json now.own (specs.entry_in now.name.now now.entry-iterator) ≡ specs.entry_in now.name.now now.args.entries);
+  loop-entry = λ now. (now.out ++ specs.without now.name.now now.entry-iterator
+    ≡ specs.without now.name.now now.args.entries)
+      × (specs.or_json now.own (specs.entry_in now.name.now now.entry-iterator)
+        ≡ specs.entry_in now.name.now now.args.entries);
 }
 
 abbrev pub tool-renewed {𝓁} : given.tool-renewed-given {𝓁, _}
 tool-renewed = record {
-  loop-entry = λ now. now.out ++ specs.renewed now.name.now (Str now.new.now) now.entry-iterator ≡ specs.renewed now.name.now (Str now.new.now) now.args.entries;
+  loop-entry = λ now. now.out ++ specs.renewed now.name.now (Str now.new.now) now.entry-iterator
+    ≡ specs.renewed now.name.now (Str now.new.now) now.args.entries;
 }
 
 abbrev pub tool-schemas_of {𝓁} : given.tool-schemas_of-given {𝓁, _}
 tool-schemas_of = record {
   loop-tool = λ now. let forced : Option (List ℕ) = elim now.forced [ Some name ↦ Some name.now | None ↦ None ] in
-      (specs.with_schemas forced now.tool-iterator (Ok (now.lines, now.is_none)) ≡ specs.schemas_of forced now.tools.now)
+      (specs.with_schemas forced now.tool-iterator (Ok (now.lines, now.is_none))
+        ≡ specs.schemas_of forced now.tools.now)
         × (now.is_none ≡ true → now.lines ≡ []);
 }
 
 abbrev pub tool-has_tools_on {𝓁} : given.tool-has_tools_on-given {𝓁, _}
 tool-has_tools_on = record {
-  loop-message = λ now. specs.any_declares now.message-iterator ≡ specs.any_declares (specs.list_of (specs.field_of "messages" now.root.now));
+  loop-message = λ now. specs.any_declares now.message-iterator
+    ≡ specs.any_declares (specs.list_of (specs.field_of "messages" now.root.now));
 }
 
 -- ---- The order of answers and pictures
@@ -182,7 +203,8 @@ order-ordered = record {
       × (Orders.beside now.answers (specs.all_answers now.ids.now (length now.ids.now) 0 now.block-iterator)
         ≡ specs.all_answers now.ids.now (length now.ids.now) 0 now.args.blocks)
       × (now.slots ++ specs.slots now.block-iterator ≡ specs.slots now.args.blocks);
-  loop-some = λ now. now.all ++ specs.in_one now.some-iterator ≡ specs.in_one (specs.all_answers now.ids.now (length now.ids.now) 0 now.args.blocks);
+  loop-some = λ now. now.all ++ specs.in_one now.some-iterator
+    ≡ specs.in_one (specs.all_answers now.ids.now (length now.ids.now) 0 now.args.blocks);
   loop-answer = λ now. now.all ++ (now.answer-iterator ++ specs.in_one now.some-iterator)
       ≡ specs.in_one (specs.all_answers now.ids.now (length now.ids.now) 0 now.args.blocks);
   loop-slot = λ now. now.out ++ specs.filled now.slot-iterator now.next ≡ specs.ordered now.ids.now now.args.blocks;
@@ -196,7 +218,8 @@ order-copied = record { loop-text = λ now. now.out ++ now.text-iterator ≡ now
 
 abbrev pub order-ordered_messages {𝓁} : given.order-ordered_messages-given {𝓁, _}
 order-ordered_messages = record {
-  loop-message = λ now. now.out ++ specs.ordered_messages now.ids now.message-iterator ≡ specs.ordered_messages [] now.args.messages;
+  loop-message = λ now. now.out ++ specs.ordered_messages now.ids now.message-iterator
+    ≡ specs.ordered_messages [] now.args.messages;
 }
 
 abbrev pub order-push_shown-size : (out : MutValue (List ℕ)) (blocks : RefValue (List Block)) → ℕ
@@ -205,17 +228,21 @@ order-push_shown-size _ blocks = specs.depth_blocks (Block-list-back blocks.now)
 abbrev pub order-push_shown {𝓁} : given.order-push_shown-given {𝓁, _}
 order-push_shown = record {
   loop-block = λ now. (now.out.new ≡ now.args.out.new)
-      × (now.out.old ++ specs.shown_blocks (Block-list-back now.block-iterator) ≡ now.args.out.old ++ specs.shown_blocks (Block-list-back now.blocks.now))
+      × (now.out.old ++ specs.shown_blocks (Block-list-back now.block-iterator)
+        ≡ now.args.out.old ++ specs.shown_blocks (Block-list-back now.blocks.now))
       × (specs.depth_blocks (Block-list-back now.block-iterator) ≤ specs.depth_blocks (Block-list-back now.blocks.now));
 }
 
 abbrev pub order-shown_in {𝓁} : given.order-shown_in-given {𝓁, _}
-order-shown_in = record { loop-message = λ now. now.out ++ specs.shown_in now.message-iterator ≡ specs.shown_in now.messages.now; }
+order-shown_in =
+    record { loop-message = λ now. now.out ++ specs.shown_in now.message-iterator ≡ specs.shown_in now.messages.now; }
 
 -- ---- Messages
 
 abbrev pub message-thoughts_of {𝓁} : given.message-thoughts_of-given {𝓁, _}
-message-thoughts_of = record { loop-item = λ now. specs.thoughts_from now.thoughts now.item-iterator ≡ specs.thoughts_from None now.items.now; }
+message-thoughts_of =
+    record { loop-item = λ now. specs.thoughts_from now.thoughts now.item-iterator
+      ≡ specs.thoughts_from None now.items.now; }
 
 abbrev pub message-with_tools_block {𝓁} : given.message-with_tools_block-given {𝓁, _}
 message-with_tools_block = record {
@@ -228,12 +255,14 @@ message-with_tools_block = record {
 abbrev pub message-with_tools {𝓁} : given.message-with_tools-given {𝓁, _}
 message-with_tools = record {
   loop-message = λ now. elim now.tools [
-      | Some tools ↦ (now.out ≡ []) × (specs.with_tools (Some tools) now.message-iterator ≡ specs.with_tools now.args.tools now.args.messages)
+      | Some tools ↦ (now.out ≡ []) × (specs.with_tools (Some tools) now.message-iterator
+        ≡ specs.with_tools now.args.tools now.args.messages)
       | None ↦ now.out ++ now.message-iterator ≡ specs.with_tools now.args.tools now.args.messages
     ];
 }
 
 abbrev pub message-talk_of {𝓁} : given.message-talk_of-given {𝓁, _}
 message-talk_of = record {
-  loop-item = λ now. specs.messages_from now.sees now.item-iterator (Ok ((now.done, now.last), now.pictures)) ≡ specs.reading_of now.sees now.root.now;
+  loop-item = λ now. specs.messages_from now.sees now.item-iterator (Ok ((now.done, now.last), now.pictures))
+    ≡ specs.reading_of now.sees now.root.now;
 }

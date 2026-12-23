@@ -9,7 +9,8 @@ use std::vec::Vec;
 /// So many salts are kept at most. A new one takes the place of the oldest.
 pub const MOST_SALTS: usize = 16_384;
 
-/// The salts that have a number, the oldest first. Their numbers follow each other, and `next` comes after the last one.
+/// The salts that have a number, the oldest first. Their numbers follow each other, and `next` comes after the last
+/// one.
 #[derive(Drop)]
 #[total]
 pub struct Salts {

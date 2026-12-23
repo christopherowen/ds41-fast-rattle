@@ -1,5 +1,5 @@
--- Which texts mean which value, by the grammar of RFC 8259. No reader is needed to say it.
--- `Means text value` allows blanks around the value. Arrays and objects may be 64 inside of each other, and a text is UTF-8.
+-- Which texts mean which value, by the grammar of RFC 8259. No reader is needed to say it. `Means text value` allows
+-- blanks around the value. Arrays and objects may be 64 inside of each other, and a text is UTF-8.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Text.Str use is_utf8
@@ -100,23 +100,27 @@ bytes_of (piece ∷ rest) = piece.1 ++ bytes_of rest
 
 abbrev pub Quotes : (text means : List ℕ) → Type 0
 Quotes text means =
-    (pieces : List Piece) × (text ≡ 34 ∷ (texts_of pieces ++ [ 34 ])) × ArePieces pieces × (means ≡ bytes_of pieces) × (is_utf8 means ≡ true)
+    (pieces : List Piece) × (text ≡ 34 ∷ (texts_of pieces ++ [ 34 ])) × ArePieces pieces × (means ≡ bytes_of pieces)
+      × (is_utf8 means ≡ true)
 
 -- ---- Values
 
 mod _ {A : Type 0} (One : A → List ℕ → Type 0) where
   -- With blanks around it.
   abbrev pub Padded : A → List ℕ → Type 0
-  Padded item text = (before inside after : List ℕ) × (text ≡ before ++ (inside ++ after)) × All is_blank before × One item inside × All is_blank after
+  Padded item text = (before inside after : List ℕ) × (text ≡ before ++ (inside ++ after)) × All is_blank before
+    × One item inside × All is_blank after
 
   abbrev pub Others : List A → List ℕ → Type 0
   Others [] text = text ≡ []
-  Others (item ∷ rest) text = (first others : List ℕ) × (text ≡ 44 ∷ (first ++ others)) × Padded item first × Others rest others
+  Others (item ∷ rest) text = (first others : List ℕ) × (text ≡ 44 ∷ (first ++ others)) × Padded item first
+    × Others rest others
 
   -- Things with commas between them, or only blanks if there are none.
   abbrev pub Listed : List A → List ℕ → Type 0
   Listed [] text = All is_blank text
-  Listed (item ∷ rest) text = (first others : List ℕ) × (text ≡ first ++ others) × Padded item first × Others rest others
+  Listed (item ∷ rest) text = (first others : List ℕ) × (text ≡ first ++ others) × Padded item first
+    × Others rest others
 
 abbrev pub Named : (One : Json → List ℕ → Type 0) → Entry → List ℕ → Type 0
 Named One (make name value) text =
@@ -130,9 +134,11 @@ Spells (suc _) Null text = text ≡ [ 110, 117, 108, 108 ]
 Spells (suc _) (Truth is) text = text ≡ cond is [ 116, 114, 117, 101 ] [ 102, 97, 108, 115, 101 ]
 Spells (suc _) (Num number) text = (text ≡ number) × IsNumber number
 Spells (suc _) (Str means) text = Quotes text means
-Spells (suc levels) (Arr items) text = (inside : List ℕ) × (text ≡ 91 ∷ (inside ++ [ 93 ])) × Listed (Spells levels) (Json-list-view items) inside
+Spells (suc levels) (Arr items) text =
+    (inside : List ℕ) × (text ≡ 91 ∷ (inside ++ [ 93 ])) × Listed (Spells levels) (Json-list-view items) inside
 Spells (suc levels) (Obj entries) text =
-    (inside : List ℕ) × (all : List Entry) × (text ≡ 123 ∷ (inside ++ [ 125 ])) × Listed (Named (Spells levels)) all inside
+    (inside : List ℕ) × (all : List Entry) × (text ≡ 123 ∷ (inside ++ [ 125 ]))
+      × Listed (Named (Spells levels)) all inside
       × (entries ≡ Entry-list-back (once all))
 
 abbrev pub Means : List ℕ → Json → Type 0

@@ -1,7 +1,10 @@
 //! Responses. Each has a length and closes the connection, or is a stream of events that ends with the connection.
 
 ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
-ghost { from Rattle.http.specs use IsAnswer, IsStreamHead, answer, endless, end_of_line, fields_text, kind_fields, status_text, stream_head };
+ghost {
+    from Rattle.http.specs use
+        IsAnswer, IsStreamHead, answer, endless, end_of_line, fields_text, kind_fields, status_text, stream_head
+};
 
 use crate::{Kind, Status};
 use json::message::push_number;

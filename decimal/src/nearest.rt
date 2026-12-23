@@ -37,7 +37,10 @@ pub fn units_of(format: Format, bits: u64, den: &[u32]) -> Vec<u32>
 /// The bits of the float that is nearest to `num / den`, and the even ones in the middle of two.
 #[total]
 pub fn nearest(format: Format, num: &[u32], den: &[u32]) -> u64
-    requires { 0 < format.hidden × format.hidden ≤ 2 ^ 62 × 0 < format.ones × format.ones ≤ 2047 × format.ones * format.hidden < 2 ^ 63 }
+    requires {
+        0 < format.hidden × format.hidden ≤ 2 ^ 62 × 0 < format.ones × format.ones ≤ 2047
+          × format.ones * format.hidden < 2 ^ 63
+    }
     requires { 0 < big den.now }
     ensures { IsNearest format.hidden format.low format.ones (big num.now) (big den.now) result }
 {

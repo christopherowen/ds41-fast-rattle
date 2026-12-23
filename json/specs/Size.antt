@@ -1,5 +1,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
-from Rattle.json.types use Arr, Bool, Entry, Entry-list, Entry-list-cons, Entry-list-nil, Json, Json-list, Json-list-cons, Json-list-nil, Null, Num, Obj, Str, make
+from Rattle.json.types use
+    Arr, Bool, Entry, Entry-list, Entry-list-cons, Entry-list-nil, Json, Json-list, Json-list-cons, Json-list-nil, Null,
+    Num, Obj, Str, make
 
 abbrev mutual
   pub size : Json → ℕ

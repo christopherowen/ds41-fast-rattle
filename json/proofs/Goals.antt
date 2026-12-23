@@ -11,7 +11,8 @@ from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
 from Rattle.json.crate.proofs.Names use place-added, place-inside, place-kept, put-known, put-new, same-eq
 from Rattle.json.crate.proofs.Values use document-explains, document-finds
 from Rattle.json.crate.proofs.Writes use means-whole, written-means
-from Rattle.json.crate.proofs.Shorter use literal-said, many-on, member-shorter, number-said, short-is-other, string-on-escape, string-on-plain, value-shorter
+from Rattle.json.crate.proofs.Shorter use
+    literal-said, many-on, member-shorter, number-said, short-is-other, string-on-escape, string-on-plain, value-shorter
 from Rattle.json.specs use Means, document, ended, member, skip, starts, value
 from Rattle.json.types use Entries, Entry-list-view-back, Items, Json, Trailing
 from RattleGenerated.Prelude use Err, Ok, inl, inr
@@ -38,7 +39,8 @@ string-is_text-returns it = elim it.match-from_utf8.branch [
 pub read-read_literal-returns-then-len-len : goal.read-read_literal-returns-then-len-len-goal
 read-read_literal-returns-then-len-len it =
     let other = short-is-other it.args.word.now (drop it.args.at it.args.text.now)
-      (omega only (length-drop it.args.at it.args.text.now, it.len.ensures.value, it.len-2.ensures.value, it.if-len-len.is, it.requires)) in
+      (omega only (length-drop it.args.at it.args.text.now, it.len.ensures.value, it.len-2.ensures.value,
+        it.if-len-len.is, it.requires)) in
     grind only (other)
 
 pub read-read_literal-returns : goal.read-read_literal-returns-goal
@@ -63,17 +65,21 @@ read-read_number-returns it = grind (number-said it.args.text.now it.args.at it.
 
 pub read-read_array-items-preserved : goal.read-read_array-items-preserved-goal
 read-read_array-items-preserved it =
-    grind (many-on (value it.args.levels) (value-shorter it.args.levels) 93 Items it.args.text.now it.items.now it.items.items
+    grind (many-on (value it.args.levels) (value-shorter it.args.levels) 93 Items it.args.text.now it.items.now
+      it.items.items
       it.in_ok-item.field-0.0 it.in_ok-item.field-0.1 it.skip_blanks-now-2.result)
 
 pub read-read_object-entries-preserved : goal.read-read_object-entries-preserved-goal
 read-read_object-entries-preserved it =
-    grind (many-on (member (value it.args.levels)) (member-shorter (value it.args.levels) (value-shorter it.args.levels)) 125 Entries
-      it.args.text.now it.entries.now it.entries.entries it.in_ok-entry.field-0.0 it.in_ok-entry.field-0.1 it.skip_blanks-now-2.result)
+    grind (many-on (member (value it.args.levels))
+      (member-shorter (value it.args.levels) (value-shorter it.args.levels)) 125 Entries
+      it.args.text.now it.entries.now it.entries.entries it.in_ok-entry.field-0.0 it.in_ok-entry.field-0.1
+        it.skip_blanks-now-2.result)
 
 pub read-parse_json-returns-then-skip_blanks-len : goal.read-parse_json-returns-then-skip_blanks-len-goal
 read-parse_json-returns-then-skip_blanks-len it =
-    grind (more-left (skip (drop it.in_ok-value.field-0.1 it.args.text.now)), length-drop it.skip_blanks.result it.args.text.now)
+    grind (more-left (skip (drop it.in_ok-value.field-0.1 it.args.text.now)),
+      length-drop it.skip_blanks.result it.args.text.now)
   where
     more-left : (rest : List ℕ) → 0 < length rest → (found : Json) → ended rest found ≡ Err Trailing
     more-left [] never _ = absurd (omega only never)
@@ -88,10 +94,12 @@ names-last_values-in_bounds-value it =
 
 pub names-last_values-loop-entry-preserved : goal.names-last_values-loop-entry-preserved-goal
 names-last_values-loop-entry-preserved it = elim it.match-get.branch [
-  | inl way ↦ (grind (put-known it.fields_of-entry.key it.fields_of-entry.value it.loop-entry.found way.in-Some-get.field-0.now,
+  | inl way ↦ (grind (put-known it.fields_of-entry.key it.fields_of-entry.value it.loop-entry.found
+    way.in-Some-get.field-0.now,
         it.loop-entry.invariant.1 it.fields_of-entry.key),
       λ name. grind (place-kept name it.loop-entry.found way.in-Some-get.field-0.now, it.loop-entry.invariant.1 name))
-  | inr way ↦ (grind (put-new it.fields_of-entry.key it.fields_of-entry.value it.loop-entry.found, it.loop-entry.invariant.1 it.fields_of-entry.key),
+  | inr way ↦ (grind (put-new it.fields_of-entry.key it.fields_of-entry.value it.loop-entry.found,
+    it.loop-entry.invariant.1 it.fields_of-entry.key),
       λ name. grind (place-added name it.fields_of-entry.key it.fields_of-entry.value it.loop-entry.found,
         it.loop-entry.invariant.1 name, it.loop-entry.invariant.1 it.fields_of-entry.key,
         equal_clones it.fields_of-entry.key way.clone.result way.clone.ensures.value,
@@ -117,7 +125,8 @@ both-ways text result is value =
 pub read-parse_json-returns-in_err-value-clause-means : goal.read-parse_json-returns-in_err-value-clause-means-goal
 read-parse_json-returns-in_err-value-clause-means it = both-ways it.args.text.now _ (grind)
 
-pub read-parse_json-returns-then-skip_blanks-len-clause-means : goal.read-parse_json-returns-then-skip_blanks-len-clause-means-goal
+pub read-parse_json-returns-then-skip_blanks-len-clause-means :
+  goal.read-parse_json-returns-then-skip_blanks-len-clause-means-goal
 read-parse_json-returns-then-skip_blanks-len-clause-means it =
     both-ways it.args.text.now _ (read-parse_json-returns-then-skip_blanks-len it)
 
@@ -140,7 +149,8 @@ digits-enough zero zero _ _ _ = refl
 digits-enough zero (suc b) n none _ = grind only (none)
 digits-enough (suc a) zero n _ none = grind only (none)
 digits-enough (suc a) (suc b) n fits also =
-    ap (λ front. cond (ltb n 10) [] front ++ [ digit (n % 10) ]) (digits-enough a b (n / 10) (omega only fits) (omega only also))
+    ap (λ front. cond (ltb n 10) [] front ++ [ digit (n % 10) ])
+      (digits-enough a b (n / 10) (omega only fits) (omega only also))
 
 natural-more : (n : ℕ) → 10 ≤ n → of_natural n ≡ of_natural (n / 10) ++ [ digit (n % 10) ]
 natural-more zero never = absurd (omega only never)

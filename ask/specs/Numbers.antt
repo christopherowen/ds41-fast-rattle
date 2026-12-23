@@ -17,7 +17,8 @@ from std.Path use ◌≡◌
 abbrev pub size_of : List ℕ → Option ℕ
 size_of [] = None
 size_of (c ∷ rest) =
-    cond (all_digits (c ∷ rest) && leb (value_after 0 (c ∷ rest)) 18446744073709551615) (Some (value_after 0 (c ∷ rest))) None
+    cond (all_digits (c ∷ rest) && leb (value_after 0 (c ∷ rest)) 18446744073709551615)
+      (Some (value_after 0 (c ∷ rest))) None
 
 abbrev pub signed : (negative : Bool) → Option ℕ → Option Whole
 signed _ None = None

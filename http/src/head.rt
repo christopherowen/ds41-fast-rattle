@@ -13,7 +13,8 @@ fn read_field(text: &[u8], at: usize) -> Option<(Field, usize)>
     requires { at ≤ length text.now }
     ensures {
         elim result [
-          | Some found ↦ (field_of (drop at text.now) ≡ some (found.0, drop found.1 text.now)) × (at < found.1) × (found.1 ≤ length text.now)
+          | Some found ↦ (field_of (drop at text.now) ≡ some (found.0, drop found.1 text.now)) × (at < found.1)
+            × (found.1 ≤ length text.now)
           | None ↦ field_of (drop at text.now) ≡ none
         ]
     }

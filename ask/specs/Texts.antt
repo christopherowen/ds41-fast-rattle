@@ -14,7 +14,8 @@ from std.List use List, [], ◌++◌, ◌∷◌
 abbrev pub is_wide : (c d e : ℕ) → Bool
 is_wide c d e =
     (eqb c 225 && (eqb d 154 && eqb e 128))
-      || ((eqb c 226 && ((eqb d 128 && ((leb 128 e && leb e 138) || (eqb e 168 || (eqb e 169 || eqb e 175)))) || (eqb d 129 && eqb e 159)))
+      || ((eqb c 226 && ((eqb d 128 && ((leb 128 e && leb e 138) || (eqb e 168 || (eqb e 169 || eqb e 175))))
+        || (eqb d 129 && eqb e 159)))
         || (eqb c 227 && (eqb d 128 && eqb e 128)))
 
 abbrev pub second : List ℕ → ℕ
@@ -63,7 +64,8 @@ kept line = cond (starts billing (skip 0 line)) [] line
 -- Without the lines that begin with the name of that header. `line` is what the present one has so far.
 abbrev pub unbilled_from : (line : List ℕ) → List ℕ → List ℕ
 unbilled_from line [] = kept line
-unbilled_from line (c ∷ rest) = cond (eqb c 10) (kept (line ++ [ c ]) ++ unbilled_from [] rest) (unbilled_from (line ++ [ c ]) rest)
+unbilled_from line (c ∷ rest) =
+    cond (eqb c 10) (kept (line ++ [ c ]) ++ unbilled_from [] rest) (unbilled_from (line ++ [ c ]) rest)
 
 abbrev pub unbilled : List ℕ → List ℕ
 unbilled text = unbilled_from [] text

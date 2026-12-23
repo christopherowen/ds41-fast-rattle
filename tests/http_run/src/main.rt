@@ -1,8 +1,8 @@
 //! Reads requests, for a comparison with the original.
 //!
-//! The input has for each request the most bytes that it may have, the number of its pieces, and each piece as a frame. The answer
-//! is a 0, the bytes that belong to the request, and frames with its head and its body, or a 1 and the number of the error. In
-//! front of it is how often the sender would have to be told to go on.
+//! The input has for each request the most bytes that it may have, the number of its pieces, and each piece as a frame.
+//! The answer is a 0, the bytes that belong to the request, and frames with its head and its body, or a 1 and the
+//! number of the error. In front of it is how often the sender would have to be told to go on.
 
 #![targets("x86_64-linux")]
 
