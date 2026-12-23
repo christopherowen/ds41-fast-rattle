@@ -8,12 +8,13 @@ use super::graphs::Key;
 use crate::check;
 use crate::drafter;
 use crate::error::Result;
-use crate::layers::plan;
+use crate::layers::{Form, plan};
 use crate::model::{ENGRAM_LAYERS, LAYERS};
 use crate::mover::Loaded;
 use crate::orders::Answer;
 use crate::slots::UNSURE;
 use crate::work::{Kind, Work};
+use std::mem::take;
 
 /// The first layer of each graph. `kDecodeGraphSegmentA` and the next two.
 const FIRST: [usize; 3] = [0, ENGRAM_LAYERS[0], ENGRAM_LAYERS[1]];
@@ -24,9 +25,10 @@ pub fn run(all: &mut Loaded, work: &Work) -> Result<Answer> {
     let halves = plan::plan(Kind::Decode, work.rows(), None)?;
     let Loaded { gpu, weights, slots, pass, layers, engram, passes, .. } = &mut *all;
     let on = gpu.on();
+    engram.begin(on, take(&mut slots.fours), Form::Few, None)?;
     on.ring.check()?;
     for (at, first) in FIRST.into_iter().enumerate() {
-        engram.bring(on, first, weights, pass)?;
+        engram.bring(on, first, weights)?;
         let end = FIRST.get(at + 1).copied().unwrap_or(LAYERS);
         let key = Key { first, alike: pass.alike()?.of_layers(first), engram: engram.way(first) };
         passes.graphs.run(on.stream, key, || {

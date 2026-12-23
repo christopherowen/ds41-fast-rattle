@@ -5,6 +5,8 @@ use cuda_core::DeviceBuffer;
 use ds41_ring::state::{BALANCE, op};
 use mover::check;
 use mover::device::{Device, Named, Stream};
+use mover::engram::fours::{Four, IMAGE};
+use mover::engram::store::Store;
 use mover::error::{Error, Result, leave_out_what_is_missing};
 use mover::memory::{Read, Write};
 use mover::model::{HIDDEN, LAYERS, PAGE};
@@ -48,7 +50,8 @@ impl Told {
         let (name, on) = (text(&format!("ring {name}")), on.map_or(0, Stream::address));
         // SAFETY: both lists have as many elements as it says, and the recorder copies what it reads.
         unsafe {
-            (self.recorder.call)(on as *const c_void, name.as_ptr(), addresses.as_ptr(), numbers.as_ptr(), given.len() as i32)
+            let (on, count) = (on as *const c_void, given.len() as i32);
+            (self.recorder.call)(on, name.as_ptr(), addresses.as_ptr(), numbers.as_ptr(), count)
         };
         Ok(())
     }
@@ -213,6 +216,27 @@ impl Ring for Told {
     }
 }
 
+impl Store for Told {
+    fn ahead(&self, fours: &[Four]) -> Result<()> {
+        self.tell(None, "engram_ahead", &[Number(fours.len() as u64)])
+    }
+
+    fn begin(&self, fours: &[Four], first: Option<usize>, beside: bool) -> Result<()> {
+        let (rows, first) = (fours.len() as u64, first.map(|first| first as u64));
+        self.tell(None, "engram_start", &[Number(rows), Number(first.is_some().into()), Number(first.unwrap_or(0))])?;
+        self.tell(None, "engram_arm", &[Number(beside.into()), Number(1), Number(1)])
+    }
+
+    fn fetch(&self, on: &Stream, layer: usize, fours: &[Four], to: &mut Write<'_, u16>) -> Result<()> {
+        let given = [Number(layer as u64), Number(fours.len() as u64), At(to.cu_deviceptr())];
+        self.tell(Some(on), "engram_rows", &given)
+    }
+
+    fn end(&self) -> Result<()> {
+        self.tell(None, "engram_finish", &[])
+    }
+}
+
 /// As the driver of `original.cu` samples.
 const SAMPLE: Sample = Sample { seed: 42, temperature: 0.6_f32.to_bits(), top_p: 0.95_f32.to_bits(), top_k: 0 };
 const GREEDY: Sample = Sample { seed: 0, temperature: 0, top_p: 0, top_k: 0 };
@@ -221,6 +245,11 @@ const PAGES: u32 = 819_456;
 const SLAB: u32 = 2048;
 /// The most rows of a pass.
 const ROWS: usize = 16384;
+
+/// The token at a position, as in `original.cu`.
+fn token(at: u32) -> u32 {
+    1000 + at % 5000
+}
 
 /// The engine, for the work that `original.cu` does. It gives the mover real orders, gives out the pages, and knows how
 /// long each slot is.
@@ -262,7 +291,7 @@ impl Engine {
         self.lengths.get(&slot).copied().unwrap_or(0)
     }
 
-    /// Rows of slots: which slot, from which position on, and how many. The tokens are those of `original.cu`.
+    /// Rows of slots: which slot, from which position on, and how many.
     fn work(&mut self, kind: Kind, rows: &[(u32, usize, usize)]) -> Work {
         for source in 0..4 {
             // For prompts ds41-fast has the slots in a map. The last one comes first there, and those that were in it
@@ -275,7 +304,7 @@ impl Engine {
         let parts = rows.iter().map(|&(slot, from, count)| Rows {
             slot,
             from: from as u32,
-            tokens: (from..from + count).map(|at| 1000 + at as u32 % 5000).collect(),
+            tokens: (from as u32..(from + count) as u32).map(token).collect(),
             drafts: Vec::new(),
             tables: self.tables[&slot].clone(),
             same: [0; 4],
@@ -511,9 +540,10 @@ fn text(text: &str) -> CString {
 fn run(recorder: Recorder, pack: &str) -> Result<()> {
     leave_out_what_is_missing();
     let names = Rc::new(move |what, name: &str| recorder.named(what, name));
-    let connect = Box::new(move |device: &Device| -> Result<Rc<dyn Ring>> {
+    let connect = Box::new(move |device: &Device| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
         recorder.phase("start");
-        Ok(Rc::new(Told::new(recorder, device)?))
+        let told = Rc::new(Told::new(recorder, device)?);
+        Ok((told.clone(), told))
     });
     let mut all = Engine::new(recorder, Mover::new(Some(names), connect));
     all.phase("load");
@@ -571,11 +601,9 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     all.phase("decode_greedy");
     all.wide(6, GREEDY)?;
-    // Here ds41-fast also keeps the logits, or has a mask for them. There is no order for that yet.
-    for name in ["decode_logits", "decode_grammar"] {
-        all.phase(name);
-        all.wide(6, SAMPLE)?;
-    }
+    // Here ds41-fast also keeps the logits. There is no order for that yet, nor for the mask of `decode_grammar`.
+    all.phase("decode_logits");
+    all.wide(6, SAMPLE)?;
 
     all.phase("fork");
     all.branch(&[(1, 1), (2, 1)], Ends::With(40, 1))?;
@@ -595,11 +623,17 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         *table = pages[..entries(source, 4096) / PAGE].to_vec();
     }
     all.order(Order::Replay { slot: 8, from: 4096 - 256, kept: 4096 })?;
+    // The Engram needs the last ones before the rows that run.
+    let tokens = (4096 - 256 - 3..4096).map(token).collect();
+    all.order(Order::Ahead { slot: 8, from: 4096 - 256 - 3, tokens })?;
     let work = all.work(Kind::PromptEnd, &[(8, 4096 - 256, 256 + 40)]);
     all.run(&work, 4096 + 40, SAMPLE)?;
     all.phase("image");
-    // Without the image. There is no order for that yet.
-    all.prompt(7, 1200)?;
+    // There is no order yet that says what is in the image. These tokens say which rows it fills.
+    all.reset(&[7])?;
+    let mut work = all.work(Kind::PromptEnd, &[(7, 0, 1200)]);
+    work.parts[0].tokens[100..500].fill(IMAGE);
+    all.run(&work, 1200, SAMPLE)?;
 
     for (name, branches, ends) in [
         ("fork_deep", [(1, 3), (2, 1)].as_slice(), Ends::With(40, 2)),

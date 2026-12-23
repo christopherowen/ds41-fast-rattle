@@ -6,9 +6,11 @@
 
 use crate::check;
 use crate::device::{Device, Stream};
+use crate::engram::fours::IMAGE;
 use crate::error::{Error, Result};
 use crate::memory::{Buffer, Pinned, Read, Write};
 use crate::model::{ENGRAM_LAYERS, WINDOW};
+use crate::not_ported;
 use crate::orders::{Asked, Branch, Sample};
 use crate::slots::Slots;
 use crate::work::{Kind, SLOTS, Work};
@@ -158,6 +160,10 @@ pub struct Pass {
     alike: Option<Alike>,
     /// The first position, if the kernels find the rows of a window themselves. `inline_win_p0_`.
     pub inline: Option<u32>,
+    /// A mark for each row that an image fills, and whether the pass has any. `d_vis_row_mask`.
+    images: Buffer<u8>,
+    images_here: Pinned<u8>,
+    has_images: bool,
 }
 
 impl Block {
@@ -177,11 +183,40 @@ impl Pass {
             samples("h_fwd_spos", Part::SampledAt)?,
             samples("h_fwd_temps", Part::Temperatures)?,
         ];
-        Ok(Self { few: Block::new(device, "d_dec_meta_slab", FEW)?, many, samples, rows: 0, alike: None, inline: None })
+        Ok(Self {
+            few: Block::new(device, "d_dec_meta_slab", FEW)?,
+            many,
+            samples,
+            rows: 0,
+            alike: None,
+            inline: None,
+            images: device.zeros("d_vis_row_mask", most)?,
+            images_here: device.pinned("h_vis_row_mask", most)?,
+            has_images: false,
+        })
     }
 
     pub fn rows(&self) -> usize {
         self.rows
+    }
+
+    /// The marks of the rows that images fill, if there are any.
+    pub fn images(&self) -> Option<&Buffer<u8>> {
+        self.has_images.then_some(&self.images)
+    }
+
+    /// Sends these marks. What the images are comes with an order that isn't there yet.
+    pub fn send_images(&mut self, stream: &Stream, work: &Work) -> Result<()> {
+        if !self.has_images {
+            return Ok(());
+        }
+        let rows = ..self.rows;
+        let tokens = work.parts.iter().flat_map(|part| &part.tokens);
+        let mut here = self.images_here.rewrite(stream, rows)?;
+        here.iter_mut().zip(tokens).for_each(|(to, &token)| *to = (token == IMAGE).into());
+        drop(here);
+        stream.put(&mut self.images, 0, &self.images_here, 0..self.rows)?;
+        not_ported!("what images put into their rows")
     }
 
     /// What the kernels of a decode pass are chosen by.
@@ -219,6 +254,9 @@ impl Pass {
         let few = rows <= FEW;
         let inline = !few && !decodes && branched.is_none() && work.parts.len() == 1 && rows > 1024;
         self.rows = rows;
+        let is_image = |tokens: &[u32]| tokens.contains(&IMAGE);
+        self.has_images = work.parts.iter().any(|part| is_image(&part.tokens));
+        check!(!(decodes && self.has_images), "an image in a decode pass");
         self.alike = decodes.then(|| Alike::new(work, slots.drafts()));
         self.inline = inline.then(|| work.parts[0].from);
 

@@ -3,19 +3,21 @@
 use crate::bounds::*;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32, SystemAtomicU32};
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
+    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread, verify, warp,
 };
 use ds41_common::put;
 
 /// `rt_cert_int8_xnorm_init_kernel` (16_lm_head.cuh:410): the norm of each row, rounded up, and the start of its best
 /// score, its best token and the number of tokens that may win. That number has at least three places.
 macro_rules! start_rows {
-    ($($name:ident $how:ident $doc:literal)*) => {$(
+    ($($(#[$early:ident])? $name:ident $how:ident $doc:literal)*) => {$(
         #[cuda_module]
         pub mod $name {
             use super::*;
 
             #[doc = $doc]
+            $(#[$early])?
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -76,6 +78,7 @@ macro_rules! start_rows {
 }
 start_rows! {
     start_rows alone "`rt_cert_int8_xnorm_init_kernel<false>` (16_lm_head.cuh:410)."
+    #[programmatic_dependent_launch]
     start_rows_chained chained "`rt_cert_int8_xnorm_init_kernel<true>` (16_lm_head.cuh:410)."
 }
 
@@ -93,12 +96,13 @@ macro_rules! better {
 /// `rt_cert_int8_rescore_final_kernel` (16_lm_head.cuh:783): the best of the blocks' best tokens for each row. A row
 /// whose norm or score breaks the certificate gets an infinite score, and is reported if there is where to.
 macro_rules! best_of_parts {
-    ($($name:ident $how:ident $doc:literal)*) => {$(
+    ($($(#[$early:ident])? $name:ident $how:ident $doc:literal)*) => {$(
         #[cuda_module]
         pub mod $name {
             use super::*;
 
             #[doc = $doc]
+            $(#[$early])?
             #[kernel(launch_context = launch)]
             #[launch_bounds(32)]
             #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
@@ -152,6 +156,7 @@ macro_rules! best_of_parts {
 
 best_of_parts! {
     best_of_parts alone "`rt_cert_int8_rescore_final_kernel<false>` (16_lm_head.cuh:783)."
+    #[programmatic_dependent_launch]
     best_of_parts_chained chained "`rt_cert_int8_rescore_final_kernel<true>` (16_lm_head.cuh:783)."
 }
 
@@ -172,12 +177,13 @@ pub fn place(count: &DeviceAtomicU32, adds: bool) -> usize {
 /// bound of each of `rows` rows, and `most` the greatest score of each token for each row. A list may be too short:
 /// the count says so, and the next kernels then take all tokens.
 macro_rules! keep_tokens {
-    ($($name:ident $how:ident $rows:literal $mask:ty, $doc:literal)*) => {$(
+    ($($(#[$early:ident])? $name:ident $how:ident $rows:literal $mask:ty, $doc:literal)*) => {$(
         #[cuda_module]
         pub mod $name {
             use super::*;
 
             #[doc = $doc]
+            $(#[$early])?
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -218,8 +224,10 @@ macro_rules! keep_tokens {
 }
 keep_tokens! {
     keep_tokens_16 alone 16 u32, "`p17c_cert_filter_f32_m16_kernel<false>` (ds41_cert_head_tc_cuda.cuh:1044)."
+    #[programmatic_dependent_launch]
     keep_tokens_16_chained chained 16 u32, "`p17c_cert_filter_f32_m16_kernel<true>` (ds41_cert_head_tc_cuda.cuh:1044)."
     keep_tokens_64 alone 64 u64, "`p17c_cert_filter_f32_wide_kernel` (ds41_cert_head_tc_cuda.cuh:1090)."
+    #[programmatic_dependent_launch]
     keep_tokens_64_chained chained 64 u64,
         "`g16_filter_wide_kernel` (16b_lm_head_g16.cuh:312), whose list has room for all."
 }

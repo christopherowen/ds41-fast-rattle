@@ -6,7 +6,7 @@ use crate::branches;
 use crate::check;
 use crate::device::{Device, Names, Side, Stream};
 use crate::drafter::{self, Drafter};
-use crate::engram::{self, Engram};
+use crate::engram::{self, Engram, store::Store};
 use crate::error::{Error, Result};
 use crate::kernels::{Kernels, On};
 use crate::layers::Layers;
@@ -23,8 +23,8 @@ use std::path::Path;
 use std::rc::Rc;
 
 /// Connects the ranks. That needs the GPU, whose memory the network card reads and writes, and it comes after the
-/// weights are there.
-pub type Connect = Box<dyn FnOnce(&Device) -> Result<Rc<dyn Ring>>>;
+/// weights are there. The Engram's store brings its rows by way of the ring's memory.
+pub type Connect = Box<dyn FnOnce(&Device) -> Result<(Rc<dyn Ring>, Rc<dyn Store>)>>;
 
 /// It waits for the first order with what that needs, or has done it.
 pub enum Mover {
@@ -79,13 +79,13 @@ impl Loaded {
         let pack = Pack::load(&device, Path::new(&pack), checks)?;
         check!(pack.rank == rank as usize, "the pack is for rank {}, and not for {rank}", pack.rank);
         let weights = Weights::bind(&pack, &kernels)?;
-        let ring = connect(&device)?;
+        let (ring, store) = connect(&device)?;
         let (stream, side) = (device.stream("stream", 0, true)?, Side::new(&device)?);
         let slots = Slots::new(&device, pages as usize, slab as usize)?;
         let most = rows as usize;
         let pass = Pass::new(&device, most)?;
         let layers = Layers::new(&device, most)?;
-        let engram = Engram::new(&device, most)?;
+        let engram = Engram::new(&device, most, rank as usize, store)?;
         let passes = Passes::new(&device, most)?;
         let drafter = Drafter::new(&device, most)?;
         device.settle()?;

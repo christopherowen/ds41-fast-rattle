@@ -150,7 +150,8 @@ pub struct Stream {
     id: usize,
 }
 
-/// The streams beside the main one. Their work overlaps with that of the main stream, which waits for it later.
+/// The streams beside the main one. Their work overlaps with that of the main stream, which waits for it later. The
+/// Engram has one of its own.
 pub struct Side {
     /// Products that others wait for. Whoever gives it work may let a single part of that be waited for. The rest is
     /// waited for in `join`. `s_aux`.
@@ -161,8 +162,6 @@ pub struct Side {
     pub mhc: Stream,
     /// The last products of the experts of long prompts. `s_w2`.
     pub w2: Stream,
-    /// Layer 14's Engram, before that layer comes. `s_early`.
-    pub early: Stream,
     idle: Event,
 }
 
@@ -174,7 +173,6 @@ impl Side {
             comm: device.stream("comm_stream", first, false)?,
             mhc: device.stream("s_mhc", first, false)?,
             w2: device.stream("s_w2", 0, false)?,
-            early: device.stream("s_early", 0, false)?,
             idle: device.event("ev_aux_idle")?,
         })
     }

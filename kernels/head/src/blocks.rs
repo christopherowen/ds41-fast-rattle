@@ -11,7 +11,7 @@ use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, float, kernel, launch_bounds, launch_contract, thread, warp,
     wmma,
 };
-use ds41_common::put;
+use ds41_common::{Grid, put};
 
 /// Columns that stay exact, and the others.
 pub const EXACT: usize = 64;
@@ -250,8 +250,8 @@ macro_rules! bound_few {
             ))]
             pub fn $name(
                 x_exact: &[u32], x_rest: &[u128], exact: &[u32], codes: &[u128], steps: &[u8], scales: &[f32],
-                missed: &[f32], weights: &[f32], rest_norms: &[f32], norms: &[f32], mut logits: DisjointSlice<f32>,
-                most: &[DeviceAtomicI32],
+                missed: &[f32], weights: &[f32], rest_norms: &[f32], norms: &[f32],
+                mut logits: DisjointSlice<f32, Grid>, most: &[DeviceAtomicI32],
             ) {
                 static mut MOST: SharedArray<[f32; $rows], 4> = SharedArray::UNINIT;
                 let _ = launch;

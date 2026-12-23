@@ -7,9 +7,10 @@ use crate::device::*;
 use crate::packed::{Coarse, ROW, Scan, TOKENS};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32};
 use cuda_device::{
-    DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp, wmma,
+    DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, programmatic_dependent_launch,
+    thread, warp, wmma,
 };
-use ds41_common::put;
+use ds41_common::{Grid, put};
 
 /// The logits of the whole vocabulary by the first plane.
 macro_rules! scan_draft {
@@ -92,6 +93,7 @@ pub mod choose_likely {
 
     /// `g16d_select_kernel` (16c_dspark_head_g16.cuh:158): the tokens in the leading bins of a row's logits, as many
     /// bins as hold `most` tokens together, and then -1. The order depends on the threads.
+    #[programmatic_dependent_launch]
     #[kernel(launch_context = launch)]
     #[launch_bounds(512)]
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), requires = (
@@ -237,6 +239,7 @@ pub mod refine_few {
 
     /// `g16d_refine_gemv_kernel` (16c_dspark_head_g16.cuh:219), for up to eight rows of X: the logits of a row's chosen
     /// tokens by their i8 weights, with the bits that the head without tensor cores would give. A warp has one token.
+    #[programmatic_dependent_launch]
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 6)]
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
@@ -245,7 +248,7 @@ pub mod refine_few {
     ))]
     pub fn refine_few(
         x: &[u128], scales: &[f32], tiles: &[[u32; 2]], low: &[u32], seventh: &[u16], patches: &[u16], ids: &[i32],
-        mut logits: DisjointSlice<f32>, most: u32, rows: u32,
+        mut logits: DisjointSlice<f32, Grid>, most: u32, rows: u32,
     ) {
         let _ = launch;
         begin!(chained);
@@ -288,6 +291,7 @@ pub mod refine_many {
     /// `g16d_refine_tc_kernel` (16c_dspark_head_g16.cuh:254), for more than eight rows of X: the same with the bits
     /// of the head with tensor cores. A block has a row and eight tokens. Its first warp multiplies, with the row of X
     /// as the first of 16 of which the others are zero.
+    #[programmatic_dependent_launch]
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
@@ -296,7 +300,7 @@ pub mod refine_many {
     ))]
     pub fn refine_many(
         x: &[u128], scales: &[f32], tiles: &[[u32; 2]], low: &[u32], seventh: &[u16], patches: &[u16], ids: &[i32],
-        mut logits: DisjointSlice<f32>, most: u32, rows: u32,
+        mut logits: DisjointSlice<f32, Grid>, most: u32, rows: u32,
     ) {
         /// For 32 steps of 16 columns, the first and the second eight, and eight tokens.
         static mut BOARD: SharedArray<u128, 512, 16> = SharedArray::UNINIT;

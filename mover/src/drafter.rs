@@ -73,6 +73,7 @@ pub fn draft(all: &mut Loaded, count: u32, slots: &[Drafting]) -> Result<Answer>
         all.gpu.side.join(stream)
     })?;
     stream.run(&graph)?;
+    all.engram.early.read_layer_0(all.gpu.on(), &all.weights, all.weights.rank)?;
     Ok(Answer::Done)
 }
 
