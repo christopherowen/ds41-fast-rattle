@@ -89,11 +89,8 @@ of a phase needs none.
   kernel is launched.
 
 No two crates may have a kernel of the same name, or the mover can't be linked. `tests/trace/launchable.py` finds that
-too.
-
-A kernel that isn't ported yet gets a stand-in in `kernels/pending`, with the signature and the contract that the port
-will have. It stops the GPU. Add a file for your part of the mover. When the port is there, delete the stand-in and
-change the name of the crate at the launch.
+too. It only reads the source, and doesn't see kernels whose arguments come from a macro. `tests/trace/typed.py` does:
+it has the compiler check a launch of every kernel, those that the mover doesn't launch yet too.
 
 ## Checking a port without a GPU
 
@@ -406,10 +403,9 @@ to do for it has the package's number:
 
 ## What is left
 
-Five packages, which can be worked on at the same time. Each has its own files here, in `kernels/pending/src` and in
-`tests/trace/same`. In shared files each only adds lines: orders in `bin/traced.rs`, a module in `lib.rs` and in
-`kernels/pending/src/lib.rs`, a crate in `kernels.rs`, and a buffer in `Rows`. "Lines" are those of the code that ran by
-default, of all that are code (`tests/trace/default_lines.txt`).
+Five packages, which can be worked on at the same time. Each has its own files here and in `tests/trace/same`. In
+shared files each only adds lines: orders in `bin/traced.rs`, a module in `lib.rs`, a crate in `kernels.rs`, and a
+buffer in `Rows`. "Lines" are those of the code that ran by default, of all that are code (`tests/trace/default_lines.txt`).
 
 | Package | Files here | From `src/runtime` | Lines |
 |---|---|---|---|
