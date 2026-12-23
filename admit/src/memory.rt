@@ -87,6 +87,14 @@ impl Memory {
         }
     }
 
+    /// How many tokens there are pages for.
+    #[total]
+    pub fn capacity(&self) -> u32
+        ensures { result ≡ self.now.capacity }
+    {
+        self.capacity
+    }
+
     /// How many slots there are.
     #[total]
     pub fn count(&self) -> u32
