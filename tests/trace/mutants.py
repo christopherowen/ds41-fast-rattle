@@ -10,7 +10,7 @@ crate, out = sys.argv[1], os.path.abspath(sys.argv[2])
 target = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", root / crate / "target")) / "release"
 program, script = {"mover-disk": ("disk_run", "disk"), "mover-ring": ("ring_rank", "verbs")}[crate]
 checks = {"mover-disk": ["same 12 1", "files", "broken 60 1"],
-    "mover-ring": ["ported 12 1", "same 2 1", "apart 6 1", "broken 28 1"]}[crate]
+    "mover-ring": ["ported 12 1", "same 2 1", "apart 6 1", "broken 30 1"]}[crate]
 bugs = [bug.split("\n=>") for bug in (root / "tests/mutants" / crate).read_text().rstrip("\n").split("\n----\n")]
 some = os.environ.get("MUTANTS", ",".join(map(str, range(1, len(bugs) + 1)))).split(",")
 

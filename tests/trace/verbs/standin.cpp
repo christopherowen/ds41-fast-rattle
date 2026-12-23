@@ -14,7 +14,8 @@
 //   RING_DELAY=US      the longest delay of a part, 30 if not given
 //   RING_SLOW=N,US     queue pair N of each process is late by US more
 //   RING_FAIL=CALL:N   the Nth call of CALL fails: a function without `ibv_`, or `wc` (a completion with an error),
-//                      `cut` (the cable is pulled after N messages: they end with an error) or `mute` (they don't end)
+//                      `cut` (the cable is pulled after N messages: they end with an error), `mute` (they don't end),
+//                      or `note` (the number that comes with a message is another one)
 //   RING_APART=1       it is wrong if two ranks send long messages to the same one at once
 //   RING_TRACE=FILE    gets a line for each call
 #include <infiniband/verbs.h>
@@ -345,7 +346,7 @@ bool receive_some(Qp* qp, Random& random, uint64_t now) {
             qp->receives.pop_front();
             entry.opcode = IBV_WC_RECV_RDMA_WITH_IMM;
             entry.byte_len = last.message_bytes;
-            entry.imm_data = last.imm;
+            entry.imm_data = fails("note") ? last.imm ^ htonl(1) : last.imm;
             entry.wc_flags = IBV_WC_WITH_IMM;
             entry.qp_num = qp->pub.qp_num;
             complete(reinterpret_cast<Cq*>(qp->pub.recv_cq), entry);

@@ -64,9 +64,9 @@ Piece { from: (4 * wave + to) as u64 * len,
 =>
 Piece { from: (wave + 4 * to) as u64 * len,
 ----
-at: wave as u64 * (len / 2), len: len / 2 },
+at: wave as u64 * (len / 2), len: len / 2 }
 =>
-at: 0, len: len / 2 },
+at: 0, len: len / 2 }
 ----
     me ^ (area + 1)
 

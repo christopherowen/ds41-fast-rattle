@@ -170,7 +170,7 @@ elif kind == "broken":
     # Each call that can fail, at some of the times it is made, in rank 1 of a ring that is otherwise well.
     calls = {"get_device_list": 6, "open_device": 6, "alloc_pd": 6, "create_cq": 13, "reg_mr": 24, "create_qp": 15,
         "query_gid": 6, "modify_qp": 45,
-             "post_recv": 385, "post_send": 60, "poll_cq": 3000, "wc": 40, "cut": 30, "mute": 30}
+             "post_recv": 385, "post_send": 60, "poll_cq": 3000, "wc": 40, "cut": 30, "mute": 30, "note": 8}
     program, ends = os.environ.get("RING_BROKEN", "ported"), collections.Counter()
     for seed in range(seed0, seed0 + rounds):
         r = random.Random(seed)
@@ -190,6 +190,8 @@ elif kind == "broken":
         elif program == "ported" and left: failed(seed, [f"{call}:{nth}"], said, codes, f"something is left: {left}")
         elif program == "ported" and hit and call in ("post_send", "poll_cq", "wc") and "nothing came" in said[1]:
             failed(seed, [f"{call}:{nth}"], said, codes, "the kernels of that rank weren't told")
+        elif program == "ported" and hit and call == "wc" and not re.search(r"a (write|message).*(fail|n't)", said[1]):
+            failed(seed, [f"{call}:{nth}"], said, codes, "the ring didn't look at how a write ended")
         elif hit and codes[1] == 0 and call not in ("create_qp", "post_recv", "modify_qp", "create_cq", "reg_mr"):
             failed(seed, [f"{call}:{nth}"], said, codes, "the failure went unseen")
         if os.environ.get("RING_SAY"):
