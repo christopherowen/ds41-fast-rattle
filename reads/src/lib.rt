@@ -1,0 +1,193 @@
+//! Reads from the disk, many at once: how they are cut up, and when all of them are there.
+//!
+//! The disk answers in any order. `rehearse` proves what the engine relies on: a batch counts as read only if each of its
+//! pieces was answered exactly once, with all of its bytes.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from native.List use get_elem?, length };
+ghost {
+    from Rattle.reads.specs use
+        about, all_fit, count_open, fillers_for, fits, hear, hear_all, is_good, is_size, lengths, new_batch, pieces, pieces_of
+};
+
+use std::vec::Vec;
+
+/// What the disk and `O_DIRECT` read at least, and what every place has to be a multiple of.
+pub const BLOCK: u32 = 4096;
+/// The disk tells of its answers at once when there are so many.
+pub const TOGETHER: u32 = 8;
+/// `kPadTag`, the name of all reads that only fill a batch up.
+pub const FILLER: u64 = 9_223_372_036_854_775_808;
+
+/// Bytes of a file that belong into the buffer.
+#[derive(Clone, Copy)]
+pub struct Read {
+    /// Where they are in the file.
+    pub from: u64,
+    /// Where they go in the buffer.
+    pub to: u64,
+    pub len: u32,
+}
+
+/// `split_requests_for_mdts`: the reads in pieces of at most `most` bytes. Nothing if one isn't aligned or leaves the
+/// buffer, which has `room` bytes. An empty read has no piece, wherever it is.
+#[total]
+pub fn split(reads: &[Read], most: u32, room: u64) -> Option<Vec<Read>>
+    ensures { result ≡ cond (is_size most && all_fit room reads.now) (Some (pieces_of most reads.now)) None }
+{
+    if most == 0 || most % BLOCK != 0 {
+        return None;
+    }
+    let mut found = Vec::new();
+    for read in reads {
+        if !fits(read, room) {
+            return None;
+        }
+        let mut done: u32 = 0;
+        while done < read.len {
+            let left = read.len - done;
+            let len = if left < most { left } else { most };
+            found.push(Read { from: read.from + done as u64, to: read.to + done as u64, len });
+            done += len;
+        }
+    }
+    Some(found)
+}
+
+#[total]
+fn fits(read: &Read, room: u64) -> bool
+    ensures { result ≡ fits room read.now }
+{
+    if read.len == 0 {
+        return true;
+    }
+    read.len % BLOCK == 0
+        && read.from % BLOCK as u64 == 0
+        && read.to % BLOCK as u64 == 0
+        && read.from <= 18_446_744_073_709_551_615 - read.len as u64
+        && read.len as u64 <= room
+        && read.to <= room - read.len as u64
+}
+
+/// `pad_count_mod8`: how many reads of nothing useful make the batch a multiple of 8, if the queue has room for them.
+#[total]
+pub fn fillers_for(count: u32, depth: u32) -> u32
+    ensures { result ≡ fillers_for count depth }
+{
+    if count % TOGETHER == 0 || depth <= count || depth - count < TOGETHER - count % TOGETHER {
+        return 0;
+    }
+    TOGETHER - count % TOGETHER
+}
+
+/// What an answer was.
+#[derive(Clone, Copy)]
+pub enum Heard {
+    /// A piece is there.
+    Whole,
+    /// A piece isn't there, or not all of it.
+    Broken,
+    Filler,
+    /// Nobody asked for this, or it has been answered. The queue can't be trusted any more.
+    Unknown,
+}
+
+/// An answer of the disk: the name of the read, and the count of bytes, or an error from 2³¹ on.
+#[derive(Clone, Copy)]
+pub struct Answer {
+    pub name: u64,
+    pub got: u32,
+}
+
+/// `CqeBatchTracker`: what a batch still waits for. The pieces have the names from `first` on.
+#[derive(Drop)]
+pub struct Batch {
+    first: u64,
+    /// The length of each piece that has no answer yet.
+    waiting: Vec<Option<u32>>,
+    left: usize,
+    fillers: u32,
+    failed: bool,
+}
+
+impl Batch {
+    #[total]
+    pub fn new(pieces: &[Read], first: u64, fillers: u32) -> Batch
+        ensures { result ≡ new_batch pieces.now first fillers }
+        ensures counted { result.left ≡ count_open result.waiting }
+    {
+        let mut waiting = Vec::new();
+        for piece in pieces {
+            waiting.push(Some(piece.len));
+        }
+        Batch { first, waiting, left: pieces.len(), fillers, failed: false }
+    }
+
+    /// `record_cqe`.
+    #[total]
+    pub fn hear(&mut self, answer: Answer) -> Heard
+        requires { self.old.left ≡ count_open self.old.waiting }
+        ensures { (self.new, result) ≡ hear self.old answer }
+        ensures counted { self.new.left ≡ count_open self.new.waiting }
+    {
+        if answer.name == FILLER {
+            if self.fillers == 0 {
+                self.failed = true;
+                return Heard::Unknown;
+            }
+            self.fillers -= 1;
+            return Heard::Filler;
+        }
+        if answer.name < self.first || answer.name - self.first >= self.waiting.len() as u64 {
+            self.failed = true;
+            return Heard::Unknown;
+        }
+        let at = (answer.name - self.first) as usize;
+        let Some(len) = self.waiting[at] else {
+            self.failed = true;
+            return Heard::Unknown;
+        };
+        self.waiting[at] = None;
+        self.left -= 1;
+        if answer.got != len || answer.got >= 2_147_483_648 {
+            self.failed = true;
+            return Heard::Broken;
+        }
+        Heard::Whole
+    }
+
+    /// Whether all has been answered, so that the disk writes nowhere any more.
+    #[total]
+    pub fn is_over(&self) -> bool
+        ensures { result ≡ eqb self.now.left 0 && eqb self.now.fillers 0 }
+    {
+        self.left == 0 && self.fillers == 0
+    }
+
+    /// Whether all bytes are there.
+    #[total]
+    pub fn is_good(&self) -> bool
+        ensures { result ≡ is_good self.now }
+    {
+        self.is_over() && !self.failed
+    }
+}
+
+/// Goes through the answers to a batch. If it is good then, each piece had one answer, and that had all its bytes.
+#[total]
+pub fn rehearse(pieces: &[Read], first: u64, fillers: u32, answers: &[Answer]) -> bool
+    requires { first + length pieces.now ≤ 9_223_372_036_854_775_808 }
+    ensures says { result ≡ is_good (hear_all (new_batch pieces.now first fillers) answers.now) }
+    ensures each {
+        result ≡ true → (at : ℕ) → (piece : _) → get_elem? pieces.now at ≡ Some piece
+        → about (first + at) answers.now ≡ [ piece.len ]
+    }
+{
+    let mut batch = Batch::new(pieces, first, fillers);
+    for answer in answers {
+        batch.hear(*answer);
+    }
+    batch.is_good()
+}

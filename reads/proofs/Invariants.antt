@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.reads.crate.given as given
+use Rattle.reads.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from native.List use length
+from std.Bool use true
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub split {𝓁} : given.split-given {𝓁, _}
+split = record {
+  loop-read = λ now.
+      (now.found ++ specs.pieces_of now.most now.read-iterator ≡ specs.pieces_of now.most now.reads.now)
+      × (specs.all_fit now.room now.read-iterator ≡ specs.all_fit now.room now.reads.now);
+  loop-done = λ now.
+      (now.found ++ (specs.pieces (now.read.now.len - now.done) now.most (now.read.now.from + now.done)
+          (now.read.now.to + now.done) (now.read.now.len - now.done)
+        ++ specs.pieces_of now.most now.read-iterator)
+        ≡ specs.pieces_of now.most now.reads.now)
+      × (specs.all_fit now.room now.read-iterator ≡ specs.all_fit now.room now.reads.now)
+      × (specs.fits now.room now.read.now ≡ true)
+      × (now.done ≤ now.read.now.len);
+  loop-done-measure = λ now. now.read.len - now.done;
+}
+
+abbrev pub impl-Batch-new {𝓁} : given.impl-Batch-new-given {𝓁, _}
+impl-Batch-new = record { loop-piece = λ now. now.waiting ++ specs.lengths now.piece-iterator ≡ specs.lengths now.pieces.now; }
+
+abbrev pub rehearse {𝓁} : given.rehearse-given {𝓁, _}
+rehearse = record {
+  loop-answer = λ now.
+      (specs.hear_all now.batch now.answer-iterator ≡ specs.hear_all (specs.new_batch now.pieces.now now.first now.fillers) now.answers.now)
+      × (now.batch.left ≡ specs.count_open now.batch.waiting);
+}

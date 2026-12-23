@@ -1,0 +1,147 @@
+// Compares `reads` with the C++ that it replaces, by way of the program `reads_run`. DS41 is a checkout of ds41-fast at
+// the commit in upstreams.json.
+//   g++ -std=c++20 -O2 -I$DS41/include tests/reads_diff.cpp -o reads_diff && ./reads_diff COUNT SEED ./reads_run
+//
+// `split_requests_for_mdts`, `validate_o_direct_requests`, `pad_count_mod8` and `CqeBatchTracker` are the C++ itself. That a
+// read stays in the buffer is `is_in_slab_locked` there, a private member, so `split` below repeats it.
+#include "ds41_engram_uring.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace {
+using namespace ds41::engram;
+using Words = std::vector<uint32_t>;
+std::mt19937_64 rng;
+uint64_t below(uint64_t n) { return rng() % n; }
+void put(Words& out, uint64_t value) { out.push_back(uint32_t(value)); out.push_back(uint32_t(value >> 32)); }
+
+size_t cuts = 0, refused = 0, pieces_seen = 0, batches = 0, good = 0, bad_answers = 0;
+
+void split(Words& in, Words& out) {
+    static const uint32_t sizes[] = {4096, 8192, 131072, 131072, 131072, 12288, 0, 6000, 1u << 20};
+    const uint32_t most = sizes[below(9)];
+    const uint64_t room = 4096 * (1 + below(2048)) + (below(20) ? 0 : below(4096));
+    const uint32_t count = below(8);
+    in.insert(in.end(), {0, most}); put(in, room); in.push_back(count);
+    // The C++ never follows the pointer here.
+    uint8_t* const buffer = reinterpret_cast<uint8_t*>(uintptr_t(1) << 40);
+    std::vector<ReadRequest> asked;
+    bool inside = true;
+    const bool odd = below(3) == 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t len = 4096 * below(below(3) ? 12 : 200);
+        uint64_t to = 4096 * below(room / 4096 + 1), from = 4096 * below(uint64_t(1) << (below(4) ? 30 : 52));
+        if (!odd && to + len > room) to = len > room ? 0 : 4096 * ((room - len) / 4096), len = len > room ? 4096 : len;
+        if (odd) switch (below(8)) {
+            case 0: len += below(4096); break;
+            case 1: to += below(4096); break;
+            case 2: from += below(4096); break;
+            case 3: from = ~uint64_t(0) - 4095 - 4096 * below(20); break;
+            case 4: len = ~uint32_t(0) - 4095; break;
+        }
+        put(in, from); put(in, to); in.push_back(len);
+        asked.push_back({from, buffer + to, len});
+        inside = inside && (len == 0 || (len <= room && to <= room - len));
+    }
+    std::vector<ReadSegment> pieces;
+    ++cuts;
+    if (!inside || !validate_o_direct_requests(asked.data(), count) || !split_requests_for_mdts(asked.data(), count, most, pieces)) {
+        ++refused;
+        out.push_back(0);
+        return;
+    }
+    out.push_back(1); out.push_back(pieces.size());
+    pieces_seen += pieces.size();
+    for (const ReadSegment& piece : pieces) {
+        put(out, piece.file_offset); put(out, uint64_t(static_cast<uint8_t*>(piece.dst_buf) - buffer)); out.push_back(piece.byte_len);
+    }
+}
+
+void hear(Words& in, Words& out) {
+    const uint32_t count = below(20), fillers = below(2) ? pad_count_mod8(count, 256) : below(3);
+    const uint64_t first = below(4) ? 1 + below(1000) : kPadTag - count - below(3);
+    in.push_back(2); put(in, first); in.insert(in.end(), {fillers, count});
+    detail::CqeBatchTracker batch;
+    batch.reset(first, count, fillers);
+    std::vector<std::pair<uint64_t, uint32_t>> answers;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t len = below(20) ? 4096 * (1 + below(32)) : uint32_t(rng());
+        in.push_back(len);
+        batch.set_expected_len(i, len);
+        answers.push_back({first + i, len});
+    }
+    for (uint32_t i = 0; i < fillers; ++i) answers.push_back({kPadTag, 4096});
+    std::shuffle(answers.begin(), answers.end(), rng);
+    // Half of the batches have something wrong: short, failed, foreign, doubled or missing answers.
+    if (below(2)) for (uint32_t left = 1 + below(3); left; --left) {
+        const size_t at = answers.empty() ? 0 : below(answers.size());
+        switch (below(6)) {
+            case 0: if (!answers.empty()) answers[at].second -= 1 + below(4096); break;
+            case 1: if (!answers.empty()) answers[at].second = uint32_t(-5); break;
+            case 2: answers.insert(answers.begin() + at, {below(2) ? first + count + below(3) : first - 1 - below(3), 4096}); break;
+            case 3: if (!answers.empty()) answers.push_back(answers[at]); break;
+            case 4: if (!answers.empty()) answers.erase(answers.begin() + at); break;
+            case 5: answers.insert(answers.begin() + at, {kPadTag, 4096}); break;
+        }
+    }
+    in.push_back(answers.size());
+    uint64_t bytes = 0;
+    using Outcome = detail::CqeBatchTracker::CqeOutcome;
+    for (const auto& [name, got] : answers) {
+        put(in, name); in.push_back(got);
+        const Outcome what = batch.record_cqe(name, int32_t(got), bytes);
+        out.push_back(what == Outcome::MatchedOk ? 0 : what == Outcome::MatchedIoError ? 1 : what == Outcome::PadIgnored ? 2 : 3);
+        bad_answers += out.back() % 2;
+    }
+    const bool over = batch.total_completed() == count + fillers;
+    const bool fine = batch.all_seen(count, fillers) && !batch.any_io_error() && !batch.poison_required();
+    out.push_back(over); out.push_back(fine);
+    ++batches; good += fine;
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 4) return 2;
+    const size_t count = std::strtoull(argv[1], nullptr, 10);
+    rng.seed(std::strtoull(argv[2], nullptr, 10));
+    Words in, wanted;
+    std::vector<size_t> ends;
+    for (size_t i = 0; i < count; ++i) {
+        switch (below(3)) {
+            case 0: split(in, wanted); break;
+            case 1: {
+                const uint32_t some = below(300), depth = below(4) ? 256 : below(300);
+                in.insert(in.end(), {1, some, depth});
+                wanted.push_back(pad_count_mod8(some, depth));
+                break;
+            }
+            case 2: hear(in, wanted); break;
+        }
+        ends.push_back(wanted.size());
+    }
+    const std::string name = "/tmp/reads_diff." + std::to_string(getpid());
+    FILE* file = std::fopen(name.c_str(), "wb");
+    if (!file || std::fwrite(in.data(), 4, in.size(), file) != in.size() || std::fclose(file)) return 2;
+    FILE* program = popen((std::string(argv[3]) + " < " + name).c_str(), "r");
+    if (!program) return 2;
+    Words got(wanted.size() + 1);
+    got.resize(std::fread(got.data(), 4, got.size(), program));
+    const int status = pclose(program);
+    std::remove(name.c_str());
+    size_t wrong = 0, start = 0;
+    for (size_t i = 0; i < count; start = ends[i++])
+        for (size_t at = start; at < ends[i]; ++at)
+            if (at >= got.size() || got[at] != wanted[at]) {
+                if (wrong++ < 5) std::printf("question %zu: word %zu is %u, and not %u\n", i, at - start, at < got.size() ? got[at] : 0, wanted[at]);
+                break;
+            }
+    if (got.size() != wanted.size() || status) ++wrong;
+    std::printf("%zu questions: %zu cuts with %zu pieces, %zu of them refused, and %zu batches, %zu of them good, with %zu bad answers; exit %d: %zu wrong\n",
+                count, cuts, pieces_seen, refused, batches, good, bad_answers, status, wrong);
+    return wrong != 0;
+}

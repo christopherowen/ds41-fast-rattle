@@ -1,0 +1,302 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.reads.crate.needs {𝓁} as goal
+from Rattle.reads.specs use
+    about, count_open, fail, hear, hear_all, hear_filler, hear_piece, is_good, is_whole, lengths, lesser, new_batch, pieces, pieces_of
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.reads.types use Answer, Batch, Read
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, set
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Pieces
+
+-- Any fuel that is enough gives the same pieces.
+enough : (one other most from to left : ℕ) → left ≤ one → left ≤ other → 0 < most
+    → pieces one most from to left ≡ pieces other most from to left
+enough zero zero _ _ _ _ _ _ _ = refl
+enough zero (suc _) _ _ _ zero _ _ _ = refl
+enough zero (suc _) _ _ _ (suc _) never _ _ = absurd (omega only never)
+enough (suc _) zero _ _ _ zero _ _ _ = refl
+enough (suc _) zero _ _ _ (suc _) _ never _ = absurd (omega only never)
+enough (suc _) (suc _) _ _ _ zero _ _ _ = refl
+enough (suc one) (suc other) most from to (suc left) fits also some =
+    let len = lesser (suc left) most in
+    let there : 0 < len = grind only some in
+    ap (λ rest. record { from = from; to = to; len = len; } ∷ rest)
+      (enough one other most (from + len) (to + len) (suc left - len) (omega only (fits, there)) (omega only (also, there)) some)
+
+cut-once : (most from to left : ℕ) → 0 < most → pieces (suc left) most from to (suc left)
+    ≡ record { from = from; to = to; len = lesser (suc left) most; }
+      ∷ pieces (suc left - lesser (suc left) most) most (from + lesser (suc left) most) (to + lesser (suc left) most) (suc left - lesser (suc left) most)
+cut-once most from to left some =
+    let len = lesser (suc left) most in
+    let there : 0 < len = grind only some in
+    ap (λ rest. record { from = from; to = to; len = len; } ∷ rest)
+      (enough left (suc left - len) most (from + len) (to + len) (suc left - len) (omega only there) (omega only) some)
+
+pub first-piece : (most from to left : ℕ) → 0 < left → 0 < most → {len : ℕ} → len ≡ lesser left most
+    → pieces left most from to left
+      ≡ record { from = from; to = to; len = len; } ∷ pieces (left - len) most (from + len) (to + len) (left - len)
+first-piece _ _ _ zero never _ _ = absurd (omega only never)
+first-piece most from to (suc left) _ some is =
+    subst (λ len. pieces (suc left) most from to (suc left)
+        ≡ record { from = from; to = to; len = len; } ∷ pieces (suc left - len) most (from + len) (to + len) (suc left - len))
+      (sym is) (cut-once most from to left some)
+
+-- Bytes of the file, and where each goes.
+abbrev pub run : (from to count : ℕ) → List (ℕ × ℕ)
+run _ _ zero = []
+run from to (suc count) = (from, to) ∷ run (suc from) (suc to) count
+
+abbrev pub bytes : List Read → List (ℕ × ℕ)
+bytes [] = []
+bytes (read ∷ rest) = run read.from read.to read.len ++ bytes rest
+
+run-on : (from to some more : ℕ) → run from to some ++ run (from + some) (to + some) more ≡ run from to (some + more)
+run-on from to zero more = grind only
+run-on from to (suc some) more =
+    let left : suc from + some ≡ from + suc some = omega only in
+    let right : suc to + some ≡ to + suc some = omega only in
+    let longer : suc (some + more) ≡ suc some + more = omega only in
+    let start = run (suc from) (suc to) some in
+    ap (λ rest. (from, to) ∷ rest)
+      (sym (ap (λ a. start ++ run a (to + suc some) more) left) ∙ sym (ap (λ b. start ++ run (suc from + some) b more) right)
+        ∙ run-on (suc from) (suc to) some more)
+      ∙ ap (run from to) longer
+
+same-bytes : (fuel most from to left : ℕ) → left ≤ fuel → 0 < most → bytes (pieces fuel most from to left) ≡ run from to left
+same-bytes zero _ _ _ zero _ _ = refl
+same-bytes zero _ _ _ (suc _) never _ = absurd (omega only never)
+same-bytes (suc _) _ _ _ zero _ _ = refl
+same-bytes (suc fuel) most from to (suc left) fits some =
+    let len = lesser (suc left) most in
+    let there : 0 < len = grind only some in
+    let inside : len ≤ suc left = grind only in
+    let whole : len + (suc left - len) ≡ suc left = omega only inside in
+    ap (λ rest. run from to len ++ rest)
+        (same-bytes fuel most (from + len) (to + len) (suc left - len) (omega only (fits, there)) some)
+      ∙ run-on from to len (suc left - len)
+      ∙ ap (run from to) whole
+
+bytes-append : (one other : List Read) → bytes (one ++ other) ≡ bytes one ++ bytes other
+bytes-append [] _ = refl
+bytes-append (read ∷ rest) other =
+    ap (λ more. run read.from read.to read.len ++ more) (bytes-append rest other)
+      ∙ sym (append_assoc (run read.from read.to read.len) (bytes rest) (bytes other))
+
+-- The pieces are the bytes that were asked for, each once and in its place.
+pub all-bytes : (most : ℕ) (reads : List Read) → 0 < most → bytes (pieces_of most reads) ≡ bytes reads
+all-bytes _ [] _ = refl
+all-bytes most (read ∷ rest) some =
+    bytes-append (pieces read.len most read.from read.to read.len) (pieces_of most rest)
+      ∙ ap (λ start. start ++ bytes (pieces_of most rest)) (same-bytes read.len most read.from read.to read.len (omega only) some)
+      ∙ ap (λ more. run read.from read.to read.len ++ more) (all-bytes most rest some)
+
+go-on : (most from to whole done : ℕ) (found rest all : List Read) {len : ℕ} → done < whole → 0 < most → len ≡ lesser (whole - done) most
+    → found ++ (pieces (whole - done) most (from + done) (to + done) (whole - done) ++ rest) ≡ all
+    → (found ++ [ record { from = from + done; to = to + done; len = len; } ])
+        ++ (pieces (whole - (done + len)) most (from + (done + len)) (to + (done + len)) (whole - (done + len)) ++ rest) ≡ all
+go-on most from to whole done found rest all {len = len} more some is before =
+    let piece : Read = record { from = from + done; to = to + done; len = len; } in
+    let left : whole - done - len ≡ whole - (done + len) = omega only in
+    let start : from + done + len ≡ from + (done + len) = omega only in
+    let there : to + done + len ≡ to + (done + len) = omega only in
+    append_assoc found [ piece ] (pieces (whole - (done + len)) most (from + (done + len)) (to + (done + len)) (whole - (done + len)) ++ rest)
+      ∙ ap (λ after. found ++ (after ++ rest))
+          (sym (first-piece most (from + done) (to + done) (whole - done) (omega only more) some is
+            ∙ ap (λ n. piece ∷ pieces n most (from + done + len) (to + done + len) n) left
+            ∙ ap (λ a. piece ∷ pieces (whole - (done + len)) most a (to + done + len) (whole - (done + len))) start
+            ∙ ap (λ b. piece ∷ pieces (whole - (done + len)) most (from + (done + len)) b (whole - (done + len))) there))
+      ∙ before
+
+pub split-loop-done-preserved : goal.split-loop-done-preserved-goal
+split-loop-done-preserved it =
+    let read = it.in-Some.field-0.now in
+    grind (go-on it.args.most read.from read.to read.len it.loop-done.done it.loop-done.found (pieces_of it.args.most it.borrow-next.new)
+      (pieces_of it.args.most it.args.reads.now) {len = it.if-left-most.len})
+
+-- ## Answers
+
+one-less : (waiting : List (Option ℕ)) (at : ℕ) {len : ℕ} → get_elem? waiting at ≡ Some (Some len)
+    → count_open waiting ≡ suc (count_open (set waiting at None))
+one-less [] _ never = absurd (grind only never)
+one-less (_ ∷ _) zero found = grind only found
+one-less (Some _ ∷ rest) (suc at) found = ap suc (one-less rest at found)
+one-less (None ∷ rest) (suc at) found = one-less rest at found
+
+count-lengths : (asked : List Read) → count_open (lengths asked) ≡ length asked
+count-lengths [] = refl
+count-lengths (_ ∷ rest) = ap suc (count-lengths rest)
+
+length-of-piece : (asked : List Read) (at : ℕ) {piece : Read} → get_elem? asked at ≡ Some piece
+    → get_elem? (lengths asked) at ≡ Some (Some piece.len)
+length-of-piece [] _ never = absurd (grind only never)
+length-of-piece (_ ∷ _) zero found = grind only found
+length-of-piece (_ ∷ rest) (suc at) found = length-of-piece rest at found
+
+length-lengths : (asked : List Read) → length (lengths asked) ≡ length asked
+length-lengths [] = refl
+length-lengths (_ ∷ rest) = ap suc (length-lengths rest)
+
+at-other : (waiting : List (Option ℕ)) (at other : ℕ) → ¬ (at ≡ other) → get_elem? (set waiting at None) other ≡ get_elem? waiting other
+at-other [] _ _ _ = refl
+at-other (_ ∷ _) zero zero never = absurd (never refl)
+at-other (_ ∷ _) zero (suc _) _ = refl
+at-other (_ ∷ _) (suc _) zero _ = refl
+at-other (_ ∷ rest) (suc at) (suc other) differs = at-other rest at other (λ same. differs (ap suc same))
+
+at-same : (waiting : List (Option ℕ)) (at : ℕ) {one : Option ℕ} → get_elem? waiting at ≡ Some one
+    → get_elem? (set waiting at None) at ≡ Some None
+at-same [] _ never = absurd (grind only never)
+at-same (_ ∷ _) zero _ = refl
+at-same (_ ∷ rest) (suc at) found = at-same rest at found
+
+still-long : (waiting : List (Option ℕ)) (at : ℕ) → length (set waiting at None) ≡ length waiting
+still-long [] _ = refl
+still-long (_ ∷ _) zero = refl
+still-long (_ ∷ rest) (suc at) = ap suc (still-long rest at)
+
+outside : (waiting : List (Option ℕ)) (at : ℕ) → length waiting ≤ at → get_elem? waiting at ≡ None
+outside [] _ _ = refl
+outside (_ ∷ _) zero never = absurd (omega only never)
+outside (_ ∷ rest) (suc at) past = outside rest at (omega only past)
+
+inside : (waiting : List (Option ℕ)) (at : ℕ) {one : Option ℕ} → get_elem? waiting at ≡ Some one → at < length waiting
+inside [] _ never = absurd (grind only never)
+inside (_ ∷ _) zero _ = omega only
+inside (_ ∷ rest) (suc at) found = omega only (inside rest at found)
+
+-- A failure is never forgotten.
+stays-filler : (fillers : ℕ) (batch : Batch) → batch.failed ≡ true → (hear_filler fillers batch).0.failed ≡ true
+stays-filler zero _ _ = refl
+stays-filler (suc _) _ is = is
+
+stays-piece : (found : Option (Option ℕ)) (at got : ℕ) (batch : Batch) → batch.failed ≡ true → (hear_piece found at got batch).0.failed ≡ true
+stays-piece (Some (Some _)) _ _ _ is = grind only is
+stays-piece (Some None) _ _ _ _ = refl
+stays-piece None _ _ _ _ = refl
+
+stays : (batch : Batch) (answers : List Answer) → batch.failed ≡ true → (hear_all batch answers).failed ≡ true
+stays _ [] is = is
+stays batch (answer ∷ rest) is = stays (hear batch answer).0 rest (grind (stays-filler batch.fillers batch is,
+    stays-piece (get_elem? batch.waiting (answer.name - batch.first)) (answer.name - batch.first) answer.got batch is))
+
+pub impl-Batch-hear-returns-then-name-len : goal.impl-Batch-hear-returns-then-name-len-goal
+impl-Batch-hear-returns-then-name-len it =
+    grind (outside it.args.self.old.waiting (it.args.answer.name - it.args.self.old.first))
+
+pub impl-Batch-hear-overflow_sub-left : goal.impl-Batch-hear-overflow_sub-left-goal
+impl-Batch-hear-overflow_sub-left it = grind (one-less it.args.self.old.waiting (it.args.answer.name - it.args.self.old.first))
+
+pub impl-Batch-hear-returns-then-got-ge2147483648-clause-counted : goal.impl-Batch-hear-returns-then-got-ge2147483648-clause-counted-goal
+impl-Batch-hear-returns-then-got-ge2147483648-clause-counted it =
+    grind (one-less it.args.self.old.waiting (it.args.answer.name - it.args.self.old.first))
+
+pub impl-Batch-hear-returns-clause-counted : goal.impl-Batch-hear-returns-clause-counted-goal
+impl-Batch-hear-returns-clause-counted it = grind (one-less it.args.self.old.waiting (it.args.answer.name - it.args.self.old.first))
+
+pub impl-Batch-new-returns-clause-counted : goal.impl-Batch-new-returns-clause-counted-goal
+impl-Batch-new-returns-clause-counted it =
+    let same : it.loop-piece.waiting ≡ lengths it.args.pieces.now = grind (append-nil it.loop-piece.waiting) in
+    grind (ap count_open same, count-lengths it.args.pieces.now)
+
+-- What the answers have to say of a piece: its length if it waits for them, and nothing if it doesn't.
+abbrev owed : Option ℕ → List ℕ
+owed (Some len) = [ len ]
+owed None = []
+
+nothing-open : (waiting : List (Option ℕ)) (at : ℕ) {one : Option ℕ} → count_open waiting ≡ 0 → get_elem? waiting at ≡ Some one
+    → owed one ≡ []
+nothing-open [] _ _ never = absurd (grind only never)
+nothing-open (Some _ ∷ _) _ never _ = absurd (omega only never)
+nothing-open (None ∷ _) zero _ found = grind only found
+nothing-open (None ∷ rest) (suc at) none found = nothing-open rest at none found
+
+not-good : (batch : Batch) → batch.failed ≡ true → is_good batch ≡ true → ⊥
+not-good batch failed good = grind only (failed, good)
+
+true_or_not : (is : Bool) → (is ≡ true) ⊎ (is ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+-- An answer that isn't a filler's names a piece that waits, or something is wrong.
+abbrev Refused : (batch : Batch) (answer : Answer) → Type 0
+Refused batch answer = (ltb answer.name batch.first ≡ true)
+    ⊎ ((hear_piece (get_elem? batch.waiting (answer.name - batch.first)) (answer.name - batch.first) answer.got batch).0 ≡ fail batch)
+
+abbrev Named : (batch : Batch) (answer : Answer) → Type 0
+Named batch answer = (place : ℕ) × (len : ℕ) × (answer.name ≡ batch.first + place) × (get_elem? batch.waiting place ≡ Some (Some len))
+
+of-found : (batch : Batch) (answer : Answer) (found : Option (Option ℕ)) → get_elem? batch.waiting (answer.name - batch.first) ≡ found
+    → batch.first ≤ answer.name → Refused batch answer ⊎ Named batch answer
+of-found batch answer (Some (Some len)) is high = inr (answer.name - batch.first, len, omega only high, is)
+of-found batch answer (Some None) is _ = inl (inr (grind only is))
+of-found batch answer None is _ = inl (inr (grind only is))
+
+piece-case : (batch : Batch) (answer : Answer) → Refused batch answer ⊎ Named batch answer
+piece-case batch answer = elim (true_or_not (ltb answer.name batch.first)) [
+  | inl low ↦ inl (inl low)
+  | inr high ↦ of-found batch answer (get_elem? batch.waiting (answer.name - batch.first)) refl (grind only high)
+]
+
+filler-case : (fillers : ℕ) → (fillers ≡ 0) ⊎ ((left : ℕ) × (fillers ≡ suc left))
+filler-case zero = inl refl
+filler-case (suc left) = inr (left, refl)
+
+-- What has to hold of a batch before the rest of its answers.
+abbrev Fits : Batch → Type 0
+Fits batch = (batch.left ≡ count_open batch.waiting) × (batch.first + length batch.waiting ≤ 9223372036854775808)
+
+after-piece : (batch : Batch) (at got : ℕ) {len : ℕ} → get_elem? batch.waiting at ≡ Some (Some len) → Fits batch
+    → Fits (hear_piece (get_elem? batch.waiting at) at got batch).0
+after-piece batch at got found (counted, room) =
+    grind (found, counted, room, one-less batch.waiting at found, still-long batch.waiting at)
+
+-- The heart of it: if a batch is good after these answers, then they have what is owed for each piece, and no more.
+each-once : (batch : Batch) (answers : List Answer) → Fits batch → is_good (hear_all batch answers) ≡ true
+    → (at : ℕ) {one : Option ℕ} → get_elem? batch.waiting at ≡ Some one → about (batch.first + at) answers ≡ owed one
+each-once batch [] (counted, _) good at found = sym (nothing-open batch.waiting at (grind only (counted, good)) found)
+each-once batch (answer ∷ rest) fits good at {one = one} found = elim (same_or_not answer.name 9223372036854775808) [
+  | inl filler ↦ elim (filler-case batch.fillers) [
+      | inl none ↦ absurd (not-good (hear_all (hear batch answer).0 rest)
+          (stays (hear batch answer).0 rest (grind only (filler, none))) good)
+      | inr (left, is) ↦
+          let now : (hear batch answer).0 ≡ (hear_filler (suc left) batch).0 = grind only (filler, is) in
+          let differs : ¬ (answer.name ≡ batch.first + at) = λ same. omega only (same, filler, inside batch.waiting at found, fits.1) in
+          grind (each-once (hear batch answer).0 rest (grind only (now, fits)) good at {one = one} (grind only (now, found)), differs, now)
+    ]
+  | inr real ↦ elim (piece-case batch answer) [
+      | inl broken ↦ absurd (not-good (hear_all (hear batch answer).0 rest)
+          (stays (hear batch answer).0 rest (grind only (real, broken))) good)
+      | inr (place, len, named, there) ↦
+          let now : (hear batch answer).0 ≡ (hear_piece (Some (Some len)) place answer.got batch).0 = grind only (real, named, there) in
+          let whole : is_whole answer.got len ≡ true = elim (true_or_not (is_whole answer.got len)) [
+              | inl is ↦ is
+              | inr isnt ↦ absurd (not-good (hear_all (hear batch answer).0 rest)
+                  (stays (hear batch answer).0 rest (grind only (now, isnt))) good)
+            ] in
+          let after : Fits (hear batch answer).0 = subst Fits (sym now)
+              (subst (λ found. Fits (hear_piece found place answer.got batch).0) there (after-piece batch place answer.got there fits)) in
+          elim (same_or_not place at) [
+            | inl refl ↦
+                let rest-none = each-once (hear batch answer).0 rest after good place {one = None} (grind only (now, at-same batch.waiting place there)) in
+                grind (rest-none, now, named, whole, there, found)
+            | inr differs ↦
+                let same-rest = each-once (hear batch answer).0 rest after good at {one = one}
+                    (grind only (now, at-other batch.waiting place at differs, found)) in
+                grind (same-rest, now, named, differs)
+          ]
+    ]
+]
+
+pub rehearse-returns-clause-each : goal.rehearse-returns-clause-each-goal
+rehearse-returns-clause-each it good at piece found =
+    each-once (new_batch it.args.pieces.now it.args.first it.args.fillers) it.args.answers.now
+      (sym (count-lengths it.args.pieces.now), grind (length-lengths it.args.pieces.now, it.requires))
+      (grind (good, it.is_good.ensures.value)) at (length-of-piece it.args.pieces.now at found)

@@ -1,0 +1,105 @@
+-- What it means to cut reads up, and to hear of them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌
+from Rattle.reads.types use Answer, Batch, Broken, Filler, Heard, Read, Unknown, Whole
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, set
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub is_size : (most : ℕ) → Bool
+is_size most = not (eqb most 0) && eqb (most % 4096) 0
+
+abbrev pub fits : (room : ℕ) → Read → Bool
+fits room read = cond (eqb read.len 0) true
+    (eqb (read.len % 4096) 0 && (eqb (read.from % 4096) 0 && (eqb (read.to % 4096) 0
+      && (ltb (read.from + read.len) 18446744073709551616 && leb (read.to + read.len) room))))
+
+abbrev pub all_fit : (room : ℕ) → List Read → Bool
+all_fit _ [] = true
+all_fit room (read ∷ rest) = fits room read && all_fit room rest
+
+abbrev pub lesser : ℕ → ℕ → ℕ
+lesser a b = cond (ltb a b) a b
+
+-- A piece, and then what is left. `fuel` is at least `left`.
+abbrev pub pieces : (fuel most from to left : ℕ) → List Read
+pieces zero _ _ _ _ = []
+pieces (suc _) _ _ _ zero = []
+pieces (suc fuel) most from to (suc left) =
+    let len = lesser (suc left) most in
+    record { from = from; to = to; len = len; } ∷ pieces fuel most (from + len) (to + len) (suc left - len)
+
+abbrev pub pieces_of : (most : ℕ) → List Read → List Read
+pieces_of _ [] = []
+pieces_of most (read ∷ rest) = pieces read.len most read.from read.to read.len ++ pieces_of most rest
+
+abbrev pub fillers_for : (count depth : ℕ) → ℕ
+fillers_for count depth =
+    let more = 8 - count % 8 in cond (eqb (count % 8) 0) 0 (cond (ltb depth (count + more)) 0 more)
+
+abbrev pub lengths : List Read → List (Option ℕ)
+lengths [] = []
+lengths (piece ∷ rest) = some piece.len ∷ lengths rest
+
+abbrev pub count_open : List (Option ℕ) → ℕ
+count_open [] = 0
+count_open (some _ ∷ rest) = suc (count_open rest)
+count_open (none ∷ rest) = count_open rest
+
+abbrev pub new_batch : List Read → (first fillers : ℕ) → Batch
+new_batch asked first fillers = record {
+  first = first;
+  waiting = lengths asked;
+  left = length asked;
+  fillers = fillers;
+  failed = false;
+}
+
+abbrev pub fail : Batch → Batch
+fail batch = record {
+  first = batch.first;
+  waiting = batch.waiting;
+  left = batch.left;
+  fillers = batch.fillers;
+  failed = true;
+}
+
+abbrev pub hear_filler : (fillers : ℕ) → Batch → Batch × Heard
+hear_filler zero batch = (fail batch, Unknown)
+hear_filler (suc fillers) batch =
+    (record { first = batch.first; waiting = batch.waiting; left = batch.left; fillers = fillers; failed = batch.failed; }, Filler)
+
+abbrev pub is_whole : (got len : ℕ) → Bool
+is_whole got len = eqb got len && ltb got 2147483648
+
+abbrev pub hear_piece : Option (Option ℕ) → (at got : ℕ) → Batch → Batch × Heard
+hear_piece (some (some len)) at got batch =
+    (record {
+      first = batch.first;
+      waiting = set batch.waiting at none;
+      left = batch.left - 1;
+      fillers = batch.fillers;
+      failed = cond (is_whole got len) batch.failed true;
+    }, cond (is_whole got len) Whole Broken)
+hear_piece _ _ _ batch = (fail batch, Unknown)
+
+abbrev pub hear : Batch → Answer → Batch × Heard
+hear batch answer =
+    cond (eqb answer.name 9223372036854775808) (hear_filler batch.fillers batch)
+      (cond (ltb answer.name batch.first) (fail batch, Unknown)
+        (hear_piece (get_elem? batch.waiting (answer.name - batch.first)) (answer.name - batch.first) answer.got batch))
+
+abbrev pub hear_all : Batch → List Answer → Batch
+hear_all batch [] = batch
+hear_all batch (answer ∷ rest) = hear_all (hear batch answer).0 rest
+
+abbrev pub is_good : Batch → Bool
+is_good batch = (eqb batch.left 0 && eqb batch.fillers 0) && not batch.failed
+
+-- What the disk said of this read.
+abbrev pub about : (name : ℕ) → List Answer → List ℕ
+about _ [] = []
+about name (answer ∷ rest) = cond (eqb answer.name name) (answer.got ∷ about name rest) (about name rest)

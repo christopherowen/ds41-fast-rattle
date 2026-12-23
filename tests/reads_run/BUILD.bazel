@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Answers questions about disk reads for tests/reads_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "reads_run",
+    deps = [
+        "//reads",
+        "@rattle//library/std",
+    ],
+)

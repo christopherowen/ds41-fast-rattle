@@ -19,10 +19,13 @@ function states what it does, and the build fails unless a proof shows that it d
 | `weave` | A long chunk of a prompt may stop between two layers, let other passes run, and go on. Meanwhile requests come, end and begin again. The chunk still has the same rows and pages when it goes on, nothing else writes what it reads or reads what it writes, and what it has half written spoils nothing for the others | Proved |
 | `cut` | Where such a chunk stops: only before a layer where it may, and if another long prompt waits, at the last one that is in time for the next tokens of the others. It learns from each piece what a layer costs | Proved, in whole microseconds |
 | `turn` | Which slots run in the next pass, by the rules of `order`. Each request whose prompt is read gets at least one token from every pass. A prompt can wait for another one with the same start. While any request is left, something runs, whoever waits for whom. So with `serve` the loop never stalls | Proved |
-| `step` | What the GPU does next, from all of these: a pass, or some layers of a long chunk. Each brings the end nearer, so the loop always ends. After each piece of a chunk, those that make tokens go first, and the chunk never waits for more than three passes in a row | Proved. Not in it yet: what the other ranks do |
+| `step` | What the GPU does next, from all of these: a pass, or some layers of a long chunk. Each brings the end nearer, so the loop always ends. After each piece of a chunk, those that make tokens go first, and the chunk never waits for more than three passes in a row | Proved |
+| `share` | What rank 0 tells the other ranks of each pass: the pages to copy, the tokens, and what has changed in the page tables. A rank accepts exactly the messages that rank 0 writes, and finds the very same work in them | Proved |
+| `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass | Proved |
+| `reads` | Reads from the disk: how they are cut up, and when a batch is there. The pieces are the bytes that were asked for, each once and in its place, and a batch counts as read only if each piece had exactly one answer, with all its bytes | Proved. The calls to `io_uring` are missing |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order | Proved, for text generation. Images, grammars and a few others are missing |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
-| `kernels` | 28 CUDA kernels, in Rust for NVIDIA's cuda-oxide: those that copy and check a slot's state, the mixes of the four streams around a layer, the choice of a token, and small ones of the embedding, the quantizers and the MoE router. Its verifier checks that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier and those of a warp at each shuffle and vote | Verified; not run on a GPU |
+| `kernels` | 31 CUDA kernels, in Rust for NVIDIA's cuda-oxide: those that copy and check a slot's state, the mixes of the four streams around a layer, the choice of a token, and small ones of the embedding, the quantizers and the MoE router. Its verifier checks that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier and those of a warp at each shuffle and vote | Verified; not run on a GPU |
 
 [docs/port.md](docs/port.md) has what comes next, and how much of ds41-fast is left: nearly all of it.
 [docs/ds41-fast-bugs.md](docs/ds41-fast-bugs.md) lists the bugs that the port found in the original.
@@ -57,18 +60,21 @@ research preview that its authors say isn't maintained or audited.
 | `resume` | `Provenance`, `plan_best`, `checkpoint_gate`, `choose_live_donor`, `run_resume_admission`, and the plans, costs and boundaries of Layer-20 checkpoints | 5.5 million questions. The same, but `resume` finds a way for some long continuations that the C++ refuses |
 | `store` | `l20_ckpt::Store`: every block, share, window and eviction | 6.5 million operations with 42 million numbers, all the same |
 | `cut` | The adaptive policy of `ds41_prefill_slice.hpp` | 2.6 million pieces, 860,000 times to wait or not, and 5.5 million costs, which differ by 0.006 ms at most. 48 choices differ by rounding, 24 on purpose, and 8,570 because the C++ [stops too late](docs/ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could) |
-| `wire` | The C++ encoders and decoders | 3.5 million requests, all the same |
+| `wire` | The C++ encoders and decoders, and which way a message goes | 3.5 million requests, all the same |
+| `reads` | `split_requests_for_mdts`, `pad_count_mod8` and `CqeBatchTracker` | 800,000 questions, all the same |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 
 `accept`, `serve`, `weave` and `step` have no counterpart in the C++ that could be called alone: there they are in the
-middle of files of thousands of lines. For the last three and `turn`, `tests/serve_check.cpp` plays the GPU with a toy
-model whose every token depends on all that a slot reads through its page tables. It runs the parts of a pass in any
-order, and a long chunk in pieces with other passes between them. In 200 random schedules with 400,000 requests and 7.6
-million tokens, each request got the tokens that the model gives alone. 22,700 of them were cancelled, and 15,200 waited
-for another one. 134,000 chunks ran with 170,000 stops and 405,000 passes in between, and 13,000 of them were dropped in
-the middle. If it leaves out a copy of a page, changes an entry, also one of a chunk that has stopped, or takes a wrong
-draft, on purpose, the tokens differ. The ARM64 executable of the same program, under QEMU, gave the same as the x86-64
-one in 40 other schedules of 1,000 requests.
+middle of files of thousands of lines. `share` and `lead` differ from the C++ on purpose. For all but `accept`, and for
+`turn`, `tests/serve_check.cpp` plays the GPUs of four ranks with a toy model. Each rank has pages of its own, and every
+token depends on all that a slot reads through its page tables on all four. Ranks 1 to 3 are processes that know only
+the messages from rank 0. It runs the parts of a pass in any order, and a long chunk in pieces with other passes between
+them. In 200 random schedules with 400,000 requests and 7.6 million tokens, each request got the tokens that the model
+gives alone. 22,700 of them were cancelled, and 15,100 waited for another one. 135,000 chunks ran with 171,000 stops and
+408,000 passes in between, and 13,000 of them were dropped in the middle. If it leaves out a copy of a page, changes an
+entry, also one of a chunk that has stopped, or takes a wrong draft, on purpose, the tokens differ. A changed bit in a
+message shows too: the rank refuses the message, or the pass or the tokens differ. The ARM64 executable of the same
+program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,000 requests.
 
 - With bugs put in, one at a time, to see if the proofs refuse them:
 
@@ -84,16 +90,23 @@ one in 40 other schedules of 1,000 requests.
 | `weave` | 21 of 21 | |
 | `cut` | 73 of 73 | |
 | `step` | 72 of 72 | |
-| `wire` | 20 of 20 | |
+| `share` | 29 of 29 | |
+| `lead` | 10 of 10 | |
+| `reads` | 22 of 22 | |
+| `wire` | 23 of 23 | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - How lanes, blocks, kernels, the CPU and the network card hand data over, against NVIDIA's memory model:
   [tests/litmus](tests/litmus) has each pattern of ds41-fast and of our kernels as a small test, and two model checkers
   say if the reader can miss the data. Ours are sound. Three of the original's aren't, and are in the bug list.
-- The arithmetic of 26 kernels, on a stand-in for the GPU where each lane is a thread of the CPU: it gives what the
+- The arithmetic of 29 kernels, on a stand-in for the GPU where each lane is a thread of the CPU: it gives what the
   references in `kernels` say. That isn't the comparison with the C++ kernels on a GPU, which hasn't been run.
 
-Not checked: anything on a DGX Spark. Its pages have 64 KiB, as the theorem assumes, but QEMU ran with 4 KiB.
+- The ARM64 executables under the kernel that the Sparks run, 7.0.0-1019-nvidia-64k with its pages of 64 KiB, in an
+  emulated computer: small programs, `passes`, and `serve_run` with 16 recorded schedules, half of them as rank 0 and half
+  as another rank. Each gave the same as on x86-64.
+
+Not checked: anything on a DGX Spark. The processor was emulated in each of these, and no kernel has run on a GPU.
 
 ## Building
 
@@ -101,7 +114,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //wire //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //reads //wire //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

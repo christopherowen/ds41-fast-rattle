@@ -1,0 +1,101 @@
+    if most == 0 || most % BLOCK != 0 {
+=>
+    if most % BLOCK != 0 {
+----
+    if most == 0 || most % BLOCK != 0 {
+=>
+    if most == 0 {
+----
+        if !fits(read, room) {
+            return None;
+        }
+
+=>
+
+----
+let len = if left < most { left } else { most };
+=>
+let len = most;
+----
+from: read.from + done as u64, to: read.to + done as u64, len
+=>
+from: read.from + done as u64, to: read.to, len
+----
+    read.len % BLOCK == 0
+        && read.from % BLOCK as u64 == 0
+=>
+    read.len % BLOCK == 0
+----
+        && read.to % BLOCK as u64 == 0
+
+=>
+
+----
+        && read.len as u64 <= room
+        && read.to <= room - read.len as u64
+=>
+        && read.to <= room
+----
+depth <= count || depth - count < TOGETHER - count % TOGETHER
+=>
+depth <= count
+----
+    TOGETHER - count % TOGETHER
+}
+=>
+    count % TOGETHER
+}
+----
+waiting, left: pieces.len(), fillers
+=>
+waiting, left: pieces.len(), fillers: 0
+----
+            if self.fillers == 0 {
+                self.failed = true;
+=>
+            if self.fillers == 0 {
+----
+            self.fillers -= 1;
+
+=>
+
+----
+answer.name - self.first >= self.waiting.len() as u64
+=>
+answer.name - self.first > self.waiting.len() as u64
+----
+else {
+            self.failed = true;
+=>
+else {
+----
+        self.waiting[at] = None;
+
+=>
+
+----
+        self.left -= 1;
+
+=>
+
+----
+answer.got != len || answer.got >= 2_147_483_648
+=>
+answer.got != len
+----
+answer.got >= 2_147_483_648 {
+            self.failed = true;
+=>
+answer.got >= 2_147_483_648 {
+----
+        self.left == 0 && self.fillers == 0
+=>
+        self.left == 0
+----
+        self.is_over() && !self.failed
+=>
+        self.is_over()
+----
+        self.is_over() && !self.failed
+=>
+        !self.failed

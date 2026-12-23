@@ -1,0 +1,131 @@
+//! Cuts reads up and hears the disk's answers, for a comparison with the C++.
+//!
+//! The input and the output are words of four bytes, the lowest first. A long number has its low half first.
+//!
+//! - 0, `most`, a long `room`, a count, and for each read a long `from`, a long `to` and `len`. The answer is 0, or 1 with
+//!   the count of pieces and the pieces in the same form.
+//! - 1, `count`, `depth`. The answer is how many reads fill the batch up.
+//! - 2, a long `first`, `fillers`, a count, the length of each piece, a count, and for each answer of the disk a long name
+//!   and its bytes. The answer has for each 0 to 3 for whole, broken, a filler and unknown, and then whether the batch is
+//!   over, and whether it is good.
+
+#![targets("x86_64-linux")]
+
+use reads::{fillers_for, split, Answer, Batch, Heard, Read};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        let kind = next(&input, &mut at);
+        if kind == 0 {
+            cut(&input, &mut at, &mut output);
+        } else if kind == 1 {
+            let (count, depth) = (next(&input, &mut at), next(&input, &mut at));
+            put(&mut output, fillers_for(count, depth));
+        } else {
+            hear(&input, &mut at, &mut output);
+        }
+    }
+    write_output(output.as_slice())
+}
+
+fn cut(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let (most, room) = (next(input, at), long(input, at));
+    let reads = reads(input, at);
+    let Some(pieces) = split(reads.as_slice(), most, room) else {
+        put(output, 0);
+        return;
+    };
+    put(output, 1);
+    put(output, (pieces.len() as u64 % 4294967296) as u32);
+    for piece in pieces.as_slice() {
+        output.extend_from_copies(&piece.from.to_le_bytes());
+        output.extend_from_copies(&piece.to.to_le_bytes());
+        put(output, piece.len);
+    }
+}
+
+fn hear(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let (first, fillers) = (long(input, at), next(input, at));
+    let (mut pieces, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        pieces.push(Read { from: 0, to: 0, len: next(input, at) });
+        left -= 1;
+    }
+    let mut batch = Batch::new(pieces.as_slice(), first, fillers);
+    let mut answers = next(input, at);
+    while 0 < answers && *at < input.len() / 4 {
+        let (name, got) = (long(input, at), next(input, at));
+        let heard = match batch.hear(Answer { name, got }) {
+            Heard::Whole => 0,
+            Heard::Broken => 1,
+            Heard::Filler => 2,
+            Heard::Unknown => 3,
+        };
+        put(output, heard);
+        answers -= 1;
+    }
+    put(output, batch.is_over() as u32);
+    put(output, batch.is_good() as u32);
+}
+
+fn reads(input: &Vec<u8>, at: &mut usize) -> Vec<Read> {
+    let (mut found, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        found.push(Read { from: long(input, at), to: long(input, at), len: next(input, at) });
+        left -= 1;
+    }
+    found
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn long(input: &Vec<u8>, at: &mut usize) -> u64 {
+    let low = next(input, at) as u64;
+    low + next(input, at) as u64 * 4294967296
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}
