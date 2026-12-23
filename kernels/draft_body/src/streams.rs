@@ -293,7 +293,7 @@ macro_rules! balance {
 /// `dspark_mhc_project_sinkhorn_kernel` (ds41_dspark_body_opt.cuh:829), for weights as floats and as bf16: the products
 /// of each row's streams with 24 rows of weights. Each of the 192 blocks has an eighth of one row of weights, and
 /// writes its sums to `parts`. With up to 8 rows, the last block to arrive makes the mixing numbers of them all, and
-/// otherwise `balance_mixes` does.
+/// otherwise `balance_draft_mixes` does.
 macro_rules! project {
     ($name:ident, $four:ty, $load:ident, $floats:ident) => {
         #[cuda_module]
@@ -405,7 +405,7 @@ pub mod balance {
         parts.len() == 48 * scales.len(), before.len() == 4 * scales.len(), after.len() == 4 * scales.len(),
         matrix.len() == 16 * scales.len(),
     ))]
-    pub fn balance_mixes(
+    pub fn balance_draft_mixes(
         parts: &[Word<Quad>], scales: &[f32], wide_factors: &[f32], narrow_factors: &[u16], wide_offsets: &[f32],
         narrow_offsets: &[u16], mut before: DisjointSlice<f32>, mut after: DisjointSlice<f32>,
         mut matrix: DisjointSlice<f32>,
@@ -611,7 +611,7 @@ macro_rules! update {
 update! {
     /// `dspark_mhc_post_update_norm_quant_256t_kernel` (ds41_dspark_body_opt.cuh:1027), for an output that this rank
     /// has as floats.
-    update_streams, (output: [Quad]), Some(()), |_parts, _rows, at| {
+    update_draft_streams, (output: [Quad]), Some(()), |_parts, _rows, at| {
         round(floats(output[at * 2]), floats(output[at * 2 + 1]))
     }
 }

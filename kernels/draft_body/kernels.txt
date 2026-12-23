@@ -7,7 +7,7 @@ include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_fp8_kernel never (its laun
 include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_rope_tail64_bf16_kernel ported attention::spread_queries
 include/ds41_dspark_body_opt.cuh dspark_dedup_wq_b_rope_kernel ported products::first_queries_16 for <1, 4, 8, 2>, products::first_queries_32 for <2, 4, 8, 2>
 include/ds41_dspark_body_opt.cuh dspark_inv_rope_tail64_quant_fp8_kernel ported attention::turn_back_and_quantize
-include/ds41_dspark_body_opt.cuh dspark_mhc_post_update_norm_quant_256t_kernel ported streams::update_streams (all four)
+include/ds41_dspark_body_opt.cuh dspark_mhc_post_update_norm_quant_256t_kernel ported streams::update_draft_streams (all four)
 include/ds41_dspark_body_opt.cuh dspark_mhc_project_sinkhorn_kernel ported streams::project_streams_wide, streams::project_streams_narrow for <false, 8> and <true, 8>
 include/ds41_dspark_body_opt.cuh dspark_moe_w1w3_fused_pdl_kernel ported experts::first_layers_8, experts::first_layers_16, and both with _early for <true, _>
 include/ds41_dspark_body_opt.cuh dspark_moe_w2_compact_pdl_kernel ported experts::all_last_layers_8, experts::all_last_layers_16, both with _to_ring, and all four with _early for <true, _, _>
@@ -20,12 +20,12 @@ include/ds41_dspark_body_opt.cuh dspark_router_warp_pdl_kernel ported three::sco
 include/ds41_dspark_body_opt.cuh dspark_shared_w1w3_swiglu_quant_m32_kernel ported products::shared_expert
 include/ds41_dspark_body_opt.cuh dspark_shortlist_merge4_contig_kernel never (its launch wrapper has no caller)
 include/ds41_dspark_body_opt.cuh dspark_shortlist_merge4_ptrs_kernel never (its launch wrapper has no caller)
-include/ds41_dspark_body_opt.cuh dspark_sinkhorn_tiles_kernel ported streams::balance_mixes
+include/ds41_dspark_body_opt.cuh dspark_sinkhorn_tiles_kernel ported streams::balance_draft_mixes
 include/ds41_dspark_fast_body.cuh dspark_asym_lse_final_pack_p17f_kernel ported picks::join_12, picks::join_8, picks::join_4
 include/ds41_dspark_fast_body.cuh dspark_kv_norm_rope_qdq_scatter_pred_kernel ported keys::keys_to_window
 include/ds41_dspark_fast_body.cuh dspark_main_norm_quant_5120_kernel ported keys::norm_and_quantize
 include/ds41_dspark_fast_body.cuh dspark_markov_asym_p17f_part_kernel ported scores::best1, best2, best4, best8 and best16, with _wide for 512 columns and _int8 for the packed head
-include/ds41_dspark_fast_body.cuh dspark_reduce_asym_top16_lse_pack_p17f_kernel ported choice::choose
+include/ds41_dspark_fast_body.cuh dspark_reduce_asym_top16_lse_pack_p17f_kernel ported choice::choose_drafts
 include/ds41_dspark_fast_body.cuh dspark_ring_fused_mhc_epilogue_256t_kernel ported streams::update_streams_from_sums for floats, streams::update_streams_from_quarters for bf16
 include/ds41_dspark_fast_body.cuh dspark_unpack_meta_slab_kernel ported setup::unpack_batch
 include/ds41_dspark_fast_body.cuh pack_draft5_kernel ported setup::pack_draft
@@ -48,12 +48,12 @@ src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_gemv_kernel ported eagle::multip
 src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_qkv_kernel ported eagle::project_1, eagle::project_8 off DS41_EAGLE3_PATH
 src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_swiglu_kernel ported eagle::gate off DS41_EAGLE3_PATH
 src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_gemm_kernel ported eagle::multiply_codes_16 off DS41_EAGLE3_PATH
-src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_qkv_kernel ported eagle::project_16 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_qkv_kernel ported eagle::project_qkv_16 off DS41_EAGLE3_PATH
 src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_swiglu_kernel ported eagle::gate_16 off DS41_EAGLE3_PATH
 src/runtime/17_eagle3_kernels.cuh rt_eag3_rmsnorm_f32_kernel ported eagle::norm off DS41_EAGLE3_PATH
 src/runtime/17_eagle3_kernels.cuh rt_eag3_rope_kv_gqa_attn_kernel ported eagle::attend_to_steps off DS41_EAGLE3_PATH
 src/runtime/17_eagle3_kernels.cuh rt_eag3_tap_down_silu_kernel ported eagle::shrink_1, eagle::shrink_8, eagle::shrink_16 off DS41_EAGLE3_PATH
-src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_final_kernel ported eagle::best_of_parts off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_final_kernel ported eagle::best_of_draft_parts off DS41_EAGLE3_PATH
 src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_part_kernel ported eagle::best_token_1, eagle::best_token_8 off DS41_EAGLE3_PATH
 src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_part_tc_kernel ported eagle::best_token_16 off DS41_EAGLE3_PATH
 src/runtime/18_dspark_kernels.cuh rt_capture_last_hidden_kernel ported taps::last_hidden (<false>) and taps::last_hidden_early (<true>)
@@ -62,13 +62,13 @@ src/runtime/18_dspark_kernels.cuh rt_csa2_check_even_carry_kernel ported taps::c
 src/runtime/18_dspark_kernels.cuh rt_csa2_indexer_fast_small_ctx_kernel ported taps::pick_all
 src/runtime/18_dspark_kernels.cuh rt_csa2_record_spec_even_kernel ported taps::record_evens
 src/runtime/18_dspark_kernels.cuh rt_dspark_argmax_final_kernel never 28 lines
-src/runtime/18_dspark_kernels.cuh rt_dspark_bidir_attn_kernel ported attention::attend_1, attention::attend_2, attention::attend_4 (for 1, 2 and 4 heads a block)
+src/runtime/18_dspark_kernels.cuh rt_dspark_bidir_attn_kernel ported attention::attend_draft_1, attention::attend_draft_2, attention::attend_draft_4 (for 1, 2 and 4 heads a block)
 src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_act_fp8_kernel ported rows::keep_codes
 src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_h4_meta_kernel ported rows::keep_streams
 src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_rows_bf16_kernel ported rows::keep_rows
 src/runtime/18_dspark_kernels.cuh rt_dspark_confidence_step_kernel ported logits::confidence
 src/runtime/18_dspark_kernels.cuh rt_dspark_gather_bk_hidden_kernel ported rows::gather_rows
-src/runtime/18_dspark_kernels.cuh rt_dspark_kv_norm_rope_qdq_scatter_kernel ported keys::finish_keys without a window, keys::keys_to_window with one
+src/runtime/18_dspark_kernels.cuh rt_dspark_kv_norm_rope_qdq_scatter_kernel ported keys::finish_draft_keys without a window, keys::keys_to_window with one
 src/runtime/18_dspark_kernels.cuh rt_dspark_local_argmax_strided_kernel never 60 lines
 src/runtime/18_dspark_kernels.cuh rt_dspark_local_top2_lse_kernel ported logits::best_two
 src/runtime/18_dspark_kernels.cuh rt_dspark_markov_add_devscale_kernel ported logits::add_markov_by
