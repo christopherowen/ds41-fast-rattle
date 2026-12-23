@@ -6,6 +6,7 @@ from Rattle.pool.crate.given use
     slots-impl-Slots-reserve-given,
     slots-impl-Slots-reset-given, slots-impl-Slots-shared_from-given, slots-impl-Slots-table_shared_from-given,
     slots-impl-Slots-truncate-given
+from Rattle.pool.crate.proofs.Clean use SoFar
 from Rattle.pool.crate.proofs.Four use Done, zeros
 from Rattle.pool.crate.proofs.Shared use Grown
 from Rattle.pool.specs.Slots use
@@ -162,7 +163,8 @@ slots-impl-Slots-fork = record {
           before.pool.tables now.self.old.pool.tables
       × Done now.to now.source 0 (λ source count. count ≡ entries_of now.tokens source) before.entries now.self.old.entries
       × (length now.self.old.pool.free + sum now.source (fork_takes_of now.tokens now.room) ≡ length before.pool.free)
-      × (length now.self.old.pool.holders ≡ length now.args.self.old.pool.holders);
+      × (length now.self.old.pool.holders ≡ length now.args.self.old.pool.holders)
+      × SoFar before.pool.tables now.self.old.pool.tables now.copies;
   loop-source-measure = λ now. 4 - now.source;
 }
 

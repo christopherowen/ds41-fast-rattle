@@ -5,7 +5,7 @@
 
 ghost {
     from Rattle.pool.specs.Slots use
-        Cut, Extends, ForkFree, Forked, ForkedSlot, HasLess, HasMore, HasRoom, Holds, IsEmpty, Kept, Lone, Only, Reserved,
+        AddsClean, Clean, Cut, Extends, ForkFree, Forked, ForkedSlot, HasLess, HasMore, HasRoom, Holds, IsEmpty, Kept, Lone, Only, Reserved,
         Shared, Truncated, Unshared, beyond, entries_of, fork_takes, lacks, pages
 };
 ghost { from Rattle.pool.specs use count, held, uses };
@@ -244,6 +244,7 @@ impl Slots {
         requires is_empty { IsEmpty to self.old.pool.tables }
         requires are_there { HasMore tokens from self.old.entries }
         ensures forks { ForkedSlot result tokens room to from self.old.pool.tables self.new.pool.tables self.new.entries }
+        ensures clean { (copies : _) → result ≡ Some copies → Clean self.old.pool.tables copies }
         ensures takes { ForkFree result (fork_takes tokens room) (length self.old.pool.free) (length self.new.pool.free) }
         ensures others { Only to [] self.old.pool.tables self.new.pool.tables × Only to 0 self.old.entries self.new.entries }
         ensures size { length self.new.entries ≡ length self.old.entries }
@@ -356,7 +357,8 @@ impl Slots {
         requires here { (to < length self.old.entries) × (from < length self.old.entries) }
         requires is_empty { get_or self.old.pool.tables to [] ≡ [] }
         requires are_there { entries ≤ get_or self.old.entries from 0 }
-        ensures adds { (more : _) × (copies.new ≡ copies.old ++ more) }
+        ensures adds { AddsClean from self.old.pool.tables self.new.pool.tables copies.old copies.new }
+        ensures drops_none { (page : _) → specs.uses page self.old.pool.tables ≤ specs.uses page self.new.pool.tables }
         ensures forks {
             result ≡ true → Forked entries room to from copies.new self.old.pool.tables self.new.pool.tables self.old.entries self.new.entries
         }

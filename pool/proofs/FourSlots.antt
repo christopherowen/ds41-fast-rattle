@@ -4,6 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod FourSlots {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 use Rattle.pool.crate.needs {𝓁} as goal
+from Rattle.pool.crate.proofs.Clean use adds-some, so-far-next
 from Rattle.pool.crate.proofs.Four use
     get-empties, get-zeros, kept-empty, moves-more, next, one-more, set-here, set-others, turn, zeros
 from Rattle.pool.crate.proofs.Keeps use kept-whole
@@ -176,12 +177,12 @@ slots-impl-Slots-truncate-loop-source-preserved it =
 
 pub slots-impl-Slots-fork-loop-source-preserved : goal.slots-impl-Slots-fork-loop-source-preserved-goal
 slots-impl-Slots-fork-loop-source-preserved it =
-    let (_, size, tables, entries, free, all_there) = it.loop-source.invariant in
+    let (_, size, tables, entries, free, all_there, so_far) = it.loop-source.invariant in
     let below = it.loop-source-test.is in
     let to = 4 * it.args.to + it.loop-source.source in
     let from = 4 * it.args.from + it.loop-source.source in
     let forks = it.fork_table.ensures.forks it.if-not-fork_table.is in
-    let (_, adds) = it.fork_table.ensures.adds in
+    let (_, adds) = adds-some it.fork_table.ensures.adds in
     let here : to < length it.loop-source.self.entries = omega only (size, below, it.requires.here.0) in
     let another : from / 4 ≢ it.args.to = λ same. it.requires.differ (omega only (same, below)) in
     rw it.source.is
@@ -193,4 +194,5 @@ slots-impl-Slots-fork-loop-source-preserved it =
         next below entries (set-others forks.counts) (set-here 0 here forks.counts ∙ it.entries_of.ensures.value),
         omega only (free, it.fork_table.ensures.takes it.if-not-fork_table.is, it.entries_of.ensures.value,
           it.entries_of-2.ensures.value, one-more-of (fork_takes_of it.args.tokens it.args.room) it.loop-source.source),
-        it.fork_table.ensures.no_page_lost ∙ all_there)
+        it.fork_table.ensures.no_page_lost ∙ all_there,
+        so-far-next so_far it.fork_table.ensures.adds it.fork_table.ensures.drops_none (tables.rest from (inl another)))

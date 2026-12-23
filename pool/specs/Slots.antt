@@ -35,6 +35,17 @@ Moves copies count before after =
     (i from to : ℕ) → i < pages count → get_elem? before i ≡ some from → get_elem? after i ≡ some to
     → (from ≡ to) ⊎ Listed (record { from = from; to = to }) copies
 
+-- Nothing is copied over a page that a table already has, and no page gets two copies.
+pub record Clean (tables : List (List ℕ)) (copies : List Copied) : Type 0 where
+  pub from_held : (copy : Copied) → Listed copy copies → 0 < uses copy.from tables
+  pub to_free : (copy : Copied) → Listed copy copies → uses copy.to tables ≡ 0
+  pub once : (one other : Copied) → Listed one copies → Listed other copies → one.to ≡ other.to → one ≡ other
+
+-- What the fork of table `from` adds to the list: nothing, or one such copy.
+abbrev pub AddsClean : (from : ℕ) → (before after : List (List ℕ)) → (copies copies' : List Copied) → Type 0
+AddsClean from before after copies copies' = (copies' ≡ copies) ⊎ ((copy : Copied) × (copies' ≡ copies ++ [ copy ])
+    × (0 < count copy.from (get_or before from [])) × (uses copy.to before ≡ 0) × (0 < uses copy.to after))
+
 abbrev pub Others : {A : Type 0} → (at : ℕ) → (other : A) → (before after : List A) → Type 0
 Others at other before after = (table : ℕ) → table ≢ at → get_or after table other ≡ get_or before table other
 

@@ -66,6 +66,7 @@ memory-impl-Memory-takes-lacks-requires-clause-here it =
 
 pub memory-impl-Memory-new-invariant_of-result : goal.memory-impl-Memory-new-invariant_of-result-goal
 memory-impl-Memory-new-invariant_of-result it = record {
+  kept = grind;
   sound = rw (it.new-2.ensures.value, it.new-3.ensures.value) (record {
     size = it.new.ensures.size;
     few = it.requires.few;
@@ -88,6 +89,7 @@ memory-impl-Memory-evict-reset-requires-clause-here it =
 
 pub memory-impl-Memory-evict-invariant_of-self : goal.memory-impl-Memory-evict-invariant_of-self-goal
 memory-impl-Memory-evict-invariant_of-self it = record {
+  kept = grind;
   sound = rw (it.without-parked.ensures.value, it.as_slice.ensures.value)
     (evicts-well it.ranges.self-invariant.sound it.reset.ensures.others.0 it.reset.ensures.others.1
       it.reset.ensures.size it.reset.ensures.no_page_lost it.requires.there it.reset.ensures.empty.0
@@ -135,13 +137,14 @@ memory-impl-Memory-advance-advance-requires-clause-has_room it =
 pub memory-impl-Memory-advance-invariant_of-self : goal.memory-impl-Memory-advance-invariant_of-self-goal
 memory-impl-Memory-advance-invariant_of-self it = elim it.match-active_of.branch [
   | inl way ↦ record {
+    kept = grind;
     sound = rw way.self-slots-is
       (goes-on-well it.ranges.self-invariant.sound
         (runs it.as_slice.ensures.value it.active_of.ensures.value way.in-Some.is)
         way.if-tokens-end.is way.advance.ensures.holds way.advance.ensures.others way.advance.ensures.same
         way.advance.ensures.size);
   }
-  | inr way ↦ record { sound = rw way.self-slots-is it.ranges.self-invariant.sound; }
+  | inr way ↦ record { sound = rw way.self-slots-is it.ranges.self-invariant.sound; kept = grind; }
 ]
 
 -- ## Tokens of parked slots
@@ -244,6 +247,7 @@ memory-impl-Memory-grant_empty-invariant_of-self it =
     let full = enough-free it.reserve.result it.reserve.ensures.refused
       (omega only (lacks-all, it.requires.fits.pages)) in
     record {
+      kept = grind;
       sound = rw it.push.ensures.value
         (grants-well sound it.reserve.ensures.others
           (λ table _. ap (λ entries. get_or entries table 0) it.reserve.ensures.same)
@@ -281,6 +285,7 @@ child-well {end} {now} {slots} {result} sound fits (inside, none, _) few takes f
 
 pub memory-impl-Memory-grant_child-invariant_of-self : goal.memory-impl-Memory-grant_child-invariant_of-self-goal
 memory-impl-Memory-grant_child-invariant_of-self it = record {
+  kept = grind;
   sound = rw it.push.ensures.value (
     child-well {donor = it.args.donor} {renews = it.args.renews} {now = it.args.self.old} it.ranges.self-invariant.sound
       it.requires.fits it.next_slot-slot.ensures.value it.requires.can.2 it.fork.ensures.takes it.fork.ensures.forks
@@ -296,14 +301,16 @@ memory-impl-Memory-grant_child-invariant_of-self-2 it =
       | inl way ↦
           let (slots, active, same) = way.renew.ensures.same in
           rw way.self-is (record {
+            kept = grind;
             sound = rw (slots, way.renew.ensures.renewed, active, same.0, same.1, it.push.ensures.value)
               (renews-well it.args.donor _ well);
           })
-      | inr way ↦ rw way.self-is (record { sound = rw it.push.ensures.value well; })
+      | inr way ↦ rw way.self-is (record { sound = rw it.push.ensures.value well; kept = grind; })
     ]
 
 pub memory-impl-Memory-renew-invariant_of-self : goal.memory-impl-Memory-renew-invariant_of-self-goal
 memory-impl-Memory-renew-invariant_of-self it = record {
+  kept = grind;
   sound = rw (it.touched-parked.ensures.value, it.as_slice.ensures.value)
     (renews-well it.args.slot it.if-clock-lt18446744073709551615.self-clock it.ranges.self-invariant.sound);
 }
@@ -354,6 +361,7 @@ memory-impl-Memory-adopt-invariant_of-self it =
     let full = enough-free it.reserve.result it.reserve.ensures.refused
       (lacks-same few it.requires.fits.pages more sizes) in
     record {
+      kept = grind;
       sound = rw (it.push.ensures.value, it.without-parked.ensures.value, it.as_slice.ensures.value)
         (grants-well sound
           (λ table differs. it.reserve.ensures.others table differs ∙ it.truncate.ensures.others.0 table differs)
@@ -403,7 +411,7 @@ memory-impl-Memory-finish-returns-in-None it =
       ends = sym (active-absent it.args.slot old.active none);
       parks = λ never. absurd (grind only never);
       empties = λ _ some. absurd (some none);
-      not_parked = λ _. (refl, inl none);
+      not_parked = λ _. (refl, refl, inl none);
       others = (λ _ _. refl, λ _ _. refl);
       same = (refl, refl);
     })
@@ -422,6 +430,7 @@ memory-impl-Memory-finish-reset-requires-clause-here it =
 
 pub memory-impl-Memory-finish-invariant_of-self : goal.memory-impl-Memory-finish-invariant_of-self-goal
 memory-impl-Memory-finish-invariant_of-self it = record {
+  kept = grind;
   sound = rw (it.without_active-active.ensures.value, it.as_slice-2.ensures.value)
     (ends-well it.ranges.self-invariant.sound it.reset.ensures.others.0 it.reset.ensures.others.1
       it.reset.ensures.size it.reset.ensures.no_page_lost
@@ -459,6 +468,7 @@ memory-impl-Memory-finish-invariant_of-self-2 it =
     let (is, _) = it.truncate.ensures.alone (its-own {slots = it.args.self.old.slots} it.ranges.self-slots-invariant.kept before) in
     let (_, holds, _) = cut-alone is it.truncate.ensures.truncated in
     record {
+      kept = grind;
       sound = rw (it.push.ensures.value, it.without_active-active.ensures.value, it.as_slice-2.ensures.value)
         (parks-well sound it.truncate.ensures.others.0 it.truncate.ensures.others.1 it.truncate.ensures.size
           it.truncate.ensures.no_page_lost there refl tokens (rw (sym tokens) holds));

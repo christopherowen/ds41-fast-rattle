@@ -1,0 +1,187 @@
+-- What a slot reads in the memory of the GPU, and what keeps it as it is. Start at `Reads`.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs use count, uses
+from Rattle.pool.specs.Slots use Carries, Clean, HasRoom, Kept, Listed, Moves, entries_of, pages, table_of
+from Rattle.pool.types use Copied
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-take_of_le, take, take-take
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What each entry of each page has.
+abbrev pub Cells : Type 0 → Type 0
+Cells Value = (page entry : ℕ) → Value
+
+-- What an entry has to have, by its source and all tokens up to the one that completes it.
+abbrev pub Rows : Type 0 → Type 0
+Rows Value = (source : ℕ) → List ℕ → Value
+
+-- Three sources have one entry for two tokens.
+abbrev pub tokens_for : (source i : ℕ) → ℕ
+tokens_for source i = cond (ltb source 3) (2 * (i + 1)) (i + 1)
+
+abbrev pub page_of : (tables : List (List ℕ)) → (slot source i : ℕ) → ℕ
+page_of tables slot source i = get_or (table_of slot source tables) (i / 64) 0
+
+-- Whoever follows the slot's tables finds what these tokens need.
+abbrev pub Reads : {Value : Type 0} → Rows Value → Cells Value → (tables : List (List ℕ)) → (slot : ℕ) → List ℕ → Type 0
+Reads rows cells tables slot history = (source i : ℕ) → source < 4 → i < entries_of (length history) source
+    → cells (page_of tables slot source i) (i % 64) ≡ rows source (take (tokens_for source i) history)
+
+-- The copies are made, and nothing else is written.
+pub record Made {Value : Type 0} (copies : List Copied) (before after : Cells Value) : Type 0 where
+  pub made : (copy : Copied) → Listed copy copies → (entry : ℕ) → after copy.to entry ≡ before copy.from entry
+  pub rest : (page : ℕ) → ((copy : Copied) → Listed copy copies → copy.to ≢ page) → (entry : ℕ)
+      → after page entry ≡ before page entry
+
+-- ## Places
+
+pub counted : (list : List ℕ) (k : ℕ) → k < length list → 0 < count (get_or list k 0) list
+counted [] _ below = absurd (omega only below)
+counted (one ∷ _) zero _ = grind
+counted (_ ∷ rest) (suc k) below = omega only (counted rest k (omega only below))
+
+pub counted-late : (n : ℕ) (list : List ℕ) (k : ℕ) → n ≤ k → k < length list → 0 < count (get_or list k 0) (drop n list)
+counted-late zero list k _ below = counted list k below
+counted-late (suc _) [] _ _ below = absurd (omega only below)
+counted-late (suc _) (_ ∷ _) zero late _ = absurd (omega only late)
+counted-late (suc n) (_ ∷ rest) (suc k) late below = counted-late n rest k (omega only late) (omega only below)
+
+pub in-use : (tables : List (List ℕ)) (table k : ℕ) → k < length (get_or tables table [])
+    → 0 < uses (get_or (get_or tables table []) k 0) tables
+in-use [] _ _ below = absurd (omega only below)
+in-use (one ∷ _) zero k below = omega only (counted one k below)
+in-use (_ ∷ rest) (suc table) k below = omega only (in-use rest table k below)
+
+once-in : (page : ℕ) (list : List ℕ) (k k' : ℕ) → count page list ≤ 1 → k < length list → k' < length list
+    → get_or list k 0 ≡ page → get_or list k' 0 ≡ page → k ≡ k'
+once-in _ [] _ _ _ below _ _ _ = absurd (omega only below)
+once-in _ (_ ∷ _) zero zero _ _ _ _ _ = refl
+once-in page (one ∷ rest) zero (suc k') few _ below here there =
+    absurd (grind (few, here, subst (λ it. 0 < count it rest) there (counted rest k' (omega only below))))
+once-in page (one ∷ rest) (suc k) zero few below _ here there =
+    absurd (grind (few, there, subst (λ it. 0 < count it rest) here (counted rest k (omega only below))))
+once-in page (_ ∷ rest) (suc k) (suc k') few below below' here there =
+    ap suc (once-in page rest k k' (omega only few) (omega only below) (omega only below') here there)
+
+-- A page with one use is in one place.
+pub one-use : (page : ℕ) (tables : List (List ℕ)) (table table' k k' : ℕ) → uses page tables ≤ 1
+    → k < length (get_or tables table []) → k' < length (get_or tables table' [])
+    → get_or (get_or tables table []) k 0 ≡ page → get_or (get_or tables table' []) k' 0 ≡ page
+    → (table ≡ table') × (k ≡ k')
+one-use _ [] _ _ _ _ _ below _ _ _ = absurd (omega only below)
+one-use page (one ∷ rest) zero zero k k' few below below' here there =
+    (refl, once-in page one k k' (omega only few) below below' here there)
+one-use page (one ∷ rest) zero (suc table') k k' few below below' here there =
+    absurd (omega only (few, subst (λ it. 0 < count it one) here (counted one k below),
+      subst (λ it. 0 < uses it rest) there (in-use rest table' k' below')))
+one-use page (one ∷ rest) (suc table) zero k k' few below below' here there =
+    absurd (omega only (few, subst (λ it. 0 < count it one) there (counted one k' below'),
+      subst (λ it. 0 < uses it rest) here (in-use rest table k below)))
+one-use page (_ ∷ rest) (suc table) (suc table') k k' few below below' here there =
+    let (same, is) = one-use page rest table table' k k' (omega only few) below below' here there in
+    (ap suc same, is)
+
+-- What a table writes from its last entry on is where nobody else reads, and where it doesn't itself.
+pub one-place : {tables : List (List ℕ)} {entries : List ℕ} (table table' i i' : ℕ) → Kept tables entries
+    → get_or entries table 0 ≤ i → i < 64 * length (get_or tables table []) → i' < 64 * length (get_or tables table' [])
+    → get_or (get_or tables table []) (i / 64) 0 ≡ get_or (get_or tables table' []) (i' / 64) 0 → i % 64 ≡ i' % 64
+    → (table ≡ table') × (i ≡ i')
+one-place {tables} {entries} table table' i i' kept late below below' same_page same_entry =
+    let page = get_or (get_or tables table []) (i / 64) 0 in
+    let alone : uses page tables ≡ 1 = kept.alone table page
+      (counted-late (get_or entries table 0 / 64) (get_or tables table []) (i / 64) (omega only late) (omega only below)) in
+    let (same, is) = one-use page tables table table' (i / 64) (i' / 64) (omega only alone) (omega only below)
+      (omega only below') refl (sym same_page) in
+    (same, omega only (is, same_entry))
+
+-- ## What stays right
+
+pub reads-none : {Value : Type 0} {rows : Rows Value} {cells : Cells Value} {tables : List (List ℕ)} {slot : ℕ}
+    → Reads rows cells tables slot []
+reads-none source i _ below = absurd (grind only below)
+
+-- The same entries, wherever they are now.
+pub reads-same : {Value : Type 0} {rows : Rows Value} {cells cells' : Cells Value} {tables tables' : List (List ℕ)}
+    {slot slot' : ℕ} (history : List ℕ)
+    → ((source i : ℕ) → source < 4 → i < entries_of (length history) source
+      → cells' (page_of tables' slot' source i) (i % 64) ≡ cells (page_of tables slot source i) (i % 64))
+    → Reads rows cells tables slot history → Reads rows cells' tables' slot' history
+reads-same _ same reads source i few below = same source i few below ∙ reads source i few below
+
+-- What is right for all tokens is right for the first of them.
+pub reads-fewer : {Value : Type 0} {rows : Rows Value} {cells : Cells Value} {tables : List (List ℕ)} {slot : ℕ}
+    (n : ℕ) (history : List ℕ) → n ≤ length history → Reads rows cells tables slot history
+    → Reads rows cells tables slot (take n history)
+reads-fewer {rows} n history fits reads source i few below' =
+    let below = subst (λ it. i < entries_of it source) (length-take_of_le n history fits) below' in
+    reads source i few (fewer (ltb source 3) fits below)
+      ∙ ap (rows source) (sym (take-take (tokens_for source i) n history
+        ∙ ap (λ it. take it history) (least (ltb source 3) below)))
+  where
+    fewer : (paired : _) {n all i : ℕ} → n ≤ all → i < cond paired (n / 2) n → i < cond paired (all / 2) all
+    fewer true fits below = omega only (fits, below)
+    fewer false fits below = omega only (fits, below)
+    least : (paired : _) {n i : ℕ} → i < cond paired (n / 2) n → min (cond paired (2 * (i + 1)) (i + 1)) n ≡ cond paired (2 * (i + 1)) (i + 1)
+    least true below = omega only below
+    least false below = omega only below
+
+at-place : (list : List ℕ) (k : ℕ) → k < length list → get_elem? list k ≡ some (get_or list k 0)
+at-place list k below = get_elem?-eq-get_or list 0 {n = k} below
+
+-- Where an entry was, and where it is after the copies.
+pub moved : {copies : List Copied} {before after : List ℕ} {n : ℕ} (i : ℕ) → Moves copies n before after → i < n
+    → n ≤ 64 * length before → n ≤ 64 * length after
+    → (get_or before (i / 64) 0 ≡ get_or after (i / 64) 0)
+      ⊎ Listed (record { from = get_or before (i / 64) 0; to = get_or after (i / 64) 0 }) copies
+moved {before} {after} i moves below fits fits' =
+    moves (i / 64) (get_or before (i / 64) 0) (get_or after (i / 64) 0) (omega only below)
+      (at-place before (i / 64) (omega only (below, fits))) (at-place after (i / 64) (omega only (below, fits')))
+
+-- No copy goes to a page that is in use.
+pub not-over : {tables : List (List ℕ)} {copies : List Copied} (page : ℕ) → Clean tables copies → 0 < uses page tables
+    → (copy : Copied) → Listed copy copies → copy.to ≢ page
+not-over {tables} page clean held copy listed same =
+    absurd (omega only (held, clean.to_free copy listed, ap (λ it. uses it tables) same))
+
+-- A slot that got the first tokens of another reads the same.
+pub reads-carried : {Value : Type 0} {rows : Rows Value} {cells cells' : Cells Value} {tables tables' : List (List ℕ)}
+    {copies : List Copied} (to from : ℕ) (history : List ℕ) → Clean tables copies → Made copies cells cells'
+    → Carries copies (length history) to from tables tables' → HasRoom (length history) from tables
+    → HasRoom (length history) to tables'
+    → Reads rows cells tables from history → Reads rows cells' tables' to history
+reads-carried {rows} {cells} {cells'} {tables} {tables'} to from history clean made carries has has' =
+    reads-same {rows = rows} {cells = cells} {cells' = cells'} {tables = tables} {tables' = tables'} {slot = from} {slot' = to} history (λ source i few below.
+      let page = page_of tables from source i in
+      elim (moved i (carries source few) below (has source few) (has' source few)) [
+        | inl same ↦
+            ap (λ it. cells' it (i % 64)) (sym same)
+              ∙ made.rest page (not-over page clean (in-use tables (4 * from + source) (i / 64)
+                (omega only (below, has source few)))) (i % 64)
+        | inr listed ↦ made.made _ listed (i % 64)
+      ])
+
+-- And so does a slot whose tables haven't changed.
+pub reads-beside : {Value : Type 0} {rows : Rows Value} {cells cells' : Cells Value} {tables tables' : List (List ℕ)}
+    {copies : List Copied} (slot : ℕ) (history : List ℕ) → Clean tables copies → Made copies cells cells'
+    → ((source : ℕ) → source < 4 → table_of slot source tables' ≡ table_of slot source tables)
+    → HasRoom (length history) slot tables
+    → Reads rows cells tables slot history → Reads rows cells' tables' slot history
+reads-beside {rows} {cells} {cells'} {tables} {tables'} slot history clean made same has =
+    reads-same {rows = rows} {cells = cells} {cells' = cells'} {tables = tables} {tables' = tables'} {slot = slot} {slot' = slot} history (λ source i few below.
+      ap (λ those. cells' (get_or those (i / 64) 0) (i % 64)) (same source few)
+        ∙ made.rest (page_of tables slot source i) (not-over (page_of tables slot source i) clean
+          (in-use tables (4 * slot + source) (i / 64) (omega only (below, has source few)))) (i % 64))
+
+-- With nothing to copy, nothing is written.
+pub made-none : {Value : Type 0} {cells : Cells Value} → Made [] cells cells
+made-none = record { made = λ _ none. absurd none; rest = λ _ _ _. refl }
+
+pub clean-none : {tables : List (List ℕ)} → Clean tables []
+clean-none = record { from_held = λ _ none. absurd none; to_free = λ _ none. absurd none; once = λ _ _ none _ _. absurd none }

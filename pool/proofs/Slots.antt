@@ -4,6 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Slots {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 use Rattle.pool.crate.needs {𝓁} as goal
+from Rattle.pool.crate.proofs.Clean use fork-adds, fork-grows
 from Rattle.pool.crate.proofs.Keeps use
     cut-again, cut-copy, cut-full, cut-none, kept-advance, kept-fork, kept-grow, kept-own, kept-whole, moves-fork, moves-whole
 from Rattle.pool.specs use Accounts, Forks, Owned
@@ -170,13 +171,7 @@ slots-impl-Slots-cut_table-returns-clause-cut it =
 
 pub slots-impl-Slots-fork_table-returns-then-not-fork-clause-adds :
     goal.slots-impl-Slots-fork_table-returns-then-not-fork-clause-adds-goal
-slots-impl-Slots-fork_table-returns-then-not-fork-clause-adds it = ([], it.end-copies ∙ sym (append-nil _))
-
-pub slots-impl-Slots-fork_table-returns-clause-adds : goal.slots-impl-Slots-fork_table-returns-clause-adds-goal
-slots-impl-Slots-fork_table-returns-clause-adds it = elim it.if-entries-ne0.branch [
-  | inl way ↦ (_, way.push.ensures.value)
-  | inr way ↦ ([], way.end-copies ∙ sym (append-nil _))
-]
+slots-impl-Slots-fork_table-returns-then-not-fork-clause-adds it = inl it.end-copies
 
 -- What a fork leaves, from what the pool says of it.
 record Parted (tables after : List (List ℕ)) (entries : List ℕ) (to from count wanted : ℕ) : Type 0 where
@@ -288,3 +283,36 @@ slots-impl-Slots-fork_table-returns-clause-forks it _ =
       has_room = fork.size ∙ value;
       moves = moves;
     })
+
+pub slots-impl-Slots-fork_table-returns-clause-adds : goal.slots-impl-Slots-fork_table-returns-clause-adds-goal
+slots-impl-Slots-fork_table-returns-clause-adds it =
+    let old = it.args.self.old in
+    let value : it.if-held-wanted.value ≡ max (pages it.args.entries) (pages it.args.room) =
+      elim it.if-held-wanted.branch [
+        | inl way ↦ omega only (way.if-held-wanted.is, way.value-is, it.pages_for.ensures.value, it.pages_for-2.ensures.value)
+        | inr way ↦ omega only (way.if-held-wanted.is, way.value-is, it.pages_for.ensures.value, it.pages_for-2.ensures.value)
+      ] in
+    let kept = it.ranges.self-invariant.kept in
+    let fork = parted kept it.ranges.self-pool-invariant.accounts it.requires.here.0
+      it.requires.is_empty it.requires.are_there it.whole.is (omega only value) (it.fork.ensures.forks it.if-not-fork.is) in
+    let source = get_or old.pool.tables it.args.from [] in
+    rw (ap (λ those. those.pool.tables) it.end-self) (elim it.if-entries-ne0.branch [
+      | inl way ↦
+          let (_, differs) = fork.part way.if-entries-ne0.is in
+          fork-adds (omega only (it.requires.here.0, kept.same_size)) fork.fits fork.forks
+            (ap (get_elem? source) (sym it.whole.is)
+              ∙ ap (λ those. get_elem? those it.whole.result) (sym (way.table.ensures.value ∙ fork.others it.args.from differs))
+              ∙ way.element-value.is)
+            (ap (get_elem? (get_or it.borrow-fork.new.tables it.args.to [])) (sym it.whole.is)
+              ∙ ap (λ those. get_elem? those it.whole.result) (sym way.table-then-entries-ne0.ensures.value)
+              ∙ way.element-value-2.is)
+            way.push.ensures.value
+      | inr way ↦ inl way.end-copies
+    ])
+
+pub slots-impl-Slots-fork_table-returns-clause-drops_none :
+    goal.slots-impl-Slots-fork_table-returns-clause-drops_none-goal
+slots-impl-Slots-fork_table-returns-clause-drops_none it =
+    rw (ap (λ those. those.pool.tables) it.end-self)
+      (fork-grows (omega only (it.requires.here.0, it.ranges.self-invariant.kept.same_size)) it.requires.is_empty
+        (it.fork.ensures.forks it.if-not-fork.is))

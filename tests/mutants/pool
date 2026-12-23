@@ -169,3 +169,26 @@ self.pool.fork(to, from, whole, held)
 =>
             Own::Full => {
                 self.pool.shrink(table, 0);
+----
+            copies.push(Copied { from: self.pool.table(from)[whole], to: self.pool.table(to)[whole] });
+=>
+            copies.push(Copied { from: self.pool.table(from)[whole], to: self.pool.table(to)[whole] });
+            copies.push(Copied { from: self.pool.table(from)[whole], to: self.pool.table(from)[0] });
+----
+                self.reset(to);
+                return None;
+            }
+            source += 1;
+        }
+        Some(copies)
+=>
+                self.reset(to);
+                return None;
+            }
+            source += 1;
+        }
+        if copies.len() > 0 {
+            let (first, last) = (copies[0].from, copies[copies.len() - 1].to);
+            copies.push(Copied { from: first, to: last });
+        }
+        Some(copies)

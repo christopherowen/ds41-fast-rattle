@@ -8,6 +8,7 @@ pub mod Takes
 pub mod Free
 pub mod Held
 pub mod Keeps
+pub mod Clean
 pub mod Moves
 pub mod FourSlots
 pub mod Slots

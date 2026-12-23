@@ -6,11 +6,11 @@
 
 ghost {
     from Rattle.admit.specs.Memory use
-        Allowed, Finished, Fits, Granted, IsNext, Reaches, Same, Sound, Usable, active_of, adopt, child, cold, is_parked, keep_of,
+        Advanced, Allowed, Finished, Fits, Granted, IsNext, Reaches, Same, Sound, Usable, active_of, adopt, child, cold, is_parked, keep_of,
         later, number_of, others, promised, start_at, takes, touched, without, without_active
 };
 ghost { from Rattle.pool.specs use held };
-ghost { from Rattle.pool.specs.Slots use Holds, IsEmpty, Only };
+ghost { from Rattle.pool.specs.Slots use Holds, IsEmpty, Kept, Only };
 ghost { from native.List use drop, length };
 
 use crate::parked::{total, victim, Parked};
@@ -64,6 +64,7 @@ pub struct Memory {
     /// It goes on by one whenever a slot is parked, or is of use.
     clock: u64,
     ghost sound: { Sound slots parked active count capacity },
+    ghost kept: { Kept slots.pool.tables slots.entries },
 }
 
 impl Memory {
@@ -169,11 +170,7 @@ impl Memory {
     /// before, or was never promised so many.
     #[total]
     pub fn advance(&mut self, slot: u32, tokens: u32) -> bool
-        ensures advanced {
-            result ≡ true → Allowed slot tokens self.old × Holds tokens slot self.new.slots.entries
-                × Only slot 0 self.old.slots.entries self.new.slots.entries × (self.new.slots.pool ≡ self.old.slots.pool)
-                × Same self.old self.new
-        }
+        ensures advanced { result ≡ true → Advanced slot tokens self.old self.new }
         ensures not_allowed { result ≡ false → (self.new ≡ self.old) × (Allowed slot tokens self.old → ⊥) }
     {
         match active_of(self.active.as_slice(), slot) {

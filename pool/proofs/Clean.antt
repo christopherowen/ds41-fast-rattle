@@ -1,0 +1,126 @@
+-- Why no copy of a fork overwrites what somebody reads.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Clean ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.pool.crate.proofs.Counts use count-append, count-same, in_uses, uses-set
+from Rattle.pool.specs use Forks, count, uses
+from Rattle.pool.specs.Slots use AddsClean, Clean, Listed
+from Rattle.pool.types use Copied
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use get_elem?, get_or, get_or-set_same, length, length-take_of_le, set, take
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The copies up to now, while the tables grew from `before` to `now`.
+pub record SoFar (before now : List (List ℕ)) (copies : List Copied) : Type 0 where
+  pub clean : Clean before copies
+  pub grown : (page : ℕ) → uses page before ≤ uses page now
+  pub are_used : (copy : Copied) → Listed copy copies → 0 < uses copy.to now
+
+pub so-far-none : {tables : List (List ℕ)} → SoFar tables tables []
+so-far-none = record {
+  clean = record { from_held = λ _ none. absurd none; to_free = λ _ none. absurd none; once = λ _ _ none _ _. absurd none };
+  grown = λ _. omega;
+  are_used = λ _ none. absurd none;
+}
+
+listed-in : (copy : Copied) (copies : List Copied) (new : Copied) → Listed copy (copies ++ [ new ])
+    → Listed copy copies ⊎ (new ≡ copy)
+listed-in copy [] new (inl here) = inr here
+listed-in copy [] new (inr none) = absurd none
+listed-in copy (_ ∷ _) new (inl here) = inl (inl here)
+listed-in copy (_ ∷ rest) new (inr there) = elim (listed-in copy rest new there) [
+  | inl old ↦ inl (inr old)
+  | inr is ↦ inr is
+]
+
+pub so-far-next : {from : ℕ} {before now after : List (List ℕ)} {copies copies' : List Copied} → SoFar before now copies
+    → AddsClean from now after copies copies' → ((page : ℕ) → uses page now ≤ uses page after)
+    → get_or now from [] ≡ get_or before from []
+    → SoFar before after copies'
+so-far-next {copies} so_far (inl same) more _ = rw same (record {
+  clean = so_far.clean;
+  grown = λ page. omega only (so_far.grown page, more page);
+  are_used = λ copy listed. omega only (so_far.are_used copy listed, more copy.to);
+})
+so-far-next {from} {before} {now} {after} {copies} so_far (inr (new, is, held, free, used)) more unchanged = rw is (record {
+  clean = record {
+    from_held = λ copy listed. elim (listed-in copy copies new listed) [
+      | inl old ↦ so_far.clean.from_held copy old
+      | inr is_new ↦ subst (λ (it : Copied). 0 < uses it.from before) is_new
+          (omega only (held, ap (count new.from) unchanged, in_uses new.from before from))
+    ];
+    to_free = λ copy listed. elim (listed-in copy copies new listed) [
+      | inl old ↦ so_far.clean.to_free copy old
+      | inr is_new ↦ subst (λ (it : Copied). uses it.to before ≡ 0) is_new (omega only (free, so_far.grown new.to))
+    ];
+    once = λ one other one_listed other_listed same.
+        two one other (listed-in one copies new one_listed) (listed-in other copies new other_listed) same;
+  };
+  grown = λ page. omega only (so_far.grown page, more page);
+  are_used = λ copy listed. elim (listed-in copy copies new listed) [
+    | inl old ↦ omega only (so_far.are_used copy old, more copy.to)
+    | inr is_new ↦ subst (λ (it : Copied). 0 < uses it.to after) is_new used
+  ];
+})
+  where
+    -- An earlier copy went to a page that is in use now, so the new one doesn't go there.
+    apart : (old : Copied) → Listed old copies → old.to ≡ new.to → ⊥
+    apart old listed same = absurd (omega only (so_far.are_used old listed, free, ap (λ page. uses page now) same))
+    two : (one other : Copied) → Listed one copies ⊎ (new ≡ one) → Listed other copies ⊎ (new ≡ other)
+        → one.to ≡ other.to → one ≡ other
+    two one other (inl old) (inl old') same = so_far.clean.once one other old old' same
+    two one other (inl old) (inr is_new) same = absurd (apart one old (same ∙ sym (ap (λ (it : Copied). it.to) is_new)))
+    two one other (inr is_new) (inl old) same = absurd (apart other old (sym same ∙ sym (ap (λ (it : Copied). it.to) is_new)))
+    two one other (inr is_new) (inr is_new') _ = sym is_new ∙ is_new'
+
+-- ## One table
+
+pub adds-some : {from : ℕ} {before after : List (List ℕ)} {copies copies' : List Copied}
+    → AddsClean from before after copies copies' → (more : List Copied) × (copies' ≡ copies ++ more)
+adds-some {copies} (inl same) = ([], same ∙ sym (append-nil copies))
+adds-some (inr (copy, is, _, _, _)) = ([ copy ], is)
+
+pub is-counted : (page n : ℕ) (list : List ℕ) → get_elem? list n ≡ some page → 0 < count page list
+is-counted _ _ [] none = absurd (grind only none)
+is-counted page zero (one ∷ _) is = grind
+is-counted page (suc n) (_ ∷ rest) is = omega only (is-counted page n rest (grind only is))
+
+pub at-fresh : (page : ℕ) (old fresh : List ℕ) → get_elem? (old ++ fresh) (length old) ≡ some page → 0 < count page fresh
+at-fresh page [] fresh is = is-counted page 0 fresh is
+at-fresh page (_ ∷ old) fresh is = at-fresh page old fresh (grind only is)
+
+-- A fork takes no page from a table.
+pub fork-grows : {to from shared needed : ℕ} {before after : List (List ℕ)} → to < length before
+    → get_or before to [] ≡ [] → Forks to from shared needed before after
+    → (page : ℕ) → uses page before ≤ uses page after
+fork-grows {to} {from} {shared} {before} inside is_empty forks page =
+    omega only (ap (uses page) forks.extends,
+      uses-set page before to (take shared (get_or before from []) ++ forks.fresh) inside, ap (count page) is_empty)
+
+-- The page that it copies to is the first one that was free.
+pub fork-adds : {to from shared needed : ℕ} {before after : List (List ℕ)} {copies copies' : List Copied} {one other : ℕ}
+    → to < length before → shared ≤ length (get_or before from [])
+    → (forks : Forks to from shared needed before after)
+    → get_elem? (get_or before from []) shared ≡ some one
+    → get_elem? (get_or after to []) shared ≡ some other
+    → copies' ≡ copies ++ [ record { from = one; to = other } ]
+    → AddsClean from before after copies copies'
+fork-adds {to} {from} {shared} {before} {after} {one} {other} inside fits forks is_one is_other is =
+    let kept = take shared (get_or before from []) in
+    let there : get_or after to [] ≡ kept ++ forks.fresh =
+      ap (λ those. get_or those to []) forks.extends ∙ get_or-set_same before to _ [] inside in
+    let size : length kept ≡ shared = length-take_of_le shared (get_or before from []) fits in
+    let fresh : 0 < count other forks.fresh =
+      at-fresh other kept forks.fresh (ap (get_elem? (kept ++ forks.fresh)) size ∙ ap (λ those. get_elem? those shared) (sym there) ∙ is_other) in
+    inr (record { from = one; to = other }, is, is-counted one shared (get_or before from []) is_one,
+      was_free (uses other before) fresh (forks.were_unused other),
+      omega only (is-counted other shared (get_or after to []) is_other, in_uses other after to))
+  where
+    was_free : (n : ℕ) {fresh : ℕ} → 0 < fresh → fresh ≤ cond (eqb n 0) 1 0 → n ≡ 0
+    was_free zero _ _ = refl
+    was_free (suc _) here none = absurd (grind only (here, none))

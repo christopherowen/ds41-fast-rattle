@@ -5,7 +5,7 @@ from Rattle.admit.types use
     memory-Active as Active, memory-Memory as Memory, memory-Start as Start, parked-Parked as Parked
 from Rattle.pool.specs use count
 from Rattle.pool.specs.Slots use
-    Carries, Holds, IsEmpty, Only, Unshared, entries_of, fork_takes, lacks, pages, table_of
+    Carries, Clean, Holds, IsEmpty, Only, Unshared, entries_of, fork_takes, lacks, pages, table_of
 from Rattle.pool.types use Copied, slots-Slots as Slots
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, true, ⊤, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≡◌, ◌≤◌
@@ -198,6 +198,7 @@ Gets (Start.Child donor tokens renews) slot copies before after =
     IsNext slot before × Carries copies tokens slot donor before.slots.pool.tables after.slots.pool.tables
     × Holds tokens slot after.slots.entries
     × (after.parked ≡ cond renews (touched donor (later before.clock) before.parked) before.parked)
+    × Clean before.slots.pool.tables copies
 Gets (Start.Adopt adopted tokens) slot copies before after =
     (slot ≡ adopted) × (copies ≡ []) × Carries [] tokens slot slot before.slots.pool.tables after.slots.pool.tables
     × Holds tokens slot after.slots.entries
@@ -227,6 +228,14 @@ abbrev pub Allowed : (slot tokens : ℕ) → Memory → Type 0
 Allowed slot tokens now = (one : Active) × (active_of slot now.active ≡ Some one) × (tokens ≤ one.end)
     × (tokens_in slot now.slots.entries ≤ tokens)
 
+pub record Advanced (slot tokens : ℕ) (before after : Memory) : Type 0 where
+  pub allowed : Allowed slot tokens before
+  pub holds : Holds tokens slot after.slots.entries
+  pub others : Only slot 0 before.slots.entries after.slots.entries
+  pub same_pages : after.slots.pool ≡ before.slots.pool
+  pub same_lists : (after.active ≡ before.active) × (after.parked ≡ before.parked) × (after.clock ≡ before.clock)
+  pub same : Same before after
+
 pub record Finished (stays : Bool) (slot : ℕ) (keep : Bool) (before after : Memory) : Type 0 where
   pub ends : after.active ≡ without_active slot before.active
   pub parks : stays ≡ true
@@ -241,7 +250,7 @@ pub record Finished (stays : Bool) (slot : ℕ) (keep : Bool) (before after : Me
         × (after.slots.entries ≡ before.slots.entries)
         × Carries [] (tokens_in slot before.slots.entries) slot slot before.slots.pool.tables after.slots.pool.tables
   pub empties : stays ≡ false → (active_of slot before.active ≢ None) → IsEmpty slot after.slots.pool.tables
-  pub not_parked : stays ≡ false → (after.parked ≡ before.parked)
+  pub not_parked : stays ≡ false → (after.parked ≡ before.parked) × (after.clock ≡ before.clock)
       × ((active_of slot before.active ≡ None) ⊎ (keep ≡ false) ⊎ (tokens_in slot before.slots.entries ≡ 0)
         ⊎ (before.clock ≡ 2 ^ 64 - 1))
   pub others : Only slot [] before.slots.pool.tables after.slots.pool.tables × Only slot 0 before.slots.entries after.slots.entries
