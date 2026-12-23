@@ -119,7 +119,7 @@ steps me (RootMet.Hears rank reply) = replies me me.phase refl rank reply
 steps me RootMet.Silent = Steps.over refl
 
 -- What still comes. In the middle of a `Map` that may be its `Unmap`, which its own mover may not get.
-abbrev Rest : Phase → (orders : List Order) (given : List (List ℕ)) → Type 0
+abbrev pub Rest : Phase → (orders : List Order) (given : List (List ℕ)) → Type 0
 Rest (Phase.Waiting round) orders given = Later as_it_is (OtherPhase.Busy round.order) orders given
 Rest _ orders given = Deals as_it_is orders given
 
@@ -171,6 +171,6 @@ one_more {me = me} (Steps.gives_back slabs own {round = round} {later = next} wa
     at_phase me.phase (sym waiting) (undone own (subst (λ (order : Order). Later as_it_is (OtherPhase.Busy order) _ _) equal
       (at_phase (Phase.Waiting next) waits told)) is_map)
 
-root_follows : (me : Root) (events : List RootMet) → Told me (root_history me events)
+pub root_follows : (me : Root) (events : List RootMet) → Told me (root_history me events)
 root_follows me [] = nothing_more me.phase
 root_follows me (met ∷ later) = one_more (steps me met) later (root_follows (root_meets me met).2 later)

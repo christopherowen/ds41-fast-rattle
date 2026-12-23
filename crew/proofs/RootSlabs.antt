@@ -34,7 +34,7 @@ abbrev hand : (order : Order) (own : Option Answer) → List Order
 hand order none = [ order ]
 hand order (some answer) = cond (is_full (did_of answer)) [ order ] []
 
-abbrev in_hand : Phase → List Order
+abbrev pub in_hand : Phase → List Order
 in_hand (Phase.Waiting round) = hand round.order round.own
 in_hand _ = []
 
@@ -48,7 +48,7 @@ IsUnmap order = (slabs : List ℕ) × (order ≡ Order.Unmap slabs)
 abbrev Sound : (order : Order) (own : Option Answer) (back : Bool) → Type 0
 Sound order own back = (own_full own ≡ true → IsMap order) × (back ≡ true → IsUnmap order)
 
-abbrev IsSound : Phase → Type 0
+abbrev pub IsSound : Phase → Type 0
 IsSound (Phase.Waiting round) = Sound round.order round.own round.back
 IsSound _ = ⊤
 

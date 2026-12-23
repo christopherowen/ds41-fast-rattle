@@ -21,7 +21,7 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 -- ## Two ranks that took the same orders
 
 -- A rank's own number and pack are only in `Load`.
-abbrev LeavesMaps : (own : Order → Order) → Type 0
+abbrev pub LeavesMaps : (own : Order → Order) → Type 0
 LeavesMaps own =
     (slabs : List ℕ) → (own (Order.Map slabs) ≡ Order.Map slabs) × (own (Order.Unmap slabs) ≡ Order.Unmap slabs)
 
@@ -58,7 +58,7 @@ alike leaves other_leaves (Deals.lacked slabs _ part _ is one) (Deals.lacked _ _
     Alike.but slabs part other_part (inl is) (inl other_is) (alike leaves other_leaves one other)
 
 -- What a mover was given of the first of its orders.
-abbrev Front : (own : Order → Order) (orders more : List Order) (given : List (List ℕ)) → Type 0
+abbrev pub Front : (own : Order → Order) (orders more : List Order) (given : List (List ℕ)) → Type 0
 Front own orders more given =
     (front : List (List ℕ)) × (back : List (List ℕ)) × (given ≡ front ++ back) × (more ≡ [] → back ≡ [])
       × Deals own orders front
@@ -71,10 +71,10 @@ none_given (Deals.lacks _) _ = refl
 none_given (Deals.lacked _ _ _ _ _ _) empty = absurd (grind only empty)
 
 -- The first two of a list, and the rest.
-heads : {A : Type 0} {one other : A} {rest others : List A} → one ∷ rest ≡ other ∷ others → (one ≡ other) × (rest ≡ others)
+pub heads : {A : Type 0} {one other : A} {rest others : List A} → one ∷ rest ≡ other ∷ others → (one ≡ other) × (rest ≡ others)
 heads same = (grind only same, grind only same)
 
-so_far : {own : Order → Order} → LeavesMaps own → (orders more : List Order) {all : List Order} {given : List (List ℕ)}
+pub so_far : {own : Order → Order} → LeavesMaps own → (orders more : List Order) {all : List Order} {given : List (List ℕ)}
     → all ≡ orders ++ more → Deals own all given → Front own orders more given
 so_far leaves [] more {given = given} same deals =
     ([], given, refl, λ empty. none_given deals (same ∙ empty), Deals.nothing)
@@ -222,7 +222,7 @@ not_a_map : (me : Follower) (order : Order) (slabs : List ℕ) → is_load order
 not_a_map me (Order.Load _ _ _ _ _ _) slabs _ same = grind only same
 not_a_map me order slabs is_first same = grind
 
-follows : (me : Follower) (phase : Phase) (events : List Met) → Goes me phase (history me phase events)
+pub follows : (me : Follower) (phase : Phase) (events : List Met) → Goes me phase (history me phase events)
 follows me Phase.New [] = Deals.nothing
 follows me Phase.Idle [] = Deals.nothing
 follows me Phase.Ended events = no_deals (ended me events).0 (ended me events).1

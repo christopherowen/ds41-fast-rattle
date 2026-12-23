@@ -88,6 +88,25 @@ root_history me (met ∷ later) =
     let rest = root_history step.2 later in
     (step.0 ++ rest.0, step.1 ++ rest.1, rest.2)
 
+-- The words that the caller passes on to the other ranks.
+abbrev pub sent_words : Sent → List (List ℕ)
+sent_words (Sent.Words words) = [ words ]
+sent_words _ = []
+
+abbrev pub undo_words : News → List (List ℕ)
+undo_words (News.Undo words _) = [ words ]
+undo_words _ = []
+
+abbrev pub passes_on : Root → RootMet → List (List ℕ)
+passes_on me (RootMet.Decides order available) = sent_words (gives_in me order available).0
+passes_on me (RootMet.Own answer) = undo_words (own_in me me.phase answer).0
+passes_on me (RootMet.Hears rank reply) = undo_words (hears_in me me.phase rank reply).0
+passes_on _ RootMet.Silent = []
+
+abbrev pub words_of : List Order → List (List ℕ)
+words_of [] = []
+words_of (order ∷ orders) = message_words order ∷ words_of orders
+
 -- ## What a mover is given
 
 -- The words of a `Map` that its rank had no memory for: either the mover never heard of it, or it said so itself.
