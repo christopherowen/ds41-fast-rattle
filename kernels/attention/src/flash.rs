@@ -8,13 +8,13 @@
 //! second null.
 
 use crate::prim::{
-    copy4, evict_first, evict_last, exp, fp8, inverse, load2, of_fp4_entry, scale_for_fp8, sin_cos, store4, times,
+    copy4, evict_first, evict_last, exp, fp8, inverse, load2, of_fp4_entry, scale_for_fp8, sin_cos, store4,
 };
 use crate::top_keys::{PAGE, SOURCES, TOP};
 use crate::{each, place, weight};
 use cuda_core::DeviceCopy;
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_group};
-use cuda_device::float::ex2_approx_ftz_f32 as exp2;
+use cuda_device::float::{ex2_approx_ftz_f32 as exp2, mul_rn_f32 as times};
 use cuda_device::{
     DisjointSlice, DynamicSharedArray, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract,
     programmatic_dependent_launch, thread, warp, wmma,
@@ -382,11 +382,13 @@ impl<const HEADS: usize, const QUERIES: usize, const TAIL: usize> Desk<HEADS, QU
             first < count && there >> (column * 2) & 1 != 0,
             first + 1 < count && there >> (column * 2 + 1) & 1 != 0,
         ];
-        let score = |product: f32, there: bool| if there { product * self.scale } else { NONE };
-        let one = [score(products[0], there[0]), score(products[1], there[1])];
-        let two = if Self::TWO { [score(products[2], there[0]), score(products[3], there[1])] } else { [NONE; 2] };
+        // ptxas doesn't fuse these products with the differences from the largest score.
+        let score = |k: usize| times(products[k], self.scale);
+        let one = [score(0), score(1)];
+        let two = if Self::TWO { [score(2), score(3)] } else { [NONE; 2] };
         let largest = |scores: [f32; 2]| {
-            let mut most = scores[0].max(scores[1]);
+            let a = if there[0] { scores[0] } else { NONE };
+            let mut most = a.max(if there[1] { scores[1] } else { NONE });
             most = most.max(warp::shuffle_xor_f32(most, 1));
             most.max(warp::shuffle_xor_f32(most, 2))
         };
@@ -1014,7 +1016,7 @@ macro_rules! join_splits {
                     if there {
                         unsafe { WORTHS[thread] = worth };
                     }
-                    let mut sum = share * worth;
+                    let mut sum = times(share, worth);
                     let mut off = 16;
                     #[unroll]
                     for _ in 0..5 {

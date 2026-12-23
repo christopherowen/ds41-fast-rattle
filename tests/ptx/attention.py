@@ -97,7 +97,7 @@ def carries(rng, width, n=6):
     return dict(values=floats(rng, (n, DIM)), scores=floats(rng, (n, width), -3, 3), slots=i32(4, 4, 4, 1, 0, 2), at=i32(6, 7, 8, 11, 12, 31), carry=floats(rng, (6, 3, DIM)), carry_scores=floats(rng, (6, 3, DIM), -3, 3), carried=junk(rng, (6, 3), np.int32))
 
 
-@test('pool_with_carry', cases=[dict(width=512), dict(width=1)])
+@test('pool_with_carry', cases=[dict(width=512), dict(width=1)], pairs='each product is the last one of `exp`, by a power of 2, and so exact')
 def _(rng, width, n=6):
     b = dict(carries(rng, width), even=i32(-1, 0, -1, -1, -1, -1), pooled=junk(rng, (n, DIM), np.uint16))
     return b, Call('rt_csa2_pool_2to1_kernel', (2, n), 256, ['values', 'scores', 'slots', 'at', 'even', 'carry', 'carry_scores', 'carried', 'pooled', n, 2, width]), \
@@ -160,7 +160,7 @@ def logits(rng, rows, width):
 def log_z(row, by): row = row[np.isfinite(row)].astype(np.float64) * by; return np.log(np.exp(row - row.max()).sum()) + row.max()
 
 
-@test('sum_part', fused=LESS, cases=[dict(both=True, width=2560, parts=8), dict(both=False, width=2563, parts=16)], flips=16)
+@test('sum_part', fused=LESS, cases=[dict(both=True, width=2560, parts=8), dict(both=False, width=2563, parts=16), dict(both=True, width=2563, parts=3), dict(both=True, width=2564, parts=16)], flips=16, pairs='nvcc unrolled the loops over the up to three logits before and after those that it loads four at a time, and no thread has a second one')
 def _(rng, both, width, parts, n=5):
     a, b = logits(rng, 6, width); total = n * (2 if both else 1)
     it = dict(logits=a, draft=b, rows=i32(0, 5, 3, 1, 2), draft_rows=i32(4, 5, -2, 0, 1), tokens=FIRST + i32(5, 9, -3, width, width - 1), by=1 / np.array([1, 0.7, 0.3, 1.3, np.inf]), draft_by=1 / np.array([1, 0.6, 1, 0.01, 0.9]), parts=junk(rng, (total * parts, 32), np.uint8))
@@ -181,13 +181,13 @@ def _(rng, parts, n=12):
     return b, Call('rt_sharded_logsumexp_and_tok_final_kernel', n, 1, ['parts', 'rows', n, parts]), Call('sum_parts', n, 1, [Slice('parts', n * parts), Slice('rows', n), parts])
 
 
-@test('draw_part', fused=LESS, cases=[dict(kinds=False, moments=False), dict(kinds=True, moments=True), dict(kinds=True, moments=False)], flips=16)
-def _(rng, kinds, moments, n=6, width=2560, parts=8):
-    a, b = logits(rng, 6, width); rows, drafts, by, draft_by = i32(0, 5, 3, 1, 2, 5), i32(0, 5, 3, -1, 2, 5), 1 / np.array([1, 0.7, 0.3, 1.3, 0.02, 0.9]), 1 / np.array([1, 0.6, 1, 1, 0.8, 0.8])
+@test('draw_part', fused=LESS, cases=[dict(kinds=False, moments=False), dict(kinds=True, moments=True), dict(kinds=True, moments=False), dict(kinds=True, moments=False, n=120, width=600, parts=1)], flips=16)
+def _(rng, kinds, moments, n=8, width=2560, parts=8):
+    a, b = logits(rng, 6, width); more = n - 8; rows, drafts, by, draft_by = np.append(i32(0, 5, 3, 1, 2, 5, 4, 3), rng.integers(0, 6, more).astype(np.int32)), np.append(i32(0, 5, 3, -1, 2, 5, 4, 1), rng.integers(0, 6, more).astype(np.int32)), 1 / np.append([1, 0.7, 0.3, 1.3, 0.02, 0.9, 1.1, 0.7], rng.uniform(0.6, 1.4, more)), 1 / np.append([1, 0.6, 1, 1, 0.8, 0.8, 1.2, 0.7], rng.uniform(0.6, 1.4, more))
     z = [np.array([log_z(x[max(r, 0)], t) for r, t in zip(k, ts)]) for x, k, ts in ((a, rows, by), (b, drafts, draft_by))]
     best = FIRST + np.nanargmax(np.where(np.isfinite(a), a, np.nan), 1).astype(np.int32)[rows]
-    it = dict(logits=a, draft=b, rows=rows, draft_rows=drafts, by=by, draft_by=draft_by, log_weights=np.array([0, -0.4, -3, 0, -0.1, -np.inf]), log_z_p=z[0], log_z_q=z[1], seeds=raw(rng, n, np.uint64), positions=rng.integers(0, 2**33, n).astype(np.uint64),
-              parts=junk(rng, (n * parts, 24), np.uint8), kinds=np.array([1, 2, 0, 0, 1, 1], np.uint8), named=best, shares=np.array([0.3, 1, 0, 0, 0.9, 0.5]), domains=np.full(n, FOR_BONUS + 1, np.uint32), base=bf16(rng, (6, width), -3, 3), markov=bf16(rng, (6, width), -3, 3), moments=junk(rng, (n * parts, 80), np.uint8), probabilities=junk(rng, n * parts, np.float64))
+    it = dict(logits=a, draft=b, rows=rows, draft_rows=drafts, by=by, draft_by=draft_by, log_weights=np.array([0, -0.4, -3, 0, -0.1, -np.inf, *-rng.uniform(0.02, 1.5, 2 + more)]), log_z_p=z[0], log_z_q=z[1], seeds=raw(rng, n, np.uint64), positions=rng.integers(0, 2**33, n).astype(np.uint64),
+              parts=junk(rng, (n * parts, 24), np.uint8), kinds=np.array([1, 2, 0, 0, 1, 1, 2, *[1] * (1 + more)], np.uint8), named=best, shares=np.array([0.3, 1, 0, 0, 0.9, 0.5, *rng.uniform(0.02, 0.6, 2 + more)]), domains=np.full(n, FOR_BONUS + 1, np.uint32), base=bf16(rng, (6, width), -3, 3), markov=bf16(rng, (6, width), -3, 3), moments=junk(rng, (n * parts, 80), np.uint8), probabilities=junk(rng, n * parts, np.float64))
     k = ('kinds', 'named', 'shares'); m = ('base', 'markov', 'moments', 'probabilities'); size = dict(moments=n * parts)
     return it, Call('rt_sharded_residual_gumbel_argmax_part_kernel', (parts, n), 256, ['logits', 'draft', 'rows', 'draft_rows', 'by', 'draft_by', 'log_weights', 'log_z_p', 'log_z_q', 'seeds', 'positions', 'parts', n, width, FIRST, parts, FOR_BONUS, *(x if kinds else None for x in k), 'domains' if kinds and not moments else None, *(x if moments else None for x in m)]), \
         Call('draw_part', (parts, n), 256, [Slice(x) for x in ('logits', 'draft', 'rows', 'draft_rows', 'by', 'draft_by', 'log_weights', 'log_z_p', 'log_z_q', 'seeds', 'positions')] + [Slice('parts', n * parts), width, FIRST, parts, FOR_BONUS] + [Slice(x, None if kinds else 0) for x in k] + [Slice('domains', None if kinds and not moments else 0)] + [Slice(x, size.get(x) if moments else 0) for x in m])
@@ -211,11 +211,11 @@ def _(rng, ranks, n=70):
 
 
 @test('weigh', cases=[dict(ranks=4, kinds=True), dict(ranks=1, kinds=False), dict(ranks=3, kinds=True)])
-def _(rng, ranks, kinds, n=5):
-    depths = i32(8, 3, 0, 5, 1); first = np.cumsum(depths) - depths; items = np.cumsum(depths + 1) - depths - 1; total = int(depths.sum()); every = total + n
+def _(rng, ranks, kinds, n=20):
+    depths = np.append(i32(8, 3, 0, 5, 1), rng.integers(0, 9, n - 5).astype(np.int32)); first = np.cumsum(depths) - depths; items = np.cumsum(depths + 1) - depths - 1; total = int(depths.sum()); every = total + n
     by = 1 / rng.choice([0.6, 1.0, 1.4], total); by[-1] = np.inf
     b = dict(sums=shares(rng, (ranks, 2 * total)), by=by, draft_by=1 / rng.choice([0.6, 1.0], total), seeds=raw(rng, n, np.uint64), positions=rng.integers(0, 2**33, n).astype(np.uint64), depths=depths, first=first.astype(np.int32), items=items.astype(np.int32), slots=junk(rng, (n, WEIGHTS.itemsize), np.uint8),
-             log_weights=junk(rng, every, np.float64), log_z_p=junk(rng, every, np.float64), log_z_q=junk(rng, every, np.float64), kinds=rng.integers(0, 3, total).astype(np.uint8), named=rng.integers(0, 2, total).astype(np.int32), shares=rng.choice([0, 0.2, 0.7, 1], total), tokens=rng.integers(0, 2, total).astype(np.int32))
+             log_weights=junk(rng, every, np.float64), log_z_p=junk(rng, every, np.float64), log_z_q=junk(rng, every, np.float64), kinds=rng.integers(0, 3, total).astype(np.uint8), named=rng.integers(0, 2, total).astype(np.int32), shares=np.where(rng.random(total) < 0.3, rng.integers(0, 2, total), rng.uniform(0, 0.8, total)), tokens=rng.integers(0, 2, total).astype(np.int32))
     owner = rng.integers(0, ranks, 2 * total); b['sums']['found'][owner, np.arange(2 * total)] = 1; b['sums']['logit'][owner, np.arange(2 * total)] = rng.uniform(8, 25, 2 * total); b['sums']['found'][:, 6] = 0
     names = ('kinds', 'named', 'shares', 'tokens')
     return b, Call('bv_merge4_lse_compute_w_kernel', n, 32, ['sums', 'by', 'draft_by', 'seeds', 'positions', 'depths', 'first', 'items', 'slots', 'log_weights', 'log_z_p', 'log_z_q', n, 0, total, ranks, *(k if kinds else None for k in names)]), \
@@ -233,13 +233,13 @@ def support(rng, tokens, siblings=2):
     n = len(tokens); chances = rng.dirichlet(np.ones(n) * 0.4, 2) + 1e-9; it = records(SUPPORT, 1, count=n, depth=2, primary=tokens[0], siblings=siblings); it['tokens'] = -1; it['tokens'][0, :n] = tokens; it['chances'][0, :, :n] = chances; it['place'] = [1, 2]; it['sibling'] = tokens[1:3]; return it
 
 
-@test('fork_part', cases=[dict(kind=0), dict(kind=1), dict(kind=2), dict(kind=0, bad=True)], flips=16)
-def _(rng, kind, bad=False, width=2560, parts=8):
-    a, b = logits(rng, 3, width); named = FIRST + int(np.nanargmax(np.where(np.isfinite(a[1]), a[1], np.nan))); drawn = -2 if kind == 2 else 2
-    it = dict(logits=a, draft=b, w=np.array([-0.3, 5]), p=np.array([log_z(a[1], 1.25), 5]), q=np.array([log_z(b[2], 1.0), 5]), support=support(rng, FIRST + rng.permutation(width + 40)[:20]), parts=junk(rng, (parts, FORK.itemsize), np.uint8)); seed, at = int(rng.integers(0, 2**62)), int(rng.integers(0, 2**33))
+@test('fork_part', cases=[dict(kind=0), dict(kind=1), dict(kind=2), dict(kind=0, bad=True), *[dict(kind=1, width=300 + k, parts=1, share=k / 50) for k in range(1, 50)]], flips=16)
+def _(rng, kind, bad=False, width=2560, parts=8, share=0.4):
+    a, b = logits(rng, 3, width); near = b[2] if kind == 1 else a[1]; named = FIRST + int(np.nanargmax(np.where(np.isfinite(near), near, np.nan))); drawn = -2 if kind == 2 else 2; by, draft_by = 1 / 0.7, 1 / 1.1
+    it = dict(logits=a, draft=b, w=np.array([-rng.uniform(0.05, 1.5), 5]), p=np.array([log_z(a[1], by), 5]), q=np.array([log_z(b[2], draft_by), 5]), support=support(rng, FIRST + rng.permutation(width + 40)[:20]), parts=junk(rng, (parts, FORK.itemsize), np.uint8)); seed, at = int(rng.integers(0, 2**62)), int(rng.integers(0, 2**33))
     if bad: it['support']['siblings'] = 0
-    return it, Call('rt_sharded_sparse_fork_r2_part_kernel', parts, 256, ['logits', 'draft', 1, drawn, 1.25, 1.0, 'w', 'p', 'q', 'support', seed, at, kind, named, 0.4, 'parts', width, FIRST, parts]), \
-        Call('fork_part', parts, 256, [Slice('logits'), Slice('draft'), 1, drawn, 1.25, 1.0, Slice('w'), Slice('p'), Slice('q'), Slice('support', 1), seed, at, kind, named, 0.4, Slice('parts', parts), width, FIRST])
+    return it, Call('rt_sharded_sparse_fork_r2_part_kernel', parts, 256, ['logits', 'draft', 1, drawn, by, draft_by, 'w', 'p', 'q', 'support', seed, at, kind, named, share, 'parts', width, FIRST, parts]), \
+        Call('fork_part', parts, 256, [Slice('logits'), Slice('draft'), 1, drawn, by, draft_by, Slice('w'), Slice('p'), Slice('q'), Slice('support', 1), seed, at, kind, named, share, Slice('parts', parts), width, FIRST])
 
 
 def fork_shares(rng, n, inside):
@@ -252,8 +252,8 @@ def _(rng, parts, inside=20):
     return b, Call('rt_sharded_sparse_fork_r2_final_kernel', 1, 1, ['parts', 'out', inside, parts]), Call('fork_parts', 1, 1, [Slice('parts', parts), Slice('out', 1), inside])
 
 
-@test('resolve_fork', fused=LEFT, cases=[dict(kind=k, ranks=r) for k, r in (('left', 4), ('left', 1), ('first', 4), ('second', 4), ('one', 3), ('empty', 4), ('nothing', 4), ('elsewhere', 4), ('invalid', 4), ('no_token', 4))], flips=3)
-def _(rng, kind, ranks, items=9, inside=20):
+@test('resolve_fork', fused=LEFT, pairs='the Rust has the mass outside in a register that the loop over the siblings changes, but its product is a mul.rn, and ptxas leaves the C++ apart', cases=[dict(kind=k, ranks=r, inside=n) for k, r, n in (*(('left', 4, k) for k in range(24, 32)), ('left', 1, 20), ('first', 4, 20), ('second', 4, 32), ('one', 3, 31), ('empty', 4, 20), ('nothing', 4, 20), ('elsewhere', 4, 20), ('invalid', 4, 20), ('no_token', 4, 20))] + [dict(kind='left', ranks=4, inside=32, items=k) for k in range(5, 25)], flips=3)
+def _(rng, kind, ranks, inside, items=9):
     stride = items + 12; all = candidates(rng, (ranks, stride)); s = support(rng, rng.permutation(90000)[:inside].astype(np.int32), 1 if kind == 'one' else 2); all['token'][0, :5] = [11, 12, 13, 14, 15]
     parts = fork_shares(rng, ranks, inside); parts['token'][0] = 77
     if kind == 'first': parts['inside'][:, 1] = 9
@@ -572,6 +572,9 @@ def _(rng, **how):
     return b, Call('rt_csa2_swa_flash_attn_cqsp_v2_kernel', (heads // 16, m + 1), 128, [*theirs, ROOT, *a, *last], shared=50176), Call('attend_16', (heads // 16, m + 1), 128, [*ours, Slice('none', 0), Slice('none', 0), ROOT, *c, 1], shared=50176)
 
 
+UNUSED = 'the sums that no test runs are in the copy of the end for a launch without 8-bit outputs, where nothing is turned, and which the port leaves out'
+
+
 def attend_in_turn(name, per, fine):
     def make(rng, **how):
         b, theirs, ours, a, c, last = attention(rng, **how); m, heads = a[:2]; grid = (1, heads // per, m + 1); room = per * 64 * 16 + 32768 + 1664 + per * 4096
@@ -581,7 +584,7 @@ def attend_in_turn(name, per, fine):
 
 for per in 8, 4:
     for fine in 0, 1:
-        name = f'attend_{per}_in_turn{"_fine" * fine}'; test(name, cases=[dict(picked=(512, 5, 0, 200, 1)), dict(picked=(77, 3), wide=False, found=False), dict(picked=(70, 100), table=False, moved=False, inline=True), dict(picked=(0, 0), compressed=False)], flips=16)(attend_in_turn(name, per, fine))
+        name = f'attend_{per}_in_turn{"_fine" * fine}'; test(name, pairs=UNUSED if per == 4 else None, cases=[dict(picked=(512, 5, 0, 200, 1)), dict(picked=(77, 3), wide=False, found=False), dict(picked=(70, 100), table=False, moved=False, inline=True), dict(picked=(0, 0), compressed=False)], flips=16)(attend_in_turn(name, per, fine))
 
 
 def join(name, cpp):
@@ -594,7 +597,7 @@ def join(name, cpp):
 
 
 test('join_splits', cases=[dict(splits=3, put=True), dict(splits=12, put=False), dict(splits=32, put=True)])(join('join_splits', 'lctx_csa2_flash_split_merge_kernel'))
-test('join_splits_early', cases=[dict(splits=2, put=True), dict(splits=6, put=False)])(join('join_splits_early', 'lctx_csa2_flash_split_merge_pdl_kernel<true>'))
+test('join_splits_early', cases=[dict(splits=2, put=True), dict(splits=24, put=False)])(join('join_splits_early', 'lctx_csa2_flash_split_merge_pdl_kernel<true>'))
 
 # ---------------------------------------------------------------- projections.rs
 def matrix(rng, rows, k):
