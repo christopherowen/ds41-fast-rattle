@@ -9,7 +9,7 @@ include/ds41_decode_fused.cuh rt_csa2_swa_flash_attn_tc_p12_kernel never 270 lin
 include/ds41_decode_fused.cuh rt_csa2_swa_flash_attn_tc_pdl_p15i_kernel never launched
 include/ds41_decode_fused.cuh rt_fused_qkv_post_norms_p12_kernel never 138 lines
 include/ds41_decode_fused.cuh rt_fused_qkv_post_norms_pdl_p15i_kernel ported normed::norm_projections normed::norm_projections_shared
-include/ds41_decode_fused.cuh rt_idx_weights_proj_cpasync_p12_kernel todo 74 lines
+include/ds41_decode_fused.cuh rt_idx_weights_proj_cpasync_p12_kernel ported shared::project_floats_{6,8,16}
 include/ds41_decode_fused.cuh rt_mhc_post_update_phase1_48cta_p12_kernel never 103 lines
 include/ds41_decode_fused.cuh rt_mhc_post_update_phase1_96t_p15i_kernel ported single::update_part (bf16 only)
 include/ds41_decode_fused.cuh rt_mhc_post_update_phase2_48cta_p12_kernel never 52 lines
@@ -19,7 +19,7 @@ include/ds41_decode_fused.cuh rt_mhc_post_update_rsqrt_premix_512t_p12_kernel ne
 include/ds41_decode_fused.cuh rt_mhc_project_smallm_f32_p12_kernel never launched
 include/ds41_decode_fused.cuh rt_mhc_sinkhorn_from_sharded_ag_p12_kernel never 12 lines
 include/ds41_decode_fused.cuh rt_mhc_sinkhorn_mcta_p12_kernel never launched
-include/ds41_decode_fused.cuh rt_rides_shared_w1w3_plus_router_kernel todo 175 lines
+include/ds41_decode_fused.cuh rt_rides_shared_w1w3_plus_router_kernel ported shared::shared_then_router_{1,6,to_6}
 include/ds41_decode_fused.cuh rt_router_gemv_topk6_csr_96cta_p12_kernel never 120 lines
 include/ds41_decode_fused.cuh rt_router_merge_top6_csr_p12_kernel never 58 lines
 include/ds41_decode_fused.cuh rt_router_merge_top6_csr_pdl_p15i_kernel never launched
@@ -113,12 +113,12 @@ include/ds41_pdl_fused_epilogue.cuh ds41_ring_reduce4_f32_fused_mhc_epilogue_mct
 include/ds41_pdl_fused_epilogue.cuh ds41_ring_unpack_bf16ag_fused_mhc_epilogue_kernel todo
 include/ds41_pdl_fused_epilogue.cuh ds41_ring_unpack_bf16ag_fused_mhc_epilogue_mcta_kernel todo
 include/ds41_pdl_fused_epilogue.cuh ds41_ring_wait_reduce4_f32_fused_mhc_1cta_kernel todo
-include/ds41_decode_fused.cuh rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel todo 461 lines, 12 variants in the PTX
-include/ds41_decode_fused.cuh rt_fused_qkv_shard_mxfp8_p12_kernel todo 11 lines, 18 variants in the PTX
+include/ds41_decode_fused.cuh rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel ported shared::shared_and_router_{8,16,32,48}
+include/ds41_decode_fused.cuh rt_fused_qkv_shard_mxfp8_p12_kernel ported dense::project_queries_*
 include/ds41_decode_fused.cuh rt_linear_mxfp8_tc_decode_p12_kernel ported dense::{floats,turned,coarse,coded,sent}_*
 include/ds41_mhc_split40.cuh rt_mhc_project_hilo_tc_split40_kernel ported project::project_{16,32,64,96,128}_in_40, their _split, and project_16_in_40_paired
 src/runtime/05_embed_mhc.cuh rt_mhc_project_smallm_f32_kernel ported project::{project_wide, project_row_in_8, project_4_in_8, project_6_in_8, project_8_in_8, project_16_in_8, project_many_in_8}
 include/ds41_decode_fused.cuh rt_mhc_project_split8_gemv_p12_kernel never launched
-include/ds41_decode_fused.cuh rt_router_gemv_p12_kernel todo 64 lines, 6 variants in the PTX
-include/ds41_decode_fused.cuh rt_router_rides_96cta_fused_kernel todo 218 lines, 2 variants in the PTX
-include/ds41_decode_fused.cuh rt_shared_w1w3_swiglu_quant_144cta_p12_kernel todo 177 lines, 6 variants in the PTX
+include/ds41_decode_fused.cuh rt_router_gemv_p12_kernel ported shared::router_{6,8,16}
+include/ds41_decode_fused.cuh rt_router_rides_96cta_fused_kernel ported routes::route_row
+include/ds41_decode_fused.cuh rt_shared_w1w3_swiglu_quant_144cta_p12_kernel ported shared::shared_{8,16,32,48}
