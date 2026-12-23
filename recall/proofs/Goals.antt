@@ -1,0 +1,499 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.recall.crate.proofs.Bests use BestOf, next-better, next-none, next-worse, on-checkpoint, with-plan
+from Rattle.recall.crate.proofs.Fetching use
+    begins, begins-sound, came-fits, came-outside, landed-fits, next-does, next-quiet, next-sound
+from Rattle.recall.crate.proofs.Hashing use
+    chain-at, chain-ends, chain-length, common-differs, common-ends, common-step, hash-rest
+from Rattle.recall.crate.proofs.Pacing use not-faster
+from Rattle.recall.crate.proofs.Paying use
+    adds, copies-right, joined-first, joined-last, joined-new, piece-fits
+from Rattle.recall.crate.proofs.Ranking use
+    Looked, agree, all-hold, begins-short, begins-step, is-next, looked-all, looked-length, looked-step
+from Rattle.recall.specs.Fetch use Fits, Sound, World, arrives, begun, came, landed, leaves, many_free, next
+from Rattle.recall.specs.Hashes use chain_of, common, hash, seed
+from Rattle.recall.specs.Index use Fewest, case_of, is_better, offered
+from Rattle.recall.specs.Payload use
+    InMemory, Joined, added, as_pieces, copied, copies, joined, size_of, smaller, source
+from Rattle.recall.specs.Ranks use IsNext, begins as begins', has_sources, looked_at, next as next'
+from Rattle.recall.types use
+    fetch-Act as Act, fetch-Spot as Spot, payload-Part as Part, payload-Piece as Piece
+from Rattle.resume.specs use Near, Best as BestPlan
+from Rattle.resume.types use Plan, checkpoint-Continuation as Continuation
+from RattleGenerated.Prelude use leb, min
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, set, take, take-take
+from std.Bool use beq, false, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+use Rattle.recall.crate.needs {𝓁} as goal
+
+the : (A : Type 0) → A → A
+the _ it = it
+
+free-all : {spots : List Spot} {left : ℕ} → spots ++ many_free left ≡ many_free 32 → left ≤ 0 → spots ≡ many_free 32
+free-all {spots} {left = zero} is _ = sym (append-nil spots) ∙ is
+free-all {left = suc _} _ never = absurd (omega only never)
+
+all-copied : {list all : List Part} {rest : List Piece} {skip left at more : ℕ} {other : Type 0}
+    → (list ++ copies skip left at rest ≡ all) × (at + left ≡ more) × other → rest ≡ [] → list ≡ all
+all-copied {list} {skip = skip} {left} {at} (is, _, _) nothing =
+    sym (append-nil list) ∙ ap (λ l. list ++ copies skip left at l) (sym nothing) ∙ is
+
+-- ## Hashes
+
+pub hashes-hash_of_first-in_bounds-chain : goal.hashes-hash_of_first-in_bounds-chain-goal
+hashes-hash_of_first-in_bounds-chain it =
+    let long : length it.args.chain.now ≡ length it.args.tokens.now / 128 =
+        ap length it.requires.unnamed-1 ∙ chain-length (length it.args.tokens.now / 128) seed it.args.tokens.now in
+    omega only (long, it.steps.is, it.requires.fits, it.if-steps-eq0.is)
+
+pub hashes-hash_of_first-returns : goal.hashes-hash_of_first-returns-goal
+hashes-hash_of_first-returns it =
+    let tokens = it.args.tokens.now in
+    let steps = it.steps.result in
+    let there : get_elem? (chain_of tokens) (steps - 1) ≡ some (hash seed (take ((steps - 1 + 1) * 128) tokens)) =
+        chain-at (length tokens / 128) seed (steps - 1) tokens
+          (omega only (it.steps.is, it.requires.fits, it.if-steps-eq0.is)) in
+    let same : (steps - 1 + 1) * 128 ≡ it.from.result = omega only (it.from.is, it.if-steps-eq0.is) in
+    let rest = hash-rest it.from.result it.args.count tokens (omega only (it.from.is, it.steps.is)) in
+    let value : it.element-chain.value ≡ hash seed (take it.from.result tokens) =
+        grind only (sym it.element-chain.is ∙ ap (λ l. get_elem? l (steps - 1)) it.requires.unnamed-1 ∙ there
+          ∙ ap (λ n. some (hash seed (take n tokens))) same) in
+    grind only (it.hash-2.ensures.value, value, it.split_at-3.ensures.rest, it.split_at-2.ensures.front, rest)
+
+pub hashes-chain-returns-clause-long : goal.hashes-chain-returns-clause-long-goal
+hashes-chain-returns-clause-long it =
+    let tokens = it.args.tokens.now in
+    let short : length it.loop-rest.rest.now < 128 = omega only (it.loop-rest-test.is, it.len.ensures.value) in
+    let is : it.loop-rest.all ≡ chain_of tokens = sym (append-nil it.loop-rest.all)
+        ∙ ap (λ l. it.loop-rest.all ++ l) (sym (chain-ends it.loop-rest.now it.loop-rest.rest.now short))
+        ∙ it.loop-rest.invariant in
+    ap length is ∙ chain-length (length tokens / 128) seed tokens
+
+pub hashes-common-loop-at-preserved : goal.hashes-common-loop-at-preserved-goal
+hashes-common-loop-at-preserved it =
+    let (rest, one, other) = it.loop-at.invariant in
+    let there : get_elem? it.args.other.now it.loop-at.at ≡ some it.element-one.value =
+        it.element-other.is ∙ ap some (sym it.if-one-other.is) in
+    let step = common-step it.loop-at.at it.args.one.now it.args.other.now it.element-one.is there in
+    (rw it.at.is (omega only (rest, step)),
+      omega only (it.at.is, it.if-at-len.is, it.len.ensures.value),
+      omega only (it.at.is, it.if-at-len-then-at-len.is, it.len-then-at-len.ensures.value))
+
+pub hashes-common-returns : goal.hashes-common-returns-goal
+hashes-common-returns it =
+    let (rest, one, other) = it.loop-at.invariant in
+    let ends : common (drop it.loop-at.at it.args.one.now) (drop it.loop-at.at it.args.other.now) ≡ 0 =
+        elim it.not-then-at-len.branch [
+          | inl way ↦ common-ends it.loop-at.at it.args.one.now it.args.other.now
+              (inl (omega only (way.if-at-len.is, it.len.ensures.value)))
+          | inr (inl way) ↦ common-ends it.loop-at.at it.args.one.now it.args.other.now
+              (inr (omega only (way.if-at-len-then-at-len.is, way.len-then-at-len.ensures.value)))
+          | inr (inr way) ↦ common-differs it.loop-at.at it.args.one.now it.args.other.now way.element-one.is
+              way.element-other.is way.if-one-other.is
+        ] in
+    omega only (rest, ends)
+
+-- ## The index
+
+pub index-impl-Index-best-loop-entry-preserved : goal.index-impl-Index-best-loop-entry-preserved-goal
+index-impl-Index-best-loop-entry-preserved it =
+    let engine = it.args.engine.now in
+    let prompt = it.args.prompt.now in
+    let space = it.args.space in
+    let entry = it.in-Some.field-0.now in
+    let rest = it.borrow-next.new in
+    let best = it.loop-entry.best in
+    let next : it.loop-entry.entry-iterator ≡ entry ∷ rest = grind only (it.next.ensures.value, it.in-Some.is) in
+    let before : BestOf engine prompt space it.args.self.now.entries (entry ∷ rest) best =
+        subst (λ l. BestOf engine prompt space it.args.self.now.entries l best) next it.loop-entry.invariant in
+    let count : it.count.result ≡ length prompt = it.count.is ∙ it.len.ensures.value in
+    elim it.after-match-offered.branch [
+      | inl way ↦
+          let offer = way.in-Some-offered.field-0 in
+          let rows = way.rows_left-rows.result in
+          let offers : offered prompt space entry ≡ some offer = sym it.offered.ensures.value
+              ∙ way.in-Some-offered.is in
+          let fewest = subst (λ n. Fewest engine n offer rows) count way.rows_left-rows.ensures.value in
+          let test : way.is_better.result ≡ is_better rows entry.len (length prompt) best =
+              way.is_better.ensures.value ∙ ap (λ n. is_better rows entry.len n best) count in
+          subst (BestOf engine prompt space it.args.self.now.entries rest) (sym way.best-is)
+            (elim way.if-is_better.branch [
+              | inl better' ↦ subst (BestOf engine prompt space it.args.self.now.entries rest) (sym better'.best-is)
+                  (next-better engine prompt space it.args.self.now.entries entry rest best offer rows _ before offers
+                    fewest (sym test ∙ better'.if-is_better.is) refl)
+              | inr worse ↦ subst (BestOf engine prompt space it.args.self.now.entries rest) (sym worse.best-is)
+                  (next-worse engine prompt space it.args.self.now.entries entry rest best offer rows before offers
+                    fewest (sym test ∙ worse.if-is_better.is))
+            ])
+      | inr way ↦ subst (BestOf engine prompt space it.args.self.now.entries rest) (sym way.best-is)
+          (next-none engine prompt space it.args.self.now.entries entry rest best before
+            (sym it.offered.ensures.value ∙ way.in-None.is))
+    ]
+
+pub index-after_checkpoint-returns : goal.index-after_checkpoint-returns-goal
+index-after_checkpoint-returns it =
+    let none' : (it.go_on.result ≡ none) → it.if-is_some.value ≡ it.args.prompt = λ is.
+        elim it.if-is_some.branch [
+          | inl way ↦ absurd (grind only (is, way.if-is_some.is, it.is_some.ensures.value))
+          | inr way ↦ way.value-is
+        ] in
+    let some' : (one : Continuation) → it.go_on.result ≡ some one
+            → it.if-is_some.value ≡ it.args.prompt - it.in-Some.field-0 = λ one is.
+        elim it.if-is_some.branch [
+          | inl way ↦ way.value-is
+          | inr way ↦ absurd (grind only (is, way.if-is_some.is, it.is_some.ensures.value))
+        ] in
+    on-checkpoint it.go_on.result it.in-Some.is
+      (omega only it.if-at-eq0.is, omega only (it.if-at-prompt.is, it.if-at-prompt-2.is))
+      it.go_on.ensures.only_if it.go_on.ensures.if_any none' some'
+
+pub index-rows_left-returns : goal.index-rows_left-returns-goal
+index-rows_left-returns it =
+    let offer = it.args.offer.now in
+    let shared : it.if-shared-held.shared ≡ min offer.shared offer.held = grind only it.if-shared-held.branch in
+    let best : BestPlan (Near it.args.engine.now (case_of it.args.prompt offer)) it.plan.result =
+        subst (λ n. BestPlan (Near it.args.engine.now
+            (record { prompt = it.args.prompt; shared = n; held = offer.held; same_class = offer.same_class; }))
+              it.plan.result) shared it.plan.ensures.best in
+    let none' : (it.plan.result ≡ none) → it.after-match-plan.rows ≡ it.after_checkpoint-rows.result = λ is.
+        elim it.after-match-plan.branch [
+          | inl way ↦ absurd (grind only (is, way.in-Some.is))
+          | inr way ↦ way.rows-is
+        ] in
+    with-plan it.plan.result it.after_checkpoint-rows.ensures.value best none' (λ plan is.
+        elim it.after-match-plan.branch [
+          | inl way ↦
+              let same : way.in-Some.field-0 ≡ plan = grind only (is, way.in-Some.is) in
+              let start = ap (λ p. p.start) same in
+              let value : it.after-match-plan.rows ≡ it.args.prompt - plan.start =
+                  omega only (start, way.rows-is, way.rows.is) in
+              (omega only (start, value, way.if-prompt-rows.is), omega only value, inr value)
+          | inr way ↦ elim way.not-in-Some.branch [
+              | inl other ↦ absurd (grind only (is, other.in-None.is))
+              | inr other ↦
+                  let same : other.in-Some.field-0 ≡ plan = grind only (is, other.in-Some.is) in
+                  let start = ap (λ p. p.start) same in
+                  (omega only way.rows-is, omega only (start, way.rows-is, other.if-prompt-rows.is), inl way.rows-is)
+            ]
+        ])
+
+pub index-offered-cast-result : goal.index-offered-cast-result-goal
+index-offered-cast-result it =
+    let long : length it.args.chain.now ≡ length it.args.prompt.now / 128 =
+        ap length it.requires.unnamed-1 ∙ chain-length (length it.args.prompt.now / 128) seed it.args.prompt.now in
+    omega only (long, it.requires.fits, it.common-steps.ensures.within)
+
+pub index-offered-overflow_mul-result : goal.index-offered-overflow_mul-result-goal
+index-offered-overflow_mul-result it =
+    let long : length it.args.chain.now ≡ length it.args.prompt.now / 128 =
+        ap length it.requires.unnamed-1 ∙ chain-length (length it.args.prompt.now / 128) seed it.args.prompt.now in
+    omega only (long, it.requires.fits, it.common-steps.ensures.within)
+
+-- ## Pacing
+
+pub pace-impl-Pace-next-returns-then-not-paused-clause-rate :
+    goal.pace-impl-Pace-next-returns-then-not-paused-clause-rate-goal
+pace-impl-Pace-next-returns-then-not-paused-clause-rate it = not-faster
+
+pub pace-impl-Pace-next-returns-then-busy-eq0-clause-rate :
+    goal.pace-impl-Pace-next-returns-then-busy-eq0-clause-rate-goal
+pace-impl-Pace-next-returns-then-busy-eq0-clause-rate it = not-faster
+
+pub pace-impl-Pace-next-returns-then-now-due-clause-rate :
+    goal.pace-impl-Pace-next-returns-then-now-due-clause-rate-goal
+pace-impl-Pace-next-returns-then-now-due-clause-rate it = not-faster
+
+pub pace-impl-Pace-next-returns-clause-rate : goal.pace-impl-Pace-next-returns-clause-rate-goal
+pace-impl-Pace-next-returns-clause-rate it = not-faster
+
+-- ## Reading
+
+pub fetch-impl-Fetch-new-returns-clause-sound : goal.fetch-impl-Fetch-new-returns-clause-sound-goal
+fetch-impl-Fetch-new-returns-clause-sound it =
+    let spots : it.loop-left.spots ≡ many_free 32 = free-all it.loop-left.invariant it.loop-left-test.is in
+    let (some', few) = it.requires in
+    subst (λ s. Sound (record (begun it.args.count) { spots = s; })) (sym spots) (begins-sound it.args.count some' few)
+
+pub fetch-impl-Fetch-new-returns-clause-fits : goal.fetch-impl-Fetch-new-returns-clause-fits-goal
+fetch-impl-Fetch-new-returns-clause-fits it world nothing =
+    let spots : it.loop-left.spots ≡ many_free 32 = free-all it.loop-left.invariant it.loop-left-test.is in
+    let (some', few) = it.requires in
+    subst (λ s. Fits (record (begun it.args.count) { spots = s; }) world) (sym spots)
+      (begins it.args.count world some' few nothing)
+
+pub fetch-impl-Fetch-next-returns-then-are_here-clause-sound :
+    goal.fetch-impl-Fetch-next-returns-then-are_here-clause-sound-goal
+fetch-impl-Fetch-next-returns-then-are_here-clause-sound it =
+    let is : (it.args.self.new, Act.Copy it.half.result it.first.result it.if-count-lt16.count)
+        ≡ next it.args.late it.args.self.old = grind in
+    next-sound it.args.late is it.requires
+
+pub fetch-impl-Fetch-next-returns-then-are_here-clause-right :
+    goal.fetch-impl-Fetch-next-returns-then-are_here-clause-right-goal
+fetch-impl-Fetch-next-returns-then-are_here-clause-right it =
+    let is : (it.args.self.new, Act.Copy it.half.result it.first.result it.if-count-lt16.count)
+        ≡ next it.args.late it.args.self.old = grind in
+    next-does it.args.late is
+
+pub fetch-impl-Fetch-next-returns-in-Free-clause-sound :
+    goal.fetch-impl-Fetch-next-returns-in-Free-clause-sound-goal
+fetch-impl-Fetch-next-returns-in-Free-clause-sound it =
+    let is : (it.args.self.new, Act.Read it.args.self.old.asked it.place.result)
+        ≡ next it.args.late it.args.self.old = grind in
+    next-sound it.args.late is it.requires
+
+pub fetch-impl-Fetch-next-returns-in-Free-clause-right :
+    goal.fetch-impl-Fetch-next-returns-in-Free-clause-right-goal
+fetch-impl-Fetch-next-returns-in-Free-clause-right it =
+    let is : (it.args.self.new, Act.Read it.args.self.old.asked it.place.result)
+        ≡ next it.args.late it.args.self.old = grind in
+    next-does it.args.late is
+
+pub fetch-impl-Fetch-next-returns-clause-waits :
+    goal.fetch-impl-Fetch-next-returns-clause-waits-goal
+fetch-impl-Fetch-next-returns-clause-waits it =
+    let is : (it.args.self.new, it.after-if-given-windows.value) ≡ next it.args.late it.args.self.old = grind in
+    next-quiet it.args.late is it.requires
+
+pub fetch-impl-Fetch-came-returns-then-place-ge32 : goal.fetch-impl-Fetch-came-returns-then-place-ge32-goal
+fetch-impl-Fetch-came-returns-then-place-ge32 it =
+    let (_, fits) = it.requires in
+    it.end-self ∙ sym (came-outside it.args.place it.args.how fits.spots it.if-place-ge32.is)
+
+pub fetch-impl-Fetch-came-returns-else-deref-clause-fits :
+    goal.fetch-impl-Fetch-came-returns-else-deref-clause-fits-goal
+fetch-impl-Fetch-came-returns-else-deref-clause-fits it = came-fits it.args.place it.args.how grind
+
+pub fetch-impl-Fetch-came-returns-clause-fits : goal.fetch-impl-Fetch-came-returns-clause-fits-goal
+fetch-impl-Fetch-came-returns-clause-fits it = came-fits it.args.place it.args.how grind
+
+pub fetch-impl-Fetch-came-returns-clause-sound : goal.fetch-impl-Fetch-came-returns-clause-sound-goal
+fetch-impl-Fetch-came-returns-clause-sound it =
+    let (world, fits) = it.requires in
+    let is : it.args.self.new ≡ came it.args.place it.args.how it.args.self.old = grind in
+    (arrives it.args.place it.args.how world, came-fits it.args.place it.args.how is world fits)
+
+pub fetch-impl-Fetch-landed-returns-clause-fits : goal.fetch-impl-Fetch-landed-returns-clause-fits-goal
+fetch-impl-Fetch-landed-returns-clause-fits it = landed-fits it.args.half it.args.worked grind
+
+pub fetch-impl-Fetch-landed-returns-clause-sound : goal.fetch-impl-Fetch-landed-returns-clause-sound-goal
+fetch-impl-Fetch-landed-returns-clause-sound it =
+    let (world, fits) = it.requires in
+    let is : it.args.self.new ≡ landed it.args.half it.args.worked it.args.self.old = grind in
+    (leaves it.args.half world, landed-fits it.args.half it.args.worked is world fits)
+
+-- ## The payload
+
+pub payload-impl-Payload-add-returns-clause-sound : goal.payload-impl-Payload-add-returns-clause-sound-goal
+payload-impl-Payload-add-returns-clause-sound it =
+    let is : (it.args.self.new, true) ≡ added it.args.address it.args.bytes it.args.gpu it.args.self.old = grind in
+    subst (λ r. InMemory r.0) (sym is)
+      (adds it.args.address it.args.bytes it.args.gpu it.args.self.old it.requires.unnamed-1 it.requires.sound).sound
+
+pub payload-impl-Payload-add-returns-clause-keeps : goal.payload-impl-Payload-add-returns-clause-keeps-goal
+payload-impl-Payload-add-returns-clause-keeps it at less =
+    let is : (it.args.self.new, true) ≡ added it.args.address it.args.bytes it.args.gpu it.args.self.old = grind in
+    ap (λ r. source at r.0.pieces) is
+      ∙ (adds it.args.address it.args.bytes it.args.gpu it.args.self.old it.requires.unnamed-1 it.requires.sound).keeps
+          at less
+
+pub payload-impl-Payload-add-returns-clause-adds : goal.payload-impl-Payload-add-returns-clause-adds-goal
+payload-impl-Payload-add-returns-clause-adds it _ at less =
+    let is : (it.args.self.new, true) ≡ added it.args.address it.args.bytes it.args.gpu it.args.self.old = grind in
+    ap (λ r. source (it.args.self.old.bytes + at) r.0.pieces) is
+      ∙ (adds it.args.address it.args.bytes it.args.gpu it.args.self.old it.requires.unnamed-1 it.requires.sound).adds
+          (sym (ap (λ r. r.1) is)) at less
+
+pub payload-impl-Payload-join-overflow_add-address : goal.payload-impl-Payload-join-overflow_add-address-goal
+payload-impl-Payload-join-overflow_add-address it =
+    let list = it.args.self.old.pieces in
+    let there : get_elem? list (length list - 1) ≡ some it.element-value.value =
+        grind only (it.deref_mut-piece.ensures, it.element-value.is, it.len-last.ensures.value) in
+    (piece-fits list (length list - 1) it.requires.fits.0 there).0
+
+pub payload-impl-Payload-join-overflow_add-bytes : goal.payload-impl-Payload-join-overflow_add-bytes-goal
+payload-impl-Payload-join-overflow_add-bytes it =
+    let list = it.args.self.old.pieces in
+    let there : get_elem? list (length list - 1) ≡ some it.element-value.value =
+        grind only (it.deref_mut-piece.ensures, it.element-value.is, it.len-last.ensures.value) in
+    let (those, few) = it.requires.fits in
+    let (_, within) = piece-fits list (length list - 1) those there in omega only (few, within)
+
+pub payload-impl-Payload-join-returns-then-address-address :
+    goal.payload-impl-Payload-join-returns-then-address-address-goal
+payload-impl-Payload-join-returns-then-address-address it =
+    let list = it.args.self.old.pieces in
+    let last = it.element-value.value in
+    let there : get_elem? list (length list - 1) ≡ some last =
+        grind only (it.deref_mut-piece.ensures, it.element-value.is, it.len-last.ensures.value) in
+    let is = joined-last it.args.more list (length list - 1)
+        (the (suc (length list - 1) ≡ length list)
+        (omega only
+        (it.if-last-gt0.is, it.len-last.ensures.value))) there it.if-gpu-gpu.is it.if-address-address.is in
+    let new : it.borrow-deref_mut.new ≡ joined it.args.more list =
+        grind only (it.deref_mut-piece.ensures, it.end-value, it.end-piece, it.len-last.ensures.value, is) in
+    it.end-self ∙ ap (λ l. record it.args.self.old { pieces = l; }) new
+
+pub payload-impl-Payload-join-returns : goal.payload-impl-Payload-join-returns-goal
+payload-impl-Payload-join-returns it =
+    let list = it.args.self.old.pieces in
+    let new : it.if-last-gt0.self-pieces ++ [ it.args.more ] ≡ joined it.args.more list =
+        elim it.if-last-gt0.branch [
+          | inl way ↦
+              let last = way.element-value.value in
+              let there : get_elem? list (length list - 1) ≡ some last =
+                  grind only (way.deref_mut-piece.ensures, way.element-value.is, it.len-last.ensures.value) in
+              let same : way.borrow-piece.new ≡ last =
+                  elim way.not-then-gpu-gpu.branch [ | inl other ↦ other.end-piece | inr other ↦ other.end-piece ] in
+              let differs : (beq last.gpu it.args.more.gpu ≡ false)
+                  ⊎ (last.address + last.bytes ≢ it.args.more.address) =
+                  elim way.not-then-gpu-gpu.branch [
+                    | inl other ↦ inl other.if-gpu-gpu.is
+                    | inr other ↦ inr other.if-address-address.is
+                  ] in
+              let is = joined-new it.args.more list (length list - 1)
+                  (the (suc (length list - 1) ≡ length list)
+                  (omega only (way.if-last-gt0.is, it.len-last.ensures.value))) there differs in
+              grind only (way.deref_mut-piece.ensures, way.end-value, same, way.self-pieces-is,
+                  it.len-last.ensures.value,
+                is)
+          | inr way ↦ ap (λ l. l ++ [ it.args.more ]) way.self-pieces-is
+              ∙ sym (joined-first it.args.more list (omega only (way.if-last-gt0.is, it.len-last.ensures.value)))
+        ] in
+    it.end-self ∙ ap (λ l. record it.args.self.old { pieces = l; }) (it.push.ensures.value ∙ new)
+
+pub payload-impl-Payload-copies-returns-clause-joined : goal.payload-impl-Payload-copies-returns-clause-joined-goal
+payload-impl-Payload-copies-returns-clause-joined it =
+    let (total, _, those) = it.requires.sound in
+    let is : it.loop-piece.list ≡ copies it.args.from it.args.count 0 it.args.self.now.pieces =
+        all-copied {rest = it.loop-piece.piece-iterator} it.loop-piece.invariant
+            (grind only (it.next.ensures.value, it.in-None.is)) in
+    let all = copies-right it.args.from it.args.count 0 it.args.self.now.pieces those in
+    subst (Joined 0) (sym is) all.joined
+
+pub payload-impl-Payload-copies-returns-clause-whole : goal.payload-impl-Payload-copies-returns-clause-whole-goal
+payload-impl-Payload-copies-returns-clause-whole it =
+    let (total, _, those) = it.requires.sound in
+    let is : it.loop-piece.list ≡ copies it.args.from it.args.count 0 it.args.self.now.pieces =
+        all-copied {rest = it.loop-piece.piece-iterator} it.loop-piece.invariant
+            (grind only (it.next.ensures.value, it.in-None.is)) in
+    let all = copies-right it.args.from it.args.count 0 it.args.self.now.pieces those in
+    ap copied is ∙ all.whole ∙ ap (λ n. smaller (n - it.args.from) it.args.count) (sym total)
+
+pub payload-impl-Payload-copies-returns-clause-right : goal.payload-impl-Payload-copies-returns-clause-right-goal
+payload-impl-Payload-copies-returns-clause-right it =
+    let (total, _, those) = it.requires.sound in
+    let is : it.loop-piece.list ≡ copies it.args.from it.args.count 0 it.args.self.now.pieces =
+        all-copied {rest = it.loop-piece.piece-iterator} it.loop-piece.invariant
+            (grind only (it.next.ensures.value, it.in-None.is)) in
+    let all = copies-right it.args.from it.args.count 0 it.args.self.now.pieces those in
+    let size : copied (copies it.args.from it.args.count 0 it.args.self.now.pieces)
+            ≡ size_of it.args.from it.args.count it.args.self.now =
+        all.whole ∙ ap (λ n. smaller (n - it.args.from) it.args.count) (sym total) in
+    λ at less. ap (λ l. source at (as_pieces l)) is ∙ all.right at (omega only (less, size))
+
+-- ## The ranks
+
+pub ranks-look-in_bounds-value : goal.ranks-look-in_bounds-value-goal
+ranks-look-in_bounds-value it =
+    let (is, _) = it.loop-slot.invariant in
+    let long = ap length is ∙ looked-length it.args.now it.loop-slot.slot it.args.seen.old it.args.parked.now in
+    let same : length it.deref.result.now ≡ length it.loop-slot.seen = grind only it.deref.ensures.value in
+    omega only (long, same, it.requires, it.loop-slot-test.is, it.len.ensures.value)
+
+pub ranks-look-in_bounds-value-2 : goal.ranks-look-in_bounds-value-2-goal
+ranks-look-in_bounds-value-2 it =
+    let (is, _) = it.loop-slot.invariant in
+    let long = ap length is ∙ looked-length it.args.now it.loop-slot.slot it.args.seen.old it.args.parked.now in
+    let same : length it.deref_mut.result.old ≡ length it.loop-slot.seen = grind only it.deref_mut.ensures in
+    omega only (long, same, it.requires, it.loop-slot-test.is, it.len.ensures.value)
+
+pub ranks-look-loop-slot-preserved : goal.ranks-look-loop-slot-preserved-goal
+ranks-look-loop-slot-preserved it =
+    let seen = it.args.seen.old in
+    let parked = it.args.parked.now in
+    let slot = it.loop-slot.slot in
+    let (is, _) = it.loop-slot.invariant in
+    let here : get_elem? (Looked it.args.now slot seen parked) slot ≡ some it.element-value.value =
+        ap (λ l. get_elem? l slot) (sym is) ∙ grind only (it.deref.ensures.value, it.element-value.is) in
+    let step = looked-step it.args.now slot seen parked it.requires here it.element-parked.is in
+    let new : it.borrow-deref_mut.new
+        ≡ set it.loop-slot.seen slot (looked_at it.args.now it.element-value.value it.element-parked.value) =
+        grind only (it.deref_mut.ensures, it.end-value, it.look_at-deref_mut.ensures.value) in
+    (new ∙ ap (λ l. set l slot (looked_at it.args.now it.element-value.value it.element-parked.value)) is ∙ step
+        ∙ ap (λ n. Looked it.args.now n seen parked) (the (suc slot ≡ it.slot.result) (omega only it.slot.is)),
+      omega only (it.slot.is, it.loop-slot-test.is, it.len.ensures.value))
+
+pub ranks-look-returns : goal.ranks-look-returns-goal
+ranks-look-returns it =
+    let seen = it.args.seen.old in
+    let parked = it.args.parked.now in
+    let (is, most) = it.loop-slot.invariant in
+    let ends : it.loop-slot.slot ≡ length parked = omega only (it.loop-slot-test.is, it.len.ensures.value, most) in
+    it.end-seen ∙ is ∙ looked-all it.args.now it.loop-slot.slot seen parked it.requires ends
+
+pub ranks-next-returns-clause-is_next : goal.ranks-next-returns-clause-is_next-goal
+ranks-next-returns-clause-is_next it =
+    let (rest, _) = it.loop-one.invariant in
+    let none' : it.loop-one.one-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None-next.is) in
+    let is : it.loop-one.best ≡ next' it.args.now it.args.delay 0 it.args.seen.now none 0 =
+        sym (ap (λ l. next' it.args.now it.args.delay it.loop-one.slot l it.loop-one.best it.loop-one.least) none')
+          ∙ rest in
+    subst (IsNext it.args.now it.args.delay it.args.seen.now) (sym is)
+      (is-next it.args.now it.args.delay it.args.seen.now)
+
+pub ranks-can_store-returns : goal.ranks-can_store-returns-goal
+ranks-can_store-returns it =
+    let order = it.args.order.now in
+    let tokens = it.args.tokens.now in
+    let (_, those) = it.loop-source.invariant in
+    let past : 4 ≤ it.loop-source.source = it.loop-source-test.is in
+    let sources : has_sources order.len it.args.sources.now it.args.ratios.now ≡ true =
+        grind only (those 0 (omega only past), those 1 (omega only past), those 2 (omega only past),
+          those 3 (omega only past)) in
+    let fits : (ltb 0 order.len && (leb order.len (length tokens) && leb order.len it.args.cached)) ≡ true =
+        grind only (it.if-len.is, it.if-len-len.is, it.if-len-cached.is, it.len.ensures.value) in
+    let some' : it.split_at-some.result.0.now ≡ take order.len tokens = it.split_at-some.ensures.front in
+    let digest : it.hash_of_first.result ≡ hash seed (take order.len tokens) =
+        it.hash_of_first.ensures.value ∙ ap (λ l. hash seed (take order.len l)) some'
+          ∙ ap (hash seed) (take-take order.len order.len tokens ∙ ap (λ n. take n tokens) grind) in
+    ap (λ n. eqb n order.digest) digest ∙ all-hold _ _ _ fits sources
+
+pub ranks-begins-returns-then-one-other : goal.ranks-begins-returns-then-one-other-goal
+ranks-begins-returns-then-one-other it =
+    let one = it.args.one.now in
+    let other = it.args.other.now in
+    let at = it.loop-at.at in
+    let (rest, _) = it.loop-at.invariant in
+    let step = begins-step it.count.result at one other it.loop-at-test.is it.element-one.is it.element-other.is in
+    let differ : eqb it.element-one.value it.element-other.value ≡ false = grind only it.if-one-other.is in
+    sym (ap (λ n. begins' n one other) (sym it.count.is) ∙ sym rest ∙ step
+      ∙ ap (λ t. t && begins' (it.count.result - (at + 1)) (drop (at + 1) one) (drop (at + 1) other)) differ)
+
+pub ranks-begins-loop-at-preserved : goal.ranks-begins-loop-at-preserved-goal
+ranks-begins-loop-at-preserved it =
+    let one = it.args.one.now in
+    let other = it.args.other.now in
+    let at = it.loop-at.at in
+    let (rest, _) = it.loop-at.invariant in
+    let step = begins-step it.count.result at one other it.loop-at-test.is it.element-one.is it.element-other.is in
+    let same : eqb it.element-one.value it.element-other.value ≡ true = grind only it.if-one-other.is in
+    (rw it.at.is (sym (ap (λ t. t && begins' (it.count.result - (at + 1)) (drop (at + 1) one) (drop (at + 1) other))
+          same) ∙ sym step ∙ rest),
+      omega only (it.at.is, it.loop-at-test.is))
+
+pub ranks-begins-returns-then-len-count : goal.ranks-begins-returns-then-len-count-goal
+ranks-begins-returns-then-len-count it =
+    sym (begins-short it.args.count it.args.one.now it.args.other.now (elim it.after-if-len-count-2.branch [
+      | inl way ↦ inl (omega only (way.if-len-count.is, way.if-len-count.is, it.len.ensures.value, it.count.is))
+      | inr way ↦ inr (omega only (way.if-len-count-else-len-count.is, way.len-else-len-count.ensures.value,
+          it.count.is))
+    ]))
+
+pub ranks-after_restore-returns-clause-agree : goal.ranks-after_restore-returns-clause-agree-goal
+ranks-after_restore-returns-clause-agree it = agree

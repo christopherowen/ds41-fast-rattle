@@ -1,0 +1,1253 @@
+-- What each call does to the windows, with the memory as it is then.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Fetching ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.recall.specs.Fetch use
+    Belongs, Block, Coming, Fits, IsRight, Memory, Nothing, Sound, World, are_here, arrived, arrives, asks, at, begun,
+    blamed, came, came_as, count_asked, emptied, go_on, has_asked, is_asked, is_copying, is_done, is_free, is_here,
+    is_none, is_quiet, is_ready, landed, landed_now, leaves, many_free, may_read, next, nothing_yet, set_copying, size,
+    spot_at, timed, windows
+from Rattle.recall.types use
+    fetch-Act as Act, fetch-Fetch as Fetch, fetch-Spot as Spot, fetch-Why as Why
+from RattleGenerated.Prelude use Err, Ok, Result, cond, ⊤
+from native.Bool use eqb, ltb
+from native.List use
+    get_elem?, get_elem?-eq-none, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length, length-set, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+the : (A : Type 0) → A → A
+the _ it = it
+
+-- ## Spots
+
+either : (one other : ℕ) → (one < other) ⊎ (other ≤ one)
+either one other = grind
+
+free-spot : (spots : List Spot) (place : ℕ) → is_free (get_elem? spots place) ≡ true → spot_at place spots ≡ Spot.Free
+free-spot [] _ is = absurd (grind only is)
+free-spot (Spot.Free ∷ _) zero _ = refl
+free-spot (Spot.Asked ∷ _) zero is = absurd (grind only is)
+free-spot (Spot.Here ∷ _) zero is = absurd (grind only is)
+free-spot (_ ∷ spots) (suc place) is = free-spot spots place is
+
+not-free-spot : (spots : List Spot) (place : ℕ) → place < length spots → is_free (get_elem? spots place) ≡ false
+    → spot_at place spots ≢ Spot.Free
+not-free-spot [] _ low _ _ = absurd (omega only low)
+not-free-spot (Spot.Free ∷ _) zero _ is _ = absurd (grind only is)
+not-free-spot (Spot.Asked ∷ _) zero _ _ is = absurd (grind only is)
+not-free-spot (Spot.Here ∷ _) zero _ _ is = absurd (grind only is)
+not-free-spot (_ ∷ spots) (suc place) low is same = not-free-spot spots place (omega only low) is same
+
+here-spot : (spots : List Spot) (place : ℕ) → is_here (get_elem? spots place) ≡ true → spot_at place spots ≡ Spot.Here
+here-spot [] _ is = absurd (grind only is)
+here-spot (Spot.Here ∷ _) zero _ = refl
+here-spot (Spot.Asked ∷ _) zero is = absurd (grind only is)
+here-spot (Spot.Free ∷ _) zero is = absurd (grind only is)
+here-spot (_ ∷ spots) (suc place) is = here-spot spots place is
+
+is-here-spot : (spots : List Spot) (place : ℕ) → spot_at place spots ≡ Spot.Here → is_here (get_elem? spots place)
+    ≡ true
+is-here-spot [] _ is = absurd (grind only is)
+is-here-spot (Spot.Here ∷ _) zero _ = refl
+is-here-spot (Spot.Asked ∷ _) zero is = absurd (grind only is)
+is-here-spot (Spot.Free ∷ _) zero is = absurd (grind only is)
+is-here-spot (_ ∷ spots) (suc place) is = is-here-spot spots place is
+
+asked-spot : (spots : List Spot) (place : ℕ) → is_asked (get_elem? spots place) ≡ true → spot_at place spots
+    ≡ Spot.Asked
+asked-spot [] _ is = absurd (grind only is)
+asked-spot (Spot.Asked ∷ _) zero _ = refl
+asked-spot (Spot.Here ∷ _) zero is = absurd (grind only is)
+asked-spot (Spot.Free ∷ _) zero is = absurd (grind only is)
+asked-spot (_ ∷ spots) (suc place) is = asked-spot spots place is
+
+is-asked-spot : (spots : List Spot) (place : ℕ) → spot_at place spots ≡ Spot.Asked → is_asked (get_elem? spots place)
+    ≡ true
+is-asked-spot [] _ is = absurd (grind only is)
+is-asked-spot (Spot.Asked ∷ _) zero _ = refl
+is-asked-spot (Spot.Here ∷ _) zero is = absurd (grind only is)
+is-asked-spot (Spot.Free ∷ _) zero is = absurd (grind only is)
+is-asked-spot (_ ∷ spots) (suc place) is = is-asked-spot spots place is
+
+not-asked : (spots : List Spot) (place : ℕ) → has_asked spots ≡ false → spot_at place spots ≢ Spot.Asked
+not-asked [] _ _ is = grind only is
+not-asked (Spot.Asked ∷ _) _ none' _ = grind only none'
+not-asked (Spot.Free ∷ _) zero _ is = grind only is
+not-asked (Spot.Here ∷ _) zero _ is = grind only is
+not-asked (Spot.Free ∷ spots) (suc place) none' is = not-asked spots place none' is
+not-asked (Spot.Here ∷ spots) (suc place) none' is = not-asked spots place none' is
+
+set-same : (spots : List Spot) (place : ℕ) (spot : Spot) → length spots ≡ 32 → place < 32
+    → spot_at place (set spots place spot) ≡ spot
+set-same spots place spot long low = get_or-set_same spots place spot Spot.Free (omega only (long, low))
+
+set-other : (spots : List Spot) (place other : ℕ) (spot : Spot) → other ≢ place → spot_at other (set spots place spot)
+    ≡ spot_at other spots
+set-other spots place other spot differs = get_or-set-ne spots place other spot Spot.Free (λ same. differs (sym same))
+
+in-range : (spots : List Spot) (place : ℕ) (spot : Spot) → length spots ≡ 32 → spot_at place spots ≡ spot
+    → spot ≢ Spot.Free → place < 32
+in-range spots place spot long is not = on (either place 32)
+  where
+    on : (place < 32) ⊎ (32 ≤ place) → place < 32
+    on (inl low) = low
+    on (inr high) = absurd (not (sym is ∙ get_or-eq_default spots Spot.Free {n = place} (omega only (long, high))))
+
+-- How many reads are still to end.
+free-count : (spots : List Spot) (place : ℕ) (spot : Spot) → spot ≢ Spot.Asked → spot_at place spots ≡ Spot.Asked
+    → count_asked (set spots place spot) + 1 ≡ count_asked spots
+free-count [] _ _ _ is = absurd (grind only is)
+free-count (first ∷ spots) zero spot not is = on first spot is not
+  where
+    on : (first spot : Spot) → first ≡ Spot.Asked → spot ≢ Spot.Asked → count_asked (spot ∷ spots) + 1 ≡ count_asked
+        (first ∷ spots)
+    on Spot.Asked Spot.Free _ _ = omega
+    on Spot.Asked Spot.Here _ _ = omega
+    on Spot.Asked Spot.Asked _ not = absurd (not refl)
+    on Spot.Free _ is _ = absurd (grind only is)
+    on Spot.Here _ is _ = absurd (grind only is)
+free-count (Spot.Free ∷ spots) (suc place) spot not is = free-count spots place spot not is
+free-count (Spot.Here ∷ spots) (suc place) spot not is = free-count spots place spot not is
+free-count (Spot.Asked ∷ spots) (suc place) spot not is = omega only (free-count spots place spot not is)
+
+ask-count : (spots : List Spot) (place : ℕ) → place < length spots → spot_at place spots ≡ Spot.Free
+    → count_asked (set spots place Spot.Asked) ≡ count_asked spots + 1
+ask-count [] _ low _ = absurd (omega only low)
+ask-count (Spot.Free ∷ spots) zero _ _ = omega
+ask-count (Spot.Asked ∷ _) zero _ is = absurd (grind only is)
+ask-count (Spot.Here ∷ _) zero _ is = absurd (grind only is)
+ask-count (Spot.Free ∷ spots) (suc place) low is = ask-count spots place (omega only low) is
+ask-count (Spot.Here ∷ spots) (suc place) low is = ask-count spots place (omega only low) is
+ask-count (Spot.Asked ∷ spots) (suc place) low is = omega only (ask-count spots place (omega only low) is)
+
+at-same : {V : Type 0} (place : ℕ) (what : V) (before : ℕ → V) → at place what before place ≡ what
+at-same place what before = grind
+
+at-other : {V : Type 0} (place other : ℕ) (what : V) (before : ℕ → V) → other ≢ place → at place what before other
+    ≡ before other
+at-other place other what before differs = grind only differs
+
+-- ## Emptying a half
+
+emptied-long : (left from : ℕ) (spots : List Spot) → length (emptied left from spots) ≡ length spots
+emptied-long zero _ _ = refl
+emptied-long (suc left) from spots = emptied-long left (from + 1) (set spots from Spot.Free)
+    ∙ length-set spots from Spot.Free
+
+emptied-other : (left from place : ℕ) (spots : List Spot) → (place < from) ⊎ (from + left ≤ place)
+    → spot_at place (emptied left from spots) ≡ spot_at place spots
+emptied-other zero _ _ _ _ = refl
+emptied-other (suc left) from place spots out =
+    emptied-other left (from + 1) place (set spots from Spot.Free) (on out) ∙ set-other spots from place Spot.Free
+        (not out)
+  where
+    on : (place < from) ⊎ (from + suc left ≤ place) → (place < from + 1) ⊎ (from + 1 + left ≤ place)
+    on (inl low) = inl (omega only low)
+    on (inr high) = inr (omega only high)
+    not : (place < from) ⊎ (from + suc left ≤ place) → place ≢ from
+    not (inl low) is = omega only (low, is)
+    not (inr high) is = omega only (high, is)
+
+emptied-in : (left from place : ℕ) (spots : List Spot) → from + left ≤ length spots → from ≤ place → place < from + left
+    → spot_at place (emptied left from spots) ≡ Spot.Free
+emptied-in zero from place _ _ low high = absurd (omega only (low, high))
+emptied-in (suc left) from place spots long low high =
+    on (λ more. emptied-in left (from + 1) place (set spots from Spot.Free)
+          (omega only (long, length-set spots from Spot.Free)) (omega only more) (omega only high)) (either from place)
+  where
+    on : (from < place → spot_at place (emptied (suc left) from spots) ≡ Spot.Free) → (from < place) ⊎ (place ≤ from)
+        → spot_at place (emptied (suc left) from spots) ≡ Spot.Free
+    on goes (inl more) = goes more
+    on _ (inr less) =
+        let same : place ≡ from = omega only (low, less) in
+        emptied-other left (from + 1) place (set spots from Spot.Free) (inl (omega only same))
+          ∙ ap (λ p. spot_at p (set spots from Spot.Free)) same ∙ get_or-set_same spots from Spot.Free Spot.Free
+              (omega only long)
+
+emptied-count : (left from : ℕ) (spots : List Spot) → count_asked (emptied left from spots) ≤ count_asked spots
+emptied-count zero _ _ = omega
+emptied-count (suc left) from spots =
+    omega only (emptied-count left (from + 1) (set spots from Spot.Free), less spots from)
+  where
+    less : (spots : List Spot) (place : ℕ) → count_asked (set spots place Spot.Free) ≤ count_asked spots
+    less [] _ = omega
+    less (Spot.Free ∷ _) zero = omega
+    less (Spot.Asked ∷ _) zero = omega
+    less (Spot.Here ∷ _) zero = omega
+    less (Spot.Free ∷ spots) (suc place) = less spots place
+    less (Spot.Here ∷ spots) (suc place) = less spots place
+    less (Spot.Asked ∷ spots) (suc place) = omega only (less spots place)
+
+-- ## Which half is copied
+
+abbrev turned : (half : ℕ) → Bool → Fetch → Fetch
+turned half does fetch =
+    record fetch { first = cond (eqb half 0) does fetch.first; second = cond (eqb half 0) fetch.second does; }
+
+set-turned : (half : ℕ) (does : Bool) (fetch : Fetch) → set_copying half does fetch ≡ turned half does fetch
+set-turned half does fetch = on (eqb half 0)
+  where
+    on : (test : Bool) → cond test (record fetch { first = does; }) (record fetch { second = does; })
+        ≡ record fetch { first = cond test does fetch.first; second = cond test fetch.second does; }
+    on true = refl
+    on false = refl
+
+turned-same : (half : ℕ) (does : Bool) (fetch : Fetch) → cond (eqb half 0) (cond (eqb half 0) does fetch.first)
+    (cond (eqb half 0) fetch.second does) ≡ does
+turned-same half does fetch = on (eqb half 0)
+  where
+    on : (test : Bool) → cond test (cond test does fetch.first) (cond test fetch.second does) ≡ does
+    on true = refl
+    on false = refl
+
+turned-other : (half other : ℕ) (does : Bool) (fetch : Fetch) → half < 2 → other < 2 → other ≢ half
+    → cond (eqb other 0) (cond (eqb half 0) does fetch.first) (cond (eqb half 0) fetch.second does)
+        ≡ is_copying other fetch
+turned-other zero zero does fetch _ _ differs = absurd (differs refl)
+turned-other zero (suc zero) does fetch _ _ _ = refl
+turned-other (suc zero) zero does fetch _ _ _ = refl
+turned-other (suc zero) (suc zero) does fetch _ _ differs = absurd (differs refl)
+turned-other (suc (suc _)) _ _ _ low _ _ = absurd (omega only low)
+turned-other zero (suc (suc _)) _ _ _ low _ = absurd (omega only low)
+turned-other (suc zero) (suc (suc _)) _ _ _ low _ = absurd (omega only low)
+
+quiet-half : {fetch : Fetch} {world : World} → Fits fetch world → (half : ℕ) → is_copying half fetch ≡ false
+    → world.gpu half ≡ none
+quiet-half {fetch} {world} fits half not = on (world.gpu half) refl
+  where
+    on : (was : Option ℕ) → world.gpu half ≡ was → world.gpu half ≡ none
+    on none is = is
+    on (some window) is = absurd (grind only ((fits.gpu half window is).1, not))
+
+-- What a place has whose half is copied.
+held : {fetch : Fetch} {world : World} → Fits fetch world → (place window index : ℕ) → world.gpu (place / 16)
+    ≡ some window
+    → index % 32 ≡ place → index < fetch.count → fetch.given * 16 ≤ index
+    → (spot_at place fetch.spots ≡ Spot.Here) × (world.places place ≡ Block (window * 16 + index % 16))
+held {fetch} {world} fits place window index is at inside later =
+    let (_, _, odd, before, _) = fits.gpu (place / 16) window is in
+    let one : (window * 16 + index % 16) % 32 ≡ place = omega only (odd, at) in
+    let (here, has) = fits.still (place / 16) window (window * 16 + index % 16) is (omega only)
+        (omega only (before, later, inside)) in
+    (subst (λ p. spot_at p fetch.spots ≡ Spot.Here) one here,
+        subst (λ p. world.places p ≡ Block (window * 16 + index % 16)) one has)
+
+-- ## Equal worlds
+
+pub same-world : {fetch : Fetch} {world other : World} → Fits fetch world
+    → ((place : ℕ) → other.places place ≡ world.places place)
+    → ((half : ℕ) → other.gpu half ≡ world.gpu half) → other.given ≡ world.given → Fits fetch other
+same-world {fetch} {world} {other} fits places gpu given = record {
+  spots = fits.spots;
+  some_blocks = fits.some_blocks;
+  few_blocks = fits.few_blocks;
+  given = given ∙ fits.given;
+  all_given = fits.all_given;
+  all_asked = fits.all_asked;
+  all_came = fits.all_came;
+  ahead = fits.ahead;
+  behind = fits.behind;
+  free = λ place index is coming. fits.free place index is (sym (places place) ∙ coming);
+  comes = λ place is. let (index, belongs, has) = fits.comes place is in
+      (index, moved index place belongs, places place ∙ has);
+  here = λ place is. let (index, belongs, has) = fits.here place is in
+      (index, moved index place belongs, places place ∙ has);
+  old = λ place index is. fits.old place index (sym (places place) ∙ is);
+  kept = λ index less later fine. both index (fits.kept index less later fine);
+  copies = λ half low is. let (window, has) = fits.copies half low is in (window, gpu half ∙ has);
+  gpu = λ half window is. fits.gpu half window (sym (gpu half) ∙ is);
+  still = λ half window index is at inside.
+      let (here, has) = fits.still half window index (sym (gpu half) ∙ is) at inside in
+          (here, places (index % 32) ∙ has);
+}
+  where
+    moved : (index place : ℕ) → Belongs index place fetch world → Belongs index place fetch other
+    moved index place (mod', less, inl later) = (mod', less, inl later)
+    moved index place (mod', less, inr is) = (mod', less, inr (gpu (place / 16) ∙ is))
+    both : (index : ℕ)
+        → ((spot_at (index % 32) fetch.spots ≡ Spot.Asked) × (world.places (index % 32) ≡ Coming index))
+          ⊎ ((spot_at (index % 32) fetch.spots ≡ Spot.Here) × (world.places (index % 32) ≡ Block index))
+        → ((spot_at (index % 32) fetch.spots ≡ Spot.Asked) × (other.places (index % 32) ≡ Coming index))
+          ⊎ ((spot_at (index % 32) fetch.spots ≡ Spot.Here) × (other.places (index % 32) ≡ Block index))
+    both index (inl (is, has)) = inl (is, places (index % 32) ∙ has)
+    both index (inr (is, has)) = inr (is, places (index % 32) ∙ has)
+
+-- ## Something is wrong
+
+abbrev pub first_wrong : Why → Option Why → Option Why
+first_wrong why none = some why
+first_wrong _ (some was) = some was
+
+blamed-is : (why : Why) (fetch : Fetch) → blamed why fetch ≡ record fetch { wrong = first_wrong why fetch.wrong; }
+blamed-is why fetch = on fetch.wrong refl
+  where
+    on : (was : Option Why) → fetch.wrong ≡ was
+        → cond (is_none was) (record fetch { wrong = some why; }) fetch ≡ record fetch { wrong = first_wrong why was; }
+    on none _ = refl
+    on (some one) is = ap (λ w. record fetch { wrong = w; }) is
+
+pub blames : {fetch : Fetch} {world : World} (why : Why) → Fits fetch world → Fits (blamed why fetch) world
+blames {fetch} {world} why fits = subst (λ f. Fits f world) (sym (blamed-is why fetch)) (record {
+  spots = fits.spots;
+  some_blocks = fits.some_blocks;
+  few_blocks = fits.few_blocks;
+  given = fits.given;
+  all_given = fits.all_given;
+  all_asked = fits.all_asked;
+  all_came = fits.all_came;
+  ahead = fits.ahead;
+  behind = fits.behind;
+  free = fits.free;
+  comes = fits.comes;
+  here = fits.here;
+  old = fits.old;
+  kept = λ _ _ _ fine. absurd (never fetch.wrong fine);
+  copies = fits.copies;
+  gpu = fits.gpu;
+  still = fits.still;
+})
+  where
+    never : (was : Option Why) → first_wrong why was ≡ none → ⊥
+    never none is = grind only is
+    never (some _) is = grind only is
+
+-- ## Reading a block
+
+pub reads : {fetch : Fetch} {world : World} → Fits fetch world → fetch.wrong ≡ none → may_read fetch ≡ true
+    → IsRight fetch.count (Act.Read fetch.asked (fetch.asked % 32)) world
+      × Fits (record fetch { spots = set fetch.spots (fetch.asked % 32) Spot.Asked; asked = fetch.asked + 1; })
+        (asks (Act.Read fetch.asked (fetch.asked % 32)) world)
+reads {fetch} {world} fits fine may = ((less, refl, (λ other. fits.free place other is_free'), idle, unneeded), record {
+    spots = length-set fetch.spots place Spot.Asked ∙ fits.spots;
+    some_blocks = fits.some_blocks;
+    few_blocks = fits.few_blocks;
+    given = fits.given;
+    all_given = fits.all_given;
+    all_asked = omega only less;
+    all_came = omega only (fits.all_came, ask-count fetch.spots place (omega only fits.spots) is_free');
+    ahead = omega only room;
+    behind = inl (omega only later);
+    free = λ other index is coming. on-free other index is coming (same_or_not other place);
+    comes = λ other is. on-comes other is (same_or_not other place);
+    here = λ other is. on-here other is (same_or_not other place);
+    old = λ other index is. on-old other index is (same_or_not other place);
+    kept = λ index before after fine. on-kept index after fine (same_or_not index fetch.asked) before;
+    copies = fits.copies;
+    gpu = fits.gpu;
+    still = λ half window index is at inside. on-still index (fits.still half window index is at inside)
+        (same_or_not (index % 32) place);
+  })
+  where
+    place : ℕ
+    place = fetch.asked % 32
+    less : fetch.asked < fetch.count
+    less = grind only may
+    is_free' : spot_at (fetch.asked % 32) fetch.spots ≡ Spot.Free
+    is_free' = free-spot fetch.spots (fetch.asked % 32) (grind only may)
+    later : fetch.given * 16 ≤ fetch.asked
+    later = grind only (fits.behind, less)
+    room : fetch.asked < fetch.given * 16 + 32
+    room = on (either fetch.asked (fetch.given * 16 + 32))
+      where
+        on : (fetch.asked < fetch.given * 16 + 32) ⊎ (fetch.given * 16 + 32 ≤ fetch.asked)
+            → fetch.asked < fetch.given * 16 + 32
+        on (inl low) = low
+        on (inr high) =
+            let same : fetch.given * 16 % 32 ≡ fetch.asked % 32 = omega only (high, fits.ahead) in
+            absurd (grind only (fits.kept (fetch.given * 16) (omega only high) (omega only) fine,
+                ap (λ p. spot_at p fetch.spots) same, is_free'))
+    idle : world.gpu (fetch.asked % 32 / 16) ≡ none
+    idle = on (world.gpu (fetch.asked % 32 / 16)) refl
+      where
+        on : (was : Option ℕ) → world.gpu (fetch.asked % 32 / 16) ≡ was → world.gpu (fetch.asked % 32 / 16) ≡ none
+        on none is = is
+        on (some window) is =
+            let (here, _) = held fits (fetch.asked % 32) window fetch.asked is refl less later in
+            absurd (grind only (here, is_free'))
+    unneeded : (other : ℕ) → world.places (fetch.asked % 32) ≡ Block other → other / 16 < world.given
+    unneeded other is = on (fits.old (fetch.asked % 32) other is)
+      where
+        on : (spot_at (fetch.asked % 32) fetch.spots ≡ Spot.Here) ⊎ (other / 16 < fetch.given)
+            → other / 16 < world.given
+        on (inl here) = absurd (grind only (here, is_free'))
+        on (inr old) = omega only (old, fits.given)
+    asked-now : spot_at (fetch.asked % 32) (set fetch.spots (fetch.asked % 32) Spot.Asked) ≡ Spot.Asked
+    asked-now = set-same fetch.spots (fetch.asked % 32) Spot.Asked fits.spots (omega only)
+    was : (other : ℕ) {spot : Spot} → other ≢ fetch.asked % 32
+        → spot_at other (set fetch.spots (fetch.asked % 32) Spot.Asked) ≡ spot
+        → spot_at other fetch.spots ≡ spot
+    was other differs is = sym (set-other fetch.spots (fetch.asked % 32) other Spot.Asked differs) ∙ is
+    memory : ℕ → Memory
+    memory = at (fetch.asked % 32) (Coming fetch.asked) world.places
+    memory-was : (other : ℕ) → other ≢ fetch.asked % 32 → memory other ≡ world.places other
+    memory-was other differs = at-other (fetch.asked % 32) other (Coming fetch.asked) world.places differs
+    memory-now : (other : ℕ) → other ≡ fetch.asked % 32 → memory other ≡ Coming fetch.asked
+    memory-now other same = ap memory same ∙ at-same (fetch.asked % 32) (Coming fetch.asked) world.places
+    spot-now : (other : ℕ) → other ≡ fetch.asked % 32 → spot_at other (set fetch.spots (fetch.asked % 32) Spot.Asked)
+        ≡ Spot.Asked
+    spot-now other same = ap (λ p. spot_at p (set fetch.spots (fetch.asked % 32) Spot.Asked)) same ∙ asked-now
+    longer : (index other : ℕ) → Belongs index other fetch world
+        → (index % 32 ≡ other) × (index < fetch.asked + 1)
+            × ((fetch.given * 16 ≤ index) ⊎ (world.gpu (other / 16) ≡ some (index / 16)))
+    longer index other (at, before, needed) = (at, omega only before, needed)
+    on-free : (other index : ℕ) → spot_at other (set fetch.spots (fetch.asked % 32) Spot.Asked) ≡ Spot.Free
+        → memory other ≡ Coming index
+        → (other ≡ fetch.asked % 32) ⊎ (other ≢ fetch.asked % 32) → ⊥
+    on-free other index is _ (inl same) = grind only (is, spot-now other same)
+    on-free other index is coming (inr differs) = fits.free other index (was other differs is)
+        (sym (memory-was other differs) ∙ coming)
+    on-comes : (other : ℕ) → spot_at other (set fetch.spots (fetch.asked % 32) Spot.Asked) ≡ Spot.Asked
+        → (other ≡ fetch.asked % 32) ⊎ (other ≢ fetch.asked % 32)
+        → (index : ℕ) × ((index % 32 ≡ other) × (index < fetch.asked + 1)
+            × ((fetch.given * 16 ≤ index) ⊎ (world.gpu (other / 16) ≡ some (index / 16))))
+                × (memory other ≡ Coming index)
+    on-comes other _ (inl same) = (fetch.asked, (sym same, omega only, inl later), memory-now other same)
+    on-comes other is (inr differs) =
+        let (index, belongs, has) = fits.comes other (was other differs is) in
+        (index, longer index other belongs, memory-was other differs ∙ has)
+    on-here : (other : ℕ) → spot_at other (set fetch.spots (fetch.asked % 32) Spot.Asked) ≡ Spot.Here
+        → (other ≡ fetch.asked % 32) ⊎ (other ≢ fetch.asked % 32)
+        → (index : ℕ) × ((index % 32 ≡ other) × (index < fetch.asked + 1)
+            × ((fetch.given * 16 ≤ index) ⊎ (world.gpu (other / 16) ≡ some (index / 16))))
+                × (memory other ≡ Block index)
+    on-here other is (inl same) = absurd (grind only (is, spot-now other same))
+    on-here other is (inr differs) =
+        let (index, belongs, has) = fits.here other (was other differs is) in
+        (index, longer index other belongs, memory-was other differs ∙ has)
+    on-old : (other index : ℕ) → memory other ≡ Block index → (other ≡ fetch.asked % 32) ⊎ (other ≢ fetch.asked % 32)
+        → (spot_at other (set fetch.spots (fetch.asked % 32) Spot.Asked) ≡ Spot.Here) ⊎ (index / 16 < fetch.given)
+    on-old other index is (inl same) = absurd (grind only (is, memory-now other same))
+    on-old other index is (inr differs) = again (fits.old other index (sym (memory-was other differs) ∙ is))
+      where
+        again : (spot_at other fetch.spots ≡ Spot.Here) ⊎ (index / 16 < fetch.given)
+            → (spot_at other (set fetch.spots (fetch.asked % 32) Spot.Asked) ≡ Spot.Here) ⊎ (index / 16 < fetch.given)
+        again (inl here) = inl (set-other fetch.spots (fetch.asked % 32) other Spot.Asked differs ∙ here)
+        again (inr old) = inr old
+    on-kept : (index : ℕ) → fetch.given * 16 ≤ index → fetch.wrong ≡ none → (index ≡ fetch.asked)
+        ⊎ (index ≢ fetch.asked)
+        → index < fetch.asked + 1
+        → ((spot_at (index % 32) (set fetch.spots (fetch.asked % 32) Spot.Asked) ≡ Spot.Asked)
+            × (memory (index % 32) ≡ Coming index))
+          ⊎ ((spot_at (index % 32) (set fetch.spots (fetch.asked % 32) Spot.Asked) ≡ Spot.Here)
+              × (memory (index % 32) ≡ Block index))
+    on-kept index after fine (inl same) _ =
+        let there : index % 32 ≡ fetch.asked % 32 = ap (λ n. n % 32) same in
+        inl (spot-now (index % 32) there, memory-now (index % 32) there ∙ ap Coming (sym same))
+    on-kept index after fine (inr differs) before = again (fits.kept index (omega only (differs, before)) after fine)
+      where
+        else' : index % 32 ≢ fetch.asked % 32
+        else' same = omega only (same, differs, before, after, room)
+        again : ((spot_at (index % 32) fetch.spots ≡ Spot.Asked) × (world.places (index % 32) ≡ Coming index))
+              ⊎ ((spot_at (index % 32) fetch.spots ≡ Spot.Here) × (world.places (index % 32) ≡ Block index))
+            → ((spot_at (index % 32) (set fetch.spots (fetch.asked % 32) Spot.Asked) ≡ Spot.Asked)
+                × (memory (index % 32) ≡ Coming index))
+              ⊎ ((spot_at (index % 32) (set fetch.spots (fetch.asked % 32) Spot.Asked) ≡ Spot.Here)
+                  × (memory (index % 32) ≡ Block index))
+        again (inl (is, has)) =
+            inl (set-other fetch.spots (fetch.asked % 32) (index % 32) Spot.Asked else' ∙ is,
+                memory-was (index % 32) else'
+                ∙ has)
+        again (inr (is, has)) =
+            inr (set-other fetch.spots (fetch.asked % 32) (index % 32) Spot.Asked else' ∙ is,
+                memory-was (index % 32) else'
+                ∙ has)
+    on-still : (index : ℕ) → (spot_at (index % 32) fetch.spots ≡ Spot.Here) × (world.places (index % 32) ≡ Block index)
+        → (index % 32 ≡ fetch.asked % 32) ⊎ (index % 32 ≢ fetch.asked % 32)
+        → (spot_at (index % 32) (set fetch.spots (fetch.asked % 32) Spot.Asked) ≡ Spot.Here)
+            × (memory (index % 32) ≡ Block index)
+    on-still index (here, _) (inl same) = absurd (grind only (here, ap (λ p. spot_at p fetch.spots) same, is_free'))
+    on-still index (here, has) (inr differs) =
+        (set-other fetch.spots (fetch.asked % 32) (index % 32) Spot.Asked differs ∙ here,
+            memory-was (index % 32) differs
+            ∙ has)
+
+-- ## Copying a half
+
+all-here : (left at : ℕ) (spots : List Spot) → are_here left at spots ≡ true → (index : ℕ) → at ≤ index
+    → index < at + left
+    → spot_at (index % 32) spots ≡ Spot.Here
+all-here zero at _ _ index low high = absurd (omega only (low, high))
+all-here (suc left) at spots is index low high =
+    on (λ more. all-here left (at + 1) spots (grind only is) index (omega only more) (omega only high))
+      (either at index)
+  where
+    on : (at < index → spot_at (index % 32) spots ≡ Spot.Here) → (at < index) ⊎ (index ≤ at)
+        → spot_at (index % 32) spots ≡ Spot.Here
+    on goes (inl more) = goes more
+    on _ (inr less) =
+        let same : at ≡ index = omega only (less, low) in
+        ap (λ n. spot_at (n % 32) spots) (sym same) ∙ here-spot spots (at % 32) (grind only is)
+
+-- The blocks of the next window are where they belong.
+whole : {fetch : Fetch} {world : World} → Fits fetch world → is_ready fetch ≡ true → (index : ℕ)
+    → fetch.given * 16 ≤ index
+    → index < fetch.given * 16 + size fetch.count fetch.given
+    → (spot_at (index % 32) fetch.spots ≡ Spot.Here) × (world.places (index % 32) ≡ Block index) × (index < fetch.asked)
+whole {fetch} {world} fits ready index low high =
+    let (has, before) = on (fits.here (index % 32) is) in (is, has, before)
+  where
+    is : spot_at (index % 32) fetch.spots ≡ Spot.Here
+    is = all-here (size fetch.count fetch.given) (fetch.given * 16) fetch.spots (grind only ready) index low high
+    small : size fetch.count fetch.given ≤ 16
+    small = grind
+    idle : world.gpu (fetch.given % 2) ≡ none
+    idle = quiet-half fits (fetch.given % 2) (grind only ready)
+    on : (index' : ℕ) × Belongs index' (index % 32) fetch world × (world.places (index % 32) ≡ Block index')
+        → (world.places (index % 32) ≡ Block index) × (index < fetch.asked)
+    on (index', (at, before, inl later), has) =
+        let same : index' ≡ index = omega only (at, before, later, low, high, small, fits.ahead) in
+        (has ∙ ap Block same, omega only (same, before))
+    on (index', (at, before, inr is), has) =
+        let half : index % 32 / 16 ≡ fetch.given % 2 = omega only (low, high, small) in
+        absurd (grind only (sym is ∙ ap world.gpu half ∙ idle))
+
+pub gives : {fetch : Fetch} {world : World} → Fits fetch world → is_ready fetch ≡ true
+    → IsRight fetch.count (Act.Copy (fetch.given % 2) (fetch.given * 16) (size fetch.count fetch.given)) world
+      × Fits (record (set_copying (fetch.given % 2) true fetch) { given = fetch.given + 1; })
+        (asks (Act.Copy (fetch.given % 2) (fetch.given * 16) (size fetch.count fetch.given)) world)
+gives {fetch} {world} fits ready =
+    ((ap (λ n. n * 16) (sym fits.given), ap (size fetch.count) (sym fits.given), some_there, ap (λ n. n % 2)
+        (sym fits.given), idle,
+        λ index low high. (whole fits ready index low high).1),
+      subst (λ f. Fits (record f { given = fetch.given + 1; }) world') (sym (set-turned half true fetch)) (record {
+        spots = fits.spots;
+        some_blocks = fits.some_blocks;
+        few_blocks = fits.few_blocks;
+        given = ap (λ n. n + 1) fits.given;
+        all_given = omega only more;
+        all_asked = fits.all_asked;
+        all_came = fits.all_came;
+        ahead = omega only fits.ahead;
+        behind = further;
+        free = fits.free;
+        comes = λ place is. let (index, belongs, has) = fits.comes place is in
+            (index, on-comes place index is belongs, has);
+        here = λ place is. let (index, belongs, has) = fits.here place is in (index, on-here place index belongs, has);
+        old = λ place index is. on-old place index (fits.old place index is);
+        kept = λ index before later fine. fits.kept index before (omega only later) fine;
+        copies = λ other low is. on-copies other low is (same_or_not other half);
+        gpu = λ other window is. on-gpu other window is (same_or_not other half);
+        still = λ other window index is at inside. on-still other window index is at inside (same_or_not other half);
+      }))
+  where
+    half : ℕ
+    half = fetch.given % 2
+    world' : World
+    world' = record world { gpu = at (fetch.given % 2) (some (fetch.given * 16 / 16)) world.gpu; given =
+        world.given + 1; }
+    more : fetch.given < (fetch.count + 15) / 16
+    more = grind only ready
+    less : fetch.given * 16 < fetch.count
+    less = omega only more
+    sized : size fetch.count fetch.given ≡ cond (ltb (fetch.count - fetch.given * 16) 16)
+        (fetch.count - fetch.given * 16) 16
+    sized = refl
+    either-size : ((size fetch.count fetch.given ≡ 16) × (fetch.given * 16 + 16 ≤ fetch.count))
+        ⊎ (fetch.given * 16 + size fetch.count fetch.given ≡ fetch.count)
+    either-size = on (either (fetch.count - fetch.given * 16) 16)
+      where
+        on : (fetch.count - fetch.given * 16 < 16) ⊎ (16 ≤ fetch.count - fetch.given * 16)
+            → ((size fetch.count fetch.given ≡ 16) × (fetch.given * 16 + 16 ≤ fetch.count))
+              ⊎ (fetch.given * 16 + size fetch.count fetch.given ≡ fetch.count)
+        on (inl low) = let is : size fetch.count fetch.given ≡ fetch.count - fetch.given * 16 = grind only low in
+            inr (omega only (is, less))
+        on (inr high) = let is : size fetch.count fetch.given ≡ 16 = grind only high in
+            inl (is, omega only (high, less))
+    some_there : 0 < size fetch.count fetch.given
+    some_there = omega only (either-size, less)
+    small : size fetch.count fetch.given ≤ 16
+    small = grind
+    idle : world.gpu (fetch.given % 2) ≡ none
+    idle = quiet-half fits (fetch.given % 2) (grind only ready)
+    further : ((fetch.given + 1) * 16 ≤ fetch.asked) ⊎ (fetch.asked ≡ fetch.count)
+    further =
+        let (_, _, last) = whole fits ready (fetch.given * 16 + size fetch.count fetch.given - 1)
+            (omega only some_there) (omega only some_there) in
+        on either-size last
+      where
+        on : ((size fetch.count fetch.given ≡ 16) × (fetch.given * 16 + 16 ≤ fetch.count))
+              ⊎ (fetch.given * 16 + size fetch.count fetch.given ≡ fetch.count)
+            → fetch.given * 16 + size fetch.count fetch.given - 1 < fetch.asked
+            → ((fetch.given + 1) * 16 ≤ fetch.asked) ⊎ (fetch.asked ≡ fetch.count)
+        on (inl (is, _)) last = inl (omega only (is, last))
+        on (inr is) last = inr (omega only (is, last, fits.all_asked))
+    gpu' : ℕ → Option ℕ
+    gpu' = at (fetch.given % 2) (some (fetch.given * 16 / 16)) world.gpu
+    gpu-now : (other : ℕ) → other ≡ fetch.given % 2 → gpu' other ≡ some fetch.given
+    gpu-now other same =
+        ap gpu' same ∙ at-same (fetch.given % 2) (some (fetch.given * 16 / 16)) world.gpu
+            ∙ ap some (the (fetch.given * 16 / 16 ≡ fetch.given) (omega only))
+    gpu-was : (other : ℕ) → other ≢ fetch.given % 2 → gpu' other ≡ world.gpu other
+    gpu-was other differs = at-other (fetch.given % 2) other (some (fetch.given * 16 / 16)) world.gpu differs
+    stays : (other window : ℕ) → world.gpu other ≡ some window → gpu' other ≡ some window
+    stays other window is = gpu-was other (λ same. absurd (grind only (sym is ∙ ap world.gpu same ∙ idle))) ∙ is
+    on-here : (place index : ℕ) → Belongs index place fetch world
+        → (index % 32 ≡ place) × (index < fetch.asked)
+            × (((fetch.given + 1) * 16 ≤ index) ⊎ (gpu' (place / 16) ≡ some (index / 16)))
+    on-here place index (at, before, inr is) = (at, before, inr (stays (place / 16) (index / 16) is))
+    on-here place index (at, before, inl later) = (at, before, on (either index ((fetch.given + 1) * 16)))
+      where
+        on : (index < (fetch.given + 1) * 16) ⊎ ((fetch.given + 1) * 16 ≤ index)
+            → ((fetch.given + 1) * 16 ≤ index) ⊎ (gpu' (place / 16) ≡ some (index / 16))
+        on (inr high) = inl high
+        on (inl low) =
+            inr (gpu-now (place / 16) (omega only (at, later, low))
+                ∙ ap some (the (fetch.given ≡ index / 16) (omega only (later, low))))
+    on-comes : (place index : ℕ) → spot_at place fetch.spots ≡ Spot.Asked → Belongs index place fetch world
+        → (index % 32 ≡ place) × (index < fetch.asked)
+            × (((fetch.given + 1) * 16 ≤ index) ⊎ (gpu' (place / 16) ≡ some (index / 16)))
+    on-comes place index _ belongs = on-here place index belongs
+    on-old : (place index : ℕ) → (spot_at place fetch.spots ≡ Spot.Here) ⊎ (index / 16 < fetch.given)
+        → (spot_at place fetch.spots ≡ Spot.Here) ⊎ (index / 16 < fetch.given + 1)
+    on-old _ _ (inl here) = inl here
+    on-old _ _ (inr old) = inr (omega only old)
+    on-copies : (other : ℕ) → other < 2
+        → cond (eqb other 0) (cond (eqb half 0) true fetch.first) (cond (eqb half 0) fetch.second true) ≡ true
+        → (other ≡ half) ⊎ (other ≢ half) → (window : ℕ) × (gpu' other ≡ some window)
+    on-copies other _ _ (inl same) = (fetch.given, gpu-now other same)
+    on-copies other low is (inr differs) =
+        let (window, has) = fits.copies other low (sym (turned-other half other true fetch (omega only) low differs)
+            ∙ is) in
+        (window, gpu-was other differs ∙ has)
+    on-gpu : (other window : ℕ) → gpu' other ≡ some window → (other ≡ half) ⊎ (other ≢ half)
+        → (other < 2) × (cond (eqb other 0) (cond (eqb half 0) true fetch.first) (cond (eqb half 0) fetch.second true)
+            ≡ true)
+          × (window % 2 ≡ other) × (window < fetch.given + 1) × (fetch.given + 1 ≤ window + 2)
+    on-gpu other window is (inl same) =
+        let it : window ≡ fetch.given = grind only (sym is ∙ gpu-now other same) in
+        (omega only same,
+          subst (λ o. cond (eqb o 0) (cond (eqb half 0) true fetch.first) (cond (eqb half 0) fetch.second true)
+              ≡ true) (sym same)
+            (turned-same half true fetch),
+          omega only (it, same), omega only it, omega only it)
+    on-gpu other window is (inr differs) =
+        let (low, does, odd, before, near) = fits.gpu other window (sym (gpu-was other differs) ∙ is) in
+        (low, turned-other half other true fetch (omega only) low differs ∙ does, odd, omega only before,
+          omega only (near, before, odd, low, differs))
+    on-still : (other window index : ℕ) → gpu' other ≡ some window → index / 16 ≡ window → index < fetch.count
+        → (other ≡ half) ⊎ (other ≢ half)
+        → (spot_at (index % 32) fetch.spots ≡ Spot.Here) × (world.places (index % 32) ≡ Block index)
+    on-still other window index is at inside (inl same) =
+        let it : window ≡ fetch.given = grind only (sym is ∙ gpu-now other same) in
+        let (here, has, _) = whole fits ready index (omega only (it, at)) (omega only (it, at, inside, either-size)) in
+        (here, has)
+    on-still other window index is at inside (inr differs) = fits.still other window index
+        (sym (gpu-was other differs) ∙ is) at inside
+
+-- ## The next step
+
+pub timed-fits : {fetch : Fetch} {world : World} (late : Bool) → Fits fetch world → Fits (timed late fetch) world
+timed-fits {fetch} {world} late fits = on (late && ltb fetch.came fetch.count)
+  where
+    on : (test : Bool) → Fits (cond test (blamed Why.Late fetch) fetch) world
+    on true = blames Why.Late fits
+    on false = fits
+
+nobody : {fetch : Fetch} {world : World} → Fits fetch world → fetch.first ≡ false → fetch.second ≡ false → (half : ℕ)
+    → world.gpu half ≡ none
+nobody {fetch} fits first second half = quiet-half fits half (on (eqb half 0))
+  where
+    on : (test : Bool) → cond test fetch.first fetch.second ≡ false
+    on true = first
+    on false = second
+
+timed-count : (late : Bool) (fetch : Fetch) → (timed late fetch).count ≡ fetch.count
+timed-count late fetch = on (late && ltb fetch.came fetch.count)
+  where
+    on : (test : Bool) → (cond test (blamed Why.Late fetch) fetch).count ≡ fetch.count
+    on true = ap (λ f. f.count) (blamed-is Why.Late fetch)
+    on false = refl
+
+goes : {fetch : Fetch} {world : World} (wrong : Option Why) → fetch.wrong ≡ wrong → Fits fetch world
+    → IsRight fetch.count (go_on wrong fetch).1 world × Fits (go_on wrong fetch).0 (asks (go_on wrong fetch).1 world)
+goes {fetch} {world} (some why) _ fits = on (fetch.first || fetch.second) refl
+  where
+    on : (test : Bool) → (fetch.first || fetch.second) ≡ test
+        → IsRight fetch.count (cond test Act.Wait (Act.Stop why)) world × Fits fetch
+            (asks (cond test Act.Wait (Act.Stop why)) world)
+    on true _ = (grind, fits)
+    on false is = (nobody fits (grind only is) (grind only is), fits)
+goes {fetch} {world} none fine fits = on (is_ready fetch) refl
+  where
+    Good : Fetch × Act → Type 0
+    Good result = IsRight fetch.count result.1 world × Fits result.0 (asks result.1 world)
+    ends : (test : Bool) → is_done fetch ≡ test → Good (fetch, cond test Act.Done Act.Wait)
+    ends true is = ((grind only (is, fits.given), nobody fits (grind only is) (grind only is)), fits)
+    ends false _ = (grind, fits)
+    may : (test : Bool) → may_read fetch ≡ test
+        → Good (cond test
+            (record fetch { spots = set fetch.spots (fetch.asked % 32) Spot.Asked; asked = fetch.asked + 1; },
+            Act.Read fetch.asked (fetch.asked % 32)) (fetch, cond (is_done fetch) Act.Done Act.Wait))
+    may true is = reads fits fine is
+    may false _ = ends (is_done fetch) refl
+    on : (test : Bool) → is_ready fetch ≡ test
+        → Good (cond test (record (set_copying (fetch.given % 2) true fetch) { given = fetch.given + 1; },
+              Act.Copy (fetch.given % 2) (fetch.given * 16) (size fetch.count fetch.given))
+            (cond (may_read fetch)
+              (record fetch { spots = set fetch.spots (fetch.asked % 32) Spot.Asked; asked = fetch.asked + 1; },
+                Act.Read fetch.asked (fetch.asked % 32))
+              (fetch, cond (is_done fetch) Act.Done Act.Wait)))
+    on true is = gives fits is
+    on false _ = may (may_read fetch) refl
+
+pub next-right : {fetch : Fetch} {world : World} (late : Bool) → Fits fetch world
+    → IsRight fetch.count (next late fetch).1 world × Fits (next late fetch).0 (asks (next late fetch).1 world)
+next-right {fetch} {world} late fits =
+    let (right, after) = goes {fetch = timed late fetch} (timed late fetch).wrong refl (timed-fits late fits) in
+    (subst (λ count. IsRight count (next late fetch).1 world) (timed-count late fetch) right, after)
+
+-- ## Nobody waits for nothing
+
+missing : (left at : ℕ) (spots : List Spot) → are_here left at spots ≡ false
+    → (index : ℕ) × (at ≤ index) × (index < at + left) × (spot_at (index % 32) spots ≢ Spot.Here)
+missing zero _ _ is = absurd (grind only is)
+missing (suc left) at spots is =
+    on (λ here. missing left (at + 1) spots (grind only (is, here))) (is_here (get_elem? spots (at % 32))) refl
+  where
+    on : (is_here (get_elem? spots (at % 32)) ≡ true
+          → (index : ℕ) × (at + 1 ≤ index) × (index < at + 1 + left) × (spot_at (index % 32) spots ≢ Spot.Here))
+        → (test : Bool) → is_here (get_elem? spots (at % 32)) ≡ test
+        → (index : ℕ) × (at ≤ index) × (index < at + suc left) × (spot_at (index % 32) spots ≢ Spot.Here)
+    on goes true here =
+        let (index, low, high, not) = goes here in
+            (index, omega only low, omega only high, not)
+    on _ false here = (at, omega, omega, λ same. absurd (grind only (here, is-here-spot spots (at % 32) same)))
+
+pub waits : {fetch : Fetch} {world : World} (wrong : Option Why) → fetch.wrong ≡ wrong → Fits fetch world
+    → (go_on wrong fetch).1 ≡ Act.Wait → is_quiet (go_on wrong fetch).0 ≡ false
+waits {fetch} (some why) _ fits = λ is. grind only is
+waits {fetch} {world} none fine fits = on (is_ready fetch) refl
+  where
+    Says : Fetch × Act → Type 0
+    Says result = result.1 ≡ Act.Wait → is_quiet result.0 ≡ false
+    stuck : is_ready fetch ≡ false → may_read fetch ≡ false → is_done fetch ≡ false → is_quiet fetch ≡ true → ⊥
+    stuck not_ready not_read not_done quiet = by (either fetch.given (windows fetch.count))
+      where
+        first : fetch.first ≡ false
+        first = grind only quiet
+        second : fetch.second ≡ false
+        second = grind only quiet
+        nothing : has_asked fetch.spots ≡ false
+        nothing = grind only quiet
+        gpu : (half : ℕ) → world.gpu half ≡ none
+        gpu = nobody fits first second
+        half-quiet : is_copying (fetch.given % 2) fetch ≡ false
+        half-quiet = on (eqb (fetch.given % 2) 0)
+          where
+            on : (test : Bool) → cond test fetch.first fetch.second ≡ false
+            on true = first
+            on false = second
+        small : size fetch.count fetch.given ≤ 16
+        small = grind
+        within : fetch.given * 16 < fetch.count → fetch.given * 16 + size fetch.count fetch.given ≤ fetch.count
+        within less = on (either (fetch.count - fetch.given * 16) 16)
+          where
+            on : (fetch.count - fetch.given * 16 < 16) ⊎ (16 ≤ fetch.count - fetch.given * 16)
+                → fetch.given * 16 + size fetch.count fetch.given ≤ fetch.count
+            on (inl low) = let is : size fetch.count fetch.given ≡ fetch.count - fetch.given * 16 = grind only low in
+                omega only (is, less)
+            on (inr high) = let is : size fetch.count fetch.given ≡ 16 = grind only high in omega only (is, high)
+        blocked : (index : ℕ) → fetch.asked ≤ index → index < fetch.given * 16 + 16 → index < fetch.count → ⊥
+        blocked index after low inside =
+            let full = not-free-spot fetch.spots (fetch.asked % 32) (omega only fits.spots)
+                (grind only (not_read, the (fetch.asked < fetch.count) (omega only (after, inside)))) in
+            by (spot_at (fetch.asked % 32) fetch.spots) refl full
+          where
+            by : (spot : Spot) → spot_at (fetch.asked % 32) fetch.spots ≡ spot
+                → spot_at (fetch.asked % 32) fetch.spots ≢ Spot.Free → ⊥
+            by Spot.Free is full = full is
+            by Spot.Asked is _ = not-asked fetch.spots (fetch.asked % 32) nothing is
+            by Spot.Here is _ = with-block (fits.here (fetch.asked % 32) is)
+              where
+                with-block : (one : ℕ) × Belongs one (fetch.asked % 32) fetch world
+                    × (world.places (fetch.asked % 32) ≡ Block one) → ⊥
+                with-block (one, (at, before, inl later), _) = omega only (at, before, later, after, low)
+                with-block (one, (at, before, inr is), _) = grind only (sym is ∙ gpu (fetch.asked % 32 / 16))
+        by : (fetch.given < windows fetch.count) ⊎ (windows fetch.count ≤ fetch.given) → ⊥
+        by (inr high) =
+            let same : fetch.given ≡ windows fetch.count = omega only (high, fits.all_given) in
+            grind only (not_done, same, first, second)
+        by (inl low) =
+            let (index, from, to, not) =
+                missing (size fetch.count fetch.given) (fetch.given * 16) fetch.spots
+                    (grind only (not_ready, low, half-quiet)) in
+            let inside : index < fetch.count = omega only (to, within (omega only low)) in
+            then index from (omega only (to, small)) inside not (either index fetch.asked)
+          where
+            then : (index : ℕ) → fetch.given * 16 ≤ index → index < fetch.given * 16 + 16 → index < fetch.count
+                → spot_at (index % 32) fetch.spots ≢ Spot.Here → (index < fetch.asked) ⊎ (fetch.asked ≤ index) → ⊥
+            then index from to inside not (inr after) = blocked index after to inside
+            then index from to inside not (inl before) = by-kind (fits.kept index before from fine)
+              where
+                by-kind : ((spot_at (index % 32) fetch.spots ≡ Spot.Asked) × (world.places (index % 32) ≡ Coming index))
+                    ⊎ ((spot_at (index % 32) fetch.spots ≡ Spot.Here) × (world.places (index % 32) ≡ Block index)) → ⊥
+                by-kind (inl (is, _)) = not-asked fetch.spots (index % 32) nothing is
+                by-kind (inr (is, _)) = not is
+    ends : is_ready fetch ≡ false → may_read fetch ≡ false → (test : Bool) → is_done fetch ≡ test
+        → Says (fetch, cond test Act.Done Act.Wait)
+    ends _ _ true _ says = absurd (grind only says)
+    ends not_ready not_read false not_done _ = on (is_quiet fetch) refl
+      where
+        on : (test : Bool) → is_quiet fetch ≡ test → is_quiet fetch ≡ false
+        on false is = is
+        on true is = absurd (stuck not_ready not_read not_done is)
+    may : is_ready fetch ≡ false → (test : Bool) → may_read fetch ≡ test
+        → Says (cond test
+            (record fetch { spots = set fetch.spots (fetch.asked % 32) Spot.Asked; asked = fetch.asked + 1; },
+            Act.Read fetch.asked (fetch.asked % 32)) (fetch, cond (is_done fetch) Act.Done Act.Wait))
+    may _ true _ = λ says. absurd (grind only says)
+    may not_ready false is = ends not_ready is (is_done fetch) refl
+    on : (test : Bool) → is_ready fetch ≡ test
+        → Says (cond test (record (set_copying (fetch.given % 2) true fetch) { given = fetch.given + 1; },
+              Act.Copy (fetch.given % 2) (fetch.given * 16) (size fetch.count fetch.given))
+            (cond (may_read fetch)
+              (record fetch { spots = set fetch.spots (fetch.asked % 32) Spot.Asked; asked = fetch.asked + 1; },
+                Act.Read fetch.asked (fetch.asked % 32))
+              (fetch, cond (is_done fetch) Act.Done Act.Wait)))
+    on true _ = λ says. absurd (grind only says)
+    on false is = may is (may_read fetch) refl
+
+pub next-waits : {fetch : Fetch} {world : World} (late : Bool) → Fits fetch world → (next late fetch).1 ≡ Act.Wait
+    → is_quiet (next late fetch).0 ≡ false
+next-waits late fits = waits (timed late _).wrong refl (timed-fits late fits)
+
+-- ## The start
+
+all-free : (count place : ℕ) → spot_at place (many_free count) ≡ Spot.Free
+all-free zero _ = refl
+all-free (suc _) zero = refl
+all-free (suc count) (suc place) = all-free count place
+
+free-long : (count : ℕ) → length (many_free count) ≡ count
+free-long zero = refl
+free-long (suc count) = ap suc (free-long count)
+
+free-none : (count : ℕ) → count_asked (many_free count) ≡ 0
+free-none zero = refl
+free-none (suc count) = free-none count
+
+pub begins : (count : ℕ) (world : World) → 0 < count → count ≤ 1024 → nothing_yet world → Fits (begun count) world
+begins count world some' few (places, gpu, given) = record {
+  spots = free-long 32;
+  some_blocks = some';
+  few_blocks = few;
+  given = given;
+  all_given = omega;
+  all_asked = omega;
+  all_came = omega only (free-none 32);
+  ahead = omega;
+  behind = inl omega;
+  free = λ place index _ coming. absurd (grind only (places place, coming));
+  comes = λ place is. absurd (grind only (all-free 32 place, is));
+  here = λ place is. absurd (grind only (all-free 32 place, is));
+  old = λ place index is. absurd (grind only (places place, is));
+  kept = λ index less _ _. absurd (omega only less);
+  copies = λ half _ does. absurd (idle (eqb half 0) does);
+  gpu = λ half window is. absurd (grind only (gpu half, is));
+  still = λ half window _ is. absurd (grind only (gpu half, is));
+}
+  where
+    idle : (test : Bool) → cond test false false ≡ true → ⊥
+    idle true is = grind only is
+    idle false is = grind only is
+
+abbrev pub at_first : World
+at_first = record { places = λ _. Nothing; gpu = λ _. none; given = 0; }
+
+pub begins-sound : (count : ℕ) → 0 < count → count ≤ 1024 → Sound (begun count)
+begins-sound count some' few = (at_first, begins count at_first some' few ((λ _. refl), (λ _. refl), refl))
+
+-- ## A read ends
+
+arrival : {fetch : Fetch} {world : World} → Fits fetch world → (place index : ℕ) → spot_at place fetch.spots
+    ≡ Spot.Asked
+    → world.places place ≡ Coming index → Belongs index place fetch world
+    → (spot : Spot) (what : Memory) (came' : ℕ) → came' + count_asked (set fetch.spots place spot) ≤ fetch.asked
+    → ((spot ≡ Spot.Free) × (what ≡ Nothing) × (fetch.wrong ≢ none)) ⊎ ((spot ≡ Spot.Here) × (what ≡ Block index))
+    → Fits (record fetch { spots = set fetch.spots place spot; came = came'; })
+      (record world { places = at place what world.places; })
+arrival {fetch} {world} fits place index asked coming belongs spot what came' few kind = record {
+  spots = length-set fetch.spots place spot ∙ fits.spots;
+  some_blocks = fits.some_blocks;
+  few_blocks = fits.few_blocks;
+  given = fits.given;
+  all_given = fits.all_given;
+  all_asked = fits.all_asked;
+  all_came = few;
+  ahead = fits.ahead;
+  behind = fits.behind;
+  free = λ other one is has. on-free other one is has kind (same_or_not other place);
+  comes = λ other is. on-comes other is kind (same_or_not other place);
+  here = λ other is. on-here other is kind (same_or_not other place);
+  old = λ other one is. on-old other one is kind (same_or_not other place);
+  kept = λ one less later fine. on-kept one fine kind (fits.kept one less later fine) (same_or_not (one % 32) place);
+  copies = fits.copies;
+  gpu = fits.gpu;
+  still = λ half window one is at inside.
+      on-still one (fits.still half window one is at inside) (same_or_not (one % 32) place);
+}
+  where
+    Kind : Type 0
+    Kind = ((spot ≡ Spot.Free) × (what ≡ Nothing) × (fetch.wrong ≢ none)) ⊎ ((spot ≡ Spot.Here) × (what ≡ Block index))
+    spots' : List Spot
+    spots' = set fetch.spots place spot
+    memory : ℕ → Memory
+    memory = at place what world.places
+    low : place < 32
+    low = in-range fetch.spots place Spot.Asked fits.spots asked (λ same. grind only same)
+    spot-now : (other : ℕ) → other ≡ place → spot_at other (set fetch.spots place spot) ≡ spot
+    spot-now other same =
+        ap (λ p. spot_at p (set fetch.spots place spot)) same ∙ set-same fetch.spots place spot fits.spots low
+    spot-was : (other : ℕ) → other ≢ place → spot_at other (set fetch.spots place spot) ≡ spot_at other fetch.spots
+    spot-was other differs = set-other fetch.spots place other spot differs
+    memory-now : (other : ℕ) → other ≡ place → at place what world.places other ≡ what
+    memory-now other same = ap (at place what world.places) same ∙ at-same place what world.places
+    memory-was : (other : ℕ) → other ≢ place → at place what world.places other ≡ world.places other
+    memory-was other differs = at-other place other what world.places differs
+    on-free : (other one : ℕ) → spot_at other (set fetch.spots place spot) ≡ Spot.Free
+        → at place what world.places other ≡ Coming one → Kind → (other ≡ place) ⊎ (other ≢ place) → ⊥
+    on-free other one is has (inl (_, nothing, _)) (inl same) = grind only (has, memory-now other same, nothing)
+    on-free other one is has (inr (_, block)) (inl same) = grind only (has, memory-now other same, block)
+    on-free other one is has _ (inr differs) =
+        fits.free other one (sym (spot-was other differs) ∙ is) (sym (memory-was other differs) ∙ has)
+    on-comes : (other : ℕ) → spot_at other (set fetch.spots place spot) ≡ Spot.Asked → Kind
+        → (other ≡ place) ⊎ (other ≢ place)
+        → (one : ℕ) × Belongs one other fetch world × (at place what world.places other ≡ Coming one)
+    on-comes other is (inl (free, _, _)) (inl same) = absurd (grind only (is, spot-now other same, free))
+    on-comes other is (inr (here, _)) (inl same) = absurd (grind only (is, spot-now other same, here))
+    on-comes other is _ (inr differs) =
+        let (one, needed, has) = fits.comes other (sym (spot-was other differs) ∙ is) in
+        (one, needed, memory-was other differs ∙ has)
+    on-here : (other : ℕ) → spot_at other (set fetch.spots place spot) ≡ Spot.Here → Kind
+        → (other ≡ place) ⊎ (other ≢ place)
+        → (one : ℕ) × Belongs one other fetch world × (at place what world.places other ≡ Block one)
+    on-here other is (inl (free, _, _)) (inl same) = absurd (grind only (is, spot-now other same, free))
+    on-here other is (inr (_, block)) (inl same) =
+        (index, subst (λ p. Belongs index p fetch world) (sym same) belongs, memory-now other same ∙ block)
+    on-here other is _ (inr differs) =
+        let (one, needed, has) = fits.here other (sym (spot-was other differs) ∙ is) in
+        (one, needed, memory-was other differs ∙ has)
+    on-old : (other one : ℕ) → at place what world.places other ≡ Block one → Kind
+        → (other ≡ place) ⊎ (other ≢ place)
+        → (spot_at other (set fetch.spots place spot) ≡ Spot.Here) ⊎ (one / 16 < fetch.given)
+    on-old other one has (inl (_, nothing, _)) (inl same) = absurd (grind only (has, memory-now other same, nothing))
+    on-old other one has (inr (here, _)) (inl same) = inl (spot-now other same ∙ here)
+    on-old other one has _ (inr differs) = again (fits.old other one (sym (memory-was other differs) ∙ has))
+      where
+        again : (spot_at other fetch.spots ≡ Spot.Here) ⊎ (one / 16 < fetch.given)
+            → (spot_at other (set fetch.spots place spot) ≡ Spot.Here) ⊎ (one / 16 < fetch.given)
+        again (inl here) = inl (spot-was other differs ∙ here)
+        again (inr old) = inr old
+    on-kept : (one : ℕ) → fetch.wrong ≡ none → Kind
+        → ((spot_at (one % 32) fetch.spots ≡ Spot.Asked) × (world.places (one % 32) ≡ Coming one))
+          ⊎ ((spot_at (one % 32) fetch.spots ≡ Spot.Here) × (world.places (one % 32) ≡ Block one))
+        → (one % 32 ≡ place) ⊎ (one % 32 ≢ place)
+        → ((spot_at (one % 32) (set fetch.spots place spot) ≡ Spot.Asked)
+            × (at place what world.places (one % 32) ≡ Coming one))
+          ⊎ ((spot_at (one % 32) (set fetch.spots place spot) ≡ Spot.Here)
+            × (at place what world.places (one % 32) ≡ Block one))
+    on-kept one fine (inl (_, _, wrong)) _ _ = absurd (wrong fine)
+    on-kept one _ (inr (here, block)) (inl (_, has)) (inl same) =
+        let it : Coming one ≡ Coming index = sym has ∙ ap world.places same ∙ coming in
+        inr (spot-now (one % 32) same ∙ here, memory-now (one % 32) same ∙ block ∙ grind only it)
+    on-kept one _ (inr _) (inr (is, _)) (inl same) =
+        absurd (grind only (is, ap (λ p. spot_at p fetch.spots) same, asked))
+    on-kept one _ _ (inl (is, has)) (inr differs) =
+        inl (spot-was (one % 32) differs ∙ is, memory-was (one % 32) differs ∙ has)
+    on-kept one _ _ (inr (is, has)) (inr differs) =
+        inr (spot-was (one % 32) differs ∙ is, memory-was (one % 32) differs ∙ has)
+    on-still : (one : ℕ) → (spot_at (one % 32) fetch.spots ≡ Spot.Here) × (world.places (one % 32) ≡ Block one)
+        → (one % 32 ≡ place) ⊎ (one % 32 ≢ place)
+        → (spot_at (one % 32) (set fetch.spots place spot) ≡ Spot.Here)
+            × (at place what world.places (one % 32) ≡ Block one)
+    on-still one (is, _) (inl same) = absurd (grind only (is, ap (λ p. spot_at p fetch.spots) same, asked))
+    on-still one (is, has) (inr differs) = (spot-was (one % 32) differs ∙ is, memory-was (one % 32) differs ∙ has)
+
+not-none : (why : Why) (was : Option Why) → first_wrong why was ≢ none
+not-none _ none is = grind only is
+not-none _ (some _) is = grind only is
+
+pub comes-in : {fetch : Fetch} {world : World} (place : ℕ) (how : Result ⊤ Why) → Fits fetch world
+    → Fits (came place how fetch) (arrives place how world)
+comes-in {fetch} {world} place how fits = on (is_asked (get_elem? fetch.spots place)) refl
+  where
+    stays : (spot : Spot) → spot_at place fetch.spots ≡ spot → spot ≢ Spot.Asked → (memory : Memory)
+        → world.places place ≡ memory → arrived how (world.places place) ≡ world.places place
+    stays _ _ _ Nothing is = ap (arrived how) is ∙ nothing how ∙ sym is
+      where
+        nothing : (how : Result ⊤ Why) → arrived how Nothing ≡ Nothing
+        nothing (Ok _) = refl
+        nothing (Err _) = refl
+    stays _ _ _ (Block index) is = ap (arrived how) is ∙ block how ∙ sym is
+      where
+        block : (how : Result ⊤ Why) → arrived how (Block index) ≡ Block index
+        block (Ok _) = refl
+        block (Err _) = refl
+    stays Spot.Free free _ (Coming index) is = absurd (fits.free place index free is)
+    stays Spot.Asked _ not (Coming _) _ = absurd (not refl)
+    stays Spot.Here here _ (Coming _) is = let (_, _, has) = fits.here place here in absurd (grind only (has, is))
+    ends : (how : Result ⊤ Why) → spot_at place fetch.spots ≡ Spot.Asked → Fits (came_as place how fetch)
+        (arrives place how world)
+    ends (Ok _) asked =
+        let (index, belongs, coming) = fits.comes place asked in
+        arrival fits place index asked coming belongs Spot.Here (arrived (Ok _) (world.places place)) (fetch.came + 1)
+          (omega only (fits.all_came, free-count fetch.spots place Spot.Here (λ same. grind only same) asked))
+          (inr (refl, ap (arrived (Ok _)) coming))
+    ends (Err why) asked =
+        let (index, belongs, coming) = fits.comes place asked in
+        let fits' = subst (λ f. Fits f world) (blamed-is why fetch) (blames why fits) in
+        subst (λ f. Fits f (arrives place (Err why) world))
+          (sym (blamed-is why (record fetch { spots = set fetch.spots place Spot.Free; })))
+          (arrival fits' place index asked coming belongs Spot.Free (arrived (Err why) (world.places place)) fetch.came
+            (omega only (fits.all_came, free-count fetch.spots place Spot.Free (λ same. grind only same) asked))
+            (inl (refl, ap (arrived (Err why)) coming, not-none why fetch.wrong)))
+    on : (test : Bool) → is_asked (get_elem? fetch.spots place) ≡ test
+        → Fits (cond test (came_as place how fetch) fetch) (arrives place how world)
+    on true is = ends how (asked-spot fetch.spots place is)
+    on false is = same-world fits places (λ _. refl) refl
+      where
+        places : (other : ℕ) → at place (arrived how (world.places place)) world.places other ≡ world.places other
+        places other = by (same_or_not other place)
+          where
+            by : (other ≡ place) ⊎ (other ≢ place)
+                → at place (arrived how (world.places place)) world.places other ≡ world.places other
+            by (inl same) =
+                ap (at place (arrived how (world.places place)) world.places) same
+                  ∙ at-same place (arrived how (world.places place)) world.places
+                  ∙ stays (spot_at place fetch.spots) refl
+                    (λ asked. grind only (is, is-asked-spot fetch.spots place asked)) (world.places place) refl
+                  ∙ ap world.places (sym same)
+            by (inr differs) = at-other place other (arrived how (world.places place)) world.places differs
+
+-- ## The GPU is done with a half
+
+leaving : {fetch : Fetch} {world : World} → Fits fetch world → (half window : ℕ) → half < 2
+    → world.gpu half ≡ some window
+    → Fits (record (turned half false fetch) { spots = emptied 16 (half * 16) fetch.spots; }) (leaves half world)
+leaving {fetch} {world} fits half window low copied = record {
+  spots = emptied-long 16 (half * 16) fetch.spots ∙ fits.spots;
+  some_blocks = fits.some_blocks;
+  few_blocks = fits.few_blocks;
+  given = fits.given;
+  all_given = fits.all_given;
+  all_asked = fits.all_asked;
+  all_came = omega only (fits.all_came, emptied-count 16 (half * 16) fetch.spots);
+  ahead = fits.ahead;
+  behind = fits.behind;
+  free = λ place index is. on-free place index is (same_or_not (place / 16) half);
+  comes = λ place is. on-comes place is (same_or_not (place / 16) half);
+  here = λ place is. on-here place is (same_or_not (place / 16) half);
+  old = λ place index is. on-old place index (fits.old place index is) is (same_or_not (place / 16) half);
+  kept = λ index less later fine. on-kept index less later (fits.kept index less later fine)
+      (same_or_not (index % 32 / 16) half);
+  copies = λ other small is. on-copies other small is (same_or_not other half);
+  gpu = λ other one is. on-gpu other one is (same_or_not other half);
+  still = λ other one index is at inside. on-still other one index is at inside (same_or_not other half);
+}
+  where
+    spot-now : (place : ℕ) → place / 16 ≡ half → spot_at place (emptied 16 (half * 16) fetch.spots) ≡ Spot.Free
+    spot-now place same =
+        emptied-in 16 (half * 16) place fetch.spots (omega only (low, fits.spots)) (omega only same) (omega only same)
+    spot-was : (place : ℕ) → place / 16 ≢ half
+        → spot_at place (emptied 16 (half * 16) fetch.spots) ≡ spot_at place fetch.spots
+    spot-was place differs = emptied-other 16 (half * 16) place fetch.spots (out (either place (half * 16)))
+      where
+        out : (place < half * 16) ⊎ (half * 16 ≤ place) → (place < half * 16) ⊎ (half * 16 + 16 ≤ place)
+        out (inl less) = inl less
+        out (inr more) = inr (omega only (more, differs))
+    gpu-was : (other : ℕ) → other ≢ half → at half none world.gpu other ≡ world.gpu other
+    gpu-was other differs = at-other half other none world.gpu differs
+    gpu-now : (other : ℕ) → other ≡ half → at half none world.gpu other ≡ none
+    gpu-now other same = ap (at half none world.gpu) same ∙ at-same half none world.gpu
+    copied-there : (place : ℕ) → place / 16 ≡ half → world.gpu (place / 16) ≡ some window
+    copied-there place same = ap world.gpu same ∙ copied
+    -- A block of this half that is still needed is one of the window that the GPU has just copied.
+    theirs : (place index : ℕ) → place / 16 ≡ half → Belongs index place fetch world
+        → (index / 16 ≡ window) ⊎ (fetch.given * 16 ≤ index)
+    theirs place index same (_, _, inl later) = inr later
+    theirs place index same (_, _, inr is) = inl (grind only (sym is ∙ copied-there place same))
+    not-asked-there : (place : ℕ) → place / 16 ≡ half → spot_at place fetch.spots ≢ Spot.Asked
+    not-asked-there place same asked = by (fits.comes place asked)
+      where
+        by : (index : ℕ) × Belongs index place fetch world × (world.places place ≡ Coming index) → ⊥
+        by (index, belongs, _) = on (theirs place index same belongs)
+          where
+            on : (index / 16 ≡ window) ⊎ (fetch.given * 16 ≤ index) → ⊥
+            on (inl is) =
+                let (here, _) = fits.still half window index copied is (omega only (belongs.1, fits.all_asked)) in
+                grind only (here, ap (λ p. spot_at p fetch.spots) belongs.0, asked)
+            on (inr later) =
+                let (here, _) = held fits place window index (copied-there place same) belongs.0
+                    (omega only (belongs.1, fits.all_asked)) later in
+                grind only (here, asked)
+    on-free : (place index : ℕ) → spot_at place (emptied 16 (half * 16) fetch.spots) ≡ Spot.Free
+        → (place / 16 ≡ half) ⊎ (place / 16 ≢ half) → world.places place ≢ Coming index
+    on-free place index is (inr differs) has = fits.free place index (sym (spot-was place differs) ∙ is) has
+    on-free place index _ (inl same) has = by (spot_at place fetch.spots) refl
+      where
+        by : (spot : Spot) → spot_at place fetch.spots ≡ spot → ⊥
+        by Spot.Free is = fits.free place index is has
+        by Spot.Asked is = not-asked-there place same is
+        by Spot.Here is = let (_, _, block) = fits.here place is in grind only (block, has)
+    moved : (index place : ℕ) → place / 16 ≢ half → Belongs index place fetch world
+        → (index % 32 ≡ place) × (index < fetch.asked)
+            × ((fetch.given * 16 ≤ index) ⊎ (at half none world.gpu (place / 16) ≡ some (index / 16)))
+    moved index place _ (at, before, inl later) = (at, before, inl later)
+    moved index place differs (at, before, inr is) = (at, before, inr (gpu-was (place / 16) differs ∙ is))
+    on-comes : (place : ℕ) → spot_at place (emptied 16 (half * 16) fetch.spots) ≡ Spot.Asked
+        → (place / 16 ≡ half) ⊎ (place / 16 ≢ half)
+        → (index : ℕ) × ((index % 32 ≡ place) × (index < fetch.asked)
+            × ((fetch.given * 16 ≤ index) ⊎ (at half none world.gpu (place / 16) ≡ some (index / 16))))
+            × (world.places place ≡ Coming index)
+    on-comes place is (inl same) = absurd (grind only (is, spot-now place same))
+    on-comes place is (inr differs) =
+        let (index, belongs, has) = fits.comes place (sym (spot-was place differs) ∙ is) in
+        (index, moved index place differs belongs, has)
+    on-here : (place : ℕ) → spot_at place (emptied 16 (half * 16) fetch.spots) ≡ Spot.Here
+        → (place / 16 ≡ half) ⊎ (place / 16 ≢ half)
+        → (index : ℕ) × ((index % 32 ≡ place) × (index < fetch.asked)
+            × ((fetch.given * 16 ≤ index) ⊎ (at half none world.gpu (place / 16) ≡ some (index / 16))))
+            × (world.places place ≡ Block index)
+    on-here place is (inl same) = absurd (grind only (is, spot-now place same))
+    on-here place is (inr differs) =
+        let (index, belongs, has) = fits.here place (sym (spot-was place differs) ∙ is) in
+        (index, moved index place differs belongs, has)
+    given-before : window < fetch.given
+    given-before = let (_, _, _, before, _) = fits.gpu half window copied in before
+    on-old : (place index : ℕ) → (spot_at place fetch.spots ≡ Spot.Here) ⊎ (index / 16 < fetch.given)
+        → world.places place ≡ Block index → (place / 16 ≡ half) ⊎ (place / 16 ≢ half)
+        → (spot_at place (emptied 16 (half * 16) fetch.spots) ≡ Spot.Here) ⊎ (index / 16 < fetch.given)
+    on-old _ _ (inr old) _ _ = inr old
+    on-old place index (inl here) _ (inr differs) = inl (spot-was place differs ∙ here)
+    on-old place index (inl here) has (inl same) = inr (by (fits.here place here))
+      where
+        by : (one : ℕ) × Belongs one place fetch world × (world.places place ≡ Block one) → index / 16 < fetch.given
+        by (one, belongs, block) = on (theirs place one same belongs)
+          where
+            it : index ≡ one
+            it = grind only (sym has ∙ block)
+            on : (one / 16 ≡ window) ⊎ (fetch.given * 16 ≤ one) → index / 16 < fetch.given
+            on (inl is) = omega only (it, is, given-before)
+            on (inr later) =
+                let (_, block') = held fits place window one (copied-there place same) belongs.0
+                    (omega only (belongs.1, fits.all_asked)) later in
+                let that : index ≡ window * 16 + one % 16 = grind only (sym has ∙ block') in
+                omega only (that, given-before)
+    on-kept : (index : ℕ) → index < fetch.asked → fetch.given * 16 ≤ index
+        → ((spot_at (index % 32) fetch.spots ≡ Spot.Asked) × (world.places (index % 32) ≡ Coming index))
+          ⊎ ((spot_at (index % 32) fetch.spots ≡ Spot.Here) × (world.places (index % 32) ≡ Block index))
+        → (index % 32 / 16 ≡ half) ⊎ (index % 32 / 16 ≢ half)
+        → ((spot_at (index % 32) (emptied 16 (half * 16) fetch.spots) ≡ Spot.Asked)
+            × (world.places (index % 32) ≡ Coming index))
+          ⊎ ((spot_at (index % 32) (emptied 16 (half * 16) fetch.spots) ≡ Spot.Here)
+            × (world.places (index % 32) ≡ Block index))
+    on-kept index _ _ (inl (is, _)) (inl same) = absurd (not-asked-there (index % 32) same is)
+    on-kept index less later (inr (_, has)) (inl same) =
+        let (_, block) = held fits (index % 32) window index (copied-there (index % 32) same) refl
+            (omega only (less, fits.all_asked)) later in
+        let that : index ≡ window * 16 + index % 16 = grind only (sym has ∙ block) in
+        absurd (omega only (that, given-before, later))
+    on-kept index _ _ (inl (is, has)) (inr differs) = inl (spot-was (index % 32) differs ∙ is, has)
+    on-kept index _ _ (inr (is, has)) (inr differs) = inr (spot-was (index % 32) differs ∙ is, has)
+    on-copies : (other : ℕ) → other < 2
+        → cond (eqb other 0) (cond (eqb half 0) false fetch.first) (cond (eqb half 0) fetch.second false) ≡ true
+        → (other ≡ half) ⊎ (other ≢ half) → (one : ℕ) × (at half none world.gpu other ≡ some one)
+    on-copies other small is (inl same) =
+        absurd (grind only (is,
+          subst (λ o. cond (eqb o 0) (cond (eqb half 0) false fetch.first) (cond (eqb half 0) fetch.second false)
+              ≡ false) (sym same) (turned-same half false fetch)))
+    on-copies other small is (inr differs) =
+        let (one, has) = fits.copies other small (sym (turned-other half other false fetch low small differs) ∙ is) in
+        (one, gpu-was other differs ∙ has)
+    on-gpu : (other one : ℕ) → at half none world.gpu other ≡ some one → (other ≡ half) ⊎ (other ≢ half)
+        → (other < 2)
+          × (cond (eqb other 0) (cond (eqb half 0) false fetch.first) (cond (eqb half 0) fetch.second false) ≡ true)
+          × (one % 2 ≡ other) × (one < fetch.given) × (fetch.given ≤ one + 2)
+    on-gpu other one is (inl same) = absurd (grind only (is, gpu-now other same))
+    on-gpu other one is (inr differs) =
+        let (small, does, odd, before, near) = fits.gpu other one (sym (gpu-was other differs) ∙ is) in
+        (small, turned-other half other false fetch low small differs ∙ does, odd, before, near)
+    on-still : (other one index : ℕ) → at half none world.gpu other ≡ some one → index / 16 ≡ one
+        → index < fetch.count → (other ≡ half) ⊎ (other ≢ half)
+        → (spot_at (index % 32) (emptied 16 (half * 16) fetch.spots) ≡ Spot.Here)
+          × (world.places (index % 32) ≡ Block index)
+    on-still other one index is _ _ (inl same) = absurd (grind only (is, gpu-now other same))
+    on-still other one index is at inside (inr differs) =
+        let is' = sym (gpu-was other differs) ∙ is in
+        let (_, _, odd, _, _) = fits.gpu other one is' in
+        let (here, has) = fits.still other one index is' at inside in
+        (spot-was (index % 32) (λ same. differs (omega only (same, odd, at))) ∙ here, has)
+
+pub lands : {fetch : Fetch} {world : World} (half : ℕ) (worked : Bool) → Fits fetch world
+    → Fits (landed half worked fetch) (leaves half world)
+lands {fetch} {world} half worked fits = on (ltb half 2 && is_copying half fetch) refl
+  where
+    after : Fetch
+    after = record (set_copying half false fetch) { spots = emptied 16 (half * 16) (set_copying half false
+        fetch).spots; }
+    by : (worked : Bool) → Fits after (leaves half world)
+        → Fits (cond worked after (blamed Why.NotCopied after)) (leaves half world)
+    by true good = good
+    by false good = blames Why.NotCopied good
+    on : (test : Bool) → (ltb half 2 && is_copying half fetch) ≡ test
+        → Fits (cond test (landed_now half worked fetch) fetch) (leaves half world)
+    on true is =
+        let low : half < 2 = grind only is in
+        let (window, copied) = fits.copies half low (grind only is) in
+        by worked (subst (λ f. Fits (record f { spots = emptied 16 (half * 16) f.spots; }) (leaves half world))
+          (sym (set-turned half false fetch)) (leaving fits half window low copied))
+    on false is = same-world fits (λ _. refl) gpu refl
+      where
+        idle : world.gpu half ≡ none
+        idle = with-half (either half 2)
+          where
+            with-half : (half < 2) ⊎ (2 ≤ half) → world.gpu half ≡ none
+            with-half (inl low) = quiet-half fits half (grind only (is, low))
+            with-half (inr high) = no (world.gpu half) refl
+              where
+                no : (was : Option ℕ) → world.gpu half ≡ was → world.gpu half ≡ none
+                no none was = was
+                no (some window) was = absurd (omega only ((fits.gpu half window was).0, high))
+        gpu : (other : ℕ) → at half none world.gpu other ≡ world.gpu other
+        gpu other = with-other (same_or_not other half)
+          where
+            with-other : (other ≡ half) ⊎ (other ≢ half) → at half none world.gpu other ≡ world.gpu other
+            with-other (inl same) =
+                ap (at half none world.gpu) same ∙ at-same half none world.gpu ∙ sym (ap world.gpu same ∙ idle)
+            with-other (inr differs) = at-other half other none world.gpu differs
+
+-- ## What the calls promise
+
+pub next-does : (late : Bool) {old new : Fetch} {act : Act} → (new, act) ≡ next late old → (world : World)
+    → Fits old world → IsRight old.count act world × Fits new (asks act world)
+next-does late {old} is world fits =
+    subst (λ r. IsRight old.count r.1 world × Fits r.0 (asks r.1 world)) (sym is) (next-right late fits)
+
+pub next-sound : (late : Bool) {old new : Fetch} {act : Act} → (new, act) ≡ next late old → Sound old → Sound new
+next-sound late {act = act} is (world, fits) = (asks act world, (next-does late is world fits).1)
+
+pub next-quiet : (late : Bool) {old new : Fetch} {act : Act} → (new, act) ≡ next late old → Sound old
+    → act ≡ Act.Wait → is_quiet new ≡ false
+next-quiet late is (_, fits) waits =
+    ap (λ r. is_quiet r.0) is ∙ next-waits late fits (sym (ap (λ r. r.1) is) ∙ waits)
+
+pub came-fits : (place : ℕ) (how : Result ⊤ Why) {old new : Fetch} → new ≡ came place how old → (world : World)
+    → Fits old world → Fits new (arrives place how world)
+came-fits place how is world fits = subst (λ f. Fits f (arrives place how world)) (sym is) (comes-in place how fits)
+
+pub landed-fits : (half : ℕ) (worked : Bool) {old new : Fetch} → new ≡ landed half worked old → (world : World)
+    → Fits old world → Fits new (leaves half world)
+landed-fits half worked is world fits = subst (λ f. Fits f (leaves half world)) (sym is) (lands half worked fits)
+
+-- A place that isn't there wasn't asked for.
+pub came-outside : (place : ℕ) (how : Result ⊤ Why) {fetch : Fetch} → length fetch.spots ≡ 32 → 32 ≤ place
+    → came place how fetch ≡ fetch
+came-outside place how {fetch} long high =
+    ap (λ s. cond (is_asked s) (came_as place how fetch) fetch)
+        (get_elem?-eq-none fetch.spots (omega only (long, high)))

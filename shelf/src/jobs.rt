@@ -1,0 +1,273 @@
+//! Room for a new record, and giving up on it.
+
+ghost {
+    from Rattle.shelf.specs.Calls use
+        Below, after_last, all_held, cancelled, empty_at, evicted, free_blocks, given, is_named, is_reading,
+        is_wanted, may_cancel, needed, oldest, place_at, refuses, reserved, room, taken
+};
+ghost { from Rattle.shelf.specs.Disk use Disk };
+ghost { from Rattle.shelf.specs.Safe use Safe };
+ghost { from Rattle.shelf.specs.Sane use Sane };
+ghost { from native.List use length };
+
+use crate::calls::is_describing;
+use crate::{BLOCK, ENTRIES, Job, MOST, Meta, Owner, Place, Record, Shelf, Step};
+use std::vec::Vec;
+
+#[total]
+fn is_wanted(slot: Option<u32>, one: u32) -> bool
+    ensures { result ≡ is_wanted slot one }
+{
+    match slot {
+        None => true,
+        Some(slot) => one == slot,
+    }
+}
+
+/// `blocks_for`.
+#[total]
+pub fn needed(bytes: u64) -> u64
+    ensures { result ≡ needed bytes }
+{
+    bytes / BLOCK + if bytes % BLOCK == 0 { 0 } else { 1 }
+}
+
+/// The blocks belong to an entry now.
+#[total]
+pub(crate) fn give(owners: &mut Vec<Option<Owner>>, entry: u32, blocks: &[u32])
+    requires { Below (length owners.old) blocks.now }
+    requires few { length blocks.now ≤ 1024 }
+    ensures { owners.new ≡ given entry 0 blocks.now owners.old }
+{
+    let mut index: u32 = 0;
+    for &block in blocks {
+        owners[block as usize] = Some(Owner { entry, index });
+        index += 1;
+    }
+}
+
+/// Where the search begins after the last one of these.
+#[total]
+fn after_last(blocks: &[u32], next: u32, count: u32) -> u32
+    requires { Below count blocks.now }
+    ensures { result ≡ after_last blocks.now next count }
+{
+    let mut next = next;
+    for &block in blocks {
+        next = if block + 1 < count { block + 1 } else { 0 };
+    }
+    next
+}
+
+impl Shelf {
+    /// `cancel`: gives up the jobs of a slot, or all of them, whose entry can't be on the disk yet. If the answer is
+    /// true, the step that runs reads the memory of the slot, and the slot has to stay as it is until `done`.
+    #[total]
+    pub fn cancel(&mut self, slot: Option<u32>) -> bool
+        requires { Sane self.old }
+        ensures { self.new ≡ cancelled 512 0 slot self.old }
+        ensures reads { result ≡ is_reading slot self.old.doing }
+        ensures sane { Sane self.new }
+        ensures safe { (disk : Disk) → Safe self.old disk → Safe self.new disk }
+    {
+        let mut entry: u32 = 0;
+        while entry < ENTRIES {
+            if self.may_cancel(slot, entry) {
+                self.vacate(entry, false);
+            }
+            entry += 1;
+        }
+        if let Some(Step::Data { slot: one, .. }) = self.doing { is_wanted(slot, one) } else { false }
+    }
+
+    #[total]
+    fn may_cancel(&self, slot: Option<u32>, entry: u32) -> bool
+        requires { entry < length self.now.places }
+        ensures { result ≡ may_cancel slot entry self.now.stage (place_at entry self.now.places) }
+    {
+        if let Place::Held(job) = &self.places[entry as usize] {
+            is_wanted(slot, job.slot) && !is_describing(entry, self.stage)
+        } else {
+            false
+        }
+    }
+
+    #[total]
+    pub(crate) fn is_named(&self, uid: u64) -> bool
+        ensures { result ≡ is_named uid self.now.places }
+    {
+        for place in &self.places {
+            let one = match place {
+                Place::Empty => continue,
+                Place::Stored(kept) => kept.what.meta.uid,
+                Place::Held(job) => job.what.meta.uid,
+            };
+            if one == uid {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[total]
+    fn all_held(&self) -> bool
+        ensures { result ≡ all_held self.now.places }
+    {
+        for place in &self.places {
+            if !matches!(place, Place::Held(_)) {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[total]
+    fn first_empty(&self) -> Option<u32>
+        requires { length self.now.places ≡ 512 }
+        ensures { result ≡ empty_at 0 self.now.places }
+    {
+        let mut entry: u32 = 0;
+        for place in &self.places {
+            if matches!(place, Place::Empty) {
+                return Some(entry);
+            }
+            entry += 1;
+        }
+        None
+    }
+
+    /// How many blocks a job could have if all stored records were given up.
+    #[total]
+    fn room(&self) -> u64
+        requires { Sane self.now }
+        ensures { result ≡ room self.now.places self.now.owners }
+    {
+        let mut count: u64 = 0;
+        for owner in &self.owners {
+            let is_held = if let Some(owner) = owner {
+                matches!(self.places.get(owner.entry as usize), Some(Place::Held(_)))
+            } else {
+                false
+            };
+            if !is_held {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    #[total]
+    fn free_blocks(&self) -> u64
+        requires { Sane self.now }
+        ensures { result ≡ free_blocks self.now.owners }
+    {
+        let mut count: u64 = 0;
+        for owner in &self.owners {
+            if owner.is_none() {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    #[total]
+    fn oldest(&self) -> Option<u32>
+        requires { length self.now.places ≡ 512 }
+        ensures { result ≡ oldest 0 self.now.places None 0 }
+    {
+        let (mut best, mut least) = (None, 0);
+        let mut entry: u32 = 0;
+        for place in &self.places {
+            if let Place::Stored(kept) = place && (best.is_none() || kept.used < least) {
+                best = Some(entry);
+                least = kept.used;
+            }
+            entry += 1;
+        }
+        best
+    }
+
+    #[total]
+    fn refuses(&self, meta: &Meta) -> bool
+        requires { Sane self.now }
+        ensures { result ≡ refuses meta.now self.now }
+    {
+        let need = needed(meta.bytes);
+        (meta.uid == 0 || (need == 0 || need > MOST as u64))
+            || (self.is_named(meta.uid)
+                || (self.seq == 18_446_744_073_709_551_615 || (self.all_held() || self.room() < need)))
+    }
+
+    /// The blocks in turn that nobody owns and that may have data, or not.
+    #[total]
+    fn choose(&self, flag: bool, need: usize, found: &mut Vec<u32>)
+        requires { Sane self.now }
+        ensures { found.new ≡ found.old ++ taken flag (need - length found.old) self.now }
+    {
+        let count = self.owners.len() as u32;
+        let from = if self.next < count { self.next } else { 0 };
+        let mut left = count;
+        let mut block = from;
+        while left > 0 && found.len() < need {
+            if self.owners[block as usize].is_none() && self.full[block as usize] == flag {
+                found.push(block);
+            }
+            block = if block + 1 < count { block + 1 } else { 0 };
+            left -= 1;
+        }
+    }
+
+    /// Gives up the stored records that weren't used for the longest time, until there is an entry and so many blocks.
+    #[total]
+    fn make_room(&mut self, need: u64)
+        requires { Sane self.old }
+        ensures { self.new ≡ evicted 512 need self.old }
+        ensures sane { Sane self.new }
+    {
+        let mut left = ENTRIES;
+        while left > 0 && !(self.first_empty().is_some() && need <= self.free_blocks()) {
+            if let Some(entry) = self.oldest() {
+                self.vacate(entry, true);
+            }
+            left -= 1;
+        }
+    }
+
+    /// `reserve`: room for a new record. It gives up the stored records that weren't used for the longest time, but
+    /// only if the new one fits then. `replaces` has the records to drop once this one is there.
+    #[total]
+    pub fn reserve(&mut self, meta: Meta, slot: u32, replaces: Vec<u64>) -> bool
+        requires { Sane self.old }
+        ensures { self.new ≡ reserved meta slot replaces self.old }
+        ensures says { result ≡ not (refuses meta self.old) }
+        ensures sane { Sane self.new }
+        ensures safe { (disk : Disk) → Safe self.old disk → Safe self.new disk }
+    {
+        if self.refuses(&meta) {
+            return false;
+        }
+        self.hold(meta, slot, replaces);
+        true
+    }
+
+    #[total]
+    fn hold(&mut self, meta: Meta, slot: u32, replaces: Vec<u64>)
+        requires { Sane self.old }
+        requires fits { refuses meta self.old ≡ false }
+        ensures { self.new ≡ reserved meta slot replaces self.old }
+    {
+        let need = needed(meta.bytes);
+        self.make_room(need);
+        let Some(entry) = self.first_empty() else {
+            return;
+        };
+        let mut blocks = Vec::new();
+        self.choose(true, need as usize, &mut blocks);
+        self.choose(false, need as usize, &mut blocks);
+        give(&mut self.owners, entry, &blocks);
+        self.next = after_last(&blocks, self.next, self.owners.len() as u32);
+        self.seq += 1;
+        let what = Record { meta: Meta { seq: self.seq, ..meta }, blocks, sums: Vec::new() };
+        self.places[entry as usize] = Place::Held(Job { what, slot, replaces });
+    }
+}

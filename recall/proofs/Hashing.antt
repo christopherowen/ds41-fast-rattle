@@ -1,0 +1,92 @@
+-- Hashes of the start of a list, from the hashes of its pieces.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Hashing ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.recall.specs.Hashes use chain_from, chain_of, common, hash, mix, seed
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use
+    drop, drop_of_length-le, get_elem?, length, length-drop, take, take-append-drop, take-take, drop-drop, take-add
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+the : (A : Type 0) → A → A
+the _ it = it
+
+pub hash-append : (before : ℕ) (one other : List ℕ) → hash before (one ++ other) ≡ hash (hash before one) other
+hash-append _ [] _ = refl
+hash-append before (token ∷ one) other = hash-append (mix before token) one other
+
+pub chain-length : (steps before : ℕ) (tokens : List ℕ) → length (chain_from steps before tokens) ≡ steps
+chain-length zero _ _ = refl
+chain-length (suc steps) before tokens =
+    omega only (chain-length steps (hash before (take 128 tokens)) (drop 128 tokens))
+
+pub chain-step : (before : ℕ) (tokens : List ℕ) → 128 ≤ length tokens
+    → chain_from (length tokens / 128) before tokens
+      ≡ hash before (take 128 tokens)
+        ∷ chain_from (length (drop 128 tokens) / 128) (hash before (take 128 tokens)) (drop 128 tokens)
+chain-step before tokens long =
+    let count : length tokens / 128 ≡ suc (length (drop 128 tokens) / 128) =
+        omega only (length-drop 128 tokens, long) in
+    ap (λ n. chain_from n before tokens) count
+
+pub chain-ends : (before : ℕ) (tokens : List ℕ) → length tokens < 128 → chain_from (length tokens / 128) before tokens
+    ≡ []
+chain-ends before tokens short =
+    let count : length tokens / 128 ≡ 0 = omega only short in
+    ap (λ n. chain_from n before tokens) count
+
+-- The hash at a place is that of all tokens up to there.
+pub chain-at : (steps before at : ℕ) (tokens : List ℕ) → at < steps → get_elem? (chain_from steps before tokens) at
+    ≡ some (hash before (take ((at + 1) * 128) tokens))
+chain-at zero _ _ _ never = absurd (omega only never)
+chain-at (suc steps) before zero tokens _ = refl
+chain-at (suc steps) before (suc at) tokens more =
+    let count : (suc at + 1) * 128 ≡ 128 + (at + 1) * 128 = omega only in
+    chain-at steps (hash before (take 128 tokens)) at (drop 128 tokens) (omega only more)
+      ∙ ap some (sym (hash-append before (take 128 tokens) (take ((at + 1) * 128) (drop 128 tokens)))
+        ∙ ap (hash before) (sym (take-add 128 ((at + 1) * 128) tokens) ∙ ap (λ n. take n tokens) (sym count)))
+
+-- What is left of the first `count` tokens after some of them.
+pub hash-rest : (from count : ℕ) (tokens : List ℕ) → from ≤ count
+    → hash (hash seed (take from tokens)) (drop from (take count tokens)) ≡ hash seed (take count tokens)
+hash-rest from count tokens fits =
+    let same : take from (take count tokens) ≡ take from tokens = take-less from count tokens fits in
+    ap (λ l. hash (hash seed l) (drop from (take count tokens))) (sym same)
+      ∙ sym (hash-append seed (take from (take count tokens)) (drop from (take count tokens)))
+      ∙ ap (hash seed) (take-append-drop from (take count tokens))
+  where
+    take-less : (from count : ℕ) (tokens : List ℕ) → from ≤ count → take from (take count tokens) ≡ take from tokens
+    take-less from count tokens fits =
+        take-take from count tokens ∙ ap (λ n. take n tokens) (grind only fits)
+
+pub common-step : (at : ℕ) (one other : List ℕ) {x : ℕ} → get_elem? one at ≡ some x → get_elem? other at ≡ some x
+    → common (drop at one) (drop at other) ≡ suc (common (drop (at + 1) one) (drop (at + 1) other))
+common-step at one other {x} here there =
+    ap (λ l. common l (drop at other)) (drop_next one at here) ∙ ap (common (x ∷ drop (at + 1) one))
+        (drop_next other at there)
+      ∙ (the (cond (eqb x x) (suc (common (drop (at + 1) one) (drop (at + 1) other))) 0
+        ≡ suc (common (drop (at + 1) one) (drop (at + 1) other))) (grind only))
+
+-- Where the hashes stop being the same.
+common-none : (one : List ℕ) → common one [] ≡ 0
+common-none [] = refl
+common-none (_ ∷ _) = refl
+
+pub common-ends : (at : ℕ) (one other : List ℕ) → (length one ≤ at) ⊎ (length other ≤ at)
+    → common (drop at one) (drop at other) ≡ 0
+common-ends at one other (inl past) = ap (λ l. common l (drop at other)) (drop_of_length-le one past)
+common-ends at one other (inr past) =
+    ap (common (drop at one)) (drop_of_length-le other past) ∙ common-none (drop at one)
+
+pub common-differs : (at : ℕ) (one other : List ℕ) {x y : ℕ} → get_elem? one at ≡ some x → get_elem? other at ≡ some y
+    → x ≢ y → common (drop at one) (drop at other) ≡ 0
+common-differs at one other {x} {y} here there differ =
+    ap (λ l. common l (drop at other)) (drop_next one at here) ∙ ap (common (x ∷ drop (at + 1) one))
+        (drop_next other at there)
+      ∙ (the (cond (eqb x y) (suc (common (drop (at + 1) one) (drop (at + 1) other))) 0 ≡ 0) (grind only differ))

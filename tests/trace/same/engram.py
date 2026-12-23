@@ -21,11 +21,14 @@ def table(l):
     """The arguments of a product in fp8 without those that are for other users of the kernel, which are all 0."""
     codes, scales, weight, scale, out, rows, columns, width, *rest = l.arguments
     from_row, _, width_2, stride, _, out_stride = rest[:6]
-    assert (width, width_2, stride, out_stride) == (str(LOOKED), str(LOOKED), str(LOOKED), columns), l.arguments
+    # The index's queries are made with the same kernel, and they are narrower.
+    looked, made = (1280, 4096) if '.indexer.' in weight else (LOOKED, MADE)
+    assert (width, width_2, stride, out_stride) == (*[str(looked)] * 3, columns), l.arguments
     assert set(rest[1:2] + rest[4:5] + rest[6:]) == {'0'}, l.arguments
     m, n = int(rows), int(columns)
-    given = [codes, m * LOOKED // 16, scales, m * GROUPS, weight, MADE * LOOKED // 16, scale, MADE * LOOKED // 1024]
-    return given, m * n * 2, [out], [rows, columns, width, from_row, 0, width, width, 0, columns, 0, 0]
+    groups = looked // 32
+    given = [codes, m * looked // 16, scales, m * groups, weight, made * looked // 16, scale, made * looked // 1024]
+    return given, m * n * 2, [out], [rows, columns, groups, from_row, 0, groups, groups, 0, columns, 0, 0]
 
 @same.launch('rt_linear_mxfp8_mma_tiled_kernel')
 def coded_tiles(l):

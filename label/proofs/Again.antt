@@ -1,0 +1,111 @@
+-- What was written is read again.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Again ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.label.crate.proofs.Lengths use cut, length-bytes, length-padded, length-sums
+from Rattle.label.specs use padded, time_words, zeros
+from Rattle.label.specs.Entry use IsRecord, entry_words, meta_words, read_meta, read_sums, sums_words, take_apart
+from Rattle.label.specs.Tables use AreTimes, live_of, lives_of, no_live, read_slot, read_slots, slot_words, slots_words
+from Rattle.shelf.types use Empty, Held, Meta, Place, Record, Snap, Stored, Sum
+from Rattle.wire.specs use AreWords, bytes, wide, wide_words
+from RattleGenerated.Prelude use cond
+from native.Bits use bit_xor-lt-two-pow
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub whole : (number : ℕ) → number % 4294967296 + 4294967296 * (number / 4294967296) ≡ number
+whole number = omega
+
+-- ## An entry
+
+pub sums-again : (sums : List Sum) (rest : List ℕ) → read_sums (length sums) (sums_words sums ++ rest) ≡ sums
+sums-again [] _ = refl
+sums-again (sum ∷ sums) rest = grind (sums-again sums rest)
+
+-- To show something of each checkpoint, show it of those with four and three positions.
+each-snap : (Holds : Snap → Type 0)
+    → ((layers taps a b c d e f g x y z : ℕ) → Holds (record {
+        layers = layers; taps = taps; held = [ a, b, c, d ]; carry = [ e, f, g ];
+        drafter_layers = x; drafter_last = y; drafter_valid = z; }))
+    → (snap : Snap) → length snap.held ≡ 4 → length snap.carry ≡ 3 → Holds snap
+each-snap Holds all snap held carry =
+    let (a, b, c, d, held_is) = four snap.held held in
+    let (e, f, g, carry_is) = three snap.carry carry in
+    subst (λ held. Holds (record snap { held = held; })) (sym held_is)
+      (subst (λ carry. Holds (record snap { held = [ a, b, c, d ]; carry = carry; })) (sym carry_is)
+        (all snap.layers snap.taps a b c d e f g snap.drafter_layers snap.drafter_last snap.drafter_valid))
+  where
+    four : (list : List ℕ) → length list ≡ 4 → (a b c d : ℕ) × (list ≡ [ a, b, c, d ])
+    four [] long = absurd (grind only long)
+    four [ _ ] long = absurd (grind only long)
+    four [ _, _ ] long = absurd (grind only long)
+    four [ _, _, _ ] long = absurd (grind only long)
+    four [ a, b, c, d ] _ = (a, b, c, d, refl)
+    four (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) long = absurd (omega only long)
+    three : (list : List ℕ) → length list ≡ 3 → (a b c : ℕ) × (list ≡ [ a, b, c ])
+    three [] long = absurd (grind only long)
+    three [ _ ] long = absurd (grind only long)
+    three [ _, _ ] long = absurd (grind only long)
+    three [ a, b, c ] _ = (a, b, c, refl)
+    three (_ ∷ _ ∷ _ ∷ _ ∷ _) long = absurd (omega only long)
+
+pub entry-again : (what : Record) → IsRecord what → length what.blocks ≤ 1024 → length what.sums ≡ length what.blocks
+    → take_apart (entry_words what) ≡ what
+entry-again what is few same =
+    each-snap (λ snap. take_apart (entry_words (record what { meta = record what.meta { snap = snap; }; }))
+        ≡ record what { meta = record what.meta { snap = snap; }; })
+      each what.meta.snap is.held is.carry
+  where
+    later : List ℕ
+    later = padded 4096 (sums_words what.sums) ++ padded 3026 []
+    blocks-again : take (length what.blocks) (padded 1024 what.blocks ++ later) ≡ what.blocks
+    blocks-again =
+        ap (take (length what.blocks)) (append_assoc what.blocks (zeros (1024 - length what.blocks)) later)
+          ∙ (cut (length what.blocks) what.blocks (zeros (1024 - length what.blocks) ++ later) refl).0
+    sums : read_sums (cond (ltb (length what.blocks) 1024) (length what.blocks) 1024)
+        (drop 1024 (padded 1024 what.blocks ++ later)) ≡ what.sums
+    sums =
+        let count : cond (ltb (length what.blocks) 1024) (length what.blocks) 1024 ≡ length what.sums =
+            grind only (few, same) in
+        let rest = (cut 1024 (padded 1024 what.blocks) later (length-padded 1024 what.blocks few)).1 in
+        ap (λ n. read_sums n (drop 1024 (padded 1024 what.blocks ++ later))) count
+          ∙ ap (read_sums (length what.sums)) rest
+          ∙ ap (read_sums (length what.sums))
+              (append_assoc (sums_words what.sums) (zeros (4096 - length (sums_words what.sums))) (padded 3026 []))
+          ∙ sums-again what.sums (zeros (4096 - length (sums_words what.sums)) ++ padded 3026 [])
+    with_snap : Snap → Record
+    with_snap snap = record what { meta = record what.meta { snap = snap; }; }
+    each : (layers taps a b c d e f g x y z : ℕ) → take_apart (entry_words (with_snap (record {
+          layers = layers; taps = taps; held = [ a, b, c, d ]; carry = [ e, f, g ];
+          drafter_layers = x; drafter_last = y; drafter_valid = z; })))
+        ≡ with_snap (record {
+          layers = layers; taps = taps; held = [ a, b, c, d ]; carry = [ e, f, g ];
+          drafter_layers = x; drafter_last = y; drafter_valid = z; })
+    each layers taps a b c d e f g x y z =
+        grind only (blocks-again, sums, whole what.meta.uid, whole what.meta.tokens, whole what.meta.space,
+            whole what.meta.seq,
+          whole what.meta.created, whole what.meta.bytes, whole what.meta.start)
+
+-- ## Last uses
+
+pub slots-are : (places : List Place) → AreTimes places → AreWords (slots_words places)
+slots-are [] _ = grind
+slots-are (Empty ∷ rest) (_, are) = grind (slots-are rest are)
+slots-are (Held _ ∷ rest) (_, are) = grind (slots-are rest are)
+slots-are (Stored kept ∷ rest) ((small, early), are) =
+    let mixed = bit_xor-lt-two-pow 64 _ 6144127275271214163
+        (bit_xor-lt-two-pow 64 kept.what.meta.uid kept.last (omega only small) (omega only early)) (omega only) in
+    grind (slots-are rest are, small, early, mixed)
+
+pub slots-again : (places : List Place) → AreTimes places → read_slots (length places) (slots_words places)
+    ≡ lives_of places
+slots-again [] _ = refl
+slots-again (Empty ∷ rest) (_, are) = ap (no_live ∷◌) (slots-again rest are)
+slots-again (Held _ ∷ rest) (_, are) = ap (no_live ∷◌) (slots-again rest are)
+slots-again (Stored kept ∷ rest) ((_, early), are) =
+    grind (slots-again rest are, whole kept.what.meta.uid, whole kept.last,
+      whole (bit_xor (bit_xor kept.what.meta.uid kept.last) 6144127275271214163), early)

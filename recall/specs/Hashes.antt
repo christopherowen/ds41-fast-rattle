@@ -1,0 +1,36 @@
+-- Hashes of tokens.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌+◌
+from native.Bool use eqb
+from native.List use drop, length, take
+from RattleGenerated.Prelude use cond
+from std.List use List, [], ◌∷◌
+
+abbrev pub seed : ℕ
+seed = 11400714819323198485
+
+abbrev pub fold : ℕ → ℕ
+fold mixed = bit_xor mixed (mixed / 4294967296)
+
+abbrev pub mix : (hash token : ℕ) → ℕ
+mix hash token = fold (bit_xor hash token * 15485907386658061715 % 18446744073709551616)
+
+abbrev pub hash : (before : ℕ) → (tokens : List ℕ) → ℕ
+hash before [] = before
+hash before (token ∷ rest) = hash (mix before token) rest
+
+abbrev pub chain_from : (steps before : ℕ) → (tokens : List ℕ) → List ℕ
+chain_from zero _ _ = []
+chain_from (suc steps) before tokens =
+    let now = hash before (take 128 tokens) in
+    now ∷ chain_from steps now (drop 128 tokens)
+
+-- One hash for each whole 128 tokens.
+abbrev pub chain_of : List ℕ → List ℕ
+chain_of tokens = chain_from (length tokens / 128) seed tokens
+
+-- How many are the same from the start on.
+abbrev pub common : List ℕ → List ℕ → ℕ
+common [] _ = 0
+common (_ ∷ _) [] = 0
+common (first ∷ one) (second ∷ other) = cond (eqb first second) (suc (common one other)) 0

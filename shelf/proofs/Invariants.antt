@@ -1,0 +1,261 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.shelf.crate.given as given
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.shelf.specs.Calls use
+    Below, aged, aged_names, all_held, blocks_of, cancelled, chosen, empty_at, evicted, free_blocks, freed, given,
+    held_lives, is_named, after_last, listed, needed, oldest, place_at, retained, room, stored, stored_lives, taken,
+    turn
+from Rattle.shelf.crate.proofs.Loading use Loads
+from Rattle.shelf.specs.Load use are_free, earlier, first_marks, is_in, is_numbered, many, newest, placed, ranked
+from Rattle.shelf.specs.Sane use Sane
+from Rattle.shelf.specs.Steps use
+    all_dropped, all_full, all_marks, any_cleared, emptied, filled, found_waste, stale_at, synced, unsynced, waiting,
+    waste
+from Rattle.shelf.types use Behind, Empty
+from RattleGenerated.Prelude use cond
+from native.List use drop, get_elem?, length, take
+from std.Bool use false, true, ◌&&◌
+from std.List use List, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+abbrev pub impl-Shelf-find {𝓁} : given.impl-Shelf-find-given {𝓁, _}
+impl-Shelf-find = record {
+  loop-place = λ now.
+      (stored now.uid now.entry now.place-iterator ≡ stored now.uid 0 now.self.now.places)
+      × (now.entry + length now.place-iterator ≡ length now.self.now.places);
+}
+
+abbrev pub calls-free {𝓁} : given.calls-free-given {𝓁, _}
+calls-free = record {
+  loop-block = λ now.
+      (freed now.block-iterator now.owners.old ≡ freed now.blocks.now now.owners-initial.old)
+      × Below (length now.owners.old) now.block-iterator;
+}
+
+abbrev pub calls-impl-Shelf-expire {𝓁} : given.calls-impl-Shelf-expire-given {𝓁, _}
+calls-impl-Shelf-expire = record {
+  loop-entry = λ now.
+      (aged (512 - now.entry) now.entry now.now now.self.old ≡ aged 512 0 now.now now.self-initial.old)
+      × (now.names ++ aged_names now.self.old.ttl now.now (drop now.entry now.self.old.places)
+        ≡ aged_names now.self-initial.old.ttl now.now now.self-initial.old.places)
+      × (now.entry ≤ 512) × Sane now.self.old;
+  loop-entry-measure = λ now. 512 - now.entry;
+}
+
+abbrev pub calls-impl-Shelf-retain {𝓁} : given.calls-impl-Shelf-retain-given {𝓁, _}
+calls-impl-Shelf-retain = record {
+  loop-entry = λ now.
+      (retained (512 - now.entry) now.entry now.list.now now.self.old
+          ≡ retained 512 0 now.list.now now.self-initial.old)
+      × (now.entry ≤ 512) × Sane now.self.old;
+  loop-entry-measure = λ now. 512 - now.entry;
+}
+
+abbrev pub calls-impl-Shelf-live {𝓁} : given.calls-impl-Shelf-live-given {𝓁, _}
+calls-impl-Shelf-live = record {
+  loop-place = λ now. now.list ++ stored_lives now.place-iterator ≡ stored_lives now.self.now.places;
+  loop-place-2 = λ now.
+      now.list ++ held_lives now.now now.place-iterator ≡ stored_lives now.self.now.places
+          ++ held_lives now.now now.self.now.places;
+}
+
+abbrev pub calls-listed {𝓁} : given.calls-listed-given {𝓁, _}
+calls-listed = record { loop-live = λ now. listed now.uid now.live-iterator now.found
+    ≡ listed now.uid now.list.now none; }
+
+abbrev pub jobs-impl-Shelf-cancel {𝓁} : given.jobs-impl-Shelf-cancel-given {𝓁, _}
+jobs-impl-Shelf-cancel = record {
+  loop-entry = λ now.
+      (cancelled (512 - now.entry) now.entry now.slot now.self.old ≡ cancelled 512 0 now.slot now.self-initial.old)
+      × (now.self.old.doing ≡ now.self-initial.old.doing) × (now.entry ≤ 512) × Sane now.self.old;
+  loop-entry-measure = λ now. 512 - now.entry;
+}
+
+abbrev pub jobs-impl-Shelf-is_named {𝓁} : given.jobs-impl-Shelf-is_named-given {𝓁, _}
+jobs-impl-Shelf-is_named = record {
+  loop-place = λ now. is_named now.uid now.place-iterator ≡ is_named now.uid now.self.now.places;
+}
+
+abbrev pub jobs-impl-Shelf-all_held {𝓁} : given.jobs-impl-Shelf-all_held-given {𝓁, _}
+jobs-impl-Shelf-all_held = record { loop-place = λ now. all_held now.place-iterator ≡ all_held now.self.now.places; }
+
+abbrev pub jobs-impl-Shelf-first_empty {𝓁} : given.jobs-impl-Shelf-first_empty-given {𝓁, _}
+jobs-impl-Shelf-first_empty = record {
+  loop-place = λ now.
+      (empty_at now.entry now.place-iterator ≡ empty_at 0 now.self.now.places)
+      × (now.entry + length now.place-iterator ≡ length now.self.now.places);
+}
+
+abbrev pub jobs-impl-Shelf-room {𝓁} : given.jobs-impl-Shelf-room-given {𝓁, _}
+jobs-impl-Shelf-room = record {
+  loop-owner = λ now.
+      (now.count + room now.self.now.places now.owner-iterator ≡ room now.self.now.places now.self.now.owners)
+      × (now.count + length now.owner-iterator ≤ length now.self.now.owners);
+}
+
+abbrev pub jobs-impl-Shelf-free_blocks {𝓁} : given.jobs-impl-Shelf-free_blocks-given {𝓁, _}
+jobs-impl-Shelf-free_blocks = record {
+  loop-owner = λ now.
+      (now.count + free_blocks now.owner-iterator ≡ free_blocks now.self.now.owners)
+      × (now.count + length now.owner-iterator ≤ length now.self.now.owners);
+}
+
+abbrev pub jobs-impl-Shelf-oldest {𝓁} : given.jobs-impl-Shelf-oldest-given {𝓁, _}
+jobs-impl-Shelf-oldest = record {
+  loop-place = λ now.
+      (oldest now.entry now.place-iterator now.best now.least ≡ oldest 0 now.self.now.places none 0)
+      × (now.entry + length now.place-iterator ≡ length now.self.now.places);
+}
+
+abbrev pub jobs-impl-Shelf-choose {𝓁} : given.jobs-impl-Shelf-choose-given {𝓁, _}
+jobs-impl-Shelf-choose = record {
+  loop-left = λ now.
+      (now.found.old ++ take (now.need - length now.found.old)
+          (chosen now.flag (turn now.left now.block now.count) now.self.now)
+        ≡ now.found-initial.old ++ taken now.flag (now.need - length now.found-initial.old) now.self.now)
+      × (now.left ≡ 0 ⊎ now.block < now.count);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub steps-impl-Shelf-waiting {𝓁} : given.steps-impl-Shelf-waiting-given {𝓁, _}
+steps-impl-Shelf-waiting = record {
+  loop-place = λ now.
+      (waiting now.entry now.place-iterator now.best now.least ≡ waiting 0 now.self.now.places none 0)
+      × (now.entry + length now.place-iterator ≡ length now.self.now.places);
+}
+
+abbrev pub steps-impl-Shelf-stale {𝓁} : given.steps-impl-Shelf-stale-given {𝓁, _}
+steps-impl-Shelf-stale = record {
+  loop-mark = λ now.
+      (stale_at now.entry now.mark-iterator ≡ stale_at 0 now.self.now.marks)
+      × (now.entry + length now.mark-iterator ≡ length now.self.now.marks);
+}
+
+abbrev pub steps-impl-Shelf-any_cleared {𝓁} : given.steps-impl-Shelf-any_cleared-given {𝓁, _}
+steps-impl-Shelf-any_cleared =
+    record { loop-mark = λ now. any_cleared now.mark-iterator ≡ any_cleared now.self.now.marks; }
+
+abbrev pub steps-impl-Shelf-waste {𝓁} : given.steps-impl-Shelf-waste-given {𝓁, _}
+steps-impl-Shelf-waste = record {
+  loop-block = λ now.
+      waste (length now.self.now.owners - now.block) now.block now.self.now.owners now.self.now.full
+          ≡ found_waste now.self.now;
+  loop-block-measure = λ now. length now.self.owners - now.block;
+}
+
+abbrev pub jobs-give {𝓁} : given.jobs-give-given {𝓁, _}
+jobs-give = record {
+  loop-block = λ now.
+      (given now.entry now.index now.block-iterator now.owners.old
+          ≡ given now.entry 0 now.blocks.now now.owners-initial.old)
+      × (now.index + length now.block-iterator ≡ length now.blocks.now)
+          × Below (length now.owners.old) now.block-iterator;
+}
+
+abbrev pub jobs-after_last {𝓁} : given.jobs-after_last-given {𝓁, _}
+jobs-after_last = record {
+  loop-block = λ now.
+      (after_last now.block-iterator now.next now.count ≡ after_last now.blocks.now now.next-initial now.count)
+      × Below now.count now.block-iterator;
+}
+
+abbrev pub jobs-impl-Shelf-make_room {𝓁} : given.jobs-impl-Shelf-make_room-given {𝓁, _}
+jobs-impl-Shelf-make_room = record {
+  loop-left = λ now.
+      (evicted now.left now.need now.self.old ≡ evicted 512 now.need now.self-initial.old) × (now.left ≤ 512)
+          × Sane now.self.old;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub steps-fill {𝓁} : given.steps-fill-given {𝓁, _}
+steps-fill = record {
+  loop-block = λ now.
+      (filled now.block-iterator now.full.old ≡ filled now.blocks.now now.full-initial.old)
+      × ((now.all && all_full now.block-iterator now.full.old) ≡ all_full now.blocks.now now.full-initial.old)
+      × Below (length now.full.old) now.block-iterator;
+}
+
+abbrev pub steps-empty {𝓁} : given.steps-empty-given {𝓁, _}
+steps-empty = record {
+  loop-block = λ now.
+      (emptied now.block-iterator now.full.old ≡ emptied now.blocks.now now.full-initial.old)
+      × Below (length now.full.old) now.block-iterator;
+}
+
+abbrev pub steps-turn {𝓁} : given.steps-turn-given {𝓁, _}
+steps-turn = record {
+  loop-entry = λ now.
+      (all_marks (cond now.worked synced unsynced) (512 - now.entry) now.entry now.marks.old
+        ≡ all_marks (cond now.worked synced unsynced) 512 0 now.marks-initial.old)
+      × (now.entry ≤ 512) × (length now.marks.old ≡ 512);
+  loop-entry-measure = λ now. 512 - now.entry;
+}
+
+abbrev pub steps-impl-Shelf-forget_all {𝓁} : given.steps-impl-Shelf-forget_all-given {𝓁, _}
+steps-impl-Shelf-forget_all = record {
+  loop-uid = λ now.
+      (all_dropped now.uid-iterator now.but now.self.old ≡ all_dropped now.uids.now now.but now.self-initial.old)
+          × Sane now.self.old;
+}
+
+abbrev pub load-load {𝓁} : given.load-load-given {𝓁, _}
+load-load = record {
+  loop-left = λ now.
+      (placed now.left now.found now.usage.now now.shelf ≡ placed 512 now.found-initial now.usage.now now.shelf-initial)
+      × (now.left ≤ 512) × Loads now.found now.shelf × (length now.found ≡ 512);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub load-open {𝓁} : given.load-open-given {𝓁, _}
+load-open = record {
+  loop-left = λ now. now.places ++ many now.left Empty ≡ many 512 Empty;
+  loop-left-measure = λ now. now.left;
+  loop-one = λ now. now.marks ++ first_marks now.one-iterator ≡ first_marks now.found.now;
+  loop-left-2 = λ now. now.owners ++ many now.left none ≡ many now.blocks none;
+  loop-left-2-measure = λ now. now.left;
+}
+
+abbrev pub load-all_full {𝓁} : given.load-all_full-given {𝓁, _}
+load-all_full = record {
+  loop-left = λ now. now.full ++ many now.left true ≡ many now.blocks true;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub load-newest {𝓁} : given.load-newest-given {𝓁, _}
+load-newest = record {
+  loop-one = λ now.
+      (newest now.entry now.one-iterator now.best now.most ≡ newest 0 now.found.now none 0)
+      × (now.entry + length now.one-iterator ≡ length now.found.now);
+}
+
+abbrev pub load-is_in {𝓁} : given.load-is_in-given {𝓁, _}
+load-is_in = record { loop-one = λ now. is_in now.block now.one-iterator ≡ is_in now.block now.blocks.now; }
+
+abbrev pub load-are_free {𝓁} : given.load-are_free-given {𝓁, _}
+load-are_free = record {
+  loop-rest = λ now. are_free now.rest.now now.owners.now ≡ are_free now.blocks.now now.owners.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub load-impl-Shelf-is_numbered {𝓁} : given.load-impl-Shelf-is_numbered-given {𝓁, _}
+load-impl-Shelf-is_numbered = record {
+  loop-place = λ now. is_numbered now.seq now.place-iterator ≡ is_numbered now.seq now.self.now.places;
+}
+
+abbrev pub load-impl-Shelf-earlier {𝓁} : given.load-impl-Shelf-earlier-given {𝓁, _}
+load-impl-Shelf-earlier = record {
+  loop-place = λ now.
+      (now.count + earlier now.last now.seq now.place-iterator ≡ earlier now.last now.seq now.self.now.places)
+      × (now.count + length now.place-iterator ≤ 512);
+}
+
+abbrev pub load-impl-Shelf-rank {𝓁} : given.load-impl-Shelf-rank-given {𝓁, _}
+load-impl-Shelf-rank = record {
+  loop-entry = λ now.
+      (ranked (512 - now.entry) now.entry now.self.old ≡ ranked 512 0 now.self-initial.old) × (now.entry ≤ 512)
+          × Sane now.self.old;
+  loop-entry-measure = λ now. 512 - now.entry;
+}
