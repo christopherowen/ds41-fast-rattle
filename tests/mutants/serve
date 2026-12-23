@@ -176,15 +176,15 @@ Answer { id: job.id, tokens: step.tokens, reason: step.reason }
 =>
 Answer { id: 0, tokens: step.tokens, reason: step.reason }
 ----
-answers.push(engine.take_part(&parts[at], given[at].as_slice(), keep));
+engine.take_part(&parts[at], given[at].as_slice(), &[], keep);
 =>
-answers.push(engine.take_part(&parts[at], given[0].as_slice(), keep));
+engine.take_part(&parts[at], given[0].as_slice(), &[], keep);
 ----
         while at < parts.len() {
-            answers
+            let (answer, _)
 =>
         while at + 1 < parts.len() {
-            answers
+            let (answer, _)
 ----
 if one.len() < count || other.len() < count {
 =>
@@ -284,9 +284,9 @@ self.submit(job.id, prompt, job.end - job.prompt, job.stop, &[])
 =>
             if false {
 ----
-tokens: Vec::new(), reason: Some(Reason::Fault) };
+tokens: Vec::new(), reason: Some(Reason::Fault) }, None);
 =>
-tokens: Vec::new(), reason: None };
+tokens: Vec::new(), reason: None }, None);
 ----
             self.fail(part.slot, step.tokens.as_slice());
 =>
@@ -296,9 +296,9 @@ tokens: Vec::new(), reason: None };
 =>
             self.fail(part.slot, &[]);
 ----
-tokens: step.tokens, reason: Some(Reason::Fault) };
+tokens: step.tokens, reason: Some(Reason::Fault) }, None);
 =>
-tokens: Vec::new(), reason: Some(Reason::Fault) };
+tokens: Vec::new(), reason: Some(Reason::Fault) }, None);
 ----
         if let Some(Reason::Fault) = step.reason {
 =>
@@ -354,3 +354,104 @@ Some(Job { id, prompt: text.len() as u32, end, stop })
 =>
         self.memory.evict(slot);
         false
+----
+                if !self.memory.is_parked(left) {
+                    return Some(left);
+                }
+
+=>
+                return Some(left);
+
+----
+            if let None = self.jobs[left as usize] {
+=>
+            if let Some(_) = self.jobs[left as usize] {
+----
+if so_far.forks.len() >= BRANCHES || 
+=>
+if so_far.forks.len() > BRANCHES || 
+----
+        so_far.slot = slot;
+
+=>
+        so_far.slot = slot + 1;
+
+----
+        so_far.taken += fork_pages(part.from, rows);
+
+=>
+
+----
+if so_far.forks.len() == 0 { AFTER } else { 0 }
+=>
+if so_far.forks.len() == 0 { AFTER } else { 1 }
+----
+if so_far.forks.len() == 0 { AFTER } else { 0 }
+=>
+if so_far.forks.len() == 0 { AFTER + 1 } else { 0 }
+----
+(end - from - 2) as usize
+=>
+(end - from - 1) as usize
+----
+let rows = from + (1 + count as u32);
+=>
+let rows = from + count as u32;
+----
+part.from, rows, so_far.taken)
+=>
+part.from, rows, 0)
+----
+one.depth < DEPTHS && 
+=>
+one.depth <= DEPTHS && 
+----
+one.token != part.drafts[depth]
+
+=>
+true
+
+----
+
+        && !is_tried(forks, one.depth, one.token)
+=>
+
+----
+if forks[at].depth == depth && first_of(&forks[at]) == token {
+=>
+if forks[at].depth == depth {
+----
+        if part.tokens.len() != 1 {
+            return Vec::new();
+        }
+
+=>
+
+----
+kept: (step.tokens.len() - step.rows) as u32
+=>
+kept: step.tokens.len() as u32
+----
+kept: (step.tokens.len() - step.rows) as u32
+=>
+kept: step.rows as u32
+----
+Some(slot) => Some(Won { slot, kept
+=>
+Some(_) => Some(Won { slot: part.slot, kept
+----
+engine.take_part(&parts[0], given, branches.as_slice(), keep)
+=>
+engine.take_part(&parts[0], given, &[], keep)
+----
+given.extend_from_copies(forked[at].as_slice());
+=>
+given.extend_from_copies(forked[0].as_slice());
+----
+depth: fork.depth as usize, token: first_of(fork)
+=>
+depth: 0, token: first_of(fork)
+----
+(engine, answer, won)
+=>
+(engine, answer, None)

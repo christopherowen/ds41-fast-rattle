@@ -1,10 +1,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Begin
+pub mod Branched
+pub mod Branching
 pub mod Cancel
 pub mod Evict
 pub mod Exact
 pub mod Fail
+pub mod Forks
 pub mod Goals
 pub mod Lists
 pub mod Part

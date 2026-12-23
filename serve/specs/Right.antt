@@ -1,7 +1,7 @@
 -- What a request gets is what the model says. Start at `Right`. `Ran` is what is assumed of the GPU.
 
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
-from Rattle.accept.specs use Follows, Model, run
+from Rattle.accept.specs use Follows, Model, healthy, run
 from Rattle.admit.specs.Memory use tokens_in
 from Rattle.pool.specs.Cells use Cells, Reads, Rows, page_of
 from Rattle.pool.specs.Slots use entries_of
@@ -55,12 +55,6 @@ abbrev pub Partly : (tables : List (List ℕ)) → Part → (before after : Cell
 Partly tables part before after = (page entry : ℕ)
     → ((source i : ℕ) → Writes part source i → page_of tables part.slot source i ≡ page → i % 64 ≡ entry → ⊥)
     → after page entry ≡ before page entry
-
--- How many rows have numbers until the first one that hasn't.
-abbrev pub healthy : (given : List (Option ℕ)) → ℕ
-healthy [] = 0
-healthy (None ∷ _) = 0
-healthy (Some _ ∷ rest) = suc (healthy rest)
 
 -- So many rows of a part are good. The first thing that is given for it speaks for all of its tokens, and each other one
 -- for a draft.

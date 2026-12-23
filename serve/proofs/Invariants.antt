@@ -1,10 +1,12 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.pool.specs.Lent use Spare
 from Rattle.serve.crate.given use
-    append-given, copy_of-given, impl-Engine-new-given, impl-Engine-plan-given, impl-Engine-sensible-given,
-    impl-Pass-take-given, starts_same-given
+    append-given, branches_of-given, copy_of-given, impl-Engine-idle_before-given, impl-Engine-new-given, impl-Engine-plan-given,
+    impl-Engine-sensible-given, impl-Pass-forks-given, impl-Pass-take-given, is_tried-given, starts_same-given
 from Rattle.serve.crate.proofs.Steps use Passing
 from Rattle.serve.specs use parts_of, sensible, starts_same as is_same_start
+from Rattle.serve.specs.Forks use branches_of as branches_from, idle_before, is_tried as is_among, none_yet, try_all
 from RattleGenerated.Prelude use None, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
 from native.List use drop, get_or, length, take
 from std.List use [], ◌++◌
@@ -58,4 +60,38 @@ abbrev pub append {𝓁} : append-given {𝓁, _}
 append = record {
   loop-at = λ now. (now.at ≤ length now.more.now) × (now.text.old ≡ now.args.text.old ++ take now.at now.more.now);
   loop-at-measure = λ now. length now.more - now.at;
+}
+
+abbrev pub impl-Engine-idle_before {𝓁} : impl-Engine-idle_before-given {𝓁, _}
+impl-Engine-idle_before = record {
+  loop-left = λ now. (now.left ≤ now.slot) × (idle_before now.self.now now.slot ≡ idle_before now.self.now now.left);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub impl-Pass-forks {𝓁} : impl-Pass-forks-given {𝓁, _}
+impl-Pass-forks = record {
+  loop-at = λ now.
+      let engine = now.self.now.engine in
+      (now.at ≤ length now.others.now) × (now.so_far.slot ≤ engine.memory.count)
+      × (try_all engine now.part.now now.job.end (none_yet engine) now.others.now
+        ≡ try_all engine now.part.now now.job.end now.so_far (drop now.at now.others.now))
+      × (0 < length now.so_far.forks → Spare engine.memory.slots.pool.free engine.memory.slots.pool.tables);
+  loop-at-measure = λ now. length now.others - now.at;
+}
+
+abbrev pub is_tried {𝓁} : is_tried-given {𝓁, _}
+is_tried = record {
+  loop-at = λ now.
+      (now.at ≤ length now.forks.now)
+      × (is_among now.depth now.token now.forks.now ≡ is_among now.depth now.token (drop now.at now.forks.now));
+  loop-at-measure = λ now. length now.forks - now.at;
+}
+
+abbrev pub branches_of {𝓁} : branches_of-given {𝓁, _}
+branches_of = record {
+  loop-at = λ now.
+      (now.at ≤ length now.forks.now)
+      × (branches_from 0 now.forks.now now.forked.now
+        ≡ now.branches ++ branches_from now.at (drop now.at now.forks.now) now.forked.now);
+  loop-at-measure = λ now. length now.forks - now.at;
 }

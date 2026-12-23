@@ -14,17 +14,26 @@
 ghost {
     from Rattle.serve.specs use
         Beside, Cancelled, Failed, IsPart, Passed, Planned, Refused, Restarted, Runs_on, Sane, Submitted, Took, held_by, is_bad,
-        job_of, part_of, parts_of, sensible, shares, starts_same, text_of, work
+        job_of, on_branch, part_of, parts_of, sensible, shares, starts_same, text_of, work
+};
+ghost {
+    from Rattle.serve.specs.Forks use
+        Apart_forks, Forked, Joined, Ran_with, branches_of, chosen, copies_of, first_token, forks_of, idle_before, is_tried, may_try,
+        try_one, won_of
 };
 ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Says };
 ghost { from Rattle.accept.specs use Model, run };
+ghost { from Rattle.accept.specs.Along use given_on };
 ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
+ghost { from Rattle.pool.specs.Lent use Spare };
 ghost { from native.List use drop, get_elem?, get_or, length, take };
+ghost { from std.List use [] };
 ghost { from std.Logic use ◌≢◌ };
 
-use accept::{accept, Reason, Stop};
+use accept::{accept, Branch, Reason, Stop};
 use admit::{Admitted, Memory, Start};
+use pool::{Copied, fork_pages};
 use std::vec::Vec;
 
 /// A request that runs.
@@ -65,6 +74,51 @@ pub struct Answer {
     pub tokens: Vec<u32>,
     /// Why its text ends here, if it does.
     pub reason: Option<Reason>,
+}
+
+/// Another token to try in place of the draft after `depth` others, and what may follow it.
+#[derive(Drop)]
+pub struct Try {
+    pub depth: u32,
+    pub token: u32,
+    pub drafts: Vec<u32>,
+}
+
+/// A branch of the request that runs, for one pass. Its slot and its pages stay free for all others.
+#[derive(Drop)]
+pub struct Fork {
+    /// What the GPU runs for it: the token that is tried, and its drafts.
+    pub part: Part,
+    /// How many drafts of the request come before it.
+    pub depth: u32,
+    /// The pages of its four tables. The first ones are those of the slot that it comes from.
+    pub tables: Vec<Vec<u32>>,
+    /// The pages to copy before the pass.
+    pub copies: Vec<Copied>,
+}
+
+/// The branch that the text goes on with. The slot takes its first `kept` rows.
+#[derive(Copy, Clone)]
+pub struct Won {
+    pub slot: u32,
+    pub kept: u32,
+}
+
+/// The most branches of a pass. `kMaxForkBranches`.
+pub const BRANCHES: usize = 4;
+/// The most tokens that a branch has after its first one, if it is the first branch. The others have none. `kMaxForkLen`.
+const AFTER: usize = 2;
+/// The mover can take back so many rows of a pass, and one more. `kMaxSpecK`.
+const DEPTHS: u32 = 8;
+
+/// The branches that have a slot and pages already.
+#[derive(Drop)]
+struct Taking {
+    forks: Vec<Fork>,
+    /// The next one gets a slot before this one.
+    slot: u32,
+    /// So many free pages are lent.
+    taken: usize,
 }
 
 #[derive(Drop)]
@@ -378,43 +432,106 @@ impl Engine {
         Some(Part { slot, from, tokens, drafts })
     }
 
-    /// Takes what the model gave for one part.
+    /// The last slot before this one that nobody runs in, and where nothing is parked.
     #[total]
-    fn take_part(&mut self, part: &Part, given: &[Option<u32>], keep: bool) -> Answer
+    fn idle_before(&self, slot: u32) -> Option<u32>
+        requires { slot ≤ self.now.memory.count }
+        ensures { result ≡ idle_before self.now slot }
+    {
+        let mut left = slot;
+        while left > 0 {
+            left -= 1;
+            if let None = self.jobs[left as usize] {
+                if !self.memory.is_parked(left) {
+                    return Some(left);
+                }
+            }
+        }
+        None
+    }
+
+    /// Gives a branch a slot and pages if it can.
+    #[total]
+    fn try_one(&self, part: &Part, end: u32, so_far: &mut Taking, one: &Try)
+        requires is_part { IsPart self.now part.now }
+        requires end { (job : _) → job_of part.now.slot self.now ≡ Some job → job.end ≡ end }
+        requires inside { so_far.old.slot ≤ self.now.memory.count }
+        ensures is { so_far.new ≡ try_one self.now part.now end so_far.old one.now }
+        ensures inside { so_far.new.slot ≤ self.now.memory.count }
+        ensures spare {
+            length so_far.new.forks ≢ length so_far.old.forks → Spare self.now.memory.slots.pool.free self.now.memory.slots.pool.tables
+        }
+    {
+        if so_far.forks.len() >= BRANCHES || !may_try(part, so_far.forks.as_slice(), one) {
+            return;
+        }
+        let Some(slot) = self.idle_before(so_far.slot) else {
+            return;
+        };
+        let from = part.from + part.tokens.len() as u32 + one.depth;
+        let (most, room) = (if so_far.forks.len() == 0 { AFTER } else { 0 }, (end - from - 2) as usize);
+        let most = if most < room { most } else { room };
+        let count = if most < one.drafts.len() { most } else { one.drafts.len() };
+        let mut tokens = Vec::new();
+        tokens.push(one.token);
+        let mine = Part { slot, from, tokens, drafts: copy_of(one.drafts.as_slice(), 0, count) };
+        let rows = from + (1 + count as u32);
+        let Some(lent) = self.memory.slots().lend(part.slot as usize, part.from, rows, so_far.taken) else {
+            return;
+        };
+        so_far.forks.push(Fork { part: mine, depth: one.depth, tables: lent.tables, copies: lent.copies });
+        so_far.slot = slot;
+        so_far.taken += fork_pages(part.from, rows);
+    }
+
+    /// Takes what the model gave for one part, and for its branches.
+    #[total]
+    fn take_part(&mut self, part: &Part, given: &[Option<u32>], branches: &[Branch], keep: bool) -> (Answer, Option<Won>)
         requires is_part { IsPart self.old part.now }
-        ensures took { Took keep part.now given.now result self.old self.new }
+        ensures took {
+            let won = chosen (job_of part.now.slot self.old) part.now (text_of part.now.slot self.old) given.now branches.now in
+            Took keep (on_branch won part.now) (given_on won given.now) result.0 self.old self.new
+        }
+        ensures won {
+            result.1 ≡ won_of (chosen (job_of part.now.slot self.old) part.now (text_of part.now.slot self.old) given.now branches.now)
+                result.0.reason result.0.tokens
+        }
         ensures others { Beside part.now.slot self.old self.new }
     {
         let slot = part.slot as usize;
         let Some(job) = self.jobs[slot] else {
-            return Answer { id: 0, tokens: Vec::new(), reason: None };
+            return (Answer { id: 0, tokens: Vec::new(), reason: None }, None);
         };
         let (rows, known) = (part.from + part.tokens.len() as u32, self.texts[slot].len());
         if (rows as usize) < known {
             if is_bad(given) {
                 self.fail(part.slot, &[]);
-                return Answer { id: job.id, tokens: Vec::new(), reason: Some(Reason::Fault) };
+                return (Answer { id: job.id, tokens: Vec::new(), reason: Some(Reason::Fault) }, None);
             }
             self.memory.advance(part.slot, rows);
-            return Answer { id: job.id, tokens: Vec::new(), reason: None };
+            return (Answer { id: job.id, tokens: Vec::new(), reason: None }, None);
         }
         let step = accept(
             part.drafts.as_slice(),
             given,
-            &[],
+            branches,
             &Stop { end: job.stop, left: job.end as usize - known },
         );
         if let Some(Reason::Fault) = step.reason {
             self.fail(part.slot, step.tokens.as_slice());
-            return Answer { id: job.id, tokens: step.tokens, reason: Some(Reason::Fault) };
+            return (Answer { id: job.id, tokens: step.tokens, reason: Some(Reason::Fault) }, None);
         }
+        let won = match step.branch {
+            Some(slot) => Some(Won { slot, kept: (step.tokens.len() - step.rows) as u32 }),
+            None => None,
+        };
         self.memory.advance(part.slot, rows + (step.tokens.len() as u32 - 1));
         append(&mut self.texts[slot], step.tokens.as_slice());
         if let Some(_) = step.reason {
             self.memory.finish(part.slot, keep);
             self.jobs[slot] = None;
         }
-        Answer { id: job.id, tokens: step.tokens, reason: step.reason }
+        (Answer { id: job.id, tokens: step.tokens, reason: step.reason }, won)
     }
 
     /// The request in a slot ends after these tokens, since the next one can't be known. What the slot has may be bad
@@ -489,11 +606,143 @@ impl Pass {
         let Pass { mut engine, parts } = self;
         let (mut answers, mut at) = (Vec::new(), 0);
         while at < parts.len() {
-            answers.push(engine.take_part(&parts[at], given[at].as_slice(), keep));
+            let (answer, _) = engine.take_part(&parts[at], given[at].as_slice(), &[], keep);
+            answers.push(answer);
             at += 1;
         }
         (engine, answers)
     }
+
+    /// Branches for this pass: other tokens in place of drafts of the only part, if that is one, and runs one token before
+    /// its drafts. The first one that gets a slot and pages may have two drafts, and the others none. What has no place is
+    /// left out: a branch takes only slots and pages that nobody has, and they stay free. So nothing has to be given back,
+    /// and this may be asked again, with fewer. `prepare_fork_slots`.
+    #[total]
+    pub fn branch(&self, others: &[Try]) -> Vec<Fork>
+        ensures is { result ≡ forks_of self.now.engine self.now.parts others.now }
+        ensures fit { result ≢ [] → Forked self.now.engine self.now.parts result }
+        ensures apart {
+            (part : _) → self.now.parts ≡ [ part ] → Apart_forks self.now.engine.memory.slots.pool.tables part result
+        }
+        ensures right {
+            (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.now.engine
+            → Made (copies_of result) before after → Right model rows after self.now.engine
+        }
+    {
+        self.forks(others)
+    }
+
+    #[total]
+    fn forks(&self, others: &[Try]) -> Vec<Fork>
+        ensures is { result ≡ forks_of self.now.engine self.now.parts others.now }
+        ensures spare {
+            0 < length result → Spare self.now.engine.memory.slots.pool.free self.now.engine.memory.slots.pool.tables
+        }
+    {
+        let [part] = self.parts.as_slice() else {
+            return Vec::new();
+        };
+        let Some(job) = self.engine.jobs[part.slot as usize] else {
+            return Vec::new();
+        };
+        if part.tokens.len() != 1 {
+            return Vec::new();
+        }
+        let mut so_far = Taking { forks: Vec::new(), slot: self.engine.memory.count(), taken: 0 };
+        let mut at = 0;
+        while at < others.len() {
+            self.engine.try_one(part, job.end, &mut so_far, &others[at]);
+            at += 1;
+        }
+        let Taking { forks, .. } = so_far;
+        forks
+    }
+
+    /// Ends a pass with the branches that `branch` gave. `forked` has what the model gives for each of them: after its first
+    /// token, and after each of its drafts. The request gets its tokens as without branches, and if the last one is where
+    /// a branch begins, those of the branch too. Then the slot has to take the branch's rows before anything else runs.
+    /// `finish_fork_slots`.
+    #[total]
+    pub fn take_branched(
+        self, forks: &[Fork], given: &[Option<u32>], forked: &[Vec<Option<u32>>], keep: bool,
+    ) -> (Engine, Answer, Option<Won>)
+        requires fit { Forked self.engine self.parts forks.now }
+        requires all { length forked.now ≡ length forks.now }
+        ensures took {
+            (part : _) → self.parts ≡ [ part ]
+            → let won = chosen (job_of part.slot self.engine) part (text_of part.slot self.engine) given.now
+                (branches_of 0 forks.now forked.now) in
+              Took keep (on_branch won part) (given_on won given.now) result.1 self.engine result.0
+                × Beside part.slot self.engine result.0 × (result.2 ≡ won_of won result.1.reason result.1.tokens)
+        }
+        ensures nearer { work result.0 result.0.memory.count < work self.engine self.engine.memory.count }
+        ensures right {
+            (part : _) → self.parts ≡ [ part ]
+            → (model : Model) (rows : Rows _) (before start ran after : Cells _) → Right model rows before self.engine
+            → Made (copies_of forks.now) before start
+            → Ran_with model rows self.engine.memory.slots.pool.tables part forks.now given.now forked.now start ran
+            → Joined self.engine.memory.slots.pool.tables part forks.now result.2 ran after
+            → Right model rows after result.0
+                × (result.1.tokens ≡ run model (text_of part.slot self.engine) (length result.1.tokens))
+        }
+    {
+        let Pass { mut engine, parts } = self;
+        let branches = branches_of(forks, forked);
+        let (answer, won) = engine.take_part(&parts[0], given, branches.as_slice(), keep);
+        (engine, answer, won)
+    }
+}
+
+/// Whether this can be tried beside the branches that there are. It has to be another token than the draft.
+#[total]
+fn may_try(part: &Part, forks: &[Fork], one: &Try) -> bool
+    ensures { result ≡ may_try part.now forks.now one.now }
+{
+    let depth = one.depth as usize;
+    depth < part.drafts.len() && one.depth < DEPTHS && one.token != part.drafts[depth]
+        && !is_tried(forks, one.depth, one.token)
+}
+
+#[total]
+fn is_tried(forks: &[Fork], depth: u32, token: u32) -> bool
+    ensures { result ≡ is_tried depth token forks.now }
+{
+    let mut at = 0;
+    while at < forks.len() {
+        if forks[at].depth == depth && first_of(&forks[at]) == token {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+#[total]
+fn first_of(fork: &Fork) -> u32
+    ensures { result ≡ first_token fork.now.part }
+{
+    if let [first, ..] = fork.part.tokens.as_slice() {
+        return *first;
+    }
+    0
+}
+
+/// What `accept` has to know of the branches.
+#[total]
+fn branches_of(forks: &[Fork], forked: &[Vec<Option<u32>>]) -> Vec<Branch>
+    requires { length forked.now ≡ length forks.now }
+    ensures { result ≡ branches_of 0 forks.now forked.now }
+{
+    let (mut branches, mut at) = (Vec::new(), 0);
+    while at < forks.len() {
+        let fork = &forks[at];
+        let drafts = copy_of(fork.part.drafts.as_slice(), 0, fork.part.drafts.len());
+        let mut given = Vec::new();
+        given.extend_from_copies(forked[at].as_slice());
+        branches.push(Branch { slot: fork.part.slot, depth: fork.depth as usize, token: first_of(fork), drafts, given });
+        at += 1;
+    }
+    branches
 }
 
 /// Whether two lists have the same first `count` items.

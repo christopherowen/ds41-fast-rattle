@@ -3,7 +3,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Exact ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
-from Rattle.accept.specs use Follows, Model, ends, lacks, run, walked, why
+from Rattle.accept.specs use Follows, Model, ends, healthy, lacks, run, walked, why
+from Rattle.accept.specs.Along use walked-healthy
 from Rattle.accept.types use Fault, Reason
 from Rattle.admit.specs.Memory use All, HasPages, Sound, active_of, tokens_in
 from Rattle.admit.types use memory-Active as Active, memory-Memory as Memory
@@ -12,9 +13,9 @@ from Rattle.pool.specs.Cells use
     Cells, Made, Reads, Rows, clean-none, made-none, one-place, page_of, reads-carried, reads-fewer, reads-none, reads-same
 from Rattle.pool.specs.Slots use Carries, Holds, HasRoom, Kept, entries_of, pages
 from Rattle.serve.crate.proofs.Lists use is-item, not-none, same-some, which
-from Rattle.serve.crate.proofs.Walk use walked-healthy, walked-some
+from Rattle.serve.crate.proofs.Walk use walked-some
 from Rattle.serve.specs use IsPart, Passed, Planned, Sane, Took, held_by, is_bad, job_of, keeps, nothing, reason_of, text_of, tokens_of
-from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Touches, Writes, all_rows, good_rows, healthy
+from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Says, Touches, Writes, all_rows, good_rows
 from Rattle.serve.types use Answer, Engine, Job, Part
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
@@ -224,7 +225,7 @@ is-none None = inl refl
 is-none (Some _) = inr not-none
 
 -- What a part's slot has after it, whether the text goes on or not.
-record After (text : List ℕ) (part : Part) (tokens : List ℕ) : Type 0 where
+pub record After (text : List ℕ) (part : Part) (tokens : List ℕ) : Type 0 where
   -- The rows of the pass that are kept had these tokens.
   pub kept : take (part.from + length part.tokens + (length tokens - 1)) (text ++ tokens)
       ≡ take (part.from + length part.tokens + (length tokens - 1)) (take part.from text ++ (part.tokens ++ part.drafts))
@@ -340,41 +341,33 @@ made-more model p text more few made next =
       ∙ ap (first ++◌) (sym (run-more model first m (length more)))
       ∙ sym (ap (λ those. those ++ run model those (length (text ++ more) - p)) front ∙ ap (λ n. first ++ run model first n) count)
 
+-- What a pass leaves in the pages, and why its tokens are right. This is all that the rest needs of the GPU.
+pub record Settled (model : Model) (rows : Rows ℕ) (engine after : Engine) (parts : List Part) (answers : List Answer)
+    (cells cells' : Cells ℕ) : Type 0 where
+  -- What a slot has that ran nothing is as it was.
+  pub keeps : (slot source i : ℕ) → slot < engine.memory.count
+      → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → slot ≢ part.slot)
+      → source < 4 → i < entries_of (held_by slot engine) source
+      → cells' (page_of engine.memory.slots.pool.tables slot source i) (i % 64)
+        ≡ cells (page_of engine.memory.slots.pool.tables slot source i) (i % 64)
+  -- The rows that a slot keeps are right where they were computed.
+  pub kept : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+      → ((get_or answers at nothing).reason ≡ Some Fault → ⊥)
+      → Reads rows cells' engine.memory.slots.pool.tables part.slot
+        (take (part.from + length part.tokens + (length (get_or answers at nothing).tokens - 1)) (text_of part.slot after))
+  pub exact : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+      → (get_or answers at nothing).tokens ≡ run model (text_of part.slot engine) (length (get_or answers at nothing).tokens)
+
 mod _ {engine after : Engine} {parts : List Part} {given : List (List (Option ℕ))} {answers : List Answer} {keep : Bool}
-    {model : Model} {rows : Rows ℕ} {cells cells' : Cells ℕ}
     (sane : Sane engine.memory engine.texts engine.jobs)
     (sound : Sound engine.memory.slots engine.memory.parked engine.memory.active engine.memory.count engine.memory.capacity)
     (kept : Kept engine.memory.slots.pool.tables engine.memory.slots.entries)
-    (sound' : Sound after.memory.slots after.memory.parked after.memory.active after.memory.count after.memory.capacity)
-    (kept' : Kept after.memory.slots.pool.tables after.memory.slots.entries)
-    (plan : Planned engine parts) (passed : Passed keep parts given answers engine after)
-    (right : Right model rows cells engine) (ran : Ran model rows engine.memory.slots.pool.tables parts given cells cells') where
+    (plan : Planned engine parts) (passed : Passed keep parts given answers engine after) where
   abbrev before_tables : List (List ℕ)
   before_tables = engine.memory.slots.pool.tables
 
   abbrev after_tables : List (List ℕ)
   after_tables = after.memory.slots.pool.tables
-
-  -- A slot that ran nothing reads the same.
-  reads-idle : (slot : ℕ) → slot < engine.memory.count
-      → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → slot ≢ part.slot)
-      → Reads rows cells' after_tables slot (take (held_by slot after) (text_of slot after))
-  reads-idle slot inside none =
-      let still = passed.rest slot none in
-      let history = take (held_by slot engine) (text_of slot engine) in
-      let size : length history ≡ held_by slot engine = length-take_of_le _ (text_of slot engine) (sane.known slot inside) in
-      let same : take (held_by slot after) (text_of slot after) ≡ history =
-        ap (λ n. take n (text_of slot after)) (still.entries (4 * slot + 3) omega) ∙ ap (take (held_by slot engine)) still.text in
-      subst (Reads rows cells' after_tables slot) (sym same)
-        (reads-same {rows = rows} {cells = cells} {cells' = cells'} {tables = before_tables} {tables' = after_tables}
-          {slot = slot} {slot' = slot} history
-          (λ source i below small.
-            ap (λ those. cells' (get_or those (i / 64) 0) (i % 64)) (still.tables (4 * slot + source) (omega only below))
-              ∙ ran.keeps (page_of before_tables slot source i) (i % 64) (λ at part source' i' is writes same_page same_entry.
-                  none at part is (sym (alone sane sound kept {part = part} slot source' source i' i (plan.each at part is) writes below
-                    (omega only (small, ap (λ n. entries_of n source) size, slot-room sane sound kept slot inside source below))
-                    same_page same_entry).0)))
-          (right.reads slot inside))
 
   mod _ (at : ℕ) (part : Part) (is : get_elem? parts at ≡ Some part) where
     good : IsPart engine part
@@ -395,29 +388,21 @@ mod _ {engine after : Engine} {parts : List Part} {given : List (List (Option �
     abbrev given_here : List (Option ℕ)
     given_here = get_or given at []
 
-    computed : Reads rows cells' before_tables part.slot (take (part.from + good_rows part given_here) (take part.from text ++ (part.tokens ++ part.drafts)))
-        × Follows model (take part.from text ++ part.tokens) part.drafts (get_or given at [])
-    computed = ran.right (apart sane sound kept plan) at part (take part.from text) is
-      (length-take_of_le part.from text (omega only good.fits))
-      (subst (λ n. Reads rows cells before_tables part.slot (take n text)) (sym good.from) (right.reads part.slot inside))
-
-    pub exact : answer.tokens ≡ run model text (length answer.tokens)
-    exact = subst (λ tokens. tokens ≡ run model text (length tokens)) (sym took.tokens)
-      (part-exact took.one (get_or given at []) good computed.1)
-
     abbrev pub n : ℕ
     n = part.from + length part.tokens + (length answer.tokens - 1)
 
-    left : After text part answer.tokens
+    pub left : After text part answer.tokens
     left = subst (After text part) (sym took.tokens) (after-part took.one (get_or given at []) good)
 
     size : length (take n (text_of part.slot after)) ≡ n
     size = length-take_of_le n (text_of part.slot after)
       (omega only (ap length took.text, length-append text answer.tokens, good.fits))
 
-    -- The rows that it keeps are right where they were computed.
-    here : (answer.reason ≡ Some Fault → ⊥) → Reads rows cells' before_tables part.slot (take n (text_of part.slot after))
-    here fine =
+    -- If its good rows are right, those that it keeps are.
+    pub here : {rows : Rows ℕ} {cells' : Cells ℕ}
+        → Reads rows cells' before_tables part.slot (take (part.from + good_rows part given_here) (take part.from text ++ (part.tokens ++ part.drafts)))
+        → (answer.reason ≡ Some Fault → ⊥) → Reads rows cells' before_tables part.slot (take n (text_of part.slot after))
+    here {rows} {cells'} computed fine =
         let all : List ℕ = take part.from text ++ (part.tokens ++ part.drafts) in
         let g : ℕ = part.from + good_rows part given_here in
         let runs = sane.runs part.slot took.one took.is_job in
@@ -431,66 +416,118 @@ mod _ {engine after : Engine} {parts : List Part} {given : List (List (Option �
         let shorter : take n (take g all) ≡ take n all = take-less n g all few in
         subst (Reads rows cells' before_tables part.slot) (shorter ∙ sym left.kept ∙ ap (take n) (sym took.text))
           (reads-fewer {rows = rows} {cells = cells'} {tables = before_tables} {slot = part.slot} n (take g all)
-            (take-long-enough n g all few (omega only (long, left.few))) computed.0)
+            (take-long-enough n g all few (omega only (long, left.few))) computed)
 
-    reads-part : Reads rows cells' after_tables part.slot (take (held_by part.slot after) (text_of part.slot after))
-    reads-part = elim (is-none answer.reason) [
-      | inl none ↦
-          let on = took.goes_on none in
-          subst (λ held. Reads rows cells' after_tables part.slot (take held (text_of part.slot after))) (sym on.holds)
-            (reads-same {rows = rows} {cells = cells'} {cells' = cells'} {tables = before_tables} {tables' = after_tables}
-              {slot = part.slot} {slot' = part.slot} (take n (text_of part.slot after))
-              (λ source i below _. ap (λ those. cells' (get_or those (i / 64) 0) (i % 64))
-                (on.tables (4 * part.slot + source) (omega only below)))
-              (here (λ bad. not-none (sym bad ∙ none))))
-      | inr some ↦ elim (took.ends some).leaves [
-          | inl (_, is_kept, held, carries) ↦
-              let inside' : part.slot < after.memory.count = omega only (inside, passed.same_size.0) in
-              let room : HasRoom n part.slot before_tables = part-room sane sound kept {part = part} {n = n} good left.few in
-              let room' : HasRoom n part.slot after_tables = λ source below.
-                omega only (kept'.has_room (4 * part.slot + source), sound'.holds part.slot inside' source below,
-                  ap (λ to. entries_of to source) held) in
-              subst (λ to. Reads rows cells' after_tables part.slot (take to (text_of part.slot after))) (sym held)
-                (reads-carried {rows = rows} {cells = cells'} {cells' = cells'} {tables = before_tables} {tables' = after_tables}
-                  part.slot part.slot (take n (text_of part.slot after)) clean-none made-none
-                  (subst (λ to. Carries [] to part.slot part.slot before_tables after_tables) (sym size) carries)
-                  (subst (λ to. HasRoom to part.slot before_tables) (sym size) room)
-                  (subst (λ to. HasRoom to part.slot after_tables) (sym size) room')
-                  (here (λ bad. absurd (cc only (sym (ap (keeps keep) bad) ∙ is_kept)))))
-          | inr (_, held, _) ↦
-              subst (λ to. Reads rows cells' after_tables part.slot (take to (text_of part.slot after))) (sym held)
-                (reads-none {rows = rows} {cells = cells'} {tables = after_tables} {slot = part.slot})
+    pub exact-here : {model : Model} → Follows model (take part.from text ++ part.tokens) part.drafts given_here
+        → answer.tokens ≡ run model text (length answer.tokens)
+    exact-here {model} follows = subst (λ tokens. tokens ≡ run model text (length tokens)) (sym took.tokens)
+      (part-exact took.one given_here good follows)
+
+  mod _ {model : Model} {rows : Rows ℕ} {cells cells' : Cells ℕ} (right : Right model rows cells engine) where
+    -- What `Ran` says is enough.
+    pub settle : Ran model rows before_tables parts given cells cells' → Settled model rows engine after parts answers cells cells'
+    settle ran =
+        let computed = λ (at : ℕ) (part : Part) (is : get_elem? parts at ≡ Some part).
+          ran.right (apart sane sound kept plan) at part (take part.from (text_of part.slot engine)) is
+            (length-take_of_le part.from (text_of part.slot engine) (omega only (plan.each at part is).fits))
+            (subst (λ n. Reads rows cells before_tables part.slot (take n (text_of part.slot engine))) (sym (plan.each at part is).from)
+              (right.reads part.slot (inside at part is))) in
+        record {
+          keeps = λ slot source i within none below small.
+              ran.keeps (page_of before_tables slot source i) (i % 64) (λ at part source' i' is writes same_page same_entry.
+                none at part is (sym (alone sane sound kept {part = part} slot source' source i' i (plan.each at part is) writes below
+                  (omega only (small, slot-room sane sound kept slot within source below)) same_page same_entry).0));
+          kept = λ at part is. here at part is {rows = rows} {cells' = cells'} (computed at part is).0;
+          exact = λ at part is. exact-here at part is {model = model} (computed at part is).1;
+        }
+
+  mod _ (sound' : Sound after.memory.slots after.memory.parked after.memory.active after.memory.count after.memory.capacity)
+      (kept' : Kept after.memory.slots.pool.tables after.memory.slots.entries)
+      {model : Model} {rows : Rows ℕ} {cells cells' : Cells ℕ} (right : Right model rows cells engine)
+      (settled : Settled model rows engine after parts answers cells cells') where
+    -- A slot that ran nothing reads the same.
+    reads-idle : (slot : ℕ) → slot < engine.memory.count
+        → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → slot ≢ part.slot)
+        → Reads rows cells' after_tables slot (take (held_by slot after) (text_of slot after))
+    reads-idle slot inside none =
+        let still = passed.rest slot none in
+        let history = take (held_by slot engine) (text_of slot engine) in
+        let size : length history ≡ held_by slot engine = length-take_of_le _ (text_of slot engine) (sane.known slot inside) in
+        let same : take (held_by slot after) (text_of slot after) ≡ history =
+          ap (λ n. take n (text_of slot after)) (still.entries (4 * slot + 3) omega) ∙ ap (take (held_by slot engine)) still.text in
+        subst (Reads rows cells' after_tables slot) (sym same)
+          (reads-same {rows = rows} {cells = cells} {cells' = cells'} {tables = before_tables} {tables' = after_tables}
+            {slot = slot} {slot' = slot} history
+            (λ source i below small.
+              ap (λ those. cells' (get_or those (i / 64) 0) (i % 64)) (still.tables (4 * slot + source) (omega only below))
+                ∙ settled.keeps slot source i inside none below (subst (λ n. i < entries_of n source) size small))
+            (right.reads slot inside))
+
+    mod _ (at : ℕ) (part : Part) (is : get_elem? parts at ≡ Some part) where
+      reads-part : Reads rows cells' after_tables part.slot (take (held_by part.slot after) (text_of part.slot after))
+      reads-part =
+        let took = took at part is in
+        let answer = get_or answers at nothing in
+        let n = part.from + length part.tokens + (length answer.tokens - 1) in
+        let size : length (take n (text_of part.slot after)) ≡ n = size at part is in
+        elim (is-none answer.reason) [
+          | inl none ↦
+              let on = took.goes_on none in
+              subst (λ held. Reads rows cells' after_tables part.slot (take held (text_of part.slot after))) (sym on.holds)
+                (reads-same {rows = rows} {cells = cells'} {cells' = cells'} {tables = before_tables} {tables' = after_tables}
+                  {slot = part.slot} {slot' = part.slot} (take n (text_of part.slot after))
+                  (λ source i below _. ap (λ those. cells' (get_or those (i / 64) 0) (i % 64))
+                    (on.tables (4 * part.slot + source) (omega only below)))
+                  (settled.kept at part is (λ bad. not-none (sym bad ∙ none))))
+          | inr some ↦ elim (took.ends some).leaves [
+              | inl (_, is_kept, held, carries) ↦
+                  let inside' : part.slot < after.memory.count = omega only (inside at part is, passed.same_size.0) in
+                  let room : HasRoom n part.slot before_tables =
+                    part-room sane sound kept {part = part} {n = n} (good at part is) (left at part is).few in
+                  let room' : HasRoom n part.slot after_tables = λ source below.
+                    omega only (kept'.has_room (4 * part.slot + source), sound'.holds part.slot inside' source below,
+                      ap (λ to. entries_of to source) held) in
+                  subst (λ to. Reads rows cells' after_tables part.slot (take to (text_of part.slot after))) (sym held)
+                    (reads-carried {rows = rows} {cells = cells'} {cells' = cells'} {tables = before_tables} {tables' = after_tables}
+                      part.slot part.slot (take n (text_of part.slot after)) clean-none made-none
+                      (subst (λ to. Carries [] to part.slot part.slot before_tables after_tables) (sym size) carries)
+                      (subst (λ to. HasRoom to part.slot before_tables) (sym size) room)
+                      (subst (λ to. HasRoom to part.slot after_tables) (sym size) room')
+                      (settled.kept at part is (λ bad. absurd (cc only (sym (ap (keeps keep) bad) ∙ is_kept)))))
+              | inr (_, held, _) ↦
+                  subst (λ to. Reads rows cells' after_tables part.slot (take to (text_of part.slot after))) (sym held)
+                    (reads-none {rows = rows} {cells = cells'} {tables = after_tables} {slot = part.slot})
+            ]
         ]
-    ]
 
-    made-part : (job : Job) → job_of part.slot after ≡ Some job
-        → text_of part.slot after ≡ take job.prompt (text_of part.slot after)
-          ++ run model (take job.prompt (text_of part.slot after)) (length (text_of part.slot after) - job.prompt)
-    made-part job has = elim (is-none answer.reason) [
-      | inl none ↦
-          let same : took.one ≡ job = same-some (sym (took.goes_on none).job ∙ has) in
-          let was : job_of part.slot engine ≡ Some job = took.is_job ∙ ap (λ it. Some it) same in
-          subst (λ those. those ≡ take job.prompt those ++ run model (take job.prompt those) (length those - job.prompt))
-            (sym took.text)
-            (made-more model job.prompt text answer.tokens (sane.runs part.slot job was).prompt.1 (right.made part.slot job was) exact)
-      | inr some ↦ absurd (not-none (sym has ∙ (took.ends some).job))
-    ]
+      made-part : (job : Job) → job_of part.slot after ≡ Some job → Says model job.prompt (text_of part.slot after)
+      made-part job has =
+        let took = took at part is in
+        let answer = get_or answers at nothing in
+        let text = text_of part.slot engine in
+        elim (is-none answer.reason) [
+          | inl none ↦
+              let same : took.one ≡ job = same-some (sym (took.goes_on none).job ∙ has) in
+              let was : job_of part.slot engine ≡ Some job = took.is_job ∙ ap (λ it. Some it) same in
+              subst (Says model job.prompt) (sym took.text)
+                (made-more model job.prompt text answer.tokens (sane.runs part.slot job was).prompt.1 (right.made part.slot job was)
+                  (settled.exact at part is))
+          | inr some ↦ absurd (not-none (sym has ∙ (took.ends some).job))
+        ]
 
-  pub pass-right : Right model rows cells' after
-  pass-right = record {
-    reads = λ slot inside. elim (find-part parts slot) [
-      | inl (at, part, is, same) ↦
-          subst (λ it. Reads rows cells' after_tables it (take (held_by it after) (text_of it after))) same (reads-part at part is)
-      | inr none ↦ reads-idle slot (omega only (inside, passed.same_size.0)) none
-    ];
-    made = λ slot job has. elim (find-part parts slot) [
-      | inl (at, part, is, same) ↦
-          subst (λ it. text_of it after ≡ take job.prompt (text_of it after)
-              ++ run model (take job.prompt (text_of it after)) (length (text_of it after) - job.prompt)) same
-            (made-part at part is job (ap (λ it. job_of it after) same ∙ has))
-      | inr none ↦
-          let still = passed.rest slot none in
-          subst (λ those. those ≡ take job.prompt those ++ run model (take job.prompt those) (length those - job.prompt))
-            (sym still.text) (right.made slot job (sym still.job ∙ has))
-    ];
-  }
+    pub pass-right : Right model rows cells' after
+    pass-right = record {
+      reads = λ slot inside. elim (find-part parts slot) [
+        | inl (at, part, is, same) ↦
+            subst (λ it. Reads rows cells' after_tables it (take (held_by it after) (text_of it after))) same (reads-part at part is)
+        | inr none ↦ reads-idle slot (omega only (inside, passed.same_size.0)) none
+      ];
+      made = λ slot job has. elim (find-part parts slot) [
+        | inl (at, part, is, same) ↦
+            subst (λ it. Says model job.prompt (text_of it after)) same
+              (made-part at part is job (ap (λ it. job_of it after) same ∙ has))
+        | inr none ↦
+            let still = passed.rest slot none in
+            subst (Says model job.prompt) (sym still.text) (right.made slot job (sym still.job ∙ has))
+      ];
+    }
