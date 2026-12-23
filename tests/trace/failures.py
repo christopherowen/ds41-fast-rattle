@@ -1,0 +1,76 @@
+"""Lets each kind of call fail, and checks that the mover stops: failures.py OUT PROGRAM ARGUMENTS...
+
+PROGRAM is run once as it is, and then with the first, the middle and the last call of each kind failing. `OUT` in its
+arguments stands for where it writes its trace. After the call that failed it may only clean up, and it has to end with
+status 1 and to say what went wrong.
+"""
+import os, re, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+
+# What may follow a failure: nothing that starts work or moves bytes.
+CLEANING = re.compile(r'(free|ask|finish|unmap|release|destroy) |== end$')
+# Nothing depends on these any more when they are called, so nobody is told if they fail.
+QUIET = {
+    'cuMemFree_v2': 'the buffer is gone for the mover, and its memory stays taken',
+    'cuMemFreeHost': 'the same',
+    'cuStreamDestroy_v2': 'the stream is idle, and the mover ends',
+    'cuEventDestroy_v2': 'the event is not waited for any more',
+    'cuMemUnmap': 'the slab is not in use, and its memory stays taken',
+    'cuMemRelease': 'the same',
+    'cuMemAddressFree': 'the same',
+}
+# These only ask whether memory may be freed. If that fails, it isn't, and the mover may end as if nothing had been.
+ASKING = ('cuStreamQuery', 'cuEventQuery')
+
+def calls_of(out):
+    """How often each call was made that may fail."""
+    return {name: int(count) for name, count in (line.split() for line in open(out + '.calls'))}
+
+def each_failure(out, run, before={}, apart=()):
+    """`run(fail, out)` runs the program and gives its status and what it said last. Tries only calls that come after
+    those in `before`, and leaves out those in `apart`. Returns how many failures it missed."""
+    status, said = run('', out)
+    assert status == 0, (status, said)
+    tries = []
+    for name, count in sorted(calls_of(out).items()):
+        if name in apart: continue
+        first = before.get(name, 0) + 1
+        tries += [(name, at, count) for at in sorted({first, (first + count) // 2, count}) if first <= count]
+    def one(which):
+        name, at, count = which
+        mine = f'{out}.{name}.{at}'
+        status, said = run(f'{name}:{at}', mine)
+        lines = [line.rstrip('\n') for line in open(mine)]
+        for path in (mine, mine + '.calls'): os.remove(path)
+        where = next((i for i, line in enumerate(lines) if line.startswith('FAILED ')), None)
+        after = [] if where is None else [line for line in lines[where + 1:] if not CLEANING.match(line)]
+        if name in QUIET:
+            bad = where is None or status not in (0, 1)
+        elif name in ASKING and status == 0:
+            bad = where is None or after
+        else:
+            bad = where is None or status != 1 or not said or after
+        return bool(bad), (f'{"BAD " if bad else "ok  "}{name}:{at} of {count}: status {status}, {said!r}'
+                           + (f', then {len(after)} more, first {after[0][:80]!r}' if after else ''))
+    wrong = 0
+    # Each run reads the whole pack.
+    with ThreadPoolExecutor(4) as pool:
+        for bad, line in pool.map(one, tries):
+            wrong += bad
+            print(line)
+    print(f'{len(tries)} failures tried, {wrong} not handled')
+    return wrong
+
+def main():
+    program = sys.argv[2:]
+    def run(fail, out):
+        command = [out if word == 'OUT' else word for word in program]
+        done = subprocess.run(command, env={**os.environ, 'TRACE_FAIL': fail}, capture_output=True, text=True)
+        return done.returncode, done.stderr.strip().split('\n')[-1][:160]
+    wrong = each_failure(sys.argv[1], run)
+    print('FAIL' if wrong else 'PASS')
+    sys.exit(wrong > 0)
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(line_buffering=True)
+    main()

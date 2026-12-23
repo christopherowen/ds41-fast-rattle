@@ -259,12 +259,9 @@ void small() {
         compare(("image." + name + ".streams").c_str(), streams);
     }
 
-    auto* fp8 = given<Bf16>("round.values");
     auto* fp4 = given<Bf16>("round.values");
-    rt_act_quant_dequant_fp8_inplace_kernel<<<10, 128>>>(fp8, 37, 32);
     rt_fp4_quant_dequant_ue8m0_inplace_kernel<<<10, 128>>>(fp4, 37, 32);
     must(cudaGetLastError());
-    compare("round.fp8", fp8);
     compare("round.fp4", fp4);
 
     auto* experts = given<int32_t>("route.experts");

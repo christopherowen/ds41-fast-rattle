@@ -48,7 +48,7 @@ fn last_wait(state: &State) -> Option<(u64, u64, u32)> {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `mark_kernel` (include/ds41_decode_ar_overlap.hpp:169): notes the time, and `flags` if there is a `path`.
