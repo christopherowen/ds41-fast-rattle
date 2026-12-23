@@ -260,7 +260,12 @@ mod tests {
 
     /// Rows and columns, the bytes that ds41-fast packs them into, and the FNV-1a hash of these. The numbers come from a
     /// program with its `encode_mxfp8` and the same weights.
-    const THEIRS: [(usize, usize, usize, u64); 0] = [];
+    const THEIRS: [(usize, usize, usize, u64); 4] = [
+        (128, 576, 65792, 0xf673_9a30_db77_0e05),
+        (64, 1280, 72448, 0x61a0_e2cc_fd3f_18af),
+        (256, 5120, 1_149_440, 0x1988_644c_22f9_bae6),
+        (5120, 576, 2_598_912, 0x4889_e043_6136_0974),
+    ];
 
     #[test]
     fn some_columns_are_picked_from_each_row() {

@@ -13,3 +13,9 @@ g++ -std=c++20 -O2 -Wall -Wextra $cuda -shared -fPIC "$here/kernel.cpp" -o "$out
 g++ -std=c++17 -O2 -Wall -Wextra -I"$here/../verbs" -shared -fPIC -Wl,-soname,libibverbs.so.1 \
     "$here/../verbs/standin.cpp" -o "$out/libibverbs.so.1" -lpthread
 g++ -std=c++20 -O2 -Wall -Wextra -U_FORTIFY_SOURCE -shared -fPIC "$here/../disk/standin.cpp" -o "$out/libdisk.so" -ldl
+# The stand-in for CUDA, but all copies are done here, however big.
+cuda="-std=c++17 -O2 -DREALLY_COPIED=(64u<<20) -isystem /usr/local/cuda/include -isystem /usr/local/cuda/include/cccl"
+g++ $cuda -shared -fPIC -Wl,-soname,libcuda.so.1 "$here"/../{recorder,driver,runtime}.cpp -o "$out/libcuda.so.1" \
+    -ldl -lpthread
+g++ $cuda -shared -fPIC -Wl,-soname,libcublasLt.so.13 -I"$here/.." "$here/../cublaslt.cpp" \
+    -o "$out/libcublasLt.so.13" -L"$out" -l:libcuda.so.1
