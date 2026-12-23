@@ -5,8 +5,8 @@
 //! - `chance`: the root of the sum's softplus, which is the router's score,
 //! - `index`: the sum rounded to bf16, over 64.
 
+use crate::each;
 use crate::tools::{copy_16, evict_first, evict_last, load_16, words};
-use crate::{ask, each};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp, wmma,
@@ -286,8 +286,8 @@ macro_rules! any {
 
             #[kernel(launch_context = launch)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-                        x.len() == 640 * m, y.len() == m * n,
-                    ))]
+                                        x.len() == 640 * m, y.len() == m * n,
+                                    ))]
             pub fn $name(
                 x: &[u128], w: &[u128], w_f32: &[f32], mut y: DisjointSlice<$out>, m: u32, n: u32, scale: f32,
             ) {

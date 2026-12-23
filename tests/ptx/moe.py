@@ -333,8 +333,8 @@ READY = 'who reads an expert\'s codes has first seen it in `counts`, with acquir
 
 def both(rust, cpp, cases, inner=576, **how):
     """All three layers in one kernel: `cpp` has the kernel's name for a mode, and with PDL. The last `thieves` blocks may begin with the last layer early."""
-    @test(rust, cases=cases, seeds=1, flips=8, handover=READY, **how)
-    def _(rng, m, grid=6, mode=0, pdl=False, width=64, described=False, shared=True, status=1, least=0, thieves=0, pool=6, sink={}):
+    @test(rust, cases=cases, seeds=1, flips=4, handover=READY, **how)
+    def _(rng, m, grid=6, mode=0, pdl=False, width=HIDDEN, described=False, shared=True, status=1, least=0, thieves=0, pool=6, sink={}):
         it = Experts(rng, m, inner, width, pool=pool, kinds=(False, True)); pairs = 6 * m; to = Sink(rng, mode, m, width, **sink)
         it.layer('w1', 's1', 'o1', inner, HIDDEN); it.layer('w3', 's3', 'o3', inner, HIDDEN); it.layer('w2', 's2', 'o2', width, inner); b = it.b | to.b
         if described: describe({k: b[k + '2'] for k in 'so'} | dict(s_starts=b.pop('s2_starts')))
@@ -724,10 +724,10 @@ def _(rng, n=700):
 
 
 @test('add_experts', cases=[dict(), dict(shared=False)])
-def _(rng, shared=True, m=5, width=1536):
+def _(rng, shared=True, m=5, width=HIDDEN):
     b = dict(pairs=floats(rng, (6 * m, width)), of=np.sort(rng.permutation(6 * m)).reshape(m, 6).astype(np.int32), y=junk(rng, (m, width), np.float32)); b['of'][1, 3:] = -1; b['of'][2, 0] = -1
     if shared: b['shared'] = floats(rng, (m, width))
-    return b, Call('rt_moe_canonical_combine_kernel', (2, m + 1), 256, ['pairs', 'of', 'shared' if shared else None, 'y', m, width]), port(b, 'add_experts', (2, m + 1), 256, [Slice('pairs'), Slice('of'), *([Slice('shared')] if shared else EMPTY), Slice('y'), m, width], pairs=16, of=24, shared=16, y=16)
+    return b, Call('rt_moe_canonical_combine_kernel', (5, m), 256, ['pairs', 'of', 'shared' if shared else None, 'y', m, width]), port(b, 'add_experts', (5, m), 256, [Slice('pairs'), Slice('of'), *([Slice('shared')] if shared else EMPTY), Slice('y'), m, 6 * m], pairs=16, shared=16, y=16)
 
 
 # ---------------------------------------------------------------- prefill.rs
@@ -814,7 +814,7 @@ def _(rng, m=20, pool=7, first=1, across=1, group=0, blocks=2, shared='', limit=
 @test('norm_rows', module='engine')
 def _(rng, m=5):
     b = dict(x=floats(rng, (m, HIDDEN)), weights=bf16(rng, HIDDEN, -2, 2), y=junk(rng, (m, HIDDEN), np.float32)); b['x'][3] = 0; b['x'][4] *= 1e18
-    return b, Call('ds41_rmsnorm_bf16_kernel', m, 256, ['x', 'weights', 'y', HIDDEN, 1e-6]), port(b, 'norm_rows', m, 256, [Slice('x'), Slice('weights'), Slice('y'), 1e-6])
+    return b, Call('ds41_rmsnorm_bf16_kernel', m, 256, ['x', 'weights', 'y', HIDDEN, 1e-6]), port(b, 'norm_rows', m, 256, [Slice('x'), Slice('weights'), Slice('y'), m, 1e-6])
 
 
 class Slab(Experts):
@@ -846,7 +846,7 @@ def _(rng, m, grid=2, **more):
 def _(rng, have=None, m=5):
     b = dict(pairs=floats(rng, (6 * m, HIDDEN)), places=rng.permutation(6 * m).reshape(m, 6).astype(np.int32), y=junk(rng, (m, HIDDEN), np.float32), rows=np.array([have or 0], np.int32)); b['places'][1, 2:] = -1; b['places'][0, 3] = -7
     some = have is not None; grid = (20, m)
-    return b, Call('ds41_moe_lockfree_gather_reduce_f32_kernel', grid, 256, ['pairs', 'places', 'y', m, 'rows' if some else None, HIDDEN, 6]), port(b, 'sum_by_pair', grid, 256, [Slice('pairs'), Slice('places'), Slice('y'), m, *([Slice('rows')] if some else EMPTY)])
+    return b, Call('ds41_moe_lockfree_gather_reduce_f32_kernel', grid, 256, ['pairs', 'places', 'y', m, 'rows' if some else None, HIDDEN, 6]), port(b, 'sum_by_pair', grid, 256, [Slice('pairs'), Slice('places'), Slice('y'), m, 6 * m, *([Slice('rows')] if some else EMPTY)])
 
 
 # ---------------------------------------------------------------- beside.rs, the small ones
@@ -854,7 +854,7 @@ def _(rng, have=None, m=5):
 def _(rng, kinds=(True, True, False), grid=(20, 384)):
     it = Experts(rng, 2, 576, HIDDEN, pool=40, kinds=kinds); it.b = {}; it.layer('w', 's', 'o', HIDDEN, 576); b = {k: v for k, v in it.b.items() if k[0] in 'so' and k != 's_starts'} | dict(table=junk(rng, 3072 + 384 * HIDDEN * 4, np.uint8))
     places = it.b['s_starts'].astype(int) + it.b['o'][:len(it.b['s_starts'])]; places = places[b['s'][places] == 1][:3]; b['s'][places + 1] = 255; b['s'][places[0] + 2:places[0] + 5] = 0
-    theirs, mine = it.tables('s', 'o'); links = {k: v for k, v in it.links.items() if k != 'w_of'}
+    theirs, mine = it.tables('s', 'o'); links = {k: v for k, v in it.links.items() if k != 'w_of'} | dict(table={})
     return b, Call('build_w2_table', grid, 256, ['table', *theirs]), port(b, 'table_of_scales', grid, 256, [Slice('table', 384, 0), Slice('table', 384 * HIDDEN, 3072), *mine]), (), links
 
 

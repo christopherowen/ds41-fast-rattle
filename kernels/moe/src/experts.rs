@@ -15,6 +15,9 @@
 //! The sums go to the output, or with a `wire` right into the ring's send buffer, `one` in one piece and `two` in two
 //! waves.
 
+// A variant of a macro need not use all that the macro has.
+#![allow(dead_code, unused_labels, unused_mut, unused_variables)]
+
 use crate::each;
 use crate::ring::{Control, Slab, State};
 use crate::span::Word;

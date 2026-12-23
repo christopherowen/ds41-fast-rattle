@@ -7,8 +7,8 @@ use crate::tools::*;
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32};
 use cuda_device::wmma::{ldmatrix_x2, mma_m16n8k16_f32_bf16};
 use cuda_device::{
-    DisjointSlice, SharedArray, barrier, convert, cuda_module, debug, fence, kernel, launch_bounds, launch_contract,
-    ptx_asm, thread, warp,
+    DisjointSlice, SharedArray, barrier, cuda_module, debug, fence, kernel, launch_bounds, launch_contract, ptx_asm,
+    thread, warp,
 };
 use ds41_common::{HIDDEN, inverse, put};
 

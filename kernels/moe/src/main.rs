@@ -2,6 +2,9 @@
 //!
 //! This program only builds the kernels. `tests/ptx/moe.py` compares them with those of ds41-fast.
 
+// The last turn of an unrolled loop sets what nobody reads.
+#![allow(unused_assignments)]
+
 mod beside;
 mod burst;
 mod certified;

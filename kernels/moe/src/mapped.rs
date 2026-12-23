@@ -466,9 +466,8 @@ const W_PART: usize = WIDE * 4;
 const DOWN_STEPS: usize = 5;
 const LAST_PICK: u32 = PICKS as u32 - 1;
 
-/// How sums go to a peer: as rows of floats, the same after a header for each peer, or there as codes of 16 bits.
+/// How sums go to a peer: as rows of floats, as codes of 16 bits after a header for each peer, or as floats there.
 const ROWS: u32 = 0;
-const AFTER_HEADER: u32 = 1;
 const CODED: u32 = 2;
 /// The bytes of such a header: `kP16lHeaderBytes`.
 const HEADER: usize = 128;
@@ -796,7 +795,7 @@ mod down_mapped {
                 if STEP + 1 < DOWN_STEPS {
                     unsafe { wait_for(bars[1 - STAGE], phases[1 - STAGE]) };
                     phases[1 - STAGE] ^= 1;
-                    fence_proxy_async_shared_cta();
+                    unsafe { fence_proxy_async_shared_cta() };
                 }
                 thread::sync_threads();
             });
@@ -984,7 +983,7 @@ mod down_mapped {
                         }
                     }
                 }
-                fence_proxy_async_shared_cta();
+                unsafe { fence_proxy_async_shared_cta() };
                 thread::sync_threads();
                 part += 1;
             }

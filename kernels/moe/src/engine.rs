@@ -7,7 +7,9 @@
 use crate::each;
 use crate::experts::Place;
 use crate::tools::*;
-use cuda_device::{DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_contract, thread};
+use cuda_device::{
+    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
+};
 use ds41_common::{HIDDEN, put};
 
 /// The columns between an expert's layers on a rank.
@@ -54,36 +56,47 @@ mod kernels {
     use super::*;
 
     /// `ds41_rmsnorm_bf16_kernel` (kernels/ds41_dense_fp8.cu:23): each row over its root mean square, times the norm's
-    /// weights. The threads add their squares up in shared memory, half of them in each step.
+    /// weights. The C++ halves the 256 sums of squares in shared memory until one is left, with a barrier for each
+    /// step. Here each warp adds the sums of a lane in the same order, and shuffles do the rest. So one barrier is
+    /// enough, and all rounding is the same.
     #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        x.len() == out.len(), weights.len() == 5120,
+        x.len() == 5120 * rows, out.len() == 5120 * rows, weights.len() == 5120,
     ))]
-    pub fn norm_rows(x: &[f32], weights: &[u16], mut out: DisjointSlice<f32>, epsilon: f32) {
+    #[verify(no_oob_idx(x, weights, out, SUMS), no_data_race(SUMS), disjoint_writes(out), uniform_barriers)]
+    pub fn norm_rows(x: &[f32], weights: &[u16], out: &mut [f32], rows: u32, epsilon: f32) {
         static mut SUMS: SharedArray<f64, 256> = SharedArray::UNINIT;
         let _ = launch;
-        let row = thread::blockIdx_x() as usize * HIDDEN;
+        let row = thread::blockIdx_x() as usize;
         let thread = thread::threadIdx_x() as usize;
-        let mut sum = 0.0f64;
-        let mut at = thread;
-        while at < HIDDEN {
-            let it = x[row + at] as f64;
-            sum = it.mul_add(it, sum);
-            at += 256;
+        if row >= rows as usize {
+            return;
         }
-        unsafe { SUMS[thread] = sum };
+        let mut sum = 0.0f64;
+        let mut step = 0usize;
+        while step < 20 {
+            let it = x[row * 5120 + step * 256 + thread] as f64;
+            sum += it * it;
+            step += 1;
+        }
+        SUMS[thread] = sum;
         thread::sync_threads();
-        each!(HALF in [128 64 32 16 8 4 2 1] {
-            if thread < HALF {
-                unsafe { SUMS[thread] = SUMS[thread + HALF] + SUMS[thread] };
-            }
-            thread::sync_threads();
-        });
-        let by = (1.0 / (unsafe { SUMS[0] } / HIDDEN as f64 + epsilon as f64).sqrt()) as f32;
-        let mut at = thread;
-        while at < HIDDEN {
-            put!(out, row + at, x[row + at] * by * convert::bf16_to_f32(weights[at]));
-            at += 256;
+        let lane = thread % 32;
+        let even = (SUMS[lane] + SUMS[128 + lane]) + (SUMS[64 + lane] + SUMS[192 + lane]);
+        let odd = (SUMS[32 + lane] + SUMS[160 + lane]) + (SUMS[96 + lane] + SUMS[224 + lane]);
+        let mut total = even + odd;
+        total += warp::shuffle_xor_f64(total, 16);
+        total += warp::shuffle_xor_f64(total, 8);
+        total += warp::shuffle_xor_f64(total, 4);
+        total += warp::shuffle_xor_f64(total, 2);
+        total += warp::shuffle_xor_f64(total, 1);
+        let by = (1.0 / (total / 5120.0 + epsilon as f64).sqrt()) as f32;
+        let mut step = 0usize;
+        while step < 20 {
+            let at = step * 256 + thread;
+            out[row * 5120 + at] = x[row * 5120 + at] * by * convert::bf16_to_f32(weights[at]);
+            step += 1;
         }
     }
 
@@ -254,30 +267,35 @@ mod kernels {
     }
 
     /// `ds41_moe_lockfree_gather_reduce_f32_kernel` (:586): the sum of the results of each token's six experts, by the
-    /// number of the pair. A negative number stands for none. `rows` has how many tokens there are, if not all.
+    /// number of the pair, of which there are `count`. A negative number stands for none. `rows` has how many tokens
+    /// there are, if not all.
     #[kernel(launch_context = launch)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (rows.len() <= 1))]
-    pub fn sum_by_pair(pairs: &[f32], places: &[u32], mut out: DisjointSlice<f32>, most: u32, rows: &[u32]) {
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        pairs.len() == 5120 * count, places.len() == 6 * most, out.len() == 5120 * most,
+    ))]
+    #[verify(no_oob_idx(pairs, places, rows, out), disjoint_writes(out))]
+    pub fn sum_by_pair(pairs: &[f32], places: &[u32], out: &mut [f32], most: u32, count: u32, rows: &[u32]) {
         let _ = launch;
-        let mut have = most as i32;
-        if rows.len() > 0 {
-            have = have.min((rows[0] as i32).max(0));
-        }
         let row = thread::blockIdx_y() as usize;
-        let column = (thread::blockIdx_x() * 256 + thread::threadIdx_x()) as usize;
-        if row as i32 >= have || column >= HIDDEN {
+        let column = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
+        if row >= most as usize || column >= 5120 {
+            return;
+        }
+        if rows.len() > 0 && row as i32 >= rows[0] as i32 {
             return;
         }
         let mut its = [0i32; PICKS];
-        each!(K in [0 1 2 3 4 5] { its[K] = places[row * PICKS + K] as i32; });
+        each!(K in [0 1 2 3 4 5] { its[K] = places[row * 6 + K] as i32; });
         // These exchanges sort any six numbers.
         exchange!(its: 0 5, 1 3, 2 4, 1 2, 3 4, 0 3, 2 5, 0 1, 2 3, 4 5, 1 2, 3 4);
         let mut sum = 0.0f32;
         each!(K in [0 1 2 3 4 5] {
-            if its[K] >= 0 {
-                sum += pairs[its[K] as usize * HIDDEN + column];
+            let its = its[K] as u32;
+            if its < count {
+                sum += pairs[its as usize * 5120 + column];
             }
         });
-        put!(out, row * HIDDEN + column, sum);
+        out[row * 5120 + column] = sum;
     }
 }

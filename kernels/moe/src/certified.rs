@@ -346,7 +346,7 @@ macro_rules! bound_tile {
                 let its = expert + K;
                 let (scale, error, bias) = ($scale[its], $error[its], either($bias, $bias_bf16, its));
                 if row < $m {
-                    put!($bounds, row * EXPERTS + its, bounds_of(sums[K] * scale, unsafe { NORM[row] }, error, bias));
+                    put!($bounds, row * EXPERTS + its, bounds_of(sums[K] * scale, NORM[row], error, bias));
                 }
                 if $most > 8 && row + 8 < $m {
                     let norm = unsafe { NORM[row + 8] };
@@ -487,7 +487,7 @@ mod certified {
             each!(K in [0 1 2 3 4 5 6 7] {
                 errors += unsafe { ERRORS[K] };
             });
-            put!(error, expert, most_error(errors.sqrt(), unsafe { NORM[0] }));
+            put!(error, expert, most_error(errors.sqrt(), NORM[0]));
         }
     }
 
@@ -978,10 +978,10 @@ macro_rules! rescore {
                 if $most == 1 {
                     // The six experts of a single row are in order already.
                     if thread < PICKS {
-                        put!(active, thread, unsafe { OF[thread] } as u32);
+                        put!(active, thread, OF[thread] as u32);
                         put!(starts, thread, thread as u32);
                         put!(rows, thread, 0);
-                        put!(listed, thread, unsafe { WEIGHT[thread] });
+                        put!(listed, thread, WEIGHT[thread]);
                         put!(places, thread, thread as u32);
                         put!(slots, thread, thread as u8);
                     }

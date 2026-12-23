@@ -13,7 +13,7 @@ use cuda_device::{
     DisjointSlice, DynamicSharedArray, SharedArray, barrier, cuda_module, fence, kernel, launch_bounds,
     launch_contract, thread, warp,
 };
-use ds41_common::{HIDDEN, inverse, put};
+use ds41_common::{HIDDEN, inverse};
 
 /// Blocks of 32 inner elements of the first layers. A row of the weights has as many times 16 bytes.
 const BLOCKS: usize = HIDDEN / 32;
@@ -69,7 +69,7 @@ macro_rules! up_wide {
                 let more = end - from > $rows;
                 let expert = active[expert] as usize;
                 let (w1, w3) = (w1[expert], w3[expert]);
-                let room = unsafe { DynamicSharedArray::<u128, 16>::get() };
+                let room = DynamicSharedArray::<u128, 16>::get();
                 let Place { thread, warp, lane, g, t } = Place::here();
                 let (top, left) = (warp / 3 * ($rows / 4), warp % 3 * 32);
                 let first_column = part * COLUMNS;
@@ -286,7 +286,7 @@ macro_rules! down_wide {
                 let (width, across) = (width as usize / 4, across as usize);
                 let (stride, base) = (if stride as i32 > 0 { stride as usize / 4 } else { width }, base as usize);
                 let tasks = (tiles[0] as i32).max(0) as usize * across;
-                let room = unsafe { DynamicSharedArray::<u128, 16>::get() };
+                let room = DynamicSharedArray::<u128, 16>::get();
                 let Place { thread, warp, lane, g, t } = Place::here();
                 let (high, left) = (warp / 4, warp % 4 * 64);
                 let top = high * ($rows / 4);

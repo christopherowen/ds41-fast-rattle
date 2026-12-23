@@ -7,7 +7,7 @@
 //! or 256 bytes of each at once, so that the memory stays in its open rows.
 
 use crate::each;
-use crate::experts::{Each, Four, Packed, Place, add_four, array_of, eight, gated, row_scales};
+use crate::experts::{Four, Packed, Place, add_four, array_of, eight, gated, row_scales};
 use crate::ring::{Control, Slab, State};
 use crate::span::{Sink, Word};
 use crate::tools::*;
@@ -171,7 +171,7 @@ macro_rules! first_parts {
         unsafe { &raw mut ROOM[0] as *mut Four }
     }};
     (@room given $rows:literal) => {
-        unsafe { DynamicSharedArray::<u128, 16>::get() as *mut Four }
+        DynamicSharedArray::<u128, 16>::get() as *mut Four
     };
 }
 

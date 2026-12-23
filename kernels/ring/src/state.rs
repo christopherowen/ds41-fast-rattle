@@ -379,8 +379,15 @@ impl State {
             return false;
         }
         match self.op[slot].get() {
-            op::SUM_FLOATS | op::SUM_BF16 | op::SWAP_BYTES | op::PREFILL_SCATTER | op::GATHER_BF16 | op::GATHER_BYTES
-            | op::SWAP_SOME_BYTES | op::FOUR_WAVES_SUM | op::SEND_FROM_FIRST => true,
+            op::SUM_FLOATS
+            | op::SUM_BF16
+            | op::SWAP_BYTES
+            | op::PREFILL_SCATTER
+            | op::GATHER_BF16
+            | op::GATHER_BYTES
+            | op::SWAP_SOME_BYTES
+            | op::FOUR_WAVES_SUM
+            | op::SEND_FROM_FIRST => true,
             op::FOUR_WAVES_SCATTER => rows != 0 && 4 * rows * 320 * 4 <= room - half && 4 * rows * 320 * 2 <= half,
             op::TWO_WAVES => {
                 let split = self.split[slot].get();

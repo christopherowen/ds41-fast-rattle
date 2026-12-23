@@ -427,13 +427,22 @@ pub fn most_of_warp(value: f32) -> f32 {
     most
 }
 
-/// A gate's and the other layer's result as bf16, through the gated unit, as bf16 again.
+/// A gate's and the other layer's result as bf16, through the gated unit, as bf16 again. A macro, so that Lean can
+/// follow the kernels that use it.
+#[macro_export]
+macro_rules! gated_unit {
+    ($gate:expr, $up:expr) => {{
+        let round = |it: f32| convert::bf16_to_f32(convert::f32_to_bf16_rne(it));
+        let gate = round($gate).min(10.0);
+        let up = round($up).min(10.0).max(-10.0);
+        round(gate / (1.0 + (-gate).exp()) * up)
+    }};
+}
+
+/// The same as a function.
 #[inline(always)]
 pub fn gated_unit(gate: f32, up: f32) -> f32 {
-    let round = |it: f32| convert::bf16_to_f32(convert::f32_to_bf16_rne(it));
-    let gate = round(gate).min(10.0);
-    let up = round(up).min(10.0).max(-10.0);
-    round(gate / (1.0 + (-gate).exp()) * up)
+    gated_unit!(gate, up)
 }
 
 /// Writes a row's 32 results as e4m3 codes with their scale, the first at `to`. All lanes of the warp have to call it

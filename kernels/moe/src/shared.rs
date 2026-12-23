@@ -2,12 +2,12 @@
 //! src/runtime/15_moe_exact_shared.cuh has them for prefill. The lines below are of that file. The weights are e4m3
 //! with a scale for 32 x 32 of them.
 
-use crate::each;
+use crate::{each, gated_unit};
 use crate::tools::*;
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
 use cuda_device::wmma::ldmatrix_x4;
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
+    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
 };
 use ds41_common::{HIDDEN, inverse, put};
 
@@ -356,38 +356,43 @@ mod shared {
 
     /// `rt_shared_swiglu_clamp_bf16_kernel` (:981): the gated unit for `count` pairs of numbers.
     #[kernel(launch_context = launch)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (gate.len() == up.len()))]
-    pub fn gate_all(gate: &[f32], up: &[f32], mut y: DisjointSlice<u16>, count: u32) {
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        gate.len() == count, up.len() == count, y.len() == count,
+    ))]
+    #[verify(no_oob_idx(gate, up, y), disjoint_writes(y))]
+    pub fn gate_all(gate: &[f32], up: &[f32], y: &mut [u16], count: u32) {
         let _ = launch;
         let at = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
         if at < count as usize {
-            put!(y, at, convert::f32_to_bf16_rne(gated_unit(gate[at], up[at])));
+            y[at] = convert::f32_to_bf16_rne(gated_unit!(gate[at], up[at]));
         }
     }
 
     /// `rt_moe_canonical_combine_kernel` (:998): adds up the results of a row's experts, the least expert first, on top
     /// of those of the shared expert, if there are any. `pairs_of` has the six pairs of each row, or -1.
     #[kernel(launch_context = launch)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
-    pub fn add_experts(
-        pairs: &[u128], pairs_of: &[[i32; 6]], shared: &[u128], mut y: DisjointSlice<u128>, m: u32, width: u32,
-    ) {
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        pairs.len() == 1280 * count, pairs_of.len() == 6 * m, y.len() == 1280 * m,
+    ))]
+    #[verify(no_oob_idx(pairs, pairs_of, shared, y), disjoint_writes(y))]
+    pub fn add_experts(pairs: &[u128], pairs_of: &[u32], shared: &[u128], y: &mut [u128], m: u32, count: u32) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;
         let column = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
-        let width = width as usize / 4;
-        if row >= m as usize || column >= width {
+        if row >= m as usize || column >= 1280 {
             return;
         }
-        let to = row * width + column;
-        let mut sum = if shared.len() > 0 { words(shared[to]) } else { [0; 4] };
+        let to = row * 1280 + column;
+        let mut sum = if to < shared.len() { words(shared[to]) } else { [0; 4] };
         each!(K in [0 1 2 3 4 5] {
-            let pair = pairs_of[row][K];
-            if pair >= 0 {
-                let its = words(pairs[pair as usize * width + column]);
+            let pair = pairs_of[row * 6 + K];
+            if pair < count {
+                let its = words(pairs[pair as usize * 1280 + column]);
                 each!(E in [0 1 2 3] { sum[E] = (f32::from_bits(sum[E]) + f32::from_bits(its[E])).to_bits(); });
             }
         });
-        put!(y, to, whole(sum));
+        y[to] = whole(sum);
     }
 }

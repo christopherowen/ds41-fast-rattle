@@ -5,6 +5,9 @@
 //! `x_group` blocks on in a row of `x`, `w_group` rows on in `w`, and `y_group` elements on in a row of the result.
 //! Every launch has a multiple of 32 columns and 64 inner elements, so the parts of the C++ for others are left out.
 
+// A variant of a macro need not use all that the macro has.
+#![allow(unused_mut, unused_variables)]
+
 use crate::linear::total;
 use crate::tools::{
     code, copy_16, evict_first, evict_last, load_16, mma_codes, of_codes, of_scale, scale_for, store_16, store_16_cg,
@@ -69,8 +72,8 @@ macro_rules! one {
 
             #[kernel(launch_context = launch)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-                        x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(), y.len() == m * n,
-                    ))]
+                                        x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(), y.len() == m * n,
+                                    ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], mut y: DisjointSlice<$out>, m: u32, n: u32,
                 k: u32, w_row: u32, w_column: u32, w_columns: u32,

@@ -5,7 +5,7 @@
 //! expert it is. `pairs` has the results of the last layer, `width` for each, which is a multiple of 256.
 
 use crate::each;
-use crate::experts::{Each, Packed, Place, array_of, eight, gated, row_scales};
+use crate::experts::{Packed, Place, array_of, eight, gated, row_scales};
 use crate::tools::*;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
 use cuda_device::wmma::ldmatrix_x4;
@@ -344,7 +344,7 @@ macro_rules! down_tiles {
                                     let row = S * 16 + thread / 8;
                                     if row < some {
                                         let to = (from + done + row) * (width / 4) + (first_column + part * 32) / 4;
-                                        put!(pairs, to + thread % 8, unsafe { *results.add(thread) });
+                                        put!(pairs, to + thread % 8, *results.add(thread));
                                     }
                                 }
                             });

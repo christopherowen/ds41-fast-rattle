@@ -7,9 +7,9 @@
 //!
 //! The bias is of f32 in `bias` or of bf16 in `bias_bf16`. The other slice is empty.
 
+use crate::each;
 use crate::linear::{add_eight, total};
 use crate::tools::{EXPERTS, PICKS, evict_first, load_16, load_past_l1, words};
-use crate::{each, list_few, up_to};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32, DeviceAtomicU32, SystemAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp,
@@ -316,7 +316,7 @@ macro_rules! list_few {
                 before += 1;
             }
             put!($rows, to, (at / PICKS) as u32);
-            put!($listed, to, unsafe { $weight[at] });
+            put!($listed, to, $weight[at]);
             put!($places, at, to as u32);
             put!($slots, to, (at % PICKS) as u8);
             at += 256;
@@ -478,7 +478,7 @@ mod router {
             pairs,
             thread,
             tile,
-            |at| unsafe { WEIGHT[at] },
+            |at| WEIGHT[at],
             active,
             starts,
             rows,
