@@ -2,8 +2,8 @@
 //!
 //! A port of the counts and the choice in `ParkedSlotPrefixManager` (`include/ds41_spec.hpp`).
 
-ghost { from Rattle.admit.specs use IsVictim, LastUse, NoLater, last_use };
-ghost { from native.List use length };
+ghost { from Rattle.admit.specs use IsVictim, Kin, LastUse, NoLater, last_use };
+ghost { from native.List use get_or, length };
 
 use std::vec::Vec;
 
@@ -130,8 +130,14 @@ fn goes_before(all: &[Parked], roots: &[usize], newest: &[u64], at: usize, best:
 
 /// The first slot of the group that each belongs to, and the last use of the group that begins with each.
 #[total]
-fn groups(all: &[Parked]) -> (Vec<usize>, Vec<u64>)
+pub fn groups(all: &[Parked]) -> (Vec<usize>, Vec<u64>)
     ensures inside { specs.Inside all.now result.0 result.1 }
+    // Two slots have the same first one if pages link them, and only then.
+    ensures joined {
+        (one : _) (other : _) → one < length all.now → other < length all.now
+        → (get_or result.0 one 0 ≡ get_or result.0 other 0 → Kin all.now one other)
+            × (Kin all.now one other → get_or result.0 one 0 ≡ get_or result.0 other 0)
+    }
     ensures uses { (at : _) → at < length all.now → LastUse all.now at (last_use result.0 result.1 at) }
 {
     let (mut roots, mut newest) = (Vec::new(), Vec::new());

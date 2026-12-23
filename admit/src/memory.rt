@@ -491,7 +491,7 @@ fn active_of(all: &[Active], slot: u32) -> Option<Active>
 }
 
 #[total]
-fn without(all: &[Parked], slot: u32) -> Vec<Parked>
+pub fn without(all: &[Parked], slot: u32) -> Vec<Parked>
     ensures { result ≡ without slot all.now }
 {
     let (mut left, mut at) = (Vec::new(), 0);
