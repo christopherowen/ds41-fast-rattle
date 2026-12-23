@@ -61,7 +61,7 @@ struct Judge {
     const Asked& a;
     History history{};
     Planner plan{};
-    const ds41::c1::TreeCostV2Config cost{};
+    const ds41::c1::TreeCostV2Config cost = ds41::c1::TreeCostV2Config::from_env();
     int n;
 
     explicit Judge(const Asked& asked) : a(asked) {

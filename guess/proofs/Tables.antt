@@ -70,15 +70,15 @@ pushed {_} {list} {same} {last} {one} lists lasts =
 -- As many tables as the text is long enough for: the next one needs more.
 pub reached-all : (end table : ℕ) → table ≤ 8 → reached end table ≡ table
     → (table ≡ 8) ⊎ (end < get_or lengths table 0) → reached end 8 ≡ table
-reached-all end 0 _ is far = grind only (is, far)
-reached-all end 1 _ is far = grind only (is, far)
-reached-all end 2 _ is far = grind only (is, far)
-reached-all end 3 _ is far = grind only (is, far)
-reached-all end 4 _ is far = grind only (is, far)
-reached-all end 5 _ is far = grind only (is, far)
-reached-all end 6 _ is far = grind only (is, far)
-reached-all end 7 _ is far = grind only (is, far)
-reached-all end 8 _ is _ = is
+reached-all end zero _ is far = grind only (is, far)
+reached-all end (suc zero) _ is far = grind only (is, far)
+reached-all end (suc (suc zero)) _ is far = grind only (is, far)
+reached-all end (suc (suc (suc zero))) _ is far = grind only (is, far)
+reached-all end (suc (suc (suc (suc zero)))) _ is far = grind only (is, far)
+reached-all end (suc (suc (suc (suc (suc zero))))) _ is far = grind only (is, far)
+reached-all end (suc (suc (suc (suc (suc (suc zero)))))) _ is far = grind only (is, far)
+reached-all end (suc (suc (suc (suc (suc (suc (suc zero))))))) _ is far = grind only (is, far)
+reached-all end (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) _ is _ = is
 reached-all end (suc (suc (suc (suc (suc (suc (suc (suc (suc _))))))))) never _ _ = absurd (omega only never)
 
 -- ## Searches

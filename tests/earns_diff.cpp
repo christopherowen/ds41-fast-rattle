@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
     if (argc < 4) return 2;
     const size_t count = std::strtoull(argv[1], nullptr, 10);
     rng.seed(std::strtoull(argv[2], nullptr, 10));
-    const ds41::c1::TreeCostV2Config cost{};
+    const ds41::c1::TreeCostV2Config cost = ds41::c1::TreeCostV2Config::from_env();
     std::vector<uint32_t> in;
     std::vector<double> want;
     size_t least = 0, most = 0, low = 0, high = 0;

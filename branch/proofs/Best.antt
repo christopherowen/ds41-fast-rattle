@@ -411,10 +411,10 @@ hoped-fits : (drafted : Drafted) (routes : Routes) (hurdle extra before more : �
     → 0 < get_or drafted.second before 0 → Fits drafted old.tree
     → Fits drafted (hoped drafted routes hurdle extra before more old).tree
 hoped-fits _ _ _ _ _ zero _ _ never _ _ _ _ = absurd (omega only never)
-hoped-fits drafted routes hurdle extra before 1 old there _ _ room some fits =
+hoped-fits drafted routes hurdle extra before (suc zero) old there _ _ room some fits =
     follows-fits drafted routes hurdle extra before (certain 1) (unknown drafted before 1) (most_of drafted) old there
       (omega only) room some fits
-hoped-fits drafted routes hurdle extra before 2 old there _ _ room some fits =
+hoped-fits drafted routes hurdle extra before (suc (suc zero)) old there _ _ room some fits =
     follows-fits drafted routes hurdle extra before (certain 2) (unknown drafted before 2) (most_of drafted) old there
       (omega only) room some fits
 hoped-fits _ _ _ _ _ (suc (suc (suc _))) _ _ _ never _ _ _ = absurd (omega only never)

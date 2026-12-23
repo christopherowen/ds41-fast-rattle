@@ -111,7 +111,7 @@ int main(int argc, char** argv) {
     if (argc < 4) return 2;
     const size_t count = std::strtoull(argv[1], nullptr, 10);
     rng.seed(std::strtoull(argv[2], nullptr, 10));
-    const TreeCostV2Config cost{};
+    const TreeCostV2Config cost = TreeCostV2Config::from_env();
     Words in;
     std::vector<Asked> asked;
     for (size_t i = 0; i < count; ++i) {

@@ -1,4 +1,332 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 use Rattle.routes.crate.needs {𝓁} as goal
+from Rattle.routes.crate.proofs.Rows use
+    all-experts, below-at, below-set, counted, differs-more, drop-end, drop-found, goes-all, mark-found, marked,
+    not-expert, or-found, place-at, right-next, row-found, twice, used-both
+from Rattle.routes.specs use
+    Below, Marks, Places, Right, differs, empty, expert, find, fresh, goes, is_expert, is_row, is_same, learned,
+    new_to, number, put_row, right_at, rows_right, used
+from Rattle.routes.types use Routes, Union
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, length-set, replicate, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ## Nothing is known yet
+
+replicate-more : {A : Type 0} (count : ℕ) (value : A)
+    → replicate count value ++ (value ∷ []) ≡ replicate (suc count) value
+unfolding replicate
+replicate-more zero _ = refl
+replicate-more (suc count) value = ap (λ rest. value ∷ rest) (replicate-more count value)
+
+length-replicate : {A : Type 0} (count : ℕ) (value : A) → length (replicate count value) ≡ count
+unfolding replicate
+length-replicate zero _ = refl
+length-replicate (suc count) value = ap suc (length-replicate count value)
+
+length-more : {A : Type 0} (list : List A) (last : A) → length (list ++ (last ∷ [])) ≡ suc (length list)
+length-more [] _ = refl
+length-more (_ ∷ rest) last = ap suc (length-more rest last)
+
+zeros-below : (count : ℕ) → Below 1536 (replicate count 0)
+unfolding replicate
+zeros-below zero = _
+zeros-below (suc count) = (omega only, zeros-below count)
+
+get-false : (count at : ℕ) → get_or (replicate count false) at false ≡ false
+unfolding replicate
+get-false zero _ = refl
+get-false (suc _) zero = refl
+get-false (suc count) (suc at) = get-false count at
+
+-- A list of the same value is one longer.
+grows : {A : Type 0} (list : List A) {new : List A} (value : A) (most : ℕ) → length list < most
+    → list ≡ replicate (length list) value → new ≡ list ++ (value ∷ [])
+    → (length new ≤ most) × (new ≡ replicate (length new) value)
+grows list {new} value most less is pushed =
+    let long : length new ≡ suc (length list) = ap length pushed ∙ length-more list value in
+    (omega only (long, less),
+      pushed ∙ ap (λ l. l ++ (value ∷ [])) is ∙ replicate-more (length list) value
+        ∙ ap (λ n. replicate n value) (sym long))
+
+pub impl-Routes-new-loop-tokens-preserved : goal.impl-Routes-new-loop-tokens-preserved-goal
+impl-Routes-new-loop-tokens-preserved it =
+    grows it.loop-tokens.tokens 4294967295 64
+      (omega only (it.loop-tokens-test.is, it.len.ensures.value)) it.loop-tokens.invariant.1 it.push.ensures.value
+
+pub impl-Routes-new-loop-experts-preserved : goal.impl-Routes-new-loop-experts-preserved-goal
+impl-Routes-new-loop-experts-preserved it =
+    grows it.loop-experts.experts 0 1536
+      (omega only (it.loop-experts-test.is, it.len-2.ensures.value)) it.loop-experts.invariant.1 it.push-2.ensures.value
+
+pub impl-Routes-new-returns-clause-right : goal.impl-Routes-new-returns-clause-right-goal
+impl-Routes-new-returns-clause-right it =
+    let one : length it.loop-tokens.tokens ≡ 64 =
+        omega only (it.loop-tokens.invariant.0, it.loop-tokens-test.is, it.len.ensures.value) in
+    let two : length it.loop-experts.experts ≡ 1536 =
+        omega only (it.loop-experts.invariant.0, it.loop-experts-test.is, it.len-2.ensures.value) in
+    (one, two, subst (Below 1536) (sym it.loop-experts.invariant.1) (zeros-below (length it.loop-experts.experts)))
+
+pub impl-Routes-new-returns-clause-is : goal.impl-Routes-new-returns-clause-is-goal
+impl-Routes-new-returns-clause-is it =
+    let one : length it.loop-tokens.tokens ≡ 64 =
+        omega only (it.loop-tokens.invariant.0, it.loop-tokens-test.is, it.len.ensures.value) in
+    let two : length it.loop-experts.experts ≡ 1536 =
+        omega only (it.loop-experts.invariant.0, it.loop-experts-test.is, it.len-2.ensures.value) in
+    let tokens-is : it.loop-tokens.tokens ≡ replicate 64 4294967295 =
+        it.loop-tokens.invariant.1 ∙ ap (λ n. replicate n 4294967295) one in
+    let experts-is : it.loop-experts.experts ≡ replicate 1536 0 =
+        it.loop-experts.invariant.1 ∙ ap (λ n. replicate n 0) two in
+    let Of = λ (t e : List ℕ). let made : Routes = record { tokens = t; experts = e; } in made in
+    ap (λ t. Of t it.loop-experts.experts) tokens-is ∙ ap (Of (replicate 64 4294967295)) experts-is
+
+pub impl-Union-new-loop-marks-preserved : goal.impl-Union-new-loop-marks-preserved-goal
+impl-Union-new-loop-marks-preserved it =
+    grows it.loop-marks.marks false 1536 (omega only (it.loop-marks-test.is, it.len.ensures.value))
+      it.loop-marks.invariant.1 it.push.ensures.value
+
+pub impl-Union-new-returns-clause-is : goal.impl-Union-new-returns-clause-is-goal
+impl-Union-new-returns-clause-is it routes =
+    let marks = it.loop-marks.marks in
+    (omega only (it.loop-marks.invariant.0, it.loop-marks-test.is, it.len.ensures.value),
+      λ wanted _. ap (λ l. get_or l wanted false) it.loop-marks.invariant.1 ∙ get-false (length marks) wanted)
+
+-- ## What is known
+
+pub impl-Routes-find-returns-clause-is : goal.impl-Routes-find-returns-clause-is-goal
+impl-Routes-find-returns-clause-is it =
+    let tokens = it.args.self.now.tokens in
+    let token = it.args.token in
+    elim it.after-if-token-ne4294967295.branch [
+      | inl way ↦
+          let here : get_or tokens (token % 64) 0 ≡ token =
+              or-found tokens (token % 64)
+                (ap (λ l. get_elem? l (token % 64)) (sym way.deref.ensures.value)
+                  ∙ ap (get_elem? way.deref.result.now) (sym it.place.is) ∙ way.element-value.is)
+                ∙ way.if-deref-token.is in
+          grind only (way.value-is, it.place.is, way.if-token-ne4294967295.is, here)
+      | inr way ↦ elim way.not-then-token-ne4294967295.branch [
+          | inl by ↦ grind only (way.value-is, by.if-token-ne4294967295.is)
+          | inr by ↦
+              let here : get_or tokens (token % 64) 0 ≡ by.element-value.value =
+                  or-found tokens (token % 64)
+                    (ap (λ l. get_elem? l (token % 64)) (sym by.deref.ensures.value)
+                      ∙ ap (get_elem? by.deref.result.now) (sym it.place.is) ∙ by.element-value.is) in
+              grind only (way.value-is, by.if-deref-token.is, here)
+        ]
+    ]
+
+pub impl-Routes-expert-returns-clause-is : goal.impl-Routes-expert-returns-clause-is-goal
+impl-Routes-expert-returns-clause-is it =
+    let at = it.args.place * 24 + it.args.at in
+    sym (or-found it.args.self.now.experts at
+      (ap (λ l. get_elem? l at) (sym it.deref.ensures.value) ∙ it.element-value.is))
+
+pub impl-Routes-expert-returns-clause-few : goal.impl-Routes-expert-returns-clause-few-goal
+impl-Routes-expert-returns-clause-few it =
+    let experts = it.args.self.now.experts in
+    let at = it.args.place * 24 + it.args.at in
+    let is : get_or experts at 0 ≡ it.element-value.value =
+        or-found experts at (ap (λ l. get_elem? l at) (sym it.deref.ensures.value) ∙ it.element-value.is) in
+    subst (λ n. n < 1536) is
+      (below-at 1536 experts at it.requires.0.2 (omega only (it.requires.0.1, it.requires.1, it.requires.2)))
+
+-- ## The row of a pass
+
+pub impl-Routes-learn-overflow_add-deref_mut : goal.impl-Routes-learn-overflow_add-deref_mut-goal
+impl-Routes-learn-overflow_add-deref_mut it =
+    let row = it.args.experts.now in
+    let is : is_row row ≡ true = sym it.is_row.ensures.value ∙ it.if-not-is_row.is in
+    let test : ltb it.in-Some.field-0 384 ≡ true =
+        sym (ap is_expert it.in-Some.is) ∙ all-experts row it.loop-at.at is it.loop-at-test.is it.element-experts.is in
+    let few : it.in-Some.field-0 < 384 = grind only test in
+    omega only (few, it.loop-at-test.is)
+
+pub impl-Routes-learn-loop-at-preserved : goal.impl-Routes-learn-loop-at-preserved-goal
+impl-Routes-learn-loop-at-preserved it =
+    let row = it.args.experts.now in
+    let old = it.args.self.old.experts in
+    let at = it.loop-at.at in
+    let place = it.place.result in
+    let now = it.loop-at.self-experts in
+    let new = it.after-match-experts.self-experts in
+    let fine = it.loop-at.invariant in
+    let inside = it.loop-at-test.is in
+    let all : is_row row ≡ true = sym it.is_row.ensures.value ∙ it.if-not-is_row.is in
+    let some : is_expert it.element-experts.value ≡ true = all-experts row at all inside it.element-experts.is in
+    let next : suc at ≡ it.at.result = omega only it.at.is in
+    let put : new ≡ set now (place * 24 + at) (at / 6 * 384 + number it.element-experts.value) =
+        elim it.after-match-experts.branch [
+          | inl way ↦
+              way.self-experts-is ∙ sym way.deref_mut-in-Some.ensures.after ∙ way.end-value-2
+                ∙ ap (λ l. set l (place * 24 + at) (at / 6 * 384 + way.in-Some.field-0))
+                    way.deref_mut-in-Some.ensures.before
+                ∙ ap (λ o. set now (place * 24 + at) (at / 6 * 384 + number o)) (sym way.in-Some.is)
+          | inr way ↦ absurd (grind only (some, ap is_expert way.in-None.is))
+        ] in
+    let few : number it.element-experts.value < 384 = below it.element-experts.value some in
+    (omega only (it.at.is, inside), fine.1, fine.2,
+      put ∙ ap (λ l. set l (place * 24 + at) (at / 6 * 384 + number it.element-experts.value)) fine.3
+        ∙ ap (λ o. set (put_row old place row at) (place * 24 + at) (at / 6 * 384 + number o))
+            (sym (row-found row at it.element-experts.is))
+        ∙ ap (put_row old place row) next,
+      subst (Below 1536) (sym put)
+        (below-set 1536 now (place * 24 + at) (at / 6 * 384 + number it.element-experts.value) fine.4
+          (omega only (few, inside))),
+      ap length put ∙ length-set now (place * 24 + at) (at / 6 * 384 + number it.element-experts.value) ∙ fine.5)
+  where
+    below : (one : Option ℕ) → is_expert one ≡ true → number one < 384
+    below None never = absurd (grind only never)
+    below (Some _) is = grind only is
+
+pub is_row-returns-else-experts : goal.is_row-returns-else-experts-goal
+is_row-returns-else-experts it =
+    sym (not-expert it.args.experts.now it.loop-at.at it.loop-at-test.is it.element-experts.is
+      (ap is_expert it.in-None.is))
+
+pub is_row-returns-then-expert : goal.is_row-returns-then-expert-goal
+is_row-returns-then-expert it =
+    let many : ltb it.in-Some.field-0 384 ≡ false = grind only it.if-expert.is in
+    sym (not-expert it.args.experts.now it.loop-at.at it.loop-at-test.is it.element-experts.is
+      (ap is_expert it.in-Some.is ∙ many))
+
+pub is_row-returns-then-other-expert : goal.is_row-returns-then-other-expert-goal
+is_row-returns-then-other-expert it =
+    let same : eqb it.in-Some-experts.field-0 it.in-Some.field-0 ≡ true = grind only it.if-other-expert.is in
+    sym (twice it.args.experts.now it.loop-at.at it.loop-before.before it.in-Some.field-0 it.loop-at-test.is
+      it.element-experts.is it.in-Some.is it.loop-before.invariant.0 it.loop-before-test.is it.element-experts-2.is
+      (ap (is_same it.in-Some.field-0) it.in-Some-experts.is ∙ same))
+
+pub is_row-loop-before-preserved : goal.is_row-loop-before-preserved-goal
+is_row-loop-before-preserved it =
+    let expert = it.in-Some.field-0 in
+    let start = it.loop-at.at / 6 * 6 in
+    let before = it.loop-before.before in
+    let late = it.loop-before.invariant.0 in
+    let other : is_same expert it.element-experts-2.value ≡ false = elim it.after-match-experts-2.branch [
+      | inl way ↦
+          let differ : eqb way.in-Some-experts.field-0 expert ≡ false = grind only way.if-other-expert.is in
+          ap (is_same expert) way.in-Some-experts.is ∙ differ
+      | inr way ↦ ap (is_same expert) way.in-None-experts.is
+    ] in
+    (omega only (it.before-3.is, late), omega only (it.before-3.is, it.loop-before-test.is),
+      ap (λ n. differs it.args.experts.now expert start (n - start)) it.before-3.is
+        ∙ differs-more it.args.experts.now before expert start late it.element-experts-2.is other
+            it.loop-before.invariant.2)
+
+pub is_row-loop-at-preserved : goal.is_row-loop-at-preserved-goal
+is_row-loop-at-preserved it =
+    let row = it.args.experts.now in
+    let at = it.loop-at.at in
+    let end : it.loop-before.before ≡ at = omega only (it.loop-before.invariant.1, it.loop-before-test.is) in
+    let next : suc at ≡ it.at.result = omega only it.at.is in
+    (omega only (it.at.is, it.loop-at-test.is),
+      subst (λ n. rows_right row n ≡ true) next
+        (right-next row at it.in-Some.field-0 it.loop-before.before it.element-experts.is it.in-Some.is
+          it.if-expert.is end it.loop-before.invariant.2 it.loop-at.invariant.1))
+
+-- ## Experts that are marked
+
+pub impl-Union-fresh-expert-expert-requires : goal.impl-Union-fresh-expert-expert-requires-goal
+impl-Union-fresh-expert-expert-requires it =
+    let inside : Places (Some it.in-Some.field-0 ∷ []) = subst (λ r. Places (r ∷ [])) it.in-Some.is it.requires.2 in
+    (it.requires.0, inside.0, it.loop-at-test.is)
+
+pub impl-Union-fresh-loop-at-preserved : goal.impl-Union-fresh-loop-at-preserved-goal
+impl-Union-fresh-loop-at-preserved it =
+    let routes = it.args.routes.now in
+    let beside = it.args.beside.now in
+    let marks = it.args.self.now.marks in
+    let expert = it.expert-expert.result in
+    (omega only (it.at.is, it.loop-at-test.is),
+      elim it.after-if-not-deref.branch [
+        | inl way ↦ omega only (way.found-is, way.found.is, it.at.is, it.loop-at.invariant.1)
+        | inr way ↦ omega only (way.found-is, it.at.is, it.loop-at.invariant.1)
+      ],
+      λ rows marked-on.
+        let mark-is = marked-on.1 expert it.expert-expert.ensures.few in
+        let mark-on = mark-found marks expert it.element-marks.is in
+        let both = used-both routes beside rows expert in
+        counted (used routes rows expert) (used routes beside expert) it.loop-at.found it.after-if-not-deref.found both
+          (elim it.after-if-not-deref.branch [
+            | inl way ↦ inl (grind only (way, mark-is, mark-on), grind only way, grind only way)
+            | inr way ↦ inr (elim way.not-then-not-deref.branch [
+                | inl by ↦ inl (grind only (by, mark-is, mark-on))
+                | inr by ↦ inr (grind only by)
+              ], way.found-is)
+          ]))
+
+pub impl-Union-add-loop-at-preserved : goal.impl-Union-add-loop-at-preserved-goal
+impl-Union-add-loop-at-preserved it =
+    let routes = it.args.routes.now in
+    let old = it.args.self.old.marks in
+    let marks = it.loop-at.self-marks in
+    let place = it.in-Some.field-0 in
+    let at = it.loop-at.at in
+    let one = it.expert-expert.result in
+    let put : it.borrow-deref_mut.new ≡ set marks one true =
+        sym it.deref_mut.ensures.after ∙ it.end-value ∙ ap (λ l. set l one true) it.deref_mut.ensures.before in
+    let next : suc at ≡ it.at.result = omega only it.at.is in
+    let inside : one < length marks = omega only (it.expert-expert.ensures.few, it.loop-at.invariant.1) in
+    (omega only (it.at.is, it.loop-at-test.is), ap length put ∙ length-set marks one true ∙ it.loop-at.invariant.1,
+      λ wanted less.
+        ap (λ l. get_or l wanted false) put
+          ∙ marked marks one wanted (goes routes place wanted at) (get_or old wanted false) inside
+              (it.loop-at.invariant.2 wanted less)
+          ∙ ap (λ e. (goes routes place wanted at || eqb e wanted) || get_or old wanted false)
+              it.expert-expert.ensures.is
+          ∙ ap (λ n. goes routes place wanted n || get_or old wanted false) next)
+
+-- ## Whether a row goes to an expert
+
+pub among-expert-requires : goal.among-expert-requires-goal
+among-expert-requires it =
+    (it.requires.0,
+      place-at it.args.rows.now it.loop-row.row it.requires.1 (it.element-rows.is ∙ ap (λ o. Some o) it.in-Some.is),
+      it.loop-at-test.is)
+
+pub among-returns-then-expert-expert : goal.among-returns-then-expert-expert-goal
+among-returns-then-expert-expert it =
+    let routes = it.args.routes.now in
+    let rows = it.args.rows.now in
+    let row = it.loop-row.row in
+    let place = it.in-Some.field-0 in
+    let wanted = it.args.expert in
+    let rest = drop (suc row) rows in
+    let goes-there : goes routes place wanted 24 ≡ true =
+        goes-all routes place wanted it.loop-at.at it.loop-at-test.is
+          (sym it.expert.ensures.is ∙ it.if-expert-expert.is) in
+    let first : drop row rows ≡ Some place ∷ rest =
+        drop-found rows row (it.element-rows.is ∙ ap (λ o. Some o) it.in-Some.is) in
+    sym (it.loop-row.invariant.1 ∙ ap (λ l. used routes l wanted) first
+      ∙ ap (λ b. b || used routes rest wanted) goes-there)
+
+pub among-loop-row-preserved : goal.among-loop-row-preserved-goal
+among-loop-row-preserved it =
+    let routes = it.args.routes.now in
+    let rows = it.args.rows.now in
+    let row = it.loop-row.row in
+    let wanted = it.args.expert in
+    let rest = drop (suc row) rows in
+    let next : suc row ≡ it.row.result = omega only it.row.is in
+    let first : drop row rows ≡ it.element-rows.value ∷ rest = drop-found rows row it.element-rows.is in
+    let none : used routes (it.element-rows.value ∷ rest) wanted ≡ used routes rest wanted =
+        elim it.after-match-rows.branch [
+          | inl way ↦
+              let place = way.in-Some.field-0 in
+              let end : way.loop-at.at ≡ 24 = omega only (way.loop-at.invariant.0, way.loop-at-test.is) in
+              let not-there : goes routes place wanted 24 ≡ false =
+                  subst (λ n. goes routes place wanted n ≡ false) end way.loop-at.invariant.1 in
+              ap (λ o. used routes (o ∷ rest) wanted) way.in-Some.is
+                ∙ ap (λ b. b || used routes rest wanted) not-there
+          | inr way ↦ ap (λ o. used routes (o ∷ rest) wanted) way.in-None.is
+        ] in
+    (omega only (it.row.is, it.loop-row-test.is, it.len.ensures.value),
+      it.loop-row.invariant.1 ∙ ap (λ l. used routes l wanted) first ∙ none
+        ∙ ap (λ n. used routes (drop n rows) wanted) next)

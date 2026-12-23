@@ -8,17 +8,19 @@ from std.Path use ◌≡◌
 -- A mean is no less than the least of its two, and no more than the most.
 mean-in : (old new parts low high : ℕ) → 1 ≤ parts → parts ≤ 10 → low ≤ old → low ≤ new → old ≤ high → new ≤ high
     → (low ≤ mean old new parts) × (mean old new parts ≤ high)
-mean-in _ _ 0 _ _ never _ _ _ _ _ = absurd (omega only never)
-mean-in old new 1 low high _ _ a b c d = omega only (a, b, c, d)
-mean-in old new 2 low high _ _ a b c d = omega only (a, b, c, d)
-mean-in old new 3 low high _ _ a b c d = omega only (a, b, c, d)
-mean-in old new 4 low high _ _ a b c d = omega only (a, b, c, d)
-mean-in old new 5 low high _ _ a b c d = omega only (a, b, c, d)
-mean-in old new 6 low high _ _ a b c d = omega only (a, b, c, d)
-mean-in old new 7 low high _ _ a b c d = omega only (a, b, c, d)
-mean-in old new 8 low high _ _ a b c d = omega only (a, b, c, d)
-mean-in old new 9 low high _ _ a b c d = omega only (a, b, c, d)
-mean-in old new 10 low high _ _ a b c d = omega only (a, b, c, d)
+mean-in _ _ zero _ _ never _ _ _ _ _ = absurd (omega only never)
+mean-in old new (suc zero) low high _ _ a b c d = omega only (a, b, c, d)
+mean-in old new (suc (suc zero)) low high _ _ a b c d = omega only (a, b, c, d)
+mean-in old new (suc (suc (suc zero))) low high _ _ a b c d = omega only (a, b, c, d)
+mean-in old new (suc (suc (suc (suc zero)))) low high _ _ a b c d = omega only (a, b, c, d)
+mean-in old new (suc (suc (suc (suc (suc zero))))) low high _ _ a b c d = omega only (a, b, c, d)
+mean-in old new (suc (suc (suc (suc (suc (suc zero)))))) low high _ _ a b c d = omega only (a, b, c, d)
+mean-in old new (suc (suc (suc (suc (suc (suc (suc zero))))))) low high _ _ a b c d = omega only (a, b, c, d)
+mean-in old new (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) low high _ _ a b c d = omega only (a, b, c, d)
+mean-in old new (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) low high _ _ a b c d =
+    omega only (a, b, c, d)
+mean-in old new (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) low high _ _ a b c d =
+    omega only (a, b, c, d)
 mean-in _ _ (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _))))))))))) _ _ _ never _ _ _ _ =
     absurd (omega only never)
 

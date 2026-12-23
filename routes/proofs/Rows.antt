@@ -3,7 +3,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Rows ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.routes.specs use
-    Below, Places, differs, expert, goes, is_expert, is_same, new_to, number, put_row, right_at, rows_right, used
+    Below, Places, differs, expert, goes, is_expert, is_row, is_same, new_to, number, put_row, right_at, rows_right,
+    used
 from Rattle.routes.types use Routes
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
@@ -88,7 +89,82 @@ pub same-expert : (row : List (Option ℕ)) (wanted start count more : ℕ)
 same-expert row wanted start count zero same = grind only same
 same-expert row wanted start count (suc more) same = grind only (same-expert row wanted start count more same)
 
+-- The same for all 24 numbers.
+pub not-row : (row : List (Option ℕ)) (at : ℕ) → at < 24 → right_at row at ≡ false → is_row row ≡ false
+not-row row at inside wrong =
+    let end : suc at + (23 - at) ≡ 24 = omega only inside in
+    subst (λ n. rows_right row n ≡ false) end (wrong-row row at (23 - at) wrong)
+
+pub not-expert : (row : List (Option ℕ)) (at : ℕ) {one : Option ℕ} → at < 24 → get_elem? row at ≡ Some one
+    → is_expert one ≡ false → is_row row ≡ false
+not-expert row at inside found wrong =
+    let test : is_expert (get_or row at None) ≡ false = ap is_expert (row-found row at found) ∙ wrong in
+    not-row row at inside (ap (λ b. b && differs row (number (get_or row at None)) (at / 6 * 6) (at % 6)) test)
+
+pub all-experts : (row : List (Option ℕ)) (at : ℕ) {one : Option ℕ} → is_row row ≡ true → at < 24
+    → get_elem? row at ≡ Some one → is_expert one ≡ true
+all-experts row at {one} all inside found = elim (true_or_not (is_expert one)) [
+  | inl is ↦ is
+  | inr isnt ↦ absurd (grind only (all, not-expert row at inside found isnt))
+]
+
+pub twice : (row : List (Option ℕ)) (at before : ℕ) {one other : Option ℕ} (expert : ℕ) → at < 24
+    → get_elem? row at ≡ Some one → one ≡ Some expert → at / 6 * 6 ≤ before → before < at
+    → get_elem? row before ≡ Some other → is_same expert other ≡ true → is_row row ≡ false
+twice row at before expert inside found is late early there same =
+    let start = at / 6 * 6 in
+    let place : start + (before - start) ≡ before = omega only late in
+    let test : is_same expert (get_or row (start + (before - start)) None) ≡ true =
+        ap (λ n. is_same expert (get_or row n None)) place ∙ ap (is_same expert) (row-found row before there) ∙ same in
+    let end : suc (before - start) + (at % 6 - suc (before - start)) ≡ at % 6 = omega only (late, early) in
+    let none : differs row expert start (at % 6) ≡ false =
+        subst (λ n. differs row expert start n ≡ false) end
+          (same-expert row expert start (before - start) (at % 6 - suc (before - start)) test) in
+    let all : right_at row at ≡ (is_expert (Some expert) && differs row expert start (at % 6)) =
+        ap (λ o. is_expert o && differs row (number o) start (at % 6)) (row-found row at found ∙ is) in
+    not-row row at inside (all ∙ ap (λ b. is_expert (Some expert) && b) none ∙ never (is_expert (Some expert)))
+  where
+    never : (b : Bool) → (b && false) ≡ false
+    never true = refl
+    never false = refl
+
+pub differs-more : (row : List (Option ℕ)) (at expert start : ℕ) {one : Option ℕ} → start ≤ at
+    → get_elem? row at ≡ Some one → is_same expert one ≡ false → differs row expert start (at - start) ≡ true
+    → differs row expert start (at + 1 - start) ≡ true
+differs-more row at expert start late found other all =
+    let place : start + (at - start) ≡ at = omega only late in
+    let test : is_same expert (get_or row (start + (at - start)) None) ≡ false =
+        ap (λ n. is_same expert (get_or row n None)) place ∙ ap (is_same expert) (row-found row at found) ∙ other in
+    let more : suc (at - start) ≡ at + 1 - start = omega only late in
+    subst (λ n. differs row expert start n ≡ true) more (grind only (all, test))
+
+pub right-next : (row : List (Option ℕ)) (at expert before : ℕ) {one : Option ℕ} → get_elem? row at ≡ Some one
+    → one ≡ Some expert → expert < 384 → before ≡ at → differs row expert (at / 6 * 6) (before - at / 6 * 6) ≡ true
+    → rows_right row at ≡ true → rows_right row (suc at) ≡ true
+right-next row at expert before found is few end other all =
+    let count : before - at / 6 * 6 ≡ at % 6 = omega only end in
+    let late : differs row expert (at / 6 * 6) (at % 6) ≡ true =
+        subst (λ n. differs row expert (at / 6 * 6) n ≡ true) count other in
+    let less : ltb expert 384 ≡ true = grind only few in
+    let fine : right_at row at ≡ (ltb expert 384 && differs row expert (at / 6 * 6) (at % 6)) =
+        ap (λ o. is_expert o && differs row (number o) (at / 6 * 6) (at % 6)) (row-found row at found ∙ is) in
+    let both : right_at row at ≡ true = fine ∙ grind only (less, late) in
+    grind only (all, both)
+
 -- ## Rows that go to an expert
+
+pub goes-all : (routes : Routes) (place wanted at : ℕ) → at < 24 → expert routes place at ≡ wanted
+    → goes routes place wanted 24 ≡ true
+goes-all routes place wanted at inside is =
+    let end : suc at + (23 - at) ≡ 24 = omega only inside in
+    let one : eqb (expert routes place at) wanted ≡ true = grind only is in
+    let here : goes routes place wanted (suc at) ≡ true =
+        ap (λ b. goes routes place wanted at || b) one ∙ any (goes routes place wanted at) in
+    subst (λ n. goes routes place wanted n ≡ true) end (goes-more routes place wanted (suc at) (23 - at) here)
+  where
+    any : (b : Bool) → (b || true) ≡ true
+    any true = refl
+    any false = refl
 
 pub goes-more : (routes : Routes) (place wanted count more : ℕ) → goes routes place wanted count ≡ true
     → goes routes place wanted (count + more) ≡ true

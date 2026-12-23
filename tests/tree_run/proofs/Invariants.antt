@@ -4,4 +4,4 @@ use Rattle.tree_run.crate.given as given
 from RattleGenerated.Prelude use ⊤
 
 abbrev pub main {𝓁} : given.main-given {𝓁, _}
-main = record { loop-at = λ _. ⊤; loop-left = λ _. ⊤; loop-count = λ _. ⊤; }
+main = record { loop-at = λ _. ⊤; loop-left = λ _. ⊤; }
