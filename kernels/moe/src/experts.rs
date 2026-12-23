@@ -187,6 +187,38 @@ impl<'a> Packed<'a> {
         it
     }
 
+    /// A row of which nothing is loaded ahead: for `read`.
+    #[inline(always)]
+    pub fn begin(bytes: &'a [u8], offsets: &'a [u32], row: usize) -> Self {
+        let mut it = Self { bytes, at: row * W_ROW, kind: PLAIN, ..Self::none() };
+        if offsets.len() > 0 {
+            it.at = offsets[row] as usize;
+            it.kind = bytes[it.at] as u32;
+            if it.kind == 1 || it.kind == 2 {
+                it.base = bytes[it.at + 1] as u32 * 0x0101_0101;
+            }
+        }
+        it
+    }
+
+    /// Four scales from number `k` on, a multiple of 4: `read_4sc_hoisted` (ds41_decode_moe_opt.cuh:205).
+    #[inline(always)]
+    pub fn read(&self, k: usize) -> u32 {
+        if self.kind == PLAIN {
+            if (self.bytes.as_ptr() as usize + self.at) % 4 == 0 {
+                wide::<u32, 1>(self.bytes, self.at + k)[0]
+            } else {
+                four(self.bytes, self.at + k)
+            }
+        } else if self.kind == 1 {
+            by_ones(self.base, self.bytes[self.at + 2 + k / 8] as u32 >> (k % 8))
+        } else if self.kind == 2 {
+            by_twos(self.base, self.bytes[self.at + 2 + k / 4] as u32)
+        } else {
+            four(self.bytes, self.at + 1 + k)
+        }
+    }
+
     /// Loads what a step needs, if the row has two bits for each.
     #[inline(always)]
     pub fn fetch(&mut self, step: usize) {
@@ -1179,7 +1211,7 @@ macro_rules! down_tile {
     ) => {
         let to = (($row * PICKS + $slot) * $it.width + $column) / 4;
         assert!(to < $pairs.len());
-        store_16_cg(unsafe { $pairs.get_unchecked_mut(to) }, joined($four), $last);
+        store_16_cg(unsafe { $pairs.get_unchecked_mut(to) }, whole($four), $last);
     };
     (
         @give in_turn, $it:ident, $row:ident, $slot:ident, $column:ident, $four:expr, $last:ident, $pairs:ident, $sums:ident,
@@ -1268,12 +1300,6 @@ macro_rules! down_tile {
     };
 }
 
-/// 16 bytes of four words.
-#[inline(always)]
-pub fn joined(it: [u32; 4]) -> u128 {
-    it[0] as u128 | (it[1] as u128) << 32 | (it[2] as u128) << 64 | (it[3] as u128) << 96
-}
-
 /// The sums of four floats and four.
 #[inline(always)]
 pub fn add_four(a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
@@ -1287,7 +1313,7 @@ macro_rules! send {
     // All six results of a row are added up.
     (@sum none $wired:tt, $row:ident, $column:ident, $to:ident, $sum:expr, $last:ident, $sums:ident) => {
         assert!($to < $sums.len());
-        store_16(unsafe { $sums.get_unchecked_mut($to) }, joined($sum), $last);
+        store_16(unsafe { $sums.get_unchecked_mut($to) }, whole($sum), $last);
     };
     (@sum one ($wire:ident, $buffer:ident, $wave:ident, $all:ident), $row:ident, $column:ident, $to:ident,
         $sum:expr, $last:ident, $sums:ident) => {
@@ -1307,14 +1333,14 @@ macro_rules! send {
     // One more result is added. The sum is complete if `done`, and else for the next one to add to.
     (@turn none $wired:tt, $done:expr, $row:ident, $column:ident, $to:ident, $sum:expr, $last:ident,
         $sums:ident) => {
-        store_16_cg(unsafe { $sums.get_unchecked_mut($to) }, joined($sum), $last);
+        store_16_cg(unsafe { $sums.get_unchecked_mut($to) }, whole($sum), $last);
     };
     (@turn $wire:ident $wired:tt, $done:expr, $row:ident, $column:ident, $to:ident, $sum:expr, $last:ident,
         $sums:ident) => {
         if $done {
             send!(@sum $wire $wired, $row, $column, $to, $sum, $last, $sums);
         } else {
-            store_16_cg(unsafe { $sums.get_unchecked_mut($to) }, joined($sum), $last);
+            store_16_cg(unsafe { $sums.get_unchecked_mut($to) }, whole($sum), $last);
         }
     };
     // Notes the complete tiles of a wave.

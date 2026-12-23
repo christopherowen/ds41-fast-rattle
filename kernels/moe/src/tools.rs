@@ -3,9 +3,9 @@
 use cuda_device::atomic::DeviceAtomicU32;
 use cuda_device::prmt::prmt;
 use cuda_device::wmma::{mma_m16n8k32_mxf8f6f4_f32_e4m3_e2m1, mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3};
-use cuda_device::{convert, ptx_asm};
+use cuda_device::{DisjointSlice, convert, ptx_asm, warp};
 use cuda_device::shared::cvta_generic_to_shared_u32;
-use ds41_common::{let_the_next_kernel_start, wait_for_the_kernel_before};
+use ds41_common::{put, let_the_next_kernel_start, wait_for_the_kernel_before};
 
 /// The experts that a row chooses from, and how many it takes.
 pub const EXPERTS: usize = 384;
@@ -386,4 +386,34 @@ pub fn funnel(low: u32, high: u32, shift: u32) -> u32 {
 #[inline(always)]
 pub fn whole(it: [u32; 4]) -> u128 {
     it[0] as u128 | (it[1] as u128) << 32 | (it[2] as u128) << 64 | (it[3] as u128) << 96
+}
+
+/// Writes two results that follow each other, as bf16 or as f32. `y` has words of either.
+#[inline(always)]
+pub fn write_two(y: &mut DisjointSlice<u32>, bf16: bool, at: usize, a: f32, b: f32) {
+    if bf16 {
+        put!(y, at / 2, convert::cvt_bf16x2_f32(a, b));
+    } else {
+        put!(y, at, a.to_bits());
+        put!(y, at + 1, b.to_bits());
+    }
+}
+
+/// The most of the lanes' values.
+#[inline(always)]
+pub fn most_of_warp(value: f32) -> f32 {
+    let mut most = value;
+    each!(FAR in [16 8 4 2 1] {
+        most = most.max(warp::shuffle_xor_f32_sync(u32::MAX, most, FAR as u32));
+    });
+    most
+}
+
+/// A gate's and the other layer's result as bf16, through the gated unit, as bf16 again.
+#[inline(always)]
+pub fn gated_unit(gate: f32, up: f32) -> f32 {
+    let round = |it: f32| convert::bf16_to_f32(convert::f32_to_bf16_rne(it));
+    let gate = round(gate).min(10.0);
+    let up = round(up).min(10.0).max(-10.0);
+    round(gate / (1.0 + (-gate).exp()) * up)
 }

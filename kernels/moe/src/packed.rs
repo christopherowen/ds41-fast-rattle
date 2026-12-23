@@ -425,17 +425,6 @@ impl<'a> Direct<'a> {
     }
 }
 
-/// Writes two results that follow each other, as bf16 or as f32. `y` has words of either.
-#[inline(always)]
-pub fn write_two(y: &mut DisjointSlice<u32>, bf16: bool, at: usize, a: f32, b: f32) {
-    if bf16 {
-        put!(y, at / 2, convert::cvt_bf16x2_f32(a, b));
-    } else {
-        put!(y, at, a.to_bits());
-        put!(y, at + 1, b.to_bits());
-    }
-}
-
 /// Turns pairs of the results by the angles of their rows' positions, if they are among the last 64 of a head.
 #[derive(Clone, Copy)]
 pub struct Turn<'a> {

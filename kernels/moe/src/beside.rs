@@ -18,25 +18,6 @@ const INNER: usize = 576;
 const ROUTER: usize = EXPERTS / 8;
 const LAYER: usize = INNER / 8;
 
-/// A gate's and the other layer's result as bf16, through the gated unit, as bf16 again.
-#[inline(always)]
-pub fn gated_unit(gate: f32, up: f32) -> f32 {
-    let round = |it: f32| convert::bf16_to_f32(convert::f32_to_bf16_rne(it));
-    let gate = round(gate).min(10.0);
-    let up = round(up).min(10.0).max(-10.0);
-    round(gate / (1.0 + (-gate).exp()) * up)
-}
-
-/// The most of the lanes' values.
-#[inline(always)]
-pub fn most_of_warp(value: f32) -> f32 {
-    let mut most = value;
-    each!(FAR in [16 8 4 2 1] {
-        most = most.max(warp::shuffle_xor_f32_sync(u32::MAX, most, FAR as u32));
-    });
-    most
-}
-
 /// Notes that a block has finished its part of `all`. The last one gets true, and resets the counter.
 #[inline(always)]
 pub fn last_to_arrive(arrived: &DeviceAtomicU32, all: u32) -> bool {

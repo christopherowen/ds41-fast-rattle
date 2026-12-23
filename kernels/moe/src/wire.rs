@@ -7,7 +7,7 @@
 
 use crate::ring::{Control, OUT_OF_BOUNDS, Send, Slab, State, TOOK_TOO_LONG, op, reached, sleep};
 use crate::each;
-use crate::packed::write_two;
+use crate::tools::write_two;
 use crate::span::{Sink, Word};
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32, DeviceAtomicU64};
 use cuda_device::{DisjointSlice, fence, ptx_asm, thread, warp};
@@ -309,6 +309,13 @@ pub fn place_in_waves(rows: usize, row: usize, column: usize, split: usize) -> u
 const WAVE: usize = HIDDEN / 4;
 const QUARTER: usize = WAVE / 4;
 
+/// Where an element of a row goes in a send buffer with four waves. With `quarters` a wave has a part for each rank.
+#[inline(always)]
+pub fn place_in_four(quarters: bool, rows: usize, row: usize, column: usize) -> usize {
+    let wide = if quarters { QUARTER } else { WAVE };
+    (column / wide * rows + row) * wide + column % wide
+}
+
 /// Where a decode step's last projection leaves its results: `WormholeEpilogueSink` (ds41_wormhole_roce.hpp:423). Without
 /// `waves` they go to the output only. With the ring they go right into its send buffer. `direct` sends them in one piece,
 /// and else each of four waves goes when all its blocks have finished. Without the ring the waves are only counted.
@@ -392,12 +399,7 @@ impl<'a> Out<'a> {
                         send.store(at + 1, b.to_bits());
                     }
                     Some(send) => {
-                        let (wave, rest) = (column / WAVE, column % WAVE);
-                        let at = if self.layout == QUARTERS {
-                            ((wave * 4 + rest / QUARTER) * all + row) * QUARTER + rest % QUARTER
-                        } else {
-                            (wave * all + row) * WAVE + rest
-                        };
+                        let at = place_in_four(self.layout == QUARTERS, all, row, column);
                         send.put(at, a.to_bits());
                         send.put(at + 1, b.to_bits());
                     }
