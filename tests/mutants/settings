@@ -49,5 +49,15 @@
         Some(n) => Ok(n),
 ----
     if same(text.as_slice(), b"none") {
+        return Ok(None);
 =>
     if same(text.as_slice(), b"no") {
+        return Ok(None);
+----
+    if same(text.as_slice(), b"none") { Ok(None) } else { Ok(Some(text)) }
+=>
+    if same(text.as_slice(), b"") { Ok(None) } else { Ok(Some(text)) }
+----
+    let map = path(args, &MAP)?;
+=>
+    let map = path(args, &TOKENIZER)?;

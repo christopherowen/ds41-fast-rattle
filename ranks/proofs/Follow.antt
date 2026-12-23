@@ -10,15 +10,17 @@ from Rattle.links.types use relay-Next as Next, star-Links as Links
 from Rattle.pipes.specs use Given
 use Rattle.ranks.crate.needs {𝓁} as goal
 from Rattle.ranks.specs.Follow use
-    Goes, ends_loaded, gave, gave_nothing, given_by, goes_then, handed, nothing_met, passed_then, still_passed, takes_meets, then_silent, unmoved,
+    Goes, ends_loaded, is_loaded, gave, gave_nothing, given_by, goes_then, handed, nothing_met, passed_then, still_passed, takes_meets, then_silent, unmoved,
     was_answered
 from Rattle.ranks.specs.Then use asking_is_silent, reading_is_silent, took_is_silent
+from Rattle.ranks.types use follow-End as End
 from Rattle.std.specs.System.Io use Exchange
 from Rattle.wire.specs use bytes
 from RattleStatements.Proofs.OwnCalls use own_steps
 from std.Bool use Bool, false, true
 from std.List use List, []
 from std.Logic use inl, inr
+from std.Option use Option, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## The links are still those of this rank
@@ -36,24 +38,29 @@ comes_rank Next.Broken it = ap (λ (links : Links). links.rank) it.outcome.0
 
 -- ## `from_mover`
 
+-- An end that isn't that of the first answer.
+never : {goal : Type 0} {result : Option End} {end : End}
+    → ends_loaded result ≡ false → result ≡ some end → is_loaded end ≡ true → goal
+never not is loaded = absurd (cc only (not, ap ends_loaded is, loaded))
+
 pub follow-from_mover-take-piece-always : goal.follow-from_mover-take-piece-always-goal
 follow-from_mover-take-piece-always it = own_steps λ _ calls. reading_is_silent calls
 
 pub follow-from_mover-returns-else-take : goal.follow-from_mover-returns-else-take-goal
 follow-from_mover-returns-else-take it = record {
-  plain = record { rank = ap (λ (links : Links). links.rank) it.end-links };
+  plain = record { rank = ap (λ (links : Links). links.rank) it.end-links; first = λ _. never refl };
   io = unmoved it.end-follower (took_is_silent _ it.take-piece.ensures.io);
 }
 
 pub follow-from_mover-returns-in-More : goal.follow-from_mover-returns-in-More-goal
 follow-from_mover-returns-in-More it = record {
-  plain = record { rank = ap (λ (links : Links). links.rank) it.end-links };
+  plain = record { rank = ap (λ (links : Links). links.rank) it.end-links; first = λ _. never refl };
   io = unmoved it.end-follower (took_is_silent _ it.take-piece.ensures.io);
 }
 
 pub follow-from_mover-returns-in-Wrong : goal.follow-from_mover-returns-in-Wrong-goal
 follow-from_mover-returns-in-Wrong it = record {
-  plain = record { rank = ap (λ (links : Links). links.rank) it.end-links };
+  plain = record { rank = ap (λ (links : Links). links.rank) it.end-links; first = λ _. never refl };
   io = unmoved it.end-follower (took_is_silent _ it.take-piece.ensures.io);
 }
 
@@ -76,7 +83,7 @@ pub follow-from_mover-returns-then-not-reply : goal.follow-from_mover-returns-th
 follow-from_mover-returns-then-not-reply it =
     let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
     record {
-      plain = record { rank = says_rank _ it.reply.ensures.io };
+      plain = record { rank = says_rank _ it.reply.ensures.io; first = λ _. never refl };
       io = was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
         (silent_then (silent_then quiet it.after.ensures.io) (says_is_silent _ it.reply.ensures.io));
     }
@@ -85,7 +92,13 @@ pub follow-from_mover-returns-then-not-is_over : goal.follow-from_mover-returns-
 follow-from_mover-returns-then-not-is_over it =
     let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
     record {
-      plain = record { rank = says_rank _ it.reply.ensures.io };
+      plain = record {
+        rank = says_rank _ it.reply.ensures.io;
+        first = elim it.if-only_first.branch [
+          | inl way ↦ λ _ _ _. way.if-only_first.is
+          | inr way ↦ λ _. never (ap ends_loaded way.value-is)
+        ];
+      };
       io = was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
         (silent_then (silent_then quiet it.after.ensures.io) (says_is_silent _ it.reply.ensures.io));
     }
@@ -94,7 +107,13 @@ pub follow-from_mover-returns : goal.follow-from_mover-returns-goal
 follow-from_mover-returns it =
     let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
     record {
-      plain = record { rank = says_rank _ it.reply.ensures.io };
+      plain = record {
+        rank = says_rank _ it.reply.ensures.io;
+        first = elim it.match-did.branch [
+          | inl way ↦ λ _. never (ap ends_loaded way.value-is)
+          | inr way ↦ λ _. never (ap ends_loaded way.value-is)
+        ];
+      };
       io = was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
         (silent_then (silent_then quiet it.after.ensures.io) (says_is_silent _ it.reply.ensures.io));
     }
@@ -239,6 +258,7 @@ follow-run-returns-in-Some it =
     record {
       plain = record {
         rank = ap (λ (links : Links). links.rank) it.end-links ∙ it.from_mover.ensures.plain.rank ∙ it.loop-links.invariant.0;
+        first = it.from_mover.ensures.plain.first _ it.in-Some.is;
       };
       io = ([], λ _. refl,
         subst (λ new. Goes file it.args.follower.old new it.io.old it.from_mover.io []) (sym it.end-follower)
@@ -282,6 +302,7 @@ follow-run-returns-in-Some-2 it =
     record {
       plain = record {
         rank = ap (λ (links : Links). links.rank) it.end-links ∙ it.from_leader.ensures.plain.rank ∙ rank;
+        first = λ yes. absurd (cc only (yes, not_loaded));
       };
       io = (left, λ yes. absurd (cc only (yes, not_loaded)),
         subst (λ new. Goes file old new it.io.old it.from_leader.io left) (sym it.end-follower) (goes_then so_far went));

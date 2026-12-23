@@ -25,21 +25,21 @@
 =>
         let root = Root::new(links.ranks() as usize, slab, floor);
 ----
-                if self.send(words.as_slice(), true) { Gave::Yes } else { Gave::Broken }
+                if self.send(words.as_slice(), true, most) { Gave::Yes } else { Gave::Broken }
 =>
-                if self.send(words.as_slice(), true) { Gave::Yes } else { Gave::Yes }
+                if self.send(words.as_slice(), true, most) { Gave::Yes } else { Gave::Yes }
 ----
-                if self.send(words.as_slice(), true) { Gave::Yes } else { Gave::Broken }
+                if self.send(words.as_slice(), true, most) { Gave::Yes } else { Gave::Broken }
 =>
-                if self.send(words.as_slice(), false) { Gave::Yes } else { Gave::Broken }
+                if self.send(words.as_slice(), false, most) { Gave::Yes } else { Gave::Broken }
 ----
-                if self.send(words.as_slice(), own) { Now::Wait } else { Now::Broken }
+                if self.send(words.as_slice(), own, self.grace) { Now::Wait } else { Now::Broken }
 =>
-                if self.send(words.as_slice(), true) { Now::Wait } else { Now::Broken }
+                if self.send(words.as_slice(), true, most) { Now::Wait } else { Now::Broken }
 ----
-                if self.send(words.as_slice(), own) { Now::Wait } else { Now::Broken }
+                if self.send(words.as_slice(), own, self.grace) { Now::Wait } else { Now::Broken }
 =>
-                if self.send(words.as_slice(), own) { Now::Wait } else { Now::Wait }
+                if self.send(words.as_slice(), own, self.grace) { Now::Wait } else { Now::Wait }
 ----
             return pipes::give(self.pipes, words);
 =>

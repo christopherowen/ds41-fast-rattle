@@ -3,6 +3,7 @@
 engine and the mover. It needs neither a GPU nor SSH."""
 
 import os
+import random
 import re
 import shutil
 import signal
@@ -257,6 +258,20 @@ class Launch(unittest.TestCase):
                 self.assertEqual(status, 1)
                 self.assertRegex(said, 'rank 2 .*(ended|end)')
                 self.assertIn('is stopped again', said)
+                self.nothing_runs()
+
+    def test_ranks_that_stop_each_other(self):
+        # As in the engine, all ranks end when rank 0 does. So a keeper can be gone just before its signal.
+        for i in range(12):
+            with self.subTest(i):
+                self.start()
+                keepers = [self.keeper(rank) for rank in range(4)]
+                for rank in range(1, 4):
+                    subprocess.Popen(['bash', '-c', f'sleep 0.{random.randrange(1, 9)}; kill -TERM {keepers[rank]}'], stderr=subprocess.DEVNULL)
+                status, said = self.call('stop.sh')
+                self.assertEqual(status, 0, said)
+                for rank in range(4):
+                    self.assertIn('the mover ended with 0, the engine with 0', self.log(rank))
                 self.nothing_runs()
 
     def test_low_memory_ends_a_rank(self):

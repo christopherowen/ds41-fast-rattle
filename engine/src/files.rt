@@ -9,6 +9,8 @@ use std::io;
 use std::os::linux;
 use std::vec::Vec;
 
+/// `AT_FDCWD`. ARM64 has no call `open`.
+const HERE: u32 = 0xffff_ff9c;
 /// `O_CLOEXEC` and `O_NOCTTY`, to read only.
 const FOR_ITSELF: u32 = 0x80100;
 
@@ -21,7 +23,7 @@ fn open(path: &[u8]) -> Option<u32>
     if !is_string(string.as_slice()) {
         return None;
     }
-    let file = linux::open(string.as_slice(), FOR_ITSELF, 0);
+    let file = linux::openat(HERE, string.as_slice(), FOR_ITSELF, 0);
     if file < 0 || file > 0x7fff_ffff { None } else { Some(file as u32) }
 }
 
