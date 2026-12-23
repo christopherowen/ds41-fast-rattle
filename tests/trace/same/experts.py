@@ -270,6 +270,17 @@ def dense(l):
                                             steps, 0, 0, steps, steps, 0, n, 0, 0, 1]
 
 # ---------------------------------------------------------------- the start
+# A table of the experts' matrices has slices here, with a length after each address: 16 bytes for each expert.
+def table(l):
+    of, kind = l[2], l[3]
+    each = 92160 if kind == 'at' else ROW if of[1] == '2' else INNER
+    return f'{l[1]}{of}_{kind} <- host {2 * int(l[4])} = {l[5]} each {each} '
+
+TABLE = r'ffn\.experts\.)([ws][123])_(at|rows)'
+same.line(rf'^(copy h2d \S+\.{TABLE} <- host (\d+) = (\S+) ', table, "the kernels check the lengths")
+same.line(rf'^(allocate device \S+\.{TABLE} (\d+)$', lambda l: f'{l[1]}{l[2]}_{l[3]} {2 * int(l[4])}',
+          "the kernels check the lengths")
+
 for layer in range(40): same.name(f'device{1508 + layer}', f'layers.{layer}.ffn.experts.w2.words')
 
 @same.launch('build_w2_table')
