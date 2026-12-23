@@ -107,6 +107,7 @@ FEW = {'decode_1': 1, 'decode_4': 4, 'verify_1': 6, 'verify_4': 24, 'verify_1_de
        'decode_4_again': 4, 'verify_1_again': 6, 'verify_4_again': 24, 'verify_1_deep_again': 8, 'decode_greedy': 6,
        'decode_logits': 6, 'fork': 8, 'fork_deep': 10, 'fork_whole': 10, 'fork_second': 8, 'fork_nothing': 8}
 FEW |= {f'decode_{m}_rows': m for m in [2, 3, 5, 8, 9, 12, 16, 17, 24, 32, 33, 48, 49, 64, 65, 96, 128, 129, 192]}
+FEW |= {f'decode_{m}_slots': m for m in [2, 8, 9, 16, 17, 32, 33, 48, 49, 64]}
 LINES = (r'launch .*(engram\.(wkv\.weight, |q_weight|product)|\(d_engram_rows|d_q_local, \d+, 6400\) on)|'
          r'ring gather_bf16 \(d_sharded_ag_tx, (d_sharded_ag_buf|d_q_local), {quarter}\) ')
 for phase, rows in MANY.items():

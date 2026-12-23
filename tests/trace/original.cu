@@ -433,6 +433,21 @@ int main(int argc, char** argv) {
     run("prefill_3000", [] { prefill(50, 3000, 16384); });
     // From 12000 to 14335 rows it has yet another one. The odd count also leaves an entry of the index incomplete.
     run("prefill_13001", [] { prefill(51, 13001, 16384); });
+    // One row for each slot, as without drafts. The slots that aren't in use yet, and those of the branches, get rows
+    // first. That is `prefill_24x64` again, and has another name in the mover's trace.
+    for (int from : {0, 34, 49}) run("fill_" + std::to_string(from), [&] {
+        std::vector<int> slots;
+        for (int s = from; s < (from ? from + 15 : 9); ++s) if (s != 50 && s != 51) slots.push_back(s);
+        prefill_together(slots, 64);
+    });
+    for (int slots : {2, 8, 9, 16, 17, 32, 33, 48, 49, 64}) run("decode_" + std::to_string(slots) + "_slots", [&] {
+        Rows r;
+        for (int s = 0; s < slots; ++s) add(r, s, rt.kv_pool().slot_seq_len(s), 1);
+        forward(r, {});
+    });
+    // One more slab of pages than at the start, and its memory goes back again.
+    run("map", [] { need(rt.kv_pool().vmm_map_slabs({4}, 3072, rt.stream()) == kv_vmm::MapResult::kOk, "map"); });
+    run("unmap", [] { need(rt.kv_pool().vmm_unmap_slabs({4}, rt.stream()), "unmap"); });
     phase("stop");
     rt.destroy();
     trace_write(argv[2]);

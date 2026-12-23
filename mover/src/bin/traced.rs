@@ -24,7 +24,6 @@ use mover::work::{Copied, Kind, Rows, Tables, Work};
 use mover_ring::link::Cards;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -405,9 +404,9 @@ impl Engine {
     }
 
     /// Several short prompts in one pass.
-    fn prompts(&mut self, slots: Range<u32>, length: usize) -> Result<()> {
-        self.reset(&slots.clone().collect::<Vec<_>>())?;
-        let work = self.work(Kind::PromptEnd, &slots.map(|slot| (slot, 0, length)).collect::<Vec<_>>());
+    fn prompts(&mut self, slots: &[u32], length: usize) -> Result<()> {
+        self.reset(slots)?;
+        let work = self.work(Kind::PromptEnd, &slots.iter().map(|&slot| (slot, 0, length)).collect::<Vec<_>>());
         self.run(&work, length, SAMPLE)?;
         Ok(())
     }
@@ -673,9 +672,9 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         all.prompt(slot, length)?;
     }
     all.phase("prefill_3x300");
-    all.prompts(10..13, 300)?;
+    all.prompts(&[10, 11, 12], 300)?;
     all.phase("prefill_24x64");
-    all.prompts(10..34, 64)?;
+    all.prompts(&(10..34).collect::<Vec<_>>(), 64)?;
     all.phase("prefill_sliced");
     all.reset(&[9])?;
     let mut work = all.work(Kind::PromptEnd, &[(9, 0, 9000)]);
@@ -764,6 +763,21 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.prompt(50, 3000)?;
     all.phase("prefill_13001");
     all.prompt(51, 13001)?;
+    // One row for each slot. All of them need rows first. Those passes are compared as `prefill_24x64`.
+    for slots in [(0..9).collect::<Vec<_>>(), (34..49).collect(), [49].into_iter().chain(52..64).collect()] {
+        all.phase("filled_too");
+        all.prompts(&slots, 64)?;
+    }
+    for count in [2, 8, 9, 16, 17, 32, 33, 48, 49, 64] {
+        all.phase(&format!("decode_{count}_slots"));
+        let rows: Vec<_> = (0..count).map(|slot| (slot, all.length(slot), 1)).collect();
+        let work = all.work(Kind::Decode, &rows);
+        all.run(&work, 0, SAMPLE)?;
+    }
+    all.phase("map");
+    all.order(Order::Map { slabs: vec![4] })?;
+    all.phase("unmap");
+    all.order(Order::Unmap { slabs: vec![4] })?;
     all.given_up()?;
     all.phase("stop");
     all.order(Order::Stop)?;

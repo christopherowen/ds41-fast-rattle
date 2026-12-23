@@ -68,7 +68,7 @@ STATE = r'd_(carry_(ckv|cscore|pos)|snap_carry_(ckv|cscore|pos)|slot_snap_base|s
 same.covers('prefill_.*|resume|image', rf'^fill-async {STATE}')
 same.covers('prefill_(2000|3000|5000|24x64)|decode_.*|verify_.*|fork.*|resume|image', '^(copy|copy-async) h2d d_page_tables')
 same.covers('prefill_(2000|3000|5000|9000|13001|16384|40000)', '^finish stream$')
-same.covers(r'decode_(\d+_rows|greedy|logits|1_again|4_again)', '^(record|finish) ev_fwd_out|^finish stream$')
+same.covers(r'decode_(\d+_(rows|slots)|greedy|logits|1_again|4_again)', '^(record|finish) ev_fwd_out|^finish stream$')
 same.covers('verify_.*', '^(record|finish) ev_fwd_out')
 same.covers('verify_.*|fork.*', rf'^(copy-async|fill-async) (h2d |d2d )?(d_slot_(taps|last_hidden)|{STATE})|'
             r'^launch rt_(fork_|kv_(win_ring_(snapshot|restore)|spec_snapshot|restore_carry))|'
