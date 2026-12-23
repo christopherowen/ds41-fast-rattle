@@ -55,7 +55,7 @@ kernels/ds41_glp.cu ds41_glp_project_rows_f32_bf16canon_kernel ported glp::proje
 kernels/ds41_glp.cu ds41_glp_project_rows_kernel never launched but by a test
 kernels/ds41_layer_full.cu ds41_csa2_swa_flash_decode_kernel never 62 lines
 kernels/ds41_layer_full.cu ds41_device_bucket_partition_kernel never 33 lines
-kernels/ds41_layer_full.cu ds41_device_pack_routed_pairs_devm_kernel todo 6 lines
+kernels/ds41_layer_full.cu ds41_device_pack_routed_pairs_devm_kernel ported bringup::list_pairs_of_six off with a pack
 kernels/ds41_layer_full.cu ds41_device_pack_routed_pairs_kernel never 4 lines
 kernels/ds41_layer_full.cu ds41_mhc_post_residual_kernel never 24 lines
 kernels/ds41_layer_full.cu ds41_mhc_pre_mix_kernel never 14 lines
@@ -63,8 +63,8 @@ kernels/ds41_layer_full.cu ds41_mla_fp4kv_splitk_kernel never 91 lines
 kernels/ds41_layer_full.cu ds41_mla_splitk_reduce_kernel never 19 lines
 kernels/ds41_layer_full.cu ds41_rope_qk_kernel never 16 lines
 kernels/ds41_layer_full.cu ds41_swiglu_clamp_kernel never 7 lines
-kernels/ds41_mhc_norm.cu ds41_canonical_router_topk6_kernel todo 48 lines
-kernels/ds41_mhc_norm.cu ds41_mhc_sinkhorn20_kernel todo 50 lines
+kernels/ds41_mhc_norm.cu ds41_canonical_router_topk6_kernel ported bringup::choose_six off with a pack
+kernels/ds41_mhc_norm.cu ds41_mhc_sinkhorn20_kernel ported bringup::balance_logits off with a pack
 src/engine/07_engram_store.cuh rt_engram_dequant_264b_to_bf16_kernel ported engram::decode_rows
 src/runtime/03_device_mem_mma.cuh rt_l2_prefetch_paced_kernel ported rows::prefetch_slowly
 src/runtime/03_device_mem_mma.cuh rt_sp_ced_pack_h4_ranges_kernel ported rows::pack_stream_rows

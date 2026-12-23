@@ -407,7 +407,7 @@ for early_ in (False, True):
 @test('update_row_and_norm', cases=ROWS)
 def _(rng, m, spread=False):
     names = 'x sub post mix pre norm after rms out codes scales'; it = row_inputs(rng, m, names, spread); names = names.split()
-    return it, Call('rt_mhc_post_update_rsqrt_premix_kernel<false>', m + 1, 256, names + [m, HIDDEN, 1e-6]), Call('update_row_and_norm', m + 1, 256, [own(n, m) for n in names] + [1e-6, 0])
+    return it, Call('rt_mhc_post_update_rsqrt_premix_kernel<false>', m + 1, 256, names + [m, HIDDEN, 1e-6]), Call('update_row_and_norm', m + 1, 256, [own(n, m) for n in names] + [1e-6])
 
 
 @test('mix_and_quantize', cases=[dict(m=2, keep=1), dict(m=1, keep=0, spread=True)])
