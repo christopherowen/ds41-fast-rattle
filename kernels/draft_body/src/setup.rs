@@ -15,20 +15,20 @@ const COMMITS: usize = 128;
 #[repr(C, align(64))]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Batch {
-    slots: [i32; DRAFTS],
-    firsts: [i32; DRAFTS],
-    counts: [i32; DRAFTS],
-    tokens: [i32; ROWS],
-    positions: [i32; ROWS],
-    tokens_once: [i32; DRAFTS + 1],
-    last_tokens: [i32; DRAFTS],
-    temperatures: [f32; DRAFTS],
-    most_likely: [f32; DRAFTS],
-    seeds: [u64; DRAFTS],
-    steps: [u64; DRAFTS],
-    commit_rows: [i32; COMMITS],
-    commit_slots: [i32; COMMITS],
-    commit_positions: [i32; COMMITS],
+    pub slots: [i32; DRAFTS],
+    pub firsts: [i32; DRAFTS],
+    pub counts: [i32; DRAFTS],
+    pub tokens: [i32; ROWS],
+    pub positions: [i32; ROWS],
+    pub tokens_once: [i32; DRAFTS + 1],
+    pub last_tokens: [i32; DRAFTS],
+    pub temperatures: [f32; DRAFTS],
+    pub most_likely: [f32; DRAFTS],
+    pub seeds: [u64; DRAFTS],
+    pub steps: [u64; DRAFTS],
+    pub commit_rows: [i32; COMMITS],
+    pub commit_slots: [i32; COMMITS],
+    pub commit_positions: [i32; COMMITS],
 }
 
 const _: () = {
@@ -42,16 +42,16 @@ const _: () = {
 #[repr(C, align(8))]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Tile {
-    mask: u32,
-    offset: u32,
+    pub mask: u32,
+    pub offset: u32,
 }
 
 /// `Draft5Tile` (include/ds41_dspark_packed_head.hpp:96), 512 values of the draft matrix: 16 codes of four bits for
 /// each lane, and its step, with one value that is exact and where that is.
 #[repr(C, align(8))]
 pub struct Draft5 {
-    codes: [[Word<u32>; 2]; 32],
-    meta: [Word<u16>; 32],
+    pub codes: [[Word<u32>; 2]; 32],
+    pub meta: [Word<u16>; 32],
 }
 
 /// `quant4` (include/ds41_dspark_packed_head.hpp:113): the nearest multiple of `step`, from -8 to 7.
@@ -78,7 +78,7 @@ macro_rules! give {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `dspark_unpack_meta_slab_kernel` (include/ds41_dspark_fast_body.cuh:242): copies the batch's numbers to an array

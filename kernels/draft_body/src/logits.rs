@@ -6,35 +6,35 @@ use cuda_core::DeviceCopy;
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::{HIDDEN, put};
+use ds41_common::{Grid, HIDDEN, put};
 
 /// `DeviceProposalScales`: the scales of the head's two parts.
 #[repr(C)]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Scales {
-    base: f32,
-    markov: f32,
+    pub base: f32,
+    pub markov: f32,
 }
 
 /// `DsparkTop8Out` (include/ds41_gumbel_top8_switch.hpp:800), of which a kernel here needs only the first two.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Choice {
-    token: i32,
-    fork_token: i32,
-    others: [u32; 10],
+    pub token: i32,
+    pub fork_token: i32,
+    pub others: [u32; 10],
 }
 
 /// `ForkLocalTop2` (src/runtime/18_dspark_kernels.cuh:1084): a rank's two best tokens by score and by logit.
 #[repr(C)]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Best {
-    scores: [f64; 2],
-    logits: [f64; 2],
-    most: f64,
-    sum: f64,
-    tokens: [i32; 2],
-    plain_tokens: [i32; 2],
+    pub scores: [f64; 2],
+    pub logits: [f64; 2],
+    pub most: f64,
+    pub sum: f64,
+    pub tokens: [i32; 2],
+    pub plain_tokens: [i32; 2],
 }
 
 /// Multiplies each logit by a scale. All threads of the grid take turns.
@@ -123,7 +123,7 @@ fn noise(seed: u64, position: u64, token: u32) -> f64 {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `rt_scale_f32_inplace_kernel` (src/runtime/18_dspark_kernels.cuh:1016).
@@ -158,8 +158,9 @@ mod kernels {
         logits.len() == depths * vocabulary * tokens.len(), step < depths,
     ))]
     pub fn add_markov(
-        mut logits: DisjointSlice<f32>, tokens: &[i32], embeddings: &[f32], narrow_embeddings: &[u16], rows: &[f32],
-        narrow_rows: &[u16], depths: u32, step: u32, vocabulary: u32, first: u32, width: u32, base: f32, markov: f32,
+        mut logits: DisjointSlice<f32, Grid>, tokens: &[i32], embeddings: &[f32], narrow_embeddings: &[u16],
+        rows: &[f32], narrow_rows: &[u16], depths: u32, step: u32, vocabulary: u32, first: u32, width: u32, base: f32,
+        markov: f32,
     ) {
         let _ = launch;
         add_markov!(
@@ -176,8 +177,9 @@ mod kernels {
         logits.len() == depths * vocabulary * tokens.len(), step < depths,
     ))]
     pub fn add_markov_by(
-        mut logits: DisjointSlice<f32>, tokens: &[i32], embeddings: &[f32], narrow_embeddings: &[u16], rows: &[f32],
-        narrow_rows: &[u16], depths: u32, step: u32, vocabulary: u32, first: u32, width: u32, scales: &[Scales],
+        mut logits: DisjointSlice<f32, Grid>, tokens: &[i32], embeddings: &[f32], narrow_embeddings: &[u16],
+        rows: &[f32], narrow_rows: &[u16], depths: u32, step: u32, vocabulary: u32, first: u32, width: u32,
+        scales: &[Scales],
     ) {
         let _ = launch;
         add_markov!(

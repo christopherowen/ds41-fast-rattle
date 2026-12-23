@@ -127,7 +127,7 @@ macro_rules! norm_and_quantize {
 }
 
 #[cuda_module]
-mod start {
+pub mod start {
     use super::*;
 
     /// `dspark_dedup_embed_mhc_init_norm_quant_kernel` (ds41_dspark_body_opt.cuh:640): the embeddings of tokens, as all
@@ -297,7 +297,7 @@ macro_rules! balance {
 macro_rules! project {
     ($name:ident, $four:ty, $load:ident, $floats:ident) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -395,7 +395,7 @@ project!(project_streams_wide, Quad, load_16, floats);
 project!(project_streams_narrow, u64, load_8, four);
 
 #[cuda_module]
-mod balance {
+pub mod balance {
     use super::*;
 
     /// `dspark_sinkhorn_tiles_kernel` (ds41_dspark_body_opt.cuh:809): the mixing numbers of more than 8 rows, from the
@@ -465,7 +465,7 @@ macro_rules! update {
     ($(#[$doc:meta])* $name:ident, ($($more:ident: [$type:ty]),*), $open:expr,
      |$parts:ident, $rows:ident, $at:ident| $output:expr) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[$doc])*

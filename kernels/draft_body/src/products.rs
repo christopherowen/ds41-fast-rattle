@@ -7,7 +7,7 @@ use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32};
 use cuda_device::wmma::{ldmatrix_x4, mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3};
 use cuda_device::{DisjointSlice, SharedArray, convert, cuda_module, float, kernel, launch_bounds, launch_contract};
 use cuda_device::{thread, threadfence};
-use ds41_common::{Quad, inverse, put};
+use ds41_common::{Grid, Quad, inverse, put};
 
 /// Up to `$rows` rows times `$columns` columns, all of them e4m3 codes with a ue8m0 scale for 32 of them. A step takes
 /// `$step` of these blocks. The kernel copies the next step's while it multiplies this one's. It returns a lane's four
@@ -132,7 +132,7 @@ macro_rules! products {
 macro_rules! first_queries {
     ($name:ident, $rows:literal, $threads:literal threads, $busy:literal, $blocks:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -204,7 +204,7 @@ first_queries!(first_queries_16, 16, 128 threads, 4, 4);
 first_queries!(first_queries_32, 32, 256 threads, 8, 2);
 
 #[cuda_module]
-mod shared {
+pub mod shared {
     use super::*;
 
     /// `dspark_shared_w1w3_swiglu_quant_m32_kernel<16, 2>` (:1275): the shared expert's first two layers, for more than
@@ -222,8 +222,8 @@ mod shared {
     ))]
     pub fn shared_expert(
         rows: &[Quad], row_scales: &[u8], gate: &[Quad], gate_scales: &[u8], up: &[Quad], up_scales: &[u8],
-        sums: &[Word<f32>], arrived: &[DeviceAtomicU32], mut codes: DisjointSlice<u8>,
-        mut code_scales: DisjointSlice<u8>, count: u32, width: u32,
+        sums: &[Word<f32>], arrived: &[DeviceAtomicU32], mut codes: DisjointSlice<u8, Grid>,
+        mut code_scales: DisjointSlice<u8, Grid>, count: u32, width: u32,
     ) {
         static mut ROWS: SharedArray<u32, { 2 * 32 * 128 }, 16> = SharedArray::UNINIT;
         static mut WEIGHTS: SharedArray<u32, { 2 * 8 * 128 }, 16> = SharedArray::UNINIT;

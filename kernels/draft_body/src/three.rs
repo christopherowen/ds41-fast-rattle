@@ -7,9 +7,10 @@ use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all, cp_async
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32};
 use cuda_device::wmma::mma_m16n8k16_f32_bf16;
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
+    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread, warp,
 };
-use ds41_common::{HIDDEN, let_the_next_kernel_start, put, wait_for_the_kernel_before};
+use ds41_common::{Grid, HIDDEN, let_the_next_kernel_start, put, wait_for_the_kernel_before};
 
 /// The experts of a layer, and how many a row takes.
 const EXPERTS: usize = 128;
@@ -52,47 +53,59 @@ macro_rules! put_scores {
     };
 }
 
-#[cuda_module]
-mod kernels {
-    use super::*;
+/// `dspark_router_warp_kernel` (:1526): the scores of up to 16 rows. A warp has eight experts, and loads the bf16
+/// pairs right as the tensor cores take them. Rows that aren't there count as the first one. With `$early`,
+/// `dspark_router_warp_pdl_kernel<5120, true>` (:2141): it starts while the kernel before still runs, and lets the next
+/// one start before it ends.
+macro_rules! score_few {
+    ($(#[$how:meta])? $name:ident, $early:literal) => {
+        #[cuda_module]
+        pub mod $name {
+            use super::*;
 
-    /// `dspark_router_warp_kernel` (:1526): the scores of up to 16 rows. A warp has eight experts, and loads the bf16
-    /// pairs right as the tensor cores take them. Rows that aren't there count as the first one. With `early`,
-    /// `dspark_router_warp_pdl_kernel` (:2141): it starts while the kernel before still runs, and lets the next one
-    /// start before it ends.
-    #[kernel(launch_context = launch)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        states.len() == 2560 * rows, scores.len() == rows * experts, weights.len() == 2560 * experts,
-    ))]
-    pub fn score_few(
-        states: &[u32], weights: &[u32], mut scores: DisjointSlice<f32>, rows: u32, experts: u32, early: bool,
-    ) {
-        let _ = launch;
-        if early {
-            wait_for_the_kernel_before();
+            $(#[$how])?
+            #[kernel(launch_context = launch)]
+            #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
+                states.len() == 2560 * rows, scores.len() == rows * experts, weights.len() == 2560 * experts,
+            ))]
+            pub fn $name(
+                states: &[u32], weights: &[u32], mut scores: DisjointSlice<f32>, rows: u32, experts: u32,
+            ) {
+                let _ = launch;
+                if $early {
+                    wait_for_the_kernel_before();
+                }
+                let (rows, experts) = (rows as usize, experts as usize);
+                let lane = thread::threadIdx_x() as usize;
+                let (group, t) = (lane / 4, lane % 4);
+                let first = thread::blockIdx_x() as usize * 8;
+                let of_row = |row: usize| &states[(if row < rows { row } else { 0 }) * PAIRS..][..PAIRS];
+                let (low, high) = (of_row(group), of_row(group + 8));
+                let weights = &weights[(first + group) * PAIRS..][..PAIRS];
+                let mut sums = [0.0f32; 4];
+                let mut step = 0usize;
+                while step < PAIRS / 64 {
+                    each!(PART in [0 1 2 3 4 5 6 7] {
+                        let at = step * 64 + PART * 8 + t;
+                        let states = [low[at], high[at], low[at + 4], high[at + 4]];
+                        sums = unsafe { mma_m16n8k16_f32_bf16(sums, states, [weights[at], weights[at + 4]]) };
+                    });
+                    step += 1;
+                }
+                put_scores!(scores, sums, group, rows, 0, experts, first + t * 2);
+                if $early {
+                    let_the_next_kernel_start();
+                }
+            }
         }
-        let (rows, experts) = (rows as usize, experts as usize);
-        let lane = thread::threadIdx_x() as usize;
-        let (group, t) = (lane / 4, lane % 4);
-        let first = thread::blockIdx_x() as usize * 8;
-        let of_row = |row: usize| &states[(if row < rows { row } else { 0 }) * PAIRS..][..PAIRS];
-        let (low, high) = (of_row(group), of_row(group + 8));
-        let weights = &weights[(first + group) * PAIRS..][..PAIRS];
-        let mut sums = [0.0f32; 4];
-        let mut step = 0usize;
-        while step < PAIRS / 64 {
-            each!(PART in [0 1 2 3 4 5 6 7] {
-                let at = step * 64 + PART * 8 + t;
-                let states = [low[at], high[at], low[at + 4], high[at + 4]];
-                sums = unsafe { mma_m16n8k16_f32_bf16(sums, states, [weights[at], weights[at + 4]]) };
-            });
-            step += 1;
-        }
-        put_scores!(scores, sums, group, rows, 0, experts, first + t * 2);
-        if early {
-            let_the_next_kernel_start();
-        }
-    }
+    };
+}
+score_few!(score_few, false);
+score_few!(#[programmatic_dependent_launch] score_few_early, true);
+
+#[cuda_module]
+pub mod kernels {
+    use super::*;
 
     /// `dspark_router_bf16_tc_kernel<2>` (:1426): the scores of more than 16 rows. A block has 32 rows and eight
     /// experts. It fills one half of its shared memory while it multiplies the other. Two of its warps only copy.
@@ -101,7 +114,9 @@ mod kernels {
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         states.len() == 640 * rows, scores.len() == rows * experts, weights.len() == 640 * experts,
     ))]
-    pub fn score_many(states: &[u128], weights: &[u128], mut scores: DisjointSlice<f32>, rows: u32, experts: u32) {
+    pub fn score_many(
+        states: &[u128], weights: &[u128], mut scores: DisjointSlice<f32, Grid>, rows: u32, experts: u32,
+    ) {
         static mut STATES: SharedArray<u32, { 2 * 32 * 36 }, 16> = SharedArray::UNINIT;
         static mut WEIGHTS: SharedArray<u32, { 2 * 8 * 36 }, 16> = SharedArray::UNINIT;
         const STEPS: usize = HIDDEN / 64;
@@ -178,14 +193,18 @@ mod kernels {
 /// order of their IDs, and their weights. Then the lists of the experts' rows, as `list_rows` makes them, and which
 /// of a row's three each entry is. It also sets the two counters of the next kernels to zero.
 ///
-/// With `early`, `dspark_router_topk3_csr_pdl_kernel` (:2178), which has few rows: it starts while the kernel before
-/// still runs, and lets the next one start once that has ended.
+/// For few rows it is `dspark_router_topk3_csr_pdl_kernel<$early, _>` (:2178). With `$early` it starts while the kernel
+/// before still runs, and lets the next one start once that has ended.
 macro_rules! route {
-    ($name:ident, up to $most:literal rows, words $words:tt, all but the last $below:tt $(, $early:ident)?) => {
+    (
+        $(#[$how:meta])? $name:ident, $early:literal, up to $most:literal rows, words $words:tt,
+        all but the last $below:tt
+    ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$how])?
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 1)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -201,7 +220,6 @@ macro_rules! route {
                 mut actives: DisjointSlice<i32>, mut starts: DisjointSlice<i32>, mut listed: DisjointSlice<i32>,
                 mut pair_weights: DisjointSlice<f32>, mut pair_of: DisjointSlice<i32>, mut turns: DisjointSlice<u8>,
                 mut active_count: DisjointSlice<i32>, mut counters: DisjointSlice<u32>, rows: u32, experts: u32,
-                $($early: bool,)?
             ) {
                 static mut BIAS: SharedArray<f32, 128> = SharedArray::UNINIT;
                 static mut CHOSEN: SharedArray<i32, { 3 * $most }> = SharedArray::UNINIT;
@@ -218,12 +236,10 @@ macro_rules! route {
                         unsafe { MEMBERS[WORD * EXPERTS + thread].store(0, Relaxed) };
                     });
                 }
-                $(
-                    if $early {
-                        wait_for_the_kernel_before();
-                        let_the_next_kernel_start();
-                    }
-                )?
+                if $early {
+                    wait_for_the_kernel_before();
+                    let_the_next_kernel_start();
+                }
                 if thread < 2 {
                     put!(counters, thread, 0);
                 }
@@ -238,17 +254,15 @@ macro_rules! route {
                             biased[TILE] = plain[TILE] + unsafe { BIAS[expert] };
                         }
                     });
-                    let mut used = 0u32;
-                    let (mut ids, mut of) = ([0i32; TAKEN], [0.0f32; TAKEN]);
+                    let (mut ids, mut of) = ([-1i32; TAKEN], [0.0f32; TAKEN]);
                     each!(TURN in [0 1 2] {
                         let (mut best, mut score, mut id) = (-1e30f32, 0.0f32, 1i32 << 29);
                         each!(TILE in [0 1 2 3] {
-                            let expert = TILE * 32 + lane;
+                            let expert = (TILE * 32 + lane) as i32;
                             let it = biased[TILE];
-                            if expert < experts && used & 1 << TILE == 0
-                                && (it > best || (it == best && (expert as i32) < id))
-                            {
-                                (best, score, id) = (it, plain[TILE], expert as i32);
+                            let is_taken = ids[0] == expert || ids[1] == expert || ids[2] == expert;
+                            if (expert as usize) < experts && !is_taken && (it > best || (it == best && expert < id)) {
+                                (best, score, id) = (it, plain[TILE], expert);
                             }
                         });
                         // A NaN never gets here. The first of the experts with the best score wins.
@@ -256,9 +270,6 @@ macro_rules! route {
                         let most = warp::redux_sync_max_i32(u32::MAX, mine);
                         let id = warp::redux_sync_min_i32(u32::MAX, if mine == most { id } else { i32::MAX });
                         of[TURN] = warp::shuffle_f32(score, id as u32 & 31);
-                        if (id as usize) < experts && id as usize % 32 == lane {
-                            used |= 1 << (id as u32 >> 5);
-                        }
                         ids[TURN] = id;
                     });
                     if lane == 0 {
@@ -375,5 +386,6 @@ macro_rules! route {
         }
     };
 }
-route!(route_three, up to 256 rows, words [0 1 2 3 4 5 6 7], all but the last [0 1 2 3 4 5 6]);
-route!(route_three_early, up to 16 rows, words [0], all but the last [], early);
+route!(route_three, false, up to 256 rows, words [0 1 2 3 4 5 6 7], all but the last [0 1 2 3 4 5 6]);
+route!(route_three_of_few, false, up to 16 rows, words [0], all but the last []);
+route!(#[programmatic_dependent_launch] route_three_of_few_early, true, up to 16 rows, words [0], all but the last []);

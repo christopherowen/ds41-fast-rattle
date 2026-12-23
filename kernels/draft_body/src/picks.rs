@@ -297,7 +297,7 @@ pub fn most_of_warp(value: f32) -> f32 {
 macro_rules! join {
     ($name:ident, $most:literal, $slots:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]

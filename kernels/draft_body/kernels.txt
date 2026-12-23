@@ -9,14 +9,14 @@ include/ds41_dspark_body_opt.cuh dspark_dedup_wq_b_rope_kernel ported products::
 include/ds41_dspark_body_opt.cuh dspark_inv_rope_tail64_quant_fp8_kernel ported attention::turn_back_and_quantize
 include/ds41_dspark_body_opt.cuh dspark_mhc_post_update_norm_quant_256t_kernel ported streams::update_streams (all four)
 include/ds41_dspark_body_opt.cuh dspark_mhc_project_sinkhorn_kernel ported streams::project_streams_wide, streams::project_streams_narrow for <false, 8> and <true, 8>
-include/ds41_dspark_body_opt.cuh dspark_moe_w1w3_fused_pdl_kernel ported experts::first_layers_8, experts::first_layers_16
-include/ds41_dspark_body_opt.cuh dspark_moe_w2_compact_pdl_kernel ported experts::all_last_layers_8, experts::all_last_layers_16, and both with _to_ring
+include/ds41_dspark_body_opt.cuh dspark_moe_w1w3_fused_pdl_kernel ported experts::first_layers_8, experts::first_layers_16, and both with _early for <true, _>
+include/ds41_dspark_body_opt.cuh dspark_moe_w2_compact_pdl_kernel ported experts::all_last_layers_8, experts::all_last_layers_16, both with _to_ring, and all four with _early for <true, _, _>
 include/ds41_dspark_body_opt.cuh dspark_moe_w2_fused_combine_kernel ported experts::last_layers_16, experts::last_layers_32, and both with _to_ring; those for 512 columns would take another model
 include/ds41_dspark_body_opt.cuh dspark_router_bf16_tc_kernel ported three::score_many for <2>; <1> would take more than 128 experts or 8192 columns
 include/ds41_dspark_body_opt.cuh dspark_router_topk3_csr_kernel ported three::route_three
-include/ds41_dspark_body_opt.cuh dspark_router_topk3_csr_pdl_kernel ported three::route_three_early
+include/ds41_dspark_body_opt.cuh dspark_router_topk3_csr_pdl_kernel ported three::route_three_of_few, three::route_three_of_few_early for <true, _>
 include/ds41_dspark_body_opt.cuh dspark_router_warp_kernel ported three::score_few
-include/ds41_dspark_body_opt.cuh dspark_router_warp_pdl_kernel ported three::score_few
+include/ds41_dspark_body_opt.cuh dspark_router_warp_pdl_kernel ported three::score_few, three::score_few_early for <5120, true>
 include/ds41_dspark_body_opt.cuh dspark_shared_w1w3_swiglu_quant_m32_kernel ported products::shared_expert
 include/ds41_dspark_body_opt.cuh dspark_shortlist_merge4_contig_kernel never (its launch wrapper has no caller)
 include/ds41_dspark_body_opt.cuh dspark_shortlist_merge4_ptrs_kernel never (its launch wrapper has no caller)

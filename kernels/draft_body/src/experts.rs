@@ -10,7 +10,9 @@ use crate::parts::{Word, e4m3x2, evict_first, evict_last, floats, largest, load_
 use crate::ring::{Control, State};
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32};
 use cuda_device::wmma::{ldmatrix_x4, mma_m16n8k32_mxf8f6f4_f32_e4m3_e2m1, mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3};
-use cuda_device::{SharedArray, barrier, convert, cuda_module, kernel, launch_bounds, launch_contract};
+use cuda_device::{
+    SharedArray, barrier, convert, cuda_module, kernel, launch_bounds, launch_contract, programmatic_dependent_launch,
+};
 use cuda_device::{ptx_asm, thread, threadfence, warp};
 use ds41_common::{HIDDEN, Quad, inverse, let_the_next_kernel_start, wait_for_the_kernel_before};
 
@@ -297,7 +299,7 @@ macro_rules! last_layers {
         $wire:ident ($($wired:ident: [$type:ty]),*) ($($number:ident),*)
     ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -468,16 +470,17 @@ macro_rules! put_row {
 
 /// `dspark_moe_w1w3_fused_pdl_kernel<$early, $most>` (:2346): the first two layers of the shared expert for all rows,
 /// and then those of the experts, for up to `$most` rows. A task is 32 columns of one expert. A block's first task has
-/// its own number, so that the first blocks have the shared expert's. They load its weights while the kernel before
-/// still runs, if `early`.
+/// its own number, so that the first blocks have the shared expert's. With `$early` they load its weights while the
+/// kernel before still runs.
 ///
 /// `x` has the rows' codes. `shares` has each pair's weight. `counter` counts the tasks after the blocks' first.
 macro_rules! first_layers {
-    ($name:ident, $most:literal rows, at least $blocks:literal) => {
+    ($(#[$how:meta])? $name:ident, $early:literal, $most:literal rows, at least $blocks:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$how])?
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
@@ -491,7 +494,7 @@ macro_rules! first_layers {
                 shares: &[f32], starts: &[u32], active: &[u32], gate: &[&[Quad]], gate_scales: &[&[u8]],
                 gate_offsets: &[&[u32]], up: &[&[Quad]], up_scales: &[&[u8]], up_offsets: &[&[u32]],
                 codes: &[Word<u8>], scales: &[Word<u8>], count: u32, width: u32, active_count: &[u32],
-                counter: &[DeviceAtomicU32], early: bool,
+                counter: &[DeviceAtomicU32],
             ) {
                 // The rows' codes, and those of the weights, or the results.
                 static mut ROOM: SharedArray<u32, { ($most * 32 + 2 * 32 * 16) * 4 }, 16> = SharedArray::UNINIT;
@@ -587,7 +590,7 @@ macro_rules! first_layers {
                 if ready {
                     load_shared!(block, 0);
                 }
-                if early {
+                if $early {
                     wait_for_the_kernel_before();
                     let_the_next_kernel_start();
                 }
@@ -721,21 +724,24 @@ macro_rules! first_layers {
         }
     };
 }
-first_layers!(first_layers_8, 8 rows, at least 4);
-first_layers!(first_layers_16, 16 rows, at least 3);
+first_layers!(first_layers_8, false, 8 rows, at least 4);
+first_layers!(first_layers_16, false, 16 rows, at least 3);
+first_layers!(#[programmatic_dependent_launch] first_layers_8_early, true, 8 rows, at least 4);
+first_layers!(#[programmatic_dependent_launch] first_layers_16_early, true, 16 rows, at least 3);
 
 /// `dspark_moe_w2_compact_pdl_kernel<$early, $wire is ring, $most>` (:2711): the last layers of the shared expert and
 /// of all others, for up to `$most` rows, and the sums of each row's four. A block has 32 columns, and goes through the
 /// experts one after another. It loads the weights of the next one while it multiplies those of this one.
 macro_rules! all_last_layers {
     (
-        $name:ident, $most:literal rows, at least $blocks:literal,
+        $(#[$how:meta])? $name:ident, $early:literal, $most:literal rows, at least $blocks:literal,
         $wire:ident ($($wired:ident: [$type:ty]),*) ($($number:ident),*)
     ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$how])?
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
@@ -746,7 +752,7 @@ macro_rules! all_last_layers {
             pub fn $name(
                 codes: &[Quad], scales: &[u8], starts: &[u32], active: &[u32], active_count: &[u32], w: &[&[Quad]],
                 s: &[&[u8]], o: &[&[u32]], rows: &[u32], slots: &[u8], shared_codes: &[Quad], shared_scales: &[u8],
-                shared_w: &[Quad], shared_w_scales: &[u8], sums: &[Word<Quad>], count: u32, width: u32, early: bool,
+                shared_w: &[Quad], shared_w_scales: &[u8], sums: &[Word<Quad>], count: u32, width: u32,
                 $($wired: &[$type],)* $($number: u32,)*
             ) {
                 static mut X: SharedArray<u32, { $most * 40 * 4 }, 16> = SharedArray::UNINIT;
@@ -781,7 +787,7 @@ macro_rules! all_last_layers {
                     ask_weights!(held, shared_w, first * ROW, ROW, once, thread);
                     keep_weights!(W, held, thread);
                 }
-                if early {
+                if $early {
                     wait_for_the_kernel_before();
                 }
                 if first < width {
@@ -910,13 +916,26 @@ macro_rules! all_last_layers {
         }
     };
 }
-all_last_layers!(all_last_layers_8, 8 rows, at least 4, none () ());
-all_last_layers!(all_last_layers_16, 16 rows, at least 3, none () ());
-all_last_layers!(
-    all_last_layers_8_to_ring, 8 rows, at least 4,
-    ring (control: [Control], state: [State], slab: [Word<Quad>], arrived: [DeviceAtomicU32]) (op, flags)
+/// Makes the kernels that write to `sums`, and those that write to the ring.
+macro_rules! all_last_layers_both_ways {
+    ($(#[$how:meta])? $early:literal, $few:ident $many:ident $few_to_ring:ident $many_to_ring:ident) => {
+        all_last_layers!($(#[$how])? $few, $early, 8 rows, at least 4, none () ());
+        all_last_layers!($(#[$how])? $many, $early, 16 rows, at least 3, none () ());
+        all_last_layers!(
+            $(#[$how])? $few_to_ring, $early, 8 rows, at least 4,
+            ring (control: [Control], state: [State], slab: [Word<Quad>], arrived: [DeviceAtomicU32]) (op, flags)
+        );
+        all_last_layers!(
+            $(#[$how])? $many_to_ring, $early, 16 rows, at least 3,
+            ring (control: [Control], state: [State], slab: [Word<Quad>], arrived: [DeviceAtomicU32]) (op, flags)
+        );
+    };
+}
+all_last_layers_both_ways!(
+    false, all_last_layers_8 all_last_layers_16 all_last_layers_8_to_ring all_last_layers_16_to_ring
 );
-all_last_layers!(
-    all_last_layers_16_to_ring, 16 rows, at least 3,
-    ring (control: [Control], state: [State], slab: [Word<Quad>], arrived: [DeviceAtomicU32]) (op, flags)
+all_last_layers_both_ways!(
+    #[programmatic_dependent_launch]
+    true, all_last_layers_8_early all_last_layers_16_early all_last_layers_8_to_ring_early
+    all_last_layers_16_to_ring_early
 );

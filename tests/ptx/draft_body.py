@@ -485,11 +485,16 @@ def _(rng, **how): return ringed(rng, True, **how)
 def scored(rng, n, experts): return dict(states=bf16(rng, (n, HIDDEN), -6, 1), weights=bf16(rng, (experts, HIDDEN), -8, -2, 0), scores=junk(rng, (n, experts), np.float32))
 
 
-@test('score_few', cases=[dict(n=5), dict(n=16), dict(n=12, wide=1), dict(n=7, early=True), dict(n=6, early=False)])
-def _(rng, n, wide=0, experts=24, early=None):
+@test('score_few', cases=[dict(n=5), dict(n=16), dict(n=12, wide=1), dict(n=6, early=False)])
+def _(rng, **how): return scored_few(rng, **how)
+@test('score_few_early', cases=[dict(n=7), dict(n=16, wide=1)])
+def _(rng, **how): return scored_few(rng, early=True, **how)
+
+
+def scored_few(rng, n, wide=0, experts=24, early=None):
     b = scored(rng, n, experts); b['states'][0, :wide * 2560] = 0x3F80; b['weights'][:3, :wide * 2560] = 0x3C80
     cpp = 'warp_kernel<5120>' if early is None else f'warp_pdl_kernel<5120, {str(early).lower()}>'
-    return b, Call('dspark_router_' + cpp, experts // 8, 32, ['states', 'weights', 'scores', n, experts]), Call('score_few', experts // 8, 32, [*slices('states', 'weights'), *outs(b, 'scores'), n, experts, bool(early)])
+    return b, Call('dspark_router_' + cpp, experts // 8, 32, ['states', 'weights', 'scores', n, experts]), Call('score_few' + '_early' * bool(early), experts // 8, 32, [*slices('states', 'weights'), *outs(b, 'scores'), n, experts])
 
 
 @test('score_many', cases=[dict(n=20), dict(n=37)])
@@ -500,8 +505,10 @@ def _(rng, n, experts=16):
 
 @test('route_three', cases=[dict(kind='F32', n=9), dict(kind='BF16', n=70), dict(kind='F32', n=250, few=1), dict(kind='F32', n=9, experts=100)])
 def _(rng, **how): return routed(rng, **how)
-@test('route_three_early', cases=[dict(kind='F32', n=16, early=True), dict(kind='BF16', n=8, most=8, early=False), dict(kind='F32', n=8, most=8, early=True), dict(kind='BF16', n=12, early=False)])
-def _(rng, **how): return routed(rng, **how)
+@test('route_three_of_few', cases=[dict(kind='BF16', n=8, most=8), dict(kind='F32', n=16)])
+def _(rng, **how): return routed(rng, early=False, **how)
+@test('route_three_of_few_early', cases=[dict(kind='F32', n=16), dict(kind='F32', n=8, most=8), dict(kind='BF16', n=12)])
+def _(rng, **how): return routed(rng, early=True, **how)
 
 
 def routed(rng, kind, n, experts=128, few=0, early=None, most=16):
@@ -511,7 +518,7 @@ def routed(rng, kind, n, experts=128, few=0, early=None, most=16):
     s[:, 40:] *= 1 - 0.9 * few; s[1] = np.nan; s[2] = np.nan; s[2, 5] = 0.5; s[3, rng.integers(0, experts, 40)] = np.nan; s[4] = np.round(s[4] * 4) / 4; s[5, 40:42] = np.inf; s[6] = -np.inf; s[6, 33] = 1; s[7] = np.nan; s[7, 1:3] = 0.25
     if n > 8: s[8] = -b[name][:].astype(np.float32) * (kind == 'F32')
     cpp = 'kernel' if early is None else f'pdl_kernel<{str(early).lower()}, {most}>'
-    return b, Call('dspark_router_topk3_csr_' + cpp, 1, 256, ['scores', name, DTYPE[kind], *o, n, experts]), Call('route_three' + '_early' * (early is not None), 1, 256, [Slice('scores'), *both, *outs(b, *o), n, experts, *([] if early is None else [early])])
+    return b, Call('dspark_router_topk3_csr_' + cpp, 1, 256, ['scores', name, DTYPE[kind], *o, n, experts]), Call('route_three' + '_of_few' * (early is not None) + '_early' * bool(early), 1, 256, [Slice('scores'), *both, *outs(b, *o), n, experts])
 
 
 # ---------------------------------------------------------------- products.rs
@@ -616,35 +623,41 @@ last_layers('last_layers_16_to_ring', 16, [dict(n=5, way=way) for way in WAYS])
 last_layers('last_layers_32_to_ring', 32, [dict(n=50, way=way) for way in ('there', 'card')])
 
 
-def first_layers(name, most, cases):
+def first_layers(name, most, early, cases):
     @test(name, cases=cases)
-    def _(rng, n, early, pool=9, packed=True, width=96, grid=5, odd=0):
+    def _(rng, n, pool=9, packed=True, width=96, grid=5, odd=0):
         it = Experts(rng, n, pool, packed); it.layer('g', 'gs', 'go', width, HIDDEN, odd); it.layer('u', 'us', 'uo', width, HIDDEN, odd); x, x_scales = coded(rng, n, HIDDEN); m = it.pairs; b = it.b | dict(x=x, x_scales=x_scales)
         for layer in 'gate', 'up': w, scale = coded(rng, width, HIDDEN); b |= {f'shared_{layer}': w, f'shared_{layer}_scales': scale[::32].copy()}
         b |= dict(shared_codes=junk(rng, (n, width), np.uint8), shared_scales=junk(rng, (n, width // 32), np.uint8), codes=junk(rng, (m, width), np.uint8), scales=junk(rng, (m, width // 32), np.uint8), counter=np.zeros(1, np.uint32)); del b['slots']
         theirs, mine = it.tables('g', 'gs', 'go', 'u', 'us', 'uo'); head = ['x', 'x_scales', 'shared_gate', 'shared_gate_scales', 'shared_up', 'shared_up_scales', 'shared_codes', 'shared_scales', 'rows', 'shares', 'starts', 'active']; e = str(early).lower()
         return b, Call(f'dspark_moe_w1w3_fused_pdl_kernel<{e}, {most}>', grid, 128, [*head, *theirs, 'codes', 'scales', n, HIDDEN, width, 'count', 'counter']), \
-            Call(name, grid, 128, [*slices(*head[:6]), *outs(b, *head[6:8]), *slices(*head[8:]), *mine, *outs(b, 'codes', 'scales'), n, width, *slices('count', 'counter'), early]), (), it.links
+            Call(name, grid, 128, [*slices(*head[:6]), *outs(b, *head[6:8]), *slices(*head[8:]), *mine, *outs(b, 'codes', 'scales'), n, width, *slices('count', 'counter')]), (), it.links
 
 
-first_layers('first_layers_8', 8, [dict(n=3, early=True), dict(n=8, early=False, packed=False), dict(n=5, early=True, packed=False, odd=1)])
-first_layers('first_layers_16', 16, [dict(n=11, early=True), dict(n=16, early=False, packed=False)])
+first_layers('first_layers_8', 8, False, [dict(n=8, packed=False), dict(n=4)])
+first_layers('first_layers_16', 16, False, [dict(n=16, packed=False), dict(n=10)])
+first_layers('first_layers_8_early', 8, True, [dict(n=3), dict(n=5, packed=False, odd=1)])
+first_layers('first_layers_16_early', 16, True, [dict(n=11), dict(n=13, packed=False)])
 
 
-def all_last_layers(name, most, cases):
+def all_last_layers(name, most, early, cases):
     @test(name, cases=cases, handover=BY_COUNTER if 'ring' in name else None)
-    def _(rng, n, early, pool=7, packed=True, way=None, width=96, odd=0):
+    def _(rng, n, pool=7, packed=True, way=None, width=96, odd=0):
         it = Experts(rng, n, pool, packed); it.layer('w', 's', 'o', width, 576, odd); more, links, cpp, port, sent = wired(rng, way, n, width); w, w_scales = coded(rng, width, 576); shared, shared_scales = coded(rng, n, 576); scale = lambda *n: rng.integers(118, 128, n).astype(np.uint8)
         b = it.b | dict(codes=fp8(rng, (it.pairs, 576)), scales=scale(it.pairs, 18), shared_codes=shared, shared_scales=shared_scales, shared_w=w, shared_w_scales=w_scales[::32].copy(), sums=junk(rng, (n, width), np.float32)) | more; del b['shares']
         theirs, mine = it.tables('w', 's', 'o'); tail = ['shared_codes', 'shared_scales', 'shared_w', 'shared_w_scales']; e = str(early).lower()
         return b, Call(f'dspark_moe_w2_compact_pdl_kernel<{e}, {sent}, {most}>', width // 32, 128, ['codes', 'scales', 'starts', 'active', 'count', *theirs, 'rows', 'slots', *tail, 'sums', n, width, *cpp]), \
-            Call(name, width // 32, 128, [*slices('codes', 'scales', 'starts', 'active', 'count'), *mine, *slices('rows', 'slots', *tail), Slice('sums', n * width // 4), n, width, early, *port]), (), it.links | links
+            Call(name, width // 32, 128, [*slices('codes', 'scales', 'starts', 'active', 'count'), *mine, *slices('rows', 'slots', *tail), Slice('sums', n * width // 4), n, width, *port]), (), it.links | links
 
 
-all_last_layers('all_last_layers_8', 8, [dict(n=5, early=True), dict(n=8, early=False, packed=False)])
-all_last_layers('all_last_layers_16', 16, [dict(n=11, early=True), dict(n=16, early=False, packed=False)])
-all_last_layers('all_last_layers_8_to_ring', 8, [dict(n=5, early=True, way='there'), dict(n=8, early=False, way='card'), dict(n=4, early=True, way='known')])
-all_last_layers('all_last_layers_16_to_ring', 16, [dict(n=11, early=True, way='there'), dict(n=16, early=False, way='card'), dict(n=9, early=True, way='fault')])
+all_last_layers('all_last_layers_8', 8, False, [dict(n=8, packed=False), dict(n=4)])
+all_last_layers('all_last_layers_16', 16, False, [dict(n=16, packed=False), dict(n=10)])
+all_last_layers('all_last_layers_8_to_ring', 8, False, [dict(n=8, way='card'), dict(n=5, way='there')])
+all_last_layers('all_last_layers_16_to_ring', 16, False, [dict(n=16, way='card'), dict(n=11, way='there')])
+all_last_layers('all_last_layers_8_early', 8, True, [dict(n=5), dict(n=7, packed=False)])
+all_last_layers('all_last_layers_16_early', 16, True, [dict(n=11), dict(n=15, packed=False)])
+all_last_layers('all_last_layers_8_to_ring_early', 8, True, [dict(n=5, way='there'), dict(n=4, way='known'), dict(n=8, way='card', packed=False)])
+all_last_layers('all_last_layers_16_to_ring_early', 16, True, [dict(n=11, way='there'), dict(n=9, way='fault'), dict(n=16, way='card', packed=False)])
 
 
 # ---------------------------------------------------------------- setup.rs

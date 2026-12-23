@@ -54,7 +54,7 @@ macro_rules! key {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `rt_dspark_kv_norm_rope_qdq_scatter_kernel` (src/runtime/18_dspark_kernels.cuh:425) without a window: norms,

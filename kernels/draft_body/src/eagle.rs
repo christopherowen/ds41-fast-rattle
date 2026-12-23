@@ -13,7 +13,7 @@ use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, float, kernel, launch_bounds, launch_contract, ptx_asm, thread,
     warp,
 };
-use ds41_common::{NOTHING, Quad, difference, put, take};
+use ds41_common::{Grid, NOTHING, Quad, difference, put, take};
 
 /// The longest row of the vocabulary's matrix, and the longest that the tensor cores take.
 const RANK: usize = 256;
@@ -203,7 +203,7 @@ macro_rules! add_row {
 macro_rules! shrink {
     ($name:ident, $most:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -212,7 +212,7 @@ macro_rules! shrink {
                 out.len() == slots.len() * scales.len(), weights.len() == width * scales.len(),
             ))]
             pub fn $name(
-                states: &[Quad], slots: &[i32], weights: &[Quad], scales: &[u16], mut out: DisjointSlice<f32>,
+                states: &[Quad], slots: &[i32], weights: &[Quad], scales: &[u16], mut out: DisjointSlice<f32, Grid>,
                 width: u32,
             ) {
                 let _ = launch;
@@ -259,7 +259,7 @@ shrink!(shrink_16, 16);
 macro_rules! multiply {
     ($name:ident, $most:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -268,7 +268,7 @@ macro_rules! multiply {
                 vectors.len() == drafts * width, weights.len() == rows * width, out.len() == drafts * rows,
             ))]
             pub fn $name(
-                vectors: &[f32], weights: &[u16], mut out: DisjointSlice<f32>, drafts: u32, rows: u32, width: u32,
+                vectors: &[f32], weights: &[u16], mut out: DisjointSlice<f32, Grid>, drafts: u32, rows: u32, width: u32,
                 add: bool,
             ) {
                 let _ = launch;
@@ -323,7 +323,7 @@ multiply!(multiply_16, 16);
 macro_rules! project {
     ($name:ident, $most:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -337,8 +337,9 @@ macro_rules! project {
             ))]
             pub fn $name(
                 vectors: &[f32], query_codes: &[Quad], query_scales: &[u8], key_codes: &[Quad], key_scales: &[u8],
-                value_codes: &[Quad], value_scales: &[u8], mut queries: DisjointSlice<f32>,
-                mut keys: DisjointSlice<f32>, mut values: DisjointSlice<f32>, drafts: u32, width: u32, key_width: u32,
+                value_codes: &[Quad], value_scales: &[u8], mut queries: DisjointSlice<f32, Grid>,
+                mut keys: DisjointSlice<f32, Grid>, mut values: DisjointSlice<f32, Grid>, drafts: u32, width: u32,
+                key_width: u32,
             ) {
                 let _ = launch;
                 let (drafts, width, key_width) = (drafts as usize, width as usize, key_width as usize);
@@ -374,7 +375,7 @@ project!(project_1, 1);
 project!(project_8, 8);
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `rt_eag3_embed_add_state_kernel` (src/runtime/17_eagle3_kernels.cuh:183): each token's row of the vocabulary's
@@ -389,7 +390,7 @@ mod kernels {
     ))]
     pub fn add_token(
         tokens: &[i32], codes: &[u8], scales: &[u8], folded: &[u16], weights: &[Quad], states: &[f32],
-        mut out: DisjointSlice<f32>, vocabulary: u32, width: u32, rank: u32,
+        mut out: DisjointSlice<f32, Grid>, vocabulary: u32, width: u32, rank: u32,
     ) {
         static mut ROW: SharedArray<f32, RANK, 16> = SharedArray::UNINIT;
         let _ = launch;
@@ -475,7 +476,7 @@ mod kernels {
         32 * codes.len() == rows * width, 32 * scales.len() == rows * width,
     ))]
     pub fn multiply_codes(
-        vectors: &[f32], codes: &[Quad], scales: &[u8], from: &[f32], mut out: DisjointSlice<f32>, drafts: u32,
+        vectors: &[f32], codes: &[Quad], scales: &[u8], from: &[f32], mut out: DisjointSlice<f32, Grid>, drafts: u32,
         rows: u32, width: u32,
     ) {
         let _ = launch;
@@ -499,7 +500,7 @@ mod kernels {
     ))]
     pub fn gate(
         vectors: &[f32], gate_codes: &[Quad], gate_scales: &[u8], codes: &[Quad], scales: &[u8],
-        mut out: DisjointSlice<f32>, drafts: u32, rows: u32, width: u32,
+        mut out: DisjointSlice<f32, Grid>, drafts: u32, rows: u32, width: u32,
     ) {
         let _ = launch;
         let (rows, drafts, width) = (rows as usize, drafts as usize, width as usize);
@@ -532,9 +533,9 @@ mod kernels {
         kept_values.len() == kept_keys.len(), step < most, pass < passes, half <= 32,
     ))]
     pub fn attend_to_steps(
-        queries: &[f32], keys: &[f32], values: &[f32], mut kept_keys: DisjointSlice<f32>,
-        mut kept_values: DisjointSlice<f32>, mut out: DisjointSlice<f32>, drafts: u32, heads: u32, key_heads: u32,
-        half: u32, passes: u32, pass: u32, most: u32, step: u32,
+        queries: &[f32], keys: &[f32], values: &[f32], mut kept_keys: DisjointSlice<f32, Grid>,
+        mut kept_values: DisjointSlice<f32, Grid>, mut out: DisjointSlice<f32, Grid>, drafts: u32, heads: u32,
+        key_heads: u32, half: u32, passes: u32, pass: u32, most: u32, step: u32,
     ) {
         let _ = launch;
         let (own, draft) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
@@ -799,7 +800,7 @@ macro_rules! copy_chunk {
 macro_rules! best_token {
     ($name:ident, $most:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -810,8 +811,8 @@ macro_rules! best_token {
             ))]
             pub fn $name(
                 vectors: &[f32], codes: &[Quad], scales: &[u8], bias: &[u16], seeds: &[u64], positions: &[u64],
-                temperatures: &[f32], mut scores: DisjointSlice<f64>, mut ids: DisjointSlice<i32>, coupling: f64,
-                step: u32, drafts: u32, rank: u32, parts: u32,
+                temperatures: &[f32], mut scores: DisjointSlice<f64, Grid>, mut ids: DisjointSlice<i32, Grid>,
+                coupling: f64, step: u32, drafts: u32, rank: u32, parts: u32,
             ) {
                 static mut VECTORS: SharedArray<[f32; RANK], $most, 16> = SharedArray::UNINIT;
                 static mut DRAFTS: SharedArray<Draft, $most> = SharedArray::UNINIT;
@@ -1015,7 +1016,7 @@ macro_rules! each_place {
 }
 
 #[cuda_module]
-mod tiles {
+pub mod tiles {
     use super::*;
 
     /// `rt_eag3_mxfp4_tc_gemm_kernel<true>` (src/runtime/17_eagle3_kernels.cuh:839): `multiply_codes` for several
@@ -1027,7 +1028,7 @@ mod tiles {
         32 * codes.len() == rows * width, 32 * scales.len() == rows * width,
     ))]
     pub fn multiply_codes_16(
-        vectors: &[f32], codes: &[Quad], scales: &[u8], from: &[f32], mut out: DisjointSlice<f32>, drafts: u32,
+        vectors: &[f32], codes: &[Quad], scales: &[u8], from: &[f32], mut out: DisjointSlice<f32, Grid>, drafts: u32,
         rows: u32, width: u32,
     ) {
         static mut HIGH: Rows<36> = SharedArray::UNINIT;
@@ -1084,8 +1085,9 @@ mod tiles {
     ))]
     pub fn project_16(
         vectors: &[f32], query_codes: &[Quad], query_scales: &[u8], key_codes: &[Quad], key_scales: &[u8],
-        value_codes: &[Quad], value_scales: &[u8], mut queries: DisjointSlice<f32>, mut keys: DisjointSlice<f32>,
-        mut values: DisjointSlice<f32>, drafts: u32, width: u32, key_width: u32,
+        value_codes: &[Quad], value_scales: &[u8], mut queries: DisjointSlice<f32, Grid>,
+        mut keys: DisjointSlice<f32, Grid>, mut values: DisjointSlice<f32, Grid>, drafts: u32, width: u32,
+        key_width: u32,
     ) {
         static mut HIGH: Rows<36> = SharedArray::UNINIT;
         static mut LOW: Rows<36> = SharedArray::UNINIT;
@@ -1149,7 +1151,7 @@ mod tiles {
     ))]
     pub fn gate_16(
         vectors: &[f32], gate_codes: &[Quad], gate_scales: &[u8], codes: &[Quad], scales: &[u8],
-        mut out: DisjointSlice<f32>, drafts: u32, rows: u32, width: u32,
+        mut out: DisjointSlice<f32, Grid>, drafts: u32, rows: u32, width: u32,
     ) {
         static mut HIGH: Rows<36> = SharedArray::UNINIT;
         static mut LOW: Rows<36> = SharedArray::UNINIT;
@@ -1207,8 +1209,8 @@ mod tiles {
     ))]
     pub fn best_token_16(
         vectors: &[f32], codes: &[Quad], scales: &[u8], bias: &[u16], seeds: &[u64], positions: &[u64],
-        temperatures: &[f32], mut scores: DisjointSlice<f64>, mut ids: DisjointSlice<i32>, coupling: f64, step: u32,
-        drafts: u32, rank: u32, parts: u32,
+        temperatures: &[f32], mut scores: DisjointSlice<f64, Grid>, mut ids: DisjointSlice<i32, Grid>, coupling: f64,
+        step: u32, drafts: u32, rank: u32, parts: u32,
     ) {
         static mut HIGH: Rows<68> = SharedArray::UNINIT;
         static mut LOW: Rows<68> = SharedArray::UNINIT;

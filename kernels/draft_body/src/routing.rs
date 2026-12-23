@@ -5,7 +5,7 @@ use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicI32};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, float, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::put;
+use ds41_common::{Grid, put};
 
 /// The most experts that a layer has.
 const EXPERTS: usize = 384;
@@ -48,7 +48,7 @@ pub fn repair(chosen: &mut [i32], sum: f64, experts: i32) -> bool {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `rt_router_topk_generic_canonical_kernel` (:784): the experts of a row with the best scores plus bias, in the
@@ -234,7 +234,7 @@ mod kernels {
         out.len() == 5120 * rows, pair_of.len() == rows * count,
     ))]
     pub fn combine(
-        results: &[f32], pair_of: &[i32], shared: &[f32], mut out: DisjointSlice<f32>, rows: u32, count: u32,
+        results: &[f32], pair_of: &[i32], shared: &[f32], mut out: DisjointSlice<f32, Grid>, rows: u32, count: u32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;

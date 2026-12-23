@@ -4,7 +4,7 @@ use crate::parts::{e4m3x2, product, scale_for, sin_cos};
 use cuda_device::{
     DisjointSlice, convert, cuda_module, float, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::{Quad, inverse, put};
+use ds41_common::{Grid, Quad, inverse, put};
 
 /// The size of a head, and of a key.
 const HEAD: usize = 512;
@@ -108,7 +108,7 @@ impl Attending {
 macro_rules! attend {
     ($name:ident, $heads:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -119,7 +119,7 @@ macro_rules! attend {
             ))]
             pub fn $name(
                 queries: &[u128], windows: &[u128], slots: &[i32], firsts: &[i32], spans: &[i32], draft_keys: &[u128],
-                wide: &[f32], narrow: &[u16], mut out: DisjointSlice<Quad>, scale: f32, length: u32, heads: u32,
+                wide: &[f32], narrow: &[u16], mut out: DisjointSlice<Quad, Grid>, scale: f32, length: u32, heads: u32,
                 first_head: u32, rows: u32,
             ) {
                 let _ = launch;
@@ -176,7 +176,7 @@ attend!(attend_2, 2);
 attend!(attend_4, 4);
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `dspark_dedup_scatter_rope_tail64_bf16_kernel` (include/ds41_dspark_body_opt.cuh:267): the queries of all rows
@@ -189,8 +189,8 @@ mod kernels {
         queries.len() == 64 * heads * (drafts + 1),
     ))]
     pub fn spread_queries(
-        queries: &[Quad], positions: &[i32], turns: &[f32], mut full: DisjointSlice<Quad>, drafts: u32, length: u32,
-        heads: u32,
+        queries: &[Quad], positions: &[i32], turns: &[f32], mut full: DisjointSlice<Quad, Grid>, drafts: u32,
+        length: u32, heads: u32,
     ) {
         let _ = launch;
         let (head, row) = (thread::blockIdx_x() as usize, thread::blockIdx_y());
@@ -222,8 +222,8 @@ mod kernels {
         scales.len() == 16 * heads * positions.len(),
     ))]
     pub fn turn_back_and_quantize(
-        results: &[u64], positions: &[i32], turns: &[f32], mut codes: DisjointSlice<u32>,
-        mut scales: DisjointSlice<u8>, heads: u32,
+        results: &[u64], positions: &[i32], turns: &[f32], mut codes: DisjointSlice<u32, Grid>,
+        mut scales: DisjointSlice<u8, Grid>, heads: u32,
     ) {
         let _ = launch;
         let (head, row) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);

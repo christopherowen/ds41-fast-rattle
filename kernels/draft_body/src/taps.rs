@@ -3,10 +3,10 @@
 
 use cuda_device::atomic::{AtomicOrdering::{Relaxed, Release}, SystemAtomicU32};
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, ptx_asm, thread,
-    verify, warp,
+    DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread, verify, warp,
 };
-use ds41_common::{HIDDEN, let_the_next_kernel_start, put, wait_for_the_kernel_before};
+use ds41_common::{Grid, HIDDEN, let_the_next_kernel_start, put, wait_for_the_kernel_before};
 
 /// Positions in a slot's window.
 const WINDOW: usize = 128;
@@ -53,19 +53,8 @@ macro_rules! look {
     };
 }
 
-/// Lowers a word that the CPU sees too to `value`, if that is less. cuda-oxide's own `fetch_min` leaves out the `.sys`.
-#[inline(always)]
-fn lower(word: &SystemAtomicU32, value: u32) {
-    let _seen: u32;
-    // SAFETY: the address is that of an atomic word.
-    unsafe {
-        ptx_asm!("atom.global.sys.min.u32 %0, [%1], %2;", out("=r") _seen, in("l") word as *const SystemAtomicU32,
-            in("r") value, clobber("memory"));
-    }
-}
-
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `rt_capture_mhc_mean_tap_kernel` (18_dspark_kernels.cuh:11): the mean of a row's four streams, for the batch
@@ -75,8 +64,8 @@ mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (streams.len() == 20480 * rows))]
     pub fn mean_tap(
-        streams: &[u16], slots: &[i32], mut batch: DisjointSlice<u16>, mut tail: DisjointSlice<u16>,
-        mut kept: DisjointSlice<u16>, rows: u32, batch_rows: u32, taps: u32, tap: u32, tail_from: i32,
+        streams: &[u16], slots: &[i32], mut batch: DisjointSlice<u16, Grid>, mut tail: DisjointSlice<u16, Grid>,
+        mut kept: DisjointSlice<u16, Grid>, rows: u32, batch_rows: u32, taps: u32, tap: u32, tail_from: i32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;
@@ -99,8 +88,8 @@ mod kernels {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (means.len() == 5120 * rows))]
     pub fn place_taps(
-        means: &[u16], slots: &[i32], mut batch: DisjointSlice<u16>, mut tail: DisjointSlice<u16>,
-        mut kept: DisjointSlice<u16>, rows: u32, batch_rows: u32, taps: u32, tap: u32, tail_from: i32,
+        means: &[u16], slots: &[i32], mut batch: DisjointSlice<u16, Grid>, mut tail: DisjointSlice<u16, Grid>,
+        mut kept: DisjointSlice<u16, Grid>, rows: u32, batch_rows: u32, taps: u32, tap: u32, tail_from: i32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;
@@ -118,7 +107,7 @@ mod kernels {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         bands.len() == 640 * rows, joined.len() == 640 * rows,
     ))]
-    pub fn join_bands(bands: &[u128], mut joined: DisjointSlice<u128>, rows: u32, width: u32) {
+    pub fn join_bands(bands: &[u128], mut joined: DisjointSlice<u128, Grid>, rows: u32, width: u32) {
         let _ = launch;
         let (rows, row) = (rows as usize, thread::blockIdx_y() as usize);
         let at = thread::blockIdx_x() * 256 + thread::threadIdx_x();
@@ -172,8 +161,8 @@ mod kernels {
     ))]
     pub fn record_evens(
         keys: &[f32], scores: &[f32], slots: &[u32], positions: &[i32], bases: &[i32],
-        mut even_keys: DisjointSlice<f32>,
-        mut even_scores: DisjointSlice<f32>, mut even_positions: DisjointSlice<i32>, rows: u32, source: u32, width: u32,
+        mut even_keys: DisjointSlice<f32, Grid>, mut even_scores: DisjointSlice<f32, Grid>,
+        mut even_positions: DisjointSlice<i32, Grid>, rows: u32, source: u32, width: u32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;
@@ -209,7 +198,7 @@ mod kernels {
     /// `slots` or `positions` may be empty, and then `slot` and `position` hold for the row. The number of the pass is
     /// in `passes`, or else `pass`.
     ///
-    /// Lean can't prove it, because `lower` needs an instruction that cuda-oxide doesn't have.
+    /// Lean can't prove it, because it knows no fence.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -242,7 +231,7 @@ mod kernels {
             let slot = if row < slots.len() { slots[row] } else { slot } as usize;
             if slot < faults.len() {
                 if slot < fault_at.len() {
-                    lower(&fault_at[slot], if position >= 0 { position as u32 } else { 0 });
+                    fault_at[slot].fetch_min(if position >= 0 { position as u32 } else { 0 }, Relaxed);
                     fence::threadfence_system();
                 }
                 faults[slot].store(if passes.len() > 0 { passes[0].load(Relaxed) } else { pass }, Release);
@@ -255,19 +244,20 @@ mod kernels {
 /// for the batch and for the row's slot. With `$early` it starts while the kernel before it still runs, waits for it,
 /// and lets the next one start before it ends.
 macro_rules! last_hidden {
-    ($name:ident, $early:literal) => {
+    ($(#[$how:meta])? $name:ident, $early:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$how])?
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
                 streams.len() == 20480 * rows, mix.len() == 4 * rows,
             ))]
             pub fn $name(
-                streams: &[u16], mix: &[f32], slots: &[i32], mut batch: DisjointSlice<u16>,
-                mut kept: DisjointSlice<u16>, rows: u32, batch_rows: u32,
+                streams: &[u16], mix: &[f32], slots: &[i32], mut batch: DisjointSlice<u16, Grid>,
+                mut kept: DisjointSlice<u16, Grid>, rows: u32, batch_rows: u32,
             ) {
                 let _ = launch;
                 if $early {
@@ -297,4 +287,4 @@ macro_rules! last_hidden {
     };
 }
 last_hidden!(last_hidden, false);
-last_hidden!(last_hidden_early, true);
+last_hidden!(#[programmatic_dependent_launch] last_hidden_early, true);

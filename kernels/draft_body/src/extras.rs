@@ -18,63 +18,63 @@ const LOOK_BACK: usize = 5;
 #[repr(C)]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Bounds {
-    length: i32,
-    valid: i32,
-    log_z_p_low: [f64; 8],
-    log_z_p_high: [f64; 8],
-    log_z_q: [f64; 8],
-    log_p_low: [f64; 8],
-    log_p_high: [f64; 8],
-    log_q: [f64; 8],
-    weight_low: [f64; 9],
-    weight_high: [f64; 9],
-    log_weight_low: [f64; 9],
-    log_weight_high: [f64; 9],
-    uniform: [f64; 9],
+    pub length: i32,
+    pub valid: i32,
+    pub log_z_p_low: [f64; 8],
+    pub log_z_p_high: [f64; 8],
+    pub log_z_q: [f64; 8],
+    pub log_p_low: [f64; 8],
+    pub log_p_high: [f64; 8],
+    pub log_q: [f64; 8],
+    pub weight_low: [f64; 9],
+    pub weight_high: [f64; 9],
+    pub log_weight_low: [f64; 9],
+    pub log_weight_high: [f64; 9],
+    pub uniform: [f64; 9],
 }
 
 /// `DevicePbCertBvResult` (include/ds41_pb_cert_bv.hpp:470).
 #[repr(C)]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Verdict {
-    accepted: i32,
-    token: i32,
-    proposed: i32,
-    certified: i32,
-    uncertain_depth: i32,
-    only_bonus_uncertain: i32,
-    gumbel_uncertain: i32,
-    fork_token: i32,
+    pub accepted: i32,
+    pub token: i32,
+    pub proposed: i32,
+    pub certified: i32,
+    pub uncertain_depth: i32,
+    pub only_bonus_uncertain: i32,
+    pub gumbel_uncertain: i32,
+    pub fork_token: i32,
 }
 
 /// `DeviceBlockVerifyR1Slot` (include/ds41_block_verify.hpp:1053).
 #[repr(C)]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Sums {
-    log_z_p: [f64; 8],
-    log_z_q: [f64; 8],
-    log_p: [f64; 8],
-    log_q: [f64; 8],
-    weight: [f64; 9],
-    log_weight: [f64; 9],
-    uniform: [f64; 9],
-    length: i32,
-    accepted: i32,
+    pub log_z_p: [f64; 8],
+    pub log_z_q: [f64; 8],
+    pub log_p: [f64; 8],
+    pub log_q: [f64; 8],
+    pub weight: [f64; 9],
+    pub log_weight: [f64; 9],
+    pub uniform: [f64; 9],
+    pub length: i32,
+    pub accepted: i32,
 }
 
 /// `DeviceBlockVerifyResult` (include/ds41_block_verify.hpp:1065).
 #[repr(C)]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Outcome {
-    accepted: i32,
-    token: i32,
-    proposed: i32,
-    needs_fallback: i32,
-    fork_token: i32,
-    padding: i32,
-    weight: [f64; 9],
-    log_weight: [f64; 9],
-    residual: [f64; 9],
+    pub accepted: i32,
+    pub token: i32,
+    pub proposed: i32,
+    pub needs_fallback: i32,
+    pub fork_token: i32,
+    pub padding: i32,
+    pub weight: [f64; 9],
+    pub log_weight: [f64; 9],
+    pub residual: [f64; 9],
 }
 
 /// `SoftPriorHashEntry` (include/ds41_oco_sam_hfd.hpp:563): what followed some tokens. A hash of zero is an empty
@@ -82,26 +82,26 @@ pub struct Outcome {
 #[repr(C)]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Follower {
-    hash: u64,
-    token: i32,
-    boost: f32,
+    pub hash: u64,
+    pub token: i32,
+    pub boost: f32,
 }
 
 /// `DeviceSamSoftPriorTable` (include/ds41_oco_sam_hfd.hpp:574): what a slot's own text says about the next token.
 #[repr(C)]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Prior {
-    active: u32,
-    longest: u32,
-    tokens: [i32; 5],
-    count: i32,
-    first_token: i32,
-    first_boost: f32,
-    padding: i32,
-    chain_after: [i32; 8],
-    chain_token: [i32; 8],
-    chain_boost: [f32; 8],
-    followers: [Follower; 128],
+    pub active: u32,
+    pub longest: u32,
+    pub tokens: [i32; 5],
+    pub count: i32,
+    pub first_token: i32,
+    pub first_boost: f32,
+    pub padding: i32,
+    pub chain_after: [i32; 8],
+    pub chain_token: [i32; 8],
+    pub chain_boost: [f32; 8],
+    pub followers: [Follower; 128],
 }
 
 #[inline(always)]
@@ -134,7 +134,7 @@ fn middle(low: f64, high: f64) -> f64 {
 macro_rules! fast_keys {
     ($name:ident, $rank:literal, $mask:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             /// The sum of the squares in the lanes that work.
@@ -299,7 +299,7 @@ fn suggested(prior: &Prior, tokens: &[i32; 5], count: usize, step: usize) -> (i3
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `rt_gate_sep_nop_kernel` (src/runtime/02_env_flags.cuh:162): nothing. It only keeps two launches apart.

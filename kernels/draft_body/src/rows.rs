@@ -2,7 +2,7 @@
 //! src/runtime/18_dspark_kernels.cuh in ds41-fast.
 
 use cuda_device::{DisjointSlice, cuda_module, kernel, launch_bounds, launch_contract, thread};
-use ds41_common::{Quad, put};
+use ds41_common::{Grid, Quad, put};
 
 /// Where row `row` of the first `kept` rows of each draft comes from. A draft has `length` rows.
 #[inline(always)]
@@ -24,7 +24,7 @@ macro_rules! copy_row {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `rt_dspark_compact_mtp2_h4_meta_kernel` (:704): the streams, their norms and the positions.
@@ -35,8 +35,8 @@ mod kernels {
         kept_positions.len() == kept_norms.len(), streams.len() == 2560 * norms.len(),
     ))]
     pub fn keep_streams(
-        streams: &[Quad], norms: &[f32], positions: &[i32], mut kept_streams: DisjointSlice<Quad>,
-        mut kept_norms: DisjointSlice<f32>, mut kept_positions: DisjointSlice<i32>, length: u32, kept: u32,
+        streams: &[Quad], norms: &[f32], positions: &[i32], mut kept_streams: DisjointSlice<Quad, Grid>,
+        mut kept_norms: DisjointSlice<f32, Grid>, mut kept_positions: DisjointSlice<i32, Grid>, length: u32, kept: u32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;
@@ -60,7 +60,7 @@ mod kernels {
         kept > 0, kept <= length, rows.len() == length * drafts * width, kept_rows.len() == kept * drafts * width,
     ))]
     pub fn keep_rows(
-        rows: &[Quad], mut kept_rows: DisjointSlice<Quad>, drafts: u32, length: u32, kept: u32, width: u32,
+        rows: &[Quad], mut kept_rows: DisjointSlice<Quad, Grid>, drafts: u32, length: u32, kept: u32, width: u32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;
@@ -81,8 +81,8 @@ mod kernels {
         2 * codes.len() == 4 * scales.len(), 2 * kept_codes.len() == 4 * kept_scales.len(),
     ))]
     pub fn keep_codes(
-        codes: &[Quad], scales: &[u8], mut kept_codes: DisjointSlice<Quad>, mut kept_scales: DisjointSlice<u8>,
-        drafts: u32, length: u32, kept: u32,
+        codes: &[Quad], scales: &[u8], mut kept_codes: DisjointSlice<Quad, Grid>,
+        mut kept_scales: DisjointSlice<u8, Grid>, drafts: u32, length: u32, kept: u32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;
@@ -104,7 +104,7 @@ mod kernels {
         kept > 0, kept_rows.len() == 5120 * kept * drafts, rows.len() >= 5120 * length * (first + drafts),
     ))]
     pub fn gather_rows(
-        rows: &[u16], mut kept_rows: DisjointSlice<u16>, first: u32, drafts: u32, length: u32, kept: u32,
+        rows: &[u16], mut kept_rows: DisjointSlice<u16, Grid>, first: u32, drafts: u32, length: u32, kept: u32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;

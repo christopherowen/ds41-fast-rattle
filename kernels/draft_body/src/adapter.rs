@@ -6,7 +6,7 @@ use crate::parts::{self, tanh};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread, warp,
 };
-use ds41_common::{HIDDEN, Quad, put};
+use ds41_common::{Grid, HIDDEN, Quad, put};
 
 /// The width of a projected state.
 const WIDTH: usize = 128;
@@ -135,7 +135,7 @@ macro_rules! or_zero {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `res16_project_ctx_kernel` (:1672): the states times a matrix of 128 rows, plus a bias. A block takes one row of
@@ -145,7 +145,7 @@ mod kernels {
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
         weights.len() == 81920, bias.len() == 128, 5 * out.len() == states.len(),
     ))]
-    pub fn project_states(states: &[u128], weights: &[u128], bias: &[f32], mut out: DisjointSlice<f32>) {
+    pub fn project_states(states: &[u128], weights: &[u128], bias: &[f32], mut out: DisjointSlice<f32, Grid>) {
         static mut PARTS: SharedArray<f32, 32> = SharedArray::UNINIT;
         let _ = launch;
         let (lane, line) = (thread::threadIdx_x() as usize, thread::threadIdx_y() as usize);
@@ -262,9 +262,10 @@ mod kernels {
         context: &[f32], tokens: &[i32], embeddings: &[u16], first: &[u128], gate: &[u128], shift: &[u128],
         recurrent: &[f32], conditions: &[f32], first_bias: &[f32], second: &[u128], second_bias: &[f32],
         strengths: &[f32], base_scales: &[f32], markov_scales: &[f32], confidence: &[f32], entropy: &[f32],
-        agreement: &[f32], mut last: DisjointSlice<f32>, mut out: DisjointSlice<f32>, mut strength: DisjointSlice<f32>,
-        mut base_scale: DisjointSlice<f32>, mut markov_scale: DisjointSlice<f32>, quarter: f32, half: f32,
-        three_quarters: f32, rows: u32, step: u32, from: u32, rank: u32,
+        agreement: &[f32], mut last: DisjointSlice<f32, Grid>, mut out: DisjointSlice<f32, Grid>,
+        mut strength: DisjointSlice<f32, Grid>, mut base_scale: DisjointSlice<f32, Grid>,
+        mut markov_scale: DisjointSlice<f32, Grid>, quarter: f32, half: f32, three_quarters: f32, rows: u32, step: u32,
+        from: u32, rank: u32,
     ) {
         static mut CONTEXT: SharedArray<f32, 128> = SharedArray::UNINIT;
         static mut TOKEN: SharedArray<f32, 256> = SharedArray::UNINIT;
@@ -392,8 +393,8 @@ mod kernels {
         logits.len() == depths * vocabulary * strength.len(),
     ))]
     pub fn add_adapter(
-        tokens: &[u128], results: &[f32], strength: &[f32], mut logits: DisjointSlice<f32>, depths: u32, step: u32,
-        vocabulary: u32, rank: u32,
+        tokens: &[u128], results: &[f32], strength: &[f32], mut logits: DisjointSlice<f32, Grid>, depths: u32,
+        step: u32, vocabulary: u32, rank: u32,
     ) {
         let _ = launch;
         let draft = thread::blockIdx_y() as usize;

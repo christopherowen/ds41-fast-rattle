@@ -9,12 +9,12 @@ use ds41_common::put;
 #[repr(C)]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Forks {
-    count: i32,
-    slot: i32,
-    first: i32,
-    slots: [i32; 4],
-    shared: [i32; 4],
-    others: [i32; 5],
+    pub count: i32,
+    pub slot: i32,
+    pub first: i32,
+    pub slots: [i32; 4],
+    pub shared: [i32; 4],
+    pub others: [i32; 5],
 }
 
 /// Copies `$words` words of an entry from one page to another, if the pool has both.
@@ -29,7 +29,7 @@ macro_rules! copy_part {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `rt_fork_fix_pair_kernel` (:1097): the first row of a fork finds its other half in the main draft's row at the

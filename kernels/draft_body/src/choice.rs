@@ -31,25 +31,25 @@ const ALL: u32 = u32::MAX;
 #[repr(C, align(16))]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Choice {
-    token: i32,
-    second: i32,
+    pub token: i32,
+    pub second: i32,
     /// How sure the drafter is of itself, or -1.
-    sure: f32,
+    pub sure: f32,
     /// How probable the first two are, and the third.
-    p: f32,
-    second_p: f32,
+    pub p: f32,
+    pub second_p: f32,
     /// How far the best logit is above the second one.
-    gap: f32,
+    pub gap: f32,
     /// Whether it isn't the token with the greatest logit.
-    switched: u8,
-    count: u8,
+    pub switched: u8,
+    pub count: u8,
     /// 1 if noise took part, and 2 if the network did.
-    flags: u16,
+    pub flags: u16,
     /// How far the first token's score is above the second's.
-    score_gap: f32,
-    third: i32,
-    third_p: f32,
-    zeros: [u32; 2],
+    pub score_gap: f32,
+    pub third: i32,
+    pub third_p: f32,
+    pub zeros: [u32; 2],
 }
 
 const NOBODY: Choice = Choice {
@@ -71,25 +71,25 @@ const NOBODY: Choice = Choice {
 /// `DsparkStreamMailbox` (include/ds41_engram_draft_prefetch.hpp:179), from which the CPU reads the draft as it grows.
 #[repr(C, align(64))]
 pub struct Mailbox {
-    generation: u64,
-    drafts: i32,
-    depths: i32,
+    pub generation: u64,
+    pub drafts: i32,
+    pub depths: i32,
     /// How many tokens there are.
-    steps: SystemAtomicU32,
-    space: [u32; 11],
-    tokens: [Word<i32>; MAIL],
-    seconds: [Word<i32>; MAIL],
-    thirds: [Word<i32>; MAIL],
+    pub steps: SystemAtomicU32,
+    pub space: [u32; 11],
+    pub tokens: [Word<i32>; MAIL],
+    pub seconds: [Word<i32>; MAIL],
+    pub thirds: [Word<i32>; MAIL],
 }
 
 /// `DraftPublication` (include/ds41_dspark_fast_body.cuh:181), which a kernel writes before each draft.
 #[repr(C)]
 pub struct Publication {
     /// A choice for each step.
-    choices: *const Word<Choice>,
+    pub choices: *const Word<Choice>,
     /// The number of the draft, times 16, and how many steps it has.
-    steps: *const u64,
-    draft: u64,
+    pub steps: *const u64,
+    pub draft: u64,
 }
 
 // SAFETY: the kernel that writes it ends before this one starts.
@@ -232,7 +232,7 @@ fn publish(it: &Choice, step: usize, mailbox: &[Mailbox], publication: &[Publica
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `dspark_reduce_asym_top16_lse_pack_p17f_kernel` (include/ds41_dspark_fast_body.cuh:2151): chooses a token for

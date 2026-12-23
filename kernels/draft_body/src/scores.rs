@@ -11,7 +11,7 @@ use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread, warp,
 };
-use ds41_common::{Quad, put};
+use ds41_common::{Grid, Quad, put};
 
 /// The value `k` of eight, for each of 32 lanes. A lane reads the eight without a conflict of banks.
 type Lanes = [[f32; 32]; 8];
@@ -197,7 +197,7 @@ macro_rules! best {
         $name:ident, $m:literal, $warps:literal, $wide:literal, $chunks:literal, $int8:literal, $threads:literal
     ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -208,8 +208,8 @@ macro_rules! best {
             ))]
             pub fn $name(
                 logits: &[f32], previous: &[i32], embedding: &[Quad], head: &[Quad], int8: &[u64], int8_scales: &[f32],
-                temperatures: &[f32], seeds: &[u64], positions: &[u64], base_scales: &[f32], scales: &[f32],
-                u: &[Quad], h: &[f32], by: &[f32], mut out: DisjointSlice<Found>, mut mixed: DisjointSlice<f32>,
+                temperatures: &[f32], seeds: &[u64], positions: &[u64], base_scales: &[f32], scales: &[f32], u: &[Quad],
+                h: &[f32], by: &[f32], mut out: DisjointSlice<Found, Grid>, mut mixed: DisjointSlice<f32, Grid>,
                 base_scale: f32, scale: f32, drafts: u32, depths: u32, depth: u32, stride: u32, base_depth: u32,
                 vocabulary: u32, first_token: u32, parts: u32, count: u32, clean: u32, race: u32,
             ) {
