@@ -110,6 +110,11 @@ What `drive` calls, in this order:
    once. It gives the `Forget` for all checkpoints that nobody can use any more. A cancelled request ends in the same
    way. `begin::limits` makes the limits from `DS41_PREFIX_CHAIN_MAX` and `DS41_PREFIX_CKPT_HOST_MIB`.
 
+`DS41_PREFIX_CHAIN_MAX` is how many parked slots of one conversation there may be. Two slots belong to one conversation
+only if one of them got its pages from the other while that one was parked, and that one hasn't been used since.
+Requests that ran at the same time don't, even if they have the same pages. So more of these can stay parked than the
+limit says. The C++ does the same on purpose.
+
 If the first token that `whole` leads to isn't a number, the request ends without a slot. Then `Pasts::fault` with the
 `family` of what `whole` gave, `Pasts::spoiled` with its evictions, and `Pasts::ended`.
 
