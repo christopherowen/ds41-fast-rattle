@@ -1,0 +1,112 @@
+//! The choice of a token.
+//!
+//! `tests/ptx/head.py` compares the kernels with those of ds41-fast.
+
+#[macro_use]
+pub mod device;
+#[macro_use]
+pub mod bounds;
+pub mod blocks;
+pub mod certify;
+pub mod chance;
+pub mod drafted;
+pub mod exact;
+pub mod int8;
+pub mod interval;
+pub mod likely;
+pub mod nibble;
+pub mod older;
+pub mod packed;
+pub mod tap;
+pub mod verdict;
+
+ds41_common::programs! {
+    split_head = blocks::split_head,
+    split_rows = blocks::split_rows,
+    bound_few_1 = blocks::bound_few_1,
+    bound_few_4 = blocks::bound_few_4,
+    bound_few_6 = blocks::bound_few_6,
+    bound_few_8 = blocks::bound_few_8,
+    bound_many_16 = blocks::bound_many_16,
+    bound_many_32 = blocks::bound_many_32,
+    bound_many_48 = blocks::bound_many_48,
+    bound_many_64 = blocks::bound_many_64,
+    start_rows = certify::start_rows,
+    start_rows_chained = certify::start_rows_chained,
+    best_of_parts = certify::best_of_parts,
+    best_of_parts_chained = certify::best_of_parts_chained,
+    keep_tokens_16 = certify::keep_tokens_16,
+    keep_tokens_16_chained = certify::keep_tokens_16_chained,
+    keep_tokens_64 = certify::keep_tokens_64,
+    keep_tokens_64_chained = certify::keep_tokens_64_chained,
+    keep_tokens_96 = certify::keep_tokens_96,
+    scan_draft_8 = drafted::scan_draft_8,
+    scan_draft_16 = drafted::scan_draft_16,
+    scan_draft_32 = drafted::scan_draft_32,
+    scan_draft_48 = drafted::scan_draft_48,
+    scan_draft_64 = drafted::scan_draft_64,
+    choose_likely = drafted::choose_likely,
+    refine_few = drafted::refine_few,
+    refine_many = drafted::refine_many,
+    seed_rows = exact::seed_rows,
+    join_bounds_16 = exact::join_bounds_16,
+    join_bounds_64 = exact::join_bounds_64,
+    score_list_16 = exact::score_list_16,
+    score_list_32 = exact::score_list_32,
+    score_list_48 = exact::score_list_48,
+    score_list_64 = exact::score_list_64,
+    best_of_list = exact::best_of_list,
+    pack_int8 = int8::pack_int8,
+    scan_int8_16 = int8::scan_int8_16,
+    scan_int8_16_chained = int8::scan_int8_16_chained,
+    scan_int8_32 = int8::scan_int8_32,
+    scan_int8_48 = int8::scan_int8_48,
+    scan_int8_64 = int8::scan_int8_64,
+    scan_int8_96 = int8::scan_int8_96,
+    bound_logits = int8::bound_logits,
+    bound_logits_chained = int8::bound_logits_chained,
+    raise_bounds = int8::raise_bounds,
+    best_exact_16 = int8::best_exact_16,
+    best_exact_16_chained = int8::best_exact_16_chained,
+    best_exact_64 = int8::best_exact_64,
+    best_exact_96 = int8::best_exact_96,
+    sum_interval = interval::sum_interval,
+    join_sums = interval::join_sums,
+    draw_interval = interval::draw_interval,
+    join_draws = interval::join_draws,
+    cut_rows = likely::cut_rows,
+    list_likely = likely::list_likely,
+    refine_likely = likely::refine_likely,
+    refine_failed = likely::refine_failed,
+    scan_high = nibble::scan_high,
+    multiply_planes = nibble::multiply_planes,
+    pack_planes = nibble::pack_planes,
+    pack_high = nibble::pack_high,
+    pack_high_of_int8 = nibble::pack_high_of_int8,
+    keep_by_low = nibble::keep_by_low,
+    keep_by_int8 = nibble::keep_by_int8,
+    bound_tokens_1 = older::bound_tokens_1,
+    bound_tokens_6 = older::bound_tokens_6,
+    bound_tokens_8 = older::bound_tokens_8,
+    bound_tokens_16 = older::bound_tokens_16,
+    list_tokens = older::list_tokens,
+    bound_drafted = older::bound_drafted,
+    scan_8_16w = packed::scan_8_16w,
+    scan_8_24w = packed::scan_8_24w,
+    scan_8_8w = packed::scan_8_8w,
+    scan_16_16w = packed::scan_16_16w,
+    scan_16_24w = packed::scan_16_24w,
+    scan_16_8w = packed::scan_16_8w,
+    scan_32 = packed::scan_32,
+    scan_48 = packed::scan_48,
+    scan_64 = packed::scan_64,
+    scan_rests_8 = packed::scan_rests_8,
+    scan_rests_16 = packed::scan_rests_16,
+    scan_rests_32 = packed::scan_rests_32,
+    scan_rests_48 = packed::scan_rests_48,
+    scan_rests_64 = packed::scan_rests_64,
+    pack_head = packed::pack_head,
+    taps = tap::taps,
+    weigh_interval = verdict::weigh_interval,
+    certify = verdict::certify,
+}
