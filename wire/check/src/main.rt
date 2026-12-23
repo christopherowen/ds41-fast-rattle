@@ -11,9 +11,11 @@ use std::vec::Vec;
 use wire::agreement::Agreement;
 use wire::command::Command;
 use wire::handshake::Transport;
+use wire::images::Content;
 use wire::order::{Event, Plan, Ring, Sender};
 use wire::parts::Sample;
 use wire::trailer::{Fork, Trailer};
+use wire::verify::{Check, Sibling};
 
 #[unconfined]
 fn main() -> u8 {
@@ -40,6 +42,8 @@ fn main() -> u8 {
             4 => rehearse(&mut found, request),
             5 => agree(&mut found, request),
             6 => way_of(&mut found, request),
+            7 => ack_in(&mut found, request),
+            8 => acks_in(&mut found, request),
             _ => return 4,
         }
         output.push(size(found.len()));
@@ -297,7 +301,147 @@ fn command(out: &mut Vec<u32>, it: &Command) {
             list(out, it.positions.as_slice());
             samples(out, it.samples.as_slice());
         }
+        Command::WeighDrafts(it) => {
+            out.push(15);
+            list(out, it.rows.as_slice());
+            list(out, it.tokens.as_slice());
+            wides(out, it.temperatures.as_slice());
+        }
+        Command::Gather(it) => {
+            out.push(16);
+            list(out, it.drafted.as_slice());
+            list(out, it.checked.as_slice());
+            list(out, it.tokens.as_slice());
+        }
+        Command::Continue(it) => {
+            out.push(17);
+            sample(out, &it.sample);
+            out.extend_from_copies(&[it.base, it.token, it.depth, it.count]);
+        }
+        Command::Score(it) => {
+            out.extend_from_copies(&[23, it.slot, flag(it.samples_last), flag(it.scores_last)]);
+            list(out, it.targets.as_slice());
+        }
+        Command::Verify(it) => {
+            out.extend_from_copies(&[11, it.mode, size(it.checks.len())]);
+            for its in it.checks.as_slice() {
+                check(out, its);
+            }
+            match &it.support {
+                Some(support) => {
+                    out.extend_from_copies(&[1, support.depth]);
+                    option(out, support.token);
+                    list(out, support.tokens.as_slice());
+                    sibling(out, &support.first);
+                    match &support.second {
+                        Some(second) => {
+                            out.push(1);
+                            sibling(out, second);
+                        }
+                        None => out.push(0),
+                    }
+                }
+                None => out.push(0),
+            }
+        }
+        Command::Show(it) => {
+            out.extend_from_copies(&[18, it.generation]);
+            list(out, it.positions.as_slice());
+            content(out, &it.states);
+        }
+        Command::Mask(it) => {
+            out.extend_from_copies(&[24, it.width, size(it.rows.len())]);
+            for &has_mask in it.rows.as_slice() {
+                out.push(flag(has_mask));
+            }
+            list(out, it.masks.as_slice());
+        }
+        Command::Encode(it) => {
+            out.extend_from_copies(&[25, it.generation, it.height, it.width]);
+            content(out, &it.patches);
+        }
     }
+}
+
+fn flag(is_on: bool) -> u32 {
+    if is_on { 1 } else { 0 }
+}
+
+fn wides(out: &mut Vec<u32>, numbers: &[u64]) {
+    out.push(size(numbers.len()));
+    for &number in numbers {
+        wide(out, number);
+    }
+}
+
+fn check(out: &mut Vec<u32>, it: &Check) {
+    option(out, it.learner);
+    option(out, it.slot);
+    option(out, it.drafted);
+    out.push(it.row);
+    option(out, it.first_row);
+    option(out, it.second_row);
+    option(out, it.first_slot);
+    option(out, it.second_slot);
+    option(out, it.depth);
+    option(out, it.token);
+    wide(out, it.seed);
+    wide(out, it.start);
+    out.push(it.temperature);
+    wide(out, it.draft_temperature);
+    list(out, it.drafts.as_slice());
+    out.push(size(it.kinds.len()));
+    for &kind in it.kinds.as_slice() {
+        out.push(kind as u32);
+    }
+    list(out, it.copies.as_slice());
+    wides(out, it.shares.as_slice());
+    out.push(flag(it.ignores_end));
+}
+
+fn sibling(out: &mut Vec<u32>, it: &Sibling) {
+    out.extend_from_copies(&[it.token, it.place]);
+    wides(out, it.weights.as_slice());
+}
+
+fn content(out: &mut Vec<u32>, it: &Content) {
+    match it {
+        Content::Here(numbers) => {
+            out.push(0);
+            list(out, numbers.as_slice());
+        }
+        Content::Ring { piece } => out.extend_from_copies(&[1, *piece]),
+    }
+}
+
+/// 0, or 1 and the worker's answer, which is written again.
+fn ack_in(out: &mut Vec<u32>, words: &[u32]) {
+    match wire::images::decode_ack(words) {
+        Some(it) => {
+            out.extend_from_copies(&[1, it.rank, it.generation, it.height, it.width, flag(it.is_fine)]);
+            out.extend_from_copies(&wire::images::encode_ack(it));
+        }
+        None => out.push(0),
+    }
+}
+
+/// The image that is waited for, and then the workers' answers. Whether all are done with it.
+fn acks_in(out: &mut Vec<u32>, words: &[u32]) {
+    if words.len() < 3 {
+        return;
+    }
+    let mut acks = Vec::new();
+    let mut rest = words.split_at(3).1;
+    while 6 <= rest.len() {
+        let (first, later) = rest.split_at(6);
+        let Some(ack) = wire::images::decode_ack(first) else {
+            out.push(0);
+            return;
+        };
+        acks.push(ack);
+        rest = later;
+    }
+    out.push(flag(wire::images::all_finished(acks.as_slice(), words[0], words[1], words[2])));
 }
 
 fn greeting_in(out: &mut Vec<u32>, words: &[u32]) {
