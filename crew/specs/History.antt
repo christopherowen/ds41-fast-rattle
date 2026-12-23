@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.crew.specs.Follower use answers_in, own_order, takes_in
-from Rattle.crew.specs.Root use ends, gives_in, hears_in, own_in
+from Rattle.crew.specs.Root use did_of, ends, gives_in, hears_in, own_in
 from Rattle.crew.types use
     follower-Follower as Follower, follower-Phase as Phase, follower-Step as Step, reply-Did as Did, reply-Reply as Reply,
     root-News as News, root-Phase as RootPhase, root-Root as Root, root-Sent as Sent
@@ -173,6 +173,15 @@ IsNew _ _ = ⊤
 abbrev pub AreNew : List Order → (has : ℕ → Bool) → Type 0
 AreNew [] _ = ⊤
 AreNew (order ∷ orders) has = IsNew order has × AreNew orders (does order has)
+
+-- The same for rank 0 and its own mover.
+abbrev pub root_changes : RootPhase → RootMet → (has : ℕ → Bool) → ℕ → Bool
+root_changes (RootPhase.Waiting round) (RootMet.Own answer) has = if_done (did_of answer) round.order has
+root_changes _ _ has = has
+
+abbrev pub root_has_after : Root → List RootMet → (has : ℕ → Bool) → ℕ → Bool
+root_has_after _ [] has = has
+root_has_after me (met ∷ later) has = root_has_after (root_meets me met).2 later (root_changes me.phase met has)
 
 -- ## One order at a time
 

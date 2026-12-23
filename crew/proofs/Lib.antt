@@ -6,5 +6,6 @@ pub mod Memory
 pub mod OneAtATime
 pub mod Replies
 pub mod RootHistory
+pub mod RootSlabs
 pub mod SameSlabs
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

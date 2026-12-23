@@ -15,7 +15,7 @@ from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
 
-abbrev Memory : Type 0
+abbrev pub Memory : Type 0
 Memory = ℕ → Bool
 
 -- To give the slabs back is as if there had been no `Map`.
@@ -23,7 +23,7 @@ one_slab : (named has : Bool) → (named ≡ true → has ≡ false) → (not na
 one_slab true _ is_new = sym (is_new refl)
 one_slab false _ _ = refl
 
-undone : (slabs : List ℕ) (has : Memory) → IsNew (Order.Map slabs) has
+pub undone : (slabs : List ℕ) (has : Memory) → IsNew (Order.Map slabs) has
     → does (Order.Unmap slabs) (does (Order.Map slabs) has) ≡ has
 undone slabs has are_new = fun_ext (λ slab. one_slab (is_among slab slabs) (has slab) (are_new slab))
 

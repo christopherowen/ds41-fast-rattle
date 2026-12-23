@@ -25,7 +25,7 @@ quiet_decides : (me : Root) → me.phase ≡ Phase.Ended → (order : Order) (av
       × ((sends order (gives_in me order available)).2.phase ≡ Phase.Ended)
 quiet_decides me is_over order available = grind only is_over
 
-quiet : (me : Root) → me.phase ≡ Phase.Ended → (met : RootMet)
+pub quiet : (me : Root) → me.phase ≡ Phase.Ended → (met : RootMet)
     → (is_new (root_meets me met).0 ≡ false) × ((root_meets me met).2.phase ≡ Phase.Ended)
 quiet me is_over (RootMet.Decides order available) = quiet_decides me is_over order available
 quiet me is_over (RootMet.Own answer) =
