@@ -15,6 +15,7 @@ pub mod messages;
 pub mod reason;
 pub mod response_stream;
 pub mod responses;
+pub mod seen;
 pub mod stream;
 pub mod text;
 pub mod text_stream;

@@ -67,7 +67,7 @@ fn copied(text: &[u8]) -> Vec<u8>
 }
 
 /// The rules in `generate`: whether an answer is over, and how. `stopped`: it has the one call that the request allows.
-/// `done`: the engine is done, and says why. `broken`: a call of it isn't whole.
+/// `done`: the engine is done, and says why. `broken`: a call of it isn't whole, as `Seen` knows.
 #[total]
 pub fn status(stopped: bool, done: Option<u8>, broken: bool) -> Option<Status>
     ensures { result ≡ status_after stopped done broken }

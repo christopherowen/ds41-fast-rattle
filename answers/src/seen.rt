@@ -1,0 +1,53 @@
+//! What the end of a stream has to know of the calls before it.
+
+use calls::Event;
+
+ghost { from Rattle.answers.specs use seen_all, seen_of };
+ghost { from Rattle.calls.specs use gather };
+ghost { from Rattle.calls.types use Event as EventOf };
+ghost { from std.Bool use false };
+ghost { from std.List use ◌++◌ };
+
+/// `completed_tool_calls` and `had_truncated_tool_call`.
+#[derive(Clone, Copy)]
+#[total]
+pub struct Seen {
+    /// Whether the answer has a whole call.
+    pub calls: bool,
+    /// Whether it has a call that isn't whole. That may be one that no delta told of, since it had no name yet.
+    pub broken: bool,
+}
+
+impl Seen {
+    #[total]
+    pub fn new() -> Self
+        ensures starts { result ≡ record { calls = false; broken = false } }
+        ensures fits { result ≡ seen_of (gather []) }
+    {
+        Seen { calls: false, broken: false }
+    }
+
+    /// Looks at the events of a step. `fits`: after each step, this is what the whole answer would say if it ended there.
+    #[total]
+    pub fn see(&mut self, events: &[Event])
+        ensures then { self.new ≡ seen_all self.old events.now }
+        ensures fits {
+            (before : List EventOf)
+              → self.old ≡ seen_of (gather before) → self.new ≡ seen_of (gather (before ++ events.now))
+        }
+    {
+        for event in events {
+            match event {
+                Event::Nameless => self.broken = true,
+                Event::Ended(whole) => {
+                    if *whole {
+                        self.calls = true;
+                    } else {
+                        self.broken = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}

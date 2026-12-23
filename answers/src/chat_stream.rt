@@ -159,7 +159,7 @@ impl Chat {
     }
 
     /// Adds the last chunks: why the answer is over, what it used, and the word that ends the stream. `calls` says
-    /// whether the answer has a whole call, and `broken` whether it has one that isn't.
+    /// whether the answer has a whole call, and `broken` whether it has one that isn't. `Seen` knows both.
     #[total]
     pub fn finish(self, out: &mut Vec<u8>, end: &End, broken: bool, calls: bool, counts: &Counts)
         requires { counts.now.prompt + counts.now.written < 2 ^ 64 }

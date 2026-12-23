@@ -125,7 +125,7 @@ pub fn push_message_start(out: &mut Vec<u8>, id: u64, prompt: u64, cached: u64)
     out.extend_from_copies(b"}}\n\n");
 }
 
-/// Adds the events after all blocks: why the answer is over, and what it used.
+/// Adds the events after all blocks: why the answer is over, and what it used. `Seen` knows `broken` and `calls`.
 #[total]
 pub fn push_message_end(out: &mut Vec<u8>, end: &End, broken: bool, calls: bool, counts: &Counts)
     ensures tells { out.new ≡ out.old ++ frames (message_end end.now broken calls counts.now) }

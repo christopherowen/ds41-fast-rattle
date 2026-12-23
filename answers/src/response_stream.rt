@@ -418,13 +418,13 @@ impl Output {
     pub fn new(seed: Vec<u8>, single: bool) -> Self
         ensures {
             result ≡ record {
-              seed = seed; single = single; names = 0; sequence = 0; items = []; item = ItemOf.Nothing; stopped =
-                  false; broken = false
+              seed = seed; single = single; names = 0; sequence = 0; items = []; item = ItemOf.Nothing;
+              stopped = false; broken = false
             }
         }
     {
-        Output { seed, single, names: 0, sequence: 0, items: Vec::new(), item: Item::Nothing, stopped: false,
-            broken: false }
+        let item = Item::Nothing;
+        Output { seed, single, names: 0, sequence: 0, items: Vec::new(), item, stopped: false, broken: false }
     }
 
     /// `Output::close_text`: tells that the open text is whole, or that it is all there is (`status`). An open call is
