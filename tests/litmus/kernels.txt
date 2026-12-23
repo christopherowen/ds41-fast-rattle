@@ -24,7 +24,6 @@ project: bar.sync ld.global.nc shfl.sync.down
 restore_carry: bar.sync ld.global.nc
 restore_win_ring: ld.global.nc
 round_to_fp4: redux.sync.max
-round_to_fp8: redux.sync.max
 snapshot_slots: ld.global.nc
 snapshot_win_ring: ld.global.nc
 unpack_window: ld.global.nc

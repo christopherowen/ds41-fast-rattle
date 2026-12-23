@@ -1,0 +1,340 @@
+# Template arguments, blocks and shared memory of the launches in default_kernels.txt, with their count. What `overlaps`
+# needs `#[programmatic_dependent_launch]`. A kernel with and without it has to be two in Rust.
+   1600 rt_prefill_moe_w2_p24a_kernel<true, true, false, false, ds41::runtime::P24aRawTx, false, true, false> block 512 shared 65536
+   1370 rt_prefill_moe_w2_p24a_kernel<true, true, false, false, ds41::runtime::P24aRawTx, false, false, false> block 512 shared 65536
+    640 rt_linear_mxfp8_tc_decode_p12_kernel<true, 1, 4, 8, 2, 1, 512, true, 8, 2, false> block 128 overlaps
+    640 rt_linear_mxfp8_tc_decode_p12_kernel<true, 1, 4, 16, 2, 3, 512, true, 8, 2, false> block 128 overlaps
+    286 rt_linear_mxfp8_tc_decode_p12_kernel<false, 4, 2, 6, 2, 0, 512, false, 64, 0, false> block 256
+    203 rt_linear_mxfp8_tc_decode_p12_kernel<false, 4, 2, 8, 2, 0, 512, false, 64, 0, false> block 256
+    202 rt_linear_mxfp8_tc_decode_p12_kernel<true, 4, 2, 8, 2, 1, 512, false, 64, 0, false> block 256
+    200 rt_linear_mxfp8_tc_decode_p12_kernel<true, 2, 4, 8, 2, 1, 512, true, 32, 2, false> block 256 overlaps
+    200 rt_linear_mxfp8_tc_decode_p12_kernel<true, 2, 4, 8, 2, 3, 512, true, 32, 2, false> block 256 overlaps
+    120 rt_linear_mxfp8_tc_decode_p12_kernel<true, 1, 4, 8, 2, 1, 512, true, 16, 2, false> block 128 overlaps
+    120 rt_linear_mxfp8_tc_decode_p12_kernel<true, 1, 4, 16, 2, 3, 512, true, 16, 2, false> block 128 overlaps
+     80 rt_linear_mxfp8_tc_decode_p12_kernel<true, 3, 2, 8, 2, 1, 512, true, 48, 2, false> block 192 overlaps
+     80 rt_linear_mxfp8_tc_decode_p12_kernel<true, 3, 4, 8, 2, 3, 512, true, 48, 2, false> block 384 overlaps
+     80 rt_linear_mxfp8_tc_decode_p12_kernel<true, 4, 2, 8, 2, 1, 512, true, 64, 2, false> block 256 overlaps
+     80 rt_linear_mxfp8_tc_decode_p12_kernel<false, 4, 2, 8, 2, 0, 512, false, 64, 0, true> block 256
+      3 rt_linear_mxfp8_tc_decode_p12_kernel<true, 2, 4, 8, 2, 3, 512, false, 32, 0, false> block 256
+    680 rt_mhc_project_hilo_tc_split40_kernel<1, true, true> block 128
+    400 rt_mhc_project_hilo_tc_split40_kernel<1, true, false> block 128
+    400 rt_mhc_project_hilo_tc_split40_kernel<2, true, false> block 128
+    400 rt_mhc_project_hilo_tc_split40_kernel<4, true, false> block 128
+    318 rt_mhc_project_hilo_tc_split40_kernel<8, true, false> block 256
+    160 rt_mhc_project_hilo_tc_split40_kernel<6, true, false> block 192
+    652 rt_router_topk6_csr_pdl_p15i_kernel<true, 256, 16, true, 1> block 256 overlaps
+    360 rt_router_topk6_csr_pdl_p15i_kernel<false, 512, 64, true, 1> block 512
+    159 rt_router_topk6_csr_pdl_p15i_kernel<true, 512, 64, true, 1> block 512 overlaps
+    120 rt_router_topk6_csr_pdl_p15i_kernel<false, 512, 128, true, 1> block 512
+     80 rt_router_topk6_csr_pdl_p15i_kernel<false, 512, 192, true, 1> block 512
+    655 rt_fused_qkv_shard_mxfp8_p12_kernel<1, 4, 16, 2, true, 8, 2> block 128 overlaps
+    205 rt_fused_qkv_shard_mxfp8_p12_kernel<2, 4, 16, 2, true, 32, 2> block 128 overlaps
+    202 rt_fused_qkv_shard_mxfp8_p12_kernel<2, 4, 8, 2, false, 32, 0> block 128
+    123 rt_fused_qkv_shard_mxfp8_p12_kernel<1, 4, 16, 2, true, 16, 2> block 128 overlaps
+     83 rt_fused_qkv_shard_mxfp8_p12_kernel<3, 4, 16, 2, true, 48, 2> block 128 overlaps
+     80 rt_fused_qkv_shard_mxfp8_p12_kernel<4, 4, 16, 2, true, 64, 2> block 128 overlaps
+    400 lctx_csa2_flash_decode_cqsp_splitk_kernel<false, 16, false, true> block 128 shared 50176 overlaps
+    304 lctx_csa2_flash_decode_cqsp_splitk_kernel<false, 4, true, true> block 128 shared 37760 overlaps
+    200 lctx_csa2_flash_decode_cqsp_splitk_kernel<false, 16, false, false> block 128 shared 50176
+    180 lctx_csa2_flash_decode_cqsp_splitk_kernel<false, 4, false, true> block 128 shared 37760 overlaps
+    152 lctx_csa2_flash_decode_cqsp_splitk_kernel<false, 8, true, true> block 128 shared 41856 overlaps
+     84 lctx_csa2_flash_decode_cqsp_splitk_kernel<false, 8, false, true> block 128 shared 41856 overlaps
+   1120 rt_fused_qkv_post_norms_pdl_p15i_kernel<true, true> block 256 overlaps
+    200 rt_fused_qkv_post_norms_pdl_p15i_kernel<false, false> block 256
+    640 rt_moe_decode_w1w3_lpt_redasync_kernel<1, false> block 128 overlaps
+    519 rt_moe_decode_w1w3_lpt_redasync_kernel<2, true> block 128 overlaps
+    640 rt_moe_decode_w2_lpt_redasync_kernel<1, false, false> block 128
+    400 rt_moe_decode_w2_lpt_redasync_kernel<2, true, true> block 128
+    119 rt_moe_decode_w2_lpt_redasync_kernel<2, true, false> block 128
+    501 rt_mhc_p21b_128t_kernel<1, false, true> block 128
+    361 rt_mhc_p21b_128t_kernel<0, true, true> block 128
+    212 rt_mhc_p21b_128t_kernel<0, false, true> block 128
+     72 rt_mhc_p21b_128t_kernel<2, false, true> block 128
+    679 rt_prefill_bf16_64x128_k64_opt_kernel<false, 2, false> block 256
+    361 rt_prefill_bf16_64x128_k64_opt_kernel<false, 2, true> block 256
+     21 rt_prefill_bf16_64x128_k64_opt_kernel<false, 0, false> block 256
+      7 rt_prefill_bf16_64x128_k64_opt_kernel<true, 0, false> block 256
+   1064 lctx_csa2_flash_split_merge_pdl_kernel<true> block 128 overlaps
+    374 rt_prefill_mxfp8_128x128_k64_s3_kernel<true, false, true, false, false> block 256
+    321 rt_prefill_mxfp8_128x128_k64_s3_kernel<true, false, false, true, false> block 256
+    272 rt_prefill_mxfp8_128x128_k64_s3_kernel<true, true, false, false, false> block 256
+    906 rt_mhc_presplit_hc_fn_f32_p21b_kernel<> block 256
+    573 rt_rmsnorm_bf16_and_quant_fp8_inplace_kernel<false> block 256
+    217 rt_rmsnorm_bf16_and_quant_fp8_inplace_kernel<true> block 256
+    206 z2b_mxfp8_decode_wide_allwarp_kernel<false, 4, 2, 0, 2, false> block 128
+    206 z2b_mxfp8_decode_wide_allwarp_kernel<false, 4, 2, 0, 1, false> block 128
+    123 z2b_mxfp8_decode_wide_allwarp_kernel<false, 4, 1, 0, 2, true> block 128 overlaps
+     83 z2b_mxfp8_decode_wide_allwarp_kernel<false, 4, 3, 0, 2, false> block 128
+     83 z2b_mxfp8_decode_wide_allwarp_kernel<false, 4, 3, 0, 1, false> block 128
+     38 z2b_mxfp8_decode_wide_allwarp_kernel<true, 4, 2, 0, 2, false> block 128
+     21 z2b_mxfp8_decode_wide_allwarp_kernel<true, 4, 3, 0, 2, false> block 128
+    737 lctx_radix_topk_filter_kernel<512> block 256
+    737 lctx_radix_topk_finalize_kernel<512, false> block 256
+    720 p20b_attn_window_l2pf_kernel<128> block 128
+    386 rt_tma_256t_dense_kernel<128, 128, 64, 3, 2, true, false, true, true, true> block 256 shared 50048
+    310 rt_tma_256t_dense_kernel<128, 256, 128, 2, 1, true, true, false, false, false> block 256 shared 99456
+    654 rt_moe_decode_w1w3_p13c_k32pp_kernel<16, false> block 128
+      9 rt_moe_decode_w1w3_p13c_k32pp_kernel<8, false> block 128
+    658 rt_prefill_shared_w1w3_128x64_k64_s3_kernel<> block 256
+    204 rt_linear_mxfp8_mma_tiled_kernel<false, 64, 64, false> block 256
+    173 rt_linear_mxfp8_mma_tiled_kernel<false, 128, 128, false> block 256
+    103 rt_linear_mxfp8_mma_tiled_kernel<true, 128, 128, false> block 256
+     97 rt_linear_mxfp8_mma_tiled_kernel<true, 64, 64, false> block 256
+     80 rt_linear_mxfp8_mma_tiled_kernel<true, 64, 64, true> block 256
+    652 z2b_mxfp8_decode_seq16_kernel<false, 1, true, true, 0, 2> block 32 overlaps
+    640 router_shared_ldg256<true> block 128 overlaps
+    640 wide<576, false> block 64 shared 64
+    600 rt_mhc_shard_dmr_rx_sinkhorn_kernel<> block 128
+    600 rt_mhc_shard_split30_dmr_kernel<> block 128
+    253 rt_prefill_moe_w1w3_p24d_384t_kernel<false, 96, false> block 384 shared 79616
+    173 rt_prefill_moe_w1w3_p24d_384t_kernel<false, 32, false> block 384 shared 61440
+    173 rt_prefill_moe_w1w3_p24d_384t_kernel<false, 64, false> block 384 shared 70528
+    595 rt_ced_w2_direct_mr_p24b_kernel<576, 2, 2, true, true, true> block 128
+    120 rt_linear_mxfp8_tc_decode_kernel<true, 4, 4, 4, 1, true, false> block 512
+    108 rt_linear_mxfp8_tc_decode_kernel<true, 4, 2, 8, 1, false, false> block 256
+     92 rt_linear_mxfp8_tc_decode_kernel<true, 1, 2, 8, 1, false, false> block 64
+     80 rt_linear_mxfp8_tc_decode_kernel<true, 6, 2, 4, 2, true, false> block 384
+     38 rt_linear_mxfp8_tc_decode_kernel<true, 1, 4, 8, 1, false, false> block 128
+     35 rt_linear_mxfp8_tc_decode_kernel<true, 4, 4, 4, 1, false, false> block 512
+     20 rt_linear_mxfp8_tc_decode_kernel<true, 2, 2, 8, 1, false, false> block 128
+     20 rt_linear_mxfp8_tc_decode_kernel<true, 6, 2, 4, 2, false, false> block 384
+     10 rt_linear_mxfp8_tc_decode_kernel<true, 2, 4, 8, 1, false, false> block 256
+    497 rt_kv_win_norm_rope_mxfp8_emit_kernel<> block 256
+    497 rt_prefill_cqsp64_inv_rope_table_kernel<> block 256
+    276 lctx_csa2_indexer_grouped_radix_score_kernel<512, false> block 256 shared 41472
+    156 lctx_csa2_indexer_grouped_radix_score_kernel<512, true> block 256 shared 41472
+     25 lctx_csa2_indexer_grouped_radix_score_kernel<512, false> block 256 shared 12800
+     12 lctx_csa2_indexer_grouped_radix_score_kernel<512, true> block 256 shared 12800
+    457 rt_prefill_kv_win_ring_commit_mxfp8_contig_kernel<> block 32
+    386 lctx_csa2_indexer_mq_mxf4_radix_score_kernel<8, 512, false, false> block 256 shared 41472
+     24 lctx_csa2_indexer_mq_mxf4_radix_score_kernel<8, 512, true, false> block 256 shared 41472
+     16 lctx_csa2_indexer_mq_mxf4_radix_score_kernel<6, 512, true, false> block 192 shared 33280
+     10 lctx_csa2_indexer_mq_mxf4_radix_score_kernel<4, 512, true, false> block 256 shared 25088
+      9 lctx_csa2_indexer_mq_mxf4_radix_score_kernel<8, 512, true, true> block 256 shared 41472
+      6 lctx_csa2_indexer_mq_mxf4_radix_score_kernel<6, 512, true, true> block 192 shared 33280
+    420 rt_router_topk6_canonical_kernel<> block 32
+    419 rt_moe_pack_csr_hist_kernel<> block 256
+    419 rt_moe_pack_csr_scan_kernel<> block 384
+    419 rt_moe_pack_csr_scatter_kernel<> block 256
+    410 lctx_select_l20_blocks_kernel<> block 256
+    200 rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel<32, 8, 2, false, false> block 128
+    120 rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel<16, 8, 3, true, false> block 128 overlaps
+     80 rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel<48, 8, 2, false, false> block 128
+    353 rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel<4, 1, false> block 256 shared 100928
+     32 rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel<0, 1, false> block 256 shared 100928
+    374 rt_mhc_split_sinkhorn_kernel<> block 16
+    319 rt_moe_build_tiles_seq_kernel<> block 384
+    255 rt_tma_256t_wq_a_wkv_kernel<128, 64, 3, 2> block 256 shared 50048
+     60 rt_tma_256t_wq_a_wkv_kernel<256, 128, 2, 1> block 256 shared 99456
+    313 rt_kv_win_ring_commit_kernel<> block 256
+    102 rt_prefill_mxfp8_narrow_k64_s4_kernel<1> block 256
+    102 rt_prefill_mxfp8_narrow_k64_s4_kernel<2> block 256
+     87 rt_prefill_mxfp8_narrow_k64_s4_kernel<0> block 256
+    280 rt_shared_w1w3_swiglu_quant_decode_kernel<2> block 128
+    275 rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel<> block 256 shared 66688
+    265 rt_moe_split_sparse_dense_w1w3_kernel<> block 384
+    265 rt_prefill_moe_w1w3_a4_opt_kernel<128> block 384 shared 57344
+    263 rt_p15k_csa2_flash_attn_opt_kernel<> block 128 shared 50176
+    261 lctx_pack_iq_bf16_to_mxf4_kernel<> block 128
+    261 lctx_scale_index_weights_kernel<> block 256
+    250 rt_moe_decode_w2_wormhole_p15o_kernel<576, 2, 2, true, false, false, 2, false, ds41::comm::GpuDirectRingControl, ds41::comm::GpuRingDevState> block 128
+    240 rt_prefill_p39e_router_packed_kernel<> block 128
+    240 rt_swa_boundary_scatter_mxfp8_kernel<> block 256
+    114 rt_linear_bf16_tc_decode_kernel<false, 0, 1> block 128
+     43 rt_linear_bf16_tc_decode_kernel<false, 0, 2> block 128
+     32 rt_linear_bf16_tc_decode_kernel<false, 0, 4> block 128
+     19 rt_linear_bf16_tc_decode_kernel<true, 0, 1> block 128
+     16 rt_linear_bf16_tc_decode_kernel<false, 0, 6> block 192
+      8 rt_linear_bf16_tc_decode_kernel<false, 0, 8> block 256
+      5 rt_linear_bf16_tc_decode_kernel<true, 0, 2> block 128
+    227 rt_rmsnorm_bf16_inplace_kernel<> block 256
+    224 lctx_resolve_topk_phys_rows_pdl_kernel<true> block 256 overlaps
+    222 rt_prefill_wob_canon4_128x128_persist_2cta_kernel<> block 256
+    214 rt_sp_unpack_moe_ag_kernel<> block 256
+    210 sb_swizzle_sfb_blk32_kernel<> block 256
+    208 lctx_resolve_topk_phys_rows_kernel<> block 256
+    199 rt_mhc_post_update_next_fused_p13e_kernel<false, true> block 128
+    178 rt_mhc_pre_mix_rmsnorm_kernel<false> block 256
+     18 rt_mhc_pre_mix_rmsnorm_kernel<true> block 256 overlaps
+    193 rt_p24d_build_work_96_kernel<> block 384
+    190 lctx_csa2_flash_split_merge_kernel<> block 128
+    187 rt_kv_win_norm_rope_fp8qdq_kernel<> block 256
+    185 rt_dspark_kv_norm_rope_qdq_scatter_kernel<> block 256
+    120 z2b_mxfp8_decode_tide_sma_kernel<false, 4, 16, 224, 4, true, 0, 512, true> block 128 overlaps
+     50 z2b_mxfp8_decode_tide_sma_kernel<true, 4, 8, 256, 6, false, 1, 128, true> block 128 overlaps
+      8 z2b_mxfp8_decode_tide_sma_kernel<true, 4, 8, 256, 6, false, 1, 512, true> block 128 overlaps
+      5 z2b_mxfp8_decode_tide_sma_kernel<true, 4, 16, 256, 4, false, 1, 128, true> block 128 overlaps
+      2 z2b_mxfp8_decode_tide_sma_kernel<true, 4, 16, 256, 4, false, 1, 512, true> block 128 overlaps
+    183 lctx_decode_cutoffs_kernel<512> block 256
+    122 rt_linear_bf16_mma_large_kernel<false, 0, 32, 32, 2, 4> block 256
+     39 rt_linear_bf16_mma_large_kernel<false, 0, 128, 128, 4, 2> block 256
+     13 rt_linear_bf16_mma_large_kernel<true, 0, 128, 128, 4, 2> block 256
+      3 rt_linear_bf16_mma_large_kernel<false, 0, 64, 128, 4, 2> block 256
+      1 rt_linear_bf16_mma_large_kernel<true, 0, 64, 128, 4, 2> block 256
+    168 rt_linear_dense_kernel<false> block 32x4
+    166 rt_act_quant_mxfp8_bf16_kernel<false> block 128
+    150 rt_mhc_prefill_premix_kernel<true> block 256
+      8 rt_mhc_prefill_premix_kernel<false> block 256
+    156 rt_csa2_write_compressed_pool_kernel<> block 256
+    147 rt_csa2_indexer_fast_small_ctx_kernel<> block 256
+    138 rt_capture_mhc_mean_tap_kernel<> block 256
+    132 rt_prefill_kv_win_ring_commit_contig_kernel<> block 64
+    124 rt_mhc_post_update_kernel<false> block 256
+    120 rt_moe_pack_csr_hist_ab_packed_kernel<> block 256
+    120 rt_moe_pack_csr_scan_ab_kernel<false, ds41::prefill_w1w3_p24d::CsrWork96> block 384
+    120 rt_moe_pack_csr_scatter_ab_packed_kernel<> block 256
+    119 rt_cyclic4_extract_meta_kernel<> block 256
+    119 rt_cyclic4_unpack_moe_ag_kernel<> block 256
+    119 rt_unpack_rowshard_bf16<> block 256
+    117 rt_csa2_check_even_carry_kernel<> block 256
+    117 rt_csa2_pool_2to1_kernel<> block 256
+    117 rt_csa2_save_even_carry_kernel<> block 256
+    117 rt_cyclic4_unpack_kv_mxfp8_kernel<> block 256
+    113 rt_prefill_rope_tail64_bf16_kernel<> block 32x8
+    106 rt_prefill_csa2_flash_attn_cqsp64_kernel<1, false, true> block 256 shared 101184
+      6 rt_prefill_csa2_flash_attn_cqsp64_kernel<1, false, false> block 256 shared 101184
+    100 z2b_verify_roundtrip_gpu_kernel<true> block 128
+     99 rt_mhc_rsqrt_kernel<> block 256
+     85 rt_moe_decode_w2_fast_p13c_kernel<576, 2, 2, true, false, false> block 128
+     13 rt_moe_decode_w2_fast_p13c_kernel<576, 1, 2, true, true, true> block 128 overlaps
+     76 rt_p15k_kv_win_norm_rope_qkv_ag_pack_kernel<> block 256
+     76 rt_p15k_wo_a_quant_sp_a2a_kernel<> block 256
+     76 rt_p15k_wo_b_sp_a2a_64x128_k128_kernel<16> block 256
+     74 rt_p15k_sp_unpack_qkv_ag_mxfp8_kernel<> block 128
+     74 rt_prefill_csa2_pack_356b_local_kernel<> block 128
+     74 sb_swizzle_sfa_kernel<> block 256
+     72 rt_mhc_post_update_skip_h4b_kernel<> block 256
+     71 rt_prefill_csa2_scatter_356b_to_pools_kernel<> block 256
+     66 lctx_cand_radix_kernel<> block 256
+     66 lctx_csa2_indexer_cand_mxf4_kernel<true> block 256
+     64 rt_engram_gate_add_fast_kernel<true> block 256
+     60 dspark_mhc_project_sinkhorn_kernel<false, 8> block 128
+     60 rt_prefill_moe_w1w3_pipe_kernel<> block 512 shared 94720
+     55 dspark_main_norm_quant_5120_kernel<0> block 256
+     54 dspark_asym_lse_final_pack_p17f_kernel<12, 12, 0, true> block 256
+     16 dspark_markov_asym_p17f_part_kernel<1, 32, 32, 256, 12, true, 12, 0, true> block 1024
+     15 dspark_markov_asym_p17f_part_kernel<4, 32, 32, 256, 12, true, 12, 0, true> block 1024
+     10 dspark_markov_asym_p17f_part_kernel<16, 16, 16, 256, 12, true, 12, 0, true> block 512
+      8 dspark_markov_asym_p17f_part_kernel<2, 32, 32, 256, 12, true, 12, 0, true> block 1024
+      5 dspark_markov_asym_p17f_part_kernel<8, 24, 32, 256, 12, true, 12, 0, true> block 768
+     54 dspark_reduce_asym_top16_lse_pack_p17f_kernel<false, true> block 32
+     32 g16_exact_kernel<16> block 256 shared 61696 overlaps
+      8 g16_exact_kernel<48> block 256 shared 71968 overlaps
+      7 g16_exact_kernel<32> block 256 shared 51488 overlaps
+      7 g16_exact_kernel<64> block 256 shared 92448 overlaps
+     32 g16_final_kernel<16> block 256 overlaps
+     22 g16_final_kernel<64> block 256 overlaps
+     54 g16_seed_kernel<> block 256 shared 61696 overlaps
+     29 g16_stage1_kernel<8, 16, 2> block 512 shared 81920 overlaps
+      8 g16_stage1_kernel<48, 16, 2> block 512 shared 49152 overlaps
+      7 g16_stage1_kernel<32, 16, 2> block 512 shared 65536 overlaps
+      7 g16_stage1_kernel<64, 16, 2> block 512 shared 65536 overlaps
+      3 g16_stage1_kernel<16, 16, 2> block 512 shared 81920 overlaps
+     29 g16_stage2_kernel<8> block 512 shared 81920 overlaps
+      8 g16_stage2_kernel<48> block 512 shared 49152 overlaps
+      7 g16_stage2_kernel<32> block 512 shared 65536 overlaps
+      7 g16_stage2_kernel<64> block 512 shared 65536 overlaps
+      3 g16_stage2_kernel<16> block 512 shared 81920 overlaps
+     54 rt_cert_int8_xnorm_init_kernel<true> block 256 overlaps
+     54 rt_dspark_confidence_step_kernel<> block 256
+     51 rt_rope_tail64_bf16_kernel<> block 32
+     50 rt_embed_mhc_init_kernel<> block 256
+     49 rt_router_topk6_pack_csr_fused_kernel<> block 384
+     30 rt_capture_last_hidden_kernel<false> block 256
+     18 rt_capture_last_hidden_kernel<true> block 256 overlaps
+     48 rt_engram_gate_add_prefill_kernel<> block 256
+     30 rt_lm_head_pack_arg_cands_kernel<false> block 32
+     18 rt_lm_head_pack_arg_cands_kernel<true> block 32 overlaps
+     48 rt_prefill_csa2_local_pool_2to1_kernel<> block 256
+     42 rt_early_l2_prefetch_kernel<> block 256
+     40 build_w2_table<> block 256
+     40 lctx_csa2_indexer_prefill_mxf4_q8_512t_kernel<> block 512 shared 82944
+     40 rt_kv_win_mxfp8_dequant_to_bf16_kernel<> block 256
+     21 g16_merge_kernel<> block 64 overlaps
+     17 g16_merge_kernel<> block 16 overlaps
+     33 dspark_sinkhorn_tiles_kernel<> block 128
+     32 p17c_cert_filter_f32_m16_kernel<true> block 256 overlaps
+     32 rt_lm_head_reduce4_argmax_kernel<> block 32
+     31 lctx_csa2_indexer_prefill_mxf4_q4_256t_kernel<> block 256 shared 41472
+     30 dspark_inv_rope_tail64_quant_fp8_kernel<> block 128
+     15 rt_dspark_bidir_attn_kernel<> block 32x4
+     12 rt_dspark_bidir_attn_kernel<> block 32
+      3 rt_dspark_bidir_attn_kernel<> block 32x2
+     30 rt_dspark_publish_step_toks_host_kernel<> block 32
+     28 rt_unpack_qkv_ag_bf16<> block 256
+     22 g16_filter_wide_kernel<> block 256 overlaps
+     21 rt_csa2_build_pairs_kernel<> block 256
+     21 rt_csa2_record_spec_even_kernel<> block 256
+     18 rt_rebase_batch_win_prev_kernel<> block 256
+     17 rt_mhc_project_and_pre_mix_fused_hilo_kernel<true> block 128
+     12 dspark_moe_w1w3_fused_pdl_kernel<true, 8> block 128 overlaps
+      3 dspark_moe_w1w3_fused_pdl_kernel<true, 16> block 128 overlaps
+     12 dspark_moe_w2_compact_pdl_kernel<true, true, 8> block 128 overlaps
+      3 dspark_moe_w2_compact_pdl_kernel<true, true, 16> block 128 overlaps
+      9 dspark_moe_w2_fused_combine_kernel<576, 1, 2, 3, true> block 128
+      3 dspark_moe_w2_fused_combine_kernel<576, 2, 2, 3, true> block 128
+      3 dspark_moe_w2_fused_combine_kernel<576, 2, 2, 3, false> block 128
+     15 dspark_router_bf16_tc_kernel<2> block 128
+     15 dspark_router_topk3_csr_kernel<> block 256
+     12 dspark_router_topk3_csr_pdl_kernel<true, 8> block 256 overlaps
+      3 dspark_router_topk3_csr_pdl_kernel<true, 16> block 256 overlaps
+     15 dspark_router_warp_pdl_kernel<5120, true> block 32 overlaps
+     15 dspark_shared_w1w3_swiglu_quant_m32_kernel<16, 2> block 128
+     12 z2b_mxfp8_decode_woa_atomic_quant_kernel<8, 640, 16, true> block 32 overlaps
+      3 z2b_mxfp8_decode_woa_atomic_quant_kernel<16, 640, 16, true> block 32 overlaps
+     13 rt_moe_decode_w1w3_p15i_k16seq_kernel<16, true> block 128 overlaps
+     12 csa2_build_page_certs_kernel<> block 128
+     10 csa2_prefill_indexer_mxf4_pruned_q8_512t_kernel<> block 512 shared 89344
+     10 dspark_dedup_embed_mhc_init_norm_quant_kernel<> block 256
+     10 dspark_dedup_kv_norm_rope_qdq_kernel<> block 256
+     10 dspark_unpack_meta_slab_kernel<0> block 256
+      8 dspark_dedup_wq_b_rope_kernel<1, 4, 8, 2> block 128
+      1 dspark_dedup_wq_b_rope_kernel<2, 4, 8, 2> block 256
+      9 rt_cyclic4_pack_block_to_c4_h4_kernel<> block 256
+      9 rt_cyclic4_pack_h4_pm_kernel<> block 256
+      9 rt_cyclic4_pack_idx_topk_kernel<> block 256
+      9 rt_cyclic4_unpack_block_to_c4_h4_kernel<> block 256
+      9 rt_cyclic4_unpack_h4_pm_kernel<> block 256
+      9 rt_cyclic4_unpack_idx_topk_kernel<> block 256
+      4 dspark_int8_head_gemv_kernel<1, true, 7, true> block 32x4
+      2 dspark_int8_head_gemv_kernel<5, true, 5, false> block 32x4
+      2 dspark_int8_head_gemv_kernel<7, true, 5, false> block 32x4
+      2 dspark_int8_head_mma_kernel<32, 64, 2, 4, 2> block 256
+      1 dspark_int8_head_mma_kernel<16, 64, 1, 8, 2> block 256
+      1 dspark_int8_head_mma_kernel<48, 64, 3, 4, 2> block 384
+      1 dspark_int8_head_mma_kernel<80, 32, 5, 2, 2> block 320
+      1 dspark_int8_head_mma_kernel<128, 64, 4, 2, 1> block 256
+      4 dspark_mhc_post_update_norm_quant_256t_kernel<false, false, true, false> block 256
+      1 dspark_mhc_post_update_norm_quant_256t_kernel<false, true, true, false> block 256
+      1 dspark_mhc_post_update_norm_quant_256t_kernel<false, false, false, true> block 256
+      6 rt_dspark_commit_staged_kernel<> block 128
+      6 rt_sp_mhc_mean_tap_local_kernel<> block 256
+      6 rt_sp_scatter_taps_kernel<> block 256
+      5 rt_kv_win_ring_snapshot_kernel<> block 256
+      4 rt_dspark_seed_y_kernel<> block 1
+      4 rt_engram_gather_quant_mxfp8_kernel<> block 128
+      4 rt_fork_sync_prefix_comp_kv_kernel<> block 256
+      4 rt_gather_slot_taps_kernel<> block 256
+      3 rt_kv_restore_carry_kernel<> block 256
+      3 rt_kv_win_ring_restore_kernel<> block 256
+      3 rt_prefill_csa2_local_pool_2to1_off_kernel<> block 256
+      3 rt_prefill_csa2_pack_raw_row_kernel<> block 256
+      3 rt_prefill_csa2_pool_straddle2_kernel<> block 256
+      3 rt_prefill_csa2_scatter_356b_any_m_kernel<> block 256
+      2 csa2_prefill_indexer_mxf4_pruned_q4_256t_kernel<> block 256 shared 41472
+      2 rt_engram_weight_product_kernel<> block 256
+      2 rt_kv_spec_snapshot_batch_kernel<> block 256
+      1 rt_lm_head_local_argmax_kernel<false> block 256
+      1 rt_lm_head_local_argmax_kernel<true> block 256
+      2 rt_p15k_c4_unpack_qkv_ag_mxfp8_kernel<> block 128
+      1 dspark_dedup_scatter_rope_tail64_bf16_kernel<> block 64
+      1 dspark_quant_mk_head_bf16_to_i8_kernel<> block 128
+      1 g16_build_kernel<> block 160
+      1 pack_draft5_kernel<0> block 128
+      1 rt_cert_int8_build_kernel<> block 256
+      1 rt_fork_commit_win_ring_kernel<> block 256
+      1 rt_fork_copy_single_comp_entry_kernel<> block 256
+      1 rt_moe_pack_csr_kernel<> block 384
+      1 rt_row_fault_kernel<> block 256
+      1 rt_vision_inject_mhc_kernel<> block 256
+      1 unpack_head7_kernel<0> block 256

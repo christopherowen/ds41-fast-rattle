@@ -4,7 +4,11 @@
 
 use crate::{Check, bf16, e4m3, float, join};
 use cuda_core::{CudaContext, DeviceBuffer, LaunchConfig1D, LaunchConfig2D};
-use cuda_device::{SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp};
+use cuda_device::{
+    SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, programmatic_dependent_launch,
+    thread, verify, warp,
+};
+use ds41_common::{let_the_next_kernel_start, wait_for_the_kernel_before};
 use std::error::Error;
 use std::sync::Arc;
 
@@ -144,7 +148,7 @@ macro_rules! line {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// One over a ue8m0 scale. 254 and 255 both give the least normal value, as in the C++.
@@ -241,87 +245,6 @@ mod kernels {
             codes[row * 5120 + at] = convert::cvt_rn_satfinite_e4m3x2_f32(scaled, scaled) as u8;
             if lane % 32 == 0 {
                 scales[row * 160 + step * 8 + lane / 32] = scale as u8;
-            }
-            step += 1;
-        }
-    }
-
-    /// The same kernel as the final norm launches it: without codes, and with a copy of the mixed row in `before`
-    /// unless that is empty. An empty `norm` stands for a null pointer, and then `out` gets the mixed row.
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        streams.len() == 2560 * mix.len(), out.len() == 640 * mix.len(),
-    ))]
-    #[verify(
-        no_oob_idx(streams, mix, norm, out, before, MIXED, SUMS, INVERSE),
-        no_data_race(MIXED, SUMS, INVERSE),
-        disjoint_writes(out, before),
-        uniform_barriers,
-    )]
-    pub fn mix_and_norm(
-        streams: &[u128], mix: &[u128], norm: &[u128], out: &mut [u128], before: &mut [u128], epsilon: f32,
-    ) {
-        // The last 512 stay zero. Lean only sees that the array is written before it is read if each step writes.
-        static mut MIXED: SharedArray<u32, 3072, 16> = SharedArray::UNINIT;
-        static mut SUMS: SharedArray<f64, 8> = SharedArray::UNINIT;
-        static mut INVERSE: SharedArray<f32, 1> = SharedArray::UNINIT;
-        let _ = launch;
-        let row = thread::blockIdx_x() as usize;
-        let lane = thread::threadIdx_x() as usize;
-        if row >= mix.len() {
-            return;
-        }
-        // A square of a bf16 value is exact in f64, so contraction can't change the sum.
-        let weights = weights!(mix[row]);
-        let mut sum = 0.0f64;
-        let mut step = 0usize;
-        while step < 3 {
-            let at = step * 256 + lane;
-            let from = row * 2560 + at;
-            // This is `at < 640`, which omega takes minutes over here.
-            let inside = step * 2 + lane / 128 < 5;
-            let words = if inside {
-                (streams[from], streams[from + 640], streams[from + 1280], streams[from + 1920])
-            } else {
-                (0, 0, 0, 0)
-            };
-            let mut part = 0u32;
-            while part < 4 {
-                MIXED[at * 4 + part as usize] = if inside { mix!(words, weights, part * 32, sum) } else { 0 };
-                part += 1;
-            }
-            step += 1;
-        }
-        warp_sum!(sum);
-        if lane % 32 == 0 {
-            SUMS[lane / 32] = sum;
-        }
-        thread::sync_threads();
-        if lane == 0 {
-            let total = SUMS[0] + SUMS[1] + SUMS[2] + SUMS[3] + SUMS[4] + SUMS[5] + SUMS[6] + SUMS[7];
-            INVERSE[0] = (1.0 / (total / 5120.0 + epsilon as f64).sqrt()) as f32;
-        }
-        thread::sync_threads();
-        let scale_by = INVERSE[0];
-        let mut step = 0usize;
-        while step < 3 {
-            let at = step * 256 + lane;
-            if at < 640 {
-                let words = (MIXED[at * 4], MIXED[at * 4 + 1], MIXED[at * 4 + 2], MIXED[at * 4 + 3]);
-                let mixed = words.0 as u128 | (words.1 as u128) << 32 | (words.2 as u128) << 64 | (words.3 as u128) << 96;
-                if row * 640 + at < before.len() {
-                    before[row * 640 + at] = mixed;
-                }
-                out[row * 640 + at] = if at < norm.len() {
-                    let norm = norm[at];
-                    normed!(words.0, norm as u32, scale_by)
-                        | normed!(words.1, (norm >> 32) as u32, scale_by) << 32
-                        | normed!(words.2, (norm >> 64) as u32, scale_by) << 64
-                        | normed!(words.3, (norm >> 96) as u32, scale_by) << 96
-                } else {
-                    mixed
-                };
             }
             step += 1;
         }
@@ -452,7 +375,107 @@ fn mixed(row: &[u16], weights: &[f32], epsilon: f32) -> (Vec<u16>, f32) {
     (mixed, (1.0 / (total / 5120.0 + epsilon as f64).sqrt()) as f32)
 }
 
-pub fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
+/// The kernel that ends with the final norm, in a module of its own, with what it does first and last.
+macro_rules! mix_and_norm {
+    ($(#[$also:meta])* $name:ident, { $($before:tt)* }, { $($after:tt)* }) => {
+        #[cuda_module]
+        pub mod $name {
+            use super::*;
+
+            $(#[$also])*
+            #[kernel(launch_context = launch)]
+            #[launch_bounds(256)]
+            #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+                streams.len() == 2560 * mix.len(), out.len() == 640 * mix.len(),
+            ))]
+            #[verify(
+                no_oob_idx(streams, mix, norm, out, before, MIXED, SUMS, INVERSE),
+                no_data_race(MIXED, SUMS, INVERSE),
+                disjoint_writes(out, before),
+                uniform_barriers,
+            )]
+            pub fn $name(
+                streams: &[u128], mix: &[u128], norm: &[u128], out: &mut [u128], before: &mut [u128], epsilon: f32,
+            ) {
+                // The last 512 stay zero. Lean only sees that the array is written before it is read if each step writes.
+                static mut MIXED: SharedArray<u32, 3072, 16> = SharedArray::UNINIT;
+                static mut SUMS: SharedArray<f64, 8> = SharedArray::UNINIT;
+                static mut INVERSE: SharedArray<f32, 1> = SharedArray::UNINIT;
+                let _ = launch;
+                $($before)*
+                let row = thread::blockIdx_x() as usize;
+                let lane = thread::threadIdx_x() as usize;
+                if row >= mix.len() {
+                    return;
+                }
+                // A square of a bf16 value is exact in f64, so contraction can't change the sum.
+                let weights = weights!(mix[row]);
+                let mut sum = 0.0f64;
+                let mut step = 0usize;
+                while step < 3 {
+                    let at = step * 256 + lane;
+                    let from = row * 2560 + at;
+                    // This is `at < 640`, which omega takes minutes over here.
+                    let inside = step * 2 + lane / 128 < 5;
+                    let words = if inside {
+                        (streams[from], streams[from + 640], streams[from + 1280], streams[from + 1920])
+                    } else {
+                        (0, 0, 0, 0)
+                    };
+                    let mut part = 0u32;
+                    while part < 4 {
+                        MIXED[at * 4 + part as usize] = if inside { mix!(words, weights, part * 32, sum) } else { 0 };
+                        part += 1;
+                    }
+                    step += 1;
+                }
+                warp_sum!(sum);
+                if lane % 32 == 0 {
+                    SUMS[lane / 32] = sum;
+                }
+                thread::sync_threads();
+                if lane == 0 {
+                    let total = SUMS[0] + SUMS[1] + SUMS[2] + SUMS[3] + SUMS[4] + SUMS[5] + SUMS[6] + SUMS[7];
+                    INVERSE[0] = (1.0 / (total / 5120.0 + epsilon as f64).sqrt()) as f32;
+                }
+                thread::sync_threads();
+                let scale_by = INVERSE[0];
+                let mut step = 0usize;
+                while step < 3 {
+                    let at = step * 256 + lane;
+                    if at < 640 {
+                        let words = (MIXED[at * 4], MIXED[at * 4 + 1], MIXED[at * 4 + 2], MIXED[at * 4 + 3]);
+                        let mixed = words.0 as u128 | (words.1 as u128) << 32 | (words.2 as u128) << 64 | (words.3 as u128) << 96;
+                        if row * 640 + at < before.len() {
+                            before[row * 640 + at] = mixed;
+                        }
+                        out[row * 640 + at] = if at < norm.len() {
+                            let norm = norm[at];
+                            normed!(words.0, norm as u32, scale_by)
+                                | normed!(words.1, (norm >> 32) as u32, scale_by) << 32
+                                | normed!(words.2, (norm >> 64) as u32, scale_by) << 64
+                                | normed!(words.3, (norm >> 96) as u32, scale_by) << 96
+                        } else {
+                            mixed
+                        };
+                    }
+                    step += 1;
+                }
+                $($after)*
+            }
+        }
+    };
+}
+mix_and_norm!(
+    /// The same kernel as the final norm launches it: without codes, and with a copy of the mixed row in `before`
+    /// unless that is empty. An empty `norm` stands for a null pointer, and then `out` gets the mixed row.
+    mix_and_norm, {}, {});
+mix_and_norm!(
+    /// `mix_and_norm` for a launch while the kernel before still runs. It waits for that, and lets the next one start.
+    #[programmatic_dependent_launch]
+    mix_and_norm_early, { wait_for_the_kernel_before(); }, { let_the_next_kernel_start(); });
+
+pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
     const ROWS: usize = 3;
     let stream = check.stream.clone();
     // SAFETY: the module is the one built from this file's `kernels`.
@@ -525,14 +548,16 @@ pub fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Er
 
     let wide_norm = DeviceBuffer::from_host(&stream, &packed(&norm))?;
     let none = DeviceBuffer::<u128>::zeroed(&stream, 0)?;
-    let launch = module.prepare_mix_and_norm(shape)?;
+    // SAFETY: as above.
+    let last = unsafe { mix_and_norm::load(ctx) }?;
+    let launch = last.prepare_mix_and_norm(shape)?;
     let mut out = DeviceBuffer::<u128>::zeroed(&stream, ROWS * 640)?;
     let mut on_before = DeviceBuffer::<u128>::zeroed(&stream, ROWS * 640)?;
-    module.mix_and_norm(&stream, &launch, &on_streams, &on_mix, &wide_norm, &mut out, &mut on_before, 1e-6)?;
+    last.mix_and_norm(&stream, &launch, &on_streams, &on_mix, &wide_norm, &mut out, &mut on_before, 1e-6)?;
     check.same("mix.final", &out, &packed(&normed))?;
     check.same("mix.before", &on_before, &packed(&before))?;
     let mut nowhere = DeviceBuffer::<u128>::zeroed(&stream, 0)?;
-    module.mix_and_norm(&stream, &launch, &on_streams, &on_mix, &none, &mut out, &mut nowhere, 1e-6)?;
+    last.mix_and_norm(&stream, &launch, &on_streams, &on_mix, &none, &mut out, &mut nowhere, 1e-6)?;
     check.same("mix.plain", &out, &packed(&before))?;
 
     // Three rows of streams, the layer's output in f32 and in two bands of bf16, and weights of both signs.

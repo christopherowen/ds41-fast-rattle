@@ -8,7 +8,7 @@ must come out as `possible`, or the test shows nothing.
 `./run.sh` runs all of them in Docker, without a network, and compares with the two `expected.txt`. It takes about
 two minutes. The first run builds the image from the pinned sources in `Dockerfile`.
 
-- `ptx/`: 73 tests for Dartagnan (Dat3M 4.5.0, `cat/ptx-v7.5.cat`), the main tool.
+- `ptx/`: 86 tests for Dartagnan (Dat3M 4.5.0, `cat/ptx-v7.5.cat`), the main tool.
 - `nvlitmus/`: 17 of them again for `nvlitmus` from NVIDIA's `mixedproxy`, as a second opinion.
 
 The instructions in the tests are the ones that nvcc 13.5.79 and cuda-oxide emit, not what the source suggests. nvcc
@@ -34,6 +34,11 @@ Paths are at commit `6ada186`. `ring.hpp` stands for `include/ds41_gpu_direct_ri
 | `09-doorbell*` | Data, system fence, `gpu_ready_seq` for the CPU | `ring.hpp:2640` | never | GPU scope, a plain store, no barrier |
 | `10-arrival-flag*` | The card writes data, then a flag that a lane acquires | `ring.hpp:3385` | never | GPU scope, volatile without a fence, no barrier |
 | `13-kernel-order` | One kernel writes, a later one reads | everywhere | never | A read before `griddepcontrol.wait` |
+| `30-arrival-next-kernel` | A lane acquires the card's flag, its kernel ends, the next kernel reads the data | `ring.hpp:3385`, the wait kernels | never | Relaxed load, GPU scope |
+| `31-credit-next-kernel` | A lane acquires the send credit, its kernel ends, the next kernel writes the buffer | the ring's stage kernels | never | Relaxed load |
+| `32-status-beside-flag` | The CPU writes how a collective went, then that it is done | `cpu_done_seq` and `status` in `ring.hpp` | never | Relaxed load of the flag |
+| `33-settings-on-first-use` | The first block copies settings and sets a flag for the others | `direct_mr_enabled` in `ring.hpp` | never | Relaxed store or load, no barrier |
+| `34-fault-word` | A kernel and the CPU add to the same word | the fault word in `ring.hpp` | never | GPU scope: one of the two is lost |
 | `14-flag-in-block` | One lane tells the others of its block to stop | the ring's wait kernels | never | Relaxed store |
 
 NVIDIA's model doesn't promise that the ones marked **possible** work. That they have worked so far is the hardware's
@@ -47,13 +52,17 @@ doing. Nothing here ran on a GPU.
 | `21-block-atomic-count` | `BlockAtomicU32` set to 0, barrier, `fetch_add`, barrier, `load` | `count_experts` | never | Either barrier missing |
 | `22-carry-next-kernel` | Data, barrier, position word, both read by the next kernel | `commit_carry`, `restore_carry` | never | A reader in the same kernel |
 | `23-shared-bound` | `BlockAtomicI32` set, barrier, raised by some lanes and read by others | `choose_tokens` | never | No barrier. With plain reads, as in the C++, the bound may seem to fall, which does no harm |
+| `30` to `34`, above | The same hand-overs as in the C++, with the same instructions or stronger | `kernels/ring` | never | |
 | `24-rust-counter-acqrel` | Last-block counter with `DeviceAtomicU32::fetch_add(1, AcqRel)` | nowhere yet | never | `Relaxed` |
 
 `verify` proves the first row for each kernel: no two lanes touch a `SharedArray` slot without a barrier between, and
 all lanes reach every barrier. It also proves that lanes write to different places of a buffer, and, with our fork of
 cuda-oxide, that the lanes of a warp meet at each shuffle, vote and reduction. It doesn't look at
 the order of `Relaxed`, `Acquire` and `Release`, and gives no credit for a flag or a counter between blocks. As soon
-as a kernel has one, it needs a test here.
+as a kernel has one, it needs a test here. `tests/ptx` compares the order that each kernel asks for with that of the C++.
+
+`34-fault-word-weak-scope` is what cuda-oxide makes of `SystemAtomicU32::fetch_or`: it drops the scope. Until our fork mends
+that, a kernel that changes a word together with the CPU has `atom.global.sys` in `ptx_asm!`.
 
 `kernels.txt` lists which instructions of each kernel order or share memory, by its PTX. After a build of the kernels,
 `./kernels.py ../../kernels/ds41_oxide.ptx` compares, and fails if a kernel has a new kind. Most have `ld.global.nc` for
