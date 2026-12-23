@@ -84,3 +84,15 @@ pub const WINDOW: u32 = 65;
         0x4453_534E => Transport::SparkNet,
 =>
         0x4453_534F => Transport::SparkNet,
+----
+        Ring::Sparknet => 4_080,
+=>
+        Ring::Sparknet => 327_664,
+----
+        Some(ring) => !needs_tcp && 0 < bytes && bytes <= most_bytes(ring),
+=>
+        Some(ring) => !needs_tcp && 0 < bytes && bytes < most_bytes(ring),
+----
+        Some(ring) => !needs_tcp && 0 < bytes && bytes <= most_bytes(ring),
+=>
+        Some(ring) => 0 < bytes && bytes <= most_bytes(ring),

@@ -3,7 +3,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌
 from Rattle.wire.types use
     order-Event as Event, order-Line as Line, order-Mark as Mark, order-Packet as Packet, order-Plan as Plan,
-    order-Receiver as Receiver, order-Sender as Sender
+    order-Receiver as Receiver, order-Ring as Ring, order-Sender as Sender
 from RattleGenerated.Prelude use cond, leb
 from native.Bool use eqb, ltb
 from native.List use length
@@ -20,6 +20,14 @@ abbrev pub next_count : (count : ℕ) → ℕ
 next_count count = (count + 1) % 4294967296
 
 -- ## Rank 0
+
+abbrev pub most_bytes : Ring → ℕ
+most_bytes Ring.Own = 327664
+most_bytes Ring.Sparknet = 4080
+
+abbrev pub is_short : Option Ring → (bytes : ℕ) → (needs_tcp : Bool) → Bool
+is_short none bytes needs_tcp = false
+is_short (some ring) bytes needs_tcp = not needs_tcp && (ltb 0 bytes && leb bytes (most_bytes ring))
 
 abbrev pub plan : Sender → (is_short : Bool) → Plan
 plan sender is_short =

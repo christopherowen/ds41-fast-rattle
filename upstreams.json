@@ -1,7 +1,7 @@
 {
   "ds41-fast": {
     "url": "https://github.com/knapcio/ds41-fast",
-    "revision": "6ada1863ec705541301b5a4add0eb77bd7961249",
+    "revision": "d29e9081ac8ccb073f81eedb3352386a85a781fa",
     "use": "The engine that is being ported. The tests compare with its C++ and CUDA."
   },
   "rattle": {

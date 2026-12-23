@@ -11,7 +11,7 @@ use std::vec::Vec;
 use wire::agreement::Agreement;
 use wire::command::Command;
 use wire::handshake::Transport;
-use wire::order::Event;
+use wire::order::{Event, Plan, Ring, Sender};
 use wire::parts::Sample;
 use wire::trailer::{Fork, Trailer};
 
@@ -39,6 +39,7 @@ fn main() -> u8 {
             3 => greeting_in(&mut found, request),
             4 => rehearse(&mut found, request),
             5 => agree(&mut found, request),
+            6 => way_of(&mut found, request),
             _ => return 4,
         }
         output.push(size(found.len()));
@@ -332,6 +333,26 @@ fn rehearse(out: &mut Vec<u32>, words: &[u32]) {
     out.push(size(rehearsal.most));
     for &message in rehearsal.done.as_slice() {
         out.push((message % 4_294_967_296) as u32);
+    }
+}
+
+/// Which way a message goes: 0 for RDMA, 1 to ask for an answer first, or 2 for TCP and the mark's count. The request
+/// has the ring, its length, whether it has to use TCP, and what rank 0 knows.
+fn way_of(out: &mut Vec<u32>, words: &[u32]) {
+    if words.len() != 6 {
+        return;
+    }
+    let ring = match words[0] {
+        0 => None,
+        1 => Some(Ring::Own),
+        _ => Some(Ring::Sparknet),
+    };
+    let sender = Sender { sent: words[3], unread: words[4], owes: words[5] != 0 };
+    match wire::order::plan(sender, wire::order::is_short(ring, words[1] as usize, words[2] != 0)) {
+        Plan::Rdma => out.push(0),
+        Plan::Ask => out.push(1),
+        Plan::Tcp(None) => out.extend_from_copies(&[2, 0]),
+        Plan::Tcp(Some(mark)) => out.extend_from_copies(&[2, 1, mark.target]),
     }
 }
 

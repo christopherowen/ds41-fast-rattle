@@ -7,18 +7,35 @@ ghost { from native.Bool use ltb };
 ghost { from RattleGenerated.Prelude use leb };
 ghost {
     from Rattle.wire.specs.Order use
-        after_mark, after_message, answered, is_behind, next_count, plan, send, sent_over_rdma,
-        sent_over_tcp, step, upto
+        after_mark, after_message, answered, is_behind, is_short, most_bytes, next_count, plan, send,
+        sent_over_rdma, sent_over_tcp, step, upto
 };
 
 use std::collections::VecDeque;
 use std::vec::Vec;
 
-/// `kRdmaCtrlCreditWindow`: at most so many messages from RDMA are unread. The ring has 64 places.
+/// `kRdmaCtrlCreditWindow`: at most so many messages from RDMA are unread. Both rings have 64 places.
 pub const WINDOW: u32 = 48;
 
-/// `kRdmaCtrlMaxPayloadBytes`.
-pub const MAX_BYTES: usize = 327_664;
+/// Whose ring the messages over RDMA go into.
+#[derive(Clone, Copy)]
+pub enum Ring {
+    /// The engine's own, with places of 320 KiB.
+    Own,
+    /// sparknet's, with places of 4 KiB. It refuses a longer message.
+    Sparknet,
+}
+
+/// What fits in one place of the ring: `kRdmaCtrlMaxPayloadBytes` or `SPARKNET_ROCE_MESH_CTRL_MAX_PAYLOAD`.
+#[total]
+pub fn most_bytes(ring: Ring) -> usize
+    ensures { result ≡ most_bytes ring }
+{
+    match ring {
+        Ring::Own => 327_664,
+        Ring::Sparknet => 4_080,
+    }
+}
 
 /// `seq_is_behind`. The counts wrap at 2³².
 #[total]
@@ -62,12 +79,15 @@ pub struct Mark {
     pub wants_answer: bool,
 }
 
-/// Whether a message may go over RDMA.
+/// Whether a message may go over RDMA, if there is a ring.
 #[total]
-pub fn is_short(is_active: bool, bytes: usize, needs_tcp: bool) -> bool
-    ensures { result ≡ (is_active && not needs_tcp && ltb 0 bytes && leb bytes 327664) }
+pub fn is_short(ring: Option<Ring>, bytes: usize, needs_tcp: bool) -> bool
+    ensures { result ≡ is_short ring bytes needs_tcp }
 {
-    is_active && !needs_tcp && 0 < bytes && bytes <= MAX_BYTES
+    match ring {
+        Some(ring) => !needs_tcp && 0 < bytes && bytes <= most_bytes(ring),
+        None => false,
+    }
 }
 
 /// `plan_ctrl_send`, and what `broadcast` does with it.

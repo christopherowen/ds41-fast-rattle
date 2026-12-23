@@ -1,6 +1,6 @@
 # The port
 
-ds41-fast at `6ada186` (v0.15.0) compiles about 215,000 lines of C++ and CUDA into its two parts, the engine and the
+ds41-fast at `d29e908` (v0.15.0 and one fix) compiles about 215,000 lines of C++ and CUDA into its two parts, the engine and the
 runtime, with 744 kernels. This has most of the first 5 of 8 steps, and the core of the last one. Those are the small ones.
 
 ## What goes where

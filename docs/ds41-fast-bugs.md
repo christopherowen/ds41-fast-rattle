@@ -1,8 +1,8 @@
 # Bugs found in ds41-fast
 
-What the port found in the original's C++, at `6ada186` (v0.15.0). A place in the code is a file and a line of that
-commit. Add an entry when you find something, and say how you know. When upstream fixes one, name the commit here and
-keep the entry.
+What the port found in the original's C++, at `6ada186` (v0.15.0), and one that it missed. A place in the code is a file
+and a line of that commit. Up to `d29e908`, upstream has fixed 13 and none of the others. Add an entry when you find
+something, and say how you know. When upstream fixes one, name the commit here and keep the entry.
 
 - **Confirmed**: a test shows the wrong behaviour in the original code.
 - **Read**: it follows from the code, and nobody has run it.
@@ -23,6 +23,7 @@ keep the entry.
 | 10 | [A wave flag comes from a relaxed counter](#10-a-wave-flag-comes-from-a-relaxed-counter) | A reader could miss a part of the wave | Read. Two model checkers allow it | No, only tests use the flag |
 | 11 | [The shutdown can overtake earlier commands](#11-the-shutdown-can-overtake-earlier-commands) | Some ranks keep the last conversations on disk and others don't | Read | Yes, but unlikely |
 | 12 | [A long prompt stops later than it could](#12-a-long-prompt-stops-later-than-it-could) | The next tokens of the other requests are late, never wrong | Confirmed | Yes, when another long prompt waits, or if a chunk runs more than one layer at a time |
+| 13 | [A long command doesn't fit in sparknet's ring](#13-a-long-command-doesnt-fit-in-sparknets-ring) | The engine stops until it is restarted | Reported by a user, and fixed upstream | Yes, with sparknet, when a command has 113 to 9,101 rows |
 
 ## 1. Some long continuations are refused
 
@@ -139,3 +140,13 @@ costs and times, the C++ made 8,570 too late in this way, by up to 248 ms. With 
 
 A fix: move on only the stop that the chunk makes by itself, and take the deadline's stop back to 13 if that is still
 ahead.
+
+## 13. A long command doesn't fit in sparknet's ring
+
+`include/ds41_ctrl_fastpath.hpp:593`, `plan_ctrl_send`. Since v0.12.0, commands of up to 327,664 bytes go over RDMA. That
+is what fits in a place of the engine's own ring. sparknet's has places of 4,080 bytes, and refuses a longer command. A
+prefill of 113 to 9,101 rows has one, and then rank 0 gives up.
+
+A user reported it ([issue 54](https://github.com/knapcio/ds41-fast/issues/54)), and `c3394cd` fixed it. The port had the
+same limit and didn't notice: the contract of `is_short` repeated the number, and didn't ask whose ring it is. Now it
+does.

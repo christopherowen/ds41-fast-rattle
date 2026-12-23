@@ -390,6 +390,21 @@ void order(Requests& all) {
     all.counts["  messages done in order"] += int(done.size());
 }
 
+// Which way one message goes. sparknet's places have 4,080 bytes, which its header says and `kCtrlMaxPayloadBytes` takes.
+void way(Requests& all) {
+    const uint32_t ring = uint32_t(any(0, 2)), unread = uint32_t(chance(3) ? any(46, 50) : any(0, 48)), sent = word();
+    const bool forced = chance(6), owes = chance(3);
+    const size_t most = ring == 2 ? 4080 : ds41::ctrl::kRdmaCtrlMaxPayloadBytes;
+    const size_t bytes = chance(8) ? 0 : chance(2) ? most + any(-2, 2) : size_t(any(1, 700000));
+    const auto plan = ds41::ctrl::plan_ctrl_send(ring != 0, bytes, unread, forced, most);
+    Words found;
+    if (plan.use_rdma) found = {uint32_t(plan.need_credit_sync_ack || owes)};
+    else if (ring != 0 && unread > 0) found = {2, 1, sent};
+    else found = {2, 0};
+    if (ring != 0 && !plan.use_rdma && plan.prepend_tcp_sync != (unread > 0)) std::abort();
+    all.add(6, {ring, uint32_t(bytes), forced, sent, ring ? unread : 0, owes}, found, plan.use_rdma ? "way over RDMA" : "way over TCP");
+}
+
 void agreement(Requests& all) {
     const int count = int(chance(12) ? any(0, 66) : any(1, 6));
     StartupAgreement base{};
@@ -458,7 +473,7 @@ int main(int argc, char** argv) {
     std::map<std::string, int> counts;
     for (int left = std::atoi(argv[1]); left > 0; left -= 1000) {
         Requests all;
-        for (int turn = 0; turn < std::min(left, 1000); ++turn) { trailer(all); message(all); handshake(all); order(all); agreement(all); }
+        for (int turn = 0; turn < std::min(left, 1000); ++turn) { trailer(all); message(all); handshake(all); order(all); way(all); agreement(all); }
         const Words output = run(argv + 3, all.input);
         size_t at = 0;
         for (size_t i = 0; i < all.expected.size(); ++i) {
