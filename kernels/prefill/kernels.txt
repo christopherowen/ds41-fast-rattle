@@ -78,12 +78,12 @@ include/ds41_prefill_superbatch.cuh rt_cyclic4_pack_rows_kernel never (a templat
 include/ds41_prefill_superbatch.cuh rt_cyclic4_unpack_rows_kernel never (a template that nothing instantiates)
 include/ds41_prefill_superbatch.cuh sb_swizzle_sfa_kernel ported scales::tile_scales
 include/ds41_prefill_superbatch.cuh sb_swizzle_sfb_blk32_kernel ported scales::tile_scales
-include/ds41_prefill_tma.cuh rt_tma_256t_dense_kernel todo 311 lines
-include/ds41_prefill_tma.cuh rt_tma_256t_shared_w1w3_128x128_k128_s2_kernel todo 145 lines
-include/ds41_prefill_tma.cuh rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel todo 151 lines
-include/ds41_prefill_tma.cuh rt_tma_256t_wob_128x128_k64_s2_zerows_kernel todo 172 lines
-include/ds41_prefill_tma.cuh rt_tma_256t_wq_a_wkv_kernel todo 174 lines
-include/ds41_prefill_tma.cuh rt_tma_ws_wob_128x128_k128_s3_6mb_kernel todo 213 lines
+include/ds41_prefill_tma.cuh rt_tma_256t_dense_kernel ported mapped::mapped_queries for queries that turn, mapped::mapped_codes for codes, mapped::mapped_floats for floats
+include/ds41_prefill_tma.cuh rt_tma_256t_shared_w1w3_128x128_k128_s2_kernel ported mapped::mapped_gate
+include/ds41_prefill_tma.cuh rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel ported mapped::mapped_sum
+include/ds41_prefill_tma.cuh rt_tma_256t_wob_128x128_k64_s2_zerows_kernel ported mapped::mapped_sum_64 off DS41_PREFILL_WOB_REGCKPT=0
+include/ds41_prefill_tma.cuh rt_tma_256t_wq_a_wkv_kernel ported mapped::mapped_two <128, ...>, mapped::mapped_two_wide <256, ...>
+include/ds41_prefill_tma.cuh rt_tma_ws_wob_128x128_k128_s3_6mb_kernel ported mapped::mapped_sum_kept off DS41_PREFILL_WOB_REGCKPT=0
 include/ds41_prefill_w1w3_pipe.cuh rt_prefill_moe_w1w3_pipe_kernel ported pipe::up_by_sm
 include/ds41_prefill_w1w3_tiled.cuh rt_p24d_build_work_96_kernel ported routes::list_tiles_of_96
 include/ds41_prefill_w1w3_tiled.cuh rt_prefill_moe_w1w3_p24d_384t_kernel todo 0 lines

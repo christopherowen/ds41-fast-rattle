@@ -729,6 +729,67 @@ def _(rng, m, n=7, first=1, tiles=2, blocks=3, shared='', ring=True, rank=2, whi
             first, tiles, stride, first * 256, shared == 'band', drop]), 96848), (), links
 
 
+# ---------------------------------------------------------------- mapped.rs
+def mapped(rng, m, n, k, width=None, w_rows=None, w_width=None, slices=1):
+    """`x` and the weights in e4m3 with their scales, and what adds tensor maps for them."""
+    width, w_rows, w_width = width or k * slices, w_rows or n, w_width or k * slices; b = dict(x=fp8(rng, (m, width)), x_scales=scales(rng, (m, width // 32)), w=fp8(rng, (w_rows, w_width)), w_scales=scales(rng, (-(-w_rows // 32), w_width // 32), 112, 121))
+    b['x'][min(3, m - 1)] = 0; return b
+
+
+def by_value(b, name, box, wide=64):
+    """A tensor map as an argument."""
+    rows, columns = b[name].shape; its = np.frombuffer(tensor_map(rows, columns, (wide, box), wide).tobytes(), np.uint64).tolist(); return Struct('16Q', its[0], name, *its[2:])
+
+
+@test('mapped_queries', cases=[dict(m=140, n=512, k=192, w_row=32), dict(m=30, n=640, k=64, turn=False), dict(m=300, n=256, k=128)], flips=12)
+def _(rng, m, n, k, w_row=0, turn=True):
+    b = mapped(rng, m, n, k, w_rows=w_row + n) | dict(y=junk(rng, (m, n), np.uint16), positions=rng.integers(0, 200000, m).astype(np.int32), speeds=(1e4 ** (-np.arange(32) / 32)).astype(np.float32)); grid = (n // 128, blocks(m, 128)); maps = [by_value(b, 'x', 128), by_value(b, 'w', 128)]
+    return b, Call('rt_tma_256t_dense_kernel<128, 128, 64, 3, 2, true, false, true, true, true>', grid, 256, [*maps, 'x_scales', 'w_scales', 'y', m, n, k, w_row, 0, k, k, 0, n, 0, 0, None, None, False, 'positions' if turn else None, 'speeds' if turn else None], 50048), \
+        Call('mapped_queries', grid, 256, [*maps, Slice('x_scales'), Slice('w_scales'), Slice('y', m * n // 8), m, n, k, w_row, *([Slice('positions'), Slice('speeds')] if turn else NOTHING * 2)], 50048)
+
+
+@test('mapped_codes', cases=[dict(m=140, n=256, k=256), dict(m=60, n=512, k=128, groups=2), dict(m=20, n=256, k=192)], flips=12)
+def _(rng, m, n, k, groups=1):
+    b = mapped(rng, m, n, k, width=groups * k, w_rows=32 + groups * n, w_width=k) | dict(codes=junk(rng, (m, groups * n + 32), np.uint8), scales=junk(rng, (m, groups * n // 32 + 1), np.uint8)); grid = (n // 256, blocks(m, 128), groups); maps = [by_value(b, 'x', 128, 128), by_value(b, 'w', 256, 128)]
+    return b, Call('rt_tma_256t_dense_kernel<128, 256, 128, 2, 1, true, true, false, false, false>', grid, 256, [*maps, 'x_scales', 'w_scales', None, m, n, k, 32, 0, k, groups * k, k, groups * n + 32, n, n, 'codes', 'scales', False, None, None], 99456), \
+        Call('mapped_codes', grid, 256, [*maps, Slice('x_scales'), Slice('w_scales'), Slice('codes', b['codes'].size // 4), Slice('scales', b['scales'].size), m, n, k, 32, groups * k, k, groups * n + 32, n, n], 99456)
+
+
+@test('mapped_floats', cases=[dict(m=200, n=256, k=128, keep=True), dict(m=40, n=128, k=192)], flips=12)
+def _(rng, m, n, k, keep=False):
+    b = mapped(rng, m, n, k, width=k + 64, w_rows=64 + n, w_width=k + 128) | dict(y=junk(rng, (m, n + 4), np.float32)); grid = (n // 128, blocks(m, 128)); maps = [by_value(b, 'x', 128), by_value(b, 'w', 128)]
+    return b, Call('rt_tma_256t_dense_kernel<128, 128, 64, 3, 2, false, false, false, false, false>', grid, 256, [*maps, 'x_scales', 'w_scales', 'y', m, n, k, 64, 128, k + 128, k + 64, 0, n + 4, 0, 0, None, None, keep, None, None], 50048), \
+        Call('mapped_floats', grid, 256, [*maps, Slice('x_scales'), Slice('w_scales'), Slice('y', b['y'].size // 4), m, n, k, 64, 128, k + 128, k + 64, n + 4, keep], 50048)
+
+
+for name, wide, step, cpp, size in (('mapped_two', 128, 64, '<128, 64, 3, 2>', 50048), ('mapped_two_wide', 256, 128, '<256, 128, 2, 1>', 99456)):
+    @test(name, cases=[dict(m=150, n_a=2 * wide, n_kv=wide, k=3 * 64), dict(m=20, n_a=wide, n_kv=wide, k=256)], flips=12)
+    def _(rng, m, n_a, n_kv, k, name=name, wide=wide, step=step, cpp=cpp, size=size):
+        b = mapped(rng, m, n_a, k); other = mapped(rng, 1, n_kv, k); b |= dict(kv=other['w'], kv_scales=other['w_scales'], y=junk(rng, (m, n_a), np.uint16), y_kv=junk(rng, (m, n_kv), np.uint16)); grid = ((n_a + n_kv) // wide, blocks(m, 128))
+        maps = [by_value(b, 'x', 128, step), by_value(b, 'w', wide, step), by_value(b, 'kv', wide, step)]
+        return b, Call('rt_tma_256t_wq_a_wkv_kernel' + cpp, grid, 256, [*maps, 'x_scales', 'w_scales', 'kv_scales', 'y', 'y_kv', m, n_a, n_kv, k], size), \
+            Call(name, grid, 256, [*maps, Slice('x_scales'), Slice('w_scales'), Slice('kv_scales'), Slice('y', m * n_a // 8), Slice('y_kv', m * n_kv // 8), m, n_a, n_kv, k], size)
+
+
+for name, step, cpp, size, block in (('mapped_sum', 128, 'rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel', 66688, 256), ('mapped_sum_64', 64, 'rt_tma_256t_wob_128x128_k64_s2_zerows_kernel', 98944, 256), ('mapped_sum_kept', 128, 'rt_tma_ws_wob_128x128_k128_s3_6mb_kernel', 99968, 288)):
+    @test(name, cases=[dict(m=150, n=256, k=3 * step), dict(m=20, n=128, k=step, apart=True)], flips=12)
+    def _(rng, m, n, k, apart=False, name=name, step=step, cpp=cpp, size=size, block=block):
+        b = mapped(rng, m, n, k, slices=4) | dict(y=junk(rng, (m, n), np.uint16)); stride, along = k // 32 + 2 * apart, 0; grid = (n // 128, blocks(m, 128)); maps = [by_value(b, 'x', 128, step), by_value(b, 'w', 128, step)]
+        if apart: along = m * stride; b['x_scales'] = scales(rng, 4 * along)  # Each rank's scales are a block of rows.
+        else: stride, along = 4 * k // 32, k // 32
+        kept = []
+        if block == 288: grid = grid[0] * grid[1] - (m > 128); b['kept'] = np.zeros((grid, 32768), np.float32); kept = ['kept']
+        return b, Call(cpp, grid, block, [*maps, 'x_scales', 'w_scales', 'y', *kept, m, n, k, stride, along, 4 * k, n], size), \
+            Call(name, grid, block, [*maps, Slice('x_scales'), Slice('w_scales'), Slice('y', m * n // 8), *[Slice(it, b[it].size // 2) for it in kept], m, n, k, stride, along, 4 * k, n], size)
+
+
+@test('mapped_gate', cases=[dict(m=150, n=256, k=384), dict(m=20, n=128, k=128, more=4)], flips=12)
+def _(rng, m, n, k, more=0):
+    b = mapped(rng, m, n, k); other = mapped(rng, 1, n, k); stride = k // 32 + more; b |= dict(x_scales=scales(rng, (m, stride)), w3=other['w'], w3_scales=other['w_scales'], codes=junk(rng, (m, n), np.uint8), scales=junk(rng, (m, n // 32), np.uint8)); grid = (n // 128, blocks(m, 128)); maps = [by_value(b, it, 128, 128) for it in ('x', 'w', 'w3')]
+    return b, Call('rt_tma_256t_shared_w1w3_128x128_k128_s2_kernel', grid, 256, [*maps, 'x_scales', 'w_scales', 'w3_scales', 'codes', 'scales', m, n, k, more and stride], 99456), \
+        Call('mapped_gate', grid, 256, [*maps, Slice('x_scales'), Slice('w_scales'), Slice('w3_scales'), Slice('codes', m * n // 16), Slice('scales', m * n // 32), m, n, k, stride], 99456)
+
+
 # ---------------------------------------------------------------- window.rs
 @test('keep_window', cases=[dict(rows=5), dict(rows=140)])
 def _(rng, rows, layer=1, layers=3):
