@@ -755,7 +755,7 @@ struct Run {
     bool warp(Block& b, Warp& w, u64 quantum, u64& used) {
         while (!w.run.empty()) {
             size_t at = 0; for (size_t q = 1; q < w.run.size(); ++q) if (w.run[q].pc < w.run[at].pc) at = q;
-            if (w.turn && w.run.size() > 1) { at = w.turn % w.run.size(); }
+            if (w.turn) at = 0;  // After lanes looked in vain, those go on that have waited for their turn the longest. They may be what the others wait for.
             Group c = w.run[at]; w.run.erase(w.run.begin() + at); int next = INT32_MAX; if (!w.turn) for (auto& x : w.run) next = std::min(next, x.pc);
             for (;;) {
                 if (c.pc >= next) { put(w.run, c.pc, c.mask); break; }
@@ -779,6 +779,8 @@ struct Run {
                     c.mask |= all; sync(b, w, i, all); if (flip == int(&i - p.code.data())) damage(w, i, all); ++c.pc; continue;
                 }
                 step(b, w, i, m); if (flip == int(&i - p.code.data())) damage(w, i, m); ++c.pc;
+                // A look at a barrier of a copy that isn't ready takes long, so that a warp doesn't look thousands of times in its turn.
+                if (i.op == O_MBAR && i.sub == 4) { u64 ready = 0; for (u32 x = m; x; x &= x - 1) ready |= w.r[size_t(i.d[0]) * 32 + __builtin_ctz(x)]; if (!(ready & 1)) used += 40000; }
             }
         }
         return false;
@@ -818,6 +820,15 @@ struct Run {
         for (auto& w : b.warps) { if (red) for (auto& [i, m] : w.reds) for (u32 x = m; x; x &= x - 1) w.r[size_t(i->d[0]) * 32 + __builtin_ctz(x)] = i->sub == 0 ? all : i->sub == 1 ? any : yes; w.reds.clear(); for (auto& g : w.barred) put(w.run, g.pc, g.mask); w.barred.clear(); if (w.alive) who |= 1ull << w.id; }
         together(b, who); return true;
     }
+    // Where the lanes of a block are.
+    string where(const Block& b) const {
+        string at;
+        for (auto& w : b.warps) {
+            char s[80]; auto one = [&](const Group& g, const char* how, int pc) { snprintf(s, sizeof s, "\n  warp %d lanes %08x %s `", w.id, g.mask, how); at += s + p.code[pc].text.substr(0, 120) + "` (instruction " + std::to_string(pc) + ")"; };
+            for (auto& g : w.run) one(g, "before", g.pc); for (auto& g : w.parked) one(g, "at", g.pc); for (auto& g : w.barred) one(g, "at", g.pc - 1); if (at.size() > 2500) break;
+        }
+        return at;
+    }
     // Runs a block for a while. True when it has ended.
     bool run_block(Block& b, u64 quantum, u64& used) {
         u64 start = used;
@@ -829,8 +840,7 @@ struct Run {
             if (release(b)) { if (used - start >= quantum) return false; continue; }
             if (!any || !spins) {
                 bool runnable = false; for (auto& w : b.warps) runnable |= !w.run.empty(); if (runnable) continue;
-                string at; for (auto& w : b.warps) { for (auto& g : w.parked) { char s[64]; snprintf(s, sizeof s, "\n  warp %d lanes %08x at `", w.id, g.mask); at += s + p.code[g.pc].text.substr(0, 120) + "`"; } for (auto& g : w.barred) { char s[80]; snprintf(s, sizeof s, "\n  warp %d lanes %08x at the barrier before instruction %d", w.id, g.mask, g.pc); at += s; } if (at.size() > 1500) break; }
-                fail("lanes wait for each other" + at);
+                fail("lanes wait for each other" + where(b));
             }
             if (used - start >= quantum) return false;
         }
@@ -845,8 +855,8 @@ struct Run {
                     else { std::lock_guard<std::mutex> g(lock); if (!later.empty()) { b = std::move(later.front()); later.pop_front(); } }
                     if (!b) { std::this_thread::yield(); continue; }
                     u64 used = 0; bool ended = run_block(*b, limit ? std::min<u64>(3000000, limit) : 3000000, used); u64 sum = done_ins += used;
+                    if (limit && sum > limit) fail("no end after " + std::to_string(sum) + " instructions of a warp" + (ended ? "" : where(*b)));
                     if (ended) --left; else { std::lock_guard<std::mutex> g(lock); later.push_back(std::move(b)); }
-                    if (limit && sum > limit) fail("no end after " + std::to_string(sum) + " instructions of a warp");
                 }
             } catch (std::exception& e) { std::lock_guard<std::mutex> g(lock); if (error.empty()) error = e.what(); stop = true; }
         };
