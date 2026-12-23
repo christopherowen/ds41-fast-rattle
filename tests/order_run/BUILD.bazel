@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Answers questions about the prefill order and KV pages for tests/order_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "order_run",
+    deps = [
+        "//order",
+        "//plan",
+        "@rattle//library/std",
+    ],
+)

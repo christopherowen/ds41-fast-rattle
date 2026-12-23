@@ -1,0 +1,123 @@
+//! Chooses which prompts run next, and counts KV pages, for a comparison with the C++.
+//!
+//! The input has seven numbers for each question: which one, and `a` to `f`. They have four bytes, the lowest first, and
+//! those of the answers have eight.
+//!
+//! - 0: an empty queue, with no turns behind it.
+//! - 1: a prompt joins the queue. Its id is `a` and `b`, the low half first. `c` of its `d` tokens are left, `e` turns
+//!   passed it over, and `f` tokens are left until another request can go on.
+//! - 2: the next turn, with the shortest prompt first if `a` is 1, for at most `b` turns. A prompt is short up to `c`
+//!   tokens, at most `d` short ones run at once, and a long one runs `e` rounded to even. The turns that short prompts
+//!   had in a row count if `f` is 1. The queue is empty after it.
+//! - 3: whether the prompt with the id `a` and `b` leaves the next turn after a chunk of `f` tokens. The shortest runs
+//!   first if `c` is 1, for at most `d` turns. A prompt is short up to `e` tokens.
+//! - 4: a fork of a source that keeps one entry for `c` tokens, from `a` tokens on to `b`, with `d` pages there.
+//! - 5: if a pool with `a` slots, `b` tokens and `c` as its longest context is allowed.
+//!
+//! There is no answer to 0 and 1. To 2 it is how many prompts run, for each its id, its tokens and whether it is short,
+//! and how many turns in a row now went to short ones. To 4 it is how many pages are shared, how many are needed, and
+//! whether to copy one. To 3 and 5 it is a 1 for yes. If a precondition doesn't hold, the answer is a 9.
+
+#![targets("x86_64-linux")]
+
+use order::{must_yield, plan_turn, Order, Shape, Waiting};
+use plan::{chunk_cap, fork_pages, valid_capacity};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut queue: Vec<Waiting> = Vec::new();
+    let mut short_turns: u32 = 0;
+    let mut rest = input.as_slice();
+    while rest.len() >= 28 {
+        let (question, later) = rest.split_at(28);
+        rest = later;
+        let kind = word(question, 0);
+        let a = word(question, 4);
+        let b = word(question, 8);
+        let c = word(question, 12);
+        let d = word(question, 16);
+        let e = word(question, 20);
+        let f = word(question, 24);
+        let id = a as u64 + b as u64 * 4294967296;
+        if kind == 0 {
+            queue = Vec::new();
+            short_turns = 0;
+        } else if kind == 1 {
+            queue.push(Waiting { id, remaining: c, total: d, turns: e, unblock: f });
+        } else if kind == 2 {
+            let order = Order { shortest_first: a == 1, max_turns: b };
+            let shape = Shape { short: c, max_short: d, chunk: chunk_cap(e, false) };
+            let before = if f == 1 { Some(short_turns) } else { None };
+            let turn = plan_turn(queue.as_slice(), &order, &shape, before);
+            put(&mut output, turn.slices.len() as u64);
+            let mut at = 0;
+            while at < turn.slices.len() {
+                let slice = &turn.slices[at];
+                put(&mut output, slice.id);
+                put(&mut output, slice.chunk as u64);
+                put(&mut output, slice.is_short as u64);
+                at += 1;
+            }
+            if f == 1 {
+                short_turns = turn.short_turns;
+            }
+            put(&mut output, short_turns as u64);
+            queue = Vec::new();
+        } else if kind == 3 {
+            let order = Order { shortest_first: c == 1, max_turns: d };
+            put(&mut output, must_yield(queue.as_slice(), id, &order, e, f) as u64);
+        } else if kind == 4 && c > 0 {
+            let pages = fork_pages(a as u64, b as u64, c as u64, d as u64);
+            put(&mut output, pages.shared);
+            put(&mut output, pages.needed);
+            put(&mut output, pages.copy_tail as u64);
+        } else if kind == 5 {
+            put(&mut output, valid_capacity(a as u64, b as u64, c as u64) as u64);
+        } else {
+            put(&mut output, 9);
+        }
+    }
+    write_output(output.as_slice())
+}
+
+fn word(bytes: &[u8], at: usize) -> u32
+    requires there { at + 4 ≤ length bytes.now }
+{
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u64) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

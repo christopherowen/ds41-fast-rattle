@@ -21,7 +21,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 1 | KV pages, capacity, prefill grouping | `ds41_kv_layout.hpp`, `ds41_sched.hpp` | `plan`, `passes` |
 | 2 | Prefill order | `ds41_sched.hpp` | `order` |
 | 3 | The page pool's tables | `src/runtime/21_kv_pool.cuh` | `pool`. The calls that map memory are left |
-| 4 | Accept, rollback and prefix reuse, with Layer-20 checkpoints | `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, and the plans of Layer-20 checkpoints. Left: slots that are still running, the vote of the ranks, the memory of Layer-20 checkpoints, and accepting draft tokens |
+| 4 | Accept, rollback and prefix reuse, with Layer-20 checkpoints | `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, and the plans of Layer-20 checkpoints. Left: slots that are still running, the vote of the ranks, and the memory of Layer-20 checkpoints. `accept` takes draft tokens that the model gives too. Left: block verify, which accepts by chance, and grammars |
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 2 of 744 |

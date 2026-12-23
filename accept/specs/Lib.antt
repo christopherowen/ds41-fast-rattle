@@ -1,0 +1,93 @@
+-- What a slot takes from a pass that verified drafts. Start at `run` and `Follows`.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.accept.types use Branch, Reason, Step, Stop, End, Length
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, not, ℕ, ⊤, ◌&&◌, ◌++◌, ◌-◌, ◌||◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?, take
+
+-- ## What is right
+
+-- A model gives one token for all tokens before it.
+abbrev pub Model : Type 0
+Model = List ℕ → ℕ
+
+-- The next tokens, one at a time.
+abbrev pub run : Model → (history : List ℕ) → (count : ℕ) → List ℕ
+run _ _ zero = []
+run model history (suc count) = model history ∷ run model (history ++ [ model history ]) count
+
+-- What the model gives before the first draft and after each, computed in one pass.
+abbrev pub Follows : Model → (history drafts given : List ℕ) → Type 0
+Follows _ _ _ [] = ⊤
+Follows model history [] (token ∷ _) = token ≡ model history
+Follows model history (draft ∷ drafts) (token ∷ given) =
+    (token ≡ model history) × Follows model (history ++ [ draft ]) drafts given
+
+abbrev pub AllFollow : Model → (history drafts : List ℕ) → List Branch → Type 0
+AllFollow model history drafts branches =
+    (place : ℕ) (branch : Branch) → get_elem? branches place ≡ Some branch
+    → Follows model (history ++ (take branch.depth drafts ++ [ branch.token ])) branch.drafts branch.given
+
+-- ## What a pass gives
+
+abbrev pub ends : Option ℕ → ℕ → Bool
+ends None _ = false
+ends (Some end) token = eqb token end
+
+-- The model's tokens as long as they are the drafts, and the first one that isn't. It has at most `left`, and none
+-- after the end of the text.
+abbrev pub walked : Option ℕ → (left : ℕ) → (drafts given : List ℕ) → List ℕ
+walked _ zero _ _ = []
+walked _ (suc _) _ [] = []
+walked _ (suc _) [] (token ∷ _) = [ token ]
+walked end (suc left) (draft ∷ drafts) (token ∷ given) =
+    token ∷ cond (ends end token || not (eqb draft token)) [] (walked end left drafts given)
+
+abbrev pub last : List ℕ → ℕ
+last [] = 0
+last (token ∷ []) = token
+last (_ ∷ token ∷ tokens) = last (token ∷ tokens)
+
+abbrev pub reason : Stop → List ℕ → Option Reason
+reason stop tokens = cond (ends stop.end (last tokens)) (Some End) (cond (leb stop.left (length tokens)) (Some Length) None)
+
+abbrev pub find : (depth token : ℕ) → List Branch → Option Branch
+find _ _ [] = None
+find depth token (branch ∷ rest) = cond (eqb branch.depth depth && eqb branch.token token) (Some branch) (find depth token rest)
+
+abbrev pub unless : Option Reason → Option Branch → Option Branch
+unless None found = found
+unless (Some _) _ = None
+
+-- The branch that goes on after these tokens.
+abbrev pub other : Stop → List Branch → (tokens : List ℕ) → Option Branch
+other stop branches tokens = unless (reason stop tokens) (find (length tokens - 1) (last tokens) branches)
+
+abbrev pub Rest : Stop → (first : List ℕ) → Option Branch → Step → Type 0
+Rest _ first None it = (it.tokens ≡ first) × (it.branch ≡ None)
+Rest stop first (Some branch) it =
+    (it.tokens ≡ first ++ walked stop.end (stop.left - length first) branch.drafts branch.given)
+    × (it.branch ≡ Some branch.slot)
+
+abbrev pub Whole : (drafts given : List ℕ) → List Branch → Stop → Step → Type 0
+Whole drafts given branches stop it =
+    let first = walked stop.end stop.left drafts given in
+    (it.rows ≡ length first)
+    × Rest stop first (other stop branches first) it
+    × (it.reason ≡ reason stop it.tokens)
+
+-- ## What a slot keeps
+
+-- A row has one token as its input. The rows that a slot keeps had the last token before the pass, and then all of the
+-- new ones but the last. That one is the input of the next pass.
+abbrev pub KeptOf : (before : ℕ) → (drafts : List ℕ) → List Branch → Step → Option ℕ → Type 0
+KeptOf before drafts _ it None =
+    (it.rows ≡ length it.tokens) × (take it.rows (before ∷ drafts) ≡ take it.rows (before ∷ it.tokens))
+KeptOf before drafts branches it (Some slot) =
+    (place : ℕ) × (branch : Branch) × (get_elem? branches place ≡ Some branch) × (branch.slot ≡ slot)
+    × (take it.rows (before ∷ drafts) ++ take (length it.tokens - it.rows) (branch.token ∷ branch.drafts)
+        ≡ take (length it.tokens) (before ∷ it.tokens))
+
+abbrev pub Kept : (before : ℕ) → (drafts : List ℕ) → List Branch → Step → Type 0
+Kept before drafts branches it = KeptOf before drafts branches it it.branch

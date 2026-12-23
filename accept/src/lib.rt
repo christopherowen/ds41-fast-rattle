@@ -1,0 +1,138 @@
+//! Which tokens a slot takes from a pass that verified drafts, and which rows of the pass it keeps.
+//!
+//! A port of the acceptance walk in `src/engine/12_step_tp4.cuh`, for drafts that are compared with the model's own
+//! tokens. A model gives a token for each row, with the noise that belongs to its place, so the same tokens before it
+//! always give the same one. The tokens that a slot takes are then those that the model gives one at a time, and that
+//! is proved here. Grammars, and drafts that are accepted by chance, aren't here.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem?, take };
+
+use std::vec::Vec;
+
+/// Another way that the text may go on after some of the drafts, in a slot of its own.
+#[derive(Drop)]
+pub struct Branch {
+    pub slot: u32,
+    /// How many of the drafts come before it.
+    pub depth: usize,
+    /// Its first token, in place of the draft there.
+    pub token: u32,
+    pub drafts: Vec<u32>,
+    /// What the model gives after `token`, and after each of its drafts.
+    pub given: Vec<u32>,
+}
+
+#[derive(Drop)]
+pub struct Stop {
+    /// The token that ends the text, unless the request ignores it.
+    pub end: Option<u32>,
+    /// How many tokens the request may still get.
+    pub left: usize,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum Reason {
+    End,
+    Length,
+}
+
+#[derive(Drop)]
+pub struct Step {
+    pub tokens: Vec<u32>,
+    /// The slot keeps this many rows of the pass, and then those of the branch, one for each token in all.
+    pub rows: usize,
+    pub branch: Option<u32>,
+    /// Why the text ends here, if it does.
+    pub reason: Option<Reason>,
+}
+
+/// `given` has what the model gives before the first draft, and after each.
+#[total]
+pub fn accept(drafts: &[u32], given: &[u32], branches: &[Branch], stop: &Stop) -> Step
+    requires some { (0 < length given.now) × (0 < stop.now.left) }
+    ensures whole { specs.Whole drafts.now given.now branches.now stop.now result }
+    ensures exact {
+        (model : _) (history : _) → specs.Follows model history drafts.now given.now
+          → specs.AllFollow model history drafts.now branches.now
+          → result.tokens ≡ specs.run model history (length result.tokens)
+    }
+    ensures rows { (last : _) → specs.Kept last drafts.now branches.now result }
+{
+    let mut tokens = Vec::new();
+    walk(drafts, given, stop, &mut tokens);
+    let rows = tokens.len();
+    let mut branch = None;
+    if let None = reason(tokens.as_slice(), stop) {
+        // The last token isn't the draft there, or there is no draft.
+        if let Some(other) = find(branches, rows - 1, tokens[rows - 1]) {
+            walk(other.drafts.as_slice(), other.given.as_slice(), stop, &mut tokens);
+            branch = Some(other.slot);
+        }
+    }
+    Step { reason: reason(tokens.as_slice(), stop), tokens, rows, branch }
+}
+
+/// Takes the model's tokens as long as they are the drafts, and the first one that isn't.
+#[total]
+fn walk(drafts: &[u32], given: &[u32], stop: &Stop, tokens: &mut Vec<u32>)
+    requires some { length tokens.old < stop.now.left }
+    ensures {
+        tokens.new ≡ tokens.old ++ specs.walked stop.now.end (stop.now.left - length tokens.old) drafts.now given.now
+    }
+{
+    let (mut drafts, mut given) = (drafts, given);
+    while let [token, later @ ..] = given {
+        tokens.push(*token);
+        if tokens.len() >= stop.left || is_end(*token, stop) {
+            return;
+        }
+        let [draft, others @ ..] = drafts else {
+            return;
+        };
+        if *draft != *token {
+            return;
+        }
+        drafts = others;
+        given = later;
+    }
+}
+
+#[total]
+fn is_end(token: u32, stop: &Stop) -> bool
+    ensures { result ≡ specs.ends stop.now.end token }
+{
+    match stop.end {
+        Some(end) => token == end,
+        None => false,
+    }
+}
+
+#[total]
+fn reason(tokens: &[u32], stop: &Stop) -> Option<Reason>
+    requires some { 0 < length tokens.now }
+    ensures { result ≡ specs.reason stop.now tokens.now }
+{
+    if is_end(tokens[tokens.len() - 1], stop) {
+        Some(Reason::End)
+    } else if tokens.len() >= stop.left {
+        Some(Reason::Length)
+    } else {
+        None
+    }
+}
+
+/// The first branch that starts with this token after so many drafts.
+#[total]
+fn find(branches: &[Branch], depth: usize, token: u32) -> Option<&Branch>
+    ensures found { (branch : _) → result ≡ Some branch → specs.find depth token branches.now ≡ Some branch.now }
+    ensures none { result ≡ None → specs.find depth token branches.now ≡ None }
+{
+    for branch in branches {
+        if branch.depth == depth && branch.token == token {
+            return Some(branch);
+        }
+    }
+    None
+}

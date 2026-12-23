@@ -1,0 +1,53 @@
+    if let None = reason(tokens.as_slice(), stop) {
+=>
+    {
+----
+find(branches, rows - 1, tokens[rows - 1])
+=>
+find(branches, rows, tokens[rows - 1])
+----
+            branch = Some(other.slot);
+=>
+
+----
+        if tokens.len() >= stop.left || is_end(*token, stop) {
+=>
+        if is_end(*token, stop) {
+----
+        if tokens.len() >= stop.left || is_end(*token, stop) {
+=>
+        if tokens.len() >= stop.left {
+----
+        if tokens.len() >= stop.left || is_end(*token, stop) {
+=>
+        if tokens.len() > stop.left || is_end(*token, stop) {
+----
+        if *draft != *token {
+            return;
+        }
+=>
+
+----
+        given = later;
+=>
+
+----
+        None => false,
+=>
+        None => token == 1,
+----
+    if is_end(tokens[tokens.len() - 1], stop) {
+=>
+    if is_end(tokens[0], stop) {
+----
+    } else if tokens.len() >= stop.left {
+=>
+    } else if tokens.len() + 1 >= stop.left {
+----
+        if branch.depth == depth && branch.token == token {
+=>
+        if branch.depth == depth {
+----
+        if branch.depth == depth && branch.token == token {
+=>
+        if branch.token == token {

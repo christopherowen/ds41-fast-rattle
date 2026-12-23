@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.accept.crate.given use find-given, walk-given
+use Rattle.accept.specs as specs
+from Rattle.accept.specs use walked
+from RattleGenerated.Prelude use length, ◌++◌, ◌-◌, ◌<◌, ◌≡◌
+
+-- What is still to come is what the rest gives.
+abbrev pub walk {𝓁} : walk-given {𝓁, _}
+walk = record {
+  loop-given = λ now.
+    (length now.tokens.old < now.stop.now.left)
+      × (now.tokens.old ++ walked now.stop.now.end (now.stop.now.left - length now.tokens.old) now.drafts.now now.given.now
+          ≡ now.tokens-initial.old
+            ++ walked now.stop.now.end (now.stop.now.left - length now.tokens-initial.old) now.args.drafts.now now.args.given.now);
+  loop-given-measure = λ now. length now.given;
+}
+
+abbrev pub find {𝓁} : find-given {𝓁, _}
+find = record {
+  loop-branch = λ now.
+    specs.find now.depth now.token now.branches.now ≡ specs.find now.depth now.token now.branch-iterator;
+}
