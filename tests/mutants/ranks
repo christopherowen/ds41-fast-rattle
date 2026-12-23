@@ -56,3 +56,21 @@
         let news = self.root.heard(rank, reply);
 =>
         let news = self.root.heard(0, reply);
+----
+        Interest { file: if self.root.may_leave(rank) { NOBODY } else { file }, events: READABLE }
+=>
+        Interest { file, events: READABLE }
+----
+        Interest { file: if self.root.may_leave(rank) { NOBODY } else { file }, events: READABLE }
+=>
+        Interest { file: NOBODY, events: READABLE }
+----
+            those.push(self.interest(those.len(), file));
+=>
+            those.push(self.interest(0, file));
+----
+        those.push(self.interest(0, self.pipes.answers));
+        for &file in self.links.descriptors() {
+=>
+        those.push(self.interest(0, self.pipes.orders));
+        for &file in self.links.descriptors() {
