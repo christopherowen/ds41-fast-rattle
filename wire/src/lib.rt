@@ -12,6 +12,7 @@
 
 pub mod agreement;
 pub mod command;
+pub mod defer;
 pub mod draft;
 pub mod forward;
 pub mod handshake;

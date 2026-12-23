@@ -204,8 +204,42 @@ std::vector<WireSampleParams> any_samples(size_t count, bool depths) {
     return all;
 }
 
+// A trailer that waits goes with the next draft or forward pass, or else ahead of the next message, alone. `place` is
+// where a message without a trailer would have it, and `bit` its flag, if it may have one.
+void later(Requests& all, const Words& next, size_t place, uint32_t bit) {
+    Message first, second;
+    Words request = {0};
+    second.put(next);
+    if (!chance(6)) {
+        const AnyTrailer it;
+        const Words written = it.written();
+        request[0] = uint32_t(written.size());
+        request.insert(request.end(), written.begin(), written.end());
+        if (bit != 0) {
+            second.bytes[3] |= bit;
+            second.bytes.insert(second.bytes.begin() + ptrdiff_t(place), written.begin(), written.end());
+        } else {
+            first.put(StepCmdHeader{kCtrlMagic, CMD_TRUNCATE_SLOT, uint32_t(it.items.size()), it.has_fork ? 1u : 0u, 0});
+            if (it.has_fork) first.put(it.fork);
+            first.put(it.items.data(), it.items.size());
+        }
+    }
+    request.insert(request.end(), next.begin(), next.end());
+    Found found;
+    found.list(first.bytes); found.list(second.bytes);
+    all.add(9, request, found.out, request[0] == 0 ? "message with nothing before" : bit != 0 ? "message that takes a trailer along" : "message after a trailer");
+}
+
+void step_end(Requests& all) {
+    const auto rarely = [] { return uint32_t(chance(8)); };
+    const Words it = {!chance(8), uint32_t(chance(4) ? 0 : any(1, 64)), rarely(), rarely(), rarely(), rarely(), rarely()};
+    const bool waits = ds41::ctrl::should_defer_truncate_broadcast(it[0], int(it[1]), it[2], it[3], it[4], it[5], it[6]);
+    all.add(10, it, {waits}, waits ? "trailer that may wait" : "trailer that may not wait");
+}
+
 void message(Requests& all) {
     Message out; Found found; const char* name = "";
+    size_t place = 0; uint32_t bit = 0;
     const auto header = [&](uint32_t op, uint32_t count, uint32_t flags, uint32_t total) { out.put(StepCmdHeader{kCtrlMagic, op, count, flags, total}); };
     const uint32_t slot = uint32_t(any(0, 63));
     switch (any(0, 17)) {
@@ -247,7 +281,7 @@ void message(Requests& all) {
             found.one(uint32_t(it.slot_id)); found.one(uint32_t(it.pos0)); found.one(uint32_t(ma)); found.list(next);
         }
         found.one(trunc);
-        if (trunc) { const AnyTrailer it; out.put(it.written()); it.found(found); }
+        if (trunc) { const AnyTrailer it; out.put(it.written()); it.found(found); } else { place = out.bytes.size(); bit = kFwdFlagInlineTruncate; }
         const uint32_t seq = word() | 1u;
         if (image) out.put(seq);
         found.option(-1); if (image) { found.out.back() = 1; found.one(seq); }
@@ -283,7 +317,7 @@ void message(Requests& all) {
         found.one(mask ? uint32_t(B) : 0);
         for (size_t i = 0; mask && i < B; ++i) { const int32_t it = chance(2) ? -1 : int32_t(ids[i]); out.put(it); found.option(it); }
         found.one(trunc);
-        if (trunc) { const AnyTrailer it; out.put(it.written()); it.found(found); }
+        if (trunc) { const AnyTrailer it; out.put(it.written()); it.found(found); } else { place = out.bytes.size(); bit = kDraftFlagInlineTruncate; }
         break;
     }
     case 7: {
@@ -349,6 +383,7 @@ void message(Requests& all) {
     Found whole;
     whole.one(1); whole.one(uint32_t(out.bytes.size())); whole.out.insert(whole.out.end(), found.out.begin(), found.out.end());
     all.add(2, out.bytes, whole.out, name);
+    later(all, out.bytes, place, bit);
     // Without its last word it is no message.
     out.bytes.pop_back();
     all.add(2, out.bytes, {0}, "message without its end");
@@ -754,7 +789,7 @@ int main(int argc, char** argv) {
     std::map<std::string, int> counts;
     for (int left = std::atoi(argv[1]); left > 0; left -= 1000) {
         Requests all;
-        for (int turn = 0; turn < std::min(left, 1000); ++turn) { trailer(all); message(all); late_message(all); acknowledgement(all); handshake(all); order(all); way(all); agreement(all); }
+        for (int turn = 0; turn < std::min(left, 1000); ++turn) { trailer(all); message(all); late_message(all); acknowledgement(all); handshake(all); order(all); way(all); agreement(all); step_end(all); }
         const Words output = run(argv + 3, all.input);
         size_t at = 0;
         for (size_t i = 0; i < all.expected.size(); ++i) {

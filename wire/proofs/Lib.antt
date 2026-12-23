@@ -7,6 +7,7 @@ from std.List use append-nil, append_assoc
 pub mod Agreements
 pub mod Blocks
 pub mod Commands
+pub mod Deferral
 pub mod Images
 pub mod Logits
 pub mod Messages

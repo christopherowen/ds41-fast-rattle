@@ -186,3 +186,38 @@ pub const WINDOW: u32 = 65;
     0 < generation && *first ==
 =>
     *first ==
+----
+    draft.trailer = Some(trailer);
+=>
+    draft.trailer = Some(trailer);
+    draft.flags -= draft::HAS_TRAILER;
+----
+    if has(draft.flags, draft::HAS_TRAILER) {
+=>
+    if has(draft.flags, forward::HAS_TRAILER) {
+----
+    if has(forward.flags, forward::HAS_TRAILER) {
+        return Sending { first: Some(trailer), command: Command::Forward(forward) };
+=>
+    if has(forward.flags, forward::HAS_TRAILER) {
+        return Sending { first: None, command: Command::Forward(forward) };
+----
+            command => Sending { first: Some(trailer), command },
+=>
+            command => Sending { first: None, command },
+----
+        let old = self.waiting.take();
+        self.waiting = Some(trailer);
+        old
+=>
+        self.waiting = Some(trailer);
+        None
+----
+        let old = self.waiting.take();
+=>
+        if self.waiting.is_some() { return Some(trailer); }
+        let old = self.waiting.take();
+----
+    end.is_on && 0 < end.requests && is_quiet
+=>
+    end.is_on && 0 <= end.requests && is_quiet

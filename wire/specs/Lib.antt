@@ -2,6 +2,7 @@
 
 pub mod Agreement
 pub mod Command
+pub mod Defer
 pub mod Draft
 pub mod Forward
 pub mod Handshake

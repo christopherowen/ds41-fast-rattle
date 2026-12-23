@@ -10,6 +10,7 @@ use std::io;
 use std::vec::Vec;
 use wire::agreement::Agreement;
 use wire::command::Command;
+use wire::defer::{Deferral, StepEnd};
 use wire::handshake::Transport;
 use wire::images::Content;
 use wire::order::{Event, Plan, Ring, Sender};
@@ -44,6 +45,8 @@ fn main() -> u8 {
             6 => way_of(&mut found, request),
             7 => ack_in(&mut found, request),
             8 => acks_in(&mut found, request),
+            9 => later(&mut found, request),
+            10 => step_end(&mut found, request),
             _ => return 4,
         }
         output.push(size(found.len()));
@@ -500,7 +503,7 @@ fn way_of(out: &mut Vec<u32>, words: &[u32]) {
     }
 }
 
-/// The agreements of all ranks. 0 if one can't be read, 1 if there are too many or none, or 2 and the count of problems.
+/// The agreements of all ranks. 0 if one can't be read, 1 if there are too many or none, or 2 and how many problems.
 fn agree(out: &mut Vec<u32>, words: &[u32]) {
     let mut ranks: Vec<Agreement> = Vec::new();
     let mut rest = words;
@@ -517,4 +520,45 @@ fn agree(out: &mut Vec<u32>, words: &[u32]) {
         Some(problems) => out.extend_from_copies(&[2, size(problems.len())]),
         None => out.push(1),
     }
+}
+
+/// The length of a trailer that waits, or 0, the trailer, and the next message. What is sent first, and then.
+fn later(out: &mut Vec<u32>, words: &[u32]) {
+    if words.len() == 0 || words.len() - 1 < words[0] as usize {
+        return;
+    }
+    let (before, next) = words.split_at(1).1.split_at(words[0] as usize);
+    let mut deferral = Deferral::new();
+    if 0 < before.len() {
+        let Some((trailer, _)) = wire::trailer::decode(before) else { return; };
+        if let Some(_) = deferral.put_off(trailer) {
+            return;
+        }
+    }
+    let Some((command, _)) = wire::command::decode(next) else { return; };
+    let sending = deferral.send(command);
+    let first = match sending.first {
+        Some(trailer) => wire::command::encode(&Command::Truncate(trailer)),
+        None => Some(Vec::new()),
+    };
+    if let (Some(first), Some(then), None) = (first, wire::command::encode(&sending.command), deferral.flush()) {
+        list(out, first.as_slice());
+        list(out, then.as_slice());
+    }
+}
+
+/// Whether what a step leaves may wait for the next one.
+fn step_end(out: &mut Vec<u32>, words: &[u32]) {
+    if words.len() != 7 {
+        return;
+    }
+    out.push(flag(wire::defer::may_wait(StepEnd {
+        is_on: words[0] != 0,
+        requests: words[1] as usize,
+        has_finished: words[2] != 0,
+        has_finishing: words[3] != 0,
+        has_cancelled: words[4] != 0,
+        has_prompt: words[5] != 0,
+        has_hit: words[6] != 0,
+    })));
 }
