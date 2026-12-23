@@ -36,7 +36,7 @@ include/ds41_dspark_int8_head.cuh dspark_local_argmax_strided_pack_kernel ported
 include/ds41_dspark_int8_head.cuh dspark_local_asym_lse_strided_pack_kernel ported candidates::best_of_rank off DS41_PROPOSAL_CALIBRATE
 include/ds41_dspark_int8_head.cuh dspark_local_top2_strided_pack_kernel never 35 lines
 include/ds41_dspark_int8_head.cuh dspark_local_top4_lse_strided_pack_kernel never 48 lines
-include/ds41_dspark_int8_head.cuh dspark_markov_argmax_batched_part_kernel ported markov::best1, 4 and 8, each also _wide, and best16, all also _int8 off DS41_GSAMPLE_TOP8
+include/ds41_dspark_int8_head.cuh dspark_markov_argmax_batched_part_kernel ported markov::top_token1, 4 and 8, each also _wide, and top_token16, all also _int8 off DS41_GSAMPLE_TOP8
 include/ds41_dspark_int8_head.cuh dspark_markov_asym_lse_clean_batched_part_kernel ported markov::many1, 4, 8 and 16 (12 tokens a list or fewer), few4_wide, few8 and few16 (4 or fewer), also _wide and _int8 off DS41_DSPARK_FAST_P17F
 include/ds41_dspark_int8_head.cuh dspark_markov_top2_clean_batched_part_kernel never
 include/ds41_dspark_int8_head.cuh dspark_markov_top4_lse_clean_batched_part_kernel never
@@ -47,7 +47,7 @@ include/ds41_dspark_int8_head.cuh dspark_p19c_lookup_suffix_kernel ported calibr
 include/ds41_dspark_int8_head.cuh dspark_p19c_pack_qmix_kernel ported calibrate::pack_parts off DS41_SPEC_VERIFY_MODE
 include/ds41_dspark_int8_head.cuh dspark_p19c_reduce_qmix_kernel ported calibrate::mix_suffix off DS41_SPEC_VERIFY_MODE
 include/ds41_dspark_int8_head.cuh dspark_p19c_scale_base_row_inplace_kernel ported calibrate::scale_rows off DS41_SPEC_VERIFY_MODE
-include/ds41_dspark_int8_head.cuh dspark_reduce4_argmax_pack_kernel ported choose::best_of_ranks off DS41_GSAMPLE_TOP8
+include/ds41_dspark_int8_head.cuh dspark_reduce4_argmax_pack_kernel ported choose::best_draft_of_ranks off DS41_GSAMPLE_TOP8
 include/ds41_dspark_int8_head.cuh dspark_reduce_asym_top16_lse_pack_kernel ported reduce::choose_from_lists off DS41_DSPARK_FAST_P17F
 include/ds41_dspark_int8_head.cuh dspark_reduce_top16_lse_pack_kernel never 58 lines
 include/ds41_dspark_int8_head.cuh dspark_reduce_top8_pack_kernel never 49 lines

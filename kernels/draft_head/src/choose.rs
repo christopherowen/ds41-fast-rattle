@@ -74,7 +74,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(1)]
     #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (gathered.len() == 4 * drafts,))]
-    pub fn best_of_ranks(
+    pub fn best_draft_of_ranks(
         gathered: &[u128], mut out: DisjointSlice<u128>, mut previous: DisjointSlice<i32>,
         mailbox: &[Mailbox], drafts: u32, rank: u32, first: u32,
     ) {

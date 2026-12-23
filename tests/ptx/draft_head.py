@@ -85,11 +85,11 @@ def _(rng, parts, more=True, drafts=5, first=3):
         Call('best_of_blocks', drafts, 64, [Slice('scores'), Slice('tokens'), Slice('sure', None if more else 0), Slice('out', 12), Slice('previous', None if more else 0), drafts, parts, first])
 
 
-@test('best_of_ranks', cases=[dict(drafts=5), dict(drafts=1), dict(drafts=1, mailed=False), dict(drafts=3, rank=7)])
+@test('best_draft_of_ranks', cases=[dict(drafts=5), dict(drafts=1), dict(drafts=1, mailed=False), dict(drafts=3, rank=7)])
 def _(rng, drafts, rank=2, mailed=True, first=3):
     b = dict(gathered=choices(rng, 4 * drafts), out=junk(rng, (12, 4), np.uint32), previous=junk(rng, drafts, np.int32), mail=junk(rng, 16 + 3 * 512, np.uint32))
     return b, Call('dspark_reduce4_argmax_pack_kernel<0>', drafts, 1, ['gathered', 'out', 'previous', drafts, rank, first, 'mail' if mailed and drafts == 1 else None]), \
-        Call('best_of_ranks', drafts, 1, [Slice('gathered', 4 * drafts), Slice('out', 12), Slice('previous'), At('mail'), int(mailed), drafts, rank, first])
+        Call('best_draft_of_ranks', drafts, 1, [Slice('gathered', 4 * drafts), Slice('out', 12), Slice('previous'), At('mail'), int(mailed), drafts, rank, first])
 
 
 @test('best_of_rows', cases=[dict(noise=1.0), dict(noise=0.3, vocabulary=700), dict(noise=0.0), dict(noise=1.0, more=False)])
@@ -341,7 +341,7 @@ def slices(b, *names): return [Slice(k) if k in b else Slice(next(iter(b)), 0) f
 
 for rows, warps, tile, wide in ((1, 32, 32, 256), (1, 32, 32, 512), (4, 32, 32, 256), (4, 32, 32, 512), (8, 24, 32, 256), (8, 16, 32, 512), (16, 24, 16, 256)):
     for int8 in (False, True):
-        @test(f'best{rows}{"_wide" * (wide == 512)}{"_int8" * int8}', flips=12, cases=[
+        @test(f'top_token{rows}{"_wide" * (wide == 512)}{"_int8" * int8}', flips=12, cases=[
             dict(noise=1.0), dict(noise=0.4, adapted=True, scaled=True, extra=True), dict(noise=0.0, fewer=True, base_scale=0.7), dict(noise=1.0, short=not int8, fewer=True, extra=True, bare=True)])
         def _(rng, noise, rows=rows, warps=warps, tile=tile, wide=wide, int8=int8, fewer=False, extra=False, bare=False, base_scale=1.0, first=64640, vocabulary=1501, depths=3, depth=1, parts=2, **how):
             drafts = max(1, rows - 3) if fewer else rows + 2 * (rows > 4)
@@ -354,7 +354,7 @@ for rows, warps, tile, wide in ((1, 32, 32, 256), (1, 32, 32, 512), (4, 32, 32, 
             return b, Call(f'dspark_markov_argmax_batched_part_kernel<{rows}, {warps}, {tile}, {wide}, {flag(int8)}>', grid, warps * 32, [
                 'logits', 'previous', 'embedding', len(b['embedding']), 'head', len(b['head']), *given(b, 'seeds', 'positions', 'temperatures'), noise, 'scores', 'tokens', *given(b, 'mixed'), drafts, depths, depth, vocabulary, first, wide, parts, base_scale, 1.0, stride, base,
                 *given(b, 'base_scales', 'scales', 'added', 'u', 'h', 'by', 'int8', 'int8_scales')]), \
-                Call(f'best{rows}{"_wide" * (wide == 512)}{"_int8" * int8}', grid, warps * 32, slices(b, 'logits', 'previous', 'embedding', 'head', 'int8', 'int8_scales', 'seeds', 'positions', 'temperatures', 'base_scales', 'scales', 'u', 'h', 'by', 'scores', 'tokens', 'mixed', 'added') +
+                Call(f'top_token{rows}{"_wide" * (wide == 512)}{"_int8" * int8}', grid, warps * 32, slices(b, 'logits', 'previous', 'embedding', 'head', 'int8', 'int8_scales', 'seeds', 'positions', 'temperatures', 'base_scales', 'scales', 'u', 'h', 'by', 'scores', 'tokens', 'mixed', 'added') +
                      [noise, base_scale, 1.0, drafts, depths, depth, *real, vocabulary, first, parts])
 
 

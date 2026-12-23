@@ -137,8 +137,8 @@ pub mod kernels {
     }
 
     /// `dspark_shortlist_1ag_rollout_kernel` (:1306): chooses the tokens of all depths, one after the other, out of
-    /// what the ranks listed. The host sees each in its mailbox, unlike in `best_of_ranks` without telling it that
-    /// there is no second and no third one. Here a listed token is its first sixteen bytes and those of its row.
+    /// what the ranks listed. The host sees each in its mailbox, unlike in `best_draft_of_ranks` without telling it
+    /// that there is no second and no third one. Here a listed token is its first sixteen bytes and those of its row.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 1)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]

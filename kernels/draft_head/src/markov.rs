@@ -474,20 +474,20 @@ macro_rules! best {
         }
     };
 }
-best!(best1, 1, 32, 32, 1, false, 1024);
-best!(best1_int8, 1, 32, 32, 1, true, 1024);
-best!(best1_wide, 1, 32, 32, 2, false, 1024);
-best!(best1_wide_int8, 1, 32, 32, 2, true, 1024);
-best!(best4, 4, 32, 32, 1, false, 1024);
-best!(best4_int8, 4, 32, 32, 1, true, 1024);
-best!(best4_wide, 4, 32, 32, 2, false, 1024);
-best!(best4_wide_int8, 4, 32, 32, 2, true, 1024);
-best!(best8, 8, 24, 32, 1, false, 768);
-best!(best8_int8, 8, 24, 32, 1, true, 768);
-best!(best8_wide, 8, 16, 32, 2, false, 512);
-best!(best8_wide_int8, 8, 16, 32, 2, true, 512);
-best!(best16, 16, 24, 16, 1, false, 768);
-best!(best16_int8, 16, 24, 16, 1, true, 768);
+best!(top_token1, 1, 32, 32, 1, false, 1024);
+best!(top_token1_int8, 1, 32, 32, 1, true, 1024);
+best!(top_token1_wide, 1, 32, 32, 2, false, 1024);
+best!(top_token1_wide_int8, 1, 32, 32, 2, true, 1024);
+best!(top_token4, 4, 32, 32, 1, false, 1024);
+best!(top_token4_int8, 4, 32, 32, 1, true, 1024);
+best!(top_token4_wide, 4, 32, 32, 2, false, 1024);
+best!(top_token4_wide_int8, 4, 32, 32, 2, true, 1024);
+best!(top_token8, 8, 24, 32, 1, false, 768);
+best!(top_token8_int8, 8, 24, 32, 1, true, 768);
+best!(top_token8_wide, 8, 16, 32, 2, false, 512);
+best!(top_token8_wide_int8, 8, 16, 32, 2, true, 512);
+best!(top_token16, 16, 24, 16, 1, false, 768);
+best!(top_token16_int8, 16, 24, 16, 1, true, 768);
 
 /// `dspark_markov_asym_lse_clean_batched_part_kernel` (:4182): the best `count` tokens of the block's share for each
 /// draft, without noise, and what the share's other tokens weigh. The C++ has a kernel for each count. Here `$most` is
