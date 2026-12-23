@@ -1,0 +1,48 @@
+-- An `f64` with six digits behind its point, as Rust's `{:.6}` writes it, and `as f64` and `/`, whose result it is.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌^◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.decimal.specs.Big use limb
+from Rattle.decimal.specs.Shortest use nearest_to, unit
+from native.Bool use eqb, ltb
+from std.Bool use cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ---- Floats of whole numbers
+
+-- The bits of `n as f64`: the nearest float.
+abbrev pub as_double : (n : ℕ) → ℕ
+as_double n = nearest_to n 1
+
+-- The bits of `part as f64 / all as f64`. This is the float that is nearest to the fraction of the two floats, and so
+-- it may not be the one that is nearest to `part / all`.
+abbrev pub quotient : (part all : ℕ) → ℕ
+quotient part all = nearest_to (unit (as_double part)) (unit (as_double all))
+
+-- ---- Six digits
+
+-- `num / den` as the nearest whole number. In the middle of two it is the even one.
+abbrev pub half_even : (num den : ℕ) → ℕ
+half_even num den =
+    let down = num / den in
+    let left = num % den in
+    cond (ltb den (2 * left) || (eqb (2 * left) den && eqb (down % 2) 1)) (down + 1) down
+
+-- The float with these bits in millionths. Rust rounds the exact number that the bits stand for.
+abbrev pub millionths : (bits : ℕ) → ℕ
+millionths bits = half_even (unit bits * 1000000) (2 ^ 1074)
+
+-- The last digits of a number, as many as `count` says.
+abbrev pub last_digits : (count n : ℕ) → List ℕ
+last_digits zero _ = []
+last_digits (suc count) n = last_digits count (n / 10) ++ [ 48 + n % 10 ]
+
+-- A number of millionths with its point.
+abbrev pub six_places : (n : ℕ) → List ℕ
+six_places n = of_natural (n / 1000000) ++ (46 ∷ last_digits 6 (n % 1000000))
+
+-- ---- Large numbers with the highest limb first
+
+abbrev pub high_first : (sofar : ℕ) → List ℕ → ℕ
+high_first sofar [] = sofar
+high_first sofar (high ∷ rest) = high_first (sofar * limb + high) rest
