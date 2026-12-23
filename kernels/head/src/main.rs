@@ -11,6 +11,7 @@ mod certify;
 mod drafted;
 mod exact;
 mod int8;
+mod likely;
 mod nibble;
 mod older;
 mod packed;

@@ -52,7 +52,7 @@ impl Room {
 
     #[inline(always)]
     pub fn size(self) -> f32 {
-        float::mul_rn_f32(self.0, 1.0001)
+        times(self.0, 1.0001)
     }
 }
 
@@ -157,7 +157,7 @@ pub mod split_head {
                     0
                 };
                 put!(codes, token * REST + lane * 32 + I, code as i8);
-                let miss = values[I] - float::mul_rn_f64(scale as f64, (step as f32 * code as f32) as f64);
+                let miss = values[I] - times_f64(scale as f64, (step as f32 * code as f32) as f64);
                 wrong = miss.mul_add(miss, wrong);
             });
         }

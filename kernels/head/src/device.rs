@@ -4,6 +4,23 @@ use cuda_device::bf16x2::Bf16x2;
 use cuda_device::prmt::prmt;
 use cuda_device::{float, ptx_asm};
 
+/// A product that LLVM doesn't fuse with the sum it goes into, but that ptxas may, as nvcc leaves it: neither names a
+/// rounding mode. It fuses a product with only one use. `float::mul_rn_f32` is for those that it leaves apart.
+#[inline(always)]
+pub fn times(a: f32, b: f32) -> f32 {
+    let it: f32;
+    unsafe { ptx_asm!("mul.f32 %0, %1, %2;", out("=f") it, in("f") a, in("f") b, options(register_only)) };
+    it
+}
+
+/// The same for f64.
+#[inline(always)]
+pub fn times_f64(a: f64, b: f64) -> f64 {
+    let it: f64;
+    unsafe { ptx_asm!("mul.f64 %0, %1, %2;", out("=d") it, in("d") a, in("d") b, options(register_only)) };
+    it
+}
+
 /// Repeats a block for each number. The number is a constant, so that the arrays it indexes stay in registers.
 macro_rules! each {
     ($i:ident in [$($n:literal)*] $body:block) => {

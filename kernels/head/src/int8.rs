@@ -497,30 +497,38 @@ bound_logits! {
     bound_logits_chained chained "`p17c_cert_int8_bounds_from_yhat_kernel<true>` (ds41_cert_head_tc_cuda.cuh:953)."
 }
 
+/// No row of X.
+pub const NO_ROW: usize = usize::MAX;
+
 /// The exact logits of a token for two rows of X, as `p17c_mma_bf16_exact_row_mlp4` (ds41_cert_head_tc_cuda.cuh:1814)
-/// has them: a warp loads 256 weights at a time, with four such loads on their way. Lane 4 g gets those of rows g and
-/// g + 8 after `first`, if `rows` has their bits. `board` has 512 bytes for the warp.
+/// has them: a warp loads 256 weights at a time, with `AHEAD` such loads on their way. Every four lanes have two rows
+/// of their own, or `NO_ROW`. `board` has 512 bytes for the warp.
 #[inline(always)]
-pub fn exact_pair(x: &[u32], first: usize, rows: u32, weights: &[u128], token: usize, board: Shared<u128>) -> [f32; 4] {
+pub fn exact_pair<const AHEAD: usize>(
+    x: &[u32], rows: [usize; 2], weights: &[u128], token: usize, board: Shared<u128>,
+) -> [f32; 4] {
     const WORDS: usize = WIDTH / 2;
     let lane = thread::threadIdx_x() as usize % 32;
     let (g, t) = (lane / 4, lane % 4);
-    let (low, high) = (rows >> g & 1 != 0, rows >> (g + 8) & 1 != 0);
-    let of_low: &[u32; WORDS] = line(x, if low { (first + g) * WORDS } else { 0 });
-    let of_high: &[u32; WORDS] = line(x, if high { (first + g + 8) * WORDS } else { 0 });
+    let (low, high) = (rows[0] != NO_ROW, rows[1] != NO_ROW);
+    let of_low: &[u32; WORDS] = line(x, if low { rows[0] * WORDS } else { 0 });
+    let of_high: &[u32; WORDS] = line(x, if high { rows[1] * WORDS } else { 0 });
     let weights: &[u128; ROW] = line(weights, token * ROW);
     let words = unsafe { Shared::new(board.start() as *mut u32, 128) };
     let policy = evict_first();
-    let mut ahead = [[0u32; 4]; 4];
+    let mut ahead = [[0u32; 4]; AHEAD];
     each!(I in [0 1 2 3] {
-        ahead[I] = load_16(&weights[I * 32 + lane], policy);
+        if I < AHEAD {
+            ahead[I] = load_16(&weights[I * 32 + lane], policy);
+        }
     });
     let mut sums = [0.0f32; 4];
     let mut step = 0usize;
     while step < WIDTH / 256 {
         board.set(lane, joined(ahead[0]));
         warp::sync_mask(u32::MAX);
-        let next = if step + 4 < WIDTH / 256 { load_16(&weights[(step + 4) * 32 + lane], policy) } else { [0; 4] };
+        let next =
+            if step + AHEAD < WIDTH / 256 { load_16(&weights[(step + AHEAD) * 32 + lane], policy) } else { [0; 4] };
         each!(K in [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15] {
             let at = (step * 16 + K) * 8 + t;
             let a = [
@@ -531,7 +539,12 @@ pub fn exact_pair(x: &[u32], first: usize, rows: u32, weights: &[u128], token: u
             sums = unsafe { wmma::mma_m16n8k16_f32_bf16(sums, a, b) };
         });
         warp::sync_mask(u32::MAX);
-        ahead = [ahead[1], ahead[2], ahead[3], next];
+        each!(I in [1 2 3] {
+            if I < AHEAD {
+                ahead[I - 1] = ahead[I];
+            }
+        });
+        ahead[AHEAD - 1] = next;
         step += 1;
     }
     sums
@@ -563,7 +576,8 @@ pub mod raise_bounds {
             return;
         }
         let board = unsafe { Shared::new(&raw mut BOARD[0], 32) };
-        let logit = exact_pair(x, row, 1, weights, token, board)[0];
+        let rows = [if thread::threadIdx_x() < 4 { row } else { NO_ROW }, NO_ROW];
+        let logit = exact_pair::<4>(x, rows, weights, token, board)[0];
         if thread::threadIdx_x() == 0 && finite(logit) {
             let of = Row::at(row, seeds, positions, temperatures, 0.0);
             best[row].fetch_max(ordered(of.score(logit, first.wrapping_add(token as u32))), Relaxed);
@@ -582,7 +596,8 @@ macro_rules! exact_loop {
         while at < $end {
             let token = if $listed { $ids[at] as usize } else { at };
             let mask = if $listed { $masks[at] } else { u32::MAX } & ((1u32 << $rows) - 1);
-            let sums = exact_pair($x, 0, mask, $weights, token, board);
+            let of = |row: usize| if mask >> row & 1 != 0 { row } else { NO_ROW };
+            let sums = exact_pair::<4>($x, [of(g), of(g + 8)], $weights, token, board);;
             if $thread % 4 == 0 {
                 let id = $first.wrapping_add(token as u32);
                 if mask >> g & 1 != 0 {
