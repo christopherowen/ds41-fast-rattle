@@ -109,7 +109,7 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `share` | 29 of 29 | |
 | `lead` | 10 of 10 | |
 | `stage` | 62 of 62 | |
-| `orders` | 29 of 29 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `orders` | 47 of 47 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `reads` | 22 of 22 | |
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
