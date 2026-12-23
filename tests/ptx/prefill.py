@@ -526,6 +526,21 @@ def chunk(rng, m, parts, packed):
 def u32s(*it): return np.array(it, np.uint32).tobytes()
 
 
+# ---------------------------------------------------------------- pipe.rs
+@test('up_by_sm', cases=[dict(sizes=(20, 9), parts=2, columns=192), dict(sizes=(40, 17, 97), parts=4)], seeds=1, flips=8)
+def _(rng, sizes, parts, m=150, blocks=2, width=576, columns=576):
+    it = Experts(rng, m, sizes, ('usual',) * len(sizes)); x, _, _, all_four, mine = chunk(rng, m, parts, True); links = it.links
+    for w in ('w1', 'w3'): it.maps(w, width, HIDDEN, (32, 96), 32); it.scales(w, width, HIDDEN)
+    for w in ('w1', 'w3'):
+        at, of = f'{w}_at', f'{w}_of'; it.b |= {at: np.zeros(384, np.uint64), of: np.zeros((384, 2), np.uint64)}; links |= {at: {}, of: {}}
+        for k, e in enumerate(it.ids): it.b[of][e, 1] = width * HIDDEN // 2; links[at][8 * e] = links[of][16 * e] = (w, k % len(it.kinds) * width * HIDDEN // 2)
+    tasks = tasks_96(sizes, columns, 96, 1); n = len(tasks) - 2; size = 94720
+    b = x | it.b | dict(codes=junk(rng, (it.pairs, width), np.uint8), scales=junk(rng, (it.pairs, width // 32), np.uint8), tasks=tasks, count=np.array([n], np.uint32), next=np.zeros(1, np.uint32))
+    return b, Call('rt_prefill_moe_w1w3_pipe_kernel', blocks, 512, ['w1_map', 'w3_map', all_four, 'rows', 'shares', 'starts', 'active', 'w1_at', 'w3_at', 'w1s_at', 'w1o_at', 'w3s_at', 'w3o_at', 'codes', 'scales', 'tasks', 'count', 'next'], size), \
+        Call('up_by_sm', blocks, 512, [Slice('w1_map', 384), Slice('w3_map', 384), *mine[:-4], *mine[-2:], Slice('rows'), Slice('shares'), Slice('starts'), Slice('active'), *(Slice(f'{w}_of', 384) for w in ('w1', 'w3')),
+            *(Slice(f'{w}{of}_of', 384) for w in ('w1', 'w3') for of in 'so'), Slice('codes', it.pairs * width // 16), Slice('scales', it.pairs * width // 32), Slice('tasks', n + 2), Slice('count'), Slice('next', 1)], size), (), links
+
+
 # ---------------------------------------------------------------- copied.rs
 def copied(name, cpp, rows, size, cases, columns=96, ahead=False):
     @test(name, cases=cases, seeds=1, flips=12)
