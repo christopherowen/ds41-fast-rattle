@@ -25,7 +25,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `reads` has how the Engram reads are cut up, filled up and counted. Left: the calls to `io_uring`, the reader's timeouts and its probe of the disk, the KV files, and the whole ring |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 31 of 744 |
-| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. Left: see below |
+| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. Left: see below |
 
 ## What `serve` ties together, and what it assumes
 
@@ -55,6 +55,8 @@ Not in it yet:
   a slot that shares a prefix gets them.
 - Which parts of a pass run in one forward. `serve` proves that they don't touch each other, so any grouping gives the
   same. `plan` makes the groups of the prompts.
+- Values of tool parameters that aren't text. `answers` leaves them to a trait, `Tidy`, which the package that reads JSON
+  has to give. The calls of custom tools in `/v1/responses` need that reader too, so they are left.
 - How a message gets to the other ranks. `wire` has the formats and the order, and the sockets are left.
 
 ## Where it differs from the C++ on purpose
@@ -110,6 +112,10 @@ Not in it yet:
 - **`stops`, two stop sequences that begin at the same place.** The shortest one is named, since it is there first. The
   server's Rust names the first one in the request's list if both come in the same step, and else the shortest. So
   there the name depends on how the tokens came. The text that is sent is the same.
+- **`answers`, a broken call in `/v1/responses`.** Since `calls` knows it sooner, such an answer can end as `failed` where
+  the server's Rust still waits, runs out of tokens and says `incomplete`.
+- **`answers`, streams that aren't streams.** The Rust can also write a whole answer in the form of a stream. No request
+  gets there but those of its tests, so that is left out.
 - **`wire`** refuses flags that it doesn't know, slots from 64 on, and padding that isn't zero. The C++ ignores the
   first and doesn't check the second.
 
