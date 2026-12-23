@@ -49,5 +49,19 @@ conversation stays, and how fast it is written belong to the engine.
   and four readers at once. It runs with and without the stand-in. Without it, it also passed as an ARM64 program in an
   emulator, with that computer's instructions for CRC32C.
 
-Not checked: `io_uring` of a real kernel, as the container that all of this ran in refuses it, a real disk that is slow
-with few reads, and any speed.
+All nine tests of `tests/files.rs` also passed on an ASUS GX10 (GB10), on ext4 on NVMe, with Linux
+`7.0.0-1019-nvidia-64k` and its 64 KiB pages. `readers_share_the_work` checked the contents of 4096 pages of 4 KiB.
+A passing test alone would allow the fallback to `pread`. In a second run `strace` showed four opens with `O_DIRECT`,
+four successful `io_uring_setup` calls, a buffer registration on each ring, and calls to `io_uring_enter` but none to
+`pread64`.
+
+To repeat it, build with `cargo test --locked --release --test files --no-run` here. Run the executable it names on
+the host as `$files`, with `DISK_ROOT` exported to a writable directory on the disk to check, without the stand-in:
+
+```sh
+"$files" --test-threads=1 --nocapture
+strace -f -e trace=openat,io_uring_setup,io_uring_register,io_uring_enter,pread64 \
+    "$files" --exact readers_share_the_work --nocapture
+```
+
+Not checked: a disk that is slow with few reads, or any speed.
