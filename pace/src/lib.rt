@@ -1,0 +1,229 @@
+//! When the tokens of the answers go out while a long prompt is read.
+//!
+//! The engine makes tokens in bursts, and few of them while it reads a long prompt. A client that got each burst at
+//! once would then wait long for the next one. So while a long prompt waits for its first token, each stream keeps a
+//! reserve and gives its tokens out evenly. `slack` tells the engine how long all reserves last. While no long prompt
+//! waits, nothing is held.
+//!
+//! Time comes in as a number: microseconds of a clock that never goes back.
+//!
+//! Start at `Pace::step`. `stream` has the rule for one stream, and `rule` its numbers.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod rule;
+pub mod settings;
+pub mod stream;
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
+ghost { from native.List use get_elem?, length };
+ghost { from Rattle.pace.types use stream-Stream as StreamOf };
+ghost {
+    from Rattle.pace.specs use
+        after_all, earliest, first_dry, given, has, held_by, holds_nothing, in_time, is_before, is_fine, is_late, left,
+        news_for, Rested, settled, slack, tokens_of, waits
+};
+
+use rule::{Rule, LAST};
+use std::vec::Vec;
+use stream::{Sent, Stream};
+
+/// The next tokens of a request, from one step of the engine.
+#[derive(Drop)]
+pub struct News {
+    pub id: u64,
+    pub tokens: Vec<u32>,
+    /// The request is over: its last token is here, it was cancelled, or it failed.
+    pub over: bool,
+}
+
+/// All requests that the engine works on: `Hub`, `Ledger` and each request's `Pacer`.
+#[derive(Drop)]
+pub struct Pace {
+    rule: Rule,
+    streams: Vec<Stream>,
+    ghost rested: { Rested rule streams },
+}
+
+impl Pace {
+    #[total]
+    pub fn new(rule: Rule) -> Pace
+        ensures { (result.rule ≡ rule) × (result.streams ≡ []) }
+    {
+        Pace { rule, streams: Vec::new() }
+    }
+
+    /// `Ledger::admitted`: a new request, with this many tokens in its prompt that aren't in the cache. `streams` says
+    /// that the client gets the tokens as they come. A number that is there already changes nothing, and gives `false`.
+    #[total]
+    pub fn admit(&mut self, id: u64, streams: bool, rows: u64) -> bool
+        ensures then { (self.new.streams, result) ≡ specs.admitted self.old.rule self.old.streams id streams rows }
+        ensures rule { self.new.rule ≡ self.old.rule }
+    {
+        if place(self.streams.as_slice(), id).is_some() {
+            return false;
+        }
+        self.streams.push(Stream::new(id, streams, self.rule.is_long(rows)));
+        true
+    }
+
+    /// Whether a long prompt waits for its first token: `Hub::active`.
+    #[total]
+    pub fn waits(&self) -> bool
+        ensures { result ≡ waits self.now.rule self.now.streams }
+    {
+        waits(&self.rule, self.streams.as_slice())
+    }
+
+    /// `Ledger::committed`, `Ledger::retain` and `Pacer::recv_timeout`: takes what the engine made, and adds all that
+    /// has to go out now to `out`. Call it after each step of the engine, and without news when `next` says so. News of
+    /// a request that isn't there are ignored.
+    ///
+    /// `order`: what a client got and what is held for it are together all its tokens in their order, so none is lost,
+    /// sent twice or moved. `over`: when a request ends, for whatever reason, all its tokens go out. `flows`: while no
+    /// long prompt waits, nothing is held. `rests`: nothing is held whose time has come.
+    ///
+    /// `in_time`: `by` in `specs` is a promise for each token that is held, namely the time that the rule takes for
+    /// this token and those before it. If each call comes by the time that `next` said, then no token goes out later,
+    /// and no promise gets worse. So a token with `k` others before it is out `covers (k + 1)` after the last one that
+    /// went out, at the latest.
+    #[total]
+    pub fn step(&mut self, news: &[News], now: u64, out: &mut Vec<Sent>)
+        requires { now ≤ 2 ^ 62 }
+        ensures streams { self.new.streams ≡ left self.old.rule now (after_all now news.now self.old.streams) }
+        ensures sent { out.new ≡ out.old ++ given self.old.rule now (after_all now news.now self.old.streams) }
+        ensures rule { self.new.rule ≡ self.old.rule }
+        ensures order {
+            (id : ℕ) → has id self.old.streams ≡ true
+              → tokens_of id out.new ++ held_by id self.new.streams
+                ≡ tokens_of id out.old ++ (held_by id self.old.streams ++ news_for id news.now)
+        }
+        ensures over { (id : ℕ) → specs.is_over id news.now ≡ true → has id self.new.streams ≡ false }
+        ensures flows { waits self.new.rule self.new.streams ≡ false → holds_nothing self.new.streams ≡ true }
+        ensures rests { is_before now (earliest self.new.rule self.new.streams) ≡ true }
+        ensures in_time {
+            (place : ℕ) (stream : StreamOf) (at : ℕ) → get_elem? self.old.streams place ≡ Some stream
+              → is_late now (earliest self.old.rule self.old.streams) ≡ false → at < length stream.held
+              → in_time self.old.rule now (after_all now news.now self.old.streams) (specs.after now news.now stream)
+                  stream at ≡ true
+        }
+    {
+        let mut streams = std::mem::replace(&mut self.streams, Vec::new());
+        for one in news {
+            if let Some(at) = place(streams.as_slice(), one.id) {
+                streams[at].add(one.tokens.as_slice(), one.over, now);
+            }
+        }
+        let waits = waits(&self.rule, streams.as_slice());
+        self.streams = settle(&self.rule, waits, streams, now, out);
+    }
+
+    /// When `step` has to be called again, if the engine has nothing new before. `None` says that nothing is held.
+    ///
+    /// `quiet`: before that time nothing would go out. `rings`: then something does.
+    #[total]
+    pub fn next(&self) -> Option<u64>
+        ensures { result ≡ earliest self.now.rule self.now.streams }
+        ensures quiet {
+            (now : ℕ) → is_before now result ≡ true
+              → (given self.now.rule now self.now.streams ≡ [])
+                × (left self.now.rule now self.now.streams ≡ self.now.streams)
+        }
+        ensures rings {
+            (now : ℕ) → is_before now result ≡ false → 0 < length (given self.now.rule now self.now.streams)
+        }
+        ensures none { result ≡ None → holds_nothing self.now.streams ≡ true }
+    {
+        let waits = self.waits();
+        let mut first = None;
+        for stream in self.streams.as_slice() {
+            first = sooner(first, stream.due(&self.rule, waits));
+        }
+        first
+    }
+
+    /// `Ledger::slack_us`: how long the engine may give nobody a token, in microseconds. `None` says that no long
+    /// prompt waits, or that nobody makes tokens yet.
+    ///
+    /// `covers`: until then each reserve lasts, even if the engine makes nothing more. If `step` is called whenever
+    /// `next` says so, then no client that gets its tokens as they come waits longer than the rule's `gap` for one.
+    #[total]
+    pub fn slack(&self, now: u64) -> Option<u32>
+        ensures { result ≡ slack self.now.rule now self.now.streams }
+        ensures covers {
+            (time later place : ℕ) (stream : StreamOf) → result ≡ Some time
+              → get_elem? self.now.streams place ≡ Some stream → now < later → later ≤ now + time
+              → is_fine self.now.rule later stream ≡ true
+        }
+    {
+        if !self.waits() {
+            return None;
+        }
+        let mut first = None;
+        for stream in self.streams.as_slice() {
+            first = sooner(first, stream.dry(&self.rule));
+        }
+        let first = first?;
+        let slack = first.saturating_sub(now);
+        Some(if slack < 60_000_000 { slack as u32 } else { 60_000_000 })
+    }
+}
+
+#[total]
+fn sooner(a: Option<u64>, b: Option<u64>) -> Option<u64>
+    ensures { result ≡ specs.sooner a b }
+{
+    match (a, b) {
+        (None, b) => b,
+        (a, None) => a,
+        (Some(a), Some(b)) => Some(if a < b { a } else { b }),
+    }
+}
+
+/// Where the stream of a request is.
+#[total]
+fn place(streams: &[Stream], id: u64) -> Option<usize>
+    ensures { result ≡ specs.place_of id streams.now }
+{
+    let mut at = 0;
+    for stream in streams {
+        if stream.id() == id {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+#[total]
+fn waits(rule: &Rule, streams: &[Stream]) -> bool
+    ensures { result ≡ waits rule.now streams.now }
+{
+    if !rule.is_on() {
+        return false;
+    }
+    for stream in streams {
+        if stream.is_awaited() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Gives out what has to go now, and forgets the requests that are over.
+#[total]
+fn settle(rule: &Rule, waits: bool, streams: Vec<Stream>, now: u64, out: &mut Vec<Sent>) -> Vec<Stream>
+    requires { now ≤ 2 ^ 62 }
+    ensures left { result ≡ (settled rule.now waits now streams).1 }
+    ensures given { out.new ≡ out.old ++ (settled rule.now waits now streams).0 }
+{
+    let mut left = Vec::new();
+    for mut stream in streams {
+        stream.give(rule, waits, now, out);
+        if !stream.is_over() {
+            left.push(stream);
+        }
+    }
+    left
+}
