@@ -12,7 +12,7 @@ use cuda_device::wmma::ldmatrix_x4;
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread, warp,
 };
-use ds41_common::{HIDDEN, put};
+use ds41_common::{Grid, HIDDEN, put};
 
 /// Blocks of 32 inner elements of the first layers. A row of the weights has as many times 16 bytes.
 const BLOCKS: usize = HIDDEN / 32;
@@ -42,7 +42,7 @@ fn of_block(scales: [u32; 5], k: usize) -> u32 {
 macro_rules! up_tiles {
     ($name:ident, $rows:literal rows $subs:tt, at least $blocks:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -214,7 +214,7 @@ up_tiles!(up_tiles_32, 32 rows [0 1], at least 3);
 macro_rules! down_tiles {
     ($name:ident, $rows:literal rows $subs:tt, at least $blocks:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -399,7 +399,7 @@ macro_rules! whole_rows {
 }
 
 #[cuda_module]
-mod down_some {
+pub mod down_some {
     use super::*;
 
     /// `rt_moe_tc_decode_w2_kernel<1>` (13_moe_decode.cuh:785): the last layer for codes of up to 576 columns, 16 rows
@@ -411,7 +411,7 @@ mod down_some {
     ))]
     pub fn down_some(
         codes: &[u128], scales: &[u8], starts: &[u32], active: &[u32], w: &[&[u128]], s: &[&[u8]], o: &[&[u32]],
-        mut pairs: DisjointSlice<u64>, inner: u32, width: u32,
+        mut pairs: DisjointSlice<u64, Grid>, inner: u32, width: u32,
     ) {
         static mut CODES: SharedArray<u128, 640> = SharedArray::UNINIT;
         static mut SCALES: SharedArray<u8, 320> = SharedArray::UNINIT;
@@ -543,7 +543,7 @@ impl Column<'_> {
 }
 
 #[cuda_module]
-mod rows_alone {
+pub mod rows_alone {
     use super::*;
 
     /// `rt_moe_exact1214_w1w3_gemv_kernel` (13_moe_decode.cuh:12): the first two layers without tensor cores. A block
@@ -556,8 +556,8 @@ mod rows_alone {
     ))]
     pub fn up_rows(
         x: &[u128], x_scale: &[u8], rows: &[u32], shares: &[f32], starts: &[u32], active: &[u32], w1: &[&[u128]],
-        s1: &[&[u8]], o1: &[&[u32]], w3: &[&[u128]], s3: &[&[u8]], o3: &[&[u32]], mut codes: DisjointSlice<u8>,
-        mut scales: DisjointSlice<u8>, inner: u32,
+        s1: &[&[u8]], o1: &[&[u32]], w3: &[&[u128]], s3: &[&[u8]], o3: &[&[u32]], mut codes: DisjointSlice<u8, Grid>,
+        mut scales: DisjointSlice<u8, Grid>, inner: u32,
     ) {
         static mut RESULTS: SharedArray<f32, 128> = SharedArray::UNINIT;
         let _ = launch;
@@ -671,7 +671,7 @@ mod rows_alone {
     ))]
     pub fn down_rows(
         codes: &[u128], scales: &[u8], starts: &[u32], active: &[u32], w: &[&[u128]], s: &[&[u8]], o: &[&[u32]],
-        mut pairs: DisjointSlice<f32>, inner: u32, width: u32,
+        mut pairs: DisjointSlice<f32, Grid>, inner: u32, width: u32,
     ) {
         static mut CODES: SharedArray<u128, { 4 * 2 * MOST }> = SharedArray::UNINIT;
         static mut SCALES: SharedArray<u8, { 4 * MOST }> = SharedArray::UNINIT;
@@ -829,7 +829,7 @@ mod rows_alone {
 macro_rules! up_steps {
     ($name:ident, $rows:literal rows $subs:tt, $warps:literal warps, $threads:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -840,7 +840,7 @@ macro_rules! up_steps {
             pub fn $name(
                 x: &[u128], x_scale: &[u32], rows: &[u32], shares: &[f32], starts: &[u32], active: &[u32],
                 w1: &[&[u128]], s1: &[&[u8]], o1: &[&[u32]], w3: &[&[u128]], s3: &[&[u8]], o3: &[&[u32]],
-                mut codes: DisjointSlice<u8>, mut scales: DisjointSlice<u8>, inner: u32,
+                mut codes: DisjointSlice<u8, Grid>, mut scales: DisjointSlice<u8, Grid>, inner: u32,
             ) {
                 const STEPS: usize = BLOCKS / 4;
                 const NO_ROW: u32 = u32::MAX;
@@ -1007,7 +1007,7 @@ macro_rules! keep_pairs {
 macro_rules! down_whole {
     ($name:ident, $rows:literal rows $subs:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -1016,7 +1016,7 @@ macro_rules! down_whole {
             ))]
             pub fn $name(
                 codes: &[u128], scales: &[u8], starts: &[u32], active: &[u32], w: &[&[u128]], s: &[&[u8]], o: &[&[u32]],
-                mut pairs: DisjointSlice<f32>, inner: u32, width: u32,
+                mut pairs: DisjointSlice<f32, Grid>, inner: u32, width: u32,
             ) {
                 static mut CODES: SharedArray<u128, { $rows * 37 }> = SharedArray::UNINIT;
                 static mut SCALES: SharedArray<u8, { $rows * 20 }> = SharedArray::UNINIT;
@@ -1096,7 +1096,7 @@ down_whole!(down_whole_64, 64 rows [0 1 2 3]);
 macro_rules! down_steps {
     ($name:ident, $rows:literal rows $subs:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -1105,7 +1105,7 @@ macro_rules! down_steps {
             ))]
             pub fn $name(
                 codes: &[u128], scales: &[u8], starts: &[u32], active: &[u32], w: &[&[u128]], s: &[&[u8]], o: &[&[u32]],
-                mut pairs: DisjointSlice<f32>, inner: u32, width: u32,
+                mut pairs: DisjointSlice<f32, Grid>, inner: u32, width: u32,
             ) {
                 static mut CODES: SharedArray<u128, { $rows * 8 }> = SharedArray::UNINIT;
                 static mut SCALES: SharedArray<u8, { $rows * 4 }> = SharedArray::UNINIT;

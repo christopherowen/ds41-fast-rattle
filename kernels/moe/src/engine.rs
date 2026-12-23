@@ -10,7 +10,7 @@ use crate::tools::*;
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
 };
-use ds41_common::{HIDDEN, put};
+use ds41_common::{Grid, HIDDEN, put};
 
 /// The columns between an expert's layers on a rank.
 const INNER: usize = 576;
@@ -52,7 +52,7 @@ macro_rules! exchange {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `ds41_rmsnorm_bf16_kernel` (kernels/ds41_dense_fp8.cu:23): each row over its root mean square, times the norm's
@@ -107,7 +107,7 @@ mod kernels {
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (x.len() == 8 * x_scales.len()))]
     pub fn up_from_slab(
         x: &[u128], x_scales: &[u32], rows: &[u32], starts: &[u32], active: &[u32], w1: &[u128], o1: &[u32], s1: &[u8],
-        w3: &[u128], o3: &[u32], s3: &[u8], mut out: DisjointSlice<f32>,
+        w3: &[u128], o3: &[u32], s3: &[u8], mut out: DisjointSlice<f32, Grid>,
     ) {
         static mut X: SharedArray<u128, { TILE * 8 }> = SharedArray::UNINIT;
         static mut SCALES: SharedArray<u32, TILE> = SharedArray::UNINIT;
@@ -182,7 +182,7 @@ mod kernels {
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (codes.len() == 2 * scales.len()))]
     pub fn down_from_slab(
         codes: &[u128], scales: &[u8], shares: &[f32], starts: &[u32], active: &[u32], w: &[u128], o: &[u32], s: &[u8],
-        mut pairs: DisjointSlice<f32>,
+        mut pairs: DisjointSlice<f32, Grid>,
     ) {
         static mut CODES: SharedArray<u128, { TILE * 2 * LAST }> = SharedArray::UNINIT;
         static mut SCALES: SharedArray<u8, { TILE * 20 }> = SharedArray::UNINIT;

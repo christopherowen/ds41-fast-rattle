@@ -2,14 +2,14 @@
 //! src/runtime/15_moe_exact_shared.cuh has them for prefill. The lines below are of that file. The weights are e4m3
 //! with a scale for 32 x 32 of them.
 
-use crate::{each, gated_unit};
 use crate::tools::*;
+use crate::{each, gated_unit};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
 use cuda_device::wmma::ldmatrix_x4;
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
 };
-use ds41_common::{HIDDEN, inverse, put};
+use ds41_common::{Grid, HIDDEN, inverse, put};
 
 /// Blocks of 32 inner elements.
 const BLOCKS: usize = HIDDEN / 32;
@@ -20,7 +20,7 @@ const BLOCKS: usize = HIDDEN / 32;
 macro_rules! gated_tile {
     ($name:ident, $rows:literal rows $subs:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -30,8 +30,8 @@ macro_rules! gated_tile {
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], w1: &[u128], s1: &[u8], w3: &[u128], s3: &[u8],
-                mut codes: DisjointSlice<u8>,
-                mut scales: DisjointSlice<u8>, m: u32, n: u32,
+                mut codes: DisjointSlice<u8, Grid>,
+                mut scales: DisjointSlice<u8, Grid>, m: u32, n: u32,
             ) {
                 const STEPS: usize = BLOCKS / 4;
                 const ROW: usize = HIDDEN / 16;
@@ -194,7 +194,7 @@ unsafe fn ask_rows(to: *mut u128, rows: usize, from: &[u128], first: usize, insi
 }
 
 #[cuda_module]
-mod shared {
+pub mod shared {
     use super::*;
 
     /// The rows and outputs of a tile, and the steps that shared memory has room for.
@@ -210,8 +210,8 @@ mod shared {
         x.len() == 2 * x_scale.len(), 2 * codes.len() == scales.len(), w1.len() == w3.len(),
     ))]
     pub fn gate_128_rows(
-        x: &[u128], x_scale: &[u8], w1: &[u128], s1: &[u8], w3: &[u128], s3: &[u8], mut codes: DisjointSlice<u128>,
-        mut scales: DisjointSlice<u8>, m: u32, n: u32,
+        x: &[u128], x_scale: &[u8], w1: &[u128], s1: &[u8], w3: &[u128], s3: &[u8],
+        mut codes: DisjointSlice<u128, Grid>, mut scales: DisjointSlice<u8, Grid>, m: u32, n: u32,
     ) {
         const STEPS: usize = BLOCKS / 2;
         const ROW: usize = HIDDEN / 16;

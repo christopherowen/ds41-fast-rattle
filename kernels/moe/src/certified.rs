@@ -11,15 +11,15 @@ use crate::beside::{last_to_arrive, write_gated};
 use crate::linear::total;
 use crate::router::{best_six, best_six_listed, either, weigh_six};
 use crate::tools::*;
-use crate::{each, list_few, up_to};
+use crate::{each, list_few, twins, up_to};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32, DeviceAtomicU32, SystemAtomicU32};
 use cuda_device::bf16x2::sub_bf16x2;
 use cuda_device::prmt::prmt;
 use cuda_device::wmma::{ldmatrix_x4, mma_m16n8k16_f32_bf16};
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, ptx_asm, thread,
-    warp,
+    DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, ptx_asm, thread, warp,
 };
 use ds41_common::{HIDDEN, put};
 
@@ -374,7 +374,7 @@ macro_rules! only_the_last {
 }
 
 #[cuda_module]
-mod certified {
+pub mod certified {
     use super::*;
 
     /// `p20d_build_cert_int8_router_kernel` (:143): the weights of an expert as integers up to 127, with their scale
@@ -490,57 +490,71 @@ mod certified {
             put!(error, expert, most_error(errors.sqrt(), NORM[0]));
         }
     }
-
-    /// `p20d_cert_router_screen_gemv_96cta_kernel` (:1204): the bounds for one row, with an expert for each warp of 96
-    /// blocks. The last block keeps the experts.
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(128, 4)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
-        x.len() == 640, codes.len() == 122880, scale.len() == 384, error.len() == 384, bounds.len() == 384,
-        kept.len() == 12, chosen.len() == 384, choices.len() == 1,
-    ))]
-    pub fn bound_row(
-        x: &[u128], codes: &[u128], scale: &[f32], error: &[f32], bias: &[f32], bias_bf16: &[u16],
-        mut bounds: DisjointSlice<u32>, mut kept: DisjointSlice<u32>, mut chosen: DisjointSlice<u32>,
-        mut choices: DisjointSlice<u32>, arrived: &[DeviceAtomicU32], early: bool,
-    ) {
-        let _ = launch;
-        let thread = thread::threadIdx_x() as usize;
-        let lane = thread % 32;
-        let expert = thread::blockIdx_x() as usize * 4 + thread / 32;
-        let policy = evict_first();
-        wait_for_kernel(early);
-        let (mut sum, mut squares) = (0.0f32, 0.0f32);
-        let mut at = lane;
-        while at < HIDDEN / 16 {
-            let c = load_16(&codes[expert * (HIDDEN / 16) + at], policy);
-            let (a, b) = (words(x[at * 2]), words(x[at * 2 + 1]));
-            sum += (four_products(c[0], [a[0], a[1]]) + four_products(c[1], [a[2], a[3]]))
-                + (four_products(c[2], [b[0], b[1]]) + four_products(c[3], [b[2], b[3]]));
-            squares += squares_of(a) + squares_of(b);
-            at += 32;
-        }
-        let its_norm = norm(total(squares));
-        let sum = total(sum);
-        if lane == 0 {
-            let bias = either(bias, bias_bf16, expert);
-            put!(bounds, expert, bounds_of(sum * scale[expert], its_norm, error[expert], bias));
-        }
-        only_the_last!(arrived[0], 96, thread);
-        let rows = 1usize;
-        keep_experts!(bounds, kept, chosen, choices, rows, thread);
-        start_next_kernel(early);
-    }
 }
+
+/// `p20d_cert_router_screen_gemv_96cta_kernel` (:1204): the bounds for one row, with an expert for each warp of 96
+/// blocks. The last block keeps the experts.
+macro_rules! bound_row {
+    ($(#[$attribute:meta])* $name:ident, early $early:literal) => {
+        #[cuda_module]
+        pub mod $name {
+            use super::*;
+
+            $(#[$attribute])*
+            #[kernel(launch_context = launch)]
+            #[launch_bounds(128, 4)]
+            #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
+                x.len() == 640, codes.len() == 122880, scale.len() == 384, error.len() == 384, bounds.len() == 384,
+                kept.len() == 12, chosen.len() == 384, choices.len() == 1,
+            ))]
+            pub fn $name(
+                x: &[u128], codes: &[u128], scale: &[f32], error: &[f32], bias: &[f32], bias_bf16: &[u16],
+                mut bounds: DisjointSlice<u32>, mut kept: DisjointSlice<u32>, mut chosen: DisjointSlice<u32>,
+                mut choices: DisjointSlice<u32>, arrived: &[DeviceAtomicU32],
+            ) {
+                const EARLY: bool = $early;
+                let _ = launch;
+                let thread = thread::threadIdx_x() as usize;
+                let lane = thread % 32;
+                let expert = thread::blockIdx_x() as usize * 4 + thread / 32;
+                let policy = evict_first();
+                wait_for_kernel(EARLY);
+                let (mut sum, mut squares) = (0.0f32, 0.0f32);
+                let mut at = lane;
+                while at < HIDDEN / 16 {
+                    let c = load_16(&codes[expert * (HIDDEN / 16) + at], policy);
+                    let (a, b) = (words(x[at * 2]), words(x[at * 2 + 1]));
+                    sum += (four_products(c[0], [a[0], a[1]]) + four_products(c[1], [a[2], a[3]]))
+                        + (four_products(c[2], [b[0], b[1]]) + four_products(c[3], [b[2], b[3]]));
+                    squares += squares_of(a) + squares_of(b);
+                    at += 32;
+                }
+                let its_norm = norm(total(squares));
+                let sum = total(sum);
+                if lane == 0 {
+                    let bias = either(bias, bias_bf16, expert);
+                    put!(bounds, expert, bounds_of(sum * scale[expert], its_norm, error[expert], bias));
+                }
+                only_the_last!(arrived[0], 96, thread);
+                let rows = 1usize;
+                keep_experts!(bounds, kept, chosen, choices, rows, thread);
+                start_next_kernel(EARLY);
+            }
+        }
+    };
+}
+twins!(bound_row!(bound_row | bound_row_early));
 
 /// `p20d_cert_router_screen_standalone_kernel` (:1311): the bounds for up to `$most` rows, 8 experts to each of 48
 /// blocks. The last block keeps the experts.
 macro_rules! bound_rows {
-    ($name:ident, $most:literal rows, $step:literal x 16, $warps:literal warps, $slots:tt) => {
+    ($(#[$attribute:meta])* $name:ident, early $early:literal, $most:literal rows, $step:literal x 16,
+        $warps:literal warps, $slots:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 3)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
@@ -550,37 +564,42 @@ macro_rules! bound_rows {
             pub fn $name(
                 x: &[u128], codes: &[u128], scale: &[f32], error: &[f32], bias: &[f32], bias_bf16: &[u16],
                 mut bounds: DisjointSlice<u32>, mut kept: DisjointSlice<u32>, mut chosen: DisjointSlice<u32>,
-                mut choices: DisjointSlice<u32>, arrived: &[DeviceAtomicU32], m: u32, early: bool,
+                mut choices: DisjointSlice<u32>, arrived: &[DeviceAtomicU32], m: u32,
             ) {
                 static mut X: SharedArray<u32, { 2 * $most * $step * 8 }, 16> = SharedArray::UNINIT;
                 static mut W: SharedArray<u32, { 2 * 8 * $step * 4 }, 16> = SharedArray::UNINIT;
+                const EARLY: bool = $early;
                 let _ = launch;
                 let (block, thread) = (thread::blockIdx_x() as usize, thread::threadIdx_x() as usize);
                 let m = m as usize;
                 bound_tile!(
                     $most rows, $step x 16, 2 stages [0], $warps warps, $slots, x, codes, scale, error, bias, bias_bf16,
-                    bounds, m, early, block, thread, X, W
+                    bounds, m, EARLY, block, thread, X, W
                 );
                 only_the_last!(arrived[0], 48, thread);
                 keep_experts!(bounds, kept, chosen, choices, m, thread);
-                start_next_kernel(early);
+                start_next_kernel(EARLY);
             }
         }
     };
 }
-bound_rows!(bound_8_rows, 8 rows, 32 x 16, 1 warps, [0 1 2]);
-bound_rows!(bound_16_rows, 16 rows, 32 x 16, 1 warps, [0 1 2 3 4 5]);
-bound_rows!(bound_32_rows, 32 rows, 16 x 16, 2 warps, [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]);
+twins!(bound_rows!(bound_8_rows | bound_8_rows_early, 8 rows, 32 x 16, 1 warps, [0 1 2]));
+twins!(bound_rows!(bound_16_rows | bound_16_rows_early, 16 rows, 32 x 16, 1 warps, [0 1 2 3 4 5]));
+twins!(
+    bound_rows!(bound_32_rows | bound_32_rows_early, 32 rows, 16 x 16, 2 warps, [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15])
+);
 
 /// `p20d_binv_cosched_shared_w1w3_plus_cert_int8_router_kernel` (:795): 48 blocks do what `bound_rows` does, and 144
 /// more multiply for the first two layers of the shared expert, 8 columns to a block. `gate_up` has the two layers'
 /// results, one after another. Who completes 32 columns of both makes the codes.
 macro_rules! bound_and_gate {
-    ($name:ident, $most:literal rows, $step:literal x 16, $stages:literal stages $ahead:tt, $slots:tt) => {
+    ($(#[$attribute:meta])* $name:ident, early $early:literal, $most:literal rows, $step:literal x 16,
+        $stages:literal stages $ahead:tt, $slots:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 4)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
@@ -596,12 +615,13 @@ macro_rules! bound_and_gate {
                 gated: &[DeviceAtomicU32], mut coded: DisjointSlice<u8>, mut scales: DisjointSlice<u8>, plain: &[u128],
                 codes: &[u128], scale: &[f32], error: &[f32], bias: &[f32], bias_bf16: &[u16],
                 mut bounds: DisjointSlice<u32>, mut kept: DisjointSlice<u32>, mut chosen: DisjointSlice<u32>,
-                mut choices: DisjointSlice<u32>, arrived: &[DeviceAtomicU32], m: u32, early: bool,
+                mut choices: DisjointSlice<u32>, arrived: &[DeviceAtomicU32], m: u32,
             ) {
                 static mut X: SharedArray<u32, { $stages * $most * $step * 8 }, 16> = SharedArray::UNINIT;
                 static mut W: SharedArray<u32, { $stages * 8 * $step * 8 }, 16> = SharedArray::UNINIT;
                 static mut X_SCALE: SharedArray<u8, { $stages * $most * $step }> = SharedArray::UNINIT;
                 static mut W_SCALE: SharedArray<u8, { $stages * $step }> = SharedArray::UNINIT;
+                const EARLY: bool = $early;
                 let _ = launch;
                 let (block, thread) = (thread::blockIdx_x() as usize, thread::threadIdx_x() as usize);
                 let m = m as usize;
@@ -609,7 +629,7 @@ macro_rules! bound_and_gate {
                     bound_tile!(
                         $most rows, $step x 16, $stages stages $ahead, 1 warps, $slots, plain, codes, scale, error,
                         bias,
-                        bias_bf16, bounds, m, early, block, thread, X, W
+                        bias_bf16, bounds, m, EARLY, block, thread, X, W
                     );
                     only_the_last!(arrived[0], 48, thread);
                     keep_experts!(bounds, kept, chosen, choices, m, thread);
@@ -618,7 +638,7 @@ macro_rules! bound_and_gate {
                     let column = (block * 8 - EXPERTS) % INNER;
                     let (w, w_scale) = if up { (w3, s3) } else { (w1, s1) };
                     let sums = gate_tile!(
-                        $most rows, $step blocks, $stages stages $ahead, x, x_scale, w, w_scale, column, m, early,
+                        $most rows, $step blocks, $stages stages $ahead, x, x_scale, w, w_scale, column, m, EARLY,
                         thread, X,
                         W, X_SCALE, W_SCALE
                     );
@@ -637,7 +657,7 @@ macro_rules! bound_and_gate {
                     only_the_last!(gated[column / 32], 8, thread);
                     write_gated(&mut gate_up, &mut coded, &mut scales, m, column / 32, thread);
                 }
-                start_next_kernel(early);
+                start_next_kernel(EARLY);
             }
         }
     };
@@ -750,18 +770,20 @@ macro_rules! gate_tile {
         sums
     }};
 }
-bound_and_gate!(bound_and_gate_16, 16 rows, 8 x 16, 3 stages [0 1], [0 1 2 3 4 5]);
-bound_and_gate!(bound_and_gate_8, 8 rows, 16 x 16, 2 stages [0], [0 1 2]);
+twins!(bound_and_gate!(bound_and_gate_16 | bound_and_gate_16_early, 16 rows, 8 x 16, 3 stages [0 1], [0 1 2 3 4 5]));
+twins!(bound_and_gate!(bound_and_gate_8 | bound_and_gate_8_early, 8 rows, 16 x 16, 2 stages [0], [0 1 2]));
 
 /// `p20d_cert_router_rescore_topk6_csr_kernel` (:1529): the scores of up to `$most` rows for the chosen experts, up to
 /// 8 of them to a block of the 48. `$chunk` numbers are in shared memory at a time, in two stages. The last block to
 /// finish picks the experts among those that a row keeps, and lists the pairs.
 macro_rules! rescore {
-    ($name:ident, $most:literal rows, $chunk:literal numbers, $warps:literal warps, $spread:literal) => {
+    ($(#[$attribute:meta])* $name:ident, early $early:literal, $most:literal rows, $chunk:literal numbers,
+        $warps:literal warps, $spread:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -776,7 +798,7 @@ macro_rules! rescore {
                 mut active: DisjointSlice<u32>, mut starts: DisjointSlice<u32>, mut rows: DisjointSlice<u32>,
                 mut listed: DisjointSlice<f32>, mut places: DisjointSlice<u32>, mut slots: DisjointSlice<u8>,
                 mut actives: DisjointSlice<u32>, work: &[DeviceAtomicU32], arrived: &[DeviceAtomicU32], m: u32,
-                bad: &[SystemAtomicU32], early: bool,
+                bad: &[SystemAtomicU32],
             ) {
                 // Lengths in 16 bytes: a chunk, and its room, which has 16 bytes more so that rows don't share a bank.
                 const WIDE: usize = $chunk / 8;
@@ -790,12 +812,13 @@ macro_rules! rescore {
                 static mut COUNT: SharedArray<BlockAtomicU32, EXPERTS> = SharedArray::UNINIT;
                 static mut OF: SharedArray<u16, { $most * PICKS }> = SharedArray::UNINIT;
                 static mut WEIGHT: SharedArray<f32, { $most * PICKS }> = SharedArray::UNINIT;
+                const EARLY: bool = $early;
                 let _ = launch;
                 let (block, thread) = (thread::blockIdx_x() as usize, thread::threadIdx_x() as usize);
                 let (warp, lane) = (thread / 32, thread % 32);
                 let m = m as usize;
                 let (first, last) = (evict_first(), evict_last());
-                wait_for_kernel(early);
+                wait_for_kernel(EARLY);
                 if thread == 0 {
                     unsafe { CHOICES[0] = word_cg(&choices[0]) };
                 }
@@ -999,12 +1022,12 @@ macro_rules! rescore {
                     list_few!(COUNT, OF, WEIGHT, (m * PICKS), thread, active, starts, rows, listed, places, slots,
                         actives);
                 }
-                start_next_kernel(early);
+                start_next_kernel(EARLY);
             }
         }
     };
 }
-rescore!(rescore_row, 1 rows, 1024 numbers, 1 warps, 6);
-rescore!(rescore_8_rows, 8 rows, 512 numbers, 1 warps, 6);
-rescore!(rescore_16_rows, 16 rows, 256 numbers, 1 warps, 12);
-rescore!(rescore_32_rows, 32 rows, 256 numbers, 2 warps, 12);
+twins!(rescore!(rescore_row | rescore_row_early, 1 rows, 1024 numbers, 1 warps, 6));
+twins!(rescore!(rescore_8_rows | rescore_8_rows_early, 8 rows, 512 numbers, 1 warps, 6));
+twins!(rescore!(rescore_16_rows | rescore_16_rows_early, 16 rows, 256 numbers, 1 warps, 12));
+twins!(rescore!(rescore_32_rows | rescore_32_rows_early, 32 rows, 256 numbers, 2 warps, 12));

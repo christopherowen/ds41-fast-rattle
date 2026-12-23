@@ -6,17 +6,17 @@
 //! The weights of the next step are on their way while the tensor cores multiply. A warp loads eight rows of them, 512
 //! or 256 bytes of each at once, so that the memory stays in its open rows.
 
-use crate::each;
 use crate::experts::{Four, Packed, Place, add_four, array_of, eight, gated, row_scales};
 use crate::ring::{Control, Slab, State};
 use crate::span::{Sink, Word};
 use crate::tools::*;
 use crate::wire::{Waves, pause, place_in_four};
+use crate::{each, twins};
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32};
 use cuda_device::wmma::ldmatrix_x4;
 use cuda_device::{
-    DisjointSlice, DynamicSharedArray, SharedArray, cuda_module, fence, kernel, launch_bounds, launch_contract, thread,
-    warp,
+    DisjointSlice, DynamicSharedArray, SharedArray, cuda_module, fence, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread, warp,
 };
 use ds41_common::{HIDDEN, Quad, inverse};
 
@@ -179,13 +179,14 @@ macro_rules! first_parts {
 /// outputs each, that were taken after the first of each block. With `some_of` only the experts listed there have
 /// tasks.
 macro_rules! first {
-    ($(#[$doc:meta])* $name:ident, at least $blocks:literal, $rows:literal rows $subs:tt, $burst:literal blocks a step,
+    ($(#[$attribute:meta])* $name:ident, early $early:literal, at least $blocks:literal, $rows:literal rows $subs:tt,
+        $burst:literal blocks a step,
         $room:ident) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
-            $(#[$doc])*
+            $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
@@ -196,7 +197,7 @@ macro_rules! first {
                 x: &[u128], x_scale: &[u128], rows: &[u32], shares: &[f32], starts: &[u32], active: &[u32],
                 w1: &[&[u128]], s1: &[&[u8]], o1: &[&[u32]], w3: &[&[u128]], s3: &[&[u8]], o3: &[&[u32]],
                 mut codes: DisjointSlice<u8>, mut scales: DisjointSlice<u8>, inner: u32, count: &[u32],
-                taken: &[DeviceAtomicU32], some_of: &[u32], early: bool,
+                taken: &[DeviceAtomicU32], some_of: &[u32],
             ) {
                 const BURST: usize = $burst;
                 const WIDE: usize = 2 * BURST;
@@ -205,12 +206,13 @@ macro_rules! first {
                 static mut ROWS: SharedArray<u32, $rows> = SharedArray::UNINIT;
                 static mut SHARES: SharedArray<f32, $rows> = SharedArray::UNINIT;
                 static mut TASK: SharedArray<u32, 1> = SharedArray::UNINIT;
+                const EARLY: bool = $early;
                 let _ = launch;
                 let (first, last) = (evict_first(), evict_last());
-                wait_for_kernel(early);
+                wait_for_kernel(EARLY);
                 let experts = count[0] as i32;
                 if experts <= 0 {
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let place = Place::here();
@@ -344,26 +346,26 @@ macro_rules! first {
                     thread::sync_threads();
                     task = unsafe { TASK[0] } as usize;
                 }
-                start_next_kernel(early);
+                start_next_kernel(EARLY);
             }
         }
     };
 }
-first!(
-    /// `rt_moe_decode_w1w3_p13c_k32pp_kernel` (:904), up to 8 rows at a time. The original has templates for `early`.
-    first_8, at least 3, 8 rows [0], 32 blocks a step, fixed);
-first!(
+twins!(first!(
+    /// `rt_moe_decode_w1w3_p13c_k32pp_kernel` (:904), up to 8 rows at a time.
+    first_8 | first_8_early, at least 3, 8 rows [0], 32 blocks a step, fixed));
+twins!(first!(
     /// `rt_moe_decode_w1w3_p13c_k32pp_kernel` (:904), up to 16 rows at a time.
-    first_16, at least 3, 16 rows [0], 32 blocks a step, fixed);
+    first_16 | first_16_early, at least 3, 16 rows [0], 32 blocks a step, fixed));
 first!(
     /// `rt_moe_prefill_w1w3_p15m_m32_kernel` (:1228), up to 32 rows at a time, with 48 KiB of dynamic shared memory.
-    first_32, at least 2, 32 rows [0 1], 32 blocks a step, given);
-first!(
+    first_32, early false, at least 2, 32 rows [0 1], 32 blocks a step, given);
+twins!(first!(
     /// `rt_moe_decode_w1w3_p15i_k16seq_kernel` (:583): the same with shorter steps, so that more blocks fit.
-    first_16_short, at least 4, 16 rows [0], 16 blocks a step, fixed);
+    first_16_short | first_16_short_early, at least 4, 16 rows [0], 16 blocks a step, fixed));
 
 #[cuda_module]
-mod burst {
+pub mod burst {
     use super::*;
 
     /// `rt_moe_decode_w1w3_p13c_k16_m8_kernel` (:313): both layers together, up to 8 rows at a time. Without `taken` a
@@ -507,8 +509,7 @@ fn wait_for_turn(turn: &DeviceAtomicU32, slot: u32, shift: u32, mask: u32) {
 
 /// `rt_moe_decode_w2_fast_p13c_kernel` (:1564), and with `$waves` `rt_moe_decode_w2_wormhole_p15o_kernel`
 /// (ds41_wormhole_roce.cuh:345): the last layer of all experts, `$rows` rows at a time, and the rows' sums with the
-/// shared expert's results. `taken` counts the tasks, a tile of 64 columns each. The original has templates for
-/// `early`.
+/// shared expert's results. `taken` counts the tasks, a tile of 64 columns each.
 ///
 /// With `$waves` the sixth result of a row completes the sum, which goes right into the ring's send buffer. The columns
 /// go in four waves, one after another, and whoever completes the last tile of a wave rings for it. With `quarters` a
@@ -517,12 +518,14 @@ fn wait_for_turn(turn: &DeviceAtomicU32, slot: u32, shift: u32, mask: u32) {
 ///
 /// The original can also wait for the shared expert's results by a flag. No launch has one, so that is left out here.
 macro_rules! last {
-    ($name:ident, at least $blocks:literal, inner $inner:literal, room $room:literal, $rows:literal rows $subs:tt,
+    ($(#[$attribute:meta])* $name:ident, early $early:literal, at least $blocks:literal, inner $inner:literal,
+        room $room:literal, $rows:literal rows $subs:tt,
         waves $waves:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
@@ -532,7 +535,7 @@ macro_rules! last {
                 codes: &[u128], scales: &[u8], starts: &[u32], active: &[u32], count: &[u32],
                 w: &[&[u128]], s: &[&[u8]], o: &[&[u32]], mut sums: DisjointSlice<u128>, width: u32,
                 taken: &[DeviceAtomicU32], rows: &[u32], slots: &[u8], shared: &[u128], turns: &[DeviceAtomicU32],
-                early: bool, all: u32, control: &[Control], ring: &[State], waves: &[Waves], slab: &[Word<u8>],
+                all: u32, control: &[Control], ring: &[State], waves: &[Waves], slab: &[Word<u8>],
                 quarters: bool, apart: bool,
             ) {
                 const ROW: usize = $inner / 16;
@@ -544,12 +547,13 @@ macro_rules! last {
                 static mut SLOTS: SharedArray<u8, $rows> = SharedArray::UNINIT;
                 static mut TASK: SharedArray<u32, 1> = SharedArray::UNINIT;
                 static mut COMPLETE: SharedArray<u32, 1> = SharedArray::UNINIT;
+                const EARLY: bool = $early;
                 let _ = launch;
                 let experts = count[0] as i32;
                 let (width, all) = (width as usize, all as usize);
                 if experts <= 0 || $waves && (all == 0 || ring[0].failed.get() != 0) {
-                    wait_for_kernel(early);
-                    start_next_kernel(early);
+                    wait_for_kernel(EARLY);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let (mut slot, mut seq, mut send) = (0, 0, None);
@@ -611,7 +615,7 @@ macro_rules! last {
                             }
                             // The first weights are on their way before the wait.
                             let mut held = ask_columns::<BLOCKS>(w, part * 64, thread, policy);
-                            if early && !waited {
+                            if EARLY && !waited {
                                 wait_for_kernel(true);
                                 waited = true;
                             }
@@ -782,23 +786,23 @@ macro_rules! last {
                     }
                     thread::sync_threads();
                 }
-                if early && !waited {
+                if EARLY && !waited {
                     wait_for_kernel(true);
                 }
-                start_next_kernel(early);
+                start_next_kernel(EARLY);
             }
         }
     };
 }
-last!(last_8, at least 4, inner 576, room 40, 8 rows [0], waves false);
-last!(last_16, at least 4, inner 576, room 40, 16 rows [0], waves false);
-last!(last_32, at least 3, inner 576, room 40, 32 rows [0 1], waves false);
-last!(last_512_8, at least 4, inner 512, room 32, 8 rows [0], waves false);
-last!(last_512_16, at least 4, inner 512, room 32, 16 rows [0], waves false);
-last!(last_512_32, at least 3, inner 512, room 32, 32 rows [0 1], waves false);
-last!(last_8_waves, at least 4, inner 576, room 40, 8 rows [0], waves true);
-last!(last_16_waves, at least 4, inner 576, room 40, 16 rows [0], waves true);
-last!(last_32_waves, at least 3, inner 576, room 40, 32 rows [0 1], waves true);
-last!(last_512_8_waves, at least 4, inner 512, room 32, 8 rows [0], waves true);
-last!(last_512_16_waves, at least 4, inner 512, room 32, 16 rows [0], waves true);
-last!(last_512_32_waves, at least 3, inner 512, room 32, 32 rows [0 1], waves true);
+twins!(last!(last_8 | last_8_early, at least 4, inner 576, room 40, 8 rows [0], waves false));
+twins!(last!(last_16 | last_16_early, at least 4, inner 576, room 40, 16 rows [0], waves false));
+last!(last_32, early false, at least 3, inner 576, room 40, 32 rows [0 1], waves false);
+twins!(last!(last_512_8 | last_512_8_early, at least 4, inner 512, room 32, 8 rows [0], waves false));
+twins!(last!(last_512_16 | last_512_16_early, at least 4, inner 512, room 32, 16 rows [0], waves false));
+last!(last_512_32, early false, at least 3, inner 512, room 32, 32 rows [0 1], waves false);
+twins!(last!(last_8_waves | last_8_waves_early, at least 4, inner 576, room 40, 8 rows [0], waves true));
+twins!(last!(last_16_waves | last_16_waves_early, at least 4, inner 576, room 40, 16 rows [0], waves true));
+last!(last_32_waves, early false, at least 3, inner 576, room 40, 32 rows [0 1], waves true);
+twins!(last!(last_512_8_waves | last_512_8_waves_early, at least 4, inner 512, room 32, 8 rows [0], waves true));
+twins!(last!(last_512_16_waves | last_512_16_waves_early, at least 4, inner 512, room 32, 16 rows [0], waves true));
+last!(last_512_32_waves, early false, at least 3, inner 512, room 32, 32 rows [0 1], waves true);

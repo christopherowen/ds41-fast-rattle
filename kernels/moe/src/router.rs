@@ -14,7 +14,7 @@ use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32, DeviceAtomicU
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::{HIDDEN, put};
+use ds41_common::{Grid, HIDDEN, put};
 
 /// The id for a pick that found no expert.
 const NONE: u32 = 1 << 29;
@@ -340,7 +340,7 @@ macro_rules! scores_of {
 }
 
 #[cuda_module]
-mod router {
+pub mod router {
     use super::*;
 
     /// `rt_router_scores_kernel` (12_moe_router_csr.cuh:6): the root of the softplus of each expert's sum of products,
@@ -349,7 +349,8 @@ mod router {
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (scores.len() == m * experts))]
     pub fn score_experts(
-        x: &[u16], gate: &[f32], gate_bf16: &[u16], mut scores: DisjointSlice<f32>, m: u32, experts: u32, width: u32,
+        x: &[u16], gate: &[f32], gate_bf16: &[u16], mut scores: DisjointSlice<f32, Grid>, m: u32, experts: u32,
+        width: u32,
     ) {
         let _ = launch;
         let (m, experts, width) = (m as usize, experts as usize, width as usize);
@@ -654,7 +655,7 @@ mod router {
 macro_rules! route {
     ($name:ident, $most:literal, $exact:literal, $rows:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -664,10 +665,13 @@ macro_rules! route {
                 weights.len() == 6 * m, active.len() == 384, starts.len() == 385,
             ))]
             pub fn $name(
-                x: &[u128], gate: &[u128], bias: &[f32], bias_bf16: &[u16], mut scores: DisjointSlice<f32>,
-                mut ids: DisjointSlice<u32>, mut weights: DisjointSlice<f32>, mut active: DisjointSlice<u32>,
-                mut starts: DisjointSlice<u32>, mut rows: DisjointSlice<u32>, mut listed: DisjointSlice<f32>,
-                mut places: DisjointSlice<u32>, mut slots: DisjointSlice<u8>, mut actives: DisjointSlice<u32>,
+                x: &[u128], gate: &[u128], bias: &[f32], bias_bf16: &[u16], mut scores: DisjointSlice<f32, Grid>,
+                mut ids: DisjointSlice<u32, Grid>, mut weights: DisjointSlice<f32, Grid>,
+                mut active: DisjointSlice<u32, Grid>,
+                mut starts: DisjointSlice<u32, Grid>, mut rows: DisjointSlice<u32, Grid>,
+                mut listed: DisjointSlice<f32, Grid>,
+                mut places: DisjointSlice<u32, Grid>, mut slots: DisjointSlice<u8, Grid>,
+                mut actives: DisjointSlice<u32, Grid>,
                 work: &[DeviceAtomicU32], m: u32, bad: &[SystemAtomicU32],
             ) {
                 const ROW: usize = HIDDEN / 8;

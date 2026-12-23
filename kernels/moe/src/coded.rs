@@ -1,8 +1,9 @@
 //! Dense layers with e4m3 on both sides. 32 elements of a row share a ue8m0 scale, and 32 rows of the weights share
 //! theirs. The paths and lines are those of ds41-fast's src/runtime.
 //!
-//! A row is counted in these blocks of 32. A launch may multiply several groups at once, one for each `blockIdx.z`:
-//! `x_group` blocks on in a row of `x`, `w_group` rows on in `w`, and `y_group` elements on in a row of the result.
+//! A row is counted in these blocks of 32. A launch may multiply several groups at once, which have a grid
+//! of blocks each, one below the other: `x_group` blocks on in a row of `x`, `w_group` rows on in `w`, and `y_group`
+//! elements on in a row of the result.
 //! Every launch has a multiple of 32 columns and 64 inner elements, so the parts of the C++ for others are left out.
 
 // A variant of a macro need not use all that the macro has.
@@ -11,14 +12,14 @@
 use crate::linear::total;
 use crate::tools::{
     code, copy_16, evict_first, evict_last, load_16, mma_codes, of_codes, of_scale, scale_for, store_16, store_16_cg,
-    words,
+    tile_and_group, words,
 };
 use crate::{ask, each};
 use cuda_device::async_copy::{cp_async_cg_16, cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp, wmma,
 };
-use ds41_common::{inverse, put};
+use ds41_common::{Grid, inverse, put};
 
 /// A result as it goes to memory.
 macro_rules! store {
@@ -67,7 +68,7 @@ fn dot_sixteen(x: [u32; 4], w: [u32; 4]) -> f32 {
 macro_rules! one {
     ($name:ident, $out:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -75,7 +76,8 @@ macro_rules! one {
                                         x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(), y.len() == m * n,
                                     ))]
             pub fn $name(
-                x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], mut y: DisjointSlice<$out>, m: u32, n: u32,
+                x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], mut y: DisjointSlice<$out, Grid>, m: u32,
+                n: u32,
                 k: u32, w_row: u32, w_column: u32, w_columns: u32,
             ) {
                 let _ = launch;
@@ -115,21 +117,22 @@ one!(coded_one_bf16, u16);
 macro_rules! column {
     ($name:ident, $out:tt, $most:literal, $rows:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
-            #[launch_contract(domain = 3, coordinates = u32, block = (32, 4, 1), requires = (
+            #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
                 x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(),
             ))]
             pub fn $name(
-                x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], mut y: DisjointSlice<$out>, m: u32, n: u32,
+                x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], mut y: DisjointSlice<$out, Grid>, m: u32,
+                n: u32,
                 k: u32, w_row: u32, w_column: u32, w_columns: u32, x_stride: u32, x_group: u32, y_stride: u32,
                 y_group: u32, w_group: u32,
             ) {
                 let _ = launch;
                 let (m, n, k) = (m as usize, n as usize, k as usize);
-                let group = thread::blockIdx_z() as usize;
+                let group = thread::blockIdx_y() as usize;
                 let column = thread::blockIdx_x() as usize * 4 + thread::threadIdx_y() as usize;
                 if column >= n {
                     return;
@@ -192,16 +195,17 @@ macro_rules! pair {
 macro_rules! small {
     ($name:ident, $out:tt, $columns:literal, $across:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 4)]
-            #[launch_contract(domain = 3, coordinates = u32, block = (128, 1, 1), requires = (
+            #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
                 x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(),
             ))]
             pub fn $name(
-                x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], mut y: DisjointSlice<$out>, m: u32, n: u32,
+                x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], mut y: DisjointSlice<$out, Grid>, m: u32,
+                n: u32,
                 k: u32, w_row: u32, w_column: u32, w_columns: u32, x_stride: u32, x_group: u32, y_stride: u32,
                 y_group: u32, w_group: u32,
             ) {
@@ -212,8 +216,8 @@ macro_rules! small {
                 let _ = launch;
                 let (m, n) = (m as usize, n as usize);
                 let (x_stride, w_columns) = (x_stride as usize, w_columns as usize);
-                let group = thread::blockIdx_z() as usize;
-                let first_row = thread::blockIdx_y() as usize * 16;
+                let (tile, group) = tile_and_group(m.div_ceil(16));
+                let first_row = tile * 16;
                 let first_column = thread::blockIdx_x() as usize * $columns;
                 let thread = thread::threadIdx_x() as usize;
                 let (warp, lane) = (thread / 32, thread % 32);
@@ -476,16 +480,17 @@ macro_rules! tiled {
         ($($out:ident: $type:tt),*), ($($more:ident: $more_type:tt),*)
     ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
-            #[launch_contract(domain = 3, coordinates = u32, block = (256, 1, 1), requires = (
+            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
                 x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(),
             ))]
             pub fn $name(
-                x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], $(mut $out: DisjointSlice<$type>,)* m: u32,
+                x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8],
+                $(mut $out: DisjointSlice<$type, Grid>,)* m: u32,
                 n: u32,
                 k: u32, w_row: u32, w_column: u32, w_columns: u32, x_stride: u32, x_group: u32, y_stride: u32,
                 y_group: u32, w_group: u32, $($more: $more_type),*
@@ -497,13 +502,14 @@ macro_rules! tiled {
                 let _ = launch;
                 let (m, n) = (m as usize, n as usize);
                 let (x_stride, w_columns) = (x_stride as usize, w_columns as usize);
-                let group = thread::blockIdx_z() as usize;
+                let tiles = m.div_ceil($rows);
+                let (tile, group) = tile_and_group(tiles);
 
                 // The blocks go down 8 rows of tiles before they go to the right.
                 let across = thread::gridDim_x() as usize;
-                let block = thread::blockIdx_y() as usize * across + thread::blockIdx_x() as usize;
+                let block = tile * across + thread::blockIdx_x() as usize;
                 let band = block / (8 * across);
-                let high = (thread::gridDim_y() as usize - band * 8).min(8);
+                let high = (tiles - band * 8).min(8);
                 let rest = block - band * 8 * across;
                 let first_row = (band * 8 + rest % high) * $rows;
                 let first_column = rest / high * $columns;
@@ -643,16 +649,17 @@ macro_rules! decode {
         $layers:ident, $keep:ident, ($($out:ident: $type:tt),*), ($($more:ident: $more_type:tt),*; $($count:ident),*)
     ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $blocks)]
-            #[launch_contract(domain = 3, coordinates = u32, block = ($threads, 1, 1), requires = (
+            #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
                 x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(),
             ))]
             pub fn $name(
-                x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], $(mut $out: DisjointSlice<$type>,)* m: u32,
+                x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8],
+                $(mut $out: DisjointSlice<$type, Grid>,)* m: u32,
                 n: u32,
                 k: u32, w_row: u32, w_column: u32, w_columns: u32, x_stride: u32, x_group: u32, y_stride: u32,
                 y_group: u32, w_group: u32, $($more: &$more_type,)* $($count: u32),*
@@ -670,12 +677,12 @@ macro_rules! decode {
                 let _ = launch;
                 let (m, mut n, k) = (m as usize, n as usize, k as usize);
                 let (x_stride, w_columns, mut stride) = (x_stride as usize, w_columns as usize, y_stride as usize);
-                let group = thread::blockIdx_z() as usize;
-                let first_row = thread::blockIdx_y() as usize * ROWS;
+                let (tile, group) = tile_and_group(m.div_ceil(ROWS));
+                let first_row = tile * ROWS;
                 let mut first_column = thread::blockIdx_x() as usize * COLUMNS;
                 decode!(@choose $layers, first_column, n, stride, w, w_scale, ($($out),*), ($($more),*; $($count),*));
-                let rows = m.saturating_sub(first_row).min(ROWS);
-                if rows == 0 || first_column >= n {
+                let rows = (m - first_row).min(ROWS);
+                if first_column >= n {
                     return;
                 }
                 let thread = thread::threadIdx_x() as usize;

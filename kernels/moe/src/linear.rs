@@ -11,7 +11,7 @@ use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all, cp_async
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp, wmma,
 };
-use ds41_common::{HIDDEN, put};
+use ds41_common::{Grid, HIDDEN, put};
 
 /// 16 bytes at a time in a row.
 const ROW: usize = HIDDEN / 8;
@@ -101,7 +101,7 @@ macro_rules! multiply {
     ($name:ident, $kind:ident, $out:tt, $threads:tt, $rows:literal x $columns:literal, warps $wide:literal,
         $down:tt x $across:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -109,7 +109,7 @@ macro_rules! multiply {
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
                 x.len() == 640 * m, w.len() == 640 * n, y.len() == m * n,
             ))]
-            pub fn $name(x: &[u128], w: &[u128], mut y: DisjointSlice<$out>, m: u32, n: u32, scale: f32) {
+            pub fn $name(x: &[u128], w: &[u128], mut y: DisjointSlice<$out, Grid>, m: u32, n: u32, scale: f32) {
                 static mut X: SharedArray<u32, { 40 * $rows }, 16> = SharedArray::UNINIT;
                 static mut W: SharedArray<u32, { 40 * $columns }, 16> = SharedArray::UNINIT;
                 let _ = launch;
@@ -221,7 +221,7 @@ pub fn total(mut sum: f32) -> f32 {
 macro_rules! column {
     ($name:ident, $kind:ident, $out:tt, $most:literal, $exact:literal, $rows:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -229,7 +229,7 @@ macro_rules! column {
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
                 x.len() == 640 * m, w.len() == 640 * n, y.len() == m * n,
             ))]
-            pub fn $name(x: &[u128], w: &[u128], mut y: DisjointSlice<$out>, m: u32, n: u32, scale: f32) {
+            pub fn $name(x: &[u128], w: &[u128], mut y: DisjointSlice<$out, Grid>, m: u32, n: u32, scale: f32) {
                 let _ = launch;
                 let (m, n) = (m as usize, n as usize);
                 let column = thread::blockIdx_x() as usize * 4 + thread::threadIdx_y() as usize;
@@ -281,15 +281,15 @@ column!(linear_8_rows_chance, chance, f32, 8, false, [0 1 2 3 4 5 6 7]);
 macro_rules! any {
     ($name:ident, $out:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-                                        x.len() == 640 * m, y.len() == m * n,
-                                    ))]
+                                                x.len() == 640 * m, y.len() == m * n,
+                                            ))]
             pub fn $name(
-                x: &[u128], w: &[u128], w_f32: &[f32], mut y: DisjointSlice<$out>, m: u32, n: u32, scale: f32,
+                x: &[u128], w: &[u128], w_f32: &[f32], mut y: DisjointSlice<$out, Grid>, m: u32, n: u32, scale: f32,
             ) {
                 let _ = launch;
                 let (m, n) = (m as usize, n as usize);
@@ -331,7 +331,7 @@ any!(linear_any_bf16, u16);
 macro_rules! decode {
     ($name:ident, $kind:ident, $out:tt, $threads:literal at $blocks:literal, $rows:literal, $step:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -339,7 +339,7 @@ macro_rules! decode {
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
                 x.len() == 640 * m, w.len() == 640 * n, y.len() == m * n,
             ))]
-            pub fn $name(x: &[u128], w: &[u128], mut y: DisjointSlice<$out>, m: u32, n: u32, scale: f32) {
+            pub fn $name(x: &[u128], w: &[u128], mut y: DisjointSlice<$out, Grid>, m: u32, n: u32, scale: f32) {
                 const WIDE: usize = $step * 2;
                 const STEPS: usize = HIDDEN / 16 / $step;
                 static mut X: SharedArray<u32, { 2 * $rows * $step * 8 }, 16> = SharedArray::UNINIT;

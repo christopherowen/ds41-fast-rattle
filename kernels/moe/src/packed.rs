@@ -6,22 +6,22 @@
 //! groups of panels, whose first words among the `extra` ones are in `starts`. If the panels are `paired`, two of them
 //! have their words side by side, so that one load gets both. `kind` says how the scales are stored.
 
-use crate::each;
 use crate::linear::{add_eight, total};
 use crate::ring::{Control, State};
 use crate::span::Word;
 use crate::tools::{words as four_words, *};
 use crate::wire::{Out, Waves};
+use crate::{each, twins};
 use cuda_device::async_copy::{
     cp_async_ca_16, cp_async_cg_16, cp_async_commit_group, cp_async_wait_all, cp_async_wait_group,
 };
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32};
 use cuda_device::wmma::ldmatrix_x4;
 use cuda_device::{
-    DisjointSlice, DynamicSharedArray, SharedArray, convert, cuda_module, fence, kernel, launch_bounds,
-    launch_contract, thread, warp,
+    DisjointSlice, DynamicSharedArray, SharedArray, SpaceLayout, convert, cuda_module, fence, kernel, launch_bounds,
+    launch_contract, programmatic_dependent_launch, thread, warp,
 };
-use ds41_common::{HIDDEN, inverse, put};
+use ds41_common::{Grid, HIDDEN, inverse, put};
 
 /// The words of a panel, and where its exponents' bits begin.
 const PANEL: usize = 96;
@@ -456,9 +456,9 @@ impl Turn<'_> {
 
     /// Writes a lane's four results: `store_tile16_rope_bf16`.
     #[inline(always)]
-    pub fn write<const EIGHT: bool>(
-        &self, y: &mut DisjointSlice<u32>, sums: [f32; 4], first_row: usize, rows: usize, column: usize, stride: usize,
-        skip: usize, g: usize,
+    pub fn write<const EIGHT: bool, Space: SpaceLayout>(
+        &self, y: &mut DisjointSlice<u32, Space>, sums: [f32; 4], first_row: usize, rows: usize, column: usize,
+        stride: usize, skip: usize, g: usize,
     ) {
         let place = column & (self.head - 1);
         let turns = place >= self.head - 64;
@@ -483,7 +483,7 @@ pub fn flag_when_all_done(arrived: &[DeviceAtomicU32], flag: &[DeviceAtomicU32],
     thread::sync_threads();
     fence::threadfence();
     if thread == 0 {
-        let blocks = thread::gridDim_x() * thread::gridDim_y() * thread::gridDim_z();
+        let blocks = thread::gridDim_x() * thread::gridDim_y();
         if arrived[0].fetch_add(1, AcqRel) + 1 == blocks {
             arrived[0].store(0, Relaxed);
             flag[0].store(1, Release);
@@ -528,41 +528,40 @@ macro_rules! pairs {
 /// `z2b_mxfp8_decode_seq16_kernel` (ds41_z2b_mxfp8_cuda.cuh:822): a warp multiplies up to 16 rows, or 8, with eight
 /// outputs. `room` words of shared memory take the extra exponents, 648 or 1608 as the row with the most of them needs.
 /// With `turning` it is 256 words, which take one group after another. The fast ones want paired panels of an even
-/// number, scales for 32 x 32 weights, and no `turning`. The original has templates for `bf16`, `early`, `room` and
-/// `paired`.
+/// number, scales for 32 x 32 weights, and no `turning`. The original has templates for `bf16`, `room` and `paired`.
 macro_rules! few {
-    ($name:ident, $shape:ident, eight $eight:literal) => {
+    ($(#[$attribute:meta])* $name:ident, early $early:literal, $shape:ident, eight $eight:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(32, 16)]
-            #[launch_contract(domain = 3, coordinates = u32, block = (32, 1, 1))]
+            #[launch_contract(domain = 2, coordinates = u32, block = (32, 1, 1))]
             pub fn $name(
                 x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
-                frequent: u32, k: u32, kind: u32, paired: bool, mut y: DisjointSlice<u32>, bf16: bool, m: u32, n: u32,
-                x_stride: u32, x_group: u32, y_stride: u32, y_group: u32, room: u32, turning: bool, early: bool,
+                frequent: u32, k: u32, kind: u32, paired: bool, mut y: DisjointSlice<u32, Grid>, bf16: bool, m: u32,
+                n: u32,
+                x_stride: u32, x_group: u32, y_stride: u32, y_group: u32, room: u32, turning: bool,
                 control: &[Control], ring: &[State], waves: &[Waves], slab: &[Word<u8>], layout: u32, op: u32,
                 flags: u32,
                 direct: bool,
             ) {
+                const EARLY: bool = $early;
                 let _ = launch;
                 let w = Weights { panels, extra, starts, bases, scales, frequent, count: k as usize / 64, kind,
                     paired };
                 let out = Out::new(control, ring, waves, slab, layout, op, flags, direct);
                 let (m, n, room) = (m as usize, n as usize, room as usize);
                 let (x_stride, y_stride) = (x_stride as usize, y_stride as usize);
-                let of_group = thread::blockIdx_z() as usize;
-                let first_row = thread::blockIdx_y() as usize * 16;
+                let (tile, of_group) = tile_and_group(m.div_ceil(16));
+                let first_row = tile * 16;
                 let column = thread::blockIdx_x() as usize * 8;
                 let thread = thread::threadIdx_x() as usize;
-                if first_row >= m || column >= n {
-                    wait_for_kernel(early);
-                    if first_row >= m && (column < n || direct) {
-                        out.done(column, m, y_stride, thread);
-                    }
-                    start_next_kernel(early);
+                if column >= n {
+                    wait_for_kernel(EARLY);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let rows = (m - first_row).min(16);
@@ -585,7 +584,7 @@ macro_rules! few {
                     if 2 < w.count {
                         more = w.load::<$shape>(first, 2, w.count, thread, policy);
                     }
-                    wait_for_kernel(early);
+                    wait_for_kernel(EARLY);
                     words.join();
                     let jump = Jumps::new(w.count, of);
                     pairs!(w $shape at first, [some more], words, now, thread, policy, 0, w.count,
@@ -605,7 +604,7 @@ macro_rules! few {
                             }
                             let mut words = Extra::begin(extra, shared, room, start, end, thread, policy);
                             if !waited {
-                                wait_for_kernel(early);
+                                wait_for_kernel(EARLY);
                                 waited = true;
                             }
                             now = 0;
@@ -615,30 +614,30 @@ macro_rules! few {
                         which += 1;
                     }
                     if !waited {
-                        wait_for_kernel(early);
+                        wait_for_kernel(EARLY);
                     }
                 }
 
                 if !out.counts() {
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                 }
                 if !bf16 {
                     out.wait();
                 }
-                out.write::<$eight>(&mut y, bf16, sums, first_row, rows, m, column + thread % 4 * 2, y_stride,
+                out.write::<$eight, _>(&mut y, bf16, sums, first_row, rows, m, column + thread % 4 * 2, y_stride,
                     of_group * y_group as usize, thread / 4);
                 if out.counts() {
                     out.done(column, m, y_stride, thread);
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                 }
             }
         }
     };
 }
-few!(few_8, EVEN, eight true);
-few!(few_16, EVEN, eight false);
-few!(few_8_any, ANY, eight true);
-few!(few_16_any, ANY, eight false);
+twins!(few!(few_8 | few_8_early, EVEN, eight true));
+twins!(few!(few_16 | few_16_early, EVEN, eight false));
+twins!(few!(few_8_any | few_8_any_early, ANY, eight true));
+twins!(few!(few_16_any | few_16_any_early, ANY, eight false));
 
 /// Where the extra exponents of a row's second to fourth group of panels begin, in bits.
 #[derive(Clone, Copy)]
@@ -888,49 +887,44 @@ fn to_codes(words: [u32; 2], mask: u32) -> (u32, u32) {
 /// (:1518): each warp multiplies the block's rows with eight outputs. `room` and `turning` are as for `few`. The
 /// results are f32 or bf16. With `positions` pairs of bf16 are turned by their angles, in heads of `head`. `codes` and
 /// `code_scales` get e4m3 codes instead of `y`, if there are four warps. The original has templates for `bf16`,
-/// `early`, `room`, `paired`, and for whether pairs turn and how long a head is. It has a template for `turning` even
+/// `room`, `paired`, and for whether pairs turn and how long a head is. It has a template for `turning` even
 /// if the weights are of the even shape.
 macro_rules! many {
-    ($name:ident, $rows:literal rows, $tiles:literal tiles, $warps:literal warps,
+    ($(#[$attribute:meta])* $name:ident, early $early:literal, $rows:literal rows, $tiles:literal tiles,
+        $warps:literal warps,
         $threads:literal threads at $blocks:literal,
         $shape:ident) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $blocks)]
-            #[launch_contract(domain = 3, coordinates = u32, block = ($threads, 1, 1))]
+            #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
-                frequent: u32, k: u32, kind: u32, paired: bool, mut y: DisjointSlice<u32>, bf16: bool, m: u32, n: u32,
-                x_stride: u32, x_group: u32, y_stride: u32, y_group: u32, room: u32, turning: bool, early: bool,
+                frequent: u32, k: u32, kind: u32, paired: bool, mut y: DisjointSlice<u32, Grid>, bf16: bool, m: u32,
+                n: u32,
+                x_stride: u32, x_group: u32, y_stride: u32, y_group: u32, room: u32, turning: bool,
                 control: &[Control], ring: &[State], waves: &[Waves], slab: &[Word<u8>], layout: u32, op: u32,
                 flags: u32,
-                direct: bool, positions: &[i32], frequencies: &[f32], head: u32, mut codes: DisjointSlice<u32>,
-                mut code_scales: DisjointSlice<u8>, arrived: &[DeviceAtomicU32], flag: &[DeviceAtomicU32],
+                direct: bool, positions: &[i32], frequencies: &[f32], head: u32, mut codes: DisjointSlice<u32, Grid>,
+                mut code_scales: DisjointSlice<u8, Grid>, arrived: &[DeviceAtomicU32], flag: &[DeviceAtomicU32],
             ) {
                 static mut STAGES: SharedArray<u32, { 2 * $rows * 32 }, 16> = SharedArray::UNINIT;
                 static mut SCALES: SharedArray<u8, { 2 * $rows * 4 }, 4> = SharedArray::UNINIT;
+                const EARLY: bool = $early;
                 let _ = launch;
                 let w = Weights { panels, extra, starts, bases, scales, frequent, count: k as usize / 64, kind,
                     paired };
                 let out = Out::new(control, ring, waves, slab, layout, op, flags, direct);
                 let (m, n, room) = (m as usize, n as usize, room as usize);
                 let (x_stride, y_stride) = (x_stride as usize, y_stride as usize);
-                let of_group = thread::blockIdx_z() as usize;
-                let first_row = thread::blockIdx_y() as usize * $rows;
+                let (tile, of_group) = tile_and_group(m.div_ceil($rows));
+                let first_row = tile * $rows;
                 let first_column = thread::blockIdx_x() as usize * $warps * 8;
                 let thread = thread::threadIdx_x() as usize;
-                if first_row >= m {
-                    wait_for_kernel(early);
-                    if first_column < n || direct {
-                        out.done(first_column, m, y_stride, thread);
-                    }
-                    flag_when_all_done(arrived, flag, thread);
-                    start_next_kernel(early);
-                    return;
-                }
                 let count = (m - first_row).min($rows);
                 let (warp, lane) = (thread / 32, thread % 32);
                 let column = first_column + warp * 8;
@@ -942,12 +936,12 @@ macro_rules! many {
                 let shared = unsafe { DynamicSharedArray::<u32, 16>::get().add(warp * room) };
                 let stages = unsafe { Stages::<$rows, $threads> { x: &raw mut STAGES[0], scales: &raw mut SCALES[0] } };
                 let sums = stages
-                    .multiply::<$tiles, $shape>(&w, &rows, shared, room, output, there, turning, early, thread);
+                    .multiply::<$tiles, $shape>(&w, &rows, shared, room, output, there, turning, EARLY, thread);
 
                 let skip = of_group * y_group as usize;
                 let flagged = !arrived.is_empty() && !flag.is_empty();
                 if !out.counts() && !flagged {
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                 }
                 if !bf16 {
                     out.wait();
@@ -983,7 +977,7 @@ macro_rules! many {
                     }
                     flag_when_all_done(arrived, flag, thread);
                     if flagged && !out.counts() {
-                        start_next_kernel(early);
+                        start_next_kernel(EARLY);
                     }
                     return;
                 }
@@ -997,9 +991,10 @@ macro_rules! many {
                             let left = m.saturating_sub(first).min(16);
                             const EIGHT: bool = $rows == 8;
                             if turns {
-                                turn.write::<EIGHT>(&mut y, sums[T], first, left, at, y_stride, skip, lane / 4);
+                                turn.write::<EIGHT, _>(&mut y, sums[T], first, left, at, y_stride, skip, lane / 4);
                             } else {
-                                out.write::<EIGHT>(&mut y, bf16, sums[T], first, left, m, at, y_stride, skip, lane / 4);
+                                out.write::<EIGHT, _>(&mut y, bf16, sums[T], first, left, m, at, y_stride, skip,
+                                    lane / 4);
                             }
                         }
                     });
@@ -1009,76 +1004,79 @@ macro_rules! many {
                 }
                 flag_when_all_done(arrived, flag, thread);
                 if out.counts() || flagged {
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                 }
             }
         }
     };
 }
-many!(many_16, 16 rows, 1 tiles, 4 warps, 128 threads at 2, EVEN);
-many!(many_32, 32 rows, 2 tiles, 4 warps, 128 threads at 2, EVEN);
-many!(many_48, 48 rows, 3 tiles, 4 warps, 128 threads at 2, EVEN);
-many!(many_16_any, 16 rows, 1 tiles, 4 warps, 128 threads at 2, ANY);
-many!(many_32_any, 32 rows, 2 tiles, 4 warps, 128 threads at 2, ANY);
-many!(many_48_any, 48 rows, 3 tiles, 4 warps, 128 threads at 2, ANY);
-many!(many_16x16, 16 rows, 1 tiles, 2 warps, 64 threads at 8, EVEN);
-many!(many_32x16, 32 rows, 2 tiles, 2 warps, 64 threads at 8, EVEN);
-many!(many_48x16, 48 rows, 3 tiles, 2 warps, 64 threads at 8, EVEN);
-many!(many_64x16, 64 rows, 4 tiles, 2 warps, 64 threads at 8, EVEN);
-many!(many_16x16_any, 16 rows, 1 tiles, 2 warps, 64 threads at 8, ANY);
-many!(many_32x16_any, 32 rows, 2 tiles, 2 warps, 64 threads at 8, ANY);
-many!(many_48x16_any, 48 rows, 3 tiles, 2 warps, 64 threads at 8, ANY);
-many!(many_64x16_any, 64 rows, 4 tiles, 2 warps, 64 threads at 8, ANY);
-many!(many_32x8, 32 rows, 2 tiles, 1 warps, 32 threads at 8, EVEN);
-many!(many_48x8, 48 rows, 3 tiles, 1 warps, 32 threads at 8, EVEN);
-many!(many_64x8, 64 rows, 4 tiles, 1 warps, 32 threads at 8, EVEN);
-many!(many_32x8_any, 32 rows, 2 tiles, 1 warps, 32 threads at 8, ANY);
-many!(many_48x8_any, 48 rows, 3 tiles, 1 warps, 32 threads at 8, ANY);
-many!(many_64x8_any, 64 rows, 4 tiles, 1 warps, 32 threads at 8, ANY);
-many!(tide_16, 16 rows, 1 tiles, 4 warps, 128 threads at 4, EVEN);
-many!(tide_16_odd, 16 rows, 1 tiles, 4 warps, 128 threads at 4, ODD);
-many!(tide_8, 8 rows, 1 tiles, 4 warps, 128 threads at 4, EVEN);
-many!(tide_8_odd, 8 rows, 1 tiles, 4 warps, 128 threads at 4, ODD);
-many!(tide_8_dense, 8 rows, 1 tiles, 4 warps, 128 threads at 6, EVEN);
-many!(tide_8_odd_dense, 8 rows, 1 tiles, 4 warps, 128 threads at 6, ODD);
+twins!(many!(many_16 | many_16_early, 16 rows, 1 tiles, 4 warps, 128 threads at 2, EVEN));
+many!(many_32, early false, 32 rows, 2 tiles, 4 warps, 128 threads at 2, EVEN);
+many!(many_48, early false, 48 rows, 3 tiles, 4 warps, 128 threads at 2, EVEN);
+twins!(many!(many_16_any | many_16_any_early, 16 rows, 1 tiles, 4 warps, 128 threads at 2, ANY));
+many!(many_32_any, early false, 32 rows, 2 tiles, 4 warps, 128 threads at 2, ANY);
+many!(many_48_any, early false, 48 rows, 3 tiles, 4 warps, 128 threads at 2, ANY);
+many!(many_16x16, early false, 16 rows, 1 tiles, 2 warps, 64 threads at 8, EVEN);
+many!(many_32x16, early false, 32 rows, 2 tiles, 2 warps, 64 threads at 8, EVEN);
+many!(many_48x16, early false, 48 rows, 3 tiles, 2 warps, 64 threads at 8, EVEN);
+many!(many_64x16, early false, 64 rows, 4 tiles, 2 warps, 64 threads at 8, EVEN);
+many!(many_16x16_any, early false, 16 rows, 1 tiles, 2 warps, 64 threads at 8, ANY);
+many!(many_32x16_any, early false, 32 rows, 2 tiles, 2 warps, 64 threads at 8, ANY);
+many!(many_48x16_any, early false, 48 rows, 3 tiles, 2 warps, 64 threads at 8, ANY);
+many!(many_64x16_any, early false, 64 rows, 4 tiles, 2 warps, 64 threads at 8, ANY);
+many!(many_32x8, early false, 32 rows, 2 tiles, 1 warps, 32 threads at 8, EVEN);
+many!(many_48x8, early false, 48 rows, 3 tiles, 1 warps, 32 threads at 8, EVEN);
+many!(many_64x8, early false, 64 rows, 4 tiles, 1 warps, 32 threads at 8, EVEN);
+many!(many_32x8_any, early false, 32 rows, 2 tiles, 1 warps, 32 threads at 8, ANY);
+many!(many_48x8_any, early false, 48 rows, 3 tiles, 1 warps, 32 threads at 8, ANY);
+many!(many_64x8_any, early false, 64 rows, 4 tiles, 1 warps, 32 threads at 8, ANY);
+twins!(many!(tide_16 | tide_16_early, 16 rows, 1 tiles, 4 warps, 128 threads at 4, EVEN));
+twins!(many!(tide_16_odd | tide_16_odd_early, 16 rows, 1 tiles, 4 warps, 128 threads at 4, ODD));
+twins!(many!(tide_8 | tide_8_early, 8 rows, 1 tiles, 4 warps, 128 threads at 4, EVEN));
+twins!(many!(tide_8_odd | tide_8_odd_early, 8 rows, 1 tiles, 4 warps, 128 threads at 4, ODD));
+twins!(many!(tide_8_dense | tide_8_dense_early, 8 rows, 1 tiles, 4 warps, 128 threads at 6, EVEN));
+twins!(many!(tide_8_odd_dense | tide_8_odd_dense_early, 8 rows, 1 tiles, 4 warps, 128 threads at 6, ODD));
 
 /// `z2b_mxfp8_decode_coop4_kernel` (ds41_z2b_mxfp8_cuda.cuh:1007): four warps unpack a group of panels each. The first
 /// one also multiplies: its own group at once, and then those of the others, who leave their weights in shared memory.
-/// That has room for `room` panels of each. The original has templates for `bf16`, `early` and `paired`.
+/// That has room for `room` panels of each. The original has templates for `bf16` and `paired`.
 macro_rules! together {
-    ($name:ident, $shape:ident, eight $eight:literal) => {
+    ($(#[$attribute:meta])* $name:ident, early $early:literal, $shape:ident, eight $eight:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 2)]
-            #[launch_contract(domain = 3, coordinates = u32, block = (128, 1, 1))]
+            #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1))]
             pub fn $name(
                 x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
-                frequent: u32, k: u32, kind: u32, paired: bool, mut y: DisjointSlice<u32>, bf16: bool, m: u32, n: u32,
-                x_stride: u32, x_group: u32, y_stride: u32, y_group: u32, room: u32, early: bool, control: &[Control],
+                frequent: u32, k: u32, kind: u32, paired: bool, mut y: DisjointSlice<u32, Grid>, bf16: bool, m: u32,
+                n: u32,
+                x_stride: u32, x_group: u32, y_stride: u32, y_group: u32, room: u32, control: &[Control],
                 ring: &[State], waves: &[Waves], slab: &[Word<u8>], layout: u32, op: u32, flags: u32, direct: bool,
             ) {
                 const WORDS: usize = 456;
                 static mut EXTRA: SharedArray<u32, 1824, 16> = SharedArray::UNINIT;
                 const _: () = assert!(4 * WORDS == 1824);
+                const EARLY: bool = $early;
                 let _ = launch;
                 let w = Weights { panels, extra, starts, bases, scales, frequent, count: k as usize / 64, kind,
                     paired };
                 let out = Out::new(control, ring, waves, slab, layout, op, flags, direct);
                 let (m, n, room) = (m as usize, n as usize, room as usize);
                 let (x_stride, y_stride) = (x_stride as usize, y_stride as usize);
-                let of_group = thread::blockIdx_z() as usize;
-                let first_row = thread::blockIdx_y() as usize * 16;
+                let (tile, of_group) = tile_and_group(m.div_ceil(16));
+                let first_row = tile * 16;
                 let column = thread::blockIdx_x() as usize * 8;
                 let thread = thread::threadIdx_x() as usize;
-                if first_row >= m || column >= n {
-                    wait_for_kernel(early);
-                    if direct || first_row >= m && column < n {
+                if column >= n {
+                    wait_for_kernel(EARLY);
+                    if direct {
                         out.done(column, m, y_stride, thread);
                     }
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let rows = (m - first_row).min(16);
@@ -1108,7 +1106,7 @@ macro_rules! together {
                 let it = Direct::new::<$shape, $eight>(x, x_scale, w, first_row, rows, output, x_stride,
                     of_group * x_group as usize, lane);
                 if warp == 0 {
-                    wait_for_kernel(early);
+                    wait_for_kernel(EARLY);
                 }
                 let mut sums = [0.0f32; 4];
                 let mut now = 0u32;
@@ -1123,7 +1121,7 @@ macro_rules! together {
                     }
                 });
                 if warp != 0 {
-                    wait_for_kernel(early);
+                    wait_for_kernel(EARLY);
                 }
                 thread::sync_threads();
                 if warp == 0 {
@@ -1140,58 +1138,61 @@ macro_rules! together {
                     });
                 }
                 if !out.counts() {
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                 }
                 if !bf16 {
                     out.wait();
                 }
                 if warp == 0 {
-                    out.write::<$eight>(&mut y, bf16, sums, first_row, rows, m, column + lane % 4 * 2, y_stride,
+                    out.write::<$eight, _>(&mut y, bf16, sums, first_row, rows, m, column + lane % 4 * 2, y_stride,
                         of_group * y_group as usize, lane / 4);
                 }
                 if out.counts() {
                     out.done(column, m, y_stride, thread);
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                 }
             }
         }
     };
 }
-together!(together_8, EVEN, eight true);
-together!(together_16, EVEN, eight false);
-together!(together_8_any, ANY, eight true);
-together!(together_16_any, ANY, eight false);
+twins!(together!(together_8 | together_8_early, EVEN, eight true));
+twins!(together!(together_16 | together_16_early, EVEN, eight false));
+twins!(together!(together_8_any | together_8_any_early, ANY, eight true));
+twins!(together!(together_16_any | together_16_any_early, ANY, eight false));
 
 /// `z2b_mxfp8_decode_woa_atomic_quant_kernel` (ds41_z2b_mxfp8_cuda.cuh:1763): `few`, but the results become e4m3 codes.
 /// Each block leaves its eight columns in `scratch`. Who completes 32 columns makes their codes and scales. The panels
-/// are paired and even in number. The original has templates for `early` and `room`.
+/// are paired and even in number. The original has a template for `room`.
 macro_rules! few_codes {
-    ($name:ident, eight $eight:literal, at $blocks:literal) => {
+    ($(#[$attribute:meta])* $name:ident, early $early:literal, eight $eight:literal, at $blocks:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(32, $blocks)]
-            #[launch_contract(domain = 3, coordinates = u32, block = (32, 1, 1))]
+            #[launch_contract(domain = 2, coordinates = u32, block = (32, 1, 1))]
             pub fn $name(
                 x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
-                frequent: u32, k: u32, mut scratch: DisjointSlice<u32>, arrived: &[DeviceAtomicU32],
-                mut codes: DisjointSlice<u32>, mut code_scales: DisjointSlice<u8>, m: u32, n: u32, x_stride: u32,
-                x_group: u32, y_stride: u32, y_group: u32, room: u32, early: bool,
+                frequent: u32, k: u32, mut scratch: DisjointSlice<u32, Grid>, arrived: &[DeviceAtomicU32],
+                mut codes: DisjointSlice<u32, Grid>, mut code_scales: DisjointSlice<u8, Grid>, m: u32, n: u32,
+                x_stride: u32,
+                x_group: u32, y_stride: u32, y_group: u32, room: u32,
             ) {
+                const EARLY: bool = $early;
                 let _ = launch;
                 let (kind, paired) = (BLOCKS, true);
                 let w = Weights { panels, extra, starts, bases, scales, frequent, count: k as usize / 64, kind,
                     paired };
                 let (m, n, room) = (m as usize, n as usize, room as usize);
                 let y_stride = y_stride as usize;
-                let of_group = thread::blockIdx_z() as usize;
+                let of_group = thread::blockIdx_y() as usize;
                 let column = thread::blockIdx_x() as usize * 8;
                 let lane = thread::threadIdx_x() as usize;
                 if column >= n {
-                    wait_for_kernel(early);
-                    start_next_kernel(early);
+                    wait_for_kernel(EARLY);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let output = of_group * n + column;
@@ -1210,7 +1211,7 @@ macro_rules! few_codes {
                 }
                 let it = Direct::new::<EVEN, $eight>(x, x_scale, w, 0, rows, output, x_stride as usize,
                     of_group * x_group as usize, lane);
-                wait_for_kernel(early);
+                wait_for_kernel(EARLY);
                 words.join();
                 let jump = Jumps::new(w.count, of);
                 let mut sums = [0.0f32; 4];
@@ -1218,7 +1219,7 @@ macro_rules! few_codes {
                 pairs!(w EVEN at first, [some more], words, now, lane, policy, 0, w.count,
                     |at| jump.take(at, &mut now), |codes, both| sums = it.add::<EVEN, $eight>(sums, codes, at, both));
                 // No more loads of weights, so that the next kernel can have the memory.
-                start_next_kernel(early);
+                start_next_kernel(EARLY);
 
                 let skip = of_group * y_group as usize;
                 let (g, to) = (lane / 4, skip + column + lane % 4 * 2);
@@ -1260,19 +1261,19 @@ macro_rules! few_codes {
         }
     };
 }
-few_codes!(few_codes_8, eight true, at 16);
-few_codes!(few_codes_16, eight false, at 16);
-few_codes!(few_codes_8_large, eight true, at 12);
-few_codes!(few_codes_16_large, eight false, at 12);
-few_codes!(few_codes_8_huge, eight true, at 8);
-few_codes!(few_codes_16_huge, eight false, at 8);
+twins!(few_codes!(few_codes_8 | few_codes_8_early, eight true, at 16));
+twins!(few_codes!(few_codes_16 | few_codes_16_early, eight false, at 16));
+twins!(few_codes!(few_codes_8_large | few_codes_8_large_early, eight true, at 12));
+twins!(few_codes!(few_codes_16_large | few_codes_16_large_early, eight false, at 12));
+twins!(few_codes!(few_codes_8_huge | few_codes_8_huge_early, eight true, at 8));
+twins!(few_codes!(few_codes_16_huge | few_codes_16_huge_early, eight false, at 8));
 
 /// `wide` (ds41_z2b_mxfp8.cuh:176): two warps with a row of panels each, for up to eight rows and `$k` inputs. The next
 /// two panels are loaded while a warp multiplies. A warp has `room` words of shared memory, as the tensor needs.
 macro_rules! apart {
     ($name:ident, $k:literal inputs, $shape:ident) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -1335,7 +1336,7 @@ const fn group_of_panels(count: usize, which: usize) -> (usize, usize) {
 }
 
 #[cuda_module]
-mod packed {
+pub mod packed {
     use super::*;
 
     /// The panels of a row with 5120 inputs, and what a warp has of them.
@@ -1487,26 +1488,28 @@ mod packed {
 
 /// `z2b_rides_idx_wqb_plus_iw_kernel` (ds41_z2b_mxfp8_cuda.cuh:1909): 128 blocks do what `tide` does for the 4096
 /// outputs of the indexer's queries, whose pairs turn in heads of 128. The next 32 blocks multiply the rows with a bf16
-/// vector of 5120 each, for the indexer's weights. The original has templates for `early` and `room`.
+/// vector of 5120 each, for the indexer's weights. The original has a template for `room`.
 macro_rules! beside_scores {
-    ($name:ident, $rows:literal rows $all:tt, at $blocks:literal) => {
+    ($(#[$attribute:meta])* $name:ident, early $early:literal, $rows:literal rows $all:tt, at $blocks:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], scales: &[u8], frequent: u32,
                 k: u32, mut y: DisjointSlice<u32>, positions: &[i32], frequencies: &[f32], plain: &[u128],
-                vectors: &[u128], mut scores: DisjointSlice<f32>, factor: f32, m: u32, room: u32, early: bool,
+                vectors: &[u128], mut scores: DisjointSlice<f32>, factor: f32, m: u32, room: u32,
             ) {
                 const OUTPUTS: usize = 4096;
                 const STEP: usize = 128;
                 static mut STAGES: SharedArray<u32, { 2 * $rows * 32 }, 16> = SharedArray::UNINIT;
                 static mut SCALES: SharedArray<u8, { 2 * $rows * 4 }, 4> = SharedArray::UNINIT;
                 static mut VECTOR: SharedArray<u128, 256> = SharedArray::UNINIT;
+                const EARLY: bool = $early;
                 let _ = launch;
                 let (m, k, room) = (m as usize, k as usize, room as usize);
                 let block = thread::blockIdx_x() as usize;
@@ -1520,17 +1523,17 @@ macro_rules! beside_scores {
                     let rows = Rows { x, scales: x_scale, first: 0, count, stride: k, skip: 0 };
                     let shared = unsafe { DynamicSharedArray::<u32, 16>::get().add(warp * room) };
                     let stages = unsafe { Stages::<$rows, 128> { x: &raw mut STAGES[0], scales: &raw mut SCALES[0] } };
-                    let sums = stages.multiply::<1, EVEN>(&w, &rows, shared, room, output, true, false, early, thread);
+                    let sums = stages.multiply::<1, EVEN>(&w, &rows, shared, room, output, true, false, EARLY, thread);
                     let turn = Turn { positions, frequencies, head: 128 };
                     const EIGHT: bool = $rows == 8;
-                    turn.write::<EIGHT>(&mut y, sums[0], 0, count, output + lane % 4 * 2, OUTPUTS, 0, lane / 4);
-                    start_next_kernel(early);
+                    turn.write::<EIGHT, _>(&mut y, sums[0], 0, count, output + lane % 4 * 2, OUTPUTS, 0, lane / 4);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let column = block - OUTPUTS / 32;
                 if column >= 32 {
-                    wait_for_kernel(early);
-                    start_next_kernel(early);
+                    wait_for_kernel(EARLY);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let from = column * (HIDDEN / 8);
@@ -1545,7 +1548,7 @@ macro_rules! beside_scores {
                     }};
                 }
                 ask!(0);
-                wait_for_kernel(early);
+                wait_for_kernel(EARLY);
                 let mut sums = [0.0f32; $rows];
                 let mut step = 0usize;
                 while step < 5 {
@@ -1582,11 +1585,13 @@ macro_rules! beside_scores {
                         }
                     });
                 }
-                start_next_kernel(early);
+                start_next_kernel(EARLY);
             }
         }
     };
 }
-beside_scores!(beside_scores_8, 8 rows [0 1 2 3 4 5 6 7], at 4);
-beside_scores!(beside_scores_8_dense, 8 rows [0 1 2 3 4 5 6 7], at 6);
-beside_scores!(beside_scores_16, 16 rows [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15], at 4);
+twins!(beside_scores!(beside_scores_8 | beside_scores_8_early, 8 rows [0 1 2 3 4 5 6 7], at 4));
+twins!(beside_scores!(beside_scores_8_dense | beside_scores_8_dense_early, 8 rows [0 1 2 3 4 5 6 7], at 6));
+twins!(
+    beside_scores!(beside_scores_16 | beside_scores_16_early, 16 rows [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15], at 4)
+);

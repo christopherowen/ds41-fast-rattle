@@ -5,7 +5,7 @@ use cuda_device::atomic::DeviceAtomicU32;
 use cuda_device::prmt::prmt;
 use cuda_device::shared::cvta_generic_to_shared_u32;
 use cuda_device::wmma::{mma_m16n8k32_mxf8f6f4_f32_e4m3_e2m1, mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3};
-use cuda_device::{DisjointSlice, convert, ptx_asm, warp};
+use cuda_device::{DisjointSlice, SpaceLayout, convert, ptx_asm, thread, warp};
 use ds41_common::{inverse, let_the_next_kernel_start, put, wait_for_the_kernel_before};
 
 /// The experts that a row chooses from, and how many it takes.
@@ -267,6 +267,24 @@ pub fn spread(codes: u32) -> [u32; 2] {
     [prmt(low, high, 0x5140), prmt(low, high, 0x7362)]
 }
 
+/// Makes a kernel and its twin, which may start before the kernel before it has ended. One kernel can't do both, since
+/// the attribute belongs to it. The original has a template for that.
+#[macro_export]
+macro_rules! twins {
+    ($make:ident!($name:ident | $early:ident $($rest:tt)*)) => {
+        $make!($name, early false $($rest)*);
+        $make!(#[programmatic_dependent_launch] $early, early true $($rest)*);
+    };
+}
+
+/// The row of tiles and the group of a block. The groups are below each other in the grid, with `tiles` rows of tiles
+/// each. The original's grid has a third dimension for them, but the host can't launch such a one here.
+#[inline(always)]
+pub fn tile_and_group(tiles: usize) -> (usize, usize) {
+    let y = thread::blockIdx_y() as usize;
+    (y % tiles, y / tiles)
+}
+
 /// Waits for the kernel before, if that lets this one start early.
 #[inline(always)]
 pub fn wait_for_kernel(early: bool) {
@@ -408,7 +426,7 @@ pub fn whole(it: [u32; 4]) -> u128 {
 
 /// Writes two results that follow each other, as bf16 or as f32. `y` has words of either.
 #[inline(always)]
-pub fn write_two(y: &mut DisjointSlice<u32>, bf16: bool, at: usize, a: f32, b: f32) {
+pub fn write_two<Space: SpaceLayout>(y: &mut DisjointSlice<u32, Space>, bf16: bool, at: usize, a: f32, b: f32) {
     if bf16 {
         put!(y, at / 2, convert::cvt_bf16x2_f32(a, b));
     } else {

@@ -8,7 +8,10 @@ use crate::state::{
     Control, Flag, Hints, MOST, STRIPE, Slot, State, Wait, op, peer, prefetch, quarter_of, second_wave_bytes,
 };
 use cuda_device::atomic::{AtomicOrdering::*, BlockAtomicU32};
-use cuda_device::{SharedArray, cuda_module, debug, grid, kernel, launch_bounds, launch_contract, thread, warp};
+use cuda_device::{
+    SharedArray, cuda_module, debug, grid, kernel, launch_bounds, launch_contract, programmatic_dependent_launch,
+    thread, warp,
+};
 use ds41_common::HIDDEN;
 
 /// Where the prefetch of the weights for a wait stopped, so that the kernel after it can go on. `PostCursor`
@@ -168,7 +171,7 @@ fn compact(state: &State, count: u64, lag: u64, op: u32) -> bool {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `ds41_ring_wait_ready_1thread_kernel` (line 3281): waits for `count` floats from each peer, those of the last
@@ -418,7 +421,7 @@ fn wait_for_waves(control: &Control, state: &State, two: bool, lag: u64, spins: 
 macro_rules! wait_for_waves {
     ($(#[$doc:meta])* $name:ident, $two:literal, $early:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[$doc])*
@@ -451,12 +454,14 @@ wait_for_waves!(
     wait_for_four_waves, false, false);
 wait_for_waves!(
     /// `ds41_ring_wormhole_wait_waves_1warp_kernel<true>` (include/ds41_wormhole_roce.cuh:1409).
+    #[programmatic_dependent_launch]
     wait_for_four_waves_early, false, true);
 wait_for_waves!(
     /// `ds41_ring_wormhole_2wave_wait_1warp_kernel<false>` (include/ds41_wormhole_roce.cuh:1720).
     wait_for_two_waves, true, false);
 wait_for_waves!(
     /// `ds41_ring_wormhole_2wave_wait_1warp_kernel<true>` (include/ds41_wormhole_roce.cuh:1720).
+    #[programmatic_dependent_launch]
     wait_for_two_waves_early, true, true);
 
 /// `wait_for_waves` with 256 threads, of which seven warps ask for the weights `first` and `second` meanwhile. If there
@@ -464,7 +469,7 @@ wait_for_waves!(
 macro_rules! wait_for_waves_and_fetch {
     ($(#[$doc:meta])* $name:ident, $two:literal, $early:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[$doc])*
@@ -519,10 +524,12 @@ wait_for_waves_and_fetch!(
     wait_for_four_waves_and_fetch, false, false);
 wait_for_waves_and_fetch!(
     /// `ds41_ring_wormhole_wait_waves_1warp_kernel<true>` (include/ds41_wormhole_roce.cuh:1409).
+    #[programmatic_dependent_launch]
     wait_for_four_waves_early_and_fetch, false, true);
 wait_for_waves_and_fetch!(
     /// `ds41_ring_wormhole_2wave_wait_1warp_kernel<false>` (include/ds41_wormhole_roce.cuh:1720).
     wait_for_two_waves_and_fetch, true, false);
 wait_for_waves_and_fetch!(
     /// `ds41_ring_wormhole_2wave_wait_1warp_kernel<true>` (include/ds41_wormhole_roce.cuh:1720).
+    #[programmatic_dependent_launch]
     wait_for_two_waves_early_and_fetch, true, true);

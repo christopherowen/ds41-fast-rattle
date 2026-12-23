@@ -9,8 +9,8 @@ use crate::each;
 use crate::ring::{Control, OUT_OF_BOUNDS, Send, Slab, State, TOOK_TOO_LONG, op, reached, sleep};
 use crate::span::{Sink, Word};
 use crate::tools::write_two;
-use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32, DeviceAtomicU64};
-use cuda_device::{DisjointSlice, fence, ptx_asm, thread, warp};
+use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32, DeviceAtomicU64, SystemAtomicU32};
+use cuda_device::{DisjointSlice, SpaceLayout, fence, thread, warp};
 use ds41_common::{HIDDEN, Quad};
 
 /// The results go to the output only, in one piece to the ring, or in two waves.
@@ -74,6 +74,13 @@ pub fn atomic(word: &Word<u32>) -> &DeviceAtomicU32 {
     unsafe { &*(word as *const Word<u32>).cast() }
 }
 
+/// A word of the control block as an atomic one, which the CPU writes too.
+#[inline(always)]
+pub fn system_atomic(word: &Word<u32>) -> &SystemAtomicU32 {
+    // SAFETY: as above.
+    unsafe { &*(word as *const Word<u32>).cast() }
+}
+
 #[inline(always)]
 fn atomic_long(word: &Word<u64>) -> &DeviceAtomicU64 {
     // SAFETY: as above.
@@ -84,12 +91,7 @@ fn atomic_long(word: &Word<u64>) -> &DeviceAtomicU64 {
 #[inline(always)]
 pub fn stop(control: &Control, why: u32) {
     fence::threadfence_system();
-    let _seen: u32;
-    // SAFETY: the address is that of an atomic word. cuda-oxide's own `compare_exchange` leaves out the `.sys`.
-    unsafe {
-        ptx_asm!("atom.global.sys.cas.b32 %0, [%1], 0, %2;", out("=r") _seen, in("l") &raw const control.fault,
-            in("r") why, clobber("memory"));
-    }
+    let _ = system_atomic(&control.fault).compare_exchange(0, why, Relaxed, Relaxed);
 }
 
 /// Waits, longer each time.
@@ -370,9 +372,9 @@ impl<'a> Out<'a> {
     /// Writes a lane's four results of rows `g` and `g` + 8: `store_tile16_wh`. `all` is the number of rows, and `skip`
     /// the group's first column.
     #[inline(always)]
-    pub fn write<const EIGHT: bool>(
-        &self, y: &mut DisjointSlice<u32>, bf16: bool, sums: [f32; 4], first_row: usize, rows: usize, all: usize,
-        column: usize, stride: usize, skip: usize, g: usize,
+    pub fn write<const EIGHT: bool, Space: SpaceLayout>(
+        &self, y: &mut DisjointSlice<u32, Space>, bf16: bool, sums: [f32; 4], first_row: usize, rows: usize,
+        all: usize, column: usize, stride: usize, skip: usize, g: usize,
     ) {
         let wired = !bf16 && self.has_ring() && self.counts();
         let mut send = None;
@@ -421,7 +423,7 @@ impl<'a> Out<'a> {
             fence::threadfence();
             thread::sync_threads();
             if thread == 0 {
-                let blocks = thread::gridDim_x() * thread::gridDim_y() * thread::gridDim_z();
+                let blocks = thread::gridDim_x() * thread::gridDim_y();
                 if waves.direct_done.fetch_add(1, AcqRel) + 1 == blocks {
                     waves.direct_done.store(0, Relaxed);
                     let count = all as u64 * stride as u64;

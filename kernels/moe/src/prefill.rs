@@ -13,7 +13,7 @@ use cuda_device::{
     DisjointSlice, DynamicSharedArray, SharedArray, barrier, cuda_module, fence, kernel, launch_bounds,
     launch_contract, thread, warp,
 };
-use ds41_common::{HIDDEN, inverse};
+use ds41_common::{Grid, HIDDEN, inverse};
 
 /// Blocks of 32 inner elements of the first layers. A row of the weights has as many times 16 bytes.
 const BLOCKS: usize = HIDDEN / 32;
@@ -28,7 +28,7 @@ const ONES: u32 = 0x7F7F_7F7F;
 macro_rules! up_wide {
     ($name:ident, $rows:literal rows $subs:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -40,8 +40,8 @@ macro_rules! up_wide {
             pub fn $name(
                 x: &[u128], x_scale: &[u32], rows: &[u32], shares: &[f32], starts: &[u32], active: &[u32],
                 tile_experts: &[u32], tile_rows: &[u32], tiles: &[u32], w1: &[&[u128]], s1: &[&[u8]], o1: &[&[u32]],
-                w3: &[&[u128]], s3: &[&[u8]], o3: &[&[u32]], mut codes: DisjointSlice<u128>,
-                mut scales: DisjointSlice<u8>, inner: u32,
+                w3: &[&[u128]], s3: &[&[u8]], o3: &[&[u32]], mut codes: DisjointSlice<u128, Grid>,
+                mut scales: DisjointSlice<u8, Grid>, inner: u32,
             ) {
                 const COLUMNS: usize = 96;
                 const STEPS: usize = BLOCKS / 4;
@@ -256,7 +256,7 @@ fn added(a: [u32; 4], b: u128) -> u128 {
 macro_rules! down_wide {
     ($name:ident, $rows:literal rows $subs:tt, $turns:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]

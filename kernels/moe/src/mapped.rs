@@ -20,7 +20,7 @@ use cuda_device::{
     DisjointSlice, DynamicSharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, ptx_asm,
     shared, thread, warp,
 };
-use ds41_common::{HIDDEN, inverse};
+use ds41_common::{Grid, HIDDEN, inverse};
 
 /// Blocks of 32 inner elements of the first layers.
 const BLOCKS: usize = HIDDEN / 32;
@@ -164,7 +164,7 @@ struct Room {
 const _: () = assert!(size_of::<Room>() == 43648);
 
 #[cuda_module]
-mod up_mapped {
+pub mod up_mapped {
     use super::*;
 
     const ROWS: usize = 64;
@@ -191,7 +191,7 @@ mod up_mapped {
         x: &[u128], x_second: &[u128], x_scale: &[u128], split: u32, stride: u32, rows: &[u32], shares: &[f32],
         starts: &[u32], active: &[u32], tile_experts: &[u32], tile_rows: &[u32], tiles: &[u32], w1: &[TmaDescriptor],
         s1: &[&[u8]], o1: &[&[u32]], w3: &[TmaDescriptor], s3: &[&[u8]], o3: &[&[u32]], stacked: bool, halved: bool,
-        mut codes: DisjointSlice<u16>, mut scales: DisjointSlice<u8>, inner: u32,
+        mut codes: DisjointSlice<u16, Grid>, mut scales: DisjointSlice<u8, Grid>, inner: u32,
     ) {
         let _ = launch;
         let (inner, stride) = (inner as usize, stride as usize / 16);
@@ -607,7 +607,7 @@ macro_rules! span_of {
 }
 
 #[cuda_module]
-mod down_mapped {
+pub mod down_mapped {
     use super::*;
 
     /// `rt_prefill_moe_w2_tma_128_kernel` (:712): the last layer of the experts, 128 rows and 256 columns at a time. A

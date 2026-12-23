@@ -1,16 +1,17 @@
 //! What runs beside the experts in a decode step: the shared expert, together with the router's scores, and prefetches
 //! into the L2 cache.
 
-use crate::each;
 use crate::ring::{Control, State};
 use crate::tools::*;
+use crate::wire::system_atomic;
+use crate::{each, twins};
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32};
 use cuda_device::wmma::{ldmatrix_x2, mma_m16n8k16_f32_bf16};
 use cuda_device::{
-    DisjointSlice, SharedArray, barrier, cuda_module, debug, fence, kernel, launch_bounds, launch_contract, ptx_asm,
-    thread, warp,
+    DisjointSlice, SharedArray, barrier, cuda_module, debug, fence, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, ptx_asm, thread, warp,
 };
-use ds41_common::{HIDDEN, inverse, put};
+use ds41_common::{Grid, HIDDEN, inverse, put};
 
 /// The largest scale of 1, for rows that aren't there.
 const ONE: u8 = 127;
@@ -123,63 +124,78 @@ pub fn write_gated(
     }
 }
 
-#[cuda_module]
-mod beside {
-    use super::*;
+/// `router_shared_ldg256` (ds41_decode_moe_opt.cuh:2313): the router's scores for up to eight rows, and the first
+/// two layers of the shared expert, whose product under the gate becomes e4m3 codes with a scale for 32 of them.
+/// `gate_up` has the two layers' results, one after another. Who completes 32 columns of both makes the codes.
+macro_rules! score_and_gate {
+    ($(#[$attribute:meta])* $name:ident, early $early:literal) => {
+        #[cuda_module]
+        pub mod $name {
+            use super::*;
 
-    /// `router_shared_ldg256` (ds41_decode_moe_opt.cuh:2313): the router's scores for up to eight rows, and the first
-    /// two layers of the shared expert, whose product under the gate becomes e4m3 codes with a scale for 32 of them.
-    /// `gate_up` has the two layers' results, one after another. Who completes 32 columns of both makes the codes.
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(128, 4)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
-        x.len() == 2 * x_scale.len(), w1.len() == 64 * s1.len(), w3.len() == 64 * s3.len(),
-        codes.len() == 32 * scales.len(),
-    ))]
-    pub fn score_and_gate(
-        x: &[u128], x_scale: &[u8], w1: &[u128], s1: &[u8], w3: &[u128], s3: &[u8], mut gate_up: DisjointSlice<f32>,
-        arrived: &[DeviceAtomicU32], mut codes: DisjointSlice<u8>, mut scales: DisjointSlice<u8>, plain: &[u128],
-        gate: &[u128], mut scores: DisjointSlice<f32>, m: u32, early: bool,
-    ) {
-        static mut STAGE: SharedArray<u32, 4096, 16> = SharedArray::UNINIT;
-        static mut X_SCALE: SharedArray<u8, 256> = SharedArray::UNINIT;
-        static mut W_SCALE: SharedArray<u8, 32> = SharedArray::UNINIT;
-        static mut LAST: SharedArray<u32, 1> = SharedArray::UNINIT;
-        let _ = launch;
-        let (block, thread) = (thread::blockIdx_x() as usize, thread::threadIdx_x() as usize);
-        let m = m as usize;
-        let (row, pair) = (thread / 4, thread % 4 * 2);
-        if block < ROUTER {
-            let column = block * 8;
-            let (a, b) = tile!(floats, 20, plain, gate, column * (HIDDEN / 8), (), m, thread, early);
-            if row < m {
-                let score = |sum: f32| (if sum > 20.0 { sum } else { sum.exp().ln_1p() }).sqrt();
-                put!(scores, row * EXPERTS + column + pair, score(a));
-                put!(scores, row * EXPERTS + column + pair + 1, score(b));
-            }
-        } else {
-            let up = block >= ROUTER + LAYER;
-            let column = (block - ROUTER - if up { LAYER } else { 0 }) * 8;
-            let group = column / 32;
-            let (w, s) = if up { (w3, s3) } else { (w1, s1) };
-            let (a, b) =
-                tile!(codes, 10, x, w, column * (HIDDEN / 16), (x_scale, s, group * (HIDDEN / 32)), m, thread, early);
-            if row < m {
-                let to = (if up { m } else { 0 } + row) * INNER + column + pair;
-                put!(gate_up, to, a);
-                put!(gate_up, to + 1, b);
-            }
-            thread::sync_threads();
-            if thread == 0 {
-                unsafe { LAST[0] = last_to_arrive(&arrived[group], 8) as u32 };
-            }
-            thread::sync_threads();
-            if unsafe { LAST[0] } != 0 {
-                write_gated(&mut gate_up, &mut codes, &mut scales, m, group, thread);
+            $(#[$attribute])*
+            #[kernel(launch_context = launch)]
+            #[launch_bounds(128, 4)]
+            #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
+                x.len() == 2 * x_scale.len(), w1.len() == 64 * s1.len(), w3.len() == 64 * s3.len(),
+                codes.len() == 32 * scales.len(),
+            ))]
+            pub fn $name(
+                x: &[u128], x_scale: &[u8], w1: &[u128], s1: &[u8], w3: &[u128], s3: &[u8],
+                mut gate_up: DisjointSlice<f32>,
+                arrived: &[DeviceAtomicU32], mut codes: DisjointSlice<u8>, mut scales: DisjointSlice<u8>,
+                plain: &[u128],
+                gate: &[u128], mut scores: DisjointSlice<f32>, m: u32,
+            ) {
+                static mut STAGE: SharedArray<u32, 4096, 16> = SharedArray::UNINIT;
+                static mut X_SCALE: SharedArray<u8, 256> = SharedArray::UNINIT;
+                static mut W_SCALE: SharedArray<u8, 32> = SharedArray::UNINIT;
+                static mut LAST: SharedArray<u32, 1> = SharedArray::UNINIT;
+                const EARLY: bool = $early;
+                let _ = launch;
+                let (block, thread) = (thread::blockIdx_x() as usize, thread::threadIdx_x() as usize);
+                let m = m as usize;
+                let (row, pair) = (thread / 4, thread % 4 * 2);
+                if block < ROUTER {
+                    let column = block * 8;
+                    let (a, b) = tile!(floats, 20, plain, gate, column * (HIDDEN / 8), (), m, thread, EARLY);
+                    if row < m {
+                        let score = |sum: f32| (if sum > 20.0 { sum } else { sum.exp().ln_1p() }).sqrt();
+                        put!(scores, row * EXPERTS + column + pair, score(a));
+                        put!(scores, row * EXPERTS + column + pair + 1, score(b));
+                    }
+                } else {
+                    let up = block >= ROUTER + LAYER;
+                    let column = (block - ROUTER - if up { LAYER } else { 0 }) * 8;
+                    let group = column / 32;
+                    let (w, s) = if up { (w3, s3) } else { (w1, s1) };
+                    let (a, b) =
+                        tile!(codes, 10, x, w, column * (HIDDEN / 16), (x_scale, s, group * (HIDDEN / 32)), m, thread,
+                            EARLY);
+                    if row < m {
+                        let to = (if up { m } else { 0 } + row) * INNER + column + pair;
+                        put!(gate_up, to, a);
+                        put!(gate_up, to + 1, b);
+                    }
+                    thread::sync_threads();
+                    if thread == 0 {
+                        unsafe { LAST[0] = last_to_arrive(&arrived[group], 8) as u32 };
+                    }
+                    thread::sync_threads();
+                    if unsafe { LAST[0] } != 0 {
+                        write_gated(&mut gate_up, &mut codes, &mut scales, m, group, thread);
+                    }
+                }
+                start_next_kernel(EARLY);
             }
         }
-        start_next_kernel(early);
-    }
+    };
+}
+twins!(score_and_gate!(score_and_gate | score_and_gate_early));
+
+#[cuda_module]
+pub mod beside {
+    use super::*;
 
     /// `p20b_attn_window_l2pf_kernel` (ds41_router_l2_prefetch_cuda.cuh:67): asks for two arrays to come into the L2
     /// cache, where they stay longer unless `normal`. `bulk` asks for 128 KiB at a time. Else it is a line, and a
@@ -284,7 +300,7 @@ fn time_of_warp() -> u64 {
 }
 
 #[cuda_module]
-mod tables {
+pub mod tables {
     use super::*;
 
     /// `build_w2_table` (include/ds41_decode_moe_lpt.cuh:3880): a word for each row of the last layers, which has the
@@ -295,7 +311,7 @@ mod tables {
         rows.len() == 384, words.len() == 384 * 5120, scales.len() == 384, offsets.len() == 384,
     ))]
     pub fn table_of_scales(
-        mut rows: DisjointSlice<u64>, mut words: DisjointSlice<u32>, scales: &[&[u8]], offsets: &[&[u32]],
+        mut rows: DisjointSlice<u64, Grid>, mut words: DisjointSlice<u32, Grid>, scales: &[&[u8]], offsets: &[&[u32]],
     ) {
         let _ = launch;
         let expert = thread::blockIdx_y() as usize;
@@ -339,13 +355,7 @@ mod tables {
         }
         fence::threadfence_system();
         if control.len() > 0 {
-            let _seen: u32;
-            // SAFETY: the address is that of an atomic word. The CPU writes to it too, so the scope is the system.
-            unsafe {
-                ptx_asm!("atom.global.sys.cas.b32 %0, [%1], 0, 2;", out("=r") _seen,
-                    in("l") &raw const control[0].fault,
-                    clobber("memory"));
-            }
+            let _ = system_atomic(&control[0].fault).compare_exchange(0, 2, Relaxed, Relaxed);
         }
     }
 

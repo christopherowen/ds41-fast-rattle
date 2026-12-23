@@ -18,16 +18,16 @@
 // A variant of a macro need not use all that the macro has.
 #![allow(dead_code, unused_labels, unused_mut, unused_variables)]
 
-use crate::each;
 use crate::ring::{Control, Slab, State};
 use crate::span::Word;
 use crate::tools::*;
 use crate::wire::{Buffer, LOCAL, ONE, TWO, Waves, Wire, pause, place_in_waves};
+use crate::{each, twins};
 use cuda_device::atomic::{AtomicOrdering::*, BlockAtomicU32, DeviceAtomicU32};
 use cuda_device::wmma::{ldmatrix_x2, ldmatrix_x4};
 use cuda_device::{
-    DisjointSlice, SharedArray, barrier, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread,
-    warp,
+    DisjointSlice, SharedArray, barrier, convert, cuda_module, fence, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread, warp,
 };
 use ds41_common::{HIDDEN, Quad, inverse};
 
@@ -823,15 +823,17 @@ macro_rules! begin {
     };
 }
 
-/// `rt_moe_decode_w1w3_lpt_kernel` (:2706): the first two layers of all experts of a decode step. With `early` the
-/// kernel before may still run, and `mode` says how the sums will go to the ring.
+/// `rt_moe_decode_w1w3_lpt_kernel` (:2706): the first two layers of all experts of a decode step. `mode` says how
+/// the sums will go to the ring.
 macro_rules! up {
-    ($name:ident, at least $blocks:literal, $words:literal words, $order:ident, |$count:ident| $small:expr,
+    ($(#[$attribute:meta])* $name:ident, early $early:literal, at least $blocks:literal, $words:literal words,
+        $order:ident, |$count:ident| $small:expr,
         $ways:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
@@ -842,17 +844,18 @@ macro_rules! up {
                 x: &[u128], x_scale: &[u128], rows: &[u32], shares: &[f32], starts: &[u32], active: &[u32],
                 w1: &[&[u128]], s1: &[&[u8]], o1: &[&[u32]], w3: &[&[u128]], s3: &[&[u8]], o3: &[&[u32]],
                 mut codes: DisjointSlice<u8>, mut scales: DisjointSlice<u8>, inner: u32, count: &[u32],
-                counts: &[DeviceAtomicU32], early: bool, mode: u32, control: &[Control], ring: &[State],
+                counts: &[DeviceAtomicU32], mode: u32, control: &[Control], ring: &[State],
                 waves: &[Waves], slab: &[Word<u8>], op: u32, flags: u32, sent: u32, split: u32,
             ) {
                 rooms!($words words, 16 rows);
                 static mut SHARES: SharedArray<f32, 16> = SharedArray::UNINIT;
+                const EARLY: bool = $early;
                 let _ = launch;
                 let (first, last) = (evict_first(), evict_last());
-                wait_for_kernel(early);
+                wait_for_kernel(EARLY);
                 let experts = count[0] as usize;
                 if experts as i32 <= 0 {
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let place = Place::here();
@@ -883,7 +886,7 @@ macro_rules! up {
                     thread::sync_threads();
                     task = unsafe { TASK[0] } as usize;
                 }
-                start_next_kernel(early);
+                start_next_kernel(EARLY);
             }
         }
     };
@@ -895,19 +898,25 @@ macro_rules! up {
         up_tile!($way $rows at $w, $($args)*)
     };
 }
-up!(up_16, at least 3, 6144 words, order_many, |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048]);
-up!(up_full, at least 2, 8192 words, order_many, |rows| true, [whole 16 at 4096, none]);
-up!(up_8, at least 3, 6144 words, order_few, |rows| true, [turns 8 at 2048, none]);
-up!(up_mixed, at least 3, 6144 words, order_many, |rows| rows <= 8, [turns 8 at 2048, halves 16 at 2048]);
+twins!(
+    up!(up_16 | up_16_early, at least 3, 6144 words, order_many, |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048])
+);
+twins!(up!(up_full | up_full_early, at least 2, 8192 words, order_many, |rows| true, [whole 16 at 4096, none]));
+twins!(up!(up_8 | up_8_early, at least 3, 6144 words, order_few, |rows| true, [turns 8 at 2048, none]));
+twins!(
+    up!(up_mixed | up_mixed_early, at least 3, 6144 words, order_many, |rows| rows <= 8,
+        [turns 8 at 2048, halves 16 at 2048])
+);
 
 /// `rt_moe_decode_w1w3_lpt_redasync_kernel` (:3077): the same for a `down_early` that runs at the same time. It counts
 /// the finished parts of each expert, and lets the next kernel start in the third step of a block's first task.
 macro_rules! up_early {
     ($name:ident, $order:ident, up to $most:literal, |$count:ident| $small:expr, $ways:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            #[programmatic_dependent_launch]
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 3)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
@@ -1460,7 +1469,7 @@ macro_rules! down {
         room $room:literal,
         most $most:literal, |$count:ident| $small:expr, $ways:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -1575,7 +1584,7 @@ macro_rules! down_early {
     ($name:ident, $words:literal words, $order:ident, up to $experts:literal, room $room:literal, most $most:literal,
         [$way:ident $subs:tt]) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -1746,13 +1755,15 @@ const LAST: u32 = 3;
 /// may take a task of the last layer before that, once `least` experts have their codes. `counts` lists these: with
 /// `in_turn` each expert has its own place there, and else the next one.
 macro_rules! both {
-    ($name:ident, at least $blocks:literal, $words:literal words, $order:ident, inner $inner:literal,
+    ($(#[$attribute:meta])* $name:ident, early $early:literal, at least $blocks:literal, $words:literal words,
+        $order:ident, inner $inner:literal,
         room $room:literal,
         most $most:literal, |$count:ident| $small:expr, $ups:tt, [$way:ident $subs:tt]) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
+            $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
@@ -1767,7 +1778,7 @@ macro_rules! both {
                 w2: &[&[u128]], s2: &[&[u8]], o2: &[&[u32]], described: bool, mut codes: DisjointSlice<u8>,
                 mut scales: DisjointSlice<u8>, shared: &[u128], mut pairs: DisjointSlice<u128>,
                 mut sums: DisjointSlice<u128>, arrived: &[DeviceAtomicU32], counts: &[DeviceAtomicU32], width: u32,
-                least: u32, thieves: u32, early: bool, mode: u32, control: &[Control], ring: &[State], waves: &[Waves],
+                least: u32, thieves: u32, mode: u32, control: &[Control], ring: &[State], waves: &[Waves],
                 slab: &[Word<u8>], op: u32, flags: u32, sent: u32, split: u32,
             ) {
                 rooms!($words words, $most rows);
@@ -1778,12 +1789,13 @@ macro_rules! both {
                 static mut KIND: SharedArray<u32, 1> = SharedArray::UNINIT;
                 static mut EXPERT: SharedArray<u32, 1> = SharedArray::UNINIT;
                 const IN_TURN: bool = down_tile!(@in_turn $way);
+                const EARLY: bool = $early;
                 let _ = launch;
                 let (first, last) = (evict_first(), evict_last());
-                wait_for_kernel(early);
+                wait_for_kernel(EARLY);
                 let experts = count[0] as usize;
                 if experts as i32 <= 0 {
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let place = Place::here();
@@ -1932,7 +1944,7 @@ macro_rules! both {
                     }
                 });
                 if mode == LOCAL || is_last {
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                 }
             }
         }
@@ -1951,33 +1963,44 @@ fn wait_until_set(it: &DeviceAtomicU32) -> u32 {
         pause(&mut ns);
     }
 }
-both!(both_16, at least 3, 6144 words, order_many, inner 576, room 40, most 16,
-    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0]]);
-both!(both_32, at least 3, 7360 words, order_many, inner 576, room 36, most 32,
-    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0 1]]);
-both!(both_full, at least 2, 8192 words, order_many, inner 576, room 40, most 32,
-    |rows| true, [whole 16 at 4096, none], [pairs [0 1]]);
-both!(both_16_in_turn, at least 3, 6144 words, order_many, inner 576, room 40, most 16,
-    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [in_turn [0]]);
-both!(both_32_in_turn, at least 3, 7360 words, order_many, inner 576, room 36, most 32,
-    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [in_turn [0 1]]);
-both!(both_full_in_turn, at least 2, 8192 words, order_many, inner 576, room 40, most 32,
-    |rows| true, [whole 16 at 4096, none], [in_turn [0 1]]);
-both!(both_8_down, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
+twins!(both!(both_16 | both_16_early, at least 3, 6144 words, order_many, inner 576, room 40, most 16,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0]]));
+twins!(both!(both_32 | both_32_early, at least 3, 7360 words, order_many, inner 576, room 36, most 32,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0 1]]));
+twins!(both!(both_full | both_full_early, at least 2, 8192 words, order_many, inner 576, room 40, most 32,
+    |rows| true, [whole 16 at 4096, none], [pairs [0 1]]));
+twins!(both!(both_16_in_turn | both_16_in_turn_early, at least 3, 6144 words, order_many, inner 576, room 40, most 16,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [in_turn [0]]));
+twins!(both!(both_32_in_turn | both_32_in_turn_early, at least 3, 7360 words, order_many, inner 576, room 36, most 32,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [in_turn [0 1]]));
+twins!(
+    both!(both_full_in_turn | both_full_in_turn_early, at least 2, 8192 words, order_many, inner 576, room 40, most 32,
+    |rows| true, [whole 16 at 4096, none], [in_turn [0 1]])
+);
+both!(both_8_down, early false, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
     |rows| true, [whole 8 at 2048, none], [few [0]]);
-both!(both_8_up, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
+both!(both_8_up, early false, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
     |rows| true, [turns 8 at 2048, none], [pairs [0]]);
-both!(both_8, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
+both!(both_8, early false, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
     |rows| true, [turns 8 at 2048, none], [few [0]]);
-both!(both_512_16, at least 3, 6144 words, order_many, inner 512, room 40, most 16,
-    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0]]);
-both!(both_512_32, at least 3, 7360 words, order_many, inner 512, room 36, most 32,
-    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0 1]]);
-both!(both_512_full, at least 2, 8192 words, order_many, inner 512, room 40, most 32,
-    |rows| true, [whole 16 at 4096, none], [pairs [0 1]]);
-both!(both_512_16_in_turn, at least 3, 6144 words, order_many, inner 512, room 40, most 16,
-    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [in_turn [0]]);
-both!(both_512_32_in_turn, at least 3, 7360 words, order_many, inner 512, room 36, most 32,
-    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [in_turn [0 1]]);
-both!(both_512_full_in_turn, at least 2, 8192 words, order_many, inner 512, room 40, most 32,
-    |rows| true, [whole 16 at 4096, none], [in_turn [0 1]]);
+twins!(both!(both_512_16 | both_512_16_early, at least 3, 6144 words, order_many, inner 512, room 40, most 16,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0]]));
+twins!(both!(both_512_32 | both_512_32_early, at least 3, 7360 words, order_many, inner 512, room 36, most 32,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0 1]]));
+twins!(both!(both_512_full | both_512_full_early, at least 2, 8192 words, order_many, inner 512, room 40, most 32,
+    |rows| true, [whole 16 at 4096, none], [pairs [0 1]]));
+twins!(
+    both!(both_512_16_in_turn | both_512_16_in_turn_early, at least 3, 6144 words, order_many, inner 512, room 40,
+        most 16,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [in_turn [0]])
+);
+twins!(
+    both!(both_512_32_in_turn | both_512_32_in_turn_early, at least 3, 7360 words, order_many, inner 512, room 36,
+        most 32,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [in_turn [0 1]])
+);
+twins!(
+    both!(both_512_full_in_turn | both_512_full_in_turn_early, at least 2, 8192 words, order_many, inner 512, room 40,
+        most 32,
+    |rows| true, [whole 16 at 4096, none], [in_turn [0 1]])
+);

@@ -16,7 +16,7 @@ for path in sorted(glob.glob(f'{ROOT}/kernels/*/kernels.txt')):
         place[kernel] = crate; use = known.get(kernel, 'not compiled'); counts[state] += 1
         if state not in ('ported', 'off', 'never', 'todo'): say(f'has the state {state}')
         if state == 'never' and use == 'launched': say('is said to be never launched, and is')
-        if state == 'todo' and use in ('unused', 'configured'): say('is never launched, and needs no port')
+        if state in ('ported', 'todo') and use in ('unused', 'configured'): say('is never launched, and stays out')
     if mine: print(f'{crate}: ' + ', '.join(f'{n} {state}' for state, n in sorted(counts.items()))); totals += counts
 if not sys.argv[1:]: wrong += [f'{kernel} is in no list' for kernel in known if kernel not in place]; print('all: ' + ', '.join(f'{n} {state}' for state, n in sorted(totals.items())))
 print(*wrong, sep='\n'); sys.exit(bool(wrong))
