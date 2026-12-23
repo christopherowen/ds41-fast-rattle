@@ -6,7 +6,10 @@ from Rattle.chat.specs.Blocks use all_fit, blocks_said, extras_said, pieces_fit,
 from Rattle.chat.specs.Content use content, content_from, grounding, starts_with, token_at
 from Rattle.chat.specs.Parts use add, add_all, dsml, plain, says
 from Rattle.chat.specs.Tools use all_calls_said, call_said, calls_said, params_said
+from Rattle.chat.specs.Turns use
+    all_blank, any_answers, any_starts, last_turn, only_reminders, reminders_from, user_starts
 from Rattle.core.specs.Sequences.Slice use between
+from RattleGenerated.Prelude use None
 from native.List use drop, length
 from std.Bool use true, ◌&&◌
 from std.List use [], ◌++◌, ◌∷◌
@@ -83,4 +86,39 @@ blocks-push_pieces = record {
       (add_all now.parts.old (pieces_said now.first now.piece-iterator)
           ≡ add_all now.args.parts.old (pieces_said true now.pieces.now))
       × (now.fit && pieces_fit now.piece-iterator ≡ pieces_fit now.pieces.now);
+}
+
+-- ## Turns
+
+abbrev pub turns-stands_at {𝓁} : given.turns-stands_at-given {𝓁, _}
+turns-stands_at = record {
+  loop-same = λ now.
+      starts_with now.start.now (drop now.at now.text.now)
+      ≡ starts_with (drop now.same now.start.now) (drop now.same (drop now.at now.text.now));
+  loop-same-measure = λ now. length now.start - now.same;
+}
+
+abbrev pub turns-only_reminders {𝓁} : given.turns-only_reminders-given {𝓁, _}
+turns-only_reminders = record {
+  loop-at = λ now.
+      (now.at ≤ length now.text.now)
+      × (reminders_from now.inside 0 (drop now.at now.text.now) ≡ only_reminders now.text.now);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub turns-all_blank {𝓁} : given.turns-all_blank-given {𝓁, _}
+turns-all_blank = record { loop-c = λ now. all_blank now.c-iterator ≡ all_blank now.text.now; }
+
+abbrev pub turns-any_answers {𝓁} : given.turns-any_answers-given {𝓁, _}
+turns-any_answers = record { loop-block = λ now. any_answers now.block-iterator ≡ any_answers now.blocks.now; }
+
+abbrev pub turns-user_starts {𝓁} : given.turns-user_starts-given {𝓁, _}
+turns-user_starts = record {
+  loop-block = λ now. any_starts now.answered now.block-iterator ≡ user_starts now.blocks.now;
+}
+
+abbrev pub turns-last_turn {𝓁} : given.turns-last_turn-given {𝓁, _}
+turns-last_turn = record {
+  loop-at = λ now. last_turn now.at now.last (drop now.at now.messages.now) ≡ last_turn 0 None now.messages.now;
+  loop-at-measure = λ now. length now.messages - now.at;
 }

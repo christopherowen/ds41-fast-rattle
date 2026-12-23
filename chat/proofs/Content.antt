@@ -17,7 +17,7 @@ from std.Logic use ◌≢◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- A token is no longer than the text that starts with it.
-starts-length : (start text : List ℕ) → starts_with start text ≡ true → length start ≤ length text
+pub starts-length : (start text : List ℕ) → starts_with start text ≡ true → length start ≤ length text
 starts-length [] text is = omega
 starts-length (_ ∷ _) [] is = absurd (grind (is))
 starts-length (one ∷ start) (other ∷ text) is = omega only (starts-length start text (grind (is)))
@@ -35,7 +35,7 @@ skipped (suc skip) [] = refl
 skipped (suc skip) (c ∷ rest) = skipped skip rest
 
 -- The next character of both.
-next-both : (start text : List ℕ) (at same : ℕ) {one other : ℕ} → get_elem? start same ≡ Some one
+pub next-both : (start text : List ℕ) (at same : ℕ) {one other : ℕ} → get_elem? start same ≡ Some one
     → get_elem? text (at + same) ≡ Some other
     → starts_with (drop same start) (drop same (drop at text))
       ≡ eqb one other && starts_with (drop (same + 1) start) (drop (same + 1) (drop at text))
