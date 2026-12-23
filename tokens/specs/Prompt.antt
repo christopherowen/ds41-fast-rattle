@@ -1,6 +1,6 @@
 -- The tokens of a prompt, which has special tokens between its texts.
 
-from Prim.Native.Nat use zero, suc, ℕ
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.tokens.specs.Decode use dsml, think_end
 from Rattle.tokens.specs.Utf8 use read
 from Rattle.tokens.specs.Vocabulary use find, known, same
@@ -83,6 +83,11 @@ prompt_tokens vocabulary (part ∷ later) = part_tokens vocabulary part ++ promp
 
 abbrev pub is_image : Part → Bool
 is_image part = part.special && same (read part.text) image
+
+-- How many places for images a prompt has.
+abbrev pub places : List Part → ℕ
+places [] = 0
+places (part ∷ later) = cond (is_image part) 1 0 + places later
 
 abbrev pub many : (size : ℕ) → List ℕ
 many zero = []

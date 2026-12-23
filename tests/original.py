@@ -3,6 +3,7 @@
 
 DIFF.rs names them in lines like `//! original main.rs: enum JsonVal, impl JsonVal, fn parse_json`. The original is
 formatted by rustfmt, so an item begins at the start of a line and ends with the next line that begins with a bracket.
+`Type::name` is one function of an `impl`, and comes in an `impl` of its own.
 """
 import pathlib
 import re
@@ -12,6 +13,14 @@ source, diff = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 for file, names in re.findall(r"^//! original (\S+): (.*)$", diff.read_text(), re.M):
     lines = (source / file).read_text().split("\n")
     for name in names.split(", "):
+        if "::" in name:
+            owner, method = name.split("::")
+            start = [at for at, line in enumerate(lines) if re.match(rf"    (pub(\(\w+\))? )?fn {re.escape(method)}\W", line)]
+            if len(start) != 1:
+                sys.exit(f"{file} has {name} {len(start)} times")
+            end = lines.index("    }", start[0])
+            print("\n".join([f"impl {owner} {{", *lines[start[0] : end + 1], "}"]) + "\n")
+            continue
         start = [at for at, line in enumerate(lines) if re.match(rf"(pub(\(\w+\))? )?{re.escape(name)}(?!\w)", line)]
         if len(start) != 1:
             sys.exit(f"{file} has {name} {len(start)} times")

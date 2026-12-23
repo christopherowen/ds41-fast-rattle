@@ -1,11 +1,12 @@
 //! Putting messages in order for the prompt.
 
 ghost { from Prim.Native.Nat use ℕ };
+ghost { from Rattle.chat.specs.Images use block_images, order_of_images, piece_images };
 ghost {
     from Rattle.chat.specs.Order use
-        answer_place, answers_in_order, block_images, by_place, call_place, calls_tools, fill, fits_answer, fits_user,
-        ids_at, in_call_order, in_order, is_user, merged, normal, order_of_images, others, piece_images, pieces_of,
-        pieces_of_block, times, to_last, user_with, weigh, with_message, with_place
+        answer_place, answers_in_order, by_place, call_place, calls_tools, fill, fits_answer, fits_user, ids_at,
+        in_call_order, in_order, is_user, merged, normal, others, pieces_of, pieces_of_block, times, to_last, user_with,
+        weigh, with_message, with_place
 };
 ghost { from Rattle.chat.types use message-Block as Content };
 ghost { from RattleGenerated.Prelude use Some };

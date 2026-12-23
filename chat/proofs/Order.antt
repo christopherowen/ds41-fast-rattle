@@ -3,11 +3,10 @@ mod Order {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.chat.crate.needs {𝓁} as goal
 from Rattle.chat.crate.proofs.Rearranged use images-stay, rearranged
+from Rattle.chat.specs.Images use order_of_images
 from Rattle.chat.specs.Order use
     answers_in_order, answers_keyed, calls_tools, fits_answer, fits_user, ids_at, in_call_order, in_order, is_user,
-        kept, normal,
-        order_of_images, place_of,
-    times, to_last, user_with, weigh, with_blocks
+    kept, normal, place_of, times, to_last, user_with, weigh, with_blocks
 from Rattle.chat.types use message-Block as Block, message-Message as Message
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end, at_front, drop_next
 from Rattle.tokens.specs.Vocabulary use same
