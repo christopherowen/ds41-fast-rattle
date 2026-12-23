@@ -8,7 +8,7 @@ from Rattle.admit.specs.Memory use Sound, active_of, tokens_in
 from Rattle.admit.types use memory-Active as Active
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.pool.specs.Cells use Cells, Reads, Rows, clean-none, made-none, reads-carried, reads-none, reads-same
-from Rattle.pool.specs.Slots use Carries, HasRoom, Kept, entries_of
+from Rattle.pool.specs.Slots use Carries, HasRoom, Kept, entries_of, fork_takes
 use Rattle.serve.crate.needs {𝓁} as goal
 from Rattle.serve.crate.proofs.Exact use slot-room
 from Rattle.serve.crate.proofs.Lists use not-none, read
@@ -87,10 +87,11 @@ impl-Engine-cancel-returns-clause-cancelled it _ =
         leaves = left-over it.finish.ensures.value refl runs.active it.ranges-returned-self-memory.self-memory-invariant.kept;
       };
       room =
-        let (few, less) = it.finish.ensures.value.room runs.one runs.active in
+        let (few, less, there) = it.finish.ensures.value.room runs.one runs.active in
         λ refused. elim refused [
           | inl all ↦ omega only (all, few)
-          | inr more ↦ omega only (more, less, runs.same_end)
+          | inr (inl more) ↦ omega only (more, less, runs.same_end)
+          | inr (inr short) ↦ omega only (short, there, ap (fork_takes 0) runs.same_end)
         ];
     })
 

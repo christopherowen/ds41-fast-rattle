@@ -21,6 +21,7 @@ ghost {
         Apart_forks, Forked, Joined, Ran_with, branches_of, chosen, copies_of, first_token, forks_of, idle_before, is_tried, may_try,
         try_one, won_of
 };
+ghost { from Rattle.serve.specs use backing_of };
 ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Says };
 ghost { from Rattle.accept.specs use Model, run };
 ghost { from Rattle.accept.specs.Along use given_on };
@@ -30,6 +31,8 @@ ghost { from Rattle.pool.specs.Lent use Spare };
 ghost { from native.List use drop, get_elem?, get_or, length, take };
 ghost { from std.List use [] };
 ghost { from std.Logic use ◌≢◌ };
+
+mod slabs;
 
 use accept::{accept, Branch, Reason, Stop};
 use admit::{Admitted, Memory, Start};
@@ -221,6 +224,7 @@ impl Engine {
             → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.old
             → Made got.copies before after → Right model rows after self.new
         }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
     {
         let count = prompt.len() as u32;
         self.submit_text(id, prompt, count, most, stop, choices)
@@ -247,6 +251,7 @@ impl Engine {
             → (model : Model) (rows : Rows _) (before after : Cells _) → Says model prompt text → Right model rows before self.old
             → Made got.copies before after → Right model rows after self.new
         }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
     {
         let end = prompt + most;
         let choices = self.sensible(choices, text.as_slice());
@@ -338,6 +343,7 @@ impl Engine {
             (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old
             → Right model rows cells self.new
         }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
     {
         let at = slot as usize;
         if at >= self.jobs.len() {
@@ -364,6 +370,7 @@ impl Engine {
             (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old
             → Right model rows cells self.new
         }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
     {
         if !self.memory.is_parked(slot) {
             return false;
@@ -393,6 +400,7 @@ impl Engine {
             → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.old
             → Made got.copies before after → Right model rows after self.new
         }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
     {
         let at = slot as usize;
         if at >= self.jobs.len() {
@@ -497,6 +505,7 @@ impl Engine {
                 result.0.reason result.0.tokens
         }
         ensures others { Beside part.now.slot self.old self.new }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
     {
         let slot = part.slot as usize;
         let Some(job) = self.jobs[slot] else {
@@ -541,6 +550,7 @@ impl Engine {
         requires runs { (job : _) × (job_of slot self.old ≡ Some job) }
         ensures failed { Failed slot tokens.now self.old self.new }
         ensures others { Beside slot self.old self.new }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
     {
         self.cancel(slot, false);
         append(&mut self.texts[slot as usize], tokens);
@@ -602,6 +612,7 @@ impl Pass {
                   → (get_or result.1 at specs.nothing).tokens
                     ≡ run model (text_of part.slot self.engine) (length (get_or result.1 at specs.nothing).tokens))
         }
+        ensures backing { backing_of result.0 ≡ backing_of self.engine }
     {
         let Pass { mut engine, parts } = self;
         let (mut answers, mut at) = (Vec::new(), 0);
@@ -675,6 +686,7 @@ impl Pass {
               Took keep (on_branch won part) (given_on won given.now) result.1 self.engine result.0
                 × Beside part.slot self.engine result.0 × (result.2 ≡ won_of won result.1.reason result.1.tokens)
         }
+        ensures backing { backing_of result.0 ≡ backing_of self.engine }
         ensures nearer { work result.0 result.0.memory.count < work self.engine self.engine.memory.count }
         ensures right {
             (part : _) → self.parts ≡ [ part ]

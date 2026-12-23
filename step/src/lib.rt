@@ -26,6 +26,7 @@ ghost {
     from Rattle.serve.specs.Forks use
         Apart_forks, Forked, Joined, Ran_with, branches_of, chosen, copies_of, forks_of, won_of
 };
+ghost { from Rattle.serve.specs use backing_of };
 ghost { from Rattle.serve.specs.Right use Apart, Ran, Right, Says };
 ghost { from Rattle.turn.specs use Turned, hold_of, is_free };
 ghost { from Rattle.turn.specs use stays as stays_there };
@@ -34,6 +35,8 @@ ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Bool use not, ◌&&◌ };
 ghost { from std.List use [] };
 ghost { from std.Logic use ◌≢◌, ◌⊎◌ };
+
+mod slabs;
 
 use admit::{Admitted, Start};
 use cut::{Chunk, Config, Pacer};
@@ -181,6 +184,7 @@ impl Stepper {
         ensures waits { (got : _) → result ≡ Some got → Begins got.slot None self.old.waits self.new.waits }
         ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
         ensures rest { Rest self.old self.new }
+        ensures backing { backing_of self.new.inner.engine ≡ backing_of self.old.inner.engine }
     {
         let got = self.inner.submit(id, prompt, most, stop, choices);
         if let Some(one) = &got {
@@ -212,6 +216,7 @@ impl Stepper {
         ensures size { self.new.inner.engine.memory.count ≡ self.old.inner.engine.memory.count }
         ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
         ensures rest { Rest self.old self.new }
+        ensures backing { backing_of self.new.inner.engine ≡ backing_of self.old.inner.engine }
     {
         let got = self.inner.submit_text(id, text, prompt, most, stop, choices);
         if let Some(one) = &got {
@@ -239,6 +244,7 @@ impl Stepper {
         }
         ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
         ensures rest { (self.new.waits ≡ self.old.waits) × Rest self.old self.new }
+        ensures backing { backing_of self.new.inner.engine ≡ backing_of self.old.inner.engine }
     {
         self.inner.evict(slot)
     }
@@ -295,6 +301,7 @@ impl Stepper {
         ensures size { self.new.inner.engine.memory.count ≡ self.old.inner.engine.memory.count }
         ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
         ensures rest { Rest self.old self.new }
+        ensures backing { backing_of self.new.inner.engine ≡ backing_of self.old.inner.engine }
     {
         let got = self.inner.restart(slot, choices);
         if let Some(one) = &got {
@@ -321,6 +328,7 @@ impl Stepper {
         ensures rest {
             (self.new.waits ≡ self.old.waits) × Rest (record self.old { layer = cond (is_begun slot self.old.inner.begun) 0 self.old.layer }) self.new
         }
+        ensures backing { backing_of self.new.inner.engine ≡ backing_of self.old.inner.engine }
     {
         if self.inner.is_begun(slot) {
             self.inner.abandon();
@@ -555,6 +563,7 @@ impl Running {
             (result.0.waits ≡ self.waits) × (result.0.layer ≡ self.layer) × (result.0.owed ≡ self.owed) × (result.0.started ≡ self.started)
                 × (result.0.pacer ≡ record self.pacer { costs = learned self.kind us self.pacer.costs })
         }
+        ensures backing { backing_of result.0.inner.engine ≡ backing_of self.step.pass.engine }
     {
         let Running { step, waits, pacer, layer, owed, started, kind } = self;
         let mut pacer = pacer;
@@ -593,6 +602,7 @@ impl Running {
               Took keep (on_branch won part) (given_on won given.now) result.1 self.step.pass.engine result.0.inner.engine
                 × Beside part.slot self.step.pass.engine result.0.inner.engine × (result.2 ≡ won_of won result.1.reason result.1.tokens)
         }
+        ensures backing { backing_of result.0.inner.engine ≡ backing_of self.step.pass.engine }
         ensures nearer { left result.0.inner result.0.layer < left_before self.step.pass.engine }
         ensures right {
             (part : _) → self.step.pass.parts ≡ [ part ]

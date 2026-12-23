@@ -5,7 +5,7 @@ from Rattle.serve.crate.given use
     append-given, branches_of-given, copy_of-given, impl-Engine-idle_before-given, impl-Engine-new-given, impl-Engine-plan-given,
     impl-Engine-sensible-given, impl-Pass-forks-given, impl-Pass-take-given, is_tried-given, starts_same-given
 from Rattle.serve.crate.proofs.Steps use Passing
-from Rattle.serve.specs use parts_of, sensible, starts_same as is_same_start
+from Rattle.serve.specs use backing_of, parts_of, sensible, starts_same as is_same_start
 from Rattle.serve.specs.Forks use branches_of as branches_from, idle_before, is_tried as is_among, none_yet, try_all
 from RattleGenerated.Prelude use None, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
 from native.List use drop, get_or, length, take
@@ -37,7 +37,8 @@ impl-Engine-plan = record {
 abbrev pub impl-Pass-take {𝓁} : impl-Pass-take-given {𝓁, _}
 impl-Pass-take = record {
   loop-at = λ now.
-      (now.at ≤ length now.parts) × Passing now.keep now.parts now.given.now now.answers now.at now.args.self.engine now.engine;
+      (now.at ≤ length now.parts) × Passing now.keep now.parts now.given.now now.answers now.at now.args.self.engine now.engine
+      × (backing_of now.engine ≡ backing_of now.args.self.engine);
   loop-at-measure = λ now. length now.parts - now.at;
 }
 

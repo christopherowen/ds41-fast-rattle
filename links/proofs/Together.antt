@@ -1,0 +1,310 @@
+-- What a round means for all ranks: whoever gets to its end has the same words, and they are everybody's.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.links.crate.proofs.Passing use drop_more
+from Rattle.links.crate.proofs.Words use back_of, front_of, no_offset, one_frame
+from Rattle.links.specs.Frame use frame_bytes, framed
+from Rattle.links.specs.Round use Passed, next, part
+from Rattle.links.specs.Together use Arrives, IsHome, Ready, Round, Sends, Voting, came_over, is_none, over, went_over
+from Rattle.links.specs.Meet use hello, hello_bytes
+from Rattle.links.specs.Votes use AllAgree, IsOnly, is_among, repeated, verdict_of, vote_word
+from Rattle.links.types use meet-Home as Home, star-Links as Links, votes-Verdict as Verdict, votes-Vote as Vote
+from Rattle.wire.specs use AreWords
+from Rattle.wire.specs.Agreement use agreement_words
+from Rattle.wire.specs.Command use command_fits, command_words
+from Rattle.wire.specs.Handshake use magic
+from Rattle.wire.types use agreement-Agreement as Agreement, command-Command as Command, handshake-Greeting as Greeting, handshake-Transport as Transport
+from RattleGenerated.Prelude use cond
+from RattleLanguage.Options use all
+from native.List use drop, get_or, length, length-append, length-take, take
+from native.Nat use mul-le-mul
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The other side got a whole message, so it is the one that was sent, even if the sender stopped right then.
+one_message : {stopped : Bool} {sent got : List ℕ} {turn kind other_turn other_kind : ℕ} (body other : List ℕ)
+    → AreWords (framed turn kind body) → AreWords (framed other_turn other_kind other)
+    → Arrives stopped sent got → Sends stopped sent (frame_bytes other_turn other_kind other)
+    → got ≡ frame_bytes turn kind body → (turn ≡ other_turn) × (kind ≡ other_kind) × (body ≡ other)
+one_message {stopped} {sent} {got} {turn} {kind} {other_turn} {other_kind} body other small other_small link (left, whole, complete) is =
+    let (more, later, same) = joined stopped link.no_more complete in
+    let (turns, kinds, bodies, _) = one_frame body other more later small other_small
+      (ap (◌++ more) (sym is) ∙ same) in
+    (turns, kinds, bodies)
+  where
+    joined : (stopped : Bool) → (stopped ≡ true → link.sent_later ≡ []) → (stopped ≡ false → left ≡ [])
+        → (more later : List ℕ) × (got ++ more ≡ frame_bytes other_turn other_kind other ++ later)
+    joined true no_more _ =
+        ((link.got_later ++ link.on_the_way) ++ left, [],
+          sym (append_assoc got (link.got_later ++ link.on_the_way) left)
+            ∙ ap (◌++ left) (sym (append_assoc got link.got_later link.on_the_way) ∙ link.in_order
+              ∙ ap (sent ++◌) (no_more refl) ∙ append-nil sent)
+            ∙ whole ∙ sym (append-nil _))
+    joined false _ complete =
+        (link.got_later ++ link.on_the_way, link.sent_later,
+          sym (append_assoc got link.got_later link.on_the_way) ∙ link.in_order
+            ∙ ap (◌++ link.sent_later) (sym (append-nil sent) ∙ ap (sent ++◌) (sym (complete refl)) ∙ whole))
+
+-- Nothing was sent, so nothing arrives.
+no_message : {sent got : List ℕ} {turn kind : ℕ} (body : List ℕ) → Arrives true sent got → sent ≡ []
+    → got ≡ frame_bytes turn kind body → ⊥
+no_message {sent} {got} body link nothing is =
+    grind only (is, link.in_order, link.no_more refl, nothing)
+
+next_small : (turn : ℕ) → next turn < 2 ^ 32
+next_small turn = omega
+
+words_drop : (count : ℕ) (all : List ℕ) → AreWords all → AreWords (drop count all)
+words_drop zero _ are = are
+words_drop (suc _) [] _ = tt
+words_drop (suc count) (_ ∷ all) (_, are) = words_drop count all are
+
+words_take : (count : ℕ) (all : List ℕ) → AreWords all → AreWords (take count all)
+words_take zero _ _ = tt
+words_take (suc _) [] _ = tt
+words_take (suc count) (_ ∷ all) (small, are) = (small, words_take count all are)
+
+known : {A : Type 0} (it : Option A) → (it ≡ none) ⊎ ((one : A) × (it ≡ some one))
+known none = inl refl
+known (some one) = inr (one, refl)
+
+mod _ {ranks : ℕ} {kind : ℕ → ℕ} {own : ℕ → List ℕ} {links : ℕ → Links} {result : ℕ → Option (List ℕ)}
+    {passed : ℕ → List Passed} (it : Round ranks kind own links result passed) where
+  frame_small : (rank : ℕ) → rank < ranks → AreWords (framed (links rank).turn (kind rank) (own rank))
+  frame_small rank below =
+      let ready = it.ready rank below in
+      (omega only ready.short, (ready.turn_small, (ready.kind_small, ready.words)))
+
+  root_ready : (rank : ℕ) → rank < ranks → Ready ranks 0 (kind 0) (own 0) (links 0)
+  root_ready rank below = it.ready 0 (omega only below)
+
+  -- All ranks' words are few enough for one message.
+  few : (rank : ℕ) → rank < ranks → {count : ℕ} → count ≤ ranks * length (own rank) → count < 2 ^ 32
+  few rank below small =
+      let ready = it.ready rank below in
+      let (_, _, most, _) = ready.fits in
+      nonlinear most ready.short small
+    where
+      nonlinear : {ranks size count : ℕ} → ranks ≤ 64 → size ≤ 65536 → count ≤ ranks * size → count < 2 ^ 32
+      nonlinear most short small = omega only (mul-le-mul most short, small)
+
+  part_small : (all : List ℕ) → it.root.words ≡ some all → (rank : ℕ) → rank < ranks
+      → AreWords (framed (links 0).turn (kind 0) (part (length (own 0)) rank all))
+  part_small all is rank below =
+      let ready = root_ready rank below in
+      let (_, small, _) = it.root.right all is in
+      (omega only (ready.short, length-take (length (own 0)) (drop (length (own 0) * rank) all)),
+        (ready.turn_small, (ready.kind_small,
+          words_take (length (own 0)) (drop (length (own 0) * rank) all) (words_drop (length (own 0) * rank) all small))))
+
+  -- What rank 0 tells is what all ranks said.
+  root_right : (all : List ℕ) → it.root.words ≡ some all → (rank : ℕ) → rank < ranks
+      → (own rank ≡ part (length (own 0)) rank all) × (kind rank ≡ kind 0) × ((links rank).turn ≡ (links 0).turn)
+  root_right all is zero _ = (sym (it.root.right all is).2, refl, refl)
+  root_right all is (suc place) below =
+      let (size, small, _) = it.root.right all is in
+      let (turns, kinds, bodies) = one_message (part (length (own 0)) (suc place) all) (own (suc place)) (part_small all is (suc place) below)
+        (frame_small (suc place) below) (it.up place below) (it.workers place below).asks (it.root.tells all is place below).0 in
+      (sym bodies, sym kinds, sym turns)
+
+  -- Who has words at the end has those of rank 0.
+  same_as_root : (rank : ℕ) → rank < ranks → (all : List ℕ) → result rank ≡ some all → it.root.words ≡ some all
+  same_as_root zero _ all is = it.root.gives all is
+  same_as_root (suc place) below all is =
+      let ready = it.ready (suc place) below in
+      let (size, small, came) = (it.workers place below).hears all is in
+      let answer_small : AreWords (framed (next (links (suc place)).turn) (kind (suc place)) all) =
+        (few (suc place) below (omega only size), (next_small _, (ready.kind_small, small))) in
+      elim (known it.root.words) [
+        | inl nothing ↦ absurd (elim (known (result 0)) [
+            | inl stopped ↦
+                no_message all (subst (λ stopped. Arrives stopped (over went_over (links 0) place (passed 0))
+                    (over came_over (links (suc place)) 0 (passed (suc place)))) (ap is_none stopped) (it.down place below))
+                  (it.root.silent nothing place) came
+            | inr (those, ended) ↦ grind only (nothing, it.root.gives those ended)
+          ])
+        | inr (those, told) ↦
+            let (those_size, those_small, _) = it.root.right those told in
+            let (_, _, same) = one_message all those answer_small
+              (few 0 (omega only below) (omega only those_size), (next_small _, ((root_ready (suc place) below).kind_small, those_small)))
+              (it.down place below) (it.root.tells those told place below).1 came in
+            told ∙ ap some (sym same)
+      ]
+
+  -- ## For all ranks
+
+  -- All ranks that get to the end of a round have the same words.
+  pub one_answer : (rank other : ℕ) → rank < ranks → other < ranks → (all those : List ℕ)
+      → result rank ≡ some all → result other ≡ some those → all ≡ those
+  one_answer rank other below other_below all those is other_is =
+      let same : some all ≡ some those =
+        sym (same_as_root rank below all is) ∙ same_as_root other other_below those other_is in
+      grind only same
+
+  -- And they are what each rank said, also the ranks that didn't get to the end. All were in the same kind of round, and
+  -- in the same turn.
+  pub everyones : (rank other : ℕ) → rank < ranks → other < ranks → (all : List ℕ) → result rank ≡ some all
+      → (own other ≡ part (length (own 0)) other all) × (kind other ≡ kind rank)
+        × ((links other).turn ≡ (links rank).turn)
+  everyones rank other below other_below all is =
+      let told = same_as_root rank below all is in
+      let (_, kinds, turns) = root_right all told rank below in
+      let (said, other_kinds, other_turns) = root_right all told other other_below in
+      (said, other_kinds ∙ sym kinds, other_turns ∙ sym turns)
+
+-- ## Votes
+
+all_at : (test : ℕ → Bool) (votes : List ℕ) (rank vote : ℕ) → all test votes ≡ true → [ vote ] ≡ take 1 (drop rank votes)
+    → test vote ≡ true
+all_at _ [] zero _ _ is = absurd (grind only is)
+all_at _ [] (suc _) _ _ is = absurd (grind only is)
+all_at _ (_ ∷ _) zero _ each is = grind only (each, is)
+all_at test (_ ∷ votes) (suc rank) vote each is = all_at test votes rank vote (grind only each) is
+
+only_yes : (vote : Vote) → is_among 1 (vote_word vote) ≡ true → vote ≡ Vote.Yes
+only_yes Vote.Yes _ = refl
+only_yes Vote.No bad = absurd (grind only bad)
+only_yes Vote.Fatal bad = absurd (grind only bad)
+
+all_yes : (votes : List ℕ) → verdict_of votes ≡ Verdict.Yes → all (is_among 1) votes ≡ true
+all_yes votes is = of_test (all (is_among 1) votes) (all (is_among 2) votes) is
+  where
+    of_test : (first second : Bool) → cond first Verdict.Yes (cond second Verdict.No Verdict.Broken) ≡ Verdict.Yes → first ≡ true
+    of_test true _ _ = refl
+    of_test false true bad = absurd (grind only bad)
+    of_test false false bad = absurd (grind only bad)
+
+mod _ {ranks : ℕ} {kind : ℕ → ℕ} {vote : ℕ → Vote} {links : ℕ → Links} {verdict : ℕ → Verdict}
+    {passed : ℕ → List Passed} (it : Voting ranks kind vote links verdict passed) where
+  -- A rank concludes yes only if every rank said yes, whatever happened to the others meanwhile.
+  pub all_said_yes : (rank other : ℕ) → rank < ranks → other < ranks → verdict rank ≡ Verdict.Yes → vote other ≡ Vote.Yes
+  all_said_yes rank other below other_below says =
+      let (votes, ends, counts) = it.concludes rank below (λ bad. grind only (says, bad)) in
+      let (said, _, _) = everyones it.round rank other below other_below votes ends in
+      only_yes (vote other)
+        (all_at (is_among 1) votes other (vote_word (vote other)) (all_yes votes (counts ∙ says))
+          (said ∙ ap (λ offset. take 1 (drop offset votes)) (one_each other)))
+    where
+      one_each : (other : ℕ) → 1 * other ≡ other
+      one_each other = omega
+
+  -- All ranks conclude the same, or their links are broken.
+  pub one_verdict : (rank other : ℕ) → rank < ranks → other < ranks
+      → (verdict rank ≡ Verdict.Broken → ⊥) → (verdict other ≡ Verdict.Broken → ⊥) → verdict rank ≡ verdict other
+  one_verdict rank other below other_below works other_works =
+      let (votes, ends, counts) = it.concludes rank below works in
+      let (others, other_ends, other_counts) = it.concludes other other_below other_works in
+      sym counts ∙ ap verdict_of (one_answer it.round rank other below other_below votes others ends other_ends) ∙ other_counts
+
+-- ## The agreement
+
+part_repeated : (count rank : ℕ) (words : List ℕ) → rank < count → part (length words) rank (repeated count words) ≡ words
+part_repeated zero _ _ below = absurd (omega only below)
+part_repeated (suc count) zero words _ =
+    ap (λ offset. take (length words) (drop offset (words ++ repeated count words))) (no_offset (length words))
+      ∙ front_of words (repeated count words)
+part_repeated (suc count) (suc rank) words below =
+    ap (take (length words)) (sym (drop_more (length words) rank (words ++ repeated count words))
+        ∙ ap (drop (length words * rank)) (back_of words (repeated count words)))
+      ∙ part_repeated count rank words (omega only below)
+
+same_wide : {one two : ℕ} → one % 4294967296 ≡ two % 4294967296 → one / 4294967296 ≡ two / 4294967296 → one ≡ two
+same_wide low high = omega only (low, high)
+
+same_fields : (one two : Agreement) → one.version ≡ two.version → one.ranks ≡ two.ranks → one.slots ≡ two.slots
+    → one.rows ≡ two.rows → one.context ≡ two.context → one.pool_tokens ≡ two.pool_tokens → one.flags ≡ two.flags
+    → one.table_layout ≡ two.table_layout → one.pack ≡ two.pack → one.guide ≡ two.guide → one.binary ≡ two.binary
+    → one.table ≡ two.table → one ≡ two
+same_fields one two a b c d e f g h i j k l = grind only (a, b, c, d, e, f, g, h, i, j, k, l)
+
+same_agreement : (one two : Agreement) → one.ranks < 256 → one.slots < 256 → two.ranks < 256 → two.slots < 256
+    → agreement_words one ≡ agreement_words two → one ≡ two
+same_agreement one two ranks slots other_ranks other_slots same =
+    let word = λ (place : ℕ). ap (λ words. get_or words place 0) same in
+    let sizes : one.ranks + 256 * one.slots + 65536 * one.rows ≡ two.ranks + 256 * two.slots + 65536 * two.rows = word 1 in
+    same_fields one two (word 0) (omega only (sizes, ranks, slots, other_ranks, other_slots)) (omega only (sizes, ranks, slots, other_ranks, other_slots)) (omega only (sizes, ranks, slots, other_ranks, other_slots)) (word 2)
+      (word 3) (word 5) (same_wide (word 6) (word 7)) (same_wide (word 8) (word 9)) (same_wide (word 10) (word 11))
+      (same_wide (word 12) (word 13)) (same_wide (word 14) (word 15))
+
+-- If one rank finds that all agree, then every rank brought the same agreement.
+pub one_agreement : {ranks : ℕ} {kind : ℕ → ℕ} {agreement : ℕ → Agreement} {links : ℕ → Links}
+      {result : ℕ → Option (List ℕ)} {passed : ℕ → List Passed}
+    → Round ranks kind (λ rank. agreement_words (agreement rank)) links result passed
+    → ((rank : ℕ) → rank < ranks → ((agreement rank).ranks < 256) × ((agreement rank).slots < 256))
+    → (rank other : ℕ) → rank < ranks → other < ranks
+    → (all : List ℕ) → result rank ≡ some all → AllAgree ranks (agreement rank) all → agreement other ≡ agreement rank
+one_agreement {ranks} {agreement = agreement} it small rank other below other_below all is (repeats, _) =
+    let (said, _, _) = everyones it rank other below other_below all is in
+    let (ranks_small, slots_small) = small rank below in
+    let (other_ranks_small, other_slots_small) = small other other_below in
+    same_agreement (agreement other) (agreement rank) other_ranks_small other_slots_small ranks_small slots_small
+      (said ∙ ap (part 16 other) repeats ∙ part_repeated ranks other (agreement_words (agreement rank)) other_below)
+
+-- ## Commands
+
+-- What a worker gets is what rank 0 told in the same turn, also if rank 0 stopped right then.
+pub same_command : {stopped : Bool} {sent got : List ℕ} {turn other_turn : ℕ} (command other : Command)
+    → IsOnly command → command_fits other ≡ true
+    → AreWords (framed turn 4 (command_words command)) → AreWords (framed other_turn 4 (command_words other))
+    → Arrives stopped sent got → Sends stopped sent (frame_bytes other_turn 4 (command_words other))
+    → got ≡ frame_bytes turn 4 (command_words command) → (other ≡ command) × (other_turn ≡ turn)
+same_command command other only fits small other_small link sends is =
+    let (turns, _, same) = one_message (command_words command) (command_words other) small other_small link sends is in
+    (only other fits (sym same), sym turns)
+
+-- ## Words as they are
+
+-- What a rank gets is what the other one sent in the same turn, also if that one stopped right then. This is so for the
+-- words that rank 0 passes on (kind 8), and for each worker's reply (kind 9).
+pub same_passed : {stopped : Bool} {sent got : List ℕ} {kind turn other_turn : ℕ} (words other : List ℕ)
+    → AreWords (framed turn kind words) → AreWords (framed other_turn kind other)
+    → Arrives stopped sent got → Sends stopped sent (frame_bytes other_turn kind other)
+    → got ≡ frame_bytes turn kind words → (other ≡ words) × (other_turn ≡ turn)
+same_passed words other small other_small link sends is =
+    let (turns, _, same) = one_message words other small other_small link sends is in
+    (sym same, sym turns)
+
+-- ## The start
+
+same_magic : (one other : Transport) → magic one ≡ magic other → one ≡ other
+same_magic Transport.Roce Transport.Roce _ = refl
+same_magic Transport.SparkNet Transport.SparkNet _ = refl
+same_magic Transport.Roce Transport.SparkNet bad = absurd (grind only bad)
+same_magic Transport.SparkNet Transport.Roce bad = absurd (grind only bad)
+
+same_home : (home other : Home) → hello home.job home.greeting ≡ hello other.job other.greeting
+    → (home.job ≡ other.job) × (home.greeting ≡ other.greeting)
+same_home home other same =
+    let word = λ (place : ℕ). ap (λ words. get_or words place 0) same in
+    let low : home.job % 4294967296 ≡ other.job % 4294967296 = word 4 in
+    let high : home.job / 4294967296 ≡ other.job / 4294967296 = word 5 in
+    (omega only (low, high),
+      same_greeting home.greeting other.greeting (same_magic home.greeting.transport other.greeting.transport (word 0)) (word 1)
+        (word 2) (word 3))
+  where
+    same_greeting : (one two : Greeting) → one.transport ≡ two.transport → one.rank ≡ two.rank → one.ranks ≡ two.ranks
+        → one.layers ≡ two.layers → one ≡ two
+    same_greeting one two transport rank ranks layers = grind only (transport, rank, ranks, layers)
+
+hello_small : (home : Home) → IsHome home → AreWords (framed 0 6 (hello home.job home.greeting))
+hello_small home (job, rank, ranks, layers) =
+    (omega, (omega, (omega, (magic_small home.greeting.transport, (rank, (ranks, (layers, (omega only job, (omega only job, tt)))))))))
+  where
+    magic_small : (transport : Transport) → magic transport < 2 ^ 32
+    magic_small Transport.Roce = omega
+    magic_small Transport.SparkNet = omega
+
+-- A rank that greeted a peer, and goes on, has one with the same job, and the same greeting except for the rank number,
+-- which is the one that it wanted. The other may have stopped, but this is what it sent.
+pub right_peer : {stopped : Bool} {sent got : List ℕ} (home other : Home) (wanted : ℕ) → wanted < 2 ^ 32
+    → IsHome home → IsHome other → Arrives stopped sent got → Sends stopped sent (hello_bytes (hello other.job other.greeting))
+    → got ≡ hello_bytes (hello home.job (record home.greeting { rank = wanted }))
+    → (other.job ≡ home.job) × (other.greeting ≡ record home.greeting { rank = wanted })
+right_peer home other wanted wanted_small (job, _, ranks, layers) other_is link sends got_is =
+    let expected : Home = record home { greeting = record home.greeting { rank = wanted } } in
+    let (_, _, same) = one_message (hello expected.job expected.greeting) (hello other.job other.greeting)
+      (hello_small expected (job, wanted_small, ranks, layers)) (hello_small other other_is) link sends got_is in
+    same_home other expected (sym same)

@@ -1,0 +1,323 @@
+//! Checking a block of drafts against the model. `broadcast_block_verify`.
+
+ghost { from native.List use get_or };
+ghost {
+    from Rattle.wire.specs.Verify use
+        are_kinds, block_body, block_fits, block_flags, check_fits, check_words, checks_fit, checks_words, is_below,
+        is_positive, read_block, read_check, read_checks, read_support, sibling_fits, support_fits, support_words
+};
+
+use crate::parts::{number_at, push_padded_wides, read_wides};
+use crate::words::{
+    after, at, copy, has, is_small, number, push_packed, push_padded, push_wide, read_packed, wide, word, ABSENT, LIMIT
+};
+use std::vec::Vec;
+
+/// `BlockVerifySlotReq`: one slot's drafts, and where their logits are.
+#[derive(Drop)]
+pub struct Check {
+    /// The slot whose drafter learns from the result, if any.
+    pub learner: Option<u32>,
+    pub slot: Option<u32>,
+    /// The first of the drafter's rows. A slot whose drafts are all copies has none.
+    pub drafted: Option<u32>,
+    /// The first of the model's rows.
+    pub row: u32,
+    /// The rows and slots of a fork's other choices, and the depth and the token of the first.
+    pub first_row: Option<u32>,
+    pub second_row: Option<u32>,
+    pub first_slot: Option<u32>,
+    pub second_slot: Option<u32>,
+    pub depth: Option<u32>,
+    pub token: Option<u32>,
+    pub seed: u64,
+    /// The position of the first draft.
+    pub start: u64,
+    /// The bits of a float.
+    pub temperature: u32,
+    /// The bits of a double.
+    pub draft_temperature: u64,
+    pub drafts: Vec<u32>,
+    /// Who made each draft: 0 is the drafter, 2 a copy from the context, and 1 a mixture of both.
+    pub kinds: Vec<u8>,
+    /// The copies' tokens, and how much each counts in a mixture, as the bits of doubles.
+    pub copies: Vec<u32>,
+    pub shares: Vec<u64>,
+    pub ignores_end: bool,
+}
+
+/// `kMaxSpecK`.
+const MAX_DRAFTS: usize = 8;
+
+#[total]
+fn check_fits(check: &Check) -> bool
+    ensures { result ≡ check_fits check.now }
+{
+    let count = check.drafts.len();
+    let slots = is_slot(check.learner) && is_slot(check.slot) && is_slot(check.first_slot) && is_slot(check.second_slot);
+    let rows = is_small(check.drafted) && is_small(check.first_row) && is_small(check.second_row);
+    let fork = is_small(check.token) && is_below(check.depth, count);
+    let counts = 0 < count && count <= MAX_DRAFTS && check.kinds.len() == count && check.copies.len() == count
+        && check.shares.len() == count;
+    slots && rows && fork && counts && are_kinds(check.kinds.as_slice())
+}
+
+#[total]
+fn is_slot(number: Option<u32>) -> bool
+    ensures { result ≡ is_below 64 number }
+{
+    match number {
+        Some(slot) => slot < 64,
+        None => true,
+    }
+}
+
+#[total]
+fn is_below(number: Option<u32>, limit: usize) -> bool
+    ensures { result ≡ is_below limit number }
+{
+    match number {
+        Some(number) => (number as usize) < limit,
+        None => true,
+    }
+}
+
+#[total]
+fn are_kinds(kinds: &[u8]) -> bool
+    ensures { result ≡ are_kinds kinds.now }
+{
+    for &kind in kinds {
+        if kind > 2 {
+            return false;
+        }
+    }
+    true
+}
+
+/// The struct's 224 bytes. Those that only align its fields are 0 here, and whatever was there in the C++.
+#[total]
+fn push_check(words: &mut Vec<u32>, check: &Check)
+    requires { length check.now.drafts ≤ 8 }
+    ensures { words.new ≡ words.old ++ check_words check.now }
+{
+    words.extend_from_copies(&[word(check.learner), word(check.slot), word(check.drafted), check.row]);
+    words.extend_from_copies(&[check.drafts.len() as u32, word(check.first_row), word(check.second_row)]);
+    words.extend_from_copies(&[word(check.first_slot), word(check.second_slot), word(check.depth), word(check.token), 0]);
+    push_wide(words, check.seed);
+    push_wide(words, check.start);
+    words.extend_from_copies(&[check.temperature, 0]);
+    push_wide(words, check.draft_temperature);
+    push_padded(words, check.drafts.as_slice(), 8, 0);
+    push_packed(words, check.kinds.as_slice(), 2);
+    push_padded(words, check.copies.as_slice(), 8, 0);
+    push_padded_wides(words, check.shares.as_slice(), 8);
+    words.extend_from_copies(&[if check.ignores_end { 1 } else { 0 }, 0]);
+}
+
+#[total]
+fn read_check(words: &[u32]) -> Check
+    ensures { result ≡ read_check words.now }
+{
+    let count = at(words, 4);
+    let count = if count < 8 { count } else { 8 };
+    Check {
+        learner: number(at(words, 0)),
+        slot: number(at(words, 1)),
+        drafted: number(at(words, 2)),
+        row: at(words, 3),
+        first_row: number(at(words, 5)),
+        second_row: number(at(words, 6)),
+        first_slot: number(at(words, 7)),
+        second_slot: number(at(words, 8)),
+        depth: number(at(words, 9)),
+        token: number(at(words, 10)),
+        seed: wide(words, 12),
+        start: wide(words, 14),
+        temperature: at(words, 16),
+        draft_temperature: wide(words, 18),
+        drafts: copy(after(words, 20), count as usize),
+        kinds: read_packed(after(words, 28), count),
+        copies: copy(after(words, 30), count as usize),
+        shares: read_wides(after(words, 38), count),
+        ignores_end: at(words, 54) == 1,
+    }
+}
+
+/// A fork's other choice: its token, where that is in the list, and how likely the drafter chose each of the list.
+#[derive(Drop)]
+pub struct Sibling {
+    pub token: u32,
+    pub place: u32,
+    /// The bits of doubles.
+    pub weights: Vec<u64>,
+}
+
+/// `SparseForkSupport`: the tokens that a fork's other choices were drawn from.
+#[derive(Drop)]
+pub struct Support {
+    /// The fork comes after so many drafts.
+    pub depth: u32,
+    /// The draft that the others are choices for.
+    pub token: Option<u32>,
+    pub tokens: Vec<u32>,
+    pub first: Sibling,
+    pub second: Option<Sibling>,
+}
+
+/// `valid`, and that each choice is the token at its place, which `build_sparse_fork_support` sees to.
+#[total]
+fn support_fits(support: &Support) -> bool
+    ensures { result ≡ support_fits support.now }
+{
+    let count = support.tokens.len();
+    if !(support.depth < LIMIT && is_small(support.token) && 0 < count && count <= 32) {
+        return false;
+    }
+    let second = match &support.second {
+        Some(second) => sibling_fits(second, support.tokens.as_slice()),
+        None => true,
+    };
+    sibling_fits(&support.first, support.tokens.as_slice()) && second
+}
+
+#[total]
+fn sibling_fits(sibling: &Sibling, tokens: &[u32]) -> bool
+    ensures { result ≡ sibling_fits tokens.now sibling.now }
+{
+    let place = sibling.place as usize;
+    sibling.token < LIMIT && place < tokens.len() && at(tokens, place) == sibling.token
+        && sibling.weights.len() == tokens.len() && is_positive(number_at(sibling.weights.as_slice(), place))
+}
+
+/// Whether these are the bits of a double above 0.
+#[total]
+fn is_positive(bits: u64) -> bool
+    ensures { result ≡ is_positive bits }
+{
+    0 < bits && bits <= 0x7FF0_0000_0000_0000
+}
+
+#[total]
+fn push_support(words: &mut Vec<u32>, support: &Support)
+    requires { support_fits support.now ≡ true }
+    ensures { words.new ≡ words.old ++ support_words support.now }
+{
+    let count = support.tokens.len() as u32;
+    let first = &support.first;
+    match &support.second {
+        Some(second) => {
+            words.extend_from_copies(&[count, support.depth, word(support.token), 2]);
+            words.extend_from_copies(&[first.token, second.token, first.place, second.place]);
+            push_padded(words, support.tokens.as_slice(), 32, ABSENT);
+            push_padded_wides(words, first.weights.as_slice(), 32);
+            push_padded_wides(words, second.weights.as_slice(), 32);
+        }
+        None => {
+            words.extend_from_copies(&[count, support.depth, word(support.token), 1]);
+            words.extend_from_copies(&[first.token, ABSENT, first.place, ABSENT]);
+            push_padded(words, support.tokens.as_slice(), 32, ABSENT);
+            push_padded_wides(words, first.weights.as_slice(), 32);
+            push_padded_wides(words, &[], 32);
+        }
+    }
+}
+
+#[total]
+fn read_support(words: &[u32]) -> Support
+    ensures { result ≡ read_support words.now }
+{
+    let count = at(words, 0);
+    let count = if count < 32 { count } else { 32 };
+    let first = Sibling { token: at(words, 4), place: at(words, 6), weights: read_wides(after(words, 40), count) };
+    let second = if at(words, 3) == 2 {
+        Some(Sibling { token: at(words, 5), place: at(words, 7), weights: read_wides(after(words, 104), count) })
+    } else {
+        None
+    };
+    let tokens = copy(after(words, 8), count as usize);
+    Support { depth: at(words, 1), token: number(at(words, 2)), tokens, first, second }
+}
+
+#[derive(Drop)]
+pub struct Block {
+    /// `SpecVerifyMode`: 0 compares with samples, 1 takes each draft by itself, and 2 takes the block as a whole.
+    pub mode: u32,
+    pub checks: Vec<Check>,
+    pub support: Option<Support>,
+}
+
+#[total]
+pub fn block_fits(block: &Block) -> bool
+    ensures { result ≡ block_fits block.now }
+{
+    let count = block.checks.len();
+    let support = match &block.support {
+        Some(support) => support_fits(support),
+        None => true,
+    };
+    if !(block.mode <= 2 && 0 < count && count <= 64 && support) {
+        return false;
+    }
+    for check in &block.checks {
+        if !check_fits(check) {
+            return false;
+        }
+    }
+    true
+}
+
+/// `kBvFlagHasSparseFork` is 256.
+#[total]
+pub fn block_flags(block: &Block) -> u32
+    requires { block_fits block.now ≡ true }
+    ensures { result ≡ block_flags block.now }
+{
+    match &block.support {
+        Some(_) => block.mode + 256,
+        None => block.mode,
+    }
+}
+
+#[total]
+pub fn push_block(words: &mut Vec<u32>, block: &Block)
+    requires { block_fits block.now ≡ true }
+    ensures { words.new ≡ words.old ++ block_body block.now }
+{
+    push_checks(words, block.checks.as_slice());
+    if let Some(support) = &block.support {
+        push_support(words, support);
+    }
+}
+
+#[total]
+fn push_checks(words: &mut Vec<u32>, checks: &[Check])
+    requires { checks_fit checks.now ≡ true }
+    ensures { words.new ≡ words.old ++ checks_words checks.now }
+{
+    for check in checks {
+        push_check(words, check);
+    }
+}
+
+#[total]
+fn read_checks(words: &[u32], count: u32) -> Vec<Check>
+    ensures { result ≡ read_checks count words.now }
+{
+    let mut checks = Vec::new();
+    let (mut rest, mut left) = (words, count);
+    while 0 < left {
+        checks.push(read_check(rest));
+        rest = after(rest, 56);
+        left -= 1;
+    }
+    checks
+}
+
+#[total]
+pub fn read_block(words: &[u32], count: u32, flags: u32) -> Block
+    ensures { result ≡ read_block count flags words.now }
+{
+    let count = if count < 64 { count } else { 64 };
+    let support = if has(flags, 256) { Some(read_support(after(words, 56 * count as usize))) } else { None };
+    Block { mode: flags % 256, checks: read_checks(words, count), support }
+}

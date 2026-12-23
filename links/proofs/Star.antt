@@ -1,0 +1,204 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Star {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.links.crate.proofs.Calls use if_false, if_none, one_more, talks_timely, timely, timely_later, timely_then
+from Rattle.links.crate.proofs.Words use are_words_append
+use Rattle.links.crate.needs {𝓁} as goal
+from Rattle.links.specs.Frame use HeardAs, IsStrange, IsWanted, MissedBy, frame_bytes
+from Rattle.links.specs.Round use Closes, HeardPart, Passed, Talks, ToldPart, and_then, heard, nobody_yet, told
+from Rattle.links.specs.Talk use Talk, Timely, closes_one, nothing_yet
+from Rattle.links.types use frame-Heard as Heard, frame-Wanted as Wanted
+from Rattle.std.specs.System.Io use Exchange
+from Rattle.wire.specs use AreWords
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use
+    drop, drop-append_of_le, length, length-append, length-drop, take, take-append_of_le, take-length
+from std.Bool use false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- One more socket at the end.
+heard_more : (turn kind count : ℕ) (done all : List ℕ) (socket : ℕ) (body : List ℕ)
+    → length all ≡ count * length done → length body ≡ count
+    → heard turn kind count (done ++ [ socket ]) (all ++ body)
+      ≡ heard turn kind count done all ++ [ record { socket = socket; went = []; came = frame_bytes turn kind body } ]
+heard_more turn kind count [] [] socket body _ size =
+    ap (λ those. [ record { socket = socket; went = []; came = frame_bytes turn kind those } ]) (whole body size)
+  where
+    whole : (body : List ℕ) → length body ≡ count → take count body ≡ body
+    whole body size = sym (ap (λ count. take count body) size) ∙ take-length body
+heard_more turn kind count [] (_ ∷ _) socket body long _ = absurd (grind only long)
+heard_more turn kind count (one ∷ done) all socket body long size =
+    let enough : count ≤ length all = subst (count ≤◌) (sym long) (at_least count (length done)) in
+    let left : length (drop count all) ≡ count * length done = length-drop count all ∙ ap (◌- count) long ∙ less count (length done) in
+    ap (λ those. record { socket = one; went = []; came = frame_bytes turn kind those }
+          ∷ heard turn kind count (done ++ [ socket ]) (drop count (all ++ body)))
+        (take-append_of_le count all body enough)
+      ∙ ap (λ those. record { socket = one; went = []; came = frame_bytes turn kind (take count all) }
+          ∷ heard turn kind count (done ++ [ socket ]) those)
+        (drop-append_of_le count all body enough)
+      ∙ ap (record { socket = one; went = []; came = frame_bytes turn kind (take count all) } ∷◌)
+        (heard_more turn kind count done (drop count all) socket body left size)
+  where
+    at_least : (count more : ℕ) → count ≤ count * suc more
+    at_least count more = grind
+
+    less : (count more : ℕ) → count * suc more - count ≡ count * more
+    less count more = grind
+
+told_more : (turn kind : ℕ) (body done : List ℕ) (socket : ℕ)
+    → told turn kind body (done ++ [ socket ])
+      ≡ told turn kind body done ++ [ record { socket = socket; went = frame_bytes turn kind body; came = [] } ]
+told_more _ _ _ [] _ = refl
+told_more turn kind body (one ∷ done) socket =
+    ap (record { socket = one; went = frame_bytes turn kind body; came = [] } ∷◌) (told_more turn kind body done socket)
+
+-- ## `hear_all`
+
+pub star-hear_all-loop-socket-init : goal.star-hear_all-loop-socket-init-goal
+star-hear_all-loop-socket-init it =
+    ([], grind (it.into_iter.ensures.value), ap length it.new-all.ensures.value ∙ sym (nothing it.args.count),
+      subst AreWords (sym it.new-all.ensures.value) tt, nobody_yet)
+  where
+    nothing : (count : ℕ) → count * 0 ≡ 0
+    nothing count = grind
+
+pub star-hear_all-take-body-always : goal.star-hear_all-take-body-always-goal
+star-hear_all-take-body-always it = own_steps λ _. timely_then (talks_timely it.loop-socket.invariant.4)
+
+pub star-hear_all-returns-else-take : goal.star-hear_all-returns-else-take-goal
+star-hear_all-returns-else-take it =
+    let (done, are, size, small, talks) = it.loop-socket.invariant in
+    let step : it.loop-socket.socket-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
+      grind (it.next.ensures.value, it.in-Some.is) in
+    let (came, talk, shape) = it.take-body.ensures.io in
+    record {
+      plain = record { size = tt };
+      io = record {
+        done = done;
+        all = it.loop-socket.all;
+        socket = it.in-Some.field-0.now;
+        rest = it.borrow-next.new;
+        came = came;
+        are = ap (done ++◌) (sym step) ∙ are;
+        talks = and_then (record { socket = it.in-Some.field-0.now; went = []; came = came }) talks talk;
+        why = missing it.in_default.is shape;
+      };
+    }
+  where
+    missing : {wanted : Wanted} {deadline : ℕ} {came : List ℕ} {now : List Exchange} {result : Heard}
+        → (record { is : result ≡ Heard.Nothing } ⊎ record { is : result ≡ Heard.Broken })
+        → HeardAs wanted deadline deadline came now result
+        → MissedBy deadline now ⊎ IsStrange wanted came
+    missing {wanted} {deadline} {came} {now} (inl nothing) shape =
+        inl (inl (subst (HeardAs wanted deadline deadline came now) nothing.is shape).1)
+    missing {wanted} {deadline} {came} {now} (inr broken) shape = subst (HeardAs wanted deadline deadline came now) broken.is shape
+
+pub star-hear_all-loop-socket-preserved : goal.star-hear_all-loop-socket-preserved-goal
+star-hear_all-loop-socket-preserved it =
+    let step : it.loop-socket.socket-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
+      grind (it.next.ensures.value, it.in-Some.is) in
+    let (done, are, size, small, talks) = it.loop-socket.invariant in
+    let (came, talk, shape) = it.take-body.ensures.io in
+    let socket = it.in-Some.field-0.now in
+    let ((fewest, most), body_small, came_is) = subst
+      (HeardAs (record { turn = it.args.turn; kind = it.args.kind; fewest = it.args.count; most = it.args.count })
+        it.args.deadline it.args.deadline came it.take-body.io) it.in-Whole.is shape in
+    let body = it.in-Whole.field-0 in
+    let size_is : length body ≡ it.args.count = omega only (fewest, most) in
+    let all_is : it.borrow-extend_from_copies.new ≡ it.loop-socket.all ++ body =
+      it.extend_from_copies.ensures.value ∙ ap (it.loop-socket.all ++◌) it.as_slice.ensures.value in
+    let passed : Passed = record { socket = socket; went = []; came = frame_bytes it.args.turn it.args.kind body } in
+    (done ++ [ socket ], append_assoc done [ socket ] it.borrow-next.new ∙ ap (done ++◌) (sym step) ∙ are,
+      ap length all_is ∙ length-append it.loop-socket.all body ∙ longer it.args.count done socket size size_is,
+      subst AreWords (sym all_is) (are_words_append it.loop-socket.all body small body_small),
+      subst (λ those. Talks it.args.deadline it.io.old those it.take-body.io)
+        (sym (heard_more it.args.turn it.args.kind it.args.count done it.loop-socket.all socket body size size_is)
+          ∙ ap (heard it.args.turn it.args.kind it.args.count (done ++ [ socket ])) (sym all_is))
+        (and_then passed talks (subst (λ those. Talk socket it.args.deadline it.loop-socket.io [] those it.take-body.io) came_is talk)))
+  where
+    one_more_time : (count times : ℕ) → count * times + count ≡ count * (times + 1)
+    one_more_time count times = grind
+
+    longer : {all body : ℕ} (count : ℕ) (done : List ℕ) (socket : ℕ) → all ≡ count * length done → body ≡ count
+        → all + body ≡ count * length (done ++ [ socket ])
+    longer {all} {body} count done socket first second =
+        ap (◌+ body) first ∙ ap (count * length done +◌) second ∙ one_more_time count (length done)
+          ∙ ap (count *◌) (sym (length-append done [ socket ]))
+
+-- ## `tell_all`
+
+pub star-tell_all-loop-socket-init : goal.star-tell_all-loop-socket-init-goal
+star-tell_all-loop-socket-init it = ([], grind (it.into_iter.ensures.value), nobody_yet)
+
+pub star-tell_all-send-always : goal.star-tell_all-send-always-goal
+star-tell_all-send-always it = own_steps λ _. timely_then (talks_timely it.loop-socket.invariant.2)
+
+pub star-tell_all-returns-then-not-send : goal.star-tell_all-returns-then-not-send-goal
+star-tell_all-returns-then-not-send it =
+    let (done, are, talks) = it.loop-socket.invariant in
+    let step : it.loop-socket.socket-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
+      grind (it.next.ensures.value, it.in-Some.is) in
+    let (went, left, talk, part, end) = it.send.ensures.io in
+    record {
+      plain = tt;
+      io = record {
+        done = done;
+        socket = it.in-Some.field-0.now;
+        rest = it.borrow-next.new;
+        went = went;
+        left = left;
+        are = ap (done ++◌) (sym step) ∙ are;
+        talks = and_then (record { socket = it.in-Some.field-0.now; went = went; came = [] }) talks talk;
+        part = part;
+        why = subst (λ result. elim result [ true ↦ left ≡ [] | false ↦ MissedBy it.args.deadline it.send.io ])
+          it.if-not-send.is end;
+      };
+    }
+
+pub star-tell_all-loop-socket-preserved : goal.star-tell_all-loop-socket-preserved-goal
+star-tell_all-loop-socket-preserved it =
+    let step : it.loop-socket.socket-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
+      grind (it.next.ensures.value, it.in-Some.is) in
+    let (done, are, talks) = it.loop-socket.invariant in
+    let (went, left, talk, part, end) = it.send.ensures.io in
+    let socket = it.in-Some.field-0.now in
+    let nothing_left = subst (λ result. elim result [ true ↦ left ≡ [] | false ↦ MissedBy it.args.deadline it.send.io ])
+      it.if-not-send.is end in
+    let all_went : went ≡ frame_bytes it.args.turn it.args.kind it.args.body.now =
+      sym (append-nil went) ∙ ap (went ++◌) (sym nothing_left) ∙ part in
+    let passed : Passed = record { socket = socket; went = frame_bytes it.args.turn it.args.kind it.args.body.now; came = [] } in
+    (done ++ [ socket ], append_assoc done [ socket ] it.borrow-next.new ∙ ap (done ++◌) (sym step) ∙ are,
+      subst (λ those. Talks it.args.deadline it.io.old those it.send.io)
+        (sym (told_more it.args.turn it.args.kind it.args.body.now done socket))
+        (and_then passed talks (subst (λ those. Talk socket it.args.deadline it.loop-socket.io those [] it.send.io) all_went talk)))
+
+-- ## Closing
+
+pub star-close_all-loop-socket-init : goal.star-close_all-loop-socket-init-goal
+star-close_all-loop-socket-init it =
+    (nothing_yet, λ after. subst (λ those. Closes those it.io.old after) (grind (it.into_iter.ensures.value)))
+
+pub star-close_all-close-always : goal.star-close_all-close-always-goal
+star-close_all-close-always it = own_steps λ _. one_more it.loop-socket.invariant.0 closes_one
+
+pub star-close_all-loop-socket-preserved : goal.star-close_all-loop-socket-preserved-goal
+star-close_all-loop-socket-preserved it =
+    let step : it.loop-socket.socket-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
+      grind (it.next.ensures.value, it.in-Some.is) in
+    let (made, _) = it.close.ensures.io in
+    (one_more it.loop-socket.invariant.0 closes_one made,
+      λ after closed. it.loop-socket.invariant.1 after
+        (subst (λ those. Closes those it.loop-socket.io after) (sym step)
+          (made.call, made.is_call.0, subst (λ now. Closes it.borrow-next.new now after) (sym made.is_next) closed)))
+
+pub star-impl-Links-say-close-always : goal.star-impl-Links-say-close-always-goal
+star-impl-Links-say-close-always it =
+    own_steps λ _ closed. timely_then
+      (talks_timely (if_false it.tell_all.result it.if-not-tell_all.is it.tell_all.ensures.io).talks) (timely_later omega closed)
+
+pub star-impl-Links-hear-close-always : goal.star-impl-Links-hear-close-always-goal
+star-impl-Links-hear-close-always it =
+    own_steps λ _ closed. timely_then
+      (talks_timely (if_none it.hear_all-all.result it.in-None.is it.hear_all-all.ensures.io).talks) (timely_later omega closed)

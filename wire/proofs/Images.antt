@@ -1,0 +1,34 @@
+-- The messages for images are the same again after they are written and read.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌
+from Rattle.wire.crate.proofs.Parts use cut
+from Rattle.wire.specs.Images use
+    encoding_bytes, encoding_fits, encoding_words, picture_fits, picture_words, read_encoding, read_picture, ring_words,
+    states_mark
+from Rattle.wire.types use images-Content as Content, images-Encoding as Encoding, images-Picture as Picture
+from native.Bool use eqb
+from native.List use drop, length, take
+from std.Bool use true
+from std.List use List, append_assoc, ◌++◌
+from std.Path use refl, ◌≡◌
+
+pub picture_again : (picture : Picture) (rest : List ℕ)
+    → picture_fits picture ≡ true
+    → read_picture (length picture.positions) picture.generation (eqb (states_mark picture.states) 0)
+        (picture_words picture ++ rest) ≡ picture
+picture_again record { positions = positions; states = Content.Here states; .. } rest fits =
+    let count = length positions in
+    let opened : (positions ++ states) ++ rest ≡ positions ++ (states ++ rest) = simp append_assoc in
+    let first = cut count positions (states ++ rest) refl in
+    let second = cut (2560 * count) states rest (grind only fits) in
+    grind only (opened, first, second)
+picture_again record { positions = positions; states = Content.Ring piece; .. } rest fits =
+    grind only (cut (length positions) positions rest refl)
+
+pub encoding_again : (encoding : Encoding) (rest : List ℕ)
+    → encoding_fits encoding ≡ true → read_encoding (encoding_words encoding ++ rest) ≡ encoding
+encoding_again record { height = height; width = width; patches = Content.Here patches; .. } rest fits =
+    let long : length patches ≡ 294 * (height * width) = grind only fits in
+    let size : 1176 * (height * width) / 4 ≡ 294 * (height * width) = omega in
+    grind only (size, cut (294 * (height * width)) patches rest long)
+encoding_again record { patches = Content.Ring _; .. } rest _ = refl

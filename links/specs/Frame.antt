@@ -1,0 +1,44 @@
+-- What a message looks like on a connection.
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.links.specs.Talk use EndsLate, EndsLost
+from Rattle.links.types use frame-Heard as Heard, frame-Wanted as Wanted
+from Rattle.std.specs.System.Io use Exchange
+from Rattle.wire.specs use AreWords, bytes
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use Bool, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub framed : (turn kind : ℕ) (body : List ℕ) → List ℕ
+framed turn kind body = length body ∷ turn ∷ kind ∷ body
+
+abbrev pub frame_bytes : (turn kind : ℕ) (body : List ℕ) → List ℕ
+frame_bytes turn kind body = bytes (framed turn kind body)
+
+-- Why a message didn't get through.
+abbrev pub MissedBy : (deadline : ℕ) (now : List Exchange) → Type 0
+MissedBy deadline now = EndsLate deadline now ⊎ EndsLost now
+
+abbrev pub IsWanted : Wanted → (body : List ℕ) → Type 0
+IsWanted wanted body = (wanted.fewest ≤ length body) × (length body ≤ wanted.most)
+
+abbrev pub is_wanted : Wanted → (head : List ℕ) → Bool
+is_wanted wanted head =
+    leb wanted.fewest (get_or head 0 0) && leb (get_or head 0 0) wanted.most
+      && eqb (get_or head 1 0) wanted.turn && eqb (get_or head 2 0) wanted.kind
+
+-- No message that is wanted begins so.
+abbrev pub IsStrange : Wanted → (came : List ℕ) → Type 0
+IsStrange wanted came =
+    (body rest : List ℕ) → IsWanted wanted body → came ++ rest ≡ frame_bytes wanted.turn wanted.kind body → ⊥
+
+-- What came, and why it is no message.
+abbrev pub HeardAs : Wanted → (first last : ℕ) (came : List ℕ) (now : List Exchange) → Heard → Type 0
+HeardAs wanted _ _ came _ (Heard.Whole body) =
+    IsWanted wanted body × AreWords body × (came ≡ frame_bytes wanted.turn wanted.kind body)
+HeardAs _ first _ came now Heard.Nothing = (came ≡ []) × EndsLate first now
+HeardAs wanted _ last came now Heard.Broken = MissedBy last now ⊎ IsStrange wanted came

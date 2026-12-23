@@ -7,9 +7,10 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from Rattle.accept.specs use lacks, walked, why
 from Rattle.accept.specs.Along use drafts_on
 from Rattle.accept.types use Branch, End, Fault, Length, Reason, Stop
-from Rattle.admit.specs.Memory use Fits, Granted, Reaches, Usable, active_of, is_parked, promised, start_at, tokens_in
+from Rattle.admit.specs.Memory use Fits, Granted, Reaches, Short, Usable, active_of, is_parked, promised, start_at, tokens_in
 from Rattle.admit.types use memory-Admitted as Admitted, memory-Active as Active, memory-Memory as Memory, memory-Start as Start
 from Rattle.pool.specs.Slots use Carries, IsEmpty, Only, Others
+from Rattle.pool.types use Backing
 from Rattle.serve.types use Answer, Engine, Job, Part, Want
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, leb, ltb
@@ -30,6 +31,10 @@ job_of slot engine = get_or engine.jobs slot None
 -- How many tokens of its text the slot's pages have.
 abbrev pub held_by : (slot : ℕ) → Engine → ℕ
 held_by slot engine = tokens_in slot engine.memory.slots.entries
+
+-- Which pages have memory.
+abbrev pub backing_of : Engine → Backing
+backing_of engine = engine.memory.slots.pool.backing
 
 -- The slot is this request's, and there is a token that hasn't run yet: the pages have all others at most.
 pub record Runs (job : Job) (slot : ℕ) (memory : Memory) (text : List ℕ) : Type 0 where
@@ -74,6 +79,7 @@ sensible texts prompt (start ∷ rest) =
 abbrev pub Refused : (end : ℕ) → Engine → Type 0
 Refused end now =
     (length now.memory.active ≡ now.memory.count) ⊎ (now.memory.capacity < promised now.memory.active + end)
+    ⊎ Short end now.memory
 
 -- While another slot gets a request, this one is as before, or it was parked and is empty now.
 pub record Stays_or_goes (slot : ℕ) (before after : Engine) : Type 0 where

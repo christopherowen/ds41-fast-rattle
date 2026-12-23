@@ -1,0 +1,230 @@
+//! What a rank other than 0 does with each order.
+
+ghost {
+    from Rattle.crew.specs.Follower use
+        Follows, answers_in, done_in, first_in, forgets_in, goes_on_in, has_room, needs_memory, own_order, same_slabs,
+        takes_in
+};
+ghost { from Rattle.crew.specs.Reply use in_mib };
+ghost { from Rattle.crew.types use follower-Phase as Phase, follower-Step as Step };
+ghost { from Rattle.orders.specs use message_fits, message_words };
+
+use crate::memory;
+use crate::reply::{in_mib, Did, Reply};
+use orders::{message, order_of, suits, Answer, Order};
+use std::mem;
+use std::vec::Vec;
+use wire::words::{at, starts_with};
+
+/// Where a rank stands.
+#[derive(Drop)]
+enum Phase {
+    /// The first order has to be `Load`.
+    New,
+    /// The last order is answered.
+    Idle,
+    /// The mover has this order.
+    Busy(Order),
+    /// There was no memory for these slabs, and rank 0 knows. It says next that the others should give theirs back.
+    Refused(Vec<u32>),
+    /// `Stop` is answered, or something went wrong.
+    Ended,
+}
+
+#[derive(Drop)]
+pub struct Follower {
+    rank: u32,
+    pack: Vec<u8>,
+    slab: u64,
+    floor: u64,
+    phase: Phase,
+}
+
+/// What to do with an order.
+#[derive(Drop)]
+pub enum Step {
+    /// The mover gets these words.
+    Give(Vec<u32>),
+    /// The mover doesn't hear of it. Rank 0 gets this reply.
+    Say(Reply),
+    /// It is no order, or none that can come now. The rank has to end.
+    Wrong,
+}
+
+impl Follower {
+    /// This rank's own number and pack, the bytes of a slab, and how many MiB have to stay free.
+    #[total]
+    pub fn new(rank: u32, pack: Vec<u8>, slab: u64, floor: u64) -> Follower
+        ensures { result ≡ record { rank = rank; pack = pack; slab = slab; floor = floor; phase = Phase.New } }
+    {
+        Follower { rank, pack, slab, floor, phase: Phase::New }
+    }
+
+    /// Whether the last order is answered, and no other can come.
+    #[total]
+    pub fn is_over(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now.phase ≡ Phase.Ended) }
+    {
+        match &self.phase {
+            Phase::Ended => true,
+            _ => false,
+        }
+    }
+
+    /// The next words from rank 0, and how many MiB are available now, if anybody knows.
+    #[total]
+    pub fn take(&mut self, words: &[u32], available: Option<u64>) -> Step
+        ensures an_order {
+            (order : _) → message_fits order ≡ true → words.now ≡ message_words order
+            → Follows (takes_in self.old self.old.phase order available) self.old self.new result
+        }
+        ensures no_order {
+            ((order : _) → message_fits order ≡ true → words.now ≡ message_words order → ⊥)
+            → (result ≡ Step.Wrong) × (self.new ≡ record self.old { phase = Phase.Ended })
+        }
+    {
+        let phase = mem::replace(&mut self.phase, Phase::Ended);
+        let Some(order) = order_of(words) else {
+            return Step::Wrong;
+        };
+        match phase {
+            Phase::New => self.first(order),
+            Phase::Idle => self.go_on(order, words, available),
+            Phase::Refused(slabs) => self.forget(slabs.as_slice(), order, available),
+            _ => Step::Wrong,
+        }
+    }
+
+    /// What the mover answered to the order that it has. This is the reply for rank 0.
+    #[total]
+    pub fn answered(&mut self, answer: &Answer, available: Option<u64>) -> Reply
+        ensures {
+            let outcome = answers_in self.old.phase answer.now in
+            (result ≡ record { did = outcome.0; available = in_mib available })
+            × (self.new ≡ record self.old { phase = outcome.1 })
+        }
+    {
+        let phase = mem::replace(&mut self.phase, Phase::Ended);
+        let mut did = Did::Failed;
+        if let Phase::Busy(order) = phase {
+            if suits(&order, answer) {
+                let (done, then) = done_in(order, answer);
+                did = done;
+                self.phase = then;
+            }
+        }
+        Reply { did, available: in_mib(available) }
+    }
+
+    /// The first order. Rank 0 decides on everything but this rank's own number and pack.
+    #[total]
+    fn first(&mut self, order: Order) -> Step
+        ensures { Follows (first_in self.old order) self.old self.new result }
+    {
+        let Order::Load { rank: _, rows, pages, slab, checks, pack: _ } = order else {
+            self.phase = Phase::Ended;
+            return Step::Wrong;
+        };
+        let mut pack = Vec::new();
+        pack.extend_from_copies(self.pack.as_slice());
+        let own = Order::Load { rank: self.rank, rows, pages, slab, checks, pack };
+        match message(&own) {
+            Some(words) => {
+                self.phase = Phase::Busy(own);
+                Step::Give(words)
+            }
+            None => {
+                self.phase = Phase::Ended;
+                Step::Wrong
+            }
+        }
+    }
+
+    /// Any other order. These are its words.
+    #[total]
+    fn go_on(&mut self, order: Order, words: &[u32], available: Option<u64>) -> Step
+        requires { words.now ≡ message_words order }
+        ensures { Follows (goes_on_in self.old order available) self.old self.new result }
+    {
+        if let Order::Load { .. } = &order {
+            self.phase = Phase::Ended;
+            return Step::Wrong;
+        }
+        if let Order::Map { slabs } = &order {
+            if !has_room(available, self.floor, self.slab, slabs.len()) {
+                self.phase = Phase::Refused(copy(slabs.as_slice()));
+                return Step::Say(Reply { did: Did::Full, available: in_mib(available) });
+            }
+        }
+        self.phase = Phase::Busy(order);
+        Step::Give(copy(words))
+    }
+
+    /// After a `Map` that this rank had no memory for. The others give the slabs back, and this one has nothing to do.
+    #[total]
+    fn forget(&mut self, slabs: &[u32], order: Order, available: Option<u64>) -> Step
+        ensures { Follows (forgets_in slabs.now order available) self.old self.new result }
+    {
+        if let Order::Unmap { slabs: others } = &order {
+            if same_slabs(slabs, others.as_slice()) {
+                self.phase = Phase::Idle;
+                return Step::Say(Reply { did: Did::Done, available: in_mib(available) });
+            }
+        }
+        self.phase = Phase::Ended;
+        Step::Wrong
+    }
+}
+
+/// Whether `take` looks at how much memory is available. It takes a moment to ask Linux for that.
+#[total]
+pub fn needs_memory(words: &[u32]) -> bool
+    ensures { result ≡ needs_memory words.now }
+{
+    at(words, 0) == 2 || at(words, 0) == 3
+}
+
+/// Whether so many more slabs leave enough memory.
+#[total]
+pub(crate) fn has_room(available: Option<u64>, floor: u64, slab: u64, count: usize) -> bool
+    ensures { result ≡ has_room available floor slab count }
+{
+    match (count as u64).checked_mul(slab) {
+        Some(bytes) => memory::fits(available, floor, bytes),
+        None => false,
+    }
+}
+
+#[total]
+pub(crate) fn same_slabs(one: &[u32], other: &[u32]) -> bool
+    ensures { result ≡ same_slabs one.now other.now }
+{
+    one.len() == other.len() && starts_with(one, other)
+}
+
+#[total]
+pub(crate) fn copy(words: &[u32]) -> Vec<u32>
+    ensures { result ≡ words.now }
+{
+    let mut copied = Vec::new();
+    copied.extend_from_copies(words);
+    copied
+}
+
+/// What an answer that suits its order means.
+#[total]
+fn done_in(order: Order, answer: &Answer) -> (Did, Phase)
+    ensures { result ≡ done_in order answer.now }
+{
+    match answer {
+        Answer::Failed { .. } => (Did::Failed, Phase::Ended),
+        Answer::Full => match order {
+            Order::Map { slabs } => (Did::Full, Phase::Refused(slabs)),
+            _ => (Did::Failed, Phase::Ended),
+        },
+        _ => match order {
+            Order::Stop => (Did::Done, Phase::Ended),
+            _ => (Did::Done, Phase::Idle),
+        },
+    }
+}

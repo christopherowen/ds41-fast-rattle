@@ -1,0 +1,156 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.links.crate.given as given
+from Rattle.wire.specs use AreWords, bytes
+from Rattle.links.specs.Meet use Arrives, Listens, Reaches, Tries, Welcomes
+from Rattle.links.specs.Peers use ArePeers, are_peers, number_from, peers_text
+from Rattle.links.specs.Relay use AreShort, replied
+from Rattle.links.specs.Round use Closes, Talks, heard, told
+from Rattle.links.specs.Talk use Talk, Timely, lets_in, makes
+from Rattle.links.specs.Votes use Each, agreements_words, is_among
+from Rattle.links.types use peers-Peer as Peer
+from Rattle.links.specs.Wait use answers, entries
+from Rattle.wire.types use agreement-Agreement as Agreement
+from RattleLanguage.Options use all
+from native.List use get_elem?, length
+from std.List use List, [], ◌++◌
+from std.Path use ◌≡◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+
+abbrev pub talk-take {𝓁} : given.talk-take-given {𝓁, _}
+talk-take = record { loop-answer = λ now. Talk now.socket now.deadline now.io.old [] [] now.io.now; }
+
+abbrev pub talk-send {𝓁} : given.talk-send-given {𝓁, _}
+talk-send = record {
+  loop-rest = λ now.
+      (went : List ℕ) × Talk now.socket now.deadline now.io.old went [] now.io.now × (went ++ now.rest.now ≡ now.bytes.now);
+}
+
+abbrev pub talk-fill {𝓁} : given.talk-fill-given {𝓁, _}
+talk-fill = record {
+  loop-bytes = λ now.
+      (more : List ℕ) × Talk now.socket now.deadline now.io.old [] more now.io.now × (now.bytes.old ≡ now.args.bytes.old ++ more)
+      × (length now.bytes.old ≤ now.size);
+}
+
+abbrev pub wait-entries {𝓁} : given.wait-entries-given {𝓁, _}
+wait-entries = record { loop-one = λ now. now.all ++ entries now.one-iterator ≡ entries now.those.now; }
+
+abbrev pub wait-answers {𝓁} : given.wait-answers-given {𝓁, _}
+wait-answers = record {
+  loop-rest = λ now. now.found ++ answers now.rest.now ≡ answers now.raw.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub frame-whole_words {𝓁} : given.frame-whole_words-given {𝓁, _}
+frame-whole_words = record {
+  loop-rest = λ now.
+      (bytes now.found ++ now.rest.now ≡ now.raw.now) × (length now.found * 4 + length now.rest.now ≡ length now.raw.now)
+      × (length now.rest.now % 4 ≡ 0) × AreWords now.found;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub star-hear_all {𝓁} : given.star-hear_all-given {𝓁, _}
+star-hear_all = record {
+  loop-socket = λ now.
+      (done : List ℕ) × (done ++ now.socket-iterator ≡ now.sockets.now) × (length now.all ≡ now.count * length done)
+      × AreWords now.all
+      × Talks now.deadline now.io.old (heard now.turn now.kind now.count done now.all) now.io.now;
+}
+
+abbrev pub relay-hear_replies {𝓁} : given.relay-hear_replies-given {𝓁, _}
+relay-hear_replies = record {
+  loop-socket = λ now.
+      (done : List ℕ) × (done ++ now.socket-iterator ≡ now.sockets.now) × (length now.lists ≡ length done)
+      × AreShort now.lists × Talks now.deadline now.io.old (replied now.turn done now.lists) now.io.now;
+}
+
+abbrev pub star-tell_all {𝓁} : given.star-tell_all-given {𝓁, _}
+star-tell_all = record {
+  loop-socket = λ now.
+      (done : List ℕ) × (done ++ now.socket-iterator ≡ now.sockets.now)
+      × Talks now.deadline now.io.old (told now.turn now.kind now.body.now done) now.io.now;
+}
+
+abbrev pub star-close_all {𝓁} : given.star-close_all-given {𝓁, _}
+star-close_all = record {
+  loop-socket = λ now.
+      Timely 0 now.io.old now.io.now
+      × ((after : _) → Closes now.socket-iterator now.io.now after → Closes now.sockets.now now.io.old after);
+}
+
+abbrev pub votes-all_among {𝓁} : given.votes-all_among-given {𝓁, _}
+votes-all_among = record {
+  loop-vote = λ now. all (is_among now.most) now.votes.now ≡ all (is_among now.most) now.vote-iterator;
+}
+
+-- Whatever these words say, the rest of them says what comes after `found`.
+abbrev pub agree-read_all {𝓁} : given.agree-read_all-given {𝓁, _}
+agree-read_all = record {
+  loop-rest = λ now.
+      (now.all.now ≡ agreements_words now.found ++ now.rest.now)
+      × (length now.found * 16 + length now.rest.now ≡ length now.all.now) × (length now.rest.now % 16 ≡ 0)
+      × ((those : List Agreement) → Each those → now.all.now ≡ agreements_words those
+        → (left : List Agreement) × Each left × (those ≡ now.found ++ left) × (now.rest.now ≡ agreements_words left));
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub meet-welcome {𝓁} : given.meet-welcome-given {𝓁, _}
+meet-welcome = record {
+  loop-listener = λ now.
+      Tries (lets_in now.listener) (Arrives now.listener now.deadline) now.deadline now.own.now now.wanted.now now.io.old now.io.now;
+}
+
+abbrev pub meet-find_root {𝓁} : given.meet-find_root-given {𝓁, _}
+meet-find_root = record {
+  loop-address = λ now.
+      Tries makes (Reaches now.address.now now.deadline) now.deadline now.own.now now.wanted.now now.io.old now.io.now;
+}
+
+-- Whatever comes after, it adds to what is there.
+abbrev pub meet-listen_on_all {𝓁} : given.meet-listen_on_all-given {𝓁, _}
+meet-listen_on_all = record {
+  loop-number = λ now.
+      Timely 0 now.io.old now.io.now × (now.number ≤ now.count) × (length now.listeners ≡ now.number)
+      × ((more : List ℕ) (after : _) → Listens now.address (now.first + now.number) more now.io.now after
+        → Listens now.address now.first (now.listeners ++ more) now.io.old after);
+}
+
+abbrev pub meet-welcome_all {𝓁} : given.meet-welcome_all-given {𝓁, _}
+meet-welcome_all = record {
+  loop-listener = λ now.
+      Timely now.deadline now.io.old now.io.now × (now.rank + length now.listener-iterator ≡ 1 + length now.listeners.now)
+      × ((more : List ℕ) (after : _)
+        → Welcomes now.deadline now.home.now now.rank now.listener-iterator more now.io.now after
+        → Welcomes now.deadline now.home.now 1 now.listeners.now (now.sockets ++ more) now.io.old after);
+}
+
+abbrev pub peers-next {𝓁} : given.peers-next-given {𝓁, _}
+peers-next = record {
+  loop-rest = λ now.
+      (number_from now.value now.rest.now ≡ number_from 0 now.text.now) × (now.value ≤ 655359)
+      × (length now.rest.now ≤ length now.text.now);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub peers-text_of {𝓁} : given.peers-text_of-given {𝓁, _}
+peers-text_of = record { loop-peer = λ now. now.text ++ peers_text now.peer-iterator ≡ peers_text now.peers.now; }
+
+abbrev pub peers-are_peers {𝓁} : given.peers-are_peers-given {𝓁, _}
+peers-are_peers = record { loop-peer = λ now. are_peers now.peer-iterator ≡ are_peers now.peers.now; }
+
+abbrev pub peers-are_same {𝓁} : given.peers-are_same-given {𝓁, _}
+peers-are_same = record {
+  loop-index = λ now.
+      (length now.text.now ≡ length now.other.now)
+      × ((place : ℕ) → place < now.index → get_elem? now.text.now place ≡ get_elem? now.other.now place);
+  loop-index-measure = λ now. length now.text - now.index;
+}
+
+abbrev pub peers-parse {𝓁} : given.peers-parse-given {𝓁, _}
+peers-parse = record {
+  loop-rest = λ now.
+      (peers : List Peer) → ArePeers peers → now.whole ≡ peers_text peers
+      → (left : List Peer) × ArePeers left × (peers ≡ now.found ++ left) × (now.rest.now ≡ peers_text left);
+  loop-rest-measure = λ now. length now.rest;
+}

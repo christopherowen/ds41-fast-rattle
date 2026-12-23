@@ -48,7 +48,7 @@ impl-Pool-lend-loop-next-preserved it =
         ∙ ap (λ n. own ++ spares free it.args.at n) {x = suc next} {y = it.next.result} (omega only it.next.is))
 
 pub impl-Pool-lend-returns-clause-spare : goal.impl-Pool-lend-returns-clause-spare-goal
-impl-Pool-lend-returns-clause-spare it = all-spare {away = []} it.ranges.self-invariant.accounts
+impl-Pool-lend-returns-clause-spare it = all-spare {away = it.args.self.now.backing.away} it.ranges.self-invariant.accounts
 
 pub slots-impl-Slots-lend-loop-source-preserved : goal.slots-impl-Slots-lend-loop-source-preserved-goal
 slots-impl-Slots-lend-loop-source-preserved it =
@@ -107,11 +107,11 @@ slots-impl-Slots-lend-returns-clause-lends it lent is =
     let (few, _, tables, copies) = it.loop-source.invariant in
     let last : it.loop-source.source ≡ 4 = omega only (few, it.loop-source-test.is) in
     let all : Lends loan pool.free pool.tables (record { tables = lent_tables loan pool.free pool.tables 4; copies = lent_copies loan pool.free pool.tables 4 }) =
-      lends loan (all-spare {away = []} accounts)
+      lends loan (all-spare {away = pool.backing.away} accounts)
         (λ source below. omega only (it.requires.are_there source below, it.ranges.self-invariant.kept.has_room (4 * loan.from + source)))
         (omega only (it.if-free-takes.is, it.if-free-taken.is, it.free_pages.ensures.counts, it.fork_pages.ensures.value)) in
     let same : record { tables = lent_tables loan pool.free pool.tables 4; copies = lent_copies loan pool.free pool.tables 4 } ≡ lent =
       sym (ap (λ those. record { tables = those; copies = it.loop-source.copies }) (tables ∙ ap (lent_tables loan pool.free pool.tables) last)
           ∙ ap (λ those. record { tables = lent_tables loan pool.free pool.tables 4; copies = those }) (copies ∙ ap (lent_copies loan pool.free pool.tables) last))
         ∙ grind only is in
-    (subst (Lends loan pool.free pool.tables) same all, all-spare {away = []} accounts)
+    (subst (Lends loan pool.free pool.tables) same all, all-spare {away = pool.backing.away} accounts)

@@ -1,0 +1,163 @@
+-- What rank 0 does with each order, and with what comes back.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.crew.specs.Follower use has_room
+from Rattle.crew.types use
+    reply-Did as Did, reply-Reply as Reply, root-News as News, root-Phase as Phase, root-Root as Root,
+    root-Round as Round, root-Sent as Sent
+from Rattle.orders.specs use message_fits, message_words, suits
+from Rattle.orders.types use Answer, Order
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.List use get_or, length, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## The other ranks' replies
+
+abbrev pub nobody : (count : ℕ) → List (Option Reply)
+nobody zero = []
+nobody (suc count) = none ∷ nobody count
+
+abbrev pub all_in : List (Option Reply) → Bool
+all_in [] = true
+all_in (none ∷ _) = false
+all_in (some _ ∷ replies) = all_in replies
+
+abbrev pub is_full : Did → Bool
+is_full Did.Full = true
+is_full _ = false
+
+abbrev pub any_full : List (Option Reply) → Bool
+any_full [] = false
+any_full (none ∷ replies) = any_full replies
+any_full (some reply ∷ replies) = is_full reply.did || any_full replies
+
+abbrev pub is_none : Option Reply → Bool
+is_none none = true
+is_none (some _) = false
+
+-- Whether this is another rank that hasn't replied.
+abbrev pub misses : List (Option Reply) → (rank : ℕ) → Bool
+misses replies rank =
+    not (eqb rank 0) && (ltb (rank - 1) (length replies) && is_none (get_or replies (rank - 1) none))
+
+-- Their numbers, from `rank` on.
+abbrev pub missing_from : (rank : ℕ) → List (Option Reply) → List ℕ
+missing_from _ [] = []
+missing_from rank (none ∷ replies) = rank ∷ missing_from (rank + 1) replies
+missing_from rank (some _ ∷ replies) = missing_from (rank + 1) replies
+
+abbrev pub lesser : (one other : Option ℕ) → Option ℕ
+lesser none _ = none
+lesser (some _) none = none
+lesser (some one) (some other) = some (cond (ltb one other) one other)
+
+abbrev pub available_of : Option Reply → Option ℕ
+available_of none = none
+available_of (some reply) = reply.available
+
+-- The least that any has. Nobody knows it if one of them doesn't.
+abbrev pub least_of : List (Option Reply) → Option ℕ
+least_of [] = some 4294967294
+least_of (reply ∷ replies) = lesser (available_of reply) (least_of replies)
+
+-- ## Orders
+
+abbrev pub is_load : Order → Bool
+is_load (Order.Load _ _ _ _ _ _) = true
+is_load _ = false
+
+-- `Load` comes first, and only then.
+abbrev pub may_come : Phase → Order → Bool
+may_come Phase.New order = is_load order
+may_come Phase.Idle order = not (is_load order)
+may_come _ _ = false
+
+abbrev pub waits : Order → (own : Option Answer) → (back : Bool) → Phase
+waits order own back = Phase.Waiting (record { order = order; own = own; back = back; })
+
+abbrev pub has_room_for : Root → Order → (available : Option ℕ) → Bool
+has_room_for me (Order.Map slabs) available = has_room available me.floor me.slab (length slabs)
+has_room_for _ _ _ = true
+
+abbrev pub gives_in : Root → Order → (available : Option ℕ) → Sent × Root
+gives_in me order available =
+    cond (may_come me.phase order && message_fits order)
+      (cond (has_room_for me order available)
+        (Sent.Words (message_words order),
+          record me { phase = waits order none false; replies = nobody (length me.replies); })
+        (Sent.Full, me))
+      (Sent.Wrong, me)
+
+-- ## What comes back
+
+abbrev pub did_of : Answer → Did
+did_of Answer.Full = Did.Full
+did_of (Answer.Failed _) = Did.Failed
+did_of _ = Did.Done
+
+-- Whether an order can go so. Only a `Map` can lack memory.
+abbrev pub counts : Order → Did → Bool
+counts _ Did.Done = true
+counts (Order.Map _) Did.Full = true
+counts _ _ = false
+
+abbrev pub ends : Root → Root
+ends me = record me { phase = Phase.Ended }
+
+abbrev pub fails : Root → (rank : ℕ) → News × Root
+fails me rank = (News.Failed rank, ends me)
+
+-- After the last order nothing can come.
+abbrev pub goes_on : Order → Phase
+goes_on Order.Stop = Phase.Ended
+goes_on _ = Phase.Idle
+
+-- A rank had no memory for the slabs of this order. Whoever has them gives them back.
+abbrev pub undoes : Root → Order → (own_is_full : Bool) → News × Root
+undoes me (Order.Map slabs) own_is_full =
+    cond (message_fits (Order.Unmap slabs))
+      (News.Undo (message_words (Order.Unmap slabs)) (not own_is_full),
+        record me {
+          phase = waits (Order.Unmap slabs) (cond own_is_full (some Answer.Done) none) true;
+          replies = nobody (length me.replies);
+        })
+      (fails me 0)
+undoes me _ _ = fails me 0
+
+-- All have answered.
+abbrev pub closes : Root → Order → Answer → (back : Bool) → News × Root
+closes me _ _ true = (News.Full, record me { phase = Phase.Idle })
+closes me order own false =
+    cond (is_full (did_of own) || any_full me.replies) (undoes me order (is_full (did_of own)))
+      (News.Done own, record me { phase = goes_on order })
+
+abbrev pub settles : Root → Order → (own : Option Answer) → (back : Bool) → News × Root
+settles me order none back = (News.Wait, record me { phase = waits order none back })
+settles me order (some own) back =
+    cond (all_in me.replies) (closes me order own back) (News.Wait, record me { phase = waits order (some own) back })
+
+abbrev pub own_in : Root → Phase → Answer → News × Root
+own_in me (Phase.Waiting (record { order = order; own = none; back = back; })) answer =
+    cond (suits order answer && counts order (did_of answer)) (settles me order (some answer) back) (fails me 0)
+own_in me _ _ = fails me 0
+
+abbrev pub hears_in : Root → Phase → (rank : ℕ) → Reply → News × Root
+hears_in me (Phase.Waiting round) rank reply =
+    cond (misses me.replies rank && counts round.order reply.did)
+      (settles (record me { replies = set me.replies (rank - 1) (some reply) }) round.order round.own round.back)
+      (fails me rank)
+hears_in me _ rank _ = fails me rank
+
+abbrev pub missing_in : Phase → List (Option Reply) → List ℕ
+missing_in (Phase.Waiting (record { order = _; own = none; back = _; })) replies = 0 ∷ missing_from 1 replies
+missing_in (Phase.Waiting (record { order = _; own = some _; back = _; })) replies = missing_from 1 replies
+missing_in _ _ = []
+
+-- Its own mover is ready, and another rank isn't.
+abbrev pub only_others : Phase → Bool
+only_others (Phase.Waiting (record { order = _; own = some _; back = _; })) = true
+only_others _ = false

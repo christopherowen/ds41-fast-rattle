@@ -58,7 +58,8 @@ impl-Pass-take-loop-at-preserved it =
                 it.loop-at.engine it.borrow-take_part.new)
               (no-branches (job_of part.slot it.loop-at.engine) part (text_of part.slot it.loop-at.engine) it.as_slice.result.now)
               it.take_part-answer.ensures.took))
-          it.take_part-answer.ensures.others)
+          it.take_part-answer.ensures.others,
+        it.take_part-answer.ensures.backing ∙ it.loop-at.invariant.2)
 
 pub impl-Pass-take-returns-clause-passed : goal.impl-Pass-take-returns-clause-passed-goal
 impl-Pass-take-returns-clause-passed it =

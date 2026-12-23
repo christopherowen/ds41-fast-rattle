@@ -233,7 +233,7 @@ pub one_more_empty : (tables : ℕ) → empties tables ++ [ [] ] ≡ empties (su
 one_more_empty zero = refl
 one_more_empty (suc tables) = ap ([] ∷◌) (one_more_empty tables)
 
-unused_by_empty : (page tables : ℕ) → uses page (empties tables) ≡ 0
+pub unused_by_empty : (page tables : ℕ) → uses page (empties tables) ≡ 0
 unused_by_empty _ zero = refl
 unused_by_empty page (suc tables) = grind (unused_by_empty page tables)
 

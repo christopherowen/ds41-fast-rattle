@@ -1,0 +1,305 @@
+//! `crew` without movers and links, for `tests/crew_check.cpp`.
+//!
+//! Both sides send messages in turn: a count, and then so many numbers, all of four bytes with the lowest first. A long
+//! number has two, and one that may be missing is 1 and then it, or three zeros. Bytes are numbers too.
+//!
+//! 1, bytes: how much memory is available, as the text of /proc/meminfo says.
+//! 2, what is available, the floor, some bytes: 1 if they fit, and how many MiB they need.
+//! 3, how many other ranks, the bytes of a slab, the floor: all begin again, and rank N has the pack "/pN".
+//! 4, what is available, words: rank 0 decides on this order. 0 and the words if it goes out, 1 if there is no memory,
+//! 2 if it can't come now, 9 if it is no order.
+//! 5, bytes from rank 0's own mover, or 6, a rank and its reply: 10 if there have to be more, 11 if they are wrong, and
+//! else what becomes of it: 30 to wait, 31 and the kind of its own answer, 32 for an `Unmap`, whether its own mover
+//! gets it, and its words, 33 if nobody has the slabs, or 34 and the rank that failed.
+//! 7, a rank, what is available, words: 20 and the words for its mover, 21 and its reply, or 22 if it has to end.
+//! 8, a rank, what is available, bytes from its mover: 10 and 11 as above, or 23 and its reply.
+//! 9: whether only the others are missing, whether rank 0 is idle, the least that any rank has, and who is missing.
+//! 10: the time is over. Who was missing.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use crew::follower::{needs_memory, Follower, Step};
+use crew::inbox::{Fed, Inbox};
+use crew::memory;
+use crew::reply::{self, Reply};
+use crew::root::{News, Root, Sent};
+use orders::{order_of, Answer};
+use std::io;
+use std::vec::Vec;
+
+/// All ranks. Rank 0's mover has the first inbox.
+#[derive(Drop)]
+struct World {
+    root: Root,
+    others: Vec<Follower>,
+    inboxes: Vec<Inbox>,
+}
+
+fn main() -> u8
+    always io { ⊤ }
+{
+    let mut world = begin(1, 1, 0);
+    while let Some(message) = read_message() {
+        let mut at = 0;
+        let kind = next(&message, &mut at);
+        let answer = if kind == 1 {
+            maybe(memory::available_in(bytes(&message, at).as_slice()))
+        } else if kind == 2 {
+            let (free, floor, bytes) = (option(&message, &mut at), long(&message, &mut at), long(&message, &mut at));
+            let mut answer = one(memory::fits(free, floor, bytes) as u32);
+            put(&mut answer, memory::needed(bytes));
+            answer
+        } else if kind == 3 {
+            let (others, slab, floor) = (next(&message, &mut at), long(&message, &mut at), long(&message, &mut at));
+            world = begin(if others == 0 { 1 } else { others % 16 }, slab, floor);
+            one(1)
+        } else {
+            step(&mut world, kind, &message, at)
+        };
+        if !write_message(&answer) {
+            return 1;
+        }
+    }
+    0
+}
+
+fn begin(others: u32, slab: u64, floor: u64) -> World {
+    let count = if others == 0 { 1 } else { others };
+    let (mut ranks, mut inboxes, mut rank) = (Vec::new(), Vec::new(), 0);
+    inboxes.push(Inbox::new());
+    while rank < count {
+        rank += 1;
+        let mut pack = Vec::new();
+        pack.push(b'/');
+        pack.push(b'p');
+        pack.push(b'0' + (rank % 10) as u8);
+        ranks.push(Follower::new(rank, pack, slab, floor));
+        inboxes.push(Inbox::new());
+    }
+    World { root: Root::new(count as usize, slab, floor), others: ranks, inboxes }
+}
+
+fn step(world: &mut World, kind: u32, message: &Vec<u32>, begin: usize) -> Vec<u32> {
+    let mut at = begin;
+    if kind == 4 {
+        let free = option(message, &mut at);
+        let Some(order) = order_of(rest(message, at).as_slice()) else {
+            return one(9);
+        };
+        return match world.root.give(order, free) {
+            Sent::Words(words) => and(0, &words),
+            Sent::Full => one(1),
+            Sent::Wrong => one(2),
+        };
+    }
+    if world.inboxes.len() == 0 {
+        return one(99);
+    }
+    if kind == 5 {
+        return match world.inboxes[0].feed(bytes(message, at).as_slice()) {
+            Fed::Answer(answer) => news(world.root.own_answer(answer)),
+            Fed::More => one(10),
+            Fed::Wrong => one(11),
+        };
+    }
+    if kind == 9 {
+        let mut answer = one(world.root.only_others() as u32);
+        answer.push(world.root.is_idle() as u32);
+        let least = match world.root.least() {
+            Some(mib) => Some(mib as u64),
+            None => None,
+        };
+        answer.extend_from_copies(&maybe(least));
+        answer.extend_from_copies(&ranks(&world.root.missing()));
+        return answer;
+    }
+    if kind == 10 {
+        return ranks(&world.root.silent());
+    }
+    let rank = next(message, &mut at);
+    if kind == 6 {
+        return match reply::decode(rest(message, at).as_slice()) {
+            Some(reply) => news(world.root.heard(rank, reply)),
+            None => one(11),
+        };
+    }
+    let free = option(message, &mut at);
+    let place = rank as usize;
+    if place == 0 || place > world.others.len() || place >= world.inboxes.len() {
+        return one(99);
+    }
+    if kind == 7 {
+        let words = rest(message, at);
+        let known = if needs_memory(&words) { free } else { None };
+        return match world.others[place - 1].take(&words, known) {
+            Step::Give(words) => and(20, &words),
+            Step::Say(reply) => said(21, reply),
+            Step::Wrong => one(22),
+        };
+    }
+    if kind == 8 {
+        return match world.inboxes[place].feed(bytes(message, at).as_slice()) {
+            Fed::Answer(answer) => said(23, world.others[place - 1].answered(&answer, free)),
+            Fed::More => one(10),
+            Fed::Wrong => one(11),
+        };
+    }
+    one(99)
+}
+
+fn news(news: News) -> Vec<u32> {
+    match news {
+        News::Wait => one(30),
+        News::Done(answer) => {
+            let mut all = one(31);
+            all.push(kind_of(&answer));
+            all
+        }
+        News::Undo { words, own } => {
+            let mut all = one(32);
+            all.push(own as u32);
+            all.extend_from_copies(&words);
+            all
+        }
+        News::Full => one(33),
+        News::Failed(rank) => {
+            let mut all = one(34);
+            all.push(rank);
+            all
+        }
+    }
+}
+
+fn kind_of(answer: &Answer) -> u32 {
+    match answer {
+        Answer::Done => 1,
+        Answer::Full => 2,
+        Answer::Tokens { .. } => 3,
+        Answer::Drafts { .. } => 4,
+        Answer::Failed { .. } => 5,
+    }
+}
+
+fn said(kind: u32, reply: Reply) -> Vec<u32> {
+    let mut all = one(kind);
+    all.extend_from_copies(&reply::encode(reply));
+    all
+}
+
+fn ranks(missing: &Vec<usize>) -> Vec<u32> {
+    let (mut all, mut at) = (Vec::new(), 0);
+    while at < missing.len() {
+        all.push((missing[at] % 4_294_967_296) as u32);
+        at += 1;
+    }
+    all
+}
+
+fn next(message: &Vec<u32>, at: &mut usize) -> u32 {
+    let word = if *at < message.len() { message[*at] } else { 0 };
+    *at = at.wrapping_add(1);
+    word
+}
+
+fn long(message: &Vec<u32>, at: &mut usize) -> u64 {
+    let low = next(message, at) as u64;
+    low | (next(message, at) as u64) << 32
+}
+
+fn option(message: &Vec<u32>, at: &mut usize) -> Option<u64> {
+    let is_there = next(message, at) != 0;
+    let number = long(message, at);
+    if is_there { Some(number) } else { None }
+}
+
+fn put(all: &mut Vec<u32>, number: u64) {
+    all.push((number % 4_294_967_296) as u32);
+    all.push((number >> 32) as u32);
+}
+
+fn maybe(number: Option<u64>) -> Vec<u32> {
+    let mut all = one(number.is_some() as u32);
+    put(&mut all, match number { Some(number) => number, None => 0 });
+    all
+}
+
+fn bytes(message: &Vec<u32>, begin: usize) -> Vec<u8> {
+    let (mut all, mut at) = (Vec::new(), begin);
+    while at < message.len() {
+        all.push((message[at] % 256) as u8);
+        at += 1;
+    }
+    all
+}
+
+fn and(first: u32, words: &Vec<u32>) -> Vec<u32> {
+    let mut all = one(first);
+    all.extend_from_copies(words.as_slice());
+    all
+}
+
+fn one(word: u32) -> Vec<u32> {
+    let mut all = Vec::new();
+    all.push(word);
+    all
+}
+
+fn rest(message: &Vec<u32>, from: usize) -> Vec<u32> {
+    let (mut words, mut at) = (Vec::new(), from);
+    while at < message.len() {
+        words.push(message[at]);
+        at += 1;
+    }
+    words
+}
+
+fn read_message() -> Option<Vec<u32>>
+    always io { ⊤ }
+{
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        if input.len() >= 4 {
+            let count = u32::from_le_bytes([input[0], input[1], input[2], input[3]]);
+            if input.len() / 4 - 1 >= count as usize {
+                return Some(rest(&words_of(&input), 1));
+            }
+        }
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return None;
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+fn words_of(input: &Vec<u8>) -> Vec<u32> {
+    let (mut words, mut at) = (Vec::new(), 0);
+    while at < input.len() / 4 {
+        words.push(u32::from_le_bytes([input[4 * at], input[4 * at + 1], input[4 * at + 2], input[4 * at + 3]]));
+        at += 1;
+    }
+    words
+}
+
+fn write_message(message: &Vec<u32>) -> bool
+    always io { ⊤ }
+{
+    let mut output = Vec::new();
+    output.extend_from_copies(&((message.len() % 4_294_967_296) as u32).to_le_bytes());
+    let mut at = 0;
+    while at < message.len() {
+        output.extend_from_copies(&message[at].to_le_bytes());
+        at += 1;
+    }
+    let mut rest = output.as_slice();
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return false;
+        };
+        rest = rest.split_at(count).1;
+    }
+    true
+}

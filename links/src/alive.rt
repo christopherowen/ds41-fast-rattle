@@ -1,0 +1,38 @@
+//! How a rank notices that another one is gone, also while no message is on its way.
+//!
+//! If the other process ends, its kernel closes the connection, and `ppoll` says so at once. If the whole computer is
+//! gone, nobody closes anything. So this side's kernel asks after 5 quiet seconds, and then each second. If the other
+//! computer has said nothing for 10 seconds, or took nothing of what was sent, the connection is over, and `ppoll` says
+//! so too.
+//!
+//! A process that is there but does nothing isn't noticed so. For that, answers have a deadline.
+
+ghost { from Rattle.links.specs.Talk use Sets, Timely, options };
+ghost { from Rattle.std.specs.System.Io use Own };
+
+use std::os::linux;
+
+/// Sets all options of a connection. False as soon as one can't be set.
+#[partial]
+#[never_panics]
+pub(crate) fn set_up(socket: u32) -> bool
+    always io { Own (Timely 0 io.old) io.log }
+    ensures io { Sets (options socket) io.old io.new result }
+{
+    if linux::setsockopt_nodelay(socket, 6, 1, Some(&[1, 0, 0, 0]), 4) != 0 {
+        return false;
+    }
+    if linux::setsockopt_keepalive(socket, 1, 9, Some(&[1, 0, 0, 0]), 4) != 0 {
+        return false;
+    }
+    if linux::setsockopt_keepidle(socket, 6, 4, Some(&[5, 0, 0, 0]), 4) != 0 {
+        return false;
+    }
+    if linux::setsockopt_keepintvl(socket, 6, 5, Some(&[1, 0, 0, 0]), 4) != 0 {
+        return false;
+    }
+    if linux::setsockopt_user_timeout(socket, 6, 18, Some(&[16, 39, 0, 0]), 4) != 0 {
+        return false;
+    }
+    true
+}
