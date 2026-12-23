@@ -116,12 +116,15 @@ middle of files of thousands of lines. `share` and `lead` differ from the C++ on
 `turn`, `tests/serve_check.cpp` plays the GPUs of four ranks with a toy model. Each rank has pages of its own, and every
 token depends on all that a slot reads through its page tables on all four. Ranks 1 to 3 are processes that know only
 the messages from rank 0. It runs the parts of a pass in any order, and a long chunk in pieces with other passes between
-them. In 200 random schedules with 400,000 requests and 7.6 million tokens, each request got the tokens that the model
-gives alone. 22,700 of them were cancelled, and 15,100 waited for another one. 135,000 chunks ran with 171,000 stops and
-408,000 passes in between, and 13,000 of them were dropped in the middle. If it leaves out a copy of a page, changes an
-entry, also one of a chunk that has stopped, or takes a wrong draft, on purpose, the tokens differ. A changed bit in a
-message shows too: the rank refuses the message, or the pass or the tokens differ. The ARM64 executable of the same
-program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,000 requests.
+them. If one request writes alone, it also tries other tokens in place of its drafts. In 200 random schedules with
+400,000 requests and 7.75 million tokens, each request got the tokens that the model gives alone. 22,000 of them were
+cancelled, and 11,600 waited for another one. 131,000 chunks ran with 143,000 stops and 370,000 passes in between, and
+12,900 of them were dropped in the middle. 27,400 parts had rows without numbers, and 22,800 requests ended by that.
+57,800 branches ran, and 11,800 of them won. If it leaves out a copy of a page, changes an entry, also one of a chunk
+that has stopped, takes a wrong draft or a token without numbers, or doesn't copy the last row of a branch that won, on
+purpose, the tokens differ. A changed bit in a message shows too: the rank refuses the message, or the pass or the
+tokens differ. The ARM64 executable of an earlier version, which had no branches yet, gave the same under QEMU as the
+x86-64 one in 40 other schedules of 1,000 requests.
 
 `tests/links_check.cpp` starts four ranks as processes that talk over loopback, and tries to get them to disagree. It
 halts or kills one, asks one too late or for something else, cuts a link or puts garbage into it, or lets a stranger come

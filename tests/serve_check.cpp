@@ -730,7 +730,8 @@ int main(int argc, char **argv) {
             const Branch &its = branches[winner];
             for (int rank = 0; rank < kRanks; ++rank) {
                 u32 rows = stays;
-                if (breaks == "join" && below(20) == 0) ++broken, --rows;
+                // If the request is over, nobody may read them again.
+                if (breaks == "join" && running[parts[0].slot] >= 0 && below(8) == 0) ++broken, --rows;
                 for (int source = 0; source < 4; ++source)
                     for (u32 at = entries_of(source, its.part.from); at < entries_of(source, its.part.from + rows); ++at)
                         entry(rank, theirs[rank][0], source, at) = entry(rank, theirs[rank][parts.size() + winner], source, at);
