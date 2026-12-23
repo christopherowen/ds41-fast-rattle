@@ -168,6 +168,7 @@ impl Experts {
         &mut self, on: On<'_>, half: Halves, weights: &Weights, images: Option<&Buffer<u8>>, rows: &mut Rows,
     ) -> Result<()> {
         let weights = &weights.layers[half.layer].forward;
+        let images = images.filter(|_| weights.image_bias.is_some());
         match half.form {
             Form::Many if half.kept() <= PARTED => self.run_short(on, weights, half, images, rows),
             Form::Many => self.run_long(on, weights, half, images, rows),
@@ -190,7 +191,7 @@ impl Experts {
         self.score(on, weights, count, rows)?;
         match images {
             Some(images) => {
-                self.pick(on, weights, count, Some((images, half.from..half.rows())), None)?;
+                self.pick(on, weights, count, Some((images, half.first, 1)), None)?;
                 if count < PARTED { self.list_few(on, count)? } else { self.list(on, count, 0, rows)? }
             }
             None if count <= EARLY => self.pick_and_list_few(on, weights, count)?,
@@ -220,7 +221,7 @@ impl Experts {
         let On { stream, ring, .. } = on;
         let count = half.kept();
         self.score(on, weights, count, rows)?;
-        self.pick(on, weights, count, images.map(|images| (images, half.from..half.rows())), None)?;
+        self.pick(on, weights, count, images.map(|images| (images, half.first, 1)), None)?;
         self.list(on, count, 0, rows)?;
         let halves = ring.way(count * HIDDEN)?.op == op::SCATTER_THEN_GATHER;
         let waves = (count <= WAVES).then_some(halves);
@@ -308,15 +309,15 @@ impl Experts {
         Ok(())
     }
 
-    /// The six experts of each row alone. If the ranks share the rows, they also go into what this one sends of each
-    /// row, `packed`. `rt_router_topk6_canonical_kernel`.
+    /// The six experts of each row alone. Rows of images have a bias of their own: `images` has their marks, the first
+    /// row and how far apart the rows are. If the ranks share the rows, the experts also go into what this one sends of
+    /// each row, `packed`. `rt_router_topk6_canonical_kernel`.
     fn pick(
-        &mut self, on: On<'_>, weights: &FeedForward, count: usize, images: Option<(&Buffer<u8>, Range<usize>)>,
+        &mut self, on: On<'_>, weights: &FeedForward, count: usize, images: Option<(&Buffer<u8>, usize, usize)>,
         packed: Option<(&mut Buffer<u8>, Range<usize>)>,
     ) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let program = &kernels.moe.router;
-        // Rows of images have a bias of their own, if the model does.
         let images = images.zip(weights.image_bias.as_ref());
         program.pick_experts(
             stream,
@@ -338,11 +339,11 @@ impl Experts {
             },
             &*stream.nothing()?,
             &*match images {
-                Some(((marks, range), _)) => stream.read(marks, range)?,
+                Some(((marks, ..), _)) => stream.read(marks, ..)?,
                 None => stream.nothing()?,
             },
-            0,
-            1,
+            images.map_or(0, |((_, first, _), _)| first) as u32,
+            images.map_or(1, |((.., step), _)| step) as u32,
             &*stream.nothing_mut::<u32>()?.shared()?,
         )?;
         Ok(())
