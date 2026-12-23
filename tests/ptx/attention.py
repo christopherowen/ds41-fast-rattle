@@ -36,7 +36,7 @@ def _(rng, wide, n=6):
     return b, Call('rt_kv_win_norm_rope_fp8qdq_kernel', n + 1, 256, ['x', *cpp, 'at', 'speeds', n, 1e-6]), Call('norm_window', n + 1, 256, [Slice('x'), *rust, Slice('at'), Slice('speeds'), n, 1e-6])
 
 
-@test('norm_rows', cases=[dict(d=512, told='all'), dict(d=512, told='pairs'), dict(d=512, told='slot'), dict(d=5120, told=None), dict(d=512, told=None, wide=True)])
+@test('norm_in_place', cases=[dict(d=512, told='all'), dict(d=512, told='pairs'), dict(d=512, told='slot'), dict(d=5120, told=None), dict(d=512, told=None, wide=True)])
 def _(rng, d, told, wide=False, n=5):
     w, cpp, rust = weights(rng, 'weight', d, wide)
     b = dict(x=bf16(rng, (n, d), -12, 3), faults=junk(rng, 64, np.uint32), first=np.full(64, 2**31, np.uint32), slots=i32(3, 60, 3, 9, 64), pairs=i32(0, 1, 2, 3, 5), at=i32(8, 9, 10, -1, 12), mark=i32(77), **w)
@@ -45,7 +45,7 @@ def _(rng, d, told, wide=False, n=5):
     maybe = lambda yes, name: (name if yes else None, Slice(name, None if yes else 0))
     f, s, p, l, q, m = [maybe(*it) for it in ((told, 'faults'), (on('all', 'pairs'), 'slots'), (on('pairs'), 'pairs'), (told, 'first'), (on('all', 'pairs'), 'at'), (on('all'), 'mark'))]
     return b, Call('rt_rmsnorm_bf16_inplace_kernel', n + 1, 256, ['x', *cpp, n, d, 1e-6, f[0], s[0], 11, p[0], 5, l[0], q[0], m[0]]), \
-        Call('norm_rows', n + 1, 256, [Slice('x'), *rust, n, d, 1e-6, f[1], s[1], 11, p[1], 5, l[1], q[1], m[1]])
+        Call('norm_in_place', n + 1, 256, [Slice('x'), *rust, n, d, 1e-6, f[1], s[1], 11, p[1], 5, l[1], q[1], m[1]])
 
 
 @test('scale_and_fp8')
@@ -75,11 +75,11 @@ def _(rng, four, n=3):
         Call('add_engram', (4, n), 256, [Slice('streams'), Slice('engram'), Slice('query'), Slice('key'), n, 1e-6, Slice('sources', None if four else 0), Slice('images', None if four else 0)])
 
 
-@test('commit_window', cases=[dict(n=5, kind='slots'), dict(n=140, kind='one'), dict(n=300, kind='mixed')], flips=12)
+@test('commit_bf16_window', cases=[dict(n=5, kind='slots'), dict(n=140, kind='one'), dict(n=300, kind='mixed')], flips=12)
 def _(rng, n, kind):
     slots, at = {'slots': (rng.permutation(6)[:n], rng.integers(0, 5000, n)), 'one': (np.full(n, 2), 60 + np.arange(n)), 'mixed': (np.arange(n) % 2 * 3, 1000 + np.arange(n) // 2)}[kind]
     b = dict(values=junk(rng, (n, DIM), np.uint16), slots=slots.astype(np.int32), at=at.astype(np.int32), ring=junk(rng, (6, 3, 128, DIM), np.uint16))
-    return b, Call('rt_kv_win_ring_commit_kernel', (2, n), 256, ['values', 'slots', 'at', 'ring', n, 1, 3, int(kind == 'one')]), Call('commit_window', (2, n), 256, [Slice('values'), Slice('slots'), Slice('at'), Slice('ring'), n, 1, 3, int(kind == 'one')])
+    return b, Call('rt_kv_win_ring_commit_kernel', (2, n), 256, ['values', 'slots', 'at', 'ring', n, 1, 3, int(kind == 'one')]), Call('commit_bf16_window', (2, n), 256, [Slice('values'), Slice('slots'), Slice('at'), Slice('ring'), n, 1, 3, int(kind == 'one')])
 
 
 @test('move_rows')
@@ -97,11 +97,11 @@ def carries(rng, width, n=6):
     return dict(values=floats(rng, (n, DIM)), scores=floats(rng, (n, width), -3, 3), slots=i32(4, 4, 4, 1, 0, 2), at=i32(6, 7, 8, 11, 12, 31), carry=floats(rng, (6, 3, DIM)), carry_scores=floats(rng, (6, 3, DIM), -3, 3), carried=junk(rng, (6, 3), np.int32))
 
 
-@test('pool_pairs', cases=[dict(width=512), dict(width=1)])
+@test('pool_with_carry', cases=[dict(width=512), dict(width=1)])
 def _(rng, width, n=6):
     b = dict(carries(rng, width), even=i32(-1, 0, -1, -1, -1, -1), pooled=junk(rng, (n, DIM), np.uint16))
     return b, Call('rt_csa2_pool_2to1_kernel', (2, n), 256, ['values', 'scores', 'slots', 'at', 'even', 'carry', 'carry_scores', 'carried', 'pooled', n, 2, width]), \
-        Call('pool_pairs', (2, n), 256, [Slice(k) for k in ('values', 'scores', 'slots', 'at', 'even', 'carry', 'carry_scores', 'carried', 'pooled')] + [n, 2, width])
+        Call('pool_with_carry', (2, n), 256, [Slice(k) for k in ('values', 'scores', 'slots', 'at', 'even', 'carry', 'carry_scores', 'carried', 'pooled')] + [n, 2, width])
 
 
 @test('keep_even', cases=[dict(width=512), dict(width=1)])

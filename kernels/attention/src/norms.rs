@@ -223,13 +223,13 @@ pub mod norm_window {
 /// all rows are of `slot`. With `pairs`, only the rows at an odd position hold anything. The others are normed all the
 /// same.
 #[cuda_module]
-pub mod norm_rows {
+pub mod norm_in_place {
     use super::*;
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (x.len() == width * rows))]
-    pub fn norm_rows(
+    pub fn norm_in_place(
         mut x: DisjointSlice<u16>, wide: &[f32], narrow: &[u16], rows: u32, width: u32, epsilon: f32,
         faults: &[SystemAtomicU32], slots: &[u32], slot: u32, pairs: &[i32], number: u32, first: &[SystemAtomicU32],
         positions: &[i32], mark: &[u32],

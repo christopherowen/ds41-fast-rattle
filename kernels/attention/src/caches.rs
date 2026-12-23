@@ -176,7 +176,7 @@ fn add_scaled(to: u32, more: u32, by: f32) -> u32 {
 /// positions, which every slot has for every layer. Where several rows go to one place, the last one does. `ordered`
 /// says that all rows are of one slot, at positions that follow each other.
 #[cuda_module]
-pub mod commit_window {
+pub mod commit_bf16_window {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -184,7 +184,7 @@ pub mod commit_window {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         values.len() == 512 * rows, slots.len() == rows, positions.len() == rows, layer < layers,
     ))]
-    pub fn commit_window(
+    pub fn commit_bf16_window(
         values: &[u16], slots: &[u32], positions: &[i32], mut ring: DisjointSlice<u16, Grid>, rows: u32, layer: u32,
         layers: u32, ordered: u32,
     ) {
@@ -295,7 +295,7 @@ pub mod move_rows {
 /// their scores. The first one is in the row that `even` names, or in the slot's carry, which is then used up. There
 /// is a score for each dimension, or one for all.
 #[cuda_module]
-pub mod pool_pairs {
+pub mod pool_with_carry {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -304,7 +304,7 @@ pub mod pool_pairs {
         values.len() == 512 * rows, slots.len() == rows, positions.len() == rows, even.len() == rows,
         pooled.len() == 512 * rows, scores.len() == width * rows,
     ))]
-    pub fn pool_pairs(
+    pub fn pool_with_carry(
         values: &[f32], scores: &[f32], slots: &[u32], positions: &[i32], even: &[u32], carry: &[f32],
         carry_scores: &[f32], mut carried: DisjointSlice<i32, Grid>, mut pooled: DisjointSlice<u16, Grid>, rows: u32,
         source: u32, width: u32,
