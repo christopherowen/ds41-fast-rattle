@@ -5,13 +5,17 @@
 //
 // As `mover/README.md` says, orders come in through the standard input and answers go out through the standard output.
 // RING is the path of a socket that the four ranks of one engine have in common. It takes the place of the network:
-// what has to be added up over all ranks goes to rank 0 through it, and the sums come back. The pack of `Load` is a
-// text and no directory: `toy WORDS FEW MEMORY BAD CHANCE`, as in `Mover::load`.
+// what has to be added up over all ranks goes to rank 0 through it, and the sums come back. The pack of `Load` is the
+// text `toy WORDS FEW MEMORY BAD CHANCE`, as in `Mover::load`, or a file whose first line that is.
+//
+// `Open`, `Connect` and `Start` may come after `Load`, in this order. Then the ranks meet at `Connect`, and else when
+// they have to add something up. The offers have made-up addresses, but each says whose it is.
 
 #include "mover.hpp"
 
 #include <cerrno>
 #include <csignal>
+#include <fstream>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -55,6 +59,8 @@ public:
     explicit Ring(const char *path) : path_(path) {}
 
     void join(u32 rank) {
+        if (joined_) return;
+        joined_ = true;
         rank_ = rank;
         sockaddr_un name{};
         name.sun_family = AF_UNIX;
@@ -91,6 +97,7 @@ public:
 
     // What all ranks have, added up. It takes a round for each order that has something to add.
     std::vector<u64> add(std::vector<u64> mine) {
+        need(joined_, "the ranks haven't met");
         const u64 count = mine.size();
         std::vector<u64> other(count);
         for (u32 rank = 0; rank < kRanks; ++rank) {
@@ -113,21 +120,96 @@ public:
 
 private:
     std::string path_;
+    bool joined_ = false;
     u32 rank_ = 0;
     std::array<int, kRanks> others_{-1, -1, -1, -1};
 };
 
+// ---- The set-up of the ring
+
+constexpr u32 kOpen = 33, kConnect = 34, kStart = 35, kNobody = ~0u;
+
+// An offer of a rank: its number, ten sizes, two addresses, and the keys of its buffers. `tests/ranks_check.py` has the
+// same.
+List offer_of(u32 rank) {
+    List offer{rank};
+    offer.insert(offer.end(), 10, 7);
+    offer.insert(offer.end(), 2, 0);
+    for (int rail = 0; rail < 2; ++rail) offer.insert(offer.end(), {10, 0, 0, rank});
+    offer.insert(offer.end(), 84, rank);
+    return offer;
+}
+
+class Rails {
+public:
+    // The answer to an order of the set-up, or nothing if it is another one. All come once, right after `Load`.
+    List obey(u32 rank, const List &order, Ring &ring) {
+        const u32 kind = order[0];
+        if (kind < kOpen || kind > kStart) { over_ = over_ || kind != kLoad; return {}; }
+        need(!over_ && rank < kRanks && kind == next_, "the set-up of the ring comes in another order");
+        ++next_;
+        Words from(order);
+        from.at = 2;
+        if (kind == kOpen) {
+            need(from.one() < 256, "an index that no address has");
+            const std::string first = from.letters(), second = from.letters();
+            need(!first.empty() && !second.empty() && first != second, "two network cards that aren't two");
+            from.end();
+            return message(kOpen, offer_of(rank));
+        }
+        if (kind == kConnect) {
+            for (u32 other = 0; other < kRanks; ++other) for (u32 word : offer_of(other)) need(from.one() == word,
+                "rank " + std::to_string(other) + " has offered something else");
+            from.end();
+            ring.join(rank);
+            List heard;
+            for (u32 other = 0; other < kRanks; ++other) heard.push_back(other != rank);
+            return message(kConnect, heard);
+        }
+        const u32 all = from.one(), cpu = from.one();
+        need(all == 1 && (cpu < 1024 || cpu == kNobody), "a ring without some rank, or a CPU that isn't one");
+        from.end();
+        return message(kStart, {});
+    }
+
+private:
+    u32 next_ = kOpen;
+    bool over_ = false;
+};
+
+// What the pack says, if it is a file.
+List with_pack(List order) {
+    Words from(order);
+    from.at = 2 + 5;
+    const std::string name = from.letters();
+    if (name.rfind("toy ", 0) == 0) return order;
+    std::ifstream file(name);
+    std::string line;
+    need((bool)std::getline(file, line) && line.rfind("toy ", 0) == 0, name + " isn't the pack of a toy");
+    List words(order.begin() + 2, order.begin() + 2 + 5);
+    words.push_back(line.size());
+    words.resize(words.size() + (line.size() + 3) / 4);
+    memcpy(&words[6], line.data(), line.size());
+    return message(kLoad, words);
+}
+
 void answer_with(const List &answer) { give(1, answer.data(), 4 * answer.size()); }
 
 void serve(Mover &mover, Ring &ring) {
+    Rails rails;
+    u32 rank = kNobody;
     while (!mover.ended()) {
         List order(2);
         if (!take(0, order.data(), 8, true)) return;
         need(order[1] <= 1u << 24, "an order that is too long");
         order.resize(2 + (size_t)order[1]);
         if (order[1] > 0) take(0, &order[2], 4 * (size_t)order[1], false);
+        if (order[0] == kLoad) order = with_pack(order);
+        const List said = rails.obey(rank, order, ring);
+        if (!said.empty()) { answer_with(said); continue; }
         std::vector<u64> shares = mover.obey(order);
-        if (order[0] == kLoad) ring.join(order[2]);
+        if (order[0] == kLoad) rank = order[2];
+        if (!shares.empty()) ring.join(rank);
         while (!shares.empty()) shares = mover.hear(ring.add(shares));
         answer_with(mover.answer());
     }
