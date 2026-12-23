@@ -449,7 +449,8 @@ private:
         ++refused;
     }
 };
-u64 Small::tokens = 0, Small::drafts = 0, Small::firsts = 0, Small::right = 0, Small::forks = 0, Small::kept = 0, Small::full = 0, Small::refused = 0;
+u64 Small::tokens = 0, Small::drafts = 0, Small::firsts = 0, Small::right = 0, Small::forks = 0,
+    Small::kept = 0, Small::full = 0, Small::refused = 0;
 
 }  // namespace
 

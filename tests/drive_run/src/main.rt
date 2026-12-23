@@ -1,16 +1,16 @@
 //! Runs `drive` for a program that plays its clients and its movers, `tests/drive_check.cpp`.
 //!
-//! Both sides send messages in turn: a count, and then so many numbers, all of four bytes with the lowest first. A list is
-//! its count and its items. A 64-bit number is its low half and its high half.
+//! Both sides send messages in turn: a count, and then so many numbers, all of four bytes with the lowest first. A list
+//! is its count and its items. A 64-bit number is its low half and its high half.
 //!
 //! The first message has what doesn't change:
 //!
 //! - the slots, the tokens that the pool has room for, and the most tokens of a text;
-//! - for `order` whether the shortest prompt goes first, how many turns it may pass others over, how long a short one is,
-//!   how many of these run together, and the chunk of a long one;
+//! - for `order` whether the shortest prompt goes first, how many turns it may pass others over, how long a short one
+//!   is, how many of these run together, and the chunk of a long one;
 //! - for `cut` how many rows make a chunk that may stop, and how soon a prompt must end so that it doesn't;
-//! - for `resume` the most rows of a chunk, and from how many rows on the ranks share it, two halves of it take turns, and
-//!   the wide kernels run;
+//! - for `resume` the most rows of a chunk, and from how many rows on the ranks share it, two halves of it take turns,
+//!   and the wide kernels run;
 //! - for `stage` the most rows of a pass, the pages, those of a slab, and the slabs;
 //! - for `begin` how many parked slots a conversation may have, and the memory of checkpoints in MiB.
 //!
@@ -18,17 +18,18 @@
 //! mover gets it. Later messages begin with their kind.
 //!
 //! - 0, a new request: the most tokens to make, 1 and the token that ends the text or 0 and 0, the seed (64 bits), the
-//!   temperature, `top_p`, `top_k`, the salt (64 bits), and the prompt. The answer is 1 and its number (64 bits), or 0 if
-//!   it could never run.
+//!   temperature, `top_p`, `top_k`, the salt (64 bits), and the prompt. The answer is 1 and its number (64 bits), or 0
+//!   if it could never run.
 //! - 1, a request's number (64 bits): nobody wants it any more. The answer is empty.
 //! - 2, what comes next, with the time (64 bits), the time until a token is late, and whether the server says so. The
 //!   answer is 0 if there is nothing to do, 1 and a list with the order's message, or 2 and why the engine can't go on.
-//! - 3, how many microseconds the last order took, and a list with the mover's answer as it sends it. The answer is 0, or 2
-//!   and why the engine can't go on.
+//! - 3, how many microseconds the last order took, and a list with the mover's answer as it sends it. The answer is 0,
+//!   or 2 and why the engine can't go on.
 //!
-//! After all of these comes what the requests got since the last time: a count, and for each its number (64 bits), 0 or why
-//! it ends, and a list of tokens. 1 is for the token that ends a text, 2 for its length, 3 if nobody wants it any more, 4
-//! if it is refused, and 5 if a row had numbers that aren't any. After a 2 there is nothing of this, and the program ends.
+//! After all of these comes what the requests got since the last time: a count, and for each its number (64 bits), 0 or
+//! why it ends, and a list of tokens. 1 is for the token that ends a text, 2 for its length, 3 if nobody wants it any
+//! more, 4 if it is refused, and 5 if a row had numbers that aren't any. After a 2 there is nothing of this, and the
+//! program ends.
 
 #![targets("x86_64-linux")]
 
