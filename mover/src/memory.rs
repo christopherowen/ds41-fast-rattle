@@ -464,6 +464,9 @@ impl<T: Plain> Buffer<T> {
         T: 'a,
     {
         let (start, len) = part(range, self.len, &self.name)?;
+        if len == 0 {
+            return on.empty();
+        }
         let (from, bytes) = (self.start + start * size_of::<T>(), len * size_of::<T>());
         if !self.memory.fixed.get() {
             let (memory, name) = (Rc::clone(&self.memory), Rc::clone(&self.name));
