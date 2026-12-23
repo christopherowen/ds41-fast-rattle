@@ -3,7 +3,6 @@
 
 pub mod branches;
 pub mod cards;
-pub mod cluster;
 pub mod cublaslt;
 pub mod device;
 pub mod drafter;
