@@ -96,9 +96,9 @@ Not in it yet:
 - **`begin`, the memory of checkpoints.** All have the same size, so it counts them. The memory of one that is forgotten
   is used for the next one, and not given back.
 - **`begin`, after a numerical fault.** Nobody goes on any more from any slot that has entries in common with the
-  request, whether it had them from there or gave them, directly or through others. Those that are parked go at once, and
-  those that run finish and go then. The C++ does this only with the slot that the request had its pages from. So if A
-  had the fault, and B and C had begun with its pages, C could go on from B.
+  request, whether it had them from there or gave them, directly or through others. Those that are parked go at once,
+  and those that run finish and go then. The C++ does this only with the slot that the request had its pages from. So
+  if A had the fault, and B had begun with its pages, C could still go on from B.
 - **`begin`, what it leaves out.** Layer-20 checkpoints and the KV files, which are off by default.
 - **`store`, what is in use.** A block is in use while a slot refers to it. The C++ counts references and keeps a map of
   blocks. Both find the lowest free place, so the addresses are the same.
