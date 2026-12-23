@@ -96,9 +96,6 @@ def _(rng, sharded, n, bad=False):
 
 
 # ---------------------------------------------------------------- rows.rs
-def lines(n): return np.zeros(blocks(n, 128), np.uint8)
-
-
 @test('pack_output')
 def _(rng, m=5, stride=2):
     n = 4 * stride; return dict(codes=junk(rng, (m, 2048), np.uint8), scales=junk(rng, (m, 64), np.uint8), out=junk(rng, (n, 2112), np.uint8)), Call('rt_sp_wo_a2a_pack_kernel', blocks(n * 132), 256, ['codes', 'scales', 'out', m, stride]), \
@@ -149,8 +146,8 @@ def _(rng, own, base, room=3):
     return b, Call('rt_sp_ced_unpack_h4_ranges_kernel', (n, 4), 256, ['packed', 'streams', 'mixes', firsts.tobytes() + counts.tobytes(), room, base, own]), Call('unpack_streams', (n, 4), 256, [Slice(k) for k in b] + [room, base, own])
 
 
-@test('prefetch_slowly', cases=[dict(n=20000), dict(n=8192), dict(n=300)])
-def _(rng, n): return {'x': junk(rng, n, np.uint8), 'prefetched x': lines(n)}, Call('rt_l2_prefetch_paced_kernel', 1, 32, ['x', n, np.uint32(16)]), Call('prefetch_slowly', 1, 32, [Slice('x'), 16])
+@test('prefetch_slowly', cases=[dict(n=20000), dict(n=8192), dict(n=300)], hints=True)
+def _(rng, n): return dict(x=junk(rng, n, np.uint8)), Call('rt_l2_prefetch_paced_kernel', 1, 32, ['x', n, np.uint32(16)]), Call('prefetch_slowly', 1, 32, [Slice('x'), 16])
 
 
 # ---------------------------------------------------------------- glp.rs

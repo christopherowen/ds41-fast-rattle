@@ -12,14 +12,18 @@ kernels of ds41-fast that belong to it, and what became of each. Paths in it are
 2. **No races.** The same run notes every byte that two warps touch without a barrier between them, or two blocks touch at
    all. An asynchronous copy arrives as late as it may. A race in the Rust kernel fails the test. `handover='...'` says
    why it is none, if a flag orders the accesses. A race in the C++ kernel is a candidate for `docs/ds41-fast-bugs.md`.
-3. **Checked accesses.** `launch_contract` states the block and how the buffers' lengths relate, so that the host checks
+3. **The same order.** Atomics, acquires, releases and fences are at least as strong as in the C++, and of the same scope. The
+   test compares them. `.sys` is what the CPU and the network card see. A read-modify-write of system scope needs `ptx_asm!`,
+   since cuda-oxide drops the scope: look for `atom.global.sys` in your PTX.
+4. **Checked accesses.** `launch_contract` states the block and how the buffers' lengths relate, so that the host checks
    every launch, and an index past the end stops the kernel. No launch is `unsafe`.
-4. **Proved where Lean can follow.** With `verify`, Lean proves the accesses and the barriers, and the checks go away.
+5. **Proved where Lean can follow.** With `verify`, Lean proves the accesses and the barriers, and the checks go away.
    Try it for a kernel without tensor cores or asynchronous copies. Give up on it when the proof takes over a minute.
-5. **As fast.** Keep the block's shape, the tensor-core instructions, the copies and their order. Don't drop an
+6. **As fast.** Keep the block's shape, the tensor-core instructions, the copies and their order. Don't drop an
    asynchronous copy or a prefetch because the test passes without it.
 
-Port what ds41-fast launches. A template needs only the arguments that some launch has: they are in the PTX, and so is
+Port what ds41-fast launches: `kernels/launched.txt` says which kernels those are, and `tests/ptx/lists.py CRATE` whether a
+crate's list agrees. A template needs only the arguments that some launch has: they are in the PTX, and so is
 how many there are. One Rust kernel can stand for several if the difference is an argument that costs nothing. Kernels
 that no code launches stay out. Those that run by default come first; the switches and their defaults are in
 `src/runtime/02_env_flags.cuh`, `docs/tuning.md` and `scripts/cluster_4x_start.sh` of ds41-fast.
@@ -57,6 +61,9 @@ Things that differ from C++:
 - An instruction that `cuda_device` lacks goes into `ptx_asm!`. Search its `src/generated` first.
 - `__float2bfloat16` is `convert::f32_to_bf16_rne`. `fma` contraction: nvcc fuses `a * b + c` by default, and Rust
   doesn't, so write `mul_add` where the C++ PTX has `fma`. The first bytes that differ are often this.
+- Both compilers leave some pairs to `ptxas`, as `mul.f32` and `add.f32` without `.rn`. The test runs them fused as well. Where
+  the C++ has `.rn`, use `ptx_asm!` for it. Where it leaves `a * b - c * d` open, `difference!` in `kernels/common` does too.
+- `convert::bf16_to_f32` shifts the bits. The C++ mostly has `cvt.f32.bf16`, which makes a signalling NaN quiet.
 - `powf`, `expf` and the like: compare with what the C++ PTX has, and write the same steps.
 
 ## Commands
