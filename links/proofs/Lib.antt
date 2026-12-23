@@ -13,6 +13,7 @@ pub mod Gather
 pub mod Meet
 pub mod Passing
 pub mod Peers
+pub mod Relay
 pub mod Star
 pub mod Talk
 pub mod Together

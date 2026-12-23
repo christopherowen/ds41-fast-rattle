@@ -255,6 +255,18 @@ same_command command other only fits small other_small link sends is =
     let (turns, _, same) = one_message (command_words command) (command_words other) small other_small link sends is in
     (only other fits (sym same), sym turns)
 
+-- ## Words as they are
+
+-- What a rank gets is what the other one sent in the same turn, also if that one stopped right then. This is so for the
+-- words that rank 0 passes on (kind 8), and for each worker's reply (kind 9).
+pub same_passed : {stopped : Bool} {sent got : List ℕ} {kind turn other_turn : ℕ} (words other : List ℕ)
+    → AreWords (framed turn kind words) → AreWords (framed other_turn kind other)
+    → Arrives stopped sent got → Sends stopped sent (frame_bytes other_turn kind other)
+    → got ≡ frame_bytes turn kind words → (other ≡ words) × (other_turn ≡ turn)
+same_passed words other small other_small link sends is =
+    let (turns, _, same) = one_message words other small other_small link sends is in
+    (sym same, sym turns)
+
 -- ## The start
 
 same_magic : (one other : Transport) → magic one ≡ magic other → one ≡ other

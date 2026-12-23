@@ -3,6 +3,7 @@
 pub mod Frame
 pub mod Meet
 pub mod Peers
+pub mod Relay
 pub mod Round
 pub mod Talk
 pub mod Together
