@@ -5,10 +5,10 @@
 //! The card has written the receive buffers since the last time that a kernel read them, so all loads from there go
 //! past the caches. All sums are (rank 0 + rank 1) + (rank 2 + rank 3), so that every rank gets the same bytes.
 
+use crate::arrive::{fetch, wait_for_bytes};
 use crate::link::{add, narrow};
 use crate::span::{Loaded, Sink, Span, Word, first, pick, stride};
 use crate::state::{Control, Hints, Slab, State, Wait, peer, quarter_of};
-use crate::wait::{fetch, wait_for_bytes};
 use cuda_device::atomic::{AtomicOrdering::*, BlockAtomicU32};
 use cuda_device::{DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread};
 use ds41_common::{HIDDEN, Quad};

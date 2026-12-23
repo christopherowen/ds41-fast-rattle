@@ -2,7 +2,7 @@
 //!
 //! - `link` has the copies and sums for the mapped buffers of the links, which the engine uses without the ring.
 //! - `send` has the kernels that put data into a send buffer of the ring and tell the CPU.
-//! - `wait` has those that wait for the data of the other ranks.
+//! - `wait` has those that wait for the data of the other ranks, and `arrive` what they share.
 //! - `receive` has those that read them, and `waves` those for the sums that go over the ring in waves.
 //! - `swap` has the all-to-all, where each rank has something else for each other.
 //! - `marks` notes when things happened.
@@ -13,6 +13,7 @@
 
 #[macro_use]
 mod span;
+mod arrive;
 mod link;
 mod marks;
 mod receive;
