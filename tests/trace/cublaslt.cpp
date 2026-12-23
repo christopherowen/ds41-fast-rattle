@@ -1,0 +1,102 @@
+// The part of cuBLASLt that ds41-fast and the mover load by name, for tests/trace.
+#include "recorder.hpp"
+
+#include <cublasLt.h>
+
+#include <cstdio>
+#include <cstring>
+#include <map>
+
+using namespace trace;
+
+namespace {
+struct Layout { int type; uint64_t rows, columns; int64_t stride; };
+struct Work { int compute, scale_type; std::map<int, std::string> set; std::map<int, const void*> pointers; };
+const char* letters(int transposed) { return transposed ? "t" : "n"; }
+std::string shape(const void* l) {
+    const auto* it = static_cast<const Layout*>(l);
+    return std::to_string(it->rows) + "x" + std::to_string(it->columns) + "/" + std::to_string(it->stride) + ":"
+        + std::to_string(it->type);
+}
+}  // namespace
+
+extern "C" {
+
+size_t cublasLtGetVersion() { return 130110; }   // 13.11, one of the two that ds41-fast has measured
+cublasStatus_t cublasLtCreate(cublasLtHandle_t* out) {
+    *out = reinterpret_cast<cublasLtHandle_t>(new int);
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t cublasLtDestroy(cublasLtHandle_t h) { delete reinterpret_cast<int*>(h); return CUBLAS_STATUS_SUCCESS; }
+cublasStatus_t cublasLtMatmulDescCreate(cublasLtMatmulDesc_t* out, cublasComputeType_t compute, cudaDataType_t scale) {
+    *out = reinterpret_cast<cublasLtMatmulDesc_t>(new Work{compute, scale, {}, {}});
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t cublasLtMatmulDescDestroy(cublasLtMatmulDesc_t d) {
+    delete reinterpret_cast<Work*>(d);
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t cublasLtMatmulDescSetAttribute(cublasLtMatmulDesc_t d, cublasLtMatmulDescAttributes_t what,
+                                              const void* value, size_t size) {
+    auto* work = reinterpret_cast<Work*>(d);
+    if (size == 8) { std::memcpy(&work->pointers[what], value, 8); return CUBLAS_STATUS_SUCCESS; }
+    int64_t number = 0;
+    std::memcpy(&number, value, size < 8 ? size : 8);
+    work->set[what] = std::to_string(number);
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t cublasLtMatrixLayoutCreate(cublasLtMatrixLayout_t* out, cudaDataType_t type, uint64_t rows,
+                                          uint64_t columns, int64_t stride) {
+    *out = reinterpret_cast<cublasLtMatrixLayout_t>(new Layout{type, rows, columns, stride});
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t cublasLtMatrixLayoutDestroy(cublasLtMatrixLayout_t l) {
+    delete reinterpret_cast<Layout*>(l);
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t cublasLtMatmulPreferenceCreate(cublasLtMatmulPreference_t* out) {
+    *out = reinterpret_cast<cublasLtMatmulPreference_t>(new int);
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t cublasLtMatmulPreferenceDestroy(cublasLtMatmulPreference_t p) {
+    delete reinterpret_cast<int*>(p);
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t cublasLtMatmulPreferenceSetAttribute(cublasLtMatmulPreference_t, cublasLtMatmulPreferenceAttributes_t,
+                                                    const void*, size_t) {
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t cublasLtMatmulAlgoGetHeuristic(cublasLtHandle_t, cublasLtMatmulDesc_t, cublasLtMatrixLayout_t,
+                                              cublasLtMatrixLayout_t,
+                                              cublasLtMatrixLayout_t, cublasLtMatrixLayout_t,
+                                                  cublasLtMatmulPreference_t, int asked,
+                                              cublasLtMatmulHeuristicResult_t* out, int* found) {
+    std::memset(out, 0, sizeof *out * asked);
+    out[0].state = CUBLAS_STATUS_SUCCESS;
+    *found = 1;
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t cublasLtMatmulAlgoConfigGetAttribute(const cublasLtMatmulAlgo_t*, cublasLtMatmulAlgoConfigAttributes_t,
+                                                    void* value, size_t size, size_t* written) {
+    std::memset(value, 0, size);
+    if (written) *written = size;
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t cublasLtMatmul(cublasLtHandle_t, cublasLtMatmulDesc_t d, const void*, const void* a,
+                              cublasLtMatrixLayout_t la, const void* b,
+                              cublasLtMatrixLayout_t lb, const void*, const void* c, cublasLtMatrixLayout_t, void* out,
+                                  cublasLtMatrixLayout_t ld,
+                              const cublasLtMatmulAlgo_t*, void* workspace, size_t bytes, cudaStream_t on) {
+    if (fails("cublasLtMatmul")) return CUBLAS_STATUS_EXECUTION_FAILED;
+    const auto* work = reinterpret_cast<const Work*>(d);
+    std::string line = "multiply " + at(out) + " " + shape(ld) + " <- " + at(a) + " " + shape(la) + " " + at(b) + " "
+        + shape(lb) +
+                       " compute " + std::to_string(work->compute);
+    for (const auto& [what, number] : work->set) line += " " + std::to_string(what) + "=" + number;
+    for (const auto& [what, pointer] : work->pointers) line += " " + std::to_string(what) + "=" + at(pointer);
+    if (c != out && c) line += " plus " + at(c);
+    step(stream(on), line + " workspace " + at(workspace) + " " + std::to_string(bytes));
+    return CUBLAS_STATUS_SUCCESS;
+}
+
+}
