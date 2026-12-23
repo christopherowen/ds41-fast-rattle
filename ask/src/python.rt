@@ -1,0 +1,188 @@
+//! JSON as Python writes it. The model has seen tools and their arguments written like this.
+
+ghost {
+    from Rattle.ask.specs use
+        exponent_text, is_whole, laid_out, pointed, python_number, python_text, pythonic, short_text, size_text,
+        zeros
+};
+ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
+
+use crate::image::words;
+use decimal::float::size_in;
+use decimal::shortest::shortest;
+use decimal::Short;
+use json::message::push_number;
+use json::write::to_json;
+use json::{Entry, Json};
+use std::vec::Vec;
+
+/// The bits of infinity.
+const INFINITE: u64 = 9_218_868_437_227_405_312;
+
+#[total]
+fn push_zeros(out: &mut Vec<u8>, count: usize)
+    ensures { out.new ≡ out.old ++ zeros count }
+{
+    let mut left = count;
+    while left > 0 {
+        out.push(b'0');
+        left -= 1;
+    }
+}
+
+#[total]
+fn push_pointed(out: &mut Vec<u8>, digits: &[u8])
+    ensures { out.new ≡ out.old ++ pointed digits.now }
+{
+    if digits.len() < 2 {
+        out.extend_from_copies(digits);
+        return;
+    }
+    out.push(digits[0]);
+    out.push(b'.');
+    out.extend_from_copies(&digits[1..digits.len()]);
+}
+
+#[total]
+fn push_exponent(out: &mut Vec<u8>, top: usize)
+    ensures { out.new ≡ out.old ++ exponent_text top }
+{
+    out.push(b'e');
+    let by = if top < 400 {
+        out.push(b'-');
+        400 - top
+    } else {
+        out.push(b'+');
+        top - 400
+    };
+    if by < 10 {
+        out.push(b'0');
+    }
+    push_number(out, by as u64);
+}
+
+/// `top` is the place of the first digit.
+#[total]
+fn push_laid_out(out: &mut Vec<u8>, digits: &[u8], place: usize, top: usize)
+    requires { (top < 400) ⊎ (400 ≤ place) ⊎ (top - 399 ≤ length digits.now) }
+    ensures { out.new ≡ out.old ++ laid_out digits.now place top }
+{
+    if top < 396 || top >= 416 {
+        push_pointed(out, digits);
+        push_exponent(out, top);
+        return;
+    }
+    if top < 400 {
+        out.push(b'0');
+        out.push(b'.');
+        push_zeros(out, 399 - top);
+        out.extend_from_copies(digits);
+        return;
+    }
+    if place >= 400 {
+        out.extend_from_copies(digits);
+        push_zeros(out, place - 400);
+        out.push(b'.');
+        out.push(b'0');
+        return;
+    }
+    let point = top - 399;
+    out.extend_from_copies(&digits[0..point]);
+    out.push(b'.');
+    out.extend_from_copies(&digits[point..digits.len()]);
+}
+
+/// Digits at a place, as Python lays them out.
+#[total]
+pub fn push_short(out: &mut Vec<u8>, short: Short)
+    ensures { out.new ≡ out.old ++ short_text short }
+{
+    let mut digits = Vec::new();
+    push_number(&mut digits, short.digits);
+    let place = short.place as usize;
+    let top = (place + digits.len()).saturating_sub(1);
+    push_laid_out(out, &digits, place, top);
+}
+
+#[total]
+fn is_whole(text: &[u8]) -> bool
+    ensures { result ≡ is_whole text.now }
+{
+    for &c in text {
+        if c == b'.' || c == b'e' || c == b'E' {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn push_size(out: &mut Vec<u8>, bits: u64)
+    requires { bits ≤ 9218868437227405312 }
+    ensures { out.new ≡ out.old ++ size_text bits }
+{
+    if bits == 0 {
+        out.extend_from_copies(b"0.0");
+        return;
+    }
+    if bits == INFINITE {
+        out.extend_from_copies(b"Infinity");
+        return;
+    }
+    push_short(out, shortest(bits));
+}
+
+/// `python_number`: `repr` of the number that Python reads from a text.
+///
+/// The text of a number without a point and an exponent stays. So does one with more than 1100 digits, which the
+/// original rounds.
+#[total]
+pub fn number_text(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ python_number text.now }
+{
+    if is_whole(text) {
+        return if text.len() == 2 && text[0] == b'-' && text[1] == b'0' { words(b"0") } else { words(text) };
+    }
+    let Some(size) = size_in(text) else { return words(text) };
+    let mut out = Vec::new();
+    if size.negative {
+        out.push(b'-');
+    }
+    push_size(&mut out, size.bits);
+    out
+}
+
+/// A value with its numbers as Python writes them.
+#[total]
+pub fn pythonic(value: &Json) -> Json
+    ensures { result ≡ pythonic value.now }
+{
+    match value {
+        Json::Null => Json::Null,
+        Json::Bool(is) => Json::Bool(*is),
+        Json::Num(text) => Json::Num(number_text(text)),
+        Json::Str(text) => Json::Str(words(text)),
+        Json::Arr(items) => {
+            let mut out = Vec::new();
+            for item in items {
+                out.push(pythonic(item));
+            }
+            Json::Arr(out)
+        }
+        Json::Obj(entries) => {
+            let mut out = Vec::new();
+            for entry in entries {
+                out.push(Entry { key: words(&entry.key), value: pythonic(&entry.value) });
+            }
+            Json::Obj(out)
+        }
+    }
+}
+
+/// `to_python_json`: `json.dumps(value, ensure_ascii=False)` of a value that was read with `json.loads`.
+#[total]
+pub fn python_text(value: &Json) -> Vec<u8>
+    ensures { result ≡ python_text value.now }
+{
+    to_json(&pythonic(value), true)
+}

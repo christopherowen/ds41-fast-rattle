@@ -1,0 +1,412 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.images.crate.needs {𝓁} as goal
+from Rattle.images.specs use IsNearest, IsPower, IsRoot, IsShrunk, tokens, up
+from Rattle.images.crate.proofs.Doubles use doubled, halved, one-or-two, power-some, quartered, root-is, rounded-is
+from RattleGenerated.Prelude use inl, inr, leb, ◌⊎◌
+from std.Bool use cond
+from Rattle.images.crate.proofs.Headers use above, jpeg-past, left-out, not-above, png-past, taken
+from Rattle.images.crate.proofs.Rows use before-more, placeholders-step
+from Rattle.images.crate.proofs.Sizes use
+    across-range, count-range, down-range, edges, enlarging, few-patches, first-is-less, first-is-more, larger-range, low, moved, narrow,
+    nearest-range, power-times, ratios, scale-range, scaled, sum-range, up-some, usable
+from native.List use get_elem?-eq-get_or, get_or-eq_default, length
+from native.Nat use mul-le-mul, mul_assoc, mul_comm
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Doubles
+
+pub double-quotient-loop-scaled-preserved : goal.double-quotient-loop-scaled-preserved-goal
+double-quotient-loop-scaled-preserved it = grind (doubled it.loop-scaled.parts it.loop-scaled.invariant.0)
+
+pub double-rounded-loop-num-preserved : goal.double-rounded-loop-num-preserved-goal
+double-rounded-loop-num-preserved it = grind (doubled it.loop-num.step it.loop-num.invariant.0, halved it.loop-num.left it.loop-num.invariant.1)
+
+pub double-rounded-returns : goal.double-rounded-returns-goal
+double-rounded-returns it =
+    grind (rounded-is it.args.num it.args.parts it.loop-num.step it.loop-num.left it.half_even.result it.loop-num.invariant.1 it.loop-num.invariant.2)
+
+pub double-root-loop-rest-preserved : goal.double-root-loop-rest-preserved-goal
+double-root-loop-rest-preserved it =
+    grind (doubled it.loop-rest.parts it.loop-rest.invariant.0, quartered it.loop-rest.rest it.loop-rest.invariant.1 it.loop-rest-test.is)
+
+pub double-root-loop-scaled-init : goal.double-root-loop-scaled-init-goal
+double-root-loop-scaled-init it =
+    grind (doubled it.loop-rest.parts it.loop-rest.invariant.0, one-or-two it.loop-rest.rest it.loop-rest.invariant.1 it.loop-rest-test.is)
+
+pub double-root-loop-scaled-preserved : goal.double-root-loop-scaled-preserved-goal
+double-root-loop-scaled-preserved it = grind (doubled it.loop-scaled.parts it.loop-scaled.invariant.0)
+
+pub double-root-loop-gap-preserved : goal.double-root-loop-gap-preserved-goal
+double-root-loop-gap-preserved it = grind (halved it.loop-gap.gap it.loop-gap.invariant.0 it.loop-gap-test.is)
+
+pub double-root-returns : goal.double-root-returns-goal
+double-root-returns it =
+    let one : it.loop-gap.gap ≡ 1 = omega (power-some it.loop-gap.gap it.loop-gap.invariant.0) in
+    grind (one, power-some it.args.of.parts, root-is it.args.of.whole it.args.of.parts it.loop-scaled.parts it.loop-scaled.scaled it.loop-gap.low
+      it.if-scaled-low.whole it.loop-scaled.invariant.0)
+
+-- ---- Sizes
+
+pub size-byte_at-returns : goal.size-byte_at-returns-goal
+size-byte_at-returns it = elim it.if-at-len.branch [
+  | inl way ↦ grind (get_elem?-eq-get_or it.args.file.now 0 {n = it.args.at} (omega only (way.if-at-len.is, it.len.ensures.value)))
+  | inr way ↦ grind (get_or-eq_default it.args.file.now 0 {n = it.args.at} (omega only (way.if-at-len.is, it.len.ensures.value)))
+  ]
+
+pub size-png-returns : goal.size-png-returns-goal
+size-png-returns it = elim it.not-then-left-gt0.branch [
+  | inl way ↦ grind (way.if-left-gt0.is, it.loop-left.invariant.1)
+  | inr way ↦ grind (png-past it.loop-left.left it.args.file.now it.loop-left.at (omega only (way.if-at-len.is, way.len.ensures.value)),
+      it.loop-left.invariant.1)
+  ]
+
+pub size-jpeg-returns : goal.size-jpeg-returns-goal
+size-jpeg-returns it = elim it.not-then-left-gt0.branch [
+  | inl way ↦ grind (way.if-left-gt0.is, it.loop-left.invariant.1)
+  | inr way ↦ grind (jpeg-past it.loop-left.left it.args.file.now it.loop-left.at (omega only (way.if-at-len.is, way.len.ensures.value)),
+      it.loop-left.invariant.1)
+  ]
+
+pub size-size-returns-then-is_empty : goal.size-size-returns-then-is_empty-goal
+size-size-returns-then-is_empty it = sym (taken _ _ _ (sym it.is_empty.ensures.value ∙ it.if-is_empty.is))
+
+pub size-size-returns-then-len-gt18874368 : goal.size-size-returns-then-len-gt18874368-goal
+size-size-returns-then-len-gt18874368 it =
+    sym (left-out _ _ _ (sym it.is_empty.ensures.value ∙ it.if-is_empty.is)
+      ∙ taken _ _ _ (above 18874368 (length it.args.file.now) (omega only (it.if-len-gt18874368.is, it.len.ensures.value))))
+
+pub size-size-returns-then-is_png : goal.size-size-returns-then-is_png-goal
+size-size-returns-then-is_png it =
+    it.png.ensures.value ∙ sym (left-out _ _ _ (sym it.is_empty.ensures.value ∙ it.if-is_empty.is)
+      ∙ left-out _ _ _ (not-above 18874368 (length it.args.file.now) (omega only (it.if-len-gt18874368.is, it.len.ensures.value)))
+      ∙ taken _ _ _ (sym it.is_png.ensures.value ∙ it.if-is_png.is))
+
+pub size-size-returns-then-is_jpeg : goal.size-size-returns-then-is_jpeg-goal
+size-size-returns-then-is_jpeg it =
+    it.jpeg.ensures.value ∙ sym (left-out _ _ _ (sym it.is_empty.ensures.value ∙ it.if-is_empty.is)
+      ∙ left-out _ _ _ (not-above 18874368 (length it.args.file.now) (omega only (it.if-len-gt18874368.is, it.len.ensures.value)))
+      ∙ left-out _ _ _ (sym it.is_png.ensures.value ∙ it.if-is_png.is)
+      ∙ taken _ _ _ (sym it.is_jpeg.ensures.value ∙ it.if-is_jpeg.is))
+
+pub size-size-returns : goal.size-size-returns-goal
+size-size-returns it =
+    sym (left-out _ _ _ (sym it.is_empty.ensures.value ∙ it.if-is_empty.is)
+      ∙ left-out _ _ _ (not-above 18874368 (length it.args.file.now) (omega only (it.if-len-gt18874368.is, it.len.ensures.value)))
+      ∙ left-out _ _ _ (sym it.is_png.ensures.value ∙ it.if-is_png.is)
+      ∙ left-out _ _ _ (sym it.is_jpeg.ensures.value ∙ it.if-is_jpeg.is))
+
+-- ---- Rows
+
+pub spans-are_placeholders-returns-then-tokens-ne129264 : goal.spans-are_placeholders-returns-then-tokens-ne129264-goal
+spans-are_placeholders-returns-then-tokens-ne129264 it =
+    grind (placeholders-step it.args.tokens.now it.loop-at.at it.args.to it.loop-at-test.is it.requires.1,
+      get_elem?-eq-get_or it.args.tokens.now 0 {n = it.loop-at.at} (omega only (it.loop-at-test.is, it.requires.1)), it.loop-at.invariant.2)
+
+pub spans-are_placeholders-loop-at-preserved : goal.spans-are_placeholders-loop-at-preserved-goal
+spans-are_placeholders-loop-at-preserved it =
+    grind (placeholders-step it.args.tokens.now it.loop-at.at it.args.to it.loop-at-test.is it.requires.1,
+      get_elem?-eq-get_or it.args.tokens.now 0 {n = it.loop-at.at} (omega only (it.loop-at-test.is, it.requires.1)), it.loop-at.invariant.2)
+
+pub spans-rows_within-overflow_sub-result : goal.spans-rows_within-overflow_sub-result-goal
+spans-rows_within-overflow_sub-result it =
+    grind (before-more it.args.kept it.args.low it.args.high it.args.spans.now it.requires.1)
+
+pub spans-rows_within-returns : goal.spans-rows_within-returns-goal
+spans-rows_within-returns it = grind (before-more it.args.kept it.args.low it.args.high it.args.spans.now it.requires.1)
+
+-- ---- The plan
+
+pub grid-side-overflow_mul-result : goal.grid-side-overflow_mul-result-goal
+grid-side-overflow_mul-result it =
+    let (some, _, _, any, small, least, _, _) = it.requires in
+    omega only (count-range (it.args.pixels * it.args.factor.whole) it.args.factor.parts it.rounded-size.result it.quotient-count.result
+      (omega only (mul-le-mul some least)) small any it.rounded-size.ensures.value it.quotient-count.ensures.value)
+
+pub grid-side-returns : goal.grid-side-returns-goal
+grid-side-returns it =
+    (it.rounded-size.result, record { whole = it.quotient-count.result.whole; parts = it.quotient-count.result.parts * it.rounded-size.result.parts },
+      it.rounded-size.ensures.value,
+      moved it.rounded-size.result.whole 14 it.rounded-size.result.parts it.quotient-count.result it.rounded-size.ensures.value.0
+        it.quotient-count.ensures.value,
+      it.at_least_one.ensures.value)
+
+pub grid-enlarged-rounded-requires : goal.grid-enlarged-rounded-requires-goal
+grid-enlarged-rounded-requires it =
+    let (some, small, some', small') = it.requires in
+    let (parts, low, high) = enlarging it.args.image.width it.args.image.height it.quotient.result it.root-factor.result some some'
+          (omega only (it.pixels.is, it.if-pixels-ge295936.is))
+          (subst (λ n. IsNearest 295936 n it.quotient.result) it.pixels.is it.quotient.ensures.value) it.root-factor.ensures.value in
+    (it.root-factor.ensures.value.0, omega only (mul-le-mul some low), omega only (mul-le-mul small high),
+      omega only (mul-le-mul small high, parts))
+
+pub grid-enlarged-overflow_mul-result-2 : goal.grid-enlarged-overflow_mul-result-2-goal
+grid-enlarged-overflow_mul-result-2 it =
+    let (some, small, some', small') = it.requires in
+    let (parts, low, high) = enlarging it.args.image.width it.args.image.height it.quotient.result it.root-factor.result some some'
+          (omega only (it.pixels.is, it.if-pixels-ge295936.is))
+          (subst (λ n. IsNearest 295936 n it.quotient.result) it.pixels.is it.quotient.ensures.value) it.root-factor.ensures.value in
+    omega only (mul-le-mul small' high)
+
+pub grid-enlarged-rounded-2-requires : goal.grid-enlarged-rounded-2-requires-goal
+grid-enlarged-rounded-2-requires it =
+    let (some, small, some', small') = it.requires in
+    let (parts, low, high) = enlarging it.args.image.width it.args.image.height it.quotient.result it.root-factor.result some some'
+          (omega only (it.pixels.is, it.if-pixels-ge295936.is))
+          (subst (λ n. IsNearest 295936 n it.quotient.result) it.pixels.is it.quotient.ensures.value) it.root-factor.ensures.value in
+    (it.root-factor.ensures.value.0, omega only (mul-le-mul some' low), omega only (mul-le-mul small' high),
+      omega only (mul-le-mul small' high, parts))
+
+pub grid-enlarged-returns-clause-ranges : goal.grid-enlarged-returns-clause-ranges-goal
+grid-enlarged-returns-clause-ranges it =
+    let (some, small, some', small') = it.requires in
+    let (parts, low, high) = enlarging it.args.image.width it.args.image.height it.quotient.result it.root-factor.result some some'
+          (omega only (it.pixels.is, it.if-pixels-ge295936.is))
+          (subst (λ n. IsNearest 295936 n it.quotient.result) it.pixels.is it.quotient.ensures.value) it.root-factor.ensures.value in
+    let one = it.rounded.ensures.value in
+    let other = it.rounded-2.ensures.value in
+    let (_, most, _) = nearest-range (it.args.image.width * it.root-factor.result.whole) it.root-factor.result.parts it.rounded.result
+          (omega only parts) one in
+    let (_, most', _) = nearest-range (it.args.image.height * it.root-factor.result.whole) it.root-factor.result.parts
+          it.rounded-2.result (omega only parts) other in
+    subst (λ n. (0 < n) × (n ≤ 2 ^ 26) × (0 < it.at_least_one-2.result) × (it.at_least_one-2.result ≤ 2 ^ 26))
+      (sym it.at_least_one.ensures.value)
+      (subst (λ n. (0 < up (it.rounded.result.whole / it.rounded.result.parts)) × (up (it.rounded.result.whole / it.rounded.result.parts) ≤ 2 ^ 26)
+          × (0 < n) × (n ≤ 2 ^ 26)) (sym it.at_least_one-2.ensures.value)
+        (up-some _, larger-range it.args.image.width it.root-factor.result it.rounded.result small parts high one most,
+          up-some _, larger-range it.args.image.height it.root-factor.result it.rounded-2.result small' parts high other most'))
+
+pub grid-shrunk-quotient-requires : goal.grid-shrunk-quotient-requires-goal
+grid-shrunk-quotient-requires it =
+    let (some, small, some', small') = it.requires in
+    let (a, b, _, _, e, f, g, h, _, _) = ratios it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value in
+    (omega only e, omega only g, omega only h, omega only (f, g))
+
+pub grid-shrunk-root-edge-requires : goal.grid-shrunk-root-edge-requires-goal
+grid-shrunk-root-edge-requires it =
+    let (some, small, some', small') = it.requires in
+    let (a, b, _, _, e, f, g, h, _, _) = ratios it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value in
+    let (least, most, _) = nearest-range (4 * it.quotient-inverse.result.whole + it.quotient-inverse.result.parts)
+          (4 * it.quotient-inverse.result.parts) it.quotient.result (omega only g) it.quotient.ensures.value in
+    let (_, few, _) = sum-range it.quotient-inverse.result it.quotient.result e f (omega only g) it.quotient.ensures.value in
+    (it.quotient.ensures.value.0, least, most, omega only few)
+
+pub grid-shrunk-overflow_mul-across : goal.grid-shrunk-overflow_mul-across-goal
+grid-shrunk-overflow_mul-across it =
+    let (some, small, some', small') = it.requires in
+    let (n, o, p, q, most) = edges it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result it.quotient.result it.root-edge.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value it.quotient.ensures.value it.root-edge.ensures.value in
+    omega only most
+
+pub grid-shrunk-overflow_mul-half : goal.grid-shrunk-overflow_mul-half-goal
+grid-shrunk-overflow_mul-half it =
+    let (some, small, some', small') = it.requires in
+    let (n, o, p, q, most) = edges it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result it.quotient.result it.root-edge.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value it.quotient.ensures.value it.root-edge.ensures.value in
+    omega only o
+
+pub grid-shrunk-overflow_mul-down : goal.grid-shrunk-overflow_mul-down-goal
+grid-shrunk-overflow_mul-down it =
+    let (some, small, some', small') = it.requires in
+    let (a, b, _, _, e, f, g, h, _, _) = ratios it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value in
+    let (n, o, p, q, most) = edges it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result it.quotient.result it.root-edge.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value it.quotient.ensures.value it.root-edge.ensures.value in
+    let wide : it.saturating_sub-across.result ≤ 2 ^ 54 = omega only (it.saturating_sub-across.ensures.value, most) in
+    omega only (mul-le-mul wide b)
+
+pub grid-shrunk-overflow_mul-down-2 : goal.grid-shrunk-overflow_mul-down-2-goal
+grid-shrunk-overflow_mul-down-2 it =
+    let (some, small, some', small') = it.requires in
+    let (n, o, p, q, most) = edges it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result it.quotient.result it.root-edge.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value it.quotient.ensures.value it.root-edge.ensures.value in
+    let all : it.half.result * it.quotient-ratio.result.parts ≡ 2 * it.root-edge.result.parts * it.quotient-ratio.result.parts
+          = ap (λ n. n * it.quotient-ratio.result.parts) it.half.is in
+    omega only (all, q)
+
+pub grid-shrunk-rounded-down-requires : goal.grid-shrunk-rounded-down-requires-goal
+grid-shrunk-rounded-down-requires it =
+    let (some, small, some', small') = it.requires in
+    let (a, b, _, _, e, f, g, h, _, _) = ratios it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value in
+    let (n, o, p, q, most) = edges it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result it.quotient.result it.root-edge.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value it.quotient.ensures.value it.root-edge.ensures.value in
+    let wide : it.saturating_sub-across.result ≤ 2 ^ 54 = omega only (it.saturating_sub-across.ensures.value, most) in
+    let all : it.half.result * it.quotient-ratio.result.parts ≡ 2 * it.root-edge.result.parts * it.quotient-ratio.result.parts
+          = ap (λ n. n * it.quotient-ratio.result.parts) it.half.is in
+    (subst (λ n. IsPower (n * it.quotient-ratio.result.parts)) (sym it.half.is)
+        (power-times (2 * it.root-edge.result.parts) it.quotient-ratio.result.parts
+          (power-times 2 it.root-edge.result.parts (1, refl) it.root-edge.ensures.value.0) it.quotient-ratio.ensures.value.0),
+      omega only (mul-le-mul {n₁ = 1} {n₂ = it.saturating_sub-across.result} (omega only (it.half.is, it.if-across-half.is, n)) a), omega only (mul-le-mul wide b),
+      omega only (mul-le-mul wide b, all, p))
+
+pub grid-shrunk-overflow_mul-one : goal.grid-shrunk-overflow_mul-one-goal
+grid-shrunk-overflow_mul-one it =
+    let (some, small, some', small') = it.requires in
+    let (a, b, _, _, e, f, g, h, _, _) = ratios it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value in
+    let (n, o, p, q, most) = edges it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result it.quotient.result it.root-edge.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value it.quotient.ensures.value it.root-edge.ensures.value in
+    let wide : it.saturating_sub-across.result ≤ 2 ^ 54 = omega only (it.saturating_sub-across.ensures.value, most) in
+    let (one, two) = across-range it.saturating_sub-across.result it.half.result (omega only (it.half.is, n)) it.if-across-half.is wide in
+    omega only two
+
+pub grid-shrunk-quotient-one-requires : goal.grid-shrunk-quotient-one-requires-goal
+grid-shrunk-quotient-one-requires it =
+    let (some, small, some', small') = it.requires in
+    let (a, b, _, _, e, f, g, h, _, _) = ratios it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value in
+    let (n, o, p, q, most) = edges it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result it.quotient.result it.root-edge.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value it.quotient.ensures.value it.root-edge.ensures.value in
+    let wide : it.saturating_sub-across.result ≤ 2 ^ 54 = omega only (it.saturating_sub-across.ensures.value, most) in
+    let (one, two) = across-range it.saturating_sub-across.result it.half.result (omega only (it.half.is, n)) it.if-across-half.is wide in
+    (omega only one, some, omega only small, omega only (two, some))
+
+pub grid-shrunk-overflow_mul-other : goal.grid-shrunk-overflow_mul-other-goal
+grid-shrunk-overflow_mul-other it =
+    let (some, small, some', small') = it.requires in
+    let (a, b, _, _, e, f, g, h, _, _) = ratios it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value in
+    let (n, o, p, q, most) = edges it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result it.quotient.result it.root-edge.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value it.quotient.ensures.value it.root-edge.ensures.value in
+    let wide : it.saturating_sub-across.result ≤ 2 ^ 54 = omega only (it.saturating_sub-across.ensures.value, most) in
+    let all : it.half.result * it.quotient-ratio.result.parts ≡ 2 * it.root-edge.result.parts * it.quotient-ratio.result.parts
+          = ap (λ n. n * it.quotient-ratio.result.parts) it.half.is in
+    let (three, four) = down-range (it.saturating_sub-across.result * it.quotient-ratio.result.whole)
+          (it.half.result * it.quotient-ratio.result.parts) it.rounded-down.result (omega only (mul-le-mul wide b)) (omega only (all, p))
+          it.rounded-down.ensures.value it.if-whole-parts.is in
+    omega only four
+
+pub grid-shrunk-quotient-other-requires : goal.grid-shrunk-quotient-other-requires-goal
+grid-shrunk-quotient-other-requires it =
+    let (some, small, some', small') = it.requires in
+    let (a, b, _, _, e, f, g, h, _, _) = ratios it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value in
+    let (n, o, p, q, most) = edges it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result it.quotient.result it.root-edge.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value it.quotient.ensures.value it.root-edge.ensures.value in
+    let wide : it.saturating_sub-across.result ≤ 2 ^ 54 = omega only (it.saturating_sub-across.ensures.value, most) in
+    let all : it.half.result * it.quotient-ratio.result.parts ≡ 2 * it.root-edge.result.parts * it.quotient-ratio.result.parts
+          = ap (λ n. n * it.quotient-ratio.result.parts) it.half.is in
+    let (three, four) = down-range (it.saturating_sub-across.result * it.quotient-ratio.result.whole)
+          (it.half.result * it.quotient-ratio.result.parts) it.rounded-down.result (omega only (mul-le-mul wide b)) (omega only (all, p))
+          it.rounded-down.ensures.value it.if-whole-parts.is in
+    (omega only three, some', omega only small', omega only (four, some'))
+
+pub grid-shrunk-overflow_mul-whole : goal.grid-shrunk-overflow_mul-whole-goal
+grid-shrunk-overflow_mul-whole it =
+    let (some, small, some', small') = it.requires in
+    let (a, b, _, _, e, f, g, h, _, _) = ratios it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value in
+    let (n, o, p, q, most) = edges it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result it.quotient.result it.root-edge.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value it.quotient.ensures.value it.root-edge.ensures.value in
+    let wide : it.saturating_sub-across.result ≤ 2 ^ 54 = omega only (it.saturating_sub-across.ensures.value, most) in
+    let all : it.half.result * it.quotient-ratio.result.parts ≡ 2 * it.root-edge.result.parts * it.quotient-ratio.result.parts
+          = ap (λ n. n * it.quotient-ratio.result.parts) it.half.is in
+    let (one, two) = across-range it.saturating_sub-across.result it.half.result (omega only (it.half.is, n)) it.if-across-half.is wide in
+    let (three, four) = down-range (it.saturating_sub-across.result * it.quotient-ratio.result.whole)
+          (it.half.result * it.quotient-ratio.result.parts) it.rounded-down.result (omega only (mul-le-mul wide b)) (omega only (all, p))
+          it.rounded-down.ensures.value it.if-whole-parts.is in
+    let (_, top, _) = nearest-range (it.saturating_sub-across.result / it.half.result * 42) it.args.image.width it.quotient-one.result some it.quotient-one.ensures.value in
+    let far = scale-range (it.saturating_sub-across.result / it.half.result * 42) it.args.image.width it.quotient-one.result one small it.quotient-one.ensures.value in
+    let (_, top', _) = nearest-range (it.rounded-down.result.whole / it.rounded-down.result.parts * 42) it.args.image.height it.quotient-other.result some' it.quotient-other.ensures.value in
+    let far' = scale-range (it.rounded-down.result.whole / it.rounded-down.result.parts * 42) it.args.image.height it.quotient-other.result three small' it.quotient-other.ensures.value in
+    omega only (mul-le-mul top far')
+
+pub grid-shrunk-overflow_mul-whole-2 : goal.grid-shrunk-overflow_mul-whole-2-goal
+grid-shrunk-overflow_mul-whole-2 it =
+    let (some, small, some', small') = it.requires in
+    let (a, b, _, _, e, f, g, h, _, _) = ratios it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value in
+    let (n, o, p, q, most) = edges it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result it.quotient.result it.root-edge.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value it.quotient.ensures.value it.root-edge.ensures.value in
+    let wide : it.saturating_sub-across.result ≤ 2 ^ 54 = omega only (it.saturating_sub-across.ensures.value, most) in
+    let all : it.half.result * it.quotient-ratio.result.parts ≡ 2 * it.root-edge.result.parts * it.quotient-ratio.result.parts
+          = ap (λ n. n * it.quotient-ratio.result.parts) it.half.is in
+    let (one, two) = across-range it.saturating_sub-across.result it.half.result (omega only (it.half.is, n)) it.if-across-half.is wide in
+    let (three, four) = down-range (it.saturating_sub-across.result * it.quotient-ratio.result.whole)
+          (it.half.result * it.quotient-ratio.result.parts) it.rounded-down.result (omega only (mul-le-mul wide b)) (omega only (all, p))
+          it.rounded-down.ensures.value it.if-whole-parts.is in
+    let (_, top, _) = nearest-range (it.saturating_sub-across.result / it.half.result * 42) it.args.image.width it.quotient-one.result some it.quotient-one.ensures.value in
+    let far = scale-range (it.saturating_sub-across.result / it.half.result * 42) it.args.image.width it.quotient-one.result one small it.quotient-one.ensures.value in
+    let (_, top', _) = nearest-range (it.rounded-down.result.whole / it.rounded-down.result.parts * 42) it.args.image.height it.quotient-other.result some' it.quotient-other.ensures.value in
+    let far' = scale-range (it.rounded-down.result.whole / it.rounded-down.result.parts * 42) it.args.image.height it.quotient-other.result three small' it.quotient-other.ensures.value in
+    omega only (mul-le-mul top' far)
+
+pub grid-shrunk-side-requires : goal.grid-shrunk-side-requires-goal
+grid-shrunk-side-requires it =
+    let (some, small, some', small') = it.requires in
+    let (a, b, _, _, e, f, g, h, _, _) = ratios it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value in
+    let (n, o, p, q, most) = edges it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result it.quotient.result it.root-edge.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value it.quotient.ensures.value it.root-edge.ensures.value in
+    let wide : it.saturating_sub-across.result ≤ 2 ^ 54 = omega only (it.saturating_sub-across.ensures.value, most) in
+    let all : it.half.result * it.quotient-ratio.result.parts ≡ 2 * it.root-edge.result.parts * it.quotient-ratio.result.parts
+          = ap (λ n. n * it.quotient-ratio.result.parts) it.half.is in
+    let (one, two) = across-range it.saturating_sub-across.result it.half.result (omega only (it.half.is, n)) it.if-across-half.is wide in
+    let (three, four) = down-range (it.saturating_sub-across.result * it.quotient-ratio.result.whole)
+          (it.half.result * it.quotient-ratio.result.parts) it.rounded-down.result (omega only (mul-le-mul wide b)) (omega only (all, p))
+          it.rounded-down.ensures.value it.if-whole-parts.is in
+    elim it.if-whole-whole.branch [
+      | inl way ↦ subst (λ f. (0 < it.args.image.width) × (it.args.image.width ≤ 2 ^ 26) × IsPower f.parts × (0 < f.parts) × (f.parts ≤ 2 ^ 74) × (2 ^ 52 ≤ f.whole) × (f.whole ≤ 2 ^ 53)
+          × (it.args.image.width * f.whole < 2 ^ 53 * f.parts)) (sym way.factor-is)
+          (usable (it.saturating_sub-across.result / it.half.result * 42) it.args.image.width (it.saturating_sub-across.result / it.half.result * 42) it.args.image.width it.quotient-one.result it.quotient-one.result one some small it.quotient-one.ensures.value (omega only two) some small it.quotient-one.ensures.value (omega only))
+      | inr way ↦ subst (λ f. (0 < it.args.image.width) × (it.args.image.width ≤ 2 ^ 26) × IsPower f.parts × (0 < f.parts) × (f.parts ≤ 2 ^ 74) × (2 ^ 52 ≤ f.whole) × (f.whole ≤ 2 ^ 53)
+          × (it.args.image.width * f.whole < 2 ^ 53 * f.parts)) (sym way.factor-is)
+          (usable (it.rounded-down.result.whole / it.rounded-down.result.parts * 42) it.args.image.height (it.saturating_sub-across.result / it.half.result * 42) it.args.image.width it.quotient-other.result it.quotient-one.result three some' small' it.quotient-other.ensures.value (omega only two) some small it.quotient-one.ensures.value (omega only way.if-whole-whole.is))
+      ]
+
+pub grid-shrunk-side-2-requires : goal.grid-shrunk-side-2-requires-goal
+grid-shrunk-side-2-requires it =
+    let (some, small, some', small') = it.requires in
+    let (a, b, _, _, e, f, g, h, _, _) = ratios it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value in
+    let (n, o, p, q, most) = edges it.args.image.width it.args.image.height it.quotient-ratio.result it.quotient-inverse.result it.quotient.result it.root-edge.result some small some' small'
+          it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value it.quotient.ensures.value it.root-edge.ensures.value in
+    let wide : it.saturating_sub-across.result ≤ 2 ^ 54 = omega only (it.saturating_sub-across.ensures.value, most) in
+    let all : it.half.result * it.quotient-ratio.result.parts ≡ 2 * it.root-edge.result.parts * it.quotient-ratio.result.parts
+          = ap (λ n. n * it.quotient-ratio.result.parts) it.half.is in
+    let (one, two) = across-range it.saturating_sub-across.result it.half.result (omega only (it.half.is, n)) it.if-across-half.is wide in
+    let (three, four) = down-range (it.saturating_sub-across.result * it.quotient-ratio.result.whole)
+          (it.half.result * it.quotient-ratio.result.parts) it.rounded-down.result (omega only (mul-le-mul wide b)) (omega only (all, p))
+          it.rounded-down.ensures.value it.if-whole-parts.is in
+    elim it.if-whole-whole.branch [
+      | inl way ↦ subst (λ f. (0 < it.args.image.height) × (it.args.image.height ≤ 2 ^ 26) × IsPower f.parts × (0 < f.parts) × (f.parts ≤ 2 ^ 74) × (2 ^ 52 ≤ f.whole) × (f.whole ≤ 2 ^ 53)
+          × (it.args.image.height * f.whole < 2 ^ 53 * f.parts)) (sym way.factor-is)
+          (usable (it.saturating_sub-across.result / it.half.result * 42) it.args.image.width (it.rounded-down.result.whole / it.rounded-down.result.parts * 42) it.args.image.height it.quotient-one.result it.quotient-other.result one some small it.quotient-one.ensures.value (omega only four) some' small' it.quotient-other.ensures.value way.if-whole-whole.is)
+      | inr way ↦ subst (λ f. (0 < it.args.image.height) × (it.args.image.height ≤ 2 ^ 26) × IsPower f.parts × (0 < f.parts) × (f.parts ≤ 2 ^ 74) × (2 ^ 52 ≤ f.whole) × (f.whole ≤ 2 ^ 53)
+          × (it.args.image.height * f.whole < 2 ^ 53 * f.parts)) (sym way.factor-is)
+          (usable (it.rounded-down.result.whole / it.rounded-down.result.parts * 42) it.args.image.height (it.rounded-down.result.whole / it.rounded-down.result.parts * 42) it.args.image.height it.quotient-other.result it.quotient-other.result three some' small' it.quotient-other.ensures.value (omega only four) some' small' it.quotient-other.ensures.value (omega only))
+      ]
+
+pub grid-shrunk-returns : goal.grid-shrunk-returns-goal
+grid-shrunk-returns it =
+    let is = it.saturating_sub-across.ensures.value in
+    let same : it.if-whole-whole.factor ≡ cond (leb (it.quotient-one.result.whole * it.quotient-other.result.parts)
+            (it.quotient-other.result.whole * it.quotient-one.result.parts)) it.quotient-one.result it.quotient-other.result
+          = elim it.if-whole-whole.branch [
+            | inl way ↦ first-is-less it.quotient-one.result it.quotient-other.result it.if-whole-whole.factor way.if-whole-whole.is way.factor-is
+            | inr way ↦ first-is-more it.quotient-one.result it.quotient-other.result it.if-whole-whole.factor way.if-whole-whole.is way.factor-is
+            ] in
+    scaled it.args.image.width it.args.image.height it.side-2.result it.side.result it.quotient-ratio.result it.quotient-inverse.result
+      it.quotient.result it.root-edge.result it.rounded-down.result it.quotient-one.result it.quotient-other.result it.if-whole-whole.factor
+      it.quotient-ratio.ensures.value it.quotient-inverse.ensures.value it.quotient.ensures.value it.root-edge.ensures.value
+      (omega only (it.if-across-half.is, is, it.half.is))
+      (subst (λ n. IsNearest (n * it.quotient-ratio.result.whole) (2 * it.root-edge.result.parts * it.quotient-ratio.result.parts) it.rounded-down.result) is
+        (subst (λ n. IsNearest (it.saturating_sub-across.result * it.quotient-ratio.result.whole) (n * it.quotient-ratio.result.parts) it.rounded-down.result)
+          it.half.is it.rounded-down.ensures.value))
+      it.if-whole-parts.is
+      (subst (λ n. IsNearest (n / (2 * it.root-edge.result.parts) * 42) it.args.image.width it.quotient-one.result) is
+        (subst (λ n. IsNearest (it.saturating_sub-across.result / n * 42) it.args.image.width it.quotient-one.result) it.half.is it.quotient-one.ensures.value))
+      it.quotient-other.ensures.value same it.side-2.ensures.value it.side.ensures.value
+
+pub grid-plan-returns : goal.grid-plan-returns-goal
+grid-plan-returns it =
+    let (some, _, some', _) = it.patches_of-patches.ensures.ranges in
+    let few : tokens it.patches_of-patches.result.height it.patches_of-patches.result.width ≤ 1024
+          = omega only (it.if-tokens-gt1024.is, it.tokens_of-tokens.ensures.value) in
+    let (a, b, c) = few-patches it.patches_of-patches.result.height it.patches_of-patches.result.width some' some few in
+    (it.patches_of-patches.ensures.value, it.joined.ensures.value, it.joined-2.ensures.value, it.tokens_of-tokens.ensures.value, some', a, some, b, c,
+      it.if-tokens-gt1024.is, omega only it.if-width-eq0.is, it.if-width-gt16384.is, omega only it.if-height-eq0.is, it.if-height-gt16384.is)

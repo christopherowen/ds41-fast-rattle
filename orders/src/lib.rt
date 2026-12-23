@@ -33,7 +33,7 @@ pub const VOCABULARY: u32 = 129_280;
 pub const MOST_WORDS: u32 = 16_777_216;
 
 /// How to choose a token from the logits. The temperature and `top_p` are the bits of floats.
-#[derive(Drop)]
+#[derive(Clone, Copy, Drop)]
 pub struct Sample {
     pub seed: u64,
     pub temperature: u32,

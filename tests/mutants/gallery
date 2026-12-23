@@ -1,0 +1,269 @@
+    105, 99, 117, 98, 105, 99, 47, 118, 49, 0,
+=>
+    105, 99, 117, 98, 105, 99, 47, 118, 50, 0,
+----
+        hash.update(&VERSION);
+=>
+
+----
+        hash.update(&(weights.len() as u64).to_le_bytes());
+=>
+
+----
+(weights.len() as u64).to_le_bytes()
+=>
+(file.len() as u64).to_le_bytes()
+----
+        hash.update(weights);
+=>
+
+----
+        hash.update(file);
+=>
+        hash.update(weights);
+        hash.update(file);
+----
+while at < 32 {
+=>
+while at < 31 {
+----
+if self.hash[at] != other.hash[at] {
+=>
+if self.hash[at] > other.hash[at] {
+----
+.saturating_sub(self.reserve as u128)
+=>
+.saturating_sub(0)
+----
+if may < self.most as u128 { may as u64 } else { self.most }
+=>
+may as u64
+----
+let may = (held as u128 + available as u128)
+=>
+let may = (available as u128)
+----
+            return self.most;
+=>
+            return 0;
+----
+used: self.clock, features: one.features };
+        match
+=>
+used: one.used, features: one.features };
+        match
+----
+if (!kept || one.features.is_some()) &&
+=>
+if
+----
+one.used < age
+=>
+one.used > age
+----
+one.used < age
+=>
+one.used <= age
+----
+        self.held -= held_by(&one);
+=>
+
+----
+            forget.push(number);
+=>
+
+----
+used: one.used, features: None };
+=>
+used: one.used, features: one.features };
+----
+while left > 0 && self.held > target {
+=>
+while left > 0 && self.held >= target {
+----
+while left > 0 && self.held > target {
+=>
+while left > 1 && self.held > target {
+----
+Picture { key: one.key, grid: one.grid, used, features: one.features }
+=>
+Picture { key: one.key, grid: grid, used, features: one.features }
+----
+Picture { key: one.key, grid: one.grid, used, features: one.features }
+=>
+Picture { key: one.key, grid: one.grid, used, features: None }
+----
+self.oldest(false).unwrap_or(0)
+=>
+self.oldest(true).unwrap_or(0)
+----
+        self.empty(oldest, forget);
+=>
+
+----
+        self.evict(target - need, forget);
+=>
+        self.evict(target, forget);
+----
+if one.features.is_some() || need > target ||
+=>
+if need > target ||
+----
+if one.features.is_some() || need > target ||
+=>
+if one.features.is_some() || need >= target ||
+----
+        self.held += need;
+=>
+
+----
+        self.next = number + 1;
+=>
+
+----
+let target = self.target(self.held + need, available);
+=>
+let target = self.target(self.held, available);
+----
+            self.evict(target, forget);
+            return None;
+=>
+            return None;
+----
+feature_bytes(tokens) <= self.target
+=>
+feature_bytes(tokens) < self.target
+----
+        self.trim(available, forget);
+        None
+=>
+        None
+----
+        let target = self.target(self.held, available);
+        self.evict(target, forget);
+=>
+        let target = self.target(self.held, available);
+        self.evict(target / 2, forget);
+----
+const MOST_PICTURES: usize = 4096;
+=>
+const MOST_PICTURES: usize = 4097;
+----
+        && one.count == other.count
+=>
+
+----
+        && one.columns == other.columns
+=>
+
+----
+        && one.key.is(&other.key)
+=>
+
+----
+one.start == other.start
+        &&
+=>
+true
+        &&
+----
+if (mark.start as u64) < high &&
+=>
+if (mark.start as u64) <= high &&
+----
+mark.start as u64 + mark.count as u64 > low
+=>
+mark.start as u64 + mark.count as u64 >= low
+----
+smaller(smaller(donor[at].start, prompt[at].start), common)
+=>
+smaller(donor[at].start, common)
+----
+return smaller(prompt[at].start, common);
+=>
+return common;
+----
+return smaller(donor[at].start, common);
+=>
+return common;
+----
+if kinds_matter && chunk > 0 && (donor.len() > 0 || prompt.len() > 0) {
+=>
+if kinds_matter && chunk > 0 && donor.len() > 0 && prompt.len() > 0 {
+----
+while (number as u64 * chunk as u64) < rows as u64 {
+=>
+while (number as u64 * chunk as u64 + chunk as u64) < rows as u64 {
+----
+rows: number * chunk, reason: Reason::Kind
+=>
+rows, reason: Reason::Kind
+----
+if rows < common { Reason::Image }
+=>
+if rows <= common { Reason::Image }
+----
+let last = (high - 1) / chunk;
+=>
+let last = high / chunk;
+----
+let kind = has_rows(marks, chunk, low / chunk);
+=>
+let kind = has_rows(marks, chunk, (high - 1) / chunk);
+    let kind = !kind;
+----
+reused && high - low > 1024 &&
+=>
+reused && high - low >= 1024 &&
+----
+reused && high - low > 1024 &&
+=>
+high - low > 1024 &&
+----
+rows - (rows - 1) / chunk * chunk
+=>
+rows - rows / chunk * chunk
+----
+rows > 1024
+=>
+rows >= 1024
+----
+(rows >= engine.paired_rows) == (engine.chunk >= engine.paired_rows)
+=>
+(rows > engine.paired_rows) == (engine.chunk > engine.paired_rows)
+----
+    if first < rows && !is_long(engine, rest_of(rows - first, chunk)) {
+        return false;
+    }
+=>
+
+----
+    if !is_uniform(marks, chunk, hit, hit + first) {
+        return false;
+    }
+=>
+
+----
+let end = if prompt - at > chunk { at + chunk } else { prompt };
+=>
+let end = prompt;
+----
+same_class < hit ||
+=>
+same_class > hit ||
+----
+let both = chunk + rest;
+=>
+let both = chunk + chunk;
+----
+let half = if rows < chunk { rest } else { both - both / 2 };
+=>
+let half = if rows < chunk { rest } else { both / 2 };
+----
+let whole = smaller(rows, chunk - hit % chunk);
+=>
+let whole = smaller(rows, chunk);
+----
+if is_fine(engine, marks, prompt, hit, whole) { Some(whole) } else { None }
+=>
+None

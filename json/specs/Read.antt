@@ -1,0 +1,208 @@
+-- What the reader finds in a text. Each function begins at the front, and gives what is left too.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.json.specs.Names use once
+from Rattle.json.types use
+    Arr, BadLow, Bool as Truth, Colon, Control, Digit, End, Entries, Entry, Entry-list-back, Escape, Hex, Items, Json,
+    Json-list-back, Literal, NoLow, NotUtf8, Null, Num, Obj, OpenEscape, OpenString, Quote, Scalar, Str, Token, TooDeep,
+    Trailing, Wrong, make
+from RattleGenerated.Prelude use Err, Ok, Result, leb
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- Numbers
+
+-- `after` is a place in the text, and what the specification leaves there is the rest of it.
+abbrev pub Passes : (text : List ℕ) → Result (List ℕ) Wrong → Result ℕ Wrong → Type 0
+Passes text says (Ok after) = (after ≤ length text) × (says ≡ Ok (drop after text))
+Passes _ says (Err wrong) = says ≡ Err wrong
+
+abbrev pub then_after : Result (List ℕ) Wrong → (List ℕ → Result (List ℕ) Wrong) → Result (List ℕ) Wrong
+then_after (Ok rest) next = next rest
+then_after (Err wrong) _ = Err wrong
+
+abbrev pub is_digit : ℕ → Bool
+is_digit c = leb 48 c && leb c 57
+
+abbrev pub drop_digits : List ℕ → List ℕ
+drop_digits [] = []
+drop_digits (c ∷ rest) = cond (is_digit c) (drop_digits rest) (c ∷ rest)
+
+abbrev pub some_digits : List ℕ → Result (List ℕ) Wrong
+some_digits [] = Err Digit
+some_digits (c ∷ rest) = cond (is_digit c) (Ok (drop_digits rest)) (Err Digit)
+
+abbrev pub drop_one : (is : ℕ → Bool) → List ℕ → List ℕ
+drop_one _ [] = []
+drop_one is (c ∷ rest) = cond (is c) rest (c ∷ rest)
+
+abbrev pub is_sign : ℕ → Bool
+is_sign c = eqb c 43 || eqb c 45
+
+abbrev pub after_whole : List ℕ → Result (List ℕ) Wrong
+after_whole [] = Err Digit
+after_whole (c ∷ rest) = cond (eqb c 48) (Ok rest) (some_digits (c ∷ rest))
+
+abbrev pub after_fraction : List ℕ → Result (List ℕ) Wrong
+after_fraction [] = Ok []
+after_fraction (c ∷ rest) = cond (eqb c 46) (some_digits rest) (Ok (c ∷ rest))
+
+abbrev pub after_exponent : List ℕ → Result (List ℕ) Wrong
+after_exponent [] = Ok []
+after_exponent (c ∷ rest) = cond (eqb c 101 || eqb c 69) (some_digits (drop_one is_sign rest)) (Ok (c ∷ rest))
+
+abbrev pub after_number : List ℕ → Result (List ℕ) Wrong
+after_number text =
+    then_after (then_after (after_whole (drop_one (λ c. eqb c 45) text)) after_fraction) after_exponent
+
+-- ---- What is found, and what is left
+
+abbrev pub Answer : Type 0 → Type 0
+Answer A = Result (A × List ℕ) Wrong
+
+abbrev pub Reads : {A : Type 0} (text : List ℕ) → Answer A → Result (A × ℕ) Wrong → Type 0
+Reads text says (Ok done) = (done.1 ≤ length text) × (says ≡ Ok (done.0, drop done.1 text))
+Reads _ says (Err wrong) = says ≡ Err wrong
+
+abbrev pub and_then : {A B : Type 0} → Answer A → (A → List ℕ → Answer B) → Answer B
+and_then (Ok done) next = next done.0 done.1
+and_then (Err wrong) _ = Err wrong
+
+-- ---- Strings
+
+abbrev pub is_hex : ℕ → Bool
+is_hex c = is_digit c || ((leb 97 c && leb c 102) || (leb 65 c && leb c 70))
+
+abbrev pub hex_value : ℕ → ℕ
+hex_value c = cond (is_digit c) (c - 48) (cond (leb 97 c) (c - 87) (c - 55))
+
+abbrev pub quad : List ℕ → Answer ℕ
+quad (a ∷ b ∷ c ∷ d ∷ rest) =
+    cond (is_hex a && (is_hex b && (is_hex c && is_hex d)))
+      (Ok (hex_value a * 4096 + hex_value b * 256 + hex_value c * 16 + hex_value d, rest)) (Err Hex)
+quad _ = Err Hex
+
+-- The second half of a pair, after the first.
+abbrev pub low_after : (high : ℕ) → List ℕ → Answer ℕ
+low_after high (a ∷ b ∷ rest) =
+    cond (eqb a 92 && eqb b 117)
+      (and_then (quad rest) λ low rest.
+        cond (leb 56320 low && ltb low 57344) (Ok (65536 + (high - 55296) * 1024 + (low - 56320), rest)) (Err BadLow))
+      (Err NoLow)
+low_after _ _ = Err NoLow
+
+abbrev pub unit_after : List ℕ → Answer ℕ
+unit_after text = and_then (quad text) λ high rest.
+    cond (leb 56320 high && ltb high 57344) (Err Scalar)
+      (cond (ltb high 55296 || leb 57344 high) (Ok (high, rest)) (low_after high rest))
+
+abbrev pub short : ℕ → Option ℕ
+short c =
+    cond (eqb c 34 || (eqb c 92 || eqb c 47)) (some c)
+      (cond (eqb c 98) (some 8) (cond (eqb c 102) (some 12) (cond (eqb c 110) (some 10)
+        (cond (eqb c 114) (some 13) (cond (eqb c 116) (some 9) none)))))
+
+-- What follows a backslash.
+abbrev pub char_after : List ℕ → Answer ℕ
+char_after [] = Err OpenEscape
+char_after (c ∷ rest) = elim (short c) [
+  | some means ↦ Ok (means, rest)
+  | none ↦ cond (eqb c 117) (unit_after rest) (Err (Escape (length (c ∷ rest))))
+]
+
+-- The rest of a string, after what was found. `fuel` is at least as long as the text.
+abbrev pub string : (fuel : ℕ) (found : List ℕ) → List ℕ → Answer (List ℕ)
+string zero _ _ = Err OpenString
+string (suc _) _ [] = Err OpenString
+string (suc fuel) found (c ∷ rest) =
+    cond (eqb c 34) (cond (is_utf8 found) (Ok (found, rest)) (Err NotUtf8))
+      (cond (eqb c 92) (and_then (char_after rest) λ means rest. string fuel (found ++ encode means) rest)
+        (cond (ltb c 32) (Err (Control c)) (string fuel (found ++ [ c ]) rest)))
+
+abbrev pub quoted : List ℕ → Answer (List ℕ)
+quoted [] = Err Quote
+quoted (c ∷ rest) = cond (eqb c 34) (string (length rest) [] rest) (Err Quote)
+
+-- ---- Values
+
+abbrev pub is_blank : ℕ → Bool
+is_blank c = eqb c 32 || (eqb c 10 || (eqb c 13 || eqb c 9))
+
+abbrev pub skip : List ℕ → List ℕ
+skip [] = []
+skip (c ∷ rest) = cond (is_blank c) (skip rest) (c ∷ rest)
+
+abbrev pub starts : (word text : List ℕ) → Bool
+starts [] _ = true
+starts (_ ∷ _) [] = false
+starts (one ∷ word) (c ∷ text) = eqb one c && starts word text
+
+abbrev pub literal : (word : List ℕ) → Json → List ℕ → Answer Json
+literal word means text = cond (starts word text) (Ok (means, drop (length word) text)) (Err Literal)
+
+abbrev pub number : List ℕ → Answer Json
+number text = elim (after_number text) [
+  | Ok rest ↦ Ok (Num (take (length text - length rest) text), rest)
+  | Err wrong ↦ Err wrong
+]
+
+-- Values with commas between them, up to `close`. `one` reads one of them. `fuel` is more than the length of the text.
+mod _ {A : Type 0} (one : List ℕ → Answer A) (close : ℕ) (wrong : Wrong) where
+  abbrev pub many : (fuel : ℕ) (found : List A) → List ℕ → Answer (List A)
+  many zero _ _ = Err End
+  many (suc fuel) found text = and_then (one text) λ item rest. elim (skip rest) [
+    | [] ↦ Err wrong
+    | c ∷ rest ↦ cond (eqb c close) (Ok (found ++ [ item ], rest))
+        (cond (eqb c 44) (many fuel (found ++ [ item ]) rest) (Err wrong))
+  ]
+
+  abbrev pub list : List ℕ → Answer (List A)
+  list text = elim (skip text) [
+    | [] ↦ many 1 [] []
+    | c ∷ rest ↦ cond (eqb c close) (Ok ([], rest)) (many (suc (length (c ∷ rest))) [] (c ∷ rest))
+  ]
+
+mod _ (inner : List ℕ → Answer Json) where
+  abbrev pub array : List ℕ → Answer Json
+  array text = and_then (list inner 93 Items text) λ items rest. Ok (Arr (Json-list-back items), rest)
+
+  abbrev pub colon : List ℕ → Answer (List ℕ)
+  colon [] = Err Colon
+  colon (c ∷ rest) = cond (eqb c 58) (Ok ([], rest)) (Err Colon)
+
+  abbrev pub member : List ℕ → Answer Entry
+  member text = and_then (quoted (skip text)) λ key rest. and_then (colon (skip rest)) λ _ rest.
+      and_then (inner rest) λ value rest. Ok (make key value, rest)
+
+  -- A name that comes again takes the place of the earlier value.
+  abbrev pub object : List ℕ → Answer Json
+  object text = and_then (list member 125 Entries text) λ entries rest. Ok (Obj (Entry-list-back (once entries)), rest)
+
+  abbrev pub begun : List ℕ → Answer Json
+  begun [] = Err End
+  begun (c ∷ rest) =
+      cond (eqb c 34) (and_then (string (length rest) [] rest) λ found rest. Ok (Str found, rest))
+        (cond (eqb c 123) (object rest)
+          (cond (eqb c 91) (array rest)
+            (cond (eqb c 116) (literal [ 116, 114, 117, 101 ] (Truth true) (c ∷ rest))
+              (cond (eqb c 102) (literal [ 102, 97, 108, 115, 101 ] (Truth false) (c ∷ rest))
+                (cond (eqb c 110) (literal [ 110, 117, 108, 108 ] Null (c ∷ rest))
+                  (cond (eqb c 45 || is_digit c) (number (c ∷ rest)) (Err (Token (length (c ∷ rest))))))))))
+
+-- `levels` is how many may be inside of each other here, and one more.
+abbrev pub value : (levels : ℕ) → List ℕ → Answer Json
+value zero _ = Err TooDeep
+value (suc levels) text = begun (value levels) (skip text)
+
+abbrev pub ended : List ℕ → Json → Result Json Wrong
+ended [] found = Ok found
+ended (_ ∷ _) _ = Err Trailing
+
+abbrev pub document : List ℕ → Result Json Wrong
+document text = elim (value 65 text) [ Ok done ↦ ended (skip done.1) done.0 | Err wrong ↦ Err wrong ]

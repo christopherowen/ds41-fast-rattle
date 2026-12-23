@@ -1,0 +1,215 @@
+-- An image has only one plan. So the contract of `plan` says all of its result.
+from RattleGenerated.Prelude use ThisTarget
+mod Unique where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.images.crate.proofs.Doubles use power-some
+from Rattle.images.crate.proofs.Sizes use nearest-range, root-range, up-some
+from Rattle.images.specs use HasPatches, IsEnlarged, IsNearest, IsPlan, IsPower, IsRoot, IsScaled, IsShrunk, IsShrunkBy, IsSide, Nearest, third, tokens, up
+from Rattle.images.types use Empty, TooLarge, TooManyTokens, double-Double as Double, grid-Grid as Grid, grid-NoPlan as NoPlan
+from RattleGenerated.Prelude use Err, Ok, Result, inl, inr, leb, ◌⊎◌
+from native.Bool use ltb
+from native.Nat use
+    lt_of_mul-lt-mul_left, mul-le-mul, mul-le-mul_left, mul-le-mul_right, mul-lt-mul_of_pos_right, pow-le-pow_right, pow-suc
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Doubles
+
+double-power : (j k : ℕ) → j < k → 2 * 2 ^ j ≤ 2 ^ k
+double-power j k less = omega only (pow-le-pow_right {n = 2} omega {i = suc j} {j = k} less, pow-suc 2 j)
+
+-- Two powers of two of which each is less than twice the other.
+same-power : (n m : ℕ) → IsPower n → IsPower m → n < 2 * m → m < 2 * n → n ≡ m
+same-power n m (j, one) (k, other) less less' = go omega
+  where
+    go : (j ≡ k) ⊎ (j < k) ⊎ (k < j) → n ≡ m
+    go (inl same) = one ∙ ap (λ n. 2 ^ n) same ∙ sym other
+    go (inr (inl below)) = absurd (omega only (double-power j k below, one, other, less'))
+    go (inr (inr below)) = absurd (omega only (double-power k j below, one, other, less))
+
+not-less : (num den m n : ℕ) → 0 < den → Nearest num den m → Nearest num den n → m < n → ⊥
+not-less num den m n some (_, under) (over, _) less = go omega
+  where
+    go : (n ≡ m + 1) ⊎ (m + 2 ≤ n) → ⊥
+    go (inl next) = omega only (subst (λ n. 2 * n * den + n % 2 ≤ 2 * num + den) next over, under)
+    go (inr more) = omega only (mul-le-mul_right den more, over, under, some)
+
+same-whole : (num den m n : ℕ) → 0 < den → Nearest num den m → Nearest num den n → m ≡ n
+same-whole num den m n some one other = go omega
+  where
+    go : (m ≡ n) ⊎ (m < n) ⊎ (n < m) → m ≡ n
+    go (inl same) = same
+    go (inr (inl less)) = absurd (not-less num den m n some one other less)
+    go (inr (inr less)) = absurd (not-less num den n m some other one less)
+
+double : (d e : Double) → d.whole ≡ e.whole → d.parts ≡ e.parts → d ≡ e
+double d e one other = ap (λ w. record { whole = w; parts = d.parts }) one ∙ ap (λ p. record { whole = e.whole; parts = p }) other
+
+pub same-nearest : (num den : ℕ) (d e : Double) → 0 < den → IsNearest num den d → IsNearest num den e → d ≡ e
+same-nearest num den d e some (power, low, high, near) (power', low', high', near') =
+    let parts : d.parts ≡ e.parts
+          = same-power d.parts e.parts power power' (lt_of_mul-lt-mul_left num (omega only (high, low')))
+              (lt_of_mul-lt-mul_left num (omega only (high', low))) in
+    double d e (same-whole (num * d.parts) den d.whole e.whole some near (subst (λ p. Nearest (num * p) den e.whole) (sym parts) near')) parts
+
+root-parts : (num den p q : ℕ) → 2 ^ 104 * den ≤ num * p * p → num * q * q < 2 ^ 106 * den → 2 * p ≤ q → ⊥
+root-parts num den p q low high twice = omega only (mul-le-mul_left num (mul-le-mul twice twice), low, high)
+
+root-less : (num den m more : ℕ) → 4 * num < (2 * m + 1) * (2 * m + 1) * den
+    → 4 * (m + 1 + more) * (m + 1 + more) * den + den ≤ 4 * num + 4 * (m + 1 + more) * den → ⊥
+root-less num den m more under over = omega only (under, over)
+
+root-whole : (num den m n : ℕ) → 4 * num < (2 * m + 1) * (2 * m + 1) * den → 4 * n * n * den + den ≤ 4 * num + 4 * n * den → m < n → ⊥
+root-whole num den m n under over less =
+    root-less num den m (n - (m + 1)) under
+      (subst (λ n. 4 * n * n * den + den ≤ 4 * num + 4 * n * den) {x = n} {y = m + 1 + (n - (m + 1))} (omega only less) over)
+
+pub same-root : (num den : ℕ) (d e : Double) → IsRoot num den d → IsRoot num den e → d ≡ e
+same-root num den d e ((j, one), low, high, over, under) ((k, other), low', high', over', under') =
+    double d e (whole omega) parts
+  where
+    same : (j ≡ k) ⊎ (j < k) ⊎ (k < j) → d.parts ≡ e.parts
+    same (inl is) = one ∙ ap (λ n. 2 ^ n) is ∙ sym other
+    same (inr (inl less)) = absurd (root-parts num den d.parts e.parts low high' (omega only (double-power j k less, one, other)))
+    same (inr (inr less)) = absurd (root-parts num den e.parts d.parts low' high (omega only (double-power k j less, one, other)))
+    parts : d.parts ≡ e.parts
+    parts = same omega
+    over'' : 4 * e.whole * e.whole * den + den ≤ 4 * (num * d.parts * d.parts) + 4 * e.whole * den
+    over'' = subst (λ p. 4 * e.whole * e.whole * den + den ≤ 4 * (num * p * p) + 4 * e.whole * den) (sym parts) (omega only over')
+    under'' : 4 * (num * d.parts * d.parts) < (2 * e.whole + 1) * (2 * e.whole + 1) * den
+    under'' = subst (λ p. 4 * (num * p * p) < (2 * e.whole + 1) * (2 * e.whole + 1) * den) (sym parts) (omega only under')
+    whole : (d.whole ≡ e.whole) ⊎ (d.whole < e.whole) ⊎ (e.whole < d.whole) → d.whole ≡ e.whole
+    whole (inl is) = is
+    whole (inr (inl less)) = absurd (root-whole (num * d.parts * d.parts) den d.whole e.whole (omega only under) over'' less)
+    whole (inr (inr less)) = absurd (root-whole (num * d.parts * d.parts) den e.whole d.whole under'' (omega only over) less)
+
+-- ---- The steps
+
+abbrev pub Both : (a b c d : ℕ) → Type 0
+Both a b c d = (a ≡ b) × (c ≡ d)
+
+either : (b : Bool) (X Y X' Y' Z : Type 0) → cond b X Y → cond b X' Y' → (X → X' → Z) → (Y → Y' → Z) → Z
+either true _ _ _ _ _ x x' one _ = one x x'
+either false _ _ _ _ _ y y' _ other = other y y'
+
+only-enlarged : (width height a b c d : ℕ) → 0 < width → 0 < height → IsEnlarged width height a b → IsEnlarged width height c d → Both a c b d
+only-enlarged width height a b c d some some' one other = either (ltb (width * height) 295936) _ _ _ _ _ one other small large
+  where
+    Small : (a b : ℕ) → Type 0
+    Small a b = (missing : Double) × (factor : Double) × (one : Double) × (other : Double)
+        × IsNearest 295936 (width * height) missing × IsRoot missing.whole missing.parts factor
+        × IsNearest (width * factor.whole) factor.parts one × IsNearest (height * factor.whole) factor.parts other
+        × (a ≡ up (one.whole / one.parts)) × (b ≡ up (other.whole / other.parts))
+    any : 0 < width * height
+    any = omega only (mul-le-mul some some')
+    small : Small a b → Small c d → Both a c b d
+    small (m, f, x, y, first, second, third, fourth, wide, high) (m', f', x', y', first', second', third', fourth', wide', high') =
+        let m-same = same-nearest 295936 (width * height) m' m any first' first in
+        let f-same = same-root m.whole m.parts f' f (subst (λ m. IsRoot m.whole m.parts f') m-same second') second in
+        let parts = power-some f.parts second.0 in
+        let x-same = same-nearest (width * f.whole) f.parts x' x parts (subst (λ f. IsNearest (width * f.whole) f.parts x') f-same third') third in
+        let y-same = same-nearest (height * f.whole) f.parts y' y parts (subst (λ f. IsNearest (height * f.whole) f.parts y') f-same fourth') fourth in
+        (wide ∙ sym (wide' ∙ ap (λ d. up (d.whole / d.parts)) x-same), high ∙ sym (high' ∙ ap (λ d. up (d.whole / d.parts)) y-same))
+    large : (a ≡ width) × (b ≡ height) → (c ≡ width) × (d ≡ height) → Both a c b d
+    large (wide, high) (wide', high') = (wide ∙ sym wide', high ∙ sym high')
+
+only-side : (pixels : ℕ) (factor : Double) (a b : ℕ) → 0 < factor.parts → IsSide pixels factor a → IsSide pixels factor b → a ≡ b
+only-side pixels factor a b some (size, count, one, two, is) (size', count', one', two', is') =
+    let same = same-nearest (pixels * factor.whole) factor.parts size' size some one' one in
+    let (_, _, parts) = nearest-range (pixels * factor.whole) factor.parts size some one in
+    let same' = same-nearest size.whole (14 * size.parts) count' count (omega only parts)
+          (subst (λ s. IsNearest s.whole (14 * s.parts) count') same two') two in
+    is ∙ sym (is' ∙ ap (λ d. up (d.whole / d.parts)) same')
+
+chosen-some : (b : Bool) (one other : Double) → 0 < one.parts → 0 < other.parts → 0 < (cond b one other).parts
+chosen-some true _ _ some _ = some
+chosen-some false _ _ _ some = some
+
+only-scaled : (width height across down a b c d : ℕ) → 0 < width → 0 < height → IsScaled width height across down a b
+    → IsScaled width height across down c d → Both a c b d
+only-scaled width height across down a b c d some some' (x, y, one, two, high, wide) (x', y', one', two', high', wide') =
+    let x-same = same-nearest (across * 42) width x' x some one' one in
+    let y-same = same-nearest (down * 42) height y' y some' two' two in
+    let factor : Double → Double → Double = λ x y. cond (leb (x.whole * y.parts) (y.whole * x.parts)) x y in
+    let same : factor x' y' ≡ factor x y = ap (λ x. factor x y') x-same ∙ ap (λ y. factor x y) y-same in
+    let any = chosen-some (leb (x.whole * y.parts) (y.whole * x.parts)) x y (power-some x.parts one.0) (power-some y.parts two.0) in
+    (only-side height (factor x y) a c any high (subst (λ f. IsSide height f c) same high'),
+      only-side width (factor x y) b d any wide (subst (λ f. IsSide width f d) same wide'))
+
+only-shrunk-by : (width height : ℕ) (ratio edge : Double) (a b c d : ℕ) → 0 < width → 0 < height → 0 < ratio.parts → 0 < edge.parts
+    → IsShrunkBy width height ratio edge a b → IsShrunkBy width height ratio edge c d → Both a c b d
+only-shrunk-by width height ratio edge a b c d some some' any any' one other =
+    either (ltb (2 * edge.whole - edge.parts) (2 * edge.parts)) _ _ _ _ _ one other
+      (λ (x, y) (x', y'). (x ∙ sym x', y ∙ sym y'))
+      (λ (down, near, rest) (down', near', rest').
+        let same = same-nearest ((2 * edge.whole - edge.parts) * ratio.whole) (2 * edge.parts * ratio.parts) down' down
+              (omega only (mul-le-mul any any')) near' near in
+        either (ltb down.whole down.parts) _ _ _ _ _ rest
+          (subst (λ down. cond (ltb down.whole down.parts) ((c ≡ 3) × (d ≡ 3063))
+            (IsScaled width height ((2 * edge.whole - edge.parts) / (2 * edge.parts)) (down.whole / down.parts) c d)) same rest')
+          (λ (x, y) (x', y'). (x ∙ sym x', y ∙ sym y'))
+          (only-scaled width height ((2 * edge.whole - edge.parts) / (2 * edge.parts)) (down.whole / down.parts) a b c d some some'))
+
+only-shrunk : (width height a b c d : ℕ) → 0 < width → 0 < height → IsShrunk width height a b → IsShrunk width height c d → Both a c b d
+only-shrunk width height a b c d some some' (r, i, s, e, one, two, three, four, rest) (r', i', s', e', one', two', three', four', rest') =
+    let r-same = same-nearest height width r' r some one' one in
+    let (whole, _, parts) = nearest-range height width r some one in
+    let i-same = same-nearest (1022 * r.parts) r.whole i' i (omega only whole) (subst (λ r. IsNearest (1022 * r.parts) r.whole i') r-same two') two in
+    let any = power-some i.parts two.0 in
+    let s-same = same-nearest (4 * i.whole + i.parts) (4 * i.parts) s' s (omega only any)
+          (subst (λ i. IsNearest (4 * i.whole + i.parts) (4 * i.parts) s') i-same three') three in
+    let e-same = same-root s.whole s.parts e' e (subst (λ s. IsRoot s.whole s.parts e') s-same four') four in
+    only-shrunk-by width height r e a b c d some some' parts (power-some e.parts four.0) rest
+      (subst (λ e. IsShrunkBy width height r e c d) e-same (subst (λ r. IsShrunkBy width height r e' c d) r-same rest'))
+
+enlarged-some : (width height a b : ℕ) → 0 < width → 0 < height → IsEnlarged width height a b → (0 < a) × (0 < b)
+enlarged-some width height a b some some' is = either (ltb (width * height) 295936) _ _ _ _ _ is is
+    (λ (_, _, x, y, _, _, _, _, wide, high) _.
+      (subst (λ n. 0 < n) (sym wide) (up-some (x.whole / x.parts)), subst (λ n. 0 < n) (sym high) (up-some (y.whole / y.parts))))
+    (λ (wide, high) _. (subst (λ n. 0 < n) (sym wide) some, subst (λ n. 0 < n) (sym high) some'))
+
+pub only-patches : (width height a b c d : ℕ) → 0 < width → 0 < height → HasPatches width height a b → HasPatches width height c d → Both a c b d
+only-patches width height a b c d some some' (w, h, larger, rest) (w', h', larger', rest') =
+    let (w-same, h-same) = only-enlarged width height w' h' w h some some' larger' larger in
+    let (any, any') = enlarged-some width height w h some some' larger in
+    let Rest : ℕ → ℕ → Type 0 = λ w h. cond (ltb 1024 (tokens ((h + 13) / 14) ((w + 13) / 14))) (IsShrunk w h c d) ((c ≡ (h + 13) / 14) × (d ≡ (w + 13) / 14)) in
+    either (ltb 1024 (tokens ((h + 13) / 14) ((w + 13) / 14))) _ _ _ _ _ rest
+      (subst (λ h. Rest w h) h-same (subst (λ w. Rest w h') w-same rest'))
+      (only-shrunk w h a b c d any any')
+      (λ (x, y) (x', y'). (x ∙ sym x', y ∙ sym y'))
+
+-- ---- The plan
+
+grids : (one other : Grid) → one.rows ≡ other.rows → one.columns ≡ other.columns → one.height ≡ other.height → one.width ≡ other.width
+    → one.tokens ≡ other.tokens → one ≡ other
+grids one other a b c d e = grind only (a, b, c, d, e)
+
+too-many : (width height a b c d : ℕ) → 0 < width → 0 < height → HasPatches width height a b → HasPatches width height c d
+    → tokens a b ≤ 1024 → 1024 < tokens c d → ⊥
+too-many width height a b c d some some' is is' few many =
+    let (rows, columns) = only-patches width height a b c d some some' is is' in
+    omega only (subst (λ n. tokens n b ≤ 1024) rows few, subst (λ n. tokens c n ≤ 1024) columns (subst (λ n. tokens n b ≤ 1024) rows few), many)
+
+-- No size has two plans, or a plan and a reason for none.
+pub only-plan : (width height : ℕ) (one other : Result Grid NoPlan) → IsPlan width height one → IsPlan width height other → one ≡ other
+only-plan width height (Ok one) (Ok other) (is, a, b, c, _, _, _, _, _, _, some, _, some', _) (is', a', b', c', _, _, _, _, _, _, _, _, _, _) =
+    let (rows, columns) = only-patches width height one.rows one.columns other.rows other.columns some some' is is' in
+    ap Ok (grids one other rows columns (a ∙ ap third rows ∙ sym a') (b ∙ ap third columns ∙ sym b')
+      (c ∙ ap (λ n. tokens n one.columns) rows ∙ ap (λ n. tokens other.rows n) columns ∙ sym c'))
+only-plan width height (Ok one) (Err Empty) (_, _, _, _, _, _, _, _, _, _, some, _, some', _) none = absurd (omega only (some, some', none))
+only-plan width height (Ok one) (Err TooLarge) (_, _, _, _, _, _, _, _, _, _, _, small, _, small') (_, _, large) = absurd (omega only (small, small', large))
+only-plan width height (Ok one) (Err TooManyTokens) (is, _, _, c, _, _, _, _, _, few, some, _, some', _) (_, _, _, _, (rows, columns, is', many)) =
+    absurd (too-many width height one.rows one.columns rows columns some some' is is' (omega only (few, c)) many)
+only-plan width height (Err Empty) (Ok other) none (_, _, _, _, _, _, _, _, _, _, some, _, some', _) = absurd (omega only (some, some', none))
+only-plan width height (Err Empty) (Err Empty) _ _ = refl
+only-plan width height (Err Empty) (Err TooLarge) none (some, some', _) = absurd (omega only (some, some', none))
+only-plan width height (Err Empty) (Err TooManyTokens) none (some, _, some', _, _) = absurd (omega only (some, some', none))
+only-plan width height (Err TooLarge) (Ok other) (_, _, large) (_, _, _, _, _, _, _, _, _, _, _, small, _, small') = absurd (omega only (small, small', large))
+only-plan width height (Err TooLarge) (Err Empty) (some, some', _) none = absurd (omega only (some, some', none))
+only-plan width height (Err TooLarge) (Err TooLarge) _ _ = refl
+only-plan width height (Err TooLarge) (Err TooManyTokens) (_, _, large) (_, small, _, small', _) = absurd (omega only (small, small', large))
+only-plan width height (Err TooManyTokens) (Ok other) (_, _, _, _, (rows, columns, is, many)) (is', _, _, c, _, _, _, _, _, few, some, _, some', _) =
+    absurd (too-many width height other.rows other.columns rows columns some some' is' is (omega only (few, c)) many)
+only-plan width height (Err TooManyTokens) (Err Empty) (some, _, some', _, _) none = absurd (omega only (some, some', none))
+only-plan width height (Err TooManyTokens) (Err TooLarge) (_, small, _, small', _) (_, _, large) = absurd (omega only (small, small', large))
+only-plan width height (Err TooManyTokens) (Err TooManyTokens) _ _ = refl

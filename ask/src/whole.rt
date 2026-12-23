@@ -1,0 +1,76 @@
+//! The numbers in a request.
+
+ghost { from Rattle.ask.specs use IsFloat, size_of, whole_of };
+
+use crate::{Float, Whole};
+use decimal::float::both_of;
+use json::Json;
+
+const INFINITE: u64 = 9_218_868_437_227_405_312;
+
+#[total]
+fn size_of(text: &[u8]) -> Option<u64>
+    ensures { result ≡ size_of text.now }
+{
+    if text.len() == 0 {
+        return None;
+    }
+    for &c in text {
+        if !c.is_ascii_digit() {
+            return None;
+        }
+    }
+    let mut value: u64 = 0;
+    for &digit in text {
+        if value > 1_844_674_407_370_955_161 {
+            return None;
+        }
+        let tens = value * 10;
+        let more = digit.saturating_sub(48) as u64;
+        if tens > 18_446_744_073_709_551_615 - more {
+            return None;
+        }
+        value = tens + more;
+    }
+    Some(value)
+}
+
+/// Reads a whole number below 2^64 with its sign. `1.0` and `1e3` aren't whole numbers here.
+#[total]
+pub fn whole_of(text: &[u8]) -> Option<Whole>
+    ensures { result ≡ whole_of text.now }
+{
+    if text.len() == 0 {
+        return None;
+    }
+    if text[0] == b'-' {
+        let size = size_of(&text[1..text.len()])?;
+        return Some(Whole { negative: true, size });
+    }
+    let size = size_of(text)?;
+    Some(Whole { negative: false, size })
+}
+
+/// What a field says as a number.
+#[total]
+pub fn float_of(value: Option<&Json>) -> Float
+    ensures { IsFloat (elim value [ Some value ↦ Some value.now | None ↦ None ]) result }
+{
+    let Some(value) = value else {
+        return Float::Absent;
+    };
+    match value {
+        Json::Null => Float::Absent,
+        Json::Num(text) => match both_of(text) {
+            Some(both) => {
+                if both.double < INFINITE {
+                    Float::Read(both)
+                } else {
+                    Float::NoFloat
+                }
+            }
+            None => Float::NoFloat,
+        },
+        _ => Float::NoFloat,
+    }
+}

@@ -1,0 +1,180 @@
+-- What the mover has of each slot beside its pages, and which of our orders it takes. The rules are those of `stage`,
+-- and of "The pipes" in `mover/README.md`. `stage` only counts tokens. Here it matters which ones they are, for which
+-- salt, and what computed them. Start at `May` and `does`.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.admit.types use memory-Start as Start
+from Rattle.orders.types use Order
+from Rattle.resume.types use Piece
+from Rattle.serve.specs use Reaches_end, held_by, job_of, text_of
+from Rattle.serve.types use Engine, Part
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ## What the mover has
+
+pub data Place : Type 0 where
+  -- The state after these tokens: the last rows, and what the drafter needs.
+  Has : (tokens : List ℕ) → Place
+  -- No state. The rows from `from` on have to run again, and the entries before `kept` are there. `told` are the tokens
+  -- before `from` that it was told, as far as it was.
+  Again : (from kept : ℕ) (told : List ℕ) → Place
+
+-- A checkpoint. The mover doesn't know the salt of the request that it was made for, but this has it.
+pub record Check : Type 0 where
+  pub tokens : List ℕ
+  pub salt : ℕ
+
+pub record World : Type 0 where
+  pub places : ℕ → Place
+  -- Whether a slot has drafts that nobody has decided on yet, or a chunk that has stopped between two layers.
+  pub opens : ℕ → Bool
+  -- The checkpoints by their numbers.
+  pub checks : ℕ → Option Check
+  -- For which salt a slot's pages are.
+  pub salts : ℕ → ℕ
+  -- The chunks that computed the entries of a slot's pages, the latest first.
+  pub runs : ℕ → List Piece
+
+abbrev pub at : {V : Type 0} → (place : ℕ) → V → (ℕ → V) → ℕ → V
+at place what before other = cond (eqb other place) what (before other)
+
+-- ## Its orders
+
+abbrev pub check_of : Place → (salt : ℕ) → Option Check
+check_of (Has tokens) salt = Some (record { tokens = tokens; salt = salt })
+check_of (Again _ _ _) _ = None
+
+abbrev pub restored : Option Check → Place → Place
+restored None place = place
+restored (Some check) _ = Has check.tokens
+
+abbrev pub told_of : Place → List ℕ → Place
+told_of (Has tokens) _ = Has tokens
+told_of (Again from_ kept _) tokens = Again from_ kept tokens
+
+abbrev pub forgets : List ℕ → (ℕ → Option Check) → ℕ → Option Check
+forgets [] checks = checks
+forgets (number ∷ rest) checks = forgets rest (at number None checks)
+
+abbrev pub resets : List ℕ → (ℕ → Place) → ℕ → Place
+resets [] places = places
+resets (slot ∷ rest) places = resets rest (at slot (Has []) places)
+
+abbrev pub closes : List ℕ → (ℕ → Bool) → ℕ → Bool
+closes [] opens = opens
+closes (slot ∷ rest) opens = closes rest (at slot false opens)
+
+abbrev pub does : Order → World → World
+does (Order.Keep slot _ number) world =
+    record world { checks = at number (check_of (world.places slot) (world.salts slot)) world.checks; }
+does (Order.Restore slot _ number) world =
+    record world { places = at slot (restored (world.checks number) (world.places slot)) world.places; }
+does (Order.Forget numbers) world = record world { checks = forgets numbers world.checks; }
+does (Order.Reset slots) world =
+    record world { places = resets slots world.places; opens = closes slots world.opens; }
+does (Order.Replay slot from_ kept) world = record world { places = at slot (Again from_ kept []) world.places; }
+does (Order.Ahead slot _ tokens) world =
+    record world { places = at slot (told_of (world.places slot) tokens) world.places; }
+does _ world = world
+
+-- Each number is there when it is forgotten. So none is forgotten twice.
+abbrev pub All_there : List ℕ → (ℕ → Option Check) → Type 0
+All_there [] _ = ⊤
+All_there (number ∷ rest) checks = (checks number ≢ None) × All_there rest (at number None checks)
+
+abbrev pub All_slots : List ℕ → Type 0
+All_slots [] = ⊤
+All_slots (slot ∷ rest) = (slot < 64) × All_slots rest
+
+-- Nothing of the slot is open: `stage.specs.is_whole`.
+abbrev pub Whole_slot : (slot : ℕ) → World → Type 0
+Whole_slot slot world = (slot < 64) × (world.opens slot ≡ false)
+
+-- When the mover takes an order, and when the order is right. The others don't come from here.
+abbrev pub May : Order → World → Type 0
+May (Order.Keep slot length_ number) world =
+    Whole_slot slot world × (tokens : List ℕ) × (world.places slot ≡ Has tokens) × (length tokens ≡ length_)
+    × (0 < length_)
+    × (world.checks number ≡ None)
+-- The checkpoint is for the slot's own salt. That its tokens are those of the slot's text is in `Fits`.
+May (Order.Restore slot length_ number) world =
+    Whole_slot slot world × (check : Check) × (world.checks number ≡ Some check) × (length check.tokens ≡ length_)
+    × (check.salt ≡ world.salts slot)
+May (Order.Forget numbers) world = (0 < length numbers) × All_there numbers world.checks
+May (Order.Reset slots) _ = (0 < length slots) × All_slots slots
+May (Order.Replay slot from_ kept) world =
+    Whole_slot slot world × (world.places slot ≡ Has []) × (0 < from_) × (from_ < kept) × (kept < 1048576)
+    × (from_ % 128 ≡ 0) × (kept % 128 ≡ 0)
+May (Order.Ahead slot from_ tokens) world =
+    Whole_slot slot world × (start : ℕ) × (kept : ℕ) × (world.places slot ≡ Again start kept [])
+    × (from_ + length tokens ≡ start)
+    × (3 ≤ length tokens) × (start ≤ 1048576)
+May _ _ = ⊥
+
+abbrev pub after : List Order → World → World
+after [] world = world
+after (order ∷ rest) world = after rest (does order world)
+
+abbrev pub Obeys : List Order → World → Type 0
+Obeys [] _ = ⊤
+Obeys (order ∷ rest) world = May order world × Obeys rest (does order world)
+
+-- ## A request gets a slot
+
+-- Its pages are the donor's, up to where it begins. Orders don't say so: copies of pages go with the next pass.
+abbrev pub admitted : Start → (slot salt : ℕ) → World → World
+admitted Start.Cold slot salt world = record world { salts = at slot salt world.salts; runs = at slot [] world.runs; }
+admitted (Start.Child donor _ _) slot salt world =
+    record world { salts = at slot salt world.salts; runs = at slot (world.runs donor) world.runs; }
+admitted (Start.Adopt _ _) slot salt world = record world { salts = at slot salt world.salts; }
+
+-- ## A pass
+
+-- A part that the mover runs: it goes on where the slot is, or begins where the slot has to begin again.
+abbrev pub Goes_with : Place → (part : Part) → (text : List ℕ) → Type 0
+Goes_with (Has tokens) part text = (length tokens ≡ part.from) × (tokens ≡ take part.from text)
+Goes_with (Again from_ kept told) part text =
+    (part.from ≡ from_) × (kept < from_ + length part.tokens) × (told ≡ take 3 (drop (from_ - 3) text))
+      × (3 ≤ from_)
+
+-- The mover takes this part, and it has the slot's own tokens.
+pub record Takes (engine : Engine) (world : World) (part : Part) : Type 0 where
+  pub place : Goes_with (world.places part.slot) part (text_of part.slot engine)
+  pub tokens : part.tokens ≡ take (length part.tokens) (drop part.from (text_of part.slot engine))
+
+abbrev pub begins_at : Place → (from : ℕ) → ℕ
+begins_at (Has _) from_ = from_
+begins_at (Again start _ _) _ = start
+
+-- The chunk that a part was. If it was the only one of its pass and is a prompt's, it ran the kernels for many rows. Of
+-- others only this is known: they left the entries before the part alone.
+abbrev pub Was : (alone : Bool) → (prompt : ℕ) → Place → Part → Piece → Type 0
+Was alone prompt place part piece =
+    (piece.from ≡ part.from)
+    × (alone ≡ true → part.from < prompt → piece ≡ record {
+        start = begins_at place part.from; rows = part.from + length part.tokens - begins_at place part.from;
+        from = part.from;
+        prompt = prompt; small_as_full = true;
+      })
+
+-- What a pass changes, with the `Shorten` after it that decides on its drafts. `alone` says for each part whether the
+-- mover ran it without others.
+pub record Passes (parts : List Part) (alone : List Bool) (before after : Engine) (world world' : World) : Type 0 where
+  pub rest : (slot : ℕ) → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → slot ≢ part.slot)
+      → (world'.places slot ≡ world.places slot) × (world'.runs slot ≡ world.runs slot)
+        × (world'.opens slot ≡ world.opens slot)
+  -- The slot has the state after the rows that stayed. If it is empty now, its state doesn't matter.
+  pub place : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → 0 < held_by part.slot after
+      → world'.places part.slot ≡ Has (take (held_by part.slot after) (text_of part.slot after))
+  pub ran : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+      → (piece : Piece) × (world'.runs part.slot ≡ piece ∷ world.runs part.slot)
+        × ((job : _) → job_of part.slot before ≡ Some job
+          → Was (get_or alone at false) job.prompt (world.places part.slot) part piece)
+  pub closed : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → world'.opens part.slot ≡ false
+  pub same : (number : ℕ) → (world'.checks number ≡ world.checks number) × (world'.salts number ≡ world.salts number)

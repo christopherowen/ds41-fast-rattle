@@ -1,0 +1,659 @@
+-- Why a prompt may begin with what a slot offers.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sounds ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use active_of, is_parked, promised
+from Rattle.admit.types use memory-Active as Active, parked-Parked as Parked
+from Rattle.begin.crate.proofs.Begin use long-take
+from Rattle.begin.crate.proofs.Lists use beyond, both, conj, not-none, same-some, which
+from Rattle.begin.crate.proofs.Known use is-max
+from Rattle.begin.specs use
+    At_checkpoint, Best_of, Continues, Fits, Is_clean, Lends, Of_slot, Offers_checkpoint, Offers_pages, Placed,
+    Runs_enough, Sound, donor_for,
+    donor_of, donors_of, from_pages, from_running, has_job, id_of, is_kept, is_used, max_of, nobody, past_at,
+    plan_of, replay,
+    replay_of, saves_more, slot_at, way_end
+from Rattle.begin.specs.Mover use Place, World
+from Rattle.begin.types use Past, Pasts, Way, parked-Offer as Offer
+from Rattle.resume.specs use Best, Near, Reuses, floor, shortened
+from Rattle.resume.specs.Donor use
+    Each, OffersLater, OffersNow, OffersWith, Picked, SafeChoice, SafeLater, best_from, better, case_of, common,
+    decide, least, shares, worth
+from Rattle.resume.types use
+    Case, Engine as Rules, Later, Neither, Now, Plan, Ready, Taken, donor-Choice as Choice, donor-Donor as Donor,
+    donor-Entries as Entries, donor-Offer as Running, donor-Parked as Baseline
+from Rattle.serve.specs use Sane, held_by, job_of, starts_same, text_of
+from Rattle.serve.types use Engine, Job
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, get_or, length, take
+from native.Nat use add-mod_right, div-mul-le_self, mul-mod_left
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The same first tokens
+
+-- It is the same for a text that goes on.
+pub same-longer : (n p : ℕ) (one other : List ℕ) → starts_same n one (take p other) ≡ true
+    → starts_same n one other ≡ true
+same-longer zero _ _ _ _ = refl
+same-longer (suc _) _ [] _ never = absurd (cc only never)
+same-longer (suc _) zero (_ ∷ _) [] never = absurd (cc only never)
+same-longer (suc _) zero (_ ∷ _) (_ ∷ _) never = absurd (cc only never)
+same-longer (suc _) (suc _) (_ ∷ _) [] never = absurd (cc only never)
+same-longer (suc n) (suc p) (a ∷ one) (b ∷ other) is =
+    let (first, rest) = both {a = eqb a b} is in conj first (same-longer n p one other rest)
+
+pub longer-same : (n p : ℕ) (one other : List ℕ) → starts_same n (take p one) other ≡ true
+    → starts_same n one other ≡ true
+longer-same zero _ _ _ _ = refl
+longer-same (suc _) zero [] _ never = absurd (cc only never)
+longer-same (suc _) zero (_ ∷ _) _ never = absurd (cc only never)
+longer-same (suc _) (suc _) [] _ never = absurd (cc only never)
+longer-same (suc _) (suc _) (_ ∷ _) [] never = absurd (cc only never)
+longer-same (suc n) (suc p) (a ∷ one) (b ∷ other) is =
+    let (first, rest) = both {a = eqb a b} is in conj first (longer-same n p one other rest)
+
+pub common-same : (n : ℕ) (one other : List ℕ) → n ≤ common one other → starts_same n one other ≡ true
+common-same zero _ _ _ = refl
+common-same (suc _) [] _ never = absurd (omega only never)
+common-same (suc _) (_ ∷ _) [] never = absurd (omega only never)
+common-same (suc n) (a ∷ one) (b ∷ other) less = on (eqb a b) refl less (common-same n one other)
+  where
+    on : (test : Bool) → eqb a b ≡ test → suc n ≤ cond test (suc (common one other)) 0
+        → (n ≤ common one other → starts_same n one other ≡ true) → eqb a b && starts_same n one other ≡ true
+    on true is less more = conj is (more (omega only less))
+    on false _ never _ = absurd (omega only never)
+
+-- ## Slots of which something is remembered
+
+pub used-of : {pasts : Pasts} {engine : Engine} (slot : ℕ) → Is_clean pasts engine
+    → (0 < (past_at slot pasts).kept) ⊎ (0 < (past_at slot pasts).known) → is_used slot engine ≡ true
+used-of {pasts} {engine} slot clean some = elim (which (is_used slot engine)) [
+  | inl is ↦ is
+  | inr unused ↦
+      let none = clean slot unused in
+      absurd (elim some [
+        | inl kept ↦ omega only (kept, ap (λ past. past.kept) none)
+        | inr known ↦ omega only (known, ap (λ past. past.known) none)
+      ])
+]
+
+pub inside-of : {pasts : Pasts} {engine : Engine} (slot : ℕ) → length pasts.slots ≡ engine.memory.count
+    → (0 < (past_at slot pasts).kept) ⊎ (0 < (past_at slot pasts).known) → slot < engine.memory.count
+inside-of {pasts} {engine} slot size some = elim (which (ltb slot (length pasts.slots))) [
+  | inl is ↦
+      let less : slot < length pasts.slots = grind only is in
+      omega only (less, size)
+  | inr later ↦
+      let past : length pasts.slots ≤ slot = grind only later in
+      let none = beyond pasts.slots slot nobody past in
+      absurd (elim some [
+        | inl kept ↦ omega only (kept, ap (λ past. past.kept) none)
+        | inr known ↦ omega only (known, ap (λ past. past.known) none)
+      ])
+]
+
+pub parked-is : (all : List Parked) (at : ℕ) {one : Parked} → get_elem? all at ≡ Some one
+    → is_parked one.slot all ≡ true
+parked-is [] _ never = absurd (grind only never)
+parked-is (first ∷ rest) zero {one} found =
+    ap (λ test. cond test true (is_parked one.slot rest)) {x = eqb first.slot one.slot} {y = true} (grind only found)
+parked-is (first ∷ rest) (suc at) {one} found = on (eqb first.slot one.slot) (parked-is rest at found)
+  where
+    on : (test : Bool) → is_parked one.slot rest ≡ true → cond test true (is_parked one.slot rest) ≡ true
+    on true _ = refl
+    on false is = is
+
+-- ## A shorter plan
+
+abbrev end_of : Plan → ℕ
+end_of plan = plan.start + plan.first
+
+abbrev page_less : Plan → Plan
+page_less plan = record { start = plan.start; kept = plan.kept - 128; first = plan.first }
+
+abbrev page_earlier : Plan → Plan
+page_earlier plan = record { start = plan.start - 128; kept = plan.kept - 128; first = plan.first + 128 }
+
+abbrev if_early : Plan → Bool → Option Plan
+if_early plan test = cond test (Some (page_earlier plan)) None
+
+abbrev if_long : Plan → Bool → Option Plan
+if_long plan test = cond test (Some (page_less plan)) (if_early plan (leb 256 plan.start))
+
+abbrev if_whole : Plan → Bool → Option Plan
+if_whole plan test = cond test None (if_long plan (leb 2688 plan.first))
+
+abbrev if_adds : Plan → Bool → Option Plan
+if_adds plan test = cond test (Some plan) (if_whole plan (ltb plan.kept 128 || not (eqb plan.kept (end_of plan))))
+
+-- What holds for the plan and for both ways to shorten it holds for the shorter one.
+short-cases : (Holds : Plan → Type 0) (plan it : Plan) → shortened plan ≡ Some it
+    → (plan.kept < end_of plan → Holds plan)
+    → (128 ≤ plan.kept → plan.kept ≡ end_of plan → 2688 ≤ plan.first → Holds (page_less plan))
+    → (128 ≤ plan.kept → plan.kept ≡ end_of plan → plan.first < 2688 → 256 ≤ plan.start → Holds (page_earlier plan))
+    → Holds it
+short-cases Holds plan it is adds less earlier = first (ltb plan.kept (end_of plan)) refl is
+  where
+    third : (test : Bool) → leb 256 plan.start ≡ test → 128 ≤ plan.kept → plan.kept ≡ end_of plan → plan.first < 2688
+        → if_early plan test ≡ Some it → Holds it
+    third true room kept all few is = subst Holds (same-some is) (earlier kept all few (grind only room))
+    third false _ _ _ _ never = absurd (not-none (sym never))
+
+    second : (test : Bool) → leb 2688 plan.first ≡ test → 128 ≤ plan.kept → plan.kept ≡ end_of plan
+        → if_long plan test ≡ Some it → Holds it
+    second true long kept all is = subst Holds (same-some is) (less kept all (grind only long))
+    second false small kept all is = third (leb 256 plan.start) refl kept all (grind only small) is
+
+    whole : (test : Bool) → ltb plan.kept 128 || not (eqb plan.kept (end_of plan)) ≡ test
+        → if_whole plan test ≡ Some it → Holds it
+    whole true _ never = absurd (not-none (sym never))
+    whole false is found =
+        let kept : 128 ≤ plan.kept = grind only is in
+        let all : plan.kept ≡ end_of plan = grind only is in
+        second (leb 2688 plan.first) refl kept all found
+
+    first : (test : Bool) → ltb plan.kept (end_of plan) ≡ test → if_adds plan test ≡ Some it → Holds it
+    first true new is = subst Holds (same-some is) (adds (grind only new))
+    first false _ is = whole (ltb plan.kept 128 || not (eqb plan.kept (end_of plan))) refl is
+
+shorter-ends : (plan it : Plan) → shortened plan ≡ Some it
+    → (it.start + it.first ≡ plan.start + plan.first) × (it.kept < it.start + it.first)
+shorter-ends plan it is =
+    short-cases (λ it. (it.start + it.first ≡ plan.start + plan.first) × (it.kept < it.start + it.first)) plan it is
+      (λ adds. (refl, adds))
+      (λ kept all _. (refl, omega only (kept, all)))
+      (λ kept all _ early. (omega only early, omega only (kept, all, early)))
+
+pub replay-ends : (slot : ℕ) (plan : Plan) (way : Way) → replay slot plan ≡ Some way
+    → way_end way ≡ plan.start + plan.first
+replay-ends slot plan way is = on (shortened plan) refl is
+  where
+    on : (it : Option Plan) → shortened plan ≡ it → replay_of slot it ≡ Some way → way_end way ≡ plan.start + plan.first
+    on None _ never = absurd (not-none (sym never))
+    on (Some it) short is =
+        let (to, adds) = shorter-ends plan it short in
+        ap way_end (sym (same-some is)) ∙ omega only (to, adds)
+
+-- ## The slots that run
+
+pub donor-at : (pasts : Pasts) (engine : Engine) (salt : ℕ) (limits : List ℕ) (active : List Active) (at : ℕ)
+    {donor : Donor}
+    → get_elem? (donors_of pasts engine salt limits active) at ≡ Some donor
+    → (one : Active) × (get_elem? active at ≡ Some one) × (donor ≡ donor_of pasts engine salt limits one.slot)
+      × (slot_at active at ≡ one.slot) × (at < length active)
+donor-at _ _ _ _ [] _ never = absurd (grind only never)
+donor-at _ _ _ _ (one ∷ _) zero found = (one, refl, same-some (sym found), refl, omega)
+donor-at pasts engine salt limits (_ ∷ rest) (suc at) found =
+    let (one, there, is, slot, below) =
+        donor-at pasts engine salt limits rest at found in (one, there, is, slot, omega only below)
+
+take-most : {A : Type 0} (n : ℕ) (all : List A) → length (take n all) ≤ n
+take-most zero [] = omega
+take-most zero (_ ∷ _) = omega
+take-most (suc _) [] = omega
+take-most (suc n) (_ ∷ rest) = omega only (take-most n rest)
+
+one-promised : (slot : ℕ) (all : List Active) {one : Active} → active_of slot all ≡ Some one → one.end ≤ promised all
+one-promised _ [] never = absurd (not-none (sym never))
+one-promised slot (first ∷ rest) {one} found = on (eqb first.slot slot) found (one-promised slot rest)
+  where
+    on : (test : Bool) → cond test (Some first) (active_of slot rest) ≡ Some one
+        → (active_of slot rest ≡ Some one → one.end ≤ promised rest) → one.end ≤ first.end + promised rest
+    on true is _ = omega only (ap (λ it. it.end) (same-some is))
+    on false is more = omega only (more is)
+
+-- Their prompts are not longer than what the engine has pages for.
+pub short-donor : (pasts : Pasts) (engine : Engine) (salt : ℕ) (limits : List ℕ) (slot : ℕ)
+    → Sane engine.memory engine.texts engine.jobs → promised engine.memory.active ≤ engine.memory.capacity
+    → length (donor_of pasts engine salt limits slot).tokens ≤ engine.memory.capacity
+short-donor pasts engine salt limits slot sane fits = on (job_of slot engine) refl
+  where
+    on : (job : Option Job) → job_of slot engine ≡ job
+        → length ((donor_for (past_at slot pasts) (held_by slot engine) (text_of slot engine) salt
+            (get_or limits slot 0)
+          job).tokens) ≤ engine.memory.capacity
+    on None _ = omega
+    on (Some job) is =
+        let runs = sane.runs slot job is in
+        omega only (take-most job.prompt (text_of slot engine), runs.prompt, runs.more, runs.same_end,
+          one-promised slot engine.memory.active runs.active, fits)
+
+mod _ (pasts : Pasts) (engine : Engine) (prompt salt : ℕ) (text limits : List ℕ) (long : prompt ≤ length text) where
+  abbrev pub asked : List ℕ
+  asked = take prompt text
+
+  pub asked_long : length asked ≡ prompt
+  asked_long = long-take prompt text long
+
+  -- ## From pages
+
+  -- What a shorter plan still has.
+  record Short_plan (plan it : Plan) : Type 0 where
+    pub to : it.start + it.first ≡ plan.start + plan.first
+    pub adds : it.kept < it.start + it.first
+    pub fewer : it.kept ≤ plan.kept
+    pub far : 128 ≤ it.start
+    pub before : it.start < it.kept
+    pub fits_in : it.start + it.first ≤ it.start + pasts.rules.chunk
+
+  short-plan : (plan it : Plan) → shortened plan ≡ Some it → 128 ≤ plan.start → plan.start + 2540 ≤ plan.kept
+      → plan.first ≤ pasts.rules.chunk → (plan.first % 128 ≡ 0) ⊎ (plan.kept < plan.start + plan.first)
+      → 2688 ≤ pasts.rules.chunk → Short_plan plan it
+  short-plan plan it is far covers fits_in pages large =
+      short-cases (Short_plan plan) plan it is
+        (λ less. record {
+          to = refl; adds = less; fewer = omega; far = far; before = omega only covers; fits_in = omega only fits_in;
+        })
+        (λ kept all _. record {
+          to = refl; adds = omega only (kept, all); fewer = omega; far = far; before = omega only covers;
+          fits_in = omega only fits_in;
+        })
+        (λ kept all few early.
+          let page : plan.first % 128 ≡ 0 = elim pages [
+            | inl is ↦ is
+            | inr never ↦ absurd (omega only (never, all))
+          ] in
+          record {
+            to = omega only early; adds = omega only (kept, all, early); fewer = omega; far = omega only early;
+            before = omega only (covers, early); fits_in = omega only (few, page, large);
+          })
+
+  -- The slot has these tokens, and the plan is one for them.
+  pub record Has_plan (slot shared : ℕ) (plan : Plan) : Type 0 where
+    pub held : shared ≤ held_by slot engine
+    pub same_salt : (past_at slot pasts).salt ≡ salt
+    pub limit : shared ≤ get_or limits slot 0
+    pub same : (n : ℕ) → n ≤ shared → starts_same n (text_of slot engine) asked ≡ true
+    pub near : Near pasts.rules
+        (record { prompt = length asked; shared = shared; held = held_by slot engine;
+            same_class = (past_at slot pasts).known }) plan
+
+  -- ## From a slot that runs
+
+  -- If a plan is offered, it is one that `plan` may give.
+  with-near : {parked : Baseline} {all : ℕ} {case : Case} {plan : Plan}
+      → OffersWith pasts.rules parked all case (Some plan)
+      → (least parked ≤ all) × Near pasts.rules case plan
+  with-near {parked} {all} {case} {plan} (few, enough) = elim (which (ltb all (least parked))) [
+    | inl is ↦ absurd (not-none (few (grind only is)))
+    | inr isnt ↦
+        let more : least parked ≤ all = grind only isnt in
+        let (best, best_one, is) = enough more in (more, on best best_one is)
+  ]
+    where
+      on : (best : Option Plan) → Best (Near pasts.rules case) best → Some plan ≡ worth parked best
+          → Near pasts.rules case plan
+      on None _ never = absurd (not-none never)
+      on (Some one) best is = on' (leb (floor 128 (least parked)) one.kept && ltb parked.start one.start) is
+        where
+          on' : (test : Bool) → Some plan ≡ cond test (Some one) None → Near pasts.rules case plan
+          on' true is = subst (Near pasts.rules case) (sym (same-some is)) best.0
+          on' false never = absurd (not-none never)
+
+  -- What a slot lends if it lends anything.
+  lends-some : (past : Past) (limit most : ℕ) → most ≡ cond (past.waits || not (eqb past.salt salt)) 0 limit → 0 < most
+      → (past.waits ≡ false) × (past.salt ≡ salt) × (most ≡ limit)
+  lends-some past limit most is some = on past.waits (eqb past.salt salt) refl refl
+    where
+      on : (waits same : Bool) → past.waits ≡ waits → eqb past.salt salt ≡ same
+          → (past.waits ≡ false) × (past.salt ≡ salt) × (most ≡ limit)
+      on true _ waits _ =
+          let none = is ∙ ap (λ test. cond (test || not (eqb past.salt salt)) 0 limit) waits in
+              absurd (omega only (some, none))
+      on false false waits other =
+          let none = is ∙ ap (λ test. cond (test || not (eqb past.salt salt)) 0 limit) waits
+            ∙ ap (λ test. cond (not test) 0 limit) other in
+          absurd (omega only (some, none))
+      on false true waits same =
+          (waits, grind only same, is ∙ ap (λ test. cond (test || not (eqb past.salt salt)) 0 limit) waits
+            ∙ ap (λ test. cond (not test) 0 limit) same)
+
+  mod _ (slot : ℕ) (job : Job) where
+    abbrev its_past : Past
+    its_past = past_at slot pasts
+
+    abbrev its_prompt : List ℕ
+    its_prompt = take job.prompt (text_of slot engine)
+
+    abbrev its_most : ℕ
+    its_most = cond (its_past.waits || not (eqb its_past.salt salt)) 0 (get_or limits slot 0)
+
+  now-plan : {parked : Baseline} {plan : Plan} (slot : ℕ) (job : Option Job)
+      → OffersNow pasts.rules asked parked
+          (donor_for (past_at slot pasts) (held_by slot engine) (text_of slot engine) salt (get_or limits slot 0) job)
+          (Some plan)
+      → (shared : ℕ) × Has_plan slot shared plan
+  now-plan {parked} {plan} slot None (_, ready) =
+      let (more, _) = with-near (ready 0 refl) in absurd (omega only more)
+  now-plan {parked} {plan} slot (Some job) (taken, ready) = on (eqb (past_at slot pasts).again 0) refl
+    where
+      on : (test : Bool) → eqb (past_at slot pasts).again 0 ≡ test → (shared : ℕ) × Has_plan slot shared plan
+      on true is =
+          let held = held_by slot engine in
+          let same_prompt = common (its_prompt slot job) asked in
+          let (more, near) = with-near (ready held (ap (λ test. cond test (Ready held) (Taken held)) is)) in
+          let (_, same_salt, limit) =
+            lends-some (past_at slot pasts) (get_or limits slot 0) (its_most slot job) refl (omega only more) in
+          (min (min same_prompt (its_most slot job)) held, record {
+            held = omega; same_salt = same_salt; limit = omega only limit;
+            same = λ n few. longer-same n job.prompt (text_of slot engine) asked
+              (common-same n (its_prompt slot job) asked (omega only few));
+            near = near;
+          })
+      on false is =
+          let held = held_by slot engine in
+          absurd (not-none (taken held (ap (λ test. cond test (Ready held) (Taken held)) is)))
+
+  -- ## The choice among them
+
+  best-there : (first : Option Running) (at : ℕ) (plans : List (Option Plan)) (offer : Running)
+      → best_from first at plans ≡ Some offer
+      → (first ≡ Some offer) ⊎ ((i : ℕ) × (offer.donor ≡ at + i) × (get_elem? plans i ≡ Some (Some offer.plan)))
+  best-there _ _ [] _ is = inl is
+  best-there first at (plan ∷ plans) offer is = elim (best-there (better first at plan) (suc at) plans offer is) [
+    | inl is ↦ elim (one-of first plan is) [
+        | inl old ↦ inl old
+        | inr (here, new) ↦ inr (0, omega only here, ap Some new)
+      ]
+    | inr (i, here, found) ↦ inr (suc i, omega only here, found)
+  ]
+    where
+      one-of : (first : Option Running) (plan : Option Plan) → better first at plan ≡ Some offer
+          → (first ≡ Some offer) ⊎ ((offer.donor ≡ at) × (plan ≡ Some offer.plan))
+      one-of _ None is = inl is
+      one-of None (Some plan) is =
+          let same = sym (same-some is) in inr (ap (λ it. it.donor) same, ap (λ it. Some it.plan) (sym same))
+      one-of (Some best) (Some plan) is =
+          on (ltb best.plan.start plan.start || eqb plan.start best.plan.start && ltb best.plan.kept plan.kept) is
+        where
+          on : (test : Bool) → cond test (Some (record { donor = at; plan = plan })) (Some best) ≡ Some offer
+              → (Some best ≡ Some offer) ⊎ ((offer.donor ≡ at) × (Some plan ≡ Some offer.plan))
+          on true is =
+              let same = sym (same-some is) in inr (ap (λ it. it.donor) same, ap (λ it. Some it.plan) (sym same))
+          on false is = inl is
+
+  decide-now : (now later : Option Running) (offer : Running) → decide now later ≡ Now offer → now ≡ Some offer
+  decide-now None None _ never = absurd (grind only never)
+  decide-now (Some _) None _ is = grind only is
+  decide-now None (Some _) _ never = absurd (grind only never)
+  decide-now (Some now) (Some later) offer is = on (leb (now.plan.start + 4096) later.plan.start) is
+    where
+      on : (test : Bool) → cond test (Later later) (Now now) ≡ Now offer → Some now ≡ Some offer
+      on true never = absurd (grind only never)
+      on false is = grind only is
+
+  decide-later : (now later : Option Running) (offer : Running) → decide now later ≡ Later offer → later ≡ Some offer
+  decide-later None None _ never = absurd (grind only never)
+  decide-later (Some _) None _ never = absurd (grind only never)
+  decide-later None (Some _) _ is = grind only is
+  decide-later (Some now) (Some later) offer is = on (leb (now.plan.start + 4096) later.plan.start) is
+    where
+      on : (test : Bool) → cond test (Later later) (Now now) ≡ Later offer → Some later ≡ Some offer
+      on true is = grind only is
+      on false never = absurd (grind only never)
+
+  each-at : {Offers : Donor → Option Plan → Type 0} (donors : List Donor) (plans : List (Option Plan)) (at : ℕ)
+      {plan : Option Plan} → Each Offers donors plans → get_elem? plans at ≡ Some plan
+      → (donor : Donor) × (get_elem? donors at ≡ Some donor) × Offers donor plan
+  each-at [] [] _ _ never = absurd (grind only never)
+  each-at (_ ∷ _) [] _ never _ = absurd never
+  each-at [] (_ ∷ _) _ never _ = absurd never
+  each-at {Offers} (donor ∷ _) (first ∷ _) zero offers found =
+      (donor, refl, subst (Offers donor) (same-some found) offers.0)
+  each-at {Offers} (_ ∷ donors) (_ ∷ plans) (suc at) offers found =
+      each-at {Offers = Offers} donors plans at offers.1 found
+
+  mod _ {parked : Baseline} {choice : Choice}
+      (picked : Picked pasts.rules asked parked (donors_of pasts engine salt limits engine.memory.active) choice) where
+    now-there : (offer : Running) → choice ≡ Now offer
+        → (offer.donor < length engine.memory.active)
+          × (shared : ℕ) × Has_plan (slot_at engine.memory.active offer.donor) shared offer.plan
+    now-there offer is =
+        let (now, later, are, _, decided) = picked in
+        let best = decide-now (best_from None 0 now) (best_from None 0 later) offer (sym decided ∙ is) in
+        elim (best-there None 0 now offer best) [
+          | inl never ↦ absurd (not-none (sym never))
+          | inr (at, here, found) ↦
+              let (donor, there, offers) =
+                each-at {Offers = OffersNow pasts.rules asked parked}
+                  (donors_of pasts engine salt limits engine.memory.active) now at are found in
+              let (one, _, is_donor, slot, below) = donor-at pasts engine salt limits engine.memory.active at there in
+              let (shared, has) = now-plan {parked = parked} {plan = offer.plan} one.slot (job_of one.slot engine)
+                (subst (λ donor. OffersNow pasts.rules asked parked donor (Some offer.plan)) is_donor offers) in
+              let same : at ≡ offer.donor = omega only here in
+              (omega only (below, here), shared,
+                subst (λ slot. Has_plan slot shared offer.plan)
+                  (sym slot ∙ ap (slot_at engine.memory.active) same) has)
+        ]
+
+    later-there : (offer : Running) → choice ≡ Later offer
+        → (offer.donor < length engine.memory.active) × (offer.plan.start + offer.plan.first ≤ prompt)
+    later-there offer is =
+        let (now, later, _, are, decided) = picked in
+        let best = decide-later (best_from None 0 now) (best_from None 0 later) offer (sym decided ∙ is) in
+        elim (best-there None 0 later offer best) [
+          | inl never ↦ absurd (not-none (sym never))
+          | inr (at, here, found) ↦
+              let (donor, there, offers) =
+                each-at {Offers = OffersLater pasts.rules asked parked}
+                  (donors_of pasts engine salt limits engine.memory.active) later at are found in
+              let (_, _, _, _, below) = donor-at pasts engine salt limits engine.memory.active at there in
+              ( omega only (below, here)
+              , elim (which (ltb donor.done (length donor.tokens))) [
+                  | inl reads ↦
+                      let (_, _, those) = offers.1 (grind only reads) in
+                      omega only ((with-near those).1.ends, asked_long)
+                  | inr done ↦ absurd (not-none (offers.0 (grind only done)))
+                ] )
+        ]
+
+    pub running-inside : (offer : Running) → (choice ≡ Now offer) ⊎ (choice ≡ Later offer)
+        → (offer.donor < length engine.memory.active) × (offer.plan.start + offer.plan.first ≤ prompt)
+    running-inside offer (inl is) =
+        let (below, _, has) = now-there offer is in (below, omega only (has.near.ends, asked_long))
+    running-inside offer (inr is) = later-there offer is
+
+    -- Its plan is one that keeps the prompt's rows exact.
+    pub running-exact : SafeChoice asked (donors_of pasts engine salt limits engine.memory.active) choice
+        → (offer : Running) → choice ≡ Now offer
+        → Reuses offer.plan.kept prompt offer.plan × (offer.plan.start + 2540 ≤ offer.plan.kept)
+          × (offer.plan.start + 5100 ≤ prompt)
+    running-exact safe offer is =
+        let (_, _, has) = now-there offer is in
+        let (_, _, safe_plan) =
+          subst (SafeChoice asked (donors_of pasts engine salt limits engine.memory.active)) is safe in
+        let exact = safe_plan.2 in
+        ( subst (λ n. Reuses offer.plan.kept n offer.plan) asked_long (record {
+            kept_are_shared = omega; entries = exact.entries; last_rows = exact.last_rows;
+            starts_a_page = exact.starts_a_page; ends_a_page = exact.ends_a_page;
+          })
+        , has.near.covers, omega only (has.near.replays, asked_long) )
+
+  -- ## From the pages of a parked slot
+
+  pub pages-has : (one : Parked) (offer : Offer) → Offers_pages pasts engine asked salt limits one offer
+      → (shared : ℕ) × Has_plan offer.slot shared (plan_of offer)
+  pages-has one offer (slot, _, its) =
+      let own = text_of one.slot engine in
+      let limit = get_or limits one.slot 0 in
+      ( min (min (common own asked) limit) (held_by one.slot engine)
+      , subst (λ slot. Has_plan slot (min (min (common own asked) limit) (held_by one.slot engine)) (plan_of offer))
+          (sym slot)
+          (record {
+            held = omega; same_salt = its.same_salt; limit = omega;
+            same = λ n few. common-same n own asked (omega only few);
+            near = its.plan.0;
+          }) )
+
+  -- ## Why each of them is right
+
+  mod _ {world : World} (fits : Fits pasts engine world) (clean : Is_clean pasts engine) where
+    pub offers-checkpoint : {most : ℕ} (one : Parked) (offer : Offer) → is_parked one.slot engine.memory.parked ≡ true
+        → most ≤ prompt → most < length text
+        → Offers_checkpoint pasts engine asked salt limits 256 most one offer
+        → At_checkpoint pasts engine prompt text salt limits offer.slot offer.kept offer.first offer.as_full
+    offers-checkpoint {most} one offer parked in_prompt in_text (slot, _, its) =
+        let has : 0 < (past_at one.slot pasts).kept = omega only its.fits.0 in
+        let inside = inside-of {pasts = pasts} {engine = engine} one.slot fits.size.0 (inl has) in
+        let used = used-of {pasts = pasts} {engine = engine} one.slot clean (inl has) in
+        let of = (fits.slots one.slot inside).used used in
+        let kept = (past_at one.slot pasts).kept in
+        let lends : Lends pasts engine text salt limits one.slot kept = record {
+            inside = inside; used = used;
+            same = same-longer kept prompt (text_of one.slot engine) text its.same;
+            held = of.kept; fewer = omega only (its.fits.1, in_text); same_salt = its.same_salt; limit = its.fits.2;
+          } in
+        let there : At_checkpoint pasts engine prompt text salt limits one.slot kept offer.first offer.as_full =
+          (lends, has, omega only (its.fits.1, in_prompt), parked, refl,
+            subst (λ n. Continues pasts.rules n kept (past_at one.slot pasts).known offer.first offer.as_full)
+                asked_long
+              its.goes_on) in
+        subst (λ slot. At_checkpoint pasts engine prompt text salt limits slot offer.kept offer.first offer.as_full)
+            (sym slot)
+          (subst (λ n. At_checkpoint pasts engine prompt text salt limits one.slot n offer.first offer.as_full)
+            (sym its.saves.1) there)
+
+    pub replay-sound : {slot shared : ℕ} {plan : Plan} → Has_plan slot shared plan → (way : Way)
+        → replay slot plan ≡ Some way
+        → Runs_enough prompt (Some way) → Sound pasts engine prompt text salt limits way
+    replay-sound {slot} {shared} {plan} has way is enough = on (shortened plan) refl is enough
+      where
+        near : Near pasts.rules (record {
+          prompt = length asked; shared = shared; held = held_by slot engine; same_class = (past_at slot pasts).known;
+        }) plan
+        near = has.near
+
+        place : floor pasts.rules.chunk plan.start ≤ plan.start
+        place = div-mul-le_self plan.start pasts.rules.chunk
+
+        known : plan.kept ≤ (past_at slot pasts).known
+        known = omega only near.keeps
+
+        fits_in : plan.first ≤ pasts.rules.chunk
+        fits_in = omega only (near.ends, place)
+
+        far : 128 ≤ plan.start
+        far = omega only (near.not_first, near.starts_a_page)
+
+        pages : (plan.first % 128 ≡ 0) ⊎ (plan.kept < plan.start + plan.first)
+        pages = elim (which (ltb plan.kept (plan.start + plan.first))) [
+          | inl is ↦ inr (grind only is)
+          | inr isnt ↦
+              let all : plan.start + plan.first ≤ plan.kept = grind only isnt in
+              inl (omega only (all, near.keeps, near.starts_a_page))
+        ]
+
+        on : (it : Option Plan) → shortened plan ≡ it → replay_of slot it ≡ Some way → Runs_enough prompt (Some way)
+            → Sound pasts engine prompt text salt limits way
+        on None _ never _ = absurd (not-none (sym never))
+        on (Some it) short is enough =
+            let less = short-plan plan it short far near.covers fits_in pages near.usable.chunk in
+            let one : Way = Way.Replay slot it.start it.kept (it.start + it.first - it.kept) in
+            let same : one ≡ way = same-some is in
+            let enough : Runs_enough prompt (Some one) =
+                subst (λ way. Runs_enough prompt (Some way)) (sym same) enough in
+            let to : it.kept + (it.start + it.first - it.kept) ≡ it.start + it.first = omega only less.adds in
+            let some_known : 0 < (past_at slot pasts).known = omega only (known, near.covers) in
+            let inside = inside-of {pasts = pasts} {engine = engine} slot fits.size.0 (inr some_known) in
+            let used = used-of {pasts = pasts} {engine = engine} slot clean (inr some_known) in
+            let few : it.kept ≤ shared = omega only (less.fewer, near.keeps) in
+            let ends : it.start + it.first ≤ prompt = omega only (less.to, near.ends, asked_long) in
+            subst (Sound pasts engine prompt text salt limits) same
+              ( record {
+                  inside = inside; used = used;
+                  same = same-longer it.kept prompt (text_of slot engine) text (has.same it.kept few);
+                  held = omega only (few, has.held); fewer = omega only (less.adds, ends, long);
+                  same_salt = has.same_salt; limit = omega only (few, has.limit);
+                }
+              , less.far, less.before, omega only less.adds, omega only (to, ends), omega only (to, less.fits_in)
+              , elim (which (leb (length asked) (floor pasts.rules.chunk plan.start + pasts.rules.chunk))) [
+                  | inl short ↦
+                      let last : length asked ≤ floor pasts.rules.chunk plan.start + pasts.rules.chunk =
+                          grind only short in
+                      inl (omega only (to, less.to, near.ends, last, asked_long))
+                  | inr whole ↦
+                      let more : floor pasts.rules.chunk plan.start + pasts.rules.chunk < length asked =
+                          grind only whole in
+                      let is : it.kept + (it.start + it.first - it.kept) ≡ floor pasts.rules.chunk plan.start +
+                          pasts.rules.chunk =
+                        omega only (to, less.to, near.ends, more) in
+                      inr (ap (λ n. n % pasts.rules.chunk) is
+                          ∙ add-mod_right (floor pasts.rules.chunk plan.start) pasts.rules.chunk
+                        ∙ mul-mod_left (plan.start / pasts.rules.chunk) pasts.rules.chunk)
+                ]
+              , omega only (less.fewer, known)
+              , enough )
+
+    -- It waits for a request that reads its prompt, and not for one that waits itself.
+    later-sound : {plan : Plan} (slot : ℕ) → ((job : Job) → job_of slot engine ≡ Some job → slot < engine.memory.count)
+        → SafeLater asked (donor_of pasts engine salt limits slot) plan
+        → Sound pasts engine prompt text salt limits
+            (Way.Wait slot (id_of (job_of slot engine)) (max_of plan.kept (held_by slot engine + 1)))
+    later-sound {plan} slot runs_inside safe = on (job_of slot engine) refl safe
+      where
+        still_reads : {end : ℕ} (place : Place)
+            → Placed (past_at slot pasts) (held_by slot engine) end (text_of slot engine) place
+            → ((past_at slot pasts).again ≡ 0 → ⊥) → held_by slot engine < end
+        still_reads (Place.Has _) placed some = absurd (some placed.0)
+        still_reads (Place.Again _ _ _) placed _ = placed.5
+
+        on : (job : Option Job) → job_of slot engine ≡ job
+            → SafeLater asked (donor_for (past_at slot pasts) (held_by slot engine) (text_of slot engine) salt
+                (get_or limits slot 0) job) plan
+            → Sound pasts engine prompt text salt limits
+                (Way.Wait slot (id_of job) (max_of plan.kept (held_by slot engine + 1)))
+        on None _ (_, _, never) = absurd (omega only never)
+        on (Some job) is (_, reads, some) =
+            let inside = runs_inside job is in
+            let (waits, same_salt, _) = lends-some (past_at slot pasts) (get_or limits slot 0) _ refl some in
+            let used = ap (λ job. has_job job || is_kept slot engine) is in
+            let of = (fits.slots slot inside).used used in
+            let short = take-most job.prompt (text_of slot engine) in
+            let less : held_by slot engine < job.prompt = elim (which (eqb (past_at slot pasts).again 0)) [
+                | inl none ↦ omega only (reads, short,
+                    ap (λ test. cond test (held_by slot engine) (past_at slot pasts).again) none)
+                | inr isnt ↦ still_reads (world.places slot) (of.place job is).0 (λ none. grind only (isnt, none))
+              ] in
+            (inside, omega only (is-max plan.kept (held_by slot engine + 1)), same_salt, (job, is, refl, less), waits)
+
+    pub running-sound : {parked : Baseline} {choice : Choice}
+        → Picked pasts.rules asked parked (donors_of pasts engine salt limits engine.memory.active) choice
+        → ((slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → slot < engine.memory.count)
+        → SafeChoice asked (donors_of pasts engine salt limits engine.memory.active) choice
+        → (way : Way) → from_running engine choice ≡ Some way → Runs_enough prompt (Some way)
+        → Sound pasts engine prompt text salt limits way
+    running-sound {parked} {choice} picked inside safe way is enough = on choice refl is
+      where
+        on : (it : Choice) → choice ≡ it → from_running engine it ≡ Some way
+            → Sound pasts engine prompt text salt limits way
+        on Neither _ never = absurd (not-none (sym never))
+        on (Now offer) chosen is =
+            let (_, shared, has) = now-there {parked = parked} {choice = choice} picked offer chosen in
+                replay-sound has way is enough
+        on (Later offer) chosen is =
+            let (donor, there, safe_plan) =
+              subst (SafeChoice asked (donors_of pasts engine salt limits engine.memory.active)) chosen safe in
+            let (one, _, is_donor, slot, _) =
+                donor-at pasts engine salt limits engine.memory.active offer.donor there in
+            subst (Sound pasts engine prompt text salt limits) (same-some is)
+              (later-sound (slot_at engine.memory.active offer.donor)
+                (inside (slot_at engine.memory.active offer.donor))
+                (subst (λ donor. SafeLater asked donor offer.plan)
+                  (is_donor ∙ ap (donor_of pasts engine salt limits) (sym slot)) safe_plan))
+
+    pub pages-sound : (pages checkpoint : Option Offer)
+        → ((offer : Offer) → pages ≡ Some offer → (shared : ℕ) × Has_plan offer.slot shared (plan_of offer))
+        → (way : Way) → from_pages pages checkpoint ≡ Some way → Runs_enough prompt (Some way)
+        → Sound pasts engine prompt text salt limits way
+    pages-sound None _ _ _ never _ = absurd (not-none (sym never))
+    pages-sound (Some pages) checkpoint has way is enough = on (saves_more (Some pages) checkpoint) is
+      where
+        on : (test : Bool) → cond test (replay pages.slot (plan_of pages)) None ≡ Some way
+            → Sound pasts engine prompt text salt limits way
+        on true is = let (_, its) = has pages refl in replay-sound its way is enough
+        on false never = absurd (not-none (sym never))

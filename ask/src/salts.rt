@@ -1,0 +1,64 @@
+//! Numbers for the salts that keep the prompts of requests apart.
+
+ghost { from Rattle.ask.specs use Agrees, Given, IsApart, IsFine, asked, kept_of, noted };
+
+use crate::image::words;
+use std::collections::{BTreeMap, VecDeque};
+use std::vec::Vec;
+
+/// So many salts are kept at most. A new one takes the place of the oldest.
+pub const MOST_SALTS: usize = 16_384;
+
+/// The salts that have a number, the oldest first. Their numbers follow each other, and `next` comes after the last
+/// one.
+#[derive(Drop)]
+#[total]
+pub struct Salts {
+    order: VecDeque<Vec<u8>>,
+    numbers: BTreeMap<Vec<u8>, u64>,
+    next: u64,
+}
+
+impl Salts {
+    /// No salt has a number yet.
+    #[total]
+    pub fn new() -> Salts
+        ensures fine { IsFine result }
+        ensures value { kept_of result ≡ ([], 1) }
+        ensures apart { Agrees [] (kept_of result) }
+    {
+        Salts { order: VecDeque::new(), numbers: BTreeMap::new(), next: 1 }
+    }
+
+    /// `cache_salt_id`: the number of a salt, or nothing when all numbers are used up.
+    ///
+    /// `past` is all that was given before. Two salts never have the same number, also after one of them was forgotten.
+    #[total]
+    pub fn number_of(&mut self, salt: &[u8]) -> Option<u64>
+        requires { IsFine self.old }
+        ensures fine { IsFine self.new }
+        ensures value { (result, kept_of self.new) ≡ asked salt.now (kept_of self.old) }
+        ensures apart {
+            (past : Given) → Agrees past (kept_of self.old)
+            → IsApart past salt.now result × Agrees (noted salt.now result past) (kept_of self.new)
+        }
+    {
+        let own = words(salt);
+        if let Some(&number) = self.numbers.get(&own) {
+            return Some(number);
+        }
+        if self.next == u64::MAX {
+            return None;
+        }
+        if self.order.len() >= MOST_SALTS {
+            if let Some(oldest) = self.order.pop_front() {
+                self.numbers.remove(&oldest);
+            }
+        }
+        let number = self.next;
+        self.next += 1;
+        self.order.push_back(words(salt));
+        self.numbers.insert(own, number);
+        Some(number)
+    }
+}

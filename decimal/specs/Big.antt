@@ -1,0 +1,16 @@
+-- Large numbers in limbs of 32 bits, the lowest first.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from std.List use List, [], ◌∷◌
+
+abbrev pub limb : ℕ
+limb = 4294967296
+
+-- What a place counts.
+abbrev pub weight : (at : ℕ) → ℕ
+weight zero = 1
+weight (suc at) = limb * weight at
+
+abbrev pub big : List ℕ → ℕ
+big [] = 0
+big (low ∷ rest) = low + limb * big rest

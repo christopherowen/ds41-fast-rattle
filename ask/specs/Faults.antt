@@ -1,0 +1,85 @@
+-- What is said about a parameter that is wrong.
+
+from Prim.Native.Nat use ℕ
+from Rattle.ask.types use
+    Effort, EosGiven, Fault, IgnoreEos, MaxCompletion, MaxTokens, Salt, SaltEmpty, SaltGiven, SaltLong, Seed, Stop,
+    StopMany, StopText, Temperature, TemperatureNumber, TopK, TopP, TopPNumber, WithTopK, WithTopP
+from Rattle.http.specs use open_refusal, other_failure
+from Rattle.json.specs use ascii
+from Rattle.json.types use Json
+from std.List use List
+
+-- The name of the parameter, for the open interface.
+abbrev pub param_of : Fault → List ℕ
+param_of TemperatureNumber = ascii "temperature"
+param_of TopPNumber = ascii "top_p"
+param_of TopK = ascii "top_k"
+param_of Temperature = ascii "temperature"
+param_of TopP = ascii "top_p"
+param_of WithTopP = ascii "top_p"
+param_of WithTopK = ascii "top_k"
+param_of Seed = ascii "seed"
+param_of MaxCompletion = ascii "max_completion_tokens"
+param_of MaxTokens = ascii "max_tokens"
+param_of Effort = ascii "reasoning_effort"
+param_of IgnoreEos = ascii "ignore_eos"
+param_of Salt = ascii "cache_salt"
+param_of SaltEmpty = ascii "cache_salt"
+param_of SaltLong = ascii "cache_salt"
+param_of SaltGiven = ascii "cache_salt"
+param_of EosGiven = ascii "ignore_eos"
+param_of Stop = ascii "stop"
+param_of StopText = ascii "stop"
+param_of StopMany = ascii "stop"
+
+abbrev pub code_of : Fault → List ℕ
+code_of WithTopP = ascii "unsupported_sampling_parameter"
+code_of WithTopK = ascii "unsupported_sampling_parameter"
+code_of Stop = ascii "invalid_request_error"
+code_of StopText = ascii "invalid_request_error"
+code_of StopMany = ascii "invalid_request_error"
+code_of _ = ascii "invalid_parameter"
+
+abbrev pub open_message : Fault → List ℕ
+open_message TemperatureNumber = ascii "Expected a finite number"
+open_message TopPNumber = ascii "Expected a finite number"
+open_message TopK = ascii "Expected an integer in [-1, 2147483647]"
+open_message Temperature = ascii "Expected a nonnegative finite float"
+open_message TopP = ascii "Expected top_p in (0, 1]"
+open_message WithTopP = ascii "TP4 sampling with temperature > 0 requires top_p=1 and top_k=0 or -1"
+open_message WithTopK = ascii "TP4 sampling with temperature > 0 requires top_p=1 and top_k=0 or -1"
+open_message Seed = ascii "Expected a signed or unsigned 64-bit integer"
+open_message MaxCompletion = ascii "Expected an integer >= 1"
+open_message MaxTokens = ascii "Expected an integer >= 1"
+open_message Effort = ascii "Expected an integer in [0, 100]"
+open_message IgnoreEos = ascii "Expected a boolean"
+open_message Salt = ascii "Expected a string"
+open_message SaltEmpty = ascii "Expected a non-empty string"
+open_message SaltLong = ascii "cache_salt exceeds maximum length of 4096 bytes"
+open_message Stop = ascii "Expected a string or array of strings"
+open_message StopText = ascii "Expected every stop sequence to be a string"
+open_message StopMany = ascii "Expected at most 16 stop sequences"
+open_message _ = ascii "not supported"
+
+abbrev pub other_message : Fault → List ℕ
+other_message TemperatureNumber = ascii "temperature: expected a finite number"
+other_message TopPNumber = ascii "top_p: expected a finite number"
+other_message TopK = ascii "top_k: expected an integer in [-1, 2147483647]"
+other_message Temperature = ascii "temperature: expected a nonnegative finite float"
+other_message TopP = ascii "top_p: expected a float in (0, 1]"
+other_message WithTopP = ascii "TP4 sampling with temperature > 0 requires top_p=1 and top_k=0 or -1"
+other_message WithTopK = ascii "TP4 sampling with temperature > 0 requires top_p=1 and top_k=0 or -1"
+other_message Seed = ascii "seed: expected a signed or unsigned 64-bit integer"
+other_message MaxTokens = ascii "max_tokens: expected an integer >= 1"
+other_message SaltGiven = ascii "cache_salt is not supported on /v1/messages"
+other_message EosGiven = ascii "ignore_eos is not supported on /v1/messages"
+other_message Stop = ascii "stop_sequences: expected an array of strings"
+other_message StopText = ascii "stop_sequences: expected an array of strings"
+other_message StopMany = ascii "stop_sequences: expected at most 64 entries"
+other_message _ = ascii "not supported"
+
+abbrev pub open_said : Fault → Json
+open_said fault = open_refusal (param_of fault) (code_of fault) (open_message fault)
+
+abbrev pub other_said : Fault → Json
+other_said fault = other_failure (ascii "invalid_request_error") (other_message fault)

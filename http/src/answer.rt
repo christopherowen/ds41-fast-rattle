@@ -1,0 +1,61 @@
+//! Responses. Each has a length and closes the connection, or is a stream of events that ends with the connection.
+
+ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
+ghost {
+    from Rattle.http.specs use
+        IsAnswer, IsStreamHead, answer, endless, end_of_line, fields_text, kind_fields, status_text, stream_head
+};
+
+use crate::{Kind, Status};
+use json::message::push_number;
+use std::vec::Vec;
+
+#[total]
+fn push_status(out: &mut Vec<u8>, status: Status)
+    ensures { out.new ≡ out.old ++ status_text status }
+{
+    match status {
+        Status::Fine => out.extend_from_copies(b"200 OK"),
+        Status::BadRequest => out.extend_from_copies(b"400 Bad Request"),
+        Status::Forbidden => out.extend_from_copies(b"403 Forbidden"),
+        Status::NotFound => out.extend_from_copies(b"404 Not Found"),
+        Status::Timeout => out.extend_from_copies(b"408 Request Timeout"),
+        Status::PayloadTooLarge => out.extend_from_copies(b"413 Payload Too Large"),
+        Status::Internal => out.extend_from_copies(b"500 Internal Server Error"),
+        Status::NotImplemented => out.extend_from_copies(b"501 Not Implemented"),
+        Status::Unavailable => out.extend_from_copies(b"503 Service Unavailable"),
+        Status::GatewayTimeout => out.extend_from_copies(b"504 Gateway Timeout"),
+        Status::Overloaded => out.extend_from_copies(b"529 Overloaded"),
+    }
+}
+
+/// Adds a response with this body. The original writes it with `http_json_error` and in many other places.
+#[total]
+pub fn push_answer(out: &mut Vec<u8>, status: Status, kind: Kind, body: &[u8])
+    ensures { out.new ≡ out.old ++ answer status kind body.now }
+    ensures read { length body.now ≤ endless → IsAnswer (answer status kind body.now) status kind body.now }
+{
+    out.extend_from_copies(b"HTTP/1.1 ");
+    push_status(out, status);
+    out.extend_from_copies(b"\r\n");
+    match kind {
+        Kind::JsonText => out.extend_from_copies(b"Content-Type: application/json\r\n"),
+        Kind::PlainText => out.extend_from_copies(b"Content-Type: text/plain\r\n"),
+        Kind::EventStream => out.extend_from_copies(b"Content-Type: text/event-stream\r\nCache-Control: no-cache\r\n"),
+        Kind::Bare => {}
+    }
+    out.extend_from_copies(b"Content-Length: ");
+    push_number(out, body.len() as u64);
+    out.extend_from_copies(b"\r\nConnection: close\r\n\r\n");
+    out.extend_from_copies(body);
+}
+
+/// Adds the head of a stream of events.
+#[total]
+pub fn push_stream_head(out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ stream_head }
+    ensures read { IsStreamHead stream_head }
+{
+    out.extend_from_copies(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n");
+    out.extend_from_copies(b"X-Accel-Buffering: no\r\nConnection: close\r\n\r\n");
+}

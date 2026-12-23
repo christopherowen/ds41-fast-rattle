@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Answers questions about the images of earlier requests for tests/gallery_diff.rs and tests/prefix_diff.cpp. The engine
+# doesn't have it.
+rattle_binary(
+    name = "gallery_run",
+    deps = [
+        "//gallery",
+        "//images",
+        "//resume",
+        "@rattle//library/std",
+    ],
+)

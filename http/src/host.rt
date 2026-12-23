@@ -1,0 +1,156 @@
+//! What a request is for, and whether it may come in by the host that it names.
+//!
+//! A page in a browser may send requests to this machine under a name of its own. So a request that changes something
+//! has to name this machine, if the server isn't open to others.
+
+ghost {
+    from Rattle.http.specs use
+        access_of, at_most, behind, front, is_local, is_loopback, is_octet, is_port, isnt, needs_host, octets, path_of
+};
+
+use crate::bytes::{is_named, is_same, stands_at};
+use crate::framing::{read_length, values_of};
+use crate::{Access, Head};
+
+/// Where the bytes end that begin at a place and aren't this mark.
+#[total]
+pub fn mark_end(text: &[u8], at: usize, mark: u8) -> usize
+    requires { at ≤ length text.now }
+    ensures { drop result text.now ≡ behind (isnt mark) (drop at text.now) }
+    ensures run { drop at (take result text.now) ≡ front (isnt mark) (drop at text.now) }
+    ensures count { length (front (isnt mark) (drop at text.now)) ≡ result - at }
+    ensures range { at ≤ result × result ≤ length text.now }
+{
+    let mut end = at;
+    while end < text.len() && text[end] != mark {
+        end += 1;
+    }
+    end
+}
+
+/// If the text is digits, and not more than this.
+#[total]
+fn at_most(most: usize, text: &[u8]) -> bool
+    ensures { result ≡ at_most most text.now }
+{
+    match read_length(text) {
+        Ok(n) => n <= most,
+        Err(_) => false,
+    }
+}
+
+#[total]
+fn is_octet(text: &[u8]) -> bool
+    ensures { result ≡ is_octet text.now }
+{
+    if text.len() > 1 && text[0] == b'0' {
+        return false;
+    }
+    at_most(255, text)
+}
+
+/// Three numbers with dots between them.
+#[total]
+fn are_octets(text: &[u8]) -> bool
+    ensures { result ≡ octets 2 text.now }
+{
+    let mut at = 0;
+    let mut dots: usize = 2;
+    while dots > 0 {
+        let end = mark_end(text, at, b'.');
+        if !is_octet(&text[at..end]) {
+            return false;
+        }
+        if !stands_at(text, end, b".") {
+            return false;
+        }
+        at = end + 1;
+        dots -= 1;
+    }
+    is_octet(&text[at..text.len()])
+}
+
+#[total]
+fn is_local(name: &[u8]) -> bool
+    ensures { result ≡ is_local name.now }
+{
+    if is_named(b"localhost", name) {
+        return true;
+    }
+    if is_same(name, b"[::1]") {
+        return true;
+    }
+    if !stands_at(name, 0, b"127.") {
+        return false;
+    }
+    are_octets(&name[4..name.len()])
+}
+
+#[total]
+fn is_port(text: &[u8]) -> bool
+    ensures { result ≡ is_port text.now }
+{
+    if text.len() == 0 {
+        return true;
+    }
+    if text[0] != b':' {
+        return false;
+    }
+    at_most(65535, &text[1..text.len()])
+}
+
+/// If a `Host` names this machine: `localhost`, `[::1]` or an address that begins with 127, with a port or without. The
+/// original is `loopback_host`.
+#[total]
+pub fn is_loopback(host: &[u8]) -> bool
+    ensures { result ≡ is_loopback host.now }
+{
+    let end = if stands_at(host, 0, b"[::1]") { 5 } else { mark_end(host, 0, b':') };
+    if !is_local(&host[0..end]) {
+        return false;
+    }
+    is_port(&host[end..host.len()])
+}
+
+/// The length of the target up to its `?`.
+#[total]
+pub fn path_end(target: &[u8]) -> usize
+    ensures { take result target.now ≡ path_of target.now }
+    ensures range { result ≤ length target.now }
+{
+    mark_end(target, 0, b'?')
+}
+
+#[total]
+fn needs_host(head: &Head) -> bool
+    ensures { result ≡ needs_host head.now }
+{
+    if is_same(&head.method, b"POST") {
+        return true;
+    }
+    stands_at(&head.target[0..path_end(&head.target)], 0, b"/v1/responses")
+}
+
+/// If a request may come in. `remote` says that the server is open to others. The original is `request_target`.
+#[total]
+pub fn access(head: &Head, remote: bool) -> Access
+    ensures { result ≡ access_of head.now remote }
+{
+    if !needs_host(head) {
+        return Access::Open;
+    }
+    let hosts = values_of(&head.fields, b"host");
+    if hosts.len() == 0 {
+        return Access::NoHost;
+    }
+    if hosts.len() > 1 {
+        return Access::Elsewhere;
+    }
+    if hosts[0].len() == 0 {
+        return Access::Elsewhere;
+    }
+    if remote {
+        return Access::Open;
+    }
+    if is_loopback(&hosts[0]) { Access::Open } else { Access::Elsewhere }
+}

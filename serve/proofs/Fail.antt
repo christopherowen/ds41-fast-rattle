@@ -1,0 +1,90 @@
+-- A request that ends since its next token can't be known.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Fail {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌
+use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Lists use not-none, read, which
+from Rattle.serve.crate.proofs.State use others-set, sane-one
+from Rattle.serve.specs use Cancelled, Ends, job_of, text_of
+from Rattle.serve.types use Engine, Job
+from RattleGenerated.Prelude use None, Some
+from native.List use get_elem?, get_or, get_or-set_same, length, length-append, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- After a fault it doesn't matter how much the slot had.
+pub fault-ends : {held held' slot : ℕ} {before after : Engine} → Ends false held slot before after → Ends false held' slot before after
+fault-ends ended = record {
+  job = ended.job;
+  leaves = elim ended.leaves [
+    | inl (_, never, _, _) ↦ absurd (cc only never)
+    | inr (_, held, empty) ↦ inr (inl refl, held, empty)
+  ];
+}
+
+did : {slot : ℕ} {before after : Engine} (result : Bool) → (job : Job) × (job_of slot before ≡ Some job)
+    → (result ≡ false → (after ≡ before) × (job_of slot before ≡ None))
+    → (result ≡ true → Cancelled false slot before after) → Cancelled false slot before after
+did result (_, runs) nobody done = elim (which result) [
+  | inl is ↦ done is
+  | inr is ↦ absurd (not-none (sym runs ∙ (nobody is).1))
+]
+
+-- What the texts are then.
+now-texts : {middle : Engine} {slot : ℕ} {texts slice slice' : List (List ℕ)} {was new tokens : List ℕ}
+    → slice ≡ middle.texts → slice' ≡ texts → slice' ≡ set slice slot new → get_elem? slice slot ≡ Some was
+    → new ≡ was ++ tokens → texts ≡ set middle.texts slot (text_of slot middle ++ tokens)
+now-texts {middle} {slot} {new} {tokens} before after changed found is =
+    sym after ∙ changed ∙ ap (λ those. set those slot new) before
+      ∙ ap (set middle.texts slot) (is ∙ ap (λ text. text ++ tokens) (read [] before refl found))
+
+pub impl-Engine-fail-invariant_of-self : goal.impl-Engine-fail-invariant_of-self-goal
+impl-Engine-fail-invariant_of-self it =
+    let slot = it.args.slot in
+    let middle = it.borrow-cancel.new in
+    let sane = it.ranges-returned-self.self-invariant.sane in
+    let over = did it.cancel.result it.requires.runs it.cancel.ensures.nobody it.cancel.ensures.cancelled in
+    let texts = now-texts {middle = middle} it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value it.element-value.is it.append.ensures.value in
+    let runs = it.ranges.self-invariant.sane.runs slot over.one over.is_job in
+    let inside : slot < middle.memory.count = omega only (runs.inside, it.cancel.ensures.others.same_size.0) in
+    record {
+      sane = sane-one slot sane refl (λ _ _. omega) (λ _ _. refl) (ap length texts ∙ length-set middle.texts slot _) refl
+        (others-set [] texts) (λ _ _. refl)
+        (omega only (sane.known slot inside,
+          ap length (ap (λ those. get_or those slot []) texts ∙ get_or-set_same middle.texts slot _ [] (omega only (inside, sane.size.0))),
+          length-append (text_of slot middle) it.args.tokens.now))
+        (λ _ has. absurd (not-none (sym has ∙ over.ends.job)))
+        (λ _. sane.idle slot over.ends.job);
+    }
+
+pub impl-Engine-fail-returns-clause-failed : goal.impl-Engine-fail-returns-clause-failed-goal
+impl-Engine-fail-returns-clause-failed it =
+    let slot = it.args.slot in
+    let middle = it.borrow-cancel.new in
+    let sane = it.ranges-returned-self.self-invariant.sane in
+    let over = did it.cancel.result it.requires.runs it.cancel.ensures.nobody it.cancel.ensures.cancelled in
+    let texts = now-texts {middle = middle} it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value it.element-value.is it.append.ensures.value in
+    let runs = it.ranges.self-invariant.sane.runs slot over.one over.is_job in
+    rw it.end-self (record {
+      text = ap (λ those. get_or those slot []) texts
+        ∙ get_or-set_same middle.texts slot _ [] (omega only (runs.inside, it.cancel.ensures.others.same_size.0, sane.size.0))
+        ∙ ap (λ text. text ++ it.args.tokens.now) over.text;
+      ends = record {
+        job = over.ends.job;
+        leaves = (fault-ends {held' = 0} over.ends).leaves;
+      };
+    })
+
+pub impl-Engine-fail-returns-clause-others : goal.impl-Engine-fail-returns-clause-others-goal
+impl-Engine-fail-returns-clause-others it =
+    let texts = now-texts {middle = it.borrow-cancel.new} it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value it.element-value.is it.append.ensures.value in
+    let rest = it.cancel.ensures.others in
+    rw it.end-self (record {
+      others = λ other differs.
+        let was = rest.others other differs in
+        record { text = others-set [] texts other differs ∙ was.text; job = was.job; tables = was.tables; entries = was.entries; parked = was.parked };
+      same_size = rest.same_size;
+    })

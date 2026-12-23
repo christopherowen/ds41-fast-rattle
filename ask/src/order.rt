@@ -1,0 +1,145 @@
+//! The order of the answers of tools, and that of the pictures.
+
+ghost { from Rattle.ask.specs use AllKept, has_name, ordered, ordered_messages, place, shown_blocks, shown_in };
+ghost { from Rattle.ask.types use Block-list-back as Block_list_back };
+
+use crate::image::words;
+use crate::{Block, Message};
+use http::bytes::is_same;
+use std::vec::Vec;
+
+/// The last place of a call's name. An answer without a name, or with one that no call has, goes with the first call.
+#[total]
+fn place(ids: &[Vec<u8>], id: &[u8]) -> usize
+    ensures { result ≡ place ids.now id.now }
+    ensures range { 0 < length ids.now → result < length ids.now }
+{
+    if id.is_empty() {
+        return 0;
+    }
+    let mut at = ids.len();
+    while at > 0 {
+        at -= 1;
+        if is_same(&ids[at], id) {
+            return at;
+        }
+    }
+    0
+}
+
+/// `sort_tool_results_by_call_order`: the answers of tools in the order of their calls. Everything else stays where it
+/// is.
+#[total]
+fn ordered(ids: &[Vec<u8>], blocks: Vec<Block>) -> Vec<Block>
+    requires { 0 < length ids.now }
+    ensures { result ≡ ordered ids.now blocks }
+{
+    let mut answers: Vec<Vec<Block>> = Vec::new();
+    let mut left = ids.len();
+    while left > 0 {
+        answers.push(Vec::new());
+        left -= 1;
+    }
+    let mut slots: Vec<Option<Block>> = Vec::new();
+    for block in blocks {
+        let at = match &block {
+            Block::Results(id, _) => Some(place(ids, id)),
+            _ => None,
+        };
+        match at {
+            Some(at) => {
+                answers[at].push(block);
+                slots.push(None);
+            }
+            None => slots.push(Some(block)),
+        }
+    }
+    let mut all: Vec<Block> = Vec::new();
+    for some in answers {
+        for answer in some {
+            all.push(answer);
+        }
+    }
+    let mut next = all.into_iter();
+    let mut out: Vec<Block> = Vec::new();
+    for slot in slots {
+        match slot {
+            Some(block) => out.push(block),
+            None => {
+                if let Some(answer) = next.next() {
+                    out.push(answer);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[total]
+fn has_name(ids: &[Vec<u8>]) -> bool
+    ensures { result ≡ has_name ids.now }
+    ensures some { result ≡ true → 0 < length ids.now }
+{
+    for id in ids {
+        if !id.is_empty() {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+pub fn copied(texts: &[Vec<u8>]) -> Vec<Vec<u8>>
+    ensures { result ≡ texts.now }
+{
+    let mut out = Vec::new();
+    for text in texts {
+        out.push(words(text));
+    }
+    out
+}
+
+/// The second half of `normalize_messages`. Each message keeps all of its blocks, and none of them comes twice.
+#[total]
+pub fn ordered_messages(messages: Vec<Message>) -> Vec<Message>
+    ensures { result ≡ ordered_messages [] messages }
+    ensures kept { AllKept messages result }
+{
+    let mut ids: Vec<Vec<u8>> = Vec::new();
+    let mut out = Vec::new();
+    for message in messages {
+        let mut message = message;
+        if is_same(&message.role, b"assistant") && !message.calls.is_empty() {
+            ids = copied(&message.call_ids);
+        } else if is_same(&message.role, b"user") && has_name(&ids) {
+            message.blocks = ordered(&ids, message.blocks);
+        }
+        out.push(message);
+    }
+    out
+}
+
+#[total]
+fn push_shown(out: &mut Vec<usize>, blocks: &[Block])
+    ensures { out.new ≡ out.old ++ shown_blocks (Block_list_back blocks.now) }
+{
+    for block in blocks {
+        match block {
+            Block::Image(at) => out.push(*at),
+            Block::Results(_, inner) => push_shown(out, inner),
+            _ => {}
+        }
+    }
+}
+
+/// `image_order`: the places of the pictures in the order in which the messages show them.
+#[total]
+pub fn shown_in(messages: &[Message]) -> Vec<usize>
+    ensures { result ≡ shown_in messages.now }
+{
+    let mut out = Vec::new();
+    for message in messages {
+        push_shown(&mut out, &message.blocks);
+    }
+    out
+}
