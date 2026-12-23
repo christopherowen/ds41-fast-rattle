@@ -8,8 +8,8 @@ from Rattle.chat.specs.Parts use
 from Rattle.chat.specs.Tools use calls_said
 from Rattle.chat.specs.Turns use last_turn
 from Rattle.chat.types use
-    message-Block as Block, message-Call as Call, message-Message as Message, message-Role as Role, message-Task as Task,
-    prompt-Setting as Setting, prompt-Wrong as Wrong
+    message-Block as Block, message-Call as Call, message-Message as Message, message-Role as Role,
+    message-Task as Task, prompt-Setting as Setting, prompt-Wrong as Wrong
 from Rattle.core.specs.Numbers.Decimal use of_natural
 from Rattle.tokens.types use prompt-Part as Part
 from Rattle.tokens.specs.Vocabulary use same
@@ -173,8 +173,8 @@ abbrev pub unless_wrong : Option Wrong → Result (List Part) Wrong → Result (
 unless_wrong (Some wrong) other = Err wrong
 unless_wrong None other = other
 
--- `parts` are there before the message at a place, `asked` says that the message before had a task, and `goes_on` that the
--- model goes on after it.
+-- `parts` are there before the message at a place, `asked` says that the message before had a task, and `goes_on` that
+-- the model goes on after it.
 abbrev pub rest_encoded : Setting → (at : ℕ) (asked goes_on : Bool) (parts : List Part) → List Message
     → Result (List Part) Wrong
 rest_encoded setting at asked goes_on parts [] = Ok (add_all parts (cond goes_on [] (turn_said setting.thinking)))

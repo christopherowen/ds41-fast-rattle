@@ -2,6 +2,8 @@
 
 pub mod Blocks
 pub mod Content
+pub mod Message
+pub mod Order
 pub mod Parts
 pub mod Prompt
 pub mod Tools

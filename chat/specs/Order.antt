@@ -1,0 +1,186 @@
+-- Putting messages in order for the prompt.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.chat.specs.Prompt use has_task, is_assistant
+from Rattle.chat.types use
+    message-Block as Block, message-Call as Call, message-Message as Message, message-Piece as Piece,
+    message-Role as Role, order-Keyed as Keyed
+from Rattle.tokens.specs.Vocabulary use same
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ## Images
+
+abbrev pub piece_images : List Piece → List ℕ
+piece_images [] = []
+piece_images (Piece.Image image ∷ later) = image ∷ piece_images later
+piece_images (_ ∷ later) = piece_images later
+
+abbrev pub block_images : Block → List ℕ
+block_images (Block.Image image) = [ image ]
+block_images (Block.Answer _ pieces) = piece_images pieces
+block_images _ = []
+
+abbrev pub images_of : List Block → List ℕ
+images_of [] = []
+images_of (block ∷ later) = block_images block ++ images_of later
+
+abbrev pub order_of_images : List Message → List ℕ
+order_of_images [] = []
+order_of_images (message ∷ later) = images_of message.blocks ++ order_of_images later
+
+-- ## Messages that belong together
+
+abbrev pub is_user : Role → Bool
+is_user Role.User = true
+is_user _ = false
+
+abbrev pub with_blocks : List Block → Message → Message
+with_blocks blocks message = record {
+  role = message.role; blocks = blocks; reasoning = message.reasoning; calls = message.calls; ids = message.ids;
+  answers = message.answers; has_tools = message.has_tools; task = message.task; goes_on = message.goes_on;
+}
+
+abbrev pub by_system : Message → Message
+by_system message = record {
+  role = Role.System; blocks = message.blocks; reasoning = message.reasoning; calls = message.calls; ids = message.ids;
+  answers = message.answers; has_tools = message.has_tools; task = message.task; goes_on = message.goes_on;
+}
+
+-- A message of the user that has only this block.
+abbrev pub user_with : Block → Message
+user_with block = record {
+  role = Role.User; blocks = [ block ]; reasoning = []; calls = []; ids = []; answers = []; has_tools = false;
+  task = None; goes_on = false;
+}
+
+-- The blocks go to the last message if it takes them. Else there is a new message.
+abbrev pub to_last : (fits : Message → Bool) (blocks : List Block) (new : Message) → List Message → List Message
+to_last fits blocks new [] = [ new ]
+to_last fits blocks new (last ∷ []) =
+    cond (fits last) [ with_blocks (last.blocks ++ blocks) last ] (last ∷ [ new ])
+to_last fits blocks new (one ∷ next ∷ later) = one ∷ to_last fits blocks new (next ∷ later)
+
+abbrev pub fits_answer : Message → Bool
+fits_answer last = is_user last.role
+
+-- A message with a task takes no more.
+abbrev pub fits_user : Message → Bool
+fits_user last = not (has_task last.task) && is_user last.role
+
+-- The blocks of a tool's message as pieces of its answer.
+abbrev pub pieces_of_block : Block → List Piece
+pieces_of_block (Block.Text text) = [ Piece.Text text ]
+pieces_of_block (Block.Image image) = [ Piece.Image image ]
+pieces_of_block (Block.Other kind) = [ Piece.Other kind ]
+pieces_of_block (Block.Answer _ pieces) = Piece.Open ∷ (pieces ++ [ Piece.Close ])
+pieces_of_block (Block.Tools _ _) = [ Piece.Misplaced ]
+pieces_of_block (Block.Format _) = [ Piece.Misplaced ]
+
+abbrev pub pieces_of : List Block → List Piece
+pieces_of [] = []
+pieces_of (block ∷ later) = pieces_of_block block ++ pieces_of later
+
+abbrev pub answer_of : Message → Block
+answer_of message = Block.Answer message.answers (pieces_of message.blocks)
+
+abbrev pub with_message : List Message → Message → List Message
+with_message out message = by_role message.role
+  where
+    by_role : Role → List Message
+    by_role Role.Developer = out ++ [ by_system message ]
+    by_role Role.Tool = to_last fits_answer [ answer_of message ] (user_with (answer_of message)) out
+    by_role Role.User = to_last fits_user message.blocks message out
+    by_role _ = out ++ [ message ]
+
+abbrev pub merged : (out : List Message) → List Message → List Message
+merged out [] = out
+merged out (message ∷ later) = merged (with_message out message) later
+
+-- ## Answers in the order of the calls
+
+-- The place of the last of `ids` that is `id`, or `found`.
+abbrev pub place_of : (at found : ℕ) (ids : List (List ℕ)) (id : List ℕ) → ℕ
+place_of at found [] id = found
+place_of at found (one ∷ later) id = place_of (at + 1) (cond (same one id) at found) later id
+
+-- An answer without an ID, or to a call that there isn't, counts as one to the first call.
+abbrev pub call_place : (ids : List (List ℕ)) (id : List ℕ) → ℕ
+call_place ids [] = 0
+call_place ids (c ∷ rest) = place_of 0 0 ids (c ∷ rest)
+
+abbrev pub answer_place : (ids : List (List ℕ)) → Block → Option ℕ
+answer_place ids (Block.Answer id _) = Some (call_place ids id)
+answer_place ids _ = None
+
+abbrev pub add_keyed : Option ℕ → Block → List Keyed → List Keyed
+add_keyed (Some place) block later = record { place = place; block = block; } ∷ later
+add_keyed None block later = later
+
+abbrev pub answers_keyed : (ids : List (List ℕ)) → List Block → List Keyed
+answers_keyed ids [] = []
+answers_keyed ids (block ∷ later) = add_keyed (answer_place ids block) block (answers_keyed ids later)
+
+abbrev pub with_place : (place : ℕ) → List Keyed → List Block
+with_place place [] = []
+with_place place (answer ∷ later) =
+    cond (eqb answer.place place) (answer.block ∷ with_place place later) (with_place place later)
+
+abbrev pub others : (place : ℕ) → List Keyed → List Keyed
+others place [] = []
+others place (answer ∷ later) = cond (eqb answer.place place) (others place later) (answer ∷ others place later)
+
+abbrev pub blocks_of : List Keyed → List Block
+blocks_of [] = []
+blocks_of (answer ∷ later) = answer.block ∷ blocks_of later
+
+-- The answers of the call at `place`, then those of the next one, and so on.
+abbrev pub by_place : (place more : ℕ) → List Keyed → List Block
+by_place place zero answers = blocks_of answers
+by_place place (suc more) answers = with_place place answers ++ by_place (place + 1) more (others place answers)
+
+-- The blocks that stay where they are. The places of answers are free.
+abbrev pub kept : List Block → List (Option Block)
+kept [] = []
+kept (Block.Answer _ _ ∷ later) = None ∷ kept later
+kept (block ∷ later) = Some block ∷ kept later
+
+abbrev pub fill : List (Option Block) → (blocks : List Block) → List Block
+fill [] blocks = []
+fill (Some block ∷ later) blocks = block ∷ fill later blocks
+fill (None ∷ later) [] = fill later []
+fill (None ∷ later) (block ∷ blocks) = block ∷ fill later blocks
+
+abbrev pub in_call_order : (ids : List (List ℕ)) → List Block → List Block
+in_call_order ids blocks = fill (kept blocks) (by_place 0 (length ids) (answers_keyed ids blocks))
+
+abbrev pub answers_in_order : (ids : List (List ℕ)) → Message → Message
+answers_in_order ids message =
+    cond (is_user message.role) (with_blocks (in_call_order ids message.blocks) message) message
+
+abbrev pub is_none : List Call → Bool
+is_none [] = true
+is_none (_ ∷ _) = false
+
+abbrev pub calls_tools : Message → Bool
+calls_tools message = not (is_none message.calls) && is_assistant message.role
+
+-- `ids` are those of the last message with calls.
+abbrev pub in_order : (ids : List (List ℕ)) → List Message → List Message
+in_order ids [] = []
+in_order ids (message ∷ later) =
+    answers_in_order ids message ∷ in_order (cond (calls_tools message) message.ids ids) later
+
+abbrev pub ids_of : Option Message → List (List ℕ)
+ids_of None = []
+ids_of (Some message) = message.ids
+
+abbrev pub ids_at : List Message → Option ℕ → List (List ℕ)
+ids_at messages None = []
+ids_at messages (Some at) = ids_of (get_elem? messages at)
+
+abbrev pub normal : List Message → List Message
+normal messages = in_order [] (merged [] messages)

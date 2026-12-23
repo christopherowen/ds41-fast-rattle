@@ -86,7 +86,7 @@ pub fn opens_thinking(parts: &[Part]) -> bool
 }
 
 #[total]
-fn same_text(one: &[u8], other: &[u8]) -> bool
+pub(crate) fn same_text(one: &[u8], other: &[u8]) -> bool
     ensures { result ≡ same one.now other.now }
 {
     let mut at = 0;

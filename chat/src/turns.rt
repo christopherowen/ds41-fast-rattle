@@ -3,7 +3,8 @@
 ghost { from Rattle.chat.specs.Content use starts_with };
 ghost {
     from Rattle.chat.specs.Turns use
-        all_blank, any_answers, block_starts, last_turn, only_reminders, only_text_of_reminders, starts_turn, user_starts
+        all_blank, any_answers, block_starts, last_turn, only_reminders, only_text_of_reminders, starts_turn,
+        user_starts
 };
 ghost { from native.List use drop, length };
 

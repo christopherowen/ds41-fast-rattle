@@ -1,5 +1,8 @@
 //! What a conversation has. Texts are UTF-8.
 
+ghost { from Rattle.chat.specs.Message use role_name, role_of, task_name, task_of };
+
+use crate::prompt::same_text;
 use std::vec::Vec;
 
 /// `ChatMessage::role`
@@ -15,6 +18,37 @@ pub enum Role {
     Other(Vec<u8>),
 }
 
+impl Role {
+    /// The role with this name.
+    #[total]
+    pub fn read(name: &[u8]) -> Role
+        ensures { result ≡ role_of name.now }
+        ensures same { role_name result ≡ name.now }
+    {
+        if same_text(name, b"system") {
+            return Role::System;
+        }
+        if same_text(name, b"developer") {
+            return Role::Developer;
+        }
+        if same_text(name, b"user") {
+            return Role::User;
+        }
+        if same_text(name, b"assistant") {
+            return Role::Assistant;
+        }
+        if same_text(name, b"tool") {
+            return Role::Tool;
+        }
+        if same_text(name, b"latest_reminder") {
+            return Role::Reminder;
+        }
+        let mut other = Vec::new();
+        other.extend_from_slice(name);
+        Role::Other(other)
+    }
+}
+
 /// `ChatMessage::task`
 #[derive(Drop)]
 pub enum Task {
@@ -26,6 +60,37 @@ pub enum Task {
     ReadUrl,
     /// The format has no such task.
     Other(Vec<u8>),
+}
+
+impl Task {
+    /// The task with this name.
+    #[total]
+    pub fn read(name: &[u8]) -> Task
+        ensures { result ≡ task_of name.now }
+        ensures same { task_name result ≡ name.now }
+    {
+        if same_text(name, b"action") {
+            return Task::Action;
+        }
+        if same_text(name, b"query") {
+            return Task::Query;
+        }
+        if same_text(name, b"authority") {
+            return Task::Authority;
+        }
+        if same_text(name, b"domain") {
+            return Task::Domain;
+        }
+        if same_text(name, b"title") {
+            return Task::Title;
+        }
+        if same_text(name, b"read_url") {
+            return Task::ReadUrl;
+        }
+        let mut other = Vec::new();
+        other.extend_from_slice(name);
+        Task::Other(other)
+    }
 }
 
 /// `ContentBlock`
