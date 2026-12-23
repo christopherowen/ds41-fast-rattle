@@ -1,14 +1,14 @@
 //! What encodes, moves and decodes a prefill between the ranks.
 //!
-//! - `window` and `encode` have what the ranks send each other before the attention, and `cyclic` has the rows that they
-//!   deal among themselves in turn.
+//! - `window` and `encode` have what the ranks send each other before the attention, and `cyclic` has the rows that
+//!   they deal among themselves in turn.
 //! - `attention` has the attention, and `slices` its last two matrices.
-//! - `dense` and `mapped` have the dense layers. Threads copy the tiles in the first, and the tensor-memory unit does in
-//!   the second.
+//! - `dense` and `mapped` have the dense layers. Threads copy the tiles in the first, and the tensor-memory unit does
+//!   in the second.
 //! - `halves` goes from the end of one half of a layer to the start of the next.
 //! - `router` picks the experts of each row, and `routes` sorts the pairs by expert and cuts them into tiles.
-//! - `copied`, `tiled` and `pipe` have the first half of the experts, and `down`, `down_small`, `slots` and `chunks` the
-//!   second one. `experts` has what they share.
+//! - `copied`, `tiled` and `pipe` have the first half of the experts, and `down`, `down_small`, `slots` and `chunks`
+//!   the second one. `experts` has what they share.
 //! - `coded`, `lost` and `bands` add up what the ranks send each other as 16-bit codes, which `codes` describes.
 //! - `state` looks after the state of a chunk, and `prim` has conversions, loads and stores.
 //! - `span` and `ring` are the checked views of memory and the control block of `kernels/ring`.
@@ -84,7 +84,7 @@ ds41_common::programs! {
     down_64 = down::down_64,
     down_64_coded = down::down_64_coded,
     down_two = down::down_two,
-    down_32 = down_small::down_32,
+    down_32_by_64 = down_small::down_32_by_64,
     encode_rows = encode::rows,
     encode = encode::encode,
     split_weights = halves::split,
@@ -99,7 +99,7 @@ ds41_common::programs! {
     mapped_two = mapped::mapped_two,
     mapped_two_wide = mapped::mapped_two_wide,
     up_by_sm = pipe::up_by_sm,
-    pick_experts = router::router,
+    pick_and_pack_experts = router::router,
     lists = routes::lists,
     sort_two = routes::two,
     sort_four = routes::four,

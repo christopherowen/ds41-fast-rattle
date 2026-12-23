@@ -214,7 +214,7 @@ pub mod kernels {
         streams.len() == 2560 * mix.len(), packed.len() == 2561 * mix.len(),
     ))]
     #[verify(no_oob_idx(streams, mix, packed), disjoint_writes(packed))]
-    pub fn pack_streams(streams: &[u128], mix: &[u128], packed: &mut [u128]) {
+    pub fn pack_streams_and_mixes(streams: &[u128], mix: &[u128], packed: &mut [u128]) {
         let _ = launch;
         let row = thread::blockIdx_x() as usize;
         if row >= mix.len() {
@@ -238,7 +238,7 @@ pub mod kernels {
         packed.len() == 10244 * stride, streams.len() == 2560 * mix.len(),
     ))]
     #[verify(no_oob_idx(streams, mix), disjoint_writes(streams, mix))]
-    pub fn unpack_streams(packed: &[u128], streams: &mut [u128], mix: &mut [u128], offset: u32, stride: u32) {
+    pub fn unpack_streams_and_mixes(packed: &[u128], streams: &mut [u128], mix: &mut [u128], offset: u32, stride: u32) {
         let _ = launch;
         let row = thread::blockIdx_x() as usize;
         if row >= mix.len() {

@@ -34,7 +34,7 @@ const SHARED_APART: usize = 68;
 const SHARED_SCALES: usize = SHARED * SHARED_APART;
 
 #[cuda_module]
-pub mod down_32 {
+pub mod down_32_by_64 {
     use super::*;
 
     /// `rt_ced_w2_direct_mr_p24b_kernel` (:285). A task has the rows of an expert from one on, up to `most` of them.
@@ -46,7 +46,7 @@ pub mod down_32 {
         rows.len() == slots.len(), tile_row.len() == tile_expert.len(), count.len() == 1, next.len() == 1,
         w.len() == w_scales.len(), stride > 0, most > 0,
     ))]
-    pub fn down_32(
+    pub fn down_32_by_64(
         x: &[Quad], x_scales: &[u16], rows: &[u32], slots: &[u8], starts: &[u32], active: &[u32], tile_expert: &[u32],
         tile_row: &[u32], count: &[u32], w: &[&[Quad]], w_scales: &[&[u8]], w_offsets: &[&[u32]], outside: &[Quad],
         in_band: bool, mut band: DisjointSlice<Quad>, turns: &[DeviceAtomicU32], mut own: DisjointSlice<Quad>,

@@ -59,16 +59,16 @@ def _(rng, offset, rows, rank):
         Call('share_streams', n, 256, [Slice('streams'), Slice('mix'), Slice('my_streams'), Slice('my_mix'), offset, rank])
 
 
-@test('pack_streams', flips=12)
+@test('pack_streams_and_mixes', flips=12)
 def _(rng, n=3):
-    return dict(streams=quads(rng, (n, 2560)), mix=quads(rng, (n, 1)), packed=quads(rng, (n, 2561))), Call('rt_cyclic4_pack_h4_pm_kernel', 9, 256, ['streams', 'mix', 'packed', n]), Call('pack_streams', n, 256, [Slice('streams'), Slice('mix'), Slice('packed')])
+    return dict(streams=quads(rng, (n, 2560)), mix=quads(rng, (n, 1)), packed=quads(rng, (n, 2561))), Call('rt_cyclic4_pack_h4_pm_kernel', 9, 256, ['streams', 'mix', 'packed', n]), Call('pack_streams_and_mixes', n, 256, [Slice('streams'), Slice('mix'), Slice('packed')])
 
 
-@test('unpack_streams', cases=[dict(offset=0, rows=6), dict(offset=5, rows=9), dict(offset=6, rows=3)], flips=12)
+@test('unpack_streams_and_mixes', cases=[dict(offset=0, rows=6), dict(offset=5, rows=9), dict(offset=6, rows=3)], flips=12)
 def _(rng, offset, rows):
     stride = blocks(rows, 4) + 1
     return dict(packed=quads(rng, (4 * stride, 2561)), streams=quads(rng, (rows, 2560)), mix=quads(rng, (rows, 1))), Call('rt_cyclic4_unpack_h4_pm_kernel', 9, 256, ['packed', 'streams', 'mix', offset, rows, stride]), \
-        Call('unpack_streams', rows, 256, [Slice('packed'), Slice('streams'), Slice('mix'), offset, stride])
+        Call('unpack_streams_and_mixes', rows, 256, [Slice('packed'), Slice('streams'), Slice('mix'), offset, stride])
 
 
 SPANS = [dict(offset=0, rows=26), dict(offset=5, rows=29), dict(offset=6, rows=3)]
@@ -690,10 +690,10 @@ for tile, name in ((128, 'down'), (64, 'down_64')):
 
 # ---------------------------------------------------------------- down_small.rs
 for name, (drop, pair, fused), cases, flips in (
-        ('down_32', (True, True, True), [dict(m=75, tiles=1, most=NEVER, blocks=2), dict(m=70, tiles=2, split=34, ok=(1, 0, 1)), dict(m=30, tiles=3, turn=2, ring=False)], 12),
-        ('down_32, one slice', (True, False, True), [dict(m=40, tiles=2, turn=3)], 2), ('down_32, kept', (False, True, True), [dict(m=40, tiles=2)], 2), ('down_32, one slice, kept', (False, False, True), [dict(m=40, tiles=2)], 2),
-        ('down_32 without the shared expert', (True, True, False), [dict(m=45, tiles=16, n=6, shared='outside', blocks=3), dict(m=45, tiles=2, shared='band', most=NEVER)], 8),
-        ('down_32 without it, one slice', (True, False, False), [dict(m=40, tiles=2)], 2), ('down_32 without it, kept', (False, True, False), [dict(m=40, tiles=2)], 2), ('down_32 without it, one slice, kept', (False, False, False), [dict(m=40, tiles=2)], 2)):
+        ('down_32_by_64', (True, True, True), [dict(m=75, tiles=1, most=NEVER, blocks=2), dict(m=70, tiles=2, split=34, ok=(1, 0, 1)), dict(m=30, tiles=3, turn=2, ring=False)], 12),
+        ('down_32_by_64, one slice', (True, False, True), [dict(m=40, tiles=2, turn=3)], 2), ('down_32_by_64, kept', (False, True, True), [dict(m=40, tiles=2)], 2), ('down_32_by_64, one slice, kept', (False, False, True), [dict(m=40, tiles=2)], 2),
+        ('down_32_by_64 without the shared expert', (True, True, False), [dict(m=45, tiles=16, n=6, shared='outside', blocks=3), dict(m=45, tiles=2, shared='band', most=NEVER)], 8),
+        ('down_32_by_64 without it, one slice', (True, False, False), [dict(m=40, tiles=2)], 2), ('down_32_by_64 without it, kept', (False, True, False), [dict(m=40, tiles=2)], 2), ('down_32_by_64 without it, one slice, kept', (False, False, False), [dict(m=40, tiles=2)], 2)):
     @test(name, cases=cases, seeds=1, flips=flips, handover='a row has a counter for each tile of columns, which says whose turn it is to add')
     def _(rng, m=30, n=7, first=1, tiles=2, blocks=3, shared='', ring=True, rank=2, which=4, split=0, turn=-1, ok=(1, 1, 1), most=0, width=1280, drop=drop, pair=pair, fused=fused):
         most = most or (64 if pair else 32); it = Picks(rng, m, n, 0, None, min(most, 4096)); b, links = it.b, it.links; columns, stride = (first + tiles) * 64, tiles * 64; del b['ends']
@@ -706,7 +706,7 @@ for name, (drop, pair, fused), cases, flips in (
         theirs = Struct('4QQ', *map(name_or, ('shx', 'shxs', 'shw', 'shws')), m if fused else 0)
         return b, Call('rt_ced_w2_direct_mr_p24b_kernel' + said(576, 2, 2, drop, pair, fused), blocks, 128, ['x', 'xs', 'rows', 'slots', 'starts', 'active', 'tile_expert', 'tile_row', 'count', 'w_at', 'ss_at', 'so_at', name_or('outside'), 'band', 'turns', 'own', 'next',
                 width, first * 64, stride, shared == 'band', name_or('ring'), which, q, turn, most == NEVER, theirs, split, *(parts if split else (0, 0))]), \
-            Call('down_32', blocks, 128, flat([Slice('x', it.pairs * 36), Slice('xs', it.pairs * 9), Slice('rows'), Slice('slots'), Slice('starts'), Slice('active'), Slice('tile_expert'), Slice('tile_row'), Slice('count'), Slice('w_of', 384), Slice('ss_of', 384), Slice('so_of', 384),
+            Call('down_32_by_64', blocks, 128, flat([Slice('x', it.pairs * 36), Slice('xs', it.pairs * 9), Slice('rows'), Slice('slots'), Slice('starts'), Slice('active'), Slice('tile_expert'), Slice('tile_row'), Slice('count'), Slice('w_of', 384), Slice('ss_of', 384), Slice('so_of', 384),
                 slice_or('outside', m * width // 4), shared == 'band', Slice('band', m * stride // 4), Slice('turns', m * tiles), Slice('own', q * stride // 4), Slice('next', 1), width, first * 64, stride, u32s(q, split, *(parts if split else (0, 0)), turn & NEVER),
                 Slice('ring', 3, 256) if ring else NOTHING, which, slice_or('slab', b['slab'].size // 16 if ring else 0), most, drop, slice_or('shx', m * 36), slice_or('shxs', m * 9), slice_or('shw', columns * 36), slice_or('shws', columns // 32 * 9)])), (), links
 
@@ -1059,7 +1059,7 @@ halves('end_layer', 1, False, [dict(m=19, out=CODED, keep=True, band=2560), dict
 
 
 # ---------------------------------------------------------------- router.rs
-@test('pick_experts', cases=[dict(m=11, wide=True, bad=(1, 6)), dict(m=8, wide=False), dict(m=5, wide=False, bad=(3,), found=2, told=True)])
+@test('pick_and_pack_experts', cases=[dict(m=11, wide=True, bad=(1, 6)), dict(m=8, wide=False), dict(m=5, wide=False, bad=(3,), found=2, told=True)])
 def _(rng, m, wide, bad=(), found=0, told=False):
     """Some experts tie, and the rows `bad` have too few scores that are numbers, or none. Only one bad row may be `told`, as all tell it at one place."""
     s = np.abs(floats(rng, (m, 384), -4, 1)); s[:, 100:110] = s[:, 200:210]; bias = floats(rng, 384, -6, -1); bias[200:210] = bias[100:110]
@@ -1067,7 +1067,7 @@ def _(rng, m, wide, bad=(), found=0, told=False):
     for k, row in enumerate(bad): s[row, found + 3 * k:] = np.nan
     b = dict(scores=s, bias=bias if wide else (bias.view(np.uint32) >> 16).astype(np.uint16), ids=junk(rng, (m, 6), np.uint32), weights=junk(rng, (m, 6), np.float32), packed=junk(rng, (m, 5376), np.uint8), sink=junk(rng, 3 * 64 + 3, np.uint32))
     return b, Call('rt_prefill_p39e_router_packed_kernel', blocks(m, 4), 128, ['scores', 'bias', KIND[wide], 'ids', 'weights', m, 'packed'], sets=dict(g_fault_sink='sink') if told else {}), \
-        Call('pick_experts', blocks(m, 4), 128, [Slice('scores'), *([Slice('bias'), *NOTHING] if wide else [*NOTHING, Slice('bias')]), Slice('ids', 6 * m), Slice('weights', 6 * m), m, rows_of('packed', b, 4), Slice('sink', int(told), 4 * (3 * 64 + 2))])  # FaultSink::router_row
+        Call('pick_and_pack_experts', blocks(m, 4), 128, [Slice('scores'), *([Slice('bias'), *NOTHING] if wide else [*NOTHING, Slice('bias')]), Slice('ids', 6 * m), Slice('weights', 6 * m), m, rows_of('packed', b, 4), Slice('sink', int(told), 4 * (3 * 64 + 2))])  # FaultSink::router_row
 
 
 # ---------------------------------------------------------------- lost.rs

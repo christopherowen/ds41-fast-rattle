@@ -40,11 +40,11 @@ include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_gather_local_h4_pm_kernel ported
 include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_gather_qr_kernel ported cyclic::share_queries
 include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_pack_block_to_c4_h4_kernel ported cyclic::deal_streams
 include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_pack_f32_rows_kernel ported cyclic::deal_wide
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_pack_h4_pm_kernel ported cyclic::pack_streams
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_pack_h4_pm_kernel ported cyclic::pack_streams_and_mixes
 include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_pack_idx_topk_kernel ported cyclic::pack_best
 include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_bf16_rows_kernel ported cyclic::unpack_rows
 include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_block_to_c4_h4_kernel ported cyclic::gather_streams
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_h4_pm_kernel ported cyclic::unpack_streams
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_h4_pm_kernel ported cyclic::unpack_streams_and_mixes
 include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_i32_rows_kernel ported cyclic::unpack_word_rows
 include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_idx_topk_kernel ported cyclic::unpack_best
 include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_moe_ag_kernel ported cyclic::unpack_routed
@@ -56,7 +56,7 @@ include/ds41_prefill_discard_stride.cuh p15o_idx_strided_gather_u4_kernel never 
 include/ds41_prefill_discard_stride.cuh p15o_idx_strided_unperm_i32_kernel never (nothing calls its launcher)
 include/ds41_prefill_discard_stride.cuh p15o_idx_strided_unperm_u4_kernel never (nothing calls its launcher)
 include/ds41_prefill_discard_stride.cuh p15o_zipf_interleave_tile_order_kernel ported routes::list_tiles_from_both_ends off DS41_W2_ZIPF_INTERLEAVE
-include/ds41_prefill_fused.cuh rt_prefill_p39e_router_packed_kernel ported router::pick_experts
+include/ds41_prefill_fused.cuh rt_prefill_p39e_router_packed_kernel ported router::pick_and_pack_experts
 include/ds41_prefill_mhc_direct_ag.cuh rt_mhc_p21b_128t_kernel ported halves::start_layer <2, false, *>, halves::between_halves <0, false, *>, halves::between_halves_and_norm_later <0, true, *>, halves::end_layer <1, false, *>
 include/ds41_prefill_mhc_direct_ag.cuh rt_mhc_presplit_hc_fn_f32_p21b_kernel ported halves::split_weights
 include/ds41_prefill_opt.cuh rt_prefill_bf16_gemm_64x64_kernel ported narrow_bf16::narrow_bf16 <true, 0>, narrow_f32::narrow_f32 <false, 0>, narrow_chance::narrow_chance <false, 2>
@@ -122,7 +122,7 @@ src/runtime/04_prefill_wire_philox.cuh rt_p15q_idx_ag_unperm_packed_topk_kernel 
 src/runtime/27b_prefill_slice.cuh rt_prefill_slice_page_sum_kernel ported state::sum_pages
 src/runtime/27b_prefill_slice.cuh rt_prefill_slice_sum_kernel ported state::sum_words
 include/ds41_ced_w2_slotbuf.cuh rt_ced_w2_dense_slot_p18b_kernel ported slots::many_rows_to_parts
-include/ds41_ced_w2_tiled.cuh rt_ced_w2_direct_mr_p24b_kernel ported down_small::down_32
+include/ds41_ced_w2_tiled.cuh rt_ced_w2_direct_mr_p24b_kernel ported down_small::down_32_by_64
 include/ds41_ced_w2_slotbuf.cuh rt_ced_w2_sparse_slot_p18b_kernel ported slots::few_rows_to_parts
 include/ds41_prefill_opt.cuh rt_prefill_moe_w1w3_a4_opt_kernel ported copied::copied_128 <128>, copied::copied_64 <64>
 include/ds41_prefill_ldmatrix_moe.cuh rt_prefill_moe_w1w3_p15l_ldmat_kernel ported copied::copied_96 <96, 192, false> off DS41_PREFILL_W1W3_M96
