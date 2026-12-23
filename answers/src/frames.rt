@@ -1,0 +1,48 @@
+//! Server-sent events.
+//!
+//! Every function here and in the modules that stream says that a client can take its events apart again (`Apart`): no text that
+//! the model or a client chose can end an event or begin another one.
+
+use crate::write::push_quoted;
+use std::vec::Vec;
+
+ghost { from Rattle.answers.specs use anthropic_error, Apart, frame, openai_error, sse_head };
+
+/// A line that clients pass over. It shows that the server is still there.
+pub const KEEPALIVE: &[u8] = b": keepalive\n\n";
+
+/// The event that Anthropic has for the same purpose.
+pub const PING: &[u8] = b"event: ping\ndata: {\"type\":\"ping\"}\n\n";
+
+/// The HTTP header before a stream.
+#[total]
+pub fn push_head(out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ sse_head }
+{
+    out.extend_from_copies(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\n");
+    out.extend_from_copies(b"Connection: close\r\n\r\n");
+}
+
+/// `write_sse_error`
+#[total]
+pub fn push_openai_error(out: &mut Vec<u8>, code: &[u8], message: &[u8])
+    ensures tells { out.new ≡ out.old ++ frame (openai_error code.now message.now) }
+    ensures apart { Apart [ openai_error code.now message.now ] }
+{
+    out.extend_from_copies(b"event: error\ndata: {\"error\":{\"type\":\"server_error\",\"code\":");
+    push_quoted(out, code);
+    out.extend_from_copies(b",\"message\":");
+    push_quoted(out, message);
+    out.extend_from_copies(b"}}\n\n");
+}
+
+/// `write_anthropic_sse_error`
+#[total]
+pub fn push_anthropic_error(out: &mut Vec<u8>, message: &[u8])
+    ensures tells { out.new ≡ out.old ++ frame (anthropic_error message.now) }
+    ensures apart { Apart [ anthropic_error message.now ] }
+{
+    out.extend_from_copies(b"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":");
+    push_quoted(out, message);
+    out.extend_from_copies(b"}}\n\n");
+}

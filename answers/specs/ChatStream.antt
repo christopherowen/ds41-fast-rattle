@@ -1,0 +1,112 @@
+-- The answers of `/v1/chat/completions` and `/v1/completions` as a stream.
+
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from Rattle.answers.specs.Frames use Data, Frame
+from Rattle.answers.specs.Reason use chat_reason, text_reason
+from Rattle.answers.specs.Tools use call_name
+from Rattle.answers.specs.Usage use openai_usage
+from Rattle.answers.specs.Write use array, ascii, field, object, quoted, word
+from Rattle.answers.types use Head, stream-Delta as Delta, usage-Counts as Counts
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.stops.types use End
+from RattleGenerated.Prelude use cond
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ## Chats
+
+abbrev pub chat_head : Head → List (List ℕ)
+chat_head head = [
+  field "id" (quoted (ascii "chatcmpl-ds41-" ++ of_natural head.id)),
+  field "object" (word "chat.completion.chunk"),
+  field "created" (of_natural head.created),
+  field "model" (word "deepseek-v4.1-flash-1214")
+]
+
+abbrev pub chat_chunk : Head → (delta : List (List ℕ)) (reason : List ℕ) → List ℕ
+chat_chunk head delta reason = object (chat_head head ++ [ field "choices" (array [ object [
+  field "index" (of_natural 0),
+  field "delta" (object delta),
+  field "finish_reason" reason
+] ]) ])
+
+abbrev pub called_change : (id at : ℕ) (name : List ℕ) → List ℕ
+called_change id at name = field "tool_calls" (array [ object [
+  field "index" (of_natural at),
+  field "id" (call_name id at),
+  field "type" (word "function"),
+  field "function" (object [ field "name" (quoted (encode_all name)), field "arguments" (word "") ])
+] ])
+
+abbrev pub args_change : (at : ℕ) (json : List ℕ) → List ℕ
+args_change at json = field "tool_calls" (array [ object [
+  field "index" (of_natural at),
+  field "function" (object [ field "arguments" (quoted json) ])
+] ])
+
+-- What a delta changes.
+unfoldable pub chat_change : (id : ℕ) → Delta → List ℕ
+chat_change _ (Delta.Thought text) = field "reasoning_content" (quoted (encode_all text))
+chat_change _ (Delta.Said text) = field "content" (quoted (encode_all text))
+chat_change id (Delta.Called at name) = called_change id at name
+chat_change _ (Delta.Args at json) = args_change at json
+chat_change _ (Delta.Ended _ _) = []
+
+-- The end of a call sends nothing. The next call or the end of the answer shows it.
+abbrev pub sends : Delta → Bool
+sends (Delta.Ended _ _) = false
+sends _ = true
+
+-- The first chunk says whose answer it is.
+abbrev pub role_field : (begun : Bool) → List (List ℕ)
+role_field begun = cond begun [] [ field "role" (word "assistant") ]
+
+abbrev pub chat_frames : Head → (begun : Bool) → Delta → List Frame
+chat_frames head begun delta = cond (sends delta)
+  [ Data (chat_chunk head (role_field begun ++ [ chat_change head.id delta ]) (ascii "null")) ] []
+
+abbrev pub role_frames : Head → (begun : Bool) → List Frame
+role_frames head begun = cond begun [] [ Data (chat_chunk head [ field "role" (word "assistant") ] (ascii "null")) ]
+
+abbrev pub chat_usage : Head → Counts → List ℕ
+chat_usage head counts = object (chat_head head ++ [ field "choices" (array []), field "usage" (openai_usage counts) ])
+
+abbrev pub chat_end : Head → (begun : Bool) → End → (broken calls : Bool) → Counts → List Frame
+chat_end head begun end broken calls counts = role_frames head begun ++ [
+  Data (chat_chunk head [] (word (chat_reason end broken calls))),
+  Data (chat_usage head counts),
+  Data (ascii "[DONE]")
+]
+
+-- ## Completions
+
+abbrev pub text_head : Head → List (List ℕ)
+text_head head = [
+  field "id" (quoted (ascii "cmpl-ds41-" ++ of_natural head.id)),
+  field "object" (word "text_completion"),
+  field "created" (of_natural head.created),
+  field "model" (word "deepseek-v4.1-flash-1214")
+]
+
+abbrev pub text_chunk : Head → (text reason : List ℕ) → List ℕ
+text_chunk head text reason = object (text_head head ++ [ field "choices" (array [ object [
+  field "index" (of_natural 0),
+  field "text" (quoted text),
+  field "logprobs" (ascii "null"),
+  field "finish_reason" reason
+] ]) ])
+
+-- A step that adds nothing sends nothing.
+abbrev pub text_frames : Head → (text : List ℕ) → List Frame
+text_frames _ [] = []
+text_frames head (c ∷ text) = [ Data (text_chunk head (encode_all (c ∷ text)) (ascii "null")) ]
+
+abbrev pub usage_frames : Head → (wanted : Bool) → Counts → List Frame
+usage_frames head wanted counts =
+    cond wanted [ Data (object (text_head head ++ [ field "choices" (array []), field "usage" (openai_usage counts) ])) ] []
+
+abbrev pub text_end : Head → End → (wanted : Bool) → Counts → List Frame
+text_end head end wanted counts =
+    Data (text_chunk head [] (word (text_reason end))) ∷ (usage_frames head wanted counts ++ [ Data (ascii "[DONE]") ])

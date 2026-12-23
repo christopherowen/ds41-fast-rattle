@@ -1,0 +1,167 @@
+-- A client can take the events of a stream apart.
+
+mod Frames where
+from Prim.Native.Nat use suc, zero, ℕ, ◌/◌, ◌%◌, ◌<◌
+from Rattle.answers.crate.proofs.Writing use number-plain
+from Rattle.answers.specs use
+    add_frame, ahead, all_lines, Apart, ascii, before, chat_chunk, chat_end, chat_frames, escape, escapes, frame, frames, go_on,
+    hex_digit, lines, message_end, move_frames, role_field, take_frame, take_frames, take_from, text_end, text_frames
+from Rattle.answers.specs.ChatStream use chat_change
+from Rattle.answers.specs.Frames use AtStart, Data, Event, Frame, Inside, named
+from Rattle.answers.specs.MessageStream use Close, MoreArgs, MoreSaid, MoreThought, Move, Say, Think, Use, move_frame
+from Rattle.answers.specs.Messages use stop_field
+from Rattle.answers.specs.Usage use anthropic_usage, openai_usage
+from Rattle.answers.types use Head, stream-Delta as Delta, usage-Counts as Counts
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.stops.types use Done, End, Stop
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Whether a text has no byte that ends a line.
+abbrev pub plain : List ℕ → Bool
+plain [] = true
+plain (c ∷ rest) = not (eqb c b'\n') && (not (eqb c b'\r') && plain rest)
+
+pub plain-append : (one other : List ℕ) → plain (one ++ other) ≡ (plain one && plain other)
+plain-append [] _ = refl
+plain-append (c ∷ one) other = grind (plain-append one other)
+
+plain-hex : (value : ℕ) → value < 16 → plain [ hex_digit value ] ≡ true
+plain-hex value small = grind only small
+
+plain-escape : (c : ℕ) → plain (escape c) ≡ true
+plain-escape c = grind (plain-hex (c / 16), plain-hex (c % 16))
+
+pub plain-escapes : (text : List ℕ) → plain (escapes text) ≡ true
+plain-escapes [] = refl
+plain-escapes (c ∷ text) = grind only (plain-append (escape c) (escapes text), plain-escape c, plain-escapes text)
+
+pub plain-number : (n : ℕ) → plain (of_natural n) ≡ true
+plain-number n = subst (λ text. plain text ≡ true) (number-plain n) (plain-escapes (of_natural n))
+
+-- A client reads over a text that ends no line.
+past : (text rest : List ℕ) → plain text ≡ true → take_from Inside (text ++ rest) ≡ before text (take_from Inside rest)
+past [] rest _ = nothing-before (take_from Inside rest)
+  where
+    nothing-before : (read : Option (List ℕ × List ℕ)) → read ≡ before [] read
+    nothing-before None = refl
+    nothing-before (Some _) = refl
+past (c ∷ text) rest is_plain =
+    grind (past text rest, is_plain, one-more c text (take_from Inside rest))
+  where
+    one-more : (c : ℕ) (text : List ℕ) (read : Option (List ℕ × List ℕ)) → ahead c (before text read) ≡ before (c ∷ text) read
+    one-more _ _ None = refl
+    one-more _ _ (Some _) = refl
+
+abbrev pub plain_frame : Frame → Bool
+plain_frame (Data json) = plain json
+plain_frame (Event name json) = plain (ascii name) && plain json
+
+abbrev pub all_plain : List Frame → Bool
+all_plain [] = true
+all_plain (one ∷ rest) = plain_frame one && all_plain rest
+
+both : (one other : Bool) → (one && other) ≡ true → (one ≡ true) × (other ≡ true)
+both true true _ = (refl, refl)
+both true false never = absurd (grind only never)
+both false _ never = absurd (grind only never)
+
+line-over : (text rest : List ℕ) → plain text ≡ true
+    → take_from Inside (text ++ b'\n' ∷ (b'\n' ∷ rest)) ≡ Some (text ++ [ b'\n' ], rest)
+line-over text rest is_plain = past text (b'\n' ∷ (b'\n' ∷ rest)) is_plain
+
+data-back : (json rest : List ℕ) → plain json ≡ true
+    → take_frame (ascii "data: " ++ json ++ b'\n' ∷ (b'\n' ∷ rest)) ≡ Some (ascii "data: " ++ json ++ [ b'\n' ], rest)
+data-back json rest is_plain = grind (line-over json rest is_plain)
+
+one-back : (one : Frame) (rest : List ℕ) → plain_frame one ≡ true → take_frame (frame one ++ rest) ≡ Some (lines one, rest)
+one-back (Data json) rest is_plain =
+    let same : frame (Data json) ++ rest ≡ ascii "data: " ++ json ++ b'\n' ∷ (b'\n' ∷ rest) =
+          grind only (append_assoc json [ b'\n' ] [ b'\n' ], append_assoc json [ b'\n', b'\n' ] rest) in
+    ap take_frame same ∙ data-back json rest is_plain
+one-back (Event name json) rest is_plain =
+    let (named, clean) = both (plain (ascii name)) (plain json) is_plain in
+    grind (past (ascii name) (b'\n' ∷ (ascii "data: " ++ json ++ b'\n' ∷ (b'\n' ∷ rest))) named, data-back json rest clean, append_assoc)
+
+pub apart : (all : List Frame) → all_plain all ≡ true → Apart all
+apart [] _ _ = refl
+apart (one ∷ all) is_plain rest =
+    let (first, others) = both (plain_frame one) (all_plain all) is_plain in
+    ap (λ text. go_on (take_frame text) (take_frames (length all))) (append_assoc (frame one) (frames all) rest)
+    ∙ ap (λ read. go_on read (take_frames (length all))) (one-back one (frames all ++ rest) first)
+    ∙ ap (add_frame (lines one)) (apart all others rest)
+
+pub frames-append : (one other : List Frame) → frames (one ++ other) ≡ frames one ++ frames other
+frames-append [] _ = refl
+frames-append (next ∷ one) other =
+    ap (λ rest. frame next ++ rest) (frames-append one other) ∙ sym (append_assoc (frame next) (frames one) (frames other))
+
+-- ## What the frames have in them
+
+pub plain-anthropic-usage : (prompt cached written : ℕ) → plain (anthropic_usage prompt cached written) ≡ true
+unfolding anthropic_usage
+plain-anthropic-usage prompt cached written = simp (plain-append, plain-number)
+
+plain-openai-usage : (counts : Counts) → plain (openai_usage counts) ≡ true
+unfolding openai_usage
+plain-openai-usage (record { prompt = _; cached = _; written = _; thought = None }) = simp (plain-append, plain-number)
+plain-openai-usage (record { prompt = _; cached = _; written = _; thought = Some _ }) = simp (plain-append, plain-number)
+
+plain-change : (id : ℕ) (delta : Delta) → plain (chat_change id delta) ≡ true
+unfolding chat_change
+plain-change _ (Delta.Thought _) = simp (plain-append, plain-escapes)
+plain-change _ (Delta.Said _) = simp (plain-append, plain-escapes)
+plain-change _ (Delta.Called _ _) = simp (plain-append, plain-escapes, plain-number)
+plain-change _ (Delta.Args _ _) = simp (plain-append, plain-escapes, plain-number)
+plain-change _ (Delta.Ended _ _) = refl
+
+plain-chunk : (head : Head) (begun : Bool) (change : List ℕ) → plain change ≡ true
+    → all_plain [ Data (chat_chunk head (role_field begun ++ [ change ]) (ascii "null")) ] ≡ true
+plain-chunk head true change clean = simp (plain-append, plain-escapes, plain-number, clean)
+plain-chunk head false change clean = simp (plain-append, plain-escapes, plain-number, clean)
+
+pub plain-chat : (head : Head) (begun : Bool) (delta : Delta) → all_plain (chat_frames head begun delta) ≡ true
+plain-chat head begun (Delta.Thought text) = plain-chunk head begun _ (plain-change head.id (Delta.Thought text))
+plain-chat head begun (Delta.Said text) = plain-chunk head begun _ (plain-change head.id (Delta.Said text))
+plain-chat head begun (Delta.Called at name) = plain-chunk head begun _ (plain-change head.id (Delta.Called at name))
+plain-chat head begun (Delta.Args at json) = plain-chunk head begun _ (plain-change head.id (Delta.Args at json))
+plain-chat _ _ (Delta.Ended _ _) = refl
+
+pub plain-chat-end : (head : Head) (begun : Bool) (end : End) (broken calls : Bool) (counts : Counts)
+    → all_plain (chat_end head begun end broken calls counts) ≡ true
+plain-chat-end head true end broken calls counts =
+    simp (plain-append, plain-escapes, plain-number, plain-openai-usage counts)
+plain-chat-end head false end broken calls counts =
+    simp (plain-append, plain-escapes, plain-number, plain-openai-usage counts)
+
+pub plain-text-chunk : (head : Head) (text : List ℕ) → all_plain (text_frames head text) ≡ true
+plain-text-chunk _ [] = refl
+plain-text-chunk head (c ∷ text) = simp (plain-append, plain-escapes, plain-number)
+
+pub plain-text-end : (head : Head) (end : End) (wanted : Bool) (counts : Counts) → all_plain (text_end head end wanted counts) ≡ true
+plain-text-end head end true counts = simp (plain-append, plain-escapes, plain-number, plain-openai-usage counts)
+plain-text-end head end false counts = simp (plain-append, plain-escapes, plain-number)
+
+plain-move : (id : ℕ) (move : Move) → plain_frame (move_frame id move) ≡ true
+unfolding move_frame named
+plain-move _ (Think _) = simp (plain-append, plain-number)
+plain-move _ (Say _) = simp (plain-append, plain-number)
+plain-move _ (Use _ _ _) = simp (plain-append, plain-escapes, plain-number)
+plain-move _ (MoreThought _ _) = simp (plain-append, plain-escapes, plain-number)
+plain-move _ (MoreSaid _ _) = simp (plain-append, plain-escapes, plain-number)
+plain-move _ (MoreArgs _ _) = simp (plain-append, plain-escapes, plain-number)
+plain-move _ (Close _) = simp (plain-append, plain-number)
+
+pub plain-moves : (id : ℕ) (all : List Move) → all_plain (move_frames id all) ≡ true
+plain-moves _ [] = refl
+plain-moves id (move ∷ all) = grind only (plain-move id move, plain-moves id all)
+
+pub plain-message-end : (end : End) (broken calls : Bool) (counts : Counts)
+    → all_plain (message_end end broken calls counts) ≡ true
+unfolding named stop_field
+plain-message-end (Stop _) broken calls counts = simp (plain-append, plain-escapes, plain-anthropic-usage)
+plain-message-end (Done _) broken calls counts = simp (plain-append, plain-escapes, plain-anthropic-usage)

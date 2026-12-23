@@ -1,0 +1,81 @@
+//! `/v1/completions` as a stream: `serve_parsed_openai_completions_live`.
+
+use crate::reason::push_text_reason;
+use crate::usage::{push_openai_usage, Counts};
+use crate::write::{push_name, push_number, push_quoted_text};
+use crate::Head;
+use std::vec::Vec;
+use stops::End;
+
+ghost {
+    from Rattle.answers.specs use Apart, ascii, frame, frames, listed, text_chunk, text_end, text_frames, text_head, usage_frames, word
+};
+ghost { from Rattle.answers.specs.Frames use Data };
+ghost { from Rattle.core.specs.Text.Utf8 use encode_all };
+
+#[total]
+fn push_start(out: &mut Vec<u8>, head: Head)
+    ensures { out.new ≡ out.old ++ (ascii "data: {" ++ listed (text_head head)) }
+{
+    out.extend_from_copies(b"data: {\"id\":");
+    push_name(out, b"cmpl-ds41-", head.id);
+    out.extend_from_copies(b",\"object\":\"text_completion\",\"created\":");
+    push_number(out, head.created);
+    out.extend_from_copies(b",\"model\":\"deepseek-v4.1-flash-1214\"");
+}
+
+#[total]
+fn push_chunk(out: &mut Vec<u8>, head: Head, text: &[char])
+    ensures { out.new ≡ out.old ++ frame (Data (text_chunk head (encode_all text.now) (ascii "null"))) }
+{
+    push_start(out, head);
+    out.extend_from_copies(b",\"choices\":[{\"index\":0,\"text\":");
+    push_quoted_text(out, text);
+    out.extend_from_copies(b",\"logprobs\":null,\"finish_reason\":null}]}\n\n");
+}
+
+/// Adds the chunk of a text. An empty one has none. If the request wants its prompt back, that is the first text.
+#[total]
+pub fn push_text(out: &mut Vec<u8>, head: Head, text: &[char])
+    ensures tells { out.new ≡ out.old ++ frames (text_frames head text.now) }
+    ensures apart { Apart (text_frames head text.now) }
+{
+    if text.len() > 0 {
+        push_chunk(out, head, text);
+    }
+}
+
+#[total]
+fn push_reason_chunk(out: &mut Vec<u8>, head: Head, end: &End)
+    ensures { out.new ≡ out.old ++ frame (Data (text_chunk head [] (word (specs.text_reason end.now)))) }
+{
+    push_start(out, head);
+    out.extend_from_copies(b",\"choices\":[{\"index\":0,\"text\":\"\",\"logprobs\":null,\"finish_reason\":");
+    push_text_reason(out, end);
+    out.extend_from_copies(b"}]}\n\n");
+}
+
+#[total]
+fn push_usage_chunk(out: &mut Vec<u8>, head: Head, wanted: bool, counts: &Counts)
+    requires { counts.now.prompt + counts.now.written < 2 ^ 64 }
+    ensures { out.new ≡ out.old ++ frames (usage_frames head wanted counts.now) }
+{
+    if wanted {
+        push_start(out, head);
+        out.extend_from_copies(b",\"choices\":[],\"usage\":");
+        push_openai_usage(out, counts);
+        out.extend_from_copies(b"}\n\n");
+    }
+}
+
+/// Adds the last chunks. `wanted` says whether the request asked for what the answer used (`include_usage`).
+#[total]
+pub fn finish(out: &mut Vec<u8>, head: Head, end: &End, wanted: bool, counts: &Counts)
+    requires { counts.now.prompt + counts.now.written < 2 ^ 64 }
+    ensures tells { out.new ≡ out.old ++ frames (text_end head end.now wanted counts.now) }
+    ensures apart { Apart (text_end head end.now wanted counts.now) }
+{
+    push_reason_chunk(out, head, end);
+    push_usage_chunk(out, head, wanted, counts);
+    out.extend_from_copies(b"data: [DONE]\n\n");
+}

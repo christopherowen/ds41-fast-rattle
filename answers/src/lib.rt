@@ -8,10 +8,14 @@
 use std::vec::Vec;
 
 pub mod chat;
+pub mod chat_stream;
+pub mod frames;
+pub mod message_stream;
 pub mod messages;
 pub mod reason;
 pub mod stream;
 pub mod text;
+pub mod text_stream;
 pub mod tools;
 pub mod usage;
 pub mod write;

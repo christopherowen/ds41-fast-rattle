@@ -1,0 +1,65 @@
+-- The blocks of a message come one after another.
+
+mod Turns where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.answers.specs use all_moves, in_turn, is_open
+from Rattle.answers.specs.MessageStream use Move, last_moves, moved, moves
+from Rattle.answers.types use message_stream-Blocks as Blocks, message_stream-Kind as Kind, stream-Delta as Delta
+from RattleGenerated.Prelude use cond
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+-- The number of the block that is open, or of the next one.
+abbrev pub here : Blocks → ℕ
+here blocks = cond (is_open blocks.kind) (blocks.next - 1) blocks.next
+
+abbrev pub Fine : Blocks → Type 0
+Fine blocks = is_open blocks.kind ≡ true → 1 ≤ blocks.next
+
+step : (blocks : Blocks) (delta : Delta) (rest : List Move) → Fine blocks
+    → in_turn blocks.kind (here blocks) (moves blocks delta ++ rest)
+      ≡ in_turn (moved blocks delta).kind (here (moved blocks delta)) rest
+unfolding moves moved
+step (record { next = next; kind = Kind.Nothing }) (Delta.Thought _) _ _ = grind
+step (record { next = next; kind = Kind.Nothing }) (Delta.Said _) _ _ = grind
+step (record { next = next; kind = Kind.Nothing }) (Delta.Called _ _) _ _ = grind
+step (record { next = next; kind = Kind.Nothing }) (Delta.Args _ _) _ _ = refl
+step (record { next = next; kind = Kind.Nothing }) (Delta.Ended _ _) _ _ = refl
+step (record { next = next; kind = Kind.Thinking }) (Delta.Thought _) _ fine = grind (fine refl)
+step (record { next = next; kind = Kind.Thinking }) (Delta.Said _) _ fine = grind (fine refl)
+step (record { next = next; kind = Kind.Thinking }) (Delta.Called _ _) _ fine = grind (fine refl)
+step (record { next = next; kind = Kind.Thinking }) (Delta.Args _ _) _ _ = refl
+step (record { next = next; kind = Kind.Thinking }) (Delta.Ended _ _) _ _ = refl
+step (record { next = next; kind = Kind.Text }) (Delta.Thought _) _ fine = grind (fine refl)
+step (record { next = next; kind = Kind.Text }) (Delta.Said _) _ fine = grind (fine refl)
+step (record { next = next; kind = Kind.Text }) (Delta.Called _ _) _ fine = grind (fine refl)
+step (record { next = next; kind = Kind.Text }) (Delta.Args _ _) _ _ = refl
+step (record { next = next; kind = Kind.Text }) (Delta.Ended _ _) _ _ = refl
+step (record { next = next; kind = Kind.Call _ }) (Delta.Thought _) _ fine = grind (fine refl)
+step (record { next = next; kind = Kind.Call _ }) (Delta.Said _) _ fine = grind (fine refl)
+step (record { next = next; kind = Kind.Call _ }) (Delta.Called _ _) _ fine = grind (fine refl)
+step (record { next = next; kind = Kind.Call _ }) (Delta.Args _ _) _ fine = grind (fine refl)
+step (record { next = next; kind = Kind.Call _ }) (Delta.Ended _ _) _ fine = grind (fine refl)
+
+still-fine : (blocks : Blocks) (delta : Delta) → Fine blocks → Fine (moved blocks delta)
+unfolding moved
+still-fine blocks (Delta.Thought _) fine = grind (fine)
+still-fine blocks (Delta.Said _) fine = grind (fine)
+still-fine blocks (Delta.Called _ _) _ = grind
+still-fine _ (Delta.Args _ _) fine = fine
+still-fine blocks (Delta.Ended _ _) fine = grind (fine)
+
+over : (blocks : Blocks) → Fine blocks → in_turn blocks.kind (here blocks) (last_moves blocks) ≡ true
+unfolding last_moves
+over (record { next = zero; kind = Kind.Nothing }) _ = refl
+over (record { next = suc _; kind = Kind.Nothing }) _ = grind
+over (record { next = next; kind = Kind.Thinking }) fine = grind (fine refl)
+over (record { next = next; kind = Kind.Text }) fine = grind (fine refl)
+over (record { next = next; kind = Kind.Call _ }) fine = grind (fine refl)
+
+pub turns : (blocks : Blocks) (deltas : List Delta) → Fine blocks
+    → in_turn blocks.kind (here blocks) (all_moves blocks deltas) ≡ true
+turns blocks [] fine = over blocks fine
+turns blocks (delta ∷ rest) fine =
+    step blocks delta (all_moves (moved blocks delta) rest) fine ∙ turns (moved blocks delta) rest (still-fine blocks delta fine)

@@ -99,7 +99,7 @@ fn push_blocks<T: Tidy>(out: &mut Vec<u8>, id: u64, answer: &Answer)
 }
 
 #[total]
-fn push_stop_field(out: &mut Vec<u8>, end: &End)
+pub fn push_stop_field(out: &mut Vec<u8>, end: &End)
     ensures { out.new ≡ out.old ++ laters (stop_field end.now) }
 {
     if let End::Stop(text) = end {

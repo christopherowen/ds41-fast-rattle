@@ -1,0 +1,170 @@
+//! `/v1/chat/completions` as a stream: `serve_parsed_openai_chat_live`.
+
+use crate::reason::push_chat_reason;
+use crate::stream::Delta;
+use crate::usage::{push_openai_usage, Counts};
+use crate::write::{push_name, push_name_of_two, push_number, push_quoted, push_quoted_text};
+use crate::Head;
+use std::vec::Vec;
+use stops::End;
+
+ghost {
+    from Rattle.answers.specs use
+        Apart, args_change, ascii, called_change, chat_change, chat_chunk, chat_end, chat_frames, chat_head, chat_usage, field,
+        frame, frames, laters, listed, role_field, role_frames, sends, word
+};
+ghost { from Rattle.answers.specs.Frames use Data };
+ghost { from std.Bool use ◌||◌ };
+
+/// Adds the part that all chunks begin with.
+#[total]
+fn push_start(out: &mut Vec<u8>, head: Head)
+    ensures { out.new ≡ out.old ++ (ascii "data: {" ++ listed (chat_head head)) }
+{
+    out.extend_from_copies(b"data: {\"id\":");
+    push_name(out, b"chatcmpl-ds41-", head.id);
+    out.extend_from_copies(b",\"object\":\"chat.completion.chunk\",\"created\":");
+    push_number(out, head.created);
+    out.extend_from_copies(b",\"model\":\"deepseek-v4.1-flash-1214\"");
+}
+
+#[total]
+fn push_called(out: &mut Vec<u8>, id: u64, at: u64, name: &[char])
+    ensures { out.new ≡ out.old ++ called_change id at name.now }
+{
+    out.extend_from_copies(b"\"tool_calls\":[{\"index\":");
+    push_number(out, at);
+    out.extend_from_copies(b",\"id\":");
+    push_name_of_two(out, b"call_", id, at);
+    out.extend_from_copies(b",\"type\":\"function\",\"function\":{\"name\":");
+    push_quoted_text(out, name);
+    out.extend_from_copies(b",\"arguments\":\"\"}}]");
+}
+
+#[total]
+fn push_args(out: &mut Vec<u8>, at: u64, json: &[u8])
+    ensures { out.new ≡ out.old ++ args_change at json.now }
+{
+    out.extend_from_copies(b"\"tool_calls\":[{\"index\":");
+    push_number(out, at);
+    out.extend_from_copies(b",\"function\":{\"arguments\":");
+    push_quoted(out, json);
+    out.extend_from_copies(b"}}]");
+}
+
+#[total]
+fn push_change(out: &mut Vec<u8>, id: u64, delta: &Delta)
+    ensures { out.new ≡ out.old ++ chat_change id delta.now }
+{
+    match delta {
+        Delta::Thought(text) => {
+            out.extend_from_copies(b"\"reasoning_content\":");
+            push_quoted_text(out, text.as_slice());
+        }
+        Delta::Said(text) => {
+            out.extend_from_copies(b"\"content\":");
+            push_quoted_text(out, text.as_slice());
+        }
+        Delta::Called(at, name) => push_called(out, id, *at, name.as_slice()),
+        Delta::Args(at, json) => push_args(out, *at, json.as_slice()),
+        Delta::Ended(_, _) => {}
+    }
+}
+
+/// Adds the role, if no chunk has had it, with the comma after it.
+#[total]
+fn push_role(out: &mut Vec<u8>, begun: bool)
+    ensures { out.new ≡ out.old ++ cond begun [] (field "role" (word "assistant") ++ [ b',' ]) }
+{
+    if !begun {
+        out.extend_from_copies(b"\"role\":\"assistant\",");
+    }
+}
+
+#[total]
+fn push_chunk(out: &mut Vec<u8>, head: Head, begun: bool, delta: &Delta)
+    ensures { out.new ≡ out.old ++ frame (Data (chat_chunk head (role_field begun ++ [ chat_change head.id delta.now ]) (ascii "null"))) }
+{
+    push_start(out, head);
+    out.extend_from_copies(b",\"choices\":[{\"index\":0,\"delta\":{");
+    push_role(out, begun);
+    push_change(out, head.id, delta);
+    out.extend_from_copies(b"},\"finish_reason\":null}]}\n\n");
+}
+
+#[total]
+fn push_role_chunk(out: &mut Vec<u8>, head: Head, begun: bool)
+    ensures { out.new ≡ out.old ++ frames (role_frames head begun) }
+{
+    if !begun {
+        push_start(out, head);
+        out.extend_from_copies(b",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n");
+    }
+}
+
+#[total]
+fn push_reason_chunk(out: &mut Vec<u8>, head: Head, end: &End, broken: bool, calls: bool)
+    ensures { out.new ≡ out.old ++ frame (Data (chat_chunk head [] (word (specs.chat_reason end.now broken calls)))) }
+{
+    push_start(out, head);
+    out.extend_from_copies(b",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":");
+    push_chat_reason(out, end, broken, calls);
+    out.extend_from_copies(b"}]}\n\n");
+}
+
+#[total]
+fn push_usage_chunk(out: &mut Vec<u8>, head: Head, counts: &Counts)
+    requires { counts.now.prompt + counts.now.written < 2 ^ 64 }
+    ensures { out.new ≡ out.old ++ frame (Data (chat_usage head counts.now)) }
+{
+    push_start(out, head);
+    out.extend_from_copies(b",\"choices\":[],\"usage\":");
+    push_openai_usage(out, counts);
+    out.extend_from_copies(b"}\n\n");
+}
+
+/// Writes the chunks of one chat.
+#[derive(Clone, Copy)]
+#[total]
+pub struct Chat {
+    head: Head,
+    /// Whether a chunk has been sent. The first one has the role.
+    begun: bool,
+}
+
+impl Chat {
+    #[total]
+    pub fn new(head: Head) -> Self
+        ensures { result ≡ record { head = head; begun = false } }
+    {
+        Chat { head, begun: false }
+    }
+
+    /// Adds the chunk of a delta. The end of a call has none.
+    #[total]
+    pub fn push(&mut self, out: &mut Vec<u8>, delta: &Delta)
+        ensures then { self.new ≡ record self.old { begun = self.old.begun || sends delta.now } }
+        ensures tells { out.new ≡ out.old ++ frames (chat_frames self.old.head self.old.begun delta.now) }
+        ensures apart { Apart (chat_frames self.old.head self.old.begun delta.now) }
+    {
+        if let Delta::Ended(_, _) = delta {
+            return;
+        }
+        push_chunk(out, self.head, self.begun, delta);
+        self.begun = true;
+    }
+
+    /// Adds the last chunks: why the answer is over, what it used, and the word that ends the stream. `calls` says whether the
+    /// answer has a whole call, and `broken` whether it has one that isn't.
+    #[total]
+    pub fn finish(self, out: &mut Vec<u8>, end: &End, broken: bool, calls: bool, counts: &Counts)
+        requires { counts.now.prompt + counts.now.written < 2 ^ 64 }
+        ensures tells { out.new ≡ out.old ++ frames (chat_end self.head self.begun end.now broken calls counts.now) }
+        ensures apart { Apart (chat_end self.head self.begun end.now broken calls counts.now) }
+    {
+        push_role_chunk(out, self.head, self.begun);
+        push_reason_chunk(out, self.head, end, broken, calls);
+        push_usage_chunk(out, self.head, counts);
+        out.extend_from_copies(b"data: [DONE]\n\n");
+    }
+}
