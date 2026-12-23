@@ -125,7 +125,7 @@ def first_step_in_tiles(l):
 def sink(of):
     """Where the pair sends its sums."""
     control, state, waves, op, flags, m, split, mode, _ = of.strip('{}').split()[:9]
-    return [mode, control, 1, state, 1, *([waves, 1] if waves != '0' else same.nothing), 'ring_control1053', '~'], [
+    return [mode, control, 1, state, 1, *([waves, 1] if waves != '0' else same.nothing), 'ring_control', '~'], [
         op, flags, m, split]
 
 @same.launch('rt_moe_decode_w1w3_lpt_redasync_kernel')
@@ -158,7 +158,7 @@ def second_step_in_waves(l):
     return 'last_16_waves', [*middle(codes, scales, CHOSEN * m, 16), starts, EXPERTS + 1, active, EXPERTS, count, 1,
                              *tables(w, s, o), out, m * ROW // 4, stride, work, 1, *pairs(m, of, slots),
                              shared, m * ROW // 4, turns, m * ROW // 64, m, control, 1, state, 1, waves, 1,
-                             'ring_control1053', '~', halves, 'false']
+                             'ring_control', '~', halves, 'false']
 
 @same.launch('rt_moe_decode_w2_lpt_redasync_kernel')
 def second_step_at_once(l):
@@ -170,7 +170,7 @@ def second_step_at_once(l):
     return name, [*middle(codes, scales, CHOSEN * m, 16), starts, EXPERTS + 1, active, EXPERTS, count, 1,
                   *tables(w, s, words + '_at'), 'true',
                   *pairs(m, of, slots), shared, m * ROW // 4, apart, CHOSEN * m * ROW // 4, out, m * ROW // 4,
-                  turns, m * ROW // 64, counts, 784, ROW, *mode, *end, int(spins, 16)]
+                  turns, m * ROW // 64, counts, 784, ROW, *mode, *end, spins]
 
 # ---------------------------------------------------------------- the shared product
 @same.launch('rt_prefill_mxfp8_narrow_k64_s4_kernel')
@@ -180,7 +180,7 @@ def project_shared_narrow(l):
     w, (codes, code_scales, halves, arrived, m, inner) = of[:4], of[8:14]
     m = int(m)
     return 'project_shared_narrow', [
-        *rows(x, scales, m, 16, 16), *gates(w, 16), *middle(codes, code_scales, m, 4), halves, 128 * INNER // 2,
+        *rows(x, scales, m, 16, 2), *gates(w, 2), *middle(codes, code_scales, m, 4), halves, 128 * INNER // 2,
         arrived, INNER // 32, m, inner, *[ROW // 64] * 3]
 
 def gates(w, scale=1):

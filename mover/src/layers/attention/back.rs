@@ -16,7 +16,7 @@ const READS: usize = HEADS / GROUPS * HEAD_WIDTH;
 const MADE: usize = JOINED / GROUPS;
 /// Up to so many rows the tiles are smaller, and from so many on the GPU fetches them by itself.
 const NARROW: usize = 128;
-const MAPPED: usize = 512;
+pub const MAPPED: usize = 512;
 
 /// For some of the groups, whose heads' outputs `x` has. It ends in fp8.
 pub fn join(

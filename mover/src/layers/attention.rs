@@ -325,7 +325,8 @@ impl Attention {
             layer: number,
             spread: Spread::Blocks,
             rows: own.clone(),
-            entries: index::entries(&texts, number),
+            // Every rank knows as much of the pages then.
+            entries: index::entries(&pass.texts(batch.rows.clone()), number),
             texts: from_zero(texts, own.start),
             codes: batch.codes(QUERY).start,
             input: own.start,

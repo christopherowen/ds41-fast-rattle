@@ -14,8 +14,17 @@ same.name('d_comp_ckv', 'd_q_local', 16388 * 40448)
 same.name('d_comp_cscore', 'd_q_local', 16388 * 42496)
 same.name('d_comp_latent', 'd_q_local', 16388 * 44544)
 same.name('d_iq', 'd_q_local', 16388 * 40448)
+same.name('d_flash_split_ml', 'd_q_local', 16388 * 40448 + 37748736)
 same.name('d_lctx_ord_scores', 'd_q_local', 16388 * 50944)
 same.name('d_lctx_blk_max', 'd_q_local', 16388 * 50944 + 4 * SCORES)
+
+# With attention, the passes of prompts are whole but for what the drafter does after them, and for the pages of the
+# slots, which `same/passes.py` and `same/branches.py` compare.
+same.covers('prefill_.*|resume', r'^(?!yield |make ev_slice_|.*(dspark|\bmtp\.|d_sharded_ag_|h2d d_page_tables))')
+
+# Long prompts have these words of a pass behind each other, each for as many rows as there is room for.
+same.name('d_comp_pair_even', 'd_pass', 4 * 65600)
+same.name('d_comp_save_even', 'd_pass', 5 * 65600)
 
 def two(l):
     """The numbers of a grid. If the second one is 1, the trace doesn't say it."""
@@ -26,21 +35,22 @@ def two(l):
 def narrow_product(l):
     a, sa, b, sb, d, sd, out, more, codes, scales, *rest = l[0].strip('{}').split()
     if l.template[0][-1] == '0':
-        *zeros, m, n, more_n, k, k_2, steps = rest[:12]
-        assert set(zeros + rest[12:]) == {'0'} and k == k_2, l.arguments
+        *zeros, m, n, more_n, k, k_2, groups = rest[:12]
+        assert set(zeros + rest[12:]) == {'0'} and k == k_2 and int(groups) * 32 == int(k), l.arguments
         m, n, more_n, k = map(int, (m, n, more_n, k))
         return 'project_twice_narrow', [a, m * k // 16, sa, m * k // 64, b, n * k // 16, sb, n * k // 2048, out,
                                         m * n // 8, d, more_n * k // 16, sd, more_n * k // 2048, more, m * more_n // 8,
-                                        m, n, more_n, steps]
-    *zeros, m, n, _, k, x_stride, x_group, y_stride, y_group, w_row, first, w_group, _ = rest
-    assert set(zeros) == {'0'} and w_row == '1024', l.arguments
-    m, k, x_stride, y_stride = map(int, (m, k, x_stride, y_stride))
+                                        m, n, more_n, k // 64]
+    # A null pointer looks like two zeros.
+    _, _, codes, scales, *zeros, m, n, more_n, k, x_stride, steps, x_group, y_stride, y_group, first, w_group, _ = rest
+    assert set(zeros + [more_n]) == {'0'} and (n, int(steps) * 32) == ('1024', int(x_stride)), l.arguments
+    m, k, x_stride, x_group, y_stride = map(int, (m, k, x_stride, x_group, y_stride))
     across, high, groups = two(l)
     l.grid = f'{across * high}x{groups}'
     return 'project_groups_narrow', [
         a, m * x_stride // 16, sa, m * x_stride // 64, b, JOINED * 4096 // 16, sb, JOINED * 4096 // 2048, codes,
-        m * y_stride // 4, scales, m * y_stride // 32, m, k // 64, x_stride // 64, x_group, y_stride, y_group, first,
-        w_group]
+        m * y_stride // 4, scales, m * y_stride // 32, m, k // 64, x_stride // 64, x_group // 64, y_stride, y_group,
+        first, w_group]
 
 same.narrow_product = narrow_product
 
@@ -87,10 +97,10 @@ def attend_sixteen(l):
     m, reads = int(rows), source != '-1'
     assert (is_f32, wide, heads) == ('0', '0', '16')
     return 'attend_sixteen', [
-        queries, 512 * m, keys, '~', ring, RING, *(no if before == '0' else (before, 128 * m)),
+        queries, 1024 * m, keys, '~', ring, RING, *(no if before == '0' else (before, 128 * m)),
         *(entries, ENTRIES, pages, PAGES, tops, 512 * m) * reads, *(no * 3) * (not reads),
         *(no if found == '0' or not reads else (found, 512 * m)), counts, m, slots, m, positions, m, sink, 64, *no,
-        speeds, 32, *no, codes, 2048 * m, scales, 64 * m, scale, heads, first_head, layer, layers,
+        speeds, 32, *no, codes, 512 * m, scales, 16 * m, scale, heads, first_head, layer, layers,
         source if reads else 0, most, origin]
 
 @same.launch('rt_prefill_kv_win_ring_commit_contig_kernel')
@@ -121,8 +131,9 @@ def tile_scales_of_a_matrix(l): return tile_scales(l, 32)
 same.only('cpp', r'^launch sb_swizzle_sfb_blk32_kernel .*\.(attn\.w\w+|shared_experts\.w\d)\.scale, ',
           "cuBLASLt never multiplies with these, since prompts of so many rows have other kernels", 'start')
 for side, ours in ('cpp', 'sb_swizzle_sfa_kernel'), ('rust', r'tile_scales .*\(d_act_scale'):
-    same.only(side, f'^(multiply |launch {ours})', "ds41-fast multiplies something once with counts of rows that it has "
-              "chosen before, and the mover once for each way that cuBLASLt has for the rows of prompts", 'start')
+    same.only(side, f'^(multiply |launch {ours})',
+              "ds41-fast multiplies something once with counts of rows that it has chosen before, and the mover once for "
+              "each way that cuBLASLt has for the rows of prompts", 'start')
 
 # ---------------------------------------------------------------- shared.rs
 @same.launch('rt_cyclic4_extract_meta_kernel')
@@ -159,7 +170,7 @@ def attend_full(l):
     name = 'attend_full' if found != '0' and reads else 'attend_full_by_page'
     given = found if name == 'attend_full' else tops
     return name, [
-        queries, 2048 * m, keys, '~', *no, ring, RING, *(no if before == '0' else (before, 128 * m)),
+        queries, 4096 * m, keys, '~', *no, ring, RING, *(no if before == '0' else (before, 128 * m)),
         *((entries, ENTRIES, pages, PAGES, given, 512 * m) if reads else no * 3), counts, m, slots, m, positions, m,
         sink, 64, *no, 'true', *no, codes, 2048 * m, scales, 64 * m, scale, layer, layers, source if reads else 0, most,
         origin, 1]
@@ -226,7 +237,8 @@ def linear_any(l):
     x, w, is_bf16, to, rows, columns, width, scale = l.arguments
     m, n = int(rows), int(columns)
     assert is_bf16 == '1' and l.template == ['false']
-    return 'linear_any', [x, m * int(width), *no, w, n * int(width), to, m * n, rows, columns, width, scale]
+    assert width == '5120'
+    return 'linear_any', [x, 640 * m, w, 640 * n, *no, to, m * n, rows, columns, scale]
 
 @same.launch('rt_csa2_build_pairs_kernel')
 def pair_tokens(l):
@@ -263,6 +275,8 @@ def norm_in_place(l):
     m = int(rows)
     assert (is_bf16, width) == ('1', '512')
     each = lambda pointer: no if pointer == '0' else (pointer, m)
+    # The mover counts each piece of a prompt that stops between two layers as a pass.
+    if same.phase == 'prefill_sliced': number = '~'
     return 'norm_in_place', [x, 512 * m, *no, norm, 512, m, width, epsilon, bad, 64, *each(slots), slot, *each(pairs),
                              number, bad_from, 64, *each(positions), *(no if passes == '0' else (passes, 1))]
 
@@ -408,6 +422,8 @@ def score_rows(l):
     rank, ranks, all_keys, seeds, cutoffs = l[18:]
     m = int(rows)
     assert (bins, forks) == ('512', 'false')
+    # The original asks for shared memory at the launch, and here the kernel has it.
+    l.shared = '0'
     name = f'score_{width}' + '_rows' * (width == '8') + '_screened' * (screened == 'true')
     return name, [*asked(l, m), scores, SCORES, histogram, BINS * m, tops, 512 * m, counts, m, blocks, m, layer, source,
                   ratio, most, parts, stride, rank, ranks, all_keys, seeds,
@@ -487,12 +503,16 @@ def score_candidates(l):
     blocks, counts, plain, low, zero, tops, rows, source, ratio, most, parts, high = l[6:]
     m = int(rows)
     assert (plain, zero, tops) == ('0', '0', '0')
-    return 'score_candidates', [*asked(l, m), blocks, 2048 * m, counts, m, low, HALF_ROW * m, high, HALF_ROW * m, source,
-                                ratio, most, parts]
+    return 'score_candidates', [*asked(l, m), blocks, 2048 * m, counts, m, low, HALF_ROW * m, high, HALF_ROW * m,
+                                source, ratio, most, parts]
 
 @same.launch('lctx_cand_radix_kernel')
 def choose_candidates(l):
     low, high, blocks, counts, positions, ratio, tops, top_counts = l.arguments
     m = int(l.grid)
-    return 'choose_candidates', [low, HALF_ROW * m, high, HALF_ROW * m, blocks, 2048 * m, counts, m, positions, m, ratio,
-                                 tops, 512 * m, top_counts, m]
+    return 'choose_candidates', [low, HALF_ROW * m, high, HALF_ROW * m, blocks, 2048 * m, counts, m, positions, m,
+                                 ratio, tops, 512 * m, top_counts, m]
+
+same.only('cpp', r'^launch lctx_resolve_topk_phys_rows\w* .*, d_topk_phys, ',
+          'only the kernel of decode passes reads these, and the entries are found again for the one of prompts',
+          'prefill_.*|resume|image')

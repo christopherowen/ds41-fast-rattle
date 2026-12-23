@@ -5,6 +5,7 @@
 //! are made of too, each does a quarter of the heads for all rows, and then they swap the outputs. The part of
 //! `run_attention_sublayer` in `src/runtime/25_attention.cuh` for `sp_active`.
 
+use super::back::MAPPED;
 use super::whole::{down, keep_window, up};
 use super::{Attention, Choosing, JOINED, HEADS_ROW, QUERY, SCORE, Spread, To, back, from_zero, index, source_for};
 use crate::check;
@@ -18,7 +19,7 @@ use crate::long::mixes::of;
 use crate::model::{HEAD_WIDTH, HEADS, HIDDEN, LAYERS, RANKS, SCALED, WINDOW};
 use crate::pass::{Part, Pass};
 use crate::slots::{Slots, TABLE};
-use crate::tiles::GROUPS;
+use crate::tiles::{self, GROUPS, Matrix};
 use crate::weights::{self, Layer, Weights};
 use std::ops::Range;
 
@@ -604,6 +605,11 @@ fn back_all(on: On<'_>, weights: &weights::Attention, m: usize, rows: &mut Rows)
         let x_scales = stream.read(&rows.scales, ..m * HEADS_ROW / SCALED)?;
         let ([], [to, to_scales]) = stream.parts(&mut rows.shared, [], [codes.clone(), scales.clone()])?;
         back::join(on, x, x_scales, &weights.join, 0..GROUPS, to, to_scales)?;
+    }
+    if m >= MAPPED {
+        let (x, scales) = (stream.read(&rows.shared, codes)?, stream.read(&rows.shared, scales)?);
+        let to = stream.write(&mut rows.attended, ..m * HIDDEN)?;
+        return tiles::sum(on, &Matrix::rows(x, scales, JOINED)?, &weights.out, to);
     }
     let blocks = (HIDDEN / 128 * m.div_ceil(128)).min(BLOCKS);
     let slab = ..blocks * (2 * 128 * 128) * 8;
