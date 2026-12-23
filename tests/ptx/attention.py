@@ -741,10 +741,27 @@ def in_parts(rng, keys, packed, ratio=2, layer=20, pages=48, splits=1):
 test('search_wide', cases=PARTS, flips=16)(in_parts)
 
 
-@test('join_wide', cases=PARTS[1:3], flips=16)
-def _(rng, layer=20, ratio=2, **how):
-    b, first, ours = in_parts(rng, layer=layer, ratio=ratio, **how); m, splits = b['counts'].shape
-    return b, [first, Call('rt_csa2_indexer_split_merge_kernel', m, 256, ['scores', 'found', 'counts', 'positions', 'tops', 'n', None, 'blocks', m, layer, ratio, splits])], [ours, Call('join_wide', m, 256, [Slice(k) for k in ('scores', 'found', 'counts', 'positions', 'tops', 'n', 'blocks')] + [layer, ratio, splits])]
+def some_parts(rng, sizes, m=4, keys=9000):
+    """Sorted parts of rows, that are a bit smaller where the C++ kernel would go wrong, see below."""
+    scores, found, counts = np.zeros((m, len(sizes), 512), np.float32), np.full((m, len(sizes), 512), -1, np.int32), np.zeros((m, len(sizes)), np.int32); scores[:] = -np.inf
+    for row in range(m):
+        taken = rng.permutation(keys); all_, held, worst = [], 0, (np.inf, 1 << 30)
+        for part, size in enumerate(sizes):
+            if held + size > 512: worst = sorted(all_)[:512][-1] if len(all_) >= 512 else worst; held = 0
+            elif held + 2 * size > 512: size = (512 - held) // 2
+            some = sorted((-round(float(rng.normal()), 1), int(taken[part * 512 + i])) for i in range(size)); all_ += some; held += sum(x < worst for x in some); counts[row, part] = size
+            for i, (score, key) in enumerate(some): scores[row, part, i], found[row, part, i] = -score, key
+    return dict(scores=scores, found=found, counts=counts, positions=i32(*rng.integers(2 * keys, 2 * keys + 900, m)), tops=junk(rng, (m, 512), np.int32), n=junk(rng, m, np.int32), blocks=junk(rng, m, np.int32))
+
+
+@test('join_wide', cases=[*(dict(sizes=x) for x in ((200, 512, 512, 30, 0, 512), (0, 64, 100, 90, 512, 7), (256, 512, 300, 512), (90, 60))), *PARTS[1:3]], flips=16)
+def _(rng, sizes=None, layer=20, ratio=2, **how):
+    """The C++ kernel reads how many keys a list has after others may have added to it. So it goes wrong where a part fits, and twice the part doesn't. For such parts the result is that of the C++ search in one part."""
+    names = ['scores', 'found', 'counts', 'positions', 'tops', 'n', 'blocks']
+    def join(m, splits): return Call('join_wide', m, 256, [*map(Slice, names), layer, ratio, splits])
+    if sizes: b = some_parts(rng, sizes); m, splits = b['counts'].shape; return b, Call('rt_csa2_indexer_split_merge_kernel', m, 256, [*names[:6], None, 'blocks', m, layer, ratio, splits]), join(m, splits)
+    state = rng.bit_generator.state; b, _, ours = in_parts(rng, layer=layer, ratio=ratio, **how); m, splits = b['counts'].shape; rng.bit_generator.state = state; _, theirs, _ = in_parts(rng, layer=layer, ratio=ratio, **{**how, 'splits': 1})
+    return b, theirs, [ours, join(m, splits)], names[:3]
 
 
 def scores_wide(name, packed):

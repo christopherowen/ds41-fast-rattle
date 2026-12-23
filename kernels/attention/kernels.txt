@@ -18,7 +18,7 @@ include/ds41_csa2_longctx.cuh lctx_csa2_indexer_cand_mxf4_kernel ported key_scor
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_decode_mxf4_splitk_kernel never
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_grouped_radix_score_kernel ported key_scores::score_groups (<512, false>), key_scores::score_groups_screened (<512, true>)
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_mq_mxf4_radix_score_kernel ported key_scores::score_1, score_2, score_4, score_6 and score_8_rows, with _forks and _screened for <.., FORKS, SCREEN>
-include/ds41_csa2_longctx.cuh lctx_csa2_indexer_mq_splitk_score_kernel todo 365 lines
+include/ds41_csa2_longctx.cuh lctx_csa2_indexer_mq_splitk_score_kernel ported wide_keys::score_wide (<1, 512, false>), wide_keys::score_wide_packed (<1, 512, true>), the only ones launched, off DS41_LONGCTX_OPT
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_prefill_mxf4_kernel ported search_keys::search_8 <1, 8>
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_prefill_mxf4_q4_256t_kernel ported search_keys::search_4
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_prefill_mxf4_q8_512t_kernel ported search_keys::search_pairs
@@ -56,9 +56,9 @@ src/runtime/09_engram_csa2_kv.cuh rt_engram_gate_add_prefill_kernel ported cache
 src/runtime/09_engram_csa2_kv.cuh rt_kv_win_ring_commit_kernel ported caches::commit_window
 src/runtime/09_engram_csa2_kv.cuh rt_rebase_batch_win_prev_kernel ported caches::move_rows
 src/runtime/09_engram_csa2_kv.cuh rt_repack_index_prefix_kernel ported caches::repack_keys
-src/runtime/10_csa2_indexer.cuh rt_csa2_indexer_q4_tc_kernel todo 262 lines
-src/runtime/10_csa2_indexer.cuh rt_csa2_indexer_split_merge_kernel todo 69 lines
-src/runtime/10_csa2_indexer.cuh rt_csa2_indexer_tc_kernel todo 250 lines
+src/runtime/10_csa2_indexer.cuh rt_csa2_indexer_q4_tc_kernel ported wide_keys::search_wide_4 off DS41_LONGCTX_OPT
+src/runtime/10_csa2_indexer.cuh rt_csa2_indexer_split_merge_kernel ported wide_keys::join_wide off DS41_LONGCTX_OPT
+src/runtime/10_csa2_indexer.cuh rt_csa2_indexer_tc_kernel ported wide_keys::search_wide off DS41_LONGCTX_OPT
 src/runtime/11_csa2_flash_attn.cuh rt_csa2_flash_split_merge_kernel ported flash_tiles::join_tiles off DS41_BATCH_INVARIANT_EXACT and DS41_LONGCTX_OPT
 src/runtime/11_csa2_flash_attn.cuh rt_csa2_swa_flash_attn_cqsp_v2_kernel ported flash::attend_16 off DS41_PREFILL_ATTN_OPT
 src/runtime/11_csa2_flash_attn.cuh rt_csa2_swa_flash_attn_kernel ported flash_tiles::attend_alone (where a rank's heads aren't a multiple of 16)
