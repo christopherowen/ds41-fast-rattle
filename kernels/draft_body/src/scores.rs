@@ -506,10 +506,14 @@ macro_rules! best {
                                 }
                             }
 
+                            // One product for the maximum and the difference, or ptxas fuses the latter. In the
+                            // original it doesn't.
+                            let mut scaled = [NONE; 9];
                             let mut most = NONE;
                             each!(K in [0 1 2 3 4 5 6 7 8] {
+                                scaled[K] = product(mine[K].value, draft.by);
                                 if mine[K].token >= 0 && (K > 0 || finds) {
-                                    most = most.max(product(mine[K].value, draft.by));
+                                    most = most.max(scaled[K]);
                                 }
                             });
                             let most = most_of_warp(most);
@@ -517,7 +521,7 @@ macro_rules! best {
                                 let mut sum = 0.0;
                                 each!(K in [0 1 2 3 4 5 6 7 8] {
                                     if mine[K].token >= 0 && (K > 0 || finds) {
-                                        let less = product(mine[K].value, draft.by) - most;
+                                        let less = scaled[K] - most;
                                         if less > -88.0 {
                                             sum += less.exp();
                                         }

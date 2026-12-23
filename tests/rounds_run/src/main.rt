@@ -1,0 +1,161 @@
+//! Says which bytes go where for some work, for a comparison with the C++ and with the Rust of `mover-ring`.
+//!
+//! The input and the output are words of four bytes, the lowest first. A long number has its low half first.
+//!
+//! - 0, `op`, a long `items`, `width`, `extra`, `flags`. The answer is 0, or 1 with the count of waves, whether it goes
+//!   in phases, whether there is a sum, and then for each rank and each wave its three steps, and three more for the
+//!   sums. A step is the rank that gets something, the area that it gets it in, and the first rail's piece and the
+//!   second's: `from`, `at`, `len`.
+//! - 1, a long `all`, a long `count`, `rounded`. The answer is the operation for this sum.
+//! - 2, a long `all`, a long `most`, a long `nth`. The answer is 0, or 1 with a long start and a long length.
+//! - 3, a long `len`. The answer is whether the next operation may be asked for ahead.
+//! - 4, `me`. The answer is whom it exchanges with, first and then, and the quarters that it sends.
+//! - 5, `me`, `rank`. The answer is where `me` has the piece of `rank`, or 3 if that is its own.
+
+#![targets("x86_64-linux")]
+
+use rounds::{both_rails, check, chunk, halves, hop, may_overlap, op_for_sum, quarter_sent, source, turn, Job, Piece};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        let kind = next(&input, &mut at);
+        if kind == 0 {
+            plan(&input, &mut at, &mut output);
+        } else if kind == 1 {
+            let (all, count) = (long(&input, &mut at), long(&input, &mut at));
+            put(&mut output, op_for_sum(all, count, next(&input, &mut at) != 0));
+        } else if kind == 2 {
+            let (all, most, nth) = (long(&input, &mut at), long(&input, &mut at), long(&input, &mut at));
+            part(all, most, nth, &mut output);
+        } else if kind == 3 {
+            put(&mut output, may_overlap(long(&input, &mut at)) as u32);
+        } else if kind == 4 {
+            let me = next(&input, &mut at) % 4;
+            put(&mut output, hop(me, 0));
+            put(&mut output, hop(me, 1));
+            put(&mut output, quarter_sent(me, 0));
+            put(&mut output, quarter_sent(me, 1));
+            put(&mut output, quarter_sent(me, 2));
+        } else {
+            let (me, rank) = (next(&input, &mut at) % 4, next(&input, &mut at) % 4);
+            put(&mut output, match source(me, rank) {
+                Some(area) => area,
+                None => 3,
+            });
+        }
+    }
+    write_output(output.as_slice())
+}
+
+fn plan(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let (op, items) = (next(input, at), long(input, at));
+    let (width, extra, flags) = (next(input, at), next(input, at), next(input, at));
+    let Some(job) = check(op, items, width, extra) else {
+        put(output, 0);
+        return;
+    };
+    put(output, 1);
+    put(output, job.waves());
+    put(output, job.in_phases as u32);
+    put(output, job.has_sum() as u32);
+    for me in 0..4 {
+        for wave in 0..job.waves() {
+            for step in 0..3 {
+                let (to, area) = turn(me, step, job.in_phases);
+                put_step(to, area, job.first(wave, to, area), flags, output);
+            }
+            if job.has_sum() {
+                for step in 0..3 {
+                    let (to, area) = turn(me, step, job.in_phases);
+                    put_step(to, area, job.second(wave, me), flags, output);
+                }
+            }
+        }
+    }
+}
+
+fn put_step(to: u32, area: u32, piece: Piece, flags: u32, output: &mut Vec<u8>)
+    requires short { (piece.from + piece.len < 2 ^ 64) × (piece.at + piece.len < 2 ^ 64) }
+{
+    put(output, to);
+    put(output, area);
+    let (one, two) = halves(&piece, both_rails(flags, piece.len));
+    put_piece(&one, output);
+    match two {
+        Some(other) => put_piece(&other, output),
+        None => put_piece(&Piece { from: 0, at: 0, len: 0 }, output),
+    }
+}
+
+fn put_piece(piece: &Piece, output: &mut Vec<u8>) {
+    put(output, (piece.from % 4294967296) as u32);
+    put(output, (piece.at % 4294967296) as u32);
+    put(output, (piece.len % 4294967296) as u32);
+}
+
+fn part(all: u64, most: u64, nth: u64, output: &mut Vec<u8>) {
+    if most == 0 {
+        put(output, 0);
+        return;
+    }
+    match chunk(all, most, nth) {
+        Some((from, len)) => {
+            put(output, 1);
+            output.extend_from_copies(&from.to_le_bytes());
+            output.extend_from_copies(&len.to_le_bytes());
+        }
+        None => put(output, 0),
+    }
+}
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn long(input: &Vec<u8>, at: &mut usize) -> u64 {
+    let low = next(input, at) as u64;
+    low + next(input, at) as u64 * 4294967296
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

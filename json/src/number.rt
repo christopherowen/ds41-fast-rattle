@@ -1,0 +1,51 @@
+//! A number's text.
+
+use crate::Wrong;
+
+ghost { from Rattle.json.specs use Passes, some_digits, after_number };
+
+/// `parse_digits`: where the digits from `at` on end. There has to be one.
+#[total]
+fn digits(text: &[u8], at: usize) -> Result<usize, Wrong>
+    requires { at ≤ length text.now }
+    ensures { Passes text.now (some_digits (drop at text.now)) result }
+    ensures on { (after : _) → result ≡ Ok after → at < after }
+{
+    if at == text.len() || !text[at].is_ascii_digit() {
+        return Err(Wrong::Digit);
+    }
+    let mut after = at + 1;
+    while after < text.len() && text[after].is_ascii_digit() {
+        after += 1;
+    }
+    Ok(after)
+}
+
+/// `parse_num`: where the number at `at` ends.
+#[total]
+pub fn end_of_number(text: &[u8], at: usize) -> Result<usize, Wrong>
+    requires { at ≤ length text.now }
+    ensures { Passes text.now (after_number (drop at text.now)) result }
+    ensures on { (after : _) → result ≡ Ok after → at < after }
+{
+    let mut at = at;
+    if at < text.len() && text[at] == b'-' {
+        at += 1;
+    }
+    if at < text.len() && text[at] == b'0' {
+        at += 1;
+    } else {
+        at = digits(text, at)?;
+    }
+    if at < text.len() && text[at] == b'.' {
+        at = digits(text, at + 1)?;
+    }
+    if at < text.len() && (text[at] == b'e' || text[at] == b'E') {
+        at += 1;
+        if at < text.len() && (text[at] == b'+' || text[at] == b'-') {
+            at += 1;
+        }
+        at = digits(text, at)?;
+    }
+    Ok(at)
+}

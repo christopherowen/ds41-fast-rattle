@@ -1,0 +1,22 @@
+-- What a step in doubles gives, in whole numbers. IEEE 754 rounds to the nearest double, and to the even one of two.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.images.types use double-Double as Double
+from std.Path use ◌≡◌
+
+abbrev pub IsPower : ℕ → Type 0
+IsPower n = (k : ℕ) × (n ≡ 2 ^ k)
+
+-- `m` is the whole number nearest to `num / den`. If two are as near, it is the even one.
+abbrev pub Nearest : (num den m : ℕ) → Type 0
+Nearest num den m = (2 * m * den + m % 2 ≤ 2 * num + den) × (2 * num + m % 2 ≤ (2 * m + 1) * den)
+
+-- `d` is the double nearest to `num / den`. Its unit is the one for the size of `num / den`.
+abbrev pub IsNearest : (num den : ℕ) → Double → Type 0
+IsNearest num den d = IsPower d.parts × (2 ^ 52 * den ≤ num * d.parts) × (num * d.parts < 2 ^ 53 * den) × Nearest (num * d.parts) den d.whole
+
+-- `d` is the double nearest to the square root of `num / den`. That is never in the middle of two.
+abbrev pub IsRoot : (num den : ℕ) → Double → Type 0
+IsRoot num den d = IsPower d.parts × (2 ^ 104 * den ≤ num * d.parts * d.parts) × (num * d.parts * d.parts < 2 ^ 106 * den)
+    × (4 * d.whole * d.whole * den + den ≤ 4 * num * d.parts * d.parts + 4 * d.whole * den)
+    × (4 * num * d.parts * d.parts < (2 * d.whole + 1) * (2 * d.whole + 1) * den)

@@ -1,0 +1,18 @@
+-- What is always true of a gallery. Only the calls of this package change one.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.gallery.specs.Cache use features_at, kept_bytes
+from Rattle.gallery.types use cache-Gallery as Gallery
+from RattleGenerated.Prelude use Some
+from native.List use length
+from std.Path use ◌≡◌
+
+pub record Sane (it : Gallery) : Type 0 where
+  -- The bytes are counted right and aren't too many.
+  pub counted : it.held ≡ kept_bytes it.pictures
+  pub fits : it.held ≤ it.most
+  pub most : it.most ≤ 4294967296
+  pub few : length it.pictures ≤ 4096
+  -- No two pictures have the same number, and the next one is new.
+  pub past : (at n : ℕ) → features_at at it.pictures ≡ Some n → n < it.next
+  pub single : (at other n : ℕ) → features_at at it.pictures ≡ Some n → features_at other it.pictures ≡ Some n → at ≡ other

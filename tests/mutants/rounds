@@ -1,0 +1,135 @@
+    count / 16 * 4
+
+=>
+    count / 4
+
+----
+    if rank == 3 { count - 3 * one } else { one }
+=>
+    if rank == 0 { count - 3 * one } else { one }
+----
+    if items == 0 || items > ROOM {
+=>
+    if items == 0 {
+----
+        (Work::Ranks { len }, len > ONE_PHASE)
+=>
+        (Work::Ranks { len }, len >= ONE_PHASE)
+----
+    } else if op == 8 && width <= 1 {
+=>
+    } else if op == 8 && width <= 2 {
+----
+op == 10 && as_floats && items == 5120 * extra as u64 {
+=>
+op == 10 && as_floats {
+----
+extra / 65536 == 2560)
+=>
+extra / 65536 == 4096)
+----
+len <= AREA && waves as u64 * len <= AREA,
+=>
+len <= AREA,
+----
+0 < len && len <= ROOM / 4,
+=>
+0 < len && len <= AREA,
+----
+Work::Sum { count } => 16 <= count && count <= ROOM
+=>
+Work::Sum { count } => count <= ROOM
+----
+0 < len && len % 4 == 0 && len <= HALF
+=>
+0 < len && len <= HALF
+----
+            Work::Sums { .. } => true,
+=>
+            Work::Sums { .. } => false,
+----
+Piece { from: wave as u64 * len, at: wave as u64 * len, len },
+=>
+Piece { from: wave as u64 * len, at: 0, len },
+----
+Piece { from: area as u64 * len, at: 0, len },
+=>
+Piece { from: to as u64 * len, at: 0, len },
+----
+Piece { from: 4 * (to as u64 * quarter(count)), at: HALF,
+=>
+Piece { from: 4 * (to as u64 * quarter(count)), at: 0,
+----
+Piece { from: (4 * wave + to) as u64 * len,
+=>
+Piece { from: (wave + 4 * to) as u64 * len,
+----
+at: wave as u64 * (len / 2), len: len / 2 }
+=>
+at: 0, len: len / 2 }
+----
+    me ^ (area + 1)
+
+=>
+    me ^ area
+
+----
+    let to = (me + step + 1) % 4;
+=>
+    let to = (me + step) % 4;
+----
+        return (partner(me, step), step);
+=>
+        return (partner(me, step), 2 - step);
+----
+Some((me ^ rank) - 1) }
+=>
+Some((me ^ rank) % 3) }
+----
+    flags % 2 == 1 && len >= BOTH_RAILS
+=>
+    flags % 2 == 1 && len > BOTH_RAILS
+----
+        Some(Piece { from: piece.from + half,
+=>
+        Some(Piece { from: piece.from,
+----
+len: piece.len - half }),
+=>
+len: half }),
+----
+    if rounded && all >= 16_384 && count >= 16 { 3 }
+=>
+    if rounded && count >= 16_384 { 3 }
+----
+    if nth > all / most || nth * most == all {
+=>
+    if nth > all / most {
+----
+    Some((from, if all - from < most { all - from } else { most }))
+=>
+    Some((from, most))
+----
+{
+    len > ONE_PHASE
+}
+=>
+{
+    len > 0
+}
+----
+    if step == 0 { me ^ 1 } else { me ^ 2 }
+=>
+    if step == 0 { me ^ 1 } else { me ^ 3 }
+----
+    } else if step == 1 {
+        me ^ 3
+    } else {
+        me ^ 2
+    }
+=>
+    } else if step == 1 {
+        me ^ 2
+    } else {
+        me ^ 3
+    }

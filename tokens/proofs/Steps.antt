@@ -1,0 +1,31 @@
+-- Lemmas that loops and copies need in more than one place.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Steps {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Traits.Clone use AreClones, Equal, all_equal, same
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_or
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- One step of a loop that adds to a list what each item gives.
+pub grown : {A : Type 0} (out more rest : List A) {new whole : List A}
+    → new ≡ out ++ more → out ++ (more ++ rest) ≡ whole → new ++ rest ≡ whole
+grown out more rest is same = ap (λ it. it ++ rest) is ∙ append_assoc out more rest ∙ same
+
+-- A copy of a list of numbers is the same list.
+pub copied : {one other : List ℕ} → AreClones Equal one other → other ≡ one
+copied are = all_equal same _ _ are
+
+-- What holds both ways holds for a `cond`.
+pub either_way : {A : Type 0} (P : A → Type 0) (is : Bool) {one other : A}
+    → (is ≡ true → P one) → (is ≡ false → P other) → P (cond is one other)
+either_way P true if_true if_false = if_true refl
+either_way P false if_true if_false = if_false refl
+
+pub get_or-at : (list : List ℕ) (at : ℕ) {it : ℕ} → get_elem? list at ≡ Some it → get_or list at 0 ≡ it
+get_or-at [] at is = grind (is)
+get_or-at (first ∷ rest) zero is = grind (is)
+get_or-at (first ∷ rest) (suc at) is = get_or-at rest at is

@@ -35,3 +35,13 @@
 =>
         None => None,
         Some(Reason::End) => None,
+----
+        while at < parts.len() && at < answers.len() {
+            if let Some(Reason::Fault) = answers[at].reason {
+=>
+        while at < parts.len() && at < answers.len() {
+            if let Some(Reason::Length) = answers[at].reason {
+----
+                let family = self.pasts.family(parts[at].slot);
+=>
+                let family = self.pasts.family(at as u32);
