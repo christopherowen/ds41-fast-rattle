@@ -62,9 +62,9 @@ class Rules:
         `until` ends this one at the first line that matches."""
         self.covered.append((re.compile(phases), re.compile(lines), until and re.compile(until)))
 
-    def anywhere(self, pattern, reason):
+    def anywhere(self, pattern, reason, phases='.*'):
         """Lines that may come at another place of the same phase."""
-        self.moved.append((re.compile(pattern), reason))
+        self.moved.append((re.compile(pattern), reason, re.compile(phases)))
 
     def name(self, cpp, rust, offset=0):
         """A buffer, stream or event that has another name here, or is a part of another one from `offset` on."""
@@ -167,7 +167,8 @@ def main():
 
     def move(lines, others):
         """Takes out of both what may come anywhere and is in both."""
-        for pattern, reason in rules.moved:
+        for pattern, reason, phases in rules.moved:
+            if not phases.fullmatch(phase): continue
             left = collections.Counter(line for line in lines if pattern.search(line))
             left &= collections.Counter(line for line, _ in others if pattern.search(line))
             used['both', reason] += sum(left.values())

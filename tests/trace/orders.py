@@ -4,7 +4,7 @@ It checks the answers, that each call that fails reaches the engine as the last 
 no memory doesn't, and that the mover stops at any message that isn't an order. The bytes are written here once more,
 apart from `mover/src/orders.rs`.
 """
-import os, struct, subprocess, sys
+import os, re, struct, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from failures import calls_of, each_failure
 
@@ -42,12 +42,23 @@ sys.stdout.reconfigure(line_buffering=True)
 work = [message(MAP, 2, 0, 1), message(KEEP, 9, 100, 1), message(RESTORE, 9, 100, 1), message(FORGET, 1, 1),
         message(UNMAP, 1, 1), message(MAP, 1, 1)]
 stop = message(STOP)
-def run_12(page):
-    """A prompt of 12 tokens in slot 0, whose tables have a page each, the first of which is `page`."""
-    work = [1, 0, 40, 0, 1, 0, 0, 12, *range(12), 0]
+def run_12(page, *copies):
+    """A prompt of 12 tokens in slot 0, whose tables have a page each, the first of which is `page`. `copies` are pages
+    that are copied before it."""
+    work = [1, 0, 40, len(copies), 1, *(page for pair in copies for page in pair), 0, 0, 12, *range(12), 0]
     for each in (page, 1, 2, 3): work += [0, 1, each]
     return message(RUN, 0, 1, 12, 42, 0, 0, 0, 0, len(work), *work)
-# What it is given, which call fails, the status, and the kinds of the answers.
+NONE = 0xffffffff
+def branch(slot, base, *branches):
+    return message(BRANCH, slot, base, len(branches), *(word for one in branches for word in one))
+# Slot 3 has 256 tokens' pages from another slot and runs again from 128 on. No pass has run yet.
+shares = load() + message(RESET, 3, 3, 4, 5) + message(REPLAY, 3, 128, 256)
+splits = shares + branch(3, 128, (4, 1, 3), (5, 0, 1))
+def copied(page, to):
+    """What the copy of a page has to be: its entries and its keys."""
+    return [rf'^copy-async d2d range\d+\+{to * size} <- range\d+\+{page * size} {size} '
+            for size in (64 * 288, 64 * 68)]
+# What it is given, which call fails, the status, the kinds of the answers, and lines that its trace has in this order.
 cases = [
     ('all orders', load() + b''.join(work) + stop, '', 0, [DONE] * 8),
     ('stop before anything', stop, '', 0, [DONE]),
@@ -55,6 +66,9 @@ cases = [
     ('no memory at all', load() + work[0] + stop, 'cuMemCreate:1', 0, [DONE, FULL, DONE]),
     ('no memory for the second slab', b''.join([load(), work[0], message(MAP, 1, 0), stop]), 'cuMemCreate:30', 0,
      [DONE, FULL, DONE, DONE]),
+    ('slots split and go back', splits + message(JOIN, 3, NONE, 0) + message(CUT, 1, 3, 100, 0)
+     + branch(3, 100, (5, 7, 1)) + message(JOIN, 3, NONE, 0) + message(RESET, 1, 3) + message(REPLAY, 3, 256, 384)
+     + stop, '', 0, [DONE] * 11),
     ('no memory later', load() + b''.join(work) + stop, 'cuMemCreate:67', 0, [DONE] * 6 + [FULL, DONE]),
 ]
 for what, data, answers in [
@@ -75,17 +89,47 @@ for what, data, answers in [
         ('another length', load() + work[0] + work[1] + message(RESTORE, 9, 99, 1) + stop, 3),
         ('a pass that is none', load() + message(RUN, 0, 0, 1, 7) + stop, 1),
         ('a pass with a page that has no memory', load() + work[0] + run_12(2048 * 2) + stop, 2),
-        ('a pass, of which only the start is ported', load() + work[0] + run_12(0) + stop, 2)]:
+        ('a copy of a page that has no memory', load() + work[0] + run_12(0, (5, 4096)) + stop, 2),
+        ('a pass, of which only the start is ported', load() + work[0] + run_12(0) + stop, 2),
+        ('two branches at a time', splits + branch(0, 0, (6, 0, 1)) + stop, 4),
+        ('branches somewhere else', shares + branch(3, 129, (4, 0, 1)) + stop, 3),
+        ('no branches', shares + branch(3, 128) + stop, 3),
+        ('five branches', shares + branch(3, 128, *((slot, 0, 1) for slot in range(4, 9))) + stop, 3),
+        ('a branch in its own slot', shares + branch(3, 128, (3, 0, 1)) + stop, 3),
+        ('two branches in a slot', shares + branch(3, 128, (4, 0, 1), (4, 1, 1)) + stop, 3),
+        ('a branch without a slot', shares + branch(3, 128, (64, 0, 1)) + stop, 3),
+        ('a branch after too many drafts', shares + branch(3, 128, (4, 8, 1)) + stop, 3),
+        ('a branch of four tokens', shares + branch(3, 128, (4, 0, 4)) + stop, 3),
+        ('a second branch of two tokens', shares + branch(3, 128, (4, 0, 2), (5, 0, 2)) + stop, 3),
+        ('nothing to join', shares + message(JOIN, 3, NONE, 0) + stop, 3),
+        ('the branches of another slot', splits + message(JOIN, 0, NONE, 0) + stop, 4),
+        ('a winner that is no branch', splits + message(JOIN, 3, 6, 1) + stop, 4),
+        ('a winner that has not run', splits + message(JOIN, 3, 4, 1) + stop, 4),
+        ('a slot with branches starts over', splits + message(RESET, 1, 3) + stop, 4),
+        ('a branch starts over', splits + message(RESET, 1, 5) + stop, 4),
+        ('a slot goes back to more', shares + message(CUT, 1, 3, 129, 0) + stop, 3),
+        ('rows stay that did not run', shares + message(CUT, 1, 3, 128, 1) + stop, 3),
+        ('no such slot to start over', load() + message(RESET, 1, 64) + stop, 1),
+        ('a slot with tokens gets others', shares + message(REPLAY, 3, 128, 256) + stop, 3),
+        ('it runs again from the middle of a page', load() + message(REPLAY, 3, 64, 256) + stop, 1),
+        ('it runs nothing again', load() + message(REPLAY, 3, 256, 256) + stop, 1)]:
     cases.append((what, data, '', 1, [DONE] * answers + [FAILED]))
+# Two slots share a page, and one of them writes into it.
+cases.append(('shared pages are copied', load() + work[0] + run_12(0, (5, 4095), (4095, 6)) + stop, '', 1,
+              [DONE, DONE, FAILED], copied(5, 4095) + copied(4095, 6) + [r'^copy-async h2d device\d+ <- pinned\d+ 4 ']))
 
 def check(case):
-    what, data, fail, status, answers = case
+    what, data, fail, status, answers, *lines = case
     mine = f'{out}.{what.replace(" ", "_")}'
     got, all_answers, said = give(data, fail, mine)
+    left = lines[0] if lines else []
+    for line in open(mine) if left else []:
+        if left and re.search(left[0], line): left = left[1:]
     for path in (mine, mine + '.calls'):
         if os.path.exists(path): os.remove(path)
     kinds = [kind for kind, _ in all_answers]
-    return (got, kinds) == (status, answers), f'{what}: status {got}, answers {kinds}' + (f', {said!r}' if got else '')
+    return (got, kinds, left) == (status, answers, []), (f'{what}: status {got}, answers {kinds}'
+        + (f', {said!r}' if got else '') + (f', and nothing like {left[0]!r}' if left else ''))
 
 wrong = 0
 with ThreadPoolExecutor(4) as pool:

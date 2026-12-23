@@ -23,6 +23,6 @@ same.covers('decode_[14]', rf'^copy-async h2d d_({PARTS})\b|^finish stream$|^[|>
 # Whoever ports the decode passes takes this out.
 for side in 'cpp', 'rust':
     same.only(side, r'^captured graph', "the graphs of the decode passes only have their mixed sums yet")
-same.covers('verify_[14]|fork', rf'^copy-async h2d d_({PARTS})\b|^(record|finish) ev_fwd_out')
+same.covers('verify_[14]|fork.*', rf'^copy-async h2d d_({PARTS})\b|^(record|finish) ev_fwd_out')
 for name, part in [('seeds', 6 * ROWS + 16), ('pos', 8 * ROWS + 16), ('temps', 10 * ROWS + 16)]:
     same.name('d_sample_' + name, 'd_pass', 4 * part)

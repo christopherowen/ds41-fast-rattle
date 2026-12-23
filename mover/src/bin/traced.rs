@@ -168,6 +168,12 @@ fn entries(source: usize, tokens: usize) -> usize {
     if source == 3 { tokens } else { tokens / 2 }
 }
 
+/// How branches end: one of them wins and keeps so many of its rows, or the slot keeps so many of its own.
+enum Ends {
+    With(u32, u32),
+    Without(u32),
+}
+
 /// All that is ported of the layers for a few rows, and the norm in front of the head. `Layers::run` has them in this
 /// order too.
 fn mix_layers(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, length: usize) -> Result<()> {
@@ -375,7 +381,8 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
             ("verify_1_deep", 8, &[(9, 8)]),
         ] {
             recorder.phase(&format!("{name}{again}"));
-            let rows: Vec<_> = rows.iter().map(|&(slot, count)| (slot, slots.length(slot as usize) as usize, count)).collect();
+            let from = |slot: u32| slots.length(slot as usize) as usize;
+            let rows: Vec<_> = rows.iter().map(|&(slot, count)| (slot, from(slot), count)).collect();
             let work = pages.drafts(&rows);
             slots.save(on, &work)?;
             slots.send(&stream, &work)?;
@@ -414,31 +421,44 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         }
     }
 
+    // Six rows of slot 9, and branches in slots 40 and 41 after so many drafts, with so many tokens.
+    let branch = |slots: &mut Slots, pages: &mut Pages, pass: &mut Pass, given: &[(u32, u32)], ends| -> Result<()> {
+        let base = slots.length(9);
+        let branches: Vec<_> =
+            (40..).zip(given).map(|(slot, &(depth, length))| Branch { slot, depth, length }).collect();
+        let copies = pages.branch(9, base as usize, &branches);
+        let mut rows = vec![(9, base as usize, 6)];
+        rows.extend(branches.iter().map(|one| (one.slot, (base + one.depth + 1) as usize, one.length as usize)));
+        let mut work = pages.drafts(&rows);
+        work.copies = copies;
+        work.parts[1..].iter_mut().for_each(|part| part.same = [0; 4]);
+        slots.split(&stream, 9, base, branches.clone())?;
+        slots.save(on, &work)?;
+        slots.send(&stream, &work)?;
+        pass.send(&stream, &work, &vec![ASKED; rows.len()], slots.branched.as_ref())?;
+        stream.record(&out)?;
+        device.reach(&out)?;
+        match ends {
+            Ends::With(slot, kept) => {
+                slots.join(on, 9, Some(slot), kept)?;
+            }
+            Ends::Without(rows) => {
+                slots.join(on, 9, None, 0)?;
+                slots.cut(on, &Cut { slot: 9, length: base + rows, rows })?;
+            }
+        }
+        pages.cut(9, slots.length(9) as usize);
+        branches.iter().for_each(|one| pages.cut(one.slot, 0));
+        Ok(())
+    };
     recorder.phase("fork");
-    let base = slots.length(9);
-    let branches = vec![Branch { slot: 40, depth: 1, length: 1 }, Branch { slot: 41, depth: 2, length: 1 }];
-    let copies = pages.branch(9, base as usize, &branches);
-    let at = base as usize;
-    let mut work = pages.drafts(&[(9, at, 6), (40, at + 2, 1), (41, at + 3, 1)]);
-    work.copies = copies;
-    for part in &mut work.parts[1..] {
-        part.same = [0; 4];
-    }
-    slots.save(on, &work)?;
-    slots.split(&stream, 9, base, branches)?;
-    slots.send(&stream, &work)?;
-    pass.send(&stream, &work, &[ASKED; 3], slots.branched.as_ref())?;
-    stream.record(&out)?;
-    device.reach(&out)?;
-    slots.join(on, 9, Some(40), 1)?;
-    for (slot, length) in [(9, at + 3), (40, 0), (41, 0)] {
-        pages.cut(slot, length);
-    }
+    branch(&mut slots, &mut pages, &mut pass, &[(1, 1), (2, 1)], Ends::With(40, 1))?;
 
     recorder.phase("checkpoint");
-    slots.keep(&stream, 9, base + 3, 1)?;
+    let length = slots.length(9);
+    slots.keep(&stream, 9, length, 1)?;
     recorder.phase("restore");
-    slots.restore(&stream, 9, base + 3, 1)?;
+    slots.restore(&stream, 9, length, 1)?;
 
     // A request that shares 4,096 tokens with slot 9. Its pages come with its first pass.
     recorder.phase("resume");
@@ -457,6 +477,21 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         slots.show(&stream, source)?;
     }
     stream.finish()?;
+    recorder.phase("image");
+    slots.reset(&stream, 7)?;
+    pages.cut(7, 0);
+    slots.send(&stream, &pages.work(Kind::PromptEnd, &[(7, 0, 1200)]))?;
+    stream.finish()?;
+
+    for (name, branches, ends) in [
+        ("fork_deep", [(1, 3), (2, 1)].as_slice(), Ends::With(40, 2)),
+        ("fork_whole", &[(0, 3), (4, 1)], Ends::With(40, 3)),
+        ("fork_second", &[(1, 1), (3, 1)], Ends::With(41, 1)),
+        ("fork_nothing", &[(2, 2)], Ends::Without(2)),
+    ] {
+        recorder.phase(name);
+        branch(&mut slots, &mut pages, &mut pass, branches, ends)?;
+    }
     recorder.phase("end");
     stream.finish()
 }

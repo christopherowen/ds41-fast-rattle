@@ -108,7 +108,8 @@ impl Slots {
             from,
             rows as u32,
         )?;
-        let (unsure, carry, at) = (&mut self.unsure, slot * CARRY..(slot + 1) * CARRY, slot * HALVED..(slot + 1) * HALVED);
+        let unsure = &mut self.unsure;
+        let (carry, at) = (slot * CARRY..(slot + 1) * CARRY, slot * HALVED..(slot + 1) * HALVED);
         stream.copy(stream.write(&mut unsure.carry, carry.clone())?, stream.read(&self.carry, carry.clone())?)?;
         stream.copy(stream.write(&mut unsure.carry_weight, carry.clone())?, stream.read(&self.carry_weight, carry)?)?;
         stream.copy(stream.write(&mut unsure.carry_at, at.clone())?, stream.read(&self.carry_at, at)?)?;
@@ -299,7 +300,8 @@ impl Slots {
             let (from, own) = (all.base + one.depth + 1, &self.known[winner as usize]);
             check!(
                 (1..=one.length).contains(&kept) && own.from == from && kept as usize <= own.rows,
-                "{kept} tokens of slot {winner} stay from {from} on, and its last pass had {} from {}", own.rows, own.from
+                "{kept} tokens of slot {winner} stay from {from} on, and its last pass had {} from {}",
+                own.rows, own.from
             );
             let (row, first) = (own.row as u32, &self.known[to]);
             let before = one.depth + 1;
