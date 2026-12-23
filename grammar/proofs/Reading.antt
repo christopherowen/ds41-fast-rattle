@@ -407,7 +407,7 @@ mod _ (nodes : List Node) where
       go none _ = (λ never. absurd never, λ never. absurd never)
       go (some list) is = after-item-means stack which list count c rest is
 
-  after-means : (good : GoodNodes nodes) (stack : List Open) (most c : ℕ) (rest : List ℕ)
+  pub after-means : (good : GoodNodes nodes) (stack : List Open) (most c : ℕ) (rest : List ℕ)
       → Goes nodes (step_after nodes stack most c) rest ↔ Means nodes (reverse stack) Place.After most (c ∷ rest)
   after-means good stack most c rest =
       with-spaces stack Place.After most c rest
@@ -538,7 +538,7 @@ mod _ (nodes : List Node) where
               )
           open_names (name ∷ names) = (λ it. (refl, it), λ it. it.1)
 
-  next-means : (good : GoodNodes nodes) (stack : List Open) (which : ℕ) (object : Object) (used : Used) (most c : ℕ) (rest : List ℕ)
+  pub next-means : (good : GoodNodes nodes) (stack : List Open) (which : ℕ) (object : Object) (used : Used) (most c : ℕ) (rest : List ℕ)
       → (look nodes which).object ≡ some object
       → Goes nodes (step_next nodes stack which object used most c) rest ↔ Means nodes (reverse stack) (Place.Next which used) most (c ∷ rest)
   next-means good stack which object used most c rest is =
@@ -562,7 +562,7 @@ mod _ (nodes : List Node) where
         λ it. absurd (grind_qf only (quoted, member-quote (Value nodes (11 - length (reverse stack))) object.names object.others used _ c rest it))
       )
 
-  object-means : (good : GoodNodes nodes) (stack : List Open) (which : ℕ) (object : Object) (most c : ℕ) (rest : List ℕ)
+  pub object-means : (good : GoodNodes nodes) (stack : List Open) (which : ℕ) (object : Object) (most c : ℕ) (rest : List ℕ)
       → (look nodes which).object ≡ some object
       → Goes nodes (step_object nodes stack which object most c) rest ↔ Means nodes (reverse stack) (Place.Object which) most (c ∷ rest)
   object-means good stack which object most c rest is =
@@ -610,7 +610,7 @@ mod _ (nodes : List Node) where
         ]
       )
 
-  colon-means : (stack : List Open) (which : ℕ) (used : Used) (value most c : ℕ) (rest : List ℕ) (object : Object)
+  pub colon-means : (stack : List Open) (which : ℕ) (used : Used) (value most c : ℕ) (rest : List ℕ) (object : Object)
       → (look nodes which).object ≡ some object
       → Goes nodes (step_colon stack which used value most c) rest
         ↔ Means nodes (reverse stack) (Place.Colon which used value) most (c ∷ rest)

@@ -27,6 +27,12 @@ from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
+-- `like` is right for what is typed.
+abbrev pub FineLike : List Name → List ℕ → Option Like → Type 0
+FineLike names typed none = Unknown names typed
+FineLike names typed (some like) =
+    (name : Name) × (get_elem? names like.name ≡ some name) × (like.at ≤ length name.name) × (take like.at name.name ≡ typed)
+
 mod _ (nodes : List Node) (good : GoodNodes nodes) (stack : List Open) (which : ℕ) (object : Object)
     (is : (look nodes which).object ≡ some object) (used : Used) where
   abbrev pub room : ℕ
@@ -159,16 +165,8 @@ mod _ (nodes : List Node) (good : GoodNodes nodes) (stack : List Open) (which : 
   add typed c = typed ++ [ c ]
 
   mod _ (other : ℕ) (others : object.others ≡ some other) (fine : GoodNames (some other) names) where
-    -- What is known of the name of the list that begins like this one.
-    abbrev pub FineLike : Option Like → Type 0
-    FineLike none = Unit {0}
-    FineLike (some like) = (name : Name) × (get_elem? names like.name ≡ some name) × (like.at ≤ length name.name)
-
-    -- `like` is right for what is typed.
     abbrev pub Right : List ℕ → Option Like → Type 0
-    Right typed none = Unknown names typed
-    Right typed (some like) =
-        (name : Name) × (get_elem? names like.name ≡ some name) × (like.at ≤ length name.name) × (take like.at name.name ≡ typed)
+    Right = FineLike names
 
     grow-is : (typed : List ℕ) (like : Option Like) (c : ℕ) → Right typed like → Right (typed ++ [ c ]) (grow names like c)
     grow-is typed none c nobody = λ i name more there same. nobody i name (c ∷ more) there (same ∙ append_assoc typed [ c ] more)
