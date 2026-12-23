@@ -12,7 +12,6 @@ use crate::{files, net_of, shown, tell, usual, CARDS, MESSAGE, PIPES};
 use desk::Hall;
 use door::{Asked, Door};
 use drive::{Drive, Fault, Next};
-use gauges::Front;
 use links::clock::{self, SECOND};
 use links::star::Links;
 use links::wait::{ready, Interest, READABLE};
@@ -253,7 +252,6 @@ fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> Option<
 {
     let (mut guide, mut drive, mut door) = (guide, drive, door);
     // The door doesn't count its requests yet.
-    let front = Front::new();
     // Whether an order is on its way, since when, whether there is nothing to do, and when the engine ends.
     let (mut out, mut began, mut rests, mut end) = (false, 0, false, None);
     loop {
@@ -265,7 +263,7 @@ fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> Option<
                     door.entered(key, id, now);
                 }
                 Asked::Cancel { id } => drive.cancel(id),
-                Asked::Page { key } => door.page(key, gauges::page(&shown::engine(&drive, settings), &front), now),
+                Asked::Page { key } => door.page(key, gauges::page(&shown::engine(&drive, settings), door.front()), now),
             }
         }
         if !out {

@@ -2,5 +2,9 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
     name = "gauges",
-    deps = ["@rattle//library/std"],
+    deps = [
+        "//decimal",
+        "//http",
+        "@rattle//library/std",
+    ],
 )

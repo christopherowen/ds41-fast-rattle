@@ -1,0 +1,462 @@
+-- A request is known exactly as long as its connection waits for the engine.
+
+from Prim.Native.Nat use suc, ℕ, ◌≤◌
+from Rattle.desk.specs.State use Spot, rising
+from Rattle.desk.specs.Step use
+    IsKnown, each_tally, find, gone_tally, is_ask, moved, read_ones, share_all, share_gets, share_one, share_outcome,
+    share_tally, spot_after, tick_all, tick_one, tick_outcome, tick_tally, told, told_tally, without, works_after
+from Rattle.desk.specs.Tally use
+    all_but, asked_at, asks_for, awaited, begins, ends, goes, is_known, with_token
+from Rattle.desk.types use tally-Run as Run, tally-Tally as Tally
+from Rattle.drive.types use request-News as News
+from Rattle.gauges.types use Outcome
+from Rattle.http.specs use finished, run
+from Rattle.http.types use Request as Asked, Why
+from Rattle.pace.types use stream-Sent as Sent
+from Rattle.seat.specs use
+    Ask, Came, Enter, Look, Moment, News as Heard, Pictures, Place as Seated, Request, Say, Tick, Took,
+    drafted, requested, step, works
+from Rattle.seat.specs.Line use Flow
+from Rattle.seat.specs.Meaning use true_or_not
+from Rattle.seat.types use Asks, Ends, Limits, Looks, Open, Reads, Runs, Stage, Whole
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond
+from native.Bool use eqb
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- ## The requests that are known
+
+known-more : (one : ℕ) (runs : List Run) (last : Run)
+    → is_known one (runs ++ (last ∷ [])) ≡ is_known one runs || eqb last.number one
+known-more one [] last = grind
+known-more one (run ∷ rest) last = grind only (known-more one rest last)
+
+known-tokens : (one number : ℕ) (runs : List Run) → is_known one (with_token number runs) ≡ is_known one runs
+known-tokens _ _ [] = refl
+known-tokens one number (_ ∷ rest) = grind only (known-tokens one number rest)
+
+known-others : (one number : ℕ) (runs : List Run)
+    → is_known one (all_but number runs) ≡ is_known one runs && not (eqb number one)
+known-others _ _ [] = refl
+known-others one number (run ∷ rest) = by (true_or_not (eqb run.number number)) (known-others one number rest)
+  where
+    by : (eqb run.number number ≡ true) ⊎ (eqb run.number number ≡ false)
+        → is_known one (all_but number rest) ≡ is_known one rest && not (eqb number one)
+        → is_known one (all_but number (run ∷ rest)) ≡ is_known one (run ∷ rest) && not (eqb number one)
+    by (inl here) more = grind only (here, more)
+    by (inr other) more = grind only (other, more)
+
+known-nobody : (one number : ℕ) (runs : List Run) → asked_at number runs ≡ None
+    → is_known one runs ≡ is_known one runs && not (eqb number one)
+known-nobody _ _ [] _ = refl
+known-nobody one number (run ∷ rest) none =
+    by (true_or_not (eqb run.number number)) (known-nobody one number rest)
+  where
+    by : (eqb run.number number ≡ true) ⊎ (eqb run.number number ≡ false)
+        → (asked_at number rest ≡ None → is_known one rest ≡ is_known one rest && not (eqb number one))
+        → is_known one (run ∷ rest) ≡ is_known one (run ∷ rest) && not (eqb number one)
+    by (inl here) _ = absurd (grind only (here, none))
+    by (inr other) more = grind only (other, more (grind only (other, none)))
+
+known-ends : (one number : ℕ) (outcome : Outcome) (now : ℕ) (tally : Tally)
+    → is_known one (ends number outcome now tally).runs ≡ is_known one tally.runs && not (eqb number one)
+known-ends one number outcome now tally = by (asked_at number tally.runs) refl
+  where
+    by : (since : Option ℕ) → asked_at number tally.runs ≡ since
+        → is_known one (ends number outcome now tally).runs ≡ is_known one tally.runs && not (eqb number one)
+    by None none = grind only (none, known-nobody one number tally.runs none)
+    by (Some since) some = grind only (some, known-others one number tally.runs)
+
+known-begins : (one number now : ℕ) (tally : Tally)
+    → is_known one (begins number now tally).runs ≡ is_known one tally.runs
+known-begins one number now tally = by (awaited number tally.runs) refl
+  where
+    by : (since : Option ℕ) → awaited number tally.runs ≡ since
+        → is_known one (begins number now tally).runs ≡ is_known one tally.runs
+    by None none = grind only none
+    by (Some since) some = grind only (some, known-tokens one number tally.runs)
+
+-- What a request does to the others, and to itself.
+pub known-goes : (one number : ℕ) (asks gets waits : Bool) (outcome : Outcome) (now : ℕ) (tally : Tally)
+    → is_known one (goes number asks gets waits outcome now tally).runs
+      ≡ cond (eqb number one) (waits && (is_known one tally.runs || asks)) (is_known one tally.runs)
+known-goes one number asks gets waits outcome now tally = after waits
+  where
+    asked : Tally
+    asked = cond asks (asks_for number now tally) tally
+    begun : Tally
+    begun = cond gets (begins number now asked) asked
+    first : (asks : Bool) → is_known one (cond asks (asks_for number now tally) tally).runs
+        ≡ is_known one tally.runs || (asks && eqb number one)
+    first true = grind only (known-more one tally.runs (record { number = number; since = now; begun = false; }))
+    first false = grind
+    second : (gets : Bool) → is_known one (cond gets (begins number now asked) asked).runs ≡ is_known one asked.runs
+    second true = known-begins one number now asked
+    second false = refl
+    after : (waits : Bool) → is_known one (cond waits begun (ends number outcome now begun)).runs
+        ≡ cond (eqb number one) (waits && (is_known one tally.runs || asks)) (is_known one tally.runs)
+    after true = grind only (first asks, second gets)
+    after false = grind only (first asks, second gets, known-ends one number outcome now begun)
+
+-- ## Who waits
+
+find-low : (one from next : ℕ) (spots : List Spot) → suc one ≤ from → rising from next spots ≡ true
+    → find one spots ≡ None
+find-low _ _ _ [] _ _ = refl
+find-low one from next (spot ∷ rest) less is =
+    let more = find-low one (suc spot.number) next rest (grind only (less, is)) (grind only is) in
+    grind only (less, is, more)
+
+-- Nobody but `Ask` lets a connection wait for the engine.
+works-kept : (vocabulary : Vocabulary) (limits : Limits) (stage : Stage) (line : Flow) (until : ℕ) (event : Moment)
+    → works_after (step vocabulary limits (record { stage = stage; line = line; until = until; }) event).0 ≡ true
+    → works stage || is_ask event ≡ true
+works-kept _ _ (Asks _) _ _ _ _ = refl
+works-kept _ _ (Runs _ _) _ _ _ _ = refl
+works-kept _ _ (Reads _ _) _ _ (Ask _) _ = refl
+works-kept _ _ (Whole _) _ _ (Ask _) _ = refl
+works-kept _ _ Open _ _ (Ask _) _ = refl
+works-kept _ _ (Looks _) _ _ (Ask _) _ = refl
+works-kept _ _ Ends _ _ (Ask _) _ = refl
+works-kept vocabulary limits (Reads reader told) line until (Came bytes now) is =
+    by (finished (run reader bytes)) refl
+  where
+    by : (all : Result Asked Why) → finished (run reader bytes) ≡ all → works (Reads reader told) || false ≡ true
+    by (Ok request) all = absurd (grind only (all, is))
+    by (Err why) all = absurd (grind only (all, is))
+works-kept vocabulary limits (Whole request) line until (Came bytes now) is = grind (is)
+works-kept vocabulary limits Open line until (Came bytes now) is = grind (is)
+works-kept vocabulary limits (Looks before) line until (Came bytes now) is = grind (is)
+works-kept vocabulary limits Ends line until (Came bytes now) is = grind (is)
+works-kept vocabulary limits (Reads reader told) line until (Took count now) is = grind (is)
+works-kept vocabulary limits (Whole request) line until (Took count now) is = grind (is)
+works-kept vocabulary limits Open line until (Took count now) is = grind (is)
+works-kept vocabulary limits (Looks before) line until (Took count now) is = grind (is)
+works-kept vocabulary limits Ends line until (Took count now) is = grind (is)
+works-kept vocabulary limits (Reads reader told) line until (Tick now) is = grind (is)
+works-kept vocabulary limits (Whole request) line until (Tick now) is = grind (is)
+works-kept vocabulary limits Open line until (Tick now) is = grind (is)
+works-kept vocabulary limits (Looks before) line until (Tick now) is = grind (is)
+works-kept vocabulary limits Ends line until (Tick now) is = grind (is)
+works-kept vocabulary limits (Reads reader told) line until Request is = grind (is)
+works-kept vocabulary limits (Whole request) line until Request is = grind (is)
+works-kept vocabulary limits Open line until Request is = grind (is)
+works-kept vocabulary limits (Looks before) line until Request is = grind (is)
+works-kept vocabulary limits Ends line until Request is = grind (is)
+works-kept vocabulary limits (Reads reader told) line until Pictures is = grind (is)
+works-kept vocabulary limits (Whole request) line until Pictures is = grind (is)
+works-kept vocabulary limits Open line until Pictures is = grind (is)
+works-kept vocabulary limits (Looks before) line until Pictures is = grind (is)
+works-kept vocabulary limits Ends line until Pictures is = grind (is)
+works-kept vocabulary limits (Reads reader told) line until (Look draft) is = grind (is)
+works-kept vocabulary limits (Whole request) line until (Look draft) is = grind (is)
+works-kept vocabulary limits Open line until (Look draft) is = grind (is)
+works-kept vocabulary limits (Looks before) line until (Look draft) is = grind (is)
+works-kept vocabulary limits Ends line until (Look draft) is = grind (is)
+works-kept vocabulary limits (Reads reader told) line until (Say answer now) is = grind (is)
+works-kept vocabulary limits (Whole request) line until (Say answer now) is = grind (is)
+works-kept vocabulary limits Open line until (Say answer now) is = grind (is)
+works-kept vocabulary limits (Looks before) line until (Say answer now) is = grind (is)
+works-kept vocabulary limits Ends line until (Say answer now) is = grind (is)
+works-kept vocabulary limits (Reads reader told) line until (Enter id now) is = grind (is)
+works-kept vocabulary limits (Whole request) line until (Enter id now) is = grind (is)
+works-kept vocabulary limits Open line until (Enter id now) is = grind (is)
+works-kept vocabulary limits (Looks before) line until (Enter id now) is = grind (is)
+works-kept vocabulary limits Ends line until (Enter id now) is = grind (is)
+works-kept vocabulary limits (Reads reader told) line until (Heard tokens _ cached now) is = grind (is)
+works-kept vocabulary limits (Whole request) line until (Heard tokens _ cached now) is = grind (is)
+works-kept vocabulary limits Open line until (Heard tokens _ cached now) is = grind (is)
+works-kept vocabulary limits (Looks before) line until (Heard tokens _ cached now) is = grind (is)
+works-kept vocabulary limits Ends line until (Heard tokens _ cached now) is = grind (is)
+
+abbrev after_in : (to : Seated → Option Seated × Option ℕ) → Option Seated → Bool
+after_in _ None = false
+after_in to (Some place) = works_after (to place).0
+
+waits-told : (vocabulary : Vocabulary) (limits : Limits) (number : ℕ) (event : Moment) (one from next : ℕ)
+    → (spots : List Spot) → rising from next spots ≡ true
+    → works_after (find one (told vocabulary limits number event spots).0)
+      ≡ cond (eqb number one) (after_in (λ place. step vocabulary limits place event) (find number spots))
+        (works_after (find one spots))
+waits-told _ _ _ _ _ _ _ [] _ = grind
+waits-told vocabulary limits number event one from next (spot ∷ rest) is =
+    by (true_or_not (eqb spot.number number)) (step vocabulary limits spot.place event).0 refl
+      (waits-told vocabulary limits number event one (suc spot.number) next rest (grind only is))
+  where
+    to : Seated → Option Seated × Option ℕ
+    to place = step vocabulary limits place event
+    by : (eqb spot.number number ≡ true) ⊎ (eqb spot.number number ≡ false)
+        → (after : Option Seated) → (step vocabulary limits spot.place event).0 ≡ after
+        → works_after (find one (told vocabulary limits number event rest).0)
+          ≡ cond (eqb number one) (after_in to (find number rest)) (works_after (find one rest))
+        → works_after (find one (told vocabulary limits number event (spot ∷ rest)).0)
+          ≡ cond (eqb number one) (after_in to (find number (spot ∷ rest))) (works_after (find one (spot ∷ rest)))
+    by (inl here) None none _ =
+        let low = find-low spot.number (suc spot.number) next rest (grind only) (grind only is) in
+        grind (here, none, low)
+    by (inl here) (Some place) some _ = grind (here, some)
+    by (inr other) _ _ more = grind (other, more)
+
+pub told-known : (vocabulary : Vocabulary) (limits : Limits) (number : ℕ) (event : Moment) (now next : ℕ)
+    → (spots : List Spot) (tally : Tally) → rising 0 next spots ≡ true → IsKnown tally.runs spots
+    → IsKnown (told_tally vocabulary limits number event now spots tally).runs
+        (told vocabulary limits number event spots).0
+told-known vocabulary limits number event now next spots tally rises known one = by (find number spots) refl
+  where
+    waits : works_after (find one (told vocabulary limits number event spots).0)
+        ≡ cond (eqb number one) (after_in (λ place. step vocabulary limits place event) (find number spots))
+          (works_after (find one spots))
+    waits = waits-told vocabulary limits number event one 0 next spots rises
+    by : (place : Option Seated) → find number spots ≡ place
+        → is_known one (told_tally vocabulary limits number event now spots tally).runs
+          ≡ works_after (find one (told vocabulary limits number event spots).0)
+    by None none = grind (none, waits, known one, known number)
+    by (Some place) some =
+        let after = works_after (step vocabulary limits place event).0 in
+        let goes = known-goes one number (is_ask event) false after Outcome.Failed now tally in
+        turn (true_or_not after) goes
+      where
+        turn : (works_after (step vocabulary limits place event).0 ≡ true)
+              ⊎ (works_after (step vocabulary limits place event).0 ≡ false)
+            → is_known one
+                (goes number (is_ask event) false (works_after (step vocabulary limits place event).0) Outcome.Failed
+                  now tally).runs
+              ≡ cond (eqb number one)
+                  (works_after (step vocabulary limits place event).0 && (is_known one tally.runs || is_ask event))
+                  (is_known one tally.runs)
+            → is_known one (told_tally vocabulary limits number event now spots tally).runs
+              ≡ works_after (find one (told vocabulary limits number event spots).0)
+        turn (inl still) goes =
+            let kept = works-kept vocabulary limits place.stage place.line place.until event still in
+            grind (some, waits, known one, known number, goes, still, kept)
+        turn (inr over) goes = grind (some, waits, known one, known number, goes, over)
+
+-- ## All of them at once
+
+abbrev all_to : (to : Seated → Option Seated × Option ℕ) → List Spot → List Spot
+all_to _ [] = []
+all_to to (spot ∷ rest) = spot_after spot.number (to spot.place).0 ++ all_to to rest
+
+waits-all : (to : Seated → Option Seated × Option ℕ) (one from next : ℕ) (spots : List Spot)
+    → rising from next spots ≡ true → works_after (find one (all_to to spots)) ≡ after_in to (find one spots)
+waits-all _ _ _ _ [] _ = refl
+waits-all to one from next (spot ∷ rest) is =
+    by (true_or_not (eqb spot.number one)) (to spot.place).0 refl
+      (waits-all to one (suc spot.number) next rest (grind only is))
+  where
+    by : (eqb spot.number one ≡ true) ⊎ (eqb spot.number one ≡ false)
+        → (after : Option Seated) → (to spot.place).0 ≡ after
+        → works_after (find one (all_to to rest)) ≡ after_in to (find one rest)
+        → works_after (find one (all_to to (spot ∷ rest))) ≡ after_in to (find one (spot ∷ rest))
+    by (inl here) None none more =
+        let low = find-low spot.number (suc spot.number) next rest (grind only) (grind only is) in
+        grind (here, none, low, more)
+    by (inl here) (Some place) some _ = grind (here, some)
+    by (inr other) None none more = grind (other, none, more)
+    by (inr other) (Some place) some more = grind (other, some, more)
+
+abbrev known_after : (to : Seated → Option Seated × Option ℕ) → (known : Bool) → Option Seated → Bool
+known_after _ known None = known
+known_after to known (Some place) = works_after (to place).0 && known
+
+known-all : (to : Seated → Option Seated × Option ℕ) (gets : Seated → Bool) (outcome : Seated → Outcome) (now : ℕ)
+    → (one from next : ℕ) (spots : List Spot) (tally : Tally) → rising from next spots ≡ true
+    → is_known one (each_tally to gets outcome now spots tally).runs
+      ≡ known_after to (is_known one tally.runs) (find one spots)
+known-all _ _ _ _ _ _ _ [] _ _ = refl
+known-all to gets outcome now one from next (spot ∷ rest) tally is =
+    by (true_or_not (eqb spot.number one))
+      (known-all to gets outcome now one (suc spot.number) next rest after (grind only is))
+      (known-goes one spot.number false (gets spot.place) (works_after (to spot.place).0) (outcome spot.place) now
+        tally)
+  where
+    after : Tally
+    after = goes spot.number false (gets spot.place) (works_after (to spot.place).0) (outcome spot.place) now tally
+    by : (eqb spot.number one ≡ true) ⊎ (eqb spot.number one ≡ false)
+        → is_known one (each_tally to gets outcome now rest after).runs
+          ≡ known_after to (is_known one after.runs) (find one rest)
+        → is_known one after.runs
+          ≡ cond (eqb spot.number one) (works_after (to spot.place).0 && (is_known one tally.runs || false))
+            (is_known one tally.runs)
+        → is_known one (each_tally to gets outcome now rest after).runs
+          ≡ known_after to (is_known one tally.runs) (find one (spot ∷ rest))
+    by (inl here) more first =
+        let low = find-low spot.number (suc spot.number) next rest (grind only) (grind only is) in
+        grind (here, more, first, low)
+    by (inr other) more first = grind (other, more, first)
+
+all-known : (to : Seated → Option Seated × Option ℕ) (gets : Seated → Bool) (outcome : Seated → Outcome)
+    → (now next : ℕ) (spots : List Spot) (tally : Tally)
+    → ((place : Seated) → works_after (to place).0 ≡ true → works place.stage ≡ true)
+    → rising 0 next spots ≡ true → IsKnown tally.runs spots
+    → IsKnown (each_tally to gets outcome now spots tally).runs (all_to to spots)
+all-known to gets outcome now next spots tally kept rises known one =
+    by (find one spots) refl (known-all to gets outcome now one 0 next spots tally rises)
+      (waits-all to one 0 next spots rises) (known one)
+  where
+    by : (place : Option Seated) → find one spots ≡ place
+        → is_known one (each_tally to gets outcome now spots tally).runs
+          ≡ known_after to (is_known one tally.runs) (find one spots)
+        → works_after (find one (all_to to spots)) ≡ after_in to (find one spots)
+        → is_known one tally.runs ≡ works_after (find one spots)
+        → is_known one (each_tally to gets outcome now spots tally).runs ≡ works_after (find one (all_to to spots))
+    by None none all waits is = grind (none, all, waits, is)
+    by (Some place) some all waits is = elim (true_or_not (works_after (to place).0)) [
+      | inl still ↦ grind (some, all, waits, is, still, kept place still)
+      | inr over ↦ grind (some, all, waits, is, over)
+    ]
+
+share-kept : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (sent : List Sent) (news : List News)
+    → (stage : Stage) (line : Flow) (until : ℕ)
+    → works_after
+        (share_one vocabulary limits now sent news (record { stage = stage; line = line; until = until; })).0 ≡ true
+    → works stage ≡ true
+share-kept _ _ _ _ _ (Reads _ _) _ _ is = is
+share-kept _ _ _ _ _ (Whole _) _ _ is = is
+share-kept _ _ _ _ _ Open _ _ is = is
+share-kept _ _ _ _ _ (Looks _) _ _ is = is
+share-kept _ _ _ _ _ (Asks _) _ _ _ = refl
+share-kept _ _ _ _ _ (Runs _ _) _ _ _ = refl
+share-kept _ _ _ _ _ Ends _ _ is = is
+
+share-to : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (sent : List Sent) (news : List News)
+    → (spots : List Spot) → all_to (share_one vocabulary limits now sent news) spots
+      ≡ (share_all vocabulary limits now sent news spots).0
+share-to _ _ _ _ _ [] = refl
+share-to vocabulary limits now sent news (_ ∷ rest) = grind only (share-to vocabulary limits now sent news rest)
+
+pub share-known : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (sent : List Sent) (news : List News)
+    → (next : ℕ) (spots : List Spot) (tally : Tally) → rising 0 next spots ≡ true → IsKnown tally.runs spots
+    → IsKnown (share_tally vocabulary limits now sent news spots tally).runs
+        (share_all vocabulary limits now sent news spots).0
+share-known vocabulary limits now sent news next spots tally rises known =
+    subst (λ all. IsKnown (share_tally vocabulary limits now sent news spots tally).runs all)
+      (share-to vocabulary limits now sent news spots)
+      (all-known (share_one vocabulary limits now sent news) (share_gets sent) (share_outcome limits news) now next
+        spots tally (λ place. share-kept vocabulary limits now sent news place.stage place.line place.until) rises
+        known)
+
+tick-to : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (spots : List Spot)
+    → all_to (tick_one vocabulary limits now) spots ≡ (tick_all vocabulary limits now spots).0
+tick-to _ _ _ [] = refl
+tick-to vocabulary limits now (_ ∷ rest) = grind only (tick-to vocabulary limits now rest)
+
+tick-kept : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (place : Seated)
+    → works_after (tick_one vocabulary limits now place).0 ≡ true → works place.stage ≡ true
+tick-kept vocabulary limits now place is =
+    grind (works-kept vocabulary limits place.stage place.line place.until (Tick now) is)
+
+pub tick-known : (vocabulary : Vocabulary) (limits : Limits) (now next : ℕ) (spots : List Spot) (tally : Tally)
+    → rising 0 next spots ≡ true → IsKnown tally.runs spots
+    → IsKnown (tick_tally vocabulary limits now spots tally).runs (tick_all vocabulary limits now spots).0
+tick-known vocabulary limits now next spots tally rises known =
+    subst (λ all. IsKnown (tick_tally vocabulary limits now spots tally).runs all)
+      (tick-to vocabulary limits now spots)
+      (all-known (tick_one vocabulary limits now) (λ _. false) (tick_outcome now) now next spots tally
+        (tick-kept vocabulary limits now) rises known)
+
+-- ## Who comes and goes
+
+waits-without : (number one from next : ℕ) (spots : List Spot) → rising from next spots ≡ true
+    → works_after (find one (without number spots).0) ≡ works_after (find one spots) && not (eqb number one)
+waits-without _ _ _ _ [] _ = refl
+waits-without number one from next (spot ∷ rest) is =
+    by (true_or_not (eqb spot.number number))
+      (waits-without number one (suc spot.number) next rest (grind only is))
+  where
+    by : (eqb spot.number number ≡ true) ⊎ (eqb spot.number number ≡ false)
+        → works_after (find one (without number rest).0) ≡ works_after (find one rest) && not (eqb number one)
+        → works_after (find one (without number (spot ∷ rest)).0)
+          ≡ works_after (find one (spot ∷ rest)) && not (eqb number one)
+    by (inl here) _ =
+        let low = find-low spot.number (suc spot.number) next rest (grind only) (grind only is) in
+        grind (here, low)
+    by (inr other) more = grind (other, more)
+
+pub gone-known : (number now next : ℕ) (spots : List Spot) (tally : Tally) → rising 0 next spots ≡ true
+    → IsKnown tally.runs spots → IsKnown (gone_tally number now spots tally).runs (without number spots).0
+gone-known number now next spots tally rises known one =
+    by (find number spots) refl (waits-without number one 0 next spots rises)
+      (known-ends one number Outcome.Cancelled now tally) (known one)
+  where
+    by : (place : Option Seated) → find number spots ≡ place
+        → works_after (find one (without number spots).0) ≡ works_after (find one spots) && not (eqb number one)
+        → is_known one (ends number Outcome.Cancelled now tally).runs
+          ≡ is_known one tally.runs && not (eqb number one)
+        → is_known one tally.runs ≡ works_after (find one spots)
+        → is_known one (gone_tally number now spots tally).runs ≡ works_after (find one (without number spots).0)
+    by None none waits _ is = grind (none, waits, is)
+    by (Some _) some waits ends is = grind (some, waits, ends, is)
+
+waits-reading : (one from next : ℕ) (spots : List Spot) → rising from next spots ≡ true
+    → works_after (find one (read_ones spots).0) ≡ works_after (find one spots)
+waits-reading _ _ _ [] _ = refl
+waits-reading one from next (spot ∷ rest) is =
+    by spot.place.stage refl (true_or_not (eqb spot.number one))
+      (waits-reading one (suc spot.number) next rest (grind only is))
+  where
+    low : find spot.number rest ≡ None
+    low = find-low spot.number (suc spot.number) next rest (grind only) (grind only is)
+    by : (stage : Stage) → spot.place.stage ≡ stage
+        → (eqb spot.number one ≡ true) ⊎ (eqb spot.number one ≡ false)
+        → works_after (find one (read_ones rest).0) ≡ works_after (find one rest)
+        → works_after (find one (read_ones (spot ∷ rest)).0) ≡ works_after (find one (spot ∷ rest))
+    by (Reads _ _) stage (inl here) more = grind (stage, here, more, low)
+    by (Reads _ _) stage (inr other) more = grind (stage, other, more)
+    by (Whole _) stage _ more = grind (stage, more)
+    by Open stage _ more = grind (stage, more)
+    by (Looks _) stage _ more = grind (stage, more)
+    by (Asks _) stage _ more = grind (stage, more)
+    by (Runs _ _) stage _ more = grind (stage, more)
+    by Ends stage _ more = grind (stage, more)
+
+pub reading-known : (runs : List Run) (next : ℕ) (spots : List Spot) → rising 0 next spots ≡ true
+    → IsKnown runs spots → IsKnown runs (read_ones spots).0
+reading-known runs next spots rises known one = grind (known one, waits-reading one 0 next spots rises)
+
+waits-more : (one : ℕ) (spots : List Spot) (last : Spot) → works last.place.stage ≡ false
+    → works_after (find one (spots ++ (last ∷ []))) ≡ works_after (find one spots)
+waits-more one [] last idle = grind only idle
+waits-more one (spot ∷ rest) last idle = grind (waits-more one rest last idle)
+
+pub come-known : (runs : List Run) (spots : List Spot) (last : Spot) → works last.place.stage ≡ false
+    → IsKnown runs spots → IsKnown runs (spots ++ (last ∷ []))
+come-known runs spots last idle known one = grind only (known one, waits-more one spots last idle)
+
+waits-moved : (one number : ℕ) (to : Seated → Seated) (spots : List Spot)
+    → ((place : Seated) → works (to place).stage ≡ works place.stage)
+    → works_after (find one (moved number to spots)) ≡ works_after (find one spots)
+waits-moved _ _ _ [] _ = refl
+waits-moved one number to (spot ∷ rest) same = grind (same spot.place, waits-moved one number to rest same)
+
+pub moved-known : (number : ℕ) (to : Seated → Seated) (runs : List Run) (spots : List Spot)
+    → ((place : Seated) → works (to place).stage ≡ works place.stage) → IsKnown runs spots
+    → IsKnown runs (moved number to spots)
+moved-known number to runs spots same known one = grind only (known one, waits-moved one number to spots same)
+
+pub requested-works : (place : Seated) → works (requested place).0.stage ≡ works place.stage
+requested-works place = by place.stage
+  where
+    by : (stage : Stage) → works (requested (record place { stage = stage; })).0.stage ≡ works stage
+    by (Whole _) = refl
+    by (Reads _ _) = refl
+    by Open = refl
+    by (Looks _) = refl
+    by (Asks _) = refl
+    by (Runs _ _) = refl
+    by Ends = refl
+
+pub drafted-works : (place : Seated) → works (drafted place).0.stage ≡ works place.stage
+drafted-works place = by place.stage
+  where
+    by : (stage : Stage) → works (drafted (record place { stage = stage; })).0.stage ≡ works stage
+    by (Whole _) = refl
+    by (Reads _ _) = refl
+    by Open = refl
+    by (Looks _) = refl
+    by (Asks _) = refl
+    by (Runs _ _) = refl
+    by Ends = refl

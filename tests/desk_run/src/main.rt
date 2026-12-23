@@ -108,7 +108,7 @@ fn one(game: &mut Game, what: u32, input: &[u8], at: &mut usize) {
             }
             game.desk.news(news.as_slice(), now);
         }
-        6 => game.desk.closed(next(input, at) as u64),
+        6 => game.desk.closed(next(input, at) as u64, now),
         7 => {
             let key = next(input, at) as usize;
             if key > 0 && key <= game.clients.len() {

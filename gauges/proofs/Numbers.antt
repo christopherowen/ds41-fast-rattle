@@ -1,31 +1,18 @@
 -- Numbers in decimal, and that a reader gets them back.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.Decimal use digit, digits_within, of_natural
-from Rattle.gauges.specs use digits, fraction, number, parts, power, rounded, value
+from Rattle.decimal.specs use last_digits, six_places
+from Rattle.gauges.specs use fraction, number, value
 from RattleGenerated.Prelude use cond
-from native.Bool use eqb, ltb
-from native.Nat use
-    add-mul, add-mul-div_left, add-mul-mod_self_left, div-eq_of_lt, mod-add-div, mod-eq_of_lt, mul-add, mul_assoc
-from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from native.Bool use ltb
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, ◌∙◌, ◌≡◌
 
-digits-enough : (a b n : ℕ) → n ≤ a → n ≤ b → digits_within a n ≡ digits_within b n
-digits-enough zero zero _ _ _ = refl
-digits-enough zero (suc b) n none _ = grind only (none)
-digits-enough (suc a) zero n _ none = grind only (none)
-digits-enough (suc a) (suc b) n fits also =
-    ap (λ front. cond (ltb n 10) [] front
-        ++ [ digit (n % 10) ]) (digits-enough a b (n / 10) (omega only fits) (omega only also))
-
-pub natural-more : (n : ℕ) → 10 ≤ n → of_natural n ≡ of_natural (n / 10) ++ [ digit (n % 10) ]
-natural-more zero never = absurd (omega only never)
-natural-more (suc n) large = grind only (large, digits-enough n (suc n / 10) (suc n / 10) (omega only) (omega only))
-
-pub natural-one : (n : ℕ) → n < 10 → of_natural n ≡ [ digit n ]
-natural-one zero _ = refl
-natural-one (suc n) small = grind only (small)
+-- So many numbers have that many digits.
+abbrev pub power : (count : ℕ) → ℕ
+power zero = 1
+power (suc count) = 10 * power count
 
 -- ## Reading
 
@@ -41,39 +28,19 @@ within-read (suc fuel) n rest fits =
 pub natural-read : (n : ℕ) (rest : List ℕ) → number 0 (of_natural n ++ rest) ≡ number n rest
 natural-read n rest = within-read n n rest (omega only)
 
-pub digits-read : (count n : ℕ) (rest : List ℕ) → n < power count → number 0 (digits count n ++ rest) ≡ number n rest
+pub digits-read : (count n : ℕ) (rest : List ℕ) → n < power count → number 0 (last_digits count n ++ rest) ≡ number n rest
 digits-read zero n rest small = grind (small)
 digits-read (suc count) n rest small =
-    ap (number 0) (append_assoc (digits count (n / 10)) [ 48 + n % 10 ] rest)
+    ap (number 0) (append_assoc (last_digits count (n / 10)) [ 48 + n % 10 ] rest)
       ∙ digits-read count (n / 10) ((48 + n % 10) ∷ rest) (omega only small)
       ∙ grind
 
 pub count-read : (n : ℕ) → value (of_natural n) ≡ n * 1000000
 count-read n = grind (natural-read n [], append-nil (of_natural n))
 
-pub parts-read : (n : ℕ) → value (parts (n / 1000000) (n % 1000000)) ≡ n
-parts-read n =
-    let whole = natural-read (n / 1000000) (b'.' ∷ digits 6 (n % 1000000)) in
-    let rest : number 0 (digits 6 (n % 1000000)) ≡ (n % 1000000, []) =
-          grind (digits-read 6 (n % 1000000) [] (omega only), append-nil (digits 6 (n % 1000000))) in
+pub places-read : (n : ℕ) → value (six_places n) ≡ n
+places-read n =
+    let whole = natural-read (n / 1000000) (b'.' ∷ last_digits 6 (n % 1000000)) in
+    let rest : number 0 (last_digits 6 (n % 1000000)) ≡ (n % 1000000, []) =
+          grind (digits-read 6 (n % 1000000) [] (omega only), append-nil (last_digits 6 (n % 1000000))) in
     grind (whole, rest)
-
--- ## Fractions
-
--- What a fraction in millionths is, from its whole part and the digits after it.
-pub ratio-is : (part all down left : ℕ) → 0 < all → part % all * 1000000 ≡ all * down + left → left < all
-    → rounded part all
-      ≡ (part / all * 1000000 + down)
-        + cond (ltb (all - left) left || (eqb left (all - left) && eqb (down % 2) 1)) 1 0
-ratio-is part all down left some digits small = grind only (some, quotient, rest)
-  where
-    whole : ℕ
-    whole = part / all * 1000000
-    sum : part * 1000000 ≡ left + all * (whole + down)
-    sum =
-      omega only (ap (◌* 1000000) (mod-add-div part all), add-mul (part % all) (all * (part / all)) 1000000, digits,
-          mul_assoc all (part / all) 1000000, mul-add all whole down)
-    quotient : part * 1000000 / all ≡ whole + down
-    quotient = ap (◌/ all) sum ∙ add-mul-div_left left (whole + down) some ∙ omega only (div-eq_of_lt small)
-    rest : part * 1000000 % all ≡ left
-    rest = ap (◌% all) sum ∙ add-mul-mod_self_left left all (whole + down) ∙ mod-eq_of_lt small

@@ -4,6 +4,8 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 use Rattle.decimal.crate.given as given
 use Rattle.decimal.specs as specs
 from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
+from RattleGenerated.Prelude use ⊤
+from RattleOwnership.References use MutValue, RefValue
 from native.List use drop, length, take
 from std.Logic use ◌⊎◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -37,8 +39,7 @@ big-shifted = record {
   loop-left = λ now. (now.left ≤ now.by) × (specs.big now.out ≡ 0)
     × (specs.weight (length now.out) * 2 ^ now.left ≡ 2 ^ now.by);
   loop-left-measure = λ now. now.left;
-  loop-more = λ now. (now.more ≤ now.left)
-    × (specs.big now.rest * 2 ^ now.more ≡ specs.big now.number.now * 2 ^ now.left);
+  loop-more = λ now. (now.left < 32) × (now.scale * 2 ^ now.more ≡ 2 ^ now.left);
   loop-more-measure = λ now. now.more;
 }
 
@@ -117,3 +118,37 @@ shortest-shortest = record {
   place = λ now. specs.AreScales now.bits now.scales × specs.Going now.bits now.low now.scales.place now.scales.more;
   place-measure = λ now. now.scales.place;
 }
+
+abbrev pub fixed-push_number-size : (out : MutValue (List ℕ)) (n : ℕ) → ℕ
+fixed-push_number-size _ n = n
+
+abbrev pub fixed-push_digits-size : (out : MutValue (List ℕ)) (count n : ℕ) → ℕ
+fixed-push_digits-size _ count _ = count
+
+abbrev pub fixed-push_large-size : (out : MutValue (List ℕ)) (number : RefValue (List ℕ)) → ℕ
+fixed-push_large-size _ number = specs.high_first 0 number.now
+
+abbrev pub fixed-turned {𝓁} : given.fixed-turned-given {𝓁, _}
+fixed-turned = record {
+  loop-at = λ now. (now.at ≤ length now.number.now)
+      × (specs.high_first 0 now.out ≡ specs.big (drop now.at now.number.now));
+  loop-at-measure = λ now. now.at;
+}
+
+abbrev pub fixed-divided {𝓁} : given.fixed-divided-given {𝓁, _}
+fixed-divided = record {
+  loop-high = λ now. (now.left < now.by)
+      × (specs.high_first 0 now.number.now
+        ≡ specs.high_first (now.by * specs.high_first 0 now.out + now.left) now.high-iterator);
+}
+
+abbrev pub fixed-is_zero {𝓁} : given.fixed-is_zero-given {𝓁, _}
+fixed-is_zero = record {
+  loop-high = λ now. specs.high_first 0 now.number.now ≡ specs.high_first 0 now.high-iterator;
+}
+
+abbrev pub fixed-guess_double {𝓁} : given.fixed-guess_double-given {𝓁, _}
+fixed-guess_double = record { loop-left = λ _. ⊤; loop-left-measure = λ now. now.left }
+
+abbrev pub fixed-guess_quotient {𝓁} : given.fixed-guess_quotient-given {𝓁, _}
+fixed-guess_quotient = record { loop-left = λ _. ⊤; loop-left-measure = λ now. now.left }

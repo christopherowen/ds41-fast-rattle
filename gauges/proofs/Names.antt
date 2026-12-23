@@ -2,12 +2,13 @@
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌
 from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.decimal.specs use last_digits
 from Rattle.gauges.crate.proofs.Reads use
     are_plain, digits-plain, has_no, is_name, natural-plain, no-append, plain-append
 from Rattle.gauges.specs use
-    ascii, bucket_rows, Count, digits, engine_rows, first_help, if_some, last_help, Millionths, page_rows, prefix_rows,
-    requests_rows, Row, seconds, times_rows, vision_rows
-from Rattle.gauges.types use Engine, Prefix, Requests, times-Bucket as Bucket, times-Times as Times, Vision
+    ascii, bucket_rows, Count, engine_rows, first_help, first_name, front_rows, image_rows, last_help, last_name,
+    Millionths, page_rows, prefix_rows, request_rows, Row, seconds, shown, times_rows
+from Rattle.gauges.types use Engine, Front, times-Bucket as Bucket, times-Times as Times, Vision
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
 from std.Bool use Bool, false, not, true, ◌&&◌
@@ -29,8 +30,8 @@ seconds-plain code millis low =
     let rest = millis % 1000 in
     let tail =
           cond (eqb rest 0) []
-            (b'.' ∷ cond (eqb (rest % 100) 0) (digits 1 (rest / 100))
-              (cond (eqb (rest % 10) 0) (digits 2 (rest / 10)) (digits 3 rest))) in
+            (b'.' ∷ cond (eqb (rest % 100) 0) (last_digits 1 (rest / 100))
+              (cond (eqb (rest % 10) 0) (last_digits 2 (rest / 10)) (last_digits 3 rest))) in
     grind (low, no-append code (of_natural (millis / 1000)) tail, natural-plain code (millis / 1000),
         digits-plain code 1 (rest / 100), digits-plain code 2 (rest / 10), digits-plain code 3 rest)
 
@@ -56,35 +57,29 @@ times-plain name help times plain line =
     let two = name-more name (ascii "_sum") plain refl refl in
     let three = name-more name (ascii "_count") plain refl refl in
     let last =
-          [ Count (name ++ ascii "_bucket{le=\"+Inf\"}") times.count, Millionths (name ++ ascii "_sum") times.micros,
+          [ Count (name ++ ascii "_bucket{le=\"+Inf\"}") times.count, Millionths (name ++ ascii "_sum") (shown times.micros 1000000),
             Count (name ++ ascii "_count") times.count ] in
     let ends : are_plain last ≡ true = grind only (one, two, three) in
     let all = both-plain (bucket_rows name times.buckets) last (buckets-plain name times.buckets plain) ends in
     let whole : has_no b'\n' name ≡ true = grind only plain in
     grind only (all, whole, line)
 
-prefix-plain : (it : Option Prefix) → are_plain (if_some prefix_rows it) ≡ true
-prefix-plain None = refl
-prefix-plain (Some _) = refl
+images-plain : (it : Option Vision) → are_plain (image_rows it) ≡ true
+images-plain None = refl
+images-plain (Some _) = refl
 
-vision-plain : (it : Option Vision) → are_plain (if_some vision_rows it) ≡ true
-vision-plain None = refl
-vision-plain (Some _) = refl
+front-plain : (front : Front) → are_plain (front_rows front) ≡ true
+front-plain front =
+    let first = times_rows first_name first_help front.first in
+    let last = times_rows last_name last_help front.last in
+    both-plain (request_rows front) (first ++ last) refl
+      (both-plain first last (times-plain first_name first_help front.first refl refl)
+        (times-plain last_name last_help front.last refl refl))
 
-requests-plain : (it : Option Requests) → are_plain (if_some requests_rows it) ≡ true
-requests-plain None = refl
-requests-plain (Some requests) =
-    both-plain (times_rows (ascii "ds41_time_to_first_token_seconds") first_help requests.first)
-      (times_rows (ascii "ds41_request_duration_seconds") last_help requests.last)
-      (times-plain (ascii "ds41_time_to_first_token_seconds") first_help requests.first refl refl)
-      (times-plain (ascii "ds41_request_duration_seconds") last_help requests.last refl refl)
-
-pub page-plain : (engine : Engine) (prefix : Option Prefix) (vision : Option Vision) (requests : Option Requests)
-    → are_plain (page_rows engine prefix vision requests) ≡ true
-page-plain engine prefix vision requests =
-    let one = if_some prefix_rows prefix in
-    let two = if_some vision_rows vision in
-    let three = if_some requests_rows requests in
+pub page-plain : (engine : Engine) (front : Front) → are_plain (page_rows engine front) ≡ true
+page-plain engine front =
+    let one = prefix_rows engine.prefixes in
+    let two = image_rows engine.images in
+    let three = front_rows front in
     both-plain (engine_rows engine) (one ++ (two ++ three)) refl
-      (both-plain one (two ++ three) (prefix-plain prefix)
-        (both-plain two three (vision-plain vision) (requests-plain requests)))
+      (both-plain one (two ++ three) refl (both-plain two three (images-plain engine.images) (front-plain front)))

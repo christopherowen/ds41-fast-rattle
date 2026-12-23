@@ -4,6 +4,8 @@ use Rattle.desk.crate.given as given
 use Rattle.desk.specs as specs
 from Prim.Native.Nat use ◌+◌
 from native.List use length
+from RattleGenerated.Prelude use Some
+from std.Bool use true
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 
@@ -28,6 +30,32 @@ is_used = record {
   loop-place = λ now. specs.is_used now.id now.places.now ≡ specs.is_used now.id now.place-iterator;
 }
 
+-- ---- What is counted
+
+abbrev pub tally-asked_at {𝓁} : given.tally-asked_at-given {𝓁, _}
+tally-asked_at = record {
+  loop-run = λ now. specs.asked_at now.number now.runs.now ≡ specs.asked_at now.number now.run-iterator;
+}
+
+abbrev pub tally-awaited {𝓁} : given.tally-awaited-given {𝓁, _}
+tally-awaited = record {
+  loop-run = λ now. specs.awaited now.number now.runs.now ≡ specs.awaited now.number now.run-iterator;
+}
+
+abbrev pub tally-impl-Tally-begins {𝓁} : given.tally-impl-Tally-begins-given {𝓁, _}
+tally-impl-Tally-begins = record {
+  loop-run = λ here.
+      here.self.old.runs ++ specs.with_token here.number here.run-iterator
+        ≡ specs.with_token here.number here.args.self.old.runs;
+}
+
+abbrev pub tally-impl-Tally-ends {𝓁} : given.tally-impl-Tally-ends-given {𝓁, _}
+tally-impl-Tally-ends = record {
+  loop-run = λ here.
+      here.self.old.runs ++ specs.all_but here.number here.run-iterator
+        ≡ specs.all_but here.number here.args.self.old.runs;
+}
+
 -- ---- News
 
 abbrev pub tokens_of {𝓁} : given.tokens_of-given {𝓁, _}
@@ -45,6 +73,11 @@ cached_of = record {
   loop-one = λ now. specs.cached_of now.id now.news.now ≡ specs.cached_of now.id now.one-iterator;
 }
 
+abbrev pub has_any {𝓁} : given.has_any-given {𝓁, _}
+has_any = record {
+  loop-one = λ now. specs.has_any (Some now.id) now.sent.now ≡ specs.has_any (Some now.id) now.one-iterator;
+}
+
 abbrev pub paced {𝓁} : given.paced-given {𝓁, _}
 paced = record {
   loop-one = λ now. now.out ++ specs.paced now.one-iterator ≡ specs.paced now.news.now;
@@ -58,7 +91,8 @@ impl-Desk-close = record {
       let old = now.args.self.old in
       let all = specs.read_ones (specs.view_places old.places) in
       let more = specs.read_ones (specs.view_places now.place-iterator) in
-      (now.self.old
+      (specs.all_seated now.self.old.places ≡ true)
+      × (now.self.old
         ≡ record old { lets_in = now.self.old.lets_in; places = now.self.old.places; acts = now.self.old.acts; })
       × (specs.view_places now.self.old.places ++ more.0 ≡ all.0)
       × (now.self.old.acts ++ more.1 ≡ old.acts ++ all.1);
@@ -69,11 +103,19 @@ impl-Desk-shares = record {
   loop-place = λ here.
       let old = here.args.self.old in
       let share = specs.share_all old.vocabulary old.hall.limits here.now here.sent.now here.news.now in
+      let tally = specs.share_tally old.vocabulary old.hall.limits here.now here.sent.now here.news.now in
       let all = share (specs.view_places old.places) in
       let more = share (specs.view_places here.place-iterator) in
-      (here.self.old ≡ record old { places = here.self.old.places; acts = here.self.old.acts; })
+      (specs.all_seated here.self.old.places ≡ true)
+      × (here.self.old ≡ record old {
+          places = here.self.old.places;
+          acts = here.self.old.acts;
+          tally = here.self.old.tally;
+        })
       × (specs.view_places here.self.old.places ++ more.0 ≡ all.0)
-      × (here.self.old.acts ++ more.1 ≡ old.acts ++ all.1);
+      × (here.self.old.acts ++ more.1 ≡ old.acts ++ all.1)
+      × (tally (specs.view_places here.place-iterator) here.self.old.tally
+        ≡ tally (specs.view_places old.places) old.tally);
 }
 
 abbrev pub impl-Desk-ticks {𝓁} : given.impl-Desk-ticks-given {𝓁, _}
@@ -81,11 +123,19 @@ impl-Desk-ticks = record {
   loop-place = λ here.
       let old = here.args.self.old in
       let tick = specs.tick_all old.vocabulary old.hall.limits here.now in
+      let tally = specs.tick_tally old.vocabulary old.hall.limits here.now in
       let all = tick (specs.view_places old.places) in
       let more = tick (specs.view_places here.place-iterator) in
-      (here.self.old ≡ record old { places = here.self.old.places; acts = here.self.old.acts; })
+      (specs.all_seated here.self.old.places ≡ true)
+      × (here.self.old ≡ record old {
+          places = here.self.old.places;
+          acts = here.self.old.acts;
+          tally = here.self.old.tally;
+        })
       × (specs.view_places here.self.old.places ++ more.0 ≡ all.0)
-      × (here.self.old.acts ++ more.1 ≡ old.acts ++ all.1);
+      × (here.self.old.acts ++ more.1 ≡ old.acts ++ all.1)
+      × (tally (specs.view_places here.place-iterator) here.self.old.tally
+        ≡ tally (specs.view_places old.places) old.tally);
 }
 
 abbrev pub impl-Desk-due {𝓁} : given.impl-Desk-due-given {𝓁, _}
