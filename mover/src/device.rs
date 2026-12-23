@@ -160,7 +160,7 @@ pub struct Side {
     pub comm: Stream,
     /// The mixes of the streams' rows. `s_mhc`.
     pub mhc: Stream,
-    /// The last products of the experts of long prompts. `s_w2`.
+    /// The last products of the experts in decode passes. `s_w2`.
     pub w2: Stream,
     idle: Event,
 }
@@ -175,6 +175,16 @@ impl Side {
             w2: device.stream("s_w2", 0, false)?,
             idle: device.event("ev_aux_idle")?,
         })
+    }
+
+    /// Lets `stream` wait for all that any of them was given, so that other work can follow on it. Prompts give
+    /// nothing to `w2`. `prefill_join_streams_to_main`.
+    pub fn join_all(&self, stream: &Stream) -> Result<()> {
+        for other in [&self.comm, &self.aux, &self.mhc] {
+            other.record(&self.idle)?;
+            stream.wait_for(&self.idle)?;
+        }
+        Ok(())
     }
 
     /// Lets `stream` wait for all that `aux` was given, if it hasn't. A graph has to end with this, and so does a pass.

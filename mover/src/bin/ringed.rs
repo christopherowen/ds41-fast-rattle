@@ -272,13 +272,19 @@ impl Exam {
             self.ring.gather(on, &mut on.write(&mut all, ..)?)?;
             self.same("gathered bytes", &all, |i| byte(self.turn, i / each, i % each))?;
         }
-        for each in [1, 100, 512, 4096] {
+        for each in [1, 100, 512, 4096, 40_000, slot + 65536] {
             self.turn += 1;
             let own = self.put(&self.bytes(self.rank, each))?;
             let mut all = self.put(&vec![0u8; RANKS * each])?;
             let on = &self.main;
-            self.ring.gather_small(on, &on.read(&own, ..)?, &mut on.write(&mut all, ..)?)?;
-            self.same("a few gathered bytes", &all, |i| byte(self.turn, i / each, i % each))?;
+            let (from, mut to) = (on.read(&own, ..)?, on.write(&mut all, ..)?);
+            if each <= 4096 {
+                self.ring.gather_small(on, &from, &mut to)?;
+            } else {
+                self.ring.gather_from(on, &from, &mut to)?;
+            }
+            drop((from, to));
+            self.same("bytes gathered from elsewhere", &all, |i| byte(self.turn, i / each, i % each))?;
         }
         Ok(())
     }
@@ -321,7 +327,8 @@ impl Exam {
     /// The bands of a long prompt: kernels put what each other rank adds up right where it goes out from, and this
     /// rank's quarter beside it.
     fn bands(&mut self) -> Result<()> {
-        for rows in [4, 64, 600] {
+        // With a slot, another operation comes between a band and its sum.
+        for (rows, slot) in [(4, None), (64, None), (600, None), (64, Some(0)), (600, Some(7)), (4, Some(2))] {
             self.turn += 1;
             let (on, turn, me) = (&self.beside, self.turn, self.rank);
             // Each rank adds up a quarter of the columns of all rows, in a band that starts with column 0.
@@ -347,10 +354,19 @@ impl Exam {
             }
             let mine: Vec<f32> = (0..if me == 3 { empty } else { values }).map(|i| part(me, me, i) as f32).collect();
             self.device.put_now(&mut own, 0, &mine)?;
-            self.ring.send_band(on, values, 1)?;
             let mut to = self.put(&vec![0u16; values])?;
             let how = Columns { row: columns, count: columns, from: 0, split: 0, lag: 0 };
-            self.ring.sum_band(on, &on.read(&own, ..)?, values, &mut on.write(&mut to, ..)?, how)?;
+            if let Some(slot) = slot {
+                self.ring.send_band_in(on, values, 1, slot)?;
+                let few = self.put(&self.bytes(me, 100))?;
+                let mut all = self.put(&[0u8; RANKS * 100])?;
+                self.ring.gather_small(on, &on.read(&few, ..)?, &mut on.write(&mut all, ..)?)?;
+                self.ring.sum_band_in(on, &on.read(&own, ..)?, &mut on.write(&mut to, ..)?, how, slot)?;
+                self.same("bytes gathered beside a band", &all, |i| byte(turn, i / 100, i % 100))?;
+            } else {
+                self.ring.send_band(on, values, 1)?;
+                self.ring.sum_band(on, &on.read(&own, ..)?, values, &mut on.write(&mut to, ..)?, how)?;
+            }
             self.same("a band", &to, |i| {
                 half(if has(me, i) { (0..RANKS).map(|rank| part(rank, me, i)).sum() } else { 0 })
             })?;

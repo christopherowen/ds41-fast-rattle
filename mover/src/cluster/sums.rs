@@ -205,7 +205,7 @@ impl Cluster {
     }
 
     /// Waits until `mix` can add up what the ranks have sent of so many rows.
-    pub(super) fn wait_for_parts(&self, on: &Stream, rows: usize, sent: Sent) -> Result<()> {
+    pub(super) fn wait_for_rows(&self, on: &Stream, rows: usize, sent: Sent) -> Result<()> {
         // A kernel for a single row waits by itself, if it has nothing to read ahead.
         let floats = matches!(sent, Sent::Placed { halves: false } | Sent::Waves { halves: false });
         self.waits.set(rows == 1 && floats && !self.ahead.has_any());

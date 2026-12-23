@@ -429,6 +429,8 @@ int main(int argc, char** argv) {
     run("fork_whole", [] { branch({0, 4}, {3, 1}, 0, 3); });
     run("fork_second", [] { branch({1, 3}, {1, 1}, 1, 1); });
     run("fork_nothing", [] { branch({2}, {2}, -1, 1); });
+    // Between 2561 and 4095 rows the first step of the experts has a kernel that no other prompt here needs.
+    run("prefill_3000", [] { prefill(50, 3000, 16384); });
     phase("stop");
     rt.destroy();
     trace_write(argv[2]);

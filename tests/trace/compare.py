@@ -236,7 +236,7 @@ def main():
         lines = [hosted(line) for line in lines if keep('rust', line, phase)]
         theirs = [here(line) for line in theirs]
         if phase in rules.mixed:
-            there = {name(line) for line in lines if re.match('allocate|make', line)}
+            there = {name(line) for line in rust[phase] if re.match('allocate|make|launch', line)}
             missing = {name(line) for line, _ in theirs if re.match('allocate|make', line)} - there
             print(f'{phase}: {len(missing)} buffers, streams and events of ds41-fast are not here')
             theirs = [(line, loose) for line, loose in theirs

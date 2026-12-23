@@ -255,31 +255,56 @@ impl Cluster {
         Ok(())
     }
 
-    /// `ring_w2_direct_mr_signal_tx`.
-    pub(super) fn send_reserved(&self, on: &Stream, values: usize, at: u32) -> Result<()> {
+    /// `ring_w2_direct_mr_signal_tx`, and with a slot `ring_w2_direct_mr_signal_tx_decoupled`: the kernels that take it
+    /// find it there by its number.
+    pub(super) fn send_reserved(&self, on: &Stream, values: usize, at: u32, slot: Option<usize>) -> Result<()> {
         fits(values)?;
         check!(at <= i32::MAX as u32, "there is no reservation {at}");
-        self.ring(on, op::PREFILL_SCATTER, values, 4, self.flags()? | TO_HALVES, at as i32)
+        let flags = self.flags()? | TO_HALVES;
+        let Some(slot) = slot else {
+            return self.ring(on, op::PREFILL_SCATTER, values, 4, flags, at as i32);
+        };
+        let (slot, Parts { control, state, .. }) = (band_slot(slot)?, self.parts()?);
+        launch!(self, on, 1 x 1, send.prepare_signal_band,
+            signal_band(&control, &state, op::PREFILL_SCATTER, values as u64, 4, flags, at as i32, slot));
+        Ok(())
     }
 
-    /// `ring_w2_direct_mr_wait_reduce`.
+    /// `ring_w2_direct_mr_wait_reduce`, and with a slot `ring_w2_direct_mr_wait_reduce_band`.
     pub(super) fn take_band(
         &self, on: &Stream, own: &Read<'_, f32>, values: usize, to: &mut Write<'_, u16>, columns: Columns,
+        slot: Option<usize>,
     ) -> Result<()> {
         fits(values)?;
         let Columns { row, count, from, split, lag } = columns;
         let small = [row, count, from, split].iter().all(|&number| number <= i32::MAX as usize);
         check!(small && own.len() == values, "a band of {values} numbers with {} here, in {columns:?}", own.len());
         let Parts { control, state, slab } = self.parts()?;
-        launch!(self, on, 1 x 32, wait.prepare_wait_for_floats,
-            wait_for_floats(&control, &state, values as u64, lag, LOOKS));
         // `direct_mr_comm_blocks`
         let (blocks, mut nowhere) = (for_words(values, if is_main(on) { 32 } else { 16 }), on.nothing_mut()?);
-        launch!(self, on, blocks x 256, receive.prepare_add_quarter_to_rows, add_quarter_to_rows(
-            &state, &slab, &*own.part(..)?, to, &mut nowhere, row as u32, count as u32, from as u32, split as i32, lag,
-        ));
+        let (row, count, from, split) = (row as u32, count as u32, from as u32, split as i32);
+        if let Some(slot) = slot {
+            let slot = band_slot(slot)?;
+            launch!(self, on, 1 x 32, wait.prepare_wait_for_band,
+                wait_for_band(&control, &state, values as u64, slot, LOOKS));
+            launch!(self, on, blocks x 256, receive.prepare_add_quarter_to_rows_of_band, add_quarter_to_rows_of_band(
+                &state, &slab, &*own.part(..)?, to, &mut nowhere, row, count, from, split, slot,
+            ));
+        } else {
+            launch!(self, on, 1 x 32, wait.prepare_wait_for_floats,
+                wait_for_floats(&control, &state, values as u64, lag, LOOKS));
+            launch!(self, on, blocks x 256, receive.prepare_add_quarter_to_rows, add_quarter_to_rows(
+                &state, &slab, &*own.part(..)?, to, &mut nowhere, row, count, from, split, lag,
+            ));
+        }
         Ok(())
     }
+}
+
+/// `kGpuDirectRingDecoupledBandSlots`, as the state has it.
+fn band_slot(slot: usize) -> Result<u32> {
+    check!(slot < 8, "there is no slot {slot} for a band");
+    Ok(slot as u32)
 }
 
 /// Whether each rank's part of a band fits into a slot.

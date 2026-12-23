@@ -49,6 +49,20 @@ simple('ds41_ring_unpack_allgather_bytes_wide_kernel', 'gather_bytes_wide', lamb
 simple('ds41_ring_stage_tx_alltoall_bytes_kernel', 'stage_swap', lambda l: [
     *wide(l, 1, 3), *SLAB, *STATE, l[2], l[3], l[4], int(l[5] not in ('0', 'false'))])
 
+simple('ds41_ring_signal_ready_decoupled_kernel', 'signal_band', lambda l: [
+    *CONTROL, *STATE, l[1], l[2], l[3], l[4], l.number(6) % 2 ** 32, l[7]])
+simple('ds41_ring_wait_ready_band_kernel', 'wait_for_band', lambda l: [*CONTROL, *STATE, l[1], l[2], l[3]])
+
+def rows_of_band(l, first):
+    """This rank's numbers, and the rows that get the sums: all that are left in their buffer."""
+    out, second = l[first + 1], l[first + 2]
+    return [*STATE, *SLAB, l[first], l[first + 3], out, '~', *([second, '~'] if given(second) else same.nothing),
+            *(l[first + i] for i in (4, 5, 6, 7))]
+
+simple('ds41_ring_reduce_rs_f32_to_bf16_direct_kernel', 'add_quarter_to_rows', lambda l: [*rows_of_band(l, 1), l[9]])
+simple('ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel', 'add_quarter_to_rows_of_band', lambda l: [
+    *rows_of_band(l, 0), l[9]])
+
 @same.launch('ds41_ring_unpack_alltoall_bytes_kernel')
 def _(l):
     own = [l[8], l.number(9)] if given(l[8]) else list(same.nothing)

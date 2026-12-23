@@ -228,12 +228,12 @@ impl Ring for Cluster {
         })
     }
 
-    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>, meanwhile: Meanwhile<'_>) -> Result<()> {
-        self.together(|| {
-            meanwhile.map_or(Ok(()), |run| run(on))?;
-            self.wait_for_parts(on, rows.scale.len(), sent)?;
-            self.mix(on, sent, rows)
-        })
+    fn wait_for_parts(&self, on: &Stream, rows: usize, sent: Sent) -> Result<()> {
+        self.together(|| self.wait_for_rows(on, rows, sent))
+    }
+
+    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
+        self.together(|| self.mix(on, sent, rows))
     }
 
     fn wait_for_draft(&self, on: &Stream, values: usize, way: Way) -> Result<()> {
@@ -250,6 +250,10 @@ impl Ring for Cluster {
 
     fn gather(&self, on: &Stream, all: &mut Write<'_, u8>) -> Result<()> {
         self.together(|| self.gather_bytes(on, None, all))
+    }
+
+    fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
+        self.together(|| self.gather_bytes(on, Some(own), all))
     }
 
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
@@ -274,13 +278,23 @@ impl Ring for Cluster {
     }
 
     fn send_band(&self, on: &Stream, values: usize, at: u32) -> Result<()> {
-        self.together(|| self.send_reserved(on, values, at))
+        self.together(|| self.send_reserved(on, values, at, None))
     }
 
     fn sum_band(
         &self, on: &Stream, own: &Read<'_, f32>, values: usize, to: &mut Write<'_, u16>, columns: Columns,
     ) -> Result<()> {
-        self.together(|| self.take_band(on, own, values, to, columns))
+        self.together(|| self.take_band(on, own, values, to, columns, None))
+    }
+
+    fn send_band_in(&self, on: &Stream, values: usize, at: u32, slot: usize) -> Result<()> {
+        self.together(|| self.send_reserved(on, values, at, Some(slot)))
+    }
+
+    fn sum_band_in(
+        &self, on: &Stream, own: &Read<'_, f32>, to: &mut Write<'_, u16>, columns: Columns, slot: usize,
+    ) -> Result<()> {
+        self.together(|| self.take_band(on, own, own.len(), to, columns, Some(slot)))
     }
 
     fn read_ahead(&self, first: &Read<'_, u8>, second: Option<&Read<'_, u8>>) -> Result<()> {
