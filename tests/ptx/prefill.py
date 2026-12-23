@@ -306,7 +306,12 @@ def pooling(rng, rows, scores):
     return b
 
 
-@test('pool_pairs', cases=[dict(first=0, pairs=3, scores=512), dict(first=1, pairs=2, scores=512), dict(first=0, pairs=2, scores=1), dict(first=1, pairs=2, scores=1)])
+# Why it's all the same whether ptxas fuses some sums with their products.
+POWERS = 'the products are those of a power of two in `exp`, so they are exact, and if one is too small for that, the other term is 1'
+ADDS_ZERO = 'the sum adds a zero to make +0 of -0, which rounds nothing'
+
+
+@test('pool_pairs', cases=[dict(first=0, pairs=3, scores=512), dict(first=1, pairs=2, scores=512), dict(first=0, pairs=2, scores=1), dict(first=1, pairs=2, scores=1)], pairs=POWERS)
 def _(rng, first, pairs, scores):
     b = pooling(rng, first + 2 * pairs, scores); b['pooled'] = junk(rng, (pairs, 512), np.uint16)
     cuda = Call('rt_prefill_csa2_local_pool_2to1_off_kernel', (2, pairs), 256, ['values', 'scores', 'pooled', first, pairs, scores]) if first else \
@@ -314,7 +319,7 @@ def _(rng, first, pairs, scores):
     return b, cuda, Call('pool_pairs', 2 * pairs, 256, [Slice('values'), Slice('scores'), Slice('pooled'), first * 512, 512, first * scores, scores, scores])
 
 
-@test('pool_pairs of two ranks', cases=[dict(scores=512), dict(scores=1)])
+@test('pool_pairs of two ranks', cases=[dict(scores=512), dict(scores=1)], pairs=POWERS)
 def _(rng, scores):
     row, before = blocks(512 + scores, 4) * 4, 356; step = before + 2 * row
     b = dict(sent=floats(rng, (4, step), -4, 4), pooled=junk(rng, (2, 512), np.uint16))
@@ -371,7 +376,7 @@ def _(rng, rows, layer=1, layers=3):
         Call('commit_window', count, 32, [Slice('packed'), Slice('slots'), Slice('positions'), Slice('ring', n * 64), rows, layer, layers])
 
 
-@test('pack_entries', cases=[dict(wide=0, count=11), dict(wide=1, count=3)])
+@test('pack_entries', cases=[dict(wide=0, count=11), dict(wide=1, count=3)], pairs=ADDS_ZERO)
 def _(rng, wide, count, first=70):
     b = dict(pooled=bf16(rng, (count, 512)), matrix=bf16(rng, (128, 512)), **norms(rng, 128, wide), speeds=speeds(), entries=junk(rng, (count, 356), np.uint8))
     b['pooled'][1, :256] = 0; b['pooled'][2] = bf16(rng, 512, -30, -9)
@@ -895,7 +900,7 @@ def _(rng, first, rows, skipped, share=5):
     return b, Call('rt_p15k_c4_unpack_qkv_ag_mxfp8_kernel', rows, 128, [*b, first, rows, skipped, share]), Call('unpack_all_ranks', rows, 128, [*of_ranks(b), first, rows, skipped, share])
 
 
-@test('write_eight_entries', cases=[dict(ratio=2, wide=0, at=60), dict(ratio=1, wide=1, at=121, both=False), dict(ratio=2, wide=0, at=117, lost=True)], flips=12)
+@test('write_eight_entries', cases=[dict(ratio=2, wide=0, at=60), dict(ratio=1, wide=1, at=121, both=False), dict(ratio=2, wide=0, at=117, lost=True)], flips=12, pairs=ADDS_ZERO)
 def _(rng, ratio, wide, at, both=True, lost=False, n=21, pages=9):
     b = dict(latent=bf16(rng, (n, 512), -4, 3), matrix=bf16(rng, (128, 512), -8, 0), **norms(rng, 128, wide), slots=np.full(n, 1, np.int32), positions=i32(*range(at, at + n)), pages=rng.permutation(2 * 4 * 5)[:].reshape(2, 4, 5).astype(np.int32) % pages, speeds=speeds(),
              entries_bf16=junk(rng, (pages, 64, 512), np.uint16), entries=junk(rng, (pages, 64, 288), np.uint8), keys_bf16=junk(rng, (pages, 64, 128), np.uint16), keys=junk(rng, (pages, 4352), np.uint8))
