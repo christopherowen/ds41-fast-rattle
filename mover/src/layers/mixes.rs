@@ -238,7 +238,6 @@ impl Rows {
     /// `half`, goes into the streams comes from another stream, and is recorded in `mixed`.
     pub fn sum_and_go_on(&mut self, on: On<'_>, mix: &Mix, half: Half, rows: usize, sent: Sent) -> Result<()> {
         let On { stream, ring, .. } = on;
-        ring.wait_for_parts(stream, rows, sent)?;
         stream.wait_for(&self.mixed[half as usize])?;
         let mixing = Mixing {
             streams: stream.read(&self.streams, ..rows * 4 * HIDDEN)?,

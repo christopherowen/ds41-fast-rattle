@@ -239,21 +239,16 @@ pub trait Ring {
         missing("add up waves")
     }
 
-    /// Waits for the parts of a sum of rows, which kernels of the other ranks have sent. Meanwhile another stream may
-    /// find the mixes. `direct_mr_finish_fused_mhc_epilogue`, `wormhole_finish_fused_mhc_epilogue` and
-    /// `wormhole_2wave_finish_fused_mhc_epilogue`, up to where they call `set_next_ar_overlap_fn`'s function.
-    fn wait_for_parts(&self, on: &Stream, rows: usize, sent: Sent) -> Result<()> {
-        missing("wait for the parts of a sum")
-    }
-
-    /// The rest of these: adds up the parts, puts the sum into the streams, and makes the input of the next half of a
-    /// layer. The stream has to have waited for the mixes.
+    /// Waits for the parts of a sum of rows, which kernels of the other ranks have sent, adds them up, puts the sum into
+    /// the streams, and makes the input of the next half of a layer. The stream has to have waited for the mixes before
+    /// this. `direct_mr_finish_fused_mhc_epilogue`, `wormhole_finish_fused_mhc_epilogue` and
+    /// `wormhole_2wave_finish_fused_mhc_epilogue`.
     fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
         missing("add up and mix")
     }
 
-    /// `wait_for_parts` for the drafter, whose kernel has placed its rows. `allreduce_f32_dspark_fused_mhc`, up to
-    /// `after_wait_cb`.
+    /// Waits for the parts of a sum of the drafter's rows, which a kernel has placed.
+    /// `allreduce_f32_dspark_fused_mhc`, up to `after_wait_cb`.
     fn wait_for_draft(&self, on: &Stream, values: usize, way: Way) -> Result<()> {
         missing("wait for the drafter's rows")
     }
