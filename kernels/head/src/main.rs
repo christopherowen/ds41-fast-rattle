@@ -8,13 +8,16 @@ mod device;
 mod bounds;
 mod blocks;
 mod certify;
+mod chance;
 mod drafted;
 mod exact;
 mod int8;
+mod interval;
 mod likely;
 mod nibble;
 mod older;
 mod packed;
 mod tap;
+mod verdict;
 
 fn main() {}

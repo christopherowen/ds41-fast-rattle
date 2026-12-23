@@ -20,7 +20,7 @@ pub const REST: usize = WIDTH - EXACT;
 pub const BLOCKS: usize = REST / 32;
 pub const STRIDE: usize = 160;
 
-/// The least f32 above a positive number, or one more: `round_up_f32` (ds41_pb_cert_bv.hpp:107).
+/// The least f32 above a positive number, or one more: `round_up_f32` (ds41_pb_cert_bv.hpp:108).
 #[inline(always)]
 fn round_up(x: f64) -> f32 {
     let near = x as f32;
@@ -38,7 +38,7 @@ fn round_up(x: f64) -> f32 {
 pub struct Room(f32);
 
 impl Room {
-    /// `compute_logit_eps_f32_up` (ds41_pb_cert_bv.hpp:148) but for its last factor: from the norms of what a token's
+    /// `compute_logit_eps_f32_up` (ds41_pb_cert_bv.hpp:142) but for its last factor: from the norms of what a token's
     /// codes miss, of its weights, of the row's other columns and of the whole row.
     #[inline(always)]
     pub fn of(missed: f32, weights: f32, rest: f32, whole: f32) -> Self {
@@ -174,8 +174,8 @@ pub mod split_head {
 pub mod split_rows {
     use super::*;
 
-    /// `pb_cert_prepare_x_kernel` (ds41_pb_cert_bv_cuda.cuh:366): splits the rows of X as the head is, with the norms of
-    /// the other columns and of the whole row. It also clears what the next kernels collect.
+    /// `pb_cert_prepare_x_kernel` (ds41_pb_cert_bv_cuda.cuh:366): splits the rows of X as the head is, with the norms
+    /// of the other columns and of the whole row. It also clears what the next kernels collect.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (

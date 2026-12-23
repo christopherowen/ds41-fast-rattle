@@ -21,10 +21,11 @@ const BINS: usize = 64;
 pub mod cut_rows {
     use super::*;
 
-    /// `pb_cert_select_active_hist_kernel` (ds41_pb_cert_bv_cuda.cuh:1064): how likely a row's tokens have to be. Counts
-    /// them by how far the greatest that their logit can be is below the row's greatest, in steps of a quarter of the
-    /// temperature. A row takes all bins that fit into the budget, which are those from `cut` up, and of the next one, from `tie`
-    /// up, as many as are `left`. With `fixed` it takes only whole bins, so that the choice doesn't depend on timing.
+    /// `pb_cert_select_active_hist_kernel` (ds41_pb_cert_bv_cuda.cuh:1064): how likely a row's tokens have to be. It
+    /// counts them by how far the greatest that their logit can be is below the row's greatest, in steps of a quarter
+    /// of the temperature. A row takes all bins that fit into the budget, which are those from `cut` up, and of the
+    /// next one, from `tie` up, as many as are `left`. With `fixed` it takes only whole bins, so that the choice
+    /// doesn't depend on timing.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (

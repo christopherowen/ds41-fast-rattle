@@ -49,7 +49,7 @@ fn unpack(word: u32) -> [u32; 4] {
 }
 
 #[inline(always)]
-fn float::mul_rn_f32(a: u32, b: u32) -> u32 {
+fn times(a: u32, b: u32) -> u32 {
     Bf16x2::from_bits(a).mul(Bf16x2::from_bits(b)).to_bits()
 }
 
@@ -155,7 +155,7 @@ fn multiply<const TILES: usize, const WORDS: usize>(
         each!(E in [0 1] {
             const STEP: usize = 2 * W + E;
             let scale = scale_pair(scales >> (8 * (STEP % 4)) & 0xFF);
-            let b = [float::mul_rn_f32(pairs[2 * E], scale), float::mul_rn_f32(pairs[2 * E + 1], scale)];
+            let b = [times(pairs[2 * E], scale), times(pairs[2 * E + 1], scale)];
             each!(J in [0 1 2 3] {
                 if J < TILES {
                     let from = at + (STEP * TILES + J) * 32 * WORDS;
@@ -505,7 +505,7 @@ fn encode(weights: &mut [f32; 32], from: usize, words: &mut [u32; 4]) -> u32 {
         let mut miss = 0.0f32;
         let mut i = 0usize;
         while i < 16 {
-            // As one instruction: LLVM would fuse it with the difference, and nvcc and ptxas don't.
+            // As one instruction: LLVM would fuse it with the difference, and nvcc doesn't.
             let x = float::mul_rn_f32(weights[from + i].abs(), by);
             let off = x - level(nearest(x));
             miss = off.mul_add(off, miss);
