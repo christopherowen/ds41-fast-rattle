@@ -2,4 +2,8 @@
 //!
 //! This program only builds the kernels. `tests/ptx/attention.py` compares them with those of ds41-fast.
 
+mod caches;
+mod norms;
+mod prim;
+
 fn main() {}
