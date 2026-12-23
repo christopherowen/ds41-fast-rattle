@@ -267,8 +267,11 @@ up('up_8', lambda early: f"rt_moe_decode_w1w3_lpt_kernel<false, {'true' if early
 up('up_mixed', lambda early: f"rt_moe_decode_w1w3_lpt_kernel<false, {'true' if early else 'false'}, 0, false, true>", [dict(m=19), dict(m=3, early=True)])
 
 
-def down(rust, cpp, cases, inner=576, late=False, **how):
-    @test(rust, cases=cases, **{'seeds': 1, 'flips': 16} | how)
+COUNTED = 'who reads what other blocks wrote for a row has first counted it in `arrived`, with acquire and release: all six pairs, or in turns the one before'
+
+
+def down(rust, cpp, cases, inner=576, **how):
+    @test(rust, cases=cases, **{'seeds': 1, 'flips': 16, 'handover': COUNTED} | how)
     def _(rng, m, grid=5, width=128, described=False, shared=True, **more):
         it = Experts(rng, m, inner, width, **more); pairs = 6 * m; b = it.b | dict(codes=fp8(rng, (pairs, inner)), scales=scales(rng, (pairs, inner // 32)))
         it.layer('w', 's', 'o', width, inner); b |= it.b
