@@ -10,6 +10,8 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
 - `start`: the mover itself starts, does nothing, and stops.
 - `exam`: `ringed` starts, uses the ring in every way that the mover does, and stops. The ring's kernels really run.
   EXAM=gathers does only what begins with that, see `Exam::all`.
+- `prompt`: the mover itself runs a prompt of COUNT tokens, or 100, and then the token that comes after it. Only the
+  ring's kernels run. So the numbers mean nothing, but every order has to be answered, by all ranks alike.
 - `broken`: a call of one rank fails, or its process dies, at COUNT places from SEED on. All four have to stop.
 - `misfit`: one rank says something that doesn't fit to the others. All have to stop with the same reason.
 
@@ -20,8 +22,8 @@ import collections, os, random, re, select, struct, subprocess, sys, tempfile, t
 
 folder, kind = os.path.abspath(sys.argv[1]), sys.argv[2]
 count, first = int(sys.argv[3]) if len(sys.argv) > 3 else 60, int(sys.argv[4]) if len(sys.argv) > 4 else 0
-LOAD, WARM, STOP, OPEN = 1, 4, 17, 33
-DONE, FAILED = 1, 5
+LOAD, MAP, WARM, RUN, STOP, OPEN = 1, 2, 4, 5, 17, 33
+DONE, TOKENS, FAILED = 1, 3, 5
 NONE = 0xffffffff
 WHY = ['its mover failed', 'it says that it is another rank', 'its sizes differ', 'its address is taken']
 PATIENCE = float(os.environ.get('PATIENCE', 60))
@@ -136,9 +138,11 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
     if outcome[0] == 'ready':
         for order in [*orders, message(STOP)]:
             answers = all_do([order] * 4, 3000)
-            if any(answer is None or answer[0] != DONE for answer in answers):
-                outcome = 'failed', [rank for rank, answer in enumerate(answers) if answer is None or answer[0] != DONE]
+            wrong = [rank for rank, answer in enumerate(answers) if answer is None or answer[0] not in (DONE, TOKENS)]
+            if wrong:
+                outcome = 'failed', wrong
                 break
+            assert all(answer == answers[0] for answer in answers), answers
         else: outcome = 'stopped', outcome[1]
     # The engine is gone, and so its movers go too.
     for rank in ranks: rank.run.stdin.close()
@@ -178,6 +182,21 @@ elif kind == 'exam':
     result = four('ringed', LIVE, orders=[message(WARM)])
     judge('an exam', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
     print('\n'.join(result[3]))
+elif kind == 'prompt':
+    rows = int(sys.argv[3]) if len(sys.argv) > 3 else 100
+    had = [0] * 4
+    def run(kind, start, count, prompt):
+        """A pass of slot 0, laid out as in `mover/src/work.rs`. `had`: the pages of each table in the last one."""
+        work = [kind, 0, 40, 0, 1, 0, start, count, *range(1000 + start, 1000 + start + count), 0]
+        for table in range(4):
+            # The first three have an entry for two tokens, and the last one has one for each. A page has 64.
+            entries = start + count if table == 3 else (start + count) // 2
+            pages = -(-entries // 64)
+            work += [had[table], pages - had[table], *range(512 * table + had[table], 512 * table + pages)]
+            had[table] = pages
+        return message(RUN, 0, 1, prompt, 42, 0, 0, 0, 0, len(work), *work)
+    result = four('mover', LIVE, orders=[message(MAP, 2, 0, 1), run(1, 0, rows, rows), run(2, rows, 1, 0)])
+    judge(f'a prompt of {rows} tokens, and one more', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
 elif kind == 'misfit':
     def told(at, change):
         """Alters what rank 2 tells after its `at`th order from `cards`. Step 1 is to load."""
