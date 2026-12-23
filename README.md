@@ -39,6 +39,9 @@ function states what it does, and the build fails unless a proof shows that it d
 | `pace` | When the tokens of each stream go out while a long prompt is read, and how long the engine may leave the streams waiting. No token is lost, sent twice or out of order. Nothing is held when no long prompt waits, or after a request ends for whatever reason. A held token goes out by the time that the rule promises, however many come after it, and the engine never gets more time than every reserve lasts | Proved, in whole microseconds |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
 | `kernels` | 577 of ds41-fast's CUDA kernels, in Rust for NVIDIA's cuda-oxide. ds41-fast launches [614](kernels/launched.txt), and can reach 612 of them. Of the other 35, 34 belong to the experts and still have to pass their tests. The last one does nothing, so there is nothing to compare. A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels on a CPU; not run on a GPU |
+| `images` | An image in a request: its size, how many patches and tokens it gets, and which rows of a part of the prompt are its. The plan is the one that the original computes with floats, for every size. Whatever is too large is refused before anyone reads its pixels | Proved |
+| `gallery` | Which images' features are kept for the next request, within a limit that follows the free memory, and which rows of an earlier prompt with images can be used again. Features only go to an image with the same bytes and weights, unless two texts with the same SHA-256 are found. No row is used again if it depends on another image | Proved |
+| `pictures` | A program that reads the pixels of a PNG or JPEG and makes the numbers that the model reads. It is in Rust without `unsafe` and without other crates | Compared, and not proved |
 
 [docs/port.md](docs/port.md) has what comes next, and how much of ds41-fast is left: nearly all of it.
 [docs/ds41-fast-bugs.md](docs/ds41-fast-bugs.md) lists the bugs that the port found in the original.
@@ -86,6 +89,9 @@ research preview that its authors say isn't maintained or audited.
 | `answers` | `format_openai_chat_response_with_stop`, `format_anthropic_message_response_with_stop`, the code that writes in the three `serve_parsed_*_live`, and `Envelope`, `Output` and `generate` of `responses.rs` | 85,000 answers, each in 10 forms, with 1.9 GB of text, all the same byte for byte |
 | `rounds` | What four `GpuDirectRingProxy` post, for all sizes that the engine asks for and for others | 29,516 questions. 24,869 of them need 844,140 pieces, and all are the same |
 | `pace` | `Hub`, `Ledger`, `Reserve` and `Pacer` of `pace.rs`, with a clock that the test sets, and the settings | 37,000 plays with 870,000 steps and 19 million tokens, all the same: what goes out, when the next one does, and the time for the engine |
+| `images` | `plan_image_grid_1214` for all 100,045,652 sizes, `ds41_img_info`, the magic bytes, and the way of images through a prompt | The same plan for each size. 300,000 files and 30,000 prompts, the same but for [what differs on purpose](docs/port.md) |
+| `gallery` | `FeatureCache` with its keys, `reuse_cap`, `chunk_vision_class` and `checkpoint_gate` | 1.07 million questions about the cache and 4.06 million about prefixes. The same but for [what differs on purpose](docs/port.md): of 1.64 million checkpoints, 3,086 more go on, none fewer, and 11,963 with another first chunk |
+| `pictures` | `decode_png_or_jpeg_rgb` with `stb_image.h`, `resize_and_pad_rgb` and `pack_patches_f32` | 93,500 made-up images, half of them damaged, and 1.1 million files that end too early. Always the same pixels, or both refuse. The original ends its process for 25 of the 60,000 in the last run, and `pictures` refuses those |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 
 `accept`, `serve`, `weave` and `step` have no counterpart in the C++ that could be called alone: there they are in the
@@ -123,6 +129,8 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `answers` | 32 of 32 | |
 | `rounds` | 30 of 30 | |
 | `pace` | 30 of 30 | |
+| `images` | 54 of 54 | |
+| `gallery` | 64 of 64 | |
 | `wire` | 23 of 23 | |
 | `digest` | 24 of 24 | |
 | `tokens` | 26 of 26 | |
@@ -165,7 +173,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //orders //reads //rounds //wire //digest //shelf //label //recall //pace //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //orders //reads //rounds //wire //digest //shelf //label //recall //pace //images //gallery //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

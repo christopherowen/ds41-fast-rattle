@@ -1,0 +1,616 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.gallery.crate.proofs.Kinds use
+    begins-at, compare, div-up, fine-kinds, floor-is, its-number, matched-less, matched-long, matched-short, matched-step, no-marks,
+    same-rows
+from Rattle.gallery.crate.proofs.Lists use
+    at-more, at-set, bytes-have, count-length, count-set, eldest-is, eldest-step, none-kept, place-step, read-is, same-step
+from Rattle.digest.specs use Holds
+from Rattle.gallery.crate.proofs.Promises use
+    accounted-admitted, accounted-trimmed, right-admitted, right-evicted, right-looked, says-found
+from Rattle.gallery.crate.proofs.States use
+    count-emptied, evicted-done, evicted-keeps, evicted-next, leaving-there, nothing-left, oldest-there, entered-held, sane-emptied, sane-filled, sane-more, sane-seen, target-more
+from Rattle.gallery.specs use
+    Accounted, Right, Says, admitted, bytes_of, eldest, emptied, entered, entry_place, evicted, all_kinds, features_at, forgotten, given, has_image, is_kept, is_taken, kept_bytes, kept_count, leaving, lost, message, names, need_of, needed, oldest_kept, picture_at,
+    place_of, room_for, same, target_of, version
+from Rattle.gallery.specs.Sane use Sane
+from Rattle.resume.specs.Checkpoint use IsLong
+from Rattle.gallery.types use cache-Gallery as Gallery, cache-Picture as Picture
+from RattleGenerated.Prelude use None, Some, not, ◌&&◌, ◌||◌
+from native.Bool use ltb
+from native.Nat use div-mul-le_self, lt-div-mul-add, mul-le-mul_right
+from native.List use drop, length, length-append, length-set, set, set-set
+from std.Bool use cond, false, true
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+use Rattle.gallery.crate.needs {𝓁} as goal
+
+pub cache-impl-Gallery-place-returns-then-is : goal.cache-impl-Gallery-place-returns-then-is-goal
+cache-impl-Gallery-place-returns-then-is it =
+    let pictures = it.args.self.now.pictures in
+    let (here, within) = read-is pictures it.loop-at.at it.deref.ensures.value it.element-value.is in
+    grind only (place-step it.args.key.now.hash it.loop-at.at pictures within, here, it.is.ensures.value, it.if-is.is, it.loop-at.invariant)
+
+pub cache-impl-Gallery-place-loop-at-preserved : goal.cache-impl-Gallery-place-loop-at-preserved-goal
+cache-impl-Gallery-place-loop-at-preserved it =
+    let pictures = it.args.self.now.pictures in
+    let (here, within) = read-is pictures it.loop-at.at it.deref.ensures.value it.element-value.is in
+    grind only (place-step it.args.key.now.hash it.loop-at.at pictures within, here, it.is.ensures.value, it.if-is.is, it.loop-at.invariant,
+      it.at.is, within)
+
+pub cache-impl-Gallery-look_up-returns : goal.cache-impl-Gallery-look_up-returns-goal
+cache-impl-Gallery-look_up-returns it =
+    let pictures = it.args.self.old.pictures in
+    let (here, within) = read-is pictures it.place-at.result it.deref-one.ensures.value it.element-value.is in
+    grind (it.match-features, it.place-at.ensures.value, here, within, it.end-self, it.end-value, it.deref_mut.ensures, it.saturating_add-clock.ensures.value)
+
+pub cache-impl-Gallery-look_up-returns-clause-sane : goal.cache-impl-Gallery-look_up-returns-clause-sane-goal
+cache-impl-Gallery-look_up-returns-clause-sane it =
+    let old = it.args.self.old in
+    let (here, within) = read-is old.pictures it.place-at.result it.deref-one.ensures.value it.element-value.is in
+    subst Sane (grind only (here, it.end-self, it.end-value, it.deref_mut.ensures))
+      (sane-seen old it.place-at.result it.saturating_add-clock.result it.saturating_add-clock.result it.requires within)
+
+pub cache-impl-Gallery-oldest-loop-at-preserved : goal.cache-impl-Gallery-oldest-loop-at-preserved-goal
+cache-impl-Gallery-oldest-loop-at-preserved it =
+    let pictures = it.args.self.now.pictures in
+    let (here, within) = read-is pictures it.loop-at.at it.deref-one.ensures.value it.element-value.is in
+    let step = eldest-step it.args.kept it.loop-at.at pictures it.loop-at.best it.loop-at.age within in
+    elim it.after-if-not-kept.branch [
+      | inl way ↦
+          let counts : (not it.args.kept || is_kept (features_at it.loop-at.at pictures)) ≡ true =
+              elim way.after-if-not-kept-2.branch [
+                | inl any ↦ grind only (any.if-not-kept.is)
+                | inr one ↦ grind (one.is_some.ensures.value, one.if-is_some.is, here)
+              ] in
+          let better : (not (is_kept it.loop-at.best) || ltb (picture_at it.loop-at.at pictures).used it.loop-at.age) ≡ true =
+              elim way.after-if-is_none.branch [
+                | inl first ↦ grind (way.is_none.ensures.value, first.if-is_none.is)
+                | inr less ↦ grind only (less.if-used-age.is, here)
+              ] in
+          grind (step, counts, better, here, within, it.loop-at.invariant.1, way.best-is, way.age-is, it.at.is)
+      | inr way ↦
+          let worse : ((not it.args.kept || is_kept (features_at it.loop-at.at pictures))
+              && (not (is_kept it.loop-at.best) || ltb (picture_at it.loop-at.at pictures).used it.loop-at.age)) ≡ false =
+              elim way.not-then-is_some.branch [
+                | inl none ↦ grind (none.if-not-kept.is, none.is_some.ensures.value, none.if-is_some.is, here)
+                | inr more ↦ grind (more.is_none.ensures.value, more.if-is_none.is, more.if-used-age.is, here)
+              ] in
+          grind (step, worse, here, within, it.loop-at.invariant.1, way.best-is, way.age-is, it.at.is)
+    ]
+
+pub cache-impl-Gallery-empty-overflow_sub-held : goal.cache-impl-Gallery-empty-overflow_sub-held-goal
+cache-impl-Gallery-empty-overflow_sub-held it =
+    let old = it.args.self.old in
+    let (here, within) = read-is old.pictures it.args.at it.deref-one.ensures.value it.element-value.is in
+    grind only (bytes-have it.args.at old.pictures within, here, it.held_by.ensures.value, it.requires.0.counted)
+
+pub cache-impl-Gallery-empty-returns : goal.cache-impl-Gallery-empty-returns-goal
+cache-impl-Gallery-empty-returns it =
+    let old = it.args.self.old in
+    let (here, within) = read-is old.pictures it.args.at it.deref-one.ensures.value it.element-value.is in
+    grind only (here, it.held_by.ensures.value, it.end-self, it.end-value, it.deref_mut.ensures)
+
+pub cache-impl-Gallery-empty-returns-clause-names : goal.cache-impl-Gallery-empty-returns-clause-names-goal
+cache-impl-Gallery-empty-returns-clause-names it =
+    let old = it.args.self.old in
+    let (here, _) = read-is old.pictures it.args.at it.deref-one.ensures.value it.element-value.is in
+    elim it.after-match-features.branch [
+      | inl way ↦ grind (here, way.in-Some.is, way.push.ensures.value)
+      | inr way ↦ grind (here, way.in-None.is, way.end-forget, append-nil it.args.forget.old)
+    ]
+
+pub cache-impl-Gallery-empty-returns-clause-sane : goal.cache-impl-Gallery-empty-returns-clause-sane-goal
+cache-impl-Gallery-empty-returns-clause-sane it =
+    let old = it.args.self.old in
+    let (here, within) = read-is old.pictures it.args.at it.deref-one.ensures.value it.element-value.is in
+    subst Sane (grind only (here, it.held_by.ensures.value, it.end-self, it.end-value, it.deref_mut.ensures))
+      (sane-emptied old it.args.at old.clock (record (picture_at it.args.at old.pictures) { features = None; }) it.requires.0 within refl)
+
+pub cache-impl-Gallery-evict-loop-left-init : goal.cache-impl-Gallery-evict-loop-left-init-goal
+cache-impl-Gallery-evict-loop-left-init it =
+    grind only (it.requires, it.len-left.ensures.value, count-length it.args.self.old.pictures)
+
+-- Without another one to forget, nothing changes.
+pub cache-impl-Gallery-evict-returns-else-oldest-clause-names : goal.cache-impl-Gallery-evict-returns-else-oldest-clause-names-goal
+cache-impl-Gallery-evict-returns-else-oldest-clause-names it =
+    let now = it.loop-left.self in
+    let (sane, _, names, _) = it.loop-left.invariant in
+    let none = nothing-left now sane (grind only (it.oldest-at.ensures.value, it.in-None.is)) in
+    absurd (omega only (none, it.if-held-target.is))
+
+pub cache-impl-Gallery-evict-returns-else-oldest-clause-fits : goal.cache-impl-Gallery-evict-returns-else-oldest-clause-fits-goal
+cache-impl-Gallery-evict-returns-else-oldest-clause-fits it =
+    let none = nothing-left it.loop-left.self it.loop-left.invariant.0 (grind only (it.oldest-at.ensures.value, it.in-None.is)) in
+    absurd (omega only (none, it.if-held-target.is))
+
+pub cache-impl-Gallery-evict-empty-requires : goal.cache-impl-Gallery-evict-empty-requires-goal
+cache-impl-Gallery-evict-empty-requires it =
+    (it.loop-left.invariant.0,
+      (oldest-there it.loop-left.self it.in-Some.field-0 (grind only (it.oldest-at.ensures.value, it.in-Some.is))).0)
+
+pub cache-impl-Gallery-evict-loop-left-preserved : goal.cache-impl-Gallery-evict-loop-left-preserved-goal
+cache-impl-Gallery-evict-loop-left-preserved it =
+    let now = it.loop-left.self in
+    let (sane, same, names, few) = it.loop-left.invariant in
+    let is : oldest_kept now.pictures ≡ Some it.in-Some.field-0 = grind only (it.oldest-at.ensures.value, it.in-Some.is) in
+    let (after, lost) = evicted-next it.loop-left.left it.args.target now it.in-Some.field-0 it.if-left-gt0.is it.if-held-target.is is in
+    (it.empty.ensures.sane,
+      grind only (it.empty.ensures.value, it.left.is, after, same),
+      grind only (it.empty.ensures.value, it.empty.ensures.names, it.left.is, lost, names,
+        append_assoc it.loop-left.forget),
+      grind only (it.empty.ensures.value, it.left.is, count-emptied now it.in-Some.field-0 is, few, it.if-left-gt0.is))
+
+pub cache-impl-Gallery-evict-returns-clause-fits : goal.cache-impl-Gallery-evict-returns-clause-fits-goal
+cache-impl-Gallery-evict-returns-clause-fits it =
+    let (sane, _, _, few) = it.loop-left.invariant in
+    elim it.not-then-left-gt0.branch [
+      | inl way ↦
+          grind only (it.end-self, sane.counted, none-kept it.loop-left.self.pictures, few, way.if-left-gt0.is)
+      | inr way ↦ grind only (it.end-self, way.if-held-target.is)
+    ]
+
+pub key-impl-Key-of-returns : goal.key-impl-Key-of-returns-goal
+key-impl-Key-of-returns it =
+    let one = it.update.ensures.value [] it.new-hash.ensures.value in
+    let two = it.update-2.ensures.value _ one in
+    let three = it.update-3.ensures.value _ two in
+    let four = it.update-4.ensures.value _ three in
+    it.finish.ensures.value _ four ∙ grind (it.len.ensures.value, it.to_le_bytes.ensures.value, append_assoc)
+
+pub key-impl-Key-is-returns-then-hash-hash : goal.key-impl-Key-is-returns-then-hash-hash-goal
+key-impl-Key-is-returns-then-hash-hash it =
+    grind only (same-step it.loop-at.at it.args.self.now.hash it.args.other.now.hash it.element-self-hash.is it.element-other-hash.is,
+      it.if-hash-hash.is, it.loop-at.invariant)
+
+pub key-impl-Key-is-loop-at-preserved : goal.key-impl-Key-is-loop-at-preserved-goal
+key-impl-Key-is-loop-at-preserved it =
+    grind only (same-step it.loop-at.at it.args.self.now.hash it.args.other.now.hash it.element-self-hash.is it.element-other-hash.is,
+      it.if-hash-hash.is, it.loop-at.invariant, it.at.is, it.loop-at-test.is)
+
+pub cache-impl-Gallery-evict-returns-clause-names : goal.cache-impl-Gallery-evict-returns-clause-names-goal
+cache-impl-Gallery-evict-returns-clause-names it =
+    let (_, _, names, _) = it.loop-left.invariant in
+    let rest : forgotten it.loop-left.left it.args.target it.loop-left.self ≡ [] =
+        elim it.not-then-left-gt0.branch [
+          | inl way ↦ grind only (way.if-left-gt0.is)
+          | inr way ↦ (evicted-done it.loop-left.left it.args.target it.loop-left.self way.if-held-target.is).1
+        ] in
+    it.end-forget ∙ sym (append-nil it.loop-left.forget) ∙ ap (λ list. it.loop-left.forget ++ list) (sym rest) ∙ names
+
+pub cache-impl-Gallery-enter-returns-then-at-len : goal.cache-impl-Gallery-enter-returns-then-at-len-goal
+cache-impl-Gallery-enter-returns-then-at-len it =
+    let old = it.args.self.old in
+    let (here, _) = read-is old.pictures it.place-at.result it.deref-one.ensures.value it.element-value.is in
+    grind only (it.place-at.ensures.value, it.if-at-len.is, it.len.ensures.value, here, it.end-self, it.end-value, it.deref_mut.ensures,
+      it.saturating_add-used.ensures.value)
+
+pub cache-impl-Gallery-enter-returns-then-at-len-clause-names : goal.cache-impl-Gallery-enter-returns-then-at-len-clause-names-goal
+cache-impl-Gallery-enter-returns-then-at-len-clause-names it =
+    grind only (it.place-at.ensures.value, it.if-at-len.is, it.len.ensures.value, it.end-forget, append-nil it.args.forget.old)
+
+pub cache-impl-Gallery-enter-returns-then-at-len-clause-sane : goal.cache-impl-Gallery-enter-returns-then-at-len-clause-sane-goal
+cache-impl-Gallery-enter-returns-then-at-len-clause-sane it =
+    let old = it.args.self.old in
+    let (here, within) = read-is old.pictures it.place-at.result it.deref-one.ensures.value it.element-value.is in
+    (subst Sane (grind only (here, it.end-self, it.end-value, it.deref_mut.ensures))
+      (sane-seen old it.place-at.result it.saturating_add-used.result it.saturating_add-used.result it.requires within),
+      grind only (within, it.end-self, it.end-value, it.deref_mut.ensures, length-set))
+
+pub cache-impl-Gallery-enter-returns-then-at-lt4096-clause-names : goal.cache-impl-Gallery-enter-returns-then-at-lt4096-clause-names-goal
+cache-impl-Gallery-enter-returns-then-at-lt4096-clause-names it =
+    grind only (it.place-at.ensures, it.if-at-len.is, it.if-at-lt4096.is, it.len.ensures.value, it.end-forget,
+      append-nil it.args.forget.old)
+
+pub cache-impl-Gallery-enter-returns-then-at-lt4096-clause-sane : goal.cache-impl-Gallery-enter-returns-then-at-lt4096-clause-sane-goal
+cache-impl-Gallery-enter-returns-then-at-lt4096-clause-sane it =
+    let old = it.args.self.old in
+    let new : Picture = record { key = it.args.key.now; grid = it.args.grid; used = it.saturating_add-used.result; features = None } in
+    let long : length old.pictures ≤ it.place-at.result = grind only (it.if-at-len.is, it.len.ensures.value) in
+    (subst Sane (grind only (it.end-self, it.push.ensures.value))
+      (sane-more old it.saturating_add-used.result new it.requires (omega only (long, it.if-at-lt4096.is)) refl),
+      grind only (it.end-self, it.push.ensures.value, it.place-at.ensures.range, length-append old.pictures (new ∷ [])))
+
+pub cache-impl-Gallery-enter-empty-requires : goal.cache-impl-Gallery-enter-empty-requires-goal
+cache-impl-Gallery-enter-empty-requires it =
+    let old = it.args.self.old in
+    let (is, within) = leaving-there old.pictures (grind only (it.place-at.ensures.range, it.if-at-lt4096.is)) in
+    (record {
+      counted = it.requires.counted; fits = it.requires.fits; most = it.requires.most; few = it.requires.few;
+      past = it.requires.past; single = it.requires.single;
+    }, grind only (is, within, it.oldest.ensures.value, it.unwrap_or-oldest.ensures.chooses))
+
+pub cache-impl-Gallery-enter-in_bounds-value-3 : goal.cache-impl-Gallery-enter-in_bounds-value-3-goal
+cache-impl-Gallery-enter-in_bounds-value-3 it =
+    let old = it.args.self.old in
+    let (is, within) = leaving-there old.pictures (grind only (it.place-at.ensures.range, it.if-at-lt4096.is)) in
+    grind only (is, within, it.oldest.ensures.value, it.unwrap_or-oldest.ensures.chooses, it.deref_mut-2.ensures, it.empty.ensures.value,
+      length-set)
+
+pub cache-impl-Gallery-enter-returns-clause-sane : goal.cache-impl-Gallery-enter-returns-clause-sane-goal
+cache-impl-Gallery-enter-returns-clause-sane it =
+    let old = it.args.self.old in
+    let at = it.unwrap_or-oldest.result in
+    let new : Picture = record { key = it.args.key.now; grid = it.args.grid; used = it.saturating_add-used.result; features = None } in
+    let (is, within) = leaving-there old.pictures (grind only (it.place-at.ensures.range, it.if-at-lt4096.is)) in
+    let there : at < length old.pictures = grind only (is, within, it.oldest.ensures.value, it.unwrap_or-oldest.ensures.chooses) in
+    (subst Sane (grind only (it.end-self, it.end-value, it.deref_mut-2.ensures, it.empty.ensures.value, set-set))
+      (sane-emptied old at it.saturating_add-used.result new it.requires there refl),
+      grind only (there, it.end-self, it.end-value, it.deref_mut-2.ensures, it.empty.ensures.value, length-set))
+
+pub cache-impl-Gallery-keep-returns-then-next-eq18446744073709551615 : goal.cache-impl-Gallery-keep-returns-then-next-eq18446744073709551615-goal
+cache-impl-Gallery-keep-returns-then-next-eq18446744073709551615 it =
+    let old = it.args.self.old in
+    let (here, _) = read-is old.pictures it.args.at it.deref-one.ensures.value it.element-value.is in
+    let never : is_taken it.args.at it.args.available old ≡ false =
+        elim it.after-if-is_some-2.branch [
+          | inl one ↦ elim one.after-if-is_some-3.branch [
+              | inl two ↦ grind (here, it.is_some.ensures.value, two.if-is_some.is)
+              | inr two ↦ grind (here, it.feature_bytes-need.ensures.value, it.target-target.ensures.value, two.if-need-target.is)
+            ]
+          | inr one ↦ grind (one.if-next-eq18446744073709551615.is)
+        ] in
+    grind only (never, here, it.feature_bytes-need.ensures.value, it.target-target.ensures.value, it.evict.ensures.value)
+
+pub cache-impl-Gallery-keep-returns-then-next-eq18446744073709551615-clause-names : goal.cache-impl-Gallery-keep-returns-then-next-eq18446744073709551615-clause-names-goal
+cache-impl-Gallery-keep-returns-then-next-eq18446744073709551615-clause-names it =
+    let old = it.args.self.old in
+    let (here, _) = read-is old.pictures it.args.at it.deref-one.ensures.value it.element-value.is in
+    let never : is_taken it.args.at it.args.available old ≡ false =
+        elim it.after-if-is_some-2.branch [
+          | inl one ↦ elim one.after-if-is_some-3.branch [
+              | inl two ↦ grind (here, it.is_some.ensures.value, two.if-is_some.is)
+              | inr two ↦ grind (here, it.feature_bytes-need.ensures.value, it.target-target.ensures.value, two.if-need-target.is)
+            ]
+          | inr one ↦ grind (one.if-next-eq18446744073709551615.is)
+        ] in
+    grind only (never, here, it.feature_bytes-need.ensures.value, it.target-target.ensures.value, it.evict.ensures.names)
+
+pub cache-impl-Gallery-keep-returns-then-next-eq18446744073709551615-clause-fits : goal.cache-impl-Gallery-keep-returns-then-next-eq18446744073709551615-clause-fits-goal
+cache-impl-Gallery-keep-returns-then-next-eq18446744073709551615-clause-fits it =
+    let old = it.args.self.old in
+    let (here, _) = read-is old.pictures it.args.at it.deref-one.ensures.value it.element-value.is in
+    grind only (here, it.feature_bytes-need.ensures.value, it.target-target.ensures.value, it.evict.ensures.fits)
+
+pub cache-impl-Gallery-keep-in_bounds-value-2 : goal.cache-impl-Gallery-keep-in_bounds-value-2-goal
+cache-impl-Gallery-keep-in_bounds-value-2 it =
+    let old = it.args.self.old in
+    let (here, within) = read-is old.pictures it.args.at it.deref-one.ensures.value it.element-value.is in
+    let none : features_at it.args.at old.pictures ≡ None = grind (here, it.is_some.ensures.value, it.if-is_some.is) in
+    let (_, long, _, _, _) = evicted-keeps (length old.pictures) (it.target-target.result - it.feature_bytes-need.result) old it.args.at none in
+    grind only (within, long, it.evict-2.ensures.value, it.deref_mut.ensures)
+
+pub cache-impl-Gallery-keep-overflow_add-next : goal.cache-impl-Gallery-keep-overflow_add-next-goal
+cache-impl-Gallery-keep-overflow_add-next it =
+    let old = it.args.self.old in
+    let (here, _) = read-is old.pictures it.args.at it.deref-one.ensures.value it.element-value.is in
+    let none : features_at it.args.at old.pictures ≡ None = grind (here, it.is_some.ensures.value, it.if-is_some.is) in
+    let (_, _, _, _, next) =
+        evicted-keeps (length old.pictures) (it.target-target.result - it.feature_bytes-need.result) old it.args.at none in
+    grind (next, it.evict-2.ensures.value, it.if-next-eq18446744073709551615.is)
+
+pub cache-impl-Gallery-keep-returns : goal.cache-impl-Gallery-keep-returns-goal
+cache-impl-Gallery-keep-returns it =
+    let old = it.args.self.old in
+    let (here, within) = read-is old.pictures it.args.at it.deref-one.ensures.value it.element-value.is in
+    let none : features_at it.args.at old.pictures ≡ None = grind (here, it.is_some.ensures.value, it.if-is_some.is) in
+    let (same, _, _, _, next) =
+        evicted-keeps (length old.pictures) (it.target-target.result - it.feature_bytes-need.result) old it.args.at none in
+    let need : it.feature_bytes-need.result ≡ need_of it.args.at old = grind only (here, it.feature_bytes-need.ensures.value) in
+    let room : it.target-target.result ≡ room_for it.args.at it.args.available old = grind only (need, it.target-target.ensures.value) in
+    let taken : is_taken it.args.at it.args.available old ≡ true =
+        grind (none, need, room, it.if-need-target.is, it.if-next-eq18446744073709551615.is) in
+    (grind only (taken, need, room, same, here, it.end-self, it.end-value, it.deref_mut.ensures, it.evict-2.ensures.value),
+      grind only (taken, next, it.evict-2.ensures.value))
+
+pub cache-impl-Gallery-keep-returns-clause-names : goal.cache-impl-Gallery-keep-returns-clause-names-goal
+cache-impl-Gallery-keep-returns-clause-names it =
+    let old = it.args.self.old in
+    let (here, _) = read-is old.pictures it.args.at it.deref-one.ensures.value it.element-value.is in
+    let none : features_at it.args.at old.pictures ≡ None = grind (here, it.is_some.ensures.value, it.if-is_some.is) in
+    let need : it.feature_bytes-need.result ≡ need_of it.args.at old = grind only (here, it.feature_bytes-need.ensures.value) in
+    let room : it.target-target.result ≡ room_for it.args.at it.args.available old = grind only (need, it.target-target.ensures.value) in
+    let taken : is_taken it.args.at it.args.available old ≡ true =
+        grind (none, need, room, it.if-need-target.is, it.if-next-eq18446744073709551615.is) in
+    grind only (taken, need, room, it.evict-2.ensures.names)
+
+pub cache-impl-Gallery-keep-returns-clause-fits : goal.cache-impl-Gallery-keep-returns-clause-fits-goal
+cache-impl-Gallery-keep-returns-clause-fits it =
+    let old = it.args.self.old in
+    let (here, _) = read-is old.pictures it.args.at it.deref-one.ensures.value it.element-value.is in
+    let need : it.feature_bytes-need.result ≡ need_of it.args.at old = grind only (here, it.feature_bytes-need.ensures.value) in
+    let room : it.target-target.result ≡ room_for it.args.at it.args.available old = grind only (need, it.target-target.ensures.value) in
+    grind only (need, room, it.end-self, it.evict-2.ensures.fits, it.if-need-target.is)
+
+pub cache-impl-Gallery-keep-returns-clause-sane : goal.cache-impl-Gallery-keep-returns-clause-sane-goal
+cache-impl-Gallery-keep-returns-clause-sane it =
+    let old = it.args.self.old in
+    let now = it.borrow-evict-3.new in
+    let (here, within) = read-is old.pictures it.args.at it.deref-one.ensures.value it.element-value.is in
+    let none : features_at it.args.at old.pictures ≡ None = grind (here, it.is_some.ensures.value, it.if-is_some.is) in
+    let (same, long, most, _, _) =
+        evicted-keeps (length old.pictures) (it.target-target.result - it.feature_bytes-need.result) old it.args.at none in
+    let is = it.evict-2.ensures.value in
+    let there : picture_at it.args.at now.pictures ≡ it.element-value.value = grind only (is, same, here) in
+    let limit : it.target-target.result ≤ now.most = grind (is, most, it.target-target.ensures.value) in
+    subst Sane (grind only (there, it.end-self, it.end-value, it.deref_mut.ensures, it.feature_bytes-need.ensures.value))
+      (sane-filled now it.args.at it.evict-2.ensures.sane (grind only (is, long, within)) (grind only (there, here, none))
+        (grind only (there, limit, it.evict-2.ensures.fits, it.feature_bytes-need.ensures.value, it.if-need-target.is)))
+
+pub cache-impl-Gallery-admit-returns-then-with_features-clause-names : goal.cache-impl-Gallery-admit-returns-then-with_features-clause-names-goal
+cache-impl-Gallery-admit-returns-then-with_features-clause-names it =
+    grind only (it.if-with_features.is, it.enter-at.ensures.value, it.enter-at.ensures.names, it.keep.ensures.names,
+      append_assoc it.args.forget.old)
+
+pub cache-impl-Gallery-admit-returns-clause-names : goal.cache-impl-Gallery-admit-returns-clause-names-goal
+cache-impl-Gallery-admit-returns-clause-names it =
+    grind only (it.if-with_features.is, it.enter-at.ensures.value, it.enter-at.ensures.names, it.trim.ensures.names,
+      append_assoc it.args.forget.old)
+
+-- ---- What several calls promise
+
+pub cache-impl-Gallery-new-returns-clause-right : goal.cache-impl-Gallery-new-returns-clause-right-goal
+cache-impl-Gallery-new-returns-clause-right it whose plan = record {
+  features = λ at n is. absurd (grind (is));
+  plans = λ at within. absurd (grind (within));
+}
+
+pub cache-impl-Gallery-look_up-returns-clause-right : goal.cache-impl-Gallery-look_up-returns-clause-right-goal
+cache-impl-Gallery-look_up-returns-clause-right it whose plan right =
+    let old = it.args.self.old in
+    let hash = it.args.key.now.hash in
+    let (said, now) = cache-impl-Gallery-look_up-returns it in
+    (subst (λ (all : Gallery). Right whose plan all.pictures) (sym now) (right-looked hash old right),
+      subst (Says whose plan hash) (sym said) (says-found hash old.pictures right))
+
+pub cache-impl-Gallery-admit-returns-then-with_features-clause-right : goal.cache-impl-Gallery-admit-returns-then-with_features-clause-right-goal
+cache-impl-Gallery-admit-returns-then-with_features-clause-right it whose plan right plans new =
+    let old = it.args.self.old in
+    let key = it.args.key.now in
+    let grid = it.args.grid in
+    let flag = it.args.with_features in
+    let available = it.args.available in
+    let is : it.args.self.new ≡ admitted key grid flag available old =
+        grind only (it.if-with_features.is, it.enter-at.ensures.value, it.keep.ensures.value) in
+    subst (λ (all : Gallery). Right whose plan all.pictures) (sym is)
+      (right-admitted key grid flag available old right plans
+        (λ n same. new n (grind only (same, it.if-with_features.is, it.enter-at.ensures.value, it.keep.ensures.value))))
+
+pub cache-impl-Gallery-admit-returns-then-with_features-clause-accounted : goal.cache-impl-Gallery-admit-returns-then-with_features-clause-accounted-goal
+cache-impl-Gallery-admit-returns-then-with_features-clause-accounted it n =
+    let old = it.args.self.old in
+    let key = it.args.key.now in
+    let grid = it.args.grid in
+    let flag = it.args.with_features in
+    let available = it.args.available in
+    grind only (accounted-admitted key grid flag available old it.requires.few n, it.if-with_features.is,
+      it.enter-at.ensures.value, it.keep.ensures.value)
+
+pub cache-impl-Gallery-admit-returns-clause-right : goal.cache-impl-Gallery-admit-returns-clause-right-goal
+cache-impl-Gallery-admit-returns-clause-right it whose plan right plans new =
+    let old = it.args.self.old in
+    let key = it.args.key.now in
+    let grid = it.args.grid in
+    let flag = it.args.with_features in
+    let available = it.args.available in
+    let is : it.args.self.new ≡ admitted key grid flag available old =
+        grind only (it.if-with_features.is, it.enter-at.ensures.value, it.trim.ensures.value) in
+    subst (λ (all : Gallery). Right whose plan all.pictures) (sym is)
+      (right-admitted key grid flag available old right plans
+        (λ n same. new n (grind only (same, it.if-with_features.is, it.enter-at.ensures.value, it.trim.ensures.value))))
+
+pub cache-impl-Gallery-admit-returns-clause-accounted : goal.cache-impl-Gallery-admit-returns-clause-accounted-goal
+cache-impl-Gallery-admit-returns-clause-accounted it n =
+    let old = it.args.self.old in
+    let key = it.args.key.now in
+    let grid = it.args.grid in
+    let flag = it.args.with_features in
+    let available = it.args.available in
+    grind only (accounted-admitted key grid flag available old it.requires.few n, it.if-with_features.is,
+      it.enter-at.ensures.value, it.trim.ensures.value)
+
+pub cache-impl-Gallery-trim-returns-clause-right : goal.cache-impl-Gallery-trim-returns-clause-right-goal
+cache-impl-Gallery-trim-returns-clause-right it whose plan right =
+    let old = it.args.self.old in
+    subst (λ (all : Gallery). Right whose plan all.pictures) (sym it.evict.ensures.value)
+      (right-evicted (length old.pictures) it.target-target.result old right)
+
+pub cache-impl-Gallery-trim-returns-clause-accounted : goal.cache-impl-Gallery-trim-returns-clause-accounted-goal
+cache-impl-Gallery-trim-returns-clause-accounted it n =
+    grind only (accounted-trimmed it.args.available it.args.self.old n, it.evict.ensures.value, it.target-target.ensures.value)
+
+-- ---- Prefixes with images
+
+pub prefix_image-matching-returns-then-not-is_same : goal.prefix_image-matching-returns-then-not-is_same-goal
+prefix_image-matching-returns-then-not-is_same it =
+    grind only (matched-step it.loop-at.at it.args.common it.args.donor.now it.args.prompt.now it.element-donor.is it.element-prompt.is,
+      it.is_same.ensures.value, it.if-not-is_same.is, it.smaller.ensures.value, it.smaller-then-not-is_same.ensures.value,
+      it.loop-at.invariant)
+
+pub prefix_image-matching-loop-at-preserved : goal.prefix_image-matching-loop-at-preserved-goal
+prefix_image-matching-loop-at-preserved it =
+    grind only (matched-step it.loop-at.at it.args.common it.args.donor.now it.args.prompt.now it.element-donor.is it.element-prompt.is,
+      it.is_same.ensures.value, it.if-not-is_same.is, it.loop-at.invariant, it.at.is, it.len.ensures.value, it.if-at-len.is,
+      it.len-then-at-len.ensures.value, it.if-at-len-then-at-len.is)
+
+pub prefix_image-matching-returns-then-at-len : goal.prefix_image-matching-returns-then-at-len-goal
+prefix_image-matching-returns-then-at-len it =
+    let none : length it.args.prompt.now ≤ it.loop-at.at =
+        elim it.not-then-at-len.branch [
+          | inl way ↦ absurd (omega only (way.if-at-len.is, it.len.ensures.value, it.len-2.ensures.value, it.if-at-len-2.is))
+          | inr way ↦ omega only (way.len-then-at-len.ensures.value, way.if-at-len-then-at-len.is)
+        ] in
+    grind only (matched-short it.loop-at.at it.args.common it.args.donor.now it.args.prompt.now it.element-donor.is none,
+      it.smaller-then-at-len.ensures.value, it.loop-at.invariant)
+
+pub prefix_image-matching-returns-then-at-len-2 : goal.prefix_image-matching-returns-then-at-len-2-goal
+prefix_image-matching-returns-then-at-len-2 it =
+    grind only (matched-long it.loop-at.at it.args.common it.args.donor.now it.args.prompt.now
+        (omega only (it.len-2.ensures.value, it.if-at-len-2.is)) it.element-prompt.is,
+      it.smaller-then-at-len-2.ensures.value, it.loop-at.invariant)
+
+pub prefix_image-limit-returns-then-has_rows-has_rows-clause-same : goal.prefix_image-limit-returns-then-has_rows-has_rows-clause-same-goal
+prefix_image-limit-returns-then-has_rows-has_rows-clause-same it donor prompt row less =
+    same-rows it.args.common 0 0 it.args.donor.now it.args.prompt.now donor prompt row
+      (omega only (less, it.loop-number-test.is, it.matching-rows.ensures.value))
+
+pub prefix_image-limit-returns-clause-same : goal.prefix_image-limit-returns-clause-same-goal
+prefix_image-limit-returns-clause-same it donor prompt row less =
+    same-rows it.args.common 0 0 it.args.donor.now it.args.prompt.now donor prompt row
+      (omega only (less, it.matching-rows.ensures.value))
+
+-- All chunks before the first difference were compared, or there is nothing to compare.
+pub prefix_image-limit-returns : goal.prefix_image-limit-returns-goal
+prefix_image-limit-returns it =
+    let donor = it.args.donor.now in
+    let prompt = it.args.prompt.now in
+    let is = it.matching-rows.ensures.value in
+    let less = matched-less donor prompt it.args.common in
+    record {
+      nothing = λ why. elim it.if-rows-common.branch [
+        | inl way ↦ absurd (grind only (why, way.value-is))
+        | inr way ↦ (omega only (is, less, way.if-rows-common.is), omega only (is, less, way.if-rows-common.is))
+      ];
+      image = λ why. elim it.if-rows-common.branch [
+        | inl way ↦ (is, way.if-rows-common.is)
+        | inr way ↦ absurd (grind only (why, way.value-is))
+      ];
+      kind = λ why. elim it.if-rows-common.branch [
+        | inl way ↦ absurd (grind only (why, way.value-is))
+        | inr way ↦ absurd (grind only (why, way.value-is))
+      ];
+      alike = λ matters some number within. elim it.after-if-kinds_matter.branch [
+        | inl way ↦ way.loop-number.invariant.1 number (before number way.loop-number.number within way.loop-number-test.is)
+        | inr way ↦ elim way.not-then-kinds_matter.branch [
+            | inl off ↦ absurd (grind only (matters, off.if-kinds_matter.is))
+            | inr (inl none) ↦ absurd (omega only (some, none.if-chunk-gt0.is))
+            | inr (inr text) ↦
+                grind only (no-marks donor (omega only (text.len.ensures.value, text.if-len-gt0.is)),
+                  no-marks prompt (omega only (text.len-else-len-gt0.ensures.value, text.if-len-gt0-else-len-gt0.is)))
+          ]
+      ];
+    }
+  where
+    before : (number last : ℕ) → number * it.args.chunk < it.matching-rows.result → it.matching-rows.result ≤ last * it.args.chunk
+        → number < last
+    before number last within done = elim (compare number last) [
+      | inl fine ↦ fine
+      | inr more ↦ absurd (omega only (mul-le-mul_right it.args.chunk more, within, done))
+    ]
+
+pub prefix_image-is_uniform-returns-then-has_rows-kind : goal.prefix_image-is_uniform-returns-then-has_rows-kind-goal
+prefix_image-is_uniform-returns-then-has_rows-kind it =
+    let chunk = it.args.chunk in
+    let number = it.number-2.result in
+    let (some, there) = it.requires in
+    let first : it.args.low < number * chunk = omega only (lt-div-mul-add {a = it.args.low} some, more) in
+    let last : number * chunk < it.args.high = omega only (div-mul-le_self (it.args.high - 1) chunk, more', there) in
+    let same : number * chunk / chunk ≡ number = floor-is {chunk = chunk} number (number * chunk) (omega only) (omega only (some)) in
+    (λ never. absurd (grind only (never)),
+      λ uniform. absurd (grind only (uniform (number * chunk) (omega only (first)) last, same, it.has_rows.ensures.value,
+        it.has_rows-kind.ensures.value, it.if-has_rows-kind.is)))
+  where
+    more : (it.args.low / it.args.chunk + 1) * it.args.chunk ≤ it.number-2.result * it.args.chunk
+    more = mul-le-mul_right it.args.chunk (omega only (it.loop-number.invariant.0, it.number-2.is))
+    more' : it.number-2.result * it.args.chunk ≤ (it.args.high - 1) / it.args.chunk * it.args.chunk
+    more' = mul-le-mul_right it.args.chunk (omega only (it.number-2.is, it.loop-number-test.is, it.last.is))
+
+pub prefix_image-is_fine-returns-then-not-is_uniform-2 : goal.prefix_image-is_fine-returns-then-not-is_uniform-2-goal
+prefix_image-is_fine-returns-then-not-is_uniform-2 it =
+    (λ never. absurd (grind only (never)),
+      λ fine. absurd (grind only (it.if-not-is_uniform-2.is, it.is_uniform-2.ensures.value.1 (λ row low high.
+        subst (λ at. has_image it.args.engine.now.chunk (row / it.args.engine.now.chunk) it.args.marks.now
+            ≡ has_image it.args.engine.now.chunk (at / it.args.engine.now.chunk) it.args.marks.now)
+          (begins-at it.args.engine.now.chunk it.args.hit it.args.first it.args.prompt it.loop-at.at row
+            (omega only (it.requires.0)) it.loop-at-test.is it.loop-at.invariant.2 low (within row high).1) (fine.uniform row (omega only (low, it.loop-at.invariant.0)) (within row high).0)))))
+  where
+    within : (row : ℕ) → row < it.if-prompt-chunk.end → (row < it.args.prompt) × (row < it.loop-at.at + it.args.engine.now.chunk)
+    within row high = elim it.if-prompt-chunk.branch [
+      | inl way ↦ (omega only (high, way.end-is, way.end.is, way.if-prompt-chunk.is), omega only (high, way.end-is, way.end.is))
+      | inr way ↦ (omega only (high, way.end-is), omega only (high, way.end-is, way.if-prompt-chunk.is))
+    ]
+
+pub prefix_image-is_fine-loop-at-preserved : goal.prefix_image-is_fine-loop-at-preserved-goal
+prefix_image-is_fine-loop-at-preserved it =
+    let (low, _, either, before) = it.loop-at.invariant in
+    let there = it.loop-at-test.is in
+    (elim it.if-prompt-chunk.branch [
+        | inl way ↦ omega only (low, way.end-is, way.end.is)
+        | inr way ↦ omega only (low, way.end-is, there)
+      ],
+      elim it.if-prompt-chunk.branch [
+        | inl way ↦ omega only (way.end-is, way.end.is, way.if-prompt-chunk.is)
+        | inr way ↦ omega only (way.end-is)
+      ],
+      elim it.if-prompt-chunk.branch [
+        | inl way ↦ let (n, at) = its-number it.loop-at.at it.args.prompt there either in inr (suc n, omega only (at, way.end-is, way.end.is))
+        | inr way ↦ inl way.end-is
+      ],
+      λ row after less. elim (compare row it.loop-at.at) [
+        | inl early ↦ before row after early
+        | inr late ↦
+            subst (λ at. has_image it.args.engine.now.chunk (row / it.args.engine.now.chunk) it.args.marks.now
+                ≡ has_image it.args.engine.now.chunk (at / it.args.engine.now.chunk) it.args.marks.now)
+              (sym (begins-at it.args.engine.now.chunk it.args.hit it.args.first it.args.prompt it.loop-at.at row
+                (omega only (it.requires.0)) there either late (inside row less))) (it.is_uniform-2.ensures.value.0 it.if-not-is_uniform-2.is row late less)
+      ])
+  where
+    inside : (row : ℕ) → row < it.if-prompt-chunk.end → row < it.loop-at.at + it.args.engine.now.chunk
+    inside row high = elim it.if-prompt-chunk.branch [
+      | inl way ↦ omega only (high, way.end-is, way.end.is)
+      | inr way ↦ omega only (high, way.end-is, way.if-prompt-chunk.is)
+    ]
+
+pub prefix_image-go_on-returns-then-is_fine-clause-alike : goal.prefix_image-go_on-returns-then-is_fine-clause-alike-goal
+prefix_image-go_on-returns-then-is_fine-clause-alike it first is ordered =
+    let engine = it.args.engine.now in
+    let (_, _, _, inside) = it.requires in
+    let last = subst (IsLong engine) it.rest_of.ensures.value (it.is_long.ensures.value.0 it.if-not-is_long.is) in
+    subst (λ n. all_kinds engine it.args.marks.now it.args.prompt it.args.hit n) (grind only (is))
+      (fine-kinds engine it.args.marks.now it.args.prompt it.args.hit it.rest_of-rest.result it.if-chunk-le1024.is inside last
+        (it.is_fine.ensures.value.0 it.if-is_fine.is) ordered)
+
+pub prefix_image-go_on-returns-then-is_fine-2-clause-alike : goal.prefix_image-go_on-returns-then-is_fine-2-clause-alike-goal
+prefix_image-go_on-returns-then-is_fine-2-clause-alike it first is ordered =
+    let engine = it.args.engine.now in
+    let (_, _, _, inside) = it.requires in
+    let last = subst (IsLong engine) it.rest_of.ensures.value (it.is_long.ensures.value.0 it.if-not-is_long.is) in
+    subst (λ n. all_kinds engine it.args.marks.now it.args.prompt it.args.hit n) (grind only (is))
+      (fine-kinds engine it.args.marks.now it.args.prompt it.args.hit it.if-rows-chunk.half it.if-chunk-le1024.is inside last
+        (it.is_fine-2.ensures.value.0 it.if-is_fine-2.is) ordered)
+
+pub prefix_image-go_on-returns-clause-alike : goal.prefix_image-go_on-returns-clause-alike-goal
+prefix_image-go_on-returns-clause-alike it first is ordered =
+    let engine = it.args.engine.now in
+    let (_, _, _, inside) = it.requires in
+    let last = subst (IsLong engine) it.rest_of.ensures.value (it.is_long.ensures.value.0 it.if-not-is_long.is) in
+    elim it.if-is_fine-3.branch [
+      | inl way ↦
+          subst (λ n. all_kinds engine it.args.marks.now it.args.prompt it.args.hit n) (grind only (is, way.value-is))
+            (fine-kinds engine it.args.marks.now it.args.prompt it.args.hit it.smaller-whole.result it.if-chunk-le1024.is inside last
+              (it.is_fine-3.ensures.value.0 way.if-is_fine-3.is) ordered)
+      | inr way ↦ absurd (grind only (is, way.value-is))
+    ]
+
+pub cache-impl-Gallery-admit-returns-then-with_features-clause-fits : goal.cache-impl-Gallery-admit-returns-then-with_features-clause-fits-goal
+cache-impl-Gallery-admit-returns-then-with_features-clause-fits it =
+    let old = it.args.self.old in
+    let now = entered it.args.key.now it.args.grid old in
+    let at = entry_place it.args.key.now.hash old in
+    let (less, most, reserve) = entered-held it.args.key.now it.args.grid old in
+    let fits : it.args.self.new.held ≤ room_for at it.args.available now =
+        grind only (it.keep.ensures.fits, it.enter-at.ensures.value) in
+    let up = target-more old.most old.reserve (now.held + need_of at now) (old.held + need_of at now) it.args.available (omega only (less)) in
+    grind only (fits, up, most, reserve, it.if-with_features.is)
+
+pub cache-impl-Gallery-admit-returns-clause-fits : goal.cache-impl-Gallery-admit-returns-clause-fits-goal
+cache-impl-Gallery-admit-returns-clause-fits it =
+    let old = it.args.self.old in
+    let now = entered it.args.key.now it.args.grid old in
+    let (less, most, reserve) = entered-held it.args.key.now it.args.grid old in
+    let fits : it.args.self.new.held ≤ target_of now.most now.reserve it.args.available now.held =
+        grind only (it.trim.ensures.fits, it.enter-at.ensures.value) in
+    let up = target-more old.most old.reserve now.held (old.held + 0) it.args.available (omega only (less)) in
+    grind only (fits, up, most, reserve, it.if-with_features.is)

@@ -1,0 +1,37 @@
+-- The rows of images in a prompt.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.images.types use spans-Span as Span
+from RattleGenerated.Prelude use leb, ◌&&◌
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, true
+from std.List use List, [], ◌∷◌
+
+abbrev pub is_placeholders : List ℕ → Bool
+is_placeholders [] = true
+is_placeholders (token ∷ rest) = eqb token 129264 && is_placeholders rest
+
+abbrev pub rows_in : List Span → ℕ
+rows_in [] = 0
+rows_in (span ∷ rest) = span.count + rows_in rest
+
+-- Each image begins at `from` or later, has some rows, ends within the prompt, and has only the tokens for images.
+abbrev pub fits : (from : ℕ) (prompt : List ℕ) → List Span → Bool
+fits _ _ [] = true
+fits from prompt (span ∷ rest) = leb from span.start && leb 1 span.count && leb (span.start + span.count) (length prompt)
+    && is_placeholders (take span.count (drop span.start prompt)) && fits (span.start + span.count) prompt rest
+
+-- An image is needed if any of its rows comes after the first `kept` rows of the prompt.
+abbrev pub is_needed : (kept : ℕ) → Span → Bool
+is_needed kept span = ltb kept (span.start + span.count)
+
+-- How many rows of needed images stand before `at`. This is also the number of the row at `at`, if an image has that one.
+abbrev pub before : (kept at : ℕ) → List Span → ℕ
+before _ _ [] = 0
+before kept at (span ∷ rest) = cond (is_needed kept span) (min span.count (at - span.start)) 0 + before kept at rest
+
+-- How many rows all needed images have. Their features lie one after another in this order.
+abbrev pub rows_needed : (kept : ℕ) → List Span → ℕ
+rows_needed _ [] = 0
+rows_needed kept (span ∷ rest) = cond (is_needed kept span) span.count 0 + rows_needed kept rest
