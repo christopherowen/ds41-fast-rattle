@@ -71,7 +71,8 @@ research preview that its authors say isn't maintained or audited.
 | `reads` | `split_requests_for_mdts`, `pad_count_mod8` and `CqeBatchTracker` | 800,000 questions, all the same |
 | `digest` | `sha256.rs` of the server, whole and in parts | 40,000 messages, all the same |
 | `tokens` | `tokenizer1214.rs` of the server | 620 vocabularies, with 37,200 prompts, as many answers that come in steps, and every character beside others of each kind, all the same |
-| `chat` | `encoding1214.rs` of the server | 302,000 conversations, as they are and with their messages in order, those that it refuses too, all the same |
+| `lists` | `from_hf_json`, on made-up files | 62,000 files. 39,966 have lists: 31,299 the same as the original's, and 8,667 where names of parts, brackets or IDs from 2^31 on make the original read something else. `lists` refuses 22,034, each for the right reason, and the original takes 9,166 of these. A made-up file of 2.7 MB with 128,800 tokens and 127,744 merges takes 0.3 s and 61 MB, loading them too. That and files of 2 MB with one deep or long part run on a stack of 256 KB |
+| `chat` | `encoding1214.rs` of the server | 300,000 conversations, as they are and with their messages in order, those that it refuses too. All the same but for 2,566 and 3,575 with an image where the prompt has no place for one: `chat` refuses these |
 | `json` | `parse_json`, `to_json_string` and the error texts | 200,000 texts, 74,600 of them JSON, all the same |
 | `decimal` | `str::parse` for `f64`, `f32`, `u64` and `i64` | 100,000 texts, all the same |
 | `http` | `read_full_http_request_inner`, with the body cut at random places | 100,000 requests: 60,495 the same, 31,239 refused by both, and 8,266 refused by one of them, all for a reason in [the port plan](docs/port.md) |
@@ -110,7 +111,8 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `wire` | 23 of 23 | |
 | `digest` | 24 of 24 | |
 | `tokens` | 26 of 26 | |
-| `chat` | 27 of 27 | |
+| `lists` | 26 of 26 | |
+| `chat` | 30 of 30 | |
 | `json` | 24 of 24 | |
 | `decimal` | 23 of 23 | |
 | `http` | 33 of 33 | |

@@ -3,10 +3,10 @@
 //! original tokenizer1214.rs: BpeTokenizer1214::from_hf_json, fn skip_ws, fn read_hex_quad, fn read_quoted_str
 //! original tokenizer1214.rs: fn read_int, fn parse_json_i32, fn parse_json_str
 //!
-//! It makes files of tokens and merges with random layout, escapes and order, and knows which lists they have. Some have
-//! names of parts where they don't count, brackets in texts, or numbers in other forms, and some lack a part or have
-//! one of another kind. `lists` has to give the lists, or to say which part is wrong. The original must give the same
-//! lists for the files without such traps. For the others it is only counted.
+//! It makes files of tokens and merges with random layout, escapes and order, and knows which lists they have. Some
+//! have names of parts where they don't count, brackets in texts, or large numbers, and some lack a part or have one
+//! of another kind. `lists` has to give the lists, or to say which part is wrong. The original must give the same lists
+//! for the files without such traps. For the others it is only counted.
 //!
 //! With `large FILE` for COUNT it writes a file with 128,000 tokens and about as many merges, for a look at the time.
 use std::collections::HashMap;
@@ -103,8 +103,11 @@ fn write_value(r: &mut Random, value: &Value, layout: bool, out: &mut String) {
     gap(r, out);
 }
 
-const PIECES: &[&str] = &["a", "b", "Ġ", "Ċ", "é", "ł", "漢", "😀", "\"", "\\", "/", "<", "｜", ">", ":", ",", "0", "th", "ing"];
-const TRAPS: &[&str] = &["}", "]", "{", "[", "\"merges\"", "\"vocab\"", "\"added_tokens\"", "\"id\"", "\"content\": \"x\"", "\n", "\u{0}"];
+const PIECES: &[&str] =
+    &["a", "b", "Ġ", "Ċ", "é", "ł", "漢", "😀", "\"", "\\", "/", "<", "｜", ">", ":", ",", "0", "th", "ing"];
+const TRAPS: &[&str] = &[
+    "}", "]", "{", "[", "\"merges\"", "\"vocab\"", "\"added_tokens\"", "\"id\"", "\"content\": \"x\"", "\n", "\u{0}",
+];
 
 fn piece(r: &mut Random, traps: bool) -> String {
     (0..1 + r.below(4)).map(|_| if traps && r.below(4) == 0 { r.pick(TRAPS) } else { r.pick(PIECES) }).collect()
@@ -130,9 +133,14 @@ fn number(id: u32) -> Value {
 }
 
 fn made(r: &mut Random) -> Made {
-    let mut trapped = r.below(3) == 0;
+    let trapped = r.below(3) == 0;
     let mut lists = Lists::default();
-    let most = if r.below(8) == 0 { 0x8000_0000 } else { 200_000 };
+    // The original has IDs in an `i32`.
+    let most = match r.below(8) {
+        0 if trapped => 0x1_0000_0000,
+        1 => 0x8000_0000,
+        _ => 200_000,
+    };
     let mut names = std::collections::HashSet::new();
     for _ in 0..1 + r.below(12) {
         let text = piece(r, trapped);
@@ -191,7 +199,10 @@ fn made(r: &mut Random) -> Made {
         let trap = match r.below(4) {
             0 => (name("pre_tokenizer"), Object(vec![(name("vocab"), plain(&[("no", "1")]))])),
             1 => (name("normalizer"), Text(name("merges"))),
-            2 => (name("post_processor"), Object(vec![(name("added_tokens"), List(vec![plain(&[("id", "3"), ("content", "\"no\"")])]))])),
+            2 => {
+                let other = List(vec![plain(&[("id", "3"), ("content", "\"no\"")])]);
+                (name("post_processor"), Object(vec![(name("added_tokens"), other)]))
+            }
             _ => (name("normalizer"), Object(vec![(name("merges"), List(vec![Text(name("no no"))]))])),
         };
         if r.below(2) == 0 { file.push(trap) } else { after.push(trap) }
@@ -206,9 +217,6 @@ fn made(r: &mut Random) -> Made {
     }
     file.extend(parts);
     file.extend(after);
-    if lists.texts.iter().any(|text| text.1 > i32::MAX as u32) || lists.specials.iter().any(|text| text.1 > i32::MAX as u32) {
-        trapped = true;
-    }
     Made { file: Object(file), lists, trapped }
 }
 
@@ -289,7 +297,8 @@ fn spoiled(r: &mut Random, made: &mut Made) -> Option<String> {
                 return None;
             }
             let at = r.below(items.len());
-            items[at] = other(r, &["null", "\"ab\"", "\"\"", "[]", "[\"a\"]", "[\"a\", 1]", "[\"a\", \"b\", \"c\"]", "{}", "1"]);
+            let no_pair = ["null", "\"ab\"", "\"\"", "[]", "[\"a\"]", "[\"a\", 1]", "[\"a\", \"b\", \"c\"]", "{}", "1"];
+            items[at] = other(r, &no_pair);
             format!("model.merges[{at}] should be \"a b\" or [\"a\", \"b\"]")
         }
         _ => {
@@ -309,8 +318,9 @@ fn listed(answers: &mut Answers) -> Vec<(String, u32)> {
 
 // If the original has these lists. It keeps the last of two with the same text.
 fn has(original: &BpeTokenizer1214, lists: &Lists) -> bool {
-    let map = |list: &[(String, u32)]| -> HashMap<String, i32> { list.iter().map(|(text, id)| (text.clone(), *id as i32)).collect() };
-    original.vocab == map(&lists.texts) && original.special == map(&lists.specials) && original.merges == lists.merges
+    let map = |list: &[(String, u32)]| list.iter().map(|(text, id)| (text.clone(), *id as i32)).collect();
+    let (vocab, special): (HashMap<_, _>, HashMap<_, _>) = (map(&lists.texts), map(&lists.specials));
+    original.vocab == vocab && original.special == special && original.merges == lists.merges
 }
 
 // GPT-2's letter for each byte.
@@ -342,7 +352,8 @@ fn large(path: &str) {
         before = made;
     }
     let vocab = texts.into_iter().enumerate().map(|(id, text)| (text, number(id as u32))).collect();
-    let added = (0..800).map(|n| Object(vec![(name("id"), number(128_000 + n)), (name("content"), Text(format!("<｜{n}｜>")))]));
+    let added =
+        (0..800).map(|n| Object(vec![(name("id"), number(128_000 + n)), (name("content"), Text(format!("<｜{n}｜>")))]));
     let model = Object(vec![(name("vocab"), Object(vocab)), (name("merges"), List(merges))]);
     let file = Object(vec![(name("added_tokens"), List(added.collect())), (name("model"), model)]);
     let mut out = String::new();
@@ -399,6 +410,7 @@ fn main() {
     }
     answers.end();
     fs::remove_file(&path).unwrap();
-    println!("{count} files. {good} have their lists: {same} the same in the original, and {stumbled} of the {trapped} with traps not.");
+    println!("{count} files. {good} have their lists: {same} the same in the original,");
+    println!("and {stumbled} of the {trapped} with traps not.");
     println!("{refused} are refused, each for its reason. The original takes {taken} of them.");
 }

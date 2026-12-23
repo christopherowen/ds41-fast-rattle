@@ -82,7 +82,8 @@ placed-fits vocabulary now (part ∷ later) sizes is =
               (placed vocabulary other later sizes))) (sym here) (after other sizes (grind only (is, here)))
     by_kind true here [] is after = absurd (grind only (is, here))
     by_kind true here (size ∷ left) is after =
-        let next : WithImages = record { tokens = now.tokens ++ many size; starts = now.starts ++ [ length now.tokens ]; } in
+        let starts = now.starts ++ [ length now.tokens ] in
+        let next : WithImages = record { tokens = now.tokens ++ many size; starts = starts; } in
         let count : length next.starts + length left ≡ length now.starts + length (size ∷ left) =
             omega only (length-append now.starts [ length now.tokens ]) in
         subst (λ kind. Fits (length now.starts + length (size ∷ left))
@@ -103,7 +104,8 @@ pub prompt-impl-Vocabulary-encode_with_images-returns-clause-fits :
 prompt-impl-Vocabulary-encode_with_images-returns-clause-fits it same =
     let vocabulary = it.args.self.now in
     let parts = it.args.parts.now in
-    subst (Fits (length it.args.sizes.now)) (sym it.placed.ensures.value) (images-fit vocabulary parts it.args.sizes.now same)
+    let sizes = it.args.sizes.now in
+    subst (Fits (length sizes)) (sym it.placed.ensures.value) (images-fit vocabulary parts sizes same)
 
 pub prompt-impl-Vocabulary-placed-returns-then-len-len :
   goal.prompt-impl-Vocabulary-placed-returns-then-len-len-goal

@@ -140,7 +140,8 @@ added-exact levels (item ∷ later) before (own, whole) =
         (listed ∷ more, same ∙ append_assoc before [ listed ] more, (is, pairs))
 
     by_case : (found : Option Listed) → added_token item ≡ found
-        → ((listed : Listed) → More (before ++ [ listed ]) (Pairwise IsAdded later) (added later (before ++ [ listed ])))
+        → ((listed : Listed) → More (before ++ [ listed ]) (Pairwise IsAdded later)
+            (added later (before ++ [ listed ])))
         → More before (Pairwise IsAdded (item ∷ later))
           (or_wrong found (Token (length before)) (λ listed. added later (before ++ [ listed ])))
     by_case None there after = tt

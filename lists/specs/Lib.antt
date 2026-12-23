@@ -7,7 +7,8 @@ from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.json.specs use ascii, named
 from Rattle.json.types use
     Arr, Entry, Entry-list-back, Entry-list-view, Json, Json-list-back, Json-list-view, Num, Obj, Str, make
-from Rattle.lists.types use Added, File, Id, Kind, Lists, Merge, Merges, Missing, Model, NoJson, Part, Token, Vocab, Wrong
+from Rattle.lists.types use
+    Added, File, Id, Kind, Lists, Merge, Merges, Missing, Model, NoJson, Part, Token, Vocab, Wrong
 from Rattle.tokens.specs.Utf8 use read
 from Rattle.tokens.types use vocabulary-Listed as Listed, vocabulary-Pair as Pair
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
