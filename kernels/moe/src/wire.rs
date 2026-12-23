@@ -6,9 +6,11 @@
 //! [7] whether the last layer has failed.
 
 use crate::ring::{Control, OUT_OF_BOUNDS, Send, Slab, State, TOOK_TOO_LONG, op, reached, sleep};
+use crate::each;
+use crate::packed::write_two;
 use crate::span::{Sink, Word};
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32, DeviceAtomicU64};
-use cuda_device::{fence, ptx_asm, warp};
+use cuda_device::{DisjointSlice, fence, ptx_asm, thread, warp};
 use ds41_common::{HIDDEN, Quad};
 
 /// The results go to the output only, in one piece to the ring, or in two waves.
@@ -301,4 +303,154 @@ pub fn place_in_waves(rows: usize, row: usize, column: usize, split: usize) -> u
     let quarter = wide / 4;
     let (part, rest) = ((column - from) / quarter, (column - from) % quarter);
     rows * from + (part * rows + row) * quarter + rest
+}
+
+/// The columns of one of four waves, and of a rank's part of it.
+const WAVE: usize = HIDDEN / 4;
+const QUARTER: usize = WAVE / 4;
+
+/// Where a decode step's last projection leaves its results: `WormholeEpilogueSink` (ds41_wormhole_roce.hpp:423). Without
+/// `waves` they go to the output only. With the ring they go right into its send buffer. `direct` sends them in one piece,
+/// and else each of four waves goes when all its blocks have finished. Without the ring the waves are only counted.
+#[derive(Clone, Copy)]
+pub struct Out<'a> {
+    control: &'a [Control],
+    state: &'a [State],
+    waves: &'a [Waves],
+    slab: Slab<'a>,
+    layout: u32,
+    op: u32,
+    flags: u32,
+    direct: bool,
+}
+
+/// The layout in which a wave has a part for each rank.
+const QUARTERS: u32 = 2;
+
+impl<'a> Out<'a> {
+    #[inline(always)]
+    pub fn new(
+        control: &'a [Control], state: &'a [State], waves: &'a [Waves], slab: &'a [Word<u8>], layout: u32, op: u32,
+        flags: u32, direct: bool,
+    ) -> Self {
+        Self { control, state, waves, slab: Slab(slab), layout, op, flags, direct }
+    }
+
+    /// Whether blocks are counted.
+    #[inline(always)]
+    pub fn counts(&self) -> bool {
+        !self.waves.is_empty()
+    }
+
+    #[inline(always)]
+    fn has_ring(&self) -> bool {
+        !self.control.is_empty() && !self.state.is_empty()
+    }
+
+    /// With `direct`, waits until the send buffer is free: `wait_direct_mr_1wave_credit_cta`. The first warp does so.
+    #[inline(always)]
+    pub fn wait(&self) {
+        if self.direct && self.has_ring() {
+            if thread::threadIdx_x() < 32 {
+                let state = &self.state[0];
+                wait_for_shared_credit(&self.control[0], state, state.seq.get().wrapping_add(1));
+            }
+            thread::sync_threads();
+        }
+    }
+
+    /// Writes a lane's four results of rows `g` and `g` + 8: `store_tile16_wh`. `all` is the number of rows, and `skip` the
+    /// group's first column.
+    #[inline(always)]
+    pub fn write<const EIGHT: bool>(
+        &self, y: &mut DisjointSlice<u32>, bf16: bool, sums: [f32; 4], first_row: usize, rows: usize, all: usize,
+        column: usize, stride: usize, skip: usize, g: usize,
+    ) {
+        let wired = !bf16 && self.has_ring() && self.counts();
+        let mut send = None;
+        if wired {
+            let state = &self.state[0];
+            if state.failed.get() != 0 {
+                return;
+            }
+            let slot = if self.direct {
+                state.slot_of(state.seq.get().wrapping_add(1))
+            } else {
+                state.wave_slot.get() as usize
+            };
+            send = Some(self.slab.at(state.send[slot].get()).cast::<u32>());
+        }
+        each!(K in [0 1] {
+            if (K == 0 || !EIGHT) && g + 8 * K < rows {
+                let (a, b) = (sums[2 * K], sums[2 * K + 1]);
+                let row = first_row + g + 8 * K;
+                let at = row * stride + skip + column;
+                match send {
+                    None => write_two(y, bf16, at, a, b),
+                    Some(send) if self.direct => {
+                        send.store(at, a.to_bits());
+                        send.store(at + 1, b.to_bits());
+                    }
+                    Some(send) => {
+                        let (wave, rest) = (column / WAVE, column % WAVE);
+                        let at = if self.layout == QUARTERS {
+                            ((wave * 4 + rest / QUARTER) * all + row) * QUARTER + rest % QUARTER
+                        } else {
+                            (wave * all + row) * WAVE + rest
+                        };
+                        send.put(at, a.to_bits());
+                        send.put(at + 1, b.to_bits());
+                    }
+                }
+            }
+        });
+    }
+
+    /// Counts a finished block, whose columns begin at `column`. Who is the last sends the results, or their wave:
+    /// `signal_wormhole_cta_done`.
+    #[inline(always)]
+    pub fn done(&self, column: usize, all: usize, stride: usize, thread: usize) {
+        if !self.counts() || self.direct && !self.has_ring() {
+            return;
+        }
+        let waves = &self.waves[0];
+        if self.direct {
+            fence::threadfence();
+            thread::sync_threads();
+            if thread == 0 {
+                let blocks = thread::gridDim_x() * thread::gridDim_y() * thread::gridDim_z();
+                if waves.direct_done.fetch_add(1, AcqRel) + 1 == blocks {
+                    waves.direct_done.store(0, Relaxed);
+                    let count = all as u64 * stride as u64;
+                    let order = Send { op: self.op, flags: self.flags, count, width: 4 };
+                    self.state[0].signal(&self.control[0], &order, false, -1);
+                }
+            }
+            return;
+        }
+        let wave = column / WAVE;
+        let blocks = thread::gridDim_x() / 4 * thread::gridDim_y();
+        if self.has_ring() {
+            let state = &self.state[0];
+            if state.failed.get() != 0 {
+                return;
+            }
+            fence::threadfence_system();
+            thread::sync_threads();
+            if thread == 0 && waves.done[wave].fetch_add(1, AcqRel) + 1 == blocks {
+                waves.done[wave].store(0, Relaxed);
+                fence::threadfence_system();
+                let slot = &self.control[0].slots[state.wave_slot.get() as usize];
+                slot.wave_ready[wave].0.store(state.wave_seq.get(), Release);
+            }
+        } else {
+            fence::threadfence();
+            thread::sync_threads();
+            if thread == 0 && waves.shared_blocks[wave].fetch_add(1, AcqRel) + 1 == blocks {
+                waves.shared_blocks[wave].store(0, Relaxed);
+                let ready = waves.shared_ready[wave].load(Relaxed) + 1;
+                waves.shared_ready[wave].store(ready, Release);
+            }
+        }
+    }
 }

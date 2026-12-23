@@ -6,6 +6,7 @@ mod beside;
 mod coded;
 mod experts;
 mod linear;
+mod packed;
 mod router;
 // The ring's own view of its control block and state.
 #[allow(dead_code)]

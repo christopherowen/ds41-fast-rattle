@@ -5,6 +5,7 @@ use cuda_device::prmt::prmt;
 use cuda_device::wmma::{mma_m16n8k32_mxf8f6f4_f32_e4m3_e2m1, mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3};
 use cuda_device::{convert, ptx_asm};
 use cuda_device::shared::cvta_generic_to_shared_u32;
+use ds41_common::{let_the_next_kernel_start, wait_for_the_kernel_before};
 
 /// The experts that a row chooses from, and how many it takes.
 pub const EXPERTS: usize = 384;
@@ -263,7 +264,7 @@ pub fn spread(codes: u32) -> [u32; 2] {
 #[inline(always)]
 pub fn wait_for_kernel(early: bool) {
     if early {
-        unsafe { ptx_asm!("griddepcontrol.wait;", clobber("memory")) };
+        wait_for_the_kernel_before();
     }
 }
 
@@ -271,7 +272,7 @@ pub fn wait_for_kernel(early: bool) {
 #[inline(always)]
 pub fn start_next_kernel(early: bool) {
     if early {
-        unsafe { ptx_asm!("griddepcontrol.launch_dependents;", clobber("memory")) };
+        let_the_next_kernel_start();
     }
 }
 
@@ -283,4 +284,100 @@ pub fn count_later(it: &DeviceAtomicU32) {
         ptx_asm!("red.async.release.gpu.global.add.u32 [%0], %1;", in("l") it as *const DeviceAtomicU32 as u64,
             in("r") 1u32, clobber("memory"));
     }
+}
+
+/// The sine and cosine of an angle: `sincosf_exact_nostack` (ds41_cuda_primitives.cuh:645).
+#[inline(always)]
+pub fn sine_and_cosine(x: f32) -> (f32, f32) {
+    let bits = x.to_bits();
+    let size = bits & 0x7FFF_FFFF;
+    let (r, quarters) = if size < 0x47CE_4780 {
+        // The nearest multiple of a quarter turn, which is subtracted in three parts.
+        let quarters: i32;
+        unsafe {
+            ptx_asm!("cvt.rni.s32.f32 %0, %1;", out("=r") quarters, in("f") x * f32::from_bits(0x3F22_F983),
+                options(register_only));
+        }
+        let turns = quarters as f32;
+        let r = turns.mul_add(f32::from_bits(0xBFC9_0FDA), x);
+        let r = turns.mul_add(f32::from_bits(0xB3A2_2168), r);
+        (turns.mul_add(f32::from_bits(0xA7C2_34C5), r), quarters)
+    } else if size >= 0x7F80_0000 {
+        (x * 0.0, 0)
+    } else {
+        // Payne and Hanek's way: the bits of 2/pi that matter for this exponent, times the mantissa.
+        let shift = bits >> 23 & 31;
+        let m = (bits << 8 | 0x8000_0000) as u64;
+        let step = |part: u32, before: u64| part as u64 * m + (before >> 32);
+        let a = step(1011060801, 0);
+        let b = step(3680671129, a);
+        let c = step(4113882560, b);
+        let d = step(4230436817, c);
+        let e = step(1313084713, d);
+        let f = step(2734261102, e);
+        let (top, b, c, d, e, f) = ((f >> 32) as u32, b as u32, c as u32, d as u32, e as u32, f as u32);
+        let (mut high, mut middle, low) = match ((bits >> 23 & 224) - 128) >> 5 {
+            0 => (top, f, e),
+            1 => (f, e, d),
+            2 => (e, d, c),
+            _ => (d, c, b),
+        };
+        if shift != 0 {
+            high = high << shift | middle >> (32 - shift);
+            middle = middle << shift | low >> (32 - shift);
+        }
+        let part = high << 2 | middle >> 30;
+        let quarters = ((part >> 31) + (high >> 30)) as i32;
+        let mask = (part as i32 >> 31) as u32;
+        let rest = ((part ^ mask) as u64) << 32 | (middle << 2 ^ mask) as u64;
+        let r = (rest as i64 as f64 * f64::from_bits(0x3BF9_21FB_5444_2D19)) as f32;
+        (if ((part ^ bits) as i32) < 0 { -r } else { r }, if (bits as i32) < 0 { -quarters } else { quarters })
+    };
+    let square = r * r;
+    let c = square.mul_add(f32::from_bits(0x37CB_AC00), f32::from_bits(0xBAB6_07ED));
+    let c = c.mul_add(square, f32::from_bits(0x3D2A_AABB));
+    let c = c.mul_add(square, f32::from_bits(0xBEFF_FFFF)).mul_add(square, 1.0);
+    let cube = square.mul_add(r, 0.0);
+    let s = square.mul_add(f32::from_bits(0xB94D_4153), f32::from_bits(0x3C08_85E4));
+    let s = s.mul_add(square, f32::from_bits(0xBE2A_AAA8)).mul_add(cube, r);
+    let (sine, cosine) = if quarters & 1 != 0 { (c, s) } else { (s, c) };
+    (if quarters & 2 != 0 { -sine } else { sine }, if (quarters + 1) & 2 != 0 { -cosine } else { cosine })
+}
+
+macro_rules! passing {
+    ($(#[$doc:meta])* $name:ident, $words:literal, $asm:literal, |$($part:ident),*| $all:expr) => {
+        $(#[$doc])*
+        #[inline(always)]
+        pub fn $name(from: &[u32], at: usize, policy: u64) -> [u32; $words] {
+            assert!(at + $words <= from.len());
+            $(let $part: u32;)*
+            // SAFETY: checked above.
+            unsafe {
+                ptx_asm!($asm, $(out("=r") $part,)* in("l") from.as_ptr().add(at) as u64, in("l") policy,
+                    clobber("memory"));
+            }
+            $all
+        }
+    };
+}
+passing!(
+    /// Loads words that aren't kept in the L1 cache, with a policy for the L2 cache: one, two or four.
+    word_passing, 1, "ld.global.L1::no_allocate.L2::cache_hint.u32 %0, [%1], %2;", |a| [a]);
+passing!(
+    /// See `word_passing`.
+    two_passing, 2, "ld.global.L1::no_allocate.L2::cache_hint.v2.u32 {%0, %1}, [%2], %3;", |a, b| [a, b]);
+passing!(
+    /// See `word_passing`.
+    four_passing, 4, "ld.global.L1::no_allocate.L2::cache_hint.v4.u32 {%0, %1, %2, %3}, [%4], %5;",
+    |a, b, c, d| [a, b, c, d]);
+
+/// The low word of two after a shift to the right, by less than 32 bits.
+#[inline(always)]
+pub fn funnel(low: u32, high: u32, shift: u32) -> u32 {
+    let out: u32;
+    unsafe {
+        ptx_asm!("shf.r.wrap.b32 %0, %1, %2, %3;", out("=r") out, in("r") low, in("r") high, in("r") shift,
+            options(register_only));
+    }
+    out
 }

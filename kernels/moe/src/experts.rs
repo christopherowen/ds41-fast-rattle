@@ -1312,7 +1312,7 @@ macro_rules! send {
     (@turn $wire:ident $wired:tt, $done:expr, $row:ident, $column:ident, $to:ident, $sum:expr, $last:ident,
         $sums:ident) => {
         if $done {
-            send!(@sum $wire $wired, $width, $row, $column, $to, $sum, $last, $sums);
+            send!(@sum $wire $wired, $row, $column, $to, $sum, $last, $sums);
         } else {
             store_16_cg(unsafe { $sums.get_unchecked_mut($to) }, joined($sum), $last);
         }

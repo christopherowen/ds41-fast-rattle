@@ -9,12 +9,12 @@ TESTS.clear()  # Those of the ring run with their own crate.
 DTYPE = dict(F32=0, BF16=1)
 
 
-def port(b, name, grid, block, args, **sizes):
+def port(b, name, grid, block, args, shared=0, **sizes):
     """A call of a Rust kernel. A slice gets its true length: the PTX doesn't tell the size of an output's elements, so that `Slice` alone would
     count bytes. `sizes` has the bytes of an element where they aren't those of the numpy array, as for rows of u128."""
     for it in args:
         if isinstance(it, Slice) and it.length is None: it.length = b[it.name].nbytes // sizes.get(it.name, b[it.name].itemsize)
-    return Call(name, grid, block, args)
+    return Call(name, grid, block, args, shared=shared)
 
 
 EMPTY = [None, 0]
@@ -229,13 +229,13 @@ class Experts:
                        starts=np.array(starts + [7] * (384 - self.n), np.uint32), active=np.array(active + [9999] * (384 - self.n), np.uint32), count=np.array([self.n], np.uint32))
 
     def table(self, name, parts, sizes, size, missing=()):
-        """Pointers to an array for each expert, as C++ has them in `name_at`, and with lengths in elements of `size` bytes in `name_of` for Rust."""
-        at, of = np.zeros(384, np.uint64), np.zeros((384, 2), np.uint64); self.b |= {name: parts, name + '_at': at, name + '_of': of}; self.links |= {name + '_at': {}, name + '_of': {}}
+        """Pointers to an array for each expert in the first 384 numbers of `name_of`, as C++ has them. Then once more with lengths in elements of `size` bytes, for Rust. It is one buffer so that the check of early reads compares both."""
+        of = np.zeros(3 * 384, np.uint64); self.b |= {name: parts, name + '_of': of}; links = self.links[name + '_of'] = {}
         starts = np.concatenate([[0], np.cumsum(sizes)])
         for k, e in enumerate(self.ids):
             which = k % len(sizes)
             if which in missing: continue
-            of[e, 1] = sizes[which] // size; self.links[name + '_at'][8 * e] = self.links[name + '_of'][16 * e] = (name, int(starts[which]))
+            of[385 + 2 * e] = sizes[which] // size; links[8 * e] = links[3072 + 16 * e] = (name, int(starts[which]))
 
     def layer(self, w, s, o, rows, columns):
         """The weights of a layer, and its scales, packed or not."""
@@ -250,7 +250,7 @@ class Experts:
 
     def tables(self, *names):
         """The tables' arguments for C++, and those for Rust."""
-        return [n + '_at' for n in names], [Slice(n + '_of', 384) for n in names]
+        return [n + '_of' for n in names], [Slice(n + '_of', 384, 3072) for n in names]
 
 
 class Sink:
@@ -343,6 +343,63 @@ def _(rng, m, pdl=False, inner=576):
 def _(rng, sizes=(300000, 40001), bulk=(False, False), normal=False, off=0, pause=0, grid=2):
     b = dict(a=raw(rng, sizes[0] + 16), b=raw(rng, sizes[1] + 16)); a, c = At('a', off), At('b', off) if sizes[1] else None
     return b, Call('p20b_attn_window_l2pf_kernel<128>', grid, 128, [a, sizes[0], c, sizes[1], pause, *bulk, normal]), Call('prefetch_two', grid, 128, [Slice('a', sizes[0], off), Slice('b', sizes[1], off), pause, *bulk, normal])
+
+
+# ---------------------------------------------------------------- packed.rs
+def squeezed(rng, n, k, kind=1, paired=True, few=0.1):
+    """Weights as `z2b::encode` packs them, but random: signs and mantissas, the choice of each exponent, and the extra ones, of which there are a part of `few`. No weight is a NaN."""
+    rows, count = n // 8, k // 64; first = [count // 2 * g // 4 * 2 for g in range(4)] + [count]
+    choice = rng.choice(4, (rows, count, 32, 16), p=[(1 - few) * 0.6, (1 - few) * 0.3, (1 - few) * 0.1, few])
+    words = [-(-int((choice[r, first[g]:first[g + 1]] == 3).sum()) // 8) for r in range(rows) for g in range(4)]; starts = np.concatenate([[0], np.cumsum(words)]).astype(np.uint32)
+    panels = junk(rng, (rows, count, 96), np.uint32); panels[..., 64:] = (choice.astype(np.uint32) << 2 * np.arange(16, dtype=np.uint32)).sum(-1, dtype=np.uint32)
+    if paired:
+        two = panels[:, :count // 2 * 2].reshape(rows, count // 2, 2, 96); near = two[..., :64].reshape(rows, -1, 2, 32, 2).transpose(0, 1, 3, 2, 4); codes = two[..., 64:].transpose(0, 1, 3, 2)
+        panels[:, :count // 2 * 2] = np.concatenate([near.reshape(rows, -1, 128), codes.reshape(rows, -1, 64)], -1).reshape(rows, -1, 96)
+    extra = (rng.integers(0, 15, (max(1, int(starts[-1])), 8)).astype(np.uint32) << 4 * np.arange(8, dtype=np.uint32)).sum(-1, dtype=np.uint32)
+    small = [scales(rng, (n // 32, 2 * count)), scales(rng, (n, 2 * count)), junk(rng, (n, count), np.uint8)][kind - 1]
+    return dict(panels=panels, extra=extra, starts=starts, small=small, bases=rng.integers(112, 120, n).astype(np.uint8), most=max(int(starts[4 * r + 4] - starts[4 * r]) for r in range(rows)))
+
+
+FREQUENT = 7 | 6 << 8 | 8 << 16
+SMALL, LARGE, CIRCLE = 648, 1608, 256
+
+
+class Out:
+    """Where a projection leaves its results. `how` is None for the output only, `direct`, `waves`, `quarters`, or `count` for waves without the ring."""
+    def __init__(self, rng, how, m, width, **ring):
+        self.how, self.b, self.links = how, {}, {}; form = 'QQQIII?3x'
+        if not how: self.cpp, self.rust = Struct(form, None, None, None, 0, 0, 0, False), [*EMPTY * 4, 0, 0, 0, False]; return
+        r = Ring(rng, send=max(4 * m * width, 4 * m * HIDDEN if how in ('waves', 'quarters') else 0), receive=64, aux=64, **ring); self.b = r.buffers(waves=np.zeros(32, np.uint32)); self.links = dict(state=r.links)
+        layout, op, flags, direct = ['', 'waves', 'quarters'].index(how) if how in ('waves', 'quarters') else 0, OPS['sum'], 5, how == 'direct'
+        if how == 'count': self.b = dict(waves=self.b['waves']); self.links = {}; self.cpp, self.rust = Struct(form, None, None, 'waves', 0, 0, 0, False), [*EMPTY * 2, Slice('waves', 1), *EMPTY, 0, 0, 0, False]; return
+        r.write(r.state, 192, r.seq); r.write(r.state, 200, r.slot(r.seq), OPS['two'], m, dtype=np.uint32)
+        self.cpp = Struct(form, 'control', 'state', 'waves', layout, op, flags, direct); self.rust = [Slice('control', 1), Slice('state', 1), Slice('waves', 1), Slice('slab'), layout, op, flags, direct]
+
+
+def layer(rng, m, n, k, groups, kind, paired, few, room, bf16, out, stride=0, **ring):
+    """The buffers of a layer with packed weights, and the arguments that its kernels have in common: those of C++, of Rust before the output, and of Rust behind it."""
+    w = squeezed(rng, n * groups, k, kind, paired, few); most = w.pop('most'); assert room == CIRCLE or most + 8 <= room, most
+    b = dict(x=fp8(rng, (m, k * groups)), xs=scales(rng, (m, k * groups // 32))) | w; stride = stride or n * groups; to = Out(rng, out, m, stride, **ring); b |= to.b | dict(y=junk(rng, (m, stride), np.uint16 if bf16 else np.uint32))
+    view = Struct('QQQQQIIIIIII4x', 'panels', 'extra', 'starts', 'bases', 'small', FREQUENT, n * groups, k, kind, int(paired), 0, 0); shape = [m, n, k * groups, k, stride, n]
+    return b, ['x', 'xs', view, 'y', *shape], [Slice('x'), Slice('xs'), Slice('panels'), Slice('extra'), Slice('starts'), Slice('bases'), Slice('small'), FREQUENT, k, kind, paired, Slice('y', b['y'].nbytes // 4), bf16, *shape], to
+
+
+SENT = 'the blocks are counted with acquire and release, and the last one sends or resets'
+
+
+def few(rust, eight, fast, cases):
+    @test(rust, cases=cases, seeds=1, flips=16, handover=SENT)
+    def _(rng, m, n=32, k=512, groups=1, room=SMALL, kind=1, paired=True, few=0.08, bf16=False, early=False, out=None, form=None, **more):
+        b, cpp, mine, to = layer(rng, m, n, k, groups, kind, paired, few, room, bf16, out, **more); form = form or (2 if fast else int(paired))
+        name = f'z2b_mxfp8_decode_seq16_kernel<{flag(bf16)}, 1, {flag(eight)}, {flag(early)}, {[SMALL, LARGE, CIRCLE].index(room)}, {form}>'; grid = (n // 8, 1, groups)
+        return b, Call(name, grid, 32, [*cpp, to.cpp, None, None, 0]), port(b, rust, grid, 32, [*mine, room, room == CIRCLE, early, *to.rust], shared=4 * room, x=4), ('slab',) if out and more else (), to.links
+
+
+FAST = [dict(m=5, early=True), dict(m=8, bf16=True, groups=2, few=0.03), dict(m=3, k=1024, few=0.15, room=LARGE), dict(m=2, n=5120, k=128, out='direct', early=True), dict(m=1, n=5120, k=128, out='waves'), dict(m=3, n=5120, k=128, out='quarters'), dict(m=2, n=5120, k=128, out='count')]
+ANY = [dict(m=7, k=576, kind=1), dict(m=4, k=576, kind=2, paired=False, bf16=True), dict(m=8, k=832, kind=3, early=True), dict(m=2, k=1088, few=0.6, room=CIRCLE, early=True), dict(m=6, k=1088, few=0.9, room=CIRCLE, paired=False, kind=3), dict(m=1, k=64, few=0.3, room=CIRCLE), dict(m=5, k=1024, few=0.5, room=CIRCLE, form=2)]
+for wide in 0, 8:
+    more = lambda cases: [it | dict(m=it['m'] + wide) for it in cases]
+    few(f'few_{8 + wide}', not wide, True, more(FAST)); few(f'few_{8 + wide}_any', not wide, False, more(ANY))
 
 
 if __name__ == '__main__': main('moe')
