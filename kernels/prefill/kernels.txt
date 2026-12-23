@@ -8,9 +8,9 @@ include/ds41_cdfp16_ring_cuda.cuh ds41_cdfp16_unpack_var_patch_rx_kernel todo 68
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_apply_patch_stashed_4r_kernel todo 68 lines
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_bitmap_compact_kernel todo 48 lines
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_bitmap_count_kernel todo 24 lines
-include/ds41_cdfp16_rs_cuda.cuh cdfp16_certify_reduce4_stashed_kernel todo 139 lines
-include/ds41_cdfp16_rs_cuda.cuh cdfp16_encode_tail_kernel todo 21 lines
-include/ds41_cdfp16_rs_cuda.cuh cdfp16_encode_vec_kernel todo 38 lines
+include/ds41_cdfp16_rs_cuda.cuh cdfp16_certify_reduce4_stashed_kernel never (nothing calls its launcher)
+include/ds41_cdfp16_rs_cuda.cuh cdfp16_encode_tail_kernel never (nothing calls its launcher)
+include/ds41_cdfp16_rs_cuda.cuh cdfp16_encode_vec_kernel never (nothing calls its launcher)
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_finalize_any_esc_reduce4_kernel todo 15 lines
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_pack_patch_kernel todo 65 lines
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_scan_cta_counts_kernel todo 27 lines
@@ -34,27 +34,27 @@ include/ds41_prefill_cqsp64_enc.cuh rt_prefill_kv_win_ring_commit_mxfp8_contig_k
 include/ds41_prefill_cqsp64_enc.cuh rt_swa_boundary_scatter_mxfp8_kernel todo 22 lines
 include/ds41_prefill_csr_scan_ab.cuh rt_moe_pack_csr_scan_ab4_kernel todo 0 lines
 include/ds41_prefill_csr_scan_ab.cuh rt_moe_pack_csr_scan_ab_kernel todo 0 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_extract_meta_kernel todo 8 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_gather_cand_kernel todo 14 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_gather_local_h4_pm_kernel todo 20 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_gather_qr_kernel todo 23 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_pack_block_to_c4_h4_kernel todo 19 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_pack_f32_rows_kernel todo 19 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_pack_h4_pm_kernel todo 12 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_pack_idx_topk_kernel todo 16 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_bf16_rows_kernel todo 17 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_block_to_c4_h4_kernel todo 23 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_h4_pm_kernel todo 22 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_i32_rows_kernel todo 14 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_idx_topk_kernel todo 21 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_moe_ag_kernel todo 32 lines
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_extract_meta_kernel ported cyclic::share_meta
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_gather_cand_kernel ported cyclic::share_candidates
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_gather_local_h4_pm_kernel ported cyclic::share_streams
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_gather_qr_kernel ported cyclic::share_queries
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_pack_block_to_c4_h4_kernel ported cyclic::deal_streams
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_pack_f32_rows_kernel ported cyclic::deal_wide
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_pack_h4_pm_kernel ported cyclic::pack_streams
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_pack_idx_topk_kernel ported cyclic::pack_best
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_bf16_rows_kernel ported cyclic::unpack_rows
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_block_to_c4_h4_kernel ported cyclic::gather_streams
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_h4_pm_kernel ported cyclic::unpack_streams
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_i32_rows_kernel ported cyclic::unpack_word_rows
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_idx_topk_kernel ported cyclic::unpack_best
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_moe_ag_kernel ported cyclic::unpack_routed
 include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_unpack_qkv_ag_kernel never 37 lines
-include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_wo_a2a_pack_kernel todo 25 lines
+include/ds41_prefill_cyclic4_ced.cuh rt_cyclic4_wo_a2a_pack_kernel ported cyclic::deal_middle
 include/ds41_prefill_discard_stride.cuh p15o_discard_l2_range_kernel todo 7 lines
 include/ds41_prefill_discard_stride.cuh p15o_idx_strided_gather_meta_kernel todo 6 lines
-include/ds41_prefill_discard_stride.cuh p15o_idx_strided_gather_u4_kernel todo 22 lines
-include/ds41_prefill_discard_stride.cuh p15o_idx_strided_unperm_i32_kernel todo 6 lines
-include/ds41_prefill_discard_stride.cuh p15o_idx_strided_unperm_u4_kernel todo 25 lines
+include/ds41_prefill_discard_stride.cuh p15o_idx_strided_gather_u4_kernel never (nothing calls its launcher)
+include/ds41_prefill_discard_stride.cuh p15o_idx_strided_unperm_i32_kernel never (nothing calls its launcher)
+include/ds41_prefill_discard_stride.cuh p15o_idx_strided_unperm_u4_kernel never (nothing calls its launcher)
 include/ds41_prefill_discard_stride.cuh p15o_zipf_interleave_tile_order_kernel todo 70 lines
 include/ds41_prefill_fused.cuh rt_prefill_p39e_router_packed_kernel todo 66 lines
 include/ds41_prefill_mhc_direct_ag.cuh rt_mhc_p21b_128t_kernel todo 515 lines
@@ -73,9 +73,9 @@ include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_kv_win_norm_rope_qkv_ag_pack_ker
 include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_sp_unpack_qkv_ag_mxfp8_kernel todo 44 lines
 include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_wo_a_quant_sp_a2a_kernel todo 333 lines
 include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_wo_b_sp_a2a_64x128_k128_kernel todo 228 lines
-include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_wo_b_sp_a2a_64x128_reg_kernel todo 244 lines
-include/ds41_prefill_superbatch.cuh rt_cyclic4_pack_rows_kernel todo 14 lines
-include/ds41_prefill_superbatch.cuh rt_cyclic4_unpack_rows_kernel todo 14 lines
+include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_wo_b_sp_a2a_64x128_reg_kernel never (nothing calls its launcher)
+include/ds41_prefill_superbatch.cuh rt_cyclic4_pack_rows_kernel never (a template that nothing instantiates)
+include/ds41_prefill_superbatch.cuh rt_cyclic4_unpack_rows_kernel never (a template that nothing instantiates)
 include/ds41_prefill_superbatch.cuh sb_swizzle_sfa_kernel todo 33 lines
 include/ds41_prefill_superbatch.cuh sb_swizzle_sfb_blk32_kernel todo 34 lines
 include/ds41_prefill_tma.cuh rt_tma_256t_dense_kernel never 311 lines
@@ -114,10 +114,21 @@ include/ds41_prefill_w2_resw2.cuh resident todo 106 lines
 include/ds41_prefill_wob_canon4.cuh rt_prefill_wob_canon4_128x128_persist_2cta_kernel todo 274 lines
 include/ds41_prefill_wob_canon4.cuh rt_prefill_wob_canon4_smem_128x128_kernel todo 232 lines
 src/runtime/04_prefill_wire_philox.cuh rt_moe_build_tiles_seq_kernel todo 14 lines
-src/runtime/04_prefill_wire_philox.cuh rt_p15q_idx_a2a_pack_q_kernel todo 17 lines
-src/runtime/04_prefill_wire_philox.cuh rt_p15q_idx_a2a_pack_topk_kernel todo 14 lines
-src/runtime/04_prefill_wire_philox.cuh rt_p15q_idx_a2a_unpack_q_kernel todo 16 lines
-src/runtime/04_prefill_wire_philox.cuh rt_p15q_idx_a2a_unpack_topk_kernel todo 17 lines
-src/runtime/04_prefill_wire_philox.cuh rt_p15q_idx_ag_unperm_packed_topk_kernel todo 17 lines
+src/runtime/04_prefill_wire_philox.cuh rt_p15q_idx_a2a_pack_q_kernel ported cyclic::deal_queries
+src/runtime/04_prefill_wire_philox.cuh rt_p15q_idx_a2a_pack_topk_kernel ported cyclic::pack_best
+src/runtime/04_prefill_wire_philox.cuh rt_p15q_idx_a2a_unpack_q_kernel ported cyclic::unpack_queries
+src/runtime/04_prefill_wire_philox.cuh rt_p15q_idx_a2a_unpack_topk_kernel ported cyclic::unpack_best
+src/runtime/04_prefill_wire_philox.cuh rt_p15q_idx_ag_unperm_packed_topk_kernel ported cyclic::unpack_best
 src/runtime/27b_prefill_slice.cuh rt_prefill_slice_page_sum_kernel todo 14 lines
 src/runtime/27b_prefill_slice.cuh rt_prefill_slice_sum_kernel todo 9 lines
+include/ds41_ced_w2_slotbuf.cuh rt_ced_w2_dense_slot_p18b_kernel todo 261 lines, 1 variants in the PTX
+include/ds41_ced_w2_tiled.cuh rt_ced_w2_direct_mr_p24b_kernel todo 28 lines, 8 variants in the PTX
+include/ds41_ced_w2_slotbuf.cuh rt_ced_w2_sparse_slot_p18b_kernel todo 268 lines, 1 variants in the PTX
+include/ds41_prefill_opt.cuh rt_prefill_moe_w1w3_a4_opt_kernel todo 440 lines, 2 variants in the PTX
+include/ds41_prefill_ldmatrix_moe.cuh rt_prefill_moe_w1w3_p15l_ldmat_kernel todo 657 lines, 1 variants in the PTX
+include/ds41_prefill_w1w3_warp_tma.cuh rt_prefill_moe_w1w3_p16a_kernel todo 538 lines, 2 variants in the PTX
+include/ds41_prefill_opt.cuh rt_prefill_moe_w2_c4_opt_kernel todo 432 lines, 4 variants in the PTX
+include/ds41_prefill_mhc_opt.cuh rt_prefill_moe_w2_p13e_kernel todo 433 lines, 4 variants in the PTX
+include/ds41_prefill_ldmatrix_moe.cuh rt_prefill_moe_w2_p15l_ldmat_kernel todo 525 lines, 4 variants in the PTX
+include/ds41_prefill_w2_direct_mr.cuh rt_prefill_moe_w2_p16b_kernel todo 629 lines, 13 variants in the PTX
+include/ds41_prefill_w2_l2reuse.cuh rt_prefill_moe_w2_p24a_kernel todo 44 lines, 24 variants in the PTX
