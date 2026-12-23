@@ -9,7 +9,7 @@ use crate::each;
 use crate::ring::{Control, OUT_OF_BOUNDS, Send, Slab, State, TOOK_TOO_LONG, op, reached, sleep};
 use crate::span::{Sink, Word};
 use crate::tools::write_two;
-use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32, DeviceAtomicU64, SystemAtomicU32};
+use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32, DeviceAtomicU64};
 use cuda_device::{DisjointSlice, SpaceLayout, fence, thread, warp};
 use ds41_common::{HIDDEN, Quad};
 
@@ -74,13 +74,6 @@ pub fn atomic(word: &Word<u32>) -> &DeviceAtomicU32 {
     unsafe { &*(word as *const Word<u32>).cast() }
 }
 
-/// A word of the control block as an atomic one, which the CPU writes too.
-#[inline(always)]
-pub fn system_atomic(word: &Word<u32>) -> &SystemAtomicU32 {
-    // SAFETY: as above.
-    unsafe { &*(word as *const Word<u32>).cast() }
-}
-
 #[inline(always)]
 fn atomic_long(word: &Word<u64>) -> &DeviceAtomicU64 {
     // SAFETY: as above.
@@ -91,7 +84,7 @@ fn atomic_long(word: &Word<u64>) -> &DeviceAtomicU64 {
 #[inline(always)]
 pub fn stop(control: &Control, why: u32) {
     fence::threadfence_system();
-    let _ = system_atomic(&control.fault).compare_exchange(0, why, Relaxed, Relaxed);
+    let _ = control.fault.compare_exchange(0, why, Relaxed, Relaxed);
 }
 
 /// Waits, longer each time.

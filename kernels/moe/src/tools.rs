@@ -271,9 +271,9 @@ pub fn spread(codes: u32) -> [u32; 2] {
 /// the attribute belongs to it. The original has a template for that.
 #[macro_export]
 macro_rules! twins {
-    ($make:ident!($name:ident | $early:ident $($rest:tt)*)) => {
-        $make!($name, early false $($rest)*);
-        $make!(#[programmatic_dependent_launch] $early, early true $($rest)*);
+    ($make:ident!($(#[$doc:meta])* $name:ident | $early:ident $($rest:tt)*)) => {
+        $make!($(#[$doc])* $name, early false $($rest)*);
+        $make!($(#[$doc])* #[programmatic_dependent_launch] $early, early true $($rest)*);
     };
 }
 
@@ -466,7 +466,9 @@ pub fn gated_unit(gate: f32, up: f32) -> f32 {
 /// Writes a row's 32 results as e4m3 codes with their scale, the first at `to`. All lanes of the warp have to call it
 /// together.
 #[inline(always)]
-pub fn write_codes(codes: &mut DisjointSlice<u8>, scales: &mut DisjointSlice<u8>, to: usize, lane: usize, value: f32) {
+pub fn write_codes<Space: SpaceLayout>(
+    codes: &mut DisjointSlice<u8, Space>, scales: &mut DisjointSlice<u8, Space>, to: usize, lane: usize, value: f32,
+) {
     let scale = scale_for(most_of_warp(value.abs()));
     put!(codes, to + lane, code(value * inverse(scale)) as u8);
     if lane == 0 {

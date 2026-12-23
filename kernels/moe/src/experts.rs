@@ -1743,11 +1743,11 @@ down_early!(down_early_8, 5312 words, order_few, up to 48, room 40, most 16, [fe
 down_early!(down_early_16, 5312 words, order_many, up to 384, room 40, most 16, [pairs [0]]);
 down_early!(down_early_32, 7360 words, order_many, up to 384, room 36, most 32, [pairs [0 1]]);
 
-/// What a block does next: nothing more, a task of the first layers, or one of the last layer. Such a one is `EARLY` if
+/// What a block does next: nothing more, a task of the first layers, or one of the last layer. Such a one is `STOLEN` if
 /// the expert's codes are known to be there.
 const OVER: u32 = 0;
 const FIRST: u32 = 1;
-const EARLY: u32 = 2;
+const STOLEN: u32 = 2;
 const LAST: u32 = 3;
 
 /// `rt_moe_decode_lpt_fused_kernel` (:3518): all three layers of all experts of a decode step, in one kernel. A block
@@ -1787,6 +1787,7 @@ macro_rules! both {
                 static mut DONE: SharedArray<u32, $most> = SharedArray::UNINIT;
                 static mut COMPLETE: SharedArray<BlockAtomicU32, 1> = SharedArray::UNINIT;
                 static mut KIND: SharedArray<u32, 1> = SharedArray::UNINIT;
+                static mut FREE: SharedArray<u32, 1> = SharedArray::UNINIT;
                 static mut EXPERT: SharedArray<u32, 1> = SharedArray::UNINIT;
                 const IN_TURN: bool = down_tile!(@in_turn $way);
                 const EARLY: bool = $early;
@@ -1831,7 +1832,7 @@ macro_rules! both {
                                     }
                                     match counts[1].compare_exchange(next, next + 1, Relaxed, Relaxed) {
                                         Ok(_) => {
-                                            (kind, task) = (EARLY, next);
+                                            (kind, task) = (STOLEN, next);
                                             expert = if IN_TURN { slot as u32 } else { ready - 1 };
                                             break;
                                         }
@@ -1891,13 +1892,14 @@ macro_rules! both {
                         thread::sync_threads();
                         continue;
                     }
-                    up_left = up_left && kind == EARLY;
+                    up_left = up_left && kind == STOLEN;
                     if !resolved {
                         if thread == 0 {
-                            unsafe { KIND[0] = wait_until_set(&counts[5]) };
+                            // Not in `KIND`, which the other threads may not have read yet.
+                            unsafe { FREE[0] = wait_until_set(&counts[5]) };
                         }
                         thread::sync_threads();
-                        if unsafe { KIND[0] } == 1 {
+                        if unsafe { FREE[0] } == 1 {
                             buffer = wire.buffer();
                         }
                         resolved = true;
@@ -1977,12 +1979,12 @@ twins!(
     both!(both_full_in_turn | both_full_in_turn_early, at least 2, 8192 words, order_many, inner 576, room 40, most 32,
     |rows| true, [whole 16 at 4096, none], [in_turn [0 1]])
 );
-both!(both_8_down, early false, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
-    |rows| true, [whole 8 at 2048, none], [few [0]]);
-both!(both_8_up, early false, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
-    |rows| true, [turns 8 at 2048, none], [pairs [0]]);
-both!(both_8, early false, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
-    |rows| true, [turns 8 at 2048, none], [few [0]]);
+twins!(both!(both_8_down | both_8_down_early, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
+    |rows| true, [whole 8 at 2048, none], [few [0]]));
+twins!(both!(both_8_up | both_8_up_early, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
+    |rows| true, [turns 8 at 2048, none], [pairs [0]]));
+twins!(both!(both_8 | both_8_early, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
+    |rows| true, [turns 8 at 2048, none], [few [0]]));
 twins!(both!(both_512_16 | both_512_16_early, at least 3, 6144 words, order_many, inner 512, room 40, most 16,
     |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0]]));
 twins!(both!(both_512_32 | both_512_32_early, at least 3, 7360 words, order_many, inner 512, room 36, most 32,

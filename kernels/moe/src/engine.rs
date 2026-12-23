@@ -274,8 +274,9 @@ pub mod kernels {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         pairs.len() == 5120 * count, places.len() == 6 * most, out.len() == 5120 * most,
     ))]
-    #[verify(no_oob_idx(pairs, places, rows, out), disjoint_writes(out))]
-    pub fn sum_by_pair(pairs: &[f32], places: &[u32], out: &mut [f32], most: u32, count: u32, rows: &[u32]) {
+    pub fn sum_by_pair(
+        pairs: &[f32], places: &[u32], mut out: DisjointSlice<f32, Grid>, most: u32, count: u32, rows: &[u32],
+    ) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;
         let column = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
@@ -296,6 +297,6 @@ pub mod kernels {
                 sum += pairs[its as usize * 5120 + column];
             }
         });
-        out[row * 5120 + column] = sum;
+        put!(out, row * 5120 + column, sum);
     }
 }

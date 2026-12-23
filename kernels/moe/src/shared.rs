@@ -376,8 +376,9 @@ pub mod shared {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         pairs.len() == 1280 * count, pairs_of.len() == 6 * m, y.len() == 1280 * m,
     ))]
-    #[verify(no_oob_idx(pairs, pairs_of, shared, y), disjoint_writes(y))]
-    pub fn add_experts(pairs: &[u128], pairs_of: &[u32], shared: &[u128], y: &mut [u128], m: u32, count: u32) {
+    pub fn add_experts(
+        pairs: &[u128], pairs_of: &[u32], shared: &[u128], mut y: DisjointSlice<u128, Grid>, m: u32, count: u32,
+    ) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;
         let column = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
@@ -393,6 +394,6 @@ pub mod shared {
                 each!(E in [0 1 2 3] { sum[E] = (f32::from_bits(sum[E]) + f32::from_bits(its[E])).to_bits(); });
             }
         });
-        y[to] = whole(sum);
+        put!(y, to, whole(sum));
     }
 }

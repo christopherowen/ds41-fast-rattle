@@ -30,7 +30,7 @@ pub mod prefill;
 pub mod ring;
 pub mod router;
 pub mod shared;
-#[allow(dead_code, unused_macros)]
+#[allow(dead_code, unused_imports, unused_macros)]
 #[path = "../../ring/src/span.rs"]
 pub mod span;
 pub mod tools;
@@ -189,8 +189,11 @@ ds41_common::programs! {
     both_full_in_turn = experts::both_full_in_turn,
     both_full_in_turn_early = experts::both_full_in_turn_early,
     both_8_down = experts::both_8_down,
+    both_8_down_early = experts::both_8_down_early,
     both_8_up = experts::both_8_up,
+    both_8_up_early = experts::both_8_up_early,
     both_8 = experts::both_8,
+    both_8_early = experts::both_8_early,
     both_512_16 = experts::both_512_16,
     both_512_16_early = experts::both_512_16_early,
     both_512_32 = experts::both_512_32,

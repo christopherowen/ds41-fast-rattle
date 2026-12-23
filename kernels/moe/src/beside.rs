@@ -3,7 +3,6 @@
 
 use crate::ring::{Control, State};
 use crate::tools::*;
-use crate::wire::system_atomic;
 use crate::{each, twins};
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32};
 use cuda_device::wmma::{ldmatrix_x2, mma_m16n8k16_f32_bf16};
@@ -355,7 +354,7 @@ pub mod tables {
         }
         fence::threadfence_system();
         if control.len() > 0 {
-            let _ = system_atomic(&control[0].fault).compare_exchange(0, 2, Relaxed, Relaxed);
+            let _ = control[0].fault.compare_exchange(0, 2, Relaxed, Relaxed);
         }
     }
 
