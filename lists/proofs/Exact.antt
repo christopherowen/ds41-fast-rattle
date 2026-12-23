@@ -1,0 +1,395 @@
+-- The lists are what the file says.
+from RattleGenerated.Prelude use ThisTarget
+mod Exact where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all
+from Rattle.json.specs use Each, Whole, WholeEntry, ascii, named, value_of
+from Rattle.json.types use
+    Arr, Entry, Entry-list, Entry-list-back, Entry-list-cons, Entry-list-nil, Entry-list-view, Entry-list-view-back,
+    Json, Json-list, Json-list-back, Json-list-cons, Json-list-nil, Json-list-view, Json-list-view-back, Num, Obj, Str,
+    make
+from Rattle.lists.crate.proofs.Texts use
+    encode-append, id-back, id-exact, read-back, read-exact, scalars-append, split-back, split-exact, text-exact
+from Rattle.lists.specs use
+    AllFit, Fits, IsAdded, IsMerge, IsToken, NoSpace, PairsFit, Pairwise, Reads, added, added_token, and_then,
+    entries_of, field_of, id_of, items_of, lists_of, merges, or_wrong, pair_of, part_of, split, text_of, text_pair,
+    vocab
+from Rattle.lists.types use Added, File, Id, Kind, Lists, Merge, Merges, Missing, Model, Part, Token, Vocab, Wrong
+from Rattle.tokens.specs.Utf8 use read
+from Rattle.tokens.types use vocabulary-Listed as Listed, vocabulary-Pair as Pair
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+items-back : (items : Json-list) → Json-list-back (Json-list-view items) ≡ items
+items-back Json-list-nil = refl
+items-back (Json-list-cons item rest) = ap (Json-list-cons item) (items-back rest)
+
+entries-back : (entries : Entry-list) → Entry-list-back (Entry-list-view entries) ≡ entries
+entries-back Entry-list-nil = refl
+entries-back (Entry-list-cons entry rest) = ap (Entry-list-cons entry) (entries-back rest)
+
+-- ## Parts of a value that the grammar allows
+
+found-whole : (levels : ℕ) (name : List ℕ) (entries : List Entry) (found : Json)
+    → Each (WholeEntry (Whole levels)) entries → value_of name entries ≡ some found → Whole levels found
+found-whole levels name [] found whole is = grind only (is)
+found-whole levels name (make key value ∷ later) found ((_, own), whole) is =
+    by_case (Rattle.json.specs.same name key) is (found-whole levels name later found whole)
+  where
+    by_case : (here : Bool) → cond here (some value) (value_of name later) ≡ some found
+        → (value_of name later ≡ some found → Whole levels found) → Whole levels found
+    by_case true is after = subst (Whole levels) (grind only (is)) own
+    by_case false is after = after is
+
+part-whole : (levels : ℕ) (name : List ℕ) (owner found : Json) → Whole (suc levels) owner
+    → named name owner ≡ some found → Whole levels found
+part-whole levels name (Obj entries) found (whole, _) is =
+    found-whole levels name (Entry-list-view entries) found whole is
+part-whole levels name (Arr _) found whole is = grind only (is)
+part-whole levels name (Str _) found whole is = grind only (is)
+part-whole levels name (Num _) found whole is = grind only (is)
+part-whole levels name (Rattle.json.types.Bool _) found whole is = grind only (is)
+part-whole levels name Rattle.json.types.Null found whole is = grind only (is)
+
+text-whole : (levels : ℕ) (value : Json) → Whole (suc levels) value
+    → (own : List ℕ) → value ≡ Str own → is_utf8 own ≡ true
+text-whole levels value whole own is = subst (Whole (suc levels)) is whole
+
+-- ## Tokens
+
+field-found : (name : List ℕ) (item found : Json) → field_of name item ≡ Some found → named name item ≡ some found
+field-found name item found is = by_case (named name item) is
+  where
+    by_case : (value : std.Option.Option Json)
+        → elim value [ none ↦ None | some found ↦ Some found ] ≡ Some found → value ≡ some found
+    by_case none is = grind only (is)
+    by_case (some value) is = grind only (is)
+
+added-one : (levels : ℕ) (item : Json) (listed : Listed) → Whole (suc (suc levels)) item
+    → added_token item ≡ Some listed → IsAdded item listed
+added-one levels item listed whole is =
+    by_id (field_of (ascii "id") item) refl is
+  where
+    rest : (id : ℕ) → Option Listed
+    rest id = Rattle.lists.specs.if_some (field_of (ascii "content") item) (λ content.
+        Rattle.lists.specs.if_some (text_of content) (λ text. Some (record { text = text; id = id; })))
+
+    by_text : (id : ℕ) (value : Json) (text : Option (List ℕ)) → field_of (ascii "content") item ≡ Some value
+        → text_of value ≡ text
+        → Rattle.lists.specs.if_some text (λ text. Some (record { text = text; id = id; })) ≡ Some listed
+        → (listed.id ≡ id) × (named (ascii "content") item ≡ some (Str (encode_all listed.text)))
+    by_text id value None there text_is is = grind only (is)
+    by_text id value (Some text) there text_is is =
+        let found = field-found (ascii "content") item value there in
+        let own = text-exact value text
+            (text-whole levels value (part-whole (suc levels) (ascii "content") item value whole found)) text_is in
+        let same : record { text = text; id = id; } ≡ listed = grind only (is) in
+        subst (λ listed. (listed.id ≡ id) × (named (ascii "content") item ≡ some (Str (encode_all listed.text)))) same
+          (refl, found ∙ ap some own)
+
+    by_content : (id : ℕ) (value : Option Json) → field_of (ascii "content") item ≡ value
+        → Rattle.lists.specs.if_some value (λ content.
+            Rattle.lists.specs.if_some (text_of content) (λ text. Some (record { text = text; id = id; })))
+          ≡ Some listed
+        → (listed.id ≡ id) × (named (ascii "content") item ≡ some (Str (encode_all listed.text)))
+    by_content id None there is = grind only (is)
+    by_content id (Some value) there is = by_text id value (text_of value) there refl is
+
+    by_number : (value : Json) (id : Option ℕ) → field_of (ascii "id") item ≡ Some value → id_of value ≡ id
+        → Rattle.lists.specs.if_some id rest ≡ Some listed → IsAdded item listed
+    by_number value None there id_is is = grind only (is)
+    by_number value (Some id) there id_is is =
+        let (same, content) = by_content id (field_of (ascii "content") item) refl is in
+        (field-found (ascii "id") item value there ∙ ap some ((id-exact value id id_is).0
+            ∙ ap (λ id. Num (of_natural id)) (sym same)), content)
+
+    by_id : (value : Option Json) → field_of (ascii "id") item ≡ value
+        → Rattle.lists.specs.if_some value (λ value. Rattle.lists.specs.if_some (id_of value) rest) ≡ Some listed
+        → IsAdded item listed
+    by_id None there is = grind only (is)
+    by_id (Some value) there is = by_number value (id_of value) there refl is
+
+added-back : (item : Json) (listed : Listed) → IsAdded item listed → listed.id < 4294967296
+    → AreScalars listed.text → added_token item ≡ Some listed
+added-back item listed (id, content) small scalars =
+    grind only (id, content, id-back listed.id small, read-back listed.text scalars)
+
+-- What a list has more than before.
+abbrev More : {A : Type 0} (before : List A) (IsMore : List A → Type 0) → Result (List A) Wrong → Type 0
+More before IsMore (Err _) = Unit {0}
+More {A} before IsMore (Ok all) = (more : List A) × (all ≡ before ++ more) × IsMore more
+
+added-exact : (levels : ℕ) (items : List Json) (before : List Listed) → Each (Whole (suc (suc levels))) items
+    → More before (Pairwise IsAdded items) (added items before)
+added-exact levels [] before whole = ([], sym (append-nil before), tt)
+added-exact levels (item ∷ later) before (own, whole) =
+    by_case (added_token item) refl (λ listed. added-exact levels later (before ++ [ listed ]) whole)
+  where
+    joined : (listed : Listed) (result : Result (List Listed) Wrong) → IsAdded item listed
+        → More (before ++ [ listed ]) (Pairwise IsAdded later) result
+        → More before (Pairwise IsAdded (item ∷ later)) result
+    joined listed (Err _) is after = tt
+    joined listed (Ok all) is (more, same, pairs) =
+        (listed ∷ more, same ∙ append_assoc before [ listed ] more, (is, pairs))
+
+    by_case : (found : Option Listed) → added_token item ≡ found
+        → ((listed : Listed) → More (before ++ [ listed ]) (Pairwise IsAdded later) (added later (before ++ [ listed ])))
+        → More before (Pairwise IsAdded (item ∷ later))
+          (or_wrong found (Token (length before)) (λ listed. added later (before ++ [ listed ])))
+    by_case None there after = tt
+    by_case (Some listed) there after =
+        joined listed (added later (before ++ [ listed ])) (added-one levels item listed own there) (after listed)
+
+added-all : (items : List Json) (before more : List Listed) → Pairwise IsAdded items more → AllFit more
+    → added items before ≡ Ok (before ++ more)
+added-all [] before [] pairs fit = ap Ok (sym (append-nil before))
+added-all [] before (_ ∷ _) pairs fit = absurd pairs
+added-all (_ ∷ _) before [] pairs fit = absurd pairs
+added-all (item ∷ later) before (listed ∷ more) (is, pairs) (small, scalars, fit) =
+    ap (λ found. or_wrong found (Token (length before)) (λ listed. added later (before ++ [ listed ])))
+        (added-back item listed is small scalars)
+      ∙ added-all later (before ++ [ listed ]) more pairs fit ∙ ap Ok (append_assoc before [ listed ] more)
+
+vocab-exact : (levels : ℕ) (entries : List Entry) (before : List Listed) → Each (WholeEntry (Whole levels)) entries
+    → More before (Pairwise IsToken entries) (vocab entries before)
+vocab-exact levels [] before whole = ([], sym (append-nil before), tt)
+vocab-exact levels (make key value ∷ later) before ((name, _), whole) =
+    by_case (id_of value) refl
+      (λ id. vocab-exact levels later (before ++ [ record { text = read key; id = id; } ]) whole)
+  where
+    listed_as : (id : ℕ) → Listed
+    listed_as id = record { text = read key; id = id; }
+
+    joined : (id : ℕ) (result : Result (List Listed) Wrong) → id_of value ≡ Some id
+        → More (before ++ [ listed_as id ]) (Pairwise IsToken later) result
+        → More before (Pairwise IsToken (make key value ∷ later)) result
+    joined id (Err _) is after = tt
+    joined id (Ok all) is (more, same, pairs) =
+        (listed_as id ∷ more, same ∙ append_assoc before [ listed_as id ] more,
+          (ap (λ key. make key value) (read-exact key name) ∙ ap (make (encode_all (read key)))
+              (id-exact value id is).0, pairs))
+
+    by_case : (found : Option ℕ) → id_of value ≡ found
+        → ((id : ℕ) → More (before ++ [ listed_as id ]) (Pairwise IsToken later)
+            (vocab later (before ++ [ listed_as id ])))
+        → More before (Pairwise IsToken (make key value ∷ later))
+          (or_wrong found (Id (length before)) (λ id. vocab later (before ++ [ listed_as id ])))
+    by_case None there after = tt
+    by_case (Some id) there after = joined id (vocab later (before ++ [ listed_as id ])) there (after id)
+
+vocab-all : (entries : List Entry) (before more : List Listed) → Pairwise IsToken entries more → AllFit more
+    → vocab entries before ≡ Ok (before ++ more)
+vocab-all [] before [] pairs fit = ap Ok (sym (append-nil before))
+vocab-all [] before (_ ∷ _) pairs fit = absurd pairs
+vocab-all (_ ∷ _) before [] pairs fit = absurd pairs
+vocab-all (entry ∷ later) before (listed ∷ more) (is, pairs) (small, scalars, fit) =
+    ap (λ entry. vocab (entry ∷ later) before) is
+      ∙ ap (λ found. or_wrong found (Id (length before)) (λ id.
+            vocab later (before ++ [ record { text = read (encode_all listed.text); id = id; } ])))
+          (id-back listed.id small)
+      ∙ ap (λ text. vocab later (before ++ [ record { text = text; id = listed.id; } ]))
+          (read-back listed.text scalars)
+      ∙ vocab-all later (before ++ [ listed ]) more pairs fit ∙ ap Ok (append_assoc before [ listed ] more)
+
+-- ## Merges
+
+pair-one : (levels : ℕ) (item : Json) (pair : Pair) → Whole (suc (suc levels)) item → pair_of item ≡ Some pair
+    → IsMerge item pair
+pair-one levels (Str text) pair whole is =
+    let (same, spaceless) = split-exact (read text) pair is in
+    inl (ap Str (read-exact text whole ∙ ap encode_all same ∙ encode-append pair.left (32 ∷ pair.right)), spaceless)
+pair-one levels (Arr items) pair whole is =
+    inr (ap Arr (sym (items-back items) ∙ ap Json-list-back (two (Json-list-view items) whole is)))
+  where
+    texts : (one other : Json) (left right : Option (List ℕ)) → text_of one ≡ left → text_of other ≡ right
+        → Whole (suc levels) one → Whole (suc levels) other
+        → Rattle.lists.specs.if_some left (λ left. Rattle.lists.specs.if_some right (λ right.
+            Some (record { left = left; right = right; }))) ≡ Some pair
+        → [ one, other ] ≡ [ Str (encode_all pair.left), Str (encode_all pair.right) ]
+    texts one other None right _ _ _ _ is = grind only (is)
+    texts one other (Some left) None _ _ _ _ is = grind only (is)
+    texts one other (Some left) (Some right) left_is right_is first second is =
+        let one_is = text-exact one left (text-whole levels one first) left_is in
+        let other_is = text-exact other right (text-whole levels other second) right_is in
+        let same : record { left = left; right = right; } ≡ pair = grind only (is) in
+        subst (λ pair. [ one, other ] ≡ [ Str (encode_all pair.left), Str (encode_all pair.right) ]) same
+          (grind only (one_is, other_is))
+
+    two : (list : List Json) → Each (Whole (suc levels)) list → text_pair list ≡ Some pair
+        → list ≡ [ Str (encode_all pair.left), Str (encode_all pair.right) ]
+    two [] whole is = grind only (is)
+    two (one ∷ []) whole is = grind only (is)
+    two (one ∷ other ∷ []) (first, (second, _)) is =
+        texts one other (text_of one) (text_of other) refl refl first second is
+    two (one ∷ other ∷ _ ∷ _) whole is = grind only (is)
+pair-one levels (Obj _) pair whole is = grind only (is)
+pair-one levels (Num _) pair whole is = grind only (is)
+pair-one levels (Rattle.json.types.Bool _) pair whole is = grind only (is)
+pair-one levels Rattle.json.types.Null pair whole is = grind only (is)
+
+pair-back : (item : Json) (pair : Pair) → IsMerge item pair → AreScalars pair.left → AreScalars pair.right
+    → pair_of item ≡ Some pair
+pair-back item pair (inl (is, spaceless)) left right =
+    let whole : AreScalars (pair.left ++ (32 ∷ pair.right)) =
+        scalars-append pair.left (32 ∷ pair.right) left (inl omega, right) in
+    ap pair_of is
+      ∙ ap (λ text. split (read text)) (sym (encode-append pair.left (32 ∷ pair.right)))
+      ∙ ap split (read-back (pair.left ++ (32 ∷ pair.right)) whole) ∙ split-back pair.left pair.right spaceless
+pair-back item pair (inr is) left right =
+    ap pair_of is ∙ grind only (read-back pair.left left, read-back pair.right right)
+
+merges-exact : (levels : ℕ) (items : List Json) (before : List Pair) → Each (Whole (suc (suc levels))) items
+    → More before (Pairwise IsMerge items) (merges items before)
+merges-exact levels [] before whole = ([], sym (append-nil before), tt)
+merges-exact levels (item ∷ later) before (own, whole) =
+    by_case (pair_of item) refl (λ pair. merges-exact levels later (before ++ [ pair ]) whole)
+  where
+    joined : (pair : Pair) (result : Result (List Pair) Wrong) → IsMerge item pair
+        → More (before ++ [ pair ]) (Pairwise IsMerge later) result
+        → More before (Pairwise IsMerge (item ∷ later)) result
+    joined pair (Err _) is after = tt
+    joined pair (Ok all) is (more, same, pairs) =
+        (pair ∷ more, same ∙ append_assoc before [ pair ] more, (is, pairs))
+
+    by_case : (found : Option Pair) → pair_of item ≡ found
+        → ((pair : Pair) → More (before ++ [ pair ]) (Pairwise IsMerge later) (merges later (before ++ [ pair ])))
+        → More before (Pairwise IsMerge (item ∷ later))
+          (or_wrong found (Merge (length before)) (λ pair. merges later (before ++ [ pair ])))
+    by_case None there after = tt
+    by_case (Some pair) there after =
+        joined pair (merges later (before ++ [ pair ])) (pair-one levels item pair own there) (after pair)
+
+merges-all : (items : List Json) (before more : List Pair) → Pairwise IsMerge items more → PairsFit more
+    → merges items before ≡ Ok (before ++ more)
+merges-all [] before [] pairs fit = ap Ok (sym (append-nil before))
+merges-all [] before (_ ∷ _) pairs fit = absurd pairs
+merges-all (_ ∷ _) before [] pairs fit = absurd pairs
+merges-all (item ∷ later) before (pair ∷ more) (is, pairs) (left, right, fit) =
+    ap (λ found. or_wrong found (Merge (length before)) (λ pair. merges later (before ++ [ pair ])))
+        (pair-back item pair is left right)
+      ∙ merges-all later (before ++ [ pair ]) more pairs fit ∙ ap Ok (append_assoc before [ pair ] more)
+
+-- ## The file
+
+opened : {A B : Type 0} (result : Result A Wrong) {next : A → Result B Wrong} {all : B}
+    → and_then result next ≡ Ok all → (it : A) × (result ≡ Ok it) × (next it ≡ Ok all)
+opened (Ok it) is = (it, refl, is)
+opened (Err wrong) is = absurd (grind only (is))
+
+part-found : (owner found : Json) (name : List ℕ) (part : Part) → part_of owner name part ≡ Ok found
+    → named name owner ≡ some found
+part-found owner found name part is = by_case (named name owner) is
+  where
+    by_case : (value : std.Option.Option Json)
+        → elim value [ none ↦ Err (Missing part) | some found ↦ Ok found ] ≡ Ok found → value ≡ some found
+    by_case none is = grind only (is)
+    by_case (some value) is = grind only (is)
+
+part-back : (owner found : Json) (name : List ℕ) (part : Part) → named name owner ≡ some found
+    → part_of owner name part ≡ Ok found
+part-back owner found name part is = ap (λ value. elim value [ none ↦ Err (Missing part) | some found ↦ Ok found ]) is
+
+items-are : (value : Json) (items : List Json) (part : Part) → items_of value part ≡ Ok items
+    → value ≡ Arr (Json-list-back items)
+items-are (Arr own) items part is =
+    let same : Json-list-view own ≡ items = grind only (is) in
+    ap Arr (sym (items-back own) ∙ ap Json-list-back same)
+items-are (Obj _) items part is = grind only (is)
+items-are (Str _) items part is = grind only (is)
+items-are (Num _) items part is = grind only (is)
+items-are (Rattle.json.types.Bool _) items part is = grind only (is)
+items-are Rattle.json.types.Null items part is = grind only (is)
+
+entries-are : (value : Json) (entries : List Entry) (part : Part) → entries_of value part ≡ Ok entries
+    → value ≡ Obj (Entry-list-back entries)
+entries-are (Obj own) entries part is =
+    let same : Entry-list-view own ≡ entries = grind only (is) in
+    ap Obj (sym (entries-back own) ∙ ap Entry-list-back same)
+entries-are (Arr _) entries part is = grind only (is)
+entries-are (Str _) entries part is = grind only (is)
+entries-are (Num _) entries part is = grind only (is)
+entries-are (Rattle.json.types.Bool _) entries part is = grind only (is)
+entries-are Rattle.json.types.Null entries part is = grind only (is)
+
+is-object : (owner : Json) (name : List ℕ) {found : Json} (part : Part) → named name owner ≡ some found
+    → (entries : List Entry) × (entries_of owner part ≡ Ok entries)
+is-object (Obj entries) name part is = (Entry-list-view entries, refl)
+is-object (Arr _) name part is = absurd (grind only (is))
+is-object (Str _) name part is = absurd (grind only (is))
+is-object (Num _) name part is = absurd (grind only (is))
+is-object (Rattle.json.types.Bool _) name part is = absurd (grind only (is))
+is-object Rattle.json.types.Null name part is = absurd (grind only (is))
+
+all-more : {A : Type 0} {IsMore : List A → Type 0} {result : Result (List A) Wrong} {all : List A}
+    → More [] IsMore result → result ≡ Ok all → IsMore all
+all-more {IsMore = IsMore} more is =
+    let (_, same, found) = subst (More [] IsMore) is more in
+    subst IsMore (sym same) found
+
+items-whole : (levels : ℕ) (value : Json) (items : List Json) → Whole (suc levels) value
+    → value ≡ Arr (Json-list-back items) → Each (Whole levels) items
+items-whole levels value items whole is =
+    subst (Each (Whole levels)) (Json-list-view-back items) (subst (Whole (suc levels)) is whole)
+
+entries-whole : (levels : ℕ) (value : Json) (entries : List Entry) → Whole (suc levels) value
+    → value ≡ Obj (Entry-list-back entries) → Each (WholeEntry (Whole levels)) entries
+entries-whole levels value entries whole is =
+    subst (Each (WholeEntry (Whole levels))) (Entry-list-view-back entries)
+      (subst (Whole (suc levels)) is whole).0
+
+pub lists-exact : (file : Json) (lists : Lists) → Whole 65 file → lists_of file ≡ Ok lists → Reads file lists
+lists-exact file lists whole is =
+    let (_, _, after) = opened (entries_of file File) is in
+    let (added_value, added_part, after) = opened (part_of file (ascii "added_tokens") Added) after in
+    let (added_items, added_kind, after) = opened (items_of added_value Added) after in
+    let (specials, specials_are, after) = opened (added added_items []) after in
+    let (model, model_part, after) = opened (part_of file (ascii "model") Model) after in
+    let (_, _, after) = opened (entries_of model Model) after in
+    let (vocab_value, vocab_part, after) = opened (part_of model (ascii "vocab") Vocab) after in
+    let (vocab_entries, vocab_kind, after) = opened (entries_of vocab_value Vocab) after in
+    let (texts, texts_are, after) = opened (vocab vocab_entries []) after in
+    let (merges_value, merges_part, after) = opened (part_of model (ascii "merges") Merges) after in
+    let (merges_items, merges_kind, after) = opened (items_of merges_value Merges) after in
+    let (pairs, pairs_are, after) = opened (merges merges_items []) after in
+    let added_found = part-found file added_value (ascii "added_tokens") Added added_part in
+    let model_found = part-found file model (ascii "model") Model model_part in
+    let vocab_found = part-found model vocab_value (ascii "vocab") Vocab vocab_part in
+    let merges_found = part-found model merges_value (ascii "merges") Merges merges_part in
+    let added_is = items-are added_value added_items Added added_kind in
+    let vocab_is = entries-are vocab_value vocab_entries Vocab vocab_kind in
+    let merges_is = items-are merges_value merges_items Merges merges_kind in
+    let model_whole = part-whole 64 (ascii "model") file model whole model_found in
+    let added_whole = items-whole 63 added_value added_items
+        (part-whole 64 (ascii "added_tokens") file added_value whole added_found) added_is in
+    let vocab_whole = entries-whole 62 vocab_value vocab_entries
+        (part-whole 63 (ascii "vocab") model vocab_value model_whole vocab_found) vocab_is in
+    let merges_whole = items-whole 62 merges_value merges_items
+        (part-whole 63 (ascii "merges") model merges_value model_whole merges_found) merges_is in
+    let own : record { texts = texts; specials = specials; merges = pairs; } ≡ lists = grind only (after) in
+    subst (Reads file) own (added_items, model, vocab_entries, merges_items,
+      added_found ∙ ap some added_is, model_found, vocab_found ∙ ap some vocab_is, merges_found ∙ ap some merges_is,
+      all-more (added-exact 61 added_items [] added_whole) specials_are,
+      all-more (vocab-exact 62 vocab_entries [] vocab_whole) texts_are,
+      all-more (merges-exact 60 merges_items [] merges_whole) pairs_are)
+
+pub lists-all : (file : Json) (lists : Lists) → Reads file lists → Fits lists → lists_of file ≡ Ok lists
+lists-all file lists (added_items, model, vocab_entries, merges_items, added_found, model_found, vocab_found,
+      merges_found, specials_are, texts_are, pairs_are) (specials_fit, texts_fit, pairs_fit) =
+    let (_, file_is) = is-object file (ascii "model") File model_found in
+    let (_, model_is) = is-object model (ascii "vocab") Model vocab_found in
+    let added_part = part-back file (Arr (Json-list-back added_items)) (ascii "added_tokens") Added added_found in
+    let model_part = part-back file model (ascii "model") Model model_found in
+    let vocab_part = part-back model (Obj (Entry-list-back vocab_entries)) (ascii "vocab") Vocab vocab_found in
+    let merges_part = part-back model (Arr (Json-list-back merges_items)) (ascii "merges") Merges merges_found in
+    let specials = added-all added_items [] lists.specials specials_are specials_fit in
+    let texts = vocab-all vocab_entries [] lists.texts texts_are texts_fit in
+    let pairs = merges-all merges_items [] lists.merges pairs_are pairs_fit in
+    grind only (file_is, model_is, added_part, model_part, vocab_part, merges_part, specials, texts, pairs,
+      Json-list-view-back added_items, Entry-list-view-back vocab_entries, Json-list-view-back merges_items)

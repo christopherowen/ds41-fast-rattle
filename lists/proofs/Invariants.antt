@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.lists.crate.given as given
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.lists.specs use added, merges, split, vocab, with_left
+from native.List use drop, length
+from std.List use [], ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub read-added {𝓁} : given.read-added-given {𝓁, _}
+read-added = record { loop-item = λ now. added now.item-iterator now.out ≡ added now.items.now []; }
+
+abbrev pub read-vocab {𝓁} : given.read-vocab-given {𝓁, _}
+read-vocab = record { loop-entry = λ now. vocab now.entry-iterator now.out ≡ vocab now.entries.now []; }
+
+abbrev pub read-merges {𝓁} : given.read-merges-given {𝓁, _}
+read-merges = record { loop-item = λ now. merges now.item-iterator now.out ≡ merges now.items.now []; }
+
+abbrev pub read-split {𝓁} : given.read-split-given {𝓁, _}
+read-split = record {
+  loop-at = λ now. (now.at ≤ length now.codes) × (with_left now.left (split (drop now.at now.codes)) ≡ split now.codes);
+  loop-at-measure = λ now. length now.codes - now.at;
+}
+
+abbrev pub read-from {𝓁} : given.read-from-given {𝓁, _}
+read-from = record {
+  loop-at = λ now. now.out ++ drop now.at now.codes.now ≡ drop now.start now.codes.now;
+  loop-at-measure = λ now. length now.codes - now.at;
+}

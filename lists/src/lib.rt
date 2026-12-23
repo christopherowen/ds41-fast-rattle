@@ -1,0 +1,49 @@
+//! The lists of a vocabulary, from the file `tokenizer.json`.
+//!
+//! This is in the place of `from_hf_json`, which looks for the names of the parts in the file's text. Here the file is
+//! read as JSON, and refused if a part is missing or isn't what it should be.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod message;
+pub mod read;
+
+use std::vec::Vec;
+use tokens::vocabulary::{Listed, Pair};
+
+/// What `Vocabulary::load` takes, in the order of the file.
+#[derive(Drop)]
+pub struct Lists {
+    /// `model.vocab`
+    pub texts: Vec<Listed>,
+    /// `added_tokens`
+    pub specials: Vec<Listed>,
+    /// `model.merges`
+    pub merges: Vec<Pair>,
+}
+
+/// A part of the file that is an object or a list.
+#[derive(Clone, Copy)]
+pub enum Part {
+    File,
+    Added,
+    Model,
+    Vocab,
+    Merges,
+}
+
+/// Why a file has no lists. A number is a place in the part's list.
+#[derive(Clone, Copy)]
+pub enum Wrong {
+    NoJson(json::Wrong),
+    Missing(Part),
+    /// An object where a list should be, or the like.
+    Kind(Part),
+    /// An added token needs an ID and a text.
+    Token(usize),
+    /// An ID is a whole number below 2^32.
+    Id(usize),
+    /// A merge is `"a b"` or `["a", "b"]`.
+    Merge(usize),
+}
