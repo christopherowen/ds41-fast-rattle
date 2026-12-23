@@ -31,6 +31,10 @@ greater a b = cond (ltb a b) b a
 abbrev pub Whole : Request → Type 0
 Whole request = Right request.text × (request.runs.mean ≤ 5368709120) × Kept request.copying
 
+abbrev pub Each_whole : List Request → Type 0
+Each_whole [] = ⊤
+Each_whole (request ∷ rest) = Whole request × Each_whole rest
+
 abbrev pub One_there : Option Request → Type 0
 One_there None = ⊥
 One_there (Some request) = Whole request
@@ -66,7 +70,7 @@ fits slots depth limits =
 
 abbrev pub own_depth : (slots : ℕ) → Limits → Request → ℕ
 own_depth slots limits request =
-    cond (ltb (3 * one) request.runs.mean && fits slots 7 limits) 7
+    cond (cond (eqb slots 1) (leb 5 request.accepted) (ltb (3 * one) request.runs.mean && fits slots 7 limits)) 7
       (cond (eqb slots 2 && leb 5 request.accepted) 6 5)
 
 abbrev pub block : (means slots : ℕ) → Limits → ℕ
@@ -123,10 +127,14 @@ rows_of (depth ∷ rest) = depth + 1 + rows_of rest
 abbrev pub depth_left : (limit used : ℕ) → (depth : ℕ) → (rest : List ℕ) → ℕ
 depth_left limit used depth rest = lesser depth (limit - used - suc (length rest))
 
--- A copy may be as long as eight tokens if at least eight slots decode, and if all others still get what they were to.
+abbrev pub narrow : (slots : ℕ) → Bool
+narrow slots = leb 2 slots && ltb slots 8
+
+-- A copy may be as long as eight tokens if a slot decodes alone or at least eight do, and if all others still get what
+-- they were to.
 abbrev pub most_of : Limits → (slots used depth : ℕ) → (rest : List ℕ) → Request → ℕ
 most_of limits slots used depth rest request =
-    cond (ltb slots 8 || eqb depth 0) depth
+    cond (narrow slots || eqb depth 0) depth
       (lesser (room_of limits.places request)
         (greater depth (lesser 8 (lesser 192 limits.rows - (used + rows_of rest + 1)))))
 
@@ -301,15 +309,15 @@ mean_after mean (Source.Drafter depth) chances checked accepted =
     learnt mean (take (lesser depth (length chances)) chances) checked accepted
 mean_after mean _ _ _ _ = mean
 
--- One request after a pass, by what became of its own drafts.
-pub record Learnt (old : Request) (source : Source) (chances : List ℕ) (checked accepted : ℕ) (tokens : List ℕ)
+-- One request after a pass, by what became of its own drafts. `more` is the time of rows that weren't its drafts.
+pub record Learnt (old : Request) (source : Source) (chances : List ℕ) (checked accepted more : ℕ) (tokens : List ℕ)
     (new : Request) : Type 0 where
   pub text : new.text.tokens ≡ added old.text.tokens tokens
   pub mean : new.runs.mean ≡ cond (eqb (length tokens) 0) old.runs.mean
       (mean_after old.runs.mean source chances checked accepted)
   pub copying : new.copying ≡ cond (eqb (length tokens) 0 || eqb checked 0) old.copying
       (cond (is_copy source) (habits-specs.copied old.copying checked accepted)
-        (passed old.copying (lesser (length tokens) 64) (pass_time (checked + 1) old.at)))
+        (passed old.copying (lesser (length tokens) 64) (pass_time (checked + 1) old.at + more)))
   pub heat : new.heat ≡ old.heat
   pub at : new.at ≡ lesser (old.at + length tokens) 4294967295
   pub left : new.left ≡ old.left - length tokens

@@ -6,13 +6,22 @@
 // passes, and each request goes on for some hundreds of them. The C++ counts in floats, and `alone` in whole numbers: a
 // choice may differ where both sides are as good as each other. That is counted, and it is wrong if they differ by more
 // than a millionth.
+//
+// `keep` is compared with `dual_conf_prefix_limit`, with numbers of all kinds, and `extra_of` with `floor_us` at each
+// place up to 140000. `go_on` is compared with `propose_for_tail` for a tail that has the drafts, with the room and the
+// least length that `step_locked_tp4` gives it.
 #include "ds41_c1_adaptive_depth.hpp"
+#include "ds41_c1_routing_tree.hpp"
+#include "ds41_prompt_lookup.hpp"
 #include "ds41_request_spec_state.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <memory>
 #include <random>
 #include <string>
 #include <unistd.h>
@@ -21,7 +30,16 @@
 namespace {
 std::mt19937_64 rng;
 int below(int n) { return int(rng() % uint64_t(n)); }
+float some() { return float(rng() >> 40) / float(1 << 24); }
+uint32_t bits(float value) { uint32_t out; std::memcpy(&out, &value, 4); return out; }
 struct Want { int kind, value; double margin; };
+
+// A number as the drafter gives it, and now and then one that is none.
+float number() {
+    const float strange[] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -1.0f,
+                             -0.0f, 1.5f, 0.0f, 1.0f, 1e-30f};
+    return below(60) == 0 ? strange[below(8)] : below(3) ? 0.5f + some() / 2 : some();
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -81,6 +99,59 @@ int main(int argc, char** argv) {
         }
         position += accepted + 1;
     }
+    for (int place = 0; place <= 140000; ++place) {
+        say(5, place, 0, 0, 0);
+        asked.push_back({5, int(times.floor_us(place) - times.floor_us(0)), 1});
+    }
+    size_t cuts = 0, chains = 0;
+    ds41::routing::DualConfCutoffConfig cutoff{};
+    cutoff.enabled = true;
+    cutoff.canonicalize();
+    for (size_t i = 0; i < count / 4; ++i) {
+        const int drafts = below(9);
+        const float near = std::nextafter(0.7f, 1.0f), warm[] = {0.0f, 0.3f, 0.6f, 0.7f, 0.700001f, 0.70001f, 1.0f, near,
+            std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -0.5f};
+        const float temperature = below(3) ? some() : warm[below(11)];
+        float sure[8];
+        double first[8];
+        for (int j = 0; j < drafts; ++j) sure[j] = number(), first[j] = number();
+        int kept = drafts;
+        if (cutoff.temp_eligible(temperature) && drafts >= 2) kept = dual_conf_prefix_limit(drafts, sure, first, cutoff);
+        double all = 1, margin = 1;
+        for (int j = 0; j < drafts; ++j) all *= std::clamp(double(sure[j]), 0.0, 1.0), margin = std::min(margin, std::fabs(all / 0.2 - 1));
+        say(6, drafts, int(bits(temperature)), 0, 0);
+        for (int j = 0; j < drafts; ++j) in.push_back(bits(sure[j]));
+        for (int j = 0; j < drafts; ++j) in.push_back(bits(float(first[j])));
+        asked.push_back({6, kept, margin});
+        cuts += kept < drafts;
+    }
+    for (size_t i = 0; i < count / 40; ++i) {
+        std::vector<int32_t> text(below(4) ? below(300) : below(9)), drafts(below(9)), tail;
+        const int kinds = 1 + below(12), most = below(5) ? 8 : below(12), rows = below(4) ? 20 : below(6);
+        for (auto& token : text) token = below(kinds);
+        // The drafts are often what stands somewhere in the text, so that a copy goes on after them.
+        const int from = text.size() > 20 ? below(int(text.size()) - 12) : 0;
+        if (text.size() > 20) for (int j = 0; j < 12; ++j) text[text.size() - 1 - j] = text[from + 11 - j];
+        for (size_t j = 0; j < drafts.size(); ++j)
+            drafts[j] = text.size() > 20 && below(12) ? text[std::min(text.size() - 1, from + 12 + j)] : below(kinds);
+        const int drafted = int(drafts.size());
+        const int room = std::min(4, std::min(std::max(0, std::min(8, most) - drafted), rows));
+        ds41::pld::PldResult found{};
+        if (drafted > 0 && room >= 2) {
+            const auto index = std::make_unique<ds41::pld::PromptLookup>();
+            index->append_batch(text.data(), text.size());
+            tail.assign(text.end() - std::min<size_t>(65, text.size()), text.end());
+            tail.insert(tail.end(), drafts.begin(), drafts.end());
+            found = index->propose_for_tail(tail.data(), tail.size(), room);
+        }
+        const int taken = found.count >= 2 ? found.count : 0;
+        say(7, drafted, most, rows, int(text.size()));
+        in.insert(in.end(), drafts.begin(), drafts.end());
+        in.insert(in.end(), text.begin(), text.end());
+        asked.push_back({7, taken, 1});
+        for (int j = 0; j < 4; ++j) asked.push_back({8, j < taken ? found.tokens[j] : 0, 1});
+        chains += taken > 0;
+    }
     const std::string name = "/tmp/alone_diff." + std::to_string(getpid());
     FILE* file = std::fopen(name.c_str(), "wb");
     if (!file || std::fwrite(in.data(), 4, in.size(), file) != in.size() || std::fclose(file)) return 2;
@@ -98,7 +169,8 @@ int main(int argc, char** argv) {
             std::printf("question %zu of kind %d: the C++ has %d, not %d, with a margin of %g\n", i, asked[i].kind,
                         asked[i].value, int(got[i]), asked[i].margin);
     }
-    std::printf("%zu requests, %zu passes, %zu with eight drafts, %zu with a copy; %zu questions, %zu with another "
-                "answer; exit %d: %zu wrong\n", requests, count, deep, copies, asked.size(), others, status, wrong);
+    std::printf("%zu requests, %zu passes, %zu with eight drafts, %zu with a copy; %zu cuts, %zu copies after drafts; "
+                "%zu questions, %zu with another answer; exit %d: %zu wrong\n", requests, count, deep, copies, cuts,
+                chains, asked.size(), others, status, wrong);
     return wrong != 0;
 }

@@ -10,7 +10,7 @@ from Rattle.chances.types use Heat
 from Rattle.drafts.specs use
     All_there, Each_few, Each_most, Inside, Whole, added, all_chances, block, chances_for, chances_from, count_of,
     deepest, depth_left, depth_of, depths, depths_from, drafting, drafts_of, equal_part, filled, flat, flat_all,
-    flat_one, greater, is_copy, is_drafter, lesser, matched_of, means_of, most_of, next_chance, next_source,
+    flat_one, greater, is_copy, is_drafter, lesser, matched_of, means_of, most_of, narrow, next_chance, next_source,
     own_chance, own_depth, picked, places_of, room_of, rows_of, source_of, sources_from, the_copy
 from Rattle.drafts.types use Limits, Request, Source
 from Rattle.habits.specs use
@@ -261,7 +261,7 @@ source-few depth most request few =
 pub most-enough : (limits : Limits) (slots used own : ℕ) (rest : List ℕ) (request : Request)
     → own ≤ room_of limits.places request → own ≤ most_of limits slots used own rest request
 most-enough limits slots used own rest request room =
-    pick (ltb slots 8 || eqb own 0) (room_of limits.places request)
+    pick (narrow slots || eqb own 0) (room_of limits.places request)
       (lesser 8 (lesser 192 limits.rows - (used + rows_of rest + 1))) room
   where
     pick : (a : Bool) (room free : ℕ) {own : ℕ} → own ≤ room → own ≤ cond a own (lesser room (greater own free))
@@ -273,7 +273,7 @@ pub most-room : (limits : Limits) (slots used own : ℕ) (rest : List ℕ) (requ
     → (most_of limits slots used own rest request ≤ room_of limits.places request)
       × (most_of limits slots used own rest request ≤ 8)
 most-room limits slots used own rest request room few =
-    pick (ltb slots 8 || eqb own 0) (room_of limits.places request)
+    pick (narrow slots || eqb own 0) (room_of limits.places request)
       (lesser 192 limits.rows - (used + rows_of rest + 1)) room few
   where
     pick : (a : Bool) (room free : ℕ) {own : ℕ} → own ≤ room → own ≤ 7
@@ -296,7 +296,7 @@ next-few limits slots used depth rest request room seven fits =
         left-few depth used (length rest) limit fits in
     let own-room : own ≤ room_of limits.places request = omega only (less, room) in
     let all : most + (used + suc (length rest)) ≤ limit =
-        within (ltb slots 8 || eqb own 0) (room_of limits.places request) own used (rows_of rest) (length rest) limit
+        within (narrow slots || eqb own 0) (room_of limits.places request) own used (rows_of rest) (length rest) limit
           (rows-some rest) less.1 fits in
     let few = source-few own most request (most-enough limits slots used own rest request own-room) in
     let inside = most-room limits slots used own rest request own-room (omega only (less, seven)) in

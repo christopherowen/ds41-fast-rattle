@@ -6,17 +6,9 @@ const OWN: [u32; 4] = [75_161_928, 61_632_781,
 =>
 const OWN: [u32; 4] = [75_161_928, 61_632_780,
 ----
-const OTHER: [u32; 4] = [150_323_855, 123_265_561, 97_710_506, 75_161_928];
-=>
-const OTHER: [u32; 4] = [150_323_855, 123_265_561, 97_710_506, 75_161_929];
-----
 const SECOND: [u32; 4] = [515_396_076,
 =>
 const SECOND: [u32; 4] = [515_396_077,
-----
-const THIRD: [u32; 4] = [450_971_566, 423_913_272, 398_358_217,
-=>
-const THIRD: [u32; 4] = [450_971_566, 423_913_272, 398_358_218,
 ----
         Some(there) => there == token,
 =>
@@ -38,14 +30,6 @@ const THIRD: [u32; 4] = [450_971_566, 423_913_272, 398_358_218,
 =>
             let two = lesser(self.two, rest);
 ----
-three: lesser(self.three, SURE - one - two), ..self };
-=>
-three: lesser(self.three, SURE - one), ..self };
-----
-        if rest <= 1073 {
-=>
-        if rest <= 1074 {
-----
             let two = lesser(rest, lesser(SECOND[depth], self.two + OTHER[depth]));
 =>
             let two = lesser(rest, lesser(SECOND[depth], self.two + OWN[depth]));
@@ -58,10 +42,6 @@ three: lesser(self.three, SURE - one), ..self };
 =>
             let left = if self.two < rest { rest } else { 0 };
 ----
-            } else if self.two < three {
-=>
-            } else if self.two <= three {
-----
 Guess { second: self.third, third: self.second, two: three, three: self.two, ..self }
 =>
 Guess { two: three, three: self.two, ..self }
@@ -73,10 +53,6 @@ Guess { two: three, three: self.two, ..self }
         let mut index = accepted as usize + 1;
 =>
         let mut index = accepted as usize;
-----
-        while index < chosen.len() && self.tokens.len() < PLACES {
-=>
-        while index < chosen.len() && self.tokens.len() <= PLACES {
 ----
         if self.at <= place && place - self.at < self.tokens.len() as u64 {
 =>

@@ -2,14 +2,16 @@
 //!
 //! The input and the output are words of four bytes, the lowest first. Each command is a number and what it needs:
 //! 0 begins again without requests, and has the limits. 1 is `Request::new` for a slot. 2 is a pass: its number and the
-//! slots that decode, then for `cut` a turn and the drafter's numbers, and then for each slot its place in that list, what
-//! was checked, what was accepted, and the tokens. The answer to a pass has the source of each slot, how many of its
-//! drafts are checked, and its eight chances.
+//! slots that decode, then for `cut` a turn and the drafter's numbers, and then for each slot its place in that list,
+//! what was checked, what was accepted, the time of other rows, and the tokens. The answer to a pass has the source of
+//! each slot, and with two slots or more how many of its drafts are checked, and its eight chances.
 
 #![targets("x86_64-linux")]
 
+ghost { from Rattle.drafts.specs use Each_whole };
+
 use chances::heat_of;
-use drafts::{cut, plan, Limits, Request, Source};
+use drafts::{cut, plan, Cut, Limits, Request, Source};
 use std::io;
 use std::vec::Vec;
 
@@ -62,7 +64,7 @@ fn pass(input: &Vec<u8>, at: &mut usize, limits: Limits, all: &mut Vec<Request>,
         }
         left -= 1;
     }
-    if who.len() < 2 || (limits.rows as usize) < who.len() {
+    if (limits.rows as usize) < who.len() {
         return;
     }
     let sources = plan(all.as_slice(), who.as_slice(), limits, turn as u64);
@@ -81,9 +83,11 @@ fn pass(input: &Vec<u8>, at: &mut usize, limits: Limits, all: &mut Vec<Request>,
     next(input, at);
     let turn = next(input, at);
     let (seen, sure) = (list(input, at), list(input, at));
-    let is = cut(
-        all.as_slice(), who.as_slice(), sources.as_slice(), seen.as_slice(), sure.as_slice(), limits, turn,
-    );
+    let is = if who.len() == 1 {
+        Cut { counts: Vec::new(), chances: Vec::new() }
+    } else {
+        cut(all.as_slice(), who.as_slice(), sources.as_slice(), seen.as_slice(), sure.as_slice(), limits, turn)
+    };
     for &count in is.counts.as_slice() {
         put(output, count);
     }
@@ -94,12 +98,12 @@ fn pass(input: &Vec<u8>, at: &mut usize, limits: Limits, all: &mut Vec<Request>,
     while index < who.len() {
         next(input, at);
         next(input, at);
-        let (checked, accepted) = (next(input, at) % 9, next(input, at));
+        let (checked, accepted, more) = (next(input, at) % 9, next(input, at), next(input, at) % 1_000_001);
         let tokens = list(input, at);
         let from = if 8 * index <= is.chances.len() { 8 * index } else { is.chances.len() };
         let rest = is.chances.as_slice().split_at(from).1;
         if index < sources.len() {
-            all[who[index]].learn(sources[index], rest, checked, accepted, tokens.as_slice());
+            all[who[index]].learn(sources[index], rest, checked, accepted, more, tokens.as_slice());
         }
         index += 1;
     }

@@ -101,14 +101,15 @@ std::vector<Slot> plan(std::vector<Request>& all, const std::vector<int>& who, c
     std::vector<int> caps(who.size(), base);
     for (size_t i = 0; i < who.size() && who.size() <= 2; ++i)
         if (all[size_t(who[i])].last_accepted >= base) caps[i] = draft_max;
-    const int b18 = Budget::max_proposals_per_slot(active, Budget::kPolicyScored);
+    const bool alone = active == 1; // 2104, 2195
+    const int b18 = alone ? draft_max : Budget::max_proposals_per_slot(active, Budget::kPolicyScored);
     for (int& cap : caps) cap = std::min(cap, b18);
     int verify_limit = std::min(192, limits.rows);
     const bool wide = active >= adapt::kWideMinBatch;
     const adapt::StepLimits step{active, std::min(base, b18), draft_max, 3, verify_limit,
                                  std::min(limits.rows, limits.heads)};
     const auto score = [&](int i) { return all[size_t(who[size_t(i)])].score.value; };
-    const int block = adapt::plan_depths(step, score, caps.data());
+    const int block = alone ? 3 : adapt::plan_depths(step, score, caps.data());
     if (active > 16) {
         verify_limit = std::min(verify_limit, std::min(Budget::kVerifyRows, std::max(active, 192)));
         const int rows = ds41::conc_unify::resolve_conc_b18_row_cap(active, true,
@@ -142,8 +143,9 @@ std::vector<Slot> plan(std::vector<Request>& all, const std::vector<int>& who, c
         Slot slot;
         slot.k = k;
         if (k > 0) {
-            const int query = wide ? std::min(std::min(max_k_pos, max_k_gen),
-                                              adapt::copy_cap(k, verify_limit, rows, reserved)) : k;
+            const int may = std::min(max_k_pos, max_k_gen);
+            const int query = alone ? std::min(may, std::min(8, room))
+                : wide ? std::min(may, adapt::copy_cap(k, verify_limit, rows, reserved)) : k;
             const auto found = r.index->propose(std::max(k, query));
             if (found.count >= 2) {
                 const auto is = r.copies.choose(found.count, r.next_pos, found.match_len, std::max(k, query));
@@ -180,6 +182,10 @@ Pass cut(std::vector<Request>& all, const std::vector<int>& who, std::vector<Slo
          const std::vector<float>& sure, const Limits& limits, uint64_t epoch) {
     Pass pass;
     pass.planned = slots;
+    if (who.size() == 1) { // all are checked
+        pass.counts = {slots[0].k};
+        return pass;
+    }
     const bool wide = int(who.size()) >= adapt::kWideMinBatch;
     const int deepest = deepest_of(slots);
     int neural = 0, drafting = 0, most = 0;
@@ -241,7 +247,8 @@ int main(int argc, char** argv) {
             std::vector<int> who;
             const int often = below(5) ? 100 : 30 + below(70);
             for (int slot = 0; slot < int(all.size()); ++slot) if (below(100) < often) who.push_back(slot);
-            if (who.size() < 2) continue;
+            if (below(20) == 0) who.resize(std::min<size_t>(1, who.size())); // the others wait
+            if (who.empty()) continue;
             ++steps, ++epoch;
             in.insert(in.end(), {2, uint32_t(steps), uint32_t(who.size())});
             in.insert(in.end(), who.begin(), who.end());
@@ -286,6 +293,8 @@ int main(int argc, char** argv) {
                     ++accepted;
                 }
                 const int emitted = int(tokens.size());
+                // Rows that weren't its drafts: tokens of the text that followed the drafter's, and branches.
+                const int after = below(4) ? 0 : below(5), branches = below(4) ? 0 : below(5);
                 for (const uint32_t token : tokens) r.index->append(int32_t(token));
                 // 5691 to 5782
                 r.last_accepted = slot.k > 0 && emitted > 0 ? accepted : 0;
@@ -293,10 +302,12 @@ int main(int argc, char** argv) {
                     r.score.observe(slot.survival, slot.survivals, slot.k, std::min(accepted, slot.k));
                 if (slot.k > 0 && emitted > 0) {
                     if (slot.copy) r.copies.observe_wide(slot.k, accepted);
-                    else r.copies.observe_narrow(emitted, ds41::StaticSpecCostTable{}.step_ms(slot.k + 1, 0, base_pos));
+                    else r.copies.observe_narrow(
+                        emitted, ds41::StaticSpecCostTable{}.step_ms(slot.k + 1 + after, branches, base_pos));
                 }
                 r.next_pos += emitted, r.left -= emitted;
-                in.insert(in.end(), {4, uint32_t(i), uint32_t(slot.k), uint32_t(accepted)});
+                in.insert(in.end(), {4, uint32_t(i), uint32_t(slot.k), uint32_t(accepted),
+                                     uint32_t(1750 * after + 1200 * branches)});
                 put(in, tokens);
             }
             passes.push_back(std::move(pass));
@@ -320,18 +331,20 @@ int main(int argc, char** argv) {
 
     // For each slot: 0, 1 for the drafter or 2 for a copy, how many, and how many tokens were the same. Then for each
     // how many are checked, and its eight chances.
-    size_t wrong = status != 0, slots = 0, copies = 0, drafts = 0, checked = 0, compared = 0, others = 0, skipped = 0;
+    size_t wrong = status != 0, slots = 0, copies = 0, drafts = 0, checked = 0;
+    size_t compared = 0, alone = 0, others = 0, skipped = 0;
     size_t lost = size_t(-1);
     double off = 0;
     for (const Pass& pass : passes) {
         const size_t many = pass.planned.size();
-        if (at + 12 * many > got.size()) { ++wrong; break; }
+        const size_t words = many == 1 ? 3 : 12;
+        if (at + words * many > got.size()) { ++wrong; break; }
         const uint32_t* sources = got.data() + at;
         const uint32_t* counts = sources + 3 * many;
         const uint32_t* chances = counts + many;
-        at += 12 * many;
+        at += words * many;
         if (pass.play == lost) { ++skipped; continue; }
-        ++compared, slots += many;
+        ++compared, slots += many, alone += many == 1;
         for (size_t i = 0; i < many; ++i) {
             const Slot& slot = pass.planned[i];
             const uint32_t kind = slot.k == 0 ? 0 : slot.copy ? 2 : 1;
@@ -348,21 +361,24 @@ int main(int argc, char** argv) {
                                 sources[3 * i], sources[3 * i + 1], kind, slot.k);
                 break;
             }
+            if (many == 1) continue;
             for (size_t j = 0; j < pass.chances[i].size(); ++j)
                 off = std::max(off, std::fabs(chances[8 * i + j] / 1073741824.0 - double(pass.chances[i][j])));
             for (size_t j = pass.chances[i].size(); j < 8; ++j) wrong += chances[8 * i + j] != 0;
         }
         if (lost == pass.play) continue;
-        for (size_t i = 0; i < many; ++i) {
+        for (size_t i = 0; i < many && many > 1; ++i) {
             if (int(counts[i]) == pass.counts[i]) continue;
             lost = pass.play, ++others;
             break;
         }
     }
     wrong += at != got.size();
-    wrong += off > 1e-5;
-    std::printf("%zu requests, %zu passes, %zu of them compared, with %zu slots, %zu copies, %zu drafts, %zu checked; "
-                "chances off by %.1e at most; %zu plays with another choice, %zu passes after it; exit %d: %zu wrong\n",
-                requests, passes.size(), compared, slots, copies, drafts, checked, off, others, skipped, status, wrong);
+    wrong += off > 5e-5; // a single chance of the C++ is up to 2.3e-5 from its own formula, see chances_diff.cpp
+    std::printf("%zu requests, %zu passes, %zu of them compared, %zu with one slot; %zu slots, %zu copies, "
+                "%zu drafts, %zu checked; chances off by %.1e at most; %zu plays with another choice, %zu passes "
+                "after it; exit %d: %zu wrong\n",
+                requests, passes.size(), compared, alone, slots, copies, drafts, checked, off, others, skipped,
+                status, wrong);
     return wrong != 0;
 }

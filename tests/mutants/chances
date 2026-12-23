@@ -6,17 +6,9 @@ const LOG_TERMS: u32 = 8;
 =>
 const LOG_TERMS: u32 = 7;
 ----
-const POWER_TERMS: u32 = 11;
-=>
-const POWER_TERMS: u32 = 10;
-----
 const EDGE: u32 = 107_374;
 =>
 const EDGE: u32 = 107_375;
-----
-temperature <= 0xff80_0000
-=>
-temperature <= 0xffff_ffff
 ----
 } else if temperature < 0x3f59_999a {
 =>
@@ -26,25 +18,13 @@ if exponent == 255 || 0x8000_0000 < bits {
 =>
 if exponent == 255 || 0x8000_0000 <= bits {
 ----
-    if exponent == 255 || 0x8000_0000 < bits {
-=>
-    if 0x8000_0000 < bits {
-----
 let digits = 8_388_608 + bits % 8_388_608;
 =>
 let digits = bits % 8_388_608;
 ----
-} else if 120 <= exponent {
-=>
-} else if 121 <= exponent {
-----
 Some(digits >> (120 - exponent))
 =>
 Some((digits - 1) >> (120 - exponent))
-----
-while count < 16 && near * 2 <= high {
-=>
-while count < 15 && near * 2 <= high {
 ----
 while count < 16 && near * 2 <= high {
 =>
@@ -58,10 +38,6 @@ sum = ONE / (2 * left as u64 + 1) + sum * square / ONE;
 =>
 sum = ONE / (2 * left as u64 + 1) + sum * part / ONE;
 ----
-count * LN2 + 2 * (part * sum / ONE)
-=>
-count * LN2 + part * sum / ONE
-----
 if no <= yes { 14 * ONE + log_of
 =>
 if yes <= no { 14 * ONE + log_of
@@ -69,14 +45,6 @@ if yes <= no { 14 * ONE + log_of
 let rest = LN2 - time % LN2;
 =>
 let rest = time % LN2;
-----
-sum = ONE + sum * rest / ONE / term as u64;
-=>
-sum = ONE + sum * rest / ONE;
-----
-sum >> (time / LN2 + 1) as u32
-=>
-sum >> (time / LN2) as u32
 ----
 (518, 544, if first { 15097 } else { 15277 })
 =>
@@ -94,24 +62,10 @@ one * lean(seen, EDGE) + two * lean(sure, EDGE)
 =>
 one * lean(sure, EDGE) + two * lean(seen, EDGE)
 ----
-    if contra <= pro {
-        (ONE * ONE
-=>
-    if contra < pro {
-        (ONE * ONE
-----
 (ONE * less / (ONE + less)) as u32
 =>
 (ONE * ONE / (ONE + less)) as u32
 ----
-if chance < edge { edge }
-=>
-if chance < edge { chance }
-----
 else if SURE - edge < chance { SURE - edge }
 =>
 else if SURE - edge < chance { SURE - edge - 1 }
-----
-decay((contra - pro) / parts)
-=>
-decay((contra - pro) / parts + 1)

@@ -33,17 +33,17 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | Whether a part of a prompt goes first | 1761–1782 | on | `DS41_PREFILL_SLICE_ADAPTIVE` | `passes` |
 | Passes with few slots each | 1840–1895 | off: only with token or block checks | `DS41_SPEC_VERIFY_MODE` | |
 | Depth for one stream | 2126–2170, `ds41_c1_adaptive_depth.hpp` | on, up to 8 | accepted runs of the last 16 passes, prices, room | |
-| Depth 7 after 5 accepted drafts | 2140–2146, 2171–2186 | on, for at most 2 slots that decode | last count of accepted drafts | |
-| Most drafts for a count of slots | 2195–2204, `max_proposals_per_slot` | on: 6 for 2 slots, 5 for 3 to 16, then 4, 3, 2 | count of slots | |
-| Depth by how long runs are | 2219–2248, `ds41_dspark_adapt_blk.hpp` | on for 2 to 16 slots | a score for each request | |
-| Rows for more than 16 slots | 2249–2269, `predraft_slot_cap` | on | count of slots, steps so far | |
+| Depth 7 after 5 accepted drafts | 2140–2146, 2171–2186 | on, for at most 2 slots that decode | last count of accepted drafts | `drafts` |
+| Most drafts for a count of slots | 2195–2204, `max_proposals_per_slot` | on: 6 for 2 slots, 5 for 3 to 16, then 4, 3, 2 | count of slots | `drafts` |
+| Depth by how long runs are | 2219–2248, `ds41_dspark_adapt_blk.hpp` | on for 2 to 16 slots | a score for each request | `drafts` |
+| Rows for more than 16 slots | 2249–2269, `predraft_slot_cap` | on | count of slots, steps so far | `drafts` |
 | Fewer drafts for a slot that is ahead | `compute_straggler_slot_caps` | off: `DS41_B18_LEAD_CUTOFF` is 0 | | |
 | No drafts from so many slots on | `c64_k0_min_slots` | off: 0 | | |
 | A copy from the text for one stream | 2433–2475, `select_pld_draft` | on: greedy, or `top_p` 1 and `top_k` 0 | text, match, drafts | `copies` finds it |
-| A copy from the text otherwise | 2478–2513, `AdaptiveWideCopyPolicy` | on | text, what copies did before | `copies` finds it, `habits` says how long |
+| A copy from the text otherwise | 2478–2513, `AdaptiveWideCopyPolicy` | on | text, what copies did before | `drafts`: `copies` finds it, `habits` says how long |
 | A guess from tables of what followed what | 2583–2620, `query_draft` in `ds41_tage_ras.hpp` | on for greedy slots without a copy: a table of 3.4 MiB for each request | the last 34 tokens, brackets that are open | |
-| The end of a request, its positions and the pages | 2369–2700 | on | `max_tokens`, length of the model | |
-| All slots at most as deep as fits a rectangle | 2706–2752 | on | limits of a pass | |
+| The end of a request, its positions and the pages | 2369–2700 | on | `max_tokens`, length of the model | `drafts`, but for the pages |
+| All slots at most as deep as fits a rectangle | 2706–2752 | on | limits of a pass | `drafts` |
 
 ## After the drafter
 
@@ -71,6 +71,38 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | What a step brought against its plan | 6096–6150, `TreeRenewalState` | on | |
 | Experts of a token | `route_history`, `expert_affinity` | on | |
 | Other token after a miss | `wpr_state` | on | |
+
+## What the loop holds, and when it calls what
+
+For each slot the loop holds a `drafts::Request`. It makes one with `Request::new(tokens, heat, at, left)` when the
+prompt is read and its first token is there: `tokens` are the prompt and that token, `at` is the place of that token,
+and `left` is how many more may come. A slot without a request has `Request::new(&[], Heat::Greedy, 0, 0)`, which
+never gets a draft. `heat` comes from `chances::heat_of`, with the temperature as the bits of a float.
+
+For the engine it holds `Limits`, which never changes, and a count of the passes with slots that decode. In `Limits`,
+`places` is the length of the model, `rows` how many rows a pass may have, and `heads` for how many the mover gives
+chances.
+
+Before a pass, with the slots that `step` chose in `who`:
+
+1. `plan(all, who, limits, turn)` says for each slot where its drafts come from. For `Source::Copy(copy)` they are
+   `text().tokens()[copy.from..]`.
+2. If `deepest(sources)` isn't 0, the drafter makes so many tokens for each slot with `Source::Drafter`, in the order
+   of `who`. Its answer is a rectangle, so it also makes tokens that nobody uses.
+3. With two slots or more, `cut(all, who, sources, seen, sure, limits, turn)` says how many drafts of each slot are
+   checked. `sure` are the drafter's confidences and `seen` the chances of the draw, both as bits of floats, `deepest`
+   for each slot that the drafter worked for. `seen` may be empty, but the C++ has both. A slot that decodes alone has
+   all its drafts checked.
+4. A pass has one row for each slot, and one for each draft that is checked. That is never more than `rows` or 192,
+   and no draft stands after a request's last token or the model's last position. Whether the slot has pages for its
+   drafts is the pool's to say. If it hasn't, the loop takes fewer drafts, and says so in step 5.
+
+After a pass, for each slot:
+
+5. `learn(source, chances, checked, accepted, more, tokens)`. `source` is what `plan` said, `chances` are the slot's
+   eight numbers in `Cut::chances` (none if it decoded alone), `checked` is how many drafts were in the pass,
+   `accepted` how many of these were right, and `tokens` what the request got, with the one that the model chose
+   itself. `more` is the time of other rows of this slot, 0 without any.
 
 ## Not reached by default
 

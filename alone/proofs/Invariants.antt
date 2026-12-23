@@ -4,6 +4,7 @@ use Rattle.alone.crate.given as given
 use Rattle.alone.specs as specs
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.habits.specs use survival
+from native.List use drop, length
 from std.Path use ◌≡◌
 
 abbrev pub expected {𝓁} : given.expected-given {𝓁, _}
@@ -15,4 +16,21 @@ expected = record {
         × (now.survives ≤ 1073741824) × (now.power ≤ 1073741824)
         × (1073741824 ≤ now.tokens) × (now.tokens ≤ (now.at + 1) * 1073741824);
   loop-at-measure = λ now. now.count - now.at;
+}
+
+abbrev pub all_known {𝓁} : given.all_known-given {𝓁, _}
+all_known = record {
+  loop-index = λ now.
+      let numbers = now.numbers.now in
+      (now.index ≤ length numbers) × (specs.all_known (drop now.index numbers) ≡ specs.all_known numbers);
+  loop-index-measure = λ now. length now.numbers - now.index;
+}
+
+abbrev pub keep {𝓁} : given.keep-given {𝓁, _}
+keep = record {
+  loop-at = λ now.
+      (now.at ≤ length now.sure.now) × (now.right ≤ 1073741824)
+        × (specs.keep_from now.right now.at (drop now.at now.sure.now) (drop now.at now.first.now)
+            ≡ specs.keep_from 1073741824 0 now.sure.now now.first.now);
+  loop-at-measure = λ now. length now.sure - now.at;
 }

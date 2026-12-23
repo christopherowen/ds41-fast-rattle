@@ -5,11 +5,13 @@ from Rattle.alone.types use Alone
 use Rattle.habits.specs as habits-specs
 from Rattle.habits.specs use added, blend, survival
 from Rattle.habits.types use Outcome
-from RattleGenerated.Prelude use cond, leb
+from Rattle.copies.specs use copied
+from Rattle.copies.types use Copy
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use eqb, ltb
-from native.List use get_or, length
+from native.List use drop, get_or, length
 from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
 abbrev pub one : ℕ
@@ -17,6 +19,16 @@ one = 1073741824
 
 abbrev pub lesser : ℕ → ℕ → ℕ
 lesser a b = cond (ltb a b) a b
+
+abbrev pub between : (part whole low high : ℕ) → ℕ
+between part whole low high = ((whole - part) * low + part * high + whole / 2) / whole
+
+abbrev pub extra_of : (at : ℕ) → ℕ
+extra_of at =
+    cond (leb at 8192) 0 (cond (leb at 16384) (between (at - 8192) 8192 0 15000)
+      (cond (leb at 32768) (between (at - 16384) 16384 15000 29000)
+        (cond (leb at 65536) (between (at - 32768) 32768 29000 51000)
+          (cond (leb at 131072) (between (at - 65536) 65536 51000 93000) 93000))))
 
 abbrev pub Right : Alone → Type 0
 Right self =
@@ -128,8 +140,8 @@ drafted self count accepted tokens extra =
       rate = next_rate self.rate count tokens extra;
     }
 
-abbrev pub copied : Alone → (count accepted : ℕ) → Alone
-copied self count accepted =
+abbrev pub copied_one : Alone → (count accepted : ℕ) → Alone
+copied_one self count accepted =
     record {
       drafts = self.drafts;
       copies = added self.copies count accepted;
@@ -144,3 +156,38 @@ copied self count accepted =
       copied = true;
       rate = self.rate;
     }
+
+-- ## Which of the drafter's tokens are checked
+
+abbrev pub all_known : List (Option ℕ) → Bool
+all_known [] = true
+all_known (None ∷ _) = false
+all_known (Some _ ∷ rest) = all_known rest
+
+-- The drafts end at the first one, but not at the very first, where all up to it are right with a chance below 0.2 and
+-- the model draws it with a chance below 0.75. `right` is the chance that all before `at` are right.
+abbrev pub keep_from : (right at : ℕ) → (sure first : List (Option ℕ)) → ℕ
+keep_from right at (Some own ∷ sure) (Some chance ∷ first) =
+    let next = right * lesser own one / one in
+    cond (ltb 0 at && (ltb next 214748365 && ltb chance 805306368)) at (keep_from next (at + 1) sure first)
+keep_from _ at _ _ = at
+
+-- 1060320067 is the float next to 0.700001. There is no cut without a temperature, or if a number is missing.
+abbrev pub keep : (sure first : List (Option ℕ)) → (temperature : ℕ) → ℕ
+keep sure first temperature =
+    cond (leb 1 temperature && leb temperature 1060320067 && all_known sure && all_known first)
+      (keep_from one 0 sure first) (length sure)
+
+-- ## What follows the drafter's tokens
+
+abbrev pub tail_of : (text drafts : List ℕ) → List ℕ
+tail_of text drafts = drop (length text - 65) text ++ drafts
+
+abbrev pub room_after : (count most rows : ℕ) → ℕ
+room_after count most rows = lesser 4 (lesser (lesser 8 most - count) rows)
+
+abbrev pub go_on : (text drafts : List ℕ) → (most rows : ℕ) → Copy
+go_on text drafts most rows =
+    let room = room_after (length drafts) most rows in
+    let found = copied text (tail_of text drafts) room in
+    cond (eqb (length drafts) 0 || ltb room 2 || ltb found.count 2) (record { from = 0; count = 0; matched = 0; }) found
