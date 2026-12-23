@@ -2,11 +2,13 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.chat.crate.given as given
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.chat.specs.Blocks use all_fit, blocks_said, extras_said, pieces_fit, pieces_said, texts_said
 from Rattle.chat.specs.Content use content, content_from, grounding, starts_with, token_at
 from Rattle.chat.specs.Parts use add, add_all, dsml, plain, says
 from Rattle.chat.specs.Tools use all_calls_said, call_said, calls_said, params_said
 from Rattle.core.specs.Sequences.Slice use between
 from native.List use drop, length
+from std.Bool use true, ◌&&◌
 from std.List use [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
@@ -50,4 +52,35 @@ tools-push_call = record {
   loop-param = λ now.
       add_all now.parts.old (params_said now.param-iterator ++ [ says "</", dsml, says " invoke>\n" ])
       ≡ add_all now.args.parts.old (call_said now.call.now);
+}
+
+-- ## Blocks
+
+abbrev pub blocks-push_texts {𝓁} : given.blocks-push_texts-given {𝓁, _}
+blocks-push_texts = record {
+  loop-block = λ now.
+      add_all now.parts.old (texts_said now.by_model now.first now.block-iterator)
+      ≡ add_all now.args.parts.old (texts_said now.by_model true now.blocks.now);
+}
+
+abbrev pub blocks-push_extras {𝓁} : given.blocks-push_extras-given {𝓁, _}
+blocks-push_extras = record {
+  loop-block = λ now.
+      add_all now.parts.old (extras_said now.block-iterator) ≡ add_all now.args.parts.old (extras_said now.blocks.now);
+}
+
+abbrev pub blocks-push_blocks {𝓁} : given.blocks-push_blocks-given {𝓁, _}
+blocks-push_blocks = record {
+  loop-block = λ now.
+      (add_all now.parts.old (blocks_said now.first now.block-iterator)
+          ≡ add_all now.args.parts.old (blocks_said true now.blocks.now))
+      × (now.fit && all_fit now.block-iterator ≡ all_fit now.blocks.now);
+}
+
+abbrev pub blocks-push_pieces {𝓁} : given.blocks-push_pieces-given {𝓁, _}
+blocks-push_pieces = record {
+  loop-piece = λ now.
+      (add_all now.parts.old (pieces_said now.first now.piece-iterator)
+          ≡ add_all now.args.parts.old (pieces_said true now.pieces.now))
+      × (now.fit && pieces_fit now.piece-iterator ≡ pieces_fit now.pieces.now);
 }

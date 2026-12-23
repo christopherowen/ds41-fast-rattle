@@ -77,3 +77,8 @@ parts-push-returns-then-is_special it =
     grind only (whole, either, it.push-then-is_special.ensures.value, it.push-then-is_special-2.ensures.value,
       it.copy-then-is_special.ensures.value, append_assoc it.borrow-pop.new [ last ]
         [ record { special = special; text = it.args.text.now; } ])
+
+pub two-told : (parts one other more : List Part)
+    → add_all (add_all (add_all parts one) other) more ≡ add_all parts (one ++ (other ++ more))
+two-told parts one other more =
+    sym (add_all-append (add_all parts one) other more) ∙ sym (add_all-append parts one (other ++ more))

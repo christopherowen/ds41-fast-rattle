@@ -1,0 +1,98 @@
+-- How the blocks of a message are told.
+
+from Prim.Native.Nat use ℕ
+from Rattle.chat.specs.Content use content
+from Rattle.chat.specs.Parts use image, plain, says
+from Rattle.chat.specs.Tools use tools_said
+from Rattle.chat.types use message-Block as Block, message-Piece as Piece
+from Rattle.tokens.types use prompt-Part as Part
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- A blank line, but not before the first one.
+abbrev pub gap : (first : Bool) → List Part
+gap first = cond first [] [ says "\n\n" ]
+
+-- ## Texts of system messages, reminders and the model
+
+abbrev pub text_said : (by_model : Bool) (text : List ℕ) → List Part
+text_said by_model text = cond by_model (content text) [ plain text ]
+
+-- Other blocks are left out.
+abbrev pub texts_said : (by_model first : Bool) → List Block → List Part
+texts_said by_model first [] = []
+texts_said by_model first (Block.Text text ∷ later) =
+    gap first ++ (text_said by_model text ++ texts_said by_model false later)
+texts_said by_model first (_ ∷ later) = texts_said by_model first later
+
+abbrev pub extra_said : Block → List Part
+extra_said (Block.Tools schemas instruction) = tools_said schemas instruction
+extra_said (Block.Format schema) = [
+    says "\n\n## Response Format:\n\n",
+    says "You MUST strictly adhere to the following schema to reply:\n",
+    plain schema ]
+extra_said _ = []
+
+abbrev pub extras_said : List Block → List Part
+extras_said [] = []
+extras_said (block ∷ later) = extra_said block ++ extras_said later
+
+-- ## Blocks of user messages
+
+abbrev pub kind_named : (kind : List ℕ) → List Part
+kind_named kind = [ says "[Unsupported ", plain kind, says "]" ]
+
+abbrev pub piece_said : Piece → List Part
+piece_said (Piece.Text text) = [ plain text ]
+piece_said (Piece.Image _) = [ image ]
+piece_said (Piece.Other kind) = kind_named kind
+piece_said Piece.Open = [ says "<tool_result>" ]
+piece_said Piece.Close = [ says "</tool_result>" ]
+piece_said Piece.Misplaced = []
+
+abbrev pub opens : Piece → Bool
+opens Piece.Open = true
+opens _ = false
+
+abbrev pub closes : Piece → Bool
+closes Piece.Close = true
+closes _ = false
+
+abbrev pub pieces_said : (first : Bool) → List Piece → List Part
+pieces_said first [] = []
+pieces_said first (piece ∷ later) = gap (first || closes piece) ++ (piece_said piece ++ pieces_said (opens piece) later)
+
+abbrev pub answer_said : List Piece → List Part
+answer_said pieces = says "<tool_result>" ∷ (pieces_said true pieces ++ [ says "</tool_result>" ])
+
+abbrev pub block_said : Block → List Part
+block_said (Block.Text text) = [ plain text ]
+block_said (Block.Image _) = [ image ]
+block_said (Block.Other kind) = kind_named kind
+block_said (Block.Answer id pieces) = answer_said pieces
+block_said (Block.Tools _ _) = []
+block_said (Block.Format _) = []
+
+abbrev pub blocks_said : (first : Bool) → List Block → List Part
+blocks_said first [] = []
+blocks_said first (block ∷ later) = gap first ++ (block_said block ++ blocks_said false later)
+
+-- ## Blocks that only a system message may have
+
+abbrev pub piece_fits : Piece → Bool
+piece_fits Piece.Misplaced = false
+piece_fits _ = true
+
+abbrev pub pieces_fit : List Piece → Bool
+pieces_fit [] = true
+pieces_fit (piece ∷ later) = piece_fits piece && pieces_fit later
+
+abbrev pub block_fits : Block → Bool
+block_fits (Block.Tools _ _) = false
+block_fits (Block.Format _) = false
+block_fits (Block.Answer _ pieces) = pieces_fit pieces
+block_fits _ = true
+
+abbrev pub all_fit : List Block → Bool
+all_fit [] = true
+all_fit (block ∷ later) = block_fits block && all_fit later
