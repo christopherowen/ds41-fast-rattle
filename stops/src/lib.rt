@@ -1,0 +1,223 @@
+//! Stop sequences: a request names texts at which its answer is over. The answer ends before the first one of them.
+//!
+//! The model's thinking is no part of the answer, so a stop sequence in it doesn't count. What a stop sequence is made of
+//! doesn't matter: ordinary text and control tokens are compared by their characters.
+//!
+//! An answer is sent while the model writes, and a stop sequence may come in pieces. So a character waits as long as a stop
+//! sequence could begin with it, and no longer.
+//!
+//! Start at `Filter::push` for the text, and at `Run::step` for the tokens that the engine gives.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from Rattle.calls.types use Letter };
+ghost {
+    from Rattle.stops.specs use
+        after, could, first, goes_on, is_some, meets, says, sent, settle, shortest, starts, step, stop_of, Waits
+};
+
+use calls::Letter;
+use std::vec::Vec;
+
+/// Whether this is the last character of `</think>`. No other control token has a `>`.
+#[total]
+fn ends_thought(letter: Letter) -> bool
+    ensures { result ≡ specs.ends_thought letter }
+{
+    letter.control && letter.code == '>'
+}
+
+/// Whether the text begins with this stop sequence.
+#[total]
+fn starts(text: &[Letter], stop: &[char]) -> bool
+    ensures { result ≡ starts text.now stop.now }
+{
+    let (mut text, mut stop) = (text, stop);
+    while let [wanted, after @ ..] = stop {
+        let [first, rest @ ..] = text else { return false };
+        if first.code != *wanted {
+            return false;
+        }
+        (text, stop) = (rest, after);
+    }
+    true
+}
+
+/// Whether the stop sequence begins with the text, and goes on after it.
+#[total]
+fn goes_on(text: &[Letter], stop: &[char]) -> bool
+    ensures { result ≡ goes_on text.now stop.now }
+{
+    let (mut text, mut stop) = (text, stop);
+    while let [first, rest @ ..] = text {
+        let [wanted, after @ ..] = stop else { return false };
+        if first.code != *wanted {
+            return false;
+        }
+        (text, stop) = (rest, after);
+    }
+    stop.len() > 0
+}
+
+/// The stop sequence that the text begins with: the shortest one, since that is there first. An empty one doesn't count.
+#[total]
+fn shortest(stops: &[Vec<char>], text: &[Letter]) -> Option<Vec<char>>
+    ensures { result ≡ shortest stops.now text.now }
+{
+    let mut best: Option<Vec<char>> = None;
+    let mut at = stops.len();
+    while 0 < at {
+        at -= 1;
+        let stop = stops[at].as_slice();
+        if stop.len() == 0 || !starts(text, stop) {
+            continue;
+        }
+        let shorter = match &best {
+            Some(other) => stop.len() <= other.len(),
+            None => true,
+        };
+        if shorter {
+            let mut copy = Vec::new();
+            copy.extend_from_copies(stop);
+            best = Some(copy);
+        }
+    }
+    best
+}
+
+/// Whether the text could be the beginning of a stop sequence.
+#[total]
+fn could(stops: &[Vec<char>], text: &[Letter]) -> bool
+    ensures { result ≡ could stops.now text.now }
+{
+    for stop in stops {
+        if goes_on(text, stop.as_slice()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `PostThinkStopFilter`: lets the text before the first stop sequence through.
+#[derive(Drop)]
+pub struct Filter {
+    /// Whether the thinking isn't over.
+    thinks: bool,
+    stops: Vec<Vec<char>>,
+    /// The last characters, while a stop sequence could begin with them.
+    held: Vec<Letter>,
+    /// The stop sequence that came.
+    hit: Option<Vec<char>>,
+    ghost waits: { Waits thinks stops held hit },
+}
+
+impl Filter {
+    /// `thinks` says that the prompt already began the model's thinking.
+    #[total]
+    pub fn new(thinks: bool, stops: Vec<Vec<char>>) -> Filter
+        ensures text { (text : List Letter) → says result text ≡ sent thinks stops text }
+        ensures stop { (text : List Letter) → meets result text ≡ stop_of thinks stops text }
+    {
+        Filter { thinks, stops, held: Vec::new(), hit: None }
+    }
+
+    /// Whether a stop sequence came. Then the answer is over, and nothing that follows is let through.
+    #[total]
+    pub fn is_over(&self) -> bool
+        ensures { result ≡ is_some self.now.hit }
+    {
+        self.hit.is_some()
+    }
+
+    /// The stop sequence that ended the answer.
+    #[total]
+    pub fn hit(self) -> Option<Vec<char>>
+        ensures { result ≡ self.hit }
+    {
+        self.hit
+    }
+
+    /// `PostThinkStopFilter::push`: the part of the next piece that is certainly sent, after what was held.
+    ///
+    /// `same` and `stop` say that it doesn't matter how the text is cut: however it goes on, what was let through and what is
+    /// still to come are together the text before the first stop sequence, and it is the same stop sequence.
+    ///
+    /// `soon` says that no character is held without need: for each there is a way to go on with which it is never sent.
+    /// `known` says the same of the stop sequence.
+    #[total]
+    pub fn push(&mut self, piece: &[Letter], out: &mut Vec<Letter>)
+        ensures then { self.new ≡ (after self.old piece.now).1 }
+        ensures found { out.new ≡ out.old ++ (after self.old piece.now).0 }
+        ensures same { (rest : List Letter) → out.old ++ says self.old (piece.now ++ rest) ≡ out.new ++ says self.new rest }
+        ensures stop { (rest : List Letter) → meets self.old (piece.now ++ rest) ≡ meets self.new rest }
+        ensures soon { (letter : Letter) → ((rest : List Letter) → first (says self.new rest) ≡ Some letter) → ⊥ }
+        ensures known { (stop : List ℕ) → ((rest : List Letter) → meets self.new rest ≡ Some stop) → self.new.hit ≡ Some stop }
+    {
+        for &letter in piece {
+            self.letter(letter, out);
+        }
+    }
+
+    /// The model has stopped. So what was held is no beginning of a stop sequence.
+    #[total]
+    pub fn finish(&mut self, out: &mut Vec<Letter>)
+        ensures found { out.new ≡ out.old ++ says self.old [] }
+        ensures stop { self.new.hit ≡ meets self.old [] }
+        ensures over { self.new.held ≡ [] }
+    {
+        if self.hit.is_some() || self.thinks {
+            return;
+        }
+        let held = std::mem::replace(&mut self.held, Vec::new());
+        self.settle(held.as_slice(), true, out);
+    }
+
+    #[total]
+    fn letter(&mut self, letter: Letter, out: &mut Vec<Letter>)
+        ensures then { self.new ≡ (step self.old letter).1 }
+        ensures found { out.new ≡ out.old ++ (step self.old letter).0 }
+    {
+        if self.hit.is_some() {
+            return;
+        }
+        if self.thinks {
+            out.push(letter);
+            self.thinks = !ends_thought(letter);
+            return;
+        }
+        let mut held = std::mem::replace(&mut self.held, Vec::new());
+        held.push(letter);
+        self.settle(held.as_slice(), false, out);
+    }
+
+    /// Holds the end of this text that could be the beginning of a stop sequence, and lets the rest go. When the model has
+    /// stopped, nothing could be.
+    #[total]
+    fn settle(&mut self, held: &[Letter], ends: bool, out: &mut Vec<Letter>)
+        requires { self.old.thinks ≡ false }
+        requires { self.old.held ≡ [] }
+        requires { self.old.hit ≡ None }
+        ensures hit { self.new.hit ≡ (settle ends self.old.stops held.now).1 }
+        ensures held { self.new.held ≡ (settle ends self.old.stops held.now).2 }
+        ensures thinks { self.new.thinks ≡ false }
+        ensures stops { self.new.stops ≡ self.old.stops }
+        ensures found { out.new ≡ out.old ++ (settle ends self.old.stops held.now).0 }
+    {
+        let mut rest = held;
+        while let [first, after @ ..] = rest {
+            let hit = shortest(self.stops.as_slice(), rest);
+            if hit.is_some() {
+                self.hit = hit;
+                return;
+            }
+            if !ends && could(self.stops.as_slice(), rest) {
+                self.held.extend_from_copies(rest);
+                return;
+            }
+            out.push(*first);
+            rest = after;
+        }
+    }
+}
