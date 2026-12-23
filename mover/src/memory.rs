@@ -53,6 +53,20 @@ unsafe impl Plain for ds41_prefill::attention::Entry {}
 unsafe impl Plain for ds41_prefill::routes::Work {}
 // SAFETY: a score, a token and a word that is zero, with a size of 16.
 unsafe impl Plain for ds41_core::slots::Candidate {}
+// SAFETY: arrays of words, two of long words that start at a multiple of 8, and the words that fill 64 bytes.
+unsafe impl Plain for ds41_draft_body::setup::Batch {}
+// SAFETY: two words.
+unsafe impl Plain for ds41_draft_body::setup::Tile {}
+// SAFETY: the same.
+unsafe impl Plain for ds41_draft_head::heads::Tile {}
+// SAFETY: 64 words and 32 halves of one.
+unsafe impl Plain for ds41_draft_head::heads::Draft5 {}
+// SAFETY: words, with four bytes for `switched`, `count` and `flags`, and a size of 48.
+unsafe impl Plain for ds41_draft_body::choice::Choice {}
+// SAFETY: twelve words.
+unsafe impl Plain for ds41_draft_body::logits::Choice {}
+// SAFETY: 28 words.
+unsafe impl Plain for ds41_draft_body::picks::Found {}
 // SAFETY: an array has no gaps that its elements don't have.
 unsafe impl<T: Plain, const N: usize> Plain for [T; N] {}
 
@@ -67,6 +81,8 @@ pub unsafe trait Shared: 'static {}
 unsafe impl<T: Plain> Shared for ds41_ring::span::Word<T> {}
 // SAFETY: the same.
 unsafe impl<T: Plain> Shared for ds41_moe::span::Word<T> {}
+// SAFETY: the same.
+unsafe impl<T: Plain> Shared for ds41_draft_body::parts::Word<T> {}
 
 macro_rules! shared {
     ($($kind:ty)+) => {
@@ -85,6 +101,9 @@ shared! {
     ds41_moe::ring::State
     ds41_moe::wire::Waves
     ds41_draft_body::setup::Draft5
+    ds41_draft_body::ring::Control
+    ds41_draft_body::ring::State
+    ds41_draft_body::choice::Mailbox
 }
 
 /// Bytes on the GPU, as cuda-core wants to know them.
@@ -798,6 +817,11 @@ impl Device {
 
 impl Words {
     pub fn read(&self, range: impl RangeBounds<usize>) -> Result<Read<'_, SystemAtomicU32>> {
+        self.shared(range)
+    }
+
+    /// The same as other elements, for a kernel that knows what is where.
+    pub fn shared<T: Shared>(&self, range: impl RangeBounds<usize>) -> Result<Read<'_, T>> {
         let (from, len) = part(range, self.here.len(), &self.open.name)?;
         self.open.part(from * 4..(from + len) * 4)
     }

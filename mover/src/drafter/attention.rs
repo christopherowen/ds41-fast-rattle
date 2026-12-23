@@ -1,0 +1,578 @@
+//! Attention in the drafter's layers. Each guess sees the rows in its slot's window and the other guesses, also the
+//! later ones. `run_dspark_attn_p15d` of `src/runtime/31_dspark_body.cuh`.
+
+use super::body::{Body, DIRECT, Half, With, results};
+use super::products::{
+    Coded, GROUP, GROUPS, JOINED, MADE, OWN_HEADS, OWN_JOINED, PACKED, QUERY, Sizes, coded, codes_room, multiply,
+    multiply_wide, packed, product, room, tide_room,
+};
+use crate::check;
+use crate::error::Result;
+use crate::kernels::On;
+use crate::layers::{EPSILON, Rows, SHARED_JOINED, SHARED_KEYS, SHARED_QUERIES};
+use crate::model::{HEAD_WIDTH, HEADS, HIDDEN, RANKS, SCALED};
+use crate::ring::Way;
+use crate::weights::Fp8;
+use ds41_common::Quad;
+use std::ops::Range;
+
+/// The heads of a rank.
+const OWN: usize = HEADS / RANKS;
+/// One over the root of `HEAD_WIDTH`.
+const SCALE: f32 = f32::from_bits(0x3d35_04f3);
+/// Bytes of a number in bf16, and what a rank makes of the queries and of the keys before they are gathered.
+const BF16: usize = 2;
+const OWN_QUERY: usize = QUERY / RANKS;
+const OWN_KEY: usize = HEAD_WIDTH / RANKS;
+
+/// Some rows in `Rows::shared`, from one of its places on: `width` bytes for each.
+fn place(rows: &Rows, start: usize, count: usize, width: usize) -> Range<usize> {
+    let start = rows.scale.len() * start;
+    start..start + count * width
+}
+
+/// The heads' queries. `d_q_local`.
+fn heads(count: usize) -> Range<usize> {
+    0..count * OWN_HEADS * BF16
+}
+
+/// What the rank's heads have made after the first matrix, in fp8. `d_o_mid_local`.
+fn joined(rows: &Rows, count: usize) -> [Range<usize>; 2] {
+    let Range { start, end } = place(rows, SHARED_JOINED, count, OWN_JOINED);
+    [start..end, end..end + count * OWN_JOINED / SCALED]
+}
+
+/// A rank's own rows of a matrix, and their scales.
+fn own_rows<'a>(on: On<'_>, of: &'a Fp8, rows: usize, columns: usize, rank: usize) -> Result<Coded<'a>> {
+    let each = rows * columns;
+    // A scale is for 32 rows too.
+    let scales = rank * each / (SCALED * SCALED)..(rank + 1) * each / (SCALED * SCALED);
+    Ok(Coded {
+        codes: on.stream.read(&of.weight, rank * each..(rank + 1) * each)?,
+        scales: on.stream.read(&of.scale, scales)?,
+    })
+}
+
+impl Body {
+    /// Reads `rows.codes`, and makes this rank's part of the output: in the ring's memory if there is a `way`, and else
+    /// in `rows.output`.
+    pub(super) fn attend(
+        &mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>, way: Option<Way>,
+    ) -> Result<()> {
+        if half.keys() <= DIRECT {
+            self.project_together(on, with, half)?;
+        } else {
+            self.project_alone(on, with, half)?;
+        }
+        self.norm_queries(on, with, half)?;
+        if half.is_first() {
+            self.spread(on, with, half)?;
+        } else {
+            self.turn_queries(on, with, half)?;
+            if half.keys() <= DIRECT || !half.is_thinned() {
+                self.finish_keys(on, with, half)?;
+            }
+        }
+        self.look(on, with, half)?;
+        self.join_heads(on, with, half)?;
+        self.leave(on, with, half, way)
+    }
+
+    /// Where the queries are before their norm. The last layer has fewer of them than keys, and they are put side by
+    /// side.
+    fn queries(rows: &Rows, half: Half<'_>) -> Range<usize> {
+        let is_moved = half.is_thinned() && half.keys() <= DIRECT;
+        place(rows, if is_moved { SHARED_JOINED } else { SHARED_QUERIES }, half.queries(), QUERY * BF16)
+    }
+
+    /// A rank makes a quarter of the numbers for the queries and the keys, and gathers the others'.
+    /// `rt_fused_qkv_shard_mxfp8_p12_kernel` and `launch_unpack_qkv_ag_bf16`.
+    fn project_together(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+        let (On { kernels, stream, ring, .. }, With { weights, rows, .. }) = (on, with);
+        let (count, attention, own) = (half.keys(), &half.layer.attention, OWN_QUERY + OWN_KEY);
+        let memory = ring.memory()?;
+        macro_rules! launch {
+            ($name:ident, $prepare:ident, $high:literal) => {{
+                let x = coded(on, &rows.codes, &rows.scales, count, HIDDEN)?;
+                let queries = own_rows(on, &attention.down, OWN_QUERY, HIDDEN, weights.rank)?;
+                let keys = own_rows(on, &attention.keys, OWN_KEY, HIDDEN, weights.rank)?;
+                let program = &kernels.streams.$name;
+                program.$name(
+                    stream,
+                    &*kernels.two([own / 8, count.div_ceil($high)], [128, 1], |shape| program.$prepare(shape))?,
+                    &*x.codes.of()?,
+                    &*x.scales.of()?,
+                    &*queries.codes.of()?,
+                    &*queries.scales.of()?,
+                    &*keys.codes.of()?,
+                    &*keys.scales.of()?,
+                    &mut *stream.nothing_mut()?,
+                    &*memory.control()?,
+                    &*memory.state()?,
+                    &*memory.waves()?,
+                    &*memory.slab()?,
+                    ring.flags()?,
+                    0,
+                    0,
+                    &mut *stream.nothing_mut()?,
+                    count as u32,
+                    OWN_QUERY as u32,
+                    OWN_KEY as u32,
+                    HIDDEN as u32,
+                    0,
+                    0,
+                )?
+            }};
+        }
+        match count {
+            ..=8 => launch!(project_queries_8_wide_early, prepare_project_queries_8_wide_early, 8),
+            ..=16 => launch!(project_queries_16_wide_early, prepare_project_queries_16_wide_early, 16),
+            ..=32 => launch!(project_queries_32_wide_early, prepare_project_queries_32_wide_early, 32),
+            ..=48 => launch!(project_queries_48_wide_early, prepare_project_queries_48_wide_early, 48),
+            ..=64 => launch!(project_queries_64_wide_early, prepare_project_queries_64_wide_early, 64),
+            _ => launch!(project_queries_32, prepare_project_queries_32, 32),
+        }
+        let all = count * own * RANKS;
+        ring.gather_placed(stream, &mut stream.write(&mut rows.quarters, ..all)?)?;
+
+        let queries = place(rows, SHARED_QUERIES, count, QUERY * BF16);
+        let keys = if half.is_first() { SHARED_JOINED } else { SHARED_KEYS };
+        let keys = place(rows, keys, count, HEAD_WIDTH * BF16);
+        let program = &kernels.ring.shards;
+        let ([], [q, kv]) = stream.parts(&mut rows.shared, [], [queries.clone(), keys])?;
+        let quads = |numbers: usize| (numbers * BF16 / size_of::<Quad>()) as u32;
+        program.join_q_and_kv(
+            stream,
+            // No more blocks than there are processors.
+            &*kernels.one((all / 8).div_ceil(256).min(48), 256, |shape| program.prepare_join_q_and_kv(shape))?,
+            &*stream.read(&rows.quarters, ..all)?.of()?,
+            &mut *q.of()?,
+            &mut *kv.of()?,
+            count as u32,
+            quads(OWN_QUERY),
+            quads(OWN_KEY),
+        )?;
+        if half.is_thinned() {
+            let program = &kernels.draft_body.rows;
+            let to = Self::queries(rows, half);
+            let ([from], [to]) = stream.parts(&mut rows.shared, [queries], [to])?;
+            program.keep_rows(
+                stream,
+                &*kernels.two([1, half.rows()], [256, 1], |shape| program.prepare_keep_rows(shape))?,
+                &*from.of()?,
+                &mut *to.of()?,
+                half.drafts as u32,
+                half.length as u32,
+                half.kept as u32,
+                quads(QUERY),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The same for more than `DIRECT` rows, of which each rank makes all numbers.
+    fn project_alone(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+        let (stream, attention, all) = (on.stream, &half.layer.attention, half.all());
+        let keys = place(with.rows, SHARED_KEYS, all, HEAD_WIDTH * BF16);
+        let queries = Self::queries(with.rows, half);
+        let of_keys = Sizes::whole(all, HEAD_WIDTH, HIDDEN);
+        let of_queries = Sizes::whole(half.rows(), QUERY, HIDDEN);
+        let Rows { codes, scales, shared, .. } = &mut *with.rows;
+        if !half.is_thinned() {
+            let x = coded(on, codes, scales, all, HIDDEN)?;
+            multiply_wide(on, x, &attention.down, of_queries, stream.write(shared, queries)?)?;
+            let x = coded(on, codes, scales, all, HIDDEN)?;
+            return multiply_wide(on, x, &attention.keys, of_keys, stream.write(shared, keys)?);
+        }
+        let x = coded(on, codes, scales, all, HIDDEN)?;
+        multiply_wide(on, x, &attention.keys, of_keys, stream.write(shared, keys)?)?;
+        self.finish_keys(on, with, half)?;
+
+        // The rows that need queries go to `results`, which nobody uses yet. `rt_dspark_compact_mtp2_act_fp8_kernel`.
+        let (count, rows) = (half.rows() * HIDDEN, &mut *with.rows);
+        let Range { start, end } = results(rows, count + count / SCALED);
+        let kept = [start..start + count, start + count..end];
+        let program = &on.kernels.draft_body.rows;
+        let ([], [to, mut to_scales]) = stream.parts(&mut rows.shared, [], kept.clone())?;
+        let x = coded(on, &rows.codes, &rows.scales, all, HIDDEN)?;
+        program.keep_codes(
+            stream,
+            &*on.kernels.two([2, half.rows()], [256, 1], |shape| program.prepare_keep_codes(shape))?,
+            &*x.codes.of()?,
+            &*x.scales,
+            &mut *to.of()?,
+            &mut *to_scales,
+            half.drafts as u32,
+            half.length as u32,
+            half.kept as u32,
+        )?;
+        let ([codes, scales], [to]) = stream.parts(&mut rows.shared, kept, [queries])?;
+        let x = Coded { codes, scales };
+        if half.rows() <= DIRECT {
+            multiply(on, x, &attention.down, of_queries, to.of()?)
+        } else {
+            multiply_wide(on, x, &attention.down, of_queries, to)
+        }
+    }
+
+    /// Norms the numbers for the queries, and rounds them. `rt_rmsnorm_bf16_and_quant_fp8_inplace_kernel`.
+    fn norm_queries(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+        let (On { kernels, stream, .. }, rows, count) = (on, &mut *with.rows, half.queries());
+        let (program, queries) = (&kernels.attention.norm_and_fp8, Self::queries(rows, half));
+        program.norm_and_fp8(
+            stream,
+            &*kernels.one(count, 256, |shape| program.prepare_norm_and_fp8(shape))?,
+            &mut *stream.write(&mut rows.shared, queries)?.of()?,
+            &*stream.nothing()?,
+            &*stream.read(&half.layer.attention.query_norm, ..)?,
+            &mut *stream.write(&mut rows.codes, ..count * QUERY)?.of()?,
+            &mut *stream.write(&mut rows.scales, ..count * QUERY / SCALED)?,
+            count as u32,
+            EPSILON,
+        )?;
+        Ok(())
+    }
+
+    /// The heads' queries of all guesses in the first layer, from those rows that differ, and the keys. Only a guess's
+    /// position tells it from the others. `launch_dspark_dedup_wq_b_rope` and `dspark_dedup_kv_norm_rope_qdq_kernel`.
+    fn spread(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        let With { weights, speeds, rows, batch, .. } = with;
+        let (once, all, attention) = (half.queries(), half.all(), &half.layer.attention);
+        let (drafts, length) = (half.drafts as u32, half.length as u32);
+        macro_rules! launch {
+            ($name:ident, $prepare:ident, $threads:literal) => {{
+                let x = coded(on, &rows.codes, &rows.scales, once, QUERY)?;
+                let table = own_rows(on, &attention.up, OWN_HEADS, QUERY, weights.rank)?;
+                let program = &kernels.draft_body.$name;
+                program.$name(
+                    stream,
+                    &*kernels.one(OWN_HEADS / 32, $threads, |shape| program.$prepare(shape))?,
+                    &*x.codes.of()?,
+                    &*x.scales,
+                    &*table.codes.of()?,
+                    &*table.scales,
+                    &*stream.read(&batch.positions, ..all)?,
+                    &**speeds,
+                    &mut *stream.write(&mut rows.shared, heads(all))?.of()?,
+                    drafts,
+                    length,
+                    OWN_HEADS as u32,
+                    (QUERY / SCALED) as u32,
+                )?
+            }};
+        }
+        match once {
+            ..=16 => launch!(first_queries_16, prepare_first_queries_16, 128),
+            ..=32 => launch!(first_queries_32, prepare_first_queries_32, 256),
+            _ => {
+                let x = coded(on, &rows.codes, &rows.scales, once, QUERY)?;
+                let sizes = Sizes { row: weights.rank * OWN_HEADS, ..Sizes::whole(once, OWN_HEADS, QUERY) };
+                let place = results(rows, once * OWN_HEADS * BF16);
+                let mut to = stream.write(&mut rows.shared, place.clone())?.of()?;
+                product!(on, moe.decode_64x32_bf16, prepare_decode_64x32_bf16, [32, 64], 512, x, &attention.up, sizes,
+                         [&mut *to]);
+                let program = &kernels.draft_body.attention;
+                let ([from], [to]) = stream.parts(&mut rows.shared, [place], [heads(all)])?;
+                program.spread_queries(
+                    stream,
+                    &*kernels.two([OWN, all], [64, 1], |shape| program.prepare_spread_queries(shape))?,
+                    &*from.of()?,
+                    &*stream.read(&batch.positions, ..all)?,
+                    &**speeds,
+                    &mut *to.of()?,
+                    drafts,
+                    length,
+                    OWN as u32,
+                )?;
+            }
+        }
+        let program = &kernels.draft_body.keys;
+        let from = place(rows, SHARED_JOINED, once, HEAD_WIDTH * BF16);
+        let to = place(rows, SHARED_KEYS, all, HEAD_WIDTH * BF16);
+        let ([from], [to]) = stream.parts(&mut rows.shared, [from], [to])?;
+        program.spread_keys(
+            stream,
+            &*kernels.one(all, 256, |shape| program.prepare_spread_keys(shape))?,
+            &*from.of()?,
+            &*stream.nothing()?,
+            &*stream.read(&attention.key_norm, ..)?,
+            &*stream.read(&batch.positions, ..all)?,
+            &**speeds,
+            &mut *to.of()?,
+            drafts,
+            length,
+            EPSILON,
+        )?;
+        Ok(())
+    }
+
+    /// The heads' queries in the other layers, turned by their positions. `try_launch_dspark_wq_b_rope` and
+    /// `launch_wq_b_rope_p12`.
+    fn turn_queries(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        let With { weights, speeds, rows, batch, .. } = with;
+        let (count, table) = (half.rows(), &half.layer.attention.up);
+        let up = &self.packs[half.number].up;
+        let x = coded(on, &rows.codes, &rows.scales, count, QUERY)?;
+        let sizes = Sizes { row: weights.rank * OWN_HEADS, ..Sizes::whole(count, OWN_HEADS, QUERY) };
+        let positions = stream.read(self.positions(batch, half), ..count)?;
+        let to = stream.write(&mut rows.shared, heads(count))?;
+        if count > DIRECT {
+            multiply_wide(on, x, table, sizes, to)?;
+            let program = &kernels.attention.rotate_head;
+            program.rotate_head(
+                stream,
+                &*kernels.two([OWN, count], [32, 1], |shape| program.prepare_rotate_head(shape))?,
+                &mut *stream.write(&mut rows.shared, heads(count))?.of()?,
+                &*positions,
+                &**speeds,
+                count as u32,
+                OWN as u32,
+                HEAD_WIDTH as u32,
+                0,
+            )?;
+            return Ok(());
+        }
+        let mut to = to.of()?;
+        macro_rules! packed_and_turned {
+            ($name:ident, $prepare:ident, $room:expr) => {
+                packed!(
+                    on, $name, $prepare, [32], 128, x, up, sizes, $room, None, [true, &mut *to],
+                    &*positions,
+                    &**speeds,
+                    HEAD_WIDTH as u32,
+                    &mut *stream.nothing_mut()?,
+                    &mut *stream.nothing_mut()?,
+                    &*stream.nothing_mut::<u32>()?.shared()?,
+                    &*stream.nothing_mut::<u32>()?.shared()?
+                )
+            };
+        }
+        macro_rules! turned {
+            ($name:ident, $prepare:ident) => {
+                product!(on, streams.$name, $prepare, [16, 64], 256, x, table, sizes,
+                         [&mut *to, &*positions, &**speeds, HEAD_WIDTH as u32], 1)
+            };
+        }
+        match count {
+            // With so little room six blocks fit into a processor, and not four.
+            ..=8 if tide_room(up).0 == 264 => {
+                packed_and_turned!(tide_8_dense_early, prepare_tide_8_dense_early, tide_room(up))
+            }
+            ..=8 => packed_and_turned!(tide_8_early, prepare_tide_8_early, tide_room(up)),
+            ..=16 => packed_and_turned!(tide_16_early, prepare_tide_16_early, tide_room(up)),
+            ..=32 => packed_and_turned!(many_32, prepare_many_32, room(up)),
+            ..=PACKED => packed_and_turned!(many_48, prepare_many_48, room(up)),
+            ..=64 => turned!(turned_64_wide_early, prepare_turned_64_wide_early),
+            _ => turned!(turned_64, prepare_turned_64),
+        }
+        Ok(())
+    }
+
+    /// Norms the keys of all guesses, turns them, and rounds them as those in the windows.
+    /// `rt_dspark_kv_norm_rope_qdq_scatter_kernel`.
+    fn finish_keys(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        let (With { speeds, rows, batch, .. }, count) = (with, half.all());
+        let program = &kernels.draft_body.keys;
+        let keys = place(rows, SHARED_KEYS, count, HEAD_WIDTH * BF16);
+        program.finish_draft_keys(
+            stream,
+            &*kernels.one(count, 256, |shape| program.prepare_finish_draft_keys(shape))?,
+            &mut *stream.write(&mut rows.shared, keys)?.of()?,
+            &*stream.nothing()?,
+            &*stream.read(&half.layer.attention.key_norm, ..)?,
+            &*stream.read(&batch.positions, ..count)?,
+            &**speeds,
+            EPSILON,
+        )?;
+        Ok(())
+    }
+
+    /// Looks at the windows and the guesses, and rounds what the heads have found. `rt_dspark_bidir_attn_kernel` and
+    /// `dspark_inv_rope_tail64_quant_fp8_kernel`.
+    fn look(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        let With { weights, speeds, slots, rows, batch, .. } = with;
+        let (count, drafts) = (half.rows(), half.drafts);
+        let found = results(rows, count * OWN_HEADS * BF16);
+        let keys = place(rows, SHARED_KEYS, half.all(), HEAD_WIDTH * BF16);
+        let ([queries, keys], [to]) = stream.parts(&mut rows.shared, [heads(count), keys], [found.clone()])?;
+        let mut to = to.of()?;
+        macro_rules! launch {
+            ($name:ident, $prepare:ident, $heads:literal) => {{
+                let program = &kernels.draft_body.$name;
+                program.$name(
+                    stream,
+                    &*kernels.two([OWN / $heads, count], [32, $heads], |shape| program.$prepare(shape))?,
+                    &*queries.of()?,
+                    &*stream.read(&slots.drafter[half.number], ..)?.of()?,
+                    &*stream.read(&batch.slots, ..drafts)?,
+                    &*stream.read(&batch.firsts, ..drafts)?,
+                    &*stream.read(&batch.spans, ..drafts)?,
+                    &*keys.of()?,
+                    &*stream.read(&half.layer.attention.sink, ..)?,
+                    &*stream.nothing()?,
+                    &mut *to,
+                    SCALE,
+                    half.length as u32,
+                    OWN as u32,
+                    (weights.rank * OWN) as u32,
+                    half.kept as u32,
+                )?
+            }};
+        }
+        match count {
+            ..=8 => launch!(attend_draft_1, prepare_attend_draft_1, 1),
+            ..=16 => launch!(attend_draft_2, prepare_attend_draft_2, 2),
+            _ => launch!(attend_draft_4, prepare_attend_draft_4, 4),
+        }
+        let program = &kernels.draft_body.attention;
+        program.turn_back_and_quantize(
+            stream,
+            &*kernels.two([OWN, count], [128, 1], |shape| program.prepare_turn_back_and_quantize(shape))?,
+            &*stream.read(&rows.shared, found)?.of()?,
+            &*stream.read(self.positions(batch, half), ..count)?,
+            &**speeds,
+            &mut *stream.write(&mut rows.codes, ..count * OWN_HEADS)?.of()?,
+            &mut *stream.write(&mut rows.scales, ..count * OWN_HEADS / SCALED)?,
+            OWN as u32,
+        )?;
+        Ok(())
+    }
+
+    /// The first matrix on the way back to a row, and its results in fp8: up to `DIRECT` rows in `joined`, and else in
+    /// `rows.codes`. `try_launch_dspark_wo_a_fp8` and `launch_wo_a_fp8_p12`.
+    fn join_heads(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>) -> Result<()> {
+        let (On { kernels, stream, .. }, With { weights, rows, .. }, count) = (on, with, half.rows());
+        let (join, table) = (&self.packs[half.number].join, &half.layer.attention.join);
+        let row = weights.rank * OWN_JOINED;
+        let sizes = Sizes { rows: count, made: MADE, looked: GROUP, groups: GROUPS, row, column: 0, columns: GROUP };
+        if count > DIRECT {
+            let place = place(rows, SHARED_JOINED, count, OWN_JOINED * BF16);
+            let x = coded(on, &rows.codes, &rows.scales, count, OWN_HEADS)?;
+            multiply_wide(on, x, table, sizes, stream.write(&mut rows.shared, place.clone())?)?;
+            let program = &kernels.head.taps;
+            program.quantize_rows(
+                stream,
+                // A thread takes four numbers.
+                &*kernels.one(count * OWN_JOINED / 512, 128, |shape| program.prepare_quantize_rows(shape))?,
+                &*stream.read(&rows.shared, place)?.of()?,
+                &mut *stream.write(&mut rows.codes, ..count * OWN_JOINED)?.of()?,
+                &mut *stream.write(&mut rows.scales, ..count * OWN_JOINED / SCALED)?,
+            )?;
+            return Ok(());
+        }
+        let places = joined(rows, count);
+        let ([], [codes, mut scales]) = stream.parts(&mut rows.shared, [], places)?;
+        let mut codes = codes.of()?;
+        let x = coded(on, &rows.codes, &rows.scales, count, OWN_HEADS)?;
+        macro_rules! launch {
+            ($name:ident, $prepare:ident) => {{
+                let (program, room) = (&kernels.moe.$name, codes_room(join));
+                program.$name(
+                    stream,
+                    &*kernels
+                        .two_sharing([MADE / 8, GROUPS], [32, 1], 4 * room as u32, |shape| program.$prepare(shape))?,
+                    &*x.codes.of()?,
+                    &*x.scales,
+                    &*stream.read(&join.panels, ..)?,
+                    &*stream.read(&join.extra, ..)?,
+                    &*stream.read(&join.starts, ..)?,
+                    &*stream.nothing()?,
+                    &*stream.read(&join.scales, ..)?,
+                    join.frequent,
+                    GROUP as u32,
+                    &mut *stream.write(&mut self.joined, ..)?,
+                    &*stream.write(&mut self.joins, ..)?.shared()?,
+                    &mut *codes,
+                    &mut *scales,
+                    count as u32,
+                    MADE as u32,
+                    OWN_HEADS as u32,
+                    GROUP as u32,
+                    OWN_JOINED as u32,
+                    MADE as u32,
+                    room as u32,
+                )?
+            }};
+        }
+        macro_rules! packed_and_coded {
+            ($name:ident, $prepare:ident) => {
+                packed!(
+                    on, $name, $prepare, [32], 128, x, join, sizes, room(join), None,
+                    [true, &mut *stream.nothing_mut()?],
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    0,
+                    &mut *codes,
+                    &mut *scales,
+                    &*stream.nothing_mut::<u32>()?.shared()?,
+                    &*stream.nothing_mut::<u32>()?.shared()?
+                )
+            };
+        }
+        match (count, codes_room(join)) {
+            (..=8, 648) => launch!(few_codes_8_early, prepare_few_codes_8_early),
+            (..=8, 1288) => launch!(few_codes_8_large_early, prepare_few_codes_8_large_early),
+            (..=8, _) => launch!(few_codes_8_huge_early, prepare_few_codes_8_huge_early),
+            (..=16, 648) => launch!(few_codes_16_early, prepare_few_codes_16_early),
+            (..=16, 1288) => launch!(few_codes_16_large_early, prepare_few_codes_16_large_early),
+            (..=16, _) => launch!(few_codes_16_huge_early, prepare_few_codes_16_huge_early),
+            (..=32, _) => packed_and_coded!(many_32, prepare_many_32),
+            (..=PACKED, _) => packed_and_coded!(many_48, prepare_many_48),
+            (..=64, _) => product!(on, streams.coded_64_wide_early, prepare_coded_64_wide_early, [32, 64], 512, x,
+                                   table, sizes, [&mut *codes, &mut *scales], GROUPS as u32),
+            _ => product!(on, streams.coded_32, prepare_coded_32, [32, 32], 256, x, table, sizes,
+                          [&mut *codes, &mut *scales], GROUPS as u32),
+        }
+        Ok(())
+    }
+
+    /// The last matrix, whose results are summed up over the ranks. `try_launch_dspark_wo_b` and `launch_wo_b_p12`.
+    fn leave(&mut self, on: On<'_>, with: &mut With<'_>, half: Half<'_>, way: Option<Way>) -> Result<()> {
+        let (On { stream, ring, .. }, With { weights, rows, .. }, count) = (on, with, half.rows());
+        let (out, table) = (&self.packs[half.number].out, &half.layer.attention.out);
+        let column = weights.rank * OWN_JOINED;
+        let sizes = Sizes { column, columns: JOINED, ..Sizes::whole(count, HIDDEN, OWN_JOINED) };
+        let Some(way) = way else {
+            let x = coded(on, &rows.codes, &rows.scales, count, OWN_JOINED)?;
+            let mut to = stream.write(&mut rows.output, ..count * HIDDEN)?;
+            check!(!sizes.is_small(), "{count} rows don't go through the ring's memory");
+            product!(on, moe.coded_128x128, prepare_coded_128x128, [128, 128], 256, x, table, sizes, [&mut *to]);
+            return Ok(());
+        };
+        let [codes, scales] = joined(rows, count);
+        let x = Coded { codes: stream.read(&rows.shared, codes)?, scales: stream.read(&rows.shared, scales)? };
+        macro_rules! many {
+            ($name:ident, $prepare:ident) => {
+                packed!(
+                    on, $name, $prepare, [32], 128, x, out, sizes, room(out), Some(way),
+                    [false, &mut *stream.nothing_mut()?],
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    0,
+                    &mut *stream.nothing_mut()?,
+                    &mut *stream.nothing_mut()?,
+                    &*stream.nothing_mut::<u32>()?.shared()?,
+                    &*stream.nothing_mut::<u32>()?.shared()?
+                )
+            };
+        }
+        match count {
+            ..=8 => packed!(on, few_8_early, prepare_few_8_early, [8], 32, x, out, sizes, room(out), Some(way),
+                            [false, &mut *stream.nothing_mut()?]),
+            ..=16 => many!(many_16_early, prepare_many_16_early),
+            ..=32 => many!(many_32, prepare_many_32),
+            ..=PACKED => many!(many_48, prepare_many_48),
+            _ => {
+                let memory = ring.memory()?;
+                product!(on, streams.sent_64, prepare_sent_64, [16, 64], 256, x, table, sizes,
+                         [&*memory.control()?, &*memory.state()?, &*memory.waves()?, &*memory.slab()?, way.op,
+                          way.flags, 1, 0, 0], 1)
+            }
+        }
+        Ok(())
+    }
+}

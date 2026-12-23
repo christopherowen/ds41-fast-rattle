@@ -5,7 +5,7 @@
 //! The windows are in `Slots::drafter`, as a slot's checkpoint has them too. A row's keys are at the place of its
 //! position in the window, so the rows of a slot can come in any order.
 
-use super::products::{Factor, multiply};
+use super::products::{Coded, Sizes, coded, multiply};
 use crate::check;
 use crate::device::{Device, Graph};
 use crate::error::{Error, Result};
@@ -32,7 +32,7 @@ const TURNS: usize = 8;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Known {
     /// `Slots::begun` when that was so.
-    begun: u64,
+    pub(super) begun: u64,
     /// The position after its last row, and how many rows it has up to there. `dspark_win_last_pos_` and
     /// `dspark_win_valid_count_`.
     pub end: u32,
@@ -381,10 +381,11 @@ impl Window {
             &mut *stream.write(&mut self.scales, scales)?,
         )?;
         let (each, rank) = (HIDDEN / RANKS, tools.weights.rank);
-        let of = Factor { table: &tools.weights.draft.states, looked: TAP, columns: rank * each..(rank + 1) * each };
+        let sizes = Sizes { row: rank * each, ..Sizes::whole(count, each, TAP) };
+        let x = Coded { codes: stream.read(&self.codes, codes)?, scales: stream.read(&self.scales, scales)? };
         let Rows { quarter, quarters, .. } = &mut *tools.rows;
         let to = stream.write(quarter, ..count * each)?;
-        multiply(tools.on, of, count, stream.read(&self.codes, codes)?, stream.read(&self.scales, scales)?, to)?;
+        multiply(tools.on, x, &tools.weights.draft.states, sizes, to)?;
         let own = stream.read(quarter, ..count * each)?;
         if count == 1 {
             // The quarters of a single row are the row.
@@ -457,9 +458,7 @@ fn gather(on: On<'_>, taps: Read<'_, u16>, chosen: Read<'_, u32>, to: &mut Buffe
 fn make_keys(
     on: On<'_>, table: &Fp8, count: usize, codes: &Buffer<u8>, scales: &Buffer<u8>, to: Write<'_, u16>,
 ) -> Result<()> {
-    let of = Factor { table, looked: HIDDEN, columns: 0..HEAD_WIDTH };
-    let (codes, scales) = (on.stream.read(codes, ..count * HIDDEN)?, on.stream.read(scales, ..count * HIDDEN / 32)?);
-    multiply(on, of, count, codes, scales, to)
+    multiply(on, coded(on, codes, scales, count, HIDDEN)?, table, Sizes::whole(count, HEAD_WIDTH, HIDDEN), to)
 }
 
 #[cfg(test)]

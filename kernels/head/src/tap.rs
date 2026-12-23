@@ -1,6 +1,6 @@
 //! What the drafter keeps of the model's layers, the activations of a dense layer in e4m3, and the mailbox of drafts.
 
-use cuda_device::atomic::{AtomicOrdering::Release, SystemAtomicU32};
+use cuda_device::atomic::{AtomicOrdering::Relaxed, AtomicOrdering::Release, SystemAtomicU32};
 use cuda_device::{
     DisjointSlice, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, verify, warp,
 };
@@ -96,14 +96,14 @@ pub mod taps {
 
     /// `rt_dspark_publish_step_toks_host_kernel` (16_lm_head.cuh:261): a step's draft tokens for the host, and then the
     /// number of steps that it can read. A record has `words` words, the token at `token` and, in one of 12, two
-    /// alternatives. The C++ also allows null pointers.
+    /// alternatives. The host may read them at any time. The C++ also allows null pointers.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
         tokens.len() == others.len(), tokens.len() == thirds.len(), step * rows + rows <= tokens.len(),
     ))]
     pub fn publish_tokens(
-        records: &[u32], mut tokens: DisjointSlice<u32>, mut others: DisjointSlice<u32>, mut thirds: DisjointSlice<u32>,
+        records: &[u32], tokens: &[SystemAtomicU32], others: &[SystemAtomicU32], thirds: &[SystemAtomicU32],
         published: &[SystemAtomicU32], words: u32, token: u32, first: u32, rows: u32, step: u32,
     ) {
         let _ = launch;
@@ -115,9 +115,9 @@ pub mod taps {
         while row < rows as usize {
             let record = (first as usize + row) * words;
             let at = step as usize * rows as usize + row;
-            put!(tokens, at, records[record + token as usize]);
-            put!(others, at, if words == 12 { records[record + 1] } else { u32::MAX });
-            put!(thirds, at, if words == 12 { records[record + 8] } else { u32::MAX });
+            tokens[at].store(records[record + token as usize], Relaxed);
+            others[at].store(if words == 12 { records[record + 1] } else { u32::MAX }, Relaxed);
+            thirds[at].store(if words == 12 { records[record + 8] } else { u32::MAX }, Relaxed);
             row += 32;
         }
         thread::sync_threads();

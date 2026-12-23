@@ -88,7 +88,7 @@ impl Loaded {
         let layers = Layers::new(&device, on, &weights, most)?;
         let engram = Engram::new(&device, most, rank as usize, store)?;
         let passes = Passes::new(&device, &kernels, &weights)?;
-        let drafter = Drafter::new(&device, most)?;
+        let drafter = Drafter::new(&device, on, &weights)?;
         device.settle()?;
         let tables = Tables::new(pages, most);
         let gpu = Gpu { device, stream, side, ring, kernels };
@@ -109,6 +109,9 @@ impl Obey for Mover {
                 return Ok(Answer::Done);
             }
         };
+        if !matches!(order, Order::Map { .. } | Order::Unmap { .. } | Order::Experts | Order::Follow { .. }) {
+            all.drafter.moves_on();
+        }
         let stream = &all.gpu.stream;
         let slabs = |slabs: Vec<u32>| slabs.into_iter().map(|slab| slab as usize).collect::<Vec<_>>();
         match order {
@@ -127,6 +130,7 @@ impl Obey for Mover {
                 drafter::catch_up(all)?;
                 return drafter::draft(all, count, &slots);
             }
+            Order::Follow { before, token, wanted } => return drafter::follow(all, before, token, wanted),
             Order::Cut { slots } => return branches::cut(all, &slots),
             Order::Branch { slot, base, branches } => return branches::branch(all, slot, base, branches),
             Order::Join { slot, winner, kept } => return branches::join(all, slot, winner, kept),

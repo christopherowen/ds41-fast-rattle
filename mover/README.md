@@ -180,13 +180,14 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 16 | `Ahead` | slot, first position, token* | Done |
 | 17 | `Stop`, the last one | | Done |
 | 32 | `Experts`, only on rank 0 | | Experts |
+| 56 | `Follow`, after a `Draft` for one slot | how many guesses of it stay before, the token after these, how many more (1 or 2) | Drafts |
 
 | Kind | Answer | Words |
 |---|---|---|
 | 1 | `Done` | |
 | 2 | `Full`: no memory for these slabs, and nothing has changed | |
 | 3 | `Tokens` | token*, or none where a row had numbers that aren't any |
-| 4 | `Drafts` | token*, how sure (bits of a float)* |
+| 4 | `Drafts` | token or none*, how sure*, chance*, (token or none, chance)* for others, the same for those after the second |
 | 5 | `Failed`, the last one | text |
 | 32 | `Experts` | word*: twelve for each row |
 

@@ -12,7 +12,8 @@ use crate::check;
 use crate::device::Device;
 use crate::error::Result;
 use crate::kernels::On;
-use crate::memory::Fixed;
+use crate::memory::{Buffer, Fixed};
+use crate::model::SCALED;
 use crate::weights::Fp8;
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -178,8 +179,35 @@ impl Packed {
     /// `verify_z2b_roundtrip_gpu`. The original goes on without packing if a matrix gets hardly smaller, if there is
     /// little memory or after a failure. A rank that does so alone gets other sums, so here each of these is an error.
     pub fn new(device: &Device, on: On<'_>, name: &str, matrix: &Fp8, columns: usize) -> Result<Self> {
+        let numbers = (device.get_now(&matrix.weight, ..)?, device.get_now(&matrix.scale, ..)?);
+        Self::of(device, on, name, numbers, (&matrix.weight, &matrix.scale), columns)
+    }
+
+    /// The same for some columns of a matrix that has `all`.
+    pub fn of_columns(
+        device: &Device, on: On<'_>, name: &str, matrix: &Fp8, all: usize, columns: Range<usize>,
+    ) -> Result<Self> {
+        let some = |of: Vec<u8>, by: usize| -> Vec<u8> {
+            of.chunks(all / by).flat_map(|row| &row[columns.start / by..columns.end / by]).copied().collect()
+        };
+        let numbers = some(device.get_now(&matrix.weight, ..)?, 1);
+        let scales = some(device.get_now(&matrix.scale, ..)?, SCALED);
+        // The kernel that compares needs them side by side too.
+        let mut there = (
+            device.unwritten(format!("{name}.columns"), numbers.len())?,
+            device.unwritten(format!("{name}.columns_scale"), scales.len())?,
+        );
+        device.put_now(&mut there.0, 0, &numbers)?;
+        device.put_now(&mut there.1, 0, &scales)?;
+        Self::of(device, on, name, (numbers, scales), (&there.0, &there.1), columns.len())
+    }
+
+    /// Packs numbers and scales that are `there` too.
+    fn of(
+        device: &Device, on: On<'_>, name: &str, (numbers, scales): (Vec<u8>, Vec<u8>),
+        there: (&Buffer<u8>, &Buffer<u8>), columns: usize,
+    ) -> Result<Self> {
         let On { kernels, stream, .. } = on;
-        let (numbers, scales) = (device.get_now(&matrix.weight, ..)?, device.get_now(&matrix.scale, ..)?);
         let blob = pack(&numbers, &scales, columns)?;
         let (before, after) = (numbers.len() + scales.len(), blob.bytes.len());
         // `kDefaultMaxRatio`.
@@ -209,8 +237,8 @@ impl Packed {
             columns as u32,
             LAYOUT[0],
             true,
-            &*stream.read(&matrix.weight, ..)?.of()?,
-            &*stream.read(&matrix.scale, ..)?,
+            &*stream.read(there.0, ..)?.of()?,
+            &*stream.read(there.1, ..)?,
             &*stream.write(&mut wrong, ..)?.shared()?,
         )?;
         stream.finish()?;

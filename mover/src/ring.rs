@@ -11,6 +11,7 @@ use crate::device::{Device, Stream};
 use crate::error::{Error, Result};
 use crate::memory::{Open, Read, Shared, Write};
 use crate::model::HIDDEN;
+use cuda_device::atomic::DeviceAtomicU32;
 use ds41_common::Quad;
 use ds41_prefill::experts::Reservation;
 use ds41_ring::state::{self, op};
@@ -140,6 +141,12 @@ impl Memory {
         const { assert!(size_of::<Reservation>() == size_of::<state::Reservation>()) };
         // SAFETY: the kernel only uses these bytes when nobody else does, as the caller says.
         Ok(unsafe { (self.state.plain(start..start + size_of::<Reservation>() * state::SLOTS)?, self.slab.plain_mut(..)?) })
+    }
+
+    /// How many blocks of a kernel that sends everything at once are done: a word of `waves`. `direct_done`.
+    pub fn sent(&self) -> Result<Read<'_, DeviceAtomicU32>> {
+        let start = std::mem::offset_of!(ds41_moe::wire::Waves, direct_done);
+        self.waves.part(start..start + size_of::<DeviceAtomicU32>())
     }
 
     /// Which of its waves a kernel has sent, counted by its blocks. `d_wormhole_wave_sync`.
