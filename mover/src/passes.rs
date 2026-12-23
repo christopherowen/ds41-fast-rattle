@@ -2,6 +2,7 @@
 //! `29_decode_forward.cuh`, and `sample_from_slots_last_hidden_batch` of `35_slot_state.cuh`.
 
 mod decode;
+mod draft_head;
 mod graphs;
 mod head;
 mod moves;
@@ -13,7 +14,7 @@ use crate::check;
 use crate::device::{Device, Event};
 use crate::drafter;
 use crate::error::Result;
-use crate::kernels::On;
+use crate::kernels::{Kernels, On};
 use crate::layers::Layers;
 use crate::memory::Pinned;
 use crate::model::{HIDDEN, RANKS, VOCABULARY};
@@ -23,6 +24,7 @@ use crate::pass::{Part, Pass};
 use crate::slots::Slots;
 use crate::weights::Weights;
 use crate::work::{Kind, SLOTS};
+use draft_head::DraftHead;
 use graphs::Graphs;
 use head::{Head, Suspects};
 use pause::Paused;
@@ -31,6 +33,8 @@ use pause::Paused;
 pub struct Passes {
     graphs: Graphs,
     head: Head,
+    /// The head for the drafter.
+    pub draft_head: DraftHead,
     /// When a pass with drafts has ended but for what the drafter gets of it. `ev_fwd_out`.
     ended: Event,
     /// A chunk of a prompt that has stopped between two layers.
@@ -40,11 +44,12 @@ pub struct Passes {
 }
 
 impl Passes {
-    pub fn new(device: &Device) -> Result<Self> {
+    pub fn new(device: &Device, kernels: &Kernels, weights: &Weights) -> Result<Self> {
         let mut first = device.pinned("h_first_stream", 4 * SLOTS)?;
         first.values_mut(..)?.iter_mut().step_by(4).for_each(|weight| *weight = 1.0);
         let (graphs, head, ended) = (Graphs::default(), Head::new(device)?, device.event("ev_fwd_out")?);
-        Ok(Self { graphs, head, ended, paused: None, first })
+        let draft_head = DraftHead::new(device, kernels, &weights.head)?;
+        Ok(Self { graphs, head, draft_head, ended, paused: None, first })
     }
 }
 
