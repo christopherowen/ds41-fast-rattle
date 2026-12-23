@@ -99,6 +99,8 @@ Not in it yet:
   wait, and nothing elsewhere. Here it is nothing everywhere.
 - **`cut`, what it leaves out.** The older rule without `DS41_PREFILL_SLICE_ADAPTIVE`, the fixed stops for tests, and
   prefill without the shortcut for the last 20 layers (`DS41_CED_PREFILL=0`).
+- **`copies`, a text that grows.** It keeps the tokens in one list with a link for each, and the C++ in a ring of 65,536.
+  Both look at the same tokens. The list takes 8 bytes for each token of the answer.
 - **`step`, which chunk it is about.** It asks `turn` which prompt would run now, and then whether that one should wait.
   Without shortest-first, the C++ guesses here: the prompt with the most rows left, and none while a short one waits.
 - **`step`, how long ago a prompt began.** It counts from the prompt's first chunk. The C++ counts from the first one that

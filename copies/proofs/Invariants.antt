@@ -1,0 +1,41 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.copies.crate.given as given
+use Rattle.copies.specs as specs
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use drop, length, replicate
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub impl-Text-new {𝓁} : given.impl-Text-new-given {𝓁, _}
+impl-Text-new = record {
+  loop-last = λ now. (now.last ≡ replicate (length now.last) 4294967295) × (length now.last ≤ 32768);
+  loop-last-measure = λ now. 32768 - length now.last;
+  loop-at = λ now.
+      specs.Right now.text × (now.at ≤ length now.prompt.now)
+        × (length now.text.tokens + (length now.prompt.now - now.at) ≤ 65536)
+        × (now.text.tokens ++ drop now.at now.prompt.now ≡ drop (length now.prompt.now - 65536) now.prompt.now);
+  loop-at-measure = λ now. length now.prompt - now.at;
+}
+
+abbrev pub impl-Text-search {𝓁} : given.impl-Text-search-given {𝓁, _}
+impl-Text-search = record {
+  loop-left = λ now.
+      let text = now.self.now.tokens in
+      let tail = now.tail.now in
+      let bucket = specs.bucket_at tail (length tail - 1) in
+      specs.IsNext text bucket (length text - 1) now.at
+        × (specs.search text tail (length text - 65536) now.left (specs.chain text bucket now.at) (now.best, now.length)
+            ≡ specs.found_by text tail)
+        × (3 ≤ now.length) × (now.length ≤ 64) × (now.best + 1 < length text);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub impl-Text-matched {𝓁} : given.impl-Text-matched-given {𝓁, _}
+impl-Text-matched = record {
+  loop-same = λ now.
+      (now.same ≤ now.most)
+        × (now.same + specs.run now.self.now.tokens now.tail.now (now.most - now.same) (now.at - now.same) (now.last - now.same)
+            ≡ specs.run now.self.now.tokens now.tail.now now.most now.at now.last);
+  loop-same-measure = λ now. now.most - now.same;
+}

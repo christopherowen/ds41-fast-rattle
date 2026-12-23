@@ -1,0 +1,124 @@
+-- Which tokens of a text are copied.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.copies.types use Copy, Text
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub lesser : ℕ → ℕ → ℕ
+lesser a b = cond (ltb a b) a b
+
+-- ## Where groups of four tokens stand
+
+abbrev pub mixed : (by places h : ℕ) → ℕ
+mixed by places h = bit_xor h (h / places) * by % 18446744073709551616
+
+abbrev pub scrambled : (h : ℕ) → ℕ
+scrambled h = bit_xor h (h / 2147483648)
+
+unfoldable pub bucket : (a b c d : ℕ) → ℕ
+bucket a b c d =
+    scrambled (mixed 0x94D049BB133111EB 134217728 (mixed 0xBF58476D1CE4E5B9 1073741824
+      (bit_xor (a * 4294967296 + b) ((c * 4294967296 + d) * 0x9E3779B97F4A7C15 % 18446744073709551616)))) % 32768
+
+-- The bucket of the four tokens that end at this place.
+abbrev pub bucket_at : (text : List ℕ) → (at : ℕ) → ℕ
+bucket_at text at = bucket (get_or text (at - 3) 0) (get_or text (at - 2) 0) (get_or text (at - 1) 0) (get_or text at 0)
+
+-- Whether a group ends at this place that falls into this bucket.
+abbrev pub is_place : (text : List ℕ) → (bucket at : ℕ) → Bool
+is_place text bucket at = leb 3 at && eqb (bucket_at text at) bucket
+
+-- All such places before `end`, the last one first.
+abbrev pub places : (text : List ℕ) → (bucket end : ℕ) → List ℕ
+places _ _ zero = []
+places text bucket (suc end) = cond (is_place text bucket end) (end ∷ places text bucket end) (places text bucket end)
+
+-- ## How well a place matches
+
+-- How many tokens are the same, going back from `at` in the text and from `last` in the tail. At most `most`.
+abbrev pub run : (text tail : List ℕ) → (most at last : ℕ) → ℕ
+run _ _ zero _ _ = 0
+run text tail (suc most) at last =
+    cond (eqb (get_or text at 0) (get_or tail last 0)) (suc (run text tail most (at - 1) (last - 1))) 0
+
+-- Tokens before `low` are too old. More than 64 aren't compared.
+abbrev pub matched : (text tail : List ℕ) → (low at : ℕ) → ℕ
+matched text tail low at = run text tail (lesser (at + 1 - low) (lesser (length tail) 64)) at (length tail - 1)
+
+-- ## The search
+
+-- The best place so far, and how many tokens match there.
+abbrev pub Found : Type 0
+Found = ℕ × ℕ
+
+-- A place is better only if more tokens match. So the later one is taken of two that are as good.
+abbrev pub better : (text tail : List ℕ) → (low at : ℕ) → Found → Found
+better text tail low at found =
+    cond (ltb found.1 (matched text tail low at)) (at, matched text tail low at) found
+
+-- Goes through the places. It ends after `left` of them, and at the first that is too old.
+abbrev pub search : (text tail : List ℕ) → (low left : ℕ) → List ℕ → Found → Found
+search _ _ _ zero _ found = found
+search _ _ _ (suc _) [] found = found
+search text tail low (suc left) (at ∷ rest) found =
+    cond (leb (low + 3) at) (search text tail low left rest (better text tail low at found)) found
+
+-- The last 65,536 tokens count, and in them the last 16 places whose bucket is that of the tail's last four tokens. The
+-- text's own end is none of them, because nothing comes after it. Fewer than 4 tokens are no match.
+abbrev pub before_end : (text tail : List ℕ) → List ℕ
+before_end text tail = places text (bucket_at tail (length tail - 1)) (length text - 1)
+
+abbrev pub found_by : (text tail : List ℕ) → Found
+found_by text tail = search text tail (length text - 65536) 16 (before_end text tail) (0, 3)
+
+abbrev pub copy_after : (text : List ℕ) → (most : ℕ) → Found → Copy
+copy_after text most found =
+    cond (eqb found.1 3) (record { from = 0; count = 0; matched = 0; }) (record {
+      from = found.0 + 1;
+      count = lesser (length text - (found.0 + 1)) (lesser most 8);
+      matched = found.1;
+    })
+
+abbrev pub copied : (text tail : List ℕ) → (most : ℕ) → Copy
+copied text tail most =
+    cond (leb 1 most && leb 5 (length text) && leb 4 (length tail)) (copy_after text most (found_by text tail))
+      (record { from = 0; count = 0; matched = 0; })
+
+-- What a copy is good for: it is in the text, and the tokens before it there are those at the end of the tail.
+abbrev pub Stands : (text tail : List ℕ) → Copy → Type 0
+Stands text tail copy =
+    (copy.from + copy.count ≤ length text) × (4 ≤ copy.matched) × (copy.matched ≤ copy.from)
+      × (copy.matched ≤ length tail) × (copy.matched ≤ 64) × (copy.count ≤ 8)
+      × ((back : ℕ) → back < copy.matched
+          → get_or text (copy.from - 1 - back) 0 ≡ get_or tail (length tail - 1 - back) 0)
+
+-- ## What has to hold of the index
+
+abbrev pub first : List ℕ → ℕ
+first [] = 4294967295
+first (at ∷ _) = at
+
+-- The places from `at` on, if `at` is one, or if it is `NONE`.
+abbrev pub chain : (text : List ℕ) → (bucket at : ℕ) → List ℕ
+chain text bucket at = cond (eqb at 4294967295) [] (places text bucket (suc at))
+
+abbrev pub IsNext : (text : List ℕ) → (bucket end at : ℕ) → Type 0
+IsNext text bucket end at = (at ≡ 4294967295) ⊎ ((at < end) × (is_place text bucket at ≡ true))
+
+abbrev pub add : (text : List ℕ) → (token : ℕ) → List ℕ
+add text token = cond (ltb (length text) 4294967294) (text ++ [ token ]) text
+
+abbrev pub Right : Text → Type 0
+Right text =
+    (length text.before ≡ length text.tokens) × (length text.last ≡ 32768) × (length text.tokens ≤ 4294967294)
+      × ((bucket : ℕ) → bucket < 32768
+          → get_or text.last bucket 0 ≡ first (places text.tokens bucket (length text.tokens)))
+      × ((at : ℕ) → at < length text.tokens
+          → get_or text.before at 0
+            ≡ cond (leb 3 at) (first (places text.tokens (bucket_at text.tokens at) at)) 4294967295)
