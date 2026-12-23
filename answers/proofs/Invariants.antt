@@ -23,7 +23,8 @@ write-push_escaped = record {
 abbrev pub write-push_escaped_text {𝓁} : given.write-push_escaped_text-given {𝓁, _}
 write-push_escaped_text = record {
   loop-c = λ now.
-      now.out.old ++ specs.escapes (encode_all now.c-iterator) ≡ now.args.out.old ++ specs.escapes (encode_all now.text.now);
+      now.out.old ++ specs.escapes (encode_all now.c-iterator)
+          ≡ now.args.out.old ++ specs.escapes (encode_all now.text.now);
 }
 
 -- What is still to be written of some values.
@@ -40,7 +41,8 @@ tools-push_arguments generics = record {
 abbrev pub tools-push_openai_calls {𝓁} : (generics : _) → given.tools-push_openai_calls-given {𝓁, _} generics
 tools-push_openai_calls generics = record {
   loop-call = λ now.
-      (now.out.old ++ left (eqb now.at 0) (specs.openai_calls_from generics.T-Tidy.tidied now.id now.at now.call-iterator)
+      (now.out.old
+          ++ left (eqb now.at 0) (specs.openai_calls_from generics.T-Tidy.tidied now.id now.at now.call-iterator)
         ≡ now.out-initial.old ++ specs.listed (specs.openai_calls_from generics.T-Tidy.tidied now.id 0 now.calls.now))
       × (now.at + length now.call-iterator ≡ length now.calls.now);
 }
@@ -87,5 +89,6 @@ responses-push_names = record {
 
 abbrev pub responses-push_items {𝓁} : given.responses-push_items-given {𝓁, _}
 responses-push_items = record {
-  loop-item = λ now. now.out.old ++ left now.first now.item-iterator ≡ now.args.out.old ++ specs.listed now.args.items.now;
+  loop-item = λ now. now.out.old ++ left now.first now.item-iterator
+      ≡ now.args.out.old ++ specs.listed now.args.items.now;
 }

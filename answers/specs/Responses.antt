@@ -1,4 +1,5 @@
--- The answers of `/v1/responses`: the object and the errors. `specs/ResponseStream.antt` has the items and their events.
+-- The answers of `/v1/responses`: the object and the errors. `specs/ResponseStream.antt` has the items and their
+-- events.
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
 from Prim.Native.String use String
@@ -126,8 +127,8 @@ response envelope status now items counts =
 
 -- ## Why an answer is over
 
--- `stopped`: the one call that the request allows is whole. `done`: the engine is done, and says why. `broken`: a call isn't
--- whole. The first of these that holds is told.
+-- `stopped`: the one call that the request allows is whole. `done`: the engine is done, and says why. `broken`: a call
+-- isn't whole. The first of these that holds is told.
 unfoldable pub status_after : (stopped : Bool) → (done : Option ℕ) → (broken : Bool) → Option Status
 status_after true _ _ = Some Status.Completed
 status_after false None false = None

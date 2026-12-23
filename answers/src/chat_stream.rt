@@ -10,8 +10,8 @@ use stops::End;
 
 ghost {
     from Rattle.answers.specs use
-        Apart, args_change, ascii, called_change, chat_change, chat_chunk, chat_end, chat_frames, chat_head, chat_usage, field,
-        frame, frames, laters, listed, role_field, role_frames, sends, word
+        Apart, args_change, ascii, called_change, chat_change, chat_chunk, chat_end, chat_frames, chat_head, chat_usage,
+        field, frame, frames, laters, listed, role_field, role_frames, sends, word
 };
 ghost { from Rattle.answers.specs.Frames use Data };
 ghost { from std.Bool use ◌||◌ };
@@ -83,7 +83,10 @@ fn push_role(out: &mut Vec<u8>, begun: bool)
 
 #[total]
 fn push_chunk(out: &mut Vec<u8>, head: Head, begun: bool, delta: &Delta)
-    ensures { out.new ≡ out.old ++ frame (Data (chat_chunk head (role_field begun ++ [ chat_change head.id delta.now ]) (ascii "null"))) }
+    ensures {
+        out.new ≡ out.old
+          ++ frame (Data (chat_chunk head (role_field begun ++ [ chat_change head.id delta.now ]) (ascii "null")))
+    }
 {
     push_start(out, head);
     out.extend_from_copies(b",\"choices\":[{\"index\":0,\"delta\":{");
@@ -98,7 +101,8 @@ fn push_role_chunk(out: &mut Vec<u8>, head: Head, begun: bool)
 {
     if !begun {
         push_start(out, head);
-        out.extend_from_copies(b",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n");
+        out.extend_from_copies(b",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\
+          \"finish_reason\":null}]}\n\n");
     }
 }
 
@@ -154,8 +158,8 @@ impl Chat {
         self.begun = true;
     }
 
-    /// Adds the last chunks: why the answer is over, what it used, and the word that ends the stream. `calls` says whether the
-    /// answer has a whole call, and `broken` whether it has one that isn't.
+    /// Adds the last chunks: why the answer is over, what it used, and the word that ends the stream. `calls` says
+    /// whether the answer has a whole call, and `broken` whether it has one that isn't.
     #[total]
     pub fn finish(self, out: &mut Vec<u8>, end: &End, broken: bool, calls: bool, counts: &Counts)
         requires { counts.now.prompt + counts.now.written < 2 ^ 64 }

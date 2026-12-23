@@ -30,7 +30,8 @@ split-top [] never = absurd (grind only never)
 split-top (one ∷ rest) {last = last} is =
     let same : suc (length rest) - 1 ≡ length rest = omega only in
     subst (λ at. (one ∷ rest) ≡ take at (one ∷ rest) ++ [ last ]) (sym same)
-      (split-last (one ∷ rest) (length rest) {last = last} refl (subst (λ at. get_elem? (one ∷ rest) at ≡ Some last) same is))
+      (split-last (one ∷ rest) (length rest) {last =
+          last} refl (subst (λ at. get_elem? (one ∷ rest) at ≡ Some last) same is))
 
 pub is-empty : {A : Type 0} (list : List A) → length list ≡ 0 → list ≡ []
 is-empty [] _ = refl
@@ -41,13 +42,15 @@ join-last [] _ _ = refl
 join-last (_ ∷ []) _ _ = refl
 join-last (one ∷ (two ∷ told)) last next = ap (one ∷◌) (join-last (two ∷ told) last next)
 
-pub change-set : (how : HeardCall → HeardCall) (calls : List HeardCall) (at : ℕ) {one : HeardCall} → get_elem? calls at ≡ Some one
+pub change-set : (how : HeardCall → HeardCall) (calls : List HeardCall) (at : ℕ) {one : HeardCall}
+    → get_elem? calls at ≡ Some one
     → set calls at (how one) ≡ change at how calls
 change-set _ [] _ never = absurd (grind only never)
 change-set _ (_ ∷ _) zero is = grind only is
 change-set how (call ∷ calls) (suc at) {one = one} is = ap (call ∷◌) (change-set how calls at {one = one} is)
 
-pub change-past : (how : HeardCall → HeardCall) (calls : List HeardCall) (at : ℕ) → length calls ≤ at → change at how calls ≡ calls
+pub change-past : (how : HeardCall → HeardCall) (calls : List HeardCall) (at : ℕ) → length calls ≤ at
+    → change at how calls ≡ calls
 change-past _ [] _ _ = refl
 change-past _ (_ ∷ _) zero never = absurd (omega only never)
 change-past how (call ∷ calls) (suc at) past = ap (call ∷◌) (change-past how calls at (omega only past))

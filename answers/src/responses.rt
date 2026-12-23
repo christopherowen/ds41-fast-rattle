@@ -9,8 +9,9 @@ use std::vec::Vec;
 
 ghost {
     from Rattle.answers.specs use
-        all_quoted, ascii, chosen_members, error_member, first_members, Fits, incomplete_member, last_members, laters, listed,
-        quoted_or_null, response, response_error, response_usage, status_after, status_name, usage_or_null, yes_no
+        all_quoted, ascii, chosen_members, error_member, first_members, Fits, incomplete_member, last_members, laters,
+        listed, quoted_or_null, response, response_error, response_usage, status_after, status_name, usage_or_null,
+        yes_no
 };
 ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
 
@@ -65,8 +66,8 @@ fn copied(text: &[u8]) -> Vec<u8>
     out
 }
 
-/// The rules in `generate`: whether an answer is over, and how. `stopped`: it has the one call that the request allows. `done`:
-/// the engine is done, and says why. `broken`: a call of it isn't whole.
+/// The rules in `generate`: whether an answer is over, and how. `stopped`: it has the one call that the request allows.
+/// `done`: the engine is done, and says why. `broken`: a call of it isn't whole.
 #[total]
 pub fn status(stopped: bool, done: Option<u8>, broken: bool) -> Option<Status>
     ensures { result ≡ status_after stopped done broken }
@@ -289,8 +290,8 @@ fn push_last(out: &mut Vec<u8>, envelope: &Envelope, items: &[Vec<u8>], counts: 
     out.extend_from_copies(b"]}");
 }
 
-/// `Envelope::render`. `items` are the items of the answer, in JSON. `now` is the time, and stands in the object if the answer is
-/// completed.
+/// `Envelope::render`. `items` are the items of the answer, in JSON. `now` is the time, and stands in the object if the
+/// answer is completed.
 #[total]
 pub fn push_response(
     out: &mut Vec<u8>,

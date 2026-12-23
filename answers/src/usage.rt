@@ -5,8 +5,8 @@ use std::vec::Vec;
 
 ghost { from Rattle.answers.specs use anthropic_usage, openai_usage };
 
-/// The tokens of a request: its prompt, the part of the prompt that didn't have to be computed again, and its answer. The
-/// thinking is a part of the answer.
+/// The tokens of a request: its prompt, the part of the prompt that didn't have to be computed again, and its answer.
+/// The thinking is a part of the answer.
 #[derive(Drop)]
 #[total]
 pub struct Counts {

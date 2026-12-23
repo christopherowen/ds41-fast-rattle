@@ -5,17 +5,19 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
 from Rattle.answers.crate.proofs.Frames use all_plain, both, frames-append, plain-append, plain-escapes, plain-number
 from Rattle.answers.crate.proofs.Lists use true_or_not
 from Rattle.answers.specs use
-    all_one_line, all_quoted, ascii, Clean, error_member, escapes, frames, incomplete_member, is_completed, laters, listed, one_line, quoted,
-    usage_or_null, yes_no
+    all_one_line, all_quoted, ascii, Clean, error_member, escapes, frames, incomplete_member, is_completed, laters,
+    listed, one_line, quoted, usage_or_null, yes_no
 from Rattle.answers.specs.ResponseStream use
-    Added, AllArgs, AllSaid, AllThought, args_told, begin_events, beginning_said, beginning_thought, call_item, call_told, calling,
-    closed, closing, closing_item, completed, counted, delta_told, Done, done_items, end_event, is_said, is_thought, more_text,
-    more_told, MoreArgs, MoreSaid, MoreThought, new_call, new_said, new_thought, numbered, opening_said, opening_thought, PartAdded,
-    PartDone, said_item, tells_of, thought_item, Told, told_frame, with_said, with_thought
-from Rattle.answers.specs.Responses use chosen_members, first_members, last_members, response, response_usage, status_name
+    Added, AllArgs, AllSaid, AllThought, args_told, begin_events, beginning_said, beginning_thought, call_item,
+    call_told, calling, closed, closing, closing_item, completed, counted, delta_told, Done, done_items, end_event,
+    is_said, is_thought, more_text, more_told, MoreArgs, MoreSaid, MoreThought, new_call, new_said, new_thought,
+    numbered, opening_said, opening_thought, PartAdded, PartDone, said_item, tells_of, thought_item, Told, told_frame,
+    with_said, with_thought
+from Rattle.answers.specs.Responses use chosen_members, first_members, last_members, response, response_usage,
+    status_name
 from Rattle.answers.types use
-    response_stream-Item as Item, response_stream-Output as Output, responses-Envelope as Envelope, responses-Status as Status,
-    stream-Delta as Delta, usage-Counts as Counts
+    response_stream-Item as Item, response_stream-Output as Output, responses-Envelope as Envelope,
+    responses-Status as Status, stream-Delta as Delta, usage-Counts as Counts
 from Rattle.core.specs.Numbers.Decimal use of_natural
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.List use length, length-append
@@ -77,7 +79,8 @@ no-call-item _ _ = refl
 
 -- What opening a thought leaves.
 
-pub thought-sequence : (output : Output) → (with_thought output).sequence ≡ output.sequence + length (opening_thought output)
+pub thought-sequence : (output : Output)
+    → (with_thought output).sequence ≡ output.sequence + length (opening_thought output)
 unfolding with_thought opening_thought closed closing
 thought-sequence output = elim (true_or_not (is_thought output.item)) [
   | inl is ↦ grind (is)
@@ -92,7 +95,8 @@ thought-few output = elim (true_or_not (is_thought output.item)) [
   | inr is ↦ grind (is, closed-few completed output)
 ]
 
-pub thought-items : (output : Output) → (with_thought output).items ≡ output.items ++ done_items (opening_thought output)
+pub thought-items : (output : Output)
+    → (with_thought output).items ≡ output.items ++ done_items (opening_thought output)
 unfolding with_thought opening_thought closed closing
 thought-items output = elim (true_or_not (is_thought output.item)) [
   | inl is ↦ grind (is, append-nil)
@@ -156,7 +160,8 @@ args-few _ _ _ (Item.Thought _ _) = omega only
 args-few _ _ _ (Item.Said _ _) = omega only
 args-few _ _ _ Item.Nothing = omega only
 
-pub no-args-item : (seed : List ℕ) (index : ℕ) (json : List ℕ) (item : Item) → done_items (args_told seed index json item) ≡ []
+pub no-args-item : (seed : List ℕ) (index : ℕ) (json : List ℕ) (item : Item)
+    → done_items (args_told seed index json item) ≡ []
 no-args-item _ _ _ (Item.Call _ _ _) = refl
 no-args-item _ _ _ (Item.Thought _ _) = refl
 no-args-item _ _ _ (Item.Said _ _) = refl
@@ -214,7 +219,8 @@ clean-done (PartDone _ _ part ∷ all) is = clean-done all (both (one_line part)
 clean-done (Done _ item ∷ all) is =
     let (now, later) = both (one_line item) (all_clean all) is in grind only (now, clean-done all later)
 
-clean-closing : (status seed : List ℕ) (index : ℕ) (item : Item) → all_clean (closing_item status seed index item) ≡ true
+clean-closing : (status seed : List ℕ) (index : ℕ) (item : Item)
+    → all_clean (closing_item status seed index item) ≡ true
 unfolding thought_item said_item
 clean-closing _ _ _ (Item.Thought _ _) = simp (plain-append, plain-escapes)
 clean-closing _ _ _ (Item.Said _ _) = simp (plain-append, plain-escapes)
@@ -243,19 +249,22 @@ clean-opening-said output = elim (true_or_not (is_said output.item)) [
         (clean-closing completed output.seed (length output.items) output.item) more)
 ]
 
-clean-more : (seed : List ℕ) (index : ℕ) (text : List ℕ) (item : Item) → all_clean (more_told seed index text item) ≡ true
+clean-more : (seed : List ℕ) (index : ℕ) (text : List ℕ) (item : Item)
+    → all_clean (more_told seed index text item) ≡ true
 clean-more _ _ _ (Item.Thought _ _) = refl
 clean-more _ _ _ (Item.Said _ _) = refl
 clean-more _ _ _ Item.Nothing = refl
 clean-more _ _ _ (Item.Call _ _ _) = refl
 
-clean-args : (seed : List ℕ) (index : ℕ) (json : List ℕ) (item : Item) → all_clean (args_told seed index json item) ≡ true
+clean-args : (seed : List ℕ) (index : ℕ) (json : List ℕ) (item : Item)
+    → all_clean (args_told seed index json item) ≡ true
 clean-args _ _ _ (Item.Call _ _ _) = refl
 clean-args _ _ _ (Item.Thought _ _) = refl
 clean-args _ _ _ (Item.Said _ _) = refl
 clean-args _ _ _ Item.Nothing = refl
 
-clean-call : (seed : List ℕ) (index : ℕ) (whole : Bool) (item : Item) → all_clean (call_told seed index whole item) ≡ true
+clean-call : (seed : List ℕ) (index : ℕ) (whole : Bool) (item : Item)
+    → all_clean (call_told seed index whole item) ≡ true
 unfolding call_item
 clean-call _ _ true (Item.Call _ _ _) = simp (plain-append, plain-escapes)
 clean-call _ _ true (Item.Thought _ _) = refl
@@ -284,14 +293,17 @@ clean-tells output delta = elim (true_or_not (output.stopped || output.broken)) 
   | inr is ↦ grind only (is, clean-delta output delta)
 ]
 
-pub plain-close : (from : ℕ) (status : List ℕ) (output : Output) → all_plain (numbered from (closing status output)) ≡ true
+pub plain-close : (from : ℕ) (status : List ℕ) (output : Output)
+    → all_plain (numbered from (closing status output)) ≡ true
 unfolding closing
 plain-close from status output = plain-told from _ (clean-closing status output.seed (length output.items) output.item)
 
-pub plain-tells : (from : ℕ) (output : Output) (delta : Delta) → all_plain (numbered from (tells_of output delta)) ≡ true
+pub plain-tells : (from : ℕ) (output : Output) (delta : Delta)
+    → all_plain (numbered from (tells_of output delta)) ≡ true
 plain-tells from output delta = plain-told from _ (clean-tells output delta)
 
-lines-append : (one other : List (List ℕ)) → all_one_line one ≡ true → all_one_line other ≡ true → all_one_line (one ++ other) ≡ true
+lines-append : (one other : List (List ℕ)) → all_one_line one ≡ true → all_one_line other ≡ true
+    → all_one_line (one ++ other) ≡ true
 lines-append [] _ _ is = is
 lines-append (text ∷ one) other first second =
     let (now, later) = both (one_line text) (all_one_line one) first in
@@ -366,7 +378,8 @@ pub plain-response : (envelope : Envelope) (status : Status) (now : ℕ) (items 
 unfolding response first_members chosen_members last_members
 plain-response envelope status now items counts chosen are =
     simp (plain-append, plain-escapes, plain-number, plain-usage counts, plain-status status, plain-incomplete status,
-      plain-when (is_completed status) now, plain-yes envelope.store, plain-yes envelope.chosen.parallel, plain-listed items are,
+      plain-when (is_completed status) now, plain-yes envelope.store, plain-yes envelope.chosen.parallel,
+          plain-listed items are,
       plain-listed (all_quoted envelope.ignored) (plain-names envelope.ignored),
       plain-listed (all_quoted envelope.advisory) (plain-names envelope.advisory),
       chosen.0, chosen.1, chosen.2, chosen.3, chosen.4, chosen.5, chosen.6, chosen.7, chosen.8)

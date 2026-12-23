@@ -46,7 +46,8 @@ abbrev pub ahead : ℕ → Option (List ℕ × List ℕ) → Option (List ℕ ×
 ahead _ None = None
 ahead c (Some (text, rest)) = Some (c ∷ text, rest)
 
--- Where a client is: inside a line, or at the beginning of one. A `\n` right after a `\r` still belongs to the line before.
+-- Where a client is: inside a line, or at the beginning of one. A `\n` right after a `\r` still belongs to the line
+-- before.
 pub data Line : Type 0 where
   Inside : Line
   AfterReturn : Line
@@ -75,7 +76,8 @@ abbrev pub add_frame : (one : List ℕ) → Option (List (List ℕ) × List ℕ)
 add_frame _ None = None
 add_frame one (Some (more, rest)) = Some (one ∷ more, rest)
 
-abbrev pub go_on : Option (List ℕ × List ℕ) → (List ℕ → Option (List (List ℕ) × List ℕ)) → Option (List (List ℕ) × List ℕ)
+abbrev pub go_on : Option (List ℕ × List ℕ) → (List ℕ → Option (List (List ℕ) × List ℕ))
+    → Option (List (List ℕ) × List ℕ)
 go_on None _ = None
 go_on (Some (one, rest)) later = add_frame one (later rest)
 

@@ -4,7 +4,8 @@ use Rattle.answers.crate.needs {𝓁} as goal
 from Rattle.answers.crate.proofs.Bodies use calls-none, calls-some
 from Rattle.answers.crate.proofs.Lists use change-past, change-set, is-empty, join-last, split-top
 from Rattle.answers.crate.proofs.Stream use one-step, told-right
-from Rattle.answers.crate.proofs.Writing use escapes-append, laters-append, name-plain, natural-more, natural-one, reads-back, two-plain
+from Rattle.answers.crate.proofs.Writing use escapes-append, laters-append, name-plain, natural-more, natural-one,
+    reads-back, two-plain
 from Rattle.answers.specs use is_over, joined, more_args
 from Rattle.answers.specs.Chat use chat_message
 from Rattle.answers.specs.Messages use message_blocks, stop_field
@@ -36,25 +37,38 @@ write-push_name_of_two-returns it = grind (two-plain it.args.start.now it.args.n
 
 pub chat-push_answer-returns : goal.chat-push_answer-returns-goal
 chat-push_answer-returns _ it =
-    simp (it.extend_from_copies.ensures.value, it.push_name.ensures.value, it.extend_from_copies-2.ensures.value, it.push_number.ensures.value, it.extend_from_copies-3.ensures.value, it.push_message.ensures.value, it.extend_from_copies-4.ensures.value, it.has_calls.ensures.value, it.push_chat_reason.ensures.value, it.extend_from_copies-5.ensures.value, it.push_openai_usage.ensures.value, it.push.ensures.value, append_assoc)
+    simp (it.extend_from_copies.ensures.value, it.push_name.ensures.value, it.extend_from_copies-2.ensures.value,
+      it.push_number.ensures.value, it.extend_from_copies-3.ensures.value, it.push_message.ensures.value,
+      it.extend_from_copies-4.ensures.value, it.has_calls.ensures.value, it.push_chat_reason.ensures.value,
+      it.extend_from_copies-5.ensures.value, it.push_openai_usage.ensures.value, it.push.ensures.value, append_assoc)
 
 pub messages-push_answer-returns : goal.messages-push_answer-returns-goal
 messages-push_answer-returns _ it =
-    simp (it.extend_from_copies.ensures.value, it.push_name.ensures.value, it.extend_from_copies-2.ensures.value, it.push_blocks.ensures.value, it.extend_from_copies-3.ensures.value, it.has_calls.ensures.value, it.push_message_reason.ensures.value, it.push_stop_field.ensures.value, it.extend_from_copies-4.ensures.value, it.push_anthropic_usage.ensures.value, it.push.ensures.value, laters-append, append_assoc)
+    simp (it.extend_from_copies.ensures.value, it.push_name.ensures.value, it.extend_from_copies-2.ensures.value,
+      it.push_blocks.ensures.value, it.extend_from_copies-3.ensures.value, it.has_calls.ensures.value,
+      it.push_message_reason.ensures.value, it.push_stop_field.ensures.value, it.extend_from_copies-4.ensures.value,
+      it.push_anthropic_usage.ensures.value, it.push.ensures.value, laters-append, append_assoc)
 
 pub chat-push_message-returns : goal.chat-push_message-returns-goal
 unfolding chat_message
 chat-push_message-returns _ it =
-    simp (it.extend_from_copies.ensures.value, it.as_slice.ensures.value, it.push_quoted_text.ensures.value, it.extend_from_copies-2.ensures.value, it.as_slice-2.ensures.value, it.push_quoted_text-2.ensures.value, it.as_slice-3.ensures.value, it.push_calls_field.ensures.value, it.push.ensures.value, append_assoc)
+    simp (it.extend_from_copies.ensures.value, it.as_slice.ensures.value, it.push_quoted_text.ensures.value,
+      it.extend_from_copies-2.ensures.value, it.as_slice-2.ensures.value, it.push_quoted_text-2.ensures.value,
+      it.as_slice-3.ensures.value, it.push_calls_field.ensures.value, it.push.ensures.value, append_assoc)
 
 pub text-push_answer-returns : goal.text-push_answer-returns-goal
 text-push_answer-returns it =
-    simp (it.extend_from_copies.ensures.value, it.push_name.ensures.value, it.extend_from_copies-2.ensures.value, it.push_number.ensures.value, it.extend_from_copies-3.ensures.value, it.push_quoted_text.ensures.value, it.extend_from_copies-4.ensures.value, it.push_text_reason.ensures.value, it.extend_from_copies-5.ensures.value, it.push_openai_usage.ensures.value, it.push.ensures.value, append_assoc)
+    simp (it.extend_from_copies.ensures.value, it.push_name.ensures.value, it.extend_from_copies-2.ensures.value,
+      it.push_number.ensures.value, it.extend_from_copies-3.ensures.value, it.push_quoted_text.ensures.value,
+      it.extend_from_copies-4.ensures.value, it.push_text_reason.ensures.value, it.extend_from_copies-5.ensures.value,
+      it.push_openai_usage.ensures.value, it.push.ensures.value, append_assoc)
 
 pub usage-push_anthropic_usage-returns : goal.usage-push_anthropic_usage-returns-goal
 unfolding anthropic_usage
 usage-push_anthropic_usage-returns it =
-    simp (it.min-reused.ensures.value, it.extend_from_copies.ensures.value, it.push_number.ensures.value, it.extend_from_copies-2.ensures.value, it.push_number-2.ensures.value, it.extend_from_copies-3.ensures.value, it.push_number-3.ensures.value, it.push.ensures.value, append_assoc)
+    simp (it.min-reused.ensures.value, it.extend_from_copies.ensures.value, it.push_number.ensures.value,
+      it.extend_from_copies-2.ensures.value, it.push_number-2.ensures.value, it.extend_from_copies-3.ensures.value,
+      it.push_number-3.ensures.value, it.push.ensures.value, append_assoc)
 
 pub messages-push_stop_field-returns : goal.messages-push_stop_field-returns-goal
 unfolding stop_field

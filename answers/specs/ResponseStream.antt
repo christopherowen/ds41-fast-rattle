@@ -131,7 +131,8 @@ counted name at members =
 
 -- How an event begins, up to its number.
 abbrev pub event_start : (name : List ℕ) (at : ℕ) → List ℕ
-event_start name at = ascii "event: " ++ name ++ (ascii "\ndata: {" ++ listed [ field "type" (quoted name), field "sequence_number" (of_natural at) ])
+event_start name at = ascii "event: " ++ name
+    ++ (ascii "\ndata: {" ++ listed [ field "type" (quoted name), field "sequence_number" (of_natural at) ])
 
 -- The same for an event about a part of an item.
 abbrev pub part_event_start : (name : List ℕ) (at : ℕ) (id : List ℕ) (index : ℕ) → List ℕ
@@ -202,8 +203,8 @@ closing_item status seed index (Item.Said n text) = [
 ]
 closing_item _ _ _ _ = []
 
--- A text that is open is whole when something else begins, or when the answer is over. A call that is open then never got
--- whole, and is dropped.
+-- A text that is open is whole when something else begins, or when the answer is over. A call that is open then never
+-- got whole, and is dropped.
 unfoldable pub closing : (status : List ℕ) → Output → List Told
 closing status output = closing_item status output.seed (length output.items) output.item
 
@@ -309,7 +310,8 @@ abbrev pub is_whole : (whole : Bool) → Item → Bool
 is_whole true (Item.Call _ _ _) = true
 is_whole _ _ = false
 
--- A call that isn't whole makes the answer a broken one. A whole one ends the answer, if the request allows no more than one.
+-- A call that isn't whole makes the answer a broken one. A whole one ends the answer, if the request allows no more
+-- than one.
 unfoldable pub call_over : (whole : Bool) → Output → Output
 call_over whole output = record output {
   sequence = output.sequence + length (call_told output.seed (length output.items) whole output.item);
@@ -348,7 +350,8 @@ about name at response = counted name at [ field "response" response ]
 
 -- Before anything else: that the response is there, and that it is being written.
 abbrev pub begin_events : (at : ℕ) (response : List ℕ) → List Frame
-begin_events at response = [ about (ascii "response.created") at response, about (ascii "response.in_progress") (at + 1) response ]
+begin_events at response =
+    [ about (ascii "response.created") at response, about (ascii "response.in_progress") (at + 1) response ]
 
 -- The last event has the response as it is in the end, and its name says how that is.
 abbrev pub end_event : (status : String) (at : ℕ) (response : List ℕ) → Frame

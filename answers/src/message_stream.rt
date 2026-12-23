@@ -12,8 +12,8 @@ use stops::End;
 
 ghost {
     from Rattle.answers.specs use
-        all_moves, Apart, closing, frame, frames, in_turn, last_moves, message_end, message_start, move_frame, move_frames, moved,
-        moves, thinks
+        all_moves, Apart, closing, frame, frames, in_turn, last_moves, message_end, message_start, move_frame,
+        move_frames, moved, moves, thinks
 };
 ghost { from Rattle.answers.types use message_stream-Kind as KindOf, stream-Delta as DeltaOf };
 ghost { from Rattle.answers.specs.MessageStream use Close, MoreArgs, MoreSaid, MoreThought, Say, Think, Use };
@@ -119,7 +119,8 @@ pub fn push_message_start(out: &mut Vec<u8>, id: u64, prompt: u64, cached: u64)
 {
     out.extend_from_copies(b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":");
     push_name(out, b"msg_ds41_", id);
-    out.extend_from_copies(b",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"DeepSeek-V4.1-Flash-1214\",\"content\":[],\"usage\":");
+    out.extend_from_copies(b",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"DeepSeek-V4.1-Flash-1214\",\
+      \"content\":[],\"usage\":");
     push_anthropic_usage(out, prompt, cached, 0);
     out.extend_from_copies(b"}}\n\n");
 }
@@ -139,8 +140,8 @@ pub fn push_message_end(out: &mut Vec<u8>, end: &End, broken: bool, calls: bool,
 }
 
 impl Blocks {
-    /// `in_turn`: whatever deltas come, the blocks have the numbers 0, 1, 2 and so on. Each begins when the one before it is
-    /// closed, gets only pieces of its own kind, and is closed.
+    /// `in_turn`: whatever deltas come, the blocks have the numbers 0, 1, 2 and so on. Each begins when the one before
+    /// it is closed, gets only pieces of its own kind, and is closed.
     #[total]
     pub fn new() -> Self
         ensures starts { result ≡ record { next = 0; kind = KindOf.Nothing } }

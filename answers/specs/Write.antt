@@ -96,14 +96,15 @@ in_hex (suc left) value (Some digit) later = later (InHex left (value * 16 + dig
 in_hex zero value (Some digit) later =
     cond (is_pair_half (value * 16 + digit)) None (before (encode (value * 16 + digit)) (later Plain))
 
--- Reads a text up to its quote, as RFC 8259 says, and gives the text and what comes after the quote. The one thing it leaves
--- out is a character in two halves, `\ud83d\ude00`. Nothing here writes that.
+-- Reads a text up to its quote, as RFC 8259 says, and gives the text and what comes after the quote. The one thing it
+-- leaves out is a character in two halves, `\ud83d\ude00`. Nothing here writes that.
 abbrev pub read_from : Where → List ℕ → Option (List ℕ × List ℕ)
 read_from _ [] = None
 read_from Plain (c ∷ rest) =
     cond (eqb c b'"') (Some ([], rest)) (cond (eqb c b'\\') (read_from AfterSlash rest)
       (cond (ltb c 32) None (before [ c ] (read_from Plain rest))))
-read_from AfterSlash (c ∷ rest) = cond (eqb c b'u') (read_from (InHex 3 0) rest) (after_slash (meaning c) (read_from Plain rest))
+read_from AfterSlash (c ∷ rest) =
+    cond (eqb c b'u') (read_from (InHex 3 0) rest) (after_slash (meaning c) (read_from Plain rest))
 read_from (InHex left value) (c ∷ rest) = in_hex left value (hex_value c) (λ next. read_from next rest)
 
 abbrev pub read_text : List ℕ → Option (List ℕ × List ℕ)

@@ -6,7 +6,8 @@ use stops::End;
 
 ghost { from Rattle.answers.specs use chat_reason, message_reason, text_reason, word };
 
-/// The `finish_reason` of a chat. `calls` says whether the answer has a whole call, and `broken` whether it has one that isn't.
+/// The `finish_reason` of a chat. `calls` says whether the answer has a whole call, and `broken` whether it has one
+/// that isn't.
 #[total]
 pub fn push_chat_reason(out: &mut Vec<u8>, end: &End, broken: bool, calls: bool)
     ensures { out.new ≡ out.old ++ word (chat_reason end.now broken calls) }

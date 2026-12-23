@@ -1,8 +1,8 @@
 //! What a client is told while the model writes.
 //!
 //! A `Teller` turns the events of `calls` into deltas, and a `Heard` puts the deltas together again, as a client does.
-//! `rehearse` has the promise that ties the two: however the model's text was cut, a client has in the end what the whole
-//! answer has.
+//! `rehearse` has the promise that ties the two: however the model's text was cut, a client has in the end what the
+//! whole answer has.
 
 use crate::tools::Tidy;
 use crate::write::{push_escaped_text, push_quoted_text};
@@ -115,8 +115,8 @@ impl Teller {
         Teller { started: 0, some: false, is_text: false, name: Vec::new(), value: Vec::new() }
     }
 
-    /// What the next events add to the deltas. Deltas of one kind are joined, so a client gets one frame for all that comes in a
-    /// step.
+    /// What the next events add to the deltas. Deltas of one kind are joined, so a client gets one frame for all that
+    /// comes in a step.
     #[total]
     pub fn tell<T: Tidy>(&mut self, events: &[Event], out: &mut Vec<Delta>)
         requires { self.old.started + length events.now < 2 ^ 64 }
@@ -263,8 +263,8 @@ fn end_call(calls: &mut Vec<HeardCall>, at: u64, whole: bool)
     }
 }
 
-/// Tells an answer whose events come in these steps, and hears it. If the events are in order, as those of a `Reader` are, then
-/// the client has the thinking, the text and the whole calls of `gather`, whatever the steps were.
+/// Tells an answer whose events come in these steps, and hears it. If the events are in order, as those of a `Reader`
+/// are, then the client has the thinking, the text and the whole calls of `gather`, whatever the steps were.
 #[total]
 pub fn rehearse<T: Tidy>(steps: &[Vec<Event>]) -> Heard
     requires { length (joined steps.now) < 2 ^ 64 }

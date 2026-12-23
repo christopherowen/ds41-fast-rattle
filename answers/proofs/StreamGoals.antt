@@ -24,8 +24,10 @@ from std.Path use refl
 pub chat_stream-push_chunk-returns : goal.chat_stream-push_chunk-returns-goal
 chat_stream-push_chunk-returns it =
     elim (true_or_not it.args.begun) [
-      | inl is ↦ simp (is, it.push_start.ensures.value, it.extend_from_copies.ensures.value, it.push_role.ensures.value, it.push_change.ensures.value, it.extend_from_copies-2.ensures.value, append_assoc)
-      | inr is ↦ simp (is, it.push_start.ensures.value, it.extend_from_copies.ensures.value, it.push_role.ensures.value, it.push_change.ensures.value, it.extend_from_copies-2.ensures.value, append_assoc)
+      | inl is ↦ simp (is, it.push_start.ensures.value, it.extend_from_copies.ensures.value, it.push_role.ensures.value,
+          it.push_change.ensures.value, it.extend_from_copies-2.ensures.value, append_assoc)
+      | inr is ↦ simp (is, it.push_start.ensures.value, it.extend_from_copies.ensures.value, it.push_role.ensures.value,
+          it.push_change.ensures.value, it.extend_from_copies-2.ensures.value, append_assoc)
     ]
 
 pub chat_stream-impl-Chat-finish-returns-clause-tells : goal.chat_stream-impl-Chat-finish-returns-clause-tells-goal
@@ -226,7 +228,8 @@ chat_stream-push_change-returns it = elim it.match-delta.branch [
   | inr (inr (inr (inr way))) ↦ simp (way.in-Ended.is, way.end-out, append-nil)
 ]
 
-pub message_stream-impl-Blocks-push-returns-clause-tells : goal.message_stream-impl-Blocks-push-returns-clause-tells-goal
+pub message_stream-impl-Blocks-push-returns-clause-tells :
+    goal.message_stream-impl-Blocks-push-returns-clause-tells-goal
 unfolding moves
 message_stream-impl-Blocks-push-returns-clause-tells it = elim it.match-delta.branch [
   | inl way ↦ simp (way.in-Thought.is, way.think.ensures.tells, way.as_slice.ensures.value)

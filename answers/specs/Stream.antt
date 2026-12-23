@@ -20,14 +20,15 @@ from std.Path use ◌≡◌
 abbrev pub key : (some : Bool) (name : List ℕ) → List ℕ
 key some name = cond some [ b',' ] [] ++ (quoted (encode_all name) ++ [ b':' ])
 
--- The open call's number is `started - 1`. Text is told as it comes. Other values are told when they are whole, since only then
--- it is known how to write them.
+-- The open call's number is `started - 1`. Text is told as it comes. Other values are told when they are whole, since
+-- only then it is known how to write them.
 abbrev pub tell : (tidied : List ℕ → List ℕ) → Teller → Event → List Delta × Teller
 tell _ teller (Event.Thought code) = ([ Delta.Thought [ code ] ], teller)
 tell _ teller (Event.Said code) = ([ Delta.Said [ code ] ], teller)
 tell _ teller Event.Nameless = ([], teller)
 tell _ teller (Event.Called name) =
-    ([ Delta.Called teller.started name, Delta.Args teller.started [ b'{' ] ], record teller { started = teller.started + 1; some = false })
+    ([ Delta.Called teller.started name, Delta.Args teller.started [ b'{' ] ],
+        record teller { started = teller.started + 1; some = false })
 tell _ teller (Event.Given name true) =
     ([ Delta.Args (teller.started - 1) (key teller.some name ++ [ b'"' ]) ],
       record teller { is_text = true; name = name; value = [] })
@@ -36,7 +37,8 @@ tell _ teller (Event.Part code) =
     cond teller.is_text ([ Delta.Args (teller.started - 1) (escapes (encode code)) ], teller)
       ([], record teller { value = teller.value ++ [ code ] })
 tell tidied teller Event.Whole =
-    ([ Delta.Args (teller.started - 1) (cond teller.is_text [ b'"' ] (key teller.some teller.name ++ tidied teller.value)) ],
+    ([ Delta.Args (teller.started - 1)
+        (cond teller.is_text [ b'"' ] (key teller.some teller.name ++ tidied teller.value)) ],
       record teller { some = true; name = []; value = [] })
 tell _ teller (Event.Ended true) =
     ([ Delta.Args (teller.started - 1) [ b'}' ], Delta.Ended (teller.started - 1) true ], teller)
@@ -51,7 +53,8 @@ tell_all tidied teller (event ∷ rest) =
 abbrev pub join_two : Delta → Delta → List Delta
 join_two (Delta.Thought one) (Delta.Thought more) = [ Delta.Thought (one ++ more) ]
 join_two (Delta.Said one) (Delta.Said more) = [ Delta.Said (one ++ more) ]
-join_two (Delta.Args at one) (Delta.Args other more) = cond (eqb at other) [ Delta.Args at (one ++ more) ] [ Delta.Args at one, Delta.Args other more ]
+join_two (Delta.Args at one) (Delta.Args other more) =
+    cond (eqb at other) [ Delta.Args at (one ++ more) ] [ Delta.Args at one, Delta.Args other more ]
 join_two one next = [ one, next ]
 
 abbrev pub join : List Delta → Delta → List Delta
@@ -107,7 +110,8 @@ calls_in tidied (call ∷ rest) =
 -- What a client should have in the end. A call that isn't whole is in no whole answer.
 abbrev pub Same : (tidied : List ℕ → List ℕ) → Heard → Answer → Type 0
 Same tidied heard answer =
-    (heard.thought ≡ answer.thought) × (heard.said ≡ answer.said) × (whole_calls heard.calls ≡ calls_in tidied answer.calls)
+    (heard.thought ≡ answer.thought) × (heard.said ≡ answer.said)
+    × (whole_calls heard.calls ≡ calls_in tidied answer.calls)
 
 abbrev pub joined : List (List Event) → List Event
 joined [] = []

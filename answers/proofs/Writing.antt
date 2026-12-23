@@ -3,7 +3,8 @@
 mod Writing where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.answers.specs use
-    InHex, Plain, after_slash, before, escape, escapes, hex_digit, hex_value, in_hex, is_pair_half, laters, meaning, read_from, read_text
+    InHex, Plain, after_slash, before, escape, escapes, hex_digit, hex_value, in_hex, is_pair_half, laters, meaning,
+    read_from, read_text
 from Rattle.core.specs.Numbers.Decimal use digit, digits_within, of_natural
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use ltb
@@ -16,7 +17,8 @@ digits-enough zero zero _ _ _ = refl
 digits-enough zero (suc b) n none _ = grind only (none)
 digits-enough (suc a) zero n _ none = grind only (none)
 digits-enough (suc a) (suc b) n fits also =
-    ap (λ front. cond (ltb n 10) [] front ++ [ digit (n % 10) ]) (digits-enough a b (n / 10) (omega only fits) (omega only also))
+    ap (λ front. cond (ltb n 10) [] front
+        ++ [ digit (n % 10) ]) (digits-enough a b (n / 10) (omega only fits) (omega only also))
 
 pub natural-more : (n : ℕ) → 10 ≤ n → of_natural n ≡ of_natural (n / 10) ++ [ digit (n % 10) ]
 natural-more zero never = absurd (omega only never)
@@ -29,7 +31,8 @@ natural-one (suc n) small = grind only (small)
 pub escapes-append : (one other : List ℕ) → escapes (one ++ other) ≡ escapes one ++ escapes other
 escapes-append [] _ = refl
 escapes-append (c ∷ one) other =
-    ap (λ rest. escape c ++ rest) (escapes-append one other) ∙ sym (append_assoc (escape c) (escapes one) (escapes other))
+    ap (λ rest. escape c ++ rest) (escapes-append one other)
+        ∙ sym (append_assoc (escape c) (escapes one) (escapes other))
 
 hex-back : (value : ℕ) → value < 16 → hex_value (hex_digit value) ≡ Some value
 hex-back value small = grind only small
@@ -54,7 +57,8 @@ digits-plain (suc fuel) n fits =
 pub number-plain : (n : ℕ) → escapes (of_natural n) ≡ of_natural n
 number-plain n = digits-plain n n (omega only)
 
-pub name-plain : (start : List ℕ) (n : ℕ) → escapes start ≡ start → escapes (start ++ of_natural n) ≡ start ++ of_natural n
+pub name-plain : (start : List ℕ) (n : ℕ) → escapes start ≡ start
+    → escapes (start ++ of_natural n) ≡ start ++ of_natural n
 name-plain start n plain = grind only (escapes-append start (of_natural n), plain, number-plain n)
 
 pub two-plain : (start : List ℕ) (n at : ℕ) → escapes start ≡ start

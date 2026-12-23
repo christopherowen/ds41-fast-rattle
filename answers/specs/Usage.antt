@@ -24,8 +24,8 @@ openai_usage counts = object ([
   field "prompt_tokens_details" (object [ field "cached_tokens" (of_natural (reused counts)) ])
 ] ++ thought_field counts.thought)
 
--- Here the part of the prompt that was there isn't counted as input. `input_tokens` and `cache_read_input_tokens` add up to the
--- prompt.
+-- Here the part of the prompt that was there isn't counted as input. `input_tokens` and `cache_read_input_tokens` add
+-- up to the prompt.
 unfoldable pub anthropic_usage : (prompt cached written : ℕ) → List ℕ
 anthropic_usage prompt cached written = object [
   field "input_tokens" (of_natural (prompt - min cached prompt)),

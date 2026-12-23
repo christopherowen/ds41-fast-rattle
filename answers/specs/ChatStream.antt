@@ -105,7 +105,8 @@ text_frames head (c ∷ text) = [ Data (text_chunk head (encode_all (c ∷ text)
 
 abbrev pub usage_frames : Head → (wanted : Bool) → Counts → List Frame
 usage_frames head wanted counts =
-    cond wanted [ Data (object (text_head head ++ [ field "choices" (array []), field "usage" (openai_usage counts) ])) ] []
+    cond wanted [ Data (object (text_head head
+        ++ [ field "choices" (array []), field "usage" (openai_usage counts) ])) ] []
 
 abbrev pub text_end : Head → End → (wanted : Bool) → Counts → List Frame
 text_end head end wanted counts =

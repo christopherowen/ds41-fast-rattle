@@ -77,8 +77,8 @@ all_moves blocks (delta ∷ rest) = moves blocks delta ++ all_moves (moved block
 
 -- ## The order that a client relies on
 
--- Blocks have the numbers 0, 1, 2 and so on. One begins when the one before it is closed, gets only what fits it, and is
--- closed.
+-- Blocks have the numbers 0, 1, 2 and so on. One begins when the one before it is closed, gets only what fits it, and
+-- is closed.
 abbrev pub in_turn : (kind : Kind) (at : ℕ) → List Move → Bool
 in_turn Kind.Nothing _ [] = true
 in_turn Kind.Nothing at (Think new ∷ rest) = eqb new at && in_turn Kind.Thinking at rest
@@ -95,7 +95,8 @@ in_turn _ _ _ = false
 -- ## How that is told
 
 abbrev pub block_start : (at : ℕ) (block : List (List ℕ)) → Frame
-block_start at block = named "content_block_start" [ field "index" (of_natural at), field "content_block" (object block) ]
+block_start at block =
+    named "content_block_start" [ field "index" (of_natural at), field "content_block" (object block) ]
 
 abbrev pub block_delta : (at : ℕ) (delta : List (List ℕ)) → Frame
 block_delta at delta = named "content_block_delta" [ field "index" (of_natural at), field "delta" (object delta) ]
@@ -111,7 +112,8 @@ move_frame id (Use at call name) = block_start at [
 ]
 move_frame _ (MoreThought at text) =
     block_delta at [ field "type" (word "thinking_delta"), field "thinking" (quoted (encode_all text)) ]
-move_frame _ (MoreSaid at text) = block_delta at [ field "type" (word "text_delta"), field "text" (quoted (encode_all text)) ]
+move_frame _ (MoreSaid at text) =
+    block_delta at [ field "type" (word "text_delta"), field "text" (quoted (encode_all text)) ]
 move_frame _ (MoreArgs at json) =
     block_delta at [ field "type" (word "input_json_delta"), field "partial_json" (quoted json) ]
 move_frame _ (Close at) = named "content_block_stop" [ field "index" (of_natural at) ]

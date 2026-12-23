@@ -11,7 +11,8 @@ use stops::End;
 ghost { from RattleGenerated.Prelude use cond };
 ghost {
     from Rattle.answers.specs use
-        blocks_left, laters, listed, message_answer, message_blocks, segment_block, stop_field, text_block, thinking_block, tool_block
+        blocks_left, laters, listed, message_answer, message_blocks, segment_block, stop_field, text_block,
+        thinking_block, tool_block
 };
 
 #[total]
@@ -54,8 +55,8 @@ fn push_comma(out: &mut Vec<u8>, first: bool)
     }
 }
 
-/// Adds the block of a segment, if it has one, with a comma before it unless it is the first one. Says whether the next one is
-/// the first one.
+/// Adds the block of a segment, if it has one, with a comma before it unless it is the first one. Says whether the next
+/// one is the first one.
 #[total]
 fn push_segment<T: Tidy>(out: &mut Vec<u8>, first: bool, id: u64, calls: &[Call], segment: &Segment) -> bool
     ensures {
@@ -115,7 +116,8 @@ pub fn push_answer<T: Tidy>(out: &mut Vec<u8>, id: u64, answer: &Answer, end: &E
 {
     out.extend_from_copies(b"{\"id\":");
     push_name(out, b"msg_ds41_", id);
-    out.extend_from_copies(b",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"DeepSeek-V4.1-Flash-1214\",\"content\":[");
+    out.extend_from_copies(b",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"DeepSeek-V4.1-Flash-1214\",\
+      \"content\":[");
     push_blocks::<T>(out, id, answer);
     out.extend_from_copies(b"],\"stop_reason\":");
     push_message_reason(out, end, answer.broken, has_calls(answer));

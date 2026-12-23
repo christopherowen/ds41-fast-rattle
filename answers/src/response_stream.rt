@@ -1,7 +1,7 @@
 //! `/v1/responses` as a row of items, and the events that tell them: `Output` in `responses.rs`.
 //!
-//! An item is what the model thinks, what it says, or a call. The calls of custom tools are not here: their input has to be read
-//! out of the JSON that the model writes, and the package `json` has the reader for that.
+//! An item is what the model thinks, what it says, or a call. The calls of custom tools are not here: their input has
+//! to be read out of the JSON that the model writes, and the package `json` has the reader for that.
 
 use crate::responses::{push_response, push_status_name, Envelope, Status};
 use crate::stream::Delta;
@@ -11,15 +11,16 @@ use std::vec::Vec;
 
 ghost {
     from Rattle.answers.specs use
-        all_one_line, Apart, array, ascii, Clean, Fits, frame, frames, hex_digit, laters, listed, object, one_line, quoted, response, status_name, word
+        all_one_line, Apart, array, ascii, Clean, Fits, frame, frames, hex_digit, laters, listed, object, one_line,
+        quoted, response, status_name, word
 };
 ghost {
     from Rattle.answers.specs.ResponseStream use
         about, Added, after, AllArgs, AllSaid, AllThought, args_told, beginning_said, begin_events,
-        beginning_thought, begun_said, begun_thought, call_item, call_over, call_told, called, calling, closed, closing, closing_item, Done, done_items,
-        end_event, event_start, hex_within, more_text, MoreArgs,
-        MoreSaid, MoreThought, new_call, new_said, new_thought, numbered, opening_said, opening_thought, PartAdded,
-        part_event_start, PartDone, said_item, said_part, tells_of, thought_item, thought_part, told_frame, with_args, with_said, with_text,
+        beginning_thought, begun_said, begun_thought, call_item, call_over, call_told, called, calling, closed, closing,
+        closing_item, Done, done_items, end_event, event_start, hex_within, more_text, MoreArgs, MoreSaid, MoreThought,
+        new_call, new_said, new_thought, numbered, opening_said, opening_thought, PartAdded, part_event_start, PartDone,
+        said_item, said_part, tells_of, thought_item, thought_part, told_frame, with_args, with_said, with_text,
         with_thought
 };
 ghost { from Rattle.answers.types use response_stream-Item as ItemOf, responses-Status as StatusOf };
@@ -34,7 +35,8 @@ pub enum Item {
     Nothing,
     Thought(u64, Vec<char>),
     Said(u64, Vec<char>),
-    /// The name of the tool, and the arguments so far. The name that the tool's answer must have has the number before this one.
+    /// The name of the tool, and the arguments so far. The name that the tool's answer must have has the number before
+    /// this one.
     Call(u64, Vec<char>, Vec<u8>),
 }
 
@@ -259,7 +261,8 @@ fn push_said_added(out: &mut Vec<u8>, at: u64, id: &[u8], index: u64)
     ensures { out.new ≡ out.old ++ frame (told_frame at (PartAdded id.now index (said_part []))) }
 {
     push_part_start(out, b"response.content_part.added", at, id, index);
-    out.extend_from_copies(b",\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"\",\"annotations\":[],\"logprobs\":[]}}\n\n");
+    out.extend_from_copies(b",\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"\",\
+      \"annotations\":[],\"logprobs\":[]}}\n\n");
 }
 
 #[total]
@@ -359,7 +362,10 @@ fn push_about(out: &mut Vec<u8>, name: &[u8], at: u64, response: &[u8])
 #[total]
 fn close_thought(out: &mut Vec<u8>, at: u64, index: u64, seed: &[u8], n: u64, status: &[u8], text: &[char]) -> Vec<u8>
     requires { at + 2 < 2 ^ 64 }
-    ensures tells { out.new ≡ out.old ++ frames (numbered at (closing_item status.now seed.now index (ItemOf.Thought n text.now))) }
+    ensures tells {
+        out.new ≡ out.old
+          ++ frames (numbered at (closing_item status.now seed.now index (ItemOf.Thought n text.now)))
+    }
     ensures gives { [ result ] ≡ done_items (closing_item status.now seed.now index (ItemOf.Thought n text.now)) }
 {
     let id = name_of(b"rs", seed, n);
@@ -374,7 +380,10 @@ fn close_thought(out: &mut Vec<u8>, at: u64, index: u64, seed: &[u8], n: u64, st
 #[total]
 fn close_said(out: &mut Vec<u8>, at: u64, index: u64, seed: &[u8], n: u64, status: &[u8], text: &[char]) -> Vec<u8>
     requires { at + 2 < 2 ^ 64 }
-    ensures tells { out.new ≡ out.old ++ frames (numbered at (closing_item status.now seed.now index (ItemOf.Said n text.now))) }
+    ensures tells {
+        out.new ≡ out.old
+          ++ frames (numbered at (closing_item status.now seed.now index (ItemOf.Said n text.now)))
+    }
     ensures gives { [ result ] ≡ done_items (closing_item status.now seed.now index (ItemOf.Said n text.now)) }
 {
     let id = name_of(b"msg", seed, n);
@@ -389,7 +398,10 @@ fn close_said(out: &mut Vec<u8>, at: u64, index: u64, seed: &[u8], n: u64, statu
 #[total]
 fn close_call(out: &mut Vec<u8>, at: u64, index: u64, seed: &[u8], n: u64, name: &[char], json: &[u8]) -> Vec<u8>
     requires { at + 1 < 2 ^ 64 }
-    ensures tells { out.new ≡ out.old ++ frames (numbered at (call_told seed.now index true (ItemOf.Call n name.now json.now))) }
+    ensures tells {
+        out.new ≡ out.old
+          ++ frames (numbered at (call_told seed.now index true (ItemOf.Call n name.now json.now)))
+    }
     ensures gives { [ result ] ≡ done_items (call_told seed.now index true (ItemOf.Call n name.now json.now)) }
 {
     let id = name_of(b"fc", seed, n);
@@ -406,14 +418,17 @@ impl Output {
     pub fn new(seed: Vec<u8>, single: bool) -> Self
         ensures {
             result ≡ record {
-              seed = seed; single = single; names = 0; sequence = 0; items = []; item = ItemOf.Nothing; stopped = false; broken = false
+              seed = seed; single = single; names = 0; sequence = 0; items = []; item = ItemOf.Nothing; stopped =
+                  false; broken = false
             }
         }
     {
-        Output { seed, single, names: 0, sequence: 0, items: Vec::new(), item: Item::Nothing, stopped: false, broken: false }
+        Output { seed, single, names: 0, sequence: 0, items: Vec::new(), item: Item::Nothing, stopped: false,
+            broken: false }
     }
 
-    /// `Output::close_text`: tells that the open text is whole, or that it is all there is (`status`). An open call is dropped.
+    /// `Output::close_text`: tells that the open text is whole, or that it is all there is (`status`). An open call is
+    /// dropped.
     #[total]
     pub fn close(&mut self, out: &mut Vec<u8>, status: &[u8])
         requires { self.old.sequence + 3 < 2 ^ 64 }
@@ -596,8 +611,8 @@ impl Output {
         }
     }
 
-    /// `Output::apply`: takes the next delta in, and tells it. `items`: what is told as done is what the answer has in the end.
-    /// Nothing is told after the one call that the request allows, or after a broken one.
+    /// `Output::apply`: takes the next delta in, and tells it. `items`: what is told as done is what the answer has in
+    /// the end. Nothing is told after the one call that the request allows, or after a broken one.
     #[total]
     pub fn push(&mut self, out: &mut Vec<u8>, delta: &Delta)
         requires { self.old.sequence + 6 < 2 ^ 64 }
@@ -637,10 +652,12 @@ impl Output {
         requires { self.old.sequence + 2 < 2 ^ 64 }
         ensures then { self.new ≡ record self.old { sequence = self.old.sequence + 2 } }
         ensures tells {
-            out.new ≡ out.old ++ frames (begin_events self.old.sequence (response envelope.now StatusOf.InProgress 0 [] None))
+            out.new ≡ out.old
+                ++ frames (begin_events self.old.sequence (response envelope.now StatusOf.InProgress 0 [] None))
         }
         ensures apart {
-            Clean envelope.now → Apart (begin_events self.old.sequence (response envelope.now StatusOf.InProgress 0 [] None))
+            Clean envelope.now
+                → Apart (begin_events self.old.sequence (response envelope.now StatusOf.InProgress 0 [] None))
         }
     {
         let mut json = Vec::new();
@@ -650,8 +667,8 @@ impl Output {
         self.sequence += 2;
     }
 
-    /// The last event of `create`, which has the response with all its items. `now` is the time. Before that, `close` has to
-    /// tell that the last item is whole.
+    /// The last event of `create`, which has the response with all its items. `now` is the time. Before that, `close`
+    /// has to tell that the last item is whole.
     #[total]
     pub fn finish(&self, out: &mut Vec<u8>, envelope: &Envelope, status: &Status, now: u64, counts: &Option<Counts>)
         requires { Fits counts.now }

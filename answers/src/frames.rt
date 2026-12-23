@@ -1,7 +1,7 @@
 //! Server-sent events.
 //!
-//! Every function here and in the modules that stream says that a client can take its events apart again (`Apart`): no text that
-//! the model or a client chose can end an event or begin another one.
+//! Every function here and in the modules that stream says that a client can take its events apart again (`Apart`): no
+//! text that the model or a client chose can end an event or begin another one.
 
 use crate::write::push_quoted;
 use std::vec::Vec;
@@ -19,7 +19,8 @@ pub const PING: &[u8] = b"event: ping\ndata: {\"type\":\"ping\"}\n\n";
 pub fn push_head(out: &mut Vec<u8>)
     ensures { out.new ≡ out.old ++ sse_head }
 {
-    out.extend_from_copies(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\n");
+    out.extend_from_copies(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\
+      X-Accel-Buffering: no\r\n");
     out.extend_from_copies(b"Connection: close\r\n\r\n");
 }
 

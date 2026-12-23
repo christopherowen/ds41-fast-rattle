@@ -62,4 +62,5 @@ pub turns : (blocks : Blocks) (deltas : List Delta) → Fine blocks
     → in_turn blocks.kind (here blocks) (all_moves blocks deltas) ≡ true
 turns blocks [] fine = over blocks fine
 turns blocks (delta ∷ rest) fine =
-    step blocks delta (all_moves (moved blocks delta) rest) fine ∙ turns (moved blocks delta) rest (still-fine blocks delta fine)
+    step blocks delta (all_moves (moved blocks delta) rest) fine
+        ∙ turns (moved blocks delta) rest (still-fine blocks delta fine)

@@ -9,8 +9,8 @@ use stops::End;
 
 ghost { from Rattle.answers.specs use text_answer };
 
-/// The body of the answer that `serve_parsed_openai_completions_live` gives if it doesn't stream. If the request wants its prompt
-/// back, `text` begins with that.
+/// The body of the answer that `serve_parsed_openai_completions_live` gives if it doesn't stream. If the request wants
+/// its prompt back, `text` begins with that.
 #[total]
 pub fn push_answer(out: &mut Vec<u8>, head: Head, text: &[char], end: &End, counts: &Counts)
     requires { counts.now.prompt + counts.now.written < 2 ^ 64 }
