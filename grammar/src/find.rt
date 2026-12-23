@@ -4,7 +4,8 @@
 
 ghost {
     from Rattle.grammar.specs use
-        all_there, any_left, find_left, find_name, find_whole, find_word, from_of, goes_on, grow, has_word, same_bytes, whole_name
+        all_there, any_left, find_left, find_name, find_whole, find_word, from_of, goes_on, grow, has_word, same_bytes,
+        whole_name
 };
 
 use super::node::{Name, Node};
@@ -131,7 +132,9 @@ pub fn any_left(nodes: &[Node], names: &[Name], used: Used, room: usize) -> bool
 
 /// The first of the `names` that may be there and that is written like this.
 #[total]
-pub fn find_left(nodes: &[Node], names: &[Name], used: Used, room: usize, like: &[u8], at: usize, byte: u8) -> Option<usize>
+pub fn find_left(
+    nodes: &[Node], names: &[Name], used: Used, room: usize, like: &[u8], at: usize, byte: u8,
+) -> Option<usize>
     requires { room ≤ 12 }
     ensures { result ≡ find_left nodes.now names.now used room like.now at byte }
 {

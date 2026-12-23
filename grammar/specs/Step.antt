@@ -9,8 +9,8 @@ from Rattle.grammar.specs.Search use
 from Rattle.grammar.specs.Texts use is_space
 from Rattle.grammar.types use
     chars-Char as Char, chars-Means as Means, chars-Read as Read, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node,
-    node-Numbers as Numbers, node-Object as Object, node-Texts as Texts, range-Range as Range, range-SoFar as SoFar, state-Like as Like, state-Open as Open, state-Place as Place,
-    state-Stage as Stage, state-State as State, state-Used as Used, state-Word as Word
+    node-Numbers as Numbers, node-Object as Object, node-Texts as Texts, range-Range as Range, range-SoFar as SoFar, state-Like as Like,
+    state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State, state-Used as Used, state-Word as Word
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, length, take

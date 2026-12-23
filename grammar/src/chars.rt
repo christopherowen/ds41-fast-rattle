@@ -7,7 +7,8 @@ ghost { from Rattle.grammar.specs use SmallRead, escaped, hex_digit, lead, step_
 pub enum Char {
     /// Between two characters.
     Between,
-    /// Inside of a character that stands for itself: the bytes that are left, and between which numbers the next one is.
+    /// Inside of a character that stands for itself: the bytes that are left, and between which numbers the next one
+    /// is.
     Raw { left: u8, low: u8, high: u8 },
     /// After a backslash.
     Escape,
@@ -43,7 +44,8 @@ pub struct Lead {
     pub high: u8,
 }
 
-/// `step_str_byte`: reads a byte of a text. Nothing if no character goes on like this. The quote at the end is no part of one.
+/// `step_str_byte`: reads a byte of a text. Nothing if no character goes on like this. The quote at the end is no part
+/// of one.
 #[total]
 pub fn step_char(at: Char, byte: u8) -> Option<Read>
     ensures { result ≡ step_char at byte }
@@ -122,8 +124,8 @@ pub fn step_char(at: Char, byte: u8) -> Option<Read>
     }
 }
 
-/// How many bytes come after the first one of a character that stands for itself, and between which numbers the second one
-/// is: the table of RFC 3629.
+/// How many bytes come after the first one of a character that stands for itself, and between which numbers the second
+/// one is: the table of RFC 3629.
 #[total]
 fn lead(byte: u8) -> Option<Lead>
     ensures { result ≡ lead byte }

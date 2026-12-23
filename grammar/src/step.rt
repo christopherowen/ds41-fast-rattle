@@ -5,9 +5,10 @@
 ghost { from native.List use get_elem? };
 ghost {
     from Rattle.grammar.specs use
-        Begun, Completes, GoodGrammar, Reads, SmallMeans, after_item, after_name, after_number, below, bytes_of, complete, ended, grow_all, is_space, is_whole, letter, more_names, next_count,
-        opens, quote, room_in, spaced, stage_ends, stage_next, start, step, step_after, step_any_name, step_colon, step_list,
-        step_name, step_next, step_number, step_number_in, step_number_of, step_object, step_text, step_text_of, step_value, step_word,
+        Begun, Completes, GoodGrammar, Reads, SmallMeans, after_item, after_name, after_number, below, bytes_of,
+        complete, ended, grow_all, is_space, is_whole, letter, more_names, next_count, opens, quote, room_in, spaced,
+        stage_ends, stage_next, start, step, step_after, step_any_name, step_colon, step_list, step_name, step_next,
+        step_number, step_number_in, step_number_of, step_object, step_text, step_text_of, step_value, step_word,
         word_length
 };
 
@@ -381,8 +382,9 @@ fn step_number(nodes: &[Node], stack: Vec<Open>, fractions: bool, stage: Stage, 
 
 /// In a number that has to be in a range.
 #[total]
-fn step_number_in(nodes: &[Node], stack: Vec<Open>, which: usize, fractions: bool, range: &Range, so_far: SoFar, byte: u8)
-    -> Option<State>
+fn step_number_in(
+    nodes: &[Node], stack: Vec<Open>, which: usize, fractions: bool, range: &Range, so_far: SoFar, byte: u8,
+) -> Option<State>
     ensures { result ≡ step_number_in nodes.now stack which fractions range.now so_far byte }
 {
     let is_whole = range.has(&so_far);
@@ -471,7 +473,9 @@ fn step_object(nodes: &[Node], stack: Vec<Open>, which: usize, object: &Object, 
 
 /// After a comma in an object.
 #[total]
-fn step_next(nodes: &[Node], stack: Vec<Open>, which: usize, object: &Object, used: Used, gap: u8, byte: u8) -> Option<State>
+fn step_next(
+    nodes: &[Node], stack: Vec<Open>, which: usize, object: &Object, used: Used, gap: u8, byte: u8,
+) -> Option<State>
     ensures { result ≡ step_next nodes.now stack which object.now used gap byte }
 {
     if is_space(byte) {
@@ -482,8 +486,9 @@ fn step_next(nodes: &[Node], stack: Vec<Open>, which: usize, object: &Object, us
 
 /// In a name of an object that has no others.
 #[total]
-fn step_name(nodes: &[Node], stack: Vec<Open>, which: usize, names: &[Name], used: Used, like: usize, at: usize, byte: u8)
-    -> Option<State>
+fn step_name(
+    nodes: &[Node], stack: Vec<Open>, which: usize, names: &[Name], used: Used, like: usize, at: usize, byte: u8,
+) -> Option<State>
     ensures { result ≡ step_name nodes.now stack which names.now used like at byte }
 {
     if like >= names.len() {
@@ -533,8 +538,10 @@ fn grow_all(names: &[Name], like: Option<Like>, means: Means) -> Option<Like>
 
 /// In a name of an object that may have others.
 #[total]
-fn step_any_name(nodes: &[Node], stack: Vec<Open>, which: usize, object: &Object, used: Used, char: Char, like: Option<Like>, byte: u8)
-    -> Option<State>
+fn step_any_name(
+    nodes: &[Node], stack: Vec<Open>, which: usize, object: &Object, used: Used, char: Char, like: Option<Like>,
+    byte: u8,
+) -> Option<State>
     ensures { result ≡ step_any_name nodes.now stack which object.now used char like byte }
 {
     if let Char::Between = char {
@@ -694,7 +701,9 @@ impl Grammar {
                     return None;
                 }
                 match &nodes[which].number {
-                    Numbers::Within { fractions, range } => step_number_in(nodes, stack, which, *fractions, range, so_far, byte),
+                    Numbers::Within { fractions, range } => {
+                        step_number_in(nodes, stack, which, *fractions, range, so_far, byte)
+                    }
                     _ => None,
                 }
             }

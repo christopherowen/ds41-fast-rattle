@@ -12,13 +12,14 @@ from Rattle.grammar.specs.Lemmas.States use
 from Rattle.grammar.specs.Lemmas.Through use both, gap, later, later-of, member, swapped, value
 from Rattle.grammar.specs.Lemmas.Words use first-byte, found-word, no-word, rests-byte
 from Rattle.grammar.specs use
-    AfterNumber, AtMost, Begins, Byte, Gap, GoodList, GoodNodes, GoodNumbers, GoodObject, GoodTexts, ended, InList, InObject, Lang, ListOf, Member, Members, NumberOf, ObjectOf, OneOf, Plain,
-    Signed, TextOf, Value, Values, Word as WordOf, all_of_number, at, at_place, below, find_word, from_of, in_number_of, is_digit, look,
-    next_count, of_number, opens, opens_list, opens_number, opens_object, opens_text, opens_word, step_list, step_value, unused, is_space,
-    room_in, found_in, in_number_in, is_in, is_number, longer, no_number, read_on, step_range
+    AfterNumber, AtMost, Begins, Byte, Gap, GoodList, GoodNodes, GoodNumbers, GoodObject, GoodTexts, ended, InList, InObject, Lang, ListOf, Member,
+    Members, NumberOf, ObjectOf, OneOf, Plain, Signed, TextOf, Value, Values, Word as WordOf, all_of_number, at, at_place, below, find_word, from_of,
+    in_number_of, is_digit, look, next_count, of_number, opens, opens_list, opens_number, opens_object, opens_text, opens_word, step_list, step_value,
+    unused, is_space, room_in, found_in, in_number_in, is_in, is_number, longer, no_number, read_on, step_range
 from Rattle.grammar.types use
     chars-Char as Char, node-List as Items, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts,
-    range-Range as Range, range-SoFar as SoFar, state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State, state-Used as Used, state-Word as Word
+    range-Range as Range, range-SoFar as SoFar, state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State,
+    state-Used as Used, state-Word as Word
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, length, length-append, length-reverse, take

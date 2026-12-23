@@ -2,7 +2,8 @@
 
 ghost {
     from Rattle.schema.specs use
-        FineNumber, after_digits, all_zero, digits_of, is_whole, natural_of, open_fraction, open_power, power_of, read_number, size_of, zeros_at_end
+        FineNumber, after_digits, all_zero, digits_of, is_whole, natural_of, open_fraction, open_power, power_of,
+        read_number, size_of, zeros_at_end
 };
 ghost { from Rattle.core.specs.Numbers.Decimal use value_after };
 
@@ -13,7 +14,8 @@ const MOST_POWER: usize = 1_000_000;
 /// The first number that a `u64` can't have.
 const TOO_LARGE: u128 = 18_446_744_073_709_551_616;
 
-/// `DecNum`. It is the number of all `digits`, times ten to the power of `above`, over ten to the power of `part` and `below`.
+/// `DecNum`. It is the number of all `digits`, times ten to the power of `above`, over ten to the power of `part` and
+/// `below`.
 #[derive(Drop)]
 pub struct Number {
     pub negative: bool,

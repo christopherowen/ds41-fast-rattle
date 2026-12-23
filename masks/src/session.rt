@@ -84,8 +84,8 @@ impl Session {
         Advance::Continue(Session { grammar, until, state: Some(next) })
     }
 
-    /// The row for the next token, and one more for each draft. The rows end where a draft may not come, where it ends the
-    /// answer, and where nothing may come after it. There are no rows at all if nothing may come now.
+    /// The row for the next token, and one more for each draft. The rows end where a draft may not come, where it ends
+    /// the answer, and where nothing may come after it. There are no rows at all if nothing may come now.
     #[total]
     pub fn rows(&self, vocabulary: &Vocabulary, drafts: &[u32], width: usize) -> Option<Rows>
         ensures { RowsAre vocabulary.now.words vocabulary.now.end self.now drafts.now width result }
@@ -161,8 +161,8 @@ fn copy(state: &Option<State>) -> Option<State>
     }
 }
 
-/// Whether nothing may come any more. That is so after an object, a list, a text or a word, and not after a number, which may
-/// still go on.
+/// Whether nothing may come any more. That is so after an object, a list, a text or a word, and not after a number,
+/// which may still go on.
 #[total]
 fn is_over(state: &State) -> bool
     ensures { result ≡ is_over state.now }

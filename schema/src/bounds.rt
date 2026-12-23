@@ -5,7 +5,8 @@ ghost {
 };
 ghost {
     from Rattle.schema.specs use
-        FineLimits, FineNumber, InLimits, edge_of, floor_of, higher, is_less, is_open, is_smaller, less_digits, lower, range_of, strip, within
+        FineLimits, FineNumber, InLimits, edge_of, floor_of, higher, is_less, is_open, is_smaller, less_digits, lower,
+        range_of, strip, within
 };
 ghost { from Rattle.core.specs.Numbers.Decimal use value_after };
 ghost { from native.List use length };
@@ -101,8 +102,8 @@ fn add_zeros(digits: Vec<u8>, count: usize) -> Vec<u8>
     all
 }
 
-/// The first 94 digits of an edge: the number without its minus, 10 ^ 46 times, without what comes after the point then. Also
-/// whether nothing did. There is no such text if the number is too large.
+/// The first 94 digits of an edge: the number without its minus, 10 ^ 46 times, without what comes after the point
+/// then. Also whether nothing did. There is no such text if the number is too large.
 #[total]
 fn floor_of(limit: &Number) -> Option<(Vec<u8>, bool)>
     ensures { result ≡ floor_of limit.now }
@@ -129,8 +130,8 @@ fn floor_of(limit: &Number) -> Option<(Vec<u8>, bool)>
     Some((add_zeros(edge, zeros), is_exact))
 }
 
-/// The edge above which the numbers without a minus are at least `limit`, or more than `limit` if `past`. The limit counts with
-/// its other sign if `turned`.
+/// The edge above which the numbers without a minus are at least `limit`, or more than `limit` if `past`. The limit
+/// counts with its other sign if `turned`.
 #[total]
 fn edge_of(limit: &Number, turned: bool, past: bool) -> Vec<u8>
     ensures { result ≡ edge_of limit.now turned past }
@@ -227,7 +228,8 @@ impl Limits {
         ensures { result ≡ range_of self.now }
         ensures good { FineLimits self.now → GoodSpan result.below × GoodSpan result.above }
         ensures right {
-            (fractions : _) (word : _) → FineLimits self.now → InRange fractions result word ↔ InLimits fractions self.now word
+            (fractions : _) (word : _) → FineLimits self.now
+            → InRange fractions result word ↔ InLimits fractions self.now word
         }
     {
         let from = higher(add_zeros(Vec::new(), EDGE), &self.maximum, true, false);

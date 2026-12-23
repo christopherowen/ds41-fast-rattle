@@ -5,8 +5,8 @@ from Rattle.core.specs.Numbers.Decimal use value_after
 from Rattle.grammar.specs.Lemmas.Cells use span-in, span-out
 from Rattle.grammar.specs.Lemmas.Digits use only-both, only-parts
 from Rattle.grammar.specs.Ranges use
-    GoodSpan, IsIn, RightNumber, digits_in, digits_only, goes_in, longer, in_span, is_digit, is_in, is_in_span, is_none_of, is_number, no_number, part_of,
-    reaches, reaches_with, read_on, room_after, room_of, size_of, some_digit, some_length, span_for, step_range, used_bytes, zero_alone
+    GoodSpan, IsIn, RightNumber, digits_in, digits_only, goes_in, longer, in_span, is_digit, is_in, is_in_span, is_none_of, is_number, no_number,
+    part_of, reaches, reaches_with, read_on, room_after, room_of, size_of, some_digit, some_length, span_for, step_range, used_bytes, zero_alone
 from Rattle.grammar.specs.Good use of_number
 from Rattle.grammar.types use range-Range as Range, range-SoFar as SoFar, range-Span as Span
 from RattleGenerated.Prelude use leb

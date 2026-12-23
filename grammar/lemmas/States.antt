@@ -9,9 +9,9 @@ from Rattle.grammar.specs use
     Member, Members, Named, Never, Pair, Power, Value, Values, Whole, Signed, at, below, ended, has, letter, look, room_in, skip, spaced,
     unused, with, word_length, is_space, RightNumber, read_on
 from Rattle.grammar.types use
-    chars-Char as Char, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object,
-    node-Texts as Texts, range-Range as Range, range-SoFar as SoFar, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State,
-    state-Used as Used, state-Word as Word
+    chars-Char as Char, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts,
+    range-Range as Range, range-SoFar as SoFar, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage,
+    state-State as State, state-Used as Used, state-Word as Word
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, length, take

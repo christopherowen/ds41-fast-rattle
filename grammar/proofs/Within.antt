@@ -4,11 +4,12 @@ mod Within {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.grammar.crate.needs {𝓁} as goal
 from Rattle.grammar.specs use
-    cell, cells, digits_in, falls, goes_in, hits, if_goes_in, in_span, is_in, is_none_of, is_number, longer, or_else, reaches, reaches_with, rises, room_after,
-    room_of, some_digit, some_length, span_for, used_bytes, zero_alone
+    cell, cells, digits_in, falls, goes_in, hits, if_goes_in, in_span, is_in, is_none_of, is_number, longer, or_else, reaches, reaches_with, rises,
+    room_after, room_of, some_digit, some_length, span_for, used_bytes, zero_alone
 from Rattle.grammar.specs.Lemmas.Edges use
-    after-cell, any-empty, any-far, any-near, any-same, cell-past, falls-after, falls-differs, falls-same, hits-after, hits-none, hits-short, hits-short',
-    hits-some, known_cell, known-between, known-first, known-high, known-last, known-low, known-same, rises-after, rises-differs, rises-same
+    after-cell, any-empty, any-far, any-near, any-same, cell-past, falls-after, falls-differs, falls-same, hits-after, hits-none, hits-short,
+    hits-short', hits-some, known_cell, known-between, known-first, known-high, known-last, known-low, known-same, rises-after, rises-differs,
+    rises-same
 from Rattle.grammar.types use range-Range as Range, range-SoFar as SoFar, range-Span as Span
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb

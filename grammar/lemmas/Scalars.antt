@@ -9,14 +9,15 @@ from Rattle.grammar.specs.Lemmas.States use
 from Rattle.grammar.specs.Lemmas.Through use character, later-of, letters, swapped-of
 from Rattle.grammar.specs.Lemmas.Words use found-word, has-word, no-word, not-whole, rests-byte, take-all, whole-word
 from Rattle.grammar.specs use
-    AfterNumber, Apart, AtMost, Begins, Byte, Character, Digits, Digits1, End, Gap, GoodNodes, GoodTexts, InList, InObject, Lang, Letters, MayFraction,
-    MayPower, Power, Signed, Whole, after_number, all_of_number, at, below, bytes_of, ended, find_word, found_number, has_word, in_stage, in_text, in_text_of, is_digit,
-    is_e, letter, look, next_count, of_number, skip, stage_ends, stage_next, step_char, step_number, step_number_of, step_text,
-    step_text_of, step_word, word_length, is_space, RightNumber, found_in, goes_in, if_goes_in, is_in, longer, read_on, step_number_in, step_range
+    AfterNumber, Apart, AtMost, Begins, Byte, Character, Digits, Digits1, End, Gap, GoodNodes, GoodTexts, InList, InObject, Lang, Letters,
+    MayFraction, MayPower, Power, Signed, Whole, after_number, all_of_number, at, below, bytes_of, ended, find_word, found_number, has_word, in_stage,
+    in_text, in_text_of, is_digit, is_e, letter, look, next_count, of_number, skip, stage_ends, stage_next, step_char, step_number, step_number_of,
+    step_text, step_text_of, step_word, word_length, is_space, RightNumber, found_in, goes_in, if_goes_in, is_in, longer, read_on, step_number_in,
+    step_range
 from Rattle.grammar.types use
-    chars-Char as Char, chars-Read as Read, node-List as Items, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts,
-    range-Range as Range, range-SoFar as SoFar, state-Open as Open,
-    state-Place as Place, state-Stage as Stage, state-State as State, state-Word as Word
+    chars-Char as Char, chars-Read as Read, node-List as Items, node-Node as Node, node-Numbers as Numbers, node-Object as Object,
+    node-Texts as Texts, range-Range as Range, range-SoFar as SoFar, state-Open as Open, state-Place as Place, state-Stage as Stage,
+    state-State as State, state-Word as Word
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, length, take

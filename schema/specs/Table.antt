@@ -2,7 +2,8 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.grammar.specs use GoodNode, from_of, look, names_from, node_from
-from Rattle.grammar.types use node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts
+from Rattle.grammar.types use
+    node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts
 from Rattle.schema.specs.Tree use any_plain
 from Rattle.schema.specs.Words use written
 from Rattle.schema.types use

@@ -4,7 +4,9 @@ use Rattle.schema.crate.given as given
 use Rattle.schema.specs as specs
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Numbers.Decimal use value_after
-from Rattle.schema.types use json-Entry as Entry, json-Entry-list-back, json-Json as Json, read-Kept as Kept, read-Types as Types, read-Words as Words, tree-Property as Property, tree-Property-list-back, tree-Schema as Schema
+from Rattle.schema.types use
+    json-Entry as Entry, json-Entry-list-back, json-Json as Json, read-Kept as Kept, read-Types as Types, read-Words as Words,
+    tree-Property as Property, tree-Property-list-back, tree-Schema as Schema
 from Rattle.grammar.types use node-Node as Node
 from Rattle.grammar.specs use names_from, reps
 from RattleOwnership.References use MutValue, RefValue

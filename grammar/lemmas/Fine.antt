@@ -11,11 +11,12 @@ from Rattle.grammar.specs.Lemmas.Reading use
     after-means, colon-means, next-means, object-means
 from Rattle.grammar.specs.Lemmas.Scalars use also, number-in-means, number-means, number-of-means, text-means, text-of-means, word-means
 from Rattle.grammar.specs.Lemmas.States use AnyNameRests, Goes, Held, Means, MeansOf, More, WithOthers
-from Rattle.grammar.specs use AtMost, GoodNames, GoodNodes, GoodNumbers, GoodObject, GoodTexts, any_left, from_of, goes_in, has, look, names_from, step, step_at, word_length
+from Rattle.grammar.specs use
+    AtMost, GoodNames, GoodNodes, GoodNumbers, GoodObject, GoodTexts, any_left, from_of, goes_in, has, look, names_from, step, step_at, word_length
 from Rattle.grammar.types use
-    chars-Char as Char, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object,
-    node-Texts as Texts, range-Range as Range, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State,
-    state-Used as Used, state-Word as Word
+    chars-Char as Char, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers,
+    node-Object as Object, node-Texts as Texts, range-Range as Range, state-Like as Like, state-Open as Open, state-Place as Place,
+    state-Stage as Stage, state-State as State, state-Used as Used, state-Word as Word
 from native.Bool use eqb, ltb
 from native.List use get_elem?, length, length-reverse, take
 from std.Bool use Bool, cond, false, true

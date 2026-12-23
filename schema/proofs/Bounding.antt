@@ -6,8 +6,8 @@ use Rattle.schema.crate.needs {𝓁} as goal
 from Rattle.grammar.specs use GoodSpan, InRange, some_number
 from Rattle.grammar.types use node-Numbers as Numbers, node-Texts as Texts, range-Range as Range
 from Rattle.schema.specs use
-    InLimits, ascii, at_most, count_in, find, free_numbers, is_empty, is_open, is_smaller, is_there, less_digits, limits_in, made, names_part, numbers_of, open_in,
-    or_zero, plain_of, range_of, read_number, strip, texts_of, types_or_all, words_in
+    InLimits, ascii, at_most, count_in, find, free_numbers, is_empty, is_open, is_smaller, is_there, less_digits, limits_in, made, names_part,
+    numbers_of, open_in, or_zero, plain_of, range_of, read_number, strip, texts_of, types_or_all, words_in
 from Rattle.schema.specs.Lemmas.Bounds use places-decide, range-good, range-right, zero-decides
 from Rattle.schema.specs.Lemmas.Limits use limits-fine, read-fine
 from Rattle.schema.types use read-Words as Words

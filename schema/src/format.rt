@@ -3,7 +3,8 @@
 ghost { from Rattle.grammar.specs use Accepts, GoodGrammar };
 ghost {
     from Rattle.schema.specs use
-        Allows, NoFormat, any_object, chat_format, fields_fine, find_last, inline_format, is_flag, is_null, is_words, may_have, only, text_of, wrapped
+        Allows, NoFormat, any_object, chat_format, fields_fine, find_last, inline_format, is_flag, is_null, is_words,
+        may_have, only, text_of, wrapped
 };
 
 use crate::compile::compile;
@@ -75,7 +76,11 @@ fn only(entries: &[Entry], with_schema: bool) -> bool
 fn may_have(inline: bool, key: &[u8]) -> bool
     ensures { result ≡ may_have inline key.now }
 {
-    is(key, b"name") || is(key, b"schema") || is(key, b"strict") || is(key, b"description") || (inline && is(key, b"type"))
+    is(key, b"name")
+        || is(key, b"schema")
+        || is(key, b"strict")
+        || is(key, b"description")
+        || (inline && is(key, b"type"))
 }
 
 #[total]
@@ -130,7 +135,8 @@ pub fn for_chat(format: &Json) -> Option<Option<Grammar>>
     ensures text { result ≡ Some None ↔ chat_format format.now ≡ Some None }
     ensures right {
         (g : _) → result ≡ Some (Some g)
-            → GoodGrammar g × (schema : _) × (chat_format format.now ≡ Some (Some schema)) × ((text : _) → Accepts g text ↔ Allows schema text)
+            → GoodGrammar g × (schema : _) × (chat_format format.now ≡ Some (Some schema))
+              × ((text : _) → Accepts g text ↔ Allows schema text)
     }
 {
     let Json::Obj(entries) = format else { return None };
@@ -156,7 +162,8 @@ pub fn for_response(format: &Json) -> Option<Option<Grammar>>
     ensures text { result ≡ Some None ↔ inline_format format.now ≡ Some None }
     ensures right {
         (g : _) → result ≡ Some (Some g)
-            → GoodGrammar g × (schema : _) × (inline_format format.now ≡ Some (Some schema)) × ((text : _) → Accepts g text ↔ Allows schema text)
+            → GoodGrammar g × (schema : _) × (inline_format format.now ≡ Some (Some schema))
+              × ((text : _) → Accepts g text ↔ Allows schema text)
     }
 {
     let Json::Obj(entries) = format else { return None };

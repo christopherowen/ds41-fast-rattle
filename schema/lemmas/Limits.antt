@@ -5,8 +5,8 @@ from Rattle.grammar.specs use digits_only, is_digit
 from Rattle.grammar.specs.Lemmas.Digits use only-both
 from Rattle.schema.specs.Bounds use FineLimit, FineLimits, FineNumber
 from Rattle.schema.specs.Numbers use
-    after_digits, all_zero, digits_of, is_empty, is_front, later, number_with, open_fraction, open_power, power_of, read_number, read_part, read_power,
-    read_size, starts_with
+    after_digits, all_zero, digits_of, is_empty, is_front, later, number_with, open_fraction, open_power, power_of, read_number, read_part,
+    read_power, read_size, starts_with
 from Rattle.schema.specs.Read use and_then, find, limit_in, limits_in, limit_of
 from Rattle.schema.specs.Words use ascii
 from Rattle.schema.types use bounds-Limits as Limits, json-Entry as Entry, json-Json as Json, number-Number as Number

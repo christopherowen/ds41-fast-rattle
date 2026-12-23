@@ -99,8 +99,8 @@ impl Staged {
         words
     }
 
-    /// `packed_wire_bytes` and `pack_wire_payload`. There is no message if there are no rows or too many, or if one of them is
-    /// too long or too short.
+    /// `packed_wire_bytes` and `pack_wire_payload`. There is no message if there are no rows or too many, or if one of
+    /// them is too long or too short.
     #[total]
     pub fn message(&self) -> Option<Message>
         ensures { result ≡ cond (staged_fits self.now) (Some (message self.now)) None }

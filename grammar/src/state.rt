@@ -128,7 +128,9 @@ impl Place {
             Place::Value { which } => Place::Value { which: *which },
             Place::After => Place::After,
             Place::Word { word, at } => Place::Word { word: *word, at: *at },
-            Place::Text { least, most, count, char } => Place::Text { least: *least, most: *most, count: *count, char: *char },
+            Place::Text { least, most, count, char } => {
+                Place::Text { least: *least, most: *most, count: *count, char: *char }
+            }
             Place::TextOf { which, like, at } => Place::TextOf { which: *which, like: *like, at: *at },
             Place::Number { fractions, stage } => Place::Number { fractions: *fractions, stage: *stage },
             Place::NumberOf { which, like, at } => Place::NumberOf { which: *which, like: *like, at: *at },

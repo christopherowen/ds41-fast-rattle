@@ -1,12 +1,12 @@
 //! Numbers in a range.
 //!
-//! Like in the original they have no power, and at most 48 bytes. So at most 48 digits stand before the dot and at most 46
-//! after it, and an edge with 48 digits before the dot and 47 after it is as good as one with more.
+//! Like in the original they have no power, and at most 48 bytes. So at most 48 digits stand before the dot and at most
+//! 46 after it, and an edge with 48 digits before the dot and 47 after it is as good as one with more.
 
 ghost {
     from Rattle.grammar.specs use
-        cell, cells, digits_in, falls, goes_in, longer, hits, in_span, is_in, is_number, no_number, reaches, rises, room_after, room_of, some_digit, some_length,
-        some_number, span_for, step_range, zero_alone
+        cell, cells, digits_in, falls, goes_in, longer, hits, in_span, is_in, is_number, no_number, reaches, rises,
+        room_after, room_of, some_digit, some_length, some_number, span_for, step_range, zero_alone
 };
 ghost { from native.List use drop, length };
 
@@ -90,7 +90,11 @@ impl SoFar {
             return if minus || !front.is_empty() { None } else { Some(SoFar { minus: true, front, part: None }) };
         }
         if byte == b'.' {
-            return if fractions && !front.is_empty() { Some(SoFar { minus, front, part: Some(Vec::new()) }) } else { None };
+            return if fractions && !front.is_empty() {
+                Some(SoFar { minus, front, part: Some(Vec::new()) })
+            } else {
+                None
+            };
         }
         if byte < b'0' || b'9' < byte || zero_alone(front.as_slice()) {
             return None;
@@ -151,8 +155,8 @@ fn zero_alone(front: &[u8]) -> bool
 
 // ---- Texts of digits
 //
-// These functions look at all texts of 95 digits that begin with `zeros` zeros, go on with `digits` and then with `free`
-// digits, and end with zeros. All of them are numbers that are 10 ^ 47 times as large.
+// These functions look at all texts of 95 digits that begin with `zeros` zeros, go on with `digits` and then with
+// `free` digits, and end with zeros. All of them are numbers that are 10 ^ 47 times as large.
 
 /// The digit at this place, or nothing if it may be any.
 #[total]
@@ -267,8 +271,8 @@ fn zeros_before(digits: usize) -> usize
     if digits < LONGEST { LONGEST - digits } else { 0 }
 }
 
-/// Whether a number that begins with these digits, and doesn't have its dot yet, can end in `span`. The zero alone is none
-/// of them.
+/// Whether a number that begins with these digits, and doesn't have its dot yet, can end in `span`. The zero alone is
+/// none of them.
 #[total]
 fn some_length(fractions: bool, span: &Span, digits: &[u8], left: usize) -> bool
     requires { (length digits.now ≤ 48) × (left ≤ 48) }

@@ -1,7 +1,7 @@
 //! Goes through the tokens and finds those that may come next.
 //!
-//! Tokens that begin alike are next to each other. So what the last token's bytes led to is kept, and the next one goes on
-//! from what they share. The original has a trie for that.
+//! Tokens that begin alike are next to each other. So what the last token's bytes led to is kept, and the next one goes
+//! on from what they share. The original has a trie for that.
 
 ghost { from Rattle.masks.specs use Going, GoodOrder, can_read, common, followers, found, trail, word_of };
 
@@ -32,12 +32,15 @@ impl Walk {
     #[total]
     pub fn next(&mut self, grammar: &Grammar, words: &[Vec<u8>], order: &[Entry]) -> Option<usize>
         ensures {
-            (state : _) (end : _) → GoodOrder words.now end order.now → Going grammar.now state words.now order.now self.old
+            (state : _) (end : _) → GoodOrder words.now end order.now
+            → Going grammar.now state words.now order.now self.old
             → Going grammar.now state words.now order.now self.new
               × (followers grammar.now state words.now (drop self.old.at order.now)
                 ≡ found result (followers grammar.now state words.now (drop self.new.at order.now)))
         }
-        ensures further { (token : ℕ) → result ≡ Some token → (self.old.at < self.new.at) × (self.new.at ≤ length order.now) }
+        ensures further {
+            (token : ℕ) → result ≡ Some token → (self.old.at < self.new.at) × (self.new.at ≤ length order.now)
+        }
     {
         while self.at < order.len() {
             let entry = order[self.at];

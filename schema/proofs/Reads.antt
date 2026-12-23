@@ -10,8 +10,8 @@ from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.schema.crate.proofs.Drops use entry-smaller
 from Rattle.schema.specs use
-    allowed, and_then, ascii, each, find, first_property, has_key, is_there, items_in, joined, keys_fine, made, made_with, may_nest, name_fine, names_fine,
-    note_fine, properties, properties_in, read, require_at, size, size_entries, size_entry, types_in
+    allowed, and_then, ascii, each, find, first_property, has_key, is_there, items_in, joined, keys_fine, made, made_with, may_nest, name_fine,
+    names_fine, note_fine, properties, properties_in, read, require_at, size, size_entries, size_entry, types_in
 from Rattle.schema.specs.Lemmas.Numbers use take-one
 from Rattle.schema.types use
     json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-back, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view,

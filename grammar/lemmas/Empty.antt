@@ -5,9 +5,9 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.grammar.specs.Lemmas.Search use nowhere
 from Rattle.grammar.specs.Lemmas.Through use Through, begins, both, byte, gap, letters, value
 from Rattle.grammar.specs use
-    AfterNumber, Begins, Byte, Gap, GoodList, GoodNodes, GoodObject, InList, InObject, Lang, Letters, ListOf, Member, Members, Named, NumberOf, ObjectOf, Pair,
-    Plain, TextOf, Value, Values, Word, all_there, any_left, below, better, bit, first_of, from_of, has, has_number, has_text, is_left,
-    is_missing, is_plain, is_some, list_from, look, names_from, node_from, object_from, unused, with, worse
+    AfterNumber, Begins, Byte, Gap, GoodList, GoodNodes, GoodObject, InList, InObject, Lang, Letters, ListOf, Member, Members, Named, NumberOf,
+    ObjectOf, Pair, Plain, TextOf, Value, Values, Word, all_there, any_left, below, better, bit, first_of, from_of, has, has_number, has_text,
+    is_left, is_missing, is_plain, is_some, list_from, look, names_from, node_from, object_from, unused, with, worse
 from Rattle.grammar.types use
     node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts,
     state-Used as Used

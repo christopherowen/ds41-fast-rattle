@@ -29,7 +29,10 @@ pub fn allows(row: &[u32], token: usize) -> bool
 pub(crate) fn allow(row: &mut [u32], token: usize) -> bool
     ensures { result ≡ inside (length row.old) token }
     ensures length { length row.new ≡ length row.old }
-    ensures adds { (other : ℕ) → allows row.new other ≡ (allows row.old other || (inside (length row.old) other && eqb other token)) }
+    ensures adds {
+        (other : ℕ)
+            → allows row.new other ≡ (allows row.old other || (inside (length row.old) other && eqb other token))
+    }
 {
     let at = token / 32;
     if at >= row.len() {

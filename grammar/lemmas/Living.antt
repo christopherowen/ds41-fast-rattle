@@ -9,7 +9,8 @@ from Rattle.grammar.specs.Lemmas.Opening use some-word
 from Rattle.grammar.specs.Lemmas.Ranges use FineSoFar, GoodRange, goes-in-right
 from Rattle.grammar.specs.Lemmas.Search use found, nowhere
 from Rattle.grammar.specs.Lemmas.States use
-    After, AfterLetters, AnyLetters, AnyNameRests, At, NameRests, WithOthers, typed_like, AtStage, Held, Means, MeansOf, More, MoreValues, Rest, Rests, RestsIn, letters_of, takes_spaces
+    After, AfterLetters, AnyLetters, AnyNameRests, At, NameRests, WithOthers, typed_like, AtStage, Held, Means, MeansOf, More, MoreValues, Rest,
+    Rests, RestsIn, letters_of, takes_spaces
 from Rattle.grammar.specs.Lemmas.Through use letters, mapped-of
 from Rattle.grammar.specs.Lemmas.Words use is-some
 from Rattle.grammar.specs use
@@ -19,8 +20,8 @@ from Rattle.grammar.specs use
     is_left, is_missing, is_plain, is_some, list_from, look, names_from, object_from, skip, unused, with, goes_in, no_number
 from Rattle.grammar.types use
     chars-Char as Char, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers,
-    node-Object as Object, node-Texts as Texts, range-Range as Range, range-SoFar as SoFar, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage,
-    state-State as State, state-Used as Used, state-Word as Word
+    node-Object as Object, node-Texts as Texts, range-Range as Range, range-SoFar as SoFar, state-Like as Like, state-Open as Open,
+    state-Place as Place, state-Stage as Stage, state-State as State, state-Used as Used, state-Word as Word
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, length, length-append, length-reverse, take

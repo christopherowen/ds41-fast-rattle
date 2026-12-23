@@ -4,10 +4,10 @@
 
 ghost {
     from Rattle.schema.specs use
-        FineLimits, about_list, about_number, about_object, about_text, add_type, allowed, among, at_most, count_in, find, fits_length, free_numbers,
-        has_key, is_note, keys_fine, limit_in, limits_in, made, may_nest,
-        name_fine, names_fine, names_part, need, note_fine, open_in, place_of, plain_of, properties, read, required_in, take_word, types_in,
-        types_of, words_in
+        FineLimits, about_list, about_number, about_object, about_text, add_type, allowed, among, at_most, count_in,
+        find, fits_length, free_numbers, has_key, is_note, keys_fine, limit_in, limits_in, made, may_nest, name_fine,
+        names_fine, names_part, need, note_fine, open_in, place_of, plain_of, properties, read, required_in, take_word,
+        types_in, types_of, words_in
 };
 ghost { from native.List use length };
 
@@ -218,7 +218,10 @@ fn keys_fine(types: &Option<Types>, entries: &[Entry]) -> bool
     let mut at = 0;
     while at < entries.len() {
         let entry = &entries[at];
-        if !allowed(types, &entry.key) || !note_fine(&entry.key, &entry.value) || has_key(entries.split_at(at).0, &entry.key) {
+        if !allowed(types, &entry.key)
+            || !note_fine(&entry.key, &entry.value)
+            || has_key(entries.split_at(at).0, &entry.key)
+        {
             return false;
         }
         at += 1;

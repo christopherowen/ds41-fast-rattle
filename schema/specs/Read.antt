@@ -12,8 +12,8 @@ from Rattle.schema.specs.Bounds use is_open, range_of, within
 from Rattle.schema.specs.Numbers use is_empty, is_whole, natural_of, read_number
 from Rattle.schema.specs.Words use ascii, characters, written
 from Rattle.schema.types use
-    bounds-Limits as Limits, json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view, json-Json as Json,
-    json-Json-list-view, number-Number as Number, read-Kept as Kept, read-Types as Types, read-Words as Words, tree-Plain as Plain,
+    bounds-Limits as Limits, json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view,
+    json-Json as Json, json-Json-list-view, number-Number as Number, read-Kept as Kept, read-Types as Types, read-Words as Words, tree-Plain as Plain,
     tree-Property as Property, tree-Property-list-back, tree-Schema as Schema
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb

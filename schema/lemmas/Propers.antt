@@ -12,19 +12,19 @@ from Rattle.schema.specs.Bounds use FineLimits, is_open, range_of, within
 from Rattle.schema.specs.Lemmas.Bounds use range-good
 from Rattle.schema.specs.Lemmas.Limits use limits-fine
 from Rattle.schema.specs.Numbers use
-    after_digits, after_e, after_sign, digits_of, is_empty, is_sign, is_whole, later, open_fraction, open_power, power_of, read_number, read_part, read_power,
-    read_size, starts_with
+    after_digits, after_e, after_sign, digits_of, is_empty, is_sign, is_whole, later, open_fraction, open_power, power_of, read_number, read_part,
+    read_power, read_size, starts_with
 from Rattle.schema.specs.Read use
     add_need, among, and_then, at_most, count_in, each, find, first_property, fits_length, has_key, is_there, items_in, keys_fine, made, made_with,
-    may_nest, name_fine, names_fine, names_part, need, need_all, no_words, numbers_of, open_in, or_zero, place_from, place_of, plain_of, properties, free_numbers, limits_in, numbers_within,
-    properties_in, read, require_at, required, required_in, take_number, take_word, take_words, texts_of, types_in, types_or_all, words_in, words_of
+    may_nest, name_fine, names_fine, names_part, need, need_all, no_words, numbers_of, open_in, or_zero, place_from, place_of, plain_of, properties,
+    free_numbers, limits_in, numbers_within, properties_in, read, require_at, required, required_in, take_number, take_word, take_words, texts_of,
+    types_in, types_or_all, words_in, words_of
 from Rattle.schema.specs.Tree use AreProper, GoodProperties, IsNamed, Proper
 from Rattle.schema.specs.Words use ascii, escapes, written
 from Rattle.schema.types use
-    bounds-Limits as Limits, json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view, json-Json as Json,
-    json-Json-list-view,
-    number-Number as Number, read-Kept as Kept, read-Types as Types, read-Words as Words, tree-Property as Property,
-    tree-Property-list-back, tree-Property-list-view-back, tree-Schema as Schema
+    bounds-Limits as Limits, json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view,
+    json-Json as Json, json-Json-list-view, number-Number as Number, read-Kept as Kept, read-Types as Types, read-Words as Words,
+    tree-Property as Property, tree-Property-list-back, tree-Property-list-view-back, tree-Schema as Schema
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
 from native.List use get_elem?, length

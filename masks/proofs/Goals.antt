@@ -3,16 +3,22 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌%◌
 use Rattle.masks.crate.needs {𝓁} as goal
 from Rattle.masks.specs.Lemmas.Answers use advance-right, fold-more, rows-right
-from Rattle.masks.specs.Lemmas.Filling use Any, Filled, all-in, at-the-end, can-go-on, free-row, no-free-row, no-zero as nothing-in, nothing-yet, one-found, with-end
+from Rattle.masks.specs.Lemmas.Filling use
+    Any, Filled, all-in, at-the-end, can-go-on, free-row, no-free-row, no-zero as nothing-in, nothing-yet, one-found, with-end
 from Rattle.masks.specs.Lemmas.Sorting use good-order, has-none, has-some, none-collected, one-collected, reordered
 from Rattle.masks.specs.Lemmas.Meanings use row-right
 from Rattle.masks.specs.Lemmas.Rows use adds, in-word, is-at, one-allowed, resized-same
 from Rattle.masks.specs.Lemmas.Stages use few-known, few-rows, head-opens, is-message, is-wide, long-enough, split-up, unpack-all
-from Rattle.masks.specs.Lemmas.Trails use common-here, common-over, common-there, nothing-left, one-more-state, over, refused, same-end, stopped, taken, went
+from Rattle.masks.specs.Lemmas.Trails use
+    common-here, common-over, common-there, nothing-left, one-more-state, over, refused, same-end, stopped, taken, went
 from Rattle.grammar.specs use complete, run_from, step
 from Rattle.grammar.types use node-Grammar as Grammar
-from Rattle.masks.specs use AdvanceRight, Collected, GoodOrder, Going, RowFor, RowIs, after_drafts, allows, can_read, common, count_known, entries, followers, found, inside, is_empty, may_follow, message, one_draft, size_of, staged_fits, trail, unpack, word_of, words_of, zeros
-from native.List use drop, get_elem?, get_or, get_or-append, get_or-eq_default, length, length-append, length-replicate, length-take, replicate, take, take_of_length-le
+from Rattle.masks.specs use
+    AdvanceRight, Collected, GoodOrder, Going, RowFor, RowIs, after_drafts, allows, can_read, common, count_known, entries, followers, found, inside,
+    is_empty, may_follow, message, one_draft, size_of, staged_fits, trail, unpack, word_of, words_of, zeros
+from native.List use
+    drop, get_elem?, get_or, get_or-append, get_or-eq_default, length, length-append, length-replicate, length-take, replicate, take,
+    take_of_length-le
 from Rattle.masks.types use staged-Staged as Staged, vocabulary-Entry as Entry
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at, same_or_not
 from native.Bool use eqb, ltb

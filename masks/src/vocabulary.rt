@@ -1,6 +1,10 @@
 //! The tokens and their bytes.
 
-ghost { from Rattle.masks.specs use Collected, GoodOrder, RowFor, RowRight, allows, entries, is_free, may_come, may_follow, size_of, some_below, word_of };
+ghost {
+    from Rattle.masks.specs use
+        Collected, GoodOrder, RowFor, RowRight, allows, entries, is_free, may_come, may_follow, size_of, some_below,
+        word_of
+};
 
 use super::row::{allow, resized, width_of, zeros};
 use super::walk::{common, word, Walk};
@@ -31,8 +35,8 @@ pub struct Vocabulary {
 }
 
 impl Vocabulary {
-    /// The bytes of each token, from token 0 on. Special tokens have none, and then only `end` may ever come. Whatever bytes
-    /// `end` has don't matter.
+    /// The bytes of each token, from token 0 on. Special tokens have none, and then only `end` may ever come. Whatever
+    /// bytes `end` has don't matter.
     #[total]
     pub fn new(words: Vec<Vec<u8>>, end: u32) -> Vocabulary
         ensures { (result.words ≡ words) × (result.end ≡ end) }

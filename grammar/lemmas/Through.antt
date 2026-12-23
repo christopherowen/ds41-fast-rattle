@@ -5,9 +5,9 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.grammar.specs use
-    AfterNumber, Begins, Byte, Character, Digits, Digits1, Escape, Gap, Hex, InList, InObject, Lang, Letters, ListOf, MayFraction,
-    MayPower, Meant, Member, Members, Named, NumberOf, ObjectOf, OneOf, Pair, Plain, Power, Raw, RawFrom, SecondHalf, Signed,
-    TextOf, Unit16, Value, Values, Whole, Word, add_all, below, escaped, first_byte, hex_digit, is_high, is_low, joined, look, skip, unused, utf8, with
+    AfterNumber, Begins, Byte, Character, Digits, Digits1, Escape, Gap, Hex, InList, InObject, Lang, Letters, ListOf, MayFraction, MayPower, Meant,
+    Member, Members, Named, NumberOf, ObjectOf, OneOf, Pair, Plain, Power, Raw, RawFrom, SecondHalf, Signed, TextOf, Unit16, Value, Values, Whole,
+    Word, add_all, below, escaped, first_byte, hex_digit, is_high, is_low, joined, look, skip, unused, utf8, with
 from Rattle.grammar.types use
     node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts,
     state-Used as Used

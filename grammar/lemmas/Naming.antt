@@ -13,8 +13,8 @@ from Rattle.grammar.specs.Lemmas.Through use begins, both, byte, character, gap,
 from Rattle.grammar.specs.Lemmas.Words use goes-on-is, is-goes-on, is-same-bytes, same-bytes-is, take-all, take-length, take-more
 from Rattle.grammar.specs use
     Begins, Byte, Character, Gap, GoodNames, GoodNodes, InObject, Lang, Letters, Named, Pair, Value, add_all, at, bytes_of, end_name, find_left,
-    find_name, find_whole, first_of, found_name, from_of, goes_on, grow, grow_all, grown, has, in_any_name, in_name, is_left, known_name, look, room_in,
-    same_bytes, skip, step_any_name, step_char, step_name, whole_name, with
+    find_name, find_whole, first_of, found_name, from_of, goes_on, grow, grow_all, grown, has, in_any_name, in_name, is_left, known_name, look,
+    room_in, same_bytes, skip, step_any_name, step_char, step_name, whole_name, with
 from Rattle.grammar.types use
     chars-Char as Char, chars-Read as Read, node-Name as Name, node-Node as Node, node-Object as Object, state-Like as Like,
     state-Open as Open, state-Place as Place, state-State as State, state-Used as Used

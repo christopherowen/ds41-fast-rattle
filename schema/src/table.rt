@@ -94,12 +94,15 @@ fn names_from(nodes: &[Node], names: &[Name]) -> usize
 pub(crate) fn add(nodes: &mut Vec<Node>, schema: Schema) -> Option<usize>
     requires { GoodTable nodes.old × (length nodes.old ≤ 1024) × Proper schema }
     ensures few {
-        elim result [ None ↦ 1024 < length nodes.old + count_schemas schema | Some _ ↦ length nodes.old + count_schemas schema ≤ 1024 ]
+        elim result [
+            None ↦ 1024 < length nodes.old + count_schemas schema
+            | Some _ ↦ length nodes.old + count_schemas schema ≤ 1024
+        ]
     }
     ensures put {
         (which : _) → result ≡ Some which
-            → (added : _) × (nodes.new ≡ nodes.old ++ added) × (length added ≡ count_schemas schema) × GoodTable nodes.new
-              × Links nodes.new which schema
+            → (added : _) × (nodes.new ≡ nodes.old ++ added) × (length added ≡ count_schemas schema)
+              × GoodTable nodes.new × Links nodes.new which schema
     }
 {
     let Schema::Of { plain, object, names, more, list, items, least, most } = schema else { return Some(0) };

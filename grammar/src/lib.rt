@@ -1,7 +1,8 @@
 //! What a model may write when its answer has to follow a JSON schema.
 //!
-//! A `Grammar` says which texts are right. `specs/Meaning.antt` says what that means. A `State` is what is known after the
-//! text so far, and `Grammar::step` reads one more byte. It takes the byte exactly if some right text goes on like that.
+//! A `Grammar` says which texts are right. `specs/Meaning.antt` says what that means. A `State` is what is known after
+//! the text so far, and `Grammar::step` reads one more byte. It takes the byte exactly if some right text goes on like
+//! that.
 
 #![targets("x86_64-linux")]
 #![total(derives)]

@@ -11,16 +11,16 @@ from Rattle.grammar.specs.Lemmas.Search use found, nowhere
 from Rattle.grammar.specs.Lemmas.Words use found-word, goes-on-is, is-none, is-some, take-length, take-more
 from Rattle.grammar.specs use
     AtMost, GoodList, GoodNames, GoodNodes, GoodNumbers, GoodObject, GoodTexts, after_item, after_name, after_number, after_open, any_left, at,
-    at_place, below, closes, ended, find_left, find_word, first_of, from_of, goes_on, has, in_number, in_number_of, in_text_of, is_left, is_space, is_some, look, names_from,
-    next_count, opens, opens_list, opens_number, opens_object, opens_text, opens_word, quote, room_in, spaced, stage_next, step, step_after, step_any_name,
-    step_at, step_char, step_colon, step_list, step_name, step_next, step_number, step_number_of, step_object, step_text, step_text_of,
-    step_value, step_word, unused, with, word_length, in_text, in_texts, letter, found_text, more_names, all_there, GoodOthers, add_all, bytes_of, end_name, found_name, in_any_name, in_list, in_object, is_between,
-    known_name, first_name, whole_name, stage_ends, in_numbers, in_stage, has_word, found_number,
-    found_in, in_number_in, in_range, is_in, no_number, step_number_in, step_range
+    at_place, below, closes, ended, find_left, find_word, first_of, from_of, goes_on, has, in_number, in_number_of, in_text_of, is_left, is_space,
+    is_some, look, names_from, next_count, opens, opens_list, opens_number, opens_object, opens_text, opens_word, quote, room_in, spaced, stage_next,
+    step, step_after, step_any_name, step_at, step_char, step_colon, step_list, step_name, step_next, step_number, step_number_of, step_object,
+    step_text, step_text_of, step_value, step_word, unused, with, word_length, in_text, in_texts, letter, found_text, more_names, all_there,
+    GoodOthers, add_all, bytes_of, end_name, found_name, in_any_name, in_list, in_object, is_between, known_name, first_name, whole_name, stage_ends,
+    in_numbers, in_stage, has_word, found_number, found_in, in_number_in, in_range, is_in, no_number, step_number_in, step_range
 from Rattle.grammar.types use
-    chars-Char as Char, chars-Read as Read, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers,
-    node-Object as Object, node-Texts as Texts, range-Range as Range, range-SoFar as SoFar, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage,
-    state-State as State, state-Used as Used, state-Word as Word
+    chars-Char as Char, chars-Read as Read, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node,
+    node-Numbers as Numbers, node-Object as Object, node-Texts as Texts, range-Range as Range, range-SoFar as SoFar, state-Like as Like,
+    state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State, state-Used as Used, state-Word as Word
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
 from native.List use get_elem?, length, length-append, length-reverse, take

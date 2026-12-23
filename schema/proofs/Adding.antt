@@ -6,9 +6,11 @@ use Rattle.schema.crate.needs {𝓁} as goal
 from Rattle.grammar.specs use from_of, names_from
 from Rattle.grammar.types use node-List as Items, node-Name as Name, node-Node as Node, node-Object as Object
 from Rattle.schema.specs use
-    AreLinked, AreProper, GoodTable, Links, Proper, count_schemas, count_values, list_node, node_of, object_node, size_properties, size_schema, written
+    AreLinked, AreProper, GoodTable, Links, Proper, count_schemas, count_values, list_node, node_of, object_node, size_properties, size_schema,
+    written
 from Rattle.schema.specs.Lemmas.Tables use
-    from-low, length-more, linked-more, linked-one, linked-there, links-more, links-there, names-low, node-new, node-same, there-more, at-end, table-more
+    from-low, length-more, linked-more, linked-one, linked-there, links-more, links-there, names-low, node-new, node-same, there-more, at-end,
+    table-more
 from Rattle.schema.types use
     tree-Property as Property, tree-Property-list-back, tree-Property-list-view, tree-Property-list-view-back, tree-Schema as Schema
 from native.Bool use eqb

@@ -27,8 +27,8 @@ pub struct Node {
     pub number: Numbers,
     pub object: Option<Object>,
     pub list: Option<List>,
-    /// How many objects and lists the value needs inside of each other at least. If no text is right, it is a number that
-    /// is too large.
+    /// How many objects and lists the value needs inside of each other at least. If no text is right, it is a number
+    /// that is too large.
     pub from: usize,
 }
 
@@ -54,7 +54,8 @@ pub enum Numbers {
 #[derive(Drop)]
 pub struct Object {
     pub names: Vec<Name>,
-    /// What the values of all other names are. Without it there may be none, and names have to be written as they are here.
+    /// What the values of all other names are. Without it there may be none, and names have to be written as they are
+    /// here.
     pub others: Option<usize>,
     pub from: usize,
 }

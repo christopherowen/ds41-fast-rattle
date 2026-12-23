@@ -10,10 +10,10 @@ from Rattle.grammar.specs.Lemmas.Through use
     Through, ThroughOf, both, byte, gap, later, later-of, mapped, mapped-of, member, members, named, pair-of, swapped, swapped-of, then-of,
     value, values
 from Rattle.grammar.specs use
-    AfterNumber, AtMost, Begins, Byte, Digits, Digits1, End, Gap, GoodNodes, InList, InObject, Lang, Letters, ListOf, MayFraction, MayPower,
-    Member, Members, Named, Never, Pair, Power, Value, Values, Whole, Signed, after_item, after_name, after_open, all_there, any_left, at, below, closes, ended, first_of, in_list,
-    in_object, is_left, is_some, more_names, next_count, first_name, step_after, after_number, quote, step_next, step_object, step_colon, has, letter, look, room_in, skip, spaced,
-    unused, with, word_length, is_space
+    AfterNumber, AtMost, Begins, Byte, Digits, Digits1, End, Gap, GoodNodes, InList, InObject, Lang, Letters, ListOf, MayFraction, MayPower, Member,
+    Members, Named, Never, Pair, Power, Value, Values, Whole, Signed, after_item, after_name, after_open, all_there, any_left, at, below, closes,
+    ended, first_of, in_list, in_object, is_left, is_some, more_names, next_count, first_name, step_after, after_number, quote, step_next,
+    step_object, step_colon, has, letter, look, room_in, skip, spaced, unused, with, word_length, is_space
 from Rattle.grammar.types use
     chars-Char as Char, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object,
     node-Texts as Texts, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State,
