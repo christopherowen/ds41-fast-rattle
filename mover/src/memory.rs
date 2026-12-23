@@ -44,6 +44,12 @@ plain!(u8 u16 u32 u64 u128 i32 i64 f32 f64);
 unsafe impl Plain for ds41_common::Quad {}
 // SAFETY: the same.
 unsafe impl Plain for ds41_core::Quad {}
+// SAFETY: 512 codes of one byte or half of one, and their scales, without a gap.
+unsafe impl Plain for ds41_prefill::attention::Coded {}
+// SAFETY: the same.
+unsafe impl Plain for ds41_prefill::attention::Entry {}
+// SAFETY: a word and two halves of one.
+unsafe impl Plain for ds41_prefill::routes::Work {}
 // SAFETY: an array has no gaps that its elements don't have.
 unsafe impl<T: Plain, const N: usize> Plain for [T; N] {}
 
@@ -263,6 +269,28 @@ impl Open {
         // `from_storage` checks the alignment.
         let view = unsafe { DeviceBuffer::from_storage(self.raw.slice_bytes(from, count)?, count / size_of::<T>()) }?;
         Ok(Read { view, from: PhantomData })
+    }
+
+    /// The same for a kernel that reads them as plain elements.
+    ///
+    /// # Safety
+    /// What the kernel reads of them is a `T`, and nobody writes that before it has ended.
+    pub unsafe fn plain<T: Copy>(&self, bytes: impl RangeBounds<usize>) -> Result<Read<'_, T>> {
+        let (from, count) = part(bytes, self.bytes(), &self.name)?;
+        check!(count.is_multiple_of(size_of::<T>()), "`{}` isn't whole elements there", self.name);
+        // SAFETY: the bytes are in the memory, which stays. The caller vouches for the rest.
+        let view = unsafe { DeviceBuffer::from_storage(self.raw.slice_bytes(from, count)?, count / size_of::<T>()) }?;
+        Ok(Read { view, from: PhantomData })
+    }
+
+    /// The same for a kernel that writes them.
+    ///
+    /// # Safety
+    /// Nobody else uses what the kernel writes before it has ended.
+    pub unsafe fn plain_mut<T: Plain>(&self, bytes: impl RangeBounds<usize>) -> Result<Write<'_, T>> {
+        // SAFETY: any bits are a `T`, and the caller vouches for the rest.
+        let Read { view, .. } = unsafe { self.plain(bytes) }?;
+        Ok(Write { view, from: PhantomData })
     }
 }
 

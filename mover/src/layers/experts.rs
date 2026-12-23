@@ -3,7 +3,7 @@
 //!
 //! Both have two steps. The first makes 576 numbers of a row, this rank's quarter, in fp8 with a scale for each 32. The
 //! second makes a row of them again. A row's sum is that of the shared product and of its six experts, over all ranks.
-//! Kernels take the experts one by one, so lists say which rows have chosen each: `Lists`.
+//! Kernels take the experts one by one, so lists say which rows have chosen each: `Pairs`.
 
 mod few;
 
@@ -11,6 +11,7 @@ use super::{Form, Halves, PARTED, Rows};
 use crate::device::{Device, Event};
 use crate::error::Result;
 use crate::kernels::On;
+use crate::long::experts::{PICKED as CHOSEN, Pairs, TILES};
 use crate::memory::Buffer;
 use crate::model::{EXPERTS, HIDDEN, INNER, RANKS, SCALED};
 use crate::not_ported;
@@ -21,12 +22,8 @@ use ds41_ring::state::op;
 use few::Few;
 use std::ops::Range;
 
-/// How many experts a row chooses. `kTopK`.
-const CHOSEN: usize = 6;
 /// Experts with more rows than this get kernels that copy whole tiles into shared memory. `w1w3_mapped_cutoff`.
 const FEW: usize = 16;
-/// The most tiles of 128 rows. `kMaxMoeTiles`.
-const TILES: usize = 4096;
 /// Prompts with so many rows have both steps of the experts at the same time. `kLptMinM` and `kLptAutoMaxM`.
 const LEAST: usize = 4;
 const AT_ONCE: usize = 32;
@@ -36,61 +33,28 @@ const EARLY: usize = 16;
 const SPLIT: usize = 160;
 /// Up to so many rows, the sums go into the ring in four waves as they are made. `kRingWormholeHighMMaxM`.
 const WAVES: usize = 192;
-/// How many parts of a row take turns in the second step, up to so many rows. `kPrefillMoeP13cMaxM`. For more rows
-/// there is a turn for each 256 columns.
+/// How many parts of a row take turns in the second step, up to 2560 rows. For more rows there is a turn for each 256
+/// columns. `Pairs::turns` has room for both.
 const TURNS: usize = HIDDEN / 64;
-const MOST_TURNS: usize = 2560;
 /// The bytes of a row that ranks send each other: its codes, scales, experts and shares. `kSpMoeAgRowBytes`.
 const PACKED: usize = HIDDEN + HIDDEN / SCALED + 2 * 4 * CHOSEN;
 /// Counts of how many rows of each expert each block of `count_experts` has found.
 const COUNTS: usize = 48 * EXPERTS;
 
-/// Lists of the rows that have chosen an expert, one expert after the other.
-struct Lists {
-    /// The experts that any row has chosen, how many there are, and where the rows of each start. `d_active_exp`,
-    /// `d_num_active` and `d_expert_offs`.
-    active: Buffer<u32>,
-    count: Buffer<u32>,
-    starts: Buffer<u32>,
-    /// For each of these pairs its row, the share of the expert in the row's sum, and which of the row's six it is.
-    /// `d_expert_rows`, `d_pair_rw` and `d_pair_slot`.
-    rows: Buffer<u32>,
-    shares: Buffer<f32>,
-    slots: Buffer<u8>,
-    /// Where the pairs of each row are. `d_tok_to_pairs`.
-    places: Buffer<u32>,
-}
-
-/// Tiles of rows that one expert has. `d_moe_tile_ei`, `d_moe_tile_moff` and `d_moe_num_tiles`, or those with `dense`.
-struct Tiles {
-    experts: Buffer<u32>,
-    rows: Buffer<u32>,
-    count: Buffer<u32>,
-}
-
 /// What the experts have on the GPU for themselves.
 pub struct Experts {
-    /// How well each expert fits to each row. `d_router_raw`.
-    scores: Buffer<f32>,
-    /// The six experts of each row, and their shares in its sum. `d_router_eids` and `d_router_rw`.
-    chosen: Buffer<u32>,
-    shares: Buffer<f32>,
-    lists: Lists,
-    tiles: Tiles,
-    /// The experts with many rows, in tiles, and those with only a few. `d_moe_sparse_ei` and `d_moe_num_sparse`.
-    dense: Tiles,
+    /// The rows with their experts, sorted by the expert, and what the first step makes of them.
+    pub pairs: Pairs,
+    /// Where the pairs of each row are. `d_tok_to_pairs`.
+    places: Buffer<u32>,
+    /// The experts with only a few rows, and those with many, in tiles: which expert, its first pair, and how many
+    /// tiles there are. `d_moe_sparse_ei`, `d_moe_num_sparse`, `d_moe_dense_tile_ei`, `d_moe_dense_tile_moff` and
+    /// `d_moe_num_dense_tiles`.
     sparse: Buffer<u32>,
     sparses: Buffer<u32>,
-    /// What blocks count together: which pair is next, or which tile. `d_moe_work_ctr`.
-    next: Buffer<u32>,
-    /// Whose turn it is to add to a part of a row. `d_moe_ticket`.
-    turns: Buffer<u32>,
-    /// What the first step has made for each pair, and for each row's shared product. `d_moe_act_fp8`,
-    /// `d_moe_act_sc`, `d_shared_act_fp8` and `d_shared_act_sc`.
-    codes: Buffer<u8>,
-    scales: Buffer<u8>,
-    shared_codes: Buffer<u8>,
-    shared_scales: Buffer<u8>,
+    dense_expert: Buffer<u32>,
+    dense_first: Buffer<u32>,
+    denses: Buffer<u32>,
     /// Halves of the shared first step that wait for each other, and how many are there. `d_sh_pair_buf` and
     /// `d_sh_pair_ctr`.
     halves: Buffer<u32>,
@@ -122,39 +86,14 @@ impl Parts {
 impl Experts {
     /// For passes of up to `most` rows.
     pub fn new(device: &Device, on: On<'_>, weights: &Weights, most: usize) -> Result<Self> {
-        let most = (most + 3).next_multiple_of(4);
-        let pairs = most * CHOSEN;
         Ok(Self {
-            scores: device.zeros("d_router_raw", most * EXPERTS)?,
-            chosen: device.zeros("d_router_eids", pairs)?,
-            shares: device.zeros("d_router_rw", pairs)?,
-            lists: Lists {
-                active: device.zeros("d_active_exp", EXPERTS)?,
-                count: device.zeros("d_num_active", 1)?,
-                starts: device.zeros("d_expert_offs", EXPERTS + 1)?,
-                rows: device.zeros("d_expert_rows", pairs)?,
-                shares: device.zeros("d_pair_rw", pairs)?,
-                slots: device.zeros("d_pair_slot", pairs)?,
-                places: device.zeros("d_tok_to_pairs", pairs)?,
-            },
-            tiles: Tiles {
-                experts: device.zeros("d_moe_tile_ei", TILES)?,
-                rows: device.zeros("d_moe_tile_moff", TILES)?,
-                count: device.zeros("d_moe_num_tiles", 1)?,
-            },
-            dense: Tiles {
-                experts: device.zeros("d_moe_dense_tile_ei", TILES)?,
-                rows: device.zeros("d_moe_dense_tile_moff", TILES)?,
-                count: device.zeros("d_moe_num_dense_tiles", 1)?,
-            },
+            pairs: Pairs::new(device, most)?,
+            places: device.zeros("d_tok_to_pairs", (most + 3).next_multiple_of(4) * CHOSEN)?,
             sparse: device.zeros("d_moe_sparse_ei", EXPERTS)?,
             sparses: device.zeros("d_moe_num_sparse", 1)?,
-            next: device.zeros("d_moe_work_ctr", 64)?,
-            turns: device.zeros("d_moe_ticket", (most * HIDDEN / 256).max(most.min(MOST_TURNS) * TURNS))?,
-            codes: device.zeros("d_moe_act_fp8", pairs * INNER)?,
-            scales: device.zeros("d_moe_act_sc", pairs * INNER / SCALED)?,
-            shared_codes: device.zeros("d_shared_act_fp8", most * RANKS * INNER)?,
-            shared_scales: device.zeros("d_shared_act_sc", most * RANKS * INNER / SCALED)?,
+            dense_expert: device.zeros("d_moe_dense_tile_ei", TILES)?,
+            dense_first: device.zeros("d_moe_dense_tile_moff", TILES)?,
+            denses: device.zeros("d_moe_num_dense_tiles", 1)?,
             halves: device.zeros("d_sh_pair_buf", 2 * PARTED * INNER)?,
             arrived: device.zeros("d_sh_pair_ctr", RANKS * INNER / SCALED)?,
             begins: device.event("ev_moe_in_ready")?,
@@ -241,7 +180,7 @@ impl Experts {
         let On { stream, ring, .. } = on;
         // The kernel that lists more rows doesn't clear them.
         if count >= PARTED {
-            stream.fill(&mut self.next, ..2, 0)?;
+            stream.fill(&mut self.pairs.next, ..2, 0)?;
         }
         if let Some(halves) = waves {
             ring.begin_waves(stream, count, halves, false)?;
@@ -270,7 +209,7 @@ impl Experts {
                 .two([EXPERTS / 128, count.div_ceil(64)], [256, 1], |shape| program.prepare_project_scores(shape))?,
             &*stream.read(&rows.input, ..count * HIDDEN)?.of()?,
             &*stream.read(&weights.gate, ..)?.of()?,
-            &mut *stream.write(&mut self.scores, ..count * EXPERTS)?.of()?,
+            &mut *stream.write(&mut self.pairs.scores, ..count * EXPERTS)?.of()?,
             count as u32,
             EXPERTS as u32,
             HIDDEN as u32 / 64,
@@ -282,28 +221,28 @@ impl Experts {
     /// `rt_router_topk6_pack_csr_fused_kernel`.
     fn pick_and_list(&mut self, on: On<'_>, weights: &FeedForward, count: usize) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let (program, lists, pairs) = (&kernels.moe.pick_and_list, &mut self.lists, count * CHOSEN);
+        let (program, pairs) = (&kernels.moe.pick_and_list, count * CHOSEN);
         program.pick_and_list(
             stream,
             &*kernels.one(1, 384, |shape| program.prepare_pick_and_list(shape))?,
-            &*stream.read(&self.scores, ..count * EXPERTS)?,
+            &*stream.read(&self.pairs.scores, ..count * EXPERTS)?,
             &*stream.read(&weights.bias, ..)?,
             &*stream.nothing()?,
             count as u32,
-            &mut *stream.write(&mut self.chosen, ..pairs)?,
-            &mut *stream.write(&mut self.shares, ..pairs)?,
-            &mut *stream.write(&mut lists.active, ..)?,
-            &mut *stream.write(&mut lists.starts, ..)?,
-            &mut *stream.write(&mut lists.rows, ..pairs)?,
-            &mut *stream.write(&mut lists.shares, ..pairs)?,
-            &mut *stream.write(&mut lists.places, ..pairs)?,
-            &mut *stream.write(&mut lists.slots, ..pairs)?,
-            &mut *stream.write(&mut lists.count, ..)?,
+            &mut *stream.write(&mut self.pairs.ids, ..pairs)?,
+            &mut *stream.write(&mut self.pairs.shares, ..pairs)?,
+            &mut *stream.write(&mut self.pairs.active, ..)?,
+            &mut *stream.write(&mut self.pairs.starts, ..)?,
+            &mut *stream.write(&mut self.pairs.rows, ..pairs)?,
+            &mut *stream.write(&mut self.pairs.weights, ..pairs)?.of()?,
+            &mut *stream.write(&mut self.places, ..pairs)?,
+            &mut *stream.write(&mut self.pairs.slots, ..pairs)?,
+            &mut *stream.write(&mut self.pairs.actives, ..)?,
             0,
-            &mut *stream.write(&mut self.tiles.experts, ..)?,
-            &mut *stream.write(&mut self.tiles.rows, ..)?,
-            &mut *stream.write(&mut self.tiles.count, ..)?,
-            &mut *stream.write(&mut self.next, ..2)?,
+            &mut *stream.write(&mut self.pairs.tile_expert, ..)?,
+            &mut *stream.write(&mut self.pairs.tile_first, ..)?,
+            &mut *stream.write(&mut self.pairs.tiles, ..)?,
+            &mut *stream.write(&mut self.pairs.next, ..2)?,
             &*stream.nothing_mut::<u32>()?.shared()?,
         )?;
         Ok(())
@@ -322,11 +261,11 @@ impl Experts {
         program.pick_experts(
             stream,
             &*kernels.one(count, 32, |shape| program.prepare_pick_experts(shape))?,
-            &*stream.read(&self.scores, ..count * EXPERTS)?,
+            &*stream.read(&self.pairs.scores, ..count * EXPERTS)?,
             &*stream.read(&weights.bias, ..)?,
             &*stream.nothing()?,
-            &mut *stream.write(&mut self.chosen, ..count * CHOSEN)?,
-            &mut *stream.write(&mut self.shares, ..count * CHOSEN)?,
+            &mut *stream.write(&mut self.pairs.ids, ..count * CHOSEN)?,
+            &mut *stream.write(&mut self.pairs.shares, ..count * CHOSEN)?,
             count as u32,
             &mut *match packed {
                 Some((to, range)) => stream.write(to, range)?.of()?,
@@ -352,25 +291,25 @@ impl Experts {
     /// The lists for up to 127 rows. `rt_moe_pack_csr_kernel`.
     fn list_few(&mut self, on: On<'_>, count: usize) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let (program, lists, pairs) = (&kernels.moe.router, &mut self.lists, count * CHOSEN);
+        let (program, pairs) = (&kernels.moe.router, count * CHOSEN);
         program.list_pairs(
             stream,
             &*kernels.one(1, 384, |shape| program.prepare_list_pairs(shape))?,
-            &*stream.read(&self.chosen, ..pairs)?,
-            &*stream.read(&self.shares, ..pairs)?,
+            &*stream.read(&self.pairs.ids, ..pairs)?,
+            &*stream.read(&self.pairs.shares, ..pairs)?,
             count as u32,
-            &mut *stream.write(&mut lists.active, ..)?,
-            &mut *stream.write(&mut lists.starts, ..)?,
-            &mut *stream.write(&mut lists.rows, ..pairs)?,
-            &mut *stream.write(&mut lists.shares, ..pairs)?,
-            &mut *stream.write(&mut lists.places, ..pairs)?,
-            &mut *stream.write(&mut lists.slots, ..pairs)?,
-            &mut *stream.write(&mut lists.count, ..)?,
+            &mut *stream.write(&mut self.pairs.active, ..)?,
+            &mut *stream.write(&mut self.pairs.starts, ..)?,
+            &mut *stream.write(&mut self.pairs.rows, ..pairs)?,
+            &mut *stream.write(&mut self.pairs.weights, ..pairs)?.of()?,
+            &mut *stream.write(&mut self.places, ..pairs)?,
+            &mut *stream.write(&mut self.pairs.slots, ..pairs)?,
+            &mut *stream.write(&mut self.pairs.actives, ..)?,
             0,
-            &mut *stream.write(&mut self.tiles.experts, ..)?,
-            &mut *stream.write(&mut self.tiles.rows, ..)?,
-            &mut *stream.write(&mut self.tiles.count, ..)?,
-            &mut *stream.write(&mut self.next, ..2)?,
+            &mut *stream.write(&mut self.pairs.tile_expert, ..)?,
+            &mut *stream.write(&mut self.pairs.tile_first, ..)?,
+            &mut *stream.write(&mut self.pairs.tiles, ..)?,
+            &mut *stream.write(&mut self.pairs.next, ..2)?,
         )?;
         Ok(())
     }
@@ -379,12 +318,12 @@ impl Experts {
     /// `rt_moe_pack_csr_scan_kernel` and `rt_moe_pack_csr_scatter_kernel`.
     fn list(&mut self, on: On<'_>, count: usize, tile: u32, rows: &mut Rows) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let (pairs, counts, lists) = (count * CHOSEN, Parts::of(rows, count).counts, &mut self.lists);
+        let (pairs, counts) = (count * CHOSEN, Parts::of(rows, count).counts);
         let program = &kernels.core.small;
         program.count_experts(
             stream,
             &*kernels.one(48, 256, |shape| program.prepare_count_experts(shape))?,
-            &*stream.read(&self.chosen, ..pairs)?,
+            &*stream.read(&self.pairs.ids, ..pairs)?,
             &mut *stream.write(&mut rows.shared, counts.clone())?.of()?,
             pairs.div_ceil(48) as u32,
         )?;
@@ -392,25 +331,25 @@ impl Experts {
             stream,
             &*kernels.one(1, 384, |shape| program.prepare_place_experts(shape))?,
             &mut *stream.write(&mut rows.shared, counts.clone())?.of()?,
-            &mut *stream.write(&mut lists.active, ..)?,
-            &mut *stream.write(&mut lists.starts, ..)?,
-            &mut *stream.write(&mut lists.count, ..)?,
-            &mut *stream.write(&mut self.tiles.experts, ..)?,
-            &mut *stream.write(&mut self.tiles.rows, ..)?,
-            &mut *stream.write(&mut self.tiles.count, ..)?,
+            &mut *stream.write(&mut self.pairs.active, ..)?,
+            &mut *stream.write(&mut self.pairs.starts, ..)?,
+            &mut *stream.write(&mut self.pairs.actives, ..)?,
+            &mut *stream.write(&mut self.pairs.tile_expert, ..)?,
+            &mut *stream.write(&mut self.pairs.tile_first, ..)?,
+            &mut *stream.write(&mut self.pairs.tiles, ..)?,
             tile,
         )?;
         let program = &kernels.moe.router;
         program.scatter_pairs(
             stream,
             &*kernels.one(48, 256, |shape| program.prepare_scatter_pairs(shape))?,
-            &*stream.read(&self.chosen, ..pairs)?,
-            &*stream.read(&self.shares, ..pairs)?,
+            &*stream.read(&self.pairs.ids, ..pairs)?,
+            &*stream.read(&self.pairs.shares, ..pairs)?,
             &*stream.read(&rows.shared, counts)?.of()?,
-            &mut *stream.write(&mut lists.rows, ..pairs)?,
-            &mut *stream.write(&mut lists.shares, ..pairs)?,
-            &mut *stream.write(&mut lists.places, ..pairs)?,
-            &mut *stream.write(&mut lists.slots, ..pairs)?,
+            &mut *stream.write(&mut self.pairs.rows, ..pairs)?,
+            &mut *stream.write(&mut self.pairs.weights, ..pairs)?.of()?,
+            &mut *stream.write(&mut self.places, ..pairs)?,
+            &mut *stream.write(&mut self.pairs.slots, ..pairs)?,
         )?;
         Ok(())
     }
@@ -426,41 +365,41 @@ impl Experts {
         program.split_experts(
             stream,
             &*kernels.one(1, 384, |shape| program.prepare_split_experts(shape))?,
-            &*stream.read(&self.lists.starts, ..)?,
-            &*stream.read(&self.lists.count, ..)?,
+            &*stream.read(&self.pairs.starts, ..)?,
+            &*stream.read(&self.pairs.actives, ..)?,
             FEW as u32,
             128,
             &mut *stream.write(&mut self.sparse, ..)?,
             &mut *stream.write(&mut self.sparses, ..)?,
-            &mut *stream.write(&mut self.dense.experts, ..)?,
-            &mut *stream.write(&mut self.dense.rows, ..)?,
-            &mut *stream.write(&mut self.dense.count, ..)?,
-            &mut *stream.write(&mut self.next, at..at + 1)?,
+            &mut *stream.write(&mut self.dense_expert, ..)?,
+            &mut *stream.write(&mut self.dense_first, ..)?,
+            &mut *stream.write(&mut self.denses, ..)?,
+            &mut *stream.write(&mut self.pairs.next, at..at + 1)?,
         )?;
         self.first(on, experts, count, Some(at), rows)?;
         let (pairs, tiles) = (count * CHOSEN, (count * CHOSEN / (FEW + 1) + 32).min(TILES));
-        let (program, lists) = (&kernels.prefill.copied_128, &self.lists);
+        let program = &kernels.prefill.copied_128;
         let shape = [INNER / 96, tiles];
         program.copied_128(
             stream,
             &*kernels.two_sharing(shape, [384, 1], 57344, |shape| program.prepare_copied_128(shape))?,
             &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
             &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
-            &*stream.read(&lists.rows, ..pairs)?.of()?,
-            &*stream.read(&lists.shares, ..pairs)?,
-            &*stream.read(&lists.starts, ..)?.of()?,
-            &*stream.read(&lists.active, ..)?,
-            &*stream.read(&self.dense.experts, ..)?,
-            &*stream.read(&self.dense.rows, ..)?.of()?,
-            &*stream.read(&self.dense.count, ..)?,
+            &*stream.read(&self.pairs.rows, ..pairs)?.of()?,
+            &*stream.read(&self.pairs.weights, ..pairs)?.of()?,
+            &*stream.read(&self.pairs.starts, ..)?.of()?,
+            &*stream.read(&self.pairs.active, ..)?,
+            &*stream.read(&self.dense_expert, ..)?,
+            &*stream.read(&self.dense_first, ..)?.of()?,
+            &*stream.read(&self.denses, ..)?,
             &*stream.places(&experts.w1.weights)?,
             &*stream.places(&experts.w1.scales)?,
             &*stream.places(&experts.w1.rows)?,
             &*stream.places(&experts.w3.weights)?,
             &*stream.places(&experts.w3.scales)?,
             &*stream.places(&experts.w3.rows)?,
-            &mut *stream.write(&mut self.codes, ..pairs * INNER)?.of()?,
-            &mut *stream.write(&mut self.scales, ..pairs * INNER / SCALED)?,
+            &mut *stream.write(&mut self.pairs.codes, ..pairs * INNER)?.of()?,
+            &mut *stream.write(&mut self.pairs.scales, ..pairs * INNER / SCALED)?,
             INNER as u32,
         )?;
         Ok(())
@@ -473,8 +412,7 @@ impl Experts {
         &mut self, on: On<'_>, experts: &weights::Experts, count: usize, few: Option<usize>, rows: &Rows,
     ) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let (lists, pairs) = (&self.lists, count * CHOSEN);
-        let at = few.unwrap_or(0);
+        let (pairs, at) = (count * CHOSEN, few.unwrap_or(0));
         macro_rules! launch {
             ($name:ident, $prepare:ident, $blocks:literal) => {{
                 let program = &kernels.moe.$name;
@@ -483,21 +421,21 @@ impl Experts {
                     &*kernels.one($blocks, 128, |shape| program.$prepare(shape))?,
                     &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
                     &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
-                    &*stream.read(&lists.rows, ..pairs)?,
-                    &*stream.read(&lists.shares, ..pairs)?,
-                    &*stream.read(&lists.starts, ..)?,
-                    &*stream.read(&lists.active, ..)?,
+                    &*stream.read(&self.pairs.rows, ..pairs)?,
+                    &*stream.read(&self.pairs.weights, ..pairs)?.of()?,
+                    &*stream.read(&self.pairs.starts, ..)?,
+                    &*stream.read(&self.pairs.active, ..)?,
                     &*stream.places(&experts.w1.weights)?,
                     &*stream.places(&experts.w1.scales)?,
                     &*stream.places(&experts.w1.rows)?,
                     &*stream.places(&experts.w3.weights)?,
                     &*stream.places(&experts.w3.scales)?,
                     &*stream.places(&experts.w3.rows)?,
-                    &mut *stream.write(&mut self.codes, ..pairs * INNER)?,
-                    &mut *stream.write(&mut self.scales, ..pairs * INNER / SCALED)?,
+                    &mut *stream.write(&mut self.pairs.codes, ..pairs * INNER)?,
+                    &mut *stream.write(&mut self.pairs.scales, ..pairs * INNER / SCALED)?,
                     INNER as u32,
-                    &*stream.read(if few.is_some() { &self.sparses } else { &lists.count }, ..)?,
-                    &*stream.write(&mut self.next, at..at + 1)?.shared()?,
+                    &*stream.read(if few.is_some() { &self.sparses } else { &self.pairs.actives }, ..)?,
+                    &*stream.write(&mut self.pairs.next, at..at + 1)?.shared()?,
                     &*if few.is_some() { stream.read(&self.sparse, ..)? } else { stream.nothing()? },
                 )?
             }};
@@ -517,7 +455,7 @@ impl Experts {
         &mut self, on: On<'_>, experts: &weights::Experts, count: usize, waves: Option<bool>, rows: &mut Rows,
     ) -> Result<()> {
         let On { kernels, stream, ring, .. } = on;
-        let (lists, pairs, shared) = (&self.lists, count * CHOSEN, Parts::of(rows, count).shared);
+        let (pairs, shared) = (count * CHOSEN, Parts::of(rows, count).shared);
         macro_rules! launch {
             (
                 $name:ident, $prepare:ident, $blocks:literal, $control:expr, $state:expr, $waves:expr, $slab:expr,
@@ -527,21 +465,21 @@ impl Experts {
                 program.$name(
                     stream,
                     &*kernels.one($blocks, 128, |shape| program.$prepare(shape))?,
-                    &*stream.read(&self.codes, ..pairs * INNER)?.of()?,
-                    &*stream.read(&self.scales, ..pairs * INNER / SCALED)?,
-                    &*stream.read(&lists.starts, ..)?,
-                    &*stream.read(&lists.active, ..)?,
-                    &*stream.read(&lists.count, ..)?,
+                    &*stream.read(&self.pairs.codes, ..pairs * INNER)?.of()?,
+                    &*stream.read(&self.pairs.scales, ..pairs * INNER / SCALED)?,
+                    &*stream.read(&self.pairs.starts, ..)?,
+                    &*stream.read(&self.pairs.active, ..)?,
+                    &*stream.read(&self.pairs.actives, ..)?,
                     &*stream.places(&experts.w2.weights)?,
                     &*stream.places(&experts.w2.scales)?,
                     &*stream.places(&experts.w2.rows)?,
                     &mut *stream.write(&mut rows.output, ..count * HIDDEN)?.of()?,
                     HIDDEN as u32,
-                    &*stream.write(&mut self.next, 1..2)?.shared()?,
-                    &*stream.read(&lists.rows, ..pairs)?,
-                    &*stream.read(&lists.slots, ..pairs)?,
+                    &*stream.write(&mut self.pairs.next, 1..2)?.shared()?,
+                    &*stream.read(&self.pairs.rows, ..pairs)?,
+                    &*stream.read(&self.pairs.slots, ..pairs)?,
                     &*stream.read(&rows.shared, shared)?.of()?,
-                    &*stream.write(&mut self.turns, ..count * TURNS)?.shared()?,
+                    &*stream.write(&mut self.pairs.turns, ..count * TURNS)?.shared()?,
                     count as u32,
                     &*$control,
                     &*$state,
@@ -608,8 +546,8 @@ impl Experts {
             &*stream.read(&weights.w1.scale, ..)?.of()?,
             &*stream.read(&weights.w3.weight, ..)?.of()?,
             &*stream.read(&weights.w3.scale, ..)?.of()?,
-            &mut *stream.write(&mut self.shared_codes, ..count * INNER)?.of()?,
-            &mut *stream.write(&mut self.shared_scales, ..count * INNER / SCALED)?,
+            &mut *stream.write(&mut self.pairs.shared_codes, ..count * INNER)?.of()?,
+            &mut *stream.write(&mut self.pairs.shared_scales, ..count * INNER / SCALED)?,
             &mut *stream.write(&mut self.halves, ..PARTED * INNER / 2)?,
             &*stream.write(&mut self.arrived, ..INNER / SCALED)?.shared()?,
             count as u32,
@@ -635,8 +573,8 @@ impl Experts {
             &*stream.read(&weights.w1.scale, ..)?.of()?,
             &*stream.read(&weights.w3.weight, ..)?.of()?,
             &*stream.read(&weights.w3.scale, ..)?.of()?,
-            &mut *stream.write(&mut self.shared_codes, ..count * INNER)?.of()?,
-            &mut *stream.write(&mut self.shared_scales, ..count * INNER / SCALED)?,
+            &mut *stream.write(&mut self.pairs.shared_codes, ..count * INNER)?.of()?,
+            &mut *stream.write(&mut self.pairs.shared_scales, ..count * INNER / SCALED)?,
             count as u32,
             INNER as u32,
             steps,
@@ -658,8 +596,8 @@ impl Experts {
                 program.$name(
                     stream,
                     &*kernels.two(blocks, [256, 1], |shape| program.$prepare(shape))?,
-                    &*stream.read(&self.shared_codes, ..count * INNER)?.of()?,
-                    &*stream.read(&self.shared_scales, ..count * INNER / SCALED)?,
+                    &*stream.read(&self.pairs.shared_codes, ..count * INNER)?.of()?,
+                    &*stream.read(&self.pairs.shared_scales, ..count * INNER / SCALED)?,
                     &*stream.read(&weights.w2.weight, ..)?.of()?,
                     &*stream.read(&weights.w2.scale, ..)?,
                     &mut *stream.write(&mut rows.shared, to)?.of()?,

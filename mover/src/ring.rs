@@ -11,6 +11,8 @@ use crate::device::{Device, Stream};
 use crate::error::{Error, Result};
 use crate::memory::{Open, Read, Shared, Write};
 use crate::model::HIDDEN;
+use ds41_common::Quad;
+use ds41_prefill::experts::Reservation;
 use ds41_ring::state::{self, op};
 
 /// Work for the GPU while the bytes are on their way, launched after the own ones are sent. `set_next_ar_overlap_fn`.
@@ -119,6 +121,25 @@ impl Memory {
     /// these into a slice that it was given.
     pub fn slab<T: Shared>(&self) -> Result<Read<'_, T>> {
         self.slab.part(..)
+    }
+
+    /// Where a kernel that makes a band finds what `reserve_band` has reserved, for each of the slots. It is a part of
+    /// the state.
+    pub fn reserved<T: Shared>(&self) -> Result<Read<'_, T>> {
+        let start = std::mem::offset_of!(state::State, reserved);
+        self.state.part(start..start + size_of::<state::Reservation>() * state::SLOTS)
+    }
+
+    /// What `reserve_band` has reserved, for each of the slots, and `slab`, for kernels that have plain types for these.
+    ///
+    /// # Safety
+    /// The kernel reads only a reservation that is made, and writes only the bytes that it is of. Whoever made it did so
+    /// before the launch, and nobody uses these bytes until the kernel has ended.
+    pub unsafe fn for_a_band(&self) -> Result<(Read<'_, Reservation>, Write<'_, Quad>)> {
+        let start = std::mem::offset_of!(state::State, reserved);
+        const { assert!(size_of::<Reservation>() == size_of::<state::Reservation>()) };
+        // SAFETY: the kernel only uses these bytes when nobody else does, as the caller says.
+        Ok(unsafe { (self.state.plain(start..start + size_of::<Reservation>() * state::SLOTS)?, self.slab.plain_mut(..)?) })
     }
 
     /// Which of its waves a kernel has sent, counted by its blocks. `d_wormhole_wave_sync`.
@@ -254,6 +275,11 @@ pub trait Ring {
         missing("gather")
     }
 
+    /// The same with the own quarter elsewhere.
+    fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
+        missing("gather")
+    }
+
     /// Up to 4096 bytes from each. `allgather_decode_bytes`.
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
         missing("gather a little")
@@ -292,6 +318,19 @@ pub trait Ring {
     /// `w2_direct_mr_wait_reduce`.
     fn sum_band(
         &self, on: &Stream, own: &Read<'_, f32>, values: usize, to: &mut Write<'_, u16>, columns: Columns,
+    ) -> Result<()> {
+        missing("add up a band")
+    }
+
+    /// Sends what was reserved as the first band from here on, and says in which of the ring's slots it is, so that
+    /// another stream can wait for it while this one goes on with the next. `w2_direct_mr_signal_tx_decoupled`.
+    fn send_band_in(&self, on: &Stream, values: usize, at: u32, slot: usize) -> Result<()> {
+        missing("send a band")
+    }
+
+    /// Adds up a band of that slot. `w2_direct_mr_wait_reduce_band`.
+    fn sum_band_in(
+        &self, on: &Stream, own: &Read<'_, f32>, to: &mut Write<'_, u16>, columns: Columns, slot: usize,
     ) -> Result<()> {
         missing("add up a band")
     }

@@ -10,6 +10,7 @@ use crate::device::{Device, Event};
 use crate::engram::{Engram, MADE};
 use crate::error::Result;
 use crate::kernels::On;
+use crate::long::Long;
 use crate::memory::Buffer;
 use crate::model::{HIDDEN, RANKS};
 use crate::not_ported;
@@ -61,6 +62,10 @@ pub struct Rows {
     pub scales: Buffer<u8>,
     /// What comes out of it, in f32, or in bf16 in the first half of the bytes. `d_sub_out`.
     pub output: Buffer<f32>,
+    /// The same in bf16 for the own rows of a long prompt, those of its first batch and then those of the second: of
+    /// attention, and of the experts. `d_sub_out_bf16` and `d_sub_out_band_bf16`.
+    pub attended: Buffer<u16>,
+    pub made: Buffer<u16>,
     /// What the ring's kernels of `sum_and_go_on` keep for themselves. `d_pdl_epilogue_scratch`.
     pub scratch: Buffer<u8>,
     /// A quarter of what a few rows get, which this rank makes, and those of all ranks. `d_sharded_ag_tx` and
@@ -75,6 +80,11 @@ pub struct Rows {
 /// What attention has in `Rows::shared` for each row, as it needs the most: the heads' queries and outputs, the halfway
 /// points on the way back to a row and to the queries, a row's own key and value, and what it searches the index with.
 const SHARED_ROW: usize = 32768 + 4096 + 2560 + 1024 + 8192 + 2176 + 128;
+/// Where the parts of attention for the last three of these start, for each row that there is room for.
+/// `d_o_mid_local`, `d_qr` and `d_kv_win_cur`.
+pub const SHARED_JOINED: usize = 32768;
+pub const SHARED_QUERIES: usize = SHARED_JOINED + 4096;
+pub const SHARED_KEYS: usize = SHARED_QUERIES + 2560;
 /// How well each entry of the longest text fits to 16 rows, and the best of each eight entries.
 const SHARED_SCORES: usize = 16 * LONGEST as usize * 4 * 9 / 8;
 
@@ -101,6 +111,8 @@ impl Rows {
             next_scale: device.zeros("d_mhc_rsqrt_b", most)?,
             input: device.zeros("d_x_norm", most * HIDDEN)?,
             output: device.zeros("d_sub_out", most * HIDDEN)?,
+            attended: device.zeros("d_sub_out_bf16", (most + 3) / RANKS * HIDDEN)?,
+            made: device.zeros("d_sub_out_band_bf16", (most + 3) / RANKS * HIDDEN)?,
             // Attention joins heads here, which are wider than a row.
             codes: device.zeros("d_act_fp8", most * 8192)?,
             scales: device.zeros("d_act_scale", most * 256)?,
@@ -116,6 +128,7 @@ pub struct Layers {
     pub rows: Rows,
     pub attention: Attention,
     pub experts: Experts,
+    pub long: Long,
 }
 
 impl Layers {
@@ -124,6 +137,7 @@ impl Layers {
             rows: Rows::new(device, most)?,
             attention: Attention::new(device, most)?,
             experts: Experts::new(device, on, weights, most)?,
+            long: Long::new(device, most)?,
         })
     }
 
@@ -131,6 +145,9 @@ impl Layers {
     pub fn run(
         &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass, engram: &mut Engram,
     ) -> Result<()> {
+        if half.form == Form::Two {
+            return self.run_two(on, half, weights, slots, pass, engram);
+        }
         let (number, count, kept) = (half.layer, half.rows(), half.kept());
         let (rows, layer) = (&mut self.rows, &weights.layers[number]);
         if layer.engram.is_some() {

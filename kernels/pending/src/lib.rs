@@ -5,10 +5,19 @@
 //! Whoever ports one deletes it here, and the mover's launch then names the crate that has it. There is a file for each
 //! part of the mover, so that several people can add to them at once.
 
-pub mod engram;
-pub mod weights;
+use cuda_device::{cuda_module, kernel};
+
+/// While no stand-in is left. A crate without a kernel has no image that could be loaded.
+#[cuda_module]
+pub mod none {
+    use super::*;
+
+    #[kernel]
+    pub fn stand_in() {
+        panic!();
+    }
+}
 
 ds41_common::programs! {
-    weights = weights::kernels,
-    engram = engram::kernels,
+    none = none,
 }

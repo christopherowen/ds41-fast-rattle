@@ -312,7 +312,7 @@ impl Engram {
 fn quantize(on: On<'_>, looked: Read<'_, u16>, codes: &mut Buffer<u8>, scales: &mut Buffer<u8>) -> Result<usize> {
     let On { kernels, stream, .. } = on;
     let numbers = looked.len();
-    let program = &kernels.pending.engram;
+    let program = &kernels.head.taps;
     program.quantize_rows(
         stream,
         // A thread takes four numbers.
