@@ -87,7 +87,7 @@ fn scales_in_words(device: &Device, on: On<'_>, name: &str, w2: &weights::Matric
     // The words come after the address of each expert's. The kernels here read a `Table` instead.
     let mut all = device.unwritten::<u32>(name, EXPERTS * (HIDDEN + 2))?;
     let program = &kernels.moe.tables;
-    let ([], [rows, words]) = stream.parts(&mut all, [], [0..2 * EXPERTS, 2 * EXPERTS..EXPERTS * (HIDDEN + 2)])?;
+    let ([], [rows, mut words]) = stream.parts(&mut all, [], [0..2 * EXPERTS, 2 * EXPERTS..EXPERTS * (HIDDEN + 2)])?;
     program.table_of_scales(
         stream,
         &*kernels.two([HIDDEN / 256, EXPERTS], [256, 1], |shape| program.prepare_table_of_scales(shape))?,
@@ -124,7 +124,7 @@ impl Experts {
         }
         side.aux.record(&self.shared_made)?;
         if count > TOGETHER {
-            self.score(on, weights, count, rows)?;
+            self.score(on, weights, 0..count, rows)?;
         }
         self.pick_and_list_few(on, weights, count)?;
         if count <= AT_ONCE {
@@ -149,7 +149,7 @@ impl Experts {
             let way = ring.way(count * HIDDEN)?;
             (1, way.op, way.flags, 0)
         } else {
-            (2, 0, ring.flags(), HIDDEN as u32 / 2)
+            (2, 0, ring.flags()?, HIDDEN as u32 / 2)
         };
         macro_rules! first {
             ($name:ident, $prepare:ident) => {{
@@ -326,7 +326,7 @@ impl Experts {
             let (program, room) = (&kernels.moe.apart_576, (w2.most + 9) / 4 * 4);
             program.apart_576(
                 stream,
-                &*kernels.one_sharing(320, 64, 8 * room, |shape| program.prepare_apart_576(shape))?,
+                &*kernels.one_sharing(320, 64, 8 * room as u32, |shape| program.prepare_apart_576(shape))?,
                 &*stream.read(&self.pairs.shared_codes, ..count * INNER)?.of()?,
                 &*x_scale,
                 &*panels,
@@ -347,7 +347,7 @@ impl Experts {
                 let (program, room) = (&kernels.moe.$name, $room);
                 program.$name(
                     stream,
-                    &*kernels.two_sharing([160, 1], [128, 1], 16 * room, |shape| program.$prepare(shape))?,
+                    &*kernels.two_sharing([160, 1], [128, 1], 16 * room as u32, |shape| program.$prepare(shape))?,
                     &*stream.read(&self.pairs.shared_codes, ..count * INNER)?.of()?,
                     &*x_scale,
                     &*panels,

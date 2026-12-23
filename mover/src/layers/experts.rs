@@ -6,16 +6,15 @@
 //! Kernels take the experts one by one, so lists say which rows have chosen each: `Pairs`.
 
 mod few;
+pub mod shared;
 
 use super::{Form, Halves, PARTED, Rows};
 use crate::device::{Device, Event};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::kernels::On;
 use crate::long::experts::{PICKED as CHOSEN, Pairs, TILES};
 use crate::memory::Buffer;
 use crate::model::{EXPERTS, HIDDEN, INNER, RANKS, SCALED};
-use crate::not_ported;
-use crate::pass::Pass;
 use crate::ring::Sent;
 use crate::weights::{self, FeedForward, Weights};
 use ds41_ring::state::op;
@@ -31,13 +30,15 @@ const AT_ONCE: usize = 32;
 const EARLY: usize = 16;
 /// From so many rows on, the experts with many rows are apart from those with few.
 const SPLIT: usize = 160;
+/// Up to so many own rows of those that the ranks share, the input is normed before the scores are found.
+const EARLY_NORMED: usize = 128;
 /// Up to so many rows, the sums go into the ring in four waves as they are made. `kRingWormholeHighMMaxM`.
 const WAVES: usize = 192;
 /// How many parts of a row take turns in the second step, up to 2560 rows. For more rows there is a turn for each 256
 /// columns. `Pairs::turns` has room for both.
 const TURNS: usize = HIDDEN / 64;
 /// The bytes of a row that ranks send each other: its codes, scales, experts and shares. `kSpMoeAgRowBytes`.
-const PACKED: usize = HIDDEN + HIDDEN / SCALED + 2 * 4 * CHOSEN;
+pub const PACKED: usize = HIDDEN + HIDDEN / SCALED + 2 * 4 * CHOSEN;
 /// Counts of how many rows of each expert each block of `count_experts` has found.
 const COUNTS: usize = 48 * EXPERTS;
 
@@ -111,7 +112,7 @@ impl Experts {
         match half.form {
             Form::Many if half.kept() <= PARTED => self.run_short(on, weights, half, images, rows),
             Form::Many => self.run_long(on, weights, half, images, rows),
-            _ => not_ported!("the experts of rows that the ranks share"),
+            _ => Err(Error::new("the ranks share these rows, and `run_shared` is for them")),
         }
     }
 
@@ -127,10 +128,10 @@ impl Experts {
         self.gate_shared_narrow(beside, &weights.shared, count, rows)?;
         self.end_shared(beside, &weights.shared, count, rows)?;
         side.aux.record(&self.shared_made)?;
-        self.score(on, weights, count, rows)?;
+        self.score(on, weights, 0..count, rows)?;
         match images {
             Some(images) => {
-                self.pick(on, weights, count, Some((images, half.first, 1)), None)?;
+                self.pick(on, weights, 0..count, Some((images, half.first, 1)), None)?;
                 if count < PARTED { self.list_few(on, count)? } else { self.list(on, count, 0, rows)? }
             }
             None if count <= EARLY => self.pick_and_list_few(on, weights, count)?,
@@ -159,8 +160,8 @@ impl Experts {
     ) -> Result<()> {
         let On { stream, ring, .. } = on;
         let count = half.kept();
-        self.score(on, weights, count, rows)?;
-        self.pick(on, weights, count, images.map(|images| (images, half.first, 1)), None)?;
+        self.score(on, weights, 0..count, rows)?;
+        self.pick(on, weights, 0..count, images.map(|images| (images, half.first, 1)), None)?;
         self.list(on, count, 0, rows)?;
         let halves = ring.way(count * HIDDEN)?.op == op::SCATTER_THEN_GATHER;
         let waves = (count <= WAVES).then_some(halves);
@@ -199,15 +200,15 @@ impl Experts {
         self.last(on, &weights.experts, count, waves, rows)
     }
 
-    /// How well each expert fits to each row. `rt_prefill_bf16_64x128_k64_opt_kernel`.
-    fn score(&mut self, on: On<'_>, weights: &FeedForward, count: usize, rows: &Rows) -> Result<()> {
-        let On { kernels, stream, .. } = on;
+    /// How well each expert fits to each of the rows at `own`. `rt_prefill_bf16_64x128_k64_opt_kernel`.
+    fn score(&mut self, on: On<'_>, weights: &FeedForward, own: Range<usize>, rows: &Rows) -> Result<()> {
+        let (On { kernels, stream, .. }, count) = (on, own.len());
         let program = &kernels.attention.project_scores;
         program.project_scores(
             stream,
             &*kernels
                 .two([EXPERTS / 128, count.div_ceil(64)], [256, 1], |shape| program.prepare_project_scores(shape))?,
-            &*stream.read(&rows.input, ..count * HIDDEN)?.of()?,
+            &*stream.read(&rows.input, own.start * HIDDEN..own.end * HIDDEN)?.of()?,
             &*stream.read(&weights.gate, ..)?.of()?,
             &mut *stream.write(&mut self.pairs.scores, ..count * EXPERTS)?.of()?,
             count as u32,
@@ -221,7 +222,7 @@ impl Experts {
     /// `rt_router_topk6_pack_csr_fused_kernel`.
     fn pick_and_list(&mut self, on: On<'_>, weights: &FeedForward, count: usize) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let (program, pairs) = (&kernels.moe.pick_and_list, count * CHOSEN);
+        let (program, pairs) = (&kernels.moe.router, count * CHOSEN);
         program.pick_and_list(
             stream,
             &*kernels.one(1, 384, |shape| program.prepare_pick_and_list(shape))?,
@@ -248,14 +249,15 @@ impl Experts {
         Ok(())
     }
 
-    /// The six experts of each row alone. Rows of images have a bias of their own: `images` has their marks, the first
-    /// row and how far apart the rows are. If the ranks share the rows, the experts also go into what this one sends of
-    /// each row, `packed`. `rt_router_topk6_canonical_kernel`.
+    /// The six experts of each row alone, which go to the places `to`. Rows of images have a bias of their own:
+    /// `images` has their marks, the first row and how far apart the rows are. If the ranks share the rows, the experts
+    /// also go into what this one sends of each row, `packed`. `rt_router_topk6_canonical_kernel`.
     fn pick(
-        &mut self, on: On<'_>, weights: &FeedForward, count: usize, images: Option<(&Buffer<u8>, usize, usize)>,
+        &mut self, on: On<'_>, weights: &FeedForward, to: Range<usize>, images: Option<(&Buffer<u8>, usize, usize)>,
         packed: Option<(&mut Buffer<u8>, Range<usize>)>,
     ) -> Result<()> {
-        let On { kernels, stream, .. } = on;
+        let (On { kernels, stream, .. }, count) = (on, to.len());
+        let to = to.start * CHOSEN..to.end * CHOSEN;
         let program = &kernels.moe.router;
         let images = images.zip(weights.image_bias.as_ref());
         program.pick_experts(
@@ -264,8 +266,8 @@ impl Experts {
             &*stream.read(&self.pairs.scores, ..count * EXPERTS)?,
             &*stream.read(&weights.bias, ..)?,
             &*stream.nothing()?,
-            &mut *stream.write(&mut self.pairs.ids, ..count * CHOSEN)?,
-            &mut *stream.write(&mut self.pairs.shares, ..count * CHOSEN)?,
+            &mut *stream.write(&mut self.pairs.ids, to.clone())?,
+            &mut *stream.write(&mut self.pairs.shares, to)?,
             count as u32,
             &mut *match packed {
                 Some((to, range)) => stream.write(to, range)?.of()?,
@@ -377,9 +379,21 @@ impl Experts {
             &mut *stream.write(&mut self.pairs.next, at..at + 1)?,
         )?;
         self.first(on, experts, count, Some(at), rows)?;
-        let (pairs, tiles) = (count * CHOSEN, (count * CHOSEN / (FEW + 1) + 32).min(TILES));
+        self.first_in_tiles(on, experts, count, count * CHOSEN / (FEW + 1) + 32, true, rows)
+    }
+
+    /// The first step for all tiles of 128 rows, or for those of the experts with many rows. There are up to `most` of
+    /// them. `rt_prefill_moe_w1w3_a4_opt_kernel<128>`.
+    fn first_in_tiles(
+        &mut self, on: On<'_>, experts: &weights::Experts, count: usize, most: usize, many: bool, rows: &Rows,
+    ) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        let (pairs, shape) = (count * CHOSEN, [INNER / 96, most.min(TILES)]);
         let program = &kernels.prefill.copied_128;
-        let shape = [INNER / 96, tiles];
+        let (expert, first, tiles) = match many {
+            true => (&self.dense_expert, &self.dense_first, &self.denses),
+            false => (&self.pairs.tile_expert, &self.pairs.tile_first, &self.pairs.tiles),
+        };
         program.copied_128(
             stream,
             &*kernels.two_sharing(shape, [384, 1], 57344, |shape| program.prepare_copied_128(shape))?,
@@ -389,9 +403,9 @@ impl Experts {
             &*stream.read(&self.pairs.weights, ..pairs)?.of()?,
             &*stream.read(&self.pairs.starts, ..)?.of()?,
             &*stream.read(&self.pairs.active, ..)?,
-            &*stream.read(&self.dense_expert, ..)?,
-            &*stream.read(&self.dense_first, ..)?.of()?,
-            &*stream.read(&self.denses, ..)?,
+            &*stream.read(expert, ..)?,
+            &*stream.read(first, ..)?.of()?,
+            &*stream.read(tiles, ..)?,
             &*stream.places(&experts.w1.weights)?,
             &*stream.places(&experts.w1.scales)?,
             &*stream.places(&experts.w1.rows)?,

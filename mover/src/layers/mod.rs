@@ -5,6 +5,7 @@ pub mod attention;
 pub mod experts;
 pub mod mixes;
 pub mod plan;
+pub mod shared;
 
 use crate::device::{Device, Event};
 use crate::engram::{Engram, MADE};
@@ -13,7 +14,6 @@ use crate::kernels::On;
 use crate::long::Long;
 use crate::memory::Buffer;
 use crate::model::{HIDDEN, RANKS};
-use crate::not_ported;
 use crate::pass::Pass;
 use crate::slots::Slots;
 use crate::weights::{Layer, Weights};
@@ -23,7 +23,8 @@ use experts::Experts;
 use mixes::{Half, PARTED};
 pub use plan::{Form, Halves};
 
-/// Up to so many rows of a decode pass, `Attention` finds its own mixes, which the ranks share. `kMhcShardMaxM`.
+/// Up to so many rows of a decode pass, `Attention` finds its own mixes, which the ranks share. `kMaxRows` of
+/// `include/ds41_mhc_sharded.hpp`.
 pub const SHARES_MIXES: usize = 8;
 /// The smallest epsilon of the norms. `kRmsNormEps`.
 pub const EPSILON: f32 = 1e-20;
@@ -52,6 +53,8 @@ pub struct Rows {
     /// What each stream gets of the output of half a layer, and of each other stream. `d_hc_post` and `d_hc_comb`.
     pub shares: Buffer<f32>,
     pub crossed: Buffer<f32>,
+    /// Which part of these two is attention's in a layer of `Form::Fourths`, 0 or 1. `attn_hc_bank`.
+    pub turn: usize,
     /// One over the root mean square of a row's streams, and of its next ones. `d_mhc_rsqrt` and `d_mhc_rsqrt_b`.
     pub scale: Buffer<f32>,
     pub next_scale: Buffer<f32>,
@@ -107,6 +110,7 @@ impl Rows {
             scratch: device.zeros("d_pdl_epilogue_scratch", 31872)?,
             shares: device.zeros("d_hc_post", most * 4)?,
             crossed: device.zeros("d_hc_comb", most * 16)?,
+            turn: 0,
             scale: device.zeros("d_mhc_rsqrt", most)?,
             next_scale: device.zeros("d_mhc_rsqrt_b", most)?,
             input: device.zeros("d_x_norm", most * HIDDEN)?,
@@ -157,9 +161,7 @@ impl Layers {
             return self.run_few(on, half, weights, slots, pass);
         }
         if half.form != Form::Many {
-            self.attention.run(on, half, weights, slots, pass, rows)?;
-            self.experts.run(on, half, weights, pass.images(), rows)?;
-            return not_ported!("the ends of a layer for rows that the ranks share");
+            return self.run_shared(on, half, weights, slots, pass);
         }
         // For a few rows other kernels find the mixes after attention, in parts. They only do so if all rows go on.
         let parted = count <= PARTED && kept == count;
