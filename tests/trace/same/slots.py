@@ -3,8 +3,6 @@
 same.in_any_order('start', "nothing runs before all is there, and it is waited for")
 same.only('cpp', r'^fill d_(page_tables|carry_pos|snap_carry_pos|slot_snap_base|spec_even_pos|slot_swa_src) 0 ',
           "it is written again at once, with -1 or with the slot's own number")
-same.only('cpp', r'^allocate pinned h_slot_swa_src ', "the numbers of the slots come from the stack")
-same.name('h_slot_swa_src', 'host')
 same.host(r'checkpoint_(rows|carry_at|carry)(\+\d+)?', "a checkpoint is pinned, so that the copies don't go by way "
           "of the driver's own buffer")
 same.only('rust', r'^allocate pinned checkpoint_', "its memory is used again when the checkpoint is forgotten")

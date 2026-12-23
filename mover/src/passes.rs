@@ -4,6 +4,7 @@
 
 use crate::device::Device;
 use crate::error::Result;
+use crate::kernels::On;
 use crate::mover::Loaded;
 use crate::not_ported;
 use crate::orders::{Answer, Asked, Sampling};
@@ -20,6 +21,7 @@ impl Passes {
 /// `Order::Run`. `work` are the words that rank 0 wrote for all ranks.
 pub fn run(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32]) -> Result<Answer> {
     let work = all.tables.follow(work)?;
+    all.slots.save(On { kernels: &all.kernels, stream: &all.stream, ring: &*all.ring }, &work)?;
     all.slots.send(&all.stream, &work)?;
     all.pass.send(&all.stream, &work, asked, all.slots.branched.as_ref())?;
     not_ported!("a pass through the layers")
