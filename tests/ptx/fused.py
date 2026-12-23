@@ -12,6 +12,8 @@ def version(): return subprocess.run(['ptxas', '--version'], capture_output=True
 def machine(ptx):
     """The sums and products in the machine code that ptxas makes of a file, as [(the line of the PTX that it is for, or 0, the instruction)]."""
     target = re.search(r'(?m)^\.target\s+(\w+)', ptx)[1]
+    # cuda-oxide writes 8.8, though a kernel may have instructions of 9.2 in its `ptx_asm!`. ptxas and the driver refuse those.
+    ptx = re.sub(r'(?m)^\.version\s+(?:[0-8]\.\d+|9\.[01])\b', '.version 9.2', ptx)
     with tempfile.TemporaryDirectory() as at:
         one, cubin = os.path.join(at, 'one.ptx'), os.path.join(at, 'one.cubin'); open(one, 'w').write(re.sub(r'(?m)^\s*\.(loc|file)\b.*', '', ptx))
         subprocess.run(['ptxas', '-O3', '-arch', target, '--generate-line-info', one, '-o', cubin], check=True)  # the code is the same without the lines
