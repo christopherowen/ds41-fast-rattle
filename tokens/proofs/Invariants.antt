@@ -12,7 +12,8 @@ from Rattle.tokens.specs.Split use run, upto_last
 from Rattle.tokens.specs.Table use found
 from Rattle.tokens.specs.Tree use Sound as SoundTree, leaves, size
 from Rattle.tokens.specs.Utf8 use Sound, read_from
-from Rattle.tokens.types use merge-Entry as Entry, merge-Merge as Merge, tree-Tree as Tree
+from Rattle.tokens.types use merge-Entry as Entry, merge-Merge as Merge, tree-Tree as Tree, vocabulary-Listed as Listed
+from Rattle.tokens.specs.Vocabulary use Holds, find, hash, same
 from RattleGenerated.Prelude use Some
 from RattleOwnership.References use MutValue, RefValue
 from native.List use drop, get_elem?, length, take
@@ -123,4 +124,37 @@ alphabet-bytes_of = record {
   loop-at = λ now.
       (now.at ≤ length now.spelled.now) × (now.bytes ++ bytes_of (drop now.at now.spelled.now) ≡ bytes_of now.spelled.now);
   loop-at-measure = λ now. length now.spelled - now.at;
+}
+
+-- ## The vocabulary
+
+abbrev pub vocabulary-same {𝓁} : given.vocabulary-same-given {𝓁, _}
+vocabulary-same = record {
+  loop-at = λ now.
+      (now.at ≤ length now.one.now) × (length now.one.now ≡ length now.other.now)
+      × (same (drop now.at now.one.now) (drop now.at now.other.now) ≡ same now.one.now now.other.now);
+  loop-at-measure = λ now. length now.one - now.at;
+}
+
+abbrev pub vocabulary-place_of {𝓁} : given.vocabulary-place_of-given {𝓁, _}
+vocabulary-place_of = record {
+  loop-at = λ now.
+      (now.at ≤ length now.text.now) × (now.hash < 4294967296)
+      × (hash now.hash (drop now.at now.text.now) ≡ hash 0 now.text.now);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub vocabulary-impl-Texts-new {𝓁} : given.vocabulary-impl-Texts-new-given {𝓁, _}
+vocabulary-impl-Texts-new = record {
+  loop-table = λ now.
+      (0 < length now.table)
+      × ((at : ℕ) (some : List Listed) → get_elem? now.table at ≡ Some some → some ≡ []);
+  loop-table-measure = λ now. now.size - length now.table;
+}
+
+abbrev pub vocabulary-impl-Texts-find {𝓁} : given.vocabulary-impl-Texts-find-given {𝓁, _}
+vocabulary-impl-Texts-find = record {
+  loop-at = λ now.
+      (list : List Listed) → Holds now.self.now list → find (drop now.at now.some.now) now.text.now ≡ find list now.text.now;
+  loop-at-measure = λ now. length now.some - now.at;
 }

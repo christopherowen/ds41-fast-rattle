@@ -7,3 +7,4 @@ pub mod Merge
 pub mod Table
 pub mod Tree
 pub mod Utf8
+pub mod Vocabulary

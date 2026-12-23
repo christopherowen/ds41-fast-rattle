@@ -1,0 +1,109 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Vocabulary {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, drop_next, same_or_not
+use Rattle.tokens.crate.needs {𝓁} as goal
+from Rattle.tokens.specs.Vocabulary use Holds, find, hash, place_of, placed, same
+from Rattle.tokens.types use vocabulary-Listed as Listed
+from RattleGenerated.Prelude use Some
+from native.List use drop, get_elem?, length, length-append, length-set, set
+from std.Bool use false
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Texts that are the same
+
+same-length : (one other : List ℕ) → length one ≢ length other → same one other ≡ false
+same-length [] [] not = grind (not)
+same-length [] (b ∷ other) not = refl
+same-length (a ∷ one) [] not = refl
+same-length (a ∷ one) (b ∷ other) not = grind (same-length one other, not)
+
+pub same-is : (one other : List ℕ) → same one other ≡ std.Bool.true → one ≡ other
+same-is [] [] is = refl
+same-is [] (b ∷ other) is = grind (is)
+same-is (a ∷ one) [] is = grind (is)
+same-is (a ∷ one) (b ∷ other) is = grind (same-is one other, is)
+
+pub vocabulary-same-returns-then-len-len : goal.vocabulary-same-returns-then-len-len-goal
+vocabulary-same-returns-then-len-len it = grind (same-length it.args.one.now it.args.other.now, it.if-len-len.is, it.len.ensures.value, it.len-2.ensures.value)
+
+pub vocabulary-same-returns-then-one-other : goal.vocabulary-same-returns-then-one-other-goal
+vocabulary-same-returns-then-one-other it =
+    grind (drop_next it.args.one.now it.loop-at.at it.element-one.is, drop_next it.args.other.now it.loop-at.at it.element-other.is,
+      it.loop-at.invariant, it.if-one-other.is)
+
+pub vocabulary-same-loop-at-preserved : goal.vocabulary-same-loop-at-preserved-goal
+vocabulary-same-loop-at-preserved it =
+    grind (drop_next it.args.one.now it.loop-at.at it.element-one.is, drop_next it.args.other.now it.loop-at.at it.element-other.is,
+      it.loop-at.invariant, it.if-one-other.is)
+
+pub vocabulary-place_of-loop-at-preserved : goal.vocabulary-place_of-loop-at-preserved-goal
+vocabulary-place_of-loop-at-preserved it =
+    let (in_text, small, same) = it.loop-at.invariant in
+    let step = drop_next it.args.text.now it.loop-at.at it.element-text.is in
+    (omega, grind (it.hash.is), grind (it.hash.is, it.at.is, step, same))
+
+pub vocabulary-impl-Texts-new-loop-table-preserved : goal.vocabulary-impl-Texts-new-loop-table-preserved-goal
+vocabulary-impl-Texts-new-loop-table-preserved it =
+    let (some, all) = it.loop-table.invariant in
+    ( grind only (some, it.push-2.ensures.value, length-append it.loop-table.table [ it.new-2.result ]),
+      λ at one is.
+        elim (same_or_not at (length it.loop-table.table)) [
+          | inl last ↦ grind (at_end it.loop-table.table it.new-2.result)
+          | inr other ↦ all at one (grind (at_front it.loop-table.table [ it.new-2.result ] at,
+              length-append it.loop-table.table [ it.new-2.result ], it.push-2.ensures.value,
+              at_bound it.borrow-push-2.new at is))
+        ])
+
+-- Looking a text up among those of its place is as good as in the whole list.
+find-placed : (list : List Listed) (size : ℕ) (text : List ℕ) → find (placed (place_of text size) size list) text ≡ find list text
+find-placed [] size text = refl
+find-placed (listed ∷ later) size text = grind (find-placed later size text, same-is listed.text text)
+
+placed-end : (at size : ℕ) (list : List Listed) (last : Listed)
+    → placed at size (list ++ [ last ]) ≡ placed at size list ++ placed at size [ last ]
+placed-end at size [] last = refl
+placed-end at size (listed ∷ later) last = grind (placed-end at size later last)
+
+pub vocabulary-impl-Texts-find-loop-at-init : goal.vocabulary-impl-Texts-find-loop-at-init-goal
+vocabulary-impl-Texts-find-loop-at-init it list holds =
+    let is = subst (λ table. get_elem? table it.place_of.result ≡ Some it.element-value.value) it.deref-some.ensures.value
+        it.element-value.is in
+    grind (holds it.place_of.result it.element-value.value is, it.deref-some.ensures.value, it.place_of.ensures.value, it.len.ensures.value,
+      find-placed list it.len.result it.args.text.now)
+
+pub vocabulary-impl-Texts-find-returns-then-same : goal.vocabulary-impl-Texts-find-returns-then-same-goal
+vocabulary-impl-Texts-find-returns-then-same it list holds =
+    grind (drop_next it.deref-then-same.result.now it.loop-at.at it.element-value-3.is, it.loop-at.invariant list holds,
+      it.if-same.is, it.same.ensures.value, it.deref-2.ensures.value, it.deref.ensures.value, it.element-value-2.is, it.element-value-3.is,
+      it.deref-then-same.ensures.value)
+
+pub vocabulary-impl-Texts-find-loop-at-preserved : goal.vocabulary-impl-Texts-find-loop-at-preserved-goal
+vocabulary-impl-Texts-find-loop-at-preserved it list holds =
+    grind (drop_next it.deref.result.now it.loop-at.at it.element-value-2.is, it.loop-at.invariant list holds,
+      it.if-same.is, it.same.ensures.value, it.deref-2.ensures.value, it.deref.ensures.value, it.element-value-2.is, it.at.is)
+
+pub vocabulary-impl-Texts-add-returns : goal.vocabulary-impl-Texts-add-returns-goal
+vocabulary-impl-Texts-add-returns it list holds =
+    let old : List (List Listed) = it.args.self.old.table in
+    let new : it.args.self.new.table ≡ set old it.place_of-at.result it.borrow-push.new =
+        grind (it.deref_mut.ensures.before, it.deref_mut.ensures.after, it.end-value, it.end-self) in
+    let len : length it.args.self.new.table ≡ length old = grind (new, length-set old it.place_of-at.result it.borrow-push.new) in
+    λ at one is.
+      elim (same_or_not at it.place_of-at.result) [
+        | inl same ↦
+            let was = at_set_same old it.place_of-at.result it.borrow-push.new in
+            let before = holds it.place_of-at.result it.element-value.value in
+            let after = placed-end it.place_of-at.result (length old) list it.args.listed in
+            grind (same, was, before, after, new, len, is, it.place_of-at.ensures.value, it.push.ensures.value,
+              it.element-value.is, it.deref_mut.ensures.before, it.len.ensures.value)
+        | inr other ↦
+            let was = at_set_other old it.place_of-at.result at it.borrow-push.new other in
+            let after = placed-end at (length old) list it.args.listed in
+            let before = holds at one (grind only (new, was, is)) in
+            let none : placed at (length old) [ it.args.listed ] ≡ [] =
+                grind only (other, it.place_of-at.ensures.value, it.len.ensures.value, it.deref.ensures.value) in
+            grind only (before, after, none, len, append-nil (placed at (length old) list))
+      ]

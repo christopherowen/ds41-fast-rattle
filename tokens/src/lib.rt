@@ -11,3 +11,4 @@ mod merge;
 mod split;
 mod tree;
 mod utf8;
+pub mod vocabulary;

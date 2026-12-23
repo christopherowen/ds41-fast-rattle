@@ -1,0 +1,42 @@
+-- The tokens, and what each stands for.
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.tokens.specs.Alphabet use bytes_of, letter_of
+from Rattle.tokens.types use
+    Free, NoByte, NoToken, Special, Text, TooLarge, TooMany, Twice, merge-Merge as Merge, vocabulary-Listed as Listed,
+    vocabulary-Name as Name, vocabulary-Pair as Pair, vocabulary-Texts as Texts, vocabulary-Wrong as Wrong
+from RattleGenerated.Prelude use Some, None, Option
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub same : (one other : List ℕ) → Bool
+same [] [] = true
+same [] (b ∷ other) = false
+same (a ∷ one) [] = false
+same (a ∷ one) (b ∷ other) = eqb a b && same one other
+
+-- The ID of the first with this text.
+abbrev pub find : (list : List Listed) (text : List ℕ) → Option ℕ
+find [] text = None
+find (listed ∷ later) text = cond (same listed.text text) (Some listed.id) (find later text)
+
+-- ## The table for `find`
+
+abbrev pub hash : (now : ℕ) (text : List ℕ) → ℕ
+hash now [] = now
+hash now (c ∷ rest) = hash ((now * 31 + c) % 4294967296) rest
+
+abbrev pub place_of : (text : List ℕ) (size : ℕ) → ℕ
+place_of text size = hash 0 text % size
+
+abbrev pub placed : (at size : ℕ) → List Listed → List Listed
+placed at size [] = []
+placed at size (listed ∷ later) =
+    cond (eqb (place_of listed.text size) at) (listed ∷ placed at size later) (placed at size later)
+
+abbrev pub Holds : Texts → List Listed → Type 0
+Holds texts list =
+    (at : ℕ) (some : List Listed) → get_elem? texts.table at ≡ Some some → some ≡ placed at (length texts.table) list

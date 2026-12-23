@@ -1,0 +1,133 @@
+//! The tokens, and what each stands for.
+//!
+//! Ports of `from_parts`, `special_token_id`, `contains_token_id` and `grammar_vocab`.
+
+ghost { from Rattle.tokens.specs.Vocabulary use Holds, find, place_of, same };
+ghost { from Rattle.tokens.types use vocabulary-Listed as Listed };
+ghost { from native.List use drop, length };
+ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
+
+use crate::alphabet::{bytes_of, letter_of};
+use crate::merge::{Merge, Merges};
+use std::vec::Vec;
+
+/// A token's ID must be less than this.
+pub const LIMIT: u32 = 1 << 20;
+
+/// What a token stands for.
+#[derive(Drop)]
+pub(crate) enum Name {
+    /// There is no such token.
+    Free,
+    /// Bytes of a text.
+    Text(Vec<u8>),
+    /// A mark that no text can spell.
+    Special(Vec<char>),
+}
+
+/// A token as a file lists it.
+#[derive(Drop)]
+pub struct Listed {
+    pub text: Vec<char>,
+    pub id: u32,
+}
+
+/// Two tokens that become one, as a file lists them.
+#[derive(Drop)]
+pub struct Pair {
+    pub left: Vec<char>,
+    pub right: Vec<char>,
+}
+
+/// Why lists of tokens and merges make no vocabulary.
+#[derive(Clone, Copy)]
+pub enum Wrong {
+    /// This ID isn't less than `LIMIT`.
+    TooLarge(u32),
+    /// Two tokens have this ID.
+    Twice(u32),
+    /// No token stands for this byte.
+    NoByte(u8),
+    /// There are 2^32 - 1 merges or more.
+    TooMany,
+    /// The merge with this place in the list has a part, or a result, that is no token.
+    NoToken(usize),
+}
+
+/// Finds a listed token by its text. `Holds` says which list a table has.
+#[derive(Drop)]
+struct Texts {
+    table: Vec<Vec<Listed>>,
+    ghost some: { 0 < length table },
+}
+
+#[total]
+fn same(one: &[char], other: &[char]) -> bool
+    ensures { result ≡ same one.now other.now }
+{
+    if one.len() != other.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < one.len() {
+        if one[at] != other[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+#[total]
+fn place_of(text: &[char], size: usize) -> usize
+    requires { 0 < size }
+    ensures value { result ≡ place_of text.now size }
+    ensures bound { result < size }
+{
+    let mut hash = 0u64;
+    let mut at = 0;
+    while at < text.len() {
+        hash = (hash * 31 + text[at] as u64) % 4294967296;
+        at += 1;
+    }
+    (hash % size as u64) as usize
+}
+
+impl Texts {
+    #[total]
+    fn new(size: usize) -> Texts
+        ensures { Holds result [] }
+    {
+        let mut table = Vec::new();
+        table.push(Vec::new());
+        while table.len() < size {
+            table.push(Vec::new());
+        }
+        Texts { table }
+    }
+
+    #[total]
+    fn add(&mut self, listed: Listed)
+        ensures { (list : List Listed) → Holds self.old list → Holds self.new (list ++ [ listed ]) }
+    {
+        let at = place_of(&listed.text, self.table.len());
+        self.table[at].push(listed);
+    }
+
+    /// The ID of the first with this text.
+    #[total]
+    fn find(&self, text: &[char]) -> Option<u32>
+        ensures { (list : List Listed) → Holds self.now list → result ≡ find list text.now }
+    {
+        let some = &self.table[place_of(text, self.table.len())];
+        let mut at = 0;
+        while at < some.len() {
+            if same(&some[at].text, text) {
+                return Some(some[at].id);
+            }
+            at += 1;
+        }
+        None
+    }
+}
