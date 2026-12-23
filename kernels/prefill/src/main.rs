@@ -24,6 +24,7 @@ mod pipe;
 mod prim;
 mod router;
 mod routes;
+mod slices;
 mod slots;
 mod state;
 mod window;

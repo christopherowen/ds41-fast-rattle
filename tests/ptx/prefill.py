@@ -841,6 +841,34 @@ def _(rng, ratio, wide, at, both=True, lost=False, n=21, pages=9):
         Call('write_eight_entries', blocks_, 128, [*quarters(b, 'latent', 'matrix'), *either(wide), *[Slice(it) for it in ('slots', 'positions', 'pages', 'speeds')], e[1], Slice('entries', b['entries'].size), k[1], Slice('keys', b['keys'].size), n, 2, ratio, 5, 1e-6])
 
 
+# ---------------------------------------------------------------- slices.rs
+for name, cpp, size in (('sum_in_slab', 'rt_prefill_wob_canon4_128x128_persist_2cta_kernel', 0), ('sum_in_shared', 'rt_prefill_wob_canon4_smem_128x128_kernel', 98832)):
+    @test(name, cases=[dict(m=150, n=256, k=320), dict(m=20, n=136, k=64, apart=True), dict(m=129, n=128, k=128, apart=True)], flips=12)
+    def _(rng, m, n, k, apart=False, name=name, cpp=cpp, size=size):
+        b = dict(x=fp8(rng, (m, 4 * k)), x_scales=scales(rng, (m, k // 8)), w=fp8(rng, (n, 4 * k)), w_scales=scales(rng, (blocks(n, 32), k // 8), 112, 121), y=junk(rng, (m, n + 8), np.uint16)); b['x'][3] = 0; tiles = blocks(m, 128) * blocks(n, 128); grid = (blocks(n, 128), blocks(m, 128)); slab = []
+        if not size: grid = min(tiles, 3); b['slab'] = np.zeros((grid, 32768), np.float32); slab = ['slab']
+        tail = [m, n, k, *((k, m * k, k // 32, m * k // 32) if apart else (4 * k, k, k // 8, k // 32)), 4 * k, n + 8]
+        return b, Call(cpp, grid, 256, ['x', 'x_scales', 'w', 'w_scales', 'y', *slab, *tail], size), \
+            Call(name, grid, 256, [*quarters(b, 'x'), rows_of('x_scales', b, 2), *quarters(b, 'w'), rows_of('w_scales', b, 2), *quarters(b, 'y'), *[rows_of(it, b, 8) for it in slab], *tail], size)
+
+
+@test('send_middle', cases=[dict(m=150, k=192, groups=2, first=-1), dict(m=9, k=64, groups=1, first=3), dict(m=290, k=128, groups=1, first=2)], flips=12)
+def _(rng, m, k, groups, first, n=256):
+    share = blocks(m, 4) + 1 + 128 * (m == 9); room = 4 * share; w_row = 64; grid = (n // 128, blocks(room, 128), groups)
+    b = dict(x=fp8(rng, (m, 2 * k)), x_scales=scales(rng, (m, k // 16)), w=fp8(rng, (w_row + groups * n, k)), w_scales=scales(rng, (w_row // 32 + groups * n // 32, k // 32), 112, 121), sent=junk(rng, (room, 2112), np.uint8)); b['x'][3] = 0; b['x'][5, 7] = 0x7F
+    tail = [m, room, n, k, 2 * k, k if groups > 1 else 0, w_row, n, first, share]
+    return b, Call('rt_p15k_wo_a_quant_sp_a2a_kernel', grid, 256, ['x', 'x_scales', 'w', 'w_scales', 'sent', *tail]), \
+        Call('send_middle', grid, 256, [*quarters(b, 'x'), rows_of('x_scales', b, 2), *quarters(b, 'w'), rows_of('w_scales', b, 2), *quarters(b, 'sent'), *tail])
+
+
+for group in (16, 24):
+    @test(f'sum_of_ranks <{group}>', cases=[dict(m=70, n=136), dict(m=64 * group + 9, n=128)][:1 + (group == 16)], flips=8)
+    def _(rng, m, n, group=group):
+        share = m + 3; sent = np.concatenate([fp8(rng, (4 * share, 2048)), scales(rng, (4 * share, 64))], 1); sent[2] = 0; grid = (blocks(n, 128), blocks(m, 64))
+        b = dict(sent=sent, w=fp8(rng, (n, 8192)), w_scales=scales(rng, (blocks(n, 32), 256), 112, 121), y=junk(rng, (m, n), np.uint16))
+        return b, Call(f'rt_p15k_wo_b_sp_a2a_64x128_k128_kernel<{group}>', grid, 256, [*b, m, share, n]), Call('sum_of_ranks', grid, 256, [*quarters(b, 'sent', 'w'), rows_of('w_scales', b, 4), *quarters(b, 'y'), m, share, n, group])
+
+
 # ---------------------------------------------------------------- halves.rs
 def in_three(by):
     """The f32 weights as three bf16 terms, as `split_weights` orders them."""
