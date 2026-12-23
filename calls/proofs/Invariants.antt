@@ -4,6 +4,7 @@ use Rattle.calls.crate.given as given
 use Rattle.calls.specs as specs
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
 from native.List use drop, length
+from std.Bool use true
 from Rattle.calls.types use Letter
 from std.List use List, ◌++◌, []
 from std.Path use ◌≡◌
@@ -52,4 +53,22 @@ impl-Reader-push = record {
   loop-letter = λ now.
       (rest : List Letter)
       → specs.means now.args.self.old (now.piece.now ++ rest) ≡ now.found ++ specs.means now.self.old (now.letter-iterator ++ rest);
+}
+
+abbrev pub letters {𝓁} : given.letters-given {𝓁, _}
+letters = record {
+  loop-code = λ now.
+      (specs.spelled now.found ++ now.code-iterator ≡ now.text.now) × (specs.all_are now.control now.found ≡ true);
+}
+
+abbrev pub gather {𝓁} : given.gather-given {𝓁, _}
+gather = record {
+  loop-event = λ now. specs.gather_all now.answer now.open now.event-iterator ≡ specs.gather now.events.now;
+}
+
+abbrev pub rehearse {𝓁} : given.rehearse-given {𝓁, _}
+rehearse = record {
+  loop-piece = λ now.
+      specs.read (specs.state_for now.thinks now.tools) 0 (specs.joined now.pieces.now)
+      ≡ now.found ++ specs.means now.reader (specs.joined now.piece-iterator);
 }

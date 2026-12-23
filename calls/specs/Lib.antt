@@ -1,8 +1,9 @@
 -- What the model's text means. Start at `read`.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
-from Rattle.calls.types use Event, Letter, Place, Reader, Sign, State
+from Rattle.calls.types use Answer, Call, Event, Letter, Open, Param, Place, Reader, Segment, Sign, State
 from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Utf8 use encode
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
 from native.List use length
@@ -252,3 +253,58 @@ abbrev pub is_broken : Event → Bool
 is_broken Event.Nameless = true
 is_broken (Event.Ended whole) = not whole
 is_broken _ = false
+
+-- ## Pieces
+
+-- The UTF-8 of a text.
+abbrev pub spelled : List Letter → List ℕ
+spelled [] = []
+spelled (letter ∷ rest) = encode letter.code ++ spelled rest
+
+abbrev pub all_are : (control : Bool) → List Letter → Bool
+all_are _ [] = true
+all_are control (letter ∷ rest) = cond control letter.control (not letter.control) && all_are control rest
+
+abbrev pub joined : List (List Letter) → List Letter
+joined [] = []
+joined (piece ∷ pieces) = piece ++ joined pieces
+
+-- ## A whole answer
+
+abbrev pub no_param : Param
+no_param = record { name = []; is_text = false; value = [] }
+
+abbrev pub no_call : (name : List ℕ) → Open
+no_call name = record { call = record { name = name; params = [] }; param = no_param }
+
+-- A character goes to the text before it, unless a call stands between them.
+abbrev pub say : List Segment → (code : ℕ) → List Segment
+say [] code = [ Segment.Text [ code ] ]
+say (Segment.Text text ∷ []) code = [ Segment.Text (text ++ [ code ]) ]
+say (Segment.Use at ∷ []) code = [ Segment.Use at, Segment.Text [ code ] ]
+say (segment ∷ (next ∷ rest)) code = segment ∷ say (next ∷ rest) code
+
+abbrev pub gather_one : Answer → Open → Event → Answer × Open
+gather_one answer open_one (Event.Thought code) = (record answer { thought = answer.thought ++ [ code ] }, open_one)
+gather_one answer open_one (Event.Said code) =
+    (record answer { said = answer.said ++ [ code ]; segments = say answer.segments code }, open_one)
+gather_one answer open_one Event.Nameless = (record answer { broken = true }, open_one)
+gather_one answer _ (Event.Called name) = (answer, no_call name)
+gather_one answer open_one (Event.Given name is_text) =
+    (answer, record open_one { param = record { name = name; is_text = is_text; value = [] } })
+gather_one answer open_one (Event.Part code) = (answer, record open_one { param.value = open_one.param.value ++ [ code ] })
+gather_one answer open_one Event.Whole =
+    (answer, record open_one { call.params = open_one.call.params ++ [ open_one.param ]; param = no_param })
+gather_one answer open_one (Event.Ended true) =
+    (record answer { segments = answer.segments ++ [ Segment.Use (length answer.calls) ]; calls = answer.calls ++ [ open_one.call ] },
+      no_call [])
+gather_one answer open_one (Event.Ended false) = (record answer { broken = true }, open_one)
+
+abbrev pub gather_all : Answer → Open → List Event → Answer
+gather_all answer _ [] = answer
+gather_all answer open_one (event ∷ rest) =
+    let (next, now) = gather_one answer open_one event in gather_all next now rest
+
+abbrev pub gather : List Event → Answer
+gather events =
+    gather_all (record { thought = []; said = []; calls = []; segments = []; broken = false }) (no_call []) events

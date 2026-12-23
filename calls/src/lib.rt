@@ -555,3 +555,134 @@ impl Reader {
         }
     }
 }
+
+/// The characters of a token's text. `control` says whether the token is a control token.
+#[total]
+pub fn letters(text: &str, control: bool) -> Vec<Letter>
+    ensures spells { specs.spelled result ≡ text.now }
+    ensures marks { specs.all_are control result ≡ true }
+{
+    let mut found = Vec::new();
+    for code in text.chars() {
+        found.push(Letter { code, control });
+    }
+    found
+}
+
+// ## A whole answer
+
+/// A parameter of a call. If `is_text` isn't set, the value is JSON.
+#[derive(Drop)]
+pub struct Param {
+    pub name: Vec<char>,
+    pub is_text: bool,
+    pub value: Vec<char>,
+}
+
+#[derive(Drop)]
+pub struct Call {
+    pub name: Vec<char>,
+    pub params: Vec<Param>,
+}
+
+/// `ContentSegment`: text, or the number of a call.
+#[derive(Drop)]
+pub enum Segment {
+    Text(Vec<char>),
+    Use(usize),
+}
+
+/// `ParsedCompletion`: an answer that is over. It has only the calls that are whole.
+#[derive(Drop)]
+pub struct Answer {
+    pub thought: Vec<char>,
+    pub said: Vec<char>,
+    pub calls: Vec<Call>,
+    /// The text and the calls in their order.
+    pub segments: Vec<Segment>,
+    /// Whether something was no whole call.
+    pub broken: bool,
+}
+
+/// A call that isn't over yet, with the value that is being read.
+#[derive(Drop)]
+struct Open {
+    call: Call,
+    param: Param,
+}
+
+/// `parse_completion`, from what a `Reader` finds. So a whole answer has what the same answer has as a stream.
+#[total]
+pub fn gather(events: &[Event]) -> Answer
+    ensures { result ≡ specs.gather events.now }
+{
+    let mut answer = Answer { thought: Vec::new(), said: Vec::new(), calls: Vec::new(), segments: Vec::new(), broken: false };
+    let mut open = no_call(&[]);
+    for event in events {
+        match event {
+            Event::Thought(code) => answer.thought.push(*code),
+            Event::Said(code) => {
+                answer.said.push(*code);
+                say(&mut answer.segments, *code);
+            }
+            Event::Nameless => answer.broken = true,
+            Event::Called(name) => open = no_call(name.as_slice()),
+            Event::Given(name, is_text) => {
+                open.param = Param { name: copied(name.as_slice()), is_text: *is_text, value: Vec::new() };
+            }
+            Event::Part(code) => open.param.value.push(*code),
+            Event::Whole => {
+                let empty = Param { name: Vec::new(), is_text: false, value: Vec::new() };
+                open.call.params.push(std::mem::replace(&mut open.param, empty));
+            }
+            Event::Ended(true) => {
+                answer.segments.push(Segment::Use(answer.calls.len()));
+                answer.calls.push(std::mem::replace(&mut open, no_call(&[])).call);
+            }
+            Event::Ended(false) => answer.broken = true,
+        }
+    }
+    answer
+}
+
+#[total]
+fn no_call(name: &[char]) -> Open
+    ensures { result ≡ specs.no_call name.now }
+{
+    Open {
+        call: Call { name: copied(name), params: Vec::new() },
+        param: Param { name: Vec::new(), is_text: false, value: Vec::new() },
+    }
+}
+
+#[total]
+fn say(segments: &mut Vec<Segment>, code: char)
+    ensures { segments.new ≡ specs.say segments.old code }
+{
+    let mut text = match segments.pop() {
+        None => Vec::new(),
+        Some(Segment::Text(text)) => text,
+        Some(Segment::Use(at)) => {
+            segments.push(Segment::Use(at));
+            Vec::new()
+        }
+    };
+    text.push(code);
+    segments.push(Segment::Text(text));
+}
+
+/// Reads an answer that comes in these pieces. However it is cut, the result is what the whole text means.
+#[total]
+pub fn rehearse(thinks: bool, tools: bool, pieces: &[Vec<Letter>]) -> Vec<Event>
+    ensures { result ≡ specs.read (state_for thinks tools) 0 (specs.joined pieces.now) }
+{
+    let mut reader = Reader::new(thinks, tools);
+    let mut found = Vec::new();
+    for piece in pieces {
+        let mut more = reader.push(piece.as_slice());
+        found.append(&mut more);
+    }
+    let mut last = reader.finish();
+    found.append(&mut last);
+    found
+}
