@@ -72,11 +72,16 @@ def _(rng, n=3):
         Call('mix_norm_quantize', n, 256, [Slice(k) for k in ('streams', 'mix', 'norm', 'out', 'codes', 'scales')] + [1e-6])
 
 
-@test('mix_and_norm', cases=[dict(norm=True), dict(norm=False)])
-def _(rng, norm, n=3):
+def mix_and_norm(rng, early, norm, n=3):
     b = dict(streams=bf16(rng, (n, 4 * HIDDEN), -8, 3), mix=np.abs(floats(rng, (n, 4), -2, 0)), norm=bf16(rng, HIDDEN, -2, 2), out=junk(rng, (n, HIDDEN), np.uint16), before=junk(rng, (n, HIDDEN), np.uint16))
-    return b, Call('rt_mhc_pre_mix_rmsnorm_kernel<false>', n, 256, ['streams', 'mix', 'norm' if norm else None, DTYPE['BF16'], 'out', n, HIDDEN, 1e-6, None, None, 'before' if norm else None]), \
-        Call('mix_and_norm', n, 256, [Slice('streams'), Slice('mix'), Slice('norm', None if norm else 0), Slice('out'), Slice('before', None if norm else 0), 1e-6])
+    return b, Call(f'rt_mhc_pre_mix_rmsnorm_kernel<{str(early).lower()}>', n, 256, ['streams', 'mix', 'norm' if norm else None, DTYPE['BF16'], 'out', n, HIDDEN, 1e-6, None, None, 'before' if norm else None]), \
+        Call('mix_and_norm_early' if early else 'mix_and_norm', n, 256, [Slice('streams'), Slice('mix'), Slice('norm', None if norm else 0), Slice('out'), Slice('before', None if norm else 0), 1e-6])
+
+
+@test('mix_and_norm', cases=[dict(norm=True), dict(norm=False)])
+def _(rng, norm): return mix_and_norm(rng, False, norm)
+@test('mix_and_norm_early', cases=[dict(norm=True), dict(norm=False)])
+def _(rng, norm): return mix_and_norm(rng, True, norm)
 
 
 @test('update_streams', cases=[dict(bands=1), dict(bands=4)])
@@ -216,15 +221,21 @@ def _(rng, entry, wide, source, most=4, pages=6):
         Call('copy_entry', 1, 256, [Slice('table'), some('key'), Slice('fp4'), some('wide'), Slice('index'), (4 + source) * most + page, (8 + source) * most + page, entry % 64])
 
 
-@test('pack_candidates', cases=[dict(mode=m) for m in ('plain', 'fault', 'slots', 'no places', 'no positions')])
-def _(rng, mode, n=40):
+def pack_candidates(rng, early, mode, n=40):
     b = dict(scores=rng.normal(size=n), ids=rng.integers(0, 129280, n).astype(np.int32), out=junk(rng, (n, 4), np.uint32), fault=np.array([5], np.uint32), faults=rng.integers(0, 3, 64).astype(np.uint32),
              fault_at=rng.integers(0, 20, 64).astype(np.uint32), cleared_at=rng.integers(0, 3, 64).astype(np.uint32), slots=rng.integers(-1, 65, n).astype(np.int32), positions=(rng.integers(0, 21, n) - 1).astype(np.int32))
     many = mode not in ('plain', 'fault')
     of = dict(fault=mode == 'fault', faults=many, fault_at=mode in ('slots', 'no positions'), cleared_at=many, slots=many, positions=mode in ('slots', 'no places'))
     c = {k: k if on else None for k, on in of.items()}; r = {k: Slice(k) if on else Slice(k, 0) for k, on in of.items()}
-    return b, Call('rt_lm_head_pack_arg_cands_kernel<false>', 2, 32, ['scores', 'ids', 'out', n, c['fault'], 4, c['faults'], c['fault_at'], c['cleared_at'], c['slots'], c['positions']]), \
-        Call('pack_candidates', 2, 32, [Slice('scores'), Slice('ids'), Slice('out', n), r['fault'], 4, r['faults'], r['fault_at'], r['cleared_at'], r['slots'], r['positions']])
+    return b, Call(f'rt_lm_head_pack_arg_cands_kernel<{str(early).lower()}>', 2, 32, ['scores', 'ids', 'out', n, c['fault'], 4, c['faults'], c['fault_at'], c['cleared_at'], c['slots'], c['positions']]), \
+        Call('pack_candidates_early' if early else 'pack_candidates', 2, 32, [Slice('scores'), Slice('ids'), Slice('out', n), r['fault'], 4, r['faults'], r['fault_at'], r['cleared_at'], r['slots'], r['positions']])
+
+
+MODES = [dict(mode=m) for m in ('plain', 'fault', 'slots', 'no places', 'no positions')]
+@test('pack_candidates', cases=MODES)
+def _(rng, mode): return pack_candidates(rng, False, mode)
+@test('pack_candidates_early', cases=MODES)
+def _(rng, mode): return pack_candidates(rng, True, mode)
 
 
 DTYPE = dict(F32=0, BF16=1)
