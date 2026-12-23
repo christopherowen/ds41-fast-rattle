@@ -107,7 +107,7 @@ def _(rng, **how): return keep_tokens(rng, 'p17c_cert_filter_f32_m96_kernel', 'k
 TOKENS = 32320
 
 
-@test('pack_head')
+@test('pack_head', fused='ptxas 13.5.79 leaves the 64 products of the C++ apart: 204 mul.f32 give 204 FMUL')
 def _(rng, tokens=16):
     weights = np.concatenate([bf16(rng, HIDDEN // 16, k, k + 5) for k in rng.integers(-34, -3, tokens * 16)]).reshape(tokens, HIDDEN); weights[1] = bf16_any(rng, HIDDEN); weights[2, 40] = 0x7FC1; weights[3, 77] = 0xFF80; weights[4] = 0; weights[5, :32] = 0x7F7F
     b = dict(weights=weights, coarse=junk(rng, (tokens, 1440), np.uint16), rest=junk(rng, (tokens, 1440), np.uint16), bounds=junk(rng, tokens, np.float32), finer=junk(rng, tokens, np.float32))
