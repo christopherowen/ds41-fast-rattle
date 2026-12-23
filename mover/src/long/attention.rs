@@ -42,7 +42,7 @@ impl Long {
             let ([], [to, to_keys]) = stream.parts(&mut rows.shared, [], [queries.clone(), new.clone()])?;
             tiles::two(on, &x, &layer.attention.down, &layer.attention.keys, to, to_keys)?;
         }
-        let program = &kernels.pending.long;
+        let program = &kernels.attention.norm_to_fp8;
         program.norm_to_fp8(
             stream,
             &*kernels.one(m, 256, |shape| program.prepare_norm_to_fp8(shape))?,
@@ -56,13 +56,14 @@ impl Long {
         )?;
         let at = batch.at() * ROW;
         let keys = &mut self.keys[batch.which];
+        let program = &kernels.prefill.encode;
         program.norm_and_pack(
             stream,
             &*kernels.one(m, 256, |shape| program.prepare_norm_and_pack(shape))?,
             &*stream.read(&rows.shared, new)?.of()?,
             &*stream.nothing()?,
             &*stream.read(&layer.attention.key_norm, ..)?,
-            &*pass.rows_of(stream, Part::Positions, own.clone())?.of()?,
+            &*pass.read_rows(stream, Part::Positions, own.clone())?.of()?,
             &*attention.speeds_of(stream, number)?,
             &mut *stream.write(keys, at..at + m * ROW)?.of()?,
             m as u32,
@@ -89,7 +90,7 @@ impl Long {
         let end = if batch.rank < 3 { rows * ROW - EDGE..rows * ROW } else { 0..0 };
         let blocks = ((before.len() + end.len()) / 16).div_ceil(256);
         let ([edges], [before, end]) = stream_beside.parts(keys, [edges], [before, end])?;
-        let program = &kernels.pending.long;
+        let program = &kernels.prefill.encode_rows;
         program.place_edges(
             stream_beside,
             &*kernels.one(blocks, 256, |shape| program.prepare_place_edges(shape))?,
@@ -110,12 +111,11 @@ impl Long {
     ) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let (own, m) = (batch.own.clone(), batch.own.len());
-        let program = &kernels.pending.long;
         stream.wait_for(&self.arrived[batch.which])?;
         {
             let codes = stream.read(&rows.codes, batch.codes(QUERY))?;
             let x = Matrix::rows(codes, stream.read(&rows.scales, batch.scales(QUERY))?, QUERY)?;
-            let positions = pass.rows_of(stream, Part::Positions, own.clone())?.of()?;
+            let positions = pass.read_rows(stream, Part::Positions, own.clone())?.of()?;
             let to = stream.write(&mut rows.shared, ..m * 2 * HEADS_ROW)?;
             tiles::queries(on, &x, &layer.attention.up, to, &positions, &attention.speeds_of(stream, number)?)?;
         }
@@ -126,10 +126,11 @@ impl Long {
             attention.choose_batch(on, chooser, number, batch, slots, pass, rows)?;
         }
         let (codes, scales) = (batch.heads(), batch.heads().start / SCALED..batch.heads().end / SCALED);
+        let program = &kernels.prefill.encode;
         program.turns(
             stream,
             &*kernels.one(m.div_ceil(8), 256, |shape| program.prepare_turns(shape))?,
-            &*pass.rows_of(stream, Part::Positions, own.clone())?.of()?,
+            &*pass.read_rows(stream, Part::Positions, own.clone())?.of()?,
             &*attention.speeds_of(stream, number)?,
             &mut *stream.write(&mut rows.codes, codes.clone())?.of()?,
             4,
@@ -147,7 +148,8 @@ impl Long {
         let first = pass.inline.ok_or_else(|| Error::new("a long prompt is all of its pass"))?;
         let first = first as usize + batch.rows.start;
         macro_rules! attend {
-            ($launch:ident, $prepare:ident, $blocks:expr) => {
+            ($launch:ident, $prepare:ident, $blocks:expr) => {{
+                let program = &kernels.prefill.$launch;
                 program.$launch(
                     stream,
                     &*kernels.one_sharing($blocks, 256, 100928, |shape| program.$prepare(shape))?,
@@ -158,8 +160,8 @@ impl Long {
                     &*entries()?,
                     &*found()?,
                     &*stream.read(&attention.chosen, own.clone())?.of()?,
-                    &*pass.rows_of(stream, Part::Slots, own.clone())?.of()?,
-                    &*pass.rows_of(stream, Part::Positions, own.clone())?.of()?,
+                    &*pass.read_rows(stream, Part::Slots, own.clone())?.of()?,
+                    &*pass.read_rows(stream, Part::Positions, own.clone())?.of()?,
                     &*stream.read(&layer.attention.sink, ..)?,
                     &*stream.nothing()?,
                     true,
@@ -171,7 +173,7 @@ impl Long {
                     LAYERS as u32,
                     first as i32,
                 )?
-            };
+            }};
         }
         match source {
             Some(_) => attend!(attend_rows, prepare_attend_rows, m.div_ceil(4)),
@@ -181,8 +183,8 @@ impl Long {
             stream,
             &*kernels.one(WINDOW, 32, |shape| program.prepare_commit_window(shape))?,
             &*stream.read(&self.keys[batch.which], ..batch.rows.len() * ROW)?.of()?,
-            &*pass.rows_of(stream, Part::Slots, batch.rows.clone())?.of()?,
-            &*pass.rows_of(stream, Part::Positions, batch.rows.clone())?.of()?,
+            &*pass.read_rows(stream, Part::Slots, batch.rows.clone())?.of()?,
+            &*pass.read_rows(stream, Part::Positions, batch.rows.clone())?.of()?,
             &mut *stream.write(&mut slots.ring, ..)?.of()?,
             batch.rows.len() as u32,
             number as u32,

@@ -9,15 +9,15 @@ use crate::device::Device;
 use crate::error::Result;
 use crate::kernels::On;
 use crate::layers::Rows;
-use crate::memory::{Buffer, Read};
+use crate::memory::Buffer;
 use crate::model::{EXPERTS, HIDDEN, INNER, SCALED};
-use crate::weights::{Layer, Matrices};
+use crate::weights::Layer;
 
 /// How many experts a row has. `kTopK`.
 pub const PICKED: usize = 6;
 /// The most tiles of an expert's rows in a list, and the most tasks for the first product. `p16a_work_cap_`.
 pub const TILES: usize = 4096;
-const TASKS: usize = 24576;
+pub const TASKS: usize = 24576;
 /// The parts in which pairs are counted, each by a block.
 const PARTS: usize = 48;
 const COUNTS: usize = PARTS * EXPERTS;
@@ -30,6 +30,8 @@ pub const PROCESSORS: usize = 48;
 const FED: usize = 12000;
 /// From so many rows on, there is enough to do for each expert to have the next tiles on their way meanwhile.
 const PIPED: usize = 14336;
+/// Up to so many rows, a turn is for 64 columns, and else for 256. `kPrefillMoeP13cMaxM`.
+const TURNING: usize = 2560;
 /// Rows of an expert and columns of a product that a task has.
 const TASK: [usize; 2] = [96, 192];
 
@@ -95,7 +97,7 @@ impl Pairs {
             tile_first: device.zeros("d_moe_tile_moff", TILES)?,
             tiles: device.zeros("d_moe_num_tiles", 1)?,
             next: device.zeros("d_moe_work_ctr", 64)?,
-            turns: device.zeros("d_moe_ticket", most * 20)?,
+            turns: device.zeros("d_moe_ticket", (most * HIDDEN / 256).max(most.min(TURNING) * HIDDEN / 64))?,
             tasks: device.zeros("d_p16a_work_items", 2 * TASKS)?,
             count: device.zeros("d_p16a_num_work", 1)?,
             codes: device.zeros("d_moe_act_fp8", pairs * INNER)?,
@@ -103,14 +105,6 @@ impl Pairs {
             shared_codes: device.zeros("d_shared_act_fp8", most * shared)?,
             shared_scales: device.zeros("d_shared_act_sc", most * shared / SCALED)?,
         })
-    }
-}
-
-/// Where the coded rows of a matrix's scales start, if they are coded.
-pub fn offsets<'a>(on: On<'_>, of: &'a Matrices) -> Result<Read<'a, u64>> {
-    match &of.rows {
-        Some(rows) => on.stream.read(rows, ..),
-        None => on.stream.nothing(),
     }
 }
 
@@ -123,7 +117,7 @@ impl Long {
         let (own, m, which) = (&batch.own, batch.own.len(), batch.which);
         let packets = &mut self.packets[which];
         let packed = batch.at() * PACKET..(batch.at() + m) * PACKET;
-        let program = &kernels.pending.long;
+        let program = &kernels.attention.project_scores_of_norm;
         program.project_scores_of_norm(
             stream,
             &*kernels.two([EXPERTS / 128, m.div_ceil(64)], [256, 1], |shape| {
@@ -139,6 +133,7 @@ impl Long {
             &mut *stream.write(packets, packed.clone())?.of()?,
             PACKET as u32,
         )?;
+        let program = &kernels.prefill.pick_and_pack_experts;
         program.pick_and_pack_experts(
             stream,
             &*kernels.one(m.div_ceil(4), 128, |shape| program.prepare_pick_and_pack_experts(shape))?,
@@ -182,7 +177,7 @@ impl Long {
         const STEP: usize = 64;
         let On { kernels, stream, .. } = on;
         let (packets, m, shared) = (&self.packets[batch.which], batch.rows.len(), &layer.forward.shared);
-        let program = &kernels.pending.long;
+        let program = &kernels.attention.project_shared;
         program.project_shared(
             stream,
             &*kernels.two([INNER / 64, m.div_ceil(128)], [256, 1], |shape| program.prepare_project_shared(shape))?,
@@ -207,13 +202,13 @@ impl Long {
     /// there. `rt_moe_pack_csr_hist_ab_packed_kernel` and the two after it.
     fn sort(&self, on: On<'_>, pairs: &mut Pairs, rows: &mut Rows, [a, b]: &[Batch; 2]) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let program = &kernels.pending.long;
         let (words, bytes) = ((PACKET / 4) as u32, |batch: &Batch| batch.rows.len() * PACKET);
         let (of_a, of_b) = ((a.rows.len() * PICKED) as u32, (b.rows.len() * PICKED) as u32);
         // Counted here, since nothing else has it now. `d_moe_pair_out`.
         let (counts_a, counts_b) = (0..4 * COUNTS, 4 * COUNTS..8 * COUNTS);
         {
             let ([], [to_a, to_b]) = stream.parts(&mut rows.shared, [], [counts_a.clone(), counts_b.clone()])?;
+            let program = &kernels.prefill.sort_two;
             program.count_two(
                 stream,
                 &*kernels.one(PARTS, 256, |shape| program.prepare_count_two(shape))?,
@@ -231,6 +226,7 @@ impl Long {
             // The counts turn into places. The list of tiles comes with them, and so do the tasks for the first
             // product.
             let ([], [to_a, to_b]) = stream.parts(&mut rows.shared, [], [counts_a.clone(), counts_b.clone()])?;
+            let program = &kernels.prefill.lists;
             program.scan_two(
                 stream,
                 &*kernels.one(1, 384, |shape| program.prepare_scan_two(shape))?,
@@ -258,6 +254,7 @@ impl Long {
             )?;
         }
         let all = ..(of_a + of_b) as usize;
+        let program = &kernels.prefill.sort_two;
         program.place_two(
             stream,
             &*kernels.one(PARTS, 256, |shape| program.prepare_place_two(shape))?,
@@ -286,14 +283,15 @@ impl Long {
     /// `rt_prefill_moe_w1w3_p24d_ws_kernel`.
     fn up_tiled(&self, on: On<'_>, pairs: &mut Pairs, layer: &Layer, [a, b]: &[Batch; 2]) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let (program, experts, all) = (&kernels.pending.long, &layer.forward.experts, b.rows.end * PICKED);
+        let (experts, all) = (&layer.forward.experts, b.rows.end * PICKED);
         let columns = INNER / TASK[1];
         // Each expert may have a tile that isn't full. Two tiles are never of fewer than 97 rows together, unless one
         // of them is all that an expert has.
         let blocks = ((all.div_ceil(TASK[0]) + EXPERTS) * columns).min(2 * all / (TASK[0] + 1) * columns);
         check!(blocks <= TASKS, "{blocks} tasks of up to {TASKS}");
         macro_rules! up {
-            ($launch:ident, $prepare:ident, $threads:literal, $shared:literal) => {
+            ($launch:ident, $prepare:ident, $threads:literal, $shared:literal $(, $prime:literal)?) => {{
+                let program = &kernels.prefill.$launch;
                 program.$launch(
                     stream,
                     &*kernels.one_sharing(blocks, $threads, $shared, |shape| program.$prepare(shape))?,
@@ -308,25 +306,26 @@ impl Long {
                     &*stream.read(&pairs.weights, ..all)?.of()?,
                     &*stream.read(&pairs.starts, ..)?.of()?,
                     &*stream.read(&pairs.active, ..)?,
-                    &*stream.read(&experts.w1.tiles, ..)?,
-                    &*stream.read(&experts.w1.scales, ..)?,
-                    &*offsets(on, &experts.w1)?,
-                    &*stream.read(&experts.w3.tiles, ..)?,
-                    &*stream.read(&experts.w3.scales, ..)?,
-                    &*offsets(on, &experts.w3)?,
+                    &*stream.tiles(&experts.w1.tiles, ..)?,
+                    &*stream.places(&experts.w1.scales)?,
+                    &*stream.places(&experts.w1.rows)?,
+                    &*stream.tiles(&experts.w3.tiles, ..)?,
+                    &*stream.places(&experts.w3.scales)?,
+                    &*stream.places(&experts.w3.rows)?,
                     false,
                     &mut *stream.write(&mut pairs.codes, ..all * INNER)?.of()?,
                     &mut *stream.write(&mut pairs.scales, ..all * INNER / SCALED)?,
                     INNER as u32,
                     &*stream.read(&pairs.tasks, ..)?.of()?,
                     &*stream.read(&pairs.count, ..)?,
-                )?
-            };
+                    $($prime,)?
+                )?;
+            }};
         }
         if b.rows.end < FED {
             up!(up_96, prepare_up_96, 384, 79616);
         } else {
-            up!(up_96_fed, prepare_up_96_fed, 512, 90368);
+            up!(up_team, prepare_up_team, 512, 90368, false);
         }
         Ok(())
     }
@@ -336,19 +335,18 @@ impl Long {
     /// `rt_prefill_moe_w1w3_pipe_kernel`.
     fn up_piped(&self, on: On<'_>, pairs: &mut Pairs, layer: &Layer, [a, b]: &[Batch; 2]) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let (program, experts, all) = (&kernels.pending.long, &layer.forward.experts, b.rows.end * PICKED);
+        let (program, experts, all) = (&kernels.prefill.up_by_sm, &layer.forward.experts, b.rows.end * PICKED);
         let last = 2 * TASKS - 2;
         stream.fill(&mut pairs.tasks, last..last + 1, 0)?;
-        let (Some(maps), Some(rows_1), Some(rows_3)) = (&experts.narrow_tiles, &experts.w1.rows, &experts.w3.rows)
-        else {
+        let Some(maps) = &experts.narrow_tiles else {
             return Err(crate::error::Error::new("passes of 14336 rows need a pack with coded scales of the experts"));
         };
         let ([tasks], [next]) = stream.parts(&mut pairs.tasks, [0..last], [last..last + 1])?;
         program.up_by_sm(
             stream,
             &*kernels.one_sharing(PROCESSORS, 512, 94720, |shape| program.prepare_up_by_sm(shape))?,
-            &*stream.read(maps, ..EXPERTS)?,
-            &*stream.read(maps, EXPERTS..)?,
+            &*stream.tiles(maps, ..EXPERTS)?,
+            &*stream.tiles(maps, EXPERTS..)?,
             &*stream.read(&self.packets[0], ..a.rows.len() * PACKET)?.of()?,
             &*stream.read(&self.packets[1], ..b.rows.len() * PACKET)?.of()?,
             &*stream.nothing()?,
@@ -359,12 +357,12 @@ impl Long {
             &*stream.read(&pairs.weights, ..all)?.of()?,
             &*stream.read(&pairs.starts, ..)?,
             &*stream.read(&pairs.active, ..)?,
-            &*stream.read(&experts.w1.weights, ..)?,
-            &*stream.read(&experts.w3.weights, ..)?,
-            &*stream.read(&experts.w1.scales, ..)?,
-            &*stream.read(rows_1, ..)?,
-            &*stream.read(&experts.w3.scales, ..)?,
-            &*stream.read(rows_3, ..)?,
+            &*stream.places(&experts.w1.weights)?,
+            &*stream.places(&experts.w3.weights)?,
+            &*stream.places(&experts.w1.scales)?,
+            &*stream.places(&experts.w1.rows)?,
+            &*stream.places(&experts.w3.scales)?,
+            &*stream.places(&experts.w3.rows)?,
             &mut *stream.write(&mut pairs.codes, ..all * INNER)?.of()?,
             &mut *stream.write(&mut pairs.scales, ..all * INNER / SCALED)?,
             &*tasks.of()?,

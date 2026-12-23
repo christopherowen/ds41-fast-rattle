@@ -100,6 +100,15 @@ impl Attention {
         not_ported!("attention")
     }
 
+    /// Compresses the rows from `rows.start` to `rows.end` for all layers from `TRIMS` on, whatever these go on with.
+    /// This rank has its own ones in `input`: all, or a block if they are in blocks. `run_kv_source_write` of layer 20.
+    pub fn compress(
+        &mut self, _on: On<'_>, _which: std::ops::Range<usize>, _form: super::Form, _weights: &Weights,
+        _slots: &mut Slots, _pass: &mut Pass, _input: &mut Rows,
+    ) -> Result<()> {
+        not_ported!("the entries that all layers from 20 on read")
+    }
+
     /// The same for a few rows of slots that write. The sum is still on its way: `Sent` says how, so that the kernel
     /// that waits for it can go on with the streams.
     pub fn run_few(

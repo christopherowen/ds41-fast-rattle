@@ -121,10 +121,11 @@ pub fn two(
     let (down, keys) = (Matrix::weights(on, down, QUERY, HIDDEN)?, Matrix::weights(on, keys, HEAD_WIDTH, HIDDEN)?);
     let (mut to, mut to_keys) = (to.of()?, to_keys.of()?);
     let sizes = (m as u32, QUERY as u32, HEAD_WIDTH as u32, HIDDEN as u32);
-    let (program, wide) = (&kernels.pending.long, m >= 2048);
+    let wide = m >= 2048;
     macro_rules! launch {
         ($launch:ident, $prepare:ident, $columns:literal, $bytes:literal, $x:expr, $w:expr) => {{
             let blocks = [(QUERY + HEAD_WIDTH) / $columns, high(m)];
+            let program = &kernels.prefill.$launch;
             let shape = kernels.two_sharing(blocks, [256, 1], $bytes, |shape| program.$prepare(shape))?;
             let (x_tiles, down_tiles, keys_tiles) = (x.tiles($x)?, down.tiles($w)?, keys.tiles($w)?);
             // SAFETY: the descriptions are of parts that `x`, `down` and `keys` hold for reading on this stream.
@@ -156,7 +157,7 @@ pub fn queries(
     let (m, n) = (x.rows, HEADS * HEAD_WIDTH);
     check!(x.columns == QUERY && positions.len() == m, "{} positions for {m} rows of {}", positions.len(), x.columns);
     let up = Matrix::weights(on, up, n, QUERY)?;
-    let program = &kernels.pending.long;
+    let program = &kernels.prefill.mapped;
     let blocks = [n / 128, high(m)];
     let shape = kernels.two_sharing(blocks, [256, 1], 50048, |shape| program.prepare_mapped_queries(shape))?;
     let tile = Tile { columns: 64, rows: 128, fetch: 128 };
@@ -181,7 +182,7 @@ pub fn join(on: On<'_>, x: &Matrix<'_>, join: &Fp8, codes: Write<'_, u8>, mut sc
     let m = x.rows;
     check!(x.columns == HEADS * HEAD_WIDTH, "rows of {} numbers", x.columns);
     let join = Matrix::weights(on, join, JOINED, COLUMNS)?;
-    let program = &kernels.pending.long;
+    let program = &kernels.prefill.mapped;
     let blocks = [MADE / 256, high(m) * GROUPS];
     let shape = kernels.two_sharing(blocks, [256, 1], 99456, |shape| program.prepare_mapped_codes(shape))?;
     let x_tiles = x.tiles(Tile { columns: 128, rows: 128, fetch: 128 })?;
@@ -204,7 +205,7 @@ pub fn sum(on: On<'_>, x: &Matrix<'_>, out: &Fp8, to: Write<'_, u16>) -> Result<
     let m = x.rows;
     check!(x.columns == JOINED, "rows of {} numbers", x.columns);
     let out = Matrix::weights(on, out, HIDDEN, JOINED)?;
-    let program = &kernels.pending.long;
+    let program = &kernels.prefill.mapped_sums;
     let blocks = [HIDDEN / 128, high(m)];
     let shape = kernels.two_sharing(blocks, [256, 1], 66688, |shape| program.prepare_mapped_sum(shape))?;
     let tile = Tile { columns: 128, rows: 128, fetch: 256 };

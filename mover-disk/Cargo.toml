@@ -1,0 +1,23 @@
+[package]
+name = "ds41-mover-disk"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Reads of the Engram tables through io_uring, and the blocks of the file for parked conversations."
+
+# The kernels' crates have workspaces of their own, and so has the mover, which uses this one.
+[workspace]
+exclude = ["target"]
+
+[lib]
+name = "mover_disk"
+
+[dependencies]
+ds41-mover-common = { path = "../mover-common" }
+libc = "0.2"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[profile.release]
+debug = 1

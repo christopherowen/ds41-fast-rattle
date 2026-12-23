@@ -31,6 +31,9 @@ Kernels that nothing launches have [a list of their own](#kernels-that-nothing-l
 | 17 | [A failed sync forgets which entries to clear](#17-a-failed-sync-forgets-which-entries-to-clear) | As in 15 | Confirmed | Yes, with `DS41_NVME_KV`, after a failed sync |
 | 18 | [A failed wipe leaves data that nothing erases](#18-a-failed-wipe-leaves-data-that-nothing-erases) | Conversations stay on the disk | Confirmed | Yes, with `DS41_NVME_KV`, if the wipe can't read or write the file |
 | 19 | [The search on the disk ignores short continuations](#19-the-search-on-the-disk-ignores-short-continuations) | Slower, never wrong | Confirmed | Yes, with `DS41_NVME_KV` |
+| 20 | [A rank that stops during the setup leaves the others waiting](#20-a-rank-that-stops-during-the-setup-leaves-the-others-waiting) | The other ranks hang until somebody stops them | Confirmed on a stand-in for the network cards | Yes, if a rank ends while the links are set up |
+| 21 | [Two faults of the ring make a third](#21-two-faults-of-the-ring-make-a-third) | The log names a fault that didn't happen | Confirmed on the same stand-in | Yes, after a failure in the ring |
+| 22 | [Reads that hang are never cancelled](#22-reads-that-hang-are-never-cancelled) | The Engram reader and its buffer are lost after one stuck read | Confirmed on a stand-in for the kernel | Yes, if the disk doesn't answer in time |
 
 ## 1. Some long continuations are refused
 
@@ -211,6 +214,37 @@ conversation with at most 1024 rows after its checkpoint seems not to help, and 
 function rates the parked slots, so a restore may also happen that wasn't needed.
 
 Found by the comparison of `recall`. A fix: pass the setting on.
+
+## 20. A rank that stops during the setup leaves the others waiting
+
+`src/rdma_direct4.cpp:804`, `tcp_open`, and `:833`, `tcp_xchg`. Two ranks agree on their queue pairs over a socket. `accept` and
+the reads from it have no time limit. If the other rank has ended before it connects, `accept` waits for ever, and so the rank
+never says what is wrong.
+
+Found when one call failed in one rank: of 28 rings with the original's code, 13 ended with ranks that hang.
+
+A fix: a time limit for the whole setup. `mover-ring` has 180 seconds.
+
+## 21. Two faults of the ring make a third
+
+`src/gpu_direct_ring.cpp:2106` puts a fault into the ring's word with `ring_host_or_release_u32`, which is a bitwise OR. But the
+codes are the numbers 1 to 5 (`include/ds41_gpu_direct_ring.hpp:398`) and not bits. A time limit (5) after wrong bounds (2) reads as 7,
+which is no code, and a failed transport (3) after a shutdown (4) does too.
+
+It still isn't 0, so everybody stops as they should. Only the reason is wrong. A fix: keep the first code.
+
+## 22. Reads that hang are never cancelled
+
+`include/ds41_engram_uring.hpp:1466` has the code that cancels reads after the time limit, between `#if
+defined(IORING_OP_ASYNC_CANCEL)` and `#endif`. But that name is a value of an `enum` in `linux/io_uring.h` and not a macro, so the
+condition is always false and the code is never compiled. After a read that hangs, the ring is closed while the read is
+still open. The buffer can't be used again, since the kernel may still write to it, and the reader is given up.
+
+Without the `#if` there would be a second bug. A read that is in the queue, but which the kernel hasn't taken yet, would be begun by
+the call that is meant to cancel it.
+
+A fix: test for the kernel's version or `IORING_ASYNC_CANCEL_ALL`, which is a macro, and take back what the kernel hasn't taken first.
+`mover-disk` does that.
 
 ## Kernels that nothing launches
 

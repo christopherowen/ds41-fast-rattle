@@ -333,7 +333,7 @@ ds41_common::programs! {
     down_wide_64 = prefill::down_wide_64,
     down_wide_128 = prefill::down_wide_128,
     router = router::router,
-    route_row = router::route_row,
+    route_one_row = router::route_one_row,
     route_4_rows = router::route_4_rows,
     route_6_rows = router::route_6_rows,
     route_8_rows = router::route_8_rows,

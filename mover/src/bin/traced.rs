@@ -104,7 +104,11 @@ impl Ring for Told {
         meanwhile.map_or(Ok(()), |run| run(on))
     }
 
-    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>, meanwhile: Meanwhile<'_>) -> Result<()> {
+    fn wait_for_parts(&self, on: &Stream, _rows: usize, _sent: Sent) -> Result<()> {
+        self.tell(Some(on), "sum_mix_wait", &[])
+    }
+
+    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
         let mut said = vec![
             At(rows.streams.cu_deviceptr()), At(rows.shares.cu_deviceptr()), At(rows.crossed.cu_deviceptr()),
             At(rows.weighed.cu_deviceptr()), At(rows.norm.cu_deviceptr()), At(rows.next.cu_deviceptr()),
@@ -117,8 +121,7 @@ impl Ring for Told {
             Sent::Waves { halves } => { said.push(Number(halves.into())); "wave_sum_mix" }
             Sent::TwoWaves => "two_waves_sum_mix",
         };
-        self.tell(Some(on), name, &said)?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.tell(Some(on), name, &said)
     }
 
     fn wait_for_draft(&self, on: &Stream, _values: usize, _way: Way) -> Result<()> {
@@ -401,6 +404,31 @@ impl Engine {
         self.reset(&slots.clone().collect::<Vec<_>>())?;
         let work = self.work(Kind::PromptEnd, &slots.map(|slot| (slot, 0, length)).collect::<Vec<_>>());
         self.run(&work, length, SAMPLE)?;
+        Ok(())
+    }
+
+    /// A long prompt stops between two layers, and its request is cancelled before it has ended. In ds41-fast the pass
+    /// itself fails then, so there is nothing to compare, but that each order is taken or refused.
+    fn given_up(&mut self) -> Result<()> {
+        self.phase("given_up");
+        self.reset(&[9])?;
+        let mut work = self.work(Kind::Prompt, &[(9, 0, 9000)]);
+        (work.from, work.to) = (0, 5);
+        self.run(&work, ROWS, SAMPLE)?;
+        // Another slot goes on, and is cut, and the chunk isn't touched.
+        let other = self.length(8);
+        let beside = self.work(Kind::Decode, &[(8, other, 1)]);
+        self.run(&beside, 0, SAMPLE)?;
+        let experts = self.order(Order::Experts)?;
+        check!(matches!(&experts, Answer::Experts(of) if of.len() == 12), "{experts:?} for the experts of one row");
+        self.order(Order::Cut { slots: vec![Cut { slot: 8, length: other as u32 + 1, rows: 1 }] })?;
+        (work.from, work.to) = (5, 12);
+        self.run(&work, ROWS, SAMPLE)?;
+        self.order(Order::Cut { slots: vec![Cut { slot: 9, length: 0, rows: 0 }] })?;
+        self.go_back(9, 0);
+        self.prompt(3, 1000)?;
+        (work.from, work.to) = (12, 40);
+        check!(self.run(&work, ROWS, SAMPLE).is_err(), "a chunk goes on that was given up");
         Ok(())
     }
 
@@ -689,6 +717,11 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         all.phase(name);
         all.branch(branches, ends)?;
     }
+    all.phase("prefill_3000");
+    all.prompt(50, 3000)?;
+    all.phase("prefill_13001");
+    all.prompt(51, 13001)?;
+    all.given_up()?;
     all.phase("stop");
     all.order(Order::Stop)?;
     Ok(())

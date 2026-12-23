@@ -1,7 +1,7 @@
 # `mover/src/long.rs`, `mover/src/long/` and `mover/src/tiles.rs`.
 import re
 
-LONG = 'prefill_(9000|16384|40000)'
+LONG = 'prefill_(9000|13001|16384|40000)'
 no = same.nothing
 NEVER = -1
 
@@ -54,31 +54,36 @@ def mixes(l):
     streams, sub, after, matrix, second, second_after, second_matrix, premix, split = l[:9]
     factors, wide, offsets, _, norm, _, before, next_after, next_matrix, scratch, x, codes, scales, packed = l[9:23]
     rows, width, epsilon, whole = int(l[23]), l[24], l[25], l[26]
-    assert (width, wide, l[30]) == ('5120', '0', '5376')
+    assert (width, wide, scratch.split('+')[0]) == ('5120', '0', 'd_o_local' if l[30] == '5328' else scratch)
     row = lambda pointer, each: [pointer, each * rows]
     weights = [split, 184320, factors, 3, offsets, 24, norm, 640]
-    room = [scratch, int(l.grid) * 16 * 640]
+    # All rows have it at the same place here, behind the packets of all ranks.
+    room = ['d_q_local+268500992', int(l.grid) * 16 * 640]
     input = [*room, *row(x, 640), *row(codes, 320), *row(scales, 10), *no, 336, rows, epsilon, whole]
     if l.template == ['2', 'false', 'true']:
         return 'start_layer', [*row(streams, 2560), *row(premix, 4), *weights, *row(before, 4), *row(next_after, 4),
                                *row(next_matrix, 16), *input]
     if l.template == ['1', 'false', 'true']:
-        assert (next_after, next_matrix, int(l[29])) == (after, matrix, rows)
+        assert int(l[29]) in (0, rows)
+        apart = [*no, *no] if next_after == after else [*row(next_after, 4), *row(next_matrix, 16)]
         return 'end_layer', [*row(streams, 2560), *row(sub, 640), *row(after, 4), *row(matrix, 16), *row(second, 640),
                              *row(second_after, 4), *row(second_matrix, 16), 640, rows, *row(premix, 4), *weights,
-                             *row(before, 4), *no, *no, *input]
-    # ds41-fast gives this one the place of the packets, and it writes nothing there.
-    assert l.template == ['0', 'true', 'true'] and codes == scales == '0'
-    return 'between_halves_and_norm_later', [
-        *row(streams, 2560), *row(sub, 640), *row(after, 4), *row(matrix, 16), *row(premix, 4), *weights, *no,
-        *row(before, 4), *row(next_after, 4), *row(next_matrix, 16), *room, *row(x, 640), *no, *no, *no, 336,
-        l[31], rows, rows, epsilon]
+                             *row(before, 4), *apart, *input]
+    halves = [*row(streams, 2560), *row(sub, 640), *row(after, 4), *row(matrix, 16), *row(premix, 4), *weights, *no,
+              *row(before, 4), *row(next_after, 4), *row(next_matrix, 16), *room, *row(x, 640)]
+    if l.template == ['0', 'false', 'true']:
+        coded = [*no, *no] if codes == '0' else [*row(codes, 320), *row(scales, 10)]
+        return 'between_halves', [*halves, *coded, *row(packed, 333), int(l[30]) // 16, l[31], rows, rows, epsilon]
+    # ds41-fast gives this one the place of the packets, and it writes nothing there. It has a place for codes too.
+    assert l.template == ['0', 'true', 'true']
+    return 'between_halves_and_norm_later', [*halves, *no, *no, *no, 336, l[31], rows, rows, epsilon]
 
 @same.launch('rt_mhc_post_update_skip_h4b_kernel')
 def update_twice(l):
-    streams, sub, after, matrix, second, second_after, second_matrix, rows, width, _, stride = l.arguments
+    # The last one is for an output of the experts in bands, and here they have been put together.
+    streams, sub, after, matrix, second, second_after, second_matrix, rows, width, bands, _ = l.arguments
     m = int(rows)
-    assert (width, stride) == ('5120', rows)
+    assert (width, bands) == ('5120', '0')
     return 'update_twice', [streams, 2560 * m, sub, 640 * m, after, 4 * m, matrix, 16 * m, second, 640 * m,
                             second_after, 4 * m, second_matrix, 16 * m, 640, m]
 
@@ -210,11 +215,14 @@ def commit_window(l):
 @same.launch('rt_prefill_bf16_64x128_k64_opt_kernel')
 def project_scores_of_norm(l):
     x, gate, scores, rows, experts, width, one, _, more = l.arguments
-    norm, inverses, _, _, _, _, packed, stride, _ = more.strip('{}').split()
     m = int(rows)
-    assert (l.template, experts, width, one) == (['false', '2', 'true'], '384', '5120', '0x3f800000')
-    return 'project_scores_of_norm', [x, 640 * m, gate, 640 * 384, scores, 192 * m, norm, 640, inverses, m, *no, *no,
-                                      packed, 672 * m, stride]
+    assert (l.template[:2], experts, width, one) == (['false', '2'], '384', '5120', '0x3f800000')
+    if l.template[2] == 'false':
+        return 'project_scores', [x, 640 * m, gate, 640 * 384, scores, 384 * m, m, 384, 80]
+    norm, inverses, codes, codes_scales, _, _, packed, stride, _ = more.strip('{}').split()
+    coded = [*no, *no] if codes == '0' else [codes, 640 * m, codes_scales, 160 * m]
+    return 'project_scores_of_norm', [x, 640 * m, gate, 640 * 384, scores, 192 * m, norm, 640, inverses, m, *coded,
+                                      packed, int(stride) // 8 * m, stride]
 
 @same.launch('rt_prefill_p39e_router_packed_kernel')
 def pick_and_pack_experts(l):
@@ -228,7 +236,11 @@ def pick_and_pack_experts(l):
 def project_shared(l):
     x, x_scales, w1, s1, w3, s3, codes, scales, rows, columns, width, stride, scales_stride = l.arguments
     m = int(rows)
-    assert (columns, width, stride, scales_stride) == ('576', '5120', '5376', '5376')
+    assert (columns, width) == ('576', '5120')
+    if (stride, scales_stride) == ('0', '0'):
+        return 'project_shared', [x, 320 * m, x_scales, 10 * m, w1, 184320, s1, 180, w3, 184320, s3, 180, codes,
+                                  144 * m, scales, 18 * m, m, 576, 80, 80, 80]
+    assert (stride, scales_stride) == ('5376', '5376')
     return 'project_shared', [x, 336 * m, x_scales, (5376 * m - 5120) // 2, w1, 184320, s1, 1440, w3, 184320, s3, 1440,
                               codes, 36 * m, scales, 18 * m, m, 576, 80, 84, 2688]
 
@@ -260,31 +272,46 @@ def place_two(l):
 @same.launch('rt_moe_build_tiles_seq_kernel')
 def list_tiles_in_order(l):
     starts, actives, tile, room, experts, firsts, tiles, counters, ends = l.arguments
+    if ends == '0': ends = at(starts, 4)
     return 'list_tiles_in_order', [starts, 384, ends, 384, actives, 1, experts, room, firsts, room, tiles, 1,
                                    counters, 32, tile]
 
 @same.launch('rt_prefill_moe_w1w3_p24d_384t_kernel')
 def up_96(l):
-    assert l.template == ['false', '96', 'false']
-    return up_tiled(l, 'up_96')
+    assert l.template[::2] == ['false', 'false']
+    return up_tiled(l, f'up_{l.template[1]}')
 
 @same.launch('rt_prefill_moe_w1w3_p24d_ws_kernel')
-def up_96_fed(l):
+def up_team(l):
     assert l.template == ['false', 'false', 'false']
-    return up_tiled(l, 'up_96_fed')
+    name, given = up_tiled(l, 'up_team')
+    return name, [*given, 0]
 
 def up_tiled(l, name):
     # The two descriptions are for weights that lie one behind the other, which no pack has.
     x, x_scales, rows, shares, starts, active, w1, s1, r1, w3, s3, r3, codes, scales, width, inner = l[2:18]
     tasks, count, second, first, stride, _ = l[18:]
-    assert (width, inner, stride) == ('5120', '576', '5376')
-    assert x_scales == at(x, 5120)
-    of = lambda *tables: [each for table in tables for each in (table, 384)]
     pairs = pairs_of['pass']
-    return name, [x, 336 * int(first), second, 56 * pairs - 336 * int(first), *no, *no, *no,
-                     u32s(first, NEVER, NEVER), 336, rows, pairs, shares, pairs, starts, 385, active, 384,
-                     *of(w1, s1, r1, w3, s3, r3), 0, codes, 36 * pairs, scales, 18 * pairs, inner, tasks, 24576,
-                     count, 1]
+    assert (width, inner) == ('5120', '576')
+    of = lambda *tables: [each for table in tables for each in (table, 384)]
+    if second == '0':
+        assert (first, stride) == ('0', '0')
+        input = [x, 320 * (pairs // 6), *no, *no, *no, x_scales, 10 * (pairs // 6), u32s(NEVER, NEVER, NEVER), 320]
+    else:
+        assert (name in ('up_96', 'up_team'), stride, x_scales) == (True, '5376', at(x, 5120))
+        input = [x, 336 * int(first), second, 56 * pairs - 336 * int(first), *no, *no, *no,
+                 u32s(first, NEVER, NEVER), 336]
+    few = name in ('up_64', 'up_32')
+    return name, [*input, rows, pairs, shares, pairs, starts, 385, active, 384, *of(w1, s1, r1, w3, s3, r3), 0, codes,
+                  36 * pairs, scales, 18 * pairs, inner, tasks, 1152 if few else 24576, count, 1]
+
+@same.launch('rt_p24d_build_work_96_kernel')
+def list_tiles_of_96(l):
+    starts, actives, columns, most, whole, tasks, made, sized, cutoff, *few, group, mixed = l.arguments
+    few, few_made, counter = few
+    lists = [few, 384, few_made, 1, counter, 1] if sized == '1' else [*no, *no, *no]
+    return 'list_tiles_of_96', [starts, 385, actives, 1, tasks, most, made, 1, *lists, columns, whole, sized, cutoff,
+                                group, mixed]
 
 def u32s(*numbers): return '{' + ' '.join(map(str, numbers)) + '}'
 
@@ -300,6 +327,39 @@ def up_by_sm(l):
                         u32s(first, NEVER, NEVER), 336, rows, pairs, shares, pairs, starts, 385, active, 384,
                         *of(w1, w3, s1, r1, s3, r3), codes, 36 * pairs, scales, 18 * pairs, tasks, 24575, count, 1,
                         next, 1]
+
+# ---------------------------------------------------------------- rows that the ranks share
+@same.launch('rt_sp_unpack_moe_ag_kernel')
+def unpack_activations(l):
+    packed, codes, scales, ids, shares, rows, stride, rank, words = l.arguments
+    # Every block does many rows there, one after the other. There is one for each 256 words here.
+    m, l.grid = int(rows), str(-(-int(rows) * int(words) // 256))
+    pairs_of['pass'] = 6 * m
+    return 'unpack_activations', [packed, int(words) * m, codes, 320 * m, scales, 10 * m, ids, 6 * m, shares, 6 * m, m,
+                                  words, stride, rank]
+
+@same.launch('rt_cyclic4_unpack_moe_ag_kernel')
+def unpack_routed(l):
+    packed, codes, scales, ids, shares, first, rows, stride = l.arguments
+    # There is a block for each row here.
+    m, l.grid = int(rows), rows
+    pairs_of['pass'] = 6 * m
+    return 'unpack_routed', [packed, 4 * int(stride) * 333, codes, 320 * m, scales, 10 * m, ids, 6 * m, shares, 6 * m,
+                             first, m, stride]
+
+@same.launch('rt_ced_w2_direct_mr_p24b_kernel')
+def down_32_by_64(l):
+    x, x_scales, rows, slots, starts, active, experts, firsts, tiles, w, s, r, outside, band, turns, own = l[:16]
+    next, width, band_from, stride, _, state, which, own_rows, first, _, shared, *rest = l[16:]
+    shared_x, shared_xs, shared_w, shared_ws, m, _ = shared.strip('{}').split()
+    m, q, pairs, stride = int(m), int(own_rows), pairs_of['pass'], int(stride)
+    assert l.template == ['576', '2', '2', 'true', 'true', 'true'] and (outside, set(rest)) == ('0', {'0'})
+    of = lambda *tables: [each for table in tables for each in (table, 384)]
+    return 'down_32_by_64', [
+        x, 36 * pairs, x_scales, 9 * pairs, rows, pairs, slots, pairs, starts, 385, active, 384, experts, 4096, firsts,
+        4096, tiles, 1, *of(w, s, r), *no, 1, band, m * stride // 4, turns, m * stride // 64, own, q * stride // 4,
+        next, 1, width, band_from, stride, u32s(q, 0, 0, 0, first), at(state, RESERVED), 48, which, 'ring_control',
+        '~', 64, 1, shared_x, 36 * m, shared_xs, 9 * m, shared_w, 184320, shared_ws, 1440]
 
 # ---------------------------------------------------------------- bands.rs
 @same.launch('rt_prefill_moe_w2_p24a_kernel')

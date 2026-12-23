@@ -51,12 +51,12 @@ impl Attention {
         let queries = Queries { coded: part(AT_CODED, CODED), counts: part(AT_COUNTS, COUNTS) };
         multiply(on, &chooser.queries, rows, batch, plain.clone())?;
 
-        let program = &kernels.pending.long;
+        let program = &kernels.prefill.window;
         program.turn_heads(
             stream,
             &*kernels.two([m.div_ceil(8), 1], [32, 8], |shape| program.prepare_turn_heads(shape))?,
             &mut *stream.write(&mut rows.shared, plain.clone())?.of()?,
-            &*pass.rows_of(stream, Part::Positions, own.clone())?.of()?,
+            &*pass.read_rows(stream, Part::Positions, own.clone())?.of()?,
             &*self.speeds_of(stream, number)?,
             m as u32,
             HEADS as u32,
@@ -64,6 +64,7 @@ impl Attention {
         )?;
         {
             let ([plain], [coded]) = stream.parts(&mut rows.shared, [plain], [queries.coded.clone()])?;
+            let program = &kernels.attention.pack_queries;
             program.pack_queries(
                 stream,
                 &*kernels.one(m, 128, |shape| program.prepare_pack_queries(shape))?,
@@ -83,6 +84,7 @@ impl Attention {
             HEADS as u32,
             1.0,
         )?;
+        let program = &kernels.attention.scale_weights;
         program.scale_weights(
             stream,
             &*kernels.one((m * HEADS).div_ceil(256), 256, |shape| program.prepare_scale_weights(shape))?,
@@ -92,12 +94,13 @@ impl Attention {
         let source = SOURCES.iter().position(|&source| source == number);
         let source = source.ok_or_else(|| Error::new(format!("layer {number} has no entries of its own")))?;
         self.search(on, own.clone(), number, &queries, slots, pass, rows)?;
+        let program = &kernels.attention.find_entries;
         program.find_entries(
             stream,
             &*kernels.one(m, 256, |shape| program.prepare_find_entries(shape))?,
             &*stream.read(&self.tops, of(own, TOP))?,
             &*stream.read(&self.chosen, own.clone())?.of()?,
-            &*pass.rows_of(stream, Part::Slots, own.clone())?.of()?,
+            &*pass.read_rows(stream, Part::Slots, own.clone())?.of()?,
             &*stream.read(&slots.tables, ..)?,
             &mut *stream.write(&mut self.found, of(&batch.packed, TOP))?,
             source as u32,

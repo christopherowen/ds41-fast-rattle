@@ -11,6 +11,8 @@ use crate::device::{Device, Stream};
 use crate::error::{Error, Result};
 use crate::memory::{Open, Read, Shared, Write};
 use crate::model::HIDDEN;
+use ds41_common::Quad;
+use ds41_prefill::experts::Reservation;
 use ds41_ring::state::{self, op};
 
 /// Work for the GPU while the bytes are on their way, launched after the own ones are sent. `set_next_ar_overlap_fn`.
@@ -58,6 +60,15 @@ impl Sent {
             ..=64 if experts => Self::TwoWaves,
             _ => Self::Waves { halves: way.op == op::SCATTER_THEN_GATHER },
         })
+    }
+
+    /// Adds up what was sent so.
+    pub fn sum(self, ring: &dyn Ring, on: &Stream, values: &mut Write<'_, f32>) -> Result<()> {
+        match self {
+            Self::Placed { halves } => ring.sum_placed(on, values, halves, None),
+            Self::Waves { halves } => ring.sum_waves(on, values, halves, None),
+            Self::TwoWaves => ring.sum_two_waves(on, values, None),
+        }
     }
 
     /// What `Ring::way` said to the kernel that has placed the rows.
@@ -117,6 +128,18 @@ impl Memory {
     pub fn reserved<T: Shared>(&self) -> Result<Read<'_, T>> {
         let start = std::mem::offset_of!(state::State, reserved);
         self.state.part(start..start + size_of::<state::Reservation>() * state::SLOTS)
+    }
+
+    /// What `reserve_band` has reserved, for each of the slots, and `slab`, for kernels that have plain types for these.
+    ///
+    /// # Safety
+    /// The kernel reads only a reservation that is made, and writes only the bytes that it is of. Whoever made it did so
+    /// before the launch, and nobody uses these bytes until the kernel has ended.
+    pub unsafe fn for_a_band(&self) -> Result<(Read<'_, Reservation>, Write<'_, Quad>)> {
+        let start = std::mem::offset_of!(state::State, reserved);
+        const { assert!(size_of::<Reservation>() == size_of::<state::Reservation>()) };
+        // SAFETY: the kernel only uses these bytes when nobody else does, as the caller says.
+        Ok(unsafe { (self.state.plain(start..start + size_of::<Reservation>() * state::SLOTS)?, self.slab.plain_mut(..)?) })
     }
 
     /// Which of its waves a kernel has sent, counted by its blocks. `d_wormhole_wave_sync`.
@@ -216,15 +239,20 @@ pub trait Ring {
         missing("add up waves")
     }
 
-    /// Adds up what a kernel has sent, puts the sum into the streams, and makes the input of the next half of a layer.
-    /// `direct_mr_finish_fused_mhc_epilogue`, `wormhole_finish_fused_mhc_epilogue` and
-    /// `wormhole_2wave_finish_fused_mhc_epilogue`.
-    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>, meanwhile: Meanwhile<'_>) -> Result<()> {
+    /// Waits for the parts of a sum of rows, which kernels of the other ranks have sent. Meanwhile another stream may
+    /// find the mixes. `direct_mr_finish_fused_mhc_epilogue`, `wormhole_finish_fused_mhc_epilogue` and
+    /// `wormhole_2wave_finish_fused_mhc_epilogue`, up to where they call `set_next_ar_overlap_fn`'s function.
+    fn wait_for_parts(&self, on: &Stream, rows: usize, sent: Sent) -> Result<()> {
+        missing("wait for the parts of a sum")
+    }
+
+    /// The rest of these: adds up the parts, puts the sum into the streams, and makes the input of the next half of a
+    /// layer. The stream has to have waited for the mixes.
+    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
         missing("add up and mix")
     }
 
-    /// The first half of `sum_and_mix` for the drafter, whose kernel has placed its rows: waits until those of the other
-    /// ranks are there. Meanwhile another stream may find the mixes. `allreduce_f32_dspark_fused_mhc`, up to
+    /// `wait_for_parts` for the drafter, whose kernel has placed its rows. `allreduce_f32_dspark_fused_mhc`, up to
     /// `after_wait_cb`.
     fn wait_for_draft(&self, on: &Stream, values: usize, way: Way) -> Result<()> {
         missing("wait for the drafter's rows")

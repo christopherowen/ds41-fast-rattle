@@ -33,8 +33,8 @@ pub struct Graphs {
 }
 
 impl Graphs {
-    /// Runs what `give` puts on a stream, and that is always the same for a key. If there is a graph of it, `give` isn't
-    /// called. `exec_decode_segment`.
+    /// Runs what `give` puts on a stream, and that is always the same for a key. If there is a graph of it, `give`
+    /// isn't called. `exec_decode_segment`.
     ///
     /// What it changes of the mover's own state has to be as before when it ends, since a graph doesn't change that.
     pub fn run(&mut self, stream: &Stream, key: Key, give: impl FnOnce() -> Result<()>) -> Result<()> {

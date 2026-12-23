@@ -12,7 +12,7 @@
 mod attention;
 mod bands;
 pub mod experts;
-mod mixes;
+pub mod mixes;
 pub mod plan;
 pub mod search;
 
@@ -27,6 +27,7 @@ use crate::model::{HIDDEN, SCALED, WINDOW};
 use crate::pass::Pass;
 use crate::slots::Slots;
 use crate::weights::Weights;
+use mixes::Places;
 use plan::Batch;
 
 /// The bytes of a row's own keys: 512 numbers in fp8, and their scales.
@@ -59,6 +60,10 @@ pub struct Long {
     /// `sp_w2_ev` and `sp_w2_tx_ev`.
     made: Vec<Event>,
     free: Vec<Event>,
+    /// For rows in one batch: the packets of all ranks are there, and the experts' sums are done. `sp_moe_ag_done_ev`
+    /// and `sp_comm_done_ev`.
+    pub gathered: Event,
+    summed: Event,
 }
 
 impl Long {
@@ -82,6 +87,8 @@ impl Long {
             added: two("w2_rs")?,
             made: bands("sp_w2_ev")?,
             free: bands("sp_w2_tx_ev")?,
+            gathered: device.event("sp_moe_ag_done_ev")?,
+            summed: device.event("sp_comm_done_ev")?,
         })
     }
 
@@ -105,6 +112,7 @@ impl Layers {
         check!(open == before, "layer {number} comes after {open:?}, and needs {before:?} open");
 
         let batches = Batch::both(half.end, weights.rank)?;
+        let places = batches.each_ref().map(Places::from);
         if layer.engram.is_some() {
             for batch in &batches {
                 engram.add(on, number, weights, None, rows, batch.rows.clone())?;
@@ -112,7 +120,7 @@ impl Layers {
         }
         // Compressed entries are made of rows in bf16, and searched with them.
         let whole = layer.compressor.is_some();
-        for batch in &batches {
+        for (batch, at) in batches.iter().zip(&places) {
             if open.is_some() {
                 on.stream.wait_for(&long.added[batch.which])?;
             }
@@ -120,17 +128,17 @@ impl Layers {
                 long.split(on, &layer.attention_mix)?;
             }
             match open {
-                Some(_) => long.go_on(on, rows, &layer.attention_mix, batch, whole)?,
-                None => long.start(on, rows, &layer.attention_mix, batch, whole)?,
+                Some(_) => long.go_on(on, rows, &layer.attention_mix, at, at, whole)?,
+                None => long.start(on, rows, &layer.attention_mix, at, whole)?,
             }
             long.keys(on, rows, attention, layer, number, batch, pass)?;
         }
-        for batch in &batches {
+        for (batch, at) in batches.iter().zip(&places) {
             long.attend(on, rows, attention, layer, number, batch, slots, pass)?;
             if batch.which == 0 {
                 long.split(on, &layer.forward_mix)?;
             }
-            long.halfway(on, rows, &layer.forward_mix, batch)?;
+            long.halfway(on, rows, &layer.forward_mix, at)?;
             long.pick(on, rows, pairs, layer, batch)?;
         }
         long.up(on, pairs, rows, layer, &batches)?;
@@ -139,9 +147,9 @@ impl Layers {
             long.open = Some(number);
             return Ok(());
         }
-        for batch in &batches {
+        for (batch, at) in batches.iter().zip(&places) {
             on.stream.wait_for(&long.added[batch.which])?;
-            long.end(on, rows, batch)?;
+            long.end(on, rows, at)?;
         }
         Ok(())
     }
