@@ -1,27 +1,33 @@
 //! Runs parts of the mover with the stand-ins of `tests/trace` in place of the GPU, and writes what it asked of CUDA:
 //! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work.
 
+use cuda_core::DeviceBuffer;
+use ds41_ring::state::{BALANCE, op};
 use mover::check;
-use mover::device::{Device, Named, Stream};
+use mover::device::{Device, Event, Named, Stream};
 use mover::error::{Error, Result};
 use mover::kernels::{Kernels, On};
-use mover::layers;
+use mover::layers::{self, plan::plan};
 use mover::memory::Write;
 use mover::model::{HIDDEN, LAYERS, PAGE};
 use mover::orders::{Asked, Branch, Sample};
 use mover::pack::Pack;
 use mover::pass::{Branched, Pass};
-use mover::ring::{Meanwhile, Mixing, Ring, Sent};
+use mover::ring::{DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Then, Way};
 use mover::slots::Slots;
 use mover::weights::Weights;
 use mover::work::{Kind, Rows, Work};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::mem::swap;
 use std::path::Path;
 use std::rc::Rc;
 
 /// The other three ranks, as `hooks.hpp` has them: a call leaves its name and what it was given.
-struct Told(Recorder);
+struct Told {
+    recorder: Recorder,
+    memory: Memory,
+}
 
 enum Given {
     At(u64),
@@ -30,6 +36,15 @@ enum Given {
 use Given::{At, Number};
 
 impl Told {
+    fn new(recorder: Recorder, device: &Device) -> Result<Self> {
+        let made = |name| -> Result<_> {
+            let bytes = device.zeros::<u8>(name, 1 << 16)?;
+            device.settle()?;
+            bytes.open()
+        };
+        Ok(Self { recorder, memory: Memory::new(device, made("ring_control")?, made("ring_state")?)? })
+    }
+
     fn tell(&self, on: Option<&Stream>, name: &str, given: &[Given]) -> Result<()> {
         let addresses: Vec<*const c_void> =
             given.iter().map(|each| if let At(at) = each { *at as *const c_void } else { std::ptr::null() }).collect();
@@ -37,13 +52,28 @@ impl Told {
         let (name, on) = (text(&format!("ring {name}")), on.map_or(0, Stream::address));
         // SAFETY: both lists have as many elements as it says, and the recorder copies what it reads.
         unsafe {
-            (self.0.call)(on as *const c_void, name.as_ptr(), addresses.as_ptr(), numbers.as_ptr(), given.len() as i32)
+            (self.recorder.call)(on as *const c_void, name.as_ptr(), addresses.as_ptr(), numbers.as_ptr(), given.len() as i32)
         };
         Ok(())
     }
 }
 
 impl Ring for Told {
+    fn memory(&self) -> Result<&Memory> {
+        Ok(&self.memory)
+    }
+
+    fn way(&self, values: usize) -> Result<Way> {
+        check!(0 < values && values <= 1024 * HIDDEN, "a sum of {values} numbers");
+        let op = if values >= 16384 { op::SCATTER_THEN_GATHER } else { op::SUM_FLOATS };
+        Ok(Way { op, flags: self.flags()? })
+    }
+
+    fn flags(&self) -> Result<u32> {
+        // And `kRingFlagInlineHint`, which only the CPU looks at.
+        Ok(BALANCE | 1 << 2)
+    }
+
     fn sum(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
         self.tell(Some(on), "sum_bf16", &[At(values.cu_deviceptr()), Number(values.len() as u64)])?;
         meanwhile.map_or(Ok(()), |run| run(on))
@@ -77,7 +107,37 @@ impl Ring for Told {
         self.tell(Some(on), name, &said)?;
         meanwhile.map_or(Ok(()), |run| run(on))
     }
+
+    fn wait_for_draft(&self, on: &Stream, _values: usize, _way: Way) -> Result<()> {
+        self.tell(Some(on), "sum_mix_draft_wait", &[])
+    }
+
+    fn sum_and_mix_draft(&self, on: &Stream, way: Way, rows: DraftMixing<'_>) -> Result<()> {
+        let address = |bytes: &DeviceBuffer<u16>| At(bytes.cu_deviceptr());
+        let mut said = vec![
+            address(&rows.streams), At(rows.shares.cu_deviceptr()), At(rows.crossed.cu_deviceptr()),
+            At(rows.weighed.cu_deviceptr()), address(&rows.norm), Number(1),
+        ];
+        let (once, heads) = match &rows.then {
+            Then::Half { once, next, scale, codes, scales } => {
+                said.extend([address(next), At(scale.cu_deviceptr()), address(&rows.input)]);
+                said.extend([At(codes.cu_deviceptr()), At(scales.cu_deviceptr()), Number(0)]);
+                (*once, false)
+            }
+            Then::Heads { before } => {
+                said.extend([Number(0), Number(0), address(&rows.input), Number(0), Number(0), address(before)]);
+                (false, true)
+            }
+        };
+        let halves = matches!(Sent::placed(way), Sent::Placed { halves: true });
+        said.extend([rows.drafts * rows.length, rows.drafts, rows.length, HIDDEN].map(|number| Number(number as u64)));
+        said.extend([once, !heads, heads, true, halves].map(|yes| Number(yes.into())));
+        self.tell(Some(on), "sum_mix_draft", &said)
+    }
 }
+
+/// How many tokens the drafter guesses at once.
+const DRAFTED: usize = 5;
 
 /// As the driver of `original.cu` samples.
 const ASKED: Asked = Asked {
@@ -123,11 +183,12 @@ impl Pages {
 /// order too.
 fn mix_layers(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, length: usize) -> Result<()> {
     let (stream, numbers) = (on.stream, ..length * HIDDEN);
-    for (number, layer) in weights.layers.iter().enumerate() {
-        if number == 20 {
+    for half in plan(Kind::PromptEnd, length, Some(0))? {
+        let (number, layer) = (half.layer, &weights.layers[half.layer]);
+        if half.is_compressed() {
             rows.norm(on, &layer.attention_mix.norm, 0, length)?;
         }
-        if layers::starts(number) {
+        if half.starts {
             rows.start(on, &layer.attention_mix, length, layer.chooser.is_some())?;
         }
         let Some(next) = weights.layers.get(number + 1) else {
@@ -145,10 +206,10 @@ fn mix_layers(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, length: us
         on.ring.begin_waves(stream, length, true, false)?;
         on.ring.sum_waves(stream, &mut stream.write(&mut rows.output, numbers)?, true, None)?;
         rows.share(on, &layer.forward_mix, length, length)?;
-        if layers::starts(number + 1) {
-            rows.update(on, 0, length)?;
-        } else {
+        if half.goes_on {
             rows.go_on(on, &next.attention_mix, length, next.chooser.is_some())?;
+        } else {
+            rows.update(on, 0, length)?;
         }
     }
     Ok(())
@@ -159,7 +220,7 @@ fn mix_layers(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, length: us
 fn mix_decode(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, count: usize) -> Result<()> {
     let sent = Sent::Placed { halves: count > 1 };
     for part in [0..1, 1..14, 14..LAYERS] {
-        let graph = on.stream.capture(&[], || {
+        let graph = on.stream.capture(|| {
             for number in part.clone() {
                 rows.sum_and_go_on(on, &weights.layers[number].forward_mix, count, sent, None)?;
                 if number + 1 < part.end {
@@ -173,6 +234,53 @@ fn mix_decode(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, count: usi
         on.stream.run(&graph)?;
     }
     Ok(())
+}
+
+/// The sums of the drafter that mix its streams, but for the last one, in a graph with the stream that finds the mixes
+/// meanwhile. Whoever ports the drafter takes this out.
+fn mix_drafts(
+    on: On<'_>, aux: &Stream, [start, done]: [&Event; 2], weights: &Weights, rows: &mut layers::Rows, drafts: usize,
+) -> Result<()> {
+    let (On { stream, ring, .. }, count) = (on, drafts * DRAFTED);
+    let layers = &weights.draft.layers;
+    let mut mixes = layers.iter().flat_map(|layer| [&layer.attention_mix, &layer.forward_mix]).skip(1);
+    let graph = stream.capture(|| {
+        let way = ring.way(count * HIDDEN)?;
+        for number in 0..2 * layers.len() {
+            stream.record(start)?;
+            aux.wait_for(start)?;
+            aux.record(done)?;
+            ring.wait_for_draft(stream, count * HIDDEN, way)?;
+            stream.wait_for(done)?;
+            let Some(mix) = mixes.next() else {
+                break;
+            };
+            let mixing = DraftMixing {
+                streams: stream.read(&rows.streams, ..count * 4 * HIDDEN)?,
+                shares: stream.read(&rows.shares, ..count * 4)?,
+                crossed: stream.read(&rows.crossed, ..count * 16)?,
+                weighed: stream.read(&rows.next_weighed, ..count * 4)?,
+                norm: stream.read(&mix.norm, ..)?,
+                input: stream.write(&mut rows.input, ..count * HIDDEN)?,
+                then: Then::Half {
+                    once: number == 0,
+                    next: stream.write(&mut rows.next, ..count * 4 * HIDDEN)?,
+                    scale: stream.write(&mut rows.scale, ..count)?,
+                    codes: stream.write(&mut rows.codes, ..count * HIDDEN)?,
+                    scales: stream.write(&mut rows.scales, ..count * HIDDEN / 32)?,
+                },
+                drafts,
+                length: DRAFTED,
+            };
+            ring.sum_and_mix_draft(stream, way, mixing)?;
+            swap(&mut rows.streams, &mut rows.next);
+            swap(&mut rows.weighed, &mut rows.next_weighed);
+        }
+        swap(&mut rows.streams, &mut rows.next);
+        swap(&mut rows.weighed, &mut rows.next_weighed);
+        Ok(())
+    })?;
+    stream.run(&graph)
 }
 
 /// What the stand-in for the driver has beside the driver's own functions: `tests/trace/recorder.hpp`.
@@ -267,9 +375,12 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     let mut pass = Pass::new(&device, 16384)?;
     let mut streams = layers::Rows::new(&device, 16384)?;
     let out = device.event("ev_fwd_out")?;
+    let aux = device.stream("s_aux", -5, false)?;
+    let (mixing, mixed) = (device.event("ev_dspark_mhc_start")?, device.event("ev_dspark_mhc_done")?);
+    let ring = Told::new(recorder, &device)?;
     device.settle()?;
 
-    let on = On { kernels: &kernels, stream: &stream, ring: &Told(recorder) };
+    let on = On { kernels: &kernels, stream: &stream, ring: &ring };
     let mut pages = Pages::default();
     for (slot, length) in [(0, 12), (1, 100), (2, 600), (3, 1000), (4, 1500)] {
         recorder.phase(&format!("prefill_{length}"));
@@ -311,6 +422,9 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         if name.starts_with("decode") {
             mix_decode(on, &weights, &mut streams, count)?;
             stream.finish()?;
+            recorder.phase(&name.replace("decode", "draft"));
+            mix_drafts(on, &aux, [&mixing, &mixed], &weights, &mut streams, count)?;
+            device.settle()?;
         } else {
             stream.record(&out)?;
             device.reach(&out)?;
