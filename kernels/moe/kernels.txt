@@ -30,8 +30,8 @@ include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_tide_sma_kernel never 0 lines
 include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_woa_atomic_quant_kernel never 127 lines
 include/ds41_z2b_mxfp8_cuda.cuh z2b_rides_idx_wqb_plus_iw_kernel never 164 lines
 include/ds41_z2b_mxfp8_cuda.cuh z2b_verify_roundtrip_gpu_kernel todo 79 lines
-kernels/ds41_c1_megakernel.cu ds41_c1_fused_mhc_rmsnorm_mxfp8_kernel todo 146 lines
-kernels/ds41_c1_megakernel.cu ds41_c1_fused_router_csr_kernel todo 223 lines
+kernels/ds41_c1_megakernel.cu ds41_c1_fused_mhc_rmsnorm_mxfp8_kernel never (launch_c1_stage_a and _b have no caller)
+kernels/ds41_c1_megakernel.cu ds41_c1_fused_router_csr_kernel never (launch_c1_stage_a and _b have no caller)
 kernels/ds41_dense_fp8.cu ds41_dense_fp8_block32_gemv_kernel never 41 lines
 kernels/ds41_dense_fp8.cu ds41_rmsnorm_bf16_kernel todo 22 lines
 kernels/ds41_dense_fp8.cu ds41_router_scores_bf16_kernel never 23 lines
@@ -74,3 +74,14 @@ kernels/ds41_mxfp4_moe.cu ds41_moe_combine_canonical_kernel never 11 lines
 kernels/ds41_mxfp4_moe.cu ds41_moe_down_mxfp4_0ulp_kernel never 49 lines
 kernels/ds41_mxfp4_moe.cu ds41_moe_cold_m1_smem_h_kernel never 63 lines
 kernels/ds41_mxfp4_moe.cu ds41_moe_tc_fused_w1w3_swiglu_kernel never 120 lines
+src/runtime/08_linear_bf16.cuh rt_linear_bf16_tc_decode_kernel todo 176 lines, 15 variants in the PTX
+src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_tc_decode_kernel todo 285 lines, 24 variants in the PTX
+include/ds41_decode_moe_opt.cuh rt_moe_decode_w1w3_p13c_k32pp_kernel todo 314 lines, 4 variants in the PTX
+include/ds41_decode_moe_opt.cuh rt_moe_decode_w2_fast_p13c_kernel todo 432 lines, 10 variants in the PTX
+include/ds41_wormhole_roce.cuh rt_moe_decode_w2_wormhole_p15o_kernel todo 547 lines, 28 variants in the PTX
+src/runtime/13_moe_decode.cuh rt_moe_tc_decode_w1w3_kernel todo 349 lines, 2 variants in the PTX
+src/runtime/13_moe_decode.cuh rt_moe_tc_decode_w2_fast576_kernel todo 266 lines, 2 variants in the PTX
+src/runtime/13_moe_decode.cuh rt_moe_tc_decode_w2_kernel todo 181 lines, 1 variants in the PTX
+src/runtime/15_moe_exact_shared.cuh rt_shared_w1w3_swiglu_quant_decode_kernel todo 241 lines, 2 variants in the PTX
+include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_seq16_kernel todo 12 lines, 72 variants in the PTX
+include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_wide_allwarp_kernel todo 12 lines, 270 variants in the PTX
