@@ -1,12 +1,16 @@
 """What moves a prefill between the ranks, kernels/prefill."""
 from inputs import *
-from ptx import At, Call, Slice, Struct, main, test
+from ptx import TESTS, At, Call, Slice, Struct, main, test
+from ring import CONTROL, SLAB, STATE, Ring, reserve
+TESTS.clear()  # Those of ring.py.
 
 
 def share(offset, rows, rank): return sum((offset + i) % 4 == rank for i in range(rows))
 def blocks(n, size=256): return -(-n // size)
 def u32(rng, shape): return junk(rng, shape, np.uint32)
 def whole(b, names): return [Slice(k, b[k].size) for k in names]  # for DisjointSlice, whose PTX doesn't say how large an element is
+def quarters(b, *names): return [Slice(k, b[k].nbytes // 16) for k in names]
+def rows_of(name, b, size): return Slice(name, b[name].nbytes // size)
 def quads(rng, shape): return raw(rng, (*np.atleast_1d(shape)[:-1], np.atleast_1d(shape)[-1] * 4), np.uint32)
 
 
@@ -457,6 +461,90 @@ def _(rng, port, cpp, m, n, k):
     b = dict(x=bf16(rng, (m, k), -4, 1), w=bf16(rng, (n, k), -4, 0), y=junk(rng, (m, n), np.uint16 if port == 'narrow_bf16' else np.uint32)); grid = (blocks(n, 64), blocks(m, 64))
     b['x'][2] = 0x4120; b['w'][5] = 0x3F80; b['w'][6] = 0xBF80
     return b, Call(f'rt_prefill_bf16_gemm_64x64_kernel{cpp}', grid, 128, ['x', 'w', 'y', m, n, k, 0.75, None]), Call(port, grid, 128, [Slice('x'), Slice('w'), Slice('y', m * n // 2), m, n // 2, k // 64, 0.75])
+
+
+# ---------------------------------------------------------------- What the kernels of the experts read
+NEVER = 0xFFFFFFFF
+def said(*it): return '<' + ', '.join(str(x).lower() for x in it) + '>'
+def flat(args): return [x for it in args for x in (it if isinstance(it, (list, tuple)) else [it])]
+NOTHING = [None, 0]
+
+
+def packed_rows(rng, rows, count, kinds=(1, 1, 2, 0, 3)):
+    """Rows of `count` scales: a least scale and a bit for each, a least scale and two bits for each, or plain bytes. Returns the bytes, and where each row starts."""
+    out, at = [], []
+    for row in range(rows):
+        kind = int(rng.choice(kinds)); at.append(sum(map(len, out))); base = int(rng.integers(115, 128))
+        if kind in (0, 3): out.append(bytes([kind]) + scales(rng, count).tobytes()); continue
+        out.append(bytes([kind, base]) + np.packbits(rng.integers(0, 2, count * kind).astype(np.uint8), bitorder='little').tobytes())
+    return np.frombuffer(b''.join(out) + bytes(rng.integers(0, 256, 8, np.uint8)), np.uint8).copy(), np.array(at, np.uint32)
+
+
+class Experts:
+    """Rows by the expert that they picked, and the experts' weights. `sizes` has how many rows each expert has. Some experts share their weights, since a test needs only a few.
+    Their scales have a byte each (`plain`, or `odd` at an address that isn't a multiple of 16), or are `packed`. Those that are `usual` are packed too, in the three ways that ds41-fast's checkpoints have."""
+    def __init__(self, rng, m, sizes, kinds=('plain', 'packed', 'odd')):
+        self.b, self.links, self.rng, self.kinds = {}, {}, rng, kinds; n = len(sizes); self.ids = sorted(rng.choice(384, n, replace=False).tolist()); self.pairs = sum(sizes); self.sizes = sizes
+        self.b |= dict(rows=np.concatenate([rng.choice(m, it, replace=it > m) for it in sizes]).astype(np.uint32), shares=rng.uniform(0.02, 1.5, self.pairs).astype(np.float32),
+                       starts=np.concatenate([[0], np.cumsum(sizes), np.full(384 - n, 7)]).astype(np.int32), active=np.array(self.ids + [9999] * (384 - n), np.uint32))
+
+    def table(self, name, arrays, size, skip=()):
+        """An array for each expert: pointers to them as C++ has them in `name_at`, and with lengths in elements of `size` bytes in `name_of` for Rust. An array begins `skip` bytes after a multiple of 16."""
+        at, of = np.zeros(384, np.uint64), np.zeros((384, 2), np.uint64); places, out = [], np.zeros(0, np.uint8)
+        for it, more in zip(arrays, skip or [0] * len(arrays)):
+            places.append(len(out) + more); out = np.concatenate([out, np.zeros(more, np.uint8), it.reshape(-1).view(np.uint8)]); out = np.concatenate([out, np.zeros(-len(out) % 16, np.uint8)])
+        self.b |= {name: out if len(out) else np.zeros(16, np.uint8), name + '_at': at, name + '_of': of}; self.links |= {name + '_at': {}, name + '_of': {}}
+        for k, e in enumerate(self.ids):
+            it = arrays[k % len(arrays)]
+            if len(it): of[e, 1] = it.nbytes // size; self.links[name + '_at'][8 * e] = self.links[name + '_of'][16 * e] = (name, places[k % len(arrays)])
+
+    def scales(self, name, rows, columns):
+        """The scales of a layer, and where the packed rows start."""
+        both = [packed_rows(self.rng, rows, columns // 32, (1, 1, 2, 0) + (3,) * (it == 'packed')) if it in ('packed', 'usual') else (scales(self.rng, rows * columns // 32), np.zeros(0, np.uint32)) for it in self.kinds]
+        self.table(name + 's', [it for it, _ in both], 1, [dict(odd=4, usual=3).get(it, 0) for it in self.kinds]); self.table(name + 'o', [it for _, it in both], 4)
+
+    def maps(self, name, rows, columns, box, swizzle, stacked=False):
+        """The weights of a layer and a tensor map for each expert, or one for all."""
+        line = columns // 2; place = name + '_map'; self.links[place] = {}
+        if stacked:
+            self.b[name] = np.zeros((384 * rows, line), np.uint8); self.b[place] = tensor_map(384 * rows, line, box, swizzle).copy(); self.links[place][8] = (name, 0)
+            for e in self.ids: self.b[name][e * rows:(e + 1) * rows] = raw(self.rng, (rows, line))
+            return
+        self.b[name] = raw(self.rng, (len(self.kinds) * rows, line)); self.b[place] = np.zeros((384, 128), np.uint8)
+        for k, e in enumerate(self.ids): self.b[place][e] = tensor_map(rows, line, box, swizzle); self.links[place][128 * e + 8] = (name, k % len(self.kinds) * rows * line)
+
+
+def chunk(rng, m, parts, packed):
+    """The rows of a chunk's codes and scales, in up to four buffers one after another, or the scales in a buffer of their own. Returns the buffers, C++'s arguments and `AgSplit4`, and those of Rust."""
+    codes, its = fp8(rng, (m, HIDDEN)), scales(rng, (m, 160)); codes[1] = 0; its[2, :3] = 0, 254, 255; ends = [m * i // parts for i in range(1, parts)] + [m] * (4 - parts); firsts = [0, *ends[:3]]
+    if not packed: return dict(x=codes, xs=its), ['x', 'xs'], [None, 0, 0], Struct('QQQQiiii', *[None] * 4, *[0] * 4), [Slice('x', m * 320), *NOTHING * 3, Slice('xs', m * 10), u32s(*[NEVER] * 3), 320]
+    rows = np.concatenate([codes, its, junk(rng, (m, 96), np.uint8)], 1); b = {f'x{i}': rows[a:z] for i, (a, z) in enumerate(zip(firsts, ends + [m])) if z > a}; has = lambda i: f'x{i}' if f'x{i}' in b else None
+    slices = [it for i in range(4) for it in ([Slice(f'x{i}', b[f'x{i}'].size // 16)] if has(i) else NOTHING)]
+    return b, ['x0', At('x0', HIDDEN)], [has(1), ends[0], 5376], Struct('QQQQiiii', *map(has, range(4)), *ends[:3], 5376), [*slices, *NOTHING, u32s(*(ends[i] if has(i + 1) else NEVER for i in range(3))), 336]
+
+
+def u32s(*it): return np.array(it, np.uint32).tobytes()
+
+
+# ---------------------------------------------------------------- copied.rs
+def copied(name, cpp, rows, size, cases, columns=96, ahead=False):
+    @test(name, cases=cases, seeds=1, flips=12)
+    def _(rng, sizes, width, m=150):
+        it = Experts(rng, m, sizes); its = [(e, at) for e, n in enumerate(sizes) for at in range(0, n, rows)]; parts = width // columns; grid = (width // columns, len(its) + 1); links = it.links
+        for w in ('w1', 'w3'): it.table(w, [raw(rng, (width, HIDDEN // 2)) for _ in it.kinds], 16); it.scales(w, width, HIDDEN)
+        b = it.b | dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, 160)), codes=junk(rng, (it.pairs, width), np.uint8), scales=junk(rng, (it.pairs, width // 32), np.uint8)); b['x'][1] = 0; b['xs'][2, :3] = 0, 254, 255
+        if ahead: b['tasks'] = np.array([(e | part << 16, at) for e, n in enumerate(sizes) for part in range(parts) for at in range(0, n, rows)] + [(0, 0)], np.uint32); grid = len(b['tasks']); b['count'] = i32(grid - 1); theirs, more = [None] * 3, ['tasks', 'count']; tasks = ['tasks', 'count']
+        else: b |= dict(tile_expert=i32(*(e for e, _ in its), 0), tile_row=i32(*(at for _, at in its), 0), count=i32(len(its))); theirs, more = ['tile_expert', 'tile_row', 'count'], []; tasks = theirs
+        ours = [Slice('tasks', grid) if k == 'tasks' else Slice(k) for k in tasks]; w_of = [w + of for w in ('w1', 'w3') for of in ('_', 's_', 'o_')]
+        return b, Call(cpp, grid, 384, ['x', 'xs', 'rows', 'shares', 'starts', 'active', *theirs, *(k + 'at' for k in w_of), 'codes', 'scales', HIDDEN, width, *more, *([None] if ahead else [])], size), \
+            Call(name, grid, 384, [Slice('x', m * 320), Slice('xs', m * 40), Slice('rows'), Slice('shares'), Slice('starts'), Slice('active'), *ours, *(Slice(k + 'of', 384) for k in w_of), Slice('codes', it.pairs * width // 16), Slice('scales', it.pairs * width // 32), width], size), (), links
+
+
+copied('copied_128', 'rt_prefill_moe_w1w3_a4_opt_kernel<128>', 128, 57344, [dict(sizes=(3, 131), width=192), dict(sizes=(97,), width=96, m=200)])
+copied('copied_64', 'rt_prefill_moe_w1w3_a4_opt_kernel<64>', 64, 40960, [dict(sizes=(33, 5), width=192)])
+copied('copied_96', 'rt_prefill_moe_w1w3_p15l_ldmat_kernel<96, 192, false>', 96, 73728, [dict(sizes=(3, 97), width=192), dict(sizes=(50,), width=384)], columns=192)
+copied('copied_ahead_128', 'rt_prefill_moe_w1w3_p16a_kernel<128, false>', 128, 86016, [dict(sizes=(3, 131), width=96), dict(sizes=(97,), width=192)], ahead=True)
+copied('copied_ahead_64', 'rt_prefill_moe_w1w3_p16a_kernel<64, false>', 64, 61440, [dict(sizes=(33, 5, 70), width=96)], ahead=True)
 
 
 if __name__ == '__main__': main('prefill')

@@ -56,7 +56,7 @@ macro_rules! place {
     ($of:ident, $at:expr, $count:expr) => {{
         let at: usize = $at;
         assert!(at + $count <= $of.len());
-        unsafe { $of.get_unchecked_mut(at) as *mut _ }
+        unsafe { &raw mut *$of.get_unchecked_mut(at) }
     }};
 }
 
@@ -337,9 +337,9 @@ pub unsafe fn store4(to: *mut Quad, value: Quad, policy: u64) {
     };
 }
 
-/// Sixteen rows of 64 e2m1 codes by eight columns of them, added to `sum`. `a` and `b` are the lane's fragments, and the
-/// lower half of `scale_a` and of `scale_b` has its scales for each 32 of the 64. The device library has this too, but
-/// only for sm_120a. All lanes must come here.
+/// Sixteen rows of 64 e2m1 codes by eight columns of them, added to `sum`. `a` and `b` are the lane's fragments, and
+/// the lower half of `scale_a` and of `scale_b` has its scales for each 32 of the 64. The device library has this too,
+/// but only for sm_120a. All lanes must come here.
 #[inline(always)]
 pub fn multiply_fp4(sum: [f32; 4], a: [u32; 4], b: [u32; 2], scale_a: u32, scale_b: u32) -> [f32; 4] {
     let [mut c0, mut c1, mut c2, mut c3] = sum;
@@ -513,7 +513,11 @@ pub fn fp8_pair(low: f32, high: f32) -> u16 {
 pub fn four_scales(scales: &[u16], at: usize) -> u32 {
     assert!(at + 1 < scales.len());
     let from = &raw const scales[at];
-    if from as usize % 4 == 0 { unsafe { *(from as *const u32) } } else { scales[at] as u32 | (scales[at + 1] as u32) << 16 }
+    if from as usize % 4 == 0 {
+        unsafe { *(from as *const u32) }
+    } else {
+        scales[at] as u32 | (scales[at + 1] as u32) << 16
+    }
 }
 
 /// Stores 16 bytes past the L1 cache, with a hint.
@@ -540,6 +544,15 @@ pub unsafe fn mma_codes(sums: [f32; 4], a: [u32; 4], b: [u32; 2], scale_a: u32, 
     unsafe { mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3(sums, a, b, scale_a, 0, 0, scale_b, 0, 0) }
 }
 
+/// The same for scales that have four blocks each, of which `block` counts.
+///
+/// # Safety
+/// All lanes of the warp have to call it together.
+#[inline(always)]
+pub unsafe fn mma_codes_of(sums: [f32; 4], a: [u32; 4], b: [u32; 2], scales: [u32; 2], block: u16) -> [f32; 4] {
+    unsafe { mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3(sums, a, b, scales[0], block, 0, scales[1], block, 0) }
+}
+
 /// The same with `b` in e2m1. The scales have four blocks each, of which `block` counts.
 ///
 /// # Safety
@@ -554,4 +567,153 @@ pub unsafe fn mma_mixed(sums: [f32; 4], a: [u32; 4], b: [u32; 2], scales: [u32; 
 pub fn spread(codes: u32) -> [u32; 2] {
     let (low, high) = ((codes & 0x0F0F_0F0F) << 2, (codes & 0xF0F0_F0F0) >> 2);
     [prmt(low, high, 0x5140), prmt(low, high, 0x7362)]
+}
+
+/// Stores a byte with a hint.
+///
+/// # Safety
+/// `to` must be a place in a global buffer that no other thread touches.
+#[inline(always)]
+pub unsafe fn store1(to: *mut u8, value: u8, policy: u64) {
+    unsafe {
+        ptx_asm!(
+            "st.global.L2::cache_hint.u8 [%0], %1, %2;",
+            in("l") to as u64, in("h") value as u16, in("l") policy, clobber("memory"),
+        )
+    };
+}
+
+/// Stores two values with a hint.
+///
+/// # Safety
+/// `to` must be a place in a global buffer that no other thread touches.
+#[inline(always)]
+pub unsafe fn store2(to: *mut [f32; 2], value: [f32; 2], policy: u64) {
+    unsafe {
+        ptx_asm!(
+            "st.global.wb.L2::cache_hint.v2.f32 [%0], {%1,%2}, %3;",
+            in("l") to as u64, in("f") value[0], in("f") value[1], in("l") policy, clobber("memory"),
+        )
+    };
+}
+
+/// Loads two values with a hint.
+///
+/// # Safety
+/// `from` must be a place in a global buffer that no other thread writes.
+#[inline(always)]
+pub unsafe fn load2(from: *const [f32; 2], policy: u64) -> [f32; 2] {
+    let (a, b): (f32, f32);
+    unsafe {
+        ptx_asm!(
+            "ld.global.ca.L2::cache_hint.v2.f32 {%0,%1}, [%2], %3;",
+            out("=f") a, out("=f") b, in("l") from as u64, in("l") policy, clobber("memory"),
+        )
+    };
+    [a, b]
+}
+
+/// A product that ptxas doesn't fuse with a sum.
+#[inline(always)]
+pub fn times(a: f32, b: f32) -> f32 {
+    let it: f32;
+    unsafe { ptx_asm!("mul.rn.f32 %0, %1, %2;", out("=f") it, in("f") a, in("f") b, options(register_only)) };
+    it
+}
+
+/// `scale_for_fp8` of two values, the first one's in the low byte.
+#[inline(always)]
+pub fn scales_for_fp8(first: f32, second: f32) -> u32 {
+    let raw = |most: f32| most.max(1e-4) * (1.0 / 448.0);
+    let scales: u16;
+    unsafe {
+        ptx_asm!("cvt.rp.ue8m0x2.f32 %0, %1, %2;", out("=h") scales, in("f") raw(second), in("f") raw(first),
+            options(register_only))
+    };
+    scales as u32
+}
+
+/// Loads a number with a hint.
+#[inline(always)]
+pub fn load1(from: &i32, policy: u64) -> i32 {
+    let it: u32;
+    unsafe {
+        ptx_asm!("ld.global.L2::cache_hint.u32 %0, [%1], %2;", out("=r") it, in("l") from as *const i32 as u64,
+            in("l") policy)
+    };
+    it as i32
+}
+
+/// Loads 16 e2m1 codes with a hint.
+#[inline(always)]
+pub fn load_codes(from: &[u32; 2], policy: u64) -> [u32; 2] {
+    let (a, b): (u32, u32);
+    unsafe {
+        ptx_asm!("ld.global.L2::cache_hint.v2.u32 {%0,%1}, [%2], %3;", out("=r") a, out("=r") b,
+            in("l") from as *const [u32; 2] as u64, in("l") policy)
+    };
+    [a, b]
+}
+
+/// Stores two words with a hint.
+///
+/// # Safety
+/// `to` must be a place in a global buffer that no other thread touches.
+#[inline(always)]
+pub unsafe fn store_codes(to: *mut [u32; 2], codes: [u32; 2], policy: u64) {
+    unsafe {
+        ptx_asm!("st.global.L2::cache_hint.v2.u32 [%0], {%1,%2}, %3;", in("l") to as u64, in("r") codes[0],
+            in("r") codes[1], in("l") policy, clobber("memory"))
+    };
+}
+
+/// Stores the codes of four values past the L1 cache, with a hint.
+///
+/// # Safety
+/// `to` must be a place in a global buffer that no other thread touches.
+#[inline(always)]
+pub unsafe fn store_codes_cg(to: *mut [u32; 2], codes: [u32; 2], policy: u64) {
+    unsafe {
+        ptx_asm!("st.global.cg.L2::cache_hint.v2.u32 [%0], {%1,%2}, %3;", in("l") to as u64, in("r") codes[0],
+            in("r") codes[1], in("l") policy, clobber("memory"))
+    };
+}
+
+/// 16 codes of a compressed key times their scale, which is an e4m3 code, as bf16.
+#[inline(always)]
+pub fn of_fp4_entry(codes: [u32; 2], scale: u32) -> [Quad; 2] {
+    let by: u32;
+    unsafe { ptx_asm!("cvt.rn.bf16x2.e4m3x2 %0, %1;", out("=r") by, in("h") scale as u16, options(register_only)) };
+    let by = by & 0xFFFF | by << 16;
+    [fp4x8_times(codes[0], by), fp4x8_times(codes[1], by)]
+}
+
+/// Eight e2m1 codes times a pair of bf16 values, as bf16.
+#[inline(always)]
+fn fp4x8_times(codes: u32, by: u32) -> Quad {
+    let (a, b, c, d): (u32, u32, u32, u32);
+    unsafe {
+        ptx_asm!(
+            "{
+             .reg .b8 b0, b1, b2, b3;
+             .reg .b32 v0, v1, v2, v3;
+             mov.b32 {b0, b1, b2, b3}, %4;
+             cvt.rn.bf16x2.e2m1x2 v0, b0;
+             cvt.rn.bf16x2.e2m1x2 v1, b1;
+             cvt.rn.bf16x2.e2m1x2 v2, b2;
+             cvt.rn.bf16x2.e2m1x2 v3, b3;
+             mul.rn.bf16x2 v0, v0, %5;
+             mul.rn.bf16x2 v1, v1, %5;
+             mul.rn.bf16x2 v2, v2, %5;
+             mul.rn.bf16x2 v3, v3, %5;
+             mov.b32 %0, v0;
+             mov.b32 %1, v1;
+             mov.b32 %2, v2;
+             mov.b32 %3, v3;
+             }",
+            out("=r") a, out("=r") b, out("=r") c, out("=r") d, in("r") codes, in("r") by,
+            options(register_only),
+        )
+    };
+    Quad(a, b, c, d)
 }
