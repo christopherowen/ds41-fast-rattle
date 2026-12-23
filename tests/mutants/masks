@@ -89,9 +89,8 @@ one[i] <= other[i]
 
 ----
             place = next;
-
 =>
-
+            place = Some(copy(&self.state));
 ----
         if is_over(&next) { None } else { Some(Some(next)) }
 =>
