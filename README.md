@@ -40,6 +40,8 @@ function states what it does, and the build fails unless a proof shows that it d
 | `json` | JSON: which texts mean which value, by the grammar of RFC 8259 and up to 64 levels deep, and anything else is refused. What the writer writes reads back as the same value | Proved |
 | `decimal` | Numbers in decimal: whole ones in a range, and the bits of the nearest `f64` and `f32`, computed without floats | Proved |
 | `http` | HTTP/1.1 for the server. A request is read from its bytes as they come, and any way to cut them gives the same request, which ends at the same byte. It is refused if two readers could disagree on where it ends. Responses and events: a reader gets back what was written | Proved. The sockets are missing |
+| `tokens` | Text to tokens and back: cutting a text into pieces, joining bytes by the merges, special tokens, places for images, and reading an answer as it comes. The merges are applied exactly as the rule says, though a tree finds the next one. The tokens of a prompt say the prompt again, for every text, and an answer reads the same however its tokens come | Proved. Reading `tokenizer.json` is missing |
+| `chat` | The prompt for a conversation: messages, tools, calls and their answers, thoughts, and tasks. The result is exactly what `specs` spells out. No text of a user, a system message or a tool can pass for a special token: two conversations that differ only in such texts have the same special tokens, if their last turn begins at the same message | Proved |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
 | `kernels` | 251 of ds41-fast's CUDA kernels, in Rust for NVIDIA's cuda-oxide: the choice of a token, a slot's state, the four streams around a layer, the images, the LM head, the body of the drafter, and all of the ring between the ranks. ds41-fast launches [614](kernels/launched.txt). A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels on a CPU; not run on a GPU |
 
@@ -93,6 +95,8 @@ research preview that its authors say isn't maintained or audited.
 | `decimal` | `str::parse` for `f64`, `f32`, `u64` and `i64` | 100,000 texts, all the same |
 | `http` | `read_full_http_request_inner`, with the body cut at random places | 100,000 requests: 60,495 the same, 31,239 refused by both, and 8,266 refused by one of them, all for a reason in [the port plan](docs/port.md) |
 | `http` | the check of the host, the responses and the events | 100,000 orders, all the same |
+| `tokens` | `tokenizer1214.rs` of the server | 620 vocabularies, with 37,200 prompts, as many answers that come in steps, and every character beside others of each kind, all the same |
+| `chat` | `encoding1214.rs` of the server | 302,000 conversations, as they are and with their messages in order, those that it refuses too, all the same |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 
 `accept`, `serve`, `weave` and `step` have no counterpart in the C++ that could be called alone: there they are in the
@@ -140,6 +144,8 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `json` | 24 of 24 | |
 | `decimal` | 23 of 23 | |
 | `http` | 33 of 33 | |
+| `tokens` | 26 of 26 | |
+| `chat` | 27 of 27 | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - `mover-ring` and ds41-fast's ring, on a [stand-in](tests/trace/verbs) for libibverbs that connects four processes and
@@ -175,7 +181,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //orders //reads //rounds //wire //digest //shelf //label //recall //json //decimal //http //calls //stops //answers //pace //replies //gauges //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //orders //reads //rounds //wire //digest //shelf //label //recall //json //decimal //http //tokens //chat //calls //stops //answers //pace //replies //gauges //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

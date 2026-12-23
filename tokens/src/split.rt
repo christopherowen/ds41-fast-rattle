@@ -1,0 +1,98 @@
+//! Cutting a text into pieces, which are encoded one by one.
+//!
+//! A port of `pretokenize_1214`, which does it in three stages. One pass finds the same pieces, since none of its
+//! rules looks back.
+
+ghost { from Rattle.tokens.specs.Split use goes_on, piece, run, signs, spaces };
+ghost { from native.List use length };
+
+use crate::kinds::{ASCII_LETTER, ASCII_SIGN, BLANK, HAN, LETTER, LINE_END, NUMBER, SIGN, SPACE};
+
+/// How many characters at the start have the flag.
+#[total]
+fn run(kinds: &[u32], flag: u32) -> usize
+    ensures value { result ≡ run flag kinds.now }
+    ensures bound { result ≤ length kinds.now }
+{
+    let mut count = 0;
+    while count < kinds.len() && kinds[count] & flag != 0 {
+        count += 1;
+    }
+    count
+}
+
+/// If a character follows that is neither a number nor from the Han and kana blocks.
+#[total]
+fn goes_on(kinds: &[u32]) -> bool
+    ensures { result ≡ goes_on kinds.now }
+{
+    kinds.len() > 0 && kinds[0] & NUMBER == 0 && kinds[0] & HAN == 0
+}
+
+/// One character, all signs after it, and all ends of lines after those.
+#[total]
+fn signs(rest: &[u32]) -> usize
+    ensures { result ≡ signs rest.now }
+{
+    let count = run(rest, SIGN);
+    1 + count + run(&rest[count..], LINE_END)
+}
+
+/// Spaces: up to the last end of a line. Without one, all of them, but the last stays with a word that follows.
+#[total]
+fn spaces(kind: u32, rest: &[u32]) -> usize
+    ensures { result ≡ spaces kind rest.now }
+{
+    let mut lines = if kind & LINE_END != 0 { 1 } else { 0 };
+    let mut more = 0;
+    while more < rest.len() && rest[more] & SPACE != 0 {
+        if rest[more] & LINE_END != 0 {
+            lines = more + 2;
+        }
+        more += 1;
+    }
+    if lines > 0 {
+        lines
+    } else if more > 0 && goes_on(&rest[more..]) {
+        more
+    } else {
+        1 + more
+    }
+}
+
+/// How many characters the first piece has.
+#[total]
+pub(crate) fn piece(kinds: &[u32]) -> usize
+    ensures { result ≡ piece kinds.now }
+{
+    let Some((&kind, rest)) = kinds.split_first() else { return 0 };
+    if kind & NUMBER != 0 {
+        let more = run(rest, NUMBER);
+        return if more > 2 { 3 } else { 1 + more };
+    }
+    if kind & HAN != 0 {
+        return 1 + run(rest, HAN);
+    }
+    if kind & ASCII_SIGN != 0 {
+        let word = run(rest, ASCII_LETTER);
+        if word > 0 {
+            return 1 + word;
+        }
+    }
+    if kind & LETTER != 0 {
+        return 1 + run(rest, LETTER);
+    }
+    if kind & SIGN == 0 && kind & LINE_END == 0 {
+        let word = run(rest, LETTER);
+        if word > 0 {
+            return 1 + word;
+        }
+    }
+    if kind & SIGN != 0 || kind & BLANK != 0 && run(rest, SIGN) > 0 {
+        return signs(rest);
+    }
+    if kind & SPACE != 0 {
+        return spaces(kind, rest);
+    }
+    1
+}

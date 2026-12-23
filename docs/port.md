@@ -25,7 +25,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `rdma_direct4.cpp`, `06_cluster_mesh.cuh`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `rounds` has which bytes go from which rank to which, and `mover-ring` sends them. `reads` has how the Engram reads are cut up, filled up and counted, and `mover-disk` makes them, reads and writes the KV files, and keeps the disk awake. `shelf` has the directory of the file with parked conversations, and every step that changes it. `label` has the file's bytes, and `recall` chooses the records, says what to read when, and how the ranks agree. For these the originals are `ds41_nvme_kv_store.hpp`, `ds41_nvme_kv_tier.hpp` and `10b_nvme_kv.cuh`. Left: the process that moves the pages of parked conversations, what the ranks tell each other when they start, and a run on real cards and disks |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 251 of the 614 that ds41-fast launches: all of the ring's, the LM head's, the vision's, the drafter's body's and those of a slot's state, and a part of the streams'. Those that [nothing launches](ds41-fast-bugs.md#kernels-that-nothing-launches) stay out |
-| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. `replies` keeps earlier answers with their conversations. `gauges` writes `/metrics`. `http` reads requests and writes responses and events, `json` reads and writes their bodies, and `decimal` the numbers in them. Left: see below |
+| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. `replies` keeps earlier answers with their conversations. `gauges` writes `/metrics`. `http` reads requests and writes responses and events, `json` reads and writes their bodies, and `decimal` the numbers in them. `chat` makes the prompt of a conversation, and `tokens` turns text into tokens and back. Left: see below |
 
 ## What `serve` ties together, and what it assumes
 
@@ -177,6 +177,20 @@ Not in it yet:
 - **`http`, limits.** They count the bytes of the request, and not what came behind it in the same piece. A size line has at
   most 8192 bytes and a trailer 16384, always. In the original all of this depends on how the input was cut:
   the same request may pass or not.
+- **`tokens`, which vocabularies it takes.** It refuses one with an ID of 2^20 or more, with two tokens for one ID,
+  without a token for each byte, or with a merge whose parts or result aren't plain tokens. The server takes them all.
+  It then drops bytes, or which token it means depends on the order in a hash map.
+- **`tokens`, a text that is listed twice.** The first one counts. The server takes the last.
+- **`tokens`, bytes that aren't UTF-8.** They become U+FFFD, one for each start of a character that breaks off. The
+  server gets only UTF-8.
+- **`tokens`, marks in a decoded text.** Each character says if it comes from a control token. The server has the text
+  and a list of places.
+- **`tokens`, long prompts.** The server cuts them into parts for several threads. Here one thread does it all.
+- **`tokens`, the lists of a vocabulary.** `load` takes them as lists. Reading them from `tokenizer.json` is still to
+  come.
+- **`chat`, answers of tools in answers of tools.** They are one flat list with a mark where one begins and ends, so
+  nothing here calls itself.
+- **`chat`, what is wrong with a message.** The error has the place of the message. The server has a text without it.
 
 ## What Rattle and its ARM64 backend still lack for this
 

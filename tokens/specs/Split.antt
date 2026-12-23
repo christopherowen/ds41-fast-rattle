@@ -1,0 +1,69 @@
+-- Where a text is cut into pieces. No token crosses such a cut.
+--
+-- The original cuts in three stages. First it takes out the numbers, in groups of 3 at most. From the rest it takes out
+-- the runs of Han characters and kana. What is left between those it cuts by this expression, the first way that fits:
+--
+--   [ASCII sign][A-Za-z]+ | [^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+ |  ?[\p{P}\p{S}]+[\r\n]* | \s*[\r\n]+ | \s+(?!\S) | \s+
+--
+-- Each way goes on from left to right and never looks back, so one pass finds the same cuts.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, bit_and
+from Rattle.tokens.specs.Kinds use
+    ascii_letter, ascii_sign, blank, han, kind, letter, line_end, number, sign, space
+from native.Bool use ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, not, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌∷◌
+
+abbrev pub has : (flag kind : ℕ) → Bool
+has flag kind = ltb 0 (bit_and kind flag)
+
+-- How many characters at the start have the flag.
+abbrev pub run : (flag : ℕ) (kinds : List ℕ) → ℕ
+run flag [] = 0
+run flag (kind ∷ rest) = cond (has flag kind) (1 + run flag rest) 0
+
+-- The characters up to the last one with the flag.
+abbrev pub upto_last : (flag : ℕ) (kinds : List ℕ) → ℕ
+upto_last flag [] = 0
+upto_last flag (kind ∷ rest) =
+    cond (ltb 0 (upto_last flag rest)) (1 + upto_last flag rest) (cond (has flag kind) 1 0)
+
+-- If a character follows that is neither a number nor from the Han and kana blocks.
+abbrev pub goes_on : (kinds : List ℕ) → Bool
+goes_on [] = false
+goes_on (kind ∷ _) = not (has number kind) && not (has han kind)
+
+-- One character, all signs after it, and all ends of lines after those.
+abbrev pub signs : (rest : List ℕ) → ℕ
+signs rest = 1 + run sign rest + run line_end (drop (run sign rest) rest)
+
+-- Spaces: up to the last end of a line. Without one, all of them, but the last stays with a word that follows.
+abbrev pub spaces : (kind : ℕ) (rest : List ℕ) → ℕ
+spaces kind rest =
+    let more = run space rest in
+    let lines = upto_last line_end (kind ∷ take more rest) in
+    cond (ltb 0 lines) lines (cond (ltb 0 more && goes_on (drop more rest)) more (1 + more))
+
+-- How many characters the first piece has.
+abbrev pub piece : (kinds : List ℕ) → ℕ
+piece [] = 0
+piece (kind ∷ rest) =
+    cond (has number kind) (cond (ltb 2 (run number rest)) 3 (1 + run number rest)) (
+      cond (has han kind) (1 + run han rest) (
+        cond (has ascii_sign kind && ltb 0 (run ascii_letter rest)) (1 + run ascii_letter rest) (
+          cond (has letter kind) (1 + run letter rest) (
+            cond (not (has sign kind) && not (has line_end kind) && ltb 0 (run letter rest)) (1 + run letter rest) (
+              cond (has sign kind || (has blank kind && ltb 0 (run sign rest))) (signs rest) (
+                cond (has space kind) (spaces kind rest) 1))))))
+
+abbrev pub cut : (most : ℕ) (text : List ℕ) → List (List ℕ)
+cut zero text = []
+cut (suc most) [] = []
+cut (suc most) (c ∷ rest) =
+    let len = piece (map kind (c ∷ rest)) in
+    take len (c ∷ rest) ∷ cut most (drop len (c ∷ rest))
+
+-- The pieces of a text, which is a list of characters.
+abbrev pub split : (text : List ℕ) → List (List ℕ)
+split text = cut (length text) text

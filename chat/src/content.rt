@@ -1,0 +1,87 @@
+//! What the model said, in which the tokens for places in images are special.
+
+ghost { from Rattle.chat.specs.Content use content, grounding, starts_with, token_at };
+ghost { from Rattle.chat.specs.Marks use all_of, marks };
+ghost { from Rattle.chat.specs.Parts use add_all };
+ghost { from native.List use drop, length };
+ghost { from std.Bool use true };
+
+use crate::parts::{push, say};
+use std::vec::Vec;
+use tokens::prompt::Part;
+
+/// `GROUNDING_TOKENS`
+const GROUNDING: [&str; 8] = [
+    "<｜/polygon｜>",
+    "<｜polygon｜>",
+    "<｜/point｜>",
+    "<｜point｜>",
+    "<｜/box｜>",
+    "<｜box｜>",
+    "<｜/ref｜>",
+    "<｜ref｜>",
+];
+
+#[total]
+fn stands_at(text: &[u8], at: usize, start: &[u8]) -> bool
+    requires { at ≤ length text.now }
+    ensures { result ≡ starts_with start.now (drop at text.now) }
+{
+    let mut same = 0;
+    while same < start.len() {
+        if text.len() - at <= same {
+            return false;
+        }
+        if text[at + same] != start[same] {
+            return false;
+        }
+        same += 1;
+    }
+    true
+}
+
+/// The length of the token that stands there, or 0.
+#[total]
+fn grounding_at(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { result ≡ token_at grounding (drop at text.now) }
+{
+    // Each of them starts so.
+    if at == text.len() {
+        return 0;
+    }
+    if text[at] != b'<' {
+        return 0;
+    }
+    let mut other = 0;
+    while other < GROUNDING.len() {
+        let token = GROUNDING[other].as_bytes();
+        if stands_at(text, at, token) {
+            return token.len();
+        }
+        other += 1;
+    }
+    0
+}
+
+/// `push_assistant_content`: no text has other special tokens than those of `GROUNDING`.
+#[total]
+pub(crate) fn push_content(parts: &mut Vec<Part>, text: &[u8])
+    ensures { parts.new ≡ add_all parts.old (content text.now) }
+    ensures own { all_of grounding (marks (content text.now)) ≡ true }
+{
+    let mut start = 0;
+    let mut at = 0;
+    while at < text.len() {
+        let token = grounding_at(text, at);
+        if token == 0 {
+            at += 1;
+            continue;
+        }
+        say(parts, &text[start..at]);
+        push(parts, true, &text[at..at + token]);
+        at += token;
+        start = at;
+    }
+    say(parts, &text[start..]);
+}
