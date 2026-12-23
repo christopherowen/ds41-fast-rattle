@@ -1,0 +1,116 @@
+-- The goals of the small functions, and of the loops that only copy or list.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.begin.crate.needs {𝓁} as goal
+from Rattle.begin.crate.proofs.Lists use
+    all-same, append-more, append-nil, at-drop, beyond, drop-found, is-item, long-append, long-drop,
+    no-more, read, take-long
+from Rattle.begin.crate.proofs.Slots use fits-nobody
+from Rattle.begin.specs use Fits_slot, all_starts, nobody, start_of
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use false
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## One item, or what counts if there is none
+
+pub number-returns : goal.number-returns-goal
+number-returns it = elim it.if-slot-len.branch [
+  | inl way ↦ way.value-is ∙ sym (is-item {all = it.args.all.now} {at = it.args.slot} 0 way.element-all.is).1
+  | inr way ↦ way.value-is
+      ∙ sym (beyond it.args.all.now it.args.slot 0 (omega only (way.if-slot-len.is, it.len.ensures.value)))
+]
+
+pub is_true-returns : goal.is_true-returns-goal
+is_true-returns it = elim it.after-if-at-len.branch [
+  | inl way ↦ way.value-is ∙ sym way.if-all.is ∙ sym (is-item {all = it.args.all.now} {at = it.args.at} false way.element-all.is).1
+  | inr way ↦ way.value-is ∙ elim way.not-then-at-len.branch [
+      | inl way ↦ sym (beyond it.args.all.now it.args.at false (omega only (way.if-at-len.is, it.len.ensures.value)))
+      | inr way ↦ sym way.if-all.is ∙ sym (is-item {all = it.args.all.now} {at = it.args.at} false way.element-all.is).1
+    ]
+]
+
+pub impl-Pasts-past-returns : goal.impl-Pasts-past-returns-goal
+impl-Pasts-past-returns it = elim it.if-slot-len.branch [
+  | inl way ↦ way.value-is ∙ read nobody way.deref.ensures.value refl way.element-value.is
+  | inr way ↦ way.value-is ∙ way.nobody.ensures.value
+      ∙ sym (beyond it.args.self.now.slots it.args.slot nobody (omega only (way.if-slot-len.is, it.len.ensures.value)))
+]
+
+-- ## Loops
+
+pub starts-loop-at-preserved : goal.starts-loop-at-preserved-goal
+starts-loop-at-preserved it =
+    let ways = it.args.ways.now in
+    let at = it.loop-at.at in
+    let rest = all_starts (drop (at + 1) ways) in
+    rw it.at.is
+      (omega only (it.loop-at-test.is, it.len.ensures.value),
+        ap (◌++ rest) (it.push.ensures.value ∙ ap (λ one. it.loop-at.all ++ [ one ]) it.start_of.ensures.value)
+          ∙ append-more it.loop-at.all [ start_of it.element-ways.value ] rest
+          ∙ ap (λ more. it.loop-at.all ++ all_starts more) (sym (drop-found ways at it.element-ways.is))
+          ∙ it.loop-at.invariant.1)
+
+pub starts-returns : goal.starts-returns-goal
+starts-returns it =
+    let ways = it.args.ways.now in
+    sym (append-nil it.loop-at.all)
+      ∙ ap (λ more. it.loop-at.all ++ all_starts more)
+        (sym (no-more ways (omega only (it.loop-at-test.is, it.len.ensures.value))))
+      ∙ it.loop-at.invariant.1
+
+pub tokens-loop-at-preserved : goal.tokens-loop-at-preserved-goal
+tokens-loop-at-preserved it =
+    let text = it.args.text.now in
+    let from_ = it.args.from in
+    let at = it.loop-at.at in
+    let (later, _, is) = it.loop-at.invariant in
+    rw it.at.is
+      (omega only later, inl (omega only it.if-at-to.is),
+        it.push.ensures.value ∙ ap (◌++ [ it.element-text.value ]) is
+          ∙ sym (take_next (drop from_ text) (at - from_)
+            (at-drop from_ (at - from_) text
+              ∙ ap (get_elem? text) {x = from_ + (at - from_)} {y = at} (omega only later) ∙ it.element-text.is))
+          ∙ ap (λ n. take n (drop from_ text)) {x = at - from_ + 1} {y = at + 1 - from_} (omega only later))
+
+pub tokens-returns : goal.tokens-returns-goal
+tokens-returns it =
+    let text = it.args.text.now in
+    let from_ = it.args.from in
+    let to = it.args.to in
+    let at = it.loop-at.at in
+    let (later, within, is) = it.loop-at.invariant in
+    is ∙ elim it.not-then-at-to.branch [
+      | inl way ↦ ap (λ n. take n (drop from_ text)) {x = at - from_} {y = to - from_} (elim within [
+          | inl below ↦ omega only (below, way.if-at-to.is)
+          | inr start ↦ omega only (start, way.if-at-to.is)
+        ])
+      | inr way ↦
+          let short : length (drop from_ text) ≤ at - from_ =
+            omega only (way.if-at-len.is, way.len.ensures.value, long-drop from_ text) in
+          take-long (drop from_ text) short
+            ∙ sym (take-long (drop from_ text) (omega only (short, way.if-at-to.is)))
+    ]
+
+pub impl-Pasts-new-loop-left-preserved : goal.impl-Pasts-new-loop-left-preserved-goal
+impl-Pasts-new-loop-left-preserved it =
+    let (long, same) = it.loop-left.invariant in
+    let pushed = it.push.ensures.value ∙ ap (λ one. it.loop-left.slots ++ [ one ]) it.nobody.ensures.value in
+    (subst (λ those. length those + it.left.result ≡ it.args.count) (sym pushed)
+        (omega only (long, it.left.is, it.loop-left-test.is, long-append it.loop-left.slots [ nobody ])),
+      λ slot. ap (λ those. get_or those slot nobody) pushed ∙ all-same it.loop-left.slots nobody same slot)
+
+pub impl-Pasts-new-returns-clause-right : goal.impl-Pasts-new-returns-clause-right-goal
+impl-Pasts-new-returns-clause-right it engine world same unused =
+    let (long, all) = it.loop-left.invariant in
+    record {
+      size = (omega only (long, it.loop-left-test.is, same), unused.few);
+      slots = λ slot _. subst (λ past. Fits_slot it.args.rules slot past engine world) (sym (all slot))
+        (fits-nobody {rules = it.args.rules} {slot = slot} {engine = engine} {world = world} (unused.slots slot)
+          (unused.checks slot));
+      others = λ number _. unused.checks number;
+    }
