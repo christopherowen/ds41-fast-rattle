@@ -21,11 +21,11 @@ include/ds41_dspark_body_opt.cuh dspark_shared_w1w3_swiglu_quant_m32_kernel port
 include/ds41_dspark_body_opt.cuh dspark_shortlist_merge4_contig_kernel never (its launch wrapper has no caller)
 include/ds41_dspark_body_opt.cuh dspark_shortlist_merge4_ptrs_kernel never (its launch wrapper has no caller)
 include/ds41_dspark_body_opt.cuh dspark_sinkhorn_tiles_kernel ported streams::balance_mixes
-include/ds41_dspark_fast_body.cuh dspark_asym_lse_final_pack_p17f_kernel todo 257 lines
+include/ds41_dspark_fast_body.cuh dspark_asym_lse_final_pack_p17f_kernel ported picks::join_12, picks::join_8, picks::join_4
 include/ds41_dspark_fast_body.cuh dspark_kv_norm_rope_qdq_scatter_pred_kernel ported keys::keys_to_window
 include/ds41_dspark_fast_body.cuh dspark_main_norm_quant_5120_kernel ported keys::norm_and_quantize
 include/ds41_dspark_fast_body.cuh dspark_markov_asym_p17f_part_kernel todo 844 lines
-include/ds41_dspark_fast_body.cuh dspark_reduce_asym_top16_lse_pack_p17f_kernel todo 997 lines
+include/ds41_dspark_fast_body.cuh dspark_reduce_asym_top16_lse_pack_p17f_kernel ported choice::choose
 include/ds41_dspark_fast_body.cuh dspark_ring_fused_mhc_epilogue_256t_kernel ported streams::update_streams_from_sums for floats, streams::update_streams_from_quarters for bf16
 include/ds41_dspark_fast_body.cuh dspark_unpack_meta_slab_kernel ported setup::unpack_batch
 include/ds41_dspark_fast_body.cuh pack_draft5_kernel ported setup::pack_draft
@@ -41,21 +41,21 @@ src/runtime/02_env_flags.cuh rt_p25b_combine_scales_kernel ported extras::combin
 src/runtime/02_env_flags.cuh rt_p25b_sam_soft_prior_apply_kernel ported extras::raise_suggested off DS41_SAM_SOFT_PRIOR
 src/runtime/02_env_flags.cuh rt_p25b_sam_soft_prior_init_ctx_kernel ported extras::start_looking_back off DS41_SAM_SOFT_PRIOR
 src/runtime/02_env_flags.cuh rt_pbc_to_hfd_bv_bridge_kernel ported extras::bounds_to_sums off DS41_PB_CERT_BV
-src/runtime/17_eagle3_kernels.cuh rt_eag3_confidence_step_kernel todo 21 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_embed_add_state_kernel todo 54 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_fp16_gemv_kernel todo 63 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_gemv_kernel todo 52 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_qkv_kernel todo 65 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_swiglu_kernel todo 67 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_gemm_kernel todo 133 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_qkv_kernel todo 140 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_swiglu_kernel todo 158 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_rmsnorm_f32_kernel todo 23 lines
+src/runtime/17_eagle3_kernels.cuh rt_eag3_confidence_step_kernel ported eagle::confidence_of_step off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_embed_add_state_kernel ported eagle::add_token off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_fp16_gemv_kernel ported eagle::multiply_1, eagle::multiply_8, eagle::multiply_16 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_gemv_kernel ported eagle::multiply_codes off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_qkv_kernel ported eagle::project_1, eagle::project_8 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_swiglu_kernel ported eagle::gate off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_gemm_kernel ported eagle::multiply_codes_16 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_qkv_kernel ported eagle::project_16 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_swiglu_kernel ported eagle::gate_16 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_rmsnorm_f32_kernel ported eagle::norm off DS41_EAGLE3_PATH
 src/runtime/17_eagle3_kernels.cuh rt_eag3_rope_kv_gqa_attn_kernel todo 81 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_tap_down_silu_kernel todo 64 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_final_kernel todo 34 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_part_kernel todo 153 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_part_tc_kernel todo 202 lines
+src/runtime/17_eagle3_kernels.cuh rt_eag3_tap_down_silu_kernel ported eagle::shrink_1, eagle::shrink_8, eagle::shrink_16 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_final_kernel ported eagle::best_of_parts off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_part_kernel ported eagle::best_token_1, eagle::best_token_8 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_part_tc_kernel ported eagle::best_token_16 off DS41_EAGLE3_PATH
 src/runtime/18_dspark_kernels.cuh rt_capture_last_hidden_kernel ported taps::last_hidden (<false>) and taps::last_hidden_early (<true>)
 src/runtime/18_dspark_kernels.cuh rt_capture_mhc_mean_tap_kernel ported taps::mean_tap
 src/runtime/18_dspark_kernels.cuh rt_csa2_check_even_carry_kernel ported taps::check_carry

@@ -7,6 +7,7 @@ mod parts;
 mod adapter;
 mod attention;
 mod choice;
+mod eagle;
 mod experts;
 mod extras;
 mod forks;

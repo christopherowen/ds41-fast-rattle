@@ -778,24 +778,129 @@ WEIGHTS = 16 * 5120 + 129280 * 6 + 6 * 16 + 16 * 24 + 16 + 16
     dict(heat=0.8, counts=(5, 4, 3, 1), race=True), dict(heat=0.8, counts=(12, 12), ranks=2), dict(heat=1.3, counts=(12, 5, 12), ranks=3, race=True),
     # The rule, for all tokens and for the second one.
     dict(heat=0.9, learned=False), dict(heat=1.2, learned=False, limit=0.95, spread=0.0), dict(heat=0.9, two=True, apart=5, drafts=2, sees='publication'), dict(heat=8.0, two=True, limit=0.95), dict(heat=1.0, learned=False, counts=(12, 12, 12, 12), left=30),
+    # Rules that let many tokens win, some of which are too far below the best one.
+    dict(heat=1.4, learned=False, drafts=8, rules=(0.2, 0, 9, 0.1, 0, 0.8)), dict(heat=1.4, learned=False, drafts=8, limit=0.95, rules=(0.1, 0, 0.8, 0.2, 0, 9)), dict(heat=1.4, two=True, drafts=8, rules=(0.2, 0, 9, 0.1, 0, 0.3)),
     # The adapter.
     dict(heat=1.0, adapter=True), dict(heat=1.0, adapter=True, counts=(3, 1, 0, 1), step=5, apart=7, drafts=2, sees='publication'), dict(heat=0.9, adapter=True)])
-def _(rng, heat, ranks=4, counts=QUOTA, drafts=3, step=1, sees=None, sure=True, twice=False, flat=False, left=0, bare=False, race=False, shares=True, learned=True, two=False, limit=1.0, spread=0.85, apart=-1, adapter=False, previous=True, stride=7, first=2):
+def _(rng, heat, ranks=4, counts=QUOTA, drafts=3, step=1, sees=None, sure=True, twice=False, flat=False, left=0, bare=False, race=False, shares=True, learned=True, two=False, limit=1.0, spread=0.85, apart=-1, adapter=False, previous=True, stride=7, first=2, rules=(1.5, 0.2, 1.3, 1.1, 0.05, 3.5)):
     heats = np.full(drafts, heat, np.float32); heats[-1:] = heat if drafts < 3 or adapter else heat * 1.1; by = np.where(heats > 0, 1 / np.where(heats > 0, heats, 1), 1).astype(np.float32)
     # Close values, so that the noise can change which one is the best.
     lists = found(rng, (ranks, drafts), np.array(counts)[:, None], by); lists['tokens'] = np.where(lists['tokens'] >= 0, lists['tokens'] + 7000 * np.arange(ranks)[:, None, None], -1); lists['values'] = lists['values'] * 0.7; lists['most'] += left; lists['log'] += left
     if flat: lists['values'] = np.where(lists['tokens'] >= 0, np.round(lists['values']) * (rng.random(lists['values'].shape) < 0.4), lists['values'])
     if twice: lists['tokens'][1, :, 0] = lists['tokens'][0, :, 3]
     if ranks > 1: lists['by'][1, 0] = 1.0
-    b = dict(lists=lists, seeds=rng.integers(0, 2**64, drafts, np.uint64), positions=rng.integers(0, 2**40, drafts, np.uint64), heats=heats, limits=np.full(drafts, limit, np.float32), sure=rng.random(drafts).astype(np.float32), choices=junk(rng, 9, CHOICE), previous=junk(rng, drafts, np.int32),
+    b = dict(lists=lists, seeds=rng.integers(0, 2**64, drafts, np.uint64), positions=rng.integers(0, 2**40, drafts, np.uint64), heats=heats, limits=np.full(drafts, limit, np.float32), sure=rng.random(drafts).astype(np.float32), choices=junk(rng, 12, CHOICE), previous=junk(rng, drafts, np.int32),
              mailbox=junk(rng, 1, MAILBOX), publication=np.zeros(1, PUBLICATION), proposals=junk(rng, 8, CHOICE), steps=junk(rng, 1, np.uint64)); b['publication']['draft'] = 77
     if adapter: b |= dict(weights=bf16(rng, WEIGHTS, -5, 0), context=rng.uniform(-1, 1, (drafts * stride, 16)).astype(np.float32)); lists['tokens'][0, :, 11] = np.where(lists['tokens'][0, :, 11] >= 0, 129280, -1)
     there = dict(seeds=not bare, positions=not bare, heats=not bare, limits=not bare, sure=sure, choices=True, previous=previous, mailbox=sees == 'mailbox', publication=sees == 'publication', weights=adapter, context=adapter); there = {k: k if v else None for k, v in there.items()}
-    config = Struct('dddddddBBBBB3xQ', 1.5, 0.2, 1.3, 1.1, 0.05, 3.5, spread, shares, learned, race, two, 0, 0); rules = [1.5, 0.2, 1.3, 1.1, 0.05, 3.5, spread]
+    config = Struct('dddddddBBBBB3xQ', *rules, spread, shares, learned, race, two, 0, 0)
     of = {k: Slice(k, b[k].size) if there[k] else Slice('lists', 0) for k in there}; order = ['seeds', 'positions', 'heats', 'limits', 'sure']
     return b, Call(f'dspark_reduce_asym_top16_lse_pack_p17f_kernel<{str(adapter).lower()}, true>', drafts, 32, ['lists', ranks, *[there[k] for k in order], config, step, there['choices'], there['previous'], drafts, first, there['mailbox'], there['weights'], there['context'], stride, there['publication'], apart]), \
-        Call('choose', drafts, 32, [Slice('lists', lists.size), *[of[k] for k in (*order, 'choices', 'previous', 'mailbox', 'publication', 'weights', 'context')], *rules, shares, learned, race, two, ranks, drafts, step, first, stride, apart]), \
+        Call('choose', drafts, 32, [Slice('lists', lists.size), *[of[k] for k in (*order, 'choices', 'previous', 'mailbox', 'publication', 'weights', 'context')], *rules, spread, shares, learned, race, two, ranks, drafts, step, first, stride, apart]), \
         (), dict(publication={0: ('proposals', 0), 8: ('steps', 0)})
+
+
+# ---------------------------------------------------------------- eagle.rs
+def f16(rng, shape, low=-8, high=3): return floats(rng, shape, low, high).astype(np.float16).view(np.uint16)
+
+
+def e2m1(rng, rows, width, *names):
+    """e2m1 codes and their scales, some of which are the least or none."""
+    b = {}
+    for n in names: b[n] = raw(rng, (rows, width // 2)); b[n + '_scales'] = np.where(rng.random((rows, width // 32)) < 0.02, rng.choice([0, 255], (rows, width // 32)), scales(rng, (rows, width // 32), 120, 131)).astype(np.uint8)
+    return b, [x for n in names for x in (n, n + '_scales')]
+
+
+def shape(rows, drafts, most, per=4): return (-(-rows // per), -(-drafts // most))
+def cases(most, *extra): return [dict(drafts=n, **more) for n, more in zip({1: (1, 1), 8: (5, 8), 16: (9, 21)}[most], extra)]
+
+
+def shrink(name, most):
+    @test(name, cases=cases(most, dict(), dict(width=80)))
+    def _(rng, drafts, width=1040, rows=11, slots=24):
+        b = dict(states=bf16(rng, (slots, width)), slots=rng.permutation(slots)[:drafts].astype(np.int32), weights=raw(rng, (rows, width), np.int8), scales=f16(rng, rows, -12, -8), out=junk(rng, (drafts, rows), np.float32)); grid = shape(rows, drafts, most)
+        return b, Call(f'rt_eag3_tap_down_silu_kernel<{most}>', grid, 128, ['states', 'slots', 'weights', 'scales', 'out', drafts, rows, width]), Call(name, grid, 128, [*slices('states', 'slots', 'weights', 'scales'), *outs(b, 'out'), width // 16])
+for n in (1, 8, 16): shrink(f'shrink_{n}', n)
+
+
+def multiply(name, most):
+    @test(name, cases=[*cases(most, dict(), dict(add=True)), *cases(most, dict(width=13, add=True), dict(width=45)), *cases(most, dict(width=2100, rows=6), dict(width=2100, rows=6, add=True))])
+    def _(rng, drafts, width=360, rows=14, add=False):
+        b = dict(vectors=floats(rng, (drafts, width)), weights=f16(rng, (rows, width)), out=floats(rng, (drafts, rows))); grid = shape(rows, drafts, most)
+        return b, Call(f'rt_eag3_fp16_gemv_kernel<{str(add).lower()}, {most}>', grid, 128, ['vectors', 'weights', 'out', drafts, rows, width]), Call(name, grid, 128, [*slices('vectors', 'weights'), *outs(b, 'out'), drafts, rows, width, add])
+for n in (1, 8, 16): multiply(f'multiply_{n}', n)
+
+
+def project(name, most, cpp, per=4):
+    @test(name, cases=cases(most, dict(), dict(width=1120, key_width=24)))
+    def _(rng, drafts, width=96, key_width=40):
+        q, qs = e2m1(rng, width, width, 'q'); kv, kvs = e2m1(rng, key_width, width, 'k', 'v')
+        b = dict(vectors=floats(rng, (drafts, width)), **q, **kv, queries=junk(rng, (drafts, width), np.float32), keys=junk(rng, (drafts, key_width), np.float32), values=junk(rng, (drafts, key_width), np.float32)); grid = shape(width + 2 * key_width, drafts, most, per); o = ['queries', 'keys', 'values']
+        return b, Call(cpp, grid, 128, ['vectors', *qs, *kvs, *o, drafts, width, key_width]), Call(name, grid, 128, [*slices('vectors', *qs, *kvs), *outs(b, *o), drafts, width, key_width])
+for n in (1, 8): project(f'project_{n}', n, f'rt_eag3_mxfp4_qkv_kernel<{n}>')
+project('project_16', 16, 'rt_eag3_mxfp4_tc_qkv_kernel', 32)
+
+
+@test('add_token', cases=[dict(), dict(folded=True), dict(rank=256, width=96), dict(width=2080, rank=32), dict(width=2080, rank=256, folded=True)])
+def _(rng, folded=False, rank=96, width=64, words=50):
+    tokens = i32(3, -1, words, words - 1, 0); n = tokens.size; w, ws = e2m1(rng, words, rank, 'codes')
+    b = dict(tokens=tokens, **w, folded=f16(rng, (words, rank)), weights=f16(rng, (width, rank)), states=floats(rng, (n, width)), out=junk(rng, (n, width), np.float32)); grid = shape(width, n, 1)
+    return b, Call('rt_eag3_embed_add_state_kernel', grid, 128, ['tokens', *ws, 'folded' if folded else None, 'weights', 'states', 'out', n, words, width, rank]), Call('add_token', grid, 128, [*slices('tokens', *ws), some('folded', folded), *slices('weights', 'states'), *outs(b, 'out'), words, width, rank])
+
+
+@test('norm', cases=[dict(), dict(width=96), dict(width=4640)])
+def _(rng, width=1120, n=4):
+    b = dict(rows=floats(rng, (n, width)), weights=f16(rng, width), out=junk(rng, (n, width), np.float32)); b['rows'][1] *= 1e-4; b['rows'][2] = 0
+    return b, Call('rt_eag3_rmsnorm_f32_kernel', n, 256, ['rows', 'weights', 'out', n, width, 1e-6]), Call('norm', n, 256, [*slices('rows', 'weights'), *outs(b, 'out'), n, 1e-6])
+
+
+def multiply_codes(name, most, cpp, per=4):
+    @test(name, cases=cases(most, dict(), dict(other=True, width=1120)))
+    def _(rng, drafts, other=False, rows=96, width=160):
+        w, ws = e2m1(rng, rows, width, 'codes'); b = dict(vectors=floats(rng, (drafts, width)), **w, start=floats(rng, (drafts, rows)), out=floats(rng, (drafts, rows))); grid = shape(rows, drafts, most, per)
+        return b, Call(cpp, grid, 128, ['vectors', *ws, 'start' if other else None, 'out', drafts, rows, width]), Call(name, grid, 128, [*slices('vectors', *ws), some('start', other), *outs(b, 'out'), drafts, rows, width])
+multiply_codes('multiply_codes', 1, 'rt_eag3_mxfp4_gemv_kernel<true, 1>')
+multiply_codes('multiply_codes_16', 16, 'rt_eag3_mxfp4_tc_gemm_kernel<true>', 32)
+
+
+def gate(name, most, cpp, per=4):
+    @test(name, cases=cases(most, dict(), dict(width=1120, rows=32)))
+    def _(rng, drafts, rows=96, width=160):
+        w, ws = e2m1(rng, rows, width, 'gates', 'codes'); b = dict(vectors=floats(rng, (drafts, width), -10, -1), **w, out=junk(rng, (drafts, rows), np.float32)); grid = shape(rows, drafts, most, per)
+        return b, Call(cpp, grid, 128, ['vectors', *ws, 'out', drafts, rows, width]), Call(name, grid, 128, [*slices('vectors', *ws), *outs(b, 'out'), drafts, rows, width])
+gate('gate', 1, 'rt_eag3_mxfp4_swiglu_kernel<1>')
+gate('gate_16', 16, 'rt_eag3_mxfp4_tc_swiglu_kernel', 32)
+
+
+@test('attend_to_steps', cases=[dict(step=4), dict(step=0, chosen=0), dict(step=6, head=48, key_heads=4)])
+def _(rng, step, chosen=1, head=64, heads=4, key_heads=2, passes=2, most=8, drafts=3):
+    wide, narrow = (drafts, heads * head), (drafts, key_heads * head); kept = (drafts, passes, most, key_heads * head)
+    b = dict(queries=floats(rng, wide, -4, 1), keys=floats(rng, narrow, -4, 1), values=floats(rng, narrow, -4, 1), kept_keys=floats(rng, kept, -4, 1), kept_values=floats(rng, kept, -4, 1), out=junk(rng, wide, np.float32)); o = ['kept_keys', 'kept_values', 'out']
+    return b, Call('rt_eag3_rope_kv_gqa_attn_kernel', (heads, drafts), 32, ['queries', 'keys', 'values', *o, drafts, heads, key_heads, head, passes, chosen, most, step]), Call('attend_to_steps', (heads, drafts), 32, [*slices('queries', 'keys', 'values'), *outs(b, *o), drafts, heads, key_heads, head // 2, passes, chosen, most, step])
+
+
+def best_token(name, most, cpp):
+    @test(name, cases=[*cases(most, dict(), dict(coupling=0.6)), *cases(most, dict(coupling=0.0), dict(rank=128 if most == 16 else 256, words=300))])
+    def _(rng, drafts, rank=96, words=1000, parts=3, coupling=1.0, step=2):
+        w, ws = e2m1(rng, words, rank, 'codes'); heats = np.where(np.arange(drafts) % 4 == 3, rng.choice([0, np.nan, -1], drafts), 0.7 + 0.1 * np.arange(drafts)).astype(np.float32); heats[0] = rng.choice([0.8, 0])
+        b = dict(vectors=floats(rng, (drafts, rank), -7, -2), **w, bias=f16(rng, words), seeds=rng.integers(0, 2**64, drafts, np.uint64), positions=rng.integers(0, 2**40, drafts, np.uint64), heats=heats, scores=junk(rng, (drafts, parts), np.float64), ids=junk(rng, (drafts, parts), np.int32))
+        b['bias'][::97] = 0x7E00; grid = (parts, -(-drafts // most)); g = ['seeds', 'positions', 'heats']
+        if drafts > 2: b['vectors'][2] = np.nan; b['vectors'][1] = 0; b['bias'][5:400] = b['bias'][5]
+        return b, Call(cpp, grid, 128, ['vectors', *ws, 'bias', *g, coupling, step, 'scores', 'ids', drafts, words, rank], 128 * (rank // 2 + rank // 32)), Call(name, grid, 128, [*slices('vectors', *ws, 'bias', *g), *outs(b, 'scores', 'ids'), coupling, step, drafts, rank, parts])
+for n in (1, 8): best_token(f'best_token_{n}', n, f'rt_eag3_vocab_head_part_kernel<{n}, 256>')
+best_token('best_token_16', 16, 'rt_eag3_vocab_head_part_tc_kernel')
+
+
+@test('best_of_parts', cases=[dict(parts=192), dict(parts=96), dict(parts=300)])
+def _(rng, parts, n=5, depth=6, step=4):
+    b = dict(scores=np.round(rng.normal(0, 3, (n, parts))), ids=rng.integers(0, 129280, (n, parts)).astype(np.int32), tokens=junk(rng, n, np.int32), drafts=junk(rng, (n, depth), np.int32)); b['scores'][1] = -1e300; b['scores'][2, 7:] = -1e300
+    return b, Call('rt_eag3_vocab_head_final_kernel', n, 256, ['scores', 'ids', 'tokens', 'drafts', n, depth, step, parts]), Call('best_of_parts', n, 256, [*slices('scores', 'ids'), *outs(b, 'tokens', 'drafts'), depth, step, parts])
+
+
+@test('confidence_of_step', cases=[dict(), dict(width=96), dict(width=4640)])
+def _(rng, width=1120, n=6, depth=5, step=2):
+    b = dict(rows=floats(rng, (n, width), -9, -1), weights=f16(rng, (3, width), -6, -2), out=junk(rng, (n, depth), np.float32)); b['rows'][1, 5] = np.nan; b['rows'][2] *= 30
+    return b, Call('rt_eag3_confidence_step_kernel', n, 256, ['rows', 'weights', 'out', n, depth, step, width]), Call('confidence_of_step', n, 256, [*slices('rows', 'weights'), *outs(b, 'out'), n, depth, step, width])
 
 
 if __name__ == '__main__': main('draft_body')
