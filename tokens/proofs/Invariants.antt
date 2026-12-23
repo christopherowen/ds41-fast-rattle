@@ -1,15 +1,17 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
+pub mod Lowest
 use Rattle.tokens.crate.given as given
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.tokens.crate.invariants.Lowest use lowest
 from Rattle.tokens.specs.Kinds use line_end, runs, space
-from Rattle.tokens.specs.Merge use rank
+from Rattle.tokens.specs.Merge use encoded, joined, rank
 from Rattle.tokens.specs.Split use run, upto_last
 from Rattle.tokens.specs.Table use found
-from Rattle.tokens.types use merge-Entry as Entry
+from Rattle.tokens.types use merge-Entry as Entry, merge-Merge as Merge
 from RattleGenerated.Prelude use Some
 from native.List use drop, get_elem?, length, take
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
 abbrev pub kinds-kind_of {𝓁} : given.kinds-kind_of-given {𝓁, _}
@@ -52,4 +54,23 @@ merge-impl-Merges-rank = record {
       found (drop now.index now.some.now) now.left now.right (length now.self.now)
         ≡ rank now.self.now now.left now.right;
   loop-index-measure = λ now. length now.some - now.index;
+}
+
+abbrev pub merge-impl-Merges-next {𝓁} : given.merge-impl-Merges-next-given {𝓁, _}
+merge-impl-Merges-next = record {
+  loop-right = λ now.
+      (now.right ≤ length now.tokens.now)
+      × (now.best ≡ lowest now.self.now (drop (now.right - 1) now.tokens.now))
+      × (now.best < length now.self.now
+        → (now.right ≤ now.at + 1) × (now.at + 2 ≤ length now.tokens.now)
+          × ((merge : Merge) → get_elem? now.self.now now.best ≡ Some merge
+            → take (now.right - 1) now.tokens.now ++ joined merge (drop (now.right - 1) now.tokens.now)
+              ≡ take now.at now.tokens.now ++ merge.result ∷ drop (now.at + 2) now.tokens.now));
+  loop-right-measure = λ now. now.right;
+}
+
+abbrev pub merge-impl-Merges-join_few {𝓁} : given.merge-impl-Merges-join_few-given {𝓁, _}
+merge-impl-Merges-join_few = record {
+  loop-self = λ now. encoded now.self.now now.tokens.old ≡ encoded now.self.now now.args.tokens.old;
+  loop-self-measure = λ now. length now.tokens;
 }

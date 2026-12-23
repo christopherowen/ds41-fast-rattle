@@ -92,4 +92,39 @@ impl Merges {
         }
         self.list.len() as u32
     }
+
+    /// The next pair to join: its place, and what it becomes.
+    #[total]
+    fn next(&self, tokens: &[u32]) -> Option<(usize, u32)>
+        ensures none { result ≡ None → next_merge self.now tokens.now ≡ none }
+        ensures some {
+            (at token : ℕ) → result ≡ Some (at, token)
+              → (merge : Merge) × (next_merge self.now tokens.now ≡ some merge) × (at + 2 ≤ length tokens.now)
+                × (joined merge tokens.now ≡ take at tokens.now ++ token ∷ drop (at + 2) tokens.now)
+        }
+    {
+        let none = self.list.len() as u32;
+        let (mut best, mut at) = (none, 0);
+        let mut right = tokens.len();
+        while right > 1 {
+            right -= 1;
+            let rank = self.rank(tokens[right - 1], tokens[right]);
+            if rank <= best {
+                best = rank;
+                at = right - 1;
+            }
+        }
+        if best == none { None } else { Some((at, self.list[best as usize].result)) }
+    }
+
+    /// Joins the tokens of a short piece. The time grows with the square of their number.
+    #[total]
+    fn join_few(&self, tokens: &mut Vec<u32>)
+        ensures { tokens.new ≡ encoded self.now tokens.old }
+    {
+        while let Some((at, token)) = self.next(tokens) {
+            tokens[at] = token;
+            tokens.remove(at + 1);
+        }
+    }
 }

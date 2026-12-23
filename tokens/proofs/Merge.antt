@@ -1,17 +1,19 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Merge {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 use Rattle.tokens.crate.needs {𝓁} as goal
-from Rattle.tokens.specs.Merge use fits, joined, joined_from, next_merge, occurs, occurs_from, rank
+from Rattle.tokens.crate.invariants.Lowest use lowest, lowest_from
+from Rattle.tokens.specs.Merge use encoded, fits, joined, joined_from, next_merge, occurs, occurs_from, rank
 from Rattle.tokens.specs.Table use Tabled, entries, found, place
 from Rattle.tokens.types use merge-Entry as Entry, merge-Merge as Merge
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, at_end, at_front, at_set_other, at_set_same, drop_next, same_or_not
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, at_end, at_front, at_set_other, at_set_same, drop_next, same_or_not, take_next, written_next
 from RattleGenerated.Prelude use Some
 from native.Bool use eqb, ltb
-from native.List use drop, get_elem?, length, length-append, length-set, set, take
+from native.List use drop, drop-set_of_lt, get_elem?, length, length-append, length-drop, length-set, set, take
 from std.Bool use Bool, cond, false, true, ◌&&◌
-from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
+from std.Option use none
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 
@@ -88,18 +90,8 @@ merge-impl-Merges-add-invariant_of-self it =
 
 -- ## The next merge
 
-lowest_from : List Merge → (one : ℕ) → List ℕ → ℕ
-lowest_from merges one [] = length merges
-lowest_from merges one (next ∷ rest) = min (rank merges one next) (lowest_from merges next rest)
-
--- The rank of the first merge that has a place, or the list's length.
-lowest : List Merge → List ℕ → ℕ
-lowest merges [] = length merges
-lowest merges (one ∷ rest) = lowest_from merges one rest
-
 lowest-later : (merge : Merge) (later : List Merge) (one : ℕ) (rest : List ℕ)
     → lowest_from (merge ∷ later) one rest ≡ cond (occurs_from merge one rest) 0 (1 + lowest_from later one rest)
-unfolding lowest_from
 lowest-later merge later one [] = grind
 lowest-later merge later one (next ∷ rest) = grind (lowest-later merge later next rest)
 
@@ -118,3 +110,171 @@ fits-rank : (merges : List Merge) (at one next : ℕ) {merge : Merge}
 fits-rank [] at one next is fit = grind only (is)
 fits-rank (first ∷ later) zero one next is fit = grind
 fits-rank (first ∷ later) (suc at) one next is fit = grind (fits-rank later at one next is fit)
+
+at-most-one : (merges : List Merge) (tokens : List ℕ) → length tokens ≤ 1 → lowest merges tokens ≡ length merges
+at-most-one merges [] few = refl
+at-most-one merges (one ∷ []) few = refl
+at-most-one merges (one ∷ next ∷ rest) few = grind only (few)
+
+-- Going one token to the left, when the new pair is the best so far.
+new-best : (merges : List Merge) (tokens : List ℕ) (at : ℕ) {one next : ℕ} (merge : Merge)
+    → get_elem? tokens at ≡ Some one → get_elem? tokens (at + 1) ≡ Some next
+    → get_elem? merges (rank merges one next) ≡ Some merge
+    → joined merge (drop at tokens) ≡ merge.result ∷ drop (at + 2) tokens
+new-best merges tokens at {one = one} {next = next} merge first second is =
+    grind only (drop_next tokens at first, drop_next tokens (at + 1) second, rank-fits merges one next is)
+
+-- And when it isn't.
+same-best : (merges : List Merge) (tokens : List ℕ) (at best : ℕ) {one next : ℕ} (merge : Merge)
+    → get_elem? tokens at ≡ Some one → get_elem? tokens (at + 1) ≡ Some next
+    → get_elem? merges best ≡ Some merge → best < rank merges one next
+    → take at tokens ++ joined merge (drop at tokens) ≡ take (at + 1) tokens ++ joined merge (drop (at + 1) tokens)
+same-best merges tokens at best {one = one} {next = next} merge first second is less =
+    let no : fits merge one next ≡ false = grind only (fits-rank merges best one next is, less) in
+    let tail = drop (at + 2) tokens in
+    grind only (drop_next tokens at first, drop_next tokens (at + 1) second, no, take_next tokens at first,
+      append_assoc (take at tokens) [ one ] (joined_from merge next tail))
+
+lowest-left : (merges : List Merge) (tokens : List ℕ) (at : ℕ) {one next : ℕ}
+    → get_elem? tokens at ≡ Some one → get_elem? tokens (at + 1) ≡ Some next
+    → lowest merges (drop at tokens) ≡ min (rank merges one next) (lowest merges (drop (at + 1) tokens))
+lowest-left merges tokens at first second =
+    grind only (drop_next tokens at first, drop_next tokens (at + 1) second)
+
+lowest-bound : (merges : List Merge) (tokens : List ℕ) → lowest merges tokens ≤ length merges
+lowest-bound merges [] = omega
+lowest-bound merges (one ∷ rest) = go one rest where
+  go : (one : ℕ) (rest : List ℕ) → lowest_from merges one rest ≤ length merges
+  go one [] = omega
+  go one (next ∷ rest) = grind only (go next rest)
+
+next-lowest : (merges : List Merge) (tokens : List ℕ) → next_merge merges tokens ≡ get_elem? merges (lowest merges tokens)
+next-lowest merges [] = none-fit merges where
+  none-fit : (merges : List Merge) → next_merge merges [] ≡ get_elem? merges (length merges)
+  none-fit [] = refl
+  none-fit (merge ∷ later) = grind only (none-fit later)
+next-lowest merges (one ∷ rest) = next-is-lowest merges one rest
+
+pub merge-impl-Merges-next-loop-right-init : goal.merge-impl-Merges-next-loop-right-init-goal
+merge-impl-Merges-next-loop-right-init it =
+    let len : it.len-right.result ≡ length it.args.tokens.now = it.len-right.ensures.value in
+    let none = it.none.is in
+    let same = it.fields_of-self.is in
+    ( grind only (len),
+      grind (at-most-one it.args.self.now (drop (it.len-right.result - 1) it.args.tokens.now),
+        length-drop (it.len-right.result - 1) it.args.tokens.now, len, same),
+      λ less. grind (less, same))
+
+pub merge-impl-Merges-next-loop-right-preserved : goal.merge-impl-Merges-next-loop-right-preserved-goal
+merge-impl-Merges-next-loop-right-preserved it =
+    let (bound, is_best, when) = it.loop-right.invariant in
+    let merges = it.args.self.now in
+    let tokens = it.args.tokens.now in
+    let at = it.right.result - 1 in
+    let later : it.loop-right.right - 1 ≡ at + 1 = omega only (it.right.is, it.loop-right-test.is) in
+    let now : it.right.result ≡ at + 1 = omega only (it.right.is, it.loop-right-test.is) in
+    let first : get_elem? tokens at ≡ Some it.element-tokens.value = it.element-tokens.is in
+    let second : get_elem? tokens (at + 1) ≡ Some it.element-tokens-2.value =
+        subst (λ i. get_elem? tokens i ≡ Some it.element-tokens-2.value) now it.element-tokens-2.is in
+    let rank : it.rank-rank.result ≡ rank merges it.element-tokens.value it.element-tokens-2.value = it.rank-rank.ensures.value in
+    let left = lowest-left merges tokens at first second in
+    elim it.if-rank-best.branch [
+      | inl way ↦
+          ( omega only (bound, it.right.is),
+            grind only (left, rank, later, is_best, way.if-rank-best.is, way.best-is),
+            λ less.
+              let here : it.if-rank-best.at ≡ at = way.at-is ∙ way.at.is in
+              ( omega only (now, here), omega only (here, at_bound tokens (at + 1) second),
+                λ merge is.
+                  let is_new = new-best merges tokens at merge first second
+                      (ap (get_elem? merges) (sym (way.best-is ∙ rank)) ∙ is) in
+                  grind only (is_new, here)))
+      | inr way ↦
+          ( omega only (bound, it.right.is),
+            grind only (left, rank, later, is_best, way.if-rank-best.is, way.best-is),
+            λ less.
+              let (after, inside, joins) = when (subst (λ rank. rank < length merges) way.best-is less) in
+              ( omega only (after, it.right.is, way.at-is), grind only (inside, way.at-is),
+                λ merge is.
+                  let is_old = ap (get_elem? merges) (sym way.best-is) ∙ is in
+                  let same = same-best merges tokens at it.loop-right.best merge first second is_old
+                      (omega only (way.if-rank-best.is, rank)) in
+                  grind only (same, joins merge is_old, later, way.at-is)))
+    ]
+
+pub merge-impl-Merges-next-in_bounds-value : goal.merge-impl-Merges-next-in_bounds-value-goal
+merge-impl-Merges-next-in_bounds-value it =
+    let (bound, is_best, when) = it.loop-right.invariant in
+    grind (is_best, lowest-bound it.args.self.now (drop (it.loop-right.right - 1) it.args.tokens.now))
+
+all-seen : {right best : ℕ} (merges : List Merge) (tokens : List ℕ) → right - 1 ≡ 0
+    → best ≡ lowest merges (drop (right - 1) tokens) → best ≡ lowest merges tokens
+all-seen merges tokens start is = grind only (start, is)
+
+past : (merges : List Merge) → get_elem? merges (length merges) ≡ none
+past [] = refl
+past (merge ∷ later) = grind only (past later)
+
+pub merge-impl-Merges-next-returns-clause-none : goal.merge-impl-Merges-next-returns-clause-none-goal
+merge-impl-Merges-next-returns-clause-none it is =
+    let (bound, is_best, when) = it.loop-right.invariant in
+    elim it.if-best-none.branch [
+      | inl way ↦
+          let low = all-seen it.args.self.now it.args.tokens.now (omega only (it.loop-right-test.is)) is_best in
+          grind (next-lowest it.args.self.now it.args.tokens.now, low, way.if-best-none.is, past it.args.self.now,
+            it.fields_of-self.is)
+      | inr way ↦ grind only (way.value-is, is)
+    ]
+
+pub merge-impl-Merges-next-returns-clause-some : goal.merge-impl-Merges-next-returns-clause-some-goal
+merge-impl-Merges-next-returns-clause-some it at token is =
+    let (bound, is_best, when) = it.loop-right.invariant in
+    elim it.if-best-none.branch [
+      | inl way ↦ grind only (way.value-is, is)
+      | inr way ↦
+          let merges = it.args.self.now in
+          let tokens = it.args.tokens.now in
+          let start : it.loop-right.right - 1 ≡ 0 = omega only (it.loop-right-test.is) in
+          let low = all-seen merges tokens start is_best in
+          let less : it.loop-right.best < length merges =
+              grind (low, lowest-bound merges tokens, way.if-best-none.is, it.fields_of-self.is) in
+          let (after, inside, joins) = when less in
+          let merge = way.element-value.value in
+          let is_merge : get_elem? merges it.loop-right.best ≡ Some merge =
+              grind (way.element-value.is, way.deref.ensures.value, it.fields_of-self.is) in
+          let same : (it.loop-right.at ≡ at) × (merge.result ≡ token) = grind only (way.value-is, is) in
+          ( merge, grind only (next-lowest merges tokens, low, is_merge), grind only (inside, same),
+            grind only (joins merge is_merge, start, same))
+    ]
+
+-- ## Joining until nothing is left to join
+
+encoded-step : (merges : List Merge) (tokens rest : List ℕ) (merge : Merge) → next_merge merges tokens ≡ Some merge
+    → rest ≡ joined merge tokens → length tokens ≡ length rest + 1 → encoded merges tokens ≡ encoded merges rest
+encoded-step merges tokens rest merge is same len = grind (is, same, len)
+
+-- Writing one token and taking the next one out.
+replaced : (tokens : List ℕ) (at token : ℕ) → at + 2 ≤ length tokens
+    → take (at + 1) (set tokens at token) ++ drop (at + 2) (set tokens at token)
+      ≡ take at tokens ++ token ∷ drop (at + 2) tokens
+replaced tokens at token inside =
+    grind only (written_next tokens at token (omega only (inside)),
+      drop-set_of_lt (at + 2) tokens at token omega, append_assoc (take at tokens) [ token ] (drop (at + 2) tokens))
+
+pub merge-impl-Merges-join_few-loop-self-preserved : goal.merge-impl-Merges-join_few-loop-self-preserved-goal
+merge-impl-Merges-join_few-loop-self-preserved it =
+    let merges = it.args.self.now in
+    let old = it.loop-self.tokens in
+    let (at, token) = it.in-Some.field-0 in
+    let (merge, is_next, inside, is_joined) = it.next.ensures.some at token it.in-Some.is in
+    let same = it.deref.ensures.value in
+    let set_it : it.borrow-deref_mut.new ≡ set old at token =
+        grind only (it.deref_mut.ensures.before, it.deref_mut.ensures.after, it.end-value) in
+    let rest : it.borrow-remove.new
+          ≡ take (at + 1) it.borrow-deref_mut.new ++ drop (at + 1 + 1) it.borrow-deref_mut.new =
+        it.remove.ensures.rest in
+    let new : it.borrow-remove.new ≡ joined merge old =
+        grind only (rest, set_it, replaced old at token (grind only (inside, same)), is_joined, same) in
+    let len : length old ≡ length it.borrow-remove.new + 1 =
+        grind only (it.remove.ensures.len, set_it, length-set old at token) in
+    sym (encoded-step merges old it.borrow-remove.new merge (grind only (is_next, same)) new len) ∙ it.loop-self.invariant
