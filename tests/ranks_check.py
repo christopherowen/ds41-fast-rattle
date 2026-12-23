@@ -30,6 +30,7 @@ CLUSTERS, SEED, LEAD, ENGINE = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], 
 LOAD, MAP, UNMAP, WARM, KEEP, FORGET, RESET, STOP = 1, 2, 3, 4, 10, 12, 13, 17
 DONE, FULL, FAILED = [1, 0], [2, 0], [5, 2, 3, 0x796877]
 SOON = 15
+stopped = False
 
 
 class Closed(Exception):
@@ -155,9 +156,9 @@ class Cluster:
             return None
         return self.hear(limit)
 
-    def ends(self, who):
+    def ends(self, who, limit=SOON):
         """How these engines end."""
-        end = time.time() + SOON
+        end = time.time() + limit
         for rank in who:
             try:
                 self.engines[rank].wait(max(0.1, end - time.time()))
@@ -218,7 +219,12 @@ def one(seed, port):
         first = cluster.hear(40)
         if what in ('build', 'missing'):
             assert first == [0], f'{what}: rank 0 says {first}'
-            assert all(status not in (0, None) for status in cluster.ends(others)), 'an engine ends well'
+            # Without one of them, the others go on looking until 120 seconds are over. Once is enough to see that they stop then.
+            global stopped
+            waits = what == 'missing' and not stopped
+            codes = cluster.ends([0] if what == 'missing' and stopped else others, 125 if waits else SOON)
+            stopped = stopped or waits
+            assert all(code == 1 for code in codes), f'the engines end with {codes}'
             assert all(mover.got == [] for mover in cluster.movers), 'a mover has got something'
             return what
         assert first == [1], f'rank 0 says {first}'

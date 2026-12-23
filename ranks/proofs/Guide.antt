@@ -420,10 +420,15 @@ guide-impl-Guide-send-returns-else-pass_on it =
       io = (left, λ yes. absurd (cc only (yes)), out);
     }
 
+pub guide-impl-Guide-send-after-due-always : goal.guide-impl-Guide-send-after-due-always-goal
+guide-impl-Guide-send-after-due-always it =
+    let quiet = silent_then it.after.ensures.io (passes_is_silent _ it.pass_on.ensures.io) in
+    own_steps λ _ calls. none_of it.args.self.old.pipes.orders (cond it.args.own [ it.args.words.now ] []) (silent_then quiet calls)
+
 pub guide-impl-Guide-send-give-always : goal.guide-impl-Guide-send-give-always-goal
 guide-impl-Guide-send-give-always it =
-    let quiet = silent_then it.after.ensures.io (passes_is_silent _ it.pass_on.ensures.io) in
-    let those = ap (λ own. cond own [ it.args.words.now ] []) it.if-own.is in
+    let quiet = silent_then (silent_then it.after.ensures.io (passes_is_silent _ it.pass_on.ensures.io)) it.after-due.ensures.io in
+    let those = ap (λ own. cond own [ it.args.words.now ] []) it.if-own-2.is in
     own_steps λ now (left, writes). (left,
       subst (λ those. Writes it.args.self.old.pipes.orders those it.io.old now left) (sym those)
         (then_written {those = [ it.args.words.now ]} {now = now} {left = left} quiet (one_written {words = it.args.words.now} writes)))
@@ -431,8 +436,8 @@ guide-impl-Guide-send-give-always it =
 pub guide-impl-Guide-send-returns-then-own : goal.guide-impl-Guide-send-returns-then-own-goal
 guide-impl-Guide-send-returns-then-own it =
     let file = it.args.self.old.pipes.orders in
-    let quiet = silent_then it.after.ensures.io (passes_is_silent _ it.pass_on.ensures.io) in
-    let those = ap (λ own. cond own [ it.args.words.now ] []) it.if-own.is in
+    let quiet = silent_then (silent_then it.after.ensures.io (passes_is_silent _ it.pass_on.ensures.io)) it.after-due.ensures.io in
+    let those = ap (λ own. cond own [ it.args.words.now ] []) it.if-own-2.is in
     let (left, done, writes) = given_all it.give.result it.give.ensures.io in
     record {
       plain = record {
@@ -445,15 +450,10 @@ guide-impl-Guide-send-returns-then-own it =
           (one_written {words = it.args.words.now} writes)));
     }
 
-pub guide-impl-Guide-send-after-due-always : goal.guide-impl-Guide-send-after-due-always-goal
-guide-impl-Guide-send-after-due-always it =
-    let quiet = silent_then it.after.ensures.io (passes_is_silent _ it.pass_on.ensures.io) in
-    own_steps λ _ calls. none_of it.args.self.old.pipes.orders (cond it.args.own [ it.args.words.now ] []) (silent_then quiet calls)
-
 pub guide-impl-Guide-send-returns : goal.guide-impl-Guide-send-returns-goal
 guide-impl-Guide-send-returns it =
     let quiet = silent_then it.after.ensures.io (passes_is_silent _ it.pass_on.ensures.io) in
-    let those = ap (λ own. cond own [ it.args.words.now ] []) it.if-own.is in
+    let those = ap (λ own. cond own [ it.args.words.now ] []) it.if-own-2.is in
     record {
       plain = record {
         same = ((ap (λ (me : Guide). me.pipes) it.end-self,

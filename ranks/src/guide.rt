@@ -3,6 +3,7 @@
 //! The engine has one thread, and rests in one `ppoll` for all: it waits for `interests` together with its own sockets,
 //! until `due` at most, and tells `hears` which are ready.
 
+ghost { from Rattle.crew.types use root-Phase as Phase };
 ghost { from Rattle.ranks.specs.Guide use Leads, Led, Stays, Writes, Writing, breaks, given_of, heeds, went_well };
 ghost { from Rattle.std.specs.System.Io use Own };
 ghost { from Prim.Native.Nat use ◌+◌ };
@@ -37,8 +38,10 @@ pub struct Guide {
     limit: u64,
     /// How many the other ranks may need for the last order after its own mover has done it.
     grace: u64,
-    /// When they have to be ready.
+    /// When those that haven't done it are late.
     due: u64,
+    /// Whether that is about its own mover, so that the time of the other ranks hasn't begun.
+    own: bool,
     ghost leads: { links.rank ≡ 0 },
     ghost all: { length root.replies + 1 ≡ links.ranks },
 }
@@ -78,7 +81,7 @@ impl Guide {
         ensures { result.pipes ≡ pipes }
     {
         let root = Root::new(links.ranks() as usize - 1, slab, floor);
-        Guide { links, pipes, root, inbox: Inbox::new(), limit, grace: limit, due: NEVER }
+        Guide { links, pipes, root, inbox: Inbox::new(), limit, grace: limit, due: NEVER, own: false }
     }
 
     /// Connects its own mover with those of the other ranks. They do that after the first order, before any other. A mover
@@ -91,19 +94,20 @@ impl Guide {
         }
         always io { ⊤ }
     {
-        let Guide { links, pipes, root, inbox, limit: message, grace, due } = self;
+        let Guide { links, pipes, root, inbox, limit: message, grace, due, own } = self;
         let mut links = links;
         match ring::connect(&mut links, pipes, rails, cpu, limit) {
-            Ok(messages) => Ok((Guide { links, pipes, root, inbox, limit: message, grace, due }, messages)),
+            Ok(messages) => Ok((Guide { links, pipes, root, inbox, limit: message, grace, due, own }, messages)),
             Err(apart) => Err(apart),
         }
     }
 
-    /// Gives all ranks a new order. That needs an answer to the last one. `grace` is how many nanoseconds the other
-    /// ranks may need after rank 0's own mover.
+    /// Gives all ranks a new order. That needs an answer to the last one. Rank 0's own mover may need `most` nanoseconds
+    /// for it, and the other ranks `grace` more. If the GPU of any rank hangs in a pass, then those of all others do too,
+    /// because they wait for its numbers. So without `most`, nobody would ever hear of that.
     #[partial]
     #[never_panics]
-    pub fn give(&mut self, order: Order, grace: u64) -> Gave
+    pub fn give(&mut self, order: Order, most: u64, grace: u64) -> Gave
         ensures same { Stays self.old self.new }
         always io { Own (Led self.old.pipes.orders self.old.root io.old) io.log }
         ensures io {
@@ -118,7 +122,7 @@ impl Guide {
         match self.root.give(order, available) {
             Sent::Words(words) => {
                 self.grace = grace;
-                if self.send(words.as_slice(), true) { Gave::Yes } else { Gave::Broken }
+                if self.send(words.as_slice(), true, most) { Gave::Yes } else { Gave::Broken }
             }
             Sent::Full => Gave::Full,
             Sent::Wrong => Gave::Wrong,
@@ -155,12 +159,13 @@ impl Guide {
         self.links.ranks() as usize
     }
 
-    /// Until when to wait. After that, `late` says which ranks aren't ready.
+    /// Until when to wait. After that, `late` says which ranks aren't ready. Without an order nobody is late.
     #[total]
     pub fn due(&self) -> u64
-        ensures { result ≡ self.now.due }
+        ensures idle { self.now.root.phase ≡ Phase.Idle → result ≡ 18446744073709551615 }
+        ensures busy { (self.now.root.phase ≡ Phase.Idle → ⊥) → result ≡ self.now.due }
     {
-        self.due
+        if self.root.is_idle() { NEVER } else { self.due }
     }
 
     /// Takes what has come from those of `interests` that are ready, until there is news. What comes after that is still
@@ -269,7 +274,8 @@ impl Guide {
     {
         match news {
             News::Wait => {
-                if self.due == NEVER && self.root.only_others() {
+                if self.own && self.root.only_others() {
+                    self.own = false;
                     self.due = after(self.grace);
                 }
                 Now::Wait
@@ -280,7 +286,7 @@ impl Guide {
             }
             News::Undo { words, own } => {
                 self.links.all_heard();
-                if self.send(words.as_slice(), own) { Now::Wait } else { Now::Broken }
+                if self.send(words.as_slice(), own, self.grace) { Now::Wait } else { Now::Broken }
             }
             News::Full => {
                 self.links.all_heard();
@@ -290,11 +296,11 @@ impl Guide {
         }
     }
 
-    /// Gives these words to the other ranks, and to its own mover if `own` says so. The mover comes last, because it
-    /// begins at once, and a rank that hears of it later is late.
+    /// Gives these words to the other ranks, and to its own mover if `own` says so. That has `most` nanoseconds then. It
+    /// comes last, because it begins at once, and a rank that hears of it later is late.
     #[partial]
     #[never_panics]
-    fn send(&mut self, words: &[u32], own: bool) -> bool
+    fn send(&mut self, words: &[u32], own: bool, most: u64) -> bool
         ensures same { Stays self.old self.new × (self.new.root ≡ self.old.root) }
         always io { Own (Writing self.old.pipes.orders (cond own [ words.now ] []) io.old) io.log }
         ensures io {
@@ -302,14 +308,14 @@ impl Guide {
             × Writes self.old.pipes.orders (cond own [ words.now ] []) io.old io.new left
         }
     {
-        self.due = NEVER;
         let Told::Yes = self.links.pass_on(words, after(self.limit)) else {
             return false;
         };
+        self.own = own;
+        self.due = after(if own { most } else { self.grace });
         if own {
             return pipes::give(self.pipes, words);
         }
-        self.due = after(self.grace);
         true
     }
 }

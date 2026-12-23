@@ -28,9 +28,12 @@ use std::vec::Vec;
 use step::Times;
 use tokens::vocabulary::Vocabulary;
 
-/// How long all other ranks may need for an order after rank 0's own mover has done it. To load the weights they may need
-/// longer, since each reads its own disk.
+/// How long rank 0's own mover may need for an order. A pass takes a few seconds at most, so its GPU hangs if this is over,
+/// or that of another rank, for which it waits.
+const MOST: u64 = 60 * SECOND;
+/// How much longer all other ranks may need.
 const GRACE: u64 = 30 * SECOND;
+/// Both for the first order. Each rank reads its weights from its own disk.
 const LOADING: u64 = 600 * SECOND;
 /// How long the clients may still get answers after the engine was told to stop, and how long the movers may need for that.
 const DRAIN: u64 = 5 * SECOND;
@@ -59,7 +62,7 @@ pub fn lead(settings: &Settings, links: Links) -> u8
     let drive = Drive::new(usual::settings(settings, rows), usual::rules(rows), rows);
     let mut guide = Guide::new(links, PIPES, SLAB_BYTES, settings.floor as u64, MESSAGE);
     let load = Order::Load { rank: 0, rows, pages: drive.pages(), slab: usual::SLAB, checks: false, pack: copy(settings.pack.as_slice()) };
-    if !does(&mut guide, load, LOADING, stop) {
+    if !does(&mut guide, load, LOADING, LOADING, stop) {
         return 1;
     }
     let rails = Rails { first: copy(settings.card.as_slice()), second: copy(settings.other_card.as_slice()), index: settings.index };
@@ -83,7 +86,7 @@ pub fn lead(settings: &Settings, links: Links) -> u8
         return 1;
     };
     let mut guide = guide;
-    if does(&mut guide, Order::Stop, STOPPING, NOBODY) { 0 } else { 1 }
+    if does(&mut guide, Order::Stop, STOPPING, STOPPING, NOBODY) { 0 } else { 1 }
 }
 
 /// No file. Linux passes over it.
@@ -176,10 +179,10 @@ fn hear(guide: &mut Guide, there: &[bool]) -> Heard
 }
 
 /// Gives an order. Nothing if the engine has to end, and else whether the ranks have it.
-fn give(guide: &mut Guide, order: Order, grace: u64) -> Option<bool>
+fn give(guide: &mut Guide, order: Order, most: u64, grace: u64) -> Option<bool>
     always io { ⊤ }
 {
-    match guide.give(order, grace) {
+    match guide.give(order, most, grace) {
         Gave::Yes => Some(true),
         Gave::Full => Some(false),
         Gave::Wrong => {
@@ -194,10 +197,10 @@ fn give(guide: &mut Guide, order: Order, grace: u64) -> Option<bool>
 }
 
 /// Gives an order, and waits until all ranks have done it. If something can be read from `stop`, the engine has to end.
-fn answer_to(guide: &mut Guide, order: Order, grace: u64, stop: u32) -> Option<Answer>
+fn answer_to(guide: &mut Guide, order: Order, most: u64, grace: u64, stop: u32) -> Option<Answer>
     always io { ⊤ }
 {
-    if !give(guide, order, grace)? {
+    if !give(guide, order, most, grace)? {
         return Some(Answer::Full);
     }
     loop {
@@ -221,10 +224,10 @@ fn answer_to(guide: &mut Guide, order: Order, grace: u64, stop: u32) -> Option<A
 }
 
 /// Whether all ranks have done an order whose answer has nothing in it.
-fn does(guide: &mut Guide, order: Order, grace: u64, stop: u32) -> bool
+fn does(guide: &mut Guide, order: Order, most: u64, grace: u64, stop: u32) -> bool
     always io { ⊤ }
 {
-    match answer_to(guide, order, grace, stop) {
+    match answer_to(guide, order, most, grace, stop) {
         Some(Answer::Done) => true,
         _ => false,
     }
@@ -240,7 +243,7 @@ fn warm(guide: Guide, drive: Drive, stop: u32) -> Option<(Guide, Drive)>
         let times = Times { now: began / 1_000, slack: u32::MAX, paced: true };
         match drive.next(&times, free(&guide)) {
             Next::Order(after, order) => {
-                let answer = answer_to(&mut guide, order, LOADING, stop)?;
+                let answer = answer_to(&mut guide, order, LOADING, LOADING, stop)?;
                 drive = took(after, &answer, since(began))?;
             }
             Next::Rest(after) => return Some((guide, after)),
@@ -284,7 +287,7 @@ fn serve(guide: Guide, drive: Drive, door: Door, stop: u32) -> Option<Guide>
                 Next::Order(after, order) => {
                     rests = false;
                     began = now;
-                    out = give(&mut guide, order, GRACE)?;
+                    out = give(&mut guide, order, MOST, GRACE)?;
                     drive = if out { after } else { took(after, &Answer::Full, 0)? };
                 }
                 Next::Rest(after) => {
