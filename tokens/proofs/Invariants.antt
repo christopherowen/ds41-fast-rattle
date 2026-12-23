@@ -282,8 +282,8 @@ prompt-impl-Vocabulary-encode = record {
   loop-at-measure = λ now. length now.parts - now.at;
 }
 
-abbrev pub prompt-impl-Vocabulary-encode_with_images {𝓁} : given.prompt-impl-Vocabulary-encode_with_images-given {𝓁, _}
-prompt-impl-Vocabulary-encode_with_images = record {
+abbrev pub prompt-impl-Vocabulary-placed {𝓁} : given.prompt-impl-Vocabulary-placed-given {𝓁, _}
+prompt-impl-Vocabulary-placed = record {
   loop-at = λ now.
       (now.at ≤ length now.parts.now) × (length now.starts ≤ length now.sizes.now)
       × (placed now.self.now (record { tokens = now.tokens; starts = now.starts; }) (drop now.at now.parts.now)

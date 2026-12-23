@@ -61,6 +61,7 @@ fn put_prompt(messages: &[Message], thinking: bool, effort: u32, output: &mut Ve
         Err(Wrong::Role(at)) => put_two(1, small(at), output),
         Err(Wrong::Blocks(at)) => put_two(2, small(at), output),
         Err(Wrong::Task(at)) => put_two(3, small(at), output),
+        Err(Wrong::Image(at)) => put_two(4, small(at), output),
     }
 }
 
