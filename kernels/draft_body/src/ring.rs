@@ -7,7 +7,7 @@
 
 use crate::parts::Word;
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32, DeviceAtomicU64, SystemAtomicU32, SystemAtomicU64};
-use cuda_device::{barrier, fence, ptx_asm, warp};
+use cuda_device::{barrier, fence, warp};
 use ds41_common::Quad;
 
 /// Slots, and other ranks.
@@ -110,13 +110,7 @@ impl Control {
     /// Stops the ring.
     #[inline(always)]
     fn fail(&self, why: u32) {
-        let _seen: u32;
-        // SAFETY: the address is that of an atomic word. cuda-oxide's own `fetch_or` leaves out the `.sys`, and then
-        // the CPU's writes to this word could be lost.
-        unsafe {
-            ptx_asm!("atom.global.sys.or.b32 %0, [%1], %2;", out("=r") _seen, in("l") &raw const self.fault,
-                in("r") why, clobber("memory"));
-        }
+        self.fault.fetch_or(why, Relaxed);
         fence::threadfence_system();
     }
 }
