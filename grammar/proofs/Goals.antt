@@ -3,8 +3,8 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.grammar.crate.needs {𝓁} as goal
 from Rattle.grammar.crate.proofs.Search use
-    all-same, all-the-same, at-node, first-here, first-later, no-node, one-bit, other-byte, other-length, same-so-far, still-same, too-short
-from Rattle.grammar.specs use goes_on, is_left, is_missing, same_bytes
+    all-same, all-the-same, at-node, first-here, first-later, no-node, one-bit, other-byte, other-length, same-so-far, still-same, too-short, left-inside, whole-inside, word-inside
+from Rattle.grammar.specs use goes_on, is_left, is_missing, room_in, same_bytes
 from Rattle.grammar.types use node-Name as Name
 from native.List use get_elem?, get_elem?-eq-none, length, length-take, take
 from std.Bool use false, true, ◌&&◌
@@ -172,3 +172,109 @@ find-whole_name-returns-then-name-len known =
     let nowhere : get_elem? known.args.names.now known.in-Some.field-0.name ≡ none =
         get_elem?-eq-none known.args.names.now (omega only (known.len.ensures.value, known.if-name-len.is)) in
     grind_qf (nowhere)
+
+-- ## One more byte
+
+pub step-step_after-returns-then-which-len : goal.step-step_after-returns-then-which-len-goal
+step-step_after-returns-then-which-len known =
+    grind_qf (no-node known.args.nodes.now known.in-Object.which (omega only (known.len.ensures.value, known.if-which-len.is)))
+
+pub step-step_after-returns-then-which-len-2 : goal.step-step_after-returns-then-which-len-2-goal
+step-step_after-returns-then-which-len-2 known =
+    grind_qf (no-node known.args.nodes.now known.in-List.which
+      (omega only (known.len-in-List.ensures.value, known.if-which-len-in-List.is)))
+
+pub step-step_text_of-returns-then-like-len : goal.step-step_text_of-returns-then-like-len-goal
+step-step_text_of-returns-then-like-len known =
+    let nowhere : get_elem? known.args.words.now known.args.like ≡ none =
+        get_elem?-eq-none known.args.words.now (omega only (known.len.ensures.value, known.if-like-len.is)) in
+    grind_qf (nowhere)
+
+pub step-step_number_of-returns-then-like-len : goal.step-step_number_of-returns-then-like-len-goal
+step-step_number_of-returns-then-like-len known =
+    let nowhere : get_elem? known.args.words.now known.args.like ≡ none =
+        get_elem?-eq-none known.args.words.now (omega only (known.len.ensures.value, known.if-like-len.is)) in
+    grind_qf (nowhere)
+
+pub step-step_name-returns-then-like-len : goal.step-step_name-returns-then-like-len-goal
+step-step_name-returns-then-like-len known =
+    let nowhere : get_elem? known.args.names.now known.args.like ≡ none =
+        get_elem?-eq-none known.args.names.now (omega only (known.len.ensures.value, known.if-like-len.is)) in
+    grind_qf (nowhere)
+
+pub step-step_text_of-in_bounds-words-2 : goal.step-step_text_of-in_bounds-words-2-goal
+step-step_text_of-in_bounds-words-2 known =
+    grind_qf (word-inside known.element-words.value known.args.at known.args.byte known.args.words.now)
+
+pub step-step_name-in_bounds-names-2 : goal.step-step_name-in_bounds-names-2-goal
+step-step_name-in_bounds-names-2 known =
+    grind_qf (left-inside known.args.nodes.now known.args.names.now known.args.used (room_in known.args.stack)
+      known.element-names.value.written known.args.at known.args.byte)
+
+pub step-step_any_name-in_bounds-value : goal.step-step_any_name-in_bounds-value-goal
+step-step_any_name-in_bounds-value known =
+    grind_qf (whole-inside known.args.object.now.names known.args.like)
+
+pub step-step_value-returns-then-len-gt12 : goal.step-step_value-returns-then-len-gt12-goal
+step-step_value-returns-then-len-gt12 known =
+    let nodes = known.args.nodes.now in
+    grind_qf (known.len.ensures, no-node nodes known.args.which)
+
+pub step-impl-Grammar-step-returns-then-which-len : goal.step-impl-Grammar-step-returns-then-which-len-goal
+step-impl-Grammar-step-returns-then-which-len known =
+    let nodes = known.args.self.now.nodes in
+    let over : length nodes ≤ known.in-TextOf.which =
+        grind_qf only (known.len.ensures.value, known.if-which-len.is, known.as_slice-nodes.ensures) in
+    grind_qf (no-node nodes known.in-TextOf.which over)
+
+pub step-impl-Grammar-step-returns-then-which-len-2 : goal.step-impl-Grammar-step-returns-then-which-len-2-goal
+step-impl-Grammar-step-returns-then-which-len-2 known =
+    let nodes = known.args.self.now.nodes in
+    let over : length nodes ≤ known.in-NumberOf.which =
+        grind_qf only (known.len-in-NumberOf.ensures.value, known.if-which-len-in-NumberOf.is, known.as_slice-nodes.ensures) in
+    grind_qf (no-node nodes known.in-NumberOf.which over)
+
+pub step-impl-Grammar-step-returns-then-which-len-3 : goal.step-impl-Grammar-step-returns-then-which-len-3-goal
+step-impl-Grammar-step-returns-then-which-len-3 known =
+    let nodes = known.args.self.now.nodes in
+    let over : length nodes ≤ known.in-List.which =
+        grind_qf only (known.len-in-List.ensures.value, known.if-which-len-in-List.is, known.as_slice-nodes.ensures) in
+    grind_qf (no-node nodes known.in-List.which over)
+
+pub step-impl-Grammar-step-returns-then-which-len-4 : goal.step-impl-Grammar-step-returns-then-which-len-4-goal
+step-impl-Grammar-step-returns-then-which-len-4 known =
+    let nodes = known.args.self.now.nodes in
+    let over : length nodes ≤ known.in-Object.which =
+        grind_qf only (known.len-in-Object.ensures.value, known.if-which-len-in-Object.is, known.as_slice-nodes.ensures) in
+    grind_qf (no-node nodes known.in-Object.which over)
+
+pub step-impl-Grammar-step-returns-then-which-len-5 : goal.step-impl-Grammar-step-returns-then-which-len-5-goal
+step-impl-Grammar-step-returns-then-which-len-5 known =
+    let nodes = known.args.self.now.nodes in
+    let over : length nodes ≤ known.in-Next.which =
+        grind_qf only (known.len-in-Next.ensures.value, known.if-which-len-in-Next.is, known.as_slice-nodes.ensures) in
+    grind_qf (no-node nodes known.in-Next.which over)
+
+pub step-impl-Grammar-step-returns-then-which-len-6 : goal.step-impl-Grammar-step-returns-then-which-len-6-goal
+step-impl-Grammar-step-returns-then-which-len-6 known =
+    let nodes = known.args.self.now.nodes in
+    let over : length nodes ≤ known.in-Name.which =
+        grind_qf only (known.len-in-Name.ensures.value, known.if-which-len-in-Name.is, known.as_slice-nodes.ensures) in
+    grind_qf (no-node nodes known.in-Name.which over)
+
+pub step-impl-Grammar-step-returns-then-which-len-7 : goal.step-impl-Grammar-step-returns-then-which-len-7-goal
+step-impl-Grammar-step-returns-then-which-len-7 known =
+    let nodes = known.args.self.now.nodes in
+    let over : length nodes ≤ known.in-AnyName.which =
+        grind_qf only (known.len-in-AnyName.ensures.value, known.if-which-len-in-AnyName.is, known.as_slice-nodes.ensures) in
+    grind_qf (no-node nodes known.in-AnyName.which over)
+
+pub step-is_whole-returns-then-like-len : goal.step-is_whole-returns-then-like-len-goal
+step-is_whole-returns-then-like-len known =
+    let nowhere : get_elem? known.args.words.now known.args.like ≡ none =
+        get_elem?-eq-none known.args.words.now (omega only (known.len.ensures.value, known.if-like-len.is)) in
+    grind_qf (nowhere)
+
+pub step-impl-Grammar-complete-returns-then-which-len : goal.step-impl-Grammar-complete-returns-then-which-len-goal
+step-impl-Grammar-complete-returns-then-which-len known =
+    grind_qf (no-node known.args.self.now.nodes known.in-NumberOf.which (omega only (known.len.ensures.value, known.if-which-len.is)))

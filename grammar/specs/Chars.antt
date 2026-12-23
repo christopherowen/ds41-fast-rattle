@@ -64,3 +64,12 @@ abbrev pub bytes_of : Means → List ℕ
 bytes_of Means.Nothing = []
 bytes_of (Means.Byte c) = [ c ]
 bytes_of (Means.Scalar c) = utf8 c
+
+-- UTF-8 has four bytes for these.
+abbrev pub SmallMeans : Means → Type 0
+SmallMeans (Means.Scalar c) = c < 1114112
+SmallMeans _ = Unit {0}
+
+abbrev pub SmallRead : Option Read → Type 0
+SmallRead none = Unit {0}
+SmallRead (some read) = SmallMeans read.means

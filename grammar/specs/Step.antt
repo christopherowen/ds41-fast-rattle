@@ -3,10 +3,11 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.grammar.specs.Chars use bytes_of, step_char
 from Rattle.grammar.specs.Names use has, with
-from Rattle.grammar.specs.Search use find_word, first_of, goes_on, same_bytes
+from Rattle.grammar.specs.Search use
+    all_there, any_left, find_left, find_word, from_of, grow, has_word, look, whole_name
 from Rattle.grammar.specs.Texts use is_space
 from Rattle.grammar.types use
-    chars-Char as Char, chars-Means as Means, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node,
+    chars-Char as Char, chars-Means as Means, chars-Read as Read, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node,
     node-Numbers as Numbers, node-Object as Object, node-Texts as Texts, state-Like as Like, state-Open as Open, state-Place as Place,
     state-Stage as Stage, state-State as State, state-Used as Used, state-Word as Word
 from RattleGenerated.Prelude use leb
@@ -78,3 +79,288 @@ stage_ends Stage.Whole = true
 stage_ends Stage.Fraction = true
 stage_ends Stage.Exponent = true
 stage_ends _ = false
+
+-- ## Values
+
+abbrev pub opens_text : ℕ → Texts → Option Place
+opens_text _ Texts.Never = none
+opens_text _ (Texts.Any least most) = some (Place.Text least most 0 Char.Between)
+opens_text which (Texts.These _) = some (Place.TextOf which 0 0)
+
+abbrev pub opens_object : ℕ → ℕ → Option Object → Option Place
+opens_object _ _ none = none
+opens_object which room (some object) = cond (leb object.from room) (some (Place.Object which)) none
+
+abbrev pub opens_list : ℕ → ℕ → Option Items → Option Place
+opens_list _ _ none = none
+opens_list which room (some list) = cond (leb list.from room) (some (Place.List which)) none
+
+abbrev pub in_number : Bool → Option Stage → Option Place
+in_number _ none = none
+in_number fractions (some stage) = some (Place.Number fractions stage)
+
+abbrev pub in_number_of : ℕ → ℕ → Option ℕ → Option Place
+in_number_of _ _ none = none
+in_number_of which at (some like) = some (Place.NumberOf which like at)
+
+abbrev pub opens_number_of : ℕ → List (List ℕ) → ℕ → Option Place
+opens_number_of _ [] _ = none
+opens_number_of which (word ∷ words) c = in_number_of which 1 (find_word word 0 c (word ∷ words))
+
+abbrev pub opens_number : ℕ → Numbers → ℕ → Option Place
+opens_number _ Numbers.Never _ = none
+opens_number _ (Numbers.Any fractions) c = in_number fractions (stage_next fractions Stage.Start c)
+opens_number which (Numbers.These words) c = opens_number_of which words c
+
+abbrev pub opens_word : Bool → Word → Option Place
+opens_word may word = cond may (some (Place.Word word 1)) none
+
+abbrev pub opens : Node → (which room c : ℕ) → Option Place
+opens node which room c =
+    cond (eqb c 34) (opens_text which node.text) (cond (eqb c 123) (opens_object which room node.object)
+      (cond (eqb c 91) (opens_list which room node.list) (cond (eqb c 116) (opens_word node.yes Word.True)
+        (cond (eqb c 102) (opens_word node.no Word.False) (cond (eqb c 110) (opens_word node.null Word.Null)
+          (opens_number which node.number c))))))
+
+abbrev pub at_place : List Open → Option Place → Option State
+at_place _ none = none
+at_place stack (some place) = some (at stack place)
+
+abbrev pub step_value : List Node → List Open → (which gap c : ℕ) → Option State
+step_value nodes stack which gap c =
+    cond (is_space c) (spaced stack (Place.Value which) gap)
+      (cond (leb (length stack) 12) (at_place stack (opens (look nodes which) which (12 - length stack) c)) none)
+
+abbrev pub step_word : List Open → Word → (at c : ℕ) → Option State
+step_word stack word i c =
+    cond (eqb c (letter word i))
+      (cond (leb (word_length word - 1) i) (some (ended stack)) (some (at stack (Place.Word word (i + 1))))) none
+
+-- ## Texts
+
+abbrev pub below : Option ℕ → ℕ → Bool
+below none _ = true
+below (some most) count = ltb count most
+
+abbrev pub in_text : List Open → ℕ → Option ℕ → ℕ → Option Read → Option State
+in_text _ _ _ _ none = none
+in_text stack least most count (some read) = some (at stack (Place.Text least most count read.next))
+
+abbrev pub is_between : Char → Bool
+is_between Char.Between = true
+is_between _ = false
+
+abbrev pub step_text : List Open → (least : ℕ) → Option ℕ → (count : ℕ) → Char → ℕ → Option State
+step_text stack least most count char c =
+    cond (is_between char)
+      (cond (eqb c 34) (cond (leb least count) (some (ended stack)) none)
+        (cond (below most count) (in_text stack least most (next_count least most count) (step_char char c)) none))
+      (in_text stack least most count (step_char char c))
+
+-- ## Names
+
+abbrev pub more_names : List Node → Object → Used → ℕ → Bool
+more_names nodes object used room = elim object.others [ none ↦ any_left nodes object.names used room | some _ ↦ true ]
+
+abbrev pub first_name : List Name → Option Like
+first_name [] = none
+first_name (_ ∷ _) = some (record { name = 0; at = 0; })
+
+abbrev pub quote : List Node → List Open → ℕ → Object → Used → Option State
+quote nodes stack which object used = elim object.others [
+  | none ↦ cond (any_left nodes object.names used (room_in stack)) (some (at stack (Place.Name which used 0 0))) none
+  | some _ ↦ some (at stack (Place.AnyName which used Char.Between (first_name object.names)))
+]
+
+abbrev pub in_name : List Name → List Open → (which : ℕ) → Used → (at : ℕ) → (like : ℕ) → Option Name → Option State
+in_name _ _ _ _ _ _ none = none
+in_name names stack which used i like (some name) =
+    some (at stack (cond (leb (length name.written) (i + 1)) (Place.Colon which (with used like) name.value)
+      (Place.Name which used like (i + 1))))
+
+abbrev pub found_name : List Name → List Open → ℕ → Used → ℕ → Option ℕ → Option State
+found_name _ _ _ _ _ none = none
+found_name names stack which used i (some like) = in_name names stack which used i like (get_elem? names like)
+
+abbrev pub step_name : List Node → List Open → ℕ → List Name → Used → (like at c : ℕ) → Option State
+step_name nodes stack which names used like i c = elim (get_elem? names like) [
+  | none ↦ none
+  | some name ↦ found_name names stack which used i (find_left nodes names used (room_in stack) name.written i c)
+]
+
+abbrev pub grow_all : List Name → Option Like → List ℕ → Option Like
+grow_all _ like [] = like
+grow_all names like (c ∷ rest) = grow_all names (grow names like c) rest
+
+abbrev pub known_name : List Node → List Open → ℕ → Used → ℕ → Option Name → Option State
+known_name _ _ _ _ _ none = none
+known_name nodes stack which used i (some name) =
+    cond (has used i || not (leb (from_of nodes name.value) (room_in stack))) none
+      (some (at stack (Place.Colon which (with used i) name.value)))
+
+abbrev pub end_name : List Node → List Open → ℕ → Object → Used → Option ℕ → Option State
+end_name nodes stack which object used none =
+    elim object.others [ none ↦ none | some value ↦ some (at stack (Place.Colon which used value)) ]
+end_name nodes stack which object used (some i) = known_name nodes stack which used i (get_elem? object.names i)
+
+abbrev pub in_any_name : List Open → ℕ → List Name → Used → Option Like → Option Read → Option State
+in_any_name _ _ _ _ _ none = none
+in_any_name stack which names used like (some read) =
+    some (at stack (Place.AnyName which used read.next (grow_all names like (bytes_of read.means))))
+
+abbrev pub step_any_name : List Node → List Open → ℕ → Object → Used → Char → Option Like → ℕ → Option State
+step_any_name nodes stack which object used char like c =
+    cond (is_between char && eqb c 34) (end_name nodes stack which object used (whole_name object.names like))
+      (in_any_name stack which object.names used like (step_char char c))
+
+abbrev pub step_colon : List Open → (which : ℕ) → Used → (value gap c : ℕ) → Option State
+step_colon stack which used value gap c =
+    cond (is_space c) (spaced stack (Place.Colon which used value) gap)
+      (cond (eqb c 58) (some (at (stack ++ [ Open.Object which used ]) (Place.Value value))) none)
+
+abbrev pub unused : Used
+unused = record { low = 0; high = 0; }
+
+abbrev pub closes : List Open → List Name → Used → Option State
+closes stack names used = cond (all_there names used) (some (ended stack)) none
+
+abbrev pub step_object : List Node → List Open → ℕ → Object → (gap c : ℕ) → Option State
+step_object nodes stack which object gap c =
+    cond (is_space c) (spaced stack (Place.Object which) gap)
+      (cond (eqb c 125) (closes stack object.names unused) (cond (eqb c 34) (quote nodes stack which object unused) none))
+
+abbrev pub step_next : List Node → List Open → ℕ → Object → Used → (gap c : ℕ) → Option State
+step_next nodes stack which object used gap c =
+    cond (is_space c) (spaced stack (Place.Next which used) gap) (cond (eqb c 34) (quote nodes stack which object used) none)
+
+-- ## Lists
+
+abbrev pub step_list : List Node → List Open → ℕ → Items → (gap c : ℕ) → Option State
+step_list nodes stack which list gap c =
+    cond (is_space c) (spaced stack (Place.List which) gap)
+      (cond (eqb c 93) (cond (eqb list.least 0) (some (ended stack)) none)
+        (cond (below list.most 0 && leb (from_of nodes list.items) (room_in stack))
+          (step_value nodes (stack ++ [ Open.List which (next_count list.least list.most 0) ]) list.items 0 c) none))
+
+-- ## After a value
+
+abbrev pub after_name : List Node → List Open → ℕ → Object → Used → ℕ → Option State
+after_name nodes stack which object used c =
+    cond (eqb c 125) (closes stack object.names used)
+      (cond (eqb c 44 && more_names nodes object used (room_in stack)) (some (at stack (Place.Next which used))) none)
+
+abbrev pub after_item : List Open → ℕ → Items → (count c : ℕ) → Option State
+after_item stack which list count c =
+    cond (eqb c 93) (cond (leb list.least count) (some (ended stack)) none)
+      (cond (eqb c 44 && below list.most count)
+        (some (at (stack ++ [ Open.List which (next_count list.least list.most count) ]) (Place.Value list.items))) none)
+
+abbrev pub in_object : {A : Type 0} → Option Object → (Object → Option A) → Option A
+in_object none _ = none
+in_object (some object) then = then object
+
+abbrev pub in_list : {A : Type 0} → Option Items → (Items → Option A) → Option A
+in_list none _ = none
+in_list (some list) then = then list
+
+abbrev pub after_open : List Node → List Open → Option Open → ℕ → Option State
+after_open _ _ none _ = none
+after_open nodes stack (some (Open.Object which used)) c =
+    in_object (look nodes which).object λ object. after_name nodes stack which object used c
+after_open nodes stack (some (Open.List which count)) c =
+    in_list (look nodes which).list λ list. after_item stack which list count c
+
+abbrev pub step_after : List Node → List Open → (gap c : ℕ) → Option State
+step_after nodes stack gap c =
+    cond (is_space c) (spaced stack Place.After gap)
+      (after_open nodes (take (length stack - 1) stack) (get_elem? stack (length stack - 1)) c)
+
+abbrev pub after_number : List Node → List Open → ℕ → Option State
+after_number nodes stack c =
+    cond (eqb (length stack) 0) (cond (is_space c) (some (ended stack)) none) (step_after nodes stack 8 c)
+
+-- ## Inside of a value
+
+abbrev pub in_stage : List Node → List Open → Bool → Stage → Option Stage → ℕ → Option State
+in_stage _ stack fractions _ (some stage) _ = some (at stack (Place.Number fractions stage))
+in_stage nodes stack _ stage none c = cond (stage_ends stage) (after_number nodes stack c) none
+
+abbrev pub step_number : List Node → List Open → Bool → Stage → ℕ → Option State
+step_number nodes stack fractions stage c = in_stage nodes stack fractions stage (stage_next fractions stage c) c
+
+abbrev pub in_text_of : List Open → (which i like : ℕ) → Option (List ℕ) → Option State
+in_text_of _ _ _ _ none = none
+in_text_of stack which i like (some word) =
+    some (cond (leb (length word) (i + 1)) (ended stack) (at stack (Place.TextOf which like (i + 1))))
+
+abbrev pub found_text : List Open → ℕ → List (List ℕ) → ℕ → Option ℕ → Option State
+found_text _ _ _ _ none = none
+found_text stack which words i (some like) = in_text_of stack which i like (get_elem? words like)
+
+abbrev pub step_text_of : List Open → ℕ → List (List ℕ) → (like at c : ℕ) → Option State
+step_text_of stack which words like i c = elim (get_elem? words like) [
+  | none ↦ none
+  | some word ↦ found_text stack which words i (find_word word i c words)
+]
+
+abbrev pub found_number : List Node → List Open → (which i : ℕ) → Bool → Option ℕ → ℕ → Option State
+found_number _ stack which i _ (some like) _ = some (at stack (Place.NumberOf which like (i + 1)))
+found_number nodes stack _ _ whole none c = cond whole (after_number nodes stack c) none
+
+abbrev pub step_number_of : List Node → List Open → ℕ → List (List ℕ) → (like at c : ℕ) → Option State
+step_number_of nodes stack which words like i c = elim (get_elem? words like) [
+  | none ↦ none
+  | some word ↦ found_number nodes stack which i (has_word word i words) (find_word word i c words) c
+]
+
+abbrev pub in_texts : {A : Type 0} → Texts → (List (List ℕ) → Option A) → Option A
+in_texts (Texts.These words) then = then words
+in_texts _ _ = none
+
+abbrev pub in_numbers : {A : Type 0} → Numbers → (List (List ℕ) → Option A) → Option A
+in_numbers (Numbers.These words) then = then words
+in_numbers _ _ = none
+
+-- ## Any byte
+
+abbrev pub step_at : List Node → List Open → Place → (gap c : ℕ) → Option State
+step_at nodes stack (Place.Value which) gap c = step_value nodes stack which gap c
+step_at nodes stack Place.After gap c = step_after nodes stack gap c
+step_at _ stack (Place.Word word i) _ c = step_word stack word i c
+step_at _ stack (Place.Text least most count char) _ c = step_text stack least most count char c
+step_at nodes stack (Place.Number fractions stage) _ c = step_number nodes stack fractions stage c
+step_at _ stack (Place.Colon which used value) gap c = step_colon stack which used value gap c
+step_at nodes stack (Place.TextOf which like i) _ c =
+    in_texts (look nodes which).text λ words. step_text_of stack which words like i c
+step_at nodes stack (Place.NumberOf which like i) _ c =
+    in_numbers (look nodes which).number λ words. step_number_of nodes stack which words like i c
+step_at nodes stack (Place.List which) gap c =
+    in_list (look nodes which).list λ list. step_list nodes stack which list gap c
+step_at nodes stack (Place.Object which) gap c =
+    in_object (look nodes which).object λ object. step_object nodes stack which object gap c
+step_at nodes stack (Place.Next which used) gap c =
+    in_object (look nodes which).object λ object. step_next nodes stack which object used gap c
+step_at nodes stack (Place.Name which used like i) _ c =
+    in_object (look nodes which).object λ object. step_name nodes stack which object.names used like i c
+step_at nodes stack (Place.AnyName which used char like) _ c =
+    in_object (look nodes which).object λ object. step_any_name nodes stack which object used char like c
+
+abbrev pub step : Grammar → State → ℕ → Option State
+step g state c = step_at g.nodes state.stack state.place state.gap c
+
+abbrev pub start : Grammar → State
+start g = record { stack = []; place = Place.Value g.root; gap = 8; }
+
+abbrev pub is_whole : List (List ℕ) → ℕ → Option (List ℕ) → Bool
+is_whole _ _ none = false
+is_whole words i (some word) = has_word word i words
+
+abbrev pub may_end : List Node → Place → Bool
+may_end _ Place.After = true
+may_end _ (Place.Number _ stage) = stage_ends stage
+may_end nodes (Place.NumberOf which like i) =
+    elim (look nodes which).number [ Numbers.These words ↦ is_whole words i (get_elem? words like) | _ ↦ false ]
+may_end _ _ = false
+
+abbrev pub complete : Grammar → State → Bool
+complete g state = eqb (length state.stack) 0 && may_end g.nodes state.place

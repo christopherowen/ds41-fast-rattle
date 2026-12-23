@@ -1,6 +1,6 @@
 //! The characters of a JSON text, byte by byte.
 
-ghost { from Rattle.grammar.specs use escaped, hex_digit, lead, step_char, step_hex, utf8 };
+ghost { from Rattle.grammar.specs use SmallRead, escaped, hex_digit, lead, step_char, step_hex };
 
 /// How far a character has been read.
 #[derive(Clone, Copy)]
@@ -47,6 +47,7 @@ pub struct Lead {
 #[total]
 pub fn step_char(at: Char, byte: u8) -> Option<Read>
     ensures { result ≡ step_char at byte }
+    ensures small { SmallRead result }
 {
     match at {
         Char::Between => {

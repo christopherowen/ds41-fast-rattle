@@ -2,10 +2,19 @@
 //!
 //! Each function reads a byte at one kind of place. It gives nothing if no right text goes on like that.
 
-ghost { from Rattle.grammar.specs use ended, is_space, letter, next_count, room_in, spaced, stage_ends, stage_next, word_length };
+ghost { from native.List use get_elem? };
+ghost {
+    from Rattle.grammar.specs use
+        SmallMeans, after_item, after_name, after_number, below, bytes_of, complete, ended, grow_all, is_space, is_whole, letter, more_names, next_count,
+        opens, quote, room_in, spaced, stage_ends, stage_next, start, step, step_after, step_any_name, step_colon, step_list,
+        step_name, step_next, step_number, step_number_of, step_object, step_text, step_text_of, step_value, step_word,
+        word_length
+};
 
-use super::node::DEEPEST;
-use super::state::{Open, Place, Stage, State, Word};
+use super::chars::{step_char, Char, Means};
+use super::find::{all_there, any_left, find_left, find_word, fits, grow, has_word, whole_name};
+use super::node::{Grammar, List, Name, Node, Numbers, Object, Texts, DEEPEST};
+use super::state::{Like, Open, Place, Stage, State, Used, Word};
 use std::vec::Vec;
 
 #[total]
@@ -147,6 +156,538 @@ impl Stage {
             Stage::Fraction => true,
             Stage::Exponent => true,
             _ => false,
+        }
+    }
+}
+
+/// What a value begins with this byte, if there may be so many objects and lists inside of each other.
+#[total]
+fn opens(node: &Node, which: usize, room: usize, byte: u8) -> Option<Place>
+    ensures { result ≡ opens node.now which room byte }
+{
+    if byte == b'"' {
+        return match &node.text {
+            Texts::Never => None,
+            Texts::Any { least, most } => {
+                Some(Place::Text { least: *least, most: *most, count: 0, char: Char::Between })
+            }
+            Texts::These(_) => Some(Place::TextOf { which, like: 0, at: 0 }),
+        };
+    }
+    if byte == b'{' {
+        return match &node.object {
+            None => None,
+            Some(object) => if object.from <= room { Some(Place::Object { which }) } else { None },
+        };
+    }
+    if byte == b'[' {
+        return match &node.list {
+            None => None,
+            Some(list) => if list.from <= room { Some(Place::List { which }) } else { None },
+        };
+    }
+    if byte == b't' {
+        return if node.yes { Some(Place::Word { word: Word::True, at: 1 }) } else { None };
+    }
+    if byte == b'f' {
+        return if node.no { Some(Place::Word { word: Word::False, at: 1 }) } else { None };
+    }
+    if byte == b'n' {
+        return if node.null { Some(Place::Word { word: Word::Null, at: 1 }) } else { None };
+    }
+    match &node.number {
+        Numbers::Never => None,
+        Numbers::Any { fractions } => match Stage::Start.next(*fractions, byte) {
+            None => None,
+            Some(stage) => Some(Place::Number { fractions: *fractions, stage }),
+        },
+        Numbers::These(words) => {
+            if words.is_empty() {
+                return None;
+            }
+            match find_word(words, &words[0], 0, byte) {
+                None => None,
+                Some(like) => Some(Place::NumberOf { which, like, at: 1 }),
+            }
+        }
+    }
+}
+
+/// `true`, `false` or `null`.
+#[total]
+fn step_word(stack: Vec<Open>, word: Word, at: usize, byte: u8) -> Option<State>
+    ensures { result ≡ step_word stack word at byte }
+{
+    if byte != word.letter(at) {
+        return None;
+    }
+    if at >= word.length() - 1 {
+        return Some(ended(stack));
+    }
+    Some(State { stack, place: Place::Word { word, at: at + 1 }, gap: 8 })
+}
+
+#[total]
+fn step_text(stack: Vec<Open>, least: u64, most: Option<u64>, count: u64, char: Char, byte: u8) -> Option<State>
+    ensures { result ≡ step_text stack least most count char byte }
+{
+    let mut count = count;
+    if let Char::Between = char {
+        if byte == b'"' {
+            return if least <= count { Some(ended(stack)) } else { None };
+        }
+        if let Some(most) = most {
+            if most <= count {
+                return None;
+            }
+        }
+        count = next_count(least, most, count);
+    }
+    match step_char(char, byte) {
+        None => None,
+        Some(read) => Some(State { stack, place: Place::Text { least, most, count, char: read.next }, gap: 8 }),
+    }
+}
+
+/// Whether there may be another value.
+#[total]
+fn below(most: Option<u64>, count: u64) -> bool
+    ensures { result ≡ below most count }
+{
+    match most {
+        None => true,
+        Some(most) => count < most,
+    }
+}
+
+/// Whether there may be another name.
+#[total]
+fn more_names(nodes: &[Node], object: &Object, used: Used, room: usize) -> bool
+    ensures { result ≡ more_names nodes.now object.now used room }
+{
+    if object.others.is_some() {
+        return true;
+    }
+    any_left(nodes, &object.names, used, room)
+}
+
+/// Before a name.
+#[total]
+fn quote(nodes: &[Node], stack: Vec<Open>, which: usize, object: &Object, used: Used) -> Option<State>
+    ensures { result ≡ quote nodes.now stack which object.now used }
+{
+    if object.others.is_some() {
+        let like = if object.names.is_empty() { None } else { Some(Like { name: 0, at: 0 }) };
+        return Some(State { stack, place: Place::AnyName { which, used, char: Char::Between, like }, gap: 8 });
+    }
+    if !any_left(nodes, &object.names, used, room_in(&stack)) {
+        return None;
+    }
+    Some(State { stack, place: Place::Name { which, used, like: 0, at: 0 }, gap: 8 })
+}
+
+/// After a value in an object.
+#[total]
+fn after_name(nodes: &[Node], stack: Vec<Open>, which: usize, object: &Object, used: Used, byte: u8) -> Option<State>
+    ensures { result ≡ after_name nodes.now stack which object.now used byte }
+{
+    if byte == b'}' {
+        return if all_there(&object.names, used) { Some(ended(stack)) } else { None };
+    }
+    if byte == b',' && more_names(nodes, object, used, room_in(&stack)) {
+        return Some(State { stack, place: Place::Next { which, used }, gap: 8 });
+    }
+    None
+}
+
+/// After a value in a list.
+#[total]
+fn after_item(stack: Vec<Open>, which: usize, list: List, count: u64, byte: u8) -> Option<State>
+    ensures { result ≡ after_item stack which list count byte }
+{
+    if byte == b']' {
+        return if list.least <= count { Some(ended(stack)) } else { None };
+    }
+    if byte == b',' && below(list.most, count) {
+        let mut stack = stack;
+        stack.push(Open::List { which, count: next_count(list.least, list.most, count) });
+        return Some(State { stack, place: Place::Value { which: list.items }, gap: 8 });
+    }
+    None
+}
+
+/// After a value.
+#[total]
+fn step_after(nodes: &[Node], stack: Vec<Open>, gap: u8, byte: u8) -> Option<State>
+    ensures { result ≡ step_after nodes.now stack gap byte }
+{
+    if is_space(byte) {
+        return spaced(stack, Place::After, gap);
+    }
+    let mut stack = stack;
+    let Some(last) = stack.pop() else {
+        return None;
+    };
+    match last {
+        Open::Object { which, used } => {
+            if which >= nodes.len() {
+                return None;
+            }
+            match &nodes[which].object {
+                None => None,
+                Some(object) => after_name(nodes, stack, which, object, used, byte),
+            }
+        }
+        Open::List { which, count } => {
+            if which >= nodes.len() {
+                return None;
+            }
+            match nodes[which].list {
+                None => None,
+                Some(list) => after_item(stack, which, list, count, byte),
+            }
+        }
+    }
+}
+
+/// After something that may be a whole number. Outside of all objects and lists one space may come after it, and then
+/// nothing: this is how the original does it.
+#[total]
+fn after_number(nodes: &[Node], stack: Vec<Open>, byte: u8) -> Option<State>
+    ensures { result ≡ after_number nodes.now stack byte }
+{
+    if stack.is_empty() {
+        return if is_space(byte) { Some(ended(stack)) } else { None };
+    }
+    step_after(nodes, stack, 8, byte)
+}
+
+#[total]
+fn step_number(nodes: &[Node], stack: Vec<Open>, fractions: bool, stage: Stage, byte: u8) -> Option<State>
+    ensures { result ≡ step_number nodes.now stack fractions stage byte }
+{
+    match stage.next(fractions, byte) {
+        Some(stage) => Some(State { stack, place: Place::Number { fractions, stage }, gap: 8 }),
+        None => if stage.ends() { after_number(nodes, stack, byte) } else { None },
+    }
+}
+
+/// In one of the texts of a node.
+#[total]
+fn step_text_of(stack: Vec<Open>, which: usize, words: &[Vec<u8>], like: usize, at: usize, byte: u8) -> Option<State>
+    ensures { result ≡ step_text_of stack which words.now like at byte }
+{
+    if like >= words.len() {
+        return None;
+    }
+    match find_word(words, &words[like], at, byte) {
+        None => None,
+        Some(like) => {
+            if words[like].len() <= at + 1 {
+                return Some(ended(stack));
+            }
+            Some(State { stack, place: Place::TextOf { which, like, at: at + 1 }, gap: 8 })
+        }
+    }
+}
+
+/// Whether one of the `words` is there.
+#[total]
+fn is_whole(words: &[Vec<u8>], like: usize, at: usize) -> bool
+    ensures { result ≡ is_whole words.now at (get_elem? words.now like) }
+{
+    if like >= words.len() {
+        return false;
+    }
+    has_word(words, &words[like], at)
+}
+
+/// In one of the numbers of a node.
+#[total]
+fn step_number_of(nodes: &[Node], stack: Vec<Open>, which: usize, words: &[Vec<u8>], like: usize, at: usize, byte: u8)
+    -> Option<State>
+    ensures { result ≡ step_number_of nodes.now stack which words.now like at byte }
+{
+    if like >= words.len() {
+        return None;
+    }
+    match find_word(words, &words[like], at, byte) {
+        Some(like) => Some(State { stack, place: Place::NumberOf { which, like, at: at + 1 }, gap: 8 }),
+        None => if has_word(words, &words[like], at) { after_number(nodes, stack, byte) } else { None },
+    }
+}
+
+/// Before a value.
+#[total]
+fn step_value(nodes: &[Node], stack: Vec<Open>, which: usize, gap: u8, byte: u8) -> Option<State>
+    ensures { result ≡ step_value nodes.now stack which gap byte }
+{
+    if is_space(byte) {
+        return spaced(stack, Place::Value { which }, gap);
+    }
+    if which >= nodes.len() || stack.len() > DEEPEST {
+        return None;
+    }
+    match opens(&nodes[which], which, DEEPEST - stack.len(), byte) {
+        None => None,
+        Some(place) => Some(State { stack, place, gap: 8 }),
+    }
+}
+
+/// After `{`.
+#[total]
+fn step_object(nodes: &[Node], stack: Vec<Open>, which: usize, object: &Object, gap: u8, byte: u8) -> Option<State>
+    ensures { result ≡ step_object nodes.now stack which object.now gap byte }
+{
+    if is_space(byte) {
+        return spaced(stack, Place::Object { which }, gap);
+    }
+    let used = Used { low: 0, high: 0 };
+    if byte == b'}' {
+        return if all_there(&object.names, used) { Some(ended(stack)) } else { None };
+    }
+    if byte == b'"' { quote(nodes, stack, which, object, used) } else { None }
+}
+
+/// After a comma in an object.
+#[total]
+fn step_next(nodes: &[Node], stack: Vec<Open>, which: usize, object: &Object, used: Used, gap: u8, byte: u8) -> Option<State>
+    ensures { result ≡ step_next nodes.now stack which object.now used gap byte }
+{
+    if is_space(byte) {
+        return spaced(stack, Place::Next { which, used }, gap);
+    }
+    if byte == b'"' { quote(nodes, stack, which, object, used) } else { None }
+}
+
+/// In a name of an object that has no others.
+#[total]
+fn step_name(nodes: &[Node], stack: Vec<Open>, which: usize, names: &[Name], used: Used, like: usize, at: usize, byte: u8)
+    -> Option<State>
+    ensures { result ≡ step_name nodes.now stack which names.now used like at byte }
+{
+    if like >= names.len() {
+        return None;
+    }
+    match find_left(nodes, names, used, room_in(&stack), &names[like].written, at, byte) {
+        None => None,
+        Some(like) => {
+            let place = if names[like].written.len() <= at + 1 {
+                Place::Colon { which, used: used.with(like), value: names[like].value }
+            } else {
+                Place::Name { which, used, like, at: at + 1 }
+            };
+            Some(State { stack, place, gap: 8 })
+        }
+    }
+}
+
+/// The name in `like` with what a part of a character means.
+#[total]
+fn grow_all(names: &[Name], like: Option<Like>, means: Means) -> Option<Like>
+    requires { SmallMeans means }
+    ensures { result ≡ grow_all names.now like (bytes_of means) }
+{
+    match means {
+        Means::Nothing => like,
+        Means::Byte(byte) => grow(names, like, byte),
+        Means::Scalar(c) => {
+            if c < 0x80 {
+                return grow(names, like, c as u8);
+            }
+            if c < 0x800 {
+                return grow(names, grow(names, like, (0xc0 + c / 64) as u8), (0x80 + c % 64) as u8);
+            }
+            if c < 0x10000 {
+                let like = grow(names, like, (0xe0 + c / 4096) as u8);
+                let like = grow(names, like, (0x80 + c / 64 % 64) as u8);
+                return grow(names, like, (0x80 + c % 64) as u8);
+            }
+            let like = grow(names, like, (0xf0 + c / 262144) as u8);
+            let like = grow(names, like, (0x80 + c / 4096 % 64) as u8);
+            let like = grow(names, like, (0x80 + c / 64 % 64) as u8);
+            grow(names, like, (0x80 + c % 64) as u8)
+        }
+    }
+}
+
+/// In a name of an object that may have others.
+#[total]
+fn step_any_name(nodes: &[Node], stack: Vec<Open>, which: usize, object: &Object, used: Used, char: Char, like: Option<Like>, byte: u8)
+    -> Option<State>
+    ensures { result ≡ step_any_name nodes.now stack which object.now used char like byte }
+{
+    if let Char::Between = char {
+        if byte == b'"' {
+            return match whole_name(&object.names, like) {
+                None => match object.others {
+                    None => None,
+                    Some(value) => Some(State { stack, place: Place::Colon { which, used, value }, gap: 8 }),
+                },
+                Some(name) => {
+                    let value = object.names[name].value;
+                    if used.has(name) || !fits(nodes, value, room_in(&stack)) {
+                        return None;
+                    }
+                    Some(State { stack, place: Place::Colon { which, used: used.with(name), value }, gap: 8 })
+                }
+            };
+        }
+    }
+    match step_char(char, byte) {
+        None => None,
+        Some(read) => {
+            let like = grow_all(&object.names, like, read.means);
+            Some(State { stack, place: Place::AnyName { which, used, char: read.next, like }, gap: 8 })
+        }
+    }
+}
+
+/// After a name.
+#[total]
+fn step_colon(stack: Vec<Open>, which: usize, used: Used, value: usize, gap: u8, byte: u8) -> Option<State>
+    ensures { result ≡ step_colon stack which used value gap byte }
+{
+    if is_space(byte) {
+        return spaced(stack, Place::Colon { which, used, value }, gap);
+    }
+    if byte != b':' {
+        return None;
+    }
+    let mut stack = stack;
+    stack.push(Open::Object { which, used });
+    Some(State { stack, place: Place::Value { which: value }, gap: 8 })
+}
+
+/// After `[`.
+#[total]
+fn step_list(nodes: &[Node], stack: Vec<Open>, which: usize, list: List, gap: u8, byte: u8) -> Option<State>
+    ensures { result ≡ step_list nodes.now stack which list gap byte }
+{
+    if is_space(byte) {
+        return spaced(stack, Place::List { which }, gap);
+    }
+    if byte == b']' {
+        return if list.least == 0 { Some(ended(stack)) } else { None };
+    }
+    if !below(list.most, 0) || !fits(nodes, list.items, room_in(&stack)) {
+        return None;
+    }
+    let mut stack = stack;
+    stack.push(Open::List { which, count: next_count(list.least, list.most, 0) });
+    step_value(nodes, stack, list.items, 0, byte)
+}
+
+impl Grammar {
+    /// Before the first byte.
+    #[total]
+    pub fn start(&self) -> State
+        ensures { result ≡ start self.now }
+    {
+        State { stack: Vec::new(), place: Place::Value { which: self.root }, gap: 8 }
+    }
+
+    /// `can_emit_eos`: whether the text may end here.
+    #[total]
+    pub fn complete(&self, state: &State) -> bool
+        ensures { result ≡ complete self.now state.now }
+    {
+        if !state.stack.is_empty() {
+            return false;
+        }
+        match state.place {
+            Place::After => true,
+            Place::Number { stage, .. } => stage.ends(),
+            Place::NumberOf { which, like, at } => {
+                if which >= self.nodes.len() {
+                    return false;
+                }
+                match &self.nodes[which].number {
+                    Numbers::These(words) => is_whole(words, like, at),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// `Machine::feed_byte`: what is known after one more byte. It is nothing if no right text goes on like that.
+    #[total]
+    pub fn step(&self, state: State, byte: u8) -> Option<State>
+        ensures { result ≡ step self.now state byte }
+    {
+        let nodes = self.nodes.as_slice();
+        let State { stack, place, gap } = state;
+        match place {
+            Place::Value { which } => step_value(nodes, stack, which, gap, byte),
+            Place::After => step_after(nodes, stack, gap, byte),
+            Place::Word { word, at } => step_word(stack, word, at, byte),
+            Place::Text { least, most, count, char } => step_text(stack, least, most, count, char, byte),
+            Place::Number { fractions, stage } => step_number(nodes, stack, fractions, stage, byte),
+            Place::Colon { which, used, value } => step_colon(stack, which, used, value, gap, byte),
+            Place::TextOf { which, like, at } => {
+                if which >= nodes.len() {
+                    return None;
+                }
+                match &nodes[which].text {
+                    Texts::These(words) => step_text_of(stack, which, words, like, at, byte),
+                    _ => None,
+                }
+            }
+            Place::NumberOf { which, like, at } => {
+                if which >= nodes.len() {
+                    return None;
+                }
+                match &nodes[which].number {
+                    Numbers::These(words) => step_number_of(nodes, stack, which, words, like, at, byte),
+                    _ => None,
+                }
+            }
+            Place::List { which } => {
+                if which >= nodes.len() {
+                    return None;
+                }
+                match nodes[which].list {
+                    None => None,
+                    Some(list) => step_list(nodes, stack, which, list, gap, byte),
+                }
+            }
+            Place::Object { which } => {
+                if which >= nodes.len() {
+                    return None;
+                }
+                match &nodes[which].object {
+                    None => None,
+                    Some(object) => step_object(nodes, stack, which, object, gap, byte),
+                }
+            }
+            Place::Next { which, used } => {
+                if which >= nodes.len() {
+                    return None;
+                }
+                match &nodes[which].object {
+                    None => None,
+                    Some(object) => step_next(nodes, stack, which, object, used, gap, byte),
+                }
+            }
+            Place::Name { which, used, like, at } => {
+                if which >= nodes.len() {
+                    return None;
+                }
+                match &nodes[which].object {
+                    None => None,
+                    Some(object) => step_name(nodes, stack, which, &object.names, used, like, at, byte),
+                }
+            }
+            Place::AnyName { which, used, char, like } => {
+                if which >= nodes.len() {
+                    return None;
+                }
+                match &nodes[which].object {
+                    None => None,
+                    Some(object) => step_any_name(nodes, stack, which, object, used, char, like, byte),
+                }
+            }
         }
     }
 }

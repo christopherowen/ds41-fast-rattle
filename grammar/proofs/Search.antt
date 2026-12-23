@@ -2,15 +2,15 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌, ◌*◌, ◌%◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_take, drop_at
-from Rattle.grammar.specs use first_of, goes_on, look, nothing, same_bytes
-from Rattle.grammar.types use node-Node as Node
+from Rattle.grammar.specs use find_left, find_word, first_of, goes_on, is_left, look, nothing, same_bytes, whole_from, whole_name
+from Rattle.grammar.types use node-Name as Name, node-Node as Node, state-Like as Like, state-Used as Used
 from native.Bits use two-pow-lt-two-pow
-from native.Bool use eqb
+from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_elem?-eq-none, length, length-take, take
 from native.Nat use mod-eq_of_lt, one-mul
-from std.Bool use Bool, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use none, some
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub nothing-left : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → drop i list ≡ []
@@ -30,6 +30,51 @@ mod _ {A : Type 0} (fits : ℕ → A → Bool) (list : List A) (i : ℕ) where
 
   pub first-nowhere : length list ≤ i → first_of fits i (drop i list) ≡ none
   first-nowhere over = rw (nothing-left list i over) refl
+
+pub inside : {A : Type 0} (fits : ℕ → A → Bool) (i : ℕ) (list : List A) {found : ℕ} → first_of fits i list ≡ some found
+    → found < i + length list
+inside fits i [] is = absurd (grind_qf only is)
+inside fits i (x ∷ rest) {found} is = go (λ later. inside fits (suc i) rest later) (fits i x) is
+  where
+    go : (first_of fits (suc i) rest ≡ some found → found < suc i + length rest) → (it : Bool)
+        → cond it (some i) (first_of fits (suc i) rest) ≡ some found → found < i + suc (length rest)
+    go _ true here = grind_qf only here
+    go next false later = omega only (next later)
+
+-- What a search finds is there.
+abbrev pub Inside : ℕ → Option ℕ → Type 0
+Inside _ none = Unit {0}
+Inside count (some found) = found < count
+
+all-inside : {A : Type 0} (fits : ℕ → A → Bool) (list : List A) (found : Option ℕ) → first_of fits 0 list ≡ found
+    → Inside (length list) found
+all-inside fits list none _ = tt
+all-inside fits list (some found) is = omega only (inside fits 0 list is)
+
+if-there : (short : Bool) {count : ℕ} (found : Option ℕ) → Inside count found → Inside count (cond short none found)
+if-there true _ _ = tt
+if-there false _ is = is
+
+pub word-inside : (like : List ℕ) (at byte : ℕ) (words : List (List ℕ)) → Inside (length words) (find_word like at byte words)
+word-inside like at byte words =
+    let fits = λ (_ : ℕ) (word : List ℕ). goes_on (take at like) byte word in
+    if-there (ltb (length like) at) (first_of fits 0 words) (all-inside fits words (first_of fits 0 words) refl)
+
+pub left-inside : (nodes : List Node) (names : List Name) (used : Used) (room : ℕ) (like : List ℕ) (at byte : ℕ)
+    → Inside (length names) (find_left nodes names used room like at byte)
+left-inside nodes names used room like at byte =
+    let fits = λ (i : ℕ) (name : Name). goes_on (take at like) byte name.written && is_left nodes used room i name in
+    if-there (ltb (length like) at) (first_of fits 0 names) (all-inside fits names (first_of fits 0 names) refl)
+
+pub whole-inside : (names : List Name) (like : Option Like) → Inside (length names) (whole_name names like)
+whole-inside names none = tt
+whole-inside names (some like) = go (get_elem? names like.name)
+  where
+    go : (it : Option Name) → Inside (length names) (whole_from names like it)
+    go none = tt
+    go (some it) =
+        let fits = λ (_ : ℕ) (name : Name). same_bytes (take like.at it.name) name.name in
+        if-there (ltb (length it.name) like.at) (first_of fits 0 names) (all-inside fits names (first_of fits 0 names) refl)
 
 -- ## `goes_on`
 
