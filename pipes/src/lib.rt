@@ -54,6 +54,8 @@ pub fn take(pipes: Pipes) -> Option<Vec<u8>>
 }
 
 const ABOUT_MEMORY: &[u8] = b"/proc/meminfo\0";
+/// `AT_FDCWD`. ARM64 has no call `open`.
+const HERE: u32 = 0xffff_ff9c;
 /// `O_CLOEXEC` and `O_NOCTTY`.
 const FOR_ITSELF: u32 = 0x80100;
 
@@ -64,7 +66,7 @@ pub fn available() -> Option<u64>
     always io { Own (specs.Asking io.old) io.log }
     ensures io { specs.Asking io.old io.new }
 {
-    let file = linux::open(ABOUT_MEMORY, FOR_ITSELF, 0);
+    let file = linux::openat(HERE, ABOUT_MEMORY, FOR_ITSELF, 0);
     if file < 0 || file > 0x7fff_ffff {
         return None;
     }

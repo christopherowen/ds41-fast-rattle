@@ -67,9 +67,9 @@
         5 => Did::Failed,
         _ => Did::Failed,
 ----
-            Phase::Idle => self.go_on(order, words, available),
+            Phase::New => self.first(order),
 =>
-            Phase::Idle | Phase::New => self.go_on(order, words, available),
+            Phase::New => self.go_on(order, words, available),
 ----
             if suits(&order, answer) {
 
