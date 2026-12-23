@@ -200,7 +200,7 @@ pub mod up_by_sm {
     pub fn up_by_sm(
         w1_maps: &[TmaDescriptor], w3_maps: &[TmaDescriptor], x: &[Quad], x_second: &[Quad], x_third: &[Quad],
         x_fourth: &[Quad], x_ends: [u32; 3], x_stride: u32, rows: &[u32], shares: &[f32], starts: &[u32],
-        active: &[u32], w1: &[&[Quad]], w3: &[&[Quad]], w1_scales: &[&[u8]], w1_offsets: &[&[u32]], w3_scales: &[&[u8]],
+        active: &[u32], w1: &[&[u128]], w3: &[&[u128]], w1_scales: &[&[u8]], w1_offsets: &[&[u32]], w3_scales: &[&[u8]],
         w3_offsets: &[&[u32]], mut codes: DisjointSlice<Quad>, mut scales: DisjointSlice<u8>, tasks: &[[u32; 2]],
         count: &[u32], next: &[DeviceAtomicU32],
     ) {
@@ -319,6 +319,7 @@ pub mod up_by_sm {
                 let mut weights = [0u64; 2];
                 let is_first = unsafe { (*job).flags } & FIRST != 0;
                 if is_first {
+                    // The words of 16 bytes of a column.
                     const LINE: usize = HIDDEN / 2 / 16;
                     let its = first_column * LINE..(first_column + WIDE) * LINE;
                     weights[0] = &raw const w1[expert as usize][its.clone()][lane * LINE] as u64;
