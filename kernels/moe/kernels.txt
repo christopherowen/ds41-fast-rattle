@@ -47,9 +47,9 @@ src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_gemv_kernel todo 51 lines
 src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_gemv_multi_kernel todo 87 lines
 src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_mma_smallm_kernel todo 198 lines
 src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_mma_tiled_kernel todo 376 lines
-src/runtime/08_linear_bf16.cuh rt_linear_bf16_gemv_multi_kernel todo 62 lines
-src/runtime/08_linear_bf16.cuh rt_linear_bf16_mma_large_kernel todo 115 lines
-src/runtime/08_linear_bf16.cuh rt_linear_bf16_mma_smallm_kernel todo linear::linear_small and two more are there, not all arguments, 99 lines
+src/runtime/08_linear_bf16.cuh rt_linear_bf16_gemv_multi_kernel ported linear::linear_{row,4_rows,6_rows,8_rows}{,_bf16,_chance} off DS41_BATCH_INVARIANT_EXACT=0
+src/runtime/08_linear_bf16.cuh rt_linear_bf16_mma_large_kernel ported linear::linear_{32x32,64x128,128x128}{,_bf16,_chance} and linear_32x32_index
+src/runtime/08_linear_bf16.cuh rt_linear_bf16_mma_smallm_kernel ported linear::linear_{small,one_warp}{,_bf16,_chance}
 src/runtime/08_linear_bf16.cuh rt_linear_dense_kernel todo 46 lines
 src/runtime/12_moe_router_csr.cuh rt_moe_pack_csr_kernel todo 261 lines
 src/runtime/12_moe_router_csr.cuh rt_moe_pack_csr_scatter_kernel todo 23 lines
