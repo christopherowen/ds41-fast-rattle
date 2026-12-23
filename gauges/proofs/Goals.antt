@@ -1,35 +1,23 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.gauges.crate.needs {𝓁} as goal
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌
-from Rattle.gauges.crate.proofs.Numbers use natural-more, natural-one, ratio-is
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌/◌, ◌≤◌
+from Rattle.gauges.crate.proofs.Histograms use climbs-after, first-is, is_rising, last-is, most-after
 from Rattle.gauges.crate.proofs.Names use page-plain
 from Rattle.gauges.crate.proofs.Reads use all-read, text-append
 from Rattle.gauges.specs use
-    ascii, bounds, bucket_rows, buckets_after, buckets_for, capped, completed_help, Count, engine_rows, first_help,
-    Help, how_many, if_some, is_within, IsKind, last_help, Millionths, page_rows, prefix_rows, requests_rows, Row, row,
-    summary, text_of, times_after, times_rows, together, vision_rows
-from Rattle.gauges.types use write-Kind as Kind
-from RattleGenerated.Prelude use None, Option, Some, cond
+    Admitted, after, ascii, bounds, bucket_rows, buckets_after, buckets_for, capped, Climbs, completed_help, Count,
+    counted, counts_of, Done, ended, engine_rows, Event, First, first_help, first_name, firsts, front_rows, Help,
+    how_many, image_rows, is_within, IsKind, last_help, last_name, lasts, Millionths, most_of, page_rows, prefix_rows,
+    Row, row, shown, summary, text_of, times_after, times_rows, together, tokens_in, vision_rows
+from Rattle.gauges.types use Outcome, times-Bucket as Bucket, times-Times as Times, write-Kind as Kind
+from Rattle.http.specs use answer, endless, IsAnswer
+from Rattle.http.types use Fine, PlainText
+from RattleGenerated.Prelude use None, Some, cond
 from native.List use length
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
-
--- ## Lines
-
-pub write-push_number-returns : goal.write-push_number-returns-goal
-write-push_number-returns it = grind (natural-more it.args.n, natural-one it.args.n, append_assoc)
-
-pub write-ratio-returns-then-millionths-eq1000000 : goal.write-ratio-returns-then-millionths-eq1000000-goal
-write-ratio-returns-then-millionths-eq1000000 it =
-    let (digits, small, _, _) = it.loop-count.invariant in
-    grind (ratio-is it.args.part it.args.all it.loop-count.millionths it.loop-count.left)
-
-pub write-ratio-returns : goal.write-ratio-returns-goal
-write-ratio-returns it =
-    let (digits, small, _, _) = it.loop-count.invariant in
-    grind (ratio-is it.args.part it.args.all it.loop-count.millionths it.loop-count.left)
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## Times
 
@@ -64,11 +52,43 @@ summary-more nanos seen =
     grind (buckets-more nanos seen bounds, length-more seen nanos, capped-more (length seen) 1,
         together-more seen nanos, capped-more (together seen) (nanos / 1000))
 
+times-new : (nanos : ℕ) (old new : Times) → new ≡ times_after nanos old → most_of old.buckets ≡ bounds
+    → Climbs (counts_of old.buckets old.count) old.count
+    → (most_of new.buckets ≡ bounds) × Climbs (counts_of new.buckets new.count) new.count
+times-new nanos old new is bounded climbs =
+    subst (λ it. (most_of it.buckets ≡ bounds) × Climbs (counts_of it.buckets it.count) it.count) (sym is)
+      (most-after nanos old.buckets ∙ bounded,
+        climbs-after nanos old.buckets old.count (ap is_rising bounded) climbs)
+
+pub times-impl-Times-add-invariant_of-self : goal.times-impl-Times-add-invariant_of-self-goal
+times-impl-Times-add-invariant_of-self it =
+    let new : Times =
+          record {
+            buckets = it.loop-bucket.buckets;
+            count = it.saturating_add-count.result;
+            micros = it.saturating_add-micros.result;
+          } in
+    let is : new ≡ times_after it.args.nanos it.args.self.old = grind (append-nil it.loop-bucket.buckets) in
+    let known = it.ranges.self-invariant in
+    let (bounded, climb) = times-new it.args.nanos it.args.self.old new is known.bounded known.climb in
+    record { bounded = bounded; climb = climb }
+
 pub times-impl-Times-add-returns-clause-counts : goal.times-impl-Times-add-returns-clause-counts-goal
 times-impl-Times-add-returns-clause-counts it =
     let new : it.args.self.new ≡ times_after it.args.nanos it.args.self.old =
-          grind (append-nil it.loop-bucket.self-buckets) in
+          grind (append-nil it.loop-bucket.buckets) in
     λ seen is. new ∙ ap (times_after it.args.nanos) is ∙ summary-more it.args.nanos seen
+
+thirteen : (buckets : List Bucket) → most_of buckets ≡ bounds → length buckets ≡ 13
+thirteen buckets bounded = sym (same buckets) ∙ ap length bounded
+  where
+    same : (buckets : List Bucket) → length (most_of buckets) ≡ length buckets
+    same [] = refl
+    same (_ ∷ rest) = ap suc (same rest)
+
+pub times-impl-Times-push-loop-bucket-init : goal.times-impl-Times-push-loop-bucket-init-goal
+times-impl-Times-push-loop-bucket-init it =
+    grind (thirteen it.args.self.now.buckets it.ranges.self-invariant.bounded, append_assoc)
 
 -- What the lines are together, from the text after each of them.
 times-joined : (out help kind buckets one two three : List ℕ) {looped first second third : List ℕ}
@@ -85,45 +105,117 @@ times-impl-Times-push-returns it =
     let all = it.args.self.now in
     let out = it.args.out.old in
     let one = Count (name ++ ascii "_bucket{le=\"+Inf\"}") all.count in
-    let two = Millionths (name ++ ascii "_sum") all.micros in
+    let two = Millionths (name ++ ascii "_sum") (shown all.micros 1000000) in
     let three = Count (name ++ ascii "_count") all.count in
     let head = row (Help name it.args.help.now) in
     let kind = row (IsKind name Kind.Histogram) in
     let sum : it.as_slice-2.result.now ≡ name ++ ascii "_sum" = grind in
     let done : it.loop-bucket.bucket-iterator ≡ [] = grind in
     let until =
-          it.loop-bucket.invariant
+          it.loop-bucket.invariant.0
             ∙ ap (λ rest. it.loop-bucket.out ++ text_of (bucket_rows name rest)) done in
     times-joined out head kind (text_of (bucket_rows name all.buckets)) (row one) (row two) (row three) until
         it.push_with.ensures.value
-        (it.push_millionths.ensures.value
-          ∙ ap (λ name. it.borrow-push_with.new ++ row (Millionths name all.micros)) sum)
+        (it.push_ratio.ensures.value
+          ∙ ap (λ name. it.borrow-push_with.new ++ row (Millionths name (shown all.micros 1000000))) sum)
         it.push_with-2.ensures.value
       ∙ ap (λ rest. out ++ (head ++ (kind ++ rest)))
           (sym (text-append (bucket_rows name all.buckets) [ one, two, three ]))
 
+-- ## What the server counts
+
+tokens-more : (events : List Event) (one : Event) → tokens_in (events ++ [ one ]) ≡ tokens_in events + tokens_in [ one ]
+tokens-more [] _ = omega only
+tokens-more (Admitted tokens ∷ rest) one = grind (tokens-more rest one)
+tokens-more (First _ ∷ rest) one = tokens-more rest one
+tokens-more (Done _ _ ∷ rest) one = tokens-more rest one
+
+firsts-more : (events : List Event) (one : Event) → firsts (events ++ [ one ]) ≡ firsts events ++ firsts [ one ]
+firsts-more [] _ = refl
+firsts-more (Admitted _ ∷ rest) one = firsts-more rest one
+firsts-more (First nanos ∷ rest) one = ap (nanos ∷◌) (firsts-more rest one)
+firsts-more (Done _ _ ∷ rest) one = firsts-more rest one
+
+lasts-more : (events : List Event) (one : Event) → lasts (events ++ [ one ]) ≡ lasts events ++ lasts [ one ]
+lasts-more [] _ = refl
+lasts-more (Admitted _ ∷ rest) one = lasts-more rest one
+lasts-more (First _ ∷ rest) one = lasts-more rest one
+lasts-more (Done _ nanos ∷ rest) one = ap (nanos ∷◌) (lasts-more rest one)
+
+ended-more : (outcome : Outcome) (events : List Event) (one : Event)
+    → ended outcome (events ++ [ one ]) ≡ ended outcome events + ended outcome [ one ]
+ended-more _ [] _ = omega only
+ended-more outcome (Admitted _ ∷ rest) one = ended-more outcome rest one
+ended-more outcome (First _ ∷ rest) one = ended-more outcome rest one
+ended-more outcome (Done other _ ∷ rest) one = grind (ended-more outcome rest one)
+
+counted-more : (event : Event) (events : List Event) → after event (counted events) ≡ counted (events ++ [ event ])
+counted-more event events = go event (tokens-more events event) (firsts-more events event) (lasts-more events event)
+    (ended-more Outcome.Whole events event) (ended-more Outcome.Cancelled events event)
+    (ended-more Outcome.Failed events event)
+  where
+    go : (event : Event) → tokens_in (events ++ [ event ]) ≡ tokens_in events + tokens_in [ event ]
+      → firsts (events ++ [ event ]) ≡ firsts events ++ firsts [ event ]
+      → lasts (events ++ [ event ]) ≡ lasts events ++ lasts [ event ]
+      → ended Outcome.Whole (events ++ [ event ]) ≡ ended Outcome.Whole events + ended Outcome.Whole [ event ]
+      → ended Outcome.Cancelled (events ++ [ event ])
+        ≡ ended Outcome.Cancelled events + ended Outcome.Cancelled [ event ]
+      → ended Outcome.Failed (events ++ [ event ]) ≡ ended Outcome.Failed events + ended Outcome.Failed [ event ]
+      → after event (counted events) ≡ counted (events ++ [ event ])
+    go (Admitted tokens) a b c d e f =
+        grind (a, b, c, d, e, f, append-nil (firsts events), append-nil (lasts events),
+            capped-more (tokens_in events) tokens)
+    go (First nanos) a b c d e f =
+        grind (a, b, c, d, e, f, append-nil (lasts events), summary-more nanos (firsts events))
+    go (Done Outcome.Whole nanos) a b c d e f =
+        grind (a, b, c, d, e, f, append-nil (firsts events), summary-more nanos (lasts events),
+            capped-more (ended Outcome.Whole events) 1)
+    go (Done Outcome.Cancelled nanos) a b c d e f =
+        grind (a, b, c, d, e, f, append-nil (firsts events), summary-more nanos (lasts events),
+            capped-more (ended Outcome.Cancelled events) 1)
+    go (Done Outcome.Failed nanos) a b c d e f =
+        grind (a, b, c, d, e, f, append-nil (firsts events), summary-more nanos (lasts events),
+            capped-more (ended Outcome.Failed events) 1)
+
+pub impl-Front-admitted-returns-clause-counts : goal.impl-Front-admitted-returns-clause-counts-goal
+impl-Front-admitted-returns-clause-counts it =
+    let event = Admitted it.args.tokens in
+    let new : it.args.self.new ≡ after event it.args.self.old = grind in
+    λ events is. new ∙ ap (after event) is ∙ counted-more event events
+
+pub impl-Front-first-returns-clause-counts : goal.impl-Front-first-returns-clause-counts-goal
+impl-Front-first-returns-clause-counts it =
+    let event = First it.args.nanos in
+    let new : it.args.self.new ≡ after event it.args.self.old = grind in
+    λ events is. new ∙ ap (after event) is ∙ counted-more event events
+
+pub impl-Front-done-returns-clause-counts : goal.impl-Front-done-returns-clause-counts-goal
+impl-Front-done-returns-clause-counts it =
+    let event = Done it.args.outcome it.args.nanos in
+    let new : it.args.self.new ≡ after event it.args.self.old = grind in
+    λ events is. new ∙ ap (after event) is ∙ counted-more event events
+
 -- ## The page
 
-requests-joined : (out a b c d e f g h : List ℕ) (first last : List Row) {o1 o2 o3 o4 o5 o6 o7 o8 o9 : List ℕ}
+front-joined : (out a b c d e f g h : List ℕ) (first last : List Row) {o1 o2 o3 o4 o5 o6 o7 o8 o9 : List ℕ}
     → o1 ≡ out ++ a → o2 ≡ o1 ++ (b ++ c) → o3 ≡ o2 ++ d → o4 ≡ o3 ++ e → o5 ≡ o4 ++ f → o6 ≡ o5 ++ g → o7 ≡ o6 ++ h
     → o8 ≡ o7 ++ text_of first → o9 ≡ o8 ++ text_of last
     → o9 ≡ out ++ (a ++ (b ++ (c ++ (d ++ (e ++ (f ++ (g ++ (h ++ text_of (first ++ last)))))))))
-requests-joined out a b c d e f g h first last p1 p2 p3 p4 p5 p6 p7 p8 p9 =
+front-joined out a b c d e f g h first last p1 p2 p3 p4 p5 p6 p7 p8 p9 =
     simp (p9, p8, p7, p6, p5, p4, p3, p2, p1, text-append first last, append_assoc)
 
-pub push_requests-returns : goal.push_requests-returns-goal
-push_requests-returns it =
-    let all = it.args.requests.now in
+pub push_front-returns : goal.push_front-returns-goal
+push_front-returns it =
+    let all = it.args.front.now in
     let prompts = ascii "ds41_prompt_tokens_total" in
     let completed = ascii "ds41_requests_completed_total" in
-    requests-joined it.args.out.old
+    front-joined it.args.out.old
       (row (Help prompts (ascii "Total prompt tokens admitted to the inference engine across HTTP API requests.")))
       (row (IsKind prompts Kind.Counter)) (row (Count prompts all.prompt_tokens)) (row (Help completed completed_help))
       (row (IsKind completed Kind.Counter)) (row (Count (completed ++ ascii "{outcome=\"ok\"}") all.whole))
       (row (Count (completed ++ ascii "{outcome=\"cancelled\"}") all.cancelled))
       (row (Count (completed ++ ascii "{outcome=\"error\"}") all.failed))
-      (times_rows (ascii "ds41_time_to_first_token_seconds") first_help all.first)
-      (times_rows (ascii "ds41_request_duration_seconds") last_help all.last) it.push_help.ensures.value
+      (times_rows first_name first_help all.first) (times_rows last_name last_help all.last) it.push_help.ensures.value
       it.push_of_kind.ensures.value it.push_help-2.ensures.value it.push_type.ensures.value it.push_count.ensures.value
       it.push_count-2.ensures.value it.push_count-3.ensures.value it.push.ensures.value it.push-2.ensures.value
 
@@ -134,51 +226,49 @@ together-page out one two three four =
     simp (text-append one (two ++ (three ++ four)), text-append two (three ++ four), text-append three four,
       append_assoc)
 
-nothing-more : {A : Type 0} (rows : A → List Row) (out new : List ℕ) (it : Option A) → it ≡ None → new ≡ out
-    → new ≡ out ++ text_of (if_some rows it)
-nothing-more rows out new it none same =
-    same ∙ sym (append-nil out) ∙ ap (λ one. out ++ text_of (if_some rows one)) (sym none)
-
-one-more : {A : Type 0} (rows : A → List Row) (out new : List ℕ) (it : Option A) (one : A) → it ≡ Some one
-    → new ≡ out ++ text_of (rows one) → new ≡ out ++ text_of (if_some rows it)
-one-more rows out new it one some more = more ∙ ap (λ one. out ++ text_of (if_some rows one)) (sym some)
-
 pub push_page-returns : goal.push_page-returns-goal
 push_page-returns it =
-    let engine = it.borrow-push_engine.new in
-    let first = it.after-match-prefix.out in
-    let second = it.after-match-vision.out in
-    let one : first ≡ engine ++ text_of (if_some prefix_rows it.args.prefix.now) =
-          elim it.after-match-prefix.branch [
+    let engine = it.args.engine.now in
+    let front = it.args.front.now in
+    let before = it.borrow-push_prefix.new in
+    let images : it.after-match-images.out ≡ before ++ text_of (image_rows engine.images) =
+          elim it.after-match-images.branch [
             | inl way ↦
-                one-more prefix_rows engine first it.args.prefix.now way.in-Some.field-0 way.in-Some.is
-                  (way.out-is ∙ way.push_prefix.ensures.value)
-            | inr way ↦ nothing-more prefix_rows engine first it.args.prefix.now way.in-None.is way.out-is
-          ] in
-    let two : second ≡ first ++ text_of (if_some vision_rows it.args.vision.now) =
-          elim it.after-match-vision.branch [
-            | inl way ↦
-                one-more vision_rows first second it.args.vision.now way.in-Some-vision.field-0 way.in-Some-vision.is
-                  (way.out-is ∙ way.push_vision.ensures.value)
-            | inr way ↦ nothing-more vision_rows first second it.args.vision.now way.in-None-vision.is way.out-is
-          ] in
-    let three : it.args.out.new ≡ second ++ text_of (if_some requests_rows it.args.requests.now) =
-          elim it.after-match-requests.branch [
-            | inl way ↦
-                one-more requests_rows second it.args.out.new it.args.requests.now way.in-Some-requests.field-0
-                  way.in-Some-requests.is way.push_requests.ensures.value
+                way.out-is ∙ way.push_vision.ensures.value
+                  ∙ ap (λ one. before ++ text_of (image_rows one)) (sym way.in-Some.is)
             | inr way ↦
-                nothing-more requests_rows second it.args.out.new it.args.requests.now way.in-None-requests.is
-                  way.end-out
+                way.out-is ∙ sym (append-nil before)
+                  ∙ ap (λ one. before ++ text_of (image_rows one)) (sym way.in-None.is)
           ] in
-    three
-      ∙ ap (◌++ text_of (if_some requests_rows it.args.requests.now))
-          (two ∙ ap (◌++ text_of (if_some vision_rows it.args.vision.now))
-            (one ∙ ap (◌++ text_of (if_some prefix_rows it.args.prefix.now)) it.push_engine.ensures.value))
-      ∙ together-page it.args.out.old (engine_rows it.args.engine.now) (if_some prefix_rows it.args.prefix.now)
-          (if_some vision_rows it.args.vision.now) (if_some requests_rows it.args.requests.now)
+    it.push_front.ensures.value
+      ∙ ap (◌++ text_of (front_rows front))
+          (images
+            ∙ ap (◌++ text_of (image_rows engine.images))
+                (it.push_prefix.ensures.value
+                  ∙ ap (◌++ text_of (prefix_rows engine.prefixes)) it.push_engine.ensures.value))
+      ∙ together-page it.args.out.old (engine_rows engine) (prefix_rows engine.prefixes) (image_rows engine.images)
+          (front_rows front)
 
-pub push_page-returns-clause-reads : goal.push_page-returns-clause-reads-goal
-push_page-returns-clause-reads it =
-    all-read (page_rows it.args.engine.now it.args.prefix.now it.args.vision.now it.args.requests.now)
-      (page-plain it.args.engine.now it.args.prefix.now it.args.vision.now it.args.requests.now)
+pub page-returns-clause-read : goal.page-returns-clause-read-goal
+page-returns-clause-read it =
+    let body = it.as_slice.result.now in
+    let text = text_of (page_rows it.args.engine.now it.args.front.now) in
+    let few : length body ≤ endless = grind in
+    let body-is : body ≡ text = grind in
+    let whole-is : it.borrow-push_answer.new ≡ answer Fine PlainText body =
+          it.push_answer.ensures.value ∙ ap (◌++ answer Fine PlainText body) it.new-out.ensures.value in
+    subst (λ whole. IsAnswer whole Fine PlainText text) (sym whole-is)
+      (subst (IsAnswer (answer Fine PlainText body) Fine PlainText) body-is (it.push_answer.ensures.read few))
+
+pub page-returns-clause-reads : goal.page-returns-clause-reads-goal
+page-returns-clause-reads it =
+    all-read (page_rows it.args.engine.now it.args.front.now) (page-plain it.args.engine.now it.args.front.now)
+
+pub page-returns-clause-histograms : goal.page-returns-clause-histograms-goal
+page-returns-clause-histograms it =
+    let engine = it.args.engine.now in
+    let front = it.args.front.now in
+    let text = text_of (page_rows engine front) in
+    let reads = all-read (page_rows engine front) (page-plain engine front) in
+    (first-is engine front text reads it.ranges.front-first-invariant.climb,
+      last-is engine front text reads it.ranges.front-last-invariant.climb)

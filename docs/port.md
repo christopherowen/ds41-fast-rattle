@@ -186,8 +186,6 @@ Not in it yet:
   thread does that a little later, and until then the engine may get more time than the reserve lasts.
 - **`replies`, the size of a turn.** It is 64 bytes, and 24 for each item beside its text. The server's Rust counts the
   trees of its JSON as they are in memory. So the limit in bytes lets another number of answers stay.
-- **`gauges`, fractions.** The two averages are the nearest numbers with six digits. The server's Rust divides doubles
-  first, so with very large counts, or halfway between two, its last digits can be others.
 - **`wire`** refuses flags that it doesn't know, slots from 64 on, and padding that isn't zero. The C++ ignores the
   first and doesn't check the second.
 - **`tokens`, which vocabularies it takes.** It refuses one with an ID of 2^20 or more, with two tokens for one ID,

@@ -3,13 +3,12 @@
 //   python3 $RATTLE/tests/put_original.py $RATTLE/tests/gauges_diff.rs $DS41/front/src > gauges_diff.rs
 //   rustc --edition 2021 -O gauges_diff.rs && ./gauges_diff COUNT SEED ./gauges_run
 //
-// The original divides with doubles. Where the port's fraction is another one, it has to be the nearest, by whole
-// numbers of 128 bits. Those are counted apart.
+// Each page goes through the original's own lines for the route `/metrics`. The whole answers have to be the same.
 #![allow(dead_code, unused_variables, clippy::all)]
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -40,10 +39,50 @@ mod ffi {
 //@ main.rs | fn append_histogram_prometheus
 //@ main.rs | fn format_frontend_prometheus
 
+/// What the route asks for.
+struct Backend {
+    metrics: ffi::Ds41Metrics,
+    limits: EngineLimits,
+    prefixes: ffi::Ds41PrefixStats,
+    front: FrontendMetrics,
+}
+impl Backend {
+    fn metrics_snapshot(&self) -> ffi::Ds41Metrics {
+        self.metrics
+    }
+    fn queue_depth(&self) -> u64 {
+        self.limits.queue_depth
+    }
+    fn max_slots(&self) -> u32 {
+        self.limits.max_slots
+    }
+    fn kv_pool_tokens(&self) -> u32 {
+        self.limits.kv_pool_tokens
+    }
+    fn prefix_stats_snapshot(&self) -> Option<ffi::Ds41PrefixStats> {
+        Some(self.prefixes)
+    }
+    fn frontend_metrics_snapshot(&self) -> Option<FrontendMetricsSnapshot> {
+        Some(self.front.snapshot())
+    }
+}
+
+fn metrics_route(backend: &Backend) -> String {
+    {
+        //@ main.rs | fn handle_http_with_backend | let mut body = format_prometheus_with_limits( | ("POST", "/v1/chat/completions")
+}
+
 /// The cache with only what its lines need.
 struct FeatureCache {
+    active: AtomicBool,
     inner: Mutex<Inner>,
     counters: Counters,
+}
+mod vision_cache {
+    pub static PRESENT: std::sync::Mutex<Option<&'static super::FeatureCache>> = std::sync::Mutex::new(None);
+    pub fn global() -> &'static super::FeatureCache {
+        PRESENT.lock().unwrap().unwrap()
+    }
 }
 struct Inner {
     bytes: u64,
@@ -58,6 +97,7 @@ impl FeatureCache {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap()
     }
+    //@ vision_cache.rs | impl FeatureCache | pub fn is_active | pub fn verify
     //@ vision_cache.rs | impl FeatureCache | pub fn prometheus
 }
 
@@ -89,6 +129,15 @@ fn number(random: &mut Random) -> u64 {
     }
 }
 
+/// What is divided and by how much: any numbers, or ones whose quotient is in the middle of two with six digits.
+fn pair(random: &mut Random) -> (u64, u64) {
+    if random.below(3) > 0 {
+        return (number(random), number(random));
+    }
+    let by = random.below(40);
+    ((2 * (random.next() >> (24 + random.below(39))) + 1) << by.min(23), 128 << by.min(23))
+}
+
 /// Nanoseconds: around a bound, or any.
 fn time(random: &mut Random) -> u64 {
     let bound = [50, 100, 250, 500, 1000, 2000, 5000, 10_000, 20_000, 30_000, 60_000, 120_000, 300_000];
@@ -100,18 +149,19 @@ fn time(random: &mut Random) -> u64 {
     }
 }
 
-/// Adds a page to the input, and gives the original's text and the parts of its two fractions.
-fn page(random: &mut Random, input: &mut Vec<Piece>) -> (String, [(u64, u64); 2]) {
+/// Adds a page to the input, and gives the original's answer.
+fn page(random: &mut Random, input: &mut Vec<Piece>) -> String {
+    let ((accepted, slot_steps), (emitted, steps), drafts) = (pair(random), pair(random), number(random));
+    input.extend([steps, drafts, accepted, emitted, slot_steps].map(Two));
     let mut n = |input: &mut Vec<Piece>| {
         let n = number(random);
         input.push(Two(n));
         n
     };
-    let (steps, drafts, accepted, emitted) = (n(input), n(input), n(input), n(input));
-    let (slot_steps, sam, hits, misses) = (n(input), n(input), n(input), n(input));
+    let (sam, hits, misses) = (n(input), n(input), n(input));
     let (active, slots, queued, used) = (n(input), n(input), n(input), n(input));
     let (pool, faults) = (n(input), n(input));
-    let engine = ffi::Ds41Metrics {
+    let metrics = ffi::Ds41Metrics {
         steps_total: steps,
         draft_tokens_total: drafts,
         accepted_tokens_total: accepted,
@@ -125,74 +175,60 @@ fn page(random: &mut Random, input: &mut Vec<Piece>) -> (String, [(u64, u64); 2]
     };
     NUMERICAL_FAULTS.store(faults, Ordering::Relaxed);
     let limits = EngineLimits { queue_depth: queued, max_slots: slots as u32, kv_pool_tokens: pool as u32 };
-    let mut text = format_prometheus_with_limits(&engine, limits);
+    let all: Vec<u64> = (0..13).map(|_| n(input)).collect();
+    let prefixes = ffi::Ds41PrefixStats {
+        exact_hits: all[0],
+        ckpt_hits: all[1],
+        resume_hits: all[2],
+        misses: all[3],
+        reused_tokens_total: all[4],
+        prefilled_tokens_total: all[5],
+        cancel_parks: all[6],
+        cancel_parks_resume_only: all[7],
+        shared_adoptions: all[8],
+        gate_redirects: 7,
+        gate_not_prompt_end: all[9],
+        gate_provenance: all[10],
+        gate_small_continuation: all[11],
+        gate_cold_final_chunk: all[12],
+    };
     let word = |input: &mut Vec<Piece>, word: u64| input.push(One(word as u32));
-    let there = random.below(4) > 0;
-    word(input, there as u64);
-    if there {
-        let all: Vec<u64> = (0..13).map(|_| number(random)).collect();
-        input.extend(all.iter().map(|&n| Two(n)));
-        text += &format_prefix_prometheus(&ffi::Ds41PrefixStats {
-            exact_hits: all[0],
-            ckpt_hits: all[1],
-            resume_hits: all[2],
-            misses: all[3],
-            reused_tokens_total: all[4],
-            prefilled_tokens_total: all[5],
-            cancel_parks: all[6],
-            cancel_parks_resume_only: all[7],
-            shared_adoptions: all[8],
-            gate_redirects: 7,
-            gate_not_prompt_end: all[9],
-            gate_provenance: all[10],
-            gate_small_continuation: all[11],
-            gate_cold_final_chunk: all[12],
-        });
-    }
-    let there = random.below(4) > 0;
-    word(input, there as u64);
-    if there {
-        let all: Vec<u64> = (0..6).map(|_| number(random)).collect();
-        let images = random.below(40);
+    // Without vision the cache has its numbers, too, but they aren't on the page.
+    let sees = random.below(2) > 0;
+    word(input, sees as u64);
+    let all: Vec<u64> = (0..6).map(|_| number(random)).collect();
+    let images = random.below(40);
+    if sees {
         input.extend(all.iter().map(|&n| Two(n)));
         input.push(Two(images));
-        let entries = (0..images + 3).map(|at| (at, Entry { features: (at < images).then_some(()) })).collect();
-        let counters = Counters::default();
-        let places = [
-            &counters.skipped,
-            &counters.cached,
-            &counters.encoded,
-            &counters.late_decodes,
-            &counters.evicted,
-        ];
-        for (place, &value) in places.iter().zip(&all) {
-            place.store(value, Ordering::Relaxed);
-        }
-        let cache = FeatureCache { inner: Mutex::new(Inner { bytes: all[5], entries }), counters };
-        text += &cache.prometheus();
     }
-    let there = random.below(4) > 0;
-    word(input, there as u64);
-    if there {
-        let metrics = FrontendMetrics::default();
-        let count = random.below(60);
-        word(input, count);
-        for _ in 0..count {
-            let what = random.below(5);
-            word(input, what);
-            let value = if what == 0 { number(random) } else { time(random) };
-            input.push(Two(value));
-            match what {
-                0 => metrics.record_admitted(value),
-                1 => metrics.record_ttft(Duration::from_nanos(value)),
-                2 => metrics.record_completed(RequestOutcome::Ok, Duration::from_nanos(value)),
-                3 => metrics.record_completed(RequestOutcome::Cancelled, Duration::from_nanos(value)),
-                _ => metrics.record_completed(RequestOutcome::Error, Duration::from_nanos(value)),
-            }
-        }
-        text += &format_frontend_prometheus(&metrics.snapshot());
+    let entries = (0..images + 3).map(|at| (at, Entry { features: (at < images).then_some(()) })).collect();
+    let counters = Counters::default();
+    let places = [&counters.skipped, &counters.cached, &counters.encoded, &counters.late_decodes, &counters.evicted];
+    for (place, &value) in places.iter().zip(&all) {
+        place.store(value, Ordering::Relaxed);
     }
-    (text, [(accepted, slot_steps), (emitted, steps)])
+    let inner = Mutex::new(Inner { bytes: all[5], entries });
+    // One for each page stays in memory.
+    let cache: &'static FeatureCache = Box::leak(Box::new(FeatureCache { active: AtomicBool::new(sees), inner, counters }));
+    *vision_cache::PRESENT.lock().unwrap() = Some(cache);
+    let front = FrontendMetrics::default();
+    let count = random.below(60);
+    word(input, count);
+    for _ in 0..count {
+        let what = random.below(5);
+        word(input, what);
+        let value = if what == 0 { number(random) } else { time(random) };
+        input.push(Two(value));
+        match what {
+            0 => front.record_admitted(value),
+            1 => front.record_ttft(Duration::from_nanos(value)),
+            2 => front.record_completed(RequestOutcome::Ok, Duration::from_nanos(value)),
+            3 => front.record_completed(RequestOutcome::Cancelled, Duration::from_nanos(value)),
+            _ => front.record_completed(RequestOutcome::Error, Duration::from_nanos(value)),
+        }
+    }
+    metrics_route(&Backend { metrics, limits, prefixes, front })
 }
 /// A piece of the input: one word, or a number of two.
 enum Piece {
@@ -200,27 +236,6 @@ enum Piece {
     Two(u64),
 }
 use Piece::*;
-
-/// `part / all` in millionths, rounded to the nearest, and a half to the even one.
-fn nearest(part: u64, all: u64) -> String {
-    if all == 0 {
-        return "0.000000".into();
-    }
-    let (part, all) = (part as u128 * 1_000_000, all as u128);
-    let (down, left) = (part / all, part % all);
-    let value = down + (2 * left > all || (2 * left == all && down % 2 == 1)) as u128;
-    format!("{}.{:06}", value / 1_000_000, value % 1_000_000)
-}
-
-/// The lines of the two fractions, each with its nearest number.
-fn exact(text: &str, parts: [(u64, u64); 2]) -> String {
-    let names = ["ds41_avg_accepted_drafts_per_step ", "ds41_avg_emitted_tokens_per_step "];
-    let line = |line: &str| match names.iter().position(|name| line.starts_with(name)) {
-        Some(at) => format!("{}{}\n", names[at], nearest(parts[at].0, parts[at].1)),
-        None => format!("{line}\n"),
-    };
-    text.lines().map(line).collect()
-}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -242,16 +257,12 @@ fn main() {
     assert!(output.status.success());
 
     let mut left = &output.stdout[..];
-    let (mut bad, mut nearer, mut lines) = (0, 0, 0);
-    for (at, (theirs, parts)) in pages.iter().enumerate() {
+    let (mut bad, mut lines) = (0, 0);
+    for (at, theirs) in pages.iter().enumerate() {
         let (size, rest) = left.split_first_chunk().unwrap();
         let (ours, rest) = rest.split_at(u32::from_le_bytes(*size) as usize);
         (left, lines) = (rest, lines + theirs.lines().count());
         if ours == theirs.as_bytes() {
-            continue;
-        }
-        if ours == exact(theirs, *parts).as_bytes() {
-            nearer += 1;
             continue;
         }
         bad += 1;
@@ -262,5 +273,6 @@ fn main() {
         }
     }
     assert!(left.is_empty());
-    println!("{count} pages with {lines} lines: {bad} differ, and {nearer} have a nearer fraction");
+    println!("{count} pages with {lines} lines: {bad} differ");
+    std::process::exit((bad > 0) as i32);
 }

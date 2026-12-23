@@ -1,13 +1,13 @@
-//! Writes pages of numbers for a comparison with the server's Rust.
+//! Writes answers to `GET /metrics` for a comparison with the server's Rust.
 //!
 //! The input is words of four bytes, the lowest first. A number has two, the lower one first. A page in the input is the
-//! engine's 14 numbers, then for the prompts, the images and the requests a word that says whether they are there, and
-//! their numbers: 13, 7, and a count with that many events, each a word and a number. In the output each page has its
+//! engine's 14 numbers, the 13 for the prompts, and a word that says whether there are images. If so, their 7 numbers
+//! come next. At the end is a count with that many events, each a word and a number. In the output each answer has its
 //! length before it.
 
 #![targets("x86_64-linux")]
 
-use gauges::{push_page, Engine, Event, Outcome, Prefix, Requests, Vision};
+use gauges::{page, Engine, Front, Outcome, Prefix, Vision};
 use std::io;
 use std::vec::Vec;
 
@@ -19,22 +19,21 @@ fn main() -> u8 {
     let mut output = Vec::new();
     let mut at = 0;
     while at < input.len() / 4 {
-        let mut text = Vec::new();
-        page(&input, &mut at, &mut text);
+        let text = answer(&input, &mut at);
         output.extend_from_copies(&((text.len() as u64 % 4294967296) as u32).to_le_bytes());
         output.extend_from_copies(text.as_slice());
     }
     write_output(output.as_slice())
 }
 
-fn page(input: &Vec<u8>, at: &mut usize, text: &mut Vec<u8>) {
+fn answer(input: &Vec<u8>, at: &mut usize) -> Vec<u8> {
     let engine = Engine {
         steps: long(input, at),
         drafts: long(input, at),
         accepted: long(input, at),
         emitted: long(input, at),
         slot_steps: long(input, at),
-        sam_accepted: long(input, at),
+        copied: long(input, at),
         hits: long(input, at),
         misses: long(input, at),
         active_slots: (long(input, at) % 4294967296) as u32,
@@ -43,10 +42,7 @@ fn page(input: &Vec<u8>, at: &mut usize, text: &mut Vec<u8>) {
         kv_used: (long(input, at) % 4294967296) as u32,
         kv_pool: (long(input, at) % 4294967296) as u32,
         faults: long(input, at),
-    };
-    let mut prefix = None;
-    if next(input, at) == 1 {
-        prefix = Some(Prefix {
+        prefixes: Prefix {
             exact: long(input, at),
             checkpoint: long(input, at),
             resume: long(input, at),
@@ -60,41 +56,37 @@ fn page(input: &Vec<u8>, at: &mut usize, text: &mut Vec<u8>) {
             provenance: long(input, at),
             small: long(input, at),
             cold: long(input, at),
-        });
-    }
-    let mut vision = None;
-    if next(input, at) == 1 {
-        vision = Some(Vision {
-            skipped: long(input, at),
-            cached: long(input, at),
-            encoded: long(input, at),
-            late: long(input, at),
-            evicted: long(input, at),
-            bytes: long(input, at),
-            images: long(input, at),
-        });
-    }
-    let mut requests = None;
-    if next(input, at) == 1 {
-        requests = Some(counted(input, at));
-    }
-    push_page(text, &engine, &prefix, &vision, &requests);
-}
-
-fn counted(input: &Vec<u8>, at: &mut usize) -> Requests {
-    let (mut requests, mut left) = (Requests::new(), next(input, at));
+        },
+        images: images(input, at),
+    };
+    let (mut front, mut left) = (Front::new(), next(input, at));
     while 0 < left && *at < input.len() / 4 {
         left -= 1;
         let (what, number) = (next(input, at), long(input, at));
-        requests.count(match what {
-            0 => Event::Admitted(number),
-            1 => Event::Began(number),
-            2 => Event::Ended(Outcome::Whole, number),
-            3 => Event::Ended(Outcome::Cancelled, number),
-            _ => Event::Ended(Outcome::Failed, number),
-        });
+        match what {
+            0 => front.admitted(number),
+            1 => front.first(number),
+            2 => front.done(Outcome::Whole, number),
+            3 => front.done(Outcome::Cancelled, number),
+            _ => front.done(Outcome::Failed, number),
+        }
     }
-    requests
+    page(&engine, &front)
+}
+
+fn images(input: &Vec<u8>, at: &mut usize) -> Option<Vision> {
+    if next(input, at) != 1 {
+        return None;
+    }
+    Some(Vision {
+        skipped: long(input, at),
+        cached: long(input, at),
+        encoded: long(input, at),
+        late: long(input, at),
+        evicted: long(input, at),
+        bytes: long(input, at),
+        images: long(input, at),
+    })
 }
 
 fn long(input: &Vec<u8>, at: &mut usize) -> u64 {
