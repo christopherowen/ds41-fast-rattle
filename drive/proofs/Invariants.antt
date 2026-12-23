@@ -33,6 +33,18 @@ books-impl-Books-end_one = record {
   loop-at-measure = λ now. length now.self.waiting - now.at;
 }
 
+abbrev pub books-impl-Books-tidy {𝓁} : given.books-impl-Books-tidy-given {𝓁, _}
+books-impl-Books-tidy = record {
+  loop-slot = λ now. now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots;
+  loop-one = λ now. now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots;
+}
+
+abbrev pub books-ended_in {𝓁} : given.books-ended_in-given {𝓁, _}
+books-ended_in = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.parts - now.at;
+}
+
 abbrev pub books-impl-Books-admit {𝓁} : given.books-impl-Books-admit-given {𝓁, _}
 books-impl-Books-admit = record {
   loop-self = λ now.
