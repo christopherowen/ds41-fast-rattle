@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.gallery_run.crate.given as given
+from Rattle.gallery.specs.Sane use Sane
+from RattleGenerated.Prelude use ⊤
+
+abbrev pub main {𝓁} : given.main-given {𝓁, _}
+main = record { loop-at = λ now. Sane now.gallery; }
+
+abbrev pub ask {𝓁} : given.ask-given {𝓁, _}
+ask = record { loop-number = λ _. ⊤; }
+
+abbrev pub marks {𝓁} : given.marks-given {𝓁, _}
+marks = record { loop-left = λ _. ⊤; }

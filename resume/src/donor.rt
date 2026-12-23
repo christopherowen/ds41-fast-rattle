@@ -115,7 +115,7 @@ fn better(best: Option<Offer>, donor: usize, plan: Option<Plan>) -> Option<Offer
 
 /// How many tokens from the first on are the same.
 #[total]
-fn common(a: &[u32], b: &[u32]) -> usize
+pub fn common(a: &[u32], b: &[u32]) -> usize
     ensures { result ≡ common a.now b.now }
 {
     let mut at = 0;

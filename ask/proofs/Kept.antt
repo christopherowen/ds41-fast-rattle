@@ -1,0 +1,200 @@
+-- The order of the answers of tools loses nothing and doubles nothing.
+mod Kept where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.ask.specs use
+    AllKept, SameBlocks, all_answers, answers, count_of, filled, has_calls, has_name, in_one, is_answer, is_answered,
+    last_place, ordered, ordered_message, ordered_messages, place, slots
+from Rattle.ask.types use Block, Format, Image, Message, Results, Text, Tools, Unsupported
+from Rattle.http.specs use is_same
+from RattleGenerated.Prelude use Bool, None, Option, Some, cond, false, leb, true, ◌&&◌
+from native.Bool use eqb, ltb
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev one-if : Bool → ℕ
+one-if is = cond is 1 0
+
+count-append : (is : Block → Bool) (one other : List Block)
+    → count_of is (one ++ other) ≡ count_of is one + count_of is other
+count-append _ [] _ = omega only
+count-append is (_ ∷ one) other = omega only (count-append is one other)
+
+count-all : (blocks : List Block) → count_of (λ _. true) blocks ≡ length blocks
+count-all [] = refl
+count-all (_ ∷ rest) = omega only (count-all rest)
+
+-- ---- What stays, and the gaps
+
+abbrev staying : (is : Block → Bool) → List (Option Block) → ℕ
+staying _ [] = 0
+staying is (Some block ∷ rest) = cond (is block) 1 0 + staying is rest
+staying is (None ∷ rest) = staying is rest
+
+abbrev gaps : List (Option Block) → ℕ
+gaps [] = 0
+gaps (Some _ ∷ rest) = gaps rest
+gaps (None ∷ rest) = suc (gaps rest)
+
+filled-count : (is : Block → Bool) (places : List (Option Block)) (blocks : List Block) → gaps places ≡ length blocks
+    → count_of is (filled places blocks) ≡ staying is places + count_of is blocks
+filled-count _ [] [] _ = refl
+filled-count _ [] (_ ∷ _) never = absurd (omega only (never))
+filled-count is (Some _ ∷ rest) blocks same = let next = filled-count is rest blocks same in omega only (next)
+filled-count _ (None ∷ _) [] never = absurd (omega only (never))
+filled-count is (None ∷ rest) (_ ∷ blocks) same =
+    let next = filled-count is rest blocks (omega only (same)) in omega only (next)
+
+-- ---- The answers to `count` calls from `at` on
+
+abbrev among : (ids : List (List ℕ)) (at count : ℕ) → Block → Bool
+among ids at count (Results id _) = leb at (place ids id) && ltb (place ids id) (at + count)
+among _ _ _ _ = false
+
+abbrev between : (is : Block → Bool) (ids : List (List ℕ)) (at count : ℕ) → List Block → ℕ
+between _ _ _ _ [] = 0
+between is ids at count (block ∷ rest) = cond (among ids at count block && is block) 1 0 + between is ids at count rest
+
+one-more : (at count place : ℕ) (is : Bool)
+    → cond (leb at place && ltb place (at + suc count) && is) 1 0
+      ≡ cond (eqb place at && is) 1 0 + cond (leb (suc at) place && ltb place (suc at + count) && is) 1 0
+one-more _ _ _ _ = grind
+
+none-between : (at place : ℕ) (is : Bool) → 0 ≡ one-if (leb at place && ltb place (at + 0) && is)
+none-between _ _ _ = grind
+
+mod _ (is : Block → Bool) (ids : List (List ℕ)) where
+  step : (at count : ℕ) (block : Block)
+      → cond (among ids at (suc count) block && is block) 1 0
+        ≡ cond (is_answer ids at block && is block) 1 0 + cond (among ids (suc at) count block && is block) 1 0
+  step at count (Results id inside) = one-more at count (place ids id) (is (Results id inside))
+  step _ _ (Text _) = refl
+  step _ _ (Tools _ _) = refl
+  step _ _ (Format _) = refl
+  step _ _ (Image _) = refl
+  step _ _ (Unsupported _) = refl
+
+  nothing : (at : ℕ) (block : Block) → 0 ≡ one-if (among ids at 0 block && is block)
+  nothing at (Results id inside) = none-between at (place ids id) (is (Results id inside))
+  nothing _ (Text _) = refl
+  nothing _ (Tools _ _) = refl
+  nothing _ (Format _) = refl
+  nothing _ (Image _) = refl
+  nothing _ (Unsupported _) = refl
+
+  answers-count : (at : ℕ) (block : Block) (rest : List Block)
+      → count_of is (answers ids at (block ∷ rest))
+        ≡ cond (is_answer ids at block && is block) 1 0 + count_of is (answers ids at rest)
+  answers-count at block rest = go (is_answer ids at block)
+    where
+      go : (here : Bool)
+          → count_of is (cond here (block ∷ answers ids at rest) (answers ids at rest))
+            ≡ cond (here && is block) 1 0 + count_of is (answers ids at rest)
+      go true = refl
+      go false = omega only
+
+  split : (at count : ℕ) (blocks : List Block)
+      → between is ids at (suc count) blocks ≡ count_of is (answers ids at blocks) + between is ids
+        (suc at) count blocks
+  split _ _ [] = refl
+  split at count (block ∷ rest) =
+      omega only (split at count rest, step at count block, answers-count at block rest)
+
+  none-left : (at : ℕ) (blocks : List Block) → between is ids at 0 blocks ≡ 0
+  none-left _ [] = refl
+  none-left at (block ∷ rest) = omega only (nothing at block, none-left at rest)
+
+  answers-all : (count at : ℕ) (blocks : List Block)
+      → count_of is (in_one (all_answers ids count at blocks)) ≡ between is ids at count blocks
+  answers-all zero at blocks = sym (none-left at blocks)
+  answers-all (suc count) at blocks =
+      omega only (count-append is (answers ids at blocks) (in_one (all_answers ids count (suc at) blocks)),
+        answers-all count (suc at) blocks, split at count blocks)
+
+-- ---- Each answer has a call
+
+last-short : (id : List ℕ) (ids : List (List ℕ)) (at : ℕ) → last_place id ids ≡ Some at → at < length ids
+last-short _ [] _ never = absurd (grind only (never))
+last-short id (one ∷ rest) at is = go (λ before found. last-short id rest before found) (last_place id rest) refl is
+  where
+    go : ((before : ℕ) → last_place id rest ≡ Some before → before < length rest) → (found : Option ℕ)
+      → last_place id rest ≡ found
+        → elim found [ Some at ↦ Some (suc at) | None ↦ cond (is_same one id) (Some 0) None ] ≡ Some at
+        → at < suc (length rest)
+    go shorter (Some before) found is = let short = shorter before found in grind only (short, is)
+    go _ None _ is = grind only (is)
+
+place-short : (ids : List (List ℕ)) (id : List ℕ) → 0 < length ids → place ids id < length ids
+place-short _ [] some = some
+place-short ids (c ∷ id) some = go (last_place (c ∷ id) ids) refl
+  where
+    go : (found : Option ℕ) → last_place (c ∷ id) ids ≡ found → elim found [ Some at ↦ at | None ↦ 0 ] < length ids
+    go (Some at) found = last-short (c ∷ id) ids at found
+    go None _ = some
+
+here-one : (count place : ℕ) (is : Bool) → place < count
+    → one-if (leb 0 place && ltb place (0 + count) && is) ≡ one-if is
+here-one _ _ _ short = grind only (short)
+
+mod _ (ids : List (List ℕ)) (some : 0 < length ids) where
+  slots-count : (is : Block → Bool) (blocks : List Block)
+      → count_of is blocks ≡ staying is (slots blocks) + between is ids 0 (length ids) blocks
+  slots-count _ [] = refl
+  slots-count is (Results id inside ∷ rest) =
+      omega only (slots-count is rest,
+        here-one (length ids) (place ids id) (is (Results id inside)) (place-short ids id some))
+  slots-count is (Text _ ∷ rest) = omega only (slots-count is rest)
+  slots-count is (Tools _ _ ∷ rest) = omega only (slots-count is rest)
+  slots-count is (Format _ ∷ rest) = omega only (slots-count is rest)
+  slots-count is (Image _ ∷ rest) = omega only (slots-count is rest)
+  slots-count is (Unsupported _ ∷ rest) = omega only (slots-count is rest)
+
+  gaps-count : (blocks : List Block) → gaps (slots blocks) ≡ between (λ _. true) ids 0 (length ids) blocks
+  gaps-count [] = refl
+  gaps-count (Results id _ ∷ rest) =
+      omega only (gaps-count rest, here-one (length ids) (place ids id) true (place-short ids id some))
+  gaps-count (Text _ ∷ rest) = omega only (gaps-count rest)
+  gaps-count (Tools _ _ ∷ rest) = omega only (gaps-count rest)
+  gaps-count (Format _ ∷ rest) = omega only (gaps-count rest)
+  gaps-count (Image _ ∷ rest) = omega only (gaps-count rest)
+  gaps-count (Unsupported _ ∷ rest) = omega only (gaps-count rest)
+
+  same-blocks : (blocks : List Block) → SameBlocks blocks (ordered ids blocks)
+  same-blocks blocks is =
+      let all = in_one (all_answers ids (length ids) 0 blocks) in
+      let long : gaps (slots blocks) ≡ length all
+            = gaps-count blocks ∙ (sym (answers-all (λ _. true) ids (length ids) 0 blocks) ∙ count-all all) in
+      omega only (filled-count is (slots blocks) all long, answers-all is ids (length ids) 0 blocks,
+        slots-count is blocks)
+
+-- ---- All messages
+
+named : (ids : List (List ℕ)) → has_name ids ≡ true → 0 < length ids
+named [] never = absurd (grind only (never))
+named (_ ∷ _) _ = omega only
+
+one-kept : (ids : List (List ℕ)) (m : Message)
+    → SameBlocks m.blocks (ordered_message ids m).blocks × (m.role ≡ (ordered_message ids m).role)
+one-kept ids m = go (is_answered ids m) refl
+  where
+    go : (is : Bool) → is_answered ids m ≡ is
+        → SameBlocks m.blocks (ordered_message ids m).blocks × (m.role ≡ (ordered_message ids m).role)
+    go true is =
+        let after : ordered_message ids m ≡ record {
+              role = m.role; blocks = ordered ids m.blocks; reasoning = m.reasoning; calls = m.calls;
+              call_ids = m.call_ids; call_id = m.call_id; has_tools = m.has_tools; task = m.task; is_open = m.is_open;
+            } = grind only (is) in
+        (λ of. same-blocks ids (named ids (grind only (is))) m.blocks of ∙ ap (λ m. count_of of m.blocks) (sym after),
+          ap (λ m. m.role) (sym after))
+    go false is = let after : ordered_message ids m ≡ m = grind only (is) in
+        (λ of. ap (λ m. count_of of m.blocks) (sym after), ap (λ m. m.role) (sym after))
+
+pub all-kept : (ids : List (List ℕ)) (messages : List Message) → AllKept messages (ordered_messages ids messages)
+all-kept _ [] = tt
+all-kept ids (m ∷ rest) = go (all-kept m.call_ids rest) (all-kept ids rest) (has_calls m)
+  where
+    go : AllKept rest (ordered_messages m.call_ids rest) → AllKept rest (ordered_messages ids rest) → (is : Bool)
+        → AllKept (m ∷ rest)
+            (cond is (m ∷ ordered_messages m.call_ids rest) (ordered_message ids m ∷ ordered_messages ids rest))
+    go here _ true = ((λ _. refl), refl, here)
+    go _ there false = let one = one-kept ids m in (one.0, one.1, there)

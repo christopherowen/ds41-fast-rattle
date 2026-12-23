@@ -1,0 +1,353 @@
+//! Answers questions about the Engram's rules, for a comparison with the C++ and with the Rust of `mover-engram`.
+//!
+//! The input and the output are words of four bytes, the lowest first. A long number has its low half first. A list
+//! begins with how many it has.
+//!
+//! - 0, a list of names, how many names there should be, four long factors, 24 sizes, 24 starts, a long count of rows,
+//!   a list of fours. The answer is whether the names are right and whether the heads are, and if these are, for each
+//!   four 0, or 1 and its 24 long rows.
+//! - 1, a list of owners, as many long counts of rows, a start, a list of long rows. The answer is 0, or 1 with how
+//!   many rows each of four ranks has and how long its file is, and for each row 0, or 1 with its owner, its long
+//!   number there and its long place in the file.
+//! - 2, a long count of rows. The answer is four long quarters.
+//! - 3, a list of long rows. The answer is the list without the equal ones, and for each row its place in that.
+//! - 4, a list of long pages. The answer is 0 if they aren't in order, or 1 and a list of long runs: page and length.
+//! - 5, how many slots, how many batches, and each batch as a list of long rows. The answer for each batch is a list of
+//!   the slots that its rows have, plus one, and then a list of the slots that the missing rows get.
+//! - 6, `tokens`, `first`, `whole`, a list of owners. The answer is for each rank and each other one what is sent.
+//! - 7, how many calls. Each is a kind, and for a fetch also `late`, `rows` and `next`: 0 begins with `rows`, 1
+//!   fetches, and 2 ends. The answer is a word for each, and one more for a copy.
+//! - 8, `late`, `early_busy`, `passes`, `ahead`. The answer is 0 for a pass, 1 for rows ahead, and 2 for waiting.
+//! - 9, `streams`, `depth`. The answer is how many drafted tokens are read ahead.
+//! - 10, long `available`, long `later`. The answer is the long size of the caches.
+
+#![targets("x86_64-linux")]
+
+use engram::cache::Cache;
+use engram::hash::{are_fine, are_names, rows, Keys};
+use engram::once::once;
+use engram::passes::{budget, drafts, turn, Fetch, Passes, Turn};
+use engram::runs::{is_ordered, runs};
+use engram::share::{sent, Pass};
+use engram::table::{at, find, held, laid, quarters, size};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut from = 0;
+    while from < input.len() / 4 {
+        let kind = next(&input, &mut from);
+        if kind == 0 {
+            hashes(&input, &mut from, &mut output);
+        } else if kind == 1 {
+            places(&input, &mut from, &mut output);
+        } else if kind == 2 {
+            let count = long(&input, &mut from);
+            if count <= 4294967296 {
+                let four = quarters(count);
+                put_long(&mut output, four[0]);
+                put_long(&mut output, four[1]);
+                put_long(&mut output, four[2]);
+                put_long(&mut output, four[3]);
+            }
+        } else if kind == 3 {
+            let found = once(&longs(&input, &mut from));
+            put_longs(&mut output, &found.rows);
+            put_places(&mut output, &found.which);
+        } else if kind == 4 {
+            joined(&input, &mut from, &mut output);
+        } else if kind == 5 {
+            cached(&input, &mut from, &mut output);
+        } else if kind == 6 {
+            shared(&input, &mut from, &mut output);
+        } else if kind == 7 {
+            passes(&input, &mut from, &mut output);
+        } else if kind == 8 {
+            let (late, busy) = (next(&input, &mut from) != 0, next(&input, &mut from) != 0);
+            let (waiting, ahead) = (next(&input, &mut from) as usize, next(&input, &mut from) as usize);
+            put(&mut output, match turn(late, busy, waiting, ahead) {
+                Turn::Pass => 0,
+                Turn::Ahead => 1,
+                Turn::Wait => 2,
+            });
+        } else if kind == 9 {
+            let (streams, depth) = (next(&input, &mut from), next(&input, &mut from));
+            put(&mut output, drafts(streams, depth));
+        } else {
+            let (available, later) = (long(&input, &mut from), long(&input, &mut from));
+            put_long(&mut output, budget(available, later));
+        }
+    }
+    write_output(output.as_slice())
+}
+
+fn hashes(input: &Vec<u8>, from: &mut usize, output: &mut Vec<u8>) {
+    let names = list(input, from);
+    put(output, are_names(&names, next(input, from)) as u32);
+    let factors = [long(input, from), long(input, from), long(input, from), long(input, from)];
+    let (sizes, starts) = (heads(input, from), heads(input, from));
+    let keys = Keys { factors, sizes, starts };
+    let count = long(input, from);
+    let fine = are_fine(&keys, count);
+    put(output, fine as u32);
+    let mut left = next(input, from);
+    while left > 0 {
+        left -= 1;
+        let four = [next(input, from), next(input, from), next(input, from), next(input, from)];
+        if fine {
+            match rows(&keys, &names, &four) {
+                Some(found) => {
+                    put(output, 1);
+                    let mut head = 0;
+                    while head < found.len() {
+                        put_long(output, found[head]);
+                        head += 1;
+                    }
+                }
+                None => put(output, 0),
+            }
+        }
+    }
+}
+
+fn heads(input: &Vec<u8>, from: &mut usize) -> [u32; 24] {
+    let mut all = [0; 24];
+    let mut head = 0;
+    while head < 24 {
+        all[head] = next(input, from);
+        head += 1;
+    }
+    all
+}
+
+fn places(input: &Vec<u8>, from: &mut usize, output: &mut Vec<u8>) {
+    let owners = list(input, from);
+    let mut counts = Vec::new();
+    while counts.len() < owners.len() {
+        counts.push(long(input, from));
+    }
+    if counts.len() != owners.len() {
+        return;
+    }
+    let start = next(input, from) as u64;
+    let asked = longs(input, from);
+    if start != 0 && start != 4096 {
+        return;
+    }
+    let Some(pieces) = laid(&owners, &counts) else {
+        put(output, 0);
+        return;
+    };
+    put(output, 1);
+    let mut rank = 0;
+    while rank < 4 {
+        let has = held(&pieces, rank);
+        put_long(output, has);
+        put_long(output, size(start, has));
+        rank += 1;
+    }
+    let mut index = 0;
+    while index < asked.len() {
+        match find(&pieces, asked[index]) {
+            Some(place) => {
+                put(output, 1);
+                put(output, place.owner);
+                put_long(output, place.local);
+                put_long(output, at(start, place.local));
+            }
+            None => put(output, 0),
+        }
+        index += 1;
+    }
+}
+
+fn joined(input: &Vec<u8>, from: &mut usize, output: &mut Vec<u8>) {
+    let pages = longs(input, from);
+    if !is_ordered(&pages) {
+        put(output, 0);
+        return;
+    }
+    let found = runs(&pages);
+    put(output, 1);
+    put_count(output, found.len());
+    let mut index = 0;
+    while index < found.len() {
+        put_long(output, found[index].page);
+        put_long(output, found[index].pages);
+        index += 1;
+    }
+}
+
+fn cached(input: &Vec<u8>, from: &mut usize, output: &mut Vec<u8>) {
+    let mut cache = Cache::new(next(input, from) as usize);
+    let mut left = next(input, from);
+    while left > 0 {
+        left -= 1;
+        let asked = longs(input, from);
+        let slots = cache.look(&asked);
+        let mut missing = Vec::new();
+        put_count(output, slots.len());
+        let mut index = 0;
+        while index < slots.len() {
+            match slots[index] {
+                Some(slot) => put(output, (slot % 4294967295) as u32 + 1),
+                None => {
+                    put(output, 0);
+                    if index < asked.len() {
+                        missing.push(asked[index]);
+                    }
+                }
+            }
+            index += 1;
+        }
+        let missing = once(&missing);
+        if missing.rows.len() <= cache.room() {
+            put_places(output, &cache.keep(&missing.rows));
+        }
+    }
+}
+
+fn shared(input: &Vec<u8>, from: &mut usize, output: &mut Vec<u8>) {
+    let (tokens, first, whole) = (next(input, from), next(input, from), next(input, from) != 0);
+    let owners = list(input, from);
+    if first > tokens || owners.len() >= 4294967296 {
+        return;
+    }
+    let pass = Pass { tokens, first, whole };
+    let mut rank = 0;
+    while rank < 4 {
+        let mut other = 0;
+        while other < 4 {
+            let found = sent(&owners, &pass, rank, other);
+            put_count(output, found.len());
+            let mut index = 0;
+            while index < found.len() {
+                put(output, found[index]);
+                index += 1;
+            }
+            other += 1;
+        }
+        rank += 1;
+    }
+}
+
+fn passes(input: &Vec<u8>, from: &mut usize, output: &mut Vec<u8>) {
+    let mut passes = Passes::new();
+    let mut left = next(input, from);
+    while left > 0 {
+        left -= 1;
+        let kind = next(input, from);
+        if kind == 0 {
+            put(output, passes.begin(next(input, from)) as u32);
+        } else if kind == 1 {
+            let (late, count, is_next) = (next(input, from) != 0, next(input, from), next(input, from) != 0);
+            match passes.fetch(late, count, is_next) {
+                Fetch::Exchange => put(output, 0),
+                Fetch::Copy { from } => {
+                    put(output, 1);
+                    put(output, from);
+                }
+                Fetch::Few => put(output, 2),
+                Fetch::Wrong => put(output, 3),
+            }
+        } else {
+            put(output, passes.end() as u32);
+        }
+    }
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, from: &mut usize) -> u32 {
+    if *from >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *from;
+    *from += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn long(input: &Vec<u8>, from: &mut usize) -> u64 {
+    let low = next(input, from) as u64;
+    low + next(input, from) as u64 * 4294967296
+}
+
+fn list(input: &Vec<u8>, from: &mut usize) -> Vec<u32> {
+    let mut left = next(input, from);
+    let mut found = Vec::new();
+    while left > 0 {
+        found.push(next(input, from));
+        left -= 1;
+    }
+    found
+}
+
+fn longs(input: &Vec<u8>, from: &mut usize) -> Vec<u64> {
+    let mut left = next(input, from);
+    let mut found = Vec::new();
+    while left > 0 {
+        found.push(long(input, from));
+        left -= 1;
+    }
+    found
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+fn put_count(output: &mut Vec<u8>, value: usize) {
+    put(output, (value % 4294967296) as u32);
+}
+
+fn put_long(output: &mut Vec<u8>, value: u64) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+fn put_longs(output: &mut Vec<u8>, all: &Vec<u64>) {
+    put_count(output, all.len());
+    let mut index = 0;
+    while index < all.len() {
+        put_long(output, all[index]);
+        index += 1;
+    }
+}
+
+fn put_places(output: &mut Vec<u8>, all: &Vec<usize>) {
+    put_count(output, all.len());
+    let mut index = 0;
+    while index < all.len() {
+        put_count(output, all[index]);
+        index += 1;
+    }
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

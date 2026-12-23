@@ -1,0 +1,244 @@
+//! How far a prompt may use the rows of an earlier one if images lie in them. From `include/ds41_prefix_image.hpp`.
+//!
+//! Every row of every image has the same token, so equal tokens don't make equal prompts. Each slot therefore keeps its
+//! marks: where the images of its prompt are, and which ones. Two rules say how far a slot's rows are those that the
+//! new prompt would compute itself:
+//!
+//! 1. Up to the first image that differs. It may be there on one side only, or elsewhere, or have other bytes.
+//! 2. A chunk with rows of an image runs other kernels, also for its rows of text: two halves of it never take turns.
+//!    So all chunks before the limit have images on both sides or on neither.
+//!
+//! Rows that are computed again run in a chunk of the kind that they are in when nothing is reused.
+
+ghost {
+    from Rattle.gallery.specs use
+        Fine, FirstOf, Goes, Limits, Ordered, SameRows, Uniform, all_kinds, has_image, matched, overlapped, runs_as,
+        same_mark, splits
+};
+ghost { from Rattle.resume.specs.Checkpoint use IsLong, last_rows };
+
+use crate::key::Key;
+use resume::Engine;
+
+/// `ImageMark`: an image of a prompt. The marks of a prompt are in the order of their rows.
+#[derive(Clone, Copy)]
+pub struct Mark {
+    pub start: u32,
+    pub count: u32,
+    /// The patches from top to bottom and from left to right.
+    pub rows: u32,
+    pub columns: u32,
+    pub key: Key,
+}
+
+/// `Cap`: why no more rows may be used.
+#[derive(Clone, Copy)]
+pub enum Reason {
+    /// They all may.
+    Nothing,
+    /// The next one belongs to an image on one side, and not to the same image on the other.
+    Image,
+    /// The next chunk has images on one side only.
+    Kind,
+}
+
+/// `ReuseCap`
+#[derive(Clone, Copy)]
+pub struct Limit {
+    pub rows: u32,
+    pub reason: Reason,
+}
+
+#[total]
+fn smaller(one: u32, other: u32) -> u32
+    ensures { result ≡ min one other }
+{
+    if one < other { one } else { other }
+}
+
+/// `same_image`. Each mark here has a key, so there are no images of an unknown source.
+#[total]
+fn is_same(one: &Mark, other: &Mark) -> bool
+    ensures { result ≡ same_mark one.now other.now }
+{
+    one.start == other.start
+        && one.count == other.count
+        && one.rows == other.rows
+        && one.columns == other.columns
+        && one.key.is(&other.key)
+}
+
+/// `overlaps`: whether an image has a row from `low` to before `high`.
+#[total]
+pub fn overlaps(marks: &[Mark], low: u64, high: u64) -> bool
+    ensures { result ≡ overlapped low high marks.now }
+{
+    for mark in marks {
+        if (mark.start as u64) < high && mark.start as u64 + mark.count as u64 > low {
+            return true;
+        }
+    }
+    false
+}
+
+/// `cold_chunk_is_vision`: whether an image has a row in this chunk, when nothing is reused.
+#[total]
+fn has_rows(marks: &[Mark], chunk: u32, number: u32) -> bool
+    ensures { result ≡ has_image chunk number marks.now }
+{
+    let low = number as u64 * chunk as u64;
+    overlaps(marks, low, low + chunk as u64)
+}
+
+/// `image_match_cap`: how many of the `common` first rows come before the first image that differs.
+#[total]
+fn matching(donor: &[Mark], prompt: &[Mark], common: u32) -> u32
+    ensures { result ≡ matched donor.now prompt.now common }
+{
+    let mut at = 0;
+    while at < donor.len() && at < prompt.len() {
+        if !is_same(&donor[at], &prompt[at]) {
+            return smaller(smaller(donor[at].start, prompt[at].start), common);
+        }
+        at += 1;
+    }
+    if at < donor.len() {
+        return smaller(donor[at].start, common);
+    }
+    if at < prompt.len() {
+        return smaller(prompt[at].start, common);
+    }
+    common
+}
+
+/// `reuse_cap`: how many rows of a slot a prompt may use. `common` is how many tokens they share from the first one on,
+/// and `chunk` how many rows a chunk has. `kinds_matter` says that images change the kernels of a chunk's other rows.
+#[total]
+pub fn limit(donor: &[Mark], prompt: &[Mark], common: u32, chunk: u32, kinds_matter: bool) -> Limit
+    ensures { Limits donor.now prompt.now common chunk kinds_matter result }
+    ensures same { Ordered 0 donor.now → Ordered 0 prompt.now → SameRows result.rows donor.now prompt.now }
+{
+    let rows = matching(donor, prompt, common);
+    if kinds_matter && chunk > 0 && (donor.len() > 0 || prompt.len() > 0) {
+        let mut number = 0;
+        while (number as u64 * chunk as u64) < rows as u64 {
+            if has_rows(donor, chunk, number) != has_rows(prompt, chunk, number) {
+                return Limit { rows: number * chunk, reason: Reason::Kind };
+            }
+            number += 1;
+        }
+    }
+    Limit { rows, reason: if rows < common { Reason::Image } else { Reason::Nothing } }
+}
+
+/// `uniform_class`: whether the chunks that have the rows from `low` to before `high` when nothing is reused all have
+/// images, or all have none.
+#[total]
+fn is_uniform(marks: &[Mark], chunk: u32, low: u32, high: u32) -> bool
+    requires { (0 < chunk) × (low < high) }
+    ensures { result ≡ true ↔ Uniform marks.now chunk low high }
+{
+    let kind = has_rows(marks, chunk, low / chunk);
+    let last = (high - 1) / chunk;
+    let mut number = low / chunk;
+    while number < last {
+        number += 1;
+        if has_rows(marks, chunk, number) != kind {
+            return false;
+        }
+    }
+    true
+}
+
+/// `chunk_vision_class`: whether a chunk runs as one with images. One that has none itself does so if its rows are in
+/// one with images when nothing is reused. A prompt that reuses nothing never needs that. Up to 1024 rows don't either,
+/// since the kernels for them are others anyway.
+#[total]
+pub fn runs_with_images(marks: &[Mark], chunk: u32, low: u32, high: u32, reused: bool) -> bool
+    requires { (0 < chunk) × (low ≤ high) }
+    ensures { result ≡ runs_as reused chunk low high marks.now }
+{
+    overlaps(marks, low as u64, high as u64) || reused && high - low > 1024 && has_rows(marks, chunk, low / chunk)
+}
+
+#[total]
+fn rest_of(rows: u32, chunk: u32) -> u32
+    requires { (0 < chunk) × (0 < rows) }
+    ensures { result ≡ last_rows chunk rows }
+{
+    rows - (rows - 1) / chunk * chunk
+}
+
+/// Whether a chunk of so many rows runs a full one's kernels, and has more than 1024.
+#[total]
+fn is_long(engine: &Engine, rows: u32) -> bool
+    ensures { result ≡ true ↔ IsLong engine.now rows }
+{
+    rows > 1024
+        && engine.chunk > 1024
+        && (rows >= engine.parallel_rows) == (engine.chunk >= engine.parallel_rows)
+        && (rows >= engine.paired_rows) == (engine.chunk >= engine.paired_rows)
+        && (rows >= engine.wide_rows) == (engine.chunk >= engine.wide_rows)
+}
+
+/// `continuation_chunks_in_class` and `continuation_uniform`: whether the rows from `hit` on may run in a chunk of
+/// `first` rows, then whole ones, and then the rest.
+#[total]
+fn is_fine(engine: &Engine, marks: &[Mark], prompt: u32, hit: u32, first: u32) -> bool
+    requires { (1024 < engine.now.chunk) × (engine.now.chunk < 2 ^ 31) × (prompt < 2 ^ 31) × (hit < prompt) }
+    ensures { result ≡ true ↔ Fine engine.now marks.now prompt hit first }
+{
+    let chunk = engine.chunk;
+    let rows = prompt - hit;
+    if first > chunk || first > rows || !is_long(engine, first) {
+        return false;
+    }
+    if first < rows && !is_long(engine, rest_of(rows - first, chunk)) {
+        return false;
+    }
+    if !is_uniform(marks, chunk, hit, hit + first) {
+        return false;
+    }
+    let mut at = hit + first;
+    while at < prompt {
+        let end = if prompt - at > chunk { at + chunk } else { prompt };
+        if !is_uniform(marks, chunk, at, end) {
+            return false;
+        }
+        at = end;
+    }
+    true
+}
+
+/// `checkpoint_gate` for a prompt with images: the rows of the first chunk after a checkpoint at `hit`, if the slot may
+/// go on from there. Whole chunks follow, and then the rest. All of them run the kernels that the rows get when nothing
+/// is reused. `same_class` is what is known of the slot, as in `resume::Case`, and `limit` has already allowed `hit`
+/// rows.
+///
+/// A text prompt goes on with `resume::checkpoint::go_on`, which can also do that with at most 1024 rows.
+#[total]
+pub fn go_on(engine: &Engine, marks: &[Mark], prompt: u32, hit: u32, same_class: u32) -> Option<u32>
+    requires { (engine.now.chunk < 2 ^ 31) × (prompt < 2 ^ 31) × (0 < hit) × (hit < prompt) }
+    ensures { FirstOf (Goes engine.now marks.now prompt hit same_class) (splits engine.now.chunk hit (prompt - hit)) result }
+    ensures alike { (first : ℕ) → result ≡ Some first → Ordered 0 marks.now → all_kinds engine.now marks.now prompt hit first }
+{
+    let chunk = engine.chunk;
+    if chunk <= 1024 || same_class < hit || !is_long(engine, rest_of(prompt, chunk)) {
+        return None;
+    }
+    let rows = prompt - hit;
+    // The rest goes first.
+    let rest = rest_of(rows, chunk);
+    if is_fine(engine, marks, prompt, hit, rest) {
+        return Some(rest);
+    }
+    // Or it shares its rows with a whole chunk, and they go first and last.
+    let both = chunk + rest;
+    let half = if rows < chunk { rest } else { both - both / 2 };
+    if is_fine(engine, marks, prompt, hit, half) {
+        return Some(half);
+    }
+    // Or the first chunk ends where one ends when nothing is reused, and all later chunks are the same as then.
+    let whole = smaller(rows, chunk - hit % chunk);
+    if is_fine(engine, marks, prompt, hit, whole) { Some(whole) } else { None }
+}

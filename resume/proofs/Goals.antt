@@ -14,7 +14,7 @@ from Rattle.resume.specs use Reuses, floor
 from Rattle.resume.specs.Checkpoint use IsLong, Long, last_rows
 from Rattle.resume.specs.Donor use OffersLater, OffersNow, Safe, SafeLater
 from Rattle.resume.specs.Layer20 use Down, Latest, lowest, newest
-from Rattle.resume.types use Piece
+from Rattle.resume.types use Piece, Plan
 from RattleGenerated.Prelude use List, Some, length, take, ◌++◌, ◌∷◌
 from native.List use take_of_length-le
 from std.Bool use Bool, false, true
@@ -26,6 +26,30 @@ pub plan-returns-then-runs_like_full-clause-exact :
     goal.plan-returns-then-runs_like_full-clause-exact-goal
 plan-returns-then-runs_like_full-clause-exact it plan same =
     grind only (same, it, reuses)
+
+-- What is shorter by a page still has enough rows that run again.
+pub shortened-returns-clause-exact : goal.shortened-returns-clause-exact-goal
+shortened-returns-clause-exact it prompt short same exact covers replays =
+    let plan = it.args.plan.now in
+    let starts = exact.starts_a_page in
+    let ends = exact.ends_a_page in
+    elim it.if-first-ge2688.branch [
+      | inl way ↦
+          let one : Plan = record { start = plan.start; kept = plan.kept - 128; first = plan.first } in
+          let is : one ≡ short = grind only (same, way.value-is) in
+          subst (λ it. Reuses it.kept prompt it) is
+            (reuses one.kept prompt one omega (omega only (it.if-kept-to-else-kept-lt128.is, it.to.is, way.if-first-ge2688.is)) replays starts
+              (omega only (ends, covers)))
+      | inr way ↦ elim way.if-start-ge256.branch [
+          | inl more ↦
+              let one : Plan = record { start = plan.start - 128; kept = plan.kept - 128; first = plan.first + 128 } in
+              let is : one ≡ short = grind only (same, way.value-is, more.value-is) in
+              subst (λ it. Reuses it.kept prompt it) is
+                (reuses one.kept prompt one omega (omega only (covers, more.if-start-ge256.is))
+                  (omega only (replays)) (omega only (starts, more.if-start-ge256.is)) (omega only (ends, covers)))
+          | inr none ↦ absurd (grind only (same, way.value-is, none.value-is))
+        ]
+    ]
 
 -- ## Checkpoints
 

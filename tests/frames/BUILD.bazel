@@ -1,0 +1,8 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Input and output in frames, for the programs that are compared with the original's server. The engine doesn't have it.
+rattle_library(
+    name = "frames",
+    visibility = ["//tests:__subpackages__"],
+    deps = ["@rattle//library/std"],
+)

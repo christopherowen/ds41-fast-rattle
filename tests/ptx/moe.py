@@ -1,9 +1,24 @@
 """The dense layers and the MoE, kernels/moe."""
+import ptx, sys
 from inputs import *
-from ptx import TESTS, At, Call, Slice, Struct, main, test
+from ptx import TESTS, At, Call, Slice, Struct, main
 from ring import OPS, Ring
 
 TESTS.clear()  # Those of the ring run with their own crate.
+ONLY_STRANGE = sys.argv[1:2] == ['strange']  # moe.py strange [NAME...] runs each case once, with such inputs, and spoils nothing.
+
+
+def test(name, module='runtime', cases=({},), **how):
+    """`ptx.test` with one more case: the first one, with infinities and the like among its inputs. The kernels have to agree on these too."""
+    def keep(make):
+        def some(rng, strange=False, **sizes):
+            if strange: STRANGE.append(np.random.default_rng(5))
+            try:
+                with np.errstate(all='ignore' if strange else 'warn'): return make(rng, **sizes)
+            finally: STRANGE.clear()
+        its = [it | dict(strange=True) for it in cases]
+        ptx.test(name, module, **how | (dict(cases=its, seeds=1, flips=0) if ONLY_STRANGE else dict(cases=[*cases, its[0]])))(some); return make
+    return keep
 
 
 DTYPE = dict(F32=0, BF16=1)
@@ -205,7 +220,7 @@ def route(name, most, exact, m):
             port(b, name, 48, (32, 8), [Slice('x'), Slice('gate'), *other('bias', kind), *map(Slice, outs), Slice('work', 32), m, *EMPTY], x=16, gate=16)
 
 
-route('route_row', 1, 'true', 1); route('route_4_rows', 4, 'false', 3); route('route_6_rows', 6, 'true', 6); route('route_8_rows', 8, 'true', 8); route('route_to_8_rows', 8, 'false', 5)
+route('route_one_row', 1, 'true', 1); route('route_4_rows', 4, 'false', 3); route('route_6_rows', 6, 'true', 6); route('route_8_rows', 8, 'true', 8); route('route_to_8_rows', 8, 'false', 5)
 
 
 # ---------------------------------------------------------------- experts.rs
@@ -877,4 +892,6 @@ def _(rng, sizes=(300000, 40001), at=(0,) * 7, budget=60000):
     return b, Call('l2pf_post_kernel', 1, 224, [Struct('QQQQ', *of, *sizes), 'cursor', budget, 0]), Call('go_on_fetching', 1, 224, [Slice('a', sizes[0]), Slice('b', sizes[1]), Slice('cursor', 1), budget, 0])
 
 
-if __name__ == '__main__': main('moe')
+if __name__ == '__main__':
+    if ONLY_STRANGE: sys.argv[1:] = sys.argv[2:] or ['']  # A part of every name.
+    main('moe')

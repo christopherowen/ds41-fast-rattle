@@ -1,0 +1,217 @@
+//! The tokens of a prompt, which has special tokens between its texts.
+//!
+//! Ports of `encode_prompt_serial`, `encode_prompt_vl` and the questions that the server asks about special tokens.
+
+ghost {
+    from Rattle.tokens.specs.Prompt use
+        bytes_for_grammar, ends_right, first_token, has_controls, is_image, is_token, many, part_tokens, prompt_tokens,
+        with_images
+};
+ghost { from Rattle.tokens.specs.Vocabulary use find, known };
+ghost { from native.List use length };
+ghost { from std.List use ◌++◌ };
+
+use crate::decode::{DSML, THINK_END};
+use crate::utf8::characters;
+use crate::vocabulary::{known, same, Listed, Name, Vocabulary};
+use std::vec::Vec;
+
+/// A part of a prompt. If it is `special`, it is the text of a special token. No other part gives one.
+#[derive(Drop)]
+pub struct Part {
+    pub special: bool,
+    pub text: Vec<u8>,
+}
+
+/// The tokens of a prompt with images. `starts` has the place of each image's first token.
+#[derive(Drop)]
+pub struct WithImages {
+    pub tokens: Vec<u32>,
+    pub starts: Vec<usize>,
+}
+
+/// Why a prompt doesn't fit its images.
+#[derive(Clone, Copy)]
+pub enum Misfit {
+    /// The prompt has a place for more images than there are.
+    More,
+    /// The prompt has only so many places.
+    Only(usize),
+}
+
+/// Each token of an image. The model's `config.json` names it.
+pub const IMAGE_ID: u32 = 129264;
+/// The token that ends an answer. The engine stops at it.
+pub const END_ID: u32 = 1;
+
+/// `<｜deepseek_image｜>`
+const IMAGE: [char; 18] = ['<', '｜', 'd', 'e', 'e', 'p', 's', 'e', 'e', 'k', '_', 'i', 'm', 'a', 'g', 'e', '｜', '>'];
+/// `<｜begin▁of▁sentence｜>`
+const START: [char; 21] =
+    ['<', '｜', 'b', 'e', 'g', 'i', 'n', '▁', 'o', 'f', '▁', 's', 'e', 'n', 't', 'e', 'n', 'c', 'e', '｜', '>'];
+/// `<｜end▁of▁sentence｜>`
+const END: [char; 19] = ['<', '｜', 'e', 'n', 'd', '▁', 'o', 'f', '▁', 's', 'e', 'n', 't', 'e', 'n', 'c', 'e', '｜', '>'];
+
+#[total]
+fn find(list: &[Listed], text: &[char]) -> Option<u32>
+    ensures { result ≡ find list.now text.now }
+{
+    let mut at = 0;
+    while at < list.len() {
+        if same(&list[at].text, text) {
+            return Some(list[at].id);
+        }
+        at += 1;
+    }
+    None
+}
+
+impl Vocabulary {
+    /// The ID of the special token with this text.
+    #[total]
+    pub fn special(&self, text: &[char]) -> Option<u32>
+        ensures { result ≡ find self.now.specials text.now }
+    {
+        find(&self.specials, text)
+    }
+
+    /// Whether `｜DSML｜` and `</think>` are special tokens. Reading tool calls needs both.
+    #[total]
+    pub fn has_controls(&self) -> bool
+        ensures { result ≡ has_controls self.now }
+    {
+        self.special(&DSML).is_some() && self.special(&THINK_END).is_some()
+    }
+
+    /// The token that a prompt starts with.
+    #[total]
+    pub fn first(&self) -> u32
+        ensures { result ≡ first_token self.now }
+    {
+        self.special(&START).unwrap_or(0)
+    }
+
+    /// Whether the token that ends a sentence is the one at which the engine stops.
+    #[total]
+    pub fn ends_right(&self) -> bool
+        ensures { result ≡ ends_right self.now }
+    {
+        match self.special(&END) {
+            Some(id) => id == END_ID,
+            None => false,
+        }
+    }
+
+    /// Whether there is a token with this ID.
+    #[total]
+    pub fn has(&self, id: u32) -> bool
+        ensures { result ≡ is_token (known self.now.names id) }
+    {
+        match known(&self.names, id) {
+            Name::Free => false,
+            _ => true,
+        }
+    }
+
+    /// One more than the largest ID.
+    #[total]
+    pub fn size(&self) -> usize
+        ensures { result ≡ length self.now.names }
+    {
+        self.names.len()
+    }
+
+    /// The bytes of a token, for the grammars. Special tokens, `END_ID` and tokens without bytes have none.
+    #[total]
+    pub fn bytes(&self, id: u32) -> Option<&[u8]>
+        ensures {
+            bytes_for_grammar self.now id ≡ elim result [ Some bytes ↦ Some bytes.now | None ↦ None ]
+        }
+    {
+        if id == END_ID {
+            return None;
+        }
+        match known(&self.names, id) {
+            Name::Text(bytes) if bytes.len() > 0 => Some(bytes),
+            _ => None,
+        }
+    }
+
+    /// Adds the tokens of a part. A special one that isn't in the vocabulary counts as text.
+    #[total]
+    pub fn push_part(&self, part: &Part, tokens: &mut Vec<u32>)
+        ensures { tokens.new ≡ tokens.old ++ part_tokens self.now part.now }
+    {
+        if part.special {
+            if let Some(id) = self.special(&characters(&part.text)) {
+                tokens.push(id);
+                return;
+            }
+        }
+        self.push_text(&part.text, tokens);
+    }
+
+    /// The tokens of a prompt.
+    #[total]
+    pub fn encode(&self, parts: &[Part]) -> Vec<u32>
+        ensures { result ≡ prompt_tokens self.now parts.now }
+    {
+        let mut tokens = Vec::new();
+        let mut at = 0;
+        while at < parts.len() {
+            self.push_part(&parts[at], &mut tokens);
+            at += 1;
+        }
+        tokens
+    }
+
+    /// The tokens of a prompt with images. Each place for an image, a special part with the text `<｜deepseek_image｜>`,
+    /// becomes as many tokens as the image needs. `sizes` says how many. Without images a place is a part like others.
+    #[total]
+    pub fn encode_with_images(&self, parts: &[Part], sizes: &[u32]) -> Result<WithImages, Misfit>
+        ensures { result ≡ with_images self.now parts.now sizes.now }
+    {
+        if sizes.len() == 0 {
+            return Ok(WithImages { tokens: self.encode(parts), starts: Vec::new() });
+        }
+        let mut tokens = Vec::new();
+        let mut starts = Vec::new();
+        let mut at = 0;
+        while at < parts.len() {
+            let part = &parts[at];
+            if is_image(part) {
+                if starts.len() >= sizes.len() {
+                    return Err(Misfit::More);
+                }
+                let size = sizes[starts.len()];
+                starts.push(tokens.len());
+                push_image(size, &mut tokens);
+            } else {
+                self.push_part(part, &mut tokens);
+            }
+            at += 1;
+        }
+        if starts.len() < sizes.len() {
+            return Err(Misfit::Only(starts.len()));
+        }
+        Ok(WithImages { tokens, starts })
+    }
+}
+
+#[total]
+fn is_image(part: &Part) -> bool
+    ensures { result ≡ is_image part.now }
+{
+    part.special && same(&characters(&part.text), &IMAGE)
+}
+
+#[total]
+fn push_image(size: u32, tokens: &mut Vec<u32>)
+    ensures { tokens.new ≡ tokens.old ++ many size }
+{
+    let mut left = size;
+    while left > 0 {
+        tokens.push(IMAGE_ID);
+        left -= 1;
+    }
+}

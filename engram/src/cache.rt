@@ -1,0 +1,164 @@
+//! Which rows are kept in memory: `SessionEngramReplayCache` in `include/ds41_engram_hot_cache.hpp`.
+//!
+//! The cache has as many slots as there is room for, and a slot has the bytes of one row. The rows are in the order of
+//! their use. If no slot is free, a new row gets that of the row that wasn't used for longest.
+//!
+//! Rows are asked for in batches: `look` for all of them, then the missing ones are read, and `keep` gives these slots.
+//! So a row is only in the cache when its bytes were read.
+
+ghost {
+    from Rattle.engram.specs.Cache use
+        Fine, Holds, Right, after, after_all, look, look_all, place, put_all, slot_for, slot_of, slots_for, slots_of
+};
+ghost { from Rattle.engram.specs.Once use Differ };
+ghost { from native.List use length };
+
+use std::vec::Vec;
+
+/// A row and the slot that has its bytes.
+#[derive(Clone, Copy)]
+pub struct Held {
+    pub row: u64,
+    pub slot: usize,
+}
+
+#[derive(Drop)]
+pub struct Cache {
+    /// The one that was used last comes first.
+    kept: Vec<Held>,
+    /// How many slots there are.
+    room: usize,
+    ghost fine: { Fine room kept },
+}
+
+impl Cache {
+    #[total]
+    pub fn new(room: usize) -> Cache
+        ensures { (result.kept ≡ []) × (result.room ≡ room) }
+    {
+        Cache { kept: Vec::new(), room }
+    }
+
+    /// The slots of these rows, and `None` for those that aren't there. They count as used, the last one as the latest.
+    #[total]
+    pub fn look(&mut self, rows: &[u64]) -> Vec<Option<usize>>
+        ensures same { self.new.room ≡ self.old.room }
+        ensures slots { result ≡ slots_of self.old.kept rows.now }
+        ensures order { self.new.kept ≡ look_all rows.now self.old.kept }
+        ensures right { (memory : ℕ → ℕ) → Right memory self.old.kept → Right memory self.new.kept }
+    {
+        look_all(&mut self.kept, self.room, rows)
+    }
+
+    /// Gives each of these rows a slot, and its bytes have to go there before the cache is used again. No row of the
+    /// batch loses its slot to another one.
+    #[total]
+    pub fn keep(&mut self, rows: &[u64]) -> Vec<usize>
+        requires differ { Differ rows.now }
+        requires fit { length rows.now ≤ self.old.room }
+        ensures same { self.new.room ≡ self.old.room }
+        ensures slots { result ≡ slots_for self.old.room rows.now self.old.kept }
+        ensures order { self.new.kept ≡ after_all self.old.room rows.now self.old.kept }
+        ensures holds { Holds rows.now result self.new.kept }
+        ensures right {
+            (memory : ℕ → ℕ) → Right memory self.old.kept → Right (put_all memory rows.now result) self.new.kept
+        }
+    {
+        keep_all(&mut self.kept, self.room, rows)
+    }
+
+    /// How many slots there are.
+    #[total]
+    pub fn room(&self) -> usize
+        ensures { result ≡ self.now.room }
+    {
+        self.room
+    }
+}
+
+#[total]
+fn look_all(kept: &mut Vec<Held>, room: usize, rows: &[u64]) -> Vec<Option<usize>>
+    requires fine { Fine room kept.old }
+    ensures fine { Fine room kept.new }
+    ensures slots { result ≡ slots_of kept.old rows.now }
+    ensures order { kept.new ≡ look_all rows.now kept.old }
+    ensures right { (memory : ℕ → ℕ) → Right memory kept.old → Right memory kept.new }
+{
+    let mut slots = Vec::new();
+    for row in rows {
+        slots.push(look(kept, room, *row));
+    }
+    slots
+}
+
+#[total]
+fn keep_all(kept: &mut Vec<Held>, room: usize, rows: &[u64]) -> Vec<usize>
+    requires fine { Fine room kept.old }
+    requires differ { Differ rows.now }
+    requires fit { length rows.now ≤ room }
+    ensures fine { Fine room kept.new }
+    ensures slots { result ≡ slots_for room rows.now kept.old }
+    ensures order { kept.new ≡ after_all room rows.now kept.old }
+    ensures holds { Holds rows.now result kept.new }
+    ensures right { (memory : ℕ → ℕ) → Right memory kept.old → Right (put_all memory rows.now result) kept.new }
+{
+    let mut slots = Vec::new();
+    for row in rows {
+        slots.push(keep(kept, room, *row));
+    }
+    slots
+}
+
+/// The slot of a row, which then is the latest one.
+#[total]
+fn look(kept: &mut Vec<Held>, room: usize, row: u64) -> Option<usize>
+    requires fine { Fine room kept.old }
+    ensures fine { Fine room kept.new }
+    ensures slot { result ≡ slot_of kept.old row }
+    ensures order { kept.new ≡ look row kept.old }
+{
+    let at = place(kept, row);
+    if at == kept.len() {
+        return None;
+    }
+    let held = kept.remove(at);
+    kept.insert(0, held);
+    Some(held.slot)
+}
+
+/// Makes a row the latest one. If it isn't there, it gets a free slot or that of the last one.
+#[total]
+fn keep(kept: &mut Vec<Held>, room: usize, row: u64) -> usize
+    requires fine { Fine room kept.old }
+    requires some { 0 < room }
+    ensures fine { Fine room kept.new }
+    ensures slot { result ≡ slot_for room row kept.old }
+    ensures order { kept.new ≡ after room row kept.old }
+{
+    if let Some(slot) = look(kept, room, row) {
+        return slot;
+    }
+    let mut slot = kept.len();
+    if slot >= room {
+        if let Some(last) = kept.pop() {
+            slot = last.slot;
+        }
+    }
+    kept.insert(0, Held { row, slot });
+    slot
+}
+
+/// The place of a row in the order. The length if it isn't there.
+#[total]
+fn place(kept: &[Held], row: u64) -> usize
+    ensures { result ≡ place row kept.now }
+{
+    let mut at: usize = 0;
+    while at < kept.len() {
+        if kept[at].row == row {
+            return at;
+        }
+        at += 1;
+    }
+    at
+}

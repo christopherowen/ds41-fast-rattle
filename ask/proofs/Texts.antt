@@ -1,0 +1,214 @@
+-- Blanks, lines and letters.
+from RattleGenerated.Prelude use ThisTarget
+mod Texts where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.ask.specs use
+    blank_size, four, fours, from_base64, from_letters, from_url_parts, from_url_rest, is_byte, is_empty, is_gap,
+    joined, last_byte, next_byte, one_byte, kept, letter, parts_say, say, says_base64, six_of, skip, solid_end,
+    to_base64, trimmed_text, unbilled, unbilled_from, without_gaps
+from Rattle.http.specs use All, behind, front, is_word, isnt
+from Rattle.json.specs use ascii
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Result, Some, cond, false, true, ◌&&◌, ◌||◌
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, length-append, take
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub skip-owed : (owed : ℕ) (text : List ℕ) → skip owed text ≡ skip 0 (drop owed text)
+skip-owed zero _ = refl
+skip-owed (suc _) [] = refl
+skip-owed (suc owed) (_ ∷ text) = skip-owed owed text
+
+pub skip-blank : (text : List ℕ) (size : ℕ) → blank_size text ≡ size → 0 < size → skip 0 text ≡ skip 0 (drop size text)
+skip-blank [] size _ _ = grind only
+skip-blank (c ∷ text) zero _ never = absurd (omega (never))
+skip-blank (c ∷ text) (suc size) is _ = grind only (is, skip-owed size text)
+
+pub skip-solid : (text : List ℕ) → blank_size text ≡ 0 → skip 0 text ≡ text
+skip-solid [] _ = refl
+skip-solid (c ∷ text) is = grind only (is)
+
+pub solid-owed : (at last owed : ℕ) (text : List ℕ) → owed ≤ length text
+  → solid_end at last owed text ≡ solid_end (at + owed) last 0 (drop owed text)
+solid-owed at last zero text _ = let same : at + 0 ≡ at = omega in ap (λ at. solid_end at last 0 text) (sym same)
+solid-owed _ _ (suc _) [] never = absurd (omega (never))
+solid-owed at last (suc owed) (_ ∷ text) fits =
+    let same : suc at + owed ≡ at + suc owed = omega in
+    solid-owed (suc at) last owed text (omega (fits)) ∙ ap (λ at. solid_end at last 0 (drop owed text)) same
+
+pub solid-blank : (at last : ℕ) (text : List ℕ) (size : ℕ) → blank_size text ≡ size → 0 < size → size ≤ length text
+    → solid_end at last 0 text ≡ solid_end (at + size) last 0 (drop size text)
+solid-blank _ _ [] size _ some fits = absurd (omega (some, fits))
+solid-blank _ _ (_ ∷ _) zero _ never _ = absurd (omega (never))
+solid-blank at last (c ∷ text) (suc size) is _ fits =
+    let same : suc at + size ≡ at + suc size = omega in
+    let fits-too : size ≤ length text = omega (fits) in
+      grind only (is, solid-owed (suc at) last size text fits-too, same)
+
+pub solid-solid : (at last : ℕ) (text : List ℕ) → blank_size text ≡ 0 → 0 < length text
+    → solid_end at last 0 text ≡ solid_end (at + 1) (at + 1) 0 (drop 1 text)
+solid-solid _ _ [] _ never = absurd (omega (never))
+solid-solid at last (c ∷ text) is _ = let same : suc at ≡ at + 1 = omega in grind only (is, same)
+
+pub piece-more : (text : List ℕ) (at end c : ℕ) → at ≤ end → get_elem? text end ≡ Some c
+  → drop at (take (suc end) text) ≡ drop at (take end text) ++ [ c ]
+piece-more [] _ _ _ _ never = absurd (grind only (never))
+piece-more (x ∷ text) zero zero c _ is = grind only (is)
+piece-more (x ∷ text) zero (suc end) c _ is = ap (λ list. x ∷ list) (piece-more text zero end c (omega) is)
+piece-more (x ∷ text) (suc at) zero c never _ = absurd (omega (never))
+piece-more (x ∷ text) (suc at) (suc end) c small is = piece-more text at end c (omega (small)) is
+
+pub drop-one : (text : List ℕ) (at c : ℕ) → get_elem? text at ≡ Some c → drop at text ≡ c ∷ drop (suc at) text
+drop-one [] _ _ never = absurd (grind only (never))
+drop-one (x ∷ text) zero c is = grind only (is)
+drop-one (x ∷ text) (suc at) c is = drop-one text at c is
+
+-- There is a byte at each place before the end.
+pub drop-some : (text : List ℕ) (at : ℕ) → at < length text → (c : ℕ) × (drop at text ≡ c ∷ drop (suc at) text)
+drop-some [] _ never = absurd (omega (never))
+drop-some (c ∷ text) zero _ = (c, refl)
+drop-some (_ ∷ text) (suc at) small = drop-some text at (omega (small))
+
+pub line-goes-on : (text : List ℕ) (at end c : ℕ) → at ≤ end → get_elem? text end ≡ Some c → eqb c 10 ≡ false
+    → unbilled_from (drop at (take end text)) (drop end text)
+      ≡ unbilled_from (drop at (take (suc end) text)) (drop (suc end) text)
+line-goes-on text at end c small is other =
+    let first : unbilled_from (drop at (take end text)) (c ∷ drop (suc end) text)
+      ≡ unbilled_from (drop at (take end text) ++ [ c ]) (drop (suc end) text)
+          = grind only (other) in
+    ap (unbilled_from (drop at (take end text))) (drop-one text end c is)
+      ∙ (first ∙ ap (λ line. unbilled_from line (drop (suc end) text)) (sym (piece-more text at end c small is)))
+
+pub line-ends : (text : List ℕ) (at end c : ℕ) → at ≤ end → get_elem? text end ≡ Some c → eqb c 10 ≡ true
+    → unbilled_from (drop at (take end text)) (drop end text)
+      ≡ kept (drop at (take (suc end) text)) ++ unbilled (drop (suc end) text)
+line-ends text at end c small is other =
+    let first : unbilled_from (drop at (take end text)) (c ∷ drop (suc end) text)
+            ≡ kept (drop at (take end text) ++ [ c ]) ++ unbilled (drop (suc end) text) = grind only (other) in
+    ap (unbilled_from (drop at (take end text))) (drop-one text end c is)
+      ∙ (first ∙ ap (λ line. kept line ++ unbilled (drop (suc end) text)) (sym (piece-more text at end c small is)))
+
+-- ---- Base64
+
+fours-append : (a b : List ℕ) (rest : Result (List ℕ) (List ℕ)) → joined (a ++ b) rest ≡ joined a (joined b rest)
+fours-append a b (Err _) = refl
+fours-append a b (Ok rest) = ap Ok (append_assoc a b rest)
+
+pub joined-append : (a b : List ℕ) (rest : Result (List ℕ) (List ℕ)) → joined (a ++ b) rest ≡ joined a (joined b rest)
+joined-append = fours-append
+
+pub gaps-append : (out : List ℕ) (c : ℕ) (rest : List ℕ)
+  → out ++ without_gaps (c ∷ rest) ≡ cond (is_gap c) out (out ++ [ c ]) ++ without_gaps rest
+gaps-append out c rest = grind only (append_assoc out [ c ] (without_gaps rest))
+
+byte-small : (c : ℕ) → is_byte c ≡ true → c < 256
+byte-small c is = grind only (is)
+
+letter-back : (value : ℕ) → value < 64 → (six_of (letter value) ≡ Some value) × (eqb (letter value) 61 ≡ false)
+  × (is_gap (letter value) ≡ false)
+letter-back value small = (grind only (small), grind only (small), grind only (small))
+
+-- ---- The parts of a header
+
+pub parts-run : (part text : List ℕ)
+    → says_base64 part text ≡ is_word (ascii "base64") (trimmed_text (part ++ front (isnt 59) text))
+      || parts_say (behind (isnt 59) text)
+parts-run part [] = grind only (append-nil part)
+parts-run part (c ∷ text) =
+    grind only (append-nil part, parts-run (part ++ [ c ]) text, append_assoc part [ c ] (front (isnt 59) text))
+
+pub parts-step : (parts : List ℕ) (at : ℕ) → at < length parts
+    → parts_say (drop at parts)
+      ≡ is_word (ascii "base64") (trimmed_text (front (isnt 59) (drop (suc at) parts)))
+        || parts_say (behind (isnt 59) (drop (suc at) parts))
+parts-step parts at small =
+    let there = drop-some parts at small in ap parts_say there.1 ∙ parts-run [] (drop (suc at) parts)
+
+-- ---- A URL
+
+pub no-comma : (rest : List ℕ) → behind (isnt 44) rest ≡ []
+  → from_url_rest rest ≡ say "malformed data: URL (missing comma separator)"
+no-comma rest is = ap (λ found. elim found [
+      | [] ↦ say "malformed data: URL (missing comma separator)"
+      | _ ∷ payload ↦ from_url_parts (front (isnt 59) (front (isnt 44) rest))
+        (parts_say (behind (isnt 59) (front (isnt 44) rest))) payload
+    ]) is
+
+pub with-comma : (rest : List ℕ) (comma : ℕ) → drop comma rest ≡ behind (isnt 44) rest → comma < length rest
+    → from_url_rest rest
+      ≡ from_url_parts (front (isnt 59) (front (isnt 44) rest)) (parts_say (behind (isnt 59) (front (isnt 44) rest)))
+        (drop (suc comma) rest)
+with-comma rest comma is small =
+    let there = drop-some rest comma small in
+    ap (λ from. elim from [
+        | [] ↦ say "malformed data: URL (missing comma separator)"
+        | _ ∷ payload ↦ from_url_parts (front (isnt 59) (front (isnt 44) rest))
+          (parts_say (behind (isnt 59) (front (isnt 44) rest))) payload
+      ]) (sym is ∙ there.1)
+
+-- ---- What is written in base64
+
+to-solid : (bytes : List ℕ) → All is_byte bytes → without_gaps (to_base64 bytes) ≡ to_base64 bytes
+to-solid [] _ = refl
+to-solid (x ∷ []) (fits, _) =
+    let one = letter-back (x / 4) (omega (byte-small x fits)) in let two = letter-back (x % 4 * 16) (omega) in
+      grind only (one, two)
+to-solid (x ∷ y ∷ []) (fits, (fits-too, _)) =
+    let one = letter-back (x / 4) (omega (byte-small x fits)) in
+    let two = letter-back (x % 4 * 16 + y / 16) (omega (byte-small y fits-too)) in
+    let three = letter-back (y % 16 * 4) (omega) in grind only (one, two, three)
+to-solid (x ∷ y ∷ z ∷ rest) (fits, (fits-too, (last, all))) =
+    let one = letter-back (x / 4) (omega (byte-small x fits)) in
+    let two = letter-back (x % 4 * 16 + y / 16) (omega (byte-small y fits-too)) in
+    let three = letter-back (y % 16 * 4 + z / 64) (omega (byte-small z last)) in
+    let more = letter-back (z % 64) (omega) in grind only (one, two, three, more, to-solid rest all)
+
+to-count : (bytes : List ℕ) → length (to_base64 bytes) % 4 ≡ 0
+to-count [] = refl
+to-count (_ ∷ []) = refl
+to-count (_ ∷ _ ∷ []) = refl
+to-count (_ ∷ _ ∷ _ ∷ rest) = omega (to-count rest)
+
+to-some : (bytes : List ℕ) → 0 < length bytes → 0 < length (to_base64 bytes)
+to-some [] never = absurd (omega (never))
+to-some (_ ∷ []) _ = omega
+to-some (_ ∷ _ ∷ []) _ = omega
+to-some (_ ∷ _ ∷ _ ∷ rest) _ = omega
+
+to-end : (bytes : List ℕ) → is_empty (to_base64 bytes) ≡ is_empty bytes
+to-end [] = refl
+to-end (_ ∷ []) = refl
+to-end (_ ∷ _ ∷ []) = refl
+to-end (_ ∷ _ ∷ _ ∷ _) = refl
+
+to-back : (bytes : List ℕ) → All is_byte bytes → fours (to_base64 bytes) ≡ Ok bytes
+to-back [] _ = refl
+to-back (x ∷ []) (fits, _) =
+    let one = letter-back (x / 4) (omega (byte-small x fits)) in let two = letter-back (x % 4 * 16) (omega) in
+    let same : one_byte (x / 4) (x % 4 * 16) ≡ x = omega in grind only (one, two, same)
+to-back (x ∷ y ∷ []) (fits, (fits-too, _)) =
+    let one = letter-back (x / 4) (omega (byte-small x fits)) in
+    let two = letter-back (x % 4 * 16 + y / 16) (omega (byte-small y fits-too)) in
+    let three = letter-back (y % 16 * 4) (omega) in
+    let same : one_byte (x / 4) (x % 4 * 16 + y / 16) ≡ x = omega (byte-small y fits-too) in
+    let next : next_byte (x % 4 * 16 + y / 16) (y % 16 * 4) ≡ y = omega (byte-small y fits-too) in
+      grind only (one, two, three, same, next)
+to-back (x ∷ y ∷ z ∷ rest) (fits, (fits-too, (last, all))) =
+    let one = letter-back (x / 4) (omega (byte-small x fits)) in
+    let two = letter-back (x % 4 * 16 + y / 16) (omega (byte-small y fits-too)) in
+    let three = letter-back (y % 16 * 4 + z / 64) (omega (byte-small z last)) in
+    let more = letter-back (z % 64) (omega) in
+    let same : one_byte (x / 4) (x % 4 * 16 + y / 16) ≡ x = omega (byte-small y fits-too) in
+    let next : next_byte (x % 4 * 16 + y / 16) (y % 16 * 4 + z / 64)
+      ≡ y = omega (byte-small y fits-too, byte-small z last) in
+    let end : last_byte (y % 16 * 4 + z / 64) (z % 64) ≡ z = omega (byte-small z last) in
+    grind only (one, two, three, more, same, next, end, to-back rest all)
+
+pub base64-back : (text bytes : List ℕ) → All is_byte bytes → 0 < length bytes → length text ≤ 25165824
+  → text ≡ to_base64 bytes → from_base64 text ≡ Ok bytes
+base64-back text bytes all there short is =
+    let solid : without_gaps text ≡ to_base64 bytes = ap without_gaps is ∙ to-solid bytes all in
+    let count = to-count bytes in let some-there = to-some bytes there in
+    let letters : from_letters (to_base64 bytes) ≡ Ok bytes = grind only (count, some-there, to-back bytes all) in
+    let fits : ltb 25165824 (length text) ≡ false = grind only (short) in
+    grind only (fits, solid, letters)

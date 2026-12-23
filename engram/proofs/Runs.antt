@@ -1,0 +1,185 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Runs {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.engram.crate.needs {𝓁} as goal
+from Rattle.engram.specs.Runs use
+    Apart_from, Asked, Covers, Goes, Has, Ordered, Ordered_from, goes_on, in_order, longer, run, runs, runs_after
+from Rattle.engram.types use runs-Run as Run
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.List use get_elem?
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+ordered : (least : ℕ) (pages : List ℕ) → in_order least pages ≡ true → Ordered_from least pages
+ordered _ [] _ = tt
+ordered least (page ∷ rest) is = (grind only is, grind only is, ordered page rest (grind only is))
+
+pub runs-runs-loop-page-init : goal.runs-runs-loop-page-init-goal
+runs-runs-loop-page-init it = (grind only (it.into_iter.ensures.value, it.new-found.ensures.value),
+    subst (Goes None) (sym (grind only it.into_iter.ensures.value)) (ordered 0 it.args.pages.now it.requires.order))
+
+-- ## What becomes of a run
+
+-- After a page that a run goes on with, the longer run is within limits again.
+goes-longer : (one : Run) (page : ℕ) (rest : List ℕ) → goes_on one page ≡ true → Goes (Some one) (page ∷ rest)
+    → Goes (Some (longer one page)) rest
+goes-longer one page rest is (some, few, below, (least, small, fine)) =
+    let last : one.page + (page + 1 - one.page) - 1 ≡ page = omega only (some, least) in
+    (grind only (some, least), grind only is, grind only (some, least, small), 
+      subst (λ from. Ordered_from from rest) (sym last) fine)
+
+goes-new : (page : ℕ) (rest : List ℕ) → page < 4294967296 → Ordered_from page rest → Goes (Some (run page 1)) rest
+goes-new page rest small fine =
+    (omega only, omega only, omega only small,
+      subst (λ from. Ordered_from from rest) (omega only) fine)
+
+-- A page that a run doesn't go on with comes after it.
+past : (one : Run) (page : ℕ) (rest : List ℕ) → goes_on one page ≡ false → Goes (Some one) (page ∷ rest)
+    → one.page + one.pages ≤ page
+past one page rest is (some, few, _, (least, _, _)) = grind only (is, some, few, least)
+
+-- ## The first run
+
+-- The run that goes on comes first.
+abbrev Front : Run → List Run → Type 0
+Front one all = (first : Run) × (get_elem? all 0 ≡ Some first) × (first.page ≡ one.page) × (one.pages ≤ first.pages)
+
+front-case : (one : Run) (page : ℕ) (rest : List ℕ) (is : Bool) → goes_on one page ≡ is → Goes (Some one) (page ∷ rest)
+    → (is ≡ true → Front (longer one page) (runs_after (Some (longer one page)) rest))
+    → Front one (cond is (runs_after (Some (longer one page)) rest) (one ∷ runs_after (Some (run page 1)) rest))
+front-case one page rest true is (some, _, _, (least, _, _)) next =
+    let (first, there, same, more) = next refl in
+    (first, there, same, omega only (more, some, least))
+front-case one page rest false _ _ _ = (one, refl, refl, omega only)
+
+front : (one : Run) (rest : List ℕ) → Goes (Some one) rest → Front one (runs_after (Some one) rest)
+front one [] _ = (one, refl, refl, omega only)
+front one (page ∷ rest) goes =
+    front-case one page rest (goes_on one page) refl goes
+      (λ is. front (longer one page) rest (goes-longer one page rest is goes))
+
+-- ## Each page is in a run
+
+abbrev Somewhere : List Run → (page : ℕ) → Type 0
+Somewhere all page = (at : ℕ) × (one : Run) × (get_elem? all at ≡ Some one) × Has one page
+
+in-front : (one : Run) (page : ℕ) (all : List Run) → Has one page → Front one all → Somewhere all page
+in-front one page all (low, high) (first, there, same, more) = 
+    (0, first, there, (grind only (low, same), grind only (high, same, more)))
+
+in-later : (one : Run) (page : ℕ) (all : List Run) → Somewhere all page → Somewhere (one ∷ all) page
+in-later _ _ _ (at, other, there, has) = (suc at, other, there, has)
+
+has-case : (one : Run) (page : ℕ) (rest : List ℕ) (is : Bool) (index : ℕ) (wanted : ℕ) → goes_on one page ≡ is
+    → Goes (Some one) (page ∷ rest) → get_elem? (page ∷ rest) index ≡ Some wanted
+    → ((now : Run) → Goes (Some now) rest → (later : ℕ) → get_elem? rest later ≡ Some wanted
+        → Somewhere (runs_after (Some now) rest) wanted)
+    → Somewhere (cond is (runs_after (Some (longer one page)) rest) (one ∷ runs_after (Some (run page 1)) rest)) wanted
+has-case one page rest true zero wanted is goes found _ =
+    in-front (longer one page) wanted (runs_after (Some (longer one page)) rest)
+      (grind only (found, goes.0, goes.3.0), grind only (found, goes.0, goes.3.0))
+      (front (longer one page) rest (goes-longer one page rest is goes))
+has-case one page rest false zero wanted _ goes found _ =
+    in-later one wanted (runs_after (Some (run page 1)) rest)
+      (in-front (run page 1) wanted (runs_after (Some (run page 1)) rest) (grind only found, grind only found)
+        (front (run page 1) rest (goes-new page rest goes.3.1 goes.3.2)))
+has-case one page rest true (suc index) wanted is goes found next =
+    next (longer one page) (goes-longer one page rest is goes) index found
+has-case one page rest false (suc index) wanted _ goes found next =
+    in-later one wanted (runs_after (Some (run page 1)) rest)
+        (next (run page 1) (goes-new page rest goes.3.1 goes.3.2) index found)
+
+has-all : (wanted : ℕ) (rest : List ℕ) (one : Run) → Goes (Some one) rest → (index : ℕ)
+    → get_elem? rest index ≡ Some wanted
+    → Somewhere (runs_after (Some one) rest) wanted
+has-all _ [] _ _ _ never = absurd (grind only never)
+has-all wanted (page ∷ rest) one goes index found =
+    has-case one page rest (goes_on one page) index wanted refl goes found (has-all wanted rest)
+
+-- ## What a run begins and ends with
+
+abbrev Bounds : (asked : ℕ → Type 0) → Run → Type 0
+Bounds asked one = (1 ≤ one.pages) × (one.pages ≤ 32) × asked one.page × asked (one.page + one.pages - 1)
+
+bounds-case : (asked : ℕ → Type 0) (one : Run) (page : ℕ) (rest : List ℕ) (is : Bool) (at : ℕ) (it : Run)
+    → goes_on one page ≡ is
+    → Goes (Some one) (page ∷ rest) → asked one.page → asked (one.page + one.pages - 1) → asked page
+    → get_elem? (cond is (runs_after (Some (longer one page)) rest)
+        (one ∷ runs_after (Some (run page 1)) rest)) at ≡ Some it
+    → ((now : Run) → Goes (Some now) rest → asked now.page → asked (now.page + now.pages - 1) → (later : ℕ)
+        → get_elem? (runs_after (Some now) rest) later ≡ Some it → Bounds asked it)
+    → Bounds asked it
+bounds-case asked one page rest true at it is goes first _ new found next =
+    let last : page ≡ one.page + (page + 1 - one.page) - 1 = omega only (goes.0, goes.3.0) in
+    next (longer one page) (goes-longer one page rest is goes) first (subst asked last new) at found
+bounds-case asked one page rest false zero it _ goes first last _ found _ =
+    subst (Bounds asked) (grind only found) (goes.0, goes.1, first, last)
+bounds-case asked one page rest false (suc at) it _ goes _ _ new found next =
+    let last : page ≡ page + 1 - 1 = omega only in
+    next (run page 1) (goes-new page rest goes.3.1 goes.3.2) new (subst asked last new) at found
+
+bounds-one : (asked : ℕ → Type 0) (one : Run) (at : ℕ) (it : Run) → Bounds asked one → get_elem? (one ∷ []) at ≡ Some it
+    → Bounds asked it
+bounds-one asked one zero it fine found = subst (Bounds asked) (grind only found) fine
+bounds-one _ _ (suc _) _ _ never = absurd (grind only never)
+
+bounds-all : (asked : ℕ → Type 0) (it : Run) (rest : List ℕ)
+    → ((index page : ℕ) → get_elem? rest index ≡ Some page → asked page)
+    → (one : Run) → Goes (Some one) rest → asked one.page → asked (one.page + one.pages - 1) → (at : ℕ)
+    → get_elem? (runs_after (Some one) rest) at ≡ Some it → Bounds asked it
+bounds-all asked it [] _ one goes first last at found = bounds-one asked one at it (goes.0, goes.1, first, last) found
+bounds-all asked it (page ∷ rest) all one goes first last at found =
+    bounds-case asked one page rest (goes_on one page) at it refl goes first last (all 0 page refl) found
+      (bounds-all asked it rest (λ index. all (suc index)))
+
+-- ## Runs have no page in common
+
+apart-case : (least : ℕ) (one : Run) (page : ℕ) (rest : List ℕ) (is : Bool) → goes_on one page ≡ is
+    → Goes (Some one) (page ∷ rest) → least ≤ one.page
+    → ((now : Run) (from : ℕ) → Goes (Some now) rest → from ≤ now.page → Apart_from from (runs_after (Some now) rest))
+    → Apart_from least (cond is (runs_after (Some (longer one page)) rest) (one ∷ runs_after (Some (run page 1)) rest))
+apart-case least one page rest true is goes low next =
+    next (longer one page) least (goes-longer one page rest is goes) low
+apart-case least one page rest false is goes low next =
+    (low, next (run page 1) (one.page + one.pages) (goes-new page rest goes.3.1 goes.3.2) (past one page rest is goes))
+
+apart-all : (rest : List ℕ) (one : Run) (least : ℕ) → Goes (Some one) rest → least ≤ one.page
+    → Apart_from least (runs_after (Some one) rest)
+apart-all [] _ _ _ low = (low, tt)
+apart-all (page ∷ rest) one least goes low =
+    apart-case least one page rest (goes_on one page) refl goes low (apart-all rest)
+
+-- ## All of it
+
+covers : (pages : List ℕ) → Ordered pages → Covers pages (runs pages)
+covers [] _ = record {
+  has = λ _ _ never. absurd (grind only never);
+  bounds = λ _ _ never. absurd (grind only never);
+  apart = tt;
+}
+covers (page ∷ rest) (_, small, fine) =
+    let goes = goes-new page rest small fine in
+    let all = runs_after (Some (run page 1)) rest in
+    let first : Asked (page ∷ rest) page = (0, refl) in
+    record {
+      has = λ index it found. at-index index it found goes;
+      bounds = λ at one found.
+          bounds-all (Asked (page ∷ rest)) one rest (λ index it is. (suc index, is)) (run page 1) goes first
+            (subst (Asked (page ∷ rest)) (omega only) first) at found;
+      apart = apart-all rest (run page 1) 0 goes (omega only);
+    }
+  where
+    at-index : (index it : ℕ) → get_elem? (page ∷ rest) index ≡ Some it → Goes (Some (run page 1)) rest
+        → Somewhere (runs_after (Some (run page 1)) rest) it
+    at-index zero it found goes =
+        in-front (run page 1) it (runs_after (Some (run page 1)) rest) (grind only found, grind only found)
+          (front (run page 1) rest goes)
+    at-index (suc index) it found goes = has-all it rest (run page 1) goes index found
+
+pub runs-runs-returns-clause-covers : goal.runs-runs-returns-clause-covers-goal
+runs-runs-returns-clause-covers it =
+    let is : it.after-match-now.found ≡ runs it.args.pages.now =
+          grind (it.loop-page.invariant.0, it.next.ensures.value, it.in-None-next.is, it.after-match-now.branch,
+            append-nil it.loop-page.found) in
+    subst (Covers it.args.pages.now) (sym is) (covers it.args.pages.now (ordered 0 it.args.pages.now it.requires.order))

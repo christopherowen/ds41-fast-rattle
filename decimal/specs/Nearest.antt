@@ -1,0 +1,36 @@
+-- The bits of the float that is nearest to a fraction, in whole numbers only.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use ltb
+from std.Bool use cond
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- The least number above 0 is 2 ^ -`low`. `hidden` is 2 to the number of bits below the exponent, and `ones` is the
+-- exponent of infinity. The bits of a number without its sign, taken as an integer, are in the order of the numbers.
+mod _ (hidden low ones : ℕ) where
+  abbrev pub infinity : ℕ
+  infinity = ones * hidden
+
+  -- What bits stand for, in units of the least number above 0. For infinity it is what would come after the largest
+  -- number.
+  abbrev pub units : (bits : ℕ) → ℕ
+  units bits = cond (ltb bits hidden) bits ((hidden + bits % hidden) * 2 ^ (bits / hidden - 1))
+
+  -- `num / den` in the same units, times `den`.
+  abbrev pub scaled : (num : ℕ) → ℕ
+  scaled num = num * 2 ^ low
+
+  -- `num / den` isn't below the middle of `bits` and the number before. In the middle it goes with the even one.
+  abbrev pub Above : (num den bits : ℕ) → Type 0
+  Above _ _ zero = Unit {0}
+  Above num den (suc before) = (units before + units (suc before)) * den + suc before % 2 ≤ 2 * scaled num
+
+  -- It isn't above the middle of `bits` and the number after.
+  abbrev pub Below : (num den bits : ℕ) → Type 0
+  Below num den bits = 2 * scaled num + bits % 2 ≤ (units bits + units (suc bits)) * den
+
+  -- No float is nearer to `num / den`. Beyond the middle of the largest number and what would come next, it is
+  -- infinity.
+  abbrev pub IsNearest : (num den bits : ℕ) → Type 0
+  IsNearest num den bits = (bits ≤ infinity) × Above num den bits × ((bits ≡ infinity) ⊎ Below num den bits)

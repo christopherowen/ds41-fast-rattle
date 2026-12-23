@@ -20,7 +20,11 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `work.rs`, `pass.rs`, `slots.rs` | the work of a pass, what the GPU knows of its rows, and what each slot has |
 | `branches.rs` | what changes a slot beside its passes: starting over, going back, branches, and running a part again |
 | `layers/` | a layer; `layers/plan.rs` says which rows it works on, and `layers/mixes.rs` is the example for a port |
-| `engram.rs`, `engram/` | what layers 1 and 14 look up; `engram/store.rs` is a trait for where it comes from |
+| `layers/shared.rs`, `layers/ahead.rs` | layers whose rows the ranks share; what decode passes read into the cache ahead of time |
+| `layers/experts.rs`, `layers/experts/`, `packed.rs` | the experts, and matrices of theirs that are packed for decode passes |
+| `engram.rs`, `engram/` | what layers 1 and 14 look up; `engram/store.rs` is a trait for where it comes from, and `engram/disk.rs` reads it from the disks |
+| `long.rs`, `long/` | the lower layers of long prompts, whose rows go in two batches; `long/plan.rs` has their sizes |
+| `tiles.rs` | matrices that a kernel reads tile by tile, and their products |
 | `ring.rs` | what the ranks do together, as a trait |
 | `passes.rs`, `passes/prompt.rs`, `passes/decode.rs` | a pass from its tokens to the next ones, `Warm` and `Sample` |
 | `passes/graphs.rs` | the graphs of decode passes |
@@ -29,7 +33,7 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `passes/moves.rs` | how rows change places when the ranks share them in another way from a layer on |
 | `passes/pause.rs` | a chunk of a prompt that stops between two layers |
 | `faults.rs` | what kernels find wrong, and whose rows it was |
-| `layers/attention.rs`, `layers/experts.rs`, `drafter.rs` | only where they start |
+| `layers/attention.rs`, `drafter.rs` | only where they start |
 | `bin/traced.rs` | gives the mover the orders for all phases of `original.cu`, with the stand-ins of `tests/trace` |
 
 What isn't ported says so with `not_ported!`, and there the mover ends like after any other error. Only `bin/traced.rs`
@@ -85,11 +89,8 @@ program.mix_and_norm(
   kernel is launched.
 
 No two crates may have a kernel of the same name, or the mover can't be linked. `tests/trace/launchable.py` finds that
-too.
-
-A kernel that isn't ported yet gets a stand-in in `kernels/pending`, with the signature and the contract that the port
-will have. It stops the GPU. Add a file for your part of the mover. When the port is there, delete the stand-in and
-change the name of the crate at the launch.
+too. It only reads the source, and doesn't see kernels whose arguments come from a macro. `tests/trace/typed.py` does:
+it has the compiler check a launch of every kernel, those that the mover doesn't launch yet too.
 
 ## Checking a port without a GPU
 
@@ -249,17 +250,81 @@ of them make the same calls in the same order.
 - `begin(fours, first, beside)` starts a prompt's pass, before its tokens are embedded. A long prompt runs in two
   halves, and `first` is the length of the first one. `beside` allows the store to use the links between the hosts by
   itself until the rows are fetched.
-- `fetch(on, layer, fours, to)` waits for the rows and has the stream `on` write them to the GPU. Prompts fetch blocks
+- `fetch(on, layer, fours, to)` waits for the rows and has the stream of `on` write them to the GPU. Prompts fetch blocks
   of up to 2304 rows, first all of layer 1 and then all of layer 14. If each rank works on a quarter of the rows, it uses
-  only its own blocks, and yet all ranks fetch all. For a decode pass of up to 16 rows, `on` is another stream for
-  layer 14, which waits until the main one has written layer 1's rows. So the store may use the same memory for both.
+  only its own blocks, and yet all ranks fetch all. For a decode pass of up to 16 rows, `on` has another stream
+  for layer 14, which waits until the main one has written layer 1's rows. So the store may use the same memory for
+  both.
 - `end()` comes after the prompt's pass.
 
 A prompt's pass may stop between two layers, and decode passes run then: their `ahead` and `fetch` come between `begin`
 and `end`. An error of the store ends the mover, since the other ranks go on without knowing. ds41-fast also lets the
 store say that it has no rows, and leaves the Engram out then. Here a rank without a store can't run.
 
+`Disk` in `engram/disk.rs` is that store. The crate [mover-engram](../mover-engram) brings the rows, as bytes, into
+memory that the GPU can copy from. `Disk` has that memory, copies the rows to the GPU, and starts the kernel that makes
+numbers of them. It needs the ring's `Mesh`, since the ranks exchange rows over the same links. No binary makes a `Disk`
+yet: `main.rs` has no ring, so it has no store either. So `Disk` was compiled, and it never ran.
+
 In `bin/traced.rs` the ring's stand-in is the store too, with the lines of `hooks.hpp`.
+
+## Layers and experts
+
+`Layers::run` runs one layer. The plan says in which form, and each has its own order of kernels:
+
+| Form | Rows | The mixes | The experts |
+|---|---|---|---|
+| `Few` | decode passes, up to 192 | `Layers::run_few`: found on the stream `mhc`, and applied by the kernel that waits for the sums | `experts/few.rs` |
+| `Many` | prompts with fewer than 640 rows, and the last layers of the others | `Rows::start`, `go_on` and `balance`, or the `_wide` ones from 129 rows on, or if only some rows go on | `experts.rs` |
+| `Blocks` | prompts from 640 rows on; each rank has a quarter | `Layers::run_shared`, with the kernels of `long/mixes.rs` | `experts/shared.rs` |
+| `Fourths` | layers 20 to 36 of a prompt that is alone; each rank has every fourth row | the same | the same |
+| `Two` | the lower layers from 7,168 rows on | `long.rs` | `long/experts.rs` |
+
+- Between two layers `Rows::projected` or `Halves::goes_on` say what is done already for the next one. A graph of a
+  decode pass ends with `Rows::sum`, and the next one begins with `start_few`.
+- The kernels of the second step for up to 192 rows put their sums right into the ring's memory. `Sent` says how, and
+  the ring's part for it is `wait_for_parts` and `sum_and_mix`, or `sum_two_waves` and `sum_waves`.
+- With 4 to 32 rows both steps of the experts run at the same time (`Experts::both`). The first kernel of ds41-fast
+  tells the second one itself that it may start: it signals the event `ev_w1w3_pdl` in the middle. `cuda-core` has no
+  such launch. Here the stream records the event after the first kernel, and the second one waits longer.
+- Up to eight rows of a decode pass, attention finds its mixes itself, and has to record `Rows::mixed[0]` when they are
+  there. For more rows `Layers::run_few` calls `share_beside` before attention.
+- For rows that the ranks share, attention writes this rank's rows to `Rows::attended`, from its start on, as the
+  experts do in `Rows::made`. `layers::shared::places` says where everything else is.
+- `Packed::new` packs the shared experts' last matrix when the weights are loaded, and a kernel compares it with the
+  original. ds41-fast goes on with the plain matrix if packing saves less than 4%, if memory is short, or after any
+  error. The sums of such a rank would come from another kernel, so here each of these ends the mover.
+
+## Long prompts
+
+From 7,168 rows on the layers below 20 take the rows of a prompt in two batches (`Form::Two`). While the bytes of one
+are on their way to the other ranks, the GPU works on the other one. `Layers::run_two` in `long.rs` is the order of it,
+and each step of a batch is a function in `long/`:
+
+| Function | File | What |
+|---|---|---|
+| `split`, `start`, `go_on` | `long/mixes.rs` | the input of a layer; `go_on` also puts what both halves of the layer before made into the streams |
+| `keys` | `long/attention.rs` | the own keys, and on the second stream the last 128 of each rank |
+| `attend` | `long/attention.rs` | the queries, the compressed entries, all heads, and the way back to a row |
+| `halfway`, `pick` | `long/mixes.rs`, `long/experts.rs` | the input of the experts, which experts a row goes to, and the packets with both to all ranks |
+| `up` | `long/experts.rs` | sorts the pairs of rows and experts of both batches, and multiplies with the first two matrices |
+| `down` | `long/bands.rs` | the last matrix, some columns at a time; each band goes to the rank that has the row |
+| `end` | `long/mixes.rs` | after the last of these layers, the streams get what is still open |
+
+- Up to 8,192 rows both batches go through `down` in the same launches, and from there on one after the other.
+- `up` has three kernels: up to 11,999 rows, up to 14,335, and one with a block for each processor for more. The third
+  needs the scales of the experts in codes. A pack without them is refused, where ds41-fast takes another kernel without
+  a word.
+- The last sums of a layer are still on their way when the next one starts. Between two layers `Long::is_open` says so.
+  If a prompt stops there, `passes/pause.rs` keeps the rows that they belong to.
+- A pass with images can't go in two batches. `plan::in_one_batch` gives its layers another form.
+- `Experts::pairs` has the buffers of the sorted pairs. Prompts in one batch use the same ones.
+- The functions of `long/mixes.rs` take `Places`, and those of `long/bands.rs` take `Bands`, so rows in one batch use
+  them too.
+- The source layers 2, 8 and 14 make compressed entries of a batch and search among all of the slot, before the heads
+  run. `Attention::choose_batch` in `long/search.rs` makes the queries for the index, and finds in memory what was
+  chosen. Three things that it takes for this are missing, and come from package 1: `Attention::compress_batch`,
+  `Attention::search`, and products of more than 1,024 rows.
 
 ## What is settled
 
@@ -329,6 +394,7 @@ to do for it has the package's number:
   and of a half, whose earlier tokens are in another one. The same rows may be multiplied fewer times, with the same
   result. The lists for it are in pinned memory, and are made once for both layers.
 - Buffers for `-1` are filled once, and not first with zeros.
+- The keys of a batch have no room for queries. ds41-fast gathers these too if a switch says so.
 - Buffers aren't freed at the end. The process ends, and the driver takes them.
 - How a prompt runs follows from the work alone, which is the same on all ranks. So they don't ask each other for it
   before each prompt.
@@ -344,10 +410,9 @@ to do for it has the package's number:
 
 ## What is left
 
-Five packages, which can be worked on at the same time. Each has its own files here, in `kernels/pending/src` and in
-`tests/trace/same`. In shared files each only adds lines: orders in `bin/traced.rs`, a module in `lib.rs` and in
-`kernels/pending/src/lib.rs`, a crate in `kernels.rs`, and a buffer in `Rows`. "Lines" are those of the code that ran by
-default, of all that are code (`tests/trace/default_lines.txt`).
+Five packages, which can be worked on at the same time. Each has its own files here and in `tests/trace/same`. In
+shared files each only adds lines: orders in `bin/traced.rs`, a module in `lib.rs`, a crate in `kernels.rs`, and a
+buffer in `Rows`. "Lines" are those of the code that ran by default, of all that are code (`tests/trace/default_lines.txt`).
 
 | Package | Files here | From `src/runtime` | Lines |
 |---|---|---|---|
@@ -355,7 +420,7 @@ default, of all that are code (`tests/trace/default_lines.txt`).
 | 2 Experts and the layer | `layers/experts.rs`, `layers/experts/`, `layers/mod.rs`, `layers/mixes.rs` | `26_moe`, `27_layer_forward` | 880 of 1,660 |
 | 3 Passes and the head, which are there | `passes.rs`, `passes/`, `faults.rs` | `29_decode_forward`, `27b_prefill_slice`; `prewarm_prefill_cluster_agreed` of `22_init_lifecycle`; `sample_from_slot_last_hidden` of `35_slot_state` | 1,520 of 2,860 |
 | 4 Drafter | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
-| 5 Long prompts | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
+| 5 Long prompts, which are there but for what they need of 1 | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
 
 Package 3 is done but for what needs the others. Which graphs a decode pass captures and runs is compared, but not how
 much is in them, as long as launches are missing (`same/passes.py`). No order asks for logits or brings a grammar's mask
@@ -377,10 +442,12 @@ Notes for them:
   `Fourths`, where the ranks share them. `own` says where a rank has its rows. The upper layers of a prompt need fewer
   and fewer rows, and may only have to fill the window: then no row comes out. Start with `prefill_100`: it has no
   graph, and `Layers::run` is written for it.
-- 5 comes to `28_prefill_pingpong` last, because that calls what 1 and 2 make. It takes the layers of the form `Two`:
-  those below 20 in chunks from 7,168 rows on.
+- 5 takes the layers of the form `Two`: those below 20 in chunks from 7,168 rows on. It calls `compress_batch`
+  (`run_kv_source_write`) and `search` (`launch_prefill_mxf4_full_indexer`) in `layers/attention.rs` (1), and blocks of
+  other prompts need the same two.
 - cuBLASLt needs `unsafe`. Keep it in `products.rs`, with one safe function that takes `Read` and `Write` (1).
-  `multiply` in `engram.rs` needs it too, for more than 1024 rows: until then prompts from 4,097 rows on fail there.
+  `multiply` in `engram.rs` needs it too, for more than 1024 rows, and the one in `long/search.rs`: until then prompts
+  from 4,097 rows on fail there.
   `same/base.py` and `same/engram.py` leave its lines at the start out.
 - A pass calls the Engram so (3). Before the layers comes `Engram::begin`, which takes `Slots::fours`. A decode pass is
   cut before layers 1 and 14, and calls `Engram::bring` before each of its three graphs. `Engram::way` belongs to the
@@ -433,5 +500,5 @@ Notes for them:
   when the slot goes back.
 
 Beside `src/runtime`, and in none of the packages: the ring (`src/gpu_direct_ring.cpp`, 4,009 lines,
-`include/ds41_wormhole_roce.*`, 3,732, and the connections of `src/engine/06_cluster_mesh.cuh`), the Engram's store
-(`include/ds41_engram_*.hpp`, about 7,400), and images (`36`). The Rattle side of the pipes is also missing.
+`include/ds41_wormhole_roce.*`, 3,732, and the connections of `src/engine/06_cluster_mesh.cuh`), and images (`36`). The Rattle side of the pipes is
+also missing.
