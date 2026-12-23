@@ -289,4 +289,121 @@ def _(rng, lines=30000, blocks=80):
     b = dict(it=raw(rng, (lines + 1, 128))); return b, Call('p15o_discard_l2_range_kernel', blocks, 256, [At('it'), lines]), Call('drop_lines', blocks, 256, [Slice('it', lines), blocks])
 
 
+# ---------------------------------------------------------------- encode.rs
+def f32(it): return np.asarray(it, np.float32)
+KIND = {1: 0, 0: 1}  # what a pack calls f32 and bf16
+def speeds(): return f32(1 / 10000 ** (np.arange(32) / 32))
+def norms(rng, n, wide): return dict(weights=floats(rng, n, -2, 2) if wide else bf16(rng, n, -2, 2))
+def either(wide): return [Slice('weights'), Slice('weights', 0)] if wide else [Slice('weights', 0), Slice('weights')]
+
+
+def pooling(rng, rows, scores):
+    b = dict(values=floats(rng, (rows, 512)), scores=floats(rng, (rows, scores), -4, 3)); b['scores'][0, 0] = 90; b['scores'][1, 0] = -90
+    return b
+
+
+@test('pool_pairs', cases=[dict(first=0, pairs=3, scores=512), dict(first=1, pairs=2, scores=512), dict(first=0, pairs=2, scores=1), dict(first=1, pairs=2, scores=1)])
+def _(rng, first, pairs, scores):
+    b = pooling(rng, first + 2 * pairs, scores); b['pooled'] = junk(rng, (pairs, 512), np.uint16)
+    cuda = Call('rt_prefill_csa2_local_pool_2to1_off_kernel', (2, pairs), 256, ['values', 'scores', 'pooled', first, pairs, scores]) if first else \
+        Call('rt_prefill_csa2_local_pool_2to1_kernel', (2, pairs), 256, ['values', 'scores', 'pooled', pairs, scores])
+    return b, cuda, Call('pool_pairs', 2 * pairs, 256, [Slice('values'), Slice('scores'), Slice('pooled'), first * 512, 512, first * scores, scores, scores])
+
+
+@test('pool_pairs of two ranks', cases=[dict(scores=512), dict(scores=1)])
+def _(rng, scores):
+    row, before = blocks(512 + scores, 4) * 4, 356; step = before + 2 * row
+    b = dict(sent=floats(rng, (4, step), -4, 4), pooled=junk(rng, (2, 512), np.uint16))
+    return b, Call('rt_prefill_csa2_pool_straddle2_kernel', (2, 2), 256, ['sent', step * 4, before * 4, 'pooled', scores]), \
+        Call('pool_pairs', 4, 256, [Slice('sent'), Slice('sent'), Slice('pooled'), before, step, before + 512, step, scores])
+
+
+@test('pack_row', cases=[dict(scores=s, row=r) for s in (1, 512) for r in (-1, 2)])
+def _(rng, scores, row):
+    b = dict(values=floats(rng, (3, 512)), scores=floats(rng, (3, scores)), row=floats(rng, 512 + scores)); grid = blocks(512 + scores)
+    return b, Call('rt_prefill_csa2_pack_raw_row_kernel', grid, 256, ['values', 'scores', 'row', row, scores]), Call('pack_row', grid, 256, [Slice('values'), Slice('scores'), Slice('row'), row, scores])
+
+
+@test('keep_row', cases=[dict(scores=1), dict(scores=512)])
+def _(rng, scores, slot=1, source=2):
+    b = dict(row=floats(rng, 512 + scores), values=floats(rng, (9, 512)), scores=floats(rng, (9, 512)), positions=i32(*range(9))); at = slot * 3 + source
+    return b, Call('rt_prefill_csa2_save_trailer_carry_kernel', 2, 256, ['row', 'values', 'scores', 'positions', slot, source, scores, 4321]), \
+        Call('keep_row', 2, 256, [Slice('row'), Slice('values', 512, at * 2048), Slice('scores', scores, at * 2048), Slice('positions', 1, at * 4), 4321])
+
+
+@test('place_edges', cases=[dict(rank=r) for r in range(4)])
+def _(rng, rank, rows=560, stride=140):
+    edge = 128 * 33; b = dict(edges=quads(rng, (4, edge)), window=quads(rng, (rows, 33))); grid = blocks(edge * ((rank > 0) + (rank < 3)))
+    before = Slice('window', edge if rank else 0, (rank * stride - 128) * 528 if rank else 0); last = Slice('window', edge if rank < 3 else 0, (rows - 128) * 528)
+    return b, Call('rt_swa_boundary_scatter_mxfp8_kernel', grid, 256, ['edges', 'window', rank, rows, stride]), Call('place_edges', grid, 256, [Slice('edges'), before, last, rank])
+
+
+@test('unpack_rows of the window', cases=SPANS, flips=12)
+def _(rng, offset, rows):
+    stride = blocks(rows, 4) + 1; b = dict(packed=quads(rng, (4 * stride, 33)), values=quads(rng, (rows, 33)))
+    return b, Call('rt_cyclic4_unpack_kv_mxfp8_kernel', 2, 256, ['packed', 'values', offset, rows, stride]), Call('unpack_rows', blocks(rows * 33), 256, [Slice('packed'), Slice('values'), offset, stride, 33])
+
+
+@test('turns', cases=[dict(copies=1), dict(copies=4)])
+def _(rng, copies, rows=11):
+    b = dict(positions=rng.integers(0, 1 << 20, rows, np.int32), speeds=speeds(), table=u32(rng, (rows, 64 * 128)).view(np.uint64)); b['positions'][0] = 0
+    return b, Call('rt_prefill_cqsp64_inv_rope_table_kernel', 2, 256, ['positions', 'speeds', 'table', rows, copies]), Call('turns', 2, 256, [Slice('positions'), Slice('speeds'), *whole(b, ['table']), copies])
+
+
+@test('norm_and_pack', cases=[dict(wide=0), dict(wide=1)])
+def _(rng, wide, rows=5):
+    b = dict(x=bf16(rng, (rows, 512)), **norms(rng, 512, wide), positions=rng.integers(0, 1 << 20, rows, np.int32), speeds=speeds(), packed=quads(rng, (rows, 33)))
+    b['x'][1] = 0; b['x'][2, :64] = bf16(rng, 64, -40, -30); b['positions'][0] = 0
+    return b, Call('rt_kv_win_norm_rope_mxfp8_emit_kernel', rows + 1, 256, ['x', 'weights', KIND[wide], 'positions', 'speeds', 'packed', None, rows, 1e-6]), \
+        Call('norm_and_pack', rows + 1, 256, [Slice('x'), *either(wide), Slice('positions'), Slice('speeds'), Slice('packed', rows * 33), rows, 1e-6])
+
+
+@test('commit_window', cases=[dict(rows=5), dict(rows=140)])
+def _(rng, rows, layer=1, layers=3):
+    count = min(rows, 128); n = 3 * layers * 128
+    b = dict(packed=np.concatenate([fp8(rng, (rows, 512)), scales(rng, (rows, 16))], 1), slots=np.full(rows, 2, np.int32), positions=i32(*range(1000, 1000 + rows)), ring=quads(rng, (n, 64)))
+    b['packed'][-1, 512:515] = 0, 255, 254; b['slots'][-3:] = 0
+    return b, Call('rt_prefill_kv_win_ring_commit_mxfp8_contig_kernel', (1, count), 32, ['packed', 'slots', 'positions', 'ring', rows, layer, layers]), \
+        Call('commit_window', count, 32, [Slice('packed'), Slice('slots'), Slice('positions'), Slice('ring', n * 64), rows, layer, layers])
+
+
+@test('pack_entries', cases=[dict(wide=0, count=11), dict(wide=1, count=3)])
+def _(rng, wide, count, first=70):
+    b = dict(pooled=bf16(rng, (count, 512)), matrix=bf16(rng, (128, 512)), **norms(rng, 128, wide), speeds=speeds(), entries=junk(rng, (count, 356), np.uint8))
+    b['pooled'][1, :256] = 0; b['pooled'][2] = bf16(rng, 512, -30, -9)
+    return b, Call('rt_prefill_csa2_pack_356b_local_kernel', blocks(count, 8), 128, ['pooled', 'matrix', 'weights', KIND[wide], 'speeds', 'entries', count, first, 1e-6, 2]), \
+        Call('pack_entries', blocks(count, 8), 128, [Slice('pooled'), Slice('matrix'), *either(wide), Slice('speeds'), Slice('entries', count * 356), count, first, 1e-6])
+
+
+def entries(rng, n):
+    it = junk(rng, (n, 356), np.uint8); it[:, 256:288] = fp8(rng, (n, 32)); it[:, 352:] = scales(rng, (n, 4)); it[0, 352:354] = 0, 255
+    return it
+
+
+POOLS = [dict(empty=()), dict(empty=('codes', 'keys')), dict(empty=('values', 'packed'))]
+
+
+def place(rng, sent, empty, count, first, slots=2, most=3, pages=20):
+    slot, source = 1, 2; row = (slot * 4 + source) * most; table = np.full((slots * 4, most), -1, np.int32); table[slot * 4 + source] = 7, 3, 11
+    b = dict(sent=sent, pages=table, values=junk(rng, (pages, 64, 512), np.uint16), codes=junk(rng, (pages, 64, 288), np.uint8), keys=junk(rng, (pages, 64, 128), np.uint16), packed=junk(rng, (pages, 4352), np.uint8))
+    c = lambda k: None if k in empty else k
+    r = lambda k, size: Slice(k, 0 if k in empty else b[k].nbytes // size)
+    return b, slot, source, row, most, [c(k) for k in ('values', 'codes', 'keys', 'packed')], [Slice('sent'), Slice('pages'), r('values', 4), r('codes', 8), r('codes', 1), r('keys', 4), r('packed', 1), row]
+
+
+@test('place_entries', cases=POOLS, flips=12)
+def _(rng, empty, count=13, first=58):
+    b, slot, source, row, most, c, r = place(rng, entries(rng, count), empty, count, first)
+    return b, Call('rt_prefill_csa2_scatter_356b_to_pools_kernel', 2, 256, ['sent', 'pages', *c, slot, source, first, count, most]), \
+        Call('place_entries', 2, 256, [*r, 0, i32(count, 0, 0, 0).tobytes(), i32(first, 0, 0, 0).tobytes()])
+
+
+@test('place_entries of four ranks', cases=POOLS, flips=12)
+def _(rng, empty, counts=(3, 2, 4, 3), first=58):
+    stride = 5 * 356 + 64; sent = np.concatenate([np.concatenate([entries(rng, 5).ravel(), junk(rng, 64, np.uint8)]) for _ in counts]); firsts = [0, 4, 7, 12]; count = sum(counts)
+    b, slot, source, row, most, c, r = place(rng, sent, empty, count, first)
+    return b, Call('rt_prefill_csa2_scatter_356b_any_m_kernel', 2, 256, ['sent', 'pages', *c, slot, source, first, most, stride, *counts, *firsts]), \
+        Call('place_entries', 2, 256, [*r, stride // 4, i32(*counts).tobytes(), i32(*(first + it for it in firsts)).tobytes()])
+
+
 if __name__ == '__main__': main('prefill')

@@ -3,6 +3,8 @@
 //! This program only builds the kernels. `tests/ptx/prefill.py` compares them with those of ds41-fast.
 
 mod cyclic;
+mod encode;
+mod prim;
 mod routes;
 mod state;
 
