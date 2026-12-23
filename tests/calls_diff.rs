@@ -1,11 +1,11 @@
-// Compares `calls` with the code that it replaces, by way of the program `calls_run`. DS41 is a checkout of ds41-fast at
-// the commit in upstreams.json. In an empty folder:
+// Compares `calls` with the code that it replaces, by way of the program `calls_run`. DS41 is a checkout of ds41-fast
+// at the commit in upstreams.json. In an empty folder:
 //   ln -s $DS41/front/src original && cp $RATTLE/tests/calls_diff.rs .
 //   rustc --edition 2021 -O calls_diff.rs && ./calls_diff COUNT SEED ./calls_run
 //
 // Both read the same answers in the same pieces. After each piece the original has sent the same, except that it tells
-// that a broken call is over only at the marker after it. In the end both have sent the same, and the whole answers have
-// the same in them.
+// that a broken call is over only at the marker after it. In the end both have sent the same, and the whole answers
+// have the same in them.
 use std::io::Write;
 use std::process::{Command, Stdio};
 

@@ -95,5 +95,6 @@ responses-push_items = record {
 
 abbrev pub seen-impl-Seen-see {𝓁} : given.seen-impl-Seen-see-given {𝓁, _}
 seen-impl-Seen-see = record {
-  loop-event = λ now. specs.seen_all now.args.self.old now.args.events.now ≡ specs.seen_all now.self.old now.event-iterator;
+  loop-event = λ now.
+      specs.seen_all now.args.self.old now.args.events.now ≡ specs.seen_all now.self.old now.event-iterator;
 }

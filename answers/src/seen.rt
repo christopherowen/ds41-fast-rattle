@@ -27,7 +27,8 @@ impl Seen {
         Seen { calls: false, broken: false }
     }
 
-    /// Looks at the events of a step. `fits`: after each step, this is what the whole answer would say if it ended there.
+    /// Looks at the events of a step. `fits`: after each step, this is what the whole answer would say if it ended
+    /// there.
     #[total]
     pub fn see(&mut self, events: &[Event])
         ensures then { self.new ≡ seen_all self.old events.now }

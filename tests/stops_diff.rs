@@ -1,15 +1,15 @@
-// Compares `stops` with the code that it replaces, by way of the program `stops_run`. DS41 is a checkout of ds41-fast at
-// the commit in upstreams.json. In an empty folder:
+// Compares `stops` with the code that it replaces, by way of the program `stops_run`. DS41 is a checkout of ds41-fast
+// at the commit in upstreams.json. In an empty folder:
 //   ln -s $DS41/front/src original && cp $RATTLE/tests/stops_diff.rs .
 //   for part in 'struct GenerationResult' 'fn accumulate_step_tokens' 'struct ReasoningTokens' 'impl ReasoningTokens' \
 //     'fn decode_step_with_stop_filter' 'fn run_stream_to_completion_with_stops_and_pending'; do
 //     sed -n "/^$part/,/^}/p" original/main.rs; done > parts.rs
 //   rustc --edition 2021 -O stops_diff.rs && ./stops_diff COUNT SEED ./stops_run
 //
-// The functions of main.rs run as they are, with a tokenizer and an engine that play a list of tokens. Both get the same
-// steps. After each step both have sent the same text, and in the end they have the same counts and the same reason. If two
-// stop sequences begin at the same place, the original names one that depends on how the text was cut, and `stops` always
-// the shorter one. That is counted apart.
+// The functions of main.rs run as they are, with a tokenizer and an engine that play a list of tokens. Both get the
+// same steps. After each step both have sent the same text, and in the end they have the same counts and the same
+// reason. If two stop sequences begin at the same place, the original names one that depends on how the text was cut,
+// and `stops` always the shorter one. That is counted apart.
 #![allow(dead_code, unused_variables, clippy::all)]
 use std::io::Write;
 use std::process::{Command, Stdio};

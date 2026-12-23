@@ -1,8 +1,9 @@
 //! Writes answers in all formats, for a comparison with the server's Rust.
 //!
-//! The input is words of four bytes, the lowest first. A number of 64 bits has its lower word first, and a text is its count of
-//! characters or bytes and then those. In the input, a character of a control token has 2^31 added. `answer` has the order.
-//! The output is a row of texts, each with its count of bytes before it. The first of an answer is a number.
+//! The input is words of four bytes, the lowest first. A number of 64 bits has its lower word first, and a text is its
+//! count of characters or bytes and then those. In the input, a character of a control token has 2^31 added. `answer`
+//! has the order. The output is a row of texts, each with its count of bytes before it. The first of an answer is a
+//! number.
 
 #![targets("x86_64-linux")]
 
@@ -262,7 +263,8 @@ fn respond(
     if response.sequence < MANY {
         response.close(&mut out, last);
     }
-    let counts = Some(Counts { prompt: counts.prompt, cached: counts.cached, written: counts.written, thought: counts.thought });
+    let counts =
+        Some(Counts { prompt: counts.prompt, cached: counts.cached, written: counts.written, thought: counts.thought });
     response.finish(&mut out, envelope, &end, envelope.created, &counts);
     put_bytes(output, out.as_slice());
     let mut body = Vec::new();

@@ -344,7 +344,9 @@ impl State {
         match self.place {
             Place::InThought | Place::InText | Place::InCalls => {}
             Place::AtCall | Place::InName => out.push(Event::Nameless),
-            Place::InCall | Place::AtTag | Place::InKey | Place::AtKind | Place::InValue => out.push(Event::Ended(false)),
+            Place::InCall | Place::AtTag | Place::InKey | Place::AtKind | Place::InValue => {
+                out.push(Event::Ended(false))
+            }
         }
     }
 

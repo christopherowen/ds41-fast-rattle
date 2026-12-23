@@ -222,7 +222,8 @@ all-read false calls are = written-read (state_for false true) calls refl are
 
 -- ## What the events give
 
-value-kept : (answer : Answer) (call : Call) (name : List ℕ) (is_text : Bool) (before value : List ℕ) (rest : List Event)
+value-kept : (answer : Answer) (call : Call) (name : List ℕ) (is_text : Bool) (before value : List ℕ)
+    (rest : List Event)
     → gather_all answer (record { call = call; param = record { name = name; is_text = is_text; value = before } })
         (parts value ++ rest)
       ≡ gather_all answer

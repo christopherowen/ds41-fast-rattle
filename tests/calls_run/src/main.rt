@@ -3,8 +3,8 @@
 //! The input and the output are words of four bytes, the lowest first. A text is its count of characters and then the
 //! characters. In the input, a character of a control token has 2^31 added.
 //!
-//! An answer in the input is 0 or 1 for `thinks`, 0 or 1 for `tools`, a count, and that many pieces of text. The output has
-//! for each piece, and for the end, the count of its events and the events, and then what the whole answer has.
+//! An answer in the input is 0 or 1 for `thinks`, 0 or 1 for `tools`, a count, and that many pieces of text. The output
+//! has for each piece, and for the end, the count of its events and the events, and then what the whole answer has.
 
 #![targets("x86_64-linux")]
 
