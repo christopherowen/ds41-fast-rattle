@@ -11,7 +11,6 @@ use crate::kernels::On;
 use crate::layers::Rows;
 use crate::memory::Buffer;
 use crate::model::{EXPERTS, HIDDEN, INNER, SCALED};
-use crate::not_ported;
 use crate::weights::Layer;
 
 /// How many experts a row has. `kTopK`.
@@ -27,6 +26,8 @@ const IDS: usize = (HIDDEN + HIDDEN / SCALED) / 4;
 const COUNT_FOR: usize = IDS + PICKED;
 /// The processors of the GPU. Kernels that take their work from a list have a block for each.
 pub const PROCESSORS: usize = 48;
+/// From so many rows on, some threads of a block only load tiles for the others. `kW1W3P24dWsMinMAuto`.
+const FED: usize = 12000;
 /// From so many rows on, there is enough to do for each expert to have the next tiles on their way meanwhile.
 const PIPED: usize = 14336;
 /// Up to so many rows, a turn is for 64 columns, and else for 256. `kPrefillMoeP13cMaxM`.
@@ -278,42 +279,54 @@ impl Long {
     }
 
     /// The experts' first two matrices, with a block for each task. The list only gets as long as the kernel before
-    /// says, so there are as many blocks as could be needed. `rt_prefill_moe_w1w3_p24d_384t_kernel`.
+    /// says, so there are as many blocks as could be needed. `rt_prefill_moe_w1w3_p24d_384t_kernel` and
+    /// `rt_prefill_moe_w1w3_p24d_ws_kernel`.
     fn up_tiled(&self, on: On<'_>, pairs: &mut Pairs, layer: &Layer, [a, b]: &[Batch; 2]) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let (program, experts, all) = (&kernels.prefill.up_96, &layer.forward.experts, b.rows.end * PICKED);
+        let (experts, all) = (&layer.forward.experts, b.rows.end * PICKED);
         let columns = INNER / TASK[1];
         // Each expert may have a tile that isn't full. Two tiles are never of fewer than 97 rows together, unless one
         // of them is all that an expert has.
         let blocks = ((all.div_ceil(TASK[0]) + EXPERTS) * columns).min(2 * all / (TASK[0] + 1) * columns);
         check!(blocks <= TASKS, "{blocks} tasks of up to {TASKS}");
-        program.up_96(
-            stream,
-            &*kernels.one_sharing(blocks, 384, 79616, |shape| program.prepare_up_96(shape))?,
-            &*stream.read(&self.packets[0], ..a.rows.len() * PACKET)?.of()?,
-            &*stream.read(&self.packets[1], ..b.rows.len() * PACKET)?.of()?,
-            &*stream.nothing()?,
-            &*stream.nothing()?,
-            &*stream.nothing()?,
-            [a.rows.end as u32, u32::MAX, u32::MAX],
-            (PACKET / 16) as u32,
-            &*stream.read(&pairs.rows, ..all)?,
-            &*stream.read(&pairs.weights, ..all)?.of()?,
-            &*stream.read(&pairs.starts, ..)?.of()?,
-            &*stream.read(&pairs.active, ..)?,
-            &*stream.tiles(&experts.w1.tiles, ..)?,
-            &*stream.places(&experts.w1.scales)?,
-            &*stream.places(&experts.w1.rows)?,
-            &*stream.tiles(&experts.w3.tiles, ..)?,
-            &*stream.places(&experts.w3.scales)?,
-            &*stream.places(&experts.w3.rows)?,
-            false,
-            &mut *stream.write(&mut pairs.codes, ..all * INNER)?.of()?,
-            &mut *stream.write(&mut pairs.scales, ..all * INNER / SCALED)?,
-            INNER as u32,
-            &*stream.read(&pairs.tasks, ..)?.of()?,
-            &*stream.read(&pairs.count, ..)?,
-        )?;
+        macro_rules! up {
+            ($launch:ident, $prepare:ident, $threads:literal, $shared:literal $(, $more:expr)?) => {{
+                let program = &kernels.prefill.$launch;
+                program.$launch(
+                    stream,
+                    &*kernels.one_sharing(blocks, $threads, $shared, |shape| program.$prepare(shape))?,
+                    &*stream.read(&self.packets[0], ..a.rows.len() * PACKET)?.of()?,
+                    &*stream.read(&self.packets[1], ..b.rows.len() * PACKET)?.of()?,
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    [a.rows.end as u32, u32::MAX, u32::MAX],
+                    (PACKET / 16) as u32,
+                    &*stream.read(&pairs.rows, ..all)?,
+                    &*stream.read(&pairs.weights, ..all)?.of()?,
+                    &*stream.read(&pairs.starts, ..)?.of()?,
+                    &*stream.read(&pairs.active, ..)?,
+                    &*stream.tiles(&experts.w1.tiles, ..)?,
+                    &*stream.places(&experts.w1.scales)?,
+                    &*stream.places(&experts.w1.rows)?,
+                    &*stream.tiles(&experts.w3.tiles, ..)?,
+                    &*stream.places(&experts.w3.scales)?,
+                    &*stream.places(&experts.w3.rows)?,
+                    false,
+                    &mut *stream.write(&mut pairs.codes, ..all * INNER)?.of()?,
+                    &mut *stream.write(&mut pairs.scales, ..all * INNER / SCALED)?,
+                    INNER as u32,
+                    &*stream.read(&pairs.tasks, ..)?.of()?,
+                    &*stream.read(&pairs.count, ..)?,
+                    $($more,)?
+                )?
+            }};
+        }
+        if b.rows.end < FED {
+            up!(up_96, prepare_up_96, 384, 79616);
+        } else {
+            up!(up_team, prepare_up_team, 512, 90368, false);
+        }
         Ok(())
     }
 
@@ -328,8 +341,34 @@ impl Long {
         let Some(maps) = &experts.narrow_tiles else {
             return Err(crate::error::Error::new("passes of 14336 rows need a pack with coded scales of the experts"));
         };
-        // The kernel takes the tables of `w1.weights` and `w3.weights` in bytes, and they are in words of 16 bytes.
-        let _ = (kernels, program, maps, a, all);
-        not_ported!("the first step of the experts with a block for each processor")
+        let ([tasks], [next]) = stream.parts(&mut pairs.tasks, [0..last], [last..last + 1])?;
+        program.up_by_sm(
+            stream,
+            &*kernels.one_sharing(PROCESSORS, 512, 94720, |shape| program.prepare_up_by_sm(shape))?,
+            &*stream.tiles(maps, ..EXPERTS)?,
+            &*stream.tiles(maps, EXPERTS..)?,
+            &*stream.read(&self.packets[0], ..a.rows.len() * PACKET)?.of()?,
+            &*stream.read(&self.packets[1], ..b.rows.len() * PACKET)?.of()?,
+            &*stream.nothing()?,
+            &*stream.nothing()?,
+            [a.rows.end as u32, u32::MAX, u32::MAX],
+            (PACKET / 16) as u32,
+            &*stream.read(&pairs.rows, ..all)?,
+            &*stream.read(&pairs.weights, ..all)?.of()?,
+            &*stream.read(&pairs.starts, ..)?,
+            &*stream.read(&pairs.active, ..)?,
+            &*stream.places(&experts.w1.weights)?,
+            &*stream.places(&experts.w3.weights)?,
+            &*stream.places(&experts.w1.scales)?,
+            &*stream.places(&experts.w1.rows)?,
+            &*stream.places(&experts.w3.scales)?,
+            &*stream.places(&experts.w3.rows)?,
+            &mut *stream.write(&mut pairs.codes, ..all * INNER)?.of()?,
+            &mut *stream.write(&mut pairs.scales, ..all * INNER / SCALED)?,
+            &*tasks.of()?,
+            &*stream.read(&pairs.count, ..)?,
+            &*next.shared()?,
+        )?;
+        Ok(())
     }
 }

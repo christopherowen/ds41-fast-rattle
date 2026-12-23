@@ -249,8 +249,8 @@ of them make the same calls in the same order.
   halves, and `first` is the length of the first one. `beside` allows the store to use the links between the hosts by
   itself until the rows are fetched.
 - `fetch(on, layer, fours, to)` waits for the rows and has the stream `on` write them to the GPU. Prompts fetch blocks
-  of up to 2304 rows, first all of layer 1 and then all of layer 14. If each rank works on a quarter of the rows, it uses
-  only its own blocks, and yet all ranks fetch all. For a decode pass of up to 16 rows, `on` is another stream for
+  of up to 2304 rows, first all of layer 1 and then all of layer 14. If each rank works on a quarter of the rows, it
+  uses only its own blocks, and yet all ranks fetch all. For a decode pass of up to 16 rows, `on` is another stream for
   layer 14, which waits until the main one has written layer 1's rows. So the store may use the same memory for both.
 - `end()` comes after the prompt's pass.
 
@@ -303,8 +303,9 @@ and each step of a batch is a function in `long/`:
 | `down` | `long/bands.rs` | the last matrix, some columns at a time; each band goes to the rank that has the row |
 | `end` | `long/mixes.rs` | after the last of these layers, the streams get what is still open |
 
-- Up to 8,192 rows both batches go through `down` in the same launches, and from there on one after the other. From
-  14,336 rows on `up` runs a kernel with a block for each processor. It needs the scales of the experts in codes. A pack
+- Up to 8,192 rows both batches go through `down` in the same launches, and from there on one after the other.
+- `up` has three kernels: up to 11,999 rows, up to 14,335, and one with a block for each processor for more. No prompt of
+  the default trace has a pass of 12,000 to 14,335 rows. The third needs the scales of the experts in codes. A pack
   without them is refused, where ds41-fast takes another kernel without a word.
 - The last sums of a layer are still on their way when the next one starts. Between two layers `Long::is_open` says so.
   If a prompt stops there, `passes/pause.rs` keeps the rows that they belong to.
@@ -312,8 +313,10 @@ and each step of a batch is a function in `long/`:
 - `Experts::pairs` has the buffers of the sorted pairs. Prompts in one batch use the same ones.
 - The functions of `long/mixes.rs` take `Places`, and those of `long/bands.rs` take `Bands`, so rows in one batch use
   them too.
-- `Attention::compress_batch` and `Attention::choose_batch` are where the source layers 2, 8 and 14 make their entries
-  and search among them.
+- The source layers 2, 8 and 14 make compressed entries of a batch and search among all of the slot, before the heads
+  run. `Attention::choose_batch` in `long/search.rs` makes the queries for the index, and finds in memory what was
+  chosen. Three things that it takes for this are missing, and come from package 1: `Attention::compress_batch`,
+  `Attention::search`, and products of more than 1,024 rows.
 
 ## What is settled
 
@@ -416,7 +419,7 @@ default, of all that are code (`tests/trace/default_lines.txt`).
 | 2 Experts and the layer | `layers/experts.rs`, `layers/experts/`, `layers/mod.rs`, `layers/mixes.rs` | `26_moe`, `27_layer_forward` | 880 of 1,660 |
 | 3 Passes and the head, which are there | `passes.rs`, `passes/`, `faults.rs` | `29_decode_forward`, `27b_prefill_slice`; `prewarm_prefill_cluster_agreed` of `22_init_lifecycle`; `sample_from_slot_last_hidden` of `35_slot_state` | 1,520 of 2,860 |
 | 4 Drafter, which is there | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
-| 5 Long prompts | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
+| 5 Long prompts, which is here but for what it needs of 1 and 3 | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
 
 Package 3 is done but for what needs the others. Which graphs a decode pass captures and runs is compared, but not how
 much is in them, as long as launches are missing (`same/passes.py`). No order asks for logits or brings a grammar's mask
@@ -442,10 +445,13 @@ Notes for them:
   `Fourths`, where the ranks share them. `own` says where a rank has its rows. The upper layers of a prompt need fewer
   and fewer rows, and may only have to fill the window: then no row comes out. Start with `prefill_100`: it has no
   graph, and `Layers::run` is written for it.
-- 5 comes to `28_prefill_pingpong` last, because that calls what 1 and 2 make. It takes the layers of the form `Two`:
-  those below 20 in chunks from 7,168 rows on.
+- 5 takes the layers of the form `Two`: those below 20 in chunks from 7,168 rows on. It calls `compress_batch`
+  (`run_kv_source_write`) and `search` (`launch_prefill_mxf4_full_indexer`) in `layers/attention.rs` (1), and blocks of
+  other prompts need the same two. A prompt that stops between two of these layers
+  has to keep its rows, and `passes/prompt.rs` refuses it until then (3).
 - cuBLASLt needs `unsafe`. Keep it in `products.rs`, with one safe function that takes `Read` and `Write` (1).
-  `multiply` in `engram.rs` needs it too, for more than 1024 rows: until then prompts from 4,097 rows on fail there.
+  `multiply` in `engram.rs` needs it too, for more than 1024 rows, and the one in `long/search.rs`: until then prompts
+  from 4,097 rows on fail there.
   `same/base.py` and `same/engram.py` leave its lines at the start out.
 - A pass calls the Engram so (3). Before the layers comes `Engram::begin`, which takes `Slots::fours`. A decode pass is
   cut before layers 1 and 14, and calls `Engram::bring` before each of its three graphs. `Engram::way` belongs to the

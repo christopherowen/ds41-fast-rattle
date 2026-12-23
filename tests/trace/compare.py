@@ -10,7 +10,7 @@ compared, and the others are counted.
 A buffer without a name in the trace of ds41-fast (`device12`), or a graph, is the one that stands in its place here, as
 long as it is the same one each time.
 """
-import collections, glob, importlib.util, itertools, os, re, sys
+import collections, glob, importlib.util, itertools, os, re, sys, traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -198,7 +198,11 @@ def main():
         captured, launch = found
         rule = rules.launches.get(launch.name)
         if rule:
-            name, arguments = rule(launch)
+            try: name, arguments = rule(launch)
+            except (AssertionError, KeyError, ValueError) as e:
+                # Nothing here looks like this, so the line differs, and all others are still compared.
+                at = traceback.extract_tb(e.__traceback__)[-1]
+                return f'{line} but {os.path.basename(at.filename)}:{at.lineno} is not for it', False
             arguments = [str(a) for a in arguments]
         else:
             loose[launch.name] += 1

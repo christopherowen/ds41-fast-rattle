@@ -14,6 +14,7 @@ use crate::kernels::On;
 use crate::long::Long;
 use crate::memory::Buffer;
 use crate::model::{HIDDEN, RANKS};
+use crate::not_ported;
 use crate::pass::Pass;
 use crate::slots::Slots;
 use crate::weights::{Layer, Weights};
@@ -220,9 +221,15 @@ impl Layers {
         if half.starts {
             rows.start_few(on, &layer.attention_mix, count)?;
         }
-        // Up to eight rows, the ranks share the mixes too, and send their parts together with those of the queries.
         if count > SHARES_MIXES {
             rows.share_beside(on, &layer.attention_mix, Half::Attention, count)?;
+        } else {
+            // For `layers/attention.rs`: up to eight rows, the ranks share the mixes too, and send their parts together
+            // with those of the queries. That takes the place of these lines.
+            not_ported!("the mixes of attention, of which each rank makes a part")?;
+            on.stream.record(&rows.fork)?;
+            on.side.mhc.wait_for(&rows.fork)?;
+            on.side.mhc.record(&rows.mixed[Half::Attention as usize])?;
         }
         let sent = self.attention.run_few(on, half, weights, slots, pass, rows)?;
         ahead::before_forward(on, layer, count)?;

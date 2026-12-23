@@ -13,6 +13,9 @@ rows_of, pairs_of = {}, {}
 same.name('d_o_mid_local', 'd_q_local', 16388 * 32768)
 same.name('d_qr', 'd_q_local', 16388 * 36864)
 same.name('d_kv_win_cur', 'd_q_local', 16388 * 39424)
+same.name('d_flash_split_o', 'd_q_local', 16388 * 40448)
+same.name('d_iq_packed', 'd_q_local', 16388 * 48640)
+same.name('d_iw', 'd_q_local', 16388 * 50816)
 same.name('d_moe_pair_out', 'd_q_local')
 # `hooks.hpp` makes it before any phase, and it has no name but this one then.
 same.name('ring_state1054', 'ring_state')
@@ -20,9 +23,10 @@ same.name('ring_state1054', 'ring_state')
 for layer in range(48):
     same.name(f'layers.{layer}.ffn.experts.w3_pipe_tiles', f'layers.{layer}.ffn.experts.w1_pipe_tiles', 384 * 128)
 
-# The lower layers of long prompts. What the source layers do to compress their keys, and to search among the entries,
-# is missing. It has events of its own. From layer 20 on there are others that use the same events.
-same.covers(LONG, r'^(?!.*\b(indexer|compressor)\.)launch .*\blayers\.1?\d\.|^(record|wait) (pp_ev_[ab]_|sp_w2_)|'
+# The lower layers of long prompts. What the source layers do to compress their keys is missing, and so is the search
+# among the entries itself, but not what is around it. From layer 20 on there are others that use the same events.
+same.covers(LONG, r'^(?!.*\b(indexer\.w?k|compressor)\b)launch .*\blayers\.1?\d\.|^(record|wait) (pp_ev_[ab]_|sp_w2_)|'
+            r'^launch (rt_prefill_rope_tail64|lctx_(pack_iq|scale_index|resolve_topk))|'
             r'^ring w2_|\bd_pp_|^fill-async d_p16a_work_items\+196600 |^launch rt_(prefill_cqsp64_inv_rope|'
             r'moe_build_tiles_seq|moe_pack_csr_scan_ab)|^launch rt_mhc_post_update_skip.*, 0, [1-9]\d*\) on',
             until=r'\blayers\.20\.hc_')
@@ -141,9 +145,43 @@ def norm_and_pack(l):
 @same.launch('rt_swa_boundary_scatter_mxfp8_kernel')
 def place_edges(l):
     edges, all, rank, rows, stride = l.arguments
-    assert rank == '0'
     rows_of[all] = int(rows)
-    return 'place_edges', [edges, 4 * 128 * 33, *no, at(all, (int(rows) - 128) * 528), 128 * 33, rank]
+    # Those before the own rows, and those at the end of the batch, if the rank doesn't have them itself.
+    before, end = int(rank) * int(stride), int(rows)
+    edge = lambda last: [at(all, (last - 128) * 528), 128 * 33]
+    return 'place_edges', [edges, 4 * 128 * 33, *(no if rank == '0' else edge(before)),
+                           *(no if rank == '3' else edge(end)), rank]
+
+@same.launch('rt_prefill_rope_tail64_bf16_kernel')
+def turn_heads(l):
+    x, positions, speeds, rows, heads, width, back = l.arguments
+    assert back == '0'
+    m = int(rows)
+    return 'turn_heads', [x, m * int(heads) * int(width) // 2, positions, m, speeds, 32, rows, heads, width]
+
+@same.launch('lctx_pack_iq_bf16_to_mxf4_kernel')
+def pack_queries(l):
+    values, packed, rounded, rows = l.arguments
+    assert rounded == '0'
+    return 'pack_queries', [values, 512 * int(rows), packed, rows, *no]
+
+@same.launch('rt_linear_bf16_mma_large_kernel')
+def linear(l):
+    x, w, to, rows, columns, width, scale, chance = l.arguments
+    assert (l.template, width, chance) == (['false', '0', '32', '32', '2', '4'], '5120', '0')
+    m, n = int(rows), int(columns)
+    return 'linear_32x32', [x, 640 * m, w, 640 * n, to, m * n, rows, columns, scale]
+
+@same.launch('lctx_scale_index_weights_kernel')
+def scale_weights(l):
+    return 'scale_weights', l.arguments
+
+@same.launch('lctx_resolve_topk_phys_rows_kernel')
+def find_entries(l):
+    tops, counts, slots, tables, entries, rows, source, pages = l.arguments
+    m = int(rows)
+    return 'find_entries', [tops, 512 * m, counts, m, slots, m, tables, 64 * 4 * int(pages), entries, 512 * m, source,
+                            pages]
 
 @same.launch('rt_prefill_cqsp64_inv_rope_table_kernel')
 def turns(l):
@@ -240,21 +278,30 @@ def list_tiles_in_order(l):
 
 @same.launch('rt_prefill_moe_w1w3_p24d_384t_kernel')
 def up_96(l):
+    assert l.template[::2] == ['false', 'false']
+    return up_tiled(l, f'up_{l.template[1]}')
+
+@same.launch('rt_prefill_moe_w1w3_p24d_ws_kernel')
+def up_team(l):
+    assert l.template == ['false', 'false', 'false']
+    return up_tiled(l, 'up_team', 0)
+
+def up_tiled(l, name, *more):
     # The two descriptions are for weights that lie one behind the other, which no pack has.
     x, x_scales, rows, shares, starts, active, w1, s1, r1, w3, s3, r3, codes, scales, width, inner = l[2:18]
     tasks, count, second, first, stride, _ = l[18:]
-    name, pairs = f'up_{l.template[1]}', pairs_of['pass']
-    assert l.template[::2] == ['false', 'false'] and (width, inner) == ('5120', '576')
+    pairs, wide = pairs_of['pass'], name in ('up_96', 'up_team')
+    assert (width, inner) == ('5120', '576')
     of = lambda *tables: [each for table in tables for each in (table, 384)]
     if second == '0':
         assert (first, stride) == ('0', '0')
         input = [x, 320 * (pairs // 6), *no, *no, *no, x_scales, 10 * (pairs // 6), u32s(NEVER, NEVER, NEVER), 320]
     else:
-        assert (name, stride, x_scales) == ('up_96', '5376', at(x, 5120))
+        assert (wide, stride, x_scales) == (True, '5376', at(x, 5120))
         input = [x, 336 * int(first), second, 56 * pairs - 336 * int(first), *no, *no, *no,
                  u32s(first, NEVER, NEVER), 336]
     return name, [*input, rows, pairs, shares, pairs, starts, 385, active, 384, *of(w1, s1, r1, w3, s3, r3), 0, codes,
-                  36 * pairs, scales, 18 * pairs, inner, tasks, 24576 if name == 'up_96' else 1152, count, 1]
+                  36 * pairs, scales, 18 * pairs, inner, tasks, 24576 if wide else 1152, count, 1, *more]
 
 @same.launch('rt_p24d_build_work_96_kernel')
 def list_tiles_of_96(l):

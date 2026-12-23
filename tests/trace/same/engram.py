@@ -1,4 +1,5 @@
 # `mover/src/engram.rs` and `mover/src/engram/`. A row looks up 6144 numbers, and gets 25,600 of them.
+import re
 
 LOOKED, MADE, GROUPS = 6144, 25600, 192
 
