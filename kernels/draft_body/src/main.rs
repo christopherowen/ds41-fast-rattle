@@ -15,6 +15,7 @@ mod products;
 mod ring;
 mod routing;
 mod rows;
+mod setup;
 mod streams;
 mod taps;
 mod three;
