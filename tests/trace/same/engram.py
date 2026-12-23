@@ -43,7 +43,7 @@ def coded_tiles(l):
     if not in_tables(l): return 'coded_tiles', l.arguments
     assert (high, last) == (wide, 'false')
     given, size, out, numbers = table(l)
-    if is_bf16 == 'false': return f'coded_{high}x{wide}', [*given, *out, size // 8, *numbers]
+    if is_bf16 == 'false': return f'coded_{high}x{wide}', [*given, *out, size // 8, *numbers, 0]
     return f'coded_{high}x{wide}_bf16', [*given, *out, size // 16, *numbers]
 
 @same.launch('rt_linear_mxfp8_tc_decode_kernel')
