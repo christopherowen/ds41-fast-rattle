@@ -13,7 +13,7 @@ from Rattle.tokens.specs.Table use found
 from Rattle.tokens.specs.Tree use Sound as SoundTree, leaves, size
 from Rattle.tokens.specs.Utf8 use Sound, read_from
 from Rattle.tokens.types use merge-Entry as Entry, merge-Merge as Merge, tree-Tree as Tree, vocabulary-Listed as Listed
-from Rattle.tokens.specs.Vocabulary use Holds, find, hash, named, put, same, with_specials, with_texts
+from Rattle.tokens.specs.Vocabulary use Holds, find, hash, named, put, same, starts_of, with_merges, with_specials, with_starts, with_texts
 from RattleGenerated.Prelude use Some
 from RattleOwnership.References use MutValue, RefValue
 from native.List use drop, get_elem?, length, take
@@ -175,4 +175,23 @@ vocabulary-names_of = record {
       (now.next ≤ length now.texts.now) × Holds now.list (take now.next now.texts.now)
       × (with_texts now.names (drop now.next now.texts.now) ≡ named now.specials.now now.texts.now);
   loop-next-measure = λ now. length now.texts - now.next;
+}
+
+abbrev pub vocabulary-starts_of {𝓁} : given.vocabulary-starts_of-given {𝓁, _}
+vocabulary-starts_of = record {
+  loop-starts = λ now.
+      (length now.starts ≤ 256)
+      × ((texts : List Listed) → Holds now.list.now texts
+          → with_starts now.names.now texts (256 - length now.starts) now.starts ≡ starts_of now.names.now texts);
+  loop-starts-measure = λ now. 256 - length now.starts;
+}
+
+abbrev pub vocabulary-merges_of {𝓁} : given.vocabulary-merges_of-given {𝓁, _}
+vocabulary-merges_of = record {
+  loop-at = λ now.
+      (now.at ≤ length now.pairs.now) × (length now.merges ≡ now.at)
+      × ((texts : List Listed) → Holds now.list.now texts
+          → with_merges now.names.now texts now.merges (drop now.at now.pairs.now)
+            ≡ with_merges now.names.now texts [] now.pairs.now);
+  loop-at-measure = λ now. length now.pairs - now.at;
 }

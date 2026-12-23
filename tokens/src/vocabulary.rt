@@ -2,8 +2,8 @@
 //!
 //! Ports of `from_parts`, `special_token_id`, `contains_token_id` and `grammar_vocab`.
 
-ghost { from Rattle.tokens.specs.Vocabulary use Holds, Whole, find, known, merge_of, named, place_of, put, resolve, same };
-ghost { from Rattle.tokens.specs.Vocabulary use with_special, with_text };
+ghost { from Rattle.tokens.specs.Vocabulary use Holds, Whole, find, known, load, merge_of, merges_of, named, place_of, put, resolve, same };
+ghost { from Rattle.tokens.specs.Vocabulary use starts_of, with_special, with_text };
 ghost { from Rattle.tokens.types use vocabulary-Listed as Listed };
 ghost { from native.List use drop, length };
 ghost { from Prim.Native.Nat use ◌<◌ };
@@ -249,4 +249,47 @@ fn names_of(specials: &[Listed], texts: &[Listed]) -> Result<(Vec<Name>, Texts),
         next += 1;
     }
     Ok((names, list))
+}
+
+#[total]
+fn starts_of(names: &[Name], list: &Texts) -> Result<Vec<u32>, Wrong>
+    ensures { (texts : List Listed) → Holds list.now texts → result ≡ starts_of names.now texts }
+{
+    let mut starts = Vec::new();
+    while starts.len() < 256 {
+        let byte = starts.len() as u8;
+        let Some(id) = resolve(names, list, &[letter_of(byte)]) else { return Err(Wrong::NoByte(byte)) };
+        starts.push(id);
+    }
+    Ok(starts)
+}
+
+#[total]
+fn merges_of(names: &[Name], list: &Texts, pairs: &[Pair]) -> Result<Merges, Wrong>
+    ensures { (texts : List Listed) → Holds list.now texts → result ≡ merges_of names.now texts pairs.now }
+{
+    if pairs.len() >= 4294967295 {
+        return Err(Wrong::TooMany);
+    }
+    let mut merges = Merges::new(pairs.len());
+    let mut at = 0;
+    while at < pairs.len() {
+        let Some(merge) = merge_of(names, list, &pairs[at]) else { return Err(Wrong::NoToken(at)) };
+        merges.add(merge);
+        at += 1;
+    }
+    Ok(merges)
+}
+
+impl Vocabulary {
+    /// Makes the vocabulary of these lists, or says what is wrong with them.
+    #[total]
+    pub fn load(texts: &[Listed], specials: Vec<Listed>, pairs: &[Pair]) -> Result<Vocabulary, Wrong>
+        ensures { result ≡ load texts.now specials pairs.now }
+    {
+        let (names, list) = names_of(&specials, texts)?;
+        let starts = starts_of(&names, &list)?;
+        let merges = merges_of(&names, &list, pairs)?;
+        Ok(Vocabulary { names, specials, starts, merges })
+    }
 }

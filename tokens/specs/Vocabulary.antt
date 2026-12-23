@@ -4,7 +4,7 @@ from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from Rattle.tokens.specs.Alphabet use bytes_of, letter_of
 from Rattle.tokens.types use
     Free, NoByte, NoToken, Special, Text, TooLarge, TooMany, Twice, merge-Merge as Merge, vocabulary-Listed as Listed,
-    vocabulary-Name as Name, vocabulary-Pair as Pair, vocabulary-Texts as Texts, vocabulary-Wrong as Wrong
+    vocabulary-Name as Name, vocabulary-Pair as Pair, vocabulary-Texts as Texts, vocabulary-Vocabulary as Loaded, vocabulary-Wrong as Wrong
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from native.Bool use eqb, ltb
 from native.List use get_elem?, length
@@ -125,13 +125,29 @@ with_starts names texts (suc left) starts =
     or_wrong (resolve names texts [ letter_of (length starts) ]) (NoByte (length starts))
       (λ id. with_starts names texts left (starts ++ [ id ]))
 
+-- The tokens of all bytes.
+unfoldable pub starts_of : List Name → (texts : List Listed) → Result (List ℕ) Wrong
+starts_of names texts = with_starts names texts 256 []
+
 abbrev pub with_merges : List Name → (texts : List Listed) → List Merge → List Pair → Result (List Merge) Wrong
 with_merges names texts merges [] = Ok merges
 with_merges names texts merges (pair ∷ later) =
     or_wrong (merge_of names texts pair) (NoToken (length merges))
       (λ merge. with_merges names texts (merges ++ [ merge ]) later)
 
--- ## What holds in a vocabulary
+abbrev pub merges_of : List Name → (texts : List Listed) → List Pair → Result (List Merge) Wrong
+merges_of names texts pairs = cond (ltb (length pairs) 4294967295) (with_merges names texts [] pairs) (Err TooMany)
+
+-- ## The vocabulary
+
+abbrev pub load : (texts specials : List Listed) → List Pair → Result (Loaded (List Merge)) Wrong
+load texts specials pairs =
+    and_then (named specials texts) (λ names.
+      and_then (starts_of names texts) (λ starts.
+        and_then (merges_of names texts pairs) (λ merges.
+          Ok (record { names = names; specials = specials; starts = starts; merges = merges; }))))
+
+-- ## What holds in each
 
 abbrev pub Joins : List Name → Merge → Type 0
 Joins names merge =
