@@ -3,7 +3,8 @@
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.links.specs.Round use Closes, Fits, Passed, Talks, next, part
 from Rattle.links.specs.Frame use frame_bytes
-from Rattle.links.types use star-Links as Links
+from Rattle.links.specs.Votes use verdict_of, vote_word
+from Rattle.links.types use meet-Home as Home, star-Links as Links, votes-Verdict as Verdict, votes-Vote as Vote
 from Rattle.std.specs.System.Io use Exchange
 from Rattle.wire.specs use AreWords
 from RattleGenerated.Prelude use cond
@@ -109,3 +110,23 @@ pub record Round (ranks : ℕ) (kind : ℕ → ℕ) (own : ℕ → List ℕ) (li
   pub down : (place : ℕ) → suc place < ranks
       → Arrives (is_none (result 0)) (over went_over (links 0) place (passed 0))
         (over came_over (links (suc place)) 0 (passed (suc place)))
+
+-- ## Votes
+
+-- What a rank concludes is what the votes that it got at the end say, unless its links broke.
+abbrev pub Concludes : Verdict → Option (List ℕ) → Type 0
+Concludes verdict result =
+    (verdict ≡ Verdict.Broken → ⊥) → (votes : List ℕ) × (result ≡ some votes) × (verdict_of votes ≡ verdict)
+
+pub record Voting (ranks : ℕ) (kind : ℕ → ℕ) (vote : ℕ → Vote) (links : ℕ → Links) (verdict : ℕ → Verdict)
+    (passed : ℕ → List Passed) : Type 0 where
+  pub result : ℕ → Option (List ℕ)
+  pub round : Round ranks kind (λ rank. [ vote_word (vote rank) ]) links result passed
+  pub concludes : (rank : ℕ) → rank < ranks → Concludes (verdict rank) (result rank)
+
+-- ## The start
+
+-- All numbers are `u32`s in the program, and the job is a `u64`.
+abbrev pub IsHome : Home → Type 0
+IsHome home =
+    (home.job < 2 ^ 64) × (home.greeting.rank < 2 ^ 32) × (home.greeting.ranks < 2 ^ 32) × (home.greeting.layers < 2 ^ 32)

@@ -8,8 +8,9 @@ from Rattle.links.specs.Round use
     Breaks, Fits, Gathers, HeardPart, IsRound, Passed, RootBreaks, Talks, ToldPart, WorkerBreaks, heard, misquoted, next, nobody_yet,
     part, round, told, while_asking, while_hearing, while_telling, while_waiting
 from Rattle.links.specs.Together use
-    AreDistinct, Lacks, Ready, RootPassed, Sends, Shows, WorkerPassed, came_over, is_none, over, went_over
-from Rattle.links.types use star-Links as Links
+    AreDistinct, Concludes, Lacks, Ready, RootPassed, Sends, Shows, WorkerPassed, came_over, is_none, over, went_over
+from Rattle.links.specs.Votes use Votes, vote_word
+from Rattle.links.types use star-Links as Links, votes-Verdict as Verdict, votes-Vote as Vote
 from Rattle.std.specs.System.Io use Exchange
 from Rattle.wire.specs use AreWords
 from RattleGenerated.Prelude use cond
@@ -414,7 +415,7 @@ mod _ {deadline ranks rank kind : ℕ} {own : List ℕ} {links : Links} {before 
 
 -- ## All that a rank's round shows
 
-mod _ {deadline ranks rank kind : ℕ} {own : List ℕ} {links new : Links} {before after : List Exchange} where
+mod _ {deadline ranks kind : ℕ} {own : List ℕ} {links new : Links} {before after : List Exchange} where
   pub root_shows : (result : Option (List ℕ)) → Ready ranks 0 kind own links → Gathers deadline kind own links new before after result
       → (passed : List Passed) × Shows deadline links passed before after × RootPassed ranks kind own links result passed
   root_shows (some all) ready it =
@@ -425,6 +426,7 @@ mod _ {deadline ranks rank kind : ℕ} {own : List ℕ} {links new : Links} {bef
           | false ↦ WorkerBreaks deadline kind own links before after
         ]) (ap (λ rank. eqb rank 0) ready.is_rank) it.outcome.1)
 
+mod _ {deadline ranks rank kind : ℕ} {own : List ℕ} {links new : Links} {before after : List Exchange} where
   pub worker_shows : (result : Option (List ℕ)) → (rank ≡ 0 → ⊥) → Ready ranks rank kind own links
       → Gathers deadline kind own links new before after result
       → (passed : List Passed) × Shows deadline links passed before after × WorkerPassed ranks kind own links result passed
@@ -435,3 +437,48 @@ mod _ {deadline ranks rank kind : ℕ} {own : List ℕ} {links new : Links} {bef
           | true ↦ RootBreaks deadline kind own links before after
           | false ↦ WorkerBreaks deadline kind own links before after
         ]) (ap (λ rank. eqb rank 0) ready.is_rank ∙ is_not_zero rank worker) it.outcome.1)
+
+-- A vote is a round of one word.
+mod _ {deadline ranks kind : ℕ} {vote : Vote} {links new : Links} {before after : List Exchange} where
+  pub root_votes : (verdict : Verdict) → Ready ranks 0 kind [ vote_word vote ] links
+      → Votes deadline kind vote links new before after verdict
+      → (result : Option (List ℕ)) × (passed : List Passed) × Shows deadline links passed before after × Concludes verdict result
+        × RootPassed ranks kind [ vote_word vote ] links result passed
+  root_votes Verdict.Yes ready it =
+      let (_, (votes, round, counts)) = it.outcome in
+      let (passed, talks, right) = root_done ready votes round in
+      (some votes, passed, (after, talks, inl refl), λ _. (votes, refl, counts), right)
+  root_votes Verdict.No ready it =
+      let (_, (votes, round, counts)) = it.outcome in
+      let (passed, talks, right) = root_done ready votes round in
+      (some votes, passed, (after, talks, inl refl), λ _. (votes, refl, counts), right)
+  root_votes Verdict.Broken ready it = elim it.outcome.1 [
+      | inl breaks ↦
+          let (passed, shows, right) = root_shows {deadline = deadline} {new = new} none ready (record { outcome = (it.outcome.0, breaks) }) in
+          (none, passed, shows, λ works. absurd (works refl), right)
+      | inr (middle, (votes, round, _), closed) ↦
+          let (passed, talks, right) = root_done ready votes round in
+          (some votes, passed, (middle, talks, inr closed), λ works. absurd (works refl), right)
+    ]
+
+mod _ {deadline ranks rank kind : ℕ} {vote : Vote} {links new : Links} {before after : List Exchange} where
+  pub worker_votes : (verdict : Verdict) → (rank ≡ 0 → ⊥) → Ready ranks rank kind [ vote_word vote ] links
+      → Votes deadline kind vote links new before after verdict
+      → (result : Option (List ℕ)) × (passed : List Passed) × Shows deadline links passed before after × Concludes verdict result
+        × WorkerPassed ranks kind [ vote_word vote ] links result passed
+  worker_votes Verdict.Yes worker ready it =
+      let (_, (votes, round, counts)) = it.outcome in
+      let (passed, talks, right) = worker_done worker ready votes round in
+      (some votes, passed, (after, talks, inl refl), λ _. (votes, refl, counts), right)
+  worker_votes Verdict.No worker ready it =
+      let (_, (votes, round, counts)) = it.outcome in
+      let (passed, talks, right) = worker_done worker ready votes round in
+      (some votes, passed, (after, talks, inl refl), λ _. (votes, refl, counts), right)
+  worker_votes Verdict.Broken worker ready it = elim it.outcome.1 [
+      | inl breaks ↦
+          let (passed, shows, right) = worker_shows {deadline = deadline} {new = new} none worker ready (record { outcome = (it.outcome.0, breaks) }) in
+          (none, passed, shows, λ works. absurd (works refl), right)
+      | inr (middle, (votes, round, _), closed) ↦
+          let (passed, talks, right) = worker_done worker ready votes round in
+          (some votes, passed, (middle, talks, inr closed), λ works. absurd (works refl), right)
+    ]
