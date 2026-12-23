@@ -3,10 +3,8 @@
 //! In the C++ `tcp_open` accepts and `tcp_xchg` and `recv_all` read without one, so a rank whose peer dies while they
 //! connect hangs for ever. Here it gives up.
 
-#![forbid(unsafe_code)]
-
-use crate::check;
-use crate::error::{During, Result};
+use mover_ring::check;
+use mover_ring::error::{During, Result};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
