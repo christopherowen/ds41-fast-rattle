@@ -1,6 +1,6 @@
 //! What several kernels of the drafter use. Most are macros, because Lean follows no call that is left in a kernel.
 
-use cuda_device::{convert, warp};
+use cuda_device::{convert, float, warp};
 
 /// An element of a dense tensor, which is either `$wide` or `$narrow`. The other one is empty.
 macro_rules! dense {
@@ -20,6 +20,28 @@ macro_rules! block_sum {
         let even = ($shared[at] + $shared[at + 128]) + ($shared[at + 64] + $shared[at + 192]);
         let odd = ($shared[at + 32] + $shared[at + 160]) + ($shared[at + 96] + $shared[at + 224]);
         warp_sum!(even + odd, $down, $from)
+    }};
+}
+
+/// The sum over a warp, in lane 0. The other lanes get a part of it.
+macro_rules! warp_sum_down {
+    ($mine:expr) => {{
+        let mut sum: f32 = $mine;
+        sum += warp::shuffle_down_f32(sum, 16);
+        sum += warp::shuffle_down_f32(sum, 8);
+        sum += warp::shuffle_down_f32(sum, 4);
+        sum += warp::shuffle_down_f32(sum, 2);
+        sum += warp::shuffle_down_f32(sum, 1);
+        sum
+    }};
+}
+
+/// Writes a field of a struct in a `DisjointSlice`, or one element of a field, while others may write other fields.
+macro_rules! put_in {
+    ($to:ident, $at:expr, $field:ident $([$place:expr])?, $value:expr) => {{
+        let at: usize = $at;
+        assert!(at < $to.len());
+        unsafe { core::ptr::addr_of_mut!((*$to.as_mut_ptr().add(at)).$field $([$place])?).write($value) }
     }};
 }
 
@@ -143,4 +165,21 @@ pub unsafe fn to_nearest(x: f32) -> i32 {
         cuda_device::ptx_asm!("cvt.rni.s32.f32 %0, %1;", out("=r") near, in("f") x, options(register_only));
     }
     near
+}
+
+/// The hyperbolic tangent, as libdevice's `tanhf` gives it.
+#[inline(always)]
+pub fn tanh(x: f32) -> f32 {
+    let size = x.abs();
+    if size >= 0.6 {
+        let power = float::ex2_approx_ftz_f32(size * f32::from_bits(0x4038_AA3B));
+        let part = float::rcp_approx_ftz_f32(power + 1.0).mul_add(-2.0, 1.0);
+        (if size >= f32::from_bits(0x4110_2CB4) { 1.0 } else { part }).copysign(x)
+    } else {
+        let square = x * x;
+        let sum = square.mul_add(f32::from_bits(0x3C80_F082), f32::from_bits(0xBD56_3CAE));
+        let sum = sum.mul_add(square, f32::from_bits(0x3E08_5941));
+        let sum = sum.mul_add(square, f32::from_bits(0xBEAA_A9ED));
+        sum.mul_add(square, 0.0).mul_add(x, x)
+    }
 }

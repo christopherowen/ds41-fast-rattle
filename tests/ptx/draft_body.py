@@ -7,6 +7,15 @@ EPS = 1e-6
 
 
 def some(name, there): return Slice(name, None if there else 0)
+def slices(*names): return [Slice(n) for n in names]
+
+
+def outs(b, *names):
+    """Slices of as many elements as the arrays have. By itself, `Slice` divides by the alignment, which the PTX doesn't have for a
+    `DisjointSlice` or a struct."""
+    return [Slice(n, b[n].size) for n in names]
+
+
 def u32(*it): return np.array(it, np.uint32)
 
 
@@ -121,6 +130,125 @@ def _(rng, kind, n=3):
     norm, name, both = dense(rng, HIDDEN, kind)
     b = dict(rows=bf16(rng, (n, HIDDEN), -9, 3), **norm, codes=junk(rng, (n, HIDDEN), np.uint8), scales=junk(rng, (n, HIDDEN // 32), np.uint8)); b['rows'][1] = bf16(rng, HIDDEN, -100, 60); b['rows'][2, :40] = 0
     return b, Call('dspark_main_norm_quant_5120_kernel', n, 256, ['rows', name, DTYPE[kind], 'codes', 'scales', n, EPS]), Call('norm_and_quantize', n, 256, [Slice('rows'), *both, Slice('codes'), Slice('scales'), EPS])
+
+
+# ---------------------------------------------------------------- adapter.rs
+
+
+@test('project_states', cases=[dict(m=8), dict(m=11), dict(m=3)])
+def _(rng, m):
+    b = dict(states=bf16(rng, (m, HIDDEN), -6, 1), weights=bf16(rng, (128, HIDDEN), -9, -3), bias=floats(rng, 128, -3, 1), out=junk(rng, (m, 128), np.float32))
+    return b, Call('res16_project_ctx_kernel', (128, (m + 7) // 8), (32, 4), [*b, m, HIDDEN]), Call('project_states', (128, (m + 7) // 8), (32, 4), [*slices('states', 'weights', 'bias'), *outs(b, 'out')])
+
+
+def network(rng, rows, rank=16, depths=8):
+    strengths = np.abs(floats(rng, depths, -3, 1, 0)); strengths[2] = 0
+    return dict(context=floats(rng, (rows, 128), -4, 2), first=bf16(rng, (64, 128), -6, 0), conditions=floats(rng, (depths, 64, 4), -4, 1), first_bias=floats(rng, (depths, 64), -4, 1), second=bf16(rng, (depths, rank, 64), -5, 0),
+                second_bias=floats(rng, (depths, rank), -4, 0), strengths=strengths)
+
+
+GIVEN = ('confidence', 'entropy', 'agreement')
+STEPS = [dict(step=0), dict(step=1, given=GIVEN[:1]), dict(step=2), dict(step=7, given=()), dict(step=9)]
+
+
+@test('adapt_step', cases=STEPS)
+def _(rng, step, given=GIVEN, n=5, rows=3, at=2):
+    net = network(rng, n * rows); b = dict(**net, confidence=floats(rng, n, -4, 1), entropy=floats(rng, n, -2, 3), agreement=floats(rng, n, -4, 1), out=junk(rng, (n, 16), np.float32), strength=junk(rng, n, np.float32))
+    return b, Call('res16_mlp_step_kernel', n, 64, [*net, *(g if g in given else None for g in GIVEN), 'out', 'strength', n, rows, step, at, 8]), \
+        Call('adapt_step', n, 64, [*slices(*net), *(some(g, g in given) for g in GIVEN), *outs(b, 'out', 'strength'), rows, step, at])
+
+
+@test('adapt_all', cases=[dict(rows=4), dict(rows=11), dict(rows=0)])
+def _(rng, rows, n=12):
+    net = network(rng, n); b = dict(**net, out=junk(rng, (n, 16), np.float32), strength=junk(rng, n, np.float32))
+    return b, Call('res16_mlp_all_rows_kernel', n, 64, [*b, n, rows, 8]), Call('adapt_all', n, 64, [*slices(*net), *outs(b, 'out', 'strength'), rows])
+
+
+@test('adapt_gated', cases=[dict(rank=r, **s) for r in (16, 32) for s in STEPS[:4]] + [dict(rank=16, step=3, tokens=False)])
+def _(rng, rank, step, given=GIVEN, tokens=True, n=6, rows=3, at=1, known=40):
+    net = network(rng, n * rows, rank); wide = dict(gate=bf16(rng, (64, 256), -7, -1), shift=bf16(rng, (64, 256), -7, 0), recurrent=floats(rng, (64, rank), -5, 0))
+    b = dict(**net, tokens=i32(-1, 39, 40, 0, 7, 22), embeddings=bf16(rng, (known, 256), -4, 2), **wide, bases=floats(rng, (8, 4), -2, 2), markovs=floats(rng, (8, 4), -2, 2), confidence=np.array([-1, 0.1, 0.3, 0.6, 0.9, np.nan], np.float32),
+             entropy=floats(rng, n, -2, 3), agreement=floats(rng, n, -4, 1), last=floats(rng, (n, rank), -3, 2), out=junk(rng, (n, rank), np.float32), **{k: junk(rng, n, np.float32) for k in ('strength', 'base_scale', 'markov_scale')})
+    first = ['conditions', 'first_bias', 'second', 'second_bias', 'strengths', 'bases', 'markovs']; last = ['last', 'out', 'strength', 'base_scale', 'markov_scale']; edges = [0.25, 0.5, 0.75]; t = 'tokens' if tokens else None
+    return b, Call('res16_mlp_step_v2_kernel', n, (32, 32), ['context', t, 'embeddings', known, 'first', *wide, *first, *edges, *(g if g in given else None for g in GIVEN), *last, n, rows, step, at, 8, rank]), \
+        Call('adapt_gated', n, (32, 32), [Slice('context'), some('tokens', tokens), Slice('embeddings'), Slice('first'), *slices(*wide, *first), *(some(g, g in given) for g in GIVEN), *outs(b, *last), *edges, rows, step, at, rank])
+
+
+@test('add_adapter', cases=[dict(rank=16), dict(rank=32)])
+def _(rng, rank, n=3, depths=2, step=1, words=600):
+    b = dict(tokens=bf16(rng, (words, rank), -7, 1), results=floats(rng, (n, rank), -5, 1), strength=np.array([0.7, 0, 1.4], np.float32), logits=floats(rng, (n * depths, words), -3, 5))
+    return b, Call('res16_add_logits_inplace_kernel', (3, n), 256, [*b, n, depths, step, words, rank]), Call('add_adapter', (3, n), 256, [*slices('tokens', 'results', 'strength'), *outs(b, 'logits'), depths, step, words, rank])
+
+
+# ---------------------------------------------------------------- extras.rs
+@test('fast_keys', cases=[dict(rank=16), dict(rank=32), dict(rank=16, markov=False), dict(rank=32, state=False), dict(rank=32, keep=False, markov=False, state=False)])
+def _(rng, rank, markov=True, state=True, keep=True, n=5, depths=3, step=1, first=2, known=50, width=256):
+    b = dict(tokens=i32(-1, 3, 50, 49, 1), embeddings=bf16(rng, (known, width), -4, 2), states=bf16(rng, (n * depths, HIDDEN), -8, 2), step_keys=junk(rng, (n, rank), np.float32), keys=junk(rng, (20, rank), np.float32))
+    b['embeddings'][3] = 0; b['states'][3 * depths + step] = 0; b['states'][4 * depths + step, 77] = 0x7F80; b['embeddings'][1, 5] = 0xFFC0
+    return b, Call(f'rt_hfd_compute_keys_strided_kernel<{rank}>', n, 32, ['tokens', 'embeddings' if markov else None, known, width, 'states' if state else None, HIDDEN, 'step_keys', 'keys' if keep else None, 20, first, n, depths, step]), \
+        Call(f'fast_keys_{rank}', n, 32, [Slice('tokens'), some('embeddings', markov), some('states', state), *outs(b, 'step_keys'), *(outs(b, 'keys') if keep else [some('keys', False)]), known if markov else 0, width, first, depths, step])
+
+
+BOUNDS = np.dtype([('length', 'i4'), ('valid', 'i4'), *((k, 'f8', 8) for k in ('zpl', 'zph', 'zq', 'pl', 'ph', 'q')), *((k, 'f8', 9) for k in ('wl', 'wh', 'll', 'lh', 'u'))])
+PRIOR = np.dtype([('active', 'u4'), ('longest', 'u4'), ('tokens', 'i4', 5), ('count', 'i4'), ('first_token', 'i4'), ('first_boost', 'f4'), ('padding', 'i4'), ('after', 'i4', 8), ('chain', 'i4', 8), ('boost', 'f4', 8), ('gap', 'u4'),
+                  ('followers', [('hash', 'u8'), ('token', 'i4'), ('boost', 'f4')], 128)])
+
+
+@test('bounds_to_sums')
+def _(rng, n=9):
+    bounds = np.zeros(n, BOUNDS); bounds['length'] = i32(-2, 0, 1, 3, 5, 7, 8, 9, 4)
+    for k in BOUNDS.names[2:]: bounds[k] = rng.normal(0, 2, bounds[k].shape)
+    for k in ('wl', 'wh'): bounds[k] = rng.uniform(-0.2, 1.2, bounds[k].shape)
+    verdicts = rng.integers(0, 9, (n, 8)).astype(np.int32); verdicts[:, 3] = rng.integers(0, 2, n); verdicts[:, 5] = rng.integers(0, 3, n) * (rng.random(n) < 0.5)
+    b = dict(bounds=bounds, verdicts=verdicts.view('V32').reshape(n), sums=junk(rng, n * 480, np.uint8).view('V480'), outcomes=junk(rng, n * 240, np.uint8).view('V240'))
+    return b, Call('rt_pbc_to_hfd_bv_bridge_kernel', n, 32, [*b, n]), Call('bounds_to_sums', n, 32, outs(b, *b))
+
+
+def split_mix(x): x = x + 0x9E3779B97F4A7C15 & U64; x = (x ^ x >> 30) * 0xBF58476D1CE4E5B9 & U64; x = (x ^ x >> 27) * 0x94D049BB133111EB & U64; return x ^ x >> 31
+def hash_of(tokens):
+    h = split_mix(len(tokens) * 0x517CC1B727220A95 & U64 ^ 0x53504632)
+    for t in tokens: h = split_mix(h ^ (t & 0xFFFFFFFF) + 0x9E3779B97F4A7C15 + (h << 6 & U64) + (h >> 2) & U64)
+    return h or 1
+
+
+U64 = (1 << 64) - 1
+
+
+def priors(rng, n, last, vocabulary):
+    """Tables in which some of the endings of what a draft looks back at have a follower."""
+    it = np.zeros(n, PRIOR); looks = rng.integers(0, 9, (n, 5)).astype(np.int32); counts = rng.integers(0, 6, n).astype(np.int32)
+    for i, p in enumerate(it):
+        p['active'], p['longest'] = i % 7 != 6, rng.integers(2, 7); p['tokens'], p['count'] = looks[i], rng.integers(-1, 7); p['first_token'] = rng.integers(-1, 50); p['first_boost'] = rng.uniform(0, 5)
+        p['after'] = rng.integers(0, 9, 8); p['after'][::2] = last[i]; p['chain'] = rng.integers(-1, vocabulary, 8); p['boost'] = rng.uniform(0, 4, 8)
+        seen = [*looks[i][:counts[i]]]; seen = [*seen, last[i]][-5:] if last[i] >= 0 else seen
+        p['followers']['token'] = -1
+        for k in range(2, len(seen) + 1):
+            if rng.random() < 0.6:
+                h = hash_of([int(t) for t in seen[-k:]]); at = h & 127
+                for _ in range(rng.integers(0, 3)): p['followers'][at] = (rng.integers(1, 1 << 62), 5, 1); at = at + 1 & 127
+                p['followers'][at] = (h, rng.integers(-1, vocabulary + 60), rng.uniform(-0.2, 4))
+    return it, looks, counts
+
+
+@test('start_looking_back')
+def _(rng, n=20):
+    b = dict(priors=priors(rng, n, np.zeros(n, np.int32), 100)[0], looks=junk(rng, (n, 5), np.int32), counts=junk(rng, n, np.int32))
+    return b, Call('rt_p25b_sam_soft_prior_init_ctx_kernel', 1, n, [*b, n]), Call('start_looking_back', 1, 256, outs(b, *b))
+
+
+@test('raise_suggested', cases=[dict(step=0), dict(step=1), dict(step=2, scales=False), dict(step=2, scales=False, scale=0.0), dict(step=1, tokens=False)])
+def _(rng, step, scales=True, scale=1.3, tokens=True, n=40, depths=3, words=90, first=30):
+    last = rng.integers(-1, 9, n).astype(np.int32); p, looks, counts = priors(rng, n, last if step and tokens else np.full(n, -1, np.int32), 140)
+    b = dict(priors=p, looks=looks, counts=counts, tokens=last, logits=floats(rng, (n * depths, words)), scales=floats(rng, n, -15, 2)); b['logits'][rng.random(b['logits'].shape) < 0.05] = -np.inf; b['scales'][:2] = np.inf, np.nan
+    return b, Call('rt_p25b_sam_soft_prior_apply_kernel', 1, n, ['priors', 'looks', 'counts', 'tokens' if tokens else None, 'logits', 'scales' if scales else None, scale, n, depths, step, words, first]), \
+        Call('raise_suggested', 1, 256, [*outs(b, 'priors', 'looks', 'counts'), some('tokens', tokens), *outs(b, 'logits'), some('scales', scales), scale, depths, step, words, first])
+
+
+@test('combine_scales', cases=[dict(given=g) for g in ('bmt', 't', 'bt', 'mt', 'b')])
+def _(rng, given, n=30):
+    b = dict(b=floats(rng, n), m=floats(rng, n), t=floats(rng, n), base=junk(rng, n, np.float32), markov=junk(rng, n, np.float32))
+    for k in 'bmt': b[k][rng.integers(0, n, 6)] = np.inf, -np.inf, np.nan, 0, np.nan, np.inf
+    return b, Call('rt_p25b_combine_scales_kernel', 1, n, [*(k if k in given else None for k in 'bmt'), 1.25, 0.8, 'base', 'markov', n]), Call('combine_scales', 1, 256, [*(some(k, k in given) for k in 'bmt'), 1.25, 0.8, *outs(b, 'base', 'markov')])
 
 
 if __name__ == '__main__': main('draft_body')

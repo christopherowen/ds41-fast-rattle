@@ -4,6 +4,8 @@
 
 #[macro_use]
 mod parts;
+mod adapter;
+mod extras;
 mod keys;
 mod taps;
 
