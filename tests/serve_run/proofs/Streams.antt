@@ -1,0 +1,49 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Streams {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.std.specs.Lemmas.Io use all_and_one_more, is_a_read, is_a_write, or_true
+from Rattle.std.specs.System.Io use Exchange, Reads, Writes, is_transfer
+use Rattle.serve_run.crate.needs {𝓁} as goal
+from Rattle.serve_run.specs use UsesOnlyStreams, is_standard
+from RattleLanguage.Options use all
+from RattleStatements.Proofs.OwnCalls use own_steps
+from std.Bool use true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+mod _ {before after : List Exchange} where
+  one-more : (call : Exchange) → before ++ [ call ] ≡ after → is_standard call ≡ true
+      → UsesOnlyStreams before → UsesOnlyStreams after
+  one-more call is_next passes earlier =
+      ap (all is_standard) (sym is_next) ∙ all_and_one_more is_standard before call passes ∙ earlier
+
+  a-read : {size : ℕ} → UsesOnlyStreams before → Reads 0 size before after → UsesOnlyStreams after
+  a-read earlier it = one-more it.call it.is_next (ap (◌|| is_transfer "write" 1 it.call) (is_a_read it)) earlier
+
+  a-write : {bytes : List ℕ} → UsesOnlyStreams before → Writes 1 bytes before after → UsesOnlyStreams after
+  a-write earlier it =
+      one-more it.call it.is_next (ap (is_transfer "read" 0 it.call ||◌) (is_a_write it) ∙ or_true _) earlier
+
+pub read_message-read-count-always : goal.read_message-read-count-always-goal
+read_message-read-count-always it = own_steps λ _. a-read it.loop-words.invariant
+
+pub read_message-returns-else-read : goal.read_message-returns-else-read-goal
+read_message-returns-else-read it =
+    record { plain = tt; io = a-read it.loop-words.invariant it.read-count.ensures.io.0 }
+
+pub read_message-returns-then-count-eq0 : goal.read_message-returns-then-count-eq0-goal
+read_message-returns-then-count-eq0 it =
+    record { plain = tt; io = a-read it.loop-words.invariant it.read-count.ensures.io.0 }
+
+pub read_message-loop-words-preserved : goal.read_message-loop-words-preserved-goal
+read_message-loop-words-preserved it = a-read it.loop-words.invariant it.read-count.ensures.io.0
+
+pub write_message-write-count-always : goal.write_message-write-count-always-goal
+write_message-write-count-always it = own_steps λ _. a-write it.loop-rest.invariant
+
+pub write_message-returns-else-write : goal.write_message-returns-else-write-goal
+write_message-returns-else-write it =
+    record { plain = tt; io = a-write it.loop-rest.invariant it.write-count.ensures.io.0 }
+
+pub write_message-loop-rest-preserved : goal.write_message-loop-rest-preserved-goal
+write_message-loop-rest-preserved it = a-write it.loop-rest.invariant it.write-count.ensures.io.0

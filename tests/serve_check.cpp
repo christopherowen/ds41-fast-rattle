@@ -50,6 +50,9 @@ struct State {
     }
 };
 
+// The request in a slot waits until another one has computed `kept` tokens.
+struct Hold { int donor = -1; u32 slot = 0, kept = 0; };
+
 struct Request {
     List prompt, given;
     u32 most = 0, stop = 0;
@@ -174,10 +177,31 @@ int main(int argc, char **argv) {
     std::vector<Request> requests;
     std::vector<List> texts(slots);
     std::vector<int> running(slots, -1);
-    size_t passes = 0, parts_run = 0, tokens = 0, refused = 0, shared = 0, copies = 0, drafted = 0, kept_drafts = 0, broken = 0, bad = 0, done = 0, cancelled = 0;
+    std::vector<Hold> holds(slots);
+    size_t waited = 0, went_on = 0, passes = 0, parts_run = 0, tokens = 0, refused = 0, shared = 0, copies = 0, drafted = 0, kept_drafts = 0, broken = 0, bad = 0, done = 0, cancelled = 0;
     auto wrong = [&](const char *what, size_t id) {
         if (bad++ < 5) printf("request %zu: %s\n", id, what);
     };
+    // What the engine says of a request that it admits: its slot, which choice, and the pages to copy.
+    auto admitted = [&](Reader &reader, int id) {
+        u32 slot = reader.one();
+        reader.one();
+        if (slot >= slots || running[slot] >= 0) { wrong("got a slot that runs", id); exit(1); }
+        List pairs(2 * (size_t)reader.one());
+        for (u32 &x : pairs) x = reader.one();
+        // All at once: what is copied is what was there before.
+        std::vector<std::array<u64, 64>> sources;
+        for (size_t i = 0; i < pairs.size(); i += 2) sources.push_back(page(pairs[i]));
+        for (size_t i = 0; i < pairs.size(); i += 2) {
+            ++copies;
+            if (breaks == "copy" && below(20) == 0) { ++broken; continue; }
+            page(pairs[i + 1]) = sources[i / 2];
+        }
+        running[slot] = id;
+        holds[slot] = {};
+        return slot;
+    };
+    auto computed = [&](const Request &one) { return one.seen ? one.held : 0; };
     while (done < count && bad < 100) {
         if (requests.size() < count && below(3) == 0) {
             Request one;
@@ -211,23 +235,29 @@ int main(int argc, char **argv) {
             if (fits != got) wrong(fits ? "refused without a reason" : "admitted beyond the capacity", requests.size());
             if (!got) { ++refused; }
             else {
-                one.slot = reader.one();
-                reader.one();
-                if (one.slot >= (int)slots || running[one.slot] >= 0) { wrong("got a slot that runs", requests.size()); break; }
-                List pairs(2 * (size_t)reader.one());
-                for (u32 &x : pairs) x = reader.one();
-                // All at once: what is copied is what was there before.
-                std::vector<std::array<u64, 64>> sources;
-                for (size_t i = 0; i < pairs.size(); i += 2) sources.push_back(page(pairs[i]));
-                for (size_t i = 0; i < pairs.size(); i += 2) {
-                    ++copies;
-                    if (breaks == "copy" && below(20) == 0) { ++broken; continue; }
-                    page(pairs[i + 1]) = sources[i / 2];
-                }
+                one.slot = admitted(reader, requests.size());
                 run_model(one, words);
-                running[one.slot] = requests.size();
                 texts[one.slot] = one.prompt;
                 requests.push_back(one);
+                // It may wait for one that still reads its prompt, which begins alike.
+                u32 donor = below(5) ? like : below(slots), same = 0;
+                const int leader = running[donor];
+                if (turns && leader >= 0 && (int)donor != one.slot && below(4)) {
+                    const Request &other = requests[leader];
+                    while (same < other.prompt.size() && same + 1 < one.prompt.size() && other.prompt[same] == one.prompt[same]) ++same;
+                    u32 kept = below(5) ? same : below(100);
+                    send({4, (u32)one.slot, donor, kept});
+                    bool waits = other.given.empty() && holds[donor].donor < 0 && computed(other) < kept;
+                    if (!other.seen) {
+                        // What it shares from the start isn't known here before its first pass.
+                        List answer = receive();
+                        if (answer == List{1u}) holds[one.slot] = {leader, donor, kept}, ++waited;
+                        else if (answer != List{0u} || (holds[donor].donor < 0 && kept >= other.prompt.size())) wrong("doesn't wait", requests.size());
+                    } else {
+                        if (receive() != List{waits}) wrong("waits without a reason, or doesn't", requests.size());
+                        if (waits) holds[one.slot] = {leader, donor, kept}, ++waited;
+                    }
+                }
             }
             continue;
         }
@@ -239,6 +269,36 @@ int main(int argc, char **argv) {
             if (answer != List{runs}) wrong("cancelled what doesn't run, or didn't", slot);
             if (runs) { requests[running[slot]].done = true; running[slot] = -1; ++done; ++cancelled; }
             continue;
+        }
+        if (turns) {
+            // Those whose wait is over begin again, mostly from what the other one has now.
+            send({5});
+            List over = receive(), expected;
+            for (u32 slot = 0; slot < slots; ++slot) {
+                const Hold &hold = holds[slot];
+                if (running[slot] < 0 || hold.donor < 0) continue;
+                const Request &other = requests[hold.donor];
+                if (running[hold.slot] != hold.donor || !other.given.empty() || (other.seen && other.held >= hold.kept)) expected.push_back(slot);
+            }
+            for (u32 slot : expected) if (!std::count(over.begin(), over.end(), slot)) wrong("waits for nothing", running[slot]);
+            for (u32 slot : over) {
+                if (slot >= slots || running[slot] < 0 || holds[slot].donor < 0) { if (slot >= slots) wrong("no slot waited", slot); continue; }
+                const bool known = requests[holds[slot].donor].seen;
+                if (known && !std::count(expected.begin(), expected.end(), slot)) { wrong("its wait ended too early", running[slot]); continue; }
+                const Hold hold = holds[slot];
+                const int id = running[slot];
+                send({6, slot, 1, below(2), hold.slot, hold.kept});
+                List answer = receive();
+                Reader reader{answer};
+                if (reader.one() != 1) { wrong("couldn't begin again", id); return 1; }
+                running[slot] = -1;
+                holds[slot] = {};
+                u32 now = admitted(reader, id);
+                List text = texts[slot];
+                requests[id].slot = now;
+                texts[now] = text;
+                ++went_on;
+            }
         }
         List message{turns ? 2u : 1u, below(4) != 0};
         for (u32 slot = 0; slot < slots; ++slot) {
@@ -269,6 +329,7 @@ int main(int argc, char **argv) {
             // Each request whose prompt is read has to be there, and something has to run if there is a request.
             size_t reading = 0, making = 0, made = 0;
             for (u32 slot = 0; slot < slots; ++slot) if (running[slot] >= 0) ++(requests[running[slot]].given.empty() ? reading : making);
+            for (const Part &part : parts) if (part.slot < slots && holds[part.slot].donor >= 0) wrong("runs although it waits", part.slot);
             for (const Part &part : parts) made += part.slot < slots && running[part.slot] >= 0 && !requests[running[part.slot]].given.empty();
             if (made != making) wrong("a request that makes tokens doesn't run", passes);
             if (parts.empty() && reading + making) wrong("nothing runs", passes);
@@ -323,8 +384,8 @@ int main(int argc, char **argv) {
     wait(&status);
     if (status) ++bad;
     printf("%zu requests in %u slots of %u tokens, %zu passes with %zu parts, %zu tokens, %zu of %zu drafts kept, %zu began "
-           "with another's rows, %zu pages copied, %zu refused, %zu cancelled, %s, %zu broken on purpose, exit %d: %zu wrong\n",
+           "with another's rows, %zu pages copied, %zu refused, %zu cancelled, %s, %zu waited, %zu went on, %zu broken on purpose, exit %d: %zu wrong\n",
            done, slots, capacity, passes, parts_run, tokens, kept_drafts, drafted, shared, copies, refused, cancelled,
-           turns ? "rows by turn" : "any rows", broken, status, bad);
+           turns ? "rows by turn" : "any rows", waited, went_on, broken, status, bad);
     return bad != 0;
 }

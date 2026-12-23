@@ -234,3 +234,40 @@ if one.len() < count && other.len() < count {
         self.jobs[at] = None;
 =>
         self.memory.finish(slot, keep);
+----
+        if count != job.prompt as usize {
+            return None;
+        }
+
+=>
+        if count < job.prompt as usize {
+            return None;
+        }
+
+----
+        let prompt = copy_of(self.texts[at].as_slice(), 0, count);
+        self.cancel(slot, false);
+=>
+        let prompt = copy_of(self.texts[at].as_slice(), 0, count);
+        self.cancel(slot, true);
+----
+        self.cancel(slot, false);
+        self.submit(
+=>
+        self.submit(
+----
+self.submit(job.id, prompt, job.end - job.prompt, job.stop, choices)
+=>
+self.submit(0, prompt, job.end - job.prompt, job.stop, choices)
+----
+self.submit(job.id, prompt, job.end - job.prompt, job.stop, choices)
+=>
+self.submit(job.id, prompt, job.end - job.prompt, None, choices)
+----
+self.submit(job.id, prompt, job.end - job.prompt, job.stop, choices)
+=>
+self.submit(job.id, prompt, 1, job.stop, choices)
+----
+self.submit(job.id, prompt, job.end - job.prompt, job.stop, choices)
+=>
+self.submit(job.id, prompt, job.end - job.prompt, job.stop, &[])

@@ -5,49 +5,97 @@ from Rattle.order.specs use Planned
 from Rattle.order.types use Order, Shape, Slice, Turn, Waiting
 from Rattle.serve.specs use held_by, job_of, nothing_wanted
 from Rattle.serve.types use Engine, Job, Want
-from Rattle.turn.types use Waits
+from Rattle.turn.types use Hold, Waits
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
 from native.List use get_or, length
-from std.Bool use Bool, false, true, ◌&&◌
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
--- A slot whose prompt isn't read yet is in the queue.
-abbrev pub waits_for : (turns held : ℕ) → Option Job → List Waiting
-waits_for _ _ None = []
-waits_for turns held (Some job) = cond (ltb held job.prompt)
-    [ record { id = job.id; remaining = job.prompt - held; total = job.prompt; turns = turns; unblock = 0 } ] []
+-- ## Who waits for whom
 
-abbrev pub queue_of : Engine → (turns : List ℕ) → (count : ℕ) → List Waiting
-queue_of _ _ zero = []
-queue_of engine turns (suc slot) =
-    queue_of engine turns slot ++ waits_for (get_or turns slot 0) (held_by slot engine) (job_of slot engine)
+abbrev pub hold_of : (slot : ℕ) → List (Option Hold) → Option Hold
+hold_of slot holds = get_or holds slot None
+
+-- This request runs, and its prompt isn't read yet.
+abbrev pub is_reading : (id held : ℕ) → Option Job → Bool
+is_reading _ _ None = false
+is_reading id held (Some job) = eqb job.id id && ltb held job.prompt
+
+abbrev pub is_free : Option Hold → Bool
+is_free None = true
+is_free (Some _) = false
+
+abbrev pub stays_for : (slot : ℕ) → Engine → List (Option Hold) → Option Hold → Bool
+stays_for _ _ _ None = false
+stays_for slot engine holds (Some hold) =
+    is_reading hold.request (held_by slot engine) (job_of slot engine)
+    && (is_reading hold.donor (held_by hold.slot engine) (job_of hold.slot engine)
+      && (ltb (held_by hold.slot engine) hold.kept && is_free (hold_of hold.slot holds)))
+
+-- The slot waits for one that doesn't wait itself, and that isn't there yet.
+abbrev pub stays : (slot : ℕ) → Engine → List (Option Hold) → Bool
+stays slot engine holds = stays_for slot engine holds (hold_of slot holds)
+
+abbrev pub sooner : (least left : ℕ) → ℕ
+sooner least left = cond (eqb least 0 || ltb left least) left least
+
+abbrev pub waits_on : (donor held : ℕ) → (stays : Bool) → (least : ℕ) → Option Hold → ℕ
+waits_on _ _ _ least None = least
+waits_on donor held stays least (Some hold) = cond (stays && eqb hold.slot donor) (sooner least (hold.kept - held)) least
+
+-- The rows until the first of those that wait for the donor can go on.
+abbrev pub unblocks : Engine → List (Option Hold) → (donor count : ℕ) → ℕ
+unblocks _ _ _ zero = 0
+unblocks engine holds donor (suc slot) =
+    waits_on donor (held_by donor engine) (stays slot engine holds) (unblocks engine holds donor slot) (hold_of slot holds)
+
+-- ## The queue
+
+-- A slot whose prompt isn't read yet is in the queue, unless it waits for another.
+abbrev pub waits_for : (turns held unblock : ℕ) → (stays : Bool) → Option Job → List Waiting
+waits_for _ _ _ _ None = []
+waits_for turns held unblock stays (Some job) = cond (ltb held job.prompt && not stays)
+    [ record { id = job.id; remaining = job.prompt - held; total = job.prompt; turns = turns; unblock = unblock } ] []
+
+abbrev pub queue_of : Engine → (turns : List ℕ) → List (Option Hold) → (count : ℕ) → List Waiting
+queue_of _ _ _ zero = []
+queue_of engine turns holds (suc slot) =
+    queue_of engine turns holds slot
+      ++ waits_for (get_or turns slot 0) (held_by slot engine) (unblocks engine holds slot engine.memory.count)
+        (stays slot engine holds) (job_of slot engine)
 
 abbrev pub chunk_of : (id : ℕ) → List Slice → ℕ
 chunk_of _ [] = 0
 chunk_of id (slice ∷ rest) = cond (eqb slice.id id) slice.chunk (chunk_of id rest)
 
 -- It runs its slice, or nothing. Once the prompt is read, the slot runs all that is known, and then its drafts.
-abbrev pub want_for : List Slice → (drafts : List ℕ) → (held : ℕ) → Option Job → Want
-want_for _ _ _ None = nothing_wanted
-want_for slices drafts held (Some job) = cond (ltb held job.prompt)
-    (record { rows = chunk_of job.id slices; drafts = [] })
+abbrev pub want_for : List Slice → (drafts : List ℕ) → (stays : Bool) → (held : ℕ) → Option Job → Want
+want_for _ _ _ _ None = nothing_wanted
+want_for slices drafts stays held (Some job) = cond (ltb held job.prompt)
+    (record { rows = cond stays 0 (chunk_of job.id slices); drafts = [] })
     (record { rows = job.end; drafts = drafts })
 
-abbrev pub turns_for : List Slice → (turns held : ℕ) → Option Job → ℕ
-turns_for _ _ _ None = 0
-turns_for slices turns held (Some job) =
-    cond (ltb held job.prompt && eqb (chunk_of job.id slices) 0) (cond (ltb turns 4294967295) (turns + 1) turns) 0
+abbrev pub turns_for : List Slice → (turns : ℕ) → (stays : Bool) → (held : ℕ) → Option Job → ℕ
+turns_for _ _ _ _ None = 0
+turns_for slices turns stays held (Some job) = cond stays turns
+    (cond (ltb held job.prompt && eqb (chunk_of job.id slices) 0) (cond (ltb turns 4294967295) (turns + 1) turns) 0)
+
+abbrev pub after_hold : (stays : Bool) → Option Hold → Option Hold
+after_hold stays hold = cond stays hold None
 
 pub record Turned (engine : Engine) (order : Order) (shape : Shape) (drafts : List (List ℕ)) (wants : List Want)
     (before after : Waits) : Type 0 where
   pub turn : Turn
-  pub planned : Planned order shape (queue_of engine before.turns engine.memory.count) (Some before.short_turns) turn
+  pub planned : Planned order shape (queue_of engine before.turns before.holds engine.memory.count) (Some before.short_turns) turn
   pub short_turns : after.short_turns ≡ turn.short_turns
-  pub size : (length wants ≡ engine.memory.count) × (length after.turns ≡ engine.memory.count)
+  pub size : (length wants ≡ engine.memory.count) × (length after.turns ≡ engine.memory.count) × (length after.holds ≡ engine.memory.count)
   pub each : (slot : ℕ) → slot < engine.memory.count
-      → get_or wants slot nothing_wanted ≡ want_for turn.slices (get_or drafts slot []) (held_by slot engine) (job_of slot engine)
+      → get_or wants slot nothing_wanted ≡ want_for turn.slices (get_or drafts slot []) (stays slot engine before.holds) (held_by slot engine) (job_of slot engine)
   pub waits : (slot : ℕ) → slot < engine.memory.count
       → get_or after.turns slot 0
-        ≡ turns_for turn.slices (get_or before.turns slot 0) (held_by slot engine) (job_of slot engine)
+        ≡ turns_for turn.slices (get_or before.turns slot 0) (stays slot engine before.holds) (held_by slot engine) (job_of slot engine)
+  -- A hold that has ended is gone.
+  pub holds : (slot : ℕ) → slot < engine.memory.count
+      → hold_of slot after.holds ≡ after_hold (stays slot engine before.holds) (hold_of slot before.holds)

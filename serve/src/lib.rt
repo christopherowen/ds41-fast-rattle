@@ -12,13 +12,14 @@
 
 ghost {
     from Rattle.serve.specs use
-        Beside, Cancelled, IsPart, Passed, Planned, Reaches_end, Refused, Sane, Submitted, Took, enough, held_by, job_of, part_of, parts_of, sensible, shares,
+        Beside, Cancelled, IsPart, Passed, Planned, Reaches_end, Refused, Restarted, Sane, Submitted, Took, enough, held_by, job_of, part_of, parts_of, sensible, shares,
         starts_same, text_of, work
 };
 ghost { from Rattle.serve.specs.Right use Apart, Ran, Right };
 ghost { from Rattle.accept.specs use Model, run };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost { from native.List use drop, get_elem?, get_or, length, take };
+ghost { from std.Logic use ◌≢◌ };
 
 use accept::{accept, Reason, Stop};
 use admit::{Admitted, Memory, Start};
@@ -233,6 +234,37 @@ impl Engine {
         self.memory.finish(slot, keep);
         self.jobs[at] = None;
         true
+    }
+
+    /// Lets a request begin again, with other choices. So one that waited for another can go on from there, once that has
+    /// got far enough. It is never refused. Only a request that has no token yet can do it.
+    #[total]
+    pub fn restart(&mut self, slot: u32, choices: &[Start]) -> Option<Admitted>
+        ensures not_there {
+            result ≡ None → (self.new ≡ self.old)
+                × ((job : _) → job_of slot self.old ≡ Some job → length (text_of slot self.old) ≢ job.prompt)
+        }
+        ensures restarted { (got : _) → result ≡ Some got → Restarted slot choices.now got self.old self.new }
+        ensures right {
+            (got : _) → result ≡ Some got
+            → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.old
+            → Made got.copies before after → Right model rows after self.new
+        }
+    {
+        let at = slot as usize;
+        if at >= self.jobs.len() {
+            return None;
+        }
+        let Some(job) = self.jobs[at] else {
+            return None;
+        };
+        let count = self.texts[at].len();
+        if count != job.prompt as usize {
+            return None;
+        }
+        let prompt = copy_of(self.texts[at].as_slice(), 0, count);
+        self.cancel(slot, false);
+        self.submit(job.id, prompt, job.end - job.prompt, job.stop, choices)
     }
 
     #[total]

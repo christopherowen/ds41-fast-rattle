@@ -1,25 +1,42 @@
 //! Which slots run in the next pass, and how much of their text.
 //!
 //! A request whose prompt is read runs in every pass, with its drafts, and gets at least one token from it. Of the
-//! prompts that aren't read yet, `order` says which ones run. What is proved besides that: while any request is left, a
-//! pass runs something. And each pass that does brings the end nearer, as `serve` says. So the loop never stalls.
+//! prompts that aren't read yet, `order` says which ones run. One that has a long start in common with another may wait
+//! until that one has computed it, and then `restart` in `serve` lets it go on from there. What is proved besides that:
+//! while any request is left, a pass runs something. And each pass that does brings the end nearer, as `serve` says. So
+//! the loop never stalls, whoever waits for whom.
 //!
-//! This is what `step_tp4` in `src/engine/12_step_tp4.cuh` does with the plan, but for requests that wait for the prefix
-//! of another, images, and the policy that holds a long chunk back.
+//! This is what `step_tp4` in `src/engine/12_step_tp4.cuh` does with the plan, but for images and the policy that holds a
+//! long chunk back.
 
 #![targets("x86_64-linux")]
 
-ghost { from Rattle.turn.specs use Turned, chunk_of, queue_of, turns_for, want_for };
+ghost { from Rattle.turn.specs use Turned, chunk_of, hold_of, is_reading, queue_of, stays, turns_for, unblocks, want_for };
 ghost { from Rattle.serve.specs use Reaches_end, held_by, job_of, nothing_wanted, part_of, parts_of };
 ghost { from native.List use get_or, length };
+ghost { from std.Logic use ◌≢◌ };
 
 use order::{plan_turn, Order, Shape, Slice, Waiting};
 use serve::{Engine, Want};
 use std::vec::Vec;
 
+/// A request that waits until another one has computed what they have in common.
+#[derive(Clone, Copy)]
+pub struct Hold {
+    /// Its own number, which no other request ever has.
+    pub request: u64,
+    /// The other one's slot and number.
+    pub slot: u32,
+    pub donor: u64,
+    /// How many tokens that one has to reach.
+    pub kept: u32,
+}
+
 /// How the prompts have waited.
 #[derive(Drop)]
 pub struct Waits {
+    /// Whom the request in each slot waits for.
+    pub holds: Vec<Option<Hold>>,
     /// How many turns have passed each slot over.
     pub turns: Vec<u32>,
     /// How many turns in a row went to short prompts while a long one waited.
@@ -29,9 +46,29 @@ pub struct Waits {
 impl Waits {
     #[total]
     pub fn new() -> Waits
-        ensures { (result.turns ≡ []) × (result.short_turns ≡ 0) }
+        ensures { (result.holds ≡ []) × (result.turns ≡ []) × (result.short_turns ≡ 0) }
     {
-        Waits { turns: Vec::new(), short_turns: 0 }
+        Waits { holds: Vec::new(), turns: Vec::new(), short_turns: 0 }
+    }
+
+    /// A request got this slot, and may wait for another one.
+    #[total]
+    pub fn begins(&mut self, slot: u32, hold: Option<Hold>)
+        ensures its_own { (hold_of slot self.new.holds ≡ hold) × (get_or self.new.turns slot 0 ≡ 0) }
+        ensures others {
+            (other : _) → other ≢ slot → (hold_of other self.new.holds ≡ hold_of other self.old.holds)
+                × (get_or self.new.turns other 0 ≡ get_or self.old.turns other 0)
+        }
+        ensures short_turns { self.new.short_turns ≡ self.old.short_turns }
+    {
+        let at = slot as usize;
+        if at < self.turns.len() {
+            self.turns[at] = 0;
+        }
+        while self.holds.len() <= at {
+            self.holds.push(None);
+        }
+        self.holds[at] = hold;
     }
 }
 
@@ -48,37 +85,107 @@ pub fn wishes(engine: &Engine, waits: &mut Waits, order: &Order, shape: &Shape, 
         → 0 < length (parts_of engine.now result engine.now.memory.count)
     }
 {
-    let queue = waiting(engine, waits.turns.as_slice());
+    let queue = waiting(engine, waits.turns.as_slice(), waits.holds.as_slice());
     let turn = plan_turn(queue.as_slice(), order, shape, Some(waits.short_turns));
     let count = engine.memory().count();
-    let (mut wants, mut turns, mut slot) = (Vec::new(), Vec::new(), 0);
+    let (mut wants, mut turns, mut holds, mut slot) = (Vec::new(), Vec::new(), Vec::new(), 0);
     while slot < count {
-        wants.push(want(engine, turn.slices.as_slice(), drafts, slot));
-        turns.push(waited(engine, turn.slices.as_slice(), waits.turns.as_slice(), slot));
+        let stays = stays(engine, waits.holds.as_slice(), slot);
+        wants.push(want(engine, turn.slices.as_slice(), drafts, stays, slot));
+        turns.push(waited(engine, turn.slices.as_slice(), waits.turns.as_slice(), stays, slot));
+        holds.push(if stays { hold_of(waits.holds.as_slice(), slot) } else { None });
         slot += 1;
     }
     waits.turns = turns;
+    waits.holds = holds;
     waits.short_turns = turn.short_turns;
     wants
 }
 
-/// The prompts that aren't read yet, in the order of their slots.
+/// Whether the request in a slot still waits for another: that one computes what they have in common, isn't there yet,
+/// and doesn't wait itself. Once this is false, the request should begin again, from the other one's rows if it can.
 #[total]
-fn waiting(engine: &Engine, turns: &[u32]) -> Vec<Waiting>
-    ensures { result ≡ queue_of engine.now turns.now engine.now.memory.count }
+pub fn stays(engine: &Engine, holds: &[Option<Hold>], slot: u32) -> bool
+    ensures { result ≡ stays slot engine.now holds.now }
+{
+    let Some(hold) = hold_of(holds, slot) else {
+        return false;
+    };
+    if !is_reading(engine, slot, hold.request) || !is_reading(engine, hold.slot, hold.donor) {
+        return false;
+    }
+    if engine.held(hold.slot) >= hold.kept {
+        return false;
+    }
+    match hold_of(holds, hold.slot) {
+        Some(_) => false,
+        None => true,
+    }
+}
+
+#[total]
+fn hold_of(holds: &[Option<Hold>], slot: u32) -> Option<Hold>
+    ensures { result ≡ get_or holds.now slot None }
+{
+    if (slot as usize) < holds.len() { holds[slot as usize] } else { None }
+}
+
+/// Whether a slot runs this request, and its prompt isn't read yet.
+#[total]
+fn is_reading(engine: &Engine, slot: u32, id: u64) -> bool
+    ensures there { result ≡ true → slot < engine.now.memory.count }
+    ensures { result ≡ is_reading id (held_by slot engine.now) (job_of slot engine.now) }
+{
+    if slot >= engine.memory().count() {
+        return false;
+    }
+    match engine.job(slot) {
+        Some(job) => job.id == id && engine.held(slot) < job.prompt,
+        None => false,
+    }
+}
+
+/// How many rows a slot still has to compute until the first of those that wait for it can go on, or 0 if none does.
+#[total]
+fn unblocks(engine: &Engine, holds: &[Option<Hold>], donor: u32) -> u32
+    requires { donor < engine.now.memory.count }
+    ensures { result ≡ unblocks engine.now holds.now donor engine.now.memory.count }
+{
+    let count = engine.memory().count();
+    let (mut least, mut slot) = (0, 0);
+    while slot < count {
+        if stays(engine, holds, slot) {
+            if let Some(hold) = hold_of(holds, slot) {
+                if hold.slot == donor {
+                    let left = hold.kept - engine.held(donor);
+                    if least == 0 || left < least {
+                        least = left;
+                    }
+                }
+            }
+        }
+        slot += 1;
+    }
+    least
+}
+
+/// The prompts that aren't read yet and don't wait for another, in the order of their slots.
+#[total]
+fn waiting(engine: &Engine, turns: &[u32], holds: &[Option<Hold>]) -> Vec<Waiting>
+    ensures { result ≡ queue_of engine.now turns.now holds.now engine.now.memory.count }
 {
     let count = engine.memory().count();
     let (mut queue, mut slot) = (Vec::new(), 0);
     while slot < count {
         if let Some(job) = engine.job(slot) {
             let held = engine.held(slot);
-            if held < job.prompt {
+            if held < job.prompt && !stays(engine, holds, slot) {
                 queue.push(Waiting {
                     id: job.id,
                     remaining: job.prompt - held,
                     total: job.prompt,
                     turns: turns_of(turns, slot),
-                    unblock: 0,
+                    unblock: unblocks(engine, holds, slot),
                 });
             }
         }
@@ -110,15 +217,15 @@ fn chunk_of(slices: &[Slice], id: u64) -> u32
 }
 
 #[total]
-fn want(engine: &Engine, slices: &[Slice], drafts: &[Vec<u32>], slot: u32) -> Want
+fn want(engine: &Engine, slices: &[Slice], drafts: &[Vec<u32>], stays: bool, slot: u32) -> Want
     requires { slot < engine.now.memory.count }
-    ensures { result ≡ want_for slices.now (get_or drafts.now slot []) (held_by slot engine.now) (job_of slot engine.now) }
+    ensures { result ≡ want_for slices.now (get_or drafts.now slot []) stays (held_by slot engine.now) (job_of slot engine.now) }
 {
     let Some(job) = engine.job(slot) else {
         return Want { rows: 0, drafts: Vec::new() };
     };
     if engine.held(slot) < job.prompt {
-        return Want { rows: chunk_of(slices, job.id), drafts: Vec::new() };
+        return Want { rows: if stays { 0 } else { chunk_of(slices, job.id) }, drafts: Vec::new() };
     }
     let mut own = Vec::new();
     if (slot as usize) < drafts.len() {
@@ -127,15 +234,18 @@ fn want(engine: &Engine, slices: &[Slice], drafts: &[Vec<u32>], slot: u32) -> Wa
     Want { rows: job.end, drafts: own }
 }
 
-/// How many turns have now passed a slot over.
+/// How many turns have now passed a slot over. Those in which it waits for another don't count.
 #[total]
-fn waited(engine: &Engine, slices: &[Slice], turns: &[u32], slot: u32) -> u32
+fn waited(engine: &Engine, slices: &[Slice], turns: &[u32], stays: bool, slot: u32) -> u32
     requires { slot < engine.now.memory.count }
-    ensures { result ≡ turns_for slices.now (get_or turns.now slot 0) (held_by slot engine.now) (job_of slot engine.now) }
+    ensures { result ≡ turns_for slices.now (get_or turns.now slot 0) stays (held_by slot engine.now) (job_of slot engine.now) }
 {
     let Some(job) = engine.job(slot) else {
         return 0;
     };
+    if stays {
+        return turns_of(turns, slot);
+    }
     if engine.held(slot) < job.prompt && chunk_of(slices, job.id) == 0 {
         let before = turns_of(turns, slot);
         if before < 4294967295 { before + 1 } else { before }

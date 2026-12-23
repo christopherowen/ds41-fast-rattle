@@ -1,28 +1,48 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.serve.specs use held_by, job_of, nothing_wanted
-from Rattle.turn.crate.given use chunk_of-given, waiting-given, wishes-given
-from Rattle.turn.specs use chunk_of as chunk_for, queue_of, turns_for, want_for
+from Rattle.turn.crate.given use chunk_of-given, impl-Waits-begins-given, unblocks-given, waiting-given, wishes-given
+from Rattle.turn.specs use after_hold, chunk_of as chunk_for, hold_of, queue_of, stays as stays_there, turns_for, unblocks as unblocks_for, want_for
 from native.List use drop, get_or, length
 from std.List use []
+from std.Logic use ◌≢◌
 from std.Path use ◌≡◌
 
 abbrev pub wishes {𝓁} : wishes-given {𝓁, _}
 wishes = record {
   loop-slot = λ now.
-      (now.slot ≤ now.count) × (length now.wants ≡ now.slot) × (length now.turns ≡ now.slot)
+      (now.slot ≤ now.count) × (length now.wants ≡ now.slot) × (length now.turns ≡ now.slot) × (length now.holds ≡ now.slot)
       × ((slot : ℕ) → slot < now.slot → get_or now.wants slot nothing_wanted
-        ≡ want_for now.turn.slices (get_or now.drafts.now slot []) (held_by slot now.engine.now) (job_of slot now.engine.now))
+        ≡ want_for now.turn.slices (get_or now.drafts.now slot []) (stays_there slot now.engine.now now.args.waits.old.holds) (held_by slot now.engine.now) (job_of slot now.engine.now))
       × ((slot : ℕ) → slot < now.slot → get_or now.turns slot 0
-        ≡ turns_for now.turn.slices (get_or now.args.waits.old.turns slot 0) (held_by slot now.engine.now) (job_of slot now.engine.now));
+        ≡ turns_for now.turn.slices (get_or now.args.waits.old.turns slot 0) (stays_there slot now.engine.now now.args.waits.old.holds) (held_by slot now.engine.now) (job_of slot now.engine.now))
+      × ((slot : ℕ) → slot < now.slot → hold_of slot now.holds
+        ≡ after_hold (stays_there slot now.engine.now now.args.waits.old.holds) (hold_of slot now.args.waits.old.holds));
   loop-slot-measure = λ now. now.count - now.slot;
 }
 
 abbrev pub waiting {𝓁} : waiting-given {𝓁, _}
 waiting = record {
-  loop-slot = λ now. (now.slot ≤ now.count) × (now.queue ≡ queue_of now.engine.now now.turns.now now.slot);
+  loop-slot = λ now. (now.slot ≤ now.count) × (now.queue ≡ queue_of now.engine.now now.turns.now now.holds.now now.slot);
   loop-slot-measure = λ now. now.count - now.slot;
+}
+
+abbrev pub unblocks {𝓁} : unblocks-given {𝓁, _}
+unblocks = record {
+  loop-slot = λ now. (now.slot ≤ now.count) × (now.least ≡ unblocks_for now.engine.now now.holds.now now.donor now.slot);
+  loop-slot-measure = λ now. now.count - now.slot;
+}
+
+abbrev pub impl-Waits-begins {𝓁} : impl-Waits-begins-given {𝓁, _}
+impl-Waits-begins = record {
+  loop-self = λ now.
+      ((other : ℕ) → hold_of other now.self.old.holds ≡ hold_of other now.args.self.old.holds)
+      × (length now.self.old.turns ≡ length now.args.self.old.turns)
+      × ((other : ℕ) → other ≢ now.args.slot → get_or now.self.old.turns other 0 ≡ get_or now.args.self.old.turns other 0)
+      × (get_or now.self.old.turns now.args.slot 0 ≡ 0) × (now.self.old.short_turns ≡ now.args.self.old.short_turns)
+      × (now.self.new ≡ now.args.self.new);
+  loop-self-measure = λ now. now.at + 1 - length now.self.holds;
 }
 
 abbrev pub chunk_of {𝓁} : chunk_of-given {𝓁, _}

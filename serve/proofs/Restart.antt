@@ -1,0 +1,113 @@
+-- A request that has no token yet, and begins again.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Restart {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.admit.types use memory-Admitted as Admitted, memory-Start as Start
+use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Lists use not-none, read
+from Rattle.serve.specs use Beside, Cancelled, Refused, Restarted, Submitted, job_of, text_of
+from Rattle.serve.types use Engine, Job
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use drop, length, take, take_of_length-le
+from std.Bool use false, true
+from std.List use List, []
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-Engine-restart-returns-else-deref-clause-not_there : goal.impl-Engine-restart-returns-else-deref-clause-not_there-goal
+impl-Engine-restart-returns-else-deref-clause-not_there it _ =
+    let none = sym (read None it.deref.ensures.value it.at.is it.element-value.is) ∙ it.in-None.is in
+    (it.end-self, λ job there. absurd (not-none (sym there ∙ none)))
+
+is-one : {job other : Job} → Some other ≡ Some job → other ≡ job
+is-one same = cc only same
+
+pub impl-Engine-restart-returns-then-count-prompt-clause-not_there :
+    goal.impl-Engine-restart-returns-then-count-prompt-clause-not_there-goal
+impl-Engine-restart-returns-then-count-prompt-clause-not_there it _ =
+    let is_job = sym (read None it.deref.ensures.value it.at.is it.element-value.is) ∙ it.in-Some.is in
+    let text = read [] it.deref-2.ensures.value it.at.is it.element-value-2.is in
+    (it.end-self, λ job there same. it.if-count-prompt.is
+      (it.len-count.ensures.value ∙ ap length text ∙ same ∙ ap (λ one. one.prompt) (sym (is-one (sym is_job ∙ there)))))
+
+pub impl-Engine-restart-overflow_sub-result : goal.impl-Engine-restart-overflow_sub-result-goal
+impl-Engine-restart-overflow_sub-result it =
+    let is_job = sym (read None it.deref.ensures.value it.at.is it.element-value.is) ∙ it.in-Some.is in
+    let runs = it.ranges.self-invariant.sane.runs it.args.slot it.in-Some.field-0 is_job in
+    omega only (runs.prompt.1, runs.more)
+
+all-of : {text copy slice : List ℕ} {count : ℕ} → copy ≡ take count (drop 0 slice) → slice ≡ text → count ≡ length text
+    → copy ≡ text
+all-of {text} copied same size =
+    copied ∙ ap (λ those. take _ those) same ∙ ap (λ n. take n text) size ∙ take_of_length-le text {i = length text} omega
+
+pub impl-Engine-restart-submit-requires-clause-some : goal.impl-Engine-restart-submit-requires-clause-some-goal
+impl-Engine-restart-submit-requires-clause-some it =
+    let is_job = sym (read None it.deref.ensures.value it.at.is it.element-value.is) ∙ it.in-Some.is in
+    let runs = it.ranges.self-invariant.sane.runs it.args.slot it.in-Some.field-0 is_job in
+    let text = read [] it.deref-2.ensures.value it.at.is it.element-value-2.is in
+    let copy = all-of it.copy_of-prompt.ensures.value
+      (it.as_slice.ensures.value ∙ read [] it.deref-3.ensures.value it.at.is it.element-value-3.is)
+      (it.len-count.ensures.value ∙ ap length text) in
+    (omega only (ap length copy, runs.prompt), omega only (runs.prompt.1, runs.more))
+
+-- What the two steps come to.
+mod _ {old between new : Engine} {slot : ℕ} {job : Job} {prompt : List ℕ} {choices : List Start}
+    (is_job : job_of slot old ≡ Some job) (copy : prompt ≡ text_of slot old) (no_token : length (text_of slot old) ≡ job.prompt)
+    (less : job.prompt ≤ job.end) where
+  same-end : length prompt + (job.end - job.prompt) ≡ job.end
+  same-end = omega only (ap length copy, no_token, less)
+
+  same-job : record { id = job.id; prompt = length prompt; end = length prompt + (job.end - job.prompt); stop = job.stop } ≡ job
+  same-job = ap (λ n. record { id = job.id; prompt = n; end = length prompt + (job.end - job.prompt); stop = job.stop }) (ap length copy ∙ no_token)
+      ∙ ap (λ n. record { id = job.id; prompt = job.prompt; end = n; stop = job.stop }) same-end
+
+  its-own : (over : Cancelled false slot old between) → over.one ≡ job
+  its-own over = is-one (sym over.is_job ∙ is_job)
+
+  never : Cancelled false slot old between → Refused (length prompt + (job.end - job.prompt)) between → ⊥
+  never over refused = over.room (subst (λ n. Refused n between) (same-end ∙ ap (λ one. one.end) (sym (its-own over))) refused)
+
+  begun : {got : Admitted} → Cancelled false slot old between → Beside slot old between
+      → Submitted (record { id = job.id; prompt = length prompt; end = length prompt + (job.end - job.prompt); stop = job.stop })
+        prompt choices got between new
+      → Restarted slot choices got old new
+  begun {got} over beside submitted = record {
+    one = job;
+    is_job = is_job;
+    no_token = no_token;
+    between = between;
+    ends = (over, beside);
+    begins = subst (λ those. Submitted job those choices got between new) copy
+      (subst (λ one. Submitted one prompt choices got between new) same-job submitted);
+  }
+
+was-there : {found : _} {old between : Engine} {slot : ℕ} {job : Job} → job_of slot old ≡ Some job
+    → (found ≡ false → (between ≡ old) × (job_of slot old ≡ None)) → found ≡ true
+was-there {found = true} _ _ = refl
+was-there {found = false} there nobody = absurd (not-none (sym there ∙ (nobody refl).1))
+
+pub impl-Engine-restart-returns-clause-not_there : goal.impl-Engine-restart-returns-clause-not_there-goal
+impl-Engine-restart-returns-clause-not_there it none =
+    let is_job = sym (read None it.deref.ensures.value it.at.is it.element-value.is) ∙ it.in-Some.is in
+    let runs = it.ranges.self-invariant.sane.runs it.args.slot it.in-Some.field-0 is_job in
+    let text = read [] it.deref-2.ensures.value it.at.is it.element-value-2.is in
+    let copy = all-of it.copy_of-prompt.ensures.value
+      (it.as_slice.ensures.value ∙ read [] it.deref-3.ensures.value it.at.is it.element-value-3.is)
+      (it.len-count.ensures.value ∙ ap length text) in
+    let over = it.cancel.ensures.cancelled (was-there is_job it.cancel.ensures.nobody) in
+    absurd (never {new = it.args.self.new} {choices = it.args.choices.now} is_job copy (ap length (sym text) ∙ sym it.len-count.ensures.value ∙ it.if-count-prompt.is)
+      (omega only (runs.prompt.1, runs.more)) over (it.submit.ensures.refused none).1)
+
+pub impl-Engine-restart-returns-clause-restarted : goal.impl-Engine-restart-returns-clause-restarted-goal
+impl-Engine-restart-returns-clause-restarted it got is =
+    let is_job = sym (read None it.deref.ensures.value it.at.is it.element-value.is) ∙ it.in-Some.is in
+    let runs = it.ranges.self-invariant.sane.runs it.args.slot it.in-Some.field-0 is_job in
+    let text = read [] it.deref-2.ensures.value it.at.is it.element-value-2.is in
+    let copy = all-of it.copy_of-prompt.ensures.value
+      (it.as_slice.ensures.value ∙ read [] it.deref-3.ensures.value it.at.is it.element-value-3.is)
+      (it.len-count.ensures.value ∙ ap length text) in
+    let over = it.cancel.ensures.cancelled (was-there is_job it.cancel.ensures.nobody) in
+    begun is_job copy (ap length (sym text) ∙ sym it.len-count.ensures.value ∙ it.if-count-prompt.is)
+      (omega only (runs.prompt.1, runs.more)) over it.cancel.ensures.others (it.submit.ensures.admitted got is)

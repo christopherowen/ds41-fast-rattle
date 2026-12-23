@@ -25,9 +25,9 @@ each_some-loop-at-preserved it at before = elim (same_or_not at it.loop-at.at) [
 
 pub main-take-after-requires-clause-some : goal.main-take-after-requires-clause-some-goal
 main-take-after-requires-clause-some it at part is _ =
-    let same = it.as_slice-else-kind-eq3-2.ensures.value ∙ sym it.as_slice-else-len-len.ensures.value in
+    let same = it.as_slice-else-kind-eq6-2.ensures.value ∙ sym it.as_slice-else-len-len.ensures.value in
     let count = ap length same in
     let inside = (is-item it.plan-pass.result.parts at part is).0 in
     let all = it.each_some.ensures.value it.if-not-each_some.is at (omega only (inside, it.if-len-len.is, it.len.ensures.value,
-      it.len-else-kind-eq3.ensures.value, ap length it.parts-else-kind-eq3.ensures.is, ap length it.as_slice-else-len-len.ensures.value)) in
+      it.len-else-kind-eq6.ensures.value, ap length it.parts-else-kind-eq6.ensures.is, ap length it.as_slice-else-len-len.ensures.value)) in
     omega only (all, ap (λ lists. length (get_or lists at [])) same)

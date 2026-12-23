@@ -3,7 +3,7 @@
 //! Both sides send messages in turn: a count, and then so many numbers, all of four bytes with the lowest first. A list
 //! is its count and its items. The first message has the count of slots, the capacity, and for `turn` whether
 //! the shortest prompt goes first, how many turns it may pass others over, how long a short one is, how many of these run
-//! together, and the chunk of a long one. It gets an empty answer. Then there are four kinds.
+//! together, and the chunk of a long one. It gets an empty answer. Then there are these kinds.
 //!
 //! 0, an id, the most tokens to make, 1 and the token that ends the text or 0 and 0, the prompt, and a list of choices,
 //! each with its kind, slot and tokens. The answer is 0, or 1, the slot, the choice, and a list of the pages to copy, each
@@ -17,10 +17,18 @@
 //! 2, the same, but `turn` says which rows run: only the drafts of each slot follow.
 //!
 //! 3, a slot whose request ends now, and whether to keep it. The answer is 1, or 0 if it ran none.
+//!
+//! 4, a slot whose request waits, and the slot and tokens that it waits for. The answer is 1 if it does wait then.
+//!
+//! 5. The answer is the slots whose requests waited, and don't any more.
+//!
+//! 6, a slot whose request begins again, and a list of choices. The answer is as for a new one.
 
 #![targets("x86_64-linux")]
+#![never_panics]
 
-ghost { from Rattle.serve_run.specs use Each };
+ghost { from Rattle.serve_run.specs use Each, UsesOnlyStreams };
+ghost { from Rattle.std.specs.System.Io use Own };
 
 use accept::Reason;
 use admit::{Admitted, Start};
@@ -28,10 +36,11 @@ use order::{Order, Shape};
 use serve::{Answer, Engine, Part, Want};
 use std::io;
 use std::vec::Vec;
-use turn::{wishes, Waits};
+use turn::{stays, wishes, Hold, Waits};
 
-#[unconfined]
-fn main() -> u8 {
+fn main() -> u8
+    always io { Own UsesOnlyStreams io.log }
+{
     let Some(first) = read_message() else {
         return 1;
     };
@@ -55,10 +64,25 @@ fn main() -> u8 {
         let kind = next(&message, &mut at);
         let mut answer = Vec::new();
         if kind == 0 {
-            submit(&mut engine, &message, &mut at, &mut answer);
+            submit(&mut engine, &mut waits, &message, &mut at, &mut answer);
         } else if kind == 3 {
             let slot = next(&message, &mut at);
             answer.push(engine.cancel(slot, next(&message, &mut at) != 0) as u32);
+        } else if kind == 4 {
+            let (slot, donor, kept) = (next(&message, &mut at), next(&message, &mut at), next(&message, &mut at));
+            answer.push(wait(&engine, &mut waits, slot, donor, kept) as u32);
+        } else if kind == 5 {
+            answer = that_waited(&engine, &waits);
+        } else if kind == 6 {
+            let slot = next(&message, &mut at);
+            let choices = read_choices(&message, &mut at);
+            match engine.restart(slot, choices.as_slice()) {
+                Some(got) => {
+                    waits.begins(got.slot, None);
+                    write_admitted(&mut answer, &got);
+                }
+                None => answer.push(0),
+            }
         } else {
             let keep = next(&message, &mut at) != 0;
             let wants = if kind == 1 {
@@ -91,7 +115,44 @@ fn main() -> u8 {
     }
 }
 
-fn submit(engine: &mut Engine, message: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>) {
+fn wait(engine: &Engine, waits: &mut Waits, slot: u32, donor: u32, kept: u32) -> bool {
+    let count = engine.memory().count();
+    if slot >= count || donor >= count {
+        return false;
+    }
+    let (Some(own), Some(other)) = (engine.job(slot), engine.job(donor)) else {
+        return false;
+    };
+    waits.begins(slot, Some(Hold { request: own.id, slot: donor, donor: other.id, kept }));
+    let waits_now = stays(engine, waits.holds.as_slice(), slot);
+    if !waits_now {
+        waits.begins(slot, None);
+    }
+    waits_now
+}
+
+fn that_waited(engine: &Engine, waits: &Waits) -> Vec<u32> {
+    let (count, mut slots, mut slot) = (engine.memory().count(), Vec::new(), 0);
+    while slot < count {
+        if has_waited(engine, waits, slot) {
+            slots.push(slot);
+        }
+        slot += 1;
+    }
+    slots
+}
+
+fn has_waited(engine: &Engine, waits: &Waits, slot: u32) -> bool {
+    if (slot as usize) >= waits.holds.len() {
+        return false;
+    }
+    match waits.holds[slot as usize] {
+        Some(_) => !stays(engine, waits.holds.as_slice(), slot),
+        None => false,
+    }
+}
+
+fn submit(engine: &mut Engine, waits: &mut Waits, message: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>) {
     let id = next(message, at) as u64;
     let most = next(message, at);
     let (has_stop, stop) = (next(message, at), next(message, at));
@@ -103,7 +164,10 @@ fn submit(engine: &mut Engine, message: &Vec<u32>, at: &mut usize, answer: &mut 
     }
     let stop = if has_stop == 0 { None } else { Some(stop) };
     match engine.submit(id, prompt, most, stop, choices.as_slice()) {
-        Some(got) => write_admitted(answer, &got),
+        Some(got) => {
+            waits.begins(got.slot, None);
+            write_admitted(answer, &got);
+        }
         None => answer.push(0),
     }
 }
@@ -241,8 +305,11 @@ fn write_answers(answer: &mut Vec<u32>, answers: &[Answer]) {
 }
 
 // One message, without its count. The other side waits for an answer to it, so nothing comes after it.
-#[unconfined]
-fn read_message() -> Option<Vec<u32>> {
+fn read_message() -> Option<Vec<u32>>
+    requires io { UsesOnlyStreams io.old }
+    always io { Own UsesOnlyStreams io.log }
+    ensures io { UsesOnlyStreams io.new }
+{
     let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
     loop {
         let words = words_of(&input);
@@ -273,8 +340,11 @@ fn words_of(input: &Vec<u8>) -> Vec<u32> {
     words
 }
 
-#[unconfined]
-fn write_message(message: &Vec<u32>) -> bool {
+fn write_message(message: &Vec<u32>) -> bool
+    requires io { UsesOnlyStreams io.old }
+    always io { Own UsesOnlyStreams io.log }
+    ensures io { UsesOnlyStreams io.new }
+{
     let mut output = Vec::new();
     output.extend_from_copies(&low(message.len() as u64).to_le_bytes());
     let mut at = 0;

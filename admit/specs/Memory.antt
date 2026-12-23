@@ -236,6 +236,11 @@ pub record Advanced (slot tokens : ℕ) (before after : Memory) : Type 0 where
   pub same_lists : (after.active ≡ before.active) × (after.parked ≡ before.parked) × (after.clock ≡ before.clock)
   pub same : Same before after
 
+-- If the slot of a request ends, there is room for the same one again.
+abbrev pub Room_again : (slot : ℕ) → (before after : Memory) → Type 0
+Room_again slot before after = (one : Active) → active_of slot before.active ≡ Some one
+    → (length after.active < after.count) × (promised after.active + one.end ≤ after.capacity)
+
 pub record Finished (stays : Bool) (slot : ℕ) (keep : Bool) (before after : Memory) : Type 0 where
   pub ends : after.active ≡ without_active slot before.active
   pub parks : stays ≡ true
@@ -250,6 +255,7 @@ pub record Finished (stays : Bool) (slot : ℕ) (keep : Bool) (before after : Me
         × (after.slots.entries ≡ before.slots.entries)
         × Carries [] (tokens_in slot before.slots.entries) slot slot before.slots.pool.tables after.slots.pool.tables
   pub empties : stays ≡ false → (active_of slot before.active ≢ None) → IsEmpty slot after.slots.pool.tables
+  pub room : Room_again slot before after
   pub not_parked : stays ≡ false → (after.parked ≡ before.parked) × (after.clock ≡ before.clock)
       × ((active_of slot before.active ≡ None) ⊎ (keep ≡ false) ⊎ (tokens_in slot before.slots.entries ≡ 0)
         ⊎ (before.clock ≡ 2 ^ 64 - 1))

@@ -1,0 +1,21 @@
+-- What `serve_run` claims: it never panics, uses no memory that it doesn't have, and its system calls only read its
+-- standard input and write its standard output. That its answers are right is in the contracts of `serve` and `turn`,
+-- which the claim doesn't name.
+
+from Rattle.serve_run.specs use UsesOnlyStreams
+from Rattle.std.specs.Lemmas.Claims use AlwaysOfCalls, EndsOfCalls
+from RattleGenerated.Logic.Special use Both
+from RattleGuarantees.Guarantee use Claim
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use false, true
+from std.Option use none
+
+abbrev pub claim : Inputs → Claim {0, 0}
+claim _ = record {
+  always = AlwaysOfCalls UsesOnlyStreams;
+  ensures = EndsOfCalls UsesOnlyStreams λ _ _. Both {0, _, _} (Unit {0}) (Unit {0});
+  may_panic = false;
+  total = none;
+  detaches = true;
+  limit = none;
+}

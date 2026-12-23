@@ -6,6 +6,7 @@ pub mod Goals
 pub mod Lists
 pub mod Part
 pub mod Pass
+pub mod Restart
 pub mod Plan
 pub mod State
 pub mod Steps

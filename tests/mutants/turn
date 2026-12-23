@@ -1,8 +1,8 @@
     while slot < count {
-        wants.push
+        let stays =
 =>
     while slot + 1 < count {
-        wants.push
+        let stays =
 ----
 Some(waits.short_turns)
 =>
@@ -21,11 +21,9 @@ Some(0)
 =>
     waits.short_turns = 0;
 ----
-            if held < job.prompt {
-                queue
+            if held < job.prompt && !stays(
 =>
-            if held + 1 < job.prompt {
-                queue
+            if held + 1 < job.prompt && !stays(
 ----
                     remaining: job.prompt - held,
 =>
@@ -39,9 +37,9 @@ Some(0)
 =>
                     turns: 0,
 ----
-                    unblock: 0,
+unblock: unblocks(engine, holds, slot),
 =>
-                    unblock: 1,
+unblock: 0,
 ----
         if slices[at].id == id {
 =>
@@ -91,3 +89,99 @@ if before < 4294967295 { before + 1 } else { 0 }
         turns_of(turns, slot)
     }
 }
+----
+if held < job.prompt && !stays(engine, holds, slot) {
+=>
+if held < job.prompt {
+----
+rows: if stays { 0 } else { chunk_of(slices, job.id) },
+=>
+rows: chunk_of(slices, job.id),
+----
+    if engine.held(hold.slot) >= hold.kept {
+=>
+    if engine.held(hold.slot) > hold.kept {
+----
+    if engine.held(hold.slot) >= hold.kept {
+        return false;
+    }
+
+=>
+
+----
+    match hold_of(holds, hold.slot) {
+        Some(_) => false,
+        None => true,
+    }
+
+=>
+    true
+
+----
+!is_reading(engine, slot, hold.request) || 
+=>
+
+----
+ || !is_reading(engine, hold.slot, hold.donor)
+=>
+
+----
+Some(job) => job.id == id && engine.held(slot) < job.prompt,
+=>
+Some(job) => engine.held(slot) < job.prompt,
+----
+Some(job) => job.id == id && engine.held(slot) < job.prompt,
+=>
+Some(job) => job.id == id,
+----
+                if hold.slot == donor {
+=>
+                if hold.slot != donor {
+----
+least == 0 || left < least
+=>
+least == 0 || left > least
+----
+least == 0 || left < least
+=>
+left < least
+----
+        if stays(engine, holds, slot) {
+            if let
+=>
+        if !stays(engine, holds, slot) {
+            if let
+----
+holds.push(if stays { hold_of(waits.holds.as_slice(), slot) } else { None });
+=>
+holds.push(hold_of(waits.holds.as_slice(), slot));
+----
+holds.push(if stays { hold_of(waits.holds.as_slice(), slot) } else { None });
+=>
+holds.push(None);
+----
+    waits.holds = holds;
+
+=>
+
+----
+    if stays {
+        return turns_of(turns, slot);
+    }
+
+=>
+
+----
+            self.turns[at] = 0;
+=>
+            self.turns[at] = 1;
+----
+        self.holds[at] = hold;
+=>
+        self.holds[at] = None;
+----
+while self.holds.len() <= at {
+            self.holds.push(None);
+=>
+while self.holds.len() <= at {
+            self.holds.push(hold);

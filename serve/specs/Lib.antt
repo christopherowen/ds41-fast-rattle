@@ -187,6 +187,17 @@ pub record Cancelled (keep : Bool) (slot : ℕ) (before after : Engine) : Type 0
   pub is_job : job_of slot before ≡ Some one
   pub text : text_of slot after ≡ text_of slot before
   pub ends : Ends keep (held_by slot before) slot before after
+  -- There is room for the same request again.
+  pub room : Refused one.end after → ⊥
+
+-- A request that has no token yet begins again, with other choices. In between it has no slot.
+pub record Restarted (slot : ℕ) (choices : List Start) (got : Admitted) (before after : Engine) : Type 0 where
+  pub one : Job
+  pub is_job : job_of slot before ≡ Some one
+  pub no_token : length (text_of slot before) ≡ one.prompt
+  pub between : Engine
+  pub ends : Cancelled false slot before between × Beside slot before between
+  pub begins : Submitted one (text_of slot before) choices got between after
 
 pub record Took (keep : Bool) (part : Part) (given : List ℕ) (answer : Answer) (before after : Engine) : Type 0 where
   pub one : Job

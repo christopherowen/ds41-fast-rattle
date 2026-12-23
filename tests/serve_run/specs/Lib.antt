@@ -1,6 +1,18 @@
+-- What the test program promises, besides that it never panics: it only reads its standard input and writes its output.
+
 from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.std.specs.System.Io use Exchange, is_transfer
+from RattleLanguage.Options use all
 from native.List use get_or, length
+from std.Bool use Bool, true, ◌||◌
 from std.List use List, []
+from std.Path use ◌≡◌
 
 abbrev pub Each : List (List ℕ) → Type 0
 Each lists = (at : ℕ) → at < length lists → 0 < length (get_or lists at [])
+
+abbrev pub is_standard : Exchange → Bool
+is_standard call = is_transfer "read" 0 call || is_transfer "write" 1 call
+
+abbrev pub UsesOnlyStreams : List Exchange → Type 0
+UsesOnlyStreams calls = all is_standard calls ≡ true

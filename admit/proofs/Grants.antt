@@ -11,7 +11,7 @@ from Rattle.admit.crate.proofs.Goals use read
 from Rattle.admit.crate.proofs.Lists use
     active-absent, active-found, active-more, active-not, active-there, parked-less, parked-not, parked-others, parked-there, parked-touched,
     parked-without, parked-one, without-fewer
-from Rattle.admit.crate.proofs.Stays use ActiveOk, ParkedOk, below-or, cold-fits, few-in-use, one-is-free
+from Rattle.admit.crate.proofs.Stays use ActiveOk, ParkedOk, below-or, cold-fits, few-in-use, one-is-free, room-again
 from Rattle.admit.specs use IsVictim, nobody, parked_at, total
 from Rattle.admit.specs.Memory use
     All, Evicted, Fits, HasPages, Reaches, Sound, IsNext, Usable, active_of, active_slots, begins, child, evicts, gives_up, is_parked, keep_of, parked_slots, promised, start_at, tokens_in, touch, touched, users,
@@ -411,6 +411,7 @@ memory-impl-Memory-finish-returns-in-None it =
       ends = sym (active-absent it.args.slot old.active none);
       parks = λ never. absurd (grind only never);
       empties = λ _ some. absurd (some none);
+      room = λ _ some. absurd (grind only (none, some));
       not_parked = λ _. (refl, refl, inl none);
       others = (λ _ _. refl, λ _ _. refl);
       same = (refl, refl);
@@ -492,8 +493,32 @@ memory-impl-Memory-finish-returns it =
         subst (0 <◌) tokens (some it.count-tokens.result it.if-tokens-eq0.is), rw (sym tokens) it.push.ensures.value, refl,
         same-entries it.truncate.ensures.size it.truncate.ensures.others.1 before holds, rw (sym tokens) carries);
       empties = λ never. absurd (grind only never);
+      room = λ _ some. rw (it.without_active-active.ensures.value ∙ ap (without_active it.args.slot) it.as_slice-2.ensures.value)
+        (room-again it.args.slot it.ranges.self-invariant.sound some);
       not_parked = λ never. absurd (grind only never);
       others = it.truncate.ensures.others;
+      same = (refl, refl);
+    })
+
+pub memory-impl-Memory-finish-returns-then-clock-eq18446744073709551615 :
+    goal.memory-impl-Memory-finish-returns-then-clock-eq18446744073709551615-goal
+memory-impl-Memory-finish-returns-then-clock-eq18446744073709551615 it =
+    let old = it.args.self.old in
+    let ends = it.without_active-active.ensures.value ∙ ap (without_active it.args.slot) it.as_slice-2.ensures.value in
+    let tokens = it.count-tokens.ensures.value in
+    rw it.end-self (record {
+      ends = ends;
+      parks = λ never. absurd (grind only never);
+      empties = λ _ _. it.reset.ensures.empty.0;
+      room = λ _ some. rw ends (room-again it.args.slot it.ranges.self-invariant.sound some);
+      not_parked = λ _. (refl, refl, elim it.after-if-not-keep-2.branch [
+        | inl way ↦ elim way.after-if-not-keep-3.branch [
+          | inl way ↦ inr (inl way.if-not-keep.is)
+          | inr way ↦ inr (inr (inl (sym tokens ∙ way.if-tokens-eq0.is)))
+        ]
+        | inr way ↦ inr (inr (inr way.if-clock-eq18446744073709551615.is))
+      ]);
+      others = it.reset.ensures.others;
       same = (refl, refl);
     })
 

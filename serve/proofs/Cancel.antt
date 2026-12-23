@@ -86,6 +86,12 @@ impl-Engine-cancel-returns-clause-cancelled it _ =
           (omega only (runs.inside, sane.size.1));
         leaves = left-over it.finish.ensures.value refl runs.active it.ranges-returned-self-memory.self-memory-invariant.kept;
       };
+      room =
+        let (few, less) = it.finish.ensures.value.room runs.one runs.active in
+        λ refused. elim refused [
+          | inl all ↦ omega only (all, few)
+          | inr more ↦ omega only (more, less, runs.same_end)
+        ];
     })
 
 mod _ {before after : Engine} {keep : Bool} {slot : ℕ}

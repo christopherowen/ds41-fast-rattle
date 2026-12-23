@@ -11,12 +11,12 @@ function states what it does, and the build fails unless a proof shows that it d
 | `plan` | KV pages and capacity; which prefill slices share a forward pass, with every slice in one pass exactly once and no pass that could have been fuller | Proved |
 | `order` | Which prompt prefills next, and that a long one waits for at most 3 short turns | Proved |
 | `pool` | The page tables: no page is lost, given out twice, or in one table twice, through growth, truncation, prefix sharing, forks and the copy before a write. Above them, the four tables of each slot: what a slot wrote stays readable, and it never writes to a page that another one reads. The pages that a fork copies to are free, so no copy overwrites what another slot has | Proved |
-| `admit` | What a request begins with, and which slots go for it. A request gets every page that it can come to need before it starts, so none runs out of them later. A slot goes only if the request doesn't fit without that, and it is always the one that the rule names. A request is refused only if the slots that run leave no room, and then nothing has changed | Proved, but for requests that wait for a running one |
+| `admit` | What a request begins with, and which slots go for it. A request gets every page that it can come to need before it starts, so none runs out of them later. A slot goes only if the request doesn't fit without that, and it is always the one that the rule names. A request is refused only if the slots that run leave no room, and then nothing has changed. After a request ends, there is room for the same one again | Proved |
 | `resume` | What a prompt may reuse of another slot, and how it goes on from a checkpoint, also from one shortly before the end of another prompt: each row that counts is computed by the same kernels, from exact inputs, as in a prompt that reuses nothing. It takes the least work of all plans that do that. The other slot may still run, and then a prompt can wait for it, but never for one that waits itself. All ranks vote on it, and never end with different ideas of a slot, even if the network fails for some of them | Proved |
 | `store` | Where the checkpoints near the end of each prompt lie in memory: a slot only reads what was computed for its own tokens and has not been overwritten, exactly one rank keeps each row, and all that can be kept is, unless there is no room | Proved |
 | `accept` | Which draft tokens a slot takes after a pass that verified them: for any model, exactly those that it gives one at a time. Each row that the slot keeps was computed from those tokens | Proved, for drafts that are compared with the model's own tokens |
-| `serve` | The loop that ties `admit`, `pool` and `accept` together, from a request to its last token: if the GPU computes each part of a pass rightly from the rows that the part reads, every request gets exactly the tokens that the model gives one at a time. That holds whatever else runs, whatever it shares with other requests, whatever is evicted, and whichever drafts it gets, also after others were cancelled. No part of a pass writes to a place that another one reads or writes. Each pass that runs something brings the end nearer | Proved, for drafts that are compared with the model's own tokens. Not in it yet: the ring of a slot's last rows, and the other ranks |
-| `turn` | Which slots run in the next pass, by the rules of `order`. Each request whose prompt is read gets at least one token from every pass, and while any request is left, something runs. So with `serve` the loop never stalls | Proved |
+| `serve` | The loop that ties `admit`, `pool` and `accept` together, from a request to its last token: if the GPU computes each part of a pass rightly from the rows that the part reads, every request gets exactly the tokens that the model gives one at a time. That holds whatever else runs, whatever it shares with other requests, whatever is evicted, and whichever drafts it gets, also after others were cancelled, and if it waited for another request and then went on from that one's rows. No part of a pass writes to a place that another one reads or writes. Each pass that runs something brings the end nearer | Proved, for drafts that are compared with the model's own tokens. Not in it yet: the ring of a slot's last rows, and the other ranks |
+| `turn` | Which slots run in the next pass, by the rules of `order`. Each request whose prompt is read gets at least one token from every pass. A prompt can wait for another one with the same start. While any request is left, something runs, whoever waits for whom. So with `serve` the loop never stalls | Proved. Not in it yet: the policy that holds a long chunk back while others make tokens |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order | Proved, for text generation. Images, grammars and a few others are missing |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
 | `kernels` | 28 CUDA kernels, in Rust for NVIDIA's cuda-oxide: those that copy and check a slot's state, the mixes of the four streams around a layer, the choice of a token, and small ones of the embedding, the quantizers and the MoE router. Its verifier checks that they stay inside their buffers and that no two threads write to the same place | Verified; not run on a GPU |
@@ -31,7 +31,12 @@ adds a small verified backend for ARM64 Linux. `tools/arm64.sh` uses it to make 
 proof checker that Rattle is built on, checks that these bytes, run by Linux, keep the program's claim. Neither
 Rattle's compiler nor the backend has to be right for that.
 
-What does have to be right: the claim itself (`passes/claim` and the specs that it names), the models of ARM64's
+Two programs are proved so far. The claim of `passes` is all that it is for. `tests/serve_run` has the whole step loop,
+with every crate that it needs. Its claim is only that it never panics, uses no memory that it doesn't have, and does
+nothing but read its input and write its output. That its tokens are right is proved of the Rattle code, not named in the
+claim.
+
+What does have to be right: the claim itself (a program's folder `claim` and the specs that it names), the models of ARM64's
 instructions, of Linux's calls and of its loader, Rattle's semantics, and AnTT. The claim holds for all
 arguments and every environment. The process has one thread, and may stop if its stack or memory runs out. Rattle is a
 research preview that its authors say isn't maintained or audited.
@@ -54,8 +59,10 @@ research preview that its authors say isn't maintained or audited.
 `accept` and `serve` have no counterpart in the C++ that could be called alone: there they are in the middle of files of
 thousands of lines. For `serve` and `turn`, `tests/serve_check.cpp` plays the GPU with a toy model whose every token
 depends on all that a slot reads through its page tables, and runs the parts of a pass in any order. In 200 random
-schedules with 400,000 requests and 8.1 million tokens, each request got the tokens that the model gives alone. If it
-leaves out a copy of a page, changes an entry or takes a wrong draft, on purpose, the tokens differ.
+schedules with 400,000 requests and 8.1 million tokens, each request got the tokens that the model gives alone. 16,000
+of them were cancelled, and 8,800 waited for another one. If it leaves out a copy of a page, changes an entry or takes a
+wrong draft, on purpose, the tokens differ. The ARM64 executable of the same program, under QEMU, gave the same as the
+x86-64 one in 40 other schedules of 1,000 requests.
 
 - With bugs put in, one at a time, to see if the proofs refuse them:
 
@@ -96,7 +103,7 @@ For ARM64, take `rattle/ports/arm64` from rattle-arm64 at its commit in `upstrea
 ```sh
 ./retarget.sh ../rattle/rattle ../for-arm64/rattle     # about 15 minutes, once
 ./merge.sh ../rattle/rattle ../arm64-theories
-RATTLE=../for-arm64/rattle THEORIES=../arm64-theories tools/arm64.sh passes passes-arm64
+RATTLE=../for-arm64/rattle THEORIES=../arm64-theories tools/arm64.sh passes passes-arm64      # or tests/serve_run
 ```
 
 The kernels build on a Spark, with CUDA 13.5 (`nvcc` 13.5.79 was used), LLVM 21 and Lean 4.33.1. `kernels/Cargo.toml` says where cuda-oxide goes.

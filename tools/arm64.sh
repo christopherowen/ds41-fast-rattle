@@ -7,8 +7,9 @@
 # ANTT, ANTT_CORE and JOBS go to its recheck.sh. BAZEL_ROOT is Bazel's output folder.
 set -euo pipefail
 shopt -s inherit_errexit
-here=$(cd "$(dirname "$0")/.." && pwd) program=$1 output=$(realpath -m "$2")
+here=$(cd "$(dirname "$0")/.." && pwd) program=$1 name=${1##*/} output=$(realpath -m "$2")
 rattle=$(realpath "$RATTLE") theories=$(realpath "$THEORIES") work=$here/build/$program
+claim=$program/claim/$name
 bazel() { command bazel ${BAZEL_ROOT:+--output_user_root="$BAZEL_ROOT"} "$@" --override_module=rattle="$rattle" \
   --incompatible_strict_action_env --symlink_prefix="$here/build/bazel-"; }
 
@@ -28,8 +29,8 @@ for library in $libraries; do
   add "$bin/external/rattle+/$library/${library##*/}" contracts theorem
 done
 while read -r crate folder; do
-  [ -d "$rattle/$folder/specs" ] || add "$bin/$crate/$crate" contracts theorem typing verdict
-done < <(tac "$program/claim/$program.crates")
+  [ -d "$rattle/$folder/specs" ] || add "$bin/$(realpath --relative-to=. "$program/claim/$folder")/$crate" contracts theorem typing verdict
+done < <(tac "$claim.crates")
 
 # Bazel's folders have links, which the recheck refuses.
 rm -rf "$work"
@@ -39,4 +40,4 @@ for cache in "${caches[@]}"; do
   copies+=("$work/caches/${#copies[@]}-${cache##*/}")
   cp -rL --no-preserve=mode --reflink=auto "$cache" "${copies[-1]}"
 done
-RATTLE=$rattle WORK=$work/recheck "$theories/bootstrap/recheck/recheck.sh" "$program/claim/$program" "$output" "${copies[@]}"
+RATTLE=$rattle WORK=$work/recheck "$theories/bootstrap/recheck/recheck.sh" "$claim" "$output" "${copies[@]}"

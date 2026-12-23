@@ -135,6 +135,45 @@ pub one-is-free : {slots : Slots} {parked : List Parked} {active : List Active} 
 one-is-free {parked} {active} {count} sound some all =
     omega only (some, counted sound, sum-least count (λ slot. users slot parked active) all)
 
+-- ## After a request ends
+
+no-more : (slot : ℕ) (all : List Active)
+    → (length (without_active slot all) ≤ length all) × (promised (without_active slot all) ≤ promised all)
+no-more _ [] = (omega, omega)
+no-more slot (one ∷ rest) = on (eqb one.slot slot) (no-more slot rest)
+  where
+    on : (test : Bool)
+        → (length (without_active slot rest) ≤ length rest) × (promised (without_active slot rest) ≤ promised rest)
+        → (length (cond test (without_active slot rest) (one ∷ without_active slot rest)) ≤ suc (length rest))
+          × (promised (cond test (without_active slot rest) (one ∷ without_active slot rest)) ≤ one.end + promised rest)
+    on true (few, less) = (omega only few, omega only less)
+    on false (few, less) = (omega only few, omega only less)
+
+abbrev active-end : Option Active → ℕ
+active-end None = 0
+active-end (Some at) = at.end
+
+one-less : (slot : ℕ) (all : List Active) {it : Active} → active_of slot all ≡ Some it
+    → (length (without_active slot all) < length all) × (promised (without_active slot all) + it.end ≤ promised all)
+one-less _ [] never = absurd (grind only never)
+one-less slot (one ∷ rest) {it} there = on (eqb one.slot slot) there (no-more slot rest) (one-less slot rest)
+  where
+    on : (test : Bool) → cond test (Some one) (active_of slot rest) ≡ Some it
+        → (length (without_active slot rest) ≤ length rest) × (promised (without_active slot rest) ≤ promised rest)
+        → (active_of slot rest ≡ Some it
+          → (length (without_active slot rest) < length rest) × (promised (without_active slot rest) + it.end ≤ promised rest))
+        → (length (cond test (without_active slot rest) (one ∷ without_active slot rest)) < suc (length rest))
+          × (promised (cond test (without_active slot rest) (one ∷ without_active slot rest)) + it.end ≤ one.end + promised rest)
+    on true is (few, less) _ = (omega only few, omega only (less, ap active-end is))
+    on false is _ more = let (few, less) = more is in (omega only few, omega only less)
+
+pub room-again : {slots : Slots} {parked : List Parked} {active : List Active} {count capacity : ℕ} (slot : ℕ) {one : Active}
+    → Sound slots parked active count capacity → active_of slot active ≡ Some one
+    → (length (without_active slot active) < count) × (promised (without_active slot active) + one.end ≤ capacity)
+room-again {active} slot sound there =
+    let (few, less) = one-less slot active there in
+    (omega only (few, few-in-use sound), omega only (less, sound.fits))
+
 -- ## If nothing is parked, what fits by its tokens fits
 
 pub takes-few : (end : ℕ) → 128 * fork_takes 0 end ≤ 5 * end + 504
