@@ -239,11 +239,14 @@ public:
         // In a crowd many wait for the same long prompt, and whoever runs it is often cancelled.
         crowd_ = s.kind == 2 && rng_.below(2);
         if (crowd_) { hurry_ = rng_.within(1, 4); calm_ = rng_.within(5, 60); twins_ = 3; }
+        // One conversation after another: each request goes on from the answer to the last one, and few come between.
+        dialog_ = !crowd_ && s.kind > 0 && rng_.below(2);
+        if (dialog_) { hurry_ = 2000; calm_ = rng_.within(500, 10000); twins_ = 0; }
         u64 idle = 0;
         while (true) {
             // Now and then the requests stay away until all is done.
             if (made_ < count_ && (living_ == 0 || rng_.once_in(hurry_))) {
-                const u32 more = rng_.once_in(crowd_ ? 2 : 6) ? rng_.within(1, 12) : 1;
+                const u32 more = !dialog_ && rng_.once_in(crowd_ ? 2 : 6) ? rng_.within(1, 12) : 1;
                 for (u32 at = 0; at < more && made_ < count_; ++at) enter(at > 0 && rng_.below(4) < twins_);
             }
             if (living_ > 0 && rng_.once_in(calm_)) cancel();
@@ -296,7 +299,7 @@ private:
     // How seldom requests come and are cancelled, and how often one goes on from an earlier one, or comes together with
     // others that begin like it.
     u32 hurry_ = 1, calm_ = 1, talk_ = 0, twins_ = 0;
-    bool crowd_ = false;
+    bool crowd_ = false, dialog_ = false;
     u32 prompted_ = 0;  // the request that last ran a part of its prompt
     u64 now_ = 1000000, orders_ = 0, bound_ = 100;
 
@@ -317,8 +320,7 @@ private:
         const Settings &s = set_;
         Request one;
         const u32 room = std::min(s.longest, s.pages);
-        // How it begins: anew, like a text that others begin with too, or like an earlier request, also with its
-        // answer.
+        // How it begins: anew, like a text that others begin with too, or like an earlier request, also with its answer.
         if (twin && !all_.empty()) {
             const Request &old = all_.back();
             one.prompt = old.prompt;
@@ -326,6 +328,13 @@ private:
             // The last tokens differ, or none.
             if (rng_.below(2)) for (u32 back = rng_.scaled(old.prompt.size()); back > 0;
                 --back) one.prompt[old.prompt.size() - back] = rng_.below(kImage);
+        } else if (dialog_ && !all_.empty() && all_.back().prompt.size() + 200 < room && !rng_.once_in(12)) {
+            const Request &old = all_.back();
+            one.prompt = old.prompt;
+            one.prompt.insert(one.prompt.end(), old.given.begin(), old.given.end());
+            const List more = some_tokens(rng_.within(1, 100));
+            one.prompt.insert(one.prompt.end(), more.begin(), more.end());
+            one.salt = old.salt;
         } else if (!all_.empty() && !rng_.once_in(talk_ + 1)) {
             const Request &old = all_[rng_.below(2) ? all_.size() - 1 : rng_.below(all_.size())];
             one.prompt = old.prompt;
@@ -440,6 +449,7 @@ private:
 
     // The slot whose pages a new one has, if there can be no doubt about it and that one was parked then.
     void link(u32 slot) {
+        if (links_.count(slot)) return;  // it got a checkpoint of another one
         const Mover &first = ring_.ranks[0];
         const auto was_parked = [&](u32 other) { return parked_[other] > 0 && parked_[other] <= begun_[slot]; };
         u32 donor = kSlots, many = 0;
@@ -499,6 +509,8 @@ private:
         if (order[0] == kKeep) kept_by_[order[4]] = restored_.count(order[2]) ? restored_[order[2]]
             : in_slots_[order[2]];
         if (order[0] == kRestore && kept_by_.count(order[4])) restored_[order[2]] = kept_by_[order[4]];
+        if (order[0] == kRestore && order[4] != order[2] && parked_[order[4]]) links_[order[2]] = {order[4],
+            parked_[order[4]]};
         if (order[0] == kReset) for (u32 at = 3; at < order.size(); ++at) restored_.erase(order[at]);
         if (order[0] == kChoose && kept_by_.count(order[3])) take_from(order[5], kept_by_[order[3]], orders_);
         const List answer = movers(order);
