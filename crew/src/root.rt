@@ -1,0 +1,384 @@
+//! What rank 0 does with each order: who gets it, and when all have answered.
+
+ghost {
+    from Rattle.crew.specs.Root use
+        all_in, any_full, closes, counts, did_of, gives_in, goes_on, hears_in, is_full, least_of, misses, missing_from,
+        missing_in, nobody, only_others, own_in, settles, undoes, waits
+};
+ghost { from Rattle.crew.types use reply-Did as Did, root-News as News, root-Phase as Phase, root-Sent as Sent };
+ghost { from native.List use length };
+
+use crate::follower::{copy, has_room};
+use crate::reply::{Did, Reply};
+use orders::{message, suits, Answer, Order};
+use std::mem;
+use std::vec::Vec;
+
+/// An order that not all have answered yet.
+#[derive(Drop)]
+struct Round {
+    order: Order,
+    /// What rank 0's own mover said.
+    own: Option<Answer>,
+    /// This is the `Unmap` after a `Map` that some rank had no memory for.
+    back: bool,
+}
+
+#[derive(Drop)]
+enum Phase {
+    /// The first order has to be `Load`.
+    New,
+    /// All have answered the last order.
+    Idle,
+    Waiting(Round),
+    /// `Stop` is answered, or something went wrong.
+    Ended,
+}
+
+#[derive(Drop)]
+pub struct Root {
+    slab: u64,
+    floor: u64,
+    phase: Phase,
+    /// What the other ranks said to the last order, rank 1 first.
+    replies: Vec<Option<Reply>>,
+}
+
+/// What becomes of a new order.
+#[derive(Drop)]
+pub enum Sent {
+    /// Its own mover and all other ranks get these words.
+    Words(Vec<u32>),
+    /// Rank 0 itself has no memory for these slabs. Nobody hears of it.
+    Full,
+    /// It isn't an order, or none that can come now. Nobody hears of it.
+    Wrong,
+}
+
+/// What an answer changes.
+#[derive(Drop)]
+pub enum News {
+    /// Not all have answered.
+    Wait,
+    /// All have done it, and this is what rank 0's own mover said.
+    Done(Answer),
+    /// A rank had no memory for the slabs. All other ranks get these words, and so does its own mover if `own` says so.
+    /// After that comes `Full`.
+    Undo { words: Vec<u32>, own: bool },
+    /// No rank has the new slabs now, and all go on.
+    Full,
+    /// This rank failed, or said something that makes no sense. The engine has to end.
+    Failed(u32),
+}
+
+impl Root {
+    /// `others` is how many other ranks there are. The rest is as in `Follower`.
+    #[total]
+    pub fn new(others: usize, slab: u64, floor: u64) -> Root
+        ensures {
+            result ≡ record { slab = slab; floor = floor; phase = Phase.New; replies = nobody others }
+        }
+    {
+        Root { slab, floor, phase: Phase::New, replies: nobody(others) }
+    }
+
+    /// A new order. It goes out only if all have answered the one before.
+    #[total]
+    pub fn give(&mut self, order: Order, available: Option<u64>) -> Sent
+        ensures {
+            let outcome = gives_in self.old order available in
+            (result ≡ outcome.0) × (self.new ≡ outcome.1)
+        }
+    {
+        let first = match &order {
+            Order::Load { .. } => true,
+            _ => false,
+        };
+        let may = match &self.phase {
+            Phase::New => first,
+            Phase::Idle => !first,
+            _ => false,
+        };
+        if !may {
+            return Sent::Wrong;
+        }
+        let Some(words) = message(&order) else {
+            return Sent::Wrong;
+        };
+        if let Order::Map { slabs } = &order {
+            if !has_room(available, self.floor, self.slab, slabs.len()) {
+                return Sent::Full;
+            }
+        }
+        self.phase = Phase::Waiting(Round { order, own: None, back: false });
+        self.replies = nobody(self.replies.len());
+        Sent::Words(words)
+    }
+
+    /// What its own mover answered.
+    #[total]
+    pub fn own_answer(&mut self, answer: Answer) -> News
+        ensures {
+            let outcome = own_in self.old self.old.phase answer in
+            (result ≡ outcome.0) × (self.new ≡ outcome.1)
+        }
+    {
+        let phase = mem::replace(&mut self.phase, Phase::Ended);
+        let Phase::Waiting(round) = phase else {
+            return News::Failed(0);
+        };
+        let Round { order, own, back } = round;
+        if own.is_some() || !suits(&order, &answer) || !counts(&order, did_of(&answer)) {
+            return News::Failed(0);
+        }
+        self.settle(order, Some(answer), back)
+    }
+
+    /// What another rank replied.
+    #[total]
+    pub fn heard(&mut self, rank: u32, reply: Reply) -> News
+        ensures {
+            let outcome = hears_in self.old self.old.phase rank reply in
+            (result ≡ outcome.0) × (self.new ≡ outcome.1)
+        }
+    {
+        let phase = mem::replace(&mut self.phase, Phase::Ended);
+        let Phase::Waiting(round) = phase else {
+            return News::Failed(rank);
+        };
+        let Round { order, own, back } = round;
+        if !self.misses(rank) || !counts(&order, reply.did) {
+            return News::Failed(rank);
+        }
+        self.replies[rank as usize - 1] = Some(reply);
+        self.settle(order, own, back)
+    }
+
+    /// The deadline is over. These are the ranks that haven't answered, and the engine has to end.
+    #[total]
+    pub fn silent(&mut self) -> Vec<usize>
+        ensures { (result ≡ missing_in self.old.phase self.old.replies) × (self.new ≡ record self.old { phase = Phase.Ended }) }
+    {
+        let missing = self.missing();
+        self.phase = Phase::Ended;
+        missing
+    }
+
+    /// Who hasn't answered the last order.
+    #[total]
+    pub fn missing(&self) -> Vec<usize>
+        ensures { result ≡ missing_in self.now.phase self.now.replies }
+    {
+        let mut missing = Vec::new();
+        let Phase::Waiting(round) = &self.phase else {
+            return missing;
+        };
+        if round.own.is_none() {
+            missing.push(0);
+        }
+        let (mut rank, mut rest) = (1, self.replies.as_slice());
+        while let [first, later @ ..] = rest {
+            if first.is_none() {
+                missing.push(rank);
+            }
+            rank += 1;
+            rest = later;
+        }
+        missing
+    }
+
+    /// Whether rank 0's own mover has answered, and others haven't. No mover can end a pass before the others do, so from
+    /// now on it can't take long: here the caller begins to count the time.
+    #[total]
+    pub fn only_others(&self) -> bool
+        ensures { result ≡ only_others self.now.phase }
+    {
+        match &self.phase {
+            Phase::Waiting(round) => round.own.is_some(),
+            _ => false,
+        }
+    }
+
+    /// Whether a new order can come, once `Load` is done.
+    #[total]
+    pub fn is_idle(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now.phase ≡ Phase.Idle) }
+    {
+        match &self.phase {
+            Phase::Idle => true,
+            _ => false,
+        }
+    }
+
+    /// The least memory that any other rank said it has, in MiB, once all have answered.
+    #[total]
+    pub fn least(&self) -> Option<u32>
+        ensures { result ≡ least_of self.now.replies }
+    {
+        least(self.replies.as_slice())
+    }
+
+    /// Goes on with this order once nothing is missing.
+    #[total]
+    fn settle(&mut self, order: Order, own: Option<Answer>, back: bool) -> News
+        ensures {
+            let outcome = settles self.old order own back in
+            (result ≡ outcome.0) × (self.new ≡ outcome.1)
+        }
+    {
+        let Some(answer) = own else {
+            self.phase = Phase::Waiting(Round { order, own: None, back });
+            return News::Wait;
+        };
+        if !all_in(self.replies.as_slice()) {
+            self.phase = Phase::Waiting(Round { order, own: Some(answer), back });
+            return News::Wait;
+        }
+        if back {
+            self.phase = Phase::Idle;
+            return News::Full;
+        }
+        let own_is_full = is_full(did_of(&answer));
+        if own_is_full || any_full(self.replies.as_slice()) {
+            return self.undo(order, own_is_full);
+        }
+        self.phase = match order {
+            Order::Stop => Phase::Ended,
+            _ => Phase::Idle,
+        };
+        News::Done(answer)
+    }
+
+    /// A rank had no memory for the slabs of this order.
+    #[total]
+    fn undo(&mut self, order: Order, own_is_full: bool) -> News
+        ensures {
+            let outcome = undoes self.old order own_is_full in
+            (result ≡ outcome.0) × (self.new ≡ outcome.1)
+        }
+    {
+        let Order::Map { slabs } = order else {
+            self.phase = Phase::Ended;
+            return News::Failed(0);
+        };
+        if own_is_full && self.replies.is_empty() {
+            self.phase = Phase::Idle;
+            return News::Full;
+        }
+        let order = Order::Unmap { slabs };
+        let Some(words) = message(&order) else {
+            self.phase = Phase::Ended;
+            return News::Failed(0);
+        };
+        let own = if own_is_full { Some(Answer::Done) } else { None };
+        self.phase = Phase::Waiting(Round { order, own, back: true });
+        self.replies = nobody(self.replies.len());
+        News::Undo { words, own: !own_is_full }
+    }
+
+    #[total]
+    fn misses(&self, rank: u32) -> bool
+        ensures { result ≡ misses self.now.replies rank }
+        ensures place { result ≡ true → (1 ≤ rank) × (rank ≤ length self.now.replies) }
+    {
+        if rank == 0 || rank as usize > self.replies.len() {
+            return false;
+        }
+        self.replies[rank as usize - 1].is_none()
+    }
+}
+
+#[total]
+fn nobody(count: usize) -> Vec<Option<Reply>>
+    ensures { result ≡ nobody count }
+{
+    let (mut replies, mut left) = (Vec::new(), count);
+    while left > 0 {
+        replies.push(None);
+        left -= 1;
+    }
+    replies
+}
+
+#[total]
+fn all_in(replies: &[Option<Reply>]) -> bool
+    ensures { result ≡ all_in replies.now }
+{
+    let mut rest = replies;
+    while let [first, later @ ..] = rest {
+        if first.is_none() {
+            return false;
+        }
+        rest = later;
+    }
+    true
+}
+
+#[total]
+fn any_full(replies: &[Option<Reply>]) -> bool
+    ensures { result ≡ any_full replies.now }
+{
+    let mut rest = replies;
+    while let [first, later @ ..] = rest {
+        if let Some(reply) = first {
+            if is_full(reply.did) {
+                return true;
+            }
+        }
+        rest = later;
+    }
+    false
+}
+
+#[total]
+fn least(replies: &[Option<Reply>]) -> Option<u32>
+    ensures { result ≡ least_of replies.now }
+{
+    let (mut least, mut index) = (u32::MAX - 1, replies.len());
+    while index > 0 {
+        index -= 1;
+        let Some(Reply { available: Some(mib), .. }) = replies[index] else {
+            return None;
+        };
+        if mib < least {
+            least = mib;
+        }
+    }
+    Some(least)
+}
+
+#[total]
+fn is_full(did: Did) -> bool
+    ensures { result ≡ is_full did }
+{
+    match did {
+        Did::Full => true,
+        _ => false,
+    }
+}
+
+#[total]
+fn did_of(answer: &Answer) -> Did
+    ensures { result ≡ did_of answer.now }
+{
+    match answer {
+        Answer::Full => Did::Full,
+        Answer::Failed { .. } => Did::Failed,
+        _ => Did::Done,
+    }
+}
+
+/// Whether an order can go so. Only a `Map` can lack memory.
+#[total]
+fn counts(order: &Order, did: Did) -> bool
+    ensures { result ≡ counts order.now did }
+{
+    match did {
+        Did::Done => true,
+        Did::Full => match order {
+            Order::Map { .. } => true,
+            _ => false,
+        },
+        Did::Failed => false,
+    }
+}

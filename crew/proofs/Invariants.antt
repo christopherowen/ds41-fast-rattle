@@ -1,10 +1,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.crew.crate.given as given
+from Rattle.crew.specs.Root use all_in, any_full, least_of, missing_from, missing_in, nobody
 from Rattle.crew.specs.Memory use available_from, number_at, read_on
 from Rattle.wire.specs use starts_with
-from native.List use length
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from native.List use drop, length
 from std.Bool use true
+from std.List use ◌++◌
+from std.Option use some
 from std.Path use ◌≡◌
 
 abbrev pub memory-available_in {𝓁} : given.memory-available_in-given {𝓁, _}
@@ -25,4 +29,35 @@ memory-number_at = record {
   loop-rest-measure = λ now. length now.rest;
   loop-rest-2 = λ now. number_at now.text.now ≡ read_on now.number now.rest.now;
   loop-rest-2-measure = λ now. length now.rest;
+}
+
+abbrev pub root-all_in {𝓁} : given.root-all_in-given {𝓁, _}
+root-all_in = record {
+  loop-rest = λ now. all_in now.replies.now ≡ all_in now.rest.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub root-any_full {𝓁} : given.root-any_full-given {𝓁, _}
+root-any_full = record {
+  loop-rest = λ now. any_full now.replies.now ≡ any_full now.rest.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub root-nobody {𝓁} : given.root-nobody-given {𝓁, _}
+root-nobody = record {
+  loop-left = λ now. now.replies ++ nobody now.left ≡ nobody now.count;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub root-least {𝓁} : given.root-least-given {𝓁, _}
+root-least = record {
+  loop-index = λ now. (now.index ≤ length now.replies.now) × (some now.least ≡ least_of (drop now.index now.replies.now));
+  loop-index-measure = λ now. now.index;
+}
+
+abbrev pub root-impl-Root-missing {𝓁} : given.root-impl-Root-missing-given {𝓁, _}
+root-impl-Root-missing = record {
+  loop-rest = λ now. (now.rank + length now.rest.now ≡ 1 + length now.self.now.replies)
+    × (now.missing ++ missing_from now.rank now.rest.now ≡ missing_in now.self.now.phase now.self.now.replies);
+  loop-rest-measure = λ now. length now.rest;
 }
