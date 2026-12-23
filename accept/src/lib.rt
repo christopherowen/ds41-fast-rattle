@@ -63,7 +63,7 @@ pub fn accept(drafts: &[u32], given: &[Option<u32>], branches: &[Branch], stop: 
     ensures whole { specs.Whole drafts.now given.now branches.now stop.now result }
     ensures exact {
         (model : _) (history : _) → specs.Follows model history drafts.now given.now
-          → specs.AllFollow model history drafts.now branches.now
+          → specs.AllFollow model history drafts.now given.now branches.now
           → result.tokens ≡ specs.run model history (length result.tokens)
     }
     ensures rows { (last : _) → specs.Kept last drafts.now branches.now result }
