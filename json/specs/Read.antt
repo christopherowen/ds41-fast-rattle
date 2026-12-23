@@ -3,6 +3,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.json.specs.Names use once
 from Rattle.json.types use
     Arr, BadLow, Bool as Truth, Colon, Control, Digit, End, Entries, Entry, Entry-list-back, Escape, Hex, Items, Json, Json-list-back,
     Literal, NoLow, NotUtf8, Null, Num, Obj, OpenEscape, OpenString, Quote, Scalar, Str, Token, TooDeep, Trailing, Wrong, make
@@ -178,8 +179,9 @@ mod _ (inner : List ℕ → Answer Json) where
   member text = and_then (quoted (skip text)) λ key rest. and_then (colon (skip rest)) λ _ rest.
       and_then (inner rest) λ value rest. Ok (make key value, rest)
 
+  -- A name that comes again takes the place of the earlier value.
   abbrev pub object : List ℕ → Answer Json
-  object text = and_then (list member 125 Entries text) λ entries rest. Ok (Obj (Entry-list-back entries), rest)
+  object text = and_then (list member 125 Entries text) λ entries rest. Ok (Obj (Entry-list-back (once entries)), rest)
 
   abbrev pub begun : List ℕ → Answer Json
   begun [] = Err End

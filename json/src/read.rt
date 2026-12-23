@@ -1,5 +1,6 @@
 //! Reading a text.
 
+use crate::names::last_values;
 use crate::number::end_of_number;
 use crate::string::read_string;
 use crate::{Entry, Json, Wrong};
@@ -168,6 +169,7 @@ fn read_member(text: &[u8], at: usize, levels: u32) -> Result<(Entry, usize), Wr
     Ok((Entry { key, value }, after))
 }
 
+/// `parse_obj`. The original keeps an entry whose name comes again, and passes over it later.
 #[total]
 fn read_object(text: &[u8], at: usize, levels: u32) -> Result<(Json, usize), Wrong>
     requires { at ≤ length text.now }
@@ -177,7 +179,7 @@ fn read_object(text: &[u8], at: usize, levels: u32) -> Result<(Json, usize), Wro
     let mut now = skip_blanks(text, at);
     let mut entries: Vec<Entry> = Vec::new();
     if now < text.len() && text[now] == b'}' {
-        return Ok((Json::Obj(entries), now + 1));
+        return Ok((Json::Obj(last_values(entries)), now + 1));
     }
     'entries: loop {
         let (entry, after) = read_member(text, now, levels)?;
@@ -189,7 +191,7 @@ fn read_object(text: &[u8], at: usize, levels: u32) -> Result<(Json, usize), Wro
         let c = text[now];
         now += 1;
         if c == b'}' {
-            return Ok((Json::Obj(entries), now));
+            return Ok((Json::Obj(last_values(entries)), now));
         }
         if c != b',' {
             return Err(Wrong::Entries);

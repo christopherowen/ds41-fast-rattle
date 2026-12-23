@@ -1,0 +1,96 @@
+-- Facts about the names in an object.
+from RattleGenerated.Prelude use ThisTarget
+mod Names where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use list_ties
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp, text_cmp, text_eq
+from Rattle.json.specs use place_of, put, same, value_of
+from Rattle.json.types use Entry, Json, make
+from RattleGenerated.Prelude use Bool, cond, false, inl, inr, true, ◌⊎◌
+from native.Bool use eqb
+from native.List use get_elem?, length, set
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub same-eq : (a b : List ℕ) → list_eq eqb a b ≡ same a b
+same-eq a b = list_ties eqb nat_cmp (λ x y. grind) a b
+
+-- The same bytes are the same name.
+pub same-is : (a b : List ℕ) → same a b ≡ true → a ≡ b
+same-is a b is = go a b (same-eq a b ∙ is)
+  where
+    go : (a b : List ℕ) → list_eq eqb a b ≡ true → a ≡ b
+    go [] [] _ = refl
+    go [] (_ ∷ _) is = absurd (grind only is)
+    go (_ ∷ _) [] is = absurd (grind only is)
+    go (x ∷ a) (y ∷ b) is = grind (go a b)
+
+mod _ (name : List ℕ) (key : List ℕ) (value : Json) (rest : List Entry) where
+  -- The two ways in which a name is found at a place.
+  found-at : (at : ℕ) → place_of name (make key value ∷ rest) ≡ some at
+      → ((same name key ≡ true) × (at ≡ 0)) ⊎ ((below : ℕ) × (same name key ≡ false) × (place_of name rest ≡ some below) × (at ≡ suc below))
+  found-at at is = go (same name key) (place_of name rest) refl refl
+    where
+      go : (here : Bool) (later : Option ℕ) → same name key ≡ here → place_of name rest ≡ later
+          → ((same name key ≡ true) × (at ≡ 0)) ⊎ ((below : ℕ) × (same name key ≡ false) × (place_of name rest ≡ some below) × (at ≡ suc below))
+      go true _ here _ = inl (here, grind only (here, is))
+      go false none here later = absurd (grind only (here, later, is))
+      go false (some below) here later = inr (below, here, later, grind only (here, later, is))
+
+  not-found : place_of name (make key value ∷ rest) ≡ none → (same name key ≡ false) × (place_of name rest ≡ none)
+  not-found is = go (same name key) (place_of name rest) refl refl
+    where
+      go : (here : Bool) (later : Option ℕ) → same name key ≡ here → place_of name rest ≡ later → (same name key ≡ false) × (place_of name rest ≡ none)
+      go true _ here _ = absurd (grind only (here, is))
+      go false (some _) here later = absurd (grind only (here, later, is))
+      go false none here later = (here, later)
+
+-- A place that was found is in the list.
+pub place-inside : (name : List ℕ) (found : List Entry) (at : ℕ) → place_of name found ≡ some at → at < length found
+place-inside _ [] _ is = absurd (grind only is)
+place-inside name (make key value ∷ rest) at is = elim (found-at name key value rest at is) [
+  | inl (_, zero-is) ↦ omega only zero-is
+  | inr (below, _, later, at-is) ↦ omega only (at-is, place-inside name rest below later)
+]
+
+-- An entry whose name is known goes where the name is.
+pub put-known : (key : List ℕ) (value : Json) (found : List Entry) (at : ℕ) → place_of key found ≡ some at
+    → (name : List ℕ) (old : Json) → get_elem? found at ≡ some (make name old)
+    → put found (make key value) ≡ set found at (make name value)
+put-known _ _ [] _ is _ _ _ = absurd (grind only is)
+put-known key value (make first old ∷ rest) at is name before here = elim (found-at key first old rest at is) [
+  | inl (now, at-is) ↦ grind only (now, at-is, here)
+  | inr (below, now, later, at-is) ↦ grind only (now, at-is, here, put-known key value rest below later name before)
+]
+
+-- A new value under a name leaves all names where they are.
+pub place-kept : (name : List ℕ) (found : List Entry) (at : ℕ) (key : List ℕ) (old value : Json) → get_elem? found at ≡ some (make key old)
+    → place_of name (set found at (make key value)) ≡ place_of name found
+place-kept _ [] _ _ _ _ is = absurd (grind only is)
+place-kept name (make first was ∷ rest) zero key old value is = grind only is
+place-kept name (make first was ∷ rest) (suc at) key old value is = grind only (place-kept name rest at key old value is)
+
+pub put-new : (key : List ℕ) (value : Json) (found : List Entry) → place_of key found ≡ none
+    → put found (make key value) ≡ found ++ [ make key value ]
+put-new _ _ [] _ = refl
+put-new key value (make first old ∷ rest) is =
+    let (now, later) = not-found key first old rest is in
+    grind only (now, put-new key value rest later)
+
+-- A new name is after all others.
+pub place-added : (name key : List ℕ) (value : Json) (found : List Entry) → place_of key found ≡ none
+    → place_of name (found ++ [ make key value ]) ≡ cond (same name key) (some (length found)) (place_of name found)
+place-added name key value [] _ = grind
+place-added name key value (make first old ∷ rest) is =
+    let (now, later) = not-found key first old rest is in
+    go (same name first) (same name key) refl refl now (place-added name key value rest later)
+  where
+    go : (here new : Bool) → same name first ≡ here → same name key ≡ new → same key first ≡ false
+        → place_of name (rest ++ [ make key value ]) ≡ cond (same name key) (some (length rest)) (place_of name rest)
+        → place_of name (make first old ∷ (rest ++ [ make key value ]))
+          ≡ cond (same name key) (some (suc (length rest))) (place_of name (make first old ∷ rest))
+    go true true here new other _ = absurd (grind only (here, same-is name key new, other))
+    go true false here new _ _ = grind only (here, new)
+    go false true here new _ later = grind only (here, new, later)
+    go false false here new _ later = grind only (here, new, later)

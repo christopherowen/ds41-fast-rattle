@@ -5,9 +5,13 @@ use Rattle.json.crate.needs {𝓁} as goal
 from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Text.Utf8 use IsUtf8, encode
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from Rattle.json.crate.proofs.Names use place-added, place-inside, place-kept, put-known, put-new, same-eq
 from Rattle.json.crate.proofs.Shorter use literal-said, many-on, member-shorter, number-said, short-is-other, string-on-escape, string-on-plain, value-shorter
 from Rattle.json.specs use ended, member, skip, starts, value
-from Rattle.json.types use Entries, Items, Json, Trailing
+from Rattle.json.types use Entries, Entry-list-view-back, Items, Json, Trailing
 from RattleGenerated.Prelude use Err, Ok, inl, inr
 from native.List use drop, drop-take, drop_of_length-le, length, length-drop, take
 from std.Bool use Bool, false, true
@@ -70,3 +74,31 @@ read-parse_json-returns-then-skip_blanks-len it =
     more-left : (rest : List ℕ) → 0 < length rest → (found : Json) → ended rest found ≡ Err Trailing
     more-left [] never _ = absurd (omega only never)
     more-left (_ ∷ _) _ _ = refl
+
+-- ---- Names
+
+pub names-last_values-in_bounds-value : goal.names-last_values-in_bounds-value-goal
+names-last_values-in_bounds-value it =
+    grind (place-inside it.fields_of-entry.key it.loop-entry.found it.in-Some-get.field-0.now,
+      it.loop-entry.invariant.1 it.fields_of-entry.key)
+
+pub names-last_values-loop-entry-preserved : goal.names-last_values-loop-entry-preserved-goal
+names-last_values-loop-entry-preserved it = elim it.match-get.branch [
+  | inl way ↦ (grind (put-known it.fields_of-entry.key it.fields_of-entry.value it.loop-entry.found way.in-Some-get.field-0.now,
+        it.loop-entry.invariant.1 it.fields_of-entry.key),
+      λ name. grind (place-kept name it.loop-entry.found way.in-Some-get.field-0.now, it.loop-entry.invariant.1 name))
+  | inr way ↦ (grind (put-new it.fields_of-entry.key it.fields_of-entry.value it.loop-entry.found, it.loop-entry.invariant.1 it.fields_of-entry.key),
+      λ name. grind (place-added name it.fields_of-entry.key it.fields_of-entry.value it.loop-entry.found,
+        it.loop-entry.invariant.1 name, it.loop-entry.invariant.1 it.fields_of-entry.key,
+        equal_clones it.fields_of-entry.key way.clone.result way.clone.ensures.value,
+        lookup-inserted text_total it.fields_of-entry.key way.len.result name))
+]
+
+pub names-impl-Json-get-loop-entry-init : goal.names-impl-Json-get-loop-entry-init-goal
+names-impl-Json-get-loop-entry-init it = grind (Entry-list-view-back it.in-Obj.field-0)
+
+pub names-impl-Json-get-returns-then-eq : goal.names-impl-Json-get-returns-then-eq-goal
+names-impl-Json-get-returns-then-eq it = grind (same-eq it.args.name.now it.fields_of-entry.key)
+
+pub names-impl-Json-get-loop-entry-preserved : goal.names-impl-Json-get-loop-entry-preserved-goal
+names-impl-Json-get-loop-entry-preserved it = grind (same-eq it.args.name.now it.fields_of-entry.key)

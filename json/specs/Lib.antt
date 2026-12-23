@@ -1,4 +1,8 @@
 pub mod Size
+pub mod Names
 pub mod Read
+pub mod Write
 pub from Size use *
+pub from Names use *
+pub from Write use *
 pub from Read use *

@@ -1,0 +1,52 @@
+-- How a value is written.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌
+from Rattle.json.types use
+    Arr, Bool as Truth, Entry, Entry-list, Entry-list-cons, Entry-list-nil, Json, Json-list, Json-list-cons, Json-list-nil, Null, Num, Obj,
+    Str, make
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit value = cond (ltb value 10) (48 + value) (87 + value)
+
+abbrev pub escape : ℕ → List ℕ
+escape c =
+    cond (eqb c 34) [ 92, 34 ] (cond (eqb c 92) [ 92, 92 ] (cond (ltb c 32)
+      (cond (eqb c 8) [ 92, 98 ] (cond (eqb c 12) [ 92, 102 ] (cond (eqb c 10) [ 92, 110 ] (cond (eqb c 13) [ 92, 114 ]
+        (cond (eqb c 9) [ 92, 116 ] [ 92, 117, 48, 48, hex_digit (c / 16), hex_digit (c % 16) ])))))
+      [ c ]))
+
+abbrev pub escapes : List ℕ → List ℕ
+escapes [] = []
+escapes (c ∷ rest) = escape c ++ escapes rest
+
+abbrev pub quote : List ℕ → List ℕ
+quote text = 34 ∷ (escapes text ++ [ 34 ])
+
+-- A comma or a colon, and a blank if there are any.
+abbrev pub mark : (c : ℕ) (spaced : Bool) → List ℕ
+mark c spaced = cond spaced [ c, 32 ] [ c ]
+
+abbrev mutual
+  pub written : (spaced : Bool) → Json → List ℕ
+  written _ Null = [ 110, 117, 108, 108 ]
+  written _ (Truth is) = cond is [ 116, 114, 117, 101 ] [ 102, 97, 108, 115, 101 ]
+  written _ (Num number) = number
+  written _ (Str text) = quote text
+  written spaced (Arr items) = 91 ∷ (written_items spaced true items ++ [ 93 ])
+  written spaced (Obj entries) = 123 ∷ (written_entries spaced true entries ++ [ 125 ])
+
+  pub written_items : (spaced first : Bool) → Json-list → List ℕ
+  written_items _ _ Json-list-nil = []
+  written_items spaced first (Json-list-cons item rest) =
+      cond first [] (mark 44 spaced) ++ (written spaced item ++ written_items spaced false rest)
+
+  pub written_entry : (spaced : Bool) → Entry → List ℕ
+  written_entry spaced (make name value) = quote name ++ (mark 58 spaced ++ written spaced value)
+
+  pub written_entries : (spaced first : Bool) → Entry-list → List ℕ
+  written_entries _ _ Entry-list-nil = []
+  written_entries spaced first (Entry-list-cons entry rest) =
+      cond first [] (mark 44 spaced) ++ (written_entry spaced entry ++ written_entries spaced false rest)

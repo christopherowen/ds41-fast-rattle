@@ -2,9 +2,11 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+pub mod names;
 pub mod number;
 pub mod read;
 pub mod string;
+pub mod write;
 
 use std::vec::Vec;
 
