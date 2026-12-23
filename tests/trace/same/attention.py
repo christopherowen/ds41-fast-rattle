@@ -403,10 +403,9 @@ def rotate_heads(l):
     x, positions, speeds, rows, heads, width, back = l.arguments
     m = int(rows)
     name = {'32': 'rotate_head', '32x8': 'rotate_8_heads'}[l.block]
-    # The drafter's rows lie in a longer buffer. For their positions ds41-fast borrows one of the windows.
-    count = '~' if 'dspark' in positions else m * int(heads) * int(width) // 2
+    # For the drafter's last layer ds41-fast borrows a buffer of the windows.
     positions = positions.replace('d_dspark_seed_pos', 'd_dspark_kept_pos')
-    return name, [x, count, positions, m, speeds, 32, rows, heads, width, back]
+    return name, [x, m * int(heads) * int(width) // 2, positions, m, speeds, 32, rows, heads, width, back]
 
 @same.launch('lctx_pack_iq_bf16_to_mxf4_kernel')
 def pack_queries(l):

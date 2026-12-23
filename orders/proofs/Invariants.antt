@@ -3,6 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.orders.crate.given as given
 use Rattle.orders.specs as specs
 from native.List use length
+from std.Bool use true
 from std.List use ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
@@ -136,7 +137,43 @@ push_sampling = record {
       ≡ now.args.words.old ++ specs.each_words specs.sampling_words now.all.now;
 }
 
+abbrev pub all_likely_fit {𝓁} : given.all_likely_fit-given {𝓁, _}
+all_likely_fit = record {
+  loop-one = λ now. specs.each_fits specs.likely_fits now.one-iterator ≡ specs.each_fits specs.likely_fits now.all.now;
+}
+
+abbrev pub push_likely {𝓁} : given.push_likely-given {𝓁, _}
+push_likely = record {
+  loop-one = λ now.
+      now.words.old ++ specs.each_words specs.likely_words now.one-iterator
+      ≡ now.args.words.old ++ specs.list_words (specs.each_words specs.likely_words now.all.now);
+}
+
+abbrev pub are_experts {𝓁} : given.are_experts-given {𝓁, _}
+are_experts = record {
+  loop-expert = λ now. specs.each_fits specs.expert_fits now.expert-iterator ≡ specs.each_fits specs.expert_fits now.experts.now;
+}
+
+abbrev pub push_pairs {𝓁} : given.push_pairs-given {𝓁, _}
+push_pairs = record {
+  loop-rest = λ now.
+      (now.words.old ++ specs.paired now.rest.now ≡ now.args.words.old ++ specs.paired now.experts.now)
+      × (specs.each_fits specs.expert_fits now.rest.now ≡ true);
+  loop-rest-measure = λ now. length now.rest;
+}
+
 -- ## Reading
+
+abbrev pub read_likely {𝓁} : given.read_likely-given {𝓁, _}
+read_likely = record {
+  loop-rest = λ now. now.all ++ specs.read_likely now.rest.now ≡ specs.read_likely now.words.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub read_pairs {𝓁} : given.read_pairs-given {𝓁, _}
+read_pairs = record {
+  loop-word = λ now. now.experts ++ specs.read_pairs now.word-iterator ≡ specs.read_pairs now.words.now;
+}
 
 abbrev pub read_all_asked {𝓁} : given.read_all_asked-given {𝓁, _}
 read_all_asked = record {

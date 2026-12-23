@@ -19,8 +19,8 @@ prompts begin anew after that.
 ## One order at a time
 
 Rank 0 decides, and says it as an order (`orders`). It sends every other rank the very words that it gives its own mover.
-So all four movers get the same orders in the same sequence, but for the first one, `Load`, which names the rank and its
-pack. No rank decides anything that another one could decide differently. In ds41-fast each rank keeps tables of its own
+So all four movers get the same orders in the same sequence, but for two. The first one, `Load`, names the rank and its
+pack. `Experts` is only for rank 0: it asks what the last pass has left there, and changes nothing. No rank decides anything that another one could decide differently. In ds41-fast each rank keeps tables of its own
 and decides alike, and much of its protocol checks that they still agree.
 
 - Rank 0 writes the order to the links and to its own mover, and goes on serving HTTP.
@@ -35,8 +35,8 @@ and decides alike, and much of its protocol checks that they still agree.
   is available there.
 
 `crew` has this. Its contract: what the movers of any two ranks were given is the same, up to the last order that one of
-them hasn't got yet, but for `Load`, and for each `Map` that one of them had no memory for, with its `Unmap`. After those two
-all ranks have the same slabs again. (Not written.)
+them hasn't got yet, but for `Load`, `Experts`, and each `Map` that one of them had no memory for, with its `Unmap`. After
+those two all ranks have the same slabs again. (Not written.)
 
 ## How the ranks connect
 
@@ -97,7 +97,20 @@ from slots that write. `forwards` splits it, and puts the answers together again
 the passes one after another do what one pass with all parts would do. That is proved (`turn-ran`).
 
 `stage` mirrors what the mover has. Each order goes through it first. If the mover wouldn't take the order, the engine
-ends and says so, before any rank has begun it.
+ends and says so, before any rank has begun it. The same holds for orders that the mover would take although the result
+would be wrong, such as a draft from a slot whose last drafts nobody has judged. Its comments name each of them.
+`mover/src/bin/parts/stage.rs` gives random orders to both, and fails if the mover refuses one that `stage` takes.
+
+These orders depend on others before them:
+
+| Order | When |
+| :--- | :--- |
+| `Fork` | The slot has no open drafts. The next pass has the slot, with the drafts before each branch, and all rows of all branches. `Join` comes after it, or instead of it |
+| `Experts` | After a pass of slots that write, of up to 64 rows, and before the next pass. Others may come between |
+| `Follow` | After a `Draft` for one slot. Only `Map`, `Unmap`, `Experts` and another `Follow` may come between |
+| The rest of a chunk that has stopped | It says the same of the chunk again. Meanwhile only passes of other slots that write run |
+
+Orders for images, masks and the ring's set-up aren't there yet. `mover/README.md` has the numbers that are kept for them.
 
 `serve` proves that the tokens of each request are those that the model gives one at a time, if the GPU does what a pass
 says. So `drive` has to show four things, and these are its contract:
