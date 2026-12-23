@@ -1,0 +1,297 @@
+-- What is written is in the grammar, and what is read can be written.
+from RattleGenerated.Prelude use ThisTarget
+mod Writes where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.json.specs use
+    All, ArePieces, Each, IsEscape, IsPiece, Listed, Means, Named, Others, Padded, Piece, Quad, Quotes, Spells, Whole,
+    WholeEntry, bytes_of, escape, escapes, hex_digit, hex_value, is_blank, is_hex, mark, once, place_of, put, put_all,
+    quote, same, short, texts_of, written, written_entries, written_entry, written_items
+from Rattle.json.types use
+    Arr, Bool as Truth, Entry, Entry-list, Entry-list-back, Entry-list-cons, Entry-list-nil, Entry-list-view,
+    Entry-list-view-back, Json, Json-list, Json-list-cons, Json-list-nil, Json-list-view, Null, Num, Obj, Str, make
+from Rattle.json.crate.proofs.Names use not-found, place-added, place-kept, put-known, put-new, same-is
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, text_total
+from RattleGenerated.Prelude use Bool, Err, Ok, Result, cond, false, inl, inr, leb, not, true, ◌&&◌, ◌||◌, ◌⊎◌
+from native.Bool use eqb, ltb
+from native.List use length
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Strings
+
+quad-of : (c : ℕ) → c < 32 → Quad (48 ∷ 48 ∷ hex_digit (c / 16) ∷ [ hex_digit (c % 16) ]) c
+quad-of c low = record {
+  a = 48; b = 48; c = hex_digit (c / 16); d = hex_digit (c % 16); is = refl;
+  hex = (refl, (refl, (high-hex (c / 16) (omega only low), (high-hex (c % 16) (omega only), tt))));
+  value-is = value (c / 16) (c % 16) (omega only low) (omega only) (omega only)
+}
+  where
+    high-hex : (digit : ℕ) → digit < 16 → is_hex (hex_digit digit) ≡ true
+    high-hex digit low = grind only (low)
+    back : (digit : ℕ) → digit < 16 → hex_value (hex_digit digit) ≡ digit
+    back digit low = grind only (low)
+    value : (high low : ℕ) → high < 16 → low < 16 → c ≡ high * 16 + low
+        → c ≡ 0 * 4096 + 0 * 256 + hex_value (hex_digit high) * 16 + hex_value (hex_digit low)
+    value high low high-low low-low is = omega only (is, back high high-low, back low low-low)
+
+piece-of : (c : ℕ) → IsPiece (escape c, [ c ])
+piece-of c = go (eqb c 34) (eqb c 92) (ltb c 32) refl refl refl
+  where
+    short-is : (letter : ℕ) → short letter ≡ some c → escape c ≡ 92 ∷ [ letter ] → encode c ≡ [ c ]
+      → IsPiece (escape c, [ c ])
+    short-is letter known is one = inr ([ letter ], c, is, inl (letter, refl, known), sym one)
+    low : ltb c 32 ≡ true → ¬ (c ≡ 34) → ¬ (c ≡ 92) → (b f n r t : Bool) → eqb c 8 ≡ b → eqb c 12 ≡ f → eqb c 10 ≡ n
+      → eqb c 13 ≡ r → eqb c 9 ≡ t
+        → IsPiece (escape c, [ c ])
+    low small _ _ true _ _ _ _ b _ _ _ _ = short-is 98 (grind only (b)) (grind only (small, b)) (grind only (b))
+    low small _ _ false true _ _ _ b f _ _ _ = short-is 102 (grind only (f)) (grind only (small, b, f)) (grind only (f))
+    low small _ _ false false true _ _ b f n _ _ =
+        short-is 110 (grind only (n)) (grind only (small, b, f, n)) (grind only (n))
+    low small _ _ false false false true _ b f n r _ =
+        short-is 114 (grind only (r)) (grind only (small, b, f, n, r)) (grind only (r))
+    low small _ _ false false false false true b f n r t =
+        short-is 116 (grind only (t)) (grind only (small, b, f, n, r, t)) (grind only (t))
+    low small quote slash false false false false false b f n r t =
+        inr (117 ∷ 48 ∷ 48 ∷ hex_digit (c / 16) ∷ [ hex_digit (c % 16) ], c,
+          grind only (small, quote, slash, b, f, n, r, t),
+          inr (inl (48 ∷ 48 ∷ hex_digit (c / 16) ∷ [ hex_digit (c % 16) ], refl, quad-of c (grind only small),
+            inl (grind only small))),
+          grind only (small))
+    go : (quote slash control : Bool) → eqb c 34 ≡ quote → eqb c 92 ≡ slash → ltb c 32 ≡ control
+      → IsPiece (escape c, [ c ])
+    go true _ _ quote _ _ = short-is 34 (grind only (quote)) (grind only (quote)) (grind only (quote))
+    go false true _ quote slash _ = short-is 92 (grind only (slash)) (grind only (quote, slash)) (grind only (slash))
+    go false false true quote slash small =
+        low small (grind only (quote)) (grind only (slash)) (eqb c 8) (eqb c 12) (eqb c 10) (eqb c 13)
+          (eqb c 9) refl refl refl refl refl
+    go false false false quote slash plain =
+        inl (c, grind only (quote, slash, plain), refl, grind only (plain), grind only (quote), grind only (slash))
+
+pieces-of : List ℕ → List Piece
+pieces-of [] = []
+pieces-of (c ∷ rest) = (escape c, [ c ]) ∷ pieces-of rest
+
+pub quote-spelled : (text : List ℕ) → is_utf8 text ≡ true → Quotes (quote text) text
+unfolding pieces-of
+quote-spelled text right =
+    (pieces-of text, ap (λ inside. 34 ∷ (inside ++ [ 34 ])) (shown text), each text, back text, right)
+  where
+    shown : (text : List ℕ) → escapes text ≡ texts_of (pieces-of text)
+    shown [] = refl
+    shown (c ∷ rest) = ap (λ rest. escape c ++ rest) (shown rest)
+    each : (text : List ℕ) → ArePieces (pieces-of text)
+    each [] = tt
+    each (c ∷ rest) = (piece-of c, each rest)
+    back : (text : List ℕ) → text ≡ bytes_of (pieces-of text)
+    back [] = refl
+    back (c ∷ rest) = ap (λ rest. c ∷ rest) (back rest)
+
+-- ---- Values
+
+mod _ (levels : ℕ) (spaced : Bool) (word : (item : Json) → Whole levels item → Spells levels item (written spaced item))
+  where
+  gap-blank : (spaced : Bool) → All is_blank (cond spaced [ 32 ] [])
+  gap-blank true = (refl, tt)
+  gap-blank false = tt
+
+  mark-gap : (c : ℕ) (spaced : Bool) → mark c spaced ≡ c ∷ cond spaced [ 32 ] []
+  mark-gap _ true = refl
+  mark-gap _ false = refl
+
+  others-written : (items : Json-list) → Each (Whole levels) (Json-list-view items)
+      → Others (Spells levels) (Json-list-view items) (written_items spaced false items)
+  others-written Json-list-nil _ = refl
+  others-written (Json-list-cons item rest) (first, all) =
+      (cond spaced [ 32 ] [] ++ written spaced item, written_items spaced false rest,
+        grind only (mark-gap 44 spaced, append_assoc),
+        (cond spaced [ 32 ] [], written spaced item, [], grind only (append-nil), gap-blank spaced, word item first,
+          tt), others-written rest all)
+
+  items-written : (items : Json-list) → Each (Whole levels) (Json-list-view items)
+      → Listed (Spells levels) (Json-list-view items) (written_items spaced true items)
+  items-written Json-list-nil _ = tt
+  items-written (Json-list-cons item rest) (first, all) =
+      (written spaced item, written_items spaced false rest, refl,
+        ([], written spaced item, [], grind only (append-nil), tt, word item first, tt), others-written rest all)
+
+  entry-written : (entry : Entry) → WholeEntry (Whole levels) entry
+    → Named (Spells levels) entry (written_entry spaced entry)
+  entry-written (make name value) (right, whole) =
+      (quote name, [], cond spaced [ 32 ] [], written spaced value, grind only (mark-gap 58 spaced),
+        quote-spelled name right, tt,
+        gap-blank spaced, word value whole)
+
+  other-entries : (entries : Entry-list) → Each (WholeEntry (Whole levels)) (Entry-list-view entries)
+      → Others (Named (Spells levels)) (Entry-list-view entries) (written_entries spaced false entries)
+  other-entries Entry-list-nil _ = refl
+  other-entries (Entry-list-cons entry rest) (first, all) =
+      (cond spaced [ 32 ] [] ++ written_entry spaced entry, written_entries spaced false rest,
+        grind only (mark-gap 44 spaced, append_assoc),
+        (cond spaced [ 32 ] [], written_entry spaced entry, [], grind only (append-nil), gap-blank spaced,
+          entry-written entry first, tt),
+        other-entries rest all)
+
+  entries-written : (entries : Entry-list) → Each (WholeEntry (Whole levels)) (Entry-list-view entries)
+      → Listed (Named (Spells levels)) (Entry-list-view entries) (written_entries spaced true entries)
+  entries-written Entry-list-nil _ = tt
+  entries-written (Entry-list-cons entry rest) (first, all) =
+      (written_entry spaced entry, written_entries spaced false rest, refl,
+        ([], written_entry spaced entry, [], grind only (append-nil), tt, entry-written entry first, tt),
+          other-entries rest all)
+
+entries-again : (entries : Entry-list) → Entry-list-back (Entry-list-view entries) ≡ entries
+entries-again Entry-list-nil = refl
+entries-again (Entry-list-cons first rest) = ap (Entry-list-cons first) (entries-again rest)
+
+spells-written : (levels : ℕ) (spaced : Bool) (value : Json) → Whole levels value
+  → Spells levels value (written spaced value)
+spells-written zero _ _ never = absurd never
+spells-written (suc _) _ Null _ = refl
+spells-written (suc _) _ (Truth _) _ = refl
+spells-written (suc _) _ (Num _) right = (refl, right)
+spells-written (suc _) _ (Str text) right = quote-spelled text right
+spells-written (suc levels) spaced (Arr items) all =
+    (written_items spaced true items, refl, items-written levels spaced (spells-written levels spaced) items all)
+spells-written (suc levels) spaced (Obj entries) (all, once-is) =
+    (written_entries spaced true entries, Entry-list-view entries, refl,
+      entries-written levels spaced (spells-written levels spaced) entries all,
+      sym (ap Entry-list-back once-is ∙ entries-again entries))
+
+pub written-means : (spaced : Bool) (value : Json) → Whole 65 value → Means (written spaced value) value
+written-means spaced value whole =
+    ([], written spaced value, [], sym (append-nil (written spaced value)), tt, spells-written 65 spaced value whole,
+      tt)
+
+-- ---- Names that are there once
+
+-- A list whose names are apart stays the same.
+abbrev Apart : List Entry → Type 0
+Apart [] = Unit {0}
+Apart (make name _ ∷ rest) = (place_of name rest ≡ none) × Apart rest
+
+same-itself : (a : List ℕ) → same a a ≡ true
+same-itself a = grind only (equals_itself text_total a)
+
+same-other-way : (a b : List ℕ) → same a b ≡ false → same b a ≡ false
+same-other-way a b other = go (same b a) refl
+  where
+    go : (says : Bool) → same b a ≡ says → same b a ≡ false
+    go false is = is
+    go true is = absurd (grind only (other, same-itself a, same-is b a is))
+
+place-in-put : (name key : List ℕ) (value : Json) (found : List Entry) → same name key ≡ false
+    → place_of name found ≡ none → place_of name (put found (make key value)) ≡ none
+place-in-put name key value [] other _ = grind only (other)
+place-in-put name key value (make first old ∷ rest) other is =
+    let (now, later) = not-found name first old rest is in
+    go (same key first) refl now (place-in-put name key value rest other later) later
+  where
+    go : (says : Bool) → same key first ≡ says → same name first ≡ false
+      → place_of name (put rest (make key value)) ≡ none
+        → place_of name rest ≡ none → place_of name (put (make first old ∷ rest) (make key value)) ≡ none
+    go true here now _ later = grind only (here, now, later)
+    go false here now after _ = grind only (here, now, after)
+
+put-apart : (found : List Entry) (key : List ℕ) (value : Json) → Apart found → Apart (put found (make key value))
+put-apart [] key value _ = (refl, tt)
+put-apart (make first old ∷ rest) key value (new, all) = go (same key first) refl (put-apart rest key value all)
+  where
+    go : (says : Bool) → same key first ≡ says → Apart (put rest (make key value))
+      → Apart (put (make first old ∷ rest) (make key value))
+    go true here _ =
+        let kept : make first value ∷ rest ≡ put (make first old ∷ rest) (make key value) = grind only (here) in
+        subst Apart kept (new, all)
+    go false other later =
+        let kept : make first old ∷ put rest (make key value)
+          ≡ put (make first old ∷ rest) (make key value) = grind only (other) in
+        subst Apart kept (place-in-put first key value rest (same-other-way key first other) new, later)
+
+all-apart : (found entries : List Entry) → Apart found → Apart (put_all found entries)
+all-apart _ [] apart = apart
+all-apart found (make key value ∷ rest) apart =
+    all-apart (put found (make key value)) rest (put-apart found key value apart)
+
+differs : (name key : List ℕ) (value : Json) (found rest : List Entry)
+  → place_of name (found ++ (make key value ∷ rest)) ≡ none → same name key ≡ false
+differs name key value [] rest is = (not-found name key value rest is).0
+differs name key value (make first old ∷ found) rest is =
+    differs name key value found rest (not-found name first old (found ++ (make key value ∷ rest)) is).1
+
+new-to : (key : List ℕ) (value : Json) (found rest : List Entry) → Apart (found ++ (make key value ∷ rest))
+  → place_of key found ≡ none
+new-to _ _ [] _ _ = refl
+new-to key value (make first old ∷ found) rest (new, apart) =
+    grind only (same-other-way first key (differs first key value found rest new), new-to key value found rest apart)
+
+put-again : (found rest : List Entry) → Apart (found ++ rest) → put_all found rest ≡ found ++ rest
+put-again found [] _ = sym (append-nil found)
+put-again found (make key value ∷ rest) apart =
+    let one-more : (found ++ [ make key value ]) ++ rest
+      ≡ found ++ (make key value ∷ rest) = append_assoc found [ make key value ] rest in
+    ap (λ found. put_all found rest) (put-new key value found (new-to key value found rest apart))
+    ∙ put-again (found ++ [ make key value ]) rest (subst Apart (sym one-more) apart) ∙ one-more
+
+once-once : (entries : List Entry) → once (once entries) ≡ once entries
+once-once entries = put-again [] (once entries) (all-apart [] entries tt)
+
+-- ---- What is read is whole
+
+mod _ {A : Type 0} {One : A → List ℕ → Type 0} {Is : A → Type 0}
+  (each : (item : A) (word : List ℕ) → One item word → Is item) where
+  others-each : (items : List A) (text : List ℕ) → Others One items text → Each Is items
+  others-each [] _ _ = tt
+  others-each (item ∷ rest) text (first, others, _, (_, word, _, _, _, word-is, _), others-are) =
+      (each item word word-is, others-each rest others others-are)
+
+  listed-each : (items : List A) (text : List ℕ) → Listed One items text → Each Is items
+  listed-each [] _ _ = tt
+  listed-each (item ∷ rest) text (first, others, _, (_, word, _, _, _, word-is, _), others-are) =
+      (each item word word-is, others-each rest others others-are)
+
+put-each : (Is : Json → Type 0) (found : List Entry) (entry : Entry) → Each (WholeEntry Is) found → WholeEntry Is entry
+  → Each (WholeEntry Is) (put found entry)
+put-each _ [] _ _ whole = (whole, tt)
+put-each Is (make first old ∷ rest) (make key value) ((right, was), all) (key-right, whole) =
+    go (same key first) refl (put-each Is rest (make key value) all (key-right, whole))
+  where
+    go : (says : Bool) → same key first ≡ says → Each (WholeEntry Is) (put rest (make key value))
+        → Each (WholeEntry Is) (put (make first old ∷ rest) (make key value))
+    go true here _ =
+        let kept : make first value ∷ rest ≡ put (make first old ∷ rest) (make key value) = grind only (here) in
+        subst (Each (WholeEntry Is)) kept ((right, whole), all)
+    go false other later =
+        let kept : make first old ∷ put rest (make key value)
+          ≡ put (make first old ∷ rest) (make key value) = grind only (other) in
+        subst (Each (WholeEntry Is)) kept ((right, was), later)
+
+all-each : (Is : Json → Type 0) (found entries : List Entry) → Each (WholeEntry Is) found → Each (WholeEntry Is) entries
+  → Each (WholeEntry Is) (put_all found entries)
+all-each _ _ [] found-are _ = found-are
+all-each Is found (entry ∷ rest) found-are (whole, all) =
+    all-each Is (put found entry) rest (put-each Is found entry found-are whole) all
+
+pub spells-whole : (levels : ℕ) (value : Json) (word : List ℕ) → Spells levels value word → Whole levels value
+spells-whole zero _ _ never = absurd never
+spells-whole (suc _) Null _ _ = tt
+spells-whole (suc _) (Truth _) _ _ = tt
+spells-whole (suc _) (Num _) _ (_, right) = right
+spells-whole (suc _) (Str _) _ (_, _, _, _, right) = right
+spells-whole (suc levels) (Arr items) _ (inside, _, items-are) =
+    listed-each (spells-whole levels) (Json-list-view items) inside items-are
+spells-whole (suc levels) (Obj entries) _ (inside, all, _, entries-are, once-is) =
+    let view-is : Entry-list-view entries ≡ once all = ap Entry-list-view once-is ∙ Entry-list-view-back (once all) in
+    (subst (Each (WholeEntry (Whole levels))) (sym view-is)
+        (all-each (Whole levels) [] all tt (listed-each {One = Named (Spells levels)} {Is = WholeEntry (Whole levels)}
+          (entry-whole levels (spells-whole levels)) all inside entries-are)),
+      ap once view-is ∙ once-once all ∙ sym view-is)
+  where
+    entry-whole : (levels : ℕ) → ((value : Json) (word : List ℕ) → Spells levels value word → Whole levels value)
+        → (entry : Entry) (word : List ℕ) → Named (Spells levels) entry word → WholeEntry (Whole levels) entry
+    entry-whole _ whole (make name value) _ (_, _, _, word, _, (_, _, _, _, right), _, _, spelled) =
+        (right, whole value word spelled)
+
+pub means-whole : (text : List ℕ) (value : Json) → Means text value → Whole 65 value
+means-whole _ value (_, word, _, _, _, spelled, _) = spells-whole 65 value word spelled

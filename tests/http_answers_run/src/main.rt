@@ -1,0 +1,149 @@
+//! Writes responses and events, for a comparison with the original.
+//!
+//! The input is a list of orders: a number that says which one, and what it needs. The answer to each is a number or a frame.
+
+#![targets("x86_64-linux")]
+
+use frames::{put_frame, put_number, write_output, Input};
+use http::answer::{push_answer, push_stream_head};
+use http::events::{is_line, push_event, push_keepalive, push_ping};
+use http::failure::{open_refusal, other_failure, push_open_failure, push_other_failure};
+use http::host::{access, is_loopback, path_end};
+use http::sender::{Next, Sender};
+use http::{Access, Kind, Reader, Status};
+use json::write::to_json;
+use std::vec::Vec;
+
+fn status_of(n: usize) -> Status {
+    match n {
+        0 => Status::Fine,
+        1 => Status::BadRequest,
+        2 => Status::Forbidden,
+        3 => Status::NotFound,
+        4 => Status::Timeout,
+        5 => Status::PayloadTooLarge,
+        6 => Status::Internal,
+        7 => Status::NotImplemented,
+        8 => Status::Unavailable,
+        9 => Status::GatewayTimeout,
+        _ => Status::Overloaded,
+    }
+}
+
+fn kind_of(n: usize) -> Kind {
+    match n {
+        0 => Kind::JsonText,
+        1 => Kind::PlainText,
+        2 => Kind::EventStream,
+        _ => Kind::Bare,
+    }
+}
+
+/// Whether the request may come in, and its path.
+fn enter(output: &mut Vec<u8>, request: &[u8], remote: bool) {
+    let mut reader = Reader::new(1_048_576);
+    reader.feed(request);
+    let Ok(request) = reader.finish() else {
+        put_number(output, 3);
+        return;
+    };
+    put_number(
+        output,
+        match access(&request.head, remote) {
+            Access::Open => 0,
+            Access::NoHost => 1,
+            Access::Elsewhere => 2,
+        },
+    );
+    put_frame(output, &request.head.target[0..path_end(&request.head.target)]);
+}
+
+/// The other side takes so many bytes at most in a turn, and each turn takes one unit of time.
+fn send(output: &mut Vec<u8>, bytes: Vec<u8>, takes: usize, until: u64) {
+    let mut sender = Sender::new(bytes, until);
+    let mut now: u64 = 0;
+    let mut out = Vec::new();
+    loop {
+        match sender.next(now) {
+            Next::Done => {
+                put_number(output, 0);
+                break;
+            }
+            Next::Late => {
+                put_number(output, 1);
+                break;
+            }
+            Next::Write(from, _) => {
+                let left = sender.bytes.len() - from;
+                let n = if takes < left { takes } else { left };
+                out.extend_from_copies(&sender.bytes[from..from + n]);
+                sender.wrote(n);
+            }
+        }
+        now = now.saturating_add(1);
+    }
+    put_frame(output, &out);
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(mut input) = Input::read() else {
+        return 1;
+    };
+    let mut output = Vec::new();
+    while !input.is_over() {
+        let order = input.number();
+        let mut out = Vec::new();
+        match order {
+            0 => {
+                let remote = input.number() == 1;
+                enter(&mut output, &input.frame(), remote);
+                continue;
+            }
+            1 => {
+                put_number(&mut output, if is_loopback(&input.frame()) { 1 } else { 0 });
+                continue;
+            }
+            2 => {
+                let status = status_of(input.number());
+                let kind = kind_of(input.number());
+                push_answer(&mut out, status, kind, &input.frame());
+            }
+            3 => {
+                let kind = input.frame();
+                let text = input.frame();
+                if !is_line(&kind) || !is_line(&text) {
+                    return 1;
+                }
+                push_event(&mut out, &kind, &text);
+            }
+            4 => push_keepalive(&mut out),
+            5 => push_ping(&mut out),
+            6 => push_stream_head(&mut out),
+            7 => {
+                let code = input.frame();
+                push_open_failure(&mut out, &code, &input.frame());
+            }
+            8 => push_other_failure(&mut out, &input.frame()),
+            9 => {
+                let param = input.frame();
+                let code = input.frame();
+                let said = to_json(&open_refusal(&param, &code, &input.frame()), false);
+                push_answer(&mut out, Status::BadRequest, Kind::JsonText, &said);
+            }
+            10 => {
+                let said = to_json(&other_failure(b"invalid_request_error", &input.frame()), false);
+                push_answer(&mut out, Status::BadRequest, Kind::JsonText, &said);
+            }
+            11 => {
+                let takes = input.number();
+                let until = input.number() as u64;
+                send(&mut output, input.frame(), takes, until);
+                continue;
+            }
+            _ => return 1,
+        }
+        put_frame(&mut output, &out);
+    }
+    write_output(&output)
+}

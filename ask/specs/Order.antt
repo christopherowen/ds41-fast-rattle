@@ -1,0 +1,115 @@
+-- The order of the answers of tools, and that of the pictures.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.ask.types use
+    Block, Block-list, Block-list-cons, Block-list-nil, Format, Image, Message, Results, Text, Tools, Unsupported
+from Rattle.http.specs use is_same
+from Rattle.json.specs use ascii
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- The last place of a call's name.
+abbrev pub last_place : (id : List ℕ) → List (List ℕ) → Option ℕ
+last_place _ [] = None
+last_place id (one ∷ rest) =
+    elim (last_place id rest) [ Some at ↦ Some (suc at) | None ↦ cond (is_same one id) (Some 0) None ]
+
+-- An answer without a name, or with one that no call has, goes with the first call.
+abbrev pub place : (ids : List (List ℕ)) (id : List ℕ) → ℕ
+place _ [] = 0
+place ids (c ∷ id) = elim (last_place (c ∷ id) ids) [ Some at ↦ at | None ↦ 0 ]
+
+-- The answers to one call, in the order in which they came.
+abbrev pub is_answer : (ids : List (List ℕ)) (at : ℕ) → Block → Bool
+is_answer ids at (Results id _) = eqb (place ids id) at
+is_answer _ _ _ = false
+
+abbrev pub answers : (ids : List (List ℕ)) (at : ℕ) → List Block → List Block
+answers _ _ [] = []
+answers ids at (block ∷ rest) = cond (is_answer ids at block) (block ∷ answers ids at rest) (answers ids at rest)
+
+-- For the calls from `at` on.
+abbrev pub all_answers : (ids : List (List ℕ)) (count at : ℕ) → List Block → List (List Block)
+all_answers _ zero _ _ = []
+all_answers ids (suc count) at blocks = answers ids at blocks ∷ all_answers ids count (suc at) blocks
+
+abbrev pub in_one : List (List Block) → List Block
+in_one [] = []
+in_one (some ∷ rest) = some ++ in_one rest
+
+-- Nothing where an answer stood.
+abbrev pub slot : Block → Option Block
+slot (Results _ _) = None
+slot block = Some block
+
+abbrev pub slots : List Block → List (Option Block)
+slots [] = []
+slots (block ∷ rest) = slot block ∷ slots rest
+
+abbrev pub filled : List (Option Block) → List Block → List Block
+filled [] _ = []
+filled (Some block ∷ rest) answers = block ∷ filled rest answers
+filled (None ∷ rest) [] = filled rest []
+filled (None ∷ rest) (answer ∷ answers) = answer ∷ filled rest answers
+
+-- The answers of tools in the order of their calls. Everything else stays where it is.
+abbrev pub ordered : (ids : List (List ℕ)) → List Block → List Block
+ordered ids blocks = filled (slots blocks) (in_one (all_answers ids (length ids) 0 blocks))
+
+abbrev pub has_name : List (List ℕ) → Bool
+has_name [] = false
+has_name ([] ∷ rest) = has_name rest
+has_name ((_ ∷ _) ∷ _) = true
+
+abbrev pub has_calls : Message → Bool
+has_calls m = is_same m.role (ascii "assistant") && not (eqb (length m.calls) 0)
+
+abbrev pub is_answered : (ids : List (List ℕ)) → Message → Bool
+is_answered ids m = is_same m.role (ascii "user") && has_name ids
+
+abbrev pub ordered_message : (ids : List (List ℕ)) → Message → Message
+ordered_message ids m =
+    cond (is_answered ids m) (record {
+      role = m.role; blocks = ordered ids m.blocks; reasoning = m.reasoning; calls = m.calls; call_ids = m.call_ids;
+        call_id = m.call_id;
+      has_tools = m.has_tools; task = m.task; is_open = m.is_open;
+    }) m
+
+-- `ids` are the names of the last calls.
+abbrev pub ordered_messages : (ids : List (List ℕ)) → List Message → List Message
+ordered_messages _ [] = []
+ordered_messages ids (m ∷ rest) =
+    cond (has_calls m) (m ∷ ordered_messages m.call_ids rest) (ordered_message ids m ∷ ordered_messages ids rest)
+
+-- ---- Pictures
+
+abbrev mutual
+  pub shown_block : Block → List ℕ
+  shown_block (Image at) = [ at ]
+  shown_block (Results _ blocks) = shown_blocks blocks
+  shown_block _ = []
+
+  pub shown_blocks : Block-list → List ℕ
+  shown_blocks Block-list-nil = []
+  shown_blocks (Block-list-cons block rest) = shown_block block ++ shown_blocks rest
+
+abbrev pub shown_in : List Message → List ℕ
+shown_in [] = []
+shown_in (m ∷ rest) = shown_blocks (Rattle.ask.types.Block-list-back m.blocks) ++ shown_in rest
+
+-- Only the first `count` pictures are shown.
+abbrev pub Below : (count : ℕ) → List ℕ → Type 0
+Below _ [] = ⊤
+Below count (at ∷ rest) = (at < count) × Below count rest
+
+abbrev mutual
+  pub depth_block : Block → ℕ
+  depth_block (Results _ blocks) = suc (depth_blocks blocks)
+  depth_block _ = 1
+
+  pub depth_blocks : Block-list → ℕ
+  depth_blocks Block-list-nil = 0
+  depth_blocks (Block-list-cons block rest) = suc (depth_block block + depth_blocks rest)

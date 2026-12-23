@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.ask.types use Block-list-view-back
+from Rattle.json.types use Entry-list-view-back, Json-list-view-back
+from native.List use drop_of_length-le
+from std.List use append-nil, append_assoc
+pub mod Drops
+pub mod Goals
+pub mod Orders
+pub mod Places
+pub mod Salts
+pub mod Talks
+pub mod Texts
+pub ruleset default_tactic =
+    (auto, append-nil, append_assoc, drop_next, drop_of_length-le, Entry-list-view-back, Json-list-view-back,
+    Block-list-view-back)
