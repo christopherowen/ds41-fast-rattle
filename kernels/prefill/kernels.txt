@@ -127,8 +127,8 @@ include/ds41_ced_w2_slotbuf.cuh rt_ced_w2_sparse_slot_p18b_kernel ported slots::
 include/ds41_prefill_opt.cuh rt_prefill_moe_w1w3_a4_opt_kernel ported copied::copied_128 <128>, copied::copied_64 <64>
 include/ds41_prefill_ldmatrix_moe.cuh rt_prefill_moe_w1w3_p15l_ldmat_kernel ported copied::copied_96 <96, 192, false> off DS41_PREFILL_W1W3_M96
 include/ds41_prefill_w1w3_warp_tma.cuh rt_prefill_moe_w1w3_p16a_kernel ported copied::copied_ahead_128 <128, false>, copied::copied_ahead_64 <64, false> off DS41_PREFILL_W1W3_P16A
-include/ds41_prefill_opt.cuh rt_prefill_moe_w2_c4_opt_kernel todo 432 lines, 4 variants in the PTX
-include/ds41_prefill_mhc_opt.cuh rt_prefill_moe_w2_p13e_kernel todo 433 lines, 4 variants in the PTX
-include/ds41_prefill_ldmatrix_moe.cuh rt_prefill_moe_w2_p15l_ldmat_kernel todo 525 lines, 4 variants in the PTX
-include/ds41_prefill_w2_direct_mr.cuh rt_prefill_moe_w2_p16b_kernel todo 629 lines, 13 variants in the PTX
-include/ds41_prefill_w2_l2reuse.cuh rt_prefill_moe_w2_p24a_kernel todo 44 lines, 24 variants in the PTX
+include/ds41_prefill_opt.cuh rt_prefill_moe_w2_c4_opt_kernel ported down::down <128, *>, down::down_64 <64, *> off DS41_PREFILL_W2_P13E=0
+include/ds41_prefill_mhc_opt.cuh rt_prefill_moe_w2_p13e_kernel ported down::down <128, *>, down::down_64 <64, *>
+include/ds41_prefill_ldmatrix_moe.cuh rt_prefill_moe_w2_p15l_ldmat_kernel ported down::down <128, *>, down::down_64 <64, *> off DS41_PREFILL_W2_L2PIN
+include/ds41_prefill_w2_direct_mr.cuh rt_prefill_moe_w2_p16b_kernel ported down::down <128, *>, down::down_64 <64, *>, down::down_coded <128, ..., 2>, down::down_64_coded <64, ..., 2>
+include/ds41_prefill_w2_l2reuse.cuh rt_prefill_moe_w2_p24a_kernel ported down::down, down::down_two for two prompts, down::down_coded with BandTx<true>
