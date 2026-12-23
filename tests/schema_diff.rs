@@ -3,7 +3,7 @@
 //   cp $DS41/front/src/json_schema.rs tests/schema_diff.rs made/ && cd made && rustc -O schema_diff.rs
 //   ./schema_diff COUNT SEED ./schema_run
 //
-// Each case is a schema and an answer. The original says whether it takes the schema. Then it leads the way through an
+// Each case is a schema, or a format with a schema, and an answer. The original says whether it takes the schema. Then it leads the way through an
 // answer, mostly by tokens that may come, and says for each step which tokens may come after a few drafts and what the
 // token that was taken leads to. The program has to say the same. A schema is left out if the original refuses it because
 // its names and words are too many for one of its tables, which is a limit that the port doesn't have.
@@ -320,6 +320,47 @@ fn large(rng: &mut Rng) -> JsonVal {
     }
 }
 
+const FIELDS: &[&str] = &["type", "json_schema", "name", "schema", "strict", "description", "Name", "schemas"];
+
+fn some_field(rng: &mut Rng) -> (String, JsonVal) {
+    let value = if rng.one_in(2) { JsonVal::Null } else { some_value(rng, 1) };
+    (rng.of(FIELDS).to_string(), value)
+}
+
+// What a request says of the form of its answer. It is mostly right.
+fn format(rng: &mut Rng, schema: JsonVal, inline: bool) -> JsonVal {
+    let kind = *rng.of(&["json_schema", "json_schema", "json_schema", "json_schema", "json_object", "text", "json", "Text"]);
+    let mut entries: Vec<(String, JsonVal)> = Vec::new();
+    if kind == "json_schema" {
+        entries.push(("schema".into(), schema));
+        if !rng.one_in(20) {
+            entries.push(("name".into(), text(if rng.one_in(20) { "" } else { "it" })));
+        }
+        if rng.one_in(3) {
+            entries.push(("strict".into(), if rng.one_in(10) { some_value(rng, 1) } else { JsonVal::Bool(true) }));
+        }
+        if rng.one_in(3) {
+            entries.push(("description".into(), if rng.one_in(10) { some_value(rng, 1) } else { text("words") }));
+        }
+        if !inline {
+            if rng.one_in(6) {
+                entries.push(some_field(rng));
+            }
+            rng.mix(&mut entries);
+            let inside = if rng.one_in(30) { some_value(rng, 1) } else { JsonVal::Obj(entries) };
+            entries = vec![("json_schema".into(), inside)];
+        }
+    }
+    if !rng.one_in(30) {
+        entries.push(("type".into(), if rng.one_in(30) { some_value(rng, 1) } else { text(kind) }));
+    }
+    if rng.one_in(5) {
+        entries.push(some_field(rng));
+    }
+    rng.mix(&mut entries);
+    if rng.one_in(60) { some_value(rng, 2) } else { JsonVal::Obj(entries) }
+}
+
 fn put(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
@@ -431,7 +472,7 @@ fn main() {
     words.iter().for_each(|w| put_text(&mut input, w));
     put(&mut input, end);
 
-    let (mut taken, mut refused, mut left_out, mut steps_seen, mut rows_seen, mut done, mut dead, mut bits_seen) = (0, 0, 0, 0, 0, 0, 0, 0usize);
+    let (mut taken, mut any, mut refused, mut left_out, mut steps_seen, mut rows_seen, mut done, mut dead, mut bits_seen) = (0, 0, 0, 0, 0, 0, 0, 0, 0usize);
     let mut reasons = std::collections::BTreeMap::new();
     let mut expected: Vec<(String, Vec<u32>)> = Vec::new();
     while expected.len() < count {
@@ -440,7 +481,15 @@ fn main() {
         if rng.one_in(4) {
             spoil(&mut rng, &mut schema);
         }
-        let compiled = CompiledSchema::compile_value(&schema);
+        let kind = rng.below(12).saturating_sub(9) as u32;
+        if kind > 0 {
+            schema = format(&mut rng, schema, kind == 2);
+        }
+        let compiled = match kind {
+            0 => CompiledSchema::compile_value(&schema).map(Some),
+            1 => json_schema::compile_chat_response_format(&schema),
+            _ => json_schema::compile_responses_text_format(&schema),
+        };
         if let Err(why) = &compiled {
             if why.contains("trie nodes exceed") {
                 left_out += 1;
@@ -454,6 +503,7 @@ fn main() {
             1 => vocab.words() + rng.below(3),
             _ => vocab.words(),
         };
+        put(&mut input, kind);
         put_json(&mut input, &schema);
         put(&mut input, until.unwrap_or(u32::MAX));
         put(&mut input, width as u32);
@@ -465,7 +515,11 @@ fn main() {
                 refused += 1;
                 want.push(0);
             }
-            Ok(compiled) => {
+            Ok(None) => {
+                any += 1;
+                want.push(2);
+            }
+            Ok(Some(compiled)) => {
                 taken += 1;
                 want.push(1);
                 let mask = Arc::new(compiled.into_mask(Arc::clone(&vocab), until));
@@ -585,7 +639,7 @@ fn main() {
         std::process::exit(1);
     }
     println!(
-        "{} schemas are the same: {taken} taken and {refused} refused. {steps_seen} tokens, {rows_seen} rows with {bits_seen} bits, {done} complete answers, \
+        "{} schemas are the same: {taken} taken, {any} for any text and {refused} refused. {steps_seen} tokens, {rows_seen} rows with {bits_seen} bits, {done} complete answers, \
          {dead} dead ends. {left_out} schemas left out. The program took {:.1} s.",
         expected.len(),
         begun.elapsed().as_secs_f64()

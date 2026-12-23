@@ -3,19 +3,22 @@
 //! A number has four bytes, the lowest first. A text is the count of its bytes and the bytes.
 //!
 //! The input begins with the vocabulary: the count of tokens, the text of each, and the token that ends the answer. Then
-//! there is one schema after another: the schema, the token that the answer begins after, how many words a row has, a count
-//! of steps, and for each step a count of drafts, the drafts, and the token that is taken. A schema is a JSON value: 0 to 5
-//! for null, a boolean, a number, a text, a list and an object, and then what is in it.
+//! there is one schema after another: 0 to 2 for a schema, the format of a chat and the format of a response, the JSON value,
+//! the token that the answer begins after, how many words a row has, a count of steps, and for each step a count of drafts,
+//! the drafts, and the token that is taken. A JSON value is 0 to 5 for null, a boolean, a number, a text, a list and an
+//! object, and then what is in it.
 //!
-//! The answer to a schema is 0 if there is no grammar. Otherwise it is 1, and for each step 0 if there are no rows, or 1 and
-//! for each row 0, or 1 and its words. After that it is 0 to 2 for what the token led to: the answer goes on, it is
-//! complete, or it can't be completed. Nothing is said of the steps after one that ends the answer.
+//! The answer to a schema is 0 if it is refused, and 2 if any text is right. Otherwise it is 1, and for each step 0 if there
+//! are no rows, or 1 and for each row 0, or 1 and its words. After that it is 0 to 2 for what the token led to: the answer
+//! goes on, it is complete, or it can't be completed. Nothing is said of the steps after one that ends the answer.
 
 #![targets("x86_64-linux")]
 
+use grammar::node::Grammar;
 use masks::session::{Advance, Session};
 use masks::vocabulary::Vocabulary;
 use schema::compile::compile;
+use schema::format::{for_chat, for_response};
 use schema::json::{Entry, Json};
 use std::io;
 use std::vec::Vec;
@@ -46,15 +49,20 @@ fn vocabulary(input: &Vec<u8>, at: &mut usize) -> Vocabulary {
 }
 
 fn answer(vocabulary: &Vocabulary, input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
-    let schema = json(input, at);
+    let kind = next(input, at);
+    let value = json(input, at);
     let until = next(input, at);
     let until = if until == NO_TOKEN { None } else { Some(until) };
     let width = next(input, at) as usize;
-    let mut session = match compile(&schema) {
-        None => None,
-        Some(grammar) => Some(Session::new(grammar, until)),
-    };
-    put(output, session.is_some() as u32);
+    let mut session = None;
+    match grammar_of(kind, &value) {
+        None => put(output, 0),
+        Some(None) => put(output, 2),
+        Some(Some(grammar)) => {
+            put(output, 1);
+            session = Some(Session::new(grammar, until));
+        }
+    }
     let mut left = next(input, at);
     while 0 < left && *at < input.len() {
         let (mut drafts, mut more) = (Vec::new(), next(input, at));
@@ -69,6 +77,16 @@ fn answer(vocabulary: &Vocabulary, input: &Vec<u8>, at: &mut usize, output: &mut
         };
         left -= 1;
     }
+}
+
+fn grammar_of(kind: u32, value: &Json) -> Option<Option<Grammar>> {
+    if kind == 1 {
+        return for_chat(value);
+    }
+    if kind == 2 {
+        return for_response(value);
+    }
+    Some(Some(compile(value)?))
 }
 
 fn step(vocabulary: &Vocabulary, session: Session, drafts: &[u32], width: usize, token: u32, output: &mut Vec<u8>)
