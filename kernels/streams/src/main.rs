@@ -3,6 +3,8 @@
 //! This program only builds the kernels. `tests/ptx/streams.py` compares them with those of ds41-fast.
 
 mod dense;
+mod early;
+mod engram;
 mod glp;
 mod next;
 mod normed;

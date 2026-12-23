@@ -29,11 +29,11 @@ include/ds41_decode_fused.cuh rt_router_sharded96_top6_mcta_p12_kernel never 32 
 include/ds41_decode_fused.cuh rt_router_sharded96_top6_mcta_pdl_p15i_kernel never launched
 include/ds41_decode_fused.cuh rt_router_topk6_csr_p12_kernel never 68 lines
 include/ds41_decode_fused.cuh rt_router_topk6_csr_pdl_p15i_kernel ported routes::pick_and_list_16 routes::pick_and_list_64 routes::pick_and_list_128 routes::pick_and_list_192
-include/ds41_decode_stage_telemetry.hpp stamp_kernel todo 4 lines
-include/ds41_engram_dedup.hpp rt_engram_gather_quant_mxfp8_kernel todo 32 lines
-include/ds41_engram_gate.cuh rt_engram_gate_add_fast_kernel todo
-include/ds41_engram_gate.cuh rt_engram_gate_add_kernel todo 46 lines
-include/ds41_engram_gate.cuh rt_engram_weight_product_kernel todo 8 lines
+include/ds41_decode_stage_telemetry.hpp stamp_kernel ported early::stamp
+include/ds41_engram_dedup.hpp rt_engram_gather_quant_mxfp8_kernel ported engram::gather_coded
+include/ds41_engram_gate.cuh rt_engram_gate_add_fast_kernel ported engram::add_engram (false) and engram::add_engram_by_products (true)
+include/ds41_engram_gate.cuh rt_engram_gate_add_kernel ported engram::add_engram
+include/ds41_engram_gate.cuh rt_engram_weight_product_kernel ported engram::multiply_weights
 include/ds41_mhc_behind_ar.hpp rt_mhc_split40_terms_kernel todo 91 lines
 include/ds41_mhc_prefill_premix.cuh rt_mhc_prefill_premix_kernel ported single::mix_and_norm single::update_mix_and_norm
 include/ds41_mhc_sharded.cuh rt_mhc_shard_dmr_rx_sinkhorn_kernel todo 37 lines
@@ -65,7 +65,7 @@ kernels/ds41_layer_full.cu ds41_rope_qk_kernel never 16 lines
 kernels/ds41_layer_full.cu ds41_swiglu_clamp_kernel never 7 lines
 kernels/ds41_mhc_norm.cu ds41_canonical_router_topk6_kernel todo 48 lines
 kernels/ds41_mhc_norm.cu ds41_mhc_sinkhorn20_kernel todo 50 lines
-src/engine/07_engram_store.cuh rt_engram_dequant_264b_to_bf16_kernel todo 9 lines
+src/engine/07_engram_store.cuh rt_engram_dequant_264b_to_bf16_kernel ported engram::decode_rows
 src/runtime/03_device_mem_mma.cuh rt_l2_prefetch_paced_kernel ported rows::prefetch_slowly
 src/runtime/03_device_mem_mma.cuh rt_sp_ced_pack_h4_ranges_kernel ported rows::pack_streams
 src/runtime/03_device_mem_mma.cuh rt_sp_ced_unpack_h4_ranges_kernel ported rows::unpack_streams
@@ -88,8 +88,8 @@ src/runtime/05_embed_mhc.cuh rt_mhc_project_smallm_bf16_kernel ported project::p
 src/runtime/05b_glp_fused.cuh rt_glp_ffn_post_fold_premix_kernel ported glp::update_fold_and_norm off --glp
 src/runtime/05b_glp_fused.cuh rt_glp_pp_post_update_fold_kernel ported glp::update_twice_and_fold off --glp
 src/runtime/05b_glp_fused.cuh rt_glp_rsqrt_part_kernel ported glp::squares off --glp
-src/runtime/37_early_work.cuh rt_dspark_commit_staged_kernel todo 10 lines
-src/runtime/37_early_work.cuh rt_early_l2_prefetch_kernel todo 28 lines
+src/runtime/37_early_work.cuh rt_dspark_commit_staged_kernel ported early::commit_staged
+src/runtime/37_early_work.cuh rt_early_l2_prefetch_kernel ported early::prefetch_early
 vision/ds41_vision_kernels.cu add_bias_bf16_kernel ported vision::add_bias
 vision/ds41_vision_kernels.cu add_bias_residual_bf16_kernel ported vision::add_branch
 vision/ds41_vision_kernels.cu add_f32_bias_residual_rmsnorm_bf16_kernel ported vision::add_and_norm

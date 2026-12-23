@@ -576,4 +576,59 @@ for most_, exact_ in ((6, True), (8, False), (16, False)):
         return it, Call(f'rt_idx_weights_proj_cpasync_p12_kernel<{most}, {low(exact)}, {low(early)}>', n + 1, 128, ['x', 'w', 'y', m, n, k, 0.37]), Call(f'project_floats_{most}', n + 1, 128, [Slice(n) for n in it] + [m, n, k, 0.37, int(early)])
 
 
+# ---------------------------------------------------------------- engram.rs
+def weighing(rng, name, kind, four): return {name: floats(rng, (4 if four else 1, HIDDEN), -3, 2) if kind == 'F32' else bf16(rng, (4 if four else 1, HIDDEN), -3, 2)}
+
+
+for way_ in ('slow', 'fast', 'products'):
+    @test('add_engram' + dict(slow='', fast=' fast', products='_by_products')[way_], cases=[dict(four=True), dict(kind='BF16', gathered=True), dict(kind='BF16', four=True, images=True, m=2)])
+    def _(rng, kind='F32', four=False, gathered=False, images=False, m=3, way=way_):
+        streams, engram = bf16(rng, (m, 4, HIDDEN), -4, 2), bf16(rng, (4, 5, HIDDEN), -4, 2); streams[0, 1:3] = engram[2, 1:3] ^ np.uint16([[0], [0x8000]]) if gathered else 0
+        it = dict(streams=streams, engram=engram) | weighing(rng, 'query', kind, four) | weighing(rng, 'key', kind, False) | dict(sources=i32(*[2, 0, 1][:m]), images=np.uint8([0, 1, 0][:m]))
+        if gathered: it['key'] = np.full_like(it['key'], 0x3F80); it['query'] = it['key']
+        given = ['query', int(kind != 'F32'), four, 'key', int(kind != 'F32'), False]; more = [some('sources', gathered), some('images', images)]; port = [part('sources', gathered), part('images', images)]; weights = either('query', kind) + either('key', kind)
+        if way == 'products': it |= dict(products=floats(rng, (4 if four else 1, HIDDEN), -5, 3)); weights = [Slice('products')]
+        cpp = Call('rt_engram_gate_add_kernel', (5, m + 1), 256, ['streams', 'engram'] + given + [m, HIDDEN, 1e-6] + more) if way == 'slow' else \
+            Call(f'rt_engram_gate_add_fast_kernel<{low(way == "products")}>', (5, m + 1), 256, ['streams', 'engram', some('products', way == 'products'), four] + given + [m, HIDDEN, 1e-6] + more)
+        return it, cpp, Call('add_engram' + '_by_products' * (way == 'products'), (5, m + 1), 256, [Slice('streams'), Slice('engram')] + weights + [m, 1e-6] + port)
+
+
+@test('multiply_weights', cases=[dict(kind='F32', four=True), dict(kind='BF16', four=False), dict(kind='BF16', four=True)])
+def _(rng, kind, four):
+    rows = 4 if four else 1; it = weighing(rng, 'query', kind, four) | weighing(rng, 'key', kind, False) | dict(products=junk(rng, (rows, HIDDEN), np.float32), inexact=np.zeros(1, np.uint32))
+    return it, Call('rt_engram_weight_product_kernel', 3 * rows, 256, ['query', int(kind != 'F32'), four, 'key', int(kind != 'F32'), False, 'products', 'inexact', rows, HIDDEN]), \
+        Call('multiply_weights', 3 * rows, 256, either('query', kind) + either('key', kind) + [Slice('products', rows * HIDDEN), Slice('inexact')])
+
+
+@test('gather_coded')
+def _(rng):
+    n, k = 5, 6144; it = dict(x=bf16(rng, (9, k), -8, 6), which=i32(*rng.integers(0, 9, n)), codes=junk(rng, (n, k), np.uint8), scales=junk(rng, (n, k // 32), np.uint8)); it['x'][:, 7] = 0x7FC0; it['x'][:, 32:64] = 0
+    return it, Call('rt_engram_gather_quant_mxfp8_kernel', n * k // 512 + 1, 128, ['x', 'which', 'codes', 'scales', n, k]), Call('gather_coded', n * k // 512 + 1, 128, [Slice('x'), Slice('which'), Slice('codes', n * k // 4), Slice('scales'), k // 32])
+
+
+@test('decode_rows', module='engine')
+def _(rng):
+    rows = raw(rng, (4, 264)); rows[0, :256] = np.arange(256); rows[0, 256:] = 127; rows[1, :256] = np.arange(256); rows[1, 256:] = [0, 1, 255, 254, 100, 120, 140, 135]
+    return dict(rows=rows, out=junk(rng, (4, 256), np.uint16)), Call('rt_engram_dequant_264b_to_bf16_kernel', 5, 256, ['rows', 'out', np.uint64(4)]), Call('decode_rows', 5, 256, [Slice('rows'), Slice('out', 1024)])
+
+
+# ---------------------------------------------------------------- early.rs
+@test('commit_staged')
+def _(rng, slots=3):
+    n = 5; rows = np.zeros((3, 64), np.int32); at = rng.permutation(slots * 128)[:n]; rows[0, :n] = rng.permutation(64)[:n]; rows[1, :n], rows[2, :n] = at // 128, at % 128; given = i32(n).tobytes() + rows.tobytes()
+    it = dict(staged=junk(rng, (3, 64, 512), np.uint16)) | {name: junk(rng, (slots, 128, 512), np.uint16) for name in ('first', 'second', 'third')}
+    return it, Call('rt_dspark_commit_staged_kernel', (n + 1, 3), 128, [given] + list(it)), Call('commit_staged', (n + 1, 3), 128, [given] + [Slice(name) for name in it])
+
+
+@test('prefetch_early', hints=True, cases=[dict(), dict(parts=1), dict(stop=8)])
+def _(rng, parts=3, stop=3):
+    it = {name: junk(rng, 40 * 1000, np.uint8) for name in ('first', 'second', 'third')[:parts]} | dict(stop=np.uint32([stop])); heads = [(40, 1000, 640), (30, 1024, 1000), (17, 2000, 100)]
+    return it, Call('rt_early_l2_prefetch_kernel', 1, 256, [Struct('QIII4x', name if k < parts else 0, *heads[k]) for k, name in enumerate(('first', 'second', 'third'))] + ['stop', 8]), \
+        Call('prefetch_early', 1, 256, [Slice(name) if k < parts else Slice('first', 0) for k, name in enumerate(('first', 'second', 'third'))] + [np.uint32(heads).tobytes(), Slice('stop'), 8])
+
+
+@test('stamp')
+def _(rng): return dict(time=junk(rng, 1, np.uint64)), Call('stamp_kernel', 1, 1, ['time']), Call('stamp', 1, 1, [Slice('time')])
+
+
 if __name__ == '__main__': main('streams')
