@@ -2,7 +2,7 @@
 //! are floats, bf16 or bytes.
 
 use core::cell::UnsafeCell;
-use cuda_device::{DisjointSlice, ptx_asm, thread};
+use cuda_device::{DisjointSlice, SpaceLayout, ptx_asm, thread};
 use ds41_common::Quad;
 
 /// A word that other kernels, the CPU or the network card write, though not while a kernel reads it. What makes sure of
@@ -172,7 +172,7 @@ pub struct Sink<T> {
 impl<T: Copy> Sink<T> {
     /// All of an output.
     #[inline(always)]
-    pub fn of(to: &mut DisjointSlice<T>) -> Self {
+    pub fn of<Space: SpaceLayout>(to: &mut DisjointSlice<T, Space>) -> Self {
         Self { at: to.as_mut_ptr(), len: to.len() }
     }
 

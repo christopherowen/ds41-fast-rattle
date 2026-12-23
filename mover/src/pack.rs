@@ -1,0 +1,438 @@
+//! The file with a rank's weights, `rank{r}.ds41`: `src/pack_vmm_loader.cpp` and `include/ds41_pack.h`.
+//!
+//! It starts with a header and a table of the tensors. The rest goes to the GPU as it is, 64 MiB at a time, while the
+//! checksum of each tensor is taken. Nothing in the file is believed before it has been checked.
+
+use crate::check;
+use crate::device::Device;
+use crate::error::{During, Error, Result};
+use crate::memory::{Fixed, Plain};
+use crate::sha256::Sha256;
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::path::Path;
+use std::sync::Mutex;
+
+/// The file is read past the cache of the system, which needs addresses and lengths that are multiples of this.
+const ALIGNED: usize = 65536;
+/// How much is read at once.
+const WINDOW: usize = 64 << 20;
+const HEADER: usize = 112;
+const ENTRY: usize = 232;
+
+/// What a tensor's numbers are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    F32,
+    Bf16,
+    /// Eight bits, e4m3.
+    Fp8,
+    /// A power of two for each 32 numbers, in ue8m0.
+    Scale,
+    /// Two numbers of four bits, e2m1, in each byte.
+    Fp4,
+    /// Scales whose rows are coded, each by itself. `rows` decodes them.
+    Coded,
+}
+
+impl Kind {
+    fn of(code: u32) -> Result<Self> {
+        let kinds = [Self::F32, Self::Bf16, Self::Fp8, Self::Scale, Self::Fp4, Self::Coded];
+        kinds.get(code as usize).copied().ok_or_else(|| Error(format!("a tensor of an unknown kind {code}")))
+    }
+
+    fn bytes(self) -> usize {
+        match self {
+            Self::F32 => 4,
+            Self::Bf16 => 2,
+            _ => 1,
+        }
+    }
+}
+
+/// A tensor in the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub kind: Kind,
+    pub shape: Vec<usize>,
+    /// Where its bytes are, counted from the first tensor on.
+    pub start: usize,
+    pub bytes: usize,
+    sum: [u8; 32],
+}
+
+/// What stands in front of the tensors.
+#[derive(Debug)]
+struct Header {
+    rank: usize,
+    ranks: usize,
+    entries: usize,
+    table: usize,
+    data: usize,
+    end: usize,
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(std::array::from_fn(|i| bytes[at + i]))
+}
+
+fn u64_at(bytes: &[u8], at: usize) -> Result<usize> {
+    let value = u64::from_le_bytes(std::array::from_fn(|i| bytes[at + i]));
+    usize::try_from(value).ok().filter(|&value| value <= isize::MAX as usize).ok_or_else(|| Error::new("a huge number"))
+}
+
+fn header(bytes: &[u8]) -> Result<Header> {
+    check!(bytes.len() >= HEADER && &bytes[..8] == b"DS41PACK", "this is no pack");
+    check!(u32_at(bytes, 8) == 1, "version {} of packs is unknown", u32_at(bytes, 8));
+    let (rank, ranks) = (u32_at(bytes, 12) as usize, u32_at(bytes, 16) as usize);
+    let (entries, table) = (u64_at(bytes, 24)?, u64_at(bytes, 32)?);
+    let (data, end) = (u64_at(bytes, 40)?, u64_at(bytes, 48)?);
+    check!(rank < ranks, "rank {rank} of {ranks}");
+    check!(data > 0 && data.is_multiple_of(ALIGNED) && end.is_multiple_of(ALIGNED), "the parts aren't aligned");
+    check!(HEADER <= table && table <= data && data <= end, "the parts are in the wrong order");
+    check!(entries <= (data - table) / ENTRY, "the table has no room for {entries} tensors");
+    Ok(Header { rank, ranks, entries, table, data, end })
+}
+
+fn entry(bytes: &[u8], header: &Header) -> Result<Entry> {
+    let name = bytes[..128].split(|&byte| byte == 0).next().unwrap_or_default();
+    let name = std::str::from_utf8(name).map_err(|_| Error::new("a name that isn't text"))?.to_owned();
+    let kind = Kind::of(u32_at(bytes, 128)).during(format_args!("`{name}`"))?;
+    let dimensions = u32_at(bytes, 136) as usize;
+    check!(dimensions <= 4, "`{name}` has {dimensions} dimensions");
+    let shape = (0..dimensions).map(|i| u64_at(bytes, 144 + 8 * i)).collect::<Result<Vec<_>>>()?;
+    let (start, stored, logical) = (u64_at(bytes, 176)?, u64_at(bytes, 184)?, u64_at(bytes, 192)?);
+    let inside = start >= header.data && start <= header.end && stored <= header.end - start;
+    check!(inside, "`{name}` isn't inside of the file");
+    let size = shape.iter().try_fold(kind.bytes(), |size, &n| size.checked_mul(n));
+    if kind == Kind::Coded {
+        check!(dimensions == 2, "`{name}` has coded rows, but not two dimensions");
+    } else {
+        check!(stored == logical, "`{name}` has {stored} bytes for {logical}");
+    }
+    // The original takes any size if there are no dimensions. No pack has such a tensor.
+    check!(size == Some(logical), "`{name}` has {logical} bytes, which isn't what {shape:?} needs");
+    let sum = std::array::from_fn(|i| bytes[200 + i]);
+    Ok(Entry { name, kind, shape, start: start - header.data, bytes: stored, sum })
+}
+
+/// The scales of coded rows. A row starts with how it is coded: 1 for one bit for each scale, 2 for two bits, both
+/// after the row's least scale, and 0 for the scales themselves. `decode_scale_hybrid_host`, but strict: a sum over 255
+/// is an error, as it is in `verify_scale_hybrid_sha256`.
+pub fn rows(coded: &[u8], rows: usize, columns: usize) -> Result<Vec<u8>> {
+    let mut scales = Vec::new();
+    each_row(coded, rows, columns, |_, mode, row| {
+        if mode == 0 {
+            scales.extend_from_slice(row);
+            return true;
+        }
+        let (least, bits) = (row[0], &row[1..]);
+        let width = usize::from(mode);
+        (0..columns).all(|i| {
+            let more = bits[i * width / 8] >> (i * width % 8) & ((1 << width) - 1);
+            least.checked_add(more).inspect(|&scale| scales.push(scale)).is_some()
+        })
+    })?;
+    Ok(scales)
+}
+
+/// Where each coded row starts. `build_scale_hybrid_row_offsets`.
+pub fn row_starts(coded: &[u8], rows: usize, columns: usize) -> Result<Vec<u32>> {
+    let mut starts = Vec::new();
+    each_row(coded, rows, columns, |start, _, _| u32::try_from(start).map(|start| starts.push(start)).is_ok())?;
+    Ok(starts)
+}
+
+fn each_row(coded: &[u8], rows: usize, columns: usize, mut take: impl FnMut(usize, u8, &[u8]) -> bool) -> Result<()> {
+    let mut at = 0;
+    for row in 0..rows {
+        let wrong = || Error(format!("row {row} of coded scales is broken"));
+        let &mode = coded.get(at).ok_or_else(wrong)?;
+        let length = match mode {
+            0 => columns,
+            1 => 1 + columns.div_ceil(8),
+            2 => 1 + columns.div_ceil(4),
+            _ => return Err(wrong()),
+        };
+        let bytes = coded[at + 1..].get(..length).ok_or_else(wrong)?;
+        if !take(at, mode, bytes) {
+            return Err(wrong());
+        }
+        at += 1 + length;
+    }
+    check!(at == coded.len(), "{} bytes are left after the last coded row", coded.len() - at);
+    Ok(())
+}
+
+/// The checksum of a tensor of which only a part has been read.
+struct Sum<'a> {
+    of: &'a Entry,
+    seen: usize,
+    sha: Sha256,
+    /// The checksum is that of the scales, not of the bytes in the file. So coded rows wait here until all are there.
+    coded: Vec<u8>,
+}
+
+impl<'a> Sum<'a> {
+    fn new(of: &'a Entry) -> Self {
+        Self { of, seen: 0, sha: Sha256::default(), coded: Vec::new() }
+    }
+
+    fn add(&mut self, bytes: &[u8]) {
+        self.seen += bytes.len();
+        if self.of.kind == Kind::Coded { self.coded.extend_from_slice(bytes) } else { self.sha.add(bytes) }
+    }
+
+    /// Compares it if the tensor is complete, and gives it back if it isn't.
+    fn end(mut self) -> Result<Option<Self>> {
+        if self.seen < self.of.bytes {
+            return Ok(Some(self));
+        }
+        if self.of.kind == Kind::Coded {
+            let scales = rows(&self.coded, self.of.shape[0], self.of.shape[1]).during(&self.of.name)?;
+            self.sha.add(&scales);
+        }
+        check!(self.sha.end() == self.of.sum, "the checksum of `{}` is wrong", self.of.name);
+        Ok(None)
+    }
+}
+
+/// Checks the tensors, or parts of them, that lie in some bytes of the file. `open` are those that began before.
+fn check_window<'a>(
+    window: &[u8], at: usize, new: &'a [Entry], open: Vec<Sum<'a>>, threads: usize,
+) -> Result<Vec<Sum<'a>>> {
+    let work = Mutex::new(open.into_iter().chain(new.iter().map(Sum::new)));
+    let left = Mutex::new(Ok(Vec::new()));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let next = work.lock().expect("no thread panics here").next();
+                    let Some(mut sum) = next else { break };
+                    let from = sum.of.start + sum.seen - at;
+                    let to = (sum.of.start + sum.of.bytes - at).min(window.len());
+                    sum.add(&window[from..to]);
+                    let ended = sum.end();
+                    let mut left = left.lock().expect("no thread panics here");
+                    match (&mut *left, ended) {
+                        (Ok(left), Ok(more)) => left.extend(more),
+                        (Ok(_), Err(wrong)) => *left = Err(wrong),
+                        (Err(_), _) => break,
+                    }
+                }
+            });
+        }
+    });
+    left.into_inner().expect("no thread panics here")
+}
+
+/// The weights on the GPU, and what is where.
+pub struct Pack {
+    pub rank: usize,
+    pub ranks: usize,
+    entries: HashMap<String, Entry>,
+    bytes: Fixed<u8>,
+    device: Device,
+}
+
+/// Opens the file so that reads go past the system's cache, or as usual if the disk can't do that.
+fn open(path: &Path) -> std::io::Result<File> {
+    let direct = OpenOptions::new().read(true).custom_flags(libc::O_DIRECT).open(path);
+    direct.or_else(|_| File::open(path))
+}
+
+/// Room for `len` bytes that starts at a multiple of `ALIGNED`.
+fn aligned(room: &mut Vec<u8>, len: usize) -> &mut [u8] {
+    room.resize(len + ALIGNED, 0);
+    let skip = room.as_ptr().align_offset(ALIGNED);
+    &mut room[skip..][..len]
+}
+
+impl Pack {
+    /// Puts the file on the GPU. `check` says whether the checksums are taken, which costs more than reading.
+    /// `PackVmmLoader::load_file`.
+    pub fn load(device: &Device, path: &Path, check: bool) -> Result<Self> {
+        Self::load_from(device, path, check).during(path.display())
+    }
+
+    fn load_from(device: &Device, path: &Path, check: bool) -> Result<Self> {
+        let file = open(path).during("open")?;
+        let mut room = Vec::new();
+        file.read_exact_at(aligned(&mut room, ALIGNED), 0).during("read the header")?;
+        let header = header(aligned(&mut room, ALIGNED))?;
+        let length = file.metadata().during("ask for the length")?.len();
+        check!(length >= header.end as u64, "the file ends after {length} of {} bytes", header.end);
+        let front = aligned(&mut room, header.data);
+        file.read_exact_at(front, 0).during("read the table")?;
+        let table = front[header.table..].chunks_exact(ENTRY).take(header.entries);
+        let mut entries = table.map(|bytes| entry(bytes, &header)).collect::<Result<Vec<_>>>()?;
+        entries.sort_by_key(|entry| entry.start);
+
+        let size = header.end - header.data;
+        let mut bytes = device.unwritten::<u8>("pack", size)?;
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(16));
+        let (mut open, mut next) = (Vec::new(), 0);
+        for at in (0..size).step_by(WINDOW) {
+            let window = aligned(&mut room, WINDOW.min(size - at));
+            file.read_exact_at(window, (header.data + at) as u64).during("read the tensors")?;
+            device.put_now(&mut bytes, at, window)?;
+            if check {
+                let end = next + entries[next..].partition_point(|entry| entry.start < at + window.len());
+                open = check_window(window, at, &entries[next..end], open, threads)?;
+                next = end;
+            }
+        }
+        if check {
+            // What is left is empty, and stands at the very end.
+            check!(open.is_empty(), "a tensor goes on after the end");
+            entries[next..].iter().try_for_each(|entry| Sum::new(entry).end().map(drop))?;
+        }
+        // SAFETY: the file is open, and this only says that its pages needn't stay in memory.
+        unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+        device.settle()?;
+        let mut names = HashMap::with_capacity(entries.len());
+        for entry in entries {
+            if let Some(twice) = names.insert(entry.name.clone(), entry) {
+                return Err(Error(format!("`{}` is there twice", twice.name)));
+            }
+        }
+        Ok(Self { rank: header.rank, ranks: header.ranks, entries: names, bytes: bytes.fix()?, device: device.clone() })
+    }
+
+    pub fn device(&self) -> &Device {
+        &self.device
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.entries.contains_key(name)
+    }
+
+    fn entry(&self, name: &str) -> Result<&Entry> {
+        self.entries.get(name).ok_or_else(|| Error(format!("there is no `{name}` in the pack")))
+    }
+
+    /// A tensor of a kind and a shape that are known before.
+    pub fn tensor<T: Plain>(&self, name: &str, kind: Kind, shape: &[usize]) -> Result<Fixed<T>> {
+        let entry = self.entry(name)?;
+        check!(entry.kind == kind && entry.shape == shape, "`{name}` is {:?} of {:?}", entry.kind, entry.shape);
+        self.bytes.part(name, entry.start..entry.start + entry.bytes)
+    }
+
+    /// Scales, and whether their rows are coded.
+    pub fn scales(&self, name: &str, shape: [usize; 2]) -> Result<(Fixed<u8>, bool)> {
+        let coded = self.entry(name)?.kind == Kind::Coded;
+        Ok((self.tensor(name, if coded { Kind::Coded } else { Kind::Scale }, &shape)?, coded))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sum(bytes: &[u8]) -> [u8; 32] {
+        let mut sha = Sha256::default();
+        sha.add(bytes);
+        sha.end()
+    }
+
+    fn front(change: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
+        let mut bytes = b"DS41PACK".to_vec();
+        for word in [1u32, 2, 4, 0] {
+            bytes.extend(word.to_le_bytes());
+        }
+        for word in [1u64, 112, 65536, 131072] {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes.resize(112, 0);
+        bytes.extend(b"x.weight");
+        bytes.resize(112 + 128, 0);
+        for word in [1u32, 0, 2, 0] {
+            bytes.extend(word.to_le_bytes());
+        }
+        for word in [3u64, 5, 0, 0, 65536 + 256, 30, 30] {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes.extend(sum(b"x"));
+        change(&mut bytes);
+        bytes
+    }
+
+    fn read(bytes: &[u8]) -> Result<Entry> {
+        let header = header(bytes)?;
+        entry(&bytes[header.table..], &header)
+    }
+
+    #[test]
+    fn a_table_is_read() {
+        let entry = read(&front(|_| {})).unwrap();
+        assert_eq!((entry.name.as_str(), entry.kind, entry.shape.as_slice()), ("x.weight", Kind::Bf16, &[3, 5][..]));
+        assert_eq!((entry.start, entry.bytes, entry.sum), (256, 30, sum(b"x")));
+    }
+
+    #[test]
+    fn what_makes_no_sense_is_refused() {
+        let set = |at: usize, value: u64, bytes: usize| {
+            front(move |front| front[at..at + bytes].copy_from_slice(&value.to_le_bytes()[..bytes]))
+        };
+        let wrong = [
+            (0, 0, 1), (8, 2, 4), (12, 4, 4), (24, 1 << 40, 8), (32, 100, 8), (32, 65537, 8), (40, 0, 8),
+            (40, 65537, 8), (48, 0, 8), (48, u64::MAX, 8), (240, 6, 4), (248, 5, 4), (248, 1, 4), (256, 4, 8),
+            (256, u64::MAX / 2, 8), (288, 65535, 8), (288, 131072 - 20, 8), (296, 28, 8), (304, 28, 8),
+        ];
+        for (at, value, bytes) in wrong {
+            assert!(read(&set(at, value, bytes)).is_err(), "{value} at {at}");
+        }
+    }
+
+    #[test]
+    fn coded_rows_are_decoded() {
+        // Ten columns: a row as it is, one with a bit for each scale, and one with two.
+        let mut coded = vec![0, 9, 8, 7, 6, 5, 4, 3, 2, 1, 255];
+        coded.extend([1, 100, 0b1000_0001, 0b10]);
+        coded.extend([2, 200, 0b1110_0100, 0, 0b0011]);
+        let scales = rows(&coded, 3, 10).unwrap();
+        assert_eq!(scales[..10], [9, 8, 7, 6, 5, 4, 3, 2, 1, 255]);
+        assert_eq!(scales[10..20], [101, 100, 100, 100, 100, 100, 100, 101, 100, 101]);
+        assert_eq!(scales[20..], [200, 201, 202, 203, 200, 200, 200, 200, 203, 200]);
+        assert_eq!(row_starts(&coded, 3, 10).unwrap(), [0, 11, 15]);
+        assert!(rows(&coded, 2, 10).is_err() && rows(&coded, 4, 10).is_err() && row_starts(&coded, 3, 11).is_err());
+        assert!(rows(&coded[..19], 3, 10).is_err());
+        assert!(rows(&[3, 0, 0, 0, 0], 1, 10).is_err());
+        assert!(rows(&[1, 255, 1, 0], 1, 10).is_err(), "255 and one more");
+        assert_eq!(rows(&[], 0, 10).unwrap(), []);
+    }
+
+    #[test]
+    fn a_tensor_may_lie_in_several_windows() {
+        let bytes: Vec<u8> = (0..100u8).collect();
+        let entry = |name: &str, start: usize, bytes_: &[u8], kind, shape: &[usize], sum| Entry {
+            name: name.into(), kind, shape: shape.into(), start, bytes: bytes_.len(), sum,
+        };
+        let entries = [
+            entry("a", 0, &bytes[..10], Kind::Fp8, &[10], sum(&bytes[..10])),
+            entry("b", 12, &bytes[12..75], Kind::Fp8, &[63], sum(&bytes[12..75])),
+            entry("none", 80, &[], Kind::Fp8, &[0], sum(&[])),
+            entry("c", 80, &bytes[80..100], Kind::Fp8, &[20], sum(&bytes[80..100])),
+        ];
+        let run = |entries: &[Entry]| -> Result<()> {
+            let (mut open, mut next) = (Vec::new(), 0);
+            for (i, window) in bytes.chunks(25).enumerate() {
+                let end = next + entries[next..].partition_point(|entry| entry.start < i * 25 + window.len());
+                open = check_window(window, i * 25, &entries[next..end], open, 3)?;
+                next = end;
+            }
+            assert!(open.is_empty() && next == entries.len());
+            Ok(())
+        };
+        run(&entries).unwrap();
+        for wrong in 0..entries.len() {
+            let mut entries = entries.clone();
+            entries[wrong].sum[31] ^= 1;
+            let error = run(&entries).unwrap_err().0;
+            assert_eq!(error, format!("the checksum of `{}` is wrong", entries[wrong].name));
+        }
+    }
+}
