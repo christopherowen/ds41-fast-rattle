@@ -43,10 +43,10 @@ kernels/ds41_mxfp4_blackwell_mma.cu ds41_moe_lockfree_gather_reduce_f32_kernel t
 kernels/ds41_mxfp4_blackwell_mma.cu ds41_moe_lockfree_gather_reduce_kernel never 16 lines
 kernels/ds41_mxfp4_blackwell_mma.cu ds41_moe_m1_bf16_w1w3_swiglu_kernel never 66 lines
 kernels/ds41_mxfp4_blackwell_mma.cu ds41_moe_m1_w2_scatter_kernel never 49 lines
-src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_gemv_kernel todo 51 lines
-src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_gemv_multi_kernel todo 87 lines
-src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_mma_smallm_kernel todo 198 lines
-src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_mma_tiled_kernel todo 376 lines
+src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_gemv_kernel ported coded::coded_one{,_bf16}
+src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_gemv_multi_kernel ported coded::coded_{row,4_rows,8_rows}{,_bf16} off DS41_TC_DECODE_GEMV=0
+src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_mma_smallm_kernel ported coded::coded_{16x32,16x64}{,_bf16} off DS41_TC_DECODE_GEMV=0
+src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_mma_tiled_kernel ported coded::coded_{64x64,128x128}{,_bf16,_codes}
 src/runtime/08_linear_bf16.cuh rt_linear_bf16_gemv_multi_kernel ported linear::linear_{row,4_rows,6_rows,8_rows}{,_bf16,_chance} off DS41_BATCH_INVARIANT_EXACT=0
 src/runtime/08_linear_bf16.cuh rt_linear_bf16_mma_large_kernel ported linear::linear_{32x32,64x128,128x128}{,_bf16,_chance} and linear_32x32_index
 src/runtime/08_linear_bf16.cuh rt_linear_bf16_mma_smallm_kernel ported linear::linear_{small,one_warp}{,_bf16,_chance}

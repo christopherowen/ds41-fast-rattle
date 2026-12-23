@@ -5,9 +5,9 @@
 //! - `chance`: the root of the sum's softplus, which is the router's score,
 //! - `index`: the sum rounded to bf16, over 64.
 
-use crate::each;
+use crate::{ask, each};
 use crate::tools::{evict_first, load_16, words};
-use cuda_device::async_copy::{cp_async_cg_16, cp_async_commit_group, cp_async_wait_all};
+use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp, wmma,
 };
@@ -41,16 +41,19 @@ macro_rules! store {
     };
 }
 
-/// Asks for 32 inner elements of some rows of `$from`, 8 at a time, or puts zeros for a row past the end.
+/// Asks for 64 bytes of some rows of `$from`, or puts zeros for a row past the end. The tile's first bytes are at
+/// `$start`, and a row of `$from` has `$stride` times 16 bytes. A row takes 80 bytes of shared memory, so that the
+/// lanes of a warp read from different banks.
+#[macro_export]
 macro_rules! ask {
-    ($to:ident, $half:expr, $rows:expr, $threads:expr, $thread:ident, $from:ident, $first:expr, $end:expr, $step:expr) => {
+    ($to:ident, $half:expr, $rows:expr, $threads:expr, $thread:ident, $from:ident[$start:expr; $stride:expr], $first:expr, $end:expr) => {
         let mut at = $thread;
         while at < 4 * $rows {
             let to = $half * (20 * $rows) + at / 4 * 20 + at % 4 * 4;
-            let row = $first + at / 4;
             unsafe {
-                if row < $end {
-                    cp_async_cg_16(&raw mut $to[to], &raw const $from[row * ROW + $step * 4 + at % 4] as *const u32);
+                if $first + at / 4 < $end {
+                    let from = &raw const $from[$start + at / 4 * $stride + at % 4] as *const u32;
+                    cuda_device::async_copy::cp_async_cg_16(&raw mut $to[to], from);
                 } else {
                     *(&raw mut $to[to] as *mut u128) = 0;
                 }
@@ -117,8 +120,8 @@ macro_rules! multiply {
                 let top = warp / $wide * ($rows / ($threads / 32 / $wide));
                 let left = warp % $wide * ($columns / $wide);
                 let mut sums = [[[0.0f32; 4]; multiply!(@count $across)]; multiply!(@count $down)];
-                ask!(X, 0, $rows, $threads, thread, x, first_row, m, 0);
-                ask!(W, 0, $columns, $threads, thread, w, first_column, n, 0);
+                ask!(X, 0, $rows, $threads, thread, x[first_row * ROW; ROW], first_row, m);
+                ask!(W, 0, $columns, $threads, thread, w[first_column * ROW; ROW], first_column, n);
                 unsafe { cp_async_commit_group() };
                 unsafe { cp_async_wait_all() };
                 meet!($threads);
@@ -126,8 +129,10 @@ macro_rules! multiply {
                 while step < HIDDEN / 32 {
                     let next = step + 1;
                     if next < HIDDEN / 32 {
-                        ask!(X, next % 2, $rows, $threads, thread, x, first_row, m, next);
-                        ask!(W, next % 2, $columns, $threads, thread, w, first_column, n, next);
+                        let at = first_row * ROW + next * 4;
+                        ask!(X, next % 2, $rows, $threads, thread, x[at; ROW], first_row, m);
+                        let at = first_column * ROW + next * 4;
+                        ask!(W, next % 2, $columns, $threads, thread, w[at; ROW], first_column, n);
                         unsafe { cp_async_commit_group() };
                     }
                     each!(HALF in [0 1] {
