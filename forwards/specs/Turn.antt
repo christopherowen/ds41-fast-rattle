@@ -26,6 +26,10 @@ In_turn model rows tables parts given (which ∷ rest) before after =
     (mid : Cells ℕ) × Ran model rows tables (those_of nobody parts which) (those_of [] given which) before mid
       × In_turn model rows tables parts given rest mid after
 
+abbrev pub empties : (count : ℕ) → List (List ℕ)
+empties zero = []
+empties (suc count) = [] ∷ empties count
+
 abbrev pub passes_of : List Forward → List (List ℕ)
 passes_of [] = []
 passes_of (forward ∷ rest) = forward.parts ∷ passes_of rest

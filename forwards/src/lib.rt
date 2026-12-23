@@ -7,6 +7,8 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+pub mod flight;
+
 ghost {
     from Rattle.forwards.specs use
         all_fine, all_parts, old_for, place, rows_for, some_of, those

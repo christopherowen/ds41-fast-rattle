@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.forwards.crate.given as given
 use Rattle.forwards.specs as specs
+from Rattle.forwards.specs.Turn use empties
 from Prim.Native.Nat use ◌-◌, ◌≤◌
 from RattleGenerated.Prelude use Some
 from native.List use drop, length
@@ -35,3 +36,9 @@ place = record {
 
 abbrev pub some_of {𝓁} : given.some_of-given {𝓁, _}
 some_of = record { loop-token = λ now. now.found ++ specs.some_of now.token-iterator ≡ specs.some_of now.tokens.now; }
+
+abbrev pub flight-impl-Flight-new {𝓁} : given.flight-impl-Flight-new-given {𝓁, _}
+flight-impl-Flight-new = record {
+  loop-left = λ now. now.given ++ empties now.left ≡ empties (length now.parts);
+  loop-left-measure = λ now. now.left;
+}

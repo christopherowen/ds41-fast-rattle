@@ -7,7 +7,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.forwards.crate.proofs.Joining use
     all_fine-last, all_parts-last, all_plain-last, all_write-last, any_ends-last, rows_in-last, those-next
-from native.List use get_elem?-eq-get_or, get_or-eq_default, length, set
+from RattleGenerated.Prelude use None
+from native.List use get_elem?, get_elem?-eq-get_or, get_or-eq_default, length, set
 from std.List use List, [], append-nil, append_assoc, ◌∷◌
 from std.Path use ap, refl, ◌≡◌
 
@@ -17,6 +18,12 @@ set-beyond [] _ _ _ = refl
 set-beyond (first ∷ rest) (suc at) item out = ap (first ∷◌) (set-beyond rest at item (omega only (out)))
 set-beyond (_ ∷ _) zero _ out = absurd (omega only (out))
 
+-- Nothing is there after the end.
+pub beyond : {A : Type 0} (items : List A) (at : ℕ) → length items ≤ at → get_elem? items at ≡ None
+beyond [] _ _ = refl
+beyond (_ ∷ rest) (suc at) out = beyond rest at (omega only (out))
+beyond (_ ∷ _) zero out = absurd (omega only (out))
+
 pub ruleset default_tactic =
-    (auto, all_fine-last, all_parts-last, all_plain-last, all_write-last, any_ends-last, append-nil, append_assoc,
+    (auto, all_fine-last, all_parts-last, all_plain-last, all_write-last, any_ends-last, append-nil, append_assoc, beyond,
      get_elem?-eq-get_or, get_or-eq_default, rows_in-last, set-beyond, those-next)
