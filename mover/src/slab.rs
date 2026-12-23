@@ -136,8 +136,8 @@ pub fn state(device: &Device, slab: &Slab, rank: u32) -> Result<Open> {
         }
     }
     let mut state = device.zeros::<u32>("ring_state", words.len())?;
-    device.settle()?;
     device.put_now(&mut state, 0, &words)?;
+    device.settle()?;
     state.open()
 }
 

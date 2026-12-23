@@ -2,6 +2,8 @@
 //! time, and compare what they get with plain arithmetic on what all have sent. All other orders are carried out as
 //! usual. `tests/trace/four.py` starts four of these.
 //!
+//! With the argument `bare` it loads no weights, which takes the longest by far. It has the ring then and nothing else.
+//!
 //! The numbers are small and whole, so that sums are exact in all formats.
 
 use cuda_core::{IntoResult, sys};
@@ -11,7 +13,7 @@ use mover::check;
 use mover::cluster::Cluster;
 use mover::device::{Device, Stream};
 use mover::engram::store;
-use mover::error::{During, Result};
+use mover::error::{During, Error, Result};
 use mover::kernels::Kernels;
 use mover::memory::{Buffer, Fixed};
 use mover::model::HIDDEN;
@@ -393,23 +395,29 @@ impl Exam {
 
     fn all(&mut self) -> Result<()> {
         // More than three slots, with everything between everything else.
-        for _ in 0..2 {
-            self.sums()?;
-            self.waves()?;
-            self.gathers()?;
-            self.placed_gathers()?;
-            self.swaps()?;
-            self.bands()?;
-            self.hosts()?;
+        let parts: [(&str, fn(&mut Self) -> Result<()>); 7] = [
+            ("sums", Self::sums),
+            ("sums in waves", Self::waves),
+            ("gathers", Self::gathers),
+            ("gathers of placed rows", Self::placed_gathers),
+            ("swaps", Self::swaps),
+            ("bands", Self::bands),
+            ("what goes from CPU to CPU", Self::hosts),
+        ];
+        for (name, part) in parts.iter().chain(&parts) {
+            part(self)?;
+            eprintln!("rank {}: {name}, up to exchange {}", self.rank, self.turn);
         }
         eprintln!("rank {}: {} exchanges, all as computed", self.rank, self.turn);
         Ok(())
     }
 }
 
+type Shared = Rc<RefCell<Option<Exam>>>;
+
 struct Examined {
     mover: Mover,
-    exam: Rc<RefCell<Option<Exam>>>,
+    exam: Shared,
 }
 
 impl Obey for Examined {
@@ -425,8 +433,42 @@ impl Obey for Examined {
     }
 }
 
+/// A mover with a ring and no weights.
+struct Bare(Option<Exam>);
+
+impl Obey for Bare {
+    fn obey(&mut self, order: Order) -> Result<Answer> {
+        match (&mut self.0, order) {
+            (this @ None, Order::Load { rank, .. }) => {
+                let device = Device::new(None)?;
+                let kernels = Rc::new(Kernels::load(&device)?);
+                let ring = Rc::new(Cluster::new(&device, &kernels, rank)?);
+                *this = Some(Exam::new(&device, &kernels, &ring, rank)?);
+            }
+            (Some(exam), Order::Warm) => exam.all()?,
+            (Some(exam), Order::Stop) => {
+                exam.main.finish()?;
+                exam.ring.close()?;
+            }
+            (_, order) => return Err(Error::new(format!("order {} needs weights", order.kind()))),
+        }
+        Ok(Answer::Done)
+    }
+
+    fn meet(&mut self, order: cards::Order) -> Result<cards::Answer> {
+        match &self.0 {
+            Some(exam) => exam.ring.meet(order),
+            None => Err(Error::new(format!("order {} comes before the one to load", order.kind()))),
+        }
+    }
+}
+
 fn serve() -> Result<()> {
-    let exam = Rc::new(RefCell::new(None));
+    let (mut orders, mut answers) = (std::io::stdin().lock(), pipe::answers()?);
+    if std::env::args().nth(1).is_some_and(|how| how == "bare") {
+        return pipe::serve(&mut orders, &mut answers, &mut Bare(None));
+    }
+    let exam = Shared::default();
     let connect: Connect = {
         let exam = Rc::clone(&exam);
         Box::new(move |device, kernels, rank| {
@@ -435,8 +477,7 @@ fn serve() -> Result<()> {
             Ok((ring, Rc::new(store::Missing)))
         })
     };
-    let mut mover = Examined { mover: Mover::new(None, connect), exam };
-    pipe::serve(&mut std::io::stdin().lock(), &mut pipe::answers()?, &mut mover)
+    pipe::serve(&mut orders, &mut answers, &mut Examined { mover: Mover::new(None, connect), exam })
 }
 
 fn main() {

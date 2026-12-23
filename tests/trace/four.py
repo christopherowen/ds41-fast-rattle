@@ -11,6 +11,9 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
 - `exam`: `ringed` starts, uses the ring in every way that the mover does, and stops. The ring's kernels really run.
 - `broken`: a call of one rank fails, or its process dies, at COUNT places from SEED on. All four have to stop.
 - `misfit`: one rank says something that doesn't fit to the others. All have to stop with the same reason.
+
+All but `start` use `ringed bare`, which has the ring of the mover and no weights. The mover loads them first, and that
+takes a minute on a free machine and ten on a busy one. WHOLE=1 loads them in every kind.
 """
 import collections, os, random, re, select, struct, subprocess, sys, tempfile, time
 
@@ -68,12 +71,12 @@ class Decides:
 
 class Rank:
     """One mover, and what the engine's process beside it does."""
-    def __init__(self, rank, place, program, settings):
+    def __init__(self, rank, place, program, how, settings):
         libraries = f'{folder}:{folder}/verbs'
         env = {'PATH': os.environ['PATH'], 'LD_LIBRARY_PATH': libraries, 'TRACE_MEMINFO': f'{folder}/meminfo',
                'RING_SEA': f'{place}/sea', 'RING_RANK': str(rank), 'RING_SEED': '1', **settings}
         self.rank, self.said, self.decides = rank, open(f'{place}/said{rank}', 'w+'), Decides()
-        self.run = subprocess.Popen([f'{folder}/{program}'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.run = subprocess.Popen([f'{folder}/{program}', *how], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=self.said, env=env, bufsize=0)
     def give(self, data):
         try: self.run.stdin.write(data)
@@ -100,12 +103,13 @@ def reason(answer):
     if answer[0] != FAILED: return f'an answer of kind {answer[0]}'
     return struct.pack(f'<{len(answer) - 3}I', *answer[3:])[:answer[2]].decode()
 
-def four(program, settings={}, each={}, orders=(), change=None, rails={}, kill=None):
+def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={}, kill=None):
     """Lets four movers start, carry out `orders` and stop. Returns how they went: what `cards` decided, what each said
     last, and how its process ended. `change` may alter what a rank tells the others, and `kill` is a rank and the
     step at which its process dies."""
+    how = [] if program == 'mover' or os.environ.get('WHOLE') else ['bare']
     place = tempfile.mkdtemp(prefix='four-', dir=os.environ.get('RING_TMP', '/tmp'))
-    ranks = [Rank(rank, place, program, {**settings, **each.get(rank, {})}) for rank in range(4)]
+    ranks = [Rank(rank, place, program, how, {**settings, **each.get(rank, {})}) for rank in range(4)]
     step, last, outcome = 0, [None] * 4, None
     def all_do(messages, patience=PATIENCE):
         nonlocal step, last
@@ -129,7 +133,7 @@ def four(program, settings={}, each={}, orders=(), change=None, rails={}, kill=N
         else: outcome = heard[0]
     if outcome[0] == 'ready':
         for order in [*orders, message(STOP)]:
-            answers = all_do([order] * 4, 900)
+            answers = all_do([order] * 4, 3000)
             if any(answer is None or answer[0] != DONE for answer in answers):
                 outcome = 'failed', [rank for rank, answer in enumerate(answers) if answer is None or answer[0] != DONE]
                 break
@@ -148,7 +152,9 @@ def four(program, settings={}, each={}, orders=(), change=None, rails={}, kill=N
     subprocess.run(['rm', '-rf', place])
     return outcome, [reason(answer) for answer in last], codes, said
 
-LIVE = {'TRACE_LIVE': 'wait_for_credit,reserve,wait_for_peers,end_after_wait,update_streams_from_sums'}
+# The interpreter takes long for big sums, so the clock of the ring's 5 s goes slower.
+LIVE = {'TRACE_LIVE': 'wait_for_credit,reserve,wait_for_peers,end_after_wait,update_streams_from_sums',
+        'LD_PRELOAD': f'{folder}/verbs/libslow.so', 'RING_SLOW': '200'}
 bad = 0
 def judge(what, fine, result):
     global bad
@@ -190,13 +196,14 @@ elif kind == 'misfit':
         ('it heard nothing over the ring', told(3, put(0, lambda _: 2)), [(2, WHY[0])]),
     ]
     for what, change, why in cases:
-        result = four('mover', change=change)
+        result = four(change=change)
         judge(what, result[0] == ('stop', why) and result[2] == [1] * 4, result)
     # Messages go only if all ranks can send them to all others.
-    result = four('mover', change=told(2, put(2, lambda _: 0)))
+    result = four(change=told(2, put(2, lambda _: 0)))
     judge('one way for messages is missing', result[0] == ('stopped', 0) and result[2] == [0] * 4, result)
-    for what, rails in [('a card that is not there', {'one': 'mlx5_9'}), ('an address that is not there', {'index': 77})]:
-        result = four('mover', rails={2: rails})
+    for what, rails in [('a card that is not there', {'one': 'mlx5_9'}),
+                        ('an address that is not there', {'index': 77})]:
+        result = four(rails={2: rails})
         judge(what, result[0] == ('stop', [(2, WHY[0])]) and result[2] == [1] * 4, result)
 elif kind == 'broken':
     # Each call that can fail, at some of the times that it is made, in one rank. `run.py` has the numbers.
@@ -209,12 +216,12 @@ elif kind == 'broken':
         rank, turn = r.randrange(4), seed % (len(calls) + 2)
         if turn >= len(calls):
             kill = rank, r.randrange(0, 5)
-            what, result = f'rank {rank} dies before step {kill[1]}', four('mover', kill=kill)
+            what, result = f'rank {rank} dies before step {kill[1]}', four(kill=kill)
         else:
             call = list(calls)[turn]
             nth = 1 if seed < len(calls) else r.randrange(1, calls[call] + 1)
             what = f'{call} {nth} of rank {rank}'
-            result = four('mover', each={rank: {'RING_FAIL': f'{call}:{nth}'}})
+            result = four(each={rank: {'RING_FAIL': f'{call}:{nth}'}})
         outcome, last, codes, _ = result
         well = outcome[0] == 'stopped' and codes == [0] * 4
         # Either nobody noticed, or all agreed on a way around it, or all stop. No process waits for ever.
