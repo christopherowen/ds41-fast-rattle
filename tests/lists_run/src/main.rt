@@ -1,0 +1,71 @@
+//! Reads the lists of a file `tokenizer.json`, for a comparison with the original.
+//!
+//! Each two frames of the input are what to do, and a file. After `lists` the answer is a 0, the tokens, the added
+//! tokens and the merges, or a 1 and a frame that says what is wrong. After `count` and `load` it is only how many there
+//! are of each, and `load` also makes the vocabulary of them. It then says if that went well.
+
+#![targets("x86_64-linux")]
+
+use frames::{put_frame, put_number, write_output, Input};
+use lists::message::message_of;
+use lists::read::read;
+use std::vec::Vec;
+use tokens::vocabulary::{Listed, Vocabulary};
+
+fn put_text(output: &mut Vec<u8>, text: &[char]) {
+    put_number(output, text.len());
+    for &code in text {
+        put_number(output, code as usize);
+    }
+}
+
+fn put_listed(output: &mut Vec<u8>, list: &[Listed]) {
+    put_number(output, list.len());
+    for listed in list {
+        put_text(output, &listed.text);
+        put_number(output, listed.id as usize);
+    }
+}
+
+fn answer(output: &mut Vec<u8>, what: &[u8], file: &[u8]) {
+    let lists = match read(file) {
+        Ok(lists) => lists,
+        Err(wrong) => {
+            put_number(output, 1);
+            put_frame(output, &message_of(file, wrong));
+            return;
+        }
+    };
+    put_number(output, 0);
+    if *what == *b"lists" {
+        put_listed(output, &lists.texts);
+        put_listed(output, &lists.specials);
+        put_number(output, lists.merges.len());
+        for pair in &lists.merges {
+            put_text(output, &pair.left);
+            put_text(output, &pair.right);
+        }
+        return;
+    }
+    put_number(output, lists.texts.len());
+    put_number(output, lists.specials.len());
+    put_number(output, lists.merges.len());
+    if *what == *b"load" {
+        let good = Vocabulary::load(&lists.texts, lists.specials, &lists.merges).is_ok();
+        put_number(output, good as usize);
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(mut input) = Input::read() else {
+        return 1;
+    };
+    let mut output = Vec::new();
+    while !input.is_over() {
+        let what = input.frame();
+        let file = input.frame();
+        answer(&mut output, &what, &file);
+    }
+    write_output(&output)
+}

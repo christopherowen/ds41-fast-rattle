@@ -190,6 +190,34 @@ Not in it yet:
   first, so with very large counts, or halfway between two, its last digits can be others.
 - **`wire`** refuses flags that it doesn't know, slots from 64 on, and padding that isn't zero. The C++ ignores the
   first and doesn't check the second.
+- **`tokens`, which vocabularies it takes.** It refuses one with an ID of 2^20 or more, with two tokens for one ID,
+  without a token for each byte, or with a merge whose parts or result aren't plain tokens. The server takes them all.
+  It then drops bytes, or which token it means depends on the order in a hash map.
+- **`tokens`, a text that is listed twice.** The first one counts. The server takes the last.
+- **`tokens`, bytes that aren't UTF-8.** They become U+FFFD, one for each start of a character that breaks off. The
+  server gets only UTF-8.
+- **`tokens`, marks in a decoded text.** Each character says if it comes from a control token. The server has the text
+  and a list of places.
+- **`tokens`, long prompts.** The server cuts them into parts for several threads. Here one thread does it all.
+- **`lists`, how the file is read.** As JSON. The original looks for `"vocab"`, `"merges"` and `"added_tokens"` in the
+  file's text and takes what comes behind the first place with that name, so a part or a text with such a name, or a
+  bracket in an added token, leads it astray.
+- **`lists`, which files it takes.** `added_tokens`, `model`, `model.vocab` and `model.merges` have to be there and of
+  their kind, an ID is a whole number from 0 to 2^32 - 1, and a merge has two texts. The original goes on without
+  `added_tokens` or merges, and with a file that ends too soon or has something behind its end. The message says which
+  part is wrong. It has a place in a list where the original has one in the file.
+- **`lists`, a name that comes twice in `vocab`.** Its last ID counts, as in the original.
+- **`lists`, DeepSeek's file.** It wasn't there for the tests: they have made-up ones only. Before the first start,
+  DeepSeek's own `tokenizer.json` has to be read with `lists` and loaded with `tokens`, and its tokens for some real
+  prompts compared with those of the original. `load` refuses more than the original does, as said above.
+- **`chat`, answers of tools in answers of tools.** They are one flat list with a mark where one begins and ends, so
+  nothing here calls itself.
+- **`chat`, what is wrong with a message.** The error has the place of the message. The server has a text without it.
+- **`chat`, an image where the prompt has no place for one.** `encode` refuses it: only messages of users have places, and
+  those of tools, which become part of them. The server refuses an image of a system message, a developer or the model
+  when it reads the request. One in a `latest_reminder` gets through there, and the prompt leaves it out. The request
+  then fails after the image was read, since there are fewer places than images. Here a prompt always has exactly as
+  many places as `image_order` has images.
 - **`json`, a name that comes twice in an object.** The value has it once, where it first stood and with its last value. The
   original keeps both, and skips the first one when it looks a name up or writes the value. So the text is the same.
 - **`json`, bytes that aren't UTF-8.** A string that has them is refused. The original only gets text.
@@ -206,20 +234,6 @@ Not in it yet:
 - **`http`, limits.** They count the bytes of the request, and not what came behind it in the same piece. A size line has at
   most 8192 bytes and a trailer 16384, always. In the original all of this depends on how the input was cut:
   the same request may pass or not.
-- **`tokens`, which vocabularies it takes.** It refuses one with an ID of 2^20 or more, with two tokens for one ID,
-  without a token for each byte, or with a merge whose parts or result aren't plain tokens. The server takes them all.
-  It then drops bytes, or which token it means depends on the order in a hash map.
-- **`tokens`, a text that is listed twice.** The first one counts. The server takes the last.
-- **`tokens`, bytes that aren't UTF-8.** They become U+FFFD, one for each start of a character that breaks off. The
-  server gets only UTF-8.
-- **`tokens`, marks in a decoded text.** Each character says if it comes from a control token. The server has the text
-  and a list of places.
-- **`tokens`, long prompts.** The server cuts them into parts for several threads. Here one thread does it all.
-- **`tokens`, the lists of a vocabulary.** `load` takes them as lists. Reading them from `tokenizer.json` is still to
-  come.
-- **`chat`, answers of tools in answers of tools.** They are one flat list with a mark where one begins and ends, so
-  nothing here calls itself.
-- **`chat`, what is wrong with a message.** The error has the place of the message. The server has a text without it.
 - **`ask`, numbers of more than 1100 digits.** As a parameter they aren't a finite number. In the text for the model they stay
   as they are, and the original rounds them.
 - **`ask`, an `f32`.** `temperature` and `top_p` are the nearest ones to the text, as in `decimal`.

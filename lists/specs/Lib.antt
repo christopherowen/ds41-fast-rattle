@@ -1,0 +1,190 @@
+-- Which lists of tokens and merges a file `tokenizer.json` has.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.core.specs.Numbers.Decimal use of_natural, value_after
+from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.json.specs use ascii, named
+from Rattle.json.types use
+    Arr, Entry, Entry-list-back, Entry-list-view, Json, Json-list-back, Json-list-view, Num, Obj, Str, make
+from Rattle.lists.types use Added, File, Id, Kind, Lists, Merge, Merges, Missing, Model, NoJson, Part, Token, Vocab, Wrong
+from Rattle.tokens.specs.Utf8 use read
+from Rattle.tokens.types use vocabulary-Listed as Listed, vocabulary-Pair as Pair
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+-- ## What a file with these lists says
+
+abbrev pub Pairwise : {A B : Type 0} (Is : A → B → Type 0) → List A → List B → Type 0
+Pairwise Is [] [] = Unit {0}
+Pairwise Is (one ∷ later) (other ∷ others) = Is one other × Pairwise Is later others
+Pairwise Is _ _ = ⊥
+
+-- An added token has more fields than these, which say how it is found in a text.
+abbrev pub IsAdded : Json → Listed → Type 0
+IsAdded item listed =
+    (named (ascii "id") item ≡ some (Num (of_natural listed.id)))
+      × (named (ascii "content") item ≡ some (Str (encode_all listed.text)))
+
+abbrev pub IsToken : Entry → Listed → Type 0
+IsToken entry listed = entry ≡ make (encode_all listed.text) (Num (of_natural listed.id))
+
+abbrev pub NoSpace : List ℕ → Type 0
+NoSpace [] = Unit {0}
+NoSpace (code ∷ later) = (code ≢ 32) × NoSpace later
+
+-- One text with a space between the two parts, or two texts.
+abbrev pub IsMerge : Json → Pair → Type 0
+IsMerge item pair =
+    ((item ≡ Str (encode_all pair.left ++ (32 ∷ encode_all pair.right))) × NoSpace pair.left)
+      ⊎ (item ≡ Arr (Json-list-back [ Str (encode_all pair.left), Str (encode_all pair.right) ]))
+
+abbrev pub Reads : Json → Lists → Type 0
+Reads file lists =
+    (added : List Json) × (model : Json) × (vocab : List Entry) × (merges : List Json)
+      × (named (ascii "added_tokens") file ≡ some (Arr (Json-list-back added)))
+      × (named (ascii "model") file ≡ some model)
+      × (named (ascii "vocab") model ≡ some (Obj (Entry-list-back vocab)))
+      × (named (ascii "merges") model ≡ some (Arr (Json-list-back merges)))
+      × Pairwise IsAdded added lists.specials
+      × Pairwise IsToken vocab lists.texts
+      × Pairwise IsMerge merges lists.merges
+
+-- IDs are below 2^32, and texts have characters.
+abbrev pub AllFit : List Listed → Type 0
+AllFit [] = Unit {0}
+AllFit (listed ∷ later) = (listed.id < 4294967296) × AreScalars listed.text × AllFit later
+
+abbrev pub PairsFit : List Pair → Type 0
+PairsFit [] = Unit {0}
+PairsFit (pair ∷ later) = AreScalars pair.left × AreScalars pair.right × PairsFit later
+
+abbrev pub Fits : Lists → Type 0
+Fits lists = AllFit lists.specials × AllFit lists.texts × PairsFit lists.merges
+
+-- ## Finding them
+
+abbrev pub or_wrong : {A B : Type 0} → Option A → Wrong → (A → Result B Wrong) → Result B Wrong
+or_wrong None wrong next = Err wrong
+or_wrong (Some it) wrong next = next it
+
+abbrev pub and_then : {A B : Type 0} → Result A Wrong → (A → Result B Wrong) → Result B Wrong
+and_then (Ok it) next = next it
+and_then (Err wrong) next = Err wrong
+
+abbrev pub if_some : {A B : Type 0} → Option A → (A → Option B) → Option B
+if_some None next = None
+if_some (Some it) next = next it
+
+abbrev pub part_of : Json → (name : List ℕ) → Part → Result Json Wrong
+part_of owner name part = elim (named name owner) [ none ↦ Err (Missing part) | some found ↦ Ok found ]
+
+abbrev pub items_of : Json → Part → Result (List Json) Wrong
+items_of (Arr items) part = Ok (Json-list-view items)
+items_of _ part = Err (Kind part)
+
+abbrev pub entries_of : Json → Part → Result (List Entry) Wrong
+entries_of (Obj entries) part = Ok (Entry-list-view entries)
+entries_of _ part = Err (Kind part)
+
+abbrev pub id_from : (text : List ℕ) (id : ℕ) → Option ℕ
+id_from text id = cond (text_eq (of_natural id) text && ltb id 4294967296) (Some id) None
+
+abbrev pub id_of : Json → Option ℕ
+id_of (Num text) = id_from text (value_after 0 text)
+id_of _ = None
+
+abbrev pub text_of : Json → Option (List ℕ)
+text_of (Str text) = Some (read text)
+text_of _ = None
+
+abbrev pub field_of : (name : List ℕ) → Json → Option Json
+field_of name item = elim (named name item) [ none ↦ None | some found ↦ Some found ]
+
+abbrev pub added_token : Json → Option Listed
+added_token item =
+    if_some (field_of (ascii "id") item) (λ value.
+      if_some (id_of value) (λ id.
+        if_some (field_of (ascii "content") item) (λ content.
+          if_some (text_of content) (λ text. Some (record { text = text; id = id; })))))
+
+abbrev pub added : List Json → (before : List Listed) → Result (List Listed) Wrong
+added [] before = Ok before
+added (item ∷ later) before =
+    or_wrong (added_token item) (Token (length before)) (λ listed. added later (before ++ [ listed ]))
+
+abbrev pub vocab : List Entry → (before : List Listed) → Result (List Listed) Wrong
+vocab [] before = Ok before
+vocab (make key value ∷ later) before =
+    or_wrong (id_of value) (Id (length before)) (λ id.
+      vocab later (before ++ [ record { text = read key; id = id; } ]))
+
+abbrev pub with_left : (left : List ℕ) → Option Pair → Option Pair
+with_left left None = None
+with_left left (Some pair) = Some (record { left = left ++ pair.left; right = pair.right; })
+
+-- At the first space.
+abbrev pub split : List ℕ → Option Pair
+split [] = None
+split (code ∷ later) =
+    cond (eqb code 32) (Some (record { left = []; right = later; })) (with_left [ code ] (split later))
+
+abbrev pub text_pair : List Json → Option Pair
+text_pair (one ∷ other ∷ []) =
+    if_some (text_of one) (λ left. if_some (text_of other) (λ right. Some (record { left = left; right = right; })))
+text_pair _ = None
+
+abbrev pub pair_of : Json → Option Pair
+pair_of (Str text) = split (read text)
+pair_of (Arr items) = text_pair (Json-list-view items)
+pair_of _ = None
+
+abbrev pub merges : List Json → (before : List Pair) → Result (List Pair) Wrong
+merges [] before = Ok before
+merges (item ∷ later) before =
+    or_wrong (pair_of item) (Merge (length before)) (λ pair. merges later (before ++ [ pair ]))
+
+abbrev pub lists_of : Json → Result Lists Wrong
+lists_of file =
+    and_then (entries_of file File) (λ _.
+    and_then (part_of file (ascii "added_tokens") Added) (λ found.
+    and_then (items_of found Added) (λ items.
+    and_then (added items []) (λ specials.
+    and_then (part_of file (ascii "model") Model) (λ model.
+    and_then (entries_of model Model) (λ _.
+    and_then (part_of model (ascii "vocab") Vocab) (λ found.
+    and_then (entries_of found Vocab) (λ entries.
+    and_then (vocab entries []) (λ texts.
+    and_then (part_of model (ascii "merges") Merges) (λ found.
+    and_then (items_of found Merges) (λ items.
+    and_then (merges items []) (λ pairs.
+      Ok (record { texts = texts; specials = specials; merges = pairs; })))))))))))))
+
+-- ## What is said of a file without them
+
+abbrev pub part_name : Part → List ℕ
+part_name File = ascii "the file"
+part_name Added = ascii "added_tokens"
+part_name Model = ascii "model"
+part_name Vocab = ascii "model.vocab"
+part_name Merges = ascii "model.merges"
+
+abbrev pub kind_name : Part → List ℕ
+kind_name Added = ascii "a list"
+kind_name Merges = ascii "a list"
+kind_name _ = ascii "an object"
+
+abbrev pub message : (text : List ℕ) → Wrong → List ℕ
+message text (NoJson wrong) = ascii "it isn't JSON: " ++ Rattle.json.specs.message text wrong
+message text (Missing part) = ascii "it has no " ++ part_name part
+message text (Kind part) = part_name part ++ (ascii " should be " ++ kind_name part)
+message text (Token at) =
+    ascii "added_tokens[" ++ (of_natural at ++ ascii "] needs a whole number `id` below 2^32 and a text `content`")
+message text (Id at) = ascii "entry " ++ (of_natural at ++ ascii " of model.vocab needs a whole number below 2^32")
+message text (Merge at) = ascii "model.merges[" ++ (of_natural at ++ ascii "] should be \"a b\" or [\"a\", \"b\"]")
