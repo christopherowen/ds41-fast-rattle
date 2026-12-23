@@ -133,13 +133,6 @@ def mapped_sum(l):
     return 'mapped_sum', [x, w, x_scales, 128 * int(m), w_scales, 5120 * 8192 // 2048, to, 640 * int(m), m, *sizes]
 
 # ---------------------------------------------------------------- attention.rs
-@same.launch('rt_rmsnorm_bf16_and_quant_fp8_inplace_kernel')
-def norm_to_fp8(l):
-    x, norm, is_bf16, codes, scales, rows, width, epsilon = l.arguments
-    m = int(rows)
-    assert (l.template, is_bf16, width) == (['false'], '1', '1280')
-    return 'norm_to_fp8', [x, 160 * m, *no, norm, 1280, codes, 320 * m, scales, 40 * m, m, epsilon]
-
 @same.launch('rt_kv_win_norm_rope_mxfp8_emit_kernel')
 def norm_and_pack(l):
     x, norm, is_bf16, positions, speeds, packed, first, rows, epsilon = l.arguments
@@ -156,37 +149,6 @@ def place_edges(l):
     edge = lambda last: [at(all, (last - 128) * 528), 128 * 33]
     return 'place_edges', [edges, 4 * 128 * 33, *(no if rank == '0' else edge(before)),
                            *(no if rank == '3' else edge(end)), rank]
-
-@same.launch('rt_prefill_rope_tail64_bf16_kernel')
-def turn_heads(l):
-    x, positions, speeds, rows, heads, width, back = l.arguments
-    assert back == '0'
-    m = int(rows)
-    return 'turn_heads', [x, m * int(heads) * int(width) // 2, positions, m, speeds, 32, rows, heads, width]
-
-@same.launch('lctx_pack_iq_bf16_to_mxf4_kernel')
-def pack_queries(l):
-    values, packed, rounded, rows = l.arguments
-    assert rounded == '0'
-    return 'pack_queries', [values, 512 * int(rows), packed, rows, *no]
-
-@same.launch('rt_linear_bf16_mma_large_kernel')
-def linear(l):
-    x, w, to, rows, columns, width, scale, chance = l.arguments
-    assert (l.template, width, chance) == (['false', '0', '32', '32', '2', '4'], '5120', '0')
-    m, n = int(rows), int(columns)
-    return 'linear_32x32', [x, 640 * m, w, 640 * n, to, m * n, rows, columns, scale]
-
-@same.launch('lctx_scale_index_weights_kernel')
-def scale_weights(l):
-    return 'scale_weights', l.arguments
-
-@same.launch('lctx_resolve_topk_phys_rows_kernel')
-def find_entries(l):
-    tops, counts, slots, tables, entries, rows, source, pages = l.arguments
-    m = int(rows)
-    return 'find_entries', [tops, 512 * m, counts, m, slots, m, tables, 64 * 4 * int(pages), entries, 512 * m, source,
-                            pages]
 
 @same.launch('rt_prefill_cqsp64_inv_rope_table_kernel')
 def turns(l):

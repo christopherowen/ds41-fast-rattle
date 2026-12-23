@@ -122,7 +122,6 @@ same.only('rust', '^ring engram_ahead ', "the engine of ds41-fast says this to t
           "pass")
 same.host('(?<=<- )h_engram_dedup_(src|map)', "ds41-fast copies these lists from vectors")
 same.only('rust', '^allocate pinned h_engram_dedup_', "the same")
-same.only('cpp', '^multiply d_q_local ', "cuBLASLt isn't called yet, and these warm it up at the start", 'start')
 same.host('(?<=<- )h_vis_row_mask', "ds41-fast copies the marks of images from a vector")
 same.only('rust', '^(allocate|fill) .*[dh]_vis_row_mask ', "there these come with the first image")
 same.anywhere('^copy-async h2d d_vis_row_mask ', "the pages of all layers come before these here")

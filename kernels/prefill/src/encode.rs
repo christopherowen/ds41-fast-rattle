@@ -378,15 +378,15 @@ pub mod encode {
 
     /// `rt_prefill_csa2_scatter_356b_to_pools_kernel` (:2159) and `rt_prefill_csa2_scatter_356b_any_m_kernel` (:2853):
     /// puts the entries of all ranks where the slot's pages say, both as they are and as bf16. Rank `r` has `counts[r]`
-    /// entries from byte `r * rank_bytes` on, and the first of them is the slot's `firsts[r]`-th. Any of the pools may
+    /// entries from word `r * rank_words` on, and the first of them is the slot's `firsts[r]`-th. Any of the pools may
     /// be empty. A warp does one entry.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
     pub fn place_entries(
-        entries: &[u32], pages: &[i32], mut values: DisjointSlice<u32>, mut codes: DisjointSlice<u64>,
-        mut code_scales: DisjointSlice<u8>, mut keys: DisjointSlice<u32>, mut packed: DisjointSlice<u8>, row: u32,
-        rank_words: u32, counts: [u32; 4], firsts: [i32; 4],
+        entries: &[u32], pages: &[i32], mut values: DisjointSlice<u32>, mut codes: DisjointSlice<u8>,
+        mut keys: DisjointSlice<u32>, mut packed: DisjointSlice<u8>, row: u32, rank_words: u32, counts: [u32; 4],
+        firsts: [i32; 4],
     ) {
         let _ = launch;
         let thread = thread::threadIdx_x();
@@ -417,8 +417,12 @@ pub mod encode {
         let (low, high) = (entries[from + lane * 2], entries[from + lane * 2 + 1]);
         let scale = entries[from + 64 + lane / 4] >> (lane % 4 * 8) & 0xFF;
         if codes.len() > 0 {
-            put!(codes, to * (VALUES / 8) + lane, low as u64 | (high as u64) << 32);
-            put!(code_scales, to * VALUES + 256 + lane, scale as u8);
+            let at = to * VALUES + lane * 8;
+            assert!(at + 8 <= codes.len());
+            // SAFETY: these eight bytes are in the slice, which starts where a pool does, and no other thread writes
+            // them.
+            unsafe { *(codes.get_unchecked_mut(at) as *mut u8 as *mut u64) = low as u64 | (high as u64) << 32 };
+            put!(codes, to * VALUES + 256 + lane, scale as u8);
         }
         if values.len() > 0 {
             let by = of_fp8(scale);

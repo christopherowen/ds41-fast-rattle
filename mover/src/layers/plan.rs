@@ -23,6 +23,8 @@ const STILL_SHARED: usize = 500;
 pub const LONG: usize = 7168;
 /// The layer that compresses all rows for those above it, which only work on the last ones.
 pub const TRIMS: usize = 20;
+/// From `TRIMS` on, every fourth layer chooses entries, and the three after it read the same ones.
+const CHOOSES: usize = 4;
 /// All ranks have all rows again from this layer on, since the drafter wants their states. `env_ced_c4_exit_layer`.
 const WHOLE: usize = 37;
 
@@ -59,6 +61,11 @@ pub struct Halves {
     pub starts: bool,
     /// Whether its end makes the input of the next layer.
     pub goes_on: bool,
+    /// Whether the layer and all that read the entries it chooses have fourths. Then no rank has to know those of the
+    /// others' rows. `c4_dec_cqsp64_local_idx_mask_`.
+    pub stays: bool,
+    /// The same for the blocks of entries that `TRIMS` chooses for the layers after it that choose among them.
+    pub blocks_stay: bool,
 }
 
 impl Halves {
@@ -160,10 +167,28 @@ pub fn plan(kind: Kind, rows: usize, after: Option<usize>) -> Result<Vec<Halves>
             before.goes_on = before.form == form && !ENGRAM_LAYERS.contains(&layer) && !compresses;
         }
         let starts = layers.last().is_none_or(|before| !before.goes_on);
-        layers.push(Halves { layer, form, alone: after.is_some(), end: rows, from, first, starts, goes_on: false });
+        layers.push(Halves {
+            layer,
+            form,
+            alone: after.is_some(),
+            end: rows,
+            from,
+            first,
+            starts,
+            goes_on: false,
+            stays: false,
+            blocks_stay: false,
+        });
         if first == rows {
             break;
         }
+    }
+    // A layer that has no rows any more reads nothing.
+    let dealt: Vec<bool> = layers.iter().map(|half| half.form == Form::Fourths).collect();
+    let stays = |layer: usize| dealt.get(layer).is_none_or(|&dealt| dealt);
+    for half in &mut layers {
+        half.stays = half.form == Form::Fourths && (half.layer..half.layer + CHOOSES).all(stays);
+        half.blocks_stay = half.layer == TRIMS && (TRIMS + CHOOSES..LAYERS).step_by(CHOOSES).all(stays);
     }
     Ok(layers)
 }

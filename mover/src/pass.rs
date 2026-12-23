@@ -163,18 +163,30 @@ pub struct Pass {
     alike: Option<Alike>,
     /// The first position, if the kernels find the rows of a window themselves. `inline_win_p0_`.
     pub inline: Option<u32>,
+    /// Whose rows these are, in their order.
+    texts: Vec<Text>,
     /// A mark for each row that an image fills, and whether the pass has any. `d_vis_row_mask`.
     images: Buffer<u8>,
     images_here: Pinned<u8>,
     has_images: bool,
 }
 
+/// Rows of a pass that follow each other in a slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Text {
+    pub slot: usize,
+    /// The position of the first one.
+    pub from: usize,
+    pub rows: Range<usize>,
+}
+
 /// What is known here of a prompt's pass that has stopped between two layers. The rest is on the GPU, and stays there
 /// while passes run that have their rows in `few`.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Stopped {
     rows: usize,
     inline: Option<u32>,
+    texts: Vec<Text>,
     has_images: bool,
 }
 
@@ -203,6 +215,7 @@ impl Pass {
             is_few: true,
             alike: None,
             inline: None,
+            texts: Vec::new(),
             images: device.zeros("d_vis_row_mask", most)?,
             images_here: device.pinned("h_vis_row_mask", most)?,
             has_images: false,
@@ -216,6 +229,16 @@ impl Pass {
 
     pub fn rows(&self) -> usize {
         self.rows
+    }
+
+    /// Whose rows some rows of the pass are, in their order.
+    pub fn texts(&self, rows: Range<usize>) -> Vec<Text> {
+        let part = |text: &Text| {
+            let (start, end) = (text.rows.start.max(rows.start), text.rows.end.min(rows.end));
+            let from = text.from + start.saturating_sub(text.rows.start);
+            (start < end).then_some(Text { slot: text.slot, from, rows: start..end })
+        };
+        self.texts.iter().filter_map(part).collect()
     }
 
     /// The marks of the rows that images fill, if there are any.
@@ -285,6 +308,7 @@ impl Pass {
         check!(!(decodes && self.has_images), "an image in a decode pass");
         self.alike = decodes.then(|| Alike::new(work, slots.drafts()));
         self.inline = inline.then(|| work.parts[0].from);
+        self.texts = texts(work);
 
         let block = if few { &mut self.few } else { &mut self.many };
         let most = block.most;
@@ -349,16 +373,19 @@ impl Pass {
 
     pub fn stop(&self) -> Result<Stopped> {
         check!(!self.is_few && self.alike.is_none(), "a pass of {} rows stops", self.rows);
-        Ok(Stopped { rows: self.rows, inline: self.inline, has_images: self.has_images })
+        let texts = self.texts.clone();
+        Ok(Stopped { rows: self.rows, inline: self.inline, texts, has_images: self.has_images })
     }
 
-    pub fn go_on(&mut self, Stopped { rows, inline, has_images }: Stopped) {
+    pub fn go_on(&mut self, Stopped { rows, inline, texts, has_images }: Stopped) {
         (self.rows, self.is_few, self.has_images, self.alike, self.inline) = (rows, false, has_images, None, inline);
+        self.texts = texts;
     }
 
     /// Forgets the last pass, for so many rows that only choose a token from what their slots have.
     pub fn choose_only(&mut self, rows: usize) {
         (self.rows, self.is_few, self.has_images, self.alike, self.inline) = (rows, false, false, None, None);
+        self.texts.clear();
     }
 
     /// Sends how to sample the rows that a prompt's pass was asked for, one for each part: a position and a sample. A
@@ -380,6 +407,15 @@ impl Pass {
 }
 
 const NONE: u32 = u32::MAX;
+
+fn texts(work: &Work) -> Vec<Text> {
+    let mut end = 0;
+    let text = |part: &crate::work::Rows| {
+        end += part.len();
+        Text { slot: part.slot as usize, from: part.from as usize, rows: end - part.len()..end }
+    };
+    work.parts.iter().map(text).collect()
+}
 
 /// The first three parts, and `fill_tap_dst`.
 fn fill_rows(to: &mut [u32], work: &Work, words: impl Fn(Part) -> Range<usize>) {

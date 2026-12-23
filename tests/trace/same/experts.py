@@ -60,7 +60,7 @@ def pick_experts(l):
     assert (bf16, theirs_bf16) == ('0', '0')
     m, words = int(m), int(stride) // 4
     sent = [packed, m * words] if packed != '0' else same.nothing
-    images = [theirs, EXPERTS, *same.nothing, marks, 16388] if marks != '0' else [*same.nothing * 3]
+    images = [theirs, EXPERTS, *same.nothing, marks, 16384] if marks != '0' else [*same.nothing * 3]
     return 'pick_experts', [scores, EXPERTS * m, bias, EXPERTS, *same.nothing, *pairs(m, ids, weights), m, *sent,
                             words or '~', *images, first, step, *same.nothing]
 
