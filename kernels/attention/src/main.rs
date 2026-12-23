@@ -4,6 +4,7 @@
 
 mod bounded_keys;
 mod caches;
+mod flash;
 mod key_scores;
 mod norms;
 mod prim;

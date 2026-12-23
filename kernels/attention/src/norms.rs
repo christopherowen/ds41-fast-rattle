@@ -3,7 +3,7 @@
 //! The paths and lines are those of ds41-fast's src/runtime.
 
 use crate::prim::{fp8x2, fp8x4, inverse_pair, largest, min_for_all, of_fp8x2, scale_for_fp8, sin_cos};
-use crate::take;
+use crate::{take, weight};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, SystemAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp,
@@ -59,14 +59,6 @@ fn largest_of_8(low: u32, high: u32) -> f32 {
     most = most.max(warp::shuffle_xor_f32(most, 1));
     most = most.max(warp::shuffle_xor_f32(most, 2));
     most.max(warp::shuffle_xor_f32(most, 4))
-}
-
-/// A norm's weights, which are f32 or bf16. The other slice is empty.
-macro_rules! weight {
-    ($wide:ident, $narrow:ident, $at:expr) => {{
-        let at: usize = $at;
-        if at < $wide.len() { $wide[at] } else { convert::bf16_to_f32($narrow[at]) }
-    }};
 }
 
 /// Where the kernel below puts a normed row: back, or nowhere.

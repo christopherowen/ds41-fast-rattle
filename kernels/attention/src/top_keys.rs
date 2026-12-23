@@ -5,11 +5,14 @@
 //! The paths and lines are those of ds41-fast's include/ds41_csa2_longctx.cuh, whose helpers in
 //! ds41_longctx_radix_cand.hpp and ds41_longctx_decode.hpp are here too.
 
-use crate::prim::{fp4x8, largest_x2, of_fp4x8, scale_for_fp4, sync_any};
+use crate::prim::{
+    fp4x8, largest_x2, let_dependents_start, of_fp4x8, scale_for_fp4, sync_any, wait_for_launches,
+};
 use crate::{cast, place, take};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32};
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread,
+    DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread,
     verify, warp,
 };
 use ds41_common::{Quad, inverse, put};
@@ -79,6 +82,12 @@ macro_rules! sort_steps {
 #[inline(always)]
 pub fn add<const N: usize>(words: *mut [u32; N], at: usize, by: u32) -> u32 {
     unsafe { (*(&raw mut (*words)[at] as *const BlockAtomicU32)).fetch_add(by, Relaxed) }
+}
+
+/// Sets bits of a word in shared memory.
+#[inline(always)]
+pub fn set_bits<const N: usize>(words: *mut [u32; N], at: usize, bits: u32) {
+    unsafe { (*(&raw mut (*words)[at] as *const BlockAtomicU32)).fetch_or(bits, Relaxed) };
 }
 
 /// Adds to a word of a buffer that other blocks add to as well. Gives what it was.
@@ -419,45 +428,64 @@ fn part_of(keys: i32, most: u32, rank: u32, ranks: u32) -> (i32, i32) {
     (first, if end > first { end - first } else { 0 })
 }
 
-/// `lctx_resolve_topk_phys_rows_kernel` (:687): the entry of the store for each key of a query, from the slot's page
-/// table, or -1. A row has `top_counts[row]` keys.
-#[cuda_module]
-mod find_entries {
-    use super::*;
+macro_rules! find_entries {
+    ($(#[$doc:meta])* $name:ident, [$(#[$pdl:meta])*] $starts:expr) => {
+        $(#[$doc])*
+        #[cuda_module]
+        mod $name {
+            use super::*;
 
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        source < 4, slots.len() == top_counts.len(), tops.len() == 512 * top_counts.len(),
-        entries.len() == tops.len(),
-    ))]
-    pub fn find_entries(
-        tops: &[i32], top_counts: &[i32], slots: &[i32], pages: &[i32], mut entries: DisjointSlice<i32>, source: u32,
-        pages_per_slot: u32,
-    ) {
-        let _ = launch;
-        let row = thread::blockIdx_x() as usize;
-        if row >= top_counts.len() {
-            return;
-        }
-        let table = (slots[row] as usize * SOURCES + source as usize) * pages_per_slot as usize;
-        let count = top_counts[row];
-        let mut i = thread::threadIdx_x() as usize;
-        #[unroll]
-        for _ in 0..2 {
-            let mut entry = -1;
-            if (i as i32) < count {
-                let key = tops[row * TOP + i];
-                if key >= 0 {
-                    let page = pages[table + key as usize / PAGE];
-                    if page >= 0 {
-                        entry = page << 6 | key & 63;
+            #[kernel(launch_context = launch)]
+            $(#[$pdl])*
+            #[launch_bounds(256)]
+            #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+                source < 4, slots.len() == top_counts.len(), tops.len() == 512 * top_counts.len(),
+                entries.len() == tops.len(),
+            ))]
+            pub fn $name(
+                tops: &[i32], top_counts: &[i32], slots: &[i32], pages: &[i32], mut entries: DisjointSlice<i32>,
+                source: u32, pages_per_slot: u32,
+            ) {
+                let _ = launch;
+                let row = thread::blockIdx_x() as usize;
+                $starts;
+                if row >= top_counts.len() {
+                    return;
+                }
+                let table = (slots[row] as usize * SOURCES + source as usize) * pages_per_slot as usize;
+                let count = top_counts[row];
+                let mut i = thread::threadIdx_x() as usize;
+                #[unroll]
+                for _ in 0..2 {
+                    let mut entry = -1;
+                    if (i as i32) < count {
+                        let key = tops[row * TOP + i];
+                        if key >= 0 {
+                            let page = pages[table + key as usize / PAGE];
+                            if page >= 0 {
+                                entry = page << 6 | key & 63;
+                            }
+                        }
                     }
+                    put!(entries, row * TOP + i, entry);
+                    i += 256;
                 }
             }
-            put!(entries, row * TOP + i, entry);
-            i += 256;
         }
+    };
+}
+
+find_entries! {
+    /// `lctx_resolve_topk_phys_rows_kernel` (:687): the entry of the store for each key of a query, from the slot's page
+    /// table, or -1. A row has `top_counts[row]` keys.
+    find_entries, [] ()
+}
+find_entries! {
+    /// `lctx_resolve_topk_phys_rows_pdl_kernel<true>` (:700): the same, started before the launch that writes the keys
+    /// is done.
+    find_entries_early, [#[programmatic_dependent_launch]] {
+        let_dependents_start();
+        wait_for_launches();
     }
 }
 

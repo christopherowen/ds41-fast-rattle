@@ -9,7 +9,7 @@
 use crate::key_scores::{Index, KeyPage, Part, key_of_lane, products_16, scatter_16};
 use crate::prim::{copy4, evict_last, fp4, largest, of_fp4, of_scale, scale_for_fp4, sync_any};
 use crate::search_keys::{Best, Found, Lists, NONE, load_page, row_lengths, score_page, write_keys};
-use crate::top_keys::{HEADS, PAGE, Query, SOURCES, TOP, add};
+use crate::top_keys::{HEADS, PAGE, Query, SOURCES, TOP, set_bits};
 use crate::{cast, place, shared};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_group};
 use cuda_device::{
@@ -127,7 +127,7 @@ mod bound_pages {
             sum += value as f64;
         }
         if bad {
-            add::<1>(shared!(BAD), 0, 1);
+            set_bits::<1>(shared!(BAD), 0, 1);
         }
         let mean = (sum * (1.0 / 64.0)) as f32;
         let scale = scale_for_fp4(largest(mean));

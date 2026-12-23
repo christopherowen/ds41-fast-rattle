@@ -393,10 +393,15 @@ def _(rng, both, m=3):
     return b, Call('lctx_pack_iq_bf16_to_mxf4_kernel', m + 1, 128, ['x', 'packed', 'rounded' if both else None, m]), Call('pack_queries', m + 1, 128, [Slice('x', m * 512), Slice('packed', m), Slice('rounded', m * 512 if both else 0)])
 
 
-@test('find_entries')
-def _(rng, m=3):
-    b = dict(tops=rng.integers(-1, 700, (m, 512)).astype(np.int32), n=i32(512, 300, 0), slots=i32(3, 0, 63), pages=rng.integers(-1, 90000, (64, 4, 11)).astype(np.int32), entries=junk(rng, (m, 512), np.int32))
-    return b, Call('lctx_resolve_topk_phys_rows_kernel', m, 256, ['tops', 'n', 'slots', 'pages', 'entries', m, 2, 11]), Call('find_entries', m, 256, [Slice('tops'), Slice('n'), Slice('slots'), Slice('pages'), Slice('entries'), 2, 11])
+def find(name, cpp):
+    def make(rng, m=3):
+        b = dict(tops=rng.integers(-1, 700, (m, 512)).astype(np.int32), n=i32(512, 300, 0), slots=i32(3, 0, 63), pages=rng.integers(-1, 90000, (64, 4, 11)).astype(np.int32), entries=junk(rng, (m, 512), np.int32))
+        return b, Call(cpp, m, 256, ['tops', 'n', 'slots', 'pages', 'entries', m, 2, 11]), Call(name, m, 256, [Slice('tops'), Slice('n'), Slice('slots'), Slice('pages'), Slice('entries'), 2, 11])
+    return make
+
+
+test('find_entries')(find('find_entries', 'lctx_resolve_topk_phys_rows_kernel'))
+test('find_entries_early')(find('find_entries_early', 'lctx_resolve_topk_phys_rows_pdl_kernel<true>'))
 
 
 @test('scale_weights')
@@ -522,6 +527,72 @@ def bounded(name, rows, room, more, cpp, threads):
 BOUNDED = [dict(keys=(2816, 2300, 2751, 900, 1200, 513, 2100, 512, 0)), dict(keys=(512, 3, 500, 100, 7)), dict(keys=(9000, 8900, 8191, 8192, 4097), pages=144, ratio=1), dict(keys=(67000, 66000, 65537, 67001, 1000, 66999), pages=1088)]
 test('search_4_bounded', cases=BOUNDED, flips=12)(bounded('search_4_bounded', 4, 41472, 45264, 'csa2_prefill_indexer_mxf4_pruned_q4_256t_kernel', 256))
 test('search_pairs_bounded', cases=BOUNDED, flips=12)(bounded('search_pairs_bounded', 8, 89344, 95824, 'csa2_prefill_indexer_mxf4_pruned_q8_512t_kernel', 512))
+
+# ---------------------------------------------------------------- flash.rs
+ENTRY = np.dtype([('codes', np.uint8, 256), ('scales', np.uint8, 32)])
+
+
+def attention(rng, picked, heads=16, layers=2, wide=True, table=True, moved=True, found=True, pages=11, inline=False, compressed=True):
+    """Rows with so many keys that the index picked, and how C++ and Rust name what they attend to. Some keys are near the query, so that the weights aren't all alike."""
+    m = len(picked); total = 4 * 4 * pages; at = i32(*(300 + r for r in range(m))) if inline else np.resize(i32(500, 2, 126, 127, 128, 60, 100000), m); first = 298 if inline else -1; slots = i32(*([2] * m if inline else rng.integers(0, 4, m)))
+    rows = m + 2; b = dict(queries=bf16(rng, (m, heads, 512), -5, 1), current=bf16(rng, (rows, 512), -5, 1), ring=bf16(rng, (4, layers, 128, 512), -5, 1), before=np.where(rng.random((m, 128)) < 0.2, rng.integers(0, rows, (m, 128)), -1).astype(np.int32))
+    entries = np.zeros(total * 64, ENTRY); entries['codes'] = junk(rng, (total * 64, 256), np.uint8); entries['scales'] = rng.integers(0x18, 0x34, (total * 64, 32)); entries['scales'][5] = 0; entries['scales'][9] = 0x7E; b['entries'] = entries
+    b['pages'] = np.where(rng.random((4, 4, pages)) < 0.1, -1, rng.permutation(total).reshape(4, 4, pages)).astype(np.int32); b['tops'] = np.where(rng.random((m, 512)) < 0.05, -1, rng.integers(0, pages * 64, (m, 512))).astype(np.int32); b['n'] = i32(*picked)
+    b['slots'] = slots; b['at'] = at; page = np.take_along_axis(b['pages'][slots, 1], np.maximum(b['tops'], 0) >> 6, 1); b['found'] = np.where((b['tops'] < 0) | (page < 0), -1, page << 6 | b['tops'] & 63).astype(np.int32)
+    b['moves'] = i32(1, 0, 3, 2); w, sink, sinks = weights(rng, 'sink', heads + 6, wide); b.update(w, speeds=speeds(), codes=junk(rng, (m, heads, 512), np.uint8), scales=junk(rng, (m, heads, 16), np.uint8))
+    maybe = lambda yes, name: (name if yes else None, Slice(name, None if yes else 0)); (t, t2), (f, f2), (v, v2) = maybe(table, 'before'), maybe(found, 'found'), maybe(moved, 'moves')
+    cpp = ['queries', 'current', 'ring', t, 'entries', None, 'pages', 'tops', 'n', f, 'slots', 'at', *sink, 'speeds', None, 'codes', 'scales']
+    rust = [Slice('queries'), Slice('current'), Slice('ring'), t2, first, Slice('entries', len(entries)), Slice('pages'), Slice('tops'), Slice('n'), f2, Slice('slots'), Slice('at'), v2, *sinks, Slice('speeds'), Slice('codes', m * heads * 32), Slice('scales', m * heads)]
+    return b, cpp, rust, [m, heads, 6, 1, layers, *((1, 2) if compressed else (-1, 0)), pages], [heads, 6, 1, layers, 1 if compressed else 4, pages], [first, v]
+
+
+ROOT = float(np.float32(512 ** -0.5)); PARTED = dict(picked=(512, 5, 0, 200), splits=3); MANY = dict(picked=(77, 3, 0), splits=12, wide=False, found=False); ALONE = dict(picked=(70, 100), splits=1, table=False, moved=False, inline=True); BARE = dict(picked=(0, 0), splits=1, compressed=False)
+
+
+def attend(name, per, room, cpp):
+    def make(rng, splits, **how):
+        b, theirs, ours, a, c, last = attention(rng, **how); m, heads = a[:2]; b.update(parts=junk(rng, (m, heads, splits, 256), np.uint64), shares=junk(rng, (m, heads, splits, 2), np.float32)); grid = (splits + 1, heads // per, m + 1)
+        return b, Call(f'lctx_csa2_flash_decode_cqsp_splitk_kernel<{cpp}>', grid, 128, [*theirs, 'parts', 'shares', ROOT, *a, splits, *last], shared=room), Call(name, grid, 128, [*ours, Slice('parts'), Slice('shares'), ROOT, *c, splits], shared=room)
+    return make
+
+
+for per, room in (16, 50176), (8, 41856), (4, 37760):
+    for shared, fine in (0, 0), (1, 0), (0, 1):
+        if shared and per == 16: continue
+        for early in 0, 1:
+            flags = ', '.join(('true' if it else 'false') for it in (shared, early)); name = f'attend_{per}{"_shared" * shared}{"_fine" * fine}{"_early" * early}'
+            test(name, cases=[PARTED, MANY, ALONE, BARE] if not early else [PARTED, ALONE], flips=0 if early else 16)(attend(name, per, room, f'{"true" if fine else "false"}, {per}, {flags}'))
+
+
+@test('attend_16_whole', cases=[dict(picked=(512, 5, 0, 200)), dict(picked=(70, 100), wide=False, table=False, inline=True)], flips=0)
+def _(rng, **how):
+    b, theirs, ours, a, c, last = attention(rng, found=False, moved=False, **how); m, heads = a[:2]; b.update(none=np.zeros(1, np.uint64)); theirs = [it for k, it in enumerate(theirs) if k not in (5, 9)]
+    return b, Call('rt_csa2_swa_flash_attn_cqsp_v2_kernel', (heads // 16, m + 1), 128, [*theirs, ROOT, *a, *last], shared=50176), Call('attend_16', (1, heads // 16, m + 1), 128, [*ours, Slice('none', 0), Slice('none', 0), ROOT, *c, 1], shared=50176)
+
+
+def attend_in_turn(name, per, fine):
+    def make(rng, **how):
+        b, theirs, ours, a, c, last = attention(rng, **how); m, heads = a[:2]; grid = (1, heads // per, m + 1); room = per * 64 * 16 + 32768 + 1664 + per * 4096
+        return b, Call(f'lctx_csa2_flash_decode_cqsp_serial3_kernel<{"true" if fine else "false"}, {per}>', grid, 128, [*theirs, ROOT, *a, *last], shared=room), Call(name, grid, 128, [*ours, ROOT, *c], shared=room - 768)
+    return make
+
+
+for per in 8, 4:
+    for fine in 0, 1:
+        name = f'attend_{per}_in_turn{"_fine" * fine}'; test(name, cases=[dict(picked=(512, 5, 0, 200, 1)), dict(picked=(77, 3), wide=False, found=False), dict(picked=(70, 100), table=False, moved=False, inline=True), dict(picked=(0, 0), compressed=False)], flips=16)(attend_in_turn(name, per, fine))
+
+
+def join(name, cpp):
+    def make(rng, splits, put, m=5, heads=3, layers=2):
+        parts = floats(rng, (m, heads, splits, 512), -6, 2); shares = np.stack([rng.uniform(-9, 3, (m, heads, splits)), rng.uniform(0.5, 40, (m, heads, splits))], -1).astype(np.float32); shares[rng.random((m, heads, splits)) < 0.2] = -np.inf, 0; shares[1, 1] = -np.inf, 0; shares[0, 0, 0] = 3000, 0
+        b = dict(parts=parts, shares=shares, at=i32(500, 2, 1048575, 127, 128), speeds=speeds(), codes=junk(rng, (m, heads, 512), np.uint8), scales=junk(rng, (m, heads, 16), np.uint8), current=bf16(rng, (m, 512)), ring=junk(rng, (4, layers, 128, 512), np.uint16), slots=i32(3, 0, 1, 2, 1)); parts[2, 1] = 0
+        rest = ['current', 'ring', 'slots'] if put else [None] * 3; grid = (heads + 1, m + 1)
+        return b, Call(cpp, grid, 128, ['parts', 'shares', None, m, heads, splits, 'at', 'speeds', 'codes', 'scales', *rest, 1, layers]), Call(name, grid, 128, [Slice('parts'), Slice('shares'), Slice('at'), Slice('speeds'), Slice('codes', m * heads * 128), Slice('scales'), Slice('current'), Slice('ring', 4 * layers * 128 * 128), Slice('slots', None if put else 0), 1, layers, heads, splits])
+    return make
+
+
+test('join_splits', cases=[dict(splits=3, put=True), dict(splits=12, put=False), dict(splits=32, put=True)])(join('join_splits', 'lctx_csa2_flash_split_merge_kernel'))
+test('join_splits_early', cases=[dict(splits=2, put=True), dict(splits=6, put=False)])(join('join_splits_early', 'lctx_csa2_flash_split_merge_pdl_kernel<true>'))
 
 
 if __name__ == '__main__': main('attention')

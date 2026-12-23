@@ -4,7 +4,7 @@
 //! so that both give the same bits for every input. A scale is a ue8m0 byte, two to the power of `scale - 127`.
 
 use cuda_device::atomic::SystemAtomicU32;
-use cuda_device::{convert, ptx_asm, shared, warp};
+use cuda_device::{convert, float, ptx_asm, shared, warp};
 use ds41_common::Quad;
 pub use ds41_common::inverse;
 
@@ -35,6 +35,15 @@ macro_rules! place {
         let at: usize = $at;
         assert!(at + $count <= $of.len());
         unsafe { $of.get_unchecked_mut(at) as *mut _ }
+    }};
+}
+
+/// Element `$at` of numbers that are f32 in `$wide` or bf16 in `$narrow`. The other slice is empty.
+#[macro_export]
+macro_rules! weight {
+    ($wide:ident, $narrow:ident, $at:expr) => {{
+        let at: usize = $at;
+        if at < $wide.len() { $wide[at] } else { cuda_device::convert::bf16_to_f32($narrow[at]) }
     }};
 }
 
@@ -300,6 +309,19 @@ pub fn load4(from: &Quad, policy: u64) -> Quad {
     Quad(a, b, c, d)
 }
 
+/// Loads 8 bytes with a hint.
+#[inline(always)]
+pub fn load2(from: &[u32; 2], policy: u64) -> [u32; 2] {
+    let (a, b): (u32, u32);
+    unsafe {
+        ptx_asm!(
+            "ld.global.L2::cache_hint.v2.u32 {%0,%1}, [%2], %3;",
+            out("=r") a, out("=r") b, in("l") from as *const [u32; 2] as u64, in("l") policy,
+        )
+    };
+    [a, b]
+}
+
 /// Stores 16 bytes with a hint.
 ///
 /// # Safety
@@ -377,6 +399,21 @@ pub fn fp4x8(v: [f32; 8]) -> u32 {
 #[inline(always)]
 pub fn of_fp4x8(codes: u32, scale: u32) -> Quad {
     let by = if scale == 255 { 0 } else if scale == 0 { 0x40 } else { scale << 7 };
+    fp4x8_times(codes, by | by << 16)
+}
+
+/// A lane's 16 codes of a compressed key times their scale, which is an e4m3 code, as bf16.
+#[inline(always)]
+pub fn of_fp4_entry(codes: [u32; 2], scale: u32) -> (Quad, Quad) {
+    let by: u32;
+    unsafe { ptx_asm!("cvt.rn.bf16x2.e4m3x2 %0, %1;", out("=r") by, in("h") scale as u16, options(register_only)) };
+    let by = by & 0xFFFF | by << 16;
+    (fp4x8_times(codes[0], by), fp4x8_times(codes[1], by))
+}
+
+/// Eight e2m1 codes times a pair of bf16 values, as bf16.
+#[inline(always)]
+fn fp4x8_times(codes: u32, by: u32) -> Quad {
     let (a, b, c, d): (u32, u32, u32, u32);
     unsafe {
         ptx_asm!(
@@ -397,7 +434,7 @@ pub fn of_fp4x8(codes: u32, scale: u32) -> Quad {
              mov.b32 %2, v2;
              mov.b32 %3, v3;
              }",
-            out("=r") a, out("=r") b, out("=r") c, out("=r") d, in("r") codes, in("r") by | by << 16,
+            out("=r") a, out("=r") b, out("=r") c, out("=r") d, in("r") codes, in("r") by,
             options(register_only),
         )
     };
@@ -450,4 +487,36 @@ pub fn min_for_all(word: &SystemAtomicU32, value: u32) {
             out("=r") _was, in("l") word as *const SystemAtomicU32 as u64, in("r") value, clobber("memory"),
         )
     };
+}
+
+/// Lets the launches that depend on this one start.
+#[inline(always)]
+pub fn let_dependents_start() {
+    unsafe { ptx_asm!("griddepcontrol.launch_dependents;", clobber("memory")) };
+}
+
+/// Waits for the launches that this one depends on. What they write may only be read after it.
+#[inline(always)]
+pub fn wait_for_launches() {
+    unsafe { ptx_asm!("griddepcontrol.wait;", clobber("memory")) };
+}
+
+/// `exp`, as CUDA's `expf` computes it.
+#[inline(always)]
+pub fn exp(x: f32) -> f32 {
+    let (share, turns): (f32, f32);
+    unsafe {
+        ptx_asm!(
+            "{
+             .reg .f32 y;
+             cvt.sat.f32.f32 y, %2;
+             fma.rm.f32 y, y, 0f437C0000, 0f4B400001;
+             mov.b32 %0, y;
+             add.f32 %1, y, 0fCB40007F;
+             }",
+            out("=f") share, out("=f") turns, in("f") x.mul_add(f32::from_bits(0x3BBB_989D), 0.5), options(register_only),
+        )
+    };
+    let rest = x.mul_add(f32::from_bits(0x32A5_7060), x.mul_add(f32::from_bits(0x3FB8_AA3B), -turns));
+    float::ex2_approx_ftz_f32(rest) * f32::from_bits(share.to_bits() << 23)
 }
