@@ -47,8 +47,13 @@ decide which operation it asks for. SparkNet, the neighbour ring, and rings of t
 
 `tests/trace/verbs` has a stand-in for libibverbs. Four processes on one computer share memory, and the stand-in
 delivers writes in any order that RDMA allows, late, or not at all. `run.py` there makes scripts of operations and
-compares what each rank gets with plain arithmetic, for this ring, for ds41-fast's, and for rings with ranks of both.
-See `run.py` for the ways to run it.
+
+- compares what each rank gets with plain arithmetic, for this ring, for ds41-fast's, and for rings with ranks of both.
+  As soon as a slot may be filled again, the simulated kernels spoil it;
+- compares what this ring and ds41-fast's post, queue pair by queue pair;
+- lets a call fail in one rank, or pulls a cable, and looks at how all four end, and at what is left of the card's
+  objects;
+- looks whether two ranks ever send something long to the same one at once, in operations that go in phases.
 
 `layout.sh` there compares the header that the stand-in is built from with the real one of libibverbs.
 

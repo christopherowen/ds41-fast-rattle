@@ -123,20 +123,15 @@ impl Summer {
             return unsafe { add_range(sum, 0, sum.count) };
         }
         let shared = &*self.shared;
-        // Whole cache lines, so that no two threads write to the same one.
-        let shift = sum.to as usize / 2 % LINE;
-        let cut = |i: usize| {
-            ((shift + sum.count * i / (HELPERS + 1) + LINE / 2) / LINE * LINE).saturating_sub(shift).min(sum.count)
-        };
+        let cuts = cuts(sum.to as usize / 2 % LINE, sum.count);
         for (place, part) in shared.parts.iter().zip(sum.parts) {
             place.store(part as usize, Relaxed);
         }
         shared.to.store(sum.to as usize, Relaxed);
         shared.count.store(sum.count, Relaxed);
-        for i in 1..=HELPERS {
-            shared.cuts[i].store(cut(i), Relaxed);
+        for (place, cut) in shared.cuts.iter().zip(cuts) {
+            place.store(cut, Relaxed);
         }
-        shared.cuts[HELPERS + 1].store(sum.count, Relaxed);
         let round = shared.round.0.load(Relaxed) + 1;
         // Either this sees that a helper sleeps, or the helper sees the new round before it does. That needs one order
         // of both.
@@ -146,7 +141,7 @@ impl Summer {
             shared.wake.notify_all();
         }
         // SAFETY: the caller promises it, and the helpers write to other parts of the sums.
-        unsafe { add_range(sum, 0, cut(1)) };
+        unsafe { add_range(sum, 0, cuts[1]) };
         for done in &shared.done {
             // Nothing of the sum may be used by a helper once this returns, so there is no way out of here but the end.
             while done.0.load(Acquire) != round {
@@ -204,9 +199,31 @@ fn help(shared: &Shared, i: usize) {
     }
 }
 
+/// Where each thread's part of a sum begins, and where the last one ends. The first sum lies `shift` numbers behind the
+/// start of a cache line. No two threads write to the same line.
+fn cuts(shift: usize, count: usize) -> [usize; HELPERS + 2] {
+    std::array::from_fn(|i| match i {
+        0 => 0,
+        _ if i > HELPERS => count,
+        _ => ((shift + count * i / (HELPERS + 1) + LINE / 2) / LINE * LINE).saturating_sub(shift).min(count),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nobody_shares_a_cache_line() {
+        for (shift, count) in
+            (0..LINE).flat_map(|shift| (SHARED_OUT..SHARED_OUT + 200).map(move |count| (shift, count)))
+        {
+            let cuts = cuts(shift, count);
+            assert!(cuts[0] == 0 && cuts[HELPERS + 1] == count);
+            assert!(cuts.is_sorted_by(|a, b| b - a.min(b) > count / 5));
+            assert!(cuts[1..=HELPERS].iter().all(|cut| (shift + cut).is_multiple_of(LINE)));
+        }
+    }
 
     fn numbers(seed: u64, count: usize) -> Vec<f32> {
         let mut state = seed;
