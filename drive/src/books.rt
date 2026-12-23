@@ -1,7 +1,7 @@
 //! What the engine keeps beside the slots and their texts: who waits, whom nobody wants any more, what the mover has to do
 //! before the next pass, and what the requests got.
 
-ghost { from Rattle.drive.specs use CanRun };
+ghost { from Rattle.drive.specs use Blamed, CanRun };
 ghost { from Rattle.orders.specs use tokens_fit };
 ghost { from native.List use length };
 
@@ -54,6 +54,8 @@ pub struct Books {
     pub news: Vec<News>,
     /// The next request's number. No two have the same.
     pub next_id: u64,
+    /// The slots that have entries in common with the checkpoint which the first request that waits gets its token from.
+    pub family: u64,
     ghost sizes: { length pasts.slots ≡ settings.slots },
     ghost limited: { length limits ≡ settings.slots },
     ghost bounded: { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) },
@@ -83,6 +85,7 @@ impl Books {
             orders: Vec::new(),
             news: Vec::new(),
             next_id: 0,
+            family: 0,
         }
     }
 
@@ -127,6 +130,7 @@ impl Books {
         while let Some(id) = self.unwanted.pop() {
             self.end_one(stepper, id);
         }
+        self.tidy(stepper, &[]);
         let (count, mut slot) = (stepper.engine().memory().count(), 0);
         while slot < count {
             if stepper.has_waited(slot) {
@@ -182,8 +186,8 @@ impl Books {
         self.news.push(News { id, tokens: Vec::new(), end: Some(End::Cancelled) });
     }
 
-    /// The requests in these slots have ended, in this order. Parked slots that are too many now are emptied, and the
-    /// mover forgets what nobody can use any more.
+    /// The requests in these slots have ended, in this order. Parked slots that nobody may use after a fault are emptied,
+    /// and those that are too many now. Then the mover forgets what nobody can use any more.
     #[total]
     fn tidy(&mut self, stepper: &mut Stepper, ended: &[u32])
         ensures left { self.new.unwanted ≡ self.old.unwanted }
@@ -191,6 +195,10 @@ impl Books {
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
     {
+        let bad = self.pasts.spoiled(stepper.engine());
+        for &slot in bad.as_slice() {
+            stepper.evict(slot);
+        }
         for &slot in ended {
             let gone = self.pasts.crowd(stepper.engine(), slot, self.settings.parked);
             for &one in gone.as_slice() {
@@ -246,6 +254,7 @@ impl Books {
             if let None = one.first {
                 if let Some(whole) = self.pasts.whole(stepper.engine(), one.request.prompt.as_slice(), salt, self.limits.as_slice()) {
                     let (mut orders, slot) = (whole.orders, whole.slot);
+                    self.family = whole.family;
                     let mut slots = Vec::new();
                     slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
                     self.orders.append(&mut orders);
@@ -294,6 +303,9 @@ impl Books {
         let (id, end) = (one.id, end_of(step.reason));
         self.news.push(News { id, tokens: step.tokens, end });
         if let Some(_) = end {
+            if let None = token {
+                self.pasts.fault(self.family);
+            }
             self.waiting.remove(0);
         } else {
             self.waiting[0].first = token;
@@ -312,6 +324,25 @@ impl Books {
         let stage = stage.run(asked.len(), &work)?;
         let words = self.others.tell(&work)?;
         Some((stage, Order::Run { as_many, asked, work: words }))
+    }
+
+    /// Some of these requests needed numbers that weren't any. Nobody gets anything any more from a slot that has entries in
+    /// common with theirs.
+    #[total]
+    fn blame(&mut self, parts: &[Part], answers: &[Answer])
+        ensures same { self.new.settings ≡ self.old.settings }
+        ensures limits { self.new.limits ≡ self.old.limits }
+        ensures slots { self.new.pasts.slots ≡ self.old.pasts.slots }
+        ensures bad { Blamed (length parts.now) parts.now answers.now self.new.pasts.origins.slots }
+    {
+        let mut at = 0;
+        while at < parts.len() && at < answers.len() {
+            if let Some(Reason::Fault) = answers[at].reason {
+                let family = self.pasts.family(parts[at].slot);
+                self.pasts.fault(family);
+            }
+            at += 1;
+        }
     }
 
     /// All passes of a turn have run. Its requests get their tokens, and those that have all of them go. If a row has no
@@ -335,6 +366,7 @@ impl Books {
         }
         let mut orders = self.pasts.ran(stepper.engine(), parts.as_slice(), alone.as_slice());
         self.orders.append(&mut orders);
+        self.blame(parts.as_slice(), answers.as_slice());
         let ended = ended_in(parts.as_slice(), answers.as_slice());
         if ended.len() > 0 {
             self.tidy(&mut stepper, ended.as_slice());
