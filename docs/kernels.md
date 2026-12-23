@@ -15,6 +15,9 @@ kernels of ds41-fast that belong to it, and what became of each. Paths in it are
 3. **The same order.** Atomics, acquires, releases and fences are at least as strong as in the C++, and of the same scope. The
    test compares them. `.sys` is what the CPU and the network card see. A read-modify-write of system scope needs `ptx_asm!`,
    since cuda-oxide drops the scope: look for `atom.global.sys` in your PTX.
+   A kernel that is launched early waits for the one before (`wait_for_the_kernel_before`) where the C++ does, and touches
+   nothing before that which the C++ only touches after. With `verify` it needs a kernel of its own, since Lean takes no
+   kernel that waits only sometimes.
 4. **Checked accesses.** `launch_contract` states the block and how the buffers' lengths relate, so that the host checks
    every launch, and an index past the end stops the kernel. No launch is `unsafe`.
 5. **Proved where Lean can follow.** With `verify`, Lean proves the accesses and the barriers, and the checks go away.

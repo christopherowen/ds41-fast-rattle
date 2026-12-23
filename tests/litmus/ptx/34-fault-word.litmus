@@ -1,0 +1,7 @@
+PTX 34_fault_word
+"a kernel and the CPU both add a fault to one word: neither is lost"
+{ w=0; P0:r0=9; P1:r0=9; }
+ P0@cta 0,gpu 0                | P1@cta 9,gpu 9                ;
+ atom.relaxed.sys.add r0, w, 1 | atom.relaxed.sys.add r0, w, 1 ;
+exists
+(P0:r0 == 0 /\ P1:r0 == 0)

@@ -237,12 +237,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ds41-common"
+version = "0.1.0"
+dependencies = [
+ "cuda-core",
+ "cuda-device",
+]
+
+[[package]]
 name = "ds41-core"
 version = "0.1.0"
 dependencies = [
  "cuda-core",
  "cuda-device",
  "cuda-host",
+ "ds41-common",
 ]
 
 [[package]]

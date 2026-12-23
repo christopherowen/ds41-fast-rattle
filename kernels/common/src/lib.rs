@@ -2,6 +2,7 @@
 #![no_std]
 
 use cuda_core::DeviceCopy;
+use cuda_device::grid::dependency;
 
 /// A row of the model.
 pub const HIDDEN: usize = 5120;
@@ -20,6 +21,23 @@ pub const NOTHING: Quad = Quad(0, 0, 0, 0);
 #[inline(always)]
 pub fn inverse(scale: u32) -> f32 {
     f32::from_bits((if scale >= 254 { 1 } else { 254 - scale }) << 23)
+}
+
+/// For a kernel that is launched while the one before still runs: waits until that has ended and all that it wrote can be
+/// seen. A function that is safe to call, for kernels with `verify`, which allow no `unsafe`.
+#[inline(always)]
+pub fn wait_for_the_kernel_before() {
+    // SAFETY: it touches no memory, and returns at once if nothing is left to wait for.
+    unsafe { dependency::wait() }
+}
+
+/// Lets the next kernel start, if it was launched that way, although this one still runs. Lean doesn't see that the next one
+/// has to call `wait_for_the_kernel_before` before it reads what this one writes. `tests/ptx` checks that each port does so
+/// where the C++ does.
+#[inline(always)]
+pub fn let_the_next_kernel_start() {
+    // SAFETY: it touches no memory. For the next kernel see above.
+    unsafe { dependency::trigger_dependents() }
 }
 
 /// Writes an element of a `DisjointSlice` for a kernel that Lean doesn't follow. An index past the end stops the kernel,
