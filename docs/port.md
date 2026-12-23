@@ -64,7 +64,7 @@ Not in it yet:
 - Four Sparks in a ring of cables, without a switch. ds41-fast can use them if it is built with the library `sparknet`
   and gets `DS41_SPARKNET_MAP`, which is off by default. The port has only what goes through a switch: `mover-ring` calls
   the verbs itself, and expects that each rank reaches every other one. Until that is added, it can't run on such a ring.
-- The other ranks. `links` brings a message to them, but nothing calls it from the step loop yet.
+  A first start needs it, since the four Sparks that are there for that are cabled so.
 
 ## Where it differs from the C++ on purpose
 
