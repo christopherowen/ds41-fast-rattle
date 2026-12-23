@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.ranks.crate.given as given
+from Rattle.ranks.specs.Follow use Goes
+from Rattle.ranks.specs.Guide use Leads
+from Prim.Native.Nat use ◌+◌, ◌<◌
+from native.List use length
+from std.List use []
+from std.Path use ◌≡◌
+
+abbrev pub follow-run {𝓁} : given.follow-run-given {𝓁, _}
+follow-run = record {
+  loop-links = λ now.
+    (now.links.old.rank ≡ now.args.links.old.rank)
+      × Goes now.args.pipes.orders now.args.follower.old now.follower.old now.io.old now.io.now [];
+}
+
+abbrev pub guide-impl-Guide-hears {𝓁} : given.guide-impl-Guide-hears-given {𝓁, _}
+guide-impl-Guide-hears = record {
+  loop-rank = λ now.
+    (now.self.old.pipes ≡ now.args.self.old.pipes) × (now.self.old.links.ranks ≡ now.args.self.old.links.ranks)
+      × Leads now.args.self.old.pipes.orders now.args.self.old.root now.self.old.root now.io.old now.io.now [];
+}
+
+abbrev pub guide-impl-Guide-interests {𝓁} : given.guide-impl-Guide-interests-given {𝓁, _}
+guide-impl-Guide-interests = record {
+  loop-file = λ now.
+    (0 < length now.those) × (length now.those + length now.file-iterator ≡ length now.self.now.links.sockets + 1);
+}

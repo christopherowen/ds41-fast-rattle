@@ -59,10 +59,11 @@ Not in it yet:
   same. `plan` makes the groups of the prompts.
 - Values of tool parameters that aren't text. `answers` leaves them to a trait, `Tidy`, which the package that reads JSON
   has to give. The calls of custom tools in `/v1/responses` need that reader too, so they are left.
-- The other ranks. `links` brings a message to them, but nothing calls it from the step loop yet.
 - Images. `images` plans their patches, `gallery` says which features are kept and which rows can be used again, and the
   program `pictures` makes the numbers that the model reads. Nothing calls them yet.
-- How a message gets to the other ranks. `wire` has the formats and the order, and the sockets are left.
+- Four Sparks in a ring of cables, without a switch. ds41-fast can use them if it is built with the library `sparknet`
+  and gets `DS41_SPARKNET_MAP`, which is off by default. The port has only what goes through a switch: `mover-ring` calls
+  the verbs itself, and expects that each rank reaches every other one. Until that is added, it can't run on such a ring.
 
 ## Where it differs from the C++ on purpose
 
