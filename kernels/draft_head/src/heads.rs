@@ -8,7 +8,7 @@
 //! The paths and lines are those of include/ds41_dspark_int8_head.cuh of ds41-fast, at the commit in upstreams.json.
 
 use crate::hint;
-use crate::values::{adapt, from_int8};
+use crate::values::{adapt, from_int8, spread, sum_of_warp};
 use cuda_core::DeviceCopy;
 use cuda_device::bf16x2::{mul_bf16x2, sub_bf16x2};
 use cuda_device::{
@@ -68,13 +68,6 @@ fn decode5(tile: &Draft5, lane: usize) -> [u32; 4] {
     [expand(a, 0), expand(b, 1), expand(a >> 4, 2), expand(b >> 4, 3)]
 }
 
-/// `spread`: gives each of four nibbles a byte.
-#[inline(always)]
-fn spread(x: u32) -> u32 {
-    let x = (x | x << 8) & 0x00FF_00FF;
-    (x | x << 4) & 0x0F0F_0F0F
-}
-
 /// `decode_lane<7>` (include/ds41_dspark_packed_head.hpp:177): a lane's sixteen values as int8. `low` has six bits of
 /// each, `seventh` the next one, and the top one is the same as that but where the tile says so.
 #[inline(always)]
@@ -97,16 +90,6 @@ fn decode7(tile: Tile, at: usize, low: &[u32], seventh: &[u16], patches: &[u16],
         restore(c & 0x3F3F_3F3F, 2),
         restore(d, 3),
     ]
-}
-
-/// Adds a warp's values up in its first lane.
-#[inline(always)]
-fn sum_of_warp(value: f32) -> f32 {
-    let value = value + warp::shuffle_down_f32(value, 16);
-    let value = value + warp::shuffle_down_f32(value, 8);
-    let value = value + warp::shuffle_down_f32(value, 4);
-    let value = value + warp::shuffle_down_f32(value, 2);
-    value + warp::shuffle_down_f32(value, 1)
 }
 
 /// Two int8 as bf16. 0x43 before the seven low bits of a byte is 128 more than those, and before the sign it is 128, or

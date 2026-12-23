@@ -52,20 +52,20 @@ include/ds41_dspark_int8_head.cuh dspark_reduce_top8_pack_kernel never 49 lines
 include/ds41_dspark_int8_head.cuh dspark_top2_final_pack_kernel never 31 lines
 include/ds41_dspark_int8_head.cuh dspark_top4_lse_final_pack_kernel never 38 lines
 include/ds41_dspark_int8_head.cuh pb_cert_packed7_kernel never 60 lines
-include/ds41_dspark_svd_head.cuh dspark_svd_project_gemv_kernel todo 50 lines
-include/ds41_dspark_svd_head.cuh dspark_svd_project_mma_kernel todo 182 lines
-include/ds41_dspark_svd_head.cuh dspark_svd_quantize_z_kernel todo 28 lines
-include/ds41_dspark_svd_head.cuh dspark_svd_rescore_bf16_inplace_kernel todo 39 lines
-include/ds41_dspark_svd_head.cuh dspark_svd_rescore_bf16_union_kernel todo 87 lines
-include/ds41_dspark_svd_head.cuh dspark_svd_rescore_int8_inplace_kernel todo 41 lines
-include/ds41_dspark_svd_head.cuh dspark_svd_rescore_int8_union_kernel todo 110 lines
-include/ds41_dspark_svd_head.cuh dspark_svd_rescore_split_nibble_inplace_kernel todo 54 lines
-include/ds41_dspark_svd_head.cuh dspark_svd_rescore_split_nibble_union_kernel todo 117 lines
-include/ds41_dspark_svd_head.cuh dspark_svd_screen_dp4a_kernel todo 79 lines
-include/ds41_dspark_svd_head.cuh dspark_svd_screen_int8_mma_kernel todo 150 lines
-include/ds41_dspark_svd_head.cuh dspark_svd_strided_topk_kernel todo 85 lines
-include/ds41_dspark_svd_head.cuh dspark_svd_union_init_kernel todo 6 lines
-include/ds41_dspark_svd_head.cuh dspark_svd_union_scatter_kernel todo 10 lines
+include/ds41_dspark_svd_head.cuh dspark_svd_project_gemv_kernel ported svd::factor1, 4, 5, 7 and 8 off DS41_DSPARK_SVD_HEAD
+include/ds41_dspark_svd_head.cuh dspark_svd_project_mma_kernel ported svd::factor_tiles16, 32 and 64 off DS41_DSPARK_SVD_HEAD
+include/ds41_dspark_svd_head.cuh dspark_svd_quantize_z_kernel ported svd::shorten_state off DS41_DSPARK_SVD_HEAD
+include/ds41_dspark_svd_head.cuh dspark_svd_rescore_bf16_inplace_kernel ported svd::rescore_bf16 off DS41_DSPARK_SVD_HEAD
+include/ds41_dspark_svd_head.cuh dspark_svd_rescore_bf16_union_kernel ported svd::rescore_bf16_once off DS41_DSPARK_SVD_HEAD
+include/ds41_dspark_svd_head.cuh dspark_svd_rescore_int8_inplace_kernel ported svd::rescore_int8 off DS41_DSPARK_SVD_HEAD
+include/ds41_dspark_svd_head.cuh dspark_svd_rescore_int8_union_kernel ported svd::rescore_int8_once off DS41_DSPARK_SVD_HEAD
+include/ds41_dspark_svd_head.cuh dspark_svd_rescore_split_nibble_inplace_kernel ported svd::rescore_split off DS41_DSPARK_SVD_HEAD
+include/ds41_dspark_svd_head.cuh dspark_svd_rescore_split_nibble_union_kernel ported svd::rescore_split_once off DS41_DSPARK_SVD_HEAD
+include/ds41_dspark_svd_head.cuh dspark_svd_screen_dp4a_kernel ported svd::screen1, 4, 5, 7 and 8 off DS41_DSPARK_SVD_HEAD
+include/ds41_dspark_svd_head.cuh dspark_svd_screen_int8_mma_kernel ported svd::screen_tiles16, 32, 48, 64, 80, 96 and 128 off DS41_DSPARK_SVD_HEAD
+include/ds41_dspark_svd_head.cuh dspark_svd_strided_topk_kernel ported svd::best_of_share2, 4, 8 and 16 off DS41_DSPARK_SVD_HEAD
+include/ds41_dspark_svd_head.cuh dspark_svd_union_init_kernel ported svd::forget_lists off DS41_DSPARK_SVD_HEAD
+include/ds41_dspark_svd_head.cuh dspark_svd_union_scatter_kernel ported svd::join_lists off DS41_DSPARK_SVD_HEAD
 include/ds41_hfd_fastweights_cuda.cuh rt_hfd_add_logits_batched_kernel ported learned::recall16 (rank 16), learned::recall32 (32)
 include/ds41_hfd_fastweights_cuda.cuh rt_hfd_add_logits_kernel never
 include/ds41_hfd_fastweights_cuda.cuh rt_hfd_compute_keys_kernel never

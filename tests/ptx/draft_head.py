@@ -430,6 +430,96 @@ def _(rng, ranks=4, each=60, depths=3, base_scale=1.1, scale=1.3, mailed=True, p
         Call('choose_listed', 1, 256, [Slice('listed', ranks * depths * each), Slice('previous'), Slice('embedding'), Slice('out', depths), At('mail', 64), 512, At('mail', 16), int(mailed), ranks, depths, each, base_scale, scale])
 
 
+# ---------------------------------------------------------------- svd.rs
+def halves(rng, shape): return floats(rng, shape, -9, -4).astype(np.float16)
+def states(rng, m, rank): return dict(z=rng.integers(-127, 128, (m, rank)).astype(np.int8), z_scales=np.abs(floats(rng, m, -7, -4, 0)))
+
+
+for rows, exact in ((1, True), (4, False), (5, True), (7, True), (8, False)):
+    @test(f'factor{rows}', cases=[dict()] + [dict(m=rows - 1)] * (not exact), flips=12)
+    def _(rng, rows=rows, exact=exact, m=None, rank=7):
+        m = m or rows; b = dict(x=bf16(rng, (m, 5120), -6, 2), vt=halves(rng, (rank, 5120)), z=junk(rng, (m, rank), np.float32))
+        return b, Call(f'dspark_svd_project_gemv_kernel<{rows}, {str(exact).lower()}>', 4, (32, 2), ['x', 'vt', 'z', m, rank, 5120]), Call(f'factor{rows}', (4, 1), (32, 2), [Slice(k) for k in b] + [m, rank])
+
+    @test(f'screen{rows}', cases=[dict(), dict(rank=352)] + [dict(m=rows - 1)] * (not exact), flips=12)
+    def _(rng, rows=rows, exact=exact, m=None, rank=256, n=28):
+        m = m or rows; b = states(rng, m, rank) | dict(u=rng.integers(-127, 128, (n, rank)).astype(np.int8), scales=np.abs(floats(rng, n, -9, -6, 0)), y=junk(rng, (m, n), np.float32))
+        return b, Call(f'dspark_svd_screen_dp4a_kernel<{rows}, {str(exact).lower()}>', 2, (32, 4), [*b, m, n, rank]), Call(f'screen{rows}', (2, 1), (32, 4), [Slice(k) for k in b] + [m, n, rank])
+
+for rows, up, across in ((16, 1, 4), (32, 2, 4), (64, 4, 2)):
+    @test(f'factor_tiles{rows}', flips=12)
+    def _(rng, rows=rows, up=up, across=across, rank=43):
+        m = rows - 5 if rows < 64 else 77; grid = (2, 1 + (m > rows)); block = up * across * 32
+        b = dict(x=bf16(rng, (m, 5120), -6, 2), vt=halves(rng, (rank, 5120)), z=junk(rng, (m, rank), np.float32)); b['x'][0, 7:11] = 0x7F80, 0xFF80, 0x4B00, 0xCB00
+        return b, Call(f'dspark_svd_project_mma_kernel<{rows}, 32, {up}, {across}>', grid, block, [*b, m, rank, 5120]), \
+            Call(f'factor_tiles{rows}', grid, block, [Slice('x'), Slice('x', 0), Slice('vt'), Slice('x', 0), Slice('z'), m, rank, 640])
+
+for rows, columns, up, across in ((16, 64, 1, 8), (32, 64, 2, 4), (48, 64, 3, 4), (64, 64, 4, 2), (80, 32, 5, 2), (96, 64, 6, 2), (128, 64, 4, 2)):
+    @test(f'screen_tiles{rows}', cases=[dict(), dict(rank=352), dict(rank=96)], flips=12)
+    def _(rng, rows=rows, columns=columns, up=up, across=across, rank=256):
+        m, n = rows - 5 if rows < 128 else 150, columns + 13; grid = (2, 1 + (m > rows)); block = up * across * 32
+        b = states(rng, m, rank) | dict(u=rng.integers(-127, 128, (n, rank)).astype(np.int8), scales=np.abs(floats(rng, n, -9, -6, 0)), y=junk(rng, (m, n), np.float32))
+        return b, Call(f'dspark_svd_screen_int8_mma_kernel<{rows}, {columns}, {up}, {across}>', grid, block, [*b, m, n, rank]), Call(f'screen_tiles{rows}', grid, block, [Slice(k) for k in b] + [m, n, rank // 16])
+
+
+@test('shorten_state', cases=[dict(), dict(rank=704)])
+def _(rng, m=4, rank=256):
+    b = dict(z=floats(rng, (m, rank), -3, 3), out=junk(rng, (m, rank), np.int8), scales=junk(rng, m, np.float32)); b['z'][0, 3:6] = np.nan, np.inf, -np.inf; b['z'][1] = 0; b['z'][2, 9] = 1e30
+    return b, Call('dspark_svd_quantize_z_kernel<0>', m, 256, [*b, m, rank]), Call('shorten_state', m, 256, [Slice(k) for k in b] + [m, rank])
+
+
+for each in (2, 4, 8, 16):
+    @test(f'best_of_share{each}', flips=12)
+    def _(rng, each=each, m=2, n=20000):
+        logits = floats(rng, (m, n), -3, 4); logits[0] = np.round(logits[0]); logits[:, 5:8] = np.nan, np.inf, -np.inf; logits[1, 64:96] = np.nan; logits[1, 1088:1120] = logits[1, 2112:2144] = logits[1, 3136:3168] = logits[1, 4160:4192] = -np.inf
+        for k in range(5184, n, 1024): logits[1, k:k + 32] = np.nan
+        logits[1, 70] = 2.5
+        b = dict(logits=logits, out=junk(rng, (m, 32 * each), np.int32))
+        return b, Call(f'dspark_svd_strided_topk_kernel<{each}>', (32, m), 128, [*b, m, n, 32]), Call(f'best_of_share{each}', (32, m), 128, [Slice(k) for k in b] + [m, n])
+
+
+def exact(rng, form, n):
+    """The head's own matrix in one of its forms, with the rows' scales if it has any."""
+    if form == 'bf16': return dict(w=bf16(rng, (n, 5120), -9, -4))
+    planes = dict(w=matrix(rng, n)) if form == 'whole' else dict(w=junk(rng, (n, 2560), np.uint8), low=junk(rng, (n, 2560), np.uint8))
+    return planes | dict(scales=np.abs(floats(rng, n, -12, -6, 0)))
+
+
+for form, cpp, rust in (('whole', 'int8', 'int8'), ('split', 'split_nibble', 'split'), ('bf16', 'bf16', 'bf16')):
+    rest = dict(whole=['w', 'scales'], split=['w', 'low', 'scales'], bf16=['w'])[form]
+    slices = [Slice(k) if k in rest else Slice('x', 0) for k in ('w', 'low', 'scales')]
+
+    @test(f'rescore_{rust}', flips=12)
+    def _(rng, form=form, cpp=cpp, rust=rust, rest=rest, slices=slices, m=2, n=20, each=8):
+        listed = np.stack([rng.permutation(n)[:each] for _ in range(m)]).astype(np.int32); listed[0, 3] = -1; listed[1, 5] = n
+        b = exact(rng, form, n) | dict(x=bf16(rng, (m, 5120), -6, 2), listed=listed, y=junk(rng, (m, n), np.float32))
+        return b, Call(f'dspark_svd_rescore_{cpp}_inplace_kernel<0>', (2, m), (32, 4), ['x', 'listed', *rest, 'y', m, n, 5120, each]), \
+            Call(f'rescore_{rust}', (2, m), (32, 4), [Slice('x'), Slice('listed'), *slices, Slice('y'), m, n, each])
+
+    @test(f'rescore_{rust}_once', cases=[dict(turns=1), dict(turns=2)], flips=12)
+    def _(rng, turns, form=form, cpp=cpp, rust=rust, rest=rest, slices=slices, m=11, n=18, each=64):
+        heads = np.full(n, -1, np.int32); after = np.full(m * each, -1, np.int32); wanted = dict(enumerate([11, 1, 2, 3, 4, 5, 9, 0, 0, 6, 8, 1, 0, 7, 10, 1, 1, 2]))
+        for token, count in wanted.items():
+            for draft in rng.permutation(m)[:count]: at = draft * each + token; after[at] = heads[token]; heads[token] = at
+        b = exact(rng, form, n) | dict(x=bf16(rng, (m, 5120), -6, 2), heads=heads, next=after, y=junk(rng, (m, n), np.float32))
+        return b, Call(f'dspark_svd_rescore_{cpp}_union_kernel<0>', (2, turns), (32, 4), ['x', 'heads', 'next', *rest, 'y', m, n, 5120, each, 6]), \
+            Call(f'rescore_{rust}_once', (2, turns), (32, 4), [Slice('x'), Slice('heads'), Slice('next'), *slices, Slice('y'), m, n, 6])
+
+
+@test('forget_lists')
+def _(rng, n=3000):
+    return dict(heads=junk(rng, n, np.int32)), Call('dspark_svd_union_init_kernel<0>', 5, 256, ['heads', n]), Call('forget_lists', 5, 256, [Slice('heads', n)])
+
+
+# The order of a token's places depends on the threads' timing. So a kernel that doesn't mind it reads the lists.
+@test('join_lists')
+def _(rng, n=100, m=9, each=64):
+    listed = np.stack([rng.permutation(n)[:each] for _ in range(m)]).astype(np.int32); listed[3, 5:20] = -1; listed[7, 9:14] = n
+    b = dict(listed=listed, heads=np.full(n, -1, np.int32), x=bf16(rng, (m, 5120), -6, 2), w=bf16(rng, (n, 5120), -9, -4), y=junk(rng, (m, n), np.float32)); grid = -(-m * each // 256)
+    return b, [Call('dspark_svd_union_scatter_kernel<0>', grid, 256, ['listed', 'heads', m * each, n]), Call('dspark_svd_rescore_bf16_union_kernel<0>', (25, 1), (32, 4), ['x', 'heads', 'listed', 'w', 'y', m, n, 5120, each, 6])], \
+        [Call('join_lists', grid, 256, [Slice('listed', m * each), Slice('heads')]), Call('rescore_bf16_once', (25, 1), (32, 4), [Slice('x'), Slice('heads'), Slice('listed'), Slice('w'), Slice('x', 0), Slice('x', 0), Slice('y'), m, n, 6])], ('listed', 'heads')
+
+
 # ---------------------------------------------------------------- gather_once.rs
 def keys(values, tokens):
     """`key` of ds41_dspark_gumbel_1ag.hpp."""

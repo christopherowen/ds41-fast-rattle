@@ -1,7 +1,7 @@
 //! The matrices' numbers as f32, and the adapter.
 
 use crate::hint;
-use cuda_device::{convert, ptx_asm};
+use cuda_device::{convert, ptx_asm, warp};
 
 #[inline(always)]
 pub fn finite(value: f32) -> bool {
@@ -81,6 +81,23 @@ pub fn times_less(a: f32, b: f32, c: f32) -> f32 {
         )
     };
     it
+}
+
+/// `spread`: gives each of four nibbles a byte.
+#[inline(always)]
+pub fn spread(x: u32) -> u32 {
+    let x = (x | x << 8) & 0x00FF_00FF;
+    (x | x << 4) & 0x0F0F_0F0F
+}
+
+/// Adds a warp's values up in its first lane.
+#[inline(always)]
+pub fn sum_of_warp(value: f32) -> f32 {
+    let value = value + warp::shuffle_down_f32(value, 16);
+    let value = value + warp::shuffle_down_f32(value, 8);
+    let value = value + warp::shuffle_down_f32(value, 4);
+    let value = value + warp::shuffle_down_f32(value, 2);
+    value + warp::shuffle_down_f32(value, 1)
 }
 
 /// Adds eight products to a sum, from the first to the last.

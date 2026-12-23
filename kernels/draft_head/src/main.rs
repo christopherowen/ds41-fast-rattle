@@ -7,6 +7,7 @@ mod calibrate;
 #[allow(dead_code)]
 mod candidates;
 mod choose;
+#[allow(dead_code)]
 mod heads;
 mod gather_once;
 #[allow(dead_code)]
@@ -16,6 +17,7 @@ mod markov;
 mod noise;
 mod refiner;
 mod shortlist;
+mod svd;
 #[allow(dead_code)]
 mod values;
 mod weights;
