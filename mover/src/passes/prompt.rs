@@ -30,7 +30,10 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         ([part], [asked]) => Some((asked.prompt as usize).saturating_sub(part.from as usize + part.len())),
         _ => None,
     };
-    let halves = plan::plan(work.kind()?, rows, after)?;
+    let mut halves = plan::plan(work.kind()?, rows, after)?;
+    if all.pass.images().is_some() {
+        plan::in_one_batch(&mut halves);
+    }
     let Loaded { gpu, weights, slots, pass, layers, engram, .. } = &mut *all;
     let (on, rank) = (gpu.on(), weights.rank);
     let (from, to) = (work.from as usize, work.to as usize);
