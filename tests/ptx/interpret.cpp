@@ -176,6 +176,7 @@ struct Param { string name; u64 at, size, align; bool ptr; u64 ptr_align; };
 struct Program {
     string name; vector<Param> params; u64 param_bytes = 0; vector<Ins> code; int slots = SPECIALS; vector<std::pair<int, u64>> constants;
     std::unordered_map<u64, int> pool; u64 local_bytes = 0, shared_bytes = 0; int reqntid[3] = {0, 0, 0};
+    std::map<string, u64> shared_at;
 };
 
 constexpr u64 TAG_SHARED = 1ull << 56, TAG_LOCAL = 2ull << 56, TAG_PARAM = 3ull << 56, TAG_MASK = 0xFFull << 56;
@@ -197,7 +198,7 @@ static vector<string_view> split(string_view s, char c) {
 static bool word(char c) { return isalnum((unsigned char)c) || c == '_' || c == '$' || c == '%'; }
 
 struct Module {
-    string text; std::unordered_map<string, size_t> entries, funcs; std::map<string, Var> vars; vector<string> names, pretty;
+    string text; std::unordered_map<string, size_t> entries, funcs; std::map<string, Var> vars; vector<string> names, pretty; std::map<std::pair<string, string>, u64> better;
     std::unordered_map<string, std::pair<size_t, size_t>> spans; size_t head = string::npos;  // where each kernel, function and variable is in the text, and where the first one starts
     std::map<string, std::unique_ptr<Program>> programs; std::mutex lock;
 
@@ -357,13 +358,14 @@ struct Compiler {
         auto it = m.vars.find(n); return it == m.vars.end() ? nullptr : &it->second;
     }
     // Where a variable is. Those of the module get their place in shared memory when a kernel first names them.
-    std::map<string, u64> shared_at;
     u64 place(const string& name, const Var& v) {
         if (v.sp == LOCAL) return v.at;
         if (v.sp != SHARED) return u64(reinterpret_cast<uintptr_t>(v.init.data()));
-        auto it = shared_at.find(name); if (it != shared_at.end()) return it->second;
-        if (v.open) return shared_at[name] = ~0ull;  // after all others, see finish
-        u64 at = (p.shared_bytes + v.align - 1) / v.align * v.align; p.shared_bytes = at + v.size; return shared_at[name] = at;
+        auto it = p.shared_at.find(name); if (it != p.shared_at.end()) return it->second;
+        if (v.open) return p.shared_at[name] = ~0ull;  // after all others, see finish
+        u64 align = v.align;
+        for (auto& [of, n] : m.better) if (of.first == p.name && name.ends_with(of.second)) align = std::max(align, n);
+        u64 at = (p.shared_bytes + align - 1) / align * align; p.shared_bytes = at + v.size; return p.shared_at[name] = at;
     }
     vector<int> open_uses;  // constants that wait for the place of dynamic shared memory
     int symbol(string_view s, T* type = nullptr) {
@@ -936,9 +938,16 @@ void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
     if (!trace || (i.t != F32 && i.t != F64) || !(sum || (i.op == O_FMA && i.rnd == RN && !i.sat))) return act(b, w, i, m);
     vector<u64> in(i.s.size() * 32); for (size_t k = 0; k < i.s.size(); ++k) memcpy(&in[k * 32], S(k), 256);  // the result may take the place of one
     act(b, w, i, m);
-    auto look = [&](const u64* x, const u64* y, u8 minus, const u64* z, bool less, bool ask) { i.t == F32 ? compare_sum<float>(i, m, x, y, minus, z, less, D(0), ask) : compare_sum<double>(i, m, x, y, minus, z, less, D(0), ask); };
-    if (!sum) return look(&in[0], &in[32], 0, &in[64], false, false);
-    for (int k = 0; k < 2; ++k) if (i.ways[k].keep >= 0) { const u64* x = &w.r[size_t(i.ways[k].keep) * 32]; look(x, x + 32, i.ways[k].sign, &in[(1 - k) * 32], k == 0 && i.op == O_SUB, i.ways[k].open && !i.ways[k].exact); }
+    u32 others = m; auto look = [&](u32 m, const u64* x, const u64* y, u8 minus, const u64* z, bool less, bool ask) { i.t == F32 ? compare_sum<float>(i, m, x, y, minus, z, less, D(0), ask) : compare_sum<double>(i, m, x, y, minus, z, less, D(0), ask); };
+    if (!sum) return look(m, &in[0], &in[32], 0, &in[64], false, false);
+    auto kept = [&](int k) { return i.ways[k].keep < 0 ? nullptr : &w.r[size_t(i.ways[k].keep) * 32]; };
+    if (const u64 *x = kept(0), *y = kept(1); x && y && fuse == 3 && i.way > 0) {
+        // Where both products have the same factors, one sum looks like the other, but has the other sign. Only the fused one counts.
+        auto size = [&](u64 v) { return v & ~(i.t == F32 ? 1ull << 31 : 1ull << 63); }; u32 same = 0;
+        for (int l = 0; l < 32; ++l) { u64 a = size(x[l]), b = size(x[l + 32]), c = size(y[l]), d = size(y[l + 32]); if ((a == c && b == d) || (a == d && b == c)) same |= 1u << l; }
+        others = m & ~same;
+    }
+    for (int k = 0; k < 2; ++k) if (const u64* x = kept(k)) look(k == i.way - 1 ? m : others, x, x + 32, i.ways[k].sign, &in[(1 - k) * 32], k == 0 && i.op == O_SUB, i.ways[k].open && !i.ways[k].exact);
 }
 void Run::act(Block& b, Warp& w, Ins& i, u32 m) {
     const T t = i.t; const int n = bytes_of(t); const u64 mk = mask_of(n); const bool sg = is_signed(t);
@@ -1194,6 +1203,13 @@ const char* px_params(void* m, const char* kernel) {
     catch (std::exception& e) { g_error = e.what(); return nullptr; }
 }
 int px_set(void* m, const char* var, const void* data, u64 n) { auto& v = static_cast<Module*>(m)->vars; int hit = 0; for (auto& [k, x] : v) if (k.find(var) != string::npos && x.sp != SHARED) { if (n > x.init.size()) { g_error = "too long"; return -1; } memcpy(x.init.data(), data, n); ++hit; } return hit; }
+// Places a kernel's own variable in shared memory whose name ends in `var` at a multiple of `n`, though it is declared for less.
+int px_align(void* m, const char* kernel, const char* var, u64 n) {
+    auto& M = *static_cast<Module*>(m); M.better[{kernel, var}] = n;
+    try { for (auto& [name, at] : M.program(kernel).shared_at) if (name.ends_with(var)) return at % n == 0; }
+    catch (std::exception& e) { g_error = e.what(); }
+    return 0;
+}
 // The next launch runs only these blocks of its grid. A kernel whose size is fixed takes too long otherwise.
 static vector<int> g_only;
 void px_only(const int* blocks, int n) { g_only.assign(blocks, blocks + n); }
