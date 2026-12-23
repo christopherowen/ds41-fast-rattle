@@ -5,6 +5,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc
 pub mod Bigs
+pub mod Digits
 pub mod Floats
 pub mod Goals
 pub mod Near

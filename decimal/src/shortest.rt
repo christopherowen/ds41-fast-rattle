@@ -1,0 +1,145 @@
+//! The fewest digits that mean a float.
+
+ghost { from Rattle.decimal.specs use AreScales, IsShortest, big, found, low_at, picked, short_of, size, step, within };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from std.Bool use cond, not };
+
+use crate::big::{at_most, plus, shifted, times, times_long};
+use crate::float::tens;
+use crate::nearest::{units_of, DOUBLE};
+use crate::Short;
+use std::vec::Vec;
+
+/// What is compared at a place. All of it is `10 ^ more` times too large, so that `unit` can stay as it is.
+#[total]
+#[derive(Drop)]
+pub struct Scales {
+    /// One digit at the place.
+    pub unit: Vec<u32>,
+    /// The float.
+    pub value: Vec<u32>,
+    /// The sum of the float and the one before.
+    pub before: Vec<u32>,
+    /// The sum of the float and the one after.
+    pub after: Vec<u32>,
+    pub place: u32,
+    pub more: u32,
+}
+
+/// The place above the first digit.
+#[total]
+fn first_scales(bits: u64) -> Scales
+    requires { 0 < bits × bits < 9218868437227405312 }
+    ensures scaled { AreScales bits result }
+    ensures place { 17 < result.place × result.place + result.more ≤ 750 × size bits < step result.place × step (result.place - 1) ≤ size bits }
+{
+    let mut one: Vec<u32> = Vec::new();
+    one.push(1);
+    let mut den = tens(one, 400);
+    let mut unit = shifted(&den, 1074);
+    let mut value = units_of(DOUBLE, bits, &den);
+    let mut place: u32 = 400;
+    while at_most(&unit, &value) {
+        unit = times(&unit, 10, 0);
+        place += 1;
+    }
+    let mut more: u32 = 0;
+    'down: loop {
+        let next = times(&value, 10, 0);
+        if at_most(&unit, &next) {
+            break;
+        }
+        value = next;
+        den = times(&den, 10, 0);
+        place -= 1;
+        more += 1;
+    }
+    let before = plus(&units_of(DOUBLE, bits - 1, &den), &value);
+    let after = plus(&value, &units_of(DOUBLE, bits + 1, &den));
+    Scales { unit, value, before, after, place, more }
+}
+
+/// One place further to the right.
+#[total]
+fn finer(scales: Scales) -> Scales
+    requires { 0 < scales.place × scales.more < 1000 }
+    ensures place { result.place ≡ scales.place - 1 × result.more ≡ scales.more + 1 }
+    ensures scaled { (bits : ℕ) → AreScales bits scales → AreScales bits result }
+{
+    let value = times(&scales.value, 10, 0);
+    let before = times(&scales.before, 10, 0);
+    let after = times(&scales.after, 10, 0);
+    Scales { unit: scales.unit, value, before, after, place: scales.place - 1, more: scales.more + 1 }
+}
+
+/// If twice a number reads as the float with these bits. In the middle of two floats it is the one with even bits.
+#[total]
+fn is_within(bits: u64, twice: &[u32], before: &[u32], after: &[u32]) -> bool
+    ensures { result ≡ within bits (big twice.now) (big before.now) (big after.now) }
+{
+    if bits % 2 == 1 {
+        !at_most(twice, before) && !at_most(after, twice)
+    } else {
+        at_most(before, twice) && at_most(twice, after)
+    }
+}
+
+/// `low` or the next one, or neither. `is_nearer` says that `low` is the nearer one of them.
+#[total]
+fn chosen(low: u64, is_below: bool, is_above: bool, is_nearer: bool) -> Option<u64>
+    requires { low < 10 ^ 18 }
+    ensures { result ≡ cond (is_below || is_above) (Some (cond (is_below && (not is_above || is_nearer)) low (low + 1))) None }
+{
+    if is_below && (!is_above || is_nearer) {
+        return Some(low);
+    }
+    if is_above { Some(low + 1) } else { None }
+}
+
+/// The digits at this place that read as the float, if there are any.
+#[total]
+fn digits_at(bits: u64, scales: &Scales, low: u64) -> Option<u64>
+    requires { AreScales bits scales.now × low ≡ low_at bits scales.now.place × low < 10 ^ 18 }
+    ensures { result ≡ cond (found bits scales.now.place) (Some (picked bits scales.now.place)) None }
+{
+    let below = times_long(&scales.unit, 2 * low);
+    let middle = plus(&below, &scales.unit);
+    let above = plus(&middle, &scales.unit);
+    let is_below = is_within(bits, &below, &scales.before, &scales.after);
+    let is_above = is_within(bits, &above, &scales.before, &scales.after);
+    let is_nearer = !at_most(&middle, &times(&scales.value, 2, 0));
+    chosen(low, is_below, is_above, is_nearer)
+}
+
+/// The digits at a place that aren't above the float, from those at the place before.
+#[total]
+fn low_from(bits: u64, scales: &Scales, before: u64) -> u64
+    requires { AreScales bits scales.now × before * step scales.now.place ≤ size bits × size bits < 10 ^ 18 * step scales.now.place }
+    ensures { result ≡ low_at bits scales.now.place }
+{
+    let mut low = before;
+    while at_most(&times_long(&scales.unit, low + 1), &scales.value) {
+        low += 1;
+    }
+    low
+}
+
+/// The shortest decimal number that reads as the `f64` with these bits, and the one nearest to it if there are several.
+///
+/// `{:e}` of the original writes the same digits. 17 of them are always enough.
+#[total]
+pub fn shortest(bits: u64) -> Short
+    requires { 0 < bits × bits < 9218868437227405312 }
+    ensures value { result ≡ short_of bits }
+    ensures fewest { IsShortest bits result }
+{
+    let mut scales = first_scales(bits);
+    let mut low = 0;
+    'place: loop {
+        if let Some(digits) = digits_at(bits, &scales, low) {
+            return Short { digits, place: scales.place };
+        }
+        scales = finer(scales);
+        low = low_from(bits, &scales, low * 10);
+    }
+}

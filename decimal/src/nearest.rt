@@ -23,7 +23,7 @@ pub const SINGLE: Format = Format { hidden: 8_388_608, low: 149, ones: 255 };
 
 /// What `bits` stand for, times `den`.
 #[total]
-fn units_of(format: Format, bits: u64, den: &[u32]) -> Vec<u32>
+pub fn units_of(format: Format, bits: u64, den: &[u32]) -> Vec<u32>
     requires { 0 < format.hidden × format.hidden ≤ 2 ^ 62 }
     ensures { big result ≡ units format.hidden format.low format.ones bits * big den.now }
 {

@@ -82,3 +82,24 @@ float-size_bits = record {
       × AreDigits (drop now.from now.digits.now);
   loop-from-measure = λ now. length now.digits - now.from;
 }
+
+abbrev pub shortest-first_scales {𝓁} : given.shortest-first_scales-given {𝓁, _}
+shortest-first_scales = record {
+  loop-unit = λ now. (400 ≤ now.place) × (now.place ≤ 709) × (specs.big now.unit ≡ specs.step now.place);
+  loop-unit-measure = λ now. 710 - now.place;
+  down = λ now. (17 < now.place) × (now.place ≤ 709) × (now.place + now.more ≤ 709) × (specs.big now.unit ≡ specs.step (now.place + now.more))
+      × (specs.big now.den ≡ 10 ^ 400 * 10 ^ now.more) × (specs.big now.value ≡ specs.size now.bits * 10 ^ now.more) × (specs.size now.bits < specs.step now.place);
+  down-measure = λ now. now.place;
+}
+
+abbrev pub shortest-low_from {𝓁} : given.shortest-low_from-given {𝓁, _}
+shortest-low_from = record {
+  loop-scales = λ now. now.low * specs.step now.scales.now.place ≤ specs.size now.bits;
+  loop-scales-measure = λ now. 10 ^ 18 - now.low;
+}
+
+abbrev pub shortest-shortest {𝓁} : given.shortest-shortest-given {𝓁, _}
+shortest-shortest = record {
+  place = λ now. specs.AreScales now.bits now.scales × specs.Going now.bits now.low now.scales.place now.scales.more;
+  place-measure = λ now. now.scales.place;
+}

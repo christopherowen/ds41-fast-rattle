@@ -2,7 +2,9 @@ pub mod Big
 pub mod Nearest
 pub mod Number
 pub mod Float
+pub mod Shortest
 pub from Big use *
 pub from Nearest use *
 pub from Number use *
 pub from Float use *
+pub from Shortest use *

@@ -9,6 +9,7 @@ pub mod float;
 pub mod integer;
 pub mod nearest;
 pub mod number;
+pub mod shortest;
 
 /// A number as both floats. `double` and `single` are their bits without the sign.
 #[derive(Clone, Copy)]
@@ -17,4 +18,12 @@ pub struct Both {
     pub negative: bool,
     pub double: u64,
     pub single: u32,
+}
+
+/// `digits * 10 ^ (place - 400)`
+#[derive(Clone, Copy)]
+#[total]
+pub struct Short {
+    pub digits: u64,
+    pub place: u32,
 }

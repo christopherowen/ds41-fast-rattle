@@ -19,7 +19,7 @@ pub const MOST_BYTES: usize = 4_294_967_296;
 
 /// `number * 10 ^ by`
 #[total]
-fn tens(number: Vec<u32>, by: u64) -> Vec<u32>
+pub fn tens(number: Vec<u32>, by: u64) -> Vec<u32>
     ensures { big result ≡ big number * 10 ^ by }
 {
     let mut out = number;

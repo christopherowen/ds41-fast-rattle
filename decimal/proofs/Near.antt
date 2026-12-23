@@ -11,10 +11,10 @@ from native.Nat use add-mul-div_left, add-mul-mod_self_left, div-eq_of_lt, mod-e
 from std.Bool use Bool, cond, false, true
 
 mod _ (hidden low ones : ℕ) (some : 0 < hidden) where
-  units-small : (bits : ℕ) → bits < hidden → units hidden low ones bits ≡ bits
+  pub units-small : (bits : ℕ) → bits < hidden → units hidden low ones bits ≡ bits
   units-small bits small = grind only (small)
 
-  units-large : (left exponent : ℕ) → left < hidden → units hidden low ones (left + hidden * suc exponent) ≡ (hidden + left) * 2 ^ exponent
+  pub units-large : (left exponent : ℕ) → left < hidden → units hidden low ones (left + hidden * suc exponent) ≡ (hidden + left) * 2 ^ exponent
   units-large left exponent small =
       let large : hidden ≤ left + hidden * suc exponent = omega only in
       let quotient : (left + hidden * suc exponent) / hidden ≡ suc exponent
