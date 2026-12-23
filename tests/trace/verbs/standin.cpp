@@ -328,7 +328,8 @@ bool receive_some(Qp* qp, Random& random, uint64_t now) {
     for (size_t i = qp->parts.size() - 1; i > 0; --i) std::swap(qp->parts[i], qp->parts[random.below(i + 1)]);
     while (!qp->parts.empty()) {
         const Part& part = qp->parts.back().first;
-        if (part.bytes != 0 && !region_with(part.key, part.to, part.bytes, IBV_ACCESS_REMOTE_WRITE)) {
+        const Region* open = region_with(part.key, part.to, part.bytes, IBV_ACCESS_REMOTE_WRITE);
+        if (part.bytes != 0 && (!open || open->pub.pd != qp->pub.pd)) {
             wrong("pair %u gets %u bytes for a place that isn't open", qp->index, part.bytes);
             theirs.refused.store(IBV_WC_REM_ACCESS_ERR, std::memory_order_release);
             break_pair(qp, IBV_WC_WR_FLUSH_ERR);
