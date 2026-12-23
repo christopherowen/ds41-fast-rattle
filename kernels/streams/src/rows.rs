@@ -2,6 +2,7 @@
 //!
 //! The paths and lines are those of ds41-fast's src/runtime.
 
+use crate::tools::floats;
 use ds41_common::{NOTHING, Quad, put};
 use cuda_device::{
     DisjointSlice, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread, verify,
@@ -11,20 +12,6 @@ use cuda_device::{
 const WIDE: usize = 132;
 /// Words of 16 bytes in a row's four streams, with its mix.
 const STREAMS: usize = 2561;
-
-/// The four floats of a word.
-macro_rules! floats {
-    ($bits:expr) => {{
-        let bits = $bits;
-        let (low, high) = (bits as u64, (bits >> 64) as u64);
-        (
-            f32::from_bits(low as u32),
-            f32::from_bits((low >> 32) as u32),
-            f32::from_bits(high as u32),
-            f32::from_bits((high >> 32) as u32),
-        )
-    }};
-}
 
 /// Asks the L2 cache for the line at `$from[$at]`, if there is one.
 macro_rules! prefetch {

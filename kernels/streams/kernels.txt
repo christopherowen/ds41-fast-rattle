@@ -43,16 +43,16 @@ include/ds41_prefill_mhc64.cuh rt_mhc_post_update_next_fused_mhc64_kernel todo 3
 include/ds41_prefill_mhc_opt.cuh rt_mhc_post_update_next_fused_p13e_kernel todo 356 lines
 include/ds41_prefill_mhc_opt.cuh rt_mhc_post_update_next_fused_p13e_skip_h4b_kernel todo 365 lines
 include/ds41_prefill_mhc_opt.cuh rt_mhc_post_update_skip_h4b_kernel todo 84 lines
-kernels/ds41_glp.cu ds41_glp_fold_cached todo 23 lines
-kernels/ds41_glp.cu ds41_glp_oproj_cached todo 19 lines
-kernels/ds41_glp.cu ds41_glp_project_mhc4_mean_bf16_devm_kernel todo 4 lines
-kernels/ds41_glp.cu ds41_glp_project_mhc4_mean_bf16_kernel todo 2 lines
-kernels/ds41_glp.cu ds41_glp_project_rows_bf16_devm_kernel todo 4 lines
-kernels/ds41_glp.cu ds41_glp_project_rows_bf16_kernel todo 2 lines
-kernels/ds41_glp.cu ds41_glp_project_rows_devm_kernel todo 4 lines
-kernels/ds41_glp.cu ds41_glp_project_rows_f32_bf16canon_devm_kernel todo 4 lines
-kernels/ds41_glp.cu ds41_glp_project_rows_f32_bf16canon_kernel todo 2 lines
-kernels/ds41_glp.cu ds41_glp_project_rows_kernel todo 2 lines
+kernels/ds41_glp.cu ds41_glp_fold_cached ported glp::fold off --glp
+kernels/ds41_glp.cu ds41_glp_oproj_cached ported glp::project_wide_rows off --glp
+kernels/ds41_glp.cu ds41_glp_project_mhc4_mean_bf16_devm_kernel never launched but by a test
+kernels/ds41_glp.cu ds41_glp_project_mhc4_mean_bf16_kernel ported glp::fold_many off --glp
+kernels/ds41_glp.cu ds41_glp_project_rows_bf16_devm_kernel never launched but by a test
+kernels/ds41_glp.cu ds41_glp_project_rows_bf16_kernel ported glp::project_rows off --glp
+kernels/ds41_glp.cu ds41_glp_project_rows_devm_kernel never launched but by a test
+kernels/ds41_glp.cu ds41_glp_project_rows_f32_bf16canon_devm_kernel never launched but by a test
+kernels/ds41_glp.cu ds41_glp_project_rows_f32_bf16canon_kernel ported glp::project_many_wide_rows off --glp
+kernels/ds41_glp.cu ds41_glp_project_rows_kernel never launched but by a test
 kernels/ds41_layer_full.cu ds41_csa2_swa_flash_decode_kernel never 62 lines
 kernels/ds41_layer_full.cu ds41_device_bucket_partition_kernel never 33 lines
 kernels/ds41_layer_full.cu ds41_device_pack_routed_pairs_devm_kernel todo 6 lines
@@ -85,9 +85,9 @@ src/runtime/05_embed_mhc.cuh rt_mhc_project_and_pre_mix_fused_hilo_kernel todo 2
 src/runtime/05_embed_mhc.cuh rt_mhc_project_fused_large_f32_kernel todo 151 lines
 src/runtime/05_embed_mhc.cuh rt_mhc_project_fused_large_kernel todo 117 lines
 src/runtime/05_embed_mhc.cuh rt_mhc_project_smallm_bf16_kernel todo 51 lines
-src/runtime/05b_glp_fused.cuh rt_glp_ffn_post_fold_premix_kernel todo 175 lines
-src/runtime/05b_glp_fused.cuh rt_glp_pp_post_update_fold_kernel todo 72 lines
-src/runtime/05b_glp_fused.cuh rt_glp_rsqrt_part_kernel todo 24 lines
+src/runtime/05b_glp_fused.cuh rt_glp_ffn_post_fold_premix_kernel ported glp::update_fold_and_norm off --glp
+src/runtime/05b_glp_fused.cuh rt_glp_pp_post_update_fold_kernel ported glp::update_twice_and_fold off --glp
+src/runtime/05b_glp_fused.cuh rt_glp_rsqrt_part_kernel ported glp::squares off --glp
 src/runtime/37_early_work.cuh rt_dspark_commit_staged_kernel todo 10 lines
 src/runtime/37_early_work.cuh rt_early_l2_prefetch_kernel todo 28 lines
 vision/ds41_vision_kernels.cu add_bias_bf16_kernel ported vision::add_bias
