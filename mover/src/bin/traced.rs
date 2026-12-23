@@ -432,8 +432,11 @@ impl Engine {
         self.go_back(9, 0);
         self.prompt(3, 1000)?;
         (work.from, work.to) = (12, 40);
-        check!(self.run(&work, ROWS, SAMPLE).is_err(), "a chunk goes on that was given up");
-        Ok(())
+        match self.run(&work, ROWS, SAMPLE) {
+            Ok(_) => Err(Error::new("a chunk goes on that was given up")),
+            Err(error) if error.to_string().contains("no pass has stopped") => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     /// A pass over so many rows, up to six for each slot.
