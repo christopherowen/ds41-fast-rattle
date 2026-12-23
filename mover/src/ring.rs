@@ -291,7 +291,7 @@ pub trait Ring {
         missing("gather")
     }
 
-    /// Up to 4096 bytes from each. `allgather_decode_bytes`.
+    /// Up to 8192 bytes from each, since the drafter has 112 for each of 64 slots. `allgather_decode_bytes`.
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
         missing("gather a little")
     }
