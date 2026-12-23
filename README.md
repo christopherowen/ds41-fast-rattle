@@ -10,11 +10,14 @@ function states what it does, and the build fails unless a proof shows that it d
 | :--- | :--- | :--- |
 | `plan` | KV pages and capacity; which prefill slices share a forward pass, with every slice in one pass exactly once and no pass that could have been fuller | Proved |
 | `order` | Which prompt prefills next, and that a long one waits for at most 3 short turns | Proved |
-| `pool` | The page tables: no page is lost, given out twice, or in one table twice, through growth, truncation, prefix sharing, forks and the copy before a write | Proved |
+| `pool` | The page tables: no page is lost, given out twice, or in one table twice, through growth, truncation, prefix sharing, forks and the copy before a write. Above them, the four tables of each slot: what a slot wrote stays readable, and it never writes to a page that another one reads | Proved |
+| `resume` | What a prompt may reuse of another slot, and how it goes on from a checkpoint, also from one shortly before the end of another prompt: each row that counts is computed by the same kernels, from exact inputs, as in a prompt that reuses nothing. It takes the least work of all plans that do that | Proved |
+| `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order | Proved, for text generation. Images, grammars and a few others are missing |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
 | `kernels` | Two CUDA kernels, in Rust for NVIDIA's cuda-oxide, whose verifier checks that they stay inside their buffers | Verified; not run on a GPU |
 
 [docs/port.md](docs/port.md) has what comes next, and how much of ds41-fast is left: nearly all of it.
+[docs/ds41-fast-bugs.md](docs/ds41-fast-bugs.md) lists the bugs that the port found in the original.
 
 ## What "proved down to its ARM64 machine code" means
 
@@ -31,9 +34,22 @@ authors say isn't maintained or audited.
 ## What was checked
 
 - All proofs, by a full build. No axioms are added, and nothing is left out.
-- `passes` against ds41-fast's `group_prefill_slices`, byte for byte: 16,000 random requests with the x86-64
-  executable, and 2,400 with the ARM64 one under QEMU.
-- `pool` with 14 bugs put in, one at a time. The proofs refuse 13. The other one changes no result.
+- Against the C++, on random input:
+
+| Part | Compared with | Result |
+| :--- | :--- | :--- |
+| `passes` | `group_prefill_slices`, byte for byte | 16,000 requests with the x86-64 executable and 2,400 with the ARM64 one under QEMU, all the same |
+| `pool` | `Ds41KvPool` with a simulated GPU | 179,000 operations. Tables and counts are the same but for the pages' names, and each slot reads what was written for it |
+| `resume` | `Provenance`, `plan_best`, `checkpoint_gate`, and the plans, costs and boundaries of Layer-20 checkpoints | 2.3 million questions. The same, but `resume` finds a way for some long continuations that the C++ refuses |
+| `wire` | The C++ encoders and decoders | 3.5 million requests, all the same |
+
+- With bugs put in, one at a time, to see if the proofs refuse them:
+
+| Part | Refused | The others |
+| :--- | :--- | :--- |
+| `pool` | 30 of 31 | One, which changes no result |
+| `resume` | 38 of 38 | |
+| `wire` | 20 of 20 | |
 
 Not checked: anything on a DGX Spark. Its pages have 64 KiB, as the theorem assumes, but QEMU ran with 4 KiB.
 
@@ -43,9 +59,11 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //passes     # checks every proof
-python3 tests/mutants.py pool                  # puts bugs in, and expects the proofs to fail
+bazel build //plan //order //pool //resume //wire //passes     # checks every proof
+python3 tests/mutants.py pool                                  # puts bugs in, and expects the proofs to fail
 ```
+
+The comparisons with the C++ are `tests/*_diff.*`. Each says at its top how to build and run it.
 
 For ARM64, take `rattle/ports/arm64` from rattle-arm64 at its commit in `upstreams.json`:
 

@@ -1,7 +1,7 @@
 # The port
 
 ds41-fast at `6ada186` (v0.15.0) compiles about 215,000 lines of C++ and CUDA into its two parts, the engine and the
-runtime, with 744 kernels. This has the first 3 of 8 steps, and those are the small ones.
+runtime, with 744 kernels. This has most of the first 5 of 8 steps, and those are the small ones.
 
 ## What goes where
 
@@ -21,11 +21,24 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 1 | KV pages, capacity, prefill grouping | `ds41_kv_layout.hpp`, `ds41_sched.hpp` | `plan`, `passes` |
 | 2 | Prefill order | `ds41_sched.hpp` | `order` |
 | 3 | The page pool's tables | `src/runtime/21_kv_pool.cuh` | `pool`. The calls that map memory are left |
-| 4 | Accept, rollback and prefix reuse, with Layer-20 checkpoints | `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | |
-| 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_startup_agree.hpp` | |
+| 4 | Accept, rollback and prefix reuse, with Layer-20 checkpoints | `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, and the plans of Layer-20 checkpoints. Left: slots that are still running, the vote of the ranks, the memory of Layer-20 checkpoints, and accepting draft tokens |
+| 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 2 of 744 |
 | 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | |
+
+## Where it differs from the C++ on purpose
+
+- **`pool`, a truncation without a free page.** The slot is empty then. The C++ returns an error, and the engine gives
+  the request up.
+- **`pool`, a truncation to the present length.** It returns pages that a failed growth left in the slot. The C++ does
+  nothing.
+- **`pool`, the most pages of a slot.** The caller checks it, since it is the width of a row in the GPU's table.
+- **`resume`, a long continuation whose rest is too small for a chunk of its own.** The first chunk takes half of the
+  rest and a whole chunk. The C++ divides all rows by the count of chunks and runs whole ones after that. From five
+  chunks of 4096 rows on, or nine of 8192, that can leave too few for the last one, and it refuses the checkpoint.
+- **`wire`** refuses flags that it doesn't know, slots from 64 on, and padding that isn't zero. The C++ ignores the
+  first and doesn't check the second.
 
 ## What Rattle and its ARM64 backend still lack for this
 
@@ -50,4 +63,5 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
    launch is `unsafe`. Where Lean can follow the kernel, `verify` proves its accesses and removes the bounds checks.
    The verifier has gaps that we found and didn't fix: it can accept a barrier that depends on a vote which only one
    lane reaches, and it doesn't check that a warp's lanes reach `shfl` together. So read those by hand.
-6. When something can't be written or proved, extend Rattle, its ARM64 backend or cuda-oxide, in our forks.
+6. A bug in the original goes into [ds41-fast-bugs.md](ds41-fast-bugs.md), with its place, its effect, and how you know.
+7. When something can't be written or proved, extend Rattle, its ARM64 backend or cuda-oxide, in our forks.
