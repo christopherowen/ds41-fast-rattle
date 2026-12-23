@@ -7,6 +7,7 @@
 
 use crate::key_scores::{Index, KeyPage, Part, key_of_lane, place_of, score_16};
 use crate::prim::{copy4, evict_last, sync_any};
+use crate::each;
 use crate::top_keys::{BLOCK_KEYS, BLOCK_LAYER, HEADS, PAGE, Query, TOP, add, before, keys_before, merge_best,
     sort_best, sort_places};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_group};
@@ -53,7 +54,71 @@ impl<const ROWS: usize, const ROOM: usize> Lists<ROWS, ROOM> {
     }
 }
 
+impl<const ROWS: usize, const ROOM: usize> Lists<ROWS, ROOM> {
+    /// Where the scores of the new keys are, for other uses before there are any.
+    #[inline(always)]
+    pub fn new_scores(lists: *mut Self) -> *mut [[f32; ROOM]; ROWS] {
+        unsafe { &raw mut (*lists).new_scores }
+    }
+}
+
+/// Adds a lane's `$n` keys, those of them that have `pass`, to a list. All lanes of the warp must come here. Gives how
+/// many new keys there are then, in lane 0 if the warp has added any, and else 0.
+macro_rules! offer_several {
+    ($name:ident, $n:tt) => {
+        #[inline(always)]
+        pub fn $name(self, found: [Found; $n], pass: [bool; $n]) -> usize {
+            let lane = warp::lane_id();
+            let mut at = [0u32; $n];
+            let mut n = 0;
+            each!(k in $n {
+                let mask = warp::ballot(pass[k]);
+                at[k] = n + (mask & ((1 << lane) - 1)).count_ones();
+                n += mask.count_ones();
+            });
+            let (mut first, mut count) = (0, 0);
+            if lane == 0 && n > 0 {
+                first = add(self.count, 0, n);
+                count = first + n;
+            }
+            let first = warp::shuffle(first, 0);
+            each!(k in $n {
+                let at = (first + at[k]) as usize;
+                if pass[k] && at < ROOM {
+                    unsafe {
+                        (*self.new_scores)[at] = found[k].0;
+                        (*self.new_places)[at] = found[k].1;
+                    }
+                }
+            });
+            count as usize
+        }
+    };
+}
+
 impl<const ROOM: usize> Best<ROOM> {
+    offer_several!(offer_2, 2);
+    offer_several!(offer_4, 4);
+
+    /// Adds a key of this thread alone. Gives how many new keys there are then.
+    #[inline(always)]
+    pub fn offer_alone(self, found: Found) -> usize {
+        let at = add(self.count, 0, 1) as usize;
+        if at < ROOM {
+            unsafe {
+                (*self.new_scores)[at] = found.0;
+                (*self.new_places)[at] = found.1;
+            }
+        }
+        at + 1
+    }
+
+    /// One of the best keys. The first is the best.
+    #[inline(always)]
+    pub fn at(self, i: usize) -> Found {
+        unsafe { ((*self.scores)[i], (*self.places)[i]) }
+    }
+
     /// Makes both lists empty. `THREADS` threads come here for a row, in this and the others.
     #[inline(always)]
     pub fn clear<const THREADS: usize>(self, thread: usize) {
@@ -131,7 +196,7 @@ impl<const ROOM: usize> Best<ROOM> {
     /// The last of the best keys.
     #[inline(always)]
     pub fn last(self) -> Found {
-        unsafe { ((*self.scores)[TOP - 1], (*self.places)[TOP - 1]) }
+        self.at(TOP - 1)
     }
 
     /// Writes the keys of a row, the lowest first: the best ones, or all of them if it has no more than 512.

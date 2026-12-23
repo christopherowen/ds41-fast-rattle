@@ -1,6 +1,6 @@
 """Attention, its index and its caches, kernels/attention."""
 from inputs import *
-from ptx import At, Call, Slice, main, test
+from ptx import At, Call, Slice, Struct, main, test
 
 DTYPE = dict(F32=0, BF16=1)
 DIM = 512
@@ -564,7 +564,7 @@ for per, room in (16, 50176), (8, 41856), (4, 37760):
             test(name, cases=[PARTED, MANY, ALONE, BARE] if not early else [PARTED, ALONE], flips=0 if early else 16)(attend(name, per, room, f'{"true" if fine else "false"}, {per}, {flags}'))
 
 
-@test('attend_16_whole', cases=[dict(picked=(512, 5, 0, 200)), dict(picked=(70, 100), wide=False, table=False, inline=True)], flips=0)
+@test('attend_16_whole', fused='ptxas 13.5.79 leaves the products apart: the machine code has an FADD before each of the 12 MUFU.EX2, as attend_16 has', cases=[dict(picked=(512, 5, 0, 200)), dict(picked=(70, 100), wide=False, table=False, inline=True)], flips=0)
 def _(rng, **how):
     b, theirs, ours, a, c, last = attention(rng, found=False, moved=False, **how); m, heads = a[:2]; b.update(none=np.zeros(1, np.uint64)); theirs = [it for k, it in enumerate(theirs) if k not in (5, 9)]
     return b, Call('rt_csa2_swa_flash_attn_cqsp_v2_kernel', (heads // 16, m + 1), 128, [*theirs, ROOT, *a, *last], shared=50176), Call('attend_16', (1, heads // 16, m + 1), 128, [*ours, Slice('none', 0), Slice('none', 0), ROOT, *c, 1], shared=50176)
@@ -593,6 +593,98 @@ def join(name, cpp):
 
 test('join_splits', cases=[dict(splits=3, put=True), dict(splits=12, put=False), dict(splits=32, put=True)])(join('join_splits', 'lctx_csa2_flash_split_merge_kernel'))
 test('join_splits_early', cases=[dict(splits=2, put=True), dict(splits=6, put=False)])(join('join_splits_early', 'lctx_csa2_flash_split_merge_pdl_kernel<true>'))
+
+# ---------------------------------------------------------------- projections.rs
+def matrix(rng, rows, k):
+    """A matrix in e4m3 with a scale for each 32 codes of a row. One row is zeros."""
+    codes = fp8(rng, (rows, k)); codes[rows // 2] = 0; return codes, scales(rng, (rows, k // 32))
+
+
+def right_matrix(rng, rows, k):
+    """The same with a scale for each 32 by 32 codes."""
+    return fp8(rng, (rows, k)), scales(rng, (rows // 32, k // 32))
+
+
+def named(**pairs): return {k: v for name, (codes, by) in pairs.items() for k, v in ((name, codes), (f'{name}_by', by))}
+
+
+TWICE = [dict(m=130, k=64), dict(m=77, k=128, n=128, n2=32), dict(m=1040, k=192, n=32, n2=64), dict(m=5, k=320), dict(m=129, k=256), dict(m=128, k=576)]
+
+
+def twice(name, cpp):
+    def make(rng, m, k, n=160, n2=96):
+        b = dict(**named(a=matrix(rng, m, k), w=right_matrix(rng, n, k), d=right_matrix(rng, n2, k)), out=junk(rng, (m, n), np.uint16), more=junk(rng, (m, n2), np.uint16)); up = lambda x: (x + 127) // 128
+        rust = [Slice('a'), Slice('a_by'), Slice('w'), Slice('w_by'), Slice('out', m * n // 8), Slice('d'), Slice('d_by'), Slice('more', m * n2 // 8), m, n, n2, k // 64]
+        if cpp: return b, Call(cpp, (up(n) + up(n2), up(m)), 256, ['a', 'a_by', 'w', 'w_by', 'out', m, n, k, 0, 0, k, k, 0, n, 0, 0, None, None, 0, None, None, 'd', 'd_by', 'more', n2]), Call(name, (up(n) + up(n2), up(m)), 256, rust)
+        args = Struct('12Q11i4x', 'a', 'a_by', 'w', 'w_by', 'd', 'd_by', 'out', 'more', None, None, None, None, m, n, n2, k, k, k // 32, 0, 0, 0, 0, 0)
+        return b, Call(NARROW.format(0), (n + n2) // 32, 256, [args]), Call(name, (n + n2) // 32, 256, rust)
+    return make
+
+
+NARROW = 'rt_prefill_mxfp8_narrow_k64_s4_kernel<(ds41::prefill_attn_opt::NarrowOut){}>'
+WIDE = 'rt_prefill_mxfp8_128x128_k64_s3_kernel<true, {}>'
+SMALL = [dict(m=128, k=64), dict(m=77, k=128), dict(m=1, k=192), dict(m=33, k=256), dict(m=100, k=320), dict(m=17, k=576)]
+test('project_twice', cases=TWICE)(twice('project_twice', WIDE.format('false, false, true, false')))
+test('project_twice_narrow', cases=SMALL)(twice('project_twice_narrow', None))
+
+
+@test('project_queries', cases=[dict(m=130, k=64), dict(m=70, k=256, n=1024), dict(m=1, k=192, n=544)])
+def _(rng, m, k, n=512, first=64):
+    b = dict(**named(a=matrix(rng, m, k), w=right_matrix(rng, first + n, k)), out=junk(rng, (m, n), np.uint16), at=np.resize(places(rng, 8), m), speeds=speeds()); grid = ((n + 127) // 128, (m + 127) // 128)
+    return b, Call(WIDE.format('false, true, false, false'), grid, 256, ['a', 'a_by', 'w', 'w_by', 'out', m, n, k, first, 0, k, k, 0, n, 0, 0, None, None, 0, 'at', 'speeds', None, None, None, 0]), \
+        Call('project_queries', grid, 256, [Slice('a'), Slice('a_by'), Slice('w'), Slice('w_by'), Slice('out', m * n // 8), Slice('at'), Slice('speeds'), n, k // 64, first])
+
+
+def groups(name, cpp):
+    def make(rng, m, k, n=160, count=3, first=64):
+        b = dict(**named(a=matrix(rng, m, k * count), w=right_matrix(rng, first + n * count, k)), codes=junk(rng, (m, n * count), np.uint8), scales=junk(rng, (m, n * count // 32), np.uint8)); b['a'][m // 3] = 0; step = k // 64
+        ours = [Slice('a'), Slice('a_by'), Slice('w'), Slice('w_by'), Slice('codes', m * n * count // 4), Slice('scales'), m, *([n] if cpp else []), step, step * count, step, n * count, n, first, n]
+        if cpp: grid = ((n + 127) // 128, (m + 127) // 128, count); return b, Call(cpp, grid, 256, ['a', 'a_by', 'w', 'w_by', None, m, n, k, first, 0, k, k * count, k, n * count, n, n, 'codes', 'scales', 0, None, None, None, None, None, 0]), Call(name, grid, 256, ours)
+        args = Struct('12Q11i4x', 'a', 'a_by', 'w', 'w_by', None, None, None, None, 'codes', 'scales', None, None, m, n, 0, k, k * count, k * count // 32, k, n * count, n, first, n)
+        return b, Call(NARROW.format(1), (n // 32, 1, count), 256, [args]), Call(name, (n // 32, 1, count), 256, ours)
+    return make
+
+
+test('project_groups', cases=[dict(m=130, k=64), dict(m=77, k=128, n=128), dict(m=1040, k=192, n=32, count=1), dict(m=5, k=320, n=256)])(groups('project_groups', WIDE.format('true, false, false, false')))
+test('project_groups_once', cases=[dict(m=130, k=64), dict(m=70, k=256)])(groups('project_groups_once', WIDE.format('true, false, false, true')))
+test('project_groups_narrow', cases=SMALL)(groups('project_groups_narrow', None))
+
+
+def shared_expert(name, cpp):
+    def make(rng, m, k, n=96, wider=0):
+        """The scales make the sums as large as those of the model, so that the gate isn't always open or shut."""
+        a, a_by = matrix(rng, m, k + wider); near = lambda it: (it[0], np.clip(it[1], 117, 122)); up = lambda x, y: (x + y - 1) // y; a_by = np.clip(a_by, 112, 117)
+        b = dict(**named(a=(a, a_by), w=near(right_matrix(rng, n, k)), d=near(right_matrix(rng, n, k))), codes=junk(rng, (m, n), np.uint8), scales=junk(rng, (m, n // 32), np.uint8)); stride = (k + wider, (k + wider) // 32)
+        ours = [Slice('a'), Slice('a_by'), Slice('w'), Slice('w_by'), Slice('d'), Slice('d_by'), Slice('codes', m * n // (16 if cpp else 4)), Slice('scales')]; last = [m, n, k // 64, stride[0] // 64, stride[1] // 2]
+        if cpp: grid = (up(n, 64), up(m, 128)); return b, Call(cpp, grid, 256, ['a', 'a_by', 'w', 'w_by', 'd', 'd_by', 'codes', 'scales', m, n, k, *(stride if wider else (0, 0))]), Call(name, grid, 256, [*ours, *last])
+        b.update(pairs=junk(rng, (128, n), np.uint16), arrivals=np.zeros(n // 32, np.uint32)); args = Struct('12Q11i4x', 'a', 'a_by', 'w', 'w_by', 'd', 'd_by', None, None, 'codes', 'scales', 'pairs', 'arrivals', m, n, 0, k, *stride, 0, 0, 0, 0, 0)
+        return b, Call(NARROW.format(2), n // 16, 256, [args]), Call(name, n // 16, 256, [*ours, Slice('pairs', 64 * n), Slice('arrivals'), *last])
+    return make
+
+
+test('project_shared', cases=[dict(m=130, k=64), dict(m=77, k=128, n=128, wider=64), dict(m=1040, k=192, n=32), dict(m=5, k=320), dict(m=33, k=576)])(shared_expert('project_shared', 'rt_prefill_shared_w1w3_128x64_k64_s3_kernel'))
+test('project_shared_narrow', cases=[*SMALL, dict(m=60, k=128, wider=64)])(shared_expert('project_shared_narrow', None))
+
+
+def router(name, out, how):
+    def make(rng, m, k, n=384, high=1):
+        b = dict(a=bf16(rng, (m, k), -6, high), w=bf16(rng, (n, k), -6, high), out=junk(rng, (m, n), np.uint16 if out else np.uint32)); grid = ((n + 127) // 128, (m + 63) // 64)
+        return b, Call(f'rt_prefill_bf16_64x128_k64_opt_kernel<{"true" if out else "false"}, {how}, false>', grid, 256, ['a', 'w', 'out', m, n, k, 0.7, None, Struct('5Qi4x', *[None] * 5, 0)]), Call(name, grid, 256, [Slice('a'), Slice('w'), Slice('out', m * n // 2), m, n, k // 64, *([] if how else [0.7])])
+    return make
+
+
+ROUTED = [dict(m=130, k=64), dict(m=3, k=128, n=130), dict(m=64, k=320, high=2)]
+test('project_scores', cases=ROUTED)(router('project_scores', False, 2))
+test('project_wide', cases=ROUTED)(router('project_wide', False, 0))
+test('project_narrow', cases=ROUTED)(router('project_narrow', True, 0))
+
+
+@test('project_scores_of_norm', cases=[dict(m=70), dict(m=33, apart=False), dict(m=5, together=False)])
+def _(rng, m, apart=True, together=True, stride=HIDDEN + 192):
+    b = dict(a=bf16(rng, (m, HIDDEN), -9, 1), w=bf16(rng, (384, HIDDEN), -9, -3), out=junk(rng, (m, 384), np.uint32), weight=bf16(rng, HIDDEN, -2, 1), by=np.abs(floats(rng, m, -1, 2, 0)), codes=junk(rng, (m, HIDDEN), np.uint8), scales=junk(rng, (m, HIDDEN // 32), np.uint8), rows=junk(rng, (m, stride), np.uint8)); b['a'][m // 2, :640] = 0; grid = (3, (m + 63) // 64)
+    norm = Struct('5Qi4x', 'weight', 'by', 'codes' if apart else None, 'scales' if apart else None, 'rows' if together else None, stride)
+    return b, Call('rt_prefill_bf16_64x128_k64_opt_kernel<false, 2, true>', grid, 256, ['a', 'w', 'out', m, 384, HIDDEN, 1.0, None, norm]), \
+        Call('project_scores_of_norm', grid, 256, [Slice('a'), Slice('w'), Slice('out', m * 192), Slice('weight'), Slice('by'), Slice('codes', m * 640 * apart), Slice('scales', None if apart else 0), Slice('rows', m * stride // 8 * together), stride])
 
 
 if __name__ == '__main__': main('attention')

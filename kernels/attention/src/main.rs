@@ -12,5 +12,6 @@ mod projections;
 mod search_keys;
 mod top_keys;
 mod verify;
+mod wide_keys;
 
 fn main() {}

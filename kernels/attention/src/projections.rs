@@ -6,7 +6,6 @@
 //! The paths and lines are those of ds41-fast's include/ds41_prefill_attn_opt.cuh. All widths are multiples of 32, and
 //! those of a product's sums of 64, as in ds41-fast.
 
-use crate::place;
 use crate::prim::{
     copy4, evict_first, evict_last, exp, fp8, fp8_of_block, inverse, load2_past_l1, log_one_more, pair, scale_for_fp8,
     sin_cos, store2_past_l1, store4, times, two,
@@ -566,9 +565,9 @@ mod project_shared {
 /// the copies of a step, and `ready(what it gave, place, row, step)` once the thread's copies have come, for each piece of
 /// `a` that it copied. Pieces of 16 bytes of a row are swizzled by eight.
 #[inline(always)]
-fn multiply_wide<T: Copy>(
+fn multiply_wide(
     left: *mut [Quad; 1024], right: *mut [Quad; 2048], a: &[Quad], b: &[Quad], rows: usize, columns: usize, steps: usize,
-    row: usize, column: usize, ahead: impl Fn(usize) -> T, mut ready: impl FnMut(T, *mut Quad, usize, usize),
+    row: usize, column: usize, ahead: impl Fn(usize) -> Quad, mut ready: impl FnMut(Quad, *mut Quad, usize, usize),
 ) -> [[[f32; 4]; 4]; 2] {
     let thread = thread::threadIdx_x() as usize;
     let (warp, lane) = (thread >> 5 & 7, thread & 31);
@@ -621,7 +620,7 @@ fn multiply_wide<T: Copy>(
     let (mut stage, mut step) = (0, 0);
     while step < steps {
         let more = step + 1 < steps;
-        let given = if more { Some(load!(stage ^ 1, step + 1)) } else { None };
+        let given = if more { load!(stage ^ 1, step + 1) } else { NOTHING };
         each!(k in 4 {
             let mut x = [[0u32; 4]; 2];
             each!(i in 2 {
@@ -639,7 +638,7 @@ fn multiply_wide<T: Copy>(
                 });
             });
         });
-        if let Some(given) = given {
+        if more {
             wait!(given, stage ^ 1, step + 1);
         }
         stage ^= 1;
@@ -701,7 +700,7 @@ macro_rules! project {
                     return;
                 }
                 let sums = multiply_wide(
-                    shared!(LEFT), shared!(RIGHT), a, b, rows, columns, steps, row, column, |_| (), |_, _, _, _| (),
+                    shared!(LEFT), shared!(RIGHT), a, b, rows, columns, steps, row, column, |_| NOTHING, |_, _, _, _| (),
                 );
                 let $drop = evict_first();
                 let mut $slice = out;
