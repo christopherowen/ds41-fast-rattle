@@ -789,9 +789,6 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     all.phase("draft_uneven");
     all.draft_uneven(&[0, 1, 2, 3], 7, &[7, 3, 6, 5])?;
-    // ds41-fast drafts these 224 rows at once, and here they are two batches. So there is nothing to compare.
-    all.phase("draft_in_two");
-    all.draft(&(0..32).collect::<Vec<_>>(), 7)?;
     // One row for each slot. All of them need rows first. Those passes are compared as `prefill_24x64`.
     for slots in [(0..9).collect::<Vec<_>>(), (34..49).collect(), [49].into_iter().chain(52..64).collect()] {
         all.phase("filled_too");
@@ -807,6 +804,10 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.order(Order::Map { slabs: vec![4] })?;
     all.phase("unmap");
     all.order(Order::Unmap { slabs: vec![4] })?;
+    // ds41-fast drafts these 224 rows at once, and here they are two batches. So there is nothing to compare,
+    // and it comes last.
+    all.phase("draft_in_two");
+    all.draft(&(0..32).collect::<Vec<_>>(), 7)?;
     all.given_up()?;
     all.phase("stop");
     all.order(Order::Stop)?;

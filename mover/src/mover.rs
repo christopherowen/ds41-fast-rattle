@@ -139,6 +139,8 @@ impl Obey for Mover {
                 pause::check_whole(all, [slot])?;
                 drafter::catch_up(all)?;
                 all.slots.keep(&all.gpu.stream, slot as usize, length, number)?;
+                // Rows that came over the ring just now may be in it.
+                all.gpu.ring.check()?;
                 drafter::keep(all, slot, number);
             }
             Order::Restore { slot, length, number } => {

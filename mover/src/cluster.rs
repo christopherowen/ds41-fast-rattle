@@ -328,7 +328,8 @@ impl Ring for Cluster {
         Ok(said.iter().all(|&one| one == 1))
     }
 
+    /// Before the ranks are connected, nothing has come over the ring that could be wrong.
     fn check(&self) -> Result<()> {
-        self.goes()
+        Ok(self.slab.is_well()?)
     }
 }
