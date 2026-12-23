@@ -2,18 +2,27 @@ from RattleGenerated.Prelude use ThisTarget
 mod Order {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.chat.crate.needs {𝓁} as goal
+from Rattle.chat.crate.proofs.Rearranged use images-stay, rearranged
 from Rattle.chat.specs.Order use
-    answers_in_order, calls_tools, fits_answer, fits_user, ids_at, in_order, is_user, place_of, to_last, user_with,
-    with_blocks
+    answers_in_order, answers_keyed, calls_tools, fits_answer, fits_user, ids_at, in_call_order, in_order, is_user,
+        kept, normal,
+        order_of_images, place_of,
+    times, to_last, user_with, weigh, with_blocks
 from Rattle.chat.types use message-Block as Block, message-Message as Message
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end, at_front, drop_next
 from Rattle.tokens.specs.Vocabulary use same
 from RattleGenerated.Prelude use None, Option, Some
 from native.List use drop, get_elem?, length, length-append, take
 from std.Bool use Bool, cond, false, true
-from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub order-normalize-returns-clause-images : goal.order-normalize-returns-clause-images-goal
+order-normalize-returns-clause-images it image =
+    let messages = it.args.messages in
+    let is : it.in_order.result ≡ normal messages = grind only (it.in_order.ensures.value, it.merged.ensures.value) in
+    ap (λ list. times image (order_of_images list)) is ∙ images-stay image messages
 
 -- The list without its last message, and that.
 with-last : (list : List Message) (last : Message) → get_elem? list (length list - 1) ≡ Some last
@@ -150,3 +159,17 @@ pub order-call_place-loop-at-preserved : goal.order-call_place-loop-at-preserved
 order-call_place-loop-at-preserved it =
     grind only (it.loop-at.invariant, drop_next it.args.ids.now it.loop-at.at it.element-ids.is, it.at.is,
       it.first_if-found.ensures.value, it.same_text.ensures.value, it.deref.ensures.value)
+
+pub order-in_call_order-returns-clause-same : goal.order-in_call_order-returns-clause-same-goal
+order-in_call_order-returns-clause-same it weight =
+    let ids = it.args.ids.now in
+    let blocks = it.args.blocks in
+    let (stays, moves) = it.loop-block.invariant in
+    let done : it.loop-block.block-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None-next.is) in
+    let all_kept : it.loop-block.kept ≡ kept blocks =
+        grind only (stays, done, append-nil it.loop-block.kept) in
+    let all_answers : it.loop-block.answers ≡ answers_keyed ids blocks =
+        grind only (moves, done, append-nil it.loop-block.answers) in
+    let is : it.fill.result ≡ in_call_order ids blocks =
+        grind only (it.fill.ensures.value, it.by_place.ensures.value, it.len.ensures.value, all_kept, all_answers) in
+    ap (weigh weight) is ∙ rearranged weight ids blocks

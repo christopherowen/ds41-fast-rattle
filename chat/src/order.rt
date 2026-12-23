@@ -1,11 +1,13 @@
 //! Putting messages in order for the prompt.
 
+ghost { from Prim.Native.Nat use ℕ };
 ghost {
     from Rattle.chat.specs.Order use
         answer_place, answers_in_order, block_images, by_place, call_place, calls_tools, fill, fits_answer, fits_user,
         ids_at, in_call_order, in_order, is_user, merged, normal, order_of_images, others, piece_images, pieces_of,
-        pieces_of_block, to_last, user_with, with_message, with_place
+        pieces_of_block, times, to_last, user_with, weigh, with_message, with_place
 };
+ghost { from Rattle.chat.types use message-Block as Content };
 ghost { from RattleGenerated.Prelude use Some };
 ghost { from std.Bool use cond };
 ghost { from std.List use [], ◌++◌, ◌∷◌ };
@@ -16,9 +18,13 @@ use std::vec::Vec;
 
 /// `normalize_messages`: a tool's answer and a message of the user right after one of the user belong to that, and the
 /// answers in a message come in the order of the calls before it. A message of a developer is one of the system.
+/// `images` says that each image is there as often as before.
 #[total]
 pub fn normalize(messages: Vec<Message>) -> Vec<Message>
     ensures { result ≡ normal messages }
+    ensures images {
+        (image : ℕ) → times image (order_of_images result) ≡ times image (order_of_images messages)
+    }
 {
     in_order(merged(messages))
 }
@@ -268,6 +274,7 @@ struct Keyed {
 #[total]
 fn in_call_order(ids: &[Vec<u8>], blocks: Vec<Block>) -> Vec<Block>
     ensures { result ≡ in_call_order ids.now blocks }
+    ensures same { (weight : Content → ℕ) → weigh weight result ≡ weigh weight blocks }
 {
     let mut kept = Vec::new();
     let mut answers = Vec::new();

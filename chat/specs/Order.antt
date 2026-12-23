@@ -32,6 +32,11 @@ abbrev pub order_of_images : List Message → List ℕ
 order_of_images [] = []
 order_of_images (message ∷ later) = images_of message.blocks ++ order_of_images later
 
+-- How often an image is in a list.
+abbrev pub times : (image : ℕ) → List ℕ → ℕ
+times image [] = 0
+times image (one ∷ later) = cond (eqb one image) 1 0 + times image later
+
 -- ## Messages that belong together
 
 abbrev pub is_user : Role → Bool
@@ -184,3 +189,8 @@ ids_at messages (Some at) = ids_of (get_elem? messages at)
 
 abbrev pub normal : List Message → List Message
 normal messages = in_order [] (merged [] messages)
+
+-- The sum of some number of each block. Two lists have the same blocks if this is the same for every `weight`.
+abbrev pub weigh : (weight : Block → ℕ) → List Block → ℕ
+weigh weight [] = 0
+weigh weight (block ∷ later) = weight block + weigh weight later

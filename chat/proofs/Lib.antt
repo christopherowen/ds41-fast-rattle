@@ -10,6 +10,7 @@ pub mod Message
 pub mod Order
 pub mod Parts
 pub mod Prompt
+pub mod Rearranged
 pub mod Tools
 pub mod Turns
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
