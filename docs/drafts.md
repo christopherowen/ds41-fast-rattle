@@ -72,68 +72,46 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | Experts of a token | `route_history`, `expert_affinity` | on | |
 | Other token after a miss | `wpr_state` | on | `misses` |
 
-## What the loop holds, and when it calls what
+## What the loop calls
 
-For each slot the loop holds a `drafts::Request`. It makes one with `Request::new(tokens, heat, at, left)` when the
-prompt is read and its first token is there: `tokens` are the prompt and that token, `at` is the place of that token,
-and `left` is how many more may come. A slot without a request has `Request::new(&[], Heat::Greedy, 0, 0)`, which
-never gets a draft. `heat` comes from `chances::heat_of`, with the temperature as the bits of a float.
+The package `guesses` holds what each request has learnt, and calls the others in the order of `step_locked_tp4`. The
+loop has one `Guesses`, made with `Limits`: `places` is the length of the model, `rows` how many rows a pass may have,
+and `heads` for how many the mover gives chances.
 
-For the engine it holds `Limits`, which never changes, and a count of the passes with slots that decode. In `Limits`,
-`places` is the length of the model, `rows` how many rows a pass may have, and `heads` for how many the mover gives
-chances.
+1. Before a pass in which slots write, `plan(writers, held)`. A `Writer` is a slot with its request's number, its
+   sampling, how many tokens may still come, whether it may draft now, and its whole text. `held` is how many requests
+   the engine has, also those that wait: with one, its own rules decide, and with up to two, text may follow the
+   drafter's tokens. If there is an order, the mover gets it.
+2. `heard(answer)` with the answer to that order. If it is false, no slot has drafts.
+3. `ready(writers)` has the drafts of each slot number, whenever the pass runs. It may be asked more than once, and
+   the writers may be others than those of `plan`: a plan goes only with its own request, and only while the text is
+   the same.
+4. After the pass, `ran(slot, id, checked, chosen, tokens, more)` for each slot that wrote, also for one without
+   drafts. `checked` is how many of its drafts were in the pass, which may be fewer if there weren't pages for all of
+   them.
 
-Before a pass, with the slots that `step` chose in `who`:
+What happens inside, with several slots:
 
-1. `plan(all, who, limits, turn)` says for each slot where its drafts come from. For `Source::Copy(copy)` they are
-   `text().tokens()[copy.from..]`.
-2. If `deepest(sources)` isn't 0, the drafter makes so many tokens for each slot with `Source::Drafter`, in the order
-   of `who`. Its answer is a rectangle, so it also makes tokens that nobody uses.
-3. With two slots or more, `cut(all, who, sources, seen, sure, limits, turn)` says how many drafts of each slot are
-   checked. `sure` are the drafter's confidences and `seen` the chances of the draw, both as bits of floats, `deepest`
-   for each slot that the drafter worked for. `seen` may be empty, but the C++ has both. A slot that decodes alone has
-   all its drafts checked.
-4. A pass has one row for each slot, and one for each draft that is checked. That is never more than `rows` or 192,
-   and no draft stands after a request's last token or the model's last position. Whether the slot has pages for its
-   drafts is the pool's to say. If it hasn't, the loop takes fewer drafts, and says so in step 5.
+1. A slot that has another request than before, or whose text isn't the one that `guesses` knows, begins anew from its
+   text. So does one that wasn't among the writers of the last pass.
+2. `drafts::plan` says where each slot's drafts come from. If the drafter has something to do, that is the order.
+3. `drafts::cut` says from the drafter's numbers how many of them are checked. A slot that writes alone while others
+   wait has all of them checked, but for those that `alone::keep` leaves out.
+4. With up to two requests, `alone::go_on` lets up to four tokens of the text follow the drafter's. Two slots have 12
+   rows together then.
+5. After the pass, `Request::learn` gets the drafts that came from its source. What followed them only counts as time:
+   1750 microseconds for each.
 
-After a pass, for each slot:
+With one request in the engine:
 
-5. `learn(source, chances, checked, accepted, more, tokens)`. `source` is what `plan` said, `chances` are the slot's
-   eight numbers in `Cut::chances` (none if it decoded alone), `checked` is how many drafts were in the pass,
-   `accepted` how many of these were right, and `tokens` what the request got, with the one that the model chose
-   itself. `more` is the time of other rows of this slot, 0 without any.
+1. `alone` says how deep the drafter goes. A copy from the text comes first, by the rule of `alone` if the request is
+   greedy or has neither `top_p` nor `top_k`, and otherwise by the usual one.
+2. `misses` changes how likely the drafter's tokens are, and `alone::keep` leaves out the unlikely ones. Both need a
+   sampled request, and both also work for a slot that writes alone while others wait.
+3. After the pass, `alone` hears what became of the drafts too. `misses` hears it in every pass: it keeps what the
+   model chose after the first wrong draft.
 
-## The same with one request
-
-While the engine holds only one request, `alone` takes the place of `plan` and `cut`. For each slot the loop also
-holds an `alone::Alone` and a `misses::Miss`, both new with each request.
-
-Before a pass:
-
-1. `most` is the least of 8, `request.room(places)` and `rows - 1`, and `extra` is `extra_of(request.at())`.
-   `alone.depth(most, extra)` is the drafter's depth. If it is 0, there are no drafts.
-2. A copy comes first. If the request is greedy, or has `top_p` 1 and `top_k` 0, then `copy` is
-   `request.text().propose(depth)` and `alone.copy(copy.count, copy.matched, depth, extra)` says how much of it is
-   taken. With other sampling `request.source(depth, most)` decides. If there is a copy, the drafter doesn't run, and
-   nothing more is chosen.
-3. For a sampled request without a grammar, `miss.raise(at, guesses, drawn)` changes how likely the drafter's tokens
-   are. `drawn` says that these chances are those of the draw. After that `miss.forget()`.
-4. `keep(sure, first, temperature)` says how many of the drafts stay. `sure` are the drafter's confidences, read with
-   `chances::read`, and `first` the raised chances of its own tokens. Then comes the tree.
-5. Without a tree, and also with two requests after `cut`, `go_on(request.text(), drafts, most, rows)` lets up to four
-   tokens of the text follow the drafter's. Here `most` isn't more than `keep` left, and `rows` is what the pass has
-   left. With two slots a pass has 12 rows in all.
-
-After a pass that gave the request a token:
-
-6. `alone.drafted(count, accepted, tokens, extra)`, where `count` are the drafter's tokens in the pass, also if there
-   were none, or `alone.copied(count, accepted)` after a copy. `extra` is that of step 1. Tokens of the text after the
-   drafter's count in neither.
-7. `miss.learn(at, chosen, accepted)` with what the model chose in each row of the drafts, for any slot whose request
-   goes on, and in passes with several slots too. If a branch was taken or there is a grammar, `miss.forget()`.
-8. `request.learn` as above, without chances. `checked` are the drafter's tokens, and the time of those that followed
-   goes into `more`: 1750 for each, and 1200 for each row of a branch.
+Branches aren't in it yet. They need the chances after `misses`, the second and the third choices, and `Follow`.
 
 ## Not reached by default
 

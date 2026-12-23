@@ -1,0 +1,874 @@
+//! The drafts of all requests that write, from one pass to the next.
+//!
+//! `Guesses` holds what each request has learnt, by its slot. Before a pass `plan` says what the drafter is asked, and
+//! `heard` takes its answer. `ready` has the drafts that the pass checks, and `ran` hears what became of them. The
+//! rules are those of `drafts`, `alone` and `misses`. Here they come in the order in which `step_locked_tp4` has them.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from Rattle.drafts.specs use All_there, Each_few, Whole };
+ghost { from Rattle.alone.specs use Right as Alone_right };
+ghost { from Rattle.orders.specs use message_fits };
+ghost {
+    from Rattle.guesses.specs use
+        All_served, Asked_right, Each_inside, Inside, Learns, Plans, Ran, Right, Served, all_of, base_of, counted_of,
+        drafting_of, ends_same, first_source, fits, guessed, heard_of, known, lesser, matching, of_one, place_of,
+        plain, plan_of, planned, ready_from, rows_after, rows_free, settled, slots_fit, slots_of, sources_of, stay,
+        tail_from, use_of
+};
+ghost { from native.List use drop, length, take };
+
+use alone::{extra_of, go_on, keep, Alone};
+use chances::{heat_of, read, Heat};
+use copies::Copy;
+use drafts::plan as shared;
+use drafts::{cut, deepest, Cut, Limits, Request, Source};
+use misses::{Guess, Miss};
+use orders::{message, Answer, Drafting, Likely, Order, Sample, SLOTS};
+use std::mem;
+use std::vec::Vec;
+
+/// No pass has more rows.
+const ROWS: u32 = 192;
+/// No slot has more drafts.
+const DRAFTS: u32 = 8;
+/// `GlobalScoredPrefixBudget::row_budget`: two slots have so many rows together, if text follows the drafter's tokens.
+const ROWS_OF_TWO: u32 = 12;
+/// So many tokens at the end of a text are compared.
+const SEEN: usize = 64;
+/// `StaticSpecCostTable`: what a row takes in microseconds.
+const ROW: u32 = 1750;
+
+/// A slot that writes, before a pass.
+#[derive(Drop)]
+pub struct Writer<'a> {
+    pub slot: u32,
+    /// The number of its request.
+    pub id: u64,
+    pub sample: Sample,
+    /// How many tokens may still come.
+    pub left: u32,
+    /// Whether it may have drafts now: the mover can draft for it, and it has no grammar.
+    pub can: bool,
+    /// The prompt and all tokens after it.
+    pub text: &'a [u32],
+}
+
+/// What there is of a slot beside its `Request`.
+#[derive(Drop)]
+struct Beside {
+    id: u64,
+    alone: Alone,
+    miss: Miss,
+}
+
+/// What a pass checks for a slot.
+#[derive(Drop)]
+struct Plan {
+    slot: usize,
+    source: Source,
+    /// Its request was the only one.
+    lonely: bool,
+    drafts: Vec<u32>,
+    /// So many of them come from `source`. Those after them follow in the text.
+    own: u32,
+    /// Its eight numbers of `Cut`, or none if it writes alone.
+    chances: Vec<u32>,
+}
+
+/// What the drafter was asked.
+#[derive(Drop)]
+struct Asked {
+    who: Vec<usize>,
+    sources: Vec<Source>,
+    /// How many requests the engine has.
+    held: u32,
+    /// The bits of the first one's temperature.
+    temperature: u32,
+}
+
+#[derive(Drop)]
+pub struct Guesses {
+    limits: Limits,
+    /// Counts the passes with slots that write.
+    turn: u64,
+    /// For each slot the request that writes there. Without one, its place is 0.
+    requests: Vec<Request>,
+    beside: Vec<Beside>,
+    plans: Vec<Plan>,
+    asked: Option<Asked>,
+}
+
+#[total]
+fn lesser(a: u32, b: u32) -> u32
+    ensures { result ≡ lesser a b }
+{
+    if a < b { a } else { b }
+}
+
+/// `a - b`, or 0.
+#[total]
+fn less(a: u32, b: u32) -> u32
+    ensures { result ≡ a - b }
+{
+    if b < a { a - b } else { 0 }
+}
+
+/// A length, or `most` if it is greater.
+#[total]
+fn at_most(length: usize, most: u32) -> u32
+    ensures { result ≡ lesser length most }
+{
+    if length < most as usize { length as u32 } else { most }
+}
+
+/// Up to `count` things from `from` on.
+#[total]
+fn part<T>(all: &[T], from: usize, count: usize) -> &[T]
+    ensures { result.now ≡ take count (drop from all.now) }
+{
+    let rest = if from <= all.len() { all.split_at(from).1 } else { all.split_at(all.len()).1 };
+    if count <= rest.len() { rest.split_at(count).0 } else { rest }
+}
+
+#[total]
+fn copied(all: &[u32]) -> Vec<u32>
+    ensures { result ≡ all.now }
+{
+    let mut copy = Vec::new();
+    copy.extend_from_copies(all);
+    copy
+}
+
+// ## Which request a slot has
+
+/// The first writer in a slot.
+#[total]
+fn place_of(writers: &[Writer], slot: u32) -> Option<usize>
+    ensures is { result ≡ place_of slot 0 writers.now }
+    ensures inside { (at : ℕ) → result ≡ Some at → at < length writers.now }
+{
+    let mut at = 0;
+    while at < writers.len() {
+        if writers[at].slot == slot {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// Whether two texts end with the same tokens, as far as both go back and up to 64 of them.
+#[total]
+fn ends_same(own: &[u32], text: &[u32]) -> bool
+    ensures { result ≡ ends_same own.now text.now }
+{
+    let shorter = if own.len() < text.len() { own.len() } else { text.len() };
+    let mut left = if shorter < SEEN { shorter } else { SEEN };
+    while 0 < left {
+        if own[own.len() - left] != text[text.len() - left] {
+            return false;
+        }
+        left -= 1;
+    }
+    true
+}
+
+/// Whether this is what was learnt about the writer's request. It has its number and its place, and the text ends with
+/// the same tokens.
+#[total]
+fn fits(request: &Request, beside: &Beside, writer: &Writer) -> bool
+    ensures { result ≡ fits request.now beside.now writer.now }
+{
+    beside.id == writer.id && request.at() != 0 && request.at() as usize + 1 == writer.text.len()
+        && ends_same(request.text().tokens(), writer.text)
+}
+
+/// How many more tokens may come, as far as drafts are concerned.
+#[total]
+fn use_of(writer: &Writer) -> u32
+    ensures { result ≡ use_of writer.now }
+{
+    if writer.can { writer.left } else { 0 }
+}
+
+/// A slot has this writer now. If that isn't the request that it had, everything begins anew from the text.
+#[total]
+fn serve(request: &mut Request, beside: &mut Beside, writer: &Writer)
+    requires { Whole request.old × Alone_right beside.old.alone × length writer.now.text.now ≤ 4294967295 }
+    ensures whole { Whole request.new }
+    ensures right { Alone_right beside.new.alone }
+    ensures is { Served writer.now request.old beside.old request.new beside.new }
+{
+    if fits(request, beside, writer) {
+        request.allow(use_of(writer));
+        return;
+    }
+    let at = if writer.text.len() == 0 { 0 } else { (writer.text.len() - 1) as u32 };
+    *request = Request::new(writer.text, heat_of(writer.sample.temperature), at, use_of(writer));
+    *beside = Beside { id: writer.id, alone: Alone::new(), miss: Miss::new() };
+}
+
+/// Nobody writes in a slot any more.
+#[total]
+fn leave(request: &mut Request, beside: &mut Beside)
+    requires { Whole request.old × Alone_right beside.old.alone }
+    ensures whole { Whole request.new }
+    ensures right { Alone_right beside.new.alone }
+    ensures is { request.new.at ≡ 0 }
+    ensures same { request.old.at ≡ 0 → (request.new ≡ request.old) × (beside.new ≡ beside.old) }
+{
+    if request.at() == 0 {
+        return;
+    }
+    *request = Request::new(&[], Heat::Greedy, 0, 0);
+    *beside = Beside { id: 0, alone: Alone::new(), miss: Miss::new() };
+}
+
+/// Whether each writer has a slot and a text, and there are no more of them than a pass may have rows.
+#[total]
+fn slots_fit(writers: &[Writer], limits: Limits) -> bool
+    ensures { result ≡ slots_fit writers.now limits }
+{
+    if writers.len() > lesser(SLOTS, limits.rows) as usize {
+        return false;
+    }
+    for writer in writers {
+        if writer.slot >= SLOTS || writer.text.len() == 0 || writer.text.len() > 4_294_967_295 {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn slots_of(writers: &[Writer]) -> Vec<usize>
+    ensures { result ≡ slots_of writers.now }
+{
+    let mut slots = Vec::new();
+    for writer in writers {
+        slots.push(writer.slot as usize);
+    }
+    slots
+}
+
+// ## Where the drafts of one stream come from
+
+/// `is_pld_sampler_eligible`: whether a copy may take the place of the drafter's tokens by the rule for one stream.
+#[total]
+fn plain(sample: Sample) -> bool
+    ensures { result ≡ plain sample }
+{
+    sample.temperature == 0 || 0x8000_0000 <= sample.temperature || (sample.top_p == 0x3f80_0000 && sample.top_k == 0)
+}
+
+/// Where the drafts come from if there is only one request.
+#[total]
+fn first_source(request: &Request, alone: &Alone, sample: Sample, limits: Limits) -> Source
+    requires { Whole request.now × Alone_right alone.now }
+    ensures is { result ≡ first_source request.now alone.now sample limits }
+{
+    let most = lesser(DRAFTS, lesser(request.room(limits.places), less(lesser(ROWS, limits.rows), 1)));
+    let extra = extra_of(request.at());
+    let depth = alone.depth(lesser(most, limits.heads), extra);
+    if depth == 0 {
+        return Source::Nothing;
+    }
+    if !plain(sample) {
+        return request.source(depth, most);
+    }
+    let copy = request.text().propose(depth);
+    let count = alone.copy(copy.count, copy.matched, depth, extra);
+    if count == 0 { Source::Drafter(depth) } else { Source::Copy(Copy { count, ..copy }) }
+}
+
+// ## What the drafter is asked, and what it says
+
+/// The slots that the drafter works for.
+#[total]
+fn drafting_of(writers: &[Writer], sources: &[Source]) -> Vec<Drafting>
+    requires { length sources.now ≡ length writers.now }
+    ensures { result ≡ drafting_of writers.now sources.now }
+{
+    let (mut slots, mut index) = (Vec::new(), 0);
+    while index < sources.len() {
+        let writer = &writers[index];
+        if let Source::Drafter(depth) = sources[index] && 0 < writer.text.len() {
+            slots.push(Drafting {
+                slot: writer.slot,
+                token: writer.text[writer.text.len() - 1],
+                position: at_most(writer.text.len() - 1, 4_294_967_295),
+                depth,
+                sample: writer.sample,
+            });
+        }
+        index += 1;
+    }
+    slots
+}
+
+/// The tokens up to the first one that is missing.
+#[total]
+fn known(tokens: &[Option<u32>]) -> Vec<u32>
+    ensures { result ≡ known tokens.now }
+{
+    let mut all = Vec::new();
+    for &token in tokens {
+        let Some(token) = token else {
+            return all;
+        };
+        all.push(token);
+    }
+    all
+}
+
+/// The drafter's tokens with how likely it finds them, and the second and the third choice.
+#[total]
+fn guessed(drafts: &[u32], seen: &[u32], others: &[Likely]) -> Vec<Guess>
+    ensures { result ≡ guessed drafts.now seen.now others.now }
+{
+    let (mut all, mut seen, mut others) = (Vec::new(), seen, others);
+    for &token in drafts {
+        let one = part(seen, 0, 1);
+        let two = part(others, 0, 1);
+        let three = part(others, 1, 1);
+        all.push(Guess {
+            token,
+            second: token_in(two),
+            third: token_in(three),
+            one: chance_in(one),
+            two: likely_in(two),
+            three: likely_in(three),
+        });
+        seen = part(seen, 1, seen.len());
+        others = part(others, 2, others.len());
+    }
+    all
+}
+
+#[total]
+fn token_in(list: &[Likely]) -> Option<u32>
+    ensures { result ≡ Rattle.guesses.specs.token_in list.now }
+{
+    if let [first, ..] = list { first.token } else { None }
+}
+
+#[total]
+fn likely_in(list: &[Likely]) -> u32
+    ensures { result ≡ Rattle.guesses.specs.likely_in list.now }
+{
+    if let [first, ..] = list && let Some(chance) = read(first.chance) { chance } else { 0 }
+}
+
+#[total]
+fn chance_in(list: &[u32]) -> u32
+    ensures { result ≡ Rattle.guesses.specs.chance_in list.now }
+{
+    if let [first, ..] = list && let Some(chance) = read(*first) { chance } else { 0 }
+}
+
+/// How many of one slot's drafts stay, by how likely each of them is: the drafter's own number and that of the draw,
+/// after the last miss has had its say.
+#[total]
+fn stay(miss: &Miss, at: u32, temperature: u32, drafts: &[u32], sure: &[u32], seen: &[u32], others: &[Likely]) -> u32
+    ensures is { result ≡ stay miss.now at temperature drafts.now sure.now seen.now others.now }
+    ensures few { result ≤ length drafts.now }
+{
+    let count = drafts.len();
+    if count > DRAFTS as usize || sure.len() < count || seen.len() < count {
+        return at_most(count, 4_294_967_295);
+    }
+    let drawn = 0 < temperature && temperature < 0x8000_0000;
+    let guesses = miss.raise(at, guessed(drafts, seen, others).as_slice(), drawn);
+    let (sure, seen) = (numbers(part(sure, 0, count)), numbers(part(seen, 0, count)));
+    keep(sure.as_slice(), raised(seen.as_slice(), guesses.as_slice()).as_slice(), temperature)
+}
+
+#[total]
+fn numbers(list: &[u32]) -> Vec<Option<u32>>
+    ensures is { result ≡ Rattle.guesses.specs.numbers list.now }
+    ensures count { length result ≡ length list.now }
+{
+    let mut all = Vec::new();
+    for &number in list {
+        all.push(read(number));
+    }
+    all
+}
+
+/// The raised chances of the drafter's own tokens. One that is missing stays so.
+#[total]
+fn raised(seen: &[Option<u32>], guesses: &[Guess]) -> Vec<Option<u32>>
+    requires { length guesses.now ≡ length seen.now }
+    ensures is { result ≡ Rattle.guesses.specs.raised seen.now guesses.now }
+    ensures count { length result ≡ length seen.now }
+{
+    let (mut all, mut index) = (Vec::new(), 0);
+    while index < seen.len() {
+        all.push(if seen[index].is_some() { Some(guesses[index].one) } else { None });
+        index += 1;
+    }
+    all
+}
+
+/// The drafts of a slot that its source has: `count` of them, or fewer if the drafter has a token missing.
+#[total]
+fn base_of(request: &Request, source: Source, count: u32, heard: &[Option<u32>]) -> Vec<u32>
+    ensures is { result ≡ base_of request.now source count heard.now }
+    ensures few { length result ≤ count }
+{
+    match source {
+        Source::Nothing => Vec::new(),
+        Source::Copy(copy) => copied(part(request.text().tokens(), copy.from as usize, count as usize)),
+        Source::Drafter(_) => known(part(heard, 0, count as usize)),
+    }
+}
+
+/// Tokens of the text that follow the drafter's.
+#[total]
+fn tail_from(request: &Request, drafts: &[u32], limits: Limits, rows: u32) -> Vec<u32>
+    requires { Whole request.now }
+    ensures is { result ≡ tail_from request.now drafts.now limits rows }
+{
+    if drafts.len() > DRAFTS as usize {
+        return Vec::new();
+    }
+    let copy = go_on(request.text(), drafts, request.room(limits.places), rows);
+    copied(part(request.text().tokens(), copy.from as usize, copy.count as usize))
+}
+
+/// The rows that are left after these.
+#[total]
+fn rows_after(rows: u32, counts: &[u32]) -> u32
+    ensures { result ≡ rows_after rows counts.now }
+{
+    let mut left = rows;
+    for &count in counts {
+        left = less(left, count);
+    }
+    left
+}
+
+/// How many of the drafts are checked.
+#[derive(Drop)]
+struct Counted {
+    counts: Vec<u32>,
+    /// `Cut::chances`.
+    chances: Vec<u32>,
+    /// None was left out because it was unlikely, or missing.
+    whole: bool,
+}
+
+impl Asked {
+    /// The drafts of each slot, once it is known how many of them are checked. `heard` are the drafter's tokens, for
+    /// each slot that it worked for as many as for the deepest. `whole` says that text may follow them.
+    #[total]
+    fn plans(
+        &self,
+        requests: &[Request],
+        limits: Limits,
+        counts: &[u32],
+        chances: &[u32],
+        heard: &[Option<u32>],
+        whole: bool,
+    ) -> Vec<Plan>
+        requires {
+            All_there requests.now self.now.who × (length self.now.sources ≡ length self.now.who)
+              × (length counts.now ≡ length self.now.who)
+        }
+        ensures is {
+            result ≡ planned self.now requests.now limits counts.now chances.now heard.now whole
+        }
+    {
+        let deep = deepest(self.sources.as_slice()) as usize;
+        let most = if self.who.len() == 1 { ROWS } else { ROWS_OF_TWO };
+        let mut rows = less(lesser(most, limits.rows), at_most(self.who.len(), 4_294_967_295));
+        rows = rows_after(rows, counts);
+        let (mut chances, mut heard) = (chances, heard);
+        let (mut plans, mut index) = (Vec::new(), 0);
+        while index < self.who.len() {
+            let request = &requests[self.who[index]];
+            let source = self.sources[index];
+            let mut drafts = base_of(request, source, counts[index], heard);
+            let own = at_most(drafts.len(), 4_294_967_295);
+            if let Source::Drafter(_) = source {
+                if whole && own == counts[index] && 0 < own {
+                    let tail = tail_from(request, drafts.as_slice(), limits, rows);
+                    rows = less(rows, at_most(tail.len(), 4_294_967_295));
+                    drafts.extend_from_copies(tail.as_slice());
+                }
+                heard = part(heard, deep, heard.len());
+            }
+            plans.push(Plan {
+                slot: self.who[index],
+                source,
+                lonely: self.held == 1 && self.who.len() == 1,
+                drafts,
+                own,
+                chances: copied(part(chances, 0, DRAFTS as usize)),
+            });
+            chances = part(chances, DRAFTS as usize, chances.len());
+            index += 1;
+        }
+        plans
+    }
+}
+
+/// How many of a slot's drafts the model chose too, up to the first one that it didn't.
+#[total]
+fn matching(drafts: &[u32], chosen: &[Option<u32>]) -> usize
+    ensures is { result ≡ matching drafts.now chosen.now }
+    ensures few { result ≤ length drafts.now }
+{
+    let mut right = 0;
+    while right < drafts.len() && right < chosen.len() {
+        let Some(token) = chosen[right] else {
+            return right;
+        };
+        if token != drafts[right] {
+            return right;
+        }
+        right += 1;
+    }
+    right
+}
+
+/// A pass has run `checked` of these drafts. `chosen` is what the model chose in each row, `tokens` what the request
+/// got, and `more` the time in microseconds of other rows that ran for it.
+#[total]
+fn learn(
+    request: &mut Request,
+    beside: &mut Beside,
+    plan: &Plan,
+    checked: u32,
+    chosen: &[Option<u32>],
+    tokens: &[u32],
+    more: u32,
+)
+    requires { Whole request.old × Alone_right beside.old.alone }
+    ensures whole { Whole request.new }
+    ensures right { Alone_right beside.new.alone }
+    ensures is { Learns request.old beside.old plan.now checked chosen.now tokens.now more request.new beside.new }
+{
+    let drafts = part(plan.drafts.as_slice(), 0, lesser(checked, DRAFTS) as usize);
+    let all = at_most(drafts.len(), DRAFTS);
+    let right = at_most(matching(drafts, chosen), DRAFTS);
+    let own = lesser(all, plan.own);
+    let accepted = lesser(right, own);
+    let at = request.at();
+    if plan.lonely && 0 < tokens.len() {
+        if is_copy(plan.source) && 0 < own {
+            beside.alone.copied(own, accepted);
+        } else {
+            beside.alone.drafted(own, accepted, at_most(tokens.len(), 64), extra_of(at));
+        }
+    }
+    if right < all && 0 < tokens.len() {
+        beside.miss.learn(at, known(chosen).as_slice(), right);
+    } else {
+        beside.miss.forget();
+    }
+    let more = lesser(more, 900_000) + ROW * (all - own);
+    request.learn(plan.source, plan.chances.as_slice(), own, accepted, more, tokens);
+}
+
+#[total]
+fn is_copy(source: Source) -> bool
+    ensures { result ≡ Rattle.drafts.specs.is_copy source }
+{
+    if let Source::Copy(_) = source { true } else { false }
+}
+
+/// How many slots the drafter works for.
+#[total]
+fn drafters(sources: &[Source]) -> usize
+    ensures { result ≡ Rattle.drafts.specs.drafting sources.now }
+{
+    let (mut count, mut index) = (0, 0);
+    while index < sources.len() {
+        if let Source::Drafter(_) = sources[index] {
+            count += 1;
+        }
+        index += 1;
+    }
+    count
+}
+
+/// Where the plan of a slot is.
+#[total]
+fn plan_of(plans: &[Plan], slot: usize) -> Option<usize>
+    ensures is { result ≡ plan_of slot 0 plans.now }
+    ensures inside { (at : ℕ) → result ≡ Some at → at < length plans.now }
+{
+    let mut at = 0;
+    while at < plans.len() {
+        if plans[at].slot == slot {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// A plan without drafts, for no slot.
+#[total]
+fn no_plan() -> Plan
+    ensures { result ≡ Rattle.guesses.specs.no_plan }
+{
+    Plan {
+        slot: SLOTS as usize,
+        source: Source::Nothing,
+        lonely: false,
+        drafts: Vec::new(),
+        own: 0,
+        chances: Vec::new(),
+    }
+}
+
+impl Guesses {
+    #[total]
+    pub fn new(limits: Limits) -> Guesses
+        ensures right { Right result }
+        ensures limits { result.limits ≡ limits }
+    {
+        let (mut requests, mut beside, mut slot) = (Vec::new(), Vec::new(), 0);
+        while slot < SLOTS {
+            requests.push(Request::new(&[], Heat::Greedy, 0, 0));
+            beside.push(Beside { id: 0, alone: Alone::new(), miss: Miss::new() });
+            slot += 1;
+        }
+        Guesses { limits, turn: 0, requests, beside, plans: Vec::new(), asked: None }
+    }
+
+    /// Every slot has the request that writes there now, or none.
+    #[total]
+    fn serve(&mut self, writers: &[Writer])
+        requires { Right self.old × (slots_fit writers.now self.old.limits ≡ true) }
+        ensures right { Right self.new }
+        ensures is { All_served writers.now self.old self.new }
+        ensures others {
+            (self.new.limits ≡ self.old.limits) × (self.new.turn ≡ self.old.turn) × (self.new.plans ≡ self.old.plans)
+              × (self.new.asked ≡ self.old.asked)
+        }
+    {
+        let mut slot = 0;
+        while slot < SLOTS {
+            let (request, beside) = (&mut self.requests[slot as usize], &mut self.beside[slot as usize]);
+            if let Some(at) = place_of(writers, slot) {
+                serve(request, beside, &writers[at]);
+            } else {
+                leave(request, beside);
+            }
+            slot += 1;
+        }
+    }
+
+    /// Before a pass in which these slots write, each once, and while the engine has `held` requests in all. If the
+    /// drafter has something to do, this is its order, and `heard` gets the answer.
+    #[total]
+    pub fn plan(&mut self, writers: &[Writer], held: u32) -> Option<Order>
+        requires { Right self.old }
+        ensures right { Right self.new }
+        ensures served { slots_fit writers.now self.old.limits ≡ true → All_served writers.now self.old self.new }
+        ensures is { Plans writers.now held self.old self.new result }
+        ensures fits { (order : Order) → result ≡ Some order → message_fits order ≡ true }
+    {
+        self.plans = Vec::new();
+        self.asked = None;
+        self.turn = self.turn.wrapping_add(1);
+        if !slots_fit(writers, self.limits) {
+            return None;
+        }
+        self.serve(writers);
+        let who = slots_of(writers);
+        let sources = self.sources(writers, who.as_slice(), held);
+        let temperature = if let [first, ..] = writers { first.sample.temperature } else { 0 };
+        let asked = Asked { who, sources, held, temperature };
+        let count = deepest(asked.sources.as_slice());
+        if count == 0 {
+            self.plans = self.settle(&asked, &[], &[], &[], &[]);
+            return None;
+        }
+        let slots = drafting_of(writers, asked.sources.as_slice());
+        let order = Order::Draft { count, slots };
+        if message(&order).is_none() {
+            return None;
+        }
+        self.asked = Some(asked);
+        Some(order)
+    }
+
+    /// Where the drafts of each slot come from.
+    #[total]
+    fn sources(&self, writers: &[Writer], who: &[usize], held: u32) -> Vec<Source>
+        requires {
+            Right self.now × (who.now ≡ slots_of writers.now) × (slots_fit writers.now self.now.limits ≡ true)
+        }
+        ensures is { result ≡ sources_of self.now writers.now held }
+        ensures count { length result ≡ length writers.now }
+        ensures few { Each_few result }
+    {
+        if held == 1 && let [writer] = writers && let [slot] = who {
+            let mut one = Vec::new();
+            one.push(first_source(&self.requests[*slot], &self.beside[*slot].alone, writer.sample, self.limits));
+            return one;
+        }
+        shared(self.requests.as_slice(), who, self.limits, self.turn)
+    }
+
+    /// How many drafts of each slot are checked.
+    #[total]
+    fn counted(
+        &self,
+        asked: &Asked,
+        heard: &[Option<u32>],
+        sure: &[u32],
+        seen: &[u32],
+        others: &[Likely],
+    ) -> Counted
+        requires { Right self.now × Asked_right asked.now }
+        ensures is { result ≡ counted_of self.now asked.now heard.now sure.now seen.now others.now }
+        ensures count { length result.counts ≡ length asked.now.who }
+    {
+        let ([slot], [source]) = (asked.who.as_slice(), asked.sources.as_slice()) else {
+            let Cut { counts, chances } = cut(
+                self.requests.as_slice(),
+                asked.who.as_slice(),
+                asked.sources.as_slice(),
+                seen,
+                sure,
+                self.limits,
+                self.turn as u32,
+            );
+            return Counted { counts, chances, whole: true };
+        };
+        let count = source.count();
+        let few = if let Source::Drafter(_) = *source {
+            let drafts = known(part(heard, 0, count as usize));
+            let at = self.requests[*slot].at();
+            stay(&self.beside[*slot].miss, at, asked.temperature, drafts.as_slice(), sure, seen, others)
+        } else {
+            count
+        };
+        let mut counts = Vec::new();
+        counts.push(few);
+        Counted { counts, chances: Vec::new(), whole: few == count }
+    }
+
+    #[total]
+    fn settle(
+        &self,
+        asked: &Asked,
+        heard: &[Option<u32>],
+        sure: &[u32],
+        seen: &[u32],
+        others: &[Likely],
+    ) -> Vec<Plan>
+        requires { Right self.now × Asked_right asked.now }
+        ensures { result ≡ settled self.now asked.now heard.now sure.now seen.now others.now }
+    {
+        let Counted { counts, chances, whole } = self.counted(asked, heard, sure, seen, others);
+        let whole = whole && asked.held <= 2;
+        asked.plans(self.requests.as_slice(), self.limits, counts.as_slice(), chances.as_slice(), heard, whole)
+    }
+
+    /// The answer to the order of `plan`. It is false if the lists don't have the lengths that the order asked for, or
+    /// if there was no order. After a wrong answer no slot has drafts.
+    #[total]
+    pub fn heard(&mut self, answer: &Answer) -> bool
+        requires { Right self.old }
+        ensures right { Right self.new }
+        ensures is { (self.new ≡ (heard_of self.old answer.now).0) × (result ≡ (heard_of self.old answer.now).1) }
+    {
+        let Some(asked) = self.asked.take() else {
+            return false;
+        };
+        self.plans = Vec::new();
+        let Answer::Drafts { tokens, sure, seen, others, after: _ } = answer else {
+            return false;
+        };
+        let number = drafters(asked.sources.as_slice());
+        let all = lesser(deepest(asked.sources.as_slice()), DRAFTS) * at_most(number, SLOTS);
+        if tokens.len() != all as usize || sure.len() != all as usize || seen.len() != all as usize
+            || others.len() != (if number == 1 { 2 * all } else { 0 }) as usize
+        {
+            return false;
+        }
+        self.plans =
+            self.settle(&asked, tokens.as_slice(), sure.as_slice(), seen.as_slice(), others.as_slice());
+        true
+    }
+
+    /// For each slot number the drafts that the next pass checks, if these slots write in it. A plan goes only with the
+    /// request that it was made for, and only as long as its text is the same.
+    #[total]
+    pub fn ready(&self, writers: &[Writer]) -> Vec<Vec<u32>>
+        requires { Right self.now }
+        ensures is { result ≡ ready_from self.now writers.now 0 64 (rows_free self.now.limits writers.now) }
+        ensures slots { length result ≡ 64 }
+        ensures rows { all_of result ≤ lesser 192 self.now.limits.rows - length writers.now }
+        ensures inside { Each_inside self.now.limits.places writers.now 0 result }
+    {
+        let mut rows = less(lesser(ROWS, self.limits.rows), at_most(writers.len(), ROWS));
+        let (mut all, mut slot) = (Vec::new(), 0);
+        while slot < SLOTS {
+            let drafts = match place_of(writers, slot) {
+                Some(at) => self.of(&writers[at], slot, rows),
+                None => Vec::new(),
+            };
+            rows = less(rows, at_most(drafts.len(), DRAFTS));
+            all.push(drafts);
+            slot += 1;
+        }
+        all
+    }
+
+    /// The drafts of one slot, and no more than `rows`.
+    #[total]
+    fn of(&self, writer: &Writer, slot: u32, rows: u32) -> Vec<u32>
+        requires { Right self.now × slot < 64 }
+        ensures is { result ≡ of_one self.now writer.now slot rows }
+        ensures few { length result ≤ lesser 8 rows }
+        ensures inside { Inside self.now.limits.places writer.now result }
+    {
+        let place = slot as usize;
+        let Some(at) = plan_of(self.plans.as_slice(), place) else {
+            return Vec::new();
+        };
+        if !fits(&self.requests[place], &self.beside[place], writer) {
+            return Vec::new();
+        }
+        let after = less(less(self.limits.places, self.requests[place].at()), 1);
+        let most = lesser(lesser(DRAFTS, rows), lesser(less(writer.left, 1), after));
+        copied(part(self.plans[at].drafts.as_slice(), 0, most as usize))
+    }
+
+    /// The pass has run. `checked` of the slot's drafts were in it, `chosen` has what the model chose in each of the
+    /// slot's rows, or nothing for a row with numbers that aren't any, and `tokens` what the request got. `more` is the
+    /// time of rows that ran for it elsewhere, in microseconds. Its plan is gone then.
+    #[total]
+    pub fn ran(
+        &mut self,
+        slot: u32,
+        id: u64,
+        checked: u32,
+        chosen: &[Option<u32>],
+        tokens: &[u32],
+        more: u32,
+    )
+        requires { Right self.old }
+        ensures right { Right self.new }
+        ensures is { Ran self.old slot id checked chosen.now tokens.now more self.new }
+    {
+        let place = slot as usize;
+        if SLOTS <= slot || self.beside[place].id != id || self.requests[place].at() == 0 {
+            return;
+        }
+        let plan = match plan_of(self.plans.as_slice(), place) {
+            Some(at) => mem::replace(&mut self.plans[at], no_plan()),
+            None => no_plan(),
+        };
+        learn(&mut self.requests[place], &mut self.beside[place], &plan, checked, chosen, tokens, more);
+    }
+}

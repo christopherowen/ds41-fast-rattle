@@ -1,0 +1,246 @@
+-- Lists and slots.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Steps ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.drafts.specs use All_there, Each_few, One_there, Whole, count_of, picked
+from Rattle.drafts.types use Limits, Request, Source
+from Rattle.guesses.specs use
+    All_below, Each_inside, Each_there, Inside_at, all_fit, all_of, lesser, no_plan, place_of, plan_at, plan_of,
+    slots_fit, slots_of, without, writer_at, writer_fits
+from Rattle.guesses.types use Plan, Writer
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, set
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub pick-one : {A : Type 0} {b : Bool} {x y : A} → b ≡ true → cond b x y ≡ x
+pick-one {x} {y} is-so = ap (λ b. cond b x y) is-so
+
+pub pick-two : {A : Type 0} {b : Bool} {x y : A} → b ≡ false → cond b x y ≡ y
+pick-two {x} {y} not-so = ap (λ b. cond b x y) not-so
+
+pub both-true : {a b : Bool} → a ≡ true → b ≡ true → (a && b) ≡ true
+both-true {b} one two = ap (λ a. a && b) one ∙ two
+
+pub split-true : (a : Bool) {b : Bool} → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+split-true true is = (refl, is)
+split-true false never = absurd (grind only never)
+
+pub some-same : {A : Type 0} {a b : A} → Some a ≡ Some b → a ≡ b
+some-same {a} same = ap (or-else a) same
+  where
+    or-else : {A : Type 0} → A → Option A → A
+    or-else other None = other
+    or-else _ (Some one) = one
+
+-- ## Loops over lists
+
+pub push-on : {A : Type 0} {old new rest rest-too all : List A} {one : A} → new ≡ old ++ (one ∷ [])
+    → rest ≡ one ∷ rest-too → old ++ rest ≡ all → new ++ rest-too ≡ all
+push-on {old} {rest-too} {one} is split before =
+    ap (λ l. l ++ rest-too) is ∙ append_assoc old (one ∷ []) rest-too ∙ ap (λ l. old ++ l) (sym split) ∙ before
+
+pub append-on : {A : Type 0} {old new own rest rest-too all : List A} → new ≡ old ++ own → rest ≡ own ++ rest-too
+    → old ++ rest ≡ all → new ++ rest-too ≡ all
+append-on {old} {own} {rest-too} is split before =
+    ap (λ l. l ++ rest-too) is ∙ append_assoc old own rest-too ∙ ap (λ l. old ++ l) (sym split) ∙ before
+
+pub one-more : {A : Type 0} (list : List A) (one : A) → length (list ++ (one ∷ [])) ≡ length list + 1
+one-more [] _ = omega only
+one-more (_ ∷ rest) one = let more = one-more rest one in omega only more
+
+pub drop-next : {A : Type 0} (list : List A) (at : ℕ) {one : A} {next : ℕ} → get_elem? list at ≡ Some one
+    → next ≡ at + 1 → drop at list ≡ one ∷ drop next list
+drop-next list at {one} found more = drop_next list at found ∙ ap (λ n. one ∷ drop n list) (sym more)
+
+pub drop-all : {A : Type 0} (list : List A) (at : ℕ) → length list ≤ at → drop at list ≡ []
+drop-all [] zero _ = refl
+drop-all [] (suc _) _ = refl
+drop-all (_ ∷ _) zero never = absurd (omega only never)
+drop-all (_ ∷ rest) (suc at) few = drop-all rest at (omega only few)
+
+pub there : {A : Type 0} (list : List A) (at : ℕ) → at < length list → (one : A) × (get_elem? list at ≡ Some one)
+there [] _ never = absurd (omega only never)
+there (one ∷ _) zero _ = (one, refl)
+there (_ ∷ rest) (suc at) less = there rest at (omega only less)
+
+pub inside : {A : Type 0} (list : List A) (at : ℕ) {one : A} → get_elem? list at ≡ Some one → at < length list
+inside [] _ never = absurd (grind only never)
+inside (_ ∷ rest) zero _ = omega only
+inside (_ ∷ rest) (suc at) found = let less = inside rest at found in omega only less
+
+pub set-length : {A : Type 0} (list : List A) (at : ℕ) (one : A) → length (set list at one) ≡ length list
+set-length [] _ _ = refl
+set-length (_ ∷ _) zero _ = refl
+set-length (_ ∷ rest) (suc at) one = ap suc (set-length rest at one)
+
+pub set-here : {A : Type 0} (list : List A) (at : ℕ) (one : A) → at < length list
+    → get_elem? (set list at one) at ≡ Some one
+set-here [] _ _ never = absurd (omega only never)
+set-here (_ ∷ _) zero _ _ = refl
+set-here (_ ∷ rest) (suc at) one less = set-here rest at one (omega only less)
+
+pub set-other : {A : Type 0} (list : List A) (at other : ℕ) (one : A) → ¬ (other ≡ at)
+    → get_elem? (set list at one) other ≡ get_elem? list other
+set-other [] _ _ _ _ = refl
+set-other (_ ∷ _) zero zero _ never = absurd (never refl)
+set-other (_ ∷ _) zero (suc _) _ _ = refl
+set-other (_ ∷ _) (suc _) zero _ _ = refl
+set-other (_ ∷ rest) (suc at) (suc other) one apart = set-other rest at other one (λ same. apart (ap suc same))
+
+pub elem-more : {A : Type 0} (list : List A) (at : ℕ) (one : A) → at < length list
+    → get_elem? (list ++ (one ∷ [])) at ≡ get_elem? list at
+elem-more [] _ _ never = absurd (omega only never)
+elem-more (_ ∷ _) zero _ _ = refl
+elem-more (_ ∷ rest) (suc at) one less = elem-more rest at one (omega only less)
+
+pub elem-last : {A : Type 0} (list : List A) (one : A) → get_elem? (list ++ (one ∷ [])) (length list) ≡ Some one
+elem-last [] _ = refl
+elem-last (_ ∷ rest) one = elem-last rest one
+
+-- ## Writers and slots
+
+pub slots-few : (writers : List Writer) → all_fit writers ≡ true → All_below (slots_of writers)
+slots-few [] _ = tt
+slots-few (writer ∷ rest) fits =
+    let (own, others) = split-true (writer_fits writer) fits in
+    let (less, _) = split-true (ltb writer.slot 64) own in
+    (grind only less, slots-few rest others)
+
+pub slots-length : (writers : List Writer) → length (slots_of writers) ≡ length writers
+slots-length [] = refl
+slots-length (_ ∷ rest) = ap suc (slots-length rest)
+
+pub fits-at : (writers : List Writer) (at : ℕ) {writer : Writer} → all_fit writers ≡ true
+    → get_elem? writers at ≡ Some writer → writer_fits writer ≡ true
+fits-at [] _ _ never = absurd (grind only never)
+fits-at (one ∷ rest) zero fits found =
+    subst (λ w. writer_fits w ≡ true) (some-same found) (split-true (writer_fits one) fits).0
+fits-at (one ∷ rest) (suc at) fits found = fits-at rest at (split-true (writer_fits one) fits).1 found
+
+pub place-at : (slot from : ℕ) (writers : List Writer) (at : ℕ) {writer : Writer} → place_of slot from writers ≡ Some at
+    → get_elem? writers (at - from) ≡ Some writer → from ≤ at → writer_at slot writers ≡ Some writer
+place-at _ _ [] _ never _ _ = absurd (grind only never)
+place-at slot from (one ∷ rest) at {writer} is found least = pick (eqb one.slot slot) refl
+  where
+    pick : (b : Bool) → eqb one.slot slot ≡ b → writer_at slot (one ∷ rest) ≡ Some writer
+    pick true so =
+        let here : from ≡ at = some-same (sym (pick-one so) ∙ is) in
+        let zero-is : at - from ≡ 0 = omega only here in
+        pick-one so ∙ ap (get_elem? (one ∷ rest)) (sym zero-is) ∙ found
+    pick false so =
+        let later : place_of slot (suc from) rest ≡ Some at = sym (pick-two so) ∙ is in
+        let more = place-least slot (suc from) rest at later in
+        let next : at - from ≡ suc (at - suc from) = omega only more in
+        pick-two so ∙ place-at slot (suc from) rest at later (ap (get_elem? (one ∷ rest)) (sym next) ∙ found) more
+    place-least : (slot from : ℕ) (writers : List Writer) (at : ℕ) → place_of slot from writers ≡ Some at → from ≤ at
+    place-least _ _ [] _ never = absurd (grind only never)
+    place-least slot from (one ∷ rest) at is = choose (eqb one.slot slot) refl
+      where
+        choose : (b : Bool) → eqb one.slot slot ≡ b → from ≤ at
+        choose true so = let here : from ≡ at = some-same (sym (pick-one so) ∙ is) in omega only here
+        choose false so =
+            let more = place-least slot (suc from) rest at (sym (pick-two so) ∙ is) in omega only more
+
+pub place-none : (slot from : ℕ) (writers : List Writer) → place_of slot from writers ≡ None
+    → writer_at slot writers ≡ None
+place-none _ _ [] _ = refl
+place-none slot from (one ∷ rest) is = pick (eqb one.slot slot) refl
+  where
+    pick : (b : Bool) → eqb one.slot slot ≡ b → writer_at slot (one ∷ rest) ≡ None
+    pick true so = let never : Some from ≡ None = sym (pick-one so) ∙ is in absurd (grind only never)
+    pick false so = pick-two so ∙ place-none slot (suc from) rest (sym (pick-two so) ∙ is)
+
+pub plan-at : (slot from : ℕ) (plans : List Plan) (at : ℕ) {plan : Plan} → plan_of slot from plans ≡ Some at
+    → get_elem? plans (at - from) ≡ Some plan → from ≤ at
+    → (plan_at slot plans ≡ Some plan) × (set plans (at - from) no_plan ≡ without slot plans)
+plan-at _ _ [] _ never _ _ = absurd (grind only never)
+plan-at slot from (one ∷ rest) at {plan} is found least = pick (eqb one.slot slot) refl
+  where
+    pick : (b : Bool) → eqb one.slot slot ≡ b
+        → (plan_at slot (one ∷ rest) ≡ Some plan) × (set (one ∷ rest) (at - from) no_plan ≡ without slot (one ∷ rest))
+    pick true so =
+        let here : from ≡ at = some-same (sym (pick-one so) ∙ is) in
+        let zero-is : at - from ≡ 0 = omega only here in
+        (pick-one so ∙ ap (get_elem? (one ∷ rest)) (sym zero-is) ∙ found,
+          ap (λ n. set (one ∷ rest) n no_plan) zero-is ∙ sym (pick-one so))
+    pick false so =
+        let later : plan_of slot (suc from) rest ≡ Some at = sym (pick-two so) ∙ is in
+        let more = plan-least slot (suc from) rest at later in
+        let next : at - from ≡ suc (at - suc from) = omega only more in
+        let (one-is, all-is) = plan-at slot (suc from) rest at later
+            (ap (get_elem? (one ∷ rest)) (sym next) ∙ found) more in
+        (pick-two so ∙ one-is, ap (λ n. set (one ∷ rest) n no_plan) next ∙ ap (λ l. one ∷ l) all-is ∙ sym (pick-two so))
+    plan-least : (slot from : ℕ) (plans : List Plan) (at : ℕ) → plan_of slot from plans ≡ Some at → from ≤ at
+    plan-least _ _ [] _ never = absurd (grind only never)
+    plan-least slot from (one ∷ rest) at is = choose (eqb one.slot slot) refl
+      where
+        choose : (b : Bool) → eqb one.slot slot ≡ b → from ≤ at
+        choose true so = let here : from ≡ at = some-same (sym (pick-one so) ∙ is) in omega only here
+        choose false so = let more = plan-least slot (suc from) rest at (sym (pick-two so) ∙ is) in omega only more
+
+pub plan-none : (slot from : ℕ) (plans : List Plan) → plan_of slot from plans ≡ None
+    → (plan_at slot plans ≡ None) × (without slot plans ≡ plans)
+plan-none _ _ [] _ = (refl, refl)
+plan-none slot from (one ∷ rest) is = pick (eqb one.slot slot) refl
+  where
+    pick : (b : Bool) → eqb one.slot slot ≡ b
+        → (plan_at slot (one ∷ rest) ≡ None) × (without slot (one ∷ rest) ≡ one ∷ rest)
+    pick true so = let never : Some from ≡ None = sym (pick-one so) ∙ is in absurd (grind only never)
+    pick false so =
+        let (none, same) = plan-none slot (suc from) rest (sym (pick-two so) ∙ is) in
+        (pick-two so ∙ none, pick-two so ∙ ap (λ l. one ∷ l) same)
+
+-- ## Requests
+
+pub all-there : (requests : List Request) (who : List ℕ) → Each_there requests → All_below who → All_there requests who
+all-there _ [] _ _ = tt
+all-there requests (slot ∷ rest) each (less, others) = (each slot less, all-there requests rest each others)
+
+pub below-at : (who : List ℕ) (at : ℕ) {slot : ℕ} → All_below who → get_elem? who at ≡ Some slot → slot < 64
+below-at [] _ _ never = absurd (grind only never)
+below-at (first ∷ _) zero {slot} (less, _) found =
+    let same : first ≡ slot = some-same found in omega only (less, same)
+below-at (_ ∷ rest) (suc at) (_, others) found = below-at rest at others found
+
+pub whole-at : (requests : List Request) (at : ℕ) {request : Request} → One_there (get_elem? requests at)
+    → get_elem? requests at ≡ Some request → Whole request
+whole-at requests at there found = subst One_there found there
+
+pub whole-in : (requests : List Request) (who : List ℕ) (at : ℕ) {slot : ℕ} → All_there requests who
+    → get_elem? who at ≡ Some slot → One_there (get_elem? requests slot)
+whole-in _ [] _ _ never = absurd (grind only never)
+whole-in requests (_ ∷ _) zero (one, _) found =
+    subst (λ n. One_there (get_elem? requests n)) (some-same found) one
+whole-in requests (_ ∷ rest) (suc at) (_, others) found = whole-in requests rest at others found
+
+pub one-inside : (requests : List Request) (at : ℕ) → One_there (get_elem? requests at) → at < length requests
+one-inside [] _ never = absurd never
+one-inside (_ ∷ _) zero _ = omega only
+one-inside (_ ∷ rest) (suc at) one = let less = one-inside rest at one in omega only less
+
+pub picked-on : (requests : List Request) (who : List ℕ) (at : ℕ) {slot next : ℕ} {request : Request}
+    → get_elem? who at ≡ Some slot → get_elem? requests slot ≡ Some request → next ≡ at + 1
+    → picked requests (drop at who) ≡ request ∷ picked requests (drop next who)
+picked-on requests who at {request} {next} found is more =
+    ap (picked requests) (drop-next who at found more)
+      ∙ ap (λ o. Rattle.drafts.specs.with_picked o (picked requests (drop next who))) is
+
+-- ## What a pass gets
+
+pub all-more : (all : List (List ℕ)) (one : List ℕ) → all_of (all ++ (one ∷ [])) ≡ all_of all + length one
+all-more [] _ = omega only
+all-more (_ ∷ rest) one = let more = all-more rest one in omega only more
+
+pub inside-more : (places : ℕ) (writers : List Writer) (slot at : ℕ) (all : List (List ℕ)) (one : List ℕ)
+    → at ≡ slot + length all → Each_inside places writers slot all → Inside_at places (writer_at at writers) one
+    → Each_inside places writers slot (all ++ (one ∷ []))
+inside-more places writers slot at [] one is _ own =
+    (subst (λ n. Inside_at places (writer_at n writers) one) (omega only is) own, tt)
+inside-more places writers slot at (_ ∷ rest) one is (first, others) own =
+    (first, inside-more places writers (suc slot) at rest one (omega only is) others own)

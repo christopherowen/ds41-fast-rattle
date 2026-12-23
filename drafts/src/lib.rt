@@ -11,7 +11,7 @@ ghost {
     from Rattle.drafts.specs use
         All_there, Each_few, Each_inside, Each_most, Learnt, Whole, added, between, block, body, chances_for, count_of,
         cut, deepest, depths, drafting, drafts_of, equal_part, fits, fixed_price, flat, fresh, lesser, next_chance,
-        narrow, number, own_depth, pass_time, plan, room_of, source_of
+        narrow, number, own_depth, pass_time, plan, room_of, source_of, with_left
 };
 ghost { from Rattle.chances.specs use Within };
 ghost { from Rattle.copies.specs use Right };
@@ -124,6 +124,16 @@ impl Request {
         ensures { result ≡ room_of places self.now }
     {
         if self.at == 0 { 0 } else { lesser(less(less(places, self.at), 1), less(self.left, 1)) }
+    }
+
+    /// So many more tokens may come. With 0 the request gets no drafts, for as long as it can't have any.
+    #[total]
+    pub fn allow(&mut self, left: u32)
+        requires { Whole self.old }
+        ensures whole { Whole self.new }
+        ensures is { self.new ≡ with_left self.old left }
+    {
+        self.left = left;
     }
 
     /// `plan_depths` for fewer than eight slots: five drafts, or up to seven for a request whose runs are long. A slot

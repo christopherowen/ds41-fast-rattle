@@ -52,6 +52,18 @@ abbrev pub picked : List Request → List ℕ → List Request
 picked all [] = []
 picked all (index ∷ rest) = with_picked (get_elem? all index) (picked all rest)
 
+abbrev pub with_left : Request → (left : ℕ) → Request
+with_left request left =
+    record {
+      text = request.text;
+      runs = request.runs;
+      copying = request.copying;
+      heat = request.heat;
+      at = request.at;
+      left = left;
+      accepted = request.accepted;
+    }
+
 abbrev pub count_of : Source → ℕ
 count_of Source.Nothing = 0
 count_of (Source.Drafter count) = count

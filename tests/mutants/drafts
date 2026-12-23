@@ -24,7 +24,7 @@ slots * depth <= lesser(ROWS, limits.rows)
 ----
 lesser(ROWS, 64 + 5 * (slots - 16))
 =>
-lesser(ROWS, 64 + 4 * (slots - 16))
+lesser(ROWS, 64 + 3 * (slots - 16))
 ----
 let rank = (index + (turn % slots as u64) as u32) % slots;
 =>
