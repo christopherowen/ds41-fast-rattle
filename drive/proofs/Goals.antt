@@ -9,7 +9,6 @@ from Rattle.begin.specs use has_job, nobody, past_after, slots_after
 from Rattle.begin.types use Past
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.resume.types use Engine as Rules
-from Rattle.serve.crate.proofs.Lists use not-none, same-some
 from Rattle.serve.specs use held_by, job_of, text_of
 from Rattle.serve.types use Engine, Part
 from RattleGenerated.Prelude use None, Some, cond
