@@ -1,0 +1,375 @@
+-- The words of each order and each answer, and which the two sides take.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, Order, Sample, Sampling
+from Rattle.wire.specs use AreWords, bytes, number, options_words, read_options, wide, wide_words, word
+from RattleGenerated.Prelude use cond, leb, ⊤
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ## Lists
+
+abbrev pub each_fits : {A : Type 0} → (A → Bool) → List A → Bool
+each_fits _ [] = true
+each_fits fits (one ∷ rest) = fits one && each_fits fits rest
+
+abbrev pub each_of : {A : Type 0} → (A → ℕ) → List A → List ℕ
+each_of _ [] = []
+each_of of (one ∷ rest) = of one ∷ each_of of rest
+
+abbrev pub each_words : {A : Type 0} → (A → List ℕ) → List A → List ℕ
+each_words _ [] = []
+each_words words (one ∷ rest) = words one ++ each_words words rest
+
+-- The things of `size` words that are there, and at most `count`.
+abbrev pub read_each : {A : Type 0} → (read : List ℕ → A) → (size count : ℕ) → List ℕ → List A
+read_each _ _ zero _ = []
+read_each _ _ (suc _) [] = []
+read_each read size (suc count) (word ∷ words) =
+    read (word ∷ words) ∷ read_each read size count (drop size (word ∷ words))
+
+abbrev pub each_rest : (size count : ℕ) → List ℕ → List ℕ
+each_rest _ zero words = words
+each_rest _ (suc _) [] = []
+each_rest size (suc count) (word ∷ words) = each_rest size count (drop size (word ∷ words))
+
+abbrev pub list_words : List ℕ → List ℕ
+list_words list = length list ∷ list
+
+abbrev pub read_list : List ℕ → List ℕ
+read_list words = take (get_or words 0 0) (drop 1 words)
+
+abbrev pub list_rest : List ℕ → List ℕ
+list_rest words = drop (get_or words 0 0) (drop 1 words)
+
+-- ## Text
+
+-- Four bytes in a word, the lowest first.
+abbrev pub packed : List ℕ → List ℕ
+packed [] = []
+packed [ a ] = [ a ]
+packed [ a, b ] = [ a + 256 * b ]
+packed [ a, b, c ] = [ a + 256 * b + 65536 * c ]
+packed (a ∷ b ∷ c ∷ d ∷ rest) = (a + 256 * b + 65536 * c + 16777216 * d) ∷ packed rest
+
+abbrev pub text_words : List ℕ → List ℕ
+text_words text = length text ∷ packed text
+
+abbrev pub read_text : List ℕ → List ℕ
+read_text words =
+    let count = get_or words 0 0 in
+    take count (bytes (take ((count + 3) / 4) (drop 1 words)))
+
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes [] = ⊤
+AreBytes (byte ∷ rest) = (byte < 256) × AreBytes rest
+
+-- ## Which orders there are
+
+abbrev pub short : (count : ℕ) → Bool
+short count = ltb count 4294967296
+
+abbrev pub slot_fits : (slot : ℕ) → Bool
+slot_fits slot = ltb slot 64
+
+-- The bits of a float that is finite and at least 0, and of one from 0 to 1.
+abbrev pub sample_fits : Sample → Bool
+sample_fits sample =
+    (ltb sample.temperature 2139095040 || eqb sample.temperature 2147483648)
+      && (leb sample.top_p 1065353216 || eqb sample.top_p 2147483648)
+
+abbrev pub member : (slot : ℕ) → List ℕ → Bool
+member _ [] = false
+member slot (other ∷ rest) = eqb slot other || member slot rest
+
+abbrev pub distinct : List ℕ → Bool
+distinct [] = true
+distinct (slot ∷ rest) = not (member slot rest) && distinct rest
+
+abbrev pub once : List ℕ → Bool
+once slots = ltb 0 (length slots) && (each_fits slot_fits slots && distinct slots)
+
+abbrev pub above : (least : ℕ) → List ℕ → Bool
+above _ [] = true
+above least (number ∷ rest) = leb least number && above (suc number) rest
+
+abbrev pub is_letter : (byte : ℕ) → Bool
+is_letter byte = ltb 0 byte && ltb byte 128
+
+abbrev pub path_fits : List ℕ → Bool
+path_fits path = each_fits is_letter path
+
+abbrev pub is_token : (token : ℕ) → Bool
+is_token token = ltb token 129280
+
+abbrev pub tokens_fit : List ℕ → Bool
+tokens_fit tokens = each_fits is_token tokens
+
+abbrev pub asked_fits : Asked → Bool
+asked_fits asked = leb asked.prompt 1048576 && sample_fits asked.sample
+
+abbrev pub drafting_slot : Drafting → ℕ
+drafting_slot one = one.slot
+
+abbrev pub drafting_fits : (count : ℕ) → Drafting → Bool
+drafting_fits count one =
+    is_token one.token && (ltb one.position 1048576 && (leb one.depth count && sample_fits one.sample))
+
+abbrev pub cut_slot : Cut → ℕ
+cut_slot one = one.slot
+
+abbrev pub cut_fits : Cut → Bool
+cut_fits one = leb one.length 1048576 && leb one.rows one.length
+
+abbrev pub branch_slot : Branch → ℕ
+branch_slot one = one.slot
+
+abbrev pub branch_fits : Branch → Bool
+branch_fits one = leb one.length 1048576
+
+abbrev pub sampling_slot : Sampling → ℕ
+sampling_slot one = one.slot
+
+abbrev pub sampling_fits : Sampling → Bool
+sampling_fits one = ltb one.position 1048576 && sample_fits one.sample
+
+abbrev pub is_number : Option ℕ → Bool
+is_number none = true
+is_number (some number) = not (eqb number 4294967295)
+
+abbrev pub length_fits : (length : ℕ) → Bool
+length_fits length = leb 1 length && leb length 1048576
+
+abbrev pub order_fits : Order → Bool
+order_fits (Order.Load rank rows pages slab _ pack) =
+    ltb rank 4 && ((eqb rows 8192 || eqb rows 16384) && (ltb 0 pages && (ltb 0 slab
+      && (short (length pack) && (ltb 0 (length pack) && path_fits pack)))))
+order_fits (Order.Map slabs) = short (length slabs) && (ltb 0 (length slabs) && above 0 slabs)
+order_fits (Order.Unmap slabs) = short (length slabs) && (ltb 0 (length slabs) && above 0 slabs)
+order_fits Order.Warm = true
+order_fits (Order.Run _ asked work) = short (length asked) && (short (length work) && each_fits asked_fits asked)
+order_fits (Order.Draft count slots) =
+    leb 1 count && (leb count 8 && (short (length slots)
+      && (once (each_of drafting_slot slots) && each_fits (drafting_fits count) slots)))
+order_fits (Order.Shorten slots) =
+    short (length slots) && (once (each_of cut_slot slots) && each_fits cut_fits slots)
+order_fits (Order.Fork slot base branches) =
+    short (length branches) && (ltb 0 (length branches)
+      && (once (slot ∷ each_of branch_slot branches) && (ltb base 1048576 && each_fits branch_fits branches)))
+order_fits (Order.Join slot winner _) = slot_fits slot && is_number winner
+order_fits (Order.Keep slot length _) = slot_fits slot && length_fits length
+order_fits (Order.Restore slot length _) = slot_fits slot && length_fits length
+order_fits (Order.Forget numbers) = short (length numbers)
+order_fits (Order.Reset slots) = short (length slots) && once slots
+order_fits (Order.Replay slot from_ kept) = slot_fits slot && (leb from_ kept && leb kept 1048576)
+order_fits (Order.Choose slots) =
+    short (length slots) && (once (each_of sampling_slot slots) && each_fits sampling_fits slots)
+order_fits (Order.Ahead slot from_ tokens) =
+    slot_fits slot && (short (length tokens) && (leb (from_ + length tokens) 1048576 && tokens_fit tokens))
+order_fits Order.Stop = true
+
+-- ## Their words
+
+abbrev pub kind : Order → ℕ
+kind (Order.Load _ _ _ _ _ _) = 1
+kind (Order.Map _) = 2
+kind (Order.Unmap _) = 3
+kind Order.Warm = 4
+kind (Order.Run _ _ _) = 5
+kind (Order.Draft _ _) = 6
+kind (Order.Shorten _) = 7
+kind (Order.Fork _ _ _) = 8
+kind (Order.Join _ _ _) = 9
+kind (Order.Keep _ _ _) = 10
+kind (Order.Restore _ _ _) = 11
+kind (Order.Forget _) = 12
+kind (Order.Reset _) = 13
+kind (Order.Replay _ _ _) = 14
+kind (Order.Choose _) = 15
+kind (Order.Ahead _ _ _) = 16
+kind Order.Stop = 17
+
+abbrev pub sample_words : Sample → List ℕ
+sample_words sample = wide_words sample.seed ++ [ sample.temperature, sample.top_p, sample.top_k ]
+
+abbrev pub asked_words : Asked → List ℕ
+asked_words one = one.prompt ∷ sample_words one.sample
+
+abbrev pub drafting_words : Drafting → List ℕ
+drafting_words one = one.slot ∷ one.token ∷ one.position ∷ one.depth ∷ sample_words one.sample
+
+abbrev pub cut_words : Cut → List ℕ
+cut_words one = [ one.slot, one.length, one.rows ]
+
+abbrev pub branch_words : Branch → List ℕ
+branch_words one = [ one.slot, one.depth, one.length ]
+
+abbrev pub sampling_words : Sampling → List ℕ
+sampling_words one = one.slot ∷ one.position ∷ sample_words one.sample
+
+abbrev pub body : Order → List ℕ
+body (Order.Load rank rows pages slab checks pack) =
+    [ rank, rows, pages, slab, cond checks 1 0 ] ++ text_words pack
+body (Order.Map slabs) = list_words slabs
+body (Order.Unmap slabs) = list_words slabs
+body Order.Warm = []
+body (Order.Run as_many asked work) =
+    [ cond as_many 1 0, length asked ] ++ (each_words asked_words asked ++ list_words work)
+body (Order.Draft count slots) = [ count, length slots ] ++ each_words drafting_words slots
+body (Order.Shorten slots) = length slots ∷ each_words cut_words slots
+body (Order.Fork slot base branches) =
+    [ slot, base, length branches ] ++ each_words branch_words branches
+body (Order.Join slot winner kept) = [ slot, word winner, kept ]
+body (Order.Keep slot length number) = [ slot, length, number ]
+body (Order.Restore slot length number) = [ slot, length, number ]
+body (Order.Forget numbers) = list_words numbers
+body (Order.Reset slots) = list_words slots
+body (Order.Replay slot from_ kept) = [ slot, from_, kept ]
+body (Order.Choose slots) = length slots ∷ each_words sampling_words slots
+body (Order.Ahead slot from_ tokens) = [ slot, from_ ] ++ list_words tokens
+body Order.Stop = []
+
+abbrev pub message_fits : Order → Bool
+message_fits order = order_fits order && leb (length (body order)) 16777216
+
+abbrev pub message_words : Order → List ℕ
+message_words order = kind order ∷ length (body order) ∷ body order
+
+-- ## Reading them
+
+abbrev pub read_sample : List ℕ → Sample
+read_sample words = record {
+  seed = wide words 0;
+  temperature = get_or words 2 0;
+  top_p = get_or words 3 0;
+  top_k = get_or words 4 0;
+}
+
+abbrev pub read_asked : List ℕ → Asked
+read_asked words = record { prompt = get_or words 0 0; sample = read_sample (drop 1 words); }
+
+abbrev pub read_drafting : List ℕ → Drafting
+read_drafting words = record {
+  slot = get_or words 0 0;
+  token = get_or words 1 0;
+  position = get_or words 2 0;
+  depth = get_or words 3 0;
+  sample = read_sample (drop 4 words);
+}
+
+abbrev pub read_cut : List ℕ → Cut
+read_cut words = record { slot = get_or words 0 0; length = get_or words 1 0; rows = get_or words 2 0; }
+
+abbrev pub read_branch : List ℕ → Branch
+read_branch words = record { slot = get_or words 0 0; depth = get_or words 1 0; length = get_or words 2 0; }
+
+abbrev pub read_sampling : List ℕ → Sampling
+read_sampling words = record { slot = get_or words 0 0; position = get_or words 1 0; sample = read_sample (drop 2 words); }
+
+abbrev pub read_order : (kind : ℕ) → List ℕ → Order
+read_order kind words =
+    let one = get_or words 0 0 in
+    let two = get_or words 1 0 in
+    let three = get_or words 2 0 in
+    cond (eqb kind 1)
+      (Order.Load one two three (get_or words 3 0) (not (eqb (get_or words 4 0) 0)) (read_text (drop 5 words)))
+    (cond (eqb kind 2) (Order.Map (read_list words))
+    (cond (eqb kind 3) (Order.Unmap (read_list words))
+    (cond (eqb kind 4) Order.Warm
+    (cond (eqb kind 5)
+      (Order.Run (not (eqb one 0)) (read_each read_asked 6 two (drop 2 words))
+        (read_list (each_rest 6 two (drop 2 words))))
+    (cond (eqb kind 6) (Order.Draft one (read_each read_drafting 9 two (drop 2 words)))
+    (cond (eqb kind 7) (Order.Shorten (read_each read_cut 3 one (drop 1 words)))
+    (cond (eqb kind 8) (Order.Fork one two (read_each read_branch 3 three (drop 3 words)))
+    (cond (eqb kind 9) (Order.Join one (number two) three)
+    (cond (eqb kind 10) (Order.Keep one two three)
+    (cond (eqb kind 11) (Order.Restore one two three)
+    (cond (eqb kind 12) (Order.Forget (read_list words))
+    (cond (eqb kind 13) (Order.Reset (read_list words))
+    (cond (eqb kind 14) (Order.Replay one two three)
+    (cond (eqb kind 15) (Order.Choose (read_each read_sampling 7 one (drop 1 words)))
+    (cond (eqb kind 16) (Order.Ahead one two (read_list (drop 2 words)))
+      Order.Stop)))))))))))))))
+
+-- ## Answers
+
+abbrev pub token_fits : Option ℕ → Bool
+token_fits none = true
+token_fits (some token) = is_token token
+
+abbrev pub lists_short : Answer → Bool
+lists_short Answer.Done = true
+lists_short Answer.Full = true
+lists_short (Answer.Tokens tokens) = short (length tokens)
+lists_short (Answer.Drafts tokens sure) = short (length tokens) && short (length sure)
+lists_short (Answer.Failed why) = short (length why)
+
+abbrev pub answer_words : Answer → List ℕ
+answer_words Answer.Done = []
+answer_words Answer.Full = []
+answer_words (Answer.Tokens tokens) = length tokens ∷ options_words tokens
+answer_words (Answer.Drafts tokens sure) = list_words tokens ++ list_words sure
+answer_words (Answer.Failed why) = text_words why
+
+abbrev pub in_vocabulary : Answer → Bool
+in_vocabulary (Answer.Tokens tokens) = each_fits token_fits tokens
+in_vocabulary (Answer.Drafts tokens _) = tokens_fit tokens
+in_vocabulary _ = true
+
+abbrev pub answer_fits : Answer → Bool
+answer_fits answer = lists_short answer && (in_vocabulary answer && leb (length (answer_words answer)) 16777216)
+
+-- What the types of the fields say: words have 32 bits, and bytes 8.
+abbrev pub Sized : Answer → Type 0
+Sized (Answer.Drafts _ sure) = AreWords sure
+Sized (Answer.Failed why) = AreBytes why
+Sized _ = ⊤
+
+abbrev pub answer_kind : Answer → ℕ
+answer_kind Answer.Done = 1
+answer_kind Answer.Full = 2
+answer_kind (Answer.Tokens _) = 3
+answer_kind (Answer.Drafts _ _) = 4
+answer_kind (Answer.Failed _) = 5
+
+abbrev pub answer_message : Answer → List ℕ
+answer_message answer = answer_kind answer ∷ length (answer_words answer) ∷ answer_words answer
+
+abbrev pub read_answer : (kind : ℕ) → List ℕ → Answer
+read_answer kind words =
+    cond (eqb kind 2) Answer.Full
+    (cond (eqb kind 3) (Answer.Tokens (read_options (take (get_or words 0 0) (drop 1 words))))
+    (cond (eqb kind 4) (Answer.Drafts (read_list words) (read_list (list_rest words)))
+    (cond (eqb kind 5) (Answer.Failed (read_text words))
+      Answer.Done)))
+
+abbrev pub gives_tokens : Order → Bool
+gives_tokens (Order.Run _ _ _) = true
+gives_tokens (Order.Draft _ _) = true
+gives_tokens (Order.Choose _) = true
+gives_tokens _ = false
+
+abbrev pub may_be_full : Order → Bool
+may_be_full (Order.Map _) = true
+may_be_full _ = false
+
+abbrev pub tokens_suit : Order → (count : ℕ) → Bool
+tokens_suit (Order.Run _ _ _) _ = true
+tokens_suit (Order.Choose slots) count = eqb count (length slots)
+tokens_suit _ _ = false
+
+abbrev pub drafts_suit : Order → (tokens sure : ℕ) → Bool
+drafts_suit (Order.Draft count slots) tokens sure =
+    eqb sure tokens && (leb (length slots) 64 && (leb count 8 && eqb tokens (count * length slots)))
+drafts_suit _ _ _ = false
+
+abbrev pub suits : Order → Answer → Bool
+suits order Answer.Done = not (gives_tokens order)
+suits order Answer.Full = may_be_full order
+suits order (Answer.Tokens tokens) = tokens_suit order (length tokens)
+suits order (Answer.Drafts tokens sure) = drafts_suit order (length tokens) (length sure)
+suits _ (Answer.Failed _) = true

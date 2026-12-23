@@ -1,0 +1,166 @@
+//! Reads answers of the model, for a comparison with the server's Rust.
+//!
+//! The input and the output are words of four bytes, the lowest first. A text is its count of characters and then the
+//! characters. In the input, a character of a control token has 2^31 added.
+//!
+//! An answer in the input is 0 or 1 for `thinks`, 0 or 1 for `tools`, a count, and that many pieces of text. The output
+//! has for each piece, and for the end, the count of its events and the events, and then what the whole answer has.
+
+#![targets("x86_64-linux")]
+
+use calls::{gather, rehearse, Answer, Event, Letter, Reader, Segment};
+use std::io;
+use std::vec::Vec;
+
+const CONTROL: u32 = 2147483648;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        answer(&input, &mut at, &mut output);
+    }
+    write_output(output.as_slice())
+}
+
+fn answer(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let (thinks, tools) = (next(input, at) == 1, next(input, at) == 1);
+    let (mut pieces, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        pieces.push(piece(input, at));
+        left -= 1;
+    }
+    let mut reader = Reader::new(thinks, tools);
+    for piece in pieces.as_slice() {
+        put_events(output, reader.push(piece.as_slice()).as_slice());
+    }
+    put_events(output, reader.finish().as_slice());
+    put_answer(output, &gather(rehearse(thinks, tools, pieces.as_slice()).as_slice()));
+}
+
+fn piece(input: &Vec<u8>, at: &mut usize) -> Vec<Letter> {
+    let (mut found, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        let word = next(input, at);
+        if let Some(code) = char::from_u32(word % CONTROL) {
+            found.push(Letter { code, control: CONTROL <= word });
+        }
+        left -= 1;
+    }
+    found
+}
+
+fn put_events(output: &mut Vec<u8>, events: &[Event]) {
+    put_count(output, events.len());
+    for event in events {
+        match event {
+            Event::Thought(code) => put_code(output, 0, *code),
+            Event::Said(code) => put_code(output, 1, *code),
+            Event::Nameless => put(output, 2),
+            Event::Called(name) => {
+                put(output, 3);
+                put_text(output, name.as_slice());
+            }
+            Event::Given(name, is_text) => {
+                put(output, 4);
+                put(output, *is_text as u32);
+                put_text(output, name.as_slice());
+            }
+            Event::Part(code) => put_code(output, 5, *code),
+            Event::Whole => put(output, 6),
+            Event::Ended(whole) => {
+                put(output, 7);
+                put(output, *whole as u32);
+            }
+        }
+    }
+}
+
+fn put_answer(output: &mut Vec<u8>, answer: &Answer) {
+    put_text(output, answer.thought.as_slice());
+    put_text(output, answer.said.as_slice());
+    put_count(output, answer.calls.len());
+    for call in answer.calls.as_slice() {
+        put_text(output, call.name.as_slice());
+        put_count(output, call.params.len());
+        for param in call.params.as_slice() {
+            put_text(output, param.name.as_slice());
+            put(output, param.is_text as u32);
+            put_text(output, param.value.as_slice());
+        }
+    }
+    put_count(output, answer.segments.len());
+    for segment in answer.segments.as_slice() {
+        match segment {
+            Segment::Text(text) => {
+                put(output, 0);
+                put_text(output, text.as_slice());
+            }
+            Segment::Use(at) => {
+                put(output, 1);
+                put_count(output, *at);
+            }
+        }
+    }
+    put(output, answer.broken as u32);
+}
+
+fn put_code(output: &mut Vec<u8>, kind: u32, code: char) {
+    put(output, kind);
+    put(output, code as u32);
+}
+
+fn put_text(output: &mut Vec<u8>, text: &[char]) {
+    put_count(output, text.len());
+    for code in text {
+        put(output, *code as u32);
+    }
+}
+
+fn put_count(output: &mut Vec<u8>, count: usize) {
+    put(output, (count as u64 % 4294967296) as u32);
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

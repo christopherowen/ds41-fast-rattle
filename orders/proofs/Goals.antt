@@ -1,0 +1,258 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌
+use Rattle.orders.crate.needs {𝓁} as goal
+from Rattle.orders.crate.proofs.Again use
+    answer_again, begins, count_small, front_is, head_of, joined, long_enough, message_small, order_again, size_of,
+    too_short, whole
+from Rattle.orders.specs use
+    Sized, answer_fits, answer_kind, answer_message, answer_words, body, kind, message_fits, message_words, order_fits,
+    read_answer, read_order
+from Rattle.orders.types use Answer, Order, Taken
+from Rattle.wire.specs use AreWords, bytes, starts_with
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.List use drop, get_elem?-eq-get_or, get_or, get_or-eq_default, length, take
+from std.Bool use false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub byte-returns : goal.byte-returns-goal
+byte-returns it =
+    elim it.if-index-len.branch [
+      | inl way ↦ grind (get_elem?-eq-get_or, way)
+      | inr way ↦ grind (get_or-eq_default, way)
+    ]
+
+-- ## Orders
+
+-- If the words are those of an order, then that is what is read.
+found_order : (words : List ℕ) (order found : Order) → message_fits order ≡ true → words ≡ message_words order
+    → found ≡ read_order (get_or words 0 0) (drop 2 words) → found ≡ order
+found_order words order found fits same is_found =
+    is_found ∙ ap (λ those. read_order (get_or those 0 0) (drop 2 those)) same ∙ order_again order (grind only fits)
+
+pub order_of-returns-in_err-again-clause-all_of_these : goal.order_of-returns-in_err-again-clause-all_of_these-goal
+order_of-returns-in_err-again-clause-all_of_these it order fits same =
+    let found = found_order it.args.words.now order it.read_order-order.result fits same (grind) in
+    absurd (grind (found, fits))
+
+pub order_of-returns-then-not-starts_with-clause-all_of_these : goal.order_of-returns-then-not-starts_with-clause-all_of_these-goal
+order_of-returns-then-not-starts_with-clause-all_of_these it order fits same =
+    let found = found_order it.args.words.now order it.read_order-order.result fits same (grind) in
+    let again : it.in_ok-again.field-0 ≡ it.args.words.now = grind (found, fits, same) in
+    absurd (grind (again, begins it.args.words.now))
+
+pub order_of-returns-clause-only_these : goal.order_of-returns-clause-only_these-goal
+order_of-returns-clause-only_these it order is =
+    let same = whole it.args.words.now it.in_ok-again.field-0 (grind) (grind) in
+    grind (same, is)
+
+pub order_of-returns-clause-all_of_these : goal.order_of-returns-clause-all_of_these-goal
+order_of-returns-clause-all_of_these it order fits same =
+    ap Some (found_order it.args.words.now order it.read_order-order.result fits same (grind))
+
+-- ## Answers
+
+-- The first two words, if the bytes are the front of an answer, or begin with one.
+head_is : (answer : Answer) (from_ later rest : List ℕ) (found : Option (List ℕ))
+    → answer_fits answer ≡ true
+    → from_ ++ later ≡ bytes (answer_message answer) ++ rest → 8 < suc (length from_)
+    → ((words : List ℕ) → AreWords words → take 8 from_ ≡ bytes words → found ≡ Some words)
+    → found ≡ Some [ answer_kind answer, length (answer_words answer) ]
+head_is answer from_ later rest found fits same long all =
+    let count : length (answer_words answer) < 4294967296 = omega only (count_small answer fits) in
+    let kind : answer_kind answer < 4294967296 = grind in
+    all [ answer_kind answer, length (answer_words answer) ] (kind, (count, tt)) (head_of answer from_ later rest same long)
+
+nothing_more : (words : List ℕ) → words ≡ words ++ []
+nothing_more words = sym (append-nil words)
+
+-- The number of words that the head says.
+count_is : (kind count found : ℕ) (words now : List ℕ) {result : Option (List ℕ)}
+    → result ≡ Some words → result ≡ Some [ kind, count ] → now ≡ words → found ≡ get_or now 1 0 → found ≡ count
+count_is kind count found words now is head same at = grind only (is, head, same, at)
+
+pub take-returns-else-from_bytes-clause-each_answer : goal.take-returns-else-from_bytes-clause-each_answer-goal
+take-returns-else-from_bytes-clause-each_answer it answer rest fits sized same =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = head_is answer it.args.from.now [] rest it.from_bytes-head.result fits (append-nil _ ∙ same) long
+      (λ words are front. it.from_bytes-head.ensures.all_of_these words are (it.split_at.ensures.front ∙ front)) in
+    absurd (grind only (head, it.in-None.is))
+
+pub take-returns-else-from_bytes-clause-more : goal.take-returns-else-from_bytes-clause-more-goal
+take-returns-else-from_bytes-clause-more it answer later fits sized same more =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = head_is answer it.args.from.now later [] it.from_bytes-head.result fits (same ∙ nothing_more _) long
+      (λ words are front. it.from_bytes-head.ensures.all_of_these words are (it.split_at.ensures.front ∙ front)) in
+    absurd (grind only (head, it.in-None.is))
+
+pub take-returns-then-count-gt16777216-clause-each_answer : goal.take-returns-then-count-gt16777216-clause-each_answer-goal
+take-returns-then-count-gt16777216-clause-each_answer it answer rest fits sized same =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = head_is answer it.args.from.now [] rest it.from_bytes-head.result fits (append-nil _ ∙ same) long
+      (λ words are front. it.from_bytes-head.ensures.all_of_these words are (it.split_at.ensures.front ∙ front)) in
+    let count = count_is (answer_kind answer) (length (answer_words answer)) it.at-count.result it.in-Some.field-0
+      it.as_slice.result.now it.in-Some.is head it.as_slice.ensures.value it.at-count.ensures.value in
+    absurd (omega only (count, count_small answer fits, it.if-count-gt16777216.is))
+
+pub take-returns-then-count-gt16777216-clause-more : goal.take-returns-then-count-gt16777216-clause-more-goal
+take-returns-then-count-gt16777216-clause-more it answer later fits sized same more =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = head_is answer it.args.from.now later [] it.from_bytes-head.result fits (same ∙ nothing_more _) long
+      (λ words are front. it.from_bytes-head.ensures.all_of_these words are (it.split_at.ensures.front ∙ front)) in
+    let count = count_is (answer_kind answer) (length (answer_words answer)) it.at-count.result it.in-Some.field-0
+      it.as_slice.result.now it.in-Some.is head it.as_slice.ensures.value it.at-count.ensures.value in
+    absurd (omega only (count, count_small answer fits, it.if-count-gt16777216.is))
+
+pub take-returns-then-len-size-clause-each_answer : goal.take-returns-then-len-size-clause-each_answer-goal
+take-returns-then-len-size-clause-each_answer it answer rest fits sized same =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = head_is answer it.args.from.now [] rest it.from_bytes-head.result fits (append-nil _ ∙ same) long
+      (λ words are front. it.from_bytes-head.ensures.all_of_these words are (it.split_at.ensures.front ∙ front)) in
+    let count = count_is (answer_kind answer) (length (answer_words answer)) it.at-count.result it.in-Some.field-0
+      it.as_slice.result.now it.in-Some.is head it.as_slice.ensures.value it.at-count.ensures.value in
+    absurd (omega only (count, long_enough answer it.args.from.now rest same, it.size.is, it.len-2.ensures.value, it.if-len-size.is))
+
+pub take-returns-then-len-size-clause-more : goal.take-returns-then-len-size-clause-more-goal
+take-returns-then-len-size-clause-more it answer later fits sized same more =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = head_is answer it.args.from.now later [] it.from_bytes-head.result fits (same ∙ nothing_more _) long
+      (λ words are front. it.from_bytes-head.ensures.all_of_these words are (it.split_at.ensures.front ∙ front)) in
+    let count = count_is (answer_kind answer) (length (answer_words answer)) it.at-count.result it.in-Some.field-0
+      it.as_slice.result.now it.in-Some.is head it.as_slice.ensures.value it.at-count.ensures.value in
+    (it.size.result, refl, omega only (it.len-2.ensures.value, it.if-len-size.is), omega only (it.size.is, count, size_of answer))
+
+pub take-returns-else-from_bytes-2-clause-more : goal.take-returns-else-from_bytes-2-clause-more-goal
+take-returns-else-from_bytes-2-clause-more it answer later fits sized same more =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = head_is answer it.args.from.now later [] it.from_bytes-head.result fits (same ∙ nothing_more _) long
+      (λ words are front. it.from_bytes-head.ensures.all_of_these words are (it.split_at.ensures.front ∙ front)) in
+    let count = count_is (answer_kind answer) (length (answer_words answer)) it.at-count.result it.in-Some.field-0
+      it.as_slice.result.now it.in-Some.is head it.as_slice.ensures.value it.at-count.ensures.value in
+    absurd (omega only (count, too_short answer it.args.from.now later same more, it.size.is, it.len-2.ensures.value, it.if-len-size.is))
+
+pub take-returns-then-not-answer_fits-clause-more : goal.take-returns-then-not-answer_fits-clause-more-goal
+take-returns-then-not-answer_fits-clause-more it answer later fits sized same more =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = head_is answer it.args.from.now later [] it.from_bytes-head.result fits (same ∙ nothing_more _) long
+      (λ words are front. it.from_bytes-head.ensures.all_of_these words are (it.split_at.ensures.front ∙ front)) in
+    let count = count_is (answer_kind answer) (length (answer_words answer)) it.at-count.result it.in-Some.field-0
+      it.as_slice.result.now it.in-Some.is head it.as_slice.ensures.value it.at-count.ensures.value in
+    absurd (omega only (count, too_short answer it.args.from.now later same more, it.size.is, it.len-2.ensures.value, it.if-len-size.is))
+
+pub take-returns-then-not-starts_with-clause-more : goal.take-returns-then-not-starts_with-clause-more-goal
+take-returns-then-not-starts_with-clause-more it answer later fits sized same more =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = head_is answer it.args.from.now later [] it.from_bytes-head.result fits (same ∙ nothing_more _) long
+      (λ words are front. it.from_bytes-head.ensures.all_of_these words are (it.split_at.ensures.front ∙ front)) in
+    let count = count_is (answer_kind answer) (length (answer_words answer)) it.at-count.result it.in-Some.field-0
+      it.as_slice.result.now it.in-Some.is head it.as_slice.ensures.value it.at-count.ensures.value in
+    absurd (omega only (count, too_short answer it.args.from.now later same more, it.size.is, it.len-2.ensures.value, it.if-len-size.is))
+
+pub take-returns-clause-more : goal.take-returns-clause-more-goal
+take-returns-clause-more it answer later fits sized same more =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = head_is answer it.args.from.now later [] it.from_bytes-head.result fits (same ∙ nothing_more _) long
+      (λ words are front. it.from_bytes-head.ensures.all_of_these words are (it.split_at.ensures.front ∙ front)) in
+    let count = count_is (answer_kind answer) (length (answer_words answer)) it.at-count.result it.in-Some.field-0
+      it.as_slice.result.now it.in-Some.is head it.as_slice.ensures.value it.at-count.ensures.value in
+    absurd (omega only (count, too_short answer it.args.from.now later same more, it.size.is, it.len-2.ensures.value, it.if-len-size.is))
+
+pub take-returns-else-from_bytes-2-clause-each_answer : goal.take-returns-else-from_bytes-2-clause-each_answer-goal
+take-returns-else-from_bytes-2-clause-each_answer it answer rest fits sized same =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = head_is answer it.args.from.now [] rest it.from_bytes-head.result fits (append-nil _ ∙ same) long
+      (λ words are front. it.from_bytes-head.ensures.all_of_these words are (it.split_at.ensures.front ∙ front)) in
+    let count = count_is (answer_kind answer) (length (answer_words answer)) it.at-count.result it.in-Some.field-0
+      it.as_slice.result.now it.in-Some.is head it.as_slice.ensures.value it.at-count.ensures.value in
+    let size : it.size.result ≡ 8 + 4 * length (answer_words answer) = omega only (count, it.size.is) in
+    let words = it.from_bytes-words.ensures.all_of_these (answer_message answer) (message_small answer fits sized)
+      (it.split_at-2.ensures.front ∙ ap (λ those. take those it.args.from.now) size
+        ∙ front_is answer it.args.from.now rest same) in
+    absurd (grind only (words, it.in-None-from_bytes.is))
+
+pub take-returns-then-not-answer_fits-clause-each_answer : goal.take-returns-then-not-answer_fits-clause-each_answer-goal
+take-returns-then-not-answer_fits-clause-each_answer it answer rest fits sized same =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = head_is answer it.args.from.now [] rest it.from_bytes-head.result fits (append-nil _ ∙ same) long
+      (λ words are front. it.from_bytes-head.ensures.all_of_these words are (it.split_at.ensures.front ∙ front)) in
+    let count = count_is (answer_kind answer) (length (answer_words answer)) it.at-count.result it.in-Some.field-0
+      it.as_slice.result.now it.in-Some.is head it.as_slice.ensures.value it.at-count.ensures.value in
+    let size : it.size.result ≡ 8 + 4 * length (answer_words answer) = omega only (count, it.size.is) in
+    let words = it.from_bytes-words.ensures.all_of_these (answer_message answer) (message_small answer fits sized)
+      (it.split_at-2.ensures.front ∙ ap (λ those. take those it.args.from.now) size
+        ∙ front_is answer it.args.from.now rest same) in
+    let all : it.in-Some-from_bytes.field-0 ≡ answer_message answer = grind only (words, it.in-Some-from_bytes.is) in
+    let kind : it.at.result ≡ answer_kind answer =
+      grind only (head, it.in-Some.is, it.as_slice-2.ensures.value, it.at.ensures.value) in
+    let after : it.after.result.now ≡ answer_words answer =
+      it.after.ensures.value ∙ ap (drop 2) (it.as_slice-3.ensures.value ∙ all) in
+    let found : it.read_answer-answer.result ≡ answer =
+      it.read_answer-answer.ensures.value ∙ ap (λ those. read_answer those it.after.result.now) kind
+        ∙ ap (read_answer (answer_kind answer)) after ∙ answer_again answer fits sized in
+    absurd (grind only (found, fits, it.answer_fits.ensures.value, it.if-not-answer_fits.is))
+
+pub take-returns-then-not-starts_with-clause-each_answer : goal.take-returns-then-not-starts_with-clause-each_answer-goal
+take-returns-then-not-starts_with-clause-each_answer it answer rest fits sized same =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = head_is answer it.args.from.now [] rest it.from_bytes-head.result fits (append-nil _ ∙ same) long
+      (λ words are front. it.from_bytes-head.ensures.all_of_these words are (it.split_at.ensures.front ∙ front)) in
+    let count = count_is (answer_kind answer) (length (answer_words answer)) it.at-count.result it.in-Some.field-0
+      it.as_slice.result.now it.in-Some.is head it.as_slice.ensures.value it.at-count.ensures.value in
+    let size : it.size.result ≡ 8 + 4 * length (answer_words answer) = omega only (count, it.size.is) in
+    let words = it.from_bytes-words.ensures.all_of_these (answer_message answer) (message_small answer fits sized)
+      (it.split_at-2.ensures.front ∙ ap (λ those. take those it.args.from.now) size
+        ∙ front_is answer it.args.from.now rest same) in
+    let all : it.in-Some-from_bytes.field-0 ≡ answer_message answer = grind only (words, it.in-Some-from_bytes.is) in
+    let kind : it.at.result ≡ answer_kind answer =
+      grind only (head, it.in-Some.is, it.as_slice-2.ensures.value, it.at.ensures.value) in
+    let after : it.after.result.now ≡ answer_words answer =
+      it.after.ensures.value ∙ ap (drop 2) (it.as_slice-3.ensures.value ∙ all) in
+    let found : it.read_answer-answer.result ≡ answer =
+      it.read_answer-answer.ensures.value ∙ ap (λ those. read_answer those it.after.result.now) kind
+        ∙ ap (read_answer (answer_kind answer)) after ∙ answer_again answer fits sized in
+    let again : it.answer_message-again.result ≡ it.in-Some-from_bytes.field-0 =
+      it.answer_message-again.ensures.value ∙ ap answer_message found ∙ sym all in
+    elim it.after-if-len-len-2.branch [
+      | inl way ↦ absurd (way.if-len-len.is (it.len-3.ensures.value ∙ ap length again ∙ sym it.len-4.ensures.value))
+      | inr way ↦
+          absurd (grind only (again, begins it.in-Some-from_bytes.field-0, way.as_slice-else-len-len.ensures.value,
+            way.as_slice-else-len-len-2.ensures.value, way.starts_with.ensures.value, way.if-not-starts_with.is))
+    ]
+
+pub take-returns-clause-each_answer : goal.take-returns-clause-each_answer-goal
+take-returns-clause-each_answer it answer rest fits sized same =
+    let long : 8 < suc (length it.args.from.now) = omega only (it.if-len-lt8.is, it.len.ensures.value) in
+    let head = head_is answer it.args.from.now [] rest it.from_bytes-head.result fits (append-nil _ ∙ same) long
+      (λ words are front. it.from_bytes-head.ensures.all_of_these words are (it.split_at.ensures.front ∙ front)) in
+    let count = count_is (answer_kind answer) (length (answer_words answer)) it.at-count.result it.in-Some.field-0
+      it.as_slice.result.now it.in-Some.is head it.as_slice.ensures.value it.at-count.ensures.value in
+    let size : it.size.result ≡ 8 + 4 * length (answer_words answer) = omega only (count, it.size.is) in
+    let words = it.from_bytes-words.ensures.all_of_these (answer_message answer) (message_small answer fits sized)
+      (it.split_at-2.ensures.front ∙ ap (λ those. take those it.args.from.now) size
+        ∙ front_is answer it.args.from.now rest same) in
+    let all : it.in-Some-from_bytes.field-0 ≡ answer_message answer = grind only (words, it.in-Some-from_bytes.is) in
+    let kind : it.at.result ≡ answer_kind answer =
+      grind only (head, it.in-Some.is, it.as_slice-2.ensures.value, it.at.ensures.value) in
+    let after : it.after.result.now ≡ answer_words answer =
+      it.after.ensures.value ∙ ap (drop 2) (it.as_slice-3.ensures.value ∙ all) in
+    let found : it.read_answer-answer.result ≡ answer =
+      it.read_answer-answer.ensures.value ∙ ap (λ those. read_answer those it.after.result.now) kind
+        ∙ ap (read_answer (answer_kind answer)) after ∙ answer_again answer fits sized in
+    ap (λ those. Taken.Whole those it.size.result) found
+      ∙ ap (Taken.Whole answer) (size ∙ sym (size_of answer))
+
+pub take-returns-clause-an_answer : goal.take-returns-clause-an_answer-goal
+take-returns-clause-an_answer it answer count is =
+    let long = sym it.len-3.ensures.value ∙ it.if-len-len.is ∙ it.len-4.ensures.value in
+    let same = whole it.in-Some-from_bytes.field-0 it.answer_message-again.result long
+      (grind only (it.as_slice-else-len-len.ensures.value, it.as_slice-else-len-len-2.ensures.value,
+        it.starts_with.ensures.value, it.if-not-starts_with.is)) in
+    let front : take it.size.result it.args.from.now ≡ bytes (answer_message it.read_answer-answer.result) =
+      sym it.split_at-2.ensures.front
+        ∙ it.from_bytes-words.ensures.only_these it.in-Some-from_bytes.field-0 it.in-Some-from_bytes.is
+        ∙ ap bytes (same ∙ it.answer_message-again.ensures.value) in
+    let all : it.args.from.now ≡ bytes (answer_message it.read_answer-answer.result) ++ drop it.size.result it.args.from.now =
+      sym (joined it.size.result it.args.from.now) ∙ ap (◌++ drop it.size.result it.args.from.now) front in
+    grind only (is, all, it.answer_fits.ensures.value, it.if-not-answer_fits.is)

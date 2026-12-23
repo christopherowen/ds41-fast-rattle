@@ -1,55 +1,58 @@
 # FILE KERNEL STATE, where STATE is: ported RUST_KERNEL | off SWITCH (launched only with it) | never (nothing launches it) | todo
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_build_decoupled_hi4_from_bf16_kernel todo 49 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_build_decoupled_hi4_from_int8_kernel todo 39 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_filter_f32_m16_kernel todo 37 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_filter_f32_m96_kernel todo 45 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_filter_f32_wide_kernel todo 35 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_flat_i8_refine_m16_kernel todo 109 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_int8_bounds_from_yhat_kernel todo 71 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_int8_m16_fused_pass1_kernel todo 229 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_int8_m32_fused_pass1_kernel todo 235 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_hi4_m16_pass1_kernel todo 206 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_lo4_refine_m16_kernel todo 110 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_nibble_build_from_bf16_kernel todo 76 lines
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_build_decoupled_hi4_from_bf16_kernel ported pack_high::pack_high off DS41_CERT_HI4_LOW_M
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_build_decoupled_hi4_from_int8_kernel ported pack_high_of_int8::pack_high_of_int8 off DS41_CERT_HI4_LOW_M
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_filter_f32_m16_kernel ported keep_tokens_16::keep_tokens_16 (<false>), keep_tokens_16_chained::keep_tokens_16_chained (<true>)
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_filter_f32_m96_kernel ported keep_tokens_96::keep_tokens_96
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_filter_f32_wide_kernel ported keep_tokens_64::keep_tokens_64
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_flat_i8_refine_m16_kernel ported keep_by_int8::keep_by_int8 off DS41_CERT_HI4_LOW_M_I8_REFINE
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_int8_bounds_from_yhat_kernel ported bound_logits::bound_logits (<false>), bound_logits_chained::bound_logits_chained (<true>)
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_int8_m16_fused_pass1_kernel ported scan_int8_16::scan_int8_16 (<false>), scan_int8_16_chained::scan_int8_16_chained (<true>)
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_int8_m32_fused_pass1_kernel ported scan_int8_32::scan_int8_32
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_hi4_m16_pass1_kernel ported scan_high::scan_high (<true> and <false>, by an argument) off DS41_CERT_SPLIT_NIBBLE or DS41_CERT_HI4_LOW_M
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_lo4_refine_m16_kernel ported keep_by_low::keep_by_low off DS41_CERT_SPLIT_LO4_REFINE
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_nibble_build_from_bf16_kernel ported pack_planes::pack_planes off DS41_CERT_SPLIT_NIBBLE
 include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_reconstruct_row_int8_kernel never 8 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_wide_yhat_kernel todo 126 lines
-include/ds41_pb_cert_bv_cuda.cuh pb_cert_base_gemv_kernel todo 133 lines
-include/ds41_pb_cert_bv_cuda.cuh pb_cert_bv_merge_r1_kernel todo 95 lines
-include/ds41_pb_cert_bv_cuda.cuh pb_cert_bv_merge_r2_certify_kernel todo 101 lines
-include/ds41_pb_cert_bv_cuda.cuh pb_cert_fallback_bf16_rows_kernel todo 135 lines
-include/ds41_pb_cert_bv_cuda.cuh pb_cert_interval_lse_final_kernel todo 36 lines
-include/ds41_pb_cert_bv_cuda.cuh pb_cert_interval_lse_part_kernel todo 144 lines
-include/ds41_pb_cert_bv_cuda.cuh pb_cert_interval_res_gumbel_final_kernel todo 53 lines
-include/ds41_pb_cert_bv_cuda.cuh pb_cert_interval_res_gumbel_part_kernel todo 405 lines
-include/ds41_pb_cert_bv_cuda.cuh pb_cert_mark_union_active_kernel todo 61 lines
-include/ds41_pb_cert_bv_cuda.cuh pb_cert_pack_kernel todo 102 lines
-include/ds41_pb_cert_bv_cuda.cuh pb_cert_prepare_x_kernel todo 54 lines
-include/ds41_pb_cert_bv_cuda.cuh pb_cert_rescore_active_bf16_kernel todo 107 lines
-include/ds41_pb_cert_bv_cuda.cuh pb_cert_rescore_sparse_support_kernel todo 24 lines
-include/ds41_pb_cert_bv_cuda.cuh pb_cert_select_active_hist_kernel todo 77 lines
-include/ds41_tap_quant.cuh rt_act_quant_mxfp8_bf16_kernel todo 31 lines
-include/ds41_tap_quant.cuh rt_gather_slot_taps_kernel todo 16 lines
-src/runtime/16_lm_head.cuh rt_cert_int8_bounds_from_yhat_kernel todo 125 lines
-src/runtime/16_lm_head.cuh rt_cert_int8_build_kernel todo 78 lines
-src/runtime/16_lm_head.cuh rt_cert_int8_filter_kernel todo 33 lines
-src/runtime/16_lm_head.cuh rt_cert_int8_pass1_kernel todo 120 lines
-src/runtime/16_lm_head.cuh rt_cert_int8_rescore_final_kernel todo 43 lines
-src/runtime/16_lm_head.cuh rt_cert_int8_rescore_part_kernel todo 89 lines
-src/runtime/16_lm_head.cuh rt_cert_int8_rescore_part_m96_kernel todo 107 lines
-src/runtime/16_lm_head.cuh rt_cert_int8_rescore_part_wide_kernel todo 104 lines
-src/runtime/16_lm_head.cuh rt_cert_int8_seed_rescore_kernel todo 27 lines
-src/runtime/16_lm_head.cuh rt_cert_int8_xnorm_init_kernel todo 33 lines
-src/runtime/16_lm_head.cuh rt_dspark_publish_step_toks_host_kernel todo 30 lines
-src/runtime/16b_lm_head_g16.cuh g16_build_kernel todo 31 lines
-src/runtime/16b_lm_head_g16.cuh g16_exact_kernel never 33 lines
-src/runtime/16b_lm_head_g16.cuh g16_filter_wide_kernel never 16 lines
-src/runtime/16b_lm_head_g16.cuh g16_final_kernel never 16 lines
-src/runtime/16b_lm_head_g16.cuh g16_merge_kernel never 8 lines
-src/runtime/16b_lm_head_g16.cuh g16_seed_kernel never 40 lines
-src/runtime/16b_lm_head_g16.cuh g16_stage1_kernel never 30 lines
-src/runtime/16b_lm_head_g16.cuh g16_stage2_kernel never 35 lines
-src/runtime/16c_dspark_head_g16.cuh g16d_scan_kernel never 13 lines
-src/runtime/16c_dspark_head_g16.cuh g16d_scan_wide_kernel never 78 lines
-src/runtime/16c_dspark_head_g16.cuh g16d_select_kernel never 56 lines
-src/runtime/16c_dspark_head_g16.cuh g16d_refine_gemv_kernel never 20 lines
-src/runtime/16c_dspark_head_g16.cuh g16d_refine_tc_kernel never 45 lines
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_int8_wide_fused_pass1_kernel ported scan_int8_48::scan_int8_48 (<48, 3, 4, 2>), scan_int8_64::scan_int8_64 (<64, 4, 2, 2>), scan_int8_96::scan_int8_96 (<96, 6, 2, 1>) off DS41_CERT_INT8_WIDE_FUSED
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_split_wide_yhat_kernel ported multiply_planes::multiply_planes off DS41_CERT_SPLIT_NIBBLE
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_base_gemv_kernel ported bound_few_1::bound_few_1 (<1, true>), bound_few_4::bound_few_4 (<4, false>), bound_few_6::bound_few_6 (<6, true>), bound_few_8::bound_few_8 (<8, false>) off DS41_PB_CERT_BV
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_bv_merge_r1_kernel ported weigh_interval::weigh_interval off DS41_PB_CERT_BV
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_bv_merge_r2_certify_kernel ported certify::certify off DS41_PB_CERT_BV
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_fallback_bf16_rows_kernel ported refine_failed::refine_failed off DS41_PB_CERT_BV
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_interval_lse_final_kernel ported join_sums::join_sums off DS41_PB_CERT_BV
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_interval_lse_part_kernel ported sum_interval::sum_interval off DS41_PB_CERT_BV
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_interval_res_gumbel_final_kernel ported join_draws::join_draws off DS41_PB_CERT_BV
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_interval_res_gumbel_part_kernel ported draw_interval::draw_interval off DS41_PB_CERT_BV
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_mark_union_active_kernel ported list_likely::list_likely off DS41_PB_CERT_BV
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_pack_kernel ported split_head::split_head off DS41_PB_CERT_BV
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_prepare_x_kernel ported split_rows::split_rows off DS41_PB_CERT_BV
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_rescore_active_bf16_kernel ported refine_likely::refine_likely off DS41_PB_CERT_BV
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_rescore_sparse_support_kernel never no code launches it
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_select_active_hist_kernel ported cut_rows::cut_rows off DS41_PB_CERT_BV
+include/ds41_tap_quant.cuh rt_act_quant_mxfp8_bf16_kernel ported taps::quantize_rows (<false>), taps::quantize_chosen_rows (<true>)
+include/ds41_tap_quant.cuh rt_gather_slot_taps_kernel ported taps::gather_taps
+src/runtime/16_lm_head.cuh rt_cert_int8_bounds_from_yhat_kernel ported bound_drafted::bound_drafted
+src/runtime/16_lm_head.cuh rt_cert_int8_build_kernel ported pack_int8::pack_int8
+src/runtime/16_lm_head.cuh rt_cert_int8_filter_kernel ported list_tokens::list_tokens
+src/runtime/16_lm_head.cuh rt_cert_int8_pass1_kernel ported bound_tokens_1::bound_tokens_1 (<1>), bound_tokens_6::bound_tokens_6 (<6>), bound_tokens_8::bound_tokens_8 (<8>), bound_tokens_16::bound_tokens_16 (<16>)
+src/runtime/16_lm_head.cuh rt_cert_int8_rescore_final_kernel ported best_of_parts::best_of_parts (<false>), best_of_parts_chained::best_of_parts_chained (<true>)
+src/runtime/16_lm_head.cuh rt_cert_int8_rescore_part_kernel ported best_exact_16::best_exact_16 (<false>), best_exact_16_chained::best_exact_16_chained (<true>)
+src/runtime/16_lm_head.cuh rt_cert_int8_rescore_part_m96_kernel ported best_exact_96::best_exact_96
+src/runtime/16_lm_head.cuh rt_cert_int8_rescore_part_wide_kernel ported best_exact_64::best_exact_64
+src/runtime/16_lm_head.cuh rt_cert_int8_seed_rescore_kernel ported raise_bounds::raise_bounds
+src/runtime/16_lm_head.cuh rt_cert_int8_xnorm_init_kernel ported start_rows::start_rows (<false>), start_rows_chained::start_rows_chained (<true>)
+src/runtime/16_lm_head.cuh rt_dspark_publish_step_toks_host_kernel ported taps::publish_tokens
+src/runtime/16b_lm_head_g16.cuh g16_build_kernel ported pack_head::pack_head
+src/runtime/16b_lm_head_g16.cuh g16_exact_kernel ported score_list_16::score_list_16 (<16>), score_list_32 (<32>), score_list_48 (<48>), score_list_64 (<64>)
+src/runtime/16b_lm_head_g16.cuh g16_filter_wide_kernel ported keep_tokens_64_chained::keep_tokens_64_chained
+src/runtime/16b_lm_head_g16.cuh g16_final_kernel ported best_of_list::best_of_list (<16> and <64>, by an argument)
+src/runtime/16b_lm_head_g16.cuh g16_merge_kernel ported join_bounds_16::join_bounds_16 (a block of 16), join_bounds_64::join_bounds_64 (of 64)
+src/runtime/16b_lm_head_g16.cuh g16_seed_kernel ported seed_rows::seed_rows
+src/runtime/16b_lm_head_g16.cuh g16_stage1_kernel ported scan_8_16w::scan_8_16w (<8, 16, 2>), scan_8_24w (<8, 24, 2>), scan_8_8w (<8, 8, 5>), scan_16_16w (<16, 16, 2>), scan_16_24w (<16, 24, 2>), scan_16_8w (<16, 8, 5>), scan_32 (<32, 16, 2>), scan_48 (<48, 16, 2>), scan_64 (<64, 16, 2>)
+src/runtime/16b_lm_head_g16.cuh g16_stage2_kernel ported scan_rests_8::scan_rests_8 (<8>), scan_rests_16 (<16>), scan_rests_32 (<32>), scan_rests_48 (<48>), scan_rests_64 (<64>)
+src/runtime/16c_dspark_head_g16.cuh g16d_scan_kernel ported scan_draft_8::scan_draft_8 (<8>), scan_draft_16::scan_draft_16 (<16>) off DS41_DSPARK_HEAD_G16
+src/runtime/16c_dspark_head_g16.cuh g16d_scan_wide_kernel ported scan_draft_32::scan_draft_32 (<32>), scan_draft_48::scan_draft_48 (<48>), scan_draft_64::scan_draft_64 (<64>) off DS41_DSPARK_HEAD_G16
+src/runtime/16c_dspark_head_g16.cuh g16d_select_kernel ported choose_likely::choose_likely off DS41_DSPARK_HEAD_G16
+src/runtime/16c_dspark_head_g16.cuh g16d_refine_gemv_kernel ported refine_few::refine_few off DS41_DSPARK_HEAD_G16
+src/runtime/16c_dspark_head_g16.cuh g16d_refine_tc_kernel ported refine_many::refine_many off DS41_DSPARK_HEAD_G16
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_base_mma_kernel ported bound_many_16::bound_many_16 (<16, 64, 1, 8>), bound_many_32::bound_many_32 (<32, 64, 2, 4>), bound_many_48::bound_many_48 (<48, 64, 3, 4>), bound_many_64::bound_many_64 (<64, 64, 4, 2>) off DS41_PB_CERT_BV
+include/ds41_pb_cert_bv_cuda.cuh pb_cert_ref_bf16_tc_kernel never no code launches it

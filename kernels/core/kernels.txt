@@ -9,7 +9,7 @@ src/runtime/05_embed_mhc.cuh rt_mhc_rsqrt_kernel ported inverse_rms
 src/runtime/05_embed_mhc.cuh rt_mhc_split_sinkhorn_kernel ported balance_mixes
 src/runtime/05_embed_mhc.cuh rt_vision_inject_mhc_kernel ported place_image
 src/runtime/05b_glp_fused.cuh rt_glp_rsqrt_final_kernel ported last_scale
-src/runtime/06_norm_rope_quant.cuh rt_act_quant_dequant_fp8_inplace_kernel ported round_to_fp8
+src/runtime/06_norm_rope_quant.cuh rt_act_quant_dequant_fp8_inplace_kernel never 27 lines
 src/runtime/06_norm_rope_quant.cuh rt_fp4_quant_dequant_ue8m0_inplace_kernel ported round_to_fp4
 src/runtime/12_moe_router_csr.cuh rt_moe_pack_csr_hist_kernel ported count_experts
 src/runtime/12_moe_router_csr.cuh rt_moe_pack_csr_scan_kernel ported place_experts

@@ -72,7 +72,7 @@ macro_rules! better {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `rt_logits_nonfinite_kernel` (16_lm_head.cuh:180): 1 for a row that has a NaN or an infinity, else 0. With
@@ -234,7 +234,8 @@ mod kernels {
                 let high = (bits >> 28) as u32;
                 let (mut low, mut most) = (LOWEST, f32::INFINITY);
                 if open && finite && high < 0xFF_0000 {
-                    let term = logit * by as f32;
+                    // In the original, ptxas fuses this with neither of the two sums it goes into.
+                    let term = float::mul_rn_f32(logit, by as f32);
                     let above = noise!(high + 1) + 0.05;
                     most = term + above + 1e-4 * (term.abs() + above.abs()) + 0.05;
                     if high > 0 {
@@ -301,7 +302,7 @@ mod kernels {
     }
 }
 
-pub fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
+pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
     const WIDTH: usize = 1000;
     const ROWS: usize = 40;
     let stream = check.stream.clone();

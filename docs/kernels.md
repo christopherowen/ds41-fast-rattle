@@ -12,17 +12,49 @@ kernels of ds41-fast that belong to it, and what became of each. Paths in it are
 2. **No races.** The same run notes every byte that two warps touch without a barrier between them, or two blocks touch at
    all. An asynchronous copy arrives as late as it may. A race in the Rust kernel fails the test. `handover='...'` says
    why it is none, if a flag orders the accesses. A race in the C++ kernel is a candidate for `docs/ds41-fast-bugs.md`.
-3. **Checked accesses.** `launch_contract` states the block and how the buffers' lengths relate, so that the host checks
+3. **The same order.** Atomics, acquires, releases and fences are at least as strong as in the C++, and of the same scope. The
+   test compares them. `.sys` is what the CPU and the network card see: use the
+   `SystemAtomic…` types for their words. cuda-oxide dropped that scope from updates until `c7da8e0` of our fork.
+   A kernel that is launched early waits for the one before (`wait_for_the_kernel_before`) where the C++ does, and touches
+   nothing before that which the C++ only touches after. With `verify` it needs a kernel of its own, since Lean takes no
+   kernel that waits only sometimes.
+4. **Checked accesses.** `launch_contract` states the block and how the buffers' lengths relate, so that the host checks
    every launch, and an index past the end stops the kernel. No launch is `unsafe`.
-4. **Proved where Lean can follow.** With `verify`, Lean proves the accesses and the barriers, and the checks go away.
+5. **Proved where Lean can follow.** With `verify`, Lean proves the accesses and the barriers, and the checks go away.
    Try it for a kernel without tensor cores or asynchronous copies. Give up on it when the proof takes over a minute.
-5. **As fast.** Keep the block's shape, the tensor-core instructions, the copies and their order. Don't drop an
+6. **As fast.** Keep the block's shape, the tensor-core instructions, the copies and their order. Don't drop an
    asynchronous copy or a prefetch because the test passes without it.
 
-Port what ds41-fast launches. A template needs only the arguments that some launch has: they are in the PTX, and so is
+Port what ds41-fast launches: `kernels/launched.txt` says which kernels those are, and `tests/ptx/lists.py CRATE` whether a
+crate's list agrees. A template needs only the arguments that some launch has: they are in the PTX, and so is
 how many there are. One Rust kernel can stand for several if the difference is an argument that costs nothing. Kernels
-that no code launches stay out. Those that run by default come first; the switches and their defaults are in
+that no code launches stay out, and are listed in [ds41-fast-bugs.md](ds41-fast-bugs.md#kernels-that-nothing-launches). Those that run by default come first; the switches and their defaults are in
 `src/runtime/02_env_flags.cuh`, `docs/tuning.md` and `scripts/cluster_4x_start.sh` of ds41-fast.
+
+## The crate
+
+A crate in `kernels/` is a library, since the mover links it and calls the launch methods that `cuda_module` makes:
+
+- The kernels start at `src/lib.rs`. Modules and `cuda_module`s are `pub`, and so are the structs that kernels take.
+- `lib.rs` ends in a list of the crate's `cuda_module`s, from which `programs!` of `kernels/common` makes `Programs`:
+
+  ```rust
+  pub mod linear;
+
+  ds41_common::programs! {
+      linear_small = linear::linear_small,
+  }
+  ```
+
+- A program that checks the kernels may stand beside it in `src/main.rs`. It has no kernels of its own, or the PTX file
+  of the crate would be that of the program.
+- A kernel that starts before the one in front of it has ended has `#[programmatic_dependent_launch]`. If ds41-fast
+  launches one both ways, it is two kernels here, made by one macro. `tests/trace/default_variants.txt` tells which.
+- A kernel with `domain = 2` takes `DisjointSlice<T, Grid>`, with `Grid` from `kernels/common`. With `DisjointSlice<T>`
+  it compiles, but the host can't launch it. `&mut [T]` is fine, and so is any slice with `domain = 1`. Nothing with
+  `domain = 3` can be launched. `tests/trace/launchable.py` finds such kernels.
+
+`cargo oxide build` in the crate's folder still writes `ds41_<crate>.ptx`, which `tests/ptx` reads.
 
 ## Two forms
 
@@ -55,8 +87,15 @@ Things that differ from C++:
   `cuda_device::convert`, `to_bits` and `from_bits`. `u128` and `Quad` load and store 16 bytes at once.
 - A pointer that may be null becomes a slice that may be empty. An enum for a type becomes a kernel for each.
 - An instruction that `cuda_device` lacks goes into `ptx_asm!`. Search its `src/generated` first.
-- `__float2bfloat16` is `convert::f32_to_bf16_rne`. `fma` contraction: nvcc fuses `a * b + c` by default, and Rust
-  doesn't, so write `mul_add` where the C++ PTX has `fma`. The first bytes that differ are often this.
+- `__float2bfloat16` is `convert::f32_to_bf16_rne`. `fma` contraction: nvcc fuses `a * b + c` by default, and in Rust
+  LLVM does so only in places, so write `mul_add` where the C++ PTX has `fma`. The first bytes that differ are often this.
+- Both compilers leave some pairs to `ptxas`, as `mul.f32` and `add.f32` without `.rn`. The test runs them fused as well. Where
+  the C++ has `.rn`, use `ptx_asm!` for it. Where it leaves `a * b - c * d` open, `difference!` in `kernels/common` does too.
+  `ptxas` can still fuse such a pair in one kernel and not in the other. `tests/ptx/pairs.py CRATE` says for each kernel whether
+  it does the same in both. If not, leave the pair open in the Rust as well, so that the test still compares both ways, and
+  change the code around it. What helped so far: a product and its sum in the same block, and a product of its own for each sum.
+  A product that `ptxas` leaves apart can also be `float::mul_rn_f32`, if the test still passes.
+- `convert::bf16_to_f32` shifts the bits. The C++ mostly has `cvt.f32.bf16`, which makes a signalling NaN quiet.
 - `powf`, `expf` and the like: compare with what the C++ PTX has, and write the same steps.
 
 ## Commands
@@ -65,6 +104,7 @@ Things that differ from C++:
 cargo oxide build --arch sm_121a                # in kernels/<crate>, with cuda-oxide as Cargo.toml says
 tests/ptx/original.sh DS41 FOLDER               # compiles the PTX of ds41-fast into FOLDER, about 8 minutes
 CPP=FOLDER RUST=kernels python3 tests/ptx/moe.py [NAME...]
+CPP=FOLDER RUST=kernels python3 tests/ptx/pairs.py CRATE [NAME...]   # after the test. Needs ptxas
 CPP=FOLDER RUST=kernels python3 tests/ptx/params.py runtime rt_linear_bf16_mma_smallm_kernel
 ```
 

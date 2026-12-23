@@ -1,0 +1,142 @@
+-- The answers of `/v1/messages` as a stream.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.answers.specs.Frames use Frame, named
+from Rattle.answers.specs.Messages use stop_field
+from Rattle.answers.specs.Reason use message_reason
+from Rattle.answers.specs.Usage use anthropic_usage
+from Rattle.answers.specs.Write use array, ascii, field, object, quoted, word
+from Rattle.answers.types use
+    message_stream-Blocks as Blocks, message_stream-Kind as Kind, stream-Delta as Delta, usage-Counts as Counts
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.stops.types use End
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ## What happens to the blocks
+
+pub data Move : Type 0 where
+  Think : (at : ℕ) → Move
+  Say : (at : ℕ) → Move
+  Use : (at call : ℕ) (name : List ℕ) → Move
+  MoreThought : (at : ℕ) (text : List ℕ) → Move
+  MoreSaid : (at : ℕ) (text : List ℕ) → Move
+  MoreArgs : (at : ℕ) (json : List ℕ) → Move
+  Close : (at : ℕ) → Move
+
+abbrev pub is_open : Kind → Bool
+is_open Kind.Nothing = false
+is_open _ = true
+
+abbrev pub closing : Blocks → List Move
+closing blocks = cond (is_open blocks.kind) [ Close (blocks.next - 1) ] []
+
+abbrev pub is_call : Kind → (call : ℕ) → Bool
+is_call (Kind.Call open_one) call = eqb open_one call
+is_call _ _ = false
+
+abbrev pub thinks : Kind → Bool
+thinks Kind.Thinking = true
+thinks _ = false
+
+abbrev pub says : Kind → Bool
+says Kind.Text = true
+says _ = false
+
+-- A block is closed when something of another kind comes.
+unfoldable pub moves : Blocks → Delta → List Move
+moves blocks (Delta.Thought text) =
+    cond (thinks blocks.kind) [ MoreThought (blocks.next - 1) text ]
+      (closing blocks ++ [ Think blocks.next, MoreThought blocks.next text ])
+moves blocks (Delta.Said text) =
+    cond (says blocks.kind) [ MoreSaid (blocks.next - 1) text ]
+      (closing blocks ++ [ Say blocks.next, MoreSaid blocks.next text ])
+moves blocks (Delta.Called call name) = closing blocks ++ [ Use blocks.next call name ]
+moves blocks (Delta.Args call json) = cond (is_call blocks.kind call) [ MoreArgs (blocks.next - 1) json ] []
+moves blocks (Delta.Ended call _) = cond (is_call blocks.kind call) [ Close (blocks.next - 1) ] []
+
+unfoldable pub moved : Blocks → Delta → Blocks
+moved blocks (Delta.Thought _) =
+    cond (thinks blocks.kind) blocks (record { next = blocks.next + 1; kind = Kind.Thinking })
+moved blocks (Delta.Said _) = cond (says blocks.kind) blocks (record { next = blocks.next + 1; kind = Kind.Text })
+moved blocks (Delta.Called call _) = record { next = blocks.next + 1; kind = Kind.Call call }
+moved blocks (Delta.Args _ _) = blocks
+moved blocks (Delta.Ended call _) =
+    cond (is_call blocks.kind call) (record { next = blocks.next; kind = Kind.Nothing }) blocks
+
+-- If there was no block, there is an empty text.
+unfoldable pub last_moves : Blocks → List Move
+last_moves blocks = closing blocks ++ cond (eqb blocks.next 0) [ Say 0, MoreSaid 0 [], Close 0 ] []
+
+abbrev pub all_moves : Blocks → List Delta → List Move
+all_moves blocks [] = last_moves blocks
+all_moves blocks (delta ∷ rest) = moves blocks delta ++ all_moves (moved blocks delta) rest
+
+-- ## The order that a client relies on
+
+-- Blocks have the numbers 0, 1, 2 and so on. One begins when the one before it is closed, gets only what fits it, and
+-- is closed.
+abbrev pub in_turn : (kind : Kind) (at : ℕ) → List Move → Bool
+in_turn Kind.Nothing _ [] = true
+in_turn Kind.Nothing at (Think new ∷ rest) = eqb new at && in_turn Kind.Thinking at rest
+in_turn Kind.Nothing at (Say new ∷ rest) = eqb new at && in_turn Kind.Text at rest
+in_turn Kind.Nothing at (Use new call _ ∷ rest) = eqb new at && in_turn (Kind.Call call) at rest
+in_turn Kind.Thinking at (MoreThought to _ ∷ rest) = eqb to at && in_turn Kind.Thinking at rest
+in_turn Kind.Text at (MoreSaid to _ ∷ rest) = eqb to at && in_turn Kind.Text at rest
+in_turn (Kind.Call call) at (MoreArgs to _ ∷ rest) = eqb to at && in_turn (Kind.Call call) at rest
+in_turn Kind.Thinking at (Close which ∷ rest) = eqb which at && in_turn Kind.Nothing (at + 1) rest
+in_turn Kind.Text at (Close which ∷ rest) = eqb which at && in_turn Kind.Nothing (at + 1) rest
+in_turn (Kind.Call _) at (Close which ∷ rest) = eqb which at && in_turn Kind.Nothing (at + 1) rest
+in_turn _ _ _ = false
+
+-- ## How that is told
+
+abbrev pub block_start : (at : ℕ) (block : List (List ℕ)) → Frame
+block_start at block =
+    named "content_block_start" [ field "index" (of_natural at), field "content_block" (object block) ]
+
+abbrev pub block_delta : (at : ℕ) (delta : List (List ℕ)) → Frame
+block_delta at delta = named "content_block_delta" [ field "index" (of_natural at), field "delta" (object delta) ]
+
+unfoldable pub move_frame : (id : ℕ) → Move → Frame
+move_frame _ (Think at) = block_start at [ field "type" (word "thinking"), field "thinking" (word "") ]
+move_frame _ (Say at) = block_start at [ field "type" (word "text"), field "text" (word "") ]
+move_frame id (Use at call name) = block_start at [
+  field "type" (word "tool_use"),
+  field "id" (quoted (ascii "toolu_" ++ (of_natural id ++ b'_' ∷ of_natural call))),
+  field "name" (quoted (encode_all name)),
+  field "input" (ascii "{}")
+]
+move_frame _ (MoreThought at text) =
+    block_delta at [ field "type" (word "thinking_delta"), field "thinking" (quoted (encode_all text)) ]
+move_frame _ (MoreSaid at text) =
+    block_delta at [ field "type" (word "text_delta"), field "text" (quoted (encode_all text)) ]
+move_frame _ (MoreArgs at json) =
+    block_delta at [ field "type" (word "input_json_delta"), field "partial_json" (quoted json) ]
+move_frame _ (Close at) = named "content_block_stop" [ field "index" (of_natural at) ]
+
+abbrev pub move_frames : (id : ℕ) → List Move → List Frame
+move_frames _ [] = []
+move_frames id (move ∷ rest) = move_frame id move ∷ move_frames id rest
+
+abbrev pub message_start : (id prompt cached : ℕ) → Frame
+message_start id prompt cached = named "message_start" [ field "message" (object [
+  field "id" (quoted (ascii "msg_ds41_" ++ of_natural id)),
+  field "type" (word "message"),
+  field "role" (word "assistant"),
+  field "model" (word "DeepSeek-V4.1-Flash-1214"),
+  field "content" (array []),
+  field "usage" (anthropic_usage prompt cached 0)
+]) ]
+
+abbrev pub message_end : End → (broken calls : Bool) → Counts → List Frame
+message_end end broken calls counts = [
+  named "message_delta" [
+    field "delta" (object (field "stop_reason" (word (message_reason end broken calls)) ∷ stop_field end)),
+    field "usage" (anthropic_usage counts.prompt counts.cached counts.written)
+  ],
+  named "message_stop" []
+]

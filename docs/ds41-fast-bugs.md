@@ -3,6 +3,7 @@
 What the port found in the original's C++, at `6ada186` (v0.15.0), and one that it missed. A place in the code is a file
 and a line of that commit. Up to `d29e908`, upstream has fixed 13 and none of the others. Add an entry when you find
 something, and say how you know. When upstream fixes one, name the commit here and keep the entry.
+Kernels that nothing launches have [a list of their own](#kernels-that-nothing-launches).
 
 - **Confirmed**: a test shows the wrong behaviour in the original code.
 - **Read**: it follows from the code, and nobody has run it.
@@ -24,6 +25,7 @@ something, and say how you know. When upstream fixes one, name the commit here a
 | 11 | [The shutdown can overtake earlier commands](#11-the-shutdown-can-overtake-earlier-commands) | Some ranks keep the last conversations on disk and others don't | Read | Yes, but unlikely |
 | 12 | [A long prompt stops later than it could](#12-a-long-prompt-stops-later-than-it-could) | The next tokens of the other requests are late, never wrong | Confirmed | Yes, when another long prompt waits, or if a chunk runs more than one layer at a time |
 | 13 | [A long command doesn't fit in sparknet's ring](#13-a-long-command-doesnt-fit-in-sparknets-ring) | The engine stops until it is restarted | Reported by a user, and fixed upstream | Yes, with sparknet, when a command has 113 to 9,101 rows |
+| 14 | [Two kernels overwrite a sum that others may still read](#14-two-kernels-overwrite-a-sum-that-others-may-still-read) | None | Confirmed: the race detector reports it | Yes, while the INT8 head is built |
 
 ## 1. Some long continuations are refused
 
@@ -150,3 +152,65 @@ prefill of 113 to 9,101 rows has one, and then rank 0 gives up.
 A user reported it ([issue 54](https://github.com/knapcio/ds41-fast/issues/54)), and `c3394cd` fixed it. The port had the
 same limit and didn't notice: the contract of `is_short` repeated the number, and didn't ask whose ring it is. Now it
 does.
+
+## 14. Two kernels overwrite a sum that others may still read
+
+`src/runtime/16_lm_head.cuh:367` and `:384`, and `include/ds41_cert_head_tc_cuda.cuh:1233` and `:1260`. All lanes read
+the first sum for `w_norm`, and later lane 0 writes a new sum to the same place, without a barrier between them. A slow
+lane can read the new one. Only lane 0 uses `w_norm`, and it reads before it writes, so no result can change.
+
+A fix: only lane 0 reads the sum.
+
+## Kernels that nothing launches
+
+This is dead code and no bug: it makes no output wrong. 115 of the kernels, with about 9,500 lines, are never launched
+by the engine or the runtime, with any setting. 99 of them are compiled into the library all the same, which costs build time and
+size. The port leaves them all out. The lines are those of `d29e908`.
+
+How we know: in the object files there is no way from the library's functions to a launch of them (`tests/ptx/launched.py`). And in the source,
+either no launch of them exists, or only in functions that nobody calls. For `ds41_ring_wait_and_reduce4_f32_kernel`,
+`ds41_ring_wait_and_unpack_bf16ag_kernel` and `ds41_ring_wait_and_unpack_allgather_bf16_kernel` it is another branch of an `#if`:
+`DS41_RING_HAS_1THREAD_WAIT` is always defined (`include/ds41_gpu_direct_ring.hpp:33`).
+
+Kernels that only run with a switch that is off by default aren't here.
+
+**T**: a test of ds41-fast launches it, so removing it means changing that test. **P**: `pack/build_svd_head.cu` does. **A**: the
+runtime sets its attributes at the start, and never launches it. **N**: it isn't in the library either.
+
+| File | Kernels, with their lines |
+| :--- | :--- |
+| `include/ds41_decode_fused.cuh` | `rt_mhc_post_update_phase1_48cta_p12_kernel` (1119, **N**), `rt_mhc_post_update_phase2_48cta_p12_kernel` (1235), `rt_mhc_post_update_rsqrt_premix_512t_p12_kernel` (1711, **N**), `rt_mhc_project_smallm_f32_p12_kernel` (1878), `rt_mhc_sinkhorn_mcta_p12_kernel` (2025), `rt_mhc_project_split8_gemv_p12_kernel` (2053), `rt_mhc_sinkhorn_from_sharded_ag_p12_kernel` (2148), `rt_router_gemv_topk6_csr_96cta_p12_kernel` (2294, **N**), `rt_router_sharded96_top6_cpasync_p12_kernel` (2435, **N**), `rt_router_topk6_csr_p12_kernel` (2645, **T**), `rt_router_sharded96_top6_mcta_p12_kernel` (2916), `rt_router_sharded96_top6_mcta_pdl_p15i_kernel` (2956, **T**), `rt_router_merge_top6_csr_p12_kernel` (3009, **T**), `rt_router_merge_top6_csr_pdl_p15i_kernel` (3077, **T**), `rt_csa2_swa_flash_attn_tc_p12_kernel` (3153), `rt_csa2_flash_split_merge_ring_p12_kernel` (3442), `rt_csa2_swa_flash_attn_tc_pdl_p15i_kernel` (3519), `rt_csa2_flash_split_merge_ring_pdl_p15i_kernel` (3806), `rt_fused_qkv_post_norms_p12_kernel` (3893), `rt_router_sharded96_gemv_cpasync_p12_kernel` (5093) |
+| `include/ds41_dspark_int8_head.cuh` | `pb_cert_packed7_kernel` (1535), `dspark_markov_top2_clean_batched_part_kernel` (2900, **T**), `dspark_top2_final_pack_kernel` (3250, **T**, **N**), `dspark_local_top2_strided_pack_kernel` (3288, **T**, **N**), `dspark_reduce_top8_pack_kernel` (3334, **T**, **N**), `dspark_markov_top4_lse_clean_batched_part_kernel` (3470, **T**), `dspark_top4_lse_final_pack_kernel` (3935, **T**, **N**), `dspark_local_top4_lse_strided_pack_kernel` (3980, **T**, **N**), `dspark_reduce_top16_lse_pack_kernel` (4039, **T**, **N**) |
+| `include/ds41_csa2_longctx.cuh` | `lctx_pack_idx_k_pages_kernel` (297, **T**), `lctx_unpack_idx_k_pages_kernel` (389), `lctx_csa2_split_tree_merge_step_kernel` (1824, **T**), `lctx_csa2_indexer_prefill_tc_kernel` (1981, **A**), `lctx_csa2_indexer_decode_mxf4_splitk_kernel` (4624, **A**) |
+| `kernels/ds41_mxfp4_moe.cu` | `ds41_moe_union_up_swiglu_kernel` (55, **T**), `ds41_moe_combine_canonical_kernel` (188, **T**), `ds41_moe_down_mxfp4_0ulp_kernel` (211, **T**), `ds41_moe_cold_m1_smem_h_kernel` (303), `ds41_moe_tc_fused_w1w3_swiglu_kernel` (380) |
+| `include/ds41_prefill_attn_opt.cuh` | `rt_prefill_csa2_flash_attn_opt_kernel` (1141, **T**, **A**) |
+| `kernels/ds41_c1_megakernel.cu` | `ds41_c1_fused_mhc_rmsnorm_mxfp8_kernel` (49, **N**), `ds41_c1_fused_router_csr_kernel` (212, **N**) |
+| `kernels/ds41_mxfp4_blackwell_mma.cu` | `ds41_moe_lockfree_gather_reduce_kernel` (560), `ds41_moe_m1_bf16_w1w3_swiglu_kernel` (641), `ds41_moe_m1_w2_scatter_kernel` (722), `ds41_moe_cold_grouped_w1w3_swiglu_kernel` (791), `ds41_moe_cold_grouped_w2_scatter_kernel` (907) |
+| `kernels/ds41_layer_full.cu` | `ds41_mhc_pre_mix_kernel` (25), `ds41_mhc_post_residual_kernel` (47, **T**), `ds41_rope_qk_kernel` (81), `ds41_csa2_swa_flash_decode_kernel` (107, **T**), `ds41_mla_fp4kv_splitk_kernel` (184, **T**), `ds41_mla_splitk_reduce_kernel` (290, **T**), `ds41_swiglu_clamp_kernel` (318, **T**), `ds41_device_bucket_partition_kernel` (335, **T**), `ds41_device_pack_routed_pairs_kernel` (434, **T**) |
+| `include/ds41_hfd_fastweights_cuda.cuh` | `rt_hfd_compute_keys_kernel` (399), `rt_hfd_update_from_block_verify_kernel` (463), `rt_hfd_update_greedy_pa_kernel` (926), `rt_hfd_add_logits_kernel` (1062) |
+| `include/ds41_wormhole_roce.cuh` | `ds41_wormhole_begin_op_kernel` (267, **N**), `ds41_wormhole_wait_waves_1warp_kernel` (997), `ds41_wormhole_unpack_bf16_reduce_kernel` (1068) |
+| `src/runtime/14_moe_prefill.cuh` | `rt_moe_prefill_w2_c4_ticket_kernel` (379, **A**) |
+| `include/ds41_prefill_sp_a2a_kernels.cuh` | `rt_p15k_wo_b_sp_a2a_64x128_reg_kernel` (457) |
+| `src/runtime/05_embed_mhc.cuh` | `rt_mhc_post_update_rsqrt_premix_4cta_kernel` (2227, **N**) |
+| `include/ds41_cdfp16_rs_cuda.cuh` | `cdfp16_encode_vec_kernel` (79), `cdfp16_encode_tail_kernel` (124), `cdfp16_certify_reduce4_stashed_kernel` (178) |
+| `src/runtime/18_dspark_kernels.cuh` | `rt_dspark_local_argmax_strided_kernel` (1407), `rt_dspark_markov_argmax_part_kernel` (1482), `rt_dspark_argmax_final_kernel` (1587) |
+| `include/ds41_gpu_direct_ring.hpp` | `ds41_ring_wait_and_reduce4_f32_kernel` (4190), `ds41_ring_wait_and_reduce4_bf16_kernel` (4236), `ds41_ring_wait_and_unpack_bf16ag_kernel` (4445), `ds41_ring_wait_and_unpack_allgather_bf16_kernel` (4855, **T**) |
+| `include/ds41_pb_cert_bv_cuda.cuh` | `pb_cert_ref_bf16_tc_kernel` (2620), `pb_cert_rescore_sparse_support_kernel` (2758) |
+| `include/ds41_decode_moe_lpt.cuh` | `rt_moe_build_lpt_order_kernel` (2673, **T**), `rt_moe_decode_w2_lpt_lockfree_kernel` (2808, **T**) |
+| `include/ds41_dspark_body_opt.cuh` | `dspark_dedup_scatter_bf16_kernel` (196), `dspark_dedup_scatter_fp8_kernel` (221), `dspark_dedup_scatter_f32_kernel` (255), `dspark_shortlist_merge4_contig_kernel` (3250), `dspark_shortlist_merge4_ptrs_kernel` (3274) |
+| `kernels/ds41_drafter_svd_head.cu` | `ds41_svd_project_h_kernel` (26, **P**), `ds41_svd_screen_int8_dp4a_kernel` (62, **P**), `ds41_svd_exact_rescore_bf16_kernel` (111, **P**) |
+| `kernels/ds41_csa2_attn.cu` | `ds41_csa2_subpage_ub_kernel` (31), `ds41_csa2_exact_score_surviving_kernel` (85), `ds41_kv_compress_2to1_kernel` (126) |
+| `include/ds41_prefill_discard_stride.cuh` | `p15o_idx_strided_gather_u4_kernel` (557, **T**), `p15o_idx_strided_unperm_u4_kernel` (608, **T**), `p15o_idx_strided_unperm_i32_kernel` (643, **T**) |
+| `kernels/ds41_dense_fp8.cu` | `ds41_dense_fp8_block32_gemv_kernel` (53, **T**), `ds41_router_scores_bf16_kernel` (103, **T**) |
+| `src/runtime/03_device_mem_mma.cuh` | `rt_sp_pack_qkv_ag_kernel` (156), `rt_sp_unpack_qkv_ag_kernel` (197) |
+| `include/ds41_z2b_mxfp8_cuda.cuh` | `z2b_decode_to_raw_gpu_kernel` (2088) |
+| `kernels/ds41_glp.cu` | `ds41_glp_project_rows_kernel` (95, **T**), `ds41_glp_project_rows_devm_kernel` (107, **T**), `ds41_glp_project_rows_f32_bf16canon_devm_kernel` (294, **T**), `ds41_glp_project_rows_bf16_devm_kernel` (404, **T**), `ds41_glp_project_mhc4_mean_bf16_devm_kernel` (474, **T**) |
+| `include/ds41_prefill_cyclic4_ced.cuh` | `rt_cyclic4_unpack_qkv_ag_kernel` (420) |
+| `kernels/ds41_comm_direct4.cu` | `ds41_direct4_publish_and_wait_kernel` (32), `ds41_direct4_reduce_fp32_kernel` (61) |
+| `include/ds41_prefill_superbatch.cuh` | `rt_cyclic4_pack_rows_kernel` (457, **N**), `rt_cyclic4_unpack_rows_kernel` (483, **N**) |
+| `include/ds41_sharded_reads.cuh` | `rt_pack_qkv_shard_bf16` (428, **T**) |
+| `include/ds41_decode_moe_opt.cuh` | `rt_prefetch_l2_weights_kernel` (2007) |
+| `src/runtime/06_norm_rope_quant.cuh` | `rt_act_quant_dequant_fp8_inplace_kernel` (339) |
+| `include/ds41_prefill_w1w3_warp_tma.cuh` | `rt_moe_build_tiles_range_kernel` (436, **T**) |
+| `include/ds41_cert_head_tc_cuda.cuh` | `p17c_cert_split_reconstruct_row_int8_kernel` (1654) |
+| `src/runtime/36_debug.cuh` | `p17c_l2_flush_kernel` (344, **T**) |

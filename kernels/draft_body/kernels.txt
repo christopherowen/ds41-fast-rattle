@@ -1,83 +1,87 @@
 # FILE KERNEL STATE, where STATE is: ported RUST_KERNEL | off SWITCH (launched only with it) | never (nothing launches it) | todo
-include/ds41_dspark_body_opt.cuh dspark_dedup_embed_mhc_init_norm_quant_kernel todo 152 lines
-include/ds41_dspark_body_opt.cuh dspark_dedup_kv_norm_rope_qdq_kernel todo 62 lines
-include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_bf16_kernel todo 19 lines
-include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_f32_kernel todo 17 lines
-include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_fp8_kernel todo 26 lines
-include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_rope_tail64_bf16_kernel todo 36 lines
-include/ds41_dspark_body_opt.cuh dspark_inv_rope_tail64_quant_fp8_kernel todo 55 lines
-include/ds41_dspark_body_opt.cuh dspark_mhc_post_update_norm_quant_256t_kernel todo 220 lines
-include/ds41_dspark_body_opt.cuh dspark_mhc_project_sinkhorn_kernel todo 181 lines
-include/ds41_dspark_body_opt.cuh dspark_router_bf16_tc_kernel todo 89 lines
-include/ds41_dspark_body_opt.cuh dspark_router_topk3_csr_kernel todo 164 lines
-include/ds41_dspark_body_opt.cuh dspark_router_topk3_csr_pdl_kernel never 150 lines
-include/ds41_dspark_body_opt.cuh dspark_router_warp_kernel todo 24 lines
-include/ds41_dspark_body_opt.cuh dspark_router_warp_pdl_kernel never 30 lines
-include/ds41_dspark_body_opt.cuh dspark_shared_w1w3_swiglu_quant_m32_kernel todo 138 lines
-include/ds41_dspark_body_opt.cuh dspark_shortlist_merge4_contig_kernel todo 16 lines
-include/ds41_dspark_body_opt.cuh dspark_shortlist_merge4_ptrs_kernel todo 16 lines
-include/ds41_dspark_body_opt.cuh dspark_sinkhorn_tiles_kernel todo 8 lines
-include/ds41_dspark_fast_body.cuh dspark_asym_lse_final_pack_p17f_kernel todo 257 lines
-include/ds41_dspark_fast_body.cuh dspark_kv_norm_rope_qdq_scatter_pred_kernel todo 69 lines
-include/ds41_dspark_fast_body.cuh dspark_main_norm_quant_5120_kernel todo 61 lines
-include/ds41_dspark_fast_body.cuh dspark_markov_asym_p17f_part_kernel todo 844 lines
-include/ds41_dspark_fast_body.cuh dspark_reduce_asym_top16_lse_pack_p17f_kernel todo 997 lines
-include/ds41_dspark_fast_body.cuh dspark_ring_fused_mhc_epilogue_256t_kernel todo 235 lines
-include/ds41_dspark_fast_body.cuh dspark_unpack_meta_slab_kernel todo 24 lines
-include/ds41_dspark_fast_body.cuh pack_draft5_kernel todo 5 lines
-include/ds41_dspark_fast_body.cuh unpack_head7_kernel todo 5 lines
-include/ds41_res16_adapter.hpp res16_add_logits_inplace_kernel todo 14 lines
-include/ds41_res16_adapter.hpp res16_mlp_all_rows_kernel todo 43 lines
-include/ds41_res16_adapter.hpp res16_mlp_step_kernel todo 50 lines
-include/ds41_res16_adapter.hpp res16_mlp_step_v2_kernel todo 160 lines
-include/ds41_res16_adapter.hpp res16_project_ctx_kernel todo 55 lines
-src/runtime/02_env_flags.cuh rt_gate_sep_nop_kernel todo 0 lines
-src/runtime/02_env_flags.cuh rt_hfd_compute_keys_strided_kernel todo 21 lines
-src/runtime/02_env_flags.cuh rt_p25b_combine_scales_kernel todo 8 lines
-src/runtime/02_env_flags.cuh rt_p25b_sam_soft_prior_apply_kernel todo 26 lines
-src/runtime/02_env_flags.cuh rt_p25b_sam_soft_prior_init_ctx_kernel todo 12 lines
-src/runtime/02_env_flags.cuh rt_pbc_to_hfd_bv_bridge_kernel todo 45 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_confidence_step_kernel todo 21 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_embed_add_state_kernel todo 54 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_fp16_gemv_kernel todo 63 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_gemv_kernel todo 52 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_qkv_kernel todo 65 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_swiglu_kernel todo 67 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_gemm_kernel todo 133 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_qkv_kernel todo 140 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_swiglu_kernel todo 158 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_rmsnorm_f32_kernel todo 23 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_rope_kv_gqa_attn_kernel todo 81 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_tap_down_silu_kernel todo 64 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_final_kernel todo 34 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_part_kernel todo 153 lines
-src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_part_tc_kernel todo 202 lines
-src/runtime/18_dspark_kernels.cuh rt_capture_last_hidden_kernel todo 24 lines
-src/runtime/18_dspark_kernels.cuh rt_capture_mhc_mean_tap_kernel todo 28 lines
-src/runtime/18_dspark_kernels.cuh rt_csa2_check_even_carry_kernel todo 28 lines
-src/runtime/18_dspark_kernels.cuh rt_csa2_indexer_fast_small_ctx_kernel todo 12 lines
-src/runtime/18_dspark_kernels.cuh rt_csa2_record_spec_even_kernel todo 21 lines
+include/ds41_dspark_body_opt.cuh dspark_dedup_embed_mhc_init_norm_quant_kernel ported streams::start_streams
+include/ds41_dspark_body_opt.cuh dspark_dedup_kv_norm_rope_qdq_kernel ported keys::spread_keys
+include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_bf16_kernel never (its launch wrapper has no caller)
+include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_f32_kernel never (its launch wrapper has no caller)
+include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_fp8_kernel never (its launch wrapper has no caller)
+include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_rope_tail64_bf16_kernel ported attention::spread_queries
+include/ds41_dspark_body_opt.cuh dspark_dedup_wq_b_rope_kernel ported products::first_queries_16 for <1, 4, 8, 2>, products::first_queries_32 for <2, 4, 8, 2>
+include/ds41_dspark_body_opt.cuh dspark_inv_rope_tail64_quant_fp8_kernel ported attention::turn_back_and_quantize
+include/ds41_dspark_body_opt.cuh dspark_mhc_post_update_norm_quant_256t_kernel ported streams::update_streams (all four)
+include/ds41_dspark_body_opt.cuh dspark_mhc_project_sinkhorn_kernel ported streams::project_streams_wide, streams::project_streams_narrow for <false, 8> and <true, 8>
+include/ds41_dspark_body_opt.cuh dspark_moe_w1w3_fused_pdl_kernel ported experts::first_layers_8, experts::first_layers_16, and both with _early for <true, _>
+include/ds41_dspark_body_opt.cuh dspark_moe_w2_compact_pdl_kernel ported experts::all_last_layers_8, experts::all_last_layers_16, both with _to_ring, and all four with _early for <true, _, _>
+include/ds41_dspark_body_opt.cuh dspark_moe_w2_fused_combine_kernel ported experts::last_layers_16, experts::last_layers_32, and both with _to_ring; those for 512 columns would take another model
+include/ds41_dspark_body_opt.cuh dspark_router_bf16_tc_kernel ported three::score_many for <2>; <1> would take more than 128 experts or 8192 columns
+include/ds41_dspark_body_opt.cuh dspark_router_topk3_csr_kernel ported three::route_three
+include/ds41_dspark_body_opt.cuh dspark_router_topk3_csr_pdl_kernel ported three::route_three_of_few, three::route_three_of_few_early for <true, _>
+include/ds41_dspark_body_opt.cuh dspark_router_warp_kernel ported three::score_few
+include/ds41_dspark_body_opt.cuh dspark_router_warp_pdl_kernel ported three::score_few, three::score_few_early for <5120, true>
+include/ds41_dspark_body_opt.cuh dspark_shared_w1w3_swiglu_quant_m32_kernel ported products::shared_expert
+include/ds41_dspark_body_opt.cuh dspark_shortlist_merge4_contig_kernel never (its launch wrapper has no caller)
+include/ds41_dspark_body_opt.cuh dspark_shortlist_merge4_ptrs_kernel never (its launch wrapper has no caller)
+include/ds41_dspark_body_opt.cuh dspark_sinkhorn_tiles_kernel ported streams::balance_mixes
+include/ds41_dspark_fast_body.cuh dspark_asym_lse_final_pack_p17f_kernel ported picks::join_12, picks::join_8, picks::join_4
+include/ds41_dspark_fast_body.cuh dspark_kv_norm_rope_qdq_scatter_pred_kernel ported keys::keys_to_window
+include/ds41_dspark_fast_body.cuh dspark_main_norm_quant_5120_kernel ported keys::norm_and_quantize
+include/ds41_dspark_fast_body.cuh dspark_markov_asym_p17f_part_kernel ported scores::best1, best2, best4, best8 and best16, with _wide for 512 columns and _int8 for the packed head
+include/ds41_dspark_fast_body.cuh dspark_reduce_asym_top16_lse_pack_p17f_kernel ported choice::choose
+include/ds41_dspark_fast_body.cuh dspark_ring_fused_mhc_epilogue_256t_kernel ported streams::update_streams_from_sums for floats, streams::update_streams_from_quarters for bf16
+include/ds41_dspark_fast_body.cuh dspark_unpack_meta_slab_kernel ported setup::unpack_batch
+include/ds41_dspark_fast_body.cuh pack_draft5_kernel ported setup::pack_draft
+include/ds41_dspark_fast_body.cuh unpack_head7_kernel ported setup::unpack_head
+include/ds41_res16_adapter.hpp res16_add_logits_inplace_kernel ported adapter::add_adapter off DS41_DSPARK_RES16_ADAPTER
+include/ds41_res16_adapter.hpp res16_mlp_all_rows_kernel ported adapter::adapt_all off DS41_DSPARK_RES16_ADAPTER
+include/ds41_res16_adapter.hpp res16_mlp_step_kernel ported adapter::adapt_step off DS41_DSPARK_RES16_ADAPTER
+include/ds41_res16_adapter.hpp res16_mlp_step_v2_kernel ported adapter::adapt_gated off DS41_DSPARK_RES16_ADAPTER
+include/ds41_res16_adapter.hpp res16_project_ctx_kernel ported adapter::project_states off DS41_DSPARK_RES16_ADAPTER
+src/runtime/02_env_flags.cuh rt_gate_sep_nop_kernel todo extras::nothing is there, but a kernel that changes nothing has no test (off DS41_GATE_SEP)
+src/runtime/02_env_flags.cuh rt_hfd_compute_keys_strided_kernel ported extras::fast_keys_16 for a rank of 16, extras::fast_keys_32 for one of 32
+src/runtime/02_env_flags.cuh rt_p25b_combine_scales_kernel ported extras::combine_scales off DS41_OCO_LOGIT_TEMP
+src/runtime/02_env_flags.cuh rt_p25b_sam_soft_prior_apply_kernel ported extras::raise_suggested off DS41_SAM_SOFT_PRIOR
+src/runtime/02_env_flags.cuh rt_p25b_sam_soft_prior_init_ctx_kernel ported extras::start_looking_back off DS41_SAM_SOFT_PRIOR
+src/runtime/02_env_flags.cuh rt_pbc_to_hfd_bv_bridge_kernel ported extras::bounds_to_sums off DS41_PB_CERT_BV
+src/runtime/17_eagle3_kernels.cuh rt_eag3_confidence_step_kernel ported eagle::confidence_of_step off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_embed_add_state_kernel ported eagle::add_token off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_fp16_gemv_kernel ported eagle::multiply_1, eagle::multiply_8, eagle::multiply_16 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_gemv_kernel ported eagle::multiply_codes off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_qkv_kernel ported eagle::project_1, eagle::project_8 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_swiglu_kernel ported eagle::gate off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_gemm_kernel ported eagle::multiply_codes_16 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_qkv_kernel ported eagle::project_16 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_swiglu_kernel ported eagle::gate_16 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_rmsnorm_f32_kernel ported eagle::norm off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_rope_kv_gqa_attn_kernel ported eagle::attend_to_steps off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_tap_down_silu_kernel ported eagle::shrink_1, eagle::shrink_8, eagle::shrink_16 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_final_kernel ported eagle::best_of_parts off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_part_kernel ported eagle::best_token_1, eagle::best_token_8 off DS41_EAGLE3_PATH
+src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_part_tc_kernel ported eagle::best_token_16 off DS41_EAGLE3_PATH
+src/runtime/18_dspark_kernels.cuh rt_capture_last_hidden_kernel ported taps::last_hidden (<false>) and taps::last_hidden_early (<true>)
+src/runtime/18_dspark_kernels.cuh rt_capture_mhc_mean_tap_kernel ported taps::mean_tap
+src/runtime/18_dspark_kernels.cuh rt_csa2_check_even_carry_kernel ported taps::check_carry
+src/runtime/18_dspark_kernels.cuh rt_csa2_indexer_fast_small_ctx_kernel ported taps::pick_all
+src/runtime/18_dspark_kernels.cuh rt_csa2_record_spec_even_kernel ported taps::record_evens
 src/runtime/18_dspark_kernels.cuh rt_dspark_argmax_final_kernel never 28 lines
-src/runtime/18_dspark_kernels.cuh rt_dspark_bidir_attn_kernel todo 177 lines
-src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_act_fp8_kernel todo 21 lines
-src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_h4_meta_kernel todo 19 lines
-src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_rows_bf16_kernel todo 15 lines
-src/runtime/18_dspark_kernels.cuh rt_dspark_confidence_step_kernel todo 35 lines
-src/runtime/18_dspark_kernels.cuh rt_dspark_gather_bk_hidden_kernel todo 8 lines
-src/runtime/18_dspark_kernels.cuh rt_dspark_kv_norm_rope_qdq_scatter_kernel todo 71 lines
+src/runtime/18_dspark_kernels.cuh rt_dspark_bidir_attn_kernel ported attention::attend_1, attention::attend_2, attention::attend_4 (for 1, 2 and 4 heads a block)
+src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_act_fp8_kernel ported rows::keep_codes
+src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_h4_meta_kernel ported rows::keep_streams
+src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_rows_bf16_kernel ported rows::keep_rows
+src/runtime/18_dspark_kernels.cuh rt_dspark_confidence_step_kernel ported logits::confidence
+src/runtime/18_dspark_kernels.cuh rt_dspark_gather_bk_hidden_kernel ported rows::gather_rows
+src/runtime/18_dspark_kernels.cuh rt_dspark_kv_norm_rope_qdq_scatter_kernel ported keys::finish_keys without a window, keys::keys_to_window with one
 src/runtime/18_dspark_kernels.cuh rt_dspark_local_argmax_strided_kernel never 60 lines
-src/runtime/18_dspark_kernels.cuh rt_dspark_local_top2_lse_kernel todo 91 lines
-src/runtime/18_dspark_kernels.cuh rt_dspark_markov_add_devscale_kernel todo 31 lines
-src/runtime/18_dspark_kernels.cuh rt_dspark_markov_add_kernel todo 29 lines
+src/runtime/18_dspark_kernels.cuh rt_dspark_local_top2_lse_kernel ported logits::best_two
+src/runtime/18_dspark_kernels.cuh rt_dspark_markov_add_devscale_kernel ported logits::add_markov_by
+src/runtime/18_dspark_kernels.cuh rt_dspark_markov_add_kernel ported logits::add_markov
 src/runtime/18_dspark_kernels.cuh rt_dspark_markov_argmax_part_kernel never 89 lines
-src/runtime/18_dspark_kernels.cuh rt_dspark_seed_y_kernel todo 6 lines
-src/runtime/18_dspark_kernels.cuh rt_fork_fix_pair_kernel todo 15 lines
-src/runtime/18_dspark_kernels.cuh rt_fork_sync_prefix_comp_kv_kernel todo 15 lines
-src/runtime/18_dspark_kernels.cuh rt_moe_canonical_combine_generic_kernel todo 14 lines
-src/runtime/18_dspark_kernels.cuh rt_moe_pack_csr_generic_kernel todo 53 lines
-src/runtime/18_dspark_kernels.cuh rt_router_topk_generic_canonical_kernel todo 75 lines
-src/runtime/18_dspark_kernels.cuh rt_scale_f32_inplace_devscale_kernel todo 8 lines
-src/runtime/18_dspark_kernels.cuh rt_scale_f32_inplace_kernel todo 6 lines
-src/runtime/18_dspark_kernels.cuh rt_sp_mhc_mean_tap_local_kernel todo 11 lines
-src/runtime/18_dspark_kernels.cuh rt_sp_scatter_taps_kernel todo 20 lines
-src/runtime/18_dspark_kernels.cuh rt_sp_stitch_nbands_bf16_kernel todo 11 lines
+src/runtime/18_dspark_kernels.cuh rt_dspark_seed_y_kernel ported logits::start_second
+src/runtime/18_dspark_kernels.cuh rt_fork_fix_pair_kernel ported forks::pair_forks
+src/runtime/18_dspark_kernels.cuh rt_fork_sync_prefix_comp_kv_kernel ported forks::share_entries
+src/runtime/18_dspark_kernels.cuh rt_moe_canonical_combine_generic_kernel ported routing::combine off DS41_DSPARK_BODY_OPT=0
+src/runtime/18_dspark_kernels.cuh rt_moe_pack_csr_generic_kernel ported routing::list_rows off DS41_DSPARK_BODY_OPT=0
+src/runtime/18_dspark_kernels.cuh rt_router_topk_generic_canonical_kernel ported routing::route off DS41_DSPARK_BODY_OPT=0
+src/runtime/18_dspark_kernels.cuh rt_scale_f32_inplace_devscale_kernel ported logits::scale_logits_by
+src/runtime/18_dspark_kernels.cuh rt_scale_f32_inplace_kernel ported logits::scale_logits
+src/runtime/18_dspark_kernels.cuh rt_sp_mhc_mean_tap_local_kernel ported taps::mean_tap (one tap, only the batch)
+src/runtime/18_dspark_kernels.cuh rt_sp_scatter_taps_kernel ported taps::place_taps
+src/runtime/18_dspark_kernels.cuh rt_sp_stitch_nbands_bf16_kernel ported taps::join_bands
