@@ -141,7 +141,7 @@ static int width(T t) { return t == F16X2 || t == BF16X2 || t == U16X2 || t == S
 enum Op : u8 {
     O_NOP, O_MOV, O_ADD, O_SUB, O_MUL, O_MULHI, O_MULWIDE, O_MAD, O_MADHI, O_MADWIDE, O_DIV, O_REM, O_NEG, O_ABS, O_MIN, O_MAX,
     O_AND, O_OR, O_XOR, O_NOT, O_CNOT, O_SHL, O_SHR, O_SHFL, O_SHFR, O_PRMT, O_BFE, O_BFI, O_BFIND, O_BREV, O_POPC, O_CLZ, O_LOP3, O_SAD,
-    O_FMA, O_SQRT, O_RCP, O_RSQRT, O_EX2, O_LG2, O_SIN, O_COS, O_TANH, O_COPYSIGN, O_TESTP, O_CVT, O_SETP, O_SET, O_SELP, O_DP4A, O_DP2A,
+    O_FMA, O_SQRT, O_RCP, O_RSQRT, O_EX2, O_LG2, O_SIN, O_COS, O_TANH, O_COPYSIGN, O_TESTP, O_CVT, O_SETP, O_SET, O_SELP, O_ISSPACE, O_DP4A, O_DP2A,
     O_CVTA_TO, O_CVTA_FROM, O_LD, O_ST, O_LDP, O_STP, O_ATOM, O_BRA, O_BRX, O_RET, O_TRAP, O_BAR, O_BARRED, O_WARPBAR, O_SHFLSYNC, O_VOTE, O_REDUX,
     O_ACTIVE, O_MATCH, O_MMA, O_WMMA, O_WMMALD, O_WMMAST, O_LDMATRIX, O_STMATRIX, O_CPASYNC, O_CPBULK, O_CPTENSOR, O_MBAR, O_CLOCK, O_YIELD, O_DISCARD, O_CPCOMMIT, O_CPWAIT, O_PREFETCH, O_CARRY };
 enum Space : u8 { GENERIC, GLOBAL, SHARED, LOCAL, PARAM, CONSTANT };
@@ -495,7 +495,7 @@ struct Compiler {
         I.t = ts.empty() ? NONE : ts.back(); I.ftz = has("ftz"); I.sat = has("sat"); I.integral = has("rni") || has("rzi") || has("rmi") || has("rpi");
         for (auto x : w) { if (x == "rz" || x == "rzi") I.rnd = RZ; if (x == "rm" || x == "rmi") I.rnd = RM; if (x == "rp" || x == "rpi") I.rnd = RP; }
         I.soft = has("volatile") || has("relaxed") || has("acquire") || has("release") || has("seq_cst") || k == "atom" || k == "red" || k == "mbarrier";
-        for (auto x : w) { if (x == "global") I.sp = GLOBAL; else if (x == "shared") I.sp = SHARED; else if (x == "local") I.sp = LOCAL; else if (x == "param") I.sp = PARAM; else if (x == "const") I.sp = CONSTANT; }
+        for (auto x : w) { if (x == "global") I.sp = GLOBAL; else if (x == "shared" || x == "shared::cta") I.sp = SHARED; else if (x == "local") I.sp = LOCAL; else if (x == "param") I.sp = PARAM; else if (x == "const") I.sp = CONSTANT; }
         T dt = NONE;
         auto simple = [&](Op op, size_t from = 1) {
             I.op = op; auto ds = split(o[0], '|'); for (auto x : ds) I.d.push_back(dest(x, dt == NONE ? &dt : nullptr));
@@ -525,6 +525,7 @@ struct Compiler {
         if (k == "ex2") return simple(O_EX2); if (k == "lg2") return simple(O_LG2); if (k == "sin") return simple(O_SIN); if (k == "cos") return simple(O_COS); if (k == "tanh") return simple(O_TANH);
         if (k == "copysign") return simple(O_COPYSIGN); if (k == "dp4a") { I.t2 = ts[0]; return simple(O_DP4A); }
         if (k == "testp") { static const char* N[] = {"finite", "infinite", "number", "notanumber", "normal", "subnormal"}; for (int q = 0; q < 6; ++q) if (has(N[q])) I.sub = q; return simple(O_TESTP); }
+        if (k == "isspacep") { if (I.sp == GENERIC || I.sp == CONSTANT) fail("isspacep"); return simple(O_ISSPACE); }
         if (k == "cvt") { if (ts.size() < 2) fail("cvt"); I.t = ts[ts.size() - 2]; I.t2 = ts.back(); I.sub = has("satfinite") ? 1 : 0; I.bop = has("scaled::n2::ue8m0"); return simple(O_CVT); }
         if (k == "setp" || k == "set") {
             static const std::unordered_map<string_view, int> C = {{"eq", EQ}, {"ne", NE}, {"lt", LT}, {"le", LE}, {"gt", GT}, {"ge", GE}, {"lo", LT}, {"ls", LE}, {"hi", GT}, {"hs", GE}, {"equ", EQU}, {"neu", NEU}, {"ltu", LTU}, {"leu", LEU}, {"gtu", GTU}, {"geu", GEU}, {"num", NUM}, {"nan", NANS}};
@@ -581,7 +582,8 @@ struct Compiler {
             for (auto x : group(o[ld ? 0 : 1])) (ld ? I.d : I.s).push_back(ld ? dest(x) : source(x)); I.extra = {address(o[ld ? 1 : 0], I.off, I.sp)}; I.sp = SHARED; emit(I); return;
         }
         if (k == "cp") {
-            if (has("prefetch") || (has("bulk") && (has("commit_group") || has("wait_group")))) { I.op = O_NOP; emit(I); return; }
+            if (has("prefetch")) { I.op = O_PREFETCH; I.extra = {address(o[0], I.off, GENERIC)}; I.s = {source(o[1])}; emit(I); return; }
+            if (has("bulk") && (has("commit_group") || has("wait_group"))) { I.op = O_NOP; emit(I); return; }
             if (has("commit_group")) { I.op = O_CPCOMMIT; emit(I); return; }
             if (has("wait_group") || has("wait_all")) { I.op = O_CPWAIT; I.off = has("wait_all") ? -1 : i64(number(o[0])); emit(I); return; }
             if (has("bulk") && has("tensor")) {
@@ -596,8 +598,8 @@ struct Compiler {
         }
         if (k == "nanosleep") { I.op = O_YIELD; emit(I); return; }
         if (k == "discard") { I.op = O_DISCARD; I.extra = {address(o[0], I.off, GLOBAL)}; I.s = {source(o[1])}; emit(I); return; }
-        if (k == "prefetch" && has("global")) { I.op = O_PREFETCH; I.extra = {address(o[0], I.off, GLOBAL)}; emit(I); return; }
-        if (k == "membar" || k == "fence" || k == "griddepcontrol" || k == "prefetch" || k == "prefetchu" || k == "setmaxnreg" || k == "nop") { I.op = O_NOP; emit(I); return; }
+        if (k == "prefetch") { I.op = O_PREFETCH; I.extra = {address(o[0], I.off, GENERIC)}; I.s = {constant(1)}; emit(I); return; }
+        if (k == "membar" || k == "fence" || k == "griddepcontrol" || k == "prefetchu" || k == "setmaxnreg" || k == "nop") { I.op = O_NOP; emit(I); return; }
         if (k == "createpolicy") { I.op = O_MOV; I.t = B64; I.d = {dest(o[0], &dt)}; I.dw = 8; I.s = {constant(0)}; emit(I); return; }
         fail("unknown instruction " + string(opc));
     }
@@ -628,6 +630,13 @@ struct Run {
     int threads_in_block = 0; vector<Module*> mods; std::atomic<bool> progress{false};
     vector<int> only;  // the blocks to run, or none for all
     explicit Run(Program& p) : p(p) {}
+    std::atomic<u64> hinted{0};  // A sum over the cache lines that were prefetched, whose order doesn't matter.
+    void hint(u64 a, u64 n) {
+        for (u64 line = a / 128; line * 128 < a + n; ++line) {
+            u64 x = line * 128; for (size_t q = 0; q < bufs.size(); ++q) if (x + 128 > bufs[q].at && x < bufs[q].at + bufs[q].size) { x = (q + 1) << 48 | (x + 128 - bufs[q].at) / 128; break; }
+            x = (x ^ x >> 31) * 0x9E3779B97F4A7C15ull; x = (x ^ x >> 29) * 0xBF58476D1CE4E5B9ull; hinted += x ^ x >> 32;
+        }
+    }
     void note(const string& s) { std::lock_guard<std::mutex> g(lock); if (notes.size() < 20) notes.insert(s); }
 
     [[noreturn]] void bad(const Ins& i, const Block& b, const Warp& w, int lane, const string& what) {
@@ -817,6 +826,7 @@ void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
     const bool fl = is_float(t) || pair(t) || t == F32X2;
     switch (i.op) {
         case O_NOP: return;
+        case O_PREFETCH: { const u64 *a = &w.r[size_t(i.extra[0]) * 32], *c = S(0); LANES(hint(a[l] + u64(i.off), c[l])); return; }
         case O_MOV: {
             if (i.sub == 2) { const u64* a = S(0); for (int k = 0; k < 2; ++k) { u64* d = D(k); LANES(d[l] = a[32 * k + l]); } return; }
             if (i.sub == 3) { u64* d = D(0); const u64 *a = S(0), *c = S(1); LANES(u64 x = a[l], y = c[l]; d[l] = x; d[32 + l] = y); return; }
@@ -907,6 +917,7 @@ void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
             else if (i.d.size() > 1) { u64* d1 = D(1); LANES(d1[l] = !v[l]); }
             LANES(d[l] = v[l]); return; }
         case O_SELP: { const u64 *a = S(0), *c = S(1), *e = S(2); u64* d = D(0); if (t == B128) { LANES(bool x = e[l] & 1; d[l] = x ? a[l] : c[l]; d[32 + l] = x ? a[32 + l] : c[32 + l]); return; } LANES(d[l] = (e[l] & 1 ? a[l] : c[l]) & mk); return; }
+        case O_ISSPACE: { const u64* a = S(0); u64* d = D(0); u64 tag = i.sp == SHARED ? TAG_SHARED : i.sp == LOCAL ? TAG_LOCAL : i.sp == PARAM ? TAG_PARAM : 0; LANES(d[l] = (a[l] & TAG_MASK) == tag); return; }
         case O_CVTA_TO: { const u64* a = S(0); u64* d = D(0); if (i.sp == SHARED) LANES(if ((a[l] & TAG_MASK) != TAG_SHARED) bad(i, b, w, l, "not a shared address"); d[l] = a[l] & ~TAG_MASK); else if (i.sp == LOCAL) LANES(d[l] = a[l] & ~TAG_MASK); else LANES(d[l] = a[l]); return; }
         case O_CVTA_FROM: { const u64* a = S(0); u64* d = D(0); u64 tag = i.sp == SHARED ? TAG_SHARED : i.sp == LOCAL ? TAG_LOCAL : i.sp == PARAM ? TAG_PARAM : 0; LANES(d[l] = a[l] | tag); return; }
         case O_LDP: { for (size_t k = 0; k < i.d.size(); ++k) { u64 v = 0; if (i.off + (k + 1) * n > params.size()) fail("outside of the parameters: " + i.text); memcpy(&v, &params[i.off + k * n], std::min(8, n)); if (sg) v = u64(sx(v, n)) & mask_of(i.dw); u64* d = D(k); LANES(d[l] = v); } return; }
@@ -946,7 +957,6 @@ void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
             LANES(u64 at = a[l] + u64(i.off); if (i.sub == 0) { u64 k = S(0)[l] & 0x3FF; u64 v = k | k << 12 | 1ull << 53; memcpy(mem(i, b, w, l, SHARED, at, 8, true), &v, 8); } else if (i.sub == 1) arrive(i, b, w, l, at, 1, 0); else if (i.sub == 2) arrive(i, b, w, l, at, 1, i64(u32(S(0)[l]))); else if (i.sub == 3) arrive(i, b, w, l, at, 0, i64(u32(S(0)[l])));
                   else { land(i, b, w, u32(at)); u64 v; memcpy(&v, mem(i, b, w, l, SHARED, at, 8, false), 8); D(0)[l] = (v >> 63) != (S(0)[l] & 1); }); return; }
         // Prefetched lines of 128 bytes are counted in a buffer `prefetched NAME`, a byte for each, if the test has one.
-        case O_PREFETCH: { const u64* a = &w.r[size_t(i.extra[0]) * 32]; LANES(u64 at = a[l] + u64(i.off); for (auto& q : bufs) if (at >= q.at && at < q.at + q.size) for (auto& c : bufs) if (c.name == "prefetched " + q.name && (at - q.at) / 128 < c.size) ++*reinterpret_cast<std::atomic<u8>*>(c.at + (at - q.at) / 128)); return; }
         case O_DISCARD: { const u64 *a = &w.r[size_t(i.extra[0]) * 32], *c = S(0); LANES(u64 k = c[l]; for (u64 q = 0; q < k; q += 16) memset(mem(i, b, w, l, GLOBAL, a[l] + u64(i.off) + q, 16, true), 0xDB, 16)); return; }
         default: bad(i, b, w, __builtin_ctz(m), "not modelled");
     }
@@ -1029,6 +1039,7 @@ void Run::sync(Block& b, Warp& w, Ins& i, u32 m) {
 
 // ---------------------------------------------------------------- for Python
 static thread_local string g_error, g_text;
+static thread_local u64 g_hinted = 0;
 extern "C" {
 const char* px_error() { return g_error.c_str(); }
 void* px_open(const char* path) { try { return new Module(path); } catch (std::exception& e) { g_error = e.what(); return nullptr; } }
@@ -1053,10 +1064,11 @@ int px_run(void* m, const char* kernel, const int* grid, const int* block, const
         for (auto& [k, v] : M.vars) if (v.sp != SHARED && !v.init.empty()) r.bufs.push_back({u64(reinterpret_cast<uintptr_t>(v.init.data())), v.init.size(), v.sp == GLOBAL, k});
         struct Shadow { vector<u64*> all; ~Shadow() { for (auto* q : all) free(q); } } shadow;
         if (races) for (auto& q : r.bufs) if (q.writable) { q.wrote = static_cast<u64*>(calloc(q.size, 8)); q.read = static_cast<u64*>(calloc(q.size, 8)); shadow.all.push_back(q.wrote); shadow.all.push_back(q.read); }
-        r.go(); *out = r.done_ins; g_text.clear(); for (auto& s : r.notes) g_text += s + "\n";
+        r.go(); *out = r.done_ins; g_hinted = r.hinted; g_text.clear(); for (auto& s : r.notes) g_text += s + "\n";
         if (!r.error.empty()) { g_error = r.error; return 1; } return 0;
     } catch (std::exception& e) { g_error = e.what(); return 1; }
 }
+unsigned long long px_hinted() { return g_hinted; }
 const char* px_notes() { return g_text.c_str(); }
 // Which instructions ran: a character for each, and with `reset` a new count.
 const char* px_cover(void* m, const char* kernel, int reset) { auto& p = static_cast<Module*>(m)->program(kernel); g_text.clear(); for (auto& i : p.code) { g_text += i.hits.load() ? '1' : '0'; if (reset) i.hits = 0; } return g_text.c_str(); }
