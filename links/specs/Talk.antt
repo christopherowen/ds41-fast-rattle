@@ -1,0 +1,135 @@
+-- What a rank does with one socket, call by call: which bytes go out and come in, and how long it may wait.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.links.types use talk-Came as Came
+from Rattle.std.specs.System.Io use Exchange, bytes_read, bytes_written
+from Rattle.std.specs.System.Linux use request
+from RattleDenotation.Platform use SystemRequest
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## Time
+
+-- Seconds and nanoseconds, of eight bytes each.
+abbrev pub seconds_in : List ℕ → ℕ
+seconds_in raw = of_little_endian (take 8 raw)
+
+abbrev pub rest_in : List ℕ → ℕ
+rest_in raw = of_little_endian (take 8 (drop 8 raw))
+
+abbrev pub time_in : List ℕ → ℕ
+time_in raw = seconds_in raw * 1000000000 + rest_in raw
+
+abbrev pub moment : List ℕ → Option ℕ
+moment raw = cond (ltb (seconds_in raw) 8589934592 && ltb (rest_in raw) 1000000000) (some (time_in raw)) none
+
+-- ## Calls
+
+abbrev pub looks : SystemRequest
+looks = request "clock_gettime" [ 1 ] []
+
+-- `MSG_DONTWAIT` and `MSG_NOSIGNAL`.
+abbrev pub sends : (socket : ℕ) (bytes : List ℕ) → SystemRequest
+sends socket bytes = request "sendto" [ socket, length bytes, 0x4040, 0, 0 ] [ bytes ]
+
+-- `MSG_DONTWAIT`.
+abbrev pub takes : (socket size : ℕ) → SystemRequest
+takes socket size = request "recvfrom_no_address" [ socket, size, 0x40, 0 ] []
+
+abbrev pub waits : (entry span : List ℕ) → SystemRequest
+waits entry span = request "ppoll" [ 1, 1, 0 ] [ entry, span ]
+
+-- The calls that never wait.
+pub data IsQuick : SystemRequest → Type 0 where
+  looks_at_clock : IsQuick looks
+  sends_some : {socket : ℕ} {bytes : List ℕ} → IsQuick (sends socket bytes)
+  takes_some : {socket size : ℕ} → IsQuick (takes socket size)
+
+-- The clock shows a time, and the wait right after it isn't longer than what is left then.
+pub record IsWait (deadline : ℕ) (clock call : Exchange) : Type 0 where
+  pub looked : clock.request ≡ looks
+  pub succeeded : clock.result ≡ pos 0
+  pub now : ℕ
+  pub shows : moment (get_or clock.received 0 []) ≡ some now
+  pub entry : List ℕ
+  pub span : List ℕ
+  pub is_wait : call.request ≡ waits entry span
+  pub in_time : now + time_in span ≤ deadline
+
+-- The clock shows no time before the deadline.
+abbrev pub IsLate : (deadline : ℕ) → Exchange → Type 0
+IsLate deadline clock =
+    (clock.request ≡ looks)
+    × ((now : ℕ) → clock.result ≡ pos 0 → moment (get_or clock.received 0 []) ≡ some now → deadline ≤ now)
+
+-- What a call says of a connection that is over: nothing came or went, or an error other than `EAGAIN` and `EINTR`.
+abbrev pub is_lost : (result : ℤ) → Bool
+is_lost (pos zero) = true
+is_lost (pos (suc _)) = false
+is_lost (negsuc code) = not (eqb code 10 || eqb code 3)
+
+-- What the last call says.
+abbrev pub EndsLate : (deadline : ℕ) (now : List Exchange) → Type 0
+EndsLate deadline now = (earlier : List Exchange) × (clock : Exchange) × (earlier ++ [ clock ] ≡ now) × IsLate deadline clock
+
+abbrev pub EndsLost : (now : List Exchange) → Type 0
+EndsLost now = (earlier : List Exchange) × (call : Exchange) × (earlier ++ [ call ] ≡ now) × (is_lost call.result ≡ true)
+
+-- After `before`, all calls are quick, or a wait that is over at the deadline.
+pub data Timely (deadline : ℕ) (before : List Exchange) : (now : List Exchange) → Type 0 where
+  nothing_yet : Timely deadline before before
+  quick : {now : List Exchange} (call : Exchange)
+      → Timely deadline before now → IsQuick call.request → Timely deadline before (now ++ [ call ])
+  waited : {now : List Exchange} (clock call : Exchange)
+      → Timely deadline before (now ++ [ clock ]) → IsWait deadline clock call
+      → Timely deadline before ((now ++ [ clock ]) ++ [ call ])
+
+-- The same for calls that only concern one socket, with all bytes that went out over it, and all that came in.
+pub data Talk (socket deadline : ℕ) (before : List Exchange) : (went came : List ℕ) (now : List Exchange) → Type 0 where
+  silent : Talk socket deadline before [] [] before
+  looked : {went came : List ℕ} {now : List Exchange} (call : Exchange)
+      → Talk socket deadline before went came now → call.request ≡ looks
+      → Talk socket deadline before went came (now ++ [ call ])
+  rested : {went came : List ℕ} {now : List Exchange} (clock call : Exchange)
+      → Talk socket deadline before went came (now ++ [ clock ]) → IsWait deadline clock call
+      → Talk socket deadline before went came ((now ++ [ clock ]) ++ [ call ])
+  sent : {went came : List ℕ} {now : List Exchange} (call : Exchange) {bytes : List ℕ}
+      → Talk socket deadline before went came now → call.request ≡ sends socket bytes
+      → Talk socket deadline before (went ++ bytes_written call) came (now ++ [ call ])
+  took : {went came : List ℕ} {now : List Exchange} (call : Exchange) {size : ℕ}
+      → Talk socket deadline before went came now → call.request ≡ takes socket size
+      → Talk socket deadline before went (came ++ bytes_read call) (now ++ [ call ])
+
+-- One wait, or none if it is too late for that.
+pub data Waits (deadline : ℕ) (before : List Exchange) : (goes_on : Bool) (after : List Exchange) → Type 0 where
+  too_late : (clock : Exchange) → IsLate deadline clock → Waits deadline before false (before ++ [ clock ])
+  waits_once : (clock call : Exchange)
+      → clock.request ≡ looks → IsWait deadline clock call → Waits deadline before true ((before ++ [ clock ]) ++ [ call ])
+
+-- One look at the clock.
+abbrev pub Looks : (found : Option ℕ) (before after : List Exchange) → Type 0
+Looks found before after =
+    (call : Exchange) × (before ++ [ call ] ≡ after) × (call.request ≡ looks)
+    × ((now : ℕ) → found ≡ some now
+        → (call.result ≡ pos 0) × (moment (get_or call.received 0 []) ≡ some now))
+    × (found ≡ none → (now : ℕ) → call.result ≡ pos 0 → moment (get_or call.received 0 []) ≡ some now → ⊥)
+
+-- What came, as `take` gives it.
+abbrev pub bytes_of : Came → List ℕ
+bytes_of (Came.Bytes bytes) = bytes
+bytes_of _ = []
+
+abbrev pub IsSome : (most : ℕ) → Came → Type 0
+IsSome most (Came.Bytes bytes) = (0 < length bytes) × (length bytes ≤ most)
+IsSome _ _ = Unit {0}
+
+abbrev pub Ends : (deadline : ℕ) → Came → (now : List Exchange) → Type 0
+Ends deadline (Came.Bytes _) _ = Unit {0}
+Ends deadline Came.Late now = EndsLate deadline now
+Ends deadline Came.Gone now = EndsLost now

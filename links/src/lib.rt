@@ -1,0 +1,12 @@
+//! How the ranks are connected: `src/engine/04_net_helpers.cuh`, and the control sockets of
+//! `src/engine/06_cluster_mesh.cuh`.
+//!
+//! Each worker has one TCP connection, to rank 0. All sockets are non-blocking, and only `ppoll` waits.
+//! `specs/Talk.antt` says what a call may be, and that no wait goes on after its deadline.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod clock;
+pub mod frame;
+pub mod talk;

@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append-nil, append_assoc
+
+pub mod Calls
+pub mod Clock
+pub mod Frame
+pub mod Talk
+pub mod Words
+pub ruleset default_tactic = (auto, append-nil, append_assoc)

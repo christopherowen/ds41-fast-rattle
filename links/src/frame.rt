@@ -1,0 +1,118 @@
+//! A message between two ranks: how many words it has, which turn it is, what it is for, and then its words.
+
+ghost { from Rattle.links.specs.Frame use HeardAs, MissedBy, frame_bytes, framed, is_wanted };
+ghost { from Rattle.links.specs.Talk use Talk, Timely };
+ghost { from Rattle.std.specs.System.Io use Own };
+ghost { from native.List use length };
+ghost { from Rattle.wire.specs use AreWords, bytes };
+
+use crate::talk::{self, Came};
+use std::vec::Vec;
+use wire::words;
+
+/// The most words of a message, which are 64 MiB.
+pub const MOST: u32 = 16_777_216;
+/// The bytes before the message's own words.
+const HEAD: usize = 12;
+
+#[derive(Drop)]
+pub(crate) enum Heard {
+    Whole(Vec<u32>),
+    /// Nothing came until the first deadline.
+    Nothing,
+    /// Something else came, or only a part, or the other side is gone.
+    Broken,
+}
+
+/// What a message has to be like.
+#[derive(Clone, Copy)]
+pub(crate) struct Wanted {
+    pub(crate) turn: u32,
+    pub(crate) kind: u32,
+    pub(crate) fewest: u32,
+    pub(crate) most: u32,
+}
+
+#[total]
+fn frame(turn: u32, kind: u32, body: &[u32]) -> Vec<u32>
+    requires { length body.now ≤ 16777216 }
+    ensures { result ≡ framed turn kind body.now }
+{
+    let mut all = Vec::new();
+    all.push(body.len() as u32);
+    all.push(turn);
+    all.push(kind);
+    all.extend_from_copies(body);
+    all
+}
+
+/// The words of bytes that end with a word.
+#[total]
+pub(crate) fn whole_words(raw: &[u8]) -> Vec<u32>
+    requires { length raw.now % 4 ≡ 0 }
+    ensures same { bytes result ≡ raw.now }
+    ensures count { length result * 4 ≡ length raw.now }
+    ensures small { AreWords result }
+{
+    let mut found = Vec::new();
+    let mut rest = raw;
+    while let [a, b, c, d, later @ ..] = rest {
+        found.push(u32::from_le_bytes([*a, *b, *c, *d]));
+        rest = later;
+    }
+    found
+}
+
+/// Whether a message that begins with these three words is one that is wanted.
+#[total]
+fn is_wanted(wanted: &Wanted, head: &[u32]) -> bool
+    ensures { result ≡ is_wanted wanted.now head.now }
+{
+    let count = words::at(head, 0);
+    wanted.fewest <= count && count <= wanted.most
+        && words::at(head, 1) == wanted.turn && words::at(head, 2) == wanted.kind
+}
+
+/// Sends a message, or gives false. Then the start of it may have gone out.
+#[partial]
+#[never_panics]
+pub(crate) fn send(socket: u32, turn: u32, kind: u32, body: &[u32], deadline: u64) -> bool
+    requires { length body.now ≤ 16777216 }
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io {
+        (went left : List ℕ) × Talk socket deadline io.old went [] io.new × (went ++ left ≡ frame_bytes turn kind body.now)
+        × elim result [ true ↦ left ≡ [] | false ↦ MissedBy deadline io.new ]
+    }
+{
+    talk::send(socket, words::to_bytes(frame(turn, kind, body).as_slice()).as_slice(), deadline)
+}
+
+/// Takes the next message. Its start has to come until the deadline `first`, and all of it until `last`.
+#[partial]
+#[never_panics]
+pub(crate) fn take(socket: u32, wanted: &Wanted, first: u64, last: u64) -> Heard
+    requires { first ≤ last }
+    always io { Own (Timely last io.old) io.log }
+    ensures io { (came : List ℕ) × Talk socket last io.old [] came io.new × HeardAs wanted.now first last came io.new result }
+{
+    let mut head = match talk::take(socket, HEAD, first) {
+        Came::Bytes(bytes) => bytes,
+        Came::Late => return Heard::Nothing,
+        Came::Gone => return Heard::Broken,
+    };
+    talk::fill(socket, &mut head, HEAD, last);
+    if head.len() < HEAD {
+        return Heard::Broken;
+    }
+    let head = whole_words(head.as_slice());
+    if !is_wanted(wanted, head.as_slice()) {
+        return Heard::Broken;
+    }
+    let size = 4 * words::at(head.as_slice(), 0) as usize;
+    let mut body = Vec::new();
+    talk::fill(socket, &mut body, size, last);
+    if body.len() < size {
+        return Heard::Broken;
+    }
+    Heard::Whole(whole_words(body.as_slice()))
+}

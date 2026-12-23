@@ -1,0 +1,33 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.links.crate.given as given
+from Rattle.wire.specs use AreWords, bytes
+from Rattle.links.specs.Talk use Talk
+from native.List use length
+from std.List use List, [], ◌++◌
+from std.Path use ◌≡◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌≤◌
+
+abbrev pub talk-take {𝓁} : given.talk-take-given {𝓁, _}
+talk-take = record { loop-answer = λ now. Talk now.socket now.deadline now.io.old [] [] now.io.now; }
+
+abbrev pub talk-send {𝓁} : given.talk-send-given {𝓁, _}
+talk-send = record {
+  loop-rest = λ now.
+      (went : List ℕ) × Talk now.socket now.deadline now.io.old went [] now.io.now × (went ++ now.rest.now ≡ now.bytes.now);
+}
+
+abbrev pub talk-fill {𝓁} : given.talk-fill-given {𝓁, _}
+talk-fill = record {
+  loop-bytes = λ now.
+      (more : List ℕ) × Talk now.socket now.deadline now.io.old [] more now.io.now × (now.bytes.old ≡ now.args.bytes.old ++ more)
+      × (length now.bytes.old ≤ now.size);
+}
+
+abbrev pub frame-whole_words {𝓁} : given.frame-whole_words-given {𝓁, _}
+frame-whole_words = record {
+  loop-rest = λ now.
+      (bytes now.found ++ now.rest.now ≡ now.raw.now) × (length now.found * 4 + length now.rest.now ≡ length now.raw.now)
+      × (length now.rest.now % 4 ≡ 0) × AreWords now.found;
+  loop-rest-measure = λ now. length now.rest;
+}

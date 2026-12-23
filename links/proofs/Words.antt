@@ -1,0 +1,45 @@
+-- Words, their bytes, and that no two messages look alike.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.wire.specs use AreWords, bytes
+from native.List use length
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub bytes_append : (first second : List ℕ) → bytes (first ++ second) ≡ bytes first ++ bytes second
+bytes_append [] _ = refl
+bytes_append (word ∷ first) second =
+    ap (little_endian 4 word ++◌) (bytes_append first second) ∙ sym (append_assoc (little_endian 4 word) (bytes first) (bytes second))
+
+pub are_words_append : (first second : List ℕ) → AreWords first → AreWords second → AreWords (first ++ second)
+are_words_append [] _ _ those = those
+are_words_append (_ ∷ first) second (small, are) those = (small, are_words_append first second are those)
+
+same_word : (a b : ℕ) (rest others : List ℕ) → a < 2 ^ 32 → b < 2 ^ 32
+    → little_endian 4 a ++ rest ≡ little_endian 4 b ++ others → (a ≡ b) × (rest ≡ others)
+same_word a b rest others a_small b_small same =
+    let first : a % 256 ≡ b % 256 = grind in
+    let second : a / 256 % 256 ≡ b / 256 % 256 = grind in
+    let third : a / 256 / 256 % 256 ≡ b / 256 / 256 % 256 = grind in
+    let fourth : a / 256 / 256 / 256 % 256 ≡ b / 256 / 256 / 256 % 256 = grind in
+    let last : rest ≡ others = grind in
+    (omega only (first, second, third, fourth, a_small, b_small), last)
+
+-- Bytes that begin with as many words begin with the same ones.
+pub same_words : (words others : List ℕ) (rest after : List ℕ) → AreWords words → AreWords others
+    → length words ≡ length others → bytes words ++ rest ≡ bytes others ++ after
+    → (words ≡ others) × (rest ≡ after)
+same_words [] [] _ _ _ _ _ same = (refl, same)
+same_words [] (_ ∷ others) _ _ _ _ long _ = absurd (omega only long)
+same_words (_ ∷ words) [] _ _ _ _ long _ = absurd (omega only long)
+same_words (word ∷ words) (other ∷ others) rest after (small, are) (small_too, are_too) long same =
+    let (is, left) = same_word word other (bytes words ++ rest) (bytes others ++ after) small small_too
+      (sym (append_assoc (little_endian 4 word) (bytes words) rest) ∙ same
+        ∙ append_assoc (little_endian 4 other) (bytes others) after) in
+    let (are_same, rest_is) = same_words words others rest after are are_too (omega only long) left in
+    (ap (◌∷ words) is ∙ ap (other ∷◌) are_same, rest_is)
+
+pub length_bytes : (words : List ℕ) → length (bytes words) ≡ 4 * length words
+length_bytes [] = refl
+length_bytes (word ∷ words) = grind (length_bytes words)

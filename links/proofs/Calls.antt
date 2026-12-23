@@ -1,0 +1,153 @@
+-- Logs of calls, put together.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.links.specs.Talk use
+    EndsLate, EndsLost, IsQuick, IsWait, Talk, Timely, Waits, bytes_of, is_lost, looks, looks_at_clock, nothing_yet, quick, rested, sends,
+    sends_some, silent, sent, takes, takes_some, took, too_late, waited, waits_once
+use Rattle.links.specs.Talk as talks
+from Rattle.links.types use talk-Came as Came
+from Rattle.std.specs.System.Io use Exchange, bytes_read, bytes_written, count_of
+from Rattle.std.specs.System.Linux use Appends
+from RattleDenotation.Platform use SystemRequest
+from RattleIntegers.Integer use neg_ℤ, negsuc, pos, positive_part, ℤ, ◌<ℤ◌, ◌≤ℤ◌
+from native.List use get_or, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {before : List Exchange} where
+  wait_later : {deadline later : ℕ} {clock call : Exchange}
+      → deadline ≤ later → IsWait deadline clock call → IsWait later clock call
+  wait_later more it = record {
+    looked = it.looked;
+    succeeded = it.succeeded;
+    now = it.now;
+    shows = it.shows;
+    entry = it.entry;
+    span = it.span;
+    is_wait = it.is_wait;
+    in_time = omega only (more, it.in_time);
+  }
+
+  pub timely_later : {deadline later : ℕ} {now : List Exchange}
+      → deadline ≤ later → Timely deadline before now → Timely later before now
+  timely_later _ nothing_yet = nothing_yet
+  timely_later more (quick call earlier is) = quick call (timely_later more earlier) is
+  timely_later more (waited clock call earlier is) = waited clock call (timely_later more earlier) (wait_later more is)
+
+  pub timely_then : {deadline : ℕ} {middle now : List Exchange}
+      → Timely deadline before middle → Timely deadline middle now → Timely deadline before now
+  timely_then first nothing_yet = first
+  timely_then first (quick call rest is) = quick call (timely_then first rest) is
+  timely_then first (waited clock call rest is) = waited clock call (timely_then first rest) is
+
+  pub timely : {socket deadline : ℕ} {went came : List ℕ} {now : List Exchange}
+      → Talk socket deadline before went came now → Timely deadline before now
+  timely silent = nothing_yet
+  timely (talks.looked call earlier is) = quick call (timely earlier) (subst IsQuick (sym is) looks_at_clock)
+  timely (rested clock call earlier is) = waited clock call (timely earlier) is
+  timely (sent call earlier is) = quick call (timely earlier) (subst IsQuick (sym is) sends_some)
+  timely (took call earlier is) = quick call (timely earlier) (subst IsQuick (sym is) takes_some)
+
+  pub talk_later : {socket deadline later : ℕ} {went came : List ℕ} {now : List Exchange}
+      → deadline ≤ later → Talk socket deadline before went came now → Talk socket later before went came now
+  talk_later _ silent = silent
+  talk_later more (talks.looked call earlier is) = talks.looked call (talk_later more earlier) is
+  talk_later more (rested clock call earlier is) = rested clock call (talk_later more earlier) (wait_later more is)
+  talk_later more (sent call earlier is) = sent call (talk_later more earlier) is
+  talk_later more (took call earlier is) = took call (talk_later more earlier) is
+
+  -- One more call.
+  pub one_more : {deadline : ℕ} {now after : List Exchange} {asked : SystemRequest}
+      → Timely deadline before now → IsQuick asked → Appends asked now after → Timely deadline before after
+  one_more {deadline} earlier is made =
+      subst (Timely deadline before) made.is_next (quick made.call earlier (subst IsQuick (sym made.is_call.0) is))
+
+  -- Received bytes only.
+  pub talk_heard : {socket deadline : ℕ} {came more : List ℕ} {middle now : List Exchange}
+      → Talk socket deadline before [] came middle → Talk socket deadline middle [] more now
+      → Talk socket deadline before [] (came ++ more) now
+  talk_heard first rest = talk_then first rest
+    where
+      talk_then : {socket deadline : ℕ} {went came : List ℕ} {middle now : List Exchange} {sent_too came_too : List ℕ}
+          → Talk socket deadline before went came middle → Talk socket deadline middle sent_too came_too now
+          → Talk socket deadline before (went ++ sent_too) (came ++ came_too) now
+      talk_then {socket} {deadline} {went} {came} {now} first silent =
+          subst (λ those. Talk socket deadline before those (came ++ []) now) (sym (append-nil went))
+            (subst (λ those. Talk socket deadline before went those now) (sym (append-nil came)) first)
+      talk_then first (talks.looked call rest is) = talks.looked call (talk_then first rest) is
+      talk_then first (rested clock call rest is) = rested clock call (talk_then first rest) is
+      talk_then {socket} {deadline} {went} {came} {now = now} {came_too = all} first (sent {went = went_too} call rest is) =
+          subst (λ those. Talk socket deadline before those (came ++ all) now)
+            (append_assoc went went_too (bytes_written call)) (sent call (talk_then first rest) is)
+      talk_then {socket} {deadline} {went} {came} {now = now} {sent_too = all} first (took {came = came_too} call rest is) =
+          subst (λ those. Talk socket deadline before (went ++ all) those now)
+            (append_assoc came came_too (bytes_read call)) (took call (talk_then first rest) is)
+
+  pub talk_waits : {socket deadline : ℕ} {went came : List ℕ} {goes_on : Bool} {now after : List Exchange}
+      → Talk socket deadline before went came now → Waits deadline now goes_on after
+      → Talk socket deadline before went came after
+  talk_waits earlier (too_late clock late) = talks.looked clock earlier late.0
+  talk_waits earlier (waits_once clock call is wait) = rested clock call (talks.looked clock earlier is) wait
+
+  pub waits_timely : {deadline : ℕ} {goes_on : Bool} {after : List Exchange}
+      → Waits deadline before goes_on after → Timely deadline before after
+  waits_timely it = timely (talk_waits {socket = 0} silent it)
+
+  pub ends_late : {deadline : ℕ} {goes_on : Bool} {after : List Exchange}
+      → Waits deadline before goes_on after → goes_on ≡ false → EndsLate deadline after
+  ends_late (too_late clock late) _ = (before, clock, refl, late)
+  ends_late (waits_once _ _ _ _) same = absurd (grind only same)
+
+  pub talk_takes : {socket deadline size : ℕ} {came : List ℕ} {now after : List Exchange}
+      → Talk socket deadline before [] came now → (made : Appends (takes socket size) now after)
+      → Talk socket deadline before [] (came ++ bytes_read made.call) after
+  talk_takes {socket} {deadline} {came} earlier made =
+      subst (Talk socket deadline before [] (came ++ bytes_read made.call)) made.is_next
+        (took made.call earlier made.is_call.0)
+
+  pub talk_sends : {socket deadline : ℕ} {went bytes : List ℕ} {now after : List Exchange}
+      → Talk socket deadline before went [] now → (made : Appends (sends socket bytes) now after)
+      → Talk socket deadline before (went ++ take (count_of made.call) bytes) [] after
+  talk_sends {socket} {deadline} {went} {after} earlier made =
+      let sent_is = ap (λ asked. get_or asked.sent 0 []) made.is_call.0 in
+      subst (λ those. Talk socket deadline before (went ++ take (count_of made.call) those) [] after) sent_is
+        (subst (Talk socket deadline before (went ++ bytes_written made.call) []) made.is_next
+          (sent made.call earlier made.is_call.0))
+
+pub bytes_came : {socket deadline : ℕ} {before now : List Exchange} {came : Came} {bytes : List ℕ}
+    → came ≡ Came.Bytes bytes → Talk socket deadline before [] (bytes_of came) now
+    → Talk socket deadline before [] bytes now
+bytes_came {socket} {deadline} {before} {now} is =
+    subst (λ those. Talk socket deadline before [] (bytes_of those) now) is
+
+-- ## What a call's result says
+
+pub no_count : (result : ℤ) → result ≤ℤ pos 0 → elim result as (λ _. ℕ) [ pos count ↦ count | _ ↦ 0 ] ≡ 0
+no_count (pos zero) _ = refl
+no_count (pos (suc _)) small = absurd omega
+no_count (negsuc _) _ = refl
+
+pub some_count : (result : ℤ) → pos 0 <ℤ result
+    → elim result as (λ _. ℕ) [ pos count ↦ count | _ ↦ 0 ] ≡ positive_part result
+some_count (pos _) _ = refl
+some_count (negsuc _) large = absurd omega
+
+pub count_above : (result : ℤ) → pos 0 <ℤ result → 0 < positive_part result
+count_above (pos _) large = omega
+count_above (negsuc _) large = absurd omega
+
+pub is_over : (result : ℤ) → result ≤ℤ pos 0 → ¬ (result ≡ neg_ℤ (pos 11)) → ¬ (result ≡ neg_ℤ (pos 4))
+    → is_lost result ≡ true
+is_over (pos zero) _ _ _ = refl
+is_over (pos (suc _)) small _ _ = absurd omega
+is_over (negsuc code) _ not_again not_interrupted = other code not_again not_interrupted
+  where
+    other : (code : ℕ) → ¬ (negsuc code ≡ negsuc 10) → ¬ (negsuc code ≡ negsuc 3) → is_lost (negsuc code) ≡ true
+    other code first second = grind
+
+pub ends_lost : {asked : SystemRequest} {now after : List Exchange} {result : ℤ}
+    → (made : Appends asked now after) → result ≡ made.call.result
+    → result ≤ℤ pos 0 → ¬ (result ≡ neg_ℤ (pos 11)) → ¬ (result ≡ neg_ℤ (pos 4)) → EndsLost after
+ends_lost {now} {result} made same small not_again not_interrupted =
+    (now, made.call, made.is_next, subst (λ it. is_lost it ≡ true) same (is_over result small not_again not_interrupted))

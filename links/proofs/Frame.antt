@@ -1,0 +1,183 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Frame {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.links.crate.proofs.Calls use bytes_came, talk_heard, talk_later, timely, timely_later, timely_then
+from Rattle.links.crate.proofs.Words use are_words_append, bytes_append, same_words
+use Rattle.links.crate.needs {𝓁} as goal
+from Rattle.links.specs.Frame use HeardAs, IsStrange, IsWanted, MissedBy, frame_bytes, framed, is_wanted
+from Rattle.links.specs.Talk use Ends, EndsLate, EndsLost, Talk, bytes_of
+from Rattle.links.types use frame-Wanted as Wanted, talk-Came as Came
+from Rattle.std.specs.System.Io use Exchange
+from Rattle.wire.specs use AreWords, bytes
+from RattleGenerated.Prelude use leb
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.Bool use eqb
+from native.List use get_or, length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub frame-whole_words-loop-rest-preserved : goal.frame-whole_words-loop-rest-preserved-goal
+frame-whole_words-loop-rest-preserved it =
+    let (so_far, lengths, multiple, are) = it.loop-rest.invariant in
+    let later = it.middle-later.result.now in
+    let word = it.from_le_bytes.result in
+    let split : it.loop-rest.rest.now ≡
+        it.element-rest.value ∷ it.element-rest-2.value ∷ it.element-rest-3.value ∷ it.element-rest-4.value ∷ later =
+      cc only (it.element-rest.starts, it.element-rest-2.starts, it.element-rest-3.starts,
+        it.element-rest-4.starts, it.middle-later.ensures.rest) in
+    let pushed = it.push.ensures.value in
+    let longer = ap length pushed ∙ length-append it.loop-rest.found [ word ] in
+    let same : bytes it.borrow-push.new ++ later ≡ it.args.raw.now =
+      ap (λ those. bytes those ++ later) pushed ∙ ap (◌++ later) (bytes_append it.loop-rest.found [ word ])
+        ∙ append_assoc (bytes it.loop-rest.found) (little_endian 4 word) later
+        ∙ ap (λ those. bytes it.loop-rest.found ++ (those ++ later)) it.from_le_bytes.ensures.value.1
+        ∙ ap (bytes it.loop-rest.found ++◌) (sym split) ∙ so_far in
+    (same, omega only (longer, ap length split, lengths), omega only (ap length split, multiple),
+      subst AreWords (sym pushed) (are_words_append it.loop-rest.found [ word ] are (it.from_le_bytes.range, tt)))
+
+-- ## `take`
+
+pub frame-take-take-always : goal.frame-take-take-always-goal
+frame-take-take-always it = own_steps λ _. timely_later it.requires.plain
+
+pub frame-take-returns-in-Late : goal.frame-take-returns-in-Late-goal
+frame-take-returns-in-Late it =
+    let (talk, ends) = it.take.ensures.io in
+    record {
+      plain = tt;
+      io = ([], talk_later it.requires.plain (subst (λ came. Talk it.args.socket it.args.first it.io.old [] (bytes_of came) it.take.io) it.in-Late.is talk),
+          (refl, subst (λ came. Ends it.args.first came it.take.io) it.in-Late.is ends));
+    }
+
+pub frame-take-returns-in-Gone : goal.frame-take-returns-in-Gone-goal
+frame-take-returns-in-Gone it =
+    let (talk, ends) = it.take.ensures.io in
+    record {
+      plain = tt;
+      io = ([], talk_later it.requires.plain (subst (λ came. Talk it.args.socket it.args.first it.io.old [] (bytes_of came) it.take.io) it.in-Gone.is talk),
+          inl (inr (subst (λ came. Ends it.args.first came it.take.io) it.in-Gone.is ends)));
+    }
+
+pub frame-take-fill-always : goal.frame-take-fill-always-goal
+frame-take-fill-always it =
+    own_steps λ _. timely_then (timely_later it.requires.plain (timely it.take.ensures.io.0))
+
+-- What came so far, when the first part has all that there is.
+begun : {socket first last : ℕ} {before middle now : List Exchange} {came : Came} {bytes more all : List ℕ}
+    → first ≤ last → came ≡ Came.Bytes bytes
+    → Talk socket first before [] (bytes_of came) middle → Talk socket last middle [] more now → all ≡ bytes ++ more
+    → Talk socket last before [] all now
+begun {socket} {last} {before} {now} less is start rest all_is =
+    subst (λ those. Talk socket last before [] those now) (sym all_is)
+      (talk_heard (talk_later less (bytes_came is start)) rest)
+
+too_few : {size : ℕ} {deadline : ℕ} {now : List Exchange} {list : List ℕ}
+    → (length list ≡ size) ⊎ (EndsLate deadline now ⊎ EndsLost now) → length list < size → MissedBy deadline now
+too_few (inl is) few = absurd (omega only (is, few))
+too_few (inr missed) _ = missed
+
+pub frame-take-returns-then-len-lt12 : goal.frame-take-returns-then-len-lt12-goal
+frame-take-returns-then-len-lt12 it =
+    let (more, talk, all, ends) = it.fill.ensures.io in
+    record {
+      plain = tt;
+      io = (it.borrow-fill.new, begun it.requires.plain it.in-Bytes.is it.take.ensures.io.0 talk all,
+          inl (too_few ends (omega only (it.len.ensures.value, it.if-len-lt12.is))));
+    }
+
+three : (list : List ℕ) → length list * 4 ≡ 12 → (a b c : ℕ) × (list ≡ [ a, b, c ])
+three [ a, b, c ] _ = (a, b, c, refl)
+three [] long = absurd (omega only long)
+three [ _ ] long = absurd (omega only long)
+three [ _, _ ] long = absurd (omega only long)
+three (_ ∷ _ ∷ _ ∷ _ ∷ _) long = absurd (omega only long)
+
+pub strange : (wanted : Wanted) (head : List ℕ) → length head * 4 ≡ 12 → AreWords head
+    → wanted.most < 2 ^ 32 → wanted.turn < 2 ^ 32 → wanted.kind < 2 ^ 32
+    → is_wanted wanted head ≡ false → IsStrange wanted (bytes head)
+strange wanted head long are most_small turn_small kind_small is_not body rest (fewest, most) same =
+    let (a, b, c, is) = three head long in
+    let (a_small, (b_small, (c_small, _))) = subst AreWords is are in
+    let (are_same, _) = same_words [ a, b, c ] [ length body, wanted.turn, wanted.kind ] rest (bytes body)
+      (a_small, (b_small, (c_small, tt))) (omega only (most, most_small), (turn_small, (kind_small, tt))) refl
+      (ap (λ those. bytes those ++ rest) (sym is) ∙ same) in
+    let wanted_too : is_wanted wanted head ≡ true =
+      ap (is_wanted wanted) (is ∙ are_same) ∙ fits (length body) wanted fewest most in
+    grind only (is_not, wanted_too)
+  where
+    fits : (count : ℕ) (wanted : Wanted) → wanted.fewest ≤ count → count ≤ wanted.most
+        → is_wanted wanted [ count, wanted.turn, wanted.kind ] ≡ true
+    fits count wanted fewest most = grind
+
+pub frame-take-returns-then-not-is_wanted : goal.frame-take-returns-then-not-is_wanted-goal
+frame-take-returns-then-not-is_wanted it =
+    let (more, talk, all, _) = it.fill.ensures.io in
+    let head = it.whole_words-head.result in
+    let head_is : bytes head ≡ it.borrow-fill.new = it.whole_words-head.ensures.same ∙ it.as_slice.ensures.value in
+    let twelve : length head * 4 ≡ 12 =
+      omega only (it.whole_words-head.ensures.count, ap length it.as_slice.ensures.value, it.len.ensures.value, it.if-len-lt12.is,
+        it.fill.ensures.plain.at_most) in
+    let wanted_is : is_wanted it.args.wanted.now head ≡ it.is_wanted.result =
+      ap (is_wanted it.args.wanted.now) (sym it.as_slice-2.ensures.value) ∙ sym it.is_wanted.ensures.value in
+    record {
+      plain = tt;
+      io = (it.borrow-fill.new, begun it.requires.plain it.in-Bytes.is it.take.ensures.io.0 talk all,
+          inr (subst (IsStrange it.args.wanted.now) head_is
+            (strange it.args.wanted.now head twelve it.whole_words-head.ensures.small
+              it.ranges.wanted-most it.ranges.wanted-turn it.ranges.wanted-kind (wanted_is ∙ it.if-not-is_wanted.is))));
+    }
+
+pub frame-take-fill-2-always : goal.frame-take-fill-2-always-goal
+frame-take-fill-2-always it =
+    let (more, talk, all, _) = it.fill.ensures.io in
+    own_steps λ _. timely_then (timely (begun it.requires.plain it.in-Bytes.is it.take.ensures.io.0 talk all))
+
+pub frame-take-returns-then-len-size : goal.frame-take-returns-then-len-size-goal
+frame-take-returns-then-len-size it =
+    let (more, talk, all, _) = it.fill.ensures.io in
+    let (rest, body_talk, body_all, ends) = it.fill-2.ensures.io in
+    let so_far = begun it.requires.plain it.in-Bytes.is it.take.ensures.io.0 talk all in
+    record {
+      plain = tt;
+      io = (it.borrow-fill.new ++ rest, talk_heard so_far body_talk,
+          inl (too_few ends (omega only (it.len-2.ensures.value, it.if-len-size.is))));
+    }
+
+is_right : (wanted : Wanted) (head : List ℕ) → is_wanted wanted head ≡ true
+    → (wanted.fewest ≤ get_or head 0 0) × (get_or head 0 0 ≤ wanted.most) × (get_or head 1 0 ≡ wanted.turn)
+      × (get_or head 2 0 ≡ wanted.kind)
+is_right wanted head is = (grind, grind, grind, grind)
+
+pub frame-take-returns : goal.frame-take-returns-goal
+frame-take-returns it =
+    let (more, talk, all, _) = it.fill.ensures.io in
+    let (rest, body_talk, body_all, _) = it.fill-2.ensures.io in
+    let so_far = begun it.requires.plain it.in-Bytes.is it.take.ensures.io.0 talk all in
+    let wanted = it.args.wanted.now in
+    let body = it.whole_words.result in
+    let head = it.whole_words-head.result in
+    let head_is : bytes head ≡ it.borrow-fill.new = it.whole_words-head.ensures.same ∙ it.as_slice.ensures.value in
+    let (below, above, turn_is, kind_is) = is_right wanted head
+      (ap (is_wanted wanted) (sym it.as_slice-2.ensures.value) ∙ sym it.is_wanted.ensures.value ∙ it.if-not-is_wanted.is) in
+    let count : length body ≡ get_or head 0 0 =
+      omega only (it.whole_words.ensures.count, ap length it.as_slice-4.ensures.value, it.len-2.ensures.value, it.if-len-size.is,
+        it.fill-2.ensures.plain.at_most, it.size.is, it.at.ensures.value, ap (λ those. get_or those 0 0) it.as_slice-3.ensures.value) in
+    let words_are : head ≡ [ length body, wanted.turn, wanted.kind ] =
+      let (a, b, c, is) = three head
+        (omega only (it.whole_words-head.ensures.count, ap length it.as_slice.ensures.value, it.len.ensures.value, it.if-len-lt12.is,
+          it.fill.ensures.plain.at_most)) in
+      let first : a ≡ length body = ap (λ those. get_or those 0 0) (sym is) ∙ sym count in
+      let second : b ≡ wanted.turn = ap (λ those. get_or those 1 0) (sym is) ∙ turn_is in
+      let third : c ≡ wanted.kind = ap (λ those. get_or those 2 0) (sym is) ∙ kind_is in
+      is ∙ ap (◌∷ [ b, c ]) first ∙ ap (λ it. [ length body, it, c ]) second ∙ ap (λ it. [ length body, wanted.turn, it ]) third in
+    let rest_is : rest ≡ bytes body =
+      sym (it.whole_words.ensures.same ∙ it.as_slice-4.ensures.value ∙ body_all ∙ ap (◌++ rest) it.new-body.ensures.value) in
+    record {
+      plain = tt;
+      io = (it.borrow-fill.new ++ rest, talk_heard so_far body_talk,
+          ((omega only (count, below), omega only (count, above)),
+            ap (◌++ rest) (sym head_is ∙ ap bytes words_are) ∙ ap (bytes [ length body, wanted.turn, wanted.kind ] ++◌) rest_is));
+    }
