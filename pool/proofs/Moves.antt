@@ -2,13 +2,16 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Moves {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌<◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌
 use Rattle.pool.crate.needs {𝓁} as goal
 from Rattle.pool.crate.proofs.Counts use adds, after_less, drops, split_last, was_held
 from Rattle.pool.crate.proofs.Steps {𝓁} use is_there
+from Rattle.pool.crate.proofs.Free use frees-last
 from Rattle.pool.specs use Accounts, uses, without_last
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
 from native.List use
-    get_elem?, get_elem?-eq-get_or, get_or, get_or-set_same, length, set, set-get_or, set-set, take
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-set_same, length, length-append, set, set-get_or, set-set, take
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use some
@@ -146,3 +149,30 @@ impl-Pool-drop_page-returns-clause-drops it =
       it.pop.ensures.rest ∙ ap without_last was in
     cc only (ap (λ those. those.tables) it.end-self, it.deref_mut.ensures.after, it.end-value,
       it.deref_mut.ensures.before, kept)
+
+pub impl-Pool-drop_page-returns-clause-frees : goal.impl-Pool-drop_page-returns-clause-frees-goal
+impl-Pool-drop_page-returns-clause-frees it =
+    let old = it.args.self.old in
+    let accounts = it.ranges.self-invariant.accounts in
+    let was = read [] it.requires.here it.deref_mut.ensures.before it.element-value.is in
+    let free = ap (λ those. length those.free) it.end-self in
+    elim it.after-match-pop.branch [
+      | inl way ↦
+          let page = way.in-Some.field-0 in
+          let is_last = last_of was (sym it.pop.ensures.last ∙ way.in-Some.is) it.pop.ensures.rest in
+          let held = was_held page it.args.table it.requires.here accounts is_last in
+          let left : way.left.result ≡ uses page old.tables - 1 =
+            omega only (way.left.is, read 0 held.0 way.deref.ensures.value way.element-value-2.is, accounts.held page) in
+          let some_use : 0 < uses page old.tables = omega only (held.1, accounts.held page) in
+          elim way.if-left-eq0.branch [
+            | inl none ↦
+                let more : 1 ≡ cond (eqb (uses page old.tables) 1) 1 0 = grind only (left, some_use, none.if-left-eq0.is) in
+                omega only (free, ap length way.self-free-is, ap length none.self-free-is, ap length none.push.ensures.value,
+                  length-append old.free [ page ], frees-last {tables = old.tables} is_last more)
+            | inr shared ↦
+                let more : 0 ≡ cond (eqb (uses page old.tables) 1) 1 0 = grind only (left, some_use, shared.if-left-eq0.is) in
+                omega only (free, ap length way.self-free-is, ap length shared.self-free-is,
+                  frees-last {tables = old.tables} is_last more)
+          ]
+      | inr way ↦ absurd (omega only (it.requires.some_page, ap length was, it.pop.ensures.some way.in-None.is))
+    ]

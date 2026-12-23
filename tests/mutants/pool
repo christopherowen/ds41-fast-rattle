@@ -1,7 +1,3 @@
-        if has >= pages {
-=>
-        if has > pages {
-----
         if self.free.len() < left {
 =>
         if self.free.len() + 1 < left {
@@ -147,3 +143,29 @@ self.pool.fork(to, from, whole, held)
             self.advance_table(4 * slot + source, entries_of(tokens, source));
 =>
             self.advance_table(4 * slot + source, entries_of(tokens, 3));
+----
+            if self.pool.holders(row[at]) != 1 {
+=>
+            if self.pool.holders(row[at]) > 2 {
+----
+        let mut at = first;
+=>
+        let mut at = 0;
+----
+            if self.table_shared_from(4 * slot + source, (entries_of(tokens, source) / 64) as usize) {
+=>
+            if self.table_shared_from(4 * slot + source, pages_for(entries_of(tokens, source))) {
+----
+            if !self.reserve_table(4 * slot + source, entries_of(tokens, source)) {
+=>
+            if self.free_pages() < 8 || !self.reserve_table(4 * slot + source, entries_of(tokens, source)) {
+----
+        self.pool.grow(table, pages_for(entries))
+=>
+        self.pool.grow(table, pages_for(entries) + 1)
+----
+            Own::Full => {
+                self.pool.shrink(table, (entries / 64) as usize);
+=>
+            Own::Full => {
+                self.pool.shrink(table, 0);

@@ -3,6 +3,10 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Alone
 pub mod Counts
 pub mod Four
+pub mod Shared
+pub mod Takes
+pub mod Free
+pub mod Held
 pub mod Keeps
 pub mod Moves
 pub mod FourSlots

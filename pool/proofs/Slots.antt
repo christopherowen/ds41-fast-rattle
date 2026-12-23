@@ -47,7 +47,7 @@ slots-impl-Slots-cut_table-invariant_of-self it =
       cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
     record { kept = subst (Kept it.borrow-shrink.new.tables) (sym is_new)
       (kept-whole it.ranges.self-invariant.kept it.requires.here it.requires.fewer
-        (omega only (it.pages_for.ensures.value, it.if-entries-eq0.is)) it.shrink.ensures.value) }
+        (omega only (it.pages_for.ensures.value, it.if-entries-eq0.is)) it.shrink.ensures.shrinks) }
 
 pub slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-adds :
     goal.slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-adds-goal
@@ -63,19 +63,8 @@ slots-impl-Slots-cut_table-returns-clause-adds it = elim it.match-own_last.branc
   | inr way ↦ (_, way.push.ensures.value)
 ]
 
-pub slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-cut :
-    goal.slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-cut-goal
-slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-cut it =
-    let old = it.args.self.old in
-    let keep = λ (n : ℕ). set old.pool.tables it.args.table (take n (get_or old.pool.tables it.args.table [])) in
-    let is_new : it.borrow-deref_mut.new ≡ set old.entries it.args.table it.args.entries =
-      cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
-    cut-none (omega only (it.requires.here, it.ranges.self-invariant.kept.same_size))
-      (ap (λ those. those.pool.tables) it.end-self ∙ it.shrink.ensures.value ∙ ap keep it.pages_for.ensures.value)
-      (ap (λ those. those.entries) it.end-self ∙ is_new)
-
 -- The table has all the pages that a cut keeps.
-stays : {tables middle : List (List ℕ)} {entries : List ℕ} {at count keep : ℕ} → Kept tables entries
+pub stays : {tables middle : List (List ℕ)} {entries : List ℕ} {at count keep : ℕ} → Kept tables entries
     → at < length entries → count ≤ get_or entries at 0 → keep ≡ pages count
     → middle ≡ set tables at (take keep (get_or tables at []))
     → (at < length tables) × (length (take (pages count) (get_or tables at [])) ≡ pages count)
@@ -90,11 +79,24 @@ stays {tables} {middle} {at} {count} kept inside fewer is_keep is_middle =
     (here, size, is,
       ap (λ those. length (get_or those at [])) is ∙ ap length (get_or-set_same tables at _ [] here) ∙ size)
 
+pub slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-cut :
+    goal.slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-cut-goal
+slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-cut it =
+    let old = it.args.self.old in
+    let keep = λ (n : ℕ). set old.pool.tables it.args.table (take n (get_or old.pool.tables it.args.table [])) in
+    let is_new : it.borrow-deref_mut.new ≡ set old.entries it.args.table it.args.entries =
+      cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
+    let (here, size, _, _) = stays it.ranges.self-invariant.kept it.requires.here it.requires.fewer
+      it.pages_for.ensures.value it.shrink.ensures.shrinks in
+    cut-none here size
+      (ap (λ those. those.pool.tables) it.end-self ∙ it.shrink.ensures.shrinks ∙ ap keep it.pages_for.ensures.value)
+      (ap (λ those. those.entries) it.end-self ∙ is_new)
+
 pub slots-impl-Slots-cut_table-own_last-requires-clause-some_page :
     goal.slots-impl-Slots-cut_table-own_last-requires-clause-some_page-goal
 slots-impl-Slots-cut_table-own_last-requires-clause-some_page it =
     let (_, _, _, size) = stays it.ranges.self-invariant.kept it.requires.here it.requires.fewer
-      it.pages_for.ensures.value it.shrink.ensures.value in
+      it.pages_for.ensures.value it.shrink.ensures.shrinks in
     omega only (size, it.if-entries-eq0.is)
 
 pub slots-impl-Slots-cut_table-invariant_of-self-in-Full :
@@ -103,30 +105,28 @@ slots-impl-Slots-cut_table-invariant_of-self-in-Full it =
     let old = it.args.self.old in
     let kept = it.ranges.self-invariant.kept in
     let (here, _, is_middle, _) = stays kept it.requires.here it.requires.fewer
-      it.pages_for.ensures.value it.shrink.ensures.value in
-    let same : it.borrow-own_last.new.tables ≡ it.borrow-shrink.new.tables =
-      subst (λ own. Owned own it.args.table it.borrow-shrink.new.tables it.borrow-own_last.new.tables) it.in-Full.is
-        it.own_last.ensures.value in
+      it.pages_for.ensures.value it.shrink.ensures.shrinks in
+    let (same, _) = subst (λ own. Owned own it.args.table it.borrow-shrink.new.tables it.borrow-own_last.new.tables)
+      it.in-Full.is it.own_last.ensures.owns in
     let is_new : it.borrow-deref_mut-in-Full.new ≡ set old.entries it.args.table (it.args.entries / 64 * 64) =
       cc only (it.deref_mut-in-Full.ensures.after, it.end-value, it.deref_mut-in-Full.ensures.before) in
     record { kept = subst (Kept it.borrow-shrink-in-Full.new.tables) (sym is_new)
       (kept-whole {keep = it.args.entries / 64} kept it.requires.here (omega only it.requires.fewer) refl
-        (cut-again here (omega only) (same ∙ is_middle) it.shrink-in-Full.ensures.value)) }
+        (cut-again here (omega only) (same ∙ is_middle) it.shrink-in-Full.ensures.shrinks)) }
 
 pub slots-impl-Slots-cut_table-returns-in-Full-clause-cut :
     goal.slots-impl-Slots-cut_table-returns-in-Full-clause-cut-goal
 slots-impl-Slots-cut_table-returns-in-Full-clause-cut it =
     let old = it.args.self.old in
-    let (here, _, is_middle, _) = stays it.ranges.self-invariant.kept it.requires.here it.requires.fewer
-      it.pages_for.ensures.value it.shrink.ensures.value in
-    let same : it.borrow-own_last.new.tables ≡ it.borrow-shrink.new.tables =
-      subst (λ own. Owned own it.args.table it.borrow-shrink.new.tables it.borrow-own_last.new.tables) it.in-Full.is
-        it.own_last.ensures.value in
+    let (here, size, is_middle, _) = stays it.ranges.self-invariant.kept it.requires.here it.requires.fewer
+      it.pages_for.ensures.value it.shrink.ensures.shrinks in
+    let (same, _) = subst (λ own. Owned own it.args.table it.borrow-shrink.new.tables it.borrow-own_last.new.tables)
+      it.in-Full.is it.own_last.ensures.owns in
     let is_new : it.borrow-deref_mut-in-Full.new ≡ set old.entries it.args.table (it.args.entries / 64 * 64) =
       cc only (it.deref_mut-in-Full.ensures.after, it.end-value, it.deref_mut-in-Full.ensures.before) in
-    cut-full here
+    cut-full here size
       (ap (λ those. those.pool.tables) it.end-self
-        ∙ cut-again here (omega only) (same ∙ is_middle) it.shrink-in-Full.ensures.value)
+        ∙ cut-again here (omega only) (same ∙ is_middle) it.shrink-in-Full.ensures.shrinks)
       (ap (λ those. those.entries) it.end-self ∙ is_new)
 
 pub slots-impl-Slots-cut_table-invariant_of-self-2 : goal.slots-impl-Slots-cut_table-invariant_of-self-2-goal
@@ -134,13 +134,13 @@ slots-impl-Slots-cut_table-invariant_of-self-2 it =
     let old = it.args.self.old in
     let kept = it.ranges.self-invariant.kept in
     let (_, _, is_middle, _) = stays kept it.requires.here it.requires.fewer
-      it.pages_for.ensures.value it.shrink.ensures.value in
+      it.pages_for.ensures.value it.shrink.ensures.shrinks in
     let is_new : it.borrow-deref_mut-2.new ≡ set old.entries it.args.table it.args.entries =
       cc only (it.deref_mut-2.ensures.after, it.end-value, it.deref_mut-2.ensures.before) in
     let owned = λ (own : Own). Owned own it.args.table it.borrow-shrink.new.tables it.borrow-own_last.new.tables in
     let holds = λ (own : Own) (is : it.own_last.result ≡ own) (not_full : own ≡ Own.Full → ⊥).
       (kept-own kept it.requires.here it.requires.fewer it.if-entries-eq0.is is_middle not_full
-        (subst owned is it.own_last.ensures.value)).1 in
+        (subst owned is it.own_last.ensures.owns)).1 in
     record { kept = subst (Kept it.borrow-own_last.new.tables) (sym is_new)
       (elim it.match-own_last.branch [
         | inl way ↦ holds Own.Ours way.in-Ours.is (λ wrong. grind only wrong)
@@ -151,7 +151,7 @@ pub slots-impl-Slots-cut_table-returns-clause-cut : goal.slots-impl-Slots-cut_ta
 slots-impl-Slots-cut_table-returns-clause-cut it =
     let old = it.args.self.old in
     let (here, size, is_middle, _) = stays it.ranges.self-invariant.kept it.requires.here it.requires.fewer
-      it.pages_for.ensures.value it.shrink.ensures.value in
+      it.pages_for.ensures.value it.shrink.ensures.shrinks in
     let is_new : it.args.self.new.entries ≡ set old.entries it.args.table it.args.entries =
       ap (λ those. those.entries) it.end-self
         ∙ cc only (it.deref_mut-2.ensures.after, it.end-value, it.deref_mut-2.ensures.before) in
@@ -159,10 +159,10 @@ slots-impl-Slots-cut_table-returns-clause-cut it =
     let owned = λ (own : Own). Owned own it.args.table it.borrow-shrink.new.tables it.borrow-own_last.new.tables in
     elim it.match-own_last.branch [
       | inl way ↦
-          let (same, _) = subst owned way.in-Ours.is it.own_last.ensures.value in
-          cut-none here (is_tables ∙ same ∙ is_middle) is_new
+          let (same, _) = subst owned way.in-Ours.is it.own_last.ensures.owns in
+          cut-none here size (is_tables ∙ same ∙ is_middle) is_new
       | inr way ↦
-          let copied = subst owned way.in-Copy.is it.own_last.ensures.value in
+          let copied = subst owned way.in-Copy.is it.own_last.ensures.owns in
           rw (is_tables, way.push.ensures.value) (cut-copy here size is_middle copied is_new)
     ]
 

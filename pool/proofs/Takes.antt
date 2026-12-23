@@ -1,0 +1,189 @@
+-- What the operations on slots say of free pages.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Takes {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.pool.crate.needs {𝓁} as goal
+from Rattle.pool.crate.proofs.Counts use count-append, count-other, count-same, in_uses
+from Rattle.pool.crate.proofs.Free use count-drop, drop-less, frees-all, lone-from
+from Rattle.pool.crate.proofs.Shared use last-alone, one-more-of, still-lone, sum-less
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.crate.proofs.Slots {𝓁} use stays
+from Rattle.pool.crate.proofs.Steps {𝓁} use is_there
+from Rattle.pool.specs use Owned, OwnedFree, count, last, uses
+from Rattle.pool.specs.Slots use Kept, Lone, entries_of, pages
+from Rattle.pool.types use Own
+from native.List use
+    drop, drop-eq-get_or-cons, get_elem?, get_elem?-eq-get_or, get_or, get_or-set_same, length, length-take_of_le, set, take
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-Pool-fork-returns-clause-takes : goal.impl-Pool-fork-returns-clause-takes-goal
+impl-Pool-fork-returns-clause-takes it grown =
+    let old = it.args.self.old.tables in
+    let has : length (get_or it.borrow-share.new.tables it.args.to []) ≡ it.args.shared =
+      ap length (ap (λ those. get_or those it.args.to []) it.share.ensures.shares
+          ∙ get_or-set_same old it.args.to _ [] it.requires.here.0)
+        ∙ length-take_of_le it.args.shared (get_or old it.args.from []) it.requires.are_there in
+    omega only (it.grow.ensures.takes grown, has, ap length it.share.ensures.uses_none)
+
+-- ## Which pages are shared
+
+pub slots-impl-Slots-table_shared_from-returns-then-holders-ne1-clause-shared :
+    goal.slots-impl-Slots-table_shared_from-returns-then-holders-ne1-clause-shared-goal
+slots-impl-Slots-table_shared_from-returns-then-holders-ne1-clause-shared it _ =
+    let tables = it.args.self.now.pool.tables in
+    let table = get_or tables it.args.table [] in
+    let at = it.loop-at.at in
+    let page = it.element-row.value in
+    let inside : at < length table = omega only (it.loop-at-test.is, it.len.ensures.value, ap length it.table-row.ensures.value) in
+    let is : page ≡ get_or table at 0 =
+      is_there (get_elem?-eq-get_or table 0 inside)
+        (subst (λ those. get_elem? those at ≡ some page) it.table-row.ensures.value it.element-row.is) in
+    let there : 0 < count page (drop at table) =
+      omega only (ap (count page) (drop-eq-get_or-cons table at 0 inside), count-same page,
+        count-append page [ get_or table at 0 ] (drop (suc at) table), ap (λ it. count page [ it ]) is) in
+    let in_all : 0 < count page (drop it.args.first table) =
+      omega only (there, drop-less page it.args.first at table it.loop-at.invariant.0) in
+    (page, in_all,
+      omega only (it.if-holders-ne1.is, it.holders.ensures.value, in_uses page tables it.args.table, in_all,
+        count-drop page it.args.first table))
+
+pub slots-impl-Slots-table_shared_from-loop-at-preserved :
+    goal.slots-impl-Slots-table_shared_from-loop-at-preserved-goal
+slots-impl-Slots-table_shared_from-loop-at-preserved it =
+    let tables = it.args.self.now.pool.tables in
+    let table = get_or tables it.args.table [] in
+    let at = it.loop-at.at in
+    let page = it.element-row.value in
+    let (after, so_far) = it.loop-at.invariant in
+    let inside : at < length table = omega only (it.loop-at-test.is, it.len.ensures.value, ap length it.table-row.ensures.value) in
+    let is : page ≡ get_or table at 0 =
+      is_there (get_elem?-eq-get_or table 0 inside)
+        (subst (λ those. get_elem? those at ≡ some page) it.table-row.ensures.value it.element-row.is) in
+    let one : uses (get_or table at 0) tables ≡ 1 =
+      ap (λ it. uses it tables) (sym is) ∙ omega only (it.if-holders-ne1.is, it.holders.ensures.value) in
+    (omega only (after, it.at.is),
+      λ other there. elim (so_far other there) [
+        | inr alone ↦ inr alone
+        | inl later ↦
+            let now : 0 < count other [ get_or table at 0 ] + count other (drop (suc at) table) =
+              omega only (later, ap (count other) (drop-eq-get_or-cons table at 0 inside),
+                count-append other [ get_or table at 0 ] (drop (suc at) table)) in
+            elim (same_or_not other (get_or table at 0)) [
+              | inl same ↦ inr (ap (λ it. uses it tables) same ∙ one)
+              | inr differs ↦
+                  inl (omega only (now, count-other other (get_or table at 0) differs,
+                    ap (λ n. count other (drop n table)) {x = it.at.result} {y = suc at} (omega only it.at.is)))
+            ]
+      ])
+
+-- ## One table's cut
+
+pub slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-alone :
+    goal.slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-alone-goal
+slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-alone it alone =
+    let old = it.args.self.old.pool in
+    let table = get_or old.tables it.args.table [] in
+    let is = it.pages_for.ensures.value in
+    let freed = frees-all {table = table}
+      (lone-from {first = it.args.entries / 64} {later = it.pages_for.result} {table = table} (omega only is) alone) in
+    (refl, it.end-copies,
+      ap (λ those. length those.pool.free) it.end-self
+        ∙ omega only (it.shrink.ensures.frees, freed, is),
+      ap (λ those. those.pool.tables) it.end-self ∙ it.shrink.ensures.shrinks
+        ∙ ap (λ n. set old.tables it.args.table (take n table)) is)
+
+-- A cut that went on to the last page: then no other table has it, if none had it before.
+mod _ {at entries keep : ℕ} {tables middle after : List (List ℕ)} {counts : List ℕ} {own : Own}
+    (kept : Kept tables counts) (inside : at < length counts) (fewer : entries ≤ get_or counts at 0)
+    (is_keep : keep ≡ pages entries) (part : entries % 64 ≡ 0 → ⊥)
+    (is_middle : middle ≡ set tables at (take keep (get_or tables at [])))
+    (alone : Lone (entries / 64) (get_or tables at []) tables) (owned : Owned own at middle after) where
+  once : {page : ℕ} → last (get_or middle at []) ≡ some page → uses page middle ≤ 1
+  once is_last =
+      let (here, size, is, _) = stays kept inside fewer is_keep is_middle in
+      let next : pages entries ≡ suc (entries / 64) = omega only part in
+      last-alone here (subst (λ n. length (take n (get_or tables at [])) ≡ n) next size) alone
+        (is ∙ ap (λ n. set tables at (take n (get_or tables at []))) next) is_last
+
+  some_last : (page : ℕ) × (last (get_or middle at []) ≡ some page)
+  some_last =
+      let (_, _, _, size) = stays kept inside fewer is_keep is_middle in
+      (_, get_elem?-eq-get_or (get_or middle at []) 0 (omega only (size, part)))
+
+  pub never-full : own ≡ Own.Full → ⊥
+  never-full is =
+      let (_, shared) = subst (λ it. Owned it at middle after) is owned in
+      let (page, is_last) = some_last in
+      omega only (shared page is_last, once is_last)
+
+  pub never-copy : {from to : ℕ} → own ≡ Own.Copy from to → ⊥
+  never-copy is =
+      let (is_last, _, _, shared) = subst (λ it. Owned it at middle after) is owned in
+      omega only (shared, once is_last)
+
+pub slots-impl-Slots-cut_table-returns-in-Full-clause-alone :
+    goal.slots-impl-Slots-cut_table-returns-in-Full-clause-alone-goal
+slots-impl-Slots-cut_table-returns-in-Full-clause-alone it alone =
+    absurd (never-full it.ranges.self-invariant.kept it.requires.here it.requires.fewer it.pages_for.ensures.value
+      it.if-entries-eq0.is it.shrink.ensures.shrinks alone it.own_last.ensures.owns it.in-Full.is)
+
+pub slots-impl-Slots-cut_table-returns-clause-alone : goal.slots-impl-Slots-cut_table-returns-clause-alone-goal
+slots-impl-Slots-cut_table-returns-clause-alone it alone =
+    let old = it.args.self.old.pool in
+    let table = get_or old.tables it.args.table [] in
+    let is = it.pages_for.ensures.value in
+    let freed = frees-all {table = table}
+      (lone-from {first = it.args.entries / 64} {later = it.pages_for.result} {table = table} (omega only is) alone) in
+    elim it.match-own_last.branch [
+      | inl way ↦
+          let (same, _) = subst (λ own. Owned own it.args.table it.borrow-shrink.new.tables it.borrow-own_last.new.tables)
+            way.in-Ours.is it.own_last.ensures.owns in
+          let same_free = subst (λ own. OwnedFree own (length it.borrow-shrink.new.free) (length it.borrow-own_last.new.free))
+            way.in-Ours.is it.own_last.ensures.takes in
+          (refl, way.end-copies,
+            ap (λ those. length those.pool.free) it.end-self
+              ∙ omega only (same_free, it.shrink.ensures.frees, freed, is),
+            ap (λ those. those.pool.tables) it.end-self ∙ same ∙ it.shrink.ensures.shrinks
+              ∙ ap (λ n. set old.tables it.args.table (take n table)) is)
+      | inr way ↦
+          absurd (never-copy it.ranges.self-invariant.kept it.requires.here it.requires.fewer it.pages_for.ensures.value
+            it.if-entries-eq0.is it.shrink.ensures.shrinks alone it.own_last.ensures.owns way.in-Copy.is)
+    ]
+
+-- ## Four tables
+
+pub slots-impl-Slots-reserve-returns-then-not-reserve_table-clause-keeps :
+    goal.slots-impl-Slots-reserve-returns-then-not-reserve_table-clause-keeps-goal
+slots-impl-Slots-reserve-returns-then-not-reserve_table-clause-keeps it source below =
+    let (_, _, tables, _, _) = it.loop-source.invariant in
+    let at = 4 * it.args.slot + source in
+    let same : get_or it.args.self.new.pool.tables at [] ≡ get_or it.loop-source.self.pool.tables at [] =
+      ap (λ those. get_or those.pool.tables at []) it.end-self
+        ∙ ap (λ those. get_or those at []) (it.reserve_table.ensures.refused it.if-not-reserve_table.is).0 in
+    elim (less_or_not source it.loop-source.source) [
+      | inl done ↦ let grown = tables.done source done in (grown.more, same ∙ grown.extends)
+      | inr later ↦ ([], same ∙ tables.rest at (inr (omega only later)) ∙ sym (append-nil _))
+    ]
+  where
+    less_or_not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    less_or_not _ zero = inr omega
+    less_or_not zero (suc _) = inl omega
+    less_or_not (suc a) (suc b) = elim (less_or_not a b) [ inl less ↦ inl (omega only less) | inr more ↦ inr (omega only more) ]
+
+pub slots-impl-Slots-truncate-returns-then-not-cut_table-clause-alone :
+    goal.slots-impl-Slots-truncate-returns-then-not-cut_table-clause-alone-goal
+slots-impl-Slots-truncate-returns-then-not-cut_table-clause-alone it unshared =
+    let (_, _, tables, _, _, _, _, when-alone) = it.loop-source.invariant in
+    let below = it.loop-source-test.is in
+    let at = 4 * it.args.slot + it.loop-source.source in
+    let (_, _, fewer) = when-alone unshared in
+    let unchanged : get_or it.loop-source.self.pool.tables at [] ≡ get_or it.args.self.old.pool.tables at [] =
+      tables.rest at (inr (omega only)) in
+    let (done, _, _, _) = it.cut_table.ensures.alone
+      (subst (λ n. Lone (n / 64) (get_or it.loop-source.self.pool.tables at []) it.loop-source.self.pool.tables)
+        (sym it.entries_of.ensures.value) (still-lone fewer unchanged (unshared it.loop-source.source below))) in
+    absurd (grind only (done, it.if-not-cut_table.is))

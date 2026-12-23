@@ -10,7 +10,7 @@ from Rattle.pool.specs use Forks, Grows, Owned, count, last, without_last
 from Rattle.pool.specs.Slots use Cut, Forked, Kept, Listed, Moves, Others, pages
 from Rattle.pool.types use Copied, Own
 from native.List use
-    get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, length-take_of_le, set, set-set,
+    get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, length-take, length-take_of_le, set, set-set,
     take, take-take
 from std.Bool use false, true
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -141,7 +141,7 @@ kept-own {at} {count} {own} {tables} {middle} {after} {entries} kept inside fewe
     changes Own.Full not_full _ _ = absurd (not_full refl)
     changes Own.Ours _ (same, _) _ =
         (ap length same, λ table _. ap (λ those. get_or those table []) same, ap (λ those. length (get_or those at [])) same)
-    changes (Own.Copy from to) _ (was, is_after, _) there =
+    changes (Own.Copy from to) _ (was, is_after, _, _) there =
         let old = get_or middle at [] in
         (ap length is_after ∙ length-set middle at _,
           λ table differs. ap (λ those. get_or those table []) is_after ∙ others at [] _ middle table differs,
@@ -250,41 +250,43 @@ moves-fork copies {count} before fresh {after} {old} {new} fits is_after is_old 
 
 -- ## A cut in all
 
-take-most : (n : ℕ) (list : List ℕ) → length (take n list) ≤ n
-take-most zero list = grind
-take-most (suc n) [] = grind
-take-most (suc n) (_ ∷ rest) = grind (take-most n rest)
+take-long : (n : ℕ) (list : List ℕ) → length (take n list) ≤ length list
+take-long n list = omega only (length-take n list)
 
 pub cut-none : {at count : ℕ} {copies : List Copied} {tables after : List (List ℕ)} {entries entries' : List ℕ}
     → at < length tables
+    → length (take (pages count) (get_or tables at [])) ≡ pages count
     → after ≡ set tables at (take (pages count) (get_or tables at []))
     → entries' ≡ set entries at count
     → Cut true count at copies tables after entries entries'
-cut-none {at} {count} {copies} {tables} {after} inside is_after counted =
+cut-none {at} {count} {copies} {tables} {after} inside enough is_after counted =
     let here : get_or after at [] ≡ take (pages count) (get_or tables at []) =
       ap (λ those. get_or those at []) is_after ∙ get_or-set_same tables at _ [] inside in
     record {
       others = λ table differs. ap (λ those. get_or those table []) is_after ∙ others at [] _ tables table differs;
       counts = λ _. counted;
       counts_less = λ wrong. absurd (grind only wrong);
-      no_more = omega only (ap length here, take-most (pages count) (get_or tables at []));
+      size = ap length here ∙ enough;
       moves = λ _. moves-none copies count (get_or tables at []) (omega only) here;
     }
 
 -- No page was free: only whole pages are left.
 pub cut-full : {at count : ℕ} {copies : List Copied} {tables after : List (List ℕ)} {entries entries' : List ℕ}
     → at < length tables
+    → length (take (pages count) (get_or tables at [])) ≡ pages count
     → after ≡ set tables at (take (count / 64) (get_or tables at []))
     → entries' ≡ set entries at (count / 64 * 64)
     → Cut false count at copies tables after entries entries'
-cut-full {at} {count} {copies} {tables} {after} inside is_after counted =
+cut-full {at} {count} {copies} {tables} {after} inside enough is_after counted =
     let here : get_or after at [] ≡ take (count / 64) (get_or tables at []) =
       ap (λ those. get_or those at []) is_after ∙ get_or-set_same tables at _ [] inside in
     record {
       others = λ table differs. ap (λ those. get_or those table []) is_after ∙ others at [] _ tables table differs;
       counts = λ wrong. absurd (grind only wrong);
       counts_less = λ _. counted;
-      no_more = omega only (ap length here, take-most (count / 64) (get_or tables at []));
+      size =
+          ap length here
+            ∙ length-take_of_le (count / 64) (get_or tables at []) (omega only (enough, take-long (pages count) (get_or tables at [])));
       moves = λ wrong. absurd (grind only wrong);
     }
 
@@ -296,7 +298,7 @@ pub cut-copy : {at count old new : ℕ} {copies : List Copied} {tables middle af
     → Owned (Own.Copy old new) at middle after
     → entries' ≡ set entries at count
     → Cut true count at (copies ++ [ record { from = old; to = new } ]) tables after entries entries'
-cut-copy {at} {count} {old} {new} {copies} {tables} {middle} {after} inside size is_middle (was_last, is_after, _) counted =
+cut-copy {at} {count} {old} {new} {copies} {tables} {middle} {after} inside size is_middle (was_last, is_after, _, _) counted =
     let kept = take (pages count) (get_or tables at []) in
     let middle_here : get_or middle at [] ≡ kept =
       ap (λ those. get_or those at []) is_middle ∙ get_or-set_same tables at _ [] inside in
@@ -311,7 +313,7 @@ cut-copy {at} {count} {old} {new} {copies} {tables} {middle} {after} inside size
             ∙ ap (λ those. get_or those table []) is_middle ∙ others at [] _ tables table differs;
       counts = λ _. counted;
       counts_less = λ wrong. absurd (grind only wrong);
-      no_more =
+      size =
           omega only (ap length here, length-append (without_last kept) [ new ], ap length (last_split kept is_last),
             length-append (without_last kept) [ old ], size);
       moves = λ _. moves-last copies count (get_or tables at []) size is_last here;

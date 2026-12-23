@@ -1,0 +1,90 @@
+-- How many pages become free.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Free ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.pool.crate.proofs.Counts use count-append, count-same, count-take, uses-set
+from Rattle.pool.specs use count, lone, uses
+from Rattle.pool.specs.Slots use Lone
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use
+    drop, drop-append, drop-eq-get_or-cons, drop-nil, drop-take, drop_of_length-le, get_elem?, get_elem?-eq-get_or,
+    get_or, get_or-set_same, get_or-take, length, length-append, length-drop, length-take_of_le, set, take, take-append-drop,
+    take-suc
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub drop-last : (kept : List ℕ) (page : ℕ) → drop (length (kept ++ [ page ]) - 1) (kept ++ [ page ]) ≡ [ page ]
+drop-last kept page =
+    ap (λ n. drop n (kept ++ [ page ])) (omega only (length-append kept [ page ]))
+      ∙ drop-append (length kept) kept [ page ]
+      ∙ ap (◌++ drop (length kept - length kept) [ page ]) (drop_of_length-le kept omega)
+      ∙ ap (λ n. drop n [ page ]) {y = 0} omega
+
+-- A table that lost its last page.
+pub frees-last : {table kept : List ℕ} {tables : List (List ℕ)} {page more : ℕ} → table ≡ kept ++ [ page ]
+    → more ≡ cond (eqb (uses page tables) 1) 1 0
+    → more ≡ lone (drop (length table - 1) table) tables
+frees-last {kept} {tables} {page} is_last more =
+    more ∙ omega only (ap (λ those. lone those tables)
+      (ap (λ it. drop (length it - 1) it) is_last ∙ drop-last kept page))
+
+-- One round of a cut: the table has `suc less` pages, and drops the last one.
+pub frees-one : {old now : List (List ℕ)} {at less was before after : ℕ} → at < length old
+    → ((page : ℕ) → count page (get_or old at []) ≤ 1)
+    → now ≡ set old at (take (suc less) (get_or old at []))
+    → suc less ≤ length (get_or old at [])
+    → before ≡ was + lone (drop (suc less) (get_or old at [])) old
+    → after ≡ before + lone (drop (length (get_or now at []) - 1) (get_or now at [])) now
+    → after ≡ was + lone (drop less (get_or old at [])) old
+frees-one {old} {now} {at} {less} inside once is_now enough so_far one =
+    let table = get_or old at [] in
+    let page = get_or table less 0 in
+    let left = take (suc less) table in
+    let is_left : left ≡ take less table ++ [ page ] = take-suc table less 0 enough in
+    let here : get_or now at [] ≡ take less table ++ [ page ] =
+      ap (λ those. get_or those at []) is_now ∙ get_or-set_same old at left [] inside ∙ is_left in
+    let dropped : drop (length (get_or now at []) - 1) (get_or now at []) ≡ [ page ] =
+      ap (λ it. drop (length it - 1) it) here ∙ drop-last (take less table) page in
+    let there : count page left ≡ count page (take less table) + 1 =
+      ap (count page) is_left ∙ count-append page (take less table) [ page ]
+        ∙ ap (λ n. count page (take less table) + n) (count-same page) in
+    let same : uses page now ≡ uses page old =
+      omega only (ap (uses page) is_now, uses-set page old at left inside, there, once page, count-take page (suc less) table) in
+    let next : drop less table ≡ page ∷ drop (suc less) table = drop-eq-get_or-cons table less 0 enough in
+    let of_one : lone (drop (length (get_or now at []) - 1) (get_or now at [])) now ≡ cond (eqb (uses page old) 1) 1 0 =
+      ap (λ those. lone those now) dropped ∙ grind only same in
+    omega only (one, so_far, of_one, ap (λ those. lone those old) next)
+
+pub lone-none : {pages : List ℕ} (tables : List (List ℕ)) (n : ℕ) → length pages ≤ n → lone (drop n pages) tables ≡ 0
+lone-none {pages} tables n all = ap (λ those. lone those tables) (drop_of_length-le pages all)
+
+pub count-drop : (page n : ℕ) (list : List ℕ) → count page (drop n list) ≤ count page list
+count-drop page n list =
+    omega only (count-append page (take n list) (drop n list), ap (count page) (take-append-drop n list))
+
+pub drop-less : (page less more : ℕ) (list : List ℕ) → less ≤ more → count page (drop more list) ≤ count page (drop less list)
+drop-less page zero more list _ = count-drop page more list
+drop-less page (suc less) (suc more) [] _ = omega
+drop-less page (suc less) (suc more) (_ ∷ rest) below = drop-less page less more rest (omega only below)
+drop-less page (suc less) zero _ below = absurd (omega only below)
+
+pub lone-from : {first later : ℕ} {table : List ℕ} {tables : List (List ℕ)} → first ≤ later → Lone first table tables
+    → Lone later table tables
+lone-from {first} {later} {table} below alone page there =
+    alone page (omega only (there, drop-less page first later table below))
+
+-- If each of them is in one table only, all become free.
+pub lone-all : (pages : List ℕ) (tables : List (List ℕ)) → ((page : ℕ) → 0 < count page pages → uses page tables ≡ 1)
+    → lone pages tables ≡ length pages
+lone-all [] _ _ = refl
+lone-all (page ∷ rest) tables alone =
+    let first : uses page tables ≡ 1 = alone page (omega only (count-append page [ page ] rest, count-same page)) in
+    let later = lone-all rest tables (λ other there. alone other (omega only (count-append other [ page ] rest, there))) in
+    grind only (first, later)
+
+pub frees-all : {first : ℕ} {table : List ℕ} {tables : List (List ℕ)} → Lone first table tables
+    → lone (drop first table) tables ≡ length table - first
+frees-all {first} {table} {tables} alone = lone-all (drop first table) tables alone ∙ length-drop first table

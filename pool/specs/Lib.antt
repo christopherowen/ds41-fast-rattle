@@ -5,7 +5,7 @@ from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌
 from Rattle.pool.types use Own
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb, ltb
-from native.List use get_elem?, get_or, length, set, take
+from native.List use drop, get_elem?, get_or, length, set, take
 from std.Bool use ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, some
@@ -62,7 +62,25 @@ without_last pages = take (length pages - 1) pages
 abbrev pub Owned : Own → (table : ℕ) → (before after : List (List ℕ)) → Type 0
 Owned Own.Ours table before after = (after ≡ before)
     × ((page : ℕ) → last (get_or before table []) ≡ some page → uses page before ≡ 1)
-Owned Own.Full _ before after = after ≡ before
+Owned Own.Full table before after = (after ≡ before)
+    × ((page : ℕ) → last (get_or before table []) ≡ some page → 1 < uses page before)
 Owned (Own.Copy from to) table before after = (last (get_or before table []) ≡ some from)
     × (after ≡ set before table (without_last (get_or before table []) ++ [ to ]))
     × (uses to before ≡ 0)
+    × (1 < uses from before)
+
+-- How many of these pages only one table has. They are free once it drops them.
+abbrev pub lone : List ℕ → (tables : List (List ℕ)) → ℕ
+lone [] _ = 0
+lone (page ∷ rest) tables = cond (eqb (uses page tables) 1) 1 0 + lone rest tables
+
+-- How many places for pages the tables fill.
+abbrev pub held : (tables : List (List ℕ)) → ℕ
+held [] = 0
+held (table ∷ rest) = length table + held rest
+
+-- What this does to the count of free pages.
+abbrev pub OwnedFree : Own → (before after : ℕ) → Type 0
+OwnedFree Own.Ours before after = after ≡ before
+OwnedFree Own.Full before after = (after ≡ before) × (before ≡ 0)
+OwnedFree (Own.Copy _ _) before after = after + 1 ≡ before

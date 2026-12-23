@@ -1,12 +1,12 @@
 -- What a slot may write to. Start at `Kept`.
 
-from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.pool.specs use count, uses
 from Rattle.pool.types use Copied
 from native.List use drop, get_elem?, get_or, length, set
 from RattleGenerated.Prelude use None, Option, Some, cond, ltb
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
@@ -44,7 +44,7 @@ pub record Cut (done : Bool) (count at : ℕ) (copies : List Copied) (before aft
   pub others : Others at [] before after
   pub counts : done ≡ true → entries_after ≡ set entries_before at count
   pub counts_less : done ≡ false → entries_after ≡ set entries_before at (count / 64 * 64)
-  pub no_more : length (get_or after at []) ≤ pages count
+  pub size : length (get_or after at []) ≡ cond done (pages count) (count / 64)
   pub moves : done ≡ true → Moves copies count (get_or before at []) (get_or after at [])
 
 -- Table `to` has the first `count` entries of table `from`, and room for `room`.
@@ -80,6 +80,63 @@ abbrev pub HasRoom : (tokens slot : ℕ) → (tables : List (List ℕ)) → Type
 HasRoom tokens slot tables =
     (source : ℕ) → source < 4 → entries_of tokens source ≤ 64 * length (get_or tables (4 * slot + source) [])
 
+-- f 0 + f 1 + .. + f (n - 1)
+abbrev pub sum : (n : ℕ) → (f : ℕ → ℕ) → ℕ
+sum zero _ = 0
+sum (suc n) f = sum n f + f n
+
+abbrev pub table_of : (slot source : ℕ) → (tables : List (List ℕ)) → List ℕ
+table_of slot source tables = get_or tables (4 * slot + source) []
+
+-- How many free pages it takes until this table of the slot has room for so many tokens.
+abbrev pub lacks_of : (tokens slot : ℕ) → (tables : List (List ℕ)) → (source : ℕ) → ℕ
+lacks_of tokens slot tables source = pages (entries_of tokens source) - length (table_of slot source tables)
+
+abbrev pub lacks : (tokens slot : ℕ) → (tables : List (List ℕ)) → ℕ
+lacks tokens slot tables = sum 4 (lacks_of tokens slot tables)
+
+-- The slot has all its pages still, and maybe more after them.
+abbrev pub Extends : (slot : ℕ) → (before after : List (List ℕ)) → Type 0
+Extends slot before after = (source : ℕ) → source < 4
+    → (more : List ℕ) × (table_of slot source after ≡ table_of slot source before ++ more)
+
+-- The slot has just the pages that it needs for `tokens`, unless it had more before.
+abbrev pub Reserved : (tokens slot : ℕ) → (before after : List (List ℕ)) → Type 0
+Reserved tokens slot before after = (source : ℕ) → source < 4
+    → length (table_of slot source after) ≡ max (length (table_of slot source before)) (pages (entries_of tokens source))
+
+-- From number `first` on, no other table has a page of this one.
+abbrev pub Lone : (first : ℕ) → (table : List ℕ) → (tables : List (List ℕ)) → Type 0
+Lone first table tables = (page : ℕ) → 0 < count page (drop first table) → uses page tables ≡ 1
+
+-- No other table has a page that the slot would drop, or write to, if it went on from `tokens`.
+abbrev pub Unshared : (tokens slot : ℕ) → (tables : List (List ℕ)) → Type 0
+Unshared tokens slot tables =
+    (source : ℕ) → source < 4 → Lone (entries_of tokens source / 64) (table_of slot source tables) tables
+
+abbrev pub Shared : (tokens slot : ℕ) → (tables : List (List ℕ)) → Type 0
+Shared tokens slot tables = (source page : ℕ) × (source < 4)
+    × (0 < count page (drop (entries_of tokens source / 64) (table_of slot source tables))) × (1 < uses page tables)
+
+-- The pages that the slot has beyond these tokens.
+abbrev pub beyond_of : (tokens slot : ℕ) → (tables : List (List ℕ)) → (source : ℕ) → ℕ
+beyond_of tokens slot tables source = length (table_of slot source tables) - pages (entries_of tokens source)
+
+abbrev pub beyond : (tokens slot : ℕ) → (tables : List (List ℕ)) → ℕ
+beyond tokens slot tables = sum 4 (beyond_of tokens slot tables)
+
+-- How many free pages a fork takes: it shares the whole pages of `tokens`, and has room for `room`.
+abbrev pub fork_takes_of : (tokens room source : ℕ) → ℕ
+fork_takes_of tokens room source =
+    max (pages (entries_of tokens source)) (pages (entries_of room source)) - entries_of tokens source / 64
+
+abbrev pub fork_takes : (tokens room : ℕ) → ℕ
+fork_takes tokens room = sum 4 (fork_takes_of tokens room)
+
+abbrev pub ForkFree : Option (List Copied) → (takes before after : ℕ) → Type 0
+ForkFree None takes before _ = before < takes
+ForkFree (Some _) takes before after = after + takes ≡ before
+
 -- Slot `to` has the first `tokens` tokens that slot `from` had, once the copies are made.
 abbrev pub Carries : List Copied → (tokens to from : ℕ) → (before after : List (List ℕ)) → Type 0
 Carries copies tokens to from before after = (source : ℕ) → source < 4
@@ -94,9 +151,12 @@ abbrev pub Truncated : Option (List Copied) → (tokens slot : ℕ) → (before 
 Truncated None _ slot _ after entries = IsEmpty slot after × Holds 0 slot entries
 Truncated (Some copies) tokens slot before after entries =
     Carries copies tokens slot slot before after × Holds tokens slot entries
+    × ((source : ℕ) → source < 4 → length (table_of slot source after) ≡ pages (entries_of tokens source))
 
 abbrev pub ForkedSlot : Option (List Copied) → (tokens room to from : ℕ) → (before after : List (List ℕ))
     → (entries : List ℕ) → Type 0
 ForkedSlot None _ _ to _ _ after entries = IsEmpty to after × Holds 0 to entries
 ForkedSlot (Some copies) tokens room to from before after entries =
     Carries copies tokens to from before after × Holds tokens to entries × HasRoom room to after
+    × ((source : ℕ) → source < 4
+      → length (table_of to source after) ≡ max (pages (entries_of tokens source)) (pages (entries_of room source)))

@@ -1,0 +1,82 @@
+-- Pages that are in one table only, and sums over a slot's tables.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Shared ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.pool.crate.proofs.Counts use count-append, count-same, count-take, in_uses, uses-set
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.crate.proofs.Free use count-drop
+from Rattle.pool.crate.proofs.Keeps use take-at
+from Rattle.pool.specs use Grows, count, last, uses
+from Rattle.pool.specs.Slots use Lone, pages, sum
+from native.List use
+    drop, drop-eq-get_or-cons, get_elem?, get_elem?-eq-get_or, get_or, get_or-set_same, length, length-append, length-take, set,
+    take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- One table after there was made room for this many entries.
+pub record Grown (entries : ℕ) (before after : List ℕ) : Type 0 where
+  pub more : List ℕ
+  pub extends : after ≡ before ++ more
+  pub size : length after ≡ max (length before) (pages entries)
+
+pub grown-here : {at entries : ℕ} {before after : List (List ℕ)} → at < length before
+    → Grows at (pages entries) before after → Grown entries (get_or before at []) (get_or after at [])
+grown-here {at} {before} inside grows =
+    let here = ap (λ those. get_or those at []) grows.extends ∙ get_or-set_same before at _ [] inside in
+    record {
+      more = grows.fresh;
+      extends = here;
+      size = omega only (ap length here, length-append (get_or before at []) grows.fresh, grows.enough);
+    }
+
+pub sum-less : (f : ℕ → ℕ) (less more : ℕ) → less ≤ more → sum less f ≤ sum more f
+sum-less f less zero below = omega only (ap (λ n. sum n f) {x = less} {y = 0} (omega only below))
+sum-less f less (suc more) below = elim (same_or_not less (suc more)) [
+  | inl same ↦ omega only (ap (λ n. sum n f) same)
+  | inr differs ↦ omega only (sum-less f less more (omega only (below, differs)))
+]
+
+pub one-more-of : (f : ℕ → ℕ) (n : ℕ) → sum (n + 1) f ≡ sum n f + f n
+one-more-of f n = ap (λ m. sum m f) {x = n + 1} {y = suc n} omega
+
+pub fewer-uses : {at : ℕ} {tables after : List (List ℕ)} {keep : ℕ} → at < length tables
+    → after ≡ set tables at (take keep (get_or tables at [])) → (page : ℕ) → uses page after ≤ uses page tables
+fewer-uses {at} {tables} {keep} inside is page =
+    let table = get_or tables at [] in
+    omega only (ap (uses page) is, uses-set page tables at (take keep table) inside, count-take page keep table)
+
+-- A page that only one table has is still in that one alone after others have dropped some.
+pub still-lone : {first at : ℕ} {tables now : List (List ℕ)}
+    → ((page : ℕ) → uses page now ≤ uses page tables)
+    → get_or now at [] ≡ get_or tables at []
+    → Lone first (get_or tables at []) tables
+    → Lone first (get_or now at []) now
+still-lone {first} {at} {tables} {now} fewer same alone page there =
+    let was : 0 < count page (drop first (get_or tables at [])) =
+      omega only (there, ap (λ those. count page (drop first those)) same) in
+    omega only (alone page was, fewer page, in_uses page now at, count-drop page first (get_or now at []), there)
+
+-- After a cut to `keep` pages, the last one is in no other table if it wasn't before.
+pub last-alone : {at first page : ℕ} {tables middle : List (List ℕ)} → at < length tables
+    → length (take (suc first) (get_or tables at [])) ≡ suc first
+    → Lone first (get_or tables at []) tables
+    → middle ≡ set tables at (take (suc first) (get_or tables at []))
+    → last (get_or middle at []) ≡ some page
+    → uses page middle ≤ 1
+last-alone {at} {first} {page} {tables} {middle} inside size alone is_middle is_last =
+    let table = get_or tables at [] in
+    let kept = take (suc first) table in
+    let enough : first < length table = omega only (size, length-take (suc first) table) in
+    let here : get_or middle at [] ≡ kept = ap (λ those. get_or those at []) is_middle ∙ get_or-set_same tables at kept [] inside in
+    let found : get_elem? kept first ≡ some page =
+      ap (get_elem? kept) {x = first} {y = length kept - 1} (omega only size) ∙ ap last (sym here) ∙ is_last in
+    let is : page ≡ get_or table first 0 =
+      cc only (sym found, take-at (suc first) first table omega, get_elem?-eq-get_or table 0 enough) in
+    let there : 0 < count page (drop first table) =
+      omega only (ap (count page) (drop-eq-get_or-cons table first 0 enough),
+        count-append page [ get_or table first 0 ] (drop (suc first) table), ap (λ it. count page [ it ]) is, count-same page) in
+    omega only (alone page there, fewer-uses {after = middle} {keep = suc first} inside is_middle page)

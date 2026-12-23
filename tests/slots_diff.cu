@@ -103,7 +103,7 @@ int main(int argc, char** argv) {
     std::mt19937_64 rng(std::strtoull(argv[2], nullptr, 10));
     const auto any = [&](int64_t low, int64_t high) { return int(std::uniform_int_distribution<int64_t>(low, high)(rng)); };
     const int turns = std::atoi(argv[1]);
-    uint64_t total = 0, failures[4] = {}, done[4] = {}, copies = 0, sharing = 0, winners = 0;
+    uint64_t total = 0, failures[4] = {}, done[4] = {}, copies = 0, sharing = 0, winners = 0, ended = 0;
     for (int turn = 0; turn < turns; ++turn) {
         const int slots = any(2, 7), longest = 64 * any(4, 40), tokens = any(1, any(0, 1) ? 700 : 6000);
         Ds41KvPool pool;
@@ -225,10 +225,23 @@ int main(int argc, char** argv) {
                     const bool grown = append(from, there + 8);
                     const int won = grown && any(0, 1) ? any(1, more) : 0;
                     if (won) {
-                        // The C++ does these at once. If there is no room, the request ends.
+                        // The C++ does these at once. If there is no room, the request ends. The engine reserves
+                        // the pages before, so that a request never gets there.
                         const int size = there + depth + 1 + won;
-                        if (!pool.finish_fork_slots(from, 0, nullptr, won)) fail("finish_fork_slots", turn, ops.size());
+                        int left = pool.free_mapped_pages_();
+                        for (int source = 0; source < kSources; ++source)
+                            left += int(pool.host_page_tables_[from][source].size()) - (size / kRatio[source] + kRows - 1) / kRows;
+                        const bool room = pool.finish_fork_slots(from, 0, nullptr, won);
+                        if (room != (left >= 0)) fail("finish_fork_slots", turn, ops.size());
                         clear(slot);
+                        if (!room) {
+                            reset(from);
+                            ops.push_back({kReset, uint32_t(slot), 0, 0, 0});
+                            states.push_back({-1, {}, 0, {}}); history.push_back({});
+                            note({kReset, uint32_t(from), 0, 0, 0}, 1);
+                            ++ended;
+                            continue;
+                        }
                         for (int source = 0; source < kSources; ++source) {
                             auto& want = held[size_t(from) * kSources + source];
                             const auto& table = pool.host_page_tables_[from][source];
@@ -318,9 +331,9 @@ int main(int argc, char** argv) {
         if (at != output.size()) fail("the output is too long", turn, ops.size());
     }
     std::printf("%d turns, %llu operations agree: %llu appends and %llu without room, %llu truncations and %llu without, "
-                "%llu forks and %llu without; %llu prefixes shared, %llu second guesses won, %llu pages copied\n",
+                "%llu forks and %llu without; %llu prefixes shared, %llu second guesses won and %llu without room, %llu pages copied\n",
                 turns, (unsigned long long)total, (unsigned long long)done[kAppend], (unsigned long long)failures[kAppend],
                 (unsigned long long)done[kTruncate], (unsigned long long)failures[kTruncate], (unsigned long long)done[kFork],
-                (unsigned long long)failures[kFork], (unsigned long long)sharing, (unsigned long long)winners, (unsigned long long)copies);
+                (unsigned long long)failures[kFork], (unsigned long long)sharing, (unsigned long long)winners, (unsigned long long)ended, (unsigned long long)copies);
     return 0;
 }

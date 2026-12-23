@@ -206,7 +206,7 @@ own-alone {at} {own = Own.Ours} {before} {after} {closed} {closed'} inside same_
       ] in
     ap (uses page) same_tables ∙ was
 own-alone {at} {own = Own.Copy from to} {before} {after} {closed} {closed'} inside same_closed one _ alone
-    (was_last, is_after, unused) table page here =
+    (was_last, is_after, unused, _) table page here =
     let old = get_or before at [] in
     let new = without_last old ++ [ to ] in
     let total : uses page after + count page old ≡ uses page before + (count page (without_last old) + count page [ to ]) =
