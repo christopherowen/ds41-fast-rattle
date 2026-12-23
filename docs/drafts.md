@@ -72,6 +72,44 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | Experts of a token | `route_history`, `expert_affinity` | on | |
 | Other token after a miss | `wpr_state` | on | |
 
+## What the planners read
+
+These are all numbers that the packages for drafts take from the GPU. A float comes as its bits, and "none" is
+`0xffffffff`, as in the other answers of the mover. Nothing else that ds41-fast's drafter reports is read.
+
+For each draft of each slot, in the order of the slots and then of the depth:
+
+| Number | In ds41-fast | Read by |
+|---|---|---|
+| The token | `primary_id` | all |
+| How sure the drafter is that it is accepted | `conf` | `chances`, the depth for one stream, the tree |
+| How likely the token is | `p_top1` | `chances`, the tree |
+
+The last one is, at a temperature above 0, how likely the token wins with the noise that the target will use
+(`kFlagGumbelPosterior`), and at 0 its plain chance among all tokens.
+
+Only if one slot drafts, for each of its drafts, these as well:
+
+| Number | In ds41-fast | Read by |
+|---|---|---|
+| The second token, or none | `fork_alt_id` | the tree |
+| How likely it is | `p_top2` | the tree |
+| The third token, or none | `fork2_alt_id` | the tree, at a temperature above 0 |
+| How likely it is | `p_top3` | the same |
+| Up to two tokens that would follow the second token of the first draft: `depth - 1` of them, at most 2 | `graph_y` | the same |
+| How likely each of these is | `graph_y` | the same |
+
+The tree may want to know what follows another second token. That needs a second launch, since only the head of the
+drafter runs again (`draft_dspark_fork_continuation`). It is an order between `Draft` and `Run`, for all ranks:
+
+- It says: the slot, the position of its last token, how many drafts are before the branch (0 to 6), the branch's first
+  token, how many tokens are wanted after it (1 or 2), and `sample`. The branch and what is wanted are never deeper than
+  the drafts: `before + 1 + wanted <= depth`.
+- The answer has so many tokens, and for each the bits of a float that says how likely it is.
+
+After a pass of one slot with a temperature above 0, the tree reads `Experts` (order 32) for the rows that stay: the
+slot's own rows up to the last accepted draft, and those of the branch if it won. A row with 65535 is left out.
+
 ## Not reached by default
 
 These are left out. Behind each is what would have to be set.
