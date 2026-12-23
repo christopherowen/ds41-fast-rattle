@@ -41,10 +41,10 @@ SSH = '''#!/bin/bash
 export HOME="$NODES/$1"
 cd "$HOME" && exec bash -c "$2"
 '''
-# The launcher gives a mover no arguments. A node with a file `silent` has one that never answers.
+# What the launcher gives a mover comes after the ring. A node with a file `silent` has one that never answers.
 MOVER = '''#!/bin/bash
 [ ! -e "$HOME/silent" ] || exec sleep 3600
-exec "$NODES/bin/mover" "$NODES/ring"
+exec "$NODES/bin/mover" "$NODES/ring" "$@"
 '''
 
 # ---- The tokens of the toy

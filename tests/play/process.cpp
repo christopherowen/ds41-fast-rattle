@@ -1,7 +1,7 @@
 // The stand-in for a mover as a process of its own, for whoever starts the real program without a GPU.
 //
 //     g++ -std=c++17 -O2 tests/play/process.cpp -o mover
-//     ./mover RING
+//     ./mover RING [HASH FOLDER]
 //
 // As `mover/README.md` says, orders come in through the standard input and answers go out through the standard output.
 // RING is the path of a socket that the four ranks of one engine have in common. It takes the place of the network:
@@ -10,6 +10,9 @@
 //
 // `Open`, `Connect` and `Start` may come after `Load`, in this order. Then the ranks meet at `Connect`, and else when
 // they have to add something up. The offers have made-up addresses, but each says whose it is.
+//
+// The launcher gives a real mover two arguments: the Engram's hash file, and the folder of its tables. If they come
+// after RING, the files of this rank have to be there.
 
 #include "mover.hpp"
 
@@ -195,7 +198,10 @@ List with_pack(List order) {
 
 void answer_with(const List &answer) { give(1, answer.data(), 4 * answer.size()); }
 
-void serve(Mover &mover, Ring &ring) {
+bool is_there(const std::string &path) { return (bool)std::ifstream(path); }
+
+// `hash` and `folder` are null if nobody has said them.
+void serve(Mover &mover, Ring &ring, const char *hash, const char *folder) {
     Rails rails;
     u32 rank = kNobody;
     while (!mover.ended()) {
@@ -208,7 +214,11 @@ void serve(Mover &mover, Ring &ring) {
         const List said = rails.obey(rank, order, ring);
         if (!said.empty()) { answer_with(said); continue; }
         std::vector<u64> shares = mover.obey(order);
-        if (order[0] == kLoad) rank = order[2];
+        if (order[0] == kLoad) {
+            rank = order[2];
+            for (const char *layer : {"1", "14"}) need(!hash || is_there(std::string(folder) + "/engram_L" + layer
+                + "_rank" + std::to_string(rank) + ".bin"), "the Engram's table isn't there");
+        }
         if (!shares.empty()) ring.join(rank);
         while (!shares.empty()) shares = mover.hear(ring.add(shares));
         answer_with(mover.answer());
@@ -218,11 +228,15 @@ void serve(Mover &mover, Ring &ring) {
 }  // namespace
 
 int main(int count, char **words) {
-    if (count != 2) { fprintf(stderr, "%s RING\n", words[0]); return 2; }
+    if (count != 2 && count != 4) { fprintf(stderr, "%s RING [HASH FOLDER]\n", words[0]); return 2; }
+    const char *hash = count == 4 ? words[2] : nullptr, *folder = count == 4 ? words[3] : nullptr;
     signal(SIGPIPE, SIG_IGN);
     Mover mover;
     Ring ring(words[1]);
-    try { serve(mover, ring); } catch (const Refused &refused) {
+    try {
+        need(!hash || is_there(hash), "the Engram's hash file isn't there");
+        serve(mover, ring, hash, folder);
+    } catch (const Refused &refused) {
         fprintf(stderr, "mover: %s\n", refused.why.c_str());
         List all{(u32)refused.why.size()};
         all.resize(1 + (refused.why.size() + 3) / 4);
