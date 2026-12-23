@@ -1,0 +1,131 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Once {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+use Rattle.engram.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Lists use at_pushed
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front, drop_next, same_or_not
+from Rattle.engram.specs.Once use Differ, Finds, gather, once, place, which, with_new
+from RattleGenerated.Prelude use Some, cond
+from native.Bool use eqb
+from native.List use get_elem?, length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Places
+
+inside : (rows : List ℕ) (row : ℕ) → place rows row ≤ length rows
+inside [] _ = omega only
+inside (one ∷ rest) row = grind (inside rest row)
+
+is-there : (rows : List ℕ) (row : ℕ) → place rows row < length rows → get_elem? rows (place rows row) ≡ Some row
+is-there [] _ never = absurd (omega only never)
+is-there (one ∷ rest) row found = grind (is-there rest row)
+
+-- A row that is there has a place.
+has-place : (rows : List ℕ) (at : ℕ) {row : ℕ} → get_elem? rows at ≡ Some row → place rows row ≤ at
+has-place [] _ never = absurd (grind only never)
+has-place (one ∷ rest) zero is = grind only is
+has-place (one ∷ rest) (suc at) {row} is = grind (has-place rest at {row = row} is)
+
+longer : (rows more : List ℕ) (row : ℕ) → place rows row < length rows → place (rows ++ more) row ≡ place rows row
+longer [] _ _ never = absurd (omega only never)
+longer (one ∷ rest) more row found = grind (longer rest more row)
+
+at-end : (rows : List ℕ) (row : ℕ) → place rows row ≡ length rows → place (rows ++ (row ∷ [])) row ≡ length rows
+at-end [] row _ = grind only
+at-end (one ∷ rest) row is = grind (at-end rest row, inside rest row)
+
+-- ## Lists without equal rows
+
+keeps : (found : List ℕ) (new row : ℕ) → place found row < length found → place (with_new found new) row ≡ place found row
+keeps found new row there = grind (longer found (new ∷ []) row there)
+
+grows : (found : List ℕ) (new : ℕ) → length found ≤ length (with_new found new)
+grows found new = grind (length-append found (new ∷ []))
+
+has-new : (found : List ℕ) (new : ℕ) → place (with_new found new) new ≡ place found new
+has-new found new = grind (at-end found new)
+
+new-inside : (found : List ℕ) (new : ℕ) → place found new < length (with_new found new)
+new-inside found new = grind (inside found new, length-append found (new ∷ []))
+
+still : (found asked : List ℕ) (row : ℕ) → place found row < length found → place (gather found asked) row ≡ place found row
+still _ [] _ _ = refl
+still found (new ∷ rest) row there =
+    let kept = keeps found new row there in
+    still (with_new found new) rest row (grind only (kept, grows found new, there)) ∙ kept
+
+in-all : (found asked : List ℕ) → length found ≤ length (gather found asked)
+in-all _ [] = omega only
+in-all found (new ∷ rest) = grind (in-all (with_new found new) rest, grows found new)
+
+-- The next row has the same place now as in the end.
+pub settled : (found rest : List ℕ) (row : ℕ) → place (gather found (row ∷ rest)) row ≡ place found row
+settled found rest row =
+    still (with_new found row) rest row (grind only (has-new found row, new-inside found row)) ∙ has-new found row
+
+finds : (found asked : List ℕ) → Finds asked (gather found asked) (which (gather found asked) asked)
+finds _ [] _ _ never = absurd (grind only never)
+finds found (row ∷ rest) zero same is =
+    let there : place (gather found (row ∷ rest)) row < length (gather found (row ∷ rest)) =
+          grind only (settled found rest row, new-inside found row, in-all (with_new found row) rest) in
+    (place (gather found (row ∷ rest)) row, refl,
+      subst (λ it. get_elem? (gather found (row ∷ rest)) (place (gather found (row ∷ rest)) row) ≡ Some it)
+        (grind only is)
+        (is-there (gather found (row ∷ rest)) row there))
+finds found (row ∷ rest) (suc index) other is = finds (with_new found row) rest index other is
+
+-- Each row is at its first place.
+abbrev First : List ℕ → Type 0
+First rows = (at row : ℕ) → get_elem? rows at ≡ Some row → place rows row ≡ at
+
+first-more : (found : List ℕ) (new : ℕ) → First found → place found new ≡ length found → First (found ++ (new ∷ []))
+first-more found new first isnt at row is = elim (same_or_not at (length found)) [
+  | inl last ↦
+      let same : row ≡ new = grind only (at_pushed found new at last, is) in
+      ap (place (found ++ (new ∷ []))) same ∙ at-end found new isnt ∙ sym last
+  | inr differs ↦
+      let here : at < length found = grind only (at_bound (found ++ (new ∷ [])) at is, length-append found (new ∷ []), differs) in
+      let was : get_elem? found at ≡ Some row = sym (at_front found (new ∷ []) at here) ∙ is in
+      let same = first at row was in
+      longer found (new ∷ []) row (grind only (same, here)) ∙ same
+]
+
+first-new : (found : List ℕ) (new : ℕ) → First found → First (with_new found new)
+first-new found new first = by_case (eqb (place found new) (length found)) refl
+  where
+    by_case : (is : Bool) → eqb (place found new) (length found) ≡ is → First (cond is (found ++ (new ∷ [])) found)
+    by_case true is = first-more found new first (grind only is)
+    by_case false _ = first
+
+first-all : (found asked : List ℕ) → First found → First (gather found asked)
+first-all _ [] first = first
+first-all found (new ∷ rest) first = first-all (with_new found new) rest (first-new found new first)
+
+differ : (asked : List ℕ) → Differ (once asked)
+differ asked one other row is same =
+    let first = first-all [] asked (λ _ _ never. absurd (grind only never)) in
+    sym (first one row is) ∙ first other row same
+
+pub once-once-loop-row-preserved : goal.once-once-loop-row-preserved-goal
+once-once-loop-row-preserved it =
+    grind (settled it.loop-row.rows it.borrow-next.new it.in-Some.field-0.now, it.loop-row.invariant,
+      length-append it.loop-row.rows (it.in-Some.field-0.now ∷ []),
+      append_assoc it.loop-row.which (it.place-at.result ∷ []) (which (once it.args.asked.now) it.borrow-next.new))
+
+pub once-once-returns-clause-finds : goal.once-once-returns-clause-finds-goal
+once-once-returns-clause-finds it =
+    let rows : it.loop-row.rows ≡ once it.args.asked.now =
+          grind (it.loop-row.invariant.0, it.next.ensures.value, it.in-None.is) in
+    let places : it.loop-row.which ≡ which (once it.args.asked.now) it.args.asked.now =
+          grind (it.loop-row.invariant.1, it.next.ensures.value, it.in-None.is, append-nil it.loop-row.which) in
+    subst (λ all. Finds it.args.asked.now all it.loop-row.which) (sym rows)
+      (subst (Finds it.args.asked.now (once it.args.asked.now)) (sym places) (finds [] it.args.asked.now))
+
+pub once-once-returns-clause-differ : goal.once-once-returns-clause-differ-goal
+once-once-returns-clause-differ it =
+    let rows : it.loop-row.rows ≡ once it.args.asked.now =
+          grind (it.loop-row.invariant.0, it.next.ensures.value, it.in-None.is) in
+    subst Differ (sym rows) (differ it.args.asked.now)

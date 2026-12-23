@@ -1,0 +1,64 @@
+-- Pages that are read together.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.engram.types use runs-Run as Run
+from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
+from native.Bool use ltb
+from native.List use get_elem?
+from std.Bool use Bool, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- No page is before the one ahead of it. All are below 2^32.
+abbrev pub Ordered_from : (least : ℕ) → List ℕ → Type 0
+Ordered_from _ [] = ⊤
+Ordered_from least (page ∷ rest) = (least ≤ page) × (page < 4294967296) × Ordered_from page rest
+
+abbrev pub Ordered : List ℕ → Type 0
+Ordered = Ordered_from 0
+
+abbrev pub run : (page pages : ℕ) → Run
+run page pages = record { page = page; pages = pages; }
+
+-- The pages from `one`'s first one to this one.
+abbrev pub longer : (one : Run) → (page : ℕ) → Run
+longer one page = run one.page (page + 1 - one.page)
+
+abbrev pub goes_on : (one : Run) → (page : ℕ) → Bool
+goes_on one page = ltb page (one.page + one.pages + 2) && leb (page + 1 - one.page) 32
+
+abbrev pub runs_after : Option Run → List ℕ → List Run
+runs_after None [] = []
+runs_after (Some one) [] = one ∷ []
+runs_after None (page ∷ rest) = runs_after (Some (run page 1)) rest
+runs_after (Some one) (page ∷ rest) =
+    cond (goes_on one page) (runs_after (Some (longer one page)) rest) (one ∷ runs_after (Some (run page 1)) rest)
+
+-- What is known of the run that may go on: it is within limits, and the next page isn't before its last one.
+abbrev pub Goes : Option Run → List ℕ → Type 0
+Goes None rest = Ordered rest
+Goes (Some one) rest = (1 ≤ one.pages) × (one.pages ≤ 32) × (one.page + one.pages ≤ 4294967296)
+    × Ordered_from (one.page + one.pages - 1) rest
+
+abbrev pub runs : (pages : List ℕ) → List Run
+runs = runs_after None
+
+abbrev pub Has : Run → (page : ℕ) → Type 0
+Has one page = (one.page ≤ page) × (page < one.page + one.pages)
+
+abbrev pub Asked : (pages : List ℕ) → (page : ℕ) → Type 0
+Asked pages page = (index : ℕ) × (get_elem? pages index ≡ Some page)
+
+-- Each run begins after the one before it ends.
+abbrev pub Apart_from : (least : ℕ) → List Run → Type 0
+Apart_from _ [] = ⊤
+Apart_from least (one ∷ rest) = (least ≤ one.page) × Apart_from (one.page + one.pages) rest
+
+pub record Covers (pages : List ℕ) (all : List Run) : Type 0 where
+  -- Each page that is asked for is in a run.
+  pub has : (index page : ℕ) → get_elem? pages index ≡ Some page
+      → (at : ℕ) × (one : Run) × (get_elem? all at ≡ Some one) × Has one page
+  -- The first and the last page of a run are asked for, so nothing is read before or after all that is.
+  pub bounds : (at : ℕ) → (one : Run) → get_elem? all at ≡ Some one
+      → (1 ≤ one.pages) × (one.pages ≤ 32) × Asked pages one.page × Asked pages (one.page + one.pages - 1)
+  pub apart : Apart_from 0 all

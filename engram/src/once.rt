@@ -1,6 +1,7 @@
 //! Rows that are asked for more than once are looked up once: `include/ds41_engram_dedup.hpp`.
 
-ghost { from Rattle.engram.specs.Once use place, once, which };
+ghost { from Rattle.engram.specs.Once use Differ, Finds, once, place, which };
+ghost { from native.List use length };
 
 use std::vec::Vec;
 
@@ -18,6 +19,8 @@ pub struct Once {
 pub fn once(asked: &[u64]) -> Once
     ensures rows { result.rows ≡ once asked.now }
     ensures which { result.which ≡ which (once asked.now) asked.now }
+    ensures finds { Finds asked.now result.rows result.which }
+    ensures differ { Differ result.rows }
 {
     let mut rows = Vec::new();
     let mut which = Vec::new();

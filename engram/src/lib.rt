@@ -7,4 +7,6 @@
 #![total(derives)]
 
 pub mod hash;
+pub mod once;
+pub mod runs;
 pub mod table;

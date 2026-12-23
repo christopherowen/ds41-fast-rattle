@@ -2,6 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.engram.crate.given as given
 use Rattle.engram.specs.Hash as hash
+use Rattle.engram.specs.Once as once
+use Rattle.engram.specs.Runs as runs
 use Rattle.engram.specs.Table as table
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
 from RattleGenerated.Prelude use Some
@@ -68,4 +70,28 @@ table-find = record {
       (table.find now.piece-iterator now.row ≡ table.find now.pieces.now now.row)
       × ((from : _) × (used : _) × table.Laid_from from used now.piece-iterator × (from ≤ now.row)
         × (from + table.all now.piece-iterator ≡ table.all now.pieces.now) × ((rank : ℕ) → used rank ≤ from));
+}
+
+abbrev pub once-place {𝓁} : given.once-place-given {𝓁, _}
+once-place = record {
+  loop-at = λ now.
+      (now.at + once.place (drop now.at now.rows.now) now.row ≡ once.place now.rows.now now.row)
+      × (now.at ≤ length now.rows.now);
+  loop-at-measure = λ now. length now.rows - now.at;
+}
+
+abbrev pub once-once {𝓁} : given.once-once-given {𝓁, _}
+once-once = record {
+  loop-row = λ now.
+      (once.gather now.rows now.row-iterator ≡ once.once now.asked.now)
+      × (now.which ++ once.which (once.once now.asked.now) now.row-iterator
+        ≡ once.which (once.once now.asked.now) now.asked.now)
+      × (length now.rows + length now.row-iterator ≤ length now.asked.now);
+}
+
+abbrev pub runs-runs {𝓁} : given.runs-runs-given {𝓁, _}
+runs-runs = record {
+  loop-page = λ now.
+      (now.found ++ runs.runs_after now.now now.page-iterator ≡ runs.runs now.pages.now)
+      × runs.Goes now.now now.page-iterator;
 }
