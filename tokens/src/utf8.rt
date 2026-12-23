@@ -12,7 +12,7 @@ use std::vec::Vec;
 /// byte must be from `low` to `high`.
 #[derive(Clone, Copy)]
 pub struct Started {
-    left: u32,
+    pub(crate) left: u32,
     code: u32,
     low: u32,
     high: u32,

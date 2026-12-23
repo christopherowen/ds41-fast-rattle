@@ -1,0 +1,118 @@
+//! The text of tokens, all at once or as they come.
+//!
+//! Ports of `decode_step`, `decode`, `decode_marked_step` and `decode_tokens_incremental_with_pending`.
+
+ghost { from Rattle.tokens.specs.Decode use all_tokens, ended_letters, is_control, marked, said, said_from, said_one };
+ghost { from Rattle.tokens.specs.Vocabulary use known };
+ghost { from Rattle.tokens.specs.Utf8 use Sound, nothing };
+ghost { from std.List use ◌++◌ };
+
+use crate::utf8::{read_from, Started, BAD, NOTHING};
+use crate::vocabulary::{known, same, Name, Vocabulary};
+use std::vec::Vec;
+
+/// A character of an answer. `control` says that it is from a control token, `｜DSML｜` or `</think>`. Other tokens can spell the
+/// same characters, and those mean nothing.
+#[derive(Clone, Copy)]
+pub struct Letter {
+    pub code: char,
+    pub control: bool,
+}
+
+pub(crate) const DSML: [char; 6] = ['｜', 'D', 'S', 'M', 'L', '｜'];
+pub(crate) const THINK_END: [char; 8] = ['<', '/', 't', 'h', 'i', 'n', 'k', '>'];
+
+/// Reads tokens as they come. It holds back a character of which some bytes are missing, at most 3 bytes.
+#[derive(Drop)]
+pub struct Decoder {
+    started: Started,
+    ghost sound: { Sound started },
+}
+
+#[total]
+fn is_control(text: &[char]) -> bool
+    ensures { result ≡ is_control text.now }
+{
+    same(text, &DSML) || same(text, &THINK_END)
+}
+
+#[total]
+fn push_letters(codes: &[char], control: bool, out: &mut Vec<Letter>)
+    ensures { out.new ≡ out.old ++ marked control codes.now }
+{
+    let mut at = 0;
+    while at < codes.len() {
+        out.push(Letter { code: codes[at], control });
+        at += 1;
+    }
+}
+
+impl Decoder {
+    /// For the start of a text.
+    #[total]
+    pub fn new() -> Decoder
+        ensures { result.started ≡ nothing }
+    {
+        Decoder { started: NOTHING }
+    }
+
+    #[total]
+    fn push_one(&mut self, vocabulary: &Vocabulary, token: u32, out: &mut Vec<Letter>)
+        ensures out { out.new ≡ out.old ++ (said_one (known vocabulary.now.names token) self.old.started).0 }
+        ensures state { self.new.started ≡ (said_one (known vocabulary.now.names token) self.old.started).1 }
+    {
+        match known(&vocabulary.names, token) {
+            Name::Free => {}
+            Name::Text(bytes) => {
+                let mut codes = Vec::new();
+                self.started = read_from(self.started, bytes, &mut codes);
+                push_letters(&codes, false, out);
+            }
+            Name::Special(text) => {
+                self.finish(out);
+                push_letters(text, is_control(text), out);
+            }
+        }
+    }
+
+    /// Adds the characters that these tokens end.
+    #[total]
+    pub fn push(&mut self, vocabulary: &Vocabulary, tokens: &[u32], out: &mut Vec<Letter>)
+        ensures out { out.new ≡ out.old ++ (said_from vocabulary.now self.old.started tokens.now).0 }
+        ensures state { self.new.started ≡ (said_from vocabulary.now self.old.started tokens.now).1 }
+    {
+        let mut at = 0;
+        while at < tokens.len() {
+            self.push_one(vocabulary, tokens[at], out);
+            at += 1;
+        }
+    }
+
+    /// The text ends here. A character that isn't whole gives one U+FFFD.
+    #[total]
+    pub fn finish(&mut self, out: &mut Vec<Letter>)
+        ensures out { out.new ≡ out.old ++ ended_letters self.old.started }
+        ensures state { self.new.started ≡ nothing }
+    {
+        if self.started.left != 0 {
+            out.push(Letter { code: BAD, control: false });
+        }
+        self.started = NOTHING;
+    }
+}
+
+/// The text of an answer that comes in these steps. It is that of all the tokens at once.
+#[total]
+pub fn decode(vocabulary: &Vocabulary, steps: &[Vec<u32>]) -> Vec<Letter>
+    ensures { result ≡ said vocabulary.now (all_tokens steps.now) }
+{
+    let mut decoder = Decoder::new();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < steps.len() {
+        decoder.push(vocabulary, &steps[at], &mut out);
+        at += 1;
+    }
+    decoder.finish(&mut out);
+    out
+}

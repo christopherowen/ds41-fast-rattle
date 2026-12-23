@@ -66,7 +66,7 @@ struct Texts {
 }
 
 #[total]
-fn same(one: &[char], other: &[char]) -> bool
+pub(crate) fn same(one: &[char], other: &[char]) -> bool
     ensures { result ≡ same one.now other.now }
 {
     if one.len() != other.len() {
@@ -148,7 +148,7 @@ pub struct Vocabulary {
 }
 
 #[total]
-fn known(names: &[Name], id: u32) -> &Name
+pub(crate) fn known(names: &[Name], id: u32) -> &Name
     ensures { result.now ≡ known names.now id }
 {
     if id as usize >= names.len() {
