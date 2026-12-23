@@ -107,6 +107,8 @@ for source in range(4):
     same.only('cpp', rf'^copy h2d d_page_tables\+{start} <- host {4 * end} ', why, 'resume')
     same.only('cpp', rf'^copy-async h2d d_page_tables\+{start + 4 * end} <- h_page_tables\+\d+ 4 ', why, 'resume')
     same.only('rust', rf'^copy-async h2d d_page_tables\+{start} <- h_page_tables\+\d+ {4 * end + 4} ', why, 'resume')
+same.only('cpp', r'^(allocate device device\d+|copy h2d device\d+ <- host) 128\b', "a list on the GPU has the pages that "
+          "another slot reads, and as many -1", 'resume')
 same.only('cpp', '^finish stream$', "a slot that starts over or gets pages waits for copies to the tables", 'resume')
 same.only('rust', '^finish stream$', "a pass ends with it, and the rest of these isn't here",
           'resume|image|prefill_24x64')

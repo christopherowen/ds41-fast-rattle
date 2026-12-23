@@ -11,7 +11,7 @@ same.only('cpp', rf'^copy-async d2d (.*<- )?(d_slot_ids|d_token_ids|d_positions|
 def earlier(found):
     return f'{found[1]}d_h4_b+{int(found[2]) - 4 * 2560}{found[3]}'
 
-COUNTS = '(?:d_cand_count|d_comp_topk_n)'
+COUNTS = '(?:d_cand_count|d_comp_topk(?:_n)?|d_cqsp64_topk_phys)'
 for here in rf'(.* )d_h4_b\+(\d+)( <- {COUNTS} .*)', rf'(.* {COUNTS} <- )d_h4_b\+(\d+)(.*)':
     same.line(f'^{here}$', earlier, "the four arrays before it aren't kept")
 
