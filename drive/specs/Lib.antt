@@ -3,7 +3,7 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.accept.types use Reason
 from Rattle.begin.specs.Faults use origin_at
-from Rattle.begin.types use faults-Origin as Origin
+from Rattle.begin.types use Way, faults-Origin as Origin
 from Rattle.drive.types use Doing, books-Books as Books, books-Settings as Settings, request-Line as Line, request-Request as Request
 from Rattle.orders.specs use tokens_fit
 from Rattle.orders.types use Asked
@@ -47,6 +47,14 @@ Asks _ _ _ _ [] all = all ≡ []
 Asks engine lines kind parts (at ∷ rest) all =
     (first : Asked) × (later : List Asked) × (all ≡ first ∷ later) × (asked_at engine lines kind parts at ≡ Some first)
     × Asks engine lines kind parts rest later
+
+-- How many tokens of its prompt a request doesn't have to run.
+abbrev pub cached_by : Option Way → ℕ
+cached_by None = 0
+cached_by (Some (Way.Wait _ _ _)) = 0
+cached_by (Some (Way.Replay _ from _ _)) = from
+cached_by (Some (Way.Share _ tokens _ _)) = tokens
+cached_by (Some (Way.Adopt _ tokens _ _)) = tokens
 
 -- Nobody may use the slot of any of the first `count` parts whose request had a fault.
 abbrev pub Blamed : (count : ℕ) → List Part → List Answer → List Origin → Type 0
