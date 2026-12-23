@@ -9,6 +9,7 @@ mod alphabet;
 pub mod decode;
 mod kinds;
 mod merge;
+pub mod prompt;
 mod split;
 mod tree;
 mod utf8;

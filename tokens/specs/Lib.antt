@@ -3,6 +3,7 @@
 pub mod Alphabet
 pub mod Decode
 pub mod Kinds
+pub mod Prompt
 pub mod Split
 pub mod Merge
 pub mod Table

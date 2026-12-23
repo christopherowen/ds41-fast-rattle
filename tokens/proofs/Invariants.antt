@@ -10,6 +10,7 @@ from Rattle.tokens.specs.Alphabet use bytes_of
 from Rattle.tokens.specs.Decode use all_tokens as joined_steps, marked, said_from
 from Rattle.tokens.specs.Kinds use kind, line_end, runs, space
 from Rattle.tokens.specs.Merge use encoded, joined, rank
+from Rattle.tokens.specs.Prompt use many, placed, prompt_tokens, with_images
 from Rattle.tokens.specs.Split use run, split, upto_last
 from Rattle.tokens.specs.Table use found
 from Rattle.tokens.specs.Tree use Sound as SoundTree, leaves, size
@@ -255,4 +256,36 @@ decode-decode = record {
       let whole = said_from now.vocabulary.now nothing (joined_steps now.steps.now) in
       (now.at ≤ length now.steps.now) × (now.out ++ rest.0 ≡ whole.0) × (rest.1 ≡ whole.1);
   loop-at-measure = λ now. length now.steps - now.at;
+}
+
+-- ## Prompts
+
+abbrev pub prompt-find {𝓁} : given.prompt-find-given {𝓁, _}
+prompt-find = record {
+  loop-at = λ now. find (drop now.at now.list.now) now.text.now ≡ find now.list.now now.text.now;
+  loop-at-measure = λ now. length now.list - now.at;
+}
+
+abbrev pub prompt-impl-Vocabulary-encode {𝓁} : given.prompt-impl-Vocabulary-encode-given {𝓁, _}
+prompt-impl-Vocabulary-encode = record {
+  loop-at = λ now.
+      (now.at ≤ length now.parts.now)
+      × (now.tokens ++ prompt_tokens now.self.now (drop now.at now.parts.now) ≡ prompt_tokens now.self.now now.parts.now);
+  loop-at-measure = λ now. length now.parts - now.at;
+}
+
+abbrev pub prompt-impl-Vocabulary-encode_with_images {𝓁} : given.prompt-impl-Vocabulary-encode_with_images-given {𝓁, _}
+prompt-impl-Vocabulary-encode_with_images = record {
+  loop-at = λ now.
+      (now.at ≤ length now.parts.now) × (length now.starts ≤ length now.sizes.now)
+      × (placed now.self.now (record { tokens = now.tokens; starts = now.starts; }) (drop now.at now.parts.now)
+            (drop (length now.starts) now.sizes.now)
+          ≡ with_images now.self.now now.parts.now now.sizes.now);
+  loop-at-measure = λ now. length now.parts - now.at;
+}
+
+abbrev pub prompt-push_image {𝓁} : given.prompt-push_image-given {𝓁, _}
+prompt-push_image = record {
+  loop-left = λ now. now.tokens.old ++ many now.left ≡ now.args.tokens.old ++ many now.size;
+  loop-left-measure = λ now. now.left;
 }
