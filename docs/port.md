@@ -25,7 +25,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `reads` has how the Engram reads are cut up, filled up and counted. Left: the calls to `io_uring`, the reader's timeouts and its probe of the disk, the KV files, and the whole ring |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 31 of 744 |
-| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. Left: see below |
+| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. For the server, `http` reads requests and writes responses and events, `json` reads and writes their bodies, and `decimal` the numbers in them. Left: see below |
 
 ## What `serve` ties together, and what it assumes
 
@@ -105,6 +105,22 @@ Not in it yet:
   ran while others made tokens.
 - **`wire`** refuses flags that it doesn't know, slots from 64 on, and padding that isn't zero. The C++ ignores the
   first and doesn't check the second.
+- **`json`, a name that comes twice in an object.** The value has it once, where it first stood and with its last value. The
+  original keeps both, and skips the first one when it looks a name up or writes the value. So the text is the same.
+- **`json`, bytes that aren't UTF-8.** A string that has them is refused. The original only gets text.
+- **`decimal`, numbers of more than 1100 digits.** They have no float here, without the zeros in front. They stay text
+  unless someone asks for the float.
+- **`decimal`, an `f32`.** It is the nearest one to the text. The original reads an `f64` and makes the `f32` from it. That
+  rounds twice, and now and then gives the next one.
+- **`decimal`, what a number is.** Only what JSON calls one. `str::parse` also takes `inf`, `.5`, `5.` and `+5`.
+- **`http`, lines of a head.** Each ends with CR and LF. A name stands right before its colon, and a line isn't continued on
+  the next one. The original also ends a line at an LF alone, takes blanks before the colon, and skips lines without one.
+- **`http`, a second `Transfer-Encoding`.** It is refused, as is any coding but `chunked`. A `Content-Length` may come twice if
+  both are the same, as in the original.
+- **`http`, chunks.** Nothing may stand before a chunk's size, and no control character in its line or in a trailer.
+- **`http`, limits.** They count the bytes of the request, and not what came behind it in the same piece. A size line has at
+  most 8192 bytes and a trailer 16384, always. In the original all of this depends on how the input was cut:
+  the same request may pass or not.
 
 ## What Rattle and its ARM64 backend still lack for this
 
