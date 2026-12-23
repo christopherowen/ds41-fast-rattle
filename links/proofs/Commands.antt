@@ -55,7 +55,7 @@ gathered {deadline} {kind} {own} {old} {new} {before} {after} is it =
 
 pub votes-impl-Links-count-close-always : goal.votes-impl-Links-count-close-always-goal
 votes-impl-Links-count-close-always it =
-    let (_, (_, _, _, talks)) = gathered it.in-Some.is it.gather_as-votes.ensures.io in
+    let (_, (_, _, _, _, talks)) = gathered it.in-Some.is it.gather_as-votes.ensures.io in
     own_steps λ _ closed. timely_then (talks_timely talks) (timely_later omega closed)
 
 -- ## Commands

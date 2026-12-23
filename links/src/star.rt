@@ -187,6 +187,19 @@ impl Links {
         self.count_one();
         Some(all)
     }
+
+    /// `hypercube_allgather_host_small`: the words of all ranks, those of rank 0 first, or nothing and the links are
+    /// broken. Each rank has to give as many words.
+    #[partial]
+    #[never_panics]
+    pub fn gather(&mut self, own: &[u32], deadline: u64) -> Option<Vec<u32>>
+        requires { length own.now ≤ 65536 }
+        always io { Own (Timely deadline io.old) io.log }
+        ensures io { Gathers deadline 7 own.now self.old self.new io.old io.new result }
+    {
+        self.gather_as(7, own, deadline)
+    }
+
     /// The words of all ranks, those of rank 0 first, if each has as many. Rank 0 asks the others, and tells them all.
     /// A rank whose own words come back changed breaks its links.
     #[partial]

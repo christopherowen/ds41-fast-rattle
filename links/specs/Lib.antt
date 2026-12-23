@@ -5,4 +5,5 @@ pub mod Meet
 pub mod Peers
 pub mod Round
 pub mod Talk
+pub mod Together
 pub mod Votes

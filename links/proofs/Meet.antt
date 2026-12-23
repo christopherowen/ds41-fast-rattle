@@ -851,7 +851,7 @@ round_timely {deadline} {kind} {own} {links} {before} {after} it = elim (either 
 
     of_root : RootBreaks deadline kind own links before after → Timely deadline before after
     of_root (while_hearing broke) = hearing broke
-    of_root (while_telling _ _ heard broke) = timely_then (talks_timely heard) (telling broke)
+    of_root (while_telling _ _ _ _ heard broke) = timely_then (talks_timely heard) (telling broke)
 
     of_worker : WorkerBreaks deadline kind own links before after → Timely deadline before after
     of_worker (while_asking broke) = telling broke
@@ -862,7 +862,7 @@ broken_timely : {deadline : ℕ} {own : Agreement} {old new : Links} {before aft
     → Agrees deadline own old new before after Agreed.Broken → Timely deadline before after
 broken_timely {own = own} {old} it = elim it.outcome.1 [
     | inl broke ↦ round_timely {own = agreement_words own} {links = old} broke
-    | inr (_, _, (_, _, _, talks), _, closed) ↦ timely_then (talks_timely talks) (closes_timely old.sockets closed)
+    | inr (_, _, (_, _, _, _, talks), _, closed) ↦ timely_then (talks_timely talks) (closes_timely old.sockets closed)
   ]
 
 pub meet-start-returns : goal.meet-start-returns-goal

@@ -97,7 +97,8 @@ Breaks links Wrong before after =
 pub record Says (deadline kind : ℕ) (body : List ℕ) (old new : Links) (before after : List Exchange) (result : Bool)
     : Type 0 where
   pub outcome : elim result [
-    | true ↦ (new ≡ after_turn old) × Talks deadline before (told old.turn kind body old.sockets) after
+    | true ↦
+        (0 < length old.sockets) × (new ≡ after_turn old) × Talks deadline before (told old.turn kind body old.sockets) after
     | false ↦ (new ≡ broken old) × Breaks old (ToldPart deadline old.turn kind body old.sockets) before after
   ]
 
@@ -105,7 +106,7 @@ pub record Hears (deadline kind count : ℕ) (old new : Links) (before after : L
     : Type 0 where
   pub outcome : elim result [
     | some all ↦
-        (new ≡ after_turn old) × (length all ≡ count * length old.sockets) × AreWords all
+        (0 < length old.sockets) × (new ≡ after_turn old) × (length all ≡ count * length old.sockets) × AreWords all
         × Talks deadline before (heard old.turn kind count old.sockets all) after
     | none ↦ (new ≡ broken old) × Breaks old (HeardPart deadline old.turn kind count old.sockets) before after
   ]
@@ -128,6 +129,7 @@ pub data RootBreaks (deadline kind : ℕ) (own : List ℕ) (links : Links) (befo
   while_hearing : Breaks links (HeardPart deadline links.turn kind (length own) links.sockets) before after
       → RootBreaks deadline kind own links before after
   while_telling : (others : List ℕ) (middle : List Exchange)
+      → length others ≡ length own * length links.sockets → AreWords others
       → Talks deadline before (heard links.turn kind (length own) links.sockets others) middle
       → Breaks links (ToldPart deadline (next links.turn) kind (own ++ others) links.sockets) middle after
       → RootBreaks deadline kind own links before after
@@ -154,7 +156,7 @@ RoundBreaks deadline kind own links before after =
 
 abbrev pub IsRound : (deadline kind : ℕ) (own : List ℕ) (old : Links) (all : List ℕ) (before after : List Exchange) → Type 0
 IsRound deadline kind own old all before after =
-    (length all ≡ old.ranks * length own) × AreWords all × (part (length own) old.rank all ≡ own)
+    (0 < length old.sockets) × (length all ≡ old.ranks * length own) × AreWords all × (part (length own) old.rank all ≡ own)
     × Talks deadline before (round old kind own all) after
 
 pub record Gathers (deadline kind : ℕ) (own : List ℕ) (old new : Links) (before after : List Exchange) (result : Option (List ℕ))

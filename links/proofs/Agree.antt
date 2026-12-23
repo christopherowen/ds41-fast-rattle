@@ -165,12 +165,12 @@ agree-read_all-returns-clause-all_of_these it those each same =
 
 pub agree-impl-Links-agree-close-always : goal.agree-impl-Links-agree-close-always-goal
 agree-impl-Links-agree-close-always it =
-    let (_, (_, _, _, talks)) = gathered it.in-Some.is it.gather_as-all.ensures.io in
+    let (_, (_, _, _, _, talks)) = gathered it.in-Some.is it.gather_as-all.ensures.io in
     own_steps λ _ closed. timely_then (talks_timely talks) (timely_later omega closed)
 
 pub agree-impl-Links-agree-close-2-always : goal.agree-impl-Links-agree-close-2-always-goal
 agree-impl-Links-agree-close-2-always it =
-    let (_, (_, _, _, talks)) = gathered it.in-Some.is it.gather_as-all.ensures.io in
+    let (_, (_, _, _, _, talks)) = gathered it.in-Some.is it.gather_as-all.ensures.io in
     own_steps λ _ closed. timely_then (talks_timely talks) (timely_later omega closed)
 
 -- If nothing is wrong, then everyone sent what this rank sent.
@@ -209,7 +209,7 @@ agree-impl-Links-agree-returns-then-len-eq0 it =
     let those = it.in-Some-read_all.field-0 in
     let own_is : it.as_slice.result.now ≡ agreement_words own = it.as_slice.ensures.value ∙ it.encode.ensures.value in
     let round_is = subst (λ own. IsRound it.args.deadline 1 own it.args.self.old all it.io.old it.gather_as-all.io) own_is round in
-    let (size, _, quotes, _) = round_is in
+    let (_, size, _, quotes, _) = round_is in
     let (words_are, count) = it.read_all-those.ensures.only_these those it.in-Some-read_all.is in
     let none_wrong : it.problems-problems.result ≡ some [] =
       it.in-Some-problems.is ∙ ap some (no_problems it.in-Some-problems.field-0 (sym it.len.ensures.value ∙ it.if-len-eq0.is)) in

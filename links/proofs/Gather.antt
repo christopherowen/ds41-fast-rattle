@@ -107,9 +107,9 @@ mod _ {deadline kind : ℕ} {own others : List ℕ} {old asked new : Links} {bef
       → Says deadline kind (own ++ others) asked new middle after true
       → Gathers deadline kind own old new before after (some (own ++ others))
   root_told own_small fits works is hears says =
-      let (asked_is, size, small, first) = hears.outcome in
-      let (new_is, second) = (subst (λ asked. Says deadline kind (own ++ others) asked new middle after true) asked_is says).outcome in
-      record { outcome = (new_is, (length-append own others ∙ ap (length own +◌) size ∙ many (length own) old fits works is,
+      let (works_now, asked_is, size, small, first) = hears.outcome in
+      let (_, new_is, second) = (subst (λ asked. Says deadline kind (own ++ others) asked new middle after true) asked_is says).outcome in
+      record { outcome = (new_is, (works_now, length-append own others ∙ ap (length own +◌) size ∙ many (length own) old fits works is,
         are_words_append own others own_small small,
         ap (λ offset. take (length own) (drop offset (own ++ others)))
             (ap (length own *◌) is ∙ no_offset (length own)) ∙ front_of own others,
@@ -123,21 +123,21 @@ mod _ {deadline kind : ℕ} {own others : List ℕ} {old asked new : Links} {bef
       → Says deadline kind (own ++ others) asked new middle after false
       → Gathers deadline kind own old new before after none
   root_stopped is hears says =
-      let (asked_is, _, _, first) = hears.outcome in
+      let (works_now, asked_is, size, small, first) = hears.outcome in
       let (new_is, breaks) = (subst (λ asked. Says deadline kind (own ++ others) asked new middle after false) asked_is says).outcome in
-      record { outcome = (ap (λ links. links.sockets) new_is, root_breaks is (while_telling others middle first breaks)); }
+      record { outcome = (ap (λ links. links.sockets) new_is, root_breaks is (while_telling others middle size small first breaks)); }
 
 mod _ {deadline kind : ℕ} {own all : List ℕ} {old asked new : Links} {before middle after : List Exchange} where
   worker_heard : Fits old.rank old.ranks old.sockets → (old.sockets ≡ [] → ⊥) → (old.rank ≡ 0 → ⊥)
       → Says deadline kind own old asked before middle true
       → Hears deadline kind (asked.ranks * length own) asked new middle after (some all)
-      → (new ≡ after_turn (after_turn old)) × (length all ≡ old.ranks * length own) × AreWords all
+      → (0 < length old.sockets) × (new ≡ after_turn (after_turn old)) × (length all ≡ old.ranks * length own) × AreWords all
         × Talks deadline before (round old kind own all) after
   worker_heard fits works not_so says hears =
-      let (asked_is, first) = says.outcome in
-      let (new_is, size, small, second) =
+      let (works_now, asked_is, first) = says.outcome in
+      let (_, new_is, size, small, second) =
         (subst (λ asked. Hears deadline kind (asked.ranks * length own) asked new middle after (some all)) asked_is hears).outcome in
-      (new_is, size ∙ ap ((old.ranks * length own) *◌) (one old fits works not_so) ∙ once (old.ranks * length own), small,
+      (works_now, new_is, size ∙ ap ((old.ranks * length own) *◌) (one old fits works not_so) ∙ once (old.ranks * length own), small,
         worker_round not_so (talks_all first second))
     where
       once : (count : ℕ) → count * 1 ≡ count
@@ -149,7 +149,7 @@ mod _ {deadline kind : ℕ} {own : List ℕ} {old asked new : Links} {before mid
       → Hears deadline kind (asked.ranks * length own) asked new middle after none
       → Gathers deadline kind own old new before after none
   worker_stopped not_so says hears =
-      let (asked_is, first) = says.outcome in
+      let (works_now, asked_is, first) = says.outcome in
       let (new_is, breaks) =
         (subst (λ asked. Hears deadline kind (asked.ranks * length own) asked new middle after none) asked_is hears).outcome in
       record { outcome = (ap (λ links. links.sockets) new_is, worker_breaks not_so (while_waiting middle first breaks)); }
@@ -158,7 +158,7 @@ mod _ {deadline kind : ℕ} {own : List ℕ} {old asked new : Links} {before mid
 
 pub star-impl-Links-gather_as-say-always : goal.star-impl-Links-gather_as-say-always-goal
 star-impl-Links-gather_as-say-always it =
-    let (_, _, _, talks) = (heard_all it.in_ok-others.is it.hear-others.ensures.io).outcome in
+    let (_, _, _, _, talks) = (heard_all it.in_ok-others.is it.hear-others.ensures.io).outcome in
     own_steps λ _. timely_then (talks_timely talks)
 
 -- How the code comes to its count and its list.
@@ -203,7 +203,7 @@ star-impl-Links-gather_as-returns-then-rank-eq0 it =
 
 pub star-impl-Links-gather_as-hear-all-always : goal.star-impl-Links-gather_as-hear-all-always-goal
 star-impl-Links-gather_as-hear-all-always it =
-    let (_, talks) = (said it.if-not-say-2.is it.say-2.ensures.io).outcome in
+    let (_, _, talks) = (said it.if-not-say-2.is it.say-2.ensures.io).outcome in
     own_steps λ _. timely_then (talks_timely talks)
 
 pub star-impl-Links-gather_as-returns-in_err-all : goal.star-impl-Links-gather_as-returns-in_err-all-goal
@@ -219,8 +219,8 @@ star-impl-Links-gather_as-returns-in_err-all it =
 
 pub star-impl-Links-gather_as-close-always : goal.star-impl-Links-gather_as-close-always-goal
 star-impl-Links-gather_as-close-always it =
-    let (_, first) = (said it.if-not-say-2.is it.say-2.ensures.io).outcome in
-    let (_, _, _, second) = (heard_all it.in_ok-all.is it.hear-all.ensures.io).outcome in
+    let (_, _, first) = (said it.if-not-say-2.is it.say-2.ensures.io).outcome in
+    let (_, _, _, _, second) = (heard_all it.in_ok-all.is it.hear-all.ensures.io).outcome in
     own_steps λ _ closed. timely_then (timely_then (talks_timely first) (talks_timely second)) (timely_later omega closed)
 
 -- Where the code looks for this rank's words.
@@ -234,7 +234,7 @@ quoted {old} {new} {count} {size} {all} {copy} new_is count_is copy_is found_is 
 pub star-impl-Links-gather_as-returns-then-not-starts_with : goal.star-impl-Links-gather_as-returns-then-not-starts_with-goal
 star-impl-Links-gather_as-returns-then-not-starts_with it =
     let first = said it.if-not-say-2.is it.say-2.ensures.io in
-    let (new_is, _, _, talks) = worker_heard it.ranges.self-invariant.fits (it.say-2.ensures.plain.works it.if-not-say-2.is) it.if-rank-eq0.is
+    let (_, new_is, _, _, talks) = worker_heard it.ranges.self-invariant.fits (it.say-2.ensures.plain.works it.if-not-say-2.is) it.if-rank-eq0.is
       first (as_count (ap (it.borrow-say-2.new.ranks *◌) (it.count.is ∙ it.len.ensures.value))
         (heard_all it.in_ok-all.is it.hear-all.ensures.io)) in
     let differs : part (length it.args.own.now) it.args.self.old.rank it.in_ok-all.field-0 ≡ it.args.own.now → ⊥ = λ same.
@@ -255,7 +255,7 @@ star-impl-Links-gather_as-returns-then-not-starts_with it =
 pub star-impl-Links-gather_as-returns : goal.star-impl-Links-gather_as-returns-goal
 star-impl-Links-gather_as-returns it =
     let first = said it.if-not-say-2.is it.say-2.ensures.io in
-    let (new_is, size, small, talks) = worker_heard it.ranges.self-invariant.fits (it.say-2.ensures.plain.works it.if-not-say-2.is) it.if-rank-eq0.is
+    let (works_now, new_is, size, small, talks) = worker_heard it.ranges.self-invariant.fits (it.say-2.ensures.plain.works it.if-not-say-2.is) it.if-rank-eq0.is
       first (as_count (ap (it.borrow-say-2.new.ranks *◌) (it.count.is ∙ it.len.ensures.value))
         (heard_all it.in_ok-all.is it.hear-all.ensures.io)) in
     let quotes : part (length it.args.own.now) it.args.self.old.rank it.in_ok-all.field-0 ≡ it.args.own.now =
@@ -263,4 +263,4 @@ star-impl-Links-gather_as-returns it =
         (sym (it.starts_with.ensures.value ∙ ap (λ words. starts_with words it.args.own.now)
             (quoted new_is it.len-2.ensures.value it.as_slice-2.ensures.value it.after.ensures.value))
           ∙ it.if-not-starts_with.is) in
-    record { plain = tt; io = record { outcome = (it.end-self ∙ new_is, (size, small, quotes, talks)); }; }
+    record { plain = tt; io = record { outcome = (it.end-self ∙ new_is, (works_now, size, small, quotes, talks)); }; }
