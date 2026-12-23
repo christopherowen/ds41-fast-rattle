@@ -1,10 +1,12 @@
 //! The kernels that wait until the data of a collective have arrived, in one block. The first warp waits. In blocks of
-//! 256 threads the others meanwhile ask for weights that the next kernels will read, until the first tells them to stop.
-//! The lines are those of ds41-fast's include/ds41_gpu_direct_ring.hpp and, where it says so, its
+//! 256 threads the others meanwhile ask for weights that the next kernels will read, until the first tells them to
+//! stop. The lines are those of ds41-fast's include/ds41_gpu_direct_ring.hpp and, where it says so, its
 //! include/ds41_wormhole_roce.cuh.
 
 use crate::span::Word;
-use crate::state::{Control, Flag, Hints, MOST, STRIPE, Slot, State, Wait, op, peer, prefetch, quarter_of, second_wave_bytes};
+use crate::state::{
+    Control, Flag, Hints, MOST, STRIPE, Slot, State, Wait, op, peer, prefetch, quarter_of, second_wave_bytes,
+};
 use cuda_device::atomic::{AtomicOrdering::*, BlockAtomicU32};
 use cuda_device::{SharedArray, cuda_module, debug, grid, kernel, launch_bounds, launch_contract, thread, warp};
 use ds41_common::HIDDEN;
@@ -24,16 +26,22 @@ fn stopped(stop: &BlockAtomicU32) -> bool {
     warp::any_sync(u32::MAX, warp::lane_id() == 0 && stop.load(Acquire) != 0)
 }
 
-/// The first line of 32 that a warp but the first asks for, before the 224 that all of them do in a turn.
+/// The first line of 32 that a warp but the first asks for.
 #[inline(always)]
 fn first_line() -> usize {
     (thread::threadIdx_x() / 32 * 32) as usize - 32
 }
 
-/// Warps 1 to 7 ask for a span, line by line. Returns if they were told to stop. `ds41_ring_wait_l2_prefetch_span_warps`
-/// (:3104).
+/// The lines that all warps but the first ask for in a turn, 32 each.
 #[inline(always)]
-fn fetch(span: &[u8], stop: &BlockAtomicU32) -> bool {
+fn a_turn() -> usize {
+    thread::blockDim_x() as usize - 32
+}
+
+/// All warps but the first ask for a span, line by line. Returns if they were told to stop.
+/// `ds41_ring_wait_l2_prefetch_span_warps` (:3104).
+#[inline(always)]
+pub fn fetch(span: &[u8], stop: &BlockAtomicU32) -> bool {
     let lines = span.len().min(MOST).div_ceil(128);
     let (mut at, mut turn, lane) = (first_line(), 0, warp::lane_id() as usize);
     while at < lines {
@@ -43,7 +51,7 @@ fn fetch(span: &[u8], stop: &BlockAtomicU32) -> bool {
         if at + lane < lines {
             prefetch(&span[(at + lane) * 128]);
         }
-        at += 224;
+        at += a_turn();
         turn += 1;
     }
     false
@@ -76,13 +84,13 @@ fn fetch_heads(it: Heads, stop: &BlockAtomicU32) {
             let row = (line as u32 / each as u32) as usize;
             prefetch(&it.from[row * it.stride as usize + (line - row * each) * 128]);
         }
-        at += 224;
+        at += a_turn();
         turn += 1;
     }
 }
 
-/// Warps 1 to 7 ask for two spans, the second after the first, and write down how many turns they made of the 4096 bytes
-/// that each asks for in one. `wait_prefetch_warps_with_cursor` (include/ds41_l2pf_post.cuh:41).
+/// Warps 1 to 7 ask for two spans, the second after the first, and write down how many turns they made of the 4096
+/// bytes that each asks for in one. `wait_prefetch_warps_with_cursor` (include/ds41_l2pf_post.cuh:41).
 #[inline(always)]
 fn fetch_and_note(first: &[u8], second: &[u8], stop: &BlockAtomicU32, cursor: &Cursor) {
     let turns = |span: &[u8]| (span.len().div_ceil(128) as u32).div_ceil(224);
@@ -115,7 +123,7 @@ fn arrival<'a>(slot: &'a Slot, lane: u32, both: impl Fn(u32) -> bool) -> Option<
 /// The first warp waits for `bytes` from each peer. `ds41_ring_wait_ready_1thread_kernel` (:3281) and
 /// `ds41_ring_wait_peer_flags_1thread_kernel` (:3414).
 #[inline(always)]
-fn wait_for_bytes(control: &Control, state: &State, bytes: u64, count: u64, lag: u64, it: Wait) -> bool {
+pub fn wait_for_bytes(control: &Control, state: &State, bytes: u64, count: u64, lag: u64, it: Wait) -> bool {
     let lane = warp::lane_id();
     if lane == 0 {
         state.settle(control);
@@ -174,7 +182,8 @@ mod kernels {
         let _ = launch;
         let (control, state) = (&control[0], &state[0]);
         if thread::blockIdx_x() == 0 && state.failed.get() == 0 {
-            wait_for_bytes(control, state, 4 * count, count, lag, Wait { seq: 0, spins, decode: false, hints: Hints::none() });
+            let wait = Wait { seq: 0, spins, decode: false, hints: Hints::none() };
+            wait_for_bytes(control, state, 4 * count, count, lag, wait);
         }
     }
 
@@ -188,7 +197,8 @@ mod kernels {
         let _ = launch;
         let (control, state) = (&control[0], &state[0]);
         if thread::blockIdx_x() == 0 && state.failed.get() == 0 {
-            wait_for_bytes(control, state, bytes, bytes, lag, Wait { seq: 0, spins, decode: lag == 0, hints: Hints::none() });
+            let wait = Wait { seq: 0, spins, decode: lag == 0, hints: Hints::none() };
+            wait_for_bytes(control, state, bytes, bytes, lag, wait);
         }
     }
 
@@ -234,8 +244,8 @@ mod kernels {
         });
     }
 
-    /// `ds41_ring_wait_ready_band_kernel` (line 3343): `wait_for_floats` for a band of a prefill that `signal_band` sent.
-    /// It runs next to kernels that send other bands, and reads and writes only what belongs to its own.
+    /// `ds41_ring_wait_ready_band_kernel` (line 3343): `wait_for_floats` for a band of a prefill that `signal_band`
+    /// sent. It runs next to kernels that send other bands, and reads and writes only what belongs to its own.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
@@ -265,16 +275,16 @@ mod kernels {
         }
     }
 
-    /// `ds41_ring_wait_peer_flags_1thread_kernel` (line 3414) with 256 threads: `wait_for_peers` with weights to ask for
-    /// meanwhile, `first`, then `second`, and then the first `head_bytes` of `head_rows` rows in `heads`.
+    /// `ds41_ring_wait_peer_flags_1thread_kernel` (line 3414) with 256 threads: `wait_for_peers` with weights to ask
+    /// for meanwhile, `first`, then `second`, and then the first `head_bytes` of `head_rows` rows in `heads`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         control.len() == 1, state.len() == 1,
     ))]
     pub fn wait_for_peers_and_fetch(
-        control: &[Control], state: &[State], first: &[u8], second: &[u8], heads: &[u8], bytes: u64, lag: u64, head_rows: u32,
-        head_stride: u32, head_bytes: u32, spins: u32,
+        control: &[Control], state: &[State], first: &[u8], second: &[u8], heads: &[u8], bytes: u64, lag: u64,
+        head_rows: u32, head_stride: u32, head_bytes: u32, spins: u32,
     ) {
         static mut STOP: SharedArray<BlockAtomicU32, 1> = SharedArray::UNINIT;
         let _ = launch;
@@ -315,8 +325,8 @@ mod kernels {
         control.len() == 1, state.len() == 1,
     ))]
     pub fn wait_for_quarters_and_fetch(
-        control: &[Control], state: &[State], first: &[u8], second: &[u8], heads: &[u8], count: u64, lag: u64, head_rows: u32,
-        head_stride: u32, head_bytes: u32, spins: u32,
+        control: &[Control], state: &[State], first: &[u8], second: &[u8], heads: &[u8], count: u64, lag: u64,
+        head_rows: u32, head_stride: u32, head_bytes: u32, spins: u32,
     ) {
         static mut STOP: SharedArray<BlockAtomicU32, 1> = SharedArray::UNINIT;
         let _ = launch;
@@ -385,7 +395,8 @@ fn wait_for_waves(control: &Control, state: &State, two: bool, lag: u64, spins: 
     } else if two {
         let split = state.split[at].get();
         let whole = split == STRIPE;
-        let bytes = if whole { second_wave_bytes(rows, split) } else { rows * ((HIDDEN as u32 - split) / 4) as u64 * 2 };
+        let quarter = (HIDDEN as u32 - split) / 4;
+        let bytes = if whole { second_wave_bytes(rows, split) } else { 2 * rows * quarter as u64 };
         wait_for_wave(control, slot, 1, seq, state.both_rails(bytes, at), !whole, spins)
             && wait_for_wave(control, slot, 0, seq, state.both_rails(rows * (split / 4) as u64 * 2, at), true, spins)
     } else {
@@ -402,8 +413,8 @@ fn wait_for_waves(control: &Control, state: &State, two: bool, lag: u64, spins: 
     }
 }
 
-/// Waits for a collective that goes in four waves or two, with 32 threads. With `$early`, it lets the next kernel start,
-/// and has started before the last one ended itself.
+/// Waits for a collective that goes in four waves or two, with 32 threads. With `$early`, it lets the next kernel
+/// start, and has started before the last one ended itself.
 macro_rules! wait_for_waves {
     ($(#[$doc:meta])* $name:ident, $two:literal, $early:literal) => {
         #[cuda_module]
@@ -463,7 +474,8 @@ macro_rules! wait_for_waves_and_fetch {
                 control.len() == 1, state.len() == 1,
             ))]
             pub fn $name(
-                control: &[Control], state: &[State], first: &[u8], second: &[u8], cursor: &[Cursor], lag: u64, spins: u32,
+                control: &[Control], state: &[State], first: &[u8], second: &[u8], cursor: &[Cursor], lag: u64,
+                spins: u32,
             ) {
                 static mut STOP: SharedArray<BlockAtomicU32, 1> = SharedArray::UNINIT;
                 let _ = launch;

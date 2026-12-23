@@ -30,7 +30,7 @@ def _(rng, n):
 
 @test('bf16_to_floats', module='engine', cases=COUNTS)
 def _(rng, n):
-    b = dict(a=bf16(rng, n), to=junk(rng, n, np.float32)); grid = blocks(n)
+    b = dict(a=raw(rng, n, np.uint16), to=junk(rng, n, np.float32)); grid = blocks(n)
     return b, Call('ds41_ar_bf16_to_f32_kernel', grid, 256, ['to', 'a', n]), Call('bf16_to_floats', grid, 256, [Slice('a'), Slice('to')])
 
 
@@ -63,7 +63,7 @@ def _(rng, n): b, grid, cpp, port = three(rng, n, floats, np.float32); return b,
 
 
 @test('widen_three', module='engine', cases=THREE)
-def _(rng, n): b, grid, cpp, port = three(rng, n, bf16, np.float32); return b, Call('ds41_ar_unpack3_from_rx_kernel<true>', grid, 256, cpp), Call('widen_three', grid, 256, port)
+def _(rng, n): b, grid, cpp, port = three(rng, n, lambda rng, n: raw(rng, n, np.uint16), np.float32); return b, Call('ds41_ar_unpack3_from_rx_kernel<true>', grid, 256, cpp), Call('widen_three', grid, 256, port)
 
 
 def four(rng, n, rank, dtype):
@@ -117,10 +117,10 @@ UNSET = 0xFFFFFFFF
 class Ring:
     """The control block, the state and the slab of a rank. `last` collectives have been signalled since `first_seq`.
     By default the card is done with all of them, and the settings are in the state."""
-    def __init__(self, rng, last=4, rank=1, first_seq=1000, send=4096, receive=4096, aux=1024, direct=1, settled=True, balance=1, balance_from=1024, fault=0, failed=0, credit=True, profile=0, compact=0):
+    def __init__(self, rng, last=4, rank=1, first_seq=1000, send=4096, receive=4096, aux=1024, direct=1, settled=True, balance=1, balance_from=1024, fault=0, failed=0, credit=True, profile=0, compact=0, data=raw):
         self.first, self.seq, self.rank = first_seq, first_seq + last & 2 ** 64 - 1, rank
         self.control, self.state = np.zeros(29312, np.uint8), np.zeros(640, np.uint8); each = send + 3 * receive + aux
-        self.slab = raw(rng, 3 * each); self.links = {}; self.spans = dict(send=send, receive=receive, aux=aux); self.each = each
+        self.slab = data(rng, 3 * each // (4 if data is floats else 2 if data is bf16 else 1)).view(np.uint8); self.links = {}; self.spans = dict(send=send, receive=receive, aux=aux); self.each = each
         self.write(self.control, 0, self.seq, self.first); self.write(self.control, 16, rank, 4, 3, fault, direct, balance, dtype=np.uint32); self.write(self.control, 40, balance_from)
         self.write(self.state, 0, self.seq, self.first); self.write(self.state, 16, rank, failed, dtype=np.uint32); self.write(self.state, 152, receive)
         self.write(self.state, 160, direct if settled else UNSET, balance if settled else 77, dtype=np.uint32); self.write(self.state, 144, balance_from if settled else 0); self.write(self.state, 448, profile, compact, dtype=np.uint32)
@@ -189,10 +189,17 @@ def _(rng, reserved=-1, ok=1, seq=None, slot=None, band=5, **how):
     return r.sides(r.buffers(), Call('ds41_ring_signal_ready_decoupled_kernel', 1, 1, ['control', OPS['prefill'], 12345, 4, 5, 'state', reserved, band]), Call('signal_band', 1, 1, [CONTROL, STATE, OPS['prefill'], 12345, 4, 5, reserved, band]))
 
 
-@test('stage_floats', cases=[dict(n=5120), dict(n=1027, last=3), dict(n=LONG, last=2), dict(n=1000, off=4), dict(n=2560, failed=1)])
-def _(rng, n, off=0, **how):
-    r = Ring(rng, send=48 * 1024, **how); b = r.buffers(a=floats(rng, n + 4)); grid = blocks(n, 48)
-    return r.sides(b, Call('ds41_ring_stage_tx_f32_kernel', grid, 256, ['control', At('a', off), n, 'state']), Call('stage_floats', grid, 256, [Slice('a', n, off), SLAB, STATE]))
+STAGED = [dict(n=5120), dict(n=1027, last=3), dict(n=LONG, last=2), dict(n=1000, off=4), dict(n=2560, failed=1), dict(n=5, last=0)]
+for name, theirs, make, size in ('stage_floats', 'f32', floats, 4), ('stage_bf16', 'bf16', bf16, 2), ('stage_bytes', 'bytes', raw, 1):
+    @test(name, cases=STAGED)
+    def _(rng, n, off=0, name=name, theirs=theirs, make=make, size=size, **how):
+        r = Ring(rng, send=48 * 1024, **how); b = r.buffers(a=make(rng, n + 16)); grid = blocks(n, 48)
+        return r.sides(b, Call(f'ds41_ring_stage_tx_{theirs}_kernel', grid, 256, ['control', At('a', off), n, 'state']), Call(name, grid, 256, [Slice('a', n, off), SLAB, STATE]))
+
+
+@test('stage_bytes_wide', cases=[dict(n=16 * 5000, grid=2), dict(n=16 * 2048, grid=1, last=2), dict(n=16 * 2049, grid=3), dict(n=16 * 300, grid=1), dict(n=4096, grid=1, failed=1)])
+def _(rng, n, grid, **how):
+    r = Ring(rng, send=96 * 1024, **how); b = r.buffers(a=raw(rng, n)); return r.sides(b, Call('ds41_ring_stage_tx_bytes_wide_kernel', grid, 256, ['a', n, 'state']), Call('stage_bytes_wide', grid, 256, [Slice('a'), SLAB, STATE]))
 
 
 @test('stage_quarters', cases=[dict(rank=k, last=k + 2) for k in range(4)] + [dict(quarter=2047, at=1021, count=1025), dict(failed=1), dict(grid=1)])
@@ -201,11 +208,13 @@ def _(rng, quarter=2560, at=1024, count=1536, grid=5, **how):
     return r.sides(b, Call('ds41_ring_stage_prefill_rs_f32_kernel', grid, 256, ['control', 'a', quarter, at, count, 'state']), Call('stage_quarters', grid, 256, [Slice('a'), SLAB, STATE, quarter, at, count]))
 
 
-for threads in (512, 1024):
-    @test(f'send_floats_{threads}', cases=[dict(n=5120), dict(n=15360, last=2), dict(n=2999), dict(n=77, off=4), dict(n=77, fault=1), dict(n=77, failed=1), dict(n=5120, settled=False), dict(n=5120, first_seq=2 ** 64 - 4)])
-    def _(rng, n, off=0, threads=threads, **how):
-        r = Ring(rng, send=64 * 1024, **how); b = r.buffers(a=floats(rng, n + 4))
-        return r.sides(b, Call('ds41_ring_stage_and_signal_f32_kernel', 1, threads, ['control', At('a', off), OPS['sum'], n, 0x80000005, 'state']), Call(f'send_floats_{threads}', 1, threads, [CONTROL, STATE, SLAB, Slice('a', n, off), OPS['sum'], 0x80000005]))
+SENT = [dict(n=5120), dict(n=15360, last=2), dict(n=2999), dict(n=77, off=4), dict(n=77, fault=1), dict(n=77, failed=1), dict(n=5120, settled=False), dict(n=5120, first_seq=2 ** 64 - 4)]
+for kind, make, size, threads in [('floats', floats, 4, 512), ('floats', floats, 4, 1024), ('bf16', bf16, 2, 512)] + [('bytes', raw, 1, k) for k in (32, 256, 512)]:
+    @test(f'send_{kind}_{threads}', cases=SENT)
+    def _(rng, n, off=0, kind=kind, make=make, size=size, threads=threads, **how):
+        r = Ring(rng, send=64 * 1024, **how); b = r.buffers(a=make(rng, n + 16)); op = OPS['gather_bytes'] if kind == 'bytes' else OPS['sum']
+        cpp = Call('ds41_ring_stage_and_signal_bytes_1cta_kernel', 1, threads, ['control', At('a', off), n, 0x80000005, 'state']) if kind == 'bytes' else Call(f'ds41_ring_stage_and_signal_{dict(floats="f32", bf16="bf16")[kind]}_kernel', 1, threads, ['control', At('a', off), op, n, 0x80000005, 'state'])
+        return r.sides(b, cpp, Call(f'send_{kind}_{threads}', 1, threads, [CONTROL, STATE, SLAB, Slice('a', n, off), op, 0x80000005]))
 
 
 def waiting(rng, op, lag=0, begin=None, land=None, **how):
@@ -290,6 +299,193 @@ for kind, early, block in ((kind, early, block) for kind in WAVES for early in (
         r = waiting(rng, op, lag, dict(flags=flags, rows=rows, split=split), **how); b = r.buffers(first=raw(rng, max(sizes[0], 1)), second=raw(rng, max(sizes[1], 1)), cursor=junk(rng, 64, np.uint8))
         return r.sides(b, Call(theirs, 1, 256, ['control', 'state', lag, spins, 'first' if sizes[0] else None, sizes[0], 'second' if sizes[1] else None, sizes[1], *['cursor' if cursor else None] * (kind == 'two')]),
                        Call(ours + '_and_fetch', 1, 256, [CONTROL, STATE, Slice('first', sizes[0]), Slice('second', sizes[1]), Slice('cursor', int(cursor)), lag, spins]))
+
+
+def received(rng, bytes, extra=0, **how): return Ring(rng, send=bytes + 1024, receive=bytes + 128 + extra, aux=bytes + 1024, **how)
+
+
+RANKS = [dict(rank=0, last=2), dict(rank=1), dict(rank=2, last=3), dict(rank=3, lag=1)]
+
+
+@test('add_quarters', cases=RANKS + [dict(count=1001, quarter=1024), dict(extra=4), dict(at=516, off=8), dict(failed=1)])
+def _(rng, quarter=2048, at=512, count=1280, lag=0, extra=0, off=0, **how):
+    r = received(rng, 4 * count, extra, data=floats, **how); b = r.buffers(a=floats(rng, 4 * quarter), out=junk(rng, quarter + 8, np.uint16)); at = 0 if count + at > quarter else at; grid = blocks(count, 48)
+    return r.sides(b, Call('ds41_ring_reduce_rs_f32_to_bf16_kernel', grid, 256, ['control', 'a', At('out', off), quarter, at, count, lag, 'state']), Call('add_quarters', grid, 256, [STATE, SLAB, Slice('a'), Slice('out', quarter, off), quarter, at, count, lag]))
+
+
+STRIDED = [dict(stride=1280, columns=320, first=640), dict(stride=1280, columns=320, first=960, split=3), dict(stride=641, columns=320, first=5, split=2), dict(stride=640, columns=160, first=0, extra=4, split=6), dict(stride=640, columns=160, off=2)]
+
+
+def strided(rng, n=1600, stride=0, columns=0, first=0, split=None, extra=0, off=0, **how):
+    r = received(rng, 4 * n, extra, data=floats, **how); rows = n // columns if columns else 1; wide = stride or n; most = rows if split is None else split
+    b = r.buffers(a=floats(rng, n), out=junk(rng, most * wide + 4, np.uint16), more=junk(rng, max(rows - most, 0) * wide + 4, np.uint16)); of = [stride, columns, first, split or 0]
+    return r, b, blocks(n, 48), ['a', At('out', off), None if split is None else 'more', n, *of], [STATE, SLAB, Slice('a'), Slice('out', most * wide, off), Slice('more', 0 if split is None else None), *of]
+
+
+@test('add_quarter_to_rows', cases=RANKS + STRIDED + [dict(n=1601), dict(failed=1)])
+def _(rng, lag=0, **how):
+    r, b, grid, cpp, port = strided(rng, **how); return r.sides(b, Call('ds41_ring_reduce_rs_f32_to_bf16_direct_kernel', grid, 256, ['control', *cpp, lag, 'state']), Call('add_quarter_to_rows', grid, 256, [*port, lag]))
+
+
+@test('add_quarter_to_rows_of_band', cases=STRIDED + [dict(rank=3, ago=2, band=7), dict(there=0)])
+def _(rng, band=2, there=1, ago=0, **how):
+    r, b, grid, cpp, port = strided(rng, **how); r.write(r.state, 480 + 8 * band, r.seq - ago); r.write(r.state, 576 + 4 * band, there, dtype=np.uint32)
+    return r.sides(b, Call('ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel', grid, 256, [*cpp, 'state', band]), Call('add_quarter_to_rows_of_band', grid, 256, [*port, band]))
+
+
+SUMS = [it for it in RANKS if 'lag' not in it] + [dict(rank=3), dict(n=1023), dict(n=700, extra=4), dict(n=700, off=4), dict(failed=1)]
+
+
+@test('add_floats_of_ranks', cases=SUMS)
+def _(rng, n=5120, extra=0, off=0, **how):
+    r = received(rng, 4 * n, extra, data=floats, **how); b = r.buffers(out=junk(rng, n + 4, np.float32)); grid = blocks(n, 48)
+    return r.sides(b, Call('ds41_ring_reduce4_f32_vec_kernel', grid, 256, ['control', At('out', off), None, n, 0, 'state', None]), Call('add_floats_of_ranks', grid, 256, [STATE, SLAB, Slice('out', n, off)]))
+
+
+NOT = [dict(land=dict(but=(1, 0))), dict(land=dict(but=(2, 1))), dict(fault=2), dict(direct=0, land=dict(done=0)), dict(settled=False)]
+
+
+for hints, cases in (False, SUMS + NOT + [dict(n=700, sizes=(300, 5000)), dict(n=700, sizes=(0, 5000), land=dict(but=(0, 0)))]), (True, [dict(n=700, sizes=sizes, land=dict(but=(0, 0)), spins=2000) for sizes in ((129, 300000), (70000, 0))]):
+    @test('wait_and_add_floats' + ', hints' * hints, cases=cases, hints=hints)
+    def _(rng, n=5120, extra=0, off=0, sizes=(0, 0), land=None, spins=40, **how):
+        r = received(rng, 4 * n, extra, data=floats, **how); r.begin(OPS['sum']); r.land(**(land or {})); b = r.buffers(out=junk(rng, n + 4, np.float32), first=raw(rng, max(sizes[0], 1)), second=raw(rng, max(sizes[1], 1)))
+        return r.sides(b, Call('ds41_ring_wait_and_reduce4_f32_1cta_kernel', 1, 512, ['control', At('out', off), None, n, spins, 0, 'state', None, 'first' if sizes[0] else None, sizes[0], 'second' if sizes[1] else None, sizes[1]]),
+                       Call('wait_and_add_floats', 1, 512, [CONTROL, STATE, SLAB, Slice('out', n, off), Slice('first', sizes[0]), Slice('second', sizes[1]), spins]))
+
+
+@test('widen_quarters', cases=SUMS + [dict(n=5120, grid=2), dict(n=5120, extra=2), dict(n=9 * 5120, grid=1), dict(n=3), dict(n=5120, off=4)])
+def _(rng, n=5120, extra=0, off=0, grid=None, **how):
+    r = received(rng, 2 * n, extra, **how); b = r.buffers(out=junk(rng, n + 4, np.float32)); grid = grid or blocks(n, 48)
+    return r.sides(b, Call('ds41_ring_unpack_bf16ag_vec_kernel', grid, 256, ['control', At('out', off), None, n, 0, 'state']), Call('widen_quarters', grid, 256, [STATE, SLAB, Slice('out', n, off)]))
+
+
+GATHERED = [it for it in RANKS if 'lag' not in it] + [dict(rank=3), dict(n=1023), dict(n=1000, apart=1012), dict(n=1000, apart=1008), dict(n=704, extra=4), dict(n=704, off=4), dict(failed=1)]
+PEERS = [dict(n=5119, peers=1), dict(n=77, peers=1, rank=2, apart=99)]
+
+
+@test('gather_bf16', cases=GATHERED)
+def _(rng, n=5120, apart=None, extra=0, off=0, **how):
+    r = received(rng, 2 * n, extra, **how); apart = apart or n; b = r.buffers(out=junk(rng, 4 * apart + 8, np.uint16)); grid = blocks(4 * n, 48)
+    return r.sides(b, Call('ds41_ring_unpack_allgather_bf16_vec_kernel', grid, 256, ['control', At('out', off), n, apart, 1, 0, 0, 'state']), Call('gather_bf16', grid, 256, [STATE, SLAB, Slice('out', 4 * apart, off), n, apart]))
+
+
+@test('gather_bytes', cases=GATHERED + PEERS + [dict(n=1040, apart=5120, at=1024, lag=1), dict(n=1040, apart=5120, at=1023)])
+def _(rng, n=5120, apart=None, extra=0, off=0, at=0, lag=0, peers=0, **how):
+    r = received(rng, n, extra, **how); apart = apart or n; b = r.buffers(out=junk(rng, 4 * apart + 16, np.uint8)); grid = blocks(4 * n, 48)
+    return r.sides(b, Call('ds41_ring_unpack_allgather_bytes_kernel', grid, 256, ['control', At('out', off), n, apart, at, lag, peers, 'state']), Call('gather_bytes', grid, 256, [STATE, SLAB, Slice('out', 4 * apart, off), n, apart, at, lag, peers]))
+
+
+@test('gather_bytes_wide', cases=[dict(ks=(0, 4)), dict(ks=(0, 1), rank=2, at=1000), dict(ks=(1, 3), rank=0, lag=1), dict(ks=(3, 4), rank=3), dict(ks=(0, 3), grid=1, n=2049), dict(failed=1)])
+def _(rng, n=5000, apart=6000, at=0, lag=0, ks=(0, 4), grid=2, **how):
+    r = received(rng, 16 * n, **how); b = r.buffers(out=junk(rng, 4 * 16 * apart, np.uint8))
+    return r.sides(b, Call('ds41_ring_unpack_allgather_bytes_wide_kernel', grid, 256, ['out', 16 * n, 16 * apart, 16 * at, lag, *ks, 'state']), Call('gather_bytes_wide', grid, 256, [STATE, SLAB, Slice('out'), n, apart, at, lag, *ks]))
+
+
+@test('take_from_first', cases=GATHERED[:3] + [dict(rank=3), dict(n=1023), dict(n=704, extra=4), dict(n=704, off=4), dict(failed=1)])
+def _(rng, n=5120, extra=0, off=0, **how):
+    r = received(rng, n, extra, **how); b = r.buffers(out=junk(rng, n + 40, np.uint8)); grid = blocks(n, 48)
+    return r.sides(b, Call('ds41_ring_unpack_bcast_root0_bytes_kernel', grid, 256, ['control', At('out', off), n, 16, 0, 'state']), Call('take_from_first', grid, 256, [STATE, SLAB, Slice('out', n, off + 16)]))
+
+
+for kind, size, threads in ('bf16', 2, 512), ('bytes', 1, 32), ('bytes', 1, 256), ('bytes', 1, 512):
+    @test(f'wait_and_gather_{kind}_{threads}', cases=GATHERED + (PEERS if size == 1 else []) + NOT)
+    def _(rng, n=5120, apart=None, extra=0, off=0, land=None, peers=0, kind=kind, size=size, threads=threads, **how):
+        r = received(rng, size * n, extra, **how); r.begin(OPS['gather' if size == 2 else 'gather_bytes']); r.land(**(land or {})); apart = apart or n; b = r.buffers(out=junk(rng, 4 * size * apart + 16, np.uint8))
+        middle = [1, 0] if size == 2 else [0, peers]
+        return r.sides(b, Call(f'ds41_ring_wait_and_unpack_allgather_{kind}_1cta_kernel', 1, threads, ['control', At('out', off), n, apart, *middle, 40, 0, 'state', None, 0, None, 0]),
+                       Call(f'wait_and_gather_{kind}_{threads}', 1, threads, [CONTROL, STATE, SLAB, Slice('out', 4 * apart, off), n, apart, peers, 40]))
+
+
+SWAPS = [dict(rank=0, last=2), dict(rank=1, peers=1), dict(rank=2, last=3, peers=1, at=1024), dict(rank=3, at=2048, n=2064), dict(n=1001), dict(n=1040, at=8, peers=1), dict(n=1040, off=4), dict(failed=1)]
+
+
+@test('stage_swap', cases=SWAPS + [dict(n=2048, apart=4104)])
+def _(rng, n=2048, apart=4112, at=0, peers=0, off=0, **how):
+    r = Ring(rng, send=4 * n, **how); b = r.buffers(a=raw(rng, 4 * apart + 16)); grid = blocks((4 - peers) * n, 48)
+    return r.sides(b, Call('ds41_ring_stage_tx_alltoall_bytes_kernel', grid, 256, ['control', At('a', off), n, apart, at, peers, 'state']), Call('stage_swap', grid, 256, [Slice('a', 4 * apart, off), SLAB, STATE, n, apart, at, peers]))
+
+
+@test('take_swap', cases=SWAPS + [dict(rank=1, own=4112), dict(rank=3, own=5000, lag=1, last=3, at=16, n=2060), dict(rank=0, own=4112, peers=1), dict(rank=2, lag=1, extra=4), dict(n=2048, apart=4104)])
+def _(rng, n=2048, apart=4112, at=0, lag=0, peers=0, own=0, off=0, extra=0, **how):
+    r = Ring(rng, send=4 * n, receive=n + 64 - n % 16 + extra, **how); b = r.buffers(own=raw(rng, 4 * max(own, 16)), out=junk(rng, 4 * apart + 16, np.uint8)); grid = blocks((4 - peers) * n, 48)
+    return r.sides(b, Call('ds41_ring_unpack_alltoall_bytes_kernel', grid, 256, ['control', At('out', off), n, apart, at, lag, peers, 'state', 'own' if own else None, own or apart]),
+                   Call('take_swap', grid, 256, [STATE, SLAB, Slice('own', None if own else 0), Slice('out', 4 * apart, off), n, apart, at, lag, peers, own or apart]))
+
+
+ROWS = [dict(rank=0, last=2), dict(rank=1, peers=1, at=2, rows=3), dict(rank=2, last=3, rows=1, at=4), dict(rank=3, rows=5), dict(failed=1)]
+TAKEN = [dict(rank=0, last=2), dict(rank=1, given=1, at=2, rows=3), dict(rank=2, last=3, rows=1, at=4, lag=1), dict(rank=3, given=1, rows=5, lag=1), dict(failed=1)]
+
+
+@test('stage_queries', cases=ROWS)
+def _(rng, at=0, rows=4, peers=0, **how):
+    r = Ring(rng, send=4 * 5 * 2304, **how); b = r.buffers(queries=raw(rng, 20 * 2176), weights=raw(rng, 20 * 128)); grid = blocks(4 * rows * 144)
+    return r.sides(b, Call('ds41_ring_stage_tx_idx_q_a2a_kernel', grid, 256, ['control', 'queries', 'weights', at, rows, peers, 'state']), Call('stage_queries', grid, 256, [Slice('queries'), Slice('weights'), SLAB, STATE, at, rows, peers]))
+
+
+@test('take_queries', cases=TAKEN)
+def _(rng, at=0, rows=4, lag=0, given=0, **how):
+    r = Ring(rng, send=4 * 5 * 2304, receive=5 * 2304, **how); b = r.buffers(own_q=raw(rng, 20 * 2176), own_w=raw(rng, 20 * 128), queries=junk(rng, 20 * 2176, np.uint8), weights=junk(rng, 20 * 128, np.uint8)); grid = blocks(4 * rows * 144); own = None if given else 0
+    return r.sides(b, Call('ds41_ring_unpack_idx_q_a2a_kernel', grid, 256, ['control', 'queries', 'weights', 5, at, rows, lag, 'state', 'own_q' if given else None, 'own_w' if given else None]),
+                   Call('take_queries', grid, 256, [STATE, SLAB, Slice('own_q', own), Slice('own_w', own), Slice('queries'), Slice('weights'), 5, at, rows, lag]))
+
+
+@test('stage_found', cases=ROWS)
+def _(rng, at=0, rows=4, peers=0, **how):
+    r = Ring(rng, send=4 * 5 * 2064, **how); b = r.buffers(found=raw(rng, 20 * 2048), counts=rng.integers(0, 513, 20, np.int32)); grid = blocks(4 * rows * 129)
+    return r.sides(b, Call('ds41_ring_stage_tx_idx_topk_a2a_kernel', grid, 256, ['control', 'found', 'counts', 5, at, rows, peers, 'state']), Call('stage_found', grid, 256, [Slice('found'), Slice('counts'), SLAB, STATE, 5, at, rows, peers]))
+
+
+@test('take_found', cases=TAKEN)
+def _(rng, at=0, rows=4, lag=0, given=0, **how):
+    r = Ring(rng, send=4 * 5 * 2064, receive=5 * 2064, **how); b = r.buffers(own_f=raw(rng, 20 * 2048), own_n=rng.integers(0, 513, 20, np.int32), found=junk(rng, 20 * 2048, np.uint8), counts=junk(rng, 20, np.int32)); grid = blocks(4 * rows * 129); own = None if given else 0
+    return r.sides(b, Call('ds41_ring_unpack_idx_topk_a2a_kernel', grid, 256, ['control', 'found', 'counts', 5, at, rows, lag, 'state', 'own_f' if given else None, 'own_n' if given else None]),
+                   Call('take_found', grid, 256, [STATE, SLAB, Slice('own_f', own), Slice('own_n', own), Slice('found'), Slice('counts'), 5, at, rows, lag]))
+
+
+def taken(name, theirs, waves, cases):
+    @test(name, module='engine', cases=cases)
+    def _(rng, op='two', rows=1, split=2560, noted=None, data=floats, grid=4, **how):
+        r = Ring(rng, send=rows * 20480, receive=2 * rows * 10240 + 256, aux=rows * 5120, data=data, **how); r.begin(OPS[op], rows=rows if noted is None else noted, split=split); b = r.buffers(out=junk(rng, rows * HIDDEN, np.float32))
+        return r.sides(b, Call(theirs, (grid, waves), 256, ['control', 'state', None, 'out', 0]), Call(name, (grid, waves), 256, [STATE, SLAB, Slice('out')]))
+
+
+ONE = [dict(rank=0), dict(rank=1, last=2), dict(rank=2, last=3, rows=3), dict(rank=3, rows=2, grid=2), dict(failed=1), dict(noted=0)]
+FOUR = [dict(op='four_sum') | it for it in ONE] + [dict(op='four_scatter', data=raw) | it for it in ONE] + [dict(op='two')]
+TWO = [dict(data=raw) | it for it in ONE] + [dict(data=raw, split=4096, rows=3), dict(data=raw, split=3840, rows=2), dict(data=raw, split=1280)]
+for early in False, True:
+    taken('take_four_waves' + '_early' * early, f'ds41_ring_wormhole_unpack_reduce_kernel<{str(early).lower()}>', 4, FOUR)
+    taken('take_two_waves' + '_early' * early, f'ds41_ring_wormhole_2wave_unpack_kernel<{str(early).lower()}, false>', 2, TWO)
+taken('take_two_waves_and_add', 'ds41_ring_wormhole_2wave_unpack_kernel<false, true>', 2, [dict(split=3840) | it for it in ONE] + [dict(split=2560)])
+
+
+@test('mark', cases=[dict(), dict(path=False)])
+def _(rng, path=True):
+    b = dict(stamp=junk(rng, 1, np.uint64), path=junk(rng, 1, np.uint64)); return b, Call('mark_kernel', 1, 1, ['stamp', 'path' if path else None, 77]), Call('mark', 1, 1, [Slice('stamp'), Slice('path', None if path else 0), 77])
+
+
+NOTED = [dict(profile=1), dict(profile=1, first_seq=2 ** 64 - 3), dict(profile=1, op='sum'), dict(profile=1, ago=1), dict(), dict(profile=1, failed=1)]
+
+
+def noted(rng, op='gather', ago=0, **how): r = Ring(rng, **how); r.begin(OPS[op]); r.write(r.state, 456, *rng.integers(1, 2 ** 60, 2), r.seq - ago); return r
+
+
+@test('mark_norm', cases=NOTED)
+def _(rng, **how):
+    r = noted(rng, **how); return r.sides(r.buffers(row=junk(rng, 19, np.uint64)), Call('qkv_norm_done_kernel', 1, 1, ['row', 'state']), Call('mark_norm', 1, 1, [Slice('row'), STATE]))
+
+
+@test('mark_end', cases=NOTED)
+def _(rng, **how):
+    r = noted(rng, **how); return r.sides(r.buffers(stamp=junk(rng, 1, np.uint64), times=junk(rng, 3, np.uint64)), Call('end_kernel', 1, 1, ['stamp', 'times', 'state']), Call('mark_end', 1, 1, [Slice('stamp'), Slice('times'), STATE]))
+
+
+@test('begin_image', cases=[dict(seq=5), dict(seq=0)])
+def _(rng, seq): return dict(it=junk(rng, 4, np.uint32)), Call('ds41_vision_rx_begin_kernel', 1, 1, ['it', seq]), Call('begin_image', 1, 1, [Slice('it', 1), seq])
+
+
+@test('end_image', cases=[dict(), dict(seq=0), dict(fault=2), dict(failed=1)])
+def _(rng, seq=5, **how):
+    r = Ring(rng, **how); return r.sides(r.buffers(it=junk(rng, 4, np.uint32)), Call('ds41_vision_rx_commit_kernel', 1, 1, ['control', 'state', 'it', seq]), Call('end_image', 1, 1, [CONTROL, STATE, Slice('it', 1), seq]))
 
 
 if __name__ == '__main__': main('ring')

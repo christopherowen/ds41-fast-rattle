@@ -1,39 +1,39 @@
 # FILE KERNEL STATE, where STATE is: ported RUST_KERNEL | off SWITCH (launched only with it) | never (nothing launches it) | todo
-include/ds41_decode_ar_overlap.hpp end_kernel todo 9 lines
-include/ds41_decode_ar_overlap.hpp mark_kernel todo 3 lines
-include/ds41_decode_ar_overlap.hpp qkv_norm_done_kernel todo 8 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_reduce4_f32_vec_kernel todo 24 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel todo 14 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_reduce_rs_f32_to_bf16_direct_kernel todo 32 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_reduce_rs_f32_to_bf16_kernel todo 72 lines
+include/ds41_decode_ar_overlap.hpp end_kernel ported marks::mark_end off DS41_P38A_PROF
+include/ds41_decode_ar_overlap.hpp mark_kernel ported marks::mark off DS41_P38A_PROF
+include/ds41_decode_ar_overlap.hpp qkv_norm_done_kernel ported marks::mark_norm off DS41_P38A_PROF
+include/ds41_gpu_direct_ring.hpp ds41_ring_reduce4_f32_vec_kernel ported receive::add_floats_of_ranks
+include/ds41_gpu_direct_ring.hpp ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel ported receive::add_quarter_to_rows_of_band
+include/ds41_gpu_direct_ring.hpp ds41_ring_reduce_rs_f32_to_bf16_direct_kernel ported receive::add_quarter_to_rows
+include/ds41_gpu_direct_ring.hpp ds41_ring_reduce_rs_f32_to_bf16_kernel ported receive::add_quarters
 include/ds41_gpu_direct_ring.hpp ds41_ring_reserve_tx_slot_kernel ported send::reserve
 include/ds41_gpu_direct_ring.hpp ds41_ring_signal_ready_decoupled_kernel ported send::signal_band
 include/ds41_gpu_direct_ring.hpp ds41_ring_signal_ready_kernel ported send::signal
-include/ds41_gpu_direct_ring.hpp ds41_ring_stage_and_signal_bf16_kernel todo 54 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_stage_and_signal_bytes_1cta_kernel todo 55 lines
+include/ds41_gpu_direct_ring.hpp ds41_ring_stage_and_signal_bf16_kernel ported send::send_bf16_512
+include/ds41_gpu_direct_ring.hpp ds41_ring_stage_and_signal_bytes_1cta_kernel ported send::send_bytes_32, send::send_bytes_256, send::send_bytes_512, by the threads of a block
 include/ds41_gpu_direct_ring.hpp ds41_ring_stage_and_signal_f32_kernel ported send::send_floats_512, send::send_floats_1024 for its two sizes of a block
 include/ds41_gpu_direct_ring.hpp ds41_ring_stage_prefill_rs_f32_kernel ported send::stage_quarters
-include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_alltoall_bytes_kernel todo 61 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_bf16_kernel todo 40 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_bytes_kernel todo 40 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_bytes_wide_kernel todo 6 lines
+include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_alltoall_bytes_kernel ported swap::stage_swap
+include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_bf16_kernel ported send::stage_bf16
+include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_bytes_kernel ported send::stage_bytes
+include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_bytes_wide_kernel ported send::stage_bytes_wide
 include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_f32_kernel ported send::stage_floats
-include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_idx_q_a2a_kernel todo 50 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_idx_topk_a2a_kernel todo 50 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_allgather_bf16_vec_kernel todo 21 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_allgather_bytes_kernel todo 96 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_allgather_bytes_wide_kernel todo 12 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_alltoall_bytes_kernel todo 101 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_bcast_root0_bytes_kernel todo 44 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_bf16ag_vec_kernel todo 44 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_idx_q_a2a_kernel todo 63 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_idx_topk_a2a_kernel todo 63 lines
+include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_idx_q_a2a_kernel ported swap::stage_queries
+include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_idx_topk_a2a_kernel ported swap::stage_found
+include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_allgather_bf16_vec_kernel ported receive::gather_bf16
+include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_allgather_bytes_kernel ported receive::gather_bytes
+include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_allgather_bytes_wide_kernel ported receive::gather_bytes_wide
+include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_alltoall_bytes_kernel ported swap::take_swap
+include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_bcast_root0_bytes_kernel ported receive::take_from_first off DS41_VISION_ROCE_BCAST
+include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_bf16ag_vec_kernel ported receive::widen_quarters
+include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_idx_q_a2a_kernel ported swap::take_queries
+include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_idx_topk_a2a_kernel ported swap::take_found
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_reduce4_bf16_kernel never 55 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_reduce4_f32_1cta_kernel todo 62 lines
+include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_reduce4_f32_1cta_kernel ported receive::wait_and_add_floats
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_reduce4_f32_kernel never compiled out
-include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_unpack_allgather_bf16_1cta_kernel todo 63 lines
+include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_unpack_allgather_bf16_1cta_kernel ported receive::wait_and_gather_bf16_512
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_unpack_allgather_bf16_kernel never compiled out
-include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_unpack_allgather_bytes_1cta_kernel todo 118 lines
+include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_unpack_allgather_bytes_1cta_kernel ported receive::wait_and_gather_bytes_32, receive::wait_and_gather_bytes_256, receive::wait_and_gather_bytes_512, by the threads of a block
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_unpack_bf16ag_kernel never compiled out
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_bf16ag_1thread_kernel ported wait::wait_for_quarters with 32 threads, wait::wait_for_quarters_and_fetch with 256
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_one_peer_kernel ported wait::wait_for_peer
@@ -45,12 +45,12 @@ include/ds41_sharded_reads.cuh rt_fused_qkv_shard_mxfp8_kernel ported shards::mu
 include/ds41_sharded_reads.cuh rt_pack_qkv_shard_bf16 never
 include/ds41_sharded_reads.cuh rt_unpack_qkv_ag_bf16 ported shards::join_q_and_kv
 include/ds41_sharded_reads.cuh rt_unpack_rowshard_bf16 ported shards::join_rows
-include/ds41_vision_roce_bcast.hpp ds41_vision_rx_begin_kernel todo 7 lines
-include/ds41_vision_roce_bcast.hpp ds41_vision_rx_commit_kernel todo 11 lines
-include/ds41_wormhole_roce.cuh ds41_ring_wormhole_2wave_unpack_kernel todo 119 lines
+include/ds41_vision_roce_bcast.hpp ds41_vision_rx_begin_kernel ported marks::begin_image off DS41_VISION_ROCE_BCAST
+include/ds41_vision_roce_bcast.hpp ds41_vision_rx_commit_kernel ported marks::end_image off DS41_VISION_ROCE_BCAST
+include/ds41_wormhole_roce.cuh ds41_ring_wormhole_2wave_unpack_kernel ported waves::take_two_waves <false, false>, waves::take_two_waves_early <true, false>, waves::take_two_waves_and_add <false, true> with DS41_C1_RDMA_STRIPE
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_2wave_wait_1warp_kernel ported wait::wait_for_two_waves, and with _early for <true>, with _and_fetch for 256 threads
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_begin_op_kernel ported send::begin_waves <false>, send::begin_waves_early <true>
-include/ds41_wormhole_roce.cuh ds41_ring_wormhole_unpack_reduce_kernel todo 155 lines
+include/ds41_wormhole_roce.cuh ds41_ring_wormhole_unpack_reduce_kernel ported waves::take_four_waves <false>, waves::take_four_waves_early <true>
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_wait_waves_1warp_kernel ported wait::wait_for_four_waves, and with _early for <true>, with _and_fetch for 256 threads
 include/ds41_wormhole_roce.cuh ds41_wormhole_begin_op_kernel never 43 lines
 include/ds41_wormhole_roce.cuh ds41_wormhole_unpack_bf16_reduce_kernel never

@@ -1,31 +1,41 @@
-//! Copies and sums between a buffer and the mapped memory of the links. The engine launches them where it doesn't use the
-//! ring, with one of up to 256 blocks for each 1024 floats. The lines are those of ds41-fast's
+//! Copies and sums between a buffer and the mapped memory of the links. The engine launches them where it doesn't use
+//! the ring, with one of up to 256 blocks for each 1024 floats. The lines are those of ds41-fast's
 //! src/engine/02_comm_kernels.cuh.
 //!
 //! They move 16 bytes at a time, and then the up to three floats that are left.
 
 use crate::span::{Sink, Span};
-use cuda_device::{DisjointSlice, convert, cuda_module, kernel, launch_bounds, launch_contract, thread};
+use cuda_device::{DisjointSlice, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread};
 use ds41_common::Quad;
 
 /// Four sums.
 #[inline(always)]
-fn add(a: Quad, b: Quad) -> Quad {
+pub fn add(a: Quad, b: Quad) -> Quad {
     let one = |a: u32, b: u32| (f32::from_bits(a) + f32::from_bits(b)).to_bits();
     Quad(one(a.0, b.0), one(a.1, b.1), one(a.2, b.2), one(a.3, b.3))
 }
 
 /// Four floats as two pairs of bf16.
 #[inline(always)]
-fn narrow(it: Quad) -> u64 {
+pub fn narrow(it: Quad) -> u64 {
     let one = |it: u32| convert::f32_to_bf16_rne(f32::from_bits(it)) as u64;
     one(it.0) | one(it.1) << 16 | one(it.2) << 32 | one(it.3) << 48
 }
 
-/// Two pairs of bf16 as four floats.
+/// A bf16 as a float, with `cvt.f32.bf16`. Unlike a shift it makes a signalling NaN a quiet one.
 #[inline(always)]
-fn widen(it: u64) -> Quad {
-    Quad((it as u32) << 16, it as u32 & 0xFFFF_0000, ((it >> 32) as u32) << 16, (it >> 32) as u32 & 0xFFFF_0000)
+pub fn widen_one(it: u16) -> f32 {
+    let wide: f32;
+    // SAFETY: it only computes.
+    unsafe { ptx_asm!("cvt.f32.bf16 %0, %1;", out("=f") wide, in("h") it, options(register_only)) };
+    wide
+}
+
+/// Four bf16 as floats.
+#[inline(always)]
+pub fn widen(it: u64) -> Quad {
+    let one = |shift: u32| widen_one((it >> shift) as u16).to_bits();
+    Quad(one(0), one(16), one(32), one(48))
 }
 
 /// Copies floats.
@@ -46,7 +56,7 @@ macro_rules! copy_wide {
         let n = from.len();
         let (to4, from4) = (to.cast::<Quad>(), from.cast::<u64>());
         deal!(i in 0, n / 4 => { to4.put(i, widen(from4.get(i))) });
-        deal!(i in n / 4 * 4, n => { to.put(i, f32::from_bits((from.get(i) as u32) << 16)) });
+        deal!(i in n / 4 * 4, n => { to.put(i, widen_one(from.get(i))) });
     }};
 }
 
@@ -115,8 +125,8 @@ mod kernels {
         deal!(i in n / 4 * 4, n => { to.put(i, convert::f32_to_bf16_rne(a.get(i) + b.get(i))) });
     }
 
-    /// `ds41_ar_copy_bytes_kernel` (line 185): copies bytes, by the largest of 16, 4 and 1 that both buffers are aligned
-    /// to.
+    /// `ds41_ar_copy_bytes_kernel` (line 185): copies bytes, by the largest of 16, 4 and 1 that both buffers are
+    /// aligned to.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (to.len() == from.len()))]

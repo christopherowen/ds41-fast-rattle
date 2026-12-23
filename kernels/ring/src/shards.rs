@@ -1,7 +1,7 @@
-//! Layers whose columns are shared out among the ranks: each multiplies its own, and `join` puts what they gather next to
-//! each other. The lines are those of ds41-fast's include/ds41_sharded_reads.cuh. Its launches of the joins give up to 48
-//! blocks a chunk of 8 bf16 for each thread, and all widths are multiples of 8, so they have only its path for whole
-//! chunks.
+//! Layers whose columns are shared out among the ranks: each multiplies its own, and `join` puts what they gather next
+//! to each other. The lines are those of ds41-fast's include/ds41_sharded_reads.cuh. Its launches of the joins give up
+//! to 48 blocks a chunk of 8 bf16 for each thread, and all widths are multiples of 8, so they have only its path for
+//! whole chunks.
 
 use crate::span::{Sink, Span};
 use cuda_device::{DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm};
@@ -38,7 +38,8 @@ mod kernels {
         q.len() == 4 * rows * q_width, kv.len() == 4 * rows * kv_width, gathered.len() == q.len() + kv.len(),
     ))]
     pub fn join_q_and_kv(
-        gathered: &[Quad], mut q: DisjointSlice<Quad>, mut kv: DisjointSlice<Quad>, rows: u32, q_width: u32, kv_width: u32,
+        gathered: &[Quad], mut q: DisjointSlice<Quad>, mut kv: DisjointSlice<Quad>, rows: u32, q_width: u32,
+        kv_width: u32,
     ) {
         let _ = launch;
         let (gathered, q, kv) = (Span::of(gathered), Sink::of(&mut q), Sink::of(&mut kv));
@@ -75,9 +76,9 @@ fn load_once(from: &Quad, policy: u64) -> Quad {
 }
 
 /// `rt_fused_qkv_shard_mxfp8_kernel` (line 208): up to `$rows` rows of activations in e4m3 times this rank's columns of
-/// two weights, `q_width` columns from row `q_first` of `q` on, and `kv_width` from row `kv_first` of `kv` on. Both widths
-/// and both first rows are multiples of 32. A block multiplies `$columns` columns of one of them, `$step` scales of 32
-/// inner elements at a time. `out` gets the bf16 of the first weight for all rows, and then those of the second.
+/// two weights, `q_width` columns from row `q_first` of `q` on, and `kv_width` from row `kv_first` of `kv` on. Both
+/// widths and both first rows are multiples of 32. A block multiplies `$columns` columns of one of them, `$step` scales
+/// of 32 inner elements at a time. `out` gets the bf16 of the first weight for all rows, and then those of the second.
 macro_rules! multiply_q_and_kv {
     ($name:ident, $threads:literal, $rows:literal, $columns:literal, $step:literal) => {
         #[cuda_module]
@@ -87,8 +88,8 @@ macro_rules! multiply_q_and_kv {
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, 4)]
             #[launch_contract(domain = 1, coordinates = u32, block = ($threads, 1, 1), requires = (
-                16 * x.len() == 5120 * rows, 32 * x_scales.len() == 5120 * rows, 2 * out.len() == rows * (q_width + kv_width),
-                rows <= $rows,
+                16 * x.len() == 5120 * rows, 32 * x_scales.len() == 5120 * rows,
+                2 * out.len() == rows * (q_width + kv_width), rows <= $rows,
             ))]
             pub fn $name(
                 x: &[Quad], x_scales: &[u8], q: &[Quad], q_scales: &[u8], kv: &[Quad], kv_scales: &[u8],
@@ -174,7 +175,8 @@ macro_rules! multiply_q_and_kv {
                             let b1 = &raw const W[of_w * PARTS + (2 * k + 1 ^ of_w % 8)];
                             (wmma::ldmatrix_x4(a.cast()), [*b0.cast::<u32>().add(t), *b1.cast::<u32>().add(t)])
                         };
-                        let (of_a, of_b) = unsafe { (X_SCALES[x_scale + k] as u32, W_SCALES[across * $step + k] as u32) };
+                        let of_a = unsafe { X_SCALES[x_scale + k] } as u32;
+                        let of_b = unsafe { W_SCALES[across * $step + k] } as u32;
                         // SAFETY: all lanes of the warp get here.
                         sums = unsafe { wmma::mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3(sums, a, b, of_a, 0, 0, of_b, 0, 0) };
                         k += 1;

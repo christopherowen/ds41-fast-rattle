@@ -56,6 +56,14 @@ impl<T: Copy> Span<T> {
         self.at as usize % bytes == 0
     }
 
+    /// All but the first elements.
+    #[inline(always)]
+    pub fn from(self, first: usize) -> Self {
+        assert!(first <= self.len);
+        // SAFETY: the pointer stays within the slice, or at its end.
+        Self { at: unsafe { self.at.add(first) }, len: self.len - first }
+    }
+
     /// How many elements there are.
     #[inline(always)]
     pub fn len(self) -> usize {
@@ -68,6 +76,89 @@ impl<T: Copy> Span<T> {
         assert!(i < self.len);
         // SAFETY: the element is in the slice that the view comes from.
         unsafe { *self.at.add(i) }
+    }
+}
+
+/// One of four. Unlike an index it keeps the four in registers: an array that a thread indexes is in its local memory.
+#[inline(always)]
+pub fn pick<T: Copy>(from: &[T; 4], which: usize) -> T {
+    match which {
+        0 => from[0],
+        1 => from[1],
+        2 => from[2],
+        _ => from[3],
+    }
+}
+
+/// Elements that kernels load from memory the network card writes, where a cache may have what was there before.
+pub trait Loaded: Copy {
+    /// Loads one with `ld.global.cv`, as `__ldcv` does: from memory, and not from a cache.
+    /// # Safety
+    /// The address must be aligned and belong to a buffer.
+    unsafe fn fresh(from: *const Self) -> Self;
+}
+
+impl Loaded for Quad {
+    #[inline(always)]
+    unsafe fn fresh(from: *const Self) -> Self {
+        let (a, b, c, d): (u32, u32, u32, u32);
+        unsafe {
+            ptx_asm!("ld.global.cv.v4.b32 {%0, %1, %2, %3}, [%4];", out("=r") a, out("=r") b, out("=r") c, out("=r") d,
+                in("l") from, clobber("memory"))
+        }
+        Quad(a, b, c, d)
+    }
+}
+
+impl Loaded for u32 {
+    #[inline(always)]
+    unsafe fn fresh(from: *const Self) -> Self {
+        let it: u32;
+        unsafe { ptx_asm!("ld.global.cv.b32 %0, [%1];", out("=r") it, in("l") from, clobber("memory")) }
+        it
+    }
+}
+
+impl Loaded for u16 {
+    #[inline(always)]
+    unsafe fn fresh(from: *const Self) -> Self {
+        let it: u32;
+        unsafe { ptx_asm!("ld.global.cv.u16 %0, [%1];", out("=r") it, in("l") from, clobber("memory")) }
+        it as u16
+    }
+}
+
+impl Loaded for u8 {
+    #[inline(always)]
+    unsafe fn fresh(from: *const Self) -> Self {
+        let it: u32;
+        unsafe { ptx_asm!("ld.global.cv.u8 %0, [%1];", out("=r") it, in("l") from, clobber("memory")) }
+        it as u8
+    }
+}
+
+impl<T: Loaded> Span<T> {
+    /// Reads one from memory, not from a cache.
+    #[inline(always)]
+    pub fn fresh(self, i: usize) -> T {
+        assert!(i < self.len);
+        // SAFETY: the element is in the slice that the view comes from.
+        unsafe { T::fresh(self.at.add(i)) }
+    }
+}
+
+impl Span<Quad> {
+    /// Reads one past the first-level cache, with `ld.global.cg`.
+    #[inline(always)]
+    pub fn past(self, i: usize) -> Quad {
+        assert!(i < self.len);
+        let (a, b, c, d): (u32, u32, u32, u32);
+        // SAFETY: as above.
+        unsafe {
+            ptx_asm!("ld.global.cg.v4.b32 {%0, %1, %2, %3}, [%4];", out("=r") a, out("=r") b, out("=r") c, out("=r") d,
+                in("l") self.at.add(i))
+        }
+        Quad(a, b, c, d)
     }
 }
 
@@ -96,6 +187,12 @@ impl<T: Copy> Sink<T> {
     #[inline(always)]
     pub fn aligned(self, bytes: usize) -> bool {
         self.at as usize % bytes == 0
+    }
+
+    /// How many elements there are.
+    #[inline(always)]
+    pub fn len(self) -> usize {
+        self.len
     }
 
     /// Reads one that no other thread writes.
@@ -146,8 +243,8 @@ impl Stored for Quad {
     #[inline(always)]
     unsafe fn store(to: *mut Self, it: Self) {
         unsafe {
-            ptx_asm!("st.global.cg.v4.b32 [%0], {%1, %2, %3, %4};", in("l") to, in("r") it.0, in("r") it.1, in("r") it.2,
-                in("r") it.3, clobber("memory"))
+            ptx_asm!("st.global.cg.v4.b32 [%0], {%1, %2, %3, %4};", in("l") to, in("r") it.0, in("r") it.1,
+                in("r") it.2, in("r") it.3, clobber("memory"))
         }
     }
 }
@@ -212,7 +309,8 @@ pub fn stride() -> usize {
     (thread::gridDim_x() * thread::blockDim_x()) as usize
 }
 
-/// Runs the body for each number of a range that is this thread's. The threads of the grid's first dimension take turns.
+/// Runs the body for each number of a range that is this thread's. The threads of the grid's first dimension take
+/// turns.
 macro_rules! deal {
     ($i:ident in $from:expr, $to:expr => $body:block) => {{
         let mut $i = $from + $crate::span::first();
@@ -224,3 +322,28 @@ macro_rules! deal {
         }
     }};
 }
+
+/// Runs a load for eight numbers, and then a store for each of what was loaded, where the number is less than `$n`. The
+/// blocks take turns with 2048 numbers each. The threads of a block have neighbouring ones.
+macro_rules! copy_eight {
+    ($n:expr, $i:ident => $load:expr, $it:ident => $store:expr) => {{
+        let (n, me) = ($n, cuda_device::thread::threadIdx_x() as usize);
+        let threads = cuda_device::thread::blockDim_x() as usize;
+        let unit = 8 * threads;
+        let mut base = cuda_device::thread::blockIdx_x() as usize * unit;
+        while base < n {
+            let mut held = [ds41_common::NOTHING; 8];
+            $crate::span::copy_eight!(@each [0 1 2 3 4 5 6 7] J => {
+                let $i = base + J * threads + me;
+                if $i < n { held[J] = $load }
+            });
+            $crate::span::copy_eight!(@each [0 1 2 3 4 5 6 7] J => {
+                let $i = base + J * threads + me;
+                if $i < n { let $it = held[J]; $store }
+            });
+            base += cuda_device::thread::gridDim_x() as usize * unit;
+        }
+    }};
+    (@each [$($k:literal)*] $j:ident => $body:block) => { $({ const $j: usize = $k; $body })* };
+}
+pub(crate) use copy_eight;

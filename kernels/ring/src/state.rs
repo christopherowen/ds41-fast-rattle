@@ -1,11 +1,11 @@
-//! What the ring's kernels know of each other: the control block, which the CPU and the network card read and write too,
-//! and the GPU's own state. Both have the layout of ds41-fast's `GpuDirectRingControl` and `GpuRingDevState`
+//! What the ring's kernels know of each other: the control block, which the CPU and the network card read and write
+//! too, and the GPU's own state. Both have the layout of ds41-fast's `GpuDirectRingControl` and `GpuRingDevState`
 //! (include/ds41_gpu_direct_ring.hpp:784 and :871), because its host code fills them in.
 //!
 //! A collective takes one of three slots in turn, and has a sequence number. A kernel puts data into the slot's send
-//! buffer and rings the slot's bell. The CPU has the network card write the data into the other ranks' memory, and after
-//! it a flag there. Kernels wait for the flags, and then read the receive buffers. Before a slot is used again, a kernel
-//! waits for its credit: that the card has read all that was sent from it before.
+//! buffer and rings the slot's bell. The CPU has the network card write the data into the other ranks' memory, and
+//! after it a flag there. Kernels wait for the flags, and then read the receive buffers. Before a slot is used again, a
+//! kernel waits for its credit: that the card has read all that was sent from it before.
 
 use crate::span::{Sink, Word};
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32, SystemAtomicU32, SystemAtomicU64};
@@ -168,7 +168,8 @@ const _: () = {
     assert!(offset_of!(Slot, first_arrived) == 1408 && offset_of!(Slot, phase_ready) == 2176);
     assert!(offset_of!(Slot, wave_arrived) == 3584 && offset_of!(Slot, wave_first_arrived) == 6656);
     assert!(size_of::<Slot>() == 9728 && offset_of!(Control, slots) == 128 && size_of::<Control>() == 29312);
-    assert!(offset_of!(State, direct) == 160 && offset_of!(State, wave_seq) == 192 && offset_of!(State, credit_seq) == 224);
+    assert!(offset_of!(State, direct) == 160 && offset_of!(State, wave_seq) == 192);
+    assert!(offset_of!(State, credit_seq) == 224);
     assert!(offset_of!(State, reserved) == 256 && offset_of!(State, wait_begin) == 456 && size_of::<State>() == 640);
 };
 
@@ -182,15 +183,16 @@ pub fn second_wave_bytes(rows: u64, split: u32) -> u64 {
     rows * (if split == STRIPE { columns } else { columns / 4 }) * 4
 }
 
-/// How many of `count` elements are in the quarter of a rank. The quarters are multiples of 4, and the last gets the rest.
+/// How many of `count` elements are in the quarter of a rank. The quarters are multiples of 4, and the last gets the
+/// rest.
 #[inline(always)]
 pub fn quarter_of(count: u64, rank: u32) -> u64 {
     let quarter = count / 4 & !3;
     if rank == 3 { count - 3 * quarter } else { quarter }
 }
 
-/// Weights that the next kernels will read, two spans. Lanes with nothing to do while a warp waits ask for them, a cache
-/// line each.
+/// Weights that the next kernels will read, two spans. Lanes with nothing to do while a warp waits ask for them, a
+/// cache line each.
 pub struct Hints {
     spans: [(*const u8, usize); 2],
     at: usize,
@@ -279,17 +281,17 @@ impl Control {
     #[inline(always)]
     pub fn fail(&self, why: u32) {
         let _seen: u32;
-        // SAFETY: the address is that of an atomic word. cuda-oxide's own `fetch_or` leaves out the `.sys`, and then the
-        // CPU's writes to this word could be lost.
+        // SAFETY: the address is that of an atomic word. cuda-oxide's own `fetch_or` leaves out the `.sys`, and then
+        // the CPU's writes to this word could be lost.
         unsafe {
-            ptx_asm!("atom.global.sys.or.b32 %0, [%1], %2;", out("=r") _seen, in("l") &raw const self.fault, in("r") why,
-                clobber("memory"));
+            ptx_asm!("atom.global.sys.or.b32 %0, [%1], %2;", out("=r") _seen, in("l") &raw const self.fault,
+                in("r") why, clobber("memory"));
         }
         fence::threadfence_system();
     }
 
-    /// One thread waits until the CPU is done with a slot, for the collectives whose data come without flags for the GPU.
-    /// Says if all went well. `ds41_ring_wait_done_device` (:2973).
+    /// One thread waits until the CPU is done with a slot, for the collectives whose data come without flags for the
+    /// GPU. Says if all went well. `ds41_ring_wait_done_device` (:2973).
     #[inline(always)]
     pub fn wait_for_cpu(&self, slot: &Slot, seq: u64, spins: u32) -> bool {
         let mut turn = 0;
@@ -316,8 +318,8 @@ impl Control {
     }
 
     /// The lanes of a warp each wait for the flag they were given, if any. Lane 7 gets none, and looks for a fault.
-    /// Returns if all flags are there. The other lanes know of them by a vote, so that a barrier or the end of the kernel
-    /// must come before anyone reads the data. `ds41_ring_wait_peer_flags_warp_device` (:3188).
+    /// Returns if all flags are there. The other lanes know of them by a vote, so that a barrier or the end of the
+    /// kernel must come before anyone reads the data. `ds41_ring_wait_peer_flags_warp_device` (:3188).
     #[inline(always)]
     pub fn wait_for_flags(&self, mine: Option<&Flag>, seq: u64, spins: u32, mut hints: Hints) -> bool {
         let lane = warp::lane_id();
@@ -415,8 +417,8 @@ impl State {
         }
         let ok = if flags {
             if it.decode && lane == 0 && self.flags[slot].get() & EARLY_READER != 0 {
-                // SAFETY: the engine sets the flag only if the next kernel waits for the end of this one before it reads
-                // anything that this one or the card writes.
+                // SAFETY: the engine sets the flag only if the next kernel waits for the end of this one before it
+                // reads anything that this one or the card writes.
                 unsafe { grid::dependency::trigger_dependents() };
             }
             control.wait_for_flags(flag(lane), it.seq, it.spins, it.hints)
@@ -440,6 +442,13 @@ impl State {
         (seq.wrapping_sub(self.first_seq.get()).wrapping_sub(1) % SLOTS as u64) as usize
     }
 
+    /// The address of what a slot has from a rank: in a receive buffer, or for this rank at `own`.
+    #[inline(always)]
+    pub fn part(&self, slot: usize, rank: u32, own: u64) -> u64 {
+        let me = self.rank.get();
+        if rank == me { own } else { self.receive[slot][(rank ^ me) as usize - 1].get() }
+    }
+
     /// Copies the settings from the control block, the first time.
     #[inline(always)]
     pub fn settle(&self, control: &Control) {
@@ -450,8 +459,8 @@ impl State {
         }
     }
 
-    /// The first warp of a block waits until the card has read what the slot of `next` last sent, and says if it has. The
-    /// lanes share only a vote, so that a barrier must come before they write to the send buffer.
+    /// The first warp of a block waits until the card has read what the slot of `next` last sent, and says if it has.
+    /// The lanes share only a vote, so that a barrier must come before they write to the send buffer.
     /// `ds41_ring_wait_send_credit_warp_device` (:2316).
     #[inline(always)]
     pub fn wait_for_credit(&self, control: &Control, next: u64, spins: u32) -> bool {
@@ -487,9 +496,9 @@ impl State {
         }
     }
 
-    /// One thread takes the next sequence number, writes the slot's order and rings its bell, after all writes to the send
-    /// buffer that a barrier or the end of a kernel puts before it. `reserved` is the reservation that must match, or
-    /// negative. Returns the sequence number. `ds41_ring_signal_ready_device` (:2633).
+    /// One thread takes the next sequence number, writes the slot's order and rings its bell, after all writes to the
+    /// send buffer that a barrier or the end of a kernel puts before it. `reserved` is the reservation that must match,
+    /// or negative. Returns the sequence number. `ds41_ring_signal_ready_device` (:2633).
     #[inline(always)]
     pub fn signal(&self, control: &Control, order: &Send, check: bool, reserved: i32) -> u64 {
         let last = self.seq.get();

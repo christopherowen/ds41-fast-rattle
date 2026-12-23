@@ -1,22 +1,24 @@
 //! The kernels that put data into a slot's send buffer and ring its bell. The lines are those of ds41-fast's
 //! include/ds41_gpu_direct_ring.hpp.
 
-use crate::span::{Sink, Span, Word, first, stride};
+use crate::span::{Sink, Span, Stored, Word, first, stride};
 use crate::state::{Control, SLOTS, Send, Slab, State, aligned, peer};
 use cuda_device::atomic::AtomicOrdering::*;
-use cuda_device::{DisjointSlice, SharedArray, cuda_module, fence, grid, kernel, launch_bounds, launch_contract, thread, warp};
+use cuda_device::{
+    DisjointSlice, SharedArray, cuda_module, fence, grid, kernel, launch_bounds, launch_contract, thread, warp,
+};
 use ds41_common::{HIDDEN, NOTHING, Quad};
 
-/// Copies floats, 16 bytes at a time if both buffers are aligned.
+/// Copies elements, 16 bytes at a time if both buffers are aligned.
 #[inline(always)]
-fn stage(from: Span<u32>, to: Sink<u8>, first: usize, stride: usize) {
-    let n = from.len();
-    let words = to.cast::<u32>();
+fn stage<T: Stored>(from: Span<T>, to: Sink<u8>, first: usize, stride: usize) {
+    let (n, each) = (from.len(), size_of::<Quad>() / size_of::<T>());
+    let one = to.cast::<T>();
     if aligned(from, to) {
-        to.cast::<Quad>().copy(from.cast(), first, n / 4, stride);
-        words.copy(from, n / 4 * 4 + first, n, stride);
+        to.cast::<Quad>().copy(from.cast(), first, n / each, stride);
+        one.copy(from, n / each * each + first, n, stride);
     } else {
-        words.copy(from, first, n, stride);
+        one.copy(from, first, n, stride);
     }
 }
 
@@ -44,9 +46,9 @@ mod kernels {
         }
     }
 
-    /// `ds41_ring_reserve_tx_slot_kernel` (line 2552): waits for the credit of the slot that comes `ahead` after the last,
-    /// and writes down where its send buffer is, so that a kernel can put its results right there. The buffer has a
-    /// quarter of `quarter` floats for each other rank, and `own` is this rank's. For each rank in `short_ranks`, it
+    /// `ds41_ring_reserve_tx_slot_kernel` (line 2552): waits for the credit of the slot that comes `ahead` after the
+    /// last, and writes down where its send buffer is, so that a kernel can put its results right there. The buffer has
+    /// a quarter of `quarter` floats for each other rank, and `own` is this rank's. For each rank in `short_ranks`, it
     /// clears `clear` floats of the quarter from `clear_from` on, which that rank has no rows for.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
@@ -123,8 +125,8 @@ mod kernels {
         }
     }
 
-    /// `ds41_ring_signal_ready_kernel` (line 2702): rings the bell of the next slot. `reserved` says which reservation it
-    /// is for, or is negative.
+    /// `ds41_ring_signal_ready_kernel` (line 2702): rings the bell of the next slot. `reserved` says which reservation
+    /// it is for, or is negative.
     #[kernel(launch_context = launch)]
     #[launch_bounds(1)]
     #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (
@@ -158,21 +160,9 @@ mod kernels {
         state.band_sent[band].set(ok as u32);
     }
 
-    /// `ds41_ring_stage_tx_f32_kernel` (line 2763): copies floats into the next slot's send buffer.
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
-    pub fn stage_floats(from: &[u32], slab: &[Word<u8>], state: &[State]) {
-        let _ = launch;
-        let state = &state[0];
-        if state.failed.get() == 0 {
-            let slot = state.slot_of(state.seq.get().wrapping_add(1));
-            stage(Span::of(from), Slab(slab).at(state.send[slot].get()), first(), stride());
-        }
-    }
-
-    /// `ds41_ring_stage_prefill_rs_f32_kernel` (line 2911): `from` has a quarter of `quarter` floats for each rank. Copies
-    /// `count` from `at` on out of each of the other ranks', one after the other, into the next slot's send buffer.
+    /// `ds41_ring_stage_prefill_rs_f32_kernel` (line 2911): `from` has a quarter of `quarter` floats for each rank.
+    /// Copies `count` from `at` on out of each of the other ranks', one after the other, into the next slot's send
+    /// buffer.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -204,20 +194,53 @@ mod kernels {
     }
 }
 
-/// `ds41_ring_stage_and_signal_f32_kernel` (line 2812): waits for the credit, copies floats into the next slot's send
-/// buffer and rings its bell, in one block. The size of the block is in the name.
-macro_rules! send_floats {
-    ($name:ident, $threads:literal) => {
+/// Copies elements into the next slot's send buffer.
+macro_rules! stage {
+    ($(#[$doc:meta])* $name:ident, $of:ty) => {
         #[cuda_module]
         mod $name {
             use super::*;
 
+            $(#[$doc])*
+            #[kernel(launch_context = launch)]
+            #[launch_bounds(256)]
+            #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
+            pub fn $name(from: &[$of], slab: &[Word<u8>], state: &[State]) {
+                let _ = launch;
+                let state = &state[0];
+                if state.failed.get() == 0 {
+                    let slot = state.slot_of(state.seq.get().wrapping_add(1));
+                    stage(Span::of(from), Slab(slab).at(state.send[slot].get()), first(), stride());
+                }
+            }
+        }
+    };
+}
+stage!(
+    /// `ds41_ring_stage_tx_f32_kernel` (line 2763).
+    stage_floats, u32);
+stage!(
+    /// `ds41_ring_stage_tx_bf16_kernel` (line 4496).
+    stage_bf16, u16);
+stage!(
+    /// `ds41_ring_stage_tx_bytes_kernel` (line 5029).
+    stage_bytes, u8);
+
+/// Waits for the credit, copies elements into the next slot's send buffer and rings its bell, in one block. The size of
+/// the block is in the name.
+macro_rules! send {
+    ($(#[$doc:meta])* $name:ident, $of:ty, $threads:literal) => {
+        #[cuda_module]
+        mod $name {
+            use super::*;
+
+            $(#[$doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads)]
             #[launch_contract(domain = 1, coordinates = u32, block = ($threads, 1, 1), requires = (
                 control.len() == 1, state.len() == 1,
             ))]
-            pub fn $name(control: &[Control], state: &[State], slab: &[Word<u8>], from: &[u32], op: u32, flags: u32) {
+            pub fn $name(control: &[Control], state: &[State], slab: &[Word<u8>], from: &[$of], op: u32, flags: u32) {
                 static mut SEND: SharedArray<u64, 1> = SharedArray::UNINIT;
                 let _ = launch;
                 let (control, state) = (&control[0], &state[0]);
@@ -243,14 +266,51 @@ macro_rules! send_floats {
                 stage(Span::of(from), Slab(slab).at(send), me, $threads);
                 thread::sync_threads();
                 if me == 0 {
-                    state.signal(control, &Send { op, flags, count: from.len() as u64, width: 4 }, false, -1);
+                    let width = size_of::<$of>() as u32;
+                    state.signal(control, &Send { op, flags, count: from.len() as u64, width }, false, -1);
                 }
             }
         }
     };
 }
-send_floats!(send_floats_512, 512);
-send_floats!(send_floats_1024, 1024);
+send!(
+    /// `ds41_ring_stage_and_signal_f32_kernel` (line 2812).
+    send_floats_512, u32, 512);
+send!(
+    /// `ds41_ring_stage_and_signal_f32_kernel` (line 2812).
+    send_floats_1024, u32, 1024);
+send!(
+    /// `ds41_ring_stage_and_signal_bf16_kernel` (line 4547).
+    send_bf16_512, u16, 512);
+send!(
+    /// `ds41_ring_stage_and_signal_bytes_1cta_kernel` (line 5252), which has only one `op`. There is at least one byte.
+    send_bytes_32, u8, 32);
+send!(
+    /// `ds41_ring_stage_and_signal_bytes_1cta_kernel` (line 5252), for more than 512 bytes.
+    send_bytes_256, u8, 256);
+send!(
+    /// `ds41_ring_stage_and_signal_bytes_1cta_kernel` (line 5252), for more than 4096 bytes.
+    send_bytes_512, u8, 512);
+
+#[cuda_module]
+mod wide {
+    use super::*;
+
+    /// `ds41_ring_stage_tx_bytes_wide_kernel` (line 4940): `stage_bytes` for whole groups of 16 bytes. Each thread
+    /// moves eight at a time, so that many loads are under way at once.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
+    pub fn stage_bytes_wide(from: &[Quad], slab: &[Word<u8>], state: &[State]) {
+        let _ = launch;
+        let state = &state[0];
+        if state.failed.get() == 0 {
+            let slot = state.slot_of(state.seq.get().wrapping_add(1));
+            let (from, to) = (Span::of(from), Slab(slab).at(state.send[slot].get()).cast::<Quad>());
+            copy_eight!(from.len(), i => from.past(i), it => to.store(i, it));
+        }
+    }
+}
 
 /// Waits for the credit, and rings the next slot's bell for a collective of `rows` rows that goes in four waves. Other
 /// kernels then put the waves into the send buffer, and ring a bell for each. With `$early`, it lets the next kernel
