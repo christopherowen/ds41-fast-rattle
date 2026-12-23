@@ -101,8 +101,8 @@ class Module:
 
 
 class Call:
-    """One launch: the kernel, its grid and block, and its arguments. For `only` and `sets` see `Module.run`."""
-    def __init__(self, name, grid, block, args, shared=0, only=None, sets=None): self.name, self.grid, self.block, self.args, self.shared, self.only, self.sets = name, grid, block, list(args), shared, only, sets
+    """One launch: the kernel, its grid and block, and its arguments. For `only` and `sets` see `Module.run`. A kernel that takes places in a list wants `jobs=1`, for the same order each time."""
+    def __init__(self, name, grid, block, args, shared=0, only=None, sets=None, jobs=None): self.name, self.grid, self.block, self.args, self.shared, self.only, self.sets, self.jobs = name, grid, block, list(args), shared, only, sets, jobs
 
 
 def fresh(array):
@@ -129,7 +129,7 @@ class Pair:
             if flip and module is self.cuda and self.kept is not None: sides.append(self.kept); continue
             mine = {n: fresh(b) for n, b in buffers.items()}
             for it in calls:
-                ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000, only=it.only, sets=it.sets)
+                ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000, only=it.only, sets=it.sets, jobs=it.jobs)
                 if module is self.rust: rust_ran = max(rust_ran, ran)
                 if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('race')}; self.notes |= {n for n in module.notes.split('\n') if n and not n.startswith('race')}
             sides.append(mine)
