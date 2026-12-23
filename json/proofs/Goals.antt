@@ -1,6 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 use Rattle.json.crate.needs {𝓁} as goal
 from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
 from Rattle.core.specs.Text.Str use is_utf8
@@ -16,8 +16,10 @@ from Rattle.json.specs use Means, document, ended, member, skip, starts, value
 from Rattle.json.types use Entries, Entry-list-view-back, Items, Json, Trailing
 from RattleGenerated.Prelude use Err, Ok, inl, inr
 from native.List use drop, drop-take, drop_of_length-le, length, length-drop, take
-from std.Bool use Bool, false, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.Bool use Bool, cond, false, true
+from native.Bool use ltb
+from Rattle.core.specs.Numbers.Decimal use digit, digits_within, of_natural
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Path use ◌≡◌, ap, refl, subst, sym, ◌∙◌
 
 not-text : (bytes : List ℕ) → ¬ (IsUtf8 bytes) → is_utf8 bytes ≡ false
@@ -130,3 +132,23 @@ read-parse_json-returns-clause-whole it value found =
 pub write-to_json-returns-clause-reads_back : goal.write-to_json-returns-clause-reads_back-goal
 write-to_json-returns-clause-reads_back it whole =
     subst (λ text. Means text it.args.value.now) (grind) (written-means it.args.spaced it.args.value.now whole)
+
+-- ---- Numbers in decimal
+
+digits-enough : (a b n : ℕ) → n ≤ a → n ≤ b → digits_within a n ≡ digits_within b n
+digits-enough zero zero _ _ _ = refl
+digits-enough zero (suc b) n none _ = grind only (none)
+digits-enough (suc a) zero n _ none = grind only (none)
+digits-enough (suc a) (suc b) n fits also =
+    ap (λ front. cond (ltb n 10) [] front ++ [ digit (n % 10) ]) (digits-enough a b (n / 10) (omega only fits) (omega only also))
+
+natural-more : (n : ℕ) → 10 ≤ n → of_natural n ≡ of_natural (n / 10) ++ [ digit (n % 10) ]
+natural-more zero never = absurd (omega only never)
+natural-more (suc n) large = grind only (large, digits-enough n (suc n / 10) (suc n / 10) (omega only) (omega only))
+
+natural-one : (n : ℕ) → n < 10 → of_natural n ≡ [ digit n ]
+natural-one zero _ = refl
+natural-one (suc n) small = grind only (small)
+
+pub message-push_number-returns : goal.message-push_number-returns-goal
+message-push_number-returns it = grind (natural-more it.args.n, natural-one it.args.n, append_assoc)

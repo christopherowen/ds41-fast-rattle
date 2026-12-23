@@ -2,6 +2,7 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+pub mod message;
 pub mod names;
 pub mod number;
 pub mod read;

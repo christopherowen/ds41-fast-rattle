@@ -1,0 +1,55 @@
+-- Texts in bytes, for messages.
+
+from Prim.Native.Char use char
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+from Prim.Native.String use String
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.json.types use
+    BadLow, Colon, Control, Digit, End, Entries, Escape, Hex, Items, Literal, NoLow, NotUtf8, OpenEscape, OpenString, Quote, Scalar, Token,
+    TooDeep, Trailing, Wrong
+from native.Bool use ltb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- The bytes of a text in ASCII.
+abbrev pub ascii : String → List ℕ
+ascii Prim.Native.String.[] = []
+ascii (Prim.Native.String.◌∷◌ (char code _) rest) = code ∷ ascii rest
+
+abbrev pub hex_large : ℕ → ℕ
+hex_large value = cond (ltb value 10) (48 + value) (55 + value)
+
+-- The bytes after a character's first one.
+abbrev pub is_later : ℕ → Bool
+is_later c = not (ltb c 128) && ltb c 192
+
+abbrev pub laters : List ℕ → List ℕ
+laters [] = []
+laters (c ∷ rest) = cond (is_later c) (c ∷ laters rest) []
+
+abbrev pub first_character : List ℕ → List ℕ
+first_character [] = []
+first_character (c ∷ rest) = c ∷ laters rest
+
+-- What the original says of a text that isn't JSON.
+abbrev pub message : (text : List ℕ) → Wrong → List ℕ
+message _ TooDeep = ascii "JSON nesting depth exceeded"
+message _ End = ascii "unexpected EOF in JSON"
+message _ Literal = ascii "invalid JSON literal"
+message text (Token left) = ascii "unexpected JSON token at byte " ++ of_natural (length text - left)
+message _ Digit = ascii "expected digit in JSON number"
+message _ Quote = ascii "expected '\"'"
+message _ Hex = ascii "invalid \\u hex escape"
+message _ NoLow = ascii "missing low surrogate"
+message _ BadLow = ascii "invalid low surrogate"
+message _ Scalar = ascii "invalid Unicode escape"
+message _ OpenEscape = ascii "unterminated escape"
+message text (Escape left) = ascii "invalid JSON escape '\\" ++ (first_character (drop (length text - left) text) ++ [ 39 ])
+message _ (Control c) = ascii "unescaped control character U+00" ++ (hex_large (c / 16) ∷ (hex_large (c % 16) ∷ ascii " in JSON string"))
+message _ OpenString = ascii "unterminated JSON string"
+message _ NotUtf8 = ascii "a JSON string has to be UTF-8"
+message _ Items = ascii "expected ',' or ']' in JSON array"
+message _ Colon = ascii "expected ':' in JSON object"
+message _ Entries = ascii "expected ',' or '}' in JSON object"
+message _ Trailing = ascii "trailing data after JSON value"

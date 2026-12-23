@@ -104,3 +104,13 @@ write-push_json = record {
         ≡ now.args.out.old ++ (123 ∷ specs.written_entries now.spaced true (Entry-list-back now.entries.now)))
       × (specs.size_entries (Entry-list-back now.entry-iterator) ≤ specs.size_entries (Entry-list-back now.entries.now));
 }
+
+abbrev pub message-push_number-size : (out : MutValue (List ℕ)) (n : ℕ) → ℕ
+message-push_number-size _ n = n
+
+abbrev pub message-push_character {𝓁} : given.message-push_character-given {𝓁, _}
+message-push_character = record {
+  loop-now = λ now. (now.now ≤ length now.text.now) × (now.out.new ≡ now.args.out.new)
+      × (now.out.old ++ specs.laters (drop now.now now.text.now) ≡ now.args.out.old ++ specs.first_character (drop now.at now.text.now));
+  loop-now-measure = λ now. length now.text - now.now;
+}

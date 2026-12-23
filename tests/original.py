@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+"""original.py FRONT/src DIFF.rs: prints the parts of the original's server that a comparison names.
+
+DIFF.rs names them in lines like `//! original main.rs: enum JsonVal, impl JsonVal, fn parse_json`. The original is
+formatted by rustfmt, so an item begins at the start of a line and ends with the next line that begins with a bracket.
+"""
+import pathlib
+import re
+import sys
+
+source, diff = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+for file, names in re.findall(r"^//! original (\S+): (.*)$", diff.read_text(), re.M):
+    lines = (source / file).read_text().split("\n")
+    for name in names.split(", "):
+        start = [at for at, line in enumerate(lines) if re.match(rf"(pub(\(\w+\))? )?{re.escape(name)}(?!\w)", line)]
+        if len(start) != 1:
+            sys.exit(f"{file} has {name} {len(start)} times")
+        end = start[0]
+        if not lines[end].endswith((";", "}")):
+            end += 1
+            while not lines[end].startswith(("}", "]", ")")) or lines[end].endswith("{"):
+                end += 1
+        first = start[0]
+        while lines[first - 1].startswith("#["):
+            first -= 1
+        print("\n".join(lines[first : end + 1]) + "\n")

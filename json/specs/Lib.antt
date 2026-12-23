@@ -4,8 +4,10 @@ pub mod Read
 pub mod Grammar
 pub mod Valid
 pub mod Write
+pub mod Text
 pub from Size use *
 pub from Names use *
+pub from Text use *
 pub from Write use *
 pub from Valid use *
 pub from Grammar use *

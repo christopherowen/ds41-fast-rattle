@@ -1,0 +1,35 @@
+//! Reads and writes JSON, for a comparison with the original.
+//!
+//! Each frame of the input is a text. The answer is a 0 and two frames, the value as `to_json_string` writes it and with
+//! blanks, or a 1 and a frame with the error.
+
+#![targets("x86_64-linux")]
+
+use frames::{put_frame, put_number, write_output, Input};
+use json::message::message_of;
+use json::read::parse_json;
+use json::write::to_json;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(mut input) = Input::read() else {
+        return 1;
+    };
+    let mut output = Vec::new();
+    while !input.is_over() {
+        let text = input.frame();
+        match parse_json(&text) {
+            Ok(value) => {
+                put_number(&mut output, 0);
+                put_frame(&mut output, &to_json(&value, false));
+                put_frame(&mut output, &to_json(&value, true));
+            }
+            Err(wrong) => {
+                put_number(&mut output, 1);
+                put_frame(&mut output, &message_of(&text, wrong));
+            }
+        }
+    }
+    write_output(&output)
+}
