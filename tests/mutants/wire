@@ -221,3 +221,11 @@ pub const WINDOW: u32 = 65;
     end.is_on && 0 < end.requests && is_quiet
 =>
     end.is_on && 0 <= end.requests && is_quiet
+----
+    (count % 64) as usize * PLACE
+=>
+    (count % 32) as usize * PLACE
+----
+const PLACE: usize = 327_680;
+=>
+const PLACE: usize = 327_664;

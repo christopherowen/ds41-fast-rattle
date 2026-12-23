@@ -45,8 +45,9 @@ fn main() -> u8 {
             6 => way_of(&mut found, request),
             7 => ack_in(&mut found, request),
             8 => acks_in(&mut found, request),
-            9 => later(&mut found, request),
+            9 => attach(&mut found, request),
             10 => step_end(&mut found, request),
+            11 => places(&mut found, request),
             _ => return 4,
         }
         output.push(size(found.len()));
@@ -523,7 +524,7 @@ fn agree(out: &mut Vec<u32>, words: &[u32]) {
 }
 
 /// The length of a trailer that waits, or 0, the trailer, and the next message. What is sent first, and then.
-fn later(out: &mut Vec<u32>, words: &[u32]) {
+fn attach(out: &mut Vec<u32>, words: &[u32]) {
     if words.len() == 0 || words.len() - 1 < words[0] as usize {
         return;
     }
@@ -561,4 +562,11 @@ fn step_end(out: &mut Vec<u32>, words: &[u32]) {
         has_prompt: words[5] != 0,
         has_hit: words[6] != 0,
     })));
+}
+
+/// Where each of these messages goes in the engine's own ring.
+fn places(out: &mut Vec<u32>, words: &[u32]) {
+    for &count in words {
+        out.push(size(wire::order::place_of(count)));
+    }
 }

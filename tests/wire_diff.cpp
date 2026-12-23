@@ -719,6 +719,7 @@ void way(Requests& all) {
     else found = {2, 0};
     if (ring != 0 && !plan.use_rdma && plan.prepend_tcp_sync != (unread > 0)) std::abort();
     all.add(6, {ring, uint32_t(bytes), forced, sent, ring ? unread : 0, owes}, found, plan.use_rdma ? "way over RDMA" : "way over TCP");
+    all.add(11, {sent}, {uint32_t(ds41::ctrl::rdma_ctrl_slot_offset(sent))}, "place in the ring");
 }
 
 void agreement(Requests& all) {

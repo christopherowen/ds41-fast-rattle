@@ -112,7 +112,6 @@ Not in it yet:
   its place in the list.
 - **`wire`, questions about logits.** Rank 0 can't encode more than 64 rows for an evaluation, or 256 for a trace. The
   C++ sends them, and the workers stop.
-
 - **`links`, how all ranks tell each other something.** Each has one TCP connection, to rank 0, which hears from all and
   then tells them. The C++ does votes and small gathers over RDMA, where each rank talks to two others.
 - **`links`, what is before each message.** Its length, its turn and its kind. The C++ sends most messages bare, so a
