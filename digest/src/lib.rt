@@ -1,7 +1,7 @@
 //! SHA-256, as FIPS 180-4 defines it: of all the bytes at once, or of bytes that come in parts.
 //!
-//! `specs` has the standard's definition. How the parts are cut makes no difference: `Sha256` holds the bytes so far, one
-//! after the other, and `finish` gives the hash of those.
+//! `specs` has the standard's definition. How the parts are cut makes no difference: `Sha256` holds the bytes so far
+//! in their order, and `finish` gives the hash of those.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -104,7 +104,12 @@ fn majority(x: u32, y: u32, z: u32) -> u32
 fn turn(now: State, key: u32, word: u32) -> State
     ensures { result ≡ specs.turn key word now }
 {
-    let one = now.h.wrapping_add(big1(now.e)).wrapping_add(choose(now.e, now.f, now.g)).wrapping_add(key).wrapping_add(word);
+    let one = now
+        .h
+        .wrapping_add(big1(now.e))
+        .wrapping_add(choose(now.e, now.f, now.g))
+        .wrapping_add(key)
+        .wrapping_add(word);
     let two = big0(now.a).wrapping_add(majority(now.a, now.b, now.c));
     State {
         a: one.wrapping_add(two),
@@ -127,7 +132,8 @@ fn compress(before: State, block: &[u8]) -> State
     let mut words = [0u32; 64];
     let mut read = 0;
     while read < 16 {
-        words[read] = u32::from_be_bytes([block[4 * read], block[4 * read + 1], block[4 * read + 2], block[4 * read + 3]]);
+        words[read] =
+            u32::from_be_bytes([block[4 * read], block[4 * read + 1], block[4 * read + 2], block[4 * read + 3]]);
         read += 1;
     }
     let mut made = 16;
