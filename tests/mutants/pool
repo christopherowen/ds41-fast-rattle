@@ -192,3 +192,55 @@ self.pool.fork(to, from, whole, held)
             copies.push(Copied { from: first, to: last });
         }
         Some(copies)
+----
+if free < takes || free - takes < taken {
+=>
+if free < takes {
+----
+if free < takes || free - takes < taken {
+=>
+if free < taken {
+----
+(Vec::new(), Vec::new(), taken, 0);
+        while source < 4 {
+            let entries = entries_of(tokens, source);
+            let (held, wanted)
+=>
+(Vec::new(), Vec::new(), 0, 0);
+        while source < 4 {
+            let entries = entries_of(tokens, source);
+            let (held, wanted)
+----
+to: self.pool.spare(at) });
+=>
+to: self.pool.spare(at + 1) });
+----
+to: self.pool.spare(at) });
+=>
+to: self.pool.table(table)[whole] });
+----
+let count = (if held < wanted { wanted } else { held }) - whole;
+=>
+let count = wanted - whole;
+----
+tables.push(self.pool.lend(table, whole, at, count));
+=>
+tables.push(self.pool.lend(table, whole, taken, count));
+----
+tables.push(self.pool.lend(table, whole, at, count));
+=>
+tables.push(self.pool.lend(table, whole + 1, at, count - 1));
+----
+            at += count;
+
+=>
+            at += 1;
+
+----
+self.free[self.free.len() - (at + 1)]
+=>
+self.free[at]
+----
+pages.push(self.spare(at + next));
+=>
+pages.push(self.spare(at));

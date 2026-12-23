@@ -1,0 +1,117 @@
+-- The goals of lending pages.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Lending {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+use Rattle.pool.crate.needs {𝓁} as goal
+from Rattle.pool.crate.proofs.Moves {𝓁} use read
+from Rattle.pool.specs.Lending use all-spare, lends, spares-more
+from Rattle.pool.specs.Lent use Lends, Loan, Spare, first_of, lent_copies, lent_copy, lent_table, lent_tables, spare, spares
+from Rattle.pool.specs.Slots use entries_of, fork_takes_of, table_of
+from Rattle.pool.types use Copied, slots-Lent as Lent
+from RattleGenerated.Prelude use Some, cond
+from native.Bool use eqb
+from native.List use get_or, length, take
+from std.Bool use false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-Pool-spare-returns : goal.impl-Pool-spare-returns-goal
+impl-Pool-spare-returns it =
+    read 0 (omega only (it.requires.some, it.len.ensures.value)) it.deref.ensures.value it.element-value.is
+      ∙ ap (λ n. get_or it.args.self.now.free (n - (it.args.at + 1)) 0) it.len.ensures.value
+
+pub impl-Pool-lend-split_at-requires : goal.impl-Pool-lend-split_at-requires-goal
+impl-Pool-lend-split_at-requires it =
+    omega only (it.requires.are_there,
+      ap length (it.as_slice.ensures.value ∙ read [] it.requires.here it.deref.ensures.value it.element-value.is))
+
+pub impl-Pool-lend-loop-next-init : goal.impl-Pool-lend-loop-next-init-goal
+impl-Pool-lend-loop-next-init it =
+    (omega, it.extend_from_copies.ensures.value ∙ ap (◌++ it.split_at.result.0.now) it.new-pages.ensures.value
+      ∙ it.split_at.ensures.front
+      ∙ ap (take it.args.shared) (it.as_slice.ensures.value ∙ read [] it.requires.here it.deref.ensures.value it.element-value.is)
+      ∙ sym (append-nil _))
+
+pub impl-Pool-lend-loop-next-preserved : goal.impl-Pool-lend-loop-next-preserved-goal
+impl-Pool-lend-loop-next-preserved it =
+    let free = it.args.self.now.free in
+    let own = take it.args.shared (get_or it.args.self.now.tables it.args.table []) in
+    let next = it.loop-next.next in
+    let new = [ spare free (it.args.at + next) ] in
+    (omega only (it.next.is, it.loop-next-test.is),
+      it.push.ensures.value ∙ ap (λ one. it.loop-next.pages ++ [ one ]) it.spare.ensures.value
+        ∙ ap (◌++ new) it.loop-next.invariant.1
+        ∙ append_assoc own (spares free it.args.at next) new
+        ∙ ap (own ++◌) (sym (spares-more free it.args.at next))
+        ∙ ap (λ n. own ++ spares free it.args.at n) {x = suc next} {y = it.next.result} (omega only it.next.is))
+
+pub impl-Pool-lend-returns-clause-spare : goal.impl-Pool-lend-returns-clause-spare-goal
+impl-Pool-lend-returns-clause-spare it = all-spare {away = []} it.ranges.self-invariant.accounts
+
+pub slots-impl-Slots-lend-loop-source-preserved : goal.slots-impl-Slots-lend-loop-source-preserved-goal
+slots-impl-Slots-lend-loop-source-preserved it =
+    let pool = it.args.self.now.pool in
+    let loan : Loan = record { tokens = it.args.tokens; room = it.args.room; from = it.args.from; taken = it.args.taken } in
+    let source = it.loop-source.source in
+    let (_, at, tables, copies) = it.loop-source.invariant in
+    let entries : it.entries_of-entries.result ≡ entries_of loan.tokens source = it.entries_of-entries.ensures.value in
+    let old = table_of loan.from source pool.tables in
+    let takes : it.count.result ≡ fork_takes_of loan.tokens loan.room source =
+      elim it.if-held-wanted.branch [
+        | inl way ↦ omega only (it.count.is, way.value-is, way.if-held-wanted.is, it.pages_for.ensures.value, it.pages_for-2.ensures.value,
+            entries, it.entries_of.ensures.value)
+        | inr way ↦ omega only (it.count.is, way.value-is, way.if-held-wanted.is, it.pages_for.ensures.value, it.pages_for-2.ensures.value,
+            entries, it.entries_of.ensures.value)
+      ] in
+    let is_table : it.lend.result ≡ lent_table loan pool.free pool.tables source =
+      it.lend.ensures.is
+        ∙ ap (λ n. take (n / 64) old ++ spares pool.free it.loop-source.at it.count.result) entries
+        ∙ ap (λ k. take (entries_of loan.tokens source / 64) old ++ spares pool.free k it.count.result) at
+        ∙ ap (λ n. take (entries_of loan.tokens source / 64) old ++ spares pool.free (first_of loan source) n) takes in
+    let copied : it.if-entries-ne0.copies ≡ it.loop-source.copies ++ lent_copy loan pool.free pool.tables source =
+      elim it.if-entries-ne0.branch [
+        | inl way ↦
+            let some : eqb (entries_of loan.tokens source % 64) 0 ≡ false = grind only (way.if-entries-ne0.is, entries) in
+            let from : way.element-value.value ≡ get_or old (entries_of loan.tokens source / 64) 0 =
+              read 0 (omega only (it.requires.are_there source it.loop-source-test.is, it.ranges.self-invariant.kept.has_room (4 * loan.from + source),
+                  way.if-entries-ne0.is, entries))
+                way.table.ensures.value way.element-value.is
+                ∙ ap (λ n. get_or old (n / 64) 0) entries in
+            let to : way.spare.result ≡ spare pool.free (first_of loan source) = way.spare.ensures.value ∙ ap (spare pool.free) at in
+            way.copies-is ∙ way.push.ensures.value
+              ∙ ap (λ a. it.loop-source.copies ++ [ record { from = a; to = way.spare.result } ]) from
+              ∙ ap (λ b. it.loop-source.copies ++ [ record { from = get_or old (entries_of loan.tokens source / 64) 0; to = b } ]) to
+              ∙ ap (λ test. it.loop-source.copies ++ cond test []
+                  [ record { from = get_or old (entries_of loan.tokens source / 64) 0; to = spare pool.free (first_of loan source) } ]) (sym some)
+        | inr way ↦
+            let none : eqb (entries_of loan.tokens source % 64) 0 ≡ true = grind only (way.if-entries-ne0.is, entries) in
+            way.copies-is ∙ sym (append-nil it.loop-source.copies)
+              ∙ ap (λ test. it.loop-source.copies ++ cond test []
+                  [ record { from = get_or old (entries_of loan.tokens source / 64) 0; to = spare pool.free (first_of loan source) } ]) (sym none)
+      ] in
+    subst (λ n. (n ≤ 4) × (it.at.result ≡ first_of loan n) × (it.borrow-push-2.new ≡ lent_tables loan pool.free pool.tables n)
+        × (it.if-entries-ne0.copies ≡ lent_copies loan pool.free pool.tables n))
+      {x = suc source} {y = it.source.result} (omega only it.source.is)
+      (omega only it.loop-source-test.is, omega only (it.at.is, at, takes),
+        it.push-2.ensures.value ∙ ap (◌++ [ it.lend.result ]) tables
+          ∙ ap (λ one. lent_tables loan pool.free pool.tables source ++ [ one ]) is_table,
+        copied ∙ ap (◌++ lent_copy loan pool.free pool.tables source) copies)
+
+pub slots-impl-Slots-lend-returns-clause-lends : goal.slots-impl-Slots-lend-returns-clause-lends-goal
+slots-impl-Slots-lend-returns-clause-lends it lent is =
+    let pool = it.args.self.now.pool in
+    let accounts = it.ranges.self-pool-invariant.accounts in
+    let loan : Loan = record { tokens = it.args.tokens; room = it.args.room; from = it.args.from; taken = it.args.taken } in
+    let (few, _, tables, copies) = it.loop-source.invariant in
+    let last : it.loop-source.source ≡ 4 = omega only (few, it.loop-source-test.is) in
+    let all : Lends loan pool.free pool.tables (record { tables = lent_tables loan pool.free pool.tables 4; copies = lent_copies loan pool.free pool.tables 4 }) =
+      lends loan (all-spare {away = []} accounts)
+        (λ source below. omega only (it.requires.are_there source below, it.ranges.self-invariant.kept.has_room (4 * loan.from + source)))
+        (omega only (it.if-free-takes.is, it.if-free-taken.is, it.free_pages.ensures.counts, it.fork_pages.ensures.value)) in
+    let same : record { tables = lent_tables loan pool.free pool.tables 4; copies = lent_copies loan pool.free pool.tables 4 } ≡ lent =
+      sym (ap (λ those. record { tables = those; copies = it.loop-source.copies }) (tables ∙ ap (lent_tables loan pool.free pool.tables) last)
+          ∙ ap (λ those. record { tables = lent_tables loan pool.free pool.tables 4; copies = those }) (copies ∙ ap (lent_copies loan pool.free pool.tables) last))
+        ∙ grind only is in
+    (subst (Lends loan pool.free pool.tables) same all, all-spare {away = []} accounts)

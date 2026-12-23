@@ -1,0 +1,80 @@
+-- Pages that a slot has for one pass. They stay free, so nothing has to be given back. Start at `lent_of`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.pool.specs use uses
+from Rattle.pool.specs.Slots use Carries, Clean, HasRoom, Listed, entries_of, fork_takes, fork_takes_of, sum, table_of
+from Rattle.pool.types use Copied, slots-Lent as Lent
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, leb
+from native.List use get_or, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- The free page that goes out after so many others.
+abbrev pub spare : (free : List ℕ) → (at : ℕ) → ℕ
+spare free at = get_or free (length free - (at + 1)) 0
+
+abbrev pub spares : (free : List ℕ) → (at count : ℕ) → List ℕ
+spares _ _ zero = []
+spares free at (suc count) = spare free at ∷ spares free (at + 1) count
+
+-- How many tokens a slot gets from another one, how many it has room for, whose they are, and how many free pages are
+-- lent already.
+pub record Loan : Type 0 where
+  pub tokens : ℕ
+  pub room : ℕ
+  pub from : ℕ
+  pub taken : ℕ
+
+-- The first free page for a table.
+abbrev pub first_of : Loan → (source : ℕ) → ℕ
+first_of loan source = loan.taken + sum source (fork_takes_of loan.tokens loan.room)
+
+abbrev pub lent_table : Loan → (free : List ℕ) → (tables : List (List ℕ)) → (source : ℕ) → List ℕ
+lent_table loan free tables source =
+    take (entries_of loan.tokens source / 64) (table_of loan.from source tables)
+    ++ spares free (first_of loan source) (fork_takes_of loan.tokens loan.room source)
+
+-- The page that isn't full is copied.
+abbrev pub lent_copy : Loan → (free : List ℕ) → (tables : List (List ℕ)) → (source : ℕ) → List Copied
+lent_copy loan free tables source = cond (eqb (entries_of loan.tokens source % 64) 0) []
+    [ record {
+      from = get_or (table_of loan.from source tables) (entries_of loan.tokens source / 64) 0;
+      to = spare free (first_of loan source);
+    } ]
+
+abbrev pub lent_tables : Loan → (free : List ℕ) → (tables : List (List ℕ)) → (count : ℕ) → List (List ℕ)
+lent_tables _ _ _ zero = []
+lent_tables loan free tables (suc source) = lent_tables loan free tables source ++ [ lent_table loan free tables source ]
+
+abbrev pub lent_copies : Loan → (free : List ℕ) → (tables : List (List ℕ)) → (count : ℕ) → List Copied
+lent_copies _ _ _ zero = []
+lent_copies loan free tables (suc source) = lent_copies loan free tables source ++ lent_copy loan free tables source
+
+abbrev pub lent_of : Loan → (free : List ℕ) → (tables : List (List ℕ)) → Option Lent
+lent_of loan free tables = cond (leb (loan.taken + fork_takes loan.tokens loan.room) (length free))
+    (Some (record { tables = lent_tables loan free tables 4; copies = lent_copies loan free tables 4 }))
+    None
+
+-- No slot has a free page, and each is there once.
+pub record Spare (free : List ℕ) (tables : List (List ℕ)) : Type 0 where
+  pub unused : (at : ℕ) → at < length free → uses (spare free at) tables ≡ 0
+  pub once : (at at' : ℕ) → at < length free → at' < length free → spare free at ≡ spare free at' → at ≡ at'
+
+-- What that means: `Lending` has the proof. The tables are those of a slot 0.
+pub record Lends (loan : Loan) (free : List ℕ) (tables : List (List ℕ)) (lent : Lent) : Type 0 where
+  pub enough : loan.taken + fork_takes loan.tokens loan.room ≤ length free
+  -- It has what the slot has once the copies are made, and room for more.
+  pub carries : Carries lent.copies loan.tokens 0 loan.from tables lent.tables
+  pub has_room : HasRoom loan.room 0 lent.tables × HasRoom loan.tokens 0 lent.tables
+  pub clean : Clean tables lent.copies
+  -- Each copy goes to one of these free pages.
+  pub targets : (copy : Copied) → Listed copy lent.copies → (at : ℕ) × (loan.taken ≤ at)
+      × (at < loan.taken + fork_takes loan.tokens loan.room) × (copy.to ≡ spare free at)
+  -- Only the whole pages are the slot's own ones.
+  pub shared : (source at : ℕ) → source < 4 → at < entries_of loan.tokens source / 64
+      → get_or (table_of 0 source lent.tables) at 0 ≡ get_or (table_of loan.from source tables) at 0
+  -- From the first page that isn't full, all pages are free ones.
+  pub fresh : (source at : ℕ) → source < 4 → entries_of loan.tokens source / 64 ≤ at → at < length (table_of 0 source lent.tables)
+      → (at - entries_of loan.tokens source / 64 < fork_takes_of loan.tokens loan.room source)
+        × (get_or (table_of 0 source lent.tables) at 0 ≡ spare free (first_of loan source + (at - entries_of loan.tokens source / 64)))

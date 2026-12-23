@@ -1,6 +1,8 @@
 -- What the pool's contracts mean.
 
 pub mod Cells
+pub mod Lending
+pub mod Lent
 pub mod Slots
 pub mod Sums
 from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌

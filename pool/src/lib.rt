@@ -6,11 +6,12 @@
 
 #![targets("x86_64-linux")]
 
+ghost { from Rattle.pool.specs.Lent use Spare, spare, spares };
 ghost { from native.List use drop, get_or, set, take };
 
 mod slots;
 
-pub use slots::{Slots, fork_pages};
+pub use slots::{Lent, Slots, fork_pages};
 use std::vec::Vec;
 
 /// The caller has to copy page `from` to page `to` before anything writes to either.
@@ -86,6 +87,34 @@ impl Pool {
     {
         let page = page as usize;
         if page < self.holders.len() { self.holders[page] } else { 0 }
+    }
+
+    /// The free page that goes out after `at` others.
+    #[total]
+    pub fn spare(&self, at: usize) -> u32
+        requires some { at < length self.now.free }
+        ensures { result ≡ spare self.now.free at }
+    {
+        self.free[self.free.len() - (at + 1)]
+    }
+
+    /// The first pages of a table, and then free ones, which stay free.
+    #[total]
+    pub fn lend(&self, table: usize, shared: usize, at: usize, count: usize) -> Vec<u32>
+        requires here { table < length self.now.tables }
+        requires are_there { shared ≤ length (get_or self.now.tables table []) }
+        requires some { at + count ≤ length self.now.free }
+        ensures is { result ≡ take shared (get_or self.now.tables table []) ++ spares self.now.free at count }
+        ensures spare { Spare self.now.free self.now.tables }
+    {
+        let mut pages = Vec::new();
+        pages.extend_from_copies(self.tables[table].as_slice().split_at(shared).0);
+        let mut next = 0;
+        while next < count {
+            pages.push(self.spare(at + next));
+            next += 1;
+        }
+        pages
     }
 
     /// Adds free pages to a table until it has this many. It adds none if too few are free.

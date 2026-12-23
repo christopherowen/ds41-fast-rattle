@@ -9,6 +9,7 @@ ghost {
         Shared, Truncated, Unshared, beyond, entries_of, fork_takes, lacks, pages
 };
 ghost { from Rattle.pool.specs use count, held, uses };
+ghost { from Rattle.pool.specs.Lent use Lends, Spare, lent_of };
 ghost { from native.List use drop, get_or, set, take };
 
 use crate::{Copied, Own, Pool};
@@ -20,6 +21,15 @@ pub struct Slots {
     /// How many entries each table has.
     entries: Vec<u32>,
     ghost kept: { Kept pool.tables entries },
+}
+
+/// The pages that a slot has for one pass, and doesn't keep.
+#[derive(Drop)]
+pub struct Lent {
+    /// Those of its four tables.
+    pub tables: Vec<Vec<u32>>,
+    /// Those to copy before the pass.
+    pub copies: Vec<Copied>,
 }
 
 #[total]
@@ -261,6 +271,43 @@ impl Slots {
             source += 1;
         }
         Some(copies)
+    }
+
+    /// Tables for a slot that has the first tokens of another one for a single pass, and room for `room` tokens. Both share
+    /// the whole pages of these. The others are free pages, and they stay free: the next change of any slot may take them.
+    /// `taken` of them were lent before for the same pass.
+    #[total]
+    pub fn lend(&self, from: usize, tokens: u32, room: u32, taken: usize) -> Option<Lent>
+        requires here { 4 * from + 4 ≤ length self.now.entries }
+        requires are_there { HasMore tokens from self.now.entries }
+        ensures is {
+            result ≡ lent_of (record { tokens = tokens; room = room; from = from; taken = taken; }) self.now.pool.free self.now.pool.tables
+        }
+        ensures lends {
+            (lent : _) → result ≡ Some lent
+            → Lends (record { tokens = tokens; room = room; from = from; taken = taken; }) self.now.pool.free self.now.pool.tables lent
+                × Spare self.now.pool.free self.now.pool.tables
+        }
+        ensures counted { (lent : _) → result ≡ Some lent → taken + fork_takes tokens room < 2 ^ 64 }
+    {
+        let (free, takes) = (self.pool.free_pages(), fork_pages(tokens, room));
+        if free < takes || free - takes < taken {
+            return None;
+        }
+        let (mut tables, mut copies, mut at, mut source) = (Vec::new(), Vec::new(), taken, 0);
+        while source < 4 {
+            let entries = entries_of(tokens, source);
+            let (held, wanted) = (pages_for(entries), pages_for(entries_of(room, source)));
+            let (table, whole) = (4 * from + source, (entries / 64) as usize);
+            let count = (if held < wanted { wanted } else { held }) - whole;
+            if entries % 64 != 0 {
+                copies.push(Copied { from: self.pool.table(table)[whole], to: self.pool.spare(at) });
+            }
+            tables.push(self.pool.lend(table, whole, at, count));
+            at += count;
+            source += 1;
+        }
+        Some(Lent { tables, copies })
     }
 
     #[total]
