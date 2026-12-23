@@ -1,8 +1,8 @@
 load("@rattle//bazel:rules.bzl", "rattle_binary")
 
-# Writes responses and events for tests/answers_diff.rs. The engine doesn't have it.
+# Writes responses and events for tests/http_answers_diff.rs. The engine doesn't have it.
 rattle_binary(
-    name = "answers_run",
+    name = "http_answers_run",
     deps = [
         "//http",
         "//json",
