@@ -11,11 +11,11 @@
 //! multiply several groups of columns at once, one for each `blockIdx.z`: `x_group` further on in a row of `x`,
 //! `w_group` rows on in `w`, and `y_group` elements on in a row of the result.
 
-use crate::ring::{Control, Send, Slab, State, op};
-use crate::span::{Sink, Word};
+use ds41_ring::state::{Control, Send, Slab, State, op};
+use ds41_ring::span::{Sink, Word};
 use crate::tools::{
-    copy_8, evict_first, largest, largest_of_eight, load_16, scale_for, scale_for_e2m1, sin_cos, start_next_kernel,
-    to_e2m1, turned_by, value_of, whole,
+    copy_8, evict_first, largest, largest_of_eight, load_16, scale_for, scale_for_e2m1, kernels, sin_cos,
+    start_next_kernel, to_e2m1, turned_by, value_of, wait_if_early, whole,
 };
 use crate::wire::{Waves, Wire, last_of, wait_for_shared_credit};
 use cuda_device::async_copy::{cp_async_cg_16, cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
@@ -23,9 +23,10 @@ use cuda_device::wmma::{
     ldmatrix_x2, ldmatrix_x4, mma_m16n8k16_f32_bf16, mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3,
 };
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, device, fence, kernel, launch_bounds, launch_contract, thread,
+    DisjointSlice, SharedArray, convert, cuda_module, device, fence, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread,
 };
-use ds41_common::{inverse, wait_for_the_kernel_before};
+use ds41_common::{Grid, inverse};
 
 /// Where word `word` of a row lies in shared memory. The words of a row change places from row to row, so that the
 /// lanes of a warp read from different banks. With `halves`, those with even numbers come first in every 16.
@@ -609,7 +610,7 @@ macro_rules! all_steps {
             }
             unsafe { cp_async_commit_group() };
         }
-        wait_for_the_kernel_before();
+        wait_if_early(EARLY);
         if steps > 0 {
             ask_x!(0, 0);
             unsafe { cp_async_commit_group() };
@@ -658,50 +659,56 @@ pub(crate) use all_steps;
 /// `wide`. The scales come as elements of `$scale`, for which there are `$x_len` words of 16 bytes in `x` and `$w_len`
 /// in `w`.
 ///
-/// With `$rows_first`, the blocks' first index is that of the rows. `$idle` is what a block does that has nothing to
-/// multiply, `$early` what one does after the last step, and `$end` what it does with the sums.
+/// With `$rows_first`, the blocks' first index is that of the rows. If there are `groups` of rows and weights, their
+/// blocks come one after another in the second index. `$idle` is what a block does that has nothing to multiply,
+/// `$then` what one does after the last step, and `$end` what it does with the sums.
 macro_rules! linear {
     (
-        $(#[doc = $doc:literal])* $name:ident, $threads:tt / $bounds:tt, $tall:tt x $across:tt, $step:tt in $stages:tt,
-        $rows:tt, $load:tt $loads:tt $scale:tt $x_len:tt $w_len:tt, $multiply:ident,
+        [$($how:tt)*] $early:literal, $name:ident, $threads:tt / $bounds:tt, $tall:tt x $across:tt,
+        $step:tt in $stages:tt, $rows:tt, $load:tt $loads:tt $scale:tt $x_len:tt $w_len:tt, $multiply:ident,
         [$($out:tt)*], |$it:ident, $x_tiles:ident| $end:block
     ) => {
         linear!(
-            $(#[doc = $doc])* $name, $threads / $bounds, $tall x $across, $step in $stages, $rows,
+            [$($how)*] $early, $name, $threads / $bounds, $tall x $across, $step in $stages, $rows,
             $load $loads $scale $x_len $w_len, $multiply, [$($out)*], 0, |job| { start_next_kernel(job.early) },
             { start_next_kernel(job.early) }, |$it, $x_tiles| $end
         );
     };
     (
-        $(#[doc = $doc:literal])* $name:ident, $threads:tt / $bounds:tt, $tall:tt x $across:tt, $step:tt in $stages:tt,
-        $rows:tt, $load:tt $loads:tt $scale:tt $x_len:tt $w_len:tt, $multiply:ident, [$($out:tt)*],
-        $rows_first:expr, |$job:ident| $idle:block, $early:block, |$it:ident, $x_tiles:ident| $end:block
+        [$($how:tt)*] $early:literal, $name:ident, $threads:tt / $bounds:tt, $tall:tt x $across:tt,
+        $step:tt in $stages:tt, $rows:tt, $load:tt $loads:tt $scale:tt $x_len:tt $w_len:tt, $multiply:ident,
+        [$($out:tt)*], $rows_first:expr, |$job:ident| $idle:block, $then:block, |$it:ident, $x_tiles:ident| $end:block
     ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
-            $(#[doc = $doc])*
+            $($how)*
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $bounds)]
-            #[launch_contract(domain = 3, coordinates = u32, block = ($threads, 1, 1), requires = (
+            #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
                 x.len() == $x_len * x_scale.len(), w.len() == $w_len * w_scale.len(),
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[$scale], w: &[u128], w_scale: &[$scale], $($out)*, m: u32, n: u32,
                 k: u32, w_row: u32, w_column: u32, w_columns: u32, x_stride: u32, x_group: u32, y_stride: u32,
-                y_group: u32, w_group: u32, early: u32,
+                y_group: u32, w_group: u32, groups: u32,
             ) {
+                const EARLY: bool = $early;
                 let _ = launch;
-                let group = thread::blockIdx_z() as usize;
-                let (x_block, y_block) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
+                let (x_block, mut y_block) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
+                let mut group = 0;
+                if groups > 1 {
+                    let each = (thread::gridDim_y() / groups) as usize;
+                    (group, y_block) = (y_block / each, y_block % each);
+                }
                 let (down, over) = if $rows_first != 0 { (x_block, y_block) } else { (y_block, x_block) };
                 let (first, column) = (down * $rows, over * ($across * 8));
                 let rows = (m as usize).saturating_sub(first).min($rows);
                 let there = column < n as usize;
-                let $job = Job { rows: m as usize, column, there, width: y_stride as usize, early };
+                let $job = Job { rows: m as usize, column, there, width: y_stride as usize, early: EARLY };
                 if rows == 0 || !there {
-                    wait_for_the_kernel_before();
+                    wait_if_early(EARLY);
                     $idle;
                     return;
                 }
@@ -719,7 +726,7 @@ macro_rules! linear {
                 let sums = all_steps!(
                     $threads, $tall x $across, $step in $stages, $rows, $load $loads, $multiply, from, room, thread
                 );
-                $early;
+                $then;
                 let $it = Tile {
                     sums, thread, first, rows, column, row: warp_row * 16 + lane / 4, across: across * 8 + lane % 4 * 2,
                     group: group * y_group as usize, stride: y_stride as usize,
@@ -737,7 +744,7 @@ struct Job {
     column: usize,
     there: bool,
     width: usize,
-    early: u32,
+    early: bool,
 }
 
 /// Tiles of the weights in shared memory.
@@ -880,31 +887,41 @@ pub(crate) use multiplied;
 
 /// The kernels that write f32 sums, with 16 columns in a block.
 macro_rules! floats {
-    ($name:ident, $threads:tt / $bounds:tt, $tall:tt, $step:tt, $rows:tt, $multiply:ident) => {
+    (
+        [$($how:tt)*] $early:literal, $name:ident, $threads:tt / $bounds:tt, $tall:tt, $step:tt, $rows:tt,
+        $multiply:ident
+    ) => {
         linear!(
-            /// Writes the sums in f32.
-            $name, $threads / $bounds, $tall x 2, $step in 2, $rows, plain 1 u8 2 64, $multiply,
-            [mut y: DisjointSlice<f32>],
+            [
+                /// Writes the sums in f32.
+                $($how)*
+            ] $early, $name, $threads / $bounds, $tall x 2, $step in 2, $rows, plain 1 u8 2 64, $multiply,
+            [mut y: DisjointSlice<f32, Grid>],
             |it, _tiles| { keep_floats(Sink::of(&mut y), it) }
         );
     };
 }
-floats!(floats_8_by_6, 64 / 4, 1, 6, 8, plain_6);
-floats!(floats_16_by_6, 64 / 4, 1, 6, 16, plain_6);
-floats!(floats_32_by_6, 128 / 4, 2, 6, 32, plain_6);
-floats!(floats_64_by_6, 256 / 4, 4, 6, 64, plain_6);
-floats!(floats_8_by_16, 64 / 3, 1, 16, 8, plain_16);
-floats!(floats_16_by_16, 64 / 2, 1, 16, 16, plain_16);
-floats!(floats_32_by_16, 128 / 2, 2, 16, 32, plain_16);
-floats!(floats_64_by_8, 256 / 4, 4, 8, 64, plain_8);
+kernels!(floats: floats_8_by_6 / floats_8_by_6_early, 64 / 4, 1, 6, 8, plain_6);
+kernels!(floats: floats_16_by_6 / floats_16_by_6_early, 64 / 4, 1, 6, 16, plain_6);
+kernels!(floats: floats_32_by_6, 128 / 4, 2, 6, 32, plain_6);
+kernels!(floats: floats_64_by_6, 256 / 4, 4, 6, 64, plain_6);
+kernels!(floats: floats_8_by_16 / floats_8_by_16_early, 64 / 3, 1, 16, 8, plain_16);
+kernels!(floats: floats_16_by_16 / floats_16_by_16_early, 64 / 2, 1, 16, 16, plain_16);
+kernels!(floats: floats_32_by_16, 128 / 2, 2, 16, 32, plain_16);
+kernels!(floats: floats_64_by_8, 256 / 4, 4, 8, 64, plain_8);
 
 /// The kernels that write f32 sums right into the ring's send buffer, if it is free: with `whole` all at once, and
 /// otherwise in four waves. The last block tells the CPU.
 macro_rules! sent {
-    ($name:ident, $threads:tt / $bounds:tt, $tall:tt, $step:tt, $rows:tt, $multiply:ident) => {
+    (
+        [$($how:tt)*] $early:literal, $name:ident, $threads:tt / $bounds:tt, $tall:tt, $step:tt, $rows:tt,
+        $multiply:ident
+    ) => {
         linear!(
-            /// Writes the sums in f32 for the ring.
-            $name, $threads / $bounds, $tall x 2, $step in 2, $rows, plain 1 u8 2 64, $multiply,
+            [
+                /// Writes the sums in f32 for the ring.
+                $($how)*
+            ] $early, $name, $threads / $bounds, $tall x 2, $step in 2, $rows, plain 1 u8 2 64, $multiply,
             [control: &[Control], state: &[State], waves: &[Waves], slab: &[Word<u8>], op: u32, flags: u32, whole: u32,
                 by_rank: u32, rows_first: u32],
             rows_first,
@@ -925,46 +942,52 @@ macro_rules! sent {
         );
     };
 }
-sent!(sent_8, 64 / 3, 1, 16, 8, plain_16);
-sent!(sent_16, 64 / 2, 1, 16, 16, plain_16);
-sent!(sent_32, 128 / 2, 2, 16, 32, plain_16);
-sent!(sent_64, 256 / 4, 4, 8, 64, plain_8);
+kernels!(sent: sent_8 / sent_8_early, 64 / 3, 1, 16, 8, plain_16);
+kernels!(sent: sent_16 / sent_16_early, 64 / 2, 1, 16, 16, plain_16);
+kernels!(sent: sent_32, 128 / 2, 2, 16, 32, plain_16);
+kernels!(sent: sent_64, 256 / 4, 4, 8, 64, plain_8);
 
 /// The kernels that turn the last 64 of each head's `head` columns by the row's position, and write bf16. `speeds` has
 /// 32 angles for one position.
 macro_rules! turned {
     (
-        $name:ident, $threads:tt / $bounds:tt, $tall:tt x $across:tt, $step:tt in $stages:tt, $rows:tt,
-        $load:tt $loads:tt $scale:tt $x_len:tt $w_len:tt, $multiply:ident
+        [$($how:tt)*] $early:literal, $name:ident, $threads:tt / $bounds:tt, $tall:tt x $across:tt,
+        $step:tt in $stages:tt, $rows:tt, $load:tt $loads:tt $scale:tt $x_len:tt $w_len:tt, $multiply:ident
     ) => {
         linear!(
-            /// Writes the values in bf16, those at the end of each head turned.
-            $name, $threads / $bounds, $tall x $across, $step in $stages, $rows,
+            [
+                /// Writes the values in bf16, those at the end of each head turned.
+                $($how)*
+            ] $early, $name, $threads / $bounds, $tall x $across, $step in $stages, $rows,
             $load $loads $scale $x_len $w_len, $multiply,
-            [mut y: DisjointSlice<u32>, positions: &[i32], speeds: &[f32], head: u32],
+            [mut y: DisjointSlice<u32, Grid>, positions: &[i32], speeds: &[f32], head: u32],
             |it, _tiles| { keep_turned(Sink::of(&mut y), it, positions, speeds, head) }
         );
     };
 }
-turned!(turned_16, 128 / 4, 1 x 4, 8 in 2, 16, plain 1 u8 2 64, plain_8);
-turned!(turned_32, 256 / 4, 2 x 4, 8 in 2, 32, plain 1 u8 2 64, plain_8);
-turned!(turned_64, 256 / 4, 4 x 2, 8 in 2, 64, plain 1 u8 2 64, plain_8);
-turned!(turned_8_in_three, 128 / 3, 1 x 4, 8 in 3, 8, plain 1 u8 2 64, plain_8);
-turned!(turned_16_in_three, 128 / 2, 1 x 4, 8 in 3, 16, plain 1 u8 2 64, plain_8);
-turned!(turned_8_deep, 128 / 3, 1 x 4, 8 in 3, 8, deep 1 u64 16 512, short_8);
-turned!(turned_8_wide, 128 / 4, 1 x 4, 8 in 2, 8, wide 2 u64 16 512, short_8);
-turned!(turned_16_wide, 128 / 4, 1 x 4, 8 in 2, 16, wide 2 u64 16 512, tall_8);
-turned!(turned_32_wide, 256 / 4, 2 x 4, 8 in 2, 32, wide 1 u64 16 512, tall_8);
-turned!(turned_48_wide, 192 / 3, 3 x 2, 8 in 2, 48, wide 1 u64 16 512, tall_8);
-turned!(turned_64_wide, 256 / 3, 4 x 2, 8 in 2, 64, wide 1 u64 16 512, tall_8);
+kernels!(turned: turned_16, 128 / 4, 1 x 4, 8 in 2, 16, plain 1 u8 2 64, plain_8);
+kernels!(turned: turned_32 / turned_32_early, 256 / 4, 2 x 4, 8 in 2, 32, plain 1 u8 2 64, plain_8);
+kernels!(turned: turned_64, 256 / 4, 4 x 2, 8 in 2, 64, plain 1 u8 2 64, plain_8);
+kernels!(turned: turned_8_in_three / turned_8_in_three_early, 128 / 3, 1 x 4, 8 in 3, 8, plain 1 u8 2 64, plain_8);
+kernels!(
+    turned: turned_16_in_three / turned_16_in_three_early, 128 / 2, 1 x 4, 8 in 3, 16, plain 1 u8 2 64, plain_8
+);
+kernels!(turned: turned_8_deep / turned_8_deep_early, 128 / 3, 1 x 4, 8 in 3, 8, deep 1 u64 16 512, short_8);
+kernels!(turned: turned_8_wide / turned_8_wide_early, 128 / 4, 1 x 4, 8 in 2, 8, wide 2 u64 16 512, short_8);
+kernels!(turned: turned_16_wide / turned_16_wide_early, 128 / 4, 1 x 4, 8 in 2, 16, wide 2 u64 16 512, tall_8);
+kernels!(turned: turned_32_wide / turned_32_wide_early, 256 / 4, 2 x 4, 8 in 2, 32, wide 1 u64 16 512, tall_8);
+kernels!(turned: turned_48_wide / turned_48_wide_early, 192 / 3, 3 x 2, 8 in 2, 48, wide 1 u64 16 512, tall_8);
+kernels!(turned: turned_64_wide / turned_64_wide_early, 256 / 3, 4 x 2, 8 in 2, 64, wide 1 u64 16 512, tall_8);
 
 /// The kernels that do the same and then round 32 columns at a time to e2m1 codes over a scale.
 macro_rules! coarse {
-    ($name:ident, $threads:tt, $tall:tt, $rows:tt, $warps:tt) => {
+    ([$($how:tt)*] $early:literal, $name:ident, $threads:tt, $tall:tt, $rows:tt, $warps:tt) => {
         linear!(
-            /// Writes what e2m1 codes would keep of the values, those at the end of each head turned.
-            $name, $threads / 4, $tall x 4, 8 in 2, $rows, plain 1 u8 2 64, plain_8,
-            [mut y: DisjointSlice<u16>, positions: &[i32], speeds: &[f32], head: u32],
+            [
+                /// Writes what e2m1 codes would keep of the values, those at the end of each head turned.
+                $($how)*
+            ] $early, $name, $threads / 4, $tall x 4, 8 in 2, $rows, plain 1 u8 2 64, plain_8,
+            [mut y: DisjointSlice<u16, Grid>, positions: &[i32], speeds: &[f32], head: u32],
             |it, tiles| {
                 let pairs = turn(it, positions, speeds, head);
                 unsafe {
@@ -975,20 +998,23 @@ macro_rules! coarse {
         );
     };
 }
-coarse!(coarse_8, 128, 1, 8, 4);
-coarse!(coarse_16, 128, 1, 16, 4);
-coarse!(coarse_32, 256, 2, 32, 8);
+kernels!(coarse: coarse_8 / coarse_8_early, 128, 1, 8, 4);
+kernels!(coarse: coarse_16 / coarse_16_early, 128, 1, 16, 4);
+kernels!(coarse: coarse_32, 256, 2, 32, 8);
 
 /// The kernels that write e4m3 codes, and a scale for 32 columns.
 macro_rules! coded {
     (
-        $name:ident, $threads:tt / $bounds:tt, $tall:tt, $step:tt in $stages:tt, $rows:tt,
+        [$($how:tt)*] $early:literal, $name:ident, $threads:tt / $bounds:tt, $tall:tt, $step:tt in $stages:tt, $rows:tt,
         $load:tt $loads:tt $scale:tt $x_len:tt $w_len:tt, $multiply:ident
     ) => {
         linear!(
-            /// Writes e4m3 codes of the values, over a scale for 32 columns.
-            $name, $threads / $bounds, $tall x 4, $step in $stages, $rows, $load $loads $scale $x_len $w_len, $multiply,
-            [mut y: DisjointSlice<u32>, mut y_scale: DisjointSlice<u8>],
+            [
+                /// Writes e4m3 codes of the values, over a scale for 32 columns.
+                $($how)*
+            ] $early, $name, $threads / $bounds, $tall x 4, $step in $stages, $rows,
+            $load $loads $scale $x_len $w_len, $multiply,
+            [mut y: DisjointSlice<u32, Grid>, mut y_scale: DisjointSlice<u8, Grid>],
             |it, tiles| {
                 let pairs = [
                     convert::cvt_bf16x2_f32(it.sums[0], it.sums[1]), convert::cvt_bf16x2_f32(it.sums[2], it.sums[3]),
@@ -1001,16 +1027,16 @@ macro_rules! coded {
         );
     };
 }
-coded!(coded_8, 128 / 3, 1, 16 in 2, 8, plain 1 u8 2 64, plain_16);
-coded!(coded_16, 128 / 2, 1, 16 in 2, 16, plain 1 u8 2 64, plain_16);
-coded!(coded_32, 256 / 4, 2, 8 in 2, 32, plain 1 u8 2 64, plain_8);
-coded!(coded_48, 384 / 4, 3, 8 in 2, 48, plain 1 u8 2 64, plain_8);
-coded!(coded_8_deep, 128 / 3, 1, 8 in 3, 8, deep 1 u64 16 512, short_8);
-coded!(coded_8_wide, 128 / 3, 1, 16 in 2, 8, wide 4 u64 16 512, short_16);
-coded!(coded_16_wide, 128 / 2, 1, 16 in 2, 16, wide 4 u64 16 512, tall_16);
-coded!(coded_32_wide, 256 / 4, 2, 8 in 2, 32, wide 1 u64 16 512, tall_8);
-coded!(coded_48_wide, 384 / 2, 3, 8 in 2, 48, wide 1 u64 16 512, tall_8);
-coded!(coded_64_wide, 512 / 2, 4, 8 in 2, 64, wide 1 u64 16 512, tall_8);
+kernels!(coded: coded_8 / coded_8_early, 128 / 3, 1, 16 in 2, 8, plain 1 u8 2 64, plain_16);
+kernels!(coded: coded_16 / coded_16_early, 128 / 2, 1, 16 in 2, 16, plain 1 u8 2 64, plain_16);
+kernels!(coded: coded_32 / coded_32_early, 256 / 4, 2, 8 in 2, 32, plain 1 u8 2 64, plain_8);
+kernels!(coded: coded_48, 384 / 4, 3, 8 in 2, 48, plain 1 u8 2 64, plain_8);
+kernels!(coded: coded_8_deep / coded_8_deep_early, 128 / 3, 1, 8 in 3, 8, deep 1 u64 16 512, short_8);
+kernels!(coded: coded_8_wide / coded_8_wide_early, 128 / 3, 1, 16 in 2, 8, wide 4 u64 16 512, short_16);
+kernels!(coded: coded_16_wide / coded_16_wide_early, 128 / 2, 1, 16 in 2, 16, wide 4 u64 16 512, tall_16);
+kernels!(coded: coded_32_wide / coded_32_wide_early, 256 / 4, 2, 8 in 2, 32, wide 1 u64 16 512, tall_8);
+kernels!(coded: coded_48_wide / coded_48_wide_early, 384 / 2, 3, 8 in 2, 48, wide 1 u64 16 512, tall_8);
+kernels!(coded: coded_64_wide / coded_64_wide_early, 512 / 2, 4, 8 in 2, 64, wide 1 u64 16 512, tall_8);
 
 /// Multiplies all groups for weights that come 16 groups at a time, and rows that come eight at a time, so that three
 /// blocks of up to 64 rows fit into the shared memory. The number of groups is a multiple of 16.
@@ -1048,7 +1074,7 @@ macro_rules! by_halves {
         let steps = k / 8;
         ask_w!(0, 0);
         unsafe { cp_async_commit_group() };
-        wait_for_the_kernel_before();
+        wait_if_early(EARLY);
         ask_x!(0, 0);
         unsafe { cp_async_commit_group() };
         let mut step = 0usize;
@@ -1109,14 +1135,15 @@ macro_rules! through {
 /// them there are `count` numbers to send. `sent` then has the collective's number.
 macro_rules! project {
     (
-        $name:ident, $threads:tt / $bounds:tt, $tall:tt, $step:tt in $stages:tt, $rows:tt,
-        $load:tt $loads:tt $scale:tt $x_len:tt $w_len:tt, $multiply:ident
+        [$($how:tt)*] $early:literal, $name:ident, $threads:tt / $bounds:tt, $tall:tt, $step:tt in $stages:tt,
+        $rows:tt, $load:tt $loads:tt $scale:tt $x_len:tt $w_len:tt, $multiply:ident
     ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             /// `rt_fused_qkv_shard_mxfp8_p12_kernel` (:736).
+            $($how)*
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $bounds)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
@@ -1125,10 +1152,12 @@ macro_rules! project {
             ))]
             pub fn $name(
                 x: &[u128], x_scale: &[$scale], queries: &[u128], queries_scale: &[$scale], values: &[u128],
-                values_scale: &[$scale], mut out: DisjointSlice<u32>, control: &[Control], state: &[State],
-                waves: &[Waves], slab: &[Word<u8>], flags: u32, extra: u32, count: u64, mut sent: DisjointSlice<u64>,
-                m: u32, for_queries: u32, for_values: u32, k: u32, queries_row: u32, values_row: u32, early: u32,
+                values_scale: &[$scale], mut out: DisjointSlice<u32, Grid>, control: &[Control], state: &[State],
+                waves: &[Waves], slab: &[Word<u8>], flags: u32, extra: u32, count: u64,
+                mut sent: DisjointSlice<u64, Grid>,
+                m: u32, for_queries: u32, for_values: u32, k: u32, queries_row: u32, values_row: u32,
             ) {
+                const EARLY: bool = $early;
                 let _ = launch;
                 let (all_rows, k) = (m as usize, k as usize);
                 let (for_queries, for_values) = (for_queries as usize, for_values as usize);
@@ -1152,14 +1181,14 @@ macro_rules! project {
                     last
                 };
                 if rows == 0 || column >= for_queries + for_values {
-                    wait_for_the_kernel_before();
+                    wait_if_early(EARLY);
                     if sending {
                         thread::sync_threads();
                         if thread == 0 {
                             signal();
                         }
                     }
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let second = column >= for_queries;
@@ -1189,7 +1218,7 @@ macro_rules! project {
                 };
                 if !sending {
                     put(Sink::of(&mut out), true);
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 static mut FREE: SharedArray<u32, 1> = SharedArray::UNINIT;
@@ -1208,18 +1237,36 @@ macro_rules! project {
                 fence::threadfence();
                 thread::sync_threads();
                 if thread == 0 && signal() {
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                 }
             }
         }
     };
 }
-project!(project_queries_8, 256 / 4, 1, 16 in 2, 8, plain 1 u8 2 64, plain_16);
-project!(project_queries_16, 256 / 4, 1, 16 in 2, 16, plain 1 u8 2 64, plain_16);
-project!(project_queries_32, 128 / 4, 2, 8 in 2, 32, plain 1 u8 2 64, plain_8);
-project!(project_queries_8_deep, 128 / 2, 1, 16 in 3, 8, deep 1 u64 16 512, short_16);
-project!(project_queries_8_wide, 128 / 4, 1, 16 in 2, 8, wide 2 u64 16 512, short_16);
-project!(project_queries_16_wide, 128 / 4, 1, 16 in 2, 16, wide 2 u64 16 512, tall_16);
-project!(project_queries_32_wide, 128 / 4, 2, 16 in 2, 32, wide 2 u64 16 512, tall_16);
-project!(project_queries_48_wide, 128 / 4, 3, 16 in 2, 48, halves 2 u64 16 512, tall_8);
-project!(project_queries_64_wide, 128 / 4, 4, 16 in 2, 64, halves 2 u64 16 512, tall_8);
+kernels!(project: project_queries_8 / project_queries_8_early, 256 / 4, 1, 16 in 2, 8, plain 1 u8 2 64, plain_16);
+kernels!(
+    project: project_queries_16 / project_queries_16_early, 256 / 4, 1, 16 in 2, 16, plain 1 u8 2 64, plain_16
+);
+kernels!(project: project_queries_32 / project_queries_32_early, 128 / 4, 2, 8 in 2, 32, plain 1 u8 2 64, plain_8);
+kernels!(
+    project: project_queries_8_deep / project_queries_8_deep_early, 128 / 2, 1, 16 in 3, 8, deep 1 u64 16 512, short_16
+);
+kernels!(
+    project: project_queries_8_wide / project_queries_8_wide_early, 128 / 4, 1, 16 in 2, 8, wide 2 u64 16 512, short_16
+);
+kernels!(
+    project: project_queries_16_wide / project_queries_16_wide_early, 128 / 4, 1, 16 in 2, 16, wide 2 u64 16 512,
+    tall_16
+);
+kernels!(
+    project: project_queries_32_wide / project_queries_32_wide_early, 128 / 4, 2, 16 in 2, 32, wide 2 u64 16 512,
+    tall_16
+);
+kernels!(
+    project: project_queries_48_wide / project_queries_48_wide_early, 128 / 4, 3, 16 in 2, 48, halves 2 u64 16 512,
+    tall_8
+);
+kernels!(
+    project: project_queries_64_wide / project_queries_64_wide_early, 128 / 4, 4, 16 in 2, 64, halves 2 u64 16 512,
+    tall_8
+);

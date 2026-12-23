@@ -3,7 +3,7 @@
 //! The paths and lines are those of ds41-fast. All of these run only when the engine is started with `--glp`.
 
 use crate::tools::{add_down, floats, largest, mixed, narrow, scale_for, two, wide};
-use ds41_common::{HIDDEN, inverse, put, take};
+use ds41_common::{Grid, HIDDEN, inverse, put, take};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread,
 };
@@ -35,7 +35,7 @@ macro_rules! block_sum {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `ds41_glp_fold_cached` (kernels/ds41_glp.cu:315): takes the part of the four streams' mean along `direction`,
@@ -211,7 +211,7 @@ mod kernels {
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 1, 1), requires = (
         streams.len() == 320 * parts.len(),
     ))]
-    pub fn squares(streams: &[u128], mut parts: DisjointSlice<f64>) {
+    pub fn squares(streams: &[u128], mut parts: DisjointSlice<f64, Grid>) {
         let _ = launch;
         let (part, row) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
         if part >= 8 || row * 8 >= parts.len() {

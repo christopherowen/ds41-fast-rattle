@@ -6,13 +6,14 @@
 
 use crate::next::{element, keep_codes, mix, most_of, normed, old_streams, output, update, weights_of};
 use crate::tools::{
-    evict_first, four_codes, inverse_pair, largest, load_16, load_floats_cg, mixed, place, scale_for, start_next_kernel,
-    store_1, store_8, store_16, two, whole, words,
+    evict_first, four_codes, inverse_pair, kernels, largest, load_16, load_floats_cg, mixed, place, scale_for,
+    start_next_kernel, store_1, store_8, store_16, two, wait_if_early, whole, words,
 };
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, device, kernel, launch_bounds, launch_contract, thread, warp,
+    DisjointSlice, SharedArray, convert, cuda_module, device, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread, warp,
 };
-use ds41_common::{put, wait_for_the_kernel_before};
+use ds41_common::{Grid, put};
 
 /// Words of 16 bytes in a stream of a row.
 pub const STREAM: usize = 640;
@@ -134,12 +135,12 @@ macro_rules! keep_four {
 
 /// The kernels that do it all for a row in one block.
 macro_rules! row_and_norm {
-    ($(#[doc = $doc:literal])* $name:ident, $exact:literal) => {
+    ([$($how:tt)*] $early:literal, $name:ident, $exact:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
-            $(#[doc = $doc])*
+            $($how)*
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -151,8 +152,9 @@ macro_rules! row_and_norm {
             pub fn $name(
                 before: &[u128], sub: &[u128], post: &[f32], matrix: &[f32], premix: &[f32], norm: &[u64],
                 mut after: DisjointSlice<u128>, mut scales: DisjointSlice<f32>, mut x: DisjointSlice<u64>,
-                mut codes: DisjointSlice<u32>, mut shifts: DisjointSlice<u8>, epsilon: f32, early: u32,
+                mut codes: DisjointSlice<u32>, mut shifts: DisjointSlice<u8>, epsilon: f32,
             ) {
+                const EARLY: bool = $early;
                 static mut X: SharedArray<u128, STREAM, 16> = SharedArray::UNINIT;
                 static mut BY: SharedArray<f32, 24> = SharedArray::UNINIT;
                 static mut SQUARES: SharedArray<f64, 16> = SharedArray::UNINIT;
@@ -160,8 +162,8 @@ macro_rules! row_and_norm {
                 let _ = launch;
                 let row = thread::blockIdx_x() as usize;
                 if row >= scales.len() {
-                    wait_for_the_kernel_before();
-                    start_next_kernel(early);
+                    wait_if_early(EARLY);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let thread = thread::threadIdx_x() as usize;
@@ -173,7 +175,7 @@ macro_rules! row_and_norm {
                     unsafe { BY[thread] = premix[row * 4 + thread - 20] };
                 }
                 thread::sync_threads();
-                wait_for_the_kernel_before();
+                wait_if_early(EARLY);
                 let from = &raw const BY as *const f32;
                 let by = unsafe { weights_of(from, from.add(16), 0) };
                 let premix = unsafe { [BY[20], BY[21], BY[22], BY[23]] };
@@ -218,129 +220,148 @@ macro_rules! row_and_norm {
                     keep_four!(mine, norm[at], by, row, at, x, codes, shifts);
                     at += 256;
                 }
-                start_next_kernel(early);
+                start_next_kernel(EARLY);
             }
         }
     };
 }
 
-row_and_norm!(
+kernels!(
+    row_and_norm:
     /// `rt_mhc_post_update_rsqrt_premix_kernel<false>` (src/runtime/05_embed_mhc.cuh:2017): the four new streams of a
     /// row from the old ones and the layer's output in f32, one over their root mean square, and the next input: mixed,
     /// normalized, and as e4m3 codes with a scale for each 32.
     update_row_and_norm, true
 );
-row_and_norm!(
+kernels!(
+    row_and_norm:
     /// `rt_mhc_post_update_rsqrt_premix_256t_p12_kernel<false, *>` (include/ds41_decode_fused.cuh:2239): the same, with
     /// squares in f32. It may start while the kernel before it runs, and lets the next one start.
-    update_row_and_norm_short, false
+    update_row_and_norm_short / update_row_and_norm_short_early, false
 );
 
-#[cuda_module]
-mod update_part {
-    use super::*;
+/// The first part of a row's step, in eight blocks.
+macro_rules! update_part {
+    ([$($how:tt)*] $early:literal, $name:ident) => {
+        #[cuda_module]
+        pub mod $name {
+            use super::*;
 
-    /// `rt_mhc_post_update_phase1_96t_p15i_kernel<false, *>` (include/ds41_decode_fused.cuh:1999): an eighth of what
-    /// `update_row_and_norm` does before the norm. The sums of squares go to memory, eight for each row. It loads the
-    /// old streams before it waits for the kernel before it.
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(96, 8)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (96, 1, 1), requires = (
-        before.len() == 640 * post.len(), sub.len() == 320 * post.len(), matrix.len() == 4 * post.len(),
-        premix.len() == post.len(), after.len() == 640 * post.len(), x.len() == 160 * post.len(),
-        all_squares.len() == 2 * post.len(), x_squares.len() == 2 * post.len(),
-    ))]
-    pub fn update_part(
-        before: &[u128], sub: &[u128], post: &[f32], matrix: &[f32], premix: &[f32],
-        mut after: DisjointSlice<u128>, mut x: DisjointSlice<u128>, mut all_squares: DisjointSlice<f64>,
-        mut x_squares: DisjointSlice<f64>, early: u32,
-    ) {
-        static mut SQUARES: SharedArray<f64, 6> = SharedArray::UNINIT;
-        let _ = launch;
-        let (part, row) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
-        if row * 4 >= post.len() || part >= 8 {
-            wait_for_the_kernel_before();
-            start_next_kernel(early);
-            return;
-        }
-        let thread = thread::threadIdx_x() as usize;
-        let (third, lane) = (thread / 32, thread % 32);
-        let at = third * 256 + part * 32 + lane;
-        let from = row * (4 * STREAM) + at;
-        let old = if at < STREAM { four_streams!(before, from) } else { [[0u32; 4]; 4] };
-        wait_for_the_kernel_before();
-        let mut by = [[0.0f32; 5]; 4];
-        #[unroll]
-        for to in 0..4usize {
-            let first = row * 16 + to;
-            by[to] = [matrix[first], matrix[first + 4], matrix[first + 8], matrix[first + 12], post[row * 4 + to]];
-        }
-        let first = row * 4;
-        let premix = [premix[first], premix[first + 1], premix[first + 2], premix[first + 3]];
-        let (mut all, mut mixed) = (0.0f64, 0.0f64);
-        if at < STREAM {
-            let (new, values, a, b) = step(false, by, premix, old, narrowed(sub, row * STREAM + at));
-            put_streams!(after, from, new);
-            put!(x, row * STREAM + at, whole(values));
-            (all, mixed) = (a, b);
-        }
-        (all, mixed) = add_warp(all, mixed);
-        if lane == 0 {
-            unsafe {
-                SQUARES[third] = all;
-                SQUARES[3 + third] = mixed;
+            /// `rt_mhc_post_update_phase1_96t_p15i_kernel<false, *>` (include/ds41_decode_fused.cuh:1999): an eighth of
+            /// what `update_row_and_norm` does before the norm. The sums of squares go to memory, eight for each row.
+            /// It loads the old streams before it waits for the kernel before it.
+            $($how)*
+            #[kernel(launch_context = launch)]
+            #[launch_bounds(96, 8)]
+            #[launch_contract(domain = 2, coordinates = u32, block = (96, 1, 1), requires = (
+                before.len() == 640 * post.len(), sub.len() == 320 * post.len(), matrix.len() == 4 * post.len(),
+                premix.len() == post.len(), after.len() == 640 * post.len(), x.len() == 160 * post.len(),
+                all_squares.len() == 2 * post.len(), x_squares.len() == 2 * post.len(),
+            ))]
+            pub fn $name(
+                before: &[u128], sub: &[u128], post: &[f32], matrix: &[f32], premix: &[f32],
+                mut after: DisjointSlice<u128, Grid>, mut x: DisjointSlice<u128, Grid>,
+                mut all_squares: DisjointSlice<f64, Grid>, mut x_squares: DisjointSlice<f64, Grid>,
+            ) {
+                const EARLY: bool = $early;
+                static mut SQUARES: SharedArray<f64, 6> = SharedArray::UNINIT;
+                let _ = launch;
+                let (part, row) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
+                if row * 4 >= post.len() || part >= 8 {
+                    wait_if_early(EARLY);
+                    start_next_kernel(EARLY);
+                    return;
+                }
+                let thread = thread::threadIdx_x() as usize;
+                let (third, lane) = (thread / 32, thread % 32);
+                let at = third * 256 + part * 32 + lane;
+                let from = row * (4 * STREAM) + at;
+                let old = if at < STREAM { four_streams!(before, from) } else { [[0u32; 4]; 4] };
+                wait_if_early(EARLY);
+                let mut by = [[0.0f32; 5]; 4];
+                #[unroll]
+                for to in 0..4usize {
+                    let first = row * 16 + to;
+                    let post = post[row * 4 + to];
+                by[to] = [matrix[first], matrix[first + 4], matrix[first + 8], matrix[first + 12], post];
+                }
+                let first = row * 4;
+                let premix = [premix[first], premix[first + 1], premix[first + 2], premix[first + 3]];
+                let (mut all, mut mixed) = (0.0f64, 0.0f64);
+                if at < STREAM {
+                    let (new, values, a, b) = step(false, by, premix, old, narrowed(sub, row * STREAM + at));
+                    put_streams!(after, from, new);
+                    put!(x, row * STREAM + at, whole(values));
+                    (all, mixed) = (a, b);
+                }
+                (all, mixed) = add_warp(all, mixed);
+                if lane == 0 {
+                    unsafe {
+                        SQUARES[third] = all;
+                        SQUARES[3 + third] = mixed;
+                    }
+                }
+                thread::sync_threads();
+                if thread == 0 {
+                    put!(all_squares, row * 8 + part, (SQUARES[0] + SQUARES[1]) + SQUARES[2]);
+                    put!(x_squares, row * 8 + part, (SQUARES[3] + SQUARES[4]) + SQUARES[5]);
+                }
+                start_next_kernel(EARLY);
             }
         }
-        thread::sync_threads();
-        if thread == 0 {
-            put!(all_squares, row * 8 + part, (SQUARES[0] + SQUARES[1]) + SQUARES[2]);
-            put!(x_squares, row * 8 + part, (SQUARES[3] + SQUARES[4]) + SQUARES[5]);
-        }
-        start_next_kernel(early);
-    }
+    };
 }
+kernels!(update_part: update_part / update_part_early);
 
-#[cuda_module]
-mod norm_part {
-    use super::*;
+/// The second part.
+macro_rules! norm_part {
+    ([$($how:tt)*] $early:literal, $name:ident) => {
+        #[cuda_module]
+        pub mod $name {
+            use super::*;
 
-    /// `rt_mhc_post_update_phase2_48cta_pdl_p15i_kernel<*>` (include/ds41_decode_fused.cuh:2138): an eighth of the
-    /// rest, after `update_part`: the norm, the codes and their scales.
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(160, 4)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (160, 1, 1), requires = (
-        mixed.len() == 1280 * scales.len(), norm.len() == 1280, all_squares.len() == 8 * scales.len(),
-        x_squares.len() == 8 * scales.len(), x.len() == 1280 * scales.len(),
-        codes.len() == 1280 * scales.len(), shifts.len() == 160 * scales.len(),
-    ))]
-    pub fn norm_part(
-        mixed: &[u64], norm: &[u64], all_squares: &[f64], x_squares: &[f64], mut scales: DisjointSlice<f32>,
-        mut x: DisjointSlice<u64>, mut codes: DisjointSlice<u32>, mut shifts: DisjointSlice<u8>, epsilon: f32,
-        early: u32,
-    ) {
-        static mut INVERSE: SharedArray<f32, 1> = SharedArray::UNINIT;
-        let _ = launch;
-        let (part, row) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
-        if row >= scales.len() || part >= 8 {
-            wait_for_the_kernel_before();
-            start_next_kernel(early);
-            return;
-        }
-        let thread = thread::threadIdx_x() as usize;
-        let at = part * 160 + thread;
-        let norm = norm[at];
-        wait_for_the_kernel_before();
-        if thread == 0 {
-            unsafe { INVERSE[0] = inverse!(eight!(x_squares, row * 8), 5120.0, epsilon) };
-            if part == 0 {
-                put!(scales, row, inverse!(eight!(all_squares, row * 8), 20480.0, epsilon));
+            /// `rt_mhc_post_update_phase2_48cta_pdl_p15i_kernel<*>` (include/ds41_decode_fused.cuh:2138): an eighth of
+            /// the rest, after `update_part`: the norm, the codes and their scales.
+            $($how)*
+            #[kernel(launch_context = launch)]
+            #[launch_bounds(160, 4)]
+            #[launch_contract(domain = 2, coordinates = u32, block = (160, 1, 1), requires = (
+                mixed.len() == 1280 * scales.len(), norm.len() == 1280, all_squares.len() == 8 * scales.len(),
+                x_squares.len() == 8 * scales.len(), x.len() == 1280 * scales.len(),
+                codes.len() == 1280 * scales.len(), shifts.len() == 160 * scales.len(),
+            ))]
+            pub fn $name(
+                mixed: &[u64], norm: &[u64], all_squares: &[f64], x_squares: &[f64],
+                mut scales: DisjointSlice<f32, Grid>, mut x: DisjointSlice<u64, Grid>,
+                mut codes: DisjointSlice<u32, Grid>, mut shifts: DisjointSlice<u8, Grid>, epsilon: f32,
+            ) {
+                const EARLY: bool = $early;
+                static mut INVERSE: SharedArray<f32, 1> = SharedArray::UNINIT;
+                let _ = launch;
+                let (part, row) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
+                if row >= scales.len() || part >= 8 {
+                    wait_if_early(EARLY);
+                    start_next_kernel(EARLY);
+                    return;
+                }
+                let thread = thread::threadIdx_x() as usize;
+                let at = part * 160 + thread;
+                let norm = norm[at];
+                wait_if_early(EARLY);
+                if thread == 0 {
+                    unsafe { INVERSE[0] = inverse!(eight!(x_squares, row * 8), 5120.0, epsilon) };
+                    if part == 0 {
+                        put!(scales, row, inverse!(eight!(all_squares, row * 8), 20480.0, epsilon));
+                    }
+                }
+                thread::sync_threads();
+                keep_four!(mixed[row * 1280 + at], norm, unsafe { INVERSE[0] }, row, at, x, codes, shifts);
+                start_next_kernel(EARLY);
             }
         }
-        thread::sync_threads();
-        keep_four!(mixed[row * 1280 + at], norm, unsafe { INVERSE[0] }, row, at, x, codes, shifts);
-        start_next_kernel(early);
-    }
+    };
 }
+kernels!(norm_part: norm_part / norm_part_early);
 
 /// `rt_mhc_prefill_premix_kernel`. `$start` runs at the start, and `$streams` makes the thread's new values of the four
 /// streams of row `$row`, at word `$at` of each.
@@ -411,17 +432,17 @@ macro_rules! premix {
 }
 
 #[cuda_module]
-mod premixing {
+pub mod premixing {
     use super::*;
 
     /// `rt_mhc_prefill_premix_kernel<false>` (include/ds41_mhc_prefill_premix.cuh:45): the next input of a row from its
     /// four streams: mixed by `premix`, normalized, and as e4m3 codes with a scale for each 32. `scales` gets one over
-    /// the root mean square of the streams, and `x` the normalized row if `keep_norm` isn't 0.
+    /// the root mean square of the streams, and `x` the normalized row if `keep_norm` is 1.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * scales.len(), premix.len() == 4 * scales.len(), norm.len() == 640,
-        x.len() == 640 * scales.len(), codes.len() == 640 * scales.len(), shifts.len() == 160 * scales.len(),
+        x.len() == 640 * scales.len() * keep_norm, codes.len() == 640 * scales.len(), shifts.len() == 160 * scales.len(),
     ))]
     pub fn mix_and_norm(
         streams: &[u128], premix: &[f32], norm: &[u128], mut scales: DisjointSlice<f32>, mut x: DisjointSlice<u128>,
@@ -442,7 +463,7 @@ mod premixing {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         before.len() == 2560 * scales.len(), sub.len() == 1280 * scales.len(), post.len() == 4 * scales.len(),
         matrix.len() == 16 * scales.len(), premix.len() == 4 * scales.len(), norm.len() == 640,
-        after.len() == 2560 * scales.len(), x.len() == 640 * scales.len(), codes.len() == 640 * scales.len(),
+        after.len() == 2560 * scales.len(), x.len() == 640 * scales.len() * keep_norm, codes.len() == 640 * scales.len(),
         shifts.len() == 160 * scales.len(),
     ))]
     pub fn update_mix_and_norm(

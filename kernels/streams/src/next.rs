@@ -7,7 +7,7 @@ use crate::tools::{
     copy_16, evict_first, evict_last, four_codes, in_three, inverse_pair, largest, load_16, load_floats_cg,
     mixed, place, scale_for, store_1, store_8, store_16, two, whole, words,
 };
-use ds41_common::put;
+use ds41_common::{Grid, put};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all};
 use cuda_device::bf16x2::{abs_bf16x2, max_bf16x2};
 use cuda_device::wmma::{ldmatrix_x4, mma_m16n8k16_f32_bf16};
@@ -454,7 +454,7 @@ pub(crate) use keep_codes;
 macro_rules! project_and_norm {
     ($(#[doc = $doc:literal])* $name:ident, $floats:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[doc = $doc])*
@@ -499,7 +499,7 @@ macro_rules! update_and_norm {
     ($(#[doc = $doc:literal])* $name:ident, $tile:literal, $threads:literal, $blocks:literal, $exact:literal,
         $narrow:literal, $floats:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[doc = $doc])*
@@ -632,7 +632,7 @@ macro_rules! banded {
 macro_rules! update_twice_and_norm {
     ($(#[doc = $doc:literal])* $name:ident, $floats:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[doc = $doc])*
@@ -702,7 +702,7 @@ update_twice_and_norm!(
 );
 
 #[cuda_module]
-mod plain {
+pub mod plain {
     use super::*;
 
     /// `rt_mhc_post_update_skip_h4b_kernel` (include/ds41_prefill_mhc_opt.cuh:881): the update of the streams after
@@ -714,7 +714,7 @@ mod plain {
         first_mix.len() == 4 * post.len(), mix.len() == 4 * post.len(), band >= 1, band <= 640,
     ))]
     pub fn update_twice(
-        mut streams: DisjointSlice<u128>, attention: &[u128], first_post: &[f32], first_mix: &[f32],
+        mut streams: DisjointSlice<u128, Grid>, attention: &[u128], first_post: &[f32], first_mix: &[f32],
         experts: &[u128], post: &[f32], mix: &[f32], band: u32, stride: u32,
     ) {
         let _ = launch;

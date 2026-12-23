@@ -3,16 +3,17 @@
 //!
 //! The paths and lines are those of ds41-fast's include/ds41_decode_fused.cuh.
 
-use crate::ring::{Slab, State};
-use crate::span::{Sink, Word};
+use ds41_ring::state::{Slab, State};
+use ds41_ring::span::{Sink, Word};
 use crate::tools::{
-    either, four_codes, inverse_pair, largest, scale_for, sin_cos, start_next_kernel, turned_by, two, value_of,
+    either, four_codes, inverse_pair, kernels, largest, scale_for, sin_cos, start_next_kernel, turned_by, two, value_of,
+    wait_if_early,
 };
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, device, kernel, launch_bounds, launch_contract, ptx_asm, thread,
-    warp,
+    DisjointSlice, SharedArray, convert, cuda_module, device, kernel, launch_bounds, launch_contract, ptx_asm,
+    programmatic_dependent_launch, thread, warp,
 };
-use ds41_common::{Quad, inverse, wait_for_the_kernel_before};
+use ds41_common::{Grid, Quad, inverse};
 
 /// The 16 bytes of a thread, of which each rank made a quarter: 320 numbers of a row for the queries, and with
 /// `second`, after those of all rows, 128 for the key and value. They are in `gathered`, or in the buffers of the
@@ -122,12 +123,13 @@ fn most_of(a: u32, b: u32) -> f32 {
 ///
 /// With `registers`, a thread keeps the numbers for the queries, and otherwise they go through shared memory.
 macro_rules! norm {
-    ($name:ident, $registers:literal, $shared:tt) => {
+    ([$($how:tt)*] $early:literal, $name:ident, $registers:literal, $shared:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             /// `rt_fused_qkv_post_norms_pdl_p15i_kernel` (:4041).
+            $($how)*
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 4)]
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
@@ -135,19 +137,20 @@ macro_rules! norm {
                 speeds.len() == 32, codes.len() == 160 * m, shifts.len() == 40 * m,
             ))]
             pub fn $name(
-                gathered: &[Quad], state: &[State], slab: &[Word<u8>], mut queries: DisjointSlice<Quad>,
-                mut values: DisjointSlice<Quad>, query_norm: &[u64], value_norm: &[f32], value_norm_bf16: &[u16],
-                positions: &[i32], speeds: &[f32], mut codes: DisjointSlice<u64>, mut shifts: DisjointSlice<u8>, m: u32,
-                epsilon: f32, early: u32,
+                gathered: &[Quad], state: &[State], slab: &[Word<u8>], mut queries: DisjointSlice<Quad, Grid>,
+                mut values: DisjointSlice<Quad, Grid>, query_norm: &[u64], value_norm: &[f32], value_norm_bf16: &[u16],
+                positions: &[i32], speeds: &[f32], mut codes: DisjointSlice<u64, Grid>,
+                mut shifts: DisjointSlice<u8, Grid>, m: u32, epsilon: f32,
             ) {
+                const EARLY: bool = $early;
                 static mut X: SharedArray<Quad, $shared> = SharedArray::UNINIT;
                 static mut SUMS: SharedArray<f64, 8> = SharedArray::UNINIT;
                 static mut BY: SharedArray<f32, 1> = SharedArray::UNINIT;
                 let _ = launch;
                 let (rows, row) = (m as usize, thread::blockIdx_y() as usize);
                 if row >= rows {
-                    wait_for_the_kernel_before();
-                    start_next_kernel(early);
+                    wait_if_early(EARLY);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let thread = thread::threadIdx_x() as usize;
@@ -161,8 +164,8 @@ macro_rules! norm {
                     let norm = (either(value_norm, value_norm_bf16, a), either(value_norm, value_norm_bf16, b));
                     let turning = warp == if $registers { 7 } else { 0 };
                     let angle = if turning { sin_cos(positions[row] as f32 * speeds[lane]) } else { (0.0, 1.0) };
-                    start_next_kernel(early);
-                    wait_for_the_kernel_before();
+                    start_next_kernel(EARLY);
+                    wait_if_early(EARLY);
                     if failed() {
                         return;
                     }
@@ -215,8 +218,8 @@ macro_rules! norm {
                         if first < 320 { query_norm[first] } else { 0 },
                         if second < 320 { query_norm[second] } else { 0 },
                     ];
-                    start_next_kernel(early);
-                    wait_for_the_kernel_before();
+                    start_next_kernel(EARLY);
+                    wait_if_early(EARLY);
                     if failed() {
                         return;
                     }
@@ -265,5 +268,5 @@ macro_rules! norm {
         }
     };
 }
-norm!(norm_projections, true, 64);
-norm!(norm_projections_shared, false, 160);
+kernels!(norm: norm_projections / norm_projections_early, true, 64);
+kernels!(norm: norm_projections_shared / norm_projections_shared_early, false, 160);

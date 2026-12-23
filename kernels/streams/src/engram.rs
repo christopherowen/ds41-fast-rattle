@@ -7,7 +7,7 @@ use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, device, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::{HIDDEN, inverse, put, take};
+use ds41_common::{Grid, HIDDEN, inverse, put, take};
 
 /// The columns of an Engram row: a key for each of the four streams, and the value.
 const ENGRAM: usize = 5 * HIDDEN;
@@ -108,7 +108,7 @@ macro_rules! gate {
         $(#[doc = $doc:literal])* $name:ident, [$($weights:tt)*], |$it:ident, $at:ident| $weight:expr
     ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[doc = $doc])*
@@ -118,8 +118,8 @@ macro_rules! gate {
                 streams.len() == 20480 * rows,
             ))]
             pub fn $name(
-                mut streams: DisjointSlice<u16>, engram: &[u16], $($weights)*, rows: u32, epsilon: f32, sources: &[u32],
-                images: &[u8],
+                mut streams: DisjointSlice<u16, Grid>, engram: &[u16], $($weights)*, rows: u32, epsilon: f32,
+                sources: &[u32], images: &[u8],
             ) {
                 static mut SUMS: SharedArray<f64, 768> = SharedArray::UNINIT;
                 static mut GATE: SharedArray<f32, 1> = SharedArray::UNINIT;
@@ -172,7 +172,7 @@ gate!(
 );
 
 #[cuda_module]
-mod multiply_weights {
+pub mod multiply_weights {
     use super::*;
 
     /// `rt_engram_weight_product_kernel` (include/ds41_engram_gate.cuh:161): the products of the weights of the query
@@ -202,7 +202,7 @@ mod multiply_weights {
 }
 
 #[cuda_module]
-mod gather_coded {
+pub mod gather_coded {
     use super::*;
 
     /// `rt_engram_gather_quant_mxfp8_kernel` (include/ds41_engram_dedup.hpp:196): the e4m3 codes of the rows `which` of
@@ -251,7 +251,7 @@ fn value_of_code(code: u32) -> f32 {
 }
 
 #[cuda_module]
-mod decode_rows {
+pub mod decode_rows {
     use super::*;
 
     /// `rt_engram_dequant_264b_to_bf16_kernel` (src/engine/07_engram_store.cuh:112): rows of 256 e4m3 codes with a

@@ -2,7 +2,7 @@
 //!
 //! The paths and lines are those of ds41-fast's vision/ds41_vision_kernels.cu.
 
-use ds41_common::{HIDDEN, difference, put, take};
+use ds41_common::{Grid, HIDDEN, difference, put, take};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, float, kernel, launch_bounds, launch_contract, thread, verify,
     warp,
@@ -51,7 +51,7 @@ macro_rules! turned {
 }
 
 #[cuda_module]
-mod maps {
+pub mod maps {
     use super::*;
 
     /// `cast_f32_to_bf16_kernel` (:51). The host launches a block for each 256 values, however many there are. The C++
@@ -257,7 +257,7 @@ macro_rules! inverse_rms {
 }
 
 #[cuda_module]
-mod shapes {
+pub mod shapes {
     use super::*;
 
     /// `aligner_unfold_3x3_kernel` (:566): a row for each 3 x 3 patches, with zeros for those past the right and the
@@ -361,7 +361,7 @@ mod shapes {
 }
 
 #[cuda_module]
-mod attention {
+pub mod attention {
     use super::*;
 
     /// `qkv_bias_split_rope_1214_kernel` (:216) and `qkv_bias_split_rope_sharded_kernel` (:263): adds the bias, if
@@ -459,7 +459,7 @@ mod attention {
         q.len() == k.len(), q.len() == v.len(), q.len() == out.len(),
     ))]
     pub fn attend(
-        q: &[u16], k: &[u16], v: &[u16], mut out: DisjointSlice<u16>, patches: u32, heads: u32, clears: u32,
+        q: &[u16], k: &[u16], v: &[u16], mut out: DisjointSlice<u16, Grid>, patches: u32, heads: u32, clears: u32,
     ) {
         static mut KEYS: SharedArray<u16, 2048> = SharedArray::UNINIT;
         static mut VALUES: SharedArray<u16, 2048> = SharedArray::UNINIT;

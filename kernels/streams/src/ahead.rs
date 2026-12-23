@@ -4,7 +4,7 @@
 //!
 //! The lines are those of ds41-fast's include/ds41_c1_gpu_pipeline.cuh.
 
-use crate::span::Word;
+use ds41_ring::span::Word;
 use cuda_core::DeviceCopy;
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32, SystemAtomicU64};
 use cuda_device::{cuda_module, kernel, launch_bounds, launch_contract, thread};
@@ -237,7 +237,7 @@ fn begin(plan: &Plan, it: &Packet, block: u32, noise: i32, protect: bool, to: &I
 }
 
 #[cuda_module]
-mod check_draft {
+pub mod check_draft {
     use super::*;
 
     /// `verify_and_seed` (:372): checks a draft by the model's tokens, and writes the inputs of the next one.
@@ -259,11 +259,11 @@ mod check_draft {
 /// One of four numbers of a fork. An index that isn't known here would copy the plan to the thread's own memory.
 #[inline(always)]
 fn of_fork(from: &[i32; FORKS], fork: i32) -> i32 {
-    crate::span::pick(from, fork as usize)
+    ds41_ring::span::pick(from, fork as usize)
 }
 
 #[cuda_module]
-mod take_back {
+pub mod take_back {
     use super::*;
 
     /// `rollback` (:383): makes the request's slot hold what it would if only the accepted tokens had run. A block has
@@ -403,7 +403,7 @@ fn copy_entry(
 }
 
 #[cuda_module]
-mod tell {
+pub mod tell {
     use super::*;
 
     /// `publish_verified` (:389): tells the CPU which tokens were accepted, and the next draft where to put its own.

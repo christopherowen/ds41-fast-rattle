@@ -8,19 +8,21 @@
 //!
 //! The lines are those of ds41-fast's include/ds41_pdl_fused_epilogue.cuh.
 
-use crate::arrive::{fetch, wait_for_bytes, wait_for_wave};
+use ds41_ring::arrive::{fetch, wait_for_bytes, wait_for_wave};
 use crate::next::{most_of, normed, weights_of};
-use crate::ring::{Control, Hints, STRIPE, Slab, State, Wait, sleep};
+use ds41_ring::state::{Control, Hints, STRIPE, Slab, State, Wait, sleep};
 use crate::single::{STREAM, add_warp, four_streams, inverse, put_streams, step};
-use crate::span::{Span, Word, pick};
-use crate::tools::{four_codes, inverse_pair, largest, scale_for, start_next_kernel, whole, words};
+use ds41_ring::span::{Span, Word, pick};
+use crate::tools::{
+    four_codes, inverse_pair, kernels, largest, scale_for, start_next_kernel, wait_if_early, whole, words,
+};
 use crate::wire::last_of;
 use cuda_device::atomic::{AtomicOrdering::*, BlockAtomicU32, DeviceAtomicU32};
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, ptx_asm, thread,
-    warp,
+    DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, ptx_asm,
+    programmatic_dependent_launch, thread, warp,
 };
-use ds41_common::{HIDDEN, Quad, put, wait_for_the_kernel_before};
+use ds41_common::{Grid, HIDDEN, Quad, put, wait_for_the_kernel_before};
 
 /// Where the blocks of a row meet: `PdlEpilogueScratch` (:142).
 #[repr(C, align(128))]
@@ -224,7 +226,7 @@ macro_rules! share_numbers {
 macro_rules! finish_row {
     (
         $row:ident, $thread:ident, $by:ident, $before:ident, $norm:ident, $after:ident, $scales:ident, $x:ident,
-        $codes:ident, $shifts:ident, $epsilon:ident, $early:expr, |$at:ident| $sub:expr
+        $codes:ident, $shifts:ident, $epsilon:ident, $early:literal, |$at:ident| $sub:expr
     ) => {{
         static mut SQUARES: SharedArray<f64, 16> = SharedArray::UNINIT;
         static mut INVERSE: SharedArray<f32, 1> = SharedArray::UNINIT;
@@ -281,7 +283,7 @@ macro_rules! finish_row {
 macro_rules! in_one {
     ($(#[$doc:meta])* $name:ident, $from:ident) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[$doc])*
@@ -310,7 +312,7 @@ macro_rules! in_one {
                 share_numbers!(BY, row, thread, matrix, post, premix);
                 thread::sync_threads();
                 finish_row!(
-                    row, thread, BY, before, norm, after, scales, x, codes, shifts, epsilon, 0,
+                    row, thread, BY, before, norm, after, scales, x, codes, shifts, epsilon, false,
                     |at| from.eight(row, at)
                 );
             }
@@ -329,12 +331,12 @@ in_one!(
 /// The kernels with `$blocks` blocks for each row, in which a thread has eight columns. The last of them to come adds
 /// up the squares, and the others wait for it.
 macro_rules! in_blocks {
-    ($(#[$doc:meta])* $name:ident, $from:ident, $threads:tt x $blocks:tt) => {
+    ([$($how:tt)*] $early:literal, $name:ident, $from:ident, $threads:tt x $blocks:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
-            $(#[$doc])*
+            $($how)*
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, 4)]
             #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
@@ -345,24 +347,25 @@ macro_rules! in_blocks {
             ))]
             pub fn $name(
                 state: &[State], slab: &[Word<u8>], before: &[u128], post: &[f32], matrix: &[f32], premix: &[f32],
-                norm: &[u128], mut after: DisjointSlice<u128>, mut scales: DisjointSlice<f32>,
-                mut x: DisjointSlice<u128>, mut codes: DisjointSlice<u64>, mut shifts: DisjointSlice<u8>,
-                meeting: &[Meeting], way: u32, epsilon: f32, early: u32,
+                norm: &[u128], mut after: DisjointSlice<u128, Grid>, mut scales: DisjointSlice<f32, Grid>,
+                mut x: DisjointSlice<u128, Grid>, mut codes: DisjointSlice<u64, Grid>,
+                mut shifts: DisjointSlice<u8, Grid>, meeting: &[Meeting], way: u32, epsilon: f32,
             ) {
+                const EARLY: bool = $early;
                 static mut TURN: SharedArray<u32, 1> = SharedArray::UNINIT;
                 static mut INVERSE: SharedArray<f32, 1> = SharedArray::UNINIT;
                 let _ = launch;
                 let (part, row, rows) =
                     (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize, scales.len());
                 if part >= $blocks || row >= rows {
-                    wait_for_the_kernel_before();
+                    wait_if_early(EARLY);
                     return;
                 }
                 let thread = thread::threadIdx_x() as usize;
                 let at = part * $threads + thread;
                 // The norm's weights never change, so that they needn't wait.
                 let norm = norm[at];
-                wait_for_the_kernel_before();
+                wait_if_early(EARLY);
                 if state[0].failed.get() != 0 {
                     return;
                 }
@@ -405,7 +408,7 @@ macro_rules! in_blocks {
                     }
                 }
                 thread::sync_threads();
-                start_next_kernel(early);
+                start_next_kernel(EARLY);
                 if last {
                     put!(scales, row, inverse!(twenty!(&meeting.all[row]), 20480.0, epsilon));
                 }
@@ -414,28 +417,34 @@ macro_rules! in_blocks {
         }
     };
 }
-in_blocks!(
+kernels!(
+    in_blocks:
     /// `ds41_ring_reduce4_f32_fused_mhc_epilogue_mcta_kernel<*, 10, *>` (:889): `end_floats` for up to twelve rows.
-    end_floats_in_10, Floats, 64 x 10);
-in_blocks!(
+    end_floats_in_10 / end_floats_in_10_early, Floats, 64 x 10);
+kernels!(
+    in_blocks:
     /// `ds41_ring_reduce4_f32_fused_mhc_epilogue_mcta_kernel<*, 5, *>` (:889): `end_floats` for 13 to 28 rows.
-    end_floats_in_5, Floats, 128 x 5);
-in_blocks!(
+    end_floats_in_5 / end_floats_in_5_early, Floats, 128 x 5);
+kernels!(
+    in_blocks:
     /// `ds41_ring_unpack_bf16ag_fused_mhc_epilogue_mcta_kernel<*, 10, *, *, false>` (:1239): `end_quarters` for up to
     /// twelve rows.
-    end_quarters_in_10, Quarters, 64 x 10);
-in_blocks!(
+    end_quarters_in_10 / end_quarters_in_10_early, Quarters, 64 x 10);
+kernels!(
+    in_blocks:
     /// `ds41_ring_unpack_bf16ag_fused_mhc_epilogue_mcta_kernel<*, 5, *, *, false>` (:1239): `end_quarters` for 13 to 28
     /// rows.
-    end_quarters_in_5, Quarters, 128 x 5);
-in_blocks!(
+    end_quarters_in_5 / end_quarters_in_5_early, Quarters, 128 x 5);
+kernels!(
+    in_blocks:
     /// `ds41_ring_unpack_bf16ag_fused_mhc_epilogue_mcta_kernel<*, 10, false, true, true>` (:1239): takes two waves,
     /// of which it adds up the second, for up to twelve rows.
-    end_striped_in_10, Striped, 64 x 10);
-in_blocks!(
+    end_striped_in_10 / end_striped_in_10_early, Striped, 64 x 10);
+kernels!(
+    in_blocks:
     /// `ds41_ring_unpack_bf16ag_fused_mhc_epilogue_mcta_kernel<*, 5, false, true, true>` (:1239): `end_striped_in_10`
     /// for 13 to 28 rows.
-    end_striped_in_5, Striped, 128 x 5);
+    end_striped_in_5 / end_striped_in_5_early, Striped, 128 x 5);
 
 /// The first warp waits for the peers' floats of a row, and says if they are there. With `waves` they come in four
 /// waves of 1280 columns, and it waits for the last one first.
@@ -481,11 +490,12 @@ fn bytes_of(words: &[u128]) -> &[u8] {
 }
 
 #[cuda_module]
-mod end_after_wait {
+pub mod end_after_wait {
     use super::*;
 
     /// `ds41_ring_wait_reduce4_f32_fused_mhc_1cta_kernel<true, *>` (:1425): `end_floats` for one row, in a block that
     /// waits for the peers itself. Its other warps meanwhile ask for the streams and the norm's weights.
+    #[programmatic_dependent_launch]
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -530,7 +540,7 @@ mod end_after_wait {
         }
         let Some(from) = Floats::find(&state[0], slab, 1, 0) else { return };
         finish_row!(
-            row, thread, BY, before, norm, after, scales, x, codes, shifts, epsilon, 1, |at| from.eight(row, at)
+            row, thread, BY, before, norm, after, scales, x, codes, shifts, epsilon, true, |at| from.eight(row, at)
         );
     }
 }

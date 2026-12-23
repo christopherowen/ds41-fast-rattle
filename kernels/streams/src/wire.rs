@@ -2,8 +2,8 @@
 //! of 1280 columns, for each of which the last block rings. The control block and the GPU's state are those of the
 //! ring's kernels, `kernels/ring/src/state.rs`.
 
-use crate::ring::{Control, Send, Slab, State, TOOK_TOO_LONG, reached, sleep};
-use crate::span::{Sink, Word};
+use ds41_ring::state::{Control, Send, Slab, State, TOOK_TOO_LONG, reached, sleep};
+use ds41_ring::span::{Sink, Word};
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32, DeviceAtomicU64};
 use cuda_device::{fence, thread, warp};
 use ds41_common::HIDDEN;

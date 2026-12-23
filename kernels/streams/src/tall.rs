@@ -175,7 +175,7 @@ macro_rules! project_many {
 }
 
 #[cuda_module]
-mod projections {
+pub mod projections {
     use super::*;
 
     /// `rt_mhc_project_fused_large_f32_kernel` (src/runtime/05_embed_mhc.cuh:1334): from the four streams of a row its

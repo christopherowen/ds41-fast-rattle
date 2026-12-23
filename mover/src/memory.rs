@@ -16,7 +16,7 @@ use crate::device::{Device, Named, Stream};
 use crate::error::{During, Result};
 use crate::order::{Held, Log};
 use cuda_core::sys::{self, CUdeviceptr};
-use cuda_core::{CudaContext, DeviceAllocation, DeviceBuffer, DeviceCopy, IntoResult, RawDeviceBuffer};
+use cuda_core::{CudaContext, DeviceAllocation, DeviceBuffer, DeviceCopy, DeviceRepr, IntoResult, RawDeviceBuffer};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -361,6 +361,20 @@ impl<'a, T: Plain> Read<'a, T> {
 impl<'a, T: Plain> Write<'a, T> {
     pub fn of<U: Plain>(self) -> Result<Write<'a, U>> {
         Ok(Write { view: cast(self.view)?, from: PhantomData })
+    }
+}
+
+impl<'a, T> Read<'a, T> {
+    /// The same memory for a kernel that takes it as atomics, or as another type around `T`.
+    pub fn shared<W: DeviceRepr<T>>(self) -> Read<'a, W> {
+        Read { view: self.view.wrap_elem(), from: PhantomData }
+    }
+}
+
+impl<'a, T> Write<'a, T> {
+    /// The same memory for a kernel that takes it as atomics, or as another type around `T`.
+    pub fn shared<W: DeviceRepr<T>>(self) -> Write<'a, W> {
+        Write { view: self.view.wrap_elem(), from: PhantomData }
     }
 }
 

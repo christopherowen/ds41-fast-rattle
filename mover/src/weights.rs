@@ -405,15 +405,18 @@ fn bind_engram(pack: &Pack, kernels: &Kernels, layer: &str) -> Result<Engram> {
     let mut product = device.unwritten(format!("{layer}engram.product"), 4 * HIDDEN)?;
     let mut inexact = device.unwritten::<u32>("inexact", 1)?;
     device.fill_now(&mut inexact, .., 0)?;
-    let program = &kernels.pending.weights;
-    let launch = kernels.one(4, 256, |shape| program.prepare_multiply_engram(shape))?;
-    program.multiply_engram(
+    let program = &kernels.streams.multiply_weights;
+    let launch = kernels.one(4, 256, |shape| program.prepare_multiply_weights(shape))?;
+    // The weights could be f32 too.
+    program.multiply_weights(
         &stream,
         &launch,
+        &*stream.nothing()?,
         &*stream.read(&query, ..)?,
+        &*stream.nothing()?,
         &*stream.read(&key, ..)?,
         &mut *stream.write(&mut product, ..)?,
-        &mut *stream.write(&mut inexact, ..)?,
+        &*stream.write(&mut inexact, ..)?.shared(),
     )?;
     let inexact = device.get_now(&inexact, ..)?[0];
     check!(inexact == 0, "{inexact} products of the weights of `{layer}engram` don't fit a float");

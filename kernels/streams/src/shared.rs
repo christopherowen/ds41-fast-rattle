@@ -7,18 +7,19 @@
 //! The paths and lines are those of ds41-fast's include/ds41_decode_fused.cuh.
 
 use crate::dense::*;
-use crate::span::Sink;
+use ds41_ring::span::Sink;
 use crate::tools::{
-    add_down, evict_first, four_codes, inverse_pair, largest_of_warp, load_16, load_cg, place, scale_for,
-    start_next_kernel, two, words,
+    add_down, evict_first, four_codes, inverse_pair, kernels, largest_of_warp, load_16, load_cg, place, scale_for,
+    start_next_kernel, two, wait_if_early, words,
 };
 use crate::wire::last_of;
 use cuda_device::async_copy::{cp_async_cg_16, cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
 use cuda_device::atomic::DeviceAtomicU32;
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, device, fence, kernel, launch_bounds, launch_contract, thread,
+    DisjointSlice, SharedArray, convert, cuda_module, device, fence, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread,
 };
-use ds41_common::{put, wait_for_the_kernel_before};
+use ds41_common::{Grid, put};
 
 /// The experts that the router has scores for.
 const EXPERTS: usize = 384;
@@ -126,12 +127,16 @@ macro_rules! shared_part {
 
 /// `rt_shared_w1w3_swiglu_quant_144cta_p12_kernel<4, $step, $stages, *, $rows>` (:4826): the shared expert alone.
 macro_rules! shared {
-    ($name:ident, $bounds:tt, $tall:tt, $step:tt in $stages:tt, $rows:tt, $multiply:ident) => {
+    (
+        [$($how:tt)*] $early:literal, $name:ident, $bounds:tt, $tall:tt, $step:tt in $stages:tt, $rows:tt,
+        $multiply:ident
+    ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             /// `rt_shared_w1w3_swiglu_quant_144cta_p12_kernel` (:4826).
+            $($how)*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $bounds)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
@@ -141,14 +146,15 @@ macro_rules! shared {
             pub fn $name(
                 x: &[u128], x_scale: &[u8], gates: &[u128], gates_scale: &[u8], ups: &[u128], ups_scale: &[u8],
                 mut sums: DisjointSlice<f32>, arrived: &[DeviceAtomicU32], mut codes: DisjointSlice<u8>,
-                mut shifts: DisjointSlice<u8>, m: u32, inner: u32, k: u32, early: u32,
+                mut shifts: DisjointSlice<u8>, m: u32, inner: u32, k: u32,
             ) {
+                const EARLY: bool = $early;
                 static mut LAST: SharedArray<u32, 1> = SharedArray::UNINIT;
                 let _ = launch;
                 let block = thread::blockIdx_x() as usize;
                 if block >= inner as usize / 8 * 2 {
-                    wait_for_the_kernel_before();
-                    start_next_kernel(early);
+                    wait_if_early(EARLY);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let thread = thread::threadIdx_x() as usize;
@@ -158,26 +164,30 @@ macro_rules! shared {
                     $tall, $step in $stages, $rows, $multiply, block, room, last, m, inner, k, thread, x, x_scale,
                     gates, gates_scale, ups, ups_scale, sums, arrived, codes, shifts
                 ) {
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                 }
             }
         }
     };
 }
-shared!(shared_8, 5, 1, 16 in 2, 8, plain_16);
-shared!(shared_16, 4, 1, 16 in 2, 16, plain_16);
-shared!(shared_32, 4, 2, 8 in 2, 32, plain_8);
-shared!(shared_48, 3, 3, 8 in 2, 48, plain_8);
+kernels!(shared: shared_8 / shared_8_early, 5, 1, 16 in 2, 8, plain_16);
+kernels!(shared: shared_16 / shared_16_early, 4, 1, 16 in 2, 16, plain_16);
+kernels!(shared: shared_32, 4, 2, 8 in 2, 32, plain_8);
+kernels!(shared: shared_48, 3, 3, 8 in 2, 48, plain_8);
 
 /// `rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel<$rows, $step, $stages, *, false>` (:6639): the first 48 blocks
 /// have the router's scores, as tiles of bf16, and those after them the shared expert.
 macro_rules! shared_and_router {
-    ($name:ident, $bounds:tt, $tall:tt, $step:tt in $stages:tt, $rows:tt, $multiply:ident, $multiply_floats:ident) => {
+    (
+        [$($how:tt)*] $early:literal, $name:ident, $bounds:tt, $tall:tt, $step:tt in $stages:tt, $rows:tt,
+        $multiply:ident, $multiply_floats:ident
+    ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             /// `rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel` (:6639).
+            $($how)*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $bounds)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
@@ -189,15 +199,16 @@ macro_rules! shared_and_router {
                 x: &[u128], x_scale: &[u8], gates: &[u128], gates_scale: &[u8], ups: &[u128], ups_scale: &[u8],
                 mut sums: DisjointSlice<f32>, arrived: &[DeviceAtomicU32], mut codes: DisjointSlice<u8>,
                 mut shifts: DisjointSlice<u8>, inner: u32, floats: &[u128], router: &[u128],
-                mut scores: DisjointSlice<f32>, m: u32, k: u32, early: u32,
+                mut scores: DisjointSlice<f32>, m: u32, k: u32,
             ) {
+                const EARLY: bool = $early;
                 static mut LAST: SharedArray<u32, 1> = SharedArray::UNINIT;
                 let _ = launch;
                 let block = thread::blockIdx_x() as usize;
                 let thread = thread::threadIdx_x() as usize;
                 if block >= ROUTERS + inner as usize / 8 * 2 {
-                    wait_for_the_kernel_before();
-                    start_next_kernel(early);
+                    wait_if_early(EARLY);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let room = room!(1, $step in $stages, $rows, plain);
@@ -207,7 +218,7 @@ macro_rules! shared_and_router {
                         $tall, $step in $stages, $rows, $multiply, block - ROUTERS, room, last, m, inner, k, thread, x,
                         x_scale, gates, gates_scale, ups, ups_scale, sums, arrived, codes, shifts
                     ) {
-                        start_next_kernel(early);
+                        start_next_kernel(EARLY);
                     }
                     return;
                 }
@@ -232,15 +243,15 @@ macro_rules! shared_and_router {
                         *place!(scores, at + 8 * EXPERTS + 1) = score_of(sums[3]);
                     }
                 }
-                start_next_kernel(early);
+                start_next_kernel(EARLY);
             }
         }
     };
 }
-shared_and_router!(shared_and_router_8, 4, 1, 16 in 2, 8, plain_16, floats_of_16);
-shared_and_router!(shared_and_router_16, 4, 1, 8 in 3, 16, plain_8, floats_of_8);
-shared_and_router!(shared_and_router_32, 4, 2, 8 in 2, 32, plain_8, floats_of_8);
-shared_and_router!(shared_and_router_48, 3, 3, 8 in 2, 48, plain_8, floats_of_8);
+kernels!(shared_and_router: shared_and_router_8 / shared_and_router_8_early, 4, 1, 16 in 2, 8, plain_16, floats_of_16);
+kernels!(shared_and_router: shared_and_router_16 / shared_and_router_16_early, 4, 1, 8 in 3, 16, plain_8, floats_of_8);
+kernels!(shared_and_router: shared_and_router_32, 4, 2, 8 in 2, 32, plain_8, floats_of_8);
+kernels!(shared_and_router: shared_and_router_48, 3, 3, 8 in 2, 48, plain_8, floats_of_8);
 
 /// Adds the products of eight values in bf16 to a sum.
 #[inline(always)]
@@ -260,8 +271,8 @@ macro_rules! score {
         #[device]
         #[inline(always)]
         pub fn $name(
-            x: &[u128], w: &[u128], first: usize, there: bool, scores: &mut DisjointSlice<f32>, experts: usize,
-            expert: usize, lane: usize, m: usize, eights: usize,
+            x: &[u128], w: &[u128], first: usize, there: bool, scores: Sink<f32>, experts: usize,
+            expert: usize, lane: usize, m: usize, eights: usize, early: bool,
         ) {
             let policy = evict_first();
             let load = |at: usize| if there && at < eights { load_16(&w[first + at], policy) } else { [0; 4] };
@@ -270,7 +281,7 @@ macro_rules! score {
             for i in 0..$ahead {
                 next[i] = load(lane + 32 * i);
             }
-            wait_for_the_kernel_before();
+            wait_if_early(early);
             if !there {
                 return;
             }
@@ -296,7 +307,7 @@ macro_rules! score {
                 if $exact || row < m {
                     let sum = total(sums[row]);
                     if lane == 0 {
-                        *place!(scores, row * experts + expert) = score_of(sum);
+                        scores.put(row * experts + expert, score_of(sum));
                     }
                 }
             }
@@ -320,46 +331,49 @@ fn total(mut sum: f32) -> f32 {
 /// `rt_router_gemv_p12_kernel<$rows, *, 4, *>` (:2579): the router's scores for the experts of a rank. Each warp has
 /// one.
 macro_rules! router {
-    ($name:ident, $bounds:tt, $most:tt, $exact:tt, $score:ident) => {
+    ([$($how:tt)*] $early:literal, $name:ident, $bounds:tt, $most:tt, $exact:tt, $score:ident) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             /// `rt_router_gemv_p12_kernel` (:2579).
+            $($how)*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $bounds)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
                 m <= $most, 8 * x.len() == m * k, scores.len() == m * experts,
             ))]
             pub fn $name(
-                x: &[u128], w: &[u128], mut scores: DisjointSlice<f32>, m: u32, experts: u32, k: u32, first: u32,
-                early: u32,
+                x: &[u128], w: &[u128], mut scores: DisjointSlice<f32, Grid>, m: u32, experts: u32, k: u32, first: u32,
             ) {
+                const EARLY: bool = $early;
                 let _ = launch;
                 let (lane, warp) = (thread::threadIdx_x() as usize, thread::threadIdx_y() as usize);
                 let expert = thread::blockIdx_x() as usize * 4 + warp;
                 let (experts, eights) = (experts as usize, k as usize / 8);
                 let from = (first as usize + expert) * eights;
                 assert!(!$exact || m == $most);
-                $score(x, w, from, expert < experts, &mut scores, experts, expert, lane, m as usize, eights);
-                start_next_kernel(early);
+                let scores = Sink::of(&mut scores);
+                $score(x, w, from, expert < experts, scores, experts, expert, lane, m as usize, eights, EARLY);
+                start_next_kernel(EARLY);
             }
         }
     };
 }
-router!(router_6, 8, 6, true, score_six);
-router!(router_8, 8, 8, false, score_to_eight);
-router!(router_16, 4, 16, false, score_to_sixteen);
+kernels!(router: router_6 / router_6_early, 8, 6, true, score_six);
+kernels!(router: router_8 / router_8_early, 8, 8, false, score_to_eight);
+kernels!(router: router_16 / router_16_early, 4, 16, false, score_to_sixteen);
 
 /// `rt_rides_shared_w1w3_plus_router_kernel<$most, *, 8, *>` (:6351): the blocks of the shared expert come first, and
 /// those after them have the router's scores for four experts each.
 macro_rules! shared_then_router {
-    ($name:ident, $most:tt, $exact:tt, $score:ident) => {
+    ([$($how:tt)*] $early:literal, $name:ident, $most:tt, $exact:tt, $score:ident) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             /// `rt_rides_shared_w1w3_plus_router_kernel` (:6351).
+            $($how)*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 4)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
@@ -371,8 +385,9 @@ macro_rules! shared_then_router {
                 x: &[u128], x_scale: &[u8], gates: &[u128], gates_scale: &[u8], ups: &[u128], ups_scale: &[u8],
                 mut sums: DisjointSlice<f32>, arrived: &[DeviceAtomicU32], mut codes: DisjointSlice<u8>,
                 mut shifts: DisjointSlice<u8>, inner: u32, floats: &[u128], router: &[u128],
-                mut scores: DisjointSlice<f32>, m: u32, k: u32, early: u32,
+                mut scores: DisjointSlice<f32>, m: u32, k: u32,
             ) {
+                const EARLY: bool = $early;
                 static mut LAST: SharedArray<u32, 1> = SharedArray::UNINIT;
                 let _ = launch;
                 let block = thread::blockIdx_x() as usize;
@@ -384,8 +399,9 @@ macro_rules! shared_then_router {
                     let (m, eights) = (m as usize, 4 * k as usize);
                     let there = expert < EXPERTS;
                     let first = expert * eights;
-                    $score(floats, router, first, there, &mut scores, EXPERTS, expert, thread % 32, m, eights);
-                    start_next_kernel(early);
+                    let (scores, lane) = (Sink::of(&mut scores), thread % 32);
+                    $score(floats, router, first, there, scores, EXPERTS, expert, lane, m, eights, EARLY);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let last = &raw mut LAST as *mut u32;
@@ -394,15 +410,15 @@ macro_rules! shared_then_router {
                     1, 16 in 2, 8, plain_16, block, room, last, m, inner, k, thread, x, x_scale, gates, gates_scale,
                     ups, ups_scale, sums, arrived, codes, shifts
                 ) {
-                    start_next_kernel(early);
+                    start_next_kernel(EARLY);
                 }
             }
         }
     };
 }
-shared_then_router!(shared_then_router_1, 1, true, score_one);
-shared_then_router!(shared_then_router_6, 6, true, score_six);
-shared_then_router!(shared_then_router_to_6, 6, false, score_to_six);
+kernels!(shared_then_router: shared_then_router_1 / shared_then_router_1_early, 1, true, score_one);
+kernels!(shared_then_router: shared_then_router_6 / shared_then_router_6_early, 6, true, score_six);
+kernels!(shared_then_router: shared_then_router_to_6 / shared_then_router_to_6_early, 6, false, score_to_six);
 
 /// Adds the products of 1024 columns, whose weights are in shared memory, to the sums of `$most` rows.
 macro_rules! add_step {
@@ -438,26 +454,28 @@ add_step!(add_step_to_sixteen, 16, false);
 /// `rt_idx_weights_proj_cpasync_p12_kernel<$most, $exact, *>` (:5009): `m` rows times a matrix whose rows a block each
 /// has, times a factor. Four warps load 1024 columns at a time, and the first one adds up.
 macro_rules! project_floats {
-    ($name:ident, $most:tt, $exact:tt, $add:ident) => {
+    ([$($how:tt)*] $early:literal, $name:ident, $most:tt, $exact:tt, $add:ident) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             /// `rt_idx_weights_proj_cpasync_p12_kernel` (:5009).
+            $($how)*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 4)]
             #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
                 m <= $most, 8 * x.len() == m * k, 8 * w.len() == n * k, y.len() == m * n,
             ))]
             pub fn $name(
-                x: &[u128], w: &[u128], mut y: DisjointSlice<f32>, m: u32, n: u32, k: u32, factor: f32, early: u32,
+                x: &[u128], w: &[u128], mut y: DisjointSlice<f32>, m: u32, n: u32, k: u32, factor: f32,
             ) {
+                const EARLY: bool = $early;
                 static mut W: SharedArray<u128, 256, 16> = SharedArray::UNINIT;
                 let _ = launch;
                 let row_of_w = thread::blockIdx_x() as usize;
                 if row_of_w >= n as usize {
-                    wait_for_the_kernel_before();
-                    start_next_kernel(early);
+                    wait_if_early(EARLY);
+                    start_next_kernel(EARLY);
                     return;
                 }
                 let thread = thread::threadIdx_x() as usize;
@@ -470,7 +488,7 @@ macro_rules! project_floats {
                     cp_async_cg_16(to.add(thread) as *mut u32, &raw const w[first + thread] as *const u32);
                     cp_async_commit_group();
                 }
-                wait_for_the_kernel_before();
+                wait_if_early(EARLY);
                 let mut sums = [0.0f32; $most];
                 let steps = eights / 128;
                 let mut step = 0;
@@ -505,11 +523,11 @@ macro_rules! project_floats {
                         }
                     }
                 }
-                start_next_kernel(early);
+                start_next_kernel(EARLY);
             }
         }
     };
 }
-project_floats!(project_floats_6, 6, true, add_step_six);
-project_floats!(project_floats_8, 8, false, add_step_to_eight);
-project_floats!(project_floats_16, 16, false, add_step_to_sixteen);
+kernels!(project_floats: project_floats_6 / project_floats_6_early, 6, true, add_step_six);
+kernels!(project_floats: project_floats_8 / project_floats_8_early, 8, false, add_step_to_eight);
+kernels!(project_floats: project_floats_16 / project_floats_16_early, 16, false, add_step_to_sixteen);

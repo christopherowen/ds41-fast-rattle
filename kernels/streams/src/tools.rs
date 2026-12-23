@@ -2,7 +2,7 @@
 
 use cuda_device::shared::cvta_generic_to_shared_u32;
 use cuda_device::{convert, ptx_asm, warp};
-use ds41_common::let_the_next_kernel_start;
+use ds41_common::{let_the_next_kernel_start, wait_for_the_kernel_before};
 
 /// The four floats of a word.
 macro_rules! floats {
@@ -78,7 +78,10 @@ macro_rules! place {
     ($of:ident, $at:expr) => {{
         let at: usize = $at;
         assert!(at < $of.len());
-        unsafe { $of.get_unchecked_mut(at) }
+        // Some uses are in an `unsafe` block already.
+        #[allow(unused_unsafe)]
+        let it = unsafe { $of.get_unchecked_mut(at) };
+        it
     }};
 }
 pub(crate) use place;
@@ -421,11 +424,31 @@ pub fn either(wide: &[f32], narrow: &[u16], at: usize) -> f32 {
     if wide.len() > 0 { wide[at] } else { convert::bf16_to_f32(narrow[at]) }
 }
 
-/// Lets the next kernel start, if `early` is set, once all blocks have come this far. A launch sets it where the C++
-/// takes the kernel with `USE_PDL`.
+/// Makes a kernel with the macro `$make`, and with a second name another one that is launched while the kernel before
+/// it still runs, as ds41-fast does with `USE_PDL`. The macro gets the attributes and whether the kernel is early.
+macro_rules! kernels {
+    ($make:ident: $(#[$doc:meta])* $name:ident / $early:ident $($rest:tt)*) => {
+        $make!([$(#[$doc])*] false, $name $($rest)*);
+        $make!([$(#[$doc])* #[programmatic_dependent_launch]] true, $early $($rest)*);
+    };
+    ($make:ident: $(#[$doc:meta])* $name:ident $($rest:tt)*) => {
+        $make!([$(#[$doc])*] false, $name $($rest)*);
+    };
+}
+pub(crate) use kernels;
+
+/// Waits for the kernel before, if this one is launched `early`. What it touches until then doesn't depend on that.
 #[inline(always)]
-pub fn start_next_kernel(early: u32) {
-    if early != 0 {
+pub fn wait_if_early(early: bool) {
+    if early {
+        wait_for_the_kernel_before();
+    }
+}
+
+/// Lets the next kernel start, once all blocks have come this far, if this one is launched `early` too.
+#[inline(always)]
+pub fn start_next_kernel(early: bool) {
+    if early {
         let_the_next_kernel_start();
     }
 }

@@ -6,10 +6,10 @@ use crate::tools::{
     add_down, balance, comes_last, copy_16, evict_first, evict_last, four_lanes, in_three, load_16, load_floats_cg,
     load_four_parts, sync_any, two, whole,
 };
-use crate::ring::{Control, Send, Slab, State};
-use crate::span::{Sink, Span, Word};
+use ds41_ring::state::{Control, Send, Slab, State};
+use ds41_ring::span::{Sink, Span, Word};
 use crate::wire::{Waves, last_of, wait_for_shared_credit};
-use ds41_common::put;
+use ds41_common::{Grid, put};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
 use cuda_device::atomic::DeviceAtomicU32;
 use cuda_device::wmma::{ldmatrix_x4, mma_m16n8k16_f32_bf16};
@@ -33,7 +33,7 @@ macro_rules! products {
 }
 
 #[cuda_module]
-mod small {
+pub mod small {
     use super::*;
 
     /// `rt_mhc_project_smallm_bf16_kernel` (05_embed_mhc.cuh:111): a block multiplies up to eight rows by one of the 24
@@ -43,7 +43,7 @@ mod small {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * scales.len(), weights.len() == 61440, mixes.len() == 24 * scales.len(),
     ))]
-    pub fn project_narrow(streams: &[u128], weights: &[u128], scales: &[f32], mut mixes: DisjointSlice<f32>) {
+    pub fn project_narrow(streams: &[u128], weights: &[u128], scales: &[f32], mut mixes: DisjointSlice<f32, Grid>) {
         static mut PARTS: SharedArray<f32, 64> = SharedArray::UNINIT;
         let _ = launch;
         let column = thread::blockIdx_x() as usize;
@@ -97,7 +97,7 @@ mod small {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 5120 * scales.len(), weights.len() == 122880, mixes.len() == 24 * scales.len(),
     ))]
-    pub fn project_wide(streams: &[u64], weights: &[u128], scales: &[f32], mut mixes: DisjointSlice<f32>) {
+    pub fn project_wide(streams: &[u64], weights: &[u128], scales: &[f32], mut mixes: DisjointSlice<f32, Grid>) {
         static mut PARTS: SharedArray<f32, 64> = SharedArray::UNINIT;
         let _ = launch;
         let column = thread::blockIdx_x() as usize;
@@ -150,7 +150,7 @@ mod small {
     #[launch_contract(domain = 2, coordinates = u32, block = (192, 1, 1), requires = (
         weights.len() == 122880, split.len() == 184320,
     ))]
-    pub fn split_weights(weights: &[u128], mut split: DisjointSlice<u128>) {
+    pub fn split_weights(weights: &[u128], mut split: DisjointSlice<u128, Grid>) {
         let _ = launch;
         let (part, stream) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
         let thread = thread::threadIdx_x() as usize;
@@ -183,28 +183,27 @@ fn add_two(sum: f32, pairs: u64, by: [u32; 4]) -> f32 {
 macro_rules! project_in_8 {
     ($(#[doc = $doc:literal])* $name:ident, $rows:literal, $columns:literal, $blocks:literal, $exact:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[doc = $doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
-            #[launch_contract(domain = 3, coordinates = u32, block = (128, 1, 1), requires = (
+            #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
                 streams.len() == 5120 * rows, weights.len() == 122880, parts.len() == 192 * rows, scales.len() == rows,
             ))]
             pub fn $name(
-                streams: &[u64], weights: &[u128], scales: &[f32], mut parts: DisjointSlice<f32>, rows: u32,
-                arrived: &[DeviceAtomicU32], factors: &[f32], offsets: &[f32], mut before: DisjointSlice<f32>,
-                mut after: DisjointSlice<f32>, mut matrix: DisjointSlice<f32>,
+                streams: &[u64], weights: &[u128], scales: &[f32], mut parts: DisjointSlice<f32, Grid>, rows: u32,
+                arrived: &[DeviceAtomicU32], factors: &[f32], offsets: &[f32], mut before: DisjointSlice<f32, Grid>,
+                mut after: DisjointSlice<f32, Grid>, mut matrix: DisjointSlice<f32, Grid>,
             ) {
                 static mut SUMS: SharedArray<f32, { $columns * $rows * 4 }> = SharedArray::UNINIT;
                 let _ = launch;
                 let rows = rows as usize;
                 let first_column = thread::blockIdx_x() as usize * $columns;
-                let first = thread::blockIdx_y() as usize * $rows;
-                let part = thread::blockIdx_z() as usize;
+                let (first, part) = (thread::blockIdx_y() as usize / 8 * $rows, thread::blockIdx_y() as usize % 8);
                 let here = rows.saturating_sub(first).min($rows);
-                if first_column >= 24 || here == 0 || part >= 8 {
+                if first_column >= 24 || here == 0 {
                     return;
                 }
                 let thread = thread::threadIdx_x() as usize;
@@ -329,7 +328,7 @@ macro_rules! sum_in_40 {
 
 /// A kernel whose blocks each multiply a fortieth of up to `16 * $tiles` rows by eight of the 24 columns of weights, as
 /// tensor core tiles. `$threads` threads, at least 128, load. With `$floats` the weights are f32, which the block
-/// splits into three bf16; otherwise they are split already. The third index of a block counts from `$from`, up to
+/// splits into three bf16; otherwise they are split already. The second index of a block counts from `$from`, up to
 /// `$places`. `$end` does the rest, with each lane's four sums of each of the three terms in `$sums`.
 macro_rules! in_40 {
     ($(#[doc = $doc:literal])* $name:ident, $tiles:literal, $threads:literal, $blocks:literal, $ahead:literal,
@@ -337,13 +336,13 @@ macro_rules! in_40 {
         ($streams:ident, $weights:ident, $rows:ident, $($arguments:tt)*),
         |$thread:ident, $tile:ident, $lane:ident, $eight:ident, $sums:ident| { $($end:tt)* }) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[doc = $doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $blocks)]
-            #[launch_contract(domain = 3, coordinates = u32, block = ($threads, 1, 1), requires = (
+            #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
                 $streams.len() == 2560 * $rows, $rows <= 16 * $tiles, $($requires)*
             ))]
             pub fn $name($streams: &[u128], $weights: &[u128], $rows: u32, $($arguments)*) {
@@ -354,7 +353,7 @@ macro_rules! in_40 {
                 const STEPS: usize = 8;
                 let _ = launch;
                 let $rows = $rows as usize;
-                let ($eight, place) = (thread::blockIdx_x() as usize, thread::blockIdx_z() as usize);
+                let ($eight, place) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
                 if $eight >= 3 || place >= $places || $rows > 16 * $tiles {
                     return;
                 }
@@ -505,7 +504,7 @@ macro_rules! project_in_40 {
                         let row = tile * 16 + lane / 4 + k / 2 * 8;
                         if row < rows {
                             let sum = sums[0][k] + (sums[1][k] + sums[2][k]);
-                            put!(parts, (row * 24 + column + k % 2) * 40 + thread::blockIdx_z() as usize, sum);
+                            put!(parts, (row * 24 + column + k % 2) * 40 + thread::blockIdx_y() as usize, sum);
                         }
                     }
                 }
@@ -578,21 +577,21 @@ project_in_40!(
 );
 
 #[cuda_module]
-mod terms {
+pub mod terms {
     use super::*;
 
     /// `rt_mhc_split40_terms_kernel` (include/ds41_mhc_behind_ar.hpp:547): as `project_16_in_40_paired` for up to eight
     /// rows, but the block loads all that it multiplies at once, and a warp has each of the three terms.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 2)]
-    #[launch_contract(domain = 3, coordinates = u32, block = (128, 1, 1), requires = (
+    #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         streams.len() == 2560 * rows, weights.len() == 122880, parts.len() == 960 * rows, rows <= 8, arrived.len() == 1,
         scales.len() == rows,
     ))]
     pub fn project_8_in_40_by_terms(
-        streams: &[u128], weights: &[u128], mut parts: DisjointSlice<f32>, rows: u32, arrived: &[DeviceAtomicU32],
-        scales: &[f32], factors: &[f32], offsets: &[f32], mut before: DisjointSlice<f32>,
-        mut after: DisjointSlice<f32>, mut matrix: DisjointSlice<f32>,
+        streams: &[u128], weights: &[u128], mut parts: DisjointSlice<f32, Grid>, rows: u32, arrived: &[DeviceAtomicU32],
+        scales: &[f32], factors: &[f32], offsets: &[f32], mut before: DisjointSlice<f32, Grid>,
+        mut after: DisjointSlice<f32, Grid>, mut matrix: DisjointSlice<f32, Grid>,
     ) {
         /// Eight steps of eight rows, and three terms of eight steps of eight columns, 64 values each. The eight words
         /// of a row are turned by its number.
@@ -602,7 +601,7 @@ mod terms {
         static mut SUMS: SharedArray<[f32; 2], 64> = SharedArray::UNINIT;
         let _ = launch;
         let rows = rows as usize;
-        let (eight, part) = (thread::blockIdx_x() as usize, thread::blockIdx_z() as usize);
+        let (eight, part) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
         if eight >= 3 || part >= 40 {
             return;
         }
@@ -704,7 +703,7 @@ in_40!(
         flags: u32, mut told: DisjointSlice<u64>
     ),
     |thread, tile, lane, eight, sums| {
-        let place = thread::blockIdx_z() as usize;
+        let place = thread::blockIdx_y() as usize;
         // Four, four and two parts are a group's, or two, four and four.
         let (group, start, parts_of_group) = match (rank % 2, place) {
             (0, 0..4) => (0, 0, 4),
@@ -763,7 +762,7 @@ in_40!(
 );
 
 #[cuda_module]
-mod shares {
+pub mod shares {
     use super::*;
 
     /// `rt_mhc_shard_dmr_rx_sinkhorn_kernel` (include/ds41_mhc_sharded.cuh:317): takes what `project_share` sent on

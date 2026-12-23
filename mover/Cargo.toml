@@ -24,4 +24,5 @@ ds41-common = { path = "../kernels/common" }
 ds41-core = { path = "../kernels/core" }
 ds41-moe = { path = "../kernels/moe" }
 ds41-pending = { path = "../kernels/pending" }
+ds41-streams = { path = "../kernels/streams" }
 libc = "0.2"

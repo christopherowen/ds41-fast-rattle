@@ -19,7 +19,7 @@ struct Pick {
 }
 
 #[cuda_module]
-mod step {
+pub mod step {
     use super::*;
 
     /// `ds41_mhc_sinkhorn20_kernel` (kernels/ds41_mhc_norm.cu:16): turns a row's 4 x 4 logits into a matrix by a

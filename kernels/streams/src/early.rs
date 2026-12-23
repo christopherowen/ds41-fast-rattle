@@ -2,13 +2,13 @@
 //!
 //! The paths and lines are those of ds41-fast.
 
-use crate::ring::prefetch;
+use ds41_ring::state::prefetch;
 use cuda_core::DeviceCopy;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32, SystemAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, cuda_module, debug, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::put;
+use ds41_common::{Grid, put};
 
 /// The rows of the draft's window that a step may have staged, the entries of a ring, and the words of an entry.
 const STAGED: usize = 64;
@@ -27,7 +27,7 @@ pub struct Accepted {
 }
 
 #[cuda_module]
-mod commit_staged {
+pub mod commit_staged {
     use super::*;
 
     /// `rt_dspark_commit_staged_kernel` (src/runtime/37_early_work.cuh:10): copies the accepted rows of the draft's
@@ -36,8 +36,8 @@ mod commit_staged {
     #[launch_bounds(128)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (staged.len() == 24576))]
     pub fn commit_staged(
-        rows: Accepted, staged: &[u64], mut first: DisjointSlice<u64>, mut second: DisjointSlice<u64>,
-        mut third: DisjointSlice<u64>,
+        rows: Accepted, staged: &[u64], mut first: DisjointSlice<u64, Grid>, mut second: DisjointSlice<u64, Grid>,
+        mut third: DisjointSlice<u64, Grid>,
     ) {
         let _ = launch;
         let (i, layer) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
@@ -73,7 +73,7 @@ pub struct Heads {
 }
 
 #[cuda_module]
-mod prefetch_early {
+pub mod prefetch_early {
     use super::*;
 
     /// `rt_early_l2_prefetch_kernel` (src/runtime/37_early_work.cuh:32): asks the L2 cache for the heads of the rows of
@@ -132,7 +132,7 @@ mod prefetch_early {
 }
 
 #[cuda_module]
-mod stamp {
+pub mod stamp {
     use super::*;
 
     /// `stamp_kernel` (include/ds41_decode_stage_telemetry.hpp:11): notes the time in nanoseconds.

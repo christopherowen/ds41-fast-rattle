@@ -7,15 +7,15 @@
 //! The paths and lines are those of ds41-fast's include/ds41_decode_fused.cuh.
 
 use crate::shared::score_one_far_ahead;
-use crate::span::Sink;
-use crate::tools::{either, load_cg, place, start_next_kernel};
+use ds41_ring::span::Sink;
+use crate::tools::{either, kernels, load_cg, place, start_next_kernel, wait_if_early};
 use crate::wire::last_of;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32, DeviceAtomicU32, SystemAtomicU32};
 use cuda_device::{
-    DisjointSlice, SharedArray, cuda_module, device, fence, kernel, launch_bounds, launch_contract, thread,
-    warp,
+    DisjointSlice, SharedArray, cuda_module, device, fence, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread, warp,
 };
-use ds41_common::{put, wait_for_the_kernel_before};
+use ds41_common::{Grid, put};
 
 /// The experts that a row chooses from, and how many it takes.
 const EXPERTS: usize = 384;
@@ -280,12 +280,13 @@ unsafe fn list(it: Shared, to: Lists, m: usize, words: usize, thread: usize, thr
 /// to `most` rows, a warp for a row, puts them in the order of their ids with weights that add up to 1.5, and lists the
 /// pairs. It loads the bias before it waits for the kernel before it.
 macro_rules! pick_and_list {
-    ($name:ident, $threads:tt, $most:tt, $words:tt) => {
+    ([$($how:tt)*] $early:literal, $name:ident, $threads:tt, $most:tt, $words:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             /// `rt_router_topk6_csr_pdl_p15i_kernel` (:2834).
+            $($how)*
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads)]
             #[launch_contract(domain = 1, coordinates = u32, block = ($threads, 1, 1), requires = (
@@ -297,8 +298,9 @@ macro_rules! pick_and_list {
                 mut weights: DisjointSlice<f32>, mut active: DisjointSlice<u32>, mut starts: DisjointSlice<u32>,
                 mut rows: DisjointSlice<u32>, mut listed: DisjointSlice<f32>, mut places: DisjointSlice<u32>,
                 mut slots: DisjointSlice<u8>, mut actives: DisjointSlice<u32>, mut work: DisjointSlice<u32>, m: u32,
-                mut tap: DisjointSlice<u16>, bad: &[SystemAtomicU32], early: u32,
+                mut tap: DisjointSlice<u16>, bad: &[SystemAtomicU32],
             ) {
+                const EARLY: bool = $early;
                 static mut MASKS: SharedArray<BlockAtomicU32, { $words * EXPERTS }> = SharedArray::UNINIT;
                 static mut FIRST: SharedArray<u32, EXPERTS> = SharedArray::UNINIT;
                 static mut IDS: SharedArray<u16, { $most * PICKS }> = SharedArray::UNINIT;
@@ -334,7 +336,7 @@ macro_rules! pick_and_list {
                     }
                 }
                 thread::sync_threads();
-                wait_for_the_kernel_before();
+                wait_if_early(EARLY);
                 let (ids, weights, tap) = (Sink::of(&mut ids), Sink::of(&mut weights), Sink::of(&mut tap));
                 let mut row = thread / 32;
                 while row < m {
@@ -384,96 +386,106 @@ macro_rules! pick_and_list {
                     actives: Sink::of(&mut actives),
                 };
                 unsafe { list(shared, lists, m, $words, thread, $threads) };
-                start_next_kernel(early);
+                start_next_kernel(EARLY);
             }
         }
     };
 }
-pick_and_list!(pick_and_list_16, 256, 16, 1);
-pick_and_list!(pick_and_list_64, 512, 64, 2);
-pick_and_list!(pick_and_list_128, 512, 128, 4);
-pick_and_list!(pick_and_list_192, 512, 192, 6);
+kernels!(pick_and_list: pick_and_list_16 / pick_and_list_16_early, 256, 16, 1);
+kernels!(pick_and_list: pick_and_list_64 / pick_and_list_64_early, 512, 64, 2);
+kernels!(pick_and_list: pick_and_list_128, 512, 128, 4);
+kernels!(pick_and_list: pick_and_list_192, 512, 192, 6);
 
-#[cuda_module]
-mod route_row {
-    use super::*;
+/// Scores one row and routes it.
+macro_rules! route_row {
+    ([$($how:tt)*] $early:literal, $name:ident) => {
+        #[cuda_module]
+        pub mod $name {
+            use super::*;
 
-    /// `rt_router_rides_96cta_fused_kernel<1, true, *>` (:6130): the scores of one row, four experts in a block. The
-    /// last block then picks six and lists the pairs. Each has an expert of its own, so that the row's pairs in the
-    /// order of the ids are the lists already. `work[26]` counts the blocks.
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(128, 8)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-        8 * x.len() == k, scores.len() == 384, work.len() == 27,
-    ))]
-    pub fn route_row(
-        x: &[u128], w: &[u128], bias: &[f32], bias_bf16: &[u16], mut scores: DisjointSlice<f32>,
-        mut ids: DisjointSlice<u32>, mut weights: DisjointSlice<f32>, mut active: DisjointSlice<u32>,
-        mut starts: DisjointSlice<u32>, mut rows: DisjointSlice<u32>, mut listed: DisjointSlice<f32>,
-        mut places: DisjointSlice<u32>, mut slots: DisjointSlice<u8>, mut actives: DisjointSlice<u32>,
-        work: &[DeviceAtomicU32], k: u32, bad: &[SystemAtomicU32], early: u32,
-    ) {
-        static mut LAST: SharedArray<u32, 1> = SharedArray::UNINIT;
-        let _ = launch;
-        let (lane, warp) = (thread::threadIdx_x() as usize, thread::threadIdx_y() as usize);
-        let expert = thread::blockIdx_x() as usize * 4 + warp;
-        let eights = k as usize / 8;
-        let there = expert < EXPERTS;
-        score_one_far_ahead(x, w, expert * eights, there, &mut scores, EXPERTS, expert, lane, 1, eights);
-        fence::threadfence();
-        thread::sync_threads();
-        if warp == 0 && lane == 0 {
-            let last = last_of(&work[26], thread::gridDim_x());
-            if last {
-                work[0].store(0, Relaxed);
-                work[1].store(0, Relaxed);
-            }
-            unsafe { LAST[0] = last as u32 };
-        }
-        thread::sync_threads();
-        if unsafe { LAST[0] } == 0 {
-            return;
-        }
-        if warp == 0 {
-            let mut sums = [0.0f32; 12];
-            #[unroll]
-            for t in 0..12usize {
-                let at = t * 32 + lane;
-                sums[t] = unsafe { load_cg(place!(scores, at)) } + either(bias, bias_bf16, at);
-            }
-            let id = pick(sums, lane);
-            let found = lane < PICKS && id < EXPERTS as u32;
-            let score = if found { unsafe { load_cg(place!(scores, id as usize)) } } else { 0.0 };
-            let mut sum = 1e-20f64;
-            #[unroll]
-            for k in 0..PICKS {
-                sum += warp::shuffle_f32(score, k as u32) as f64;
-            }
-            if lane < PICKS {
-                let (id, none) = repaired(id, sum, lane, 0, bad);
-                let mut place = 0;
-                #[unroll]
-                for k in 0..PICKS {
-                    place += (warp::shuffle_sync(PICKING, id, k as u32) < id) as usize;
+            /// `rt_router_rides_96cta_fused_kernel<1, true, *>` (:6130): the scores of one row, four experts in a
+            /// block. The last block then picks six and lists the pairs. Each has an expert of its own, so that the
+            /// row's pairs in the order of the ids are the lists already. `work[26]` counts the blocks.
+            $($how)*
+            #[kernel(launch_context = launch)]
+            #[launch_bounds(128, 8)]
+            #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
+                8 * x.len() == k, scores.len() == 384, work.len() == 27,
+            ))]
+            pub fn $name(
+                x: &[u128], w: &[u128], bias: &[f32], bias_bf16: &[u16], mut scores: DisjointSlice<f32, Grid>,
+                mut ids: DisjointSlice<u32, Grid>, mut weights: DisjointSlice<f32, Grid>,
+                mut active: DisjointSlice<u32, Grid>, mut starts: DisjointSlice<u32, Grid>,
+                mut rows: DisjointSlice<u32, Grid>, mut listed: DisjointSlice<f32, Grid>,
+                mut places: DisjointSlice<u32, Grid>, mut slots: DisjointSlice<u8, Grid>,
+                mut actives: DisjointSlice<u32, Grid>, work: &[DeviceAtomicU32], k: u32, bad: &[SystemAtomicU32],
+            ) {
+                const EARLY: bool = $early;
+                static mut LAST: SharedArray<u32, 1> = SharedArray::UNINIT;
+                let _ = launch;
+                let (lane, warp) = (thread::threadIdx_x() as usize, thread::threadIdx_y() as usize);
+                let expert = thread::blockIdx_x() as usize * 4 + warp;
+                let eights = k as usize / 8;
+                let there = expert < EXPERTS;
+                let to = Sink::of(&mut scores);
+                score_one_far_ahead(x, w, expert * eights, there, to, EXPERTS, expert, lane, 1, eights, EARLY);
+                fence::threadfence();
+                thread::sync_threads();
+                if warp == 0 && lane == 0 {
+                    let last = last_of(&work[26], thread::gridDim_x());
+                    if last {
+                        work[0].store(0, Relaxed);
+                        work[1].store(0, Relaxed);
+                    }
+                    unsafe { LAST[0] = last as u32 };
                 }
-                let weight = if none { 0.0 } else { (score as f64 / sum * 1.5) as f32 };
-                put!(ids, place, id);
-                put!(weights, place, weight);
-                put!(active, place, id);
-                put!(starts, place, place as u32);
-                put!(rows, place, 0);
-                put!(listed, place, weight);
-                put!(places, place, place as u32);
-                if slots.len() > 0 {
-                    put!(slots, place, place as u8);
+                thread::sync_threads();
+                if unsafe { LAST[0] } == 0 {
+                    return;
                 }
-            }
-            if lane == 0 {
-                put!(starts, PICKS, PICKS as u32);
-                put!(actives, 0, PICKS as u32);
+                if warp == 0 {
+                    let mut sums = [0.0f32; 12];
+                    #[unroll]
+                    for t in 0..12usize {
+                        let at = t * 32 + lane;
+                        sums[t] = unsafe { load_cg(place!(scores, at)) } + either(bias, bias_bf16, at);
+                    }
+                    let id = pick(sums, lane);
+                    let found = lane < PICKS && id < EXPERTS as u32;
+                    let score = if found { unsafe { load_cg(place!(scores, id as usize)) } } else { 0.0 };
+                    let mut sum = 1e-20f64;
+                    #[unroll]
+                    for k in 0..PICKS {
+                        sum += warp::shuffle_f32(score, k as u32) as f64;
+                    }
+                    if lane < PICKS {
+                        let (id, none) = repaired(id, sum, lane, 0, bad);
+                        let mut place = 0;
+                        #[unroll]
+                        for k in 0..PICKS {
+                            place += (warp::shuffle_sync(PICKING, id, k as u32) < id) as usize;
+                        }
+                        let weight = if none { 0.0 } else { (score as f64 / sum * 1.5) as f32 };
+                        put!(ids, place, id);
+                        put!(weights, place, weight);
+                        put!(active, place, id);
+                        put!(starts, place, place as u32);
+                        put!(rows, place, 0);
+                        put!(listed, place, weight);
+                        put!(places, place, place as u32);
+                        if slots.len() > 0 {
+                            put!(slots, place, place as u8);
+                        }
+                    }
+                    if lane == 0 {
+                        put!(starts, PICKS, PICKS as u32);
+                        put!(actives, 0, PICKS as u32);
+                    }
+                }
+                thread::sync_threads();
+                start_next_kernel(EARLY);
             }
         }
-        thread::sync_threads();
-        start_next_kernel(early);
-    }
+    };
 }
+kernels!(route_row: route_row / route_row_early);
