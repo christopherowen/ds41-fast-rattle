@@ -1,13 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌<◌
 use Rattle.serve_run.crate.given as given
 from Rattle.serve_run.specs use UsesOnlyStreams
-from native.List use get_or, length
-from std.List use []
-
-abbrev pub each_some {𝓁} : given.each_some-given {𝓁, _}
-each_some = record { loop-at = λ now. (at : ℕ) → at < now.at → 0 < length (get_or now.lists.now at []); }
 
 abbrev pub read_message {𝓁} : given.read_message-given {𝓁, _}
 read_message = record { loop-words = λ now. UsesOnlyStreams now.io.now; loop-at = λ now. UsesOnlyStreams now.io.now; }

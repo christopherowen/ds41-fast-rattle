@@ -1,0 +1,83 @@
+-- One slot's part of `Fits`, and what leaves it alone.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Slots ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs use Fits_slot, Numbered, Of_slot, Placed, has_job, is_kept, is_used, nobody
+from Rattle.begin.specs.Mover use Check, Place, World
+from Rattle.begin.types use Past, Pasts
+from Rattle.resume.specs use Knows
+from Rattle.resume.types use Engine as Rules
+from Rattle.serve.specs use held_by, job_of, text_of
+from Rattle.serve.types use Engine, Job
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_or, length, take
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, []
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What an engine has of a slot is not more than before, and otherwise the same.
+pub record No_more (slot : ℕ) (before after : Engine) : Type 0 where
+  pub used : is_used slot after ≡ true → is_used slot before ≡ true
+  pub text : is_used slot after ≡ true → text_of slot after ≡ text_of slot before
+  pub held : is_used slot after ≡ true → held_by slot after ≡ held_by slot before
+  pub job : (job : Job) → job_of slot after ≡ Some job → job_of slot before ≡ Some job
+
+pub record Same_world (slot : ℕ) (world world' : World) : Type 0 where
+  pub checks : world'.checks slot ≡ world.checks slot
+  pub salts : world'.salts slot ≡ world.salts slot
+  pub runs : world'.runs slot ≡ world.runs slot
+  pub places : world'.places slot ≡ world.places slot
+
+pub still : {slot : ℕ} {engine : Engine} → No_more slot engine engine
+still = record { used = λ is. is; text = λ _. refl; held = λ _. refl; job = λ _ is. is }
+
+pub same-world : {slot : ℕ} {world : World} → Same_world slot world world
+same-world = record { checks = refl; salts = refl; runs = refl; places = refl }
+
+pub fits-kept : {rules : Rules} {slot : ℕ} {past : Past} {before after : Engine} {world world' : World}
+    → Fits_slot rules slot past before world → No_more slot before after → Same_world slot world world'
+    → (is_kept slot after ≡ true → world'.opens slot ≡ false)
+    → (is_kept slot after ≡ true → job_of slot after ≡ None)
+    → Fits_slot rules slot past after world'
+fits-kept {rules} {slot} {past} {before} {after} {world} {world'} fits less same closed ended = record {
+  number = subst (Numbered past.kept) (sym same.checks) fits.number;
+  used = λ is.
+    let old = fits.used (less.used is) in
+    let held = less.held is in
+    let text = less.text is in
+    record {
+      salt = same.salts ∙ old.salt;
+      knows = subst (Knows rules past.known) (sym same.runs) old.knows;
+      known = omega only (old.known, held);
+      kept = omega only (old.kept, held);
+      check = λ check there.
+        let (tokens, salt) = old.check check (sym same.checks ∙ there) in
+        (tokens ∙ ap (take past.kept) (sym text), salt);
+      place = λ job is_job.
+        let (placed, reads, until) = old.place job (less.job job is_job) in
+        (subst (λ n. Placed past n job.prompt (text_of slot after) (world'.places slot)) (sym held)
+          (subst (λ those. Placed past (held_by slot before) job.prompt those (world'.places slot)) (sym text)
+            (subst (Placed past (held_by slot before) job.prompt (text_of slot before)) (sym same.places) placed)),
+          subst (λ n. past.reads ≡ cond (ltb n job.prompt) job.prompt 0) (sym held) reads,
+          subst (λ n. (past.until ≡ 0) ⊎ ((n < past.until) × (past.until ≤ job.prompt))) (sym held) until);
+    };
+  closed = closed;
+  ended = ended;
+}
+
+-- What nobody uses needs no more than that no checkpoint is there.
+pub fits-nobody : {rules : Rules} {slot : ℕ} {engine : Engine} {world : World} → is_used slot engine ≡ false
+    → world.checks slot ≡ None → Fits_slot rules slot nobody engine world
+fits-nobody {rules} {slot} {engine} {world} unused none = record {
+  number = subst (Numbered 0) (sym none) refl;
+  used = λ is. absurd (cc only (is, unused));
+  closed = λ is. absurd (on (has_job (job_of slot engine)) (is_kept slot engine) is unused);
+  ended = λ is. absurd (on (has_job (job_of slot engine)) (is_kept slot engine) is unused);
+}
+  where
+    on : (job kept : Bool) → kept ≡ true → job || kept ≡ false → ⊥
+    on true _ _ never = grind only never
+    on false _ is none = cc only (is, none)

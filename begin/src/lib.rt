@@ -1,0 +1,802 @@
+//! What a prompt begins with. This holds what the engine remembers of each slot beside its text and its pages: its
+//! checkpoint, what is known of the kernels that computed its entries, and its salt. From that it lists what a prompt
+//! can begin with, the best first, and says which orders for the mover follow.
+//!
+//! A port of what `ds41_engine_submit_internal` in `src/engine/14_c_api.cuh` does before a request has its slot, with
+//! `ParkedSlotPrefixManager::find_longest_match`, and of when `finish_request_tp4_locked` and the step loop make
+//! checkpoints. `resume` proves that a prompt which goes on so has the entries of one that reuses nothing. `serve`
+//! holds the texts and the pages. Here the rest of a slot's state is right: `specs::Mover` is what the mover has of it,
+//! and `specs::Fits` says that all of it is as this remembers it.
+
+#![targets("x86_64-linux")]
+
+pub mod parked;
+
+ghost {
+    from Rattle.begin.specs use
+        Begins, Begins_well, Best_of, Closed, Fits, Goes_by, Is_clean, Lets_go, Lists, Offers_checkpoint, Runs_enough,
+        Sound, Swept, Unused, adopts, all_starts, all_widened, begun, donor_of, donors_of, first_orders, firsts_of,
+        forget, from_checkpoint, from_pages, from_running, goes_on_from, has_all, has_job, hold_for, least_of,
+        left_over, lender, max_of, offered, orders_after, past_after, past_at, plan_of, saves_more, start_of, stays,
+        still_full, way_at, way_end, whole_for, widened
+};
+ghost { from Rattle.begin.specs.Mover use Obeys, Passes, Place, Takes, World, after };
+ghost { from Rattle.admit.specs.Memory use is_parked };
+ghost { from Rattle.serve.specs use IsPart, Passed, Planned, Restarted, Submitted, job_of, text_of };
+ghost { from Rattle.orders.types use Order };
+ghost { from Rattle.resume.specs use Reuses };
+ghost { from Rattle.resume.types use Later, Now };
+ghost { from native.List use drop, get_elem?, get_or, length, take };
+ghost { from std.List use [] };
+
+use admit::{Admitted, Start};
+use orders::Order;
+use parked::{best_checkpoint, best_replay, Offer};
+use resume::donor::{choose, Choice, Donor, Entries, Parked};
+use resume::{known_after, known_of_first, shortened, Engine as Rules, Piece, Plan};
+use serve::{Engine, Part};
+use std::vec::Vec;
+use turn::Hold;
+
+/// A shorter start isn't worth a checkpoint of its own: `min_prefix_tokens_`.
+pub const LEAST: u32 = 256;
+/// A request that still runs makes a checkpoint only of a prompt with so many tokens.
+pub const LEAST_RUNNING: u32 = 512;
+
+/// What is remembered of a slot.
+#[derive(Clone, Copy)]
+pub struct Past {
+    /// Only requests with the same one may use its pages.
+    pub salt: u64,
+    /// A full chunk's kernels computed the entries of its first `known` tokens: `Provenance`.
+    pub known: u32,
+    /// The length of its checkpoint, or 0 if it has none. The checkpoint's number is the slot's.
+    pub kept: u32,
+    /// Where its next chunk begins, if that runs rows again that the slot has pages of. Else it is 0.
+    pub again: u32,
+    /// Where its next chunk ends at the latest, or 0 if it is a whole one.
+    pub until: u32,
+    /// Whether that chunk has to run a full one's kernels although it is small.
+    pub as_full: bool,
+    /// How long its prompt is, while that is read. Then it is 0.
+    pub reads: u32,
+    /// Nothing of it runs before another slot has computed what they have in common.
+    pub waits: bool,
+}
+
+#[derive(Drop)]
+pub struct Pasts {
+    /// What all ranks have in common.
+    pub rules: Rules,
+    /// One for each slot.
+    pub slots: Vec<Past>,
+    ghost chunk: { (0 < rules.chunk) × (rules.chunk < 2 ^ 31) },
+}
+
+/// Something that a prompt can begin with. If there is nothing, it starts with an empty slot.
+#[derive(Clone, Copy)]
+pub enum Way {
+    /// It waits until the request `donor` in this slot has pages of `kept` tokens. Then it begins again.
+    Wait { slot: u32, donor: u64, kept: u32 },
+    /// It gets the pages of the first `kept` tokens. It runs the rows from `from` on, which gives it its state, and
+    /// writes only what comes after `kept`. So its next chunk adds `first` tokens.
+    Replay { slot: u32, from: u32, kept: u32, first: u32 },
+    /// It gets the pages of so many tokens and a copy of the checkpoint, and goes on there.
+    Share { slot: u32, tokens: u32, first: u32, as_full: bool },
+    /// The same, but it takes the parked slot itself.
+    Adopt { slot: u32, tokens: u32, first: u32, as_full: bool },
+}
+
+/// What follows once a request has its slot.
+#[derive(Drop)]
+pub struct Begun {
+    pub orders: Vec<Order>,
+    /// For whom it waits.
+    pub hold: Option<Hold>,
+}
+
+/// A checkpoint of a whole prompt.
+#[derive(Drop)]
+pub struct Whole {
+    pub slot: u32,
+    pub orders: Vec<Order>,
+}
+
+/// What is remembered of a slot that nobody has.
+#[total]
+fn nobody() -> Past
+    ensures { result ≡ specs.nobody }
+{
+    Past { salt: 0, known: 0, kept: 0, again: 0, until: 0, as_full: false, reads: 0, waits: false }
+}
+
+/// What `serve` has to be asked for.
+#[total]
+pub fn start_of(way: &Way) -> Start
+    ensures { result ≡ start_of way.now }
+{
+    match way {
+        Way::Wait { .. } => Start::Cold,
+        Way::Replay { slot, from: _, kept, first: _ } => Start::Child { donor: *slot, tokens: *kept, renews: false },
+        Way::Share { slot, tokens, .. } => Start::Child { donor: *slot, tokens: *tokens, renews: true },
+        Way::Adopt { slot, tokens, .. } => Start::Adopt { slot: *slot, tokens: *tokens },
+    }
+}
+
+/// The choices for `Engine::submit` or `Engine::restart`, in the same order.
+#[total]
+pub fn starts(ways: &[Way]) -> Vec<Start>
+    ensures { result ≡ all_starts ways.now }
+{
+    let mut all = Vec::new();
+    let mut at = 0;
+    while at < ways.len() {
+        all.push(start_of(&ways[at]));
+        at += 1;
+    }
+    all
+}
+
+/// A plan as `serve` needs it: at least one page of the first chunk has to be new, since a pass without a token of its
+/// own doesn't exist there. The chunk ends where the plan says.
+#[total]
+fn replay(slot: u32, plan: &Plan) -> Option<Way>
+    requires fits { plan.now.start + plan.now.first < 2 ^ 32 }
+    ensures is { result ≡ specs.replay slot plan.now }
+    ensures exact {
+        (prompt : _) → Reuses plan.now.kept prompt plan.now → plan.now.start + 2540 ≤ plan.now.kept
+        → plan.now.start + 5100 ≤ prompt → Runs_enough prompt result
+    }
+{
+    match shortened(plan) {
+        Some(it) => Some(Way::Replay { slot, from: it.start, kept: it.kept, first: it.start + it.first - it.kept }),
+        None => None,
+    }
+}
+
+#[total]
+fn number(all: &[u32], slot: u32) -> u32
+    ensures { result ≡ get_or all.now slot 0 }
+{
+    if (slot as usize) < all.len() { all[slot as usize] } else { 0 }
+}
+
+/// Moves `from` tokens of a text into a new list, up to `to`.
+#[total]
+fn tokens(text: &[u32], from: u32, to: u32) -> Vec<u32>
+    ensures { result ≡ take (to - from) (drop from text.now) }
+{
+    let (mut some, mut at) = (Vec::new(), from as usize);
+    while at < to as usize && at < text.len() {
+        some.push(text[at]);
+        at += 1;
+    }
+    some
+}
+
+#[total]
+fn less(a: u32, b: u32) -> u32
+    ensures { result ≡ a - b }
+{
+    if a > b { a - b } else { 0 }
+}
+
+impl Pasts {
+    /// Before any request, for as many slots as the engine has.
+    #[total]
+    pub fn new(rules: Rules, count: u32) -> Pasts
+        requires chunk { (0 < rules.chunk) × (rules.chunk < 2 ^ 31) }
+        ensures new {
+            (result.rules ≡ rules) × (length result.slots ≡ count) × ((slot : ℕ) → past_at slot result ≡ specs.nobody)
+        }
+        ensures right {
+            (engine : _) (world : World) → engine.memory.count ≡ count → Unused engine world → Fits result engine world
+        }
+    {
+        let mut slots = Vec::new();
+        let mut left = count;
+        while left > 0 {
+            slots.push(nobody());
+            left -= 1;
+        }
+        Pasts { rules, slots }
+    }
+
+    #[total]
+    pub fn past(&self, slot: u32) -> Past
+        ensures { result ≡ past_at slot self.now }
+    {
+        if (slot as usize) < self.slots.len() { self.slots[slot as usize] } else { nobody() }
+    }
+
+    /// The parked slot whose checkpoint has the whole prompt, and what the mover has to do first. Then the first token
+    /// comes from `Choose` for this slot and the prompt's last position, and not from a pass. If that token doesn't end
+    /// the request, `ways` says what it begins with. The original lets it have a slot first.
+    #[total]
+    pub fn whole(&self, engine: &Engine, prompt: &[u32], salt: u64, limits: &[u32]) -> Option<Whole>
+        requires fits { (0 < length prompt.now) × (length prompt.now < 2 ^ 31) }
+        ensures best {
+            (best : _)
+            × Best_of
+              (Offers_checkpoint self.now engine.now prompt.now salt limits.now (max_of 256 (length prompt.now))
+                (length prompt.now))
+              engine.now.memory.parked (length engine.now.memory.parked) best
+            × (result ≡ whole_for (length prompt.now) best)
+        }
+        ensures right {
+            (it : _) → result ≡ Some it
+            → (world : World) → Fits self.now engine.now world → Is_clean self.now engine.now
+            → Obeys it.orders world × Fits self.now engine.now (after it.orders world)
+                × ((after it.orders world).places it.slot ≡ Place.Has prompt.now)
+        }
+    {
+        let count = prompt.len() as u32;
+        let least = if count > LEAST { count } else { LEAST };
+        let best = best_checkpoint(self, engine, prompt, salt, limits, least, count)?;
+        let mut orders = Vec::new();
+        orders.push(Order::Restore { slot: best.slot, length: count, number: best.slot });
+        Some(Whole { slot: best.slot, orders })
+    }
+
+    /// What a request can begin with, the best first. `text` is its prompt, and then the tokens that it has already.
+    /// `limits` says for each slot how many of its tokens may be used at most, where a number that isn't there counts
+    /// as 0. So a prompt with images uses nothing after the first one that differs. And it mustn't go on from a
+    /// checkpoint with 1024 rows or fewer, since the mover runs these with other kernels then. The caller leaves such
+    /// choices out: what is said of each choice doesn't depend on the others.
+    #[total]
+    pub fn ways(&self, engine: &Engine, text: &[u32], prompt: u32, salt: u64, limits: &[u32]) -> Vec<Way>
+        requires some { (0 < prompt) × (prompt ≤ length text.now) }
+        requires fits { (length text.now < 2 ^ 31) × (engine.now.memory.capacity < 2 ^ 31) }
+        ensures lists { Lists self.now engine.now prompt text.now salt limits.now result }
+        ensures sound {
+            (world : World) → Fits self.now engine.now world → Is_clean self.now engine.now
+            → (at : ℕ) (way : _) → get_elem? result at ≡ Some way
+            → Sound self.now engine.now prompt text.now salt limits.now way
+        }
+        ensures ends { (at : ℕ) (way : _) → get_elem? result at ≡ Some way → way_end way < 2 ^ 32 }
+    {
+        let asked = text.split_at(prompt as usize).0;
+        let most = if (prompt as usize) < text.len() { prompt } else { prompt - 1 };
+        let checkpoint = best_checkpoint(self, engine, asked, salt, limits, LEAST, most);
+        if has_all(&checkpoint, prompt) {
+            return from_checkpoint(&checkpoint);
+        }
+        let pages = best_replay(self, engine, asked, salt, limits);
+        let donors = self.donors(engine, salt, limits);
+        let choice = choose(&self.rules, asked, &offered(&pages, &checkpoint), donors.as_slice());
+        let mut all = Vec::new();
+        if let Some(way) = from_running(engine, &choice) {
+            all.push(way);
+        }
+        if let Some(way) = from_pages(&pages, &checkpoint) {
+            all.push(way);
+        }
+        all.extend_from_copies(from_checkpoint(&checkpoint).as_slice());
+        all
+    }
+
+    /// The slots that run, as `resume` has to know them.
+    #[total]
+    fn donors(&self, engine: &Engine, salt: u64, limits: &[u32]) -> Vec<Donor>
+        ensures is { result ≡ donors_of self.now engine.now salt limits.now engine.now.memory.active }
+        // A prompt is not longer than what the engine has pages for.
+        ensures short {
+            (at : ℕ) (donor : _) → get_elem? result at ≡ Some donor → length donor.tokens ≤ engine.now.memory.capacity
+        }
+    {
+        let active = engine.memory().active();
+        let (mut all, mut at) = (Vec::new(), 0);
+        while at < active.len() {
+            all.push(self.donor(engine, salt, limits, active[at].slot));
+            at += 1;
+        }
+        all
+    }
+
+    #[total]
+    fn donor(&self, engine: &Engine, salt: u64, limits: &[u32], slot: u32) -> Donor
+        requires { slot < engine.now.memory.count }
+        ensures { result ≡ donor_of self.now engine.now salt limits.now slot }
+    {
+        let Some(job) = engine.job(slot) else {
+            return Donor {
+                tokens: Vec::new(), most: 0, done: 0, next: 0, next_as_full: false, entries: Entries::Ready(0),
+                same_class: 0,
+            };
+        };
+        let past = self.past(slot);
+        let held = engine.held(slot);
+        let lends = !past.waits && past.salt == salt;
+        let done = if past.again == 0 { held } else { past.again };
+        Donor {
+            tokens: tokens(engine.text(slot), 0, job.prompt),
+            most: if lends { number(limits, slot) } else { 0 },
+            done,
+            next: less(past.until, done),
+            next_as_full: past.as_full,
+            entries: if past.again == 0 { Entries::Ready(held) } else { Entries::Taken(held) },
+            same_class: past.known,
+        }
+    }
+
+    /// Takes what a request got from `Engine::submit` or `Engine::restart`, for the choices `starts(ways)`. The orders
+    /// are for the time before its first pass, and before any other one that begins after it.
+    #[total]
+    pub fn begins(&mut self, engine: &Engine, got: &Admitted, ways: &[Way], salt: u64) -> Begun
+        requires size { length self.old.slots ≡ engine.now.memory.count }
+        requires there { (job : _) × (job_of got.now.slot engine.now ≡ Some job) }
+        requires ends { (at : ℕ) (way : _) → get_elem? ways.now at ≡ Some way → way_end way < 2 ^ 32 }
+        ensures begins {
+            (job : _) → job_of got.now.slot engine.now ≡ Some job
+            → Begins self.old self.new engine.now got.now.slot (way_at ways.now got.now.choice) salt job result.orders
+                × (result.hold ≡ hold_for (way_at ways.now got.now.choice) job.id)
+        }
+        ensures right {
+            (before : _) (world : World) (job : _) (text limits : _) → Fits self.old before world → job.prompt ≤ 1048576
+            → ((at : ℕ) (way : _) → get_elem? ways.now at ≡ Some way
+              → Sound self.old before job.prompt text salt limits way)
+            → Submitted job text (all_starts ways.now) got.now before engine.now
+            → Begins_well self.new engine.now got.now ways.now salt result world
+        }
+        ensures again {
+            (before : _) (world : World) (slot : _) (job : _) (limits : _) → Fits self.old before world
+            → job.prompt ≤ 1048576
+            → job_of slot before ≡ Some job → (past_at slot self.old).waits ≡ true
+            → ((at : ℕ) (way : _) → get_elem? ways.now at ≡ Some way
+              → Sound self.old before job.prompt (text_of slot before) salt limits way)
+            → Restarted slot (all_starts ways.now) got.now before engine.now
+            → Begins_well self.new engine.now got.now ways.now salt result world
+        }
+        ensures clean { Is_clean self.new engine.now }
+    {
+        let slot = got.slot;
+        let Some(job) = engine.job(slot) else {
+            return Begun { orders: Vec::new(), hold: None };
+        };
+        let way = if (got.choice as usize) < ways.len() { Some(ways[got.choice as usize]) } else { None };
+        let (own, known) = (self.past(slot), self.past(lender(&way, slot)).known);
+        let mut orders = self.sweep(engine, if adopts(&way) { None } else { Some(slot) });
+        self.slots[slot as usize] = begun(&way, job.prompt, salt, known, &own);
+        push_first(&mut orders, &way, slot, job.prompt, engine.text(slot));
+        Begun { orders, hold: hold_for(&way, job.id) }
+    }
+
+    /// Requests were cancelled, or parked slots emptied. What nobody can use any more is forgotten.
+    #[total]
+    pub fn ended(&mut self, engine: &Engine) -> Vec<Order>
+        requires size { length self.old.slots ≡ engine.now.memory.count }
+        ensures ended {
+            (self.new.rules ≡ self.old.rules) × Swept self.old.slots engine.now None self.new.slots
+                × (result ≡ forget (left_over self.old.slots engine.now None engine.now.memory.count))
+        }
+        ensures right {
+            (before : _) (world world' : World) → Fits self.old before world → Lets_go before engine.now
+            → Closed engine.now world world'
+            → Obeys result world' × Fits self.new engine.now (after result world')
+        }
+        ensures clean { Is_clean self.new engine.now }
+    {
+        self.sweep(engine, None)
+    }
+
+    /// How many tokens the next chunk of each slot may add at most, for `Stepper::next`.
+    #[total]
+    pub fn firsts(&self, engine: &Engine) -> Vec<u32>
+        ensures { result ≡ firsts_of self.now engine.now engine.now.memory.count }
+    {
+        let (count, mut slot, mut all) = (engine.memory().count(), 0, Vec::new());
+        while slot < count {
+            all.push(less(self.past(slot).until, engine.held(slot)));
+            slot += 1;
+        }
+        all
+    }
+
+    /// Whether the next chunk of a slot has to run a full one's kernels, so in a pass without others.
+    #[total]
+    pub fn as_full(&self, slot: u32) -> bool
+        ensures { result ≡ (past_at slot self.now).as_full }
+    {
+        self.past(slot).as_full
+    }
+
+    /// The parts of a pass as the mover has to run them. If a slot has to run rows again, its part begins there.
+    #[total]
+    pub fn rows(&self, engine: &Engine, parts: &[Part]) -> Vec<Part>
+        requires inside {
+            (at : ℕ) (part : _) → get_elem? parts.now at ≡ Some part → part.slot < engine.now.memory.count
+        }
+        ensures is { result ≡ all_widened self.now engine.now parts.now }
+        ensures takes {
+            (world : World) → Fits self.now engine.now world
+            → ((at : ℕ) (part : _) → get_elem? parts.now at ≡ Some part → IsPart engine.now part)
+            → (at : ℕ) (part : _) → get_elem? result at ≡ Some part → Takes engine.now world part
+        }
+    {
+        let (mut all, mut at) = (Vec::new(), 0);
+        while at < parts.len() {
+            let part = &parts[at];
+            all.push(self.widened(engine, part));
+            at += 1;
+        }
+        all
+    }
+
+    /// The parts have run, and `engine` is what `take` gave after them. `alone` says for each part whether the mover
+    /// ran it in a pass without others. For a chunk with 1024 rows or fewer of a prompt with images say `false` too:
+    /// then nothing is learned of its entries, which other kernels wrote than those of a full chunk.
+    #[total]
+    pub fn ran(&mut self, engine: &Engine, parts: &[Part], alone: &[bool]) -> Vec<Order>
+        requires size { length self.old.slots ≡ engine.now.memory.count }
+        requires inside {
+            (at : ℕ) (part : _) → get_elem? parts.now at ≡ Some part
+            → (part.slot < engine.now.memory.count) × (part.from + length part.tokens < 2 ^ 32)
+        }
+        ensures goes_by { Goes_by self.old self.new engine.now parts.now alone.now result }
+        ensures right {
+            (before : _) (world world' : World) (keep : _) (given answers : _) → Fits self.old before world
+            → Planned before parts.now → Passed keep parts.now given answers before engine.now
+            → Passes parts.now alone.now before engine.now world world'
+            → Obeys result world' × Fits self.new engine.now (after result world')
+        }
+        ensures clean { Is_clean self.new engine.now }
+    {
+        let (mut orders, mut at) = (Vec::new(), 0);
+        while at < parts.len() {
+            let part = &parts[at];
+            let slot = part.slot;
+            let (runs, held, past) = (has_job(engine, slot), engine.held(slot), self.past(slot));
+            push_after(&mut orders, runs, held, part, &past);
+            self.slots[slot as usize] = past_after(&self.rules, runs, held, is_true(alone, at), part, &past);
+            at += 1;
+        }
+        let mut last = self.sweep(engine, None);
+        orders.append(&mut last);
+        orders
+    }
+
+    /// Forgets the slots that nobody uses, and the one that a new request has. Their checkpoints go with one order.
+    #[total]
+    fn sweep(&mut self, engine: &Engine, new: Option<u32>) -> Vec<Order>
+        requires size { length self.old.slots ≡ engine.now.memory.count }
+        ensures rules { self.new.rules ≡ self.old.rules }
+        ensures sweeps { Swept self.old.slots engine.now new self.new.slots }
+        ensures orders { result ≡ forget (left_over self.old.slots engine.now new engine.now.memory.count) }
+        ensures ended {
+            (slot : ℕ) → is_parked slot engine.now.memory.parked ≡ true
+            → (slot < engine.now.memory.count) × (job_of slot engine.now ≡ None)
+        }
+    {
+        let (count, mut slot, mut numbers) = (engine.memory().count(), 0, Vec::new());
+        while slot < count {
+            if !stays(new, slot, engine) {
+                if self.slots[slot as usize].kept > 0 {
+                    numbers.push(slot);
+                }
+                self.slots[slot as usize] = nobody();
+            }
+            slot += 1;
+        }
+        let mut orders = Vec::new();
+        if numbers.len() > 0 {
+            orders.push(Order::Forget { numbers });
+        }
+        orders
+    }
+
+    #[total]
+    fn widened(&self, engine: &Engine, part: &Part) -> Part
+        requires { part.now.slot < engine.now.memory.count }
+        ensures { result ≡ widened (past_at part.now.slot self.now) (text_of part.now.slot engine.now) part.now }
+    {
+        let again = self.past(part.slot).again;
+        let mut all = Vec::new();
+        if again != 0 {
+            all = tokens(engine.text(part.slot), again, part.from);
+        }
+        all.extend_from_copies(part.tokens.as_slice());
+        let mut drafts = Vec::new();
+        drafts.extend_from_copies(part.drafts.as_slice());
+        Part { slot: part.slot, from: if again != 0 { again } else { part.from }, tokens: all, drafts }
+    }
+}
+
+// ## The list
+
+#[total]
+fn has_all(checkpoint: &Option<Offer>, prompt: u32) -> bool
+    ensures { result ≡ has_all checkpoint.now prompt }
+{
+    match checkpoint {
+        Some(offer) => offer.kept == prompt,
+        None => false,
+    }
+}
+
+#[total]
+fn from_checkpoint(checkpoint: &Option<Offer>) -> Vec<Way>
+    ensures { result ≡ from_checkpoint checkpoint.now }
+{
+    let mut all = Vec::new();
+    if let Some(offer) = checkpoint {
+        let (slot, tokens, first, as_full) = (offer.slot, offer.kept, offer.first, offer.as_full);
+        all.push(Way::Share { slot, tokens, first, as_full });
+        all.push(Way::Adopt { slot, tokens, first, as_full });
+    }
+    all
+}
+
+#[total]
+fn saves_more(pages: &Option<Offer>, checkpoint: &Option<Offer>) -> bool
+    ensures { result ≡ saves_more pages.now checkpoint.now }
+{
+    match (pages, checkpoint) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(pages), Some(checkpoint)) => checkpoint.saves < pages.saves,
+    }
+}
+
+#[total]
+fn offered(pages: &Option<Offer>, checkpoint: &Option<Offer>) -> Parked
+    ensures { result ≡ offered pages.now checkpoint.now }
+{
+    let best = if saves_more(pages, checkpoint) { pages } else { checkpoint };
+    match best {
+        Some(offer) => Parked { tokens: offer.kept, start: offer.saves },
+        None => Parked { tokens: 0, start: 0 },
+    }
+}
+
+#[total]
+fn from_pages(pages: &Option<Offer>, checkpoint: &Option<Offer>) -> Option<Way>
+    requires fits { (offer : _) → pages.now ≡ Some offer → offer.saves + offer.first < 2 ^ 32 }
+    ensures is { result ≡ from_pages pages.now checkpoint.now }
+    ensures exact {
+        (prompt : _)
+        → ((offer : _) → pages.now ≡ Some offer
+          → Reuses offer.kept prompt (plan_of offer) × (offer.saves + 2540 ≤ offer.kept)
+            × (offer.saves + 5100 ≤ prompt))
+        → Runs_enough prompt result
+    }
+{
+    let Some(offer) = pages else {
+        return None;
+    };
+    if !saves_more(pages, checkpoint) {
+        return None;
+    }
+    replay(offer.slot, &Plan { start: offer.saves, kept: offer.kept, first: offer.first })
+}
+
+#[total]
+fn from_running(engine: &Engine, choice: &Choice) -> Option<Way>
+    requires there {
+        (offer : _) → (choice.now ≡ Now offer) ⊎ (choice.now ≡ Later offer)
+        → (offer.donor < length engine.now.memory.active) × (offer.plan.start + offer.plan.first < 2 ^ 32)
+    }
+    ensures is { result ≡ from_running engine.now choice.now }
+    ensures exact {
+        (prompt : _)
+        → ((offer : _) → choice.now ≡ Now offer
+          → Reuses offer.plan.kept prompt offer.plan × (offer.plan.start + 2540 ≤ offer.plan.kept)
+            × (offer.plan.start + 5100 ≤ prompt))
+        → Runs_enough prompt result
+    }
+{
+    match choice {
+        Choice::Neither => None,
+        Choice::Now(offer) => replay(engine.memory().active()[offer.donor].slot, &offer.plan),
+        Choice::Later(offer) => {
+            let slot = engine.memory().active()[offer.donor].slot;
+            let Some(job) = engine.job(slot) else {
+                return None;
+            };
+            let held = engine.held(slot);
+            let kept = if offer.plan.kept > held { offer.plan.kept } else { held + 1 };
+            Some(Way::Wait { slot, donor: job.id, kept })
+        }
+    }
+}
+
+// ## A new request
+
+#[total]
+fn lender(way: &Option<Way>, slot: u32) -> u32
+    ensures { result ≡ lender way.now slot }
+{
+    match way {
+        Some(Way::Replay { slot, .. }) => *slot,
+        Some(Way::Share { slot, .. }) => *slot,
+        Some(Way::Adopt { slot, .. }) => *slot,
+        _ => slot,
+    }
+}
+
+#[total]
+fn adopts(way: &Option<Way>) -> bool
+    ensures { result ≡ adopts way.now }
+{
+    match way {
+        Some(Way::Adopt { .. }) => true,
+        _ => false,
+    }
+}
+
+#[total]
+fn begun(way: &Option<Way>, prompt: u32, salt: u64, known: u32, own: &Past) -> Past
+    requires {
+        (way' : _) → way.now ≡ Some way' → way_end way' < 2 ^ 32
+    }
+    ensures { result ≡ begun way.now prompt salt known own.now }
+{
+    let cold = Past { salt, known: 0, kept: 0, again: 0, until: 0, as_full: false, reads: prompt, waits: false };
+    match way {
+        None => cold,
+        Some(Way::Wait { .. }) => Past { waits: true, ..cold },
+        Some(Way::Replay { slot: _, from, kept, first }) => {
+            Past { known: known_of_first(*kept, known), again: *from, until: *kept + *first, ..cold }
+        }
+        Some(Way::Share { slot: _, tokens, first, as_full }) => {
+            let kept = if *tokens < prompt || *tokens < LEAST_RUNNING { 0 } else { *tokens };
+            goes_on(cold, *tokens, *first, *as_full, known, kept)
+        }
+        Some(Way::Adopt { slot: _, tokens, first, as_full }) => {
+            goes_on(cold, *tokens, *first, *as_full, known, own.kept)
+        }
+    }
+}
+
+/// From a checkpoint on.
+#[total]
+fn goes_on(cold: Past, tokens: u32, first: u32, as_full: bool, known: u32, kept: u32) -> Past
+    requires { tokens + first < 2 ^ 32 }
+    ensures { result ≡ goes_on_from cold tokens first as_full known kept }
+{
+    Past {
+        known: known_of_first(tokens, known),
+        kept,
+        until: if first == 0 { 0 } else { tokens + first },
+        as_full,
+        reads: if tokens < cold.reads { cold.reads } else { 0 },
+        ..cold
+    }
+}
+
+#[total]
+fn push_first(orders: &mut Vec<Order>, way: &Option<Way>, slot: u32, prompt: u32, text: &[u32])
+    ensures { orders.new ≡ orders.old ++ first_orders way.now slot prompt text.now }
+{
+    match way {
+        Some(Way::Share { slot: donor, tokens, .. }) => {
+            orders.push(only_reset(slot));
+            orders.push(Order::Restore { slot, length: *tokens, number: *donor });
+            if *tokens >= prompt && *tokens >= LEAST_RUNNING {
+                orders.push(Order::Keep { slot, length: *tokens, number: slot });
+            }
+        }
+        Some(Way::Adopt { slot: _, tokens, .. }) => orders.push(Order::Restore { slot, length: *tokens, number: slot }),
+        Some(Way::Replay { slot: _, from, kept, first: _ }) => {
+            orders.push(only_reset(slot));
+            orders.push(Order::Replay { slot, from: *from, kept: *kept });
+            let before = less(*from, 3);
+            orders.push(Order::Ahead { slot, from: before, tokens: tokens(text, before, before + 3) });
+        }
+        _ => orders.push(only_reset(slot)),
+    }
+}
+
+#[total]
+fn only_reset(slot: u32) -> Order
+    ensures { result ≡ Order.Reset [ slot ] }
+{
+    let mut slots = Vec::new();
+    slots.push(slot);
+    Order::Reset { slots }
+}
+
+#[total]
+fn hold_for(way: &Option<Way>, request: u64) -> Option<Hold>
+    ensures { result ≡ hold_for way.now request }
+{
+    match way {
+        Some(Way::Wait { slot, donor, kept }) => Some(Hold { request, slot: *slot, donor: *donor, kept: *kept }),
+        _ => None,
+    }
+}
+
+// ## Afterwards
+
+#[total]
+fn has_job(engine: &Engine, slot: u32) -> bool
+    requires { slot < engine.now.memory.count }
+    ensures { result ≡ has_job (job_of slot engine.now) }
+{
+    match engine.job(slot) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+#[total]
+fn stays(new: Option<u32>, slot: u32, engine: &Engine) -> bool
+    requires { slot < engine.now.memory.count }
+    ensures { result ≡ stays new slot engine.now }
+{
+    let is_new = match new {
+        Some(one) => one == slot,
+        None => false,
+    };
+    (has_job(engine, slot) || engine.memory().is_parked(slot) && engine.held(slot) > 0) && !is_new
+}
+
+#[total]
+fn is_true(all: &[bool], at: usize) -> bool
+    ensures { result ≡ get_or all.now at false }
+{
+    at < all.len() && all[at]
+}
+
+/// How long a prompt has to be for a checkpoint at its end.
+#[total]
+fn least(runs: bool) -> u32
+    ensures { result ≡ least_of runs }
+{
+    if runs { LEAST_RUNNING } else { LEAST }
+}
+
+/// Whether the next chunk still belongs to the first one. The original keeps `resume_first_chunk` for that.
+#[total]
+fn still_full(held: u32, past: &Past) -> bool
+    ensures { result ≡ still_full held past.now }
+{
+    past.as_full && held < past.until
+}
+
+#[total]
+fn if_so(test: bool, value: u32) -> u32
+    ensures { result ≡ cond test value 0 }
+{
+    if test { value } else { 0 }
+}
+
+#[total]
+fn past_after(rules: &Rules, runs: bool, held: u32, alone: bool, part: &Part, past: &Past) -> Past
+    requires { part.now.from + length part.now.tokens < 2 ^ 32 }
+    ensures { result ≡ past_after rules.now runs held alone part.now past.now }
+{
+    if past.reads == 0 {
+        return *past;
+    }
+    let to = part.from + part.tokens.len() as u32;
+    let start = if past.again == 0 { part.from } else { past.again };
+    let piece = Piece { start, rows: less(to, start), from: part.from, prompt: past.reads, small_as_full: true };
+    let known = if alone { known_after(rules, past.known, &piece) } else { past.known };
+    let ends = held >= past.reads;
+    let more = still_full(held, past);
+    Past {
+        salt: past.salt,
+        known,
+        kept: if ends && held >= least(runs) { held } else { past.kept },
+        again: 0,
+        until: if_so(more, past.until),
+        as_full: more,
+        reads: if ends { 0 } else { past.reads },
+        waits: false,
+    }
+}
+
+#[total]
+fn push_after(orders: &mut Vec<Order>, runs: bool, held: u32, part: &Part, past: &Past)
+    ensures { orders.new ≡ orders.old ++ orders_after runs held part.now past.now }
+{
+    if past.reads == 0 || held < past.reads || held < least(runs) {
+        return;
+    }
+    if past.kept != 0 {
+        let mut numbers = Vec::new();
+        numbers.push(part.slot);
+        orders.push(Order::Forget { numbers });
+    }
+    orders.push(Order::Keep { slot: part.slot, length: held, number: part.slot });
+}
