@@ -67,6 +67,8 @@ research preview that its authors say isn't maintained or audited.
 | `reads` | `split_requests_for_mdts`, `pad_count_mod8` and `CqeBatchTracker` | 800,000 questions, all the same |
 | `json` | `parse_json`, `to_json_string` and the error texts | 200,000 texts, 74,600 of them JSON, all the same |
 | `decimal` | `str::parse` for `f64`, `f32`, `u64` and `i64` | 100,000 texts, all the same |
+| `http` | `read_full_http_request_inner`, with the body cut at random places | 100,000 requests: 60,495 the same, 31,239 refused by both, and 8,266 refused by one of them, all for a reason in [the port plan](docs/port.md) |
+| `http` | the check of the host, the responses and the events | 100,000 orders, all the same |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 
 `accept`, `serve`, `weave` and `step` have no counterpart in the C++ that could be called alone: there they are in the
@@ -101,6 +103,7 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `wire` | 23 of 23 | |
 | `json` | 24 of 24 | |
 | `decimal` | 23 of 23 | |
+| `http` | 33 of 33 | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - How lanes, blocks, kernels, the CPU and the network card hand data over, against NVIDIA's memory model:
