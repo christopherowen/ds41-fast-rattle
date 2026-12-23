@@ -1,0 +1,11 @@
+-- What the gallery promises. `Key` has what an image is known by, and `Cache` which features are kept, and `Prefix`
+-- how far a prompt may use the rows of an earlier one.
+pub mod Cache
+pub mod Key
+pub mod Prefix
+pub mod Promises
+pub mod Sane
+pub from Cache use *
+pub from Key use *
+pub from Prefix use *
+pub from Promises use *

@@ -1,0 +1,164 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+use Rattle.json.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from Rattle.json.crate.proofs.Names use place-added, place-inside, place-kept, put-known, put-new, same-eq
+from Rattle.json.crate.proofs.Values use document-explains, document-finds
+from Rattle.json.crate.proofs.Writes use means-whole, written-means
+from Rattle.json.crate.proofs.Shorter use
+    literal-said, many-on, member-shorter, number-said, short-is-other, string-on-escape, string-on-plain, value-shorter
+from Rattle.json.specs use Means, document, ended, member, skip, starts, value
+from Rattle.json.types use Entries, Entry-list-view-back, Items, Json, Trailing
+from RattleGenerated.Prelude use Err, Ok, inl, inr
+from native.List use drop, drop-take, drop_of_length-le, length, length-append, length-drop, take
+from std.Bool use Bool, cond, false, true
+from native.Bool use ltb
+from Rattle.core.specs.Numbers.Decimal use digit, digits_within, of_natural
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌, ap, refl, subst, sym, ◌∙◌
+
+not-text : (bytes : List ℕ) → ¬ (IsUtf8 bytes) → is_utf8 bytes ≡ false
+not-text bytes isnt = go (is_utf8 bytes) refl
+  where
+    go : (says : Bool) → is_utf8 bytes ≡ says → says ≡ false
+    go true is = absurd (isnt (test_out bytes is))
+    go false _ = refl
+
+pub string-is_text-returns : goal.string-is_text-returns-goal
+string-is_text-returns it = elim it.match-from_utf8.branch [
+  | inl way ↦ grind (test_in, way)
+  | inr way ↦ grind (not-text, way)
+]
+
+pub read-read_literal-returns-then-len-len : goal.read-read_literal-returns-then-len-len-goal
+read-read_literal-returns-then-len-len it =
+    let other = short-is-other it.args.word.now (drop it.args.at it.args.text.now)
+      (omega only (length-drop it.args.at it.args.text.now, it.len.ensures.value, it.len-2.ensures.value,
+        it.if-len-len.is, it.requires)) in
+    grind only (other)
+
+pub read-read_literal-returns : goal.read-read_literal-returns-goal
+read-read_literal-returns it = 
+    let end : it.loop-same.same ≡ length it.args.word.now
+          = omega only (it.loop-same.invariant.0, it.loop-same-test.is, it.len-3.ensures.value) in
+    let same : starts it.args.word.now (drop it.args.at it.args.text.now) ≡ true
+          = sym it.loop-same.invariant.2
+            ∙ ap (λ rest. starts rest (drop (it.args.at + it.loop-same.same) it.args.text.now))
+                (drop_of_length-le it.args.word.now (omega only (end))) in
+    grind (literal-said it.args.word.now it.args.means it.args.text.now it.args.at same)
+
+pub string-read_string-loop-now-preserved : goal.string-read_string-loop-now-preserved-goal
+string-read_string-loop-now-preserved it = elim it.if-c-eq92.branch [
+  | inl way ↦ grind (string-on-escape it.args.text.now it.loop-now.now it.loop-now.found)
+  | inr way ↦ grind (string-on-plain it.args.text.now it.loop-now.now it.loop-now.found it.element-text.value)
+]
+
+pub read-read_number-returns : goal.read-read_number-returns-goal
+read-read_number-returns it = grind (number-said it.args.text.now it.args.at it.in_ok-after.field-0,
+    drop-take it.args.at it.in_ok-after.field-0 it.args.text.now)
+
+pub read-read_array-items-preserved : goal.read-read_array-items-preserved-goal
+read-read_array-items-preserved it =
+    grind (many-on (value it.args.levels) (value-shorter it.args.levels) 93 Items it.args.text.now it.items.now
+      it.items.items
+      it.in_ok-item.field-0.0 it.in_ok-item.field-0.1 it.skip_blanks-now-2.result)
+
+pub read-read_object-entries-preserved : goal.read-read_object-entries-preserved-goal
+read-read_object-entries-preserved it =
+    grind (many-on (member (value it.args.levels))
+      (member-shorter (value it.args.levels) (value-shorter it.args.levels)) 125 Entries
+      it.args.text.now it.entries.now it.entries.entries it.in_ok-entry.field-0.0 it.in_ok-entry.field-0.1
+        it.skip_blanks-now-2.result)
+
+pub read-parse_json-returns-then-skip_blanks-len : goal.read-parse_json-returns-then-skip_blanks-len-goal
+read-parse_json-returns-then-skip_blanks-len it =
+    grind (more-left (skip (drop it.in_ok-value.field-0.1 it.args.text.now)),
+      length-drop it.skip_blanks.result it.args.text.now)
+  where
+    more-left : (rest : List ℕ) → 0 < length rest → (found : Json) → ended rest found ≡ Err Trailing
+    more-left [] never _ = absurd (omega only never)
+    more-left (_ ∷ _) _ _ = refl
+
+-- ---- Names
+
+pub names-last_values-in_bounds-value : goal.names-last_values-in_bounds-value-goal
+names-last_values-in_bounds-value it =
+    grind (place-inside it.fields_of-entry.key it.loop-entry.found it.in-Some-get.field-0.now,
+      it.loop-entry.invariant.1 it.fields_of-entry.key)
+
+pub names-last_values-loop-entry-preserved : goal.names-last_values-loop-entry-preserved-goal
+names-last_values-loop-entry-preserved it = elim it.match-get.branch [
+  | inl way ↦ (grind (put-known it.fields_of-entry.key it.fields_of-entry.value it.loop-entry.found
+    way.in-Some-get.field-0.now,
+        it.loop-entry.invariant.1 it.fields_of-entry.key),
+      λ name. grind (place-kept name it.loop-entry.found way.in-Some-get.field-0.now, it.loop-entry.invariant.1 name))
+  | inr way ↦ (grind (put-new it.fields_of-entry.key it.fields_of-entry.value it.loop-entry.found,
+    it.loop-entry.invariant.1 it.fields_of-entry.key),
+      λ name. grind (place-added name it.fields_of-entry.key it.fields_of-entry.value it.loop-entry.found,
+        it.loop-entry.invariant.1 name, it.loop-entry.invariant.1 it.fields_of-entry.key,
+        equal_clones it.fields_of-entry.key way.clone.result way.clone.ensures.value,
+        lookup-inserted text_total it.fields_of-entry.key way.len.result name))
+]
+
+pub names-impl-Json-get-loop-entry-init : goal.names-impl-Json-get-loop-entry-init-goal
+names-impl-Json-get-loop-entry-init it = grind (Entry-list-view-back it.in-Obj.field-0)
+
+pub names-impl-Json-get-returns-then-eq : goal.names-impl-Json-get-returns-then-eq-goal
+names-impl-Json-get-returns-then-eq it = grind (same-eq it.args.name.now it.fields_of-entry.key)
+
+pub names-impl-Json-get-loop-entry-preserved : goal.names-impl-Json-get-loop-entry-preserved-goal
+names-impl-Json-get-loop-entry-preserved it = grind (same-eq it.args.name.now it.fields_of-entry.key)
+
+-- ---- What a text means
+
+both-ways : (text : List ℕ) (result : _) → result ≡ document text
+    → (value : Json) → (result ≡ Ok value → Means text value) × (Means text value → result ≡ Ok value)
+both-ways text result is value =
+    ((λ found. document-explains text value (sym is ∙ found)), λ means. is ∙ document-finds text value means)
+
+pub read-parse_json-returns-in_err-value-clause-means : goal.read-parse_json-returns-in_err-value-clause-means-goal
+read-parse_json-returns-in_err-value-clause-means it = both-ways it.args.text.now _ (grind)
+
+pub read-parse_json-returns-then-skip_blanks-len-clause-means :
+  goal.read-parse_json-returns-then-skip_blanks-len-clause-means-goal
+read-parse_json-returns-then-skip_blanks-len-clause-means it =
+    both-ways it.args.text.now _ (read-parse_json-returns-then-skip_blanks-len it)
+
+pub read-parse_json-returns-clause-means : goal.read-parse_json-returns-clause-means-goal
+read-parse_json-returns-clause-means it =
+    both-ways it.args.text.now _ (grind (drop_of_length-le it.args.text.now))
+
+pub read-parse_json-returns-clause-whole : goal.read-parse_json-returns-clause-whole-goal
+read-parse_json-returns-clause-whole it value found =
+    means-whole it.args.text.now value ((read-parse_json-returns-clause-means it value).0 found)
+
+pub write-to_json-returns-clause-reads_back : goal.write-to_json-returns-clause-reads_back-goal
+write-to_json-returns-clause-reads_back it whole =
+    subst (λ text. Means text it.args.value.now) (grind) (written-means it.args.spaced it.args.value.now whole)
+
+-- ---- Numbers in decimal
+
+digits-enough : (a b n : ℕ) → n ≤ a → n ≤ b → digits_within a n ≡ digits_within b n
+digits-enough zero zero _ _ _ = refl
+digits-enough zero (suc b) n none _ = grind only (none)
+digits-enough (suc a) zero n _ none = grind only (none)
+digits-enough (suc a) (suc b) n fits also =
+    ap (λ front. cond (ltb n 10) [] front ++ [ digit (n % 10) ])
+      (digits-enough a b (n / 10) (omega only fits) (omega only also))
+
+natural-more : (n : ℕ) → 10 ≤ n → of_natural n ≡ of_natural (n / 10) ++ [ digit (n % 10) ]
+natural-more zero never = absurd (omega only never)
+natural-more (suc n) large = grind only (large, digits-enough n (suc n / 10) (suc n / 10) (omega only) (omega only))
+
+natural-one : (n : ℕ) → n < 10 → of_natural n ≡ [ digit n ]
+natural-one zero _ = refl
+natural-one (suc n) small = grind only (small)
+
+pub message-push_number-returns : goal.message-push_number-returns-goal
+message-push_number-returns it = grind (natural-more it.args.n, natural-one it.args.n, append_assoc)

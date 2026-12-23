@@ -1,0 +1,34 @@
+-- From text to tokens and back.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.tokens.specs.Decode use is_control, marked
+from Rattle.tokens.specs.Prompt use is_there
+from Rattle.tokens.specs.Utf8 use read
+from Rattle.tokens.specs.Vocabulary use find
+from Rattle.tokens.specs.Words use Vocabulary
+from Rattle.tokens.types use decode-Letter as Letter, prompt-Part as Part
+from std.Bool use ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- What a part of a prompt says.
+abbrev pub part_letters : Vocabulary → Part → List Letter
+part_letters vocabulary part =
+    marked (part.special && is_there (find vocabulary.specials (read part.text)) && is_control (read part.text))
+        (read part.text)
+
+abbrev pub letters : Vocabulary → List Part → List Letter
+letters vocabulary [] = []
+letters vocabulary (part ∷ later) = part_letters vocabulary part ++ letters vocabulary later
+
+abbrev pub codes : List Letter → List ℕ
+codes [] = []
+codes (letter ∷ rest) = letter.code ∷ codes rest
+
+abbrev pub texts : List Part → List ℕ
+texts [] = []
+texts (part ∷ later) = part.text ++ texts later
+
+abbrev pub AreTexts : List Part → Type 0
+AreTexts [] = Unit {0}
+AreTexts (part ∷ later) = IsUtf8 part.text × AreTexts later

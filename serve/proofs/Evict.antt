@@ -1,0 +1,116 @@
+-- A parked slot that is emptied.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Evict {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use Evicted, Same, Sound, active_of, is_parked, without
+from Rattle.admit.types use memory-Memory as Memory
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs.Cells use Cells, Reads, Rows, reads-none, reads-same
+from Rattle.pool.specs.Slots use Holds, IsEmpty, Only
+use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Lists use not-none
+from Rattle.serve.crate.proofs.State use Keeps, beside, sane-ended
+from Rattle.serve.crate.proofs.Submit {𝓁} use none-active, parked-beside, some-parked
+from Rattle.serve.specs use Beside, Sane, held_by, job_of, text_of
+from Rattle.serve.specs.Right use Right, Says
+from Rattle.serve.types use Engine
+from RattleGenerated.Prelude use [], None, Some
+from native.List use get_or, length, take
+from std.Bool use false, true
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {before after : Engine} {slot : ℕ}
+    (sane : Sane before.memory before.texts before.jobs)
+    (sound : Sound before.memory.slots before.memory.parked before.memory.active before.memory.count before.memory.capacity)
+    (was : is_parked slot before.memory.parked ≡ true) (out : Evicted slot before.memory after.memory)
+    (same : (after.texts ≡ before.texts) × (after.jobs ≡ before.jobs)) where
+  empty : held_by slot after ≡ 0
+  empty = out.empty.1 3 omega
+
+  nobody : active_of slot before.memory.active ≡ None
+  nobody = none-active slot before.memory.active (omega only (some-parked slot before.memory.parked was, sound.apart slot))
+
+  no-job : job_of slot before ≡ None
+  no-job = on (job_of slot before) refl
+    where
+      on : (it : _) → job_of slot before ≡ it → it ≡ None
+      on None _ = refl
+      on (Some one) is = absurd (not-none (sym (sane.runs slot one is).active ∙ nobody))
+
+  keeps : Keeps slot before.memory after.memory
+  keeps = record {
+    tables = out.others.0;
+    entries = out.others.1;
+    active = λ other _. ap (active_of other) out.same.0;
+    parked = λ other differs. ap (is_parked other) out.goes ∙ parked-beside slot other before.memory.parked differs;
+    count = out.same.2.0;
+    clock = omega only out.same.1;
+  }
+
+  now-sane : Sane after.memory after.texts after.jobs
+  now-sane = sane-ended slot sane keeps (ap (active_of slot) out.same.0 ∙ nobody) (ap length same.0) (ap length same.1)
+    (λ other _. ap (λ those. get_or those other []) same.0) (λ other _. ap (λ those. get_or those other None) same.1)
+    (ap (λ those. get_or those slot None) same.1 ∙ no-job) (omega only empty)
+
+  rest : Beside slot before after
+  rest = beside keeps (λ other _. ap (λ those. get_or those other []) same.0) (λ other _. ap (λ those. get_or those other None) same.1)
+
+  still-right : {model : _} {rows : Rows ℕ} {cells : Cells ℕ} → Right model rows cells before → Right model rows cells after
+  still-right {model} {rows} {cells} right =
+      let tables = before.memory.slots.pool.tables in
+      let tables' = after.memory.slots.pool.tables in
+      record {
+        reads = λ other inside. elim (same_or_not other slot) [
+          | inl is ↦ rw (ap (λ it. held_by it after) is ∙ empty) (reads-none {rows = rows} {cells = cells} {tables = tables'} {slot = other})
+          | inr differs ↦
+              let still = rest.others other differs in
+              subst (Reads rows cells tables' other)
+                (sym (ap (λ n. take n (text_of other after)) (still.entries (4 * other + 3) omega) ∙ ap (take (held_by other before)) still.text))
+                (reads-same {rows = rows} {cells = cells} {cells' = cells} {tables = tables} {tables' = tables'} {slot = other} {slot' = other}
+                  (take (held_by other before) (text_of other before))
+                  (λ source i below _. ap (λ those. cells (get_or those (i / 64) 0) (i % 64)) (still.tables (4 * other + source) (omega only below)))
+                  (right.reads other (omega only (inside, rest.same_size.0))))
+        ];
+        made = λ other job has.
+          subst (Says model job.prompt) (sym (ap (λ those. get_or those other []) same.0))
+            (right.made other job (sym (ap (λ those. get_or those other None) same.1) ∙ has));
+      }
+
+-- ## The goals
+
+-- What `Memory::evict` says of the memory, in one record.
+mod _ {before after : Memory} {slot : ℕ} where
+  out : after.parked ≡ without slot before.parked → IsEmpty slot after.slots.pool.tables × Holds 0 slot after.slots.entries
+      → Only slot [] before.slots.pool.tables after.slots.pool.tables × Only slot 0 before.slots.entries after.slots.entries
+      → length before.slots.pool.free ≤ length after.slots.pool.free
+      → (after.active ≡ before.active) × (after.clock ≡ before.clock) × Same before after → Evicted slot before after
+  out goes empty others loses_none same = record { goes = goes; empty = empty; others = others; loses_none = loses_none; same = same }
+
+pub impl-Engine-evict-invariant_of-self : goal.impl-Engine-evict-invariant_of-self-goal
+impl-Engine-evict-invariant_of-self it =
+    let old = it.args.self.old in
+    let after : Engine = record { memory = it.borrow-evict.new; texts = old.texts; jobs = old.jobs } in
+    let did = it.evict.ensures in
+    record {
+      sane = now-sane {before = old} {after = after} {slot = it.args.slot} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound
+        (sym it.is_parked.ensures.value ∙ it.if-not-is_parked.is) (out did.goes did.empty did.others did.loses_none did.same) (refl, refl);
+    }
+
+pub impl-Engine-evict-returns-clause-others : goal.impl-Engine-evict-returns-clause-others-goal
+impl-Engine-evict-returns-clause-others it =
+    let old = it.args.self.old in
+    let after : Engine = record { memory = it.borrow-evict.new; texts = old.texts; jobs = old.jobs } in
+    let did = it.evict.ensures in
+    rw it.end-self (rest {before = old} {after = after} {slot = it.args.slot} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound
+      (sym it.is_parked.ensures.value ∙ it.if-not-is_parked.is) (out did.goes did.empty did.others did.loses_none did.same) (refl, refl))
+
+pub impl-Engine-evict-returns-clause-right : goal.impl-Engine-evict-returns-clause-right-goal
+impl-Engine-evict-returns-clause-right it model rows cells right =
+    let old = it.args.self.old in
+    let after : Engine = record { memory = it.borrow-evict.new; texts = old.texts; jobs = old.jobs } in
+    let did = it.evict.ensures in
+    rw it.end-self (still-right {before = old} {after = after} {slot = it.args.slot} it.ranges.self-invariant.sane
+      it.ranges.self-memory-invariant.sound (sym it.is_parked.ensures.value ∙ it.if-not-is_parked.is)
+      (out did.goes did.empty did.others did.loses_none did.same) (refl, refl) {model = model} {rows = rows} {cells = cells} right)

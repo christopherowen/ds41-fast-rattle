@@ -1,7 +1,7 @@
 # `mover/src/long.rs`, `mover/src/long/` and `mover/src/tiles.rs`.
 import re
 
-LONG = 'prefill_(9000|16384|40000)'
+LONG = 'prefill_(9000|13001|16384|40000|sliced)'
 no = same.nothing
 NEVER = -1
 
@@ -13,16 +13,21 @@ rows_of, pairs_of = {}, {}
 same.name('d_o_mid_local', 'd_q_local', 16388 * 32768)
 same.name('d_qr', 'd_q_local', 16388 * 36864)
 same.name('d_kv_win_cur', 'd_q_local', 16388 * 39424)
+same.name('d_flash_split_o', 'd_q_local', 16388 * 40448)
+same.name('d_iq_packed', 'd_q_local', 16388 * 48640)
+same.name('d_iw', 'd_q_local', 16388 * 50816)
 same.name('d_moe_pair_out', 'd_q_local')
-# `hooks.hpp` makes it before any phase, and it has no name but this one then.
+# `hooks.hpp` makes both before any phase, and they have no names but these then.
+same.name('ring_control1053', 'ring_control')
 same.name('ring_state1054', 'ring_state')
 # Each layer has both lists of these in one buffer, of 384 tiles in 128 bytes.
 for layer in range(48):
     same.name(f'layers.{layer}.ffn.experts.w3_pipe_tiles', f'layers.{layer}.ffn.experts.w1_pipe_tiles', 384 * 128)
 
-# The lower layers of long prompts. What the source layers do to compress their keys, and to search among the entries,
-# is missing. It has events of its own. From layer 20 on there are others that use the same events.
-same.covers(LONG, r'^(?!.*\b(indexer|compressor)\.)launch .*\blayers\.1?\d\.|^(record|wait) (pp_ev_[ab]_|sp_w2_)|'
+# The lower layers of long prompts. What the source layers do to compress their keys is missing, and so is the search
+# among the entries itself, but not what is around it. From layer 20 on there are others that use the same events.
+same.covers(LONG, r'^(?!.*\b(indexer\.w?k|compressor)\b)launch .*\blayers\.1?\d\.|^(record|wait) (pp_ev_[ab]_|sp_w2_)|'
+            r'^launch (rt_prefill_rope_tail64|lctx_(pack_iq|scale_index|resolve_topk))|'
             r'^ring w2_|\bd_pp_|^fill-async d_p16a_work_items\+196600 |^launch rt_(prefill_cqsp64_inv_rope|'
             r'moe_build_tiles_seq|moe_pack_csr_scan_ab)|^launch rt_mhc_post_update_skip.*, 0, [1-9]\d*\) on',
             until=r'\blayers\.20\.hc_')
@@ -76,9 +81,10 @@ def mixes(l):
 
 @same.launch('rt_mhc_post_update_skip_h4b_kernel')
 def update_twice(l):
-    streams, sub, after, matrix, second, second_after, second_matrix, rows, width, _, stride = l.arguments
+    # The last one is for an output of the experts in bands, and here they have been put together.
+    streams, sub, after, matrix, second, second_after, second_matrix, rows, width, bands, stride = l.arguments
     m = int(rows)
-    assert (width, stride) == ('5120', rows)
+    assert (width, bands) == ('5120', '0') and stride in ('0', rows)
     return 'update_twice', [streams, 2560 * m, sub, 640 * m, after, 4 * m, matrix, 16 * m, second, 640 * m,
                             second_after, 4 * m, second_matrix, 16 * m, 640, m]
 
@@ -140,9 +146,43 @@ def norm_and_pack(l):
 @same.launch('rt_swa_boundary_scatter_mxfp8_kernel')
 def place_edges(l):
     edges, all, rank, rows, stride = l.arguments
-    assert rank == '0'
     rows_of[all] = int(rows)
-    return 'place_edges', [edges, 4 * 128 * 33, *no, at(all, (int(rows) - 128) * 528), 128 * 33, rank]
+    # Those before the own rows, and those at the end of the batch, if the rank doesn't have them itself.
+    before, end = int(rank) * int(stride), int(rows)
+    edge = lambda last: [at(all, (last - 128) * 528), 128 * 33]
+    return 'place_edges', [edges, 4 * 128 * 33, *(no if rank == '0' else edge(before)),
+                           *(no if rank == '3' else edge(end)), rank]
+
+@same.launch('rt_prefill_rope_tail64_bf16_kernel')
+def turn_heads(l):
+    x, positions, speeds, rows, heads, width, back = l.arguments
+    assert back == '0'
+    m = int(rows)
+    return 'turn_heads', [x, m * int(heads) * int(width) // 2, positions, m, speeds, 32, rows, heads, width]
+
+@same.launch('lctx_pack_iq_bf16_to_mxf4_kernel')
+def pack_queries(l):
+    values, packed, rounded, rows = l.arguments
+    assert rounded == '0'
+    return 'pack_queries', [values, 512 * int(rows), packed, rows, *no]
+
+@same.launch('rt_linear_bf16_mma_large_kernel')
+def linear(l):
+    x, w, to, rows, columns, width, scale, chance = l.arguments
+    assert (l.template, width, chance) == (['false', '0', '32', '32', '2', '4'], '5120', '0')
+    m, n = int(rows), int(columns)
+    return 'linear_32x32', [x, 640 * m, w, 640 * n, to, m * n, rows, columns, scale]
+
+@same.launch('lctx_scale_index_weights_kernel')
+def scale_weights(l):
+    return 'scale_weights', l.arguments
+
+@same.launch('lctx_resolve_topk_phys_rows_kernel')
+def find_entries(l):
+    tops, counts, slots, tables, entries, rows, source, pages = l.arguments
+    m = int(rows)
+    return 'find_entries', [tops, 512 * m, counts, m, slots, m, tables, 64 * 4 * int(pages), entries, 512 * m, source,
+                            pages]
 
 @same.launch('rt_prefill_cqsp64_inv_rope_table_kernel')
 def turns(l):
@@ -179,8 +219,8 @@ def project_scores_of_norm(l):
     m = int(rows)
     assert (l.template[:2], experts, width, one) == (['false', '2'], '384', '5120', '0x3f800000')
     if l.template[2] == 'false':
-        return 'project_scores', [x, 640 * m, gate, 640 * 384, scores, 384 * m, m, 384, 80]
-    norm, inverses, codes, codes_scales, _, _, packed, stride, _ = more.strip('{}').split()
+        return 'project_scores', [x, 640 * m, gate, 640 * 384, scores, 192 * m, m, 384, 80]
+    norm, inverses, codes, codes_scales, *_, packed, stride, _ = more.strip('{}').split()
     coded = [*no, *no] if codes == '0' else [codes, 640 * m, codes_scales, 160 * m]
     return 'project_scores_of_norm', [x, 640 * m, gate, 640 * 384, scores, 192 * m, norm, 640, inverses, m, *coded,
                                       packed, int(stride) // 8 * m, stride]
@@ -199,8 +239,8 @@ def project_shared(l):
     m = int(rows)
     assert (columns, width) == ('576', '5120')
     if (stride, scales_stride) == ('0', '0'):
-        return 'project_shared', [x, 320 * m, x_scales, 10 * m, w1, 184320, s1, 180, w3, 184320, s3, 180, codes,
-                                  144 * m, scales, 18 * m, m, 576, 80, 80, 80]
+        return 'project_shared', [x, 320 * m, x_scales, 80 * m, w1, 184320, s1, 1440, w3, 184320, s3, 1440, codes,
+                                  36 * m, scales, 18 * m, m, 576, 80, 80, 80]
     assert (stride, scales_stride) == ('5376', '5376')
     return 'project_shared', [x, 336 * m, x_scales, (5376 * m - 5120) // 2, w1, 184320, s1, 1440, w3, 184320, s3, 1440,
                               codes, 36 * m, scales, 18 * m, m, 576, 80, 84, 2688]
@@ -239,21 +279,30 @@ def list_tiles_in_order(l):
 
 @same.launch('rt_prefill_moe_w1w3_p24d_384t_kernel')
 def up_96(l):
+    assert l.template[::2] == ['false', 'false']
+    return up_tiled(l, f'up_{l.template[1]}')
+
+@same.launch('rt_prefill_moe_w1w3_p24d_ws_kernel')
+def up_team(l):
+    assert l.template == ['false', 'false', 'false']
+    return up_tiled(l, 'up_team', 0)
+
+def up_tiled(l, name, *more):
     # The two descriptions are for weights that lie one behind the other, which no pack has.
     x, x_scales, rows, shares, starts, active, w1, s1, r1, w3, s3, r3, codes, scales, width, inner = l[2:18]
     tasks, count, second, first, stride, _ = l[18:]
-    name, pairs = f'up_{l.template[1]}', pairs_of['pass']
-    assert l.template[::2] == ['false', 'false'] and (width, inner) == ('5120', '576')
+    pairs, wide = pairs_of['pass'], name in ('up_96', 'up_team')
+    assert (width, inner) == ('5120', '576')
     of = lambda *tables: [each for table in tables for each in (table, 384)]
     if second == '0':
         assert (first, stride) == ('0', '0')
         input = [x, 320 * (pairs // 6), *no, *no, *no, x_scales, 10 * (pairs // 6), u32s(NEVER, NEVER, NEVER), 320]
     else:
-        assert (name, stride, x_scales) == ('up_96', '5376', at(x, 5120))
+        assert (wide, stride, x_scales) == (True, '5376', at(x, 5120))
         input = [x, 336 * int(first), second, 56 * pairs - 336 * int(first), *no, *no, *no,
                  u32s(first, NEVER, NEVER), 336]
     return name, [*input, rows, pairs, shares, pairs, starts, 385, active, 384, *of(w1, s1, r1, w3, s3, r3), 0, codes,
-                  36 * pairs, scales, 18 * pairs, inner, tasks, 24576 if name == 'up_96' else 1152, count, 1]
+                  36 * pairs, scales, 18 * pairs, inner, tasks, 24576 if wide else 1152, count, 1, *more]
 
 @same.launch('rt_p24d_build_work_96_kernel')
 def list_tiles_of_96(l):
@@ -308,7 +357,7 @@ def down_32_by_64(l):
     return 'down_32_by_64', [
         x, 36 * pairs, x_scales, 9 * pairs, rows, pairs, slots, pairs, starts, 385, active, 384, experts, 4096, firsts,
         4096, tiles, 1, *of(w, s, r), *no, 1, band, m * stride // 4, turns, m * stride // 64, own, q * stride // 4,
-        next, 1, width, band_from, stride, u32s(q, 0, 0, 0, first), at(state, RESERVED), 48, which, 'ring_control',
+        next, 1, width, band_from, stride, u32s(q, 0, 0, 0, first), at(state, RESERVED), 3, which, 'ring_control',
         '~', 64, 1, shared_x, 36 * m, shared_xs, 9 * m, shared_w, 184320, shared_ws, 1440]
 
 # ---------------------------------------------------------------- bands.rs
@@ -319,15 +368,17 @@ def down(l):
     ends, first_row, m, turn, _, shared_x, shared_xs, shared_w, shared_ws, shared_rows, *rest = l[30:]
     m, q, one_fence = int(m), int(own_rows), l.template[6]
     assert l.template[:6] == ['true', 'true', 'false', 'false', 'ds41::runtime::P24aRawTx', 'false']
-    assert (outside, turn, int(shared_rows), rest) == ('0', '-1', m, ['0', '1', '0'])
+    (far, keep, sender) = rest
+    assert (outside, turn, int(shared_rows), far, sender) == ('0', '-1', m, '0', '0')
     of = lambda *tables: [each for table in tables for each in (table, 384)]
     ends = [*no] if ends == '0' else [ends, 384]
     pairs = pairs_of['pass']
     return 'down', [
         x, 36 * pairs, x_scales, 9 * pairs, rows, pairs, slots, pairs, starts, 384, *ends, active, 384,
-        experts, 4096, firsts, 4096, tiles, 1, *of(w, s, r), *no, 0, 0, band, m * int(group) * 64, turns, m * int(group),
+        experts, 4096, firsts, 4096, tiles, 1, *of(w, s, r), *no, 0, 0, band, m * int(group) * 64, turns,
+        m * int(group),
         own, q * int(stride) // 4, 0, next, 1, first_tile, count, group, width, stride, band_from, first_row,
-        u32s(q, split, a, b, NEVER), at(state, RESERVED), 48, which, 'ring_control', 16384, 0, 0, 0, 0, 0, 0,
+        u32s(q, split, a, b, NEVER), at(state, RESERVED), 3, which, 'ring_control', 4096, 0, 0, 0, 0, keep, 0,
         int(one_fence == 'true'), 0, 0, 1, shared_x, 36 * m, shared_xs, 9 * m, shared_w, 184320, shared_ws, 1440,
         0, *no, *no]
 RESERVED = 256

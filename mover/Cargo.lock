@@ -307,9 +307,9 @@ dependencies = [
  "ds41-draft-body",
  "ds41-head",
  "ds41-moe",
+ "ds41-mover-common",
  "ds41-mover-engram",
  "ds41-mover-ring",
- "ds41-pending",
  "ds41-prefill",
  "ds41-ring",
  "ds41-streams",
@@ -343,16 +343,6 @@ version = "0.1.0"
 dependencies = [
  "ds41-mover-common",
  "libc",
-]
-
-[[package]]
-name = "ds41-pending"
-version = "0.1.0"
-dependencies = [
- "cuda-core",
- "cuda-device",
- "cuda-host",
- "ds41-common",
 ]
 
 [[package]]

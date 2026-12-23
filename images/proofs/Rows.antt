@@ -1,0 +1,58 @@
+-- The rows of images in a prompt.
+from RattleGenerated.Prelude use ThisTarget
+mod Rows where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.images.specs use before, fits, is_needed, is_placeholders, rows_in, rows_needed
+from Rattle.images.types use spans-Span as Span
+from RattleGenerated.Prelude use leb, ◌&&◌
+from native.Bool use eqb
+from native.List use drop, drop-eq-get_or-cons, get_or, length, take
+from std.Bool use cond, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pub placeholders-step : (tokens : List ℕ) (at to : ℕ) → at < to → to ≤ length tokens
+    → is_placeholders (take (to - at) (drop at tokens))
+      ≡ (eqb (get_or tokens at 0) 129264 && is_placeholders (take (to - suc at) (drop (suc at) tokens)))
+placeholders-step tokens at to more within =
+    ap (λ rest. is_placeholders (take (to - at) rest)) (drop-eq-get_or-cons tokens at 0 (omega only (more, within)))
+      ∙ ap (λ n. is_placeholders (take n (get_or tokens at 0 ∷ drop (suc at) tokens))) {y = suc (to - suc at)} (omega only more)
+
+-- Further on in the prompt there are more rows before.
+pub before-more : (kept low high : ℕ) (spans : List Span) → low ≤ high → before kept low spans ≤ before kept high spans
+before-more kept low high [] _ = omega only
+before-more kept low high (span ∷ rest) further = grind (before-more kept low high rest further)
+
+-- ---- What `before` says, if the images are in order
+
+-- What `fits` says of the first image.
+fits-first : (from : ℕ) (prompt : List ℕ) (span : Span) (rest : List Span) → fits from prompt (span ∷ rest) ≡ true
+    → (from ≤ span.start) × (fits (span.start + span.count) prompt rest ≡ true)
+fits-first from prompt span rest good = grind only (good)
+
+pub starts-later : (from : ℕ) (prompt : List ℕ) (earlier : List Span) (span : Span) (rest : List Span)
+    → fits from prompt (earlier ++ span ∷ rest) ≡ true → from ≤ span.start
+starts-later from prompt [] span rest good = (fits-first from prompt span rest good).0
+starts-later from prompt (one ∷ earlier) span rest good =
+    let (first, others) = fits-first from prompt one (earlier ++ span ∷ rest) good in
+    omega only (first, starts-later (one.start + one.count) prompt earlier span rest others)
+
+-- No row stands before the first image.
+pub before-none : (kept at from : ℕ) (prompt : List ℕ) (spans : List Span) → fits from prompt spans ≡ true → at ≤ from
+    → before kept at spans ≡ 0
+before-none kept at from prompt [] _ _ = refl
+before-none kept at from prompt (span ∷ rest) good less =
+    let (first, others) = fits-first from prompt span rest good in
+    grind (before-none kept at (span.start + span.count) prompt rest others (omega only (first, less)), first, less)
+
+-- A row of an image comes after the rows of the images before it. So `before` is the place of its features.
+pub own-place : (kept from : ℕ) (prompt : List ℕ) (earlier : List Span) (span : Span) (rest : List Span) (row : ℕ)
+    → fits from prompt (earlier ++ span ∷ rest) ≡ true → is_needed kept span ≡ true → row < span.count
+    → before kept (span.start + row) (earlier ++ span ∷ rest) ≡ rows_needed kept earlier + row
+own-place kept from prompt [] span rest row good needed within =
+    let (_, others) = fits-first from prompt span rest good in
+    grind (before-none kept (span.start + row) (span.start + span.count) prompt rest others (omega only within), needed, within)
+own-place kept from prompt (one ∷ earlier) span rest row good needed within =
+    let (_, others) = fits-first from prompt one (earlier ++ span ∷ rest) good in
+    grind (own-place kept (one.start + one.count) prompt earlier span rest row others needed within,
+      starts-later (one.start + one.count) prompt earlier span rest others)

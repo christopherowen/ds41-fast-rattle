@@ -3,7 +3,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Exact ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
-from Rattle.accept.specs use Follows, Model, ends, reason, run, walked
+from Rattle.accept.specs use Follows, Model, ends, lacks, run, walked, why
+from Rattle.accept.types use Fault, Reason
 from Rattle.admit.specs.Memory use All, HasPages, Sound, active_of, tokens_in
 from Rattle.admit.types use memory-Active as Active, memory-Memory as Memory
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
@@ -11,8 +12,9 @@ from Rattle.pool.specs.Cells use
     Cells, Made, Reads, Rows, clean-none, made-none, one-place, page_of, reads-carried, reads-fewer, reads-none, reads-same
 from Rattle.pool.specs.Slots use Carries, Holds, HasRoom, Kept, entries_of, pages
 from Rattle.serve.crate.proofs.Lists use is-item, not-none, same-some, which
-from Rattle.serve.specs use IsPart, Passed, Planned, Sane, Took, held_by, job_of, nothing, text_of, tokens_of
-from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Touches, Writes, all_rows
+from Rattle.serve.crate.proofs.Walk use walked-healthy, walked-some
+from Rattle.serve.specs use IsPart, Passed, Planned, Sane, Took, held_by, is_bad, job_of, keeps, nothing, reason_of, text_of, tokens_of
+from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Touches, Writes, all_rows, good_rows, healthy
 from Rattle.serve.types use Answer, Engine, Job, Part
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
@@ -38,13 +40,14 @@ pub length-run : (model : Model) (history : List ℕ) (n : ℕ) → length (run 
 length-run _ _ zero = refl
 length-run model history (suc n) = omega only (length-run model (history ++ [ model history ]) n)
 
-pub walked-exact : (model : Model) (history : List ℕ) (end : Option ℕ) (left : ℕ) (drafts given : List ℕ)
+pub walked-exact : (model : Model) (history : List ℕ) (end : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ))
     → Follows model history drafts given
     → walked end left drafts given ≡ run model history (length (walked end left drafts given))
 walked-exact _ _ _ zero _ _ _ = refl
 walked-exact _ _ _ (suc _) _ [] _ = refl
-walked-exact _ _ _ (suc _) [] (_ ∷ _) is = ap (λ it. [ it ]) is
-walked-exact model history end (suc left) (draft ∷ drafts) (token ∷ given) (is, rest) =
+walked-exact _ _ _ (suc _) _ (None ∷ _) _ = refl
+walked-exact _ _ _ (suc _) [] (Some _ ∷ _) is = ap (λ it. [ it ]) is
+walked-exact model history end (suc left) (draft ∷ drafts) (Some token ∷ given) (is, rest) =
     on (ends end token) (eqb draft token) refl (walked-exact model (history ++ [ draft ]) end left drafts given rest)
   where
     on : (over same : Bool) → eqb draft token ≡ same
@@ -59,14 +62,15 @@ walked-exact model history end (suc left) (draft ∷ drafts) (token ∷ given) (
           ∙ ap (model history ∷◌) (more ∙ ap (λ it. run model (history ++ [ it ]) (length (walked end left drafts given))) is_draft)
 
 -- All tokens but the last were drafts.
-pub walked-kept : (end : Option ℕ) (left : ℕ) (drafts given : List ℕ)
+pub walked-kept : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ))
     → (length (walked end left drafts given) - 1 ≤ length drafts)
       × (take (length (walked end left drafts given) - 1) (walked end left drafts given)
         ≡ take (length (walked end left drafts given) - 1) drafts)
 walked-kept _ zero _ _ = (omega, refl)
 walked-kept _ (suc _) _ [] = (omega, refl)
-walked-kept _ (suc _) [] (_ ∷ _) = (omega, refl)
-walked-kept end (suc left) (draft ∷ drafts) (token ∷ given) =
+walked-kept _ (suc _) _ (None ∷ _) = (omega, refl)
+walked-kept _ (suc _) [] (Some _ ∷ _) = (omega, refl)
+walked-kept end (suc left) (draft ∷ drafts) (Some token ∷ given) =
     on (ends end token) (eqb draft token) refl (walked end left drafts given) (walked-kept end left drafts given)
   where
     on : (over same : Bool) → eqb draft token ≡ same → (more : List ℕ)
@@ -84,6 +88,18 @@ walked-kept end (suc left) (draft ∷ drafts) (token ∷ given) =
         (omega only few,
           subst (λ n. take n (token ∷ one ∷ more) ≡ take n (draft ∷ drafts)) {x = suc (length more)} {y = suc (suc (length more)) - 1} omega
             (ap (◌∷ take (length more) (one ∷ more)) (sym here) ∙ ap (draft ∷◌) is'))
+
+take-less : {A : Type 0} (n m : ℕ) (all : List A) → n ≤ m → take n (take m all) ≡ take n all
+take-less zero _ _ _ = refl
+take-less (suc _) zero _ never = absurd (omega only never)
+take-less (suc _) (suc _) [] _ = refl
+take-less (suc n) (suc m) (one ∷ rest) few = ap (one ∷◌) (take-less n m rest (omega only few))
+
+take-long-enough : {A : Type 0} (n m : ℕ) (all : List A) → n ≤ m → n ≤ length all → n ≤ length (take m all)
+take-long-enough zero _ _ _ _ = omega
+take-long-enough (suc _) zero _ never _ = absurd (omega only never)
+take-long-enough (suc _) (suc _) [] _ never = absurd (omega only never)
+take-long-enough (suc n) (suc m) (_ ∷ rest) few long = omega only (take-long-enough n m rest (omega only few) (omega only long))
 
 -- ## Places of a slot
 
@@ -214,7 +230,7 @@ record After (text : List ℕ) (part : Part) (tokens : List ℕ) : Type 0 where
       ≡ take (part.from + length part.tokens + (length tokens - 1)) (take part.from text ++ (part.tokens ++ part.drafts))
   pub few : part.from + length part.tokens + (length tokens - 1) ≤ all_rows part
 
-after-part : {engine : Engine} {part : Part} (one : Job) (given : List ℕ) → IsPart engine part
+after-part : {engine : Engine} {part : Part} (one : Job) (given : List (Option ℕ)) → IsPart engine part
     → After (text_of part.slot engine) part (tokens_of one part (text_of part.slot engine) given)
 after-part {engine} {part} one given good = on (ltb (part.from + length part.tokens) (length text)) refl
   where
@@ -254,8 +270,42 @@ after-part {engine} {part} one given good = on (ltb (part.from + length part.tok
           few = omega only few;
         }
 
+-- All rows that it keeps are good, unless its request ends with a fault.
+kept-good : {engine : Engine} {part : Part} (one : Job) (given : List (Option ℕ)) → IsPart engine part
+    → length (text_of part.slot engine) < one.end
+    → let text = text_of part.slot engine in
+      let tokens = tokens_of one part text given in
+      (reason_of one part text given tokens ≡ Some Fault → ⊥)
+    → part.from + length part.tokens + (length tokens - 1) ≤ part.from + good_rows part given
+kept-good {engine} {part} one given good more = on (ltb (part.from + length part.tokens) (length text))
+  where
+    text : List ℕ
+    text = text_of part.slot engine
+    left : ℕ
+    left = one.end - length text
+    walk : List ℕ
+    walk = walked one.stop left part.drafts given
+    at-least : (bad : Bool) (n k : ℕ) → bad ≡ false → k ≤ n → length part.tokens + k ≤ cond bad 0 (length part.tokens + n)
+    at-least true _ _ never _ = absurd (cc only never)
+    at-least false _ _ _ few = omega only few
+    not-bad : (bad : Bool) → (cond bad (Some Fault) None ≡ Some Fault → ⊥) → bad ≡ false
+    not-bad true never = absurd (never refl)
+    not-bad false _ = refl
+    has : (lacking : Bool) {tokens : List ℕ} {left : ℕ}
+        → (why lacking (record { end = one.stop; left = left }) tokens ≡ Some Fault → ⊥) → lacking ≡ false
+    has true never = absurd (never refl)
+    has false _ = refl
+    on : (test : Bool) → (cond test (cond (is_bad given) (Some Fault) None) (why (lacks one.stop left part.drafts given) (record { end = one.stop; left = left }) (cond test [] walk)) ≡ Some Fault → ⊥)
+        → part.from + length part.tokens + (length (cond test [] walk) - 1) ≤ part.from + good_rows part given
+    on true fine = omega only (at-least (is_bad given) (healthy given - 1) 0 (not-bad (is_bad given) fine) omega)
+    on false fine =
+        let all = has (lacks one.stop left part.drafts given) {tokens = walk} {left = left} fine in
+        let (_, fine') = walked-some one.stop left part.drafts given (omega only more) all in
+        let few = walked-healthy one.stop left part.drafts given in
+        omega only (at-least (is_bad given) (healthy given - 1) (length walk - 1) fine' (omega only few))
+
 -- What a part gets is what the model gives.
-pub part-exact : {engine : Engine} {part : Part} {model : Model} (one : Job) (given : List ℕ) → IsPart engine part
+pub part-exact : {engine : Engine} {part : Part} {model : Model} (one : Job) (given : List (Option ℕ)) → IsPart engine part
     → Follows model (take part.from (text_of part.slot engine) ++ part.tokens) part.drafts given
     → let tokens = tokens_of one part (text_of part.slot engine) given in
       tokens ≡ run model (text_of part.slot engine) (length tokens)
@@ -290,7 +340,7 @@ made-more model p text more few made next =
       ∙ ap (first ++◌) (sym (run-more model first m (length more)))
       ∙ sym (ap (λ those. those ++ run model those (length (text ++ more) - p)) front ∙ ap (λ n. first ++ run model first n) count)
 
-mod _ {engine after : Engine} {parts : List Part} {given : List (List ℕ)} {answers : List Answer} {keep : Bool}
+mod _ {engine after : Engine} {parts : List Part} {given : List (List (Option ℕ))} {answers : List Answer} {keep : Bool}
     {model : Model} {rows : Rows ℕ} {cells cells' : Cells ℕ}
     (sane : Sane engine.memory engine.texts engine.jobs)
     (sound : Sound engine.memory.slots engine.memory.parked engine.memory.active engine.memory.count engine.memory.capacity)
@@ -342,7 +392,10 @@ mod _ {engine after : Engine} {parts : List Part} {given : List (List ℕ)} {ans
     inside : part.slot < engine.memory.count
     inside = (sane.runs part.slot good.one good.is_job).inside
 
-    computed : Reads rows cells' before_tables part.slot (take part.from text ++ (part.tokens ++ part.drafts))
+    abbrev given_here : List (Option ℕ)
+    given_here = get_or given at []
+
+    computed : Reads rows cells' before_tables part.slot (take (part.from + good_rows part given_here) (take part.from text ++ (part.tokens ++ part.drafts)))
         × Follows model (take part.from text ++ part.tokens) part.drafts (get_or given at [])
     computed = ran.right (apart sane sound kept plan) at part (take part.from text) is
       (length-take_of_le part.from text (omega only good.fits))
@@ -363,15 +416,22 @@ mod _ {engine after : Engine} {parts : List Part} {given : List (List ℕ)} {ans
       (omega only (ap length took.text, length-append text answer.tokens, good.fits))
 
     -- The rows that it keeps are right where they were computed.
-    here : Reads rows cells' before_tables part.slot (take n (text_of part.slot after))
-    here =
+    here : (answer.reason ≡ Some Fault → ⊥) → Reads rows cells' before_tables part.slot (take n (text_of part.slot after))
+    here fine =
         let all : List ℕ = take part.from text ++ (part.tokens ++ part.drafts) in
+        let g : ℕ = part.from + good_rows part given_here in
+        let runs = sane.runs part.slot took.one took.is_job in
+        let few : n ≤ g =
+          subst (λ tokens. part.from + length part.tokens + (length tokens - 1) ≤ g) (sym took.tokens)
+            (kept-good took.one given_here good runs.more
+              (λ bad. fine (took.reason ∙ ap (reason_of took.one part text given_here) took.tokens ∙ bad))) in
         let long : length all ≡ all_rows part = length-append (take part.from text) (part.tokens ++ part.drafts)
           ∙ (let front = length-take_of_le part.from text (omega only good.fits) in
              let back = length-append part.tokens part.drafts in omega only (front, back)) in
-        subst (Reads rows cells' before_tables part.slot) (sym left.kept ∙ ap (take n) (sym took.text))
-          (reads-fewer {rows = rows} {cells = cells'} {tables = before_tables} {slot = part.slot} n all
-            (omega only (long, left.few)) computed.0)
+        let shorter : take n (take g all) ≡ take n all = take-less n g all few in
+        subst (Reads rows cells' before_tables part.slot) (shorter ∙ sym left.kept ∙ ap (take n) (sym took.text))
+          (reads-fewer {rows = rows} {cells = cells'} {tables = before_tables} {slot = part.slot} n (take g all)
+            (take-long-enough n g all few (omega only (long, left.few))) computed.0)
 
     reads-part : Reads rows cells' after_tables part.slot (take (held_by part.slot after) (text_of part.slot after))
     reads-part = elim (is-none answer.reason) [
@@ -382,9 +442,9 @@ mod _ {engine after : Engine} {parts : List Part} {given : List (List ℕ)} {ans
               {slot = part.slot} {slot' = part.slot} (take n (text_of part.slot after))
               (λ source i below _. ap (λ those. cells' (get_or those (i / 64) 0) (i % 64))
                 (on.tables (4 * part.slot + source) (omega only below)))
-              here)
+              (here (λ bad. not-none (sym bad ∙ none))))
       | inr some ↦ elim (took.ends some).leaves [
-          | inl (_, _, held, carries) ↦
+          | inl (_, is_kept, held, carries) ↦
               let inside' : part.slot < after.memory.count = omega only (inside, passed.same_size.0) in
               let room : HasRoom n part.slot before_tables = part-room sane sound kept {part = part} {n = n} good left.few in
               let room' : HasRoom n part.slot after_tables = λ source below.
@@ -395,7 +455,8 @@ mod _ {engine after : Engine} {parts : List Part} {given : List (List ℕ)} {ans
                   part.slot part.slot (take n (text_of part.slot after)) clean-none made-none
                   (subst (λ to. Carries [] to part.slot part.slot before_tables after_tables) (sym size) carries)
                   (subst (λ to. HasRoom to part.slot before_tables) (sym size) room)
-                  (subst (λ to. HasRoom to part.slot after_tables) (sym size) room') here)
+                  (subst (λ to. HasRoom to part.slot after_tables) (sym size) room')
+                  (here (λ bad. absurd (cc only (sym (ap (keeps keep) bad) ∙ is_kept)))))
           | inr (_, held, _) ↦
               subst (λ to. Reads rows cells' after_tables part.slot (take to (text_of part.slot after))) (sym held)
                 (reads-none {rows = rows} {cells = cells'} {tables = after_tables} {slot = part.slot})

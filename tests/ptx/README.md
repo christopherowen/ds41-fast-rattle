@@ -9,6 +9,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `ptx.py` | `Module`, `Call`, `Slice`, and `Pair.check`, which does the comparison |
 | `inputs.py` | Random numbers in the formats of the model |
 | `core.py` and others | The tests of the crate with the same name in `kernels` |
+| `trip.py` | Sends floats from rank to rank as codes, with the kernels of two crates, and checks the sums |
 | `params.py` | Prints what parameters a kernel has |
 | `original.sh` | Compiles ds41-fast's kernels to PTX |
 | `launched.py` | Finds the kernels that ds41-fast can launch, from its object files. The result is in `kernels/launched.txt` |
@@ -39,6 +40,9 @@ What a test does, for each of its cases:
 - A kernel can be launched while the one before still runs, and then waits for it (`griddepcontrol.wait`). It fails if the C++
   waits and the Rust doesn't, or if the Rust reads or writes a buffer before that and the C++ only after. It also fails if only
   one of them lets the next kernel start early. `early='...'` says why it's fine.
+- Each test of `moe.py` has one more case, whose inputs also have infinities, NaNs, floats without a leading bit, and the
+  first and last codes and scales (`STRANGE` in `inputs.py`). `moe.py strange` runs all cases with such
+  inputs.
 - An asynchronous copy arrives as late as it may: at the wait for it. Until then its bytes are spoiled.
 - Memory outside of the buffers can't be read or written, and an access has to be aligned.
 - Then it spoils results of the Rust kernel's instructions, one at a time, and counts how many of them change the outcome. If few

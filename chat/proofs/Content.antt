@@ -1,0 +1,167 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Content {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.chat.crate.needs {𝓁} as goal
+from Rattle.chat.crate.proofs.Own use own
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.chat.crate.proofs.Parts {𝓁} use add-plain
+from Rattle.chat.specs.Content use content_from, grounding, starts_with, token_at, with_token
+from Rattle.chat.specs.Parts use add, add_all, plain, special
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
+from Rattle.core.specs.Sequences.Slice use between
+from Rattle.tokens.types use prompt-Part as Part
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb
+from native.List use
+    drop, drop-append_of_le, drop-drop, drop-take, drop_of_length-le, get_elem?, length, length-drop,
+    length-take_of_le, take, take-length
+from std.Bool use false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A token is no longer than the text that starts with it.
+pub starts-length : (start text : List ℕ) → starts_with start text ≡ true → length start ≤ length text
+starts-length [] text is = omega
+starts-length (_ ∷ _) [] is = absurd (grind (is))
+starts-length (one ∷ start) (other ∷ text) is = omega only (starts-length start text (grind (is)))
+
+token-length : (tokens : List (List ℕ)) (text : List ℕ) → token_at tokens text ≤ length text
+token-length [] text = omega
+token-length (token ∷ others) text = grind (starts-length token text, token-length others text)
+
+not-first : (c : ℕ) (rest : List ℕ) → c ≢ 60 → token_at grounding (c ∷ rest) ≡ 0
+not-first c rest other = grind (other)
+
+skipped : (skip : ℕ) (text : List ℕ) → content_from skip text ≡ content_from 0 (drop skip text)
+skipped zero text = refl
+skipped (suc skip) [] = refl
+skipped (suc skip) (c ∷ rest) = skipped skip rest
+
+-- The next character of both.
+pub next-both : (start text : List ℕ) (at same : ℕ) {one other : ℕ} → get_elem? start same ≡ Some one
+    → get_elem? text (at + same) ≡ Some other
+    → starts_with (drop same start) (drop same (drop at text))
+      ≡ eqb one other && starts_with (drop (same + 1) start) (drop (same + 1) (drop at text))
+next-both start text at same {one} {other} first second =
+    let assoc : at + same + 1 ≡ at + (same + 1) = omega in
+    grind only (drop_next start same first, drop_next text (at + same) second, drop-drop same at text,
+      drop-drop (same + 1) at text, assoc)
+
+pub content-stands_at-returns-then-text-start : goal.content-stands_at-returns-then-text-start-goal
+content-stands_at-returns-then-text-start it =
+    let next = next-both it.args.start.now it.args.text.now it.args.at it.loop-same.same it.element-start.is
+      it.element-text.is in
+    grind only (next, it.loop-same.invariant, it.if-text-start.is)
+
+pub content-stands_at-returns-then-len-same : goal.content-stands_at-returns-then-len-same-goal
+content-stands_at-returns-then-len-same it =
+    let text = drop it.args.at it.args.text.now in
+    let none : drop it.loop-same.same text ≡ [] =
+        drop_of_length-le text (omega only (it.if-len-same.is, it.len-2.ensures.value, it.requires,
+          length-drop it.args.at it.args.text.now)) in
+    let (one, there) = has_some it.args.start.now it.loop-same.same
+        (omega only (it.loop-same-test.is, it.len.ensures.value)) in
+    grind only (none, drop_next it.args.start.now it.loop-same.same there, it.loop-same.invariant)
+
+pub content-stands_at-loop-same-preserved : goal.content-stands_at-loop-same-preserved-goal
+content-stands_at-loop-same-preserved it =
+    let next = next-both it.args.start.now it.args.text.now it.args.at it.loop-same.same it.element-start.is
+      it.element-text.is in
+    grind only (next, it.loop-same.invariant, it.if-text-start.is, it.same.is)
+
+pub content-grounding_at-returns-then-text-ne60 : goal.content-grounding_at-returns-then-text-ne60-goal
+content-grounding_at-returns-then-text-ne60 it =
+    let text = it.args.text.now in
+    grind only (not-first it.element-text.value (drop (it.args.at + 1) text),
+        drop_next text it.args.at it.element-text.is,
+      it.if-text-ne60.is)
+
+nothing-between : (text : List ℕ) (at : ℕ) → between text at at ≡ []
+nothing-between text at =
+    let none : at - at ≡ 0 = omega in
+    drop-take at at text ∙ ap (λ n. take n (drop at text)) none
+
+between-next : (text : List ℕ) (start at : ℕ) {c : ℕ} → start ≤ at → get_elem? text at ≡ Some c
+    → between text start (at + 1) ≡ between text start at ++ [ c ]
+between-next text start at {c} order there =
+    let bound = at_bound text at there in
+    let inside : start ≤ length (take at text) = omega only (length-take_of_le at text (omega only (bound)), order) in
+    ap (drop start) (take_next text at there) ∙ drop-append_of_le start (take at text) [ c ] inside
+
+-- A character that is no token goes to the text before it.
+one-more : (parts : List Part) (text : List ℕ) (start at : ℕ) {c : ℕ} → start ≤ at → get_elem? text at ≡ Some c
+    → token_at grounding (drop at text) ≡ 0
+    → add_all (add parts (plain (between text start at))) (content_from 0 (drop at text))
+      ≡ add_all (add parts (plain (between text start (at + 1)))) (content_from 0 (drop (at + 1) text))
+one-more parts text start at {c} order there no_token =
+    let here = drop_next text at there in
+    let none : token_at grounding (c ∷ drop (at + 1) text) ≡ 0 = ap (token_at grounding) (sym here) ∙ no_token in
+    ap (λ list. add_all (add parts (plain (between text start at))) (content_from 0 list)) here
+      ∙ ap (λ token. add_all (add parts (plain (between text start at)))
+            (with_token token c (drop (at + 1) text) (λ skip. content_from skip (drop (at + 1) text)))) none
+      ∙ ap (λ parts. add_all parts (content_from 0 (drop (at + 1) text)))
+          (add-plain parts (between text start at) [ c ]
+              ∙ ap (λ list. add parts (plain list)) (sym (between-next text start at order there)))
+
+not-zero : (n : ℕ) → n ≢ 0 → (more : ℕ) × (n ≡ suc more)
+not-zero zero other = absurd (other refl)
+not-zero (suc more) other = (more, refl)
+
+-- A token ends the text before it, and a new one begins after it.
+one-token : (parts : List Part) (text : List ℕ) (at more : ℕ) {c : ℕ} → get_elem? text at ≡ Some c
+    → token_at grounding (drop at text) ≡ suc more
+    → add_all parts (content_from 0 (drop at text))
+      ≡ add_all (add (add parts (special (between text at (at + suc more))))
+          (plain (between text (at + suc more) (at + suc more))))
+          (content_from 0 (drop (at + suc more) text))
+one-token parts text at more {c} there token =
+    let here = drop_next text at there in
+    let rest = drop (at + 1) text in
+    let is_token : token_at grounding (c ∷ rest) ≡ suc more = ap (token_at grounding) (sym here) ∙ token in
+    let long : at + suc more - at ≡ suc more = omega in
+    let further : at + 1 + more ≡ at + suc more = omega in
+    let said : take (suc more) (c ∷ rest) ≡ between text at (at + suc more) =
+        ap (take (suc more)) (sym here) ∙ ap (λ n. take n (drop at text)) (sym long)
+            ∙ sym (drop-take at (at + suc more) text) in
+    let later : content_from more rest ≡ content_from 0 (drop (at + suc more) text) =
+        skipped more rest ∙ ap (content_from 0) (drop-drop more (at + 1) text ∙ ap (λ n. drop n text) further) in
+    grind only (here, is_token, said, later, nothing-between text (at + suc more))
+
+pub content-push_content-index-2-requires : goal.content-push_content-index-2-requires-goal
+content-push_content-index-2-requires it =
+    let text = it.args.text.now in
+    omega only (token-length grounding (drop it.loop-at.at text), length-drop it.loop-at.at text,
+      it.grounding_at-token.ensures.value, it.loop-at-test.is, it.len.ensures.value)
+
+pub content-push_content-loop-at-preserved : goal.content-push_content-loop-at-preserved-goal
+content-push_content-loop-at-preserved it =
+    let (order, bound, same) = it.loop-at.invariant in
+    let text = it.args.text.now in
+    let (c, there) = has_some text it.loop-at.at (omega only (it.loop-at-test.is, it.len.ensures.value)) in
+    let step = one-more it.loop-at.parts text it.loop-at.start it.loop-at.at order there
+        (sym it.grounding_at-token.ensures.value ∙ grind (it.if-token-eq0.is)) in
+    (omega, omega, grind only (it.at.is, step, same))
+
+pub content-push_content-loop-at-preserved-2 : goal.content-push_content-loop-at-preserved-2-goal
+content-push_content-loop-at-preserved-2 it =
+    let (order, bound, same) = it.loop-at.invariant in
+    let text = it.args.text.now in
+    let (c, there) = has_some text it.loop-at.at (omega only (it.loop-at-test.is, it.len.ensures.value)) in
+    let (more, is_more) = not-zero it.grounding_at-token.result it.if-token-eq0.is in
+    let step = one-token it.borrow-say.new text it.loop-at.at more there
+        (sym it.grounding_at-token.ensures.value ∙ is_more) in
+    (omega, omega only (it.at.is, token-length grounding (drop it.loop-at.at text), length-drop it.loop-at.at text,
+        it.grounding_at-token.ensures.value, it.loop-at-test.is, it.len.ensures.value),
+            grind only (it.at.is, is_more, step, same, it.say.ensures.value,
+      it.index.ensures.value, it.push.ensures.value, it.index-2.ensures.value))
+
+pub content-push_content-returns : goal.content-push_content-returns-goal
+content-push_content-returns it =
+    let (order, bound, same) = it.loop-at.invariant in
+    let text = it.args.text.now in
+    let done : it.loop-at.at ≡ length text = omega only (bound, it.loop-at-test.is, it.len.ensures.value) in
+    grind only (done, same, take-length text, drop_of_length-le text {i = it.loop-at.at} (omega only (done)),
+      it.index-3.ensures.value, it.say-2.ensures.value)
+
+pub content-push_content-returns-clause-own : goal.content-push_content-returns-clause-own-goal
+content-push_content-returns-clause-own it = own 0 it.args.text.now

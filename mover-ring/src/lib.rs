@@ -8,7 +8,6 @@ pub mod hosts;
 pub mod layout;
 pub mod link;
 pub mod mesh;
-pub mod net;
 pub mod rounds;
 pub mod serve;
 pub mod slab;

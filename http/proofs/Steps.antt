@@ -1,0 +1,215 @@
+-- Many bytes at once, and what comes after the end.
+from RattleGenerated.Prelude use ThisTarget
+mod Steps where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.http.specs use Sound, endless, is_over, run, step, taken
+from Rattle.http.types use AfterData, Done, InBody, InData, InSize, Reader, Refused, Stage
+from RattleGenerated.Prelude use Bool, Some, cond, false, leb, true
+from native.Bool use eqb
+from native.List use drop, drop-drop, get_elem?, length, length-append, length-drop, length-take, take, take-append-drop
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub run-append : (reader : Reader) (a b : List ℕ) → run reader (a ++ b) ≡ run (run reader a) b
+run-append _ [] _ = refl
+run-append reader (c ∷ a) b = run-append (step reader c) a b
+
+pub run-split : (reader : Reader) (n : ℕ) (bytes : List ℕ)
+  → run (run reader (take n bytes)) (drop n bytes) ≡ run reader bytes
+run-split reader n bytes =
+    sym (run-append reader (take n bytes) (drop n bytes)) ∙ ap (run reader) (take-append-drop n bytes)
+
+-- Nothing happens after the end.
+step-over : (reader : Reader) (c : ℕ) → is_over reader.stage ≡ true → step reader c ≡ reader
+step-over reader c over = go reader.stage refl
+  where
+    go : (stage : Stage) → reader.stage ≡ stage → step reader c ≡ reader
+    go Done is = grind only (is)
+    go (Refused _) is = grind only (is)
+    go stage is = absurd (grind only (is, over))
+
+pub run-over : (reader : Reader) (bytes : List ℕ) → is_over reader.stage ≡ true → run reader bytes ≡ reader
+run-over _ [] _ = refl
+run-over reader (c ∷ rest) over = ap (λ reader. run reader rest) (step-over reader c over) ∙ run-over reader rest over
+
+-- The reader with more of the body.
+abbrev pub with_body : Reader → List ℕ → Stage → Reader
+with_body reader bytes stage =
+    record { most = reader.most; stage = stage; head = reader.head; body = reader.body ++ bytes; found = reader.found;
+      extra = reader.extra; line = reader.line; }
+
+pub run-body : (reader : Reader) (left c : ℕ) (rest : List ℕ) → reader.stage ≡ InBody left → suc (length rest) ≤ left
+    → run reader (c ∷ rest) ≡ with_body reader (c ∷ rest)
+      (cond (eqb (suc (length rest)) left) Done (InBody (left - suc (length rest))))
+run-body reader left c [] is fits = grind only (is, fits)
+run-body reader left c (d ∷ rest) is fits =
+    let next : step reader c ≡ with_body reader [ c ] (InBody (left - 1)) = grind only (is, fits) in
+    ap (λ reader. run reader (d ∷ rest)) next
+      ∙ (run-body (with_body reader [ c ] (InBody (left - 1))) (left - 1) d rest refl (omega only (fits))
+      ∙ grind only (append_assoc reader.body [ c ] (d ∷ rest), fits))
+
+pub run-data : (reader : Reader) (left c : ℕ) (rest : List ℕ) → reader.stage ≡ InData left → suc (length rest) ≤ left
+    → run reader (c ∷ rest) ≡ with_body reader (c ∷ rest)
+      (cond (eqb (suc (length rest)) left) AfterData (InData (left - suc (length rest))))
+run-data reader left c [] is fits = grind only (is, fits)
+run-data reader left c (d ∷ rest) is fits =
+    let next : step reader c ≡ with_body reader [ c ] (InData (left - 1)) = grind only (is, fits) in
+    ap (λ reader. run reader (d ∷ rest)) next
+      ∙ (run-data (with_body reader [ c ] (InData (left - 1))) (left - 1) d rest refl (omega only (fits))
+      ∙ grind only (append_assoc reader.body [ c ] (d ∷ rest), fits))
+
+-- The same for any bytes that aren't none.
+pub run-body-of : (reader : Reader) (left : ℕ) (bytes : List ℕ) → reader.stage ≡ InBody left → 0 < length bytes
+  → length bytes ≤ left
+    → run reader bytes ≡ with_body reader bytes (cond (eqb (length bytes) left) Done (InBody (left - length bytes)))
+run-body-of _ _ [] _ never _ = absurd (omega only never)
+run-body-of reader left (c ∷ rest) is _ fits = run-body reader left c rest is fits
+
+pub run-data-of : (reader : Reader) (left : ℕ) (bytes : List ℕ) → reader.stage ≡ InData left → 0 < length bytes
+  → length bytes ≤ left
+    → run reader bytes ≡ with_body reader bytes
+      (cond (eqb (length bytes) left) AfterData (InData (left - length bytes)))
+run-data-of _ _ [] _ never _ = absurd (omega only never)
+run-data-of reader left (c ∷ rest) is _ fits = run-data reader left c rest is fits
+
+-- What was taken so far is all that counts, if the end is there.
+pub fed-over : (old now : Reader) (bytes : List ℕ) (at : ℕ) → run old (take at bytes) ≡ now → is_over now.stage ≡ true
+  → run old bytes ≡ now
+fed-over old now bytes at is over =
+    sym (run-split old at bytes) ∙ (ap (λ reader. run reader (drop at bytes)) is ∙ run-over now (drop at bytes) over)
+
+take-two : (at n : ℕ) (bytes : List ℕ) → take (at + n) bytes ≡ take at bytes ++ take n (drop at bytes)
+take-two zero _ _ = grind only
+take-two (suc at) n [] = grind only
+take-two (suc at) n (c ∷ bytes) = grind only (take-two at n bytes)
+
+pub fed-more : (old now after : Reader) (bytes : List ℕ) (at n : ℕ) → run old (take at bytes) ≡ now
+  → after ≡ run now (take n (drop at bytes))
+    → run old (take (at + n) bytes) ≡ after
+fed-more old now after bytes at n is more =
+    ap (run old) (take-two at n bytes) ∙ (run-append old (take at bytes) (take n (drop at bytes))
+      ∙ (ap (λ reader. run reader (take n (drop at bytes))) is ∙ sym more))
+
+pub sound-size : (reader : Reader) (any : Bool) (size : ℕ) → Sound reader → reader.stage ≡ InSize any size
+  → size ≤ endless
+sound-size reader any size (most, _, _, _, stage) is = grind only (most, stage, is)
+
+pub first-of : (list : List ℕ) (c : ℕ) → get_elem? list 0 ≡ Some c → take 1 list ≡ [ c ]
+first-of [] _ never = absurd (grind only never)
+first-of (d ∷ rest) c is = grind only (is)
+
+pub nothing-in : (list : List ℕ) → length list ≡ 0 → list ≡ []
+nothing-in [] _ = refl
+nothing-in (_ ∷ _) never = absurd (omega only never)
+
+-- ---- How many bytes are taken
+
+pub taken-over : (reader : Reader) (bytes : List ℕ) → is_over reader.stage ≡ true → taken reader bytes ≡ 0
+taken-over _ [] _ = refl
+taken-over reader (c ∷ rest) over = grind only (over)
+
+pub taken-all : (reader : Reader) (bytes : List ℕ) → is_over (run reader bytes).stage ≡ false
+  → taken reader bytes ≡ length bytes
+taken-all _ [] _ = refl
+taken-all reader (c ∷ rest) on = go (is_over reader.stage) refl (taken-all (step reader c) rest on)
+  where
+    go : (over : Bool) → is_over reader.stage ≡ over → taken (step reader c) rest ≡ length rest
+      → taken reader (c ∷ rest) ≡ suc (length rest)
+    go true over _ = absurd (grind only (ap (λ reader. is_over reader.stage) (run-over reader (c ∷ rest) over), over,
+      on))
+    go false over same = grind only (over, same)
+
+-- All of the first bytes are taken, and then some of the others.
+pub taken-on : (reader : Reader) (a b : List ℕ) → taken reader a ≡ length a
+  → taken reader (a ++ b) ≡ length a + taken (run reader a) b
+taken-on _ [] _ _ = omega only
+taken-on reader (c ∷ a) b all = go (is_over reader.stage) refl (taken-on (step reader c) a b)
+  where
+    go : (over : Bool) → is_over reader.stage ≡ over
+        → (taken (step reader c) a ≡ length a → taken (step reader c) (a ++ b)
+          ≡ length a + taken (run (step reader c) a) b)
+        → taken reader (c ∷ (a ++ b)) ≡ suc (length a) + taken (run (step reader c) a) b
+    go true over _ = absurd (grind only (over, all))
+    go false over then =
+        let same : taken (step reader c) a ≡ length a = grind only (over, all) in
+        let later = then same in
+        grind only (over, later)
+
+pub taken-body : (reader : Reader) (left : ℕ) (bytes : List ℕ) → reader.stage ≡ InBody left → length bytes ≤ left
+  → taken reader bytes ≡ length bytes
+taken-body _ _ [] _ _ = refl
+taken-body reader left (c ∷ []) is _ = grind only (is)
+taken-body reader left (c ∷ d ∷ rest) is fits =
+    let next : (step reader c).stage ≡ InBody (left - 1) = grind only (is, fits) in
+    let later = taken-body (step reader c) (left - 1) (d ∷ rest) next (omega only fits) in
+    grind only (is, later)
+
+pub taken-data : (reader : Reader) (left : ℕ) (bytes : List ℕ) → reader.stage ≡ InData left → length bytes ≤ left
+  → taken reader bytes ≡ length bytes
+taken-data _ _ [] _ _ = refl
+taken-data reader left (c ∷ []) is _ = grind only (is)
+taken-data reader left (c ∷ d ∷ rest) is fits =
+    let next : (step reader c).stage ≡ InData (left - 1) = grind only (is, fits) in
+    let later = taken-data (step reader c) (left - 1) (d ∷ rest) next (omega only fits) in
+    grind only (is, later)
+
+pub taken-one : (reader : Reader) (c : ℕ) → is_over reader.stage ≡ false → taken reader [ c ] ≡ 1
+taken-one reader c on = grind only (on)
+
+pub fed-taken : (old now after : Reader) (bytes : List ℕ) (at n : ℕ) → at + n ≤ length bytes
+  → at + taken now (drop at bytes) ≡ taken old bytes
+    → taken now (take n (drop at bytes)) ≡ n → after ≡ run now (take n (drop at bytes))
+      → (at + n) + taken after (drop (at + n) bytes) ≡ taken old bytes
+fed-taken old now after bytes at n fits so-far all is =
+    let rest = drop at bytes in
+    let len : length (take n rest) ≡ n = omega only (length-take n rest, length-drop at bytes, fits) in
+    let more = taken-on now (take n rest) (drop n rest) (all ∙ sym len) in
+    let whole : taken now rest ≡ length (take n rest) + taken (run now (take n rest)) (drop n rest) = ap (taken now)
+      (sym (take-append-drop n rest)) ∙ more in
+    let behind-both : drop n rest ≡ drop (at + n) bytes = grind only (drop-drop n at bytes) in
+    let same : taken after (drop (at + n) bytes)
+      ≡ taken (run now (take n rest)) (drop n rest) = grind only (is, behind-both) in
+    omega only (so-far, whole, len, same)
+
+-- ---- Every byte that is taken is counted
+
+abbrev pub total : Reader → ℕ
+total reader = length reader.head + length reader.body + reader.extra
+
+abbrev pub is_refused : Stage → Bool
+is_refused (Refused _) = true
+is_refused _ = false
+
+step-total : (reader : Reader) (c : ℕ) → is_over reader.stage ≡ false → is_refused (step reader c).stage ≡ false
+  → total (step reader c) ≡ suc (total reader)
+step-total reader c on fine = go reader.stage refl
+  where
+    go : (stage : Stage) → reader.stage ≡ stage → total (step reader c) ≡ suc (total reader)
+    go stage is = grind only (is, on, fine, length-append reader.head [ c ], length-append reader.body [ c ])
+
+run-refused : (reader : Reader) (bytes : List ℕ) → is_refused reader.stage ≡ true
+  → is_refused (run reader bytes).stage ≡ true
+run-refused reader bytes refused = go reader.stage refl
+  where
+    go : (stage : Stage) → reader.stage ≡ stage → is_refused (run reader bytes).stage ≡ true
+    go (Refused why) is = ap (λ reader. is_refused reader.stage) (run-over reader bytes (ap is_over is)) ∙ refused
+    go stage is = absurd (grind only (is, refused))
+
+pub run-total : (reader : Reader) (bytes : List ℕ) → is_refused (run reader bytes).stage ≡ false
+  → total (run reader bytes) ≡ total reader + taken reader bytes
+run-total _ [] _ = omega only
+run-total reader (c ∷ rest) fine =
+    go (is_over reader.stage) refl (is_refused (step reader c).stage) refl (run-total (step reader c) rest fine)
+  where
+    go : (over : Bool) → is_over reader.stage ≡ over → (refused : Bool) → is_refused (step reader c).stage ≡ refused
+        → total (run (step reader c) rest) ≡ total (step reader c) + taken (step reader c) rest
+          → total (run reader (c ∷ rest)) ≡ total reader + taken reader (c ∷ rest)
+    go true over _ _ _ =
+        let same = ap total (run-over reader (c ∷ rest) over) in
+        let nothing = taken-over reader (c ∷ rest) over in
+        omega only (same, nothing)
+    go false _ true refused _ = absurd (grind only (run-refused (step reader c) rest refused, fine))
+    go false on false refused later =
+        let one = step-total reader c on refused in
+        let count : taken reader (c ∷ rest) ≡ suc (taken (step reader c) rest) = grind only (on) in
+        omega only (one, count, later)

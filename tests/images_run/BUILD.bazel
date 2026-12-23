@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Answers questions about images for tests/images_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "images_run",
+    deps = [
+        "//images",
+        "@rattle//library/std",
+    ],
+)

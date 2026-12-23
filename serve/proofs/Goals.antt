@@ -20,9 +20,6 @@ pub impl-Engine-text-returns : goal.impl-Engine-text-returns-goal
 impl-Engine-text-returns it =
     it.as_slice.ensures.value ∙ read [] it.deref.ensures.value refl it.element-value.is
 
-pub impl-Engine-job-returns : goal.impl-Engine-job-returns-goal
-impl-Engine-job-returns it = read None it.deref.ensures.value refl it.element-value.is
-
 -- ## A new engine
 
 still-other : {A : Type 0} (all : List A) (other : A) → ((at : ℕ) → get_or all at other ≡ other)

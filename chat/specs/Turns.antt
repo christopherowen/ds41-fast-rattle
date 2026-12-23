@@ -1,0 +1,80 @@
+-- Where the last turn of the user begins.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.chat.specs.Content use starts_with
+from Rattle.chat.specs.Parts use characters
+from Rattle.chat.types use message-Block as Block, message-Message as Message, message-Role as Role
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.tokens.specs.Utf8 use read
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+-- ## Reminders
+
+abbrev pub open_reminder : List ℕ
+open_reminder = characters "<system-reminder>"
+
+abbrev pub close_reminder : List ℕ
+close_reminder = characters "</system-reminder>"
+
+-- Whether a text has reminders, blanks and nothing else. A reminder has no other one in it. `inside` says that the text
+-- begins in a reminder, and `skip` characters more belong to the sign before.
+abbrev pub reminders_from : (inside : Bool) (skip : ℕ) → List ℕ → Bool
+reminders_from inside skip [] = not inside
+reminders_from inside (suc skip) (c ∷ rest) = reminders_from inside skip rest
+reminders_from false zero (c ∷ rest) =
+    cond (is_whitespace c) (reminders_from false 0 rest)
+      (starts_with open_reminder (c ∷ rest) && reminders_from true 16 rest)
+reminders_from true zero (c ∷ rest) =
+    cond (starts_with close_reminder (c ∷ rest)) (reminders_from false 17 rest)
+      (not (starts_with open_reminder (c ∷ rest)) && reminders_from true 0 rest)
+
+abbrev pub only_reminders : List ℕ → Bool
+only_reminders = reminders_from false 0
+
+abbrev pub all_blank : List ℕ → Bool
+all_blank [] = true
+all_blank (c ∷ rest) = is_whitespace c && all_blank rest
+
+abbrev pub only_text_of_reminders : (text : List ℕ) → Bool
+only_text_of_reminders text = not (all_blank (read text)) && only_reminders (read text)
+
+-- ## Turns
+
+abbrev pub is_answer : Block → Bool
+is_answer (Block.Answer _ _) = true
+is_answer _ = false
+
+abbrev pub any_answers : List Block → Bool
+any_answers [] = false
+any_answers (block ∷ later) = is_answer block || any_answers later
+
+-- `answered` says that the message has answers of tools.
+abbrev pub block_starts : (answered : Bool) → Block → Bool
+block_starts answered (Block.Image _) = true
+block_starts answered (Block.Text text) = not answered || not (only_text_of_reminders text)
+block_starts answered _ = false
+
+abbrev pub any_starts : (answered : Bool) → List Block → Bool
+any_starts answered [] = false
+any_starts answered (block ∷ later) = block_starts answered block || any_starts answered later
+
+-- A message of the user begins a turn, unless it only has answers of tools, perhaps with reminders.
+abbrev pub user_starts : List Block → Bool
+user_starts [] = true
+user_starts (block ∷ later) = any_starts (any_answers (block ∷ later)) (block ∷ later)
+
+abbrev pub starts_turn : (at : ℕ) → Message → Bool
+starts_turn at message = by_role message.role
+  where
+    by_role : Role → Bool
+    by_role Role.System = ltb 0 at
+    by_role Role.User = user_starts message.blocks
+    by_role _ = false
+
+-- The place of the last message that begins a turn, if one of `messages` does, or else `found`.
+abbrev pub last_turn : (at : ℕ) (found : Option ℕ) → List Message → Option ℕ
+last_turn at found [] = found
+last_turn at found (message ∷ later) = last_turn (at + 1) (cond (starts_turn at message) (Some at) found) later

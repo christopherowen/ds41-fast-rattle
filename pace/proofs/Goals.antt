@@ -1,0 +1,214 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.pace.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.pace.crate.proofs.Holding use covers-all, rests-at, sooner-assoc, token-in-time
+from Rattle.pace.crate.proofs.Meaning use
+    after-distinct, after-gives-some, all-distinct, all-has, all-held, all-open, before-gives-nothing, news-none,
+    news-set, none-due, place-in, place-is, rest-flows, settled-awaiting, settled-distinct, settled-has,
+    settled-keeps, settled-rests, settled-waits, tokens-append
+from Rattle.pace.types use News, rule-Rule as Rule, stream-Stream as Stream
+from Rattle.pace.crate.proofs.Text use end-blank, end-plain, says, value-many
+from Rattle.pace.specs use
+    after_all, all_after_one, all_rest, are_distinct, given, has, held_by, holds_nothing, is_awaited, is_awaiting,
+    left, Rested, tokens_of, waits
+from RattleGenerated.Prelude use None, Some
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Requests
+
+add-has : (id : ℕ) (all : List Stream) (stream : Stream) → has id (all ++ [ stream ]) ≡ has id all || eqb stream.id id
+add-has _ [] _ = grind
+add-has id (one ∷ all) stream = grind (add-has id all stream)
+
+add-distinct : (all : List Stream) (stream : Stream) → are_distinct all ≡ true → has stream.id all ≡ false
+    → are_distinct (all ++ [ stream ]) ≡ true
+add-distinct [] _ _ _ = refl
+add-distinct (one ∷ all) stream apart new =
+    grind (apart, new, add-has one.id all stream, add-distinct all stream)
+
+awaits-more : (all : List Stream) (stream : Stream)
+    → is_awaiting (all ++ [ stream ]) ≡ is_awaiting all || is_awaited stream
+awaits-more [] _ = grind
+awaits-more (_ ∷ all) stream = grind (awaits-more all stream)
+
+-- A stream that holds nothing rests whether others wait or not, and one that holds something only if they do.
+add-rests : (before after : Bool) (all : List Stream) (stream : Stream) → all_rest before all ≡ true
+    → (before ≡ true → after ≡ true) → stream.held ≡ [] → stream.over ≡ false
+    → all_rest after (all ++ [ stream ]) ≡ true
+add-rests _ _ [] _ _ _ empty on = grind (empty, on)
+add-rests before after (_ ∷ all) stream calm up empty on =
+    grind (calm, up, empty, on, add-rests before after all stream)
+
+pub impl-Pace-admit-returns-then-is_some-clause-then : goal.impl-Pace-admit-returns-then-is_some-clause-then-goal
+impl-Pace-admit-returns-then-is_some-clause-then it = grind (place-is it.args.id it.args.self.old.streams)
+
+pub impl-Pace-admit-returns-clause-then : goal.impl-Pace-admit-returns-clause-then-goal
+impl-Pace-admit-returns-clause-then it = grind (place-is it.args.id it.args.self.old.streams)
+
+pub impl-Pace-admit-invariant_of-self : goal.impl-Pace-admit-invariant_of-self-goal
+impl-Pace-admit-invariant_of-self it =
+    let all = it.args.self.old.streams in
+    let rule = it.args.self.old.rule in
+    let new = it.new.result in
+    let (apart, calm) = it.ranges.self-invariant.rested in
+    let absent : has new.id all ≡ false = grind (place-is it.args.id all) in
+    let more : waits rule all ≡ true → waits rule (all ++ [ new ]) ≡ true = λ is. grind (is, awaits-more all new) in
+    let next : it.borrow-push.new ≡ all ++ [ new ] = it.push.ensures.value in
+    record {
+      rested = subst (Rested rule) (sym next)
+        (add-distinct all new apart absent,
+          add-rests (waits rule all) (waits rule (all ++ [ new ])) all new calm more (grind) (grind));
+    }
+
+-- ## A step
+
+pub impl-Pace-step-in_bounds-value : goal.impl-Pace-step-in_bounds-value-goal
+impl-Pace-step-in_bounds-value it =
+    grind (place-in it.in-Some.field-0.now.id it.loop-one.streams it.in-Some-place.field-0)
+
+pub impl-Pace-step-loop-one-preserved : goal.impl-Pace-step-loop-one-preserved-goal
+impl-Pace-step-loop-one-preserved it =
+    let now = it.args.now in
+    let one = it.in-Some.field-0.now in
+    let all = it.loop-one.streams in
+    let same : all_after_one now one all ≡ it.after-match-place.streams =
+        elim it.after-match-place.branch [
+          | inl way ↦
+              grind (way, news-set now one all way.in-Some-place.field-0 {stream = way.element-value.value})
+          | inr way ↦ grind (way, news-none now one all, place-is one.id all)
+        ] in
+    grind (same, after-distinct now one all)
+
+waits-same : (rule : Rule) (now : ℕ) (all : List Stream) → waits rule (left rule now all) ≡ waits rule all
+waits-same rule now all = ap (rule.on &&◌) (settled-awaiting rule (waits rule all) now all)
+
+left-rests : (rule : Rule) (now : ℕ) (all : List Stream) → are_distinct all ≡ true → Rested rule (left rule now all)
+left-rests rule now all apart =
+    (settled-distinct rule (waits rule all) now all apart,
+      ap (λ it. all_rest it (left rule now all)) (waits-same rule now all)
+        ∙ settled-rests rule (waits rule all) now all)
+
+pub impl-Pace-step-invariant_of-self : goal.impl-Pace-step-invariant_of-self-goal
+impl-Pace-step-invariant_of-self it =
+    let rule = it.args.self.old.rule in
+    let all = it.loop-one.streams in
+    let next : it.settle-streams.result ≡ left rule it.args.now all = grind in
+    record { rested = subst (Rested rule) (sym next) (left-rests rule it.args.now all (grind)) }
+
+pub impl-Pace-step-returns-clause-order : goal.impl-Pace-step-returns-clause-order-goal
+impl-Pace-step-returns-clause-order it id there =
+    let rule = it.args.self.old.rule in
+    let now = it.args.now in
+    let old = it.args.self.old.streams in
+    let all = it.loop-one.streams in
+    let out = it.args.out.old in
+    grind (tokens-append id out (given rule now all), settled-keeps rule (waits rule all) now id all,
+        all-held now id it.args.news.now old there,
+        append_assoc (tokens_of id out) (tokens_of id (given rule now all)) (held_by id (left rule now all)))
+
+pub impl-Pace-step-returns-clause-over : goal.impl-Pace-step-returns-clause-over-goal
+impl-Pace-step-returns-clause-over it id over =
+    let rule = it.args.self.old.rule in
+    let now = it.args.now in
+    let all = it.loop-one.streams in
+    grind (over, settled-has rule (waits rule all) now id all,
+        all-open now id it.args.news.now it.args.self.old.streams)
+
+pub impl-Pace-step-returns-clause-flows : goal.impl-Pace-step-returns-clause-flows-goal
+impl-Pace-step-returns-clause-flows it none =
+    let rule = it.args.self.old.rule in
+    let now = it.args.now in
+    let all = it.loop-one.streams in
+    let next : it.args.self.new.streams ≡ left rule now all = grind in
+    let still : waits rule all ≡ false = grind (none, next, waits-same rule now all) in
+    subst (λ it. holds_nothing it ≡ true) (sym next)
+      (rest-flows (left rule now all) (grind (still, settled-rests rule (waits rule all) now all)))
+
+pub impl-Pace-step-returns-clause-rests : goal.impl-Pace-step-returns-clause-rests-goal
+impl-Pace-step-returns-clause-rests it =
+    let rule = it.args.self.old.rule in
+    let now = it.args.now in
+    let all = it.loop-one.streams in
+    grind (waits-same rule now all, settled-waits rule (waits rule all) now all)
+
+pub impl-Pace-step-returns-clause-in_time : goal.impl-Pace-step-returns-clause-in_time-goal
+impl-Pace-step-returns-clause-in_time it place stream at is on_time held =
+    let rule = it.args.self.old.rule in
+    let old = it.args.self.old.streams in
+    let news = it.args.news.now in
+    token-in-time rule it.args.now (waits rule old) old (after_all it.args.now news old) news place at {stream = stream}
+      it.ranges.self-rule-invariant.sane.0 is it.ranges.self-invariant.rested.1 on_time held
+
+-- ## When to come again
+
+pub impl-Pace-next-returns-clause-quiet : goal.impl-Pace-next-returns-clause-quiet-goal
+impl-Pace-next-returns-clause-quiet it now before =
+    let rule = it.args.self.now.rule in
+    let all = it.args.self.now.streams in
+    let same = before-gives-nothing rule (waits rule all) now all it.ranges.self-invariant.rested.1 (grind (before)) in
+    (ap (λ it. it.0) same, ap (λ it. it.1) same)
+
+pub impl-Pace-next-returns-clause-rings : goal.impl-Pace-next-returns-clause-rings-goal
+impl-Pace-next-returns-clause-rings it now after =
+    let rule = it.args.self.now.rule in
+    let all = it.args.self.now.streams in
+    after-gives-some rule (waits rule all) now all (grind (after))
+
+pub impl-Pace-next-returns-clause-none : goal.impl-Pace-next-returns-clause-none-goal
+impl-Pace-next-returns-clause-none it none =
+    let rule = it.args.self.now.rule in
+    let all = it.args.self.now.streams in
+    none-due rule (waits rule all) all (grind (none))
+
+ends-first : (now time first : ℕ) → time ≤ first - now → now + time ≤ first ⊎ (time ≡ 0)
+ends-first now time first short = by (ltb first now) refl
+  where
+    by : (past : Bool) → ltb first now ≡ past → now + time ≤ first ⊎ (time ≡ 0)
+    by true past = inr (grind (short, past))
+    by false ahead = inl (grind (short, ahead))
+
+pub impl-Pace-slack-returns-clause-covers : goal.impl-Pace-slack-returns-clause-covers-goal
+impl-Pace-slack-returns-clause-covers it time later place stream result is after soon =
+    let rule = it.args.self.now.rule in
+    let all = it.args.self.now.streams in
+    let first = it.in_ok-first.field-0 in
+    let wait : waits rule all ≡ true = grind in
+    let calm : all_rest true all ≡ true = grind (wait, it.ranges.self-invariant.rested.1) in
+    let bound : it.args.now + time ≤ first ⊎ (time ≡ 0) =
+        ends-first it.args.now time first (grind (result)) in
+    covers-all rule it.args.now time later all place {stream = stream} it.ranges.self-rule-invariant.sane.0 is calm
+      first (grind) bound after soon
+
+-- ## Settings
+
+pub settings-trimmed-loop-text-2-preserved : goal.settings-trimmed-loop-text-2-preserved-goal
+settings-trimmed-loop-text-2-preserved it =
+    let rest = it.middle-rest-then-len-ge1.result.now in
+    let last = it.element-text.value in
+    let whole : it.loop-text-2.text.now ≡ rest ++ [ last ] = grind in
+    grind (whole, end-blank rest last)
+
+pub settings-trimmed-returns : goal.settings-trimmed-returns-goal
+settings-trimmed-returns it = elim it.after-loop-text-2.branch [
+  | inl way ↦
+      let rest = way.middle-rest-then-len-ge1.result.now in
+      let last = way.element-text.value in
+      let whole : it.loop-text-2.text.now ≡ rest ++ [ last ] = grind (way) in
+      grind (whole, way, end-plain rest last)
+  | inr way ↦ grind (way)
+]
+
+pub settings-value-loop-code-preserved : goal.settings-value-loop-code-preserved-goal
+settings-value-loop-code-preserved it =
+    let base = it.args.base in
+    let rest : List ℕ = it.borrow-next.new in
+    (grind (value-many base it.if-size.size it.size.result rest), grind)
+
+pub settings-is_said-returns : goal.settings-is_said-returns-goal
+settings-is_said-returns it = grind (says it.in-Some.field-0)

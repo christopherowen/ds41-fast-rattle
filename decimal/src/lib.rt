@@ -1,0 +1,37 @@
+//! Numbers in decimal: whole numbers in a range, the bits of the nearest float, and the shortest text of a float.
+//!
+//! All of it is done with whole numbers. No float is ever computed with.
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod big;
+pub mod float;
+pub mod integer;
+pub mod nearest;
+pub mod number;
+pub mod shortest;
+
+/// A number as both floats. `double` and `single` are their bits without the sign.
+#[derive(Clone, Copy)]
+#[total]
+pub struct Both {
+    pub negative: bool,
+    pub double: u64,
+    pub single: u32,
+}
+
+/// An `f64`: its sign, and its bits without the sign.
+#[derive(Clone, Copy)]
+#[total]
+pub struct Size {
+    pub negative: bool,
+    pub bits: u64,
+}
+
+/// `digits * 10 ^ (place - 400)`
+#[derive(Clone, Copy)]
+#[total]
+pub struct Short {
+    pub digits: u64,
+    pub place: u32,
+}

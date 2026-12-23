@@ -4,13 +4,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod Steps ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
-from Rattle.accept.specs use reason
 from Rattle.serve.crate.proofs.Lists use is-item, last-one, same-some
 from Rattle.serve.specs use
-    Beside, Ends, Goes_on, Passed, Planned, Same_size, Took, Untouched, nothing, stop_of, tokens_of
+    Beside, Ends, Goes_on, Passed, Planned, Same_size, Took, Untouched, nothing, reason_of, tokens_of
 from Rattle.serve.types use Answer, Engine, Part
-from RattleGenerated.Prelude use None, Some, cond
-from native.Bool use ltb
+from RattleGenerated.Prelude use None, Option, Some
 from native.List use get_elem?, get_or, get_or-append, length, length-append
 from std.Bool use Bool
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -18,7 +16,7 @@ from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- The first `at` parts are done.
-pub record Passing (keep : Bool) (parts : List Part) (given : List (List ℕ)) (answers : List Answer) (at : ℕ)
+pub record Passing (keep : Bool) (parts : List Part) (given : List (List (Option ℕ))) (answers : List Answer) (at : ℕ)
     (before now : Engine) : Type 0 where
   pub count : length answers ≡ at
   pub took : (i : ℕ) (part : Part) → i < at → get_elem? parts i ≡ Some part
@@ -39,7 +37,7 @@ untouched-then one other = record {
   parked = other.parked ∙ one.parked;
 }
 
-pub begins : {keep : Bool} {parts : List Part} {given : List (List ℕ)} {engine : Engine} → Passing keep parts given [] 0 engine engine
+pub begins : {keep : Bool} {parts : List Part} {given : List (List (Option ℕ))} {engine : Engine} → Passing keep parts given [] 0 engine engine
 begins = record {
   count = refl;
   took = λ _ _ early. absurd (omega only early);
@@ -47,7 +45,7 @@ begins = record {
   same_size = (refl, omega);
 }
 
-mod _ {keep : Bool} {part : Part} {given : List ℕ} {answer : Answer} {a b c : Engine} where
+mod _ {keep : Bool} {part : Part} {given : List (Option ℕ)} {answer : Answer} {a b c : Engine} where
   -- What happens to other slots afterwards doesn't matter.
   took-early : Took keep part given answer a b → Untouched part.slot b c → Same_size b c → Took keep part given answer a c
   took-early took still later = record {
@@ -93,8 +91,7 @@ mod _ {keep : Bool} {part : Part} {given : List ℕ} {answer : Answer} {a b c : 
     is_job = sym still.job ∙ took.is_job;
     same_id = took.same_id;
     tokens = took.tokens ∙ ap (λ text. tokens_of took.one part text given) still.text;
-    reason = took.reason ∙ ap (λ text. cond (ltb (part.from + length part.tokens) (length text)) None
-      (reason (stop_of took.one text) answer.tokens)) still.text;
+    reason = took.reason ∙ ap (λ text. reason_of took.one part text given answer.tokens) still.text;
     text = took.text ∙ ap (◌++ answer.tokens) still.text;
     goes_on = λ is.
         let on = took.goes_on is in
@@ -114,7 +111,7 @@ mod _ {keep : Bool} {part : Part} {given : List ℕ} {answer : Answer} {a b c : 
         };
   }
 
-pub passes : {keep : Bool} {parts : List Part} {given : List (List ℕ)} {answers : List Answer} {at : ℕ} {before now after : Engine}
+pub passes : {keep : Bool} {parts : List Part} {given : List (List (Option ℕ))} {answers : List Answer} {at : ℕ} {before now after : Engine}
     {part : Part} {answer : Answer} → Planned before parts → get_elem? parts at ≡ Some part
     → Passing keep parts given answers at before now → Took keep part (get_or given at []) answer now after
     → Beside part.slot now after → Passing keep parts given (answers ++ [ answer ]) (at + 1) before after
@@ -141,7 +138,7 @@ passes {keep} {parts} {given} {answers} {at} {before} {now} {after} {part} {answ
     still : Untouched part.slot before now
     still = so_far.rest part.slot (λ i other early there same. omega only (plan.ordered i at other part there is early, same))
 
-pub passed : {keep : Bool} {parts : List Part} {given : List (List ℕ)} {answers : List Answer} {at : ℕ} {before after : Engine}
+pub passed : {keep : Bool} {parts : List Part} {given : List (List (Option ℕ))} {answers : List Answer} {at : ℕ} {before after : Engine}
     → Passing keep parts given answers at before after → at ≡ length parts → Passed keep parts given answers before after
 passed {parts} so_far all = record {
   count = so_far.count ∙ all;

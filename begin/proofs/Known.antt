@@ -1,0 +1,96 @@
+-- What is known after a chunk, as `past_after` counts it.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Known ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.begin.crate.proofs.Lists use both, conj, which
+from Rattle.begin.specs use is_full, is_same, known_next, max_of
+from Rattle.resume.specs use Full, class, class_after
+from Rattle.resume.types use Engine as Rules, Piece
+from RattleGenerated.Prelude use cond, max
+from native.Bool use leb, ltb
+from native.List use get_or
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+same-to-itself : (a : Bool) → is_same a a ≡ true
+same-to-itself true = refl
+same-to-itself false = refl
+
+is-same : (a b : Bool) → is_same a b ≡ true → a ≡ b
+is-same true true _ = refl
+is-same true false never = absurd (cc only never)
+is-same false true never = absurd (cc only never)
+is-same false false _ = refl
+
+four-same : {a b c d a' b' c' d' : Bool}
+    → is_same a a' && (is_same b b' && (is_same c c' && is_same d d')) ≡ true → [ a, b, c, d ] ≡ [ a', b', c', d' ]
+four-same {a} {b} {c} {d} {a'} {b'} {c'} {d'} is =
+    let (one, rest) = both {a = is_same a a'} is in
+    let (two, rest) = both {a = is_same b b'} rest in
+    let (three, four) = both {a = is_same c c'} rest in
+    ap (λ a. [ a, b, c, d ]) (is-same a a' one) ∙ ap (λ b. [ a', b, c, d ]) (is-same b b' two)
+      ∙ ap (λ c. [ a', b', c, d ]) (is-same c c' three) ∙ ap (λ d. [ a', b', c', d ]) (is-same d d' four)
+
+same-four : {a b c d a' b' c' d' : Bool} → [ a, b, c, d ] ≡ [ a', b', c', d' ]
+    → is_same a a' && (is_same b b' && (is_same c c' && is_same d d')) ≡ true
+same-four {a} {b} {c} {d} are =
+    subst (λ all. is_same a (get_or all 0 false) && (is_same b (get_or all 1 false)
+        && (is_same c (get_or all 2 false) && is_same d (get_or all 3 false))) ≡ true) are
+      (conj (same-to-itself a) (conj (same-to-itself b) (conj (same-to-itself c) (same-to-itself d))))
+
+-- Whether the piece has the same class as a full chunk.
+abbrev like_full : Rules → Piece → Bool
+like_full rules piece =
+    is_same (ltb 1024 piece.rows) (ltb 1024 rules.chunk)
+      && (is_same (leb rules.parallel_rows piece.rows) (leb rules.parallel_rows rules.chunk)
+        && (is_same (leb rules.paired_rows piece.rows) (leb rules.paired_rows rules.chunk)
+          && is_same (leb rules.wide_rows piece.rows) (leb rules.wide_rows rules.chunk)))
+
+pub full-if : (rules : Rules) (piece : Piece) → is_full rules piece ≡ true → Full rules piece
+full-if rules piece is = elim (which (ltb 1024 piece.rows)) [
+  | inl big ↦ inl (grind only big,
+      four-same (sym (ap (λ test. cond test (like_full rules piece) piece.small_as_full) big) ∙ is))
+  | inr small ↦ inr (grind only small,
+      sym (ap (λ test. cond test (like_full rules piece) piece.small_as_full) small) ∙ is)
+]
+
+pub full-then : (rules : Rules) (piece : Piece) → Full rules piece → is_full rules piece ≡ true
+full-then rules piece (inl (big, same)) =
+    let is : ltb 1024 piece.rows ≡ true = grind only big in
+    ap (λ test. cond test (like_full rules piece) piece.small_as_full) is ∙ same-four same
+full-then rules piece (inr (small, told)) =
+    let is : ltb 1024 piece.rows ≡ false = grind only small in
+    ap (λ test. cond test (like_full rules piece) piece.small_as_full) is ∙ told
+
+pub is-max : (a b : ℕ) → max a b ≡ max_of a b
+is-max a b = elim (which (ltb a b)) [
+  | inl less ↦
+      let is : a < b = grind only less in
+      let biggest : max a b ≡ b = omega only is in
+      biggest ∙ sym (ap (λ test. cond test b a) less)
+  | inr more ↦
+      let is : b ≤ a = grind only more in
+      let biggest : max a b ≡ a = omega only is in
+      biggest ∙ sym (ap (λ test. cond test b a) more)
+]
+
+pub known-is : (rules : Rules) (piece : Piece) (before after : ℕ) → class_after rules piece before after
+    → after ≡ known_next rules piece before
+known-is rules piece before after (other, more, gap) = elim (which (is_full rules piece)) [
+  | inl is ↦
+      let full = full-if rules piece is in
+      sym (ap (λ test. cond test (cond (leb piece.from before) (max_of before (piece.start + piece.rows)) before)
+          (min before piece.from)) is
+        ∙ elim (which (leb piece.from before)) [
+          | inl near ↦ ap (λ test. cond test (max_of before (piece.start + piece.rows)) before) near
+              ∙ sym (more full (grind only near) ∙ is-max before (piece.start + piece.rows))
+          | inr far ↦ ap (λ test. cond test (max_of before (piece.start + piece.rows)) before) far
+              ∙ sym (gap full (grind only far))
+        ])
+  | inr isnt ↦ other (λ full. absurd (cc only (full-then rules piece full, isnt)))
+      ∙ sym (ap (λ test. cond test (cond (leb piece.from before) (max_of before (piece.start + piece.rows)) before)
+          (min before piece.from)) isnt)
+]

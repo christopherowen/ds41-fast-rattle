@@ -1,0 +1,108 @@
+//! Where the rows of images stand in a prompt, and which of them a part of the prompt has.
+
+ghost { from Rattle.images.specs use before, fits, is_needed, is_placeholders, rows_in };
+
+/// `MAX_IMAGES_PER_REQUEST`
+pub const MOST_IMAGES: usize = 16;
+/// `MAX_VISION_TOKENS_PER_REQUEST`
+pub const MOST_ROWS: u32 = 4096;
+/// The token that stands for each row of an image.
+pub const PLACEHOLDER: u32 = 129_264;
+
+/// The rows of one image: `start` is the first, and there are `count`.
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub start: u32,
+    pub count: u32,
+}
+
+/// Rows of the images, counted over all images that are needed.
+#[derive(Clone, Copy)]
+pub struct Rows {
+    pub first: u32,
+    pub count: u32,
+}
+
+/// `min(count, at - start)`: the rows of an image that stand before `at`.
+#[total]
+fn rows_of(span: &Span, at: u32) -> u32
+    ensures { result ≡ min span.now.count (at - span.now.start) }
+{
+    let passed = at.saturating_sub(span.start);
+    if passed < span.count { passed } else { span.count }
+}
+
+/// Whether all of these tokens stand for rows of images.
+#[total]
+fn are_placeholders(tokens: &[u32], from: usize, to: usize) -> bool
+    requires { from ≤ to × to ≤ length tokens.now }
+    ensures { result ≡ is_placeholders (take (to - from) (drop from tokens.now)) }
+{
+    let mut at = from;
+    while at < to {
+        if tokens[at] != PLACEHOLDER {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// `validate_vl_image_spans`: whether a prompt may have these images. They come one after another, each within the
+/// prompt and on the tokens for it, and neither they nor their rows are too many.
+#[total]
+pub fn may_have(prompt: &[u32], spans: &[Span]) -> bool
+    ensures { result ≡ (leb (length spans.now) 16 && leb (rows_in spans.now) 4096 && fits 0 prompt.now spans.now) }
+{
+    if spans.len() > MOST_IMAGES {
+        return false;
+    }
+    let mut from = 0;
+    let mut rows = 0;
+    for span in spans {
+        let start = span.start as usize;
+        let end = start + span.count as usize;
+        if start < from || span.count == 0 || end > prompt.len() || span.count > MOST_ROWS - rows {
+            return false;
+        }
+        if !are_placeholders(prompt, start, end) {
+            return false;
+        }
+        rows += span.count;
+        from = end;
+    }
+    true
+}
+
+/// `image_needed`: whether a prompt still needs the features of an image, if its first `kept` rows are there already.
+#[total]
+pub fn needs(span: &Span, kept: u32) -> bool
+    ensures { result ≡ is_needed kept span.now }
+{
+    span.start as u64 + span.count as u64 > kept as u64
+}
+
+/// How many rows of the images that are needed stand before `at`.
+#[total]
+pub fn rows_before(spans: &[Span], kept: u32, at: u32) -> u32
+    requires { rows_in spans.now ≤ 4096 }
+    ensures { result ≡ before kept at spans.now }
+{
+    let mut rows = 0;
+    for span in spans {
+        if needs(span, kept) {
+            rows += rows_of(span, at);
+        }
+    }
+    rows
+}
+
+/// Which rows of the needed images stand from `low` to before `high`.
+#[total]
+pub fn rows_within(spans: &[Span], kept: u32, low: u32, high: u32) -> Rows
+    requires { rows_in spans.now ≤ 4096 × low ≤ high }
+    ensures { (result.first ≡ before kept low spans.now) × (result.first + result.count ≡ before kept high spans.now) }
+{
+    let first = rows_before(spans, kept, low);
+    Rows { first, count: rows_before(spans, kept, high) - first }
+}

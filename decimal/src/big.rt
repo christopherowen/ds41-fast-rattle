@@ -1,0 +1,109 @@
+//! Large numbers, in limbs of 32 bits.
+
+ghost { from Rattle.decimal.specs use big };
+ghost { from RattleGenerated.Prelude use leb };
+ghost { from native.List use get_or };
+
+use std::vec::Vec;
+
+const LIMB: u64 = 4_294_967_296;
+
+/// `number * by + more`
+#[total]
+pub fn times(number: &[u32], by: u32, more: u32) -> Vec<u32>
+    ensures { big result ≡ big number.now * by + more }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut carry = more as u64;
+    for &low in number {
+        let sum = low as u64 * by as u64 + carry;
+        out.push((sum % LIMB) as u32);
+        carry = sum / LIMB;
+    }
+    if carry != 0 {
+        out.push(carry as u32);
+    }
+    out
+}
+
+#[total]
+fn limb_at(number: &[u32], at: usize) -> u32
+    ensures { result ≡ get_or number.now at 0 }
+{
+    if at < number.len() { number[at] } else { 0 }
+}
+
+/// `from - what`, if it isn't below 0.
+#[total]
+pub fn minus(from: &[u32], what: &[u32]) -> Option<Vec<u32>>
+    ensures { elim result [ Some left ↦ big left + big what.now ≡ big from.now | None ↦ big from.now < big what.now ] }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut borrow = 0;
+    let mut at = 0;
+    while at < from.len() || at < what.len() {
+        let sum = LIMB + limb_at(from, at) as u64 - limb_at(what, at) as u64 - borrow;
+        out.push((sum % LIMB) as u32);
+        borrow = 1 - sum / LIMB;
+        at += 1;
+    }
+    if borrow == 0 { Some(out) } else { None }
+}
+
+/// `one + other`
+#[total]
+pub fn plus(one: &[u32], other: &[u32]) -> Vec<u32>
+    ensures { big result ≡ big one.now + big other.now }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut carry = 0;
+    let mut at = 0;
+    while at < one.len() || at < other.len() {
+        let sum = limb_at(one, at) as u64 + limb_at(other, at) as u64 + carry;
+        out.push((sum % LIMB) as u32);
+        carry = sum / LIMB;
+        at += 1;
+    }
+    if carry != 0 {
+        out.push(carry as u32);
+    }
+    out
+}
+
+/// `number * 2 ^ by`
+#[total]
+pub fn shifted(number: &[u32], by: usize) -> Vec<u32>
+    ensures { big result ≡ big number.now * 2 ^ by }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut left = by;
+    while left >= 32 {
+        out.push(0);
+        left -= 32;
+    }
+    let mut rest = times(number, 1, 0);
+    let mut more = left;
+    while more > 0 {
+        rest = times(&rest, 2, 0);
+        more -= 1;
+    }
+    out.extend_from_copies(&rest);
+    out
+}
+
+/// `number * by`
+#[total]
+pub fn times_long(number: &[u32], by: u64) -> Vec<u32>
+    ensures { big result ≡ big number.now * by }
+{
+    let high = shifted(&times(number, (by / LIMB) as u32, 0), 32);
+    plus(&times(number, (by % LIMB) as u32, 0), &high)
+}
+
+/// If `one` isn't above `other`.
+#[total]
+pub fn at_most(one: &[u32], other: &[u32]) -> bool
+    ensures { result ≡ leb (big one.now) (big other.now) }
+{
+    minus(other, one).is_some()
+}

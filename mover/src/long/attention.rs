@@ -122,8 +122,8 @@ impl Long {
         if layer.compressor.is_some() {
             attention.compress_batch(on, layer, number, batch, slots, pass, rows)?;
         }
-        if layer.chooser.is_some() {
-            attention.choose_batch(on, layer, number, batch, slots, pass, rows)?;
+        if let Some(chooser) = &layer.chooser {
+            attention.choose_batch(on, chooser, number, batch, slots, pass, rows)?;
         }
         let (codes, scales) = (batch.heads(), batch.heads().start / SCALED..batch.heads().end / SCALED);
         let program = &kernels.prefill.encode;
