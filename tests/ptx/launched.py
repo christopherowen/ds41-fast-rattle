@@ -36,28 +36,37 @@ for number, path in enumerate(sys.argv[2:]):
         for k in range(i, max(-1, i - 64), -1):
             if t[k][0] <= at < t[k][0] + max(t[k][1], 1): return t[k][2]
         return f'{number}:{sec}:0:section {names[sec]}'
+    open_at = collections.defaultdict(list)
     for i, h in enumerate(heads):
         if h[1] != 4: continue
         sec = h[7]; n = names[sec]
         if n.startswith(('.eh_frame', '.debug', '.gcc_except', '.note')): continue
         for k in range(h[5] // 24):
-            at, info, add = struct.unpack_from('<QQq', raw, h[4] + k * 24); kind, s, base, key = syms[info >> 32]
+            at, info, add = struct.unpack_from('<QQq', raw, h[4] + k * 24); open_at[sec].append(at); kind, s, base, key = syms[info >> 32]
             if kind == 3: key = owner(s, base + add + (4 if info & 0xffffffff in (2, 4, 9, 41, 42) and names[s].startswith('.text') else 0)) if s else None
             if not key: continue
             if n.startswith(('.init_array', '.ctors')):
                 if not CUT.search(key): roots.add(key)
             else: edges[owner(sec, at)].add(key)
-    # References inside a section, which the assembler settles without a relocation.
-    code = iter([i for i, h in enumerate(heads) if h[2] & 4 and h[1] == 1 and h[5]]); sec = None
+    # References inside a section, which the assembler settles without a relocation. An instruction with one has no target yet:
+    # objdump shows the next instruction, which is the start of another function if a call is the last thing in one.
+    for t in open_at.values(): t.sort()
+    code = iter([i for i, h in enumerate(heads) if h[2] & 4 and h[1] == 1 and h[5]]); sec = None; waiting = None
+    def settle(end):
+        if not waiting: return
+        t = open_at.get(sec, []); i = bisect.bisect_left(t, waiting[0])
+        if i < len(t) and t[i] < end: return
+        a, b = owner(sec, waiting[0]), owner(sec, waiting[1])
+        if a != b: edges[a].add(b)
     for l in subprocess.run(['objdump', '-d', '--no-show-raw-insn', path], capture_output=True, text=True, check=True).stdout.splitlines():
         if l.startswith('Disassembly of section '):
-            sec = next(code)
+            settle(1 << 62); waiting = None; sec = next(code)
             if names[sec] != l[23:-1]: sys.exit(f'{names[sec]} is not {l}')
             continue
-        m = re.match(r'\s*([0-9a-f]+):.*?(?:# |\s)([0-9a-f]+) <', l)
-        if m:
-            a, b = owner(sec, int(m[1], 16)), owner(sec, int(m[2], 16))
-            if a != b: edges[a].add(b)
+        m = re.match(r'\s*([0-9a-f]+):\s', l)
+        if not m: continue
+        at = int(m[1], 16); settle(at); m = re.match(r'\s*[0-9a-f]+:.*?(?:# |\s)([0-9a-f]+) <', l); waiting = (at, int(m[1], 16)) if m else None
+    settle(1 << 62)
 def plain(k): return k.split(':', 3)[3] if re.match(r'\d+:\d+:\d+:', k) else k
 back = {r: None for r in roots}; todo = collections.deque(roots)
 while todo:
