@@ -1,3 +1,35 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.chat.crate.given as given
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.chat.specs.Content use content, content_from, grounding, starts_with, token_at
+from Rattle.chat.specs.Parts use add, add_all, plain
+from Rattle.core.specs.Sequences.Slice use between
+from native.List use drop, length
+from std.Path use ◌≡◌
+
+-- ## What the model said
+
+abbrev pub content-stands_at {𝓁} : given.content-stands_at-given {𝓁, _}
+content-stands_at = record {
+  loop-same = λ now.
+      starts_with now.start.now (drop now.at now.text.now)
+      ≡ starts_with (drop now.same now.start.now) (drop now.same (drop now.at now.text.now));
+  loop-same-measure = λ now. length now.start - now.same;
+}
+
+abbrev pub content-grounding_at {𝓁} : given.content-grounding_at-given {𝓁, _}
+content-grounding_at = record {
+  loop-other = λ now.
+      token_at grounding (drop now.at now.text.now) ≡ token_at (drop now.other grounding) (drop now.at now.text.now);
+  loop-other-measure = λ now. 8 - now.other;
+}
+
+abbrev pub content-push_content {𝓁} : given.content-push_content-given {𝓁, _}
+content-push_content = record {
+  loop-at = λ now.
+      (now.start ≤ now.at) × (now.at ≤ length now.text.now)
+      × (add_all (add now.parts.old (plain (between now.text.now now.start now.at))) (content_from 0 (drop now.at now.text.now))
+          ≡ add_all now.args.parts.old (content now.text.now));
+  loop-at-measure = λ now. length now.text - now.at;
+}

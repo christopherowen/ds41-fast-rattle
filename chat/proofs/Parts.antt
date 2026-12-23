@@ -6,8 +6,8 @@ from Rattle.chat.specs.Parts use add, add_all, add_some, is_empty, plain
 from Rattle.tokens.types use prompt-Part as Part
 from RattleGenerated.Prelude use Some
 from native.List use get_elem?, length, take
-from std.Bool use cond, false, true, ◌||◌
-from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -37,6 +37,24 @@ added : (old start : List Part) (last part : Part) → get_elem? old (length old
     → add old part ≡ start ++ cond (last.special || part.special) (last ∷ [ part ]) [ plain (last.text ++ part.text) ]
 added old start last part is start_is some =
     grind only (some, with-last old last is, add_some-end start last part, start_is)
+
+add_some-plain : (parts : List Part) (one other : List ℕ)
+    → add_some (add_some parts (plain one)) (plain other) ≡ add_some parts (plain (one ++ other))
+add_some-plain [] one other = refl
+add_some-plain (last ∷ []) one other = joined last.special last.text
+  where
+    joined : (is_special : Bool) (text : List ℕ)
+        → add_some (add_some [ record { special = is_special; text = text; } ] (plain one)) (plain other)
+          ≡ add_some [ record { special = is_special; text = text; } ] (plain (one ++ other))
+    joined true text = refl
+    joined false text = ap (λ list. [ plain list ]) (append_assoc text one other)
+add_some-plain (first ∷ next ∷ later) one other = grind (add_some-plain (next ∷ later) one other)
+
+-- Two texts one after the other are one text.
+pub add-plain : (parts : List Part) (one other : List ℕ) → add (add parts (plain one)) (plain other) ≡ add parts (plain (one ++ other))
+add-plain parts [] other = refl
+add-plain parts (c ∷ one) [] = ap (λ text. add parts (plain (c ∷ text))) (sym (append-nil one))
+add-plain parts (c ∷ one) (d ∷ other) = add_some-plain parts (c ∷ one) (d ∷ other)
 
 pub parts-push-returns : goal.parts-push-returns-goal
 parts-push-returns it =

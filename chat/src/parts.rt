@@ -19,7 +19,7 @@ pub(crate) const DSML: &str = "｜DSML｜";
 /// Adds a part at the end. Texts side by side are one text, as `EncodedPrompt::segments` has them, so that the tokens don't
 /// depend on how a text came together.
 #[total]
-fn push(parts: &mut Vec<Part>, is_special: bool, text: &[u8])
+pub(crate) fn push(parts: &mut Vec<Part>, is_special: bool, text: &[u8])
     ensures { parts.new ≡ add parts.old (record { special = is_special; text = text.now; }) }
 {
     if text.len() == 0 {
