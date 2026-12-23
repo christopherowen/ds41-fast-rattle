@@ -253,17 +253,24 @@ void run_graph(Stream* s, const Graph* graph) {
 }
 
 // What a copy brings to the GPU, so that two traces with the same line had the same bytes. Buffers have other addresses
-// in each program, so of an address only the place in its buffer counts.
+// in each program, so of an address only the place in its buffer counts. Two smaller numbers may look like one now and
+// then, so this is only for tables that have an address in at least one of 64 words. A tensor map has one in 16.
 std::string digest(const void* from, size_t bytes) {
-    uint64_t sum = 14695981039346656037u;
-    for (size_t at = 0; at < bytes; at += 8) {
-        uint64_t word = 0;
-        std::memcpy(&word, static_cast<const uint8_t*>(from) + at, std::min<size_t>(8, bytes - at));
-        uint64_t start;
+    std::vector<uint64_t> words(bytes / 8 + 1), places;
+    std::memcpy(words.data(), from, bytes);
+    size_t some = 0, addresses = 0;
+    for (const uint64_t word : words) {
+        uint64_t start = 0;
         size_t size;
         int number;
-        if (word >> 40 && word >> 47 == 0 && whole(reinterpret_cast<const void*>(word), &start, &size, &number))
-            word -= start;
+        const bool is = word >> 40 && word >> 47 == 0 &&
+                        whole(reinterpret_cast<const void*>(word), &start, &size, &number);
+        places.push_back(is ? word - start : word);
+        some += word != 0;
+        addresses += is;
+    }
+    uint64_t sum = 14695981039346656037u;
+    for (const uint64_t word : 64 * addresses > some ? places : words) {
         sum = (sum ^ word) * 1099511628211u;
         sum ^= sum >> 29;
     }
@@ -320,6 +327,7 @@ struct Gap { const char* kernel; size_t size, used; };
 constexpr Gap kGaps[] = {
     {"dspark_moe_w2_", 40, 36},                        // DsparkW2DirectMrSink
     {"rt_moe_decode_w2_lpt_", 48, 44},                 // LptDirectMrSink
+    {"rt_prefill_bf16_64x128_k64_opt_", 48, 44},       // FfnNormP43b
     {"rt_linear_mxfp8_", 40, 37},                      // WormholeEpilogueSink, here and below
     {"z2b_mxfp8_decode_", 40, 37},
 };

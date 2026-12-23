@@ -8,20 +8,42 @@ def inverse_rms(l):
     assert (int(width), epsilon) == (4 * ROW, EPSILON)
     return 'inverse_rms', [streams, 2560 * int(rows), scale, rows, epsilon]
 
-@same.launch('rt_mhc_project_smallm_bf16_kernel')
-def project_narrow(l):
-    streams, function, scale, mixes, rows, width = l.arguments
-    assert int(width) == 4 * ROW
-    return 'project_narrow', [streams, 2560 * int(rows), function, 24 * 2560, scale, rows, mixes, 24 * int(rows)]
+@same.launch('rt_mhc_project_hilo_tc_split40_kernel')
+def project(l):
+    # Without the part that balances the last block's rows. What is `blockIdx.z` there is y here.
+    streams, function, parts, rows, width = l.arguments[:5]
+    assert (l.template[1:], l.grid, int(width)) == (['true', 'false'], '3x1x40', ROW)
+    assert set(l.arguments[5:]) == {'0'}
+    l.grid = '3x40'
+    m = int(rows)
+    return f'project_{16 * int(l.template[0])}', [streams, 2560 * m, function, 24 * ROW, parts, 960 * m]
 
 @same.launch('rt_mhc_split_sinkhorn_kernel')
 def balance_mixes(l):
-    # The factors and offsets are f32 (type 0), and the mixes aren't in parts.
+    # The factors and offsets are f32 (type 0). The mixes are whole, or in 40 parts and not scaled yet.
     mixes, factors, f, offsets, o, before, after, matrix, rows, split, scales, parts = l.arguments
-    assert (f, o, split, scales) == ('0', '0', '0', '0')
+    assert (f, o) == ('0', '0')
     m = int(rows)
-    return 'balance_mixes', [mixes, 24 * m, *same.nothing, *same.nothing, factors, 3, offsets, 24, before, 4 * m,
-                             after, 4 * m, matrix, 16 * m, parts]
+    if split == '0':
+        given = [mixes, 24 * m, *same.nothing, *same.nothing]
+    else:
+        assert (parts, split) == ('40', mixes)
+        given = [*same.nothing, split, 240 * m, scales, m]
+    return 'balance_mixes', [*given, factors, 3, offsets, 24, before, 4 * m, after, 4 * m, matrix, 16 * m, parts]
+
+@same.launch('rt_mhc_prefill_premix_kernel')
+def mix_and_quantize(l):
+    (streams, output, shares, crossed, weighed, norm, out, scale, input, codes, scales, rows, epsilon,
+     whole) = l.arguments
+    assert epsilon == EPSILON
+    m = int(rows)
+    made = [scale, m, *((input, 640 * m) if whole == '1' else same.nothing), codes, 640 * m, scales, 160 * m,
+            epsilon, whole]
+    if l.template == ['false']:
+        assert (output, shares, crossed, out) == ('0',) * 4
+        return 'mix_and_quantize', [streams, 2560 * m, weighed, 4 * m, norm, 640, *made]
+    return 'update_mix_quantize', [streams, 2560 * m, output, 1280 * m, shares, 4 * m, crossed, 16 * m,
+                                   weighed, 4 * m, norm, 640, out, 2560 * m, *made]
 
 @same.launch('rt_mhc_pre_mix_rmsnorm_kernel')
 def mix_norm_quantize(l):
@@ -36,10 +58,11 @@ def mix_norm_quantize(l):
 @same.launch('rt_mhc_post_update_kernel')
 def update_streams(l):
     streams, output, shares, crossed, out, rows, width, bands = l.arguments
-    assert (l.template, int(width), bands) == (['false'], ROW, '0')
+    assert (int(width), bands) == (ROW, '0')
     m = int(rows)
-    return 'update_streams', [streams, 2560 * m, output, 640 * m, *same.nothing, shares, m, crossed, 4 * m,
-                              out, 2560 * m, 1, 640]
+    # `true` has the output in bf16.
+    given = [output, 640 * m, *same.nothing] if l.template == ['true'] else [*same.nothing, output, 1280 * m]
+    return 'update_streams', [streams, 2560 * m, *given, shares, m, crossed, 4 * m, out, 2560 * m, 1, 640]
 
-# Layer 39 goes on with the last row only, and that part isn't here yet.
-same.covers('prefill_100', '^launch rt_mhc_|^ring (sum_bf16|wave_)', until=r'd_h4_a\+4055040')
+# After the attention of layer 39, whose end is fused in another way, only one row goes on. That isn't here yet.
+same.covers('prefill_100', '^launch rt_mhc_|^ring (sum_bf16|wave_)', until='rt_mhc_post_update_next_fused_p13e_kernel')

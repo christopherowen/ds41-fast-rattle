@@ -1,7 +1,8 @@
 """Lists the kernels that a trace launches, the most frequent first: kernels.py TRACE KERNELS_DIR DS41 OUT_DIR
 
 A launch inside a graph counts each time that the graph runs, and not when it is captured. Writes `default_kernels.txt`,
-and `default_variants.txt` with the template arguments, blocks and shared memory of each.
+and `default_variants.txt` with the template arguments, blocks and shared memory of each, and whether it starts before
+the kernel in front of it has ended.
 """
 import collections, glob, os, re, sys
 
@@ -37,12 +38,12 @@ for line in open(trace):
         weight = re.sub(r'\d+', 'N', re.sub(r'\+\d+$', '', m[4]), count=1)
         products[weight, m[1], m[5], {'0': 'f32'}.get(m[3], 'bf16')][group] += 1
         continue
-    m = re.match(r'(?:> )?launch (.*?) grid \S+ block (\S+)(?: shared (\d+))?', line)
+    m = re.match(r'(?:> )?launch (.*?) grid \S+ block (\S+)(?: shared (\d+))?( overlaps)?', line)
     if not m: continue
     name, _, arguments = m[1].partition('<')
     arguments = re.sub(r'(\d)u\b', r'\1', re.sub(r'\([^()]*\)', '', arguments[:-1]))
     counts[name][group] += 1
-    shared = f' shared {m[3]}' if m[3] else ''
+    shared = (f' shared {m[3]}' if m[3] else '') + (m[4] or '')
     variants[name][f'<{arguments}> block {m[2]}{shared}'] += 1
 
 order = sorted(counts, key=lambda n: (-sum(counts[n].values()), n))
@@ -71,8 +72,10 @@ with open(out + '/default_kernels.txt', 'w') as f:
         f.write(f'{sum(c.values()):7}{c["start"]:7}{c["prefill"]:8}{c["one"]:6}{c["many"]:6} ')
         f.write(f'{key[0]} {key[1]}x{key[2]} {key[3]}\n')
 with open(out + '/default_variants.txt', 'w') as f:
-    f.write('# Template arguments, blocks and shared memory of the launches in default_kernels.txt, with their '
-            'count.\n')
+    f.write('''\
+# Template arguments, blocks and shared memory of the launches in default_kernels.txt, with their count. What `overlaps`
+# needs `#[programmatic_dependent_launch]`. A kernel with and without it has to be two in Rust.
+''')
     for name in order:
         for text, n in variants[name].most_common():
             f.write(f'{n:7} {name}{text}\n')

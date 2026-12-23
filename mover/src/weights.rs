@@ -25,7 +25,7 @@ pub struct Fp8 {
 
 /// How the four streams are mixed for one half of a layer, and the norm that comes after it.
 pub struct Mix {
-    pub function: Fixed<u16>,
+    pub function: Fixed<f32>,
     pub scale: Fixed<f32>,
     pub base: Fixed<f32>,
     pub norm: Fixed<u16>,
@@ -180,7 +180,7 @@ fn fp8(pack: &Pack, name: &str, rows_: usize, columns: usize) -> Result<Fp8> {
 
 fn mix(pack: &Pack, layer: &str, part: &str) -> Result<Mix> {
     Ok(Mix {
-        function: pack.tensor(&format!("{layer}hc_{part}_fn"), Kind::Bf16, &[24, 4 * HIDDEN])?,
+        function: pack.tensor(&format!("{layer}hc_{part}_fn"), Kind::F32, &[24, 4 * HIDDEN])?,
         scale: pack.tensor(&format!("{layer}hc_{part}_scale"), Kind::F32, &[3])?,
         base: pack.tensor(&format!("{layer}hc_{part}_base"), Kind::F32, &[24])?,
         norm: pack.tensor(&format!("{layer}{part}_norm.weight"), Kind::Bf16, &[HIDDEN])?,

@@ -3,13 +3,34 @@
 `#[kernel]` makes a typed launch for each kernel. For a domain of two dimensions it asks that each `DisjointSlice` names
 an index space of two dimensions. `DisjointSlice<T>` has one, and the launch is then missing without a message, until
 somebody calls it. `DisjointSlice<T, Grid>` is the same bytes. For a domain of three dimensions there is no launch.
+
+A kernel that a macro makes inside of a `cuda_module` has none either, since that sees only the call of the macro. The
+macro has to make the whole module.
 """
 import pathlib, re, sys
+
+def block(text, start):
+    """From the first brace after `start` to the one that closes it."""
+    first = text.index('{', start)
+    depth = 0
+    for at in range(first, len(text)):
+        depth += {'{': 1, '}': -1}.get(text[at], 0)
+        if not depth: return first, at
+    return first, len(text)
 
 folder = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parents[2] / 'kernels')
 bad = good = 0
 for path in sorted(folder.glob('*/src/**/*.rs')):
     text = path.read_text()
+    makers = {m[1]: block(text, m.start()) for m in re.finditer(r'macro_rules!\s*(\w+)', text)}
+    makers = {name for name, (a, b) in makers.items() if '#[kernel' in text[a:b] and 'cuda_module]' not in text[a:b]}
+    for module in re.finditer(r'#\[cuda_module\]\s*(?:pub )?mod \w+', text):
+        a, b = block(text, module.end())
+        for call in re.finditer(r'\b(\w+)!\s*[({]', text[a:b]):
+            if call[1] in makers:
+                print(f'{path.relative_to(folder)}:{text.count(chr(10), 0, a + call.start()) + 1}: {call[1]}! makes '
+                      'kernels inside of a cuda_module')
+                bad += 1
     for contract in re.finditer(r'launch_contract\(\s*domain = (\d|\$\w+)', text):
         kernel = re.search(r'fn (\$?\w+)\s*(?:<[^>]*>)?\s*\((.*?)\)\s*\{', text[contract.start():], re.S)
         if not kernel: continue
