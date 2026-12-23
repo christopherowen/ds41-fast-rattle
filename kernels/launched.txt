@@ -248,7 +248,7 @@ lctx_csa2_indexer_prefill_mxf4_q4_256t_kernel launched 1
 lctx_csa2_indexer_prefill_mxf4_q8_512t_kernel launched 1
 lctx_csa2_indexer_prefill_tc_kernel configured 4
 lctx_csa2_split_tree_merge_step_kernel unused
-lctx_csa2_tp4_merge_top512_kernel launched 2
+lctx_csa2_tp4_merge_top512_kernel launched 1
 lctx_decode_cutoffs_kernel launched 1
 lctx_pack_idx_k_pages_kernel unused
 lctx_pack_iq_bf16_to_mxf4_kernel launched 1
@@ -262,7 +262,7 @@ lctx_unpack_idx_k_pages_kernel unused
 mark_kernel launched 1
 p15o_discard_l2_range_kernel launched 1
 p15o_idx_strided_gather_meta_kernel launched 1
-p15o_idx_strided_gather_u4_kernel launched 1
+p15o_idx_strided_gather_u4_kernel unused
 p15o_idx_strided_unperm_i32_kernel unused
 p15o_idx_strided_unperm_u4_kernel unused
 p15o_zipf_interleave_tile_order_kernel launched 1
@@ -293,7 +293,7 @@ p17c_cert_split_lo4_refine_m16_kernel launched 1
 p17c_cert_split_nibble_build_from_bf16_kernel launched 1
 p17c_cert_split_reconstruct_row_int8_kernel unused
 p17c_cert_split_wide_yhat_kernel launched 1
-p17c_l2_flush_kernel launched 1
+p17c_l2_flush_kernel unused
 p20b_attn_window_l2pf_kernel launched 1
 p20d_binv_cosched_shared_w1w3_plus_cert_int8_router_kernel launched 4
 p20d_build_cert_int8_router_kernel launched 1

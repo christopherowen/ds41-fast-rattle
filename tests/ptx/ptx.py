@@ -271,7 +271,7 @@ def main(crate):
         if module not in pairs: pairs[module] = Pair(Module(f'{os.environ["CPP"]}/{module}.ptx'), rust)
         n += 1; bad += not pairs[module].check(name, make, **how)
     if not only:
-        said = [line.split()[1] for line in open(f'{os.environ["RUST"]}/{crate}/kernels.txt') if ' ported' in line]
+        said = [line.split()[1] for line in open(f'{os.environ["RUST"]}/{crate}/kernels.txt') if ' ported' in line and line[0] != '#']
         alone = [it for it in said if not any(it in pair.compared for pair in pairs.values())]
         if alone: bad += 1; print('FAIL: the list calls these ported, and no test compared them: ' + ', '.join(alone))
     print(f'{"FAIL" if bad else "PASS"}: {n - bad} of {n} kernels'); sys.exit(bool(bad or not n))
