@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Answers questions about the Engram's rules for tests/engram_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "engram_run",
+    deps = [
+        "//engram",
+        "@rattle//library/std",
+    ],
+)

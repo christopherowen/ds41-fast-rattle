@@ -1,10 +1,9 @@
 //! What the mover needs of the Engram's store: the rows themselves. Each rank has a part of them on its disk, so the
-//! ranks fetch them together. This is `EngramRuntimeProvider`. What is behind it isn't ported: `ExternalEngramStore` of
-//! `src/engine/07_engram_store.cuh`, and `include/ds41_engram_*.hpp`.
+//! ranks fetch them together. This is `EngramRuntimeProvider`. `disk.rs` has the one that reads tables.
 
 use super::fours::Four;
-use crate::device::Stream;
 use crate::error::{Error, Result};
+use crate::kernels::On;
 use crate::memory::Write;
 
 /// All ranks make the same calls in the same order, since the ranks answer each other in them. An error ends the mover,
@@ -20,8 +19,9 @@ pub trait Store {
     /// two layers, and passes of slots that write then fetch theirs. `start_prefetch` and `arm_async_prefill_roce`.
     fn begin(&self, fours: &[Four], first: Option<usize>, beside: bool) -> Result<()>;
 
-    /// Waits for the rows of a layer, and has `on` write them to `to`: 6144 numbers for each. `fetch_rows`.
-    fn fetch(&self, on: &Stream, layer: usize, fours: &[Four], to: &mut Write<'_, u16>) -> Result<()>;
+    /// Waits for the rows of a layer, and has the stream of `on` write them to `to`: 6144 numbers for each.
+    /// `fetch_rows`.
+    fn fetch(&self, on: On<'_>, layer: usize, fours: &[Four], to: &mut Write<'_, u16>) -> Result<()>;
 
     /// The prompt's pass has ended. `finish_prefetch`.
     fn end(&self) -> Result<()>;
@@ -31,7 +31,7 @@ pub trait Store {
 pub struct Missing;
 
 fn missing<T>() -> Result<T> {
-    Err(Error::new("the Engram's store isn't ported yet"))
+    Err(Error::new("this mover has no tables of the Engram"))
 }
 
 impl Store for Missing {
@@ -43,7 +43,7 @@ impl Store for Missing {
         missing()
     }
 
-    fn fetch(&self, _: &Stream, _: usize, _: &[Four], _: &mut Write<'_, u16>) -> Result<()> {
+    fn fetch(&self, _: On<'_>, _: usize, _: &[Four], _: &mut Write<'_, u16>) -> Result<()> {
         missing()
     }
 

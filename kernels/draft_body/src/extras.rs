@@ -304,6 +304,8 @@ pub mod kernels {
 
     /// `rt_gate_sep_nop_kernel` (src/runtime/02_env_flags.cuh:162): nothing. It only keeps two launches apart.
     #[kernel]
+    #[launch_bounds(1)]
+    #[launch_contract(domain = 1, block = (1, 1, 1))]
     pub fn nothing() {}
 
     /// `rt_pbc_to_hfd_bv_bridge_kernel` (src/runtime/02_env_flags.cuh:343): gives the fast weights' update the records

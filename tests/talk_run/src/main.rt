@@ -1,0 +1,150 @@
+//! Reads the messages and the tools of requests, for a comparison with the original.
+//!
+//! The input is a list of orders. 0 is for a body, and says if the model has eyes. Its answer is a 0 if it isn't JSON,
+//! and otherwise a 1, if there are tools, if one has to be called, and then a 0 and the messages, or a 1 and what is
+//! wrong. 1 is for a number and 2 for a value, which come back as Python writes them. 3 is for a salt, and gives its
+//! number.
+
+#![targets("x86_64-linux")]
+
+use ask::message::talk_of;
+use ask::python::{number_text, python_text};
+use ask::salts::Salts;
+use ask::tool::{has_tools_on, must_call};
+use ask::{Block, Call, Message, Talk};
+use frames::{put_frame, put_number, write_output, Input};
+use json::read::parse_json;
+use std::vec::Vec;
+
+fn put_optional(output: &mut Vec<u8>, text: &Option<Vec<u8>>) {
+    match text {
+        Some(text) => {
+            put_number(output, 1);
+            put_frame(output, text);
+        }
+        None => put_number(output, 0),
+    }
+}
+
+fn put_blocks(output: &mut Vec<u8>, blocks: &[Block]) {
+    put_number(output, blocks.len());
+    for block in blocks {
+        match block {
+            Block::Text(text) => {
+                put_number(output, 0);
+                put_frame(output, text);
+            }
+            Block::Tools(lines, told) => {
+                put_number(output, 1);
+                put_frame(output, lines);
+                put_frame(output, told);
+            }
+            Block::Format(text) => {
+                put_number(output, 2);
+                put_frame(output, text);
+            }
+            Block::Image(at) => {
+                put_number(output, 3);
+                put_number(output, *at);
+            }
+            Block::Results(id, inner) => {
+                put_number(output, 4);
+                put_frame(output, id);
+                put_blocks(output, inner);
+            }
+            Block::Unsupported(kind) => {
+                put_number(output, 5);
+                put_frame(output, kind);
+            }
+        }
+    }
+}
+
+fn put_call(output: &mut Vec<u8>, call: &Call) {
+    put_frame(output, &call.name);
+    put_number(output, call.params.len());
+    for param in &call.params {
+        put_frame(output, &param.name);
+        put_number(output, param.is_string as usize);
+        put_frame(output, &param.value);
+    }
+}
+
+fn put_message(output: &mut Vec<u8>, message: &Message) {
+    put_frame(output, &message.role);
+    put_blocks(output, &message.blocks);
+    put_optional(output, &message.reasoning);
+    put_number(output, message.calls.len());
+    for call in &message.calls {
+        put_call(output, call);
+    }
+    put_number(output, message.call_ids.len());
+    for id in &message.call_ids {
+        put_frame(output, id);
+    }
+    put_frame(output, &message.call_id);
+    put_number(output, message.has_tools as usize);
+    put_optional(output, &message.task);
+    put_number(output, message.is_open as usize);
+}
+
+fn put_talk(output: &mut Vec<u8>, talk: &Talk) {
+    put_number(output, talk.messages.len());
+    for message in &talk.messages {
+        put_message(output, message);
+    }
+    // The pictures in the order in which they are shown.
+    put_number(output, talk.shown.len());
+    for at in &talk.shown {
+        if let Some(picture) = talk.pictures.get(*at) {
+            put_frame(output, picture);
+        }
+    }
+}
+
+#[unconfined]
+fn main() {
+    let Some(mut input) = Input::read() else {
+        return;
+    };
+    let mut output = Vec::new();
+    let mut salts = Salts::new();
+    while !input.is_over() {
+        let order = input.number();
+        if order == 3 {
+            let number = match salts.number_of(&input.frame()) {
+                Some(number) => number as usize,
+                None => 0,
+            };
+            put_number(&mut output, number);
+            continue;
+        }
+        if order == 1 {
+            put_frame(&mut output, &number_text(&input.frame()));
+            continue;
+        }
+        let sees = order == 0 && input.number() == 1;
+        let Ok(root) = parse_json(&input.frame()) else {
+            put_number(&mut output, 0);
+            continue;
+        };
+        put_number(&mut output, 1);
+        if order == 2 {
+            put_frame(&mut output, &python_text(&root));
+            continue;
+        }
+        put_number(&mut output, has_tools_on(&root) as usize);
+        put_number(&mut output, must_call(&root) as usize);
+        match talk_of(sees, &root) {
+            Ok(talk) => {
+                put_number(&mut output, 0);
+                put_talk(&mut output, &talk);
+            }
+            Err(wrong) => {
+                put_number(&mut output, 1);
+                put_frame(&mut output, &wrong);
+            }
+        }
+    }
+    write_output(&output);
+}

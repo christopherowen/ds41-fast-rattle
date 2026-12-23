@@ -8,6 +8,7 @@ use mover::device::{Device, Named, Stream};
 use mover::engram::fours::{Four, IMAGE};
 use mover::engram::store::Store;
 use mover::error::{Error, Result, leave_out_what_is_missing};
+use mover::kernels::On;
 use mover::memory::{Read, Write};
 use mover::model::{HIDDEN, LAYERS, PAGE};
 use mover::mover::Mover;
@@ -275,9 +276,9 @@ impl Store for Told {
         self.tell(None, "engram_arm", &[Number(beside.into()), Number(1), Number(1)])
     }
 
-    fn fetch(&self, on: &Stream, layer: usize, fours: &[Four], to: &mut Write<'_, u16>) -> Result<()> {
+    fn fetch(&self, on: On<'_>, layer: usize, fours: &[Four], to: &mut Write<'_, u16>) -> Result<()> {
         let given = [Number(layer as u64), Number(fours.len() as u64), At(to.cu_deviceptr())];
-        self.tell(Some(on), "engram_rows", &given)
+        self.tell(Some(on.stream), "engram_rows", &given)
     }
 
     fn end(&self) -> Result<()> {
@@ -719,6 +720,8 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     all.phase("prefill_3000");
     all.prompt(50, 3000)?;
+    all.phase("prefill_13001");
+    all.prompt(51, 13001)?;
     all.given_up()?;
     all.phase("stop");
     all.order(Order::Stop)?;

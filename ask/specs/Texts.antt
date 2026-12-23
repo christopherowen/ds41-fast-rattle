@@ -1,0 +1,71 @@
+-- Blanks at the ends of a text, and lines that aren't for the model.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.http.specs use starts
+from Rattle.json.specs use ascii
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use drop, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ---- Blanks: the characters with Unicode's property White_Space, in UTF-8
+
+abbrev pub is_wide : (c d e : ℕ) → Bool
+is_wide c d e =
+    (eqb c 225 && (eqb d 154 && eqb e 128))
+      || ((eqb c 226 && ((eqb d 128 && ((leb 128 e && leb e 138) || (eqb e 168 || (eqb e 169 || eqb e 175))))
+        || (eqb d 129 && eqb e 159)))
+        || (eqb c 227 && (eqb d 128 && eqb e 128)))
+
+abbrev pub second : List ℕ → ℕ
+second [] = 0
+second (d ∷ _) = cond (eqb d 133 || eqb d 160) 2 0
+
+abbrev pub third : ℕ → List ℕ → ℕ
+third _ [] = 0
+third _ (_ ∷ []) = 0
+third c (d ∷ e ∷ _) = cond (is_wide c d e) 3 0
+
+-- The bytes of the blank that a text begins with. Without one it is 0.
+abbrev pub blank_size : List ℕ → ℕ
+blank_size [] = 0
+blank_size (c ∷ rest) = cond (eqb c 32 || (ltb 8 c && ltb c 14)) 1 (cond (eqb c 194) (second rest) (third c rest))
+
+-- What is left without the blanks in front. `owed` bytes belong to a blank that has begun.
+abbrev pub skip : (owed : ℕ) → List ℕ → List ℕ
+skip _ [] = []
+skip (suc owed) (_ ∷ rest) = skip owed rest
+skip zero (c ∷ rest) = elim (blank_size (c ∷ rest)) [ zero ↦ c ∷ rest | suc owed ↦ skip owed rest ]
+
+-- Where the last character ends that isn't a blank. `at` bytes came before, and up to `last` there is one.
+abbrev pub solid_end : (at last owed : ℕ) → List ℕ → ℕ
+solid_end _ last _ [] = last
+solid_end at last (suc owed) (_ ∷ rest) = solid_end (suc at) last owed rest
+solid_end at last zero (c ∷ rest) = elim (blank_size (c ∷ rest)) [
+  | zero ↦ solid_end (suc at) (suc at) zero rest
+  | suc owed ↦ solid_end (suc at) last owed rest
+]
+
+abbrev pub without_end : List ℕ → List ℕ
+without_end text = take (solid_end 0 0 0 text) text
+
+abbrev pub trimmed_text : List ℕ → List ℕ
+trimmed_text text = without_end (skip 0 text)
+
+-- ---- Lines
+
+abbrev pub billing : List ℕ
+billing = ascii "x-anthropic-billing-header"
+
+abbrev pub kept : (line : List ℕ) → List ℕ
+kept line = cond (starts billing (skip 0 line)) [] line
+
+-- Without the lines that begin with the name of that header. `line` is what the present one has so far.
+abbrev pub unbilled_from : (line : List ℕ) → List ℕ → List ℕ
+unbilled_from line [] = kept line
+unbilled_from line (c ∷ rest) =
+    cond (eqb c 10) (kept (line ++ [ c ]) ++ unbilled_from [] rest) (unbilled_from (line ++ [ c ]) rest)
+
+abbrev pub unbilled : List ℕ → List ℕ
+unbilled text = unbilled_from [] text

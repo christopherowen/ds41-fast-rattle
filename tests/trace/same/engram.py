@@ -114,7 +114,7 @@ for phase, rows in MANY.items():
     mine = LINES.replace('{quarter}', str(rows * 6400))
     same.covers(phase, rf'^ring engram_|d_engram_dedup|h2d d_vis_row_mask|^({mine})')
 # Long prompts gather nothing, since a rank needs the numbers of its own rows alone.
-same.covers('prefill_(9000|16384|40000)', rf'^ring engram_|d_engram_dedup|^({LINES})')
+same.covers('prefill_(9000|13001|16384|40000)', rf'^ring engram_|d_engram_dedup|^({LINES})')
 for phase, rows in FEW.items():
     mine = LINES.replace('{quarter}', str(rows * 6400))
     same.covers(phase, rf'^ring engram_|\b(s|ev|h)_early|^ring gather_host \({rows * 12800}\)|^([|>] )?({mine})')

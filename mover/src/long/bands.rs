@@ -22,6 +22,9 @@ use std::ops::Range;
 const FOR_THE_RING: usize = 2;
 /// Rows and columns of a tile of `down_by_turns`.
 const SMALL: usize = 64;
+/// A band of which a rank has no more bytes than this goes to all ranks at once, so that its sum can follow right away.
+/// `w2_direct_mr_pairwise_min_bytes`.
+const AT_ONCE: usize = 512 << 10;
 
 /// One launch of the last matrix.
 struct Down<'a> {
@@ -109,7 +112,7 @@ impl Long {
     }
 
     /// Runs `down` for one band after the other, with the blocks that it may have. The ring gets each as soon as there
-    /// is room for it, and adds up the one before.
+    /// is room for it, and adds up the one before, or the same one if it is small.
     fn band_by_band(
         &self, on: On<'_>, rows: &mut Rows, bands: &Bands, mut down: impl FnMut(&mut Rows, usize, usize) -> Result<()>,
     ) -> Result<()> {
@@ -124,6 +127,7 @@ impl Long {
             let mut to = comm.write(&mut rows.made, ..bands.rows * HIDDEN)?;
             ring.sum_band(comm, &own, bands.values(), &mut to, bands.columns(band, lag))
         };
+        let lags = bands.values() * size_of::<f32>() > AT_ONCE;
         reserve(rows, 0)?;
         for band in 0..bands.count {
             stream.wait_for(&self.free[band])?;
@@ -134,11 +138,13 @@ impl Long {
             if band + 1 < bands.count {
                 reserve(rows, band + 1)?;
             }
-            if band > 0 {
+            if !lags {
+                add(rows, band, 0)?;
+            } else if band > 0 {
                 add(rows, band - 1, 1)?;
             }
         }
-        add(rows, bands.count - 1, 0)
+        if lags { add(rows, bands.count - 1, 0) } else { Ok(()) }
     }
 
     /// Each batch in bands of its own, so that the first one can go on with the next layer before the second is done.

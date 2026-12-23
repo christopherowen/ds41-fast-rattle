@@ -1,0 +1,171 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Table {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.engram.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.engram.specs.Table use Apart, Found, Laid, Laid_from, all, find, held, piece, place
+from Rattle.engram.types use table-Piece as Piece, table-Place as Place
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Pieces one after the other
+
+pub all-append : (one other : List Piece) → all (one ++ other) ≡ all one + all other
+all-append [] _ = grind only
+all-append (first ∷ rest) other = grind (all-append rest other)
+
+held-append : (rank : ℕ) (one other : List Piece) → held rank (one ++ other) ≡ held rank one + held rank other
+held-append _ [] _ = grind only
+held-append rank (first ∷ rest) other = grind (held-append rank rest other)
+
+pub held-inside : (rank : ℕ) (pieces : List Piece) → held rank pieces ≤ all pieces
+held-inside _ [] = omega only
+held-inside rank (first ∷ rest) = grind (held-inside rank rest)
+
+-- One more piece after the others.
+laid-more : (from : ℕ) (used : ℕ → ℕ) (pieces : List Piece) (last : Piece) → Laid_from from used pieces
+    → last.from ≡ from + all pieces → last.before ≡ used last.owner + held last.owner pieces
+    → Laid_from from used (pieces ++ (last ∷ []))
+laid-more from used [] last _ starts before = (grind only starts, grind only before, tt)
+laid-more from used (first ∷ rest) last (at, earlier, fine) starts before =
+    (at, earlier,
+      laid-more (from + first.rows) (λ rank. used rank + cond (eqb first.owner rank) first.rows 0) rest last fine
+        (grind only starts) (grind only before))
+
+-- Where a row is, if the pieces go on from `from`.
+abbrev Where : (from : ℕ) (used : ℕ → ℕ) (pieces : List Piece) (row : ℕ) → Option Place → Type 0
+Where from _ pieces row None = from + all pieces ≤ row
+Where from used pieces row (Some it) =
+    (row < from + all pieces) × (used it.owner ≤ it.local) × (it.local < used it.owner + held it.owner pieces)
+
+-- How many rows each rank has after a piece.
+abbrev after : (used : ℕ → ℕ) → Piece → ℕ → ℕ
+after used first rank = used rank + cond (eqb first.owner rank) first.rows 0
+
+widen : (from : ℕ) (used : ℕ → ℕ) (first : Piece) (rest : List Piece) (row : ℕ) (found : Option Place)
+    → Where (from + first.rows) (after used first) rest row found → Where from used (first ∷ rest) row found
+widen _ _ _ _ _ None past = grind only past
+widen _ _ _ _ _ (Some it) (before, least, most) = (grind only before, grind only least, grind only most)
+
+where-first : (from : ℕ) (used : ℕ → ℕ) (first : Piece) (rest : List Piece) (row : ℕ) (here : Bool)
+    → ltb row (first.from + first.rows) ≡ here → first.from ≡ from → first.before ≡ used first.owner → from ≤ row
+    → (from + first.rows ≤ row → Where (from + first.rows) (after used first) rest row (find rest row))
+    → Where from used (first ∷ rest) row (cond here (Some (place first row)) (find rest row))
+where-first from used first rest row true is at earlier low _ =
+    (grind only (is, at), grind only earlier, grind only (is, at, earlier, low))
+where-first from used first rest row false is at _ _ later =
+    widen from used first rest row (find rest row) (later (grind only (is, at)))
+
+where-is : (from : ℕ) (used : ℕ → ℕ) (pieces : List Piece) (row : ℕ) → Laid_from from used pieces → from ≤ row
+    → Where from used pieces row (find pieces row)
+where-is _ _ [] _ _ low = grind only low
+where-is from used (first ∷ rest) row (at, earlier, fine) low =
+    where-first from used first rest row (ltb row (first.from + first.rows)) refl at earlier low
+      (where-is (from + first.rows) (after used first) rest row fine)
+
+-- A place in a later piece comes after all of the first one's.
+comes-later : (from : ℕ) (used : ℕ → ℕ) (rest : List Piece) (row : ℕ) {it : Place} → Laid_from from used rest
+    → from ≤ row
+    → find rest row ≡ Some it → used it.owner ≤ it.local
+comes-later from used rest row fine low found =
+    (subst (Where from used rest row) found (where-is from used rest row fine low)).1
+
+-- Two rows with the same place are one.
+apart-first : (from : ℕ) (used : ℕ → ℕ) (first : Piece) (rest : List Piece) (one other : ℕ) {it : Place}
+    (near close : Bool)
+    → ltb one (first.from + first.rows) ≡ near → ltb other (first.from + first.rows) ≡ close
+    → first.from ≡ from → first.before ≡ used first.owner → Laid_from (from + first.rows) (after used first) rest
+    → from ≤ one → from ≤ other
+    → cond near (Some (place first one)) (find rest one) ≡ Some it
+    → cond close (Some (place first other)) (find rest other) ≡ Some it
+    → (from + first.rows ≤ one → from + first.rows ≤ other → find rest one ≡ Some it → find rest other ≡ Some it
+        → other ≡ one)
+    → other ≡ one
+apart-first from _ first _ one other true true a b at _ _ low also is same _ =
+    let locals : first.before + (one - first.from) ≡ first.before + (other - first.from) = grind only (is, same) in
+    grind only (locals, at, low, also)
+apart-first _ _ _ _ _ _ false false a b at _ _ _ _ is same next =
+    next (grind only (a, at)) (grind only (b, at)) is same
+apart-first from used first rest one other true false a b at earlier fine low also is same _ =
+    absurd (grind only
+      (comes-later (from + first.rows) (after used first) rest other fine (grind only (b, at)) same, a, is, at, earlier,
+          low))
+apart-first from used first rest one other false true a b at earlier fine low also is same _ =
+    absurd (grind only
+      (comes-later (from + first.rows) (after used first) rest one fine (grind only (a, at)) is, b, same, at, earlier,
+          also))
+
+apart : (from : ℕ) (used : ℕ → ℕ) (pieces : List Piece) (one other : ℕ) {it : Place} → Laid_from from used pieces
+    → from ≤ one → from ≤ other → find pieces one ≡ Some it → find pieces other ≡ Some it → other ≡ one
+apart _ _ [] _ _ _ _ _ never _ = absurd (grind only never)
+apart from used (first ∷ rest) one other {it} (at, earlier, fine) low also is same =
+    apart-first from used first rest one other {it = it} (ltb one (first.from + first.rows))
+        (ltb other (first.from + first.rows))
+      refl refl at earlier fine low also is same
+      (apart (from + first.rows) (after used first) rest one other {it = it} fine)
+
+found : (pieces : List Piece) (row : ℕ) (it : Option Place) → Where 0 (λ _. 0) pieces row it → Found pieces row it
+found _ _ None is = grind only is
+found _ _ (Some _) (inside, _, there) = (grind only inside, grind only there)
+
+there : (pieces : List Piece) (row : ℕ) (it : Option Place) → Laid pieces → it ≡ find pieces row → Found pieces row it
+there pieces row _ fine is =
+    subst (Found pieces row) (sym is) (found pieces row (find pieces row)
+        (where-is 0 (λ _. 0) pieces row fine (omega only)))
+
+own : (pieces : List Piece) (row : ℕ) (it : Option Place) → Laid pieces → it ≡ find pieces row → Apart pieces row it
+own pieces row _ fine found other place is same =
+    apart 0 (λ _. 0) pieces row other {it = place} fine (omega only) (omega only) (sym found ∙ is) same
+
+pub table-laid-loop-index-preserved : goal.table-laid-loop-index-preserved-goal
+table-laid-loop-index-preserved it =
+    let last = piece it.loop-index.from it.element-rows.value it.element-owners.value it.held-before.result in
+    grind (laid-more 0 (λ _. 0) it.loop-index.found last (grind only it.loop-index.invariant)
+        (grind only it.loop-index.invariant)
+        (grind only (it.held-before.ensures.value, it.deref.ensures.value)),
+      all-append it.loop-index.found (last ∷ []), it.index.is, it.loop-index.invariant,
+      drop_next it.args.owners.now it.loop-index.index it.element-owners.is,
+      drop_next it.args.rows.now it.loop-index.index it.element-rows.is)
+
+pub table-find-returns-clause-there : goal.table-find-returns-clause-there-goal
+table-find-returns-clause-there it =
+    there it.args.pieces.now it.args.row None it.requires.fine.0
+        (grind only (it.loop-piece.invariant, it.next.ensures.value, it.in-None.is))
+
+pub table-find-returns-clause-apart : goal.table-find-returns-clause-apart-goal
+table-find-returns-clause-apart it =
+    own it.args.pieces.now it.args.row None it.requires.fine.0
+        (grind only (it.loop-piece.invariant, it.next.ensures.value, it.in-None.is))
+
+pub table-find-returns-then-row-from-clause-there : goal.table-find-returns-then-row-from-clause-there-goal
+table-find-returns-then-row-from-clause-there it =
+    there it.args.pieces.now it.args.row (Some (place it.in-Some.field-0.now it.args.row)) it.requires.fine.0
+      (grind only (it.loop-piece.invariant, it.next.ensures.value, it.in-Some.is, it.if-row-from.is))
+
+pub table-find-returns-then-row-from-clause-apart : goal.table-find-returns-then-row-from-clause-apart-goal
+table-find-returns-then-row-from-clause-apart it =
+    own it.args.pieces.now it.args.row (Some (place it.in-Some.field-0.now it.args.row)) it.requires.fine.0
+      (grind only (it.loop-piece.invariant, it.next.ensures.value, it.in-Some.is, it.if-row-from.is))
+
+small : (pieces : List Piece) (row : ℕ) (it : Option Place) → Found pieces row it → all pieces ≤ 4294967296
+    → (place : Place) → it ≡ Some place → place.local < 4294967296
+small _ _ None _ _ _ never = absurd (grind only never)
+small pieces _ (Some it) (_, here) few place is =
+    let same : it ≡ place = grind only is in
+    omega only (subst (λ it. it.local < held it.owner pieces) same here, held-inside place.owner pieces, few)
+
+pub table-find-returns-then-row-from-clause-small : goal.table-find-returns-then-row-from-clause-small-goal
+table-find-returns-then-row-from-clause-small it =
+    small it.args.pieces.now it.args.row (Some (place it.in-Some.field-0.now it.args.row))
+      (table-find-returns-then-row-from-clause-there it) it.requires.fine.1
+
+pub table-held-returns-clause-few : goal.table-held-returns-clause-few-goal
+table-held-returns-clause-few it =
+    let is : it.loop-piece.sum ≡ held it.args.rank it.args.pieces.now =
+          grind only (it.loop-piece.invariant.0, it.next.ensures.value, it.in-None.is) in
+    omega only (is, held-inside it.args.rank it.args.pieces.now, it.requires.few)

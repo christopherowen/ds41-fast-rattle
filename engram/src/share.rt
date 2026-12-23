@@ -1,0 +1,96 @@
+//! Which rank sends which rows to which other one.
+//!
+//! All ranks know the hashes of all rows, so each one knows what every other one has to send. The rows of a pass are
+//! counted: token `t`'s row for head `h` is number `24 * t + h`, and it is sent with this number. In a short pass every
+//! rank needs all rows (`run_decode_compact_gather`). In a long one each has a quarter of the tokens, or a quarter of
+//! each half (`prepare_local_rows_sparse_a2a`).
+
+ghost { from Rattle.engram.specs.Share use Once, quarter, sent, wants };
+ghost { from native.List use length };
+ghost { from std.Logic use ◌↔◌ };
+
+use std::vec::Vec;
+
+/// A pass, as far as it matters for who needs which rows.
+#[derive(Clone, Copy)]
+pub struct Pass {
+    pub tokens: u32,
+    /// How many of them are in the first half. All of them, if the pass has no halves.
+    pub first: u32,
+    /// Whether every rank needs the rows of all tokens.
+    pub whole: bool,
+}
+
+/// The tokens of a rank's quarter, if these are shared out: `plan::own` of the mover. The first ranks have more.
+#[total]
+pub fn quarter(from: u32, end: u32, rank: u32) -> (u32, u32)
+    requires order { from ≤ end }
+    requires here { rank < 4 }
+    ensures { result ≡ quarter from end rank }
+{
+    let left = end - from;
+    let each = left / 4 + if left % 4 == 0 { 0 } else { 1 };
+    let start = rank * each;
+    let start = if start < left { start } else { left };
+    let more = if each < left - start { each } else { left - start };
+    (from + start, from + start + more)
+}
+
+/// Whether a rank needs a token's rows.
+#[total]
+pub fn wants(pass: &Pass, rank: u32, token: u32) -> bool
+    requires halves { pass.now.first ≤ pass.now.tokens }
+    requires here { rank < 4 }
+    ensures { result ≡ wants pass.now rank token }
+{
+    let (from, end) =
+        if token < pass.first { quarter(0, pass.first, rank) } else { quarter(pass.first, pass.tokens, rank) };
+    token < pass.tokens && (pass.whole || from <= token && token < end)
+}
+
+/// The rank that needs a token's rows if the pass is shared out. No other one does.
+#[total]
+pub fn asker(pass: &Pass, token: u32) -> u32
+    requires halves { pass.now.first ≤ pass.now.tokens }
+    requires shared { pass.now.whole ≡ false }
+    requires inside { token < pass.now.tokens }
+    ensures here { result < 4 }
+    ensures only { (rank : ℕ) → rank < 4 → wants pass.now rank token ≡ true ↔ rank ≡ result }
+{
+    let (from, end) = if token < pass.first { (0, pass.first) } else { (pass.first, pass.tokens) };
+    let left = end - from;
+    let each = left / 4 + if left % 4 == 0 { 0 } else { 1 };
+    let at = token - from;
+    if at < each {
+        0
+    } else if at - each < each {
+        1
+    } else if at - each - each < each {
+        2
+    } else {
+        3
+    }
+}
+
+/// The numbers of the rows that `from` sends to `to`, in order. `owners` says for each row of the pass who has it.
+///
+/// `to` finds them in the same way, so it knows what comes. It gets each row that it needs from its owner, and from
+/// nobody else, and it gets it once.
+#[total]
+pub fn sent(owners: &[u32], pass: &Pass, from: u32, to: u32) -> Vec<u32>
+    requires halves { pass.now.first ≤ pass.now.tokens }
+    requires here { to < 4 }
+    requires few { length owners.now < 4294967296 }
+    ensures { result ≡ sent pass.now from to 0 owners.now }
+    ensures once { Once pass.now from to owners.now result }
+{
+    let mut found = Vec::new();
+    let mut index: u32 = 0;
+    for owner in owners {
+        if *owner == from && wants(pass, to, index / 24) {
+            found.push(index);
+        }
+        index += 1;
+    }
+    found
+}

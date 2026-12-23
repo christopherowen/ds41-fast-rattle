@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "ask",
+    deps = [
+        "//decimal",
+        "//http",
+        "//json",
+        "@rattle//library/std",
+    ],
+)
