@@ -1,0 +1,136 @@
+-- Votes, the agreement at the start, and commands: what a rank concludes from what it hears.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.links.specs.Frame use MissedBy, frame_bytes
+from Rattle.links.specs.Round use Breaks, Closes, IsRound, RoundBreaks, Talks, ToldPart, after_turn, broken, told
+from Rattle.links.specs.Talk use EndsLate, Talk
+from Rattle.links.types use
+    agree-Agreed as Agreed, commands-Polled as Polled, commands-Told as Told, star-Links as Links, votes-Verdict as Verdict,
+    votes-Vote as Vote
+from Rattle.std.specs.System.Io use Exchange
+from Rattle.wire.specs use AreWords
+from Rattle.wire.specs.Agreement use agreement_words, problems
+use Rattle.wire.specs.Agreement as agreement
+from Rattle.wire.specs.Command use command_fits, command_words
+from Rattle.wire.types use agreement-Agreement as Agreement, command-Command as Command
+from RattleGenerated.Prelude use cond, leb
+from RattleLanguage.Options use all
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+-- ## Votes
+
+abbrev pub vote_word : Vote → ℕ
+vote_word Vote.Yes = 1
+vote_word Vote.No = 2
+vote_word Vote.Fatal = 3
+
+-- From 1 to `most`.
+abbrev pub is_among : (most vote : ℕ) → Bool
+is_among most vote = ltb 0 vote && leb vote most
+
+-- Yes if all votes are, and no if all are yes or no. Any other vote breaks the links.
+abbrev pub verdict_of : (votes : List ℕ) → Verdict
+verdict_of votes = cond (all (is_among 1) votes) Verdict.Yes (cond (all (is_among 2) votes) Verdict.No Verdict.Broken)
+
+abbrev pub Counted : (deadline kind : ℕ) → Vote → Links → Verdict → (before after : List Exchange) → Type 0
+Counted deadline kind vote links verdict before after =
+    (votes : List ℕ) × IsRound deadline kind [ vote_word vote ] links votes before after × (verdict_of votes ≡ verdict)
+
+pub record Votes (deadline kind : ℕ) (vote : Vote) (old new : Links) (before after : List Exchange) (verdict : Verdict)
+    : Type 0 where
+  pub outcome : elim verdict [
+    | Verdict.Yes ↦ (new ≡ after_turn (after_turn old)) × Counted deadline kind vote old Verdict.Yes before after
+    | Verdict.No ↦ (new ≡ after_turn (after_turn old)) × Counted deadline kind vote old Verdict.No before after
+    | Verdict.Broken ↦
+        (new.sockets ≡ [])
+        × (RoundBreaks deadline kind [ vote_word vote ] old before after
+          ⊎ ((middle : List Exchange) × Counted deadline kind vote old Verdict.Broken before middle
+            × Closes old.sockets middle after))
+  ]
+
+-- ## The agreement at the start
+
+abbrev pub agreements_words : List Agreement → List ℕ
+agreements_words [] = []
+agreements_words (one ∷ rest) = agreement_words one ++ agreements_words rest
+
+abbrev pub repeated : (count : ℕ) (words : List ℕ) → List ℕ
+repeated zero _ = []
+repeated (suc count) words = words ++ repeated count words
+
+-- What an agreement's fields can hold.
+abbrev pub Each : List Agreement → Type 0
+Each [] = Unit {0}
+Each (one ∷ rest) = ((one.ranks < 256) × (one.slots < 256) × (one.rows < 65536)) × Each rest
+
+-- All ranks sent the same as this one, and a cluster may start with that.
+abbrev pub AllAgree : (ranks : ℕ) (own : Agreement) (all : List ℕ) → Type 0
+AllAgree ranks own all = (all ≡ repeated ranks (agreement_words own)) × agreement.Fits ranks own
+
+pub record Agrees (deadline : ℕ) (own : Agreement) (old new : Links) (before after : List Exchange) (result : Agreed)
+    : Type 0 where
+  pub outcome : elim result [
+    | Agreed.Yes ↦
+        (new ≡ after_turn (after_turn old))
+        × ((all : List ℕ) × IsRound deadline 1 (agreement_words own) old all before after × AllAgree old.ranks own all)
+    | Agreed.Differ found ↦
+        (new.sockets ≡ [])
+        × ((those : List Agreement) × (middle : List Exchange)
+          × IsRound deadline 1 (agreement_words own) old (agreements_words those) before middle
+          × (problems those ≡ some found) × (0 < length found) × Closes old.sockets middle after)
+    | Agreed.Broken ↦
+        (new.sockets ≡ [])
+        × (RoundBreaks deadline 1 (agreement_words own) old before after
+          ⊎ ((all : List ℕ) × (middle : List Exchange) × IsRound deadline 1 (agreement_words own) old all before middle
+            × ((those : List Agreement) → Each those → all ≡ agreements_words those → ⊥) × Closes old.sockets middle after))
+  ]
+
+-- ## Commands
+
+pub record Tells (deadline : ℕ) (command : Command) (old new : Links) (before after : List Exchange) (result : Told)
+    : Type 0 where
+  pub outcome : elim result [
+    | Told.Yes ↦
+        (new ≡ after_turn old) × (command_fits command ≡ true)
+        × Talks deadline before (told old.turn 4 (command_words command) old.sockets) after
+    | Told.NoSuch ↦
+        (new ≡ old) × (before ≡ after)
+        × ((command_fits command ≡ false) ⊎ (16777216 < length (command_words command)))
+    | Told.Broken ↦
+        (new ≡ broken old) × Breaks old (ToldPart deadline old.turn 4 (command_words command) old.sockets) before after
+  ]
+
+-- No command begins so.
+abbrev pub IsNoCommand : (turn : ℕ) (came : List ℕ) → Type 0
+IsNoCommand turn came =
+    (command : Command) (rest : List ℕ) → command_fits command ≡ true → AreWords (command_words command)
+    → length (command_words command) ≤ 16777216 → came ++ rest ≡ frame_bytes turn 4 (command_words command) → ⊥
+
+abbrev pub HearsNone : (deadline turn socket : ℕ) (before after : List Exchange) → Type 0
+HearsNone deadline turn socket before after =
+    (came : List ℕ) × Talk socket deadline before [] came after × (MissedBy deadline after ⊎ IsNoCommand turn came)
+
+pub record Polls (first last : ℕ) (old new : Links) (before after : List Exchange) (result : Polled) : Type 0 where
+  pub outcome : elim result [
+    | Polled.Got command ↦
+        (new ≡ after_turn old) × (command_fits command ≡ true)
+        × Talk (get_or old.sockets 0 0) last before [] (frame_bytes old.turn 4 (command_words command)) after
+    | Polled.Nothing ↦
+        (new ≡ old) × Talk (get_or old.sockets 0 0) last before [] [] after × EndsLate first after
+    | Polled.Broken ↦ (new ≡ broken old) × Breaks old (HearsNone last old.turn (get_or old.sockets 0 0)) before after
+  ]
+
+abbrev pub Stops : (deadline : ℕ) → Links → (before after : List Exchange) → Type 0
+Stops deadline links before after =
+    elim (eqb links.rank 0) [
+      | true ↦
+          (result : Told) × (left : Links) × (middle : List Exchange)
+          × Tells deadline Command.Stop links left before middle result × Closes left.sockets middle after
+      | false ↦ Closes links.sockets before after
+    ]

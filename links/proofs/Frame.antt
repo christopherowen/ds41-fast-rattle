@@ -178,6 +178,6 @@ frame-take-returns it =
     record {
       plain = tt;
       io = (it.borrow-fill.new ++ rest, talk_heard so_far body_talk,
-          ((omega only (count, below), omega only (count, above)),
+          ((omega only (count, below), omega only (count, above)), it.whole_words.ensures.small,
             ap (◌++ rest) (sym head_is ∙ ap bytes words_are) ∙ ap (bytes [ length body, wanted.turn, wanted.kind ] ++◌) rest_is));
     }

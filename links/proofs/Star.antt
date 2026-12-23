@@ -2,14 +2,16 @@ from RattleGenerated.Prelude use ThisTarget
 mod Star {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
 from Rattle.links.crate.proofs.Calls use if_false, if_none, one_more, talks_timely, timely, timely_later, timely_then
+from Rattle.links.crate.proofs.Words use are_words_append
 use Rattle.links.crate.needs {𝓁} as goal
 from Rattle.links.specs.Frame use HeardAs, IsStrange, IsWanted, MissedBy, frame_bytes
 from Rattle.links.specs.Round use Closes, HeardPart, Passed, Talks, ToldPart, and_then, heard, nobody_yet, told
 from Rattle.links.specs.Talk use Talk, Timely, closes_one, nothing_yet
 from Rattle.links.types use frame-Heard as Heard, frame-Wanted as Wanted
 from Rattle.std.specs.System.Io use Exchange
+from Rattle.wire.specs use AreWords
 from RattleStatements.Proofs.OwnCalls use own_steps
-from native.List use drop, 
+from native.List use
     drop, drop-append_of_le, length, length-append, length-drop, take, take-append_of_le, take-length
 from std.Bool use false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
@@ -56,17 +58,18 @@ told_more turn kind body (one ∷ done) socket =
 
 pub star-hear_all-loop-socket-init : goal.star-hear_all-loop-socket-init-goal
 star-hear_all-loop-socket-init it =
-    ([], grind (it.into_iter.ensures.value), ap length it.new-all.ensures.value ∙ sym (nothing it.args.count), nobody_yet)
+    ([], grind (it.into_iter.ensures.value), ap length it.new-all.ensures.value ∙ sym (nothing it.args.count),
+      subst AreWords (sym it.new-all.ensures.value) tt, nobody_yet)
   where
     nothing : (count : ℕ) → count * 0 ≡ 0
     nothing count = grind
 
 pub star-hear_all-take-body-always : goal.star-hear_all-take-body-always-goal
-star-hear_all-take-body-always it = own_steps λ _. timely_then (talks_timely it.loop-socket.invariant.3)
+star-hear_all-take-body-always it = own_steps λ _. timely_then (talks_timely it.loop-socket.invariant.4)
 
 pub star-hear_all-returns-else-take : goal.star-hear_all-returns-else-take-goal
 star-hear_all-returns-else-take it =
-    let (done, are, size, talks) = it.loop-socket.invariant in
+    let (done, are, size, small, talks) = it.loop-socket.invariant in
     let step : it.loop-socket.socket-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
       grind (it.next.ensures.value, it.in-Some.is) in
     let (came, talk, shape) = it.take-body.ensures.io in
@@ -96,10 +99,10 @@ pub star-hear_all-loop-socket-preserved : goal.star-hear_all-loop-socket-preserv
 star-hear_all-loop-socket-preserved it =
     let step : it.loop-socket.socket-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
       grind (it.next.ensures.value, it.in-Some.is) in
-    let (done, are, size, talks) = it.loop-socket.invariant in
+    let (done, are, size, small, talks) = it.loop-socket.invariant in
     let (came, talk, shape) = it.take-body.ensures.io in
     let socket = it.in-Some.field-0.now in
-    let ((fewest, most), came_is) = subst
+    let ((fewest, most), body_small, came_is) = subst
       (HeardAs (record { turn = it.args.turn; kind = it.args.kind; fewest = it.args.count; most = it.args.count })
         it.args.deadline it.args.deadline came it.take-body.io) it.in-Whole.is shape in
     let body = it.in-Whole.field-0 in
@@ -109,6 +112,7 @@ star-hear_all-loop-socket-preserved it =
     let passed : Passed = record { socket = socket; went = []; came = frame_bytes it.args.turn it.args.kind body } in
     (done ++ [ socket ], append_assoc done [ socket ] it.borrow-next.new ∙ ap (done ++◌) (sym step) ∙ are,
       ap length all_is ∙ length-append it.loop-socket.all body ∙ longer it.args.count done socket size size_is,
+      subst AreWords (sym all_is) (are_words_append it.loop-socket.all body small body_small),
       subst (λ those. Talks it.args.deadline it.io.old those it.take-body.io)
         (sym (heard_more it.args.turn it.args.kind it.args.count done it.loop-socket.all socket body size size_is)
           ∙ ap (heard it.args.turn it.args.kind it.args.count (done ++ [ socket ])) (sym all_is))

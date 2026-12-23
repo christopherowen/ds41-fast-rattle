@@ -3,8 +3,10 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from std.List use append-nil, append_assoc
 
+pub mod Agree
 pub mod Calls
 pub mod Clock
+pub mod Commands
 pub mod Frame
 pub mod Gather
 pub mod Star

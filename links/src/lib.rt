@@ -7,7 +7,10 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+pub mod agree;
 pub mod clock;
+pub mod commands;
 pub mod frame;
 pub mod star;
 pub mod talk;
+pub mod votes;

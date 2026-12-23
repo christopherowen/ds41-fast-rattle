@@ -2,10 +2,12 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.links.specs.Frame use frame_bytes, framed
 from Rattle.wire.specs use AreWords, bytes, starts_with
-from native.List use drop, length, take
+from native.List use drop, get_elem?, get_or, length, take
 from std.Bool use false, true
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub bytes_append : (first second : List ℕ) → bytes (first ++ second) ≡ bytes first ++ bytes second
@@ -16,6 +18,11 @@ bytes_append (word ∷ first) second =
 pub are_words_append : (first second : List ℕ) → AreWords first → AreWords second → AreWords (first ++ second)
 are_words_append [] _ _ those = those
 are_words_append (_ ∷ first) second (small, are) those = (small, are_words_append first second are those)
+
+-- What a list of `u32`s has.
+pub are_words : (all : List ℕ) → ((index item : ℕ) → get_elem? all index ≡ some item → item < 2 ^ 32) → AreWords all
+are_words [] _ = tt
+are_words (word ∷ all) each = (each 0 word refl, are_words all (λ index. each (suc index)))
 
 same_word : (a b : ℕ) (rest others : List ℕ) → a < 2 ^ 32 → b < 2 ^ 32
     → little_endian 4 a ++ rest ≡ little_endian 4 b ++ others → (a ≡ b) × (rest ≡ others)
@@ -64,3 +71,19 @@ pub starts_again : (words start : List ℕ) → take (length start) words ≡ st
 starts_again _ [] _ = refl
 starts_again [] (_ ∷ _) not_so = absurd (grind only not_so)
 starts_again (word ∷ words) (first ∷ start) is = grind (starts_again words start)
+
+-- A connection has one meaning: if two messages begin the same bytes, then they are the same message.
+pub one_frame : {turn kind other_turn other_kind : ℕ} (body other more later : List ℕ)
+    → AreWords (framed turn kind body) → AreWords (framed other_turn other_kind other)
+    → frame_bytes turn kind body ++ more ≡ frame_bytes other_turn other_kind other ++ later
+    → (turn ≡ other_turn) × (kind ≡ other_kind) × (body ≡ other) × (more ≡ later)
+one_frame {turn} {kind} {other_turn} {other_kind} body other more later
+    (size_small, (turn_small, (kind_small, small))) (other_size_small, (other_turn_small, (other_kind_small, other_small))) same =
+    let head = [ length body, turn, kind ] in
+    let other_head = [ length other, other_turn, other_kind ] in
+    let (heads, rest) = same_words head other_head (bytes body ++ more) (bytes other ++ later)
+      (size_small, (turn_small, (kind_small, tt))) (other_size_small, (other_turn_small, (other_kind_small, tt))) refl
+      (sym (append_assoc (bytes head) (bytes body) more) ∙ same ∙ append_assoc (bytes other_head) (bytes other) later) in
+    let size : length body ≡ length other = ap (λ those. get_or those 0 0) heads in
+    let (bodies, left) = same_words body other more later small other_small size rest in
+    (ap (λ those. get_or those 1 0) heads, ap (λ those. get_or those 2 0) heads, bodies, left)

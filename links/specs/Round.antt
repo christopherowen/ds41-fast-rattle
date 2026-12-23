@@ -5,6 +5,7 @@ from Rattle.links.specs.Frame use IsStrange, MissedBy, frame_bytes
 from Rattle.links.specs.Talk use Talk, closes
 from Rattle.links.types use star-Links as Links
 from Rattle.std.specs.System.Io use Exchange
+from Rattle.wire.specs use AreWords
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb
 from native.List use drop, length, take
@@ -104,7 +105,7 @@ pub record Hears (deadline kind count : ℕ) (old new : Links) (before after : L
     : Type 0 where
   pub outcome : elim result [
     | some all ↦
-        (new ≡ after_turn old) × (length all ≡ count * length old.sockets)
+        (new ≡ after_turn old) × (length all ≡ count * length old.sockets) × AreWords all
         × Talks deadline before (heard old.turn kind count old.sockets all) after
     | none ↦ (new ≡ broken old) × Breaks old (HeardPart deadline old.turn kind count old.sockets) before after
   ]
@@ -153,7 +154,7 @@ RoundBreaks deadline kind own links before after =
 
 abbrev pub IsRound : (deadline kind : ℕ) (own : List ℕ) (old : Links) (all : List ℕ) (before after : List Exchange) → Type 0
 IsRound deadline kind own old all before after =
-    (length all ≡ old.ranks * length own) × (part (length own) old.rank all ≡ own)
+    (length all ≡ old.ranks * length own) × AreWords all × (part (length own) old.rank all ≡ own)
     × Talks deadline before (round old kind own all) after
 
 pub record Gathers (deadline kind : ℕ) (own : List ℕ) (old new : Links) (before after : List Exchange) (result : Option (List ℕ))

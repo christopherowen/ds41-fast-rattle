@@ -4,6 +4,9 @@ use Rattle.links.crate.given as given
 from Rattle.wire.specs use AreWords, bytes
 from Rattle.links.specs.Round use Closes, Talks, heard, told
 from Rattle.links.specs.Talk use Talk, Timely
+from Rattle.links.specs.Votes use Each, agreements_words, is_among
+from Rattle.wire.types use agreement-Agreement as Agreement
+from RattleLanguage.Options use all
 from native.List use length
 from std.List use List, [], ◌++◌
 from std.Path use ◌≡◌
@@ -37,6 +40,7 @@ abbrev pub star-hear_all {𝓁} : given.star-hear_all-given {𝓁, _}
 star-hear_all = record {
   loop-socket = λ now.
       (done : List ℕ) × (done ++ now.socket-iterator ≡ now.sockets.now) × (length now.all ≡ now.count * length done)
+      × AreWords now.all
       × Talks now.deadline now.io.old (heard now.turn now.kind now.count done now.all) now.io.now;
 }
 
@@ -52,4 +56,20 @@ star-close_all = record {
   loop-socket = λ now.
       Timely 0 now.io.old now.io.now
       × ((after : _) → Closes now.socket-iterator now.io.now after → Closes now.sockets.now now.io.old after);
+}
+
+abbrev pub votes-all_among {𝓁} : given.votes-all_among-given {𝓁, _}
+votes-all_among = record {
+  loop-vote = λ now. all (is_among now.most) now.votes.now ≡ all (is_among now.most) now.vote-iterator;
+}
+
+-- Whatever these words say, the rest of them says what comes after `found`.
+abbrev pub agree-read_all {𝓁} : given.agree-read_all-given {𝓁, _}
+agree-read_all = record {
+  loop-rest = λ now.
+      (now.all.now ≡ agreements_words now.found ++ now.rest.now)
+      × (length now.found * 16 + length now.rest.now ≡ length now.all.now) × (length now.rest.now % 16 ≡ 0)
+      × ((those : List Agreement) → Each those → now.all.now ≡ agreements_words those
+        → (left : List Agreement) × Each left × (those ≡ now.found ++ left) × (now.rest.now ≡ agreements_words left));
+  loop-rest-measure = λ now. length now.rest;
 }

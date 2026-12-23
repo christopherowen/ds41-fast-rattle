@@ -4,7 +4,7 @@ from Prim.Native.Nat use ℕ, ◌≤◌
 from Rattle.links.specs.Talk use EndsLate, EndsLost
 from Rattle.links.types use frame-Heard as Heard, frame-Wanted as Wanted
 from Rattle.std.specs.System.Io use Exchange
-from Rattle.wire.specs use bytes
+from Rattle.wire.specs use AreWords, bytes
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb
 from native.List use get_or, length
@@ -38,6 +38,7 @@ IsStrange wanted came =
 
 -- What came, and why it is no message.
 abbrev pub HeardAs : Wanted → (first last : ℕ) (came : List ℕ) (now : List Exchange) → Heard → Type 0
-HeardAs wanted _ _ came _ (Heard.Whole body) = IsWanted wanted body × (came ≡ frame_bytes wanted.turn wanted.kind body)
+HeardAs wanted _ _ came _ (Heard.Whole body) =
+    IsWanted wanted body × AreWords body × (came ≡ frame_bytes wanted.turn wanted.kind body)
 HeardAs _ first _ came now Heard.Nothing = (came ≡ []) × EndsLate first now
 HeardAs wanted _ last came now Heard.Broken = MissedBy last now ⊎ IsStrange wanted came

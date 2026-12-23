@@ -3,3 +3,4 @@
 pub mod Frame
 pub mod Round
 pub mod Talk
+pub mod Votes
