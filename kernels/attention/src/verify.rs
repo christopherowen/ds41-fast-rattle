@@ -834,7 +834,8 @@ mod draw_part {
         let to = row * count as usize + part;
         if thread == 0 {
             let (score, token) = best_of_block!(SCORES, TOKENS);
-            put!(parts, to, Candidate { mass: sum_of_8!(MASS, 0), score, token, pad: 0 });
+            let mass = sum_of_8!(MASS, 0);
+            put!(parts, to, Candidate { mass, score, token, pad: 0 });
         }
         if collects {
             let mut which = 0usize;
@@ -854,7 +855,8 @@ mod draw_part {
                     sum_of_8!(SUMS, 64), sum_of_8!(SUMS, 72),
                 ];
                 put!(moments, to, all);
-                put!(probabilities, to, sum_of_8!(SUMS, 80));
+                let rest = sum_of_8!(SUMS, 80);
+                put!(probabilities, to, rest);
             }
         }
     }

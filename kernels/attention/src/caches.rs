@@ -86,7 +86,8 @@ mod add_engram {
         while turn < 3 {
             let at = turn * 256 + thread;
             if at < 640 {
-                let values = load4(unsafe { &*place!(streams, first + at, 1) }, policy);
+                let from: *mut Quad = place!(streams, first + at, 1);
+                let values = load4(unsafe { &*from }, policy);
                 unsafe { *cast!(STREAM, Quad, 8, at) = values };
                 let values = load4(&engram[(source * 5 + stream) * 640 + at], policy);
                 unsafe { *cast!(KEYS, Quad, 8, at) = values };
@@ -156,7 +157,8 @@ mod add_engram {
                     add_scaled(old.0, more.0, gate), add_scaled(old.1, more.1, gate), add_scaled(old.2, more.2, gate),
                     add_scaled(old.3, more.3, gate),
                 );
-                unsafe { store4(place!(streams, first + at, 1), sum, policy) };
+                let to = place!(streams, first + at, 1);
+                unsafe { store4(to, sum, policy) };
             }
             turn += 1;
         }

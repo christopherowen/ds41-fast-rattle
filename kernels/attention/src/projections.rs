@@ -26,8 +26,7 @@ macro_rules! shared {
 
 /// Scales of one for two blocks of 32, where there is no row.
 const ONES: u16 = 0x7F7F;
-/// Columns that a block multiplies in one step, and the pieces of 16 bytes that they are.
-const STEP: usize = 64;
+/// A block multiplies 64 columns in one step. They are so many pieces of 16 bytes.
 const PIECES: usize = 4;
 
 /// Where a row's piece of 16 bytes is in a stage.
@@ -721,13 +720,15 @@ project! {
     /// `rt_prefill_bf16_64x128_k64_opt_kernel<false, 2, false>` (:900): the product of two matrices in bf16. The result
     /// is the square root of its softplus.
     project_scores() -> [u32; 2], |out, at, one, two, drop| {
-        unsafe { store2_past_l1(place!(out, at, 1), [strength(one).to_bits(), strength(two).to_bits()], drop) }
+        let to = place!(out, at, 1);
+        unsafe { store2_past_l1(to, [strength(one).to_bits(), strength(two).to_bits()], drop) }
     }
 }
 project! {
     /// `rt_prefill_bf16_64x128_k64_opt_kernel<false, 0, false>`: the product, times a number.
     project_wide(by) -> [u32; 2], |out, at, one, two, drop| {
-        unsafe { store2_past_l1(place!(out, at, 1), [(one * by).to_bits(), (two * by).to_bits()], drop) }
+        let to = place!(out, at, 1);
+        unsafe { store2_past_l1(to, [(one * by).to_bits(), (two * by).to_bits()], drop) }
     }
 }
 project! {
@@ -1014,11 +1015,8 @@ mod project_twice_narrow {
         while u < rows * 4 {
             let at = (u / 4 * width + column) / 8 + u % 4;
             let value = unsafe { STAGES[u] };
-            if second {
-                unsafe { store4(place!(more, at, 1), value, drop) };
-            } else {
-                unsafe { store4(place!(out, at, 1), value, drop) };
-            }
+            let to = if second { place!(more, at, 1) } else { place!(out, at, 1) };
+            unsafe { store4(to, value, drop) };
             u += 256;
         }
     }

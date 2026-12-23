@@ -1142,8 +1142,9 @@ mod finish_keys {
             None, row, 0, keys, &room,
         );
         sort_places::<256>(room.top, thread, true);
-        put!(tops, row * TOP + thread, unsafe { CHOSEN[thread] });
-        put!(tops, row * TOP + 256 + thread, unsafe { CHOSEN[256 + thread] });
+        let (first, second) = unsafe { (CHOSEN[thread], CHOSEN[256 + thread]) };
+        put!(tops, row * TOP + thread, first);
+        put!(tops, row * TOP + 256 + thread, second);
         if thread == 0 {
             put!(top_counts, row, TOP as i32);
             if layer == BLOCK_LAYER && keys < BLOCK_KEYS && block_counts.len() > 0 {
@@ -1213,8 +1214,9 @@ mod finish_part {
         #[unroll]
         for half in 0..2 {
             let i = half * 256 + thread;
-            put!(values, row * TOP + i, unsafe { VALUES[i] });
-            put!(tops, row * TOP + i, unsafe { CHOSEN[i] });
+            let (value, key) = unsafe { (VALUES[i], CHOSEN[i]) };
+            put!(values, row * TOP + i, value);
+            put!(tops, row * TOP + i, key);
         }
         clear(&mut histogram, &mut taken, &mut tied, row);
     }
@@ -1288,8 +1290,9 @@ mod merge_ranks {
             rank += 1;
         }
         sort_places::<256>(shared!(PLACES), thread, true);
-        put!(tops, row * TOP + thread, unsafe { PLACES[thread] });
-        put!(tops, row * TOP + 256 + thread, unsafe { PLACES[256 + thread] });
+        let (first, second) = unsafe { (PLACES[thread], PLACES[256 + thread]) };
+        put!(tops, row * TOP + thread, first);
+        put!(tops, row * TOP + 256 + thread, second);
         if thread == 0 {
             put!(top_counts, row, TOP as i32);
             if layer == BLOCK_LAYER && keys < BLOCK_KEYS as i32 && block_counts.len() > 0 {

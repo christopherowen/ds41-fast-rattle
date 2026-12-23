@@ -6,7 +6,7 @@
 
 use crate::key_scores::KeyPage;
 use crate::prim::{copy4, evict_first, evict_last, load4, of_fp4x8, sync_any};
-use crate::search_keys::{Best, Found, Lists, NONE, row_lengths, write_keys};
+use crate::search_keys::{Found, Lists, NONE, row_lengths, write_keys};
 use crate::top_keys::{
     BINS, BLOCK_KEYS, BLOCK_LAYER, BLOCKS, HEADS, PAGE, Pair, SOURCES, TOP, add, before, keys_before, rank_of,
 };
@@ -569,7 +569,7 @@ struct RoomForScores {
 const _: () = assert!(size_of::<RoomForScores>() == 36992);
 
 macro_rules! score_wide {
-    ($(#[$doc:meta])* $name:ident, $packed:literal, [$($wide:ident: $wide_type:ty)?],
+    ($(#[$doc:meta])* $name:ident, $packed:tt, [$($wide:ident: $wide_type:ty)?],
         [$($keys:ident: $keys_type:ty)?]) => {
         $(#[$doc])*
         #[cuda_module]
@@ -585,7 +585,7 @@ macro_rules! score_wide {
             ))]
             pub fn $name(
                 queries: &[Heads], weights: &[f32], slots: &[i32], positions: &[i32], pages: &[i32],
-                $($wide: $wide_type,)? $($keys: $keys_type,)? mut scores: DisjointSlice<u32>,
+                $($wide: &[$wide_type],)? $($keys: &[$keys_type],)? mut scores: DisjointSlice<u32>,
                 mut histogram: DisjointSlice<u32>, mut tops: DisjointSlice<i32>, mut top_counts: DisjointSlice<i32>,
                 mut block_counts: DisjointSlice<i32>, layer: i32, source: u32, ratio: u32, pages_per_slot: u32,
                 splits: u32, stride: u32,
@@ -737,10 +737,10 @@ score_wide! {
     /// `lctx_csa2_indexer_mq_splitk_score_kernel<1, 512, false>` (include/ds41_csa2_longctx.cuh:984): the scores of all
     /// keys of a row, as numbers that sort like them, and how many have the same upper 11 bits. Some blocks share a
     /// row's pages. Each warp has eight of a page's 64 keys, and they are bf16.
-    score_wide, false, [wide: &[WidePage]], []
+    score_wide, false, [wide: WidePage], []
 }
 score_wide! {
     /// `lctx_csa2_indexer_mq_splitk_score_kernel<1, 512, true>`: the same for packed keys, which become bf16 on the
     /// way.
-    score_wide_packed, true, [], [packed: &[KeyPage]]
+    score_wide_packed, true, [], [packed: KeyPage]
 }

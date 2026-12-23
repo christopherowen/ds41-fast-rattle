@@ -249,8 +249,9 @@ mod attend_in_tiles {
         }
         if thread < 16 {
             let at = ((head + thread) * splits + split) * 2;
-            put!(shares, at, unsafe { MOST[thread] });
-            put!(shares, at + 1, unsafe { TOTAL[thread] });
+            let (most, total) = unsafe { (MOST[thread], TOTAL[thread]) };
+            put!(shares, at, most);
+            put!(shares, at + 1, total);
         }
         each!(i in 8 {
             let at = warp * 32 + i * 4 + t;
