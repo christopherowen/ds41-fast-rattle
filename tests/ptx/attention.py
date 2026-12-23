@@ -132,6 +132,8 @@ def _(rng, ratio, wide, both, keep, n=5):
 def _(rng, n=9): return dict(page=i32(3, 1), keys=key_pages(rng, 5)), Call('rt_repack_index_prefix_kernel', n, 128, ['page', 'keys']), Call('repack_keys', n, 128, [Slice('page'), Slice('keys')])
 
 # ---------------------------------------------------------------- verify.rs
+LESS = 'ptxas 13.5.79 fuses each scaled logit with the logarithm taken from it, in both kernels, and no other product: without that pair the machine code has one DFMA less'
+LEFT = 'ptxas 13.5.79 fuses each scaled chance with the one taken from it, in both kernels, and leaves the mass outside apart'
 SHARE = np.dtype([('most', 'f8'), ('sum', 'f8'), ('logit', 'f8'), ('found', 'i4'), ('pad', 'i4')])
 CANDIDATE = np.dtype([('mass', 'f8'), ('score', 'f8'), ('token', 'i4'), ('pad', 'i4')])
 PACKET = np.dtype([('candidate', CANDIDATE), ('moments', 'f8', 10), ('probability', 'f8')])
@@ -158,7 +160,7 @@ def logits(rng, rows, width):
 def log_z(row, by): row = row[np.isfinite(row)].astype(np.float64) * by; return np.log(np.exp(row - row.max()).sum()) + row.max()
 
 
-@test('sum_part', cases=[dict(both=True, width=2560, parts=8), dict(both=False, width=2563, parts=16)], flips=16)
+@test('sum_part', fused=LESS, cases=[dict(both=True, width=2560, parts=8), dict(both=False, width=2563, parts=16)], flips=16)
 def _(rng, both, width, parts, n=5):
     a, b = logits(rng, 6, width); total = n * (2 if both else 1)
     it = dict(logits=a, draft=b, rows=i32(0, 5, 3, 1, 2), draft_rows=i32(4, 5, -2, 0, 1), tokens=FIRST + i32(5, 9, -3, width, width - 1), by=1 / np.array([1, 0.7, 0.3, 1.3, np.inf]), draft_by=1 / np.array([1, 0.6, 1, 0.01, 0.9]), parts=junk(rng, (total * parts, 32), np.uint8))
@@ -179,7 +181,7 @@ def _(rng, parts, n=12):
     return b, Call('rt_sharded_logsumexp_and_tok_final_kernel', n, 1, ['parts', 'rows', n, parts]), Call('sum_parts', n, 1, [Slice('parts', n * parts), Slice('rows', n), parts])
 
 
-@test('draw_part', cases=[dict(kinds=False, moments=False), dict(kinds=True, moments=True), dict(kinds=True, moments=False)], flips=16)
+@test('draw_part', fused=LESS, cases=[dict(kinds=False, moments=False), dict(kinds=True, moments=True), dict(kinds=True, moments=False)], flips=16)
 def _(rng, kinds, moments, n=6, width=2560, parts=8):
     a, b = logits(rng, 6, width); rows, drafts, by, draft_by = i32(0, 5, 3, 1, 2, 5), i32(0, 5, 3, -1, 2, 5), 1 / np.array([1, 0.7, 0.3, 1.3, 0.02, 0.9]), 1 / np.array([1, 0.6, 1, 1, 0.8, 0.8])
     z = [np.array([log_z(x[max(r, 0)], t) for r, t in zip(k, ts)]) for x, k, ts in ((a, rows, by), (b, drafts, draft_by))]
@@ -250,7 +252,7 @@ def _(rng, parts, inside=20):
     return b, Call('rt_sharded_sparse_fork_r2_final_kernel', 1, 1, ['parts', 'out', inside, parts]), Call('fork_parts', 1, 1, [Slice('parts', parts), Slice('out', 1), inside])
 
 
-@test('resolve_fork', cases=[dict(kind=k, ranks=r) for k, r in (('left', 4), ('left', 1), ('first', 4), ('second', 4), ('one', 3), ('empty', 4), ('nothing', 4), ('elsewhere', 4), ('invalid', 4), ('no_token', 4))], flips=3)
+@test('resolve_fork', fused=LEFT, cases=[dict(kind=k, ranks=r) for k, r in (('left', 4), ('left', 1), ('first', 4), ('second', 4), ('one', 3), ('empty', 4), ('nothing', 4), ('elsewhere', 4), ('invalid', 4), ('no_token', 4))], flips=3)
 def _(rng, kind, ranks, items=9, inside=20):
     stride = items + 12; all = candidates(rng, (ranks, stride)); s = support(rng, rng.permutation(90000)[:inside].astype(np.int32), 1 if kind == 'one' else 2); all['token'][0, :5] = [11, 12, 13, 14, 15]
     parts = fork_shares(rng, ranks, inside); parts['token'][0] = 77
