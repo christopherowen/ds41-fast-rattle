@@ -1,11 +1,11 @@
 //! One rank, which does what `tests/links_check.cpp` tells it.
 //!
-//! Both sides send messages in turn: a count, and then so many numbers, all of four bytes with the lowest first. Times are
-//! in milliseconds from now. The answer is a list too.
+//! Both sides send messages in turn: a count, and then so many numbers, all of four bytes with the lowest first. Times
+//! are in milliseconds from now. The answer is a list too.
 //!
 //! 0, the letters of a list of ranks: 1 and for each its address and port in five numbers, or 0.
-//! 1, a time, the job in two numbers, the transport, the rank, the count of ranks and of layers, the address and port of
-//! rank 0 in five numbers, and the 16 of the agreement: 0 if all are there and agree, 1 and the ranks that a problem
+//! 1, a time, the job in two numbers, the transport, the rank, the count of ranks and of layers, the address and port
+//! of rank 0 in five numbers, and the 16 of the agreement: 0 if all are there and agree, 1 and the ranks that a problem
 //! names, or 2.
 //! 2, a time, a vote: 1 for yes, 2 for no, 3 if the links are broken. 3 is the same for the barrier.
 //! 4, a time, words: 1 and the words of all ranks, or 0.

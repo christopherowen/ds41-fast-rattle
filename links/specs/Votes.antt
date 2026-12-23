@@ -5,7 +5,8 @@ from Rattle.links.specs.Frame use MissedBy, frame_bytes
 from Rattle.links.specs.Round use Breaks, Closes, IsRound, RoundBreaks, Talks, ToldPart, after_turn, broken, told
 from Rattle.links.specs.Talk use EndsLate, Talk
 from Rattle.links.types use
-    agree-Agreed as Agreed, commands-Polled as Polled, commands-Told as Told, star-Links as Links, votes-Verdict as Verdict,
+    agree-Agreed as Agreed, commands-Polled as Polled, commands-Told as Told, star-Links as Links,
+    votes-Verdict as Verdict,
     votes-Vote as Vote
 from Rattle.std.specs.System.Io use Exchange
 from Rattle.wire.specs use AreWords
@@ -88,7 +89,8 @@ pub record Agrees (deadline : ℕ) (own : Agreement) (old new : Links) (before a
         (new.sockets ≡ [])
         × (RoundBreaks deadline 1 (agreement_words own) old before after
           ⊎ ((all : List ℕ) × (middle : List Exchange) × IsRound deadline 1 (agreement_words own) old all before middle
-            × ((those : List Agreement) → Each those → all ≡ agreements_words those → ⊥) × Closes old.sockets middle after))
+            × ((those : List Agreement) → Each those → all ≡ agreements_words those → ⊥)
+            × Closes old.sockets middle after))
   ]
 
 -- ## Commands
@@ -128,7 +130,8 @@ pub record Polls (first last : ℕ) (old new : Links) (before after : List Excha
         × Talk (get_or old.sockets 0 0) last before [] (frame_bytes old.turn 4 (command_words command)) after
         × IsOnly command
     | Polled.Nothing ↦
-        (0 < length old.sockets) × (new ≡ old) × Talk (get_or old.sockets 0 0) last before [] [] after × EndsLate first after
+        (0 < length old.sockets) × (new ≡ old) × Talk (get_or old.sockets 0 0) last before [] [] after
+        × EndsLate first after
     | Polled.Broken ↦ (new ≡ broken old) × Breaks old (HearsNone last old.turn (get_or old.sockets 0 0)) before after
   ]
 

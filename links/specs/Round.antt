@@ -98,7 +98,8 @@ pub record Says (deadline kind : ℕ) (body : List ℕ) (old new : Links) (befor
     : Type 0 where
   pub outcome : elim result [
     | true ↦
-        (0 < length old.sockets) × (new ≡ after_turn old) × Talks deadline before (told old.turn kind body old.sockets) after
+        (0 < length old.sockets) × (new ≡ after_turn old)
+        × Talks deadline before (told old.turn kind body old.sockets) after
     | false ↦ (new ≡ broken old) × Breaks old (ToldPart deadline old.turn kind body old.sockets) before after
   ]
 
@@ -121,8 +122,10 @@ part count rank all = take count (drop (count * rank) all)
 abbrev pub round : Links → (kind : ℕ) (own all : List ℕ) → List Passed
 round links kind own all =
     cond (eqb links.rank 0)
-      (heard links.turn kind (length own) links.sockets (drop (length own) all) ++ told (next links.turn) kind all links.sockets)
-      (told links.turn kind own links.sockets ++ heard (next links.turn) kind (links.ranks * length own) links.sockets all)
+      (heard links.turn kind (length own) links.sockets (drop (length own) all)
+        ++ told (next links.turn) kind all links.sockets)
+      (told links.turn kind own links.sockets
+        ++ heard (next links.turn) kind (links.ranks * length own) links.sockets all)
 
 -- A round that ends too early. Rank 0 has told nobody anything then, or only what it heard from all.
 pub data RootBreaks (deadline kind : ℕ) (own : List ℕ) (links : Links) (before after : List Exchange) : Type 0 where
@@ -154,12 +157,15 @@ RoundBreaks deadline kind own links before after =
       | false ↦ WorkerBreaks deadline kind own links before after
     ]
 
-abbrev pub IsRound : (deadline kind : ℕ) (own : List ℕ) (old : Links) (all : List ℕ) (before after : List Exchange) → Type 0
+abbrev pub IsRound : (deadline kind : ℕ) (own : List ℕ) (old : Links) (all : List ℕ)
+    (before after : List Exchange) → Type 0
 IsRound deadline kind own old all before after =
-    (0 < length old.sockets) × (length all ≡ old.ranks * length own) × AreWords all × (part (length own) old.rank all ≡ own)
+    (0 < length old.sockets) × (length all ≡ old.ranks * length own) × AreWords all
+    × (part (length own) old.rank all ≡ own)
     × Talks deadline before (round old kind own all) after
 
-pub record Gathers (deadline kind : ℕ) (own : List ℕ) (old new : Links) (before after : List Exchange) (result : Option (List ℕ))
+pub record Gathers (deadline kind : ℕ) (own : List ℕ) (old new : Links) (before after : List Exchange)
+    (result : Option (List ℕ))
     : Type 0 where
   pub outcome : elim result [
     | some all ↦ (new ≡ after_turn (after_turn old)) × IsRound deadline kind own old all before after

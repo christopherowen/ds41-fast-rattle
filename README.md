@@ -24,6 +24,7 @@ function states what it does, and the build fails unless a proof shows that it d
 | `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass | Proved |
 | `reads` | Reads from the disk: how they are cut up, and when a batch is there. The pieces are the bytes that were asked for, each once and in its place, and a batch counts as read only if each piece had exactly one answer, with all its bytes | Proved. The calls to `io_uring` are missing |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order | Proved |
+| `links` | How the four ranks reach each other over TCP: what one receives is what another sent, whole and in order, or the links are broken and stay so. Every wait ends by its deadline. A vote says yes only if all ranks said yes, and no two ranks end it with different results. No rank goes on with one of another build, job or number, or with one whose settings differ | Proved, if TCP keeps the order of its bytes |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
 | `kernels` | 31 CUDA kernels, in Rust for NVIDIA's cuda-oxide: those that copy and check a slot's state, the mixes of the four streams around a layer, the choice of a token, and small ones of the embedding, the quantizers and the MoE router. Its verifier checks that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier and those of a warp at each shuffle and vote | Verified; not run on a GPU |
 
@@ -116,11 +117,11 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //reads //wire //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //reads //wire //links //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 
-The comparisons with the C++ are `tests/*_diff.*`. Each says at its top how to build and run it.
+The comparisons with the C++ are `tests/*_diff.*`, `tests/serve_check.cpp` and `tests/links_check.cpp`. Each says at its top how to build and run it.
 
 For ARM64, take `rattle/ports/arm64` from rattle-arm64 at its commit in `upstreams.json`:
 

@@ -78,7 +78,8 @@ pub record Reaches (address : List ℕ) (deadline : ℕ) (socket limit : ℕ) (b
 abbrev pub OpensIf : (asked : SystemRequest) → Opening → (before after : List Exchange) → Option (ℕ × ℕ) → Type 0
 OpensIf _ Opens before after (some it) = Opens it.0 it.1 before after
 OpensIf asked _ before after none =
-    (call : Exchange) × (call.request ≡ asked) × ((socket : ℕ) → call.result ≡ pos socket → ⊥) × (before ++ [ call ] ≡ after)
+    (call : Exchange) × (call.request ≡ asked) × ((socket : ℕ) → call.result ≡ pos socket → ⊥)
+    × (before ++ [ call ] ≡ after)
 
 -- All that happened before the right rank was there. Each socket of someone else is closed at once.
 pub data Tries (asked : SystemRequest) (Opens : Opening) (deadline : ℕ) (own wanted : List ℕ) (before : List Exchange)
@@ -135,7 +136,8 @@ Listens address port (listener ∷ rest) before after =
     (middle : List Exchange) × Listening (address_of address port) listener before middle
     × Listens address (suc port) rest middle after
 
-abbrev pub Welcomes : (deadline : ℕ) (home : Home) (rank : ℕ) (listeners sockets : List ℕ) (before after : List Exchange)
+abbrev pub Welcomes : (deadline : ℕ) (home : Home) (rank : ℕ) (listeners sockets : List ℕ)
+    (before after : List Exchange)
     → Type 0
 Welcomes _ _ _ [] [] before after = before ≡ after
 Welcomes deadline home rank (listener ∷ listeners) (socket ∷ sockets) before after =

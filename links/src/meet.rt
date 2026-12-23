@@ -237,7 +237,9 @@ fn find_root(address: &[u8], own: &[u32], wanted: &[u32], deadline: u64) -> Opti
 fn listen_at(address: &[u8]) -> Option<u32>
     requires { length address.now ≡ 16 }
     always io { Own (Timely 0 io.old) io.log }
-    ensures io { elim result [ Some socket ↦ Listening address.now socket io.old io.new | None ↦ Timely 0 io.old io.new ] }
+    ensures io {
+        elim result [ Some socket ↦ Listening address.now socket io.old io.new | None ↦ Timely 0 io.old io.new ]
+    }
 {
     let answer = linux::socket(2, 0x80801, 0);
     if answer < 0 {

@@ -17,7 +17,8 @@ digit_if shown digit = cond shown [ 48 + digit ] []
 abbrev pub decimal : ℕ → List ℕ
 decimal number =
     digit_if (leb 10000 number) (number / 10000) ++ digit_if (leb 1000 number) (number / 1000 % 10)
-      ++ digit_if (leb 100 number) (number / 100 % 10) ++ digit_if (leb 10 number) (number / 10 % 10) ++ [ 48 + number % 10 ]
+      ++ digit_if (leb 100 number) (number / 100 % 10) ++ digit_if (leb 10 number) (number / 10 % 10)
+      ++ [ 48 + number % 10 ]
 
 -- With dots between them.
 abbrev pub address_text : List ℕ → List ℕ

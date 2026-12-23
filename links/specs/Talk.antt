@@ -115,10 +115,12 @@ is_lost (negsuc code) = not (eqb code 10 || eqb code 3)
 
 -- What the last call says.
 abbrev pub EndsLate : (deadline : ℕ) (now : List Exchange) → Type 0
-EndsLate deadline now = (earlier : List Exchange) × (clock : Exchange) × (earlier ++ [ clock ] ≡ now) × IsLate deadline clock
+EndsLate deadline now =
+    (earlier : List Exchange) × (clock : Exchange) × (earlier ++ [ clock ] ≡ now) × IsLate deadline clock
 
 abbrev pub EndsLost : (now : List Exchange) → Type 0
-EndsLost now = (earlier : List Exchange) × (call : Exchange) × (earlier ++ [ call ] ≡ now) × (is_lost call.result ≡ true)
+EndsLost now =
+    (earlier : List Exchange) × (call : Exchange) × (earlier ++ [ call ] ≡ now) × (is_lost call.result ≡ true)
 
 -- After `before`, all calls are quick, or a wait that is over at the deadline.
 pub data Timely (deadline : ℕ) (before : List Exchange) : (now : List Exchange) → Type 0 where
@@ -149,7 +151,8 @@ pub data Talk (socket deadline : ℕ) (before : List Exchange) : (went came : Li
 pub data Waits (deadline : ℕ) (before : List Exchange) : (goes_on : Bool) (after : List Exchange) → Type 0 where
   too_late : (clock : Exchange) → IsLate deadline clock → Waits deadline before false (before ++ [ clock ])
   waits_once : (clock call : Exchange)
-      → clock.request ≡ looks → IsWait deadline clock call → Waits deadline before true ((before ++ [ clock ]) ++ [ call ])
+      → clock.request ≡ looks → IsWait deadline clock call
+      → Waits deadline before true ((before ++ [ clock ]) ++ [ call ])
 
 -- One look at the clock.
 abbrev pub Looks : (found : Option ℕ) (before after : List Exchange) → Type 0

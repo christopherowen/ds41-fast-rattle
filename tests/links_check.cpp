@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <map>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <optional>
@@ -53,7 +54,6 @@ static bool one_in(u32 count) { return below(count) == 0; }
 static double now_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-static void rest_ms(u32 ms) { usleep(ms * 1000); }
 
 static const char *doing = "";
 static u64 cluster = 0;
@@ -76,7 +76,7 @@ static std::string show(const List &list) {
 static const int kRanks = 4;
 // How much later than its deadline a rank's answer may get here, on a busy computer.
 static const double kSlack = 3000;
-static double latest = 0;
+static std::vector<double> lateness;
 
 struct Rank {
     pid_t pid = 0;
@@ -86,6 +86,51 @@ struct Rank {
 };
 
 static const char *program;
+static pid_t driver = 0;
+
+// What a rank has written so far. The answers are read as they come, so that it is known when each came.
+struct Inbox {
+    int fd = -1;
+    std::string bytes;
+    double came = 0;
+    bool is_closed = false;
+
+    bool is_whole() const {
+        u32 size = 0;
+        if (bytes.size() < 4) return false;
+        memcpy(&size, bytes.data(), 4);
+        return bytes.size() >= 4 * ((size_t)size + 1);
+    }
+};
+static std::map<pid_t, Inbox> inboxes;
+
+// Waits for at most so long, or until somebody writes.
+static void listen_to_all(double ms) {
+    std::vector<pollfd> entries;
+    std::vector<Inbox *> those;
+    for (auto &[pid, inbox] : inboxes)
+        if (!inbox.is_closed) entries.push_back({inbox.fd, POLLIN, 0}), those.push_back(&inbox);
+    if (poll(entries.data(), entries.size(), ms > 0 ? (int)ms + 1 : 0) <= 0) return;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (!entries[i].revents) continue;
+        char buffer[4096];
+        ssize_t count = read(entries[i].fd, buffer, sizeof buffer);
+        if (count <= 0) {
+            those[i]->is_closed = true;
+            continue;
+        }
+        those[i]->bytes.append(buffer, count);
+        those[i]->came = now_ms();
+    }
+}
+
+static void rest_ms(u32 ms) {
+    if (getpid() != driver) {
+        usleep(ms * 1000);
+        return;
+    }
+    for (double end = now_ms() + ms; now_ms() < end;) listen_to_all(end - now_ms());
+}
 
 static Rank begin() {
     int in[2], out[2];
@@ -99,11 +144,13 @@ static Rank begin() {
     }
     close(in[0]);
     close(out[1]);
+    inboxes[pid].fd = out[0];
     return Rank{pid, in[1], out[0], 0, false};
 }
 
 static void end(Rank &rank) {
     if (!rank.pid) return;
+    inboxes.erase(rank.pid);
     close(rank.in);
     close(rank.out);
     kill(rank.pid, SIGKILL);
@@ -130,20 +177,17 @@ static void ask(Rank &rank, List message, u32 ms) {
 
 // Nothing if the rank is gone. It has to answer by its deadline.
 static std::optional<List> answer(Rank &rank) {
-    List words(1);
-    size_t have = 0;
-    while (have < 4 * words.size()) {
+    Inbox &inbox = inboxes[rank.pid];
+    while (!inbox.is_whole()) {
+        if (inbox.is_closed) return std::nullopt;
         double left = rank.deadline + kSlack - now_ms();
-        pollfd entry{rank.out, POLLIN, 0};
-        int ready = left > 0 ? poll(&entry, 1, (int)left + 1) : 0;
-        if (ready == 0) fail("a rank didn't answer by its deadline");
-        if (ready < 0) continue;
-        ssize_t count = read(rank.out, (char *)words.data() + have, 4 * words.size() - have);
-        if (count <= 0) return std::nullopt;
-        have += count;
-        if (have == 4 && words.size() == 1) words.resize(1 + (size_t)words[0]);
+        if (left <= 0) fail("a rank didn't answer by its deadline");
+        listen_to_all(left);
     }
-    if (!rank.is_halted) latest = std::max(latest, now_ms() - rank.deadline);
+    if (!rank.is_halted) lateness.push_back(inbox.came - rank.deadline);
+    List words(inbox.bytes.size() / 4);
+    memcpy(words.data(), inbox.bytes.data(), 4 * words.size());
+    inbox.bytes.clear();
     return List(words.begin() + 1, words.end());
 }
 
@@ -717,6 +761,7 @@ int main(int count_of_args, char **args) {
     u64 count = strtoull(args[1], nullptr, 10);
     rng.seed(strtoull(args[2], nullptr, 10));
     program = args[3];
+    driver = getpid();
     setpgid(0, 0);
     signal(SIGPIPE, SIG_IGN);
     compare_lists((u32)count * 100);
@@ -739,5 +784,8 @@ int main(int count_of_args, char **args) {
     }
     printf("%lu clusters, %lu rounds: %lu ranks heard yes, %lu no, and %lu broke\n", (unsigned long)count,
            (unsigned long)rounds, (unsigned long)votes_yes, (unsigned long)votes_no, (unsigned long)broken);
-    printf("the latest answer came %.1f ms after its deadline\n[PASS]\n", latest);
+    std::sort(lateness.begin(), lateness.end());
+    size_t late = lateness.end() - std::upper_bound(lateness.begin(), lateness.end(), 0.0);
+    printf("%zu answers, of which %zu came after their deadline: by %.1f ms at most, and all but 1 in 100 by %.1f ms\n[PASS]\n",
+           lateness.size(), late, lateness.back(), late ? lateness[lateness.size() - 1 - late / 100] : 0.0);
 }
