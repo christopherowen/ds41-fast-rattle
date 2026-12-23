@@ -12,7 +12,7 @@ use mover::engram::LOOKED;
 use mover::engram::disk::Disk;
 use mover::engram::fours::{BLOCK, Four};
 use mover::engram::store::Store;
-use mover::error::{Error, Result};
+use mover::error::{During, Error, Result};
 use mover::kernels::{Kernels, On};
 use mover::ring::Missing;
 use std::cell::RefCell;
@@ -64,6 +64,7 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
     let side = Side::new(&device)?;
     let hash = folder.join("engram_hash_meta_1214.bin");
     let store = Disk::open(&device, Rc::clone(&mesh), &hash, folder, MOST, all_but(700)?)?;
+    links::meet(&mesh.borrow()).map_err(error)?;
     let mut looked = device.zeros::<u16>("d_engram_rows", BLOCK * LOOKED)?;
     device.settle()?;
     let bytes = std::fs::read(folder.join("fours")).map_err(error)?;
@@ -86,10 +87,12 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
             ("fetch", &[layer, from, count]) => {
                 let to = if layer == 14 && count <= 16 { &early } else { &stream };
                 let on = On { kernels: &kernels, stream: to, side: &side, ring: &Missing };
-                to.fill(&mut looked, .., UNTOUCHED)?;
-                store.fetch(on, layer, some(from, count)?, &mut to.write(&mut looked, ..count * LOOKED)?)?;
+                to.fill(&mut looked, ..count * LOOKED, UNTOUCHED)?;
+                store
+                    .fetch(on, layer, some(from, count)?, &mut to.write(&mut looked, ..count * LOOKED)?)
+                    .during(format!("line {number}"))?;
                 to.finish()?;
-                let values = device.get_now(&looked, ..)?;
+                let values = device.get_now(&looked, ..count * LOOKED)?;
                 let none = u16::from_le_bytes([UNTOUCHED; 2]);
                 let written: Vec<bool> =
                     values.chunks(LOOKED).map(|token| token.iter().any(|&each| each != none)).collect();
@@ -99,9 +102,11 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
                 for word in [number, start as u32, tokens as u32] {
                     out.write_all(&word.to_le_bytes()).map_err(error)?;
                 }
-                for value in &values[start * LOOKED..(start + tokens) * LOOKED] {
-                    out.write_all(&value.to_le_bytes()).map_err(error)?;
-                }
+                let bytes: Vec<u8> = values[start * LOOKED..(start + tokens) * LOOKED]
+                    .iter()
+                    .flat_map(|value| value.to_le_bytes())
+                    .collect();
+                out.write_all(&bytes).map_err(error)?;
                 fetched += tokens;
             }
             _ => return Err(Error(format!("a bad line: {line}"))),

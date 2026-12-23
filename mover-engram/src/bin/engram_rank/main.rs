@@ -63,6 +63,7 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
     let mut mesh = links::connect(me, port.parse().map_err(error)?)?;
     let mib = std::env::var("ENGRAM_MIB").map_or(Ok(16), |mib| mib.parse()).map_err(error)?;
     let mut store = Store::open(&folder.join("engram_hash_meta_1214.bin"), folder, me, mib)?;
+    links::meet(&mesh)?;
     mesh.hosts(|hosts| store.agree(hosts))?;
     let bytes = std::fs::read(folder.join("fours")).map_err(error)?;
     let words: Vec<u32> = bytes.as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes(*word)).collect();
