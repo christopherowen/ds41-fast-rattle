@@ -1,0 +1,64 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌
+use Rattle.ask.crate.given as given
+use Rattle.ask.specs as specs
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.http.specs use all_digits
+from RattleGenerated.Prelude use ◌⊎◌
+from native.List use drop, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub whole-size_of {𝓁} : given.whole-size_of-given {𝓁, _}
+whole-size_of = record {
+  loop-c = λ now. all_digits now.c-iterator ≡ all_digits now.text.now;
+  loop-digit = λ now. (now.value ≤ 18446744073709551615) × (value_after now.value now.digit-iterator ≡ value_after 0 now.text.now);
+}
+
+abbrev pub stops-some_texts {𝓁} : given.stops-some_texts-given {𝓁, _}
+stops-some_texts = record {
+  loop-item = λ now. specs.texts_of now.items.now ≡ specs.behind_texts now.found (specs.texts_of now.item-iterator);
+}
+
+abbrev pub text-begin_of {𝓁} : given.text-begin_of-given {𝓁, _}
+text-begin_of = record {
+  loop-at = λ now. (now.at ≤ length now.text.now) × (specs.skip 0 (drop now.at now.text.now) ≡ specs.skip 0 now.text.now);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub text-end_of {𝓁} : given.text-end_of-given {𝓁, _}
+text-end_of = record {
+  loop-at = λ now. (now.at ≤ length now.text.now) × (now.last ≤ now.at)
+      × (specs.solid_end now.at now.last 0 (drop now.at now.text.now) ≡ specs.solid_end 0 0 0 now.text.now);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub text-line_end {𝓁} : given.text-line_end-given {𝓁, _}
+text-line_end = record {
+  loop-end = λ now. (now.args.at ≤ now.end) × (now.end ≤ length now.text.now) × ((now.args.at ≡ now.end) ⊎ (now.args.at < now.end))
+      × (specs.unbilled_from (drop now.args.at (take now.end now.text.now)) (drop now.end now.text.now) ≡ specs.unbilled (drop now.args.at now.text.now));
+  loop-end-measure = λ now. length now.text - now.end;
+}
+
+abbrev pub text-unbilled {𝓁} : given.text-unbilled-given {𝓁, _}
+text-unbilled = record {
+  loop-at = λ now. (now.at ≤ length now.text.now) × (now.out ++ specs.unbilled (drop now.at now.text.now) ≡ specs.unbilled now.text.now);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub image-fours {𝓁} : given.image-fours-given {𝓁, _}
+image-fours = record {
+  loop-at = λ now. (now.at ≤ length now.letters.now) × (now.at % 4 ≡ 0)
+      × (specs.joined now.out (specs.fours (drop now.at now.letters.now)) ≡ specs.fours now.letters.now);
+  loop-at-measure = λ now. length now.letters - now.at;
+}
+
+abbrev pub image-without_gaps {𝓁} : given.image-without_gaps-given {𝓁, _}
+image-without_gaps = record { loop-c = λ now. now.out ++ specs.without_gaps now.c-iterator ≡ specs.without_gaps now.text.now; }
+
+abbrev pub image-parts_say {𝓁} : given.image-parts_say-given {𝓁, _}
+image-parts_say = record {
+  loop-at = λ now. (now.at ≤ length now.parts.now) × (specs.parts_say (drop now.at now.parts.now) ≡ specs.parts_say now.parts.now);
+  loop-at-measure = λ now. length now.parts - now.at;
+}

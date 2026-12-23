@@ -1,0 +1,260 @@
+-- The parameters of a request, in the order in which they are looked at.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Prim.Native.String use String
+from Rattle.ask.specs.Numbers use one, whole_of
+from Rattle.ask.types use
+    Absent, Effort, EosGiven, Fault, Float, IgnoreEos, MaxCompletion, MaxTokens, NoFloat, Options, Params, Read, Salt, SaltEmpty, SaltGiven, SaltLong, Seed,
+    Temperature, TemperatureNumber, TopK, TopP, TopPNumber, Whole, WithTopK, WithTopP
+from Rattle.decimal.types use Both
+from Rattle.http.specs use is_same
+from Rattle.json.specs use ascii, named
+from Rattle.json.types use Bool as Truth, Json, Null, Num, Str
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, leb
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+
+-- ---- Fields
+
+abbrev pub field_at : (name : List ℕ) → Json → Option Json
+field_at name value = elim (named name value) [ none ↦ None | some found ↦ Some found ]
+
+abbrev pub field_of : (name : String) → Json → Option Json
+field_of name value = field_at (ascii name) value
+
+abbrev pub text_in : Option Json → Option (List ℕ)
+text_in (Some (Str text)) = Some text
+text_in _ = None
+
+abbrev pub unless_null : Option Json → Option Json
+unless_null None = None
+unless_null (Some Null) = None
+unless_null (Some value) = Some value
+
+abbrev pub given : (name : String) → Json → Option Json
+given name root = unless_null (field_of name root)
+
+-- It says so, or says nothing.
+abbrev pub allowed : Option Json → Bool
+allowed (Some (Truth is)) = is
+allowed _ = true
+
+abbrev pub allows : Json → Bool
+allows value = allowed (field_of "enable_thinking" value) && allowed (field_of "thinking" value)
+
+abbrev pub allowed_in : Option Json → Bool
+allowed_in None = true
+allowed_in (Some more) = allows more
+
+abbrev pub thinking_allowed : Json → Bool
+thinking_allowed root = allows root && allowed_in (field_of "chat_template_kwargs" root)
+
+-- ---- Whole numbers
+
+abbrev pub top_k_from : Option Whole → Option ℕ
+top_k_from None = None
+top_k_from (Some whole) =
+    cond whole.negative (cond (leb whole.size 1) (Some 0) None) (cond (leb whole.size 2147483647) (Some whole.size) None)
+
+-- From -1 to 2 ^ 31 - 1. With -1 all tokens may be drawn, as with 0.
+abbrev pub top_k_of : Option Json → Option ℕ
+top_k_of None = Some 0
+top_k_of (Some (Num text)) = top_k_from (whole_of text)
+top_k_of (Some _) = None
+
+-- A negative one stands for the same 64 bits.
+abbrev pub seed_from : Option Whole → Option (Option ℕ)
+seed_from None = None
+seed_from (Some whole) =
+    cond whole.negative
+      (cond (eqb whole.size 0) (Some (Some 0)) (cond (leb whole.size 9223372036854775808) (Some (Some (18446744073709551616 - whole.size))) None))
+      (Some (Some whole.size))
+
+abbrev pub seed_of : Option Json → Option (Option ℕ)
+seed_of None = Some None
+seed_of (Some (Num text)) = seed_from (whole_of text)
+seed_of (Some _) = None
+
+abbrev pub most_tokens : ℕ
+most_tokens = 131072
+
+abbrev pub tokens_from : Option Whole → Option ℕ
+tokens_from None = None
+tokens_from (Some whole) =
+    cond (whole.negative || (eqb whole.size 0 || ltb 9223372036854775807 whole.size)) None (Some (cond (ltb whole.size most_tokens) whole.size most_tokens))
+
+-- At least 1. More than there may be are as many as there may be.
+abbrev pub tokens_of : (usual : ℕ) → Option Json → Option ℕ
+tokens_of usual None = Some usual
+tokens_of _ (Some (Num text)) = tokens_from (whole_of text)
+tokens_of _ (Some _) = None
+
+-- ---- Effort
+
+abbrev pub effort_word : List ℕ → Option ℕ
+effort_word text =
+    cond (is_same text (ascii "none")) (Some 0)
+      (cond (is_same text (ascii "minimal") || is_same text (ascii "low")) (Some 50)
+        (cond (is_same text (ascii "medium") || (is_same text (ascii "high") || is_same text (ascii "xhigh"))) (Some 75)
+          (cond (is_same text (ascii "max")) (Some 100) None)))
+
+abbrev pub effort_from : Option Whole → Option ℕ
+effort_from None = None
+effort_from (Some whole) = cond (leb whole.size (cond whole.negative 0 100)) (Some whole.size) None
+
+abbrev pub effort_of : Option Json → Option ℕ
+effort_of None = Some 75
+effort_of (Some (Str text)) = effort_word text
+effort_of (Some (Num text)) = effort_from (whole_of text)
+effort_of (Some _) = None
+
+-- ---- Drawing tokens
+
+abbrev pub read_or : (usual : Both) → Float → Option Both
+read_or usual Absent = Some usual
+read_or _ NoFloat = None
+read_or _ (Read both) = Some both
+
+abbrev pub float_one : Both
+float_one = record { negative = false; double = one; single = 1065353216; }
+
+abbrev pub float_zero : Both
+float_zero = record { negative = false; double = 0; single = 0; }
+
+-- The temperature isn't below 0, and as an `f32` it is neither infinity nor 0 without being 0. `top_p` is above 0 as an `f32`, and at most 1.
+-- With a temperature above 0, all tokens have to be there to draw from.
+abbrev pub sampling_fault : (temperature top_p : Both) (top_k : ℕ) → Option Fault
+sampling_fault t p k =
+    cond ((t.negative && ltb 0 t.double) || (leb 2139095040 t.single || (ltb 0 t.double && eqb t.single 0))) (Some Temperature)
+      (cond (p.negative || (eqb p.single 0 || ltb one p.double)) (Some TopP)
+        (cond (eqb t.double 0) None (cond (ltb p.double one) (Some WithTopP) (cond (ltb 0 k) (Some WithTopK) None))))
+
+abbrev pub bits_of : Both → ℕ
+bits_of both = cond both.negative (2147483648 + both.single) both.single
+
+-- ---- The open interface
+
+abbrev pub open_rest : (t p : Both) (k : ℕ) → Json → Result Params Fault
+open_rest t p k root = elim (seed_of (given "seed" root)) [
+  | None ↦ Err Seed
+  | Some seed ↦ elim (tokens_of 8192 (given "max_completion_tokens" root)) [
+    | None ↦ Err MaxCompletion
+    | Some limit ↦ elim (tokens_of limit (given "max_tokens" root)) [
+      | None ↦ Err MaxTokens
+      | Some most ↦ elim (effort_of (given "reasoning_effort" root)) [
+        | None ↦ Err Effort
+        | Some effort ↦ Ok (record {
+            seed = seed; temperature = bits_of t; top_p = p.single; top_k = k; max_tokens = most; effort = cond (thinking_allowed root) effort 0;
+          })
+      ]
+    ]
+  ]
+]
+
+abbrev pub open_params : (temperature top_p : Float) → Json → Result Params Fault
+open_params temperature top_p root = elim (read_or float_one temperature) [
+  | None ↦ Err TemperatureNumber
+  | Some t ↦ elim (read_or float_one top_p) [
+    | None ↦ Err TopPNumber
+    | Some p ↦ elim (top_k_of (given "top_k" root)) [
+      | None ↦ Err TopK
+      | Some k ↦ elim (sampling_fault t p k) [ Some fault ↦ Err fault | None ↦ open_rest t p k root ]
+    ]
+  ]
+]
+
+-- ---- The other interface
+
+abbrev pub in_field_at : (name : List ℕ) → Option Json → Option Json
+in_field_at _ None = None
+in_field_at name (Some value) = field_at name value
+
+abbrev pub in_field : (name : String) → Option Json → Option Json
+in_field name value = in_field_at (ascii name) value
+
+abbrev pub is_on : Option Json → Bool
+is_on (Some (Str text)) = is_same text (ascii "enabled") || is_same text (ascii "adaptive")
+is_on _ = false
+
+-- By the most tokens for thinking, without what is behind the point: up to 2048, 8192 and 24576, and more.
+abbrev pub effort_by : Float → ℕ
+effort_by (Read both) =
+    cond (both.negative || eqb both.double 0) 75
+      (cond (ltb both.double 4656724213724348416) 25 (cond (ltb both.double 4665729763711647744) 50 (cond (ltb both.double 4672484888274796544) 75 100)))
+effort_by _ = 75
+
+abbrev pub effort_number : (usual : ℕ) → Option Whole → ℕ
+effort_number usual None = usual
+effort_number usual (Some whole) =
+    cond whole.negative (cond (leb whole.size 2147483648) 0 usual)
+      (cond (leb whole.size 2147483647) (cond (ltb whole.size 100) whole.size 100) usual)
+
+abbrev pub or_else : (usual : ℕ) → Option ℕ → ℕ
+or_else usual None = usual
+or_else _ (Some n) = n
+
+abbrev pub effort_said : (usual : ℕ) → Option Json → ℕ
+effort_said usual (Some (Str text)) = or_else usual (effort_word text)
+effort_said usual (Some (Num text)) = effort_number usual (whole_of text)
+effort_said usual _ = usual
+
+abbrev pub other_effort : (budget : Float) → Json → ℕ
+other_effort budget root =
+    cond (thinking_allowed root && is_on (in_field "type" (field_of "thinking" root)))
+      (effort_said (effort_by budget) (in_field "effort" (field_of "output_config" root))) 0
+
+abbrev pub other_rest : (t p : Both) (k most : ℕ) (budget : Float) → Json → Result Params Fault
+other_rest t p k most budget root = elim (seed_of (given "seed" root)) [
+  | None ↦ Err Seed
+  | Some seed ↦ Ok (record {
+      seed = seed; temperature = bits_of t; top_p = p.single; top_k = k; max_tokens = most; effort = other_effort budget root;
+    })
+]
+
+-- Without a temperature it is 0 if there are fewer tokens to draw from, and 1 otherwise.
+abbrev pub usual_heat : (p : Both) (k : ℕ) → Both
+usual_heat p k = cond (p.negative || (ltb p.double one || ltb 0 k)) float_zero float_one
+
+abbrev pub other_params : (temperature top_p budget : Float) → Json → Result Params Fault
+other_params temperature top_p budget root = elim (tokens_of 8192 (given "max_tokens" root)) [
+  | None ↦ Err MaxTokens
+  | Some most ↦ elim (read_or float_one top_p) [
+    | None ↦ Err TopPNumber
+    | Some p ↦ elim (top_k_of (given "top_k" root)) [
+      | None ↦ Err TopK
+      | Some k ↦ elim (read_or (usual_heat p k) temperature) [
+        | None ↦ Err TemperatureNumber
+        | Some t ↦ elim (sampling_fault t p k) [ Some fault ↦ Err fault | None ↦ other_rest t p k most budget root ]
+      ]
+    ]
+  ]
+]
+
+-- ---- The engine's options
+
+abbrev pub eos_of : Option Json → Result Bool Fault
+eos_of None = Ok false
+eos_of (Some (Truth is)) = Ok is
+eos_of (Some _) = Err IgnoreEos
+
+abbrev pub salt_of : Option Json → Result (Option (List ℕ)) Fault
+salt_of None = Ok None
+salt_of (Some (Str text)) = cond (eqb (length text) 0) (Err SaltEmpty) (cond (ltb 4096 (length text)) (Err SaltLong) (Ok (Some text)))
+salt_of (Some _) = Err Salt
+
+abbrev pub options_of : Json → Result Options Fault
+options_of root = elim (eos_of (given "ignore_eos" root)) [
+  | Err fault ↦ Err fault
+  | Ok eos ↦ elim (salt_of (given "cache_salt" root)) [ Err fault ↦ Err fault | Ok salt ↦ Ok (record { salt = salt; ignore_eos = eos; }) ]
+]
+
+abbrev pub is_there : Option Json → Bool
+is_there None = false
+is_there (Some _) = true
+
+-- The other interface has none of them.
+abbrev pub other_options : Json → Option Fault
+other_options root = cond (is_there (given "cache_salt" root)) (Some SaltGiven) (cond (is_there (given "ignore_eos" root)) (Some EosGiven) None)

@@ -1,0 +1,297 @@
+//! Pictures in a request. The server takes PNG and JPEG that come with the request, and fetches nothing.
+
+ghost {
+    from Rattle.ask.specs use
+        base64_source, four, fours, from_base64, from_letters, from_url, from_url_parts, from_url_rest, image_block, is_byte, is_gap, is_picture, last_byte,
+        next_byte, one_byte, parts_say, picture_of, says_base64, six_of, source_of_kind, to_base64, url_block, without_gaps
+};
+ghost { from Rattle.http.specs use All };
+ghost { from Rattle.json.specs use ascii };
+
+use crate::params::{field, text_in};
+use crate::text::trimmed_text;
+use http::bytes::{is_named, is_same, stands_at};
+use http::host::mark_end;
+use json::Json;
+use std::vec::Vec;
+
+/// Longer texts in base64 are refused. It is 24 MiB, for 18 MiB of a picture.
+pub const LONGEST_BASE64: usize = 25_165_824;
+
+/// Some words, as bytes of their own.
+#[total]
+pub fn words(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
+    let mut out = Vec::new();
+    out.extend_from_copies(text);
+    out
+}
+
+#[total]
+fn six_of(c: u8) -> Option<u8>
+    ensures { result ≡ six_of c }
+    ensures small { (value : ℕ) → result ≡ Some value → value < 64 }
+{
+    if b'A' <= c && c <= b'Z' {
+        return Some(c - 65);
+    }
+    if b'a' <= c && c <= b'z' {
+        return Some(c - 71);
+    }
+    if b'0' <= c && c <= b'9' {
+        return Some(c + 4);
+    }
+    if c == b'+' {
+        return Some(62);
+    }
+    if c == b'/' { Some(63) } else { None }
+}
+
+#[total]
+fn wrong_letter() -> Vec<u8>
+    ensures { result ≡ ascii "invalid base64 character" }
+{
+    words(b"invalid base64 character")
+}
+
+#[total]
+fn wrong_padding() -> Vec<u8>
+    ensures { result ≡ ascii "invalid base64 padding" }
+{
+    words(b"invalid base64 padding")
+}
+
+/// Adds the bytes of four letters.
+#[total]
+fn push_four(out: &mut Vec<u8>, last: bool, a: u8, b: u8, c: u8, d: u8) -> Result<(), Vec<u8>>
+    ensures {
+        elim (four last a b c d) [
+          | Ok bytes ↦ (result ≡ Ok tt) × (out.new ≡ out.old ++ bytes)
+          | Err wrong ↦ result ≡ Err wrong
+        ]
+    }
+{
+    let Some(a) = six_of(a) else {
+        return Err(wrong_letter());
+    };
+    let Some(b) = six_of(b) else {
+        return Err(wrong_letter());
+    };
+    if c == b'=' {
+        if !last || d != b'=' {
+            return Err(wrong_padding());
+        }
+        out.push(a * 4 + b / 16);
+        return Ok(());
+    }
+    if d == b'=' && !last {
+        return Err(wrong_padding());
+    }
+    let Some(c) = six_of(c) else {
+        return Err(wrong_letter());
+    };
+    if d == b'=' {
+        out.push(a * 4 + b / 16);
+        out.push(b % 16 * 16 + c / 4);
+        return Ok(());
+    }
+    let Some(d) = six_of(d) else {
+        return Err(wrong_letter());
+    };
+    out.push(a * 4 + b / 16);
+    out.push(b % 16 * 16 + c / 4);
+    out.push(c % 4 * 64 + d);
+    Ok(())
+}
+
+#[total]
+fn fours(letters: &[u8]) -> Result<Vec<u8>, Vec<u8>>
+    requires { length letters.now % 4 ≡ 0 }
+    ensures { result ≡ fours letters.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut at = 0;
+    while at < letters.len() {
+        let next = at + 4;
+        push_four(&mut out, next == letters.len(), letters[at], letters[at + 1], letters[at + 2], letters[at + 3])?;
+        at = next;
+    }
+    Ok(out)
+}
+
+#[total]
+fn is_gap(c: u8) -> bool
+    ensures { result ≡ is_gap c }
+{
+    c == b' ' || c == b'\t' || c == b'\n' || c == 12 || c == b'\r'
+}
+
+#[total]
+fn without_gaps(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ without_gaps text.now }
+{
+    let mut out = Vec::new();
+    for &c in text {
+        if !is_gap(c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The bytes that a text in base64 stands for. Blanks may stand anywhere, and `=` has to fill the last four letters.
+///
+/// The original is `decode_base64`. Its limits for the bytes themselves can't be passed by a text within the first limit.
+#[total]
+pub fn from_base64(text: &[u8]) -> Result<Vec<u8>, Vec<u8>>
+    ensures { result ≡ from_base64 text.now }
+    ensures inverse { (bytes : List ℕ) → All is_byte bytes → 0 < length bytes → length text.now ≤ 25165824 → text.now ≡ to_base64 bytes → result ≡ Ok bytes }
+{
+    if text.len() > LONGEST_BASE64 {
+        return Err(words(b"image base64 payload exceeds limit (25165824 bytes)"));
+    }
+    let letters = without_gaps(text);
+    if letters.len() == 0 {
+        return Err(words(b"empty base64 image data"));
+    }
+    if letters.len() % 4 != 0 {
+        return Err(words(b"invalid base64 length (must be multiple of 4)"));
+    }
+    fours(&letters)
+}
+
+/// The original is `is_supported_media_type`.
+#[total]
+fn is_picture(kind: &[u8]) -> bool
+    ensures { result ≡ is_picture kind.now }
+{
+    let kind = trimmed_text(kind);
+    is_named(b"image/png", &kind) || is_named(b"image/jpeg", &kind) || is_named(b"image/jpg", &kind)
+}
+
+/// If one of the parts between semicolons is `base64`, from a semicolon on.
+#[total]
+fn parts_say(parts: &[u8]) -> bool
+    ensures { result ≡ parts_say parts.now }
+{
+    let mut at = 0;
+    while at < parts.len() {
+        let end = mark_end(parts, at + 1, b';');
+        if is_named(b"base64", &trimmed_text(&parts[at + 1..end])) {
+            return true;
+        }
+        at = end;
+    }
+    false
+}
+
+#[total]
+fn quoted(before: &[u8], name: &[u8], after: &[u8]) -> Vec<u8>
+    ensures { result ≡ before.now ++ (name.now ++ after.now) }
+{
+    let mut out = words(before);
+    out.extend_from_copies(name);
+    out.extend_from_copies(after);
+    out
+}
+
+/// The bytes of the picture in a URL. The original is `parse_data_image_url`.
+#[total]
+pub fn from_url(url: &[u8]) -> Result<Vec<u8>, Vec<u8>>
+    ensures { result ≡ from_url url.now }
+{
+    let url = trimmed_text(url);
+    if !stands_at(&url, 0, b"data:") {
+        return Err(words(b"only inline data:image/(png|jpeg);base64,... URLs are supported (remote/file URLs are disabled)"));
+    }
+    let rest = &url[5..url.len()];
+    let comma = mark_end(rest, 0, b',');
+    if comma == rest.len() {
+        return Err(words(b"malformed data: URL (missing comma separator)"));
+    }
+    let header = &rest[0..comma];
+    let end = mark_end(header, 0, b';');
+    let kind = &header[0..end];
+    if !is_picture(kind) {
+        return Err(quoted(b"unsupported image media type '", kind, b"' (expected image/png or image/jpeg)"));
+    }
+    if !parts_say(&header[end..header.len()]) {
+        return Err(words(b"data: image URL must specify ;base64 encoding"));
+    }
+    from_base64(&rest[comma + 1..rest.len()])
+}
+
+#[total]
+fn url_block(value: Option<&Json>) -> Result<Vec<u8>, Vec<u8>>
+    ensures { result ≡ url_block (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    let Some(value) = value else {
+        return Err(words(b"image_url block missing 'image_url' field"));
+    };
+    match value {
+        Json::Str(url) => from_url(url),
+        Json::Obj(_) => match text_in(field(value, b"url")) {
+            Some(url) => from_url(url),
+            None => Err(words(b"image_url object missing string 'url' field")),
+        },
+        _ => Err(words(b"invalid 'image_url' field type")),
+    }
+}
+
+#[total]
+fn base64_source(source: &Json) -> Result<Vec<u8>, Vec<u8>>
+    ensures { result ≡ base64_source source.now }
+{
+    let Some(kind) = text_in(field(source, b"media_type")) else {
+        return Err(words(b"base64 image source missing 'media_type'"));
+    };
+    if !is_picture(kind) {
+        return Err(quoted(b"unsupported image media_type '", kind, b"' (expected image/png or image/jpeg)"));
+    }
+    match text_in(field(source, b"data")) {
+        Some(text) => from_base64(text),
+        None => Err(words(b"base64 image source missing 'data'")),
+    }
+}
+
+#[total]
+fn source_of_kind(kind: &[u8], source: &Json) -> Result<Vec<u8>, Vec<u8>>
+    ensures { result ≡ source_of_kind kind.now source.now }
+{
+    if is_same(kind, b"url") {
+        return match text_in(field(source, b"url")) {
+            Some(url) => from_url(url),
+            None => Err(words(b"image source missing 'url'")),
+        };
+    }
+    if is_same(kind, b"base64") {
+        return base64_source(source);
+    }
+    Err(quoted(b"unsupported Anthropic image source type '", kind, b"'"))
+}
+
+#[total]
+fn image_block(source: Option<&Json>, item: &Json) -> Result<Vec<u8>, Vec<u8>>
+    ensures { result ≡ image_block (elim source [ Some value ↦ Some value.now | None ↦ None ]) item.now }
+{
+    let Some(source) = source else {
+        return match text_in(field(item, b"url")) {
+            Some(url) => from_url(url),
+            None => Err(words(b"image block missing 'source' or 'url'")),
+        };
+    };
+    match text_in(field(source, b"type")) {
+        Some(kind) => source_of_kind(kind, source),
+        None => source_of_kind(b"base64", source),
+    }
+}
+
+/// The bytes of the picture in a block. The original is `parse_image_block_to_prepared`, which then also makes the pixels from
+/// them. Here the caller does that.
+#[total]
+pub fn picture_of(is_url: bool, item: &Json) -> Result<Vec<u8>, Vec<u8>>
+    ensures { result ≡ picture_of is_url item.now }
+{
+    if is_url { url_block(field(item, b"image_url")) } else { image_block(field(item, b"source"), item) }
+}

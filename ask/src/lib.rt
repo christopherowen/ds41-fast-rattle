@@ -1,0 +1,89 @@
+//! What a request asks for: its parameters, its stop texts, its tools and its messages.
+//!
+//! There are two interfaces. `Open` has the errors and the names of the parameters of `/v1/chat/completions`, and `Other` those
+//! of `/v1/messages`.
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod fault;
+pub mod image;
+pub mod params;
+pub mod stops;
+pub mod text;
+pub mod whole;
+
+use decimal::Both;
+use std::vec::Vec;
+
+/// A whole number.
+#[derive(Clone, Copy)]
+#[total]
+pub struct Whole {
+    pub negative: bool,
+    /// Without its sign.
+    pub size: u64,
+}
+
+/// What a field says as a number.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Float {
+    /// Nothing, or null.
+    Absent,
+    /// Something else, or a number that isn't finite.
+    NoFloat,
+    Read(Both),
+}
+
+/// What is wrong with a parameter.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Fault {
+    TemperatureNumber,
+    TopPNumber,
+    TopK,
+    Temperature,
+    TopP,
+    /// Both a temperature and a `top_p` below 1.
+    WithTopP,
+    WithTopK,
+    Seed,
+    MaxCompletion,
+    MaxTokens,
+    Effort,
+    IgnoreEos,
+    Salt,
+    SaltEmpty,
+    SaltLong,
+    /// The other interface has no salt.
+    SaltGiven,
+    EosGiven,
+    Stop,
+    StopText,
+    StopMany,
+}
+
+/// How the tokens are drawn, and how many.
+#[derive(Clone, Copy)]
+#[total]
+pub struct Params {
+    /// The caller draws one if there is none.
+    pub seed: Option<u64>,
+    /// The bits of an `f32`.
+    pub temperature: u32,
+    /// The bits of an `f32`.
+    pub top_p: u32,
+    pub top_k: u32,
+    pub max_tokens: u32,
+    /// From 0 to 100. There is no thinking with 0.
+    pub effort: u32,
+}
+
+/// What else the engine is told.
+#[derive(Drop)]
+#[total]
+pub struct Options {
+    /// Requests share the start of their prompts only with those that have the same salt.
+    pub salt: Option<Vec<u8>>,
+    pub ignore_eos: bool,
+}

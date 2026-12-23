@@ -1,0 +1,136 @@
+-- The goals of `ask` that need more than their tactic.
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.ask.crate.needs {𝓁} as goal
+from Rattle.ask.crate.proofs.Texts use base64-back, line-ends, line-goes-on, no-comma, parts-step, skip-blank, solid-blank, solid-solid, with-comma
+from Rattle.core.specs.Lemmas.Numbers.Decimal use value_grows
+from Rattle.ask.specs use trimmed_text
+from Rattle.http.specs use behind, front, isnt
+from RattleGenerated.Prelude use Some
+from native.List use drop, drop-drop, drop_of_length-le, get_elem?, length, length-drop, take, take_of_length-le
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Numbers
+
+pub whole-size_of-returns-then-value-gt1844674407370955161 : goal.whole-size_of-returns-then-value-gt1844674407370955161-goal
+whole-size_of-returns-then-value-gt1844674407370955161 it = grind (value_grows (it.loop-digit.value * 10 + (it.in-Some-next.field-0.now - 48)))
+
+pub whole-size_of-returns-then-tens-more : goal.whole-size_of-returns-then-tens-more-goal
+whole-size_of-returns-then-tens-more it = grind (value_grows (it.loop-digit.value * 10 + (it.in-Some-next.field-0.now - 48)))
+
+pub whole-whole_of-returns-in_err-size : goal.whole-whole_of-returns-in_err-size-goal
+whole-whole_of-returns-in_err-size it =
+    let whole : take it.len-then-text-eq45.result it.args.text.now ≡ it.args.text.now
+          = take_of_length-le it.args.text.now {i = it.len-then-text-eq45.result} (omega) in grind (whole)
+
+pub whole-whole_of-returns-then-text-eq45 : goal.whole-whole_of-returns-then-text-eq45-goal
+whole-whole_of-returns-then-text-eq45 it =
+    let whole : take it.len-then-text-eq45.result it.args.text.now ≡ it.args.text.now
+          = take_of_length-le it.args.text.now {i = it.len-then-text-eq45.result} (omega) in grind (whole)
+
+-- ---- Blanks and lines
+
+pub text-begin_of-loop-at-preserved : goal.text-begin_of-loop-at-preserved-goal
+text-begin_of-loop-at-preserved it =
+    let text = it.args.text.now in let at = it.loop-at.at in let size = it.blank_size-size.result in
+    let next = skip-blank (drop at text) size (grind) (omega) in
+    grind (next, drop-drop size at text)
+
+pub text-end_of-loop-at-preserved : goal.text-end_of-loop-at-preserved-goal
+text-end_of-loop-at-preserved it =
+    let text = it.args.text.now in let at = it.loop-at.at in let last = it.loop-at.last in let size = it.blank_size-size.result in
+    let there : 0 < length (drop at text) = grind (length-drop at text) in
+    grind (solid-blank at last (drop at text) size, solid-solid at last (drop at text), drop-drop size at text, drop-drop 1 at text, length-drop at text, there)
+
+pub text-trimmed_text-returns : goal.text-trimmed_text-returns-goal
+text-trimmed_text-returns it =
+    let whole : take it.len.result it.args.text.now ≡ it.args.text.now = take_of_length-le it.args.text.now {i = it.len.result} (omega) in grind (whole)
+
+pub text-line_end-loop-end-preserved : goal.text-line_end-loop-end-preserved-goal
+text-line_end-loop-end-preserved it =
+    let text = it.args.text.now in let end = it.loop-end.end in
+    let next : it.end.result ≡ suc end = omega in
+    let before : it.end.result - 1 ≡ end = omega in
+    let here : get_elem? text end ≡ Some it.element-text.value = subst (λ at. get_elem? text at ≡ Some it.element-text.value) before it.element-text.is in
+    grind (line-goes-on text it.args.at end it.element-text.value (grind) here (grind), next)
+
+pub text-line_end-returns-then-text-eq10 : goal.text-line_end-returns-then-text-eq10-goal
+text-line_end-returns-then-text-eq10 it =
+    let text = it.args.text.now in let end = it.loop-end.end in
+    let next : it.end.result ≡ suc end = omega in
+    let before : it.end.result - 1 ≡ end = omega in
+    let here : get_elem? text end ≡ Some it.element-text.value = subst (λ at. get_elem? text at ≡ Some it.element-text.value) before it.element-text.is in
+    grind (line-ends text it.args.at end it.element-text.value (grind) here (grind), next)
+
+-- ---- Pictures
+
+pub image-from_base64-returns-clause-inverse : goal.image-from_base64-returns-clause-inverse-goal
+image-from_base64-returns-clause-inverse it = λ bytes all there short is.
+    let back = base64-back it.args.text.now bytes all there short is in grind (back)
+
+pub image-from_base64-returns-then-len-ne0-clause-inverse : goal.image-from_base64-returns-then-len-ne0-clause-inverse-goal
+image-from_base64-returns-then-len-ne0-clause-inverse it = λ bytes all there short is.
+    let back = base64-back it.args.text.now bytes all there short is in grind (back)
+
+pub image-parts_say-loop-at-preserved : goal.image-parts_say-loop-at-preserved-goal
+image-parts_say-loop-at-preserved it =
+    let next : it.loop-at.at + 1 ≡ suc it.loop-at.at = omega in grind (parts-step it.args.parts.now it.loop-at.at (omega), next)
+
+pub image-parts_say-returns-then-is_named : goal.image-parts_say-returns-then-is_named-goal
+image-parts_say-returns-then-is_named it =
+    let next : it.loop-at.at + 1 ≡ suc it.loop-at.at = omega in grind (parts-step it.args.parts.now it.loop-at.at (omega), next)
+
+pub image-from_url-returns-then-comma-len : goal.image-from_url-returns-then-comma-len-goal
+image-from_url-returns-then-comma-len it =
+    let url = trimmed_text it.args.url.now in
+    let whole : take it.len.result url ≡ url = take_of_length-le url {i = it.len.result} (grind) in
+    let rest : it.index-rest.result.now ≡ drop 5 url = grind (whole) in
+    let comma = it.mark_end-comma.result in
+    let there : drop comma (drop 5 url) ≡ behind (isnt 44) (drop 5 url) = grind (rest) in
+    let large : length (drop 5 url) ≤ comma = grind (rest) in
+    let end : drop comma (drop 5 url) ≡ [] = drop_of_length-le (drop 5 url) {i = comma} large in
+    grind (rest, no-comma (drop 5 url) (sym there ∙ end))
+
+pub image-from_url-returns-then-not-is_picture : goal.image-from_url-returns-then-not-is_picture-goal
+image-from_url-returns-then-not-is_picture it =
+    let url = trimmed_text it.args.url.now in
+    let whole : take it.len.result url ≡ url = take_of_length-le url {i = it.len.result} (grind) in
+    let rest : it.index-rest.result.now ≡ drop 5 url = grind (whole) in
+    let comma = it.mark_end-comma.result in
+    let small : comma < length (drop 5 url) = grind (rest) in
+    let there : drop comma (drop 5 url) ≡ behind (isnt 44) (drop 5 url) = grind (rest) in
+    let next : comma + 1 ≡ suc comma = omega in
+    let all : take (length (drop 5 url)) (drop 5 url) ≡ drop 5 url = take_of_length-le (drop 5 url) {i = length (drop 5 url)} (omega) in
+    let header : take (length (front (isnt 44) (drop 5 url))) (front (isnt 44) (drop 5 url)) ≡ front (isnt 44) (drop 5 url)
+          = take_of_length-le (front (isnt 44) (drop 5 url)) {i = length (front (isnt 44) (drop 5 url))} (omega) in
+    grind (rest, with-comma (drop 5 url) comma there small, next, all, header)
+
+pub image-from_url-returns-then-not-parts_say : goal.image-from_url-returns-then-not-parts_say-goal
+image-from_url-returns-then-not-parts_say it =
+    let url = trimmed_text it.args.url.now in
+    let whole : take it.len.result url ≡ url = take_of_length-le url {i = it.len.result} (grind) in
+    let rest : it.index-rest.result.now ≡ drop 5 url = grind (whole) in
+    let comma = it.mark_end-comma.result in
+    let small : comma < length (drop 5 url) = grind (rest) in
+    let there : drop comma (drop 5 url) ≡ behind (isnt 44) (drop 5 url) = grind (rest) in
+    let next : comma + 1 ≡ suc comma = omega in
+    let all : take (length (drop 5 url)) (drop 5 url) ≡ drop 5 url = take_of_length-le (drop 5 url) {i = length (drop 5 url)} (omega) in
+    let header : take (length (front (isnt 44) (drop 5 url))) (front (isnt 44) (drop 5 url)) ≡ front (isnt 44) (drop 5 url)
+          = take_of_length-le (front (isnt 44) (drop 5 url)) {i = length (front (isnt 44) (drop 5 url))} (omega) in
+    grind (rest, with-comma (drop 5 url) comma there small, next, all, header)
+
+pub image-from_url-returns : goal.image-from_url-returns-goal
+image-from_url-returns it =
+    let url = trimmed_text it.args.url.now in
+    let whole : take it.len.result url ≡ url = take_of_length-le url {i = it.len.result} (grind) in
+    let rest : it.index-rest.result.now ≡ drop 5 url = grind (whole) in
+    let comma = it.mark_end-comma.result in
+    let small : comma < length (drop 5 url) = grind (rest) in
+    let there : drop comma (drop 5 url) ≡ behind (isnt 44) (drop 5 url) = grind (rest) in
+    let next : comma + 1 ≡ suc comma = omega in
+    let all : take (length (drop 5 url)) (drop 5 url) ≡ drop 5 url = take_of_length-le (drop 5 url) {i = length (drop 5 url)} (omega) in
+    let header : take (length (front (isnt 44) (drop 5 url))) (front (isnt 44) (drop 5 url)) ≡ front (isnt 44) (drop 5 url)
+          = take_of_length-le (front (isnt 44) (drop 5 url)) {i = length (front (isnt 44) (drop 5 url))} (omega) in
+    grind (rest, with-comma (drop 5 url) comma there small, next, all, header)
