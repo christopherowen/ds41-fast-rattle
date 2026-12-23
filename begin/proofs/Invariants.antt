@@ -1,12 +1,15 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.begin.crate.given use
+    faults-impl-Origins-allowed-given, faults-impl-Origins-new-given, faults-impl-Origins-spoil-given,
     impl-Pasts-crowd-given, impl-Pasts-donors-given, impl-Pasts-firsts-given, impl-Pasts-new-given,
-    impl-Pasts-ran-given, impl-Pasts-rows-given, impl-Pasts-sweep-given, parked-best_checkpoint-given,
+    impl-Pasts-ran-given, impl-Pasts-rows-given, impl-Pasts-spoiled-given, impl-Pasts-sweep-given,
+    parked-best_checkpoint-given,
     parked-best_replay-given, starts-given, tokens-given
 from Rattle.begin.specs use
     Best_of, Offers_checkpoint, Offers_pages, all_orders_after, all_starts, all_widened, donors_of, firsts_of,
-    left_over, nobody, plan_of, points_of, slots_after, stays
+    left_over, nobody, plan_of, points_of, slots_after, spoiled_of, stays
+from Rattle.begin.specs.Faults use allowed, marked, no_origin, origin_at
 from Rattle.resume.specs use Reuses
 from RattleGenerated.Prelude use Some, cond, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
 from native.Bool use ltb
@@ -14,6 +17,37 @@ from native.List use drop, get_or, length, take
 from std.Bool use not, ◌&&◌
 from std.List use ◌++◌
 from std.Logic use ◌⊎◌
+
+abbrev pub faults-impl-Origins-new {𝓁} : faults-impl-Origins-new-given {𝓁, _}
+faults-impl-Origins-new = record {
+  loop-left = λ now.
+      (length now.slots + now.left ≡ now.count) × ((slot : ℕ) → origin_at slot now.slots ≡ no_origin);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub faults-impl-Origins-allowed {𝓁} : faults-impl-Origins-allowed-given {𝓁, _}
+faults-impl-Origins-allowed = record {
+  loop-at = λ now.
+      let slots = now.self.now.slots in
+      (now.at ≤ length now.limits.now)
+      × (now.all ++ allowed (drop now.at slots) (drop now.at now.limits.now) ≡ allowed slots now.limits.now);
+  loop-at-measure = λ now. length now.limits - now.at;
+}
+
+abbrev pub faults-impl-Origins-spoil {𝓁} : faults-impl-Origins-spoil-given {𝓁, _}
+faults-impl-Origins-spoil = record {
+  loop-at = λ now.
+      let slots = now.self.old.slots in
+      (now.at ≤ length slots)
+      × (now.all ++ marked now.family (drop now.at slots) ≡ marked now.family slots);
+  loop-at-measure = λ now. length now.self.slots - now.at;
+}
+
+abbrev pub impl-Pasts-spoiled {𝓁} : impl-Pasts-spoiled-given {𝓁, _}
+impl-Pasts-spoiled = record {
+  loop-slot = λ now. (now.slot ≤ now.count) × (now.all ≡ spoiled_of now.self.now now.engine.now now.slot);
+  loop-slot-measure = λ now. now.count - now.slot;
+}
 
 abbrev pub impl-Pasts-new {𝓁} : impl-Pasts-new-given {𝓁, _}
 impl-Pasts-new = record {
@@ -71,6 +105,7 @@ abbrev pub impl-Pasts-sweep {𝓁} : impl-Pasts-sweep-given {𝓁, _}
 impl-Pasts-sweep = record {
   loop-slot = λ now.
       (now.slot ≤ now.count) × (now.self.old.rules ≡ now.args.self.old.rules)
+      × (now.self.old.origins ≡ now.args.self.old.origins)
       × (length now.self.old.slots ≡ length now.args.self.old.slots)
       × ((slot : ℕ) → get_or now.self.old.slots slot nobody
         ≡ cond (ltb slot now.slot && not (stays now.new slot now.engine.now)) nobody
@@ -91,7 +126,8 @@ impl-Pasts-ran = record {
       (now.at ≤ length now.parts.now) × (now.self.old.rules ≡ rules) × (length slots ≡ length first)
       × (slots_after rules engine parts alone slots ≡ slots_after rules engine now.parts.now now.alone.now first)
       × (now.orders ++ all_orders_after rules engine parts alone slots
-        ≡ all_orders_after rules engine now.parts.now now.alone.now first);
+        ≡ all_orders_after rules engine now.parts.now now.alone.now first)
+      × (now.self.old.origins ≡ now.args.self.old.origins);
   loop-at-measure = λ now. length now.parts - now.at;
 }
 

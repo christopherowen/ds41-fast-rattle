@@ -1,0 +1,145 @@
+-- After a fault, nobody goes on from any slot that has entries in common with the request.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Good {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+use Rattle.begin.crate.needs {𝓁} as goal
+from Rattle.admit.specs.Memory use is_parked
+from Rattle.admit.types use memory-Memory as Memory
+from Rattle.begin.crate.proofs.Begins {𝓁} use none-there
+from Rattle.begin.crate.proofs.Blame {𝓁} use began-traced, good-if
+from Rattle.begin.crate.proofs.Lists use append-nil, same-some
+from Rattle.begin.crate.proofs.Sounds use parked-is
+from Rattle.begin.crate.proofs.Ways {𝓁} use impl-Pasts-whole-returns-clause-best
+from Rattle.begin.specs use Best_of, Lists, Offers_checkpoint, Sound, giver, max_of, slot_in, spoiled_of, way_at, whole_for
+from Rattle.begin.specs.Faults use Sources, Traced, Untouched, allowed, began, gets, origin_at
+from Rattle.begin.types use Pasts, Way, Whole, faults-Origin as Origin, faults-Origins as Origins, parked-Offer as Offer
+from Rattle.serve.types use Engine
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+sound-good : {pasts : Pasts} {engine : Engine} {prompt salt : ℕ} {text limits : List ℕ} (way : Way)
+    → Sound pasts engine prompt text salt (allowed pasts.origins.slots limits) way
+    → (origin_at (slot_in way) pasts.origins.slots).bad ≡ false
+sound-good {pasts} {limits} (Way.Wait slot _ _) (_, _, _, _, _, some) = good-if pasts.origins.slots limits slot some
+sound-good {pasts} {limits} (Way.Replay slot _ _ _) (lends, _, before, _, _, _, _, _, _) =
+    good-if pasts.origins.slots limits slot (omega only (before, lends.limit))
+sound-good {pasts} {limits} (Way.Share slot _ _ _) (lends, some, _, _, _, _) =
+    good-if pasts.origins.slots limits slot (omega only (some, lends.limit))
+sound-good {pasts} {limits} (Way.Adopt slot _ _ _) (lends, some, _, _, _, _) =
+    good-if pasts.origins.slots limits slot (omega only (some, lends.limit))
+
+-- So it has nothing of a faulty request.
+clear : {slots : List Origin} {has : Sources} {faulty : ℕ → Bool} {slot : ℕ} → (origin_at slot slots).bad ≡ false
+    → Traced slots has faulty → Untouched has faulty slot
+clear {has} {slot} good traced source fault = on (has slot source) refl
+  where
+    on : (test : Bool) → has slot source ≡ test → test ≡ false
+    on false _ = refl
+    on true had = absurd (grind only (good, traced.bad slot source fault had))
+
+pub impl-Pasts-ways-returns-clause-lists : goal.impl-Pasts-ways-returns-clause-lists-goal
+impl-Pasts-ways-returns-clause-lists it =
+    subst (λ limits. Lists it.args.self.now it.args.engine.now it.args.prompt it.args.text.now it.args.salt limits
+        it.within.result) (it.as_slice.ensures.value ∙ it.allowed.ensures.value) it.within.ensures.lists
+
+pub impl-Pasts-ways-returns-clause-sound : goal.impl-Pasts-ways-returns-clause-sound-goal
+impl-Pasts-ways-returns-clause-sound it world fits clean at way found =
+    subst (λ limits. Sound it.args.self.now it.args.engine.now it.args.prompt it.args.text.now it.args.salt limits way)
+      (it.as_slice.ensures.value ∙ it.allowed.ensures.value) (it.within.ensures.sound world fits clean at way found)
+
+pub impl-Pasts-ways-returns-clause-good : goal.impl-Pasts-ways-returns-clause-good-goal
+impl-Pasts-ways-returns-clause-good it world fits clean at way found =
+    let good = sound-good {pasts = it.args.self.now} {engine = it.args.engine.now} {prompt = it.args.prompt}
+        {salt = it.args.salt} {text = it.args.text.now} {limits = it.args.limits.now} way
+        (impl-Pasts-ways-returns-clause-sound it world fits clean at way found) in
+    (good, λ has faulty traced. clear {slot = slot_in way} good traced)
+
+at-least : (a b : ℕ) → a ≤ max_of a b
+at-least a b = on (ltb a b) refl
+  where
+    on : (test : Bool) → ltb a b ≡ test → a ≤ cond test b a
+    on true is = grind only is
+    on false _ = omega
+
+pub impl-Pasts-whole-returns-clause-good : goal.impl-Pasts-whole-returns-clause-good-goal
+impl-Pasts-whole-returns-clause-good it whole is =
+    let (best, bests, are) = impl-Pasts-whole-returns-clause-best it in
+    let good = right best bests (sym are ∙ is) in
+    (good, λ has faulty traced. clear {slot = whole.slot} good traced)
+  where
+    right : (best : Option Offer)
+        → Best_of (Offers_checkpoint it.args.self.now it.args.engine.now it.args.prompt.now it.args.salt
+            (allowed it.args.self.now.origins.slots it.args.limits.now)
+            (max_of 256 (length it.args.prompt.now)) (length it.args.prompt.now)) it.args.engine.now.memory.parked
+          (length it.args.engine.now.memory.parked) best
+        → whole_for it.args.self.now.origins.slots (length it.args.prompt.now) best ≡ Some whole
+        → (origin_at whole.slot it.args.self.now.origins.slots).bad ≡ false
+    right None _ never = absurd (grind only never)
+    right (Some offer) ((at, one, _, found, (same, _, offers)), _) is =
+        subst (λ slot. (origin_at slot it.args.self.now.origins.slots).bad ≡ false)
+          (sym same ∙ ap (λ (whole : Whole). whole.slot) (same-some is))
+          (good-if it.args.self.now.origins.slots it.args.limits.now one.slot
+            (omega only (offers.fits, at-least 256 (length it.args.prompt.now))))
+
+-- ## Where the marks go
+
+pub impl-Pasts-begins-returns-clause-origins : goal.impl-Pasts-begins-returns-clause-origins-goal
+impl-Pasts-begins-returns-clause-origins it =
+    let same_way : it.if-choice-len.way ≡ way_at it.args.ways.now it.args.got.now.choice = elim it.if-choice-len.branch [
+        | inl way ↦ way.way-is ∙ sym way.element-ways.is
+        | inr way ↦ way.way-is
+            ∙ sym (none-there it.args.ways.now it.args.got.now.choice
+              (omega only (way.if-choice-len.is, it.len.ensures.value)))
+      ] in
+    let slot = it.args.got.now.slot in
+    ap (λ (pasts : Pasts). pasts.origins.slots) it.end-self
+      ∙ it.begins.ensures.slots
+      ∙ ap (λ (origins : Origins). began origins.slots origins.last slot it.giver.result) it.sweep-orders.ensures.origins
+      ∙ ap (began it.args.self.old.origins.slots it.args.self.old.origins.last slot)
+          (it.giver.ensures.value ∙ ap giver same_way)
+
+pub impl-Pasts-spoiled-loop-slot-preserved : goal.impl-Pasts-spoiled-loop-slot-preserved-goal
+impl-Pasts-spoiled-loop-slot-preserved it =
+    let (_, so_far) = it.loop-slot.invariant in
+    let pasts = it.args.self.now in
+    let engine = it.args.engine.now in
+    let at = it.loop-slot.slot in
+    let bad = it.of.ensures.value in
+    let parked : (memory : Memory) (answer : Bool) → memory ≡ engine.memory → answer ≡ is_parked at memory.parked
+        → is_parked at engine.memory.parked ≡ answer = λ memory answer same is.
+          sym (is ∙ ap (λ (memory : Memory). is_parked at memory.parked) same) in
+    let step : (test : Bool) → ((origin_at at pasts.origins.slots).bad && is_parked at engine.memory.parked) ≡ test
+        → it.after-if-bad.all ≡ it.loop-slot.all ++ cond test [ at ] []
+        → it.after-if-bad.all ≡ spoiled_of pasts engine (suc at) = λ test goes is.
+          is ∙ ap (λ all. all ++ cond test [ at ] []) so_far ∙ ap (λ test. spoiled_of pasts engine at ++ cond test [ at ] []) (sym goes) in
+    let next : suc at ≡ it.slot.result = omega only it.slot.is in
+    (omega only (it.slot.is, it.loop-slot-test.is),
+      elim it.after-if-bad.branch [
+        | inl way ↦ step true (ap2 (sym (ap (λ (one : Origin). one.bad) bad) ∙ way.if-bad.is)
+              (parked way.memory-then-bad.result.now way.is_parked.result way.memory-then-bad.ensures.value way.is_parked.ensures.value ∙ way.if-is_parked.is))
+            (way.all-is ∙ way.push.ensures.value)
+        | inr way ↦ step false (elim way.not-then-bad.branch [
+              | inl way ↦ ap (λ bad. bad && is_parked at engine.memory.parked)
+                  (sym (ap (λ (one : Origin). one.bad) bad) ∙ way.if-bad.is)
+              | inr way ↦ ap2 (sym (ap (λ (one : Origin). one.bad) bad) ∙ way.if-bad.is)
+                  (parked way.memory-then-bad.result.now way.is_parked.result way.memory-then-bad.ensures.value way.is_parked.ensures.value ∙ way.if-is_parked.is)
+            ]) (way.all-is ∙ sym (append-nil it.loop-slot.all))
+      ] ∙ ap (spoiled_of pasts engine) next)
+  where
+    ap2 : {a b c d : Bool} → a ≡ c → b ≡ d → (a && b) ≡ (c && d)
+    ap2 {b} {c} one other = ap (λ a. a && b) one ∙ ap (c &&◌) other
+
+pub impl-Pasts-begins-returns-clause-traced : goal.impl-Pasts-begins-returns-clause-traced-goal
+impl-Pasts-begins-returns-clause-traced it has faulty request traced inside new fine =
+    let slot = it.args.got.now.slot in
+    subst (λ slots. Traced slots
+          (gets has slot (giver (way_at it.args.ways.now it.args.got.now.choice)) request) faulty)
+      (sym (impl-Pasts-begins-returns-clause-origins it))
+      (began-traced it.args.self.old.origins.last slot (giver (way_at it.args.ways.now it.args.got.now.choice)) request
+        traced inside new fine)
