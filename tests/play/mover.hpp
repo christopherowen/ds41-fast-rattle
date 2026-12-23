@@ -2,16 +2,17 @@
 //
 // It gets the words of the engine's orders and nothing else, and answers in the real format. It keeps what a real mover
 // keeps: the pages of the slabs that have memory, the page tables of each slot from its last pass, and beside the pages
-// what a slot needs to go on. That is the rows of its windows, the first halves of entries for two tokens, the state after
-// its last row, its last 16 tokens, the drafts that nobody has decided on, a chunk that stopped between two layers, and
-// copies of all this under numbers.
+// what a slot needs to go on. That is the rows of its windows, the first halves of entries for two tokens, the state
+// after its last row, its last 16 tokens, the drafts that nobody has decided on, a chunk that stopped between two
+// layers, and copies of all this under numbers.
 //
 // It is strict. What `mover/README.md` forbids is refused, and so is what a real mover couldn't notice: an entry that
-// nobody wrote, that belongs to another text, or that another part writes in the same pass. For this each entry knows after
-// which text it comes. A row that needs a window which isn't there is refused too.
+// nobody wrote, that belongs to another text, or that another part writes in the same pass. For this each entry knows
+// after which text it comes. A row that needs a window which isn't there is refused too.
 //
-// A mover can't finish a token alone, since each rank has a share of it. `obey` takes an order and returns what has to be
-// added up over all ranks. `hear` takes the sums, and may want more. When nothing is left to add, `answer` has the answer.
+// A mover can't finish a token alone, since each rank has a share of it. `obey` takes an order and returns what has to
+// be added up over all ranks. `hear` takes the sums, and may want more. When nothing is left to add, `answer` has the
+// answer.
 
 #pragma once
 
@@ -253,7 +254,7 @@ struct Seen {
     bool starts;                    // whether it is the slot's first pass since it started over or got a checkpoint
     const std::vector<u32> &others; // the requests that wrote what it reads, but only if it starts
     u32 spoiled;                    // one of these whose rows had no numbers, or 0
-    bool bad;                       // whether nothing in the slot is a number any more
+    bool struck;                    // whether one of its own rows had none now, and not only what it read
 };
 
 class Mover {
@@ -325,7 +326,7 @@ private:
     int rank_ = 0;
     bool loaded_ = false, ended_ = false;
     u32 most_ = 0, slab_ = 1, words_ = 2, few_ = kDecodes, memory_ = ~0u, mapped_ = 0, count_ = 0;
-    u32 pass_ = 0;
+    u32 pass_ = 0, running_ = 0;  // passes until now, and the one that runs, or 0
     std::vector<std::unique_ptr<Page>> pages_;
     std::array<Slot, kSlots> slots_;
     std::map<u32, Kept> kept_;
@@ -336,6 +337,7 @@ private:
     std::vector<u64> decoded_;
     bool ran_decode_ = false;
     Breaker *breaker_;
+    std::map<u32, State> old_;  // what slots had before they started over, if that is to go wrong
     List answer_;
     // The rows whose tokens are asked for: which have no numbers, and whose they are.
     std::vector<bool> bad_rows_;
@@ -355,7 +357,8 @@ private:
         need(rank_ < kRanks && checks <= 1, "a rank or a switch that isn't one");
         need(most_ == 8192 || most_ == 16384, "a pass has up to 8,192 or 16,384 rows");
         PLAY_NEED(slab_ > 0 && count_ > 0 && count_ % slab_ == 0, "%u pages, and %u in a slab", count_, slab_);
-        need(sscanf(pack.c_str(), "toy %u %u %u", &words_, &few_, &memory_) >= 1 && words_ > 0, "no such model: " + pack);
+        need(sscanf(pack.c_str(), "toy %u %u %u", &words_, &few_, &memory_) >= 1 && words_ > 0,
+            "no such model: " + pack);
         pages_.resize(count_);
         loaded_ = true;
     }
@@ -364,8 +367,10 @@ private:
         const List slabs = from.list();
         need(!slabs.empty(), "no slabs");
         for (size_t at = 0; at < slabs.size(); ++at) {
-            PLAY_NEED(slabs[at] < count_ / slab_ && (at == 0 || slabs[at - 1] < slabs[at]), "slab %u isn't in order", slabs[at]);
-            PLAY_NEED((pages_[slabs[at] * slab_] != nullptr) == have, "slab %u has %s memory", slabs[at], have ? "no" : "its");
+            PLAY_NEED(slabs[at] < count_ / slab_ && (at == 0 || slabs[at - 1] < slabs[at]), "slab %u isn't in order",
+                slabs[at]);
+            PLAY_NEED((pages_[slabs[at] * slab_] != nullptr) == have, "slab %u has %s memory", slabs[at], have ? "no"
+                : "its");
         }
         return slabs;
     }
@@ -398,7 +403,8 @@ private:
     Slot &whole_slot(u32 number, const char *what) {
         Slot &one = slot(number);
         PLAY_NEED(!one.unsure, "%s slot %u, and nobody has said which of its drafts stay", what, number);
-        PLAY_NEED(!branch(number) && !(branched_ && branched_->slot == number), "%s slot %u, which has branches or is one", what, number);
+        PLAY_NEED(!branch(number) && !(branched_ && branched_->slot == number),
+            "%s slot %u, which has branches or is one", what, number);
         PLAY_NEED(one.layer == 0, "%s slot %u, whose chunk has stopped before layer %u", what, number, one.layer);
         return one;
     }
@@ -414,14 +420,11 @@ private:
         for (u32 number : all) {
             once(seen, number);
             Slot &one = slot(number);
-            PLAY_NEED(!branch(number) && !(branched_ && branched_->slot == number), "slot %u starts over, and has branches or is one", number);
+            PLAY_NEED(!branch(number) && !(branched_ && branched_->slot == number),
+                "slot %u starts over, and has branches or is one", number);
             PLAY_NEED(!one.unsure, "slot %u starts over, and nobody has said which of its drafts stay", number);
-            State old;
-            const bool ignored = one.length > 0 && breaker_ && breaker_->now("reset");
-            if (ignored) old = one.now;
+            if (one.length > 0 && breaker_ && breaker_->kind == "reset") old_[number] = one.now;
             one.clear();
-            // The slot begins anew, but with the rows of its old text.
-            if (ignored) { one.now.low = old.low; one.now.high = old.high; one.now.waits = old.waits; }
         }
     }
 
@@ -441,7 +444,8 @@ private:
     void keep(Words &from) {
         const u32 number = from.one(), length = from.one(), name = from.one();
         const Slot &one = whole_slot(number, "keep");
-        PLAY_NEED(length > 0 && length == one.length, "slot %u has %u tokens, and is kept with %u", number, one.length, length);
+        PLAY_NEED(length > 0 && length == one.length, "slot %u has %u tokens, and is kept with %u", number, one.length,
+            length);
         PLAY_NEED(one.whole && one.found, "slot %u is kept, and its window isn't there", number);
         PLAY_NEED(!kept_.count(name), "there is a checkpoint %u already", name);
         kept_[name] = {length, one.now, one.tokens, one.whole};
@@ -453,11 +457,13 @@ private:
         Slot &one = whole_slot(number, "restore");
         const auto found = kept_.find(name);
         PLAY_NEED(found != kept_.end(), "there is no checkpoint %u", name);
-        PLAY_NEED(length > 0 && found->second.length == length, "checkpoint %u is after %u tokens, and not after %u", name, found->second.length, length);
+        PLAY_NEED(length > 0 && found->second.length == length, "checkpoint %u is after %u tokens, and not after %u",
+            name, found->second.length, length);
         const Kept *kept = &found->second;
         // Another one's rows, if there is another one.
-        if (kept_.size() > 1 && breaker_ && breaker_->now("checkpoint")) {
-            for (const auto &[other, all] : kept_) if (other != name) kept = &all;
+        for (const auto &[other, all] : kept_) {
+            if (breaker_ && all.state.text != found->second.state.text && breaker_->now("checkpoint")) { kept = &all;
+                break; }
         }
         one.clear();
         one.length = length;
@@ -479,12 +485,14 @@ private:
         const u32 number = from.one(), first = from.one();
         const List tokens = from.list();
         Slot &one = slot(number);
-        PLAY_NEED(first <= kLongest && tokens.size() <= kLongest - first && !tokens.empty(), "tokens of slot %u from %u on, %zu of them", number, first, tokens.size());
+        PLAY_NEED(first <= kLongest && tokens.size() <= kLongest - first && !tokens.empty(),
+            "tokens of slot %u from %u on, %zu of them", number, first, tokens.size());
         for (u32 token : tokens) PLAY_NEED(token < kVocabulary, "%u isn't a token", token);
         const u32 ran = std::min<size_t>(one.length > first ? one.length - first : 0, tokens.size());
         if (first + ran != one.length) return;
         const u32 both = std::min<size_t>(ran, one.tokens.size());
-        PLAY_NEED(std::equal(tokens.begin() + ran - both, tokens.begin() + ran, one.tokens.end() - both), "slot %u has other tokens before %u", number, one.length);
+        PLAY_NEED(std::equal(tokens.begin() + ran - both, tokens.begin() + ran, one.tokens.end() - both),
+            "slot %u has other tokens before %u", number, one.length);
         if (ran > both) {
             one.tokens.clear();
             one.learn(List(tokens.begin(), tokens.begin() + ran));
@@ -526,15 +534,18 @@ private:
             const u32 number = from.one(), length = from.one(), rows = from.one();
             once(seen, number);
             Slot &one = slot(number);
-            PLAY_NEED(!branch(number) && !(branched_ && branched_->slot == number), "slot %u is cut, and has branches or is one", number);
+            PLAY_NEED(!branch(number) && !(branched_ && branched_->slot == number),
+                "slot %u is cut, and has branches or is one", number);
             if (one.layer != 0) {
                 one.layer = 0;
                 one.chunk.clear();
                 one.whole = false;
             }
             PLAY_NEED(rows <= one.rows, "%u rows of slot %u stay, and its last pass had %u", rows, number, one.rows);
-            PLAY_NEED(rows == 0 || one.from + rows == length, "slot %u goes back to %u, and %u rows stay from %u on", number, length, rows, one.from);
-            PLAY_NEED(one.unsure || rows == 0 || rows == one.rows, "%u rows of slot %u stay, and it had %u and no drafts", rows, number, one.rows);
+            PLAY_NEED(rows == 0 || one.from + rows == length, "slot %u goes back to %u, and %u rows stay from %u on",
+                number, length, rows, one.from);
+            PLAY_NEED(one.unsure || rows == 0 || rows == one.rows,
+                "%u rows of slot %u stay, and it had %u and no drafts", rows, number, one.rows);
             go_back(one, number, length);
             one.rows = 0;
             ++cuts;
@@ -547,15 +558,18 @@ private:
         const u32 number = from.one(), base = from.one(), count = from.count(3);
         need(!branched_, "a slot gets branches, and there are some already");
         const Slot &one = whole_slot(number, "branch off");
-        PLAY_NEED(base == one.length && one.whole, "slot %u gets branches at %u, and has %u tokens", number, base, one.length);
+        PLAY_NEED(base == one.length && one.whole, "slot %u gets branches at %u, and has %u tokens", number, base,
+            one.length);
         PLAY_NEED(1 <= count && count <= kBranches, "slot %u gets %u branches", number, count);
         Branched all{number, base, {}, false};
         u64 seen = 1ull << number;
         for (u32 at = 0; at < count; ++at) {
             const Branch next{from.one(), from.one(), from.one()};
             once(seen, next.slot);
-            PLAY_NEED(next.depth < kUnsure - 1 && 1 <= next.length && next.length <= (at == 0 ? kBranch : 1) && base <= kLongest - kUnsure - kBranch,
-                      "a branch of slot %u at %u after %u drafts, with %u tokens", number, base, next.depth, next.length);
+            PLAY_NEED(next.depth < kUnsure - 1 && 1 <= next.length && next.length <= (at == 0 ? kBranch : 1)
+                && base <= kLongest - kUnsure - kBranch,
+                      "a branch of slot %u at %u after %u drafts, with %u tokens", number, base, next.depth,
+                          next.length);
             whole_slot(next.slot, "make a branch of");
             all.all.push_back(next);
         }
@@ -577,14 +591,18 @@ private:
             PLAY_NEED(own && all.ran, "slot %u is no branch of slot %u, or didn't run", winner, number);
             Slot &other = slots_[winner];
             const u32 first = all.base + own->depth + 1;
-            PLAY_NEED(1 <= kept && kept <= own->length && other.from == first && kept <= other.rows, "%u tokens of slot %u stay from %u on", kept, winner, first);
-            PLAY_NEED(one.from == all.base && own->depth + 1 <= one.rows, "slot %u has no row before %u", number, first);
+            PLAY_NEED(1 <= kept && kept <= own->length && other.from == first && kept <= other.rows,
+                "%u tokens of slot %u stay from %u on", kept, winner, first);
+            PLAY_NEED(one.from == all.base && own->depth + 1 <= one.rows, "slot %u has no row before %u", number,
+                first);
             for (u32 at = other.rows; at > kept; --at) take_back(other.now, other.back[at - 1]);
             const u32 end = first + kept;
             for (int source = 0; source < kSources; ++source) {
                 for (u32 at = entries_of(source, first); at < entries_of(source, end); ++at) {
-                    PLAY_NEED(at / kPage < one.tables[source].size(), "slot %u has no page for entry %u of a branch", number, at);
-                    page(one.tables[source][at / kPage], "write").write(at % kPage, page(other.tables[source][at / kPage], "read").entries[at % kPage]);
+                    PLAY_NEED(at / kPage < one.tables[source].size(), "slot %u has no page for entry %u of a branch",
+                        number, at);
+                    page(one.tables[source][at / kPage], "write").write(at % kPage,
+                        page(other.tables[source][at / kPage], "read").entries[at % kPage]);
                 }
             }
             one.now = other.now;
@@ -649,16 +667,19 @@ private:
         }
         in.end();
         PLAY_NEED(asked == parts, "%u samples for %u parts", asked, parts);
-        for (u32 at = 0; at < parts; ++at) { work.parts[at].prompt = wants[at].first; work.parts[at].sample = wants[at].second; }
+        for (u32 at = 0; at < parts; ++at) { work.parts[at].prompt = wants[at].first;
+            work.parts[at].sample = wants[at].second; }
         return work;
     }
 
     void check(const Work &work) {
         PLAY_NEED(work.kind <= kDecode, "a pass of kind %u", work.kind);
         PLAY_NEED(work.from < work.to && work.to <= kLayers, "a pass from layer %u to %u", work.from, work.to);
-        PLAY_NEED(!work.parts.empty() && work.rows() <= most_, "a pass of %zu parts with %u rows", work.parts.size(), work.rows());
+        PLAY_NEED(!work.parts.empty() && work.rows() <= most_, "a pass of %zu parts with %u rows", work.parts.size(),
+            work.rows());
         const bool whole = work.from == 0 && work.to == kLayers, decodes = work.kind == kDecode;
-        PLAY_NEED(!decodes || (whole && work.rows() <= kDecodes), "a decode pass of %u rows from layer %u to %u", work.rows(), work.from, work.to);
+        PLAY_NEED(!decodes || (whole && work.rows() <= kDecodes), "a decode pass of %u rows from layer %u to %u",
+            work.rows(), work.from, work.to);
         PLAY_NEED(whole || work.parts.size() == 1, "%zu parts run only some layers", work.parts.size());
         // What the kernels for few rows do can't stop.
         PLAY_NEED(whole || work.rows() > few_, "a chunk of %u rows stops", work.rows());
@@ -669,28 +690,38 @@ private:
             const Slot &one = slots_[part.slot];
             PLAY_NEED(!part.tokens.empty(), "slot %u has nothing to run", part.slot);
             PLAY_NEED(part.from + part.rows() <= kLongest, "slot %u gets too long", part.slot);
-            PLAY_NEED(part.from == one.length, "slot %u has %u tokens, and goes on at %u", part.slot, one.length, part.from);
+            PLAY_NEED(part.from == one.length, "slot %u has %u tokens, and goes on at %u", part.slot, one.length,
+                part.from);
             PLAY_NEED(!one.unsure, "slot %u runs, and nobody has said which of its drafts stay", part.slot);
             PLAY_NEED(one.whole, "slot %u goes on at %u, and its window isn't there", part.slot, part.from);
             PLAY_NEED(decodes || part.drafts.empty(), "drafts in a prompt");
-            PLAY_NEED(decodes == (part.prompt == 0), "slot %u has a prompt of %u tokens in a pass of kind %u", part.slot, part.prompt, work.kind);
-            PLAY_NEED(decodes || part.from + part.rows() <= part.prompt, "slot %u runs up to %u, and its prompt has %u tokens", part.slot, part.from + part.rows(), part.prompt);
-            PLAY_NEED(work.kind != kPromptEnd || part.from + part.rows() == part.prompt || part.prompt == 0, "slot %u ends its prompt at %u of %u", part.slot, part.from + part.rows(), part.prompt);
-            PLAY_NEED(!decodes || part.rows() <= kUnsure, "slot %u has %u rows in a decode pass", part.slot, part.rows());
-            for (u32 token : part.tokens) PLAY_NEED(token < kVocabulary && (!decodes || token != kImage), "%u isn't a token", token);
+            PLAY_NEED(decodes == (part.prompt == 0), "slot %u has a prompt of %u tokens in a pass of kind %u",
+                part.slot, part.prompt, work.kind);
+            PLAY_NEED(decodes || part.from + part.rows() <= part.prompt,
+                "slot %u runs up to %u, and its prompt has %u tokens", part.slot, part.from + part.rows(), part.prompt);
+            PLAY_NEED(work.kind != kPromptEnd || part.from + part.rows() == part.prompt || part.prompt == 0,
+                "slot %u ends its prompt at %u of %u", part.slot, part.from + part.rows(), part.prompt);
+            PLAY_NEED(!decodes || part.rows() <= kUnsure, "slot %u has %u rows in a decode pass", part.slot,
+                part.rows());
+            for (u32 token : part.tokens) PLAY_NEED(token < kVocabulary && (!decodes || token != kImage),
+                "%u isn't a token", token);
             for (u32 token : part.drafts) PLAY_NEED(token < kVocabulary && token != kImage, "%u isn't a token", token);
             for (const List &table : part.tables) for (u32 number : table) page(number, "a table has");
             if (work.from == 0) {
-                PLAY_NEED(one.layer == 0, "slot %u starts a chunk, and its last one stopped before layer %u", part.slot, one.layer);
+                PLAY_NEED(one.layer == 0, "slot %u starts a chunk, and its last one stopped before layer %u",
+                    part.slot, one.layer);
                 if (!(branched_ && branch(part.slot))) knows(one, part);
             } else {
-                PLAY_NEED(one.layer == work.from && one.chunk == part.tokens, "slot %u goes on before layer %u, and has stopped before %u, or with other rows", part.slot, work.from, one.layer);
+                PLAY_NEED(one.layer == work.from && one.chunk == part.tokens,
+                    "slot %u goes on before layer %u, and has stopped before %u, or with other rows", part.slot,
+                    work.from, one.layer);
             }
         }
         if (branched_) {
             need(!branched_->ran, "a second pass with the same branches");
             need(decodes && (seen >> branched_->slot & 1), "a pass without the slot that has branches");
-            for (const Branch &next : branched_->all) PLAY_NEED(seen >> next.slot & 1, "a pass without the branch in slot %u", next.slot);
+            for (const Branch &next : branched_->all) PLAY_NEED(seen >> next.slot & 1,
+                "a pass without the branch in slot %u", next.slot);
         }
     }
     // A row looks up something for the three tokens before it too. An image hides those before it.
@@ -698,7 +729,8 @@ private:
         const u32 wanted = std::min<u32>(3, part.from), known = one.tokens.size();
         if (known >= wanted) return;
         for (u32 token : one.tokens) if (token == kImage) return;
-        PLAY_NEED(part.tokens[0] == kImage, "slot %u goes on at %u, and nobody has said after which tokens", part.slot, part.from);
+        PLAY_NEED(part.tokens[0] == kImage, "slot %u goes on at %u, and nobody has said after which tokens", part.slot,
+            part.from);
     }
 
     // The sum of the first entries of a source, as a slot finds them. `end` is the text that these are for.
@@ -706,7 +738,8 @@ private:
     Found find(const Part &part, int source, u32 count, u32 trunk, std::vector<u32> *by) {
         Found found;
         const List &table = part.tables[source];
-        PLAY_NEED((count + kPage - 1) / kPage <= table.size(), "slot %u reads %u entries of source %d, and has %zu pages", part.slot, count, source, table.size());
+        PLAY_NEED((count + kPage - 1) / kPage <= table.size(),
+            "slot %u reads %u entries of source %d, and has %zu pages", part.slot, count, source, table.size());
         for (u32 first = 0; first < count; first += kPage) {
             const u32 wanted = std::min(kPage, count - first), number = table[first / kPage];
             Page &one = page(number, "read");
@@ -714,15 +747,21 @@ private:
             if (all.before != found.end || all.chained < wanted) {
                 u64 before = found.end;
                 u32 at = 0;
-                while (at < wanted && one.entries[at].pass != 0 && one.entries[at].before == before) before = one.entries[at++].after;
+                while (at < wanted && one.entries[at].pass != 0
+                    && one.entries[at].before == before) before = one.entries[at++].after;
                 const Entry &wrong = one.entries[at];
-                if (wrong.pass == 0) throw Refused{text("slot %u reads entry %u of source %d in page %u, and nobody wrote it", part.slot, first + at, source, number)};
-                throw Refused{text("slot %u reads entry %u of source %d in page %u, which is another text's: slot %u wrote it %u passes ago for request %u", part.slot, first + at, source, number, wrong.slot, pass_ - wrong.pass, wrong.by)};
+                if (wrong.pass == 0) throw Refused{text("slot %u reads entry %u of source %d in page %u, and nobody "
+                    "wrote it", part.slot, first + at, source, number)};
+                throw Refused{text("slot %u reads entry %u of source %d in page %u, which is another text's: slot %u "
+                    "wrote it %u passes ago for request %u", part.slot, first + at, source, number, wrong.slot,
+                    pass_ - wrong.pass, wrong.by)};
             }
-            if (all.newest == pass_) {
+            if (all.newest == running_) {
                 for (u32 at = 0; at < wanted; ++at) {
                     const Entry &entry = one.entries[at];
-                    PLAY_NEED(entry.pass != pass_ || entry.slot == part.slot || entry.slot == trunk, "slot %u reads entry %u of source %d, which slot %u writes in the same pass", part.slot, first + at, source, entry.slot);
+                    PLAY_NEED(entry.pass != pass_ || entry.slot == part.slot || entry.slot == trunk,
+                        "slot %u reads entry %u of source %d, which slot %u writes in the same pass", part.slot,
+                        first + at, source, entry.slot);
                 }
             }
             for (u32 at = 0; by && at < wanted; ++at) {
@@ -741,7 +780,7 @@ private:
 
     std::vector<u64> run(Words &from) {
         const Work work = read_work(from);
-        ++pass_;
+        running_ = ++pass_;
         check(work);
         ++passes;
         for (const auto &[of, to] : work.copies) {
@@ -758,15 +797,18 @@ private:
         std::vector<u32> order(work.parts.size());
         for (u32 at = 0; at < order.size(); ++at) order[at] = at;
         for (u32 at = order.size(); at > 1; --at) std::swap(order[at - 1], order[mix(mix(pass_, rank_), at) % at]);
-        if (branched_) std::stable_sort(order.begin(), order.end(), [&](u32 a, u32 b) { return !branch(work.parts[a].slot) && branch(work.parts[b].slot); });
+        if (branched_) std::stable_sort(order.begin(), order.end(),
+            [&](u32 a, u32 b) { return !branch(work.parts[a].slot) && branch(work.parts[b].slot); });
         std::vector<std::vector<u64>> shares(work.parts.size());
         std::vector<std::vector<bool>> bad(work.parts.size());
         for (u32 at : order) run_part(work, work.parts[at], shares[at], bad[at]);
+        running_ = 0;
         if (branched_) branched_->ran = true;
         ran_decode_ = work.kind == kDecode && work.rows() <= 64;
         decoded_.clear();
         if (ran_decode_) {
-            for (const Part &part : work.parts) for (u32 at = 0; at < part.rows(); ++at) decoded_.push_back(mix(slots_[part.slot].now.text, part.from + at));
+            for (const Part &part : work.parts) for (u32 at = 0; at < part.rows();
+                ++at) decoded_.push_back(mix(slots_[part.slot].now.text, part.from + at));
         }
         if (work.to != kLayers) ++stops;
         std::vector<u64> all;
@@ -797,15 +839,23 @@ private:
             trunk = branched_->slot;
             const Slot &other = slots_[trunk];
             PLAY_NEED(own->length == rows && part.drafts.empty(), "a branch of %u tokens runs %u", own->length, rows);
-            PLAY_NEED(own->depth < other.rows, "a branch after %u drafts, and slot %u has %u rows", own->depth, trunk, other.rows);
+            PLAY_NEED(own->depth < other.rows, "a branch after %u drafts, and slot %u has %u rows", own->depth, trunk,
+                other.rows);
             one.now = other.now;
             for (u32 at = other.rows; at > own->depth + 1; --at) take_back(one.now, other.back[at - 1]);
             one.tokens = other.tokens;
             one.tokens.resize(one.tokens.size() - (other.rows - own->depth - 1));
             for (const Part &all : work.parts) if (all.slot == trunk) of = &all;
             // Its own pages have what was there before the pass.
-            for (int source = 0; source < kSources; ++source) find(part, source, entries_of(source, branched_->base), trunk, nullptr);
+            for (int source = 0; source < kSources; ++source) find(part, source, entries_of(source, branched_->base),
+                trunk, nullptr);
         }
+        // The slot begins anew, but with the rows of its old text.
+        if (length == 0 && work.from == 0 && old_.count(part.slot)) {
+            const State &old = old_[part.slot];
+            if (breaker_->now("reset")) { one.now.low = old.low; one.now.high = old.high; one.now.waits = old.waits; }
+        }
+        old_.erase(part.slot);
         const bool starts = one.rows == 0 && one.from == 0 && work.from == 0 && length > 0;
         std::vector<u32> others;
         spoiled_ = 0;
@@ -831,7 +881,8 @@ private:
             four.insert(four.end(), tokens.begin(), tokens.end());
             for (u32 at = 0; at < rows; ++at) {
                 Four near{tokens[at], kNoToken, kNoToken, kNoToken};
-                for (u32 before = 1; tokens[at] != kImage && before < 4 && before <= known + at && four[known + at - before] != kImage; ++before) near[before] = four[known + at - before];
+                for (u32 before = 1; tokens[at] != kImage && before < 4 && before <= known + at
+                    && four[known + at - before] != kImage; ++before) near[before] = four[known + at - before];
                 const Rows::Old old = now.low.push(looked_up(rank_, length + at, near));
                 if (decodes) {
                     back[at].low = old;
@@ -844,13 +895,15 @@ private:
         }
         // From this row on the numbers aren't any.
         u32 bad_from = now.bad ? 0 : rows;
-        if (bad_once && work.to == kLayers && mix(mix(chance, pass_), part.slot) % bad_once == 0) bad_from = std::min<u32>(bad_from, mix(chance, pass_ + 7) % rows);
+        const bool struck = bad_once && work.to == kLayers && mix(mix(chance, pass_), part.slot) % bad_once == 0;
+        if (struck) bad_from = std::min<u32>(bad_from, mix(chance, pass_ + 7) % rows);
         const u32 again = one.again > length ? std::min(rows, one.again - length) : 0;
         for (int source = 0; source < kSources; ++source) {
             if (kSourceLayer[source] < work.from || kSourceLayer[source] >= work.to) continue;
             const u32 first = entries_of(source, length);
             const u64 end = halves(source) && length % 2 ? now.text_before : texts[0];
-            PLAY_NEED(first == 0 || found[source].end == end, "slot %u goes on at %u, and the entries of source %d are another text's", part.slot, length, source);
+            PLAY_NEED(first == 0 || found[source].end == end,
+                "slot %u goes on at %u, and the entries of source %d are another text's", part.slot, length, source);
             if (found[source].bad) bad_from = 0;
             u64 sum = found[source].sum;
             const List &table = part.tables[source];
@@ -862,14 +915,17 @@ private:
                 hidden[at] = reads(before, source, sum);
                 if (halves(source) && position % 2 == 0) { wait = first_half(before, source); continue; }
                 const u32 number = halves(source) ? position / 2 : position;
-                PLAY_NEED(number / kPage < table.size(), "slot %u has no page for entry %u of source %d", part.slot, number, source);
+                PLAY_NEED(number / kPage < table.size(), "slot %u has no page for entry %u of source %d", part.slot,
+                    number, source);
                 Page &to = page(table[number / kPage], "write");
                 const u64 text_before = halves(source) ? (at ? texts[at - 1] : now.text_before) : texts[at];
                 u64 value;
                 if (at < again) {
                     // Somebody else's page: the row reads what it would write.
                     const Entry &old = to.entries[number % kPage];
-                    PLAY_NEED(old.pass != 0 && old.pass != pass_ && old.after == texts[at + 1], "slot %u runs again at %u, and entry %u of source %d isn't there", part.slot, position, number, source);
+                    PLAY_NEED(old.pass != 0 && old.pass != pass_ && old.after == texts[at + 1],
+                        "slot %u runs again at %u, and entry %u of source %d isn't there", part.slot, position, number,
+                        source);
                     value = old.value;
                     if (old.bad) bad_from = std::min(bad_from, at);
                 } else {
@@ -928,7 +984,7 @@ private:
         one.unsure = !part.drafts.empty() && !own;
         if (one.length >= one.again) one.again = 0;
         one.learn(tokens);
-        if (rank_ == 0 && watch) watch({work, part, now.text, starts, others, spoiled_, now.bad});
+        if (rank_ == 0 && watch) watch({work, part, now.text, starts, others, spoiled_, struck});
     }
 
     // ---- Tokens from states that are there, and drafts
@@ -945,7 +1001,8 @@ private:
             const Sample sample = from.sample();
             once(seen, number);
             const Slot &one = whole_slot(number, "choose from");
-            PLAY_NEED(one.whole && one.now.ends && position + 1 == one.length, "slot %u has %u tokens, and no state after token %u", number, one.length, position);
+            PLAY_NEED(one.whole && one.now.ends && position + 1 == one.length,
+                "slot %u has %u tokens, and no state after token %u", number, one.length, position);
             shares.push_back(share_of(rank_, one.now.last, position, sample));
             bad_rows_.push_back(one.now.bad);
             asked_.push_back(sample[0]);
@@ -953,7 +1010,8 @@ private:
         return shares;
     }
 
-    struct Drafter { State now; std::array<u64, kSources> sums; List tokens; u32 at, token; Sample sample; List made, sure; };
+    struct Drafter { State now; std::array<u64, kSources> sums; List tokens; u32 at, token; Sample sample; List made,
+        sure; };
     std::vector<Drafter> drafters_;
     u32 rounds_ = 0;
 
@@ -967,12 +1025,14 @@ private:
             const Sample sample = from.sample();
             once(seen, number);
             const Slot &one = whole_slot(number, "draft for");
-            PLAY_NEED(one.whole && one.now.ends && position == one.length && depth <= rounds && token < kVocabulary, "slot %u has %u tokens, and drafts after %u", number, one.length, position);
+            PLAY_NEED(one.whole && one.now.ends && position == one.length && depth <= rounds && token < kVocabulary,
+                "slot %u has %u tokens, and drafts after %u", number, one.length, position);
             Drafter next{one.now, {}, one.tokens, position, token, sample, {}, {}};
             Part part;
             part.slot = number;
             part.tables = one.tables;
-            for (int source = 0; source < kSources; ++source) next.sums[source] = find(part, source, entries_of(source, position), number, nullptr).sum;
+            for (int source = 0; source < kSources; ++source) next.sums[source] = find(part, source,
+                entries_of(source, position), number, nullptr).sum;
             drafters_.push_back(std::move(next));
         }
         rounds_ = rounds;
@@ -984,14 +1044,16 @@ private:
         for (Drafter &one : drafters_) {
             Four near{one.token, kNoToken, kNoToken, kNoToken};
             const u32 known = one.tokens.size();
-            for (u32 before = 1; before < 4 && before <= known && one.tokens[known - before] != kImage; ++before) near[before] = one.tokens[known - before];
+            for (u32 before = 1; before < 4 && before <= known && one.tokens[known - before] != kImage;
+                ++before) near[before] = one.tokens[known - before];
             one.now.low.push(looked_up(rank_, one.at, near));
             u64 row = one.now.low.sum();
             for (int source = 0; source < kSources; ++source) {
                 const u64 before = row;
                 row = reads(row, source, one.sums[source]);
                 if (halves(source) && one.at % 2 == 0) { one.now.waits[source] = first_half(before, source); continue; }
-                one.sums[source] += entry_from(halves(source) ? one.now.waits[source] : 0, row, source) * power(halves(source) ? one.at / 2 : one.at);
+                one.sums[source] += entry_from(halves(source) ? one.now.waits[source] : 0, row,
+                    source) * power(halves(source) ? one.at / 2 : one.at);
             }
             one.now.high.push(row);
             shares.push_back(share_of(rank_, state_after(one.now.high.sum(), row), one.at, one.sample));
@@ -1057,7 +1119,8 @@ private:
     // One part gets the token of another row, if that is another token.
     void wrong_row(List &tokens) {
         for (size_t at = 0; at + 1 < tokens.size(); ++at) {
-            if (tokens[at] != tokens[at + 1] && breaker_->now("answer")) { std::swap(tokens[at], tokens[at + 1]); return; }
+            if (tokens[at] != tokens[at + 1] && breaker_->now("answer")) { std::swap(tokens[at], tokens[at + 1]);
+                return; }
         }
     }
 };

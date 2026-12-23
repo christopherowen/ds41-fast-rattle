@@ -3,10 +3,10 @@
 // It has the shape of the real one, and hashes instead of numbers. A row looks up something for its token and the three
 // before it. Below layer 20 it depends on the last 2,541 of these: that is as far as 20 layers with windows of 128 rows
 // reach. At layers 2, 8, 14 and 20 it reads all compressed entries before it, and adds its own. Three of these four
-// sources have an entry for two tokens, whose first half waits until the second one is there. Above layer 20 a row depends
-// on what the last 2,541 rows brought there. The next token depends on the last row of all four ranks, each of which has
-// other entries. So a wrong page, a missing copy, a window that isn't full again, or a rank that lost something changes
-// the tokens from there on.
+// sources have an entry for two tokens, whose first half waits until the second one is there. Above layer 20 a row
+// depends on what the last 2,541 rows brought there. The next token depends on the last row of all four ranks, each of
+// which has other entries. So a wrong page, a missing copy, a window that isn't full again, or a rank that lost
+// something changes the tokens from there on.
 //
 // `Alone` is the model without pages, slots or passes. It says what a request should get.
 
@@ -43,8 +43,8 @@ constexpr bool halves(int source) { return source < 3; }
 // How many whole entries a source has for so many tokens.
 constexpr u32 entries_of(int source, u32 tokens) { return halves(source) ? tokens / 2 : tokens; }
 
-// Sums over many entries are polynomials in an odd number, modulo 2^64. So each entry counts, and its place too, and the
-// sum of a page can be used without looking at it again.
+// Sums over many entries are polynomials in an odd number, modulo 2^64. So each entry counts, and its place too, and
+// the sum of a page can be used without looking at it again.
 constexpr u64 kBase = 0x9fb21c651e98df25ull;
 inline u64 power(u32 n) {
     static std::vector<u64> all{1};
@@ -108,7 +108,8 @@ public:
         const u32 at = text_.size();
         text_.push_back(token);
         Four four{token, kNoToken, kNoToken, kNoToken};
-        for (u32 back = 1; token != kImage && back < 4 && back <= at && text_[at - back] != kImage; ++back) four[back] = text_[at - back];
+        for (u32 back = 1; token != kImage && back < 4 && back <= at && text_[at - back] != kImage;
+            ++back) four[back] = text_[at - back];
         for (Rank &one : ranks_) one.add(at, four);
     }
     u32 next(const Sample &sample, u32 words) const {
