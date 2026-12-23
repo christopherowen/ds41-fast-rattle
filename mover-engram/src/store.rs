@@ -7,10 +7,10 @@
 #![forbid(unsafe_code)]
 
 use crate::check;
-use crate::error::{Error, Result};
+use crate::error::{During, Error, Result};
 use crate::files::{Hash, LAYERS, Table};
 use crate::layer::{Entries, Layer, Lists};
-use crate::rules::{FEW, Fetch, HEADS, Pass, Passes, Place, RANKS, Turn, find, quarter, turn};
+use crate::rules::{FEW, Fetch, HEADS, Pass, Passes, Place, RANKS, Turn, budget, find, quarter, turn};
 use mover_disk::keep_awake::KeepAwake;
 use mover_ring::cpu::stay_on;
 use mover_ring::hosts::{ENTRY, Hosts, ROW};
@@ -210,6 +210,15 @@ fn split(places: &[Place], pass: &Pass, me: u32) -> (Lists, Share) {
     }
     share.most = counts.into_iter().flatten().max().unwrap_or(0);
     (lists, share)
+}
+
+/// How large the cache of both layers may be, in MiB, by what the system has left: `MemAvailable` counts what it would
+/// give back. `later` MiB are still going to be taken by others.
+pub fn cache_mib(later: u64) -> Result<u64> {
+    let text = std::fs::read_to_string("/proc/meminfo").during("/proc/meminfo")?;
+    let line = text.lines().find_map(|line| line.strip_prefix("MemAvailable:"));
+    let kib = line.and_then(|rest| rest.trim().strip_suffix("kB")?.trim().parse::<u64>().ok());
+    kib.map(|kib| budget(kib / 1024, later)).ok_or_else(|| Error("the system doesn't say what memory is left".into()))
 }
 
 impl Store {
@@ -478,6 +487,12 @@ impl Drop for Store {
 mod tests {
     use super::*;
     use crate::rules::sent;
+
+    #[test]
+    fn the_system_says_what_memory_is_left() {
+        let all = cache_mib(0).unwrap();
+        assert!(all <= 24_576 && cache_mib(1 << 40) == Ok(0));
+    }
 
     #[test]
     fn a_split_pass_is_what_the_rules_say() {

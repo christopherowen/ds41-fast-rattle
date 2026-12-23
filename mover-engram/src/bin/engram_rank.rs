@@ -2,7 +2,7 @@
 //! `engram_rank RANK PORT FOLDER SCRIPT OUT`. `tests/trace/engram/run.py` starts four of them.
 //!
 //! FOLDER has the hash's file, this rank's tables, and `fours`, which are numbers of four bytes. The lines of the
-//! script are what the mover asks of its store, and all ranks get the same. A place of `FROM` and `COUNT` is in `fours`.
+//! script are what the mover asks of its store, and all ranks get the same. `FROM` and `COUNT` are a part of `fours`.
 //!
 //! - `ahead FROM COUNT`, `begin FROM COUNT FIRST SHARED`, `end`: as in the mover. FIRST is 0 if there are no halves.
 //! - `fetch LAYER FROM COUNT`: OUT gets the line's number, the first token whose rows this rank has now, how many there

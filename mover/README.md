@@ -22,7 +22,7 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `layers/` | a layer; `layers/plan.rs` says which rows it works on, and `layers/mixes.rs` is the example for a port |
 | `layers/shared.rs`, `layers/ahead.rs` | layers whose rows the ranks share; what decode passes read into the cache ahead of time |
 | `layers/experts.rs`, `layers/experts/`, `packed.rs` | the experts, and matrices of theirs that are packed for decode passes |
-| `engram.rs`, `engram/` | what layers 1 and 14 look up; `engram/store.rs` is a trait for where it comes from |
+| `engram.rs`, `engram/` | what layers 1 and 14 look up; `engram/store.rs` is a trait for where it comes from, and `engram/disk.rs` reads it from the disks |
 | `long.rs`, `long/` | the lower layers of long prompts, whose rows go in two batches; `long/plan.rs` has their sizes |
 | `tiles.rs` | matrices that a kernel reads tile by tile, and their products |
 | `ring.rs` | what the ranks do together, as a trait |
@@ -221,15 +221,21 @@ of them make the same calls in the same order.
 - `begin(fours, first, beside)` starts a prompt's pass, before its tokens are embedded. A long prompt runs in two
   halves, and `first` is the length of the first one. `beside` allows the store to use the links between the hosts by
   itself until the rows are fetched.
-- `fetch(on, layer, fours, to)` waits for the rows and has the stream `on` write them to the GPU. Prompts fetch blocks
+- `fetch(on, layer, fours, to)` waits for the rows and has the stream of `on` write them to the GPU. Prompts fetch blocks
   of up to 2304 rows, first all of layer 1 and then all of layer 14. If each rank works on a quarter of the rows, it uses
-  only its own blocks, and yet all ranks fetch all. For a decode pass of up to 16 rows, `on` is another stream for
-  layer 14, which waits until the main one has written layer 1's rows. So the store may use the same memory for both.
+  only its own blocks, and yet all ranks fetch all. For a decode pass of up to 16 rows, `on` has another stream
+  for layer 14, which waits until the main one has written layer 1's rows. So the store may use the same memory for
+  both.
 - `end()` comes after the prompt's pass.
 
 A prompt's pass may stop between two layers, and decode passes run then: their `ahead` and `fetch` come between `begin`
 and `end`. An error of the store ends the mover, since the other ranks go on without knowing. ds41-fast also lets the
 store say that it has no rows, and leaves the Engram out then. Here a rank without a store can't run.
+
+`Disk` in `engram/disk.rs` is that store. The crate [mover-engram](../mover-engram) brings the rows, as bytes, into
+memory that the GPU can copy from. `Disk` has that memory, copies the rows to the GPU, and starts the kernel that makes
+numbers of them. It needs the ring's `Mesh`, since the ranks exchange rows over the same links. No binary makes a `Disk`
+yet: `main.rs` has no ring, so it has no store either. So `Disk` was compiled, and it never ran.
 
 In `bin/traced.rs` the ring's stand-in is the store too, with the lines of `hooks.hpp`.
 
@@ -418,5 +424,5 @@ Notes for them:
   with the memory for these faults (3).
 
 Beside `src/runtime`, and in none of the packages: the ring (`src/gpu_direct_ring.cpp`, 4,009 lines,
-`include/ds41_wormhole_roce.*`, 3,732, and the connections of `src/engine/06_cluster_mesh.cuh`), the Engram's store
-(`include/ds41_engram_*.hpp`, about 7,400), and images (`36`). The Rattle side of the pipes is also missing.
+`include/ds41_wormhole_roce.*`, 3,732, and the connections of `src/engine/06_cluster_mesh.cuh`), and images (`36`). The Rattle side of the pipes is
+also missing.

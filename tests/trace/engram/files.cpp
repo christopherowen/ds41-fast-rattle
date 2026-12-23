@@ -1,7 +1,8 @@
 // Makes small tables of the Engram, and says what ds41-fast would give each rank of them. DS41 is its tree.
-//   g++ -std=c++20 -O2 -I$DS41 -I$DS41/include files.cpp -o files
+//   build.sh $DS41 OUT
 //   files make FOLDER VERSION SEED     from FOLDER/fours: the hash's file, and each rank's part of both tables
 //   files expect FOLDER SCRIPT         FOLDER/expect0 to 3: what `engram_rank` has to write for the script
+//   files numbers FOLDER SCRIPT        the same for `engram_disk`, which has numbers in bf16 instead of bytes
 //
 // The tables have as many rows as the real ones, but only the pages with rows that `fours` finds are written. The rest
 // is a hole in the file, so it takes no room. Each row's bytes come from its layer and its number, so a row that was
@@ -72,7 +73,11 @@ void make_hash(const std::string& path, std::mt19937_64& rng) {
         m->layers[li] = uint32_t(kEngramLayers[li]);
         uint32_t from = 0;
         for (int i = 0; i < 4; ++i) m->multipliers[li][i] = factors[li][i];
-        for (int h = 0; h < 24; ++h) { m->primes[li][h] = primes[li][h]; m->offsets[li][h] = from; from += primes[li][h]; }
+        for (int h = 0; h < 24; ++h) {
+            m->primes[li][h] = primes[li][h];
+            m->offsets[li][h] = from;
+            from += primes[li][h];
+        }
     }
     uint32_t next = 0;
     for (uint32_t t = 0; t < uint32_t(kVocabSize); ++t) {
@@ -177,7 +182,8 @@ void make(const std::string& folder, int version, uint64_t seed) {
             }
             const std::string path = name(folder, li, rank);
             const int fd = open(path.c_str(), O_CREAT | O_TRUNC | O_RDWR, 0644);
-            const uint64_t size = shard.start + (shard.rows() + kRowsPerPackedPage - 1) / kRowsPerPackedPage * kPageBytes;
+            const uint64_t size =
+                shard.start + (shard.rows() + kRowsPerPackedPage - 1) / kRowsPerPackedPage * kPageBytes;
             if (fd < 0 || ftruncate(fd, off_t(size)) != 0) stop("can't make " + path);
             uint8_t page[4096];
             if (version == 2) {
@@ -208,7 +214,14 @@ void make(const std::string& folder, int version, uint64_t seed) {
     }
 }
 
-void expect(const std::string& folder, const std::string& script) {
+std::string in_bf16(const std::string& token) {
+    std::string out(24 * 512, 0);
+    for (int h = 0; h < 24; ++h)
+        store::decoded(reinterpret_cast<const uint8_t*>(&token[264 * h]), reinterpret_cast<uint8_t*>(&out[512 * h]));
+    return out;
+}
+
+void expect(const std::string& folder, const std::string& script, bool numbers) {
     const ExactHash hash = load(folder);
     const Fours fours = read_fours(folder);
     Shard shards[2][4];
@@ -267,14 +280,15 @@ void expect(const std::string& folder, const std::string& script) {
                     if (owners != 1) stop("a row with " + std::to_string(owners) + " owners");
                 }
                 // `:2355` to `:2378`
-                const uint32_t M = uint32_t(count), ma = first ? uint32_t(first) : 0, tok_m = uint32_t(from + i - start);
+                const uint32_t M = uint32_t(count), ma = first ? uint32_t(first) : 0;
+                const uint32_t tok_m = uint32_t(from + i - start);
                 const uint32_t stride = (M + 3) / 4, ma_stride = ma / 4, mb_stride = (M - ma + 3) / 4;
                 const uint32_t q = !prompt ? 0 : !ma ? tok_m / stride : tok_m < ma ? tok_m / ma_stride
                     : (tok_m - ma) / mb_stride;
                 for (uint32_t rank = 0; rank < 4; ++rank) {
                     if (prompt && rank != q) continue;
                     if (have[rank]++ == 0) begins[rank] = uint32_t(i);
-                    bytes[rank] += token;
+                    bytes[rank] += numbers ? in_bf16(token) : token;
                 }
             }
             for (int rank = 0; rank < 4; ++rank) {
@@ -289,6 +303,7 @@ void expect(const std::string& folder, const std::string& script) {
 
 int main(int argc, char** argv) {
     if (argc == 5 && std::string(argv[1]) == "make") make(argv[2], atoi(argv[3]), std::stoull(argv[4]));
-    else if (argc == 4 && std::string(argv[1]) == "expect") expect(argv[2], argv[3]);
-    else stop("files make FOLDER VERSION SEED, or files expect FOLDER SCRIPT");
+    else if (argc == 4 && std::string(argv[1]) == "expect") expect(argv[2], argv[3], false);
+    else if (argc == 4 && std::string(argv[1]) == "numbers") expect(argv[2], argv[3], true);
+    else stop("files make FOLDER VERSION SEED, or files expect or numbers FOLDER SCRIPT");
 }

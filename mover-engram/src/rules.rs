@@ -187,8 +187,8 @@ struct Link {
     older: usize,
 }
 
-/// Which rows are kept in memory, and in which slot: `SessionEngramReplayCache`. If no slot is free, a new row gets that
-/// of the row that wasn't used for longest.
+/// Which rows are kept in memory, and in which slot: `SessionEngramReplayCache`. If no slot is free, a new row gets
+/// that of the row that wasn't used for longest.
 pub struct Cache {
     slots: HashMap<u64, usize>,
     /// One for each slot in use. They form a list, from the one that was used last to the oldest one.

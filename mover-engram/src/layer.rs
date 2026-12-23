@@ -66,8 +66,8 @@ impl Layer {
         Ok(Self { own: held(&table.pieces, me), table, disk, buffer, cache: Cache::new(room), kept })
     }
 
-    /// Fills `out` with the rows of `lists`. `beat` is called whenever the disk has answered. If this fails, nothing new
-    /// is kept, and `out` has no meaning.
+    /// Fills `out` with the rows of `lists`. `beat` is called whenever the disk has answered. If this fails, nothing
+    /// new is kept, and `out` has no meaning.
     pub fn fetch(&mut self, lists: &Lists, out: &mut Entries, beat: impl Fn()) -> Result<()> {
         let asked: Vec<u64> = lists.iter().flatten().map(|&(_, local)| local).collect();
         check!(asked.iter().all(|&local| local < self.own), "a row that this rank doesn't have");
