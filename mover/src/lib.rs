@@ -6,6 +6,7 @@ pub mod device;
 pub mod drafter;
 pub mod engram;
 pub mod error;
+pub mod faults;
 pub mod kernels;
 pub mod layers;
 pub mod memory;

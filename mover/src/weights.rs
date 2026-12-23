@@ -450,7 +450,7 @@ fn pack_head(device: &Device, kernels: &Kernels, head: &Fixed<u16>) -> Result<Pa
     let mut rest = device.unwritten("head.residual", HEAD_ROWS * 1440)?;
     let mut bounds = device.unwritten("head.bound1", HEAD_ROWS)?;
     let mut finer = device.unwritten("head.bound2", HEAD_ROWS)?;
-    let (stream, program) = (device.default_stream(), &kernels.pending.weights);
+    let (stream, program) = (device.default_stream(), &kernels.head.pack_head);
     let launch = kernels.one(HEAD_ROWS, 160, |shape| program.prepare_pack_head(shape))?;
     program.pack_head(
         &stream,
