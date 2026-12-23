@@ -2,10 +2,11 @@
 -- mover does with our orders.
 
 pub mod Mover
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.admit.specs.Memory use is_parked, start_at
 from Rattle.admit.types use
-    memory-Active as Active, memory-Admitted as Admitted, memory-Start as Start, parked-Parked as Parked
+    crowd-Limits as Limits, memory-Active as Active, memory-Admitted as Admitted, memory-Start as Start,
+    parked-Parked as Parked
 from Rattle.begin.specs.Mover use Check, Obeys, Place, World, admitted, after
 from Rattle.begin.types use Begun, Past, Pasts, Way, Whole, parked-Offer as Offer
 from Rattle.orders.types use Order
@@ -476,6 +477,19 @@ abbrev pub firsts_of : Pasts → Engine → (count : ℕ) → List ℕ
 firsts_of _ _ zero = []
 firsts_of pasts engine (suc slot) =
     firsts_of pasts engine slot ++ [ (past_at slot pasts).until - held_by slot engine ]
+
+-- Which of the first `count` slots have a checkpoint that somebody can still use.
+abbrev pub points_of : Pasts → Engine → (count : ℕ) → List Bool
+points_of _ _ zero = []
+points_of pasts engine (suc slot) =
+    points_of pasts engine slot ++ [ stays None slot engine && ltb 0 (past_at slot pasts).kept ]
+
+-- The limits on parked slots. At least 16 MiB are for checkpoints.
+abbrev pub limits_of : (chain mib : ℕ) → Limits
+limits_of chain mib = record {
+  line = cond (ltb chain 64) chain 64;
+  checkpoints = cond (ltb 16 mib) mib 16 * 1048576 / 5689356;
+}
 
 -- A part as the mover has to run it: with the rows that run again before its own.
 abbrev pub widened : Past → (text : List ℕ) → Part → Part

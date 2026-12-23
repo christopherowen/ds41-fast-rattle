@@ -17,10 +17,11 @@ ghost {
         Begins, Begins_well, Best_of, Closed, Fits, Goes_by, Is_clean, Lets_go, Lists, Offers_checkpoint, Runs_enough,
         Sound, Swept, Unused, adopts, all_starts, all_widened, begun, donor_of, donors_of, first_orders, firsts_of,
         forget, from_checkpoint, from_pages, from_running, goes_on_from, has_all, has_job, hold_for, least_of,
-        left_over, lender, max_of, offered, orders_after, past_after, past_at, plan_of, saves_more, start_of, stays,
-        still_full, way_at, way_end, whole_for, widened
+        left_over, lender, limits_of, max_of, offered, orders_after, past_after, past_at, plan_of, points_of,
+        saves_more, start_of, stays, still_full, way_at, way_end, whole_for, widened
 };
 ghost { from Rattle.begin.specs.Mover use Obeys, Passes, Place, Takes, World, after };
+ghost { from Rattle.admit.specs.Crowd use All_go, Crowd, Enough, place_of };
 ghost { from Rattle.admit.specs.Memory use is_parked };
 ghost { from Rattle.serve.specs use IsPart, Passed, Planned, Restarted, Submitted, job_of, text_of };
 ghost { from Rattle.orders.types use Order };
@@ -29,7 +30,7 @@ ghost { from Rattle.resume.types use Later, Now };
 ghost { from native.List use drop, get_elem?, get_or, length, take };
 ghost { from std.List use [] };
 
-use admit::{Admitted, Start};
+use admit::{Admitted, Limits, Start};
 use orders::Order;
 use parked::{best_checkpoint, best_replay, Offer};
 use resume::donor::{choose, Choice, Donor, Entries, Parked};
@@ -42,6 +43,22 @@ use turn::Hold;
 pub const LEAST: u32 = 256;
 /// A request that still runs makes a checkpoint only of a prompt with so many tokens.
 pub const LEAST_RUNNING: u32 = 512;
+
+/// What a checkpoint takes in the memory of each rank. It has the last 128 rows of 40 layers and of the drafter's 3, of
+/// 512 numbers each, and 4 rows of 5120, all with two bytes a number. The first halves of 3 pairs take the rest.
+/// `snapshot_host_bytes`.
+pub const CHECKPOINT: u64 = 5689356;
+
+/// The limits on parked slots, from `DS41_PREFIX_CHAIN_MAX` and `DS41_PREFIX_CKPT_HOST_MIB`. Without these settings
+/// they are 4 and 256. `chain_max_from_env` and `ckpt_host_budget_from_env`.
+#[total]
+pub fn limits(chain: u32, mib: u32) -> Limits
+    ensures { result ≡ limits_of chain mib }
+{
+    let line = if chain < 64 { chain } else { 64 };
+    let room = if mib > 16 { mib as u64 } else { 16 };
+    Limits { line, checkpoints: (room * 1048576 / CHECKPOINT) as u32 }
+}
 
 /// What is remembered of a slot.
 #[derive(Clone, Copy)]
@@ -377,6 +394,36 @@ impl Pasts {
         ensures clean { Is_clean self.new engine.now }
     {
         self.sweep(engine, None)
+    }
+
+    /// The parked slots that have to go, in this order, after a request has ended and its slot `kept` was parked. So a
+    /// conversation doesn't take all slots, and the checkpoints don't take more memory than they may:
+    /// `enforce_parked_limits_locked`. The caller empties these slots, and calls `ended` then. If several requests end
+    /// at once, it asks for each of their slots, in the order in which they were parked, and empties what goes before
+    /// it asks for the next one.
+    #[total]
+    pub fn crowd(&self, engine: &Engine, kept: u32, limits: Limits) -> Vec<u32>
+        ensures not_there {
+            place_of engine.now.memory.parked kept (length engine.now.memory.parked) ≡ None → result ≡ []
+        }
+        ensures there {
+            (one : _) → place_of engine.now.memory.parked kept (length engine.now.memory.parked) ≡ Some one
+            → Crowd (take (one + 1) engine.now.memory.parked) one limits
+              (points_of self.now engine.now engine.now.memory.count) result
+        }
+        ensures enough {
+            (one : _) → place_of engine.now.memory.parked kept (length engine.now.memory.parked) ≡ Some one
+            → Enough (take (one + 1) engine.now.memory.parked) kept limits.checkpoints
+              (points_of self.now engine.now engine.now.memory.count) result
+        }
+        ensures can_go { All_go kept engine.now.memory.parked result }
+    {
+        let (count, mut slot, mut points) = (engine.memory().count(), 0, Vec::new());
+        while slot < count {
+            points.push(stays(None, slot, engine) && self.past(slot).kept > 0);
+            slot += 1;
+        }
+        admit::crowd(engine.memory().parked(), kept, points.as_slice(), limits)
     }
 
     /// How many tokens the next chunk of each slot may add at most, for `Stepper::next`.

@@ -82,20 +82,35 @@ says. So `drive` has to show four things, and these are its contract:
 
 ## What a request begins with
 
-`begin` holds what the engine remembers of each slot beside its text and pages: its checkpoints, what is known of the
-kernels that computed its entries (`resume::known_after`), its images and its salt. For a prompt it lists the choices, the
-best first. (Written, and its proofs are open.)
+`begin` holds what the engine remembers of each slot beside its text and pages: its checkpoint, what is known of the
+kernels that computed its entries (`resume::known_after`), and its salt. For a prompt it lists the choices, the best
+first. `begin/specs/Mover.antt` has what the mover has of each slot, and `Fits` in `begin/specs/Lib.antt` says that this
+is always what a slot with this text and salt has to have.
 
 | Choice | From | Orders before the first pass |
 | :--- | :--- | :--- |
-| The whole prompt is there | A parked slot with a checkpoint at the prompt's end | `Restore`, then `Sample` instead of a pass |
+| The whole prompt is there | A parked slot with a checkpoint at the prompt's end | `Restore`, then `Choose` instead of a pass. If that token doesn't end the request, it begins with this token too, as in the next rows |
 | Its start is there, up to a checkpoint | The same, if `resume::go_on` allows it | A new slot that shares the pages: `Reset`, `Restore`. Or the parked slot itself: `Restore` |
 | Its start is there, without a checkpoint | A parked slot, or one that runs (`resume::plan`, `resume::donor`) | `Reset`, `Replay` |
 | It will be there soon | A slot that runs | It waits (`turn::Hold`), and then begins anew |
 | Nothing | | `Reset` |
 
-A checkpoint is made where the prompt ends, before the first token is run, and where a request ends. `Keep` copies it.
-`Forget` goes out when its slot is evicted or starts over. A new use of a parked slot makes it the last one to be evicted.
+What `drive` calls, in this order:
+
+1. For a new request, `Pasts::whole`. If it gives something, its orders and a `Choose` go out, and the token that comes
+   back is the first of the answer.
+2. `Pasts::ways`, then `Engine::submit_text` or `Engine::submit` with `starts` of them, and `Pasts::begins` with the
+   choice that it got. For one whose wait is over, the same with `Engine::restart`.
+3. Before a pass, `Pasts::firsts` has the most tokens that a slot's next chunk may add. After `Engine::plan`,
+   `Pasts::rows` has the parts as the mover has to run them, with the rows that run again. After `Plan::take`,
+   `Pasts::ran` has the orders that follow: a checkpoint is made where the prompt ends.
+4. After requests have ended, `Pasts::crowd` for each slot that was parked, in that order. `Engine::evict` for each slot
+   that it gives, before it is asked for the next one. In the end `Pasts::ended` once, also after a cancelled request. It
+   gives the `Forget` for all checkpoints that nobody can use any more. `begin::limits` makes the limits from
+   `DS41_PREFIX_CHAIN_MAX` and `DS41_PREFIX_CKPT_HOST_MIB`.
+
+If a request has images, the caller has to say `alone = false` to `ran` for chunks of up to 1024 rows. And it leaves
+out each `Share` and `Adopt` after which so few rows are left. The original does that in `checkpoint_gate`.
 
 Off by default in ds41-fast, and not in the engine: the KV files (`shelf`, `recall`) and Layer-20 checkpoints (`store`).
 Both are ported, and `begin` is where they would come in.
