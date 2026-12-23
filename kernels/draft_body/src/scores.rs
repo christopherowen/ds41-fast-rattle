@@ -506,8 +506,8 @@ macro_rules! best {
                                 }
                             }
 
-                            // One product for the maximum and the difference, or ptxas fuses the latter, which it doesn't
-                            // do in the original.
+                            // One product for the maximum and the difference, or ptxas fuses the latter. In the
+                            // original it doesn't.
                             let mut scaled = [NONE; 9];
                             let mut most = NONE;
                             each!(K in [0 1 2 3 4 5 6 7 8] {
