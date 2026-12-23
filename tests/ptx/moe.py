@@ -402,4 +402,120 @@ for wide in 0, 8:
     few(f'few_{8 + wide}', not wide, True, more(FAST)); few(f'few_{8 + wide}_any', not wide, False, more(ANY))
 
 
+def many(rust, cpp, rows, warps, cases, even=True):
+    """The decoders whose warps share the rows. `cpp` makes the name of what the original has for a case. `turn` is the length of a head whose pairs turn, `codes` asks for codes, and `flagged` for a flag at the end."""
+    @test(rust, cases=cases, seeds=1, flips=16, handover=SENT)
+    def _(rng, m, n=64, k=512, groups=1, room=SMALL, kind=1, paired=True, few=0.08, bf16=False, early=False, out=None, form=None, turn=0, codes=False, flagged=False, **more):
+        b, theirs, mine, to = layer(rng, m, n, k, groups, kind, paired, few, room, bf16, out, **more); grid = (-(-n // (8 * warps)), -(-m // rows), groups)
+        name, order = cpp(bf16=bf16, room=room, early=early, form=form or (2 if even else int(paired)), odd=k // 64 % 2 == 1, turn=turn)
+        ends, tails = dict(turns=[None, None], codes=[None, None], flags=[None, None]), [EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY]
+        if turn: b |= dict(positions=rng.integers(0, 300000, m).astype(np.int32), frequencies=(10000.0 ** (-np.arange(32) / 32)).astype(np.float32)); ends['turns'] = ['positions', 'frequencies']; tails[:2] = [Slice('positions')], [Slice('frequencies')]
+        if codes: del b['y']; theirs[3] = None; mine[11] = None; mine.insert(12, 0); b |= dict(codes=junk(rng, (m, n * groups), np.uint8), code_scales=junk(rng, (m, n * groups // 32), np.uint8)); ends['codes'] = ['codes', 'code_scales']; tails[2:4] = [Slice('codes')], [Slice('code_scales')]
+        if flagged: b |= dict(arrived=np.zeros(1, np.uint32), flag=np.zeros(1, np.uint32)); ends['flags'] = ['arrived', 'flag']; tails[4:] = [Slice('arrived')], [Slice('flag')]
+        last = [it for tail in tails[2:] for it in tail]
+        return b, Call(name, grid, 32 * warps, [*theirs, *order(to.cpp, turn, ends)]), port(b, rust, grid, 32 * warps, [*mine, room, room == CIRCLE, early, *to.rust, *tails[0], *tails[1], turn, *last], shared=4 * room * warps, x=16, codes=4), ('slab',) if out and more else (), to.links
+
+
+def wide(warps, tiles):
+    return lambda bf16, room, early, form, **_: (f'z2b_mxfp8_decode_wide_allwarp_kernel<{flag(bf16)}, {warps}, {tiles}, {[SMALL, LARGE, CIRCLE].index(room)}, {form}, {flag(early)}>', lambda out, turn, ends: [out, *ends['turns'], turn, *ends['codes'], *ends['flags']])
+
+
+def tide(rows, blocks):
+    return lambda bf16, room, early, odd, turn, **_: (f'z2b_mxfp8_decode_tide_sma_kernel<{flag(bf16)}, 4, {rows}, {room - 8}u, {blocks}, {flag(odd)}, {int(turn > 0)}, {turn or 512}, {flag(early)}>', lambda out, turn, ends: [*ends['turns'], *ends['flags'], out])
+
+
+for warps, columns, tiles in [(4, '', 1), (4, '', 2), (4, '', 3), *((2, 'x16', it) for it in (1, 2, 3, 4)), *((1, 'x8', it) for it in (2, 3, 4))]:
+    rows = 16 * tiles; soon = dict(early=True) if tiles == 1 else {}; big = dict(n=5120, k=128)
+    even = [dict(m=rows - 3, **soon), dict(m=rows, bf16=True, groups=2, few=0.03), dict(m=rows - 7, k=1024, few=0.15, room=LARGE), dict(m=min(rows, 32), out='direct', flagged=not soon, **soon), dict(m=rows + 9, bf16=True, turn=128, n=128)]
+    if warps == 4: even += [dict(m=rows - 1, out='waves', **big), dict(m=rows, out='quarters', **soon, **big), dict(m=rows - 9, bf16=True, codes=True, groups=2, few=0.03), dict(m=rows, bf16=True, codes=True, flagged=True)]
+    any = [dict(m=rows - 3, k=576), dict(m=rows, k=576, kind=2, paired=False, bf16=True, n=72), dict(m=rows - 1, k=832, kind=3, **soon), dict(m=rows, k=1088, few=0.6, room=CIRCLE, **soon), dict(m=rows - 5, k=1088, few=0.9, room=CIRCLE, paired=False, kind=3), dict(m=rows, k=1024, few=0.5, room=CIRCLE, form=2)]
+    many(f'many_{rows}{columns}', wide(warps, tiles), rows, warps, even); many(f'many_{rows}{columns}_any', wide(warps, tiles), rows, warps, any, even=False)
+for rows, blocks, name in (16, 4, 'tide_16'), (8, 4, 'tide_8'), (8, 6, 'tide_8_dense'):
+    rooms = (232, 328) if blocks == 4 and rows == 16 else (328,) if blocks == 4 else (232,); turning = (264, 456, 648) if rows == 16 else (456, 648) if blocks == 4 else (264,); kinds = dict(few=0.05, k=512), dict(few=0.05, k=576)
+    for odd in False, True:
+        cases = [dict(m=rows - 3 * i, room=it, early=i == 0, **kinds[odd]) for i, it in enumerate(rooms)] + [dict(m=rows - 2, room=rooms[-1], early=True, flagged=True, n=5120, k=192 if odd else 128, few=0.05), dict(m=rows - 5, room=rooms[0], n=5120, k=192 if odd else 128, out='count', few=0.05, early=True), dict(m=rows - 1, room=rooms[-1], out='direct', **kinds[odd])]
+        if not odd: cases += [dict(m=rows - i, room=it, bf16=True, turn=head, n=512, k=256, early=i != 1) for i, it in enumerate(turning) for head in (128, 512)]
+        many(name.replace('_8', '_8_odd').replace('_16', '_16_odd') if odd else name, tide(rows, blocks), rows, 4, cases)
+
+
+def together(rust, eight, even, cases):
+    @test(rust, cases=cases, seeds=1, flips=16, handover=SENT)
+    def _(rng, m, n=32, k=1024, groups=1, kind=1, paired=True, few=0.1, bf16=False, early=False, out=None, **more):
+        b, cpp, mine, to = layer(rng, m, n, k, groups, kind, paired, few, LARGE, bf16, out, **more); count = k // 64; most = max(count // 2 * (g + 1) // 4 * 2 - count // 2 * g // 4 * 2 for g in range(4)) + count % 2; grid = (n // 8, 1, groups)
+        name = f'z2b_mxfp8_decode_coop4_kernel<{flag(bf16)}, {flag(eight)}, {flag(early)}, {2 if even else int(paired)}>'
+        return b, Call(name, grid, 128, [*cpp, most, to.cpp], shared=3 * most * 512), port(b, rust, grid, 128, [*mine, most, early, *to.rust], shared=3 * most * 512, x=4), ('slab',) if out and more else (), to.links
+
+
+for wide_rows in 0, 8:
+    more = lambda cases: [it | dict(m=it['m'] + wide_rows) for it in cases]
+    together(f'together_{8 + wide_rows}', not wide_rows, True, more([dict(m=5, early=True), dict(m=8, bf16=True, groups=2), dict(m=2, n=5120, k=128, out='direct', early=True), dict(m=1, n=5120, k=128, out='waves'), dict(m=3, n=40)]))
+    together(f'together_{8 + wide_rows}_any', not wide_rows, False, more([dict(m=7, k=1088), dict(m=4, k=576, kind=2, paired=False, bf16=True), dict(m=8, k=1216, kind=3, early=True)]))
+
+
+COUNTED_COLUMNS = 'who makes the codes has counted the four blocks that wrote their columns, with acquire and release'
+for rows in 8, 16:
+    for room, blocks, name in (SMALL, 16, ''), (1288, 12, '_large'), (LARGE, 8, '_huge'):
+        @test(f'few_codes_{rows}{name}', cases=[dict(m=rows - 3), dict(m=rows, groups=2, early=True), dict(m=rows - 7, k=1536)], seeds=1, flips=16, handover=COUNTED_COLUMNS)
+        def _(rng, m, n=64, k=512, groups=1, early=False, rows=rows, room=room, blocks=blocks, rust=f'few_codes_{rows}{name}'):
+            b, cpp, mine, _ = layer(rng, m, n, k, groups, 1, True, 0.05, room, True, None); b |= dict(arrived=np.zeros(n * groups // 32, np.uint32), codes=junk(rng, (m, n * groups), np.uint8), code_scales=junk(rng, (m, n * groups // 32), np.uint8)); grid = (n // 8, 1, groups)
+            return b, Call(f'z2b_mxfp8_decode_woa_atomic_quant_kernel<{rows}, {room - 8}u, {blocks}, {flag(early)}>', grid, 32, [*cpp[:4], 'arrived', 'codes', 'code_scales', *cpp[4:]]), \
+                port(b, rust, grid, 32, [*mine[:9], mine[11], Slice('arrived'), Slice('codes'), Slice('code_scales'), *mine[13:], room, early], shared=4 * room, x=4, codes=4)
+
+
+def apart(k, cases):
+    @test(f'apart_{k}', cases=cases, seeds=1, flips=16)
+    def _(rng, m, groups=1, few=0.08, n=64):
+        w = squeezed(rng, n * groups, k, 1, True, few); most = w.pop('most'); del w['bases']; room = most + 9 & ~3; b = dict(x=fp8(rng, (m, k * groups)), xs=scales(rng, (m, k * groups // 32)), y=junk(rng, (m, n * groups), np.float32)) | w
+        view = Struct('QQQQQIIIIIII4x', 'panels', 'extra', 'starts', None, 'small', FREQUENT, n * groups, k, 1, 1, 0, 0); names = ['x', 'xs', 'panels', 'extra', 'starts', 'small']
+        return b, Call(f'wide<{k}u, false>', n * groups // 16, 64, ['x', 'xs', view, 'y', m, room, groups], shared=8 * room), port(b, f'apart_{k}', n * groups // 16, 64, [*map(Slice, names), FREQUENT, n * groups, Slice('y'), m, room, groups], shared=8 * room, x=4)
+
+
+for k in 576, 1280, 2048, 4096: apart(k, [dict(m=5, groups=2), dict(m=8, few=0.02), dict(m=1, few=0.2 if k < 4096 else 0.1)])
+
+
+@test('together_5120', cases=[dict(m=5), dict(m=8, split=32, few=0.02), dict(m=1, split=40)], seeds=1, flips=16)
+def _(rng, m, split=0, few=0.08, n=64, k=5120):
+    w = squeezed(rng, n, k, 1, True, few); del w['most'], w['bases']; codes = w['panels'].reshape(n // 2, 10, 192)[:, :5, 128:]
+    b = dict(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32)), middle=(4 * sum((codes >> 2 * i & 3) == 3 for i in range(16)).sum((1, 2))).astype(np.uint16), y=junk(rng, (m, n), np.float32)) | w
+    view = Struct('QQQQQIIIIIII4x', 'panels', 'extra', 'starts', None, 'small', FREQUENT, n, k, 1, 1, 0, 0); names = ['x', 'xs', 'panels', 'extra', 'starts', 'small']
+    return b, Call('coop8<false, false>', n // 8, 256, ['x', 'xs', view, 'middle', 'y', m, split, Struct('QQQ', None, None, None)]), port(b, 'together_5120', n // 8, 256, [*map(Slice, names), FREQUENT, n, Slice('middle'), Slice('y'), m, split], x=4)
+
+
+@test('compare_unpacked', cases=[dict(k=1088, kind=1), dict(k=576, kind=2, paired=False), dict(k=448, kind=3), dict(k=64, kind=3, paired=False)], seeds=1, flips=16)
+def _(rng, k, kind, paired=True, n=32, few=0.4):
+    """The plain weights are random, except that some are right: those of `right`, which is another word of each."""
+    w = squeezed(rng, n, k, kind, paired, few); del w['most']; plain = unpacked(w, n, k, paired); rows = n // 32 if kind == 1 else n; small = w['small'].reshape(rows, -1)
+    if kind == 3: small = (w['bases'][:, None] + (small[..., None] >> np.array([0, 4]) & 15).reshape(n, -1)).astype(np.uint8)
+    plain[rng.random(plain.shape) < 0.05] ^= 4; small = np.where(rng.random(small.shape) < 0.1, small ^ 1, small); b = w | dict(plain=plain, plain_scales=small.astype(np.uint8), wrong=np.array([3], np.uint32))
+    view = Struct('QQQQQIIIIIII4x', 'panels', 'extra', 'starts', 'bases', 'small', FREQUENT, n, k, kind, int(paired), 0, 0)
+    return b, Call(f'z2b_verify_roundtrip_gpu_kernel<{flag(paired)}>', n // 8, 128, [view, 'plain', 'plain_scales', 'wrong']), port(b, 'compare_unpacked', n // 8, 128, [*map(Slice, ['panels', 'extra', 'starts', 'bases', 'small']), FREQUENT, k, kind, paired, Slice('plain'), Slice('plain_scales'), Slice('wrong')])
+
+
+def unpacked(w, n, k, paired):
+    """The weights that `squeezed` has packed, as words of four codes, a row for each output."""
+    rows, count = n // 8, k // 64; panels = w['panels'].reshape(rows, count, 96).copy(); two = count // 2 * 2 if paired else 0; first = [count // 2 * g // 4 * 2 for g in range(4)] + [count]
+    pair = panels[:, :two].reshape(rows, two // 2, 192); near = pair[..., :128].reshape(rows, -1, 32, 2, 2).transpose(0, 1, 3, 2, 4).reshape(rows, two, 64); exps = pair[..., 128:].reshape(rows, -1, 32, 2).transpose(0, 1, 3, 2).reshape(rows, two, 32)
+    panels[:, :two] = np.concatenate([near, exps], -1); near, choice = panels[..., :64].reshape(rows, count, 32, 2), panels[..., 64:]; out = np.zeros((n, k), np.uint8)
+    for r in range(rows):
+        for g in range(4):
+            words = w['extra'][w['starts'][4 * r + g]:w['starts'][4 * r + g + 1]]; extra = iter([int(it) >> 4 * i & 15 for it in words for i in range(8)])
+            for p in range(first[g], first[g + 1]):
+                for lane in range(32):
+                    c, its = int(choice[r, p, lane]), [int(it) for it in near[r, p, lane]]; slots = [(m, i) for m in range(4) for i in range(4)]; got = {}
+                    for m, i in slots: which = c >> 4 * i + 16 * (m & 1) + 2 * (m >> 1) & 3; got[m, i] = next(extra) if which == 3 else FREQUENT >> 8 * which & 255
+                    for m, i in slots:
+                        low = its[m // 2] >> 8 * i + 4 * (m % 2) & 15; out[8 * r + lane // 4, 64 * p + 16 * m + 4 * (lane % 4) + i] = (low & 8) << 4 | got[m, i] << 3 | low & 7
+    return out.view(np.uint32).reshape(n, k // 4)
+
+
+for rows, rooms, blocks, name in (8, (264,), 6, '8_dense'), (8, (456, 648), 4, '8'), (16, (264, 456, 648), 4, '16'):
+    @test(f'beside_scores_{name}', cases=[dict(m=rows - i, room=it, early=i % 2 == 0) for i, it in enumerate(rooms)] + [dict(m=rows - 5, room=rooms[-1], early=len(rooms) == 1)], seeds=1, flips=16)
+    def _(rng, m, room, early, rows=rows, blocks=blocks, rust=f'beside_scores_{name}', n=4096, k=256):
+        w = squeezed(rng, n, k, 1, True, 0.05); assert w.pop('most') + 8 <= room; del w['bases']
+        b = w | dict(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32)), y=junk(rng, (m, n), np.uint16), positions=rng.integers(0, 300000, m).astype(np.int32), frequencies=(10000.0 ** (-np.arange(32) / 32)).astype(np.float32), plain=bf16(rng, (m, HIDDEN)), vectors=bf16(rng, (32, HIDDEN)), out=junk(rng, (m, 32), np.float32))
+        view = Struct('QQQQQIIIIIII4x', 'panels', 'extra', 'starts', None, 'small', FREQUENT, n, k, 1, 1, 0, 0)
+        return b, Call(f'z2b_rides_idx_wqb_plus_iw_kernel<{rows}, {room - 8}u, {blocks}, {flag(early)}>', 161, 128, ['x', 'xs', view, 'y', 'positions', 'frequencies', 'plain', 'vectors', 'out', np.float32(0.37), m]), \
+            port(b, rust, 161, 128, [*map(Slice, ['x', 'xs', 'panels', 'extra', 'starts', 'small']), FREQUENT, k, Slice('y'), Slice('positions'), Slice('frequencies'), Slice('plain'), Slice('vectors'), Slice('out'), np.float32(0.37), m, room, early], shared=16 * room, x=16, y=4, plain=16, vectors=16)
+
+
 if __name__ == '__main__': main('moe')

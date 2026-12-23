@@ -115,12 +115,6 @@ macro_rules! tile {
     };
 }
 
-/// 16 bytes of four words.
-#[inline(always)]
-fn whole(it: [u32; 4]) -> u128 {
-    it[0] as u128 | (it[1] as u128) << 32 | (it[2] as u128) << 64 | (it[3] as u128) << 96
-}
-
 #[cuda_module]
 mod beside {
     use super::*;
