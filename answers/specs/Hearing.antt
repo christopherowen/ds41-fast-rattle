@@ -1,24 +1,42 @@
 -- What a client hears is what the whole answer has.
 
-mod Stream where
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
 from Rattle.answers.specs use
-    arguments, calls_in, change, escapes, hear, hear_all, is_over, join, join_all, join_two, joined, key, laters,
-    listed, more_args, nothing, param_field, param_fields, param_value, quoted, Same, tell, tell_all, whole_calls
-from Rattle.answers.crate.proofs.Writing use escapes-append, laters-append
-from Rattle.answers.crate.proofs.Lists use true_or_not
+    arguments, calls_in, change, escape, escapes, hear, hear_all, is_over, join, join_all, join_two, joined, key,
+    laters, listed, more_args, nothing, param_field, param_fields, param_value, quoted, Same, seen_all, seen_of,
+    seen_one, tell, tell_all, whole_calls
+from Rattle.answers.specs.Tools use has_calls
 from Rattle.answers.types use
-    stream-Delta as Delta, stream-Heard as Heard, stream-HeardCall as HeardCall, stream-Teller as Teller
+    seen-Seen as Seen, stream-Delta as Delta, stream-Heard as Heard, stream-HeardCall as HeardCall,
+    stream-Teller as Teller
 from Rattle.calls.specs use Depth, follow, follows, gather, gather_all, gather_one, goes_on, InOrder, no_call
 from Rattle.calls.types use Answer, Call, Event, Open, Param
 from Rattle.core.specs.Text.Utf8 use encode, encode_all
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb
-from native.List use length
+from native.List use length, length-append
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Texts
+
+pub true_or_not : (is : Bool) → (is ≡ true) ⊎ (is ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+pub escapes-append : (one other : List ℕ) → escapes (one ++ other) ≡ escapes one ++ escapes other
+escapes-append [] _ = refl
+escapes-append (c ∷ one) other =
+    ap (λ rest. escape c ++ rest) (escapes-append one other)
+        ∙ sym (append_assoc (escape c) (escapes one) (escapes other))
+
+pub laters-append : (one other : List (List ℕ)) → laters (one ++ other) ≡ laters one ++ laters other
+laters-append [] _ = refl
+laters-append (value ∷ one) other =
+    ap (λ rest. b',' ∷ (value ++ rest)) (laters-append one other)
+    ∙ ap (λ rest. b',' ∷ rest) (sym (append_assoc value (laters one) (laters other)))
 
 -- ## Joining deltas changes nothing for the client
 
@@ -503,3 +521,106 @@ one-step tidied heard teller one rest =
     ap (hear_all heard) (tell-more tidied teller one rest)
     ∙ hear-more heard told after
     ∙ ap (λ now. hear_all now after) (sym (all-heard heard [] told))
+
+-- An event makes at most two deltas, and joining makes no more of them.
+join-few : (told : List Delta) (next : Delta) → length (join told next) ≤ length told + 1
+join-few [] _ = omega only
+join-few (one ∷ []) next = two-few one next
+  where
+    two-few : (one next : Delta) → length (join_two one next) ≤ 2
+    two-few (Delta.Args at one) (Delta.Args other more) = elim (true_or_not (eqb at other)) [
+      | inl same ↦ rw same (omega only)
+      | inr differs ↦ rw differs (omega only)
+    ]
+    two-few (Delta.Args _ _) (Delta.Thought _) = omega only
+    two-few (Delta.Args _ _) (Delta.Said _) = omega only
+    two-few (Delta.Args _ _) (Delta.Called _ _) = omega only
+    two-few (Delta.Args _ _) (Delta.Ended _ _) = omega only
+    two-few (Delta.Thought _) (Delta.Thought _) = omega only
+    two-few (Delta.Thought _) (Delta.Said _) = omega only
+    two-few (Delta.Thought _) (Delta.Args _ _) = omega only
+    two-few (Delta.Thought _) (Delta.Called _ _) = omega only
+    two-few (Delta.Thought _) (Delta.Ended _ _) = omega only
+    two-few (Delta.Said _) (Delta.Thought _) = omega only
+    two-few (Delta.Said _) (Delta.Said _) = omega only
+    two-few (Delta.Said _) (Delta.Args _ _) = omega only
+    two-few (Delta.Said _) (Delta.Called _ _) = omega only
+    two-few (Delta.Said _) (Delta.Ended _ _) = omega only
+    two-few (Delta.Called _ _) (Delta.Thought _) = omega only
+    two-few (Delta.Called _ _) (Delta.Said _) = omega only
+    two-few (Delta.Called _ _) (Delta.Args _ _) = omega only
+    two-few (Delta.Called _ _) (Delta.Called _ _) = omega only
+    two-few (Delta.Called _ _) (Delta.Ended _ _) = omega only
+    two-few (Delta.Ended _ _) (Delta.Thought _) = omega only
+    two-few (Delta.Ended _ _) (Delta.Said _) = omega only
+    two-few (Delta.Ended _ _) (Delta.Args _ _) = omega only
+    two-few (Delta.Ended _ _) (Delta.Called _ _) = omega only
+    two-few (Delta.Ended _ _) (Delta.Ended _ _) = omega only
+join-few (one ∷ (two ∷ rest)) next = let then = join-few (two ∷ rest) next in omega only then
+
+all-few : (told more : List Delta) → length (join_all told more) ≤ length told + length more
+all-few _ [] = omega only
+all-few told (next ∷ more) = let then = all-few (join told next) more in omega only (then, join-few told next)
+
+tell-few : (tidied : List ℕ → List ℕ) (teller : Teller) (event : Event) → length (tell tidied teller event).0 ≤ 2
+tell-few _ _ (Event.Thought _) = omega only
+tell-few _ _ (Event.Said _) = omega only
+tell-few _ _ Event.Nameless = omega only
+tell-few _ _ (Event.Called _) = omega only
+tell-few _ _ (Event.Given _ true) = omega only
+tell-few _ _ (Event.Given _ false) = omega only
+tell-few _ teller (Event.Part _) = elim (true_or_not teller.is_text) [
+  | inl text ↦ rw text (omega only)
+  | inr other ↦ rw other (omega only)
+]
+tell-few _ _ Event.Whole = omega only
+tell-few _ _ (Event.Ended true) = omega only
+tell-few _ _ (Event.Ended false) = omega only
+
+many-few : (tidied : List ℕ → List ℕ) (teller : Teller) (events : List Event)
+    → length (tell_all tidied teller events).0 ≤ 2 * length events
+many-few _ _ [] = omega only
+many-few tidied teller (event ∷ rest) =
+    let (one, next) = tell tidied teller event in
+    let then = many-few tidied next rest in
+    omega only (then, tell-few tidied teller event, length-append one (tell_all tidied next rest).0)
+
+pub told-few : (tidied : List ℕ → List ℕ) (teller : Teller) (events : List Event)
+    → length (join_all [] (tell_all tidied teller events).0) ≤ 2 * length events
+told-few tidied teller events =
+    omega only (all-few [] (tell_all tidied teller events).0, many-few tidied teller events)
+
+-- ## The calls
+
+seen-one : (answer : Answer) (open_one : Open) (event : Event)
+    → seen_one (seen_of answer) event ≡ seen_of (gather_one answer open_one event).0
+unfolding has_calls
+seen-one _ _ (Event.Thought _) = refl
+seen-one _ _ (Event.Said _) = refl
+seen-one _ _ Event.Nameless = refl
+seen-one _ _ (Event.Called _) = refl
+seen-one _ _ (Event.Given _ _) = refl
+seen-one _ _ (Event.Part _) = refl
+seen-one _ _ Event.Whole = refl
+seen-one answer open_one (Event.Ended true) = grind (length-append answer.calls [ open_one.call ])
+seen-one _ _ (Event.Ended false) = refl
+
+seen-more : (answer : Answer) (open_one : Open) (events : List Event)
+    → seen_all (seen_of answer) events ≡ seen_of (gather_all answer open_one events)
+seen-more _ _ [] = refl
+seen-more answer open_one (event ∷ rest) =
+    ap (λ seen. seen_all seen rest) (seen-one answer open_one event)
+      ∙ seen-more (gather_one answer open_one event).0 (gather_one answer open_one event).1 rest
+
+pub seen-after : (answer : Answer) (open_one : Open) (before events : List Event)
+    → seen_all (seen_of (gather_all answer open_one before)) events
+      ≡ seen_of (gather_all answer open_one (before ++ events))
+seen-after answer open_one [] events = seen-more answer open_one events
+seen-after answer open_one (event ∷ before) events =
+    seen-after (gather_one answer open_one event).0 (gather_one answer open_one event).1 before events
+
+pub seen-gathered : (events : List Event)
+    → seen_all (record { calls = false; broken = false }) events ≡ seen_of (gather events)
+unfolding has_calls
+seen-gathered events =
+    seen-more (record { thought = []; said = []; calls = []; segments = []; broken = false }) (no_call []) events
