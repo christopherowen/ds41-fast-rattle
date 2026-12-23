@@ -118,7 +118,7 @@ impl Body {
                     count as u32,
                     OWN_QUERY as u32,
                     OWN_KEY as u32,
-                    HIDDEN as u32,
+                    (HIDDEN / SCALED) as u32,
                     0,
                     0,
                 )?
