@@ -241,7 +241,7 @@ def packed7(w):
 def head_view(n, draft=None, tiles='tiles'): return Struct('QQQQiiiiQ', tiles, 'low', 'seventh', 'patches', n, 5120, 7, 0, draft)
 
 
-def wide(rng, m, n): return dict(x=bf16(rng, (m, 5120), -6, 2), scales=np.abs(floats(rng, n, -12, -6, 0)), y=junk(rng, (m, n), np.float32))
+def full_states(rng, m, n): return dict(x=bf16(rng, (m, 5120), -6, 2), scales=np.abs(floats(rng, n, -12, -6, 0)), y=junk(rng, (m, n), np.float32))
 
 
 ADAPTER = ('u', 'h', 'by')
@@ -263,27 +263,27 @@ for split in (False, True):
 for rows, exact in ((1, True), (4, False), (5, True), (6, True), (7, True), (8, False)):
     @test(f'int8_rows{rows}', cases=[dict(adapted=False), dict(adapted=True)] + [dict(adapted=True, m=rows - 1)] * (not exact))
     def _(rng, adapted, rows=rows, exact=exact, m=None, n=6):
-        m = m or rows; b = wide(rng, m, n) | dict(w=matrix(rng, n)) | adapter(rng, m, n); by = [k if adapted else None for k in ADAPTER]
+        m = m or rows; b = full_states(rng, m, n) | dict(w=matrix(rng, n)) | adapter(rng, m, n); by = [k if adapted else None for k in ADAPTER]
         return b, Call(f'dspark_int8_head_gemv_kernel<{rows}, {str(exact).lower()}, 0, false>', 2, (32, 4), ['x', 'w', 'scales', 'y', m, n, 5120, *by, Struct('QQQQiiiiQ', None, None, None, None, 0, 0, 0, 0, None)]), \
             Call(f'int8_rows{rows}', (2, 1), (32, 4), [Slice(k) for k in ('x', 'w', 'scales', 'y')] + [Slice(k, None if adapted else 0) for k in ADAPTER] + [m, n])
 
 for rows in range(1, 9):
     @test(f'draft_rows{rows}')
     def _(rng, rows=rows, n=6):
-        b = wide(rng, rows, n) | dict(draft=draft5(rng, n)) | packed7(matrix(rng, n))
+        b = full_states(rng, rows, n) | dict(draft=draft5(rng, n)) | packed7(matrix(rng, n))
         return b, Call(f'dspark_int8_head_gemv_kernel<{rows}, true, 5, false>', 2, (32, 4), ['x', None, 'scales', 'y', rows, n, 5120, None, None, None, head_view(n, 'draft')]), \
             Call(f'draft_rows{rows}', (2, 1), (32, 4), [Slice('x'), Slice('draft', 10 * n), Slice('scales'), Slice('y'), n])
 
     @test(f'packed_rows{rows}')
     def _(rng, rows=rows, n=6):
-        b = wide(rng, rows, n) | packed7(matrix(rng, n))
+        b = full_states(rng, rows, n) | packed7(matrix(rng, n))
         return b, Call(f'dspark_int8_head_gemv_kernel<{rows}, true, 7, false>', 2, (32, 4), ['x', None, 'scales', 'y', rows, n, 5120, None, None, None, head_view(n)]), \
             Call(f'packed_rows{rows}', (2, 1), (32, 4), [Slice('x'), Slice('tiles', 10 * n), *map(Slice, ('low', 'seventh', 'patches', 'scales', 'y')), n])
 
 
 @test('refine_best')
 def _(rng, m=3, n=600):
-    b = wide(rng, m, n) | packed7(matrix(rng, n)); b['y'][:] = floats(rng, (m, n), -3, 3, 0.1); b['y'][0, 100:130] = 99; b['y'][1, 512:] = -np.inf; b['y'][2, 256:512] = -np.abs(b['y'][2, 256:512]); b['y'][2, 300] = -0.0; b['y'][2, 290] = 0
+    b = full_states(rng, m, n) | packed7(matrix(rng, n)); b['y'][:] = floats(rng, (m, n), -3, 3, 0.1); b['y'][0, 100:130] = 99; b['y'][1, 512:] = -np.inf; b['y'][2, 256:512] = -np.abs(b['y'][2, 256:512]); b['y'][2, 300] = -0.0; b['y'][2, 290] = 0
     return b, Call('dspark_int8_head_gemv_kernel<1, true, 7, true>', (3, m), (32, 4), ['x', None, 'scales', 'y', 1, n, 5120, None, None, None, head_view(n)]), \
         Call('refine_best', (3, m), (32, 4), [Slice('x'), Slice('tiles', 10 * n), *map(Slice, ('low', 'seventh', 'patches', 'scales', 'y')), m, n])
 
@@ -293,13 +293,13 @@ def int4(rng, n): return dict(w=junk(rng, (n, 2560), np.uint8), groups=rng.integ
 
 @test('int4_rows1')
 def _(rng, n=6):
-    b = wide(rng, 1, n) | int4(rng, n)
+    b = full_states(rng, 1, n) | int4(rng, n)
     return b, Call('dspark_int4_head_gemv_kernel<1, true>', 2, (32, 4), ['x', 'w', 'groups', 'scales', 'y', 1, n, 5120]), Call('int4_rows1', (2, 1), (32, 4), [Slice(k) for k in ('x', 'w', 'groups', 'scales', 'y')] + [n])
 
 
 @test('int4_small', cases=[dict(m=8), dict(m=3)])
 def _(rng, m, n=45):
-    b = wide(rng, m, n) | int4(rng, n)
+    b = full_states(rng, m, n) | int4(rng, n)
     return b, Call('dspark_int4_head_mma_kernel<0>', 2, 128, ['x', 'w', 'groups', 'scales', 'y', m, n, 5120]), Call('int4_small', 2, 128, [Slice(k) for k in ('x', 'w', 'groups', 'scales', 'y')] + [m, n])
 
 
@@ -307,14 +307,14 @@ for rows, columns, up, across, stages in ((16, 64, 1, 8, 2), (32, 64, 2, 4, 2), 
     @test(f'int8_tiles{rows}', cases=[dict(adapted=False), dict(adapted=True)], flips=12)
     def _(rng, adapted, rows=rows, columns=columns, up=up, across=across, stages=stages):
         m, n = rows - 5 if rows < 128 else 150, columns + 13; grid = (2, 1 + (m > rows)); block = up * across * 32
-        b = wide(rng, m, n) | dict(w=matrix(rng, n), groups=np.zeros(1, np.uint8)) | adapter(rng, m, n); by = [k if adapted else None for k in ADAPTER]
+        b = full_states(rng, m, n) | dict(w=matrix(rng, n), groups=np.zeros(1, np.uint8)) | adapter(rng, m, n); by = [k if adapted else None for k in ADAPTER]
         return b, Call(f'dspark_int8_head_mma_kernel<{rows}, {columns}, {up}, {across}, {stages}>', grid, block, ['x', 'w', 'scales', 'y', m, n, 5120, *by]), \
             Call(f'int8_tiles{rows}', grid, block, [Slice('x'), Slice('w'), Slice('groups', 0), Slice('scales'), Slice('y')] + [Slice(k, None if adapted else 0) for k in ADAPTER] + [m, n])
 
     @test(f'int4_tiles{rows}', flips=12)
     def _(rng, rows=rows, columns=columns, up=up, across=across):
         m, n = rows - 5 if rows < 128 else 150, columns + 13; grid = (2, 1 + (m > rows)); block = up * across * 32
-        b = wide(rng, m, n) | int4(rng, n) | dict(none=np.zeros(4, np.float32))
+        b = full_states(rng, m, n) | int4(rng, n) | dict(none=np.zeros(4, np.float32))
         return b, Call(f'dspark_int4_head_mma_batched_kernel<{rows}, {columns}, {up}, {across}>', grid, block, ['x', 'w', 'groups', 'scales', 'y', m, n, 5120]), \
             Call(f'int4_tiles{rows}', grid, block, [Slice(k) for k in ('x', 'w', 'groups', 'scales', 'y')] + [Slice('none', 0)] * 3 + [m, n])
 

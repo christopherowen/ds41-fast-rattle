@@ -129,11 +129,11 @@ mod kernels {
             }
             at += 32;
         }
-        let mut by = 16;
+        let mut k = 0;
         #[unroll]
-        while by > 0 {
-            most = most.max(warp::shuffle_xor_f32(most, by));
-            by >>= 1;
+        while k < 5 {
+            most = most.max(warp::shuffle_xor_f32(most, 16 >> k));
+            k += 1;
         }
         let (scale, up) = if most > 0.0 { (most / 127.0, 127.0 / most) } else { (0.0, 0.0) };
         if lane == 0 {

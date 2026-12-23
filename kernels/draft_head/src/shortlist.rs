@@ -178,8 +178,8 @@ mod kernels {
                         let mut i = 0;
                         #[unroll]
                         while i < 16 {
-                            let row = it[1 + i];
-                            let part = |k: usize| unsafe { EMBEDDING[i * 16 + k] };
+                            let (row, from) = (it[1 + i], i * 16);
+                            let part = |k: usize| unsafe { EMBEDDING[from + k] };
                             let low = [part(0), part(1), part(2), part(3), part(4), part(5), part(6), part(7)];
                             let high = [part(8), part(9), part(10), part(11), part(12), part(13), part(14), part(15)];
                             sum = dot(sum, low, from_int8(row as u32, (row >> 32) as u32));

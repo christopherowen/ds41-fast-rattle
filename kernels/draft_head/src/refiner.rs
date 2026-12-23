@@ -339,9 +339,10 @@ macro_rules! project {
                     thread::sync_threads();
                     if row < rows {
                         let from = row * words($int8, HIDDEN) + chunk * words($int8, 1024);
-                        let mut at = lane;
+                        let mut step = 0;
                         #[unroll]
-                        while at < words($int8, 1024) {
+                        while step < words($int8, 1024) / 32 {
+                            let at = step * 32 + lane;
                             let it = matrix[from + at];
                             let ([low, high], values) = if $int8 {
                                 (sixteen(it), [0.0; 8])
@@ -361,7 +362,7 @@ macro_rules! project {
                                 }
                                 i += 1;
                             }
-                            at += 32;
+                            step += 1;
                         }
                     }
                     thread::sync_threads();
@@ -813,22 +814,24 @@ macro_rules! step {
                     }
                     let draft = first + warp;
                     let (mut by_scale, mut by_sure) = (0.0f32, 0.0f32);
-                    let mut at = lane;
+                    let mut k = 0;
                     #[unroll]
-                    while at < STATE {
+                    while k < STATE / 32 {
+                        let at = k * 32 + lane;
                         let value = from[draft * STATE + at];
                         by_scale = value.mul_add(scale_weights[at], by_scale);
                         by_sure = value.mul_add(sure_weights[at], by_sure);
-                        at += 32;
+                        k += 1;
                     }
                     let token = tokens[draft];
                     if sure.len() > 0 && there(token) {
-                        let mut at = lane;
+                        let mut k = 0;
                         #[unroll]
-                        while at < MARKOV {
+                        while k < MARKOV / 32 {
+                            let at = k * 32 + lane;
                             let value = of_bf16(markov[token as usize * MARKOV + at]);
                             by_sure = value.mul_add(sure_weights[STATE + at], by_sure);
-                            at += 32;
+                            k += 1;
                         }
                     }
                     let (by_scale, by_sure) = (sum(by_scale), sum(by_sure));
