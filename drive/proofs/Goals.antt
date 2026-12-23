@@ -1,0 +1,64 @@
+-- The goals that the tactic leaves.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.accept.specs use ends, reason
+from Rattle.accept.types use Stop
+from Rattle.begin.specs use has_job, nobody, past_after, slots_after
+from Rattle.begin.types use Past
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.resume.types use Engine as Rules
+from Rattle.serve.specs use held_by, job_of, text_of
+from Rattle.serve.types use Engine, Part
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use leb
+from native.List use drop, get_elem?, get_or, length, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub books-impl-Books-restart-ways-ways-requires-clause-fits : goal.books-impl-Books-restart-ways-ways-requires-clause-fits-goal
+books-impl-Books-restart-ways-ways-requires-clause-fits it =
+    let (_, _, more, few) = it.job-job.ensures.known it.in-Some.field-0 it.in-Some.is in
+    let same = it.engine-3.ensures.value ∙ sym it.engine.ensures.value in
+    let same-2 = it.engine.ensures.value ∙ sym it.engine-2.ensures.value in
+    (omega only (ap length it.text.ensures.value, ap (λ engine. length (text_of it.args.slot engine)) same, more, few),
+      omega only (ap (λ (engine : Engine). engine.memory.capacity) same-2, it.job-job.ensures.few))
+
+pub books-impl-Books-admit-begins-begun-requires-clause-there : goal.books-impl-Books-admit-begins-begun-requires-clause-there-goal
+books-impl-Books-admit-begins-begun-requires-clause-there it =
+    let got = it.in-Some-submit_text.field-0 in
+    (_, ap (job_of got.slot) it.engine-3.ensures.value ∙ it.submit_text-got.ensures.there got it.in-Some-submit_text.is)
+
+-- A token that doesn't end the text isn't the last one that the request gets.
+goes-on : (stop : Stop) (tokens : List ℕ) → length tokens ≡ 1 → reason stop tokens ≡ None → 1 < stop.left
+goes-on stop tokens one none = grind (one, none)
+
+-- The slots stay as many, whatever a pass did.
+slots-length : (rules : Rules) (engine : Engine) (parts : List Part) (alone : List Bool) (slots : List Past)
+    → length (slots_after rules engine parts alone slots) ≡ length slots
+slots-length _ _ [] _ _ = refl
+slots-length rules engine (part ∷ rest) alone slots =
+    let next = past_after rules (has_job (job_of part.slot engine)) (held_by part.slot engine) (get_or alone 0 false) part
+      (get_or slots part.slot nobody) in
+    slots-length rules engine rest (drop 1 alone) (set slots part.slot next) ∙ length-set slots part.slot next
+
+pub books-impl-Books-land-ran-orders-requires-clause-inside : goal.books-impl-Books-land-ran-orders-requires-clause-inside-goal
+books-impl-Books-land-ran-orders-requires-clause-inside it at part is =
+    let same = it.as_slice-4.ensures.value ∙ it.copy_parts-parts.ensures.value in
+    let (there, few) = it.parts.ensures.inside at part (sym (ap (λ parts. get_elem? parts at) same) ∙ is) in
+    let count = ap (λ (engine : Engine). engine.memory.count) it.engine-2.ensures.value
+      ∙ it.take-stepper.ensures.passed.same_size.0 in
+    (omega only (there, count), omega only few)
+
+pub books-impl-Books-land-invariant_of-self : goal.books-impl-Books-land-invariant_of-self-goal
+books-impl-Books-land-invariant_of-self it =
+    let goes = it.ran-orders.ensures.goes_by in
+    let old = it.args.self.old in
+    let (lines, slots) = it.ranges.self-invariant.sizes in
+    record {
+      sizes = (lines, goes.sweeps.0
+        ∙ slots-length old.pasts.rules it.engine-2.result.now it.as_slice-4.result.now it.as_slice-5.result.now old.pasts.slots ∙ slots);
+      bounded = it.ranges.self-invariant.bounded;
+    }

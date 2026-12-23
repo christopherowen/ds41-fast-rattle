@@ -89,7 +89,7 @@ waiting-loop-slot-preserved it =
     let grown : it.after-match-job.queue ≡ it.loop-slot.queue ++ one = elim it.after-match-job.branch [
       | inl way ↦
           let job = way.in-Some.field-0 in
-          let is_job : job_of at engine ≡ Some job = sym it.job.ensures.value ∙ way.in-Some.is in
+          let is_job : job_of at engine ≡ Some job = sym it.job.ensures.is ∙ way.in-Some.is in
           let is_held = way.held-held.ensures.value in
           way.queue-is ∙ elim way.after-if-held-prompt.branch [
             | inl more ↦
@@ -108,7 +108,7 @@ waiting-loop-slot-preserved it =
                 ])))
           ]
       | inr way ↦
-          let is_job : job_of at engine ≡ None = sym it.job.ensures.value ∙ way.in-None.is in
+          let is_job : job_of at engine ≡ None = sym it.job.ensures.is ∙ way.in-None.is in
           way.queue-is ∙ sym (append-nil _)
             ∙ ap (it.loop-slot.queue ++◌) (sym (ap (waits_for (get_or turns at 0) (held_by at engine)
               (unblocks engine holds at engine.memory.count) (stays at engine holds)) is_job))
@@ -254,7 +254,7 @@ want-returns it =
     let slot = it.args.slot in
     let slices = it.args.slices.now in
     let own = get_or it.args.drafts.now slot [] in
-    let is_job : job_of slot engine ≡ Some it.in-Some.field-0 = sym it.job-job.ensures.value ∙ it.in-Some.is in
+    let is_job : job_of slot engine ≡ Some it.in-Some.field-0 = sym it.job-job.ensures.is ∙ it.in-Some.is in
     let test : ltb (held_by slot engine) it.in-Some.field-0.prompt ≡ false = grind only (it.if-held-prompt.is, it.held.ensures.value) in
     let drafts : it.if-slot-len.own ≡ own = elim it.if-slot-len.branch [
       | inl way ↦ way.own-is ∙ way.extend_from_copies.ensures.value ∙ ap (◌++ way.as_slice.result.now) it.new-own.ensures.value

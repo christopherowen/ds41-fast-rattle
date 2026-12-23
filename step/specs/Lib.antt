@@ -217,6 +217,10 @@ Does self asked wants after _ times Choice.Go next =
     (this : Stepper) × (run : Running) × (next ≡ Next.Pass run) × Same self (held_after self asked times) this
       × Runs_all this asked wants after times.now run
 
+abbrev pub slots_in : Next → ℕ
+slots_in (Next.Layers then _) = then.inner.engine.memory.count
+slots_in (Next.Pass run) = run.step.pass.engine.memory.count
+
 -- ## Between two steps
 
 -- A request begins in a slot, and waits for this one.

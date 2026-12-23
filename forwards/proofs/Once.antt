@@ -1,0 +1,119 @@
+-- `split` puts each part into exactly one pass.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Once ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.forwards.crate.proofs.Turn use either, has-back, has-front, has-joined, has-or
+from Rattle.forwards.specs use all_parts, nothing, those
+from Rattle.forwards.specs.Turn use Once, distinct, has, joined, passes_of
+from Rattle.forwards.types use Forward, Shape
+from native.List use get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Whoever is there and isn't the first one is among the others.
+later : (writes : Bool) (at first : ℕ) (shape : Shape) (rest : List Shape) → first ≢ at
+    → has at (those writes first (shape ∷ rest)) ≡ has at (those writes (suc first) rest)
+later writes at first shape rest differs = elim (either writes) [
+  | inl so ↦ elim (either shape.writes) [ inl is ↦ grind (so, is, differs) | inr is ↦ grind (so, is, differs) ]
+  | inr never ↦ elim (either shape.writes) [ inl is ↦ grind (never, is, differs) | inr is ↦ grind (never, is, differs) ]
+]
+
+those-range : (writes : Bool) (at first : ℕ) (left : List Shape) → has at (those writes first left) ≡ true
+    → (first ≤ at) × (at < first + length left)
+those-range _ _ _ [] there = absurd (grind (there))
+those-range writes at first (shape ∷ rest) there = elim (same_or_not first at) [
+  | inl same ↦ (omega only same, omega only same)
+  | inr differs ↦
+      let (low, high) = those-range writes at (suc first) rest (sym (later writes at first shape rest differs) ∙ there) in
+      (omega only low, omega only high)
+]
+
+-- The shape at a place, if places are counted from `first` on.
+abbrev shape_at : (first at : ℕ) → List Shape → Shape
+shape_at _ _ [] = nothing
+shape_at first at (shape ∷ rest) = elim (same_or_not first at) [
+  | inl _ ↦ shape
+  | inr _ ↦ shape_at (suc first) at rest
+]
+
+those-first : (writes : Bool) (first : ℕ) (shape : Shape) (rest : List Shape)
+    → has first (those writes (suc first) rest) ≡ false
+those-first writes first shape rest = elim (has-or first (those writes (suc first) rest)) [
+  | inl there ↦ absurd (omega only (those-range writes first (suc first) rest there))
+  | inr never ↦ never
+]
+
+-- Whoever writes is in one of the two lists, and not in the other one.
+sorted : (at first : ℕ) (left : List Shape) → first ≤ at → at < first + length left
+    → ((has at (those true first left) ≡ true) × (has at (those false first left) ≡ false))
+      ⊎ ((has at (those true first left) ≡ false) × (has at (those false first left) ≡ true))
+sorted _ _ [] low high = absurd (omega only (low, high))
+sorted at first (shape ∷ rest) low high = elim (same_or_not first at) [
+  | inl same ↦
+      let none_true = those-first true first shape rest in
+      let none_false = those-first false first shape rest in
+      elim (either shape.writes) [
+        | inl is ↦ inl (grind (same, is), grind (same, is, none_false))
+        | inr is ↦ inr (grind (same, is, none_true), grind (same, is))
+      ]
+  | inr differs ↦
+      let in-true = later true at first shape rest differs in
+      let in-false = later false at first shape rest differs in
+      elim (sorted at (suc first) rest (omega only (low, differs)) (omega only high)) [
+        | inl (so, never) ↦ inl (in-true ∙ so, in-false ∙ never)
+        | inr (never, so) ↦ inr (in-true ∙ never, in-false ∙ so)
+      ]
+]
+
+those-distinct : (writes : Bool) (first : ℕ) (left : List Shape) → distinct (those writes first left) ≡ true
+those-distinct _ _ [] = refl
+those-distinct writes first (shape ∷ rest) =
+    let front = those-first writes first shape rest in
+    let back = those-distinct writes (suc first) rest in
+    elim (either writes) [
+      | inl so ↦ elim (either shape.writes) [ inl is ↦ grind (so, is, front, back) | inr is ↦ grind (so, is, front, back) ]
+      | inr never ↦ elim (either shape.writes) [ inl is ↦ grind (never, is, front, back) | inr is ↦ grind (never, is, front, back) ]
+    ]
+
+not-in-both : (at : ℕ) (one other : List ℕ) → has at one ≡ false → has at other ≡ false → has at (one ++ other) ≡ false
+not-in-both at one other never never' = elim (has-or at (one ++ other)) [
+  | inl there ↦ absurd (grind (never', has-joined at one other there never))
+  | inr so ↦ so
+]
+
+distinct-both : (one other : List ℕ) → distinct one ≡ true → distinct other ≡ true
+    → ((at : ℕ) → has at one ≡ true → has at other ≡ false) → distinct (one ++ other) ≡ true
+distinct-both [] _ _ all _ = all
+distinct-both (first ∷ more) other all all' apart = elim (has-or first more) [
+  | inl twice ↦ absurd (grind (all, twice))
+  | inr once ↦
+      grind (not-in-both first more other once (apart first (grind)),
+        distinct-both more other (grind (all)) all' (λ at there. apart at (grind (there))))
+]
+
+pub once-split : (shapes : List Shape) → Once (length shapes) (those false 0 shapes ++ those true 0 shapes)
+once-split shapes = record {
+  all_there = λ at below. elim (sorted at 0 shapes omega (omega only below)) [
+    | inl (so, _) ↦ has-back at (those false 0 shapes) (those true 0 shapes) so
+    | inr (_, so) ↦ has-front at (those false 0 shapes) (those true 0 shapes) so
+  ];
+  no_other = λ at there. elim (has-or at (those false 0 shapes)) [
+    | inl so ↦ omega only ((those-range false at 0 shapes so).1)
+    | inr never ↦ omega only ((those-range true at 0 shapes (has-joined at (those false 0 shapes) _ there never)).1)
+  ];
+  distinct = distinct-both (those false 0 shapes) (those true 0 shapes) (those-distinct false 0 shapes) (those-distinct true 0 shapes)
+    λ at there.
+      let (low, high) = those-range false at 0 shapes there in
+      elim (sorted at 0 shapes low high) [
+        | inl (_, never) ↦ absurd (grind (there, never))
+        | inr (never, _) ↦ never
+      ];
+}
+
+pub joined-parts : (forwards : List Forward) → joined (passes_of forwards) ≡ all_parts forwards
+joined-parts [] = refl
+joined-parts (forward ∷ rest) = ap (forward.parts ++◌) (joined-parts rest)

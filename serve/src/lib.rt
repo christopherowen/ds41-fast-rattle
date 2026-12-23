@@ -3,7 +3,8 @@
 //! It ties `admit`, `pool` and `accept` together. What the GPU does is an assumption here, `specs.Right.Ran`: a pass
 //! computes the right rows and tokens for each of its parts, if all that the part reads is right and nothing of it is
 //! written in the same pass. What follows is proved: each request gets exactly the tokens that the model gives one at a
-//! time, whatever else runs, whichever drafts it gets, and whatever it shares with others.
+//! time, whatever else runs, whichever drafts it gets, and whatever it shares with others. If a row that a request needs
+//! has numbers that aren't any, that request ends with an error, nothing of its slot is used again, and all others go on.
 //!
 //! What a slot has beside its pages isn't here: the ring of its last rows, and the half of a pair. `resume` and `store`
 //! say how a slot that shares a prefix gets these.
@@ -12,8 +13,8 @@
 
 ghost {
     from Rattle.serve.specs use
-        Beside, Cancelled, IsPart, Passed, Planned, Reaches_end, Refused, Restarted, Runs_on, Sane, Submitted, Took, enough, held_by, job_of,
-        part_of, parts_of, sensible, shares, starts_same, text_of, work
+        Beside, Cancelled, Failed, IsPart, Passed, Planned, Refused, Restarted, Runs_on, Sane, Submitted, Took, held_by, is_bad,
+        job_of, part_of, parts_of, sensible, shares, starts_same, text_of, work
 };
 ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Says };
 ghost { from Rattle.accept.specs use Model, run };
@@ -87,8 +88,10 @@ impl Engine {
     #[total]
     pub fn new(count: u32, capacity: u32) -> Engine
         requires few { count ≤ 2 ^ 16 }
+        requires bounded { capacity < 2 ^ 31 }
         ensures nobody { (slot : _) → job_of slot result ≡ None }
         ensures empty { (slot : _) → held_by slot result ≡ 0 }
+        ensures size { result.memory.count ≡ count }
     {
         let memory = Memory::new(count, capacity);
         let (mut texts, mut jobs) = (Vec::new(), Vec::new());
@@ -121,7 +124,13 @@ impl Engine {
     #[total]
     pub fn job(&self, slot: u32) -> Option<Job>
         requires { slot < self.now.memory.count }
-        ensures { result ≡ job_of slot self.now }
+        ensures is { result ≡ job_of slot self.now }
+        ensures known {
+            (one : _) → result ≡ Some one
+            → (0 < one.prompt) × (one.prompt ≤ length (text_of slot self.now)) × (length (text_of slot self.now) < one.end)
+                × (one.end < 2 ^ 31)
+        }
+        ensures few { self.now.memory.capacity < 2 ^ 31 }
     {
         self.jobs[slot as usize]
     }
@@ -147,6 +156,11 @@ impl Engine {
             → Submitted (record { id = id; prompt = length prompt; end = length prompt + most; stop = stop; })
                 prompt choices.now got self.old self.new
         }
+        ensures there {
+            (got : _) → result ≡ Some got
+            → job_of got.slot self.new ≡ Some (record { id = id; prompt = length prompt; end = length prompt + most; stop = stop; })
+        }
+        ensures size { self.new.memory.count ≡ self.old.memory.count }
         ensures running { (other : _) (one : _) → job_of other self.old ≡ Some one → Runs_on other self.old self.new }
         ensures right {
             (got : _) → result ≡ Some got
@@ -171,6 +185,8 @@ impl Engine {
             (got : _) → result ≡ Some got
             → Submitted (record { id = id; prompt = prompt; end = prompt + most; stop = stop; }) text choices.now got self.old self.new
         }
+        ensures there { (got : _) → result ≡ Some got → job_of got.slot self.new ≡ Some (record { id = id; prompt = prompt; end = prompt + most; stop = stop; }) }
+        ensures size { self.new.memory.count ≡ self.old.memory.count }
         ensures running { (other : _) (one : _) → job_of other self.old ≡ Some one → Runs_on other self.old self.new }
         ensures right {
             (got : _) → result ≡ Some got
@@ -311,6 +327,10 @@ impl Engine {
                 × ((job : _) → job_of slot self.old ≡ Some job → length (text_of slot self.old) ≢ job.prompt)
         }
         ensures restarted { (got : _) → result ≡ Some got → Restarted slot choices.now got self.old self.new }
+        ensures there {
+            (got : _) (job : _) → result ≡ Some got → job_of slot self.old ≡ Some job → job_of got.slot self.new ≡ Some job
+        }
+        ensures size { self.new.memory.count ≡ self.old.memory.count }
         ensures running {
             (other : _) (one : _) → other ≢ slot → job_of other self.old ≡ Some one → Runs_on other self.old self.new
         }
@@ -360,9 +380,8 @@ impl Engine {
 
     /// Takes what the model gave for one part.
     #[total]
-    fn take_part(&mut self, part: &Part, given: &[u32], keep: bool) -> Answer
+    fn take_part(&mut self, part: &Part, given: &[Option<u32>], keep: bool) -> Answer
         requires is_part { IsPart self.old part.now }
-        requires some { Reaches_end self.old part.now → 0 < length given.now }
         ensures took { Took keep part.now given.now result self.old self.new }
         ensures others { Beside part.now.slot self.old self.new }
     {
@@ -372,6 +391,10 @@ impl Engine {
         };
         let (rows, known) = (part.from + part.tokens.len() as u32, self.texts[slot].len());
         if (rows as usize) < known {
+            if is_bad(given) {
+                self.fail(part.slot, &[]);
+                return Answer { id: job.id, tokens: Vec::new(), reason: Some(Reason::Fault) };
+            }
             self.memory.advance(part.slot, rows);
             return Answer { id: job.id, tokens: Vec::new(), reason: None };
         }
@@ -381,6 +404,10 @@ impl Engine {
             &[],
             &Stop { end: job.stop, left: job.end as usize - known },
         );
+        if let Some(Reason::Fault) = step.reason {
+            self.fail(part.slot, step.tokens.as_slice());
+            return Answer { id: job.id, tokens: step.tokens, reason: Some(Reason::Fault) };
+        }
         self.memory.advance(part.slot, rows + (step.tokens.len() as u32 - 1));
         append(&mut self.texts[slot], step.tokens.as_slice());
         if let Some(_) = step.reason {
@@ -389,6 +416,31 @@ impl Engine {
         }
         Answer { id: job.id, tokens: step.tokens, reason: step.reason }
     }
+
+    /// The request in a slot ends after these tokens, since the next one can't be known. What the slot has may be bad
+    /// too, so it starts over.
+    #[total]
+    fn fail(&mut self, slot: u32, tokens: &[u32])
+        requires runs { (job : _) × (job_of slot self.old ≡ Some job) }
+        ensures failed { Failed slot tokens.now self.old self.new }
+        ensures others { Beside slot self.old self.new }
+    {
+        self.cancel(slot, false);
+        append(&mut self.texts[slot as usize], tokens);
+    }
+}
+
+/// Whether the first row that says something has numbers that aren't any.
+#[total]
+fn is_bad(given: &[Option<u32>]) -> bool
+    ensures { result ≡ is_bad given.now }
+{
+    if let [first, ..] = given {
+        if let None = *first {
+            return true;
+        }
+    }
+    false
 }
 
 impl Pass {
@@ -404,18 +456,23 @@ impl Pass {
     pub fn parts(&self) -> &[Part]
         ensures is { result.now ≡ self.now.parts }
         ensures planned { Planned self.now.engine result.now }
+        ensures inside {
+            (at : ℕ) (part : _) → get_elem? result.now at ≡ Some part
+            → (part.slot < self.now.engine.memory.count) × (part.from + length part.tokens < 2 ^ 31)
+        }
         ensures apart { Apart self.now.engine.memory.slots.pool.tables result.now }
     {
         self.parts.as_slice()
     }
 
     /// Ends the pass. For each part `given` has what the model gives after the last of its tokens, and after each
-    /// draft. If a part doesn't reach the end of its text, it doesn't matter. Slots of requests that end are parked if
-    /// `keep`.
+    /// draft, or nothing for a row whose numbers aren't any. A request that needs a token which isn't there ends with
+    /// `Reason::Fault`. It gets the tokens before that one, and its slot isn't parked. A part that doesn't reach the end
+    /// of its text needs none. Its request only ends if the first thing that is given for it is nothing. Slots of other
+    /// requests that end are parked if `keep`.
     #[total]
-    pub fn take(self, given: &[Vec<u32>], keep: bool) -> (Engine, Vec<Answer>)
+    pub fn take(self, given: &[Vec<Option<u32>>], keep: bool) -> (Engine, Vec<Answer>)
         requires all { length given.now ≡ length self.parts }
-        requires some { enough self.engine self.parts given.now }
         ensures passed { Passed keep self.parts given.now result.1 self.engine result.0 }
         ensures nearer {
             0 < length self.parts → work result.0 result.0.memory.count < work self.engine self.engine.memory.count
