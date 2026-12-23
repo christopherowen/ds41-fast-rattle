@@ -8,15 +8,18 @@ from Rattle.admit.specs.Memory use Evicted, Granted, Reaches, Usable, is_parked,
 from Rattle.admit.types use
     memory-Admitted as Admitted, memory-Memory as Memory, memory-Start as Start, parked-Parked as Parked
 from Rattle.begin.crate.proofs.Inside use some-parked
-from Rattle.begin.crate.proofs.Lists use both, conj, long-set, not-none, same-long, same-some, set-beside, set-here, which
+from Rattle.begin.crate.proofs.Lists use both, conj, long-set, not-none, same-long, same-some, set-beside,
+    set-here, which
 from Rattle.begin.crate.proofs.Orders use after-both, at-other, at-same, obeys-both
 from Rattle.begin.crate.proofs.Slots use No_more, Same_world, fits-kept, still
 from Rattle.begin.crate.proofs.Sweep use
     after-forget, check-beyond, check-goes, check-stays, no-number, obeys-sweep, one-swept, some-number,
     without as less
 from Rattle.begin.specs use
-    At_checkpoint, Begins, Begins_well, Continues, Fits, Fits_slot, Lends, Numbered, Of_slot, Placed, Sound, Waits_well, all_starts,
-    begun, cold_past, first_orders, forget, goes_on_from, has_job, hold_for, is_kept, is_slot, is_used, left_over, lender,
+    At_checkpoint, Begins, Begins_well, Continues, Fits, Fits_slot, Lends, Numbered, Of_slot, Placed, Sound,
+    Waits_well, all_starts,
+    begun, cold_past, first_orders, forget, goes_on_from, has_job, hold_for, is_kept, is_slot, is_used,
+    left_over, lender,
     new_slot, nobody, past_at, start_of, stays, way_at
 from Rattle.begin.specs.Mover use Check, Obeys, Place, World, admitted, after, at, check_of, restored, told_of
 from Rattle.begin.types use Begun, Past, Pasts, Way
@@ -45,7 +48,8 @@ pub all-sensible : (texts : List (List ℕ)) (text : List ℕ) (ways : List Way)
     → sensible texts text (all_starts ways) ≡ all_starts ways
 all-sensible _ _ [] _ = refl
 all-sensible texts text (way ∷ rest) are =
-    ap (λ test. cond test (start_of way ∷ sensible texts text (all_starts rest)) (sensible texts text (all_starts rest)))
+    ap (λ test. cond test (start_of way ∷ sensible texts text (all_starts rest))
+        (sensible texts text (all_starts rest)))
         (are 0 way refl)
       ∙ ap (start_of way ∷◌) (all-sensible texts text rest (λ at one found. are (suc at) one found))
 
@@ -120,7 +124,8 @@ had slot (Reaches.evicts {at = at} {now = now} {next = next} so_far _ _ _ out) =
           ]
     ]
 
-no-users : {slot : ℕ} {memory : Memory} → users slot memory.parked memory.active ≡ 0 → is_parked slot memory.parked ≡ true
+no-users : {slot : ℕ} {memory : Memory} → users slot memory.parked memory.active ≡ 0
+    → is_parked slot memory.parked ≡ true
     → ⊥
 no-users {slot} {memory} none is = omega only (some-parked slot memory.parked is, none)
 
@@ -160,7 +165,8 @@ lent {got} {job} {before} {engine} {donor} {tokens} {renews} sub is used =
       | inl runs ↦ is-job (job_of donor before) runs (ap (λ it. job_of it before) same ∙ sub.was_free)
       | inr kept ↦ elim (had donor sub.reaches) [
           | inl (_, parked) ↦ no-users {slot = got.slot} {memory = sub.last} granted.gets.0.1
-              (ap (λ it. is_parked it sub.last.parked) (sym same) ∙ parked (both {a = is_parked donor before.memory.parked} kept).0)
+              (ap (λ it. is_parked it sub.last.parked) (sym same)
+                  ∙ parked (both {a = is_parked donor before.memory.parked} kept).0)
           | inr none ↦ omega only (none, some)
         ]
     ]
@@ -222,17 +228,20 @@ admitted-other {slot} {salt} {other} Start.Cold world differs = record {
 }
 admitted-other {slot} {salt} {other} (Start.Child donor _ _) world differs = record {
   checks = refl; places = refl;
-  salts = at-other slot other salt world.salts differs; runs = at-other slot other (world.runs donor) world.runs differs;
+  salts = at-other slot other salt world.salts differs; runs =
+      at-other slot other (world.runs donor) world.runs differs;
 }
 admitted-other {slot} {salt} {other} (Start.Adopt _ _) world differs =
     record { checks = refl; places = refl; salts = at-other slot other salt world.salts differs; runs = refl }
 
-pub admitted-opens : {slot salt : ℕ} (start : Start) (world : World) → (admitted start slot salt world).opens ≡ world.opens
+pub admitted-opens : {slot salt : ℕ} (start : Start) (world : World)
+    → (admitted start slot salt world).opens ≡ world.opens
 admitted-opens Start.Cold _ = refl
 admitted-opens (Start.Child _ _ _) _ = refl
 admitted-opens (Start.Adopt _ _) _ = refl
 
-pub admitted-checks : {slot salt : ℕ} (start : Start) (world : World) → (admitted start slot salt world).checks ≡ world.checks
+pub admitted-checks : {slot salt : ℕ} (start : Start) (world : World)
+    → (admitted start slot salt world).checks ≡ world.checks
 admitted-checks Start.Cold _ = refl
 admitted-checks (Start.Child _ _ _) _ = refl
 admitted-checks (Start.Adopt _ _) _ = refl
@@ -397,7 +406,8 @@ mod _ {rules : Rules} {slot prompt salt : ℕ} {engine : Engine} {job : Job} (is
       → Fits_slot rules slot (record (cold_past prompt salt false) {
           known = min known kept; again = from_; until = kept + first;
         }) engine world
-  replay-fits from_ kept first known told world held same_salt none knows is_there closed is_told far inside some fits exact =
+  replay-fits from_ kept first known told world held same_salt none knows is_there closed is_told far inside some
+      fits exact =
       let past : Past = record (cold_past prompt salt false) {
           known = min known kept; again = from_; until = kept + first;
         } in
@@ -413,7 +423,8 @@ mod _ {rules : Rules} {slot prompt salt : ℕ} {engine : Engine} {job : Job} (is
             (subst (Placed past (held_by slot engine) prompt (text_of slot engine)) (sym is_there)
                 (refl, sym held, is_told, far, omega only (inside, held), omega only (held, some, fits),
                   omega only (held, some),
-                  subst (λ n. Reuses n prompt (record { start = from_; kept = n; first = kept + first - from_ })) (sym held)
+                  subst (λ n. Reuses n prompt (record { start = from_; kept = n; first = kept + first - from_ }))
+                      (sym held)
                     exact),
               reads-more (held_by slot engine) prompt (omega only (held, some, fits)),
               inr (omega only (held, some), fits));

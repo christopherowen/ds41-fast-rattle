@@ -6,16 +6,19 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤�
 from Rattle.admit.specs.Memory use Granted, is_parked, start_at
 from Rattle.admit.types use memory-Admitted as Admitted, memory-Start as Start
 from Rattle.begin.crate.proofs.Begin use
-    Lent, Only_here, admitted-checks, admitted-opens, admitted-other, admitted-salt, beside-no-more, cold-fits, ends-inside,
+    Lent, Only_here, admitted-checks, admitted-opens, admitted-other, admitted-salt, beside-no-more, cold-fits,
+    ends-inside,
     first-here, goes-on-fits, lent, long-take, replay-fits, start-is, start_for
-from Rattle.begin.crate.proofs.Lists use both, conj, long-drop, long-set, not-none, same-long, same-some, set-beside, set-here, which
+from Rattle.begin.crate.proofs.Lists use both, conj, long-drop, long-set, not-none, same-long, same-some, set-beside,
+    set-here, which
 from Rattle.begin.crate.proofs.Orders use after-both, at-same, obeys-both
 from Rattle.begin.crate.proofs.Slots use fits-kept, still
 from Rattle.begin.crate.proofs.Sweep use
     after-forget, check-beyond, check-goes, check-stays, obeys-sweep, one-swept, some-number, stays-old, without
 from Rattle.begin.specs use
     At_checkpoint, Begins, Begins_well, Fits, Fits_slot, Lends, Numbered, Sound, Waits_well, adopts, all_starts, begun,
-    cold_past, first_orders, forget, goes_on_from, has_job, hold_for, is_kept, is_slot, is_used, left_over, lender, new_slot,
+    cold_past, first_orders, forget, goes_on_from, has_job, hold_for, is_kept, is_slot, is_used, left_over, lender,
+    new_slot,
     nobody, past_at, stays, way_at
 from Rattle.begin.specs.Mover use Check, Obeys, Place, World, admitted, after, check_of, restored, told_of
 from Rattle.begin.types use Begun, Past, Pasts, Way
@@ -54,7 +57,8 @@ kept-before {slot} {before} {after} stays is = elim stays.leaves [
 
 mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {ways : List Way} {salt : ℕ} {job : Job}
     {text limits : List ℕ}
-    (fits : Fits old before world) (short : job.prompt ≤ 1048576) (some : 0 < job.prompt) (long : job.prompt ≤ length text)
+    (fits : Fits old before world) (short : job.prompt ≤ 1048576) (some : 0 < job.prompt)
+        (long : job.prompt ≤ length text)
     (plain : sensible before.texts text (all_starts ways) ≡ all_starts ways)
     (sub : Submitted job text (all_starts ways) got before engine)
     (count : engine.memory.count ≡ before.memory.count) (inside : got.slot < engine.memory.count)
@@ -111,7 +115,8 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
       let given : Granted Start.Cold job.end got.slot got.copies sub.last engine.memory =
         subst (λ start. Granted start job.end got.slot got.copies sub.last engine.memory) start (granted way is) in
       (((omega, (small, _)), _),
-        cold-fits {rules = old.rules} {slot = got.slot} {prompt = job.prompt} {salt = salt} {engine = engine} {job = job}
+        cold-fits {rules = old.rules} {slot = got.slot} {prompt = job.prompt} {salt = salt} {engine = engine}
+            {job = job}
           is_job refl (ended got.slot) waits (swept_world way) some (given.gets.2 3 omega)
           (admitted-salt {slot = got.slot} {salt = salt} (start_for way) world) (none-left way isnt))
 
@@ -123,11 +128,13 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
     pub tokens : it.tokens ≡ take many (text_of got.slot engine)
     pub same_salt : it.salt ≡ salt
 
-  its-check : {slot tokens first : ℕ} {as_full : Bool} → At_checkpoint old before job.prompt text salt limits slot tokens first as_full
+  its-check : {slot tokens first : ℕ} {as_full : Bool}
+      → At_checkpoint old before job.prompt text salt limits slot tokens first as_full
       → Its_check slot tokens
   its-check {slot} {tokens} (lends, some, _, _, kept, _) =
       let its = fits.slots slot lends.inside in
-      let (it, is, as_long) = some-number (past_at slot old).kept (world.checks slot) its.number (omega only (some, kept)) in
+      let (it, is, as_long) = some-number (past_at slot old).kept (world.checks slot) its.number
+          (omega only (some, kept)) in
       let (are, same_salt) = (its.used lends.used).check it is in
       let (_, _, same) = same-long tokens (text_of slot before) text lends.same in
       record {
@@ -193,7 +200,8 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
               (after (Order.Reset [ got.slot ] ∷ Order.Restore got.slot tokens donor
                 ∷ cond few [] [ Order.Keep got.slot tokens got.slot ]) share_from)
     share true = (first_two,
-      goes-on-fits {rules = old.rules} {slot = got.slot} {prompt = job.prompt} {salt = salt} {engine = engine} {job = job}
+      goes-on-fits {rules = old.rules} {slot = got.slot} {prompt = job.prompt} {salt = salt} {engine = engine}
+          {job = job}
         is_job refl (ended got.slot) tokens first (past_at donor old).known 0 as_full check.it.tokens share_restored
         (its.gets.2 3 omega) salts knows has check.tokens closed
         (subst (Numbered 0) (sym (none-left share_way refl)) refl) omega
@@ -208,7 +216,8 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
         ( ( first_two.0
           , (first_two.1.0,
               (((small, closed), check.it.tokens, has, check.long_as, at_checkpoint.1, none-left share_way refl), _)) )
-        , goes-on-fits {rules = old.rules} {slot = got.slot} {prompt = job.prompt} {salt = salt} {engine = engine} {job = job}
+        , goes-on-fits {rules = old.rules} {slot = got.slot} {prompt = job.prompt} {salt = salt} {engine = engine}
+            {job = job}
             is_job refl (ended got.slot) tokens first (past_at donor old).known tokens as_full check.it.tokens
             (after [ Order.Keep got.slot tokens got.slot ] share_restored)
             (its.gets.2 3 omega) salts knows has check.tokens closed
@@ -269,7 +278,8 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
     adopt : Fits_first got.slot
     adopt =
         ( (((small, closed'), check'.it, stays_there' ∙ check'.is, check'.long_as, check'.same_salt ∙ sym salts'), _)
-        , goes-on-fits {rules = old.rules} {slot = got.slot} {prompt = job.prompt} {salt = salt} {engine = engine} {job = job}
+        , goes-on-fits {rules = old.rules} {slot = got.slot} {prompt = job.prompt} {salt = salt} {engine = engine}
+            {job = job}
             is_job refl (ended got.slot) tokens first (past_at got.slot old).known (past_at got.slot old).kept as_full
             check'.it.tokens (after [ Order.Restore got.slot tokens got.slot ] adopt_from)
             (its'.gets.3 3 omega) salts' (own'.used at_checkpoint'.0.used).knows has' check'.tokens closed'
@@ -299,18 +309,21 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
       let again = at-same got.slot (Place.Again from_ kept []) (after [ Order.Reset [ got.slot ] ] start).places in
       let runs = at-same got.slot (world.runs donor) world.runs in
       ( ( (omega, (small, _))
-        , ( ((small, closed), emptied, omega only far, before_kept, omega only (some, fits_in, short), exact.starts_a_page,
+        , ( ((small, closed), emptied, omega only far, before_kept, omega only (some, fits_in, short),
+            exact.starts_a_page,
               exact.ends_a_page)
           , ( ((small, closed), from_, kept, again, omega only (three, far), omega only three,
                 omega only (before_kept, fits_in, short))
             , _ ) ) )
-      , replay-fits {rules = old.rules} {slot = got.slot} {prompt = job.prompt} {salt = salt} {engine = engine} {job = job}
+      , replay-fits {rules = old.rules} {slot = got.slot} {prompt = job.prompt} {salt = salt} {engine = engine}
+          {job = job}
           is_job refl (ended got.slot) from_ kept first (past_at donor old).known told
           (after (first_orders way got.slot job.prompt own) start) (its.gets.2 3 omega)
           (admitted-salt {slot = got.slot} {salt = salt} (start_for way) world) (none-left way refl)
           (subst (Knows old.rules (past_at donor old).known) (sym runs)
             ((fits.slots donor lends.inside).used lends.used).knows)
-          (at-same got.slot (told_of ((after [ Order.Reset [ got.slot ], Order.Replay got.slot from_ kept ] start).places got.slot) told)
+          (at-same got.slot (told_of ((after
+              [ Order.Reset [ got.slot ], Order.Replay got.slot from_ kept ] start).places got.slot) told)
               (after [ Order.Reset [ got.slot ], Order.Replay got.slot from_ kept ] start).places
             ∙ ap (λ place. told_of place told) again) closed refl far before_kept some fits_in exact )
   first-fits (Some (Way.Share donor tokens first as_full)) is sound =
@@ -318,8 +331,10 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
         (ltb tokens job.prompt || ltb tokens 512)
   first-fits (Some (Way.Adopt donor tokens first as_full)) is sound =
       let allowed = sound (Way.Adopt donor tokens first as_full) refl in
-      let its : Granted (Start.Adopt donor tokens) job.end got.slot got.copies sub.last engine.memory = granted (Some (Way.Adopt donor tokens first as_full)) is in
-      subst (λ slot. Fits_first donor tokens first as_full is allowed slot) its.gets.0 (adopt donor tokens first as_full is allowed)
+      let its : Granted (Start.Adopt donor tokens) job.end got.slot got.copies sub.last engine.memory =
+          granted (Some (Way.Adopt donor tokens first as_full)) is in
+      subst (λ slot. Fits_first donor tokens first as_full is allowed slot) its.gets.0
+          (adopt donor tokens first as_full is allowed)
 
   waits-well : (way : Option Way) → ((one : Way) → way ≡ Some one → Sound old before job.prompt text salt limits one)
       → Waits_well got.slot engine (hold_for way job.id)
@@ -384,15 +399,18 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
         let now : Fits_slot old.rules slot (past_at slot old) engine (middle way) =
           fits-kept {rules = old.rules} {slot = slot} {past = past_at slot old} {before = before} {after = engine}
             {world = world} {world' = middle way} was
-            (beside-no-more {rules = old.rules} {slot = slot} {past = past_at slot old} {before = before} {after = engine}
+            (beside-no-more {rules = old.rules} {slot = slot} {past = past_at slot old} {before = before}
+                {after = engine}
               {world = world} was stays)
             (admitted-other {slot = got.slot} {salt = salt} {other = slot} start world differs)
             (λ is. opens ∙ was.closed (kept-before stays is)) (ended slot) in
         let left : Fits_slot old.rules slot (get_or begins.swept slot nobody) engine (swept_world way) =
           one-swept {rules = old.rules} {slots = old.slots} {now = begins.swept} {engine = engine} {new = one}
             {world = middle way} (numbers way) begins.sweeps slot below (not_new slot differs) now in
-        fits-kept {rules = old.rules} {slot = slot} {past = get_or begins.swept slot nobody} {before = engine} {after = engine}
-          {world = swept_world way} {world' = last} left (still {slot = slot} {engine = engine}) (here.same slot differs)
+        fits-kept {rules = old.rules} {slot = slot} {past = get_or begins.swept slot nobody} {before = engine}
+            {after = engine}
+          {world = swept_world way} {world' = last} left (still {slot = slot} {engine = engine})
+              (here.same slot differs)
           (λ is. here.opens slot differs ∙ left.closed is) left.ended
 
     size : length begins.swept ≡ engine.memory.count
@@ -406,7 +424,8 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
           (subst (λ slots. Fits_slot old.rules slot (get_or slots slot nobody) engine last) (sym begins.slots)
             (elim (same_or_not slot got.slot) [
               | inl same ↦
-                  subst (λ slot. Fits_slot old.rules slot (get_or (set begins.swept got.slot own) slot nobody) engine last)
+                  subst (λ slot. Fits_slot old.rules slot
+                      (get_or (set begins.swept got.slot own) slot nobody) engine last)
                     (sym same)
                     (subst (λ past. Fits_slot old.rules got.slot past engine last)
                       (sym (set-here begins.swept got.slot own nobody (omega only (size, inside)))) first_ones.1)

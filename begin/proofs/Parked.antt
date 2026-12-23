@@ -35,7 +35,8 @@ pub parked-by_pages-returns-clause-all : goal.parked-by_pages-returns-clause-all
 parked-by_pages-returns-clause-all it none offer offers = elim it.match-plan.branch [
   | inl way ↦ not-none (sym way.value-is ∙ none)
   | inr way ↦
-      let shared : min (min (common it.args.own.now it.args.asked.now) it.args.limit) it.args.held ≡ it.if-same-held.shared =
+      let shared : min (min (common it.args.own.now it.args.asked.now) it.args.limit)
+          it.args.held ≡ it.if-same-held.shared =
         grind only (it.common.ensures.value, it.same.is, it.if-same-limit.branch, it.if-same-held.branch) in
       let there = subst (λ n. Best (Near it.args.rules.now
           (case_of it.args.asked.now n it.args.held it.args.past.now.known)) (Some _)) shared offers.plan in
@@ -44,6 +45,7 @@ parked-by_pages-returns-clause-all it none offer offers = elim it.match-plan.bra
             same_class = it.args.past.now.known; }))) way.in-None.is it.plan.ensures.best in
       nothing (record { start = offer.saves; kept = offer.kept; first = offer.first })
         (subst (λ n. Near it.args.rules.now (record { prompt = n; shared = it.if-same-held.shared; held = it.args.held;
-            same_class = it.args.past.now.known; }) (record { start = offer.saves; kept = offer.kept; first = offer.first }))
+            same_class = it.args.past.now.known; })
+                (record { start = offer.saves; kept = offer.kept; first = offer.first }))
           (sym it.len.ensures.value) there.0)
 ]

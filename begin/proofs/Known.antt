@@ -51,8 +51,10 @@ like_full rules piece =
 
 pub full-if : (rules : Rules) (piece : Piece) → is_full rules piece ≡ true → Full rules piece
 full-if rules piece is = elim (which (ltb 1024 piece.rows)) [
-  | inl big ↦ inl (grind only big, four-same (sym (ap (λ test. cond test (like_full rules piece) piece.small_as_full) big) ∙ is))
-  | inr small ↦ inr (grind only small, sym (ap (λ test. cond test (like_full rules piece) piece.small_as_full) small) ∙ is)
+  | inl big ↦ inl (grind only big,
+      four-same (sym (ap (λ test. cond test (like_full rules piece) piece.small_as_full) big) ∙ is))
+  | inr small ↦ inr (grind only small,
+      sym (ap (λ test. cond test (like_full rules piece) piece.small_as_full) small) ∙ is)
 ]
 
 pub full-then : (rules : Rules) (piece : Piece) → Full rules piece → is_full rules piece ≡ true
@@ -85,7 +87,8 @@ known-is rules piece before after (other, more, gap) = elim (which (is_full rule
         ∙ elim (which (leb piece.from before)) [
           | inl near ↦ ap (λ test. cond test (max_of before (piece.start + piece.rows)) before) near
               ∙ sym (more full (grind only near) ∙ is-max before (piece.start + piece.rows))
-          | inr far ↦ ap (λ test. cond test (max_of before (piece.start + piece.rows)) before) far ∙ sym (gap full (grind only far))
+          | inr far ↦ ap (λ test. cond test (max_of before (piece.start + piece.rows)) before) far
+              ∙ sym (gap full (grind only far))
         ])
   | inr isnt ↦ other (λ full. absurd (cc only (full-then rules piece full, isnt)))
       ∙ sym (ap (λ test. cond test (cond (leb piece.from before) (max_of before (piece.start + piece.rows)) before)

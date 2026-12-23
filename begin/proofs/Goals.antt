@@ -27,7 +27,8 @@ number-returns it = elim it.if-slot-len.branch [
 
 pub is_true-returns : goal.is_true-returns-goal
 is_true-returns it = elim it.after-if-at-len.branch [
-  | inl way ↦ way.value-is ∙ sym way.if-all.is ∙ sym (is-item {all = it.args.all.now} {at = it.args.at} false way.element-all.is).1
+  | inl way ↦ way.value-is ∙ sym way.if-all.is
+      ∙ sym (is-item {all = it.args.all.now} {at = it.args.at} false way.element-all.is).1
   | inr way ↦ way.value-is ∙ elim way.not-then-at-len.branch [
       | inl way ↦ sym (beyond it.args.all.now it.args.at false (omega only (way.if-at-len.is, it.len.ensures.value)))
       | inr way ↦ sym way.if-all.is ∙ sym (is-item {all = it.args.all.now} {at = it.args.at} false way.element-all.is).1

@@ -81,7 +81,8 @@ some-parked slot (first ∷ rest) is = on (eqb first.slot slot) is (some-parked 
     on false is more = omega only (more is)
 
 mod _ {engine : Engine} {memory : Memory}
-    (sound : Sound memory.slots memory.parked memory.active memory.count memory.capacity) (same : memory ≡ engine.memory)
+    (sound : Sound memory.slots memory.parked memory.active memory.count memory.capacity)
+        (same : memory ≡ engine.memory)
     where
   pub active-inside : (at : ℕ) {one : Active} → get_elem? memory.active at ≡ Some one → one.slot < engine.memory.count
   active-inside at {one} found =

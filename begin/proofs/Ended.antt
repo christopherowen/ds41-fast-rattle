@@ -23,7 +23,8 @@ impl-Pasts-ended-returns-clause-right it before world world' fits goes closed =
     let engine = it.args.engine.now in
     let old = it.args.self.old in
     let gone = left_over old.slots engine None engine.memory.count in
-    let left = fits-left {pasts = old} {before = before} {after = engine} {world = world} {world' = world'} fits goes closed
+    let left = fits-left {pasts = old} {before = before} {after = engine} {world = world}
+        {world' = world'} fits goes closed
       (λ slot _ is. (it.sweep.ensures.ended slot (both {a = is_parked slot engine.memory.parked} is).0).1) in
     let numbers : (slot : ℕ) → slot < engine.memory.count → Numbered (past_at slot old).kept (world'.checks slot)
           = λ slot below. (left.slots slot below).number in
@@ -36,5 +37,6 @@ impl-Pasts-ended-returns-clause-right it before world world' fits goes closed =
 
 pub impl-Pasts-ended-returns-clause-clean : goal.impl-Pasts-ended-returns-clause-clean-goal
 impl-Pasts-ended-returns-clause-clean it =
-    clean-swept {slots = it.args.self.old.slots} {after = it.args.self.new} {engine = it.args.engine.now} it.requires.size
+    clean-swept {slots = it.args.self.old.slots} {after = it.args.self.new}
+        {engine = it.args.engine.now} it.requires.size
       it.sweep.ensures.sweeps
