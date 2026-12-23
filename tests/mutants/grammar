@@ -1,0 +1,188 @@
+            return if least <= count { Some(ended(stack)) } else { None };
+=>
+            return Some(ended(stack));
+----
+            if most <= count {
+                return None;
+            }
+=>
+            if most < count {
+                return None;
+            }
+----
+Stage::Minus => if byte == b'0' { Some(Stage::Zero) } else if digit
+=>
+Stage::Minus => if digit
+----
+Stage::Dot => if digit { Some(Stage::Fraction) } else { None }
+=>
+Stage::Dot => if digit { Some(Stage::Fraction) } else if e { Some(Stage::E) } else { None }
+----
+            Stage::Fraction => true,
+
+=>
+            Stage::Fraction => true,
+            Stage::Dot => true,
+
+----
+Some(object) => if object.from <= room { Some(Place::Object { which }) } else { None },
+=>
+Some(_) => Some(Place::Object { which }),
+----
+        return if all_there(&object.names, used) { Some(ended(stack)) } else { None };
+    }
+    if byte == b',' &&
+=>
+        return Some(ended(stack));
+    }
+    if byte == b',' &&
+----
+    if byte == b',' && more_names(nodes, object, used, room_in(&stack)) {
+=>
+    if byte == b',' {
+----
+        return if list.least <= count { Some(ended(stack)) } else { None };
+=>
+        return if list.least < count { Some(ended(stack)) } else { None };
+----
+Open::List { which, count: next_count(list.least, list.most, count) }
+=>
+Open::List { which, count }
+----
+        return if is_space(byte) { Some(ended(stack)) } else { None };
+=>
+        return None;
+----
+Place::Name { which, used, like, at: at + 1 }
+=>
+Place::Name { which, used, like, at }
+----
+                    if used.has(name) || !fits(nodes, value, room_in(&stack)) {
+=>
+                    if !fits(nodes, value, room_in(&stack)) {
+----
+Place::Colon { which, used: used.with(name), value }
+=>
+Place::Colon { which, used, value }
+----
+    if !below(list.most, 0) || !fits(nodes, list.items, room_in(&stack)) {
+=>
+    if !below(list.most, 0) {
+----
+        if !state.stack.is_empty() {
+            return false;
+        }
+
+=>
+
+----
+                    Numbers::These(words) => is_whole(words, *like, *at),
+=>
+                    Numbers::These(_) => true,
+----
+    } else if byte == 237 {
+        Some(Lead { left: 2, low: 128, high: 159 })
+
+=>
+    } else if byte == 237 {
+        Some(Lead { left: 2, low: 128, high: 191 })
+
+----
+                if left == 3 && value / 4 == 55 {
+                    return None;
+                }
+
+=>
+
+----
+            if value / 1024 != 55 {
+                return None;
+            }
+
+=>
+
+----
+65_536 + high % 1024 * 1024 + value % 1024
+=>
+high % 1024 * 1024 + value % 1024
+----
+goes_on(&names[i].written, like, at, byte) && !used.has(i) && fits(nodes, names[i].value, room)
+=>
+goes_on(&names[i].written, like, at, byte) && !used.has(i)
+----
+        if names[i].required && !used.has(i) {
+=>
+        if names[i].required && used.has(i) {
+----
+    which < nodes.len() && nodes[which].from <= room
+=>
+    which < nodes.len() && nodes[which].from < room
+----
+(self.high >> (name - 64) as u32) & 1 == 1
+=>
+(self.low >> (name - 64) as u32) & 1 == 1
+----
+return if minus || !front.is_empty() { None }
+=>
+return if !front.is_empty() { None }
+----
+return if fractions && !front.is_empty() {
+=>
+return if !front.is_empty() {
+----
+if byte < b'0' || b'9' < byte || zero_alone(front.as_slice()) {
+=>
+if byte < b'0' || b'9' < byte {
+----
+let used = if self.minus { 1 } else { 0 } + count
+=>
+let used = if self.minus { 0 } else { 0 } + count
+----
+if at - digits.len() < free { None } else { Some(b'0') }
+=>
+if at - digits.len() < free { None } else { Some(b'9') }
+----
+            return edge[at] < digit;
+=>
+            return edge[at] <= digit + 1;
+----
+return most - least > 1 || rises(
+=>
+return most - least > 2 || rises(
+----
+return digit != most || falls(
+=>
+return falls(
+----
+    while more <= left {
+=>
+    while more < left {
+----
+if part.is_empty() && left == 0 {
+=>
+if part.is_empty() && left == 1 {
+----
+return in_span(span, 47, digits, room_after(fractions, left));
+=>
+return in_span(span, 48, digits, room_after(fractions, left));
+----
+while digit <= b'9' {
+=>
+while digit < b'9' {
+----
+it.is_number() && it.room().is_some()
+            && in_span(
+=>
+it.is_number() && in_span(
+----
+None => if is_whole { after_number(nodes, stack, byte) } else { None },
+    }
+}
+
+/// In one of the texts
+=>
+None => if is_whole || byte == b',' { after_number(nodes, stack, byte) } else { None },
+    }
+}
+
+/// In one of the texts
