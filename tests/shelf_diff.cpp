@@ -4,6 +4,7 @@
 //   bazel build //tests/shelf_run
 //   g++ -std=c++17 -O2 -pthread -I<ds41-fast>/include tests/shelf_diff.cpp -o shelf_diff
 //   ./shelf_diff 200 1 bazel-bin/tests/shelf_run/shelf_run
+//   KEEP=<folder> ./shelf_diff ...     # leaves our last file there, for scripts/nvme_kv_ctl.py
 //
 // The first half of the rounds makes the same calls to both. Then both do all that is left to do, and the C++'s file
 // has to be the same as ours, byte by byte. Ours is only in memory here. Sometimes both start again, also with a
@@ -545,6 +546,16 @@ static void both(Round& r, uint64_t seed, const std::string& dir) {
         while (r.step(0)) {}
         compare(r, t, "after a start");
         known = t.store->uids();
+    }
+    if (const char* keep = std::getenv("KEEP")) {
+        const std::string path = kv::Store::file_path(keep, 0);
+        std::FILE* f = std::fopen(path.c_str(), "wb");
+        if (!f || std::fwrite(r.disk.now.data(), 1, r.disk.now.size(), f) != r.disk.now.size() || std::fclose(f)) {
+            fail("write " + path);
+        }
+        uint64_t bytes = 0;
+        for (uint64_t uid : known) bytes += r.payload[uid];
+        std::printf("%s has %zu records with %llu bytes\n", path.c_str(), known.size(), (unsigned long long)bytes);
     }
     t.close();
     std::free(t.staging);
