@@ -7,6 +7,7 @@ mod ahead;
 #[allow(dead_code)]
 #[path = "../../ring/src/arrive.rs"]
 mod arrive;
+mod bringup;
 // Its macros name some values that only the kernels with several buffers use.
 #[allow(unused_variables, unused_mut, unused_assignments)]
 mod dense;

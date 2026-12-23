@@ -642,6 +642,30 @@ def _(rng, first, all):
     return b, Call('publish_draft<0>', 2, 1, ['proposals', first, all, 'told', 2 ** 40 + 7]), Call('tell_drafted', 2, 1, [Slice('proposals', all), first, Slice('told', 1), 2 ** 40 + 7])
 
 
+# ---------------------------------------------------------------- bringup.rs
+@test('balance_logits', module='engine')
+def _(rng, m=3):
+    return dict(logits=rng.normal(0, 3, (m, 16)).astype(np.float32), out=junk(rng, (m, 16), np.float32)), Call('ds41_mhc_sinkhorn20_kernel', m, 16, ['logits', 'out', m]), Call('balance_logits', m, 16, [Slice('logits'), Slice('out')])
+
+
+@test('choose_six', module='engine', cases=[dict(), dict(ties=True), dict(none=True)])
+def _(rng, ties=False, none=False, m=4):
+    scores = rng.uniform(0, 2, (m, 384)).astype(np.float32); bias = rng.normal(0, 0.2, 384).astype(np.float32)
+    if ties: scores, bias = np.round(scores * 4) / 4, np.round(bias * 4) / 4
+    if none: scores[0] = 0; scores[1] = np.nan; scores[2, 5:] = -np.inf
+    b = dict(scores=scores, bias=bias, ids=junk(rng, (m, 6), np.int32), weights=junk(rng, (m, 6), np.float32))
+    return b, Call('ds41_canonical_router_topk6_kernel', m, 32, ['scores', 'bias', 'ids', 'weights', m]), Call('choose_six', m, 32, [Slice(n) for n in ('scores', 'bias', 'ids', 'weights')])
+
+
+@test('list_pairs', module='engine', cases=[dict(used=5), dict(used=8), dict(used=20, loaded=0), dict(used=-3), dict(used=7, strange=True)])
+def _(rng, used, loaded=8, strange=False, m=8):
+    ids = np.sort(np.stack([rng.choice(24, 6, replace=False) * 16 for _ in range(m)]), 1).astype(np.int32)
+    if strange: ids[2, 1], ids[3, 4] = -1, 384
+    b = dict(ids=ids, weights=rng.uniform(0, 1, (m, 6)).astype(np.float32), used=i32(used), active=junk(rng, 6 * m, np.int32), starts=junk(rng, 6 * m + 1, np.int32), rows=junk(rng, 6 * m, np.int32), listed=junk(rng, 6 * m, np.float32), places=junk(rng, 6 * m, np.int32))
+    return b, Call('ds41_device_pack_routed_pairs_devm_kernel', 1, 1, ['ids', 'weights', m, 'used', 6, 6 * m, loaded, 'active', 'starts', 'rows', 'listed', 'places']), \
+        Call('list_pairs', 1, 1, [Slice('ids'), Slice('weights'), Slice('used'), loaded] + [Slice(n, 6 * m + (n == 'starts')) for n in ('active', 'starts', 'rows', 'listed', 'places')])
+
+
 # ---------------------------------------------------------------- shared.rs
 def shared_inputs(rng, m, inner, k, none=False):
     """Rows in e4m3 and bf16, the weights of the shared expert's two layers and of the router, and what they give."""
