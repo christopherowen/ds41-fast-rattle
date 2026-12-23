@@ -1,15 +1,15 @@
 -- When a text may end.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.grammar.crate.proofs.Characters use FineChar, Inside
-from Rattle.grammar.crate.proofs.Fine use Fine, FinePlace
-from Rattle.grammar.crate.proofs.Reading use needs-more
-from Rattle.grammar.crate.proofs.Running use can-end, fine-after, follows, no-more
-from Rattle.grammar.crate.proofs.Scalars use also, turned, word-goes-on
-from Rattle.grammar.crate.proofs.States use
+from Rattle.grammar.specs.Lemmas.Characters use FineChar, Inside
+from Rattle.grammar.specs.Lemmas.Fine use Fine, FinePlace
+from Rattle.grammar.specs.Lemmas.Reading use needs-more
+from Rattle.grammar.specs.Lemmas.Running use can-end, fine-after, follows, no-more
+from Rattle.grammar.specs.Lemmas.Scalars use also, turned, word-goes-on
+from Rattle.grammar.specs.Lemmas.States use
     After, AfterLetters, AnyLetters, AnyNameRests, At, AtStage, Held, Means, MeansOf, More, MoreValues, NameRests, Rests, WithOthers, letters_of,
     takes_spaces, typed_like
-from Rattle.grammar.crate.proofs.Words use has-word, not-whole, rests-end
+from Rattle.grammar.specs.Lemmas.Words use has-word, not-whole, rests-end
 from Rattle.grammar.specs use
     Accepts, AfterNumber, Begun, Completes, Reads, is_state, run_from, start, step, Begins, Byte, End, Gap, GoodGrammar, GoodNodes, GoodNumbers, GoodTexts, InList, InObject, Lang, Letters, MayFraction, Member, Members, Named,
     NumberOf, OneOf, Pair, Plain, Signed, TextOf, Value, Values, all_of_number, below, complete, has_word, is_whole, look, may_end, run, skip,

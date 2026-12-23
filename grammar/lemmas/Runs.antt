@@ -1,0 +1,44 @@
+-- What a state says of more than one byte.
+
+from Prim.Native.Nat use ℕ
+from Rattle.grammar.specs.Good use GoodGrammar
+from Rattle.grammar.specs.Lemmas.Ending use complete-is
+from Rattle.grammar.specs.Lemmas.Running use can-end, no-more
+from Rattle.grammar.specs.Meaning use Accepts
+from Rattle.grammar.specs.Run use Begun, is_state, run, run_from
+from Rattle.grammar.specs.Step use complete, start, step
+from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
+from std.Bool use true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Reading goes on from the state after the text so far.
+pub goes-on : (g : Grammar) (text : List ℕ) (state : State) (word : List ℕ) → run g text ≡ some state
+    → run g (text ++ word) ≡ run_from g (some state) word
+goes-on g text state word is = go (some (start g)) text is
+  where
+    go : (it : Option State) (text : List ℕ) → run_from g it text ≡ some state → run_from g it (text ++ word) ≡ run_from g (some state) word
+    go it [] same = ap (λ it. run_from g it word) same
+    go none (_ ∷ _) never = absurd (grind only never)
+    go (some it) (c ∷ text) same = go (step g it c) text same
+
+-- There is a state exactly if some accepted text begins like that.
+pub state-begins : (g : Grammar) → GoodGrammar g → (text : List ℕ) → (is_state (run g text) ≡ true) ↔ Begun g text
+state-begins g good text = go (run g text) refl
+  where
+    go : (it : Option State) → it ≡ run g text → (is_state it ≡ true) ↔ Begun g text
+    go none is = (λ never. absurd (grind_qf only never), λ (rest, it). absurd (no-more g good text (sym is) rest it))
+    go (some state) is = (λ _. can-end g good text state (sym is), λ _. refl)
+
+-- After a text that has a state, more bytes can be read exactly if some accepted text goes on like that.
+pub reads-word : (g : Grammar) → GoodGrammar g → (text : List ℕ) (state : State) → run g text ≡ some state → (word : List ℕ)
+    → (is_state (run_from g (some state) word) ≡ true) ↔ Begun g (text ++ word)
+reads-word g good text state is word =
+    subst (λ it. (is_state it ≡ true) ↔ Begun g (text ++ word)) (goes-on g text state word is) (state-begins g good (text ++ word))
+
+-- The text may end exactly if it is accepted.
+pub may-end : (g : Grammar) → GoodGrammar g → (text : List ℕ) (state : State) → run g text ≡ some state
+    → (complete g state ≡ true) ↔ Accepts g text
+may-end = complete-is

@@ -3,22 +3,6 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from std.List use append-nil, append_assoc
 
-pub mod Characters
 pub mod Goals
-pub mod Search
-pub mod Through
-pub mod States
-pub mod Empty
-pub mod Related
-pub mod Words
-pub mod Scalars
-pub mod Opening
-pub mod Naming
-pub mod Fine
-pub mod Staying
-pub mod Living
-pub mod Running
-pub mod Ending
-pub mod Reading
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)

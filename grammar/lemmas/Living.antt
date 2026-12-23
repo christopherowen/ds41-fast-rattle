@@ -1,16 +1,16 @@
 -- Every state that is right has a text that ends it.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.grammar.crate.proofs.Characters use Ends, FineChar, ends
-from Rattle.grammar.crate.proofs.Empty use has-with, keeps-has, with-has
-from Rattle.grammar.crate.proofs.Fine use Fine, FineObject, FineOuter, FinePlace, NameLeft, OneLeft
-from Rattle.grammar.crate.proofs.Naming use FineLike
-from Rattle.grammar.crate.proofs.Opening use some-word
-from Rattle.grammar.crate.proofs.Search use found, nowhere
-from Rattle.grammar.crate.proofs.States use
+from Rattle.grammar.specs.Lemmas.Characters use Ends, FineChar, ends
+from Rattle.grammar.specs.Lemmas.Empty use has-with, keeps-has, with-has
+from Rattle.grammar.specs.Lemmas.Fine use Fine, FineObject, FineOuter, FinePlace, NameLeft, OneLeft
+from Rattle.grammar.specs.Lemmas.Naming use FineLike
+from Rattle.grammar.specs.Lemmas.Opening use some-word
+from Rattle.grammar.specs.Lemmas.Search use found, nowhere
+from Rattle.grammar.specs.Lemmas.States use
     After, AfterLetters, AnyLetters, AnyNameRests, At, NameRests, WithOthers, typed_like, AtStage, Held, Means, MeansOf, More, MoreValues, Rest, Rests, letters_of, takes_spaces
-from Rattle.grammar.crate.proofs.Through use letters, mapped-of
-from Rattle.grammar.crate.proofs.Words use is-some
+from Rattle.grammar.specs.Lemmas.Through use letters, mapped-of
+from Rattle.grammar.specs.Lemmas.Words use is-some
 from Rattle.grammar.specs use
     AfterNumber, AtMost, Begins, Byte, Character, Digits, Digits1, End, Gap, GoodList, GoodNames, GoodNodes, GoodNumbers, GoodObject,
     GoodOthers, GoodTexts, InList, InObject, Lang, Letters, ListOf, MayFraction, MayPower, Member, Members, Named, NumberOf, ObjectOf, OneOf, Pair,

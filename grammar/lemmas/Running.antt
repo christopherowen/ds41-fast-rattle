@@ -1,11 +1,11 @@
 -- What the state after a text says of it.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.grammar.crate.proofs.Fine use Fine, FinePlace, steps
-from Rattle.grammar.crate.proofs.Living use state-ends
-from Rattle.grammar.crate.proofs.Reading use needs-more
-from Rattle.grammar.crate.proofs.States use After, At, AtStage, Goes, Held, Means, MeansOf
-from Rattle.grammar.crate.proofs.Staying use FineNext, step-stays
+from Rattle.grammar.specs.Lemmas.Fine use Fine, FinePlace, steps
+from Rattle.grammar.specs.Lemmas.Living use state-ends
+from Rattle.grammar.specs.Lemmas.Reading use needs-more
+from Rattle.grammar.specs.Lemmas.States use After, At, AtStage, Goes, Held, Means, MeansOf
+from Rattle.grammar.specs.Lemmas.Staying use FineNext, step-stays
 from Rattle.grammar.specs use Accepts, End, GoodGrammar, GoodNodes, Lang, complete, is_whole, may_end, run, run_from, start, step
 from Rattle.grammar.types use
     chars-Char as Char, node-Grammar as Grammar, node-Node as Node, state-Open as Open, state-Place as Place, state-State as State

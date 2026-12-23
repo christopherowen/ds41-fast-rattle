@@ -1,12 +1,12 @@
 -- A byte inside of a word, a text or a number is read as `At` says.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.grammar.crate.proofs.Characters use FineChar, FromHere, Inside, reads
-from Rattle.grammar.crate.proofs.Reading use after-number-means, ended-means, not-a-space
-from Rattle.grammar.crate.proofs.States use
+from Rattle.grammar.specs.Lemmas.Characters use FineChar, FromHere, Inside, reads
+from Rattle.grammar.specs.Lemmas.Reading use after-number-means, ended-means, not-a-space
+from Rattle.grammar.specs.Lemmas.States use
     After, AfterLetters, At, AtStage, Goes, Held, Means, MeansOf, More, MoreValues, Rests, RestsLike, letters_of
-from Rattle.grammar.crate.proofs.Through use character, later-of, letters, swapped-of
-from Rattle.grammar.crate.proofs.Words use found-word, has-word, no-word, not-whole, rests-byte, take-all, whole-word
+from Rattle.grammar.specs.Lemmas.Through use character, later-of, letters, swapped-of
+from Rattle.grammar.specs.Lemmas.Words use found-word, has-word, no-word, not-whole, rests-byte, take-all, whole-word
 from Rattle.grammar.specs use
     AfterNumber, Apart, AtMost, Begins, Byte, Character, Digits, Digits1, End, Gap, GoodNodes, GoodTexts, InList, InObject, Lang, Letters, MayFraction,
     MayPower, Power, Signed, Whole, after_number, all_of_number, at, below, bytes_of, ended, find_word, found_number, has_word, in_stage, in_text, in_text_of, is_digit,
@@ -142,7 +142,7 @@ mod _ (nodes : List Node) where
 
   in-text : (stack : List Open) (least : ℕ) (most : Option ℕ) (count : ℕ) (read : Option Read) (rest : List ℕ)
       → Goes nodes (in_text stack least most count read) rest
-        ↔ Rattle.grammar.crate.proofs.Characters.Goes skip read tt (λ _. AfterLetters least most count (Held nodes (reverse stack))) rest
+        ↔ Rattle.grammar.specs.Lemmas.Characters.Goes skip read tt (λ _. AfterLetters least most count (Held nodes (reverse stack))) rest
   in-text stack least most count none rest = (λ it. it, λ it. it)
   in-text stack least most count (some read) rest = (λ it. it, λ it. it)
 

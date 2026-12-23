@@ -7,6 +7,7 @@ pub mod Step
 pub mod Meaning
 pub mod Good
 pub mod Run
+pub mod Lemmas
 pub from Texts use *
 pub from Chars use *
 pub from Names use *

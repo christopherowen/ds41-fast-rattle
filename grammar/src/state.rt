@@ -114,3 +114,15 @@ impl Used {
         }
     }
 }
+
+impl State {
+    #[total]
+    #[inline]
+    pub fn copy(&self) -> State
+        ensures { result ≡ self.now }
+    {
+        let mut stack = Vec::new();
+        stack.extend_from_copies(self.stack.as_slice());
+        State { stack, place: self.place, gap: self.gap }
+    }
+}

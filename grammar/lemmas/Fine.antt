@@ -1,15 +1,15 @@
 -- What is right in every state that a text can lead to.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.grammar.crate.proofs.Characters use FineChar
-from Rattle.grammar.crate.proofs.Related use Unknown
-from Rattle.grammar.crate.proofs.Naming use FineLike
-from Rattle.grammar.crate.proofs.Naming use any-name-means, name-means
-from Rattle.grammar.crate.proofs.Opening use list-means, value-means
-from Rattle.grammar.crate.proofs.Reading use
+from Rattle.grammar.specs.Lemmas.Characters use FineChar
+from Rattle.grammar.specs.Lemmas.Related use Unknown
+from Rattle.grammar.specs.Lemmas.Naming use FineLike
+from Rattle.grammar.specs.Lemmas.Naming use any-name-means, name-means
+from Rattle.grammar.specs.Lemmas.Opening use list-means, value-means
+from Rattle.grammar.specs.Lemmas.Reading use
     after-means, colon-means, next-means, object-means
-from Rattle.grammar.crate.proofs.Scalars use also, number-means, number-of-means, text-means, text-of-means, word-means
-from Rattle.grammar.crate.proofs.States use AnyNameRests, Goes, Held, Means, MeansOf, More, WithOthers
+from Rattle.grammar.specs.Lemmas.Scalars use also, number-means, number-of-means, text-means, text-of-means, word-means
+from Rattle.grammar.specs.Lemmas.States use AnyNameRests, Goes, Held, Means, MeansOf, More, WithOthers
 from Rattle.grammar.specs use AtMost, GoodNames, GoodNodes, GoodNumbers, GoodObject, GoodTexts, any_left, from_of, has, look, names_from, step, step_at, word_length
 from Rattle.grammar.types use
     chars-Char as Char, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object,

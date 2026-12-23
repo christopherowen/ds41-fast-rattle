@@ -2,8 +2,8 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌, bit_or, bit_and, ◌/◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
-from Rattle.grammar.crate.proofs.Search use nowhere
-from Rattle.grammar.crate.proofs.Through use Through, begins, both, byte, gap, letters, value
+from Rattle.grammar.specs.Lemmas.Search use nowhere
+from Rattle.grammar.specs.Lemmas.Through use Through, begins, both, byte, gap, letters, value
 from Rattle.grammar.specs use
     AfterNumber, Begins, Byte, Gap, GoodList, GoodNodes, GoodObject, InList, InObject, Lang, Letters, ListOf, Member, Members, Named, NumberOf, ObjectOf, Pair,
     Plain, TextOf, Value, Values, Word, all_there, any_left, below, better, bit, first_of, from_of, has, has_number, has_text, is_left,

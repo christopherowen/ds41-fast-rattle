@@ -1,13 +1,13 @@
 -- A step leads from a state that is right to another one.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.grammar.crate.proofs.Characters use FineChar, FineRead, stays
-from Rattle.grammar.crate.proofs.Fine use Fine, FineList, FineObject, FineOuter, FinePlace, NameLeft
-from Rattle.grammar.crate.proofs.Naming use FineLike, grow-all
-from Rattle.grammar.crate.proofs.Opening use some-word
-from Rattle.grammar.crate.proofs.Reading use last-of, last-one, not-zero, popped, pushed, room-is
-from Rattle.grammar.crate.proofs.Search use found, nowhere
-from Rattle.grammar.crate.proofs.Words use found-word, goes-on-is, is-none, is-some, take-length, take-more
+from Rattle.grammar.specs.Lemmas.Characters use FineChar, FineRead, stays
+from Rattle.grammar.specs.Lemmas.Fine use Fine, FineList, FineObject, FineOuter, FinePlace, NameLeft
+from Rattle.grammar.specs.Lemmas.Naming use FineLike, grow-all
+from Rattle.grammar.specs.Lemmas.Opening use some-word
+from Rattle.grammar.specs.Lemmas.Reading use last-of, last-one, not-zero, popped, pushed, room-is
+from Rattle.grammar.specs.Lemmas.Search use found, nowhere
+from Rattle.grammar.specs.Lemmas.Words use found-word, goes-on-is, is-none, is-some, take-length, take-more
 from Rattle.grammar.specs use
     AtMost, GoodList, GoodNames, GoodNodes, GoodNumbers, GoodObject, GoodTexts, after_item, after_name, after_number, after_open, any_left, at,
     at_place, below, closes, ended, find_left, find_word, first_of, from_of, goes_on, has, in_number, in_number_of, in_text_of, is_left, is_space, is_some, look, names_from,

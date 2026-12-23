@@ -1,8 +1,8 @@
 -- Going on in one of a list of words.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.grammar.crate.proofs.Search use found, nowhere
-from Rattle.grammar.crate.proofs.States use Rests, RestsLike
+from Rattle.grammar.specs.Lemmas.Search use found, nowhere
+from Rattle.grammar.specs.Lemmas.States use Rests, RestsLike
 from Rattle.grammar.specs use Apart, Begins, Lang, find_word, first_of, goes_on, has_word, is_some, same_bytes
 from native.Bool use eqb, ltb
 from native.List use get_elem?, length, length-append, length-take, take

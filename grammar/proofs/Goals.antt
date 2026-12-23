@@ -2,8 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.grammar.crate.needs {𝓁} as goal
-from Rattle.grammar.crate.proofs.Ending use completes-right, reads-right, something
-from Rattle.grammar.crate.proofs.Search use
+from Rattle.grammar.specs.Lemmas.Ending use completes-right, reads-right, something
+from Rattle.grammar.specs.Lemmas.Search use
     all-same, all-the-same, at-node, first-here, first-later, no-node, one-bit, other-byte, other-length, same-so-far, still-same, too-short, left-inside, whole-inside, word-inside
 from Rattle.grammar.specs use Completes, Reads, goes_on, is_left, is_missing, room_in, same_bytes
 from Rattle.grammar.types use node-Name as Name

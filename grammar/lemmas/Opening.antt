@@ -1,15 +1,15 @@
 -- The first byte of a value is read as `Value` says.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.grammar.crate.proofs.Empty use no-list-of, no-object-of
-from Rattle.grammar.crate.proofs.Empty use empty
-from Rattle.grammar.crate.proofs.Reading use
+from Rattle.grammar.specs.Lemmas.Empty use no-list-of, no-object-of
+from Rattle.grammar.specs.Lemmas.Empty use empty
+from Rattle.grammar.specs.Lemmas.Reading use
     NoSpace, closes-means, counted, ended-means, not-a-space, pushed, room-is, room-less, with-spaces
-from Rattle.grammar.crate.proofs.Scalars use also, turned, without
-from Rattle.grammar.crate.proofs.States use
+from Rattle.grammar.specs.Lemmas.Scalars use also, turned, without
+from Rattle.grammar.specs.Lemmas.States use
     After, AfterLetters, At, AtStage, Goes, Held, Means, MeansOf, More, MoreValues, Rests, RestsLike, letters_of
-from Rattle.grammar.crate.proofs.Through use both, gap, later, later-of, member, swapped, value
-from Rattle.grammar.crate.proofs.Words use first-byte, found-word, no-word, rests-byte
+from Rattle.grammar.specs.Lemmas.Through use both, gap, later, later-of, member, swapped, value
+from Rattle.grammar.specs.Lemmas.Words use first-byte, found-word, no-word, rests-byte
 from Rattle.grammar.specs use
     AfterNumber, AtMost, Begins, Byte, Gap, GoodList, GoodNodes, GoodNumbers, GoodObject, GoodTexts, ended, InList, InObject, Lang, ListOf, Member, Members, NumberOf, ObjectOf, OneOf, Plain,
     Signed, TextOf, Value, Values, Word as WordOf, all_of_number, at, at_place, below, find_word, from_of, in_number_of, is_digit, look,

@@ -2,11 +2,11 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end
-from Rattle.grammar.crate.proofs.Empty use empty, member-inside
-from Rattle.grammar.crate.proofs.Related use Unknown, unknown-inside, unknown-letters
-from Rattle.grammar.crate.proofs.Search use found, nowhere
-from Rattle.grammar.crate.proofs.States use After, AnyNameRests, At, WithOthers, Goes, Held, Means, MeansOf, More, MoreValues, Rest, takes_spaces
-from Rattle.grammar.crate.proofs.Through use
+from Rattle.grammar.specs.Lemmas.Empty use empty, member-inside
+from Rattle.grammar.specs.Lemmas.Related use Unknown, unknown-inside, unknown-letters
+from Rattle.grammar.specs.Lemmas.Search use found, nowhere
+from Rattle.grammar.specs.Lemmas.States use After, AnyNameRests, At, WithOthers, Goes, Held, Means, MeansOf, More, MoreValues, Rest, takes_spaces
+from Rattle.grammar.specs.Lemmas.Through use
     Through, ThroughOf, both, byte, gap, later, later-of, mapped, mapped-of, member, members, named, pair-of, swapped, swapped-of, then-of,
     value, values
 from Rattle.grammar.specs use

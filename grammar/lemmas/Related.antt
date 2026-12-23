@@ -3,8 +3,8 @@
 -- If two ways are related at the start, and stay related with each byte, then they are at the end.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-from Rattle.grammar.crate.proofs.Characters use Inside
-from Rattle.grammar.crate.proofs.Through use hex, mapped-of
+from Rattle.grammar.specs.Lemmas.Characters use Inside
+from Rattle.grammar.specs.Lemmas.Through use hex, mapped-of
 from Rattle.grammar.specs use
     Byte, Character, Escape, Hex, Lang, Letters, Meant, Named, Pair, Raw, RawFrom, SecondHalf, Unit16, add_all, escaped,
     first_byte, is_high, is_low, joined, skip, utf8

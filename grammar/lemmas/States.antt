@@ -1,8 +1,8 @@
 -- What may still come after a state.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.grammar.crate.proofs.Characters use FromHere, Inside
-from Rattle.grammar.crate.proofs.Through use
+from Rattle.grammar.specs.Lemmas.Characters use FromHere, Inside
+from Rattle.grammar.specs.Lemmas.Through use
     Through, ThroughOf, both, byte, gap, later, later-of, mapped, mapped-of, member, members, named, pair-of, then-of, value, values
 from Rattle.grammar.specs use
     AfterNumber, AtMost, Begins, Byte, Digits, Digits1, End, Gap, InList, InObject, Lang, Letters, ListOf, MayFraction, MayPower,
