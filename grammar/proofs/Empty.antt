@@ -1,0 +1,235 @@
+-- Without enough room for a value no text is right.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌, bit_or, bit_and, ◌/◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.grammar.crate.proofs.Search use nowhere
+from Rattle.grammar.crate.proofs.Through use Through, begins, both, byte, gap, letters, value
+from Rattle.grammar.specs use
+    AfterNumber, Begins, Byte, Gap, GoodList, GoodNodes, GoodObject, InList, InObject, Lang, Letters, ListOf, Member, Members, Named, NumberOf, ObjectOf, Pair,
+    Plain, TextOf, Value, Values, Word, all_there, any_left, below, better, bit, first_of, from_of, has, has_number, has_text, is_left,
+    is_missing, is_plain, is_some, list_from, look, names_from, node_from, object_from, unused, with, worse
+from Rattle.grammar.types use
+    node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts,
+    state-Used as Used
+from RattleGenerated.Prelude use leb
+from native.Bits use bit_and-one, test_bit, test_bit-div-two-pow, test_bit-bit_or, test_bit-two-pow, zero-test_bit
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Which names are there
+
+bit-is : (word i : ℕ) → bit word i ≡ test_bit word i
+bit-is word i =
+    let same : i + 0 ≡ i = omega in
+    let moved : test_bit (word / 2 ^ i) 0 ≡ test_bit word i = test_bit-div-two-pow i word 0 ∙ ap (test_bit word) same in
+    rw (bit_and-one (word / 2 ^ i), moved) (go (test_bit word i))
+  where
+    go : (it : Bool) → eqb (cond it 1 0) 1 ≡ it
+    go true = refl
+    go false = refl
+
+has-is : (used : Used) (i : ℕ)
+    → has used i ≡ cond (ltb i 64) (test_bit used.low i) (cond (ltb i 128) (test_bit used.high (i - 64)) false)
+has-is used i = rw (bit-is used.low i, bit-is used.high (i - 64)) refl
+
+one-more : (word i j : ℕ) → test_bit (bit_or word (2 ^ j)) i ≡ (test_bit word i || eqb i j)
+one-more word i j = test_bit-bit_or word (2 ^ j) i ∙ ap (λ it. test_bit word i || it) (test_bit-two-pow j i)
+
+pub has-with : (used : Used) (i j : ℕ) → ¬ (i ≡ j) → has (with used j) i ≡ has used i
+has-with used i j differs =
+    grind_qf (has-is used i, has-is (with used j) i, one-more used.low i j, one-more used.high (i - 64) (j - 64))
+
+pub with-has : (used : Used) (i : ℕ) → i < 128 → has (with used i) i ≡ true
+with-has used i small =
+    grind_qf (has-is (with used i) i, one-more used.low i i, one-more used.high (i - 64) (i - 64))
+
+pub keeps-has : (used : Used) (i j : ℕ) → has used i ≡ true → has (with used j) i ≡ true
+keeps-has used i j is =
+    grind_qf (has-is used i, has-is (with used j) i, one-more used.low i j, one-more used.high (i - 64) (j - 64))
+
+pub unused-has : (i : ℕ) → has unused i ≡ false
+unused-has i = rw (has-is unused i, zero-test_bit i, zero-test_bit (i - 64)) (go (ltb i 64) (ltb i 128))
+  where
+    go : (a b : Bool) → cond a false (cond b false false) ≡ false
+    go true _ = refl
+    go false true = refl
+    go false false = refl
+
+-- ## Names that have to be there
+
+pub all-there-has : (names : List Name) (used : Used) → all_there names used ≡ true → (i : ℕ) (name : Name)
+    → get_elem? names i ≡ some name → name.required ≡ true → has used i ≡ true
+all-there-has names used all i name is required = go (first_of (is_missing used) 0 names) refl all
+  where
+    go : (found : Option ℕ) → found ≡ first_of (is_missing used) 0 names → not (is_some found) ≡ true → has used i ≡ true
+    go none is-none _ = grind_qf only (nowhere (is_missing used) names (sym is-none) i name is, required)
+    go (some _) _ never = absurd (grind_qf only never)
+
+pub worst-name : (nodes : List Node) (names : List Name) (room : ℕ) → ¬ (names_from nodes names ≤ room)
+    → (i : ℕ) × (name : Name) × (get_elem? names i ≡ some name) × (name.required ≡ true) × ¬ (from_of nodes name.value ≤ room)
+worst-name nodes [] room never = absurd (never omega)
+worst-name nodes (name ∷ names) room over = go (λ is. worst-name nodes names room is) (leb (names_from nodes names) room) refl name.required refl
+  where
+    Worst : List Name → Type 0
+    Worst list = (i : ℕ) × (it : Name) × (get_elem? list i ≡ some it) × (it.required ≡ true) × ¬ (from_of nodes it.value ≤ room)
+
+    go : (¬ (names_from nodes names ≤ room) → Worst names) → (rest : Bool) → rest ≡ leb (names_from nodes names) room → (required : Bool)
+        → required ≡ name.required → Worst (name ∷ names)
+    go next false is _ _ = let (i, it, there, needed, far) = next (λ fits. grind_qf only (is, fits)) in (suc i, it, there, needed, far)
+    go _ true is true needed = (0, name, refl, sym needed, λ fits. over (grind_qf only (is, needed, fits)))
+    go _ true is false needed = absurd (over (grind_qf only (is, needed)))
+
+-- ## What a name with a value has inside
+
+mod _ (V : ℕ → Lang → Lang) (value : (which : ℕ) → Through (V which)) where
+  pair-inside : (which : ℕ) (K : Lang) (text : List ℕ) → Pair V which K text → (rest : List ℕ) × V which (Gap 8 K) rest
+  pair-inside which K text it =
+      let (rest, k, _) =
+          both (Gap 8) (λ K. Byte 58 (Gap 8 K)) (gap 8) (both (Byte 58) (Gap 8) (byte 58) (gap 8)) (V which (Gap 8 K)) text it in
+      (rest, k)
+
+  -- A name of the list, or another one.
+  abbrev pub Inside : List Name → Option ℕ → Used → (Used → Lang) → Type 0
+  Inside names others used K =
+      ((i : ℕ) × (name : Name) × (get_elem? names i ≡ some name) × (has used i ≡ false)
+        × (rest : List ℕ) × V name.value (Gap 8 (K (with used i))) rest)
+      ⊎ ((other : ℕ) × (others ≡ some other) × (rest : List ℕ) × V other (Gap 8 (K used)) rest)
+
+  pub member-inside : (names : List Name) (others : Option ℕ) (used : Used) (K : Used → Lang) (text : List ℕ)
+      → Member V names others used K text → Inside names others used K
+  member-inside names none used K [] never = absurd never
+  member-inside names (some _) used K [] never = absurd never
+  member-inside names none used K (c ∷ text) (_, (i, name, is, free, it)) =
+      let (rest, k, _) = begins name.written (Pair V name.value (K (with used i))) text it in
+      let (rest', v) = pair-inside name.value (K (with used i)) rest k in
+      inl (i, name, is, free, rest', v)
+  member-inside names (some other) used K (c ∷ text) (_, (count, it)) =
+      let (typed, rest, k, _) = letters (λ (typed : List ℕ) (c : ℕ). typed ++ [ c ]) count [] (Named V names other used K) text it in
+      elim k [
+        | inl (i, name, is, _, free, p) ↦
+            let (rest', v) = pair-inside name.value (K (with used i)) rest p in inl (i, name, is, free, rest', v)
+        | inr (_, p) ↦ let (rest', v) = pair-inside other (K used) rest p in inr (other, refl, rest', v)
+      ]
+
+  -- ## Missing names
+
+  no-member : (count : ℕ) (object : Object) (used : Used) (K : Lang) (text : List ℕ) (i : ℕ) (name : Name)
+      → get_elem? object.names i ≡ some name → ((K : Lang) (rest : List ℕ) → V name.value K rest → ⊥)
+      → has used i ≡ false → ((used : Used) → has used i ≡ false → (rest : List ℕ) → Members V count object used K rest → ⊥)
+      → Member V object.names object.others used (λ used. Members V count object used K) text → ⊥
+  no-member count object used K text i name there never lacks next m =
+      elim (member-inside object.names object.others used (λ used. Members V count object used K) text m) [
+        | inl (j, other, is, _, rest', v) ↦ go j other is rest' v (same_or_not i j)
+        | inr (other, _, rest', v) ↦
+            let (last, k, _) = both (V other) (Gap 8) (value other) (gap 8) (Members V count object used K) rest' v in
+            next used lacks last k
+      ]
+    where
+      go : (j : ℕ) (other : Name) → get_elem? object.names j ≡ some other → (rest : List ℕ)
+          → V other.value (Gap 8 (Members V count object (with used j) K)) rest → (i ≡ j) ⊎ (i ≢ j) → ⊥
+      go j other is rest v (inl same) =
+          let one : other ≡ name = grind_qf only (is, there, same) in
+          never _ rest (subst (λ it. V it.value (Gap 8 (Members V count object (with used j) K)) rest) one v)
+      go j other is rest v (inr differs) =
+          let (last, k, _) = both (V other.value) (Gap 8) (value other.value) (gap 8) (Members V count object (with used j) K) rest v in
+          next (with used j) (has-with used i j differs ∙ lacks) last k
+
+  no-more : (count : ℕ) (object : Object) (used : Used) (K : Lang) (text : List ℕ) (i : ℕ) (name : Name)
+      → get_elem? object.names i ≡ some name → name.required ≡ true → ((K : Lang) (rest : List ℕ) → V name.value K rest → ⊥)
+      → has used i ≡ false → Members V count object used K text → ⊥
+  no-more zero object used K text i name there needed _ lacks (all, _) =
+      grind_qf only (all-there-has object.names used all i name there needed, lacks)
+  no-more (suc count) object used K text i name there needed never lacks it =
+      let (rest, m, _) = both (Byte 44) (Gap 8) (byte 44) (gap 8) (Member V object.names object.others used λ used. Members V count object used K) text it in
+      no-member count object used K rest i name there never lacks
+        (λ used lacks rest k. no-more count object used K rest i name there needed never lacks k) m
+
+  -- An object without a name that has to be there and can't.
+  pub no-object : (object : Object) (K : Lang) (text : List ℕ) (i : ℕ) (name : Name) → get_elem? object.names i ≡ some name
+      → name.required ≡ true → ((K : Lang) (rest : List ℕ) → V name.value K rest → ⊥) → ObjectOf V object K text → ⊥
+  no-object object K text i name there needed never it =
+      let (rest, start, _) = gap 8 (λ text. Members V zero object unused K text
+          ⊎ ((count : ℕ) × Member V object.names object.others unused (λ used. Members V count object used K) text)) text it in
+      elim start [
+        | inl m ↦ no-more zero object unused K rest i name there needed never (unused-has i) m
+        | inr (count, m) ↦ no-member count object unused K rest i name there never (unused-has i)
+            (λ used lacks rest k. no-more count object used K rest i name there needed never lacks k) m
+      ]
+
+  pub no-list : (list : Items) (K : Lang) (text : List ℕ) → ¬ (list.least ≤ 0) → ((K : Lang) (rest : List ℕ) → V list.items K rest → ⊥)
+      → ListOf V list K text → ⊥
+  no-list list K text needed never it =
+      let (rest, start, _) = gap 8 (λ text. Values V zero list 0 K text
+          ⊎ ((count : ℕ) × (below list.most 0 ≡ true) × V list.items (Gap 8 (Values V count list 1 K)) text)) text it in
+      elim start [
+        | inl (enough, _) ↦ needed enough
+        | inr (_, _, v) ↦ never _ rest v
+      ]
+
+-- ## Values
+
+plain-is : (node : Node) (K : Lang) (text : List ℕ) → Plain node K text → is_plain node ≡ true
+plain-is node K text (inl (is, _)) = grind_qf only (is)
+plain-is node K text (inr (inl (is, _))) = grind_qf only (is)
+plain-is node K text (inr (inr (inl (is, _)))) = grind_qf only (is)
+plain-is node K [] (inr (inr (inr (inl never)))) = absurd never
+plain-is node K (c ∷ text) (inr (inr (inr (inl (_, it))))) = go node.text refl it
+  where
+    go : (texts : Texts) → texts ≡ node.text → TextOf texts K text → is_plain node ≡ true
+    go Texts.Never _ never = absurd never
+    go (Texts.Any _ _) is _ = grind_qf only (is)
+    go (Texts.These _) is _ = grind_qf only (is)
+plain-is node K text (inr (inr (inr (inr it)))) = go node.number refl it
+  where
+    go : (numbers : Numbers) → numbers ≡ node.number → NumberOf numbers (AfterNumber K) text → is_plain node ≡ true
+    go Numbers.Never _ never = absurd never
+    go (Numbers.Any _) is _ = grind_qf only (is)
+    go (Numbers.These _) is _ = grind_qf only (is)
+
+mod _ (nodes : List Node) (good : GoodNodes nodes) where
+  no-plain : (room which : ℕ) → ¬ (from_of nodes which ≤ room) → (K : Lang) (text : List ℕ) → Plain (look nodes which) K text → ⊥
+  no-plain room which over K text it =
+      let is = plain-is (look nodes which) K text it in
+      let from = (good which).0 in
+      over (grind_qf only (is, from))
+
+  better-left : (which room : ℕ) → object_from (look nodes which).object ≤ room → from_of nodes which ≤ room
+  better-left which room fits = grind_qf only ((good which).0, fits)
+
+  better-right : (which room : ℕ) → list_from (look nodes which).list ≤ room → from_of nodes which ≤ room
+  better-right which room fits = grind_qf only ((good which).0, fits)
+
+  abbrev pub Dead : ℕ → Type 1
+  Dead room = (which : ℕ) → ¬ (from_of nodes which ≤ room) → (K : Lang) (text : List ℕ) → Value nodes room which K text → ⊥
+
+  no-object-of : (object : Option Object) (room : ℕ) (K : Lang) (text : List ℕ) → Dead room → GoodObject nodes object
+      → ¬ (object_from object ≤ suc room) → InObject object (λ it. ObjectOf (Value nodes room) it K) text → ⊥
+  no-object-of none _ _ _ _ _ _ never = never
+  no-object-of (some object) room K text dead fine over it =
+      let (i, name, there, needed, far) = worst-name nodes object.names room (λ fits. over (omega only (fine.0, fits))) in
+      no-object (Value nodes room) (value nodes room) object K text i name there needed (dead name.value far) it
+
+  no-list-of : (list : Option Items) (room : ℕ) (K : Lang) (text : List ℕ) → Dead room → GoodList nodes list
+      → ¬ (list_from list ≤ suc room) → InList list (λ it. ListOf (Value nodes room) it K) text → ⊥
+  no-list-of none _ _ _ _ _ _ never = never
+  no-list-of (some list) room K text dead fine over it =
+      no-list (Value nodes room) (value nodes room) list K text (λ none. over (grind_qf only (fine.0, none)))
+        (dead list.items (λ fits. over (grind_qf only (fine.0, fits)))) it
+
+  -- Without enough room a value has no text.
+  pub empty : (room which : ℕ) → ¬ (from_of nodes which ≤ room) → (K : Lang) (text : List ℕ) → Value nodes room which K text → ⊥
+  empty zero which over K text it = no-plain zero which over K text it
+  empty (suc room) which over K text (inl it) = no-plain (suc room) which over K text it
+  empty (suc room) which over K [] (inr (inl never)) = never
+  empty (suc room) which over K (c ∷ text) (inr (inl (_, it))) =
+      no-object-of (look nodes which).object room K text (λ which over K rest v. empty room which over K rest v)
+        (good which).3 (λ fits. over (better-left which (suc room) fits)) it
+  empty (suc room) which over K [] (inr (inr never)) = never
+  empty (suc room) which over K (c ∷ text) (inr (inr (_, it))) =
+      no-list-of (look nodes which).list room K text (λ which over K rest v. empty room which over K rest v)
+        (good which).4 (λ fits. over (better-right which (suc room) fits)) it

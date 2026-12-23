@@ -49,6 +49,7 @@ fn spaced(stack: Vec<Open>, place: Place, gap: u8) -> Option<State>
 #[total]
 fn room_in(stack: &Vec<Open>) -> usize
     ensures { result ≡ room_in stack.now }
+    ensures small { result ≤ 12 }
 {
     if stack.len() < DEEPEST { DEEPEST - stack.len() - 1 } else { 0 }
 }
@@ -263,6 +264,7 @@ fn below(most: Option<u64>, count: u64) -> bool
 /// Whether there may be another name.
 #[total]
 fn more_names(nodes: &[Node], object: &Object, used: Used, room: usize) -> bool
+    requires { room ≤ 12 }
     ensures { result ≡ more_names nodes.now object.now used room }
 {
     if object.others.is_some() {

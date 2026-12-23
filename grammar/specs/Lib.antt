@@ -5,9 +5,11 @@ pub mod Names
 pub mod Search
 pub mod Step
 pub mod Meaning
+pub mod Good
 pub from Texts use *
 pub from Chars use *
 pub from Names use *
 pub from Search use *
 pub from Step use *
 pub from Meaning use *
+pub from Good use *

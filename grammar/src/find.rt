@@ -92,9 +92,10 @@ pub fn has_word(words: &[Vec<u8>], like: &[u8], at: usize) -> bool
 #[total]
 #[inline]
 pub fn fits(nodes: &[Node], which: usize, room: usize) -> bool
+    requires { room ≤ 12 }
     ensures { result ≡ leb (from_of nodes.now which) room }
 {
-    if which < nodes.len() { nodes[which].from <= room } else { true }
+    which < nodes.len() && nodes[which].from <= room
 }
 
 /// Whether all names are there that have to be.
@@ -115,6 +116,7 @@ pub fn all_there(names: &[Name], used: Used) -> bool
 /// Whether there may be another of the `names`.
 #[total]
 pub fn any_left(nodes: &[Node], names: &[Name], used: Used, room: usize) -> bool
+    requires { room ≤ 12 }
     ensures { result ≡ any_left nodes.now names.now used room }
 {
     let mut i = 0;
@@ -130,6 +132,7 @@ pub fn any_left(nodes: &[Node], names: &[Name], used: Used, room: usize) -> bool
 /// The first of the `names` that may be there and that is written like this.
 #[total]
 pub fn find_left(nodes: &[Node], names: &[Name], used: Used, room: usize, like: &[u8], at: usize, byte: u8) -> Option<usize>
+    requires { room ≤ 12 }
     ensures { result ≡ find_left nodes.now names.now used room like.now at byte }
 {
     if at > like.len() {

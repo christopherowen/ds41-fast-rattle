@@ -25,7 +25,7 @@ nothing = record {
   number = Numbers.Never;
   object = none;
   list = none;
-  from = 0;
+  from = 1000;
 }
 
 abbrev pub look : List Node → ℕ → Node

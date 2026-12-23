@@ -31,6 +31,47 @@ mod _ {A : Type 0} (fits : ℕ → A → Bool) (list : List A) (i : ℕ) where
   pub first-nowhere : length list ≤ i → first_of fits i (drop i list) ≡ none
   first-nowhere over = rw (nothing-left list i over) refl
 
+-- What a search says.
+mod _ {A : Type 0} (fits : ℕ → A → Bool) where
+  found-from : (i : ℕ) (list : List A) {found : ℕ} → first_of fits i list ≡ some found
+      → (k : ℕ) × (x : A) × (found ≡ i + k) × (get_elem? list k ≡ some x) × (fits found x ≡ true)
+  found-from i [] is = absurd (grind_qf only is)
+  found-from i (x ∷ rest) {found} is = go (λ later. found-from (suc i) rest later) (fits i x) refl is
+    where
+      Found : ℕ → List A → Type 0
+      Found from list = (k : ℕ) × (y : A) × (found ≡ from + k) × (get_elem? list k ≡ some y) × (fits found y ≡ true)
+
+      go : (first_of fits (suc i) rest ≡ some found → Found (suc i) rest) → (it : Bool) → it ≡ fits i x
+          → cond it (some i) (first_of fits (suc i) rest) ≡ some found → Found i (x ∷ rest)
+      go _ true good here =
+          let same : found ≡ i = grind_qf only here in
+          (0, x, omega only same, refl, subst (λ n. fits n x ≡ true) (sym same) (sym good))
+      go next false _ later = let (k, y, at, there, good) = next later in (suc k, y, omega only at, there, good)
+
+  none-from : (i : ℕ) (list : List A) → first_of fits i list ≡ none → (k : ℕ) (x : A) → get_elem? list k ≡ some x
+      → fits (i + k) x ≡ false
+  none-from i [] _ k x there = absurd (grind only there)
+  none-from i (y ∷ rest) nowhere k x there = go (λ later. none-from (suc i) rest later) (fits i y) refl nowhere k there
+    where
+      go : (first_of fits (suc i) rest ≡ none → (k : ℕ) (x : A) → get_elem? rest k ≡ some x → fits (suc i + k) x ≡ false)
+          → (it : Bool) → it ≡ fits i y → cond it (some i) (first_of fits (suc i) rest) ≡ none
+          → (k : ℕ) → get_elem? (y ∷ rest) k ≡ some x → fits (i + k) x ≡ false
+      go _ true _ never _ _ = absurd (grind_qf only never)
+      go _ false is _ zero there =
+          let same : y ≡ x = grind_qf only there in
+          let at : i ≡ i + 0 = omega in subst (λ n. fits n x ≡ false) at (subst (λ z. fits i z ≡ false) same (sym is))
+      go next false _ later (suc k) there =
+          let at : suc i + k ≡ i + suc k = omega in subst (λ n. fits n x ≡ false) at (next later k x there)
+
+  pub found : (list : List A) {i : ℕ} → first_of fits 0 list ≡ some i → (x : A) × (get_elem? list i ≡ some x) × (fits i x ≡ true)
+  found list {i} is =
+      let (k, x, at, there, good) = found-from 0 list is in
+      let same : k ≡ i = omega only at in (x, subst (λ n. get_elem? list n ≡ some x) same there, good)
+
+  pub nowhere : (list : List A) → first_of fits 0 list ≡ none → (i : ℕ) (x : A) → get_elem? list i ≡ some x → fits i x ≡ false
+  nowhere list is i x there =
+      let same : 0 + i ≡ i = omega in subst (λ n. fits n x ≡ false) same (none-from 0 list is i x there)
+
 pub inside : {A : Type 0} (fits : ℕ → A → Bool) (i : ℕ) (list : List A) {found : ℕ} → first_of fits i list ≡ some found
     → found < i + length list
 inside fits i [] is = absurd (grind_qf only is)

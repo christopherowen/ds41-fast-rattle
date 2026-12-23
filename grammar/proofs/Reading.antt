@@ -1,0 +1,157 @@
+-- A byte is read as `At` says.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.grammar.crate.proofs.States use After, At, Goes, Held, Means, MeansOf, More, MoreValues, Rest, takes_spaces
+from Rattle.grammar.crate.proofs.Through use
+    Through, ThroughOf, both, byte, gap, later, later-of, mapped, mapped-of, member, members, named, pair-of, then-of, value, values
+from Rattle.grammar.specs use
+    AfterNumber, AtMost, Begins, Byte, Digits, Digits1, End, Gap, InList, InObject, Lang, Letters, ListOf, MayFraction, MayPower,
+    Member, Members, Named, Never, Pair, Power, Value, Values, Whole, Signed, at, below, ended, has, letter, look, room_in, skip, spaced,
+    unused, with, word_length, is_space
+from Rattle.grammar.types use
+    chars-Char as Char, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object,
+    node-Texts as Texts, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State,
+    state-Used as Used, state-Word as Word
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, length-reverse, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], reverse, reverse-append, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Spaces
+
+-- No text of this language begins with a space.
+abbrev pub NoSpace : Lang → Type 0
+NoSpace K = (c : ℕ) (rest : List ℕ) → K (c ∷ rest) → is_space c ≡ false
+
+pub less-one : (n : ℕ) → suc n - 1 ≡ n
+less-one n = omega
+
+pub not-zero : (n : ℕ) → eqb (suc n) 0 ≡ false
+not-zero n = grind_qf
+
+pub gap-space : (most : ℕ) (K : Lang) (c : ℕ) (rest : List ℕ) → NoSpace K → is_space c ≡ true
+    → Gap most K (c ∷ rest) ↔ (¬ (most ≡ 0) × Gap (most - 1) K rest)
+gap-space zero K c rest never space = (λ it. absurd (grind_qf only (never c rest it, space)), λ it. absurd (it.0 refl))
+gap-space (suc most) K c rest never space = rw (less-one most) (
+  λ it. elim it [ inl k ↦ absurd (grind_qf only (never c rest k, space)) | inr (_, more) ↦ (λ is. omega only is, more) ],
+  λ it. inr (space, it.1)
+)
+
+pub gap-other : (most : ℕ) (K : Lang) (c : ℕ) (rest : List ℕ) → is_space c ≡ false → Gap most K (c ∷ rest) ↔ K (c ∷ rest)
+gap-other zero K c rest _ = (λ it. it, λ it. it)
+gap-other (suc most) K c rest other = (
+  λ it. elim it [ inl k ↦ k | inr (space, _) ↦ absurd (grind_qf only (space, other)) ],
+  λ it. inl it
+)
+
+mod _ (nodes : List Node) where
+  -- ## Spaces at a place
+
+  spaced-means : (stack : List Open) (place : Place) (most : ℕ) (rest : List ℕ) → takes_spaces place ≡ true
+      → Goes nodes (spaced stack place most) rest ↔ (¬ (most ≡ 0) × Gap (most - 1) (At nodes (reverse stack) place) rest)
+  spaced-means stack place zero rest _ = (λ never. absurd never, λ it. absurd (it.0 refl))
+  spaced-means stack place (suc most) rest takes = rw (less-one most, not-zero most, takes) (λ it. (λ is. omega only is, it), λ it. it.1)
+
+  -- A place where spaces may come.
+  pub with-spaces : (stack : List Open) (place : Place) (most c : ℕ) (rest : List ℕ) (other : Option State)
+      → takes_spaces place ≡ true → NoSpace (At nodes (reverse stack) place)
+      → (is_space c ≡ false → Goes nodes other rest ↔ At nodes (reverse stack) place (c ∷ rest))
+      → Goes nodes (cond (is_space c) (spaced stack place most) other) rest ↔ Means nodes (reverse stack) place most (c ∷ rest)
+  with-spaces stack place most c rest other takes never reads = go (is_space c) refl
+    where
+      go : (space : Bool) → space ≡ is_space c
+          → Goes nodes (cond space (spaced stack place most) other) rest ↔ Means nodes (reverse stack) place most (c ∷ rest)
+      go true is =
+          let one = spaced-means stack place most rest takes in
+          let two = gap-space most (At nodes (reverse stack) place) c rest never (sym is) in
+          rw (takes) (λ it. two.1 (one.0 it), λ it. one.1 (two.0 it))
+      go false is =
+          let one = reads (sym is) in
+          let two = gap-other most (At nodes (reverse stack) place) c rest (sym is) in
+          rw (takes) (λ it. two.1 (one.0 it), λ it. one.1 (two.0 it))
+
+  -- ## The stack
+
+  pub ended-means : (stack : List Open) (rest : List ℕ) → MeansOf nodes (ended stack) rest ↔ Held nodes (reverse stack) rest
+  ended-means stack rest = go (reverse stack) (length-reverse stack) rest
+    where
+      go : (outer : List Open) → length outer ≡ length stack → (rest : List ℕ)
+          → Gap (cond (eqb (length stack) 0) 0 8) (After nodes outer) rest ↔ Held nodes outer rest
+      go [] is [] = (λ it. it, λ it. it)
+      go [] is (c ∷ rest) = rw (sym is) (λ it. it, λ it. it)
+      go (it ∷ outer) is rest = rw (sym is, not-zero (length outer)) (λ it. it, λ it. it)
+
+  pub pushed : (stack : List Open) (it : Open) → reverse (stack ++ [ it ]) ≡ it ∷ reverse stack
+  pushed stack it = reverse-append stack [ it ]
+
+  pub room-is : (stack : List Open) → room_in stack ≡ 11 - length (reverse stack)
+  room-is stack = rw (length-reverse stack) grind_qf
+
+  -- ## After a value
+
+  more-unrolled : (room : ℕ) (object : Object) (K : Lang) (used : Used) (text : List ℕ)
+      → More nodes room object K used text
+        ↔ (Members (Value nodes room) zero object used K text
+          ⊎ Byte 44 (Gap 8 (Member (Value nodes room) object.names object.others used (More nodes room object K))) text)
+  more-unrolled room object K used text = (there, back)
+    where
+      V : ℕ → Lang → Lang
+      V = Value nodes room
+
+      F : (Used → Lang) → Lang
+      F K = Byte 44 (Gap 8 (Member V object.names object.others used K))
+
+      through : ThroughOf F
+      through =
+          then-of (λ K. Byte 44 (Gap 8 K)) (Member V object.names object.others used) (both (Byte 44) (Gap 8) (byte 44) (gap 8))
+            (member V (value nodes room) object.names object.others used)
+
+      there : More nodes room object K used text → Members V zero object used K text ⊎ F (More nodes room object K) text
+      there (zero, it) = inl it
+      there (suc count, it) = inr ((later-of F through (λ count used. Members V count object used K) text).1 (count, it))
+
+      back : Members V zero object used K text ⊎ F (More nodes room object K) text → More nodes room object K used text
+      back (inl it) = (zero, it)
+      back (inr it) = let (count, m) = (later-of F through (λ count used. Members V count object used K) text).0 it in (suc count, m)
+
+  values-unrolled : (room : ℕ) (list : Items) (there : ℕ) (K : Lang) (text : List ℕ)
+      → MoreValues nodes room list there K text
+        ↔ (Values (Value nodes room) zero list there K text
+          ⊎ ((below list.most there ≡ true)
+            × Byte 44 (Gap 8 (Value nodes room list.items (Gap 8 (MoreValues nodes room list (suc there) K)))) text))
+  values-unrolled room list there K text = (onward, back)
+    where
+      V : ℕ → Lang → Lang
+      V = Value nodes room
+
+      F : Lang → Lang
+      F K = Byte 44 (Gap 8 (V list.items (Gap 8 K)))
+
+      through : Through F
+      through =
+          both (λ K. Byte 44 (Gap 8 K)) (λ K. V list.items (Gap 8 K)) (both (Byte 44) (Gap 8) (byte 44) (gap 8))
+            (both (V list.items) (Gap 8) (value nodes room list.items) (gap 8))
+
+      Next : Type 0
+      Next = (below list.most there ≡ true) × F (MoreValues nodes room list (suc there) K) text
+
+      onward : MoreValues nodes room list there K text → Values V zero list there K text ⊎ Next
+      onward (zero, it) = inl it
+      onward (suc count, (may, it)) = inr (may, (later F through (λ count. Values V count list (suc there) K) text).1 (count, it))
+
+      back : Values V zero list there K text ⊎ Next → MoreValues nodes room list there K text
+      back (inl it) = (zero, it)
+      back (inr (may, it)) =
+          let (count, m) = (later F through (λ count. Values V count list (suc there) K) text).0 it in (suc count, (may, m))
+
+  not-a-space : (c b : ℕ) → is_space b ≡ false → c ≡ b → is_space c ≡ false
+  not-a-space c b no is = grind_qf only (no, is)
+
+  no-space-after : (outer : List Open) → NoSpace (After nodes outer)
+  no-space-after [] c rest never = absurd never
+  no-space-after (Open.Object which used ∷ outer) c rest it = ?object
+  no-space-after (Open.List which count ∷ outer) c rest it = ?list
