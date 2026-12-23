@@ -108,9 +108,9 @@ include/ds41_prefill_w2_cdfp16_cuda.cuh p16l_scan_counts_and_reset_scalars_kerne
 include/ds41_prefill_w2_cdfp16_cuda.cuh p16l_set_hdr_ok_kernel todo 4 lines
 include/ds41_prefill_w2_cdfp16_cuda.cuh p16l_validate_and_scatter_sparse_extra_kernel todo 57 lines
 include/ds41_prefill_w2_cdfp16_cuda.cuh p16l_write_next_hdr_nopatch_kernel todo 25 lines
-include/ds41_prefill_w2_dual_mb.cuh rt_dual_mb_w2_pairs todo 141 lines
-include/ds41_prefill_w2_dual_mb.cuh rt_dual_mb_w2_reduce todo 21 lines
-include/ds41_prefill_w2_resw2.cuh resident todo 106 lines
+include/ds41_prefill_w2_dual_mb.cuh rt_dual_mb_w2_pairs ported chunks::two_chunks_to_parts off DS41_W2_DUAL_MB_REUSE
+include/ds41_prefill_w2_dual_mb.cuh rt_dual_mb_w2_reduce ported chunks::sum_chunk_parts off DS41_W2_DUAL_MB_REUSE
+include/ds41_prefill_w2_resw2.cuh resident ported chunks::down_by_expert off DS41_W2_P42A_RESW2
 include/ds41_prefill_wob_canon4.cuh rt_prefill_wob_canon4_128x128_persist_2cta_kernel todo 274 lines
 include/ds41_prefill_wob_canon4.cuh rt_prefill_wob_canon4_smem_128x128_kernel todo 232 lines
 src/runtime/04_prefill_wire_philox.cuh rt_moe_build_tiles_seq_kernel ported routes::list_tiles_in_order

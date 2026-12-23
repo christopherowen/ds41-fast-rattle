@@ -684,6 +684,51 @@ for width_, drop_, cases_ in ((256, True, [dict(m=9, ok=(1, 0, 1)), dict(m=7, sh
                 Slice('ring', 3, 256), which, Slice('ring', 1, 20), Slice('slab', b['slab'].size // 16), drop])), (), links
 
 
+# ---------------------------------------------------------------- chunks.rs
+@test('two_chunks_to_parts', cases=[dict(m=160, n=7, second=70), dict(m=20, n=9, second=12, tiles=2, first=128, strides=(256, 640)), dict(m=9, n=8, second=0)], seeds=1, flips=12)
+def _(rng, m, n, second, tiles=1, first=0, strides=(128, 128)):
+    it = Picks(rng, m, n, second, 0); b, links, columns = it.b, it.links, first + tiles * 128; b['middles'] = b.pop('ends'); starts = b['starts']; starts[n:] = it.pairs
+    for name in ('tile_expert', 'tile_row', 'count', 'next'): del b[name]
+    it.table('w', [raw(rng, (columns, 288)) for _ in it.kinds], 16); it.scales('s', columns, 576)
+    b |= dict(x=fp8(rng, (it.pairs, 576)), xs=scales(rng, (it.pairs, 18)), a=junk(rng, (max(second, 1), 6, strides[0]), np.float32), b=junk(rng, (m - second, 6, strides[1]), np.float32)); grid = (n + 2, tiles)
+    return b, Call('rt_dual_mb_w2_pairs', grid, 256, [Struct('4Q', 'x', 'xs', 'rows', 'slots'), Struct('3Q', 'w_at', 'ss_at', 'so_at'), 'starts', 'middles', 'active', second, first, 'a', strides[0], 'b', strides[1]], 69632), \
+        Call('two_chunks_to_parts', grid, 256, [Slice('x', it.pairs * 36), Slice('xs', it.pairs * 9), Slice('rows'), Slice('slots'), Slice('starts'), Slice('middles'), Slice('active'), *table_of(it, 'w', 'ss', 'so'), second, first, *quarters(b, 'a'), strides[0], *quarters(b, 'b'), strides[1]], 69632), (), links
+
+
+@test('sum_chunk_parts', cases=[dict(m=9), dict(m=7, shared=True, columns=128, offset=128, ok=(1, 0, 1)), dict(m=10, shared=True, split=6, first_row=0, which=5), dict(m=5, split=6, first_row=6, columns=256, offset=256), dict(m=6, sends=False)], seeds=1, flips=12)
+def _(rng, m, shared=False, columns=256, offset=0, first_row=0, split=0, rank=2, which=4, ok=(1, 1, 1), sends=True, column=512):
+    of = [-(-split // 4), 2] if split else [-(-m // 4), 0]; q, stride, links = sum(of), 512, {}; size = 3 * q * stride * 4; parts = of if split else [0, 0]
+    b = dict(parts=floats(rng, (m, 6, columns)), own=junk(rng, (q, stride), np.float32), slab=junk(rng, 3 * size + 64, np.uint8)); links['ring'] = {}
+    b['parts'][0, 0, :9] = -0.0; b['parts'][0, 1:, :5] = -0.0; b['ring'] = ring_state(rank, [('slab', 16 * i + i * size) for i in range(3)], links['ring'], ok)
+    if not sends: del links['ring'][256 + 64 * (which % 3)]
+    if shared: b['shared'] = floats(rng, (m, HIDDEN))
+    plan = Struct('?3x5iQQ4iI2i4xQQ', True, 5, 2, stride, 2, q, q * stride, q * stride * 4, split, *parts, -1, 0, 0, 0, 0, 0); blocks = -(-m * columns // 1024) + 1
+    return b, Call('rt_dual_mb_w2_reduce', blocks, 256, ['parts', 'shared' if shared else None, m, columns, offset, column, first_row, 'own', 'ring', which, plan]), \
+        Call('sum_chunk_parts', blocks, 256, flat([*quarters(b, 'parts'), *(quarters(b, 'shared') if shared else NOTHING), m, columns, offset, column, first_row, *quarters(b, 'own'), Slice('ring', 3, 256), which, u32s(q, split, *parts, 0xFFFFFFFF), stride, q * stride // 4,
+            Slice('slab', b['slab'].size // 16)])), (), links
+
+
+@test('down_by_expert', cases=[dict(m=70, tiles=1), dict(m=24, tiles=2, shared='outside', split=9, drop=True, ok=(1, 0, 1)), dict(m=20, shared='band', ring=False), dict(m=22, two=True, split=13, drop=True, half=None), dict(m=22, half=1, split=8, tiles=1), dict(m=12, n=6, half=0, split=9, sends=False)],
+      seeds=1, flips=12, handover='a row has a counter for each tile of columns, which says whose turn it is to add')
+def _(rng, m, n=7, first=1, tiles=2, blocks=3, shared='', ring=True, rank=2, which=4, split=0, half=None, two=False, drop=False, ok=(1, 1, 1), sends=True):
+    it = Picks(rng, m, n, split, half); b, links = it.b, it.links; columns, rows, stride = (first + tiles) * 256, m if half is None else split if half == 0 else m - split, tiles * 256 + 256
+    for name in ('tile_expert', 'tile_row', 'count'): del b[name]
+    b['starts'][n:] = b['ends'][n:] = b['starts'][n]  # This kernel looks at all 384 experts, also at those that nobody picked.
+    if half is None: del b['ends']
+    it.table('w', [raw(rng, (columns, 288)) for _ in it.kinds], 16); it.scales('s', columns, 576); at_second = split if half is None else 0; of = [-(-split // 4), -(-(m - split) // 4)] if at_second else [-(-rows // 4), 0]; q = sum(of) if ring else rows; size = 3 * q * stride * 4
+    b |= dict(x=fp8(rng, (it.pairs, 576)), xs=scales(rng, (it.pairs, 18)), band=floats(rng, (rows, tiles * 256)), turns=np.zeros((rows, tiles), np.uint32), own=junk(rng, (q, stride), np.float32))
+    first_row = split if half == 1 else 0; second = of[0] * stride if two else 0; name_or = lambda it: it if it in b else None
+    if shared == 'outside': b['outside'] = floats(rng, (rows, HIDDEN))
+    if ring: b['slab'] = junk(rng, 3 * size + 64, np.uint8); links['ring'] = {}; b['ring'] = ring_state(rank, [('slab', 16 * i + i * size) for i in range(3)], links['ring'], ok)
+    if not sends: del links['ring'][256 + 64 * (which % 3)]
+    parts = of if at_second else [0, 0]; its_q = of[0] if two else q
+    return b, Call('ds41::prefill_p42a::resident', blocks, 512, [Struct('7Qi4x3Q', 'x', 'xs', 'rows', 'slots', 'starts', name_or('ends'), 'active', first_row, 'w_at', 'ss_at', 'so_at'),
+            Struct('6Q5i4xQ', name_or('outside'), 'band', 'turns', 'own', 'next', name_or('ring'), which, its_q, at_second, *parts, second), Struct('4i2?2x', first, tiles, stride, first * 256, shared == 'band', drop)], 96848), \
+        Call('down_by_expert', blocks, 512, flat([Slice('x', it.pairs * 36), Slice('xs', it.pairs * 9), Slice('rows'), Slice('slots'), Slice('starts'), Slice('ends') if 'ends' in b else NOTHING, Slice('active'), first_row, *table_of(it, 'w', 'ss', 'so'), *(quarters(b, 'outside') if 'outside' in b else NOTHING),
+            *quarters(b, 'band'), Slice('turns', b['turns'].size), *quarters(b, 'own'), Slice('next', 1), Slice('ring', 3, 256) if ring else NOTHING, which, u32s(its_q, at_second, *parts, 0xFFFFFFFF), second // 4, Slice('slab', b['slab'].size // 16 if ring else 0) if ring else NOTHING,
+            first, tiles, stride, first * 256, shared == 'band', drop]), 96848), (), links
+
+
 # ---------------------------------------------------------------- window.rs
 @test('keep_window', cases=[dict(rows=5), dict(rows=140)])
 def _(rng, rows, layer=1, layers=3):

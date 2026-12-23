@@ -10,6 +10,7 @@ mod span;
 #[allow(dead_code)]
 mod ring;
 
+mod chunks;
 mod codes;
 mod copied;
 mod cyclic;
