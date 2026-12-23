@@ -127,6 +127,10 @@ Not in it yet:
   mean run lay within 0.0003 of the bound for deeper drafts.
 - **`drafts`, what it leaves out.** For greedy slots the C++ also guesses what follows from tables of what followed what
   (`query_draft` in `ds41_tage_ras.hpp`). Here such a slot gets drafts from the drafter.
+- **`alone`, whole numbers.** Chances are parts of 2^30, times are microseconds, and the rate of the last passes is tokens
+  for each millisecond in parts of 2^30. The C++ counts in doubles.
+- **`alone`, what it leaves out.** The trees and the line of eight drafts, other limits than the default ones
+  (`DS41_C1_DUAL_CONF_C` and the like), and tails from a corpus.
 - **`misses`, whole numbers.** Chances are parts of 2^30, and the C++ counts in doubles. They were at most 0.0000000005 apart. If the second and
   the third token are as likely as each other, either may come first.
 - **`step`, which chunk it is about.** It asks `turn` which prompt would run now, and then whether that one should wait.

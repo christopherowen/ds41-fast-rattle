@@ -149,7 +149,7 @@ impl Request {
     /// Where the drafts come from: up to `most` of a copy, if there is one that is worth it, and else up to `depth` of
     /// the drafter.
     #[total]
-    fn source(&self, depth: u32, most: u32) -> Source
+    pub fn source(&self, depth: u32, most: u32) -> Source
         requires { Whole self.now × depth ≤ most }
         ensures is { result ≡ source_of depth most self.now }
         ensures few { count_of result ≤ most }
