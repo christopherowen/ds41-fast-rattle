@@ -20,12 +20,14 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `work.rs`, `pass.rs`, `slots.rs` | the work of a pass, what the GPU knows of its rows, and what each slot has |
 | `layers/` | a layer; `layers/mixes.rs` is the example for a port |
 | `ring.rs` | what the ranks do together, as a trait |
-| `layers/attention.rs`, `layers/experts.rs`, `passes.rs`, `drafter.rs`, `branches.rs`, `engram.rs` | not ported yet |
+| `layers/attention.rs`, `layers/experts.rs`, `passes.rs`, `drafter.rs`, `branches.rs`, `engram.rs` | only where they start |
 | `bin/traced.rs` | runs what is ported with the stand-ins of `tests/trace` |
 
 An order for something that isn't ported fails with a message that says so, and the mover ends.
 
 ## Launching a kernel
+
+From `layers/mixes.rs`:
 
 ```rust
 let On { kernels, stream, .. } = on;
@@ -34,7 +36,10 @@ program.mix_and_norm(
     stream,
     &*kernels.one(rows, 256, |shape| program.prepare_mix_and_norm(shape))?,
     &*stream.read(&self.streams, ..rows * 4 * HIDDEN)?.of()?,
+    &*stream.read(&self.weighed, ..rows * 4)?.of()?,
+    &*stream.read(&mix.norm, ..)?.of()?,
     &mut *stream.write(&mut self.input, ..rows * HIDDEN)?.of()?,
+    &mut *stream.nothing_mut()?,
     EPSILON,
 )?;
 ```
@@ -42,8 +47,8 @@ program.mix_and_norm(
 - `cuda_module` makes `prepare_KERNEL` and `KERNEL` for each kernel with a `launch_contract`. They are safe to call: the
   first checks the block, and the second how the buffers' lengths relate. A kernel without a contract would need
   `unsafe`, and the mover has none for that.
-- `kernels.one`, `two` and `three` take the blocks in each direction and keep what they prepared. `one_sharing` is for a
-  kernel whose shared memory is given at the launch.
+- `kernels.one` and `two` take the blocks in each direction and the threads of a block, and keep what they prepared.
+  `one_sharing` is for a kernel whose shared memory is given at the launch.
 - `stream.read` and `stream.write` give a part of a buffer to one launch, and `.of()` changes the type of its elements.
   `stream.parts` gives several parts of one buffer. `stream.nothing` is for a pointer that is null in C++.
 - Each of them also notes who uses the bytes. If another stream may still be at them and nothing waits for it, the
@@ -59,12 +64,15 @@ of a phase needs none.
 
 `docs/kernels.md` has the rules under "The crate". In short:
 
-- `src/lib.rs` instead of `src/main.rs`, without `fn main`. Modules, `cuda_module`s and the structs that kernels take are
-  `pub`. The file ends in a `ds41_common::programs!` list, and `Kernels` in `kernels.rs` gets a field for the crate.
+- `src/lib.rs` instead of `src/main.rs`, without `fn main`. Modules, `cuda_module`s and the structs that kernels take
+  are `pub`. The file ends in a `ds41_common::programs!` list, and `Kernels` in `kernels.rs` gets a field for the crate.
 - A kernel with `domain = 2` takes `DisjointSlice<T, Grid>`. With `DisjointSlice<T>` it compiles and its PTX is right,
-  but nobody can launch it. Nothing with `domain = 3` can be launched. `python3 tests/trace/launchable.py` finds both.
+  but nobody can launch it. Nothing with `domain = 3` can be launched, and neither can a kernel that a macro makes
+  inside of a `cuda_module`: the macro has to make the whole module, as in `kernels/pending/src/mixes.rs`.
+  `python3 tests/trace/launchable.py` finds all three.
 - A launch that `overlaps` in the trace needs `#[programmatic_dependent_launch]` at the kernel. Eleven kernels are
-  launched both ways and have to be two, made by one macro. `tests/trace/default_variants.txt` has them.
+  launched with and without it, and have to be two, made by one macro. `tests/trace/default_variants.txt` says how each
+  kernel is launched.
 
 A kernel that isn't ported yet gets a stand-in in `kernels/pending`, with the signature and the contract that the port
 will have. It stops the GPU. Add a file for your part of the mover. When the port is there, delete the stand-in and
@@ -72,51 +80,67 @@ change the name of the crate at the launch.
 
 ## Checking a port without a GPU
 
-`tests/trace` has stand-ins for `libcuda.so.1` that write down each call. `original.cu` runs ds41-fast's `Tp4Runtime` with
-them, and `bin/traced.rs` runs the mover. `compare.py` compares the two traces line by line, with all arguments.
+`tests/trace` has stand-ins for `libcuda.so.1` that write down each call. `original.cu` runs ds41-fast's `Tp4Runtime`
+with them, and `bin/traced.rs` runs the mover. `compare.py` compares the two traces line by line, with all arguments.
 
 ```sh
 # In the container of `kernels/core/Cargo.toml`, with the tree of ds41-fast in ORIG.
+R="tests/trace/run.sh OUT OBJ rank0.ds41"               # makes the pack too if there is none; the file is sparse
 tests/trace/build.sh ORIG OBJ OUT                       # stand-ins and the traced original, 8 minutes the first time
-python3 tests/trace/fake_pack.py ORIG/src/pack rank0.ds41 0   # see its help; the file is sparse
-tests/trace/run.sh OUT OBJ rank0.ds41 cpp.txt           # about a minute
+$R cpp.txt                                              # ds41-fast, about a minute
 (cd mover && cargo oxide build --arch sm_121a)
-tests/trace/run.sh OUT OBJ rank0.ds41 rust.txt mover/target/release/traced
-python3 tests/trace/compare.py cpp.txt rust.txt [--phase REGEX]
-python3 tests/trace/failures.py out.txt tests/trace/run.sh OUT OBJ rank0.ds41 OUT mover/target/release/traced
-python3 tests/trace/orders.py out.txt rank0.ds41 tests/trace/run.sh OUT OBJ rank0.ds41 /dev/null mover/target/release/mover
+$R rust.txt mover/target/release/traced
+python3 tests/trace/compare.py cpp.txt rust.txt         # --phase REGEX for some phases
+python3 tests/trace/failures.py failures.txt $R OUT mover/target/release/traced
+python3 tests/trace/orders.py orders.txt rank0.ds41 $R /dev/null mover/target/release/mover
 (cd mover && RUSTC_BOOTSTRAP=1 cargo test --lib)
+python3 tests/trace/launchable.py
 ```
+
+`default_kernels.txt`, `default_variants.txt` and `default_lines.txt` in `tests/trace` say what ds41-fast does by
+default. They are made from the trace, so they are only as right as the stand-ins are. ds41-fast looks at the types of
+the weights and at what cuBLASLt offers, and picks other kernels without a word. Two such mistakes were in the lists
+before commit 1b5b499: the weights `hc_attn_fn` and `hc_ffn_fn` were bf16 and not f32, and cuBLASLt never had a plan.
+Don't use lists from before it. Nobody here has seen the real pack. That these weights are f32 is what
+`include/ds41_mhc_split40.cuh:12` and `tests/test_pass15q_prefill_wire_gpu.cu:227` say, and `weights.rs` refuses a pack
+with other types.
 
 To port a phase:
 
 1. Look at its lines in the trace of ds41-fast, and at its functions in `tests/trace/default_lines.txt`. That file has
    the lines of `src/runtime` that ran. Port those and leave out the others. The list only knows the phases of
-   `original.cu`. If the engine can reach a line in another way by default, add a phase there first.
+   `original.cu`. If the engine can reach a line in another way by default, add a phase there first. For what the ring
+   and the disk do there are only stand-ins, so what follows their errors isn't in the list.
 2. Write it, and add the phase to `bin/traced.rs` with the same name.
-3. Write `tests/trace/same/YOURS.py`. `same.launch` says how a launch of the C++ kernel looks here, with each slice as its
-   buffer and its length. A launch without such a rule is compared by its buffers only, and `compare.py` says so.
+3. Write `tests/trace/same/YOURS.py`. `same.launch` says how a launch of the C++ kernel looks here, with each slice as
+   its buffer and its length. A launch without such a rule is compared by its buffers only, and `compare.py` says so.
 4. Say with `same.covers` which lines of a phase are ported. When all are, take it out.
-5. Where the port differs on purpose, say it with `same.only`, `same.anywhere`, `same.host` or `same.name`, with a reason.
+5. Where the port differs on purpose, say it with `same.only`, `same.anywhere`, `same.host` or `same.name`, with a
+   reason.
+
+`layers/mixes.rs` is the example: its functions, `kernels/pending/src/mixes.rs` with the kernels that aren't ported,
+`mix_layers` and `mix_decode` in `bin/traced.rs`, and `tests/trace/same/mixes.py`. They cover all that mixes the streams
+in the phase `prefill_100`, and the sums that do so in `decode_1` and `decode_4`, which run in graphs.
 
 A line of a copy from the host ends in a digest of the bytes, so what goes to the GPU is compared too. What kernels
 compute isn't: `tests/ptx` compares that for each kernel.
 
-`failures.py` lets the first, the middle and the last call of each kind fail. After that the mover may only clean up, and
-it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are none.
+`failures.py` lets the first, the middle and the last call of each kind fail. After that the mover may only clean up,
+and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
+none.
 
 ## The pipes
 
-Orders come in through the standard input, and answers go out through the standard output. Whatever a library prints goes
-to the standard error. A message is two words, its kind and how many words follow, and then these. All words are `u32`,
-the low byte first. There may be 2^24 of them.
+Orders come in through the standard input, and answers go out through the standard output. Whatever a library prints
+goes to the standard error. A message is two words, its kind and how many words follow, and then these. All words are
+`u32`, the low byte first. There may be 2^24 of them.
 
 The mover answers each order before it reads the next one. An order that isn't exactly what `orders.rs` writes is
 refused. After any error the mover answers `Failed` and ends with status 1. If the engine goes away, it ends too.
 
 In the tables, `x*` is a list: how many there are, and then each. A text is its length in bytes, and then the bytes,
-filled up with zeros to whole words. A 64-bit number is its low word and its high word. "None" is `0xffffffff`.
-`sample` stands for `seed (2 words), temperature (bits of a float), top_p (the same), top_k`.
+filled up with zeros to whole words. A 64-bit number is its low word and its high word. "None" is `0xffffffff`. `sample`
+stands for `seed (2 words), temperature (bits of a float), top_p (the same), top_k`.
 
 | Kind | Order | Words | Answer |
 |---|---|---|---|
@@ -147,8 +171,8 @@ filled up with zeros to whole words. A 64-bit number is its low word and its hig
 | 5 | `Failed`, the last one | text |
 
 The last list of `Run` is the message of `share/src/lib.rt` as it is: rank 0 writes it for all ranks, and each engine
-passes it on. It has the rows, the tokens and the pages. The kinds of answers and orders from 32 on are for what is left:
-the ring's set-up, images, and masks for grammars.
+passes it on. It has the rows, the tokens and the pages. The kinds of answers and orders from 32 on are for what is
+left: the ring's set-up, images, and masks for grammars.
 
 Rules for the engine that follow from this:
 
@@ -160,19 +184,21 @@ Rules for the engine that follow from this:
 ## What is settled
 
 A switch of ds41-fast that is off by default isn't ported, and one that is on is the code. The settings are those of
-`scripts/cluster_4x_start.sh`: four ranks, 64 slots, 20,971,520 tokens of compressed entries, up to 16384 rows in a pass.
+`scripts/cluster_4x_start.sh`: four ranks, 64 slots, 20,971,520 tokens of compressed entries, up to 16384 rows in a
+pass.
 
 - **On, and now the only way:** `BATCH_INVARIANT_EXACT`, `KV_VMM`, `KV_PACKED_ONLY`, `CUDA_GRAPH`, `TC_DECODE_GEMV`,
   `DECODE_FUSED`, `DECODE_MOE_OPT`, `DECODE_DIRECT_MR`, `DECODE_M32_FAST`, `DECODE_M64_FAST`, `DECODE_M192_FAST`,
   `LONGCTX_OPT`, `LONGCTX_SHARED_IDX`, `LONGCTX_CERT_PRUNE`, `CSA2_SHARED_BIGM`, `ENGRAM_GATE_FAST`, `WIDE_SH`, `L2PF`,
   `L2PF_WINDOWS` (31), `L2PF_W1_WQB_TAIL`, `RING_WAIT_L2PF`, `EARLY_WORK` (31), `ATTN_FUSE_RING_COMMIT`,
-  `KV_WRITE_SIDE_STREAM`, `MHC_SIDE_STREAM`, `MHC_SHARDED`, `MHC_BEHIND_AR`, `PDL_FUSED_EPILOGUE`, `C1_MOE_PDL_REDASYNC`,
-  `LPT_WORMHOLE`, `WORMHOLE_ROCE`, `Z2B_MXFP8` with all its parts, `LMHEAD_G16`, `LMHEAD_PDL`, `GRAPH_RING_ARGMAX`,
-  `CERT_P17C`, `CERT_INT8_IN_BINV`, `L39_PREFILL_TAIL_TRIM`, `PREFILL_ATTN_OPT`, `PREFILL_SUPERBATCH`, `PREFILL_MHC_P13E`,
-  `PREFILL_W2_P13E`, `PREFILL_MHC_SKIP_H4B`, `PREFILL_MHC_DIRECT_MOE_AG`, `PREFILL_MOE_HYBRID_W1W3`,
-  `PREFILL_HYBRID_16K_W1W3`, `PREFILL_W1W3_PIPE_SINGLE`, `PREFILL_SWA_BOUNDARY_AG`, `FORCE_PREFILL_FAST`, `SP_WO_A2A`,
-  `PP_FUSE_P43B`, `PF_SCRATCH`, `DSPARK_WIN_KV`, `DSPARK_INT8_HEAD`, `DSPARK_MTP2_DEMAND_PRUNE`, `DSPARK_GRAPH`,
-  `DSPARK_RING_GRAPH`, `DSPARK_BODY_OPT`, `DEFER_DSPARK_SEED`, `BV_GPU_MERGE`. All have `DS41_` in front.
+  `KV_WRITE_SIDE_STREAM`, `MHC_SIDE_STREAM`, `MHC_SHARDED`, `MHC_BEHIND_AR`, `PDL_FUSED_EPILOGUE`,
+  `C1_MOE_PDL_REDASYNC`, `LPT_WORMHOLE`, `WORMHOLE_ROCE`, `Z2B_MXFP8` with all its parts, `LMHEAD_G16`, `LMHEAD_PDL`,
+  `GRAPH_RING_ARGMAX`, `CERT_P17C`, `CERT_INT8_IN_BINV`, `L39_PREFILL_TAIL_TRIM`, `PREFILL_ATTN_OPT`,
+  `PREFILL_SUPERBATCH`, `PREFILL_MHC_P13E`, `PREFILL_W2_P13E`, `PREFILL_MHC_SKIP_H4B`, `PREFILL_MHC_DIRECT_MOE_AG`,
+  `PREFILL_MOE_HYBRID_W1W3`, `PREFILL_HYBRID_16K_W1W3`, `PREFILL_W1W3_PIPE_SINGLE`, `PREFILL_SWA_BOUNDARY_AG`,
+  `FORCE_PREFILL_FAST`, `SP_WO_A2A`, `PP_FUSE_P43B`, `PF_SCRATCH`, `DSPARK_WIN_KV`, `DSPARK_INT8_HEAD`,
+  `DSPARK_MTP2_DEMAND_PRUNE`, `DSPARK_GRAPH`, `DSPARK_RING_GRAPH`, `DSPARK_BODY_OPT`, `DEFER_DSPARK_SEED`,
+  `BV_GPU_MERGE`. All have `DS41_` in front.
 - **Off, and not ported:** `DSPARK_INT4_HEAD`, `DSPARK_SVD_HEAD`, `DSPARK_HEAD_G16`, `CERT_SPLIT_*`, `CERT_HI4_LOW_M`,
   `PB_CERT_BV`, `GATE_SEP`, `ATTN_SERIAL3_M16`, `RING_WAIT_L2PF_SKIP_WHEN_MHC_DEFERRED`, `PREFILL_W2_L2PIN`,
   `W2_L2_BUDGET_MIB`, `PREFILL_W1W3_M96`, `PREFILL_W1W3_P16A`, `PREFILL_DISCARD_L2`, `PREFILL_PAIRED_32K_W1W3`,
@@ -182,8 +208,13 @@ A switch of ds41-fast that is off by default isn't ported, and one that is on is
   (`HFD`) are on, but ds41-fast turns them off itself for 64 slots.
 - **An argument of `Load`:** the checksums of the pack, the most rows of a pass, the pages, and the pages of a slab.
 
-In the trace of the default launch these have no part either: cuBLASLt, `forward_prefill_pingpong_range`,
-`forward_tokens_paired_32k`, and `verify_dspark_block_distributed`. Together they are 7,000 lines.
+In the trace of the default launch these have no part either: `forward_tokens_paired_32k` (`28b`, 1,000 lines) and
+`verify_dspark_block_distributed` (`33`, 1,570 lines). cuBLASLt and `forward_prefill_pingpong_range` do. Prompts take
+the latter from 7,168 rows on.
+
+What cuBLASLt offers isn't settled. ds41-fast asks it for a way that doesn't split K, and takes a kernel of its own if
+there is none, without a word. Nobody has compared the results of the two here, and two ranks may take different ones.
+It seems better that the mover refuses to start then, but that is for the owner to decide.
 
 ## Different on purpose
 
@@ -199,36 +230,49 @@ In the trace of the default launch these have no part either: cuBLASLt, `forward
 ## What is left
 
 Five packages, which can be worked on at the same time. Each has its own files here, in `kernels/pending/src` and in
-`tests/trace/same`. In shared files each only adds lines: a phase in `bin/traced.rs`, a module in
-`kernels/pending/src/lib.rs`, and a crate in `kernels.rs`. "Lines" are those that are code and ran, of all that are code.
+`tests/trace/same`. In shared files each only adds lines: a phase in `bin/traced.rs`, a module in `lib.rs` and in
+`kernels/pending/src/lib.rs`, a crate in `kernels.rs`, and a buffer in `Rows`. "Lines" are those of the code that ran by
+default, of all that are code (`tests/trace/default_lines.txt`).
 
-| Package | Files here | From `src/runtime` | Lines | Compare |
-|---|---|---|---|---|
-| 1 Attention | `layers/attention.rs`, `layers/attention/` | `25_attention`; `run_kv_source_write` and `_impl` of `24_engram_kv_write`; `23_cqsp_comm` | 1,040 of 1,780 | attention's launches in all `prefill_*` and `decode_*` |
-| 2 Experts | `layers/experts.rs`, `layers/experts/` | `26_moe` | 450 of 950 | those of the experts in the same phases |
-| 3 Passes and the head | `passes.rs`, `passes/`, `layers/mod.rs`, `layers/mixes.rs` | `29_decode_forward`, `27_layer_forward`, `27b_prefill_slice`; the first 270 lines of `28_prefill_pingpong`; `prewarm_*` of `22_init_lifecycle`; `sample_*` of `35_slot_state` | 1,800 of 3,700 | whole phases, `warm`, `sample` |
-| 4 Drafter | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed` and what it calls of `37_early_work` | 1,150 of 4,300 | `draft_*`, and the seeds at the start of `decode_*` |
-| 5 Slots and Engram | `branches.rs`, `slots.rs`, `engram.rs`, `engram/` | `21_kv_pool` without the pool itself; `arm_prefix_resume` of `35_slot_state`; `run_engram_layer` of `24_engram_kv_write`; the rest of `37_early_work` | 600 of 1,000 | `verify_*`, `fork`, `resume`, and the Engram's lines in all passes |
+| Package | Files here | From `src/runtime` | Lines |
+|---|---|---|---|
+| 1 Attention | `layers/attention.rs`, `layers/attention/`, `products.rs` | `25_attention`; `run_kv_source_write` and `_impl` of `24_engram_kv_write`; `23_cqsp_comm` but for the Engram; cuBLASLt with `prewarm_prefill_cublaslt` of `22_init_lifecycle` | 1,060 of 1,610 |
+| 2 Experts and the layer | `layers/experts.rs`, `layers/experts/`, `layers/mod.rs`, `layers/mixes.rs` | `26_moe`, `27_layer_forward` | 880 of 1,660 |
+| 3 Passes and the head | `passes.rs`, `passes/` | `29_decode_forward`, `27b_prefill_slice`; `prewarm_prefill_cluster_agreed` of `22_init_lifecycle`; `sample_from_slot_last_hidden` of `35_slot_state` | 1,520 of 2,860 |
+| 4 Drafter | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
+| 5 Branches, Engram, long prompts | `branches.rs`, `slots.rs`, `engram.rs`, `engram/`, `long.rs`, `long/` | in this order: `reset_slot` to `disarm_completed_resume_redirects` of `21_kv_pool` and `arm_prefix_resume` of `35_slot_state` (340); `run_engram_layer` of `24_engram_kv_write`, `run_engram_wkv_proj` of `23_cqsp_comm` and the rest of `37_early_work` (140); `28_prefill_pingpong` (880) | 1,350 of 2,660 |
+
+They compare: 1 its launches in all `prefill_*` and `decode_*`, 2 the same for the experts and the ends of layers, 3
+whole phases, `start`, `warm` and `sample`, 4 `draft_*` and the seeds at the start of `decode_*`, and 5 `fork`,
+`resume`, the Engram's lines in all passes, and `prefill_9000` to `prefill_40000`.
 
 Notes for them:
 
-- `init` of `22_init_lifecycle` is mostly buffers. Each package makes its own in its `new`. That is also where the second
-  forms of the weights are made that only it uses: `z2b` for `wo_b`, `wq_b` and `wo_a` (1), for the shared `w2` and the
-  tables of `build_w2_table` (2), the INT8 head (3), and the drafter's heads (4).
+- `init` of `22_init_lifecycle` (550 lines) is mostly buffers. Each package makes its own in its `new`. That is also
+  where the second forms of the weights are made that only it uses: `z2b` for `wo_b`, `wq_b` and `wo_a` (1), for the
+  shared `w2` and the tables of `build_w2_table` (2), the INT8 head (3), and the drafter's heads (4). `destroy` (520
+  lines) needs no port.
 - 1 and 2 have a form for a few rows, one for prompts of up to 640 rows, and one in which the ranks share the rows.
-  Start with `prefill_100`: it has no graph and no fused ends. `Layers::run` is written for it.
+  Start with `prefill_100`: it has no graph, and `Layers::run` is written for it.
+- 3 decides which of the forms a pass takes, as `forward_tokens` does, and gives it to the layers. Agree on that first:
+  `Halves` in `layers/mod.rs` is the place for it.
+- 5 comes to `28_prefill_pingpong` last, because that calls what 1 and 2 make. It takes prompts from 7,168 rows on.
+- cuBLASLt needs `unsafe`. Keep it in `products.rs`, with one safe function that takes `Read` and `Write` (1). The
+  Engram's product uses it too (5). `same/base.py` leaves its lines at the start out until then.
 - 3 owns the graphs. `Stream::capture` takes the other streams that wait for events in it, since CUDA then captures them
-  too. Decode passes are cut into three graphs, so that the Engram's rows may come in between.
-- 3 and 4 use the ring's fused sums, which mix the streams too: `sum_mix` and `sum_mix_draft` in the trace. `Ring` has no
-  method for them yet. Whoever comes first adds them, with a line in `Told` of `bin/traced.rs`.
-- Some kernels read the ring's own memory, `ring_control` and `ring_state`. `Ring` has to give these out as views.
-- Only `rt_moe_decode_w1w3_lpt_redasync_kernel` signals an event while it runs. cuda-core has no launch for that. A plain
-  event after it is right, but it waits longer (2).
-- `embed_tokens` of `kernels/core` doesn't clear `d_comp_topk_n` and `d_cand_count`, and `rt_embed_mhc_init_kernel` does.
-  Either 3 clears them with fills, or the kernel gets them back.
+  too. Decode passes are cut into three or four graphs, so that the Engram's rows may come in between.
+- `Rows::sum_and_go_on` is the end of a half in decode passes, for 1 and 2. The drafter's own, `sum_mix_draft` and
+  `sum_mix_draft_wait` in the trace, isn't in `Ring` yet (4).
+- Many kernels of 1, 2 and 4 read the ring's own memory, `ring_control` and `ring_state` in the trace. The ported ones
+  take it as slices of `Control` and `State` of `kernels/ring`, and its slots as one more slice. `Ring` has to give
+  these out as buffers. 1 adds that first.
+- Only `rt_moe_decode_w1w3_lpt_redasync_kernel` signals an event while it runs. cuda-core has no launch for that. A
+  plain event after it is right, but it waits longer (2).
+- `embed_tokens` of `kernels/core` doesn't clear `d_comp_topk_n` and `d_cand_count`, and `rt_embed_mhc_init_kernel`
+  does. Either 3 clears them with fills, or the kernel gets them back.
 - `Slots::send` copies pages that two slots share. Nothing in the trace of ds41-fast does that in a pass, so it is only
   checked through the pipe (5).
 
 Beside `src/runtime`, and in none of the packages: the ring (`src/gpu_direct_ring.cpp`, 4,009 lines,
 `include/ds41_wormhole_roce.*`, 3,732, and the connections of `src/engine/06_cluster_mesh.cuh`), the Engram's store
-(`include/ds41_engram_*.hpp`, about 7,400), and images. The Rattle side of the pipes is also missing.
+(`include/ds41_engram_*.hpp`, about 7,400), and images (`36`). The Rattle side of the pipes is also missing.

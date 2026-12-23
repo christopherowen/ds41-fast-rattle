@@ -64,5 +64,16 @@ def update_streams(l):
     given = [output, 640 * m, *same.nothing] if l.template == ['true'] else [*same.nothing, output, 1280 * m]
     return 'update_streams', [streams, 2560 * m, *given, shares, m, crossed, 4 * m, out, 2560 * m, 1, 640]
 
-# After the attention of layer 39, whose end is fused in another way, only one row goes on. That isn't here yet.
-same.covers('prefill_100', '^launch rt_mhc_|^ring (sum_bf16|wave_)', until='rt_mhc_post_update_next_fused_p13e_kernel')
+@same.launch('rt_mhc_post_update_next_fused_p13e_kernel')
+def update_mix_project(l):
+    (streams, output, shares, crossed, weighed, function, norm, out, mixes, input, codes, scales, rows, width, epsilon,
+     whole, bands, packed, _) = l.arguments
+    assert (l.template, int(width), epsilon) == (['false', 'true'], ROW, EPSILON)
+    # Without the output of the experts in bands, or packed for the other ranks.
+    assert (whole, bands, packed) == ('1', '0', '0')
+    m = int(rows)
+    return 'update_mix_project', [streams, 2560 * m, output, 1280 * m, shares, 4 * m, crossed, 16 * m, weighed, 4 * m,
+                                  function, 24 * ROW, norm, 640, out, 2560 * m, mixes, 24 * m, input, 640 * m,
+                                  codes, 640 * m, scales, 160 * m, epsilon]
+
+same.covers('prefill_100', '^launch rt_mhc_|^ring (sum_bf16|wave_)')

@@ -10,7 +10,6 @@ use crate::error::Result;
 use crate::kernels::On;
 use crate::memory::Buffer;
 use crate::model::{ENGRAM_LAYERS, HIDDEN, SOURCES};
-use crate::not_ported;
 use crate::pass::Pass;
 use crate::slots::Slots;
 use crate::weights::Weights;
@@ -111,14 +110,18 @@ impl Layers {
     ) -> Result<()> {
         let Halves { layer: number, rows: count, kept } = half;
         let (rows, layer) = (&mut self.rows, &weights.layers[number]);
-        if kept < count {
-            return not_ported!("the last layer of a prompt");
-        }
         if layer.engram.is_some() {
             engram.run(on, number, weights, pass, rows)?;
         }
         if starts(number) {
             rows.start(on, &layer.attention_mix, count, layer.chooser.is_some())?;
+        }
+        if kept < count {
+            rows.share(on, &layer.attention_mix, count, kept)?;
+            self.attention.run(on, half, weights, slots, pass, rows)?;
+            rows.go_on_last(on, &layer.forward_mix, count, kept)?;
+            self.experts.run(on, half, weights, pass, rows)?;
+            return rows.update(on, count - kept, kept);
         }
         self.attention.run(on, half, weights, slots, pass, rows)?;
         rows.share(on, &layer.attention_mix, count, count)?;
@@ -127,7 +130,7 @@ impl Layers {
         rows.share(on, &layer.forward_mix, count, count)?;
         match weights.layers.get(number + 1) {
             Some(next) if !starts(number + 1) => rows.go_on(on, &next.attention_mix, count, next.chooser.is_some()),
-            _ => rows.update(on, count),
+            _ => rows.update(on, 0, count),
         }
     }
 }

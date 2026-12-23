@@ -67,4 +67,25 @@ pub mod kernels {
         let _ = (epsilon, whole);
         panic!();
     }
+
+    /// `rt_mhc_post_update_next_fused_p13e_kernel<false, true>` (include/ds41_prefill_mhc_opt.cuh:108): the same for up
+    /// to 16 rows in each block, and it multiplies the new streams by `weights` too. That gives the 24 numbers from
+    /// which the mixes after this half are made.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(128)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
+        streams.len() == 640 * shares.len(), output.len() == 320 * shares.len(), crossed.len() == 4 * shares.len(),
+        weighed.len() == shares.len(), weights.len() == 122880, norm.len() == 640,
+        next.len() == 640 * shares.len(), mixes.len() == 6 * shares.len(), input.len() == 160 * shares.len(),
+        codes.len() == 160 * shares.len(), scales.len() == 40 * shares.len(),
+    ))]
+    pub fn update_mix_project(
+        streams: &[u128], output: &[u128], shares: &[f32], crossed: &[f32], weighed: &[f32], weights: &[u128],
+        norm: &[u128], next: DisjointSlice<u128>, mixes: DisjointSlice<f32>, input: DisjointSlice<u128>,
+        codes: DisjointSlice<u64>, scales: DisjointSlice<u8>, epsilon: f32,
+    ) {
+        let _ = (launch, streams, output, shares, crossed, weighed, weights, norm, next, mixes, input, codes);
+        let _ = (scales, epsilon);
+        panic!();
+    }
 }

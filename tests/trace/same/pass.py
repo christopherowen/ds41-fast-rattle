@@ -12,7 +12,8 @@ same.host(r'(?<=<- )h_pass\+756544', "ds41-fast copies the windows of these rows
 
 same.only('cpp', r'^(allocate|fill) .*\b(d_(slot_ids|positions|token_ids|tap_slot_dst|batch_win_prev|'
           r'comp_(pair|save)_even|sample_(seeds|pos|temps|top_ps)|fork_meta)|h_fwd_(slot_ids|positions|token_ids|'
-          r'tap_dst|win_prev|pair_even|save_even|seeds|spos|temps)) ', "one block has all of these, and samples on their way are for 64 slots")
+          r'tap_dst|win_prev|pair_even|save_even|seeds|spos|temps)) ',
+          "one block has all of these, and samples on their way are for 64 slots")
 same.only('rust', r'^(allocate|fill) .*\b(d_pass|h_pass|h_fwd_(seeds|spos|temps)) ', "the same")
 
 PARTS = 'dec_meta_slab|slot_ids|positions|token_ids|tap_slot_dst|batch_win_prev|sample_(seeds|pos|temps)'

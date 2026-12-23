@@ -119,21 +119,25 @@ impl Pages {
     }
 }
 
-/// All that is ported of the layers for a few rows, up to the middle of the last layer. `Layers::run` has them in this
-/// order too, but for the last one.
+/// All that is ported of the layers for a few rows, and the norm in front of the head. `Layers::run` has them in this
+/// order too.
 fn mix_layers(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, length: usize) -> Result<()> {
     let (stream, numbers) = (on.stream, ..length * HIDDEN);
     for (number, layer) in weights.layers.iter().enumerate() {
         if number == 20 {
-            rows.norm(on, &layer.attention_mix, length)?;
+            rows.norm(on, &layer.attention_mix.norm, 0, length)?;
         }
         if layers::starts(number) {
             rows.start(on, &layer.attention_mix, length, layer.chooser.is_some())?;
         }
         let Some(next) = weights.layers.get(number + 1) else {
-            // Only the last row goes on from here. What comes after this isn't ported.
+            // Only the last row goes on from here.
             rows.share(on, &layer.attention_mix, length, 1)?;
-            return on.ring.sum(stream, &mut stream.write(&mut rows.output, ..HIDDEN)?, None);
+            on.ring.sum(stream, &mut stream.write(&mut rows.output, ..HIDDEN)?, None)?;
+            rows.go_on_last(on, &layer.forward_mix, length, 1)?;
+            on.ring.sum(stream, &mut stream.write(&mut rows.output, ..HIDDEN)?, None)?;
+            rows.update(on, length - 1, 1)?;
+            return rows.norm(on, &weights.norm, length - 1, 1);
         };
         on.ring.sum(stream, &mut stream.write(&mut rows.output, numbers)?, None)?;
         rows.share(on, &layer.attention_mix, length, length)?;
@@ -142,7 +146,7 @@ fn mix_layers(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, length: us
         on.ring.sum_waves(stream, &mut stream.write(&mut rows.output, numbers)?, true, None)?;
         rows.share(on, &layer.forward_mix, length, length)?;
         if layers::starts(number + 1) {
-            rows.update(on, length)?;
+            rows.update(on, 0, length)?;
         } else {
             rows.go_on(on, &next.attention_mix, length, next.chooser.is_some())?;
         }

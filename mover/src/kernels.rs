@@ -15,7 +15,7 @@
 use crate::device::{Device, Stream};
 use crate::error::{During, Result};
 use crate::ring::Ring;
-use cuda_core::{LaunchConfig1D, LaunchConfig2D, LaunchConfig3D, LaunchContractError};
+use cuda_core::{LaunchConfig1D, LaunchConfig2D, LaunchContractError};
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -86,13 +86,6 @@ impl Kernels {
     ) -> Result<Rc<L>> {
         let ([x, y], [tx, ty]) = ([count(blocks[0])?, count(blocks[1])?], threads);
         self.get([x, y, 1, tx, ty, 1, 0], || prepare(LaunchConfig2D::new((x, y), (tx, ty), 0)))
-    }
-
-    pub fn three<L: 'static>(
-        &self, blocks: [usize; 3], threads: [u32; 3], prepare: impl FnOnce(LaunchConfig3D) -> Prepared<L>,
-    ) -> Result<Rc<L>> {
-        let ([x, y, z], [tx, ty, tz]) = ([count(blocks[0])?, count(blocks[1])?, count(blocks[2])?], threads);
-        self.get([x, y, z, tx, ty, tz, 0], || prepare(LaunchConfig3D::new((x, y, z), (tx, ty, tz), 0)))
     }
 }
 
