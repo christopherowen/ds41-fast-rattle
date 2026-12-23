@@ -1,8 +1,8 @@
 //! What ds41-fast's engine runs in one step of its health check: the norm in front of the experts, the experts' layers
 //! from one slab of weights, and the sum over the experts of a token. Unless another file is named, the lines below are
-//! of kernels/ds41_mxfp4_blackwell_mma.cu. An expert has two layers `w1` and `w3`, whose product under the gate goes to a
-//! layer `w2`. The weights are e2m1 with a scale for 32 of them, those of all experts one after another. `starts` says where
-//! the rows of each expert begin, and `active` which expert it is.
+//! of kernels/ds41_mxfp4_blackwell_mma.cu. An expert has two layers `w1` and `w3`, whose product under the gate goes to
+//! a layer `w2`. The weights are e2m1 with a scale for 32 of them, those of all experts one after another. `starts`
+//! says where the rows of each expert begin, and `active` which expert it is.
 
 use crate::each;
 use crate::experts::Place;
@@ -87,9 +87,9 @@ mod kernels {
         }
     }
 
-    /// `ds41_moe_blackwell_mxfp8_fp4_w1w3_swiglu_kernel<1>` (:165): the first two layers and the gate, for 32 outputs of an
-    /// expert. The codes `x` of 16 rows go to shared memory in steps of 128 inner elements, whose weights are loaded a
-    /// step ahead.
+    /// `ds41_moe_blackwell_mxfp8_fp4_w1w3_swiglu_kernel<1>` (:165): the first two layers and the gate, for 32 outputs
+    /// of an expert. The codes `x` of 16 rows go to shared memory in steps of 128 inner elements, whose weights are
+    /// loaded a step ahead.
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (x.len() == 8 * x_scales.len()))]
     pub fn up_from_slab(
@@ -163,8 +163,8 @@ mod kernels {
         }
     }
 
-    /// `ds41_moe_blackwell_w2_smem_resident_kernel<1, 8, true>` (:359): the last layer times each row's share, for 256 outputs of
-    /// an expert in 8 turns. The codes of 16 rows are in shared memory for all turns.
+    /// `ds41_moe_blackwell_w2_smem_resident_kernel<1, 8, true>` (:359): the last layer times each row's share, for 256
+    /// outputs of an expert in 8 turns. The codes of 16 rows are in shared memory for all turns.
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (codes.len() == 2 * scales.len()))]
     pub fn down_from_slab(
@@ -253,8 +253,8 @@ mod kernels {
         }
     }
 
-    /// `ds41_moe_lockfree_gather_reduce_f32_kernel` (:586): the sum of the results of each token's six experts, by the number
-    /// of the pair. A negative number stands for none. `rows` has how many tokens there are, if not all.
+    /// `ds41_moe_lockfree_gather_reduce_f32_kernel` (:586): the sum of the results of each token's six experts, by the
+    /// number of the pair. A negative number stands for none. `rows` has how many tokens there are, if not all.
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (rows.len() <= 1))]
     pub fn sum_by_pair(pairs: &[f32], places: &[u32], mut out: DisjointSlice<f32>, most: u32, rows: &[u32]) {

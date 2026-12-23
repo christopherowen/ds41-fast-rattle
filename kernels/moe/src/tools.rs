@@ -1,12 +1,12 @@
 //! Instructions that cuda_device lacks, and loops that must not stay loops.
 
+use crate::experts::{by_ones, by_twos, four, wide};
 use cuda_device::atomic::DeviceAtomicU32;
 use cuda_device::prmt::prmt;
+use cuda_device::shared::cvta_generic_to_shared_u32;
 use cuda_device::wmma::{mma_m16n8k32_mxf8f6f4_f32_e4m3_e2m1, mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3};
 use cuda_device::{DisjointSlice, convert, ptx_asm, warp};
-use cuda_device::shared::cvta_generic_to_shared_u32;
-use crate::experts::{by_ones, by_twos, four, wide};
-use ds41_common::{inverse, put, let_the_next_kernel_start, wait_for_the_kernel_before};
+use ds41_common::{inverse, let_the_next_kernel_start, put, wait_for_the_kernel_before};
 
 /// The experts that a row chooses from, and how many it takes.
 pub const EXPERTS: usize = 384;
@@ -128,7 +128,13 @@ pub fn store_16_cg(to: &mut u128, value: u128, policy: u64) {
 /// The value of a ue8m0 scale. 255, which is no number, counts as zero.
 #[inline(always)]
 pub fn of_scale(scale: u32) -> f32 {
-    f32::from_bits(if scale == 255 { 0 } else if scale == 0 { 0x0040_0000 } else { scale << 23 })
+    f32::from_bits(if scale == 255 {
+        0
+    } else if scale == 0 {
+        0x0040_0000
+    } else {
+        scale << 23
+    })
 }
 
 /// The values of two e4m3 codes.
@@ -363,14 +369,25 @@ macro_rules! passing {
 }
 passing!(
     /// Loads words that aren't kept in the L1 cache, with a policy for the L2 cache: one, two or four.
-    word_passing, 1, "ld.global.L1::no_allocate.L2::cache_hint.u32 %0, [%1], %2;", |a| [a]);
+    word_passing,
+    1,
+    "ld.global.L1::no_allocate.L2::cache_hint.u32 %0, [%1], %2;",
+    |a| [a]
+);
 passing!(
     /// See `word_passing`.
-    two_passing, 2, "ld.global.L1::no_allocate.L2::cache_hint.v2.u32 {%0, %1}, [%2], %3;", |a, b| [a, b]);
+    two_passing,
+    2,
+    "ld.global.L1::no_allocate.L2::cache_hint.v2.u32 {%0, %1}, [%2], %3;",
+    |a, b| [a, b]
+);
 passing!(
     /// See `word_passing`.
-    four_passing, 4, "ld.global.L1::no_allocate.L2::cache_hint.v4.u32 {%0, %1, %2, %3}, [%4], %5;",
-    |a, b, c, d| [a, b, c, d]);
+    four_passing,
+    4,
+    "ld.global.L1::no_allocate.L2::cache_hint.v4.u32 {%0, %1, %2, %3}, [%4], %5;",
+    |a, b, c, d| [a, b, c, d]
+);
 
 /// The low word of two after a shift to the right, by less than 32 bits.
 #[inline(always)]
@@ -430,8 +447,8 @@ pub fn write_codes(codes: &mut DisjointSlice<u8>, scales: &mut DisjointSlice<u8>
     }
 }
 
-/// One of the `blocks` scales of a row: number `k`. Without `offsets` a row has a byte for each. Else it begins with how it
-/// is packed: 1 for a least scale and a bit for each, 2 for a least scale and two bits for each, or plain bytes.
+/// One of the `blocks` scales of a row: number `k`. Without `offsets` a row has a byte for each. Else it begins with
+/// how it is packed: 1 for a least scale and a bit for each, 2 for a least scale and two bits for each, or plain bytes.
 /// `dev_read_1scale_u8` (01_device_primitives.cuh:70).
 #[inline(always)]
 pub fn one_scale(bytes: &[u8], offsets: &[u32], row: usize, k: usize, blocks: usize) -> u32 {
@@ -504,8 +521,12 @@ pub unsafe fn word_of(from: *const u128, t: usize) -> u32 {
 #[inline(always)]
 pub fn eight_of(mine: [u32; 4], g: usize, t: usize, k: usize) -> [u32; 2] {
     let from = (g * 4 + k) as u32;
-    let [a, b, c, d] =
-        [warp::shuffle(mine[0], from), warp::shuffle(mine[1], from), warp::shuffle(mine[2], from), warp::shuffle(mine[3], from)];
+    let [a, b, c, d] = [
+        warp::shuffle(mine[0], from),
+        warp::shuffle(mine[1], from),
+        warp::shuffle(mine[2], from),
+        warp::shuffle(mine[3], from),
+    ];
     let (low, high) = if t < 2 { (a, c) } else { (b, d) };
     spread(if t % 2 == 1 { low >> 16 | high >> 16 << 16 } else { low & 0xFFFF | high << 16 })
 }

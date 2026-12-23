@@ -69,8 +69,8 @@ macro_rules! one {
 
             #[kernel(launch_context = launch)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-                x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(), y.len() == m * n,
-            ))]
+                        x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(), y.len() == m * n,
+                    ))]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], mut y: DisjointSlice<$out>, m: u32, n: u32,
                 k: u32, w_row: u32, w_column: u32, w_columns: u32,
@@ -107,8 +107,8 @@ macro_rules! one {
 one!(coded_one, f32);
 one!(coded_one_bf16, u16);
 
-/// `rt_linear_mxfp8_gemv_multi_kernel` (07_linear_mxfp8.cuh:77): up to `$most` rows of `x` times a column of `w` in each
-/// warp, which reads the column once.
+/// `rt_linear_mxfp8_gemv_multi_kernel` (07_linear_mxfp8.cuh:77): up to `$most` rows of `x` times a column of `w` in
+/// each warp, which reads the column once.
 macro_rules! column {
     ($name:ident, $out:tt, $most:literal, $rows:tt) => {
         #[cuda_module]
@@ -317,7 +317,8 @@ macro_rules! copy {
 /// Asks for 64 bytes of some rows of `$from`, or puts zeros for a row past the end. The four parts of a row change
 /// places from row to row, so that the lanes of a warp read from different banks.
 macro_rules! ask_mixed {
-    ($stages:tt, $to:ident, $base:expr, $rows:expr, $thread:ident, $from:ident[$start:expr; $stride:expr], $first:expr, $end:expr, $policy:ident) => {
+    ($stages:tt, $to:ident, $base:expr, $rows:expr, $thread:ident, $from:ident[$start:expr; $stride:expr], $first:expr,
+        $end:expr, $policy:ident) => {
         let mut at = $thread;
         while at < 4 * $rows {
             let row = at / 4;
@@ -336,7 +337,8 @@ macro_rules! ask_mixed {
 
 /// Puts a tile's result into shared memory as bf16.
 macro_rules! gather_bf16 {
-    ($shared:ident, $sums:ident, $columns:literal, $down:tt x $across:tt, ($g:ident, $t:ident, $top:ident, $left:ident)) => {
+    ($shared:ident, $sums:ident, $columns:literal, $down:tt x $across:tt,
+        ($g:ident, $t:ident, $top:ident, $left:ident)) => {
         each!(I in $down {
             each!(J in $across {
                 let at = ($top + I * 16 + $g) * ($columns / 2) + ($left + J * 8 + $t * 2) / 2;
@@ -466,7 +468,8 @@ macro_rules! keep_codes {
 /// arrive. Then the tile's result takes the same memory, and `$keep` writes it out 16 bytes at a time.
 macro_rules! tiled {
     (
-        $name:ident, $rows:literal x $columns:literal, stages $stages:tt, $down:tt x $across:tt x $halves:tt, $keep:ident,
+        $name:ident, $rows:literal x $columns:literal, stages $stages:tt, $down:tt x $across:tt x $halves:tt,
+        $keep:ident,
         ($($out:ident: $type:tt),*), ($($more:ident: $more_type:tt),*)
     ) => {
         #[cuda_module]
@@ -479,7 +482,8 @@ macro_rules! tiled {
                 x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(),
             ))]
             pub fn $name(
-                x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], $(mut $out: DisjointSlice<$type>,)* m: u32, n: u32,
+                x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], $(mut $out: DisjointSlice<$type>,)* m: u32,
+                n: u32,
                 k: u32, w_row: u32, w_column: u32, w_columns: u32, x_stride: u32, x_group: u32, y_stride: u32,
                 y_group: u32, w_group: u32, $($more: $more_type),*
             ) {
@@ -631,7 +635,8 @@ tiled!(coded_128x128_codes, 128 x 128, stages 3, [0 1] x [0 1 2 3 4 5 6 7] x [0 
 /// warp read from different banks. With `two`, the blocks past the last column go on with a second layer.
 macro_rules! decode {
     (
-        $name:ident, $threads:literal threads, warps $down:literal x $across:literal at $blocks:literal, $step:literal $all:tt, $parts:literal $each:tt,
+        $name:ident, $threads:literal threads, warps $down:literal x $across:literal at $blocks:literal,
+        $step:literal $all:tt, $parts:literal $each:tt,
         $layers:ident, $keep:ident, ($($out:ident: $type:tt),*), ($($more:ident: $more_type:tt),*; $($count:ident),*)
     ) => {
         #[cuda_module]
@@ -644,7 +649,8 @@ macro_rules! decode {
                 x.len() == 2 * x_scale.len(), w.len() == 64 * w_scale.len(),
             ))]
             pub fn $name(
-                x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], $(mut $out: DisjointSlice<$type>,)* m: u32, n: u32,
+                x: &[u128], x_scale: &[u8], w: &[u128], w_scale: &[u8], $(mut $out: DisjointSlice<$type>,)* m: u32,
+                n: u32,
                 k: u32, w_row: u32, w_column: u32, w_columns: u32, x_stride: u32, x_group: u32, y_stride: u32,
                 y_group: u32, w_group: u32, $($more: &$more_type,)* $($count: u32),*
             ) {
@@ -654,7 +660,8 @@ macro_rules! decode {
                 const COLUMNS: usize = $across * $parts * 8;
                 const WIDE: usize = $step * 2;
                 const W: usize = 2 * ROWS * WIDE * 4;
-                static mut SHARED: SharedArray<u32, { 2 * ($down * 16 + $across * $parts * 8) * $step * 8 }, 16> = SharedArray::UNINIT;
+                const WORDS: usize = 2 * ($down * 16 + $across * $parts * 8) * $step * 8;
+                static mut SHARED: SharedArray<u32, WORDS, 16> = SharedArray::UNINIT;
                 static mut X_SCALE: SharedArray<u8, { 2 * $down * 16 * $step }> = SharedArray::UNINIT;
                 static mut W_SCALE: SharedArray<u8, { 2 * $step }> = SharedArray::UNINIT;
                 let _ = launch;
@@ -702,7 +709,8 @@ macro_rules! decode {
                         while at < rows * ($some * 2) {
                             let (row, part) = (at / ($some * 2), at % ($some * 2));
                             let to = (($stage * ROWS + row) * WIDE + (part ^ row % 8)) * 4;
-                            unsafe { copy_16(&raw mut SHARED[to], &x[(x_first + row * x_stride + $block) * 2 + part], last) };
+                            let from = &x[(x_first + row * x_stride + $block) * 2 + part];
+                            unsafe { copy_16(&raw mut SHARED[to], from, last) };
                             at += THREADS;
                         }
                     };
@@ -770,7 +778,8 @@ macro_rules! decode {
                             let column = left + J * 8 + g;
                             let at = W + ($stage * COLUMNS + column) * (WIDE * 4) + t;
                             let two = unsafe {
-                                [SHARED[at + (block * 2 ^ column % 8) * 4], SHARED[at + ((block * 2 + 1) ^ column % 8) * 4]]
+                                [SHARED[at + (block * 2 ^ column % 8) * 4],
+                                    SHARED[at + ((block * 2 + 1) ^ column % 8) * 4]]
                             };
                             sums[J] = unsafe { mma_codes(sums[J], of_x, two, of_row, of_column) };
                         });
@@ -808,7 +817,8 @@ macro_rules! decode {
                     step += 1;
                 }
                 let at = (first_row, first_column + left, warp / $across * 16 + g, t, left, thread);
-                $keep!(SHARED, sums, $each, at, (rows, m, n, stride, group * y_group as usize), COLUMNS, THREADS, ($($out),*));
+                $keep!(SHARED, sums, $each, at, (rows, m, n, stride, group * y_group as usize), COLUMNS, THREADS,
+                    ($($out),*));
             }
         }
     };
@@ -891,7 +901,8 @@ macro_rules! decode_codes {
             let scale = scale_for(most);
             let by = inverse(scale);
             let to = (first_row + row) * stride + y_group + first_column - left;
-            put!($codes, to / 4 + thread % 8, code(a * by) | code(b * by) << 8 | code(c * by) << 16 | code(d * by) << 24);
+            put!($codes, to / 4 + thread % 8,
+                code(a * by) | code(b * by) << 8 | code(c * by) << 16 | code(d * by) << 24);
             if thread % 8 == 0 {
                 put!($scales, to / 32, scale as u8);
             }
@@ -903,25 +914,30 @@ decode!(decode_16x16, 64 threads, warps 1 x 2 at 4, 8 [0 1 2 3 4 5 6 7], 1 [0], 
 decode!(decode_16x16_bf16, 64 threads, warps 1 x 2 at 4, 8 [0 1 2 3 4 5 6 7], 1 [0], one, decode_bf16, (y: u32), (;));
 decode!(decode_16x32, 128 threads, warps 1 x 4 at 4, 8 [0 1 2 3 4 5 6 7], 1 [0], one, decode_f32, (y: f32), (;));
 decode!(decode_16x32_bf16, 128 threads, warps 1 x 4 at 4, 8 [0 1 2 3 4 5 6 7], 1 [0], one, decode_bf16, (y: u32), (;));
-decode!(decode_16x32_codes, 128 threads, warps 1 x 4 at 4, 8 [0 1 2 3 4 5 6 7], 1 [0], one, decode_codes, (codes: u32, scales: u8), (;));
+decode!(decode_16x32_codes, 128 threads, warps 1 x 4 at 4, 8 [0 1 2 3 4 5 6 7], 1 [0], one, decode_codes,
+    (codes: u32, scales: u8), (;));
 decode!(decode_32x16, 128 threads, warps 2 x 2 at 4, 8 [0 1 2 3 4 5 6 7], 1 [0], one, decode_f32, (y: f32), (;));
 decode!(decode_32x16_bf16, 128 threads, warps 2 x 2 at 4, 8 [0 1 2 3 4 5 6 7], 1 [0], one, decode_bf16, (y: u32), (;));
 decode!(decode_32x32, 256 threads, warps 2 x 4 at 3, 8 [0 1 2 3 4 5 6 7], 1 [0], one, decode_f32, (y: f32), (;));
 decode!(decode_32x32_bf16, 256 threads, warps 2 x 4 at 3, 8 [0 1 2 3 4 5 6 7], 1 [0], one, decode_bf16, (y: u32), (;));
-decode!(decode_32x32_codes, 256 threads, warps 2 x 4 at 3, 8 [0 1 2 3 4 5 6 7], 1 [0], one, decode_codes, (codes: u32, scales: u8), (;));
+decode!(decode_32x32_codes, 256 threads, warps 2 x 4 at 3, 8 [0 1 2 3 4 5 6 7], 1 [0], one, decode_codes,
+    (codes: u32, scales: u8), (;));
 decode!(decode_64x16, 256 threads, warps 4 x 2 at 3, 8 [0 1 2 3 4 5 6 7], 1 [0], one, decode_f32, (y: f32), (;));
 decode!(decode_64x16_bf16, 256 threads, warps 4 x 2 at 3, 8 [0 1 2 3 4 5 6 7], 1 [0], one, decode_bf16, (y: u32), (;));
 decode!(decode_64x32, 512 threads, warps 4 x 4 at 2, 4 [0 1 2 3], 1 [0], one, decode_f32, (y: f32), (;));
 decode!(decode_64x32_bf16, 512 threads, warps 4 x 4 at 2, 4 [0 1 2 3], 1 [0], one, decode_bf16, (y: u32), (;));
-decode!(decode_64x32_codes, 512 threads, warps 4 x 4 at 2, 4 [0 1 2 3], 1 [0], one, decode_codes, (codes: u32, scales: u8), (;));
+decode!(decode_64x32_codes, 512 threads, warps 4 x 4 at 2, 4 [0 1 2 3], 1 [0], one, decode_codes,
+    (codes: u32, scales: u8), (;));
 decode!(decode_96x16, 384 threads, warps 6 x 2 at 2, 4 [0 1 2 3], 1 [0], one, decode_f32, (y: f32), (;));
 decode!(decode_96x16_bf16, 384 threads, warps 6 x 2 at 2, 4 [0 1 2 3], 1 [0], one, decode_bf16, (y: u32), (;));
 decode!(decode_96x32, 384 threads, warps 6 x 2 at 2, 4 [0 1 2 3], 2 [0 1], one, decode_f32, (y: f32), (;));
 decode!(decode_96x32_bf16, 384 threads, warps 6 x 2 at 2, 4 [0 1 2 3], 2 [0 1], one, decode_bf16, (y: u32), (;));
-decode!(decode_96x32_codes, 384 threads, warps 6 x 2 at 2, 4 [0 1 2 3], 2 [0 1], one, decode_codes, (codes: u32, scales: u8), (;));
+decode!(decode_96x32_codes, 384 threads, warps 6 x 2 at 2, 4 [0 1 2 3], 2 [0 1], one, decode_codes,
+    (codes: u32, scales: u8), (;));
 decode!(decode_16x16_two, 64 threads, warps 1 x 2 at 4, 8 [0 1 2 3 4 5 6 7], 1 [0], two, decode_bf16, (y: u32, y2: u32),
     (w2: [u128], w2_scale: [u8]; n2));
-decode!(decode_32x16_two, 128 threads, warps 2 x 2 at 4, 8 [0 1 2 3 4 5 6 7], 1 [0], two, decode_bf16, (y: u32, y2: u32),
+decode!(decode_32x16_two, 128 threads, warps 2 x 2 at 4, 8 [0 1 2 3 4 5 6 7], 1 [0], two, decode_bf16,
+    (y: u32, y2: u32),
     (w2: [u128], w2_scale: [u8]; n2));
 decode!(decode_64x32_two, 512 threads, warps 4 x 4 at 2, 4 [0 1 2 3], 1 [0], two, decode_bf16, (y: u32, y2: u32),
     (w2: [u128], w2_scale: [u8]; n2));

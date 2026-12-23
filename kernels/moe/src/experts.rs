@@ -8,9 +8,9 @@
 //! tile of a row's six adds them up.
 //!
 //! `counts` has: [0] the tasks of `up` taken after the first of each block, [1] those of `down`, [2] the experts whose
-//! first layers are done, [3] the blocks that have finished, [4] and [5] as `wire` says, [6] the blocks of `up` that have
-//! finished, [7] whether `down` has failed, [16..400] the finished parts of each expert's first layers, and [400..784] the
-//! list of those done.
+//! first layers are done, [3] the blocks that have finished, [4] and [5] as `wire` says, [6] the blocks of `up` that
+//! have finished, [7] whether `down` has failed, [16..400] the finished parts of each expert's first layers, and
+//! [400..784] the list of those done.
 //!
 //! The sums go to the output, or with a `wire` right into the ring's send buffer, `one` in one piece and `two` in two
 //! waves.
@@ -23,7 +23,8 @@ use crate::wire::{Buffer, LOCAL, ONE, TWO, Waves, Wire, pause, place_in_waves};
 use cuda_device::atomic::{AtomicOrdering::*, BlockAtomicU32, DeviceAtomicU32};
 use cuda_device::wmma::{ldmatrix_x2, ldmatrix_x4};
 use cuda_device::{
-    DisjointSlice, SharedArray, barrier, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp,
+    DisjointSlice, SharedArray, barrier, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread,
+    warp,
 };
 use ds41_common::{HIDDEN, Quad, inverse};
 
@@ -106,6 +107,8 @@ pub struct Down<'a> {
     pub described: bool,
     pub shared: &'a [u128],
     pub width: usize,
+    /// The pair that `codes` and `scales` begin with.
+    pub first: usize,
 }
 
 /// An expert's array, or an empty one if there are none.
@@ -143,8 +146,8 @@ pub fn by_twos(base: u32, bits: u32) -> u32 {
     base.wrapping_add((bits & 3) | (bits & 0x0C) << 6 | (bits & 0x30) << 12 | (bits & 0xC0) << 18)
 }
 
-/// A row of 160 scales for `w1` or `w3`. Without `offsets` it has a byte for each. Else it begins with how it is packed:
-/// 1 for a least scale and a bit for each, 2 for a least scale and two bits for each, or plain bytes.
+/// A row of 160 scales for `w1` or `w3`. Without `offsets` it has a byte for each. Else it begins with how it is
+/// packed: 1 for a least scale and a bit for each, 2 for a least scale and two bits for each, or plain bytes.
 #[derive(Clone, Copy)]
 pub struct Packed<'a> {
     bytes: &'a [u8],
@@ -255,12 +258,14 @@ impl<'a> Packed<'a> {
     }
 }
 
-/// The scales of a row of `w2`, 18 or 16 of them, filled up with ones. With `described` an offset may itself describe the
-/// row: a least scale and 18 bits. `decode_row_scales_k_fast` (:672).
+/// The scales of a row of `w2`, 18 or 16 of them, filled up with ones. With `described` an offset may itself describe
+/// the row: a least scale and 18 bits. `decode_row_scales_k_fast` (:672).
 #[inline(always)]
 pub fn row_scales<const COUNT: usize>(bytes: &[u8], offsets: &[u32], described: bool, row: usize) -> [u32; 5] {
-    let rest = |at: usize| if COUNT == 18 { bytes[at] as u32 | (bytes[at + 1] as u32) << 8 | 0x7F7F_0000 } else { ONES };
-    let plain = |at: usize| [four(bytes, at), four(bytes, at + 4), four(bytes, at + 8), four(bytes, at + 12), rest(at + 16)];
+    let rest =
+        |at: usize| if COUNT == 18 { bytes[at] as u32 | (bytes[at + 1] as u32) << 8 | 0x7F7F_0000 } else { ONES };
+    let plain =
+        |at: usize| [four(bytes, at), four(bytes, at + 4), four(bytes, at + 8), four(bytes, at + 12), rest(at + 16)];
     if offsets.len() == 0 {
         let at = row * COUNT;
         let address = bytes.as_ptr() as usize + at;
@@ -334,8 +339,7 @@ pub fn code_scales<const COUNT: usize>(bytes: &[u8], row: usize) -> [u32; 5] {
     let at = row * COUNT;
     if COUNT == 16 || (bytes.as_ptr() as usize + at) % 4 == 0 {
         let it = wide::<u32, 4>(bytes, at);
-        let last =
-            if COUNT == 18 { half_cg(&wide::<u16, 1>(bytes, at + 16)[0]) as u32 | 0x7F7F_0000 } else { ONES };
+        let last = if COUNT == 18 { half_cg(&wide::<u16, 1>(bytes, at + 16)[0]) as u32 | 0x7F7F_0000 } else { ONES };
         [word_cg(&it[0]), word_cg(&it[1]), word_cg(&it[2]), word_cg(&it[3]), last]
     } else {
         let first = half_cg(&wide::<u16, 1>(bytes, at)[0]);
@@ -408,8 +412,9 @@ macro_rules! order_few {
     ($starts:ident, $active:ident, $thread:ident) => {{
         if $thread < 32 {
             let lane = $thread;
-            let rows_of =
-                |expert: usize| if expert < $active { $starts[expert + 1].wrapping_sub($starts[expert]) as i32 } else { 0 };
+            let rows_of = |expert: usize| {
+                if expert < $active { $starts[expert + 1].wrapping_sub($starts[expert]) as i32 } else { 0 }
+            };
             let earlier = (1u32 << lane) - 1;
             let rows = rows_of(lane);
             let low = Groups::of(rows);
@@ -589,7 +594,8 @@ macro_rules! up_tile {
                     let (row, of_x) = up_tile!(@row $way $rows, lane, g, t, some);
                     let of_x = unsafe { X_SCALES[of_x * 8 + q] };
                     each!(B in [0 1 2 3] {
-                        let two = unsafe { eight(&raw const ROOM[$w_at + ((warp * 8 + g) * 32 + ((q * 4 + B) ^ g)) * 4], t) };
+                        let at = $w_at + ((warp * 8 + g) * 32 + ((q * 4 + B) ^ g)) * 4;
+                        let two = unsafe { eight(&raw const ROOM[at], t) };
                         let k = ($q * 4 + B) * 2;
                         unsafe {
                             let x = up_tile!(@load $way, row * $wide, k, row % 8, lane);
@@ -662,7 +668,8 @@ macro_rules! up_tile {
             });
         }
     };
-    // A lane's row for the tensor cores, and the row whose scale it gives. With `turns` a row past the end is the first.
+    // A lane's row for the tensor cores, and the row whose scale it gives. With `turns` a row past the end is the
+    // first.
     (@row turns $rows:tt, $lane:ident, $g:ident, $t:ident, $some:ident) => {
         (if $lane % 8 >= $some { 0 } else { $lane % 8 }, if $g >= $some { 0 } else { $g })
     };
@@ -679,7 +686,8 @@ macro_rules! up_tile {
     (@load $way:ident, $row:expr, $k:ident, $turn:expr, $lane:ident) => {
         ldmatrix_x4(&raw const ROOM[($row + (($k + $lane / 16) ^ $turn)) * 4])
     };
-    (@steps turns, $gate:ident, $up:ident, $w1:ident, $w3:ident, $packed:ident, $t:ident, $policy:expr, $begin:ident) => {
+    (@steps turns, $gate:ident, $up:ident, $w1:ident, $w3:ident, $packed:ident, $t:ident, $policy:expr,
+        $begin:ident) => {
         load!(0, 0, 64);
         keep!();
         thread::sync_threads();
@@ -718,7 +726,8 @@ macro_rules! up_tile {
             step += 1;
         }
     };
-    (@steps $way:ident, $gate:ident, $up:ident, $w1:ident, $w3:ident, $packed:ident, $t:ident, $policy:expr, $begin:ident) => {
+    (@steps $way:ident, $gate:ident, $up:ident, $w1:ident, $w3:ident, $packed:ident, $t:ident, $policy:expr,
+        $begin:ident) => {
         up_tile!(@load_step $way, 0);
         keep!();
         thread::sync_threads();
@@ -811,10 +820,11 @@ macro_rules! begin {
     };
 }
 
-/// `rt_moe_decode_w1w3_lpt_kernel` (:2706): the first two layers of all experts of a decode step. With `early` the kernel
-/// before may still run, and `mode` says how the sums will go to the ring.
+/// `rt_moe_decode_w1w3_lpt_kernel` (:2706): the first two layers of all experts of a decode step. With `early` the
+/// kernel before may still run, and `mode` says how the sums will go to the ring.
 macro_rules! up {
-    ($name:ident, at least $blocks:literal, $words:literal words, $order:ident, |$count:ident| $small:expr, $ways:tt) => {
+    ($name:ident, at least $blocks:literal, $words:literal words, $order:ident, |$count:ident| $small:expr,
+        $ways:tt) => {
         #[cuda_module]
         mod $name {
             use super::*;
@@ -887,8 +897,8 @@ up!(up_full, at least 2, 8192 words, order_many, |rows| true, [whole 16 at 4096,
 up!(up_8, at least 3, 6144 words, order_few, |rows| true, [turns 8 at 2048, none]);
 up!(up_mixed, at least 3, 6144 words, order_many, |rows| rows <= 8, [turns 8 at 2048, halves 16 at 2048]);
 
-/// `rt_moe_decode_w1w3_lpt_redasync_kernel` (:3077): the same for a `down_early` that runs at the same time. It counts the
-/// finished parts of each expert, and lets the next kernel start in the third step of a block's first task.
+/// `rt_moe_decode_w1w3_lpt_redasync_kernel` (:3077): the same for a `down_early` that runs at the same time. It counts
+/// the finished parts of each expert, and lets the next kernel start in the third step of a block's first task.
 macro_rules! up_early {
     ($name:ident, $order:ident, up to $most:literal, |$count:ident| $small:expr, $ways:tt) => {
         #[cuda_module]
@@ -977,7 +987,7 @@ up_early!(up_early, order_many, up to 384, |rows| rows <= 8, [whole 8 at 2048, h
 macro_rules! down_tile {
     (
         $way:ident $subs:tt, most $most:tt, inner $inner:literal, room $room:literal, $it:ident, $tile:ident,
-        $place:ident, $first:ident, $last:ident, $arrived:ident, $pairs:ident, $sums:ident, $wire:ident $wired:tt,
+        $place:ident, $first:ident, $last:ident, $arrived:ident, $pairs:ident, $sums:ident, $sent:ident,
         $ready:tt
     ) => {'tile: {
         const ROW: usize = $inner / 16;
@@ -1021,7 +1031,8 @@ macro_rules! down_tile {
             let policy = if done + $most >= count { $first } else { $last };
             ask!(0, policy);
             if done == 0 && thread < 64 {
-                let its = row_scales::<BLOCKS>($it.s[expert], array_of($it.o, expert), $it.described, part * 64 + thread);
+                let its = row_scales::<BLOCKS>($it.s[expert], array_of($it.o, expert), $it.described,
+                    part * 64 + thread);
                 each!(K in [0 1 2 3 4] {
                     unsafe { ROOM[W_SCALES + thread * 5 + K] = its[K] };
                 });
@@ -1039,7 +1050,7 @@ macro_rules! down_tile {
             let mut at = thread;
             while at < some * ROW {
                 let (row, k) = (at / ROW, at % ROW);
-                let codes = load_16_cg(&$it.codes[(from + done + row) * ROW + k], $last);
+                let codes = load_16_cg(&$it.codes[(from + done + row - $it.first) * ROW + k], $last);
                 unsafe { *(&raw mut ROOM[(row * $room + (k ^ row & TURN)) * 4] as *mut Four) = Four(codes) };
                 at += 128;
             }
@@ -1051,7 +1062,8 @@ macro_rules! down_tile {
                 at += 128;
             }
             if thread < end {
-                let its = if thread < some { code_scales::<BLOCKS>($it.scales, from + done + thread) } else { [ONES; 5] };
+                let row = from + done + thread - $it.first;
+                let its = if thread < some { code_scales::<BLOCKS>($it.scales, row) } else { [ONES; 5] };
                 each!(K in [0 1 2 3 4] {
                     unsafe { X_SCALES[thread * 5 + K] = its[K] };
                 });
@@ -1102,7 +1114,7 @@ macro_rules! down_tile {
                 });
                 down_tile!(
                     @keep $way $subs, $it, $place, some, short, left, half, parts, part, W, sums, $first, $last,
-                    $arrived, $pairs, $sums, $wire $wired
+                    $arrived, $pairs, $sums, $sent
                 );
                 if half == 0 {
                     thread::sync_threads();
@@ -1112,13 +1124,15 @@ macro_rules! down_tile {
                 half += 1;
             }
             thread::sync_threads();
-            down_tile!(@finish $way, $it, thread, some, parts, part, $first, $last, $arrived, $pairs, $sums, $wire $wired);
+            down_tile!(@finish $way, $it, thread, some, parts, part, $first, $last, $arrived, $pairs, $sums, $sent);
             done += $most;
             if done < count {
                 thread::sync_threads();
             }
         }
     }};
+    (@in_turn in_turn) => { true };
+    (@in_turn $way:ident) => { false };
     (@few few) => { true };
     (@few $way:ident) => { false };
     (@load few, $row:expr, $k:expr, $turn:expr, $lane:ident) => {{
@@ -1130,7 +1144,8 @@ macro_rules! down_tile {
     };
     (@ready (), $tile:ident, $all:ident, $done:ident, $thread:ident, $out:lifetime) => {};
     // Waits for all parts of the expert's codes, unless the block has done so before.
-    (@ready ($wire:ident, $counts:ident, $spins:ident, $seen:ident, $failed:ident), $tile:ident, $all:ident, $done:ident,
+    (@ready ($wire:ident, $counts:ident, $spins:ident, $seen:ident, $failed:ident), $tile:ident, $all:ident,
+        $done:ident,
         $thread:ident, $out:lifetime) => {
         if $done == 0 && $tile.at != $seen {
             if $thread == 0 && $wire.wait_for($counts, &$counts[PARTS_DONE + $tile.at], $all as u32, $spins) == 0 {
@@ -1149,7 +1164,8 @@ macro_rules! down_tile {
     // Each lane has two columns of its row.
     (
         @keep few $subs:tt, $it:ident, $place:ident, $some:ident, $short:ident, $left:ident, $half:ident, $parts:ident,
-        $part:ident, $w_at:ident, $own:ident, $first:ident, $last:ident, $arrived:ident, $pairs:ident, $sums:ident, $wire:ident $wired:tt
+        $part:ident, $w_at:ident, $own:ident, $first:ident, $last:ident, $arrived:ident, $pairs:ident, $sums:ident,
+        $sent:ident
     ) => {
         let Place { warp, g, t, .. } = $place;
         if g < $some {
@@ -1162,8 +1178,10 @@ macro_rules! down_tile {
     };
     // Puts the rows together in shared memory, where the weights were, for a thread to take four columns.
     (
-        @keep $way:ident $subs:tt, $it:ident, $place:ident, $some:ident, $short:ident, $left:ident, $half:ident, $parts:ident,
-        $part:ident, $w_at:ident, $own:ident, $first:ident, $last:ident, $arrived:ident, $pairs:ident, $sums:ident, $wire:ident $wired:tt
+        @keep $way:ident $subs:tt, $it:ident, $place:ident, $some:ident, $short:ident, $left:ident, $half:ident,
+        $parts:ident,
+        $part:ident, $w_at:ident, $own:ident, $first:ident, $last:ident, $arrived:ident, $pairs:ident, $sums:ident,
+        $sent:ident
     ) => {
         let Place { thread, warp, g, t, .. } = $place;
         down_tile!(@wait $way, thread, $some, $half, $parts, $part, $arrived);
@@ -1185,7 +1203,7 @@ macro_rules! down_tile {
                     let four = unsafe { *(&raw const ROOM[$w_at + (thread / 8) * 36 + thread % 8 * 4] as *const Four) };
                     let (row, slot) = unsafe { (ROWS[row] as usize, SLOTS[row] as usize) };
                     let column = $left + thread % 8 * 4;
-                    down_tile!(@give $way, $it, row, slot, column, four.0, $last, $pairs, $sums, $wire $wired);
+                    down_tile!(@give $way, $it, row, slot, column, four.0, $last, $pairs, $sums, $sent);
                 }
             }
         });
@@ -1206,16 +1224,18 @@ macro_rules! down_tile {
         }
     };
     (
-        @give pairs, $it:ident, $row:ident, $slot:ident, $column:ident, $four:expr, $last:ident, $pairs:ident, $sums:ident,
-        $wire:ident $wired:tt
+        @give pairs, $it:ident, $row:ident, $slot:ident, $column:ident, $four:expr, $last:ident, $pairs:ident,
+        $sums:ident,
+        $sent:ident
     ) => {
         let to = (($row * PICKS + $slot) * $it.width + $column) / 4;
         assert!(to < $pairs.len());
         store_16_cg(unsafe { $pairs.get_unchecked_mut(to) }, whole($four), $last);
     };
     (
-        @give in_turn, $it:ident, $row:ident, $slot:ident, $column:ident, $four:expr, $last:ident, $pairs:ident, $sums:ident,
-        $wire:ident $wired:tt
+        @give in_turn, $it:ident, $row:ident, $slot:ident, $column:ident, $four:expr, $last:ident, $pairs:ident,
+        $sums:ident,
+        $sent:ident
     ) => {
         let to = ($row * $it.width + $column) / 4;
         assert!(to < $sums.len());
@@ -1227,13 +1247,13 @@ macro_rules! down_tile {
             [0; 4]
         };
         let sum = add_four(so_far, $four);
-        send!(@turn $wire $wired, $slot == PICKS - 1, $row, $column, to, sum, $last, $sums);
+        send!(@turn $sent, $slot == PICKS - 1, $row, $column, to, sum, $last, $sums);
     };
     (
         @finish in_turn, $it:ident, $thread:ident, $some:ident, $parts:ident, $part:ident, $first:ident, $last:ident,
-        $arrived:ident, $pairs:ident, $sums:ident, $wire:ident $wired:tt
+        $arrived:ident, $pairs:ident, $sums:ident, $sent:ident
     ) => {
-        send!(@count_turns $wire $wired, $thread, $some);
+        send!(@count_turns $sent, $thread, $some);
         // Whose turn is next has to see the sums of all threads.
         if $thread < 32 {
             let more = $thread < $some && (unsafe { SLOTS[$thread] } as usize) < PICKS - 1;
@@ -1254,7 +1274,7 @@ macro_rules! down_tile {
     };
     (
         @finish $way:ident, $it:ident, $thread:ident, $some:ident, $parts:ident, $part:ident, $first:ident, $last:ident,
-        $arrived:ident, $pairs:ident, $sums:ident, $wire:ident $wired:tt
+        $arrived:ident, $pairs:ident, $sums:ident, $sent:ident
     ) => {
         if $thread < $some {
             let row = unsafe { ROWS[$thread] };
@@ -1279,10 +1299,10 @@ macro_rules! down_tile {
                     assert!(from < $pairs.len());
                     sum = add_four(sum, load_16_cg(unsafe { $pairs.get_unchecked_mut(from) }, $first));
                 });
-                send!(@sum $wire $wired, row, column, to, sum, $last, $sums);
+                send!(@sum $sent, row, column, to, sum, $last, $sums);
                 at += 128;
             }
-            send!(@count $wire $wired, $thread, complete);
+            send!(@count $sent, $thread, complete);
             // Nobody reads these results again.
             if $pairs.as_mut_ptr() as usize % 128 == 0 && $it.width % 64 == 0 {
                 thread::sync_threads();
@@ -1307,75 +1327,66 @@ pub fn add_four(a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
     [sum(0), sum(1), sum(2), sum(3)]
 }
 
-/// Whether a row's six tiles go to a wire. `none`: only to `sums`. `one`: to the send buffer, as rows. `two`: also
-/// there, in two waves.
+/// Where the sums of a task go: with a ring to its send buffer, as rows or in two waves. `all` tiles are a wave.
+#[derive(Clone, Copy)]
+pub struct Sent<'a> {
+    pub wire: &'a Wire<'a>,
+    pub buffer: Buffer,
+    pub wave: usize,
+    pub all: u32,
+}
+
+/// Stores sums where they go, and counts them if they go in waves.
 macro_rules! send {
     // All six results of a row are added up.
-    (@sum none $wired:tt, $row:ident, $column:ident, $to:ident, $sum:expr, $last:ident, $sums:ident) => {
-        assert!($to < $sums.len());
-        store_16(unsafe { $sums.get_unchecked_mut($to) }, whole($sum), $last);
-    };
-    (@sum one ($wire:ident, $buffer:ident, $wave:ident, $all:ident), $row:ident, $column:ident, $to:ident,
-        $sum:expr, $last:ident, $sums:ident) => {
-        if let Some(buffer) = $buffer.at {
+    (@sum $sent:ident, $row:ident, $column:ident, $to:ident, $sum:expr, $last:ident, $sums:ident) => {
+        if $sent.wire.mode == LOCAL {
+            assert!($to < $sums.len());
+            store_16(unsafe { $sums.get_unchecked_mut($to) }, whole($sum), $last);
+        } else if let Some(buffer) = $sent.buffer.at {
             let [a, b, c, d] = $sum;
-            buffer.store($to, Quad(a, b, c, d));
-        }
-    };
-    (@sum two ($wire:ident, $buffer:ident, $wave:ident, $all:ident), $row:ident, $column:ident, $to:ident,
-        $sum:expr, $last:ident, $sums:ident) => {
-        if let Some(buffer) = $buffer.at {
-            let [a, b, c, d] = $sum;
-            let to = place_in_waves($wire.rows, $row, $column, $wire.split);
-            buffer.store(to / 4, Quad(a, b, c, d));
+            let to = if $sent.wire.mode == TWO {
+                place_in_waves($sent.wire.rows, $row, $column, $sent.wire.split) / 4
+            } else {
+                $to
+            };
+            buffer.store(to, Quad(a, b, c, d));
         }
     };
     // One more result is added. The sum is complete if `done`, and else for the next one to add to.
-    (@turn none $wired:tt, $done:expr, $row:ident, $column:ident, $to:ident, $sum:expr, $last:ident,
-        $sums:ident) => {
-        store_16_cg(unsafe { $sums.get_unchecked_mut($to) }, whole($sum), $last);
-    };
-    (@turn $wire:ident $wired:tt, $done:expr, $row:ident, $column:ident, $to:ident, $sum:expr, $last:ident,
-        $sums:ident) => {
-        if $done {
-            send!(@sum $wire $wired, $row, $column, $to, $sum, $last, $sums);
+    (@turn $sent:ident, $done:expr, $row:ident, $column:ident, $to:ident, $sum:expr, $last:ident, $sums:ident) => {
+        if $done && $sent.wire.mode != LOCAL {
+            send!(@sum $sent, $row, $column, $to, $sum, $last, $sums);
         } else {
             store_16_cg(unsafe { $sums.get_unchecked_mut($to) }, whole($sum), $last);
         }
     };
     // Notes the complete tiles of a wave.
-    (@count two ($wire:ident, $buffer:ident, $wave:ident, $all:ident), $thread:ident, $complete:ident) => {
-        if $buffer.at.is_some() {
+    (@count $sent:ident, $thread:ident, $complete:ident) => {
+        if $sent.wire.mode == TWO && $sent.buffer.at.is_some() {
             fence::threadfence();
             thread::sync_threads();
             if $thread == 0 {
-                $wire.complete($buffer, $wave, $complete as u32, $all);
+                $sent.wire.complete($sent.buffer, $sent.wave, $complete as u32, $sent.all);
             }
         }
     };
-    (@count $wire:ident $wired:tt, $thread:ident, $complete:ident) => {};
-    (@count_turns two $wired:tt, $thread:ident, $some:ident) => {
-        if $thread < 32 {
-            let last = $thread < $some && unsafe { SLOTS[$thread] } as usize == PICKS - 1;
-            let complete = warp::ballot(last).count_ones();
-            if $thread == 0 {
-                unsafe { *(&raw mut COMPLETE[0] as *mut u32) = complete };
+    (@count_turns $sent:ident, $thread:ident, $some:ident) => {
+        if $sent.wire.mode == TWO {
+            if $thread < 32 {
+                let last = $thread < $some && unsafe { SLOTS[$thread] } as usize == PICKS - 1;
+                let complete = warp::ballot(last).count_ones();
+                if $thread == 0 {
+                    unsafe { *(&raw mut COMPLETE[0] as *mut u32) = complete };
+                }
+            }
+            thread::sync_threads();
+            let complete = unsafe { *(&raw const COMPLETE[0] as *const u32) };
+            if complete > 0 {
+                send!(@count $sent, $thread, complete);
             }
         }
-        thread::sync_threads();
-        let complete = unsafe { *(&raw const COMPLETE[0] as *const u32) };
-        if complete > 0 {
-            send!(@count two $wired, $thread, complete);
-        }
     };
-    (@count_turns $wire:ident $wired:tt, $thread:ident, $some:ident) => {};
-}
-
-/// How the sums go to the ring, as a number.
-macro_rules! mode {
-    (none) => { LOCAL };
-    (one) => { ONE };
-    (two) => { TWO };
 }
 
 /// Which expert, of those in order, and which 64 columns a task of `down` has. If there are two waves, the first
@@ -1393,7 +1404,13 @@ impl Task {
     pub fn of(task: usize, experts: usize, parts: usize, split: usize) -> Self {
         let second = split > 0 && task >= experts * split;
         let first = if second { split } else { 0 };
-        let wide = if second { parts - split } else if split > 0 { split } else { parts };
+        let wide = if second {
+            parts - split
+        } else if split > 0 {
+            split
+        } else {
+            parts
+        };
         let task = task - experts * first;
         Self { expert: task / wide, part: first + task % wide, wave: second as usize, wide }
     }
@@ -1408,8 +1425,8 @@ macro_rules! down_ways {
 
 /// The last block to finish resets the counters, and rings if all results go in one piece. `finish_lpt_grid` (:2613).
 macro_rules! finish {
-    ($sent:ident, $wire:ident, $counts:ident, $thread:ident, $width:expr, |$k:ident| $more:expr) => {
-        if mode!($sent) == ONE {
+    ($wire:ident, $counts:ident, $thread:ident, $width:expr, |$k:ident| $more:expr) => {
+        if $wire.mode == ONE {
             fence::threadfence();
         }
         thread::sync_threads();
@@ -1423,7 +1440,7 @@ macro_rules! finish {
             if $thread < 6 {
                 $counts[$thread].store(0, Relaxed);
             }
-            if mode!($sent) == ONE {
+            if $wire.mode == ONE {
                 thread::sync_threads();
                 if $thread == 0 {
                     $wire.send($width);
@@ -1436,8 +1453,9 @@ macro_rules! finish {
 /// `rt_moe_decode_w2_lpt_kernel` (:2926): the last layer of all experts of a decode step, and the rows' sums with the
 /// shared expert's results. The last block to finish resets the counters.
 macro_rules! down {
-    ($name:ident, at least $blocks:literal, $words:literal words, $order:ident, inner $inner:literal, room $room:literal,
-        most $most:literal, |$count:ident| $small:expr, $ways:tt, $sent:ident) => {
+    ($name:ident, at least $blocks:literal, $words:literal words, $order:ident, inner $inner:literal,
+        room $room:literal,
+        most $most:literal, |$count:ident| $small:expr, $ways:tt) => {
         #[cuda_module]
         mod $name {
             use super::*;
@@ -1451,7 +1469,7 @@ macro_rules! down {
                 codes: &[u128], scales: &[u8], starts: &[u32], active: &[u32], count: &[u32],
                 w: &[&[u128]], s: &[&[u8]], o: &[&[u32]], described: bool, rows: &[u32], slots: &[u8], shared: &[u128],
                 mut pairs: DisjointSlice<u128>, mut sums: DisjointSlice<u128>, arrived: &[DeviceAtomicU32],
-                counts: &[DeviceAtomicU32], width: u32, control: &[Control], ring: &[State],
+                counts: &[DeviceAtomicU32], width: u32, mode: u32, control: &[Control], ring: &[State],
                 waves: &[Waves], slab: &[Word<u8>], op: u32, flags: u32, sent: u32, split: u32,
             ) {
                 rooms!($words words, $most rows);
@@ -1466,7 +1484,6 @@ macro_rules! down {
                 let place = Place::here();
                 let thread = place.thread;
                 let _ = $order!(starts, experts, thread);
-                let mode = mode!($sent);
                 let (sent, split) = (sent as usize, split as usize);
                 let wire = Wire { mode, control, state: ring, waves, slab: Slab(slab), op, flags, rows: sent, split };
                 let mut buffer = Buffer::NONE;
@@ -1474,7 +1491,8 @@ macro_rules! down {
                     buffer = wire.buffer();
                 }
                 let (first, last) = (evict_first(), evict_last());
-                let it = Down { codes, scales, rows, slots, w, s, o, described, shared, width: width as usize };
+                let it = Down { codes, scales, first: 0, rows, slots, w, s, o, described, shared,
+                    width: width as usize };
                 let parts = it.width / 64;
                 loop {
                     if thread == 0 {
@@ -1490,19 +1508,19 @@ macro_rules! down {
                     let from = starts[at] as usize;
                     let count = starts[at + 1] as usize - from;
                     let tile = Tile { from, count, at, expert: active[at] as usize, part: task.part };
-                    let (wave, all) = (task.wave, (sent * task.wide) as u32);
-                    let _ = (wave, all, buffer);
+                    let (wave, all) = (task.wave, (wire.rows * task.wide) as u32);
+                    let sent = Sent { wire: &wire, buffer, wave, all };
                     let $count = count;
                     if $small {
                         down_ways!(@small $ways, most $most, inner $inner, room $room, it, tile, place, first, last,
-                            arrived, pairs, sums, $sent (wire, buffer, wave, all), ());
+                            arrived, pairs, sums, sent, ());
                     } else {
                         down_ways!(@large $ways, most $most, inner $inner, room $room, it, tile, place, first, last,
-                            arrived, pairs, sums, $sent (wire, buffer, wave, all), ());
+                            arrived, pairs, sums, sent, ());
                     }
                     thread::sync_threads();
                 }
-                finish!($sent, wire, counts, thread, it.width, |done| ());
+                finish!(wire, counts, thread, it.width, |done| ());
             }
         }
     };
@@ -1517,50 +1535,42 @@ macro_rules! by_number {
         0
     };
 }
-macro_rules! down_three {
-    ($none:ident $one:ident $two:ident, $($shape:tt)*) => {
-        down!($none, $($shape)*, none);
-        down!($one, $($shape)*, one);
-        down!($two, $($shape)*, two);
-    };
-}
-down!(down_8, at least 3, 5312 words, order_few, inner 576, room 40, most 16, |rows| true, [few [0], none], none);
-down!(down_8_sent, at least 3, 5312 words, order_few, inner 576, room 40, most 16, |rows| true, [few [0], none], one);
-down_three!(down_16 down_16_sent down_16_waves,
+down!(down_8, at least 3, 5312 words, order_few, inner 576, room 40, most 16, |rows| true, [few [0], none]);
+down!(down_16,
     at least 3, 5312 words, order_many, inner 576, room 40, most 16, |rows| true, [pairs [0], none]);
-down_three!(down_mixed down_mixed_sent down_mixed_waves,
+down!(down_mixed,
     at least 3, 5312 words, order_many, inner 576, room 40, most 16, |rows| rows <= 8, [few [0], pairs [0]]);
-down_three!(down_32 down_32_sent down_32_waves,
+down!(down_32,
     at least 3, 7360 words, order_many, inner 576, room 36, most 32, |rows| true, [pairs [0 1], none]);
-down_three!(down_32_mixed down_32_mixed_sent down_32_mixed_waves,
+down!(down_32_mixed,
     at least 3, 7360 words, order_many, inner 576, room 36, most 32, |rows| rows <= 8, [few [0], pairs [0 1]]);
-down_three!(down_full down_full_sent down_full_waves,
+down!(down_full,
     at least 2, 7872 words, order_many, inner 576, room 40, most 32, |rows| true, [pairs [0 1], none]);
-down_three!(turns_16 turns_16_sent turns_16_waves,
+down!(turns_16,
     at least 3, 5312 words, by_number, inner 576, room 40, most 16, |rows| true, [in_turn [0], none]);
-down_three!(turns_32 turns_32_sent turns_32_waves,
+down!(turns_32,
     at least 3, 7360 words, by_number, inner 576, room 36, most 32, |rows| true, [in_turn [0 1], none]);
-down_three!(turns_full turns_full_sent turns_full_waves,
+down!(turns_full,
     at least 2, 7872 words, by_number, inner 576, room 40, most 32, |rows| true, [in_turn [0 1], none]);
-down_three!(down_512 down_512_sent down_512_waves,
+down!(down_512,
     at least 3, 5312 words, order_many, inner 512, room 40, most 16, |rows| true, [pairs [0], none]);
-down_three!(down_512_32 down_512_32_sent down_512_32_waves,
+down!(down_512_32,
     at least 3, 7360 words, order_many, inner 512, room 36, most 32, |rows| true, [pairs [0 1], none]);
-down_three!(down_512_full down_512_full_sent down_512_full_waves,
+down!(down_512_full,
     at least 2, 7872 words, order_many, inner 512, room 40, most 32, |rows| true, [pairs [0 1], none]);
-down_three!(turns_512 turns_512_sent turns_512_waves,
+down!(turns_512,
     at least 3, 5312 words, by_number, inner 512, room 40, most 16, |rows| true, [in_turn [0], none]);
-down_three!(turns_512_32 turns_512_32_sent turns_512_32_waves,
+down!(turns_512_32,
     at least 3, 7360 words, by_number, inner 512, room 36, most 32, |rows| true, [in_turn [0 1], none]);
-down_three!(turns_512_full turns_512_full_sent turns_512_full_waves,
+down!(turns_512_full,
     at least 2, 7872 words, by_number, inner 512, room 40, most 32, |rows| true, [in_turn [0 1], none]);
 
 /// `rt_moe_decode_w2_lpt_redasync_kernel` (:3168): the last layer, while `up_early` still runs. A block waits for an
-/// expert until all parts of its first layers are done. After `spins` looks it gives up, and so do the other blocks. Then
-/// the ring stops, or without it all sums become NaN.
+/// expert until all parts of its first layers are done. After `spins` looks it gives up, and so do the other blocks.
+/// Then the ring stops, or without it all sums become NaN.
 macro_rules! down_early {
     ($name:ident, $words:literal words, $order:ident, up to $experts:literal, room $room:literal, most $most:literal,
-        [$way:ident $subs:tt], $sent:ident) => {
+        [$way:ident $subs:tt]) => {
         #[cuda_module]
         mod $name {
             use super::*;
@@ -1574,7 +1584,7 @@ macro_rules! down_early {
                 codes: &[u128], scales: &[u8], starts: &[u32], active: &[u32], count: &[u32],
                 w: &[&[u128]], s: &[&[u8]], o: &[&[u32]], described: bool, rows: &[u32], slots: &[u8], shared: &[u128],
                 mut pairs: DisjointSlice<u128>, mut sums: DisjointSlice<u128>, arrived: &[DeviceAtomicU32],
-                counts: &[DeviceAtomicU32], width: u32, control: &[Control], ring: &[State],
+                counts: &[DeviceAtomicU32], width: u32, mode: u32, control: &[Control], ring: &[State],
                 waves: &[Waves], slab: &[Word<u8>], op: u32, flags: u32, sent: u32, split: u32, spins: u32,
             ) {
                 rooms!($words words, $most rows);
@@ -1585,7 +1595,6 @@ macro_rules! down_early {
                 let _ = launch;
                 let place = Place::here();
                 let thread = place.thread;
-                let mode = mode!($sent);
                 let (sent, split) = (sent as usize, split as usize);
                 let wire = Wire { mode, control, state: ring, waves, slab: Slab(slab), op, flags, rows: sent, split };
                 let experts = (count[0] as i32).max(0).min($experts) as usize;
@@ -1616,7 +1625,8 @@ macro_rules! down_early {
                     failed = true;
                 }
                 let (first, last) = (evict_first(), evict_last());
-                let it = Down { codes, scales, rows, slots, w, s, o, described, shared, width: width as usize };
+                let it = Down { codes, scales, first: 0, rows, slots, w, s, o, described, shared,
+                    width: width as usize };
                 let parts = it.width / 64;
                 // The last expert that this block has waited for.
                 let mut seen = usize::MAX;
@@ -1634,10 +1644,10 @@ macro_rules! down_early {
                     let from = starts[at] as usize;
                     let count = starts[at + 1] as usize - from;
                     let tile = Tile { from, count, at, expert: active[at] as usize, part: task.part };
-                    let (wave, all) = (task.wave, (sent * task.wide) as u32);
-                    let _ = (wave, all, buffer);
+                    let (wave, all) = (task.wave, (wire.rows * task.wide) as u32);
+                    let sent = Sent { wire: &wire, buffer, wave, all };
                     down_tile!($way $subs, most $most, inner 576, room $room, it, tile, place, first, last,
-                        arrived, pairs, sums, $sent (wire, buffer, wave, all), (wire, counts, spins, seen, failed));
+                        arrived, pairs, sums, sent, (wire, counts, spins, seen, failed));
                     thread::sync_threads();
                 }
                 // A kernel that starts early has to wait for the one before at some point.
@@ -1717,16 +1727,254 @@ macro_rules! down_early {
         }
     };
 }
-macro_rules! down_early_three {
-    ($none:ident $one:ident $two:ident, $($shape:tt)*) => {
-        down_early!($none, $($shape)*, none);
-        down_early!($one, $($shape)*, one);
-        down_early!($two, $($shape)*, two);
+down_early!(down_early_8, 5312 words, order_few, up to 48, room 40, most 16, [few [0]]);
+down_early!(down_early_16, 5312 words, order_many, up to 384, room 40, most 16, [pairs [0]]);
+down_early!(down_early_32, 7360 words, order_many, up to 384, room 36, most 32, [pairs [0 1]]);
+
+/// What a block does next: nothing more, a task of the first layers, or one of the last layer. Such a one is `EARLY` if
+/// the expert's codes are known to be there.
+const OVER: u32 = 0;
+const FIRST: u32 = 1;
+const EARLY: u32 = 2;
+const LAST: u32 = 3;
+
+/// `rt_moe_decode_lpt_fused_kernel` (:3518): all three layers of all experts of a decode step, in one kernel. A block
+/// takes tasks of the first layers as long as there are any, and then those of the last one. The last `thieves` blocks
+/// may take a task of the last layer before that, once `least` experts have their codes. `counts` lists these: with
+/// `in_turn` each expert has its own place there, and else the next one.
+macro_rules! both {
+    ($name:ident, at least $blocks:literal, $words:literal words, $order:ident, inner $inner:literal,
+        room $room:literal,
+        most $most:literal, |$count:ident| $small:expr, $ups:tt, [$way:ident $subs:tt]) => {
+        #[cuda_module]
+        mod $name {
+            use super::*;
+
+            #[kernel(launch_context = launch)]
+            #[launch_bounds(128, $blocks)]
+            #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
+                x.len() == 32 * x_scale.len(), rows.len() == shares.len(), rows.len() == slots.len(),
+                codes.len() == 32 * scales.len(), w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(),
+                w2.len() == s2.len(),
+            ))]
+            pub fn $name(
+                x: &[u128], x_scale: &[u128], rows: &[u32], shares: &[f32], slots: &[u8], starts: &[u32],
+                active: &[u32],
+                count: &[u32], w1: &[&[u128]], s1: &[&[u8]], o1: &[&[u32]], w3: &[&[u128]], s3: &[&[u8]], o3: &[&[u32]],
+                w2: &[&[u128]], s2: &[&[u8]], o2: &[&[u32]], described: bool, mut codes: DisjointSlice<u8>,
+                mut scales: DisjointSlice<u8>, shared: &[u128], mut pairs: DisjointSlice<u128>,
+                mut sums: DisjointSlice<u128>, arrived: &[DeviceAtomicU32], counts: &[DeviceAtomicU32], width: u32,
+                least: u32, thieves: u32, early: bool, mode: u32, control: &[Control], ring: &[State], waves: &[Waves],
+                slab: &[Word<u8>], op: u32, flags: u32, sent: u32, split: u32,
+            ) {
+                rooms!($words words, $most rows);
+                static mut SHARES: SharedArray<f32, 16> = SharedArray::UNINIT;
+                static mut SLOTS: SharedArray<u8, $most> = SharedArray::UNINIT;
+                static mut DONE: SharedArray<u32, $most> = SharedArray::UNINIT;
+                static mut COMPLETE: SharedArray<BlockAtomicU32, 1> = SharedArray::UNINIT;
+                static mut KIND: SharedArray<u32, 1> = SharedArray::UNINIT;
+                static mut EXPERT: SharedArray<u32, 1> = SharedArray::UNINIT;
+                const IN_TURN: bool = down_tile!(@in_turn $way);
+                let _ = launch;
+                let (first, last) = (evict_first(), evict_last());
+                wait_for_kernel(early);
+                let experts = count[0] as usize;
+                if experts as i32 <= 0 {
+                    start_next_kernel(early);
+                    return;
+                }
+                let place = Place::here();
+                let thread = place.thread;
+                let (rows_sent, split) = (sent as usize, split as usize);
+                let wire = Wire { mode, control, state: ring, waves, slab: Slab(slab), op, flags, rows: rows_sent,
+                    split };
+                begin!(wire, counts, thread);
+                let _ = $order!(starts, experts, thread);
+
+                let it = Up { x, x_scale, rows, shares, w1, s1, o1, w3, s3, o3, inner: $inner };
+                let up_parts = $inner / 32;
+                let (width, split) = (width as usize, if mode == TWO { split / 64 } else { 0 });
+                let parts = width / 64;
+                let (up_tasks, tasks) = ((experts * up_parts) as u32, (experts * parts) as u32);
+                let may_steal = thieves > 0 && least > 0 && thread::blockIdx_x() + thieves >= thread::gridDim_x();
+                let least = least.min(experts as u32);
+                let mut buffer = Buffer::NONE;
+                let mut resolved = mode == LOCAL;
+                let (mut begun, mut up_left) = (false, true);
+                loop {
+                    if thread == 0 {
+                        let (mut kind, mut task, mut expert) = (OVER, 0u32, 0u32);
+                        if up_left {
+                            if begun && may_steal && counts[2].load(Acquire) >= least {
+                                let mut next = counts[1].load(Acquire);
+                                let mut tries = 0u32;
+                                while tries < 4 && next < tasks {
+                                    let slot = Task::of(next as usize, experts, parts, split).expert;
+                                    let ready = counts[READY + slot].load(Acquire);
+                                    if ready == 0 {
+                                        break;
+                                    }
+                                    match counts[1].compare_exchange(next, next + 1, Relaxed, Relaxed) {
+                                        Ok(_) => {
+                                            (kind, task) = (EARLY, next);
+                                            expert = if IN_TURN { slot as u32 } else { ready - 1 };
+                                            break;
+                                        }
+                                        Err(seen) => next = seen,
+                                    }
+                                    tries += 1;
+                                }
+                            }
+                            if kind == OVER {
+                                task = counts[0].fetch_add(1, Relaxed);
+                                if task < up_tasks {
+                                    kind = FIRST;
+                                }
+                            }
+                        }
+                        if kind == OVER {
+                            task = counts[1].fetch_add(1, Relaxed);
+                            if task < tasks {
+                                kind = LAST;
+                            }
+                        }
+                        unsafe {
+                            KIND[0] = kind;
+                            TASK[0] = task;
+                            EXPERT[0] = expert;
+                        }
+                    }
+                    thread::sync_threads();
+                    let (kind, task) = unsafe { (KIND[0], TASK[0] as usize) };
+                    begun = true;
+                    if kind == OVER {
+                        break;
+                    }
+                    if kind == FIRST {
+                        let at = unsafe { ORDER[task / up_parts] } as usize;
+                        let from = starts[at] as usize;
+                        let count = starts[at + 1] as usize - from;
+                        let tile = Tile { from, count, at, expert: active[at] as usize, part: task % up_parts };
+                        let $count = count;
+                        let mut nothing = |_: usize| {};
+                        if $small {
+                            up!(@small $ups, it, tile, codes, scales, place, first, last, nothing);
+                        } else {
+                            up!(@large $ups, it, tile, codes, scales, place, first, last, nothing);
+                        }
+                        thread::sync_threads();
+                        if thread == 0 && counts[PARTS_DONE + at].fetch_add(1, AcqRel) + 1 == up_parts as u32 {
+                            counts[PARTS_DONE + at].store(0, Relaxed);
+                            if IN_TURN {
+                                counts[READY + at].store(1, Release);
+                                counts[2].fetch_add(1, Relaxed);
+                            } else {
+                                let slot = counts[2].fetch_add(1, Relaxed) as usize;
+                                counts[READY + slot].store(at as u32 + 1, Release);
+                            }
+                        }
+                        thread::sync_threads();
+                        continue;
+                    }
+                    up_left = up_left && kind == EARLY;
+                    if !resolved {
+                        if thread == 0 {
+                            unsafe { KIND[0] = wait_until_set(&counts[5]) };
+                        }
+                        thread::sync_threads();
+                        if unsafe { KIND[0] } == 1 {
+                            buffer = wire.buffer();
+                        }
+                        resolved = true;
+                    }
+                    let task = Task::of(task, experts, parts, split);
+                    if kind == LAST {
+                        if thread == 0 {
+                            let ready = wait_until_set(&counts[READY + task.expert]);
+                            unsafe { EXPERT[0] = if IN_TURN { task.expert as u32 } else { ready - 1 } };
+                        }
+                        thread::sync_threads();
+                    }
+                    let at = unsafe { EXPERT[0] } as usize;
+                    let from = starts[at] as usize;
+                    let count = starts[at + 1] as usize - from;
+                    let tile = Tile { from, count, at, expert: active[at] as usize, part: task.part };
+                    let all = (wire.rows * task.wide) as u32;
+                    let sent = Sent { wire: &wire, buffer, wave: task.wave, all };
+                    assert!((from + count) * $inner <= codes.len() && (from + count) * ($inner / 32) <= scales.len());
+                    // SAFETY: the rows are there, and `counts` said that all of these codes have been written.
+                    let (its_codes, its_scales) = unsafe {
+                        let codes = codes.as_mut_ptr().add(from * $inner) as *const u128;
+                        let scales = scales.as_mut_ptr().add(from * ($inner / 32)) as *const u8;
+                        (
+                            core::slice::from_raw_parts(codes, count * ($inner / 16)),
+                            core::slice::from_raw_parts(scales, count * ($inner / 32)),
+                        )
+                    };
+                    let it = Down {
+                        codes: its_codes, scales: its_scales, first: from, rows, slots, w: w2, s: s2, o: o2, described,
+                        shared, width,
+                    };
+                    down_tile!($way $subs, most $most, inner $inner, room $room, it, tile, place, first, last, arrived,
+                        pairs, sums, sent, ());
+                    thread::sync_threads();
+                }
+                let mut is_last = false;
+                finish!(wire, counts, thread, width, |done| {
+                    is_last = done;
+                    let mut at = thread;
+                    while at < experts {
+                        counts[READY + at].store(0, Relaxed);
+                        at += 128;
+                    }
+                });
+                if mode == LOCAL || is_last {
+                    start_next_kernel(early);
+                }
+            }
+        }
     };
 }
-down_early_three!(down_early_8 down_early_8_sent down_early_8_waves,
-    5312 words, order_few, up to 48, room 40, most 16, [few [0]]);
-down_early_three!(down_early_16 down_early_16_sent down_early_16_waves,
-    5312 words, order_many, up to 384, room 40, most 16, [pairs [0]]);
-down_early_three!(down_early_32 down_early_32_sent down_early_32_waves,
-    7360 words, order_many, up to 384, room 36, most 32, [pairs [0 1]]);
+
+/// Waits until a number isn't 0 any more, and returns it.
+#[inline(always)]
+fn wait_until_set(it: &DeviceAtomicU32) -> u32 {
+    let mut ns = 16u32;
+    loop {
+        let seen = it.load(Acquire);
+        if seen != 0 {
+            return seen;
+        }
+        pause(&mut ns);
+    }
+}
+both!(both_16, at least 3, 6144 words, order_many, inner 576, room 40, most 16,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0]]);
+both!(both_32, at least 3, 7360 words, order_many, inner 576, room 36, most 32,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0 1]]);
+both!(both_full, at least 2, 8192 words, order_many, inner 576, room 40, most 32,
+    |rows| true, [whole 16 at 4096, none], [pairs [0 1]]);
+both!(both_16_in_turn, at least 3, 6144 words, order_many, inner 576, room 40, most 16,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [in_turn [0]]);
+both!(both_32_in_turn, at least 3, 7360 words, order_many, inner 576, room 36, most 32,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [in_turn [0 1]]);
+both!(both_full_in_turn, at least 2, 8192 words, order_many, inner 576, room 40, most 32,
+    |rows| true, [whole 16 at 4096, none], [in_turn [0 1]]);
+both!(both_8_down, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
+    |rows| true, [whole 8 at 2048, none], [few [0]]);
+both!(both_8_up, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
+    |rows| true, [turns 8 at 2048, none], [pairs [0]]);
+both!(both_8, at least 3, 6144 words, order_few, inner 576, room 40, most 16,
+    |rows| true, [turns 8 at 2048, none], [few [0]]);
+both!(both_512_16, at least 3, 6144 words, order_many, inner 512, room 40, most 16,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0]]);
+both!(both_512_32, at least 3, 7360 words, order_many, inner 512, room 36, most 32,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [pairs [0 1]]);
+both!(both_512_full, at least 2, 8192 words, order_many, inner 512, room 40, most 32,
+    |rows| true, [whole 16 at 4096, none], [pairs [0 1]]);
+both!(both_512_16_in_turn, at least 3, 6144 words, order_many, inner 512, room 40, most 16,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [in_turn [0]]);
+both!(both_512_32_in_turn, at least 3, 7360 words, order_many, inner 512, room 36, most 32,
+    |rows| rows <= 8, [whole 8 at 2048, halves 16 at 2048], [in_turn [0 1]]);
+both!(both_512_full_in_turn, at least 2, 8192 words, order_many, inner 512, room 40, most 32,
+    |rows| true, [whole 16 at 4096, none], [in_turn [0 1]]);

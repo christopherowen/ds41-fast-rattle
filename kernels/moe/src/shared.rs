@@ -1,6 +1,6 @@
 //! The shared expert's first two layers, and how the experts' results come together, as ds41-fast's
-//! src/runtime/15_moe_exact_shared.cuh has them for prefill. The lines below are of that file. The weights are e4m3 with a
-//! scale for 32 x 32 of them.
+//! src/runtime/15_moe_exact_shared.cuh has them for prefill. The lines below are of that file. The weights are e4m3
+//! with a scale for 32 x 32 of them.
 
 use crate::each;
 use crate::tools::*;
@@ -14,9 +14,9 @@ use ds41_common::{HIDDEN, inverse, put};
 /// Blocks of 32 inner elements.
 const BLOCKS: usize = HIDDEN / 32;
 
-/// `rt_shared_w1w3_swiglu_quant_decode_kernel` (:739): a tile of `$rows` rows and 32 outputs of both layers, through the gated
-/// unit and as e4m3 codes with a scale. A step takes 128 of the inner elements. The kernel multiplies one step while the
-/// next one arrives.
+/// `rt_shared_w1w3_swiglu_quant_decode_kernel` (:739): a tile of `$rows` rows and 32 outputs of both layers, through
+/// the gated unit and as e4m3 codes with a scale. A step takes 128 of the inner elements. The kernel multiplies one
+/// step while the next one arrives.
 macro_rules! gated_tile {
     ($name:ident, $rows:literal rows $subs:tt) => {
         #[cuda_module]
@@ -29,7 +29,8 @@ macro_rules! gated_tile {
                 x.len() == 2 * x_scale.len(), codes.len() == 32 * scales.len(), w1.len() == w3.len(),
             ))]
             pub fn $name(
-                x: &[u128], x_scale: &[u8], w1: &[u128], s1: &[u8], w3: &[u128], s3: &[u8], mut codes: DisjointSlice<u8>,
+                x: &[u128], x_scale: &[u8], w1: &[u128], s1: &[u8], w3: &[u128], s3: &[u8],
+                mut codes: DisjointSlice<u8>,
                 mut scales: DisjointSlice<u8>, m: u32, n: u32,
             ) {
                 const STEPS: usize = BLOCKS / 4;
@@ -124,8 +125,10 @@ macro_rules! gated_tile {
                             let at = W + layer * 512 + (half * 32 + row) * 8 + (k ^ row % 8);
                             unsafe { *(&raw const ROOM[at] as *const u32).add(t) }
                         };
-                        let (two_1, two_3) = ([word(0, K * 2), word(0, K * 2 + 1)], [word(1, K * 2), word(1, K * 2 + 1)]);
-                        let (of_1, of_3) = unsafe { (W_SCALES[half * 8 + K] as u32, W_SCALES[half * 8 + 4 + K] as u32) };
+                        let (two_1, two_3) = ([word(0, K * 2), word(0, K * 2 + 1)],
+                            [word(1, K * 2), word(1, K * 2 + 1)]);
+                        let (of_1, of_3) = unsafe { (W_SCALES[half * 8 + K] as u32,
+                            W_SCALES[half * 8 + 4 + K] as u32) };
                         each!(S in $subs {
                             let row = S * 16 + lane % 16;
                             let at = (half * $rows + row) * 8 + ((K * 2 + lane / 16) ^ row % 8);
@@ -169,15 +172,12 @@ macro_rules! gated_tile {
 gated_tile!(gate_16_rows, 16 rows [0]);
 gated_tile!(gate_32_rows, 32 rows [0 1]);
 
-/// Asks for 64 bytes of some rows. Those from `inside` on count as zeros. The four parts of a row change places from row to
-/// row.
+/// Asks for 64 bytes of some rows. Those from `inside` on count as zeros. The four parts of a row change places from
+/// row to row.
 ///
-/// # Safety
-/// `to` has shared memory for all rows, and nobody touches it until the copies have arrived.
+/// # Safety `to` has shared memory for all rows, and nobody touches it until the copies have arrived.
 #[inline(always)]
-unsafe fn ask_rows(
-    to: *mut u128, rows: usize, from: &[u128], first: usize, inside: usize, thread: usize, policy: u64,
-) {
+unsafe fn ask_rows(to: *mut u128, rows: usize, from: &[u128], first: usize, inside: usize, thread: usize, policy: u64) {
     let mut at = thread;
     while at < rows * 4 {
         let (row, k) = (at / 4, at % 4);
@@ -202,8 +202,8 @@ mod shared {
     const COLUMNS: usize = 64;
     const STAGES: usize = 3;
 
-    /// `rt_shared_w1w3_swiglu_quant_kernel` (:520): the same for a tile of 128 rows and 64 outputs, 64 of the inner elements
-    /// at a time. The kernel multiplies one step while the next two arrive.
+    /// `rt_shared_w1w3_swiglu_quant_kernel` (:520): the same for a tile of 128 rows and 64 outputs, 64 of the inner
+    /// elements at a time. The kernel multiplies one step while the next two arrive.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
@@ -365,8 +365,8 @@ mod shared {
         }
     }
 
-    /// `rt_moe_canonical_combine_kernel` (:998): adds up the results of a row's experts, the least expert first, on top of
-    /// those of the shared expert, if there are any. `pairs_of` has the six pairs of each row, or -1.
+    /// `rt_moe_canonical_combine_kernel` (:998): adds up the results of a row's experts, the least expert first, on top
+    /// of those of the shared expert, if there are any. `pairs_of` has the six pairs of each row, or -1.
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
     pub fn add_experts(

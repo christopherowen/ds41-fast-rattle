@@ -1,10 +1,10 @@
-//! The experts of longer steps and of prefill, as ds41-fast's include/ds41_decode_moe_opt.cuh runs them, and the last layer
-//! as include/ds41_wormhole_roce.cuh does. Lines without a file are of the first. See `experts` for what the layers do.
-//! Here the experts stay in order, and a tile of the last layer adds its results to the row's sums when it is its turn:
-//! `turns` has, for each row and 64 columns, the pick whose results come next.
+//! The experts of longer steps and of prefill, as ds41-fast's include/ds41_decode_moe_opt.cuh runs them, and the last
+//! layer as include/ds41_wormhole_roce.cuh does. Lines without a file are of the first. See `experts` for what the
+//! layers do. Here the experts stay in order, and a tile of the last layer adds its results to the row's sums when it
+//! is its turn: `turns` has, for each row and 64 columns, the pick whose results come next.
 //!
-//! The weights of the next step are on their way while the tensor cores multiply. A warp loads eight rows of them, 512 or
-//! 256 bytes of each at once, so that the memory stays in its open rows.
+//! The weights of the next step are on their way while the tensor cores multiply. A warp loads eight rows of them, 512
+//! or 256 bytes of each at once, so that the memory stays in its open rows.
 
 use crate::each;
 use crate::experts::{Each, Four, Packed, Place, add_four, array_of, eight, gated, row_scales};
@@ -15,7 +15,8 @@ use crate::wire::{Waves, pause, place_in_four};
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32};
 use cuda_device::wmma::ldmatrix_x4;
 use cuda_device::{
-    DisjointSlice, DynamicSharedArray, SharedArray, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp,
+    DisjointSlice, DynamicSharedArray, SharedArray, cuda_module, fence, kernel, launch_bounds, launch_contract, thread,
+    warp,
 };
 use ds41_common::{HIDDEN, Quad, inverse};
 
@@ -81,11 +82,12 @@ unsafe fn load_x<const WIDE: usize>(
     }
 }
 
-/// What the kernels of the first layers have in common. `$rows` rows at a time are in shared memory, and the tensor cores
-/// take the groups of 16 in `$subs`. A step has `BURST` blocks of the inner elements.
+/// What the kernels of the first layers have in common. `$rows` rows at a time are in shared memory, and the tensor
+/// cores take the groups of 16 in `$subs`. A step has `BURST` blocks of the inner elements.
 macro_rules! first_parts {
     // Notes the rows of the inputs. Rows past the end, up to `$end`, count as zeros.
-    (@rows $rows:literal, $its:ident, $shares:ident, $from:expr, $some:ident, $end:expr, $thread:ident, $room:ident) => {
+    (@rows $rows:literal, $its:ident, $shares:ident, $from:expr, $some:ident, $end:expr, $thread:ident,
+        $room:ident) => {
         if $thread < $some {
             unsafe {
                 ROWS[$thread] = $its[$from + $thread];
@@ -173,8 +175,9 @@ macro_rules! first_parts {
     };
 }
 
-/// The first two layers of all experts, first all of `w1` and then all of `w3`. `taken` counts the tasks, a tile of 32 outputs
-/// each, that were taken after the first of each block. With `some_of` only the experts listed there have tasks.
+/// The first two layers of all experts, first all of `w1` and then all of `w3`. `taken` counts the tasks, a tile of 32
+/// outputs each, that were taken after the first of each block. With `some_of` only the experts listed there have
+/// tasks.
 macro_rules! first {
     ($(#[$doc:meta])* $name:ident, at least $blocks:literal, $rows:literal rows $subs:tt, $burst:literal blocks a step,
         $room:ident) => {
@@ -325,7 +328,8 @@ macro_rules! first {
                                 step += 1;
                             }
                             thread::sync_threads();
-                            first_parts!(@end $rows, gate, up, from + done, some, inner, part, room, place, codes, scales,
+                            first_parts!(@end $rows, gate, up, from + done, some, inner, part, room, place, codes,
+                                scales,
                                 last);
                             done += $rows;
                             if done < count {
@@ -371,10 +375,9 @@ mod burst {
         w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(),
     ))]
     pub fn first_8_both(
-        x: &[u128], x_scale: &[u128], rows: &[u32], shares: &[f32], starts: &[u32], active: &[u32],
-        w1: &[&[u128]], s1: &[&[u8]], o1: &[&[u32]], w3: &[&[u128]], s3: &[&[u8]], o3: &[&[u32]],
-        mut codes: DisjointSlice<u8>, mut scales: DisjointSlice<u8>, inner: u32, count: &[u32],
-        taken: &[DeviceAtomicU32],
+        x: &[u128], x_scale: &[u128], rows: &[u32], shares: &[f32], starts: &[u32], active: &[u32], w1: &[&[u128]],
+        s1: &[&[u8]], o1: &[&[u32]], w3: &[&[u128]], s3: &[&[u8]], o3: &[&[u32]], mut codes: DisjointSlice<u8>,
+        mut scales: DisjointSlice<u8>, inner: u32, count: &[u32], taken: &[DeviceAtomicU32],
     ) {
         const BURST: usize = 16;
         const WIDE: usize = 2 * BURST;
@@ -503,13 +506,14 @@ fn wait_for_turn(turn: &DeviceAtomicU32, slot: u32, shift: u32, mask: u32) {
 }
 
 /// `rt_moe_decode_w2_fast_p13c_kernel` (:1564), and with `$waves` `rt_moe_decode_w2_wormhole_p15o_kernel`
-/// (ds41_wormhole_roce.cuh:345): the last layer of all experts, `$rows` rows at a time, and the rows' sums with the shared
-/// expert's results. `taken` counts the tasks, a tile of 64 columns each. The original has templates for `early`.
+/// (ds41_wormhole_roce.cuh:345): the last layer of all experts, `$rows` rows at a time, and the rows' sums with the
+/// shared expert's results. `taken` counts the tasks, a tile of 64 columns each. The original has templates for
+/// `early`.
 ///
 /// With `$waves` the sixth result of a row completes the sum, which goes right into the ring's send buffer. The columns
-/// go in four waves, one after another, and whoever completes the last tile of a wave rings for it. With `quarters` a wave
-/// has a part for each rank. `all` is the number of rows. With `apart` the two halves of a tile have turns of their own,
-/// four bits each, for so few rows that the picks of one meet: the original has a template for that.
+/// go in four waves, one after another, and whoever completes the last tile of a wave rings for it. With `quarters` a
+/// wave has a part for each rank. `all` is the number of rows. With `apart` the two halves of a tile have turns of
+/// their own, four bits each, for so few rows that the picks of one meet: the original has a template for that.
 ///
 /// The original can also wait for the shared expert's results by a flag. No launch has one, so that is left out here.
 macro_rules! last {

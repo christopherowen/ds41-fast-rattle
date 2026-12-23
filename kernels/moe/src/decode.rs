@@ -1,8 +1,8 @@
-//! The experts, one task or tile at a time, as ds41-fast's src/runtime/13_moe_decode.cuh and 15_moe_exact_shared.cuh run
-//! them where the decoders of `experts` and `burst` don't. The lines below are of these files. An expert has two layers
-//! `w1` and `w3`, whose product under the gate becomes e4m3 codes, and a layer `w2` that multiplies these. The weights
-//! are e2m1 with a scale for 32 of them. `starts` says where the rows of each expert begin, and `active` which expert it
-//! is. `pairs` has the results of the last layer, `width` for each, which is a multiple of 256.
+//! The experts, one task or tile at a time, as ds41-fast's src/runtime/13_moe_decode.cuh and 15_moe_exact_shared.cuh
+//! run them where the decoders of `experts` and `burst` don't. The lines below are of these files. An expert has two
+//! layers `w1` and `w3`, whose product under the gate becomes e4m3 codes, and a layer `w2` that multiplies these. The
+//! weights are e2m1 with a scale for 32 of them. `starts` says where the rows of each expert begin, and `active` which
+//! expert it is. `pairs` has the results of the last layer, `width` for each, which is a multiple of 256.
 
 use crate::each;
 use crate::experts::{Each, Packed, Place, array_of, eight, gated, row_scales};
@@ -153,9 +153,11 @@ macro_rules! up_tiles {
                             each!(K in [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15] {
                                 let at = W + (warp * 8 + g) * 16 + (K ^ g);
                                 let (two_1, two_3) = unsafe {
-                                    (eight(&raw const ROOM[at] as *const u32, t), eight(&raw const ROOM[at + 512] as *const u32, t))
+                                    let (one, three) = (&raw const ROOM[at], &raw const ROOM[at + 512]);
+                                    (eight(one as *const u32, t), eight(three as *const u32, t))
                                 };
-                                let (scale_1, scale_3) = (its_1[K / 4] >> (K % 4 * 8) & 0xFF, its_3[K / 4] >> (K % 4 * 8) & 0xFF);
+                                let scale_1 = its_1[K / 4] >> (K % 4 * 8) & 0xFF;
+                                let scale_3 = its_3[K / 4] >> (K % 4 * 8) & 0xFF;
                                 each!(S in $subs {
                                     let row = S * 16 + lane % 16;
                                     let at = row * 32 + ((K * 2 + lane / 16) ^ row % 8);
@@ -207,8 +209,8 @@ macro_rules! up_tiles {
 up_tiles!(up_tiles_16, 16 rows [0], at least 4);
 up_tiles!(up_tiles_32, 32 rows [0 1], at least 3);
 
-/// `rt_moe_tc_decode_w2_fast576_kernel` (13_moe_decode.cuh:977): the last layer for codes of 576 columns. The blocks take
-/// tiles of an expert and 128 outputs from a counter, 32 of the outputs at a time.
+/// `rt_moe_tc_decode_w2_fast576_kernel` (13_moe_decode.cuh:977): the last layer for codes of 576 columns. The blocks
+/// take tiles of an expert and 128 outputs from a counter, 32 of the outputs at a time.
 macro_rules! down_tiles {
     ($name:ident, $rows:literal rows $subs:tt, at least $blocks:literal) => {
         #[cuda_module]
@@ -317,7 +319,8 @@ macro_rules! down_tiles {
                                         let row = S * 16 + if t % 2 == 1 { g + 8 } else { g };
                                         unsafe {
                                             let x = ldmatrix_x4(&raw const CODES[at] as *const u32);
-                                            sums[S] = mma_mixed(sums[S], x, its, [SCALES[row * 20 + k] as u32, scale], 0);
+                                            let of_x = SCALES[row * 20 + k] as u32;
+                                            sums[S] = mma_mixed(sums[S], x, its, [of_x, scale], 0);
                                         }
                                     });
                                 });
@@ -364,7 +367,8 @@ down_tiles!(down_tiles_32, 32 rows [0 1], at least 3);
 /// Puts all codes of up to `$rows` rows into shared memory, a row to `$stride` times 16 bytes, and their scales. With
 /// `mixed` the parts of a row change places from row to row, so that the lanes of a warp read from different banks.
 macro_rules! whole_rows {
-    ($way:ident, $room:ident, $scales_room:ident, $rows:literal by $stride:literal, $codes:ident, $scales:ident, $blocks:ident,
+    ($way:ident, $room:ident, $scales_room:ident, $rows:literal by $stride:literal, $codes:ident, $scales:ident,
+        $blocks:ident,
      $first:expr, $some:ident, $thread:ident) => {
         let mut at = $thread;
         while at < $some * (2 * $blocks) {
@@ -398,8 +402,8 @@ macro_rules! whole_rows {
 mod down_some {
     use super::*;
 
-    /// `rt_moe_tc_decode_w2_kernel<1>` (13_moe_decode.cuh:785): the last layer for codes of up to 576 columns, 16 rows at a
-    /// time and 64 outputs in two turns. A warp loads the weights of its 8 outputs into shared memory of its own.
+    /// `rt_moe_tc_decode_w2_kernel<1>` (13_moe_decode.cuh:785): the last layer for codes of up to 576 columns, 16 rows
+    /// at a time and 64 outputs in two turns. A warp loads the weights of its 8 outputs into shared memory of its own.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 4)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
@@ -490,7 +494,8 @@ fn two_products(x: u32, w: u32) -> f32 {
     let two: u32;
     unsafe {
         ptx_asm!(
-            "{ .reg .b8 low, high; .reg .b32 two; mov.b16 {low, high}, %2; cvt.rn.f16x2.e2m1x2 two, low; mul.f16x2 %0, %1, two; }",
+            "{ .reg .b8 low, high; .reg .b32 two; mov.b16 {low, high}, %2; cvt.rn.f16x2.e2m1x2 two, low;
+                mul.f16x2 %0, %1, two; }",
             out("=r") two, in("r") x, in("h") w, options(register_only)
         );
     }
@@ -541,8 +546,8 @@ impl Column<'_> {
 mod rows_alone {
     use super::*;
 
-    /// `rt_moe_exact1214_w1w3_gemv_kernel` (13_moe_decode.cuh:12): the first two layers without tensor cores. A block has 32
-    /// outputs of an expert, and each warp takes 8 of them one after another, for up to four rows at a time.
+    /// `rt_moe_exact1214_w1w3_gemv_kernel` (13_moe_decode.cuh:12): the first two layers without tensor cores. A block
+    /// has 32 outputs of an expert, and each warp takes 8 of them one after another, for up to four rows at a time.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 4)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
@@ -574,7 +579,8 @@ mod rows_alone {
             let get = |k: usize| (words(x[(of_x + k) * 2]), words(x[(of_x + k) * 2 + 1]), x_scale[of_x + k] as u32);
             let mut column = 0usize;
             while column < 8 {
-                let (of_1, of_3) = (Column { row: of_1.row + column, ..of_1 }, Column { row: of_3.row + column, ..of_3 });
+                let (of_1, of_3) =
+                    (Column { row: of_1.row + column, ..of_1 }, Column { row: of_3.row + column, ..of_3 });
                 let (mut gate, mut up) = (0.0f32, 0.0f32);
                 let (mut its_1, mut its_3, mut its) = (of_1.get(lane, first), of_3.get(lane, first), get(lane));
                 let mut k = lane;
@@ -617,7 +623,8 @@ mod rows_alone {
             });
             let mut column = 0usize;
             while column < 8 {
-                let (of_1, of_3) = (Column { row: of_1.row + column, ..of_1 }, Column { row: of_3.row + column, ..of_3 });
+                let (of_1, of_3) =
+                    (Column { row: of_1.row + column, ..of_1 }, Column { row: of_3.row + column, ..of_3 });
                 let (mut gate, mut up) = ([0.0f32; 4], [0.0f32; 4]);
                 let mut k = lane;
                 while k < BLOCKS {
@@ -787,7 +794,8 @@ mod rows_alone {
                         if I < some {
                             let (a, b, scale) = if near {
                                 let at = I * (2 * MOST) + k * 2;
-                                unsafe { (words(CODES[at]), words(CODES[at + 1]), of_scale(SCALES[I * MOST + k] as u32)) }
+                                let scale = unsafe { SCALES[I * MOST + k] } as u32;
+                                unsafe { (words(CODES[at]), words(CODES[at + 1]), of_scale(scale)) }
                             } else {
                                 let at = (from + done + I) * blocks + k;
                                 (words(codes[at * 2]), words(codes[at * 2 + 1]), of_scale(scales[at] as u32))
@@ -816,8 +824,8 @@ mod rows_alone {
 }
 
 /// `rt_moe_exact1214_w1w3_swiglu_quant_kernel` (15_moe_exact_shared.cuh:11): the first two layers for a block of
-/// `$warps` x 8 outputs of an expert, `$rows` rows at a time. A step takes 128 of the inner elements. The kernel multiplies
-/// one step while it loads the next. A lane has a block of the weights itself, and passes it to its group.
+/// `$warps` x 8 outputs of an expert, `$rows` rows at a time. A step takes 128 of the inner elements. The kernel
+/// multiplies one step while it loads the next. A lane has a block of the weights itself, and passes it to its group.
 macro_rules! up_steps {
     ($name:ident, $rows:literal rows $subs:tt, $warps:literal warps, $threads:literal) => {
         #[cuda_module]
@@ -993,9 +1001,9 @@ macro_rules! keep_pairs {
     };
 }
 
-/// `rt_moe_exact1214_w2_resident_kernel` (15_moe_exact_shared.cuh:246): the last layer for codes of up to 576 columns, for a
-/// block of 256 outputs of an expert in 8 turns, `$rows` rows at a time. The rows of codes are in shared memory for all
-/// turns.
+/// `rt_moe_exact1214_w2_resident_kernel` (15_moe_exact_shared.cuh:246): the last layer for codes of up to 576 columns,
+/// for a block of 256 outputs of an expert in 8 turns, `$rows` rows at a time. The rows of codes are in shared memory
+/// for all turns.
 macro_rules! down_whole {
     ($name:ident, $rows:literal rows $subs:tt) => {
         #[cuda_module]
@@ -1057,7 +1065,8 @@ macro_rules! down_whole {
                                     let (row, below) = (S * 16 + g, S * 16 + g + 8);
                                     let word =
                                         |row: usize, k: usize| unsafe { word_of(&raw const CODES[row * 37 + k], t) };
-                                    let its = [word(row, k * 2), word(below, k * 2), word(row, k * 2 + 1), word(below, k * 2 + 1)];
+                                    let its = [word(row, k * 2), word(below, k * 2), word(row, k * 2 + 1),
+                                        word(below, k * 2 + 1)];
                                     let of_x = unsafe { SCALES[if t % 2 == 1 { below } else { row } * 20 + k] } as u32;
                                     sums[S] = unsafe { mma_mixed(sums[S], its, two, [of_x, of_w], 0) };
                                 });
@@ -1082,8 +1091,8 @@ down_whole!(down_whole_16, 16 rows [0]);
 down_whole!(down_whole_32, 32 rows [0 1]);
 down_whole!(down_whole_64, 64 rows [0 1 2 3]);
 
-/// `rt_moe_exact1214_w2_kernel` (15_moe_exact_shared.cuh:391): the same for codes of any width, of which shared memory has 128
-/// columns at a time.
+/// `rt_moe_exact1214_w2_kernel` (15_moe_exact_shared.cuh:391): the same for codes of any width, of which shared memory
+/// has 128 columns at a time.
 macro_rules! down_steps {
     ($name:ident, $rows:literal rows $subs:tt) => {
         #[cuda_module]
@@ -1153,8 +1162,10 @@ macro_rules! down_steps {
                                 let of_w = scales >> (k * 8) & 0xFF;
                                 each!(S in $subs {
                                     let (row, below) = (S * 16 + g, S * 16 + g + 8);
-                                    let word = |row: usize, k: usize| unsafe { word_of(&raw const CODES[row * 8 + k], t) };
-                                    let its = [word(row, k * 2), word(below, k * 2), word(row, k * 2 + 1), word(below, k * 2 + 1)];
+                                    let word =
+                                        |row: usize, k: usize| unsafe { word_of(&raw const CODES[row * 8 + k], t) };
+                                    let its = [word(row, k * 2), word(below, k * 2), word(row, k * 2 + 1),
+                                        word(below, k * 2 + 1)];
                                     let of_x = unsafe { SCALES[if t % 2 == 1 { below } else { row } * 4 + k] } as u32;
                                     sums[S] = unsafe { mma_mixed(sums[S], its, two, [of_x, of_w], 0) };
                                 });

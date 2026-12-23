@@ -7,8 +7,8 @@ use crate::tools::*;
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32};
 use cuda_device::wmma::{ldmatrix_x2, mma_m16n8k16_f32_bf16};
 use cuda_device::{
-    DisjointSlice, SharedArray, barrier, convert, cuda_module, debug, fence, kernel, launch_bounds, launch_contract, ptx_asm,
-    thread, warp,
+    DisjointSlice, SharedArray, barrier, convert, cuda_module, debug, fence, kernel, launch_bounds, launch_contract,
+    ptx_asm, thread, warp,
 };
 use ds41_common::{HIDDEN, inverse, put};
 
@@ -30,11 +30,12 @@ pub fn last_to_arrive(arrived: &DeviceAtomicU32, all: u32) -> bool {
     true
 }
 
-/// Eight rows times eight columns, with 512 bytes of a row at a time in shared memory. `$mode` is `floats` for bf16, and
-/// `codes` for e4m3 with scales. A thread loads 32 bytes of each, and the first warp multiplies. There are two stages, so
-/// that one barrier for each step is enough.
+/// Eight rows times eight columns, with 512 bytes of a row at a time in shared memory. `$mode` is `floats` for bf16,
+/// and `codes` for e4m3 with scales. A thread loads 32 bytes of each, and the first warp multiplies. There are two
+/// stages, so that one barrier for each step is enough.
 macro_rules! tile {
-    ($mode:ident, $steps:literal, $x:ident, $w:expr, $first:expr, $scales:tt, $m:ident, $thread:ident, $early:ident) => {{
+    ($mode:ident, $steps:literal, $x:ident, $w:expr, $first:expr, $scales:tt, $m:ident, $thread:ident,
+        $early:ident) => {{
         const WIDE: usize = $steps * 32;
         const X: usize = 8 * 32 * 4;
         let (row, column) = ($thread / 16, $thread % 16);
@@ -98,17 +99,42 @@ macro_rules! tile {
     };
 }
 
+/// Makes the codes of 32 columns of the shared expert's gated unit, with a warp for each row. `gate_up` has the gate of
+/// `m` rows and then what it gates, and another block wrote it.
+#[inline(always)]
+pub fn write_gated(
+    gate_up: &mut DisjointSlice<f32>, codes: &mut DisjointSlice<u8>, scales: &mut DisjointSlice<u8>, m: usize,
+    group: usize, thread: usize,
+) {
+    let lane = thread % 32;
+    let mut row = thread / 32;
+    while row < m {
+        let at = row * INNER + group * 32 + lane;
+        assert!(m * INNER + at < gate_up.len());
+        let gate = load_past_l1(unsafe { gate_up.get_unchecked_mut(at) });
+        let up = load_past_l1(unsafe { gate_up.get_unchecked_mut(m * INNER + at) });
+        let value = gated_unit(gate, up);
+        let scale = scale_for(most_of_warp(value.abs()));
+        put!(codes, at, code(value * inverse(scale)) as u8);
+        if lane == 0 {
+            put!(scales, at / 32, scale as u8);
+        }
+        row += 4;
+    }
+}
+
 #[cuda_module]
 mod beside {
     use super::*;
 
-    /// `router_shared_ldg256` (ds41_decode_moe_opt.cuh:2313): the router's scores for up to eight rows, and the first two
-    /// layers of the shared expert, whose product under the gate becomes e4m3 codes with a scale for 32 of them. `gate_up`
-    /// has the two layers' results, one after another. Who completes 32 columns of both makes the codes.
+    /// `router_shared_ldg256` (ds41_decode_moe_opt.cuh:2313): the router's scores for up to eight rows, and the first
+    /// two layers of the shared expert, whose product under the gate becomes e4m3 codes with a scale for 32 of them.
+    /// `gate_up` has the two layers' results, one after another. Who completes 32 columns of both makes the codes.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 4)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
-        x.len() == 2 * x_scale.len(), w1.len() == 64 * s1.len(), w3.len() == 64 * s3.len(), codes.len() == 32 * scales.len(),
+        x.len() == 2 * x_scale.len(), w1.len() == 64 * s1.len(), w3.len() == 64 * s3.len(),
+        codes.len() == 32 * scales.len(),
     ))]
     pub fn score_and_gate(
         x: &[u128], x_scale: &[u8], w1: &[u128], s1: &[u8], w3: &[u128], s3: &[u8], mut gate_up: DisjointSlice<f32>,
@@ -149,29 +175,15 @@ mod beside {
             }
             thread::sync_threads();
             if unsafe { LAST[0] } != 0 {
-                let lane = thread % 32;
-                let mut row = thread / 32;
-                while row < m {
-                    let at = row * INNER + group * 32 + lane;
-                    assert!(m * INNER + at < gate_up.len());
-                    let gate = load_past_l1(unsafe { gate_up.get_unchecked_mut(at) });
-                    let up = load_past_l1(unsafe { gate_up.get_unchecked_mut(m * INNER + at) });
-                    let value = gated_unit(gate, up);
-                    let scale = scale_for(most_of_warp(value.abs()));
-                    put!(codes, at, code(value * inverse(scale)) as u8);
-                    if lane == 0 {
-                        put!(scales, at / 32, scale as u8);
-                    }
-                    row += 4;
-                }
+                write_gated(&mut gate_up, &mut codes, &mut scales, m, group, thread);
             }
         }
         start_next_kernel(early);
     }
 
-    /// `p20b_attn_window_l2pf_kernel` (ds41_router_l2_prefetch_cuda.cuh:67): asks for two arrays to come into the L2 cache,
-    /// where they stay longer unless `normal`. `bulk` asks for 128 KiB at a time. Else it is a line, and a thread waits
-    /// `pause` ns before the next.
+    /// `p20b_attn_window_l2pf_kernel` (ds41_router_l2_prefetch_cuda.cuh:67): asks for two arrays to come into the L2
+    /// cache, where they stay longer unless `normal`. `bulk` asks for 128 KiB at a time. Else it is a line, and a
+    /// thread waits `pause` ns before the next.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 4)]
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1))]
@@ -208,9 +220,11 @@ fn prefetch(it: &[u8], bulk: bool, pause: u32, normal: bool) {
             // SAFETY: the bytes are within the slice, and their address and number are multiples of 16.
             unsafe {
                 if normal {
-                    ptx_asm!("cp.async.bulk.prefetch.L2.global [%0], %1;", in("l") from, in("r") some, clobber("memory"));
+                    ptx_asm!("cp.async.bulk.prefetch.L2.global [%0], %1;", in("l") from, in("r") some,
+                        clobber("memory"));
                 } else {
-                    ptx_asm!("cp.async.bulk.prefetch.L2.global.L2::cache_hint [%0], %1, %2;", in("l") from, in("r") some,
+                    ptx_asm!("cp.async.bulk.prefetch.L2.global.L2::cache_hint [%0], %1, %2;", in("l") from,
+                        in("r") some,
                         in("l") evict_last(), clobber("memory"));
                 }
             }
@@ -238,11 +252,12 @@ fn prefetch(it: &[u8], bulk: bool, pause: u32, normal: bool) {
     }
 }
 
-/// A word whose low 18 bits say which scales are one above the least, which is in the 8 bits above. With the highest bit
-/// the other 31 are where the scales are, as `packed::Packed` reads them.
+/// A word whose low 18 bits say which scales are one above the least, which is in the 8 bits above. With the highest
+/// bit the other 31 are where the scales are, as `packed::Packed` reads them.
 const PLACE: u32 = 1 << 31;
 
-/// Where the prefetch of the weights for a wait stopped. The ring's `Cursor`, `PostCursor` (include/ds41_l2pf_post.cuh:27).
+/// Where the prefetch of the weights for a wait stopped. The ring's `Cursor`, `PostCursor`
+/// (include/ds41_l2pf_post.cuh:27).
 #[repr(C, align(64))]
 pub struct Cursor {
     turns: [u32; 7],
@@ -272,9 +287,9 @@ fn time_of_warp() -> u64 {
 mod tables {
     use super::*;
 
-    /// `build_w2_table` (include/ds41_decode_moe_lpt.cuh:3880): a word for each row of the last layers, which has the row's
-    /// 18 scales if they are packed with a bit for each, and else says where they are. `rows` gets the address of each
-    /// expert's words, or 0 for an expert without weights. A block has 256 rows of one expert.
+    /// `build_w2_table` (include/ds41_decode_moe_lpt.cuh:3880): a word for each row of the last layers, which has the
+    /// row's 18 scales if they are packed with a bit for each, and else says where they are. `rows` gets the address of
+    /// each expert's words, or 0 for an expert without weights. A block has 256 rows of one expert.
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         rows.len() == 384, words.len() == 384 * 5120, scales.len() == 384, offsets.len() == 384,
@@ -287,7 +302,7 @@ mod tables {
         let row = (thread::blockIdx_x() * 256 + thread::threadIdx_x()) as usize;
         let of = offsets[expert];
         if row == 0 {
-            let there = words.as_ptr() as u64 + (expert * HIDDEN * 4) as u64;
+            let there = words.as_mut_ptr() as u64 + (expert * HIDDEN * 4) as u64;
             put!(rows, expert, if of.len() > 0 { there } else { 0 });
         }
         if of.len() == 0 || row >= HIDDEN {
@@ -312,7 +327,8 @@ mod tables {
     /// `rt_lpt_poison_direct_mr_kernel` (include/ds41_decode_moe_lpt.cuh:3047): stops the ring after a launch failed
     /// halfway, unless it has stopped already. No later collective may go on from there.
     #[kernel(launch_context = launch)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (control.len() <= 1, state.len() <= 1))]
+    #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1),
+        requires = (control.len() <= 1, state.len() <= 1))]
     pub fn stop_ring(control: &[Control], state: &[State]) {
         let _ = launch;
         if thread::blockIdx_x() != 0 {
@@ -326,15 +342,16 @@ mod tables {
             let _seen: u32;
             // SAFETY: the address is that of an atomic word. The CPU writes to it too, so the scope is the system.
             unsafe {
-                ptx_asm!("atom.global.sys.cas.b32 %0, [%1], 0, 2;", out("=r") _seen, in("l") &raw const control[0].fault,
+                ptx_asm!("atom.global.sys.cas.b32 %0, [%1], 0, 2;", out("=r") _seen,
+                    in("l") &raw const control[0].fault,
                     clobber("memory"));
             }
         }
     }
 
-    /// `l2pf_post_kernel` (include/ds41_l2pf_post.cuh:62): goes on with the prefetch of two spans of weights where the wait
-    /// for a collective stopped, for `budget` nanoseconds after the data came. A warp asks for 4096 bytes in a turn, and
-    /// a turn takes `pace` nanoseconds.
+    /// `l2pf_post_kernel` (include/ds41_l2pf_post.cuh:62): goes on with the prefetch of two spans of weights where the
+    /// wait for a collective stopped, for `budget` nanoseconds after the data came. A warp asks for 4096 bytes in a
+    /// turn, and a turn takes `pace` nanoseconds.
     #[kernel(launch_context = launch)]
     #[launch_contract(domain = 1, coordinates = u32, block = (224, 1, 1), requires = (cursor.len() == 1))]
     pub fn go_on_fetching(first: &[u8], second: &[u8], cursor: &[Cursor], budget: u32, pace: u32) {
@@ -363,7 +380,8 @@ mod tables {
                     if bytes > 0 {
                         // SAFETY: the bytes are within the span, whose address is a multiple of 16.
                         unsafe {
-                            ptx_asm!("cp.async.bulk.prefetch.L2.global [%0], %1;", in("l") &span[at] as *const u8 as u64,
+                            ptx_asm!("cp.async.bulk.prefetch.L2.global [%0], %1;",
+                                in("l") &span[at] as *const u8 as u64,
                                 in("r") bytes, clobber("memory"));
                         }
                     }

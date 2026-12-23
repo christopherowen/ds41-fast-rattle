@@ -5,10 +5,10 @@
 //! to do with the ring: [4] who is the first block, [5] whether the send buffer is free (1) or the ring has failed (2),
 //! [7] whether the last layer has failed.
 
-use crate::ring::{Control, OUT_OF_BOUNDS, Send, Slab, State, TOOK_TOO_LONG, op, reached, sleep};
 use crate::each;
-use crate::tools::write_two;
+use crate::ring::{Control, OUT_OF_BOUNDS, Send, Slab, State, TOOK_TOO_LONG, op, reached, sleep};
 use crate::span::{Sink, Word};
+use crate::tools::write_two;
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32, DeviceAtomicU64};
 use cuda_device::{DisjointSlice, fence, ptx_asm, thread, warp};
 use ds41_common::{HIDDEN, Quad};
@@ -165,8 +165,8 @@ fn wait_for_shared_credit(control: &Control, state: &State, next: u64) -> bool {
 }
 
 impl Wire<'_> {
-    /// The first block's first warp waits for a free send buffer, and says in `counts` if there is one. If the results go
-    /// in two waves, it also tells the CPU to expect them. `begin_lpt_direct_mr` (ds41_decode_moe_lpt.cuh:2543).
+    /// The first block's first warp waits for a free send buffer, and says in `counts` if there is one. If the results
+    /// go in two waves, it also tells the CPU to expect them. `begin_lpt_direct_mr` (ds41_decode_moe_lpt.cuh:2543).
     #[inline(always)]
     pub fn begin(&self, counts: &[DeviceAtomicU32], width: usize) {
         let (control, state) = (&self.control[0], &self.state[0]);
@@ -316,9 +316,10 @@ pub fn place_in_four(quarters: bool, rows: usize, row: usize, column: usize) -> 
     (column / wide * rows + row) * wide + column % wide
 }
 
-/// Where a decode step's last projection leaves its results: `WormholeEpilogueSink` (ds41_wormhole_roce.hpp:423). Without
-/// `waves` they go to the output only. With the ring they go right into its send buffer. `direct` sends them in one piece,
-/// and else each of four waves goes when all its blocks have finished. Without the ring the waves are only counted.
+/// Where a decode step's last projection leaves its results: `WormholeEpilogueSink` (ds41_wormhole_roce.hpp:423).
+/// Without `waves` they go to the output only. With the ring they go right into its send buffer. `direct` sends them in
+/// one piece, and else each of four waves goes when all its blocks have finished. Without the ring the waves are only
+/// counted.
 #[derive(Clone, Copy)]
 pub struct Out<'a> {
     control: &'a [Control],
@@ -366,8 +367,8 @@ impl<'a> Out<'a> {
         }
     }
 
-    /// Writes a lane's four results of rows `g` and `g` + 8: `store_tile16_wh`. `all` is the number of rows, and `skip` the
-    /// group's first column.
+    /// Writes a lane's four results of rows `g` and `g` + 8: `store_tile16_wh`. `all` is the number of rows, and `skip`
+    /// the group's first column.
     #[inline(always)]
     pub fn write<const EIGHT: bool>(
         &self, y: &mut DisjointSlice<u32>, bf16: bool, sums: [f32; 4], first_row: usize, rows: usize, all: usize,

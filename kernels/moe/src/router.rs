@@ -7,11 +7,13 @@
 //!
 //! The bias is of f32 in `bias` or of bf16 in `bias_bf16`. The other slice is empty.
 
-use crate::each;
 use crate::linear::{add_eight, total};
 use crate::tools::{EXPERTS, PICKS, evict_first, load_16, load_past_l1, words};
+use crate::{each, list_few, up_to};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32, DeviceAtomicU32, SystemAtomicU32};
-use cuda_device::{DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp};
+use cuda_device::{
+    DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp,
+};
 use ds41_common::{HIDDEN, put};
 
 /// The id for a pick that found no expert.
@@ -51,6 +53,31 @@ pub fn best_six(scores: [f32; 12], sums: [f32; 12], lane: usize) -> ([u32; PICKS
         }
         ids[K] = id;
         kept[K] = score;
+    });
+    (ids, kept)
+}
+
+/// The same as `best_six` for a warp whose lanes have an expert each. A lane without one gives the sum -1e30 and the id
+/// `NONE`.
+#[inline(always)]
+pub fn best_six_listed(mut score: f32, mut sum: f32, mut id: u32) -> ([u32; PICKS], [f32; PICKS]) {
+    let mut ids = [0u32; PICKS];
+    let mut kept = [0.0f32; PICKS];
+    each!(K in [0 1 2 3 4 5] {
+        let (mut most, mut its, mut best) = (sum, score, id);
+        each!(FAR in [16 8 4 2 1] {
+            let its_most = warp::shuffle_xor_f32(most, FAR as u32);
+            let its_score = warp::shuffle_xor_f32(its, FAR as u32);
+            let its_id = warp::shuffle_xor(best, FAR as u32);
+            if its_most > most || (its_most == most && its_id < best) {
+                (most, its, best) = (its_most, its_score, its_id);
+            }
+        });
+        if id == best {
+            (score, sum, id) = (0.0, -1e30, NONE);
+        }
+        ids[K] = best;
+        kept[K] = its;
     });
     (ids, kept)
 }
@@ -115,6 +142,7 @@ pub fn weigh_six(
 }
 
 /// Adds up `N` numbers over the lanes below and this one. The strides must be powers of 2 up to half the lanes in use.
+#[macro_export]
 macro_rules! up_to {
     ($values:ident, $lane:ident, $strides:tt) => {
         each!(FAR in $strides {
@@ -212,6 +240,90 @@ macro_rules! list_pairs {
     };
 }
 
+/// Lists the pairs by expert, in a block of 256 threads. `$count` has the pairs of each expert, `$of` the expert of
+/// each pair, and `$weight` its weight.
+#[macro_export]
+macro_rules! list_few {
+    (
+        $count:ident, $of:ident, $weight:ident, $pairs:expr, $thread:ident, $active:ident, $starts:ident, $rows:ident,
+        $listed:ident, $places:ident, $slots:ident, $actives:ident
+    ) => {{
+        static mut SUMS: SharedArray<[u32; 2], 4> = SharedArray::UNINIT;
+        static mut ALL: SharedArray<u32, 1> = SharedArray::UNINIT;
+        static mut FIRST: SharedArray<u32, EXPERTS> = SharedArray::UNINIT;
+        let (warp, lane) = ($thread / 32, $thread % 32);
+        let pairs = $pairs;
+
+        // Each of 128 threads has three experts. Their places are the sums over the experts before.
+        let mut counts = [0u32; 3];
+        let mut own = [0u32; 2];
+        let mut upto = [0u32; 2];
+        if $thread < 128 {
+            each!(K in [0 1 2] {
+                counts[K] = unsafe { &$count[$thread * 3 + K] }.load(Relaxed);
+                own[0] += (counts[K] > 0) as u32;
+                own[1] += counts[K];
+            });
+            upto = own;
+            up_to!(upto, lane, [1 2 4 8 16]);
+            if lane == 31 {
+                unsafe { SUMS[warp] = upto };
+            }
+        }
+        thread::sync_threads();
+        if warp == 0 {
+            let mut sums = if lane < 4 { unsafe { SUMS[lane] } } else { [0; 2] };
+            up_to!(sums, lane, [1 2]);
+            if lane < 4 {
+                unsafe { SUMS[lane] = sums };
+            }
+            if lane == 3 {
+                unsafe { ALL[0] = sums[0] };
+                put!($starts, 0, 0);
+                put!($actives, 0, sums[0]);
+            }
+        }
+        thread::sync_threads();
+        if $thread < 128 {
+            let before = if warp > 0 { unsafe { SUMS[warp - 1] } } else { [0; 2] };
+            let mut index = (before[0] + upto[0] - own[0]) as usize;
+            let mut first = before[1] + upto[1] - own[1];
+            each!(K in [0 1 2] {
+                if counts[K] > 0 {
+                    let expert = $thread * 3 + K;
+                    put!($active, index, expert as u32);
+                    put!($starts, index + 1, first + counts[K]);
+                    unsafe { FIRST[expert] = first };
+                    index += 1;
+                    first += counts[K];
+                }
+            });
+        }
+        let mut at = unsafe { ALL[0] } as usize + $thread;
+        while at < EXPERTS {
+            put!($active, at, 0);
+            put!($starts, at + 1, pairs as u32);
+            at += 256;
+        }
+        thread::sync_threads();
+        let mut at = $thread;
+        while at < pairs {
+            let expert = unsafe { $of[at] };
+            let mut to = unsafe { FIRST[expert as usize] } as usize;
+            let mut before = 0usize;
+            while before < at {
+                to += (unsafe { $of[before] } == expert) as usize;
+                before += 1;
+            }
+            put!($rows, to, (at / PICKS) as u32);
+            put!($listed, to, unsafe { $weight[at] });
+            put!($places, at, to as u32);
+            put!($slots, to, (at % PICKS) as u8);
+            at += 256;
+        }
+    }};
+}
+
 /// Loads a row's scores of a lane's 12 experts, without and with the bias.
 macro_rules! scores_of {
     ($bias:expr, $lane:ident, |$expert:ident| $score:expr) => {{
@@ -263,9 +375,9 @@ mod router {
         }
     }
 
-    /// `rt_router_topk6_canonical_kernel` (12_moe_router_csr.cuh:59): a warp picks six experts for a row. With `packed`,
-    /// it also puts them into the row's packet of `stride` words, after 5280 bytes. A row that `images` marks takes the
-    /// bias for images; row `r` is at `image_first + r * image_step` there.
+    /// `rt_router_topk6_canonical_kernel` (12_moe_router_csr.cuh:59): a warp picks six experts for a row. With
+    /// `packed`, it also puts them into the row's packet of `stride` words, after 5280 bytes. A row that `images` marks
+    /// takes the bias for images; row `r` is at `image_first + r * image_step` there.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
@@ -273,8 +385,8 @@ mod router {
     ))]
     pub fn pick_experts(
         scores: &[f32], bias: &[f32], bias_bf16: &[u16], mut ids: DisjointSlice<u32>, mut weights: DisjointSlice<f32>,
-        m: u32, mut packed: DisjointSlice<u32>, stride: u32, image_bias: &[f32], image_bias_bf16: &[u16], images: &[u8],
-        image_first: u32, image_step: u32, bad: &[SystemAtomicU32],
+        m: u32, mut packed: DisjointSlice<u32>, stride: u32, image_bias: &[f32], image_bias_bf16: &[u16],
+        images: &[u8], image_first: u32, image_step: u32, bad: &[SystemAtomicU32],
     ) {
         let _ = launch;
         let row = thread::blockIdx_x() as usize;
@@ -304,9 +416,9 @@ mod router {
         }
     }
 
-    /// `rt_router_topk6_pack_csr_fused_kernel` (12_moe_router_csr.cuh:167): one block with a thread for each expert picks
-    /// the experts of up to 128 rows and lists the pairs. If `tile` isn't 0, it also lists the tiles of up to `tile`
-    /// pairs, each with its place in `active` and its first pair.
+    /// `rt_router_topk6_pack_csr_fused_kernel` (12_moe_router_csr.cuh:167): one block with a thread for each expert
+    /// picks the experts of up to 128 rows and lists the pairs. If `tile` isn't 0, it also lists the tiles of up to
+    /// `tile` pairs, each with its place in `active` and its first pair.
     #[kernel(launch_context = launch)]
     #[launch_bounds(384)]
     #[launch_contract(domain = 1, coordinates = u32, block = (384, 1, 1), requires = (
@@ -361,8 +473,22 @@ mod router {
         thread::sync_threads();
         let pairs = m * PICKS;
         list_pairs!(
-            COUNT, OF, pairs, thread, tile, |at| unsafe { WEIGHT[at] }, active, starts, rows, listed, places, slots,
-            actives, tile_expert, tile_first, tiles
+            COUNT,
+            OF,
+            pairs,
+            thread,
+            tile,
+            |at| unsafe { WEIGHT[at] },
+            active,
+            starts,
+            rows,
+            listed,
+            places,
+            slots,
+            actives,
+            tile_expert,
+            tile_first,
+            tiles
         );
     }
 
@@ -406,8 +532,22 @@ mod router {
         }
         thread::sync_threads();
         list_pairs!(
-            COUNT, OF, pairs, thread, tile, |at| weights[at], active, starts, rows, listed, places, slots, actives,
-            tile_expert, tile_first, tiles
+            COUNT,
+            OF,
+            pairs,
+            thread,
+            tile,
+            |at| weights[at],
+            active,
+            starts,
+            rows,
+            listed,
+            places,
+            slots,
+            actives,
+            tile_expert,
+            tile_first,
+            tiles
         );
     }
 
@@ -451,8 +591,8 @@ mod router {
         }
     }
 
-    /// `rt_moe_split_sparse_dense_w1w3_kernel` (12_moe_router_csr.cuh:1055): one block with a thread for each expert lists
-    /// the active experts with up to `few` pairs, and the tiles of `tile` pairs of the others.
+    /// `rt_moe_split_sparse_dense_w1w3_kernel` (12_moe_router_csr.cuh:1055): one block with a thread for each expert
+    /// lists the active experts with up to `few` pairs, and the tiles of `tile` pairs of the others.
     #[kernel(launch_context = launch)]
     #[launch_bounds(384)]
     #[launch_contract(domain = 1, coordinates = u32, block = (384, 1, 1), requires = (
@@ -509,8 +649,8 @@ mod router {
     }
 }
 
-/// `rt_router_gemv_topk6_csr_fused_kernel` (12_moe_router_csr.cuh:363): the scores of up to `$most` rows, 8 experts to a
-/// block. The last block to finish then picks the experts and lists the pairs. `work[26]` counts the blocks.
+/// `rt_router_gemv_topk6_csr_fused_kernel` (12_moe_router_csr.cuh:363): the scores of up to `$most` rows, 8 experts to
+/// a block. The last block to finish then picks the experts and lists the pairs. `work[26]` counts the blocks.
 macro_rules! route {
     ($name:ident, $most:literal, $exact:literal, $rows:tt) => {
         #[cuda_module]
@@ -535,8 +675,6 @@ macro_rules! route {
                 static mut COUNT: SharedArray<BlockAtomicU32, EXPERTS> = SharedArray::UNINIT;
                 static mut OF: SharedArray<u16, { 8 * PICKS }> = SharedArray::UNINIT;
                 static mut WEIGHT: SharedArray<f32, { 8 * PICKS }> = SharedArray::UNINIT;
-                static mut SUMS: SharedArray<[u32; 2], 4> = SharedArray::UNINIT;
-                static mut ALL: SharedArray<u32, 1> = SharedArray::UNINIT;
                 let _ = launch;
                 let m = m as usize;
                 let warp = thread::threadIdx_y() as usize;
@@ -613,69 +751,7 @@ macro_rules! route {
                 }
                 thread::sync_threads();
 
-                // Each of 128 threads has three experts. Their places are the sums over the experts before.
-                let pairs = m * PICKS;
-                let mut counts = [0u32; 3];
-                let mut own = [0u32; 2];
-                let mut upto = [0u32; 2];
-                if thread < 128 {
-                    each!(K in [0 1 2] {
-                        counts[K] = unsafe { &COUNT[thread * 3 + K] }.load(Relaxed);
-                        own[0] += (counts[K] > 0) as u32;
-                        own[1] += counts[K];
-                    });
-                    upto = own;
-                    up_to!(upto, lane, [1 2 4 8 16]);
-                    if lane == 31 {
-                        unsafe { SUMS[warp] = upto };
-                    }
-                }
-                thread::sync_threads();
-                if warp == 0 {
-                    let mut sums = if lane < 4 { unsafe { SUMS[lane] } } else { [0; 2] };
-                    up_to!(sums, lane, [1 2]);
-                    if lane < 4 {
-                        unsafe { SUMS[lane] = sums };
-                    }
-                    if lane == 3 {
-                        unsafe { ALL[0] = sums[0] };
-                        put!(starts, 0, 0);
-                        put!(actives, 0, sums[0]);
-                    }
-                }
-                thread::sync_threads();
-                if thread < 128 {
-                    let before = if warp > 0 { unsafe { SUMS[warp - 1] } } else { [0; 2] };
-                    let mut index = (before[0] + upto[0] - own[0]) as usize;
-                    let mut first = (before[1] + upto[1] - own[1]) as usize;
-                    each!(K in [0 1 2] {
-                        if counts[K] > 0 {
-                            let expert = thread * 3 + K;
-                            put!(active, index, expert as u32);
-                            put!(starts, index + 1, first as u32 + counts[K]);
-                            let mut to = first;
-                            let mut at = 0usize;
-                            while at < pairs {
-                                if unsafe { OF[at] } as usize == expert {
-                                    put!(rows, to, (at / PICKS) as u32);
-                                    put!(listed, to, unsafe { WEIGHT[at] });
-                                    put!(places, at, to as u32);
-                                    put!(slots, to, (at % PICKS) as u8);
-                                    to += 1;
-                                }
-                                at += 1;
-                            }
-                            index += 1;
-                            first += counts[K] as usize;
-                        }
-                    });
-                }
-                let mut at = unsafe { ALL[0] } as usize + thread;
-                while at < EXPERTS {
-                    put!(active, at, 0);
-                    put!(starts, at + 1, pairs as u32);
-                    at += 256;
-                }
+                list_few!(COUNT, OF, WEIGHT, (m * PICKS), thread, active, starts, rows, listed, places, slots, actives);
             }
         }
     };

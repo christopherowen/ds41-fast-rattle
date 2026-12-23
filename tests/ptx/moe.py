@@ -288,10 +288,10 @@ for name, general in ('up_early_8', False), ('up_early', True):
 COUNTED = 'who reads what other blocks wrote for a row has first counted it in `arrived`, with acquire and release: all six pairs, or in turns the one before'
 
 
-def down(rust, cpp, cases, inner=576, mode=0, early=False, **how):
-    """The last layer. With `early` the first ones run at the same time, and `late` experts never get done."""
+def down(rust, cpp, cases, inner=576, early=False, **how):
+    """The last layer: `cpp` has the kernel's name for a mode. With `early` the first ones run at the same time, and `late` experts never get done."""
     @test(rust, cases=cases, **{'seeds': 1, 'flips': 16, 'handover': COUNTED} | how)
-    def _(rng, m, grid=5, width=128, described=False, shared=True, status=1, late=0, failed=0, spins=3, sink={}, **more):
+    def _(rng, m, mode=0, grid=5, width=128, described=False, shared=True, status=1, late=0, failed=0, spins=3, sink={}, **more):
         it = Experts(rng, m, inner, width, **more); pairs = 6 * m; b = it.b | dict(codes=fp8(rng, (pairs, inner)), scales=scales(rng, (pairs, inner // 32))); to = Sink(rng, mode, m, width, **sink)
         it.layer('w', 's', 'o', width, inner); b |= it.b | to.b
         if described: describe(b)
@@ -300,8 +300,8 @@ def down(rust, cpp, cases, inner=576, mode=0, early=False, **how):
         b |= dict(pairs=junk(rng, (pairs, width), np.float32), sums=junk(rng, (m, width), np.float32), arrived=np.zeros((m, width // 64), np.uint32), counts=counts); bad = late or failed or early and mode and status != 1
         if shared: b['shared'] = floats(rng, (m, width))
         theirs, mine = it.tables('w', 's', 'o')
-        return b, Call(cpp, grid, 128, ['codes', 'scales', 'starts', 'active', 'count', *theirs[:2], Struct('QB7x', theirs[2], described), 'rows', 'slots', 'shared' if shared else None, 'pairs', 'sums', 'arrived', 'counts', width, to.cpp, *([spins] if early else [])]), \
-            port(b, rust, grid, 128, [Slice('codes'), Slice('scales'), Slice('starts'), Slice('active'), Slice('count'), *mine, described, Slice('rows'), Slice('slots'), *([Slice('shared')] if shared else EMPTY), Slice('pairs'), Slice('sums'), Slice('arrived'), Slice('counts'), width, *to.rust, *([spins] if early else [])],
+        return b, Call(cpp(mode), grid, 128, ['codes', 'scales', 'starts', 'active', 'count', *theirs[:2], Struct('QB7x', theirs[2], described), 'rows', 'slots', 'shared' if shared else None, 'pairs', 'sums', 'arrived', 'counts', width, to.cpp, *([spins] if early else [])]), \
+            port(b, rust, grid, 128, [Slice('codes'), Slice('scales'), Slice('starts'), Slice('active'), Slice('count'), *mine, described, Slice('rows'), Slice('slots'), *([Slice('shared')] if shared else EMPTY), Slice('pairs'), Slice('sums'), Slice('arrived'), Slice('counts'), width, mode, *to.rust, *([spins] if early else [])],
                  codes=16, shared=16, pairs=16, sums=16), ('pairs', 'slab') if bad else (), it.links | to.links
 
 
@@ -313,18 +313,46 @@ def describe(b):
     del b['s_starts']
 
 
-MODES = {'': 0, '_sent': 1, '_waves': 2}
+def through(most, few, k=576, modes=(1, 2)):
+    """Cases with many rows and with few, and those of a ring that has a buffer or none."""
+    return [dict(m=most, described=k == 576), dict(m=few, shared=False, width=64)] + [it for mode in modes for it in (dict(m=few, mode=mode, width=192), dict(m=2, mode=mode, status=2))]
+
+
 for name, k, way, c1, sizes in (('down_16', 576, 'false, false, false', 'false, false', (19, 3)), ('down_8', 576, 'false, false, false', 'true, false', (8, 3)), ('down_mixed', 576, 'false, false, false', 'false, true', (19, 3)),
                                 ('down_32', 576, 'false, true, false', 'false, false', (40, 3)), ('down_32_mixed', 576, 'false, true, false', 'false, true', (40, 3)), ('down_full', 576, 'true, true, false', 'false, false', (40, 3)),
                                 ('turns_16', 576, 'false, false, true', 'false, false', (19, 3)), ('turns_32', 576, 'false, true, true', 'false, false', (40, 3)), ('turns_full', 576, 'true, true, true', 'false, false', (40, 3)),
                                 ('down_512', 512, 'false, false, false', 'false, false', (19, 3)), ('down_512_32', 512, 'false, true, false', 'false, false', (40, 3)), ('down_512_full', 512, 'true, true, false', 'false, false', (40, 3)),
                                 ('turns_512', 512, 'false, false, true', 'false, false', (19, 3)), ('turns_512_32', 512, 'false, true, true', 'false, false', (40, 3)), ('turns_512_full', 512, 'true, true, true', 'false, false', (40, 3))):
-    for end, mode in MODES.items():
-        if name == 'down_8' and mode == 2: continue
-        down(name + end, f'rt_moe_decode_w2_lpt_kernel<{k}, {way}, {mode}, {c1}>', [dict(m=sizes[0], described=k == 576), dict(m=sizes[1], shared=False, width=64 if mode < 2 else 192)] + ([dict(m=2, status=2)] if mode else []), inner=k, mode=mode)
+    down(name, lambda mode, k=k, way=way, c1=c1: f'rt_moe_decode_w2_lpt_kernel<{k}, {way}, {mode}, {c1}>', through(*sizes, k, (1,) if name == 'down_8' else (1, 2)), inner=k)
 for name, way, sizes in ('down_early_8', 'false, false', (8, 3)), ('down_early_16', 'true, false', (19, 3)), ('down_early_32', 'true, true', (40, 3)):
-    for end, mode in MODES.items():
-        down(name + end, f'rt_moe_decode_w2_lpt_redasync_kernel<{mode}, {way}>', [dict(m=sizes[0], described=True), dict(m=sizes[1], shared=False, width=64 if mode < 2 else 192), dict(m=2, late=2), dict(m=2, failed=1)] + ([dict(m=2, status=2), dict(m=2, status=0), dict(m=2, sink=dict(fault=2)), dict(m=2, late=2, sink=dict(fault=2))] if mode else []), mode=mode, early=True)
+    down(name, lambda mode, way=way: f'rt_moe_decode_w2_lpt_redasync_kernel<{mode}, {way}>', through(*sizes) + [dict(m=2, late=2), dict(m=2, failed=1)] + [dict(m=2, mode=mode) | more for mode in (1, 2) for more in (dict(status=0), dict(sink=dict(fault=2)), dict(late=2, sink=dict(fault=2)))], early=True)
+
+
+READY = 'who reads an expert\'s codes has first seen it in `counts`, with acquire and release. ' + COUNTED
+
+
+def both(rust, cpp, cases, inner=576, **how):
+    """All three layers in one kernel: `cpp` has the kernel's name for a mode, and with PDL. The last `thieves` blocks may begin with the last layer early."""
+    @test(rust, cases=cases, seeds=1, flips=8, handover=READY, **how)
+    def _(rng, m, grid=6, mode=0, pdl=False, width=64, described=False, shared=True, status=1, least=0, thieves=0, pool=6, sink={}):
+        it = Experts(rng, m, inner, width, pool=pool, kinds=(False, True)); pairs = 6 * m; to = Sink(rng, mode, m, width, **sink)
+        it.layer('w1', 's1', 'o1', inner, HIDDEN); it.layer('w3', 's3', 'o3', inner, HIDDEN); it.layer('w2', 's2', 'o2', width, inner); b = it.b | to.b
+        if described: describe({k: b[k + '2'] for k in 'so'} | dict(s_starts=b.pop('s2_starts')))
+        counts = np.zeros(784, np.uint32); counts[4:6] = (1, status) if mode else 0
+        b |= dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, HIDDEN // 32)), codes=junk(rng, (pairs, inner), np.uint8), scales=junk(rng, (pairs, inner // 32), np.uint8), pairs=junk(rng, (pairs, width), np.float32), sums=junk(rng, (m, width), np.float32), arrived=np.zeros((m, width // 64), np.uint32), counts=counts)
+        if shared: b['shared'] = floats(rng, (m, width))
+        theirs, mine = it.tables('w1', 's1', 'o1', 'w3', 's3', 'o3', 'w2', 's2', 'o2'); first = ['x', 'xs', 'rows', 'shares', 'slots', 'starts', 'active', 'count']
+        return b, Call(cpp(mode, pdl), grid, 128, [*first, *theirs[:8], Struct('QB7x', theirs[8], described), 'codes', 'scales', 'shared' if shared else None, 'pairs', 'sums', 'arrived', 'counts', width, inner, None, least, thieves, to.cpp]), \
+            port(b, rust, grid, 128, [*map(Slice, first), *mine, described, Slice('codes'), Slice('scales'), *([Slice('shared')] if shared else EMPTY), Slice('pairs'), Slice('sums'), Slice('arrived'), Slice('counts'), width, least, thieves, pdl, mode, *to.rust],
+                 x=16, xs=16, shared=16, pairs=16, sums=16), ('pairs',) if mode and status != 1 else (), it.links | to.links
+
+
+for name, k, shape, c1, modes, most in (('both_16', 576, 'false, false', None, (0, 1, 2), 11), ('both_32', 576, 'false, true', None, (0, 1, 2), 19), ('both_full', 576, 'true, true', None, (0, 1, 2), 19), ('both_8_down', 576, 'false, false', 'false, true', (0, 1), 8),
+                                        ('both_8_up', 576, 'false, false', 'true, false', (0, 1), 8), ('both_8', 576, 'false, false', 'true, true', (0, 1), 8), ('both_512_16', 512, 'false, false', None, (0, 1, 2), 11), ('both_512_32', 512, 'false, true', None, (0, 1, 2), 19), ('both_512_full', 512, 'true, true', None, (0, 1, 2), 19)):
+    for end, turn in (('', 'false'), ('_in_turn', 'true')):
+        if c1 and end: continue
+        both(name + end, lambda mode, pdl, k=k, shape=shape, turn=turn, c1=c1: f'rt_moe_decode_lpt_fused_kernel<{k}, {shape}, {flag(pdl)}, {turn}, {mode}, {c1 or "false, false"}>',
+             [dict(m=most, described=k == 576, least=2, thieves=2, pdl=True)] + [dict(m=2, mode=mode, shared=mode != 1, pdl=mode == 1, least=1, thieves=3) for mode in modes] + ([dict(m=2, mode=1, status=2)] if name == 'both_16' else []), inner=k)
 
 
 # ---------------------------------------------------------------- beside.rs
@@ -343,6 +371,74 @@ def _(rng, m, pdl=False, inner=576):
 def _(rng, sizes=(300000, 40001), bulk=(False, False), normal=False, off=0, pause=0, grid=2):
     b = dict(a=raw(rng, sizes[0] + 16), b=raw(rng, sizes[1] + 16)); a, c = At('a', off), At('b', off) if sizes[1] else None
     return b, Call('p20b_attn_window_l2pf_kernel<128>', grid, 128, [a, sizes[0], c, sizes[1], pause, *bulk, normal]), Call('prefetch_two', grid, 128, [Slice('a', sizes[0], off), Slice('b', sizes[1], off), pause, *bulk, normal])
+
+
+# ---------------------------------------------------------------- certified.rs
+KEPT = ['bounds', 'kept', 'chosen', 'choices']
+
+
+def coded_gate(rng, sure=1.0):
+    """The router's weights as integers of 8 bits with their scales, and how far a sum can be off: the more `sure`, the less."""
+    w = floats(rng, (384, HIDDEN), -9, 0); scale = np.abs(w).max(1) / np.float32(127); codes = np.clip(np.rint(w / scale[:, None]), -127, 127)
+    return dict(codes=codes.astype(np.int8), scale=scale, error=((np.linalg.norm(w - codes * scale[:, None], axis=1) + 2e-4 * np.linalg.norm(w, axis=1)) / sure).astype(np.float32))
+
+
+def bounded(rng, m, kind, bad=(), sure=1.0):
+    """What the router's first pass reads and writes. The rows `bad` have an element that is no number, and so have some weights."""
+    x = bf16(rng, (m, HIDDEN), -12, -3); b = coded_gate(rng, sure) | dict(bias=gate(rng, 1, kind)['bias'], bounds=junk(rng, (m, 384), np.uint32), kept=junk(rng, (m, 12), np.uint32), chosen=junk(rng, 384, np.uint32), choices=junk(rng, 1, np.uint32), arrived=np.zeros(2, np.uint32))
+    for row in bad: x[row, 1234] = 0x7f80 + row
+    if bad: b['error'][[5, 300]] = np.inf
+    return b | dict(plain=x)
+
+
+@test('code_gate', cases=[dict()])
+def _(rng, experts=5):
+    w = bf16(rng, (experts, HIDDEN), -14, 0); w[1] = 0; w[2, 4000] = 0x7f80; w[3, 17] = 0xffc1
+    b = dict(w=w, codes=junk(rng, (experts, HIDDEN), np.int8), scale=junk(rng, experts, np.float32), error=junk(rng, experts, np.float32))
+    return b, Call('p20d_build_cert_int8_router_kernel', experts + 1, 256, [*b, experts, HIDDEN]), port(b, 'code_gate', experts + 1, 256, [*map(Slice, b), experts, HIDDEN])
+
+
+def bound(rust, cpp, blocks, cases):
+    @test(rust, cases=cases, seeds=1, flips=16, handover=LAST)
+    def _(rng, m, kind='BF16', bad=(), sure=20.0, pdl=False):
+        b = bounded(rng, m, kind, bad, sure); first = ['plain', 'codes', 'scale', 'error']
+        return b, Call(f'{cpp}, {flag(pdl)}>', blocks, 128, [*first, 'bias', DTYPE[kind], *KEPT, 'arrived', m, HIDDEN]), \
+            port(b, rust, blocks, 128, [*map(Slice, first), *other('bias', kind), *map(Slice, KEPT), Slice('arrived'), *([m] if m > 1 else []), pdl], plain=16, codes=16)
+
+
+bound('bound_row', 'p20d_cert_router_screen_gemv_96cta_kernel<1, true', 96, [dict(m=1), dict(m=1, kind='F32', pdl=True, sure=1.0), dict(m=1, bad=(0,))])
+for most, step in ((8, 32), (16, 32), (32, 16)):
+    bound(f'bound_{most}_rows', f'p20d_cert_router_screen_standalone_kernel<{most}, {step}', 48, [dict(m=most, pdl=True), dict(m=most * 3 // 4 - 1, kind='F32', bad=(1, 4))])
+
+
+@test('bound_and_gate_16', cases=[dict(m=16, pdl=True), dict(m=11, bad=(2,))], seeds=1, flips=16, handover=LAST)
+@test('bound_and_gate_8', cases=[dict(m=8, pdl=True), dict(m=3, bad=(2,))], seeds=1, flips=16, handover=LAST)
+def _(rng, m, bad=(), pdl=False, inner=576):
+    most = 16 if m > 8 else 8
+    b = bounded(rng, m, 'BF16', bad, 20.0) | dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, 160)), gu=junk(rng, (2 * m, inner), np.float32), gated=np.zeros(18, np.uint32), coded=junk(rng, (m, inner), np.uint8), scales=junk(rng, (m, 18), np.uint8))
+    b |= {f'w{k}': fp8(rng, (inner, HIDDEN)) for k in (1, 3)} | {f's{k}': scales(rng, (18, 160), 112, 126) for k in (1, 3)}
+    first = ['x', 'xs', 'w1', 's1', 'w3', 's3', 'gu', 'gated', 'coded', 'scales']; then = ['plain', 'codes', 'scale', 'error']
+    return b, Call(f'p20d_binv_cosched_shared_w1w3_plus_cert_int8_router_kernel<{"16, 8, 3" if most == 16 else "8, 16, 2"}, {flag(pdl)}>', 192, 128, [*first, inner, *then, 'bias', 1, *KEPT, 'arrived', m, HIDDEN]), \
+        port(b, f'bound_and_gate_{most}', 192, 128, [*map(Slice, first), *map(Slice, then), *other('bias', 'BF16'), *map(Slice, KEPT), Slice('arrived'), m, pdl], x=16, w1=16, w3=16, plain=16, codes=16)
+
+
+def rescore(rust, cpp, cases):
+    @test(rust, cases=cases, seeds=1, flips=16, handover=LAST)
+    def _(rng, m, pool, kind='BF16', bad=(), pdl=False):
+        some = np.sort(rng.choice(384, pool, False)); kept = np.zeros((m, 384), bool)
+        for row in kept: row[some[rng.random(pool) < 0.7] if pool > 12 else some] = True
+        kept[0, some] = True; x = bf16(rng, (m, HIDDEN), -9, 0); x[list(bad), 77] = 0x7fc0; chosen = junk(rng, 384, np.uint32); chosen[:pool] = some; word = np.uint32
+        b = dict(x=x, gate=bf16(rng, (384, HIDDEN), -9, 0), bias=gate(rng, 1, kind)['bias'], kept=np.packbits(kept, axis=1, bitorder='little').view(word), chosen=chosen, choices=np.array([pool], word), scores=junk(rng, (m, 384), np.float32),
+                 ids=junk(rng, (m, 6), word), weights=junk(rng, (m, 6), np.float32)) | {k: v for k, v in lists(rng, m).items() if k in LISTS} | dict(work=np.full(2, 9, word), arrived=np.zeros(2, word))
+        then = ['kept', 'chosen', 'choices', 'scores', 'ids', 'weights', *LISTS, 'work', 'arrived']
+        return b, Call(f'p20d_cert_router_rescore_topk6_csr_kernel<{cpp}, {flag(pdl)}>', 48, 256, ['x', 'gate', 'bias', DTYPE[kind], *then, m, HIDDEN]), \
+            port(b, rust, 48, 256, [Slice('x'), Slice('gate'), *other('bias', kind), *map(Slice, then), m, *EMPTY, pdl], x=16, gate=16)
+
+
+rescore('rescore_row', '1, 1024, 8, 2', [dict(m=1, pool=7, pdl=True), dict(m=1, pool=30, kind='F32'), dict(m=1, pool=384, bad=(0,))])
+rescore('rescore_8_rows', '8, 512, 8, 2', [dict(m=8, pool=8), dict(m=5, pool=23, pdl=True, kind='F32'), dict(m=7, pool=110, bad=(3,))])
+rescore('rescore_16_rows', '16, 256, 8, 2', [dict(m=16, pool=31, bad=(9,)), dict(m=11, pool=384, pdl=True)])
+rescore('rescore_32_rows', '32, 256, 8, 2', [dict(m=32, pool=29, pdl=True), dict(m=21, pool=200, kind='F32')])
 
 
 # ---------------------------------------------------------------- packed.rs
@@ -684,6 +780,34 @@ def _(rng, m, inner=192, stacked=False, halved=False, parts=0, **more):
     theirs, mine = it.tables('s1', 'o1', 's3', 'o3'); second = 'xb' if 'xb' in b else None; small = None if parts else 'xs'; stride = 5280 if parts else 0; common = ['rows', 'shares', 'starts', 'active', *tiles]; grid = (inner // 96, (n + 1) * (1 + halved))
     return b, Call(f'rt_prefill_moe_w1w3_tma_64x96_kernel<{1 + halved}, {flag(stacked)}>', grid, 192, ['x', small, *common, one, three, ones, *theirs[:2], threes, *theirs[2:], 'codes', 'scales', HIDDEN, inner, second, parts, stride], 43648), \
         port(b, 'up_mapped', grid, 192, [Slice('x'), *([Slice('xb')] if second else EMPTY), *([Slice('xs')] if small else EMPTY), parts, stride, *map(Slice, common), Slice('w1_map'), *mine[:2], Slice('w3_map'), *mine[2:], stacked, halved, Slice('codes'), Slice('scales'), inner], 43648, x=16, xb=16, xs=16, w1_map=128, w3_map=128, codes=2), (), it.links
+
+
+TURNS = 'a row has a counter for each tile of columns, which says whose turn it is to add'
+NOBODY = 2 ** 32 - 1  # A split among ranks that take turns begins at a row that isn't negative.
+
+
+@test('down_mapped', cases=[dict(m=150, across=1, drop=True, direct=False), dict(across=3, group=2, shared='band', blocks=3, direct=False, stacked=True), dict(shared='outside', across=2, fields='ends', direct=False, drop=True),
+                            dict(m=40, across=2, group=2, shared='outside', drop=True), dict(across=3, group=2, shared='band outside', limit=9, split=13, stacked=True, which=5), dict(turn=3, group=1, failed=1, across=2, shared='band'), dict(turn=2, ok=0), dict(ring=False, stacked=True),
+                            dict(mode=1, m=18, shared='band', drop=True, failed=1), dict(mode=1, split=7, stacked=True, rank=0, across=2), dict(mode=2, m=26, shared='outside', drop=True), dict(mode=2, split=11, across=3, group=2, shared='outside', stacked=True, rank=3)], seeds=1, flips=16, handover=TURNS)
+def _(rng, m=20, pool=7, first=1, across=1, group=0, blocks=2, shared='', limit=0, direct=True, ring=True, which=4, rank=2, ok=1, failed=0, split=0, turn=-1, fields='', mode=0, stacked=False, drop=False):
+    columns = (first + across) * 256; it = Mapped(rng, m, 576, columns, stacked, pool=pool); pairs = 6 * m; one, scales_of = it.mapped('w', 's', 'o', columns, 576, (64, 256), 64); tiles, n = tiles_of(it, 128)
+    it.b['starts'][it.n:] = pairs; b, links = it.b | dict(x=fp8(rng, (pairs, 576)), xs=scales(rng, (pairs, 18)), next=np.zeros(1, np.uint32)), it.links; del b['shares']; some = min(group or 5, across); stride = across * 256
+    maps = []
+    for name, rows in (('x_map', 128), ('x_short', 64)): its = tensor_map(pairs, 576, (128, rows), 128); b[name] = its.copy(); links[name] = {8: ('x', 0)}; its = np.frombuffer(its.tobytes(), np.uint64).tolist(); maps.append(Struct('16Q', its[0], 'x', *its[2:]))
+    if fields: b['ends'] = np.append(b['starts'][1:it.n + 1], np.full(384 - it.n, 3, np.uint32)); b['starts'] = np.append(b['starts'][:it.n], np.full(385 - it.n, pairs, np.uint32)); b['rows'] = b['rows'] + 1000
+    first_row = 1000 if fields else 0; parts = [-(-split // 4), -(-(m - split) // 4)] if split else [0, 0]; q = (sum(parts) if split else -(-m // 4) + (turn > 0)) if direct else m
+    b |= dict(own=junk(rng, (q, stride), np.float32), turns=np.zeros((m, some), np.uint32), band=floats(rng, (m, some * 256))); each = q * stride * 4; codes = q * stride * 2; peer = 128 + (codes + q * stride // 32 + 127) // 128 * 128 if mode == 2 else 128 + each if mode else 0
+    if 'outside' in shared: b['outside'] = floats(rng, (m, columns))
+    if mode == 2: b |= dict(rest=junk(rng, 3 * q * stride, np.uint16), more=junk(rng, 3 * q * stride, np.uint16)); of = b['outside'][:, ::37]; of[:] = np.resize([np.inf, np.nan, 1e-30, 1e-42, 0, -np.inf, 1e-9], of.shape)
+    if direct and ring:
+        size = 3 * (peer or each); b['slab'] = junk(rng, 3 * size, np.uint8); b['ring'] = state = np.zeros(640, np.uint8); links['ring'] = {}; state[20] = failed
+        for k in range(3): state[256 + 64 * k:][:32] = np.array([0, 0, rank, k, ok, 0, 7 + k, 0], np.uint32).view(np.uint8); links['ring'][256 + 64 * k] = 'slab', k * size
+    theirs = [None if name not in b else name for name in ('outside', 'ring', 'rest', 'more', 'ends')]; split_by = [q, split, *parts, turn if direct else -1]; offsets = list(it.tables('s', 'o', 's', 'o')[0][:2]); mine = it.tables('s', 'o', 's', 'o')[1][:2]
+    optional = lambda name: Slice(name) if name in b else EMPTY; flat = lambda its: [x for y in its for x in (y if isinstance(y, list) else [y])]
+    return b, Call(f'rt_prefill_moe_w2_tma_128_kernel<false, {flag(direct)}, {flag(drop)}, {mode}, {flag(stacked)}>', blocks, 512, [*maps, one, 'xs', 'rows', 'slots', 'starts', 'active', *tiles, scales_of, *offsets, theirs[0], 'band', 'turns', 'own', 'next', columns, first, across, stride, first * 256,
+        'band' in shared, group, theirs[1], which, q, split, *parts, peer, codes if mode == 2 else 0, theirs[2], theirs[3], theirs[4], first_row, 0, turn, limit], 74112), \
+        port(b, 'down_mapped', blocks, 512, flat([Slice('x_map'), Slice('x_short'), Slice('xs'), Slice('rows'), Slice('slots'), Slice('starts'), optional('ends'), Slice('active'), *map(Slice, tiles), Slice('w_map'), stacked, *mine, optional('outside'), limit, 'band' in shared, Slice('band'), Slice('turns'), Slice('own'),
+            Slice('next'), columns, first, across, stride, first * 256, group, 0, first_row, np.array([it & NOBODY for it in split_by], np.uint32).tobytes(), optional('ring'), which, mode, peer, codes, optional('slab'), optional('rest'), optional('more'), drop]), 73984, x_map=128, x_short=128, w_map=128, outside=16, band=16, own=16, ring=640, slab=16), (), links
 
 
 # ---------------------------------------------------------------- engine.rs

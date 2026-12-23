@@ -6,18 +6,20 @@
 //! groups of panels, whose first words among the `extra` ones are in `starts`. If the panels are `paired`, two of them
 //! have their words side by side, so that one load gets both. `kind` says how the scales are stored.
 
+use crate::each;
 use crate::linear::{add_eight, total};
 use crate::ring::{Control, State};
 use crate::span::Word;
 use crate::tools::{words as four_words, *};
-use crate::each;
 use crate::wire::{Out, Waves};
-use cuda_device::async_copy::{cp_async_ca_16, cp_async_cg_16, cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
+use cuda_device::async_copy::{
+    cp_async_ca_16, cp_async_cg_16, cp_async_commit_group, cp_async_wait_all, cp_async_wait_group,
+};
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32};
 use cuda_device::wmma::ldmatrix_x4;
 use cuda_device::{
-    DisjointSlice, DynamicSharedArray, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract,
-    thread, warp,
+    DisjointSlice, DynamicSharedArray, SharedArray, convert, cuda_module, fence, kernel, launch_bounds,
+    launch_contract, thread, warp,
 };
 use ds41_common::{HIDDEN, inverse, put};
 
@@ -25,13 +27,13 @@ use ds41_common::{HIDDEN, inverse, put};
 const PANEL: usize = 96;
 const EXPONENTS: usize = 64;
 
-/// How the scales of the weights are stored: one for 32 x 32 weights, one for 32 inputs of each output, or four bits for
-/// these that are added to the output's base.
+/// How the scales of the weights are stored: one for 32 x 32 weights, one for 32 inputs of each output, or four bits
+/// for these that are added to the output's base.
 const BLOCKS: u32 = 1;
 const STEPS: u32 = 3;
 
-/// What a kernel knows of its weights before it runs: nothing, or that the panels are paired and that 32 x 32 weights share a
-/// scale. Then their number is odd, or it is even and the scales of the input begin at multiples of 4.
+/// What a kernel knows of its weights before it runs: nothing, or that the panels are paired and that 32 x 32 weights
+/// share a scale. Then their number is odd, or it is even and the scales of the input begin at multiples of 4.
 const ANY: u32 = 0;
 const ODD: u32 = 1;
 const EVEN: u32 = 2;
@@ -179,7 +181,8 @@ impl<'a> Extra<'a> {
         Self { from: &[], at, room, skip: 0, mask: usize::MAX, turn: 0, next: [0; 2] }
     }
 
-    /// Starts to copy the words from `start` to `end`. Lanes 0 to 2 put a zero word each behind them. `BulkEscReader::issue`.
+    /// Starts to copy the words from `start` to `end`. Lanes 0 to 2 put a zero word each behind them.
+    /// `BulkEscReader::issue`.
     #[inline(always)]
     pub fn ask(from: &'a [u32], at: *mut u32, room: usize, start: u32, end: u32, lane: usize, policy: u64) -> Self {
         let mut it = Self::none(at, room);
@@ -201,7 +204,8 @@ impl<'a> Extra<'a> {
             each!(J in [0 1 2 3] {
                 let i = base + lane * 4 + J * 128;
                 if i + 4 <= count {
-                    // SAFETY: both places are inside, and no other thread touches the one in shared memory until `join`.
+                    // SAFETY: both places are inside, and no other thread touches the one in shared memory until
+                    // `join`.
                     unsafe { cp_async_ca_16(at.add(i), from.as_ptr().add(first + i)) };
                 }
             });
@@ -365,13 +369,19 @@ impl<'a> Direct<'a> {
     /// `stride` and `skip` are the bytes from one row to the next, and those before the group's part of it.
     #[inline(always)]
     pub fn new<const SHAPE: u32, const EIGHT: bool>(
-        x: &'a [u32], x_scale: &'a [u8], weights: Weights<'a>, first_row: usize, count: usize, output: usize, stride: usize,
-        skip: usize, lane: usize,
+        x: &'a [u32], x_scale: &'a [u8], weights: Weights<'a>, first_row: usize, count: usize, output: usize,
+        stride: usize, skip: usize, lane: usize,
     ) -> Self {
         let (g, t) = (lane / 4, lane % 4);
         let odd = lane % 2 == 1;
         let there = [g < count, !EIGHT && g + 8 < count];
-        let scaled = if EIGHT { there[0] && !odd } else if odd { there[1] } else { there[0] };
+        let scaled = if EIGHT {
+            there[0] && !odd
+        } else if odd {
+            there[1]
+        } else {
+            there[0]
+        };
         let row = |k: usize| first_row + if there[k] { g + 8 * k } else { 0 };
         let begin = |k: usize| (row(k) * stride + skip) / 4 + t;
         let scales = row(if EIGHT { 0 } else { odd as usize }) * (stride / 32) + skip / 32;
@@ -434,8 +444,8 @@ pub struct Turn<'a> {
 }
 
 impl Turn<'_> {
-    /// The pair of `row` at `column`, rounded to bf16, turned and rounded again. `place` is the pair's place in its head,
-    /// and `frequency` its own.
+    /// The pair of `row` at `column`, rounded to bf16, turned and rounded again. `place` is the pair's place in its
+    /// head, and `frequency` its own.
     #[inline(always)]
     fn turned(&self, a: f32, b: f32, row: usize, frequency: f32) -> u32 {
         let round = |it: f32| convert::bf16_to_f32(convert::f32_to_bf16_rne(it));
@@ -484,7 +494,8 @@ pub fn flag_when_all_done(arrived: &[DeviceAtomicU32], flag: &[DeviceAtomicU32],
 /// Goes through a lane's panels, two pairs at a time. The next ones are loaded before these are used.
 macro_rules! pairs {
     (
-        $w:ident $shape:ident at $first:ident, [$some:ident $more:ident], $words:ident, $now:ident, $lane:ident, $policy:ident,
+        $w:ident $shape:ident at $first:ident, [$some:ident $more:ident], $words:ident, $now:ident, $lane:ident,
+        $policy:ident,
         $from:expr, $to:expr, |$at:ident| $jump:expr, |$codes:ident, $both:ident| $use:expr
     ) => {
         let (from, to) = ($from, $to);
@@ -492,13 +503,15 @@ macro_rules! pairs {
         while p < to {
             pairs!(@one $w $shape $first $some $words $now $lane $policy, p, to, |$at| $jump, |$codes, $both| $use);
             if p + 2 < to {
-                pairs!(@one $w $shape $first $more $words $now $lane $policy, p + 2, to, |$at| $jump, |$codes, $both| $use);
+                pairs!(@one $w $shape $first $more $words $now $lane $policy, p + 2, to,
+                    |$at| $jump, |$codes, $both| $use);
             }
             p += 4;
         }
     };
     (
-        @one $w:ident $shape:ident $first:ident $some:ident $words:ident $now:ident $lane:ident $policy:ident, $p:expr, $to:ident,
+        @one $w:ident $shape:ident $first:ident $some:ident $words:ident $now:ident $lane:ident $policy:ident, $p:expr,
+        $to:ident,
         |$at:ident| $jump:expr, |$codes:ident, $both:ident| $use:expr
     ) => {
         let $at = $p;
@@ -514,8 +527,9 @@ macro_rules! pairs {
 
 /// `z2b_mxfp8_decode_seq16_kernel` (ds41_z2b_mxfp8_cuda.cuh:822): a warp multiplies up to 16 rows, or 8, with eight
 /// outputs. `room` words of shared memory take the extra exponents, 648 or 1608 as the row with the most of them needs.
-/// With `turning` it is 256 words, which take one group after another. The fast ones want paired panels of an even number,
-/// scales for 32 x 32 weights, and no `turning`. The original has templates for `bf16`, `early`, `room` and `paired`.
+/// With `turning` it is 256 words, which take one group after another. The fast ones want paired panels of an even
+/// number, scales for 32 x 32 weights, and no `turning`. The original has templates for `bf16`, `early`, `room` and
+/// `paired`.
 macro_rules! few {
     ($name:ident, $shape:ident, eight $eight:literal) => {
         #[cuda_module]
@@ -529,11 +543,13 @@ macro_rules! few {
                 x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
                 frequent: u32, k: u32, kind: u32, paired: bool, mut y: DisjointSlice<u32>, bf16: bool, m: u32, n: u32,
                 x_stride: u32, x_group: u32, y_stride: u32, y_group: u32, room: u32, turning: bool, early: bool,
-                control: &[Control], ring: &[State], waves: &[Waves], slab: &[Word<u8>], layout: u32, op: u32, flags: u32,
+                control: &[Control], ring: &[State], waves: &[Waves], slab: &[Word<u8>], layout: u32, op: u32,
+                flags: u32,
                 direct: bool,
             ) {
                 let _ = launch;
-                let w = Weights { panels, extra, starts, bases, scales, frequent, count: k as usize / 64, kind, paired };
+                let w = Weights { panels, extra, starts, bases, scales, frequent, count: k as usize / 64, kind,
+                    paired };
                 let out = Out::new(control, ring, waves, slab, layout, op, flags, direct);
                 let (m, n, room) = (m as usize, n as usize, room as usize);
                 let (x_stride, y_stride) = (x_stride as usize, y_stride as usize);
@@ -573,7 +589,8 @@ macro_rules! few {
                     words.join();
                     let jump = Jumps::new(w.count, of);
                     pairs!(w $shape at first, [some more], words, now, thread, policy, 0, w.count,
-                        |at| jump.take(at, &mut now), |codes, both| sums = it.add::<$shape, $eight>(sums, codes, at, both));
+                        |at| jump.take(at, &mut now),
+                        |codes, both| sums = it.add::<$shape, $eight>(sums, codes, at, both));
                 } else {
                     let mut waited = false;
                     let mut which = 0;
@@ -697,8 +714,8 @@ impl<const ROWS: usize, const THREADS: usize> Stages<ROWS, THREADS> {
         }
     }
 
-    /// Starts to copy panel `p` of the rows, and the next one if there are two, and loads their scales. A row's 16 bytes are
-    /// turned by its number, so that `ldmatrix` finds what it takes together in different banks.
+    /// Starts to copy panel `p` of the rows, and the next one if there are two, and loads their scales. A row's 16
+    /// bytes are turned by its number, so that `ldmatrix` finds what it takes together in different banks.
     #[inline(always)]
     fn ask(&self, rows: &Rows, p: usize, which: usize, both: bool, thread: usize) {
         if both { self.ask_some::<8, 4>(rows, p, which, thread) } else { self.ask_some::<4, 2>(rows, p, which, thread) }
@@ -750,9 +767,9 @@ impl<const ROWS: usize, const THREADS: usize> Stages<ROWS, THREADS> {
         sums
     }
 
-    /// Multiplies the rows with the warps' eight outputs each, of which `output` is the first. A warp that isn't `there`
-    /// has none, but its threads copy as well. `extra` is the warp's shared memory of `room` words for the extra exponents.
-    /// The next panels come to one stage while the products of the other are added.
+    /// Multiplies the rows with the warps' eight outputs each, of which `output` is the first. A warp that isn't
+    /// `there` has none, but its threads copy as well. `extra` is the warp's shared memory of `room` words for the
+    /// extra exponents. The next panels come to one stage while the products of the other are added.
     #[inline(always)]
     pub fn multiply<const TILES: usize, const SHAPE: u32>(
         &self, w: &Weights, rows: &Rows, extra: *mut u32, room: usize, output: usize, there: bool, turning: bool,
@@ -773,8 +790,13 @@ impl<const ROWS: usize, const THREADS: usize> Stages<ROWS, THREADS> {
         let (mut some, mut more) = (Two::NONE, Two::NONE);
         if there {
             if !turning {
-                let of = [w.starts[group_of], w.starts[group_of + 1], w.starts[group_of + 2], w.starts[group_of + 3],
-                    w.starts[group_of + 4]];
+                let of = [
+                    w.starts[group_of],
+                    w.starts[group_of + 1],
+                    w.starts[group_of + 2],
+                    w.starts[group_of + 3],
+                    w.starts[group_of + 4],
+                ];
                 words = Extra::ask(w.extra, extra, room, of[0], of[4], lane, policy);
                 jump = Jumps::new(w.count, of);
             }
@@ -862,13 +884,15 @@ fn to_codes(words: [u32; 2], mask: u32) -> (u32, u32) {
     (code(a * by) | code(b * by) << 8 | code(c * by) << 16 | code(d * by) << 24, scale)
 }
 
-/// `z2b_mxfp8_decode_wide_allwarp_kernel` (ds41_z2b_mxfp8_cuda.cuh:1165) and `z2b_mxfp8_decode_tide_sma_kernel` (:1518):
-/// each warp multiplies the block's rows with eight outputs. `room` and `turning` are as for `few`. The results are f32 or
-/// bf16. With `positions` pairs of bf16 are turned by their angles, in heads of `head`. `codes` and `code_scales` get e4m3
-/// codes instead of `y`, if there are four warps. The original has templates for `bf16`, `early`, `room`, `paired`, and
-/// for whether pairs turn and how long a head is. It has a template for `turning` even if the weights are of the even shape.
+/// `z2b_mxfp8_decode_wide_allwarp_kernel` (ds41_z2b_mxfp8_cuda.cuh:1165) and `z2b_mxfp8_decode_tide_sma_kernel`
+/// (:1518): each warp multiplies the block's rows with eight outputs. `room` and `turning` are as for `few`. The
+/// results are f32 or bf16. With `positions` pairs of bf16 are turned by their angles, in heads of `head`. `codes` and
+/// `code_scales` get e4m3 codes instead of `y`, if there are four warps. The original has templates for `bf16`,
+/// `early`, `room`, `paired`, and for whether pairs turn and how long a head is. It has a template for `turning` even
+/// if the weights are of the even shape.
 macro_rules! many {
-    ($name:ident, $rows:literal rows, $tiles:literal tiles, $warps:literal warps, $threads:literal threads at $blocks:literal,
+    ($name:ident, $rows:literal rows, $tiles:literal tiles, $warps:literal warps,
+        $threads:literal threads at $blocks:literal,
         $shape:ident) => {
         #[cuda_module]
         mod $name {
@@ -881,14 +905,16 @@ macro_rules! many {
                 x: &[u128], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
                 frequent: u32, k: u32, kind: u32, paired: bool, mut y: DisjointSlice<u32>, bf16: bool, m: u32, n: u32,
                 x_stride: u32, x_group: u32, y_stride: u32, y_group: u32, room: u32, turning: bool, early: bool,
-                control: &[Control], ring: &[State], waves: &[Waves], slab: &[Word<u8>], layout: u32, op: u32, flags: u32,
+                control: &[Control], ring: &[State], waves: &[Waves], slab: &[Word<u8>], layout: u32, op: u32,
+                flags: u32,
                 direct: bool, positions: &[i32], frequencies: &[f32], head: u32, mut codes: DisjointSlice<u32>,
                 mut code_scales: DisjointSlice<u8>, arrived: &[DeviceAtomicU32], flag: &[DeviceAtomicU32],
             ) {
                 static mut STAGES: SharedArray<u32, { 2 * $rows * 32 }, 16> = SharedArray::UNINIT;
                 static mut SCALES: SharedArray<u8, { 2 * $rows * 4 }, 4> = SharedArray::UNINIT;
                 let _ = launch;
-                let w = Weights { panels, extra, starts, bases, scales, frequent, count: k as usize / 64, kind, paired };
+                let w = Weights { panels, extra, starts, bases, scales, frequent, count: k as usize / 64, kind,
+                    paired };
                 let out = Out::new(control, ring, waves, slab, layout, op, flags, direct);
                 let (m, n, room) = (m as usize, n as usize, room as usize);
                 let (x_stride, y_stride) = (x_stride as usize, y_stride as usize);
@@ -1016,9 +1042,9 @@ many!(tide_8_odd, 8 rows, 1 tiles, 4 warps, 128 threads at 4, ODD);
 many!(tide_8_dense, 8 rows, 1 tiles, 4 warps, 128 threads at 6, EVEN);
 many!(tide_8_odd_dense, 8 rows, 1 tiles, 4 warps, 128 threads at 6, ODD);
 
-/// `z2b_mxfp8_decode_coop4_kernel` (ds41_z2b_mxfp8_cuda.cuh:1007): four warps unpack a group of panels each. The first one
-/// also multiplies: its own group at once, and then those of the others, who leave their weights in shared memory. That has
-/// room for `room` panels of each. The original has templates for `bf16`, `early` and `paired`.
+/// `z2b_mxfp8_decode_coop4_kernel` (ds41_z2b_mxfp8_cuda.cuh:1007): four warps unpack a group of panels each. The first
+/// one also multiplies: its own group at once, and then those of the others, who leave their weights in shared memory.
+/// That has room for `room` panels of each. The original has templates for `bf16`, `early` and `paired`.
 macro_rules! together {
     ($name:ident, $shape:ident, eight $eight:literal) => {
         #[cuda_module]
@@ -1038,7 +1064,8 @@ macro_rules! together {
                 static mut EXTRA: SharedArray<u32, 1824, 16> = SharedArray::UNINIT;
                 const _: () = assert!(4 * WORDS == 1824);
                 let _ = launch;
-                let w = Weights { panels, extra, starts, bases, scales, frequent, count: k as usize / 64, kind, paired };
+                let w = Weights { panels, extra, starts, bases, scales, frequent, count: k as usize / 64, kind,
+                    paired };
                 let out = Out::new(control, ring, waves, slab, layout, op, flags, direct);
                 let (m, n, room) = (m as usize, n as usize, room as usize);
                 let (x_stride, y_stride) = (x_stride as usize, y_stride as usize);
@@ -1135,9 +1162,9 @@ together!(together_16, EVEN, eight false);
 together!(together_8_any, ANY, eight true);
 together!(together_16_any, ANY, eight false);
 
-/// `z2b_mxfp8_decode_woa_atomic_quant_kernel` (ds41_z2b_mxfp8_cuda.cuh:1763): `few`, but the results become e4m3 codes. Each
-/// block leaves its eight columns in `scratch`. Who completes 32 columns makes their codes and scales. The panels are paired
-/// and even in number. The original has templates for `early` and `room`.
+/// `z2b_mxfp8_decode_woa_atomic_quant_kernel` (ds41_z2b_mxfp8_cuda.cuh:1763): `few`, but the results become e4m3 codes.
+/// Each block leaves its eight columns in `scratch`. Who completes 32 columns makes their codes and scales. The panels
+/// are paired and even in number. The original has templates for `early` and `room`.
 macro_rules! few_codes {
     ($name:ident, eight $eight:literal, at $blocks:literal) => {
         #[cuda_module]
@@ -1155,7 +1182,8 @@ macro_rules! few_codes {
             ) {
                 let _ = launch;
                 let (kind, paired) = (BLOCKS, true);
-                let w = Weights { panels, extra, starts, bases, scales, frequent, count: k as usize / 64, kind, paired };
+                let w = Weights { panels, extra, starts, bases, scales, frequent, count: k as usize / 64, kind,
+                    paired };
                 let (m, n, room) = (m as usize, n as usize, room as usize);
                 let y_stride = y_stride as usize;
                 let of_group = thread::blockIdx_z() as usize;
@@ -1239,8 +1267,8 @@ few_codes!(few_codes_16_large, eight false, at 12);
 few_codes!(few_codes_8_huge, eight true, at 8);
 few_codes!(few_codes_16_huge, eight false, at 8);
 
-/// `wide` (ds41_z2b_mxfp8.cuh:176): two warps with a row of panels each, for up to eight rows and `$k` inputs. The next two
-/// panels are loaded while a warp multiplies. A warp has `room` words of shared memory, as the tensor needs.
+/// `wide` (ds41_z2b_mxfp8.cuh:176): two warps with a row of panels each, for up to eight rows and `$k` inputs. The next
+/// two panels are loaded while a warp multiplies. A warp has `room` words of shared memory, as the tensor needs.
 macro_rules! apart {
     ($name:ident, $k:literal inputs, $shape:ident) => {
         #[cuda_module]
@@ -1266,7 +1294,8 @@ macro_rules! apart {
                 let policy = evict_first();
                 let shared = unsafe { DynamicSharedArray::<u32, 16>::get().add(warp * room) };
                 let mut words = Extra::ask(extra, shared, room, start, starts[group_of + 4], lane, policy);
-                let it = Direct::new::<$shape, true>(x, x_scale, w, 0, m, output, groups * $k, output / (all / groups) * $k,
+                let it = Direct::new::<$shape, true>(x, x_scale, w, 0, m, output, groups * $k,
+                    output / (all / groups) * $k,
                     lane);
                 let mut some = w.load::<$shape>(first, 0, $k / 64, lane, policy);
                 words.join();
@@ -1313,15 +1342,15 @@ mod packed {
     const COUNT: usize = 80;
     const OWN: usize = 10;
 
-    /// `coop8` (ds41_z2b_mxfp8.cuh:71): eight warps unpack ten panels each, and the first one multiplies with up to eight
-    /// rows of 5120 inputs. Two warps share a group of panels. `middle` has the bits that the first of them takes from the
-    /// extra exponents. With `split` the outputs from there on go behind all rows of the others.
+    /// `coop8` (ds41_z2b_mxfp8.cuh:71): eight warps unpack ten panels each, and the first one multiplies with up to
+    /// eight rows of 5120 inputs. Two warps share a group of panels. `middle` has the bits that the first of them takes
+    /// from the extra exponents. With `split` the outputs from there on go behind all rows of the others.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
     pub fn together_5120(
-        x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], scales: &[u8], frequent: u32, all: u32,
-        middle: &[u16], mut y: DisjointSlice<u32>, m: u32, split: u32,
+        x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], scales: &[u8], frequent: u32,
+        all: u32, middle: &[u16], mut y: DisjointSlice<u32>, m: u32, split: u32,
     ) {
         const WORDS: usize = 456;
         static mut EXTRA: SharedArray<u32, 1824, 16> = SharedArray::UNINIT;
@@ -1373,7 +1402,13 @@ mod packed {
                 p += 2;
             }
             let right = split > 0 && output >= split;
-            let stride = if split == 0 { all } else if right { all - split } else { split };
+            let stride = if split == 0 {
+                all
+            } else if right {
+                all - split
+            } else {
+                split
+            };
             let g = lane / 4;
             if g < m {
                 let skip = if right { (m - 1) * split } else { 0 };
@@ -1450,9 +1485,9 @@ mod packed {
     }
 }
 
-/// `z2b_rides_idx_wqb_plus_iw_kernel` (ds41_z2b_mxfp8_cuda.cuh:1909): 128 blocks do what `tide` does for the 4096 outputs of
-/// the indexer's queries, whose pairs turn in heads of 128. The next 32 blocks multiply the rows with a bf16 vector of 5120
-/// each, for the indexer's weights. The original has templates for `early` and `room`.
+/// `z2b_rides_idx_wqb_plus_iw_kernel` (ds41_z2b_mxfp8_cuda.cuh:1909): 128 blocks do what `tide` does for the 4096
+/// outputs of the indexer's queries, whose pairs turn in heads of 128. The next 32 blocks multiply the rows with a bf16
+/// vector of 5120 each, for the indexer's weights. The original has templates for `early` and `room`.
 macro_rules! beside_scores {
     ($name:ident, $rows:literal rows $all:tt, at $blocks:literal) => {
         #[cuda_module]

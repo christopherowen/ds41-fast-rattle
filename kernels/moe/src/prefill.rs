@@ -10,8 +10,8 @@ use cuda_device::async_copy::{cp_async_cg_16, cp_async_commit_group, cp_async_wa
 use cuda_device::atomic::{AtomicOrdering::*, DeviceAtomicU32};
 use cuda_device::wmma::ldmatrix_x4;
 use cuda_device::{
-    DisjointSlice, DynamicSharedArray, SharedArray, barrier, cuda_module, fence, kernel, launch_bounds, launch_contract,
-    thread, warp,
+    DisjointSlice, DynamicSharedArray, SharedArray, barrier, cuda_module, fence, kernel, launch_bounds,
+    launch_contract, thread, warp,
 };
 use ds41_common::{HIDDEN, inverse, put};
 
@@ -249,10 +249,10 @@ fn added(a: [u32; 4], b: u128) -> u128 {
 
 /// `rt_moe_prefill_w2_c4_k128_kernel` (:691): the last layer for codes of 576 columns, and the sum over a row's six
 /// experts. The blocks take tiles of `$rows` rows and 256 outputs from a counter, for `across` times 256 outputs from
-/// tile `first_tile` on. `turns` says for a row and tile which of the six picks comes next, so that the sum has the order
-/// of the experts. `band` has the sums until the last pick. It writes them to `y`, whose rows are `stride` apart and begin
-/// at output `base`. The shared expert's results come first: from `shared`, or they are in `band` already. The caller
-/// gives 49152 bytes of shared memory for 64 rows, or 65536 for 128.
+/// tile `first_tile` on. `turns` says for a row and tile which of the six picks comes next, so that the sum has the
+/// order of the experts. `band` has the sums until the last pick. It writes them to `y`, whose rows are `stride` apart
+/// and begin at output `base`. The shared expert's results come first: from `shared`, or they are in `band` already.
+/// The caller gives 49152 bytes of shared memory for 64 rows, or 65536 for 128.
 macro_rules! down_wide {
     ($name:ident, $rows:literal rows $subs:tt, $turns:tt) => {
         #[cuda_module]

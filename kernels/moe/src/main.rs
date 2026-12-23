@@ -4,6 +4,7 @@
 
 mod beside;
 mod burst;
+mod certified;
 mod coded;
 mod decode;
 mod engine;

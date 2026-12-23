@@ -5,8 +5,8 @@
 //! - `chance`: the root of the sum's softplus, which is the router's score,
 //! - `index`: the sum rounded to bf16, over 64.
 
-use crate::{ask, each};
 use crate::tools::{copy_16, evict_first, evict_last, load_16, words};
+use crate::{ask, each};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp, wmma,
@@ -46,7 +46,8 @@ macro_rules! store {
 /// lanes of a warp read from different banks.
 #[macro_export]
 macro_rules! ask {
-    ($to:ident, $half:expr, $rows:expr, $threads:expr, $thread:ident, $from:ident[$start:expr; $stride:expr], $first:expr, $end:expr) => {
+    ($to:ident, $half:expr, $rows:expr, $threads:expr, $thread:ident, $from:ident[$start:expr; $stride:expr],
+        $first:expr, $end:expr) => {
         let mut at = $thread;
         while at < 4 * $rows {
             let to = $half * (20 * $rows) + at / 4 * 20 + at % 4 * 4;
@@ -97,7 +98,8 @@ macro_rules! keep {
 /// its warps `$down` x `$across` tiles of 16 x 8. `X` and `W` have two halves, and the kernel fills one while it
 /// multiplies the other.
 macro_rules! multiply {
-    ($name:ident, $kind:ident, $out:tt, $threads:tt, $rows:literal x $columns:literal, warps $wide:literal, $down:tt x $across:tt) => {
+    ($name:ident, $kind:ident, $out:tt, $threads:tt, $rows:literal x $columns:literal, warps $wide:literal,
+        $down:tt x $across:tt) => {
         #[cuda_module]
         mod $name {
             use super::*;
@@ -274,8 +276,8 @@ column!(linear_8_rows, plain, f32, 8, false, [0 1 2 3 4 5 6 7]);
 column!(linear_8_rows_bf16, plain, u16, 8, false, [0 1 2 3 4 5 6 7]);
 column!(linear_8_rows_chance, chance, f32, 8, false, [0 1 2 3 4 5 6 7]);
 
-/// `rt_linear_dense_kernel` (08_linear_bf16.cuh:453): a row of `x` times a column of `w` in each warp. It serves weights
-/// of f32 in `w_f32`, or fewer than 8 columns of bf16 in `w`; the other slice is empty.
+/// `rt_linear_dense_kernel` (08_linear_bf16.cuh:453): a row of `x` times a column of `w` in each warp. It serves
+/// weights of f32 in `w_f32`, or fewer than 8 columns of bf16 in `w`; the other slice is empty.
 macro_rules! any {
     ($name:ident, $out:tt) => {
         #[cuda_module]
@@ -284,9 +286,11 @@ macro_rules! any {
 
             #[kernel(launch_context = launch)]
             #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
-                x.len() == 640 * m, y.len() == m * n,
-            ))]
-            pub fn $name(x: &[u128], w: &[u128], w_f32: &[f32], mut y: DisjointSlice<$out>, m: u32, n: u32, scale: f32) {
+                        x.len() == 640 * m, y.len() == m * n,
+                    ))]
+            pub fn $name(
+                x: &[u128], w: &[u128], w_f32: &[f32], mut y: DisjointSlice<$out>, m: u32, n: u32, scale: f32,
+            ) {
                 let _ = launch;
                 let (m, n) = (m as usize, n as usize);
                 let row = thread::blockIdx_y() as usize;
@@ -321,9 +325,9 @@ macro_rules! any {
 any!(linear_any, f32);
 any!(linear_any_bf16, u16);
 
-/// `rt_linear_bf16_tc_decode_kernel` (08_linear_bf16.cuh:145): a tile of `$rows` rows, one warp to 16, and 8 columns, for
-/// up to 128 rows. A step takes `$step` x 16 of the inner elements. Of the block's `$threads`, those without a tile only
-/// help to copy. The parts of a row change places from row to row, as in `coded::decode_16x16`.
+/// `rt_linear_bf16_tc_decode_kernel` (08_linear_bf16.cuh:145): a tile of `$rows` rows, one warp to 16, and 8 columns,
+/// for up to 128 rows. A step takes `$step` x 16 of the inner elements. Of the block's `$threads`, those without a tile
+/// only help to copy. The parts of a row change places from row to row, as in `coded::decode_16x16`.
 macro_rules! decode {
     ($name:ident, $kind:ident, $out:tt, $threads:literal at $blocks:literal, $rows:literal, $step:literal) => {
         #[cuda_module]
