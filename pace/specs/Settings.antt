@@ -1,0 +1,108 @@
+-- What the settings of the environment say.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌
+from Rattle.pace.types use settings-Number as Number
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub is_blank : ℕ → Bool
+is_blank code = eqb code 32 || (not (ltb code 9) && not (ltb 13 code))
+
+abbrev pub without_start : List ℕ → List ℕ
+without_start [] = []
+without_start (code ∷ rest) = cond (is_blank code) (without_start rest) (code ∷ rest)
+
+abbrev pub are_blank : List ℕ → Bool
+are_blank [] = true
+are_blank (code ∷ rest) = is_blank code && are_blank rest
+
+abbrev pub without_end : List ℕ → List ℕ
+without_end [] = []
+without_end (code ∷ rest) = cond (are_blank (code ∷ rest)) [] (code ∷ without_end rest)
+
+abbrev pub trimmed : List ℕ → List ℕ
+trimmed text = without_end (without_start text)
+
+-- 16 for what is no digit in any base.
+abbrev pub digit : ℕ → ℕ
+digit code =
+    cond (not (ltb code 48) && not (ltb 57 code)) (code - 48)
+      (cond (not (ltb code 97) && not (ltb 102 code)) (code - 87)
+        (cond (not (ltb code 65) && not (ltb 70 code)) (code - 55) 16))
+
+abbrev pub value : (base sofar : ℕ) (digits : List ℕ) → Option ℕ
+value _ sofar [] = Some sofar
+value base sofar (code ∷ rest) = cond (ltb (digit code) base) (value base (sofar * base + digit code) rest) None
+
+abbrev pub some_digits : (base : ℕ) (digits : List ℕ) → Option ℕ
+some_digits _ [] = None
+some_digits base (code ∷ rest) = value base 0 (code ∷ rest)
+
+-- `0x` or `0X` and digits of base 16, `0` and digits of base 8, or digits of base 10.
+abbrev pub size : List ℕ → Option ℕ
+size [] = None
+size (code ∷ []) = some_digits 10 [ code ]
+size (code ∷ (next ∷ rest)) =
+    cond (eqb code 48)
+      (cond (eqb next 120 || eqb next 88) (some_digits 16 rest) (some_digits 8 (next ∷ rest)))
+      (some_digits 10 (code ∷ (next ∷ rest)))
+
+abbrev pub with_sign : (negative : Bool) → Option ℕ → Option (Bool × ℕ)
+with_sign _ None = None
+with_sign negative (Some size) = Some (negative, size)
+
+-- The number that a text writes: whether it is below 0, and how large it is.
+abbrev pub written : List ℕ → Option (Bool × ℕ)
+written [] = None
+written (code ∷ rest) =
+    cond (eqb code 45) (with_sign true (size rest))
+      (cond (eqb code 43) (with_sign false (size rest)) (with_sign false (size (code ∷ rest))))
+
+abbrev pub number : List ℕ → Option (Bool × ℕ)
+number text = written (trimmed text)
+
+abbrev pub many : ℕ → ℕ
+many size = cond (ltb 4294967296 size) 4294967296 size
+
+abbrev pub at_most_many : Option ℕ → Option ℕ
+at_most_many None = None
+at_most_many (Some size) = Some (many size)
+
+abbrev pub counts : Option (Bool × ℕ) → Option Number
+counts None = None
+counts (Some (negative, size)) = Some (record { negative = negative; size = many size })
+
+abbrev pub counted : List ℕ → Option Number
+counted text = counts (number text)
+
+abbrev pub whole : Option (List ℕ) → Option (Bool × ℕ)
+whole None = None
+whole (Some text) = number text
+
+abbrev pub read : Option (List ℕ) → Option Number
+read text = counts (whole text)
+
+abbrev pub is_said : Option (List ℕ) → Bool
+is_said None = false
+is_said (Some text) = not (are_blank text)
+
+abbrev pub is_positive : Option Number → Bool
+is_positive None = false
+is_positive (Some number) = not number.negative && ltb 0 number.size
+
+abbrev pub or_by : Option Number → (other : Bool) → Bool
+or_by None other = other
+or_by (Some number) _ = is_positive (Some number)
+
+-- `own` counts if it has a number, then `slice` if it isn't blank, then `adaptive`.
+abbrev pub chooses : (own slice adaptive : Option (List ℕ)) → Bool
+chooses own slice adaptive =
+    or_by (read own)
+      (cond (is_said slice) (is_positive (read slice)) (not (is_said adaptive) || is_positive (read adaptive)))
+
+abbrev pub clamped : Option (Bool × ℕ) → (other low high : ℕ) → ℕ
+clamped None other _ _ = other
+clamped (Some (negative, size)) _ low high =
+    cond (negative || ltb size low) low (cond (ltb high size) high size)

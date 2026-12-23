@@ -1,0 +1,153 @@
+//! Gives the tokens of many requests out at the times of a play, for a comparison with the server's Rust.
+//!
+//! The input and the output are words of four bytes, the lowest first. A time has its lower word first.
+//!
+//! A play in the input is five settings, each 0, or 1 more than its count of bytes and then the bytes. Then come a
+//! count and that many events. An event is 0 and a new request, its number, whether it streams and its tokens that
+//! aren't in the cache, or 1, a time, a count and the news, each a number, a count, the tokens and whether the request
+//! is over.
+//!
+//! The output has for the settings whether the pace is on, its gap in milliseconds and the length of a long prompt. For
+//! a new request it has whether it was taken. For news it has the count of the tokens that go out and those, each with
+//! its request, when the next ones go, and the slack. What may be missing is 0, or 1 and the value.
+
+#![targets("x86_64-linux")]
+
+use pace::rule::Rule;
+use pace::settings;
+use pace::{News, Pace};
+use std::io;
+use std::vec::Vec;
+
+const LAST: u64 = 4611686018427387904;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        play(&input, &mut at, &mut output);
+    }
+    write_output(output.as_slice())
+}
+
+fn play(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let (own, slice, adaptive) = (setting(input, at), setting(input, at), setting(input, at));
+    let on = settings::is_on(&own, &slice, &adaptive);
+    let gap = settings::gap(&setting(input, at));
+    let long = settings::long(&setting(input, at));
+    put(output, on as u32);
+    put(output, (gap % 4294967296) as u32);
+    put(output, (long % 4294967296) as u32);
+    let mut pace = Pace::new(Rule::new(on, gap, long));
+    let mut left = next(input, at);
+    while 0 < left && *at < input.len() / 4 {
+        left -= 1;
+        if next(input, at) == 0 {
+            let (id, streams, rows) = (next(input, at), next(input, at), next(input, at));
+            put(output, pace.admit(id as u64, streams == 1, rows as u64) as u32);
+            continue;
+        }
+        let now = next(input, at) as u64 + next(input, at) as u64 * 4294967296;
+        let news = news(input, at);
+        let mut sent = Vec::new();
+        if now <= LAST {
+            pace.step(news.as_slice(), now, &mut sent);
+        }
+        put_count(output, sent.len());
+        for one in sent.as_slice() {
+            put(output, (one.id % 4294967296) as u32);
+            put(output, one.token);
+        }
+        match pace.next() {
+            None => put(output, 0),
+            Some(time) => {
+                put(output, 1);
+                put(output, (time % 4294967296) as u32);
+                put(output, (time / 4294967296) as u32);
+            }
+        }
+        match pace.slack(now) {
+            None => put(output, 0),
+            Some(time) => {
+                put(output, 1);
+                put(output, time);
+            }
+        }
+    }
+}
+
+fn setting(input: &Vec<u8>, at: &mut usize) -> Option<Vec<u8>> {
+    let count = next(input, at);
+    if count == 0 {
+        return None;
+    }
+    let (mut text, mut left) = (Vec::new(), count - 1);
+    while 0 < left && *at < input.len() / 4 {
+        text.push((next(input, at) % 256) as u8);
+        left -= 1;
+    }
+    Some(text)
+}
+
+fn news(input: &Vec<u8>, at: &mut usize) -> Vec<News> {
+    let (mut found, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        let id = next(input, at) as u64;
+        let (mut tokens, mut more) = (Vec::new(), next(input, at));
+        while 0 < more && *at < input.len() / 4 {
+            tokens.push(next(input, at));
+            more -= 1;
+        }
+        found.push(News { id, tokens, over: next(input, at) == 1 });
+        left -= 1;
+    }
+    found
+}
+
+fn put_count(output: &mut Vec<u8>, count: usize) {
+    put(output, (count as u64 % 4294967296) as u32);
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}
