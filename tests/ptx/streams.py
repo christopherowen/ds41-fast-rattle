@@ -355,40 +355,112 @@ def row_inputs(rng, m, names, spread=False):
     it = tile_inputs(rng, m, False, spread=spread); return picked(it | dict(rms=junk(rng, m, np.float32), all=junk(rng, (m, 8), np.float64), some=junk(rng, (m, 8), np.float64)), names)
 
 
+def own(name, m): return Slice(name, m if name == 'rms' else None)
+
+
 ROWS = [dict(m=2), dict(m=1, spread=True)]
-for name, cpp in dict(update_row_and_norm='rt_mhc_post_update_rsqrt_premix_kernel<false>', update_row_and_norm_short='rt_mhc_post_update_rsqrt_premix_256t_p12_kernel<false, false>',
-                      update_row_and_norm_chained='rt_mhc_post_update_rsqrt_premix_256t_p12_kernel<false, true>').items():
-    @test(name, cases=ROWS)
-    def _(rng, m, spread=False, name=name, cpp=cpp):
+for early_ in (False, True):
+    @test('update_row_and_norm_short' + (' early' if early_ else ''), cases=ROWS)
+    def _(rng, m, spread=False, early=early_):
         names = 'x sub post mix pre norm after rms out codes scales'; it = row_inputs(rng, m, names, spread); names = names.split()
-        return it, Call(cpp, m + 1, 256, names + [m, HIDDEN, 1e-6]), Call(name, m + 1, 256, [Slice(n) for n in names] + [1e-6])
+        return it, Call(f'rt_mhc_post_update_rsqrt_premix_256t_p12_kernel<false, {low(early)}>', m + 1, 256, names + [m, HIDDEN, 1e-6]), Call('update_row_and_norm_short', m + 1, 256, [own(n, m) for n in names] + [1e-6])
 
-
-for chained in (False, True):
-    more = '_chained' if chained else ''
-    @test('update_part' + more, cases=ROWS)
-    def _(rng, m, spread=False, chained=chained, more=more):
+    @test('update_part' + (' early' if early_ else ''), cases=ROWS)
+    def _(rng, m, spread=False, early=early_):
         names = 'x sub post mix pre after out all some'; it = row_inputs(rng, m, names, spread); names = names.split()
-        return it, Call(f'rt_mhc_post_update_phase1_96t_p15i_kernel<false, {low(chained)}>', (9, m + 1), 96, names + [m, HIDDEN]), Call('update_part' + more, (9, m + 1), 96, [Slice(n) for n in names])
+        return it, Call(f'rt_mhc_post_update_phase1_96t_p15i_kernel<false, {low(early)}>', (9, m + 1), 96, names + [m, HIDDEN]), Call('update_part', (9, m + 1), 96, [own(n, m) for n in names])
 
-    @test('norm_part' + more, cases=[dict(m=2), dict(m=1)])
-    def _(rng, m, chained=chained, more=more):
+    @test('norm_part' + (' early' if early_ else ''), cases=[dict(m=2), dict(m=1)])
+    def _(rng, m, early=early_):
         names = ['mixed', 'norm', 'all', 'some', 'rms', 'out', 'codes', 'scales']; it = row_inputs(rng, m, 'norm rms out codes scales') | dict(mixed=bf16(rng, (m, HIDDEN), -5, 2))
         it |= dict(all=rng.uniform(1, 9, (m, 8)), some=rng.uniform(1, 9, (m, 8)))
-        return it, Call(f'rt_mhc_post_update_phase2_48cta_pdl_p15i_kernel<{low(chained)}>', (9, m + 1), 160, names + [m, HIDDEN, 1e-6]), Call('norm_part' + more, (9, m + 1), 160, [Slice(n) for n in names] + [1e-6])
+        return it, Call(f'rt_mhc_post_update_phase2_48cta_pdl_p15i_kernel<{low(early)}>', (9, m + 1), 160, names + [m, HIDDEN, 1e-6]), Call('norm_part', (9, m + 1), 160, [own(n, m) for n in names] + [1e-6])
+
+
+@test('update_row_and_norm', cases=ROWS)
+def _(rng, m, spread=False):
+    names = 'x sub post mix pre norm after rms out codes scales'; it = row_inputs(rng, m, names, spread); names = names.split()
+    return it, Call('rt_mhc_post_update_rsqrt_premix_kernel<false>', m + 1, 256, names + [m, HIDDEN, 1e-6]), Call('update_row_and_norm', m + 1, 256, [own(n, m) for n in names] + [1e-6])
 
 
 @test('mix_and_norm', cases=[dict(m=2, keep=1), dict(m=1, keep=0, spread=True)])
 def _(rng, m, keep, spread=False):
     it = row_inputs(rng, m, 'x pre norm rms out codes scales', spread)
     return it, Call('rt_mhc_prefill_premix_kernel<false>', m + 1, 256, ['x', 0, 0, 0, 'pre', 'norm', 0, 'rms', 'out', 'codes', 'scales', m, 1e-6, keep]), \
-        Call('mix_and_norm', m + 1, 256, [Slice(n) for n in it] + [1e-6, keep])
+        Call('mix_and_norm', m + 1, 256, [own(n, m) for n in it] + [1e-6, keep])
 
 
 @test('update_mix_and_norm', cases=[dict(m=2, keep=1), dict(m=1, keep=0, spread=True)])
 def _(rng, m, keep, spread=False):
     names = 'x sub post mix pre norm after rms out codes scales'; it = row_inputs(rng, m, names, spread)
-    return it, Call('rt_mhc_prefill_premix_kernel<true>', m + 1, 256, names.split() + [m, 1e-6, keep]), Call('update_mix_and_norm', m + 1, 256, [Slice(n) for n in names.split()] + [1e-6, keep])
+    return it, Call('rt_mhc_prefill_premix_kernel<true>', m + 1, 256, names.split() + [m, 1e-6, keep]), Call('update_mix_and_norm', m + 1, 256, [own(n, m) for n in names.split()] + [1e-6, keep])
+
+
+# ---------------------------------------------------------------- dense.rs
+def turns(rng, m):
+    """Positions of `m` rows, of which one is so large that its angles need all digits of pi, and the 32 speeds."""
+    at = rng.integers(0, 100_000, m).astype(np.int32); at[-1] = 900_001; return dict(at=at, speeds=(1e4 ** (np.arange(32) / -32)).astype(np.float32))
+
+
+def dense(name, rows, across, step, stages, load='', head=512, early=(False, True), smaller=0):
+    """A kernel for tiles of `rows` rows and `across` times eight columns. `load` is how the weights come. `smaller` are the groups of a last step that has fewer."""
+    end = name.split('_')[0]; tall = blocks(rows, 16); threads = tall * across * 32
+    @test(name, seeds=2, flips=16, cases=[dict(early=it, m=m) for it, m in zip(early, (rows - 3, rows + (rows == 64 and not load)))])
+    def _(rng, early, m):
+        groups = 2 if end == 'coded' else 1; k = 32 * (step * (stages + 1) + smaller); n = max(64, head) if end in ('turned', 'coarse') else 64; wide = 2 * k
+        it = dict(x=fp8(rng, (m, groups * k)), xs=scales(rng, (m, groups * k // 32)), w=fp8(rng, (32 + groups * n, wide)), ws=scales(rng, (1 + groups * n // 32, wide // 32)))
+        it['x'][0, :32] = 0; it['w'][32:64, :] = np.where(rng.random((32, wide)) < 0.1, 0, it['w'][32:64, :])
+        if end == 'floats': it |= dict(y=junk(rng, (m, n), np.float32))
+        elif end == 'coded': it |= dict(y=junk(rng, (m, groups * n), np.uint8), ys=junk(rng, (m, groups * n // 32), np.uint8))
+        else: it |= dict(y=junk(rng, (m, n), np.uint16)) | turns(rng, m)
+        grid = (n // (8 * across) + 1, blocks(m, rows) + (rows == 64 and not load), groups); way = ['floats', 'turned', 'coarse', 'coded'].index(end); out = [Slice('y')] + ([Slice('ys')] if end == 'coded' else [Slice('at'), Slice('speeds'), head] if way else [])
+        cpp = f"rt_linear_mxfp8_tc_decode_p12_kernel<{low(way > 0)}, {tall}, {across}, {step}, {stages}, {way}, {head}, {low(early)}, {rows}, (ds41::decode_fused::DenseLoad){dict(deep=1, wide=2).get(load, 0)}, false>"
+        return it, Call(cpp, grid, threads, ['x', 'xs', 'w', 'ws', 'y' if end != 'coded' else 0, m, n, k, 32, k, wide, groups * k, k, groups * n, n, n, some('at', 0 < way < 3), some('speeds', 0 < way < 3), some('y', way == 3), some('ys', way == 3), 0, 0, bytes(40)]), \
+            Call(name, grid, threads, [Slice(it) for it in ('x', 'xs', 'w', 'ws')] + out + [m, n, k // 32, 32, k // 32, wide // 32, groups * k // 32, k // 32, groups * n, n, n])
+
+
+for rows_, tall_, early_ in ((8, 1, (False, True)), (16, 1, (False, True)), (32, 2, (False,)), (64, 4, (False,))):
+    dense(f'floats_{rows_}_by_6', rows_, 2, 6, 2, early=early_, smaller=1)
+    dense(f'floats_{rows_}_by_' + ('8' if rows_ == 64 else '16'), rows_, 2, 8 if rows_ == 64 else 16, 2, early=early_, smaller=5)
+dense('turned_16', 16, 4, 8, 2, head=128, early=(False,), smaller=3); dense('turned_32', 32, 4, 8, 2, smaller=3); dense('turned_64', 64, 2, 8, 2, early=(False,), smaller=3)
+dense('turned_8_in_three', 8, 4, 8, 3, smaller=3); dense('turned_16_in_three', 16, 4, 8, 3, smaller=3); dense('turned_8_deep', 8, 4, 8, 3, 'deep')
+for rows_ in (8, 16, 32, 48, 64): dense(f'turned_{rows_}_wide', rows_, 2 if rows_ > 32 else 4, 8, 2, 'wide'); dense(f'coded_{rows_}_wide', rows_, 4, 16 if rows_ < 32 else 8, 2, 'wide')
+for rows_, early_ in ((8, (False, True)), (16, (False, True)), (32, (False,))): dense(f'coarse_{rows_}', rows_, 4, 8, 2, head=128, early=early_, smaller=3)
+for rows_, early_ in ((8, (False, True)), (16, (False, True)), (32, (False, True)), (48, (False,))): dense(f'coded_{rows_}', rows_, 4, 16 if rows_ < 32 else 8, 2, early=early_, smaller=5)
+dense('coded_8_deep', 8, 4, 8, 3, 'deep')
+
+
+# ---------------------------------------------------------------- routes.rs
+FAULTS, ROUTER_ROW = dict(g_fault_sink='sink'), 3 * 64 + 2  # where a report of a row goes: FaultSink::router_row
+
+
+def gate(rng, m, kind, bad=()):
+    """The scores of rows and a bias. Some experts tie, and the rows `bad` have too few scores that are numbers."""
+    scores = np.abs(floats(rng, (m, 384), -4, 1)); scores[:, 100:110] = scores[:, 200:210]; bias = floats(rng, 384, -6, -1); bias[200:210] = bias[100:110]
+    for row in bad: scores[row, 3:] = np.nan
+    return dict(scores=scores, bias=bias if kind == 'F32' else (bias.view(np.uint32) >> 16).astype(np.uint16), sink=junk(rng, 3 * 64 + 3, np.uint32))
+
+
+def lists(rng, m):
+    """Places for the picks of `m` rows and the lists of the pairs."""
+    n = 6 * m; it = dict(ids=n, weights=n, active=384, starts=385, rows=n, listed=n, places=n)
+    return {k: junk(rng, v, np.float32 if k in ('weights', 'listed') else np.int32) for k, v in it.items()} | dict(slots=junk(rng, n, np.uint8), actives=junk(rng, 1, np.int32), work=junk(rng, 2, np.uint32), tap=junk(rng, n, np.uint16))
+
+
+def either(name, kind): """A table for a Rust kernel, which has one parameter for f32 and one for bf16."""; return [part(name, kind == 'F32'), part(name, kind != 'F32')]
+def counted(name, m): return Slice(name, dict(active=384, starts=385, actives=1, work=2).get(name, 6 * m))
+
+
+for most_, threads_, early_ in ((16, 256, (False, True)), (64, 512, (False, True)), (128, 512, (False,)), (192, 512, (False,))):
+    for sorts_ in (False, True):
+        @test(f'pick_and_list_{most_}' + ('' if sorts_ else ' by scans'), cases=[dict(m=max(1, most_ - 3 - 9 * k), kind=('F32', 'BF16')[k % 2], early=early_[k % len(early_)], bad=(0, 2) if k == 1 else (), more=k != 2) for k in range(3)])
+        def _(rng, m, kind, early, bad, more, most=most_, threads=threads_, sorts=sorts_):
+            it = gate(rng, m, kind, bad) | lists(rng, m); if_ = lambda name: some(name, more)
+            lists_ = ['ids', 'weights', 'active', 'starts', 'rows', 'listed', 'places']
+            return it, Call(f'rt_router_topk6_csr_pdl_p15i_kernel<{low(early)}, {threads}, {most}, true, (ds41::decode_fused::RouterSelect){int(sorts)}>', 1, threads,
+                            ['scores', 'bias', int(kind != 'F32')] + lists_ + [if_('slots'), 'actives', if_('work'), m, if_('tap')], sets=FAULTS if more else {}), \
+                Call(f'pick_and_list_{most}', 1, threads, [Slice('scores')] + either('bias', kind) + [counted(n, m) for n in lists_] + [part('slots', more), counted('actives', m), counted('work', m) if more else part('work', False), m, part('tap', more),
+                     Slice('sink', int(more), 4 * ROUTER_ROW)])
 
 
 if __name__ == '__main__': main('streams')

@@ -415,7 +415,7 @@ unsafe fn keep_coded(y: Sink<u32>, scales: Sink<u8>, it: Tile, values: *const u1
         let by = inverse(scale);
         let two = |x: f32, y: f32| {
             let (x, y) = ((x * by).min(448.0).max(-448.0), (y * by).min(448.0).max(-448.0));
-            convert::cvt_rn_satfinite_e4m3x2_f32(y, x) as u32
+            convert::cvt_rn_satfinite_e4m3x2_f32(x, y) as u32
         };
         let at = (it.first + row) * it.stride + it.group + it.column;
         y.put(at / 4 + lane, two(a, b) | two(c, d) << 16);

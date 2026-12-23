@@ -10,6 +10,7 @@ mod project;
 #[allow(dead_code)]
 #[path = "../../ring/src/state.rs"]
 mod ring;
+mod routes;
 mod rows;
 mod single;
 #[allow(dead_code, unused_macros, unused_imports)]
