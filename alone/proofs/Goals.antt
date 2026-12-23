@@ -1,18 +1,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 use Rattle.alone.crate.needs {𝓁} as goal
 from Rattle.alone.crate.contracts {𝓁} use PRICES-value
 from Rattle.alone.specs use all_known, keep, keep_from, lesser, prices, room_after, tail_of
 from Rattle.copies.specs use copied
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
-from RattleGenerated.Prelude use None, Option, Some, cond
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use ltb
 from native.List use drop, get_elem?, get_or, length
 from native.Nat use div-le_of_le-mul, mul-le-mul
 from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ¬◌
+from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 
 or-found : (list : List ℕ) (at : ℕ) {one : ℕ} → get_elem? list at ≡ Some one → get_or list at 0 ≡ one
@@ -85,10 +85,16 @@ all_known-loop-index-preserved it =
 applies : (sure first : List (Option ℕ)) (temperature : ℕ) → 1 ≤ temperature → temperature ≤ 1060320067
     → all_known sure ≡ true → all_known first ≡ true
     → keep sure first temperature ≡ keep_from 1073741824 0 sure first
-applies sure first temperature low high one two = pick-one (all-four (grind only low) (grind only high) one two)
+applies sure first temperature low high one two =
+    pick-one (all-four (leb 1 temperature) (leb temperature 1060320067) (all_known sure) (all_known first)
+      (grind only low) (grind only high) one two)
   where
-    all-four : {a b c d : Bool} → a ≡ true → b ≡ true → c ≡ true → d ≡ true → (a && b && c && d) ≡ true
-    all-four a b c d = grind only (a, b, c, d)
+    all-four : (a b c d : Bool) → a ≡ true → b ≡ true → c ≡ true → d ≡ true → (a && b && c && d) ≡ true
+    all-four true true true true _ _ _ _ = refl
+    all-four false _ _ _ never _ _ _ = absurd (grind only never)
+    all-four true false _ _ _ never _ _ = absurd (grind only never)
+    all-four true true false _ _ _ never _ = absurd (grind only never)
+    all-four true true true false _ _ _ never = absurd (grind only never)
     pick-one : {A : Type 0} {b : Bool} {x y : A} → b ≡ true → cond b x y ≡ x
     pick-one {x} {y} is-so = ap (λ b. cond b x y) is-so
 

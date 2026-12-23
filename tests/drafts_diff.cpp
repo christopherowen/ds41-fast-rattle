@@ -2,13 +2,14 @@
 // at the commit in upstreams.json.
 //   g++ -std=c++17 -O2 -I$DS41/include tests/drafts_diff.cpp -o drafts_diff && ./drafts_diff PLAYS SEED ./drafts_run
 //
-// A play is some hundreds of passes with 2 to 64 slots, whose requests keep what they learn. The functions are the C++
+// A play is some hundreds of passes with 1 to 64 slots, whose requests keep what they learn. The functions are the C++
 // itself: `plan_depths`, `predraft_slot_cap`, `compute_predraft_compaction_plan`, `copy_cap`, `PromptLookup`,
 // `AdaptiveWideCopyPolicy`, `accept_probability`, `copy_survival`, `profiled_budget::plan`, `RunScore` and
 // `StaticSpecCostTable`. What `step_locked_tp4` does between them is written here again, line by line, for the settings
 // that it has without any switch. The C++ counts in floats, so a tie may be broken another way: a play ends for the
-// comparison where that happens, and it is counted. Where the drafter gives no number for a slot, its chance is 0 here,
-// as in `drafts`: the C++ uses an older estimate there.
+// comparison where that happens, and it is counted. A tie is a copy of another length, another share of the rows, or
+// another depth where the mean run is within 0.0003 of a bound, as the means are up to 0.00014 apart. Where the drafter
+// gives no number for a slot, its chance is 0 here, as in `drafts`: the C++ uses an older estimate there.
 #include "ds41_dspark_adapt_blk.hpp"
 #include "ds41_predraft_compact.hpp"
 #include "ds41_profiled_budget.hpp"
@@ -59,6 +60,7 @@ struct Slot {
 struct Limits { int places, rows, heads; };
 
 struct Pass {
+    bool near = false;
     size_t play;
     std::vector<Slot> planned;
     std::vector<int> counts;
@@ -94,6 +96,8 @@ void begin(Words& in, std::vector<Request>& all, size_t slot, const Limits& limi
     all[slot] = std::move(r);
 }
 
+bool near = false; // whether the last `plan` had a mean run next to a bound
+
 // 12_step_tp4.cuh, 2044 to 2745.
 std::vector<Slot> plan(std::vector<Request>& all, const std::vector<int>& who, const Limits& limits, uint64_t steps) {
     const int active = int(who.size());
@@ -109,6 +113,13 @@ std::vector<Slot> plan(std::vector<Request>& all, const std::vector<int>& who, c
     const adapt::StepLimits step{active, std::min(base, b18), draft_max, 3, verify_limit,
                                  std::min(limits.rows, limits.heads)};
     const auto score = [&](int i) { return all[size_t(who[size_t(i)])].score.value; };
+    double mean = 0;
+    near = false;
+    for (int i = 0; i < active; ++i) {
+        mean += double(score(i)) / active;
+        near |= active > 1 && !wide && std::fabs(score(i) - 3.0) < 3e-4;
+    }
+    near |= wide && active <= 16 && std::min(std::fabs(mean - 3.0), std::fabs(mean - 1.8)) < 3e-4;
     const int block = alone ? 3 : adapt::plan_depths(step, score, caps.data());
     if (active > 16) {
         verify_limit = std::min(verify_limit, std::min(Budget::kVerifyRows, std::max(active, 192)));
@@ -181,7 +192,7 @@ int deepest_of(const std::vector<Slot>& slots) {
 Pass cut(std::vector<Request>& all, const std::vector<int>& who, std::vector<Slot>& slots, const std::vector<float>& pi,
          const std::vector<float>& sure, const Limits& limits, uint64_t epoch) {
     Pass pass;
-    pass.planned = slots;
+    pass.planned = slots, pass.near = near;
     if (who.size() == 1) { // all are checked
         pass.counts = {slots[0].k};
         return pass;
@@ -352,8 +363,7 @@ int main(int argc, char** argv) {
             const bool same = sources[3 * i] == kind && int(sources[3 * i + 1]) == slot.k
                 && (kind != 2 || int(sources[3 * i + 2]) == slot.matched);
             if (!same) {
-                // The one choice here that has ties is how much of a copy to take.
-                const bool tie = slot.copy || sources[3 * i] == 2;
+                const bool tie = slot.copy || sources[3 * i] == 2 || pass.near;
                 lost = pass.play;
                 (tie ? others : wrong)++;
                 if (wrong && wrong < 6)

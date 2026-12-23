@@ -123,10 +123,11 @@ Not in it yet:
   32768ths. The C++ counts in floats and calls `pow`. In 300,000 passes the mean run differs by at most 0.00014 tokens,
   and in 300,000 questions each copy is as long as in the C++.
 - **`drafts`, what a pass checks.** `habits`, `chances` and `shares` count in whole numbers, so where two copies or two
-  ways to share the rows are as good as each other up to rounding, the answers could differ.
+  ways to share the rows are as good as each other up to rounding, the answers could differ. In 95,971 passes one did: a
+  mean run lay within 0.0003 of the bound for deeper drafts.
 - **`drafts`, what it leaves out.** For greedy slots the C++ also guesses what follows from tables of what followed what
   (`query_draft` in `ds41_tage_ras.hpp`). Here such a slot gets drafts from the drafter.
-- **`misses`, whole numbers.** Chances are parts of 2^30, so they are up to 0.000000002 from the C++. If the second and
+- **`misses`, whole numbers.** Chances are parts of 2^30, and the C++ counts in doubles. They were at most 0.0000000005 apart. If the second and
   the third token are as likely as each other, either may come first.
 - **`step`, which chunk it is about.** It asks `turn` which prompt would run now, and then whether that one should wait.
   Without shortest-first, the C++ guesses here: the prompt with the most rows left, and none while a short one waits.
