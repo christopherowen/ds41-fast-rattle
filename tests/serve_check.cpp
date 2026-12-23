@@ -1,6 +1,6 @@
 // Plays the GPUs of four ranks for the step loop, and checks that each request gets the model's tokens.
 //
-//   g++ -std=c++17 -O2 serve_check.cpp -o serve_check && ./serve_check REQUESTS SEED ./serve_run [copy|cell|draft|piece|word]
+//   g++ -std=c++17 -O2 serve_check.cpp -o serve_check && ./serve_check REQUESTS SEED ./serve_run [copy|cell|draft|piece|word|fault]
 //
 // The model here is a toy, but it depends on all that a slot has: an entry of a page is a hash of the entries before it
 // and of its own tokens, and a token is a hash of all entries. A part finds them only through the page tables that the
@@ -14,9 +14,14 @@
 // all: 20 of 21 parts of them after layer 20, and the last rows with the end. Each piece finds what the ones before it wrote
 // only in the pages, and the entries of the rows that didn't run yet are garbage until then.
 //
+// In half of the schedules a row of a part has numbers that aren't any now and then. No token comes from it or from a later
+// row of its part, and what they wrote is garbage. If the request needs such a token it must end there with an error, and
+// nobody may read what it wrote.
+//
 // The last argument breaks something now and then, to see that this notices: it leaves a copy out, changes an entry that
 // a slot has, takes a draft that the model wouldn't give for the model's token, changes an entry that a chunk wrote
-// before another pass, or changes a bit of a message to another rank. The first two and the fourth do so on any rank.
+// before another pass, changes a bit of a message to another rank, or gives a token for a row without numbers. The first two
+// and the fourth do so on any rank.
 
 #include <algorithm>
 #include <array>
@@ -161,6 +166,9 @@ static std::array<u64, 64> &page(int rank, u32 id) {
     return all[id];
 }
 
+// What stands for the token of a row whose numbers aren't any.
+static const u32 kNone = ~0u;
+
 struct Part { u32 slot, from; List tokens, drafts; List tables[4]; };
 
 static u64 &entry(int rank, const Part &part, int source, u32 i) {
@@ -208,6 +216,7 @@ int main(int argc, char **argv) {
     u32 slots = 1 + below(8), capacity = large ? 6000 + below(8000) : 60 + below(3000), words = 2 + below(40);
     // Half of the schedules leave it to `step` what runs.
     const bool turns = below(2);
+    const bool spoils = below(2);
     const u32 least = below(8) ? 1 + below(large ? 3000 : 60) : 4000;
     send({slots, capacity, turns, below(2), below(12), below(100), 1 + below(6), 1 + below(large ? 5000 : 150), least, below(3) ? 0 : below(3000000)});
     receive();
@@ -222,7 +231,7 @@ int main(int argc, char **argv) {
     bool begun = false;
     u32 ran = 0, layer = 0, passed = 0, now = 0;
     size_t begins = 0, pieces = 0, dropped = 0, between = 0;
-    size_t waited = 0, went_on = 0, passes = 0, parts_run = 0, tokens = 0, refused = 0, shared = 0, copies = 0, drafted = 0, kept_drafts = 0, broken = 0, bad = 0, done = 0, cancelled = 0;
+    size_t waited = 0, went_on = 0, passes = 0, parts_run = 0, tokens = 0, refused = 0, shared = 0, copies = 0, drafted = 0, kept_drafts = 0, broken = 0, bad = 0, done = 0, cancelled = 0, spoilt = 0, faults = 0;
     auto wrong = [&](const char *what, size_t id) {
         if (bad++ < 5) printf("request %zu: %s\n", id, what);
     };
@@ -502,6 +511,15 @@ int main(int argc, char **argv) {
             if (what == 1 && made != parts.size()) wrong("a prompt runs with the others", passes);
             if (parts.empty() && reading + making) wrong("nothing runs", passes);
         }
+        // What rows wrote from this one on is garbage.
+        auto spoil = [&](size_t i, u32 row) {
+            for (int rank = 0; rank < kRanks; ++rank) {
+                const Part &its = theirs[rank][i];
+                for (u32 at = its.from + row; at < its.from + its.tokens.size() + its.drafts.size(); ++at)
+                    for (int source = 0; source < 4; ++source)
+                        if (source == 3 || at % 2) entry(rank, its, source, source < 3 ? at / 2 : at) = random();
+            }
+        };
         std::vector<List> given(parts.size());
         std::vector<size_t> order(parts.size());
         for (size_t i = 0; i < order.size(); ++i) order[i] = i;
@@ -524,6 +542,13 @@ int main(int argc, char **argv) {
             }
             for (u64 sum : sums) given[i].push_back(sum % words);
             if (breaks == "draft" && part.drafts.size() && part.drafts[0] != given[i][0] && below(20) == 0) { ++broken; given[i][0] = part.drafts[0]; }
+            if (spoils && below(60) == 0) {
+                const u32 row = below(part.tokens.size() + part.drafts.size());
+                ++spoilt;
+                spoil(i, row);
+                for (u32 at = row < part.tokens.size() ? 0 : row + 1 - part.tokens.size(); at < given[i].size(); ++at) given[i][at] = kNone;
+                if (breaks == "fault") { ++broken; for (u32 &token : given[i]) if (token == kNone) token = below(words); }
+            }
         }
         if (last) begun = false;
         message = {1 + below(200000), (u32)given.size()};
@@ -532,7 +557,8 @@ int main(int argc, char **argv) {
         answer = receive();
         Reader more{answer};
         if (more.one() != parts.size()) { wrong("not one answer for each part", 0); break; }
-        for (const Part &part : parts) {
+        for (size_t i = 0; i < parts.size(); ++i) {
+            const Part &part = parts[i];
             u32 id = more.one();
             List got = more.list();
             u32 reason = more.one();
@@ -540,14 +566,25 @@ int main(int argc, char **argv) {
             if (id != (u32)running[part.slot]) { wrong("the answer of another request", running[part.slot]); return 1; }
             Request &one = requests[id];
             bool reaches = part.from + part.tokens.size() == texts[part.slot].size();
-            if (reaches != !got.empty()) wrong("no tokens, or too early", id);
+            // The tokens as long as they are the drafts, and the first one that isn't.
+            List walked;
+            bool lacks = !reaches && given[i][0] == kNone;
+            for (size_t at = 0; reaches; ++at) {
+                if (at >= given[i].size() || given[i][at] == kNone) { lacks = true; break; }
+                walked.push_back(given[i][at]);
+                if (one.has_stop && given[i][at] == one.stop) break;
+                if (one.given.size() + walked.size() >= one.most) break;
+                if (at >= part.drafts.size() || part.drafts[at] != given[i][at]) break;
+            }
+            if (got != walked) wrong("other tokens than those that count", id);
             kept_drafts += got.size() > 1 ? got.size() - 1 : 0;
             one.held = part.from + part.tokens.size() + (got.empty() ? 0 : got.size() - 1);
             one.given.insert(one.given.end(), got.begin(), got.end());
             texts[part.slot].insert(texts[part.slot].end(), got.begin(), got.end());
             if (one.given.size() > one.wanted.size() || !std::equal(one.given.begin(), one.given.end(), one.wanted.begin())) wrong("other tokens than the model's", id);
             bool ends = one.given.size() >= one.wanted.size();
-            if (reason != (ends ? one.reason : 0)) wrong("it ends for another reason", id);
+            if (lacks) { ++faults; spoil(i, 0); }
+            if (reason != (lacks ? 3 : ends ? one.reason : 0)) wrong("it ends for another reason", id);
             if (reason) { running[part.slot] = -1; one.done = true; ++done; }
         }
         if (passes > 400 * count + 100000) { wrong("it doesn't end", 0); break; }
@@ -556,8 +593,8 @@ int main(int argc, char **argv) {
     for (Program &rank : ranks) status += !rank.ends();
     if (status) ++bad;
     printf("%zu requests in %u slots of %u tokens, %zu passes with %zu parts, %zu tokens, %zu of %zu drafts kept, %zu began "
-           "with another's rows, %zu pages copied, %zu refused, %zu cancelled, %s, %zu waited, %zu went on, %zu chunks with %zu pieces and %zu passes between, %zu dropped, %zu words told, %zu broken on purpose, exit %d: %zu wrong\n",
+           "with another's rows, %zu pages copied, %zu refused, %zu cancelled, %s, %zu waited, %zu went on, %zu chunks with %zu pieces and %zu passes between, %zu dropped, %zu words told, %zu parts with bad rows, %zu ended by them, %zu broken on purpose, exit %d: %zu wrong\n",
            done, slots, capacity, passes, parts_run, tokens, kept_drafts, drafted, shared, copies, refused, cancelled,
-           turns ? "rows by step" : "any rows", waited, went_on, begins, pieces, between, dropped, told, broken, status, bad);
+           turns ? "rows by step" : "any rows", waited, went_on, begins, pieces, between, dropped, told, spoilt, faults, broken, status, bad);
     return bad != 0;
 }
