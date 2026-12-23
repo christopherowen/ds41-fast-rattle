@@ -1,5 +1,6 @@
 //! Runs parts of the mover with the stand-ins of `tests/trace` in place of the GPU, and writes what it asked of CUDA:
 //! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work.
+//! With `STAGE_RUN RUNS SEED` after these it compares the mover with `stage` instead: see `parts/stage.rs`.
 
 use cuda_core::DeviceBuffer;
 use ds41_ring::state::{BALANCE, op};
@@ -19,6 +20,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ops::Range;
 use std::rc::Rc;
+
+#[path = "parts/stage.rs"]
+mod stage;
 
 /// The other three ranks, as `hooks.hpp` has them: a call leaves its name and what it was given.
 struct Told {
@@ -683,7 +687,13 @@ fn main() {
             recorder.write(out);
             done
         }),
-        _ => Err(Error::new("traced PACK OUT")),
+        [pack, out, program, runs, seed] => match (runs.parse(), seed.parse()) {
+            (Ok(runs), Ok(seed)) => {
+                Recorder::find().and_then(|recorder| stage::run(recorder, pack, out, program, runs, seed))
+            }
+            _ => Err(Error::new("RUNS and SEED are numbers")),
+        },
+        _ => Err(Error::new("traced PACK OUT [STAGE_RUN RUNS SEED]")),
     };
     if let Err(error) = done {
         eprintln!("{error}");

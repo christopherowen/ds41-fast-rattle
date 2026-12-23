@@ -67,8 +67,8 @@ program.mix_and_norm(
 - Weights are `Fixed`: nobody can write them any more, and nothing is noted for them.
 - Name buffers, streams and events as ds41-fast does. The names are in the traces.
 
-`unsafe` is only in `device.rs`, `memory.rs`, `pages.rs`, `pack.rs`, `weights.rs`, `pipe.rs` and `bin/traced.rs`. A port
-of a phase needs none.
+`unsafe` is only in `device.rs`, `memory.rs`, `pages.rs`, `pack.rs`, `weights.rs`, `pipe.rs`, `bin/traced.rs` and
+`bin/parts/stage.rs`. A port of a phase needs none.
 
 ## How a crate of kernels has to look
 
@@ -107,6 +107,8 @@ $R rust.txt mover/target/release/traced
 python3 tests/trace/compare.py cpp.txt rust.txt         # --phase REGEX for some phases
 python3 tests/trace/failures.py failures.txt $R OUT mover/target/release/traced
 python3 tests/trace/orders.py orders.txt rank0.ds41 $R /dev/null mover/target/release/mover
+bazel build //tests/stage_run                           # and where bazel can't run in this container, copy it here
+$R stage.txt mover/target/release/traced bazel-bin/tests/stage_run/stage_run RUNS SEED
 (cd mover && RUSTC_BOOTSTRAP=1 cargo test --lib)
 python3 tests/trace/launchable.py
 ```
@@ -142,6 +144,10 @@ compute isn't: `tests/ptx` compares that for each kernel.
 `failures.py` lets the first, the middle and the last call of each kind fail. After that the mover may only clean up,
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
 none.
+
+The last command compares the mover with `stage`, the engine's own idea of it. `bin/parts/stage.rs` gives random orders
+to both. Whatever `stage` takes, the mover has to take. Where only the mover takes an order, it has to be for a reason
+that is listed there, and in the comments of `stage`.
 
 ## The pipes
 
@@ -197,6 +203,7 @@ Orders and answers from 32 on came later than the others. These numbers are give
 | 33 to 39 | the ring's set-up |
 | 40 to 47 | images |
 | 48 to 55 | masks for grammars |
+| 56 to 63 | the drafter |
 
 `Experts` asks which experts the rows of the last `Run` got. The planner of branches for a single stream goes by that.
 The order has no words. It is only for rank 0, after a decode pass of up to 64 rows and before the next `Run`. At any
