@@ -289,6 +289,7 @@ def number_of(number):
     """The number of a pass. The mover counts each of the three pieces of `prefill_sliced`, which has 16 there."""
     number = int(number)
     return '~' if number == 16 else number + 2 * (number > 16)
+same.number_of = number_of
 
 @same.launch('rt_csa2_pool_2to1_kernel')
 def pool_with_carry(l):

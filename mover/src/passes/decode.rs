@@ -52,7 +52,9 @@ pub fn run(all: &mut Loaded, work: &Work) -> Result<Answer> {
             if end == LAYERS {
                 choose(on, weights, slots, pass, &mut layers.rows, &mut passes.head)?;
             }
-            on.side.join(on.stream)?;
+            // A graph always ends so, whatever `stream` has waited for already.
+            on.side.end_aux()?;
+            on.side.wait_for_aux(on.stream)?;
             on.ring.wait_for_reads(on.stream)
         })?;
     }
