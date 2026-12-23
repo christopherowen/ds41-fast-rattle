@@ -1,0 +1,81 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.label.crate.given as given
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.label.specs use same, zeros
+from Rattle.label.specs.Entry use are_inside, has_twice, is_in, read_sums, sums_words
+from Rattle.label.specs.Tables use bitmap_length, bits_from, bytes_from, read_slots, slots_words
+from native.List use drop, length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub parts-push_padded {𝓁} : given.parts-push_padded-given {𝓁, _}
+parts-push_padded = record {
+  loop-have = λ now.
+    now.words.old ++ zeros (now.count - now.have)
+      ≡ (now.args.words.old ++ now.part.now) ++ zeros (now.count - length now.part.now);
+  loop-have-measure = λ now. now.count - now.have;
+}
+
+abbrev pub parts-push_zeros {𝓁} : given.parts-push_zeros-given {𝓁, _}
+parts-push_zeros = record {
+  loop-left = λ now. now.bytes.old ++ zeros now.left ≡ now.args.bytes.old ++ zeros now.count;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub parts-is_same {𝓁} : given.parts-is_same-given {𝓁, _}
+parts-is_same = record {
+  loop-at = λ now.
+    (length now.one.now ≡ length now.other.now)
+      × (same (drop now.at now.one.now) (drop now.at now.other.now) ≡ same now.one.now now.other.now);
+  loop-at-measure = λ now. length now.one - now.at;
+}
+
+abbrev pub entry-sums_words {𝓁} : given.entry-sums_words-given {𝓁, _}
+entry-sums_words = record { loop-sum = λ now. now.words ++ sums_words now.sum-iterator ≡ sums_words now.sums.now; }
+
+abbrev pub entry-read_sums {𝓁} : given.entry-read_sums-given {𝓁, _}
+entry-read_sums = record {
+  loop-left = λ now. now.sums ++ read_sums now.left now.rest.now ≡ read_sums now.count now.words.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub entry-are_inside {𝓁} : given.entry-are_inside-given {𝓁, _}
+entry-are_inside = record {
+  loop-block = λ now. are_inside now.count now.block-iterator ≡ are_inside now.count now.blocks.now;
+}
+
+abbrev pub entry-has_twice {𝓁} : given.entry-has_twice-given {𝓁, _}
+entry-has_twice = record {
+  loop-rest = λ now. has_twice now.rest.now ≡ has_twice now.blocks.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub entry-is_in {𝓁} : given.entry-is_in-given {𝓁, _}
+entry-is_in = record { loop-one = λ now. is_in now.block now.one-iterator ≡ is_in now.block now.blocks.now; }
+
+abbrev pub tables-usage {𝓁} : given.tables-usage-given {𝓁, _}
+tables-usage = record { loop-place = λ now. now.words ++ slots_words now.place-iterator ≡ slots_words now.places.now; }
+
+abbrev pub tables-read_slots {𝓁} : given.tables-read_slots-given {𝓁, _}
+tables-read_slots = record {
+  loop-left = λ now. now.lives ++ read_slots now.left now.rest.now ≡ read_slots now.count now.words.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub tables-bitmap {𝓁} : given.tables-bitmap-given {𝓁, _}
+tables-bitmap = record {
+  loop-left = λ now.
+    (now.bytes ++ bytes_from now.left now.at now.full.now ≡ bytes_from
+        (bitmap_length (length now.full.now)) 0 now.full.now)
+      × (now.at + now.left ≡ bitmap_length (length now.full.now));
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub tables-read_bitmap {𝓁} : given.tables-read_bitmap-given {𝓁, _}
+tables-read_bitmap = record {
+  loop-left = λ now.
+    (now.full ++ bits_from now.left now.at now.bytes.now ≡ bits_from now.count 0 now.bytes.now)
+      × (now.at + now.left ≡ now.count);
+  loop-left-measure = λ now. now.left;
+}

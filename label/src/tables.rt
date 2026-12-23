@@ -1,0 +1,244 @@
+//! The superblock, when each record was used last, for how long they are kept, and which blocks may hold data.
+
+ghost { from Prim.Native.Nat use bit_xor };
+ghost { from Rattle.label.specs use padded, time_words };
+ghost {
+    from Rattle.label.specs.Tables use
+        AreTimes, bit, bitmap_length, bits_from, byte_at, bytes_from, is_sealed, is_set, lives_of, read_slot,
+        read_slots, slots_words, super_bytes, unit, verdict
+};
+ghost { from Rattle.label.types use tables-Verdict as Verdict };
+ghost { from Rattle.shelf.types use Place };
+ghost { from Rattle.wire.specs use bytes };
+ghost { from native.List use get_or, length };
+
+use crate::entry::VERSION;
+use crate::parts::{is_same, push_padded, push_time, push_zeros, MIX};
+use crate::places::bitmap_length;
+use digest::sha256;
+use shelf::{Live, Place};
+use std::vec::Vec;
+use wire::words::{after, from_bytes, push_wide, to_bytes, wide};
+
+/// "DS41NKVS" as two words.
+const MAGIC: [u32; 2] = [825_512_772, 1_398_164_302];
+
+/// Whether what an earlier engine left in the file may be used.
+#[derive(Clone, Copy)]
+pub enum Verdict {
+    Same,
+    /// "file size changed".
+    OtherSize,
+    /// "bad superblock".
+    Broken,
+    /// "other format".
+    OtherFormat,
+    /// "engine, weights or settings changed".
+    OtherEngine,
+}
+
+/// The first 4096 bytes of a file of `size` bytes. `identity` is a hash of all that its data depends on.
+#[total]
+pub fn superblock(size: u64, identity: &[u8; 32]) -> Vec<u8>
+    ensures { result ≡ super_bytes size identity.now }
+    ensures long { length result ≡ 4096 }
+{
+    let mut words = Vec::new();
+    words.extend_from_copies(&MAGIC);
+    words.push(VERSION);
+    words.push(32_768);
+    push_wide(&mut words, size);
+    words.push(512);
+    words.push(1_048_576);
+    let mut bytes = to_bytes(&words);
+    bytes.extend_from_copies(identity);
+    push_zeros(&mut bytes, 4000);
+    let hash = sha256(&bytes);
+    bytes.extend_from_copies(&hash);
+    bytes
+}
+
+/// `check_super`, for a file that has `found` bytes and should have `size`, and begins with `bytes`.
+#[total]
+pub fn check(bytes: &[u8], found: u64, size: u64, identity: &[u8; 32]) -> Verdict
+    ensures { result ≡ verdict bytes.now found size identity.now }
+    ensures same { result ≡ Verdict.Same → (found ≡ size) × (bytes.now ≡ super_bytes size identity.now) }
+    ensures again { found ≡ size → bytes.now ≡ super_bytes size identity.now → result ≡ Verdict.Same }
+{
+    if found != size {
+        return Verdict::OtherSize;
+    }
+    let expected = superblock(size, identity);
+    if is_same(bytes, &expected) {
+        Verdict::Same
+    } else if bytes.len() != 4096 || !is_sealed(bytes) {
+        Verdict::Broken
+    } else if !is_same(bytes.split_at(32).0, expected.as_slice().split_at(32).0) {
+        Verdict::OtherFormat
+    } else {
+        Verdict::OtherEngine
+    }
+}
+
+/// Whether it begins as a superblock does and ends with the hash of the rest.
+#[total]
+fn is_sealed(bytes: &[u8]) -> bool
+    requires { length bytes.now ≡ 4096 }
+    ensures { result ≡ is_sealed bytes.now }
+{
+    let (body, hash) = bytes.split_at(4064);
+    is_same(body.split_at(8).0, &to_bytes(&MAGIC)) && is_same(&sha256(body), hash)
+}
+
+/// The table of when each record was used last: 32 bytes for each entry.
+#[total]
+pub fn usage(places: &[Place]) -> Vec<u8>
+    ensures { result ≡ bytes (slots_words places.now) }
+    ensures long { length result ≡ 32 * length places.now }
+{
+    let mut words = Vec::new();
+    for place in places {
+        match place {
+            Place::Stored(kept) => push_time(&mut words, kept.what.meta.uid, kept.last),
+            _ => push_padded(&mut words, &[], 8),
+        }
+    }
+    to_bytes(&words)
+}
+
+/// What the table says, for each entry. The number 0 is no record's, and stands for a slot that says nothing.
+#[total]
+pub fn read_usage(table: &[u8]) -> Vec<Live>
+    ensures again {
+        (places : List Place) → length places ≡ 512 → AreTimes places → table.now ≡ bytes (slots_words places)
+            → result ≡ lives_of places
+    }
+    ensures long { length result ≡ 512 }
+{
+    let words = match from_bytes(table) {
+        Some(words) => words,
+        None => Vec::new(),
+    };
+    read_slots(&words, 512)
+}
+
+#[total]
+fn read_slots(words: &[u32], count: u32) -> Vec<Live>
+    ensures { result ≡ read_slots count words.now }
+{
+    let mut lives = Vec::new();
+    let (mut rest, mut left) = (words, count);
+    while 0 < left {
+        lives.push(read_slot(rest));
+        rest = after(rest, 8);
+        left -= 1;
+    }
+    lives
+}
+
+/// A time before 1970 can't be right either.
+#[total]
+fn read_slot(words: &[u32]) -> Live
+    ensures { result ≡ read_slot words.now }
+{
+    let (uid, last) = (wide(words, 0), wide(words, 2));
+    if wide(words, 4) == uid ^ last ^ MIX && last < 9_223_372_036_854_775_808 {
+        Live { uid, last }
+    } else {
+        Live { uid: 0, last: 0 }
+    }
+}
+
+/// `write_ttl`: how many seconds a record is kept after its last use, for `nvme_kv_ctl.py`.
+#[total]
+pub fn ttl(seconds: u64) -> Vec<u8>
+    ensures { result ≡ bytes (padded 1024 (time_words 1 seconds)) }
+    ensures long { length result ≡ 4096 }
+{
+    let mut slot = Vec::new();
+    push_time(&mut slot, 1, seconds);
+    let mut words = Vec::new();
+    push_padded(&mut words, &slot, 1024);
+    to_bytes(&words)
+}
+
+/// Bit `block % 8` of byte `block / 8` says whether the block may hold data.
+#[total]
+pub fn bitmap(full: &[bool]) -> Vec<u8>
+    requires { length full.now < 2 ^ 32 }
+    ensures { result ≡ bytes_from (bitmap_length (length full.now)) 0 full.now }
+    ensures long { length result ≡ bitmap_length (length full.now) }
+    ensures each { (block : ℕ) → block < length full.now → is_set block result ≡ get_or full.now block false }
+{
+    let mut bytes = Vec::new();
+    let mut left = bitmap_length(full.len() as u32);
+    let mut at = 0;
+    while 0 < left {
+        bytes.push(byte_at(full, at));
+        at += 1;
+        left -= 1;
+    }
+    bytes
+}
+
+#[total]
+fn byte_at(full: &[bool], at: usize) -> u8
+    requires { at < 1048576 * 1024 }
+    ensures { result ≡ byte_at at full.now }
+{
+    let from = 8 * at;
+    (bit(full, from) + 2 * bit(full, from + 1) + 4 * bit(full, from + 2) + 8 * bit(full, from + 3))
+        + 16 * (bit(full, from + 4) + 2 * bit(full, from + 5) + 4 * bit(full, from + 6) + 8 * bit(full, from + 7))
+}
+
+#[total]
+fn bit(full: &[bool], at: usize) -> u8
+    ensures { result ≡ bit at full.now }
+    ensures small { result ≤ 1 }
+{
+    if at < full.len() && full[at] { 1 } else { 0 }
+}
+
+/// Which of `count` blocks may hold data. What isn't there counts as set.
+#[total]
+pub fn read_bitmap(bytes: &[u8], count: u32) -> Vec<bool>
+    ensures { result ≡ bits_from count 0 bytes.now }
+    ensures long { length result ≡ count }
+    ensures again {
+        (full : List Bool) → length full ≡ count → bytes.now ≡ bytes_from (bitmap_length count) 0 full → result ≡ full
+    }
+{
+    let mut full = Vec::new();
+    let (mut at, mut left) = (0, count);
+    while 0 < left {
+        full.push(is_set(bytes, at));
+        at += 1;
+        left -= 1;
+    }
+    full
+}
+
+#[total]
+fn is_set(bytes: &[u8], block: usize) -> bool
+    ensures { result ≡ is_set block bytes.now }
+{
+    let at = block / 8;
+    at >= bytes.len() || bytes[at] / unit(block % 8) % 2 == 1
+}
+
+#[total]
+fn unit(bit: usize) -> u8
+    ensures { result ≡ unit bit }
+    ensures some { 0 < result }
+{
+    match bit {
+        0 => 1,
+        1 => 2,
+        2 => 4,
+        3 => 8,
+        4 => 16,
+        5 => 32,
+        6 => 64,
+        _ => 128,
+    }
+}

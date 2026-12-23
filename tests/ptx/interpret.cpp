@@ -288,7 +288,17 @@ struct Module {
     string find(const string& want) const {
         // By name, by `name<args>`, or by the whole mangled name.
         vector<string> hits; string plain, args; size_t lt = want.find('<'); plain = want.substr(0, lt); if (lt != string::npos) args = want.substr(lt);
-        auto squeeze = [](string s) { std::erase_if(s, [](char c) { return c == ' '; }); return s; };
+        // Without spaces, the `u` of a number and the type of an enum's value: `<224u, (Layout)2>` is also `<224, 2>`.
+        auto squeeze = [](const string& s) {
+            string to;
+            for (size_t i = 0; i < s.size(); ++i) {
+                char before = to.empty() ? 0 : to.back(), after = i + 1 < s.size() ? s[i + 1] : 0;
+                if (s[i] == ' ' || s[i] == 'u' && isdigit(before) && (after == ',' || after == '>')) continue;
+                if (s[i] == '(' && (before == ',' || before == '<')) { i = std::min(s.find(')', i), s.size()); continue; }
+                to += s[i];
+            }
+            return to;
+        };
         for (size_t i = 0; i < names.size(); ++i) {
             if (names[i] == want) return want;
             string_view p = pretty[i]; size_t at = 0; bool hit = false;
@@ -679,7 +689,8 @@ struct Warp {
     struct Red { int slot, op; }; vector<std::pair<const Ins*, u32>> reds;
 };
 struct Block { vector<Warp> warps; vector<u8> shared; vector<u64> wrote, read; u32 phase = 1; int index = 0; std::map<u64, vector<Copy>> bulk; bool made = false; u32 cta[3]; };
-struct Tmap { u64 magic, base; u32 rank, elem, dims[3], box[3]; u64 stride[2]; };
+// `swizzle` has the bytes in which a row's parts of 16 bytes change places, or 0.
+struct Tmap { u64 magic, base; u32 rank, elem, dims[3], box[3]; u64 stride[2]; u32 swizzle, unused; };
 
 // What the sums of two kernels come to that have the same factors and the same third number. The first runs, with `mode` 1, note
 // those of the sums that ptxas may fuse, where it matters. The next, with 2, note what every sum of a product and a number makes
@@ -1058,7 +1069,11 @@ void Run::act(Block& b, Warp& w, Ins& i, u32 m) {
         case O_CPTENSOR: { const u64 *a = &w.r[size_t(i.extra[0]) * 32], *c = &w.r[size_t(i.extra[1]) * 32], *e = &w.r[size_t(i.extra[2]) * 32];
             LANES(Tmap tm; for (u64 q = 0; q < sizeof tm; q += 8) memcpy(reinterpret_cast<u8*>(&tm) + q, mem(i, b, w, l, GENERIC, c[l] + q, 8, false), 8); if (tm.magic != 0x74656e736f72ull) bad(i, b, w, l, "not a tensor map");
                   if (tm.rank != 2) bad(i, b, w, l, "rank"); i64 x0 = i32(S(0)[l]), y0 = i32(S(1)[l]); u64 row = u64(tm.box[0]) * tm.elem; u64 to = a[l] + u64(i.off);
-                  for (u32 y = 0; y < tm.box[1]; ++y) for (u32 x = 0; x < tm.box[0]; ++x) { u64 q = to + y * row + u64(x) * tm.elem; i64 gx = x0 + x, gy = y0 + y; bool in = gx >= 0 && gy >= 0 && gx < tm.dims[0] && gy < tm.dims[1]; late(i, b, w, l, u32(e[l] + u64(i.dw)), q, tm.base + u64(gy) * tm.stride[0] + u64(gx) * tm.elem, tm.elem, in); }); return; }
+                  u64 turn = tm.swizzle > 16 ? tm.swizzle / 16 - 1 : 0; if (to % 128 || turn && (to % (8 * tm.swizzle) || row > tm.swizzle)) bad(i, b, w, l, "a tensor copy to an address or of a width that its map doesn't allow");
+                  for (u32 y = 0; y < tm.box[1]; ++y) for (u64 x = 0, k; x < row; x += k) {
+                      i64 gx = x0 + i64(x / tm.elem), gy = y0 + y; auto inside = [&](i64 at) { return at >= 0 && gy >= 0 && at < tm.dims[0] && gy < tm.dims[1]; };
+                      k = x % 16 == 0 && x + 16 <= row && inside(gx) && inside(gx + 16 / tm.elem - 1) ? 16 : tm.elem; u64 q = y * row + x; q ^= (q >> 7 & turn) << 4;
+                      late(i, b, w, l, u32(e[l] + u64(i.dw)), to + q, tm.base + u64(gy) * tm.stride[0] + u64(gx) * tm.elem, k, inside(gx)); }); return; }
         case O_MBAR: { const u64* a = &w.r[size_t(i.extra[0]) * 32];
             LANES(u64 at = a[l] + u64(i.off); if (i.sub == 0) { u64 k = S(0)[l] & 0x3FF; u64 v = k | k << 12 | 1ull << 53; memcpy(mem(i, b, w, l, SHARED, at, 8, true), &v, 8); } else if (i.sub == 1) arrive(i, b, w, l, at, 1, 0); else if (i.sub == 2) arrive(i, b, w, l, at, 1, i64(u32(S(0)[l]))); else if (i.sub == 3) arrive(i, b, w, l, at, 0, i64(u32(S(0)[l])));
                   else { land(i, b, w, u32(at)); u64 v; memcpy(&v, mem(i, b, w, l, SHARED, at, 8, false), 8); D(0)[l] = (v >> 63) != (S(0)[l] & 1); }); return; }
