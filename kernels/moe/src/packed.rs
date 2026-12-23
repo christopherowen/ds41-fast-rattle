@@ -538,7 +538,9 @@ macro_rules! few {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(32, 16)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (32, 1, 1))]
+            #[launch_contract(
+                domain = 2, coordinates = u32, block = (32, 1, 1), dynamic_shared_range = (1024, 6432),
+            )]
             pub fn $name(
                 x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
                 frequent: u32, k: u32, kind: u32, paired: bool, mut y: DisjointSlice<u32, Grid>, bf16: bool, m: u32,
@@ -901,7 +903,9 @@ macro_rules! many {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $blocks)]
-            #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1))]
+            #[launch_contract(
+                domain = 2, coordinates = u32, block = ($threads, 1, 1), dynamic_shared_range = (1024, 25728),
+            )]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
                 frequent: u32, k: u32, kind: u32, paired: bool, mut y: DisjointSlice<u32, Grid>, bf16: bool, m: u32,
@@ -1049,7 +1053,9 @@ macro_rules! together {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, 2)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1))]
+            #[launch_contract(
+                domain = 2, coordinates = u32, block = (128, 1, 1), dynamic_shared_range = (1536, 30720),
+            )]
             pub fn $name(
                 x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
                 frequent: u32, k: u32, kind: u32, paired: bool, mut y: DisjointSlice<u32, Grid>, bf16: bool, m: u32,
@@ -1172,7 +1178,9 @@ macro_rules! few_codes {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(32, $blocks)]
-            #[launch_contract(domain = 2, coordinates = u32, block = (32, 1, 1))]
+            #[launch_contract(
+                domain = 2, coordinates = u32, block = (32, 1, 1), dynamic_shared_range = (2592, 6432),
+            )]
             pub fn $name(
                 x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], bases: &[u8], scales: &[u8],
                 frequent: u32, k: u32, mut scratch: DisjointSlice<u32, Grid>, arrived: &[DeviceAtomicU32],
@@ -1278,7 +1286,9 @@ macro_rules! apart {
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(64, 8)]
-            #[launch_contract(domain = 1, coordinates = u32, block = (64, 1, 1))]
+            #[launch_contract(
+                domain = 1, coordinates = u32, block = (64, 1, 1), dynamic_shared_range = (64, 12864),
+            )]
             pub fn $name(
                 x: &[u32], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], scales: &[u8], frequent: u32,
                 all: u32, mut y: DisjointSlice<u32>, m: u32, room: u32, groups: u32,
@@ -1498,7 +1508,9 @@ macro_rules! beside_scores {
             $(#[$attribute])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(128, $blocks)]
-            #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1))]
+            #[launch_contract(
+                domain = 1, coordinates = u32, block = (128, 1, 1), dynamic_shared_range = (4224, 10368),
+            )]
             pub fn $name(
                 x: &[u128], x_scale: &[u8], panels: &[u32], extra: &[u32], starts: &[u32], scales: &[u8], frequent: u32,
                 k: u32, mut y: DisjointSlice<u32>, positions: &[i32], frequencies: &[f32], plain: &[u128],
