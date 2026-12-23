@@ -1,9 +1,9 @@
 # FILE KERNEL STATE, where STATE is: ported RUST_KERNEL | off SWITCH (launched only with it) | never (nothing launches it) | todo
 include/ds41_cert_head_tc_cuda.cuh p17c_cert_build_decoupled_hi4_from_bf16_kernel todo 49 lines
 include/ds41_cert_head_tc_cuda.cuh p17c_cert_build_decoupled_hi4_from_int8_kernel todo 39 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_filter_f32_m16_kernel todo 37 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_filter_f32_m96_kernel todo 45 lines
-include/ds41_cert_head_tc_cuda.cuh p17c_cert_filter_f32_wide_kernel todo 35 lines
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_filter_f32_m16_kernel ported keep_tokens_16::keep_tokens_16 (<false>), keep_tokens_16_chained::keep_tokens_16_chained (<true>)
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_filter_f32_m96_kernel ported keep_tokens_96::keep_tokens_96
+include/ds41_cert_head_tc_cuda.cuh p17c_cert_filter_f32_wide_kernel ported keep_tokens_64::keep_tokens_64
 include/ds41_cert_head_tc_cuda.cuh p17c_cert_flat_i8_refine_m16_kernel todo 109 lines
 include/ds41_cert_head_tc_cuda.cuh p17c_cert_int8_bounds_from_yhat_kernel todo 71 lines
 include/ds41_cert_head_tc_cuda.cuh p17c_cert_int8_m16_fused_pass1_kernel todo 229 lines
@@ -34,16 +34,16 @@ src/runtime/16_lm_head.cuh rt_cert_int8_bounds_from_yhat_kernel todo 125 lines
 src/runtime/16_lm_head.cuh rt_cert_int8_build_kernel todo 78 lines
 src/runtime/16_lm_head.cuh rt_cert_int8_filter_kernel todo 33 lines
 src/runtime/16_lm_head.cuh rt_cert_int8_pass1_kernel todo 120 lines
-src/runtime/16_lm_head.cuh rt_cert_int8_rescore_final_kernel todo 43 lines
+src/runtime/16_lm_head.cuh rt_cert_int8_rescore_final_kernel ported best_of_parts::best_of_parts (<false>), best_of_parts_chained::best_of_parts_chained (<true>)
 src/runtime/16_lm_head.cuh rt_cert_int8_rescore_part_kernel todo 89 lines
 src/runtime/16_lm_head.cuh rt_cert_int8_rescore_part_m96_kernel todo 107 lines
 src/runtime/16_lm_head.cuh rt_cert_int8_rescore_part_wide_kernel todo 104 lines
 src/runtime/16_lm_head.cuh rt_cert_int8_seed_rescore_kernel todo 27 lines
-src/runtime/16_lm_head.cuh rt_cert_int8_xnorm_init_kernel todo 33 lines
+src/runtime/16_lm_head.cuh rt_cert_int8_xnorm_init_kernel ported start_rows::start_rows (<false>), start_rows_chained::start_rows_chained (<true>)
 src/runtime/16_lm_head.cuh rt_dspark_publish_step_toks_host_kernel ported taps::publish_tokens
 src/runtime/16b_lm_head_g16.cuh g16_build_kernel todo 31 lines
 src/runtime/16b_lm_head_g16.cuh g16_exact_kernel todo launched by default through launch_pdl_kernel
-src/runtime/16b_lm_head_g16.cuh g16_filter_wide_kernel todo launched by default through launch_pdl_kernel
+src/runtime/16b_lm_head_g16.cuh g16_filter_wide_kernel ported keep_tokens_64_chained::keep_tokens_64_chained
 src/runtime/16b_lm_head_g16.cuh g16_final_kernel todo launched by default through launch_pdl_kernel
 src/runtime/16b_lm_head_g16.cuh g16_merge_kernel todo launched by default through launch_pdl_kernel
 src/runtime/16b_lm_head_g16.cuh g16_seed_kernel todo launched by default through launch_pdl_kernel
