@@ -1,0 +1,123 @@
+-- When a rank has done all orders that it took, it has the slabs that these say, whether it had memory each time or not.
+
+from Prim.Native.Nat use ℕ
+from Rattle.crew.crate.proofs.History use answer_step, ended, first_step, forget_step, later_step, mine, then
+from Rattle.crew.specs.Follower use answers_in, gives, says, takes_in, wrong
+from Rattle.crew.specs.History use
+    AreNew, IsNew, Met, all_done, changes, does, has_after, history, if_done, is_among, meets, took
+from Rattle.crew.specs.Root use is_load
+from Rattle.crew.types use
+    follower-Follower as Follower, follower-Phase as Phase, follower-Step as Step, reply-Did as Did
+from Rattle.orders.types use Answer, Order
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Memory : Type 0
+Memory = ℕ → Bool
+
+-- To give the slabs back is as if there had been no `Map`.
+one_slab : (named has : Bool) → (named ≡ true → has ≡ false) → (not named && (named || has)) ≡ has
+one_slab true _ is_new = sym (is_new refl)
+one_slab false _ _ = refl
+
+undone : (slabs : List ℕ) (has : Memory) → IsNew (Order.Map slabs) has
+    → does (Order.Unmap slabs) (does (Order.Map slabs) has) ≡ has
+undone slabs has are_new = fun_ext (λ slab. one_slab (is_among slab slabs) (has slab) (are_new slab))
+
+stays_ended : (me : Follower) (events : List Met) → (history me Phase.Ended events).2 ≡ Phase.Ended
+stays_ended _ [] = refl
+stays_ended me (Met.Comes _ _ ∷ later) = stays_ended me later
+stays_ended me (Met.Nonsense ∷ later) = stays_ended me later
+stays_ended me (Met.Answers _ ∷ later) = stays_ended me later
+
+-- The order that it has taken but not done.
+abbrev in_hand : Phase → List Order
+in_hand (Phase.Busy order) = [ order ]
+in_hand (Phase.Refused slabs) = [ Order.Map slabs ]
+in_hand _ = []
+
+-- Once it is idle, it has what `orders` say.
+abbrev Has : (orders : List Order) (has : Memory) (after : Memory) (phase : Phase) → Type 0
+Has orders has after phase = phase ≡ Phase.Idle → AreNew orders has → after ≡ all_done orders has
+
+abbrev Right : Follower → Phase → List Met → Memory → Type 0
+Right me phase events has =
+    Has (in_hand phase ++ (history me phase events).0) has (has_after me phase events has) (history me phase events).2
+
+never : {goal : Type 0} (me : Follower) (events : List Met) → (history me Phase.Ended events).2 ≡ Phase.Idle → goal
+never me events idle = absurd (grind only (sym (stays_ended me events) ∙ idle))
+
+-- `Load` changes no slab, whatever its number and pack.
+load_alike : (me : Follower) (order : Order) (orders : List Order) (has after : Memory) → is_load order ≡ true
+    → (AreNew (mine me order ∷ orders) has → after ≡ all_done (mine me order ∷ orders) has)
+    → AreNew (order ∷ orders) has → after ≡ all_done (order ∷ orders) has
+load_alike _ (Order.Load _ _ _ _ _ _) _ _ _ _ right = right
+load_alike _ order _ _ _ is_first _ = absurd (grind only is_first)
+
+given_back : (slabs again : List ℕ) (order : Order) (has : Memory) → order ≡ Order.Unmap again → again ≡ slabs
+    → IsNew (Order.Map slabs) has → does order (does (Order.Map slabs) has) ≡ has
+given_back slabs again order has is_unmap same are_new =
+    ap (λ (order : Order). does order (does (Order.Map slabs) has)) (is_unmap ∙ ap Order.Unmap same) ∙ undone slabs has are_new
+
+pub same_slabs_after : (me : Follower) (phase : Phase) (events : List Met) (has : Memory) → Right me phase events has
+same_slabs_after _ Phase.New [] _ = λ _ _. refl
+same_slabs_after _ Phase.Idle [] _ = λ _ _. refl
+same_slabs_after _ (Phase.Busy _) [] _ = λ idle. absurd (grind only idle)
+same_slabs_after _ (Phase.Refused _) [] _ = λ idle. absurd (grind only idle)
+same_slabs_after me Phase.Ended events _ = λ idle. never me events idle
+same_slabs_after me Phase.New (Met.Nonsense ∷ later) _ = λ idle. never me later idle
+same_slabs_after me Phase.Idle (Met.Nonsense ∷ later) _ = λ idle. never me later idle
+same_slabs_after me (Phase.Busy _) (Met.Nonsense ∷ later) _ = λ idle. never me later idle
+same_slabs_after me (Phase.Refused _) (Met.Nonsense ∷ later) _ = λ idle. never me later idle
+same_slabs_after me Phase.New (Met.Answers _ ∷ later) _ = λ idle. never me later idle
+same_slabs_after me Phase.Idle (Met.Answers _ ∷ later) _ = λ idle. never me later idle
+same_slabs_after me (Phase.Refused _) (Met.Answers _ ∷ later) _ = λ idle. never me later idle
+same_slabs_after me (Phase.Busy _) (Met.Comes _ _ ∷ later) _ = λ idle. never me later idle
+same_slabs_after me (Phase.Busy order) (Met.Answers answer ∷ later) has =
+    let goal = λ (outcome : Did × Phase).
+      Has (order ∷ (history me outcome.1 later).0) has (has_after me outcome.1 later (if_done outcome.0 order has))
+        (history me outcome.1 later).2 in
+    elim (answer_step order answer) [
+      | inl is ↦ λ idle. never me later (sym (ap (λ (phase : Phase). (history me phase later).2) is) ∙ idle)
+      | inr (inl is) ↦ subst goal (sym is) (λ idle are_new. same_slabs_after me Phase.Idle later (does order has) idle are_new.1)
+      | inr (inr (slabs, is_map, is)) ↦ subst goal (sym is)
+          (subst (λ (order : Order). Has (order ∷ (history me (Phase.Refused slabs) later).0) has
+              (has_after me (Phase.Refused slabs) later has) (history me (Phase.Refused slabs) later).2)
+            (sym is_map) (same_slabs_after me (Phase.Refused slabs) later has))
+    ]
+same_slabs_after me Phase.New (Met.Comes order _ ∷ later) has =
+    let goal = λ (outcome : Step × Phase). let step = took order outcome in
+      Has (step.0 ++ (history me step.2 later).0) has (has_after me step.2 later has) (history me step.2 later).2 in
+    elim (first_step me order) [
+      | inl is ↦ subst goal (sym is) (λ idle. never me later idle)
+      | inr (is_first, is) ↦ subst goal (sym is) (λ idle.
+          load_alike me order (history me (Phase.Busy (mine me order)) later).0 has
+            (has_after me (Phase.Busy (mine me order)) later has) is_first
+            (same_slabs_after me (Phase.Busy (mine me order)) later has idle))
+    ]
+same_slabs_after me Phase.Idle (Met.Comes order available ∷ later) has =
+    let goal = λ (outcome : Step × Phase). let step = took order outcome in
+      Has (step.0 ++ (history me step.2 later).0) has (has_after me step.2 later has) (history me step.2 later).2 in
+    elim (later_step me order available) [
+      | inl is ↦ subst goal (sym is) (λ idle. never me later idle)
+      | inr (inl (is, _)) ↦ subst goal (sym is) (same_slabs_after me (Phase.Busy order) later has)
+      | inr (inr (slabs, is_map, is)) ↦ subst goal (sym is)
+          (subst (λ (order : Order). Has (order ∷ (history me (Phase.Refused slabs) later).0) has
+              (has_after me (Phase.Refused slabs) later has) (history me (Phase.Refused slabs) later).2)
+            (sym is_map) (same_slabs_after me (Phase.Refused slabs) later has))
+    ]
+same_slabs_after me (Phase.Refused slabs) (Met.Comes order available ∷ later) has =
+    let goal = λ (outcome : Step × Phase). let step = took order outcome in
+      Has (Order.Map slabs ∷ (step.0 ++ (history me step.2 later).0)) has (has_after me step.2 later has)
+        (history me step.2 later).2 in
+    elim (forget_step slabs order available) [
+      | inl is ↦ subst goal (sym is) (λ idle. never me later idle)
+      | inr (again, is_unmap, same, is) ↦ subst goal (sym is) (λ idle are_new.
+          let back = given_back slabs again order has is_unmap same are_new.0 in
+          let rest = (history me Phase.Idle later).0 in
+          same_slabs_after me Phase.Idle later has idle (subst (AreNew rest) back are_new.1.1)
+            ∙ ap (all_done rest) (sym back))
+    ]

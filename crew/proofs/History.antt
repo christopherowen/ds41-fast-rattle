@@ -107,7 +107,7 @@ so_far {own = own} leaves (order ∷ next ∷ orders) more same (Deals.lacked sl
 -- ## What a rank other than 0 does
 
 -- One step more, and then the rest.
-abbrev then : Follower → List Met → List Order × List (List ℕ) × Phase → List Order × List (List ℕ) × Phase
+abbrev pub then : Follower → List Met → List Order × List (List ℕ) × Phase → List Order × List (List ℕ) × Phase
 then me later step = let rest = history me step.2 later in (step.0 ++ rest.0, step.1 ++ rest.1, rest.2)
 
 fits_or_not : (fits : Bool) (outcome : Step × Phase)
@@ -119,14 +119,14 @@ never_first : (me : Follower) (order : Order) → is_load order ≡ false → fi
 never_first me (Order.Load _ _ _ _ _ _) is_load = absurd (grind only is_load)
 never_first me order _ = grind
 
-first_step : (me : Follower) (order : Order)
+pub first_step : (me : Follower) (order : Order)
     → (first_in me order ≡ wrong)
       ⊎ ((is_load order ≡ true) × (first_in me order ≡ gives (own_order me.rank me.pack order)))
 first_step me (Order.Load _ rows pages slab checks _) =
     fits_or_not (message_fits (Order.Load me.rank rows pages slab checks me.pack)) _
 first_step me order = inl (never_first me order grind)
 
-later_step : (me : Follower) (order : Order) (available : Option ℕ)
+pub later_step : (me : Follower) (order : Order) (available : Option ℕ)
     → (goes_on_in me order available ≡ wrong)
       ⊎ ((goes_on_in me order available ≡ gives order) × (own_order me.rank me.pack order ≡ order))
       ⊎ ((slabs : List ℕ) × (order ≡ Order.Map slabs)
@@ -148,22 +148,22 @@ same_or_not slabs again available true are =
     inr (again, refl, whole slabs again are, ap (λ are. cond are (says Did.Done available, Phase.Idle) wrong) are)
 same_or_not slabs again available false are = inl (ap (λ are. cond are (says Did.Done available, Phase.Idle) wrong) are)
 
-forget_step : (slabs : List ℕ) (order : Order) (available : Option ℕ)
+pub forget_step : (slabs : List ℕ) (order : Order) (available : Option ℕ)
     → (forgets_in slabs order available ≡ wrong)
       ⊎ ((again : List ℕ) × (order ≡ Order.Unmap again) × (again ≡ slabs)
         × (forgets_in slabs order available ≡ (says Did.Done available, Phase.Idle)))
 forget_step slabs (Order.Unmap again) available = same_or_not slabs again available (same_slabs slabs again) refl
 forget_step slabs order available = inl grind
 
-answer_step : (order : Order) (answer : Answer)
+pub answer_step : (order : Order) (answer : Answer)
     → ((answers_in (Phase.Busy order) answer).1 ≡ Phase.Ended)
-      ⊎ ((answers_in (Phase.Busy order) answer).1 ≡ Phase.Idle)
-      ⊎ ((slabs : List ℕ) × (order ≡ Order.Map slabs) × ((answers_in (Phase.Busy order) answer).1 ≡ Phase.Refused slabs))
+      ⊎ (answers_in (Phase.Busy order) answer ≡ (Did.Done, Phase.Idle))
+      ⊎ ((slabs : List ℕ) × (order ≡ Order.Map slabs) × (answers_in (Phase.Busy order) answer ≡ (Did.Full, Phase.Refused slabs)))
 answer_step (Order.Map slabs) answer = grind
 answer_step order answer = grind
 
 -- Once it has ended, it takes nothing.
-ended : (me : Follower) (events : List Met)
+pub ended : (me : Follower) (events : List Met)
     → ((history me Phase.Ended events).0 ≡ []) × ((history me Phase.Ended events).1 ≡ [])
 ended _ [] = (refl, refl)
 ended me (Met.Comes _ _ ∷ later) = ended me later
@@ -182,7 +182,7 @@ Later own (Phase.Busy order) orders given =
     Deals own orders given ⊎ ((slabs : List ℕ) × (order ≡ Order.Map slabs) × After own slabs orders given)
 Later own _ orders given = Deals own orders given
 
-abbrev mine : Follower → Order → Order
+abbrev pub mine : Follower → Order → Order
 mine me = own_order me.rank me.pack
 
 abbrev Goes : Follower → Phase → List Order × List (List ℕ) × Phase → Type 0
@@ -239,8 +239,9 @@ follows me (Phase.Busy order) (Met.Answers answer ∷ later) =
     let goal = λ (next : Phase). Goes me (Phase.Busy order) (then me later ([], [], next)) in
     elim (answer_step order answer) [
       | inl is ↦ subst goal (sym is) (inl (follows me Phase.Ended later))
-      | inr (inl is) ↦ subst goal (sym is) (inl (follows me Phase.Idle later))
-      | inr (inr (slabs, is_map, is)) ↦ subst goal (sym is) (inr (slabs, is_map, follows me (Phase.Refused slabs) later))
+      | inr (inl is) ↦ subst goal (sym (ap (λ (it : Did × Phase). it.1) is)) (inl (follows me Phase.Idle later))
+      | inr (inr (slabs, is_map, is)) ↦ subst goal (sym (ap (λ (it : Did × Phase). it.1) is))
+          (inr (slabs, is_map, follows me (Phase.Refused slabs) later))
     ]
 follows me (Phase.Busy _) (Met.Comes _ _ ∷ later) = inl (follows me Phase.Ended later)
 follows me Phase.New (Met.Comes order _ ∷ later) =

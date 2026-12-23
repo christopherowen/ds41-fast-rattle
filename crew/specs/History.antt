@@ -166,11 +166,13 @@ has_after _ _ [] has = has
 has_after me phase (met ∷ later) has = has_after me (meets me phase met).2 later (changes phase met has)
 
 -- No `Map` names a slab that has memory. Rank 0 sees to that.
+abbrev pub IsNew : Order → (has : ℕ → Bool) → Type 0
+IsNew (Order.Map slabs) has = (slab : ℕ) → is_among slab slabs ≡ true → has slab ≡ false
+IsNew _ _ = ⊤
+
 abbrev pub AreNew : List Order → (has : ℕ → Bool) → Type 0
 AreNew [] _ = ⊤
-AreNew (Order.Map slabs ∷ orders) has =
-    ((slab : ℕ) → is_among slab slabs ≡ true → has slab ≡ false) × AreNew orders (does (Order.Map slabs) has)
-AreNew (order ∷ orders) has = AreNew orders (does order has)
+AreNew (order ∷ orders) has = IsNew order has × AreNew orders (does order has)
 
 -- ## One order at a time
 
