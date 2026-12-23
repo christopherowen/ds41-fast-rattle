@@ -311,6 +311,7 @@ def one(seed, port):
             return broken(answer, [[12, victim], None, [3], [13]])
         if killed:
             cluster.engines[victim].wait(SOON)
+            for rank in range(4): given[rank].append(listed(RESET, [1]))
             return broken(cluster.ask([1, 700, *listed(RESET, [1])]), [[12, victim], None, [3], [13]])
         for rank in range(4): given[rank].append([STOP, 0])
         answer = cluster.ask([1, 700, STOP, 0])
