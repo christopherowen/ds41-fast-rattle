@@ -1,0 +1,299 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.digest.crate.needs {𝓁} as goal
+from Rattle.digest.specs use
+    Holds, big0, blocks, bytes_of, choose, compress, eight_bytes, hash, keys, majority, mod32, next_word, padding, rest_of,
+    schedule, sha256, small0, small1, start, turn, turns, with_more, words
+from Rattle.digest.types use Sha256, State
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, is_nil, written_next
+from Rattle.core.specs.Numbers.Bits use big_endian
+from RattleGenerated.Prelude use Some
+from native.List use
+    drop, drop-append_of_le, drop-drop, drop_left, get_elem?, get_elem?-eq-get_or, get_or, get_or-take, length, length-append, length-drop,
+    length-replicate, length-set, length-take, replicate, set, take, take-append-drop, take-append_of_le, take_left, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## A block
+
+word-at : (block : List ℕ) (at : ℕ) {a b c d : ℕ}
+    → get_elem? block (4 * at) ≡ Some a → get_elem? block (4 * at + 1) ≡ Some b
+    → get_elem? block (4 * at + 2) ≡ Some c → get_elem? block (4 * at + 3) ≡ Some d
+    → words (drop (4 * at) block) ≡ (a * 16777216 + b * 65536 + c * 256 + d) ∷ words (drop (4 * (at + 1)) block)
+word-at block at {a = a} {b = b} {c = c} {d = d} one two three four =
+    let first = drop_next block (4 * at) one in
+    let second = drop_next block (4 * at + 1) two in
+    let third = drop_next block (4 * at + 2) three in
+    let fourth = drop_next block (4 * at + 3) four in
+    ap words {y = a ∷ b ∷ c ∷ d ∷ drop (4 * (at + 1)) block} (grind only (first, second, third, fourth))
+
+pub compress-loop-read-preserved : goal.compress-loop-read-preserved-goal
+compress-loop-read-preserved it =
+    grind (word-at it.args.block.now it.loop-read.read it.element-block.is it.element-block-2.is it.element-block-3.is it.element-block-4.is,
+      written_next it.loop-read.words it.loop-read.read it.from_be_bytes-words.result,
+      length-set it.loop-read.words it.loop-read.read it.from_be_bytes-words.result, append_assoc)
+
+read-back : (list : List ℕ) (n i : ℕ) {x : ℕ} → i < n → get_elem? list i ≡ Some x → get_or (take n list) i 0 ≡ x
+read-back list n i before is =
+    grind (get_or-take n list i 0 before, get_elem?-eq-get_or list 0 {n = i} (at_bound list i is), is)
+
+one-more : (count : ℕ) (before : List ℕ) → with_more (suc count) before ≡ with_more count (before ++ [ next_word before ])
+unfolding with_more
+one-more _ _ = refl
+
+no-more : (before : List ℕ) → with_more 0 before ≡ before
+unfolding with_more
+no-more _ = refl
+
+made-next : (list : List ℕ) (made : ℕ) {two seven fifteen sixteen : ℕ} → 16 ≤ made → made ≤ length list
+    → get_elem? list (made - 2) ≡ Some two → get_elem? list (made - 7) ≡ Some seven
+    → get_elem? list (made - 15) ≡ Some fifteen → get_elem? list (made - 16) ≡ Some sixteen
+    → next_word (take made list) ≡ mod32 (small1 two + seven + small0 fifteen + sixteen)
+made-next list made some room two seven fifteen sixteen =
+    let long : length (take made list) ≡ made = grind only (length-take made list, room) in
+    ap (λ t. mod32 (small1 (get_or (take made list) (t - 2) 0) + get_or (take made list) (t - 7) 0
+        + small0 (get_or (take made list) (t - 15) 0) + get_or (take made list) (t - 16) 0)) long
+      ∙ ap (λ x. mod32 (small1 x + get_or (take made list) (made - 7) 0
+        + small0 (get_or (take made list) (made - 15) 0) + get_or (take made list) (made - 16) 0))
+          (read-back list made (made - 2) (omega only some) two)
+      ∙ ap (λ x. mod32 (small1 _ + x + small0 (get_or (take made list) (made - 15) 0) + get_or (take made list) (made - 16) 0))
+          (read-back list made (made - 7) (omega only some) seven)
+      ∙ ap (λ x. mod32 (small1 _ + _ + small0 x + get_or (take made list) (made - 16) 0))
+          (read-back list made (made - 15) (omega only some) fifteen)
+      ∙ ap (λ x. mod32 (small1 _ + _ + small0 _ + x)) (read-back list made (made - 16) (omega only some) sixteen)
+
+pub compress-loop-made-preserved : goal.compress-loop-made-preserved-goal
+compress-loop-made-preserved it =
+    let list = it.loop-made.words in
+    let made = it.loop-made.made in
+    let next = made-next list made it.loop-made.invariant.0 (omega only it.loop-made.invariant)
+          it.element-words.is it.element-words-2.is it.element-words-3.is it.element-words-4.is in
+    let value : it.wrapping_add-words.result ≡ next_word (take made list) =
+          omega only (it.small1.ensures.value, it.small0.ensures.value, it.wrapping_add.ensures.value, it.wrapping_add-2.ensures.value,
+            it.wrapping_add-words.ensures.value, next) in
+    let left : 64 - made ≡ suc (64 - (made + 1)) = omega only it.loop-made-test.is in
+    grind only (value, left, one-more (64 - (made + 1)) (take made list), it.loop-made.invariant, it.loop-made-test.is, it.made.is,
+      written_next list made it.wrapping_add-words.result, length-set list made it.wrapping_add-words.result)
+
+pub compress-loop-done-init : goal.compress-loop-done-init-goal
+compress-loop-done-init it =
+    let is : it.loop-made.made ≡ 64 = omega only (it.loop-made.invariant, it.loop-made-test.is) in
+    let whole : take 64 it.loop-made.words ≡ it.loop-made.words = take_of_length-le it.loop-made.words {i = 64} (omega only it.loop-made.invariant) in
+    grind only (is, whole, no-more it.loop-made.words, it.loop-made.invariant)
+
+one-turn : (key word : ℕ) (keys words : List ℕ) (now : State) → turns (key ∷ keys) (word ∷ words) now ≡ turns keys words (turn key word now)
+unfolding turns
+one-turn _ _ _ _ _ = refl
+
+no-turn : (words : List ℕ) (now : State) → turns [] words now ≡ now
+unfolding turns
+no-turn _ _ = refl
+
+pub compress-loop-done-preserved : goal.compress-loop-done-preserved-goal
+compress-loop-done-preserved it =
+    let done = it.loop-done.done in
+    let key = drop_next keys done it.element-value.is in
+    let word = drop_next it.loop-made.words done it.element-words.is in
+    grind only (it.loop-done.invariant, it.loop-done-test.is, it.done.is, it.turn-now.ensures.value, key, word,
+      one-turn it.element-value.value it.element-words.value (drop (done + 1) keys) (drop (done + 1) it.loop-made.words) it.loop-done.now)
+
+pub compress-returns : goal.compress-returns-goal
+compress-returns it =
+    let is : it.loop-done.done ≡ 64 = omega only (it.loop-done.invariant, it.loop-done-test.is) in
+    let now : it.loop-done.now ≡ turns keys (schedule it.args.block.now) it.args.before =
+          sym (no-turn (drop 64 it.loop-made.words) it.loop-done.now)
+            ∙ ap (λ done. turns (drop done keys) (drop done it.loop-made.words) it.loop-done.now) (sym is)
+            ∙ it.loop-done.invariant.2 in
+    grind (now)
+
+-- ## All blocks
+
+no-block : (now : State) (bytes : List ℕ) → blocks 0 now bytes ≡ now
+unfolding blocks
+no-block _ _ = refl
+
+one-block : (count : ℕ) (now : State) (bytes : List ℕ) → blocks (suc count) now bytes ≡ blocks count (compress now (take 64 bytes)) (drop 64 bytes)
+unfolding blocks
+one-block _ _ _ = refl
+
+-- What comes after whole blocks doesn't change them.
+blocks-append : (count more : ℕ) (now : State) (front rest : List ℕ) → length front ≡ count * 64
+    → blocks (count + more) now (front ++ rest) ≡ blocks more (blocks count now front) rest
+blocks-append zero more now [] rest _ =
+    let none : 0 + more ≡ more = omega only in
+    ap (λ n. blocks n now rest) none ∙ ap (λ it. blocks more it rest) (sym (no-block now []))
+blocks-append zero _ _ (_ ∷ _) _ never = absurd (omega only never)
+blocks-append (suc count) more now front rest is =
+    let long : 64 ≤ length front = omega only is in
+    let left : suc count + more ≡ suc (count + more) = omega only in
+    ap (λ n. blocks n now (front ++ rest)) left
+      ∙ one-block (count + more) now (front ++ rest)
+      ∙ ap (λ it. blocks (count + more) (compress now it) (drop 64 (front ++ rest))) (take-append_of_le 64 front rest long)
+      ∙ ap (blocks (count + more) (compress now (take 64 front))) (drop-append_of_le 64 front rest long)
+      ∙ blocks-append count more (compress now (take 64 front)) (drop 64 front) rest (grind only (length-drop 64 front, is))
+      ∙ ap (λ it. blocks more it rest) (sym (one-block count now front))
+
+first-block : (now : State) (bytes : List ℕ) → 64 ≤ length bytes → hash now bytes ≡ hash (compress now (take 64 bytes)) (drop 64 bytes)
+first-block now bytes long =
+    let more : length bytes / 64 ≡ suc (length (drop 64 bytes) / 64) = omega only (long, length-drop 64 bytes) in
+    ap (λ n. blocks n now bytes) more ∙ one-block (length (drop 64 bytes) / 64) now bytes
+
+too-short : (now : State) (bytes : List ℕ) → length bytes < 64 → hash now bytes ≡ now
+too-short now bytes short =
+    let none : length bytes / 64 ≡ 0 = omega only short in
+    ap (λ n. blocks n now bytes) none ∙ no-block now bytes
+
+pub all_blocks-loop-left-preserved : goal.all_blocks-loop-left-preserved-goal
+all_blocks-loop-left-preserved it =
+    grind (first-block it.loop-left.now it.loop-left.left.now)
+
+pub all_blocks-returns : goal.all_blocks-returns-goal
+all_blocks-returns it = grind (too-short it.loop-left.now it.loop-left.left.now)
+
+-- ## Data in parts
+
+hash-append : (now : State) (front rest : List ℕ) → length front % 64 ≡ 0 → hash now (front ++ rest) ≡ hash (hash now front) rest
+hash-append now front rest whole =
+    let all : length (front ++ rest) / 64 ≡ length front / 64 + length rest / 64 = omega only (length-append front rest, whole) in
+    ap (λ n. blocks n now (front ++ rest)) all
+      ∙ blocks-append (length front / 64) (length rest / 64) now front rest (omega only whole)
+
+rest-append : (front rest : List ℕ) → length front % 64 ≡ 0 → rest_of (front ++ rest) ≡ rest_of rest
+rest-append front rest whole =
+    let all : length (front ++ rest) / 64 * 64 ≡ length front + length rest / 64 * 64 = omega only (length-append front rest, whole) in
+    ap (λ n. drop n (front ++ rest)) all
+      ∙ sym (drop-drop (length rest / 64 * 64) (length front) (front ++ rest))
+      ∙ ap (drop (length rest / 64 * 64)) (drop_left front rest)
+
+-- The whole blocks.
+whole_of : List ℕ → List ℕ
+whole_of bytes = take (length bytes / 64 * 64) bytes
+
+is-whole : (bytes : List ℕ) → length (whole_of bytes) % 64 ≡ 0
+unfolding whole_of
+is-whole bytes = omega only (length-take (length bytes / 64 * 64) bytes)
+
+in-two : (bytes : List ℕ) → whole_of bytes ++ rest_of bytes ≡ bytes
+unfolding whole_of
+in-two bytes = take-append-drop (length bytes / 64 * 64) bytes
+
+rest-length : (bytes : List ℕ) → length (rest_of bytes) ≡ length bytes % 64
+rest-length bytes = omega only (length-drop (length bytes / 64 * 64) bytes)
+
+hash-whole : (now : State) (bytes : List ℕ) → hash now bytes ≡ hash now (whole_of bytes)
+hash-whole now bytes =
+    ap (hash now) (sym (in-two bytes))
+      ∙ hash-append now (whole_of bytes) (rest_of bytes) (is-whole bytes)
+      ∙ too-short (hash now (whole_of bytes)) (rest_of bytes) (omega only (rest-length bytes))
+
+regroup : (before more : List ℕ) → before ++ more ≡ whole_of before ++ (rest_of before ++ more)
+regroup before more =
+    ap (λ it. it ++ more) (sym (in-two before)) ∙ append_assoc (whole_of before) (rest_of before) more
+
+-- The state and the rest are all that later bytes need.
+go-on : (now : State) (before more : List ℕ) → hash now (before ++ more) ≡ hash (hash now before) (rest_of before ++ more)
+go-on now before more =
+    ap (hash now) (regroup before more)
+      ∙ hash-append now (whole_of before) (rest_of before ++ more) (is-whole before)
+      ∙ ap (λ it. hash it (rest_of before ++ more)) (sym (hash-whole now before))
+
+rest-on : (before more : List ℕ) → rest_of (before ++ more) ≡ rest_of (rest_of before ++ more)
+rest-on before more =
+    ap rest_of (regroup before more) ∙ rest-append (whole_of before) (rest_of before ++ more) (is-whole before)
+
+rest-short : (bytes : List ℕ) → length bytes < 64 → rest_of bytes ≡ bytes
+rest-short bytes short =
+    let none : length bytes / 64 * 64 ≡ 0 = omega only short in
+    ap (λ n. drop n bytes) none
+
+pub impl-Sha256-new-returns : goal.impl-Sha256-new-returns-goal
+impl-Sha256-new-returns it = grind (no-block start [])
+
+total : {old len new length : ℕ} → new ≡ (old + len) % 18446744073709551616 → len ≡ length → new ≡ (old + length) % 18446744073709551616
+total new len = omega only (new, len)
+
+counted : (before more : List ℕ) {old new : ℕ} → old ≡ length before % 18446744073709551616
+    → new ≡ (old + length more) % 18446744073709551616 → new ≡ length (before ++ more) % 18446744073709551616
+counted before more old new = omega only (length-append before more, old, new)
+
+pub impl-Sha256-update-returns-then-len-held : goal.impl-Sha256-update-returns-then-len-held-goal
+impl-Sha256-update-returns-then-len-held it before (state, rest, count) =
+    let old = it.args.self.old in
+    let more = it.args.more.now in
+    let held = rest-length before in
+    let long = length-append (rest_of before) more in
+    let short : length (rest_of before ++ more) < 64 =
+          elim it.after-if-held-ge64-then-held-gt0.branch [
+            | inl way ↦ absurd (omega only (way.if-held-ge64.is, it.len-held.ensures.value, ap length rest, held))
+            | inr way ↦ omega only (way.if-held-ge64.is, way.if-len-held.is, way.len-else-held-ge64.ensures.value,
+                it.len-held.ensures.value, ap length rest, held, long)
+          ] in
+    grind only (it.end-self, it.extend_from_copies.ensures.value, state, rest,
+      go-on start before more, too-short (hash start before) (rest_of before ++ more) short,
+      rest-on before more, rest-short (rest_of before ++ more) short,
+      counted before more count (total it.wrapping_add-count.ensures.value it.len.ensures.value))
+
+-- One block, and what comes after it.
+block-first : (now : State) (block rest : List ℕ) → length block ≡ 64 → hash now (block ++ rest) ≡ hash (compress now block) rest
+block-first now block rest is =
+    first-block now (block ++ rest) (omega only (is, length-append block rest))
+      ∙ ap (λ it. hash (compress now it) (drop 64 (block ++ rest))) (ap (λ n. take n (block ++ rest)) (sym is) ∙ take_left block rest)
+      ∙ ap (hash (compress now block)) (ap (λ n. drop n (block ++ rest)) (sym is) ∙ drop_left block rest)
+
+-- What is left to hash, when nothing is held any more.
+abbrev After : (all : List ℕ) (before now : State) (left held : List ℕ) → Type 0
+After all before now left held = (hash now left ≡ hash before all) × (rest_of left ≡ rest_of all) × (held ≡ [])
+
+with-first : (held more : List ℕ) (before : State) → length held < 64 → 64 - length held ≤ length more
+    → After (held ++ more) before (compress before (held ++ take (64 - length held) more)) (drop (64 - length held) more) []
+with-first held more before short enough =
+    let count = 64 - length held in
+    let block = held ++ take count more in
+    let all : held ++ more ≡ block ++ drop count more =
+          ap (λ it. held ++ it) (sym (take-append-drop count more)) ∙ sym (append_assoc held (take count more) (drop count more)) in
+    let is : length block ≡ 64 = omega only (length-append held (take count more), length-take count more, short, enough) in
+    (sym (ap (hash before) all ∙ block-first before block (drop count more) is),
+      sym (ap rest_of all ∙ rest-append block (drop count more) (omega only is)),
+      refl)
+
+pub impl-Sha256-update-returns : goal.impl-Sha256-update-returns-goal
+impl-Sha256-update-returns it before (state, rest, count) =
+    let more = it.args.more.now in
+    let left = it.if-held-gt0.left.now in
+    let after : After (rest_of before ++ more) (hash start before) it.if-held-gt0.self-state left it.if-held-gt0.self-rest =
+          elim it.if-held-gt0.branch [
+            | inl way ↦
+                let held : it.len-held.result ≡ length (rest_of before) = it.len-held.ensures.value ∙ ap length rest in
+                let enough : 64 - length (rest_of before) ≤ length more =
+                      omega only (way.if-len-held.is, way.len-else-held-ge64.ensures.value, held) in
+                grind only (with-first (rest_of before) more (hash start before) (omega only (rest-length before)) enough,
+                  way.self-state-is, way.self-rest-is, way.left-is, way.compress-state.ensures.value, way.as_slice.ensures.value,
+                  way.extend_from_copies-then-held-gt0.ensures.value, way.split_at-front.ensures, way.clear.ensures.empties,
+                  held, state, rest)
+            | inr way ↦
+                let none : rest_of before ≡ [] =
+                      is_nil (rest_of before) (omega only (way.if-held-gt0.is, it.len-held.ensures.value, ap length rest)) in
+                grind only (way.self-state-is, way.self-rest-is, way.left-is, none, state, rest)
+          ] in
+    grind only (it.end-self, it.extend_from_copies-2.ensures.value, it.all_blocks-state.ensures.value, it.split_at.ensures.rest,
+      it.len-2.ensures.value, go-on start before more, rest-on before more, after,
+      counted before more count (total it.wrapping_add-count.ensures.value it.len.ensures.value))
+
+digits : (count : ℕ) {held bits : ℕ} → held ≡ count % 18446744073709551616 → bits ≡ held * 8 % 18446744073709551616
+    → big_endian 8 bits ≡ eight_bytes (8 * count)
+digits count {held = held} {bits = bits} is times =
+    let all : bits ≡ 8 * count % 18446744073709551616 = omega only (is, times) in
+    grind only (all)
+
+pub impl-Sha256-finish-returns : goal.impl-Sha256-finish-returns-goal
+impl-Sha256-finish-returns it all (state, rest, count) =
+    let held : it.len.result % 64 ≡ length all % 64 = omega only (it.len.ensures.value, ap length rest, rest-length all) in
+    let zeros : it.zeros.result ≡ (119 - length all % 64) % 64 = it.zeros.is ∙ ap (λ n. (119 - n) % 64) held in
+    let last : it.as_slice.result.now ≡ rest_of all ++ padding (length all) =
+          grind (it.as_slice.ensures.value, it.extend_from_copies.ensures.value, it.extend_with_copies.ensures.value,
+            it.push.ensures.value, it.to_be_bytes.ensures.value, digits (length all) count it.wrapping_mul.ensures.value, rest,
+            append_assoc) in
+    it.bytes_of.ensures.value ∙ ap bytes_of (it.all_blocks.ensures.value ∙ ap (hash it.args.self.state) last
+      ∙ ap (λ now. hash now (rest_of all ++ padding (length all))) state ∙ sym (go-on start all (padding (length all))))

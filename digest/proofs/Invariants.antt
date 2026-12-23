@@ -1,0 +1,31 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.digest.crate.given as given
+use Rattle.digest.specs as specs
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from native.List use drop, length, take
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub compress {𝓁} : given.compress-given {𝓁, _}
+compress = record {
+  loop-read = λ now.
+      (now.read ≤ 16) × (length now.words ≡ 64) × (length now.block.now ≡ 64)
+      × (take now.read now.words ++ specs.words (drop (4 * now.read) now.block.now) ≡ specs.words now.block.now);
+  loop-read-measure = λ now. 16 - now.read;
+  loop-made = λ now.
+      (16 ≤ now.made) × (now.made ≤ 64) × (length now.words ≡ 64)
+      × (specs.with_more (64 - now.made) (take now.made now.words) ≡ specs.schedule now.block.now);
+  loop-made-measure = λ now. 64 - now.made;
+  loop-done = λ now.
+      (now.done ≤ 64) × (length now.words ≡ 64)
+      × (specs.turns (drop now.done specs.keys) (drop now.done now.words) now.now
+        ≡ specs.turns specs.keys (specs.schedule now.block.now) now.before);
+  loop-done-measure = λ now. 64 - now.done;
+}
+
+abbrev pub all_blocks {𝓁} : given.all_blocks-given {𝓁, _}
+all_blocks = record {
+  loop-left = λ now. specs.hash now.now now.left.now ≡ specs.hash now.before now.data.now;
+  loop-left-measure = λ now. length now.left;
+}
