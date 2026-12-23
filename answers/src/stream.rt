@@ -1,0 +1,283 @@
+//! What a client is told while the model writes.
+//!
+//! A `Teller` turns the events of `calls` into deltas, and a `Heard` puts the deltas together again, as a client does.
+//! `rehearse` has the promise that ties the two: however the model's text was cut, a client has in the end what the whole
+//! answer has.
+
+use crate::tools::Tidy;
+use crate::write::{push_escaped_text, push_quoted_text};
+use calls::Event;
+use std::vec::Vec;
+
+ghost {
+    from Rattle.answers.specs use
+        change, hear, hear_all, is_over, join, join_all, join_two, joined, key, more_args, nothing, Same, tell, tell_all
+};
+ghost { from Rattle.calls.specs use gather, InOrder };
+ghost { from native.List use length };
+ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌^◌ };
+
+/// `StreamEvent`. Each call has a number, in the order in which they begin.
+#[derive(Drop)]
+#[total]
+pub enum Delta {
+    Thought(Vec<char>),
+    Said(Vec<char>),
+    /// A call of the tool with this name begins.
+    Called(u64, Vec<char>),
+    /// The next piece of a call's arguments, which are JSON.
+    Args(u64, Vec<u8>),
+    /// A call is over, and whether it is whole. If it isn't, the brace at the end of its arguments never comes.
+    Ended(u64, bool),
+}
+
+/// Tells an answer in deltas.
+#[derive(Drop)]
+#[total]
+pub struct Teller {
+    /// How many calls have begun.
+    pub started: u64,
+    /// Whether the open call has a parameter already.
+    some: bool,
+    /// The open parameter. If it isn't text, it waits until it is whole.
+    is_text: bool,
+    name: Vec<char>,
+    value: Vec<char>,
+}
+
+/// Adds a parameter's name, as it stands before the value.
+#[total]
+fn push_key(out: &mut Vec<u8>, some: bool, name: &[char])
+    ensures { out.new ≡ out.old ++ key some name.now }
+{
+    if some {
+        out.push(b',');
+    }
+    push_quoted_text(out, name);
+    out.push(b':');
+}
+
+/// Adds two deltas, as one if they are of one kind.
+#[total]
+fn push_two(out: &mut Vec<Delta>, one: Delta, next: Delta)
+    ensures { out.new ≡ out.old ++ join_two one next }
+{
+    match (one, next) {
+        (Delta::Thought(mut one), Delta::Thought(mut more)) => {
+            one.append(&mut more);
+            out.push(Delta::Thought(one));
+        }
+        (Delta::Said(mut one), Delta::Said(mut more)) => {
+            one.append(&mut more);
+            out.push(Delta::Said(one));
+        }
+        (Delta::Args(at, mut one), Delta::Args(other, mut more)) => {
+            if at == other {
+                one.append(&mut more);
+                out.push(Delta::Args(at, one));
+            } else {
+                out.push(Delta::Args(at, one));
+                out.push(Delta::Args(other, more));
+            }
+        }
+        (one, next) => {
+            out.push(one);
+            out.push(next);
+        }
+    }
+}
+
+/// `push_coalesced_event`
+#[total]
+fn push_delta(out: &mut Vec<Delta>, delta: Delta)
+    ensures { out.new ≡ join out.old delta }
+{
+    match out.pop() {
+        None => out.push(delta),
+        Some(last) => push_two(out, last, delta),
+    }
+}
+
+#[total]
+fn copied(text: &[char]) -> Vec<char>
+    ensures { result ≡ text.now }
+{
+    let mut copy = Vec::new();
+    copy.extend_from_copies(text);
+    copy
+}
+
+impl Teller {
+    #[total]
+    pub fn new() -> Teller
+        ensures { result ≡ record { started = 0; some = false; is_text = false; name = []; value = [] } }
+    {
+        Teller { started: 0, some: false, is_text: false, name: Vec::new(), value: Vec::new() }
+    }
+
+    /// What the next events add to the deltas. Deltas of one kind are joined, so a client gets one frame for all that comes in a
+    /// step.
+    #[total]
+    pub fn tell<T: Tidy>(&mut self, events: &[Event], out: &mut Vec<Delta>)
+        requires { self.old.started + length events.now < 2 ^ 64 }
+        ensures then { self.new ≡ (tell_all T-Tidy.tidied self.old events.now).1 }
+        ensures told { out.new ≡ join_all out.old (tell_all T-Tidy.tidied self.old events.now).0 }
+        ensures few { self.new.started ≤ self.old.started + length events.now }
+    {
+        for event in events {
+            self.tell_one::<T>(event, out);
+        }
+    }
+
+    #[total]
+    fn tell_one<T: Tidy>(&mut self, event: &Event, out: &mut Vec<Delta>)
+        requires { self.old.started + 1 < 2 ^ 64 }
+        ensures then { self.new ≡ (tell T-Tidy.tidied self.old event.now).1 }
+        ensures told { out.new ≡ join_all out.old (tell T-Tidy.tidied self.old event.now).0 }
+    {
+        let at = self.started.saturating_sub(1);
+        match event {
+            Event::Thought(code) => push_delta(out, Delta::Thought(copied(&[*code]))),
+            Event::Said(code) => push_delta(out, Delta::Said(copied(&[*code]))),
+            Event::Nameless => {}
+            Event::Called(name) => {
+                push_delta(out, Delta::Called(self.started, copied(name.as_slice())));
+                push_delta(out, Delta::Args(self.started, bytes(b"{")));
+                self.started += 1;
+                self.some = false;
+            }
+            Event::Given(name, is_text) => {
+                if *is_text {
+                    let mut json = Vec::new();
+                    push_key(&mut json, self.some, name.as_slice());
+                    json.push(b'"');
+                    push_delta(out, Delta::Args(at, json));
+                }
+                self.is_text = *is_text;
+                self.name = copied(name.as_slice());
+                self.value = Vec::new();
+            }
+            Event::Part(code) => {
+                if self.is_text {
+                    let mut json = Vec::new();
+                    push_escaped_text(&mut json, &[*code]);
+                    push_delta(out, Delta::Args(at, json));
+                } else {
+                    self.value.push(*code);
+                }
+            }
+            Event::Whole => {
+                let mut json = Vec::new();
+                if self.is_text {
+                    json.push(b'"');
+                } else {
+                    push_key(&mut json, self.some, self.name.as_slice());
+                    T::push(&mut json, self.value.as_slice());
+                }
+                push_delta(out, Delta::Args(at, json));
+                self.some = true;
+                self.name = Vec::new();
+                self.value = Vec::new();
+            }
+            Event::Ended(whole) => {
+                if *whole {
+                    push_delta(out, Delta::Args(at, bytes(b"}")));
+                }
+                push_delta(out, Delta::Ended(at, *whole));
+            }
+        }
+    }
+}
+
+#[total]
+fn bytes(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
+    let mut copy = Vec::new();
+    copy.extend_from_copies(text);
+    copy
+}
+
+// ## The client
+
+/// A call as a client has it so far.
+#[derive(Drop)]
+#[total]
+pub struct HeardCall {
+    pub name: Vec<char>,
+    pub arguments: Vec<u8>,
+    pub whole: bool,
+}
+
+/// An answer as a client has it so far.
+#[derive(Drop)]
+#[total]
+pub struct Heard {
+    pub thought: Vec<char>,
+    pub said: Vec<char>,
+    pub calls: Vec<HeardCall>,
+}
+
+impl Heard {
+    #[total]
+    pub fn new() -> Heard
+        ensures { result ≡ nothing }
+    {
+        Heard { thought: Vec::new(), said: Vec::new(), calls: Vec::new() }
+    }
+
+    /// What a client does with a delta. It finds a call by its number.
+    #[total]
+    pub fn hear(&mut self, delta: &Delta)
+        ensures { self.new ≡ hear self.old delta.now }
+    {
+        match delta {
+            Delta::Thought(text) => self.thought.extend_from_copies(text.as_slice()),
+            Delta::Said(text) => self.said.extend_from_copies(text.as_slice()),
+            Delta::Called(at, name) => {
+                if *at == self.calls.len() as u64 {
+                    self.calls.push(HeardCall { name: copied(name.as_slice()), arguments: Vec::new(), whole: false });
+                }
+            }
+            Delta::Args(at, json) => add_args(&mut self.calls, *at, json.as_slice()),
+            Delta::Ended(at, whole) => end_call(&mut self.calls, *at, *whole),
+        }
+    }
+}
+
+#[total]
+fn add_args(calls: &mut Vec<HeardCall>, at: u64, json: &[u8])
+    ensures { calls.new ≡ change at (more_args json.now) calls.old }
+{
+    if at < calls.len() as u64 {
+        calls[at as usize].arguments.extend_from_copies(json);
+    }
+}
+
+#[total]
+fn end_call(calls: &mut Vec<HeardCall>, at: u64, whole: bool)
+    ensures { calls.new ≡ change at (is_over whole) calls.old }
+{
+    if at < calls.len() as u64 {
+        calls[at as usize].whole = whole;
+    }
+}
+
+/// Tells an answer whose events come in these steps, and hears it. If the events are in order, as those of a `Reader` are, then
+/// the client has the thinking, the text and the whole calls of `gather`, whatever the steps were.
+#[total]
+pub fn rehearse<T: Tidy>(steps: &[Vec<Event>]) -> Heard
+    requires { length (joined steps.now) < 2 ^ 64 }
+    ensures { InOrder (joined steps.now) → Same T-Tidy.tidied result (gather (joined steps.now)) }
+{
+    let mut teller = Teller::new();
+    let mut heard = Heard::new();
+    for step in steps {
+        let mut told = Vec::new();
+        teller.tell::<T>(step.as_slice(), &mut told);
+        for delta in &told {
+            heard.hear(delta);
+        }
+    }
+    heard
+}

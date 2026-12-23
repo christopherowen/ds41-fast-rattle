@@ -10,6 +10,7 @@ use std::vec::Vec;
 pub mod chat;
 pub mod messages;
 pub mod reason;
+pub mod stream;
 pub mod text;
 pub mod tools;
 pub mod usage;

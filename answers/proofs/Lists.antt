@@ -1,0 +1,53 @@
+-- Lists that change at one place.
+
+mod Lists where
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.answers.specs use change, join, join_two
+from Rattle.answers.types use stream-Delta as Delta, stream-HeardCall as HeardCall
+from RattleGenerated.Prelude use None, Some
+from native.List use get_elem?, length, set, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌
+
+pub true_or_not : (is : Bool) → (is ≡ true) ⊎ (is ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+split-last : {A : Type 0} (list : List A) (at : ℕ) {last : A} → length list ≡ suc at → get_elem? list at ≡ Some last
+    → list ≡ take at list ++ [ last ]
+split-last [] _ never _ = absurd (omega only never)
+split-last (_ ∷ []) zero _ is = grind only is
+split-last (_ ∷ []) (suc _) never _ = absurd (omega only never)
+split-last (_ ∷ (_ ∷ _)) zero never _ = absurd (omega only never)
+split-last (one ∷ (two ∷ list)) (suc at) {last = last} long is =
+    ap (one ∷◌) (split-last (two ∷ list) at {last = last} (omega only long) is)
+
+pub split-top : {A : Type 0} (list : List A) {last : A} → get_elem? list (length list - 1) ≡ Some last
+    → list ≡ take (length list - 1) list ++ [ last ]
+split-top [] never = absurd (grind only never)
+split-top (one ∷ rest) {last = last} is =
+    let same : suc (length rest) - 1 ≡ length rest = omega only in
+    subst (λ at. (one ∷ rest) ≡ take at (one ∷ rest) ++ [ last ]) (sym same)
+      (split-last (one ∷ rest) (length rest) {last = last} refl (subst (λ at. get_elem? (one ∷ rest) at ≡ Some last) same is))
+
+pub is-empty : {A : Type 0} (list : List A) → length list ≡ 0 → list ≡ []
+is-empty [] _ = refl
+is-empty (_ ∷ _) never = absurd (omega only never)
+
+pub join-last : (told : List Delta) (last next : Delta) → join (told ++ [ last ]) next ≡ told ++ join_two last next
+join-last [] _ _ = refl
+join-last (_ ∷ []) _ _ = refl
+join-last (one ∷ (two ∷ told)) last next = ap (one ∷◌) (join-last (two ∷ told) last next)
+
+pub change-set : (how : HeardCall → HeardCall) (calls : List HeardCall) (at : ℕ) {one : HeardCall} → get_elem? calls at ≡ Some one
+    → set calls at (how one) ≡ change at how calls
+change-set _ [] _ never = absurd (grind only never)
+change-set _ (_ ∷ _) zero is = grind only is
+change-set how (call ∷ calls) (suc at) {one = one} is = ap (call ∷◌) (change-set how calls at {one = one} is)
+
+pub change-past : (how : HeardCall → HeardCall) (calls : List HeardCall) (at : ℕ) → length calls ≤ at → change at how calls ≡ calls
+change-past _ [] _ _ = refl
+change-past _ (_ ∷ _) zero never = absurd (omega only never)
+change-past how (call ∷ calls) (suc at) past = ap (call ∷◌) (change-past how calls at (omega only past))

@@ -1,0 +1,114 @@
+-- What a client is told while the model writes, and what it makes of that.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.answers.specs.Tools use arguments
+from Rattle.answers.specs.Write use escapes, quoted
+from Rattle.answers.types use
+    stream-Delta as Delta, stream-Heard as Heard, stream-HeardCall as HeardCall, stream-Teller as Teller
+from Rattle.calls.types use Answer, Call, Event
+from Rattle.core.specs.Text.Utf8 use encode, encode_all
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ## Telling
+
+-- A parameter's name, as it stands before the value.
+abbrev pub key : (some : Bool) (name : List ℕ) → List ℕ
+key some name = cond some [ b',' ] [] ++ (quoted (encode_all name) ++ [ b':' ])
+
+-- The open call's number is `started - 1`. Text is told as it comes. Other values are told when they are whole, since only then
+-- it is known how to write them.
+abbrev pub tell : (tidied : List ℕ → List ℕ) → Teller → Event → List Delta × Teller
+tell _ teller (Event.Thought code) = ([ Delta.Thought [ code ] ], teller)
+tell _ teller (Event.Said code) = ([ Delta.Said [ code ] ], teller)
+tell _ teller Event.Nameless = ([], teller)
+tell _ teller (Event.Called name) =
+    ([ Delta.Called teller.started name, Delta.Args teller.started [ b'{' ] ], record teller { started = teller.started + 1; some = false })
+tell _ teller (Event.Given name true) =
+    ([ Delta.Args (teller.started - 1) (key teller.some name ++ [ b'"' ]) ],
+      record teller { is_text = true; name = name; value = [] })
+tell _ teller (Event.Given name false) = ([], record teller { is_text = false; name = name; value = [] })
+tell _ teller (Event.Part code) =
+    cond teller.is_text ([ Delta.Args (teller.started - 1) (escapes (encode code)) ], teller)
+      ([], record teller { value = teller.value ++ [ code ] })
+tell tidied teller Event.Whole =
+    ([ Delta.Args (teller.started - 1) (cond teller.is_text [ b'"' ] (key teller.some teller.name ++ tidied teller.value)) ],
+      record teller { some = true; name = []; value = [] })
+tell _ teller (Event.Ended true) =
+    ([ Delta.Args (teller.started - 1) [ b'}' ], Delta.Ended (teller.started - 1) true ], teller)
+tell _ teller (Event.Ended false) = ([ Delta.Ended (teller.started - 1) false ], teller)
+
+abbrev pub tell_all : (tidied : List ℕ → List ℕ) → Teller → List Event → List Delta × Teller
+tell_all _ teller [] = ([], teller)
+tell_all tidied teller (event ∷ rest) =
+    let (one, next) = tell tidied teller event in let (more, last) = tell_all tidied next rest in (one ++ more, last)
+
+-- `push_coalesced_event`: two deltas of the same kind that follow each other become one.
+abbrev pub join_two : Delta → Delta → List Delta
+join_two (Delta.Thought one) (Delta.Thought more) = [ Delta.Thought (one ++ more) ]
+join_two (Delta.Said one) (Delta.Said more) = [ Delta.Said (one ++ more) ]
+join_two (Delta.Args at one) (Delta.Args other more) = cond (eqb at other) [ Delta.Args at (one ++ more) ] [ Delta.Args at one, Delta.Args other more ]
+join_two one next = [ one, next ]
+
+abbrev pub join : List Delta → Delta → List Delta
+join [] next = [ next ]
+join (one ∷ []) next = join_two one next
+join (one ∷ (two ∷ rest)) next = one ∷ join (two ∷ rest) next
+
+abbrev pub join_all : List Delta → List Delta → List Delta
+join_all told [] = told
+join_all told (delta ∷ rest) = join_all (join told delta) rest
+
+-- ## Hearing
+
+abbrev pub nothing : Heard
+nothing = record { thought = []; said = []; calls = [] }
+
+abbrev pub change : (at : ℕ) → (HeardCall → HeardCall) → List HeardCall → List HeardCall
+change _ _ [] = []
+change zero how (call ∷ rest) = how call ∷ rest
+change (suc at) how (call ∷ rest) = call ∷ change at how rest
+
+abbrev pub more_args : (json : List ℕ) → HeardCall → HeardCall
+more_args json call = record call { arguments = call.arguments ++ json }
+
+abbrev pub is_over : (whole : Bool) → HeardCall → HeardCall
+is_over whole call = record call { whole = whole }
+
+-- A client finds each call by its number. A new one's number is how many there are.
+abbrev pub hear : Heard → Delta → Heard
+hear heard (Delta.Thought text) = record heard { thought = heard.thought ++ text }
+hear heard (Delta.Said text) = record heard { said = heard.said ++ text }
+hear heard (Delta.Called at name) =
+    cond (eqb at (length heard.calls))
+      (record heard { calls = heard.calls ++ [ record { name = name; arguments = []; whole = false } ] }) heard
+hear heard (Delta.Args at json) = record heard { calls = change at (more_args json) heard.calls }
+hear heard (Delta.Ended at whole) = record heard { calls = change at (is_over whole) heard.calls }
+
+abbrev pub hear_all : Heard → List Delta → Heard
+hear_all heard [] = heard
+hear_all heard (delta ∷ rest) = hear_all (hear heard delta) rest
+
+abbrev pub whole_calls : List HeardCall → List HeardCall
+whole_calls [] = []
+whole_calls (call ∷ rest) = cond call.whole (call ∷ whole_calls rest) (whole_calls rest)
+
+-- ## The whole answer
+
+abbrev pub calls_in : (tidied : List ℕ → List ℕ) → List Call → List HeardCall
+calls_in _ [] = []
+calls_in tidied (call ∷ rest) =
+    record { name = call.name; arguments = arguments tidied call; whole = true } ∷ calls_in tidied rest
+
+-- What a client should have in the end. A call that isn't whole is in no whole answer.
+abbrev pub Same : (tidied : List ℕ → List ℕ) → Heard → Answer → Type 0
+Same tidied heard answer =
+    (heard.thought ≡ answer.thought) × (heard.said ≡ answer.said) × (whole_calls heard.calls ≡ calls_in tidied answer.calls)
+
+abbrev pub joined : List (List Event) → List Event
+joined [] = []
+joined (step ∷ rest) = step ++ joined rest

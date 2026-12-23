@@ -5,5 +5,7 @@ from std.List use append-nil, append_assoc
 
 pub mod Goals
 pub mod Bodies
+pub mod Lists
+pub mod Stream
 pub mod Writing
 pub ruleset default_tactic = (auto, append-nil, append_assoc)

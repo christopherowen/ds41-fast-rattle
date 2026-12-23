@@ -2,13 +2,16 @@ from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.answers.crate.needs {𝓁} as goal
 from Rattle.answers.crate.proofs.Bodies use calls-none, calls-some
+from Rattle.answers.crate.proofs.Lists use change-past, change-set, is-empty, join-last, split-top
+from Rattle.answers.crate.proofs.Stream use one-step, told-right
 from Rattle.answers.crate.proofs.Writing use escapes-append, laters-append, name-plain, natural-more, natural-one, reads-back, two-plain
+from Rattle.answers.specs use is_over, joined, more_args
 from Rattle.answers.specs.Chat use chat_message
 from Rattle.answers.specs.Messages use message_blocks, stop_field
 from Rattle.answers.specs.Reason use chat_reason, message_reason, text_reason
 from Rattle.answers.specs.Tools use has_calls
 from Rattle.answers.specs.Usage use anthropic_usage, openai_usage
-from native.List use get_elem?-eq-none
+from native.List use get_elem?-eq-none, length-append
 from std.List use append-nil, append_assoc
 from std.Logic use inl, inr
 
@@ -79,3 +82,34 @@ messages-push_blocks-loop-segment-init _ it = grind (append_assoc)
 
 pub messages-push_segment-returns-else-get : goal.messages-push_segment-returns-else-get-goal
 messages-push_segment-returns-else-get _ it later = grind (get_elem?-eq-none, append_assoc)
+
+pub stream-push_delta-returns : goal.stream-push_delta-returns-goal
+stream-push_delta-returns it = elim it.match-pop.branch [
+  | inl way ↦
+      let nothing = is-empty it.args.out.old (it.pop.ensures.some way.in-None.is) in
+      grind (nothing, way)
+  | inr way ↦
+      let whole = split-top it.args.out.old {last = way.in-Some.field-0} (grind) in
+      grind (whole, join-last it.borrow-pop.new way.in-Some.field-0 it.args.delta, way)
+]
+
+pub stream-add_args-returns : goal.stream-add_args-returns-goal
+stream-add_args-returns it =
+    let how = more_args it.args.json.now in
+    grind (change-set how it.args.calls.old it.args.at, change-past how it.args.calls.old it.args.at)
+
+pub stream-end_call-returns : goal.stream-end_call-returns-goal
+stream-end_call-returns it =
+    let how = is_over it.args.whole in
+    grind (change-set how it.args.calls.old it.args.at, change-past how it.args.calls.old it.args.at)
+
+pub stream-rehearse-loop-step-preserved : goal.stream-rehearse-loop-step-preserved-goal
+stream-rehearse-loop-step-preserved generics it =
+    let step = it.in-Some.field-0.now in
+    let rest = joined it.borrow-next.new in
+    (grind (one-step generics.T-Tidy.tidied it.loop-step.heard it.loop-step.teller step rest),
+      grind (length-append step rest))
+
+pub stream-rehearse-returns : goal.stream-rehearse-returns-goal
+stream-rehearse-returns generics it right =
+    grind (told-right generics.T-Tidy.tidied it.new-teller.result (joined it.args.steps.now), right)
