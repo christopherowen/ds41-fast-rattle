@@ -15,6 +15,7 @@ mod cyclic;
 mod dense;
 mod encode;
 mod experts;
+mod halves;
 mod prim;
 mod routes;
 mod state;

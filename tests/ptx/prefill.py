@@ -598,4 +598,62 @@ def _(rng, ratio, wide, at, both=True, lost=False, n=21, pages=9):
         Call('write_eight_entries', blocks_, 128, [*quarters(b, 'latent', 'matrix'), *either(wide), *[Slice(it) for it in ('slots', 'positions', 'pages', 'speeds')], e[1], Slice('entries', b['entries'].size), k[1], Slice('keys', b['keys'].size), n, 2, ratio, 5, 1e-6])
 
 
+# ---------------------------------------------------------------- halves.rs
+def in_three(by):
+    """The f32 weights as three bf16 terms, as `split_weights` orders them."""
+    def near(x): bits = x.view(np.uint32).astype(np.uint64); return ((bits + 0x7FFF + (bits >> 16 & 1)) >> 16).astype(np.uint16)
+    terms = []; rest = by.copy()
+    for _ in range(3): terms.append(near(rest)); rest = rest - (terms[-1].astype(np.uint32) << 16).view(np.float32)
+    it = np.stack(terms).reshape(3, 24, 4, 80, 64).transpose(3, 2, 0, 1, 4).reshape(80, 4, 3, 24, 8, 8); turned = np.arange(8) ^ np.arange(24)[:, None] % 8
+    return np.ascontiguousarray(it[:, :, :, np.arange(24)[:, None], turned].reshape(80, 4, 3, 24, 64))
+
+
+@test('split_weights', flips=12)
+def _(rng):
+    b = dict(weights=rng.normal(0, 0.01, (24, 4 * HIDDEN)).astype(np.float32), split=junk(rng, (80, 4, 3, 24, 64), np.uint16))
+    return b, Call('rt_mhc_presplit_hc_fn_f32_p21b_kernel', 80, 256, ['weights', 'split', HIDDEN]), Call('split_weights', 80, 256, [rows_of('weights', b, 16), rows_of('split', b, 8)])
+
+
+def half(rng, m, spread, wide, blocks, stride):
+    """What the kernels between the halves of a layer read and write. With `spread` some values are too small or large for exact squares in f32."""
+    def values(*shape):
+        it = bf16(rng, shape, -5, 2)
+        if spread: far = rng.random(shape) < 0.02; it[far] = bf16(rng, int(far.sum()), -100, 50, 0)
+        return it
+    def by(n): return rng.normal(0.25, 0.4, (m, n)).astype(np.float32)
+    factors, offsets = rng.uniform(0.2, 2, 3).astype(np.float32), rng.normal(0, 1, 24).astype(np.float32)
+    if not wide: factors, offsets = ((it.view(np.uint32) >> 16 << 16).view(np.float32) for it in (factors, offsets))
+    b = dict(streams=values(m, 4 * HIDDEN), sub=values(m, HIDDEN), after=by(4), matrix=by(16), second=values(m, HIDDEN), second_after=by(4), second_matrix=by(16), premix=by(4), split=in_three(rng.normal(0, 0.01, (24, 4 * HIDDEN)).astype(np.float32)),
+             factors=factors, offsets=offsets, norm=bf16(rng, HIDDEN, -2, 1), new=junk(rng, (m, 4 * HIDDEN), np.uint16), before=junk(rng, (m, 4), np.float32), next_after=junk(rng, (m, 4), np.float32), next_matrix=junk(rng, (m, 16), np.float32),
+             scratch=junk(rng, (16 * blocks, HIDDEN), np.uint16), x=junk(rng, (m, HIDDEN), np.uint16), codes=junk(rng, (m, HIDDEN), np.uint8), scales=junk(rng, (m, 160), np.uint8), packed=junk(rng, (m, stride), np.uint8), inverse=junk(rng, m, np.float32))
+    if not wide: b |= {f'{k}_bf16': (b[k].view(np.uint32) >> 16).astype(np.uint16) for k in ('factors', 'offsets')}
+    return b
+
+
+def halves(name, mode, later, cases):
+    for piped in (True, False):
+        cpp = f'<{mode}, {str(later).lower()}, {str(piped).lower()}>'
+        @test(f'{name} {cpp}', cases=cases if piped else cases[1:2], seeds=1, flips=12)
+        def _(rng, m, grid=None, spread=False, wide=True, scratch=True, keep=mode == 0, out=(), band=0, band_rows=0, cpp=cpp):
+            grid = grid or blocks(m, 16); stride = 5376 if 'packed' in out else 5328; b = half(rng, m, spread, wide, grid, stride); of = '' if wide else '_bf16'
+            if band_rows: b['second'] = bf16(rng, (band_rows, HIDDEN), -5, 2)
+            some = lambda k: k if k in out else None; maybe = lambda k, size=16: [rows_of(k, b, size)] if k in out else NOTHING; mine = lambda k: maybe(k, 4)
+            apart = 'next_after' in out; ends = ['before', 'next_after' if apart or mode == 2 else 'after', 'next_matrix' if apart or mode == 2 else 'matrix']; room = [*quarters(b, 'scratch')] if scratch else NOTHING
+            args = ['streams', *(['sub', 'after', 'matrix'] if mode < 2 else [None] * 3), *(['second', 'second_after', 'second_matrix'] if mode == 1 else [None] * 3), 'premix', 'split', 'factors' + of, KIND[wide], 'offsets' + of, KIND[wide],
+                    'norm', some('new'), *ends, 'scratch' if scratch else None, 'x', some('codes'), some('scales'), some('packed'), m, HIDDEN, 1e-6, int(keep), mode == 0, band, band_rows, stride, 'inverse']
+            shared = [Slice('premix'), *quarters(b, 'split'), Slice('factors'), Slice('offsets'), *quarters(b, 'norm')]; outs = [*room, *quarters(b, 'x'), *maybe('codes'), *maybe('scales'), *maybe('packed'), stride // 16]
+            old = [Slice('after', 4 * m), Slice('matrix', 16 * m)]; new = [Slice('before', 4 * m), *([Slice('next_after', 4 * m), Slice('next_matrix', 16 * m)] if apart or mode == 2 else NOTHING * 2)]
+            port = {2: lambda: [*quarters(b, 'streams'), *shared, *new, *outs, m, 1e-6, int(keep)],
+                    0: lambda: [*quarters(b, 'streams', 'sub'), *old, *shared, *maybe('new'), *new, *outs, Slice('inverse', m), m, 1e-6],
+                    1: lambda: [*quarters(b, 'streams', 'sub'), *old, *quarters(b, 'second'), Slice('second_after'), Slice('second_matrix'), (band or HIDDEN) // 8, band_rows or m, *shared, *new, *outs, m, 1e-6, int(keep)]}[mode]()
+            return b, Call('rt_mhc_p21b_128t_kernel' + cpp, grid, 128, args), Call(name, grid, 128, port)
+
+
+CODED = ('codes', 'scales')
+halves('start_layer', 2, False, [dict(m=19, out=CODED, keep=True), dict(m=37, grid=2, out=CODED, spread=True, scratch=False), dict(m=21, out=CODED, wide=False)])
+halves('between_halves', 0, False, [dict(m=19, out=('new', 'packed', *CODED)), dict(m=37, grid=2, out=('packed', 'next_after'), spread=True), dict(m=21, out=CODED, wide=False, scratch=False)])
+halves('between_halves_and_norm_later', 0, True, [dict(m=19, out=('packed', 'next_after')), dict(m=37, grid=2, out=('new',), spread=True)])
+halves('end_layer', 1, False, [dict(m=19, out=CODED, keep=True, band=2560), dict(m=37, grid=2, out=(*CODED, 'next_after'), spread=True, scratch=False, band=1280, band_rows=40), dict(m=21, out=CODED, wide=False)])
+
+
 if __name__ == '__main__': main('prefill')
