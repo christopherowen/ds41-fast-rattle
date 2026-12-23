@@ -11,6 +11,7 @@ find_bad_logits: bar.sync ld.global.nc redux.sync.or
 find_faults: bar.sync ld.global.nc redux.sync.or
 gather_hidden: ld.global.nc
 inverse_rms: bar.sync ld.global.nc shfl.sync.down
+last_scale: ld.global.nc
 mark_bad_drafts: bar.sync ld.global.nc redux.sync.or
 mix_and_norm: bar.sync ld.global.nc shfl.sync.down
 mix_norm_quantize: bar.sync ld.global.nc redux.sync.max shfl.sync.down
@@ -18,6 +19,8 @@ mxfp8_mxfp4_tile: ld.global.nc
 pack_candidates: ld.global.nc
 pack_expert_ids: ld.global.nc
 place_experts: bar.sync
+place_image: ld.global.nc
+project: bar.sync ld.global.nc shfl.sync.down
 restore_carry: bar.sync ld.global.nc
 restore_win_ring: ld.global.nc
 round_to_fp4: redux.sync.max

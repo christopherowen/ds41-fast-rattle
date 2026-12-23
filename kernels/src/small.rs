@@ -147,6 +147,113 @@ mod kernels {
         }
     }
 
+    /// `rt_glp_rsqrt_final_kernel` (05b_glp_fused.cuh): one over the root mean square of a row whose eight partial sums
+    /// other kernels wrote.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (sums.len() == 8 * scales.len()))]
+    #[verify(no_oob_idx(sums, scales), disjoint_writes(scales), writes_all_elems(scales))]
+    pub fn last_scale(sums: &[f64], scales: &mut [f32], epsilon: f32) {
+        let _ = launch;
+        let row = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
+        if row < scales.len() {
+            let at = row * 8;
+            let total = sums[at] + sums[at + 1] + sums[at + 2] + sums[at + 3] + sums[at + 4] + sums[at + 5] + sums[at + 6] + sums[at + 7];
+            scales[row] = (1.0 / (total / 20480.0 + epsilon as f64).sqrt()) as f32;
+        }
+    }
+
+    /// `rt_mhc_project_kernel` (05_embed_mhc.cuh) for weights of f32: the 24 mixes of a row's four streams, over their
+    /// root mean square. The C++ halves the 256 sums in shared memory until one is left, with a barrier for each step.
+    /// Here each warp adds the sums of a lane in the same order, and shuffles do the rest. So one barrier is enough,
+    /// and all rounding is the same. A product of a bf16 and an f32 value is exact in f64.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        streams.len() == 20480 * rows, weights.len() == 491520, mixes.len() == 24 * rows,
+    ))]
+    #[verify(no_oob_idx(streams, weights, mixes, SQUARES), no_data_race(SQUARES), disjoint_writes(mixes), uniform_barriers)]
+    pub fn project(streams: &[u16], weights: &[f32], mixes: &mut [f32], rows: u32, epsilon: f32) {
+        static mut SQUARES: SharedArray<f64, 256> = SharedArray::UNINIT;
+        let _ = launch;
+        let row = thread::blockIdx_x() as usize;
+        let thread = thread::threadIdx_x() as usize;
+        if row >= rows as usize {
+            return;
+        }
+        let mut sum = 0.0f64;
+        let mut step = 0usize;
+        while step < 80 {
+            let value = convert::bf16_to_f32(streams[row * 20480 + step * 256 + thread]) as f64;
+            sum += value * value;
+            step += 1;
+        }
+        SQUARES[thread] = sum;
+        thread::sync_threads();
+        let lane = thread % 32;
+        let even = (SQUARES[lane] + SQUARES[128 + lane]) + (SQUARES[64 + lane] + SQUARES[192 + lane]);
+        let odd = (SQUARES[32 + lane] + SQUARES[160 + lane]) + (SQUARES[96 + lane] + SQUARES[224 + lane]);
+        let mut total = even + odd;
+        total += warp::shuffle_down_f64(total, 16);
+        total += warp::shuffle_down_f64(total, 8);
+        total += warp::shuffle_down_f64(total, 4);
+        total += warp::shuffle_down_f64(total, 2);
+        total += warp::shuffle_down_f64(total, 1);
+        let scale = (1.0 / (total / 20480.0 + epsilon as f64).sqrt()) as f32;
+        let warp = thread / 32;
+        let mut turn = 0usize;
+        while turn < 3 {
+            let mix = turn * 8 + warp;
+            let mut dot = 0.0f64;
+            let mut step = 0usize;
+            while step < 640 {
+                let at = step * 32 + lane;
+                dot += convert::bf16_to_f32(streams[row * 20480 + at]) as f64 * weights[mix * 20480 + at] as f64;
+                step += 1;
+            }
+            dot += warp::shuffle_down_f64(dot, 16);
+            dot += warp::shuffle_down_f64(dot, 8);
+            dot += warp::shuffle_down_f64(dot, 4);
+            dot += warp::shuffle_down_f64(dot, 2);
+            dot += warp::shuffle_down_f64(dot, 1);
+            if lane == 0 {
+                mixes[row * 24 + mix] = dot as f32 * scale;
+            }
+            turn += 1;
+        }
+    }
+
+    /// `rt_vision_inject_mhc_kernel` (05_embed_mhc.cuh): the rows of an image go into all four streams. `sources` has
+    /// for each row of the chunk which row of the image it gets, or a number past the last one. The C++ has the list the
+    /// other way round, from the image's rows to the chunk's, and trusts it to name no row twice. Here no list can make two
+    /// blocks write the same row. With `checked`, nothing is written unless `record` says that the image `number` has
+    /// arrived whole. A kernel before this one on the same stream wrote it, so no fence is needed.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        streams.len() == 20480 * sources.len(), record.len() == 4,
+    ))]
+    #[verify(no_oob_idx(sources, image, record, streams), disjoint_writes(streams))]
+    pub fn place_image(
+        sources: &[u32], image: &[u16], record: &[u32], streams: &mut [u16], checked: u32, number: u32,
+    ) {
+        let _ = launch;
+        let stream = thread::blockIdx_y() as usize;
+        let row = stream / 4;
+        let d = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
+        if row >= sources.len() || d >= HIDDEN {
+            return;
+        }
+        let arrived = number != 0 && record[0] == number && record[1] == number && record[2] == 1;
+        if checked != 0 && !arrived {
+            return;
+        }
+        let of = sources[row] as usize * HIDDEN + d;
+        if of < image.len() {
+            streams[stream * HIDDEN + d] = image[of];
+        }
+    }
+
     /// `rt_act_quant_dequant_fp8_inplace_kernel` (06_norm_rope_quant.cuh:339).
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
@@ -400,6 +507,66 @@ pub fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Er
         })
         .collect();
     check.same("rms.scales", &scales, &expected)?;
+
+    // 300 rows of partial sums, so that the second block is not full.
+    let sums: Vec<f64> = check.words(2400).iter().map(|&bits| bits as f64 / 65536.0).collect();
+    let mut scales = DeviceBuffer::<f32>::zeroed(&stream, 300)?;
+    let launch = module.prepare_last_scale(LaunchConfig1D::new(2, 256, 0))?;
+    module.last_scale(&stream, &launch, &check.give("last.sums", &sums)?, &mut scales, 1e-6)?;
+    let expected: Vec<f32> = sums
+        .chunks(8)
+        .map(|row| (1.0 / (row[1..].iter().fold(row[0], |total, sum| total + sum) / 20480.0 + 1e-6f32 as f64).sqrt()) as f32)
+        .collect();
+    check.same("last.scales", &scales, &expected)?;
+
+    // Values as above, and weights from 2^-32 to 2. The reference halves the sums as the C++ does.
+    let values: Vec<u16> = words[..20480].iter().map(|&bits| bits as u16).collect();
+    let weights: Vec<f32> =
+        check.words(24 * 20480).iter().map(|bits| f32::from_bits((bits & 0x8FFF_FFFF) + 0x3000_0000)).collect();
+    let mut mixes = DeviceBuffer::<f32>::zeroed(&stream, 48)?;
+    let launch = module.prepare_project(LaunchConfig1D::new(2, 256, 0))?;
+    let (on_values, on_weights) = (check.give("project.streams", &[&values[..], &values[..]].concat())?, check.give("project.weights", &weights)?);
+    module.project(&stream, &launch, &on_values, &on_weights, &mut mixes, 2, 1e-6)?;
+    let halve = |sums: &mut [f64]| {
+        let mut half = sums.len() / 2;
+        while half > 0 {
+            (0..half).for_each(|at| sums[at] += sums[at + half]);
+            half /= 2;
+        }
+        sums[0]
+    };
+    let mut squares = [0.0f64; 256];
+    values.iter().enumerate().for_each(|(at, &bits)| squares[at % 256] += (float(bits) as f64).powi(2));
+    let scale = (1.0 / (halve(&mut squares) / 20480.0 + 1e-6f32 as f64).sqrt()) as f32;
+    let expected: Vec<f32> = weights
+        .chunks(20480)
+        .map(|weights| {
+            let mut dots = [0.0f64; 32];
+            values.iter().zip(weights).enumerate().for_each(|(at, (&bits, &weight))| dots[at % 32] += float(bits) as f64 * weight as f64);
+            halve(&mut dots) as f32 * scale
+        })
+        .collect();
+    check.same("project.mixes", &mixes, &expected.repeat(2))?;
+
+    // An image of three rows for a chunk of six, whose second and fifth row are text. Then a record of another image.
+    let image = check.halves(3 * HIDDEN);
+    let sources = [2u32, u32::MAX, 0, 1, 3, 2];
+    let before = check.halves(6 * 4 * HIDDEN);
+    let (on_image, on_sources) = (check.give("image.rows", &image)?, check.give("image.sources", &sources)?);
+    let launch = module.prepare_place_image(LaunchConfig2D::new((20, 24), (256, 1), 0))?;
+    for (name, record, checked) in [("any", [0u32, 0, 0, 0], 0), ("whole", [9, 9, 1, 0], 1), ("other", [9, 8, 1, 0], 1), ("failed", [9, 9, 2, 0], 1)] {
+        let mut streams = check.give("image.before", &before)?;
+        let on_record = check.give(&format!("image.{name}.record"), &record)?;
+        module.place_image(&stream, &launch, &on_sources, &on_image, &on_record, &mut streams, checked, 9)?;
+        let is_there = name == "any" || name == "whole";
+        let expected: Vec<u16> = (0..before.len())
+            .map(|at| {
+                let source = sources[at / (4 * HIDDEN)] as usize;
+                if is_there && source < 3 { image[source * HIDDEN + at % HIDDEN] } else { before[at] }
+            })
+            .collect();
+        check.same(&format!("image.{name}.streams"), &streams, &expected)?;
+    }
 
     // 37 groups of 32, so that the last block is not full, each with a range of its own.
     let mut values: Vec<u16> = check.halves(37 * 32);

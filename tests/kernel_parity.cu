@@ -233,6 +233,32 @@ void small() {
     must(cudaGetLastError());
     compare("rms.scales", scales);
 
+    auto* last = zeros<float>(300);
+    rt_glp_rsqrt_final_kernel<<<2, 256>>>(given<double>("last.sums"), last, 300, 1e-6f);
+    must(cudaGetLastError());
+    compare("last.scales", last);
+
+    auto* mixes = zeros<float>(48);
+    rt_mhc_project_kernel<<<dim3(1, 2), 256>>>(
+        given<Bf16>("project.streams"), given<float>("project.weights"), ds41::pack::DTYPE_F32, mixes, 2, 20480, 1e-6f);
+    must(cudaGetLastError());
+    compare("project.mixes", mixes);
+
+    // The C++ takes the four rows that get one of the image: 0, 2, 3 and 5.
+    auto* rows = zeros<uint32_t>(4);
+    auto* of = zeros<uint32_t>(4);
+    const uint32_t to[4] = {0, 2, 3, 5}, from[4] = {2, 0, 1, 2};
+    must(cudaMemcpy(rows, to, sizeof(to), cudaMemcpyDefault));
+    must(cudaMemcpy(of, from, sizeof(from), cudaMemcpyDefault));
+    for (const std::string name : {"any", "whole", "other", "failed"}) {
+        auto* streams = given<Bf16>("image.before");
+        const auto* record = given<ds41::vision::VisionRxCompletion>(("image." + name + ".record").c_str());
+        rt_vision_inject_mhc_kernel<<<dim3(20, 4), 256>>>(
+            given<Bf16>("image.rows"), rows, of, streams, 4, 5120, name == "any" ? nullptr : record, 9);
+        must(cudaGetLastError());
+        compare(("image." + name + ".streams").c_str(), streams);
+    }
+
     auto* fp8 = given<Bf16>("round.values");
     auto* fp4 = given<Bf16>("round.values");
     rt_act_quant_dequant_fp8_inplace_kernel<<<10, 128>>>(fp8, 37, 32);
