@@ -1,18 +1,18 @@
 # FILE KERNEL STATE, where STATE is: ported RUST_KERNEL | off SWITCH (launched only with it) | never (nothing launches it) | todo
 include/ds41_decode_moe_lpt.cuh build_w2_table todo 10 lines
 include/ds41_decode_moe_lpt.cuh rt_lpt_poison_direct_mr_kernel todo 10 lines
-include/ds41_decode_moe_lpt.cuh rt_moe_build_lpt_order_kernel todo 19 lines
+include/ds41_decode_moe_lpt.cuh rt_moe_build_lpt_order_kernel never (nothing but tests calls launch_build_lpt_order)
 include/ds41_decode_moe_lpt.cuh rt_moe_decode_lpt_fused_kernel todo
 include/ds41_decode_moe_lpt.cuh rt_moe_decode_w1w3_lpt_kernel todo 0 lines
 include/ds41_decode_moe_lpt.cuh rt_moe_decode_w1w3_lpt_redasync_kernel todo
 include/ds41_decode_moe_lpt.cuh rt_moe_decode_w2_lpt_kernel todo 76 lines
-include/ds41_decode_moe_lpt.cuh rt_moe_decode_w2_lpt_lockfree_kernel todo 91 lines
+include/ds41_decode_moe_lpt.cuh rt_moe_decode_w2_lpt_lockfree_kernel never (nothing but tests calls launch_decode_w2_lpt_lockfree)
 include/ds41_decode_moe_lpt.cuh rt_moe_decode_w2_lpt_redasync_kernel todo
 include/ds41_decode_moe_opt.cuh router_shared_ldg256 todo
 include/ds41_decode_moe_opt.cuh rt_moe_decode_w1w3_p13c_k16_m8_kernel todo 242 lines
 include/ds41_decode_moe_opt.cuh rt_moe_decode_w1w3_p15i_k16seq_kernel todo 290 lines
 include/ds41_decode_moe_opt.cuh rt_moe_prefill_w1w3_p15m_m32_kernel todo 302 lines
-include/ds41_decode_moe_opt.cuh rt_prefetch_l2_weights_kernel todo 23 lines
+include/ds41_decode_moe_opt.cuh rt_prefetch_l2_weights_kernel never (nothing calls launch_prefetch_l2_weights_p13c)
 include/ds41_l2pf_post.cuh l2pf_post_kernel todo 20 lines
 include/ds41_prefill_moe_tma.cuh rt_prefill_moe_w1w3_tma_64x96_kernel todo 345 lines
 include/ds41_prefill_moe_tma.cuh rt_prefill_moe_w2_tma_128_kernel todo 529 lines
@@ -24,7 +24,7 @@ include/ds41_router_l2_prefetch_cuda.cuh p20d_cert_router_screen_gemv_96cta_kern
 include/ds41_router_l2_prefetch_cuda.cuh p20d_cert_router_screen_standalone_kernel todo 192 lines
 include/ds41_z2b_mxfp8.cuh coop8 todo 82 lines
 include/ds41_z2b_mxfp8.cuh wide todo
-include/ds41_z2b_mxfp8_cuda.cuh z2b_decode_to_raw_gpu_kernel todo 62 lines
+include/ds41_z2b_mxfp8_cuda.cuh z2b_decode_to_raw_gpu_kernel never (nothing calls launch_z2b_decode_to_raw_gpu)
 include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_coop4_kernel todo
 include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_tide_sma_kernel todo
 include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_woa_atomic_quant_kernel todo
