@@ -27,14 +27,21 @@ groups = [('start', r'load|start|warm'), ('prefill', r'prefill_.*|resume|image|s
           ('one', r'decode_1(_again)?|(verify|draft)_1(_deep)?(_again)?|fork'),
           ('many', r'decode_.*|draft_.*|verify_.*'), ('state', r'checkpoint.*|restore|stop')]
 counts, variants = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
-phase = ''
+phase, products = '', collections.defaultdict(collections.Counter)
 for line in open(trace):
     if line.startswith('== '): phase = line[3:].strip(); continue
+    group = next(g for g, pattern in groups if re.fullmatch(pattern, phase)) if phase else ''
+    # `multiply OUT N x M / STRIDE : TYPE <- WEIGHT K x N ... INPUT ...`
+    m = re.match(r'multiply \S+ (\d+)x(\d+)/\d+:(\d+) <- (\S+) (\d+)x', line)
+    if m:
+        weight = re.sub(r'\d+', 'N', re.sub(r'\+\d+$', '', m[4]), count=1)
+        products[weight, m[1], m[5], {'0': 'f32'}.get(m[3], 'bf16')][group] += 1
+        continue
     m = re.match(r'(?:> )?launch (.*?) grid \S+ block (\S+)(?: shared (\d+))?', line)
     if not m: continue
     name, _, arguments = m[1].partition('<')
     arguments = re.sub(r'(\d)u\b', r'\1', re.sub(r'\([^()]*\)', '', arguments[:-1]))
-    counts[name][next(g for g, pattern in groups if re.fullmatch(pattern, phase))] += 1
+    counts[name][group] += 1
     shared = f' shared {m[3]}' if m[3] else ''
     variants[name][f'<{arguments}> block {m[2]}{shared}'] += 1
 
@@ -55,6 +62,14 @@ with open(out + '/default_kernels.txt', 'w') as f:
         where = f'  ({home(name)})' if crate == '-' else ''
         f.write(f'{sum(c.values()):7}{c["start"]:7}{c["prefill"]:8}{c["one"]:6}{c["many"]:6} ')
         f.write(f'{crate:<11} {what:<6} {name}{where}\n')
+    f.write('''
+# What cuBLASLt multiplies by default: `cublasLtMatmul` in place of a kernel, in long prefills. It picks its way itself,
+# and ds41-fast only takes one that doesn't split K. If it offers none, a kernel of ds41-fast does it: here one was
+# always offered, since the library is a stand-in. Columns as above, then the weight, its rows and columns, the result.
+''')
+    for key, c in sorted(products.items(), key=lambda x: (-sum(x[1].values()), x[0])):
+        f.write(f'{sum(c.values()):7}{c["start"]:7}{c["prefill"]:8}{c["one"]:6}{c["many"]:6} ')
+        f.write(f'{key[0]} {key[1]}x{key[2]} {key[3]}\n')
 with open(out + '/default_variants.txt', 'w') as f:
     f.write('# Template arguments, blocks and shared memory of the launches in default_kernels.txt, with their '
             'count.\n')
@@ -62,6 +77,6 @@ with open(out + '/default_variants.txt', 'w') as f:
         for text, n in variants[name].most_common():
             f.write(f'{n:7} {name}{text}\n')
 wrong = [n for n in order if state.get(n, ('', ''))[1] == 'never']
-print(f'{len(order)} kernels, {sum(map(len, variants.values()))} variants. No list has {len(set(order) - set(state))}. '
+print(f'{sum(sum(c.values()) for c in products.values())} products of cuBLASLt. {len(order)} kernels, {sum(map(len, variants.values()))} variants. No list has {len(set(order) - set(state))}. '
       f'Launched, but `never` in a list: {len(wrong)}. In a list as todo, but not launched here: '
       f'{sum(w == "todo" and n not in counts for n, (_, w) in state.items())}.')

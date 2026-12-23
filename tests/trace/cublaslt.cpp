@@ -76,9 +76,15 @@ cublasStatus_t cublasLtMatmulAlgoGetHeuristic(cublasLtHandle_t, cublasLtMatmulDe
     *found = 1;
     return CUBLAS_STATUS_SUCCESS;
 }
-cublasStatus_t cublasLtMatmulAlgoConfigGetAttribute(const cublasLtMatmulAlgo_t*, cublasLtMatmulAlgoConfigAttributes_t,
+// ds41-fast only takes a way that doesn't split K. With any other it uses its own kernels, and says nothing.
+cublasStatus_t cublasLtMatmulAlgoConfigGetAttribute(const cublasLtMatmulAlgo_t*,
+                                                    cublasLtMatmulAlgoConfigAttributes_t what,
                                                     void* value, size_t size, size_t* written) {
     std::memset(value, 0, size);
+    if (what == CUBLASLT_ALGO_CONFIG_SPLITK_NUM && size == 4) {
+        const uint32_t one = 1;
+        std::memcpy(value, &one, 4);
+    }
     if (written) *written = size;
     return CUBLAS_STATUS_SUCCESS;
 }

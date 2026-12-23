@@ -73,10 +73,10 @@
     185      0      69    32    84 draft_body  todo   rt_dspark_kv_norm_rope_qdq_scatter_kernel
     185      0       0    48   137 moe         never  z2b_mxfp8_decode_tide_sma_kernel
     183      0       0    15   168 attention   todo   lctx_decode_cutoffs_kernel
-    176      0     152     0    24 moe         todo   rt_linear_bf16_mma_large_kernel
     160      0      59    22    79 head        todo   rt_act_quant_mxfp8_bf16_kernel
     156      0      24    28   104 attention   todo   rt_csa2_write_compressed_pool_kernel
     155      0     155     0     0 prefill     todo   rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel
+    152      0     128     0    24 moe         todo   rt_linear_bf16_mma_large_kernel
     150      0      51    21    78 moe         todo   rt_linear_dense_kernel
     147      0      38    16    93 draft_body  todo   rt_csa2_indexer_fast_small_ctx_kernel
     138      0      39    21    78 draft_body  todo   rt_capture_mhc_mean_tap_kernel
@@ -123,7 +123,6 @@
      47      0      47     0     0 prefill     todo   rt_prefill_csa2_scatter_356b_to_pools_kernel
      42      0       0    11    31 streams     todo   rt_early_l2_prefetch_kernel
      42      0      40     0     2 attention   todo   rt_engram_gate_add_prefill_kernel
-     41      0      41     0     0 prefill     todo   rt_prefill_linear_mxfp8_64x128_k128_kernel
      40     40       0     0     0 moe         todo   build_w2_table
      40      0      40     0     0 core        ported rt_kv_win_mxfp8_dequant_to_bf16_kernel
      38      0       0     7    31 head        never  g16_merge_kernel
@@ -175,7 +174,6 @@
       4      0       4     0     0 streams     todo   rt_engram_gather_quant_mxfp8_kernel
       4      0       0     4     0 draft_body  todo   rt_fork_sync_prefix_comp_kv_kernel
       4      0       0     0     4 head        todo   rt_gather_slot_taps_kernel
-      4      0       4     0     0 prefill     todo   rt_prefill_bf16_gemm_64x64_kernel
       3      0       0     3     0 core        ported rt_kv_restore_carry_kernel
       3      0       0     3     0 core        ported rt_kv_win_ring_restore_kernel
       3      0       3     0     0 prefill     todo   rt_prefill_csa2_local_pool_2to1_off_kernel
@@ -198,3 +196,16 @@
       1      0       0     0     1 core        ported rt_row_fault_kernel
       1      0       1     0     0 core        ported rt_vision_inject_mhc_kernel
       1      0       0     0     1 draft_body  todo   unpack_head7_kernel
+
+# What cuBLASLt multiplies by default: `cublasLtMatmul` in place of a kernel, in long prefills. It picks its way itself,
+# and ds41-fast only takes one that doesn't split K. If it offers none, a kernel of ds41-fast does it: here one was
+# always offered, since the library is a stand-in. Columns as above, then the weight, its rows and columns, the result.
+     28      7      21     0     0 layers.N.attn.compressor.wkv.weight 512x5120 f32
+     27      7      20     0     0 layers.N.engram.wkv.weight 25600x6144 bf16
+     24      3      21     0     0 layers.N.attn.indexer.wq_b.weight 4096x1280 bf16
+     14      7       7     0     0 layers.N.attn.compressor.wkv.weight 512x5120 bf16
+      3      3       0     0     0 layers.N.attn.wkv.weight 512x5120 bf16
+      3      3       0     0     0 layers.N.ffn.shared_experts.w1.weight 576x5120 bf16
+      3      3       0     0     0 layers.N.ffn.shared_experts.w2.weight 5120x576 f32
+      2      2       0     0     0 layers.N.attn.wq_a.weight 1280x5120 bf16
+      2      2       0     0     0 layers.N.attn.wq_b.weight 8192x1280 bf16

@@ -151,14 +151,14 @@
       5 z2b_mxfp8_decode_tide_sma_kernel<true, 4, 16, 256, 4, false, 1, 128, true> block 128
       2 z2b_mxfp8_decode_tide_sma_kernel<true, 4, 16, 256, 4, false, 1, 512, true> block 128
     183 lctx_decode_cutoffs_kernel<512> block 256
-    104 rt_linear_bf16_mma_large_kernel<false, 0, 32, 32, 2, 4> block 256
-     51 rt_linear_bf16_mma_large_kernel<false, 0, 128, 128, 4, 2> block 256
-     17 rt_linear_bf16_mma_large_kernel<true, 0, 128, 128, 4, 2> block 256
-      3 rt_linear_bf16_mma_large_kernel<false, 0, 64, 128, 4, 2> block 256
-      1 rt_linear_bf16_mma_large_kernel<true, 0, 64, 128, 4, 2> block 256
     160 rt_act_quant_mxfp8_bf16_kernel<false> block 128
     156 rt_csa2_write_compressed_pool_kernel<> block 256
     155 rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel<> block 256 shared 66688
+    104 rt_linear_bf16_mma_large_kernel<false, 0, 32, 32, 2, 4> block 256
+     33 rt_linear_bf16_mma_large_kernel<false, 0, 128, 128, 4, 2> block 256
+     11 rt_linear_bf16_mma_large_kernel<true, 0, 128, 128, 4, 2> block 256
+      3 rt_linear_bf16_mma_large_kernel<false, 0, 64, 128, 4, 2> block 256
+      1 rt_linear_bf16_mma_large_kernel<true, 0, 64, 128, 4, 2> block 256
     150 rt_linear_dense_kernel<false> block 32x4
     147 rt_csa2_indexer_fast_small_ctx_kernel<> block 256
     138 rt_capture_mhc_mean_tap_kernel<> block 256
@@ -225,7 +225,6 @@
      47 rt_prefill_csa2_scatter_356b_to_pools_kernel<> block 256
      42 rt_early_l2_prefetch_kernel<> block 256
      42 rt_engram_gate_add_prefill_kernel<> block 256
-     41 rt_prefill_linear_mxfp8_64x128_k128_kernel<true, false> block 256
      40 build_w2_table<> block 256
      40 rt_kv_win_mxfp8_dequant_to_bf16_kernel<> block 256
      21 g16_merge_kernel<> block 64
@@ -295,8 +294,6 @@
       4 rt_engram_gather_quant_mxfp8_kernel<> block 128
       4 rt_fork_sync_prefix_comp_kv_kernel<> block 256
       4 rt_gather_slot_taps_kernel<> block 256
-      3 rt_prefill_bf16_gemm_64x64_kernel<false, 0> block 128
-      1 rt_prefill_bf16_gemm_64x64_kernel<true, 0> block 128
       3 rt_kv_restore_carry_kernel<> block 256
       3 rt_kv_win_ring_restore_kernel<> block 256
       3 rt_prefill_csa2_local_pool_2to1_off_kernel<> block 256
