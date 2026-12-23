@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import fused, ptx
 
 SEEDS = 6  # the most inputs for each case, if the first don't settle all sums
+MOST = 12  # lines for a test
 
 
 class Kernel:
@@ -68,7 +69,8 @@ def compare(name, make, how, pair, sides):
         else: unsure.append(f'{where}: the other kernel has no sum of the same numbers')
     if bytes_differ and not differ: (unsure if any(k.unclear for k in kernels) else differ).append(f'with the sums as ptxas makes them, {bytes_differ}')
     if unsure and not differ and how.get('pairs'): return 'settled', [f'{len(unsure)} not compared: {how["pairs"]}'] + ([', '.join(f'{n} {what}' for what, n in fine.items())] if fine else [])
-    return ('DIFFERS' if differ else "can't tell" if unsure else 'same'), differ + unsure + ([', '.join(f'{n} {what}' for what, n in fine.items())] if fine else [])
+    lines = differ + unsure; more = [f'and {len(lines) - MOST} more'] if len(lines) > MOST else []
+    return ('DIFFERS' if differ else "can't tell" if unsure else 'same'), lines[:MOST] + more + ([', '.join(f'{n} {what}' for what, n in fine.items())] if fine else [])
 
 
 def main():
