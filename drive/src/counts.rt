@@ -1,0 +1,120 @@
+//! What the engine counts for `/metrics`: `ds41_metrics_t` and `ds41_prefix_stats_t`. Nothing here decides anything.
+//! Every number stops at 2^64 - 1.
+
+ghost { from Rattle.drive.specs.Counts use after_answer, after_begin, after_park, none_yet, up };
+
+/// What a prompt began with. `DS41_PREFIX_KIND_*`.
+#[derive(Clone, Copy)]
+pub enum Origin {
+    /// A checkpoint had its whole prompt, so nothing ran.
+    Whole,
+    /// It went on from a checkpoint. `shared` says that the slot of that is still there for others.
+    Checkpoint { shared: bool },
+    /// It got pages, and ran some rows again for its state.
+    Replay,
+    Nothing,
+}
+
+#[derive(Clone, Copy)]
+pub struct Counts {
+    /// Turns, and pieces of a chunk.
+    pub steps: u64,
+    /// Drafts that were checked, and how many of them were right. `slot_steps` is how often a slot had any.
+    pub drafts: u64,
+    pub accepted: u64,
+    pub slot_steps: u64,
+    /// Tokens that requests got.
+    pub emitted: u64,
+    /// Requests that ended because of numbers that aren't any.
+    pub faults: u64,
+    /// Prompts, by what they began with.
+    pub whole: u64,
+    pub checkpoint: u64,
+    pub shared: u64,
+    pub replay: u64,
+    pub nothing: u64,
+    /// Requests that nobody wanted any more whose slot is there for others, with a checkpoint or without.
+    pub parks: u64,
+    pub bare_parks: u64,
+    /// Tokens of prompts that didn't have to run, and those that did.
+    pub reused: u64,
+    pub read: u64,
+}
+
+#[total]
+fn up(count: u64, by: u64) -> u64
+    ensures { result ≡ up count by }
+{
+    count.saturating_add(by)
+}
+
+impl Counts {
+    #[total]
+    pub fn new() -> Counts
+        ensures { result ≡ none_yet }
+    {
+        Counts {
+            steps: 0, drafts: 0, accepted: 0, slot_steps: 0, emitted: 0, faults: 0, whole: 0, checkpoint: 0, shared: 0,
+            replay: 0, nothing: 0, parks: 0, bare_parks: 0, reused: 0, read: 0,
+        }
+    }
+
+    #[total]
+    pub fn step(&mut self)
+        ensures { self.new ≡ record self.old { steps = up self.old.steps 1 } }
+    {
+        self.steps = up(self.steps, 1);
+    }
+
+    /// A slot with so many drafts got so many tokens. The last of these is no draft.
+    #[total]
+    pub fn answer(&mut self, drafts: usize, tokens: usize)
+        ensures { self.new ≡ after_answer self.old drafts tokens }
+    {
+        self.emitted = up(self.emitted, tokens as u64);
+        if 0 < drafts && 0 < tokens {
+            self.drafts = up(self.drafts, drafts as u64);
+            self.accepted = up(self.accepted, tokens as u64 - 1);
+            self.slot_steps = up(self.slot_steps, 1);
+        }
+    }
+
+    #[total]
+    pub fn fault(&mut self)
+        ensures { self.new ≡ record self.old { faults = up self.old.faults 1 } }
+    {
+        self.faults = up(self.faults, 1);
+    }
+
+    /// The slot of a request that nobody wanted any more stays, and `kept` says whether it has a checkpoint.
+    #[total]
+    pub fn park(&mut self, kept: bool)
+        ensures { self.new ≡ after_park self.old kept }
+    {
+        if kept {
+            self.parks = up(self.parks, 1);
+        } else {
+            self.bare_parks = up(self.bare_parks, 1);
+        }
+    }
+
+    /// A prompt of so many tokens begins, and so many of them don't have to run.
+    #[total]
+    pub fn begin(&mut self, origin: Origin, prompt: u32, reused: u32)
+        ensures { self.new ≡ after_begin self.old origin prompt reused }
+    {
+        match origin {
+            Origin::Whole => self.whole = up(self.whole, 1),
+            Origin::Checkpoint { shared } => {
+                self.checkpoint = up(self.checkpoint, 1);
+                if shared {
+                    self.shared = up(self.shared, 1);
+                }
+            }
+            Origin::Replay => self.replay = up(self.replay, 1),
+            Origin::Nothing => self.nothing = up(self.nothing, 1),
+        }
+        self.reused = up(self.reused, reused as u64);
+        self.read = up(self.read, prompt.saturating_sub(reused) as u64);
+    }
+}

@@ -12,10 +12,12 @@
 ghost { from Rattle.drive.specs use slots_of };
 
 pub mod books;
+pub mod counts;
 pub mod flying;
 pub mod request;
 
 use crate::books::{number, Books, Now, Settings};
+use crate::counts::Counts;
 use crate::flying::shapes_of;
 use forwards::flight::Flight;
 use forwards::{PROMPT, PROMPT_END};
@@ -117,6 +119,39 @@ impl Drive {
         self.books.unwanted.push(id);
     }
 
+    /// What the engine has counted since it began.
+    #[total]
+    pub fn counts(&self) -> Counts
+        ensures { result ≡ self.now.books.counts }
+    {
+        self.books.counts
+    }
+
+    /// How many requests have no slot yet.
+    #[total]
+    pub fn waiting(&self) -> usize {
+        self.books.waiting()
+    }
+
+    /// The slots that have a request, and how many tokens these slots have.
+    #[total]
+    pub fn load(&self) -> (u32, u32) {
+        let engine = match &self.doing {
+            Doing::Rests(stepper) => stepper.engine(),
+            Doing::Layers(stepper, _) => stepper.engine(),
+            Doing::Turn(run, _, _) => run.engine(),
+        };
+        let (mut busy, mut tokens, mut slot): (u32, u32, u32) = (0, 0, 0);
+        while slot < engine.memory().count() {
+            if let Some(_) = engine.job(slot) {
+                busy = busy.saturating_add(1);
+                tokens = tokens.saturating_add(engine.held(slot));
+            }
+            slot += 1;
+        }
+        (busy, tokens)
+    }
+
     /// What the requests got since the last time.
     #[total]
     pub fn news(&mut self) -> Vec<News> {
@@ -183,6 +218,7 @@ impl Drive {
                     }
                     let mut stepper = stepper;
                     stepper.took(&piece, us);
+                    books.counts.step();
                     Ok(Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing })
                 }
                 Doing::Turn(run, flight, before) => {
