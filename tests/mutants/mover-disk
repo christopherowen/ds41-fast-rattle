@@ -1,0 +1,135 @@
+            check!(good, "the disk didn't read all bytes");
+=>
+----
+                if sent.refused {
+=>
+                if false {
+----
+                    (sent.taken, sent.left) = (sent.taken + count, sent.left - count);
+=>
+                    (sent.taken, sent.left) = (sent.taken + sent.left, 0);
+----
+                    (sent.taken, sent.left, sent.refused) = (all - uring.waiting().min(all), 0, true);
+=>
+                    (sent.taken, sent.left, sent.refused) = (sent.taken, 0, true);
+----
+            forget((self.scratch.clone(), self.room.clone()));
+=>
+----
+        forget(running.to);
+=>
+----
+            Err(_) => self.lost |= keep(running),
+=>
+            Err(_) => _ = keep(running),
+----
+        check!(!self.has_lost(), "the disk didn't answer, and may still write into the buffer");
+=>
+----
+        let fillers = if self.fills { fillers_for(pieces.len() as u32, uring.entries()) } else { 0 };
+=>
+        let fillers = 0;
+----
+            let work = Work::Read { file, from: piece.from, to, len: piece.len, buffer: is_room.then_some(0) };
+=>
+            let work = Work::Read { file, from: piece.from, to, len: piece.len, buffer: Some(0) };
+----
+        let first = self.next + 1;
+=>
+        let first = 1;
+----
+                return Err(self.stop(sent, "the kernel answered what nobody asked for"));
+=>
+                continue;
+----
+        uring.take_back();
+=>
+----
+            for name in names {
+=>
+            for name in names.into_iter().skip(1) {
+----
+            if sent.batch.fillers() > sent.fillers - fillers {
+=>
+            if false {
+----
+                (Until::Over, left, 0) => left,
+=>
+                (Until::Over, left, _) => left,
+----
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+=>
+----
+            running.at += count;
+=>
+            running.at += count.max(TOGETHER as usize);
+----
+        let at = self.tail & self.asked[MASK];
+=>
+        let at = self.tail;
+----
+        head.store(at.wrapping_add(1), Release);
+=>
+        head.store(at.wrapping_add(2), Release);
+----
+        self.queues.word(self.asked[NUMBERS] + at).store(at, Relaxed);
+=>
+----
+        file.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => Error(format!("{shown} is in use by another process")),
+            TryLockError::Error(error) => Error(format!("can't lock {shown}: {error}")),
+        })?;
+=>
+----
+    check!(found.mode() & 0o077 == 0, "others can enter {shown}");
+=>
+----
+            options.read(true).write(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | flags).open(&path)
+=>
+            options.read(true).write(true).create(true).mode(0o600).custom_flags(flags).open(&path)
+----
+            found.is_file() && found.uid() == user() && found.nlink() == 1,
+=>
+            found.is_file() && found.uid() == user(),
+----
+        check!(free >= needed, "the disk has {} GiB free, but the file needs {}", free >> 30, needed >> 30);
+=>
+----
+        check!(found == *sums, "block {block} isn't what was written");
+=>
+----
+        Ok(BLOCKS_AT + u64::from(block) * BLOCK as u64 + at as u64)
+=>
+        Ok(BLOCKS_AT + u64::from(block) * BLOCK as u64)
+----
+        check!(from.len() <= BLOCK - at.min(BLOCK), "a block has no room for {} bytes at {at}", from.len());
+=>
+----
+        state.failed = None;
+=>
+----
+            state.stops = true;
+            self.shared.more.notify_all();
+            return Err(Error("the disk didn't read the blocks in time".into()));
+=>
+            return Err(Error("the disk didn't read the blocks in time".into()));
+----
+                state.failed.get_or_insert(error);
+=>
+                _ = error;
+----
+    std::array::from_fn(|i| crc(&block[i * QUARTER..(i + 1) * QUARTER]))
+=>
+    std::array::from_fn(|i| crc(&block[i * QUARTER..(i + 1) * QUARTER - 1]))
+----
+            let stops = self.changed.wait_timeout_while(stops, EVERY, |stops| !*stops);
+=>
+            let stops = self.changed.wait_timeout_while(stops, Duration::from_secs(5), |stops| !*stops);
+----
+            0 => return Err(ErrorKind::UnexpectedEof.into()),
+=>
+            0 => return Ok(()),
+----
+        let got = unsafe { libc::pread(file.as_raw_fd(), to.add(done).cast(), len - done, at) };
+=>
+        let got = unsafe { libc::pread(file.as_raw_fd(), to.add(done).cast(), len, at) };
