@@ -74,4 +74,53 @@ def _(rng, width=128, lone=None, at=True, passes=True, n=12):
         Call('check_carry', n, 256, [Slice('keys'), some('scores', width), some('slots', not lone), some('positions', not lone), n, width, Slice('faults'), some('fault_at', at), some('passes', passes), 77, 9, lone or -1])
 
 
+# ---------------------------------------------------------------- keys.rs
+TURNS = np.float32(1 / 10000 ** (np.arange(0, 64, 2) / 64))
+
+
+def dense(rng, shape, kind, low=-2, high=2): return dict(wide=floats(rng, shape, low, high), narrow=bf16(rng, shape, low, high)), 'wide' if kind == 'F32' else 'narrow', [some('wide', kind == 'F32'), some('narrow', kind != 'F32')]
+def places(rng, n): return np.concatenate([i32(0, 127, 128, 105700, 999_999), rng.integers(0, 300_000, n)]).astype(np.int32)[:n]
+
+
+KINDS = [dict(kind='F32'), dict(kind='BF16')]
+
+
+def keys(rng, kind, n=7):
+    norm, name, both = dense(rng, 512, kind)
+    it = bf16(rng, (n, 512), -9, 3); it[n - 1] = 0; it[n - 2] = bf16(rng, 512, -100, 60)
+    return dict(keys=it, **norm, positions=places(rng, n), turns=TURNS, slots=(rng.permutation(n) - 1).astype(np.int32), windows=junk(rng, (n, 128, 512), np.uint16)), name, both
+
+
+@test('finish_keys', cases=KINDS)
+def _(rng, kind, n=7):
+    b, name, both = keys(rng, kind)
+    return b, Call('rt_dspark_kv_norm_rope_qdq_scatter_kernel', n, 256, ['keys', name, DTYPE[kind], 'positions', 'turns', None, None, n, EPS]), Call('finish_keys', n, 256, [Slice('keys'), *both, Slice('positions'), Slice('turns'), EPS])
+
+
+@test('keys_to_window', cases=KINDS)
+def _(rng, kind, n=7):
+    b, name, both = keys(rng, kind); b['slots'] += 1
+    return b, Call('rt_dspark_kv_norm_rope_qdq_scatter_kernel', n, 256, ['keys', name, DTYPE[kind], 'positions', 'turns', 'slots', 'windows', n, EPS]), Call('keys_to_window', n, 256, [Slice('keys'), *both, Slice('positions'), Slice('turns'), Slice('slots'), Slice('windows'), EPS])
+
+
+@test('keys_to_window without a slot', cases=KINDS)
+def _(rng, kind, n=7):
+    b, name, both = keys(rng, kind)
+    return b, Call('dspark_kv_norm_rope_qdq_scatter_pred_kernel', n, 256, ['keys', name, DTYPE[kind], 'positions', 'turns', 'slots', 'windows', n, EPS]), Call('keys_to_window', n, 256, [Slice('keys'), *both, Slice('positions'), Slice('turns'), Slice('slots'), Slice('windows'), EPS])
+
+
+@test('spread_keys', cases=KINDS)
+def _(rng, kind, drafts=2, length=5):
+    b, name, both = keys(rng, kind, drafts + 1); n = drafts * length; b['positions'] = places(rng, n); b['full'] = junk(rng, (n, 512), np.uint16)
+    return b, Call('dspark_dedup_kv_norm_rope_qdq_kernel', n, 256, ['keys', name, DTYPE[kind], 'positions', 'turns', 'full', drafts, length, EPS]), \
+        Call('spread_keys', n, 256, [Slice('keys'), *both, Slice('positions'), Slice('turns'), Slice('full'), drafts, length, EPS])
+
+
+@test('norm_and_quantize', cases=KINDS)
+def _(rng, kind, n=3):
+    norm, name, both = dense(rng, HIDDEN, kind)
+    b = dict(rows=bf16(rng, (n, HIDDEN), -9, 3), **norm, codes=junk(rng, (n, HIDDEN), np.uint8), scales=junk(rng, (n, HIDDEN // 32), np.uint8)); b['rows'][1] = bf16(rng, HIDDEN, -100, 60); b['rows'][2, :40] = 0
+    return b, Call('dspark_main_norm_quant_5120_kernel', n, 256, ['rows', name, DTYPE[kind], 'codes', 'scales', n, EPS]), Call('norm_and_quantize', n, 256, [Slice('rows'), *both, Slice('codes'), Slice('scales'), EPS])
+
+
 if __name__ == '__main__': main('draft_body')

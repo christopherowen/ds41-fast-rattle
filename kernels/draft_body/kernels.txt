@@ -1,6 +1,6 @@
 # FILE KERNEL STATE, where STATE is: ported RUST_KERNEL | off SWITCH (launched only with it) | never (nothing launches it) | todo
 include/ds41_dspark_body_opt.cuh dspark_dedup_embed_mhc_init_norm_quant_kernel todo 152 lines
-include/ds41_dspark_body_opt.cuh dspark_dedup_kv_norm_rope_qdq_kernel todo 62 lines
+include/ds41_dspark_body_opt.cuh dspark_dedup_kv_norm_rope_qdq_kernel ported keys::spread_keys
 include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_bf16_kernel todo 19 lines
 include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_f32_kernel todo 17 lines
 include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_fp8_kernel todo 26 lines
@@ -18,8 +18,8 @@ include/ds41_dspark_body_opt.cuh dspark_shortlist_merge4_contig_kernel todo 16 l
 include/ds41_dspark_body_opt.cuh dspark_shortlist_merge4_ptrs_kernel todo 16 lines
 include/ds41_dspark_body_opt.cuh dspark_sinkhorn_tiles_kernel todo 8 lines
 include/ds41_dspark_fast_body.cuh dspark_asym_lse_final_pack_p17f_kernel todo 257 lines
-include/ds41_dspark_fast_body.cuh dspark_kv_norm_rope_qdq_scatter_pred_kernel todo 69 lines
-include/ds41_dspark_fast_body.cuh dspark_main_norm_quant_5120_kernel todo 61 lines
+include/ds41_dspark_fast_body.cuh dspark_kv_norm_rope_qdq_scatter_pred_kernel ported keys::keys_to_window
+include/ds41_dspark_fast_body.cuh dspark_main_norm_quant_5120_kernel ported keys::norm_and_quantize
 include/ds41_dspark_fast_body.cuh dspark_markov_asym_p17f_part_kernel todo 844 lines
 include/ds41_dspark_fast_body.cuh dspark_reduce_asym_top16_lse_pack_p17f_kernel todo 997 lines
 include/ds41_dspark_fast_body.cuh dspark_ring_fused_mhc_epilogue_256t_kernel todo 235 lines
@@ -64,7 +64,7 @@ src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_h4_meta_kernel todo 19 
 src/runtime/18_dspark_kernels.cuh rt_dspark_compact_mtp2_rows_bf16_kernel todo 15 lines
 src/runtime/18_dspark_kernels.cuh rt_dspark_confidence_step_kernel todo 35 lines
 src/runtime/18_dspark_kernels.cuh rt_dspark_gather_bk_hidden_kernel todo 8 lines
-src/runtime/18_dspark_kernels.cuh rt_dspark_kv_norm_rope_qdq_scatter_kernel todo 71 lines
+src/runtime/18_dspark_kernels.cuh rt_dspark_kv_norm_rope_qdq_scatter_kernel ported keys::finish_keys without a window, keys::keys_to_window with one
 src/runtime/18_dspark_kernels.cuh rt_dspark_local_argmax_strided_kernel never 60 lines
 src/runtime/18_dspark_kernels.cuh rt_dspark_local_top2_lse_kernel todo 91 lines
 src/runtime/18_dspark_kernels.cuh rt_dspark_markov_add_devscale_kernel todo 31 lines
