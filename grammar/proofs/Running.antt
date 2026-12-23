@@ -6,8 +6,7 @@ from Rattle.grammar.crate.proofs.Living use state-ends
 from Rattle.grammar.crate.proofs.Reading use needs-more
 from Rattle.grammar.crate.proofs.States use After, At, AtStage, Goes, Held, Means, MeansOf
 from Rattle.grammar.crate.proofs.Staying use FineNext, step-stays
-from Rattle.grammar.specs use Accepts, End, GoodNodes, Lang, complete, is_whole, may_end, run, run_from, start, step
-from Rattle.grammar.specs.Good use Good
+from Rattle.grammar.specs use Accepts, End, GoodGrammar, GoodNodes, Lang, complete, is_whole, may_end, run, run_from, start, step
 from Rattle.grammar.types use
     chars-Char as Char, node-Grammar as Grammar, node-Node as Node, state-Open as Open, state-Place as Place, state-State as State
 from native.List use length, length-reverse
@@ -17,7 +16,7 @@ from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-mod _ (g : Grammar) (good : Good g) where
+mod _ (g : Grammar) (good : GoodGrammar g) where
   start-fine : Fine g.nodes (start g)
   start-fine = (tt, (omega, good.1))
 

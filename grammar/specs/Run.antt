@@ -1,10 +1,15 @@
 -- Reading a text byte by byte.
 
 from Prim.Native.Nat use ℕ
+from Rattle.grammar.specs.Good use GoodGrammar
+from Rattle.grammar.specs.Meaning use Accepts
 from Rattle.grammar.specs.Step use start, step
 from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
-from std.List use List, [], ◌∷◌
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
 from std.Option use Option, none, some
+from std.Path use ◌≡◌
 
 abbrev pub run_from : Grammar → Option State → List ℕ → Option State
 run_from g it [] = it
@@ -14,3 +19,22 @@ run_from g (some state) (c ∷ rest) = run_from g (step g state c) rest
 -- The state after a text, if a text that is accepted begins like this one.
 abbrev pub run : Grammar → List ℕ → Option State
 run g text = run_from g (some (start g)) text
+
+-- Some text that is accepted begins like this one.
+abbrev pub Begun : Grammar → List ℕ → Type 0
+Begun g text = (rest : List ℕ) × Accepts g (text ++ rest)
+
+abbrev pub is_state : Option State → Bool
+is_state none = false
+is_state (some _) = true
+
+-- What `next` says if `state` is the state after a text and this byte comes: `next` is the state after the longer text. There
+-- is one exactly if some accepted text begins like that.
+abbrev pub Reads : Grammar → State → (byte : ℕ) → Option State → Type 0
+Reads g state byte next =
+    GoodGrammar g → (text : List ℕ) → run g text ≡ some state
+    → (run g (text ++ [ byte ]) ≡ next) × ((is_state next ≡ true) ↔ Begun g (text ++ [ byte ]))
+
+-- What `ends` says if `state` is the state after a text: whether that text is accepted as it is.
+abbrev pub Completes : Grammar → State → Bool → Type 0
+Completes g state ends = GoodGrammar g → (text : List ℕ) → run g text ≡ some state → (ends ≡ true) ↔ Accepts g text

@@ -4,17 +4,16 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.grammar.crate.proofs.Characters use FineChar, Inside
 from Rattle.grammar.crate.proofs.Fine use Fine, FinePlace
 from Rattle.grammar.crate.proofs.Reading use needs-more
-from Rattle.grammar.crate.proofs.Running use fine-after, follows
+from Rattle.grammar.crate.proofs.Running use can-end, fine-after, follows, no-more
 from Rattle.grammar.crate.proofs.Scalars use also, turned, word-goes-on
 from Rattle.grammar.crate.proofs.States use
     After, AfterLetters, AnyLetters, AnyNameRests, At, AtStage, Held, Means, MeansOf, More, MoreValues, NameRests, Rests, WithOthers, letters_of,
     takes_spaces, typed_like
 from Rattle.grammar.crate.proofs.Words use has-word, not-whole, rests-end
 from Rattle.grammar.specs use
-    Accepts, AfterNumber, Begins, Byte, End, Gap, GoodNodes, GoodNumbers, GoodTexts, InList, InObject, Lang, Letters, MayFraction, Member, Members, Named,
+    Accepts, AfterNumber, Begun, Completes, Reads, is_state, run_from, start, step, Begins, Byte, End, Gap, GoodGrammar, GoodNodes, GoodNumbers, GoodTexts, InList, InObject, Lang, Letters, MayFraction, Member, Members, Named,
     NumberOf, OneOf, Pair, Plain, Signed, TextOf, Value, Values, all_of_number, below, complete, has_word, is_whole, look, may_end, run, skip,
     stage_ends, unused, word_length
-from Rattle.grammar.specs.Good use Good
 from Rattle.grammar.types use
     chars-Char as Char, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers,
     node-Object as Object, node-Texts as Texts, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage,
@@ -168,7 +167,7 @@ mod _ (nodes : List Node) (good : GoodNodes nodes) where
       go true = (λ it. it, λ it. it)
 
 -- A text is complete exactly if it is accepted.
-pub complete-is : (g : Grammar) → Good g → (text : List ℕ) (state : State) → run g text ≡ some state
+pub complete-is : (g : Grammar) → GoodGrammar g → (text : List ℕ) (state : State) → run g text ≡ some state
     → (complete g state ≡ true) ↔ Accepts g text
 complete-is g good text state is =
     also (also ends (turned means)) (subst (λ all. MeansOf g.nodes state [] ↔ Accepts g all) (append-nil text) (follows g good text state is []))
@@ -191,3 +190,30 @@ complete-is g good text state is =
           λ it. (grind_qf only it, one.1 (grind_qf only (it, same))),
           λ (may, after). let empty : length outer ≡ 0 = one.0 after in grind_qf only (may, empty, same)
         )
+
+-- ## What the functions say
+
+pub run-more : (g : Grammar) (text : List ℕ) (state : State) (byte : ℕ) → run g text ≡ some state → run g (text ++ [ byte ]) ≡ step g state byte
+run-more g text state byte is = go (some (start g)) text is
+  where
+    go : (it : Option State) (text : List ℕ) → run_from g it text ≡ some state → run_from g it (text ++ [ byte ]) ≡ step g state byte
+    go none [] never = absurd (grind only never)
+    go none (_ ∷ _) never = absurd (grind only never)
+    go (some it) [] same = let one : it ≡ state = grind only same in ap (λ it. step g it byte) one
+    go (some it) (c ∷ text) same = go (step g it c) text same
+
+pub reads-right : (g : Grammar) (state : State) (byte : ℕ) → Reads g state byte (step g state byte)
+reads-right g state byte good text is = (run-more g text state byte is, go (step g state byte) refl)
+  where
+    go : (next : Option State) → next ≡ step g state byte → (is_state next ≡ true) ↔ Begun g (text ++ [ byte ])
+    go none stops = (
+      λ never. absurd (grind_qf only never),
+      λ (rest, it). absurd (no-more g good (text ++ [ byte ]) (run-more g text state byte is ∙ sym stops) rest it)
+    )
+    go (some next) goes = (λ _. can-end g good (text ++ [ byte ]) next (run-more g text state byte is ∙ sym goes), λ _. refl)
+
+pub completes-right : (g : Grammar) (state : State) → Completes g state (complete g state)
+completes-right g state good text is = complete-is g good text state is
+
+pub something : (g : Grammar) → GoodGrammar g → Begun g []
+something g good = can-end g good [] (start g) refl

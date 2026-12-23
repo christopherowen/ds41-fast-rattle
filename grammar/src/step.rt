@@ -5,7 +5,7 @@
 ghost { from native.List use get_elem? };
 ghost {
     from Rattle.grammar.specs use
-        SmallMeans, after_item, after_name, after_number, below, bytes_of, complete, ended, grow_all, is_space, is_whole, letter, more_names, next_count,
+        Begun, Completes, GoodGrammar, Reads, SmallMeans, after_item, after_name, after_number, below, bytes_of, complete, ended, grow_all, is_space, is_whole, letter, more_names, next_count,
         opens, quote, room_in, spaced, stage_ends, stage_next, start, step, step_after, step_any_name, step_colon, step_list,
         step_name, step_next, step_number, step_number_of, step_object, step_text, step_text_of, step_value, step_word,
         word_length
@@ -585,6 +585,7 @@ impl Grammar {
     #[total]
     pub fn start(&self) -> State
         ensures { result ≡ start self.now }
+        ensures some_text { GoodGrammar self.now → Begun self.now [] }
     {
         State { stack: Vec::new(), place: Place::Value { which: self.root }, gap: 8 }
     }
@@ -592,6 +593,14 @@ impl Grammar {
     /// `can_emit_eos`: whether the text may end here.
     #[total]
     pub fn complete(&self, state: &State) -> bool
+        ensures { result ≡ complete self.now state.now }
+        ensures right { Completes self.now state.now result }
+    {
+        self.ends_at(state)
+    }
+
+    #[total]
+    fn ends_at(&self, state: &State) -> bool
         ensures { result ≡ complete self.now state.now }
     {
         if !state.stack.is_empty() {
@@ -616,6 +625,14 @@ impl Grammar {
     /// `Machine::feed_byte`: what is known after one more byte. It is nothing if no right text goes on like that.
     #[total]
     pub fn step(&self, state: State, byte: u8) -> Option<State>
+        ensures { result ≡ step self.now state byte }
+        ensures right { Reads self.now state byte result }
+    {
+        self.step_at(state, byte)
+    }
+
+    #[total]
+    fn step_at(&self, state: State, byte: u8) -> Option<State>
         ensures { result ≡ step self.now state byte }
     {
         let nodes = self.nodes.as_slice();

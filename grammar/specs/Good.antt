@@ -118,5 +118,6 @@ GoodNode nodes node =
 abbrev pub GoodNodes : List Node → Type 0
 GoodNodes nodes = (which : ℕ) → GoodNode nodes (look nodes which)
 
-abbrev pub Good : Grammar → Type 0
-Good g = GoodNodes g.nodes × (from_of g.nodes g.root ≤ 12)
+-- All of it. The root fits into the twelve objects and lists that may be inside of each other.
+abbrev pub GoodGrammar : Grammar → Type 0
+GoodGrammar g = GoodNodes g.nodes × (from_of g.nodes g.root ≤ 12)
