@@ -995,7 +995,7 @@ for each, out, phys, cases in ((1, False, True, ALL), (1, False, False, ALL), (2
 
 
 @test('attend_sixteen', cases=[dict(NEAR, phys=True, out=True), dict(FAR, phys=False), dict(positions=(1010, 1100), origin=1000, picked=(3, 60), told=True, phys=False, turn=False), dict(positions=(-1, 7), origin=0, picked=(40, 0), wide_sinks=True, only_wide=True, out=True, phys=True),
-                               dict(NEAR, none=True, phys=False)], flips=8)
+                               dict(NEAR, none=True, phys=False)], flips=8, pairs='in the Rust a choice lies between the score and the sum, and ptxas fuses the two in neither')
 def _(rng, positions, origin, picked, phys, turn=True, wide_sinks=False, told=False, none=False, out=False, only_wide=False, heads=32):
     b = attention(rng, positions, origin, picked, True, wide_sinks, heads=heads); rows = len(positions); most = by_page(rng, b); has = lambda yes, *its: list(its) if yes else NOTHING * len(its)
     if told: seen(rng, b, positions, origin)
