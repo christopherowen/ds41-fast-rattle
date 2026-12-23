@@ -1,11 +1,13 @@
 //! How the movers of all ranks connect: each opens its network cards, hears of the others' and starts the ring.
 //!
 //! `cards` decides, and `links` carries what each mover says to all ranks. Every rank does the same here, after `Load` is
-//! done on all of them.
-
+//! done on all of them. Only rank 0 knows when that is. So the others wait for a word from it, or else what they say now
+//! would come between the answers to `Load`.
 
 use cards::{self, Front, Meeting, Rails, Step, Trouble};
-use crate::after;
+use crate::{after, NEVER};
+use links::commands::Told;
+use links::relay::Next;
 use links::star::Links;
 use links::wait;
 use pipes::Pipes;
@@ -36,6 +38,9 @@ pub fn connect(links: &mut Links, pipes: Pipes, rails: &Rails, cpu: Option<u32>,
     let Some(first) = cards::open(rails) else {
         return Err(Apart::Names);
     };
+    if !begin(links, after(limit)) {
+        return Err(Apart::NoLinks);
+    }
     let (mut meeting, mut order) = (Meeting::new(cpu), first);
     loop {
         let answer = if pipes::give(pipes, order.as_slice()) { answer(pipes, after(limit)) } else { Vec::new() };
@@ -48,6 +53,22 @@ pub fn connect(links: &mut Links, pipes: Pipes, rails: &Rails, cpu: Option<u32>,
             Step::Ready { messages } => return Ok(messages),
             Step::Stop(troubles) => return Err(Apart::Trouble(troubles)),
         }
+    }
+}
+
+/// Rank 0 says that all ranks have loaded, and the others wait for that.
+#[partial]
+#[never_panics]
+fn begin(links: &mut Links, deadline: u64) -> bool
+    ensures those { result ≡ true → (links.new.rank ≡ links.old.rank) × (links.new.ranks ≡ links.old.ranks) }
+    always io { ⊤ }
+{
+    if links.rank() == 0 {
+        return if let Told::Yes = links.pass_on(&[], deadline) { true } else { false };
+    }
+    match links.next(NEVER, NEVER) {
+        Next::Got(words) => words.len() == 0,
+        _ => false,
     }
 }
 
