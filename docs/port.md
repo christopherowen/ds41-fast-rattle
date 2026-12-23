@@ -107,7 +107,8 @@ Not in it yet:
    to code that is already here.
 5. A kernel states its block and its buffers' lengths in `launch_contract`, so the host checks each launch, and no
    launch is `unsafe`. Where Lean can follow the kernel, `verify` proves its accesses and removes the bounds checks.
-   The verifier has gaps that we found and didn't fix: it can accept a barrier that depends on a vote which only one
-   lane reaches, and it doesn't check that a warp's lanes reach `shfl` together. So read those by hand.
+   With our fork it also proves that lanes meet: at a barrier even in a loop, and at each shuffle, vote and reduction.
+   NVIDIA's accepted kernels that can hang there. It still can't see a lane that never leaves a loop. That the lanes of a
+   warp get the same result from a vote is an assumption.
 6. A bug in the original goes into [ds41-fast-bugs.md](ds41-fast-bugs.md), with its place, its effect, and how you know.
 7. When something can't be written or proved, extend Rattle, its ARM64 backend or cuda-oxide, in our forks.

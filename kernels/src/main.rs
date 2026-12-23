@@ -80,7 +80,7 @@ mod kernels {
         block = (128, 1, 1),
         requires = (input.len() >= fp8.len(), fp8.len() == 32 * scales.len()),
     )]
-    #[verify(no_oob_idx(input, fp8), disjoint_writes(fp8))]
+    #[verify(no_oob_idx(input, fp8), disjoint_writes(fp8), uniform_barriers)]
     pub fn act_quant_mxfp8(
         input: &[f32],
         mut fp8: DisjointSlice<u8>,

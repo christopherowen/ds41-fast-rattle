@@ -19,7 +19,7 @@ function states what it does, and the build fails unless a proof shows that it d
 | `turn` | Which slots run in the next pass, by the rules of `order`. Each request whose prompt is read gets at least one token from every pass. A prompt can wait for another one with the same start. While any request is left, something runs, whoever waits for whom. So with `serve` the loop never stalls | Proved. Not in it yet: the policy that holds a long chunk back while others make tokens |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order | Proved, for text generation. Images, grammars and a few others are missing |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
-| `kernels` | 28 CUDA kernels, in Rust for NVIDIA's cuda-oxide: those that copy and check a slot's state, the mixes of the four streams around a layer, the choice of a token, and small ones of the embedding, the quantizers and the MoE router. Its verifier checks that they stay inside their buffers and that no two threads write to the same place | Verified; not run on a GPU |
+| `kernels` | 28 CUDA kernels, in Rust for NVIDIA's cuda-oxide: those that copy and check a slot's state, the mixes of the four streams around a layer, the choice of a token, and small ones of the embedding, the quantizers and the MoE router. Its verifier checks that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier and those of a warp at each shuffle and vote | Verified; not run on a GPU |
 
 [docs/port.md](docs/port.md) has what comes next, and how much of ds41-fast is left: nearly all of it.
 [docs/ds41-fast-bugs.md](docs/ds41-fast-bugs.md) lists the bugs that the port found in the original.
@@ -73,8 +73,8 @@ x86-64 one in 40 other schedules of 1,000 requests.
 | `resume` | 55 of 55 | |
 | `store` | 88 of 88 | |
 | `accept` | 13 of 13 | |
-| `serve` | 51 of 51 | |
-| `turn` | 20 of 20 | |
+| `serve` | 58 of 58 | |
+| `turn` | 40 of 40 | |
 | `wire` | 20 of 20 | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 

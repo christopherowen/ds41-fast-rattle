@@ -50,7 +50,8 @@ doing. Nothing here ran on a GPU.
 | `24-rust-counter-acqrel` | Last-block counter with `DeviceAtomicU32::fetch_add(1, AcqRel)` | nowhere yet | never | `Relaxed` |
 
 `verify` proves the first row for each kernel: no two lanes touch a `SharedArray` slot without a barrier between, and
-all lanes reach every barrier. It also proves that lanes write to different places of a buffer. It doesn't look at
+all lanes reach every barrier. It also proves that lanes write to different places of a buffer, and, with our fork of
+cuda-oxide, that the lanes of a warp meet at each shuffle, vote and reduction. It doesn't look at
 the order of `Relaxed`, `Acquire` and `Release`, and gives no credit for a flag or a counter between blocks. As soon
 as a kernel has one, it needs a test here.
 

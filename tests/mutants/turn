@@ -118,9 +118,9 @@ rows: chunk_of(slices, job.id),
     true
 
 ----
-!is_reading(engine, slot, hold.request) || 
+if !is_reading(engine, slot, hold.request) || !is_reading(engine, hold.slot, hold.donor)
 =>
-
+if !is_reading(engine, hold.slot, hold.donor)
 ----
  || !is_reading(engine, hold.slot, hold.donor)
 =>

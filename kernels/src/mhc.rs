@@ -386,7 +386,6 @@ mod kernels {
     /// four after it, and the 4 x 4 mixing matrix, which twenty rounds of Sinkhorn make doubly stochastic. The numbers
     /// are in `mixes`, or in `split` as 4, 8, 16 or 40 parts each, to be scaled by `scales`. The host passes the
     /// layer's three factors and 24 offsets in f32, which holds each of the C++ kernel's types exactly.
-    /// Lean doesn't check that all lanes reach a shuffle. Here they do: no lane of a row returns or skips one.
     #[kernel(launch_context = launch)]
     #[launch_bounds(16)]
     #[launch_contract(domain = 1, coordinates = u32, block = (16, 1, 1), requires = (
@@ -395,6 +394,7 @@ mod kernels {
     #[verify(
         no_oob_idx(mixes, split, scales, factors, offsets, before, after, matrix),
         disjoint_writes(before, after, matrix),
+        uniform_barriers,
     )]
     pub fn balance_mixes(
         mixes: &[f32], split: &[u128], scales: &[f32], factors: &[f32], offsets: &[f32],
