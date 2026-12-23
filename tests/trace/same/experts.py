@@ -292,3 +292,5 @@ PASSES = '(prefill|decode|verify|fork).*|resume|image'
 BUFFERS = r'(d_(moe|router|shared|expert|tetris|sh_pair)_|d_(num_active|active_exp|tok_to_pairs|sub_out_band)|\.ffn\.)'
 same.covers(PASSES, rf'^([|>] )?((launch|fill-async) .*\b{BUFFERS}|(record|wait) (ev_(moe_in|shared|csr|w2|w1w3)_|'
             r'sp_(moe_ag|comm)_done_ev|sp_w2_)|ring (w2_|prefetch_next .*ffn))')
+# The sum over the ranks for the last rows, in prompts. What else the ring does there is compared with attention.
+same.covers('prefill_.*|resume|image', r'^ring (two_waves_sum|wave_begin|wave_sum) ')
