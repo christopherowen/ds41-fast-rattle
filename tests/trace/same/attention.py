@@ -24,6 +24,9 @@ same.name('d_lctx_blk_max', 'd_q_local', 16388 * 50944 + 4 * SCORES)
 same.covers('prefill_.*|resume', r'^(?!yield |make ev_slice_|(record|wait) ev_aux_idle |'
             r'.*(dspark|\bmtp\.|d_sharded_ag_|h2d d_page_tables))')
 
+# Decode passes are whole too, until the drafter gets what it starts from.
+same.covers('(decode|verify)_.*|fork.*', r'^(?!yield |.*(dspark|\bmtp\.))', until='^record ev_fwd_out')
+
 # Long prompts have these words of a pass behind each other, each for as many rows as there is room for.
 same.name('d_comp_pair_even', 'd_pass', 4 * 65600)
 same.name('d_comp_save_even', 'd_pass', 5 * 65600)
@@ -242,6 +245,19 @@ def linear_few(l):
     m, n = int(rows), int(columns)
     return f'decode_{16 * int(tiles)}' + '_bf16' * (is_bf16 == 'true'), [x, 640 * m, w, 640 * n, to, m * n, rows,
                                                                           columns, scale]
+
+# `same/long.py` has the rule for this kernel and leaves what attention does with it to this function.
+def wide_product(l):
+    x, w, to, rows, columns, width, one, chance, more = l.arguments
+    assert (l.template[2], width, one, chance, is_all_zero(more)) == ('false', '5120', '0x3f800000', '0', True)
+    m, n = int(rows), int(columns)
+    return {'false': 'project_wide', 'true': 'project_narrow'}[l.template[0]], [
+        x, 640 * m, w, 640 * n, to, m * n, m, n, 80, one]
+
+def is_all_zero(struct):
+    return set(struct.strip('{}').split()) == {'0'}
+
+same.wide_product = wide_product
 
 @same.launch('rt_linear_dense_kernel')
 def linear_any(l):
