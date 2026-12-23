@@ -73,6 +73,14 @@ abbrev pub Refused : (end : ℕ) → Engine → Type 0
 Refused end now =
     (length now.memory.active ≡ now.memory.count) ⊎ (now.memory.capacity < promised now.memory.active + end)
 
+-- While another slot gets a request, this one is as before, or it was parked and is empty now.
+pub record Stays_or_goes (slot : ℕ) (before after : Engine) : Type 0 where
+  pub text : text_of slot after ≡ text_of slot before
+  pub job : job_of slot after ≡ job_of slot before
+  pub leaves :
+      ((held_by slot after ≡ held_by slot before) × (is_parked slot after.memory.parked ≡ is_parked slot before.memory.parked))
+      ⊎ ((is_parked slot before.memory.parked ≡ true) × (is_parked slot after.memory.parked ≡ false) × (held_by slot after ≡ 0))
+
 pub record Submitted (job : Job) (prompt : List ℕ) (choices : List Start) (got : Admitted) (before after : Engine)
     : Type 0 where
   -- The memory after all that had to go.
@@ -84,6 +92,7 @@ pub record Submitted (job : Job) (prompt : List ℕ) (choices : List Start) (got
   pub jobs : after.jobs ≡ set before.jobs got.slot (Some job)
   -- Nobody loses a slot.
   pub was_free : job_of got.slot before ≡ None
+  pub elsewhere : (other : ℕ) → other ≢ got.slot → Stays_or_goes other before after
 
 -- A slot that runs isn't touched. (Whether slots are parked may change, but this one isn't.)
 pub record Runs_on (slot : ℕ) (before after : Engine) : Type 0 where
