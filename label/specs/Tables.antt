@@ -1,0 +1,123 @@
+-- The superblock, the usage table, and the bitmap.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.digest.specs use sha256
+from Rattle.label.specs use padded, same, time_words, zeros
+from Rattle.label.types use tables-Verdict as Verdict
+from Rattle.shelf.types use Empty, Held, Live, Place, Stored
+from Rattle.wire.specs use bytes, wide, wide_words
+from RattleGenerated.Prelude use cond, ⊤
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ## The superblock
+
+-- "DS41NKVS", the version, the bytes of an entry, of the file, the entries, the bytes of a block, the identity, and
+-- zeros.
+abbrev pub super_body : (size : ℕ) → (identity : List ℕ) → List ℕ
+super_body size identity =
+    bytes ([ 825512772, 1398164302, 2, 32768 ] ++ (wide_words size ++ [ 512, 1048576 ])) ++ (identity ++ zeros 4000)
+
+abbrev pub super_bytes : (size : ℕ) → (identity : List ℕ) → List ℕ
+super_bytes size identity = super_body size identity ++ sha256 (super_body size identity)
+
+abbrev pub is_sealed : List ℕ → Bool
+is_sealed all =
+    same (take 8 (take 4064 all)) (bytes [ 825512772, 1398164302 ]) && same (sha256 (take 4064 all)) (drop 4064 all)
+
+abbrev pub verdict : List ℕ → (found size : ℕ) → (identity : List ℕ) → Verdict
+verdict all found size identity =
+    cond (eqb found size)
+      (cond (same all (super_bytes size identity)) Verdict.Same
+        (cond (eqb (length all) 4096 && is_sealed all)
+          (cond (same (take 32 all) (take 32 (super_bytes size identity))) Verdict.OtherEngine Verdict.OtherFormat)
+          Verdict.Broken))
+      Verdict.OtherSize
+
+-- ## Last uses
+
+abbrev pub slot_words : Place → List ℕ
+slot_words Empty = padded 8 []
+slot_words (Held _) = padded 8 []
+slot_words (Stored kept) = time_words kept.what.meta.uid kept.last
+
+abbrev pub slots_words : List Place → List ℕ
+slots_words [] = []
+slots_words (place ∷ rest) = slot_words place ++ slots_words rest
+
+abbrev pub no_live : Live
+no_live = record { uid = 0; last = 0; }
+
+abbrev pub read_slot : List ℕ → Live
+read_slot words =
+    cond (eqb (wide words 4) (bit_xor (bit_xor (wide words 0) (wide words 2)) 6144127275271214163)
+      && ltb (wide words 2) 9223372036854775808)
+      (record { uid = wide words 0; last = wide words 2; }) no_live
+
+abbrev pub read_slots : (count : ℕ) → List ℕ → List Live
+read_slots zero _ = []
+read_slots (suc count) words = read_slot words ∷ read_slots count (drop 8 words)
+
+abbrev pub live_of : Place → Live
+live_of Empty = no_live
+live_of (Held _) = no_live
+live_of (Stored kept) = record { uid = kept.what.meta.uid; last = kept.last; }
+
+abbrev pub lives_of : List Place → List Live
+lives_of [] = []
+lives_of (place ∷ rest) = live_of place ∷ lives_of rest
+
+-- The numbers have eight bytes, and no time is negative as an `int64_t`.
+abbrev pub IsTime : Place → Type 0
+IsTime Empty = ⊤
+IsTime (Held _) = ⊤
+IsTime (Stored kept) = (kept.what.meta.uid < 18446744073709551616) × (kept.last < 9223372036854775808)
+
+abbrev pub AreTimes : List Place → Type 0
+AreTimes [] = ⊤
+AreTimes (place ∷ rest) = IsTime place × AreTimes rest
+
+-- ## The bitmap
+
+abbrev pub bitmap_length : (count : ℕ) → ℕ
+bitmap_length count = (count / 8 + 4096) / 4096 * 4096
+
+abbrev pub bit_of : Option Bool → ℕ
+bit_of none = 0
+bit_of (some is) = cond is 1 0
+
+abbrev pub bit : (at : ℕ) → List Bool → ℕ
+bit at full = bit_of (get_elem? full at)
+
+abbrev pub byte_at : (at : ℕ) → List Bool → ℕ
+byte_at at full =
+    (bit (8 * at) full + 2 * bit (8 * at + 1) full + 4 * bit (8 * at + 2) full + 8 * bit (8 * at + 3) full)
+      + 16 * (bit (8 * at + 4) full + 2 * bit (8 * at + 5) full + 4 * bit (8 * at + 6) full + 8 * bit (8 * at + 7) full)
+
+abbrev pub bytes_from : (left at : ℕ) → List Bool → List ℕ
+bytes_from zero _ _ = []
+bytes_from (suc left) at full = byte_at at full ∷ bytes_from left (at + 1) full
+
+abbrev pub unit : ℕ → ℕ
+unit zero = 1
+unit (suc zero) = 2
+unit (suc (suc zero)) = 4
+unit (suc (suc (suc zero))) = 8
+unit (suc (suc (suc (suc zero)))) = 16
+unit (suc (suc (suc (suc (suc zero))))) = 32
+unit (suc (suc (suc (suc (suc (suc zero)))))) = 64
+unit (suc (suc (suc (suc (suc (suc (suc _))))))) = 128
+
+abbrev pub is_set_in : Option ℕ → (bit : ℕ) → Bool
+is_set_in none _ = true
+is_set_in (some byte) bit = eqb (byte / unit bit % 2) 1
+
+abbrev pub is_set : (block : ℕ) → List ℕ → Bool
+is_set block all = is_set_in (get_elem? all (block / 8)) (block % 8)
+
+abbrev pub bits_from : (left at : ℕ) → List ℕ → List Bool
+bits_from zero _ _ = []
+bits_from (suc left) at all = is_set at all ∷ bits_from left (at + 1) all

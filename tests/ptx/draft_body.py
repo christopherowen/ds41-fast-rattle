@@ -100,10 +100,10 @@ def keys(rng, kind, n=7):
     return dict(keys=it, **norm, positions=places(rng, n), turns=TURNS, slots=(rng.permutation(n) - 1).astype(np.int32), windows=junk(rng, (n, 128, 512), np.uint16)), name, both
 
 
-@test('finish_keys', cases=KINDS)
+@test('finish_draft_keys', cases=KINDS)
 def _(rng, kind, n=7):
     b, name, both = keys(rng, kind)
-    return b, Call('rt_dspark_kv_norm_rope_qdq_scatter_kernel', n, 256, ['keys', name, DTYPE[kind], 'positions', 'turns', None, None, n, EPS]), Call('finish_keys', n, 256, [Slice('keys'), *both, Slice('positions'), Slice('turns'), EPS])
+    return b, Call('rt_dspark_kv_norm_rope_qdq_scatter_kernel', n, 256, ['keys', name, DTYPE[kind], 'positions', 'turns', None, None, n, EPS]), Call('finish_draft_keys', n, 256, [Slice('keys'), *both, Slice('positions'), Slice('turns'), EPS])
 
 
 @test('keys_to_window', cases=KINDS)
@@ -292,7 +292,7 @@ def _(rng, kind, rows=7, heads=8, per=4, n=4, length=7, first_head=8):
              wide=floats(rng, 80, -2, 2), narrow=bf16(rng, 80, -2, 2), out=junk(rng, (n * rows, heads, 512), np.uint16))
     grid, block, f = (heads // per, n * rows), (32, per), kind == 'F32'; first = [*b][:6]
     return b, Call('rt_dspark_bidir_attn_kernel', grid, block, [*first, 'wide' if f else 'narrow', DTYPE[kind], 'out', 11.3, n, length, heads, first_head, 0 if rows == length else rows]), \
-        Call(f'attend_{per}', grid, block, [*slices(*first), some('wide', f), some('narrow', not f), Slice('out', n * rows * heads * 64), 11.3, length, heads, first_head, rows])
+        Call(f'attend_draft_{per}', grid, block, [*slices(*first), some('wide', f), some('narrow', not f), Slice('out', n * rows * heads * 64), 11.3, length, heads, first_head, rows])
 
 
 @test('spread_queries')
@@ -434,9 +434,9 @@ for wide, name in ((True, 'project_streams_wide'), (False, 'project_streams_narr
             Call(name, 192, 128, [Slice('streams', n * 5120), Slice('weights', 24 * 5120), Slice('scales', n), Slice('parts', n * 48), Slice('arrived', 1), *port, *ours])
 
 
-@test('balance_mixes', cases=[dict(n=11), dict(n=16, kinds='BB')])
+@test('balance_draft_mixes', cases=[dict(n=11), dict(n=16, kinds='BB')])
 def _(rng, n, kinds='FF'):
-    b, cpp, theirs, port, ours = projected(rng, n, kinds); return b, Call('dspark_sinkhorn_tiles_kernel', 2, 128, ['parts', 'scales', *cpp, *theirs, n]), Call('balance_mixes', 2, 128, [Slice('parts', n * 48), Slice('scales', n), *port, *ours])
+    b, cpp, theirs, port, ours = projected(rng, n, kinds); return b, Call('dspark_sinkhorn_tiles_kernel', 2, 128, ['parts', 'scales', *cpp, *theirs, n]), Call('balance_draft_mixes', 2, 128, [Slice('parts', n * 48), Slice('scales', n), *port, *ours])
 
 
 def updated(rng, mode, kind, drafts=2, length=3):
@@ -453,10 +453,10 @@ def updated(rng, mode, kind, drafts=2, length=3):
 MODES = [dict(mode='first', kind='F32'), dict(mode='codes', kind='BF16'), dict(mode='mixed', kind='F32'), dict(mode='plain', kind='BF16')]
 
 
-@test('update_streams', cases=MODES)
+@test('update_draft_streams', cases=MODES)
 def _(rng, mode, kind):
     b, flags, cpp, port, n = updated(rng, mode, kind); b['output'] = floats(rng, (n, HIDDEN), -8, 1)
-    return b, Call(f'dspark_mhc_post_update_norm_quant_256t_kernel<false, {flags}', n, 256, [cpp[0], 'output', *cpp[1:]]), Call('update_streams', n, 256, [Slice('output'), *port])
+    return b, Call(f'dspark_mhc_post_update_norm_quant_256t_kernel<false, {flags}', n, 256, [cpp[0], 'output', *cpp[1:]]), Call('update_draft_streams', n, 256, [Slice('output'), *port])
 
 
 class Buffers:
@@ -783,7 +783,7 @@ QUOTA = (12, 2, 1, 1)
 WEIGHTS = 16 * 5120 + 129280 * 6 + 6 * 16 + 16 * 24 + 16 + 16
 
 
-@test('choose', flips=40, cases=[
+@test('choose_drafts', flips=40, cases=[
     # The network, with every list in order, and with one token twice, few tokens or none.
     dict(heat=0.8, sees='publication'), dict(heat=1.0, step=6, sure=False), dict(heat=1.0, twice=True), dict(heat=0.3, counts=(1, 0, 1, 0)), dict(heat=0.7, counts=(0, 0, 0, 0), sees='mailbox', drafts=1),
     # Greedy, and one rank.
@@ -817,7 +817,7 @@ def _(rng, heat, ranks=4, counts=QUOTA, drafts=3, step=1, sees=None, sure=True, 
     config = Struct('dddddddBBBBB3xQ', *rules, spread, shares, learned, race, two, 0, 0)
     of = {k: Slice(k, b[k].size) if there[k] else Slice('lists', 0) for k in there}; order = ['seeds', 'positions', 'heats', 'limits', 'sure']
     return b, Call(f'dspark_reduce_asym_top16_lse_pack_p17f_kernel<{str(adapter).lower()}, true>', drafts, 32, ['lists', ranks, *[there[k] for k in order], config, step, there['choices'], there['previous'], drafts, first, there['mailbox'], there['weights'], there['context'], stride, there['publication'], apart]), \
-        Call('choose', drafts, 32, [Slice('lists', lists.size), *[of[k] for k in (*order, 'choices', 'previous', 'mailbox', 'publication', 'weights', 'context')], *rules, spread, shares, learned, race, two, ranks, drafts, step, first, stride, apart]), \
+        Call('choose_drafts', drafts, 32, [Slice('lists', lists.size), *[of[k] for k in (*order, 'choices', 'previous', 'mailbox', 'publication', 'weights', 'context')], *rules, spread, shares, learned, race, two, ranks, drafts, step, first, stride, apart]), \
         (), dict(publication={0: ('proposals', 0), 8: ('steps', 0)})
 
 
@@ -859,7 +859,7 @@ def project(name, most, cpp, per=4):
         b = dict(vectors=floats(rng, (drafts, width)), **q, **kv, queries=junk(rng, (drafts, width), np.float32), keys=junk(rng, (drafts, key_width), np.float32), values=junk(rng, (drafts, key_width), np.float32)); grid = shape(width + 2 * key_width, drafts, most, per); o = ['queries', 'keys', 'values']
         return b, Call(cpp, grid, 128, ['vectors', *qs, *kvs, *o, drafts, width, key_width]), Call(name, grid, 128, [*slices('vectors', *qs, *kvs), *outs(b, *o), drafts, width, key_width])
 for n in (1, 8): project(f'project_{n}', n, f'rt_eag3_mxfp4_qkv_kernel<{n}>')
-project('project_16', 16, 'rt_eag3_mxfp4_tc_qkv_kernel', 32)
+project('project_qkv_16', 16, 'rt_eag3_mxfp4_tc_qkv_kernel', 32)
 
 
 @test('add_token', cases=[dict(), dict(folded=True), dict(rank=256, width=96), dict(width=2080, rank=32), dict(width=2080, rank=256, folded=True)])
@@ -912,10 +912,10 @@ for n in (1, 8): best_token(f'best_token_{n}', n, f'rt_eag3_vocab_head_part_kern
 best_token('best_token_16', 16, 'rt_eag3_vocab_head_part_tc_kernel')
 
 
-@test('best_of_parts', cases=[dict(parts=192), dict(parts=96), dict(parts=300)])
+@test('best_of_draft_parts', cases=[dict(parts=192), dict(parts=96), dict(parts=300)])
 def _(rng, parts, n=5, depth=6, step=4):
     b = dict(scores=np.round(rng.normal(0, 3, (n, parts))), ids=rng.integers(0, 129280, (n, parts)).astype(np.int32), tokens=junk(rng, n, np.int32), drafts=junk(rng, (n, depth), np.int32)); b['scores'][1] = -1e300; b['scores'][2, 7:] = -1e300
-    return b, Call('rt_eag3_vocab_head_final_kernel', n, 256, ['scores', 'ids', 'tokens', 'drafts', n, depth, step, parts]), Call('best_of_parts', n, 256, [*slices('scores', 'ids'), *outs(b, 'tokens', 'drafts'), depth, step, parts])
+    return b, Call('rt_eag3_vocab_head_final_kernel', n, 256, ['scores', 'ids', 'tokens', 'drafts', n, depth, step, parts]), Call('best_of_draft_parts', n, 256, [*slices('scores', 'ids'), *outs(b, 'tokens', 'drafts'), depth, step, parts])
 
 
 @test('confidence_of_step', cases=[dict(), dict(width=96), dict(width=4640)])

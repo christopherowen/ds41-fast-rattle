@@ -1,0 +1,141 @@
+    if words.len() > MOST_WORDS as usize {
+        return None;
+    }
+    let mut message
+=>
+    let mut message
+----
+    message.push(kind(order));
+    message.push(words.len() as u32);
+=>
+    message.push(words.len() as u32);
+    message.push(kind(order));
+----
+    let again = message(&order)?;
+    if again.len() != words.len() || !starts_with(words, again.as_slice()) {
+=>
+    let again = message(&order)?;
+    if !starts_with(words, again.as_slice()) {
+----
+    if from.len() < 8 {
+        return Taken::More(8);
+=>
+    if from.len() < 8 {
+        return Taken::Wrong;
+----
+    if count > MOST_WORDS {
+        return Taken::Wrong;
+=>
+    if count >= MOST_WORDS {
+        return Taken::Wrong;
+----
+        return Taken::More(size);
+=>
+        return Taken::More(size + 1);
+----
+    let size = 8 + 4 * count as usize;
+=>
+    let size = 4 + 4 * count as usize;
+----
+    if !answer_fits(&answer) {
+        return Taken::Wrong;
+    }
+
+=>
+    if !answer_fits(&answer) {
+        return Taken::More(size);
+    }
+
+----
+    Taken::Whole(answer, size)
+=>
+    Taken::Whole(answer, count as usize)
+----
+sample.temperature < 0x7f80_0000
+=>
+sample.temperature <= 0x7f80_0000
+----
+sample.top_p <= 0x3f80_0000
+=>
+sample.top_p < 0x3f80_0000
+----
+        if member(*slot, later) {
+=>
+        if member(*slot, slots) {
+----
+0 < slots.len() && are_slots(slots) && distinct(slots)
+=>
+are_slots(slots) && distinct(slots)
+----
+        least = number as u64 + 1;
+=>
+        least = number as u64;
+----
+        if byte == 0 || byte >= 128 {
+=>
+        if byte >= 128 {
+----
+one.position < LONGEST && one.depth <= count
+=>
+one.position <= LONGEST && one.depth <= count
+----
+one.length <= LONGEST && one.rows <= one.length
+=>
+one.length <= LONGEST && one.rows <= LONGEST
+----
+    slots.push(slot);
+    for one in all
+=>
+    for one in all
+----
+*winner != ABSENT
+=>
+*winner < SLOTS
+----
+*from as usize + tokens.len() <= LONGEST as usize
+=>
+*from as usize + tokens.len() < LONGEST as usize
+----
+Order::Keep { .. } => 10,
+        Order::Restore { .. } => 11,
+=>
+Order::Keep { .. } => 11,
+        Order::Restore { .. } => 10,
+----
+        words.push(one.prompt);
+        push_sample(words, &one.sample);
+=>
+        push_sample(words, &one.sample);
+        words.push(one.prompt);
+----
+        rest = bytes_after(rest, 4);
+=>
+        rest = bytes_after(rest, 3);
+----
+words.extend_from_copies(&[*rank, *rows, *pages, *slab, if *checks { 1 } else { 0 }]);
+=>
+words.extend_from_copies(&[*rank, *rows, *slab, *pages, if *checks { 1 } else { 0 }]);
+----
+        9 => Order::Join { slot: one, winner: number(two), kept: three },
+=>
+        9 => Order::Join { slot: one, winner: Some(two), kept: three },
+----
+(count + 3) / 4).as_slice()
+=>
+count / 4).as_slice()
+----
+        4 => Answer::Drafts { tokens: read_list(words), sure: read_list(list_rest(words)) },
+=>
+        4 => Answer::Drafts { tokens: read_list(list_rest(words)), sure: read_list(words) },
+----
+            Some(token) => token < VOCABULARY,
+=>
+            Some(token) => token <= VOCABULARY,
+----
+        Answer::Full => match order {
+            Order::Map { .. } => true,
+            _ => false,
+=>
+        Answer::Full => match order {
+            Order::Map { .. } => true,
+            _ => true,

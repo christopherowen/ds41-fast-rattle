@@ -1,0 +1,25 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.stops_run.crate.given as given
+from RattleGenerated.Prelude use ⊤
+
+abbrev pub main {𝓁} : given.main-given {𝓁, _}
+main = record { loop-at = λ _. ⊤; }
+
+abbrev pub answer {𝓁} : given.answer-given {𝓁, _}
+answer = record { loop-left = λ _. ⊤; loop-token = λ _. ⊤; }
+
+abbrev pub stops {𝓁} : given.stops-given {𝓁, _}
+stops = record { loop-left = λ _. ⊤; loop-letter = λ _. ⊤; }
+
+abbrev pub tokens {𝓁} : given.tokens-given {𝓁, _}
+tokens = record { loop-left = λ _. ⊤; }
+
+abbrev pub letters {𝓁} : given.letters-given {𝓁, _}
+letters = record { loop-left = λ _. ⊤; }
+
+abbrev pub put_letters {𝓁} : given.put_letters-given {𝓁, _}
+put_letters = record { loop-letter = λ _. ⊤; }
+
+abbrev pub put_text {𝓁} : given.put_text-given {𝓁, _}
+put_text = record { loop-code = λ _. ⊤; }

@@ -1,0 +1,138 @@
+    words.extend_from_copies(part);
+=>
+    words.extend_from_copies(part);
+    words.push(0);
+----
+    if one.len() != other.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < one.len() {
+=>
+    let mut at = 0;
+    while at < one.len() && at < other.len() {
+----
+    push_wide(words, number ^ time ^ MIX);
+    push_wide(words, 0);
+=>
+    push_wide(words, number ^ time);
+    push_wide(words, 0);
+----
+} else if bytes / BLOCK > MOST_BLOCKS {
+=>
+} else if bytes / BLOCK > MOST_BLOCKS + 32 {
+----
+Ok(((bytes - DATA) / BLOCK) as u32)
+=>
+Ok((bytes / BLOCK - 16) as u32)
+----
+    DIRECTORY + 32_768 * entry as u64
+=>
+    DIRECTORY + 16_384 * entry as u64
+----
+(count as u64 / 8 + 4096) / 4096 * 4096
+=>
+(count as u64 / 8 + 4095) / 4096 * 4096
+----
+    push_padded(&mut words, &record.blocks, 1024);
+=>
+    push_padded(&mut words, &record.blocks, 1023);
+----
+    let hash = sha256(&bytes);
+    bytes.extend_from_copies(&hash);
+    bytes
+}
+
+/// `RecordMeta`
+=>
+    let hash = sha256(&to_bytes(&[]));
+    bytes.extend_from_copies(&hash);
+    bytes
+}
+
+/// `RecordMeta`
+----
+    push_wide(words, meta.tokens);
+    push_wide(words, meta.space);
+=>
+    push_wide(words, meta.space);
+    push_wide(words, meta.tokens);
+----
+    words.push(count);
+    words.push(0);
+=>
+    words.push(0);
+    words.push(count);
+----
+    words.extend_from_copies(&snap.held);
+    words.extend_from_copies(&snap.carry);
+=>
+    words.extend_from_copies(&snap.carry);
+    words.extend_from_copies(&snap.held);
+----
+if fits(&record, count) && is_same(&entry(&record), bytes) { Some(record) } else { None }
+=>
+if fits(&record, count) { Some(record) } else { None }
+----
+    if begins(bytes) { Found::Broken } else { Found::Nothing }
+=>
+    Found::Nothing
+----
+            seq: wide(words, 10),
+            created: wide(words, 12),
+=>
+            seq: wide(words, 12),
+            created: wide(words, 10),
+----
+(are_inside(&record.blocks, count) && !has_twice(&record.blocks))
+=>
+are_inside(&record.blocks, count)
+----
+        if block >= count {
+=>
+        if block > count {
+----
+        rest = after(rest, 4);
+=>
+        rest = after(rest, 3);
+----
+    if found != size {
+        return Verdict::OtherSize;
+    }
+=>
+
+----
+    } else if !is_same(bytes.split_at(32).0, expected.as_slice().split_at(32).0) {
+        Verdict::OtherFormat
+=>
+
+----
+    words.push(512);
+    words.push(1_048_576);
+=>
+    words.push(1_048_576);
+    words.push(512);
+----
+            _ => push_padded(&mut words, &[], 8),
+=>
+            _ => {}
+----
+if wide(words, 4) == uid ^ last ^ MIX && last < 9_223_372_036_854_775_808 {
+=>
+if last < 9_223_372_036_854_775_808 {
+----
+        bytes.push(byte_at(full, at));
+        at += 1;
+=>
+        at += 1;
+        bytes.push(byte_at(full, at));
+----
+    at >= bytes.len() || bytes[at] / unit(block % 8) % 2 == 1
+=>
+    at < bytes.len() && bytes[at] / unit(block % 8) % 2 == 1
+----
+        3 => 8,
+        4 => 16,
+=>
+        3 => 16,
+        4 => 8,

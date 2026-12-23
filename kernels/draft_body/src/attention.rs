@@ -171,9 +171,9 @@ macro_rules! attend {
         }
     };
 }
-attend!(attend_1, 1);
-attend!(attend_2, 2);
-attend!(attend_4, 4);
+attend!(attend_draft_1, 1);
+attend!(attend_draft_2, 2);
+attend!(attend_draft_4, 4);
 
 #[cuda_module]
 pub mod kernels {

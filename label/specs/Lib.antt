@@ -1,0 +1,30 @@
+-- Words, bytes and zeros.
+
+pub mod Entry
+pub mod Tables
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.wire.specs use wide_words
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub zeros : ℕ → List ℕ
+zeros zero = []
+zeros (suc count) = 0 ∷ zeros count
+
+-- The part, and zeros up to `count` in all.
+abbrev pub padded : (count : ℕ) → List ℕ → List ℕ
+padded count part = part ++ zeros (count - length part)
+
+-- `UsageSlot`. The check of the number and the time tells a slot that was never written.
+abbrev pub time_words : (number time : ℕ) → List ℕ
+time_words number time =
+    wide_words number
+        ++ (wide_words time ++ (wide_words (bit_xor (bit_xor number time) 6144127275271214163) ++ wide_words 0))
+
+abbrev pub same : (one other : List ℕ) → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (first ∷ one) (second ∷ other) = eqb first second && same one other

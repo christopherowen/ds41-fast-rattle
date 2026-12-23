@@ -1,0 +1,297 @@
+-- What the mover knows, and what each order changes of it. Start at `give` and `run`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.orders.types use Cut, Drafting, Order, Sampling
+from Rattle.pool.types use Copied
+from Rattle.share.types use Rows, Work
+from Rattle.stage.types use Half, Known, Point, Stage
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_or, length, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub lesser : ℕ → ℕ → ℕ
+lesser one other = cond (ltb other one) other one
+
+abbrev pub many : {A : Type 0} → (count : ℕ) → A → List A
+many zero _ = []
+many (suc count) one = one ∷ many count one
+
+-- One after the other, as long as each is taken.
+abbrev pub each : {A : Type 0} → (A → Stage → Option Stage) → List A → Option Stage → Option Stage
+each _ _ none = none
+each _ [] (some stage) = some stage
+each step (one ∷ rest) (some stage) = each step rest (step one stage)
+
+abbrev pub fresh : Known
+fresh = record { length = 0; from = 0; rows = 0; unsure = false; last = 0; window = true; end = false; }
+
+abbrev pub start : (most pages slab slabs : ℕ) → Stage
+start most pages slab slabs = record {
+  most = most;
+  pages = pages;
+  slab = slab;
+  mapped = many slabs false;
+  slots = many 64 fresh;
+  points = [];
+  half = none;
+}
+
+-- ## Slabs
+
+abbrev pub map_one : (slab : ℕ) → Stage → Option Stage
+map_one slab stage =
+    cond (ltb slab (length stage.mapped) && not (get_or stage.mapped slab false))
+      (some (record stage { mapped = set stage.mapped slab true })) none
+
+abbrev pub unmap_one : (slab : ℕ) → Stage → Option Stage
+unmap_one slab stage =
+    cond (ltb slab (length stage.mapped) && get_or stage.mapped slab false)
+      (some (record stage { mapped = set stage.mapped slab false })) none
+
+abbrev pub has_memory : Stage → (page : ℕ) → Bool
+has_memory stage page = ltb page stage.pages && get_or stage.mapped (page / stage.slab) false
+
+abbrev pub all_mapped : Stage → (pages : List ℕ) → Bool
+all_mapped _ [] = true
+all_mapped stage (page ∷ rest) = has_memory stage page && all_mapped stage rest
+
+abbrev pub copies_there : Stage → List Copied → Bool
+copies_there _ [] = true
+copies_there stage (copied ∷ rest) =
+    has_memory stage copied.from && (has_memory stage copied.to && (not (eqb copied.from copied.to) && copies_there stage rest))
+
+-- ## Slots
+
+abbrev pub known_of : Stage → (slot : ℕ) → Known
+known_of stage slot = get_or stage.slots slot fresh
+
+abbrev pub is_half : Option Half → (slot : ℕ) → Bool
+is_half none _ = false
+is_half (some half) slot = eqb half.slot slot
+
+abbrev pub is_whole : Stage → (slot : ℕ) → Bool
+is_whole stage slot =
+    ltb slot (length stage.slots) && (not (known_of stage slot).unsure && not (is_half stage.half slot))
+
+-- What was known of a chunk in this slot is over.
+abbrev pub put : (slot : ℕ) → Known → Stage → Stage
+put slot known stage = record stage {
+  slots = set stage.slots slot known;
+  half = cond (is_half stage.half slot) none stage.half;
+}
+
+abbrev pub cut_known : (half : Bool) → Cut → Known → Known
+cut_known half one known =
+    let same = eqb one.length known.length in
+    record {
+      length = one.length;
+      from = known.from;
+      rows = 0;
+      unsure = false;
+      last = known.last - (known.length - one.length);
+      window = known.window && (not half && (same || (known.unsure && leb known.from one.length)));
+      end = cond (eqb one.rows 0) (known.end && (not half && same)) (known.unsure || known.end);
+    }
+
+abbrev pub may_cut : Cut → Known → Bool
+may_cut one known =
+    leb one.length known.length && (leb one.rows known.rows
+      && (eqb one.rows 0 || (eqb (known.from + one.rows) one.length && (known.unsure || eqb one.rows known.rows))))
+
+abbrev pub cut : Cut → Stage → Option Stage
+cut one stage =
+    let known = known_of stage one.slot in
+    cond (ltb one.slot (length stage.slots) && may_cut one known)
+      (some (put one.slot (cut_known (is_half stage.half one.slot) one known) stage)) none
+
+abbrev pub reset : (slot : ℕ) → Stage → Option Stage
+reset slot stage = cond (ltb slot (length stage.slots)) (some (put slot fresh stage)) none
+
+abbrev pub is_shared : (count : ℕ) → Bool
+is_shared count = eqb (count % 128) 0
+
+abbrev pub replay : (slot from kept : ℕ) → Stage → Option Stage
+replay slot from_ kept stage =
+    cond ((is_whole stage slot && eqb (known_of stage slot).length 0)
+        && (ltb 0 from_ && (ltb from_ kept && (ltb kept 1048576 && (is_shared from_ && is_shared kept)))))
+      (some (put slot (record { length = from_; from = 0; rows = 0; unsure = false; last = 0; window = true; end = false; }) stage))
+      none
+
+-- How many of the tokens from `from` on the slot has already.
+abbrev pub ran_of : (length from count : ℕ) → ℕ
+ran_of length from_ count = lesser count (length - from_)
+
+abbrev pub ahead : (slot from count : ℕ) → Stage → Option Stage
+ahead slot from_ count stage =
+    let known = known_of stage slot in
+    let ran = ran_of known.length from_ count in
+    cond (is_whole stage slot && leb (from_ + count) 1048576)
+      (some (cond (eqb (from_ + ran) known.length && ltb known.last ran)
+        (put slot (record known { last = lesser 16 ran }) stage) stage)) none
+
+-- ## Checkpoints
+
+abbrev pub point_of : (number : ℕ) → List Point → Option Point
+point_of _ [] = none
+point_of number (point ∷ rest) = cond (eqb point.number number) (some point) (point_of number rest)
+
+abbrev pub has_point : (number : ℕ) → List Point → Bool
+has_point _ [] = false
+has_point number (point ∷ rest) = eqb point.number number || has_point number rest
+
+abbrev pub without : (number : ℕ) → List Point → List Point
+without _ [] = []
+without number (point ∷ rest) = cond (eqb point.number number) rest (point ∷ without number rest)
+
+abbrev pub keep : (slot length number : ℕ) → Stage → Option Stage
+keep slot length number stage =
+    let known = known_of stage slot in
+    cond ((is_whole stage slot && (known.window && (ltb 0 length && eqb length known.length)))
+        && not (has_point number stage.points))
+      (some (record stage { points = stage.points ++ [ record { number = number; length = length; last = known.last; end = known.end; } ] }))
+      none
+
+abbrev pub restore_point : (slot length : ℕ) → Stage → Option Point → Option Stage
+restore_point _ _ _ none = none
+restore_point slot length stage (some point) =
+    cond (is_whole stage slot && eqb length point.length)
+      (some (put slot (record {
+        length = length; from = 0; rows = 0; unsure = false; last = point.last; window = true; end = point.end; }) stage))
+      none
+
+abbrev pub restore : (slot length number : ℕ) → Stage → Option Stage
+restore slot length number stage = restore_point slot length stage (point_of number stage.points)
+
+abbrev pub forget : (number : ℕ) → Stage → Option Stage
+forget number stage =
+    cond (has_point number stage.points) (some (record stage { points = without number stage.points })) none
+
+-- ## Tokens
+
+abbrev pub may_draft : Stage → List Drafting → Bool
+may_draft _ [] = true
+may_draft stage (one ∷ rest) =
+    let known = known_of stage one.slot in
+    (is_whole stage one.slot && (known.window && (known.end && eqb one.position known.length))) && may_draft stage rest
+
+abbrev pub may_choose : Stage → List Sampling → Bool
+may_choose _ [] = true
+may_choose stage (one ∷ rest) =
+    let known = known_of stage one.slot in
+    (is_whole stage one.slot && (known.end && eqb (one.position + 1) known.length)) && may_choose stage rest
+
+-- ## Passes
+
+abbrev pub rows_of : Rows → ℕ
+rows_of part = length part.tokens + length part.drafts
+
+abbrev pub is_long : (count : ℕ) → Bool
+is_long count = ltb 4294967295 count
+
+-- The rows of all parts, after so many. It says 2^32 if there are far too many.
+abbrev pub rows_in : (before : ℕ) → List Rows → ℕ
+rows_in before [] = before
+rows_in before (part ∷ rest) =
+    cond (is_long (length part.tokens) || (is_long (length part.drafts) || is_long before)) 4294967296
+      (rows_in (before + rows_of part) rest)
+
+abbrev pub is_in : (slot : ℕ) → List Rows → Bool
+is_in _ [] = false
+is_in slot (part ∷ rest) = eqb part.slot slot || is_in slot rest
+
+abbrev pub once : List Rows → Bool
+once [] = true
+once (part ∷ rest) = not (is_in part.slot rest) && once rest
+
+abbrev pub asked_well : Stage → (asked : ℕ) → Work → Bool
+asked_well stage asked work =
+    let rows = rows_in 0 work.parts in
+    leb work.kind 2 && (ltb work.from work.to && (leb work.to 40 && (eqb asked (length work.parts) && (once work.parts
+      && (ltb 0 rows && (leb rows stage.most
+        && (not (eqb work.kind 2) || (leb rows 192 && (eqb work.from 0 && eqb work.to 40)))))))))
+
+abbrev pub goes_on : Half → List Rows → Bool
+goes_on _ [] = false
+goes_on half [ part ] = eqb part.slot half.slot && (eqb part.from half.from && eqb (rows_in 0 [ part ]) half.rows)
+goes_on _ (_ ∷ _ ∷ _) = false
+
+abbrev pub half_takes : Option Half → Work → Bool
+half_takes none work = eqb work.from 0 && (eqb work.to 40 || eqb (length work.parts) 1)
+half_takes (some half) work =
+    cond (eqb work.from 0) (eqb work.to 40 && (eqb work.kind 2 && not (is_in half.slot work.parts)))
+      (eqb work.from half.layer && (not (eqb work.kind 2) && goes_on half work.parts))
+
+abbrev pub tokens_fit : List ℕ → Bool
+tokens_fit [] = true
+tokens_fit (token ∷ rest) = ltb token 129280 && tokens_fit rest
+
+abbrev pub tables_there : Stage → List (List ℕ) → Bool
+tables_there _ [] = true
+tables_there stage (table ∷ rest) = leb (length table) 16384 && (all_mapped stage table && tables_there stage rest)
+
+abbrev pub count_fits : (decodes : Bool) → Rows → Bool
+count_fits decodes part = cond decodes (leb (rows_of part) 9) (eqb (length part.drafts) 0)
+
+abbrev pub part_takes : Stage → (decodes begins : Bool) → Rows → Bool
+part_takes stage decodes begins part =
+    let known = known_of stage part.slot in
+    ltb part.slot (length stage.slots) && (not known.unsure && (known.window && (eqb part.from known.length
+      && (ltb 0 (length part.tokens) && (count_fits decodes part && (leb (part.from + rows_of part) 1048576
+        && ((not begins || leb (lesser 3 part.from) known.last)
+          && (tokens_fit part.tokens && (tokens_fit part.drafts && tables_there stage part.tables)))))))))
+
+-- What is known of the slot after all layers.
+abbrev pub part_known : (kind : ℕ) → Rows → Known → Known
+part_known kind part known =
+    let unsure_ = ltb 0 (length part.drafts) in
+    record {
+      length = part.from + rows_of part;
+      from = part.from;
+      rows = rows_of part;
+      unsure = unsure_;
+      last = lesser 16 (known.last + rows_of part);
+      window = true;
+      end = not unsure_ && not (eqb kind 0);
+    }
+
+abbrev pub part_one : (kind from to : ℕ) → Rows → Stage → Option Stage
+part_one kind from_ to part stage =
+    let known = known_of stage part.slot in
+    cond (part_takes stage (eqb kind 2) (eqb from_ 0) part)
+      (some (cond (ltb to 40)
+        (record (put part.slot (record known { rows = 0 }) stage)
+          { half = some (record { slot = part.slot; from = part.from; rows = rows_of part; layer = to; }) })
+        (put part.slot (part_known kind part known) stage)))
+      none
+
+abbrev pub run : (asked : ℕ) → Work → Stage → Option Stage
+run asked work stage =
+    cond (asked_well stage asked work && (half_takes stage.half work && copies_there stage work.copies))
+      (each (part_one work.kind work.from work.to) work.parts (some stage)) none
+
+-- ## All orders
+
+abbrev pub if_so : Bool → Stage → Option Stage
+if_so may stage = cond may (some stage) none
+
+abbrev pub give : Order → Stage → Option Stage
+give (Order.Load _ _ _ _ _ _) _ = none
+give (Order.Map slabs) stage = each map_one slabs (some stage)
+give (Order.Unmap slabs) stage = each unmap_one slabs (some stage)
+give Order.Warm stage = some stage
+give (Order.Run _ _ _) _ = none
+give (Order.Draft _ slots) stage = if_so (may_draft stage slots) stage
+give (Order.Shorten slots) stage = each cut slots (some stage)
+give (Order.Fork _ _ _) _ = none
+give (Order.Join _ _ _) _ = none
+give (Order.Keep slot length number) stage = keep slot length number stage
+give (Order.Restore slot length number) stage = restore slot length number stage
+give (Order.Forget numbers) stage = each forget numbers (some stage)
+give (Order.Reset slots) stage = each reset slots (some stage)
+give (Order.Replay slot from_ kept) stage = replay slot from_ kept stage
+give (Order.Choose slots) stage = if_so (may_choose stage slots) stage
+give (Order.Ahead slot from_ tokens) stage = ahead slot from_ (length tokens) stage
+give Order.Stop stage = some stage

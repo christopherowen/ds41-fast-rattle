@@ -616,7 +616,7 @@ pub mod kernels {
         scores.len() == tokens.len() * parts, ids.len() == tokens.len() * parts, drafts.len() == tokens.len() * depth,
         step < depth,
     ))]
-    pub fn best_of_parts(
+    pub fn best_of_draft_parts(
         scores: &[f64], ids: &[i32], mut tokens: DisjointSlice<i32>, mut drafts: DisjointSlice<i32>, depth: u32,
         step: u32, parts: u32,
     ) {
@@ -1087,7 +1087,7 @@ pub mod tiles {
         32 * key_scales.len() == key_width * width, 32 * value_codes.len() == key_width * width,
         32 * value_scales.len() == key_width * width,
     ))]
-    pub fn project_16(
+    pub fn project_qkv_16(
         vectors: &[f32], query_codes: &[Quad], query_scales: &[u8], key_codes: &[Quad], key_scales: &[u8],
         value_codes: &[Quad], value_scales: &[u8], mut queries: DisjointSlice<f32, Grid>,
         mut keys: DisjointSlice<f32, Grid>, mut values: DisjointSlice<f32, Grid>, drafts: u32, width: u32,

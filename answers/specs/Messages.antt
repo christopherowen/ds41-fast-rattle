@@ -1,0 +1,79 @@
+-- The answers of `/v1/messages`.
+
+from Prim.Native.Nat use ℕ
+from Rattle.answers.specs.Reason use message_reason
+from Rattle.answers.specs.Tools use arguments, has_calls
+from Rattle.answers.specs.Usage use anthropic_usage
+from Rattle.answers.specs.Write use array, ascii, field, laters, listed, object, quoted, word
+from Rattle.answers.types use usage-Counts as Counts
+from Rattle.calls.types use Answer, Call, Segment
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.stops.types use Done, End, Stop
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.List use get_elem?
+from std.Bool use Bool
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub thinking_block : (text : List ℕ) → List ℕ
+thinking_block text = object [ field "type" (word "thinking"), field "thinking" (quoted (encode_all text)) ]
+
+abbrev pub text_block : (text : List ℕ) → List ℕ
+text_block text = object [ field "type" (word "text"), field "text" (quoted (encode_all text)) ]
+
+-- Here the arguments are JSON, and no text that has JSON in it.
+abbrev pub tool_block : (tidied : List ℕ → List ℕ) (id at : ℕ) → Call → List ℕ
+tool_block tidied id at call = object [
+  field "type" (word "tool_use"),
+  field "id" (quoted (ascii "toolu_" ++ (of_natural id ++ b'_' ∷ of_natural at))),
+  field "name" (quoted (encode_all call.name)),
+  field "input" (arguments tidied call)
+]
+
+abbrev pub thought_blocks : (text : List ℕ) → List (List ℕ)
+thought_blocks [] = []
+thought_blocks (c ∷ text) = [ thinking_block (c ∷ text) ]
+
+abbrev pub said_blocks : (text : List ℕ) → List (List ℕ)
+said_blocks [] = []
+said_blocks (c ∷ text) = [ text_block (c ∷ text) ]
+
+abbrev pub used_blocks : (tidied : List ℕ → List ℕ) (id at : ℕ) → Option Call → List (List ℕ)
+used_blocks _ _ _ None = []
+used_blocks tidied id at (Some call) = [ tool_block tidied id at call ]
+
+abbrev pub segment_block : (tidied : List ℕ → List ℕ) (id : ℕ) → List Call → Segment → List (List ℕ)
+segment_block _ _ _ (Segment.Text text) = said_blocks text
+segment_block tidied id calls (Segment.Use at) = used_blocks tidied id at (get_elem? calls at)
+
+abbrev pub segment_blocks : (tidied : List ℕ → List ℕ) (id : ℕ) → List Call → List Segment → List (List ℕ)
+segment_blocks _ _ _ [] = []
+segment_blocks tidied id calls (segment ∷ rest) =
+    segment_block tidied id calls segment ++ segment_blocks tidied id calls rest
+
+-- An answer with nothing in it has an empty text.
+abbrev pub or_empty : List (List ℕ) → List (List ℕ)
+or_empty [] = [ text_block [] ]
+or_empty (one ∷ rest) = one ∷ rest
+
+-- What is still to be written of a message's blocks.
+abbrev pub blocks_left : (first : Bool) → List (List ℕ) → List ℕ
+blocks_left first blocks = cond first (listed (or_empty blocks)) (laters blocks)
+
+unfoldable pub message_blocks : (tidied : List ℕ → List ℕ) (id : ℕ) → Answer → List (List ℕ)
+message_blocks tidied id answer =
+    or_empty (thought_blocks answer.thought ++ segment_blocks tidied id answer.calls answer.segments)
+
+unfoldable pub stop_field : End → List (List ℕ)
+stop_field (Stop text) = [ field "stop_sequence" (quoted (encode_all text)) ]
+stop_field (Done _) = []
+
+abbrev pub message_answer : (tidied : List ℕ → List ℕ) (id : ℕ) → Answer → End → Counts → List ℕ
+message_answer tidied id answer end counts = object ([
+  field "id" (quoted (ascii "msg_ds41_" ++ of_natural id)),
+  field "type" (word "message"),
+  field "role" (word "assistant"),
+  field "model" (word "DeepSeek-V4.1-Flash-1214"),
+  field "content" (array (message_blocks tidied id answer)),
+  field "stop_reason" (word (message_reason end answer.broken (has_calls answer)))
+] ++ stop_field end ++ [ field "usage" (anthropic_usage counts.prompt counts.cached counts.written) ])

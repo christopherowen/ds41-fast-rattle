@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.shelf.crate.proofs.Loops use get-is
+from std.List use append-nil, append_assoc
+
+pub mod Beginning
+pub mod Calling
+pub mod Cells
+pub mod Choosing
+pub mod Ending
+pub mod Finishing
+pub mod Goals
+pub mod Loading
+pub mod Loops
+pub mod Naming
+pub mod Nexting
+pub mod Owning
+pub mod Reserving
+pub mod Rounds
+pub mod Stepping
+pub mod Vacating
+pub mod Working
+pub ruleset default_tactic = (auto, append-nil, append_assoc, get-is)

@@ -150,6 +150,44 @@ pub struct Stream {
     id: usize,
 }
 
+/// The streams beside the main one. Their work overlaps with that of the main stream, which waits for it later. The
+/// Engram has one of its own.
+pub struct Side {
+    /// Products that others wait for. Whoever gives it work may let a single part of that be waited for. The rest is
+    /// waited for in `join`. `s_aux`.
+    pub aux: Stream,
+    /// What the main stream needs next, while the ring still sends what it made. `comm_stream`.
+    pub comm: Stream,
+    /// The mixes of the streams' rows. `s_mhc`.
+    pub mhc: Stream,
+    /// The last products of the experts of long prompts. `s_w2`.
+    pub w2: Stream,
+    idle: Event,
+}
+
+impl Side {
+    pub fn new(device: &Device) -> Result<Self> {
+        let (first, _) = device.priorities()?;
+        Ok(Self {
+            aux: device.stream("s_aux", first, false)?,
+            comm: device.stream("comm_stream", first, false)?,
+            mhc: device.stream("s_mhc", first, false)?,
+            w2: device.stream("s_w2", 0, false)?,
+            idle: device.event("ev_aux_idle")?,
+        })
+    }
+
+    /// Lets `stream` wait for all that `aux` was given, if it hasn't. A graph has to end with this, and so does a pass.
+    /// `rejoin_aux_stream_checked`.
+    pub fn join(&self, stream: &Stream) -> Result<()> {
+        if stream.device.order.is_behind(stream.id, self.aux.id) {
+            return Ok(());
+        }
+        self.aux.record(&self.idle)?;
+        stream.wait_for(&self.idle)
+    }
+}
+
 impl Deref for Stream {
     type Target = CudaStream;
 

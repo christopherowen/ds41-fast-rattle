@@ -1,0 +1,1028 @@
+-- What `load` makes is right, whatever a crash has left.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Loading ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
+from Rattle.shelf.crate.proofs.Calling use Good, good-timed, safe-flags, writes-idle
+from Rattle.shelf.crate.proofs.Naming use Alone, mark-here, mark-other, named-change, working-idle
+from Rattle.shelf.crate.proofs.Nexting use marks-begun
+from Rattle.shelf.crate.proofs.Owning use Distinct, given-length, inside, owned-put, place-here, place-other
+from Rattle.shelf.crate.proofs.Reserving use not-named
+from Rattle.shelf.crate.proofs.Vacating use sane-flags, true-or-not
+from Rattle.shelf.crate.proofs.Working use filled-length
+from Rattle.shelf.specs.Calls use
+    Below, blocks_of, given, is_describing, is_full, is_named, is_none, is_working_on, mark_at, owner_of, place_at,
+    retimed, timed, what_of
+from Rattle.shelf.specs.Disk use Cell, Content, Disk, Image, Junk, Last, May, Of, Was, Zeros, start
+from Rattle.shelf.specs.Load use
+    Finds, Reads, Tells, are_free, earlier, first_bits, first_full, first_mark, first_marks, found_at, is_in,
+    is_numbered, is_whole, kept_at, known, known_content, last_in, loaded, many, newest, opened, placed, put, put_found,
+    put_newest, ranked, ranked_at, takes, without
+from Rattle.shelf.specs.Safe use Apart, Entries, Kept_on, Marks, Right, Safe, Sound, Tries, Writes
+from Rattle.shelf.specs.Sane use Fits, Named, Owned, Sane, Suits
+from Rattle.shelf.specs.Steps use all_full, filled
+from Rattle.shelf.types use
+    Behind, Broken, Clean, Cleared, Empty, Found, Held, Idle, Job, Kept, Live, Mark, Nothing, Owner, Place, Progress,
+    Record, Same, Shelf, Stage, Stale, Step, Stored, Sum, Valid, Written
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, length-set, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## An empty shelf
+
+many-length : {A : Type 0} (count : ℕ) (one : A) → length (many count one) ≡ count
+many-length zero _ = refl
+many-length (suc count) one = ap suc (many-length count one)
+
+many-at : {A : Type 0} (count : ℕ) (one : A) (at : ℕ) → get_or (many count one) at one ≡ one
+many-at zero _ _ = refl
+many-at (suc _) _ zero = refl
+many-at (suc count) one (suc at) = many-at count one at
+
+many-true : (count at : ℕ) → at < count → is_full at (many count true) ≡ true
+many-true zero _ never = absurd (omega only never)
+many-true (suc _) zero _ = refl
+many-true (suc count) (suc at) less = many-true count at (omega only less)
+
+marks-length : (found : List Found) → length (first_marks found) ≡ length found
+marks-length [] = refl
+marks-length (_ ∷ rest) = ap suc (marks-length rest)
+
+mark-is : (found : List Found) (entry : ℕ) → mark_at entry (first_marks found) ≡ first_mark (found_at entry found)
+mark-is [] _ = refl
+mark-is (_ ∷ _) zero = refl
+mark-is (_ ∷ rest) (suc entry) = mark-is rest entry
+
+full-length : (blocks : ℕ) (bits : Option (List Bool)) → length (first_full blocks bits) ≡ blocks
+full-length blocks none = many-length blocks true
+full-length blocks (some bits) = on (true-or-not (eqb (length bits) blocks))
+  where
+    on : (eqb (length bits) blocks ≡ true) ⊎ (eqb (length bits) blocks ≡ false)
+        → length (cond (eqb (length bits) blocks) bits (many blocks true)) ≡ blocks
+    on (inl same) = rw same (grind only same)
+    on (inr differs) = rw differs (many-length blocks true)
+
+pub sane-opened : (blocks ttl : ℕ) (bits : Option (List Bool)) (found : List Found) → length found ≡ 512
+    → blocks < 4294967296
+    → Sane (opened blocks ttl bits found)
+sane-opened blocks ttl bits found size few = record {
+  entries = many-length 512 Empty; marked = marks-length found ∙ size;
+  bitmap = full-length blocks bits ∙ sym (many-length blocks none);
+  few = rw (many-length {A = Option Owner} blocks none) few;
+  owned = record {
+    owns = λ entry index block there. absurd (grind only (empty entry, there));
+    owned = λ block owner is. absurd (grind only (many-at {A = Option Owner} blocks none block, is));
+  };
+  named = record {
+    names = λ one _ _ _ this _ _. absurd (grind only (empty one, this));
+    numbers = λ one _ _ _ this _ _. absurd (grind only (empty one, this));
+    counted = λ one _ this. absurd (grind only (empty one, this));
+    fits = λ one _ this. absurd (grind only (empty one, this));
+    whole = λ one _ this. absurd (grind only (empty one, this));
+  };
+  settled = λ one _ this. absurd (grind only (empty one, this));
+  working = working-idle;
+  zeroed = λ _ _ never. absurd (grind only never);
+  fresh = λ one _ this _ _. absurd (grind only (empty one, this));
+  risen = λ _ _ never. absurd (grind only never);
+  calm = λ _. refl;
+  suits = tt;
+}
+  where
+    empty : (entry : ℕ) → place_at entry (many 512 Empty) ≡ Empty
+    empty entry = many-at 512 Empty entry
+
+-- ## What is on the disk
+
+known-was : (seq : ℕ) (content : Content) → known_content seq content ≢ Zeros → content ≢ Zeros
+known-was _ Zeros isnt never = isnt never
+known-was _ Junk _ never = grind only never
+known-was _ (Of _ _ _) _ never = grind only never
+
+pub right-known : (seq : ℕ) {image : Image} → ((entry : ℕ) (what : Record) → image.entries entry ≡ some what
+    → what.meta.seq ≤ seq)
+    → Right image → Right (known seq image)
+right-known seq {image} counted right = record {
+  whole = λ entry index block what sum is there that.
+      ap (known_content seq) (right.whole entry index block what sum is there that)
+        ∙ (let small : leb what.meta.seq seq ≡ true = grind only (counted entry what is) in
+          ap (λ test. cond test (Of what.meta.seq index sum) Junk) small);
+  fits = right.fits;
+  marked = λ block not_zeros. right.marked block (known-was seq (image.blocks block) not_zeros);
+  apart = right.apart;
+}
+
+pub reads-known : (seq : ℕ) {blocks : ℕ} {bits : Option (List Bool)} {found : List Found} {image : Image}
+    → Reads blocks bits found image
+    → Reads blocks bits found (known seq image)
+reads-known seq reads = record {
+  entries = reads.entries; few = reads.few; bitmap = reads.bitmap; small = λ block more. ap (known_content seq)
+      (reads.small block more);
+}
+
+was : {V : Type 0} {v x : V} → May (Was v) x → x ≡ v
+was may = elim may [ | inl is ↦ is | inr never ↦ absurd never ]
+
+pub sound-start : {image : Image} → Right image → Sound (start image)
+sound-start {image} right = record {
+  whole = λ entry index block what sum may there that x is.
+      was is ∙ right.whole entry index block what sum (sym (was may)) there that;
+  fits = λ entry what may. right.fits entry what (sym (was may));
+  marked = λ block x may not_zeros bit is.
+      was is ∙ right.marked block (λ zeros. not_zeros (was may ∙ zeros));
+  apart = λ one other what that this those. right.apart one other what that (sym (was this)) (sym (was those));
+}
+
+tells-nothing : (entry : ℕ) (found : List Found) {image : Image} {blocks : ℕ} {bits : Option (List Bool)}
+    → length found ≡ 512
+    → Reads blocks bits found image → first_mark (found_at entry found) ≡ Clean → image.entries entry ≡ none
+tells-nothing entry found {image} size reads clean = elim (in-or-not entry) [
+  | inl less ↦ on (found_at entry found) clean (reads.entries entry less)
+  | inr more ↦ reads.few entry more
+]
+  where
+    in-or-not : (entry : ℕ) → (entry < 512) ⊎ (512 ≤ entry)
+    in-or-not entry = grind only
+    on : (one : Found) → first_mark one ≡ Clean → Tells one (image.entries entry) → image.entries entry ≡ none
+    on Nothing _ tells = tells
+    on Broken never _ = absurd (grind only never)
+    on (Valid _) never _ = absurd (grind only never)
+
+pub safe-opened : (blocks ttl : ℕ) (bits : Option (List Bool)) (found : List Found) {image : Image} → length found ≡ 512
+    → Reads blocks bits found image → Right image → Safe (opened blocks ttl bits found) (start image)
+safe-opened blocks ttl bits found {image} size reads right = record {
+  sound = sound-start right;
+  has = λ one _ this. absurd (grind only (many-at 512 Empty one, this));
+  entries = record {
+    clean = λ entry clean _ _ x may.
+        was may ∙ tells-nothing entry found size reads (sym (mark-is found entry) ∙ clean);
+    cleared = λ entry cleared. absurd (not-cleared (found_at entry found) (sym (mark-is found entry) ∙ cleared));
+  };
+  marks = record {
+    full_is = λ block x may not_zeros.
+        let isnt : image.blocks block ≢ Zeros = λ zeros. not_zeros (was may ∙ zeros) in
+        flagged bits refl block (inside-file block isnt) (right.marked block (λ zeros. not_zeros (was may ∙ zeros)));
+    same = λ is block bit may. was may ∙ same-bits bits refl is block;
+    written = λ never. absurd (not-written bits never);
+    zeros = λ _ _ never. absurd (grind only never);
+  };
+  writes = writes-idle;
+  tries = tt;
+}
+  where
+    not-cleared : (one : Found) → first_mark one ≢ Cleared
+    not-cleared Nothing is = grind only is
+    not-cleared Broken is = grind only is
+    not-cleared (Valid _) is = grind only is
+    inside-file : (block : ℕ) → image.blocks block ≢ Zeros → block < blocks
+    inside-file block isnt = elim (in-or-not block blocks)
+        [ | inl less ↦ less | inr more ↦ absurd (isnt (reads.small block more)) ]
+      where
+        in-or-not : (one other : ℕ) → (one < other) ⊎ (other ≤ one)
+        in-or-not one other = grind only
+    flagged : (list : Option (List Bool)) → bits ≡ list → (block : ℕ) → block < blocks → image.bits block ≡ true
+        → is_full block (first_full blocks list) ≡ true
+    flagged none _ block less _ = many-true blocks block less
+    flagged (some list) is block less marked = elim (true-or-not (eqb (length list) blocks)) [
+      | inl same ↦ rw same (sym (reads.bitmap list is block) ∙ marked)
+      | inr differs ↦ rw differs (many-true blocks block less)
+    ]
+    same-bits : (list : Option (List Bool)) → bits ≡ list → first_bits blocks list ≡ Same → (block : ℕ)
+        → image.bits block ≡ is_full block (first_full blocks list)
+    same-bits none _ never _ = absurd (grind only never)
+    same-bits (some list) is progress block = elim (true-or-not (eqb (length list) blocks)) [
+      | inl same ↦ rw same (reads.bitmap list is block)
+      | inr differs ↦ absurd (grind only (progress, differs))
+    ]
+    not-written : (list : Option (List Bool)) → first_bits blocks list ≢ Written
+    not-written none is = grind only is
+    not-written (some list) is = elim (true-or-not (eqb (length list) blocks)) [
+      | inl same ↦ grind only (is, same)
+      | inr differs ↦ grind only (is, differs)
+    ]
+
+-- ## A record gets its place
+
+-- Nothing is being done yet.
+pub record Rests (shelf : Shelf) : Type 0 where
+  pub stage : shelf.stage ≡ Idle
+  pub doing : shelf.doing ≡ none
+  pub zeroed : shelf.zeroed ≡ []
+  pub no_jobs : (entry : ℕ) (job : Job) → place_at entry shelf.places ≢ Held job
+
+not-in : (block : ℕ) (blocks : List ℕ) → is_in block blocks ≡ false → (index : ℕ) → get_elem? blocks index ≢ some block
+not-in _ [] _ _ never = absurd (grind only never)
+not-in block (one ∷ rest) isnt zero there = grind only (isnt, there)
+not-in block (one ∷ rest) isnt (suc index) there = not-in block rest (later (eqb one block) isnt) index there
+  where
+    later : (test : Bool) → (test || is_in block rest) ≡ false → is_in block rest ≡ false
+    later true never = absurd (grind only never)
+    later false is = is
+
+both : (one other : Bool) → (one && other) ≡ true → (one ≡ true) × (other ≡ true)
+both true true _ = (refl, refl)
+both true false never = absurd (grind only never)
+both false _ never = absurd (grind only never)
+
+neither : (one other : Bool) → not (one || other) ≡ true → (one ≡ false) × (other ≡ false)
+neither false false _ = (refl, refl)
+neither true _ never = absurd (grind only never)
+neither false true never = absurd (grind only never)
+
+free-each : (blocks : List ℕ) (owners : List (Option Owner)) → are_free blocks owners ≡ true
+    → ((at block : ℕ) → get_elem? blocks at ≡ some block → (block < length owners) × (owner_of block owners ≡ none))
+        × Distinct blocks
+free-each [] _ _ = (λ _ _ never. absurd (grind only never), λ _ _ _ never _. absurd (grind only never))
+free-each (block ∷ rest) owners is =
+    let (first, later) = both (ltb block (length owners) && is_none (owner_of block owners))
+        (not (is_in block rest) && are_free rest owners) is in
+    let (less, nobody) = both (ltb block (length owners)) (is_none (owner_of block owners)) first in
+    let (alone, others) = both (not (is_in block rest)) (are_free rest owners) later in
+    let (all, distinct) = free-each rest owners others in
+    let isnt = not-in block rest (grind only alone) in
+    (each less (none-is (owner_of block owners) nobody) all, apart isnt distinct)
+  where
+    none-is : (owner : Option Owner) → is_none owner ≡ true → owner ≡ none
+    none-is none _ = refl
+    none-is (some _) never = absurd (grind only never)
+    each : (ltb block (length owners) ≡ true) → owner_of block owners ≡ none
+        → ((at one : ℕ) → get_elem? rest at ≡ some one → (one < length owners) × (owner_of one owners ≡ none))
+        → (at one : ℕ) → get_elem? (block ∷ rest) at ≡ some one → (one < length owners) × (owner_of one owners ≡ none)
+    each less nobody _ zero one there =
+        let same : block ≡ one = grind only there in
+        subst (λ b. (b < length owners) × (owner_of b owners ≡ none)) same (grind only less, nobody)
+    each _ _ all (suc at) one there = all at one there
+    apart : ((index : ℕ) → get_elem? rest index ≢ some block) → Distinct rest → Distinct (block ∷ rest)
+    apart isnt _ zero zero _ _ _ = refl
+    apart isnt _ zero (suc other) one here there = absurd (isnt other (there ∙ sym here))
+    apart isnt _ (suc one) zero that here there = absurd (isnt one (here ∙ sym there))
+    apart _ distinct (suc one) (suc other) that here there = ap suc (distinct one other that here there)
+
+not-numbered : (seq : ℕ) (places : List Place) → is_numbered seq places ≡ false → (at : ℕ) (what : Record)
+    → what_of (place_at at places) ≡ some what → what.meta.seq ≢ seq
+not-numbered _ [] _ _ _ never _ = absurd (grind only never)
+not-numbered seq (Empty ∷ _) _ zero _ never _ = absurd (grind only never)
+not-numbered seq (Empty ∷ rest) isnt (suc at) what there same = not-numbered seq rest isnt at what there same
+not-numbered seq (Stored kept ∷ rest) isnt zero what there same = grind only (isnt, there, same)
+not-numbered seq (Stored kept ∷ rest) isnt (suc at) what there same =
+    not-numbered seq rest (later (eqb kept.what.meta.seq seq) isnt) at what there same
+  where
+    later : (test : Bool) → (test || is_numbered seq rest) ≡ false → is_numbered seq rest ≡ false
+    later true never = absurd (grind only never)
+    later false is = is
+not-numbered seq (Held job ∷ rest) isnt zero what there same = grind only (isnt, there, same)
+not-numbered seq (Held job ∷ rest) isnt (suc at) what there same =
+    not-numbered seq rest (later (eqb job.what.meta.seq seq) isnt) at what there same
+  where
+    later : (test : Bool) → (test || is_numbered seq rest) ≡ false → is_numbered seq rest ≡ false
+    later true never = absurd (grind only never)
+    later false is = is
+
+whole-fits : (what : Record) → is_whole what ≡ true → Fits what × (length what.sums ≡ length what.blocks)
+whole-fits what is =
+    let (named, rest) = both (not (eqb what.meta.uid 0)) _ is in
+    let (some_blocks, rest) = both (ltb 0 (length what.blocks)) _ rest in
+    let (few, rest) = both (leb (length what.blocks) 1024) _ rest in
+    let (sums, room) = both (eqb (length what.sums) (length what.blocks)) _ rest in
+    let same : length what.sums ≡ length what.blocks = grind only sums in
+    (record { named = grind only named; some_blocks = grind only some_blocks; few_blocks = grind only few; room =
+        grind only room; sums = omega only same; },
+      same)
+
+pub sane-counted : (seq : ℕ) {shelf : Shelf} → shelf.seq ≤ seq → Rests shelf → Sane shelf
+    → Sane (record shelf { seq = seq; })
+sane-counted seq {shelf} more rests sane = record {
+  entries = sane.entries; marked = sane.marked; bitmap = sane.bitmap; few = sane.few; owned = sane.owned;
+  named = record {
+    names = sane.named.names; numbers = sane.named.numbers;
+    counted = λ entry what there. omega only (sane.named.counted entry what there, more);
+    fits = sane.named.fits; whole = sane.named.whole;
+  };
+  settled = sane.settled; working = sane.working; zeroed = sane.zeroed; fresh = sane.fresh; risen = sane.risen; calm =
+      sane.calm;
+  suits = rw rests.doing tt;
+}
+
+pub sane-kept : (entry last : ℕ) (what : Record) {shelf : Shelf} → entry < 512 → place_at entry shelf.places ≡ Empty
+    → takes what shelf ≡ true → what.meta.seq ≤ shelf.seq → Rests shelf → Sane shelf
+        → Sane (kept_at entry what last shelf)
+sane-kept entry last what {shelf} here empty is counted rests sane = record {
+  entries = length-set shelf.places entry _ ∙ sane.entries;
+  marked = length-set shelf.marks entry Clean ∙ sane.marked;
+  bitmap = filled-length what.blocks shelf.full ∙ sane.bitmap ∙ sym (given-length entry 0 what.blocks shelf.owners);
+  few = rw (given-length entry 0 what.blocks shelf.owners) sane.few;
+  owned = owned-put entry
+      (Stored (record { what = what; used = 0; last = last; })) what.blocks refl here' empty free.1 free.0 sane.owned;
+  named = named-change entry (Stored (record { what = what; used = 0; last = last; })) here' (omega only)
+      (λ that same. subst (λ w. Alone entry w shelf.places × (w.meta.seq ≤ shelf.seq) × Fits w) (grind only same)
+        (λ other that _ there. (λ same. not-named what.meta.uid shelf.places new.0 other that there (sym same),
+            λ same. not-numbered what.meta.seq shelf.places new.1 other that there (sym same)),
+          counted, whole.0))
+      (λ kept same.
+        let this : what ≡ kept.what = grind only same in
+        subst (λ w. length w.sums ≡ length w.blocks) this whole.1)
+      sane.named;
+  settled = λ other kept there. elim (same_or_not other entry) [
+    | inl same ↦ ap (λ e. mark_at e (set shelf.marks entry Clean)) same ∙ mark-here shelf.marks entry Clean
+        (omega only (here, sane.marked))
+    | inr differs ↦ mark-other shelf.marks entry other Clean differs
+        ∙ sane.settled other kept (sym (place-other shelf.places entry other _ differs) ∙ there)
+  ];
+  working = rw rests.stage working-idle;
+  zeroed = λ _ _ there. absurd (grind only (rests.zeroed, there));
+  fresh = λ other job there _ _. elim (same_or_not other entry) [
+    | inl same ↦ absurd (grind only (sym (place-here shelf.places entry _ here') ∙ ap (λ e. place_at e _) (sym same)
+        ∙ there))
+    | inr differs ↦ absurd (rests.no_jobs other job (sym (place-other shelf.places entry other _ differs) ∙ there))
+  ];
+  risen = sane.risen; calm = sane.calm;
+  suits = rw rests.doing tt;
+}
+  where
+    here' : entry < length shelf.places
+    here' = omega only (here, sane.entries)
+    parts : (is_whole what ≡ true)
+        × ((not (is_named what.meta.uid shelf.places || is_numbered what.meta.seq shelf.places)
+            && are_free what.blocks shelf.owners) ≡ true)
+    parts = both (is_whole what) _ is
+    whole : Fits what × (length what.sums ≡ length what.blocks)
+    whole = whole-fits what parts.0
+    more : (not (is_named what.meta.uid shelf.places || is_numbered what.meta.seq shelf.places) ≡ true)
+        × (are_free what.blocks shelf.owners ≡ true)
+    more = both (not (is_named what.meta.uid shelf.places || is_numbered what.meta.seq shelf.places))
+        (are_free what.blocks shelf.owners) parts.1
+    new : (is_named what.meta.uid shelf.places ≡ false) × (is_numbered what.meta.seq shelf.places ≡ false)
+    new = neither (is_named what.meta.uid shelf.places) (is_numbered what.meta.seq shelf.places) more.0
+    free : ((at block : ℕ) → get_elem? what.blocks at ≡ some block → (block < length shelf.owners)
+        × (owner_of block shelf.owners ≡ none))
+        × Distinct what.blocks
+    free = free-each what.blocks shelf.owners more.1
+
+pub rests-kept : (entry last : ℕ) (what : Record) {shelf : Shelf} → entry < length shelf.places → Rests shelf
+    → Rests (kept_at entry what last shelf)
+rests-kept entry last what {shelf} here rests = record {
+  stage = rests.stage; doing = rests.doing; zeroed = rests.zeroed;
+  no_jobs = λ other job there. elim (same_or_not other entry) [
+    | inl same ↦ absurd (grind only (sym (place-here shelf.places entry _ here) ∙ ap (λ e. place_at e _) (sym same)
+        ∙ there))
+    | inr differs ↦ rests.no_jobs other job (sym (place-other shelf.places entry other _ differs) ∙ there)
+  ];
+}
+
+pub safe-kept : (entry last : ℕ) (what : Record) {shelf : Shelf} {image : Image} → entry < length shelf.places
+    → place_at entry shelf.places ≡ Empty → image.entries entry ≡ some what → Rests shelf → Safe shelf (start image)
+    → Safe (kept_at entry what last shelf) (start image)
+safe-kept entry last what {shelf} {image} here empty is rests safe = record {
+  sound = safe.sound;
+  has = λ other kept there x may. elim (same_or_not other entry) [
+    | inl same ↦
+        let this : Stored kept ≡ Stored (record { what = what; used = 0; last = last; }) =
+            sym there
+                ∙ ap (λ e. place_at e
+                (set shelf.places entry (Stored (record { what = what; used = 0; last = last; })))) same
+              ∙ place-here shelf.places entry _ here in
+        was may ∙ ap image.entries same ∙ is ∙ grind only this
+    | inr differs ↦ safe.has other kept (sym (place-other shelf.places entry other _ differs) ∙ there) x may
+  ];
+  entries = record {
+    clean = λ other clean not_stored rests' x may. elim (same_or_not other entry) [
+      | inl same ↦ absurd
+          (not_stored _
+          (ap (λ e. place_at e
+          (set shelf.places entry (Stored (record { what = what; used = 0; last = last; })))) same
+          ∙ place-here shelf.places entry _ here))
+      | inr differs ↦ safe.entries.clean other (sym (mark-other shelf.marks entry other Clean differs) ∙ clean)
+          (λ kept there. not_stored kept (place-other shelf.places entry other _ differs ∙ there)) rests' x may
+    ];
+    cleared = λ other cleared x last. elim (same_or_not other entry) [
+      | inl same ↦ absurd (grind only (sym (at-mark other same) ∙ cleared))
+      | inr differs ↦ safe.entries.cleared other (sym (mark-other shelf.marks entry other Clean differs)
+          ∙ cleared) x last
+    ];
+  };
+  marks = marks-begun what.blocks safe.marks;
+  writes = rw rests.stage writes-idle;
+  tries = rw rests.doing tt;
+}
+  where
+    at-mark : (other : ℕ) → other ≡ entry → mark_at other (set shelf.marks entry Clean) ≡ Clean
+    at-mark other same = ap (λ e. mark_at e (set shelf.marks entry Clean)) same ∙ clean-set shelf.marks entry
+      where
+        clean-set : (marks : List Mark) (entry : ℕ) → mark_at entry (set marks entry Clean) ≡ Clean
+        clean-set [] _ = refl
+        clean-set (_ ∷ _) zero = refl
+        clean-set (_ ∷ rest) (suc entry) = clean-set rest entry
+
+-- ## Every record of a right image fits
+
+-- Of a right image, all records that are here already.
+abbrev pub Holds : Image → Shelf → Type 0
+Holds image shelf = (entry : ℕ) (kept : Kept) → place_at entry shelf.places ≡ Stored kept → image.entries entry
+    ≡ some kept.what
+
+pub safe-holds : {shelf : Shelf} {image : Image} → Safe shelf (start image) → Holds image shelf
+safe-holds {image} safe entry kept there = safe.has entry kept there (image.entries entry) (inl refl)
+
+named-false : (uid : ℕ) (places : List Place) → ((at : ℕ) (what : Record) → what_of (place_at at places) ≡ some what
+    → what.meta.uid ≢ uid)
+    → is_named uid places ≡ false
+named-false _ [] _ = refl
+named-false uid (Empty ∷ rest) others = named-false uid rest (λ at. others (suc at))
+named-false uid (Stored kept ∷ rest) others =
+    let isnt : eqb kept.what.meta.uid uid ≡ false = grind only (others 0 kept.what refl) in
+    rw isnt (named-false uid rest (λ at. others (suc at)))
+named-false uid (Held job ∷ rest) others =
+    let isnt : eqb job.what.meta.uid uid ≡ false = grind only (others 0 job.what refl) in
+    rw isnt (named-false uid rest (λ at. others (suc at)))
+
+numbered-false : (seq : ℕ) (places : List Place)
+    → ((at : ℕ) (what : Record) → what_of (place_at at places) ≡ some what → what.meta.seq ≢ seq)
+    → is_numbered seq places ≡ false
+numbered-false _ [] _ = refl
+numbered-false seq (Empty ∷ rest) others = numbered-false seq rest (λ at. others (suc at))
+numbered-false seq (Stored kept ∷ rest) others =
+    let isnt : eqb kept.what.meta.seq seq ≡ false = grind only (others 0 kept.what refl) in
+    rw isnt (numbered-false seq rest (λ at. others (suc at)))
+numbered-false seq (Held job ∷ rest) others =
+    let isnt : eqb job.what.meta.seq seq ≡ false = grind only (others 0 job.what refl) in
+    rw isnt (numbered-false seq rest (λ at. others (suc at)))
+
+in-false : (block : ℕ) (blocks : List ℕ) → ((index : ℕ) → get_elem? blocks index ≢ some block) → is_in block blocks
+    ≡ false
+in-false _ [] _ = refl
+in-false block (one ∷ rest) others =
+    let isnt : eqb one block ≡ false = on (eqb one block) refl in
+    rw isnt (in-false block rest (λ index. others (suc index)))
+  where
+    on : (test : Bool) → eqb one block ≡ test → eqb one block ≡ false
+    on true same = absurd (others 0 (ap some (grind only same)))
+    on false is = is
+
+all-free : (blocks : List ℕ) (owners : List (Option Owner))
+    → ((at block : ℕ) → get_elem? blocks at ≡ some block → (block < length owners) × (owner_of block owners ≡ none))
+        → Distinct blocks
+    → are_free blocks owners ≡ true
+all-free [] _ _ _ = refl
+all-free (block ∷ rest) owners free distinct =
+    let (less, nobody) = free 0 block refl in
+    let small : ltb block (length owners) ≡ true = grind only less in
+    let alone = in-false block rest (λ index there. first index (distinct 0 (suc index) block refl there)) in
+    let others = all-free rest owners (λ at. free (suc at))
+        (λ one other that here there. pred one other (distinct (suc one) (suc other) that here there)) in
+    rw small (rw nobody (rw alone others))
+  where
+    first : (index : ℕ) → 0 ≢ suc index
+    first _ never = omega only never
+    pred : (one other : ℕ) → suc one ≡ suc other → one ≡ other
+    pred _ _ same = omega only same
+
+pub takes-right : (entry : ℕ) (what : Record) {shelf : Shelf} {image : Image} → image.entries entry ≡ some what
+    → place_at entry shelf.places ≡ Empty → ((block : ℕ) → length shelf.owners ≤ block → image.blocks block ≡ Zeros)
+        → Right image
+    → Holds image shelf → Rests shelf → Sane shelf → takes what shelf ≡ true
+takes-right entry what {shelf} {image} is empty small right holds rests sane =
+    rw whole (rw new_name (rw new_number (all-free what.blocks shelf.owners free distinct)))
+  where
+    fits : Fits what × (length what.sums ≡ length what.blocks)
+    fits = right.fits entry what is
+    whole : is_whole what ≡ true
+    whole = grind only (fits.0.named, fits.0.some_blocks, fits.0.few_blocks, fits.0.room, fits.1)
+    -- Whoever is there already is another record of the image.
+    others : (at : ℕ) (that : Record) → what_of (place_at at shelf.places) ≡ some that → Apart that what
+    others at that there = on (place_at at shelf.places) refl there
+      where
+        on : (place : Place) → place_at at shelf.places ≡ place → what_of place ≡ some that → Apart that what
+        on Empty _ never = absurd (grind only never)
+        on (Held job) held _ = absurd (rests.no_jobs at job held)
+        on (Stored kept) stored same =
+            right.apart at entry that what (holds at kept stored ∙ same) is
+              (λ here. grind only (ap (λ e. place_at e shelf.places) here, empty, stored))
+    new_name : is_named what.meta.uid shelf.places ≡ false
+    new_name = named-false what.meta.uid shelf.places (λ at that there. (others at that there).names)
+    new_number : is_numbered what.meta.seq shelf.places ≡ false
+    new_number = numbered-false what.meta.seq shelf.places (λ at that there. (others at that there).numbers)
+    data-at : (at block : ℕ) → get_elem? what.blocks at ≡ some block → (sum : Sum)
+        × (image.blocks block ≡ Of what.meta.seq at sum)
+    data-at at block there =
+        let (sum, that) = has_some what.sums at (rw fits.1 (at_bound what.blocks at there)) in
+        (sum, right.whole entry at block what sum is there that)
+    distinct : Distinct what.blocks
+    distinct one other block here there =
+        let (_, first) = data-at one block here in
+        let (_, second) = data-at other block there in
+        grind only (first, second)
+    in-or-not : (one other : ℕ) → (one < other) ⊎ (other ≤ one)
+    in-or-not one other = grind only
+    what-at : (place : Place) (at : ℕ) {block : ℕ} → get_elem? (blocks_of place) at ≡ some block
+        → (that : Record) × (what_of place ≡ some that) × (get_elem? that.blocks at ≡ some block)
+    what-at Empty _ never = absurd (grind only never)
+    what-at (Stored kept) _ there = (kept.what, refl, there)
+    what-at (Held job) _ there = (job.what, refl, there)
+    free : (at block : ℕ) → get_elem? what.blocks at ≡ some block → (block < length shelf.owners)
+        × (owner_of block shelf.owners ≡ none)
+    free at block there = (less, on (owner_of block shelf.owners) refl)
+      where
+        less : block < length shelf.owners
+        less = elim (in-or-not block (length shelf.owners)) [
+          | inl fine ↦ fine
+          | inr more ↦ let (_, content) = data-at at block there in absurd (grind only (small block more, content))
+        ]
+        on : (owner : Option Owner) → owner_of block shelf.owners ≡ owner → owner_of block shelf.owners ≡ none
+        on none is = is
+        on (some owner) is =
+            let (that, theirs, mine) = what-at (place_at owner.entry shelf.places) owner.index
+                (sane.owned.owned block owner is) in
+            absurd ((others owner.entry that theirs).blocks owner.index at block mine there)
+
+-- ## One after another
+
+newest-was : (entry : ℕ) (found : List Found) (best : Option ℕ) (most : ℕ) {one : ℕ} → newest entry found best most
+    ≡ some one
+    → (best ≡ some one) ⊎ ((at : ℕ) × (what : Record) × (one ≡ entry + at) × (found_at at found ≡ Valid what))
+newest-was _ [] _ _ is = inl is
+newest-was entry (Nothing ∷ rest) best most is = further entry (newest-was (suc entry) rest best most is)
+  where
+    further : (entry : ℕ) {one : ℕ} → (best ≡ some one)
+        ⊎ ((at : ℕ) × (what : Record) × (one ≡ suc entry + at) × (found_at at rest ≡ Valid what))
+        → (best ≡ some one)
+            ⊎ ((at : ℕ) × (what : Record) × (one ≡ entry + at) × (found_at at (Nothing ∷ rest) ≡ Valid what))
+    further _ (inl was) = inl was
+    further _ (inr (at, what, same, valid)) = inr (suc at, what, omega only same, valid)
+newest-was entry (Broken ∷ rest) best most is = further entry (newest-was (suc entry) rest best most is)
+  where
+    further : (entry : ℕ) {one : ℕ} → (best ≡ some one)
+        ⊎ ((at : ℕ) × (what : Record) × (one ≡ suc entry + at) × (found_at at rest ≡ Valid what))
+        → (best ≡ some one)
+            ⊎ ((at : ℕ) × (what : Record) × (one ≡ entry + at) × (found_at at (Broken ∷ rest) ≡ Valid what))
+    further _ (inl was) = inl was
+    further _ (inr (at, what, same, valid)) = inr (suc at, what, omega only same, valid)
+newest-was entry (Valid what ∷ rest) best most {one} is =
+    on (newest-was (suc entry) rest (some entry) what.meta.seq) (newest-was (suc entry) rest best most)
+        (is_none best || ltb most what.meta.seq) is
+  where
+    on : (newest (suc entry) rest (some entry) what.meta.seq ≡ some one
+          → (some entry ≡ some one)
+              ⊎ ((at : ℕ) × (that : Record) × (one ≡ suc entry + at) × (found_at at rest ≡ Valid that)))
+        → (newest (suc entry) rest best most ≡ some one
+          → (best ≡ some one) ⊎ ((at : ℕ) × (that : Record) × (one ≡ suc entry + at) × (found_at at rest ≡ Valid that)))
+        → (better : Bool)
+        → cond better (newest (suc entry) rest (some entry) what.meta.seq) (newest (suc entry) rest best most)
+            ≡ some one
+        → (best ≡ some one)
+            ⊎ ((at : ℕ) × (that : Record) × (one ≡ entry + at) × (found_at at (Valid what ∷ rest) ≡ Valid that))
+    on this _ true is = elim (this is) [
+      | inl same ↦ inr (0, what, grind only same, refl)
+      | inr (at, that, same, valid) ↦ inr (suc at, that, omega only same, valid)
+    ]
+    on _ before false is = elim (before is) [
+      | inl same ↦ inl same
+      | inr (at, that, same, valid) ↦ inr (suc at, that, omega only same, valid)
+    ]
+
+pub newest-valid : (found : List Found) {one : ℕ} → newest 0 found none 0 ≡ some one → (what : Record)
+    × (found_at one found ≡ Valid what)
+newest-valid found {one} is = elim (newest-was 0 found none 0 is) [
+  | inl never ↦ absurd (grind only never)
+  | inr (at, what, same, valid) ↦ (what, ap (λ e. found_at e found) (same ∙ zero-plus at) ∙ valid)
+]
+  where
+    zero-plus : (n : ℕ) → 0 + n ≡ n
+    zero-plus _ = omega only
+
+newest-some : (entry : ℕ) (found : List Found) (best most : ℕ) → newest entry found (some best) most ≢ none
+newest-some _ [] _ _ is = grind only is
+newest-some entry (Nothing ∷ rest) best most is = newest-some (suc entry) rest best most is
+newest-some entry (Broken ∷ rest) best most is = newest-some (suc entry) rest best most is
+newest-some entry (Valid what ∷ rest) best most is =
+    on (newest-some (suc entry) rest entry what.meta.seq) (newest-some (suc entry) rest best most)
+        (ltb most what.meta.seq) is
+  where
+    on : (newest (suc entry) rest (some entry) what.meta.seq ≢ none)
+        → (newest (suc entry) rest (some best) most ≢ none) → (better : Bool)
+        → cond better (newest (suc entry) rest (some entry) what.meta.seq)
+            (newest (suc entry) rest (some best) most) ≢ none
+    on this _ true is = this is
+    on _ before false is = before is
+
+newest-none : (entry : ℕ) (found : List Found) (most : ℕ) → newest entry found none most ≡ none
+    → (at : ℕ) (what : Record)
+    → found_at at found ≢ Valid what
+newest-none _ [] _ _ _ _ never = grind only never
+newest-none _ (Nothing ∷ _) _ _ zero _ never = grind only never
+newest-none entry (Nothing ∷ rest) most is (suc at) what valid = newest-none (suc entry) rest most is at what valid
+newest-none _ (Broken ∷ _) _ _ zero _ never = grind only never
+newest-none entry (Broken ∷ rest) most is (suc at) what valid = newest-none (suc entry) rest most is at what valid
+newest-none entry (Valid what ∷ rest) _ is _ _ _ = newest-some (suc entry) rest entry what.meta.seq is
+
+pub found-inside : (found : List Found) (entry : ℕ) {what : Record} → found_at entry found ≡ Valid what
+    → entry < length found
+found-inside found entry is = inside found entry Nothing λ nothing. grind only (is, nothing)
+
+found-here : (found : List Found) (entry : ℕ) → found_at entry (set found entry Nothing) ≡ Nothing
+found-here [] _ = refl
+found-here (_ ∷ _) zero = refl
+found-here (_ ∷ rest) (suc entry) = found-here rest entry
+
+found-other : (found : List Found) (entry other : ℕ) → other ≢ entry → found_at other (set found entry Nothing)
+    ≡ found_at other found
+found-other found entry other differs = native.List.get_or-set-ne found entry other Nothing Nothing λ same. differs
+    (sym same)
+
+-- What is left after `entry` was there before.
+found-less : (found : List Found) (entry other : ℕ) {what : Record} → found_at other (set found entry Nothing)
+    ≡ Valid what
+    → (other ≢ entry) × (found_at other found ≡ Valid what)
+found-less found entry other {what} is = elim (same_or_not other entry) [
+  | inl same ↦ absurd
+      (grind only (sym is ∙ ap (λ e. found_at e (set found entry Nothing)) same ∙ found-here found entry))
+  | inr differs ↦ (differs, sym (found-other found entry other differs) ∙ is)
+]
+
+-- How many are still to come.
+abbrev valids : List Found → ℕ
+valids [] = 0
+valids (Valid _ ∷ rest) = 1 + valids rest
+valids (Nothing ∷ rest) = valids rest
+valids (Broken ∷ rest) = valids rest
+
+valids-few : (found : List Found) → valids found ≤ length found
+valids-few [] = omega only
+valids-few (Valid _ ∷ rest) = omega only (valids-few rest)
+valids-few (Nothing ∷ rest) = omega only (valids-few rest)
+valids-few (Broken ∷ rest) = omega only (valids-few rest)
+
+valids-less : (found : List Found) (entry : ℕ) {what : Record} → found_at entry found ≡ Valid what
+    → valids found ≡ valids (set found entry Nothing) + 1
+valids-less [] _ never = absurd (grind only never)
+valids-less (Valid _ ∷ _) zero _ = omega only
+valids-less (Nothing ∷ _) zero never = absurd (grind only never)
+valids-less (Broken ∷ _) zero never = absurd (grind only never)
+valids-less (Valid _ ∷ rest) (suc entry) is = omega only (valids-less rest entry is)
+valids-less (Nothing ∷ rest) (suc entry) is = valids-less rest entry is
+valids-less (Broken ∷ rest) (suc entry) is = valids-less rest entry is
+
+valids-none : (found : List Found) (entry : ℕ) {what : Record} → found_at entry found ≡ Valid what → 0 < valids found
+valids-none found entry is = omega only (valids-less found entry is)
+
+-- What holds before each round.
+pub record Loads (found : List Found) (shelf : Shelf) : Type 0 where
+  pub sane : Sane shelf
+  pub rests : Rests shelf
+  -- Those that are still to come have their places.
+  pub waits : (entry : ℕ) (what : Record) → found_at entry found ≡ Valid what → (entry < 512)
+      × (place_at entry shelf.places ≡ Empty)
+
+pub record Lies (found : List Found) (image : Image) (shelf : Shelf) : Type 0 where
+  pub safe : Safe shelf (start image)
+  pub reads : (entry : ℕ) (what : Record) → found_at entry found ≡ Valid what → image.entries entry ≡ some what
+
+pub loads-put : (entry last : ℕ) (what : Record) {found : List Found} {shelf : Shelf} → found_at entry found
+    ≡ Valid what
+    → Loads found shelf → Loads (set found entry Nothing) (put entry what last shelf)
+loads-put entry last what {found} {shelf} is loads = on (true-or-not (takes what shelf))
+  where
+    seq : ℕ
+    seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq
+    more : (test : Bool) → ltb shelf.seq what.meta.seq ≡ test → shelf.seq ≤ cond test what.meta.seq shelf.seq
+    more true less = grind only less
+    more false _ = omega only
+    enough : (test : Bool) → ltb shelf.seq what.meta.seq ≡ test → what.meta.seq ≤ cond test what.meta.seq shelf.seq
+    enough true _ = omega only
+    enough false more = grind only more
+    counted : Sane (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; })
+    counted = sane-counted (cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq)
+        (more (ltb shelf.seq what.meta.seq) refl) loads.rests loads.sane
+    rests' : Rests (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; })
+    rests' = record { stage = loads.rests.stage; doing = loads.rests.doing; zeroed = loads.rests.zeroed; no_jobs =
+        loads.rests.no_jobs; }
+    on : (takes what shelf ≡ true) ⊎ (takes what shelf ≡ false) → Loads (set found entry Nothing)
+        (put entry what last shelf)
+    on (inl taken) =
+        let (here, empty) = loads.waits entry what is in
+        subst (λ test. Loads (set found entry Nothing) (cond test
+            (kept_at entry what last
+                (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; }))
+            (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; }))) (sym taken)
+          (record {
+            sane = sane-kept entry last what here empty taken
+                (enough (ltb shelf.seq what.meta.seq) refl) rests' counted;
+            rests = rests-kept entry last what (omega only (here, loads.sane.entries)) rests';
+            waits = λ other that valid.
+                let (differs, before) = found-less found entry other valid in
+                let (inside, waits) = loads.waits other that before in
+                (inside, place-other shelf.places entry other _ differs ∙ waits);
+          })
+    on (inr refused) =
+        subst (λ test. Loads (set found entry Nothing) (cond test
+            (kept_at entry what last
+                (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; }))
+            (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; }))) (sym refused)
+          (record {
+            sane = counted; rests = rests';
+            waits = λ other that valid. loads.waits other that (found-less found entry other valid).1;
+          })
+
+pub lies-put : (entry last : ℕ) (what : Record) {found : List Found} {image : Image} {shelf : Shelf}
+    → found_at entry found ≡ Valid what
+    → Loads found shelf → Lies found image shelf → Lies (set found entry Nothing) image (put entry what last shelf)
+lies-put entry last what {found} {image} {shelf} is loads lies = record {
+  safe = on (takes what shelf);
+  reads = λ other that valid. lies.reads other that (found-less found entry other valid).1;
+}
+  where
+    counted : Safe (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; }) (start image)
+    counted = record {
+      sound = lies.safe.sound; has = lies.safe.has; entries = lies.safe.entries; marks = lies.safe.marks; writes =
+          lies.safe.writes;
+      tries = lies.safe.tries;
+    }
+    rests' : Rests (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; })
+    rests' = record { stage = loads.rests.stage; doing = loads.rests.doing; zeroed = loads.rests.zeroed; no_jobs =
+        loads.rests.no_jobs; }
+    on : (taken : Bool) → Safe (cond taken
+        (kept_at entry what last (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; }))
+        (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; })) (start image)
+    on true =
+        let (here, empty) = loads.waits entry what is in
+        safe-kept entry last what (omega only (here, loads.sane.entries)) empty
+            (lies.reads entry what is) rests' counted
+    on false = counted
+
+-- The place of `entry` has this record.
+abbrev pub Kept_there : (entry : ℕ) → Record → List Place → Type 0
+Kept_there entry what places = (kept : Kept) × (place_at entry places ≡ Stored kept) × (kept.what ≡ what)
+
+pub put-there : (entry last : ℕ) (what : Record) {shelf : Shelf} → entry < length shelf.places → takes what shelf ≡ true
+    → Kept_there entry what (put entry what last shelf).places
+put-there entry last what {shelf} here taken =
+    subst (λ test. Kept_there entry what (cond test
+        (kept_at entry what last (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; }))
+        (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; })).places) (sym taken)
+      (record { what = what; used = 0; last = last; }, place-here shelf.places entry _ here, refl)
+
+pub put-elsewhere : (entry last other : ℕ) (what that : Record) {shelf : Shelf} → other ≢ entry
+    → Kept_there other that shelf.places
+    → Kept_there other that (put entry what last shelf).places
+put-elsewhere entry last other what that {shelf} differs (kept, there, same) = on (takes what shelf)
+  where
+    on : (test : Bool) → Kept_there other that (cond test
+        (kept_at entry what last (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; }))
+        (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; })).places
+    on true = (kept, place-other shelf.places entry other _ differs ∙ there, same)
+    on false = (kept, there, same)
+
+put-owners : (entry last : ℕ) (what : Record) (shelf : Shelf) → length (put entry what last shelf).owners
+    ≡ length shelf.owners
+put-owners entry last what shelf = on (takes what shelf)
+  where
+    on : (test : Bool) → length (cond test
+        (kept_at entry what last (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; }))
+        (record shelf { seq = cond (ltb shelf.seq what.meta.seq) what.meta.seq shelf.seq; })).owners
+            ≡ length shelf.owners
+    on true = given-length entry 0 what.blocks shelf.owners
+    on false = refl
+
+-- What one round of `load` does.
+pub loads-round : (usage : List Live) {found : List Found} {shelf : Shelf} → Loads found shelf
+    → Loads (without (newest 0 found none 0) found) (put_newest (newest 0 found none 0) found usage shelf)
+loads-round usage {found} {shelf} loads = on (newest 0 found none 0) refl
+  where
+    on : (one : Option ℕ) → newest 0 found none 0 ≡ one → Loads (without one found) (put_newest one found usage shelf)
+    on none _ = loads
+    on (some entry) is =
+        let (what, valid) = newest-valid found is in
+        subst (λ f. Loads (set found entry Nothing) (put_found entry f usage shelf)) (sym valid)
+          (loads-put entry (last_in (get_elem? usage entry) what) what valid loads)
+
+pub without-length : (one : Option ℕ) (found : List Found) → length (without one found) ≡ length found
+without-length none _ = refl
+without-length (some entry) found = length-set found entry Nothing
+
+free-below : (blocks : List ℕ) (owners : List (Option Owner)) → are_free blocks owners ≡ true
+    → Below (length owners) blocks
+free-below [] _ _ = tt
+free-below (block ∷ rest) owners is = (grind only is, free-below rest owners (grind only is))
+
+pub takes-below : (what : Record) {shelf : Shelf} → takes what shelf ≡ true → Below (length shelf.owners) what.blocks
+takes-below what {shelf} is = free-below what.blocks shelf.owners (grind only is)
+
+pub loads-placed : (left : ℕ) (usage : List Live) {found : List Found} {shelf : Shelf} → Loads found shelf
+    → (rest : List Found) × Loads rest (placed left found usage shelf)
+loads-placed zero _ {found} loads = (found, loads)
+loads-placed (suc left) usage {found} {shelf} loads =
+    on (λ f s. loads-placed left usage {found = f} {shelf = s}) (newest 0 found none 0) refl
+  where
+    on : ((f : List Found) (s : Shelf) → Loads f s → (rest : List Found) × Loads rest (placed left f usage s))
+        → (one : Option ℕ) → newest 0 found none 0 ≡ one
+        → (rest : List Found) × Loads rest (placed left (without one found) usage (put_newest one found usage shelf))
+    on again none _ = again found shelf loads
+    on again (some entry) is =
+        let (what, valid) = newest-valid found is in
+        subst (λ f. (rest : List Found) × Loads rest
+            (placed left (set found entry Nothing) usage (put_found entry f usage shelf))) (sym valid)
+          (again (set found entry Nothing) (put entry what (last_in (get_elem? usage entry) what) shelf)
+              (loads-put entry (last_in (get_elem? usage entry) what) what valid loads))
+
+pub safe-placed : (left : ℕ) (usage : List Live) {found : List Found} {image : Image} {shelf : Shelf}
+    → Loads found shelf
+    → Lies found image shelf → Safe (placed left found usage shelf) (start image)
+safe-placed zero _ _ lies = lies.safe
+safe-placed (suc left) usage {found} {image} {shelf} loads lies =
+    on (λ f s. safe-placed left usage {found = f} {image = image} {shelf = s}) (newest 0 found none 0) refl
+  where
+    on : ((f : List Found) (s : Shelf) → Loads f s → Lies f image s → Safe (placed left f usage s) (start image))
+        → (one : Option ℕ) → newest 0 found none 0 ≡ one
+        → Safe (placed left (without one found) usage (put_newest one found usage shelf)) (start image)
+    on again none _ = again found shelf loads lies
+    on again (some entry) is =
+        let (what, valid) = newest-valid found is in
+        subst (λ f. Safe (placed left (set found entry Nothing) usage (put_found entry f usage shelf)) (start image))
+            (sym valid)
+          (again (set found entry Nothing) (put entry what (last_in (get_elem? usage entry) what) shelf)
+              (loads-put entry (last_in (get_elem? usage entry) what) what valid loads)
+            (lies-put entry (last_in (get_elem? usage entry) what) what valid loads lies))
+
+pub finds-placed : (left : ℕ) (usage : List Live) {found : List Found} {image : Image} {shelf : Shelf}
+    → valids found ≤ left
+    → ((block : ℕ) → length shelf.owners ≤ block → image.blocks block ≡ Zeros) → Right image → Loads found shelf
+        → Lies found image shelf
+    → (at : ℕ) (that : Record) → (found_at at found ≡ Valid that) ⊎ Kept_there at that shelf.places
+    → Kept_there at that (placed left found usage shelf).places
+finds-placed zero _ {found} few _ _ _ _ at that where_is = elim where_is [
+  | inl waits ↦ absurd (omega only (few, valids-none found at waits))
+  | inr there ↦ there
+]
+finds-placed (suc left) usage {found} {image} {shelf} few small right loads lies at that where_is =
+    on (λ f s few small loads lies. finds-placed left usage {found = f} {image = image}
+        {shelf = s} few small right loads lies at that)
+      (newest 0 found none 0) refl
+  where
+    on : ((f : List Found) (s : Shelf) → valids f ≤ left
+        → ((block : ℕ) → length s.owners ≤ block → image.blocks block ≡ Zeros)
+          → Loads f s → Lies f image s → (found_at at f ≡ Valid that) ⊎ Kept_there at that s.places
+          → Kept_there at that (placed left f usage s).places)
+        → (one : Option ℕ) → newest 0 found none 0 ≡ one
+        → Kept_there at that (placed left (without one found) usage (put_newest one found usage shelf)).places
+    on again none nothing = elim where_is [
+      | inl waits ↦ absurd (newest-none 0 found 0 nothing at that waits)
+      | inr there ↦ again found shelf
+          (omega only (no-valid found (newest-none 0 found 0 nothing))) small loads lies (inr there)
+    ]
+      where
+        no-valid : (found : List Found) → ((at : ℕ) (what : Record) → found_at at found ≢ Valid what) → valids found ≡ 0
+        no-valid [] _ = refl
+        no-valid (Valid what ∷ _) isnt = absurd (isnt 0 what refl)
+        no-valid (Nothing ∷ rest) isnt = no-valid rest (λ at. isnt (suc at))
+        no-valid (Broken ∷ rest) isnt = no-valid rest (λ at. isnt (suc at))
+    on again (some entry) is =
+        let (what, valid) = newest-valid found is in
+        subst (λ f. Kept_there at that
+            (placed left (set found entry Nothing) usage (put_found entry f usage shelf)).places) (sym valid)
+          (more entry what (last_in (get_elem? usage entry) what) valid)
+      where
+        more : (entry : ℕ) (what : Record) (last : ℕ) → found_at entry found ≡ Valid what
+            → Kept_there at that (placed left (set found entry Nothing) usage (put entry what last shelf)).places
+        more entry what last valid =
+            again (set found entry Nothing) (put entry what last shelf)
+                (omega only (few, valids-less found entry valid))
+              (λ block more. small block (omega only (more, put-owners entry last what shelf)))
+              (loads-put entry last what valid loads) (lies-put entry last what valid loads lies) now
+          where
+            now : (found_at at (set found entry Nothing) ≡ Valid that)
+                ⊎ Kept_there at that (put entry what last shelf).places
+            now = elim (same_or_not at entry) [
+              | inl same ↦ inr (elim where_is [
+                  | inl waits ↦
+                      let (here, empty) = loads.waits entry what valid in
+                      let taken = takes-right entry what (lies.reads entry what valid) empty small right
+                          (safe-holds lies.safe)
+                          loads.rests loads.sane in
+                      let mine : what ≡ that = grind only (sym valid ∙ ap (λ e. found_at e found) (sym same) ∙ waits) in
+                      subst (λ e. Kept_there e that (put entry what last shelf).places) (sym same)
+                        (subst (λ w. Kept_there entry w (put entry what last shelf).places) mine
+                          (put-there entry last what {shelf = shelf} (omega only (here, loads.sane.entries)) taken))
+                  | inr (kept, there, _) ↦
+                      let (_, empty) = loads.waits entry what valid in
+                      absurd (grind only (sym empty ∙ ap (λ e. place_at e shelf.places) (sym same) ∙ there))
+                ])
+              | inr differs ↦ elim where_is [
+                  | inl waits ↦ inl (found-other found entry at differs ∙ waits)
+                  | inr there ↦ inr (put-elsewhere entry last at what that differs there)
+                ]
+            ]
+
+-- ## The order
+
+pub sane-ranked : (left entry : ℕ) {shelf : Shelf} → entry + left ≤ 512 → Sane shelf → Sane (ranked left entry shelf)
+sane-ranked zero _ _ sane = sane
+sane-ranked (suc left) entry {shelf} few sane = sane-ranked left (suc entry) (omega only few)
+    (one (place_at entry shelf.places))
+  where
+    one : (place : Place) → Sane (ranked_at entry place shelf)
+    one Empty = sane
+    one (Held _) = sane
+    one (Stored kept) = Rattle.shelf.crate.proofs.Vacating.sane-timed entry _ kept.last (omega only few) sane
+
+pub good-ranked : (left entry : ℕ) {shelf : Shelf} {disk : Disk} → entry + left ≤ 512 → Good shelf disk
+    → Good (ranked left entry shelf) disk
+good-ranked zero _ _ good = good
+good-ranked (suc left) entry {shelf} {disk} few good = good-ranked left (suc entry) (omega only few)
+    (one (place_at entry shelf.places))
+  where
+    one : (place : Place) → Good (ranked_at entry place shelf) disk
+    one Empty = good
+    one (Held _) = good
+    one (Stored kept) = good-timed entry _ kept.last (omega only few) good
+
+pub ranked-there : (left entry at : ℕ) (what : Record) {shelf : Shelf} → entry + left ≤ length shelf.places
+    → Kept_there at what shelf.places
+    → Kept_there at what (ranked left entry shelf).places
+ranked-there zero _ _ _ _ there = there
+ranked-there (suc left) entry at what {shelf} few there =
+    one (λ s. ranked-there left (suc entry) at what {shelf = s}) (place_at entry shelf.places) refl
+  where
+    one : ((s : Shelf) → suc entry + left ≤ length s.places → Kept_there at what s.places
+        → Kept_there at what (ranked left (suc entry) s).places)
+        → (place : Place) → place_at entry shelf.places ≡ place
+            → Kept_there at what (ranked left (suc entry) (ranked_at entry place shelf)).places
+    one again Empty _ = again shelf (omega only few) there
+    one again (Held _) _ = again shelf (omega only few) there
+    one again (Stored kept) is =
+        again (timed entry (earlier kept.last kept.what.meta.seq shelf.places) kept.last shelf)
+            (omega only
+            (few, length-set shelf.places entry
+            (retimed (earlier kept.last kept.what.meta.seq shelf.places) kept.last
+            (place_at entry shelf.places))))
+          (now there)
+      where
+        now : Kept_there at what shelf.places
+            → Kept_there at what
+                (timed entry (earlier kept.last kept.what.meta.seq shelf.places) kept.last shelf).places
+        now (old, that, same) = elim (same_or_not at entry) [
+          | inl here ↦
+              let both : kept ≡ old = grind only (sym is ∙ ap (λ e. place_at e shelf.places) (sym here) ∙ that) in
+              (record kept { used = earlier kept.last kept.what.meta.seq shelf.places; },
+                ap (λ e. place_at e _) here ∙ place-here shelf.places entry _ (omega only few)
+                    ∙ ap (retimed _ kept.last) is,
+                ap (λ k. k.what) both ∙ same)
+          | inr differs ↦ (old, place-other shelf.places entry at _ differs ∙ that, same)
+        ]
+
+-- ## All of it
+
+pub loads-opened : (blocks ttl : ℕ) (bits : Option (List Bool)) (found : List Found) → length found ≡ 512
+    → blocks < 4294967296
+    → Loads found (opened blocks ttl bits found)
+loads-opened blocks ttl bits found size few = record {
+  sane = sane-opened blocks ttl bits found size few;
+  rests = record {
+    stage = refl; doing = refl; zeroed = refl; no_jobs = λ entry job held. grind only (many-at 512 Empty entry, held);
+  };
+  waits = λ entry what valid. (omega only (found-inside found entry valid, size), many-at 512 Empty entry);
+}
+
+pub sane-loaded : (blocks ttl : ℕ) (bits : Option (List Bool)) (found : List Found) (usage : List Live)
+    → length found ≡ 512
+    → blocks < 4294967296 → Sane (loaded blocks ttl bits found usage)
+sane-loaded blocks ttl bits found usage size few =
+    let (_, loads) = loads-placed 512 usage (loads-opened blocks ttl bits found size few) in
+    let sane = sane-ranked 512 0 (omega only) loads.sane in
+    sane-flags false (ranked 512 0 (placed 512 found usage (opened blocks ttl bits found))).tidy 512 sane
+
+lies-opened : (blocks ttl : ℕ) (bits : Option (List Bool)) (found : List Found) {image : Image} → length found ≡ 512
+    → Reads blocks bits found image → Right image → Lies found image (opened blocks ttl bits found)
+lies-opened blocks ttl bits found {image} size reads right = record {
+  safe = safe-opened blocks ttl bits found size reads right;
+  reads = λ entry what valid. subst (λ f. Tells f (image.entries entry)) valid
+      (reads.entries entry (omega only (found-inside found entry valid, size)));
+}
+
+pub safe-loaded : (blocks ttl seq : ℕ) (bits : Option (List Bool)) (found : List Found) (usage : List Live)
+    {image : Image}
+    → length found ≡ 512 → blocks < 4294967296 → Reads blocks bits found image → Right image
+    → ((entry : ℕ) (what : Record) → image.entries entry ≡ some what → what.meta.seq ≤ seq)
+    → Safe (loaded blocks ttl bits found usage) (start (known seq image))
+safe-loaded blocks ttl seq bits found usage {image} size few reads right counted =
+    let opens = loads-opened blocks ttl bits found size few in
+    let safe = safe-placed 512 usage opens (lies-opened blocks ttl bits found size (reads-known seq reads)
+        (right-known seq counted right)) in
+    let (_, loads) = loads-placed 512 usage opens in
+    let good = good-ranked 512 0 (omega only) (loads.sane, safe) in
+    safe-flags false (ranked 512 0 (placed 512 found usage (opened blocks ttl bits found))).tidy 512 good.1
+
+pub finds-loaded : (blocks ttl : ℕ) (bits : Option (List Bool)) (found : List Found) (usage : List Live) {image : Image}
+    → length found ≡ 512 → blocks < 4294967296 → Reads blocks bits found image → Right image
+    → Finds found (loaded blocks ttl bits found usage).places
+finds-loaded blocks ttl bits found usage {image} size few reads right entry what valid =
+    let opens = loads-opened blocks ttl bits found size few in
+    let (_, loads) = loads-placed 512 usage opens in
+    let there = finds-placed 512 usage (omega only (valids-few found, size))
+        (λ block more. reads.small block (omega only (more, many-length {A = Option Owner} blocks none))) right opens
+        (lies-opened blocks ttl bits found size reads right) entry what (inl valid) in
+    ranked-there 512 0 entry what (omega only loads.sane.entries) there
