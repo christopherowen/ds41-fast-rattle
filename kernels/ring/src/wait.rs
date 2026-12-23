@@ -337,10 +337,10 @@ fn wait_for_waves(control: &Control, state: &State, two: bool, lag: u64, spins: 
     }
 }
 
-/// Waits for a collective that goes in four waves or two, with 32 threads. With `$early`, it lets the next kernel
-/// start, and has started before the last one ended itself.
+/// Waits for a collective that goes in four waves or two, with 32 threads. With `$early`, it has started before the last
+/// kernel ended, and with `$then_early` it lets the next one start before it ends itself.
 macro_rules! wait_for_waves {
-    ($(#[$doc:meta])* $name:ident, $two:literal, $early:literal) => {
+    ($(#[$doc:meta])* $name:ident, $two:literal, $early:literal, $then_early:literal) => {
         #[cuda_module]
         pub mod $name {
             use super::*;
@@ -361,7 +361,7 @@ macro_rules! wait_for_waves {
                     unsafe { grid::dependency::wait() };
                 }
                 wait_for_waves(&control[0], &state[0], $two, lag, spins);
-                if $early {
+                if $then_early {
                     // SAFETY: the next kernel waits for the end of this one before it reads what this one or the card
                     // writes.
                     unsafe { grid::dependency::trigger_dependents() };
@@ -372,23 +372,27 @@ macro_rules! wait_for_waves {
 }
 wait_for_waves!(
     /// `ds41_ring_wormhole_wait_waves_1warp_kernel<false>` (include/ds41_wormhole_roce.cuh:1409).
-    wait_for_four_waves, false, false);
+    wait_for_four_waves, false, false, false);
 wait_for_waves!(
     /// `ds41_ring_wormhole_wait_waves_1warp_kernel<true>` (include/ds41_wormhole_roce.cuh:1409).
     #[programmatic_dependent_launch]
-    wait_for_four_waves_early, false, true);
+    wait_for_four_waves_early, false, true, true);
 wait_for_waves!(
     /// `ds41_ring_wormhole_2wave_wait_1warp_kernel<false>` (include/ds41_wormhole_roce.cuh:1720).
-    wait_for_two_waves, true, false);
+    wait_for_two_waves, true, false, false);
 wait_for_waves!(
     /// `ds41_ring_wormhole_2wave_wait_1warp_kernel<true>` (include/ds41_wormhole_roce.cuh:1720).
     #[programmatic_dependent_launch]
-    wait_for_two_waves_early, true, true);
+    wait_for_two_waves_early, true, true, true);
+wait_for_waves!(
+    /// `ds41_ring_wormhole_2wave_wait_1warp_kernel<true>` (include/ds41_wormhole_roce.cuh:1720), as it is launched where
+    /// something else than a kernel comes before it: it starts after that, and only the next kernel starts early.
+    wait_for_two_waves_then_early, true, false, true);
 
 /// `wait_for_waves` with 256 threads, of which seven warps ask for the weights `first` and `second` meanwhile. If there
 /// is a `cursor`, they note in it how far they got, and the first warp when the data came.
 macro_rules! wait_for_waves_and_fetch {
-    ($(#[$doc:meta])* $name:ident, $two:literal, $early:literal) => {
+    ($(#[$doc:meta])* $name:ident, $two:literal, $early:literal, $then_early:literal) => {
         #[cuda_module]
         pub mod $name {
             use super::*;
@@ -432,7 +436,7 @@ macro_rules! wait_for_waves_and_fetch {
                     fetch(second, stop);
                 }
                 thread::sync_threads();
-                if $early {
+                if $then_early {
                     // SAFETY: as above.
                     unsafe { grid::dependency::trigger_dependents() };
                 }
@@ -442,15 +446,19 @@ macro_rules! wait_for_waves_and_fetch {
 }
 wait_for_waves_and_fetch!(
     /// `ds41_ring_wormhole_wait_waves_1warp_kernel<false>` (include/ds41_wormhole_roce.cuh:1409).
-    wait_for_four_waves_and_fetch, false, false);
+    wait_for_four_waves_and_fetch, false, false, false);
 wait_for_waves_and_fetch!(
     /// `ds41_ring_wormhole_wait_waves_1warp_kernel<true>` (include/ds41_wormhole_roce.cuh:1409).
     #[programmatic_dependent_launch]
-    wait_for_four_waves_early_and_fetch, false, true);
+    wait_for_four_waves_early_and_fetch, false, true, true);
 wait_for_waves_and_fetch!(
     /// `ds41_ring_wormhole_2wave_wait_1warp_kernel<false>` (include/ds41_wormhole_roce.cuh:1720).
-    wait_for_two_waves_and_fetch, true, false);
+    wait_for_two_waves_and_fetch, true, false, false);
 wait_for_waves_and_fetch!(
     /// `ds41_ring_wormhole_2wave_wait_1warp_kernel<true>` (include/ds41_wormhole_roce.cuh:1720).
     #[programmatic_dependent_launch]
-    wait_for_two_waves_early_and_fetch, true, true);
+    wait_for_two_waves_early_and_fetch, true, true, true);
+wait_for_waves_and_fetch!(
+    /// `ds41_ring_wormhole_2wave_wait_1warp_kernel<true>` (include/ds41_wormhole_roce.cuh:1720), as it is launched where
+    /// something else than a kernel comes before it: it starts after that, and only the next kernel starts early.
+    wait_for_two_waves_then_early_and_fetch, true, false, true);

@@ -3,6 +3,7 @@
 
 pub mod branches;
 pub mod cards;
+pub mod cluster;
 pub mod device;
 pub mod drafter;
 pub mod engram;

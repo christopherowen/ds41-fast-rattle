@@ -1,9 +1,9 @@
 """Compares what the mover asked of CUDA with what ds41-fast asked for the same work:
-compare.py CPP_TRACE RUST_TRACE [--phase REGEX] [--show N]
+compare.py CPP_TRACE RUST_TRACE [--phase REGEX] [--show N] [--more FOLDER]
 
 The phases that both have are compared line by line, in the order in which the host asked. What differs on purpose is
-in `same/*.py`, each with a reason: how a launch looks here, and lines that only one of the two has. Everything else is
-a difference, and the program fails. As long as only a part of a phase is ported, `same.covers` says which lines of
+in `same/*.py`, each with a reason: how a launch looks here, and lines that only one of the two has. The folder FOLDER of
+`same` has more of these, for traces that need them. Everything else is a difference, and the program fails. As long as only a part of a phase is ported, `same.covers` says which lines of
 ds41-fast are. In a phase whose order doesn't matter, only the buffers, streams and events that the mover has are
 compared, and the others are counted.
 
@@ -118,7 +118,7 @@ def ported(crates):
 
 def main():
     words = sys.argv[1:]
-    options = {'--phase': None, '--show': '20'}
+    options = {'--phase': None, '--show': '20', '--more': None}
     for option in options:
         if option in words:
             at = words.index(option)
@@ -126,7 +126,8 @@ def main():
             del words[at:at + 2]
     cpp, rust = map(phases, words)
     rules, names = Rules(), ported(HERE + '/../../kernels')
-    for path in sorted(glob.glob(HERE + '/same/*.py')):
+    more = glob.glob(f"{HERE}/same/{options['--more']}/*.py") if options['--more'] else []
+    for path in sorted(glob.glob(HERE + '/same/*.py')) + sorted(more):
         spec = importlib.util.spec_from_file_location(os.path.basename(path)[:-3], path)
         module = importlib.util.module_from_spec(spec)
         module.same = rules

@@ -1,14 +1,18 @@
 //! Runs parts of the mover with the stand-ins of `tests/trace` in place of the GPU, and writes what it asked of CUDA:
 //! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work.
+//!
+//! With a folder in `TRACE_RING`, it has the real ring. Then four of these run at the same time, each with its `RANK`.
 
 use cuda_core::DeviceBuffer;
 use ds41_ring::state::{BALANCE, op};
+use mover::cards;
 use mover::check;
+use mover::cluster::Cluster;
 use mover::device::{Device, Named, Stream};
 use mover::engram::fours::{Four, IMAGE};
 use mover::engram::store::Store;
 use mover::error::{Error, Result, leave_out_what_is_missing};
-use mover::kernels::On;
+use mover::kernels::{Kernels, On};
 use mover::memory::{Read, Write};
 use mover::model::{HIDDEN, LAYERS, PAGE};
 use mover::mover::Mover;
@@ -16,10 +20,13 @@ use mover::orders::{Answer, Asked, Branch, Cut, Drafting, Order, Sample, Samplin
 use mover::pipe::Obey;
 use mover::ring::{Band, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Then, Way};
 use mover::work::{Copied, Kind, Rows, Tables, Work};
+use mover_ring::link::Cards;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// The other three ranks, as `hooks.hpp` has them: a call leaves its name and what it was given.
 struct Told {
@@ -611,17 +618,55 @@ fn text(text: &str) -> CString {
     CString::new(text).expect("names have no zeros")
 }
 
+/// The real ring, connected with those of three other processes like this one.
+fn real(device: &Device, kernels: &Rc<Kernels>, rank: u32, folder: &Path) -> Result<Cluster> {
+    let ring = Cluster::new(device, kernels, rank)?;
+    let names = ["rocep1s0f0", "roceP2p1s0f0"].map(String::from);
+    let cards::Answer::Opened(own) = ring.meet(cards::Order::Open(Cards { gid: 3, names }))? else {
+        return Err(Error::new("the ring has no addresses"));
+    };
+    let told = through(folder, rank, "offer", &cards::Answer::Opened(own).words())?;
+    ring.meet(cards::Order::read(34, &told)?)?;
+    ring.meet(cards::Order::Start { messages: true, cpu: None })?;
+    Ok(ring)
+}
+
+/// Exchanges words with three other processes like this one, by files. It returns those of all ranks, in their order.
+fn through(folder: &Path, rank: u32, what: &str, own: &[u32]) -> Result<Vec<u32>> {
+    let failed = |error: std::io::Error| Error::new(format!("{}: {error}", folder.display()));
+    let bytes: Vec<u8> = own.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let (whole, part) = (|rank| folder.join(format!("{what}.{rank}")), folder.join(format!("{what}.{rank}.part")));
+    std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, whole(rank))).map_err(failed)?;
+    let (mut all, start) = (Vec::new(), Instant::now());
+    for rank in 0..4 {
+        while !whole(rank).exists() {
+            check!(start.elapsed().as_secs() < 300, "rank {rank} says nothing");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let bytes = std::fs::read(whole(rank)).map_err(failed)?;
+        all.extend(bytes.chunks_exact(4).map(|word| u32::from_le_bytes(word.try_into().expect("four bytes"))));
+    }
+    Ok(all)
+}
+
 fn run(recorder: Recorder, pack: &str) -> Result<()> {
     leave_out_what_is_missing();
     let names = Rc::new(move |what, name: &str| recorder.named(what, name));
-    let connect = Box::new(move |device: &Device| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
-        recorder.phase("start");
-        let told = Rc::new(Told::new(recorder, device)?);
-        Ok((told.clone(), told))
-    });
+    let folder = std::env::var("TRACE_RING").ok().filter(|folder| !folder.is_empty()).map(PathBuf::from);
+    let rank = std::env::var("RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
+    let connect = Box::new(
+        move |device: &Device, kernels: &Rc<Kernels>, rank: u32| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
+            recorder.phase("start");
+            let told = Rc::new(Told::new(recorder, device)?);
+            match folder {
+                Some(folder) => Ok((Rc::new(real(device, kernels, rank, &folder)?), told)),
+                None => Ok((told.clone(), told)),
+            }
+        },
+    );
     let mut all = Engine::new(recorder, Mover::new(Some(names), connect));
     all.phase("load");
-    all.order(Order::Load { rank: 0, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
+    all.order(Order::Load { rank, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
     all.order(Order::Map { slabs: vec![0, 1, 2, 3] })?;
     all.phase("warm");
     all.order(Order::Warm)?;

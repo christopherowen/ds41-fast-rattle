@@ -82,12 +82,17 @@ shared! {
     SystemAtomicU32
     ds41_ring::state::Control
     ds41_ring::state::State
+    ds41_ring::wait::Cursor
+    ds41_streams::ends::Meeting
     ds41_streams::wire::Waves
+    ds41_draft_body::ring::State
     ds41_moe::ring::Control
     ds41_moe::ring::State
     ds41_moe::wire::Waves
     ds41_draft_body::setup::Draft5
 }
+// SAFETY: a cell of four words.
+unsafe impl Shared for ds41_draft_body::parts::Word<ds41_common::Quad> {}
 
 /// Bytes on the GPU, as cuda-core wants to know them.
 struct Bytes {
@@ -524,6 +529,41 @@ fn cast<T: Plain, U: Plain>(view: DeviceBuffer<T>) -> Result<DeviceBuffer<U>> {
     check!(bytes.is_multiple_of(size_of::<U>()), "{bytes} bytes aren't whole elements of {}", size_of::<U>());
     // SAFETY: any bytes are a `U`. `from_storage` checks the length and the alignment.
     Ok(unsafe { DeviceBuffer::from_storage(view.into_storage(), bytes / size_of::<U>()) }?)
+}
+
+/// Some of the elements, as others.
+fn some<T: Plain, U: Plain>(view: &DeviceBuffer<T>, range: impl RangeBounds<usize>) -> Result<DeviceBuffer<U>> {
+    let (from, len) = part(range, view.len(), "a part of a buffer")?;
+    let raw = view.storage().slice_bytes(from * size_of::<T>(), len * size_of::<T>())?;
+    // SAFETY: any bytes are a `T`, by `Plain`, and the part was written before if the whole was.
+    cast(unsafe { DeviceBuffer::<T>::from_storage(raw, len) }?)
+}
+
+impl<T: Plain> Read<'_, T> {
+    /// Some of the elements, as others.
+    pub fn part<U: Plain>(&self, range: impl RangeBounds<usize>) -> Result<Read<'_, U>> {
+        Ok(Read { view: some(self, range)?, from: PhantomData })
+    }
+
+    /// The same part for a launch that comes later.
+    ///
+    /// # Safety
+    /// The buffer is a `Fixed` one: it is there until the process ends, and nobody writes it.
+    pub unsafe fn stays(&self) -> Result<Read<'static, T>> {
+        Ok(Read { view: some(self, ..)?, from: PhantomData })
+    }
+}
+
+impl<T: Plain> Write<'_, T> {
+    /// Some of the elements, as others. While anybody has them, nobody else gets any.
+    pub fn part<U: Plain>(&mut self, range: impl RangeBounds<usize>) -> Result<Write<'_, U>> {
+        Ok(Write { view: some(self, range)?, from: PhantomData })
+    }
+
+    /// The same for a launch that only reads them.
+    pub fn seen<U: Plain>(&self, range: impl RangeBounds<usize>) -> Result<Read<'_, U>> {
+        Ok(Read { view: some(self, range)?, from: PhantomData })
+    }
 }
 
 impl<'a, T: Plain> Read<'a, T> {

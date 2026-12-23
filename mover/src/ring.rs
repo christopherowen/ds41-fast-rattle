@@ -1,11 +1,12 @@
 //! What the four ranks do together. `Tp4CommHooks`, without the hooks that no default launch reaches.
 //!
-//! The mover only knows this trait. The real one sends the bytes by RDMA and has kernels of its own that wait for them;
-//! it isn't ported yet, and until then every call fails. The one of `src/bin/traced.rs` leaves the same line in the
-//! trace as `tests/trace/hooks.hpp`.
+//! The mover only knows this trait. The real one is `cluster::Cluster`: it sends the bytes by RDMA, and has kernels of
+//! its own that wait for them. The one of `src/bin/traced.rs` leaves the same line in the trace as
+//! `tests/trace/hooks.hpp`.
 //!
 //! All ranks make the same calls in the same order. Unless something else is said, a call only starts work on a stream.
 
+use crate::cards;
 use crate::check;
 use crate::device::{Device, Stream};
 use crate::error::{Error, Result};
@@ -191,6 +192,16 @@ fn missing<T>(what: &str) -> Result<T> {
 
 #[allow(unused_variables)]
 pub trait Ring {
+    /// Carries out an order that connects the ranks. All others need that, except for `memory`, `way` and `flags`.
+    fn meet(&self, order: cards::Order) -> Result<cards::Answer> {
+        missing("connect the ranks")
+    }
+
+    /// Ends it, after the last work and before the process goes. All ranks have to do that at the same time.
+    fn close(&self) -> Result<()> {
+        Ok(())
+    }
+
     /// Its memory, for kernels of others.
     fn memory(&self) -> Result<&Memory> {
         missing("lend its memory")
@@ -337,7 +348,7 @@ pub trait Ring {
 
     // What the kernels that wait read into the cache, so that the time isn't lost.
 
-    /// For the next sum: two parts of the weights. `set_next_l2_prefetch`.
+    /// For the next sum: two parts of the weights, which have to be of a `Fixed` buffer. `set_next_l2_prefetch`.
     fn read_ahead(&self, first: &Read<'_, u8>, second: Option<&Read<'_, u8>>) -> Result<()> {
         missing("read ahead")
     }
