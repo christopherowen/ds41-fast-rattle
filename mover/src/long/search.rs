@@ -64,6 +64,7 @@ impl Attention {
         )?;
         {
             let ([plain], [coded]) = stream.parts(&mut rows.shared, [plain], [queries.coded.clone()])?;
+            let program = &kernels.attention.pack_queries;
             program.pack_queries(
                 stream,
                 &*kernels.one(m, 128, |shape| program.prepare_pack_queries(shape))?,

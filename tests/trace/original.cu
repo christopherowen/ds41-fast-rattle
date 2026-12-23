@@ -414,6 +414,8 @@ int main(int argc, char** argv) {
     run("fork_nothing", [] { branch({2}, {2}, -1, 1); });
     // Between 2561 and 4095 rows the first step of the experts has a kernel that no other prompt here needs.
     run("prefill_3000", [] { prefill(50, 3000, 16384); });
+    // From 12000 to 14335 rows it has yet another one. The odd count also leaves an entry of the index incomplete.
+    run("prefill_13001", [] { prefill(51, 13001, 16384); });
     phase("stop");
     rt.destroy();
     trace_write(argv[2]);

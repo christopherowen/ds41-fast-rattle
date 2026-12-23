@@ -1,7 +1,7 @@
 # `mover/src/long.rs`, `mover/src/long/` and `mover/src/tiles.rs`.
 import re
 
-LONG = 'prefill_(9000|16384|40000)'
+LONG = 'prefill_(9000|13001|16384|40000)'
 no = same.nothing
 NEVER = -1
 
@@ -80,9 +80,10 @@ def mixes(l):
 
 @same.launch('rt_mhc_post_update_skip_h4b_kernel')
 def update_twice(l):
-    streams, sub, after, matrix, second, second_after, second_matrix, rows, width, _, stride = l.arguments
+    # The last one is for an output of the experts in bands, and here they have been put together.
+    streams, sub, after, matrix, second, second_after, second_matrix, rows, width, bands, _ = l.arguments
     m = int(rows)
-    assert (width, stride) == ('5120', rows)
+    assert (width, bands) == ('5120', '0')
     return 'update_twice', [streams, 2560 * m, sub, 640 * m, after, 4 * m, matrix, 16 * m, second, 640 * m,
                             second_after, 4 * m, second_matrix, 16 * m, 640, m]
 
