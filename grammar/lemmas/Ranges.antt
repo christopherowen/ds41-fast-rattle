@@ -1,0 +1,868 @@
+-- When a number can still get into its range.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.grammar.specs.Lemmas.Cells use span-in, span-out
+from Rattle.grammar.specs.Lemmas.Digits use only-both, only-parts
+from Rattle.grammar.specs.Ranges use
+    GoodSpan, IsIn, RightNumber, digits_in, digits_only, goes_in, longer, in_span, is_digit, is_in, is_in_span, is_none_of, is_number, no_number, part_of,
+    reaches, reaches_with, read_on, room_after, room_of, size_of, some_digit, some_length, span_for, step_range, used_bytes, zero_alone
+from Rattle.grammar.specs.Good use of_number
+from Rattle.grammar.types use range-Range as Range, range-SoFar as SoFar, range-Span as Span
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use drop, length, length-append, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Reading digits
+
+abbrev with_part : Bool → (front part : List ℕ) → SoFar
+with_part minus front part = record { minus = minus; front = front; part = some part; }
+
+abbrev with_front : Bool → (front : List ℕ) → SoFar
+with_front minus front = record { minus = minus; front = front; part = none; }
+
+pub reads-nothing : (fractions : Bool) (text : List ℕ) (whole : SoFar) → read_on fractions none text ≡ some whole → ⊥
+reads-nothing fractions [] whole never = grind_qf only never
+reads-nothing fractions (_ ∷ _) whole never = grind_qf only never
+
+part-in : (fractions minus : Bool) (front part more : List ℕ) → digits_only more ≡ true
+    → read_on fractions (some (with_part minus front part)) more ≡ some (with_part minus front (part ++ more))
+part-in fractions minus front part [] _ = ap (λ it. some (with_part minus front it)) (sym (append-nil part))
+part-in fractions minus front part (c ∷ more) fine =
+    let digit : is_digit c ≡ true = grind_qf only fine in
+    rw (digit) (part-in fractions minus front (part ++ [ c ]) more (grind_qf only fine)
+      ∙ ap (λ it. some (with_part minus front it)) (append_assoc part [ c ] more))
+
+part-out : (fractions minus : Bool) (front part more : List ℕ) (whole : SoFar)
+    → read_on fractions (some (with_part minus front part)) more ≡ some whole
+    → (digits_only more ≡ true) × (whole ≡ with_part minus front (part ++ more))
+part-out fractions minus front part [] whole is = (refl, inside is ∙ ap (with_part minus front) (sym (append-nil part)))
+  where
+    inside : some (with_part minus front part) ≡ some whole → whole ≡ with_part minus front part
+    inside it = grind_qf only it
+part-out fractions minus front part (c ∷ more) whole is = go (part-out fractions minus front (part ++ [ c ]) more whole) (is_digit c) refl
+  where
+    go : (read_on fractions (some (with_part minus front (part ++ [ c ]))) more ≡ some whole
+          → (digits_only more ≡ true) × (whole ≡ with_part minus front ((part ++ [ c ]) ++ more))) → (digit : Bool) → is_digit c ≡ digit
+        → (is_digit c && digits_only more ≡ true) × (whole ≡ with_part minus front (part ++ (c ∷ more)))
+    go later true digit =
+        let next : longer fractions (with_part minus front part) c ≡ some (with_part minus front (part ++ [ c ])) = rw (digit) refl in
+        let (fine, same) = later (ap (λ it. read_on fractions it more) (sym next) ∙ is) in
+        (grind_qf only (digit, fine), same ∙ ap (with_part minus front) (append_assoc part [ c ] more))
+    go _ false digit =
+        let next : longer fractions (with_part minus front part) c ≡ none = rw (digit) refl in
+        absurd (reads-nothing fractions more whole (ap (λ it. read_on fractions it more) (sym next) ∙ is))
+
+-- A digit before the dot may come after these.
+abbrev Open : List ℕ → Type 0
+Open front = (is_none_of front ≡ false) × (zero_alone front ≡ false)
+
+push-digit : (fractions minus : Bool) (front : List ℕ) (c : ℕ) → is_digit c ≡ true → zero_alone front ≡ false
+    → longer fractions (with_front minus front) c ≡ some (with_front minus (front ++ [ c ]))
+push-digit fractions minus front c digit open' =
+    let a : eqb c 45 ≡ false = grind_qf only digit in
+    let b : eqb c 46 ≡ false = grind_qf only digit in
+    rw (a, b, digit, open') refl
+
+push-dot : (minus : Bool) (front : List ℕ) → is_none_of front ≡ false → longer true (with_front minus front) 46 ≡ some (with_part minus front [])
+push-dot minus front begun = rw (begun) refl
+
+still-open : (front : List ℕ) (c : ℕ) → is_none_of front ≡ false → Open (front ++ [ c ])
+still-open [] c never = absurd (grind_qf only never)
+still-open (a ∷ front) c _ = (refl, grind_qf only (more front))
+  where
+    more : (front : List ℕ) → is_none_of (front ++ [ c ]) ≡ false
+    more [] = refl
+    more (_ ∷ _) = refl
+
+one-zero : (front : List ℕ) → zero_alone front ≡ true → length front ≡ 1
+one-zero [] never = absurd (grind_qf only never)
+one-zero (_ ∷ []) _ = refl
+one-zero (_ ∷ _ ∷ _) never = absurd (grind_qf only never)
+
+front-in : (fractions minus : Bool) (front more : List ℕ) → digits_only more ≡ true → Open front
+    → read_on fractions (some (with_front minus front)) more ≡ some (with_front minus (front ++ more))
+front-in fractions minus front [] _ _ = ap (λ it. some (with_front minus it)) (sym (append-nil front))
+front-in fractions minus front (c ∷ more) fine (begun, open') =
+    ap (λ it. read_on fractions it more) (push-digit fractions minus front c (grind_qf only fine) open')
+      ∙ front-in fractions minus (front ++ [ c ]) more (grind_qf only fine) (still-open front c begun)
+      ∙ ap (λ it. some (with_front minus it)) (append_assoc front [ c ] more)
+
+dot-in : (minus : Bool) (front more : List ℕ) → digits_only more ≡ true → is_none_of front ≡ false
+    → read_on true (some (with_front minus front)) (46 ∷ more) ≡ some (with_part minus front more)
+dot-in minus front more fine begun =
+    ap (λ it. read_on true it more) (push-dot minus front begun) ∙ part-in true minus front [] more fine
+
+both-in : (minus : Bool) (front a b : List ℕ) → digits_only a ≡ true → digits_only b ≡ true → Open front
+    → read_on true (some (with_front minus front)) (a ++ (46 ∷ b)) ≡ some (with_part minus (front ++ a) b)
+both-in minus front [] b _ fine (begun, _) =
+    dot-in minus front b fine begun ∙ ap (λ it. some (with_part minus it b)) (sym (append-nil front))
+both-in minus front (c ∷ a) b one two (begun, open') =
+    ap (λ it. read_on true it (a ++ (46 ∷ b))) (push-digit true minus front c (grind_qf only one) open')
+      ∙ both-in minus (front ++ [ c ]) a b (grind_qf only one) two (still-open front c begun)
+      ∙ ap (λ it. some (with_part minus it b)) (append_assoc front [ c ] a)
+
+-- What a number is that has digits already, but no dot.
+abbrev Comes : (fractions minus : Bool) → (front more : List ℕ) → SoFar → Type 0
+Comes fractions minus front more whole =
+    ((digits_only more ≡ true) × (whole ≡ with_front minus (front ++ more)))
+      ⊎ ((a b : List ℕ) × (digits_only a ≡ true) × (digits_only b ≡ true) × (fractions ≡ true) × (whole ≡ with_part minus (front ++ a) b)
+        × (length more ≡ length a + suc (length b)))
+
+-- The byte after the digits: another digit or the dot.
+after-front : (fractions minus : Bool) (front : List ℕ) (c : ℕ) (next : SoFar) → is_none_of front ≡ false
+    → longer fractions (with_front minus front) c ≡ some next
+    → ((is_digit c ≡ true) × (zero_alone front ≡ false) × (next ≡ with_front minus (front ++ [ c ])))
+      ⊎ ((c ≡ 46) × (fractions ≡ true) × (next ≡ with_part minus front []))
+after-front fractions minus front c next begun is = go (eqb c 45) refl (eqb c 46) refl (is_digit c && not (zero_alone front)) refl
+  where
+    go : (a : Bool) → eqb c 45 ≡ a → (b : Bool) → eqb c 46 ≡ b → (d : Bool) → (is_digit c && not (zero_alone front)) ≡ d
+        → ((is_digit c ≡ true) × (zero_alone front ≡ false) × (next ≡ with_front minus (front ++ [ c ])))
+          ⊎ ((c ≡ 46) × (fractions ≡ true) × (next ≡ with_part minus front []))
+    go true a _ _ _ _ = absurd (grind_qf only (is, a, begun))
+    go false a true b _ _ = inr (grind_qf only b, grind_qf only (is, a, b, begun), grind_qf only (is, a, b, begun))
+    go false a false b true d = inl (grind_qf only d, grind_qf only d, grind_qf only (is, a, b, d))
+    go false a false b false d = absurd (grind_qf only (is, a, b, d))
+
+front-out : (fractions minus : Bool) (front more : List ℕ) (whole : SoFar) → is_none_of front ≡ false
+    → read_on fractions (some (with_front minus front)) more ≡ some whole → Comes fractions minus front more whole
+front-out fractions minus front [] whole _ is = inl (refl, inside is ∙ ap (with_front minus) (sym (append-nil front)))
+  where
+    inside : some (with_front minus front) ≡ some whole → whole ≡ with_front minus front
+    inside it = grind_qf only it
+front-out fractions minus front (c ∷ more) whole begun is =
+    go (front-out fractions minus (front ++ [ c ]) more whole ((still-open front c begun).0)) (longer fractions (with_front minus front) c) refl
+  where
+    go : (read_on fractions (some (with_front minus (front ++ [ c ]))) more ≡ some whole → Comes fractions minus (front ++ [ c ]) more whole)
+        → (next : Option SoFar) → longer fractions (with_front minus front) c ≡ next → Comes fractions minus front (c ∷ more) whole
+    go _ none next = absurd (reads-nothing fractions more whole (ap (λ it. read_on fractions it more) (sym next) ∙ is))
+    go later (some now) next = elim (after-front fractions minus front c now begun next) [
+      | inl (digit, open', same) ↦
+          let on : read_on fractions (some (with_front minus (front ++ [ c ]))) more ≡ some whole =
+                ap (λ it. read_on fractions (some it) more) (sym same) ∙ ap (λ it. read_on fractions it more) (sym next) ∙ is in
+          elim (later on) [
+            | inl (fine, end) ↦ inl (grind_qf only (digit, fine), end ∙ ap (with_front minus) (append_assoc front [ c ] more))
+            | inr (a, b, one, two, may, end, long) ↦
+                inr (c ∷ a, b, grind_qf only (digit, one), two, may, end ∙ ap (λ it. with_part minus it b) (append_assoc front [ c ] a),
+                  omega only long)
+          ]
+      | inr (dot, may, same) ↦
+          let on : read_on fractions (some (with_part minus front [])) more ≡ some whole =
+                ap (λ it. read_on fractions (some it) more) (sym same) ∙ ap (λ it. read_on fractions it more) (sym next) ∙ is in
+          let (fine, end) = part-out fractions minus front [] more whole on in
+          inr ([], more, refl, fine, may, end ∙ ap (λ it. with_part minus it more) (sym (append-nil front)), omega)
+    ]
+
+-- After a zero there is a dot or nothing.
+zero-out : (fractions minus : Bool) (front more : List ℕ) (whole : SoFar) → is_none_of front ≡ false → zero_alone front ≡ true
+    → read_on fractions (some (with_front minus front)) more ≡ some whole
+    → ((more ≡ []) × (whole ≡ with_front minus front))
+      ⊎ ((b : List ℕ) × (digits_only b ≡ true) × (fractions ≡ true) × (whole ≡ with_part minus front b) × (length more ≡ suc (length b)))
+zero-out fractions minus front [] whole _ _ is = inl (refl, inside is)
+  where
+    inside : some (with_front minus front) ≡ some whole → whole ≡ with_front minus front
+    inside it = grind_qf only it
+zero-out fractions minus front (c ∷ more) whole begun alone is = go (longer fractions (with_front minus front) c) refl
+  where
+    go : (next : Option SoFar) → longer fractions (with_front minus front) c ≡ next
+        → ((c ∷ more ≡ []) × (whole ≡ with_front minus front))
+          ⊎ ((b : List ℕ) × (digits_only b ≡ true) × (fractions ≡ true) × (whole ≡ with_part minus front b) × (length (c ∷ more) ≡ suc (length b)))
+    go none next = absurd (reads-nothing fractions more whole (ap (λ it. read_on fractions it more) (sym next) ∙ is))
+    go (some now) next = elim (after-front fractions minus front c now begun next) [
+      | inl (_, open', _) ↦ absurd (grind_qf only (alone, open'))
+      | inr (dot, may, same) ↦
+          let on : read_on fractions (some (with_part minus front [])) more ≡ some whole =
+                ap (λ it. read_on fractions (some it) more) (sym same) ∙ ap (λ it. read_on fractions it more) (sym next) ∙ is in
+          let (fine, end) = part-out fractions minus front [] more whole on in
+          inr (more, fine, may, end, refl)
+    ]
+
+-- ## What can come
+
+-- What is known of a number so far.
+abbrev pub FineSoFar : SoFar → Type 0
+FineSoFar it =
+    (digits_only it.front ≡ true) × elim it.part [ none ↦ Unit {0} | some part ↦ (digits_only part ≡ true) × (is_none_of it.front ≡ false) ]
+
+-- The number can end like this.
+abbrev pub Ends' : (fractions : Bool) → Span → SoFar → Type 0
+Ends' fractions span it =
+    (more : List ℕ) × (whole : SoFar) × (read_on fractions (some it) more ≡ some whole)
+      × (is_number whole ≡ true) × (used_bytes whole ≤ 48) × IsIn span (size_of whole)
+
+some-one : (front : List ℕ) → is_none_of front ≡ false → 0 < length front
+some-one [] never = absurd (grind_qf only never)
+some-one (_ ∷ front) _ = omega
+
+not-none : (front : List ℕ) → 0 < length front → is_none_of front ≡ false
+not-none [] never = absurd (omega only never)
+not-none (_ ∷ front) _ = refl
+
+split-at : (n : ℕ) (xs : List ℕ) → n ≤ length xs → (xs ≡ take n xs ++ drop n xs) × (length (take n xs) ≡ n)
+split-at zero xs _ = (refl, refl)
+split-at (suc n) [] never = absurd (omega only never)
+split-at (suc n) (x ∷ xs) few = let (same, long) = split-at n xs (omega only few) in (ap (x ∷◌) same, ap suc long)
+
+room-is : (it : SoFar) (left : ℕ) → room_of it ≡ some left → used_bytes it + left ≡ 48
+room-is it left is = go (leb (used_bytes it) 48) refl
+  where
+    go : (small : Bool) → leb (used_bytes it) 48 ≡ small → used_bytes it + left ≡ 48
+    go true small = grind_qf only (is, small)
+    go false small = absurd (grind_qf only (is, small))
+
+mod _ (fractions : Bool) (span : Span) (good : GoodSpan span) where
+  -- A size that is written in another way.
+  same-size : {a b : ℕ} → a ≡ b → IsIn span a → IsIn span b
+  same-size is it = subst (IsIn span) is it
+
+  length-out : (digits : List ℕ) (tries more left : ℕ) → tries ≤ left + 1 → some_length fractions span digits tries more left ≡ true
+      → (extra : ℕ) × (extra ≤ left)
+        × (in_span span (48 - (length digits + (more + extra))) digits (more + extra + room_after fractions (left - extra)) ≡ true)
+  length-out digits zero more left _ never = absurd (grind_qf only never)
+  length-out digits (suc tries) more left few it =
+      go (length-out digits tries (suc more) (left - 1)) (in_span span (48 - (length digits + more)) digits (more + room_after fractions left)) refl
+    where
+      Found : (more left : ℕ) → Type 0
+      Found more left =
+          (extra : ℕ) × (extra ≤ left)
+            × (in_span span (48 - (length digits + (more + extra))) digits (more + extra + room_after fractions (left - extra)) ≡ true)
+
+      go : (tries ≤ left - 1 + 1 → some_length fractions span digits tries (suc more) (left - 1) ≡ true → Found (suc more) (left - 1))
+          → (here : Bool) → in_span span (48 - (length digits + more)) digits (more + room_after fractions left) ≡ here
+          → (extra : ℕ) × (extra ≤ left)
+            × (in_span span (48 - (length digits + (more + extra))) digits (more + extra + room_after fractions (left - extra)) ≡ true)
+      go _ true here =
+          let a : more + 0 ≡ more = omega in
+          let b : left - 0 ≡ left = omega in
+          (0, omega, rw (a, b) here)
+      go rest false here = later tries left few (grind_qf only (it, here)) rest
+        where
+          later : (tries left : ℕ) → suc tries ≤ left + 1 → some_length fractions span digits tries (suc more) (left - 1) ≡ true
+              → (tries ≤ left - 1 + 1 → some_length fractions span digits tries (suc more) (left - 1) ≡ true → Found (suc more) (left - 1))
+              → (extra : ℕ) × (extra ≤ left)
+                × (in_span span (48 - (length digits + (more + extra))) digits (more + extra + room_after fractions (left - extra)) ≡ true)
+          later zero _ _ never _ = absurd (grind_qf only never)
+          later (suc tries) zero few _ _ = absurd (omega only few)
+          later (suc tries) (suc left) few it rest = shift (suc left - 1) left omega (rest (omega only few) it)
+            where
+              shift : (now left : ℕ) → now ≡ left → Found (suc more) now → Found more (suc left)
+              shift now left same (extra, small, hit) =
+                  let a : more + suc extra ≡ suc more + extra = omega in
+                  let b : suc left - suc extra ≡ now - extra = omega only same in
+                  (suc extra, omega only (small, same), rw (a, b) hit)
+
+  length-in : (digits : List ℕ) (extra tries more left : ℕ) → extra < tries → extra ≤ left
+      → in_span span (48 - (length digits + (more + extra))) digits (more + extra + room_after fractions (left - extra)) ≡ true
+      → some_length fractions span digits tries more left ≡ true
+  length-in digits extra zero more left never _ _ = absurd (omega only never)
+  length-in digits zero (suc tries) more left _ _ hit =
+      let a : more ≡ more + 0 = omega in
+      let b : left ≡ left - 0 = omega in
+      let it : in_span span (48 - (length digits + more)) digits (more + room_after fractions left) ≡ true =
+            ap (λ n. in_span span (48 - (length digits + n)) digits (n + room_after fractions left)) a
+              ∙ ap (λ n. in_span span (48 - (length digits + (more + 0))) digits (more + 0 + room_after fractions n)) b ∙ hit in
+      rw (it) refl
+  length-in digits (suc extra) (suc tries) more left few small hit =
+      let a : suc more + extra ≡ more + suc extra = omega in
+      let b : left - 1 - extra ≡ left - suc extra = omega in
+      let rest = length-in digits extra tries (suc more) (left - 1) (omega only few) (omega only small) (rw (a, b) hit) in
+      grind_qf only rest
+
+  -- ### From the answer to a number
+
+  part-reaches : (minus : Bool) (front part : List ℕ) (left : ℕ) → FineSoFar (with_part minus front part)
+      → used_bytes (with_part minus front part) + left ≡ 48
+      → reaches_with fractions span (with_part minus front part) (some left) ≡ true → Ends' fractions span (with_part minus front part)
+  part-reaches minus front part left (one, (two, begun)) room it =
+      let hit : in_span span (48 - length front) (front ++ part) left ≡ true = grind_qf only it in
+      let long = length-append front part in
+      let few : length front + suc (length part) + left ≤ 48 = small minus room in
+      let count : 48 - length front + (length (front ++ part) + (left + (47 - (length part + left)))) ≡ 95 = omega only (long, few) in
+      let (more, much, fine, is) = span-out span good (48 - length front) (front ++ part) left (47 - (length part + left)) count
+            (only-both front part one two) hit in
+      let all = length-append part more in
+      let size : value_after 0 ((front ++ part) ++ more) * 10 ^ (47 - (length part + left))
+            ≡ value_after 0 (front ++ (part ++ more)) * 10 ^ (47 - length (part ++ more)) =
+              let a = append_assoc front part more in
+              let b : 47 - (length part + left) ≡ 47 - length (part ++ more) = omega only (all, much) in rw (a, b) refl in
+      let any : 0 < length (part ++ more) = something (is_none_of part) refl (all, much) in
+      (more, with_part minus front (part ++ more), part-in fractions minus front part more fine,
+        rw (begun, not-none (part ++ more) any) refl, used minus room (all, much), same-size size is)
+    where
+      small : (minus : Bool) → used_bytes (with_part minus front part) + left ≡ 48 → length front + suc (length part) + left ≤ 48
+      small true room = omega only room
+      small false room = omega only room
+      something : {all : ℕ} {much : ℕ} (nobody : Bool) → is_none_of part ≡ nobody → (all ≡ length part + much) × (much ≡ left) → 0 < all
+      something true nobody (all, much) = let some-left : 0 < left = grind_qf only (it, nobody) in omega only (all, much, some-left)
+      something false nobody (all, much) = omega only (all, some-one part nobody)
+      used : {more : List ℕ} (minus : Bool) → used_bytes (with_part minus front part) + left ≡ 48
+          → (length (part ++ more) ≡ length part + length more) × (length more ≡ left) → used_bytes (with_part minus front (part ++ more)) ≤ 48
+      used true room (all, much) = omega only (room, all, much)
+      used false room (all, much) = omega only (room, all, much)
+
+  -- The number has these digits before the dot, and so many after it as there are left.
+  front-reaches : (minus : Bool) (front : List ℕ) (left extra : ℕ) → digits_only front ≡ true → is_none_of front ≡ false
+      → used_bytes (with_front minus front) + left ≡ 48 → extra ≤ left → (0 < extra → zero_alone front ≡ false)
+      → in_span span (48 - (length front + extra)) front (extra + room_after fractions (left - extra)) ≡ true
+      → Ends' fractions span (with_front minus front)
+  front-reaches minus front left extra one begun room few open' hit = go fractions refl (ltb 1 (left - extra)) refl
+    where
+      after : ℕ
+      after = room_after fractions (left - extra)
+      wide : length front + left ≤ 48
+      wide = small minus room
+        where
+          small : (minus : Bool) → used_bytes (with_front minus front) + left ≡ 48 → length front + left ≤ 48
+          small true room = omega only room
+          small false room = omega only room
+      after-few : after ≤ left - extra
+      after-few = least fractions (ltb 1 (left - extra))
+        where
+          least : (a b : Bool) → cond (a && b) (left - extra - 1) 0 ≤ left - extra
+          least true true = omega
+          least true false = omega
+          least false _ = omega
+      found : (more : List ℕ) × (length more ≡ extra + after) × (digits_only more ≡ true)
+          × IsIn span (value_after 0 (front ++ more) * 10 ^ (47 - after))
+      found = span-out span good (48 - (length front + extra)) front (extra + after) (47 - after) (omega only (wide, few, after-few, some-one front begun)) one hit
+
+      go : (may : Bool) → fractions ≡ may → (much : Bool) → ltb 1 (left - extra) ≡ much → Ends' fractions span (with_front minus front)
+      go = go'
+        where
+          -- Without a dot.
+          plain : after ≡ 0 → Ends' fractions span (with_front minus front)
+          plain nothing =
+              let (more, long, fine, is) = found in
+              let size : value_after 0 (front ++ more) * 10 ^ (47 - after) ≡ value_after 0 ((front ++ more) ++ []) * 10 ^ 47 =
+                    let a = append-nil (front ++ more) in let b : 47 - after ≡ 47 = omega only nothing in rw (a, b) refl in
+              let all = length-append front more in
+              (more, with_front minus (front ++ more), reads more fine (omega only (long, nothing)),
+                rw (not-none (front ++ more) (omega only (all, some-one front begun))) refl, used minus room (omega only (all, long, nothing, few)),
+                same-size size is)
+            where
+              reads : (more : List ℕ) → digits_only more ≡ true → length more ≡ extra
+                  → read_on fractions (some (with_front minus front)) more ≡ some (with_front minus (front ++ more))
+              reads [] _ _ = ap (λ it. some (with_front minus it)) (sym (append-nil front))
+              reads (c ∷ more) fine long = front-in fractions minus front (c ∷ more) fine (begun, open' (omega only long))
+              used : {all : List ℕ} (minus : Bool) → used_bytes (with_front minus front) + left ≡ 48 → length all ≤ length front + left
+                  → used_bytes (with_front minus all) ≤ 48
+              used true room fits = omega only (room, fits)
+              used false room fits = omega only (room, fits)
+
+          dotted : fractions ≡ true → after ≡ left - extra - 1 → 1 < left - extra → Ends' fractions span (with_front minus front)
+          dotted may is-after much =
+              let (more, long, fine, is) = found in
+              let (same, first) = split-at extra more (omega only long) in
+              let a = take extra more in let b = drop extra more in
+              let rest : length b ≡ after = omega only (long, first, ap length same, length-append a b) in
+              let (one', two') = only-parts a b (ap digits_only (sym same) ∙ fine) in
+              let size : value_after 0 (front ++ more) * 10 ^ (47 - after) ≡ value_after 0 ((front ++ a) ++ b) * 10 ^ (47 - length b) =
+                    let x : front ++ more ≡ (front ++ a) ++ b = ap (front ++◌) same ∙ sym (append_assoc front a b) in
+                    let y : 47 - after ≡ 47 - length b = omega only rest in rw (x, y) refl in
+              let all = length-append front a in
+              (a ++ (46 ∷ b), with_part minus (front ++ a) b,
+                subst (λ fractions. read_on fractions (some (with_front minus front)) (a ++ (46 ∷ b)) ≡ some (with_part minus (front ++ a) b))
+                  (sym may) (reads a b one' two' first),
+                rw (not-none (front ++ a) (omega only (all, some-one front begun)), not-none b (omega only (rest, is-after, much))) refl,
+                used minus room (omega only all) (omega only (all, first)) (omega only (rest, is-after)), same-size size is)
+            where
+              reads : (a b : List ℕ) → digits_only a ≡ true → digits_only b ≡ true → length a ≡ extra
+                  → read_on true (some (with_front minus front)) (a ++ (46 ∷ b)) ≡ some (with_part minus (front ++ a) b)
+              reads [] b _ two _ = dot-in minus front b two begun ∙ ap (λ it. some (with_part minus it b)) (sym (append-nil front))
+              reads (c ∷ a) b one two long = both-in minus front (c ∷ a) b one two (begun, open' (omega only long))
+              used : {all b : List ℕ} (minus : Bool) → used_bytes (with_front minus front) + left ≡ 48 → length front ≤ length all
+                  → length all ≡ length front + extra → length b ≡ left - extra - 1 → used_bytes (with_part minus all b) ≤ 48
+              used true room _ x y = omega only (room, x, y, much)
+              used false room _ x y = omega only (room, x, y, much)
+
+          go' : (may : Bool) → fractions ≡ may → (much : Bool) → ltb 1 (left - extra) ≡ much → Ends' fractions span (with_front minus front)
+          go' true may true much = dotted may (rw (may, much) refl) (grind_qf only much)
+          go' true may false much = plain (rw (may, much) refl)
+          go' false may _ _ = plain (rw (may) refl)
+
+  -- No digit more before the dot.
+  zero-more : (front : List ℕ) (left n : ℕ)
+      → in_span span n front (room_after fractions left) ≡ true ↔ in_span span n front (0 + room_after fractions (left - 0)) ≡ true
+  zero-more front left n =
+      let x : left ≡ left - 0 = omega in
+      let y : room_after fractions (left - 0) ≡ 0 + room_after fractions (left - 0) = omega in
+      let same : room_after fractions left ≡ 0 + room_after fractions (left - 0) = ap (room_after fractions) x ∙ y in
+      (subst (λ r. in_span span n front r ≡ true) same, subst (λ r. in_span span n front r ≡ true) (sym same))
+
+  counted : (front : List ℕ) (left n : ℕ)
+      → in_span span (48 - (length front + n)) front (n + room_after fractions (left - n)) ≡ true
+        ↔ in_span span (48 - (length front + (0 + n))) front (0 + n + room_after fractions (left - n)) ≡ true
+  counted front left n =
+      let same : n ≡ 0 + n = omega in
+      (subst (λ m. in_span span (48 - (length front + m)) front (m + room_after fractions (left - n)) ≡ true) same,
+        subst (λ m. in_span span (48 - (length front + m)) front (m + room_after fractions (left - n)) ≡ true) (sym same))
+
+  pub reaches-out : (it : SoFar) → FineSoFar it → is_none_of it.front ≡ false → reaches fractions span it ≡ true → Ends' fractions span it
+  reaches-out (record { minus = minus; front = front; part = some part }) fine begun it = go (room_of (with_part minus front part)) refl
+    where
+      go : (room : Option ℕ) → room_of (with_part minus front part) ≡ room → Ends' fractions span (with_part minus front part)
+      go none room = absurd (grind_qf only (it, room))
+      go (some left) room =
+          part-reaches minus front part left fine (room-is (with_part minus front part) left room)
+            (ap (reaches_with fractions span (with_part minus front part)) (sym room) ∙ it)
+  reaches-out (record { minus = minus; front = front; part = none }) (one, _) begun it = go (room_of (with_front minus front)) refl (zero_alone front) refl
+    where
+      go : (room : Option ℕ) → room_of (with_front minus front) ≡ room → (alone : Bool) → zero_alone front ≡ alone
+          → Ends' fractions span (with_front minus front)
+      go none room _ _ = absurd (grind_qf only (it, room))
+      go (some left) room true alone =
+          let now : reaches_with fractions span (with_front minus front) (some left) ≡ true =
+                ap (reaches_with fractions span (with_front minus front)) (sym room) ∙ it in
+          let hit : in_span span 47 front (room_after fractions left) ≡ true = grind_qf only (now, alone) in
+          let long : length front ≡ 1 = one-zero front alone in
+          let zeros : 48 - (length front + 0) ≡ 47 = omega only long in
+          front-reaches minus front left 0 one begun (room-is (with_front minus front) left room) omega (λ never. absurd (omega only never))
+            (subst (λ n. in_span span n front (0 + room_after fractions (left - 0)) ≡ true) (sym zeros) ((zero-more front left 47).0 hit))
+      go (some left) room false open' =
+          let now : reaches_with fractions span (with_front minus front) (some left) ≡ true =
+                ap (reaches_with fractions span (with_front minus front)) (sym room) ∙ it in
+          let hit : some_length fractions span front (left + 1) 0 left ≡ true = grind_qf only (now, open') in
+          longer' (length-out front (left + 1) 0 left omega hit)
+        where
+          longer' : (extra : ℕ) × (extra ≤ left)
+                × (in_span span (48 - (length front + (0 + extra))) front (0 + extra + room_after fractions (left - extra)) ≡ true)
+              → Ends' fractions span (with_front minus front)
+          longer' (extra, few, here) =
+              front-reaches minus front left extra one begun (room-is (with_front minus front) left room) few (λ _. open')
+                ((counted front left extra).1 here)
+
+  -- ### From a number to the answer
+
+  room-in : (it : SoFar) → used_bytes it ≤ 48 → room_of it ≡ some (48 - used_bytes it)
+  room-in it few = let small : leb (used_bytes it) 48 ≡ true = grind_qf only few in rw (small) refl
+
+  part-comes : (minus : Bool) (front part : List ℕ) → FineSoFar (with_part minus front part) → Ends' fractions span (with_part minus front part)
+      → reaches fractions span (with_part minus front part) ≡ true
+  part-comes minus front part (one, (two, begun)) (more, whole, on, number, few, is) =
+      let (fine, end) = part-out fractions minus front part more whole on in
+      let all = length-append part more in
+      let used : used_bytes (with_part minus front (part ++ more)) ≤ 48 = subst (λ it. used_bytes it ≤ 48) end few in
+      let any = some-one (part ++ more) (last (part ++ more) (subst (λ it. is_number it ≡ true) end number)) in
+      let (now, fits, wide) = sizes minus used all in
+      let left = 48 - used_bytes (with_part minus front part) in
+      let long = length-append front part in
+      let e : 47 - length (part ++ more) ≡ 47 - (length part + left) + (left - length more) = omega only (all, fits, wide) in
+      let size : size_of whole ≡ value_after 0 ((front ++ part) ++ more) * 10 ^ (47 - (length part + left) + (left - length more)) =
+            ap size_of end ∙ ap (λ it. value_after 0 it * 10 ^ (47 - length (part ++ more))) (sym (append_assoc front part more))
+              ∙ ap (λ n. value_after 0 ((front ++ part) ++ more) * 10 ^ n) e in
+      let hit = span-in span good (48 - length front) (front ++ part) more left (47 - (length part + left)) (omega only (long, wide)) fits
+            (only-both front part one two) fine (same-size size is) in
+      let not-over : not (is_none_of part && eqb left 0) ≡ true = open' (is_none_of part) refl (omega only (any, all, fits)) in
+      rw (room-in (with_part minus front part) now) (grind_qf only (hit, not-over))
+    where
+      last : (all : List ℕ) → is_number (with_part minus front all) ≡ true → is_none_of all ≡ false
+      last all number = grind_qf only number
+      sizes : {more : List ℕ} (minus : Bool) → used_bytes (with_part minus front (part ++ more)) ≤ 48 → length (part ++ more) ≡ length part + length more
+          → (used_bytes (with_part minus front part) ≤ 48) × (length more ≤ 48 - used_bytes (with_part minus front part))
+            × (length front + suc (length part) + (48 - used_bytes (with_part minus front part)) ≤ 48)
+      sizes true used all = (omega only (used, all), omega only (used, all), omega only (used, all))
+      sizes false used all = (omega only (used, all), omega only (used, all), omega only (used, all))
+      open' : {left : ℕ} (nobody : Bool) → is_none_of part ≡ nobody → 0 < length part + left → not (nobody && eqb left 0) ≡ true
+      open' false _ _ = refl
+      open' {left = left} true nobody any = let absent = nothing part nobody in let more : eqb left 0 ≡ false = grind_qf only (any, absent) in rw (more) refl
+        where
+          nothing : (part : List ℕ) → is_none_of part ≡ true → length part ≡ 0
+          nothing [] _ = refl
+          nothing (_ ∷ _) never = absurd (grind_qf only never)
+
+  front-hit : (front more : List ℕ) (extra after size : ℕ) → digits_only front ≡ true → digits_only more ≡ true
+      → length front + (extra + after) ≤ 48 → after ≤ 47 → length more ≤ extra + after
+      → size ≡ value_after 0 (front ++ more) * 10 ^ (47 - after + (extra + after - length more)) → IsIn span size
+      → in_span span (48 - (length front + extra)) front (extra + after) ≡ true
+  front-hit front more extra after size one two wide small few is it =
+      span-in span good (48 - (length front + extra)) front more (extra + after) (47 - after) (omega only (wide, small)) few one two
+        (same-size is it)
+
+  front-comes : (minus : Bool) (front : List ℕ) → digits_only front ≡ true → is_none_of front ≡ false
+      → Ends' fractions span (with_front minus front) → reaches fractions span (with_front minus front) ≡ true
+  front-comes minus front one begun (more, whole, on, number, few, is) = go (zero_alone front) refl
+    where
+      left : ℕ
+      left = 48 - used_bytes (with_front minus front)
+
+      no-dot : (more : List ℕ) → whole ≡ with_front minus (front ++ more)
+          → (used_bytes (with_front minus front) + length more ≤ 48) × (length front + length more ≤ 48)
+      no-dot more end = sizes minus (length-append front more) (subst (λ it. used_bytes it ≤ 48) end few)
+        where
+          sizes : (minus : Bool) → length (front ++ more) ≡ length front + length more → used_bytes (with_front minus (front ++ more)) ≤ 48
+              → (used_bytes (with_front minus front) + length more ≤ 48) × (length front + length more ≤ 48)
+          sizes true all used = (omega only (used, all), omega only (used, all))
+          sizes false all used = (omega only (used, all), omega only (used, all))
+
+      a-dot : (a b : List ℕ) → whole ≡ with_part minus (front ++ a) b
+          → (used_bytes (with_front minus front) + (length a + suc (length b)) ≤ 48) × (length front + left ≤ 48) × (0 < length b)
+      a-dot a b end =
+          let (x, y) = sizes minus (length-append front a) (subst (λ it. used_bytes it ≤ 48) end few) in
+          (x, y, some-one b (last b (subst (λ it. is_number it ≡ true) end number)))
+        where
+          last : (b : List ℕ) → is_number (with_part minus (front ++ a) b) ≡ true → is_none_of b ≡ false
+          last b number = grind_qf only number
+          sizes : (minus : Bool) → length (front ++ a) ≡ length front + length a → used_bytes (with_part minus (front ++ a) b) ≤ 48
+              → (used_bytes (with_front minus front) + (length a + suc (length b)) ≤ 48)
+                × (length front + (48 - used_bytes (with_front minus front)) ≤ 48)
+          sizes true all used = (omega only (used, all), omega only (used, all))
+          sizes false all used = (omega only (used, all), omega only (used, all))
+
+      now : used_bytes (with_front minus front) ≤ 48
+      now = elim (front-out fractions minus front more whole begun on) [
+        | inl (_, end) ↦ omega only ((no-dot more end).0)
+        | inr (a, b, _, _, _, end, _) ↦ omega only ((a-dot a b end).0)
+      ]
+
+      wide : length front + left ≤ 48
+      wide = sizes minus now
+        where
+          sizes : (minus : Bool) → used_bytes (with_front minus front) ≤ 48 → length front + (48 - used_bytes (with_front minus front)) ≤ 48
+          sizes true used = omega only used
+          sizes false used = omega only used
+
+      after-few : (n : ℕ) → n ≤ 48 → (room_after fractions n ≤ n) × (room_after fractions n ≤ 47)
+      after-few n small = least fractions (ltb 1 n)
+        where
+          least : (a b : Bool) → (cond (a && b) (n - 1) 0 ≤ n) × (cond (a && b) (n - 1) 0 ≤ 47)
+          least true true = (omega, omega only small)
+          least true false = (omega, omega)
+          least false _ = (omega, omega)
+
+      -- So many digits come before the dot.
+      hit : (extra : ℕ) → extra ≤ left → (all : List ℕ) → digits_only all ≡ true → length all ≤ extra + room_after fractions (left - extra)
+          → size_of whole ≡ value_after 0 (front ++ all)
+              * 10 ^ (47 - room_after fractions (left - extra) + (extra + room_after fractions (left - extra) - length all))
+          → in_span span (48 - (length front + extra)) front (extra + room_after fractions (left - extra)) ≡ true
+      hit extra small all fine short size =
+          let (x, y) = after-few (left - extra) (omega) in
+          front-hit front all extra (room_after fractions (left - extra)) (size_of whole) one fine (omega only (wide, small, x)) y short size is
+
+      hit-plain : (all : List ℕ) → digits_only all ≡ true → whole ≡ with_front minus (front ++ all) → length all ≤ left
+          → in_span span (48 - (length front + length all)) front (length all + room_after fractions (left - length all)) ≡ true
+      hit-plain all fine end short =
+          let (_, y) = after-few (left - length all) (omega) in
+          let e : 47 ≡ 47 - room_after fractions (left - length all) + (length all + room_after fractions (left - length all) - length all) =
+                omega only y in
+          hit (length all) short all fine omega
+            (ap size_of end ∙ ap (λ it. value_after 0 it * 10 ^ 47) (append-nil (front ++ all))
+              ∙ ap (λ n. value_after 0 (front ++ all) * 10 ^ n) e)
+
+      hit-dot : (a b : List ℕ) → digits_only a ≡ true → digits_only b ≡ true → fractions ≡ true → whole ≡ with_part minus (front ++ a) b
+          → in_span span (48 - (length front + length a)) front (length a + room_after fractions (left - length a)) ≡ true
+      hit-dot a b two three may end =
+          let (used, _, any) = a-dot a b end in
+          let much : ltb 1 (left - length a) ≡ true = grind_qf only (used, any) in
+          let after : room_after fractions (left - length a) ≡ left - length a - 1 = rw (may, much) refl in
+          let long = length-append a b in
+          let e : 47 - length b
+                ≡ 47 - room_after fractions (left - length a) + (length a + room_after fractions (left - length a) - length (a ++ b)) =
+                omega only (used, after, long) in
+          hit (length a) (omega only used) (a ++ b) (only-both a b two three) (omega only (used, after, long))
+            (ap size_of end ∙ ap (λ it. value_after 0 it * 10 ^ (47 - length b)) (append_assoc front a b)
+              ∙ ap (λ n. value_after 0 (front ++ (a ++ b)) * 10 ^ n) e)
+
+      zeros : length front ≡ 1 → 48 - (length front + 0) ≡ 47
+      zeros long = omega only long
+
+      go : (alone : Bool) → zero_alone front ≡ alone → reaches fractions span (with_front minus front) ≡ true
+      go true alone =
+          let long : length front ≡ 1 = one-zero front alone in
+          let here : in_span span 47 front (room_after fractions left) ≡ true =
+                elim (zero-out fractions minus front more whole begun alone on) [
+                  | inl (_, end) ↦ subst (λ n. in_span span n front (room_after fractions left) ≡ true) (zeros long)
+                      ((zero-more front left (48 - (length front + 0))).1
+                        (hit-plain [] refl (end ∙ ap (with_front minus) (sym (append-nil front))) omega))
+                  | inr (b, fine, may, end, _) ↦ subst (λ n. in_span span n front (room_after fractions left) ≡ true) (zeros long)
+                      ((zero-more front left (48 - (length front + 0))).1
+                        (hit-dot [] b refl fine may (end ∙ ap (λ it. with_part minus it b) (sym (append-nil front)))))
+                ] in
+          rw (room-in (with_front minus front) now, alone) here
+      go false alone =
+          let here : some_length fractions span front (left + 1) 0 left ≡ true =
+                elim (front-out fractions minus front more whole begun on) [
+                  | inl (fine, end) ↦
+                      let short : length more ≤ left = omega only ((no-dot more end).0) in
+                      length-in front (length more) (left + 1) 0 left (omega only short) short ((counted front left (length more)).0 (hit-plain more fine end short))
+                  | inr (a, b, two, three, may, end, _) ↦
+                      let short : length a ≤ left = omega only ((a-dot a b end).0) in
+                      length-in front (length a) (left + 1) 0 left (omega only short) short ((counted front left (length a)).0 (hit-dot a b two three may end))
+                ] in
+          rw (room-in (with_front minus front) now, alone) here
+
+  pub reaches-in : (it : SoFar) → FineSoFar it → is_none_of it.front ≡ false → Ends' fractions span it
+      → reaches fractions span it ≡ true
+  reaches-in (record { minus = minus; front = front; part = some part }) fine _ it = part-comes minus front part fine it
+  reaches-in (record { minus = minus; front = front; part = none }) (one, _) begun it = front-comes minus front one begun it
+
+-- A byte that is read is one of those that numbers have.
+pub reads-numbers : (fractions : Bool) (it next : SoFar) (c : ℕ) → longer fractions it c ≡ some next → of_number c ≡ true
+reads-numbers fractions (record { minus = minus; front = front; part = some part }) next c is = grind_qf only is
+reads-numbers fractions (record { minus = minus; front = front; part = none }) next c is = grind_qf only is
+
+-- ## In a range
+
+abbrev pub GoodRange : Range → Type 0
+GoodRange range = GoodSpan range.below × GoodSpan range.above
+
+good-for : (range : Range) → GoodRange range → (minus : Bool) → GoodSpan (span_for range minus)
+good-for range (below, _) true = below
+good-for range (_, above) false = above
+
+reaches-right : (fractions : Bool) (span : Span) → GoodSpan span → (it : SoFar) → FineSoFar it → is_none_of it.front ≡ false
+    → reaches fractions span it ≡ true ↔ Ends' fractions span it
+reaches-right fractions span good it fine begun =
+    (reaches-out fractions span good it fine begun, reaches-in fractions span good it fine begun)
+
+-- ### One more byte
+
+longer-keeps : (fractions : Bool) (it next : SoFar) (c : ℕ) → longer fractions it c ≡ some next → is_none_of it.front ≡ false
+    → (next.minus ≡ it.minus) × (is_none_of next.front ≡ false)
+longer-keeps fractions (record { minus = minus; front = front; part = some part }) next c is begun = go (is_digit c) refl
+  where
+    go : (digit : Bool) → is_digit c ≡ digit → (next.minus ≡ minus) × (is_none_of next.front ≡ false)
+    go true digit =
+        let same : next ≡ with_part minus front (part ++ [ c ]) = grind_qf only (is, digit) in (ap (λ it. it.minus) same, ap (λ it. is_none_of it.front) same ∙ begun)
+    go false digit = absurd (grind_qf only (is, digit))
+longer-keeps fractions (record { minus = minus; front = front; part = none }) next c is begun = elim (after-front fractions minus front c next begun is) [
+  | inl (_, _, same) ↦ (ap (λ it. it.minus) same, ap (λ it. is_none_of it.front) same ∙ (still-open front c begun).0)
+  | inr (_, _, same) ↦ (ap (λ it. it.minus) same, ap (λ it. is_none_of it.front) same ∙ begun)
+]
+
+keeps-minus : (fractions : Bool) (it whole : SoFar) (more : List ℕ) → read_on fractions (some it) more ≡ some whole → is_none_of it.front ≡ false
+    → whole.minus ≡ it.minus
+keeps-minus fractions it whole [] is _ = grind_qf only is
+keeps-minus fractions it whole (c ∷ more) is begun = go (λ now. keeps-minus fractions now whole more) (longer fractions it c) refl
+  where
+    go : ((now : SoFar) → read_on fractions (some now) more ≡ some whole → is_none_of now.front ≡ false → whole.minus ≡ now.minus)
+        → (next : Option SoFar) → longer fractions it c ≡ next → whole.minus ≡ it.minus
+    go _ none next = absurd (reads-nothing fractions more whole (ap (λ it. read_on fractions it more) (sym next) ∙ is))
+    go later (some now) next =
+        let (same, still) = longer-keeps fractions it now c next begun in
+        later now (ap (λ it. read_on fractions it more) (sym next) ∙ is) still ∙ same
+
+pub fine-longer : (fractions : Bool) (it next : SoFar) (c : ℕ) → FineSoFar it → longer fractions it c ≡ some next → FineSoFar next
+fine-longer fractions (record { minus = minus; front = front; part = some part }) next c (one, (two, begun)) is = go (is_digit c) refl
+  where
+    go : (digit : Bool) → is_digit c ≡ digit → FineSoFar next
+    go true digit =
+        let same : with_part minus front (part ++ [ c ]) ≡ next = grind_qf only (is, digit) in
+        subst FineSoFar same (one, (only-both part [ c ] two (grind_qf only digit), begun))
+    go false digit = absurd (grind_qf only (is, digit))
+fine-longer fractions (record { minus = minus; front = []; part = none }) next c (one, _) is = go (eqb c 45) refl (eqb c 46) refl (is_digit c) refl
+  where
+    go : (a : Bool) → eqb c 45 ≡ a → (b : Bool) → eqb c 46 ≡ b → (d : Bool) → is_digit c ≡ d → FineSoFar next
+    go true a _ _ _ _ = let same : with_front true [] ≡ next = grind_qf only (is, a) in subst FineSoFar same (refl, tt)
+    go false a true b _ _ = absurd (grind_qf only (is, a, b))
+    go false a false b true d = let same : with_front minus [ c ] ≡ next = grind_qf only (is, a, b, d) in subst FineSoFar same (grind_qf only d, tt)
+    go false a false b false d = absurd (grind_qf only (is, a, b, d))
+fine-longer fractions (record { minus = minus; front = (x ∷ front); part = none }) next c (one, _) is = elim (after-front fractions minus (x ∷ front) c next refl is) [
+  | inl (digit, _, same) ↦ subst FineSoFar (sym same) (only-both (x ∷ front) [ c ] one (grind_qf only digit), tt)
+  | inr (_, _, same) ↦ subst FineSoFar (sym same) (one, (refl, refl))
+]
+
+-- The first byte.
+first-byte : (fractions minus : Bool) (c : ℕ) (next : SoFar) → longer fractions (with_front minus []) c ≡ some next
+    → ((is_digit c ≡ true) × (next ≡ with_front minus [ c ])) ⊎ ((c ≡ 45) × (minus ≡ false) × (next ≡ with_front true []))
+first-byte fractions minus c next is = go (eqb c 45) refl (eqb c 46) refl (is_digit c) refl
+  where
+    go : (a : Bool) → eqb c 45 ≡ a → (b : Bool) → eqb c 46 ≡ b → (d : Bool) → is_digit c ≡ d
+        → ((is_digit c ≡ true) × (next ≡ with_front minus [ c ])) ⊎ ((c ≡ 45) × (minus ≡ false) × (next ≡ with_front true []))
+    go true a _ _ _ _ = inr (grind_qf only a, grind_qf only (is, a), grind_qf only (is, a))
+    go false a true b _ _ = absurd (grind_qf only (is, a, b))
+    go false a false b true d = inl (d, grind_qf only (is, a, b, d))
+    go false a false b false d = absurd (grind_qf only (is, a, b, d))
+
+digit-out : (fractions : Bool) (span : Span) (minus : Bool) (tries digit : ℕ) → some_digit fractions span minus tries digit ≡ true
+    → (d : ℕ) × (digit ≤ d) × (d < digit + tries) × (reaches fractions span (with_front minus [ d ]) ≡ true)
+digit-out fractions span minus zero digit never = absurd (grind_qf only never)
+digit-out fractions span minus (suc tries) digit it = go (digit-out fractions span minus tries (suc digit)) (reaches fractions span (with_front minus [ digit ])) refl
+  where
+    go : (some_digit fractions span minus tries (suc digit) ≡ true
+          → (d : ℕ) × (suc digit ≤ d) × (d < suc digit + tries) × (reaches fractions span (with_front minus [ d ]) ≡ true))
+        → (here : Bool) → reaches fractions span (with_front minus [ digit ]) ≡ here
+        → (d : ℕ) × (digit ≤ d) × (d < digit + suc tries) × (reaches fractions span (with_front minus [ d ]) ≡ true)
+    go _ true here = (digit, omega, omega, here)
+    go later false here =
+        let (d, low, high, is) = later (grind_qf only (it, here)) in
+        (d, omega only low, omega only high, is)
+
+digit-in : (fractions : Bool) (span : Span) (minus : Bool) (tries digit d : ℕ) → digit ≤ d → d < digit + tries
+    → reaches fractions span (with_front minus [ d ]) ≡ true → some_digit fractions span minus tries digit ≡ true
+digit-in fractions span minus zero digit d low high _ = absurd (omega only (low, high))
+digit-in fractions span minus (suc tries) digit d low high is = go (λ low high. digit-in fractions span minus tries (suc digit) d low high is) (eqb d digit) refl
+  where
+    go : (suc digit ≤ d → d < suc digit + tries → some_digit fractions span minus tries (suc digit) ≡ true) → (here : Bool) → eqb d digit ≡ here → some_digit fractions span minus (suc tries) digit ≡ true
+    go _ true here =
+        let same : d ≡ digit = grind_qf only here in
+        let is' : reaches fractions span (with_front minus [ digit ]) ≡ true = ap (λ d. reaches fractions span (with_front minus [ d ])) (sym same) ∙ is in
+        grind_qf only is'
+    go later false here = let rest = later (grind_qf only (low, here)) (omega only high) in grind_qf only rest
+
+first-one : (a b : Bool) → a ≡ true → (a || b) ≡ true
+first-one true _ _ = refl
+first-one false _ never = absurd (grind_qf only never)
+
+second-one : (a m b : Bool) → m ≡ false → b ≡ true → (a || (not m && b)) ≡ true
+second-one true _ _ _ _ = refl
+second-one false false _ _ is = is
+second-one false true _ never _ = absurd (grind_qf only never)
+
+mod _ (fractions : Bool) (range : Range) (good : GoodRange range) where
+  -- What is there can become a number in the range.
+  abbrev pub Reaches : SoFar → Type 0
+  Reaches it = (more : List ℕ) × (whole : SoFar) × (read_on fractions (some it) more ≡ some whole) × RightNumber range whole
+
+  -- The same after a digit, where the minus is known.
+  begun-right : (it : SoFar) → FineSoFar it → is_none_of it.front ≡ false → reaches fractions (span_for range it.minus) it ≡ true ↔ Reaches it
+  begun-right it fine begun = (
+      λ go. let (more, whole, on, number, few, is) = right.0 go in
+        (more, whole, on, (number, few,
+          subst (λ minus. IsIn (span_for range minus) (size_of whole)) (sym (keeps-minus fractions it whole more on begun)) is)),
+      λ (more, whole, on, (number, few, is)). right.1 (more, whole, on, number, few,
+        subst (λ minus. IsIn (span_for range minus) (size_of whole)) (keeps-minus fractions it whole more on begun) is)
+    )
+    where
+      right : reaches fractions (span_for range it.minus) it ≡ true ↔ Ends' fractions (span_for range it.minus) it
+      right = reaches-right fractions (span_for range it.minus) (good-for range good it.minus) it fine begun
+
+  digit-right : (minus : Bool)
+      → some_digit fractions (span_for range minus) minus 10 48 ≡ true
+        ↔ ((d : ℕ) × (is_digit d ≡ true) × Reaches (with_front minus [ d ]))
+  digit-right minus = (
+      λ it. let (d, low, high, is) = digit-out fractions (span_for range minus) minus 10 48 it in
+        let digit : is_digit d ≡ true = grind_qf only (low, high) in
+        (d, digit, (begun-right (with_front minus [ d ]) (grind_qf only digit, tt) refl).0 is),
+      λ (d, digit, is).
+        digit-in fractions (span_for range minus) minus 10 48 d (grind_qf only digit) (grind_qf only digit)
+          ((begun-right (with_front minus [ d ]) (grind_qf only digit, tt) refl).1 is)
+    )
+
+  one-digit : (minus : Bool) (d : ℕ) → is_digit d ≡ true → Reaches (with_front minus [ d ]) → Reaches (with_front minus [])
+  one-digit minus d digit (more, whole, on, right) =
+      (d ∷ more, whole, ap (λ it. read_on fractions it more) (push-digit fractions minus [] d digit refl) ∙ on, right)
+
+  pub goes-in-right : (it : SoFar) → FineSoFar it → goes_in fractions range it ≡ true ↔ Reaches it
+  goes-in-right (record { minus = minus; front = (x ∷ front); part = part }) fine = begun-right (record { minus = minus; front = (x ∷ front); part = part }) fine refl
+  goes-in-right (record { minus = minus; front = []; part = some part }) (_, (_, never)) = absurd (grind_qf only never)
+  goes-in-right (record { minus = minus; front = []; part = none }) _ = (out, back)
+    where
+      out : (some_digit fractions (span_for range minus) minus 10 48 || (not minus && some_digit fractions (span_for range true) true 10 48)) ≡ true
+          → Reaches (with_front minus [])
+      out it = go (some_digit fractions (span_for range minus) minus 10 48) refl minus refl
+        where
+          go : (here : Bool) → some_digit fractions (span_for range minus) minus 10 48 ≡ here → (m : Bool) → minus ≡ m → Reaches (with_front minus [])
+          go true here _ _ = let (d, digit, is) = (digit-right minus).0 here in one-digit minus d digit is
+          go false here true m = absurd (grind_qf only (it, here, m))
+          go false here false m =
+              let there : some_digit fractions (span_for range true) true 10 48 ≡ true = grind_qf only (it, here, m) in
+              let (d, digit, is) = (digit-right true).0 there in
+              let (more, whole, on, right) = one-digit true d digit is in
+              subst (λ minus. Reaches (with_front minus [])) (sym m) (45 ∷ more, whole, on, right)
+
+      back : Reaches (with_front minus [])
+          → (some_digit fractions (span_for range minus) minus 10 48 || (not minus && some_digit fractions (span_for range true) true 10 48)) ≡ true
+      back ([], whole, on, (number, _, _)) =
+          let same : with_front minus [] ≡ whole = grind_qf only on in absurd (never (subst (λ it. is_number it ≡ true) (sym same) number))
+        where
+          never : is_number (with_front minus []) ≡ true → ⊥
+          never it = grind_qf only it
+      back (c ∷ more, whole, on, right) = go (longer fractions (with_front minus []) c) refl
+        where
+          after-minus : (more : List ℕ) → Reaches (with_front true []) → some_digit fractions (span_for range true) true 10 48 ≡ true
+          after-minus _ ([], whole, on, (number, _, _)) =
+              let same : with_front true [] ≡ whole = grind_qf only on in absurd (never (subst (λ it. is_number it ≡ true) (sym same) number))
+            where
+              never : is_number (with_front true []) ≡ true → ⊥
+              never it = grind_qf only it
+          after-minus _ (d ∷ more, whole, on, right) = then (longer fractions (with_front true []) d) refl
+            where
+              then : (next : Option SoFar) → longer fractions (with_front true []) d ≡ next → some_digit fractions (span_for range true) true 10 48 ≡ true
+              then none next = absurd (reads-nothing fractions more whole (ap (λ it. read_on fractions it more) (sym next) ∙ on))
+              then (some now) next = elim (first-byte fractions true d now next) [
+                | inl (digit, same) ↦ (digit-right true).1 (d, digit, (more, whole,
+                    ap (λ it. read_on fractions (some it) more) (sym same) ∙ ap (λ it. read_on fractions it more) (sym next) ∙ on, right))
+                | inr (_, never, _) ↦ absurd (grind_qf only never)
+              ]
+
+          go : (next : Option SoFar) → longer fractions (with_front minus []) c ≡ next
+              → (some_digit fractions (span_for range minus) minus 10 48 || (not minus && some_digit fractions (span_for range true) true 10 48)) ≡ true
+          go none next = absurd (reads-nothing fractions more whole (ap (λ it. read_on fractions it more) (sym next) ∙ on))
+          go (some now) next = elim (first-byte fractions minus c now next) [
+            | inl (digit, same) ↦
+                let there = (digit-right minus).1 (c, digit, (more, whole,
+                      ap (λ it. read_on fractions (some it) more) (sym same) ∙ ap (λ it. read_on fractions it more) (sym next) ∙ on, right)) in
+                first-one _ _ there
+            | inr (_, no-minus, same) ↦
+                let there = after-minus more (more, whole,
+                      ap (λ it. read_on fractions (some it) more) (sym same) ∙ ap (λ it. read_on fractions it more) (sym next) ∙ on, right) in
+                second-one _ minus _ no-minus there
+          ]
+
+-- ## A whole number
+
+pub is-in-right : (range : Range) → GoodRange range → (it : SoFar) → FineSoFar it → is_in range it ≡ true ↔ RightNumber range it
+is-in-right range good it fine = go (span_for range it.minus) (good-for range good it.minus)
+  where
+    fine-digits : (it : SoFar) → FineSoFar it → digits_only (digits_in it) ≡ true
+    fine-digits (record { minus = _; front = front; part = some part }) (one, (two, _)) = only-both front part one two
+    fine-digits (record { minus = _; front = front; part = none }) (one, _) = only-both front [] one refl
+
+    sizes : (it : SoFar) → used_bytes it ≤ 48 → is_number it ≡ true
+        → 48 - length it.front + (length (digits_in it) + (0 + (47 - length (part_of it)))) ≡ 95
+    sizes (record { minus = true; front = front; part = some part }) few _ = omega only (few, length-append front part)
+    sizes (record { minus = false; front = front; part = some part }) few _ = omega only (few, length-append front part)
+    sizes (record { minus = true; front = front; part = none }) few _ = omega only (few, length-append front [])
+    sizes (record { minus = false; front = front; part = none }) few _ = omega only (few, length-append front [])
+
+    go : (span : Span) → GoodSpan span
+        → is_in_span span it ≡ true ↔ ((is_number it ≡ true) × (used_bytes it ≤ 48) × IsIn span (size_of it))
+    go span good = (
+        λ is.
+          let number : is_number it ≡ true = grind_qf only is in
+          let few : used_bytes it ≤ 48 = grind_qf only is in
+          let hit : in_span span (48 - length it.front) (digits_in it) 0 ≡ true = grind_qf only is in
+          let (more, long, _, inside) = span-out span good (48 - length it.front) (digits_in it) 0 (47 - length (part_of it)) (sizes it few number)
+                (fine-digits it fine) hit in
+          (number, few, subst (IsIn span) (none-more more long) inside),
+        λ (number, few, inside).
+          let same : 47 - length (part_of it) ≡ 47 - length (part_of it) + (0 - 0) = omega in
+          let there = subst (λ n. IsIn span (value_after 0 (digits_in it ++ []) * 10 ^ n)) same (subst (IsIn span) (sym (none-more [] refl)) inside) in
+          let hit = span-in span good (48 - length it.front) (digits_in it) [] 0 (47 - length (part_of it)) (sizes it few number) omega
+                (fine-digits it fine) refl there in
+          grind_qf only (number, few, hit)
+      )
+      where
+        none-more : (more : List ℕ) → length more ≡ 0 → value_after 0 (digits_in it ++ more) * 10 ^ (47 - length (part_of it)) ≡ size_of it
+        none-more [] _ = ap (λ xs. value_after 0 xs * 10 ^ (47 - length (part_of it))) (append-nil (digits_in it))
+        none-more (_ ∷ _) never = absurd (omega only never)
+
+-- What is let through is known, and gets into the range.
+pub in-range-stays : (fractions : Bool) (range : Range) (it : SoFar) (c : ℕ) → FineSoFar it → (next : SoFar) → step_range fractions range it c ≡ some next
+    → FineSoFar next × (goes_in fractions range next ≡ true)
+in-range-stays fractions range it c fine next is = go (longer fractions it c) refl
+  where
+    go : (now : Option SoFar) → longer fractions it c ≡ now → FineSoFar next × (goes_in fractions range next ≡ true)
+    go none now = absurd (grind_qf only (is, now))
+    go (some now) there = near (goes_in fractions range now) refl
+      where
+        near : (yes_it : Bool) → goes_in fractions range now ≡ yes_it → FineSoFar next × (goes_in fractions range next ≡ true)
+        near true here =
+            let same : now ≡ next = grind_qf only (is, there, here) in
+            subst (λ it. FineSoFar it × (goes_in fractions range it ≡ true)) same (fine-longer fractions it now c fine there, here)
+        near false here = absurd (grind_qf only (is, there, here))
+
+pub reading-stays : (fractions : Bool) (it : SoFar) (word : List ℕ) (whole : SoFar) → FineSoFar it → read_on fractions (some it) word ≡ some whole
+    → FineSoFar whole
+reading-stays fractions it [] whole fine is = let same : it ≡ whole = grind_qf only is in subst FineSoFar same fine
+reading-stays fractions it (c ∷ word) whole fine is = go (λ now. reading-stays fractions now word whole) (longer fractions it c) refl
+  where
+    go : ((now : SoFar) → FineSoFar now → read_on fractions (some now) word ≡ some whole → FineSoFar whole) → (now : Option SoFar) → longer fractions it c ≡ now → FineSoFar whole
+    go _ none now = absurd (reads-nothing fractions word whole (ap (λ it. read_on fractions it word) (sym now) ∙ is))
+    go later (some now) there =
+        later now (fine-longer fractions it now c fine there) (ap (λ it. read_on fractions it word) (sym there) ∙ is)

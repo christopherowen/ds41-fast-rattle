@@ -189,6 +189,7 @@ plain-is node K text (inr (inr (inr (inr it)))) = go node.number refl it
     go : (numbers : Numbers) → numbers ≡ node.number → NumberOf numbers (AfterNumber K) text → is_plain node ≡ true
     go Numbers.Never _ never = absurd never
     go (Numbers.Any _) is _ = grind_qf only (is)
+    go (Numbers.Within _ _) is _ = grind_qf only (is)
     go (Numbers.These _) is _ = grind_qf only (is)
 
 mod _ (nodes : List Node) (good : GoodNodes nodes) where

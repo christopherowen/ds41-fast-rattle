@@ -6,11 +6,13 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
 from Prim.Native.String use String
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Traits.Cmp use text_eq
-from Rattle.grammar.types use node-Numbers as Numbers, node-Texts as Texts
+from Rattle.grammar.specs use some_number
+from Rattle.grammar.types use node-Numbers as Numbers, node-Texts as Texts, range-Range as Range
+from Rattle.schema.specs.Bounds use is_open, range_of, within
 from Rattle.schema.specs.Numbers use is_empty, is_whole, natural_of, read_number
 from Rattle.schema.specs.Words use ascii, characters, written
 from Rattle.schema.types use
-    json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view, json-Json as Json,
+    bounds-Limits as Limits, json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view, json-Json as Json,
     json-Json-list-view, number-Number as Number, read-Kept as Kept, read-Types as Types, read-Words as Words, tree-Plain as Plain,
     tree-Property as Property, tree-Property-list-back, tree-Schema as Schema
 from RattleGenerated.Prelude use leb
@@ -66,12 +68,16 @@ about_list key = is key "items" || is key "minItems" || is key "maxItems"
 abbrev pub about_text : List ℕ → Bool
 about_text key = is key "minLength" || is key "maxLength"
 
+abbrev pub about_number : List ℕ → Bool
+about_number key = is key "minimum" || is key "maximum" || is key "exclusiveMinimum" || is key "exclusiveMaximum"
+
 -- Without types only an `enum` may say something.
 abbrev pub allowed : Option Types → List ℕ → Bool
 allowed none key = is_note key || is key "enum"
 allowed (some types) key =
     is_note key || is key "enum"
-      || (is key "type" || (types.object && about_object key) || (types.list && about_list key) || (types.text && about_text key))
+      || (is key "type" || (types.object && about_object key) || (types.list && about_list key) || (types.text && about_text key)
+        || ((types.whole || types.number) && about_number key))
 
 abbrev pub keys_fine : Option Types → (before after : List Entry) → Bool
 keys_fine _ _ [] = true
@@ -208,6 +214,23 @@ count_in none = some none
 count_in (some (Json.Num text)) = count_of (read_number text)
 count_in (some _) = none
 
+abbrev pub limit_of : Option Number → Option (Option Number)
+limit_of none = none
+limit_of (some limit) = some (some limit)
+
+abbrev pub limit_in : Option Json → Option (Option Number)
+limit_in none = some none
+limit_in (some (Json.Num text)) = limit_of (read_number text)
+limit_in (some _) = none
+
+abbrev pub limits_in : List Entry → Option Limits
+limits_in entries =
+    and_then (limit_in (find (ascii "minimum") entries)) λ minimum.
+    and_then (limit_in (find (ascii "exclusiveMinimum") entries)) λ over.
+    and_then (limit_in (find (ascii "maximum") entries)) λ maximum.
+    and_then (limit_in (find (ascii "exclusiveMaximum") entries)) λ under.
+    some (record { minimum = minimum; over = over; maximum = maximum; under = under; })
+
 abbrev pub at_most : ℕ → Option ℕ → Bool
 at_most _ none = true
 at_most count (some most) = leb count most
@@ -215,39 +238,40 @@ at_most count (some most) = leb count most
 abbrev pub fits_length : (least : ℕ) → (most : Option ℕ) → List ℕ → Bool
 fits_length least most text = leb least (characters text) && at_most (characters text) most
 
-abbrev pub take_number : Types → Words → List ℕ → Option Number → Option Words
-take_number _ _ _ none = none
-take_number types words text (some number) =
-    some (cond (types.number || is_whole number) (record words { numbers = words.numbers ++ [ text ]; }) words)
+abbrev pub take_number : Types → Limits → Words → List ℕ → Option Number → Option Words
+take_number _ _ _ _ none = none
+take_number types limits words text (some number) =
+    some (cond ((types.number || is_whole number) && within limits number) (record words { numbers = words.numbers ++ [ text ]; }) words)
 
-abbrev pub take_word : Types → (least : ℕ) → (most : Option ℕ) → Words → Json → Option Words
-take_word types _ _ words Json.Null = some (record words { null = words.null || types.null; })
-take_word types _ _ words (Json.Bool true) = some (record words { yes = words.yes || types.truth; })
-take_word types _ _ words (Json.Bool false) = some (record words { no = words.no || types.truth; })
-take_word types least most words (Json.Str text) =
+abbrev pub take_word : Types → (least : ℕ) → (most : Option ℕ) → Limits → Words → Json → Option Words
+take_word types _ _ _ words Json.Null = some (record words { null = words.null || types.null; })
+take_word types _ _ _ words (Json.Bool true) = some (record words { yes = words.yes || types.truth; })
+take_word types _ _ _ words (Json.Bool false) = some (record words { no = words.no || types.truth; })
+take_word types least most _ words (Json.Str text) =
     cond (is_utf8 text)
       (some (cond (types.text && fits_length least most text) (record words { texts = words.texts ++ [ written text ]; }) words)) none
-take_word types _ _ words (Json.Num text) =
-    cond (types.whole || types.number) (take_number types words text (read_number text)) (some words)
-take_word _ _ _ _ _ = none
+take_word types _ _ limits words (Json.Num text) =
+    cond (types.whole || types.number) (take_number types limits words text (read_number text)) (some words)
+take_word _ _ _ _ _ _ = none
 
-abbrev pub take_words : Types → (least : ℕ) → (most : Option ℕ) → Option Words → List Json → Option Words
-take_words _ _ _ none _ = none
-take_words _ _ _ (some words) [] = some words
-take_words types least most (some words) (item ∷ rest) = take_words types least most (take_word types least most words item) rest
+abbrev pub take_words : Types → (least : ℕ) → (most : Option ℕ) → Limits → Option Words → List Json → Option Words
+take_words _ _ _ _ none _ = none
+take_words _ _ _ _ (some words) [] = some words
+take_words types least most limits (some words) (item ∷ rest) =
+    take_words types least most limits (take_word types least most limits words item) rest
 
 abbrev pub no_words : Words
 no_words = record { yes = false; no = false; null = false; texts = []; numbers = []; }
 
-abbrev pub words_of : Types → (least : ℕ) → (most : Option ℕ) → List Json → Option Words
-words_of types least most items =
-    cond (is_empty items || ltb 4096 (length items)) none (take_words types least most (some no_words) items)
+abbrev pub words_of : Types → (least : ℕ) → (most : Option ℕ) → Limits → List Json → Option Words
+words_of types least most limits items =
+    cond (is_empty items || ltb 4096 (length items)) none (take_words types least most limits (some no_words) items)
 
-abbrev pub words_in : Types → (least : ℕ) → (most : Option ℕ) → Option Json → Option (Option Words)
-words_in _ _ _ none = some none
-words_in types least most (some (Json.Arr items)) =
-    and_then (words_of types least most (json-Json-list-view items)) λ words. some (some words)
-words_in _ _ _ (some _) = none
+abbrev pub words_in : Types → (least : ℕ) → (most : Option ℕ) → Limits → Option Json → Option (Option Words)
+words_in _ _ _ _ none = some none
+words_in types least most limits (some (Json.Arr items)) =
+    and_then (words_of types least most limits (json-Json-list-view items)) λ words. some (some words)
+words_in _ _ _ _ (some _) = none
 
 -- ## All of it
 
@@ -259,16 +283,23 @@ abbrev pub numbers_of : List (List ℕ) → Numbers
 numbers_of [] = Numbers.Never
 numbers_of (word ∷ rest) = Numbers.These (word ∷ rest)
 
+-- `range-right` in `Lemmas.Bounds` shows that the range has exactly the numbers within the limits.
+abbrev pub numbers_within : (fractions : Bool) → Range → Numbers
+numbers_within fractions range = cond (some_number fractions range) (Numbers.Within fractions range) Numbers.Never
+
+abbrev pub free_numbers : (fractions : Bool) → Limits → Numbers
+free_numbers fractions limits = cond (is_open limits) (Numbers.Any fractions) (numbers_within fractions (range_of limits))
+
 -- With at least more than at most, there is no text.
-abbrev pub plain_of : Types → (least : ℕ) → (most : Option ℕ) → Option Words → Plain
-plain_of types least most none = record {
+abbrev pub plain_of : Types → (least : ℕ) → (most : Option ℕ) → Limits → Option Words → Plain
+plain_of types least most limits none = record {
   yes = types.truth;
   no = types.truth;
   null = types.null;
   text = cond (types.text && at_most least most) (Texts.Any least most) Texts.Never;
-  number = cond (types.whole || types.number) (Numbers.Any types.number) Numbers.Never;
+  number = cond (types.whole || types.number) (free_numbers types.number limits) Numbers.Never;
 }
-plain_of _ _ _ (some words) = record {
+plain_of _ _ _ _ (some words) = record {
   yes = words.yes;
   no = words.no;
   null = words.null;
@@ -285,9 +316,10 @@ made room entries named names items =
     and_then (count_in (find (ascii "maxItems") entries)) λ most.
     and_then (count_in (find (ascii "minLength") entries)) λ shortest.
     and_then (count_in (find (ascii "maxLength") entries)) λ longest.
-    and_then (words_in types (or_zero shortest) longest (find (ascii "enum") entries)) λ words.
+    and_then (limits_in entries) λ limits.
+    and_then (words_in types (or_zero shortest) longest limits (find (ascii "enum") entries)) λ words.
     let may_nest = not (is_there words) in
-    some (Schema.Of (plain_of types (or_zero shortest) longest words) (may_nest && types.object && not kept.missing)
+    some (Schema.Of (plain_of types (or_zero shortest) longest limits words) (may_nest && types.object && not kept.missing)
       (tree-Property-list-back kept.names) more
       (may_nest && types.list && at_most (or_zero least) most) items (or_zero least) most)
 

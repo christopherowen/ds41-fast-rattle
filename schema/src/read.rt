@@ -4,14 +4,16 @@
 
 ghost {
     from Rattle.schema.specs use
-        about_list, about_object, about_text, add_type, allowed, among, at_most, count_in, find, fits_length, has_key, is_note, keys_fine, made, may_nest,
+        FineLimits, about_list, about_number, about_object, about_text, add_type, allowed, among, at_most, count_in, find, fits_length, free_numbers,
+        has_key, is_note, keys_fine, limit_in, limits_in, made, may_nest,
         name_fine, names_fine, names_part, need, note_fine, open_in, place_of, plain_of, properties, read, required_in, take_word, types_in,
         types_of, words_in
 };
 ghost { from native.List use length };
 
+use crate::bounds::Limits;
 use crate::json::{Entry, Json};
-use crate::number::read_number;
+use crate::number::{read_number, Number};
 use crate::tree::{Plain, Property, Schema};
 use crate::words::{characters, copy, is, is_text, written};
 use grammar::node::{Numbers, Texts};
@@ -184,6 +186,13 @@ fn about_text(key: &[u8]) -> bool
     is(key, b"minLength") || is(key, b"maxLength")
 }
 
+#[total]
+fn about_number(key: &[u8]) -> bool
+    ensures { result ≡ about_number key.now }
+{
+    is(key, b"minimum") || is(key, b"maximum") || is(key, b"exclusiveMinimum") || is(key, b"exclusiveMaximum")
+}
+
 /// Whether this word may be there with these types. `keyword_allowed_for_mask`
 #[total]
 fn allowed(types: &Option<Types>, key: &[u8]) -> bool
@@ -196,7 +205,7 @@ fn allowed(types: &Option<Types>, key: &[u8]) -> bool
         None => false,
         Some(types) => {
             is(key, b"type") || (types.object && about_object(key)) || (types.list && about_list(key))
-                || (types.text && about_text(key))
+                || (types.text && about_text(key)) || ((types.whole || types.number) && about_number(key))
         }
     }
 }
@@ -358,6 +367,29 @@ fn count_in(value: Option<&Json>) -> Option<Option<u64>>
     Some(Some(count))
 }
 
+/// A number, if there is one. `parse_dec_bound`
+#[total]
+fn limit_in(value: Option<&Json>) -> Option<Option<Number>>
+    ensures { result ≡ limit_in (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    let Some(value) = value else { return Some(None) };
+    let Json::Num(text) = value else { return None };
+    let limit = read_number(text)?;
+    Some(Some(limit))
+}
+
+#[total]
+fn limits_in(entries: &[Entry]) -> Option<Limits>
+    ensures { result ≡ limits_in entries.now }
+    ensures fine { (it : _) → result ≡ Some it → FineLimits it }
+{
+    let minimum = limit_in(find(entries, b"minimum"))?;
+    let over = limit_in(find(entries, b"exclusiveMinimum"))?;
+    let maximum = limit_in(find(entries, b"maximum"))?;
+    let under = limit_in(find(entries, b"exclusiveMaximum"))?;
+    Some(Limits { minimum, over, maximum, under })
+}
+
 #[total]
 fn at_most(count: u64, most: Option<u64>) -> bool
     ensures { result ≡ at_most count most }
@@ -376,10 +408,11 @@ fn fits_length(least: u64, most: Option<u64>, text: &[u8]) -> bool
     least <= count && at_most(count, most)
 }
 
-/// Takes another value of an `enum`, if it has one of the types and is as long as it has to be.
+/// Takes another value of an `enum`, if it has one of the types, and is as long or as large as it has to be.
 #[total]
-fn take_word(types: Types, least: u64, most: Option<u64>, words: Words, item: &Json) -> Option<Words>
-    ensures { result ≡ take_word types least most words item.now }
+fn take_word(types: Types, least: u64, most: Option<u64>, limits: &Limits, words: Words, item: &Json) -> Option<Words>
+    requires { FineLimits limits.now }
+    ensures { result ≡ take_word types least most limits.now words item.now }
 {
     let mut words = words;
     match item {
@@ -402,7 +435,7 @@ fn take_word(types: Types, least: u64, most: Option<u64>, words: Words, item: &J
         Json::Num(text) => {
             if types.whole || types.number {
                 let number = read_number(text)?;
-                if types.number || number.is_whole() {
+                if (types.number || number.is_whole()) && limits.within(&number) {
                     words.numbers.push(copy(text));
                 }
             }
@@ -414,8 +447,9 @@ fn take_word(types: Types, least: u64, most: Option<u64>, words: Words, item: &J
 
 /// The values of an `enum`, if there is one.
 #[total]
-fn words_in(types: Types, least: u64, most: Option<u64>, value: Option<&Json>) -> Option<Option<Words>>
-    ensures { result ≡ words_in types least most (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+fn words_in(types: Types, least: u64, most: Option<u64>, limits: &Limits, value: Option<&Json>) -> Option<Option<Words>>
+    requires { FineLimits limits.now }
+    ensures { result ≡ words_in types least most limits.now (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
 {
     let Some(value) = value else { return Some(None) };
     let Json::Arr(items) = value else { return None };
@@ -424,20 +458,32 @@ fn words_in(types: Types, least: u64, most: Option<u64>, value: Option<&Json>) -
     }
     let mut words = Words { yes: false, no: false, null: false, texts: Vec::new(), numbers: Vec::new() };
     for item in items {
-        words = take_word(types, least, most, words, item)?;
+        words = take_word(types, least, most, limits, words, item)?;
     }
     Some(Some(words))
 }
 
+/// The numbers that are within the limits, if there are any.
 #[total]
-fn plain_of(types: Types, least: u64, most: Option<u64>, words: Option<Words>) -> Plain
-    ensures { result ≡ plain_of types least most words }
+fn free_numbers(fractions: bool, limits: &Limits) -> Numbers
+    ensures { result ≡ free_numbers fractions limits.now }
+{
+    if limits.is_open() {
+        return Numbers::Any { fractions };
+    }
+    let range = limits.range();
+    if range.some_number(fractions) { Numbers::Within { fractions, range } } else { Numbers::Never }
+}
+
+#[total]
+fn plain_of(types: Types, least: u64, most: Option<u64>, limits: &Limits, words: Option<Words>) -> Plain
+    ensures { result ≡ plain_of types least most limits.now words }
 {
     match words {
         None => {
             let text = if types.text && at_most(least, most) { Texts::Any { least, most } } else { Texts::Never };
             let number = if types.whole || types.number {
-                Numbers::Any { fractions: types.number }
+                free_numbers(types.number, limits)
             } else {
                 Numbers::Never
             };
@@ -463,10 +509,11 @@ fn made(room: usize, entries: &[Entry], types: Option<Types>, names: Vec<Propert
     let most = count_in(find(entries, b"maxItems"))?;
     let shortest = count_in(find(entries, b"minLength"))?.unwrap_or(0);
     let longest = count_in(find(entries, b"maxLength"))?;
+    let limits = limits_in(entries)?;
     let types = types.unwrap_or(EVERY_TYPE);
-    let words = words_in(types, shortest, longest, find(entries, b"enum"))?;
+    let words = words_in(types, shortest, longest, &limits, find(entries, b"enum"))?;
     let may_nest = words.is_none();
-    let plain = plain_of(types, shortest, longest, words);
+    let plain = plain_of(types, shortest, longest, &limits, words);
     Some(Schema::Of {
         plain,
         object: may_nest && types.object && !kept.missing,

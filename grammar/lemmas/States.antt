@@ -7,10 +7,10 @@ from Rattle.grammar.specs.Lemmas.Through use
 from Rattle.grammar.specs use
     AfterNumber, AtMost, Begins, Byte, Digits, Digits1, End, Gap, InList, InObject, Lang, Letters, ListOf, MayFraction, MayPower,
     Member, Members, Named, Never, Pair, Power, Value, Values, Whole, Signed, at, below, ended, has, letter, look, room_in, skip, spaced,
-    unused, with, word_length, is_space
+    unused, with, word_length, is_space, RightNumber, read_on
 from Rattle.grammar.types use
     chars-Char as Char, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object,
-    node-Texts as Texts, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State,
+    node-Texts as Texts, range-Range as Range, range-SoFar as SoFar, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State,
     state-Used as Used, state-Word as Word
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
@@ -47,6 +47,15 @@ AtStage _ Stage.Fraction K = Digits (MayPower K)
 AtStage _ Stage.E K = Power K
 AtStage _ Stage.Sign K = Digits1 K
 AtStage _ Stage.Exponent K = Digits K
+
+-- What makes a number in the range of what is there.
+abbrev pub RestsIn : Bool → Range → SoFar → Lang → Lang
+RestsIn fractions range it K text =
+    (more : List ℕ) × (whole : SoFar) × (read_on fractions (some it) more ≡ some whole) × RightNumber range whole × Begins more K text
+
+abbrev pub RestsWithin : Numbers → SoFar → Lang → Lang
+RestsWithin (Numbers.Within fractions range) it K text = RestsIn fractions range it K text
+RestsWithin _ _ _ _ = ⊥
 
 -- After `count` characters, the last of which may not be over.
 abbrev pub AfterLetters : (least : ℕ) → Option ℕ → (count : ℕ) → Lang → Lang
@@ -128,6 +137,7 @@ mod _ (nodes : List Node) where
     | Numbers.These words ↦ RestsLike words (get_elem? words like) count (AfterNumber (Held outer))
     | _ ↦ Never
   ]
+  At outer (Place.NumberIn which it) = RestsWithin (look nodes which).number it (AfterNumber (Held outer))
   At outer (Place.Object which) = InObject (look nodes which).object λ object text.
       let V = Value nodes (11 - length outer) in
       Members V zero object unused (Held outer) text

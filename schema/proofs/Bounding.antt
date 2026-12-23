@@ -1,0 +1,262 @@
+-- Numbers within limits.
+from RattleGenerated.Prelude use ThisTarget
+mod Bounding {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+use Rattle.schema.crate.needs {𝓁} as goal
+from Rattle.grammar.specs use GoodSpan, InRange, some_number
+from Rattle.grammar.types use node-Numbers as Numbers, node-Texts as Texts, range-Range as Range
+from Rattle.schema.specs use
+    InLimits, ascii, at_most, count_in, find, free_numbers, is_empty, is_open, is_smaller, is_there, less_digits, limits_in, made, names_part, numbers_of, open_in,
+    or_zero, plain_of, range_of, read_number, strip, texts_of, types_or_all, words_in
+from Rattle.schema.specs.Lemmas.Bounds use places-decide, range-good, range-right, zero-decides
+from Rattle.schema.specs.Lemmas.Limits use limits-fine, read-fine
+from Rattle.schema.types use read-Words as Words
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Which number is less
+
+empty-length : (xs : List ℕ) → eqb (length xs) 0 ≡ is_empty xs
+empty-length [] = refl
+empty-length (_ ∷ xs) = let it : ¬ (suc (length xs) ≡ 0) = omega in grind_qf only it
+
+pub bounds-is_smaller-returns-then-is_empty : goal.bounds-is_smaller-returns-then-is_empty-goal
+bounds-is_smaller-returns-then-is_empty known =
+    let one = known.args.one.now in
+    let other = known.args.other.now in
+    let first : known.strip-first.result.now ≡ strip one.digits = known.strip-first.ensures.value ∙ ap strip known.as_slice.ensures.value in
+    let second : known.strip-second.result.now ≡ strip other.digits = known.strip-second.ensures.value ∙ ap strip known.as_slice-2.ensures.value in
+    let a = ap (λ xs. eqb (length xs) 0) first ∙ empty-length (strip one.digits) in
+    let b = ap (λ xs. eqb (length xs) 0) second ∙ empty-length (strip other.digits) in
+    let why : (is_empty (strip one.digits) || is_empty (strip other.digits)) ≡ true =
+        elim known.after-if-is_empty-2.branch [
+          | inl way ↦ grind_qf only (known.is_empty.ensures.value, a, way.if-is_empty.is)
+          | inr way ↦ grind_qf only (way.is_empty-else-is_empty.ensures.value, b, way.if-is_empty-else-is_empty.is)
+        ] in
+    ap not (known.is_empty-then-is_empty.ensures.value ∙ b) ∙ zero-decides one other known.requires.0 known.requires.1 why
+
+which-place : (p q place place' : ℕ) → place ≡ p → place' ≡ q → (less : Bool) → ¬ (place ≡ place') → less ≡ ltb place place'
+    → p < q × (less ≡ true) ⊎ q < p × (less ≡ false)
+which-place p q place place' one two less differ is = go (ltb place place') refl
+  where
+    go : (it : Bool) → ltb place place' ≡ it → p < q × (less ≡ true) ⊎ q < p × (less ≡ false)
+    go true it = let under : place < place' = grind_qf only it in inl (omega only (under, one, two), is ∙ it)
+    go false it = let over : place' ≤ place = grind_qf only it in inr (omega only (over, differ, one, two), is ∙ it)
+
+pub bounds-is_smaller-returns : goal.bounds-is_smaller-returns-goal
+bounds-is_smaller-returns known =
+    let one = known.args.one.now in
+    let other = known.args.other.now in
+    let first : known.strip-first.result.now ≡ strip one.digits = known.strip-first.ensures.value ∙ ap strip known.as_slice.ensures.value in
+    let second : known.strip-second.result.now ≡ strip other.digits = known.strip-second.ensures.value ∙ ap strip known.as_slice-2.ensures.value in
+    let a = ap (λ xs. eqb (length xs) 0) first ∙ empty-length (strip one.digits) in
+    let b = ap (λ xs. eqb (length xs) 0) second ∙ empty-length (strip other.digits) in
+    let long = known.len.ensures.value ∙ ap length first in
+    let long' = known.len-2.ensures.value ∙ ap length second in
+    let place : known.place.result ≡ length (strip one.digits) + (one.above + (other.part + other.below)) = omega only (known.place.is, long) in
+    let place' : known.other_place.result ≡ length (strip other.digits) + (other.above + (one.part + one.below)) =
+        omega only (known.other_place.is, long') in
+    places-decide one other known.requires.0 known.requires.1 (sym a ∙ sym known.is_empty.ensures.value ∙ known.if-is_empty.is)
+      (sym b ∙ sym known.is_empty-else-is_empty.ensures.value ∙ known.if-is_empty-else-is_empty.is) known.if-place-other_place.value
+      (elim known.if-place-other_place.branch [
+        | inl way ↦
+            elim (which-place _ _ known.place.result known.other_place.result place place' known.if-place-other_place.value way.if-place-other_place.is way.value-is) [
+              | inl it ↦ inl it
+              | inr it ↦ inr (inl it)
+            ]
+        | inr way ↦
+            inr (inr (sym place ∙ way.if-place-other_place.is ∙ place',
+              way.value-is ∙ way.less_digits.ensures.value ∙ ap (λ xs. less_digits xs known.strip-second.result.now) first ∙ ap (less_digits (strip one.digits)) second))
+      ])
+
+-- ## The range
+
+pub bounds-impl-Limits-range-returns : goal.bounds-impl-Limits-range-returns-goal
+bounds-impl-Limits-range-returns known = grind
+
+pub bounds-impl-Limits-range-returns-clause-good : goal.bounds-impl-Limits-range-returns-clause-good-goal
+bounds-impl-Limits-range-returns-clause-good known fine =
+    subst (λ (it : Range). GoodSpan it.below × GoodSpan it.above) (sym (bounds-impl-Limits-range-returns known)) (range-good known.args.self.now fine)
+
+pub bounds-impl-Limits-range-returns-clause-right : goal.bounds-impl-Limits-range-returns-clause-right-goal
+bounds-impl-Limits-range-returns-clause-right known fractions word fine =
+    subst (λ (it : Range). InRange fractions it word ↔ InLimits fractions known.args.self.now word) (sym (bounds-impl-Limits-range-returns known))
+      (range-right fractions known.args.self.now word fine)
+
+-- ## Reading limits
+
+pub number-read_number-returns : goal.number-read_number-returns-goal
+number-read_number-returns known = grind
+
+pub number-read_number-returns-clause-fine : goal.number-read_number-returns-clause-fine-goal
+number-read_number-returns-clause-fine known it is =
+    read-fine known.args.text.now it (sym (number-read_number-returns known) ∙ is)
+
+pub read-limits_in-returns : goal.read-limits_in-returns-goal
+read-limits_in-returns known = grind
+
+pub read-limits_in-returns-clause-fine : goal.read-limits_in-returns-clause-fine-goal
+read-limits_in-returns-clause-fine known it is =
+    limits-fine known.args.entries.now it (sym (read-limits_in-returns known) ∙ is)
+
+-- ## Numbers of a schema
+
+pub read-free_numbers-returns-then-is_open : goal.read-free_numbers-returns-then-is_open-goal
+read-free_numbers-returns-then-is_open known =
+    let is : is_open known.args.limits.now ≡ true = sym known.is_open.ensures.value ∙ known.if-is_open.is in rw (is) refl
+
+pub read-free_numbers-returns : goal.read-free_numbers-returns-goal
+read-free_numbers-returns known =
+    let limits = known.args.limits.now in
+    let fractions = known.args.fractions in
+    let is : is_open limits ≡ false = sym known.is_open.ensures.value ∙ known.if-is_open.is in
+    let range : known.range-range.result ≡ range_of limits = known.range-range.ensures.value in
+    let some-one : some_number fractions (range_of limits) ≡ known.some_number.result =
+        sym (known.some_number.ensures.value ∙ ap (some_number fractions) range) in
+    elim known.if-some_number.branch [
+      | inl way ↦
+          let it = some-one ∙ way.if-some_number.is in
+          way.value-is ∙ ap (Numbers.Within fractions) range ∙ sym (chosen (is_open limits) is (some_number fractions (range_of limits)) it)
+      | inr way ↦
+          let it = some-one ∙ way.if-some_number.is in
+          way.value-is ∙ sym (chosen (is_open limits) is (some_number fractions (range_of limits)) it)
+    ]
+  where
+    chosen : {any here : Numbers} (a : Bool) → a ≡ false → (b : Bool) {c : Bool} → b ≡ c
+        → cond a any (cond b here Numbers.Never) ≡ cond c here Numbers.Never
+    chosen true never _ _ = absurd (grind_qf only never)
+    chosen false _ b is = ap (λ b. cond b _ Numbers.Never) is
+
+pub read-plain_of-returns : goal.read-plain_of-returns-goal
+read-plain_of-returns known =
+    let types = known.args.types in
+    elim known.match-words.branch [
+      | inl way ↦
+          let text : way.after-if-text.text ≡ cond (types.text && at_most known.args.least known.args.most) (Texts.Any known.args.least known.args.most) Texts.Never =
+              elim way.after-if-text.branch [
+                | inl it ↦ grind_qf only (it.text-is, it.if-text.is, it.at_most.ensures.value, it.if-at_most.is)
+                | inr it ↦
+                    elim it.not-then-text.branch [
+                      | inl isnt ↦ grind_qf only (it.text-is, isnt.if-text.is)
+                      | inr isnt ↦ grind_qf only (it.text-is, isnt.if-text.is, isnt.at_most.ensures.value, isnt.if-at_most.is)
+                    ]
+              ] in
+          let number : way.after-if-whole.number ≡ cond (types.whole || types.number) (free_numbers types.number known.args.limits.now) Numbers.Never =
+              elim way.after-if-whole.branch [
+                | inl it ↦
+                    let is = it.number-is ∙ it.free_numbers-number.ensures.value in
+                    let why : (types.whole || types.number) ≡ true =
+                        elim it.after-if-whole-in-None.branch [
+                          | inl so ↦ grind_qf only so.if-whole.is
+                          | inr so ↦ grind_qf only (so.if-whole.is, so.if-number.is)
+                        ] in
+                    is ∙ sym (ap (λ why. cond why (free_numbers types.number known.args.limits.now) Numbers.Never) why)
+                | inr it ↦
+                    let why : (types.whole || types.number) ≡ false = grind_qf only (it.if-whole.is, it.if-number.is) in
+                    it.number-is ∙ sym (ap (λ why. cond why (free_numbers types.number known.args.limits.now) Numbers.Never) why)
+              ] in
+          way.value-is ∙ ap (λ text. record { yes = types.truth; no = types.truth; null = types.null; text = text; number = way.after-if-whole.number; }) text
+            ∙ ap (λ number. record {
+                yes = types.truth;
+                no = types.truth;
+                null = types.null;
+                text = cond (types.text && at_most known.args.least known.args.most) (Texts.Any known.args.least known.args.most) Texts.Never;
+                number = number;
+              }) number
+            ∙ sym (ap (plain_of types known.args.least known.args.most known.args.limits.now) way.in-None.is)
+      | inr way ↦
+          let words = way.in-Some.field-0 in
+          let text : way.if-is_empty.text ≡ texts_of words.texts =
+              elim way.if-is_empty.branch [
+                | inl it ↦ it.text-is ∙ sym (texts-none words.texts (sym way.is_empty.ensures.value ∙ it.if-is_empty.is))
+                | inr it ↦ it.text-is ∙ sym (texts-some words.texts (sym way.is_empty.ensures.value ∙ it.if-is_empty.is))
+              ] in
+          let number : way.if-is_empty-in-Some.number ≡ numbers_of words.numbers =
+              elim way.if-is_empty-in-Some.branch [
+                | inl it ↦ it.number-is ∙ sym (numbers-none words.numbers (sym way.is_empty-in-Some.ensures.value ∙ it.if-is_empty-in-Some.is))
+                | inr it ↦ it.number-is ∙ sym (numbers-some words.numbers (sym way.is_empty-in-Some.ensures.value ∙ it.if-is_empty-in-Some.is))
+              ] in
+          way.value-is ∙ ap (λ text. record { yes = words.yes; no = words.no; null = words.null; text = text; number = way.if-is_empty-in-Some.number; }) text
+            ∙ ap (λ number. record { yes = words.yes; no = words.no; null = words.null; text = texts_of words.texts; number = number; }) number
+            ∙ sym (ap (plain_of types known.args.least known.args.most known.args.limits.now) way.in-Some.is)
+    ]
+  where
+    texts-none : (xs : List (List ℕ)) → eqb (length xs) 0 ≡ true → texts_of xs ≡ Texts.Never
+    texts-none [] _ = refl
+    texts-none (_ ∷ xs) never = let it : ¬ (suc (length xs) ≡ 0) = omega in absurd (grind_qf only (never, it))
+    texts-some : (xs : List (List ℕ)) → eqb (length xs) 0 ≡ false → texts_of xs ≡ Texts.These xs
+    texts-some [] never = absurd (grind_qf only never)
+    texts-some (_ ∷ _) _ = refl
+    numbers-none : (xs : List (List ℕ)) → eqb (length xs) 0 ≡ true → numbers_of xs ≡ Numbers.Never
+    numbers-none [] _ = refl
+    numbers-none (_ ∷ xs) never = let it : ¬ (suc (length xs) ≡ 0) = omega in absurd (grind_qf only (never, it))
+    numbers-some : (xs : List (List ℕ)) → eqb (length xs) 0 ≡ false → numbers_of xs ≡ Numbers.These xs
+    numbers-some [] never = absurd (grind_qf only never)
+    numbers-some (_ ∷ _) _ = refl
+
+-- ## A schema
+
+none-there : (words : Option Words) → elim words [ some _ ↦ false | none ↦ true ] ≡ not (is_there words)
+none-there none = refl
+none-there (some _) = refl
+
+pub read-made-returns : goal.read-made-returns-goal
+read-made-returns known =
+    let entries = known.args.entries.now in
+    let more : open_in (find (ascii "additionalProperties") entries) ≡ some known.in_ok-more.field-0 =
+        grind_qf only (known.open_in-more.ensures.value, known.find.ensures.value, known.in_ok-more.is) in
+    let kept : names_part known.args.room entries known.args.names known.in_ok-more.field-0 ≡ some known.in_ok-kept.field-0 =
+        grind_qf only (known.names_part-kept.ensures.value, known.in_ok-kept.is) in
+    let least : count_in (find (ascii "minItems") entries) ≡ some known.in_ok-count_in.field-0 =
+        grind_qf only (known.count_in.ensures.value, known.find-2.ensures.value, known.in_ok-count_in.is) in
+    let most : count_in (find (ascii "maxItems") entries) ≡ some known.in_ok-most.field-0 =
+        grind_qf only (known.count_in-most.ensures.value, known.find-3.ensures.value, known.in_ok-most.is) in
+    let shortest : count_in (find (ascii "minLength") entries) ≡ some known.in_ok-count_in-2.field-0 =
+        grind_qf only (known.count_in-2.ensures.value, known.find-4.ensures.value, known.in_ok-count_in-2.is) in
+    let longest : count_in (find (ascii "maxLength") entries) ≡ some known.in_ok-longest.field-0 =
+        grind_qf only (known.count_in-longest.ensures.value, known.find-5.ensures.value, known.in_ok-longest.is) in
+    let limits : limits_in entries ≡ some known.in_ok-limits.field-0 =
+        sym known.limits_in-limits.ensures.value ∙ known.in_ok-limits.is in
+    let types : known.unwrap_or-types.result ≡ types_or_all known.args.types = grind only known.unwrap_or-types.ensures.chooses in
+    let from : known.unwrap_or-least.result ≡ or_zero known.in_ok-count_in.field-0 = grind only known.unwrap_or-least.ensures.chooses in
+    let short : known.unwrap_or-shortest.result ≡ or_zero known.in_ok-count_in-2.field-0 = grind only known.unwrap_or-shortest.ensures.chooses in
+    let words : words_in (types_or_all known.args.types) (or_zero known.in_ok-count_in-2.field-0) known.in_ok-longest.field-0 known.in_ok-limits.field-0
+          (find (ascii "enum") entries) ≡ some known.in_ok-words.field-0 =
+        grind_qf only (known.words_in-words.ensures.value, known.find-6.ensures.value, known.in_ok-words.is, types, short) in
+    let plain : known.plain_of-plain.result ≡ plain_of (types_or_all known.args.types) (or_zero known.in_ok-count_in-2.field-0) known.in_ok-longest.field-0
+          known.in_ok-limits.field-0 known.in_ok-words.field-0 =
+        grind_qf only (known.plain_of-plain.ensures.value, types, short) in
+    let nest : known.is_none-may_nest.result ≡ not (is_there known.in_ok-words.field-0) =
+        known.is_none-may_nest.ensures.value ∙ none-there known.in_ok-words.field-0 in
+    let object : known.after-if-may_nest.value
+          ≡ (not (is_there known.in_ok-words.field-0) && (types_or_all known.args.types).object && not known.in_ok-kept.field-0.missing) =
+        elim known.after-if-may_nest.branch [
+          | inl way ↦ grind_qf only (way.value-is, way.if-may_nest.is, way.if-object.is, way.if-not-missing.is, nest, types)
+          | inr way ↦
+              elim way.not-then-may_nest.branch [
+                | inl it ↦ grind_qf only (way.value-is, it.if-may_nest.is, nest)
+                | inr (inl it) ↦ grind_qf only (way.value-is, it.if-may_nest.is, it.if-object.is, nest, types)
+                | inr (inr it) ↦ grind_qf only (way.value-is, it.if-may_nest.is, it.if-object.is, it.if-not-missing.is, nest, types)
+              ]
+        ] in
+    let list : known.after-if-may_nest-2.value
+          ≡ (not (is_there known.in_ok-words.field-0) && (types_or_all known.args.types).list
+              && at_most (or_zero known.in_ok-count_in.field-0) known.in_ok-most.field-0) =
+        elim known.after-if-may_nest-2.branch [
+          | inl way ↦
+              grind_qf only (way.value-is, way.if-may_nest-2.is, way.if-list.is, way.if-at_most.is, way.at_most.ensures.value, nest, types, from)
+          | inr way ↦
+              elim way.not-then-may_nest-2.branch [
+                | inl it ↦ grind_qf only (way.value-is, it.if-may_nest-2.is, nest)
+                | inr (inl it) ↦ grind_qf only (way.value-is, it.if-may_nest-2.is, it.if-list.is, nest, types)
+                | inr (inr it) ↦
+                    grind_qf only (way.value-is, it.if-may_nest-2.is, it.if-list.is, it.if-at_most.is, it.at_most.ensures.value, nest, types, from)
+              ]
+        ] in
+    let items = known.new.ensures.value in
+    grind only (more, kept, least, most, shortest, longest, limits, words, plain, object, list, items, from)

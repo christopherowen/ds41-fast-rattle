@@ -3,21 +3,22 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.grammar.specs.Lemmas.Empty use no-list-of, no-object-of
 from Rattle.grammar.specs.Lemmas.Empty use empty
+from Rattle.grammar.specs.Lemmas.Ranges use reads-nothing, reads-numbers
 from Rattle.grammar.specs.Lemmas.Reading use
     NoSpace, closes-means, counted, ended-means, not-a-space, pushed, room-is, room-less, with-spaces
-from Rattle.grammar.specs.Lemmas.Scalars use also, turned, without
+from Rattle.grammar.specs.Lemmas.Scalars use also, number-in-means, turned, without
 from Rattle.grammar.specs.Lemmas.States use
-    After, AfterLetters, At, AtStage, Goes, Held, Means, MeansOf, More, MoreValues, Rests, RestsLike, letters_of
+    After, AfterLetters, At, AtStage, Goes, Held, Means, MeansOf, More, MoreValues, Rests, RestsIn, RestsLike, letters_of
 from Rattle.grammar.specs.Lemmas.Through use both, gap, later, later-of, member, swapped, value
 from Rattle.grammar.specs.Lemmas.Words use first-byte, found-word, no-word, rests-byte
 from Rattle.grammar.specs use
     AfterNumber, AtMost, Begins, Byte, Gap, GoodList, GoodNodes, GoodNumbers, GoodObject, GoodTexts, ended, InList, InObject, Lang, ListOf, Member, Members, NumberOf, ObjectOf, OneOf, Plain,
     Signed, TextOf, Value, Values, Word as WordOf, all_of_number, at, at_place, below, find_word, from_of, in_number_of, is_digit, look,
     next_count, of_number, opens, opens_list, opens_number, opens_object, opens_text, opens_word, step_list, step_value, unused, is_space,
-    room_in
+    room_in, found_in, in_number_in, is_in, is_number, longer, no_number, read_on, step_range
 from Rattle.grammar.types use
     chars-Char as Char, node-List as Items, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts,
-    state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State, state-Used as Used, state-Word as Word
+    range-Range as Range, range-SoFar as SoFar, state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State, state-Used as Used, state-Word as Word
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, length, length-append, length-reverse, take
@@ -88,6 +89,20 @@ mod _ (nodes : List Node) (good : GoodNodes nodes) where
       go Numbers.Never _ _ = (λ never. absurd never, λ never. absurd never)
       go (Numbers.Any true) _ _ = grind_qf
       go (Numbers.Any false) _ _ = grind_qf
+      go (Numbers.Within fractions range) is (below, above, _) =
+          also (in-place (step_range fractions range no_number c))
+            (also (number-in-means nodes good stack which fractions range no_number c rest is (below, above) (refl, tt)) turned-around)
+        where
+          in-place : (next : Option SoFar)
+              → Goes nodes (at_place stack (in_number_in which next)) rest
+                ↔ Goes nodes (found_in nodes stack which (is_in range no_number) next c) rest
+          in-place none = (λ it. it, λ it. it)
+          in-place (some _) = (λ it. it, λ it. it)
+          turned-around : RestsIn fractions range no_number N (c ∷ rest) ↔ NumberOf (Numbers.Within fractions range) N (c ∷ rest)
+          turned-around = (
+            λ (more, whole, on, number, begins). (more, (whole, on, number), begins),
+            λ (more, (whole, on, number), begins). (more, whole, on, number, begins)
+          )
       go (Numbers.These []) is fine = absurd (some-word [] fine.0 refl)
       go (Numbers.These (word ∷ words)) is fine = rests (find_word word 0 c (word ∷ words)) refl
         where
@@ -115,6 +130,16 @@ mod _ (nodes : List Node) (good : GoodNodes nodes) where
   number-first N c rest Numbers.Never _ never = absurd never
   number-first N c rest (Numbers.Any true) _ it = grind_qf only it
   number-first N c rest (Numbers.Any false) _ it = grind_qf only it
+  number-first N c rest (Numbers.Within fractions range) _ ([], (whole, on, (number, _, _)), _) =
+      let same : no_number ≡ whole = grind_qf only on in absurd (never (subst (λ it. is_number it ≡ true) (sym same) number))
+    where
+      never : is_number no_number ≡ true → ⊥
+      never it = grind_qf only it
+  number-first N c rest (Numbers.Within fractions range) _ (d ∷ more, (whole, on, _), (same, _)) = go (longer fractions no_number d) refl
+    where
+      go : (next : Option SoFar) → longer fractions no_number d ≡ next → of_number c ≡ true
+      go none next = absurd (reads-nothing fractions more whole (ap (λ it. read_on fractions it more) (sym next) ∙ on))
+      go (some next) there = ap of_number same ∙ reads-numbers fractions no_number next d there
   number-first N c rest (Numbers.These words) fine (i, word, there, it) =
       let (long, all) = fine.1 i word there in in-front word c N rest long all it
 

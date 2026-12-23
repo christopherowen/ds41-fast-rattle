@@ -1,5 +1,8 @@
 -- What is proved of the definitions.
 pub mod Numbers
+pub mod Bounds
+pub mod Limits
+pub mod Places
 pub mod Namings
 pub mod Tables
 pub mod Alike

@@ -7,13 +7,14 @@ ghost {
     from Rattle.grammar.specs use
         Begun, Completes, GoodGrammar, Reads, SmallMeans, after_item, after_name, after_number, below, bytes_of, complete, ended, grow_all, is_space, is_whole, letter, more_names, next_count,
         opens, quote, room_in, spaced, stage_ends, stage_next, start, step, step_after, step_any_name, step_colon, step_list,
-        step_name, step_next, step_number, step_number_of, step_object, step_text, step_text_of, step_value, step_word,
+        step_name, step_next, step_number, step_number_in, step_number_of, step_object, step_text, step_text_of, step_value, step_word,
         word_length
 };
 
 use super::chars::{step_char, Char, Means};
 use super::find::{all_there, any_left, find_left, find_word, fits, grow, has_word, whole_name};
 use super::node::{Grammar, List, Name, Node, Numbers, Object, Texts, DEEPEST};
+use super::range::{no_number, Range, SoFar};
 use super::state::{Like, Open, Place, Stage, State, Used, Word};
 use std::vec::Vec;
 
@@ -202,6 +203,10 @@ fn opens(node: &Node, which: usize, room: usize, byte: u8) -> Option<Place>
             None => None,
             Some(stage) => Some(Place::Number { fractions: *fractions, stage }),
         },
+        Numbers::Within { fractions, range } => match range.next(*fractions, no_number(), byte) {
+            None => None,
+            Some(so_far) => Some(Place::NumberIn { which, so_far }),
+        },
         Numbers::These(words) => {
             if words.is_empty() {
                 return None;
@@ -371,6 +376,19 @@ fn step_number(nodes: &[Node], stack: Vec<Open>, fractions: bool, stage: Stage, 
     match stage.next(fractions, byte) {
         Some(stage) => Some(State { stack, place: Place::Number { fractions, stage }, gap: 8 }),
         None => if stage.ends() { after_number(nodes, stack, byte) } else { None },
+    }
+}
+
+/// In a number that has to be in a range.
+#[total]
+fn step_number_in(nodes: &[Node], stack: Vec<Open>, which: usize, fractions: bool, range: &Range, so_far: SoFar, byte: u8)
+    -> Option<State>
+    ensures { result ≡ step_number_in nodes.now stack which fractions range.now so_far byte }
+{
+    let is_whole = range.has(&so_far);
+    match range.next(fractions, so_far, byte) {
+        Some(so_far) => Some(State { stack, place: Place::NumberIn { which, so_far }, gap: 8 }),
+        None => if is_whole { after_number(nodes, stack, byte) } else { None },
     }
 }
 
@@ -606,15 +624,24 @@ impl Grammar {
         if !state.stack.is_empty() {
             return false;
         }
-        match state.place {
+        match &state.place {
             Place::After => true,
             Place::Number { stage, .. } => stage.ends(),
             Place::NumberOf { which, like, at } => {
-                if which >= self.nodes.len() {
+                if *which >= self.nodes.len() {
                     return false;
                 }
-                match &self.nodes[which].number {
-                    Numbers::These(words) => is_whole(words, like, at),
+                match &self.nodes[*which].number {
+                    Numbers::These(words) => is_whole(words, *like, *at),
+                    _ => false,
+                }
+            }
+            Place::NumberIn { which, so_far } => {
+                if *which >= self.nodes.len() {
+                    return false;
+                }
+                match &self.nodes[*which].number {
+                    Numbers::Within { range, .. } => range.has(so_far),
                     _ => false,
                 }
             }
@@ -659,6 +686,15 @@ impl Grammar {
                 }
                 match &nodes[which].number {
                     Numbers::These(words) => step_number_of(nodes, stack, which, words, like, at, byte),
+                    _ => None,
+                }
+            }
+            Place::NumberIn { which, so_far } => {
+                if which >= nodes.len() {
+                    return None;
+                }
+                match &nodes[which].number {
+                    Numbers::Within { fractions, range } => step_number_in(nodes, stack, which, *fractions, range, so_far, byte),
                     _ => None,
                 }
             }

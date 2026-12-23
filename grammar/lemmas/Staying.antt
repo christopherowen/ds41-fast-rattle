@@ -5,6 +5,7 @@ from Rattle.grammar.specs.Lemmas.Characters use FineChar, FineRead, stays
 from Rattle.grammar.specs.Lemmas.Fine use Fine, FineList, FineObject, FineOuter, FinePlace, NameLeft
 from Rattle.grammar.specs.Lemmas.Naming use FineLike, grow-all
 from Rattle.grammar.specs.Lemmas.Opening use some-word
+from Rattle.grammar.specs.Lemmas.Ranges use in-range-stays
 from Rattle.grammar.specs.Lemmas.Reading use last-of, last-one, not-zero, popped, pushed, room-is
 from Rattle.grammar.specs.Lemmas.Search use found, nowhere
 from Rattle.grammar.specs.Lemmas.Words use found-word, goes-on-is, is-none, is-some, take-length, take-more
@@ -14,10 +15,11 @@ from Rattle.grammar.specs use
     next_count, opens, opens_list, opens_number, opens_object, opens_text, opens_word, quote, room_in, spaced, stage_next, step, step_after, step_any_name,
     step_at, step_char, step_colon, step_list, step_name, step_next, step_number, step_number_of, step_object, step_text, step_text_of,
     step_value, step_word, unused, with, word_length, in_text, in_texts, letter, found_text, more_names, all_there, GoodOthers, add_all, bytes_of, end_name, found_name, in_any_name, in_list, in_object, is_between,
-    known_name, first_name, whole_name, stage_ends, in_numbers, in_stage, has_word, found_number
+    known_name, first_name, whole_name, stage_ends, in_numbers, in_stage, has_word, found_number,
+    found_in, in_number_in, in_range, is_in, no_number, step_number_in, step_range
 from Rattle.grammar.types use
     chars-Char as Char, chars-Read as Read, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers,
-    node-Object as Object, node-Texts as Texts, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage,
+    node-Object as Object, node-Texts as Texts, range-Range as Range, range-SoFar as SoFar, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage,
     state-State as State, state-Used as Used, state-Word as Word
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
@@ -98,6 +100,12 @@ mod _ (nodes : List Node) (good : GoodNodes nodes) where
         → FineNextPlace (length stack) (opens_number which numbers c)
     number-opens-stays which c Numbers.Never _ = tt
     number-opens-stays which c (Numbers.Any fractions) _ = in-number fractions (stage_next fractions Stage.Start c)
+    number-opens-stays which c (Numbers.Within fractions range) is = go (step_range fractions range no_number c) refl
+      where
+        go : (next : Option SoFar) → step_range fractions range no_number c ≡ next → FineNextPlace (length stack) (in_number_in which next)
+        go none _ = tt
+        go (some next) there =
+            let (fine, near) = in-range-stays fractions range no_number c (refl, tt) next there in (fractions, range, is, fine, near)
     number-opens-stays which c (Numbers.These []) _ = tt
     number-opens-stays which c (Numbers.These (word ∷ words)) is = go (find_word word 0 c (word ∷ words)) refl
       where
@@ -474,6 +482,18 @@ mod _ (nodes : List Node) (good : GoodNodes nodes) where
           let (other, there', _, long) = found-word words word i c next fits here in
           (outer, (words, other, is, there', long))
 
+  number-in-stays : (stack : List Open) → FineOuter nodes (reverse stack) → (which : ℕ) (it : SoFar) (c : ℕ)
+      → FinePlace nodes (length stack) (Place.NumberIn which it)
+      → FineNext (in_range (look nodes which).number λ fractions range. step_number_in nodes stack which fractions range it c)
+  number-in-stays stack outer which it c (fractions, range, is, fine, _) =
+      rw (is) (go (step_range fractions range it c) refl (is_in range it))
+    where
+      go : (next : Option SoFar) → step_range fractions range it c ≡ next → (whole : Bool) → FineNext (found_in nodes stack which whole next c)
+      go none _ true = after-number-stays stack outer c
+      go none _ false = tt
+      go (some next) there _ =
+          let (fine', near) = in-range-stays fractions range it c fine next there in (outer, (fractions, range, is, fine', near))
+
   stays-at : (stack : List Open) (place : Place) (most c : ℕ) → FineOuter nodes (reverse stack) → FinePlace nodes (length stack) place
       → FineNext (step_at nodes stack place most c)
   stays-at stack (Place.Value which) most c outer fine = value-stays stack outer which most c fine
@@ -483,6 +503,7 @@ mod _ (nodes : List Node) (good : GoodNodes nodes) where
   stays-at stack (Place.TextOf which like i) most c outer fine = text-of-stays stack outer which like i c fine
   stays-at stack (Place.Number fractions stage) most c outer fine = number-stays stack outer fractions stage c
   stays-at stack (Place.NumberOf which like i) most c outer fine = number-of-stays stack outer which like i c fine
+  stays-at stack (Place.NumberIn which it) most c outer fine = number-in-stays stack outer which it c fine
   stays-at stack (Place.Object which) most c outer fine = object-stays stack outer which most c fine
   stays-at stack (Place.Next which used) most c outer fine = next-stays stack outer which used most c fine
   stays-at stack (Place.Name which used like i) most c outer fine = name-stays stack outer which used like i c fine

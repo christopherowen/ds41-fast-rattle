@@ -238,33 +238,40 @@ step-impl-Grammar-step_at-returns-then-which-len-2 known =
 pub step-impl-Grammar-step_at-returns-then-which-len-3 : goal.step-impl-Grammar-step_at-returns-then-which-len-3-goal
 step-impl-Grammar-step_at-returns-then-which-len-3 known =
     let nodes = known.args.self.now.nodes in
+    let over : length nodes ≤ known.in-NumberIn.which =
+        grind_qf only (known.len-in-NumberIn.ensures.value, known.if-which-len-in-NumberIn.is, known.as_slice-nodes.ensures) in
+    grind_qf (no-node nodes known.in-NumberIn.which over)
+
+pub step-impl-Grammar-step_at-returns-then-which-len-4 : goal.step-impl-Grammar-step_at-returns-then-which-len-4-goal
+step-impl-Grammar-step_at-returns-then-which-len-4 known =
+    let nodes = known.args.self.now.nodes in
     let over : length nodes ≤ known.in-List.which =
         grind_qf only (known.len-in-List.ensures.value, known.if-which-len-in-List.is, known.as_slice-nodes.ensures) in
     grind_qf (no-node nodes known.in-List.which over)
 
-pub step-impl-Grammar-step_at-returns-then-which-len-4 : goal.step-impl-Grammar-step_at-returns-then-which-len-4-goal
-step-impl-Grammar-step_at-returns-then-which-len-4 known =
+pub step-impl-Grammar-step_at-returns-then-which-len-5 : goal.step-impl-Grammar-step_at-returns-then-which-len-5-goal
+step-impl-Grammar-step_at-returns-then-which-len-5 known =
     let nodes = known.args.self.now.nodes in
     let over : length nodes ≤ known.in-Object.which =
         grind_qf only (known.len-in-Object.ensures.value, known.if-which-len-in-Object.is, known.as_slice-nodes.ensures) in
     grind_qf (no-node nodes known.in-Object.which over)
 
-pub step-impl-Grammar-step_at-returns-then-which-len-5 : goal.step-impl-Grammar-step_at-returns-then-which-len-5-goal
-step-impl-Grammar-step_at-returns-then-which-len-5 known =
+pub step-impl-Grammar-step_at-returns-then-which-len-6 : goal.step-impl-Grammar-step_at-returns-then-which-len-6-goal
+step-impl-Grammar-step_at-returns-then-which-len-6 known =
     let nodes = known.args.self.now.nodes in
     let over : length nodes ≤ known.in-Next.which =
         grind_qf only (known.len-in-Next.ensures.value, known.if-which-len-in-Next.is, known.as_slice-nodes.ensures) in
     grind_qf (no-node nodes known.in-Next.which over)
 
-pub step-impl-Grammar-step_at-returns-then-which-len-6 : goal.step-impl-Grammar-step_at-returns-then-which-len-6-goal
-step-impl-Grammar-step_at-returns-then-which-len-6 known =
+pub step-impl-Grammar-step_at-returns-then-which-len-7 : goal.step-impl-Grammar-step_at-returns-then-which-len-7-goal
+step-impl-Grammar-step_at-returns-then-which-len-7 known =
     let nodes = known.args.self.now.nodes in
     let over : length nodes ≤ known.in-Name.which =
         grind_qf only (known.len-in-Name.ensures.value, known.if-which-len-in-Name.is, known.as_slice-nodes.ensures) in
     grind_qf (no-node nodes known.in-Name.which over)
 
-pub step-impl-Grammar-step_at-returns-then-which-len-7 : goal.step-impl-Grammar-step_at-returns-then-which-len-7-goal
-step-impl-Grammar-step_at-returns-then-which-len-7 known =
+pub step-impl-Grammar-step_at-returns-then-which-len-8 : goal.step-impl-Grammar-step_at-returns-then-which-len-8-goal
+step-impl-Grammar-step_at-returns-then-which-len-8 known =
     let nodes = known.args.self.now.nodes in
     let over : length nodes ≤ known.in-AnyName.which =
         grind_qf only (known.len-in-AnyName.ensures.value, known.if-which-len-in-AnyName.is, known.as_slice-nodes.ensures) in
@@ -279,6 +286,11 @@ step-is_whole-returns-then-like-len known =
 pub step-impl-Grammar-ends_at-returns-then-which-len : goal.step-impl-Grammar-ends_at-returns-then-which-len-goal
 step-impl-Grammar-ends_at-returns-then-which-len known =
     grind_qf (no-node known.args.self.now.nodes known.in-NumberOf.which (omega only (known.len.ensures.value, known.if-which-len.is)))
+
+pub step-impl-Grammar-ends_at-returns-then-which-len-2 : goal.step-impl-Grammar-ends_at-returns-then-which-len-2-goal
+step-impl-Grammar-ends_at-returns-then-which-len-2 known =
+    grind_qf (no-node known.args.self.now.nodes known.in-NumberIn.which
+      (omega only (known.len-in-NumberIn.ensures.value, known.if-which-len-in-NumberIn.is)))
 
 -- ## What a state says of its text
 

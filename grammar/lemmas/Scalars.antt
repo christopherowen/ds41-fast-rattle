@@ -2,18 +2,20 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.grammar.specs.Lemmas.Characters use FineChar, FromHere, Inside, reads
+from Rattle.grammar.specs.Lemmas.Ranges use FineSoFar, GoodRange, Reaches, fine-longer, goes-in-right, is-in-right, reads-nothing, reads-numbers
 from Rattle.grammar.specs.Lemmas.Reading use after-number-means, ended-means, not-a-space
 from Rattle.grammar.specs.Lemmas.States use
-    After, AfterLetters, At, AtStage, Goes, Held, Means, MeansOf, More, MoreValues, Rests, RestsLike, letters_of
+    After, AfterLetters, At, AtStage, Goes, Held, Means, MeansOf, More, MoreValues, Rests, RestsIn, RestsLike, letters_of
 from Rattle.grammar.specs.Lemmas.Through use character, later-of, letters, swapped-of
 from Rattle.grammar.specs.Lemmas.Words use found-word, has-word, no-word, not-whole, rests-byte, take-all, whole-word
 from Rattle.grammar.specs use
     AfterNumber, Apart, AtMost, Begins, Byte, Character, Digits, Digits1, End, Gap, GoodNodes, GoodTexts, InList, InObject, Lang, Letters, MayFraction,
     MayPower, Power, Signed, Whole, after_number, all_of_number, at, below, bytes_of, ended, find_word, found_number, has_word, in_stage, in_text, in_text_of, is_digit,
     is_e, letter, look, next_count, of_number, skip, stage_ends, stage_next, step_char, step_number, step_number_of, step_text,
-    step_text_of, step_word, word_length, is_space
+    step_text_of, step_word, word_length, is_space, RightNumber, found_in, goes_in, if_goes_in, is_in, longer, read_on, step_number_in, step_range
 from Rattle.grammar.types use
-    chars-Char as Char, chars-Read as Read, node-List as Items, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts, state-Open as Open,
+    chars-Char as Char, chars-Read as Read, node-List as Items, node-Node as Node, node-Numbers as Numbers, node-Object as Object, node-Texts as Texts,
+    range-Range as Range, range-SoFar as SoFar, state-Open as Open,
     state-Place as Place, state-Stage as Stage, state-State as State, state-Word as Word
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
@@ -391,3 +393,79 @@ mod _ (nodes : List Node) where
               | inr more ↦ absurd (no-more more)
             ]
           )
+
+  pub number-in-means : (good : GoodNodes nodes) (stack : List Open) (which : ℕ) (fractions : Bool) (range : Range) (it : SoFar) (c : ℕ) (rest : List ℕ)
+      → (look nodes which).number ≡ Numbers.Within fractions range → GoodRange range → FineSoFar it
+      → Goes nodes (step_number_in nodes stack which fractions range it c) rest
+        ↔ RestsIn fractions range it (AfterNumber (Held nodes (reverse stack))) (c ∷ rest)
+  number-in-means good stack which fractions range it c rest is good_range fine = go (longer fractions it c) refl
+    where
+      N : Lang
+      N = AfterNumber (Held nodes (reverse stack))
+
+      one : Goes nodes (after_number nodes stack c) rest ↔ N (c ∷ rest)
+      one = after-number-means nodes good stack c rest
+
+      over : N (c ∷ rest) → of_number c ≡ false
+      over it = not-of-number (reverse stack) c rest it
+
+      -- No byte of a number comes next, or none that leads into the range.
+      stops : ((next : SoFar) → longer fractions it c ≡ some next → Reaches fractions range good_range next → ⊥)
+          → Goes nodes (cond (is_in range it) (after_number nodes stack c) none) rest ↔ RestsIn fractions range it N (c ∷ rest)
+      stops no_more = whole (is_in range it) refl
+        where
+          right : is_in range it ≡ true ↔ RightNumber range it
+          right = is-in-right range good_range it fine
+
+          whole : (now : Bool) → is_in range it ≡ now
+              → Goes nodes (cond now (after_number nodes stack c) none) rest ↔ RestsIn fractions range it N (c ∷ rest)
+          whole now ends = (out now ends, back now ends)
+            where
+              out : (now : Bool) → is_in range it ≡ now → Goes nodes (cond now (after_number nodes stack c) none) rest
+                  → RestsIn fractions range it N (c ∷ rest)
+              out true ends g = ([], it, refl, right.0 ends, one.0 g)
+              out false _ never = absurd never
+
+              back : (now : Bool) → is_in range it ≡ now → RestsIn fractions range it N (c ∷ rest)
+                  → Goes nodes (cond now (after_number nodes stack c) none) rest
+              back true _ ([], _, _, _, n) = one.1 n
+              back false ends ([], whole, on, number, _) =
+                  let same : whole ≡ it = grind_qf only on in
+                  absurd (grind_qf only (ends, right.1 (subst (RightNumber range) same number)))
+              back now _ (d ∷ more, whole, on, number, (same, _)) = absurd (go' (longer fractions it c) refl)
+                where
+                  go' : (next : Option SoFar) → longer fractions it c ≡ next → ⊥
+                  go' none next = nothing (ap (λ it. read_on fractions it more) (sym next)
+                      ∙ ap (λ c. read_on fractions (longer fractions it c) more) same ∙ on)
+                    where
+                      nothing : read_on fractions none more ≡ some whole → ⊥
+                      nothing = reads-nothing fractions more whole
+                  go' (some next') next = no_more next' next (more, whole, ap (λ it. read_on fractions it more) (sym next)
+                      ∙ ap (λ c. read_on fractions (longer fractions it c) more) same ∙ on, number)
+
+      go : (next : Option SoFar) → longer fractions it c ≡ next
+          → Goes nodes (found_in nodes stack which (is_in range it) (if_goes_in fractions range next) c) rest ↔ RestsIn fractions range it N (c ∷ rest)
+      go none next = stops λ other there _. grind_qf only (next, there)
+      go (some next) there = near (goes_in fractions range next) refl
+        where
+          right : goes_in fractions range next ≡ true ↔ Reaches fractions range good_range next
+          right = goes-in-right fractions range good_range next (fine-longer fractions it next c fine there)
+
+          digit : of_number c ≡ true
+          digit = reads-numbers fractions it next c there
+
+          near : (now : Bool) → goes_in fractions range next ≡ now
+              → Goes nodes (found_in nodes stack which (is_in range it) (cond now (some next) none) c) rest ↔ RestsIn fractions range it N (c ∷ rest)
+          near true _ = rw (is) (
+            λ (more, whole, on, number, begins). (c ∷ more, whole, ap (λ it. read_on fractions it more) there ∙ on, number, (refl, begins)),
+            back
+          )
+            where
+              back : RestsIn fractions range it N (c ∷ rest) → RestsIn fractions range next N rest
+              back ([], _, _, _, n) = absurd (grind_qf only (digit, over n))
+              back (d ∷ more, whole, on, number, (same, begins)) =
+                  (more, whole, ap (λ it. read_on fractions it more) (sym there) ∙ ap (λ c. read_on fractions (longer fractions it c) more) same ∙ on,
+                    number, begins)
+          near false far = stops λ other there' reach.
+              let same : other ≡ next = grind_qf only (there, there') in
+              grind_qf only (far, right.1 (subst (Reaches fractions range good_range) same reach))

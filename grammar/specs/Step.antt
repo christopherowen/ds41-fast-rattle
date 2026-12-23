@@ -3,12 +3,13 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.grammar.specs.Chars use bytes_of, step_char
 from Rattle.grammar.specs.Names use has, with
+from Rattle.grammar.specs.Ranges use is_digit, is_in, no_number, step_range
 from Rattle.grammar.specs.Search use
     all_there, any_left, find_left, find_word, from_of, grow, has_word, look, whole_name
 from Rattle.grammar.specs.Texts use is_space
 from Rattle.grammar.types use
     chars-Char as Char, chars-Means as Means, chars-Read as Read, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node,
-    node-Numbers as Numbers, node-Object as Object, node-Texts as Texts, state-Like as Like, state-Open as Open, state-Place as Place,
+    node-Numbers as Numbers, node-Object as Object, node-Texts as Texts, range-Range as Range, range-SoFar as SoFar, state-Like as Like, state-Open as Open, state-Place as Place,
     state-Stage as Stage, state-State as State, state-Used as Used, state-Word as Word
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
@@ -47,9 +48,6 @@ word_length Word.False = 5
 word_length Word.Null = 4
 
 -- ## Numbers
-
-abbrev pub is_digit : ℕ → Bool
-is_digit c = leb 48 c && leb c 57
 
 abbrev pub is_e : ℕ → Bool
 is_e c = eqb c 101 || eqb c 69
@@ -107,9 +105,14 @@ abbrev pub opens_number_of : ℕ → List (List ℕ) → ℕ → Option Place
 opens_number_of _ [] _ = none
 opens_number_of which (word ∷ words) c = in_number_of which 1 (find_word word 0 c (word ∷ words))
 
+abbrev pub in_number_in : ℕ → Option SoFar → Option Place
+in_number_in _ none = none
+in_number_in which (some it) = some (Place.NumberIn which it)
+
 abbrev pub opens_number : ℕ → Numbers → ℕ → Option Place
 opens_number _ Numbers.Never _ = none
 opens_number _ (Numbers.Any fractions) c = in_number fractions (stage_next fractions Stage.Start c)
+opens_number which (Numbers.Within fractions range) c = in_number_in which (step_range fractions range no_number c)
 opens_number which (Numbers.These words) c = opens_number_of which words c
 
 abbrev pub opens_word : Bool → Word → Option Place
@@ -313,6 +316,17 @@ step_number_of nodes stack which words like i c = elim (get_elem? words like) [
   | some word ↦ found_number nodes stack which i (has_word word i words) (find_word word i c words) c
 ]
 
+abbrev pub found_in : List Node → List Open → ℕ → Bool → Option SoFar → ℕ → Option State
+found_in _ stack which _ (some it) _ = some (at stack (Place.NumberIn which it))
+found_in nodes stack _ whole none c = cond whole (after_number nodes stack c) none
+
+abbrev pub step_number_in : List Node → List Open → ℕ → Bool → Range → SoFar → ℕ → Option State
+step_number_in nodes stack which fractions range it c = found_in nodes stack which (is_in range it) (step_range fractions range it c) c
+
+abbrev pub in_range : {A : Type 0} → Numbers → (Bool → Range → Option A) → Option A
+in_range (Numbers.Within fractions range) then = then fractions range
+in_range _ _ = none
+
 abbrev pub in_texts : {A : Type 0} → Texts → (List (List ℕ) → Option A) → Option A
 in_texts (Texts.These words) then = then words
 in_texts _ _ = none
@@ -334,6 +348,8 @@ step_at nodes stack (Place.TextOf which like i) _ c =
     in_texts (look nodes which).text λ words. step_text_of stack which words like i c
 step_at nodes stack (Place.NumberOf which like i) _ c =
     in_numbers (look nodes which).number λ words. step_number_of nodes stack which words like i c
+step_at nodes stack (Place.NumberIn which it) _ c =
+    in_range (look nodes which).number λ fractions range. step_number_in nodes stack which fractions range it c
 step_at nodes stack (Place.List which) gap c =
     in_list (look nodes which).list λ list. step_list nodes stack which list gap c
 step_at nodes stack (Place.Object which) gap c =
@@ -360,6 +376,7 @@ may_end _ Place.After = true
 may_end _ (Place.Number _ stage) = stage_ends stage
 may_end nodes (Place.NumberOf which like i) =
     elim (look nodes which).number [ Numbers.These words ↦ is_whole words i (get_elem? words like) | _ ↦ false ]
+may_end nodes (Place.NumberIn which it) = elim (look nodes which).number [ Numbers.Within _ range ↦ is_in range it | _ ↦ false ]
 may_end _ _ = false
 
 abbrev pub complete : Grammar → State → Bool

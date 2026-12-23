@@ -2,8 +2,9 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.grammar.specs.Meaning use AtMost, Letters
+from Rattle.grammar.specs.Ranges use GoodSpan, is_digit, some_number
 from Rattle.grammar.specs.Search use from_of, look
-from Rattle.grammar.specs.Step use is_digit, is_e
+from Rattle.grammar.specs.Step use is_e
 from Rattle.grammar.specs.Texts use Lang
 from Rattle.grammar.types use
     node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers,
@@ -75,6 +76,7 @@ abbrev pub GoodNumbers : Numbers → Type 0
 GoodNumbers (Numbers.These words) =
     (0 < length words)
       × ((i : ℕ) (word : List ℕ) → get_elem? words i ≡ some word → (0 < length word) × (all_of_number word ≡ true))
+GoodNumbers (Numbers.Within fractions range) = GoodSpan range.below × GoodSpan range.above × (some_number fractions range ≡ true)
 GoodNumbers _ = Unit {0}
 
 -- ## Objects and lists

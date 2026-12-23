@@ -47,6 +47,7 @@ over-ends g state is = go state.place (eqb (length state.stack) 0) is
     go (Place.TextOf _ _ _) _ never = absurd (grind_qf only never)
     go (Place.Number _ _) _ never = absurd (grind_qf only never)
     go (Place.NumberOf _ _ _) _ never = absurd (grind_qf only never)
+    go (Place.NumberIn _ _) _ never = absurd (grind_qf only never)
     go (Place.Object _) _ never = absurd (grind_qf only never)
     go (Place.Next _ _) _ never = absurd (grind_qf only never)
     go (Place.Name _ _ _ _) _ never = absurd (grind_qf only never)

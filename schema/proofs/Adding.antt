@@ -12,7 +12,7 @@ from Rattle.schema.specs.Lemmas.Tables use
 from Rattle.schema.types use
     tree-Property as Property, tree-Property-list-back, tree-Property-list-view, tree-Property-list-view-back, tree-Schema as Schema
 from native.Bool use eqb
-from native.List use get_elem?, length
+from native.List use get_elem?, length, length-append
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
@@ -51,6 +51,18 @@ table-add_all-loop-property-preserved known =
       proper'.1, added ++ more,
       nodes ∙ ap (◌++ more) grown ∙ append_assoc known.args.nodes.old added more,
       omega only (longer, count, counted, counts), omega only (sizes, smaller))
+
+pub table-add-add-items-requires : goal.table-add-add-items-requires-goal
+table-add-add-items-requires known =
+    let schema = known.in-Of in
+    let names = tree-Property-list-back schema.names in
+    let (added, first, count, table, _) = known.add_all-names.ensures.put known.in_ok-names.field-0 known.in_ok-names.is in
+    let few : length known.args.nodes.old + count_values names ≤ 1024 = grind only (known.add_all-names.ensures.few, known.in_ok-names.is) in
+    let long = ap length first ∙ length-append known.args.nodes.old added in
+    let proper : Proper (Schema.Of schema.plain schema.object names schema.more schema.list schema.items schema.least schema.most) =
+        subst Proper schema.is known.requires.2 in
+    let items-is : known.deref_move-items.result ≡ schema.items = known.deref_move-items.ensures.value in
+    (table, omega only (few, long, count), subst Proper (sym items-is) (proper.5))
 
 pub table-add-overflow_add-from : goal.table-add-overflow_add-from-goal
 table-add-overflow_add-from known =

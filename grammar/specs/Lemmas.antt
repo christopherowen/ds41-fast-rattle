@@ -1,5 +1,9 @@
 -- What is proved of the definitions. `Runs` has what other packages need.
 pub mod Characters
+pub mod Digits
+pub mod Edges
+pub mod Cells
+pub mod Ranges
 pub mod Search
 pub mod Through
 pub mod States

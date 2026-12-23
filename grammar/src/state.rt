@@ -3,6 +3,7 @@
 ghost { from Rattle.grammar.specs use has, with };
 
 use super::chars::Char;
+use super::range::SoFar;
 use std::vec::Vec;
 
 #[derive(Drop)]
@@ -29,7 +30,7 @@ pub struct Used {
     pub high: u64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Drop)]
 pub enum Place {
     /// Before a value.
     Value { which: usize },
@@ -42,6 +43,8 @@ pub enum Place {
     TextOf { which: usize, like: usize, at: usize },
     Number { fractions: bool, stage: Stage },
     NumberOf { which: usize, like: usize, at: usize },
+    /// In a number that has to be in a range.
+    NumberIn { which: usize, so_far: SoFar },
     /// After `{`.
     Object { which: usize },
     /// After a comma in an object.
@@ -115,6 +118,33 @@ impl Used {
     }
 }
 
+impl Place {
+    #[total]
+    #[inline]
+    fn copy(&self) -> Place
+        ensures { result ≡ self.now }
+    {
+        match self {
+            Place::Value { which } => Place::Value { which: *which },
+            Place::After => Place::After,
+            Place::Word { word, at } => Place::Word { word: *word, at: *at },
+            Place::Text { least, most, count, char } => Place::Text { least: *least, most: *most, count: *count, char: *char },
+            Place::TextOf { which, like, at } => Place::TextOf { which: *which, like: *like, at: *at },
+            Place::Number { fractions, stage } => Place::Number { fractions: *fractions, stage: *stage },
+            Place::NumberOf { which, like, at } => Place::NumberOf { which: *which, like: *like, at: *at },
+            Place::NumberIn { which, so_far } => Place::NumberIn { which: *which, so_far: so_far.copy() },
+            Place::Object { which } => Place::Object { which: *which },
+            Place::Next { which, used } => Place::Next { which: *which, used: *used },
+            Place::Name { which, used, like, at } => Place::Name { which: *which, used: *used, like: *like, at: *at },
+            Place::AnyName { which, used, char, like } => {
+                Place::AnyName { which: *which, used: *used, char: *char, like: *like }
+            }
+            Place::Colon { which, used, value } => Place::Colon { which: *which, used: *used, value: *value },
+            Place::List { which } => Place::List { which: *which },
+        }
+    }
+}
+
 impl State {
     #[total]
     #[inline]
@@ -123,6 +153,6 @@ impl State {
     {
         let mut stack = Vec::new();
         stack.extend_from_copies(self.stack.as_slice());
-        State { stack, place: self.place, gap: self.gap }
+        State { stack, place: self.place.copy(), gap: self.gap }
     }
 }

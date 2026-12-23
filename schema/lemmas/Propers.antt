@@ -4,21 +4,24 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use list_ties
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Traits.Cmp use list_eq, nat_cmp, text_eq
-from Rattle.grammar.specs use AtMost, GoodNumbers, GoodTexts, all_of_number, is_digit, of_number
+from Rattle.grammar.specs use AtMost, GoodNumbers, GoodTexts, all_of_number, is_digit, of_number, some_number
 from Rattle.grammar.types use node-Numbers as Numbers, node-Texts as Texts
 from Rattle.schema.specs.Lemmas.Namings use same-text
 from Rattle.schema.specs.Lemmas.Tables use end-or-not, length-more, same-some, there-more, there-small
+from Rattle.schema.specs.Bounds use FineLimits, is_open, range_of, within
+from Rattle.schema.specs.Lemmas.Bounds use range-good
+from Rattle.schema.specs.Lemmas.Limits use limits-fine
 from Rattle.schema.specs.Numbers use
     after_digits, after_e, after_sign, digits_of, is_empty, is_sign, is_whole, later, open_fraction, open_power, power_of, read_number, read_part, read_power,
     read_size, starts_with
 from Rattle.schema.specs.Read use
     add_need, among, and_then, at_most, count_in, each, find, first_property, fits_length, has_key, is_there, items_in, keys_fine, made, made_with,
-    may_nest, name_fine, names_fine, names_part, need, need_all, no_words, numbers_of, open_in, or_zero, place_from, place_of, plain_of, properties,
+    may_nest, name_fine, names_fine, names_part, need, need_all, no_words, numbers_of, open_in, or_zero, place_from, place_of, plain_of, properties, free_numbers, limits_in, numbers_within,
     properties_in, read, require_at, required, required_in, take_number, take_word, take_words, texts_of, types_in, types_or_all, words_in, words_of
 from Rattle.schema.specs.Tree use AreProper, GoodProperties, IsNamed, Proper
 from Rattle.schema.specs.Words use ascii, escapes, written
 from Rattle.schema.types use
-    json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view, json-Json as Json,
+    bounds-Limits as Limits, json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view, json-Json as Json,
     json-Json-list-view,
     number-Number as Number, read-Kept as Kept, read-Types as Types, read-Words as Words, tree-Property as Property,
     tree-Property-list-back, tree-Property-list-view-back, tree-Schema as Schema
@@ -170,14 +173,14 @@ one-more P [] x _ _ (suc _) it never = absurd (grind_qf only never)
 one-more P (y ∷ xs) x all last zero it is = all zero it is
 one-more P (y ∷ xs) x all last (suc i) it is = one-more P xs x (λ i. all (suc i)) last i it is
 
-keeps-word : (types : Types) (least : ℕ) (most : Option ℕ) (words : Words) (item : Json) (next : Words) → GoodWords words
-    → take_word types least most words item ≡ some next → GoodWords next
-keeps-word types least most words Json.Null next good is = subst GoodWords (same-some is) good
-keeps-word types least most words (Json.Bool true) next good is = subst GoodWords (same-some is) good
-keeps-word types least most words (Json.Bool false) next good is = subst GoodWords (same-some is) good
-keeps-word types least most words (Json.Arr _) next good never = absurd (grind_qf only never)
-keeps-word types least most words (Json.Obj _) next good never = absurd (grind_qf only never)
-keeps-word types least most words (Json.Str text) next (texts, numbers) is = go (is_utf8 text) (types.text && fits_length least most text) is
+keeps-word : (types : Types) (least : ℕ) (most : Option ℕ) (limits : Limits) (words : Words) (item : Json) (next : Words) → GoodWords words
+    → take_word types least most limits words item ≡ some next → GoodWords next
+keeps-word types least most limits words Json.Null next good is = subst GoodWords (same-some is) good
+keeps-word types least most limits words (Json.Bool true) next good is = subst GoodWords (same-some is) good
+keeps-word types least most limits words (Json.Bool false) next good is = subst GoodWords (same-some is) good
+keeps-word types least most limits words (Json.Arr _) next good never = absurd (grind_qf only never)
+keeps-word types least most limits words (Json.Obj _) next good never = absurd (grind_qf only never)
+keeps-word types least most limits words (Json.Str text) next (texts, numbers) is = go (is_utf8 text) (types.text && fits_length least most text) is
   where
     go : (a b : Bool) → cond a (some (cond b (record words { texts = words.texts ++ [ written text ]; }) words)) none ≡ some next → GoodWords next
     go false _ never = absurd (grind_qf only never)
@@ -185,60 +188,60 @@ keeps-word types least most words (Json.Str text) next (texts, numbers) is = go 
     go true true is =
         subst GoodWords (same-some is)
           (one-more (λ word. (text : List ℕ) × (word ≡ written text)) words.texts (written text) texts (text, refl), numbers)
-keeps-word types least most words (Json.Num text) next (texts, numbers) is = go (types.whole || types.number) is
+keeps-word types least most limits words (Json.Num text) next (texts, numbers) is = go (types.whole || types.number) is
   where
-    take : (number : Option Number) → read_number text ≡ number → take_number types words text number ≡ some next → GoodWords next
+    take : (number : Option Number) → read_number text ≡ number → take_number types limits words text number ≡ some next → GoodWords next
     take none _ never = absurd (grind_qf only never)
-    take (some number) known is = add (types.number || is_whole number) is
+    take (some number) known is = add ((types.number || is_whole number) && within limits number) is
       where
         add : (it : Bool) → some (cond it (record words { numbers = words.numbers ++ [ text ]; }) words) ≡ some next → GoodWords next
         add false is = subst GoodWords (same-some is) (texts, numbers)
         add true is =
             subst GoodWords (same-some is)
               (texts, one-more (λ word. (0 < length word) × (all_of_number word ≡ true)) words.numbers text numbers (read-is-number text number known))
-    go : (a : Bool) → cond a (take_number types words text (read_number text)) (some words) ≡ some next → GoodWords next
+    go : (a : Bool) → cond a (take_number types limits words text (read_number text)) (some words) ≡ some next → GoodWords next
     go false is = subst GoodWords (same-some is) (texts, numbers)
     go true is = take (read_number text) refl is
 
-keeps-words : (types : Types) (least : ℕ) (most : Option ℕ) (items : List Json) (words next : Words) → GoodWords words
-    → take_words types least most (some words) items ≡ some next → GoodWords next
-keeps-words types least most [] words next good is = subst GoodWords (same-some is) good
-keeps-words types least most (item ∷ rest) words next good is =
-    go (λ it good is. keeps-words types least most rest it next good is) (take_word types least most words item) refl is
+keeps-words : (types : Types) (least : ℕ) (most : Option ℕ) (limits : Limits) (items : List Json) (words next : Words) → GoodWords words
+    → take_words types least most limits (some words) items ≡ some next → GoodWords next
+keeps-words types least most limits [] words next good is = subst GoodWords (same-some is) good
+keeps-words types least most limits (item ∷ rest) words next good is =
+    go (λ it good is. keeps-words types least most limits rest it next good is) (take_word types least most limits words item) refl is
   where
-    go : ((it : Words) → GoodWords it → take_words types least most (some it) rest ≡ some next → GoodWords next) → (it : Option Words) → take_word types least most words item ≡ it → take_words types least most it rest ≡ some next → GoodWords next
+    go : ((it : Words) → GoodWords it → take_words types least most limits (some it) rest ≡ some next → GoodWords next) → (it : Option Words) → take_word types least most limits words item ≡ it → take_words types least most limits it rest ≡ some next → GoodWords next
     go _ none _ never = absurd (grind_qf only (no-words rest, never))
       where
-        no-words : (rest : List Json) → take_words types least most none rest ≡ none
+        no-words : (rest : List Json) → take_words types least most limits none rest ≡ none
         no-words [] = refl
         no-words (_ ∷ _) = refl
-    go later (some it) step is = later it (keeps-word types least most words item it good step) is
+    go later (some it) step is = later it (keeps-word types least most limits words item it good step) is
 
 abbrev MayGood : Option Words → Type 0
 MayGood none = Unit {0}
 MayGood (some words) = GoodWords words
 
-words-good : (types : Types) (least : ℕ) (most : Option ℕ) (value : Option Json) (words : Option Words)
-    → words_in types least most value ≡ some words → MayGood words
-words-good types least most none words is = subst MayGood (same-some is) tt
-words-good types least most (some Json.Null) _ never = absurd (grind_qf only never)
-words-good types least most (some (Json.Bool _)) _ never = absurd (grind_qf only never)
-words-good types least most (some (Json.Num _)) _ never = absurd (grind_qf only never)
-words-good types least most (some (Json.Str _)) _ never = absurd (grind_qf only never)
-words-good types least most (some (Json.Obj _)) _ never = absurd (grind_qf only never)
-words-good types least most (some (Json.Arr items)) words is = go (words_of types least most (json-Json-list-view items)) refl is
+words-good : (types : Types) (least : ℕ) (most : Option ℕ) (limits : Limits) (value : Option Json) (words : Option Words)
+    → words_in types least most limits value ≡ some words → MayGood words
+words-good types least most limits none words is = subst MayGood (same-some is) tt
+words-good types least most limits (some Json.Null) _ never = absurd (grind_qf only never)
+words-good types least most limits (some (Json.Bool _)) _ never = absurd (grind_qf only never)
+words-good types least most limits (some (Json.Num _)) _ never = absurd (grind_qf only never)
+words-good types least most limits (some (Json.Str _)) _ never = absurd (grind_qf only never)
+words-good types least most limits (some (Json.Obj _)) _ never = absurd (grind_qf only never)
+words-good types least most limits (some (Json.Arr items)) words is = go (words_of types least most limits (json-Json-list-view items)) refl is
   where
-    go : (it : Option Words) → words_of types least most (json-Json-list-view items) ≡ it → and_then it (λ words. some (some words)) ≡ some words
+    go : (it : Option Words) → words_of types least most limits (json-Json-list-view items) ≡ it → and_then it (λ words. some (some words)) ≡ some words
         → MayGood words
     go none _ never = absurd (grind_qf only never)
     go (some it) found is =
         subst MayGood (same-some is)
           (inside (is_empty (json-Json-list-view items) || ltb 4096 (length (json-Json-list-view items))) found)
       where
-        inside : (a : Bool) → cond a none (take_words types least most (some no_words) (json-Json-list-view items)) ≡ some it → GoodWords it
+        inside : (a : Bool) → cond a none (take_words types least most limits (some no_words) (json-Json-list-view items)) ≡ some it → GoodWords it
         inside true never = absurd (grind_qf only never)
         inside false is =
-            keeps-words types least most (json-Json-list-view items) no_words it
+            keeps-words types least most limits (json-Json-list-view items) no_words it
               ((λ _ _ never. absurd (grind_qf only never)), (λ _ _ never. absurd (grind_qf only never))) is
 
 written-long : (text : List ℕ) → ¬ (written text ≡ [])
@@ -262,17 +265,26 @@ most-fits : (least : ℕ) (most : Option ℕ) → at_most least most ≡ true �
 most-fits least none _ = tt
 most-fits least (some most) is = grind_qf only is
 
-plain-good : (types : Types) (least : ℕ) (most : Option ℕ) (words : Option Words) → MayGood words
-    → GoodTexts (plain_of types least most words).text × GoodNumbers (plain_of types least most words).number
-plain-good types least most (some words) (texts, numbers) = (good-texts words.texts texts, good-numbers words.numbers numbers)
-plain-good types least most none _ = (text (types.text && at_most least most) refl, number (types.whole || types.number))
+plain-good : (types : Types) (least : ℕ) (most : Option ℕ) (limits : Limits) (words : Option Words) → FineLimits limits → MayGood words
+    → GoodTexts (plain_of types least most limits words).text × GoodNumbers (plain_of types least most limits words).number
+plain-good types least most limits (some words) _ (texts, numbers) = (good-texts words.texts texts, good-numbers words.numbers numbers)
+plain-good types least most limits none fine _ = (text (types.text && at_most least most) refl, number (types.whole || types.number))
   where
     text : (is : Bool) → (types.text && at_most least most) ≡ is → GoodTexts (cond is (Texts.Any least most) Texts.Never)
     text false _ = tt
     text true is = most-fits least most (grind_qf only is)
-    number : (is : Bool) → GoodNumbers (cond is (Numbers.Any types.number) Numbers.Never)
+    number : (is : Bool) → GoodNumbers (cond is (free_numbers types.number limits) Numbers.Never)
     number false = tt
-    number true = tt
+    number true = limited (is_open limits)
+      where
+        limited : (is : Bool) → GoodNumbers (cond is (Numbers.Any types.number) (numbers_within types.number (range_of limits)))
+        limited true = tt
+        limited false = some-one (some_number types.number (range_of limits)) refl
+          where
+            some-one : (is : Bool) → some_number types.number (range_of limits) ≡ is
+                → GoodNumbers (cond is (Numbers.Within types.number (range_of limits)) Numbers.Never)
+            some-one false _ = tt
+            some-one true is = let (below, above) = range-good limits fine in (below, above, is)
 
 -- ## The names of an object
 
@@ -512,10 +524,11 @@ made-good room entries named names items good proper =
     then-good MayProper (count_in (find (ascii "maxItems") entries)) _ tt λ most _.
     then-good MayProper (count_in (find (ascii "minLength") entries)) _ tt λ shortest _.
     then-good MayProper (count_in (find (ascii "maxLength") entries)) _ tt λ longest _.
-    then-good MayProper (words_in types (or_zero shortest) longest (find (ascii "enum") entries)) _ tt λ words words-is.
+    then-good MayProper (limits_in entries) _ tt λ limits limits-is.
+    then-good MayProper (words_in types (or_zero shortest) longest limits (find (ascii "enum") entries)) _ tt λ words words-is.
     let (properties, all) = subst MayNamed kept-is (names-part-good room entries names more good) in
-    let (texts, numbers) = plain-good types (or_zero shortest) longest words
-        (words-good types (or_zero shortest) longest (find (ascii "enum") entries) words words-is) in
+    let (texts, numbers) = plain-good types (or_zero shortest) longest limits words (limits-fine entries limits limits-is)
+        (words-good types (or_zero shortest) longest limits (find (ascii "enum") entries) words words-is) in
     (texts, numbers, subst GoodProperties (sym (tree-Property-list-view-back kept.names)) properties,
       (λ is. most-fits (or_zero least) most (last (not (is_there words)) types.list (at_most (or_zero least) most) is)), all, proper)
   where

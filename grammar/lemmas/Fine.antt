@@ -2,18 +2,19 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.grammar.specs.Lemmas.Characters use FineChar
+from Rattle.grammar.specs.Lemmas.Ranges use FineSoFar
 from Rattle.grammar.specs.Lemmas.Related use Unknown
 from Rattle.grammar.specs.Lemmas.Naming use FineLike
 from Rattle.grammar.specs.Lemmas.Naming use any-name-means, name-means
 from Rattle.grammar.specs.Lemmas.Opening use list-means, value-means
 from Rattle.grammar.specs.Lemmas.Reading use
     after-means, colon-means, next-means, object-means
-from Rattle.grammar.specs.Lemmas.Scalars use also, number-means, number-of-means, text-means, text-of-means, word-means
+from Rattle.grammar.specs.Lemmas.Scalars use also, number-in-means, number-means, number-of-means, text-means, text-of-means, word-means
 from Rattle.grammar.specs.Lemmas.States use AnyNameRests, Goes, Held, Means, MeansOf, More, WithOthers
-from Rattle.grammar.specs use AtMost, GoodNames, GoodNodes, GoodNumbers, GoodObject, GoodTexts, any_left, from_of, has, look, names_from, step, step_at, word_length
+from Rattle.grammar.specs use AtMost, GoodNames, GoodNodes, GoodNumbers, GoodObject, GoodTexts, any_left, from_of, goes_in, has, look, names_from, step, step_at, word_length
 from Rattle.grammar.types use
     chars-Char as Char, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers, node-Object as Object,
-    node-Texts as Texts, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State,
+    node-Texts as Texts, range-Range as Range, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State,
     state-Used as Used, state-Word as Word
 from native.Bool use eqb, ltb
 from native.List use get_elem?, length, length-reverse, take
@@ -65,6 +66,9 @@ mod _ (nodes : List Node) where
   FinePlace deep (Place.NumberOf which like i) =
       (words : List (List ℕ)) × (word : List ℕ) × ((look nodes which).number ≡ Numbers.These words) × (get_elem? words like ≡ some word)
         × (i ≤ length word)
+  FinePlace deep (Place.NumberIn which it) =
+      (fractions : Bool) × (range : Range) × ((look nodes which).number ≡ Numbers.Within fractions range) × FineSoFar it
+        × (goes_in fractions range it ≡ true)
   FinePlace deep (Place.Object which) = (deep < 12) × FineObject which (11 - deep) (λ _. Unit {0})
   FinePlace deep (Place.Next which used) =
       (deep < 12) × FineObject which (11 - deep) (λ object. NameLeft object.others object.names used (11 - deep))
@@ -101,6 +105,10 @@ mod _ (nodes : List Node) (good : GoodNodes nodes) where
       also (rw (is) (λ it. it, λ it. it)) (also
         (number-of-means nodes good stack which words like i c rest is (λ i word there. (numbers.1 i word there).1) word there fits)
         (rw (is, there) (λ it. it, λ it. it)))
+  steps-at stack (Place.NumberIn which it) most c rest (fractions, range, is, fine, _) =
+      let (below, above, _) = subst GoodNumbers is ((good which).2) in
+      also (rw (is) (λ it. it, λ it. it))
+        (also (number-in-means nodes good stack which fractions range it c rest is (below, above) fine) (rw (is) (λ it. it, λ it. it)))
   steps-at stack (Place.Object which) most c rest (_, (object, is, _, _)) =
       also (rw (is) (λ it. it, λ it. it)) (object-means nodes good stack which object most c rest is)
   steps-at stack (Place.Next which used) most c rest (_, (object, is, _, _)) =

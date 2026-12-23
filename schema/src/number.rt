@@ -2,7 +2,7 @@
 
 ghost {
     from Rattle.schema.specs use
-        after_digits, all_zero, digits_of, is_whole, natural_of, open_fraction, open_power, power_of, read_number, size_of, zeros_at_end
+        FineNumber, after_digits, all_zero, digits_of, is_whole, natural_of, open_fraction, open_power, power_of, read_number, size_of, zeros_at_end
 };
 ghost { from Rattle.core.specs.Numbers.Decimal use value_after };
 
@@ -71,7 +71,7 @@ fn open_power(text: &[u8]) -> Option<(bool, &[u8])>
 }
 
 #[total]
-fn all_zero(digits: &[u8]) -> bool
+pub(crate) fn all_zero(digits: &[u8]) -> bool
     ensures { result ≡ all_zero digits.now }
 {
     for &digit in digits {
@@ -101,6 +101,7 @@ fn power_of(digits: &[u8]) -> Option<usize>
 #[total]
 pub fn read_number(text: &[u8]) -> Option<Number>
     ensures { result ≡ read_number text.now }
+    ensures fine { (it : _) → result ≡ Some it → FineNumber it }
 {
     let negative = !text.is_empty() && text[0] == b'-';
     let (front, rest) = split_digits(if negative { text.split_at(1).1 } else { text });

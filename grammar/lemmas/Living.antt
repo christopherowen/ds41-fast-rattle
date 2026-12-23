@@ -6,19 +6,20 @@ from Rattle.grammar.specs.Lemmas.Empty use has-with, keeps-has, with-has
 from Rattle.grammar.specs.Lemmas.Fine use Fine, FineObject, FineOuter, FinePlace, NameLeft, OneLeft
 from Rattle.grammar.specs.Lemmas.Naming use FineLike
 from Rattle.grammar.specs.Lemmas.Opening use some-word
+from Rattle.grammar.specs.Lemmas.Ranges use FineSoFar, GoodRange, goes-in-right
 from Rattle.grammar.specs.Lemmas.Search use found, nowhere
 from Rattle.grammar.specs.Lemmas.States use
-    After, AfterLetters, AnyLetters, AnyNameRests, At, NameRests, WithOthers, typed_like, AtStage, Held, Means, MeansOf, More, MoreValues, Rest, Rests, letters_of, takes_spaces
+    After, AfterLetters, AnyLetters, AnyNameRests, At, NameRests, WithOthers, typed_like, AtStage, Held, Means, MeansOf, More, MoreValues, Rest, Rests, RestsIn, letters_of, takes_spaces
 from Rattle.grammar.specs.Lemmas.Through use letters, mapped-of
 from Rattle.grammar.specs.Lemmas.Words use is-some
 from Rattle.grammar.specs use
     AfterNumber, AtMost, Begins, Byte, Character, Digits, Digits1, End, Gap, GoodList, GoodNames, GoodNodes, GoodNumbers, GoodObject,
     GoodOthers, GoodTexts, InList, InObject, Lang, Letters, ListOf, MayFraction, MayPower, Member, Members, Named, NumberOf, ObjectOf, OneOf, Pair,
     Plain, Power, Signed, TextOf, Value, Values, Whole, Written, all_there, any_left, below, first_of, from_of, has, has_number, has_text,
-    is_left, is_missing, is_plain, is_some, list_from, look, names_from, object_from, skip, unused, with
+    is_left, is_missing, is_plain, is_some, list_from, look, names_from, object_from, skip, unused, with, goes_in, no_number
 from Rattle.grammar.types use
     chars-Char as Char, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers,
-    node-Object as Object, node-Texts as Texts, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage,
+    node-Object as Object, node-Texts as Texts, range-Range as Range, range-SoFar as SoFar, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage,
     state-State as State, state-Used as Used, state-Word as Word
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
@@ -112,6 +113,13 @@ one-of-ends : (words : List (List ℕ)) (K : Lang) → 0 < length words → Ends
 one-of-ends [] K never _ = absurd (omega only never)
 one-of-ends (word ∷ words) K _ it = let (text, k) = begins-ends word K it in (text, (0, word, refl, k))
 
+-- What can get into its range can end.
+in-range-ends : (fractions : Bool) (range : Range) (it : SoFar) (K : Lang) → GoodRange range → FineSoFar it → goes_in fractions range it ≡ true → Ends K
+    → Ends (RestsIn fractions range it K)
+in-range-ends fractions range it K good fine near ends =
+    let (more, whole, on, number) = (goes-in-right fractions range good it fine).0 near in
+    let (text, k) = begins-ends more K ends in (text, (more, whole, on, number, k))
+
 mod _ (nodes : List Node) (good : GoodNodes nodes) where
   -- ## Plain values
 
@@ -130,6 +138,10 @@ mod _ (nodes : List Node) (good : GoodNodes nodes) where
       numbers : (it : Numbers) → true ≡ has_number it → GoodNumbers it → Ends K → Ends (NumberOf it (AfterNumber K))
       numbers Numbers.Never never _ _ = absurd (grind_qf only never)
       numbers (Numbers.Any fractions) _ _ it = stage-ends fractions Stage.Start (AfterNumber K) (number-ends K it)
+      numbers (Numbers.Within fractions range) _ (below, above, begun) it =
+          let (text, (more, whole, on, number, k)) =
+                in-range-ends fractions range no_number (AfterNumber K) (below, above) (refl, tt) begun (number-ends K it) in
+          (text, (more, (whole, on, number), k))
       numbers (Numbers.These words) _ fine it = one-of-ends words (AfterNumber K) (fine.0) (number-ends K it)
 
       go : (yes_too : Bool) → yes_too ≡ node.yes → (no_too : Bool) → no_too ≡ node.no → (null_too : Bool) → null_too ≡ node.null
@@ -538,6 +550,9 @@ mod _ (nodes : List Node) (good : GoodNodes nodes) where
       go (Place.Number fractions stage) _ = stage-ends fractions stage (AfterNumber K) (number-ends K it)
       go (Place.NumberOf which like i) (words, word, is, there, _) =
           rw (is, there) (word-left words like i word (AfterNumber K) there (number-ends K it))
+      go (Place.NumberIn which so_far) (fractions, range, is, fine, near) =
+          let (below, above, _) = subst GoodNumbers is ((good which).2) in
+          rw (is) (in-range-ends fractions range so_far (AfterNumber K) (below, above) fine near (number-ends K it))
       go (Place.Object which) (small, (object, is, fits, _)) =
           rw (is) (after-gap _ (object-start-ends (11 - length outer) (value-ends (11 - length outer) omega) object
             (object-good which object is) fits K it))

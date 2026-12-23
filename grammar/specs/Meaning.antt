@@ -5,8 +5,9 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.grammar.specs.Names use has, with
+from Rattle.grammar.specs.Ranges use InRange, is_digit
 from Rattle.grammar.specs.Search use all_there, look, same_bytes
-from Rattle.grammar.specs.Step use below, is_digit, is_e, unused
+from Rattle.grammar.specs.Step use below, is_e, unused
 from Rattle.grammar.specs.Texts use Begins, Byte, Character, End, Gap, Lang, Never, is_space
 from Rattle.grammar.types use
     node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers,
@@ -89,6 +90,7 @@ AfterNumber K (c ∷ rest) = K (c ∷ rest) ⊎ ((is_space c ≡ true) × (rest 
 abbrev pub NumberOf : Numbers → Lang → Lang
 NumberOf Numbers.Never _ _ = ⊥
 NumberOf (Numbers.Any fractions) K text = Signed fractions K text
+NumberOf (Numbers.Within fractions range) K text = (word : List ℕ) × InRange fractions range word × Begins word K text
 NumberOf (Numbers.These words) K text = OneOf words K text
 
 -- ## Objects and lists

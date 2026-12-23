@@ -6,7 +6,7 @@ from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌
 from Rattle.core.specs.Numbers.Decimal use value_after
 from Rattle.schema.types use json-Entry as Entry, json-Entry-list-back, json-Json as Json, read-Kept as Kept, read-Types as Types, read-Words as Words, tree-Property as Property, tree-Property-list-back, tree-Schema as Schema
 from Rattle.grammar.types use node-Node as Node
-from Rattle.grammar.specs use names_from
+from Rattle.grammar.specs use names_from, reps
 from RattleOwnership.References use MutValue, RefValue
 from native.List use drop, length, take
 from std.Bool use false
@@ -113,8 +113,8 @@ read-names_part = record {
 
 abbrev pub read-words_in {𝓁} : given.read-words_in-given {𝓁, _}
 read-words_in = record {
-  loop-item = λ now. specs.take_words now.types now.least now.most (some now.words) now.item-iterator
-      ≡ specs.take_words now.types now.least now.most (some specs.no_words) now.items.now;
+  loop-item = λ now. specs.take_words now.types now.least now.most now.limits.now (some now.words) now.item-iterator
+      ≡ specs.take_words now.types now.least now.most now.limits.now (some specs.no_words) now.items.now;
 }
 
 abbrev pub read-read-size : (schema : RefValue Json) (room : ℕ) → ℕ
@@ -164,3 +164,31 @@ format-only = record { loop-entry = λ now. specs.only now.with_schema now.entry
 
 abbrev pub format-fields_fine {𝓁} : given.format-fields_fine-given {𝓁, _}
 format-fields_fine = record { loop-entry = λ now. specs.fields_fine now.inline now.entry-iterator ≡ specs.fields_fine now.inline now.entries.now; }
+
+-- ## Bounds
+
+abbrev pub bounds-strip {𝓁} : given.bounds-strip-given {𝓁, _}
+bounds-strip = record {
+  loop-at = λ now. (now.at ≤ length now.digits.now) × (specs.strip now.digits.now ≡ specs.strip (drop now.at now.digits.now));
+  loop-at-measure = λ now. length now.digits - now.at;
+}
+
+abbrev pub bounds-less_digits {𝓁} : given.bounds-less_digits-given {𝓁, _}
+bounds-less_digits = record {
+  loop-at = λ now.
+      (now.at ≤ length now.one.now) × (now.at ≤ length now.other.now)
+      × (specs.less_digits now.one.now now.other.now ≡ specs.less_digits (drop now.at now.one.now) (drop now.at now.other.now));
+  loop-at-measure = λ now. length now.one - now.at;
+}
+
+abbrev pub bounds-add_zeros {𝓁} : given.bounds-add_zeros-given {𝓁, _}
+bounds-add_zeros = record {
+  loop-left = λ now. now.all-initial ++ reps now.count 48 ≡ now.all ++ reps now.left 48;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub bounds-nines {𝓁} : given.bounds-nines-given {𝓁, _}
+bounds-nines = record {
+  loop-left = λ now. reps 95 57 ≡ now.edge ++ reps now.left 57;
+  loop-left-measure = λ now. now.left;
+}

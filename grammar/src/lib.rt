@@ -9,5 +9,6 @@
 pub mod chars;
 pub mod find;
 pub mod node;
+pub mod range;
 pub mod state;
 mod step;

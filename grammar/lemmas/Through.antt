@@ -246,6 +246,8 @@ after-number K (c ∷ rest) (inr (space, last, it)) = ([], it, λ L l. inr (spac
 number-of : (numbers : Numbers) → Through (NumberOf numbers)
 number-of Numbers.Never K text never = absurd never
 number-of (Numbers.Any fractions) K text it = signed fractions K text it
+number-of (Numbers.Within fractions range) K text (word, is, it) =
+    let (rest, k, f) = begins word K text it in (rest, k, λ L l. (word, is, f L l))
 number-of (Numbers.These words) K text it = one-of words K text it
 
 -- ## Objects and lists

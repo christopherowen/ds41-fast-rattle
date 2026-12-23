@@ -1,0 +1,189 @@
+-- Numbers in a range.
+--
+-- `InRange` is the definition. The rest of this file is how `src/range.rt` finds out if a number can still get there.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.grammar.types use range-Range as Range, range-SoFar as SoFar, range-Span as Span
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub is_none_of : List ℕ → Bool
+is_none_of [] = true
+is_none_of (_ ∷ _) = false
+
+-- A zero has no more digits before the dot.
+abbrev pub zero_alone : List ℕ → Bool
+zero_alone [] = false
+zero_alone (c ∷ rest) = eqb c 48 && is_none_of rest
+
+abbrev pub is_digit : ℕ → Bool
+is_digit c = leb 48 c && leb c 57
+
+-- ## What a text says
+
+-- One more byte: a minus at the front, a digit, or a dot after a digit.
+abbrev pub longer : (fractions : Bool) → SoFar → ℕ → Option SoFar
+longer _ (record { minus = minus; front = front; part = some part }) c =
+    cond (is_digit c) (some (record { minus = minus; front = front; part = some (part ++ [ c ]); })) none
+longer fractions (record { minus = minus; front = front; part = none }) c =
+    cond (eqb c 45) (cond (minus || not (is_none_of front)) none (some (record { minus = true; front = front; part = none; })))
+      (cond (eqb c 46) (cond (fractions && not (is_none_of front)) (some (record { minus = minus; front = front; part = some []; })) none)
+        (cond (is_digit c && not (zero_alone front)) (some (record { minus = minus; front = front ++ [ c ]; part = none; })) none))
+
+abbrev pub read_on : (fractions : Bool) → Option SoFar → List ℕ → Option SoFar
+read_on _ it [] = it
+read_on _ none (_ ∷ _) = none
+read_on fractions (some it) (c ∷ rest) = read_on fractions (longer fractions it c) rest
+
+abbrev pub part_of : SoFar → List ℕ
+part_of it = elim it.part [ none ↦ [] | some part ↦ part ]
+
+abbrev pub digits_in : SoFar → List ℕ
+digits_in it = it.front ++ part_of it
+
+-- There are digits before the dot, and after it if there is one.
+abbrev pub is_number : SoFar → Bool
+is_number it = not (is_none_of it.front) && elim it.part [ none ↦ true | some part ↦ not (is_none_of part) ]
+
+abbrev pub used_bytes : SoFar → ℕ
+used_bytes it = cond it.minus 1 0 + length it.front + elim it.part [ none ↦ 0 | some part ↦ 1 + length part ]
+
+-- ## The definition
+
+-- How large the number is, 10 ^ 47 times.
+abbrev pub size_of : SoFar → ℕ
+size_of it = value_after 0 (digits_in it) * 10 ^ (47 - length (part_of it))
+
+abbrev pub IsIn : Span → ℕ → Type 0
+IsIn span size = value_after 0 span.from ≤ size × size < value_after 0 span.to
+
+abbrev pub span_for : Range → (minus : Bool) → Span
+span_for range minus = cond minus range.below range.above
+
+abbrev pub RightNumber : Range → SoFar → Type 0
+RightNumber range it = (is_number it ≡ true) × (used_bytes it ≤ 48) × IsIn (span_for range it.minus) (size_of it)
+
+abbrev pub no_number : SoFar
+no_number = record { minus = false; front = []; part = none; }
+
+-- A number without a power, which has at most 48 bytes, and lies in the range.
+abbrev pub InRange : (fractions : Bool) → Range → List ℕ → Type 0
+InRange fractions range word = (it : SoFar) × (read_on fractions (some no_number) word ≡ some it) × RightNumber range it
+
+-- The edges have 48 digits before the dot and 47 after it.
+abbrev pub digits_only : List ℕ → Bool
+digits_only [] = true
+digits_only (c ∷ rest) = is_digit c && digits_only rest
+
+-- So many times the same byte.
+abbrev pub reps : ℕ → ℕ → List ℕ
+reps zero _ = []
+reps (suc n) c = c ∷ reps n c
+
+abbrev pub GoodEdge : List ℕ → Type 0
+GoodEdge edge = (length edge ≡ 95) × (digits_only edge ≡ true)
+
+abbrev pub GoodSpan : Span → Type 0
+GoodSpan span = GoodEdge span.from × GoodEdge span.to
+
+-- ## Texts with digits that may be any
+
+abbrev pub or_any : Option ℕ → Option ℕ → Option ℕ
+or_any none other = other
+or_any (some c) _ = some c
+
+abbrev pub cell : (zeros : ℕ) → List ℕ → (free at : ℕ) → Option ℕ
+cell zeros digits free at =
+    cond (ltb at zeros) (some 48) (or_any (get_elem? digits (at - zeros)) (cond (ltb (at - zeros - length digits) free) none (some 48)))
+
+-- So many of them, from the place `at` on.
+abbrev pub cells : (zeros : ℕ) → List ℕ → (free at count : ℕ) → List (Option ℕ)
+cells _ _ _ _ zero = []
+cells zeros digits free at (suc count) = cell zeros digits free at ∷ cells zeros digits free (suc at) count
+
+abbrev pub or_else : Option ℕ → ℕ → ℕ
+or_else none other = other
+or_else (some c) _ = c
+
+abbrev pub rises : List (Option ℕ) → List ℕ → Bool
+rises [] _ = true
+rises (_ ∷ _) [] = false
+rises (it ∷ cells) (c ∷ edge) = cond (eqb (or_else it 57) c) (rises cells edge) (ltb c (or_else it 57))
+
+abbrev pub falls : List (Option ℕ) → List ℕ → Bool
+falls [] _ = false
+falls (_ ∷ _) [] = false
+falls (it ∷ cells) (c ∷ edge) = cond (eqb (or_else it 48) c) (falls cells edge) (ltb (or_else it 48) c)
+
+abbrev pub hits : List (Option ℕ) → (from to : List ℕ) → Bool
+hits [] _ _ = false
+hits (_ ∷ _) [] _ = false
+hits (_ ∷ _) (_ ∷ _) [] = false
+hits (some c ∷ cells) (a ∷ from) (b ∷ to) =
+    cond (ltb c a || ltb b c) false
+      (cond (eqb a b) (hits cells from to) (cond (eqb c a) (rises cells from) (cond (eqb c b) (falls cells to) true)))
+hits (none ∷ cells) (a ∷ from) (b ∷ to) =
+    cond (ltb b a) false (cond (eqb a b) (hits cells from to) (ltb 1 (b - a) || (rises cells from || falls cells to)))
+
+abbrev pub in_span : Span → (zeros : ℕ) → List ℕ → (free : ℕ) → Bool
+in_span span zeros digits free = hits (cells zeros digits free 0 95) span.from span.to
+
+-- ## What may still come
+
+abbrev pub room_of : SoFar → Option ℕ
+room_of it = cond (leb (used_bytes it) 48) (some (48 - used_bytes it)) none
+
+abbrev pub room_after : Bool → ℕ → ℕ
+room_after fractions left = cond (fractions && ltb 1 left) (left - 1) 0
+
+-- `more` digits before the dot, then one more, and so on, `tries` times.
+abbrev pub some_length : Bool → Span → List ℕ → (tries more left : ℕ) → Bool
+some_length _ _ _ zero _ _ = false
+some_length fractions span digits (suc tries) more left =
+    in_span span (48 - (length digits + more)) digits (more + room_after fractions left)
+      || some_length fractions span digits tries (suc more) (left - 1)
+
+abbrev pub reaches_with : Bool → Span → SoFar → Option ℕ → Bool
+reaches_with _ _ _ none = false
+reaches_with fractions span (record { minus = minus; front = front; part = none }) (some left) =
+    cond (zero_alone front) (in_span span 47 front (room_after fractions left)) (some_length fractions span front (left + 1) 0 left)
+reaches_with fractions span (record { minus = minus; front = front; part = some part }) (some left) =
+    not (is_none_of part && eqb left 0) && in_span span (48 - length front) (front ++ part) left
+
+abbrev pub reaches : Bool → Span → SoFar → Bool
+reaches fractions span it = reaches_with fractions span it (room_of it)
+
+abbrev pub some_digit : Bool → Span → (minus : Bool) → (tries digit : ℕ) → Bool
+some_digit _ _ _ zero _ = false
+some_digit fractions span minus (suc tries) digit =
+    reaches fractions span (record { minus = minus; front = [ digit ]; part = none; }) || some_digit fractions span minus tries (suc digit)
+
+abbrev pub goes_in : Bool → Range → SoFar → Bool
+goes_in fractions range it =
+    cond (is_none_of it.front)
+      (some_digit fractions (span_for range it.minus) it.minus 10 48
+        || (not it.minus && some_digit fractions (span_for range true) true 10 48))
+      (reaches fractions (span_for range it.minus) it)
+
+abbrev pub some_number : Bool → Range → Bool
+some_number fractions range = goes_in fractions range no_number
+
+abbrev pub if_goes_in : Bool → Range → Option SoFar → Option SoFar
+if_goes_in _ _ none = none
+if_goes_in fractions range (some it) = cond (goes_in fractions range it) (some it) none
+
+abbrev pub step_range : Bool → Range → SoFar → ℕ → Option SoFar
+step_range fractions range it c = if_goes_in fractions range (longer fractions it c)
+
+abbrev pub is_in_span : Span → SoFar → Bool
+is_in_span span it =
+    is_number it && (leb (used_bytes it) 48 && in_span span (48 - length it.front) (digits_in it) 0)
+
+abbrev pub is_in : Range → SoFar → Bool
+is_in range it = is_in_span (span_for range it.minus) it

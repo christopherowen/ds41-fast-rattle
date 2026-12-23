@@ -8,6 +8,7 @@ from std.List use append-nil, append_assoc
 
 pub mod Drops
 pub mod Figures
+pub mod Bounding
 pub mod Reads
 pub mod Adding
 pub mod Compiling

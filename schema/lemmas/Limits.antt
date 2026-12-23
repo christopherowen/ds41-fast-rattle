@@ -1,0 +1,111 @@
+-- The digits of a number that was read are digits.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.grammar.specs use digits_only, is_digit
+from Rattle.grammar.specs.Lemmas.Digits use only-both
+from Rattle.schema.specs.Bounds use FineLimit, FineLimits, FineNumber
+from Rattle.schema.specs.Numbers use
+    after_digits, all_zero, digits_of, is_empty, is_front, later, number_with, open_fraction, open_power, power_of, read_number, read_part, read_power,
+    read_size, starts_with
+from Rattle.schema.specs.Read use and_then, find, limit_in, limits_in, limit_of
+from Rattle.schema.specs.Words use ascii
+from Rattle.schema.types use bounds-Limits as Limits, json-Entry as Entry, json-Json as Json, number-Number as Number
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub digits-only : (text : List ℕ) → digits_only (digits_of text) ≡ true
+digits-only [] = refl
+digits-only (c ∷ rest) = go (digits-only rest) (is_digit c) refl
+  where
+    go : digits_only (digits_of rest) ≡ true → (is : Bool) → is_digit c ≡ is → digits_only (cond is (c ∷ digits_of rest) []) ≡ true
+    go _ false _ = refl
+    go more true is = grind_qf only (is, more)
+
+abbrev MayFine : Option Number → Type 0
+MayFine none = Unit {0}
+MayFine (some number) = FineNumber number
+
+with-fine : (negative : Bool) (front part : List ℕ) (is_below : Bool) → digits_only (front ++ part) ≡ true → (power : Option ℕ)
+    → MayFine (number_with negative front part is_below power)
+with-fine negative front part is_below fine none = tt
+with-fine negative front part is_below fine (some _) = fine
+
+part-fine : (negative : Bool) (front : List ℕ) → digits_only front ≡ true → (it : Option (List ℕ × List ℕ))
+    → ((part rest : List ℕ) → it ≡ some (part, rest) → digits_only part ≡ true) → MayFine (read_part negative front it)
+part-fine negative front fine none _ = tt
+part-fine negative front fine (some (part, rest)) only = go (open_power rest)
+  where
+    go : (power : Option (Bool × List ℕ)) → MayFine (read_power negative front part power)
+    go none = tt
+    go (some (is_below, digits)) =
+        with-fine negative front part is_below (only-both front part fine (only part rest refl)) (cond (all_zero (front ++ part)) (some 0) (power_of digits))
+
+size-fine : (negative : Bool) (text : List ℕ) → MayFine (read_size negative text)
+size-fine negative text = go (is_front (digits_of text))
+  where
+    after : List ℕ
+    after = after_digits text
+    only : (part rest : List ℕ) → open_fraction after ≡ some (part, rest) → digits_only part ≡ true
+    only part rest = go (starts_with 46 after) (is_empty (digits_of (later after)))
+      where
+        go : (dot nothing : Bool)
+            → cond {A = Option (List ℕ × List ℕ)} dot (cond nothing none (some (digits_of (later after), after_digits (later after)))) (some ([], after)) ≡ some (part, rest)
+            → digits_only part ≡ true
+        go false _ is = let same : [] ≡ part = grind_qf only is in ap digits_only (sym same)
+        go true true never = absurd (grind_qf only never)
+        go true false is =
+            let same : digits_of (later after) ≡ part = grind_qf only is in ap digits_only (sym same) ∙ digits-only (later after)
+    go : (is : Bool) → MayFine (cond is (read_part negative (digits_of text) (open_fraction after)) none)
+    go false = tt
+    go true = part-fine negative (digits_of text) (digits-only text) (open_fraction after) only
+
+pub read-fine : (text : List ℕ) (number : Number) → read_number text ≡ some number → FineNumber number
+read-fine text number is = subst MayFine is (go (starts_with 45 text))
+  where
+    go : (minus : Bool) → MayFine (cond minus (read_size true (later text)) (read_size false text))
+    go true = size-fine true (later text)
+    go false = size-fine false text
+
+pub limit-fine : (value : Option Json) (limit : Option Number) → limit_in value ≡ some limit → FineLimit limit
+limit-fine none limit is = subst FineLimit (inside is) tt
+  where
+    inside : some none ≡ some limit → none ≡ limit
+    inside it = grind_qf only it
+limit-fine (some (Json.Num text)) limit is = go (read_number text) refl is
+  where
+    go : (it : Option Number) → read_number text ≡ it → limit_of it ≡ some limit → FineLimit limit
+    go none _ never = absurd (grind_qf only never)
+    go (some number) known is = let same : some number ≡ limit = grind_qf only is in subst FineLimit same (read-fine text number known)
+limit-fine (some Json.Null) limit never = absurd (grind_qf only never)
+limit-fine (some (Json.Bool _)) limit never = absurd (grind_qf only never)
+limit-fine (some (Json.Str _)) limit never = absurd (grind_qf only never)
+limit-fine (some (Json.Arr _)) limit never = absurd (grind_qf only never)
+limit-fine (some (Json.Obj _)) limit never = absurd (grind_qf only never)
+
+abbrev Fine : Option (Option Number) → Type 0
+Fine it = (limit : Option Number) → it ≡ some limit → FineLimit limit
+
+abbrev made-of : (minimum over maximum under : Option Number) → Limits
+made-of a b c d = record { minimum = a; over = b; maximum = c; under = d; }
+
+pub limits-fine : (entries : List Entry) (limits : Limits) → limits_in entries ≡ some limits → FineLimits limits
+limits-fine entries limits is =
+    first (limit_in (find (ascii "minimum") entries)) (limit-fine (find (ascii "minimum") entries))
+      (limit_in (find (ascii "exclusiveMinimum") entries)) (limit-fine (find (ascii "exclusiveMinimum") entries))
+      (limit_in (find (ascii "maximum") entries)) (limit-fine (find (ascii "maximum") entries))
+      (limit_in (find (ascii "exclusiveMaximum") entries)) (limit-fine (find (ascii "exclusiveMaximum") entries)) is
+  where
+    first : (a : Option (Option Number)) → Fine a → (b : Option (Option Number)) → Fine b → (c : Option (Option Number)) → Fine c
+        → (d : Option (Option Number)) → Fine d
+        → (and_then a λ minimum. and_then b λ over. and_then c λ maximum. and_then d λ under.
+            some (made-of minimum over maximum under)) ≡ some limits
+        → FineLimits limits
+    first none _ _ _ _ _ _ _ never = absurd (grind_qf only never)
+    first (some _) _ none _ _ _ _ _ never = absurd (grind_qf only never)
+    first (some _) _ (some _) _ none _ _ _ never = absurd (grind_qf only never)
+    first (some _) _ (some _) _ (some _) _ none _ never = absurd (grind_qf only never)
+    first (some a) fine-a (some b) fine-b (some c) fine-c (some d) fine-d is =
+        let same : made-of a b c d ≡ limits = grind_qf only is in
+        subst FineLimits same (fine-a a refl, fine-b b refl, fine-c c refl, fine-d d refl)
