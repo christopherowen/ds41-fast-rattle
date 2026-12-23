@@ -105,18 +105,18 @@ is_rank offer rank = eqb (get_or offer 0 0) rank
 abbrev pub same_sizes : (offer first : List ℕ) → Bool
 same_sizes offer first = starts_with (drop 1 offer) (take 10 (drop 1 first))
 
-abbrev pub misfits_of : (zero one two three : List ℕ) → List Trouble
-misfits_of zero one two three =
-    unless (is_rank zero 0) 0 What.Rank
+abbrev pub misfits_of : (none one two three : List ℕ) → List Trouble
+misfits_of none one two three =
+    unless (is_rank none 0) 0 What.Rank
       ++ (unless (is_rank one 1) 1 What.Rank
       ++ (unless (is_rank two 2) 2 What.Rank
       ++ (unless (is_rank three 3) 3 What.Rank
-      ++ (unless (same_sizes one zero) 1 What.Sizes
-      ++ (unless (same_sizes two zero) 2 What.Sizes
-      ++ (unless (same_sizes three zero) 3 What.Sizes
-      ++ (unless (not (meets one zero)) 1 What.Address
-      ++ (unless (not (meets two zero || meets two one)) 2 What.Address
-      ++ unless (not ((meets three zero || meets three one) || meets three two)) 3 What.Address))))))))
+      ++ (unless (same_sizes one none) 1 What.Sizes
+      ++ (unless (same_sizes two none) 2 What.Sizes
+      ++ (unless (same_sizes three none) 3 What.Sizes
+      ++ (unless (not (meets one none)) 1 What.Address
+      ++ (unless (not (meets two none || meets two one)) 2 What.Address
+      ++ unless (not ((meets three none || meets three one) || meets three two)) 3 What.Address))))))))
 
 abbrev pub misfits : (all : List ℕ) → List Trouble
 misfits all = misfits_of (part all 105 0) (part all 105 1) (part all 105 2) (part all 105 3)
