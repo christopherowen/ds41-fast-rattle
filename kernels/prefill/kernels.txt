@@ -78,16 +78,16 @@ include/ds41_prefill_superbatch.cuh rt_cyclic4_pack_rows_kernel never (a templat
 include/ds41_prefill_superbatch.cuh rt_cyclic4_unpack_rows_kernel never (a template that nothing instantiates)
 include/ds41_prefill_superbatch.cuh sb_swizzle_sfa_kernel todo 33 lines
 include/ds41_prefill_superbatch.cuh sb_swizzle_sfb_blk32_kernel todo 34 lines
-include/ds41_prefill_tma.cuh rt_tma_256t_dense_kernel never 311 lines
+include/ds41_prefill_tma.cuh rt_tma_256t_dense_kernel todo 311 lines
 include/ds41_prefill_tma.cuh rt_tma_256t_shared_w1w3_128x128_k128_s2_kernel todo 145 lines
 include/ds41_prefill_tma.cuh rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel todo 151 lines
 include/ds41_prefill_tma.cuh rt_tma_256t_wob_128x128_k64_s2_zerows_kernel todo 172 lines
-include/ds41_prefill_tma.cuh rt_tma_256t_wq_a_wkv_kernel never 174 lines
+include/ds41_prefill_tma.cuh rt_tma_256t_wq_a_wkv_kernel todo 174 lines
 include/ds41_prefill_tma.cuh rt_tma_ws_wob_128x128_k128_s3_6mb_kernel todo 213 lines
 include/ds41_prefill_w1w3_pipe.cuh rt_prefill_moe_w1w3_pipe_kernel todo 368 lines
 include/ds41_prefill_w1w3_tiled.cuh rt_p24d_build_work_96_kernel ported routes::list_tiles_of_96
 include/ds41_prefill_w1w3_tiled.cuh rt_prefill_moe_w1w3_p24d_384t_kernel todo 0 lines
-include/ds41_prefill_w1w3_tiled.cuh rt_prefill_moe_w1w3_p24d_ws_kernel never 0 lines
+include/ds41_prefill_w1w3_tiled.cuh rt_prefill_moe_w1w3_p24d_ws_kernel todo
 include/ds41_prefill_w1w3_warp_tma.cuh rt_moe_build_tiles_range_kernel never (nothing launches it)
 include/ds41_prefill_w1w3_warp_tma.cuh rt_moe_pack_csr_hist_ab4_packed_kernel ported routes::count_four
 include/ds41_prefill_w1w3_warp_tma.cuh rt_moe_pack_csr_hist_ab_kernel ported routes::count_two
