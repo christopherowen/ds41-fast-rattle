@@ -7,7 +7,9 @@
 use crate::check;
 use crate::error::{During, Error, Result};
 use crate::orders::{Answer, Order};
+use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
+use std::os::fd::FromRawFd;
 
 /// More than any order has. The largest is a pass of 16384 rows, with all pages of 64 slots.
 const MOST_WORDS: u32 = 1 << 24;
@@ -38,6 +40,19 @@ pub fn write(to: &mut impl Write, kind: u32, words: &[u32]) -> Result<()> {
     let count = count.ok_or_else(|| Error::new(format!("a message of {} words", words.len())))?;
     let bytes: Vec<u8> = [kind, count].iter().chain(words).flat_map(|word| word.to_le_bytes()).collect();
     to.write_all(&bytes).and_then(|()| to.flush()).during("write to the pipe")
+}
+
+/// The pipe for answers, which is the standard output. Whatever a library prints there goes to the errors from now on.
+pub fn answers() -> Result<File> {
+    // SAFETY: these only copy descriptors, and `answers` belongs to nobody else.
+    let answers = unsafe {
+        let answers = libc::fcntl(libc::STDOUT_FILENO, libc::F_DUPFD_CLOEXEC, 3);
+        if answers < 0 || libc::dup2(libc::STDERR_FILENO, libc::STDOUT_FILENO) < 0 {
+            return Err(std::io::Error::last_os_error()).during("take the pipe for answers");
+        }
+        File::from_raw_fd(answers)
+    };
+    Ok(answers)
 }
 
 /// Whoever carries out orders.

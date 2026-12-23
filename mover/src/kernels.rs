@@ -12,13 +12,20 @@
 //! prepared, and the lengths of the buffers at each launch. A kernel without one can't be launched without `unsafe`,
 //! and the mover has none for that.
 
-use crate::device::Device;
+use crate::device::{Device, Stream};
 use crate::error::{During, Result};
 use cuda_core::{LaunchConfig1D, LaunchConfig2D, LaunchConfig3D, LaunchContractError};
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+
+/// What each launch needs.
+#[derive(Clone, Copy)]
+pub struct On<'a> {
+    pub kernels: &'a Kernels,
+    pub stream: &'a Stream,
+}
 
 /// Blocks, threads in a block, and bytes of shared memory that the launch asks for.
 type Shape = [u32; 7];

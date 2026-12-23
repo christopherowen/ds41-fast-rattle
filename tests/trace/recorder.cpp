@@ -47,6 +47,8 @@ State& state() {
             s->fail_call = text.substr(0, colon);
             s->fail_at = colon == std::string::npos ? 1 : std::atol(text.c_str() + colon + 1);
         }
+        if (const char* out = std::getenv("TRACE_OUT"); out && *out)
+            std::atexit([] { trace_write(std::getenv("TRACE_OUT")); });
         return s;
     }();
     return *it;

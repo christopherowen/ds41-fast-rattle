@@ -4,14 +4,17 @@
 pub mod device;
 pub mod error;
 pub mod kernels;
+pub mod layers;
 pub mod memory;
 pub mod model;
+pub mod mover;
 pub mod order;
 pub mod orders;
 pub mod pack;
 pub mod pages;
 pub mod pipe;
 mod sha256;
+pub mod slots;
 pub mod weights;
 pub mod words;
 pub mod work;

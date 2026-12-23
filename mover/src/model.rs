@@ -13,6 +13,12 @@ pub const HEADS: usize = 64;
 pub const HEAD_WIDTH: usize = 512;
 pub const EXPERTS: usize = 384;
 pub const DRAFT_EXPERTS: usize = 128;
+/// How many of its last tokens a slot keeps at full length. `kSwaWindow`.
+pub const WINDOW: usize = 128;
+/// The entries of a page. `kKvPageTokens`.
+pub const PAGE: usize = 64;
+/// The layers whose states the drafter reads.
+pub const TAPS: usize = 3;
 /// The inner width of an expert that each rank has.
 pub const INNER: usize = 2304 / RANKS;
 /// Fp8 weights have a scale for each 32 x 32 of them, and fp4 weights one for each 32 of a row.

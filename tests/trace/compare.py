@@ -1,10 +1,11 @@
 """Compares what the mover asked of CUDA with what ds41-fast asked for the same work:
-compare.py CPP_TRACE RUST_TRACE [--only REGEX] [--show N]
+compare.py CPP_TRACE RUST_TRACE [--phase REGEX] [--only REGEX] [--until REGEX] [--show N]
 
-The phases that both have are compared line by line, in the order in which the host asked. What differs on purpose is in
-`same/*.py`, each with a reason: how a launch looks here, and lines that only one of the two has. Everything else is a
-difference, and the program fails. With `--only`, the lines of ds41-fast that don't match are left out, for a phase of
-which only a part is ported.
+The phases that both have are compared line by line, in the order in which the host asked. What differs on purpose is
+in `same/*.py`, each with a reason: how a launch looks here, and lines that only one of the two has. Everything else is
+a difference, and the program fails. For a phase of which only a part is ported, `--only` leaves out the lines of
+ds41-fast that don't match, and `--until` those from the first match on. In a phase whose order doesn't matter, only the
+buffers, streams and events that the mover has are compared, and the others are counted.
 
 A buffer without a name in the trace of ds41-fast (`device12`) is the one that stands in its place here, as long as it
 is the same one each time.
@@ -27,8 +28,11 @@ class Launch:
 
 class Rules:
     """What `same/*.py` are given as `same`."""
+    # A slice without elements. Its address means nothing.
+    nothing = ('~', 0)
+
     def __init__(self):
-        self.launches, self.lines, self.renamed = {}, [], {}
+        self.launches, self.lines, self.renamed, self.hosts, self.mixed = {}, [], {}, [], {}
 
     def launch(self, name):
         """Marks a function that takes a `Launch` and returns the name and the arguments of the launch here. A slice is
@@ -43,6 +47,14 @@ class Rules:
         """Lines that only `cpp` or only `rust` has."""
         assert side in ('cpp', 'rust') and reason
         self.lines.append((side, re.compile(pattern), reason))
+
+    def host(self, pattern, reason):
+        """Pinned memory here, where ds41-fast copies from memory that isn't pinned."""
+        self.hosts.append((re.compile(pattern), reason))
+
+    def in_any_order(self, phase, reason):
+        """A phase in which only the lines matter, and not their order."""
+        self.mixed[phase] = reason
 
     def name(self, cpp, rust):
         """A buffer, stream or event that has another name here."""
@@ -92,7 +104,7 @@ def ported(crates):
 
 def main():
     words = sys.argv[1:]
-    options = {'--only': None, '--show': '20'}
+    options = {'--only': None, '--until': None, '--phase': None, '--show': '20'}
     for option in options:
         if option in words:
             at = words.index(option)
@@ -112,6 +124,18 @@ def main():
         for which, pattern, reason in rules.lines:
             if which == side and pattern.search(line): used[side, reason] += 1; return False
         return True
+
+    def name(line):
+        """The buffer, stream or event that a line is about."""
+        words = line.split()
+        return words[2] if words[0] in ('allocate', 'copy', 'copy-async', 'make') and words[1] != 'stream' else words[1]
+
+    def hosted(line):
+        if not line.startswith('copy'): return line
+        for pattern, reason in rules.hosts:
+            line, count = pattern.subn('host', line)
+            if count: used['rust', reason] += 1
+        return line
 
     def renamed(line):
         return re.sub(r"[A-Za-z_][\w.\[\]]*", lambda m: rules.renamed.get(m[0], m[0]), line)
@@ -142,11 +166,12 @@ def main():
             buffers = filter(is_pointer, found[1].arguments)
             b = b.replace(f'({", ".join(found[1].arguments)})', f'({", ".join(buffers)})')
         if a == b: return True
-        # Now only names that ds41-fast doesn't have may differ.
+        # Now only names that ds41-fast doesn't have may differ, and the addresses of empty slices.
         x, y = re.split(r'(\bdevice\d+\b)', a), b
-        pattern = ''.join(rf'([\w.\[\]]+)' if i % 2 else re.escape(p) for i, p in enumerate(x))
+        pattern = ''.join(r'([\w.\[\]]+)' if i % 2 else re.escape(p).replace(re.escape('~'), r'\d+')
+                          for i, p in enumerate(x))
         m = re.fullmatch(pattern, y)
-        if not m or len(x) == 1: return False
+        if not m: return False
         for mine, its in zip(x[1::2], m.groups()):
             if unnamed.get(mine, its) != its or back.get(its, mine) != mine: return False
         for mine, its in zip(x[1::2], m.groups()):
@@ -157,11 +182,27 @@ def main():
     wrong = compared = 0
     show = int(options['--show'])
     for phase, lines in rust.items():
-        if phase not in cpp: continue
+        if phase not in cpp or options['--phase'] and not re.fullmatch(options['--phase'], phase): continue
         theirs = [renamed(line) for line in cpp[phase] if keep('cpp', line)]
         if options['--only']: theirs = [line for line in theirs if re.search(options['--only'], line)]
-        lines = [line for line in lines if keep('rust', line)]
+        if options['--until']:
+            last = next((i for i, line in enumerate(theirs) if re.search(options['--until'], line)), len(theirs))
+            theirs = theirs[:last]
+        lines = [hosted(line) for line in lines if keep('rust', line)]
         theirs = [here(line) for line in theirs]
+        if phase in rules.mixed:
+            there = {name(line) for line in lines if re.match('allocate|make', line)}
+            missing = {name(line) for line, _ in theirs if re.match('allocate|make', line)} - there
+            print(f'{phase}: {len(missing)} buffers, streams and events of ds41-fast are not here')
+            theirs = [(line, loose) for line, loose in theirs
+                      if name(line).partition('+')[0] in there and not line.startswith('finish ')]
+            left = collections.Counter(line for line, _ in theirs)
+            lines = [line for line in lines if not line.startswith('finish ')]
+            left.subtract(lines)
+            used['both', rules.mixed[phase]] += len(theirs)
+            compared += len(theirs) - sum(max(count, 0) for count in left.values())
+            theirs = [(line, False) for line, count in sorted(left.items()) for _ in range(count)]
+            lines = [line for line, count in sorted(left.items()) for _ in range(-count)]
         i = j = bad = 0
         while i < len(theirs) or j < len(lines):
             if i < len(theirs) and j < len(lines) and same(theirs[i][0], lines[j], theirs[i][1]):
@@ -181,7 +222,7 @@ def main():
             i, j = i + di, j + dj
         print(f'{phase}: {len(theirs)} lines of ds41-fast, {len(lines)} here, {bad} differ')
         wrong += bad
-    for (side, reason), count in sorted(used.items()): print(f'only in {side}, {count} lines: {reason}')
+    for (side, reason), count in sorted(used.items()): print(f'{side}, {count} lines: {reason}')
     for name, count in loose.most_common(): print(f'compared without lengths and numbers: {name}, {count} times')
     print('FAIL' if wrong or not compared else 'PASS', compared, 'lines are the same')
     sys.exit(wrong > 0 or not compared)
