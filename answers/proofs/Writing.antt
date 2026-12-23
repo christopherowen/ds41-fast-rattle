@@ -1,0 +1,73 @@
+-- What is known of numbers and texts in JSON.
+
+mod Writing where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.answers.specs use
+    InHex, Plain, after_slash, before, escape, escapes, hex_digit, hex_value, in_hex, is_pair_half, laters, meaning, read_from, read_text
+from Rattle.core.specs.Numbers.Decimal use digit, digits_within, of_natural
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use ltb
+from std.Bool use false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+digits-enough : (a b n : ℕ) → n ≤ a → n ≤ b → digits_within a n ≡ digits_within b n
+digits-enough zero zero _ _ _ = refl
+digits-enough zero (suc b) n none _ = grind only (none)
+digits-enough (suc a) zero n _ none = grind only (none)
+digits-enough (suc a) (suc b) n fits also =
+    ap (λ front. cond (ltb n 10) [] front ++ [ digit (n % 10) ]) (digits-enough a b (n / 10) (omega only fits) (omega only also))
+
+pub natural-more : (n : ℕ) → 10 ≤ n → of_natural n ≡ of_natural (n / 10) ++ [ digit (n % 10) ]
+natural-more zero never = absurd (omega only never)
+natural-more (suc n) large = grind only (large, digits-enough n (suc n / 10) (suc n / 10) (omega only) (omega only))
+
+pub natural-one : (n : ℕ) → n < 10 → of_natural n ≡ [ digit n ]
+natural-one zero _ = refl
+natural-one (suc n) small = grind only (small)
+
+pub escapes-append : (one other : List ℕ) → escapes (one ++ other) ≡ escapes one ++ escapes other
+escapes-append [] _ = refl
+escapes-append (c ∷ one) other =
+    ap (λ rest. escape c ++ rest) (escapes-append one other) ∙ sym (append_assoc (escape c) (escapes one) (escapes other))
+
+hex-back : (value : ℕ) → value < 16 → hex_value (hex_digit value) ≡ Some value
+hex-back value small = grind only small
+
+one-back : (c : ℕ) (rest : List ℕ) → read_from Plain (escape c ++ rest) ≡ before [ c ] (read_from Plain rest)
+one-back c rest = grind (hex-back (c / 16), hex-back (c % 16))
+
+pub reads-back : (text rest : List ℕ) → read_text (escapes text ++ b'"' ∷ rest) ≡ Some (text, rest)
+reads-back [] _ = refl
+reads-back (c ∷ text) rest =
+    ap (read_from Plain) (append_assoc (escape c) (escapes text) (b'"' ∷ rest))
+    ∙ one-back c (escapes text ++ b'"' ∷ rest)
+    ∙ ap (before [ c ]) (reads-back text rest)
+
+digits-plain : (fuel n : ℕ) → n ≤ fuel → escapes (digits_within fuel n) ≡ digits_within fuel n
+digits-plain zero zero _ = refl
+digits-plain zero (suc n) never = absurd (omega only never)
+digits-plain (suc fuel) n fits =
+    let before = digits-plain fuel (n / 10) (omega only fits) in
+    grind (before, escapes-append (digits_within fuel (n / 10)) [ digit (n % 10) ])
+
+pub number-plain : (n : ℕ) → escapes (of_natural n) ≡ of_natural n
+number-plain n = digits-plain n n (omega only)
+
+pub name-plain : (start : List ℕ) (n : ℕ) → escapes start ≡ start → escapes (start ++ of_natural n) ≡ start ++ of_natural n
+name-plain start n plain = grind only (escapes-append start (of_natural n), plain, number-plain n)
+
+pub two-plain : (start : List ℕ) (n at : ℕ) → escapes start ≡ start
+    → escapes (start ++ (of_natural n ++ b'_' ∷ of_natural at)) ≡ start ++ (of_natural n ++ b'_' ∷ of_natural at)
+two-plain start n at plain =
+    escapes-append start (of_natural n ++ b'_' ∷ of_natural at)
+    ∙ ap (λ front. front ++ escapes (of_natural n ++ b'_' ∷ of_natural at)) plain
+    ∙ ap (λ rest. start ++ rest) (escapes-append (of_natural n) (b'_' ∷ of_natural at)
+        ∙ ap (λ front. front ++ escapes (b'_' ∷ of_natural at)) (number-plain n)
+        ∙ ap (λ rest. of_natural n ++ b'_' ∷ rest) (number-plain at))
+
+pub laters-append : (one other : List (List ℕ)) → laters (one ++ other) ≡ laters one ++ laters other
+laters-append [] _ = refl
+laters-append (value ∷ one) other =
+    ap (λ rest. b',' ∷ (value ++ rest)) (laters-append one other)
+    ∙ ap (λ rest. b',' ∷ rest) (sym (append_assoc value (laters one) (laters other)))

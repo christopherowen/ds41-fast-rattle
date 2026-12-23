@@ -1,0 +1,81 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.answers.crate.needs {𝓁} as goal
+from Rattle.answers.crate.proofs.Bodies use calls-none, calls-some
+from Rattle.answers.crate.proofs.Writing use escapes-append, laters-append, name-plain, natural-more, natural-one, reads-back, two-plain
+from Rattle.answers.specs.Chat use chat_message
+from Rattle.answers.specs.Messages use message_blocks, stop_field
+from Rattle.answers.specs.Reason use chat_reason, message_reason, text_reason
+from Rattle.answers.specs.Tools use has_calls
+from Rattle.answers.specs.Usage use anthropic_usage, openai_usage
+from native.List use get_elem?-eq-none
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+
+pub write-push_number-returns : goal.write-push_number-returns-goal
+write-push_number-returns it = grind (natural-more it.args.n, natural-one it.args.n, append_assoc)
+
+pub write-push_escaped-returns-clause-reads_back : goal.write-push_escaped-returns-clause-reads_back-goal
+write-push_escaped-returns-clause-reads_back it rest = reads-back it.args.text.now rest
+
+pub usage-push_openai_usage-returns : goal.usage-push_openai_usage-returns-goal
+unfolding openai_usage
+usage-push_openai_usage-returns it = elim it.after-match-thought.branch [
+  | inl way ↦ grind (way, append_assoc)
+  | inr way ↦ grind (way, append_assoc)
+]
+
+pub write-push_name-returns : goal.write-push_name-returns-goal
+write-push_name-returns it = grind (name-plain it.args.start.now it.args.n it.requires, append_assoc)
+
+pub write-push_name_of_two-returns : goal.write-push_name_of_two-returns-goal
+write-push_name_of_two-returns it = grind (two-plain it.args.start.now it.args.n it.args.at it.requires, append_assoc)
+
+pub chat-push_answer-returns : goal.chat-push_answer-returns-goal
+chat-push_answer-returns _ it =
+    simp (it.extend_from_copies.ensures.value, it.push_name.ensures.value, it.extend_from_copies-2.ensures.value, it.push_number.ensures.value, it.extend_from_copies-3.ensures.value, it.push_message.ensures.value, it.extend_from_copies-4.ensures.value, it.has_calls.ensures.value, it.push_chat_reason.ensures.value, it.extend_from_copies-5.ensures.value, it.push_openai_usage.ensures.value, it.push.ensures.value, append_assoc)
+
+pub messages-push_answer-returns : goal.messages-push_answer-returns-goal
+messages-push_answer-returns _ it =
+    simp (it.extend_from_copies.ensures.value, it.push_name.ensures.value, it.extend_from_copies-2.ensures.value, it.push_blocks.ensures.value, it.extend_from_copies-3.ensures.value, it.has_calls.ensures.value, it.push_message_reason.ensures.value, it.push_stop_field.ensures.value, it.extend_from_copies-4.ensures.value, it.push_anthropic_usage.ensures.value, it.push.ensures.value, laters-append, append_assoc)
+
+pub chat-push_message-returns : goal.chat-push_message-returns-goal
+unfolding chat_message
+chat-push_message-returns _ it =
+    simp (it.extend_from_copies.ensures.value, it.as_slice.ensures.value, it.push_quoted_text.ensures.value, it.extend_from_copies-2.ensures.value, it.as_slice-2.ensures.value, it.push_quoted_text-2.ensures.value, it.as_slice-3.ensures.value, it.push_calls_field.ensures.value, it.push.ensures.value, append_assoc)
+
+pub text-push_answer-returns : goal.text-push_answer-returns-goal
+text-push_answer-returns it =
+    simp (it.extend_from_copies.ensures.value, it.push_name.ensures.value, it.extend_from_copies-2.ensures.value, it.push_number.ensures.value, it.extend_from_copies-3.ensures.value, it.push_quoted_text.ensures.value, it.extend_from_copies-4.ensures.value, it.push_text_reason.ensures.value, it.extend_from_copies-5.ensures.value, it.push_openai_usage.ensures.value, it.push.ensures.value, append_assoc)
+
+pub usage-push_anthropic_usage-returns : goal.usage-push_anthropic_usage-returns-goal
+unfolding anthropic_usage
+usage-push_anthropic_usage-returns it =
+    simp (it.min-reused.ensures.value, it.extend_from_copies.ensures.value, it.push_number.ensures.value, it.extend_from_copies-2.ensures.value, it.push_number-2.ensures.value, it.extend_from_copies-3.ensures.value, it.push_number-3.ensures.value, it.push.ensures.value, append_assoc)
+
+pub messages-push_stop_field-returns : goal.messages-push_stop_field-returns-goal
+unfolding stop_field
+messages-push_stop_field-returns it = grind (append-nil, append_assoc)
+
+pub tools-has_calls-returns : goal.tools-has_calls-returns-goal
+unfolding has_calls
+tools-has_calls-returns it = grind
+
+pub reason-push_chat_reason-returns : goal.reason-push_chat_reason-returns-goal
+unfolding chat_reason
+reason-push_chat_reason-returns it = grind
+
+pub reason-push_text_reason-returns : goal.reason-push_text_reason-returns-goal
+unfolding text_reason
+reason-push_text_reason-returns it = grind
+
+pub reason-push_message_reason-returns : goal.reason-push_message_reason-returns-goal
+unfolding message_reason
+reason-push_message_reason-returns it = grind
+
+pub messages-push_blocks-loop-segment-init : goal.messages-push_blocks-loop-segment-init-goal
+unfolding message_blocks
+messages-push_blocks-loop-segment-init _ it = grind (append_assoc)
+
+pub messages-push_segment-returns-else-get : goal.messages-push_segment-returns-else-get-goal
+messages-push_segment-returns-else-get _ it later = grind (get_elem?-eq-none, append_assoc)

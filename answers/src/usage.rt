@@ -1,0 +1,56 @@
+//! How many tokens an answer took.
+
+use crate::write::push_number;
+use std::vec::Vec;
+
+ghost { from Rattle.answers.specs use anthropic_usage, openai_usage };
+
+/// The tokens of a request: its prompt, the part of the prompt that didn't have to be computed again, and its answer. The
+/// thinking is a part of the answer.
+#[derive(Drop)]
+#[total]
+pub struct Counts {
+    pub prompt: u64,
+    pub cached: u64,
+    pub written: u64,
+    /// Is told only where the server knows it.
+    pub thought: Option<u64>,
+}
+
+/// `openai_usage_json`
+#[total]
+pub fn push_openai_usage(out: &mut Vec<u8>, counts: &Counts)
+    requires { counts.now.prompt + counts.now.written < 2 ^ 64 }
+    ensures { out.new ≡ out.old ++ openai_usage counts.now }
+{
+    out.extend_from_copies(b"{\"prompt_tokens\":");
+    push_number(out, counts.prompt);
+    out.extend_from_copies(b",\"completion_tokens\":");
+    push_number(out, counts.written);
+    out.extend_from_copies(b",\"total_tokens\":");
+    push_number(out, counts.prompt + counts.written);
+    out.extend_from_copies(b",\"prompt_tokens_details\":{\"cached_tokens\":");
+    push_number(out, counts.cached.min(counts.prompt));
+    out.push(b'}');
+    if let Some(thought) = counts.thought {
+        out.extend_from_copies(b",\"completion_tokens_details\":{\"reasoning_tokens\":");
+        push_number(out, thought);
+        out.push(b'}');
+    }
+    out.push(b'}');
+}
+
+/// `anthropic_input_usage_fields`, with the tokens of the answer. The parts of the prompt add up to the prompt.
+#[total]
+pub fn push_anthropic_usage(out: &mut Vec<u8>, prompt: u64, cached: u64, written: u64)
+    ensures { out.new ≡ out.old ++ anthropic_usage prompt cached written }
+{
+    let reused = cached.min(prompt);
+    out.extend_from_copies(b"{\"input_tokens\":");
+    push_number(out, prompt - reused);
+    out.extend_from_copies(b",\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":");
+    push_number(out, reused);
+    out.extend_from_copies(b",\"output_tokens\":");
+    push_number(out, written);
+    out.push(b'}');
+}

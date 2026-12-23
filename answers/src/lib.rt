@@ -1,0 +1,37 @@
+//! What a client gets: the answers of the OpenAI and Anthropic interfaces, whole and as a stream.
+//!
+//! `specs/Write.antt` says how JSON is written, and the other files there have the formats.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+use std::vec::Vec;
+
+pub mod chat;
+pub mod messages;
+pub mod reason;
+pub mod text;
+pub mod tools;
+pub mod usage;
+pub mod write;
+
+ghost { from Rattle.answers.specs use ascii, http };
+
+/// The numbers that name an answer: the request's own one, and when it was made, in seconds since 1970.
+#[derive(Clone, Copy)]
+#[total]
+pub struct Head {
+    pub id: u64,
+    pub created: u64,
+}
+
+/// A whole answer with its HTTP header, which says how long the body is.
+#[total]
+pub fn push_http(out: &mut Vec<u8>, body: &[u8])
+    ensures { out.new ≡ out.old ++ http body.now }
+{
+    out.extend_from_copies(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ");
+    write::push_number(out, body.len() as u64);
+    out.extend_from_copies(b"\r\nConnection: close\r\n\r\n");
+    out.extend_from_copies(body);
+}
