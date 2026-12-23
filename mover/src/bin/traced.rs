@@ -213,7 +213,7 @@ impl Ring for Told {
     }
 
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
-        check!(own.len() <= 4096 && all.len() == 4 * own.len(), "{} bytes for {}", own.len(), all.len());
+        check!(own.len() <= 8192 && all.len() == 4 * own.len(), "{} bytes for {}", own.len(), all.len());
         let said = [At(own.cu_deviceptr()), At(all.cu_deviceptr()), Number(own.len() as u64)];
         self.tell(Some(on), "gather_small", &said)
     }
@@ -447,10 +447,15 @@ impl Engine {
 
     /// The drafter guesses so many tokens for each of the slots.
     fn draft(&mut self, slots: &[u32], count: u32) -> Result<()> {
-        let of = |&slot: &u32| Drafting {
-            slot, token: 1000, position: self.length(slot) as u32 - 1, depth: count, sample: SAMPLE,
+        self.draft_uneven(slots, count, &vec![count; slots.len()])
+    }
+
+    /// The same if some slots have asked for fewer.
+    fn draft_uneven(&mut self, slots: &[u32], count: u32, own: &[u32]) -> Result<()> {
+        let of = |(&slot, &depth): (&u32, &u32)| Drafting {
+            slot, token: 1000, position: self.length(slot) as u32, depth, sample: SAMPLE,
         };
-        let slots = slots.iter().map(of).collect();
+        let slots = slots.iter().zip(own).map(of).collect();
         self.order(Order::Draft { count, slots })?;
         Ok(())
     }
@@ -716,8 +721,11 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     all.phase("decode_greedy");
     all.wide(6, GREEDY)?;
-    // Here ds41-fast also keeps the logits. There is no order for that yet, nor for the mask of `decode_grammar`.
+    // Here ds41-fast also keeps the logits. There is no order for that yet, nor for the mask of `decode_grammar`, which
+    // has another name here.
     all.phase("decode_logits");
+    all.wide(6, SAMPLE)?;
+    all.phase("decode_unmasked");
     all.wide(6, SAMPLE)?;
 
     all.phase("fork");
@@ -763,6 +771,29 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.prompt(50, 3000)?;
     all.phase("prefill_13001");
     all.prompt(51, 13001)?;
+    for depth in 1..=5 {
+        all.phase(&format!("draft_1_of_{depth}"));
+        all.draft(&[9], depth)?;
+    }
+    all.phase("draft_follow");
+    all.order(Order::Follow { before: 0, token: 2000, wanted: 2 })?;
+    all.phase("draft_follow_one");
+    all.order(Order::Follow { before: 2, token: 2001, wanted: 1 })?;
+    // `more_slots` in ds41-fast's trace. It is compared as `prefill_24x64`.
+    all.phase("filled");
+    all.prompts(&(34..58).collect::<Vec<_>>(), 64)?;
+    for (count, depth) in [
+        (2, 3), (4, 3), (8, 3), (16, 3), (32, 3), (4, 7), (3, 7), (7, 3), (6, 5),
+        (8, 1), (12, 2), (12, 5), (20, 4), (24, 7), (32, 6), (44, 2), (56, 3),
+    ] {
+        all.phase(&format!("draft_{count}_of_{depth}"));
+        all.draft(&(0..count).collect::<Vec<_>>(), depth)?;
+    }
+    all.phase("draft_uneven");
+    all.draft_uneven(&[0, 1, 2, 3], 7, &[7, 3, 6, 5])?;
+    // ds41-fast drafts these 224 rows at once, and here they are two batches. So there is nothing to compare.
+    all.phase("draft_in_two");
+    all.draft(&(0..32).collect::<Vec<_>>(), 7)?;
     // One row for each slot. All of them need rows first. Those passes are compared as `prefill_24x64`.
     for slots in [(0..9).collect::<Vec<_>>(), (34..49).collect(), [49].into_iter().chain(52..64).collect()] {
         all.phase("filled_too");

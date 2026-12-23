@@ -234,7 +234,8 @@ static void wide(int count, How how = {}) {
         add(rows, slot, rt.kv_pool().slot_seq_len(slot), std::min(6, count - static_cast<int>(rows.slots.size())));
     forward(rows, how);
 }
-static void draft(const std::vector<int32_t>& slots, int k) {
+// `own` says how many of the `k` guesses each slot has asked for, if not all.
+static void draft(const std::vector<int32_t>& slots, int k, const std::vector<int32_t>& own = {}) {
     const int b = static_cast<int>(slots.size());
     std::vector<int32_t> tokens(b, 1000), last(b), out(b * k);
     std::vector<float> confidence(b * k);
@@ -245,8 +246,16 @@ static void draft(const std::vector<int32_t>& slots, int k) {
     need(rt.set_proposal_scales(1.0f, 1.0f, false), "set_proposal_scales");
     rt.prepare_dspark_stream_mailbox(b, k);
     need(rt.draft_dspark_block(slots.data(), tokens.data(), last.data(), b, k, params(b), 1.0, out.data(), &error,
-                               confidence.data()),
+                               confidence.data(), false, false, own.empty() ? nullptr : own.data()),
          "draft");
+}
+// Drafts what comes after `token` instead of the guess at place `before` of the last draft, which had one slot.
+static void follow(int slot, int before, int token, int wanted) {
+    int32_t tokens[2];
+    double sure[2];
+    const int last = rt.kv_pool().slot_seq_len(slot) - 1;
+    need(rt.draft_dspark_fork_continuation(before, token, wanted, last, params(1)[0], 1.0, tokens, sure, &error),
+         "follow");
 }
 // Checks `k` drafts per slot, and keeps `kept` of each.
 static void verify(const std::vector<int32_t>& slots, int k, int kept) {
@@ -295,10 +304,21 @@ static void branch(std::vector<int> depth, std::vector<int> lengths, int winner,
     forward(r, {});
     if (winner >= 0) need(pool.truncate_slot(9, base + depth[winner] + 1, rt.stream()), "truncate");
     need(pool.finish_fork_slots(9, winner, rt.stream(), kept), "finish_fork");
-    if (winner < 0) {
-        need(rt.commit_slot_tap_from_batch(9, kept, &error), "commit_slot_tap");
-        need(pool.truncate_slot(9, base + kept + 1, rt.stream()), "truncate");
+    // The rows that stay go into the drafter's window, as in `exec_finish_fork_locked` and `exec_worker_truncate_locked`.
+    int first = 6;
+    for (int i = 0; i < winner; ++i) first += lengths[i];
+    const int own = winner >= 0 ? depth[winner] + 1 : kept + 1, of_branch = winner >= 0 ? kept : 0;
+    need(rt.commit_slot_tap_from_batch(9, winner >= 0 ? first + kept - 1 : kept, &error), "commit_slot_tap");
+    if (winner < 0) need(pool.truncate_slot(9, base + kept + 1, rt.stream()), "truncate");
+    rt.truncate_dspark_window_slot(9, base + own);
+    std::vector<int32_t> window_slots, window_rows, window_positions;
+    for (int i = 0; i < own + of_branch; ++i) {
+        window_slots.push_back(9);
+        window_rows.push_back(i < own ? i : first + i - own);
+        window_positions.push_back(base + i);
     }
+    need(rt.commit_dspark_window_from_batch(window_slots.data(), window_rows.data(), window_positions.data(),
+                                            own + of_branch, &error, rt.dspark_fast_p17f_enabled()), "window");
 }
 
 int main(int argc, char** argv) {
@@ -433,6 +453,28 @@ int main(int argc, char** argv) {
     run("prefill_3000", [] { prefill(50, 3000, 16384); });
     // From 12000 to 14335 rows it has yet another one. The odd count also leaves an entry of the index incomplete.
     run("prefill_13001", [] { prefill(51, 13001, 16384); });
+    // Fewer guesses than the drafter's layers always make, and then other tokens in the place of a guess.
+    for (int k : {1, 2, 3, 4, 5}) run("draft_1_of_" + std::to_string(k), [&] { draft({9}, k); });
+    run("draft_follow", [] { follow(9, 0, 2000, 2); });
+    run("draft_follow_one", [] { follow(9, 2, 2001, 1); });
+    // So that more slots have rows. This is `prefill_24x64` again, and has another name in the mover's trace.
+    run("more_slots", [] {
+        std::vector<int> slots;
+        for (int s = 34; s < 58; ++s) slots.push_back(s);
+        prefill_together(slots, 64);
+    });
+    // The number of rows chooses the kernels, and many slots have shorter blocks.
+    const std::pair<int, int> shapes[] = {{2, 3}, {4, 3}, {8, 3}, {16, 3}, {32, 3}, {4, 7}, {3, 7}, {7, 3}, {6, 5},
+                                          {8, 1}, {12, 2}, {12, 5}, {20, 4}, {24, 7}, {32, 6}, {44, 2}, {56, 3}};
+    for (const auto& shape : shapes) {
+        const int slots = shape.first, k = shape.second;
+        run("draft_" + std::to_string(slots) + "_of_" + std::to_string(k), [&] {
+            std::vector<int32_t> list(slots);
+            for (int i = 0; i < slots; ++i) list[i] = i;
+            draft(list, k);
+        });
+    }
+    run("draft_uneven", [] { draft({0, 1, 2, 3}, 7, {7, 3, 6, 5}); });
     // One row for each slot, as without drafts. The slots that aren't in use yet, and those of the branches, get rows
     // first. That is `prefill_24x64` again, and has another name in the mover's trace.
     for (int from : {0, 34, 49}) run("fill_" + std::to_string(from), [&] {
