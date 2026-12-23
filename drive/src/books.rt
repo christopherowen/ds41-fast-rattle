@@ -1,6 +1,8 @@
 //! What the engine keeps beside the slots and their texts: who waits, whom nobody wants any more, what the mover has to do
 //! before the next pass, and what the requests got.
 
+ghost { from Rattle.drive.specs use CanRun };
+ghost { from Rattle.orders.specs use tokens_fit };
 ghost { from native.List use length };
 
 use accept::{accept, Reason, Stop};
@@ -53,6 +55,7 @@ pub struct Books {
     /// The next request's number. No two have the same.
     pub next_id: u64,
     ghost sizes: { length pasts.slots ≡ settings.slots },
+    ghost limited: { length limits ≡ settings.slots },
     ghost bounded: { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) },
 }
 
@@ -88,6 +91,8 @@ impl Books {
     fn could_run(&self, request: &Request) -> bool
         ensures some { result ≡ true → (0 < length request.now.prompt) × (0 < request.now.most) }
         ensures fits { result ≡ true → length request.now.prompt + request.now.most < 2 ^ 31 }
+        ensures runs { result ≡ true → CanRun self.now.settings request.now }
+        ensures only { result ≡ false → CanRun self.now.settings request.now → ⊥ }
     {
         let (count, most) = (request.prompt.len(), request.most);
         let longest = if self.settings.longest < LONGEST { self.settings.longest } else { LONGEST };
@@ -95,9 +100,12 @@ impl Books {
         0 < count && 0 < most && most <= longest && count <= (longest - most) as usize && are_tokens(request.prompt.as_slice())
     }
 
+    /// A number for the request, unless it could never run, or all numbers are used up.
     #[total]
     pub fn enter(&mut self, request: Request) -> Option<u64>
         ensures same { self.new.settings ≡ self.old.settings }
+        ensures runs { (id : ℕ) → result ≡ Some id → CanRun self.old.settings request }
+        ensures refused { result ≡ None → (self.old.next_id ≡ 18446744073709551615) ⊎ (CanRun self.old.settings request → ⊥) }
     {
         if self.next_id == 18446744073709551615 || !self.could_run(&request) {
             return None;
@@ -400,7 +408,9 @@ fn kept(lines: &[Line], engine: &Engine) -> Vec<Line> {
 }
 
 #[total]
-fn are_tokens(tokens: &[u32]) -> bool {
+fn are_tokens(tokens: &[u32]) -> bool
+    ensures { result ≡ tokens_fit tokens.now }
+{
     for &token in tokens {
         if token >= VOCABULARY {
             return false;

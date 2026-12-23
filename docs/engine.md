@@ -104,16 +104,26 @@ What `drive` calls, in this order:
 3. Before a pass, `Pasts::firsts` has the most tokens that a slot's next chunk may add. After `Engine::plan`,
    `Pasts::rows` has the parts as the mover has to run them, with the rows that run again. After `Plan::take`,
    `Pasts::ran` has the orders that follow: a checkpoint is made where the prompt ends.
-4. After requests have ended, `Pasts::crowd` for each slot that was parked, in that order. `Engine::evict` for each slot
-   that it gives, before it is asked for the next one. In the end `Pasts::ended` once, also after a cancelled request. It
-   gives the `Forget` for all checkpoints that nobody can use any more. `begin::limits` makes the limits from
-   `DS41_PREFIX_CHAIN_MAX` and `DS41_PREFIX_CKPT_HOST_MIB`.
+4. After requests have ended, for each of them in the order of the parts: if it ended with `Reason::Fault`,
+   `Pasts::fault` with the `Pasts::family` of its slot. Then `Pasts::spoiled`, and `Engine::evict` for each slot that it
+   gives. Then `Pasts::crowd` for the slot, and `Engine::evict` for each slot that this gives. In the end `Pasts::ended`
+   once. It gives the `Forget` for all checkpoints that nobody can use any more. A cancelled request ends in the same
+   way. `begin::limits` makes the limits from `DS41_PREFIX_CHAIN_MAX` and `DS41_PREFIX_CKPT_HOST_MIB`.
+
+If the first token that `whole` leads to isn't a number, the request ends without a slot. Then `Pasts::fault` with the
+`family` of what `whole` gave, `Pasts::spoiled` with its evictions, and `Pasts::ended`.
+
+All slots with entries in common have the same `family`. After a fault, the whole family is marked, and `ways` and
+`whole` never lead to a marked slot. This is the clause `good`: whoever began with whose pages, the slot has no entry of
+a request that had a fault, or of one whose entries that request had. A slot is good again when a request begins there
+with nothing, or with pages of a good one.
 
 If a request has images, the caller has to say `alone = false` to `ran` for chunks of up to 1024 rows. And it leaves
 out each `Share` and `Adopt` after which so few rows are left. The original does that in `checkpoint_gate`.
 
 Off by default in ds41-fast, and not in the engine: the KV files (`shelf`, `recall`) and Layer-20 checkpoints (`store`).
-Both are ported, and `begin` is where they would come in.
+Both are ported, and `begin` is where they would come in. Then a record of a slot has to carry its `family`, and be
+dropped with it after a fault. And a slot that begins with a record has to get the family of that.
 
 ## The memory of the pages
 
