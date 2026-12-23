@@ -1,0 +1,122 @@
+-- Words, their bytes, and the front of these.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.cards.specs use IsFrame, same
+from Rattle.orders.specs use packed
+from Rattle.wire.specs use AreWords, bytes
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub front_of : (first second : List ℕ) → take (length first) (first ++ second) ≡ first
+front_of [] _ = refl
+front_of (one ∷ first) second = ap (one ∷◌) (front_of first second)
+
+pub back_of : (first second : List ℕ) → drop (length first) (first ++ second) ≡ second
+back_of [] _ = refl
+back_of (_ ∷ first) second = back_of first second
+
+pub length_append : (first second : List ℕ) → length (first ++ second) ≡ length first + length second
+length_append [] second = omega
+length_append (_ ∷ first) second = omega only (length_append first second)
+
+pub joined : (count : ℕ) (all : List ℕ) → take count all ++ drop count all ≡ all
+joined zero _ = refl
+joined (suc _) [] = refl
+joined (suc count) (one ∷ all) = ap (one ∷◌) (joined count all)
+
+pub length_bytes : (words : List ℕ) → length (bytes words) ≡ 4 * length words
+length_bytes [] = refl
+length_bytes (word ∷ words) = grind (length_bytes words)
+
+take_within : (count : ℕ) (from_ later : List ℕ) → count < suc (length from_) → take count (from_ ++ later) ≡ take count from_
+take_within zero _ _ _ = refl
+take_within (suc _) [] _ few = absurd (omega only few)
+take_within (suc count) (one ∷ from_) later few = ap (one ∷◌) (take_within count from_ later (omega only few))
+
+-- ## The front of an answer
+
+-- The first two words of an answer. It has them.
+abbrev pub head : (words : List ℕ) → List ℕ
+head words = [ get_or words 0 0, get_or words 1 0 ]
+
+pub opens : (words : List ℕ) → IsFrame words → words ≡ head words ++ drop 2 words
+opens [] (long, _) = absurd (omega only long)
+opens [ one ] (long, _) = absurd (omega only long)
+opens (one ∷ two ∷ words) _ = refl
+
+pub head_small : (words : List ℕ) → IsFrame words → AreWords words → AreWords (head words)
+head_small [] (long, _) _ = absurd (omega only long)
+head_small [ one ] (long, _) _ = absurd (omega only long)
+head_small (one ∷ two ∷ words) _ (one_small, (two_small, _)) = (one_small, (two_small, tt))
+
+pub size_of : (words : List ℕ) → IsFrame words → length (bytes words) ≡ 8 + 4 * get_or words 1 0
+size_of words (long, _) = omega only (length_bytes words, long)
+
+-- If the bytes begin with those of an answer, or these begin with them, their first 8 are its first two words.
+pub head_of : (words from_ later rest : List ℕ) → IsFrame words
+    → from_ ++ later ≡ bytes words ++ rest → 8 < suc (length from_) → take 8 from_ ≡ bytes (head words)
+head_of [] _ _ _ (long, _) _ _ = absurd (omega only long)
+head_of [ one ] _ _ _ (long, _) _ _ = absurd (omega only long)
+head_of (one ∷ two ∷ words) from_ later rest _ is long = sym (take_within 8 from_ later long) ∙ ap (take 8) is
+
+pub front_is : (words from_ rest : List ℕ) → IsFrame words → from_ ≡ bytes words ++ rest
+    → take (8 + 4 * get_or words 1 0) from_ ≡ bytes words
+front_is words from_ rest frame is =
+    ap (take (8 + 4 * get_or words 1 0)) is
+    ∙ ap (λ count. take count (bytes words ++ rest)) (sym (size_of words frame))
+    ∙ front_of (bytes words) rest
+
+pub long_enough : (words from_ rest : List ℕ) → IsFrame words → from_ ≡ bytes words ++ rest
+    → 8 + 4 * get_or words 1 0 < suc (length from_)
+long_enough words from_ rest frame is =
+    omega only (size_of words frame, ap length is, length_append (bytes words) rest)
+
+pub too_short : (words from_ later : List ℕ) → IsFrame words → from_ ++ later ≡ bytes words → 0 < length later
+    → length from_ < 8 + 4 * get_or words 1 0
+too_short words from_ later frame is more =
+    omega only (size_of words frame, ap length is, length_append from_ later, more)
+
+pub head_bytes : (words : List ℕ) → 1 < length words → take 8 (bytes words) ≡ bytes (head words)
+head_bytes [] long = absurd (omega only long)
+head_bytes [ _ ] long = absurd (omega only long)
+head_bytes (_ ∷ _ ∷ _) _ = refl
+
+pub take_take : (few many : ℕ) (all : List ℕ) → few < suc many → take few (take many all) ≡ take few all
+take_take zero _ _ _ = refl
+take_take (suc _) zero _ less = absurd (omega only less)
+take_take (suc _) (suc _) [] _ = refl
+take_take (suc few) (suc many) (one ∷ all) less = ap (one ∷◌) (take_take few many all (omega only less))
+
+pub length_take : (count : ℕ) (all : List ℕ) → count < suc (length all) → length (take count all) ≡ count
+length_take zero _ _ = refl
+length_take (suc _) [] few = absurd (omega only few)
+length_take (suc count) (_ ∷ all) few = ap suc (length_take count all (omega only few))
+
+-- ## Names
+
+pub same_long : (one other : List ℕ) → same one other ≡ true → length one ≡ length other
+same_long [] [] _ = refl
+same_long [] (_ ∷ _) is = absurd (grind only is)
+same_long (_ ∷ _) [] is = absurd (grind only is)
+same_long (one ∷ ones) (other ∷ others) is = ap suc (same_long ones others (grind only is))
+
+-- One step of the comparison.
+pub same_step : (one other : List ℕ) (index first second : ℕ) → get_elem? one index ≡ some first
+    → get_elem? other index ≡ some second
+    → same (drop index one) (drop index other) ≡ eqb first second && same (drop (suc index) one) (drop (suc index) other)
+same_step [] _ _ _ _ there _ = absurd (grind only there)
+same_step (_ ∷ _) [] _ _ _ _ there = absurd (grind only there)
+same_step (_ ∷ _) (_ ∷ _) zero _ _ first-is second-is = grind only (first-is, second-is)
+same_step (_ ∷ one) (_ ∷ other) (suc index) first second first-is second-is =
+    same_step one other index first second first-is second-is
+
+pub few_packed : (text : List ℕ) → length (packed text) < suc (length text)
+few_packed [] = omega
+few_packed [ _ ] = omega
+few_packed [ _, _ ] = omega
+few_packed [ _, _, _ ] = omega
+few_packed (_ ∷ _ ∷ _ ∷ _ ∷ text) = omega only (few_packed text)
