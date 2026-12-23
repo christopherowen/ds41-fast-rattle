@@ -69,6 +69,29 @@ pub fn adapt(value: f32, u: &[u128], h: &[f32; 16], by: f32, token: usize) -> f3
     by.mul_add((first + second).tanh(), value)
 }
 
+/// A product that stays an instruction of its own. In `a * b - c` nvcc keeps the two steps apart, and Rust's compiler
+/// makes one of them, which rounds differently.
+#[inline(always)]
+pub fn times(a: f64, b: f64) -> f64 {
+    let product: f64;
+    unsafe {
+        ptx_asm!("mul.f64 %0, %1, %2;", out("=d") product, in("d") a, in("d") b, options(register_only));
+    }
+    product
+}
+
+/// `bv_clamp01` (include/ds41_block_verify.hpp:80).
+#[inline(always)]
+pub fn share(value: f64) -> f64 {
+    if !finite64(value) || value < 0.0 {
+        0.0
+    } else if value > 1.0 {
+        1.0
+    } else {
+        value
+    }
+}
+
 /// `a * b - c` as nvcc leaves it to ptxas: a product and a difference without a rounding mode, which ptxas may make one
 /// instruction of. LLVM would do so itself.
 #[inline(always)]

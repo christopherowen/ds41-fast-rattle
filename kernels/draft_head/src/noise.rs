@@ -66,7 +66,7 @@ macro_rules! above {
     }};
 }
 
-/// `philox_gumbel_f64_update_pruned` (include/ds41_dspark_int8_head.cuh:241): makes `token` the best one if its logit
+/// `philox_gumbel_f64_update_pruned` (include/ds41_dspark_int8_head.cuh:259): makes `token` the best one if its logit
 /// and its noise beat `$best`. `$bound` is an atomic that has the greatest score of the block, from below. Three
 /// bounds for this token's score, each closer than the one before and slower, may show that it can't win. So how many
 /// tokens get noise in f64 depends on the lanes' timing, but not which one is the best of the block.

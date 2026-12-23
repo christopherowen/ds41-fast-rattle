@@ -1,4 +1,5 @@
 """The heads of the drafter, kernels/draft_head."""
+import struct
 from inputs import *
 from ptx import At, Call, Slice, Struct, main, test
 
@@ -430,6 +431,28 @@ def _(rng, ranks=4, each=60, depths=3, base_scale=1.1, scale=1.3, mailed=True, p
         Call('choose_listed', 1, 256, [Slice('listed', ranks * depths * each), Slice('previous'), Slice('embedding'), Slice('out', depths), At('mail', 64), 512, At('mail', 16), int(mailed), ranks, depths, each, base_scale, scale])
 
 
+# ---------------------------------------------------------------- reduce.rs
+def rules(shares=True, learned=True, race=False, two=False): return struct.pack('<7d4?B3xQ', 1.5, 0.2, 1.3, 1.1, 0.05, 3.5, 0.85, shares, learned, race, two, 0, 0)
+
+
+@test('choose_from_lists', flips=40, cases=[
+    dict(), dict(step=9, sure=False), dict(ranks=1), dict(ranks=3, each=12), dict(each=12, race=True), dict(each=12, race=True, close=True), dict(each=3, race=True), dict(each=2, ranks=2),
+    dict(learned=False), dict(learned=False, close=True), dict(learned=False, two=True, close=True), dict(learned=False, limit=0.9, close=True), dict(learned=False, each=12, race=True),
+    dict(cold=True), dict(cold=True, each=12), dict(shares=False), dict(each=0), dict(each=1, ranks=1), dict(each=1, ranks=1, cold=True), dict(bare=True)])
+def _(rng, ranks=4, each=None, step=1, sure=True, close=False, limit=1.0, cold=False, bare=False, drafts=7, first=3, **which):
+    counts = np.array([12, 2, 1, 1])[:ranks, None] if each is None else np.full((ranks, 1), each); warmth = np.zeros(drafts, np.float32) if cold else np.array([0.7, 1.0, 1.3, 0.7, 0.2, 1.0, 0.7], np.float32)
+    by = np.where(warmth > 0, 1 / np.where(warmth > 0, warmth, 1), 1).astype(np.float32); lists = found(rng, (ranks, drafts), np.broadcast_to(counts, (ranks, drafts)), by)
+    if close: lists['values'] = lists['values'][..., :1] + (lists['values'] - lists['values'][..., :1]) * 0.05
+    lists['by'][:, 1] = 0.8; lists['by'][0, 5] = 0; lists['tokens'][-1, 2] = lists['tokens'][0, 2]; lists['values'][0, 3, 1:2] = np.nan; lists['most'][:, 6] = -np.inf; lists['log'][:, 6] = -np.inf
+    b = dict(lists=lists, seeds=rng.integers(0, 2**64, drafts, np.uint64), positions=rng.integers(0, 2**40, drafts, np.uint64), temperatures=warmth, limits=np.full(drafts, limit, np.float32), sure=np.where(np.arange(drafts) == 2, -1, rng.random(drafts)).astype(np.float32),
+        out=junk(rng, (drafts + first, 12), np.uint32), previous=junk(rng, drafts, np.int32))
+    if not sure: del b['sure']
+    if bare: b = {k: b[k] for k in ('lists', 'out')}
+    names = ('seeds', 'positions', 'temperatures', 'limits', 'sure')
+    return b, Call('dspark_reduce_asym_top16_lse_pack_kernel<0>', drafts, 32, ['lists', ranks, *given(b, *names), rules(**which), step, 'out', *given(b, 'previous'), drafts, first]), \
+        Call('choose_from_lists', drafts, 32, [Slice('lists', ranks * drafts), *slices(b, *names), Slice('out', drafts + first), Slice('previous', drafts) if 'previous' in b else Slice('lists', 0), rules(**which), ranks, drafts, step, first])
+
+
 # ---------------------------------------------------------------- svd.rs
 def halves(rng, shape): return floats(rng, shape, -9, -4).astype(np.float16)
 def states(rng, m, rank): return dict(z=rng.integers(-127, 128, (m, rank)).astype(np.int8), z_scales=np.abs(floats(rng, m, -7, -4, 0)))
@@ -487,23 +510,23 @@ def exact(rng, form, n):
 
 for form, cpp, rust in (('whole', 'int8', 'int8'), ('split', 'split_nibble', 'split'), ('bf16', 'bf16', 'bf16')):
     rest = dict(whole=['w', 'scales'], split=['w', 'low', 'scales'], bf16=['w'])[form]
-    slices = [Slice(k) if k in rest else Slice('x', 0) for k in ('w', 'low', 'scales')]
+    planes = [Slice(k) if k in rest else Slice('x', 0) for k in ('w', 'low', 'scales')]
 
     @test(f'rescore_{rust}', flips=12)
-    def _(rng, form=form, cpp=cpp, rust=rust, rest=rest, slices=slices, m=2, n=20, each=8):
+    def _(rng, form=form, cpp=cpp, rust=rust, rest=rest, planes=planes, m=2, n=20, each=8):
         listed = np.stack([rng.permutation(n)[:each] for _ in range(m)]).astype(np.int32); listed[0, 3] = -1; listed[1, 5] = n
         b = exact(rng, form, n) | dict(x=bf16(rng, (m, 5120), -6, 2), listed=listed, y=junk(rng, (m, n), np.float32))
         return b, Call(f'dspark_svd_rescore_{cpp}_inplace_kernel<0>', (2, m), (32, 4), ['x', 'listed', *rest, 'y', m, n, 5120, each]), \
-            Call(f'rescore_{rust}', (2, m), (32, 4), [Slice('x'), Slice('listed'), *slices, Slice('y'), m, n, each])
+            Call(f'rescore_{rust}', (2, m), (32, 4), [Slice('x'), Slice('listed'), *planes, Slice('y'), m, n, each])
 
     @test(f'rescore_{rust}_once', cases=[dict(turns=1), dict(turns=2)], flips=12)
-    def _(rng, turns, form=form, cpp=cpp, rust=rust, rest=rest, slices=slices, m=11, n=18, each=64):
+    def _(rng, turns, form=form, cpp=cpp, rust=rust, rest=rest, planes=planes, m=11, n=18, each=64):
         heads = np.full(n, -1, np.int32); after = np.full(m * each, -1, np.int32); wanted = dict(enumerate([11, 1, 2, 3, 4, 5, 9, 0, 0, 6, 8, 1, 0, 7, 10, 1, 1, 2]))
         for token, count in wanted.items():
             for draft in rng.permutation(m)[:count]: at = draft * each + token; after[at] = heads[token]; heads[token] = at
         b = exact(rng, form, n) | dict(x=bf16(rng, (m, 5120), -6, 2), heads=heads, next=after, y=junk(rng, (m, n), np.float32))
         return b, Call(f'dspark_svd_rescore_{cpp}_union_kernel<0>', (2, turns), (32, 4), ['x', 'heads', 'next', *rest, 'y', m, n, 5120, each, 6]), \
-            Call(f'rescore_{rust}_once', (2, turns), (32, 4), [Slice('x'), Slice('heads'), Slice('next'), *slices, Slice('y'), m, n, 6])
+            Call(f'rescore_{rust}_once', (2, turns), (32, 4), [Slice('x'), Slice('heads'), Slice('next'), *planes, Slice('y'), m, n, 6])
 
 
 @test('forget_lists')

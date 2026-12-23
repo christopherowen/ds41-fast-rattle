@@ -182,7 +182,7 @@ impl Mix<'_> {
     }
 }
 
-/// `dspark_markov_argmax_batched_part_kernel` (:1919): the best token of the block's share for each draft, with Gumbel
+/// `dspark_markov_argmax_batched_part_kernel` (:1929): the best token of the block's share for each draft, with Gumbel
 /// noise if the draft has a temperature. Then the block first gives noise to the two greatest logits of its first
 /// tiles. Few tokens can beat the better of those, and the others need no noise.
 macro_rules! best {

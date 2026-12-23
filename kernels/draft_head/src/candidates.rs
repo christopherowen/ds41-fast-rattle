@@ -7,7 +7,7 @@
 use crate::noise::random_bits;
 use crate::values::finite;
 use cuda_core::DeviceCopy;
-use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread};
+use cuda_device::{DisjointSlice, SharedArray, cuda_module, float, kernel, launch_bounds, launch_contract, thread};
 use ds41_common::put;
 
 /// `RankTop12LseCand` (:1472). Places that no token has are -inf and -1.
@@ -158,7 +158,7 @@ fn join<const N: usize>(lists: &mut SharedArray<Candidates, N>, to: usize, from:
 
 /// `philox_ds41_gumbel_fast_f32` (:1706) and `hybrid_race_score_f32` (:1729): a token's logit with its noise, in f32.
 #[inline(always)]
-fn luck(value: f32, by: f32, seed: u64, position: u64, token: i32) -> f32 {
+pub fn luck(value: f32, by: f32, seed: u64, position: u64, token: i32) -> f32 {
     const SMALL: f32 = 1.0 / 4_503_599_627_370_496.0;
     let bits = random_bits!(seed, position, token as u32);
     let log = if bits < 1 << 51 {
@@ -166,7 +166,8 @@ fn luck(value: f32, by: f32, seed: u64, position: u64, token: i32) -> f32 {
     } else {
         -(-((((1u64 << 52) - 1 - bits) as f32 + 0.5) * SMALL)).ln_1p()
     };
-    value * by - log.ln()
+    // The C++ asks for both roundings.
+    float::add_rn_f32(float::mul_rn_f32(value, by), -log.ln())
 }
 
 /// How many of a list's tokens are there for their luck.

@@ -5,12 +5,10 @@
 //! The paths and lines are those of include/ds41_dspark_int8_head.cuh of ds41-fast, at the commit in upstreams.json.
 
 use crate::noise::*;
-use crate::values::{finite, finite64, to_bf16};
+use crate::values::{finite, finite64, share, times, to_bf16};
 use cuda_core::DeviceCopy;
 use cuda_device::atomic::SystemAtomicU32;
-use cuda_device::{
-    DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread, warp,
-};
+use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp};
 use ds41_common::put;
 
 /// `ShardEntropyStats` (include/ds41_propcal.hpp:279): the greatest of the scaled logits x of a rank, and the sums of
@@ -101,29 +99,6 @@ fn sampled(temperature: f32, noise: f64) -> bool {
     finite(temperature) && temperature > 0.0 && finite64(noise) && noise > 0.0
 }
 
-/// A product that stays an instruction of its own. In `a * b - c` nvcc keeps the two steps apart, and Rust's compiler
-/// makes one of them, which rounds differently.
-#[inline(always)]
-fn times(a: f64, b: f64) -> f64 {
-    let product: f64;
-    unsafe {
-        ptx_asm!("mul.f64 %0, %1, %2;", out("=d") product, in("d") a, in("d") b, options(register_only));
-    }
-    product
-}
-
-/// `bv_clamp01` (include/ds41_block_verify.hpp:80).
-#[inline(always)]
-fn share(value: f64) -> f64 {
-    if !finite64(value) || value < 0.0 {
-        0.0
-    } else if value > 1.0 {
-        1.0
-    } else {
-        value
-    }
-}
-
 /// `merge_entropy_pair` (include/ds41_propcal.hpp:297).
 #[inline(always)]
 fn join_spreads(a: Spread, b: Spread) -> Spread {
@@ -171,7 +146,7 @@ fn stir(x: u64) -> u64 {
     x ^ x >> 31
 }
 
-/// `lookup_causal_suffix` (include/ds41_propcal.hpp:1025): the token that followed the last tokens, how sure that is,
+/// `lookup_causal_suffix` (include/ds41_propcal.hpp:1013): the token that followed the last tokens, how sure that is,
 /// and how many tokens were the same. The longest match counts, of five to three. Else the host's guess for the depth.
 #[inline(always)]
 fn look_up(it: &Suffixes, last: &[i32], known: i32, depth: u32) -> (i32, f32, i32) {

@@ -46,7 +46,7 @@ include/ds41_dspark_int8_head.cuh dspark_p19c_pack_qmix_kernel ported calibrate:
 include/ds41_dspark_int8_head.cuh dspark_p19c_reduce_qmix_kernel ported calibrate::mix_suffix
 include/ds41_dspark_int8_head.cuh dspark_p19c_scale_base_row_inplace_kernel ported calibrate::scale_rows
 include/ds41_dspark_int8_head.cuh dspark_reduce4_argmax_pack_kernel ported choose::best_of_ranks
-include/ds41_dspark_int8_head.cuh dspark_reduce_asym_top16_lse_pack_kernel todo 384 lines
+include/ds41_dspark_int8_head.cuh dspark_reduce_asym_top16_lse_pack_kernel ported reduce::choose_from_lists off DS41_DSPARK_FAST_P17F
 include/ds41_dspark_int8_head.cuh dspark_reduce_top16_lse_pack_kernel never 58 lines
 include/ds41_dspark_int8_head.cuh dspark_reduce_top8_pack_kernel never 49 lines
 include/ds41_dspark_int8_head.cuh dspark_top2_final_pack_kernel never 31 lines

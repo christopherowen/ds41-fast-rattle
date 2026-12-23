@@ -7,14 +7,16 @@ mod calibrate;
 #[allow(dead_code)]
 mod candidates;
 mod choose;
+mod gather_once;
 #[allow(dead_code)]
 mod heads;
-mod gather_once;
 #[allow(dead_code)]
 mod hint;
 mod learned;
 mod markov;
+mod network;
 mod noise;
+mod reduce;
 mod refiner;
 mod shortlist;
 mod svd;
