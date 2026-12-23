@@ -61,7 +61,7 @@ talk-wait-ppoll-requires it = record {
 
 pub waited_as : {deadline : ℕ} {entry span : List ℕ} {before middle after : List Exchange}
     → (now : ℕ) (looked_at : Looks (some now) before middle) → now + time_in span ≤ deadline
-    → Appends (waits entry span) middle after
+    → Appends (waits 1 entry span) middle after
     → Waits deadline before true after
 waited_as {deadline} {entry} {span} {before} {after} now (clock, next, is, known, _) in_time made =
     let (succeeded, shows) = known now refl in
@@ -71,6 +71,7 @@ waited_as {deadline} {entry} {span} {before} {after} now (clock, next, is, known
         succeeded = succeeded;
         now = now;
         shows = shows;
+        count = 1;
         entry = entry;
         span = span;
         is_wait = made.is_call.0;
@@ -81,7 +82,7 @@ pub seen : {found : Option ℕ} {now : ℕ} {before after : List Exchange}
     → found ≡ some now → Looks found before after → Looks (some now) before after
 seen {before} {after} is = subst (λ it. Looks it before after) is
 
-left : {deadline now : ℕ} {span : List ℕ} → time_in span ≡ deadline - now → now < deadline → now + time_in span ≤ deadline
+pub left : {deadline now : ℕ} {span : List ℕ} → time_in span ≡ deadline - now → now < deadline → now + time_in span ≤ deadline
 left is early = omega only (is, early)
 
 pub talk-wait-ppoll-always : goal.talk-wait-ppoll-always-goal

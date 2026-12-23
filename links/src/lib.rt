@@ -19,3 +19,4 @@ pub mod relay;
 pub mod star;
 pub mod talk;
 pub mod votes;
+pub mod wait;

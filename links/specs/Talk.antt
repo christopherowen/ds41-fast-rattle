@@ -43,8 +43,8 @@ sends socket bytes = request "sendto" [ socket, length bytes, 0x4040, 0, 0 ] [ b
 abbrev pub takes : (socket size : ℕ) → SystemRequest
 takes socket size = request "recvfrom_no_address" [ socket, size, 0x40, 0 ] []
 
-abbrev pub waits : (entry span : List ℕ) → SystemRequest
-waits entry span = request "ppoll" [ 1, 1, 0 ] [ entry, span ]
+abbrev pub waits : (count : ℕ) (entries span : List ℕ) → SystemRequest
+waits count entries span = request "ppoll" [ count, 1, 0 ] [ entries, span ]
 
 abbrev pub closes : (socket : ℕ) → SystemRequest
 closes socket = request "close" [ socket ] []
@@ -121,9 +121,10 @@ pub record IsWait (deadline : ℕ) (clock call : Exchange) : Type 0 where
   pub succeeded : clock.result ≡ pos 0
   pub now : ℕ
   pub shows : moment (get_or clock.received 0 []) ≡ some now
+  pub count : ℕ
   pub entry : List ℕ
   pub span : List ℕ
-  pub is_wait : call.request ≡ waits entry span
+  pub is_wait : call.request ≡ waits count entry span
   pub in_time : now + time_in span ≤ deadline
 
 -- The clock shows no time before the deadline.

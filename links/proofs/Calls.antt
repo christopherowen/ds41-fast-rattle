@@ -26,6 +26,7 @@ mod _ {before : List Exchange} where
     succeeded = it.succeeded;
     now = it.now;
     shows = it.shows;
+    count = it.count;
     entry = it.entry;
     span = it.span;
     is_wait = it.is_wait;

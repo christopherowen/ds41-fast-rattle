@@ -1,0 +1,68 @@
+//! Waiting for several sockets and pipes together. An engine has one thread, and this is the only place where that rests.
+
+ghost { from Rattle.links.specs.Wait use Readies, answers, entries };
+ghost { from Rattle.links.specs.Talk use Timely };
+ghost { from Rattle.std.specs.System.Io use Own };
+ghost { from native.List use length };
+
+use crate::clock;
+use std::os::linux;
+use std::vec::Vec;
+
+/// `POLLIN`: bytes are there, or it is at its end.
+pub const READABLE: u8 = 1;
+/// `POLLOUT`: it takes some bytes.
+pub const WRITABLE: u8 = 4;
+
+/// One to wait for. Linux also says when it has an error, or when the other end is gone, whatever the events are.
+#[derive(Clone, Copy)]
+pub struct Interest {
+    pub file: u32,
+    pub events: u8,
+}
+
+#[total]
+fn entries(those: &[Interest]) -> Vec<u8>
+    ensures { result ≡ entries those.now }
+{
+    let mut all = Vec::new();
+    for &one in those {
+        let [a, b, c, d] = one.file.to_le_bytes();
+        all.extend_from_copies(&[a, b, c, d, one.events, 0, 0, 0]);
+    }
+    all
+}
+
+/// Whether something happened to each.
+#[total]
+fn answers(raw: &[u8]) -> Vec<bool>
+    ensures { result ≡ answers raw.now }
+{
+    let mut found = Vec::new();
+    let mut rest = raw;
+    while let [_, _, _, _, _, _, low, high, later @ ..] = rest {
+        found.push(*low != 0 || *high != 0);
+        rest = later;
+    }
+    found
+}
+
+/// Waits until something happens to one of these, or the deadline is over. It says to which. If the deadline is over
+/// already, it says nothing of any.
+#[partial]
+#[never_panics]
+pub fn ready(those: &[Interest], deadline: u64) -> Vec<bool>
+    requires { (0 < length those.now) × (length those.now ≤ 65536) }
+    ensures { length result ≡ length those.now }
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io { Readies deadline those.now io.old io.new result }
+{
+    let mut all = entries(those);
+    let now = match clock::now() {
+        Some(now) if now < deadline => now,
+        _ => return answers(all.as_slice()),
+    };
+    let mut span = clock::span(deadline - now);
+    linux::ppoll(all.as_mut_slice(), those.len() as u32, Some(&mut span), 0);
+    answers(all.as_slice())
+}

@@ -9,6 +9,7 @@ from Rattle.links.specs.Round use Closes, Talks, heard, told
 from Rattle.links.specs.Talk use Talk, Timely, lets_in, makes
 from Rattle.links.specs.Votes use Each, agreements_words, is_among
 from Rattle.links.types use peers-Peer as Peer
+from Rattle.links.specs.Wait use answers, entries
 from Rattle.wire.types use agreement-Agreement as Agreement
 from RattleLanguage.Options use all
 from native.List use get_elem?, length
@@ -30,6 +31,15 @@ talk-fill = record {
   loop-bytes = λ now.
       (more : List ℕ) × Talk now.socket now.deadline now.io.old [] more now.io.now × (now.bytes.old ≡ now.args.bytes.old ++ more)
       × (length now.bytes.old ≤ now.size);
+}
+
+abbrev pub wait-entries {𝓁} : given.wait-entries-given {𝓁, _}
+wait-entries = record { loop-one = λ now. now.all ++ entries now.one-iterator ≡ entries now.those.now; }
+
+abbrev pub wait-answers {𝓁} : given.wait-answers-given {𝓁, _}
+wait-answers = record {
+  loop-rest = λ now. now.found ++ answers now.rest.now ≡ answers now.raw.now;
+  loop-rest-measure = λ now. length now.rest;
 }
 
 abbrev pub frame-whole_words {𝓁} : given.frame-whole_words-given {𝓁, _}
