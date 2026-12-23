@@ -1,0 +1,71 @@
+-- Why a row means what `Meaning` says.
+
+from Prim.Native.Nat use ℕ, ◌*◌
+from Rattle.grammar.specs use Accepts, Begun, GoodGrammar, complete, is_state, run, run_from, step
+from Rattle.grammar.specs.Lemmas.Running use can-end
+from Rattle.grammar.specs.Lemmas.Runs use may-end, reads-word
+from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
+from Rattle.masks.specs.Lemmas.Rows use in-row, no-token, some-token, which-token
+from Rattle.masks.specs.Meaning use Covers, Fits, FitsAs, RowFits, RowRight
+from Rattle.masks.specs.Rows use RowFor, allows, inside, some_below
+from Rattle.masks.specs.Tokens use can_read, is_empty, may_come, may_follow, word_of
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- `may_follow` computes whether a token fits.
+pub may-fits : (g : Grammar) → GoodGrammar g → (words : List (List ℕ)) (end : ℕ) (text : List ℕ) (state : State)
+    → run g text ≡ some state → (token : ℕ) → (may_follow g words end state token ≡ true) ↔ Fits g words end text token
+may-fits g good words end text state is token = go (eqb token end)
+  where
+    reads : (can_read g state (word_of words token) ≡ true) ↔ Begun g (text ++ word_of words token)
+    reads = reads-word g good text state is (word_of words token)
+    both : (full can : Bool) → ((not full && can) ≡ true) ↔ ((full ≡ false) × (can ≡ true))
+    both true _ = (λ never. absurd (grind_qf only never), λ it. absurd (grind_qf only (it.0)))
+    both false _ = (λ it. (refl, it), λ it. it.1)
+    go : (is_end : Bool)
+        → (cond is_end (complete g state) (not (is_empty (word_of words token)) && can_read g state (word_of words token)) ≡ true)
+          ↔ FitsAs g words text token is_end
+    go true = may-end g good text state is
+    go false =
+        let two = both (is_empty (word_of words token)) (can_read g state (word_of words token)) in
+        (λ it. let (full, can) = two.0 it in (full, reads.0 can), λ (full, begun). two.1 (full, reads.1 begun))
+
+pub row-right : (g : Grammar) (words : List (List ℕ)) (end width : ℕ) (state : Option State) (row : Option (List ℕ))
+    → RowFor (may_come g words end state) width row → RowRight g words end width state row
+row-right _ _ _ _ none _ _ = tt
+row-right g words end width (some state) none empty = λ good text is.
+    let fits = may-fits g good words end text state is in
+    let never : (token : ℕ) → inside width token ≡ true → ¬ (Fits g words end text token) = λ token inner it.
+        let small = in-row width token (grind_qf only inner) in
+        grind_qf only (some-token (32 * width) (may_follow g words end state) token small ((fits token).1 it), empty) in
+    (never, λ (last, bytes) _. go last bytes good text is never (can-end g good text state is))
+  where
+    go : inside width end ≡ true
+        → ((state : State) (byte : ℕ) → is_state (step g state byte) ≡ true
+          → (token : ℕ) × (inside width token ≡ true) × (eqb token end ≡ false) × (word_of words token ≡ [ byte ]))
+        → GoodGrammar g → (text : List ℕ) → run g text ≡ some state → ((token : ℕ) → inside width token ≡ true → ¬ (Fits g words end text token))
+        → (rest : List ℕ) × Accepts g (text ++ rest) → ⊥
+    go last _ _ text _ never ([], done) =
+        let equal : true ≡ eqb end end = grind_qf in
+        never end last (subst (FitsAs g words text end) equal (subst (Accepts g) (append-nil text) done))
+    go _ bytes good text is never (byte ∷ rest, done) =
+        let begun : Begun g (text ++ [ byte ]) = (rest, subst (Accepts g) (sym (append_assoc text [ byte ] rest)) done) in
+        let taken : is_state (step g state byte) ≡ true = (reads-word g good text state is [ byte ]).1 begun in
+        let (token, inner, other, word-is) = bytes state byte taken in
+        never token inner (subst (FitsAs g words text token) (sym other)
+          (subst (λ word. (is_empty word ≡ false) × Begun g (text ++ word)) (sym word-is) (refl, begun)))
+row-right g words end width (some state) (some row) (_, _, all) = λ good text is.
+    let fits = may-fits g good words end text state is in
+    (λ token.
+        let both = split (inside width token) (may_follow g words end state token) in
+        (λ it. let (inner, may) = both.0 (sym (all token) ∙ it) in (inner, (fits token).0 may),
+          λ (inner, it). all token ∙ both.1 (inner, (fits token).1 it)),
+      λ _ never. absurd (grind_qf only never))
+  where
+    split : (a b : Bool) → ((a && b) ≡ true) ↔ ((a ≡ true) × (b ≡ true))
+    split true _ = (λ it. (refl, it), λ it. it.1)
+    split false _ = (λ never. absurd (grind_qf only never), λ it. absurd (grind_qf only (it.0)))

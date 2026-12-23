@@ -1,0 +1,279 @@
+-- What gets into a row.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.grammar.specs use complete
+from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
+from Rattle.masks.specs.Lemmas.Rows use in-row, no-bit, no-token, some-token, which-token
+from Rattle.masks.specs.Lemmas.Trails use all-found, never-the-end
+from Rattle.masks.specs use
+    GoodOrder, RowFor, allows, followers, found, inside, is_among, is_free, may_follow, size_of, some_below, width_of, word_of, zeros
+from Rattle.masks.types use vocabulary-Entry as Entry
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, get_or-eq_default, get_or-replicate, length, length-replicate
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Before the text
+
+pub free-fits : (words : List (List ℕ)) (end token : ℕ) → is_free words end token ≡ true
+    → inside (width_of (size_of words end)) token ≡ true
+free-fits words end token is =
+    let below : token < size_of words end = grind_qf only is in
+    let fits : token / 32 < width_of (size_of words end) = wide (size_of words end) token below in grind_qf only fits
+  where
+    wide : (size token : ℕ) → token < size → token / 32 < width_of size
+    wide size token below = go (same_or_not (size % 32) 0)
+      where
+        go : (size % 32 ≡ 0) ⊎ ¬ (size % 32 ≡ 0) → token / 32 < width_of size
+        go (inl is) = rw (is) (omega only (is, below))
+        go (inr differs) =
+            let equal : eqb (size % 32) 0 ≡ false = grind_qf only differs in rw (equal) (omega only (differs, below))
+
+pub free-row : (words : List (List ℕ)) (end width first : ℕ) (free row : List ℕ)
+    → ((token : ℕ) → allows free token ≡ is_free words end token) → ¬ (width ≡ 0) → first < size_of words end
+    → ((end ≡ 0) → first ≡ 1) → (¬ (end ≡ 0) → first ≡ 0) → length row ≡ width
+    → ((token : ℕ) → allows row token ≡ (inside width token && allows free token))
+    → RowFor (is_free words end) width (some row)
+free-row words end width first free row all some-width below one zeroth long same =
+    (some-token (32 * width) (is_free words end) first small fine, long, λ token. same token ∙ ap (λ it. inside width token && it) (all token))
+  where
+    differs : (it : (end ≡ 0) ⊎ ¬ (end ≡ 0)) → ¬ (first ≡ end)
+    differs (inl is) = omega only (is, one is)
+    differs (inr not_it) = let z = zeroth not_it in λ same. not_it (sym same ∙ z)
+    small : first < 32 * width
+    small = go (same_or_not end 0)
+      where
+        go : (end ≡ 0) ⊎ ¬ (end ≡ 0) → first < 32 * width
+        go (inl is) = omega only (one is, some-width)
+        go (inr not_it) = omega only (zeroth not_it, some-width)
+    fine : is_free words end first ≡ true
+    fine = grind_qf only (below, differs (same_or_not end 0))
+
+-- With fewer than two tokens there may be none.
+pub no-free-row : (words : List (List ℕ)) (end width first : ℕ) → (width ≡ 0) ⊎ (size_of words end ≤ first)
+    → ((end ≡ 0) → first ≡ 1) → (¬ (end ≡ 0) → first ≡ 0) → RowFor (is_free words end) width none
+no-free-row words end width first why one zeroth = no-token (32 * width) (is_free words end) (fits why)
+  where
+    size-end : end < size_of words end
+    size-end = grind_qf
+    fits : (width ≡ 0) ⊎ (size_of words end ≤ first) → (token : ℕ) → token < 32 * width → is_free words end token ≡ false
+    fits (inl is) token below = absurd (omega only (is, below))
+    fits (inr small) token _ = go (same_or_not end 0)
+      where
+        go : (end ≡ 0) ⊎ ¬ (end ≡ 0) → is_free words end token ≡ false
+        go (inl is) = grind_qf only (small, one is, is)
+        go (inr not_it) = absurd (omega only (small, zeroth not_it, size-end))
+
+-- ## In the text
+
+pub no-zero : (width token : ℕ) → allows (zeros width) token ≡ false
+no-zero width token = go (width_or token)
+  where
+    width_or : (token : ℕ) → (token / 32 < width) ⊎ (width ≤ token / 32)
+    width_or token = grind_qf
+    go : (token / 32 < width) ⊎ (width ≤ token / 32) → allows (zeros width) token ≡ false
+    go (inl below) = grind_qf (get_or-replicate {A = ℕ} 0 0 width below, no-bit (token % 32))
+    go (inr over) = grind_qf (length-replicate {A = ℕ} width 0, over)
+
+-- The row, what is still to be found, and what may follow.
+mod _ (g : Grammar) (state : State) (words : List (List ℕ)) (end : ℕ) (order : List Entry) (good : GoodOrder words end order)
+    (width : ℕ) where
+  abbrev pub Filled : (row : List ℕ) → (rest : List ℕ) → Type 0
+  Filled row rest =
+      (token : ℕ) → inside width token ≡ true → (allows row token || is_among token rest) ≡ may_follow g words end state token
+
+  abbrev pub Any : (row : List ℕ) → Bool → Type 0
+  Any row any = ((token : ℕ) → any ≡ false → allows row token ≡ false) × (any ≡ true → (token : ℕ) × (allows row token ≡ true))
+
+  and-false : (it : Bool) → (it && false) ≡ false
+  and-false true = refl
+  and-false false = refl
+
+  whole : (token : ℕ) (ends : Bool) → ends ≡ complete g state
+      → ((ends && eqb token end) || is_among token (followers g state words order)) ≡ may_follow g words end state token
+  whole token ends is = go (same_or_not token end)
+    where
+      go : (token ≡ end) ⊎ ¬ (token ≡ end)
+          → ((ends && eqb token end) || is_among token (followers g state words order)) ≡ may_follow g words end state token
+      go (inl same) =
+          let never = subst (λ it. is_among it (followers g state words order) ≡ false) (sym same) (never-the-end g state words end order good) in
+          let equal : eqb token end ≡ true = grind_qf only same in rw (never, equal) (grind_qf only is)
+      go (inr differs) =
+          let equal : eqb token end ≡ false = grind_qf only differs in
+          grind_qf only (all-found g state words end order good token equal, equal)
+
+  -- If the text isn't right as it is.
+  pub nothing-yet : complete g state ≡ false → Filled (zeros width) (followers g state words order) × Any (zeros width) false
+  nothing-yet is =
+      (λ token _. rw (no-zero width token) (whole token false (sym is)),
+        (λ token _. no-zero width token, λ never. absurd (grind_qf only never)))
+
+  -- If it is, the end may come.
+  pub with-end : (row : List ℕ) (added : Bool) → complete g state ≡ true → added ≡ inside (length (zeros width)) end
+      → ((token : ℕ) → allows row token ≡ (allows (zeros width) token || (inside (length (zeros width)) token && eqb token end)))
+      → Filled row (followers g state words order) × Any row added
+  with-end row added is fits adds =
+      (λ token inner. rw (now token) (grind_qf only (inner, whole token true (sym is))),
+        (λ token none_is. now token ∙ out token none_is, λ it_is. (end, now end ∙ at-end it_is)))
+    where
+      wide : length (zeros width) ≡ width
+      wide = length-replicate {A = ℕ} width 0
+      now : (token : ℕ) → allows row token ≡ (inside width token && eqb token end)
+      now token = adds token ∙ rw (no-zero width token, wide) refl
+      out : (token : ℕ) → added ≡ false → (inside width token && eqb token end) ≡ false
+      out token none_is = go (same_or_not token end)
+        where
+          not-in : inside width end ≡ false
+          not-in = subst (λ it. inside it end ≡ false) wide (sym fits ∙ none_is)
+          go : (token ≡ end) ⊎ ¬ (token ≡ end) → (inside width token && eqb token end) ≡ false
+          go (inl same) = subst (λ it. (inside width it && eqb it end) ≡ false) (sym same) (grind_qf only not-in)
+          go (inr differs) = grind_qf only differs
+      at-end : added ≡ true → (inside width end && eqb end end) ≡ true
+      at-end it_is =
+          let inner : inside width end ≡ true = subst (λ it. inside it end ≡ true) wide (sym fits ∙ it_is) in grind_qf only inner
+
+  pub one-found : (row new : List ℕ) (one : ℕ) (rest before : List ℕ) (any added : Bool) → length row ≡ width
+      → before ≡ one ∷ rest → added ≡ inside (length row) one
+      → ((token : ℕ) → allows new token ≡ (allows row token || (inside (length row) token && eqb token one)))
+      → Filled row before → Any row any → Filled new rest × Any new (cond added true any)
+  one-found row new one rest before any added wide is fits adds filled (none_yet, one_yet) =
+      (λ token inner. more token inner (filled token inner), go added refl)
+    where
+      now : (token : ℕ) → allows new token ≡ (allows row token || (inside width token && eqb token one))
+      now token = subst (λ it. allows new token ≡ (allows row token || (inside it token && eqb token one))) wide (adds token)
+      added-is : added ≡ inside width one
+      added-is = subst (λ it. added ≡ inside it one) wide fits
+      more : (token : ℕ) → inside width token ≡ true
+          → (allows row token || is_among token before) ≡ may_follow g words end state token
+          → (allows new token || is_among token rest) ≡ may_follow g words end state token
+      more token inner all =
+          let split : is_among token before ≡ (eqb token one || is_among token rest) = ap (is_among token) is in
+          rw (now token) (bools (allows row token) (eqb token one) (is_among token rest) (inside width token) inner
+            ∙ ap (λ it. allows row token || it) (sym split) ∙ all)
+        where
+          bools : (a b c d : Bool) → d ≡ true → ((a || (d && b)) || c) ≡ (a || (b || c))
+          bools true _ _ _ _ = refl
+          bools false b c true _ = refl
+          bools false _ _ false never = absurd (grind_qf only never)
+      go : (it : Bool) → it ≡ added → Any new (cond it true any)
+      go true it_is =
+          (λ _ never. absurd (grind_qf only never),
+            λ _. (one, now one ∙ (let inner : inside width one ≡ true = sym added-is ∙ sym it_is in last (allows row one) inner)))
+        where
+          last : (a : Bool) → inside width one ≡ true → (a || (inside width one && eqb one one)) ≡ true
+          last true _ = refl
+          last false inner = grind_qf only inner
+      go false not_it =
+          (λ token was. now token ∙ still token (none_yet token was), λ was. let (token, there) = one_yet was in (token, now token ∙ rw (there) refl))
+        where
+          not-in : inside width one ≡ false
+          not-in = sym added-is ∙ sym not_it
+          still : (token : ℕ) → allows row token ≡ false → (allows row token || (inside width token && eqb token one)) ≡ false
+          still token empty = same_not (same_or_not token one)
+            where
+              same_not : (token ≡ one) ⊎ ¬ (token ≡ one) → (allows row token || (inside width token && eqb token one)) ≡ false
+              same_not (inl same) =
+                  let out : inside width token ≡ false = subst (λ it. inside width it ≡ false) (sym same) not-in in
+                  rw (empty, out) refl
+              same_not (inr differs) = let equal : eqb token one ≡ false = grind_qf only differs in rw (empty, equal) (and-false (inside width token))
+
+  pub all-in : (row : List ℕ) (any : Bool) → length row ≡ width → Filled row [] → Any row any
+      → RowFor (may_follow g words end state) width (cond any (some row) none)
+  all-in row true wide filled (_, one) =
+      let (token, there) = one refl in
+      let inner = within token there in
+      (some-token (32 * width) (may_follow g words end state) token (in-row width token (grind_qf only inner)) (sym (is token inner) ∙ there),
+        wide, all)
+    where
+      within : (token : ℕ) → allows row token ≡ true → inside width token ≡ true
+      within token there = subst (λ it. inside it token ≡ true) wide (first (inside (length row) token) refl)
+        where
+          first : (it : Bool) → it ≡ inside (length row) token → inside (length row) token ≡ true
+          first true it_is = sym it_is
+          first false not_it = absurd (grind_qf only (there, not_it))
+      is : (token : ℕ) → inside width token ≡ true → allows row token ≡ may_follow g words end state token
+      is token inner = or-none (allows row token) ∙ filled token inner
+        where
+          or-none : (it : Bool) → it ≡ (it || false)
+          or-none true = refl
+          or-none false = refl
+      all : (token : ℕ) → allows row token ≡ (inside width token && may_follow g words end state token)
+      all token = go (inside width token) refl
+        where
+          go : (it : Bool) → it ≡ inside width token → allows row token ≡ (it && may_follow g words end state token)
+          go true it_is = is token (sym it_is)
+          go false not_it =
+              let out : inside (length row) token ≡ false = subst (λ it. inside it token ≡ false) (sym wide) (sym not_it) in
+              grind_qf only out
+  all-in row false wide filled (empty, _) =
+      no-token (32 * width) (may_follow g words end state) λ token below.
+        let inner : token / 32 < width = omega only below in
+        let fine : inside width token ≡ true = grind_qf only inner in sym (filled token fine) ∙ rw (empty token refl) refl
+
+-- ## If anything may come
+
+pub at-the-end : (g : Grammar) (state : State) (words : List (List ℕ)) (end : ℕ) → complete g state ≡ true
+    → some_below (size_of words end) (may_follow g words end state) ≡ true
+at-the-end g state words end is =
+    let equal : eqb end end ≡ true = grind_qf in
+    let inner : end < size_of words end = grind_qf in
+    some-token (size_of words end) (may_follow g words end state) end inner (rw (equal) is)
+
+pub can-go-on : (g : Grammar) (state : State) (words : List (List ℕ)) (end : ℕ) (order : List Entry) (good : GoodOrder words end order)
+    → complete g state ≡ false → (first : Option ℕ) (rest : List ℕ) → followers g state words order ≡ found first rest
+    → elim first [ none ↦ false | some _ ↦ true ] ≡ some_below (size_of words end) (may_follow g words end state)
+can-go-on g state words end order good ends first rest is = go first is
+  where
+    may : ℕ → Bool
+    may = may_follow g words end state
+    small : (token : ℕ) → may token ≡ true → token < size_of words end
+    small token fine = cases (same_or_not token end)
+      where
+        size-end : end < size_of words end
+        size-end = grind_qf
+        size-words : length words ≤ size_of words end
+        size-words = grind_qf
+        cases : (token ≡ end) ⊎ ¬ (token ≡ end) → token < size_of words end
+        cases (inl same) = omega only (same, size-end)
+        cases (inr _) = within (inside_or token)
+          where
+            inside_or : (token : ℕ) → (token < length words) ⊎ (length words ≤ token)
+            inside_or token = grind_qf
+            within : (token < length words) ⊎ (length words ≤ token) → token < size_of words end
+            within (inl below) = omega only (below, size-words)
+            within (inr over) =
+                let empty : word_of words token ≡ [] = get_or-eq_default words [] over in
+                let equal : may token ≡ false = rw (empty) (none-there (eqb token end)) in absurd (grind_qf only (fine, equal))
+              where
+                none-there : (it : Bool) → cond it (complete g state) false ≡ false
+                none-there true = ends
+                none-there false = refl
+    at-end : may end ≡ false
+    at-end = let equal : eqb end end ≡ true = grind_qf in rw (equal) ends
+    go : (it : Option ℕ) → followers g state words order ≡ found it rest
+        → elim it [ none ↦ false | some _ ↦ true ] ≡ some_below (size_of words end) may
+    go none nothing-is = sym (no-token (size_of words end) may λ token _. never_may token (same_or_not token end))
+      where
+        never_may : (token : ℕ) → (token ≡ end) ⊎ ¬ (token ≡ end) → may token ≡ false
+        never_may token (inl same) = subst (λ it. may it ≡ false) (sym same) at-end
+        never_may token (inr differs) =
+            let equal : eqb token end ≡ false = grind_qf only differs in
+            sym (all-found g state words end order good token equal) ∙ ap (is_among token) nothing-is
+    go (some token) one-is = sym (some-token (size_of words end) may token (small token fine) fine)
+      where
+        among : is_among token (followers g state words order) ≡ true
+        among = ap (is_among token) one-is ∙ grind_qf
+        fine : may token ≡ true
+        fine = cases (same_or_not token end)
+          where
+            cases : (token ≡ end) ⊎ ¬ (token ≡ end) → may token ≡ true
+            cases (inl same) =
+                let never = never-the-end g state words end order good in
+                absurd (grind_qf only (subst (λ it. is_among it (followers g state words order) ≡ true) same among, never))
+            cases (inr differs) =
+                let equal : eqb token end ≡ false = grind_qf only differs in
+                sym (all-found g state words end order good token equal) ∙ among
