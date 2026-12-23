@@ -3,29 +3,43 @@
 
 mod decode;
 mod graphs;
+mod head;
+mod moves;
 mod prompt;
+mod states;
 
-use crate::device::Device;
+use crate::check;
+use crate::device::{Device, Event};
 use crate::error::Result;
 use crate::kernels::On;
 use crate::layers::Layers;
+use crate::memory::Pinned;
 use crate::model::{HIDDEN, VOCABULARY};
 use crate::mover::Loaded;
 use crate::not_ported;
 use crate::orders::{Answer, Asked, Sampling};
 use crate::pass::{Part, Pass};
+use crate::slots::Slots;
 use crate::weights::Weights;
-use crate::work::Kind;
+use crate::work::{Kind, SLOTS};
 use graphs::Graphs;
+use head::{Head, Suspects};
 
 /// What passes have on the GPU for themselves: what the head needs, and the graphs of decode passes.
 pub struct Passes {
     graphs: Graphs,
+    head: Head,
+    /// When a pass with drafts has ended but for what the drafter gets of it. `ev_fwd_out`.
+    ended: Event,
+    /// For each slot the weights 1, 0, 0 and 0.
+    first: Pinned<f32>,
 }
 
 impl Passes {
-    pub fn new(_device: &Device, _most: usize) -> Result<Self> {
-        Ok(Self { graphs: Graphs::default() })
+    pub fn new(device: &Device) -> Result<Self> {
+        let mut first = device.pinned("h_first_stream", 4 * SLOTS)?;
+        first.values_mut(..)?.iter_mut().step_by(4).for_each(|weight| *weight = 1.0);
+        Ok(Self { graphs: Graphs::default(), head: Head::new(device)?, ended: device.event("ev_fwd_out")?, first })
     }
 }
 
@@ -68,7 +82,45 @@ pub fn warm(_all: &mut Loaded) -> Result<Answer> {
 }
 
 /// `Order::Sample`. `sample_from_slots_last_hidden_batch`.
-pub fn sample(_all: &mut Loaded, _slots: &[Sampling]) -> Result<Answer> {
-    not_ported!("sampling from a slot's last row")?;
-    Ok(Answer::Tokens(Vec::new()))
+///
+/// Each slot's row goes into the first of four streams that are empty otherwise, and is weighed with 1, so that the
+/// same norm runs as at the end of a pass.
+pub fn sample(all: &mut Loaded, asked: &[Sampling]) -> Result<Answer> {
+    let count = asked.len();
+    check!(0 < count && count <= SLOTS, "a token for {count} slots");
+    let Loaded { gpu, weights, slots, pass, layers, passes, .. } = &mut *all;
+    let (on, stream, rows) = (gpu.on(), &gpu.stream, &mut layers.rows);
+    stream.fill(&mut rows.streams, ..count * 4 * HIDDEN, 0)?;
+    for (row, of) in asked.iter().enumerate() {
+        let slot = of.slot as usize;
+        let to = stream.write(&mut rows.streams, row * 4 * HIDDEN..(row * 4 + 1) * HIDDEN)?;
+        stream.copy(to, stream.read(&slots.last, slot * HIDDEN..(slot + 1) * HIDDEN)?)?;
+    }
+    stream.put(&mut rows.weighed, 0, &passes.first, ..count * 4)?;
+    pass.choose_only(count);
+    let samples: Vec<_> = asked.iter().map(|of| (of.position, of.sample)).collect();
+    let head = &mut passes.head;
+    states::norm(on, &weights.norm, rows, 0..count, 0, false)?;
+    pass.send_samples(stream, &samples)?;
+    head.choose(on, weights, &rows.input, pass, &slots.faults, count, false)?;
+    head.pack(on, pass, &slots.faults, count, Suspects::None, false)?;
+    head.send(on, count)?;
+    stream.finish()?;
+    let asked: Vec<_> = asked.iter().map(|of| (of.slot as usize, of.position)).collect();
+    Ok(Answer::Tokens(by_host(on, weights, slots, head, &asked)?))
+}
+
+/// The best tokens of all ranks for rows of slots, which this rank's candidates have come for. A slot whose entries are
+/// bad at that position gets none.
+fn by_host(
+    on: On<'_>, weights: &Weights, slots: &Slots, head: &Head, asked: &[(usize, u32)],
+) -> Result<Vec<Option<u32>>> {
+    let mut own = head.sent(asked.len())?;
+    for (candidate, &(slot, position)) in own.iter_mut().zip(asked) {
+        if slots.faults.first(slot).is_some_and(|first| first <= position) {
+            candidate.0 = f64::INFINITY.to_bits();
+        }
+    }
+    let best = head::best_by_host(on.ring, weights.rank, &own)?;
+    Ok(best.iter().map(head::token).collect())
 }

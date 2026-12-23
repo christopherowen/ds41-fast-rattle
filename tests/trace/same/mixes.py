@@ -52,7 +52,8 @@ def mix_norm_quantize(l):
     assert (is_bf16, int(width), epsilon, before) == ('1', ROW, EPSILON, '0')
     m = int(rows)
     if codes == '0':
-        return 'mix_and_norm', [streams, 2560 * m, weighed, m, norm, 640, out, 640 * m, *same.nothing, epsilon]
+        name = 'mix_and_norm_early' if l.template == ['true'] else 'mix_and_norm'
+        return name, [streams, 2560 * m, weighed, m, norm, 640, out, 640 * m, *same.nothing, epsilon]
     return 'mix_norm_quantize', [streams, 2560 * m, weighed, m, norm, ROW, out, ROW * m, codes, ROW * m,
                                  scales, 160 * m, epsilon]
 

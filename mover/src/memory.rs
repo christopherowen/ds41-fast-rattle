@@ -17,6 +17,7 @@ use crate::error::{During, Result};
 use crate::order::{Held, Log};
 use cuda_core::sys::{self, CUdeviceptr};
 use cuda_core::{CudaContext, DeviceAllocation, DeviceBuffer, DeviceCopy, IntoResult, RawDeviceBuffer};
+use cuda_device::atomic::SystemAtomicU32;
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -50,11 +51,13 @@ unsafe impl Plain for ds41_prefill::attention::Coded {}
 unsafe impl Plain for ds41_prefill::attention::Entry {}
 // SAFETY: a word and two halves of one.
 unsafe impl Plain for ds41_prefill::routes::Work {}
+// SAFETY: a score, a token and a word that is zero, with a size of 16.
+unsafe impl Plain for ds41_core::slots::Candidate {}
 // SAFETY: an array has no gaps that its elements don't have.
 unsafe impl<T: Plain, const N: usize> Plain for [T; N] {}
 
-/// Elements that others may write while a kernel reads or writes them: other threads of the same launch, kernels on other
-/// streams, the CPU, or the network card. So they are made of atomics and cells.
+/// Elements that others may write while a kernel reads or writes them: other threads of the same launch, kernels on
+/// other streams, the CPU, or the network card. So they are made of atomics and cells.
 ///
 /// # Safety
 /// Every pattern of bits is a value of the type, and all of its bytes are in atomics or `UnsafeCell`s.
@@ -74,7 +77,7 @@ macro_rules! shared {
 // A crate of kernels that has types of its own for this adds them here.
 shared! {
     cuda_device::atomic::DeviceAtomicU32
-    cuda_device::atomic::SystemAtomicU32
+    SystemAtomicU32
     ds41_ring::state::Control
     ds41_ring::state::State
     ds41_streams::wire::Waves
@@ -603,16 +606,16 @@ impl Stream {
     }
 
     /// For a slice that the C++ kernel takes as a null pointer.
-    pub fn nothing<T: Plain>(&self) -> Result<Read<'static, T>> {
+    pub fn nothing<T: 'static>(&self) -> Result<Read<'static, T>> {
         Ok(Read { view: self.empty()?, from: PhantomData })
     }
 
     /// For a slice that the C++ kernel takes as a null pointer, and would write.
-    pub fn nothing_mut<T: Plain>(&self) -> Result<Write<'static, T>> {
+    pub fn nothing_mut<T: 'static>(&self) -> Result<Write<'static, T>> {
         Ok(Write { view: self.empty()?, from: PhantomData })
     }
 
-    fn empty<T: Plain>(&self) -> Result<DeviceBuffer<T>> {
+    fn empty<T>(&self) -> Result<DeviceBuffer<T>> {
         let bytes = Bytes { start: 0, bytes: 0, context: self.device().context().clone() };
         // SAFETY: there are no elements.
         Ok(unsafe { DeviceBuffer::from_storage(RawDeviceBuffer::foreign(Arc::new(bytes), 0), 0) }?)
@@ -759,34 +762,58 @@ impl Device {
     }
 }
 
-/// A word of pinned memory that the host may write at any time, while kernels read it. It is there until the process
-/// ends.
-pub struct Signal {
-    word: Open,
-    here: &'static AtomicU32,
+/// Words of pinned memory that the host and kernels on any stream may read and write at any time. They are there until
+/// the process ends.
+pub struct Words {
+    open: Open,
+    here: &'static [AtomicU32],
 }
 
+/// A word that only the host writes.
+pub struct Signal(Words);
+
 impl Device {
+    /// So many words, all zeros.
+    pub fn words(&self, name: &str, len: usize) -> Result<Words> {
+        check!(len > 0, "`{name}` has no words");
+        let words = self.pinned_for_kernels::<u32>(name, len)?;
+        let start = words.block.start.cast::<u32>();
+        std::mem::forget(words);
+        // SAFETY: the words are aligned and never freed, and from here on they are only used as atomics, here and by
+        // kernels.
+        let here = unsafe { std::slice::from_raw_parts(start.cast::<AtomicU32>(), len) };
+        // SAFETY: the same. The GPU has them at the same address.
+        Ok(Words { open: unsafe { Open::at(self, name, start as u64, size_of_val(here)) }?, here })
+    }
+
     /// A signal that is zero.
     pub fn signal(&self, name: &str) -> Result<Signal> {
-        let word = self.pinned_for_kernels::<u32>(name, 1)?;
-        let start = word.block.start.cast::<u32>();
-        std::mem::forget(word);
-        // SAFETY: the word is aligned and never freed, and from here on it is only used as an atomic, here and by
-        // kernels.
-        let here = unsafe { AtomicU32::from_ptr(start) };
-        // SAFETY: the same. The GPU has it at the same address.
-        Ok(Signal { word: unsafe { Open::at(self, name, start as u64, size_of::<u32>()) }?, here })
+        Ok(Signal(self.words(name, 1)?))
+    }
+}
+
+impl Words {
+    pub fn read(&self, range: impl RangeBounds<usize>) -> Result<Read<'_, SystemAtomicU32>> {
+        let (from, len) = part(range, self.here.len(), &self.open.name)?;
+        self.open.part(from * 4..(from + len) * 4)
+    }
+}
+
+impl Deref for Words {
+    type Target = [AtomicU32];
+
+    fn deref(&self) -> &[AtomicU32] {
+        self.here
     }
 }
 
 impl Signal {
     pub fn set(&self, value: u32) {
-        self.here.store(value, Ordering::Release);
+        self.0[0].store(value, Ordering::Release);
     }
 
-    pub fn read(&self) -> Result<Read<'_, cuda_device::atomic::SystemAtomicU32>> {
-        self.word.part(..)
+    pub fn read(&self) -> Result<Read<'_, SystemAtomicU32>> {
+        self.0.read(..)
     }
 }
 

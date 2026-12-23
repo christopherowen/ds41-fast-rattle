@@ -8,6 +8,7 @@ use crate::check;
 use crate::device::{Device, Stream};
 use crate::engram::fours::IMAGE;
 use crate::error::{Error, Result};
+use crate::kernels::On;
 use crate::memory::{Buffer, Pinned, Read, Write};
 use crate::model::{ENGRAM_LAYERS, WINDOW};
 use crate::not_ported;
@@ -157,6 +158,8 @@ pub struct Pass {
     /// The samples of a prompt on their way, since the copy of its block may not have ended. `h_fwd_seeds` and others.
     samples: [Pinned<u32>; 3],
     rows: usize,
+    /// Whether the rows are in `few`.
+    is_few: bool,
     alike: Option<Alike>,
     /// The first position, if the kernels find the rows of a window themselves. `inline_win_p0_`.
     pub inline: Option<u32>,
@@ -188,6 +191,7 @@ impl Pass {
             many,
             samples,
             rows: 0,
+            is_few: true,
             alike: None,
             inline: None,
             images: device.zeros("d_vis_row_mask", most)?,
@@ -225,7 +229,7 @@ impl Pass {
     }
 
     fn block(&self) -> &Block {
-        if self.rows <= FEW { &self.few } else { &self.many }
+        if self.is_few { &self.few } else { &self.many }
     }
 
     pub fn read(&self, stream: &Stream, part: Part) -> Result<Read<'_, u32>> {
@@ -233,11 +237,13 @@ impl Pass {
         stream.read(&block.memory, part.words(block.most, self.rows))
     }
 
-    /// A part that has one word for each row, for some of the rows.
-    pub fn rows_of(&self, stream: &Stream, part: Part, rows: Range<usize>) -> Result<Read<'_, u32>> {
-        let all = part.words(self.block().most, self.rows);
-        check!(all.len() == self.rows && rows.end <= self.rows, "rows {rows:?} of {} in {part:?}", self.rows);
-        stream.read(&self.block().memory, all.start + rows.start..all.start + rows.end)
+    /// What a part has for some of the rows.
+    pub fn read_rows(&self, stream: &Stream, part: Part, rows: Range<usize>) -> Result<Read<'_, u32>> {
+        let block = self.block();
+        check!(rows.start <= rows.end && rows.end <= self.rows, "rows {rows:?} of {}", self.rows);
+        let start = part.words(block.most, 0).start;
+        let words = |rows| start + part.words(block.most, rows).len();
+        stream.read(&block.memory, words(rows.start)..words(rows.end))
     }
 
     /// Several parts for a kernel that writes some of them.
@@ -245,7 +251,7 @@ impl Pass {
         &mut self, stream: &Stream, reads: [Part; R], writes: [Part; W],
     ) -> Result<([Read<'_, u32>; R], [Write<'_, u32>; W])> {
         let rows = self.rows;
-        let block = if rows <= FEW { &mut self.few } else { &mut self.many };
+        let block = if self.is_few { &mut self.few } else { &mut self.many };
         let words = |part: Part| part.words(block.most, rows);
         stream.parts(&mut block.memory, reads.map(words), writes.map(words))
     }
@@ -260,7 +266,7 @@ impl Pass {
         check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());
         let few = rows <= FEW;
         let inline = !few && !decodes && branched.is_none() && work.parts.len() == 1 && rows > 1024;
-        self.rows = rows;
+        (self.rows, self.is_few) = (rows, few);
         let is_image = |tokens: &[u32]| tokens.contains(&IMAGE);
         self.has_images = work.parts.iter().any(|part| is_image(&part.tokens));
         check!(!(decodes && self.has_images), "an image in a decode pass");
@@ -304,13 +310,41 @@ impl Pass {
         put(words(Part::Last))
     }
 
+    /// Leaves out the first rows, those from `from` to `to`, for all layers that follow. The numbers of rows in `Window`
+    /// count from the first one that is left. `CedRowView::advance_meta_and_win`.
+    pub fn leave_out(&mut self, on: On<'_>, from: usize, to: usize) -> Result<()> {
+        check!(from <= to && to < self.rows, "rows {from}..{to} of {} go", self.rows);
+        if from == to {
+            return Ok(());
+        }
+        if let Some(first) = &mut self.inline {
+            *first += (to - from) as u32;
+            return Ok(());
+        }
+        let On { kernels, stream, .. } = on;
+        let block = if self.is_few { &mut self.few } else { &mut self.many };
+        let words = Part::Window.words(block.most, self.rows);
+        let program = &kernels.attention.move_rows;
+        program.move_rows(
+            stream,
+            &*kernels.one(((self.rows - to) * WINDOW).div_ceil(256), 256, |shape| program.prepare_move_rows(shape))?,
+            &mut *stream.write(&mut block.memory, words.start + to * WINDOW..words.end)?.of()?,
+            (to - from) as i32,
+        )?;
+        Ok(())
+    }
+
+    /// Forgets the last pass, for so many rows that only choose a token from what their slots have.
+    pub fn choose_only(&mut self, rows: usize) {
+        (self.rows, self.is_few, self.has_images, self.alike, self.inline) = (rows, false, false, None, None);
+    }
+
     /// Sends how to sample the rows that a prompt's pass was asked for, one for each part: a position and a sample. A
     /// decode pass has them already.
     pub fn send_samples(&mut self, stream: &Stream, samples: &[(u32, Sample)]) -> Result<()> {
-        let few = self.rows <= FEW;
         check!(samples.len() <= SLOTS.min(self.rows), "{} samples for {} rows", samples.len(), self.rows);
         for (part, here) in SAMPLED.into_iter().zip(&mut self.samples) {
-            let block = if few { &mut self.few } else { &mut self.many };
+            let block = if self.is_few { &mut self.few } else { &mut self.many };
             let words = part.words(block.most, samples.len());
             let mut to = here.values_mut(..words.len())?;
             for (words, (at, sample)) in to.chunks_exact_mut(size_of_sample(part)).zip(samples) {

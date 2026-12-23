@@ -63,7 +63,7 @@ impl Long {
             &*stream.read(&rows.shared, new)?.of()?,
             &*stream.nothing()?,
             &*stream.read(&layer.attention.key_norm, ..)?,
-            &*pass.rows_of(stream, Part::Positions, own.clone())?.of()?,
+            &*pass.read_rows(stream, Part::Positions, own.clone())?.of()?,
             &*attention.speeds_of(stream, number)?,
             &mut *stream.write(keys, at..at + m * ROW)?.of()?,
             m as u32,
@@ -115,7 +115,7 @@ impl Long {
         {
             let codes = stream.read(&rows.codes, batch.codes(QUERY))?;
             let x = Matrix::rows(codes, stream.read(&rows.scales, batch.scales(QUERY))?, QUERY)?;
-            let positions = pass.rows_of(stream, Part::Positions, own.clone())?.of()?;
+            let positions = pass.read_rows(stream, Part::Positions, own.clone())?.of()?;
             let to = stream.write(&mut rows.shared, ..m * 2 * HEADS_ROW)?;
             tiles::queries(on, &x, &layer.attention.up, to, &positions, &attention.speeds_of(stream, number)?)?;
         }
@@ -130,7 +130,7 @@ impl Long {
         program.turns(
             stream,
             &*kernels.one(m.div_ceil(8), 256, |shape| program.prepare_turns(shape))?,
-            &*pass.rows_of(stream, Part::Positions, own.clone())?.of()?,
+            &*pass.read_rows(stream, Part::Positions, own.clone())?.of()?,
             &*attention.speeds_of(stream, number)?,
             &mut *stream.write(&mut rows.codes, codes.clone())?.of()?,
             4,
@@ -160,8 +160,8 @@ impl Long {
                     &*entries()?,
                     &*found()?,
                     &*stream.read(&attention.chosen, own.clone())?.of()?,
-                    &*pass.rows_of(stream, Part::Slots, own.clone())?.of()?,
-                    &*pass.rows_of(stream, Part::Positions, own.clone())?.of()?,
+                    &*pass.read_rows(stream, Part::Slots, own.clone())?.of()?,
+                    &*pass.read_rows(stream, Part::Positions, own.clone())?.of()?,
                     &*stream.read(&layer.attention.sink, ..)?,
                     &*stream.nothing()?,
                     true,
@@ -183,8 +183,8 @@ impl Long {
             stream,
             &*kernels.one(WINDOW, 32, |shape| program.prepare_commit_window(shape))?,
             &*stream.read(&self.keys[batch.which], ..batch.rows.len() * ROW)?.of()?,
-            &*pass.rows_of(stream, Part::Slots, batch.rows.clone())?.of()?,
-            &*pass.rows_of(stream, Part::Positions, batch.rows.clone())?.of()?,
+            &*pass.read_rows(stream, Part::Slots, batch.rows.clone())?.of()?,
+            &*pass.read_rows(stream, Part::Positions, batch.rows.clone())?.of()?,
             &mut *stream.write(&mut slots.ring, ..)?.of()?,
             batch.rows.len() as u32,
             number as u32,
