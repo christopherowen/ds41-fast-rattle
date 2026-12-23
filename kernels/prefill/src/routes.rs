@@ -194,7 +194,7 @@ macro_rules! sort_pairs {
         ($from:ident, $weight:ident, $pairs:ident, $first:ident, $to:ident, $at:ident, $local:ident)
     ),+) => {
         #[cuda_module]
-        mod $module {
+        pub mod $module {
             use super::*;
 
             /// `rt_moe_pack_csr_hist_ab_kernel` and `rt_moe_pack_csr_hist_ab_packed_kernel` for two parts, and
@@ -373,7 +373,7 @@ macro_rules! list_tiles {
 }
 
 #[cuda_module]
-mod lists {
+pub mod lists {
     use super::*;
 
     /// `rt_moe_pack_csr_scan_ab_kernel` (include/ds41_prefill_csr_scan_ab.cuh:33) for a chunk of two parts. One block

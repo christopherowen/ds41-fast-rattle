@@ -11,7 +11,7 @@ use crate::{cast, take, weight};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::{Quad, inverse, put};
+use ds41_common::{Grid, Quad, inverse, put};
 
 /// A head's dimensions.
 const DIM: usize = 512;
@@ -30,7 +30,7 @@ const KEY_PAGE: usize = 4352;
 const SOURCES: usize = 4;
 
 #[cuda_module]
-mod window {
+pub mod window {
     use super::*;
 
     /// `rt_prefill_kv_win_ring_commit_contig_kernel` (include/ds41_prefill_opt.cuh:2621): puts the last 128 rows of the
@@ -59,7 +59,9 @@ mod window {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 8, 1), requires = (speeds.len() == 32))]
-    pub fn turn_heads(mut x: DisjointSlice<u32>, positions: &[i32], speeds: &[f32], rows: u32, heads: u32, dim: u32) {
+    pub fn turn_heads(
+        mut x: DisjointSlice<u32, Grid>, positions: &[i32], speeds: &[f32], rows: u32, heads: u32, dim: u32,
+    ) {
         let _ = launch;
         let row = thread::blockIdx_x() as usize * 8 + thread::threadIdx_y() as usize;
         if row >= rows as usize {
@@ -154,7 +156,8 @@ mod window {
         }
         thread::sync_threads();
         if thread < 64 {
-            put!(x, row * 64 + thread, unsafe { *cast!(VALUES, Quad, 8, thread) });
+            let eight = unsafe { *cast!(VALUES, Quad, 8, thread) };
+            put!(x, row * 64 + thread, eight);
         }
         let to = row * ROW + thread;
         if thread < 80 {
@@ -165,9 +168,11 @@ mod window {
             let high = if thread < 82 { scales[from + 1] } else { 0 };
             put!(packed, to, Quad(low as u32, (low >> 32) as u32, high as u32, (high >> 32) as u32));
         } else if thread == 83 {
-            put!(packed, to, unsafe { *cast!(SCALES, Quad, 16, 0) });
+            let its = unsafe { *cast!(SCALES, Quad, 16, 0) };
+            put!(packed, to, its);
         } else if thread < ROW {
-            put!(packed, to, unsafe { *cast!(CODES, Quad, 16, thread - 84) });
+            let its = unsafe { *cast!(CODES, Quad, 16, thread - 84) };
+            put!(packed, to, its);
         }
     }
 
@@ -251,7 +256,7 @@ fn unpack(
 /// and the key twice, with a ue8m0 scale for each 32. With `ratio` 2, only rows at odd positions have an entry. The two
 /// bf16 copies are written where there are any.
 #[cuda_module]
-mod write_eight_entries {
+pub mod write_eight_entries {
     use super::*;
 
     #[kernel(launch_context = launch)]

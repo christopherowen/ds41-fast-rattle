@@ -170,7 +170,6 @@ fn normed(values: Quad, norm: Quad, by: f32) -> [u32; 4] {
 /// # Safety
 /// `rows` and `by` are in shared memory, with 512 and 2304 words. All lanes of the warp call it together.
 #[device]
-#[inline(always)]
 unsafe fn multiply(mut sums: [[f32; 4]; 3], rows: *const Quad, by: *const Quad, thread: usize) -> [[f32; 4]; 3] {
     let (eight, lane) = (thread / 32, thread % 32);
     #[unroll]
@@ -540,7 +539,7 @@ fn kept_in(scratch: usize, rows: usize, keep_norm: u32) -> Kept {
 }
 
 #[cuda_module]
-mod split {
+pub mod split {
     use super::*;
 
     /// `rt_mhc_presplit_hc_fn_f32_p21b_kernel` (include/ds41_prefill_mhc_direct_ag.cuh:145): the 24 columns of f32
@@ -572,7 +571,7 @@ mod split {
 }
 
 #[cuda_module]
-mod start {
+pub mod start {
     use super::*;
 
     /// `rt_mhc_p21b_128t_kernel<2, false, false>` and `<2, false, true>` (include/ds41_prefill_mhc_direct_ag.cuh:278):
@@ -630,7 +629,7 @@ mod start {
 macro_rules! between {
     ($(#[doc = $doc:literal])* $name:ident, $norm_later:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[doc = $doc])*
@@ -694,7 +693,8 @@ macro_rules! between {
                     );
                     if $norm_later {
                         if thread % 8 == 0 && row < rows {
-                            put!(inverse, row, unsafe { INVERSE[TILE + own] });
+                            let its = unsafe { INVERSE[TILE + own] };
+                            put!(inverse, row, its);
                         }
                     } else {
                         norm_and_quantize!(
@@ -727,7 +727,7 @@ between!(
 );
 
 #[cuda_module]
-mod end {
+pub mod end {
     use super::*;
 
     /// `rt_mhc_p21b_128t_kernel<1, false, false>` and `<1, false, true>` (include/ds41_prefill_mhc_direct_ag.cuh:278):

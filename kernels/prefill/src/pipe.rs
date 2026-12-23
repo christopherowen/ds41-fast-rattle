@@ -181,7 +181,7 @@ unsafe fn add<const LIVE: usize>(
 }
 
 #[cuda_module]
-mod up_by_sm {
+pub mod up_by_sm {
     use super::*;
 
     /// `rt_prefill_moe_w1w3_pipe_kernel` (:176): an expert multiplies the rows that picked it, e4m3 codes, by two
@@ -209,9 +209,11 @@ mod up_by_sm {
         let lane = thread % 32;
         let room = DynamicSharedArray::<Room, 128>::get();
         macro_rules! bar {
-            ($name:ident, $i:expr) => {
-                unsafe { (&raw mut (*room).$name as *mut Barrier).add($i) }
-            };
+            ($name:ident, $i:expr) => {{
+                #[allow(unused_unsafe)] // Most of its callers are in an `unsafe` block already.
+                let bar = unsafe { (&raw mut (*room).$name as *mut Barrier).add($i) };
+                bar
+            }};
         }
         if thread == 0 {
             let users = WORKERS as u32 + 32 * LOADERS;

@@ -13,7 +13,7 @@ use cuda_device::{
     DisjointSlice, DynamicSharedArray, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread,
     warp, wmma,
 };
-use ds41_common::{NOTHING, Quad};
+use ds41_common::{Grid, NOTHING, Quad};
 
 /// 16 bytes of the 576 codes of a row, and of the 288 bytes of a column's weights.
 const CODES: usize = 36;
@@ -26,7 +26,7 @@ fn place_of(row: u32, slot: u8, width: usize, column: usize) -> usize {
 }
 
 #[cuda_module]
-mod few {
+pub mod few {
     use super::*;
 
     /// Rows that a block has in shared memory, and the columns of a task and of each of its two parts.
@@ -215,7 +215,7 @@ mod few {
 }
 
 #[cuda_module]
-mod many {
+pub mod many {
     use super::*;
 
     /// Rows and columns of a tile. Each warp has 64 rows and 32 columns.
@@ -242,7 +242,7 @@ mod many {
     pub fn many_rows_to_parts(
         x: &[Quad], x_scales: &[u16], rows: &[u32], slots: &[u8], starts: &[u32], active: &[u32], tile_expert: &[u32],
         tile_row: &[u32], count: &[u32], w: &[&[Quad]], w_scales: &[&[u8]], w_offsets: &[&[u32]],
-        mut parts: DisjointSlice<Quad>, first: u32, width: u32,
+        mut parts: DisjointSlice<Quad, Grid>, first: u32, width: u32,
     ) {
         static mut OF_X: SharedArray<u32, { ROWS * 5 }, 16> = SharedArray::UNINIT;
         static mut OF_W: SharedArray<u32, { WIDE * 5 }, 16> = SharedArray::UNINIT;
@@ -426,7 +426,7 @@ mod many {
 macro_rules! sum_parts {
     ($(#[doc = $doc:literal])* $name:ident, $width:literal, $threads:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[doc = $doc])*

@@ -100,7 +100,7 @@ include/ds41_prefill_w2_cdfp16_cuda.cuh p16l_apply_patch_reduce4_direct_kernel p
 include/ds41_prefill_w2_cdfp16_cuda.cuh p16l_bmap_compact_kernel ported bands::list_map off DS41_W2_DIRECT_MR_CDFP16
 include/ds41_prefill_w2_cdfp16_cuda.cuh p16l_bmap_count_kernel ported bands::count_map off DS41_W2_DIRECT_MR_CDFP16
 include/ds41_prefill_w2_cdfp16_cuda.cuh p16l_certify_reduce_direct_kernel ported bands::sum_band off DS41_W2_DIRECT_MR_CDFP16
-include/ds41_prefill_w2_cdfp16_cuda.cuh p16l_pack_extra_and_hdr_kernel todo 88 lines, its test compares a list whose order is open
+include/ds41_prefill_w2_cdfp16_cuda.cuh p16l_pack_extra_and_hdr_kernel ported bands::send_more off DS41_W2_DIRECT_MR_CDFP16
 include/ds41_prefill_w2_cdfp16_cuda.cuh p16l_pack_r16_count_extra_kernel ported bands::send_rest off DS41_W2_DIRECT_MR_CDFP16
 include/ds41_prefill_w2_cdfp16_cuda.cuh p16l_reduce_fp32_tail_direct_kernel ported bands::sum_band_of_floats off DS41_W2_DIRECT_MR_CDFP16
 include/ds41_prefill_w2_cdfp16_cuda.cuh p16l_reserve_tx_slot_kernel ported bands::reserve_band off DS41_W2_DIRECT_MR_CDFP16

@@ -422,6 +422,11 @@ def _(rng, cpp, each, rows, blocks, tiles):
 LAYERS = [dict(m=100, n=160, k=192), dict(m=64, n=128, k=64), dict(m=70, n=96, k=384), dict(m=33, n=256, k=320, groups=2)]
 
 
+def folded(grid):
+    """The grid of a Rust kernel, whose groups lie below each other. The C++ kernel has them along z."""
+    return grid[0], grid[1] * grid[2]
+
+
 def layer(rng, port, cpp, wide, m, n, k, groups=1, keep=0, pack=0):
     """Codes and weights, both with a part before and after what is used."""
     row, column, cols = 32 * (groups > 1), 64 * (groups > 1), k + 64 * (groups > 1); far = groups * k + 64; out = groups * n + 32
@@ -434,8 +439,8 @@ def layer(rng, port, cpp, wide, m, n, k, groups=1, keep=0, pack=0):
     w = [row, column, cols]; y = [None, 'y', 'y_scales'] if pack else ['y', None, None]
     c = ['x', 'x_scales', 'w', 'w_scales', y[0], m, n, k, *w, far, k, out, n, n + 32, y[1], y[2], keep]
     r = [Slice('x'), Slice('x_scales'), Slice('w'), Slice('w_scales'), Slice('y', b['y'].nbytes // (4 if pack else 16)), *([Slice('y_scales', b['y_scales'].size)] if pack else []),
-         m, n // 32, k // 64, row, column // 64, cols // 64, far // 64, k // 64, out // 32, n // 32, n + 32, keep]
-    return b, Call(f'rt_prefill_linear_mxfp8_64x128_k128_kernel{cpp}', grid, 256, c), Call(port, grid, 256, r)
+         m, n // 32, k // 64, row, column // 64, cols // 64, far // 64, k // 64, out // 32, n // 32, n + 32, keep, grid[1]]
+    return b, Call(f'rt_prefill_linear_mxfp8_64x128_k128_kernel{cpp}', grid, 256, c), Call(port, folded(grid), 256, r)
 
 
 @test('dense_bf16', cases=LAYERS)
@@ -752,7 +757,7 @@ def _(rng, m, n, k, w_row=0, turn=True):
 def _(rng, m, n, k, groups=1):
     b = mapped(rng, m, n, k, width=groups * k, w_rows=32 + groups * n, w_width=k) | dict(codes=junk(rng, (m, groups * n + 32), np.uint8), scales=junk(rng, (m, groups * n // 32 + 1), np.uint8)); grid = (n // 256, blocks(m, 128), groups); maps = [by_value(b, 'x', 128, 128), by_value(b, 'w', 256, 128)]
     return b, Call('rt_tma_256t_dense_kernel<128, 256, 128, 2, 1, true, true, false, false, false>', grid, 256, [*maps, 'x_scales', 'w_scales', None, m, n, k, 32, 0, k, groups * k, k, groups * n + 32, n, n, 'codes', 'scales', False, None, None], 99456), \
-        Call('mapped_codes', grid, 256, [*maps, Slice('x_scales'), Slice('w_scales'), Slice('codes', b['codes'].size // 4), Slice('scales', b['scales'].size), m, n, k, 32, groups * k, k, groups * n + 32, n, n], 99456)
+        Call('mapped_codes', folded(grid), 256, [*maps, Slice('x_scales'), Slice('w_scales'), Slice('codes', b['codes'].size // 4), Slice('scales', b['scales'].size), m, n, k, 32, groups * k, k, groups * n + 32, n, n, grid[1]], 99456)
 
 
 @test('mapped_floats', cases=[dict(m=200, n=256, k=128, keep=True), dict(m=40, n=128, k=192)], flips=12)
@@ -858,7 +863,7 @@ def _(rng, m, k, groups, first, n=256):
     b = dict(x=fp8(rng, (m, 2 * k)), x_scales=scales(rng, (m, k // 16)), w=fp8(rng, (w_row + groups * n, k)), w_scales=scales(rng, (w_row // 32 + groups * n // 32, k // 32), 112, 121), sent=junk(rng, (room, 2112), np.uint8)); b['x'][3] = 0; b['x'][5, 7] = 0x7F
     tail = [m, room, n, k, 2 * k, k if groups > 1 else 0, w_row, n, first, share]
     return b, Call('rt_p15k_wo_a_quant_sp_a2a_kernel', grid, 256, ['x', 'x_scales', 'w', 'w_scales', 'sent', *tail]), \
-        Call('send_middle', grid, 256, [*quarters(b, 'x'), rows_of('x_scales', b, 2), *quarters(b, 'w'), rows_of('w_scales', b, 2), *quarters(b, 'sent'), *tail])
+        Call('send_middle', folded(grid), 256, [*quarters(b, 'x'), rows_of('x_scales', b, 2), *quarters(b, 'w'), rows_of('w_scales', b, 2), *quarters(b, 'sent'), *tail, grid[1]])
 
 
 for group in (16, 24):
@@ -1180,11 +1185,12 @@ def _(rng, elements=1024, counts=(300, 0, 811), far=0.05, band=5, ok=1, grid=2, 
     return r.sides(b, Call(BANDS + 'p16l_pack_r16_count_extra_kernel', (grid, 3), 256, ['state', band, elements, 16384, 2432, 'rest', 'list', 'numbers']), Call('send_rest', (grid, 3), 256, [STATE, SLAB, Slice('rest'), Slice('list'), Slice('numbers', 3), band, elements, 16384, 2432]))
 
 
-@test('send_more', 'engine', cases=[dict(floats=1, map=0), *SENT], seeds=1, flips=12)
-def _(rng, elements=1024, counts=(300, 0, 811), far=0.05, band=5, ok=1, floats=0, map=1, **how):
-    grid = 1 if far == 0.05 else 2  # Two blocks would add to the list of the far elements in any order.
+@test('send_more', 'engine', cases=[dict(floats=1, map=0, counts=(30, 0, 17)), dict(counts=(31, 9, 2), rank=3), *SENT], seeds=1, flips=12)
+def _(rng, elements=1024, counts=(300, 0, 811), far=0.05, band=5, ok=1, floats=0, map=1, grid=2, **how):
+    # If few elements are far, warps add them to a list in any order. One warp adds them in the same order as in C++.
+    listed = far == 0.05 and max(counts) > 32 and ok and not how.get('failed')
     r, b, more = to_send(rng, elements, counts, far, band, ok, how); b['numbers'] = numbers(rng, count=counts, more=more, next=0); sizes = [elements, 16384, 2176, 128]
-    return r.sides(b, Call(BANDS + 'p16l_pack_extra_and_hdr_kernel', (grid, 3), 256, ['state', band, 9, *sizes, floats, map, 'rest', 'extra', 'list', 'numbers']), Call('send_more', (grid, 3), 256, [STATE, SLAB, Slice('rest'), Slice('extra'), Slice('list'), Slice('numbers', 3), band, 9, *sizes, floats, map]))
+    return r.sides(b, Call(BANDS + 'p16l_pack_extra_and_hdr_kernel', (grid, 3), 256, ['state', band, 9, *sizes, floats, map, 'rest', 'extra', 'list', 'numbers']), Call('send_more', (grid, 3), 256, [STATE, SLAB, Slice('rest'), Slice('extra'), Slice('list'), Slice('numbers', 3), band, 9, *sizes, floats, map]), ('slab',) if listed else ())
 
 
 def with_lost(rng, elements, count, far, how, wrong=None):

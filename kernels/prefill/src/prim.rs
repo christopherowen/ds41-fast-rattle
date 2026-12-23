@@ -56,7 +56,9 @@ macro_rules! place {
     ($of:ident, $at:expr, $count:expr) => {{
         let at: usize = $at;
         assert!(at + $count <= $of.len());
-        unsafe { &raw mut *$of.get_unchecked_mut(at) }
+        #[allow(unused_unsafe)] // Most of its callers are in an `unsafe` block already.
+        let place = unsafe { &raw mut *$of.get_unchecked_mut(at) };
+        place
     }};
 }
 
@@ -337,24 +339,6 @@ pub unsafe fn store4(to: *mut Quad, value: Quad, policy: u64) {
     };
 }
 
-/// Sixteen rows of 64 e2m1 codes by eight columns of them, added to `sum`. `a` and `b` are the lane's fragments, and
-/// the lower half of `scale_a` and of `scale_b` has its scales for each 32 of the 64. The device library has this too,
-/// but only for sm_120a. All lanes must come here.
-#[inline(always)]
-pub fn multiply_fp4(sum: [f32; 4], a: [u32; 4], b: [u32; 2], scale_a: u32, scale_b: u32) -> [f32; 4] {
-    let [mut c0, mut c1, mut c2, mut c3] = sum;
-    unsafe {
-        ptx_asm!(
-            "mma.sync.aligned.m16n8k64.row.col.kind::mxf4.block_scale.scale_vec::2X.f32.e2m1.e2m1.f32.ue8m0
-             {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, %10, {%12,%12}, %11, {%12,%12};",
-            inout("+f") c0, inout("+f") c1, inout("+f") c2, inout("+f") c3,
-            in("r") a[0], in("r") a[1], in("r") a[2], in("r") a[3], in("r") b[0], in("r") b[1],
-            in("r") scale_a, in("r") scale_b, in("h") 0u16, options(register_only),
-        )
-    };
-    [c0, c1, c2, c3]
-}
-
 /// Starts to copy 16 bytes to shared memory, with a hint. They are there after a wait for the group of copies.
 ///
 /// # Safety
@@ -368,62 +352,6 @@ pub unsafe fn copy4(to: *mut Quad, from: &Quad, policy: u64) {
             in("l") policy, clobber("memory"),
         )
     };
-}
-
-/// Eight values as e2m1 codes, the first in the low four bits. A NaN gives 6, and -0 gives 0.
-#[inline(always)]
-pub fn fp4x8(v: [f32; 8]) -> u32 {
-    let codes: u32;
-    unsafe {
-        ptx_asm!(
-            "{
-             .reg .b8 q0, q1, q2, q3;
-             cvt.rn.satfinite.e2m1x2.f32 q0, %2, %1;
-             cvt.rn.satfinite.e2m1x2.f32 q1, %4, %3;
-             cvt.rn.satfinite.e2m1x2.f32 q2, %6, %5;
-             cvt.rn.satfinite.e2m1x2.f32 q3, %8, %7;
-             mov.b32 %0, {q0, q1, q2, q3};
-             }",
-            out("=r") codes,
-            in("f") (v[0] + 0.0).min(6.0), in("f") (v[1] + 0.0).min(6.0),
-            in("f") (v[2] + 0.0).min(6.0), in("f") (v[3] + 0.0).min(6.0),
-            in("f") (v[4] + 0.0).min(6.0), in("f") (v[5] + 0.0).min(6.0),
-            in("f") (v[6] + 0.0).min(6.0), in("f") (v[7] + 0.0).min(6.0),
-            options(register_only),
-        )
-    };
-    codes
-}
-
-/// Eight e2m1 codes times a scale, as bf16.
-#[inline(always)]
-pub fn of_fp4x8(codes: u32, scale: u32) -> Quad {
-    let by = if scale == 255 { 0 } else if scale == 0 { 0x40 } else { scale << 7 };
-    let (a, b, c, d): (u32, u32, u32, u32);
-    unsafe {
-        ptx_asm!(
-            "{
-             .reg .b8 b0, b1, b2, b3;
-             .reg .b32 v0, v1, v2, v3;
-             mov.b32 {b0, b1, b2, b3}, %4;
-             cvt.rn.bf16x2.e2m1x2 v0, b0;
-             cvt.rn.bf16x2.e2m1x2 v1, b1;
-             cvt.rn.bf16x2.e2m1x2 v2, b2;
-             cvt.rn.bf16x2.e2m1x2 v3, b3;
-             mul.rn.bf16x2 v0, v0, %5;
-             mul.rn.bf16x2 v1, v1, %5;
-             mul.rn.bf16x2 v2, v2, %5;
-             mul.rn.bf16x2 v3, v3, %5;
-             mov.b32 %0, v0;
-             mov.b32 %1, v1;
-             mov.b32 %2, v2;
-             mov.b32 %3, v3;
-             }",
-            out("=r") a, out("=r") b, out("=r") c, out("=r") d, in("r") codes, in("r") by | by << 16,
-            options(register_only),
-        )
-    };
-    Quad(a, b, c, d)
 }
 
 /// The larger magnitude of each of two bf16 pairs. A NaN loses.

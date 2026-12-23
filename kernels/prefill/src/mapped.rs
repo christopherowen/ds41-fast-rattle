@@ -15,10 +15,10 @@ use cuda_device::barrier::{
 };
 use cuda_device::tma::TmaDescriptor;
 use cuda_device::{
-    DisjointSlice, DynamicSharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, shared,
-    thread, warp, wmma,
+    DisjointSlice, DynamicSharedArray, SpaceLayout, convert, cuda_module, kernel, launch_bounds, launch_contract,
+    ptx_asm, shared, thread, warp, wmma,
 };
-use ds41_common::{Quad, put};
+use ds41_common::{Grid, Quad, put};
 
 /// Rows of a block.
 const ROWS: usize = 128;
@@ -105,10 +105,16 @@ pub fn tile_of(block: usize, along: usize, across: usize, group: usize) -> (usiz
 /// are done together.
 #[inline(always)]
 pub fn corner(wide: usize) -> (usize, usize) {
-    let (across, down) = (thread::gridDim_x() as usize, thread::gridDim_y() as usize);
-    let block = thread::blockIdx_y() as usize * across + thread::blockIdx_x() as usize;
-    let (row, column) = tile_of(block, down, across, 8);
-    (row * ROWS, column * wide)
+    corner_in_group(thread::gridDim_y(), wide).1
+}
+
+/// The same where groups lie side by side, and `high` rows of the grid's blocks do each. Returns the group first.
+#[inline(always)]
+pub fn corner_in_group(high: u32, wide: usize) -> (usize, (usize, usize)) {
+    let across = thread::gridDim_x() as usize;
+    let block = (thread::blockIdx_y() % high) as usize * across + thread::blockIdx_x() as usize;
+    let (row, column) = tile_of(block, high as usize, across, 8);
+    ((thread::blockIdx_y() / high) as usize, (row * ROWS, column * wide))
 }
 
 /// One of the sides of a product: 128 rows of `x`, or the columns of the weights, which lie in rows too.
@@ -350,8 +356,8 @@ unsafe fn gather<const WIDE: usize, const LINES: usize>(to: *mut u32, sums: &[[[
 
 /// Stores a block's bf16 values, eight at a time. `corner` is its place in the result, which has `m` rows of `n`.
 #[inline(always)]
-fn store<const WIDE: usize>(
-    from: *const Quad, y: &mut DisjointSlice<Quad>, thread: usize, corner: (usize, usize), m: usize, n: usize,
+fn store<const WIDE: usize, Space: SpaceLayout>(
+    from: *const Quad, y: &mut DisjointSlice<Quad, Space>, thread: usize, corner: (usize, usize), m: usize, n: usize,
     stride: usize, policy: u64,
 ) {
     let mut at = thread;
@@ -382,7 +388,7 @@ pub mod mapped {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 50048)]
     pub fn mapped_queries(
         #[grid_constant] x: &TmaDescriptor, #[grid_constant] w: &TmaDescriptor, x_scales: &[u16], w_scales: &[u16],
-        mut y: DisjointSlice<Quad>, m: u32, n: u32, k: u32, w_row: u32, positions: &[i32], speeds: &[f32],
+        mut y: DisjointSlice<Quad, Grid>, m: u32, n: u32, k: u32, w_row: u32, positions: &[i32], speeds: &[f32],
     ) {
         let _ = launch;
         let (m, n, k, w_row) = (m as usize, n as usize, k as usize, w_row as usize);
@@ -422,26 +428,27 @@ pub mod mapped {
             }
             thread::sync_threads();
         }
-        store::<128>(room as *const Quad, &mut y, at.thread, (row, column), m, n, n, first);
+        store::<128, _>(room as *const Quad, &mut y, at.thread, (row, column), m, n, n, first);
     }
 
     /// `<128, 256, 128, 2, 1, true, true, false, false, false>`: a result in e4m3 with a scale for each 32 values.
-    /// There are groups side by side, and a block along z for each. `x_group`, `y_group` and `w_group` lead from one to
-    /// the next.
+    /// There are groups side by side, and `high` rows of the grid's blocks do each. `x_group`, `y_group` and `w_group`
+    /// lead from one to the next.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 1)]
-    #[launch_contract(domain = 3, coordinates = u32, block = (256, 1, 1), dynamic_shared = 99456)]
+    #[launch_contract(
+        domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 99456, requires = (high > 0),
+    )]
     pub fn mapped_codes(
         #[grid_constant] x: &TmaDescriptor, #[grid_constant] w: &TmaDescriptor, x_scales: &[u16], w_scales: &[u16],
-        mut codes: DisjointSlice<u32>, mut scales: DisjointSlice<u8>, m: u32, n: u32, k: u32, w_row: u32, x_stride: u32,
-        x_group: u32, y_stride: u32, y_group: u32, w_group: u32,
+        mut codes: DisjointSlice<u32, Grid>, mut scales: DisjointSlice<u8, Grid>, m: u32, n: u32, k: u32, w_row: u32,
+        x_stride: u32, x_group: u32, y_stride: u32, y_group: u32, w_group: u32, high: u32,
     ) {
         let _ = launch;
         let (m, n, k, y_stride) = (m as usize, n as usize, k as usize, y_stride as usize);
-        let group = thread::blockIdx_z() as usize;
+        let (group, (row, column)) = corner_in_group(high, 256);
         let (x_from, y_from) = (group * x_group as usize, group * y_group as usize);
         let w_row = w_row as usize + group * w_group as usize;
-        let (row, column) = corner(256);
         let last = evict_last();
         let at = Place::new(64, 32);
         let room = DynamicSharedArray::<Room<256, 8, 2, 8, 2, u32>, 128>::get();
@@ -485,8 +492,8 @@ pub mod mapped {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 50048)]
     pub fn mapped_floats(
         #[grid_constant] x: &TmaDescriptor, #[grid_constant] w: &TmaDescriptor, x_scales: &[u16], w_scales: &[u16],
-        mut y: DisjointSlice<Quad>, m: u32, n: u32, k: u32, w_row: u32, w_column: u32, w_stride: u32, x_stride: u32,
-        y_stride: u32, keep: bool,
+        mut y: DisjointSlice<Quad, Grid>, m: u32, n: u32, k: u32, w_row: u32, w_column: u32, w_stride: u32,
+        x_stride: u32, y_stride: u32, keep: bool,
     ) {
         let _ = launch;
         let (m, n, k, w_row, w_column) = (m as usize, n as usize, k as usize, w_row as usize, w_column as usize);
@@ -559,7 +566,8 @@ macro_rules! two {
             pub fn $name(
                 #[grid_constant] x: &TmaDescriptor, #[grid_constant] w_a: &TmaDescriptor,
                 #[grid_constant] w_kv: &TmaDescriptor, x_scales: &[u16], a_scales: &[u16], kv_scales: &[u16],
-                mut a: DisjointSlice<Quad>, mut kv: DisjointSlice<Quad>, m: u32, n_a: u32, n_kv: u32, k: u32,
+                mut a: DisjointSlice<Quad, Grid>, mut kv: DisjointSlice<Quad, Grid>, m: u32, n_a: u32, n_kv: u32,
+                k: u32,
             ) {
                 let _ = launch;
                 let (m, n_a, n_kv, k) = (m as usize, n_a as usize, n_kv as usize, k as usize);
@@ -587,9 +595,9 @@ macro_rules! two {
                 thread::sync_threads();
                 let values = room as *const Quad;
                 if is_kv {
-                    store::<$wide>(values, &mut kv, at.thread, (row, column), m, n, n, first);
+                    store::<$wide, _>(values, &mut kv, at.thread, (row, column), m, n, n, first);
                 } else {
-                    store::<$wide>(values, &mut a, at.thread, (row, column), m, n, n, first);
+                    store::<$wide, _>(values, &mut a, at.thread, (row, column), m, n, n, first);
                 }
             }
         }
@@ -630,7 +638,8 @@ pub mod mapped_output {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 66688)]
     pub fn mapped_sum(
         #[grid_constant] x: &TmaDescriptor, #[grid_constant] w: &TmaDescriptor, x_scales: &[u16], w_scales: &[u16],
-        mut y: DisjointSlice<Quad>, m: u32, n: u32, k: u32, x_stride: u32, x_slice: u64, w_stride: u32, y_stride: u32,
+        mut y: DisjointSlice<Quad, Grid>, m: u32, n: u32, k: u32, x_stride: u32, x_slice: u64, w_stride: u32,
+        y_stride: u32,
     ) {
         let _ = launch;
         let (m, n, k) = (m as usize, n as usize, k as usize);
@@ -650,7 +659,7 @@ pub mod mapped_output {
         let sums = sum(&first_two, &sum(&third, &product.slice()));
         unsafe { gather::<128, 4>(room as *mut u32, &sums, at) };
         thread::sync_threads();
-        store::<128>(room as *const Quad, &mut y, at.thread, (row, column), m, n, y_stride as usize, first);
+        store::<128, _>(room as *const Quad, &mut y, at.thread, (row, column), m, n, y_stride as usize, first);
     }
 
     /// `rt_tma_256t_wob_128x128_k64_s2_zerows_kernel` (:1196): the same for a slice of a multiple of 64 elements. The
@@ -660,7 +669,8 @@ pub mod mapped_output {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 98944)]
     pub fn mapped_sum_64(
         #[grid_constant] x: &TmaDescriptor, #[grid_constant] w: &TmaDescriptor, x_scales: &[u16], w_scales: &[u16],
-        mut y: DisjointSlice<Quad>, m: u32, n: u32, k: u32, x_stride: u32, x_slice: u64, w_stride: u32, y_stride: u32,
+        mut y: DisjointSlice<Quad, Grid>, m: u32, n: u32, k: u32, x_stride: u32, x_slice: u64, w_stride: u32,
+        y_stride: u32,
     ) {
         let _ = launch;
         let (m, n, k) = (m as usize, n as usize, k as usize);
@@ -709,7 +719,7 @@ pub mod mapped_output {
         thread::sync_threads();
         unsafe { gather::<128, 4>(kept as *mut u32, &sums, at) };
         thread::sync_threads();
-        store::<128>(kept as *const Quad, &mut y, at.thread, (row, column), m, n, y_stride as usize, first);
+        store::<128, _>(kept as *const Quad, &mut y, at.thread, (row, column), m, n, y_stride as usize, first);
     }
 
     /// The two sides of these products.
@@ -871,7 +881,7 @@ pub mod mapped_output {
                 slice += 1;
             }
             unsafe { barrier_cta_sync_aligned(1, 256) };
-            store::<128>(room as *const Quad, &mut y, at.thread, (row, column), m, n, y_stride as usize, first);
+            store::<128, _>(room as *const Quad, &mut y, at.thread, (row, column), m, n, y_stride as usize, first);
             unsafe {
                 fence_proxy_async_shared_cta();
                 warp::sync_mask(u32::MAX);
@@ -896,8 +906,8 @@ pub mod mapped_gate {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 99456)]
     pub fn mapped_gate(
         #[grid_constant] x: &TmaDescriptor, #[grid_constant] w1: &TmaDescriptor, #[grid_constant] w3: &TmaDescriptor,
-        x_scales: &[u16], w1_scales: &[u16], w3_scales: &[u16], mut codes: DisjointSlice<Quad>,
-        mut scales: DisjointSlice<u8>, m: u32, n: u32, k: u32, x_stride: u32,
+        x_scales: &[u16], w1_scales: &[u16], w3_scales: &[u16], mut codes: DisjointSlice<Quad, Grid>,
+        mut scales: DisjointSlice<u8, Grid>, m: u32, n: u32, k: u32, x_stride: u32,
     ) {
         let _ = launch;
         let (m, n, k, x_stride) = (m as usize, n as usize, k as usize, x_stride as usize);

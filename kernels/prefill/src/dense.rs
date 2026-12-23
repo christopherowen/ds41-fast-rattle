@@ -14,24 +14,22 @@ use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
     wmma,
 };
-use ds41_common::{Quad, put};
+use ds41_common::{Grid, Quad, put};
 
 /// Scales of one.
 const ONES: u32 = 0x7F7F_7F7F;
 
-/// The tile of a block. Eight tiles one below the other are done together, because they share their columns.
+/// The group of a block, and its tile there. `high` rows of the grid's blocks do a group. Eight tiles one below the
+/// other are done together, because they share their columns.
 #[inline(always)]
-fn tile_of_block() -> (usize, usize) {
-    let (wide, high) = (thread::gridDim_x() as usize, thread::gridDim_y() as usize);
-    let block = thread::blockIdx_y() as usize * wide + thread::blockIdx_x() as usize;
-    let first = block / (8 * wide) * 8;
-    let rows = (high - first).min(8);
-    let rest = block % (8 * wide);
-    (first + rest % rows, rest / rows)
+fn tile_of_block(high: u32) -> (usize, (usize, usize)) {
+    let wide = thread::gridDim_x() as usize;
+    let block = (thread::blockIdx_y() % high) as usize * wide + thread::blockIdx_x() as usize;
+    ((thread::blockIdx_y() / high) as usize, crate::mapped::tile_of(block, high as usize, wide, 8))
 }
 
 #[cuda_module]
-mod scales {
+pub mod scales {
     use super::*;
 
     /// `rt_prefill_swizzle_sfa_kernel` (ds41_prefill_opt.cuh:59), `rt_prefill_swizzle_sfb_blk32_kernel` (:92),
@@ -99,22 +97,23 @@ macro_rules! fragment {
 
 /// `rt_prefill_linear_mxfp8_64x128_k128_kernel` (ds41_prefill_opt.cuh:946): `m` rows of `x` times `n` columns `w`, both
 /// e4m3 with a scale for each 32 values, and in `w` for each 32 columns too. A block has 64 x 128 of the result, and
-/// each warp 32 x 32. `groups` layers may lie side by side, of which each block along z does one. `k`, `w_column` and
+/// each warp 32 x 32. Groups may lie side by side, and `high` rows of the grid's blocks do each. `k`, `w_column` and
 /// the strides and steps from group to group of `x` and `w` count 64 elements, `n` and those of `y` count 32, and
 /// `w_row` and `w_group` count one. The result is bf16, f32, or e4m3 with scales.
 macro_rules! dense {
     ($name:ident, $kind:ident, [$($out:ident: $of:ty),*]) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
-            #[launch_contract(domain = 3, coordinates = u32, block = (256, 1, 1))]
+            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (high > 0))]
             pub fn $name(
-                x: &[Quad], x_scales: &[u16], w: &[Quad], w_scales: &[u16], $(mut $out: DisjointSlice<$of>,)* m: u32,
-                n: u32, k: u32, w_row: u32, w_column: u32, w_stride: u32, x_stride: u32, x_group: u32, y_stride: u32,
-                y_group: u32, w_group: u32, keep: bool,
+                x: &[Quad], x_scales: &[u16], w: &[Quad], w_scales: &[u16],
+                $(mut $out: DisjointSlice<$of, Grid>,)* m: u32, n: u32, k: u32, w_row: u32, w_column: u32,
+                w_stride: u32, x_stride: u32, x_group: u32, y_stride: u32, y_group: u32, w_group: u32, keep: bool,
+                high: u32,
             ) {
                 // The two stages of x and of w, and then the result.
                 static mut P: SharedArray<u32, 12288, 16> = SharedArray::UNINIT;
@@ -124,8 +123,7 @@ macro_rules! dense {
                 let (m, n, k) = (m as usize, n as usize * 32, k as usize * 64);
                 let (x_stride, w_stride, y_stride) =
                     (x_stride as usize * 64, w_stride as usize * 64, y_stride as usize * 32);
-                let group = thread::blockIdx_z() as usize;
-                let (down, across) = tile_of_block();
+                let (group, (down, across)) = tile_of_block(high);
                 let (first_row, first_column) = (down * 64, across * 128);
                 let x_from = group * x_group as usize * 64;
                 let w_from = w_row as usize + group * w_group as usize;
@@ -315,7 +313,7 @@ dense!(dense_codes, codes, [y: u32, y_scales: u8]);
 /// have, rounded to e4m3: the gate `silu(x * w1)` times `x * w3`, with a scale for each 32 values. `n` counts 64
 /// columns, and `k` 128 elements. A block has 64 x 64 of the result, and each warp 16 x 32.
 #[cuda_module]
-mod shared {
+pub mod shared {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -325,7 +323,7 @@ mod shared {
     ))]
     pub fn shared_gate(
         x: &[Quad], x_scales: &[u32], w1: &[Quad], w1_scales: &[u32], w3: &[Quad], w3_scales: &[u32],
-        mut codes: DisjointSlice<Quad>, mut scales: DisjointSlice<u8>, m: u32, n: u32, k: u32,
+        mut codes: DisjointSlice<Quad, Grid>, mut scales: DisjointSlice<u8, Grid>, m: u32, n: u32, k: u32,
     ) {
         // The two stages of x, of w1 and of w3, and then the result.
         static mut P: SharedArray<u32, 12288, 16> = SharedArray::UNINIT;
@@ -333,7 +331,7 @@ mod shared {
         static mut OF_W: SharedArray<u32, 8, 16> = SharedArray::UNINIT;
         let _ = launch;
         let (m, n, k) = (m as usize, n as usize * 64, k as usize * 128);
-        let (down, across) = tile_of_block();
+        let (_, (down, across)) = tile_of_block(thread::gridDim_y());
         let (first_row, first_column) = (down * 64, across * 64);
         let thread = thread::threadIdx_x() as usize;
         let (warp, lane) = (thread / 32, thread % 32);
@@ -437,7 +435,7 @@ mod shared {
 macro_rules! narrow {
     ($name:ident, $kind:ident, $out:tt) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -445,7 +443,7 @@ macro_rules! narrow {
             #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
                 x.len() == 8 * m * k, w.len() == 16 * n * k, y.len() == m * n,
             ))]
-            pub fn $name(x: &[Quad], w: &[Quad], mut y: DisjointSlice<$out>, m: u32, n: u32, k: u32, scale: f32) {
+            pub fn $name(x: &[Quad], w: &[Quad], mut y: DisjointSlice<$out, Grid>, m: u32, n: u32, k: u32, scale: f32) {
                 static mut P: SharedArray<u32, 8192, 16> = SharedArray::UNINIT;
                 let _ = launch;
                 let (m, n, k) = (m as usize, n as usize * 2, k as usize * 64);

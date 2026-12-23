@@ -6,11 +6,12 @@ use crate::experts::*;
 use crate::prim::{copy4, evict_first, evict_last, fp8_pair, mma_mixed, scale_for_fp8, store1, store4};
 use crate::{each, place};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_group};
+use cuda_device::thread::Index1D;
 use cuda_device::{
     DisjointSlice, DynamicSharedArray, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
     wmma,
 };
-use ds41_common::{HIDDEN, NOTHING, Quad, inverse};
+use ds41_common::{Grid, HIDDEN, NOTHING, Quad, inverse};
 
 /// 128 of the inner elements make a step.
 const STEPS: usize = HIDDEN / 128;
@@ -37,11 +38,11 @@ struct Room<const ROWS: usize, const COLUMNS: usize, const STAGES: usize> {
 macro_rules! copied {
     (
         $(#[$doc:meta])* $name:ident, $rows:tt x $columns:tt, $stages:tt, $bytes:literal, $asks:tt, $halves:tt,
-        $subs:tt, $js:tt, $pairs:tt, $across:literal, $of_x:literal, $kept:literal, $domain:tt, $count:ident,
-        ($($task:tt)*), ($($need:tt)*), $place:expr, |$its:ident, $first_row:ident| $keep:expr
+        $subs:tt, $js:tt, $pairs:tt, $across:literal, $of_x:literal, $kept:literal, $domain:tt $space:ident,
+        $count:ident, ($($task:tt)*), ($($need:tt)*), $place:expr, |$its:ident, $first_row:ident| $keep:expr
     ) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             const COLUMNS: usize = $columns;
@@ -64,8 +65,8 @@ macro_rules! copied {
             pub fn $name(
                 x: &[Quad], x_scales: &[u32], rows: &[i32], shares: &[f32], starts: &[i32], active: &[u32],
                 $($task)* $count: &[u32], w1: &[&[Quad]], w1_scales: &[&[u8]], w1_offsets: &[&[u32]], w3: &[&[Quad]],
-                w3_scales: &[&[u8]], w3_offsets: &[&[u32]], mut codes: DisjointSlice<Quad>,
-                mut scales: DisjointSlice<u8>, width: u32,
+                w3_scales: &[&[u8]], w3_offsets: &[&[u32]],
+                mut codes: DisjointSlice<Quad, $space>, mut scales: DisjointSlice<u8, $space>, width: u32,
             ) {
                 static mut OF_X: SharedArray<[u32; $rows], STAGES> = SharedArray::UNINIT;
                 static mut OF_W: SharedArray<[[u32; COLUMNS]; 2], STAGES> = SharedArray::UNINIT;
@@ -310,7 +311,7 @@ macro_rules! by_columns {
     };
     (@ [$($name:tt)*] $size:tt x $columns:tt, $stages:tt, $bytes:literal, $($how:tt),*) => {
         copied!(
-            $($name)*, $size x $columns, $stages, $bytes, $($how),*, 2, count,
+            $($name)*, $size x $columns, $stages, $bytes, $($how),*, 2 Grid, count,
             (task_experts: &[u32], task_rows: &[i32],), (task_experts.len() == task_rows.len()),
             {
                 let task = thread::blockIdx_y() as usize;
@@ -342,7 +343,7 @@ by_columns!(
 macro_rules! by_task {
     ($(#[$doc:meta])* $name:ident, $rows:tt, $bytes:literal, $asks:tt, $subs:tt) => {
         copied!(
-            $(#[$doc])* $name, $rows x 96, 3, $bytes, $asks, [0], $subs, [0 1], [0], 6, 256, false, 1, count,
+            $(#[$doc])* $name, $rows x 96, 3, $bytes, $asks, [0], $subs, [0 1], [0], 6, 256, false, 1 Index1D, count,
             (tasks: &[[u32; 2]],), (),
             {
                 let task = thread::blockIdx_x() as usize;

@@ -21,7 +21,7 @@ pub fn hash(place: u64, word: u32) -> u64 {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `rt_prefill_slice_sum_kernel` (src/runtime/27b_prefill_slice.cuh:17): adds the hashes of all words to `sum`.

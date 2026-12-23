@@ -4,17 +4,17 @@
 
 use crate::each;
 use crate::experts::ONES;
-use crate::mapped::{Few, Place, corner, tile_of, turned};
+use crate::mapped::{Few, Place, corner, corner_in_group, tile_of, turned};
 use crate::prim::{
     copy4, evict_first, evict_last, fp8x2, inverse_pair, largest_x2, load2, mma_codes_of, scales_for_fp8, store2,
     store4,
 };
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_group};
 use cuda_device::{
-    DisjointSlice, DynamicSharedArray, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract,
-    thread, warp, wmma,
+    DisjointSlice, DynamicSharedArray, SharedArray, SpaceLayout, convert, cuda_module, kernel, launch_bounds,
+    launch_contract, thread, warp, wmma,
 };
-use ds41_common::{NOTHING, Quad};
+use ds41_common::{Grid, NOTHING, Quad};
 
 /// Columns of a tile. It has as many rows, or half of them.
 const TILE: usize = 128;
@@ -143,6 +143,7 @@ fn add<const N: usize, const ROWS: usize, const QUADS: usize, const TALL: usize,
                     a = next;
                 }
             });
+            let _ = a;
         }
     });
 }
@@ -201,8 +202,8 @@ unsafe fn gather<const TALL: usize>(to: *mut u32, sums: &Sums<TALL>, at: Place) 
 
 /// Stores a tile of bf16 values. `corner` is its place in the result, which has `m` rows of `n`, `stride` apart.
 #[inline(always)]
-fn store<const TALL: usize>(
-    from: *const Quad, y: &mut DisjointSlice<Quad>, thread: usize, corner: (usize, usize), m: usize, n: usize,
+fn store<const TALL: usize, Space: SpaceLayout>(
+    from: *const Quad, y: &mut DisjointSlice<Quad, Space>, thread: usize, corner: (usize, usize), m: usize, n: usize,
     stride: usize, policy: u64,
 ) {
     let mut at = thread;
@@ -286,7 +287,7 @@ pub mod sum_in_slab {
                     unsafe { gather(room as *mut u32, &sums, at) };
                     thread::sync_threads();
                     let (m, n, stride) = (m as usize, n as usize, y_stride as usize);
-                    store::<4>(room as *const Quad, &mut y, at.thread, corner, m, n, stride, drop);
+                    store::<4, _>(room as *const Quad, &mut y, at.thread, corner, m, n, stride, drop);
                 } else {
                     each!(I in [0 1 2 3] { each!(J in [0 1 2 3] { each!(H in [0 1] {
                         let to = kept(slice / 2, (I * 4 + J) * 2 + H);
@@ -316,8 +317,8 @@ pub mod sum_in_shared {
     #[launch_bounds(256, 1)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), dynamic_shared = 98832)]
     pub fn sum_in_shared(
-        x: &[Quad], x_scales: &[u16], w: &[Quad], w_scales: &[u16], mut y: DisjointSlice<Quad>, m: u32, n: u32, k: u32,
-        x_stride: u32, x_slice: u64, of_x_stride: u32, of_x_slice: u64, w_stride: u32, y_stride: u32,
+        x: &[Quad], x_scales: &[u16], w: &[Quad], w_scales: &[u16], mut y: DisjointSlice<Quad, Grid>, m: u32, n: u32,
+        k: u32, x_stride: u32, x_slice: u64, of_x_stride: u32, of_x_slice: u64, w_stride: u32, y_stride: u32,
     ) {
         let _ = launch;
         let corner = corner(TILE);
@@ -359,7 +360,7 @@ pub mod sum_in_shared {
         unsafe { gather(kept as *mut u32, &sums, at) };
         thread::sync_threads();
         let (m, n, stride) = (m as usize, n as usize, y_stride as usize);
-        store::<4>(kept as *const Quad, &mut y, at.thread, corner, m, n, stride, evict_first());
+        store::<4, _>(kept as *const Quad, &mut y, at.thread, corner, m, n, stride, evict_first());
     }
 }
 
@@ -370,22 +371,22 @@ const SENT: usize = 132;
 /// columns with `k` inner elements each. The result goes in e4m3, with a scale for each 32 values, right to where the
 /// other ranks fetch it. There are `room_for` rows, and those from `m` on are zeros. `first` is -1 if the ranks have
 /// rows after one another. If not, rank `(first + row) % 4` gets the row, and each rank has room for `share` of them.
+/// `high` rows of the grid's blocks do each group.
 #[cuda_module]
 pub mod send_middle {
     use super::*;
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
-    #[launch_contract(domain = 3, coordinates = u32, block = (256, 1, 1))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (high > 0))]
     pub fn send_middle(
-        x: &[Quad], x_scales: &[u16], w: &[Quad], w_scales: &[u16], mut sent: DisjointSlice<Quad>, m: u32,
+        x: &[Quad], x_scales: &[u16], w: &[Quad], w_scales: &[u16], mut sent: DisjointSlice<Quad, Grid>, m: u32,
         room_for: u32, n: u32, k: u32, x_stride: u32, x_group: u32, w_row: u32, w_group: u32,
-        first: i32, share: u32,
+        first: i32, share: u32, high: u32,
     ) {
         static mut ROOM: SharedArray<Stages<3, 128, 4, u16>, 1> = SharedArray::UNINIT;
         let _ = launch;
-        let group = thread::blockIdx_z() as usize;
-        let corner = corner(TILE);
+        let (group, corner) = corner_in_group(high, TILE);
         let at = Place::new(32, 0);
         let thread = at.thread;
         let (m, columns) = (m as usize, group * n as usize + corner.1);
@@ -469,7 +470,8 @@ pub mod sum_of_ranks {
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (group >= 1))]
     pub fn sum_of_ranks(
-        sent: &[Quad], w: &[Quad], w_scales: &[u32], mut y: DisjointSlice<Quad>, m: u32, share: u32, n: u32, group: u32,
+        sent: &[Quad], w: &[Quad], w_scales: &[u32], mut y: DisjointSlice<Quad, Grid>, m: u32, share: u32, n: u32,
+        group: u32,
     ) {
         static mut ROOM: SharedArray<Stages<2, 64, 8, u32>, 1> = SharedArray::UNINIT;
         let _ = launch;
@@ -508,6 +510,7 @@ pub mod sum_of_ranks {
         let sums = sum(two, sum(third, slice(3)));
         unsafe { gather(room as *mut u32, &sums, at) };
         thread::sync_threads();
-        store::<2>(room as *const Quad, &mut y, at.thread, corner, m as usize, n as usize, n as usize, evict_first());
+        let (m, n) = (m as usize, n as usize);
+        store::<2, _>(room as *const Quad, &mut y, at.thread, corner, m, n, n, evict_first());
     }
 }

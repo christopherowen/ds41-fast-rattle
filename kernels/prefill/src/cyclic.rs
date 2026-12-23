@@ -31,7 +31,7 @@ const ONES: Quad = Quad(0x7F7F_7F7F, 0x7F7F_7F7F, 0x7F7F_7F7F, 0x7F7F_7F7F);
 const CANDIDATES: usize = 2048;
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// The first row of a rank that is not before row `offset`.

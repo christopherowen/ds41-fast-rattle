@@ -337,7 +337,9 @@ macro_rules! down {
                     let x_from = &raw const x[from_pair * CODES..(from_pair + here) * CODES][0];
                     let w_from = &raw const w[expert][first_column * WEIGHTS..(first_column + WIDE) * WEIGHTS][0];
                     // What a later tile reads again stays in the cache.
+                    #[allow(unused_variables)] // Some of the variants have no hints.
                     let w_policy = if keep_weights && from + $rows < its { normal } else { first };
+                    #[allow(unused_variables)]
                     let x_policy = if column + 1 < some { normal } else { first };
 
                     // Starts to copy a step's codes and weights.

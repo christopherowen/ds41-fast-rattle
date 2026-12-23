@@ -12,7 +12,7 @@ use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
 };
-use ds41_common::{Quad, put};
+use ds41_common::{Grid, Quad, put};
 
 /// The words of 32 elements' lost bits.
 pub const WORDS: usize = 11;
@@ -138,7 +138,7 @@ fn low_bits(words: &[u32], element: usize) -> u32 {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `cdfp16_zero_u32_kernel` (line 344): begins a count.
@@ -161,7 +161,9 @@ mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         counts.len() == places.len(), counts.len() <= 256, total.len() == 1,
     ))]
-    #[verify(no_oob_idx(counts, places, total, SUMS), no_data_race(SUMS), disjoint_writes(places, total), uniform_barriers)]
+    #[verify(
+        no_oob_idx(counts, places, total, SUMS), no_data_race(SUMS), disjoint_writes(places, total), uniform_barriers,
+    )]
     pub fn place_blocks(counts: &[u32], places: &mut [u32], total: &mut [u32]) {
         static mut SUMS: SharedArray<u32, 8> = SharedArray::UNINIT;
         let _ = launch;
@@ -357,7 +359,7 @@ mod kernels {
     ))]
     pub fn put_far(
         far0: &[[u32; 2]], far_count0: &[u32], far1: &[[u32; 2]], far_count1: &[u32], far2: &[[u32; 2]],
-        far_count2: &[u32], far3: &[[u32; 2]], far_count3: &[u32], count: &[u32], mut floats: DisjointSlice<u32>,
+        far_count2: &[u32], far3: &[[u32; 2]], far_count3: &[u32], count: &[u32], mut floats: DisjointSlice<u32, Grid>,
     ) {
         let _ = launch;
         let rank = thread::blockIdx_y() as usize;

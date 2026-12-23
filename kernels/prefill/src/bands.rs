@@ -23,7 +23,7 @@ use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::{NOTHING, Quad, put};
+use ds41_common::{Grid, NOTHING, Quad, put};
 
 const MAGIC: u32 = 0x5641_5231;
 const MAGIC2: u32 = 0x5031_364C;
@@ -248,7 +248,7 @@ fn sent_map(state: &State, slab: &[Word<u8>], place: impl Fn(Span<u8>) -> Option
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `p16l_reserve_tx_slot_kernel` (line 332): waits for the credit of the next slot, and writes down for the band
@@ -455,8 +455,8 @@ mod kernels {
         state.len() == 1,
     ))]
     pub fn count_map(
-        state: &[State], slab: &[Word<u8>], own: &[u32], mut counts: DisjointSlice<u32>, band: u32, part_bytes: u64,
-        words: u64,
+        state: &[State], slab: &[Word<u8>], own: &[u32], mut counts: DisjointSlice<u32, Grid>, band: u32,
+        part_bytes: u64, words: u64,
     ) {
         static mut SUMS: SharedArray<u32, 8> = SharedArray::UNINIT;
         let _ = launch;
@@ -499,7 +499,7 @@ mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1))]
-    pub fn place_maps(counts: &[u32], mut places: DisjointSlice<u32>, numbers: &[Numbers], blocks: u32) {
+    pub fn place_maps(counts: &[u32], mut places: DisjointSlice<u32, Grid>, numbers: &[Numbers], blocks: u32) {
         static mut SUMS: SharedArray<u32, 8> = SharedArray::UNINIT;
         let _ = launch;
         let (thread, k) = (thread::threadIdx_x() as usize, thread::blockIdx_y() as usize);
@@ -524,7 +524,7 @@ mod kernels {
         state.len() == 1,
     ))]
     pub fn list_map(
-        state: &[State], slab: &[Word<u8>], own: &[u32], places: &[u32], mut to: DisjointSlice<u32>, words: u64,
+        state: &[State], slab: &[Word<u8>], own: &[u32], places: &[u32], mut to: DisjointSlice<u32, Grid>, words: u64,
     ) {
         static mut SUMS: SharedArray<u32, 8> = SharedArray::UNINIT;
         let _ = launch;

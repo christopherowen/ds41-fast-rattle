@@ -11,9 +11,6 @@ use crate::prim::store_codes_cg;
 use cuda_device::{convert, ptx_asm, warp};
 use ds41_common::Quad;
 
-/// Neighbouring floats that share a largest exponent.
-pub const GROUP: usize = 32;
-
 /// What a code has for its lower 15 bits if it has no exponent: for a zero, for a float that is too small for the
 /// largest exponent, and for one of which it says nothing.
 pub const ZERO: u32 = 0x7E00;

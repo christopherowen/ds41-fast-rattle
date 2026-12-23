@@ -29,7 +29,7 @@ const VALUES: usize = 288;
 const PAGE: usize = 64;
 
 #[cuda_module]
-mod rows {
+pub mod rows {
     use super::*;
 
     /// `rt_prefill_csa2_local_pool_2to1_kernel` (:1978), `rt_prefill_csa2_local_pool_2to1_off_kernel` (:2809) and
@@ -120,7 +120,7 @@ mod rows {
 }
 
 #[cuda_module]
-mod encode {
+pub mod encode {
     use super::*;
 
     /// `rt_prefill_cqsp64_inv_rope_table_kernel` (:1296): the sine and cosine that turn back the last 32 pairs of every
@@ -211,7 +211,8 @@ mod encode {
         }
         thread::sync_threads();
         if thread < PACKED {
-            put!(packed, row * PACKED + thread, unsafe { *crate::cast!(CODES, Quad, 16, thread) });
+            let its = unsafe { *crate::cast!(CODES, Quad, 16, thread) };
+            put!(packed, row * PACKED + thread, its);
         }
     }
 

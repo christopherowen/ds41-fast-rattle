@@ -13,14 +13,14 @@ use cuda_device::{
     DisjointSlice, DynamicSharedArray, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
     wmma,
 };
-use ds41_common::{NOTHING, Quad, put};
+use ds41_common::{Grid, NOTHING, Quad, put};
 
 /// 16 bytes of the 576 codes of a row, and of the 288 bytes of a column's weights.
 const CODES: usize = 36;
 const WEIGHTS: usize = 18;
 
 #[cuda_module]
-mod parts {
+pub mod parts {
     use super::*;
 
     /// Rows and columns of a tile. Each warp has 64 rows and 32 columns.
@@ -46,7 +46,8 @@ mod parts {
     pub fn two_chunks_to_parts(
         x: &[Quad], x_scales: &[u16], rows: &[u32], slots: &[u8], starts: &[u32], middles: &[u32], active: &[u32],
         w: &[&[Quad]], w_scales: &[&[u8]], w_offsets: &[&[u32]], first_rows: u32, column: u32,
-        mut first: DisjointSlice<Quad>, first_stride: u32, mut second: DisjointSlice<Quad>, second_stride: u32,
+        mut first: DisjointSlice<Quad, Grid>, first_stride: u32, mut second: DisjointSlice<Quad, Grid>,
+        second_stride: u32,
     ) {
         static mut OF_X: SharedArray<u32, { TILE * 5 }> = SharedArray::UNINIT;
         static mut OF_W: SharedArray<u32, { TILE * 5 }> = SharedArray::UNINIT;
@@ -251,7 +252,7 @@ mod parts {
 }
 
 #[cuda_module]
-mod whole {
+pub mod whole {
     use super::*;
 
     /// Rows and columns of a tile, and the columns of a warp.

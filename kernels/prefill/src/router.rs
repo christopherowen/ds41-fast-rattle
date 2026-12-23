@@ -33,7 +33,7 @@ fn key_of(sum: f32) -> u32 {
 }
 
 #[cuda_module]
-mod router {
+pub mod router {
     use super::*;
 
     /// `rt_prefill_p39e_router_packed_kernel` (include/ds41_prefill_fused.cuh:6): a warp picks six experts for a row,

@@ -14,7 +14,7 @@ use crate::span::{Loaded, Sink, Span, Word, first, pick, stride};
 use cuda_device::{
     DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread, warp,
 };
-use ds41_common::{Quad, put};
+use ds41_common::{Grid, Quad, put};
 
 /// Why the ring stopped, `kRingStatusTransportFailed`.
 const BROKEN: u32 = 3;
@@ -60,7 +60,7 @@ fn fail(control: &Control, state: &State, why: u32) {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `ds41_cdfp16_encode_4q_ring_tx_kernel` (line 248): encodes `count` floats from `at` on of each rank's quarter.
@@ -74,9 +74,9 @@ mod kernels {
         state.len() == 1, floats.len() == 4 * quarter,
     ))]
     pub fn encode_quarters(
-        state: &[State], slab: &[Word<u8>], floats: &[u32], mut codes: DisjointSlice<[u32; 2]>,
-        mut largest: DisjointSlice<u8>, mut sent_largest: DisjointSlice<u8>, quarter: u64, at: u64, count: u64,
-        codes_bytes: u64, part_bytes: u64, apart: u64,
+        state: &[State], slab: &[Word<u8>], floats: &[u32], mut codes: DisjointSlice<[u32; 2], Grid>,
+        mut largest: DisjointSlice<u8, Grid>, mut sent_largest: DisjointSlice<u8, Grid>, quarter: u64, at: u64,
+        count: u64, codes_bytes: u64, part_bytes: u64, apart: u64,
     ) {
         let _ = launch;
         let state = &state[0];
@@ -265,6 +265,7 @@ mod kernels {
                             place += 1;
                         }
                     });
+                    let _ = place;
                 } else {
                     full = true;
                 }
@@ -377,10 +378,12 @@ mod kernels {
         control.len() == 1, state.len() == 1, count.len() == 1,
     ))]
     pub fn take_lost_bits(
-        control: &[Control], state: &[State], slab: &[Word<u8>], count: &[u32], mut far_counts: DisjointSlice<u32>,
-        mut packed0: DisjointSlice<u32>, mut packed1: DisjointSlice<u32>, mut packed2: DisjointSlice<u32>,
-        mut packed3: DisjointSlice<u32>, mut far0: DisjointSlice<[u32; 2]>, mut far1: DisjointSlice<[u32; 2]>,
-        mut far2: DisjointSlice<[u32; 2]>, mut far3: DisjointSlice<[u32; 2]>, most: u64, part_bytes: u64,
+        control: &[Control], state: &[State], slab: &[Word<u8>], count: &[u32],
+        mut far_counts: DisjointSlice<u32, Grid>, mut packed0: DisjointSlice<u32, Grid>,
+        mut packed1: DisjointSlice<u32, Grid>, mut packed2: DisjointSlice<u32, Grid>,
+        mut packed3: DisjointSlice<u32, Grid>, mut far0: DisjointSlice<[u32; 2], Grid>,
+        mut far1: DisjointSlice<[u32; 2], Grid>, mut far2: DisjointSlice<[u32; 2], Grid>,
+        mut far3: DisjointSlice<[u32; 2], Grid>, most: u64, part_bytes: u64,
     ) {
         let _ = launch;
         let (control, state) = (&control[0], &state[0]);
