@@ -1,11 +1,12 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.begin.crate.given use
-    impl-Pasts-donors-given, impl-Pasts-firsts-given, impl-Pasts-new-given, impl-Pasts-ran-given, impl-Pasts-rows-given,
-    impl-Pasts-sweep-given, parked-best_checkpoint-given, parked-best_replay-given, starts-given, tokens-given
+    impl-Pasts-crowd-given, impl-Pasts-donors-given, impl-Pasts-firsts-given, impl-Pasts-new-given,
+    impl-Pasts-ran-given, impl-Pasts-rows-given, impl-Pasts-sweep-given, parked-best_checkpoint-given,
+    parked-best_replay-given, starts-given, tokens-given
 from Rattle.begin.specs use
     Best_of, Offers_checkpoint, Offers_pages, all_orders_after, all_starts, all_widened, donors_of, firsts_of,
-    left_over, nobody, plan_of, slots_after, stays
+    left_over, nobody, plan_of, points_of, slots_after, stays
 from Rattle.resume.specs use Reuses
 from RattleGenerated.Prelude use Some, cond, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
 from native.Bool use ltb
@@ -52,6 +53,12 @@ impl-Pasts-rows = record {
       × (now.all ++ all_widened now.self.now now.engine.now (drop now.at now.parts.now)
         ≡ all_widened now.self.now now.engine.now now.parts.now);
   loop-at-measure = λ now. length now.parts - now.at;
+}
+
+abbrev pub impl-Pasts-crowd {𝓁} : impl-Pasts-crowd-given {𝓁, _}
+impl-Pasts-crowd = record {
+  loop-slot = λ now. (now.slot ≤ now.count) × (now.points ≡ points_of now.self.now now.engine.now now.slot);
+  loop-slot-measure = λ now. now.count - now.slot;
 }
 
 abbrev pub impl-Pasts-firsts {𝓁} : impl-Pasts-firsts-given {𝓁, _}
