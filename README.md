@@ -101,6 +101,8 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
   say if the reader can miss the data. Ours are sound. Three of the original's aren't, and are in the bug list.
 - The arithmetic of 29 kernels, on a stand-in for the GPU where each lane is a thread of the CPU: it gives what the
   references in `kernels` say. That isn't the comparison with the C++ kernels on a GPU, which hasn't been run.
+- The bytes of 24 kernels against those of the C++ ones, by running the PTX of both on the CPU, with a detector for races:
+  [tests/ptx](tests/ptx).
 
 - The ARM64 executables under the kernel that the Sparks run, 7.0.0-1019-nvidia-64k with its pages of 64 KiB, in an
   emulated computer: small programs, `passes`, and `serve_run` with 16 recorded schedules, half of them as rank 0 and half
@@ -128,10 +130,10 @@ For ARM64, take `rattle/ports/arm64` from rattle-arm64 at its commit in `upstrea
 RATTLE=../for-arm64/rattle THEORIES=../arm64-theories tools/arm64.sh passes passes-arm64      # or tests/serve_run
 ```
 
-The kernels build on a Spark, with CUDA 13.5 (`nvcc` 13.5.79 was used), LLVM 21 and Lean 4.33.1. `kernels/Cargo.toml` says where cuda-oxide goes.
+The kernels build on a Spark, with CUDA 13.5 (`nvcc` 13.5.79 was used), LLVM 21 and Lean 4.33.1. `kernels/core/Cargo.toml` says where cuda-oxide goes. [docs/kernels.md](docs/kernels.md) says how to port one.
 
 ```sh
-(cd kernels && cargo oxide build --arch sm_121a)
+(cd kernels/core && cargo oxide build --arch sm_121a)
 ```
 
 ## Licence

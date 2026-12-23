@@ -1,0 +1,205 @@
+"""Runs kernels from PTX on the CPU, and compares two of them. See README.md."""
+import ctypes as c, os, struct, subprocess, sys, tempfile, time, zlib
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def library():
+    source = f'{HERE}/interpret.cpp'
+    made = f'{os.environ.get("PTX_BUILD", tempfile.gettempdir())}/interpret-{zlib.crc32(open(source, "rb").read()):08x}.so'
+    if not os.path.exists(made):
+        subprocess.run(['g++', '-std=c++20', '-O2', '-march=native', '-frounding-math', '-fno-fast-math', '-ffp-contract=off', '-shared', '-fPIC',
+                        '-Wall', '-Wno-misleading-indentation', '-Wno-parentheses', source, '-o', f'{made}.{os.getpid()}', '-lpthread'], check=True)
+        os.replace(f'{made}.{os.getpid()}', made)
+    lib = c.CDLL(made)
+    for name in 'px_error px_find px_names px_params px_notes px_cover px_line'.split(): getattr(lib, name).restype = c.c_char_p
+    lib.px_open.restype = c.c_void_p
+    return lib
+
+
+LIB = library()
+
+
+class Wrong(Exception): pass
+
+
+def text(it):
+    if it is None: raise Wrong(LIB.px_error().decode())
+    return it.decode()
+
+
+class Slice:
+    """An array as Rust has it: where it is, and how many elements."""
+    def __init__(self, name, length=None): self.name, self.length = name, length
+
+
+class At:
+    """An address inside of a buffer, for a C++ kernel."""
+    def __init__(self, name, offset=0): self.name, self.offset = name, offset
+
+
+class Module:
+    def __init__(self, path):
+        self.path, self.handle = path, c.c_void_p(LIB.px_open(path.encode()))
+        if not self.handle: raise Wrong(LIB.px_error().decode())
+        self.found = {}
+
+    def names(self): return LIB.px_names(self.handle).decode().split('\n')[:-1]
+
+    def kernel(self, name):
+        if name not in self.found: self.found[name] = text(LIB.px_find(self.handle, name.encode()))
+        return self.found[name].encode()
+
+    def params(self, name):
+        first, *rest = text(LIB.px_params(self.handle, self.kernel(name))).strip().split('\n')
+        return [(n, int(at), int(size), ptr == '1', int(align)) for n, at, size, ptr, align in map(str.split, rest)]
+
+    def set(self, variable, data):
+        """Sets a variable of the module, such as a table or a pointer."""
+        n = LIB.px_set(self.handle, variable.encode(), bytes(data), c.c_uint64(len(data)))
+        if n < 1: raise Wrong(f'no variable {variable}')
+
+    def run(self, name, grid, block, args, buffers, shared=0, jobs=None, limit=20_000_000_000, flip=-1, reverse=False, races=False, seed=0, constant=()):
+        """`args` are numbers, numpy scalars, bytes, None, names of `buffers`, `At`s and `Slice`s. Returns how many instructions ran."""
+        def three(it): return (c.c_int * 3)(*((tuple(it) if hasattr(it, '__len__') else (it,)) + (1, 1))[:3])
+        params = self.params(name); data = bytearray(); k = 0
+        def next_param():
+            nonlocal k
+            if k >= len(params): raise Wrong(f'{name} has only {len(params)} parameters')
+            k += 1; return params[k - 1]
+        def put(raw, p):
+            if len(raw) != p[2]: raise Wrong(f'parameter {k - 1} of {name} has {p[2]} bytes, not {len(raw)}')
+            data.extend(bytes(p[1] - len(data)) + raw)
+        for arg in args:
+            p = next_param()
+            if isinstance(arg, Slice):
+                b = buffers[arg.name]; put(struct.pack('<Q', b.ctypes.data), p); size = b.nbytes // p[4] if arg.length is None else arg.length; put(struct.pack('<Q', size), next_param())
+            elif isinstance(arg, str): put(struct.pack('<Q', buffers[arg].ctypes.data), p)
+            elif isinstance(arg, At): put(struct.pack('<Q', buffers[arg.name].ctypes.data + arg.offset), p)
+            elif arg is None: put(bytes(p[2]), p)
+            elif isinstance(arg, bytes): put(arg, p)
+            elif isinstance(arg, np.generic): put(arg.tobytes(), p)
+            elif isinstance(arg, bool): put(bytes([arg]) + bytes(p[2] - 1), p)
+            elif isinstance(arg, float): put(struct.pack('<f' if p[2] == 4 else '<d', arg), p)
+            else: put((int(arg) & (1 << 8 * p[2]) - 1).to_bytes(p[2], 'little'), p)
+        if k != len(params): raise Wrong(f'{name} has {len(params)} parameters, not {k}: {[p[0][-12:] + ":" + str(p[2]) for p in params]}')
+        flat = [x for n, b in buffers.items() for x in (b.ctypes.data, b.nbytes, int(n not in constant))]
+        out = c.c_uint64()
+        bad = LIB.px_run(self.handle, self.kernel(name), three(grid), three(block), bytes(data), c.c_uint64(len(data)), c.c_uint64(shared), (c.c_uint64 * len(flat))(*flat),
+                         len(buffers), '\n'.join(buffers).encode(), jobs or int(os.environ.get('PTX_JOBS', '4')), c.c_uint64(limit), flip, int(reverse), int(races), c.c_uint64(seed), c.byref(out))
+        self.notes = LIB.px_notes().decode().strip()
+        if bad: raise Wrong(f'{name}: {LIB.px_error().decode()}')
+        return out.value
+
+    def cover(self, name, reset=False): return LIB.px_cover(self.handle, self.kernel(name), int(reset)).decode()
+    def line(self, name, at): return LIB.px_line(self.handle, self.kernel(name), at).decode()
+    def has_result(self, name, at): return bool(LIB.px_dest(self.handle, self.kernel(name), at))
+
+
+class Call:
+    """One launch: the kernel, its grid and block, and its arguments."""
+    def __init__(self, name, grid, block, args, shared=0): self.name, self.grid, self.block, self.args, self.shared = name, grid, block, list(args), shared
+
+
+def fresh(array):
+    """A copy at an address that is a multiple of 128."""
+    raw = np.empty(array.nbytes + 128, np.uint8); at = -raw.ctypes.data % 128; it = raw[at:at + array.nbytes]; it[:] = np.ascontiguousarray(array).reshape(-1).view(np.uint8); return it
+
+
+def differ(a, b, like):
+    """The first place where two buffers differ, in elements of `like`."""
+    at = np.flatnonzero(a != b); size = like.dtype.itemsize; k = int(at[0]) // size
+    show = lambda it: it[k * size:(k + 1) * size].view(like.dtype)[0]
+    return f'{len(set((at // size).tolist()))} of {like.size} elements differ, the first at {np.unravel_index(k, like.shape)}: {show(a)!r} in C++, {show(b)!r} in Rust'
+
+
+class Pair:
+    """A kernel in C++ and its port. `make(rng, **sizes)` returns the buffers, the C++ launch or launches, the Rust ones, and buffers that may differ."""
+    def __init__(self, cuda, rust): self.cuda, self.rust, self.ran, self.failed = cuda, rust, 0, 0
+
+    def once(self, make, seed, flip=None, reverse=False, races=False, **sizes):
+        rust_ran = 0
+        buffers, cpp, port, *rest = make(np.random.default_rng(seed), **sizes); loose = rest[0] if rest else ()
+        cpp, port = ([it] if isinstance(it, Call) else it for it in (cpp, port)); sides = []
+        for module, calls in ((self.cuda, cpp), (self.rust, port)):
+            if flip and module is self.cuda and self.kept is not None: sides.append(self.kept); continue
+            mine = {n: fresh(b) for n, b in buffers.items()}
+            for it in calls:
+                ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000)
+                if module is self.rust: rust_ran = max(rust_ran, ran)
+                if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('race')}; self.notes |= {n for n in module.notes.split('\n') if n and not n.startswith('race')}
+            sides.append(mine)
+        self.kept = sides[0]; self.port = port; self.cpp = cpp
+        if not flip: self.longest = max(getattr(self, 'longest', 0), rust_ran)
+        for n, b in buffers.items():
+            if n not in loose and not np.array_equal(sides[0][n], sides[1][n]): return f'{n}: {differ(sides[0][n], sides[1][n], np.ascontiguousarray(b))}'
+        self.changed = [n for n, b in buffers.items() if not np.array_equal(sides[0][n], fresh(b))]
+        return None
+
+    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None):
+        """`handover` says how blocks or warps order what looks like a race, if they do. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
+        start = time.time(); self.longest = 0; changes = False; self.races = [set(), set()]; self.notes = set()
+        try:
+            for sizes in cases:
+                for seed in range(seeds):
+                    self.kept = None; wrong = self.once(make, seed, reverse=seed % 2 == 1, races=seed == 0, **sizes); changes |= bool(wrong or self.changed)
+                    if wrong: raise Wrong(f'{wrong} (case {sizes}, seed {seed})')
+            if not changes: raise Wrong('the kernel changes nothing')
+            if self.races[1] and not handover: raise Wrong('the Rust kernel races\n  ' + '\n  '.join(sorted(self.races[1])))
+        except Wrong as e:
+            self.failed += 1; print(f'FAIL {name}: {e}', flush=True); return False
+        for it in sorted(self.races[0]) if not handover else (): print(f'     {name}, in C++: {it}')
+        for it in sorted(self.notes): print(f'     {name}: {it}')
+        _, share = self.cover()
+        caught = self.flips(make, cases, flips) if flips else 'not tried'
+        self.ran += 1; print(f'ok   {name}: {len(cases) * seeds} runs, ran {share}, {caught}, {time.time() - start:.1f} s', flush=True); return True
+
+    def cover(self):
+        out = []
+        for side, module, calls in (('C++', self.cuda, self.cpp), ('Rust', self.rust, self.port)):
+            it = ''.join(module.cover(n) for n in dict.fromkeys(x.name for x in calls)); out.append(f'{100 * it.count("1") // len(it)}% of the {side}')
+        return None, ' and '.join(out)
+
+    def missed(self, kernel, side='C++', most=40):
+        """The instructions that no test reached."""
+        module = self.cuda if side == 'C++' else self.rust
+        return [(i, module.line(kernel, i)) for i, x in enumerate(module.cover(kernel)) if x == '0'][:most]
+
+    def flips(self, make, cases, most):
+        rng = np.random.default_rng(1); left = [(it.name, i) for it in {x.name: x for x in self.port}.values() for i, x in enumerate(self.rust.cover(it.name)) if x == '1' and self.rust.has_result(it.name, i)]
+        picked = [left[i] for i in rng.permutation(len(left))[:most]]; caught = 0; self.unnoticed = []
+        kept = {}
+        for flip in picked:
+            hit = False
+            for k, sizes in enumerate(cases):
+                self.kept = kept.get(k)
+                if self.kept is None: self.once(make, 0, **sizes); kept[k] = self.kept
+                try: hit = self.once(make, 0, flip=(*flip, 10 * self.longest + 100_000), **sizes) is not None
+                except Wrong: hit = True
+                if hit: break
+            caught += hit
+            if not hit: self.unnoticed.append((flip[0], flip[1], self.rust.line(*flip)))
+        return f'noticed {caught} of {len(picked)} flipped results'
+
+    def done(self):
+        print(f'{"FAIL" if self.failed else "PASS"}: {self.ran} kernels the same, {self.failed} not'); sys.exit(bool(self.failed))
+
+
+TESTS = {}
+
+
+def test(name, module='runtime', **how):
+    """Marks a function that makes the buffers and launches of a kernel. `module` has the C++ one."""
+    def keep(make): TESTS[name] = (module, make, how); return make
+    return keep
+
+
+def main(crate):
+    """Runs the tests whose names have one of the arguments in them, or all. CPP is the folder with the PTX of ds41-fast, and RUST that of kernels/."""
+    only = sys.argv[1:]; rust = Module(f'{os.environ["RUST"]}/{crate}/ds41_{crate}.ptx'); pairs = {}; bad = n = 0
+    for name, (module, make, how) in TESTS.items():
+        if only and not any(it in name for it in only): continue
+        if module not in pairs: pairs[module] = Pair(Module(f'{os.environ["CPP"]}/{module}.ptx'), rust)
+        n += 1; bad += not pairs[module].check(name, make, **how)
+    print(f'{"FAIL" if bad else "PASS"}: {n - bad} of {n} kernels'); sys.exit(bool(bad or not n))
