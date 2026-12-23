@@ -275,8 +275,6 @@ Notes for them:
   takes `op` and `flags`, which `Ring::way` gives.
 - Only `rt_moe_decode_w1w3_lpt_redasync_kernel` signals an event while it runs. cuda-core has no launch for that. A
   plain event after it is right, but it waits longer (2).
-- `embed_tokens` of `kernels/core` doesn't clear `d_comp_topk_n` and `d_cand_count`, and `rt_embed_mhc_init_kernel`
-  does. Either 3 clears them with fills, or the kernel gets them back.
 - `Slots::send` copies pages that two slots share. Nothing in the trace of ds41-fast does that in a pass, so it is only
   checked through the pipe (5).
 
