@@ -30,8 +30,8 @@ def text(it):
 
 
 class Slice:
-    """An array as Rust has it: where it is, and how many elements. `offset` is in bytes."""
-    def __init__(self, name, length=None, offset=0): self.name, self.length, self.offset = name, length, offset
+    """An array as Rust has it: where it is, and how many elements. `offset` is in bytes. The parameter of a `DisjointSlice` doesn't say how large its elements are. Then they are those of the buffer, `size` bytes each."""
+    def __init__(self, name, length=None, offset=0): self.name, self.length, self.offset, self.size = name, length, offset, 1
 
 
 class At:
@@ -85,7 +85,7 @@ class Module:
         for arg in args:
             p = next_param()
             if isinstance(arg, Slice):
-                b = buffers[arg.name]; put(struct.pack('<Q', b.ctypes.data + arg.offset), p); size = (b.nbytes - arg.offset) // p[4] if arg.length is None else arg.length; put(struct.pack('<Q', size), next_param())
+                b = buffers[arg.name]; put(struct.pack('<Q', b.ctypes.data + arg.offset), p); size = (b.nbytes - arg.offset) // (p[4] if p[4] > 1 else arg.size) if arg.length is None else arg.length; put(struct.pack('<Q', size), next_param())
             elif isinstance(arg, str): put(struct.pack('<Q', buffers[arg].ctypes.data), p)
             elif isinstance(arg, At): put(struct.pack('<Q', buffers[arg.name].ctypes.data + arg.offset), p)
             elif isinstance(arg, Struct): put(arg.raw(buffers), p)
@@ -184,6 +184,8 @@ class Pair:
             if flip and module is self.cuda and self.kept is not None: sides.append(self.kept[0]); hinted.append(self.kept[1]); continue
             hinted.append(0); mine = linked({n: fresh(b) for n, b in buffers.items()}, links)
             for it in calls:
+                for a in it.args:
+                    if isinstance(a, Slice): a.size = buffers[a.name].itemsize
                 ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000, only=it.only, sets=it.sets, jobs=it.jobs, fuse=fuse)
                 if module is self.rust: rust_ran = max(rust_ran, ran)
                 hinted[-1] += module.hinted
