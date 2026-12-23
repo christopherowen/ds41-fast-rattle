@@ -8,11 +8,12 @@ from Rattle.desk.types use Act
 from Rattle.drive.types use request-News as News
 from Rattle.pace.types use stream-Sent as Sent
 from Rattle.seat.specs use
-    Enter, Moment, Place as Seated, Tick, has_same, is_entry, is_reading, number_after, number_in, step
+    Ask, Came, Enter, Look, Moment, News as Heard, Pictures, Place as Seated, Request, Say, Tick, Took, has_same,
+    is_entry, is_reading, number_after, number_in, step
 from Rattle.seat.specs.Meaning use number-kept, true_or_not
 from Rattle.seat.types use Asks, Ends, Limits, Looks, Open, Reads, Runs, Whole
 from Rattle.tokens.specs.Words use Vocabulary
-from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -309,3 +310,33 @@ enter-apart vocabulary limits number id now (spot ∷ rest) free is =
         ( here,
           at (step vocabulary limits spot.place event).0 (enter-number vocabulary limits spot.place id now) )
     by (inr other) more = grind only (other, others (number_in spot.place.stage) refl more)
+
+-- The engine gives a new number to each request.
+abbrev pub IsNew : Moment → List Spot → Type 0
+IsNew (Enter id _) spots = waits_for id spots ≡ false
+IsNew _ _ = ⊤
+
+pub told-fine : (vocabulary : Vocabulary) (limits : Limits) (number : ℕ) (event : Moment) (spots : List Spot)
+    → (next : ℕ) → IsNew event spots → IsApart next spots
+    → IsApart next (told vocabulary limits number event spots).0
+told-fine vocabulary limits number (Enter id now) spots next new (rises, apart) =
+    ( told-rises vocabulary limits number (Enter id now) spots 0 next rises,
+      enter-apart vocabulary limits number id now spots new apart )
+told-fine vocabulary limits number (Came bytes now) spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number (Came bytes now) spots refl) next fine
+told-fine vocabulary limits number (Took count now) spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number (Took count now) spots refl) next fine
+told-fine vocabulary limits number (Tick now) spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number (Tick now) spots refl) next fine
+told-fine vocabulary limits number (Look draft) spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number (Look draft) spots refl) next fine
+told-fine vocabulary limits number (Say answer now) spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number (Say answer now) spots refl) next fine
+told-fine vocabulary limits number (Ask work) spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number (Ask work) spots refl) next fine
+told-fine vocabulary limits number (Heard tokens done cached now) spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number (Heard tokens done cached now) spots refl) next fine
+told-fine vocabulary limits number Request spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number Request spots refl) next fine
+told-fine vocabulary limits number Pictures spots next _ fine =
+    fewer-fine (told-fewer vocabulary limits number Pictures spots refl) next fine

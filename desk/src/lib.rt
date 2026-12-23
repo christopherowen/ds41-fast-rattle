@@ -17,7 +17,8 @@ pub mod plan;
 
 ghost { from Prim.Native.Nat use ◌^◌, ◌≤◌ };
 ghost { from Rattle.ask.specs use IsFine };
-ghost { from Rattle.desk.specs use IsSound, IsWanted, become, share_all, tick_all, view_desk, view_places };
+ghost { from Rattle.desk.specs.Apart use IsNew };
+ghost { from Rattle.desk.specs use IsSound, IsWanted, all_seated, become, share_all, tick_all, view_desk, view_places };
 ghost { from Rattle.http.specs use endless };
 ghost { from Rattle.intake.types use Task as TaskOf };
 ghost { from Rattle.seat.specs use moment, view, view_after };
@@ -266,6 +267,7 @@ fn settle(number: u64, after: After, places: &mut Vec<Place>, acts: &mut Vec<Act
         view_places places.new ≡ view_places places.old ++ (specs.after_one number (view_after after)).0
     }
     ensures acts { acts.new ≡ acts.old ++ (specs.after_one number (view_after after)).1 }
+    ensures seated { all_seated places.old ≡ true → all_seated places.new ≡ true }
 {
     let After { seat, cancel } = after;
     match seat {
@@ -345,6 +347,7 @@ impl Desk {
     /// Tells a connection what has happened. The others don't notice.
     #[total]
     fn tell(&mut self, number: u64, event: Event<'_>, now: u64)
+        requires new { IsNew (moment event now) (view_places self.old.places) }
         ensures { view_desk self.new ≡ specs.tell number (moment event now) (view_desk self.old) }
     {
         let Some(at) = place_of(self.places.as_slice(), number) else {

@@ -4,6 +4,7 @@ use Rattle.desk.crate.given as given
 use Rattle.desk.specs as specs
 from Prim.Native.Nat use ◌+◌
 from native.List use length
+from std.Bool use true
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 
@@ -58,7 +59,8 @@ impl-Desk-close = record {
       let old = now.args.self.old in
       let all = specs.read_ones (specs.view_places old.places) in
       let more = specs.read_ones (specs.view_places now.place-iterator) in
-      (now.self.old
+      (specs.all_seated now.self.old.places ≡ true)
+      × (now.self.old
         ≡ record old { lets_in = now.self.old.lets_in; places = now.self.old.places; acts = now.self.old.acts; })
       × (specs.view_places now.self.old.places ++ more.0 ≡ all.0)
       × (now.self.old.acts ++ more.1 ≡ old.acts ++ all.1);
@@ -71,7 +73,8 @@ impl-Desk-shares = record {
       let share = specs.share_all old.vocabulary old.hall.limits here.now here.sent.now here.news.now in
       let all = share (specs.view_places old.places) in
       let more = share (specs.view_places here.place-iterator) in
-      (here.self.old ≡ record old { places = here.self.old.places; acts = here.self.old.acts; })
+      (specs.all_seated here.self.old.places ≡ true)
+      × (here.self.old ≡ record old { places = here.self.old.places; acts = here.self.old.acts; })
       × (specs.view_places here.self.old.places ++ more.0 ≡ all.0)
       × (here.self.old.acts ++ more.1 ≡ old.acts ++ all.1);
 }
@@ -83,7 +86,8 @@ impl-Desk-ticks = record {
       let tick = specs.tick_all old.vocabulary old.hall.limits here.now in
       let all = tick (specs.view_places old.places) in
       let more = tick (specs.view_places here.place-iterator) in
-      (here.self.old ≡ record old { places = here.self.old.places; acts = here.self.old.acts; })
+      (specs.all_seated here.self.old.places ≡ true)
+      × (here.self.old ≡ record old { places = here.self.old.places; acts = here.self.old.acts; })
       × (specs.view_places here.self.old.places ++ more.0 ≡ all.0)
       × (here.self.old.acts ++ more.1 ≡ old.acts ++ all.1);
 }

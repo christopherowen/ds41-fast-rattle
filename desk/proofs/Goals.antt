@@ -1,3 +1,958 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.desk.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, ◌+◌
+from Rattle.desk.specs use
+    IsApart, Spot, after_one, asked_of, asks_in, cancel_after, find, first_whole, has_seat, place_of, read_ones,
+    share_all, tick_all, view_desk, view_places, whole_one, without
+from Rattle.desk.specs.Apart use
+    add-apart, add-rises, fewer-fine, reading-fewer, share-fewer, tick-fewer, without-fewer
+from Rattle.desk.specs.Views use none-is, seated-more, view-more, whole-none
+from Rattle.desk.crate.proofs.Places use
+    Gone, Moves, Tells, asked-is, asked-nobody, asked-one, drafted-is, drafted-none, drafted-same, finds-nobody,
+    finds-one, first-moves, first-one, gone-nobody, gone-one, moves-one, moves-sound, never-empty, pictures-same,
+    place-in, requested-same, requested-some, stays-there, tells-last, tells-nobody, tells-one, tells-sound,
+    view-length, wanted-none, wanted-some, whole-both, whole-in, whole-is, whole-seated, writes
+from Rattle.desk.types use Act, Place
+from Rattle.intake.types use Task
+from Rattle.seat.specs use Place as Seated, drafted, looks, moment, number_in, requested, view, view_after
+from RattleGenerated.Prelude use None, Some
+from native.List use get_elem?, set
+from std.Bool use true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use subst, ◌≡◌
+
+pub impl-Desk-tell-returns-else-place_of : goal.impl-Desk-tell-returns-else-place_of-goal
+impl-Desk-tell-returns-else-place_of it =
+    let old = it.args.self.old in
+    let nobody = tells-nobody old.vocabulary old.hall.limits it.args.number (moment it.args.event it.args.now)
+          old.places (grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-None.is))
+    in
+    grind only (it.end-self, nobody.is, append-nil old.acts)
+
+pub impl-Desk-tell-in_bounds-value : goal.impl-Desk-tell-in_bounds-value-goal
+impl-Desk-tell-in_bounds-value it =
+    let there = place-in it.args.number it.args.self.old.places it.in-Some.field-0
+          (grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)) in
+    grind (there)
+
+pub impl-Desk-tell-invariant_of-self : goal.impl-Desk-tell-invariant_of-self-goal
+impl-Desk-tell-invariant_of-self it =
+    let old = it.args.self.old in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value.value in
+    let event = moment it.args.event it.args.now in
+    let found : place_of it.args.number old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value.is)
+    in
+    let empty : has_seat one ≡ true = never-empty it.args.number old.places one at found there
+          it.ranges.self-invariant.sound.0
+    in
+    absurd (grind only (empty, it.take-seat.ensures.value, it.in-None-take.is))
+
+pub impl-Desk-tell-returns-else-take : goal.impl-Desk-tell-returns-else-take-goal
+impl-Desk-tell-returns-else-take it =
+    let old = it.args.self.old in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value.value in
+    let event = moment it.args.event it.args.now in
+    let found : place_of it.args.number old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value.is)
+    in
+    let empty : has_seat one ≡ true = never-empty it.args.number old.places one at found there
+          it.ranges.self-invariant.sound.0
+    in
+    absurd (grind only (empty, it.take-seat.ensures.value, it.in-None-take.is))
+
+pub impl-Desk-tell-in_bounds-value-2 : goal.impl-Desk-tell-in_bounds-value-2-goal
+impl-Desk-tell-in_bounds-value-2 it =
+    let there = place-in it.args.number it.args.self.old.places it.in-Some.field-0
+          (grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)) in
+    grind (there)
+
+pub impl-Desk-tell-remove-allowed : goal.impl-Desk-tell-remove-allowed-goal
+impl-Desk-tell-remove-allowed it =
+    let there = place-in it.args.number it.args.self.old.places it.in-Some.field-0
+          (grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)) in
+    λ more. absurd (grind (there, more))
+
+pub impl-Desk-tell-invariant_of-self-2 : goal.impl-Desk-tell-invariant_of-self-2-goal
+impl-Desk-tell-invariant_of-self-2 it =
+    let old = it.args.self.old in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value.value in
+    let event = moment it.args.event it.args.now in
+    let found : place_of it.args.number old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value.is)
+    in
+    let has : one.seat ≡ Some it.in-Some-take.field-0 =
+          grind only (it.take-seat.ensures.value, it.in-Some-take.is)
+    in
+    let bare-is : it.borrow-deref_mut.new ≡ set old.places at (record { number = one.number; seat = None; }) =
+          grind only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before,
+              it.take-seat.ensures.unnamed-2)
+    in
+    let cancel = it.step-seat.result.cancel in
+    let acts-are : it.after-match-cancel.self-acts ≡ it.match-seat.self-acts ++ cancel_after cancel =
+          elim it.after-match-cancel.branch [
+            | inl way ↦ grind only (way.self-acts-is, way.push-in-Some.ensures.value, way.in-Some-cancel.is)
+            | inr way ↦ grind only
+                (way.self-acts-is, way.in-None-cancel.is, append-nil it.match-seat.self-acts)
+          ]
+    in
+    let tells : (acts : List Act)
+          × Tells old.vocabulary old.hall.limits it.args.number event old.places it.match-seat.self-places acts
+          × (it.after-match-cancel.self-acts ≡ old.acts ++ acts) =
+          elim it.match-seat.branch [
+            | inl way ↦
+                let next = way.in-Some-seat.field-0 in
+                let after-is = writes old.places it.borrow-deref_mut.new it.match-seat.self-places at one
+                      way.element-value-2.value next there bare-is
+                      (grind only (way.deref_mut-in-Some.ensures.before, way.element-value-2.is))
+                      (grind only
+                        ( way.self-places-is, way.deref_mut-in-Some.ensures.after, way.end-value-2,
+                          way.deref_mut-in-Some.ensures.before ))
+                in
+                ( cancel_after cancel,
+                  tells-one old.vocabulary old.hall.limits it.args.number event old.places it.match-seat.self-places
+                    one at it.in-Some-take.field-0 next cancel found there has after-is
+                    (grind only (it.step-seat.ensures.then, way.in-Some-seat.is)),
+                  grind only (acts-are, way.self-acts-is) )
+            | inr way ↦
+                ( Act.Close it.args.number ∷ cancel_after cancel,
+                  tells-last old.vocabulary old.hall.limits it.args.number event old.places it.match-seat.self-places
+                    one at it.in-Some-take.field-0 cancel found there has
+                    (grind only (way.self-places-is, way.remove.ensures.rest, bare-is))
+                    (grind only (it.step-seat.ensures.then, way.in-None-seat.is)),
+                  grind only
+                    ( acts-are, way.self-acts-is, way.push.ensures.value,
+                      append_assoc old.acts [ Act.Close it.args.number ] (cancel_after cancel) ) )
+          ]
+    in
+    record {
+      fine = it.ranges.self-invariant.fine;
+      small = it.ranges.self-invariant.small;
+      sound = tells-sound old.vocabulary old.hall.limits it.args.number event old.places
+        it.match-seat.self-places tells.0 old.next tells.1 it.requires.new it.ranges.self-invariant.sound;
+    }
+
+pub impl-Desk-tell-returns : goal.impl-Desk-tell-returns-goal
+impl-Desk-tell-returns it =
+    let old = it.args.self.old in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value.value in
+    let event = moment it.args.event it.args.now in
+    let found : place_of it.args.number old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value.is)
+    in
+    let has : one.seat ≡ Some it.in-Some-take.field-0 =
+          grind only (it.take-seat.ensures.value, it.in-Some-take.is)
+    in
+    let bare-is : it.borrow-deref_mut.new ≡ set old.places at (record { number = one.number; seat = None; }) =
+          grind only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before,
+              it.take-seat.ensures.unnamed-2)
+    in
+    let cancel = it.step-seat.result.cancel in
+    let acts-are : it.after-match-cancel.self-acts ≡ it.match-seat.self-acts ++ cancel_after cancel =
+          elim it.after-match-cancel.branch [
+            | inl way ↦ grind only (way.self-acts-is, way.push-in-Some.ensures.value, way.in-Some-cancel.is)
+            | inr way ↦ grind only
+                (way.self-acts-is, way.in-None-cancel.is, append-nil it.match-seat.self-acts)
+          ]
+    in
+    let tells : (acts : List Act)
+          × Tells old.vocabulary old.hall.limits it.args.number event old.places it.match-seat.self-places acts
+          × (it.after-match-cancel.self-acts ≡ old.acts ++ acts) =
+          elim it.match-seat.branch [
+            | inl way ↦
+                let next = way.in-Some-seat.field-0 in
+                let after-is = writes old.places it.borrow-deref_mut.new it.match-seat.self-places at one
+                      way.element-value-2.value next there bare-is
+                      (grind only (way.deref_mut-in-Some.ensures.before, way.element-value-2.is))
+                      (grind only
+                        ( way.self-places-is, way.deref_mut-in-Some.ensures.after, way.end-value-2,
+                          way.deref_mut-in-Some.ensures.before ))
+                in
+                ( cancel_after cancel,
+                  tells-one old.vocabulary old.hall.limits it.args.number event old.places it.match-seat.self-places
+                    one at it.in-Some-take.field-0 next cancel found there has after-is
+                    (grind only (it.step-seat.ensures.then, way.in-Some-seat.is)),
+                  grind only (acts-are, way.self-acts-is) )
+            | inr way ↦
+                ( Act.Close it.args.number ∷ cancel_after cancel,
+                  tells-last old.vocabulary old.hall.limits it.args.number event old.places it.match-seat.self-places
+                    one at it.in-Some-take.field-0 cancel found there has
+                    (grind only (way.self-places-is, way.remove.ensures.rest, bare-is))
+                    (grind only (it.step-seat.ensures.then, way.in-None-seat.is)),
+                  grind only
+                    ( acts-are, way.self-acts-is, way.push.ensures.value,
+                      append_assoc old.acts [ Act.Close it.args.number ] (cancel_after cancel) ) )
+          ]
+    in
+    grind only (it.end-self, tells.1.is, tells.2)
+
+pub impl-Desk-open-returns-else-there-most : goal.impl-Desk-open-returns-else-there-most-goal
+impl-Desk-open-returns-else-there-most it =
+    let size = view-length it.args.self.old.places it.ranges.self-invariant.sound.0 in
+    grind (size)
+
+pub impl-Desk-open-invariant_of-self : goal.impl-Desk-open-invariant_of-self-goal
+impl-Desk-open-invariant_of-self it =
+    let old = it.args.self.old in
+    let number = old.next in
+    let next = it.if-there-most.seat in
+    let one : Place = record { number = number; seat = Some next; } in
+    let views = view-more old.places [ one ] in
+    let (seated, (rises, fine)) = it.ranges.self-invariant.sound in
+    let size = view-length old.places seated in
+    let free : number_in (view next).stage ≡ None = elim it.if-there-most.branch [
+          | inl way ↦ grind only (way.seat-is, way.new-seat.ensures.start)
+          | inr way ↦ grind only (way.seat-is, way.full-seat.ensures.value)
+        ]
+    in
+    let up : old.next + 1 ≡ suc old.next = omega only in
+    let all : it.borrow-push.new ≡ old.places ++ [ one ] = it.push.ensures.value in
+    record {
+      fine = it.ranges.self-invariant.fine;
+      small = it.ranges.self-invariant.small;
+      sound = ( grind only (all, seated-more old.places [ one ], seated),
+        ( grind only (all, views, up, add-rises 0 old.next (view_places old.places) (view next) (omega only) rises),
+          grind only (all, views, add-apart (view_places old.places) number (view next) free fine) ) );
+    }
+
+pub impl-Desk-open-returns : goal.impl-Desk-open-returns-goal
+impl-Desk-open-returns it =
+    let old = it.args.self.old in
+    let number = old.next in
+    let next = it.if-there-most.seat in
+    let one : Place = record { number = number; seat = Some next; } in
+    let views = view-more old.places [ one ] in
+    let (seated, (rises, fine)) = it.ranges.self-invariant.sound in
+    let size = view-length old.places seated in
+    let up : old.next + 1 ≡ suc old.next = omega only in
+    elim it.if-there-most.branch [
+      | inl way ↦ grind (views, size, up)
+      | inr way ↦ grind (views, size, up)
+    ]
+
+pub impl-Desk-waiting-in_bounds-value : goal.impl-Desk-waiting-in_bounds-value-goal
+impl-Desk-waiting-in_bounds-value it =
+    let there = place-in it.args.number it.args.self.now.places it.in-Some.field-0
+          (grind only (it.as_slice.ensures.value, it.place_of.ensures.value, it.in-Some.is)) in
+    grind (there)
+
+pub impl-Desk-waiting-returns : goal.impl-Desk-waiting-returns-goal
+impl-Desk-waiting-returns it =
+    let number = it.args.number in
+    let places = it.args.self.now.places in
+    elim it.match-place_of.branch [
+      | inl way ↦
+          let at = way.in-Some.field-0 in
+          let one = way.element-value.value in
+          let found : place_of number places ≡ Some at =
+                grind only (it.as_slice.ensures.value, it.place_of.ensures.value, way.in-Some.is)
+          in
+          let there : get_elem? places at ≡ Some one = grind only (way.deref.ensures.value, way.element-value.is) in
+          elim way.match-seat.branch [
+            | inl seat ↦ grind
+                (finds-one number places one at seat.in-Some-seat.field-0 found there seat.in-Some-seat.is)
+            | inr none ↦
+                let empty = never-empty number places one at found there it.ranges.self-invariant.sound.0 in
+                absurd (grind only (empty, none.in-None.is))
+          ]
+      | inr way ↦ grind (finds-nobody number places)
+    ]
+
+pub impl-Desk-pictures-returns-in_err-at : goal.impl-Desk-pictures-returns-in_err-at-goal
+impl-Desk-pictures-returns-in_err-at it =
+    grind (finds-nobody it.args.number it.args.self.now.places)
+
+pub impl-Desk-pictures-in_bounds-value : goal.impl-Desk-pictures-in_bounds-value-goal
+impl-Desk-pictures-in_bounds-value it =
+    let there = place-in it.args.number it.args.self.now.places it.in_ok-at.field-0
+          (grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in_ok-at.is)) in
+    grind (there)
+
+pub impl-Desk-pictures-returns : goal.impl-Desk-pictures-returns-goal
+impl-Desk-pictures-returns it =
+    let number = it.args.number in
+    let places = it.args.self.now.places in
+    let at = it.in_ok-at.field-0 in
+    let one = it.element-value.value in
+    let found : place_of number places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in_ok-at.is)
+    in
+    let there : get_elem? places at ≡ Some one = grind only (it.deref.ensures.value, it.element-value.is) in
+    elim it.match-seat.branch [
+      | inl way ↦ grind (finds-one number places one at way.in-Some.field-0 found there way.in-Some.is)
+      | inr way ↦
+          let empty = never-empty number places one at found there it.ranges.self-invariant.sound.0 in
+          absurd (grind only (empty, way.in-None.is))
+    ]
+
+pub asked-returns-in_err-at : goal.asked-returns-in_err-at-goal
+asked-returns-in_err-at it =
+    grind (asked-nobody it.args.number it.args.places.now)
+
+pub asked-in_bounds-places : goal.asked-in_bounds-places-goal
+asked-in_bounds-places it =
+    grind (place-in it.args.number it.args.places.now it.in_ok-at.field-0)
+
+pub asked-returns : goal.asked-returns-goal
+asked-returns it =
+    let is = asked-one it.args.number it.args.places.now it.element-places.value it.in_ok-at.field-0
+          (grind only (it.place_of-at.ensures.value, it.in_ok-at.is)) it.element-places.is
+    in
+    elim it.match-seat.branch [ inl way ↦ grind (is) | inr way ↦ grind (is) ]
+
+pub impl-Desk-closed-returns-else-place_of : goal.impl-Desk-closed-returns-else-place_of-goal
+impl-Desk-closed-returns-else-place_of it =
+    let old = it.args.self.old in
+    let nobody = gone-nobody it.args.number old.places
+          (grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-None.is))
+    in
+    grind only (it.end-self, nobody.is, append-nil old.acts)
+
+pub impl-Desk-closed-remove-seat-allowed : goal.impl-Desk-closed-remove-seat-allowed-goal
+impl-Desk-closed-remove-seat-allowed it =
+    let there = place-in it.args.number it.args.self.old.places it.in-Some.field-0
+          (grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)) in
+    λ more. absurd (grind (there, more))
+
+pub impl-Desk-closed-invariant_of-self : goal.impl-Desk-closed-invariant_of-self-goal
+impl-Desk-closed-invariant_of-self it =
+    let old = it.args.self.old in
+    let at = it.in-Some.field-0 in
+    let one = it.remove-seat.result in
+    let found : place_of it.args.number old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one = it.remove-seat.ensures.value in
+    let empty : has_seat one ≡ true = never-empty it.args.number old.places one at found there
+          it.ranges.self-invariant.sound.0
+    in
+    absurd (grind only (empty, it.in-None-seat.is))
+
+pub impl-Desk-closed-returns-else-seat : goal.impl-Desk-closed-returns-else-seat-goal
+impl-Desk-closed-returns-else-seat it =
+    let old = it.args.self.old in
+    let at = it.in-Some.field-0 in
+    let one = it.remove-seat.result in
+    let found : place_of it.args.number old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one = it.remove-seat.ensures.value in
+    let empty : has_seat one ≡ true = never-empty it.args.number old.places one at found there
+          it.ranges.self-invariant.sound.0
+    in
+    absurd (grind only (empty, it.in-None-seat.is))
+
+pub impl-Desk-closed-invariant_of-self-2 : goal.impl-Desk-closed-invariant_of-self-2-goal
+impl-Desk-closed-invariant_of-self-2 it =
+    let old = it.args.self.old in
+    let at = it.in-Some.field-0 in
+    let one = it.remove-seat.result in
+    let found : place_of it.args.number old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one = it.remove-seat.ensures.value in
+    let seat = it.in-Some-seat.field-0 in
+    let gone = gone-one it.args.number old.places it.borrow-remove.new one at seat found there it.in-Some-seat.is
+          it.remove-seat.ensures.rest
+    in
+    let left-is : (without it.args.number (view_places old.places)).0 ≡ view_places it.borrow-remove.new =
+          grind only gone.is
+    in
+    record {
+      fine = it.ranges.self-invariant.fine;
+      small = it.ranges.self-invariant.small;
+      sound = ( gone.seated it.ranges.self-invariant.sound.0,
+        subst (λ all. IsApart old.next all) left-is
+          (fewer-fine (without-fewer it.args.number (view_places old.places)) old.next
+            it.ranges.self-invariant.sound.1) );
+    }
+
+pub impl-Desk-closed-returns : goal.impl-Desk-closed-returns-goal
+impl-Desk-closed-returns it =
+    let old = it.args.self.old in
+    let at = it.in-Some.field-0 in
+    let one = it.remove-seat.result in
+    let found : place_of it.args.number old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one = it.remove-seat.ensures.value in
+    let seat = it.in-Some-seat.field-0 in
+    let gone = gone-one it.args.number old.places it.borrow-remove.new one at seat found there it.in-Some-seat.is
+          it.remove-seat.ensures.rest
+    in
+    let acts-are : it.after-match-number.self-acts
+          ≡ (old.acts ++ [ Act.Close it.args.number ]) ++ cancel_after (number_in seat.stage) =
+          elim it.after-match-number.branch [
+            | inl way ↦ grind only
+                ( way.self-acts-is, way.push-in-Some.ensures.value, way.in-Some-number.is, it.number.ensures.value,
+                  it.push.ensures.value )
+            | inr way ↦ grind only
+                ( way.self-acts-is, way.in-None-number.is, it.number.ensures.value, it.push.ensures.value,
+                  append-nil (old.acts ++ [ Act.Close it.args.number ]) )
+          ]
+    in
+    grind only
+      ( it.end-self, gone.is, acts-are,
+        append_assoc old.acts [ Act.Close it.args.number ] (cancel_after (number_in seat.stage)) )
+
+pub impl-Desk-close-loop-place-preserved-2 : goal.impl-Desk-close-loop-place-preserved-2-goal
+impl-Desk-close-loop-place-preserved-2 it =
+    let (seated, same, places, acts) = it.loop-place.invariant in
+    let more = read_ones (view_places it.borrow-next.new) in
+    elim it.if-is_reading.branch [
+      | inl way ↦ grind
+          (seated, same, places, acts,
+              append_assoc it.loop-place.self-acts [ Act.Close it.in-Some.field-0.number ] more.1)
+      | inr way ↦
+          let one : Place = record { number = it.in-Some.field-0.number; seat = Some it.in-Some-seat.field-0; } in
+          let before = it.loop-place.self-places in
+          grind
+            (seated, same, places, acts, view-more before [ one ], seated-more before [ one ],
+              append_assoc (view_places before) (view_places [ one ]) more.0)
+    ]
+
+pub impl-Desk-close-invariant_of-self : goal.impl-Desk-close-invariant_of-self-goal
+impl-Desk-close-invariant_of-self it =
+    let (seated, _, places, _) = it.loop-place.invariant in
+    let is : (read_ones (view_places it.args.self.old.places)).0
+          ≡ view_places it.loop-place.self-places =
+            grind (places, append-nil (view_places it.loop-place.self-places))
+    in
+    record {
+      fine = it.ranges.self-invariant.fine;
+      small = it.ranges.self-invariant.small;
+      sound = ( seated,
+          subst (λ all. IsApart it.args.self.old.next all) is
+            (fewer-fine (reading-fewer (view_places it.args.self.old.places)) it.args.self.old.next
+              it.ranges.self-invariant.sound.1) );
+    }
+
+pub impl-Desk-shares-invariant_of-self : goal.impl-Desk-shares-invariant_of-self-goal
+impl-Desk-shares-invariant_of-self it =
+    let (seated, _, places, _) = it.loop-place.invariant in
+    let is : (share_all it.args.self.old.vocabulary it.args.self.old.hall.limits it.args.now it.args.sent.now
+            it.args.news.now (view_places it.args.self.old.places)).0
+          ≡ view_places it.loop-place.self-places =
+            grind (places, append-nil (view_places it.loop-place.self-places))
+    in
+    record {
+      fine = it.ranges.self-invariant.fine;
+      small = it.ranges.self-invariant.small;
+      sound = ( seated,
+          subst (λ all. IsApart it.args.self.old.next all) is
+            (fewer-fine (share-fewer it.args.self.old.vocabulary it.args.self.old.hall.limits it.args.now
+              it.args.sent.now
+              it.args.news.now (view_places it.args.self.old.places)) it.args.self.old.next
+              it.ranges.self-invariant.sound.1) );
+    }
+
+pub impl-Desk-ticks-invariant_of-self : goal.impl-Desk-ticks-invariant_of-self-goal
+impl-Desk-ticks-invariant_of-self it =
+    let (seated, _, places, _) = it.loop-place.invariant in
+    let is : (tick_all it.args.self.old.vocabulary it.args.self.old.hall.limits it.args.now
+            (view_places it.args.self.old.places)).0
+          ≡ view_places it.loop-place.self-places =
+            grind (places, append-nil (view_places it.loop-place.self-places))
+    in
+    record {
+      fine = it.ranges.self-invariant.fine;
+      small = it.ranges.self-invariant.small;
+      sound = ( seated,
+          subst (λ all. IsApart it.args.self.old.next all) is
+            (fewer-fine (tick-fewer it.args.self.old.vocabulary it.args.self.old.hall.limits it.args.now
+                (view_places it.args.self.old.places)) it.args.self.old.next
+              it.ranges.self-invariant.sound.1) );
+    }
+
+pub impl-Desk-has_whole-returns : goal.impl-Desk-has_whole-returns-goal
+impl-Desk-has_whole-returns it =
+    grind (whole-both it.args.self.now.places)
+
+pub impl-Desk-prepare-returns-else-whole_one : goal.impl-Desk-prepare-returns-else-whole_one-goal
+impl-Desk-prepare-returns-else-whole_one it =
+    let old = it.args.self.old in
+    let none : whole_one old.places ≡ None =
+          grind only (it.as_slice.ensures.value, it.whole_one-at.ensures.value, it.in-None.is)
+    in
+    let nobody = whole-none old.places (none-is old.places none) in
+    (Task.Health, wanted-none (view_desk old) Task.Health nobody, grind only (it.end-self, nobody))
+
+pub impl-Desk-prepare-in_bounds-value : goal.impl-Desk-prepare-in_bounds-value-goal
+impl-Desk-prepare-in_bounds-value it =
+    let there = whole-in it.args.self.old.places it.in-Some.field-0
+          (grind only (it.as_slice.ensures.value, it.whole_one-at.ensures.value, it.in-Some.is)) in
+    grind (there)
+
+pub impl-Desk-prepare-in_bounds-value-2 : goal.impl-Desk-prepare-in_bounds-value-2-goal
+impl-Desk-prepare-in_bounds-value-2 it =
+    let there = whole-in it.args.self.old.places it.in-Some.field-0
+          (grind only (it.as_slice.ensures.value, it.whole_one-at.ensures.value, it.in-Some.is)) in
+    grind (there)
+
+pub impl-Desk-prepare-in_bounds-value-3 : goal.impl-Desk-prepare-in_bounds-value-3-goal
+impl-Desk-prepare-in_bounds-value-3 it =
+    let there = whole-in it.args.self.old.places it.in-Some.field-0
+          (grind only (it.as_slice.ensures.value, it.whole_one-at.ensures.value, it.in-Some.is)) in
+    grind (there)
+
+pub impl-Desk-prepare-invariant_of-self : goal.impl-Desk-prepare-invariant_of-self-goal
+impl-Desk-prepare-invariant_of-self it =
+    let old = it.args.self.old in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value-2.value in
+    let found : whole_one old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.whole_one-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value-2.is)
+    in
+    let whole = whole-is old.places one at found there in
+    whole-seated one.seat (grind only (it.take-seat.ensures.value, it.in-None-take.is)) whole
+
+pub impl-Desk-prepare-returns-else-take : goal.impl-Desk-prepare-returns-else-take-goal
+impl-Desk-prepare-returns-else-take it =
+    let old = it.args.self.old in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value-2.value in
+    let found : whole_one old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.whole_one-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value-2.is)
+    in
+    let whole = whole-is old.places one at found there in
+    whole-seated one.seat (grind only (it.take-seat.ensures.value, it.in-None-take.is)) whole
+
+pub impl-Desk-prepare-invariant_of-self-else-request : goal.impl-Desk-prepare-invariant_of-self-else-request-goal
+impl-Desk-prepare-invariant_of-self-else-request it =
+    let old = it.args.self.old in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value-2.value in
+    let found : whole_one old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.whole_one-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value-2.is)
+    in
+    let whole = whole-is old.places one at found there in
+    let seat = it.in-Some-take.field-0 in
+    let next = it.request-seat.result.0 in
+    let has : one.seat ≡ Some seat = grind only (it.take-seat.ensures.value, it.in-Some-take.is) in
+    let bare-is : it.borrow-deref_mut.new ≡ set old.places at (record { number = one.number; seat = None; }) =
+          grind only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before,
+              it.take-seat.ensures.unnamed-2)
+    in
+    let after = it.borrow-deref_mut-2.new in
+    let after-is = writes old.places it.borrow-deref_mut.new after at one it.element-value-3.value next there bare-is
+          (grind only (it.deref_mut-2.ensures.before, it.element-value-3.is))
+          (grind only (it.deref_mut-2.ensures.after, it.end-value-2, it.deref_mut-2.ensures.before))
+    in
+    let first = first-one old.places one seat at old.next found there has it.ranges.self-invariant.sound in
+    let to : Seated → Seated = λ place. (requested place).0 in
+    let moves = first-moves to old.places after one at seat next first.found has after-is
+          (grind only it.request-seat.ensures.value)
+    in
+    requested-some (view seat) (grind only (whole, has))
+        (grind only (it.request-seat.ensures.value, it.in-None-request.is))
+
+pub impl-Desk-prepare-returns-else-request : goal.impl-Desk-prepare-returns-else-request-goal
+impl-Desk-prepare-returns-else-request it =
+    let old = it.args.self.old in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value-2.value in
+    let found : whole_one old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.whole_one-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value-2.is)
+    in
+    let whole = whole-is old.places one at found there in
+    let seat = it.in-Some-take.field-0 in
+    let next = it.request-seat.result.0 in
+    let has : one.seat ≡ Some seat = grind only (it.take-seat.ensures.value, it.in-Some-take.is) in
+    let bare-is : it.borrow-deref_mut.new ≡ set old.places at (record { number = one.number; seat = None; }) =
+          grind only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before,
+              it.take-seat.ensures.unnamed-2)
+    in
+    let after = it.borrow-deref_mut-2.new in
+    let after-is = writes old.places it.borrow-deref_mut.new after at one it.element-value-3.value next there bare-is
+          (grind only (it.deref_mut-2.ensures.before, it.element-value-3.is))
+          (grind only (it.deref_mut-2.ensures.after, it.end-value-2, it.deref_mut-2.ensures.before))
+    in
+    let first = first-one old.places one seat at old.next found there has it.ranges.self-invariant.sound in
+    let to : Seated → Seated = λ place. (requested place).0 in
+    let moves = first-moves to old.places after one at seat next first.found has after-is
+          (grind only it.request-seat.ensures.value)
+    in
+    requested-some (view seat) (grind only (whole, has))
+        (grind only (it.request-seat.ensures.value, it.in-None-request.is))
+
+pub impl-Desk-prepare-invariant_of-self-2 : goal.impl-Desk-prepare-invariant_of-self-2-goal
+impl-Desk-prepare-invariant_of-self-2 it =
+    let old = it.args.self.old in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value-2.value in
+    let found : whole_one old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.whole_one-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value-2.is)
+    in
+    let whole = whole-is old.places one at found there in
+    let seat = it.in-Some-take.field-0 in
+    let next = it.request-seat.result.0 in
+    let has : one.seat ≡ Some seat = grind only (it.take-seat.ensures.value, it.in-Some-take.is) in
+    let bare-is : it.borrow-deref_mut.new ≡ set old.places at (record { number = one.number; seat = None; }) =
+          grind only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before,
+              it.take-seat.ensures.unnamed-2)
+    in
+    let after = it.borrow-deref_mut-2.new in
+    let after-is = writes old.places it.borrow-deref_mut.new after at one it.element-value-3.value next there bare-is
+          (grind only (it.deref_mut-2.ensures.before, it.element-value-3.is))
+          (grind only (it.deref_mut-2.ensures.after, it.end-value-2, it.deref_mut-2.ensures.before))
+    in
+    let first = first-one old.places one seat at old.next found there has it.ranges.self-invariant.sound in
+    let to : Seated → Seated = λ place. (requested place).0 in
+    let moves = first-moves to old.places after one at seat next first.found has after-is
+          (grind only it.request-seat.ensures.value)
+    in
+    record {
+      fine = it.ranges.self-invariant.fine;
+      small = it.ranges.self-invariant.small;
+      sound = moves-sound one.number to old.places after old.next requested-same moves
+        it.ranges.self-invariant.sound;
+    }
+
+pub impl-Desk-prepare-returns : goal.impl-Desk-prepare-returns-goal
+impl-Desk-prepare-returns it =
+    let old = it.args.self.old in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value-2.value in
+    let found : whole_one old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.whole_one-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value-2.is)
+    in
+    let whole = whole-is old.places one at found there in
+    let seat = it.in-Some-take.field-0 in
+    let next = it.request-seat.result.0 in
+    let has : one.seat ≡ Some seat = grind only (it.take-seat.ensures.value, it.in-Some-take.is) in
+    let bare-is : it.borrow-deref_mut.new ≡ set old.places at (record { number = one.number; seat = None; }) =
+          grind only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before,
+              it.take-seat.ensures.unnamed-2)
+    in
+    let after = it.borrow-deref_mut-2.new in
+    let after-is = writes old.places it.borrow-deref_mut.new after at one it.element-value-3.value next there bare-is
+          (grind only (it.deref_mut-2.ensures.before, it.element-value-3.is))
+          (grind only (it.deref_mut-2.ensures.after, it.end-value-2, it.deref_mut-2.ensures.before))
+    in
+    let first = first-one old.places one seat at old.next found there has it.ranges.self-invariant.sound in
+    let to : Seated → Seated = λ place. (requested place).0 in
+    let moves = first-moves to old.places after one at seat next first.found has after-is
+          (grind only it.request-seat.ensures.value)
+    in
+    let state = view_desk old in
+    let task = it.read-task.result in
+    let spot : Spot = record { number = one.number; place = view seat; } in
+    let wants : (requested (view seat)).1 ≡ Some it.in-Some-request.field-0 =
+          grind only (it.request-seat.ensures.value, it.in-Some-request.is)
+    in
+    let same : it.element-value.value.number ≡ one.number =
+          grind only (there, it.deref-number.ensures.value, it.element-value.is)
+    in
+    ( task, wanted-some state task spot it.in-Some-request.field-0 first.is wants it.read-task.ensures.value,
+      grind only
+        ( first.is, moves.is, same, it.begin.ensures.value, it.without_pictures-task.ensures.value,
+          pictures-same state (view_places after) task ) )
+
+pub impl-Desk-settle-returns-else-place_of : goal.impl-Desk-settle-returns-else-place_of-goal
+impl-Desk-settle-returns-else-place_of it =
+    let old = it.args.self.old in
+    let nobody = finds-nobody it.args.number old.places
+          (grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-None.is))
+    in
+    grind only (it.end-self, nobody)
+
+pub impl-Desk-settle-in_bounds-value : goal.impl-Desk-settle-in_bounds-value-goal
+impl-Desk-settle-in_bounds-value it =
+    let there = place-in it.args.number it.args.self.old.places it.in-Some.field-0
+          (grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)) in
+    grind (there)
+
+pub impl-Desk-settle-in_bounds-value-2 : goal.impl-Desk-settle-in_bounds-value-2-goal
+impl-Desk-settle-in_bounds-value-2 it =
+    let there = place-in it.args.number it.args.self.old.places it.in-Some.field-0
+          (grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)) in
+    grind (there)
+
+pub impl-Desk-settle-invariant_of-self : goal.impl-Desk-settle-invariant_of-self-goal
+impl-Desk-settle-invariant_of-self it =
+    let old = it.args.self.old in
+    let number = it.args.number in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value.value in
+    let found : place_of number old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value.is)
+    in
+    let empty : has_seat one ≡ true = never-empty number old.places one at found there
+          it.ranges.self-invariant.sound.0
+    in
+    absurd (grind only (empty, it.take-seat.ensures.value, it.in-None-take.is))
+
+pub impl-Desk-settle-returns-else-take : goal.impl-Desk-settle-returns-else-take-goal
+impl-Desk-settle-returns-else-take it =
+    let old = it.args.self.old in
+    let number = it.args.number in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value.value in
+    let found : place_of number old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value.is)
+    in
+    let empty : has_seat one ≡ true = never-empty number old.places one at found there
+          it.ranges.self-invariant.sound.0
+    in
+    absurd (grind only (empty, it.take-seat.ensures.value, it.in-None-take.is))
+
+pub impl-Desk-settle-invariant_of-self-else-draft : goal.impl-Desk-settle-invariant_of-self-else-draft-goal
+impl-Desk-settle-invariant_of-self-else-draft it =
+    let old = it.args.self.old in
+    let number = it.args.number in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value.value in
+    let found : place_of number old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value.is)
+    in
+    let seat = it.in-Some-take.field-0 in
+    let next = it.draft-seat.result.0 in
+    let has : one.seat ≡ Some seat = grind only (it.take-seat.ensures.value, it.in-Some-take.is) in
+    let bare-is : it.borrow-deref_mut.new ≡ set old.places at (record { number = one.number; seat = None; }) =
+          grind only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before,
+              it.take-seat.ensures.unnamed-2)
+    in
+    let after = it.borrow-deref_mut-2.new in
+    let after-is = writes old.places it.borrow-deref_mut.new after at one it.element-value-2.value next there bare-is
+          (grind only (it.deref_mut-2.ensures.before, it.element-value-2.is))
+          (grind only (it.deref_mut-2.ensures.after, it.end-value-2, it.deref_mut-2.ensures.before))
+    in
+    let finds = finds-one number old.places one at seat found there has in
+    let to : Seated → Seated = λ place. (drafted place).0 in
+    let moves = moves-one number to old.places after one at seat next found there has after-is
+          (grind only it.draft-seat.ensures.value)
+    in
+    record {
+      fine = it.ranges.self-invariant.fine;
+      small = it.ranges.self-invariant.small;
+      sound = moves-sound number to old.places after old.next drafted-same moves
+        it.ranges.self-invariant.sound;
+    }
+
+pub impl-Desk-settle-returns-else-draft : goal.impl-Desk-settle-returns-else-draft-goal
+impl-Desk-settle-returns-else-draft it =
+    let old = it.args.self.old in
+    let number = it.args.number in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value.value in
+    let found : place_of number old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value.is)
+    in
+    let seat = it.in-Some-take.field-0 in
+    let next = it.draft-seat.result.0 in
+    let has : one.seat ≡ Some seat = grind only (it.take-seat.ensures.value, it.in-Some-take.is) in
+    let bare-is : it.borrow-deref_mut.new ≡ set old.places at (record { number = one.number; seat = None; }) =
+          grind only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before,
+              it.take-seat.ensures.unnamed-2)
+    in
+    let after = it.borrow-deref_mut-2.new in
+    let after-is = writes old.places it.borrow-deref_mut.new after at one it.element-value-2.value next there bare-is
+          (grind only (it.deref_mut-2.ensures.before, it.element-value-2.is))
+          (grind only (it.deref_mut-2.ensures.after, it.end-value-2, it.deref_mut-2.ensures.before))
+    in
+    let finds = finds-one number old.places one at seat found there has in
+    let to : Seated → Seated = λ place. (drafted place).0 in
+    let moves = moves-one number to old.places after one at seat next found there has after-is
+          (grind only it.draft-seat.ensures.value)
+    in
+    let none : (drafted (view seat)).1 ≡ None =
+          grind only (it.draft-seat.ensures.value, it.in-None-draft.is)
+    in
+    let nothing : looks (view seat).stage ≡ None = grind only (none, drafted-is (view seat)) in
+    let still = moves-one number (λ place. place) old.places after one at seat next found there has after-is
+          (grind only (it.draft-seat.ensures.value, drafted-none (view seat) none))
+    in
+    grind only (it.end-self, finds, nothing, still.is, stays-there number (view_places old.places))
+
+pub impl-Desk-settle-invariant_of-self-2 : goal.impl-Desk-settle-invariant_of-self-2-goal
+impl-Desk-settle-invariant_of-self-2 it =
+    let old = it.args.self.old in
+    let number = it.args.number in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value.value in
+    let found : place_of number old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value.is)
+    in
+    let seat = it.in-Some-take.field-0 in
+    let next = it.draft-seat.result.0 in
+    let has : one.seat ≡ Some seat = grind only (it.take-seat.ensures.value, it.in-Some-take.is) in
+    let bare-is : it.borrow-deref_mut.new ≡ set old.places at (record { number = one.number; seat = None; }) =
+          grind only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before,
+              it.take-seat.ensures.unnamed-2)
+    in
+    let after = it.borrow-deref_mut-2.new in
+    let after-is = writes old.places it.borrow-deref_mut.new after at one it.element-value-2.value next there bare-is
+          (grind only (it.deref_mut-2.ensures.before, it.element-value-2.is))
+          (grind only (it.deref_mut-2.ensures.after, it.end-value-2, it.deref_mut-2.ensures.before))
+    in
+    let finds = finds-one number old.places one at seat found there has in
+    let to : Seated → Seated = λ place. (drafted place).0 in
+    let moves = moves-one number to old.places after one at seat next found there has after-is
+          (grind only it.draft-seat.ensures.value)
+    in
+    record {
+      fine = it.ranges.self-invariant.fine;
+      small = it.ranges.self-invariant.small;
+      sound = moves-sound number to old.places after old.next drafted-same moves
+        it.ranges.self-invariant.sound;
+    }
+
+pub impl-Desk-settle-returns : goal.impl-Desk-settle-returns-goal
+impl-Desk-settle-returns it =
+    let old = it.args.self.old in
+    let number = it.args.number in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value.value in
+    let found : place_of number old.places ≡ Some at =
+          grind only (it.as_slice.ensures.value, it.place_of-at.ensures.value, it.in-Some.is)
+    in
+    let there : get_elem? old.places at ≡ Some one =
+          grind only (it.deref_mut.ensures.before, it.element-value.is)
+    in
+    let seat = it.in-Some-take.field-0 in
+    let next = it.draft-seat.result.0 in
+    let has : one.seat ≡ Some seat = grind only (it.take-seat.ensures.value, it.in-Some-take.is) in
+    let bare-is : it.borrow-deref_mut.new ≡ set old.places at (record { number = one.number; seat = None; }) =
+          grind only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before,
+              it.take-seat.ensures.unnamed-2)
+    in
+    let after = it.borrow-deref_mut-2.new in
+    let after-is = writes old.places it.borrow-deref_mut.new after at one it.element-value-2.value next there bare-is
+          (grind only (it.deref_mut-2.ensures.before, it.element-value-2.is))
+          (grind only (it.deref_mut-2.ensures.after, it.end-value-2, it.deref_mut-2.ensures.before))
+    in
+    let finds = finds-one number old.places one at seat found there has in
+    let to : Seated → Seated = λ place. (drafted place).0 in
+    let moves = moves-one number to old.places after one at seat next found there has after-is
+          (grind only it.draft-seat.ensures.value)
+    in
+    let wants : looks (view seat).stage ≡ Some it.in-Some-draft.field-0 =
+          grind only (it.draft-seat.ensures.value, it.in-Some-draft.is, drafted-is (view seat))
+    in
+    grind (finds, wants, moves.is)
+
+pub impl-Desk-entered-returns-else-asked_of : goal.impl-Desk-entered-returns-else-asked_of-goal
+impl-Desk-entered-returns-else-asked_of it =
+    let old = it.args.self.old in
+    let asks = asked-is it.args.number old.places it.ranges.self-invariant.sound.0 in
+    let is : asked_of (asks_in (find it.args.number (view_places old.places))) old.ready ≡ it.asked_of-streams.result =
+          grind only
+            (asks, it.as_slice.ensures.value, it.asked-asked.ensures.value, it.asked_of-streams.ensures.value)
+    in
+    elim it.after-match-id.branch [
+      | inl way ↦ grind only
+          (it.end-self, is, it.in-None.is, way.self-acts-is, way.push.ensures.value, way.in-Some-id.is)
+      | inr way ↦ grind only
+          (it.end-self, is, it.in-None.is, way.self-acts-is, way.in-None-id.is, append-nil old.acts)
+    ]
+
+pub impl-Desk-entered-returns-then-admit : goal.impl-Desk-entered-returns-then-admit-goal
+impl-Desk-entered-returns-then-admit it =
+    let old = it.args.self.old in
+    let asks = asked-is it.args.number old.places it.ranges.self-invariant.sound.0 in
+    let is : asked_of (asks_in (find it.args.number (view_places old.places))) old.ready ≡ it.asked_of-streams.result =
+          grind only
+            (asks, it.as_slice.ensures.value, it.asked-asked.ensures.value, it.asked_of-streams.ensures.value)
+    in
+    grind (is)
+
+pub impl-Desk-entered-returns : goal.impl-Desk-entered-returns-goal
+impl-Desk-entered-returns it =
+    let old = it.args.self.old in
+    let asks = asked-is it.args.number old.places it.ranges.self-invariant.sound.0 in
+    let is : asked_of (asks_in (find it.args.number (view_places old.places))) old.ready ≡ it.asked_of-streams.result =
+          grind only
+            (asks, it.as_slice.ensures.value, it.asked-asked.ensures.value, it.asked_of-streams.ensures.value)
+    in
+    elim it.after-match-id-2.branch [
+      | inl way ↦ elim way.if-not-is_used.branch [ inl free ↦ grind (is) | inr used ↦ grind (is) ]
+      | inr way ↦ grind (is)
+    ]
+
+pub settle-returns-clause-places : goal.settle-returns-clause-places-goal
+settle-returns-clause-places it =
+    elim it.match-seat.branch [
+      | inl way ↦
+          grind (view-more it.args.places.old [ record { number = it.args.number; seat = Some way.in-Some.field-0; } ])
+      | inr way ↦ grind (append-nil (view_places it.args.places.old))
+    ]
+
+pub settle-returns-clause-seated : goal.settle-returns-clause-seated-goal
+settle-returns-clause-seated it =
+    elim it.match-seat.branch [
+      | inl way ↦
+          grind
+            (seated-more it.args.places.old [ record { number = it.args.number; seat = Some way.in-Some.field-0; } ])
+      | inr way ↦ grind
+    ]
+
+pub impl-Desk-shares-loop-place-preserved-2 : goal.impl-Desk-shares-loop-place-preserved-2-goal
+impl-Desk-shares-loop-place-preserved-2 it =
+    let (seated, same, places, acts) = it.loop-place.invariant in
+    let one = after_one it.in-Some.field-0.number (view_after it.share-after.result) in
+    let more = share_all it.args.self.old.vocabulary it.args.self.old.hall.limits it.args.now it.args.sent.now
+          it.args.news.now (view_places it.borrow-next.new) in
+    grind
+      (seated, same, places, acts, append_assoc (view_places it.loop-place.self-places) one.0 more.0,
+        append_assoc it.loop-place.self-acts one.1 more.1)
+
+pub impl-Desk-ticks-loop-place-preserved-2 : goal.impl-Desk-ticks-loop-place-preserved-2-goal
+impl-Desk-ticks-loop-place-preserved-2 it =
+    let (seated, same, places, acts) = it.loop-place.invariant in
+    let one = after_one it.in-Some.field-0.number (view_after it.step-after.result) in
+    let more = tick_all it.args.self.old.vocabulary it.args.self.old.hall.limits it.args.now
+        (view_places it.borrow-next.new) in
+    grind
+      (seated, same, places, acts, append_assoc (view_places it.loop-place.self-places) one.0 more.0,
+        append_assoc it.loop-place.self-acts one.1 more.1)
