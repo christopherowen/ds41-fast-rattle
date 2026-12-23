@@ -4,9 +4,9 @@
 //     ./mover RING
 //
 // As `mover/README.md` says, orders come in through the standard input and answers go out through the standard output.
-// RING is the path of a socket that the four ranks of one engine have in common. It takes the place of the network: what
-// has to be added up over all ranks goes to rank 0 through it, and the sums come back. The pack of `Load` is a text and
-// no directory: `toy WORDS FEW MEMORY BAD CHANCE`, as in `Mover::load`.
+// RING is the path of a socket that the four ranks of one engine have in common. It takes the place of the network:
+// what has to be added up over all ranks goes to rank 0 through it, and the sums come back. The pack of `Load` is a
+// text and no directory: `toy WORDS FEW MEMORY BAD CHANCE`, as in `Mover::load`.
 
 #include "mover.hpp"
 
