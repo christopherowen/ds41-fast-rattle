@@ -4,7 +4,8 @@
 //! that gives an interval for the score, and only a token whose upper end reaches the best lower end needs its exact
 //! logit. Every step rounds outward. The paths are those of ds41-fast.
 
-use cuda_device::{float, ptx_asm};
+use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU64};
+use cuda_device::{float, ptx_asm, warp};
 use ds41_common::HIDDEN;
 
 /// The width of a row of X in the kernels whose rows have a fixed one.
@@ -225,6 +226,17 @@ impl Row {
         Self { seed, position, by, by_least, by_most, norm, greedy }
     }
 
+    /// The same from tables, of which any may be empty. A row without a temperature takes the best token.
+    #[inline(always)]
+    pub fn at(row: usize, seeds: &[u64], positions: &[u64], temperatures: &[f32], norm: f32) -> Self {
+        Self::of(
+            if row < seeds.len() { seeds[row] } else { 0 },
+            if row < positions.len() { positions[row] } else { 0 },
+            if row < temperatures.len() { temperatures[row] } else { 0.0 },
+            norm,
+        )
+    }
+
     /// The least and the greatest score that a token can have, and one between: `certified_score_bounds_f32`
     /// (ds41_cert_head_tc.hpp:463). The token may have any score if its logit is not finite or could overflow.
     #[inline(always)]
@@ -278,18 +290,72 @@ pub fn finite(x: f32) -> bool {
     x.abs() < f32::INFINITY
 }
 
-/// The next f32 after a finite one: `f32_next_up`.
+/// The next f32, or the same if there is none: `f32_next_up`.
+#[inline(always)]
+pub fn next_up_or_inf(x: f32) -> f32 {
+    if finite(x) { next_up(x) } else { x }
+}
+
+/// The next f32 after a finite one.
 #[inline(always)]
 pub fn next_up(x: f32) -> f32 {
     let bits = x.to_bits() as i32;
     f32::from_bits(if x == 0.0 { 1 } else if bits >= 0 { bits + 1 } else { bits - 1 } as u32)
 }
 
-/// The one before it: `f32_next_down`.
+/// The one before a finite one: `f32_next_down`.
 #[inline(always)]
 pub fn next_down(x: f32) -> f32 {
     let bits = x.to_bits() as i32;
     f32::from_bits(if x == 0.0 { i32::MIN + 1 } else if bits > 0 { bits - 1 } else { bits + 1 } as u32)
+}
+
+/// The best that a thread or a block has seen of a row: the greatest lower bound of a score, and the token with the
+/// greatest middle of its bounds, below that middle in the word.
+#[derive(Clone, Copy)]
+pub struct Seen(pub f32, pub u64);
+
+impl Seen {
+    pub const NOTHING: Self = Self(-3.4e38, 0);
+
+    /// Adds a token by its bounds.
+    #[inline(always)]
+    pub fn add(&mut self, token: usize, least: f32, middle: f32) {
+        if finite(least) && least > self.0 {
+            self.0 = least;
+        }
+        if finite(middle) {
+            let it = (ordered_f32(middle) as u64) << 32 | token as u32 as u64;
+            if it > self.1 {
+                self.1 = it;
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub fn join(&mut self, other: Self) {
+        self.0 = self.0.max(other.0);
+        if other.1 > self.1 {
+            self.1 = other.1;
+        }
+    }
+
+    /// Joins this lane's with that of the lane whose number differs in the bit `off`.
+    #[inline(always)]
+    pub fn join_lane(&mut self, off: u32) {
+        self.join(Self(warp::shuffle_xor_f32(self.0, off), warp::shuffle_xor_u64(self.1, off)));
+    }
+
+    /// Raises the row's bound and token to these.
+    #[inline(always)]
+    pub fn raise(self, best: &DeviceAtomicU64, token: &DeviceAtomicU64) {
+        if self.0 > -1e37 {
+            best.fetch_max(ordered(self.0 as f64), Relaxed);
+        }
+        if self.1 > 0 {
+            token.fetch_max(self.1, Relaxed);
+        }
+    }
 }
 
 /// The norm and the best score of a row are such as the certificate relies on: `row_norm_ok` and `score_faulted`

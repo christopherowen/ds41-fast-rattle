@@ -41,14 +41,14 @@ src/runtime/16_lm_head.cuh rt_cert_int8_rescore_part_wide_kernel todo 104 lines
 src/runtime/16_lm_head.cuh rt_cert_int8_seed_rescore_kernel todo 27 lines
 src/runtime/16_lm_head.cuh rt_cert_int8_xnorm_init_kernel ported start_rows::start_rows (<false>), start_rows_chained::start_rows_chained (<true>)
 src/runtime/16_lm_head.cuh rt_dspark_publish_step_toks_host_kernel ported taps::publish_tokens
-src/runtime/16b_lm_head_g16.cuh g16_build_kernel todo 31 lines
-src/runtime/16b_lm_head_g16.cuh g16_exact_kernel todo launched by default through launch_pdl_kernel
+src/runtime/16b_lm_head_g16.cuh g16_build_kernel ported pack_head::pack_head
+src/runtime/16b_lm_head_g16.cuh g16_exact_kernel ported score_list_16::score_list_16 (<16>), score_list_32 (<32>), score_list_48 (<48>), score_list_64 (<64>)
 src/runtime/16b_lm_head_g16.cuh g16_filter_wide_kernel ported keep_tokens_64_chained::keep_tokens_64_chained
-src/runtime/16b_lm_head_g16.cuh g16_final_kernel todo launched by default through launch_pdl_kernel
-src/runtime/16b_lm_head_g16.cuh g16_merge_kernel todo launched by default through launch_pdl_kernel
-src/runtime/16b_lm_head_g16.cuh g16_seed_kernel todo launched by default through launch_pdl_kernel
-src/runtime/16b_lm_head_g16.cuh g16_stage1_kernel todo launched by default through launch_pdl_kernel
-src/runtime/16b_lm_head_g16.cuh g16_stage2_kernel todo launched by default through launch_pdl_kernel
+src/runtime/16b_lm_head_g16.cuh g16_final_kernel ported best_of_list::best_of_list (<16> and <64>, by an argument)
+src/runtime/16b_lm_head_g16.cuh g16_merge_kernel ported join_bounds_16::join_bounds_16 (a block of 16), join_bounds_64::join_bounds_64 (of 64)
+src/runtime/16b_lm_head_g16.cuh g16_seed_kernel ported seed_rows::seed_rows
+src/runtime/16b_lm_head_g16.cuh g16_stage1_kernel ported scan_8_16w::scan_8_16w (<8, 16, 2>), scan_8_24w (<8, 24, 2>), scan_8_8w (<8, 8, 5>), scan_16_16w (<16, 16, 2>), scan_16_24w (<16, 24, 2>), scan_16_8w (<16, 8, 5>), scan_32 (<32, 16, 2>), scan_48 (<48, 16, 2>), scan_64 (<64, 16, 2>)
+src/runtime/16b_lm_head_g16.cuh g16_stage2_kernel ported scan_rests_8::scan_rests_8 (<8>), scan_rests_16 (<16>), scan_rests_32 (<32>), scan_rests_48 (<48>), scan_rests_64 (<64>)
 src/runtime/16c_dspark_head_g16.cuh g16d_scan_kernel todo off DS41_DSPARK_HEAD_G16
 src/runtime/16c_dspark_head_g16.cuh g16d_scan_wide_kernel todo off DS41_DSPARK_HEAD_G16
 src/runtime/16c_dspark_head_g16.cuh g16d_select_kernel todo off DS41_DSPARK_HEAD_G16

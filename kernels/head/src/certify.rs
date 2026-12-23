@@ -1,4 +1,4 @@
-//! The steps that the certified heads share: the norm of a row, the tokens that may still win, and the best exact score.
+//! The steps that the certified heads share: a row's norm, the tokens that may still win, and the best exact score.
 
 use crate::bounds::*;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32, SystemAtomicU32};
@@ -180,7 +180,9 @@ macro_rules! keep_tokens {
             #[doc = $doc]
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
-            #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (ids.len() == masks.len(),))]
+            #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+                ids.len() == masks.len(),
+            ))]
             pub fn $name(
                 most: &[f32], best: &[u64], mut ids: DisjointSlice<u32>, mut masks: DisjointSlice<$mask>,
                 count: &[DeviceAtomicU32], tokens: u32,
@@ -218,15 +220,16 @@ keep_tokens! {
     keep_tokens_16 alone 16 u32, "`p17c_cert_filter_f32_m16_kernel<false>` (ds41_cert_head_tc_cuda.cuh:1044)."
     keep_tokens_16_chained chained 16 u32, "`p17c_cert_filter_f32_m16_kernel<true>` (ds41_cert_head_tc_cuda.cuh:1044)."
     keep_tokens_64 alone 64 u64, "`p17c_cert_filter_f32_wide_kernel` (ds41_cert_head_tc_cuda.cuh:1090)."
-    keep_tokens_64_chained chained 64 u64, "`g16_filter_wide_kernel` (16b_lm_head_g16.cuh:346), whose list has room for all."
+    keep_tokens_64_chained chained 64 u64,
+        "`g16_filter_wide_kernel` (16b_lm_head_g16.cuh:346), whose list has room for all."
 }
 
 #[cuda_module]
 pub mod keep_tokens_96 {
     use super::*;
 
-    /// `p17c_cert_filter_f32_m96_kernel` (ds41_cert_head_tc_cuda.cuh:1136): the same for 96 rows. A mask is two words, and
-    /// the score's bound also counts as reached if it is no number.
+    /// `p17c_cert_filter_f32_m96_kernel` (ds41_cert_head_tc_cuda.cuh:1136): the same for 96 rows. A mask is two words,
+    /// and the score's bound also counts as reached if it is no number.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (masks.len() == 2 * ids.len(),))]

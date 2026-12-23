@@ -81,7 +81,9 @@ pub mod taps {
     /// slot's taps in 16 bytes, and a row of blocks copies one slot. Lean takes too long over a width that varies.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (out.len() == slots.len() * width,))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        out.len() == slots.len() * width,
+    ))]
     pub fn gather_taps(taps: &[u128], slots: &[u32], mut out: DisjointSlice<u128>, width: u32) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;
