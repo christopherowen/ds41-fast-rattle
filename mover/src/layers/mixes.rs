@@ -85,7 +85,7 @@ impl Rows {
     }
 
     /// Makes the 24 numbers of the mixes of up to `PARTED` rows, in 40 parts each. If `balances`, the last block does
-    /// what `balance` does too.
+    /// what `balance` does too. Passes of up to eight rows have a kernel that balances two of them at once.
     fn project(&mut self, on: On<'_>, mix: &Mix, rows: Range<usize>, balances: bool) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let (programs, count) = (&kernels.streams, rows.len());
@@ -113,7 +113,9 @@ impl Rows {
             }};
         }
         match count {
-            ..=8 if balances => project!(project_16_in_40_paired, prepare_project_16_in_40_paired, 128),
+            ..=8 if balances && rows.start == 0 => {
+                project!(project_16_in_40_paired, prepare_project_16_in_40_paired, 128)
+            }
             ..=16 => project!(project_16_in_40, prepare_project_16_in_40, 128),
             ..=32 => project!(project_32_in_40, prepare_project_32_in_40, 128),
             ..=64 => project!(project_64_in_40, prepare_project_64_in_40, 128),
