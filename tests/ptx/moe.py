@@ -389,6 +389,9 @@ def coded_gate(rng, sure=1.0):
 def bounded(rng, m, kind, bad=(), sure=1.0):
     """What the router's first pass reads and writes. The rows `bad` have an element that is no number, and so have some weights."""
     x = bf16(rng, (m, HIDDEN), -12, -3); b = coded_gate(rng, sure) | dict(bias=gate(rng, 1, kind)['bias'], bounds=junk(rng, (m, 384), np.uint32), kept=junk(rng, (m, 12), np.uint32), chosen=junk(rng, 384, np.uint32), choices=junk(rng, 1, np.uint32), arrived=np.zeros(2, np.uint32))
+    # Every third expert has a sum far below zero in one of the rows. Its score is as small as the margin for rounding, so that the margin's own rounding shows.
+    size = (x.astype(np.uint32) << 16).view(np.float32)[np.arange(128) % m]; b['codes'][::3] = np.where(size > 0, -1, 1) * rng.integers(30, 100, size.shape)
+    b['scale'][::3] = rng.uniform(14, 30, 128) / -(size * b['codes'][::3]).sum(1); b['bias'][::3] = 0
     for row in bad: x[row, 1234] = 0x7f80 + row
     if bad: b['error'][[5, 300]] = np.inf
     return b | dict(plain=x)

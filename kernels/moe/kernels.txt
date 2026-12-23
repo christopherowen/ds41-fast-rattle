@@ -1,35 +1,35 @@
 # FILE KERNEL STATE, where STATE is: ported RUST_KERNEL | off SWITCH (launched only with it) | never (nothing launches it) | todo
-include/ds41_decode_moe_lpt.cuh build_w2_table todo 10 lines
+include/ds41_decode_moe_lpt.cuh build_w2_table ported beside::table_of_scales
 include/ds41_decode_moe_lpt.cuh rt_lpt_poison_direct_mr_kernel todo 10 lines
 include/ds41_decode_moe_lpt.cuh rt_moe_build_lpt_order_kernel never (nothing but tests calls launch_build_lpt_order)
 include/ds41_decode_moe_lpt.cuh rt_moe_decode_lpt_fused_kernel todo
 include/ds41_decode_moe_lpt.cuh rt_moe_decode_w1w3_lpt_kernel todo 0 lines
-include/ds41_decode_moe_lpt.cuh rt_moe_decode_w1w3_lpt_redasync_kernel todo
+include/ds41_decode_moe_lpt.cuh rt_moe_decode_w1w3_lpt_redasync_kernel ported experts::up_early{,_8}
 include/ds41_decode_moe_lpt.cuh rt_moe_decode_w2_lpt_kernel todo 76 lines
 include/ds41_decode_moe_lpt.cuh rt_moe_decode_w2_lpt_lockfree_kernel never (nothing but tests calls launch_decode_w2_lpt_lockfree)
-include/ds41_decode_moe_lpt.cuh rt_moe_decode_w2_lpt_redasync_kernel todo
-include/ds41_decode_moe_opt.cuh router_shared_ldg256 todo
+include/ds41_decode_moe_lpt.cuh rt_moe_decode_w2_lpt_redasync_kernel ported experts::down_early_{8,16,32}
+include/ds41_decode_moe_opt.cuh router_shared_ldg256 ported beside::score_and_gate{,_early}
 include/ds41_decode_moe_opt.cuh rt_moe_decode_w1w3_p13c_k16_m8_kernel todo 242 lines
-include/ds41_decode_moe_opt.cuh rt_moe_decode_w1w3_p15i_k16seq_kernel todo 290 lines
+include/ds41_decode_moe_opt.cuh rt_moe_decode_w1w3_p15i_k16seq_kernel ported burst::first_16_short{,_early}
 include/ds41_decode_moe_opt.cuh rt_moe_prefill_w1w3_p15m_m32_kernel todo 302 lines
 include/ds41_decode_moe_opt.cuh rt_prefetch_l2_weights_kernel never (nothing calls launch_prefetch_l2_weights_p13c)
 include/ds41_l2pf_post.cuh l2pf_post_kernel todo 20 lines
 include/ds41_prefill_moe_tma.cuh rt_prefill_moe_w1w3_tma_64x96_kernel todo 345 lines
 include/ds41_prefill_moe_tma.cuh rt_prefill_moe_w2_tma_128_kernel todo 529 lines
-include/ds41_router_l2_prefetch_cuda.cuh p20b_attn_window_l2pf_kernel todo 47 lines
+include/ds41_router_l2_prefetch_cuda.cuh p20b_attn_window_l2pf_kernel ported beside::prefetch_two
 include/ds41_router_l2_prefetch_cuda.cuh p20d_binv_cosched_shared_w1w3_plus_cert_int8_router_kernel todo 383 lines
 include/ds41_router_l2_prefetch_cuda.cuh p20d_build_cert_int8_router_kernel todo 100 lines
 include/ds41_router_l2_prefetch_cuda.cuh p20d_cert_router_rescore_topk6_csr_kernel todo 201 lines
 include/ds41_router_l2_prefetch_cuda.cuh p20d_cert_router_screen_gemv_96cta_kernel todo 86 lines
 include/ds41_router_l2_prefetch_cuda.cuh p20d_cert_router_screen_standalone_kernel todo 192 lines
 include/ds41_z2b_mxfp8.cuh coop8 todo 82 lines
-include/ds41_z2b_mxfp8.cuh wide todo
+include/ds41_z2b_mxfp8.cuh wide ported packed::apart_{576,1280,2048,4096}
 include/ds41_z2b_mxfp8_cuda.cuh z2b_decode_to_raw_gpu_kernel never (nothing calls launch_z2b_decode_to_raw_gpu)
 include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_coop4_kernel todo
-include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_tide_sma_kernel todo
-include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_woa_atomic_quant_kernel todo
+include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_tide_sma_kernel ported packed::tide_{16,8}{,_odd}{,_early} and tide_8{,_odd}_dense{,_early}
+include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_woa_atomic_quant_kernel ported packed::few_codes_{8,16}{,_large,_huge}{,_early}
 include/ds41_z2b_mxfp8_cuda.cuh z2b_rides_idx_wqb_plus_iw_kernel todo
-include/ds41_z2b_mxfp8_cuda.cuh z2b_verify_roundtrip_gpu_kernel todo 79 lines
+include/ds41_z2b_mxfp8_cuda.cuh z2b_verify_roundtrip_gpu_kernel ported packed::compare_unpacked
 kernels/ds41_c1_megakernel.cu ds41_c1_fused_mhc_rmsnorm_mxfp8_kernel never (launch_c1_stage_a and _b have no caller)
 kernels/ds41_c1_megakernel.cu ds41_c1_fused_router_csr_kernel never (launch_c1_stage_a and _b have no caller)
 kernels/ds41_dense_fp8.cu ds41_dense_fp8_block32_gemv_kernel never 41 lines
@@ -76,12 +76,12 @@ kernels/ds41_mxfp4_moe.cu ds41_moe_cold_m1_smem_h_kernel never 63 lines
 kernels/ds41_mxfp4_moe.cu ds41_moe_tc_fused_w1w3_swiglu_kernel never 120 lines
 src/runtime/08_linear_bf16.cuh rt_linear_bf16_tc_decode_kernel ported linear::decode_{16,32,64,96,128}{,_bf16,_chance}
 src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_tc_decode_kernel ported coded::decode_{16x16,16x32,32x16,32x32,64x16,64x32,96x16,96x32}{,_bf16}, decode_{16x32,32x32,64x32,96x32}_codes and decode_{16x16,32x16,64x32,96x32}_two
-include/ds41_decode_moe_opt.cuh rt_moe_decode_w1w3_p13c_k32pp_kernel todo 314 lines, 4 variants in the PTX
-include/ds41_decode_moe_opt.cuh rt_moe_decode_w2_fast_p13c_kernel todo 432 lines, 10 variants in the PTX
-include/ds41_wormhole_roce.cuh rt_moe_decode_w2_wormhole_p15o_kernel todo 547 lines, 28 variants in the PTX
+include/ds41_decode_moe_opt.cuh rt_moe_decode_w1w3_p13c_k32pp_kernel ported burst::first_{8,16}{,_early}
+include/ds41_decode_moe_opt.cuh rt_moe_decode_w2_fast_p13c_kernel ported burst::last{,_512}_{8,16}{,_early} and last{,_512}_32
+include/ds41_wormhole_roce.cuh rt_moe_decode_w2_wormhole_p15o_kernel ported burst::last{,_512}_{8,16}_waves{,_early} and last{,_512}_32_waves
 src/runtime/13_moe_decode.cuh rt_moe_tc_decode_w1w3_kernel todo 349 lines, 2 variants in the PTX
 src/runtime/13_moe_decode.cuh rt_moe_tc_decode_w2_fast576_kernel todo 266 lines, 2 variants in the PTX
 src/runtime/13_moe_decode.cuh rt_moe_tc_decode_w2_kernel todo 181 lines, 1 variants in the PTX
-src/runtime/15_moe_exact_shared.cuh rt_shared_w1w3_swiglu_quant_decode_kernel todo 241 lines, 2 variants in the PTX
-include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_seq16_kernel todo 12 lines, 72 variants in the PTX
-include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_wide_allwarp_kernel todo 12 lines, 270 variants in the PTX
+src/runtime/15_moe_exact_shared.cuh rt_shared_w1w3_swiglu_quant_decode_kernel ported shared::gate_{16,32}_rows
+include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_seq16_kernel ported packed::few_{8,16}{,_any}{,_early}
+include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_wide_allwarp_kernel ported packed::many_16{,_any}{,_early}, many_{32,48}{,_any}, many_16x16{,_any}{,_early}, many_{32,48,64}x16{,_any} and many_{32,48,64}x8{,_any}
