@@ -14,11 +14,13 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `launched.py` | Finds the kernels that ds41-fast can launch, from its object files. The result is in `kernels/launched.txt` |
 | `lists.py` | Checks the lists in `kernels/*/kernels.txt` against that |
 | `fused.py` | Shows whether `ptxas` fuses the sums and products of a kernel |
+| `pairs.py` | Says for each kernel of a crate whether `ptxas` fuses the same ones in the C++ and in the Rust |
 
 ```sh
 tests/ptx/original.sh ../ds41-fast /tmp/original                         # nvcc of CUDA 13.5, about 8 minutes
 for crate in kernels/*/; do (cd $crate && cargo oxide build --arch sm_121a); done
 CPP=/tmp/original RUST=kernels python3 tests/ptx/core.py [PART-OF-A-NAME...]
+CPP=/tmp/original RUST=kernels python3 tests/ptx/pairs.py core [PART-OF-A-NAME...]   # needs ptxas and nvdisasm
 ```
 
 What a test does, for each of its cases:
@@ -33,6 +35,7 @@ What a test does, for each of its cases:
   `mul.rn.f32`), which changes the last bit. If either kernel has such a pair, both run again with the pairs fused, with the
   first and with the second product of a sum, and have to agree there too. If they don't, `fused.py` shows what `ptxas` makes of
   the C++. If it fuses the pair, the port has to (`mul_add`). If not, `fused='...'` says so, with the counts and the version.
+  This doesn't show that `ptxas` does the same with both. `pairs.py` does, see below.
 - A kernel can be launched while the one before still runs, and then waits for it (`griddepcontrol.wait`). It fails if the C++
   waits and the Rust doesn't, or if the Rust reads or writes a buffer before that and the C++ only after. It also fails if only
   one of them lets the next kernel start early. `early='...'` says why it's fine.
@@ -46,4 +49,24 @@ What a test does, for each of its cases:
 
 What it can't show: how fast a kernel is; what the GPU's `ex2`, `lg2`, `rcp`, `rsqrt`, `sin` and `cos` give, since here they give
 the nearest float (both kernels get the same from them); how a GPU orders two accesses to memory, for which
-`tests/litmus` is there; and whether `ptxas` treats a pair that it may fuse the same way in both.
+`tests/litmus` is there; and whether `ptxas` treats a pair that it may fuse the same way in both, for which `pairs.py` is there.
+
+## Pairs that ptxas may fuse
+
+`pairs.py` runs the same tests, but with each sum fused or not as `ptxas` has it. It compiles each kernel alone with line numbers,
+which don't change the code, and reads in the machine code whether the line of a sum became an `FADD` or an `FFMA`. While both
+kernels run, it notes every sum of a product where fusing changes the result, and looks for the sum of the same numbers in the
+other kernel. A kernel is
+
+- `explicit` if neither side has a product without a rounding mode that goes into such a sum. Nothing is left to `ptxas` then, and
+  the test of `ptx.py` says it all. It isn't compiled or run.
+- `exact` if all these products are exact, so that fusing them changes nothing. A product is if one factor is a power of two, or
+  if both together have no more bits than the type (24 or 53). The tool knows the bits of constants and of converted values: an
+  `f64` that was an `f32` has 24. It doesn't look at products too small to be normal numbers.
+- `same` if the other kernel has sums of the same numbers for each of them, always with the same result, and the outputs agree.
+- `DIFFERS` if the results of such a sum aren't the same, or the outputs aren't. It names the lines of the PTX on both sides.
+- `can't tell` if no test runs a sum, if fusing it never matters with the numbers of the tests, if the other kernel has no sum of
+  the same numbers, or if the machine code doesn't show what became of it. It says which. Give the test more numbers first.
+- `settled` if that is so, and the test says in `pairs='...'` why it doesn't matter.
+
+It holds for the version of `ptxas` that it prints, and a change of the code around a pair can change what `ptxas` does with it.

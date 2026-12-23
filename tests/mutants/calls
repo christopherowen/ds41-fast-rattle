@@ -1,0 +1,133 @@
+    a.code == b.code && a.control == b.control
+=>
+    a.code == b.code
+----
+        Place::InText => if tools { &[Sign::OpenCalls] } else { &[] },
+=>
+        Place::InText => &[Sign::OpenCalls],
+----
+        Place::InCall => &[Sign::CloseCall, Sign::CloseCalls, Sign::OpenTag],
+=>
+        Place::InCall => &[Sign::OpenTag, Sign::CloseCall],
+----
+        Place::InValue => &[Sign::CloseValue, Sign::CloseCall, Sign::CloseCalls, Sign::OpenCall, Sign::OpenKey],
+=>
+        Place::InValue => &[Sign::CloseValue, Sign::CloseCall, Sign::CloseCalls, Sign::OpenCall],
+----
+    text.len() < whole.len() && begins(whole, text)
+=>
+    text.len() + 1 < whole.len() && begins(whole, text)
+----
+    if a.len() != b.len() {
+=>
+    if a.len() > b.len() {
+----
+                self.started = false;
+                self.place = Place::InText;
+=>
+                self.place = Place::InText;
+----
+                if let Place::InCall = self.place {
+                    out.push(Event::Ended(true));
+                } else {
+                    self.give_up(out);
+                }
+=>
+                out.push(Event::Ended(true));
+----
+                out.push(Event::Called(copied(self.word.as_slice())));
+                self.names = Vec::new();
+=>
+                out.push(Event::Called(copied(self.word.as_slice())));
+----
+            Sign::OpenKey => {
+                self.give_up(out);
+                self.place = Place::InCalls;
+=>
+            Sign::OpenKey => {
+                self.place = Place::InKey;
+----
+        self.names.push(copied(self.word.as_slice()));
+
+=>
+
+----
+                if self.started || letter.code != '\n' {
+=>
+                if letter.code != '\n' {
+----
+                    if self.started {
+                        self.spaces.push(letter.code);
+                    }
+=>
+                    self.spaces.push(letter.code);
+----
+                    self.spaces = Vec::new();
+                    self.started = true;
+=>
+                    self.started = true;
+----
+                if letter.control {
+                    self.give_up(out);
+                    self.place = Place::InCalls;
+                } else {
+                    self.word.push(letter.code);
+                }
+=>
+                self.word.push(letter.code);
+----
+        if is_strict(self.place) {
+            self.give_up(out);
+            self.place = Place::InCalls;
+            return;
+        }
+
+=>
+
+----
+        state.pass(held.as_slice(), &mut found);
+
+=>
+
+----
+        state.give_up(&mut found);
+
+=>
+
+----
+        if could(here, self.held.as_slice()) {
+            return;
+        }
+        let _ = self.held.pop();
+=>
+        let _ = self.held.pop();
+----
+        self.state.pass(self.held.as_slice(), out);
+        self.held = Vec::new();
+        self.held.push(letter);
+=>
+        self.held = Vec::new();
+        self.held.push(letter);
+----
+        if !could(signs(self.state.tools, self.state.place), self.held.as_slice()) {
+            self.held = Vec::new();
+            self.state.plain(letter, out);
+        }
+=>
+        self.held = Vec::new();
+        self.state.plain(letter, out);
+----
+            Event::Called(name) => open = no_call(name.as_slice()),
+=>
+            Event::Called(name) => open.call.name = copied(name.as_slice()),
+----
+                answer.segments.push(Segment::Use(answer.calls.len()));
+                answer.calls.push(std::mem::replace(&mut open, no_call(&[])).call);
+=>
+                answer.calls.push(std::mem::replace(&mut open, no_call(&[])).call);
+                answer.segments.push(Segment::Use(answer.calls.len()));
+----
+            segments.push(Segment::Use(at));
+            Vec::new()
+=>
+            Vec::new()

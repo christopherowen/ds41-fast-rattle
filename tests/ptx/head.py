@@ -446,10 +446,10 @@ for size, kernel in ((1, '1, true'), (4, '4, false'), (6, '6, true'), (8, '8, fa
 
 
 # ---------------------------------------------------------------- likely.rs
-@test('cut_rows', cases=[dict(budget=256), dict(budget=40, fixed=True), dict(budget=0), dict(budget=12)])
-def _(rng, budget, fixed=False, rows=8, tokens=3000):
+@test('cut_rows', cases=[dict(budget=256), dict(budget=40, fixed=True), dict(budget=300, fixed=True), dict(budget=30, fixed=True), dict(budget=0), dict(budget=12)])
+def _(rng, budget, fixed=False, rows=24, tokens=3000):
     logits = rng.gumbel(0, 2, (rows, tokens)).astype(np.float32); logits[6, ::3] = 9; it = errors(rng, rows, tokens); high = logits + it['missed'] * it['rest_norms'][:, None] + 6.5e-4 * it['weights'] * it['norms'][:, None]
-    b = dict(logits=logits, **it, most=order_f32(high.max(1)), by=np.array([1, 0.5, 8, np.inf, -1, 0.1, 1, 1]), cut=junk(rng, rows, np.float32), tie=junk(rng, rows, np.float32), left=junk(rng, rows, np.int32)); b['most'][7] = NOTHING; b['logits'][0, 9] = np.nan
+    b = dict(logits=logits, **it, most=order_f32(high.max(1)), by=np.array([1, 0.5, 8, np.inf, -1, 0.1, *rng.uniform(0.3, 3, rows - 6)]), cut=junk(rng, rows, np.float32), tie=junk(rng, rows, np.float32), left=junk(rng, rows, np.int32)); b['most'][7] = NOTHING; b['logits'][0, 9] = np.nan
     return b, Call('pb_cert_select_active_hist_kernel', rows + 1, 256, [*b, rows, tokens, budget, fixed]), Call('cut_rows', rows + 1, 256, [*map(Slice, list(b)[:7]), *out(b, 'cut', 'tie', 'left'), budget, int(fixed)])
 
 
@@ -498,7 +498,7 @@ def bounded(rng, rows, width, exact=0.02):
 def log_z(row, by): row = row[np.isfinite(row)].astype(np.float64) * by; return np.log(np.exp(row - row.max()).sum()) + row.max()
 
 
-@test('sum_interval', cases=[dict(width=2560, parts=8), dict(width=2563, parts=16)], flips=16)
+@test('sum_interval', cases=[dict(width=2560, parts=8), dict(width=2563, parts=16), dict(width=9219, parts=8)], flips=16)
 def _(rng, width, parts, rows=7):
     b, _ = bounded(rng, 6, width); b.update(rows=i32(0, 5, 3, 1, 2, 4, 4), drafted=FIRST + i32(5, 9, -3, width, width - 1, 5, int(np.argmax(b['logits'][4]))), by=1 / np.array([1, 0.7, 0.3, 1.3, np.inf, 0.05, 1])); b['logits'][0, 7] = np.nan
     b['out'] = junk(rng, (rows * parts, BOUNDS.itemsize), np.uint8); return b, Call('pb_cert_interval_lse_part_kernel', (parts, rows), 256, [*b, rows, width, FIRST, parts]), Call('sum_interval', (parts, rows), 256, [*map(Slice, list(b)[:-1]), Slice('out', rows * parts), FIRST, parts])
@@ -520,7 +520,7 @@ def _(rng, kinds, bad=False, n=7, width=2560, parts=8):
     z = [np.array([log_z(x[max(r, 0)], t) for r, t in zip(k, ts)]) for x, k, ts in ((b['logits'], rows, by), (near, drafts, draft_by))]; best = FIRST + np.argmax(b['logits'], 1).astype(np.int32)[rows]; log = np.array([0, -0.4, -3, 0, -0.1, -1, 0])
     if bad: by[4] = np.inf; log[0] = -np.inf; b['norms'][1] = np.inf; b['logits'][3, 8] = np.nan
     b.update(drafts=near, rows=rows, draft_rows=drafts, by=by, draft_by=draft_by, log_weights=np.where(np.arange(n) == 5, -np.inf, log - 0.02), high_log_weights=np.minimum(log + 0.02, 0), log_z=z[0] - 0.05, high_log_z=z[0] + 0.05, draft_log_z=z[1], seeds=raw(rng, n, np.uint64), positions=rng.integers(0, 2**33, n).astype(np.uint64),
-             out=junk(rng, (n * parts, DRAWN.itemsize), np.uint8), kinds=np.array([1, 2, 0, 0, 1, 1, 0], np.uint8), named=best, shares=np.array([0.3, 1, 0, 0, 0.9, 0.5, 0])); given, more = list(b)[:18], ('kinds', 'named', 'shares')
+             out=junk(rng, (n * parts, DRAWN.itemsize), np.uint8), kinds=np.array([1, 2, 0, 0, 1, 1, 0], np.uint8), named=best, shares=np.array([rng.uniform(0, 0.6), 1, 0, 0, rng.uniform(0.6, 1), rng.uniform(0, 0.6), 0])); given, more = list(b)[:18], ('kinds', 'named', 'shares')
     return b, Call('pb_cert_interval_res_gumbel_part_kernel', (parts, n), 256, [*given, 'out', n, width, FIRST, parts, FOR_BONUS, *(k if kinds else None for k in more)]), \
         Call('draw_interval', (parts, n), 256, [*map(Slice, given), Slice('out', n * parts), FIRST, parts, FOR_BONUS, *(Slice(k, None if kinds else 0) for k in more)])
 
@@ -545,13 +545,13 @@ WEIGHED = np.dtype([('depth', 'i4'), ('valid', 'i4'), ('log_z', 'f8', (2, 8)), (
 
 
 @test('weigh_interval', cases=[dict(ranks=4, kinds=True), dict(ranks=1, kinds=False), dict(ranks=3, kinds=True)])
-def _(rng, ranks, kinds, n=6):
-    depths = i32(8, 3, 0, 5, 1, 8); starts = (np.cumsum(depths) - depths).astype(np.int32); items = (np.cumsum(depths + 1) - depths - 1).astype(np.int32); total = int(depths.sum()); every = total + n; tokens = np.arange(total)
+def _(rng, ranks, kinds, n=24):
+    depths = np.concatenate([i32(8, 3, 0, 5, 1, 8), rng.integers(0, 9, n - 6).astype(np.int32)]); starts = (np.cumsum(depths) - depths).astype(np.int32); items = (np.cumsum(depths + 1) - depths - 1).astype(np.int32); total = int(depths.sum()); every = total + n; tokens = np.arange(total)
     sums = share_bounds(rng, (ranks, total)); m = ranks * total; empty = rng.random(m) < 0.15; drafts = records(SHARE, m, most=np.where(empty, -1e300, rng.normal(20, 3, m)), sum=np.where(empty, 0, rng.uniform(1, 30, m)), logit=-np.inf).reshape(ranks, total)
     for it in sums, drafts: owner = rng.integers(0, ranks, total); it['found'][owner, tokens] = 1; it['logit'][owner, tokens] = rng.uniform(15, 25, total)
     sums['exact'] = 1; sums['exact'][:, 9] = 0; sums['found'][:, 13] = 0; drafts['found'][:, 6] = 0; by = 1 / rng.choice([0.6, 1.0, 1.4], total); by[-1] = np.inf
     b = dict(sums=sums, draft_sums=drafts, by=by, draft_by=1 / rng.choice([0.6, 1.0], total), seeds=raw(rng, n, np.uint64), positions=rng.integers(0, 2**33, n).astype(np.uint64), depths=depths, starts=starts, items=items, out=junk(rng, (n, WEIGHED.itemsize), np.uint8),
-             **{k: junk(rng, every, np.float64) for k in ('log_weights', 'high_log_weights', 'log_z', 'high_log_z', 'draft_log_z')}, kinds=rng.integers(0, 3, total).astype(np.uint8), named=rng.integers(0, 2, total).astype(np.int32), shares=rng.choice([0, 0.2, 0.7, 1], total), drafted=rng.integers(0, 2, total).astype(np.int32)); names = list(b)
+             **{k: junk(rng, every, np.float64) for k in ('log_weights', 'high_log_weights', 'log_z', 'high_log_z', 'draft_log_z')}, kinds=rng.integers(0, 3, total).astype(np.uint8), named=rng.integers(0, 2, total).astype(np.int32), shares=np.where(rng.random(total) < 0.3, rng.choice([0.0, 1.0], total), rng.uniform(0, 1, total)), drafted=rng.integers(0, 2, total).astype(np.int32)); names = list(b)
     return b, Call('pb_cert_bv_merge_r1_kernel', n + 1, 32, [*names[:15], n, 0, total, ranks, *(k if kinds else None for k in names[15:])]), \
         Call('weigh_interval', n + 1, 32, [Slice('sums', m), Slice('draft_sums', m), *map(Slice, names[2:9]), Slice('out', 94 * n), *out(b, *names[10:15]), total, ranks, *(Slice(k, None if kinds else 0) for k in names[15:])])
 

@@ -1,0 +1,23 @@
+-- Why an answer is over. The first reason that holds is told.
+
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from Rattle.stops.types use Done, End, Stop
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from std.Bool use Bool, not, ◌&&◌
+
+-- A broken call counts as one that the engine cut off.
+unfoldable pub chat_reason : End → (broken calls : Bool) → String
+chat_reason (Stop _) _ _ = "stop"
+chat_reason (Done code) broken calls =
+    cond broken "length" (cond calls "tool_calls" (cond (eqb code 1) "stop" "length"))
+
+unfoldable pub text_reason : End → String
+text_reason (Stop _) = "stop"
+text_reason (Done code) = cond (eqb code 1) "stop" "length"
+
+unfoldable pub message_reason : End → (broken calls : Bool) → String
+message_reason (Stop _) _ _ = "stop_sequence"
+message_reason (Done code) broken calls =
+    cond broken "max_tokens" (cond (calls && not (eqb code 3)) "tool_use" (cond (eqb code 1) "end_turn" "max_tokens"))

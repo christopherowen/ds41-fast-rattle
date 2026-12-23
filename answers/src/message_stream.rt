@@ -1,0 +1,246 @@
+//! `/v1/messages` as a stream: `serve_parsed_anthropic_messages_live`.
+//!
+//! An answer there is a row of blocks: what the model thinks, what it says, and its calls.
+
+use crate::messages::push_stop_field;
+use crate::reason::push_message_reason;
+use crate::stream::Delta;
+use crate::usage::{push_anthropic_usage, Counts};
+use crate::write::{push_name, push_name_of_two, push_number, push_quoted, push_quoted_text};
+use std::vec::Vec;
+use stops::End;
+
+ghost {
+    from Rattle.answers.specs use
+        all_moves, Apart, closing, frame, frames, in_turn, last_moves, message_end, message_start, move_frame,
+        move_frames, moved, moves, thinks
+};
+ghost { from Rattle.answers.types use message_stream-Kind as KindOf, stream-Delta as DeltaOf };
+ghost { from Rattle.answers.specs.MessageStream use Close, MoreArgs, MoreSaid, MoreThought, Say, Think, Use };
+
+/// `AnthropicOpenBlock`: the block that is open.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Kind {
+    Nothing,
+    Thinking,
+    Text,
+    /// The call with this number.
+    Call(u64),
+}
+
+/// Writes the blocks of one message.
+#[derive(Clone, Copy)]
+#[total]
+pub struct Blocks {
+    /// The number of the next block. The open one has the number before it.
+    pub next: u64,
+    pub kind: Kind,
+}
+
+#[total]
+fn push_think(out: &mut Vec<u8>, id: u64, at: u64)
+    ensures { out.new ≡ out.old ++ frame (move_frame id (Think at)) }
+{
+    out.extend_from_copies(b"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":");
+    push_number(out, at);
+    out.extend_from_copies(b",\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n");
+}
+
+#[total]
+fn push_say(out: &mut Vec<u8>, id: u64, at: u64)
+    ensures { out.new ≡ out.old ++ frame (move_frame id (Say at)) }
+{
+    out.extend_from_copies(b"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":");
+    push_number(out, at);
+    out.extend_from_copies(b",\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n");
+}
+
+#[total]
+fn push_use(out: &mut Vec<u8>, id: u64, at: u64, call: u64, name: &[char])
+    ensures { out.new ≡ out.old ++ frame (move_frame id (Use at call name.now)) }
+{
+    out.extend_from_copies(b"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":");
+    push_number(out, at);
+    out.extend_from_copies(b",\"content_block\":{\"type\":\"tool_use\",\"id\":");
+    push_name_of_two(out, b"toolu_", id, call);
+    out.extend_from_copies(b",\"name\":");
+    push_quoted_text(out, name);
+    out.extend_from_copies(b",\"input\":{}}}\n\n");
+}
+
+#[total]
+fn push_more_thought(out: &mut Vec<u8>, id: u64, at: u64, text: &[char])
+    ensures { out.new ≡ out.old ++ frame (move_frame id (MoreThought at text.now)) }
+{
+    out.extend_from_copies(b"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":");
+    push_number(out, at);
+    out.extend_from_copies(b",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":");
+    push_quoted_text(out, text);
+    out.extend_from_copies(b"}}\n\n");
+}
+
+#[total]
+fn push_more_said(out: &mut Vec<u8>, id: u64, at: u64, text: &[char])
+    ensures { out.new ≡ out.old ++ frame (move_frame id (MoreSaid at text.now)) }
+{
+    out.extend_from_copies(b"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":");
+    push_number(out, at);
+    out.extend_from_copies(b",\"delta\":{\"type\":\"text_delta\",\"text\":");
+    push_quoted_text(out, text);
+    out.extend_from_copies(b"}}\n\n");
+}
+
+#[total]
+fn push_more_args(out: &mut Vec<u8>, id: u64, at: u64, json: &[u8])
+    ensures { out.new ≡ out.old ++ frame (move_frame id (MoreArgs at json.now)) }
+{
+    out.extend_from_copies(b"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":");
+    push_number(out, at);
+    out.extend_from_copies(b",\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":");
+    push_quoted(out, json);
+    out.extend_from_copies(b"}}\n\n");
+}
+
+#[total]
+fn push_close(out: &mut Vec<u8>, id: u64, at: u64)
+    ensures { out.new ≡ out.old ++ frame (move_frame id (Close at)) }
+{
+    out.extend_from_copies(b"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":");
+    push_number(out, at);
+    out.extend_from_copies(b"}\n\n");
+}
+
+/// Adds the event before all blocks. `prompt` and `cached` count its tokens, and those that were there.
+#[total]
+pub fn push_message_start(out: &mut Vec<u8>, id: u64, prompt: u64, cached: u64)
+    ensures tells { out.new ≡ out.old ++ frame (message_start id prompt cached) }
+    ensures apart { Apart [ message_start id prompt cached ] }
+{
+    out.extend_from_copies(b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":");
+    push_name(out, b"msg_ds41_", id);
+    out.extend_from_copies(b",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"DeepSeek-V4.1-Flash-1214\",\
+      \"content\":[],\"usage\":");
+    push_anthropic_usage(out, prompt, cached, 0);
+    out.extend_from_copies(b"}}\n\n");
+}
+
+/// Adds the events after all blocks: why the answer is over, and what it used. `Seen` knows `broken` and `calls`.
+#[total]
+pub fn push_message_end(out: &mut Vec<u8>, end: &End, broken: bool, calls: bool, counts: &Counts)
+    ensures tells { out.new ≡ out.old ++ frames (message_end end.now broken calls counts.now) }
+    ensures apart { Apart (message_end end.now broken calls counts.now) }
+{
+    out.extend_from_copies(b"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":");
+    push_message_reason(out, end, broken, calls);
+    push_stop_field(out, end);
+    out.extend_from_copies(b"},\"usage\":");
+    push_anthropic_usage(out, counts.prompt, counts.cached, counts.written);
+    out.extend_from_copies(b"}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n");
+}
+
+impl Blocks {
+    /// `in_turn`: whatever deltas come, the blocks have the numbers 0, 1, 2 and so on. Each begins when the one before
+    /// it is closed, gets only pieces of its own kind, and is closed.
+    #[total]
+    pub fn new() -> Self
+        ensures starts { result ≡ record { next = 0; kind = KindOf.Nothing } }
+        ensures in_turn { (deltas : List DeltaOf) → in_turn KindOf.Nothing 0 (all_moves result deltas) ≡ true }
+    {
+        Blocks { next: 0, kind: Kind::Nothing }
+    }
+
+    #[total]
+    fn close(&self, out: &mut Vec<u8>, id: u64)
+        ensures { out.new ≡ out.old ++ frames (move_frames id (closing self.now)) }
+    {
+        match self.kind {
+            Kind::Nothing => {}
+            _ => push_close(out, id, self.next.saturating_sub(1)),
+        }
+    }
+
+    /// Adds the events of a delta. `id` is the request's number.
+    #[total]
+    pub fn push(&mut self, out: &mut Vec<u8>, id: u64, delta: &Delta)
+        requires { self.old.next + 1 < 2 ^ 64 }
+        ensures then { self.new ≡ moved self.old delta.now }
+        ensures few { self.new.next ≤ self.old.next + 1 }
+        ensures tells { out.new ≡ out.old ++ frames (move_frames id (moves self.old delta.now)) }
+        ensures apart { Apart (move_frames id (moves self.old delta.now)) }
+    {
+        match delta {
+            Delta::Thought(text) => self.think(out, id, text.as_slice()),
+            Delta::Said(text) => self.say(out, id, text.as_slice()),
+            Delta::Called(call, name) => {
+                self.close(out, id);
+                push_use(out, id, self.next, *call, name.as_slice());
+                self.next += 1;
+                self.kind = Kind::Call(*call);
+            }
+            Delta::Args(call, json) => {
+                if let Kind::Call(open) = self.kind {
+                    if open == *call {
+                        push_more_args(out, id, self.next.saturating_sub(1), json.as_slice());
+                    }
+                }
+            }
+            Delta::Ended(call, _) => {
+                if let Kind::Call(open) = self.kind {
+                    if open == *call {
+                        push_close(out, id, self.next.saturating_sub(1));
+                        self.kind = Kind::Nothing;
+                    }
+                }
+            }
+        }
+    }
+
+    #[total]
+    fn think(&mut self, out: &mut Vec<u8>, id: u64, text: &[char])
+        requires { self.old.next + 1 < 2 ^ 64 }
+        ensures then { self.new ≡ moved self.old (DeltaOf.Thought text.now) }
+        ensures tells { out.new ≡ out.old ++ frames (move_frames id (moves self.old (DeltaOf.Thought text.now))) }
+    {
+        if let Kind::Thinking = self.kind {
+            push_more_thought(out, id, self.next.saturating_sub(1), text);
+            return;
+        }
+        self.close(out, id);
+        push_think(out, id, self.next);
+        push_more_thought(out, id, self.next, text);
+        self.next += 1;
+        self.kind = Kind::Thinking;
+    }
+
+    #[total]
+    fn say(&mut self, out: &mut Vec<u8>, id: u64, text: &[char])
+        requires { self.old.next + 1 < 2 ^ 64 }
+        ensures then { self.new ≡ moved self.old (DeltaOf.Said text.now) }
+        ensures tells { out.new ≡ out.old ++ frames (move_frames id (moves self.old (DeltaOf.Said text.now))) }
+    {
+        if let Kind::Text = self.kind {
+            push_more_said(out, id, self.next.saturating_sub(1), text);
+            return;
+        }
+        self.close(out, id);
+        push_say(out, id, self.next);
+        push_more_said(out, id, self.next, text);
+        self.next += 1;
+        self.kind = Kind::Text;
+    }
+
+    /// Closes the last block. If there was none, there is an empty text, because clients expect one.
+    #[total]
+    pub fn finish(self, out: &mut Vec<u8>, id: u64)
+        ensures tells { out.new ≡ out.old ++ frames (move_frames id (last_moves self)) }
+        ensures apart { Apart (move_frames id (last_moves self)) }
+    {
+        self.close(out, id);
+        if self.next == 0 {
+            push_say(out, id, 0);
+            push_more_said(out, id, 0, &[]);
+            push_close(out, id, 0);
+        }
+    }
+}
