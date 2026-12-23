@@ -83,7 +83,8 @@ void name(Bytes& file, const char* text) { file.insert(file.end(), text, text + 
 // Whether a side of the last file is too long. Of the longest ones the original says that the header is wrong.
 bool is_long = false;
 uint32_t side() {
-    const uint32_t kind = below(5), side = kind == 0 ? within(16380, 16390) : kind == 1 ? 1u << below(18) : within(1, 7000);
+    const uint32_t kind = below(5);
+    const uint32_t side = kind == 0 ? within(16380, 16390) : kind == 1 ? 1u << below(18) : within(1, 7000);
     is_long = is_long || side > longest;
     return side;
 }
