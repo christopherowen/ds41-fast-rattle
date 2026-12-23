@@ -17,7 +17,10 @@ namespace trace {
 namespace {
 
 constexpr size_t kPage = 65536;
-constexpr size_t kReallyCopied = 4u << 20;   // Bigger copies only leave a line.
+#ifndef REALLY_COPIED
+#define REALLY_COPIED (4u << 20)
+#endif
+constexpr size_t kReallyCopied = REALLY_COPIED;   // Bigger copies only leave a line.
 
 struct Buffer { size_t bytes; const char* kind; int number; bool live; };
 
