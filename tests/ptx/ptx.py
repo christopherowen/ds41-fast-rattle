@@ -69,6 +69,10 @@ class Module:
         n = LIB.px_set(self.handle, variable.encode(), bytes(data), c.c_uint64(len(data)))
         if n < 1: raise Wrong(f'no variable {variable}')
 
+    def align(self, name, variable, n):
+        """Places an array of a kernel in shared memory better than its declaration asks for. Before its first launch."""
+        if LIB.px_align(self.handle, self.kernel(name), variable.encode(), c.c_uint64(n)) != 1: raise Wrong(f'{name} has no variable {variable}')
+
     def run(self, name, grid, block, args, buffers, shared=0, jobs=None, limit=20_000_000_000, flip=-1, reverse=False, races=False, seed=0, constant=(), only=None, sets=None, fuse=0):
         """`args` are numbers, numpy scalars, bytes, None, names of `buffers`, `At`s and `Slice`s. Returns how many instructions ran.
         `only` lists the blocks to run, of the whole grid. `sets` gives pointers of the module the address of a buffer.
@@ -114,8 +118,8 @@ class Module:
 
 
 class Call:
-    """One launch: the kernel, its grid and block, and its arguments. For `only` and `sets` see `Module.run`. A kernel that takes places in a list wants `jobs=1`, for the same order each time."""
-    def __init__(self, name, grid, block, args, shared=0, only=None, sets=None, jobs=None): self.name, self.grid, self.block, self.args, self.shared, self.only, self.sets, self.jobs = name, grid, block, list(args), shared, only, sets, jobs
+    """One launch: the kernel, its grid and block, and its arguments. For `only` and `sets` see `Module.run`. A kernel that takes places in a list wants `jobs=1`, for the same order each time. `aligned` names arrays in shared memory that the C++ accesses in larger pieces than it declares them for, and says how large."""
+    def __init__(self, name, grid, block, args, shared=0, only=None, sets=None, jobs=None, aligned=None): self.name, self.grid, self.block, self.args, self.shared, self.only, self.sets, self.jobs, self.aligned = name, grid, block, list(args), shared, only, sets, jobs, aligned or {}
 
 
 def fresh(array):
@@ -186,6 +190,7 @@ class Pair:
             for it in calls:
                 for a in it.args:
                     if isinstance(a, Slice): a.size = buffers[a.name].itemsize
+                for a, n in it.aligned.items(): module.align(it.name, a, n)
                 ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000, only=it.only, sets=it.sets, jobs=it.jobs, fuse=fuse)
                 if module is self.rust: rust_ran = max(rust_ran, ran)
                 hinted[-1] += module.hinted
