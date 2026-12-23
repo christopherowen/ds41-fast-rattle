@@ -676,7 +676,7 @@ impl Run<'_> {
                 let prompts: Vec<_> = asked.iter().map(|one| one.prompt).collect();
                 format!("Run kind {} layers {}..{} of {prompts:?}: {parts:?}", work.kind, work.from, work.to)
             }
-            None => format!("{:.300}", format!("{:?}", given.order)),
+            None => format!("{:.200}", format!("{:?}", given.order).replace(&format!(", sample: {SAMPLE:?}"), "")),
         };
         let (said, seen) = self.stage.ask(&given.order)?;
         self.orders.push(format!("{said:?} {short}"));
@@ -814,7 +814,8 @@ pub fn run(recorder: Recorder, pack: &str, out: &str, program: &str, runs: u64, 
                 Ok((counts, orders, done)) => {
                     counts.iter().for_each(|(what, count)| text += &format!("{count} {what}\n"));
                     if let Err(error) = done {
-                        text += &format!("BAD run {which}: {error}\n  {}\n", orders.join("\n  "));
+                        let last = &orders[orders.len().saturating_sub(20)..];
+                        text += &format!("BAD run {which}: {error}. The last orders:\n  {}\n", last.join("\n  "));
                     }
                 }
                 Err(error) => text += &format!("BAD run {which}: {error}\n"),
