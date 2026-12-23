@@ -1,0 +1,135 @@
+//! Which slabs of pages have memory.
+//!
+//! A port of what `include/ds41_kv_vmm.hpp` keeps of them. Mapping the memory is the mover's work. Once it has done
+//! that, the pool may give out the pages, and before it takes the memory away, the pool has to let them go.
+
+ghost {
+    from Rattle.pool.specs use
+        AddsSlab, CannotAdd, CannotTake, TakesSlab, UsedSlab, all_away, count, empties, has_memory, in_slab,
+        other_slabs, slabs_of
+};
+ghost { from native.List use get_or, length };
+
+use crate::{Backing, Pool};
+use std::mem;
+use std::vec::Vec;
+
+impl Pool {
+    /// A pool of so many pages in slabs of `slab`. None has memory yet.
+    #[total]
+    pub fn bare(pages: u32, slab: u32, tables: usize) -> Pool
+        requires few { tables < 2 ^ 32 }
+        requires some { 0 < slab }
+        ensures none_free { result.free ≡ [] }
+        ensures counted { length result.holders ≡ pages }
+        ensures empty { result.tables ≡ empties tables }
+        ensures none_mapped {
+            (result.backing.slab ≡ slab) × (result.backing.mapped ≡ all_away (slabs_of pages slab))
+        }
+    {
+        let mut pool = Pool::new(pages, tables);
+        let away = mem::replace(&mut pool.free, Vec::new());
+        let (mut mapped, mut left) = (Vec::new(), (pages as u64 + (slab as u64 - 1)) / slab as u64);
+        while left > 0 {
+            mapped.push(false);
+            left -= 1;
+        }
+        pool.backing = Backing { slab, mapped, away };
+        pool
+    }
+
+    /// How many pages a slab has, and which slabs have memory. Every page that is free or in a table has some.
+    #[total]
+    pub fn backing(&self) -> &Backing
+        ensures is { result.now ≡ self.now.backing }
+        ensures have_memory {
+            (page table : _) → 0 < count page (get_or self.now.tables table [])
+            → has_memory page self.now.backing ≡ true
+        }
+        ensures free_have_memory {
+            (page : _) → 0 < count page self.now.free → has_memory page self.now.backing ≡ true
+        }
+    {
+        &self.backing
+    }
+
+    /// How many pages have memory.
+    #[total]
+    pub fn pages(&self) -> usize
+        ensures { result + length self.now.backing.away ≡ length self.now.holders }
+    {
+        self.holders.len() - self.backing.away.len()
+    }
+
+    /// This slab has got memory: its pages are free. It is false, and does nothing, if there is no such slab, or if it
+    /// had memory already.
+    #[total]
+    pub fn add_slab(&mut self, slab: u32) -> bool
+        ensures refused { result ≡ false → (self.new ≡ self.old) × CannotAdd slab self.old }
+        ensures added { result ≡ true → AddsSlab slab self.old self.new }
+    {
+        if slab as usize >= self.backing.mapped.len() || self.backing.mapped[slab as usize] {
+            return false;
+        }
+        // They go out after the pages that are free already, so that these fill up first.
+        let (mut free, away) = split(self.backing.away.as_slice(), self.backing.slab, slab);
+        free.extend_from_copies(self.free.as_slice());
+        self.free = free;
+        self.backing.away = away;
+        self.backing.mapped[slab as usize] = true;
+        true
+    }
+
+    /// Lets go of a slab, so that its memory can be taken away. It is false, and does nothing, if the slab has no
+    /// memory, or if one of its pages is in a table. Nothing else needs a page: a request gets all pages that it can
+    /// come to need at once.
+    #[total]
+    pub fn take_slab(&mut self, slab: u32) -> bool
+        ensures refused { result ≡ false → (self.new ≡ self.old) × CannotTake slab self.old }
+        ensures taken { result ≡ true → TakesSlab slab self.old self.new }
+    {
+        if slab as usize >= self.backing.mapped.len() || !self.backing.mapped[slab as usize] || self.in_use(slab) {
+            return false;
+        }
+        let (gone, free) = split(self.free.as_slice(), self.backing.slab, slab);
+        self.free = free;
+        self.backing.away.extend_from_copies(gone.as_slice());
+        self.backing.mapped[slab as usize] = false;
+        true
+    }
+
+    /// Whether a page of this slab is in a table.
+    #[total]
+    pub fn in_use(&self, slab: u32) -> bool
+        ensures { UsedSlab result slab self.now }
+    {
+        let size = self.backing.slab as usize;
+        let start = slab as usize * size;
+        let mut page = start;
+        while page < self.holders.len() && page < start + size {
+            if self.holders[page] > 0 {
+                return true;
+            }
+            page += 1;
+        }
+        false
+    }
+}
+
+/// The pages of this slab, and the others, as they come. A slab has `size` pages.
+#[total]
+fn split(pages: &[u32], size: u32, slab: u32) -> (Vec<u32>, Vec<u32>)
+    requires some { 0 < size }
+    ensures { (result.0 ≡ in_slab size slab pages.now) × (result.1 ≡ other_slabs size slab pages.now) }
+{
+    let (mut inside, mut outside, mut rest) = (Vec::new(), Vec::new(), pages);
+    while let [page, later @ ..] = rest {
+        if *page / size == slab {
+            inside.push(*page);
+        } else {
+            outside.push(*page);
+        }
+        rest = later;
+    }
+    (inside, outside)
+}
