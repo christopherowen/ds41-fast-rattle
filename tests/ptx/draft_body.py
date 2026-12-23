@@ -726,7 +726,9 @@ for rows, warps, tile, wide in HEADS:
         name = f'best{rows}{"_wide" * (wide == 512)}{"_int8" * int8}'
         @test(name, flips=16, cases=[
             dict(count=12), dict(count=12, clean=8, race=4, adapted=True, scaled=True, mixed=True), dict(count=4, clean=4, race=4, parts=1, fewer=True, base_scale=0.7, whole=True),
-            dict(count=2, parts=1, bare=True, mixed=True), dict(count=1, clean=4, race=4, parts=1, tiny=True)])
+            dict(count=2, parts=1, bare=True, mixed=True), dict(count=1, clean=4, race=4, parts=1, tiny=True),
+            # With one part each kernel goes through its tiles more than once.
+            dict(count=12, parts=1), dict(count=12, clean=8, race=4, parts=1), dict(count=2, parts=1), dict(count=1, clean=4, race=4, parts=1)])
         def _(rng, count, clean=None, race=0, name=name, rows=rows, warps=warps, tile=tile, wide=wide, int8=int8, parts=2, fewer=False, mixed=False, bare=False, tiny=False, base_scale=1.0, whole=False, vocabulary=1501, depths=3, depth=1, scaled=False, **how):
             drafts = rows + 2 * (rows > 4) - (fewer and rows > 2); first = 500 if whole else 64640; clean = clean or count
             b = head(rng, drafts, wide, int8, vocabulary, first, depths, scaled=scaled, whole=whole, **how) | dict(temperatures=rng.choice([0.7, 1.3, 0.05, 0, np.inf], drafts).astype(np.float32), out=junk(rng, (drafts, parts, 28), np.uint32))
@@ -760,8 +762,8 @@ def found(rng, shape, counts, by, first=0):
     return it.reshape(shape)
 
 
-for name, most, cases in (('join_12', 12, [dict(count=12), dict(count=12, clean=8, race=4, parts=48), dict(count=12, clean=8, race=4, cold=True)]),
-                          ('join_8', 8, [dict(count=4, clean=4, race=4), dict(count=2, clean=4, race=4, parts=64), dict(count=1, clean=4, race=4), dict(count=1, clean=4, race=4, tiny=True)]),
+for name, most, cases in (('join_12', 12, [dict(count=12), dict(count=12, clean=8, race=4, parts=48), dict(count=12, clean=8, race=4, cold=True), dict(count=12, parts=48)]),
+                          ('join_8', 8, [dict(count=4, clean=4, race=4), dict(count=2, clean=4, race=4, parts=64), dict(count=1, clean=4, race=4), dict(count=1, clean=4, race=4, tiny=True), dict(count=4, clean=4, race=4, parts=64), dict(count=1, clean=4, race=4, parts=64)]),
                           ('join_4', 4, [dict(count=4), dict(count=2, parts=64), dict(count=1, parts=48)])):
     @test(name, cases=cases)
     def _(rng, count, name=name, most=most, clean=None, race=0, parts=19, cold=False, tiny=False, drafts=3, first=2, step=2):
@@ -787,7 +789,7 @@ WEIGHTS = 16 * 5120 + 129280 * 6 + 6 * 16 + 16 * 24 + 16 + 16
     # Greedy, and one rank.
     dict(heat=0, sees='mailbox', drafts=1), dict(heat=0, counts=(1, 1, 0, 0), previous=False), dict(heat=0.6, ranks=1, counts=(12,)), dict(heat=0, ranks=1, counts=(2,), bare=True), dict(heat=0.6, ranks=1, counts=(12,), shares=False),
     # More tokens than sixteen, without a race and with one.
-    dict(heat=0.8, counts=(12, 12, 9, 12)), dict(heat=0.8, counts=(12, 12, 12, 12), race=True), dict(heat=0.8, counts=(12, 9, 0, 12), race=True, twice=True), dict(heat=1e-42, counts=(12, 12, 12, 12), race=True, flat=True),
+    dict(heat=0.8, counts=(12, 12, 9, 12)), dict(heat=0.8, counts=(12, 12, 12, 12), ties=True), dict(heat=0.8, counts=(12, 12, 12, 12), race=True), dict(heat=0.8, counts=(12, 9, 0, 12), race=True, twice=True), dict(heat=1e-42, counts=(12, 12, 12, 12), race=True, flat=True),
     dict(heat=0.8, counts=(5, 4, 3, 1), race=True), dict(heat=0.8, counts=(12, 12), ranks=2), dict(heat=1.3, counts=(12, 5, 12), ranks=3, race=True),
     # The rule, for all tokens and for the second one.
     dict(heat=0.9, learned=False), dict(heat=1.2, learned=False, limit=0.95, spread=0.0), dict(heat=0.9, two=True, apart=5, drafts=2, sees='publication'), dict(heat=8.0, two=True, limit=0.95), dict(heat=1.0, learned=False, counts=(12, 12, 12, 12), left=30),
@@ -796,12 +798,16 @@ WEIGHTS = 16 * 5120 + 129280 * 6 + 6 * 16 + 16 * 24 + 16 + 16
     # The adapter.
     dict(heat=1.0, adapter=True), dict(heat=1.0, adapter=True, counts=(3, 1, 0, 1), step=5, apart=7, drafts=2, sees='publication'), dict(heat=0.9, adapter=True),
     dict(heat=1.0, adapter=True, race=True, counts=(12, 12, 12, 12)), dict(heat=1.0, adapter=True, ranks=1, counts=(12,)), dict(heat=1.0, adapter=True, learned=False, counts=(12, 12, 9, 12)), dict(heat=1.0, adapter=True, two=True), dict(heat=1.0, adapter=True, race=True, twice=True),
-    dict(heat=0, adapter=True), dict(heat=0.9, adapter=True, learned=False), dict(heat=0.9, adapter=True, two=True), dict(heat=1e-42, adapter=True, race=True, flat=True, counts=(12, 12, 12, 12)), dict(heat=0.9, adapter=True, ranks=2, race=True, counts=(12, 12))])
-def _(rng, heat, ranks=4, counts=QUOTA, drafts=3, step=1, sees=None, sure=True, twice=False, flat=False, left=0, bare=False, race=False, shares=True, learned=True, two=False, limit=1.0, spread=0.85, apart=-1, adapter=False, previous=True, stride=7, first=2, rules=(1.5, 0.2, 1.3, 1.1, 0.05, 3.5)):
+    dict(heat=0, adapter=True), dict(heat=0.9, adapter=True, learned=False), dict(heat=0.9, adapter=True, two=True), dict(heat=1e-42, adapter=True, race=True, flat=True, counts=(12, 12, 12, 12)), dict(heat=0.9, adapter=True, ranks=2, race=True, counts=(12, 12)),
+    # Tokens that are all about as likely, and a temperature whose inverse isn't exact, for the rounding of the sums.
+    dict(heat=8.0, drafts=8, left=-30), dict(heat=8.0, adapter=True, drafts=8, left=-30), dict(heat=0.9, adapter=True, race=True, counts=(12, 12, 12, 12)), dict(heat=0.9, adapter=True, ranks=3, race=True, counts=(12, 5, 12)),
+    dict(heat=0.9, adapter=True, race=True, twice=True, counts=(12, 9, 0, 12)), dict(heat=0.9, adapter=True, counts=(12, 12, 9, 12)), dict(heat=0.9, adapter=True, counts=(12, 12, 12, 12), ties=True)])
+def _(rng, heat, ranks=4, counts=QUOTA, drafts=3, step=1, sees=None, sure=True, twice=False, flat=False, ties=False, left=0, bare=False, race=False, shares=True, learned=True, two=False, limit=1.0, spread=0.85, apart=-1, adapter=False, previous=True, stride=7, first=2, rules=(1.5, 0.2, 1.3, 1.1, 0.05, 3.5)):
     heats = np.full(drafts, heat, np.float32); heats[-1:] = heat if drafts < 3 or adapter else heat * 1.1; by = np.where(heats > 0, 1 / np.where(heats > 0, heats, 1), 1).astype(np.float32)
     # Close values, so that the noise can change which one is the best.
     lists = found(rng, (ranks, drafts), np.array(counts)[:, None], by); lists['tokens'] = np.where(lists['tokens'] >= 0, lists['tokens'] + 7000 * np.arange(ranks)[:, None, None], -1); lists['values'] = lists['values'] * 0.7; lists['most'] += left; lists['log'] += left
     if flat: lists['values'] = np.where(lists['tokens'] >= 0, np.round(lists['values']) * (rng.random(lists['values'].shape) < 0.4), lists['values'])
+    if ties: lists['values'] = np.where(lists['tokens'] >= 0, np.round(lists['values']) + np.float32(0.3), lists['values'])
     if twice: lists['tokens'][1, :, 0] = lists['tokens'][0, :, 3]
     if ranks > 1: lists['by'][1, 0] = 1.0
     b = dict(lists=lists, seeds=rng.integers(0, 2**64, drafts, np.uint64), positions=rng.integers(0, 2**40, drafts, np.uint64), heats=heats, limits=np.full(drafts, limit, np.float32), sure=rng.random(drafts).astype(np.float32), choices=junk(rng, 12, CHOICE), previous=junk(rng, drafts, np.int32),
