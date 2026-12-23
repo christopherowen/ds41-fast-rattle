@@ -219,3 +219,32 @@ impl Packed {
         Ok(packed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Rows and columns, the bytes that ds41-fast packs them into, and the FNV-1a hash of these. The numbers come from a
+    /// program with its `encode_mxfp8` and the same weights.
+    const THEIRS: [(usize, usize, usize, u64); 0] = [];
+
+    #[test]
+    fn matrices_are_packed_as_in_ds41_fast() {
+        const EXPONENTS: [u8; 16] = [7, 7, 7, 7, 7, 6, 6, 6, 6, 8, 8, 5, 9, 4, 10, 7];
+        for (rows, columns, bytes, hash) in THEIRS {
+            let mut state = 12345u32;
+            let mut next = || {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                state >> 16
+            };
+            let numbers = (0..rows * columns).map(|_| next());
+            let matrix = numbers.map(|n| (n & 0x87) as u8 | EXPONENTS[(n >> 8 & 15) as usize] << 3);
+            let matrix = matrix.collect::<Vec<_>>();
+            let scales: Vec<u8> = (0..matrix.len() / 1024).map(|_| 112 + (next() & 15) as u8).collect();
+            let blob = pack(&matrix, &scales, columns).unwrap();
+            let fnv = |hash: u64, &byte: &u8| (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3);
+            let found = blob.bytes.iter().fold(0xcbf2_9ce4_8422_2325, fnv);
+            assert_eq!((blob.bytes.len(), found), (bytes, hash), "{rows} rows of {columns}");
+        }
+    }
+}

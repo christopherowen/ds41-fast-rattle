@@ -10,14 +10,29 @@ def inverse_rms(l):
 
 @same.launch('rt_mhc_project_hilo_tc_split40_kernel')
 def project(l):
-    # Without the part that balances the last block's rows. What is `blockIdx.z` there is y here.
-    streams, function, parts, rows, width = l.arguments[:5]
-    assert (l.template[1:], l.grid, int(width)) == (['true', 'false'], '3x1x40', ROW)
-    assert set(l.arguments[5:]) == {'0'}
+    # What is `blockIdx.z` there is y here. If there is something that counts the blocks, the last one also balances.
+    streams, function, parts, rows, width, arrived, *ends = l.arguments
+    assert (l.template[1], l.grid, int(width)) == ('true', '3x1x40', ROW)
     l.grid = '3x40'
     m = int(rows)
-    return f'project_{16 * int(l.template[0])}_in_40', [streams, 2560 * m, function, 24 * ROW, m, parts, 960 * m,
-                                                        *same.nothing * 7]
+    if arrived == '0':
+        assert set(ends) == {'0'}
+        ends = same.nothing * 7
+    else:
+        scale, factors, f, offsets, o, before, after, matrix = ends
+        assert (f, o) == ('0', '0')
+        ends = [arrived, 1, scale, m, factors, 3, offsets, 24, before, 4 * m, after, 4 * m, matrix, 16 * m]
+    paired = '_paired' * (l.template[2] == 'true')
+    return f'project_{16 * int(l.template[0])}_in_40{paired}', [streams, 2560 * m, function, 24 * ROW, m, parts,
+                                                               960 * m, *ends]
+
+@same.launch('rt_mhc_project_and_pre_mix_fused_hilo_kernel')
+def project_and_norm(l):
+    streams, weighed, function, norm, mixes, input, codes, scales, rows, width, epsilon, whole = l.arguments
+    assert (l.template, int(width), epsilon) == (['true'], ROW, EPSILON)
+    m = int(rows)
+    return 'project_and_norm', [streams, 2560 * m, weighed, 4 * m, function, 24 * ROW, norm, 640, mixes, 24 * m,
+                                input, 640 * m, codes, 640 * m, scales, 160 * m, m, epsilon, whole]
 
 @same.launch('rt_mhc_split_sinkhorn_kernel')
 def balance_mixes(l):

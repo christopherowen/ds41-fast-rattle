@@ -1,6 +1,6 @@
-//! Layers whose rows the ranks share. Each has a block of a quarter of them, or every fourth row. The kernels around the
-//! halves are those of a prompt in two batches: `long/mixes.rs`. The streams stay as they are until a layer ends, and
-//! then get what both halves have made.
+//! Layers whose rows the ranks share. Each has a block of a quarter of them, or every fourth row. The kernels around
+//! the halves are those of a prompt in two batches: `long/mixes.rs`. The streams stay as they are until a layer ends,
+//! and then get what both halves have made.
 
 use super::experts::PACKED;
 use super::experts::shared::{norms_later, packed};

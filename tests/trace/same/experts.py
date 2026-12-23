@@ -33,16 +33,6 @@ def tiles(experts, rows, count, most=4096):
     return [experts, most, rows, most, count, 1]
 
 # ---------------------------------------------------------------- which experts
-@same.launch('rt_prefill_bf16_64x128_k64_opt_kernel')
-def project_scores(l):
-    x, weight, out, m, n, k, scale, _, norm = l.arguments
-    assert (l.template, n, k, scale) == (['false', '2', 'false'], str(EXPERTS), str(ROW), '0x3f800000')
-    assert set(norm.strip('{}').split()) == {'0'}
-    m = int(m)
-    return 'project_scores', [x, m * ROW // 8, weight, EXPERTS * ROW // 8, out, m * EXPERTS, m, n, ROW // 64]
-
-LISTS = 'active', 'starts', 'rows', 'shares', 'places', 'slots', 'count'
-
 @same.launch('rt_router_topk6_pack_csr_fused_kernel')
 def pick_and_list(l):
     (scores, bias, bf16, m, ids, weights, active, starts, of, shares, places, slots, count, tile, *made,
@@ -104,7 +94,7 @@ def split_experts(l):
 
 # ---------------------------------------------------------------- the first step
 def first(l):
-    """The arguments that all kernels of the first step have in front, its tables, and the two buffers that it writes."""
+    """What all kernels of the first step have in front, its tables, and the two buffers that it writes."""
     x, scales, of, shares, starts, active, *rest = l.arguments
     return [x, '~', scales, '~', of, '~', shares, '~', starts, EXPERTS + 1, active, EXPERTS], rest[:6], rest[6:8]
 
@@ -175,7 +165,8 @@ def second_step_at_once(l):
     mode, end = sink(to)
     m, words = int(end[2]), o.strip('{}').split()[0]
     name = 'down_early_' + ('8' if l.template[1] == 'false' else '32' if l.template[2] == 'true' else '16')
-    return name, [*middle(codes, scales, CHOSEN * m, 16), starts, EXPERTS + 1, active, EXPERTS, count, 1, *tables(w, s, words + '_at'), 'true',
+    return name, [*middle(codes, scales, CHOSEN * m, 16), starts, EXPERTS + 1, active, EXPERTS, count, 1,
+                  *tables(w, s, words + '_at'), 'true',
                   *pairs(m, of, slots), shared, m * ROW // 4, apart, CHOSEN * m * ROW // 4, out, m * ROW // 4,
                   turns, m * ROW // 64, counts, 784, ROW, *mode, *end, int(spins, 16)]
 
@@ -194,13 +185,6 @@ def gates(w, scale=1):
     """The two matrices of the first step."""
     both = (w[:2], w[2:])
     return [it for its, scales in both for it in (its, INNER * ROW // 16, scales, INNER * ROW // 1024 // scale)]
-
-@same.launch('rt_prefill_shared_w1w3_128x64_k64_s3_kernel')
-def project_shared(l):
-    x, scales, *w, codes, code_scales, m, inner, row, _, _ = l.arguments
-    m = int(m)
-    return 'project_shared', [*rows(x, scales, m, 16, 16), *gates(w, 16), codes, m * INNER // 4, code_scales,
-                              m * INNER // 32, m, inner, *[ROW // 64] * 3]
 
 @same.launch('router_shared_ldg256')
 def score_and_gate(l):
