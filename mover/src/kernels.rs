@@ -12,7 +12,7 @@
 //! prepared, and the lengths of the buffers at each launch. A kernel without one can't be launched without `unsafe`,
 //! and the mover has none for that.
 
-use crate::device::{Device, Stream};
+use crate::device::{Device, Side, Stream};
 use crate::error::{During, Result};
 use crate::ring::Ring;
 use cuda_core::{LaunchConfig1D, LaunchConfig2D, LaunchContractError};
@@ -26,6 +26,8 @@ use std::rc::Rc;
 pub struct On<'a> {
     pub kernels: &'a Kernels,
     pub stream: &'a Stream,
+    /// The other streams, for work beside that.
+    pub side: &'a Side,
     pub ring: &'a dyn Ring,
 }
 

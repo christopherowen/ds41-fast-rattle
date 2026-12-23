@@ -37,6 +37,24 @@ impl Rows {
         Ok(())
     }
 
+    /// `start` in decode passes, with a kernel for a few rows. `rt_mhc_pre_mix_rmsnorm_kernel` with codes.
+    pub fn start_few(&mut self, on: On<'_>, mix: &Mix, rows: usize) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        let program = &kernels.core.mhc;
+        program.mix_norm_quantize(
+            stream,
+            &*kernels.one(rows, 256, |shape| program.prepare_mix_norm_quantize(shape))?,
+            &*stream.read(&self.streams, ..rows * 4 * HIDDEN)?.of()?,
+            &*stream.read(&self.weighed, ..rows * 4)?.of()?,
+            &*stream.read(&mix.norm, ..)?,
+            &mut *stream.write(&mut self.input, ..rows * HIDDEN)?,
+            &mut *stream.write(&mut self.codes, ..rows * HIDDEN)?,
+            &mut *stream.write(&mut self.scales, ..rows * HIDDEN / 32)?,
+            EPSILON,
+        )?;
+        Ok(())
+    }
+
     /// Finds how the output of half a layer goes into the streams, and how these are weighed after that. In the last
     /// layer of a prompt only the last rows have an output, `kept` of them.
     pub fn share(&mut self, on: On<'_>, mix: &Mix, rows: usize, kept: usize) -> Result<()> {
@@ -168,6 +186,17 @@ impl Rows {
         ring.sum_and_mix(stream, sent, mixing, meanwhile)?;
         self.turn();
         Ok(())
+    }
+
+    /// Only the sum, into `output`. It ends the last layer of a graph.
+    pub fn sum(&mut self, on: On<'_>, rows: usize, sent: Sent, meanwhile: Meanwhile<'_>) -> Result<()> {
+        let On { stream, ring, .. } = on;
+        let mut output = stream.write(&mut self.output, ..rows * HIDDEN)?;
+        match sent {
+            Sent::Placed { halves } => ring.sum_placed(stream, &mut output, halves, meanwhile),
+            Sent::Waves { halves } => ring.sum_waves(stream, &mut output, halves, meanwhile),
+            Sent::TwoWaves => ring.sum_two_waves(stream, &mut output, meanwhile),
+        }
     }
 
     /// What was next is now. Each half of a layer ends so, whichever kernel mixes.

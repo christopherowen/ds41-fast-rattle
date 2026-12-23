@@ -7,6 +7,7 @@ use crate::error::Result;
 use crate::kernels::On;
 use crate::not_ported;
 use crate::pass::Pass;
+use crate::ring::Sent;
 use crate::weights::Weights;
 
 /// What the experts have on the GPU for themselves, such as `d_moe_act_fp8` and `d_pair_slot`.
@@ -22,5 +23,13 @@ impl Experts {
         &mut self, _on: On<'_>, _half: Halves, _weights: &Weights, _pass: &mut Pass, _rows: &mut Rows,
     ) -> Result<()> {
         not_ported!("the experts")
+    }
+
+    /// The same for a few rows of slots that write, as `Attention::run_few`.
+    pub fn run_few(
+        &mut self, on: On<'_>, half: Halves, _weights: &Weights, _pass: &mut Pass, _rows: &mut Rows,
+    ) -> Result<Sent> {
+        not_ported!("the experts in decode passes")?;
+        Sent::of(on.ring, half.rows(), true)
     }
 }

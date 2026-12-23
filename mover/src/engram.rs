@@ -19,6 +19,18 @@ impl Engram {
         Ok(Self {})
     }
 
+    /// Gets ready what a layer of a decode pass looks up, before the graph that begins with it. `engram_rows` in the
+    /// trace, and what `forward_tokens` does around it.
+    pub fn bring(&mut self, _on: On<'_>, _layer: usize, _weights: &Weights, _pass: &mut Pass) -> Result<()> {
+        not_ported!("the Engram in decode passes")
+    }
+
+    /// How `run` adds it in the graph that begins with this layer. What `run` launches there may depend on nothing else
+    /// but this and `Alike`.
+    pub fn way(&self, _layer: usize) -> u8 {
+        0
+    }
+
     /// Adds what a layer looks up to the streams. `run_engram_layer`.
     pub fn run(
         &mut self, _on: On<'_>, _layer: usize, _weights: &Weights, _pass: &mut Pass, _rows: &mut Rows,
@@ -29,5 +41,6 @@ impl Engram {
 
 /// Starts to read what these tokens will look up.
 pub fn ahead(_all: &mut Loaded, _slot: u32, _from: u32, _tokens: &[u32]) -> Result<Answer> {
-    not_ported!("reading ahead for the Engram")
+    not_ported!("reading ahead for the Engram")?;
+    Ok(Answer::Done)
 }

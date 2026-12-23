@@ -4,11 +4,11 @@
 
 use crate::branches;
 use crate::check;
-use crate::device::{Device, Names, Stream};
+use crate::device::{Device, Names, Side, Stream};
 use crate::drafter::{self, Drafter};
 use crate::engram::{self, Engram};
-use crate::error::Result;
-use crate::kernels::Kernels;
+use crate::error::{Error, Result};
+use crate::kernels::{Kernels, On};
 use crate::layers::Layers;
 use crate::orders::{Answer, Order};
 use crate::pack::Pack;
@@ -22,19 +22,29 @@ use crate::work::Tables;
 use std::path::Path;
 use std::rc::Rc;
 
-pub struct Mover {
-    names: Option<Names>,
-    ring: Rc<dyn Ring>,
-    loaded: Option<Loaded>,
+/// Connects the ranks. That needs the GPU, whose memory the network card reads and writes, and it comes after the
+/// weights are there.
+pub type Connect = Box<dyn FnOnce(&Device) -> Result<Rc<dyn Ring>>>;
+
+/// It waits for the first order with what that needs, or has done it.
+pub enum Mover {
+    Waits(Option<(Option<Names>, Connect)>),
+    Has(Box<Loaded>),
+}
+
+/// What all work on the GPU needs.
+pub struct Gpu {
+    pub device: Device,
+    /// Where most work goes. `stream_`.
+    pub stream: Stream,
+    pub side: Side,
+    pub ring: Rc<dyn Ring>,
+    pub kernels: Kernels,
 }
 
 /// All that is on the GPU. It is never taken down: when the process ends, the driver takes everything back.
 pub struct Loaded {
-    pub device: Device,
-    /// Where most work goes. `stream_`.
-    pub stream: Stream,
-    pub ring: Rc<dyn Ring>,
-    pub kernels: Kernels,
+    pub gpu: Gpu,
     pub weights: Weights,
     pub slots: Slots,
     /// The pages of each slot, as the last pass had them.
@@ -47,23 +57,30 @@ pub struct Loaded {
 }
 
 impl Mover {
-    pub fn new(names: Option<Names>, ring: Rc<dyn Ring>) -> Self {
-        Self { names, ring, loaded: None }
+    pub fn new(names: Option<Names>, connect: Connect) -> Self {
+        Self::Waits(Some((names, connect)))
+    }
+}
+
+impl Gpu {
+    pub fn on(&self) -> On<'_> {
+        On { kernels: &self.kernels, stream: &self.stream, side: &self.side, ring: &*self.ring }
     }
 }
 
 impl Loaded {
     /// `Ds41Tp4Runtime::init`, and before that the weights.
-    fn new(names: Option<Names>, ring: Rc<dyn Ring>, order: Order) -> Result<Self> {
+    fn new(names: Option<Names>, connect: Connect, order: Order) -> Result<Self> {
         let Order::Load { rank, rows, pages, slab, checks, pack } = order else {
-            return Err(crate::error::Error::new(format!("order {} comes before the one to load", order.kind())));
+            return Err(Error::new(format!("order {} comes before the one to load", order.kind())));
         };
         let device = Device::new(names)?;
         let kernels = Kernels::load(&device)?;
         let pack = Pack::load(&device, Path::new(&pack), checks)?;
         check!(pack.rank == rank as usize, "the pack is for rank {}, and not for {rank}", pack.rank);
         let weights = Weights::bind(&pack, &kernels)?;
-        let stream = device.stream("stream", 0, true)?;
+        let ring = connect(&device)?;
+        let (stream, side) = (device.stream("stream", 0, true)?, Side::new(&device)?);
         let slots = Slots::new(&device, pages as usize, slab as usize)?;
         let most = rows as usize;
         let pass = Pass::new(&device, most)?;
@@ -73,26 +90,33 @@ impl Loaded {
         let drafter = Drafter::new(&device, most)?;
         device.settle()?;
         let tables = Tables::new(pages, most);
-        Ok(Self { device, stream, ring, kernels, weights, slots, tables, pass, layers, engram, passes, drafter })
+        let gpu = Gpu { device, stream, side, ring, kernels };
+        Ok(Self { gpu, weights, slots, tables, pass, layers, engram, passes, drafter })
     }
 }
 
 impl Obey for Mover {
     fn obey(&mut self, order: Order) -> Result<Answer> {
-        let Some(all) = &mut self.loaded else {
-            if order != Order::Stop {
-                self.loaded = Some(Loaded::new(self.names.clone(), Rc::clone(&self.ring), order)?);
+        let all = match self {
+            Self::Has(all) => all,
+            Self::Waits(_) if order == Order::Stop => return Ok(Answer::Done),
+            Self::Waits(with) => {
+                let Some((names, connect)) = with.take() else {
+                    return Err(Error::new("it could not load, and only once can it try"));
+                };
+                *self = Self::Has(Box::new(Loaded::new(names, connect, order)?));
+                return Ok(Answer::Done);
             }
-            return Ok(Answer::Done);
         };
+        let stream = &all.gpu.stream;
         let slabs = |slabs: Vec<u32>| slabs.into_iter().map(|slab| slab as usize).collect::<Vec<_>>();
         match order {
-            Order::Load { .. } => return Err(crate::error::Error::new("it has loaded already")),
+            Order::Load { .. } => return Err(Error::new("it has loaded already")),
             Order::Map { slabs: new } => {
-                return Ok(if all.slots.pages.map(&slabs(new), &all.stream)? { Answer::Done } else { Answer::Full });
+                return Ok(if all.slots.pages.map(&slabs(new), stream)? { Answer::Done } else { Answer::Full });
             }
             Order::Unmap { slabs: old } => {
-                all.stream.finish()?;
+                stream.finish()?;
                 all.slots.pages.unmap(&slabs(old))?;
             }
             Order::Warm => return passes::warm(all),
@@ -101,14 +125,14 @@ impl Obey for Mover {
             Order::Cut { slots } => return branches::cut(all, &slots),
             Order::Branch { slot, base, branches } => return branches::branch(all, slot, base, branches),
             Order::Join { slot, winner, kept } => return branches::join(all, slot, winner, kept),
-            Order::Keep { slot, length, number } => all.slots.keep(&all.stream, slot as usize, length, number)?,
-            Order::Restore { slot, length, number } => all.slots.restore(&all.stream, slot as usize, length, number)?,
+            Order::Keep { slot, length, number } => all.slots.keep(stream, slot as usize, length, number)?,
+            Order::Restore { slot, length, number } => all.slots.restore(stream, slot as usize, length, number)?,
             Order::Forget { numbers } => numbers.into_iter().try_for_each(|number| all.slots.forget(number))?,
             Order::Reset { slots } => return branches::reset(all, &slots),
             Order::Replay { slot, from, kept } => return branches::replay(all, slot, from, kept),
             Order::Sample { slots } => return passes::sample(all, &slots),
             Order::Ahead { slot, from, tokens } => return engram::ahead(all, slot, from, &tokens),
-            Order::Stop => all.stream.finish()?,
+            Order::Stop => stream.finish()?,
         }
         Ok(Answer::Done)
     }

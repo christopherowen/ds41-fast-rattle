@@ -6,10 +6,11 @@
 
 use crate::check;
 use crate::device::{Device, Stream};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::memory::{Buffer, Pinned, Read, Write};
-use crate::model::WINDOW;
+use crate::model::{ENGRAM_LAYERS, WINDOW};
 use crate::orders::{Asked, Branch, Sample};
+use crate::slots::Slots;
 use crate::work::{Kind, SLOTS, Work};
 use std::ops::Range;
 
@@ -79,6 +80,69 @@ impl Part {
     }
 }
 
+/// What the launches of a decode pass depend on, beside the numbers that are on the GPU. A graph runs again for every
+/// pass that is alike in this, so nothing else may decide what a layer launches. `DecodeGraphKey`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Alike {
+    pub rows: usize,
+    /// Whether all rows are at one of the first 32 positions. `short_ctx`.
+    pub short: bool,
+    /// Whether a row can use all entries of the sources that have one for two tokens, and of the other one. Then nobody
+    /// has to choose. `short_idx_skip`.
+    pub all_halved: bool,
+    pub all_whole: bool,
+    /// Whether up to eight rows are of several slots, and some have to choose. `mixed_slots`.
+    pub mixed: bool,
+    /// Whether some rows are at position 16384 or later, and whether all are. `kernel_flags`.
+    pub some_far: bool,
+    pub all_far: bool,
+    pub drafts: Drafts,
+}
+
+/// Whether rows may have to be taken back. `has_spec_snapshot`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Drafts {
+    No,
+    Yes,
+    Branches,
+}
+
+/// A row uses up to so many entries of a source.
+const CHOSEN: u32 = 512;
+const FAR: u32 = 16384;
+
+impl Alike {
+    fn new(work: &Work, drafts: Drafts) -> Self {
+        let rows = work.rows();
+        let last = work.parts.iter().map(|part| part.from + part.len() as u32 - 1).max().unwrap_or(0);
+        let first = work.parts.iter().map(|part| part.from).min().unwrap_or(0);
+        let (all_halved, all_whole) = (last.div_ceil(2) <= CHOSEN, last < CHOSEN);
+        Self {
+            rows,
+            short: last < 32,
+            all_halved,
+            all_whole,
+            mixed: rows <= GROUP && work.parts.len() > 1 && !(all_halved && all_whole),
+            some_far: last >= FAR,
+            all_far: first >= FAR,
+            drafts,
+        }
+    }
+
+    /// The same for the layers of one graph, which begins with this one. The first layer reads no entries, and only
+    /// those from 20 on read the whole source. `make_decode_graph_segment_key`.
+    pub fn of_layers(mut self, first: usize) -> Self {
+        if first < ENGRAM_LAYERS[1] {
+            self.all_whole = false;
+            self.mixed &= first > 0 && !self.all_halved;
+        }
+        if first == 0 {
+            self.all_halved = false;
+        }
+        self
+    }
+}
+
 struct Block {
     most: usize,
     memory: Buffer<u32>,
@@ -91,6 +155,7 @@ pub struct Pass {
     /// The samples of a prompt on their way, since the copy of its block may not have ended. `h_fwd_seeds` and others.
     samples: [Pinned<u32>; 3],
     rows: usize,
+    alike: Option<Alike>,
     /// The first position, if the kernels find the rows of a window themselves. `inline_win_p0_`.
     pub inline: Option<u32>,
 }
@@ -112,11 +177,16 @@ impl Pass {
             samples("h_fwd_spos", Part::SampledAt)?,
             samples("h_fwd_temps", Part::Temperatures)?,
         ];
-        Ok(Self { few: Block::new(device, "d_dec_meta_slab", FEW)?, many, samples, rows: 0, inline: None })
+        Ok(Self { few: Block::new(device, "d_dec_meta_slab", FEW)?, many, samples, rows: 0, alike: None, inline: None })
     }
 
     pub fn rows(&self) -> usize {
         self.rows
+    }
+
+    /// What the kernels of a decode pass are chosen by.
+    pub fn alike(&self) -> Result<Alike> {
+        self.alike.ok_or_else(|| Error::new("this isn't a decode pass"))
     }
 
     fn block(&self) -> &Block {
@@ -139,7 +209,8 @@ impl Pass {
     }
 
     /// Sends what is known of a pass before it runs. The last pass must have ended, since its values go away here.
-    pub fn send(&mut self, stream: &Stream, work: &Work, asked: &[Asked], branched: Option<&Branched>) -> Result<()> {
+    pub fn send(&mut self, stream: &Stream, work: &Work, asked: &[Asked], slots: &Slots) -> Result<()> {
+        let branched = slots.branched.as_ref();
         let decodes = work.kind()? == Kind::Decode;
         let rows = work.rows();
         check!(0 < rows && rows <= self.many.most, "a pass of {rows} rows");
@@ -148,6 +219,7 @@ impl Pass {
         let few = rows <= FEW;
         let inline = !few && !decodes && branched.is_none() && work.parts.len() == 1 && rows > 1024;
         self.rows = rows;
+        self.alike = decodes.then(|| Alike::new(work, slots.drafts()));
         self.inline = inline.then(|| work.parts[0].from);
 
         let block = if few { &mut self.few } else { &mut self.many };

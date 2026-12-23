@@ -93,8 +93,7 @@ impl Layers {
         })
     }
 
-    /// One layer for up to 128 rows, as `forward_single_layer_impl` runs it for a prompt. Decode passes run the ends of
-    /// both halves inside of the ring's kernels, and prompts of more rows use other kernels.
+    /// One layer. `forward_single_layer_impl`. Prompts of more than 128 rows still need other kernels than these.
     pub fn run(
         &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass,
         engram: &mut Engram,
@@ -103,6 +102,9 @@ impl Layers {
         let (rows, layer) = (&mut self.rows, &weights.layers[number]);
         if layer.engram.is_some() {
             engram.run(on, number, weights, pass, rows)?;
+        }
+        if half.form == Form::Few {
+            return self.run_few(on, half, weights, slots, pass);
         }
         if half.starts {
             rows.start(on, &layer.attention_mix, count, layer.chooser.is_some())?;
@@ -124,5 +126,23 @@ impl Layers {
         }
         let next = &weights.layers[number + 1];
         rows.go_on(on, &next.attention_mix, count, next.chooser.is_some())
+    }
+
+    /// The same for slots that write. The kernels that wait for the ring put the sums into the streams.
+    fn run_few(
+        &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass,
+    ) -> Result<()> {
+        let (count, rows, layer) = (half.rows(), &mut self.rows, &weights.layers[half.layer]);
+        if half.starts {
+            rows.start_few(on, &layer.attention_mix, count)?;
+        }
+        let sent = self.attention.run_few(on, half, weights, slots, pass, rows)?;
+        rows.sum_and_go_on(on, &layer.forward_mix, count, sent, None)?;
+        let sent = self.experts.run_few(on, half, weights, pass, rows)?;
+        if half.goes_on {
+            return rows.sum_and_go_on(on, &weights.layers[half.layer + 1].attention_mix, count, sent, None);
+        }
+        rows.sum(on, count, sent, None)?;
+        rows.update(on, 0, count)
     }
 }
