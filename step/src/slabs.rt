@@ -49,13 +49,17 @@ impl Stepper {
     /// As `Loop::add_slab`.
     #[total]
     pub fn add_slab(&mut self, slab: u32) -> bool
-        ensures refused { result ≡ false → (self.new ≡ self.old) × CannotAdd slab self.old.inner.engine.memory.slots.pool }
+        ensures refused {
+            result ≡ false → (self.new ≡ self.old) × CannotAdd slab self.old.inner.engine.memory.slots.pool
+        }
         ensures added {
-            result ≡ true → AddsSlab slab self.old.inner.engine.memory.slots.pool self.new.inner.engine.memory.slots.pool
+            result ≡ true
+            → AddsSlab slab self.old.inner.engine.memory.slots.pool self.new.inner.engine.memory.slots.pool
         }
         ensures same { Unmoved self.old.inner.engine.memory self.new.inner.engine.memory }
         ensures same_texts {
-            (self.new.inner.engine.texts ≡ self.old.inner.engine.texts) × (self.new.inner.engine.jobs ≡ self.old.inner.engine.jobs)
+            (self.new.inner.engine.texts ≡ self.old.inner.engine.texts)
+            × (self.new.inner.engine.jobs ≡ self.old.inner.engine.jobs)
         }
         ensures right {
             (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.inner.engine
@@ -74,11 +78,13 @@ impl Stepper {
     pub fn take_slab(&mut self, slab: u32) -> bool
         ensures refused { result ≡ false → (self.new ≡ self.old) × MustStay slab self.old.inner.engine.memory }
         ensures taken {
-            result ≡ true → TakesSlab slab self.old.inner.engine.memory.slots.pool self.new.inner.engine.memory.slots.pool
+            result ≡ true
+            → TakesSlab slab self.old.inner.engine.memory.slots.pool self.new.inner.engine.memory.slots.pool
         }
         ensures same { Unmoved self.old.inner.engine.memory self.new.inner.engine.memory }
         ensures same_texts {
-            (self.new.inner.engine.texts ≡ self.old.inner.engine.texts) × (self.new.inner.engine.jobs ≡ self.old.inner.engine.jobs)
+            (self.new.inner.engine.texts ≡ self.old.inner.engine.texts)
+            × (self.new.inner.engine.jobs ≡ self.old.inner.engine.jobs)
         }
         ensures right {
             (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.inner.engine
