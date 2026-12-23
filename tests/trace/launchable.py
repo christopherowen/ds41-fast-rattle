@@ -7,7 +7,8 @@ somebody calls it. `DisjointSlice<T, Grid>` is the same bytes. For a domain of t
 A kernel that a macro makes inside of a `cuda_module` has none either, since that sees only the call of the macro. The
 macro has to make the whole module.
 
-Two crates may not have kernels of the same name either: the mover has both, and then it can't be linked.
+Two crates may not have kernels of the same name either: the mover has both, and then it can't be linked. The same goes
+for functions with `#[device]` that have no parameters in angle brackets.
 """
 import collections, pathlib, re, sys
 
@@ -50,10 +51,12 @@ for path in sorted(folder.glob('*/src/**/*.rs')):
     between = rf'(?:(?:#\[{inside}\]|//[^\n]*)\s*)*'
     for name in (re.findall(rf'#\[kernel\b{inside}\]\s*{between}pub (?:unsafe )?fn (\w+)', text)
                  + re.findall(r'^    (\w+) = (?:\w+::)*\1,$', text, re.M)):
-        crates[name].add(crate)
+        crates[f'{name} is a kernel'].add(crate)
+    for name in re.findall(rf'#\[device\]\s*{between}(?:pub(?:\([^)]*\))? )?(?:unsafe )?fn (\w+)\(', text):
+        crates[f'{name} is a device function'].add(crate)
 for name, both in sorted(crates.items()):
     if len(both) > 1:
-        print(f'{name} is a kernel of {" and ".join(sorted(both))}')
+        print(f'{name} of {" and ".join(sorted(both))}')
         bad += 1
 print(f'{good} kernels can be launched, {bad} not')
 sys.exit(bad > 0)
