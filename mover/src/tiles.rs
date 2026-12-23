@@ -14,12 +14,15 @@ use crate::weights::Fp8;
 use cuda_core::IntoResult;
 use cuda_core::sys;
 use cuda_device::tma::TmaDescriptor;
+use std::ops::Range;
 
 /// The rows of `x` that a block takes, with any of these kernels.
 const ROWS: usize = 128;
 /// The queries' and the heads' inner widths.
 const QUERY: usize = 1280;
 const JOINED: usize = 8192;
+/// The heads in groups of eight, each of which has a matrix of its own on the way back.
+pub const GROUPS: usize = 8;
 
 /// What a kernel copies at once from a matrix of bytes into shared memory.
 #[derive(Clone, Copy)]
@@ -98,6 +101,11 @@ impl<'a> Matrix<'a> {
         Ok(Self { codes, scales: scales.of()?, rows, columns })
     }
 
+    /// Only its first rows, for a kernel that needs no others.
+    fn until(self, rows: usize) -> Self {
+        Self { rows: self.rows.min(rows), ..self }
+    }
+
     fn tiles(&self, tile: Tile) -> Result<TmaDescriptor> {
         let words = tile.of(self.codes.cu_deviceptr(), self.rows, self.columns)?;
         // SAFETY: the driver has made these words. The matrix that they describe is all of `codes`.
@@ -153,10 +161,19 @@ pub fn two(
 pub fn queries(
     on: On<'_>, x: &Matrix<'_>, up: &Fp8, to: Write<'_, u8>, positions: &Read<'_, i32>, speeds: &Read<'_, f32>,
 ) -> Result<()> {
+    queries_of(on, x, up, 0..HEADS, to, positions, speeds)
+}
+
+/// The same for some heads.
+pub fn queries_of(
+    on: On<'_>, x: &Matrix<'_>, up: &Fp8, heads: Range<usize>, to: Write<'_, u8>, positions: &Read<'_, i32>,
+    speeds: &Read<'_, f32>,
+) -> Result<()> {
     let On { kernels, stream, .. } = on;
-    let (m, n) = (x.rows, HEADS * HEAD_WIDTH);
+    let (m, n) = (x.rows, heads.len() * HEAD_WIDTH);
     check!(x.columns == QUERY && positions.len() == m, "{} positions for {m} rows of {}", positions.len(), x.columns);
-    let up = Matrix::weights(on, up, n, QUERY)?;
+    check!(heads.end <= HEADS, "there are no heads {heads:?}");
+    let up = Matrix::weights(on, up, HEADS * HEAD_WIDTH, QUERY)?.until(heads.end * HEAD_WIDTH);
     let program = &kernels.prefill.mapped;
     let blocks = [n / 128, high(m)];
     let shape = kernels.two_sharing(blocks, [256, 1], 50048, |shape| program.prepare_mapped_queries(shape))?;
@@ -166,7 +183,7 @@ pub fn queries(
     unsafe {
         program.mapped_queries(
             stream, &*shape, x_tiles, up_tiles, &*x.scales, &*up.scales, &mut *to.of()?, m as u32, n as u32,
-            QUERY as u32, 0, &**positions, &**speeds,
+            QUERY as u32, (heads.start * HEAD_WIDTH) as u32, &**positions, &**speeds,
         )
     }?;
     Ok(())
@@ -174,16 +191,23 @@ pub fn queries(
 
 /// The outputs of all heads times the first matrix on the way back to a row, in eight groups. The result is fp8 again.
 /// `try_launch_wo_a_quant_tma`.
-pub fn join(on: On<'_>, x: &Matrix<'_>, join: &Fp8, codes: Write<'_, u8>, mut scales: Write<'_, u8>) -> Result<()> {
-    const GROUPS: usize = 8;
+pub fn join(on: On<'_>, x: &Matrix<'_>, join: &Fp8, codes: Write<'_, u8>, scales: Write<'_, u8>) -> Result<()> {
+    join_of(on, x, join, 0..GROUPS, codes, scales)
+}
+
+/// The same for some groups, with the outputs of their heads alone.
+pub fn join_of(
+    on: On<'_>, x: &Matrix<'_>, join: &Fp8, groups: Range<usize>, codes: Write<'_, u8>, mut scales: Write<'_, u8>,
+) -> Result<()> {
     const COLUMNS: usize = HEADS * HEAD_WIDTH / GROUPS;
     const MADE: usize = JOINED / GROUPS;
     let On { kernels, stream, .. } = on;
     let m = x.rows;
-    check!(x.columns == HEADS * HEAD_WIDTH, "rows of {} numbers", x.columns);
-    let join = Matrix::weights(on, join, JOINED, COLUMNS)?;
+    check!(x.columns == groups.len() * COLUMNS, "rows of {} numbers", x.columns);
+    check!(groups.end <= GROUPS, "there are no groups {groups:?}");
+    let join = Matrix::weights(on, join, JOINED, COLUMNS)?.until(groups.end * MADE);
     let program = &kernels.prefill.mapped;
-    let blocks = [MADE / 256, high(m) * GROUPS];
+    let blocks = [MADE / 256, high(m) * groups.len()];
     let shape = kernels.two_sharing(blocks, [256, 1], 99456, |shape| program.prepare_mapped_codes(shape))?;
     let x_tiles = x.tiles(Tile { columns: 128, rows: 128, fetch: 128 })?;
     let join_tiles = join.tiles(Tile { columns: 128, rows: 256, fetch: 128 })?;
@@ -192,7 +216,8 @@ pub fn join(on: On<'_>, x: &Matrix<'_>, join: &Fp8, codes: Write<'_, u8>, mut sc
     unsafe {
         program.mapped_codes(
             stream, &*shape, x_tiles, join_tiles, &*x.scales, &*join.scales, &mut *codes.of()?, &mut *scales,
-            m as u32, made, columns, 0, x.columns as u32, columns, JOINED as u32, made, made, high(m) as u32,
+            m as u32, made, columns, (groups.start * MADE) as u32, x.columns as u32, columns,
+            (groups.len() * MADE) as u32, made, made, high(m) as u32,
         )
     }?;
     Ok(())

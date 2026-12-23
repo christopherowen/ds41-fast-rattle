@@ -12,6 +12,7 @@ use crate::device::{Device, Stream};
 use crate::error::{Error, Result};
 use crate::memory::{Open, Read, Shared, Write};
 use crate::model::HIDDEN;
+use cuda_device::atomic::DeviceAtomicU32;
 use ds41_common::Quad;
 use ds41_prefill::experts::Reservation;
 use ds41_ring::state::{self, op};
@@ -143,6 +144,12 @@ impl Memory {
         Ok(unsafe { (self.state.plain(start..start + size_of::<Reservation>() * state::SLOTS)?, self.slab.plain_mut(..)?) })
     }
 
+    /// How many blocks of a kernel that sends everything at once are done: a word of `waves`. `direct_done`.
+    pub fn sent(&self) -> Result<Read<'_, DeviceAtomicU32>> {
+        let start = std::mem::offset_of!(ds41_moe::wire::Waves, direct_done);
+        self.waves.part(start..start + size_of::<DeviceAtomicU32>())
+    }
+
     /// Which of its waves a kernel has sent, counted by its blocks. `d_wormhole_wave_sync`.
     pub fn waves<T: Shared>(&self) -> Result<Read<'_, T>> {
         self.waves.part(..)
@@ -250,21 +257,16 @@ pub trait Ring {
         missing("add up waves")
     }
 
-    /// Waits for the parts of a sum of rows, which kernels of the other ranks have sent. Meanwhile another stream may
-    /// find the mixes. `direct_mr_finish_fused_mhc_epilogue`, `wormhole_finish_fused_mhc_epilogue` and
-    /// `wormhole_2wave_finish_fused_mhc_epilogue`, up to where they call `set_next_ar_overlap_fn`'s function.
-    fn wait_for_parts(&self, on: &Stream, rows: usize, sent: Sent) -> Result<()> {
-        missing("wait for the parts of a sum")
-    }
-
-    /// The rest of these: adds up the parts, puts the sum into the streams, and makes the input of the next half of a
-    /// layer. The stream has to have waited for the mixes.
+    /// Waits for the parts of a sum of rows, which kernels of the other ranks have sent, adds them up, puts the sum into
+    /// the streams, and makes the input of the next half of a layer. The stream has to have waited for the mixes before
+    /// this. `direct_mr_finish_fused_mhc_epilogue`, `wormhole_finish_fused_mhc_epilogue` and
+    /// `wormhole_2wave_finish_fused_mhc_epilogue`.
     fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
         missing("add up and mix")
     }
 
-    /// `wait_for_parts` for the drafter, whose kernel has placed its rows. `allreduce_f32_dspark_fused_mhc`, up to
-    /// `after_wait_cb`.
+    /// Waits for the parts of a sum of the drafter's rows, which a kernel has placed.
+    /// `allreduce_f32_dspark_fused_mhc`, up to `after_wait_cb`.
     fn wait_for_draft(&self, on: &Stream, values: usize, way: Way) -> Result<()> {
         missing("wait for the drafter's rows")
     }
@@ -291,7 +293,7 @@ pub trait Ring {
         missing("gather")
     }
 
-    /// Up to 4096 bytes from each. `allgather_decode_bytes`.
+    /// Up to 8192 bytes from each, since the drafter has 112 for each of 64 slots. `allgather_decode_bytes`.
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
         missing("gather a little")
     }

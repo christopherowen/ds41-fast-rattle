@@ -64,16 +64,18 @@ pub struct Door {
 
 #[partial]
 #[never_panics]
-#[unconfined]
-fn close(socket: u32) {
+fn close(socket: u32)
+    always io { ⊤ }
+{
     unsafe { linux::close(socket) };
 }
 
 /// A socket that waits for clients of this computer, or nothing if the port is taken.
 #[partial]
 #[never_panics]
-#[unconfined]
-pub fn listen(port: u16) -> Option<u32> {
+pub fn listen(port: u16) -> Option<u32>
+    always io { ⊤ }
+{
     let answer = linux::socket(2, 0x80801, 0);
     if answer < 0 {
         return None;
@@ -92,8 +94,9 @@ pub fn listen(port: u16) -> Option<u32> {
 /// The next client that waits, if there is one.
 #[partial]
 #[never_panics]
-#[unconfined]
-fn let_in(listener: u32) -> Option<u32> {
+fn let_in(listener: u32) -> Option<u32>
+    always io { ⊤ }
+{
     let mut address = [0; 128];
     let answer = linux::accept4(listener, &mut address, &mut [128, 0, 0, 0], 0x80800);
     if answer < 0 {
@@ -107,8 +110,9 @@ fn let_in(listener: u32) -> Option<u32> {
 /// The time in seconds since 1970, and 0 if Linux doesn't know it.
 #[partial]
 #[never_panics]
-#[unconfined]
-fn today() -> u64 {
+fn today() -> u64
+    always io { ⊤ }
+{
     let mut raw = [0; 16];
     if linux::clock_gettime(0, &mut raw) != 0 {
         return 0;
@@ -120,8 +124,9 @@ fn today() -> u64 {
 /// A random number, for a request that says no seed.
 #[partial]
 #[never_panics]
-#[unconfined]
-fn chance() -> u64 {
+fn chance() -> u64
+    always io { ⊤ }
+{
     let mut raw = [0; 8];
     linux::getrandom(&mut raw, 0);
     u64::from_le_bytes(raw)
@@ -204,8 +209,9 @@ impl Door {
     /// Does what `desk` says.
     #[partial]
     #[never_panics]
-    #[unconfined]
-    fn acts(&mut self) {
+    fn acts(&mut self)
+        always io { ⊤ }
+    {
         for act in self.desk.acts() {
             match act {
                 Act::Close(number) => self.leave(number),
@@ -221,8 +227,9 @@ impl Door {
     /// Closes the socket of a connection.
     #[partial]
     #[never_panics]
-    #[unconfined]
-    fn leave(&mut self, number: u64) {
+    fn leave(&mut self, number: u64)
+        always io { ⊤ }
+    {
         let mut at = 0;
         while at < self.lines.len() {
             if self.lines[at].number == number {
@@ -237,8 +244,9 @@ impl Door {
     /// Lets clients in.
     #[partial]
     #[never_panics]
-    #[unconfined]
-    fn opens(&mut self, listener: u32, now: u64) {
+    fn opens(&mut self, listener: u32, now: u64)
+        always io { ⊤ }
+    {
         let mut left = AT_ONCE;
         while left > 0 && self.lines.len() < MOST {
             let Some(socket) = let_in(listener) else {
@@ -258,8 +266,9 @@ impl Door {
     /// Takes what a client has sent.
     #[partial]
     #[never_panics]
-    #[unconfined]
-    fn reads(&mut self, line: Line, now: u64) {
+    fn reads(&mut self, line: Line, now: u64)
+        always io { ⊤ }
+    {
         let mut buffer = [0; 65536];
         match went(linux::recvfrom_no_address(line.socket, &mut buffer, DONT_WAIT, 0)) {
             Went::Some(count) => {
@@ -275,8 +284,9 @@ impl Door {
     /// Gives a client what waits for it, as far as its socket takes it.
     #[partial]
     #[never_panics]
-    #[unconfined]
-    fn writes(&mut self, line: Line, now: u64) {
+    fn writes(&mut self, line: Line, now: u64)
+        always io { ⊤ }
+    {
         let waiting = self.desk.waiting(line.number);
         if waiting.len() == 0 {
             return;
@@ -290,8 +300,9 @@ impl Door {
 
     #[partial]
     #[never_panics]
-    #[unconfined]
-    fn writes_all(&mut self, now: u64) {
+    fn writes_all(&mut self, now: u64)
+        always io { ⊤ }
+    {
         let mut at = 0;
         while at < self.lines.len() {
             self.writes(self.lines[at], now);
@@ -305,8 +316,9 @@ impl Door {
     /// are only read the next time.
     #[partial]
     #[never_panics]
-    #[unconfined]
-    pub fn turns(&mut self, there: &[bool], now: u64) {
+    pub fn turns(&mut self, there: &[bool], now: u64)
+        always io { ⊤ }
+    {
         let now = now / 1_000;
         let mut at = 0;
         while at < self.lines.len() {
@@ -337,8 +349,9 @@ impl Door {
     /// What became of a request: the number that `Drive::enter` gave, or nothing if the engine refused it.
     #[partial]
     #[never_panics]
-    #[unconfined]
-    pub fn entered(&mut self, key: u64, id: Option<u64>, now: u64) {
+    pub fn entered(&mut self, key: u64, id: Option<u64>, now: u64)
+        always io { ⊤ }
+    {
         self.desk.entered(key, id, now / 1_000);
         self.writes_all(now / 1_000);
     }
@@ -346,8 +359,9 @@ impl Door {
     /// The engine's news. The tokens go out at once, unless `pace` keeps them.
     #[partial]
     #[never_panics]
-    #[unconfined]
-    pub fn tells(&mut self, news: &[News], now: u64) {
+    pub fn tells(&mut self, news: &[News], now: u64)
+        always io { ⊤ }
+    {
         self.desk.news(news, now / 1_000);
         self.writes_all(now / 1_000);
     }
@@ -367,8 +381,9 @@ impl Door {
     /// The text of `/metrics`, with its head (`http::answer`).
     #[partial]
     #[never_panics]
-    #[unconfined]
-    pub fn page(&mut self, key: u64, answer: Vec<u8>, now: u64) {
+    pub fn page(&mut self, key: u64, answer: Vec<u8>, now: u64)
+        always io { ⊤ }
+    {
         self.desk.say(key, answer, now / 1_000);
         self.writes_all(now / 1_000);
     }
@@ -376,8 +391,9 @@ impl Door {
     /// No more clients come. Those whose request isn't there yet are sent away, and the others get their answers.
     #[partial]
     #[never_panics]
-    #[unconfined]
-    pub fn closes(&mut self) {
+    pub fn closes(&mut self)
+        always io { ⊤ }
+    {
         if let Some(listener) = self.listener {
             close(listener);
             self.listener = None;

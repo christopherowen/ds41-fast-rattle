@@ -1,0 +1,90 @@
+//! How four tokens become 24 rows of a table: `include/ds41_engram_hash_exact.hpp`.
+
+ghost { from Rattle.engram.specs.Hash use Below, are_fine, are_names, names_of, rows };
+ghost { from native.List use length };
+
+use std::vec::Vec;
+
+/// The rows that a layer looks up for a token.
+pub const HEADS: usize = 24;
+
+/// A layer's constants. Each head has rows of its own: `sizes` many, from `starts` on.
+#[derive(Clone, Copy)]
+pub struct Keys {
+    pub factors: [u64; 4],
+    pub sizes: [u32; 24],
+    pub starts: [u32; 24],
+}
+
+/// Whether the heads share `rows` rows among themselves, one after the other and with nothing between.
+#[total]
+pub fn are_fine(keys: &Keys, rows: u64) -> bool
+    ensures { result ≡ are_fine keys.now rows }
+{
+    let mut from: u64 = 0;
+    let mut head: usize = 0;
+    while head < 24 {
+        if keys.sizes[head] == 0 || keys.starts[head] as u64 != from {
+            return false;
+        }
+        from += keys.sizes[head] as u64;
+        head += 1;
+    }
+    from == rows
+}
+
+/// Whether tokens that are the same to the Engram have the same name, names are given in turn, and there are `count`:
+/// the last checks of `ExactHash::validate`.
+#[total]
+pub fn are_names(names: &[u32], count: u32) -> bool
+    ensures { result ≡ are_names names.now 0 count }
+{
+    let mut next: u64 = 0;
+    for name in names {
+        if *name as u64 > next {
+            return false;
+        }
+        if *name as u64 == next {
+            next += 1;
+        }
+    }
+    next == count as u64
+}
+
+/// `row_ids`: the rows for a token and the three before it, the nearest first. `None` if one isn't a token.
+#[total]
+pub fn rows(keys: &Keys, names: &[u32], four: &[u32; 4]) -> Option<Vec<u64>>
+    requires fine { (count : _) × (are_fine keys.now count ≡ true) }
+    ensures { result ≡ rows keys.now names.now four.now }
+    ensures below { (found : _) → result ≡ Some found → Below keys.now found }
+{
+    let name = names_of(names, four)?;
+    let mut found = Vec::new();
+    let mut mixed = name[0].wrapping_mul(keys.factors[0]);
+    let mut head: usize = 0;
+    while head < 24 {
+        // The first eight heads go by two tokens, the next ones by three, and the last ones by all four.
+        if head % 8 == 0 {
+            let more = head / 8 + 1;
+            mixed = mixed ^ name[more].wrapping_mul(keys.factors[more]);
+        }
+        found.push(mixed % keys.sizes[head] as u64 + keys.starts[head] as u64);
+        head += 1;
+    }
+    Some(found)
+}
+
+#[total]
+fn names_of(names: &[u32], four: &[u32; 4]) -> Option<Vec<u64>>
+    ensures { result ≡ names_of names.now four.now }
+    ensures all { (found : _) → result ≡ Some found → length found ≡ 4 }
+{
+    let mut found = Vec::new();
+    for token in four {
+        if *token as usize >= names.len() {
+            return None;
+        }
+        found.push(names[*token as usize] as u64);
+    }
+    Some(found)
+}

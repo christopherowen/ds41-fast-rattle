@@ -15,6 +15,7 @@ Every mover has to get the orders that rank 0 was given, in their order and noth
 back. Rank 0 has to name what happened. If no order can come any more, every engine has to end by itself, soon, and to say
 that it didn't end well. After `Stop` all have to end well."""
 
+import fcntl
 import os
 import random
 import select
@@ -29,6 +30,7 @@ CLUSTERS, SEED, LEAD, ENGINE = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], 
 LOAD, MAP, UNMAP, WARM, KEEP, FORGET, RESET, STOP = 1, 2, 3, 4, 10, 12, 13, 17
 DONE, FULL, FAILED = [1, 0], [2, 0], [5, 2, 3, 0x796877]
 SOON = 15
+stopped = False
 
 
 class Closed(Exception):
@@ -39,13 +41,21 @@ def pack(words):
     return struct.pack(f'<{len(words)}I', *words)
 
 
+def high_pipe():
+    ends = os.pipe()
+    high = [fcntl.fcntl(end, fcntl.F_DUPFD_CLOEXEC, 10) for end in ends]
+    for end in ends: os.close(end)
+    return high
+
+
 class Mover(threading.Thread):
     """Answers each order. `plan` says what it does at the order with that number instead."""
 
     def __init__(self, rank, plan, dice):
         super().__init__(daemon=True)
         self.rank, self.plan, self.dice, self.got = rank, plan, dice, []
-        (self.orders, self.engine_orders), (self.engine_answers, self.answers) = os.pipe(), os.pipe()
+        # Not 3 and 4, which the engine's own ones become.
+        (self.orders, self.engine_orders), (self.engine_answers, self.answers) = high_pipe(), high_pipe()
 
     def read(self, count):
         parts = b''
@@ -146,9 +156,9 @@ class Cluster:
             return None
         return self.hear(limit)
 
-    def ends(self, who):
+    def ends(self, who, limit=SOON):
         """How these engines end."""
-        end = time.time() + SOON
+        end = time.time() + limit
         for rank in who:
             try:
                 self.engines[rank].wait(max(0.1, end - time.time()))
@@ -202,13 +212,19 @@ def one(seed, port):
     if what in ('misfit', 'liar', 'mute'): plans[victim] = {what: True}
     if what in ('fail', 'end', 'garbage', 'silent', 'slow'): plans[victim] = {when: what}
     fulls = {}
-    cluster = Cluster(dice, plans, port, (what, victim) if what in ('build', 'missing') else None)
+    global last
+    cluster = last = Cluster(dice, plans, port, (what, victim) if what in ('build', 'missing') else None)
     others = [rank for rank in range(4) if cluster.engines[rank]]
     try:
         first = cluster.hear(40)
         if what in ('build', 'missing'):
             assert first == [0], f'{what}: rank 0 says {first}'
-            assert all(status not in (0, None) for status in cluster.ends(others)), 'an engine ends well'
+            # Without one of them, the others go on looking until 120 seconds are over. Once is enough to see that they stop then.
+            global stopped
+            waits = what == 'missing' and not stopped
+            codes = cluster.ends([0] if what == 'missing' and stopped else others, 125 if waits else SOON)
+            stopped = stopped or waits
+            assert all(code == 1 for code in codes), f'the engines end with {codes}'
             assert all(mover.got == [] for mover in cluster.movers), 'a mover has got something'
             return what
         assert first == [1], f'rank 0 says {first}'
@@ -317,6 +333,8 @@ for number in range(CLUSTERS):
         said = one(seed, 20_000 + number % 20_000)
     except AssertionError as wrong:
         print(f'cluster {seed}: {wrong}')
+        print(*(f'rank {rank} ends with {engine.returncode}: {engine.stderr.read().decode()}' for rank, engine in enumerate(last.engines) if engine), sep='\n')
+        print(*(f'mover {mover.rank}, with {mover.plan}, got {mover.got}'[:300] for mover in last.movers), sep='\n')
         sys.exit(1)
     counts[said] = counts.get(said, 0) + 1
 for said, count in sorted(counts.items()): print(f'{count:6} {said}')

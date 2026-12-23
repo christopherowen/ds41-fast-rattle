@@ -25,19 +25,25 @@ MOVER = '''#!/usr/bin/env python3
 import os, signal, sys, time
 way = open(os.path.expanduser('~/way')).read().strip() if os.path.exists(os.path.expanduser('~/way')) else ''
 print('mover: libraries at', os.environ.get('LD_LIBRARY_PATH'), file=sys.stderr, flush=True)
+print('mover: given', *sys.argv[1:], os.environ.get('SPARKNET_ROCE_PROXY_CPU'), os.environ.get('SPARKNET_ROCE_QP_TIMEOUT'), file=sys.stderr, flush=True)
 if way == 'broken': sys.exit(7)
 for line in sys.stdin:
     if way == 'silent' and 'wait' in line: os.kill(os.getpid(), signal.SIGKILL)
     print('heard', line, end='', flush=True)
 if way == 'slow': time.sleep(600)
 '''
-# Asks its mover something. Rank 0 serves HTTP then. It ends with 0 after SIGTERM, and with 1 if the mover is gone.
+# Asks its mover something. Rank 0 serves HTTP then. It ends with 0 when its standard input does, and with 1 if the mover
+# is gone.
 ENGINE = '''#!/usr/bin/env python3
 import http.server, os, signal, sys, threading, time
 names = dict(zip(sys.argv[1::2], sys.argv[2::2]))
 print('engine:', ' '.join(sys.argv[1:]), file=sys.stderr, flush=True)
 orders, answers = os.fdopen(3, 'w'), os.fdopen(4)
-signal.signal(signal.SIGTERM, lambda *_: (print('engine: told to stop', file=sys.stderr, flush=True), os._exit(0)))
+def stops():
+    sys.stdin.read()
+    print('engine: told to stop', file=sys.stderr, flush=True)
+    os._exit(0)
+threading.Thread(target=stops, daemon=True).start()
 print('hello', file=orders, flush=True)
 said = answers.readline()
 print('engine: the mover said', said.strip(), file=sys.stderr, flush=True)
@@ -163,17 +169,20 @@ class Launch(unittest.TestCase):
             log = self.log(rank)
             self.says(rank, 'the mover said heard hello')
             self.assertIn('mover: libraries at /usr/local/cuda/lib64', log)
+            packs = self.home(rank) / 'models/ds41-pack-tp4'
+            self.assertIn(f'mover: given {packs}/engram_hash_meta_1214.bin {packs} fast 10\n', log)
             words = re.search(r'engine: (--rank .*)', log)[1].split()
             names = dict(zip(words[::2], words[1::2]))
             self.assertEqual(names.pop('--rank'), str(rank))
             self.assertEqual(names.pop('--pack'), str(self.home(rank) / f'models/ds41-pack-tp4/rank{rank}.ds41'))
             self.assertEqual(names.pop('--tokenizer'), str(self.home(rank) / 'models/ds41-pack-tp4/tokenizer.json'))
+            self.assertEqual(names.pop('--map'), 'none')
             seen.append(names)
         self.assertTrue(all(names == seen[0] for names in seen))
         for name in ('--job', '--build', '--weights', '--table'):
             self.assertTrue(0 < int(seen[0][name]) < 2 ** 64)
         known = set(re.findall(r'\*b"(--[a-z-]+)"', (LAUNCH.parent / 'settings/src/lib.rt').read_text()))
-        self.assertEqual(set(seen[0]) | {'--rank', '--pack', '--tokenizer'}, known)
+        self.assertEqual(set(seen[0]) | {'--rank', '--pack', '--tokenizer', '--map'}, known)
         self.assertEqual((seen[0]['--slots'], seen[0]['--leader'], seen[0]['--gid']), ('32', '10.0.0.1:29610', '3'))
         status, said = self.call('start.sh')
         self.assertEqual(status, 1)
@@ -189,6 +198,32 @@ class Launch(unittest.TestCase):
             self.assertIn('the mover ended with 0, the engine with 0', self.log(rank))
         status, said = self.call('stop.sh')
         self.assertEqual((status, said.count('nothing runs')), (0, 4), said)
+
+    def test_cables(self):
+        for rank in range(4):
+            (self.home(rank) / 'ring.json').write_text('which card leads where')
+            (self.home(rank) / 'ds41-run' / 'libsparknet_roce.so').write_text('a library')
+        ring = {'DS41_SPARKNET_MAP': '~/ring.json', 'DS41_SPARKNET_PROXY_CPU': '7'}
+        said = self.start(**ring)
+        self.assertIn('by cables in a ring', said)
+        for rank in range(4):
+            self.says(rank, 'the mover said')
+            home = self.home(rank)
+            self.assertIn(f'mover: libraries at /usr/local/cuda/lib64:{home}/ds41-run', self.log(rank))
+            self.assertRegex(self.log(rank), 'mover: given .* 7 10\n')
+            self.assertIn(f'--map {home}/ring.json ', self.log(rank))
+        self.assertEqual(self.call('stop.sh')[0], 0)
+        (self.home(2) / 'ring.json').write_text('something else')
+        status, said = self.call('start.sh', **ring)
+        self.assertEqual(status, 1)
+        self.assertRegex(said, "rank 2 .* isn't the same as elsewhere")
+        (self.home(2) / 'ring.json').unlink()
+        (self.home(1) / 'ds41-run' / 'libsparknet_roce.so').unlink()
+        status, said = self.call('start.sh', **ring)
+        self.assertEqual(status, 1)
+        self.assertRegex(said, 'rank 2 .*ring.json is missing or empty')
+        self.assertRegex(said, 'rank 1 .*has no libsparknet_roce.so')
+        self.nothing_runs()
 
     def test_either_ends_with_the_other(self):
         self.start()
@@ -266,6 +301,8 @@ class Launch(unittest.TestCase):
             'DS41_VERBS=one:3,other:2': 'the same index',
             'DS41_PEERS=10.0.0.1:1,10.0.0.2:1': 'has to have 4 addresses',
             'DS41_MIN_FREE_MIB=100': 'from 3072',
+            'DS41_SPARKNET_MAP=ring.json': 'has to be a whole path',
+            'DS41_SPARKNET_QP_TIMEOUT=32': 'from 1 to 31',
         }.items():
             with self.subTest(text):
                 conf.write_text(f'# A comment\n\n{text}\n')

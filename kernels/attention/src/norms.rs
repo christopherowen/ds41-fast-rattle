@@ -232,7 +232,7 @@ pub mod norm_in_place {
     pub fn norm_in_place(
         mut x: DisjointSlice<u16>, wide: &[f32], narrow: &[u16], rows: u32, width: u32, epsilon: f32,
         faults: &[SystemAtomicU32], slots: &[u32], slot: u32, pairs: &[i32], number: u32, first: &[SystemAtomicU32],
-        positions: &[i32], mark: &[u32],
+        positions: &[i32], mark: &[SystemAtomicU32],
     ) {
         static mut SUMS: SharedArray<f64, 256> = SharedArray::UNINIT;
         let _ = launch;
@@ -268,7 +268,7 @@ pub mod norm_in_place {
                     first[slot].fetch_min(position, Relaxed);
                     fence::threadfence_system();
                 }
-                faults[slot].store(if mark.len() > 0 { mark[0] } else { number }, Relaxed);
+                faults[slot].store(if mark.len() > 0 { mark[0].load(Relaxed) } else { number }, Relaxed);
             }
         }
         let by = inverse_rms(sum, width, epsilon);

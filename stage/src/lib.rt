@@ -338,6 +338,7 @@ impl Stage {
         Some(this)
     }
 
+    /// The mover would also reset a slot that has branches, or is one. `Join` would find other rows than it needs.
     #[total]
     fn reset(self, slots: &[u32]) -> Option<Stage>
         ensures { result ≡ each reset slots.now (Some self) }
@@ -352,6 +353,8 @@ impl Stage {
         Some(this)
     }
 
+    /// The mover would also do this for a slot whose drafts are open or that is a branch, if it has no rows below them.
+    /// The `Cut` or `Join` that still has to come would find something else.
     #[total]
     fn replay(self, slot: u32, from: u32, kept: u32) -> Option<Stage>
         ensures { result ≡ replay slot from kept self }
@@ -477,6 +480,7 @@ impl Stage {
         Some(this)
     }
 
+    /// Open drafts and branches have to end first here, as for `replay`.
     #[total]
     fn restore(self, slot: u32, length: u32, number: u32) -> Option<Stage>
         ensures { result ≡ restore slot length number self }
@@ -529,8 +533,8 @@ impl Stage {
 
     // ## Tokens
 
-    /// The mover only looks at the drafts' own numbers. It would guess from whatever state is there: also after open
-    /// drafts, or from the state of another row.
+    /// The mover looks whether a slot ends where its drafts begin. It doesn't look whether older drafts are still open,
+    /// or whether the state of the last row is there, and would guess from whatever it finds.
     #[total]
     fn may_draft(&self, slots: &[Drafting]) -> bool
         ensures { result ≡ may_draft self.now slots.now }

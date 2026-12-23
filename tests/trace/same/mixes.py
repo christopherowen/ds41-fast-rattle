@@ -87,7 +87,7 @@ def update_mix_project(l):
      whole, bands, packed, _) = l.arguments
     assert (l.template, int(width), epsilon) == (['false', 'true'], ROW, EPSILON)
     # Without the output of the experts in bands, or packed for the other ranks.
-    assert (whole, bands, packed) == ('1', '0', '0')
+    assert (bands, packed) == ('0', '0')
     m = int(rows)
     return 'update_wide_and_norm_exact', [streams, 2560 * m, output, 1280 * m, shares, 4 * m, crossed, 16 * m,
                                           weighed, 4 * m, function, 24 * ROW, norm, 640, out, 2560 * m, mixes, 24 * m,

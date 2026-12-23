@@ -10,7 +10,7 @@ from Rattle.begin.types use Past
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.orders.types use Asked
 from Rattle.resume.types use Engine as Rules
-from Rattle.drive.specs use Asks, cached_by
+from Rattle.drive.specs use Asks, cached_by, origin_by
 from Rattle.drive.types use books-Books as Books, books-Settings as Settings
 from Rattle.serve.specs use held_by, job_of, text_of
 from Rattle.serve.types use Engine, Part
@@ -33,7 +33,7 @@ books-impl-Books-restart-ways-ways-requires-clause-fits it =
 pub books-impl-Books-admit-begins-begun-requires-clause-there : goal.books-impl-Books-admit-begins-begun-requires-clause-there-goal
 books-impl-Books-admit-begins-begun-requires-clause-there it =
     let got = it.in-Some-submit_text.field-0 in
-    (_, ap (job_of got.slot) it.engine-4.ensures.value ∙ it.submit_text-got.ensures.there got it.in-Some-submit_text.is)
+    (_, ap (job_of got.slot) it.engine-5.ensures.value ∙ it.submit_text-got.ensures.there got it.in-Some-submit_text.is)
 
 -- At the end of the loop there is nothing left to ask for.
 pub flying-asked_for-returns-clause-own : goal.flying-asked_for-returns-clause-own-goal
@@ -74,6 +74,7 @@ books-impl-Books-land-invariant_of-self it =
         ∙ slots-length old.pasts.rules it.engine-2.result.now it.as_slice-4.result.now it.as_slice-5.result.now old.pasts.slots ∙ slots;
       limited = it.ranges.self-invariant.limited;
       bounded = it.ranges.self-invariant.bounded;
+      some = it.ranges.self-invariant.some;
     }
 
 -- The same after the parked slots that are too many were emptied.
@@ -89,11 +90,13 @@ books-impl-Books-land-invariant_of-self-2 it =
     let old = it.args.self.old in
     let slots = it.ranges.self-invariant.sizes in
     let Bounded : Books → Type 0 = λ books. (books.settings.slots ≤ 64) × (books.settings.pages < 2 ^ 31) in
+    let Some_pages : Books → Type 0 = λ books. 0 < books.settings.slab in
     elim it.if-len-gt0-2.branch [
       | inl way ↦ record {
           sizes = subst sizes_of (sym way.self-is) way.ranges-returned-self-2.self-invariant.sizes;
           limited = subst limits_of (sym way.self-is) way.ranges-returned-self-2.self-invariant.limited;
           bounded = subst Bounded (sym way.self-is) way.ranges-returned-self-2.self-invariant.bounded;
+          some = subst Some_pages (sym way.self-is) way.ranges-returned-self-2.self-invariant.some;
         }
       | inr way ↦
           let same = it.blame.ensures.same in
@@ -108,6 +111,8 @@ books-impl-Books-land-invariant_of-self-2 it =
             bounded = subst Bounded (sym way.self-is)
               (subst (λ (settings : Settings). (settings.slots ≤ 64) × (settings.pages < 2 ^ 31)) (sym same)
                 it.ranges.self-invariant.bounded);
+            some = subst Some_pages (sym way.self-is)
+              (subst (λ (settings : Settings). 0 < settings.slab) (sym same) it.ranges.self-invariant.some);
           }
     ]
 
@@ -119,3 +124,7 @@ none-there (_ ∷ all) (suc at) few = none-there all at (omega only few)
 pub books-cached-returns-then-choice-len : goal.books-cached-returns-then-choice-len-goal
 books-cached-returns-then-choice-len it =
     ap cached_by (sym (none-there it.args.ways.now it.args.choice (omega only (it.len.ensures.value, it.if-choice-len.is))))
+
+pub books-origin-returns-then-choice-len : goal.books-origin-returns-then-choice-len-goal
+books-origin-returns-then-choice-len it =
+    ap origin_by (sym (none-there it.args.ways.now it.args.choice (omega only (it.len.ensures.value, it.if-choice-len.is))))

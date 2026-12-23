@@ -67,9 +67,10 @@
         5 => Did::Failed,
         _ => Did::Failed,
 ----
+            Phase::New => self.first(order),
             Phase::Idle => self.go_on(order, words, available),
 =>
-            Phase::Idle | Phase::New => self.go_on(order, words, available),
+            Phase::New | Phase::Idle => self.go_on(order, words, available),
 ----
             if suits(&order, answer) {
 
@@ -190,3 +191,25 @@
             return false;
         }
         self.replies[rank as usize - 1].is_none()
+----
+        let Order::Stop = &round.order else {
+            return false;
+        };
+=>
+        let Order::Stop = &round.order else {
+            return true;
+        };
+----
+        if rank == 0 {
+            return round.own.is_some();
+        }
+        if self.replies.len() <= rank - 1 {
+=>
+        if rank == 0 {
+            return true;
+        }
+        if self.replies.len() <= rank - 1 {
+----
+        self.replies[rank - 1].is_some()
+=>
+        self.replies[rank - 1].is_none()

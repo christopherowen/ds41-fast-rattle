@@ -1,0 +1,51 @@
+//! Rows that are asked for more than once are looked up once: `include/ds41_engram_dedup.hpp`.
+
+ghost { from Rattle.engram.specs.Once use Differ, Finds, once, place, which };
+ghost { from native.List use length };
+
+use std::vec::Vec;
+
+/// The rows of a list, each one once, and where each of the list is among them.
+#[derive(Drop)]
+pub struct Once {
+    /// In the order in which they first come.
+    pub rows: Vec<u64>,
+    /// For each one of the list, its place in `rows`.
+    pub which: Vec<usize>,
+}
+
+/// Each asker finds its own row at its place, and no row is there twice.
+#[total]
+pub fn once(asked: &[u64]) -> Once
+    ensures rows { result.rows ≡ once asked.now }
+    ensures which { result.which ≡ which (once asked.now) asked.now }
+    ensures finds { Finds asked.now result.rows result.which }
+    ensures differ { Differ result.rows }
+{
+    let mut rows = Vec::new();
+    let mut which = Vec::new();
+    for row in asked {
+        let at = place(&rows, *row);
+        if at == rows.len() {
+            rows.push(*row);
+        }
+        which.push(at);
+    }
+    Once { rows, which }
+}
+
+/// The first place of a row. The length if it isn't there.
+#[total]
+pub fn place(rows: &[u64], row: u64) -> usize
+    ensures { result ≡ place rows.now row }
+    ensures inside { result ≤ length rows.now }
+{
+    let mut at: usize = 0;
+    while at < rows.len() {
+        if rows[at] == row {
+            return at;
+        }
+        at += 1;
+    }
+    at
+}

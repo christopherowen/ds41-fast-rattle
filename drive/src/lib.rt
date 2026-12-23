@@ -2,8 +2,9 @@
 //!
 //! `docs/engine.md` has the plan. Nothing here makes a system call. There is one order at a time: `next` gives one, and
 //! `heard` takes its answer. Between a turn's last pass and the next one, requests come in and go. What each part
-//! decides is in the packages below: `begin` says what a prompt starts from, `step` what runs, `forwards` in which passes,
-//! and `lead` writes the message. `stage` follows what the mover has, and no order goes out that it wouldn't take.
+//! decides is in the packages below: `begin` says what a prompt starts from, `slabs` which pages need memory, `step` what
+//! runs, `forwards` in which passes, and `lead` writes the message. `stage` follows what the mover has, and no order goes
+//! out that it wouldn't take.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -11,10 +12,12 @@
 ghost { from Rattle.drive.specs use slots_of };
 
 pub mod books;
+pub mod counts;
 pub mod flying;
 pub mod request;
 
-use crate::books::{Books, Settings};
+use crate::books::{load_of, number, Books, Now, Settings};
+use crate::counts::Counts;
 use crate::flying::shapes_of;
 use forwards::flight::Flight;
 use forwards::{PROMPT, PROMPT_END};
@@ -63,6 +66,8 @@ pub enum Sent {
     Nothing,
     /// The answer has nothing in it.
     Plain,
+    /// The answer may also be that there is no memory.
+    Map,
     Run,
     /// The first token of the first request that waits.
     First,
@@ -78,14 +83,28 @@ pub struct Drive {
 }
 
 impl Drive {
-    /// The mover is loaded, and all pages have memory.
+    /// The movers are loaded, and take passes of `most` rows. No page has memory yet. After the first orders the engine
+    /// is ready for requests.
     #[total]
-    pub fn new(settings: Settings, rules: Rules, stage: Stage) -> Drive
+    pub fn new(settings: Settings, rules: Rules, most: u32) -> Drive
+        requires some { 0 < settings.slab }
         requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
         requires chunk { (0 < rules.chunk) × (rules.chunk < 2 ^ 31) }
     {
-        let stepper = Stepper::new(settings.slots, settings.pages, settings.cuts);
-        Drive { books: Books::new(settings, rules), doing: Doing::Rests(stepper), stage, sent: Sent::Nothing }
+        let (slab, stepper) = (settings.slab, Stepper::bare(settings.slots, settings.pages, settings.slab, settings.cuts));
+        let backing = stepper.engine().memory().backing();
+        let mut books = Books::new(settings, rules);
+        books.open(&stepper);
+        let stage = Stage::new(most, books.pages, slab, number(backing.mapped.len()));
+        Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing }
+    }
+
+    /// How many pages there are, with memory or without.
+    #[total]
+    pub fn pages(&self) -> u32
+        ensures { result ≡ self.now.books.pages }
+    {
+        self.books.pages
     }
 
     /// A new request, and its number. Nothing if it could never run.
@@ -100,6 +119,31 @@ impl Drive {
         self.books.unwanted.push(id);
     }
 
+    /// What the engine has counted since it began.
+    #[total]
+    pub fn counts(&self) -> Counts
+        ensures { result ≡ self.now.books.counts }
+    {
+        self.books.counts
+    }
+
+    /// How many requests have no slot yet.
+    #[total]
+    pub fn waiting(&self) -> usize {
+        self.books.waiting()
+    }
+
+    /// The slots that have a request, and how many tokens these slots have.
+    #[total]
+    pub fn load(&self) -> (u32, u32) {
+        let engine = match &self.doing {
+            Doing::Rests(stepper) => stepper.engine(),
+            Doing::Layers(stepper, _) => stepper.engine(),
+            Doing::Turn(run, _, _) => run.engine(),
+        };
+        load_of(engine)
+    }
+
     /// What the requests got since the last time.
     #[total]
     pub fn news(&mut self) -> Vec<News> {
@@ -108,25 +152,24 @@ impl Drive {
         news
     }
 
-    /// What the mover gets next. The last order has its answer.
+    /// What the mover gets next. The last order has its answer. `free` is the least memory that any rank has, in MiB, and
+    /// 0 if nobody knows. If the engine rests, it should be asked again within a second, to give memory back.
     #[total]
-    pub fn next(self, times: &Times) -> Next {
+    pub fn next(self, times: &Times, free: u64) -> Next {
         let Drive { mut books, doing, stage, sent } = self;
         if let Sent::Nothing = sent {
         } else {
             return Next::Fault(Fault::Answer);
         }
+        books.now = Now { time: times.now, free };
         let stepper = match doing {
             Doing::Turn(run, flight, us) => return fly(books, run, flight, us, stage),
             Doing::Layers(_, _) => return Next::Fault(Fault::Answer),
             Doing::Rests(stepper) => stepper,
         };
+        let mut stepper = stepper;
         if books.orders.len() == 0 {
-            let mut stepper = stepper;
-            if !books.prepare(&mut stepper) {
-                return Next::Fault(Fault::Stall);
-            }
-            return begin(books, stepper, stage, times);
+            books.prepare(&mut stepper);
         }
         begin(books, stepper, stage, times)
     }
@@ -137,6 +180,21 @@ impl Drive {
         let Drive { mut books, doing, stage, sent } = self;
         match (sent, answer) {
             (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, stage, sent: Sent::Nothing }),
+            (Sent::Map, Answer::Done) => match doing {
+                Doing::Rests(stepper) => {
+                    let mut stepper = stepper;
+                    books.mapped(&mut stepper, us);
+                    Ok(Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing })
+                }
+                _ => Err(Fault::Answer),
+            },
+            (Sent::Map, Answer::Full) => {
+                let order = Order::Unmap { slabs: books.refused() };
+                match stage.give(&order) {
+                    Some(stage) => Ok(Drive { books, doing, stage, sent: Sent::Nothing }),
+                    None => Err(Fault::Order),
+                }
+            }
             (Sent::First, Answer::Tokens { tokens }) => {
                 if tokens.len() != 1 {
                     return Err(Fault::Answer);
@@ -152,6 +210,7 @@ impl Drive {
                     }
                     let mut stepper = stepper;
                     stepper.took(&piece, us);
+                    books.counts.step();
                     Ok(Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing })
                 }
                 Doing::Turn(run, flight, before) => {
@@ -207,6 +266,7 @@ fn say(books: Books, doing: Doing, stage: Stage, order: Order) -> Next
 {
     let sent = match &order {
         Order::Choose { .. } => Sent::First,
+        Order::Map { .. } => Sent::Map,
         _ => Sent::Plain,
     };
     match stage.give(&order) {

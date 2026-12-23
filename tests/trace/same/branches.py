@@ -66,9 +66,9 @@ def copy_entry(l):
 
 STATE = r'd_(carry_(ckv|cscore|pos)|snap_carry_(ckv|cscore|pos)|slot_snap_base|spec_even_pos|slot_swa_src)\b'
 same.covers('prefill_.*|resume|image', rf'^fill-async {STATE}')
-same.covers('prefill_(2000|5000|24x64)|decode_.*|verify_.*|fork.*|resume|image', '^(copy|copy-async) h2d d_page_tables')
-same.covers('prefill_(2000|5000|9000|16384|40000)', '^finish stream$')
-same.covers(r'decode_(\d+_rows|greedy|logits|1_again|4_again)', '^(record|finish) ev_fwd_out|^finish stream$')
+same.covers('prefill_(2000|3000|5000|24x64)|decode_.*|verify_.*|fork.*|resume|image', '^(copy|copy-async) h2d d_page_tables')
+same.covers('prefill_(2000|3000|5000|9000|13001|16384|40000)', '^finish stream$')
+same.covers(r'decode_(\d+_(rows|slots)|greedy|logits|1_again|4_again)', '^(record|finish) ev_fwd_out|^finish stream$')
 same.covers('verify_.*', '^(record|finish) ev_fwd_out')
 same.covers('verify_.*|fork.*', rf'^(copy-async|fill-async) (h2d |d2d )?(d_slot_(taps|last_hidden)|{STATE})|'
             r'^launch rt_(fork_|kv_(win_ring_(snapshot|restore)|spec_snapshot|restore_carry))|'
@@ -89,10 +89,6 @@ same.anywhere('^copy-async d2d d_(comp_kv_fp4_pool|idx_k_packed_pool)', "the pag
 same.anywhere(r'^launch snapshot_win_ring |^copy-async d2d d_snap_carry|^copy-async h2d d_slot_snap_base\+36 |'
               r'^fill-async d_spec_even_pos\+864 ', "a slot has its branches before the pass that keeps what its "
               "drafts write over, and neither writes what the other reads", 'fork.*')
-for phase, row in ('fork', 6), ('fork_deep', 7), ('fork_whole', 8), ('fork_second', 7):
-    for buffer, size in ('taps', 30720), ('last_hidden', 10240):
-        same.only('rust', rf'^copy-async d2d d_slot_{buffer}\+{9 * size} <- d_batch_{buffer}\+{row * size} {size} ',
-                  "the engine of ds41-fast does this itself after `finish_fork_slots`", phase)
 
 # A slot that runs a part again: slot 8 from 3,840 to 4,096, whose first entries are those of slot 9.
 for source in range(4):
@@ -107,13 +103,16 @@ for source in range(4):
     same.only('cpp', rf'^copy h2d d_page_tables\+{start} <- host {4 * end} ', why, 'resume')
     same.only('cpp', rf'^copy-async h2d d_page_tables\+{start + 4 * end} <- h_page_tables\+\d+ 4 ', why, 'resume')
     same.only('rust', rf'^copy-async h2d d_page_tables\+{start} <- h_page_tables\+\d+ {4 * end + 4} ', why, 'resume')
-same.only('cpp', '^finish stream$', "a slot that starts over or gets pages waits for copies to the tables", 'resume')
+same.only('cpp', r'^(allocate device device\d+|copy h2d device\d+ <- host) 128\b', "a list on the GPU has the pages that "
+          "another slot reads, and as many -1", 'resume')
+same.only('cpp', '^finish stream$', "a slot that starts over or gets pages waits for copies to the tables",
+          'resume|fork_(whole|second|nothing)')
 same.only('rust', '^finish stream$', "a pass ends with it, and the rest of these isn't here",
           'resume|image|prefill_24x64')
 same.only('cpp', r'^copy-async h2d d_page_tables\+1835008 <- h_page_tables\+1835008 40 ', "slot 7 starts over, gets the "
           "pages that it had there, and the GPU still has these in its table", 'image')
 same.only('rust', '^copy-async h2d d_page_tables', "ds41-fast sends these in two halves",
-          'prefill_(9000|16384|40000|sliced)')
+          'prefill_(9000|13001|16384|40000|sliced)')
 # The branches after the first ones: slots 40 and 41 start over, and get nearly the pages that they had.
 branch = f'({"|".join(str(4 * (slot * 4 + source) * 16384) for slot in (40, 41) for source in range(4))})'
 same.only('cpp', rf'^copy-async h2d d_page_tables\+{branch} <- h_page_tables\+\1 (284|568) ',

@@ -9,6 +9,7 @@ use crate::device::{Device, Stream};
 use crate::engram::fours::{self, BEFORE, Four};
 use crate::error::{During, Error, Result};
 use crate::faults::Faults;
+use crate::layers::attention::Certified;
 use crate::memory::{Buffer, Pinned};
 use crate::model::{DRAFT_LAYERS, HEAD_WIDTH, HIDDEN, LAYERS, PAGE, SOURCES, TAPS, WINDOW};
 use crate::orders::Branch;
@@ -71,6 +72,8 @@ pub struct Slots {
     pub drafter: Vec<Buffer<u16>>,
     /// What kernels said about the slots' entries.
     pub faults: Faults,
+    /// Of which entries attention knows bounds that still hold.
+    pub certified: Certified,
     /// The branches of a slot, while there are any.
     pub branched: Option<Branched>,
     pub(crate) known: Vec<Known>,
@@ -242,6 +245,7 @@ impl Slots {
             tail_taps: device.zeros("d_dspark_seed_taps", WINDOW * TAP)?,
             drafter,
             faults: Faults::new(device)?,
+            certified: Certified::default(),
             branched: None,
             known: vec![Known::default(); SLOTS],
             ran: Vec::new(),
@@ -277,6 +281,7 @@ impl Slots {
             let drafts = !part.drafts.is_empty() && self.branch(part.slot).is_none();
             let (slot, known) = (part.slot as usize, &mut self.known[part.slot as usize]);
             check!(part.from == known.length, "slot {slot} has {} tokens, and goes on at {}", known.length, part.from);
+            self.certified.write(slot, part.from as usize);
             // `save` has to come before this, and `cut` or `join` after each pass with drafts.
             check!(
                 known.unsure == drafts.then_some(rows),

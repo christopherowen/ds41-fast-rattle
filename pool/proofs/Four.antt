@@ -5,7 +5,7 @@ mod Four ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.pool.specs use empties
-from Rattle.pool.specs.Slots use Kept, Listed, Moves, Only, Others
+from Rattle.pool.specs.Slots use Kept, Listed, Moves, Only, Others, zeros
 from Rattle.pool.types use Copied
 from native.List use get_or, get_or-set-ne, get_or-set_same, length, set
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -81,10 +81,6 @@ moves-more {copies} {more} {count} {before} {after} is moves =
       ])
 
 -- ## The empty pool
-
-abbrev pub zeros : ℕ → List ℕ
-zeros zero = []
-zeros (suc n) = 0 ∷ zeros n
 
 pub one-more : (n : ℕ) → zeros n ++ [ 0 ] ≡ zeros (suc n)
 one-more zero = refl

@@ -6,10 +6,12 @@
 ghost {
     from Rattle.pool.specs.Slots use
         AddsClean, Clean, Cut, Extends, ForkFree, Forked, ForkedSlot, HasLess, HasMore, HasRoom, Holds, IsEmpty, Kept, Lone, Only, Reserved,
-        Shared, Truncated, Unshared, beyond, entries_of, fork_takes, lacks, pages
+        Shared, Truncated, Unshared, beyond, entries_of, fork_takes, lacks, pages, zeros
 };
 ghost { from Rattle.pool.specs use count, held, uses };
 ghost { from native.List use drop, get_or, set, take };
+
+mod slabs;
 
 use crate::{Copied, Own, Pool};
 use std::vec::Vec;
@@ -37,6 +39,18 @@ fn entries_of(tokens: u32, source: usize) -> u32
     if source < 3 { tokens / 2 } else { tokens }
 }
 
+#[total]
+pub fn no_entries(tables: usize) -> Vec<u32>
+    ensures { result ≡ zeros tables }
+{
+    let (mut entries, mut left) = (Vec::new(), tables);
+    while left > 0 {
+        entries.push(0);
+        left -= 1;
+    }
+    entries
+}
+
 /// How many free pages `Slots::fork` takes.
 #[total]
 pub fn fork_pages(tokens: u32, room: u32) -> usize
@@ -60,14 +74,9 @@ impl Slots {
         ensures empty { (slot : _) → IsEmpty slot result.pool.tables × Holds 0 slot result.entries }
         ensures size { length result.entries ≡ 4 * slots }
         ensures has_pages { length result.pool.holders ≡ pages }
+        ensures all_there { (result.pool.backing.away ≡ []) × (result.pool.backing.mapped ≡ [ true ]) }
     {
-        let mut entries = Vec::new();
-        let mut left = 4 * slots;
-        while left > 0 {
-            entries.push(0);
-            left -= 1;
-        }
-        Slots { pool: Pool::new(pages, 4 * slots), entries }
+        Slots { pool: Pool::new(pages, 4 * slots), entries: no_entries(4 * slots) }
     }
 
     /// The pages of one of a slot's tables, for the device's copy of it.
@@ -91,7 +100,9 @@ impl Slots {
     #[total]
     pub fn free_pages(&self) -> usize
         ensures counts { result ≡ length self.now.pool.free }
-        ensures others_held { length self.now.pool.holders ≤ result + held self.now.pool.tables }
+        ensures others_held {
+            length self.now.pool.holders ≤ result + length self.now.pool.backing.away + held self.now.pool.tables
+        }
     {
         self.pool.free_pages()
     }
@@ -120,6 +131,7 @@ impl Slots {
         ensures size { length self.new.entries ≡ length self.old.entries }
         ensures loses_none { length self.old.pool.free ≤ length self.new.pool.free }
         ensures no_page_lost { length self.new.pool.holders ≡ length self.old.pool.holders }
+        ensures backing { self.new.pool.backing ≡ self.old.pool.backing }
     {
         let mut source = 0;
         while source < 4 {
@@ -177,6 +189,7 @@ impl Slots {
         ensures others { Only slot [] self.old.pool.tables self.new.pool.tables }
         ensures same { self.new.entries ≡ self.old.entries }
         ensures no_page_lost { length self.new.pool.holders ≡ length self.old.pool.holders }
+        ensures backing { self.new.pool.backing ≡ self.old.pool.backing }
     {
         let mut source = 0;
         while source < 4 {
@@ -222,6 +235,7 @@ impl Slots {
         ensures others { Only slot [] self.old.pool.tables self.new.pool.tables × Only slot 0 self.old.entries self.new.entries }
         ensures size { length self.new.entries ≡ length self.old.entries }
         ensures no_page_lost { length self.new.pool.holders ≡ length self.old.pool.holders }
+        ensures backing { self.new.pool.backing ≡ self.old.pool.backing }
     {
         let mut copies = Vec::new();
         let mut source = 0;
@@ -249,6 +263,7 @@ impl Slots {
         ensures others { Only to [] self.old.pool.tables self.new.pool.tables × Only to 0 self.old.entries self.new.entries }
         ensures size { length self.new.entries ≡ length self.old.entries }
         ensures no_page_lost { length self.new.pool.holders ≡ length self.old.pool.holders }
+        ensures backing { self.new.pool.backing ≡ self.old.pool.backing }
     {
         let mut copies = Vec::new();
         let mut source = 0;
@@ -270,6 +285,7 @@ impl Slots {
         ensures counts { self.new.entries ≡ set self.old.entries table 0 }
         ensures loses_none { length self.old.pool.free ≤ length self.new.pool.free }
         ensures no_page_lost { length self.new.pool.holders ≡ length self.old.pool.holders }
+        ensures backing { self.new.pool.backing ≡ self.old.pool.backing }
     {
         self.pool.shrink(table, 0);
         self.entries[table] = 0;
@@ -291,6 +307,7 @@ impl Slots {
         }
         ensures same { self.new.entries ≡ self.old.entries }
         ensures no_page_lost { length self.new.pool.holders ≡ length self.old.pool.holders }
+        ensures backing { self.new.pool.backing ≡ self.old.pool.backing }
     {
         self.pool.grow(table, pages_for(entries))
     }
@@ -331,6 +348,7 @@ impl Slots {
             Cut result entries table copies.new self.old.pool.tables self.new.pool.tables self.old.entries self.new.entries
         }
         ensures no_page_lost { length self.new.pool.holders ≡ length self.old.pool.holders }
+        ensures backing { self.new.pool.backing ≡ self.old.pool.backing }
     {
         self.pool.shrink(table, pages_for(entries));
         if entries % 64 == 0 {
@@ -371,6 +389,7 @@ impl Slots {
                 × (length self.old.pool.free < max (pages entries) (pages room) - entries / 64)
         }
         ensures no_page_lost { length self.new.pool.holders ≡ length self.old.pool.holders }
+        ensures backing { self.new.pool.backing ≡ self.old.pool.backing }
     {
         let whole = (entries / 64) as usize;
         let (held, wanted) = (pages_for(entries), pages_for(room));

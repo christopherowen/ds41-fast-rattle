@@ -5,16 +5,16 @@
 //! this program says 1 if all ranks are there, or 0.
 //!
 //! 1, a time in milliseconds, the words of an order: it goes to all ranks, which may need that time after rank 0's own
-//! mover. The answer is 9 if these words are no order, 1 if rank 0 has no memory for it, 2 if it can't come now, 3 if a
-//! rank is gone, or what becomes of it: 10 and the words of the mover's answer, 11 if a rank has no memory for it, 12 and
-//! the rank that failed, 13 if one is gone, or 14 and all that are late.
+//! mover. That one has ten times as long, and 20 ms. The answer is 9 if these words are no order, 1 if rank 0 has no
+//! memory for it, 2 if it can't come now, 3 if a rank is gone, or what becomes of it: 10 and the words of the mover's
+//! answer, 11 if a rank has no memory for it, 12 and the rank that failed, 13 if one is gone, or 14 and all that are late.
 //! 2, a time: the movers connect. The answer is 20 and whether messages can be sent, 21 if a rank is gone, or 22 and all
 //! ranks that have troubles.
 
 #![targets("x86_64-linux")]
 #![never_panics]
 
-use cards::Rails;
+use cards::{Net, Rails};
 use links::clock;
 use links::meet::Started;
 use links::wait;
@@ -78,8 +78,13 @@ fn main() -> u8
 fn connect(guide: Guide, settings: &Settings, time: u32) -> (Option<Guide>, Vec<u32>)
     always io { ⊤ }
 {
-    let rails = Rails { first: copy(settings.card.as_slice()), second: copy(settings.other_card.as_slice()), index: settings.index };
-    match guide.connect(&rails, settings.cpu, time as u64 * 1_000_000) {
+    let net = match &settings.map {
+        Some(map) => Net::Cables(copy(map.as_slice())),
+        None => Net::Switch(Rails {
+            first: copy(settings.card.as_slice()), second: copy(settings.other_card.as_slice()), index: settings.index,
+        }),
+    };
+    match guide.connect(&net, settings.cpu, time as u64 * 1_000_000) {
         Ok((guide, messages)) => (Some(guide), two(20, messages as u32)),
         Err(Apart::Trouble(troubles)) => {
             let mut all = one(22);
@@ -98,7 +103,7 @@ fn order(guide: &mut Guide, words: &Vec<u32>, time: u32) -> Vec<u32>
     let Some(order) = order_of(words.as_slice()) else {
         return one(9);
     };
-    match guide.give(order, time as u64 * 1_000_000) {
+    match guide.give(order, 20_000_000 + 10 * time as u64 * 1_000_000, time as u64 * 1_000_000) {
         Gave::Yes => (),
         Gave::Full => return one(1),
         Gave::Wrong => return one(2),

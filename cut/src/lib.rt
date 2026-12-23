@@ -378,14 +378,23 @@ impl Pacer {
         ensures at_most_two { self.old.held ≡ 2 → result ≡ false }
         ensures count { self.new ≡ record self.old { held = cond result (self.old.held + 1) 0 } }
     {
-        let must = self.may_stop(chunk, from, decoders, since)
+        let must = self.would_hold(chunk, from, decoders, slack, paced, since);
+        self.held = if must { self.held + 1 } else { 0 };
+        must
+    }
+
+    /// What `hold` would say.
+    #[total]
+    pub fn would_hold(&self, chunk: &Chunk, from: u32, decoders: u32, slack: u32, paced: bool, since: u32) -> bool
+        requires inside { from ≤ 20 }
+        ensures { result ≡ specs.holds self.now chunk.now from decoders slack paced since }
+    {
+        self.may_stop(chunk, from, decoders, since)
             && if paced {
                 self.held < 2 && self.costs.is_late(chunk, from, next_cut(from + 1, has_tail(chunk)), slack)
             } else {
                 self.held < 1 && slack == 0
-            };
-        self.held = if must { self.held + 1 } else { 0 };
-        must
+            }
     }
 
     /// No long prompt could run in this step, so none has waited.

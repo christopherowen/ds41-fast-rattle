@@ -3,8 +3,9 @@
 #
 #   launch/stop.sh [--config FILE] [--only NAME] [--dry-run]
 #
-# Settings are those of `start.sh`: DS41_HOSTS, DS41_RUN_DIR, DS41_STOP_TIMEOUT and DS41_SSH. A rank gets SIGTERM, and is
-# killed if it still runs after DS41_STOP_TIMEOUT seconds. With --only, ranks of any other start stay as they are.
+# Settings are those of `start.sh`: DS41_HOSTS, DS41_RUN_DIR, DS41_STOP_TIMEOUT and DS41_SSH. Rank 0 gives its clients 5
+# seconds to get the rest of their answers, and then stops all ranks. A rank that still runs after DS41_STOP_TIMEOUT
+# seconds is killed. With --only, ranks of any other start stay as they are.
 
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
