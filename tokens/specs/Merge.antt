@@ -1,0 +1,57 @@
+-- How the tokens of a piece are joined, which is byte-pair encoding.
+--
+-- The rule: of all merges whose two tokens stand side by side somewhere, take the one that comes first in the list. Join
+-- the leftmost such pair. Do this until no merge has a place.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.tokens.types use merge-Merge as Merge
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub fits : Merge → (one next : ℕ) → Bool
+fits merge one next = eqb one merge.left && eqb next merge.right
+
+-- If the pair stands somewhere in a list that begins with `one`.
+abbrev pub occurs_from : Merge → (one : ℕ) → List ℕ → Bool
+occurs_from merge one [] = false
+occurs_from merge one (next ∷ rest) = fits merge one next || occurs_from merge next rest
+
+abbrev pub occurs : Merge → List ℕ → Bool
+occurs merge [] = false
+occurs merge (one ∷ rest) = occurs_from merge one rest
+
+-- With the leftmost such pair joined.
+abbrev pub joined_from : Merge → (one : ℕ) → List ℕ → List ℕ
+joined_from merge one [] = [ one ]
+joined_from merge one (next ∷ rest) =
+    cond (fits merge one next) (merge.result ∷ rest) (one ∷ joined_from merge next rest)
+
+abbrev pub joined : Merge → List ℕ → List ℕ
+joined merge [] = []
+joined merge (one ∷ rest) = joined_from merge one rest
+
+-- The first merge that has a place.
+abbrev pub next_merge : List Merge → List ℕ → Option Merge
+next_merge [] tokens = none
+next_merge (merge ∷ later) tokens = cond (occurs merge tokens) (some merge) (next_merge later tokens)
+
+abbrev pub with_it : Option Merge → List ℕ → (Merge → List ℕ) → List ℕ
+with_it none otherwise go_on = otherwise
+with_it (some merge) otherwise go_on = go_on merge
+
+abbrev pub merge_all : (most : ℕ) → List Merge → List ℕ → List ℕ
+merge_all zero merges tokens = tokens
+merge_all (suc most) merges tokens =
+    with_it (next_merge merges tokens) tokens (λ merge. merge_all most merges (joined merge tokens))
+
+-- Each step leaves one token less, so there are fewer steps than tokens.
+abbrev pub encoded : List Merge → List ℕ → List ℕ
+encoded merges tokens = merge_all (length tokens) merges tokens
+
+-- The place in the list of the first merge that fits, or the list's length.
+abbrev pub rank : List Merge → (one next : ℕ) → ℕ
+rank [] one next = 0
+rank (merge ∷ later) one next = cond (fits merge one next) 0 (1 + rank later one next)

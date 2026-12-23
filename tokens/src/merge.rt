@@ -1,0 +1,95 @@
+//! Joining the tokens of a piece: byte-pair encoding.
+//!
+//! Ports of `encode_chunk_bpe` and `encode_chunk_heap`.
+
+ghost { from Prim.Native.Nat use ◌%◌, ◌*◌ };
+ghost { from Rattle.tokens.specs.Merge use encoded, joined, next_merge, rank };
+ghost { from Rattle.tokens.specs.Table use Tabled, place };
+ghost { from Rattle.tokens.types use merge-Merge as Merge };
+ghost { from native.List use drop, length, take };
+ghost { from std.List use List, [] };
+ghost { from std.Option use none, some };
+
+use std::marker::Model;
+use std::vec::Vec;
+
+/// Two tokens side by side that become one.
+#[derive(Clone, Copy)]
+pub struct Merge {
+    pub left: u32,
+    pub right: u32,
+    pub result: u32,
+}
+
+/// A merge, as the table has it: the pair, and its place in the list.
+#[derive(Clone, Copy)]
+pub(crate) struct Entry {
+    left: u32,
+    right: u32,
+    rank: u32,
+}
+
+/// The merges in their order, with a table to find a pair's. A contract sees only the list.
+#[derive(Drop)]
+pub(crate) struct Merges {
+    list: Vec<Merge>,
+    table: Vec<Vec<Entry>>,
+    ghost tabled: { Tabled list table },
+}
+
+impl Model for Merges {
+    ghost Value = { List Merge };
+    ghost Merges = { λ list table. list };
+}
+
+#[total]
+fn place(left: u32, right: u32, size: usize) -> usize
+    requires { 0 < size }
+    ensures value { result ≡ place left right size }
+    ensures bound { result < size }
+{
+    ((left as u64 * 2654435761 + right as u64) % size as u64) as usize
+}
+
+impl Merges {
+    /// No merges yet. The table is quickest with a `size` near the number of merges.
+    #[total]
+    pub(crate) fn new(size: usize) -> Merges
+        ensures { result ≡ [] }
+    {
+        let mut table = Vec::new();
+        table.push(Vec::new());
+        while table.len() < size {
+            table.push(Vec::new());
+        }
+        Merges { list: Vec::new(), table }
+    }
+
+    #[total]
+    pub(crate) fn add(&mut self, merge: Merge)
+        requires { length self.old + 1 < 4294967295 }
+        ensures { self.new ≡ self.old ++ [ merge ] }
+    {
+        let at = place(merge.left, merge.right, self.table.len());
+        let rank = self.list.len() as u32;
+        self.table[at].push(Entry { left: merge.left, right: merge.right, rank });
+        self.list.push(merge);
+    }
+
+    /// The place in the list of the first merge of this pair, or the list's length.
+    #[total]
+    fn rank(&self, left: u32, right: u32) -> u32
+        ensures { result ≡ rank self.now left right }
+    {
+        let some = &self.table[place(left, right, self.table.len())];
+        let mut index = 0;
+        while index < some.len() {
+            let entry = some[index];
+            if entry.left == left && entry.right == right {
+                return entry.rank;
+            }
+            index += 1;
+        }
+        self.list.len() as u32
+    }
+}

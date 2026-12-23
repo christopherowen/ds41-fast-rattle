@@ -6,4 +6,5 @@
 #![total(derives)]
 
 mod kinds;
+mod merge;
 mod split;

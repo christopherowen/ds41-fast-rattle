@@ -2,3 +2,5 @@
 
 pub mod Kinds
 pub mod Split
+pub mod Merge
+pub mod Table

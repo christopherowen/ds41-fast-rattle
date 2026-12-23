@@ -1,0 +1,120 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Merge {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.tokens.crate.needs {𝓁} as goal
+from Rattle.tokens.specs.Merge use fits, joined, joined_from, next_merge, occurs, occurs_from, rank
+from Rattle.tokens.specs.Table use Tabled, entries, found, place
+from Rattle.tokens.types use merge-Entry as Entry, merge-Merge as Merge
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, at_end, at_front, at_set_other, at_set_same, drop_next, same_or_not
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, length-append, length-set, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+
+-- Looking a pair up among those of its place is as good as in the whole list.
+found-rank : (merges : List Merge) (size start left right : ℕ)
+    → found (entries (place left right size) size start merges) left right (start + length merges)
+      ≡ start + rank merges left right
+found-rank [] size start left right = refl
+found-rank (merge ∷ later) size start left right = grind (found-rank later size (1 + start) left right)
+
+entries-end : (at size start : ℕ) (merges : List Merge) (last : Merge)
+    → entries at size start (merges ++ [ last ])
+      ≡ entries at size start merges ++ entries at size (start + length merges) [ last ]
+entries-end at size start [] last = grind
+entries-end at size start (merge ∷ later) last = grind (entries-end at size (1 + start) later last)
+
+pub merge-impl-Merges-new-loop-table-preserved : goal.merge-impl-Merges-new-loop-table-preserved-goal
+merge-impl-Merges-new-loop-table-preserved it =
+    let (some, all) = it.loop-table.invariant in
+    ( grind only (some, it.push-2.ensures.value, length-append it.loop-table.table [ it.new-2.result ]),
+      λ at one is.
+        elim (same_or_not at (length it.loop-table.table)) [
+          | inl last ↦ grind (at_end it.loop-table.table it.new-2.result)
+          | inr other ↦ all at one (grind (at_front it.loop-table.table [ it.new-2.result ] at,
+              length-append it.loop-table.table [ it.new-2.result ], it.push-2.ensures.value,
+              at_bound it.borrow-push-2.new at is))
+        ])
+
+pub merge-impl-Merges-rank-loop-index-init : goal.merge-impl-Merges-rank-loop-index-init-goal
+merge-impl-Merges-rank-loop-index-init it =
+    let (some, few, all) = it.invariant_of-self.tabled in
+    grind (all it.place.result it.element-value.value,
+      found-rank it.fields_of-self.list it.len.result 0 it.args.left it.args.right)
+
+pub merge-impl-Merges-rank-loop-index-preserved : goal.merge-impl-Merges-rank-loop-index-preserved-goal
+merge-impl-Merges-rank-loop-index-preserved it =
+    let next = drop_next it.deref-entry.result.now it.loop-index.index it.element-value-2.is in
+    elim it.not-then-left-left.branch [
+      | inl way ↦ grind (next, it.deref-entry.ensures.value)
+      | inr way ↦ grind (next, it.deref-entry.ensures.value)
+    ]
+
+pub merge-impl-Merges-rank-returns-then-right-right : goal.merge-impl-Merges-rank-returns-then-right-right-goal
+merge-impl-Merges-rank-returns-then-right-right it =
+    grind (drop_next it.deref-entry.result.now it.loop-index.index it.element-value-2.is, it.deref-entry.ensures.value)
+
+pub merge-impl-Merges-add-invariant_of-self : goal.merge-impl-Merges-add-invariant_of-self-goal
+merge-impl-Merges-add-invariant_of-self it =
+    let (some, few, all) = it.invariant_of-self.tabled in
+    let old : List (List Entry) = it.fields_of-self.table in
+    let new : it.borrow-deref_mut.new ≡ set old it.place-at.result it.borrow-push.new =
+        grind only (it.deref_mut.ensures.before, it.deref_mut.ensures.after, it.end-value) in
+    let len : length it.borrow-deref_mut.new ≡ length old = grind (new, length-set old it.place-at.result it.borrow-push.new) in
+    record { tabled = ( grind only (len, some),
+      grind (it.requires, it.fields_of-self.is, it.push-2.ensures.value,
+        length-append it.fields_of-self.list [ it.args.merge ]),
+      λ at one is.
+        elim (same_or_not at it.place-at.result) [
+          | inl same ↦
+              let was = at_set_same old it.place-at.result it.borrow-push.new in
+              let before = all it.place-at.result it.element-value.value in
+              let after = entries-end it.place-at.result (length old) 0 it.fields_of-self.list it.args.merge in
+              grind (same, was, before, after, new, len, is, it.place-at.ensures.value, it.push.ensures.value,
+                it.push-2.ensures.value, it.element-value.is, it.deref_mut.ensures.before, it.len-2.ensures.value, it.rank.is)
+          | inr other ↦
+              let was = at_set_other old it.place-at.result at it.borrow-push.new other in
+              let after = entries-end at (length old) 0 it.fields_of-self.list it.args.merge in
+              let before = all at one (grind only (new, was, is)) in
+              let none : entries at (length old) (0 + length it.fields_of-self.list) [ it.args.merge ] ≡ [] =
+                  grind only (other, it.place-at.ensures.value, it.len.ensures.value) in
+              grind only (before, after, none, len, it.push-2.ensures.value,
+                append-nil (entries at (length old) 0 it.fields_of-self.list))
+        ]) }
+
+-- ## The next merge
+
+lowest_from : List Merge → (one : ℕ) → List ℕ → ℕ
+lowest_from merges one [] = length merges
+lowest_from merges one (next ∷ rest) = min (rank merges one next) (lowest_from merges next rest)
+
+-- The rank of the first merge that has a place, or the list's length.
+lowest : List Merge → List ℕ → ℕ
+lowest merges [] = length merges
+lowest merges (one ∷ rest) = lowest_from merges one rest
+
+lowest-later : (merge : Merge) (later : List Merge) (one : ℕ) (rest : List ℕ)
+    → lowest_from (merge ∷ later) one rest ≡ cond (occurs_from merge one rest) 0 (1 + lowest_from later one rest)
+unfolding lowest_from
+lowest-later merge later one [] = grind
+lowest-later merge later one (next ∷ rest) = grind (lowest-later merge later next rest)
+
+next-is-lowest : (merges : List Merge) (one : ℕ) (rest : List ℕ)
+    → next_merge merges (one ∷ rest) ≡ get_elem? merges (lowest_from merges one rest)
+next-is-lowest [] one rest = refl
+next-is-lowest (merge ∷ later) one rest = grind (next-is-lowest later one rest, lowest-later merge later one rest)
+
+rank-fits : (merges : List Merge) (one next : ℕ) {merge : Merge}
+    → get_elem? merges (rank merges one next) ≡ Some merge → fits merge one next ≡ true
+rank-fits [] one next is = grind only (is)
+rank-fits (first ∷ later) one next is = grind (rank-fits later one next)
+
+fits-rank : (merges : List Merge) (at one next : ℕ) {merge : Merge}
+    → get_elem? merges at ≡ Some merge → fits merge one next ≡ true → rank merges one next ≤ at
+fits-rank [] at one next is fit = grind only (is)
+fits-rank (first ∷ later) zero one next is fit = grind
+fits-rank (first ∷ later) (suc at) one next is fit = grind (fits-rank later at one next is fit)

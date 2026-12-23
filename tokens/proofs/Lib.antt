@@ -4,5 +4,6 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from std.List use append-nil, append_assoc
 
 pub mod Kinds
+pub mod Merge
 pub mod Split
 pub ruleset default_tactic = (auto, append-nil, append_assoc)

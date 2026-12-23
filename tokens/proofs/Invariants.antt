@@ -3,10 +3,13 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.tokens.crate.given as given
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.tokens.specs.Kinds use line_end, runs, space
+from Rattle.tokens.specs.Merge use rank
 from Rattle.tokens.specs.Split use run, upto_last
+from Rattle.tokens.specs.Table use found
+from Rattle.tokens.types use merge-Entry as Entry
 from RattleGenerated.Prelude use Some
 from native.List use drop, get_elem?, length, take
-from std.List use ◌∷◌
+from std.List use List, [], ◌∷◌
 from std.Path use ◌≡◌
 
 abbrev pub kinds-kind_of {𝓁} : given.kinds-kind_of-given {𝓁, _}
@@ -33,4 +36,20 @@ split-spaces = record {
       × (now.more + run space (drop now.more now.rest.now) ≡ run space now.rest.now)
       × (now.lines ≡ upto_last line_end (now.kind ∷ take now.more now.rest.now));
   loop-more-measure = λ now. length now.rest - now.more;
+}
+
+abbrev pub merge-impl-Merges-new {𝓁} : given.merge-impl-Merges-new-given {𝓁, _}
+merge-impl-Merges-new = record {
+  loop-table = λ now.
+      (0 < length now.table)
+      × ((at : ℕ) (some : List Entry) → get_elem? now.table at ≡ Some some → some ≡ []);
+  loop-table-measure = λ now. now.size - length now.table;
+}
+
+abbrev pub merge-impl-Merges-rank {𝓁} : given.merge-impl-Merges-rank-given {𝓁, _}
+merge-impl-Merges-rank = record {
+  loop-index = λ now.
+      found (drop now.index now.some.now) now.left now.right (length now.self.now)
+        ≡ rank now.self.now now.left now.right;
+  loop-index-measure = λ now. length now.some - now.index;
 }
