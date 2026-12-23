@@ -1,0 +1,194 @@
+-- What the movers of all ranks were given over the whole run.
+
+from Prim.Native.Nat use ℕ
+from Rattle.crew.specs.Follower use answers_in, own_order, takes_in
+from Rattle.crew.specs.Root use ends, gives_in, hears_in, own_in
+from Rattle.crew.types use
+    follower-Follower as Follower, follower-Phase as Phase, follower-Step as Step, reply-Did as Did, reply-Reply as Reply,
+    root-News as News, root-Phase as RootPhase, root-Root as Root, root-Sent as Sent
+from Rattle.orders.specs use message_words
+from Rattle.orders.types use Answer, Order
+from RattleGenerated.Prelude use cond, ⊤
+from native.Bool use eqb
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option
+from std.Path use ◌≡◌
+
+-- ## A rank other than 0
+
+-- What can happen to it, in any sequence.
+pub data Met : Type 0 where
+  -- Words from rank 0 that are this order.
+  Comes : (order : Order) (available : Option ℕ) → Met
+  -- Words that are no order.
+  Nonsense : Met
+  -- The next answer of its mover.
+  Answers : (answer : Answer) → Met
+
+-- The orders that it took, the words that its mover got, and where it stands.
+abbrev pub took : (order : Order) → Step × Phase → List Order × List (List ℕ) × Phase
+took order (Step.Give words, next) = ([ order ], [ words ], next)
+took order (Step.Say _, next) = ([ order ], [], next)
+took _ (Step.Wrong, next) = ([], [], next)
+
+abbrev pub meets : Follower → Phase → Met → List Order × List (List ℕ) × Phase
+meets me phase (Met.Comes order available) = took order (takes_in me phase order available)
+meets _ _ Met.Nonsense = ([], [], Phase.Ended)
+meets _ phase (Met.Answers answer) = ([], [], (answers_in phase answer).1)
+
+abbrev pub history : Follower → Phase → List Met → List Order × List (List ℕ) × Phase
+history _ phase [] = ([], [], phase)
+history me phase (met ∷ later) =
+    let step = meets me phase met in
+    let rest = history me step.2 later in
+    (step.0 ++ rest.0, step.1 ++ rest.1, rest.2)
+
+-- The orders that came.
+abbrev pub came : List Met → List Order
+came [] = []
+came (Met.Comes order _ ∷ later) = order ∷ came later
+came (_ ∷ later) = came later
+
+-- ## Rank 0
+
+pub data RootMet : Type 0 where
+  -- The engine decides on an order.
+  Decides : (order : Order) (available : Option ℕ) → RootMet
+  -- The next answer of its own mover.
+  Own : (answer : Answer) → RootMet
+  -- The next reply of another rank.
+  Hears : (rank : ℕ) (reply : Reply) → RootMet
+  Silent : RootMet
+
+abbrev pub sends : (order : Order) → Sent × Root → List Order × List (List ℕ) × Root
+sends order (Sent.Words words, next) = ([ order ], [ words ], next)
+sends _ (_, next) = ([], [], next)
+
+abbrev pub order_in : RootPhase → List Order
+order_in (RootPhase.Waiting round) = [ round.order ]
+order_in _ = []
+
+abbrev pub undoes_in : News × Root → List Order × List (List ℕ) × Root
+undoes_in (News.Undo words own, next) = (order_in next.phase, cond own [ words ] [], next)
+undoes_in (_, next) = ([], [], next)
+
+-- The orders that went to the other ranks, the words that its own mover got, and where it stands.
+abbrev pub root_meets : Root → RootMet → List Order × List (List ℕ) × Root
+root_meets me (RootMet.Decides order available) = sends order (gives_in me order available)
+root_meets me (RootMet.Own answer) = undoes_in (own_in me me.phase answer)
+root_meets me (RootMet.Hears rank reply) = undoes_in (hears_in me me.phase rank reply)
+root_meets me RootMet.Silent = ([], [], ends me)
+
+abbrev pub root_history : Root → List RootMet → List Order × List (List ℕ) × Root
+root_history me [] = ([], [], me)
+root_history me (met ∷ later) =
+    let step = root_meets me met in
+    let rest = root_history step.2 later in
+    (step.0 ++ rest.0, step.1 ++ rest.1, rest.2)
+
+-- ## What a mover is given
+
+-- The words of a `Map` that its rank had no memory for: either the mover never heard of it, or it said so itself.
+abbrev pub IsPart : (slabs : List ℕ) → (part : List (List ℕ)) → Type 0
+IsPart slabs part = (part ≡ []) ⊎ (part ≡ [ message_words (Order.Map slabs) ])
+
+-- What a mover was given of the orders that its rank took. `own` puts in the rank's own number and pack.
+pub data Deals (own : Order → Order) : (orders : List Order) (given : List (List ℕ)) → Type 0 where
+  nothing : Deals own [] []
+  gave : (order : Order) {orders : List Order} {given : List (List ℕ)}
+      → Deals own orders given → Deals own (order ∷ orders) (message_words (own order) ∷ given)
+  -- The last order is a `Map` that there is no memory for.
+  lacks : (slabs : List ℕ) → Deals own [ Order.Map slabs ] []
+  -- There was none, and the next order is the `Unmap`.
+  lacked : (slabs again : List ℕ) (part : List (List ℕ)) {orders : List Order} {given : List (List ℕ)}
+      → again ≡ slabs → IsPart slabs part → Deals own orders given
+      → Deals own (Order.Map slabs ∷ Order.Unmap again ∷ orders) (part ++ given)
+
+abbrev pub IsSome : (slabs : List ℕ) → (part : List (List ℕ)) → Type 0
+IsSome slabs part =
+    IsPart slabs part ⊎ (part ≡ [ message_words (Order.Map slabs), message_words (Order.Unmap slabs) ])
+
+-- What the movers of two ranks were given is the same, but for `Load`, which has the rank's own number and pack, and for a
+-- `Map` that one of them had no memory for, with its `Unmap`.
+pub data Alike (own other_own : Order → Order) : (given others : List (List ℕ)) → Type 0 where
+  nothing : Alike own other_own [] []
+  both : (order : Order) {given others : List (List ℕ)} → Alike own other_own given others
+      → Alike own other_own (message_words (own order) ∷ given) (message_words (other_own order) ∷ others)
+  but : (slabs : List ℕ) (part other_part : List (List ℕ)) {given others : List (List ℕ)}
+      → IsSome slabs part → IsSome slabs other_part → Alike own other_own given others
+      → Alike own other_own (part ++ given) (other_part ++ others)
+
+abbrev pub as_it_is : Order → Order
+as_it_is order = order
+
+-- One rank took these orders, and another one took them and maybe `more`. What the first one's mover was given is the same
+-- as the `front` of what the other one's was, and all of it if there are no more.
+pub record SoFar (own other_own : Order → Order) (orders other_orders : List Order) (given others : List (List ℕ))
+    : Type 0 where
+  pub more : List Order
+  pub front : List (List ℕ)
+  pub back : List (List ℕ)
+  pub goes_on : other_orders ≡ orders ++ more
+  pub splits : others ≡ front ++ back
+  pub ends : more ≡ [] → back ≡ []
+  pub same : Alike own other_own given front
+
+-- ## Which slabs have memory
+
+abbrev pub is_among : (slab : ℕ) → List ℕ → Bool
+is_among _ [] = false
+is_among slab (one ∷ slabs) = eqb slab one || is_among slab slabs
+
+-- What an order that is done changes.
+abbrev pub does : Order → (has : ℕ → Bool) → ℕ → Bool
+does (Order.Map slabs) has slab = is_among slab slabs || has slab
+does (Order.Unmap slabs) has slab = not (is_among slab slabs) && has slab
+does _ has slab = has slab
+
+-- What a rank has if it does all of them.
+abbrev pub all_done : List Order → (has : ℕ → Bool) → ℕ → Bool
+all_done [] has = has
+all_done (order ∷ orders) has = all_done orders (does order has)
+
+abbrev pub if_done : Did → Order → (has : ℕ → Bool) → ℕ → Bool
+if_done Did.Done order has = does order has
+if_done _ _ has = has
+
+-- What a mover's answer says that it has done. If it says `Full`, then nothing has changed.
+abbrev pub changes : Phase → Met → (has : ℕ → Bool) → ℕ → Bool
+changes (Phase.Busy order) (Met.Answers answer) has = if_done (answers_in (Phase.Busy order) answer).0 order has
+changes _ _ has = has
+
+abbrev pub has_after : Follower → Phase → List Met → (has : ℕ → Bool) → ℕ → Bool
+has_after _ _ [] has = has
+has_after me phase (met ∷ later) has = has_after me (meets me phase met).2 later (changes phase met has)
+
+-- No `Map` names a slab that has memory. Rank 0 sees to that.
+abbrev pub AreNew : List Order → (has : ℕ → Bool) → Type 0
+AreNew [] _ = ⊤
+AreNew (Order.Map slabs ∷ orders) has =
+    ((slab : ℕ) → is_among slab slabs ≡ true → has slab ≡ false) × AreNew orders (does (Order.Map slabs) has)
+AreNew (order ∷ orders) has = AreNew orders (does order has)
+
+-- ## One order at a time
+
+-- Whether this rank's reply comes before the next order goes out.
+abbrev pub is_new : List Order → Bool
+is_new [] = false
+is_new (_ ∷ _) = true
+
+abbrev pub is_from : (rank : ℕ) → RootMet → Bool
+is_from rank (RootMet.Hears other _) = eqb rank other
+is_from _ _ = false
+
+abbrev pub is_own : RootMet → Bool
+is_own (RootMet.Own _) = true
+is_own _ = false
+
+-- Nothing goes out before something that `is_it` says.
+abbrev pub waits_for : (is_it : RootMet → Bool) → Root → List RootMet → Type 0
+waits_for _ _ [] = ⊤
+waits_for is_it me (met ∷ later) =
+    (is_it met ≡ true) ⊎ ((is_it met ≡ false) × (is_new (root_meets me met).0 ≡ false) × waits_for is_it (root_meets me met).2 later)

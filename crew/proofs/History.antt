@@ -1,0 +1,105 @@
+-- The movers of all ranks are given the same orders.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.crew.specs.Follower use answers_in, goes_on_in, gives, own_order, same_slabs, says, takes_in, wrong
+from Rattle.crew.specs.History use
+    Alike, Deals, IsPart, IsSome, Met, SoFar, as_it_is, came, history, meets, took
+from Rattle.crew.specs.Root use is_load
+from Rattle.crew.types use
+    follower-Follower as Follower, follower-Phase as Phase, follower-Step as Step, reply-Did as Did
+from Rattle.orders.specs use message_fits, message_words
+from Rattle.orders.types use Answer, Order
+from Rattle.wire.specs use starts_with
+from RattleGenerated.Prelude use cond
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Two ranks that took the same orders
+
+-- A rank's own number and pack are only in `Load`.
+abbrev LeavesMaps : (own : Order → Order) → Type 0
+LeavesMaps own =
+    (slabs : List ℕ) → (own (Order.Map slabs) ≡ Order.Map slabs) × (own (Order.Unmap slabs) ≡ Order.Unmap slabs)
+
+alone : {own : Order → Order} → LeavesMaps own → (slabs : List ℕ)
+    → [ message_words (own (Order.Map slabs)) ] ≡ [ message_words (Order.Map slabs) ]
+alone leaves slabs = ap (λ order. [ message_words order ]) (leaves slabs).0
+
+pair : {own : Order → Order} → LeavesMaps own → (slabs again : List ℕ) → again ≡ slabs
+    → [ message_words (own (Order.Map slabs)), message_words (own (Order.Unmap again)) ]
+      ≡ [ message_words (Order.Map slabs), message_words (Order.Unmap slabs) ]
+pair {own} leaves slabs again same =
+    ap (λ order. [ message_words order, message_words (own (Order.Unmap again)) ]) (leaves slabs).0
+      ∙ ap (λ order. [ message_words (Order.Map slabs), message_words order ]) (leaves again).1
+      ∙ ap (λ slabs'. [ message_words (Order.Map slabs), message_words (Order.Unmap slabs') ]) same
+
+pub alike : {own other_own : Order → Order} {orders : List Order} {given others : List (List ℕ)}
+    → LeavesMaps own → LeavesMaps other_own
+    → Deals own orders given → Deals other_own orders others → Alike own other_own given others
+alike _ _ Deals.nothing Deals.nothing = Alike.nothing
+alike leaves other_leaves (Deals.gave order one) (Deals.gave _ other) =
+    Alike.both order (alike leaves other_leaves one other)
+alike {own = own} leaves _ (Deals.gave _ Deals.nothing) (Deals.lacks slabs) =
+    Alike.but slabs _ [] (inl (inr (alone {own = own} leaves slabs))) (inl (inl refl)) Alike.nothing
+alike {other_own = own} _ other_leaves (Deals.lacks slabs) (Deals.gave _ Deals.nothing) =
+    Alike.but slabs [] _ (inl (inl refl)) (inl (inr (alone {own = own} other_leaves slabs))) Alike.nothing
+alike _ _ (Deals.lacks slabs) (Deals.lacks _) = Alike.nothing
+alike {own = own} leaves other_leaves (Deals.gave _ (Deals.gave _ one)) (Deals.lacked slabs again part same is other) =
+    Alike.but slabs [ _, _ ] part (inr (pair {own = own} leaves slabs again same)) (inl is)
+      (alike leaves other_leaves one other)
+alike {other_own = own} leaves other_leaves (Deals.lacked slabs again part same is one) (Deals.gave _ (Deals.gave _ other)) =
+    Alike.but slabs part [ _, _ ] (inl is) (inr (pair {own = own} other_leaves slabs again same))
+      (alike leaves other_leaves one other)
+alike leaves other_leaves (Deals.lacked slabs _ part _ is one) (Deals.lacked _ _ other_part _ other_is other) =
+    Alike.but slabs part other_part (inl is) (inl other_is) (alike leaves other_leaves one other)
+
+-- What a mover was given of the first of its orders.
+abbrev Front : (own : Order → Order) (orders more : List Order) (given : List (List ℕ)) → Type 0
+Front own orders more given =
+    (front : List (List ℕ)) × (back : List (List ℕ)) × (given ≡ front ++ back) × (more ≡ [] → back ≡ [])
+      × Deals own orders front
+
+none_given : {own : Order → Order} {orders : List Order} {given : List (List ℕ)}
+    → Deals own orders given → orders ≡ [] → given ≡ []
+none_given Deals.nothing _ = refl
+none_given (Deals.gave _ _) empty = absurd (grind only empty)
+none_given (Deals.lacks _) _ = refl
+none_given (Deals.lacked _ _ _ _ _ _) empty = absurd (grind only empty)
+
+-- The first two of a list, and the rest.
+heads : {A : Type 0} {one other : A} {rest others : List A} → one ∷ rest ≡ other ∷ others → (one ≡ other) × (rest ≡ others)
+heads same = (grind only same, grind only same)
+
+so_far : {own : Order → Order} → LeavesMaps own → (orders more : List Order) {all : List Order} {given : List (List ℕ)}
+    → all ≡ orders ++ more → Deals own all given → Front own orders more given
+so_far leaves [] more {given = given} same deals =
+    ([], given, refl, λ empty. none_given deals (same ∙ empty), Deals.nothing)
+so_far _ (_ ∷ _) _ same Deals.nothing = absurd (grind only same)
+so_far {own = own} leaves (order ∷ orders) more same (Deals.gave first deals) =
+    let (head, tail) = heads same in
+    let (front, back, splits, ends, begins) = so_far leaves orders more tail deals in
+    (message_words (own first) ∷ front, back, ap (message_words (own first) ∷◌) splits, ends,
+      subst (λ order. Deals own (order ∷ orders) (message_words (own first) ∷ front)) head (Deals.gave first begins))
+so_far {own = own} _ [ order ] more same (Deals.lacks slabs) =
+    ([], [], refl, λ _. refl, subst (λ order. Deals own [ order ] []) (heads same).0 (Deals.lacks slabs))
+so_far _ (_ ∷ _ ∷ _) _ same (Deals.lacks _) = absurd (grind only same)
+so_far {own = own} _ [ order ] more same (Deals.lacked slabs _ part {given = given} _ (inl is) _) =
+    ([], part ++ given, refl, λ empty. absurd (grind only (same, empty)),
+      subst (λ order. Deals own [ order ] []) (heads same).0 (Deals.lacks slabs))
+so_far {own = own} leaves [ order ] more same (Deals.lacked slabs _ part {given = given} _ (inr is) _) =
+    (part, given, refl, λ empty. absurd (grind only (same, empty)),
+      subst (λ order. Deals own [ order ] part) (heads same).0
+        (subst (Deals own [ Order.Map slabs ]) (alone {own = own} leaves slabs ∙ sym is)
+          (Deals.gave (Order.Map slabs) Deals.nothing)))
+so_far {own = own} leaves (order ∷ next ∷ orders) more same (Deals.lacked slabs again part again_is is deals) =
+    let (head, tail) = heads same in
+    let (second, rest) = heads tail in
+    let (front, back, splits, ends, begins) = so_far leaves orders more rest deals in
+    (part ++ front, back, ap (part ++◌) splits ∙ sym (append_assoc part front back), ends,
+      subst (λ first. Deals own (first ∷ next ∷ orders) (part ++ front)) head
+        (subst (λ next. Deals own (Order.Map slabs ∷ next ∷ orders) (part ++ front)) second
+          (Deals.lacked slabs again part again_is is begins)))
