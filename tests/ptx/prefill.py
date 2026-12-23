@@ -1,11 +1,12 @@
 """What moves a prefill between the ranks, kernels/prefill."""
 from inputs import *
-from ptx import At, Call, Slice, main, test
+from ptx import At, Call, Slice, Struct, main, test
 
 
 def share(offset, rows, rank): return sum((offset + i) % 4 == rank for i in range(rows))
 def blocks(n, size=256): return -(-n // size)
 def u32(rng, shape): return junk(rng, shape, np.uint32)
+def whole(b, names): return [Slice(k, b[k].size) for k in names]  # for DisjointSlice, whose PTX doesn't say how large an element is
 def quads(rng, shape): return raw(rng, (*np.atleast_1d(shape)[:-1], np.atleast_1d(shape)[-1] * 4), np.uint32)
 
 
@@ -128,6 +129,164 @@ def _(rng, rows=22):
 def _(rng, rows=22):
     b = dict(packed=quads(rng, (rows + 1, 144)), queries=quads(rng, (rows, 136)), weights=quads(rng, (rows, 8)))
     return b, Call('rt_p15q_idx_a2a_unpack_q_kernel', 7, 256, ['packed', 'queries', 'weights', rows]), Call('unpack_queries', rows, 256, [Slice(k) for k in b] + [rows])
+
+
+# ---------------------------------------------------------------- routes.rs
+EXPERTS = 384
+ROW, OF, BY = 16, 3, 9  # words of a row, and where its experts and their weights start. A row that a rank sends has 1344, 1320 and 1326
+
+
+def routed(rng, tokens, none=0.01):
+    """The six experts of each token. Some experts are popular, some never picked, and a few pairs have none."""
+    odds = rng.permutation(1 / np.arange(1, EXPERTS + 1)) * (rng.random(EXPERTS) < 0.8); it = rng.choice(EXPERTS, (tokens, 6), p=odds / odds.sum()).astype(np.int32)
+    it[rng.random(it.shape) < none] = -1; it[rng.random(it.shape) < none] = 384; return it
+
+
+def counted(experts):
+    """How many pairs of each expert the 48 blocks find."""
+    e = experts.reshape(-1); at = np.arange(e.size) // -(-e.size // 48); ok = (e >= 0) & (e < EXPERTS); it = np.zeros((48, EXPERTS), np.uint32); np.add.at(it, (at[ok], e[ok]), 1); return it
+
+
+def places(counts):
+    """Where the first pair of each block, part and expert goes, for the counts of all parts."""
+    whole = np.stack(counts).transpose(2, 0, 1); it = np.cumsum(whole.reshape(-1)) - whole.reshape(-1); it = it.reshape(whole.shape).transpose(1, 2, 0); return [x.astype(np.uint32) for x in it]
+
+
+def sent(rng, tokens, experts, weights):
+    it = u32(rng, (tokens, ROW)); it[:, OF:OF + 6] = experts.view(np.uint32); it[:, BY:BY + 6] = weights.view(np.uint32); return it
+
+
+def parts(rng, sizes, none=0.01):
+    experts = [routed(rng, n, none) for n in sizes]; weights = [np.abs(floats(rng, (n, 6))) for n in sizes]; return experts, weights, [sent(rng, n, e, w) for n, e, w in zip(sizes, experts, weights)]
+
+
+@test('count_two', cases=[dict(sizes=(9000, 8500), packed=True), dict(sizes=(9000, 8500), packed=False), dict(sizes=(3, 0), packed=False)])
+def _(rng, sizes, packed):
+    experts, _, rows = parts(rng, sizes); (m, n) = (6 * k for k in sizes); given = rows if packed else experts
+    b = dict(a=given[0], b=given[1] if sizes[1] else u32(rng, 6), counts_a=u32(rng, (48, 384)), counts_b=u32(rng, (48, 384)))
+    cpp = Call('rt_moe_pack_csr_hist_ab_packed_kernel', 48, 256, ['a', m, 'b', n, 4 * ROW, 4 * OF, 'counts_a', 'counts_b']) if packed else Call('rt_moe_pack_csr_hist_ab_kernel', 48, 256, ['a', m, 'b', n, 'counts_a', 'counts_b'])
+    return b, cpp, Call('count_two', 48, 256, whole(b, b) + [m, n] + ([ROW, OF] if packed else [6, 0]))
+
+
+@test('count_four')
+def _(rng, sizes=(9000, 8500, 8300, 9)):
+    _, _, rows = parts(rng, sizes); pairs = [6 * n for n in sizes]; names = [f'counts_{k}' for k in 'abcd']
+    b = dict(zip('abcd', rows)) | {k: u32(rng, (48, 384)) for k in names}
+    return b, Call('rt_moe_pack_csr_hist_ab4_packed_kernel', 48, 256, [x for it in zip('abcd', pairs) for x in it] + [4 * ROW, 4 * OF] + names), Call('count_four', 48, 256, whole(b, b) + pairs + [ROW, OF])
+
+
+def lists(rng, pairs): return dict(tokens=u32(rng, pairs), weights=u32(rng, pairs), slots=junk(rng, pairs, np.uint8))
+
+
+# The threads of a block take places in the order in which they come, which neither kernel fixes. Here it is the same for both unless
+# lanes of a warp part, as they do if a block has more than 256 pairs and not a multiple of that, or some without an expert. So the
+# long chunks have neither.
+@test('place_two', cases=[dict(sizes=s, packed=p, none=x) for s, x in (((8192, 4096), 0), ((300, 210), 0.01)) for p in (True, False)])
+def _(rng, sizes, packed, none):
+    experts, weights, rows = parts(rng, sizes, none); (m, n) = (6 * k for k in sizes); at = places([counted(e) for e in experts])
+    b = (dict(a=rows[0], b=rows[1]) if packed else dict(a=experts[0], b=experts[1], weight_a=weights[0], weight_b=weights[1])) | dict(at_a=at[0], at_b=at[1]) | lists(rng, m + n)
+    out = ['tokens', 'weights', None, 'slots']; mine = whole(b, ('at_a', 'at_b', 'tokens', 'weights', 'slots')) + [m, 0, n, sizes[0]]
+    if packed: return b, Call('rt_moe_pack_csr_scatter_ab_packed_kernel', 48, 256, ['a', m, 'b', n, sizes[0], 4 * ROW, 4 * OF, 4 * BY, 'at_a', 'at_b'] + out), Call('place_two', 48, 256, [Slice(k) for k in 'aabb'] + mine + [ROW, OF, BY])
+    return b, Call('rt_moe_pack_csr_scatter_ab_kernel', 48, 256, ['a', 'weight_a', m, 'b', 'weight_b', n, sizes[0], 'at_a', 'at_b'] + out), Call('place_two', 48, 256, [Slice(k) for k in ('a', 'weight_a', 'b', 'weight_b')] + mine + [6, 0, 0])
+
+
+@test('place_four', cases=[dict(sizes=(8192, 4096, 8192, 8192), none=0), dict(sizes=(300, 210, 100, 9), none=0.01)])
+def _(rng, sizes, none):
+    experts, _, rows = parts(rng, sizes, none); at = places([counted(e) for e in experts]); firsts = [sum(sizes[:k]) for k in range(4)]; names = [f'at_{k}' for k in 'abcd']; given = [x for n, f in zip(sizes, firsts) for x in (6 * n, f)]
+    b = dict(zip('abcd', rows)) | dict(zip(names, at)) | lists(rng, 6 * sum(sizes)); out = ['tokens', 'weights', 'slots']
+    return b, Call('rt_moe_pack_csr_scatter_ab4_packed_kernel', 48, 256, [x for i, k in enumerate('abcd') for x in (k, *given[2 * i:2 * i + 2])] + [4 * ROW, 4 * OF, 4 * BY] + names + out), \
+        Call('place_four', 48, 256, [Slice(k) for k in 'aabbccdd'] + whole(b, names + out) + given + [ROW, OF, BY])
+
+
+# How the list of work is made: columns, whole, sized, group, mixed. The last is only for sized lists and one tile to an item.
+WORK = [dict(columns=3, whole=False, sized=False, group=1, mixed=False), dict(columns=3, whole=True, sized=False, group=1, mixed=False), dict(columns=3, whole=False, sized=True, group=1, mixed=False),
+        dict(columns=3, whole=False, sized=False, group=3, mixed=False), dict(columns=3, whole=False, sized=True, group=3, mixed=False), dict(columns=3, whole=False, sized=True, group=1, mixed=True)]
+
+
+def sizes_of_work(rng, columns, sized): room = 4096 * columns + (2 * (EXPERTS * columns + 1) if sized else 0); return dict(items=junk(rng, room, np.uint64), made=u32(rng, 1))
+def work_struct(b, columns, whole, sized, group, mixed): return Struct('QQ8s4s8s4s', 'items', 'made', i32(columns, len(b['items'])).tobytes(), bytes([whole, sized, 0, 0]), i32(-1, group).tobytes(), bytes([mixed, 0, 0, 0]))
+
+
+def counts_of(rng, sizes, scale=1):
+    """Counts as from pairs, with more to a pair, so that experts have several tiles without a long test."""
+    return [counted(routed(rng, n)) * scale for n in sizes]
+
+
+@test('scan_two', cases=[dict(split=False, work=None), dict(split=False, work=None, room=30)] + [dict(split=k % 2 == 0, work=it) for k, it in enumerate(WORK)])
+def _(rng, split, work, room=4096):
+    a, c = counts_of(rng, (300, 210), 9)
+    b = dict(counts_a=a, counts_b=c, active=u32(rng, 384), starts=u32(rng, 385), middles=u32(rng, 385), actives=u32(rng, 1), tile_expert=u32(rng, room), tile_first=u32(rng, room), tiles=u32(rng, 1),
+             later_expert=u32(rng, room), later_first=u32(rng, room), later=u32(rng, 1), counters=u32(rng, 64), items=junk(rng, 1, np.uint64), made=u32(rng, 1))
+    if work: b |= sizes_of_work(rng, work['columns'], work['sized'])
+    w = work or WORK[0]; space = 'ds41::prefill_w1w3_p24d::CsrWork96' if work else 'ds41::runtime::'
+    later = ['later_expert', 'later_first', 'later'] if split else [None] * 3
+    return b, Call(f'rt_moe_pack_csr_scan_ab_kernel<{str(split).lower()}, {space}', 1, 384, ['counts_a', 'counts_b', 'active', 'starts', 'middles', 'actives', 128, room, 'tile_expert', 'tile_first', 'tiles', 'counters', work_struct(b, **w) if work else bytes(1)] + later), \
+        Call('scan_two', 1, 384, whole(b, ('counts_a', 'counts_b', 'active', 'starts', 'middles', 'actives', 'tile_expert', 'tile_first', 'tiles')) + (whole(b, later) if split else [Slice('later', 0)] * 3)
+             + [Slice('counters', 64 if split else 32), Slice('items', b['items'].size if work else 0), Slice('made', 1), 128, w['columns'], w['whole'], w['sized'], w['group'], w['mixed']])
+
+
+@test('scan_four', cases=WORK[:3] + WORK[5:])
+def _(rng, **work):
+    names = [f'counts_{k}' for k in 'abcd']; starts = [f'starts_{k}' for k in 'abcd']
+    b = dict(zip(names, counts_of(rng, (300, 210, 100, 9), 9))) | dict(active=u32(rng, 384)) | {k: u32(rng, 385) for k in starts} | dict(actives=u32(rng, 1), counters=u32(rng, 64)) | sizes_of_work(rng, work['columns'], work['sized'])
+    return b, Call('rt_moe_pack_csr_scan_ab4_kernel', 1, 384, names + ['active'] + starts + ['actives', 'counters', work_struct(b, **work)]), \
+        Call('scan_four', 1, 384, whole(b, b) + [work['columns'], work['whole'], work['sized'], work['group'], work['mixed']])
+
+
+def starts_of(rng, active, high, low=1):
+    """Where the pairs of each active expert start, and how many are active."""
+    rows = np.minimum(rng.integers(low, 33, 384) * rng.choice([1, 2, 8, 40], 384, p=(0.5, 0.2, 0.2, 0.1)), high); rows[active:] = 0; return np.concatenate([[0], np.cumsum(rows)]).astype(np.uint32)
+
+
+@test('list_tiles_of_96', cases=[dict(it, cutoff=c, few=c >= 0) for it, c in zip(WORK + WORK[2:3] + WORK[4:5], (-1, -1, -1, -1, 8, -1, 20, 40))])
+def _(rng, cutoff, few, **work):
+    columns, _, sized, group, mixed = work.values(); b = dict(starts=starts_of(rng, 300, 1200), actives=np.array([300], np.uint32)) | sizes_of_work(rng, columns, sized) | dict(few_experts=u32(rng, 384), few_made=u32(rng, 1), counter=u32(rng, 1))
+    return b, Call('rt_p24d_build_work_96_kernel', 1, 384, ['starts', 'actives', columns, len(b['items']), work['whole'], 'items', 'made', sized, cutoff] + (['few_experts', 'few_made', 'counter'] if few else [None] * 3) + [group, mixed]), \
+        Call('list_tiles_of_96', 1, 384, whole(b, ('starts', 'actives', 'items', 'made')) + (whole(b, ('few_experts', 'few_made', 'counter')) if few else [Slice('counter', 0)] * 3) + [columns, work['whole'], sized, cutoff, group, mixed])
+
+
+@test('list_tiles_in_order', cases=[dict(ends=False, counters=0, tile=128), dict(ends=True, counters=32, tile=64), dict(ends=True, counters=32, tile=128, room=40)])
+def _(rng, ends, counters, tile, room=4096):
+    starts = starts_of(rng, 300, 1200); b = dict(starts=starts, actives=np.array([300], np.uint32), tile_expert=u32(rng, room), tile_first=u32(rng, room), tiles=u32(rng, 1), counters=u32(rng, 32))
+    b['ends'] = (starts[:-1] + (starts[1:] - starts[:-1]) * rng.random(384)).astype(np.uint32) if ends else starts[1:].copy()
+    return b, Call('rt_moe_build_tiles_seq_kernel', 1, 384, ['starts', 'actives', tile, room, 'tile_expert', 'tile_first', 'tiles', 'counters' if counters else None, 'ends' if ends else None]), \
+        Call('list_tiles_in_order', 1, 384, whole(b, ('starts', 'ends', 'actives', 'tile_expert', 'tile_first', 'tiles')) + [Slice('counters', counters), tile])
+
+
+@test('list_tiles_by_one', cases=[dict(tile=64, room=8192), dict(tile=128, room=100)])
+def _(rng, tile, room):
+    b = dict(starts=starts_of(rng, 100, 700, 0), actives=np.array([100], np.uint32), items=junk(rng, room, np.uint64), made=u32(rng, 1))
+    return b, Call('rt_p16a_build_expert_work_kernel', 1, 1, ['starts', 'actives', tile, 6, room, 'items', 'made']), Call('list_tiles_by_one', 1, 1, whole(b, b) + [tile, 6])
+
+
+@test('list_tiles_from_both_ends', cases=[dict(active=300, room=4096), dict(active=17, room=30)])
+def _(rng, active, room, tile=128):
+    b = dict(starts=starts_of(rng, active, 1200), actives=np.array([active], np.uint32), tile_expert=u32(rng, room), tile_first=u32(rng, room), tiles=u32(rng, 1))
+    return b, Call('p15o_zipf_interleave_tile_order_kernel', 1, 384, ['starts', 'actives', tile, room, 'tile_expert', 'tile_first', 'tiles']), Call('list_tiles_from_both_ends', 1, 384, whole(b, b) + [tile])
+
+
+# ---------------------------------------------------------------- state.rs
+@test('sum_words', cases=[dict(n=70000, blocks=96), dict(n=2560, blocks=1)])
+def _(rng, n, blocks):
+    b = dict(words=u32(rng, n), sum=np.array([5], np.uint64)); return b, Call('rt_prefill_slice_sum_kernel', blocks, 256, ['words', n, 3 << 40, 'sum']), Call('sum_words', blocks, 256, [Slice('words'), Slice('sum'), 3 << 40, blocks])
+
+
+@test('sum_pages')
+def _(rng, pages=7, page=9216, blocks=96):
+    table = rng.permutation(20)[:pages].astype(np.int32); table[2] = -1; b = dict(pool=u32(rng, (20, page)), table=table, sum=np.array([5], np.uint64))
+    return b, Call('rt_prefill_slice_page_sum_kernel', blocks, 256, ['pool', 'table', pages, 4 * page, 3 << 48, 'sum']), Call('sum_pages', blocks, 256, [Slice('pool'), Slice('table'), Slice('sum'), page, 3 << 48, blocks])
+
+
+@test('take_positions', cases=[dict(n=700, rank=2, slots=True), dict(n=5, rank=0, slots=False)])
+def _(rng, n, rank, slots):
+    b = dict(positions=u32(rng, 4 * n), slots=u32(rng, 4 * n), my_positions=u32(rng, n), my_slots=u32(rng, n)); k = None if slots else 0
+    return b, Call('p15o_idx_strided_gather_meta_kernel', blocks(n), 256, ['positions', 'slots' if slots else None, 'my_positions', 'my_slots' if slots else None, n, rank, 4]), \
+        Call('take_positions', blocks(n), 256, [Slice('positions'), Slice('slots', k), Slice('my_positions'), Slice('my_slots', k), rank, 4])
+
+
+@test('drop_lines')
+def _(rng, lines=30000, blocks=80):
+    b = dict(it=raw(rng, (lines + 1, 128))); return b, Call('p15o_discard_l2_range_kernel', blocks, 256, [At('it'), lines]), Call('drop_lines', blocks, 256, [Slice('it', lines), blocks])
 
 
 if __name__ == '__main__': main('prefill')
