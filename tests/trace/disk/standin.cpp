@@ -17,6 +17,7 @@
 //                      which is stuck, and no more until the program wants something cancelled). And once the program
 //                      says "begin": `pread`, `pwrite`, `fdatasync`, `half_pread` and `half_pwrite` (these do only half
 //                      of it), `eintr`
+#include <atomic>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdint>
@@ -373,7 +374,10 @@ long syscall(long number, ...) {
         const Inside inside;
         return registers(int(a[0]), uint32_t(a[1]), reinterpret_cast<const void*>(a[2]), uint32_t(a[3]));
     }
-    static const auto real = next<long (*)(long, ...)>("syscall");
+    // With a `static` a thread that has to wait for the other one's `dlsym` would call `syscall` for that, and so on.
+    static std::atomic<long (*)(long, ...)> known;
+    auto real = known.load();
+    if (!real) known.store(real = next<long (*)(long, ...)>("syscall"));
     return real(number, a[0], a[1], a[2], a[3], a[4], a[5]);
 }
 
