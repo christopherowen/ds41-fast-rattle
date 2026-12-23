@@ -134,8 +134,8 @@ same.only('cpp', r'^launch sb_swizzle_sfb_blk32_kernel .*\.(attn\.w\w+|shared_ex
           "cuBLASLt never multiplies with these, since prompts of so many rows have other kernels", 'start')
 for side, ours in ('cpp', 'sb_swizzle_sfa_kernel'), ('rust', r'tile_scales .*\(d_act_scale'):
     same.only(side, f'^(multiply |launch {ours})',
-              "ds41-fast multiplies something once with counts of rows that it has chosen before, and the mover once for "
-              "each way that cuBLASLt has for the rows of prompts", 'start')
+              "ds41-fast multiplies something once with counts of rows that it has chosen before, and the mover once "
+              "for each way that cuBLASLt has for the rows of prompts", 'start')
 
 # ---------------------------------------------------------------- shared.rs
 @same.launch('rt_cyclic4_extract_meta_kernel')
