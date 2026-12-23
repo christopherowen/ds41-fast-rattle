@@ -8,10 +8,10 @@ h = (h ^ (h >> 26)).wrapping_mul(0x94D049BB133111EB);
 ----
         if at >= ROOM {
             return;
-        }
-
 =>
-
+        if at >= ROOM {
+            self.tokens = Vec::new();
+            return;
 ----
         if at < 3 {
 =>
@@ -22,9 +22,8 @@ self.before.push(self.last[bucket]);
 self.before.push(NONE);
 ----
         self.last[bucket] = at as u32;
-
 =>
-
+        self.last[bucket] = at as u32 - 1;
 ----
 if most == 0 || self.tokens.len() < 5 || tail.len() < 4 {
 =>
@@ -55,9 +54,8 @@ at as usize >= low {
             if length <= same {
 ----
                 length = same;
-
 =>
-
+                length = same + 1;
 ----
         while 0 < left && at != NONE
 =>
@@ -65,11 +63,11 @@ at as usize >= low {
 ----
 at = self.before[at as usize];
 =>
-at -= 1;
+at = self.before[at as usize - 1];
 ----
-if at as usize == self.tokens.len() - 1 { self.before[self.tokens.len() - 1] } else { at }
+{ self.before[self.tokens.len() - 1] } else { at }
 =>
-at
+{ self.before[self.tokens.len() - 2] } else { at }
 ----
 at_most(at + 1 - low, at_most(tail.len(), LONGEST))
 =>
@@ -78,12 +76,12 @@ at_most(at + 1, at_most(tail.len(), LONGEST))
 at_most(tail.len(), LONGEST));
         let last
 =>
-LONGEST);
+at_most(tail.len() - 1, LONGEST));
         let last
 ----
 if count > 65536 { count - 65536 } else { 0 }
 =>
-0
+if count > 65536 { count - 65537 } else { 0 }
 ----
     if a < b { a } else { b }
 =>

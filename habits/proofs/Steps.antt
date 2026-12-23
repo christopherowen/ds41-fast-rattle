@@ -63,6 +63,7 @@ not-more part more degree chance less not-so = elim (true_or_not (is_below more 
 
 greatest-is : (holds : ℕ → Bool) (low most : ℕ) → low ≤ most → holds low ≡ true
     → ((n : ℕ) → low < n → n ≤ most → holds n ≡ false) → greatest holds most ≡ low
+unfolding greatest
 greatest-is holds low zero few _ _ = let none : low ≡ 0 = omega only few in sym none
 greatest-is holds low (suc most) few is-so not-so = elim (true_or_not (leb low most)) [
   | inl less ↦

@@ -2,17 +2,24 @@
 //!
 //! `depth` says how many drafts the drafter makes, `copy` how much of a copy is taken, and `drafted` and `copied` hear
 //! what became of them. Everything comes from the request itself and from fixed prices, never from a clock.
+//! `keep` says how many of the drafter's tokens are checked, and `go_on` lets tokens of the text follow them.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
 
 ghost {
     from Rattle.alone.specs use
-        Right, copy, copied, depth, drafted, eighth_pays, expected, lesser, next_depth, price
+        Right, all_known, between, copy, copied_one, depth, drafted, eighth_pays, expected, extra_of, go_on, keep,
+        lesser, next_depth, price, tail_of
 };
-ghost { from Rattle.habits.specs use [Right as Window_right] };
+ghost { from Rattle.copies.specs use Stands };
+ghost { from Rattle.copies.specs use Right as Text_right };
+ghost { from Rattle.habits.specs use Right as Window_right };
+ghost { from native.List use length };
 
+use copies::{Copy, Text};
 use habits::Window;
+use std::vec::Vec;
 
 const ONE: u64 = 1_073_741_824;
 /// `DS41_SPEC_K`: how deep it goes by default.
@@ -23,6 +30,16 @@ const OUTCOMES: usize = 16;
 const PRICES: [u32; 9] = [21_000, 23_420, 25_890, 27_780, 29_850, 31_770, 33_590, 34_870, 38_500];
 /// 0.8: how likely the drafter's tokens are right before there are any.
 const DRAFTED: u32 = 858_993_459;
+/// `DualConfCutoffConfig`: the drafts end where all of them are right with a chance below 0.2 and the model gives the
+/// next one less than 0.75, if the temperature is at most 0.7. That one is given as the bits of a float.
+const UNSURE: u64 = 214_748_365;
+const POOR: u32 = 805_306_368;
+const WARM: u32 = 0x3f33_3343;
+/// `DS41_SAM_CHAIN_MAX` and `copy_draft_min_len`: so many tokens of the text follow the drafter's.
+const MOST_AFTER: u32 = 4;
+const LEAST_AFTER: u32 = 2;
+/// How much of the text is compared: 64 tokens before the last one.
+const BEFORE: usize = 65;
 
 /// `C1AdaptiveDepthState`: what became of the drafts of one request.
 #[derive(Drop)]
@@ -55,6 +72,46 @@ fn lesser(a: u32, b: u32) -> u32
     ensures { result ≡ lesser a b }
 {
     if a < b { a } else { b }
+}
+
+#[total]
+fn less(a: u32, b: u32) -> u32
+    ensures { result ≡ a - b }
+{
+    if a < b { 0 } else { a - b }
+}
+
+/// What the length of the text adds to the time of a pass, in microseconds, when the next token is at `at`:
+/// `StaticSpecCostTable::floor_us`, less what it has for a short text.
+#[total]
+pub fn extra_of(at: u32) -> u32
+    ensures is { result ≡ extra_of at }
+    ensures few { result ≤ 93000 }
+{
+    if at <= 8192 {
+        0
+    } else if at <= 16_384 {
+        between(at - 8192, 8192, 0, 15_000)
+    } else if at <= 32_768 {
+        between(at - 16_384, 16_384, 15_000, 29_000)
+    } else if at <= 65_536 {
+        between(at - 32_768, 32_768, 29_000, 51_000)
+    } else if at <= 131_072 {
+        between(at - 65_536, 65_536, 51_000, 93_000)
+    } else {
+        93_000
+    }
+}
+
+/// The nearest whole number on the line from `low` to `high`, at `part` of `whole`.
+#[total]
+fn between(part: u32, whole: u32, low: u32, high: u32) -> u32
+    requires { part ≤ whole × 0 < whole × whole ≤ 65536 × low ≤ high × high ≤ 93000 }
+    ensures is { result ≡ between part whole low high }
+    ensures few { low ≤ result × result ≤ high }
+{
+    let sum = (whole - part) as u64 * low as u64 + part as u64 * high as u64;
+    ((sum + whole as u64 / 2) / whole as u64) as u32
 }
 
 /// `modeled_primary_ms`: what a pass takes with so many drafts, in microseconds. `extra` is what the length of the text
@@ -121,6 +178,14 @@ impl Alone {
             copied: false,
             rate: 0,
         }
+    }
+
+    /// Whether a pass had eight drafts already. As long as none had, an eighth draft has to be worth more.
+    #[total]
+    pub fn tested(&self) -> bool
+        ensures { result ≡ self.now.tested }
+    {
+        self.tested
     }
 
     /// `m9_passes_profitability_gate`: whether an eighth draft brings more tokens for its time. As long as there was
@@ -227,7 +292,7 @@ impl Alone {
     pub fn copied(&mut self, count: u32, accepted: u32)
         requires { Right self.old }
         ensures right { Right self.new }
-        ensures is { self.new ≡ copied self.old count accepted }
+        ensures is { self.new ≡ copied_one self.old count accepted }
     {
         self.copies.add(count, accepted);
         self.copied = true;
@@ -270,4 +335,72 @@ fn next_depth(depth: u32, accepted: u32, twice: bool, whole: bool) -> u32
     } else {
         accepted + 1
     }
+}
+
+#[total]
+fn all_known(numbers: &[Option<u32>]) -> bool
+    ensures { result ≡ all_known numbers.now }
+{
+    let mut index = 0;
+    while index < numbers.len() {
+        if numbers[index].is_none() {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// `dual_conf_prefix_limit`: how many of the drafter's tokens are checked. For each of them, `sure` is how likely the
+/// drafter thinks that it is right, and `first` how likely the model draws it after those before it. The first one
+/// always stays. If one of the numbers is missing, all stay. `temperature` is the bits of a float.
+#[total]
+pub fn keep(sure: &[Option<u32>], first: &[Option<u32>], temperature: u32) -> u32
+    requires { length sure.now ≤ 8 × (length first.now ≡ length sure.now) }
+    ensures is { result ≡ keep sure.now first.now temperature }
+    ensures few { result ≤ length sure.now }
+    ensures one { 0 < length sure.now → 0 < result }
+{
+    let count = sure.len() as u32;
+    if temperature == 0 || WARM < temperature || !all_known(sure) || !all_known(first) {
+        return count;
+    }
+    let (mut right, mut at) = (ONE, 0);
+    while at < sure.len() {
+        let (Some(own), Some(chance)) = (sure[at], first[at]) else {
+            return count;
+        };
+        right = right * lesser(own, ONE as u32) as u64 / ONE;
+        if 0 < at && right < UNSURE && chance < POOR {
+            return at as u32;
+        }
+        at += 1;
+    }
+    count
+}
+
+/// Tokens of the text that go on where the `drafts` end, or no copy. `most` is how many drafts the request may have in
+/// all, and `rows` how many rows the pass has left after these.
+#[total]
+pub fn go_on(text: &Text, drafts: &[u32], most: u32, rows: u32) -> Copy
+    requires { Text_right text.now × length drafts.now ≤ 8 }
+    ensures is { result ≡ go_on text.now.tokens drafts.now most rows }
+    ensures stands { 0 < result.count → Stands text.now.tokens (tail_of text.now.tokens drafts.now) result }
+    ensures few {
+        result.count ≤ 4 × result.count ≤ rows
+          × (0 < result.count → length drafts.now + result.count ≤ 8 × length drafts.now + result.count ≤ most)
+    }
+{
+    let count = drafts.len() as u32;
+    let room = lesser(MOST_AFTER, lesser(less(lesser(8, most), count), rows));
+    if count == 0 || room < LEAST_AFTER {
+        return Copy { from: 0, count: 0, matched: 0 };
+    }
+    let tokens = text.tokens();
+    let start = if BEFORE < tokens.len() { tokens.len() - BEFORE } else { 0 };
+    let mut tail = Vec::new();
+    tail.extend_from_copies(tokens.split_at(start).1);
+    tail.extend_from_copies(drafts);
+    let copy = text.find(tail.as_slice(), room);
+    if copy.count < LEAST_AFTER { Copy { from: 0, count: 0, matched: 0 } } else { copy }
 }

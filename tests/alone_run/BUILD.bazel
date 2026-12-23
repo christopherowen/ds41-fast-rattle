@@ -5,6 +5,8 @@ rattle_binary(
     name = "alone_run",
     deps = [
         "//alone",
+        "//chances",
+        "//copies",
         "@rattle//library/std",
     ],
 )

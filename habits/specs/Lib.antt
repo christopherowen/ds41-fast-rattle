@@ -25,7 +25,7 @@ is_below part chance degree =
           (leb (part * part * (part * part)) (chance * one))))
 
 -- The greatest number up to `most` for which it holds.
-pub greatest : (ℕ → Bool) → (most : ℕ) → ℕ
+unfoldable pub greatest : (ℕ → Bool) → (most : ℕ) → ℕ
 greatest holds zero = 0
 greatest holds (suc most) = cond (holds (suc most)) (suc most) (greatest holds most)
 

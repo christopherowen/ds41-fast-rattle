@@ -194,8 +194,9 @@ impl-Window-survive-loop-at-preserved it =
 pub impl-Copying-choose-returns-clause-few : goal.impl-Copying-choose-returns-clause-few-goal
 impl-Copying-choose-returns-clause-few it =
     let copies = it.args.self.now.copies.outcomes in
-    let (few, _, _, _, best, _) = it.loop-count.invariant in
-    let small : it.loop-count.best ≤ it.loop-count.count = it.loop-count.invariant.12 in
+    let few : it.loop-count.count ≤ it.if-most-le2.cap = it.loop-count.invariant.0 in
+    let best : it.loop-count.best ≡ best_of copies it.args.at it.loop-count.count = it.loop-count.invariant.4 in
+    let small : it.loop-count.best ≤ it.loop-count.count = it.loop-count.invariant.13 in
     let cap : it.if-most-le2.cap ≤ it.args.there = elim it.if-most-le2.branch [
       | inl way ↦ omega only (way.cap-is, it.if-there-lt2.is)
       | inr way ↦ grind only (way.cap-is, way.lesser-cap.ensures.value)
@@ -214,7 +215,8 @@ pub impl-Copying-choose-returns-clause-best : goal.impl-Copying-choose-returns-c
 impl-Copying-choose-returns-clause-best it other _ two few some =
     let copies = it.args.self.now.copies.outcomes in
     let at = it.args.at in
-    let (small, _, _, _, best, _) = it.loop-count.invariant in
+    let small : it.loop-count.count ≤ it.if-most-le2.cap = it.loop-count.invariant.0 in
+    let best : it.loop-count.best ≡ best_of copies at it.loop-count.count = it.loop-count.invariant.4 in
     let cap : it.if-most-le2.cap ≡ cap_of it.args.there it.args.most = elim it.if-most-le2.branch [
       | inl way ↦ grind only (way.cap-is, way.if-most-le2.is)
       | inr way ↦ grind only (way.cap-is, way.lesser-cap.ensures.value, way.if-most-le2.is)
@@ -235,6 +237,12 @@ impl-Copying-choose-returns-clause-best it other _ two few some =
     real : (copies : List Outcome) (at other best : ℕ) → 2 ≤ other → 0 < best
         → tokens_at copies at other * time_at at best ≤ tokens_at copies at best * time_at at other
         → expected copies at other * time_of best at ≤ expected copies at best * time_of other at
-    real copies at zero _ two _ _ = absurd (omega only two)
-    real copies at (suc _) zero _ some _ = absurd (omega only some)
-    real copies at (suc _) (suc _) _ _ all = all
+    real copies at other best two some all =
+        let one : tokens_at copies at other ≡ expected copies at other = grind only two in
+        let time : time_at at other ≡ time_of other at = grind only two in
+        let found : tokens_at copies at best ≡ expected copies at best = grind only some in
+        let most : time_at at best ≡ time_of best at = grind only some in
+        subst (λ n. n * time_of best at ≤ expected copies at best * time_of other at) one
+          (subst (λ n. tokens_at copies at other * n ≤ expected copies at best * time_of other at) most
+            (subst (λ n. tokens_at copies at other * time_at at best ≤ n * time_of other at) found
+              (subst (λ n. tokens_at copies at other * time_at at best ≤ tokens_at copies at best * n) time all)))

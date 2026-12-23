@@ -32,46 +32,109 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | Which slots decode | 1735–1748 | on | state of each request | `step` |
 | Whether a part of a prompt goes first | 1761–1782 | on | `DS41_PREFILL_SLICE_ADAPTIVE` | `passes` |
 | Passes with few slots each | 1840–1895 | off: only with token or block checks | `DS41_SPEC_VERIFY_MODE` | |
-| Depth for one stream | 2126–2170, `ds41_c1_adaptive_depth.hpp` | on, up to 8 | accepted runs of the last 16 passes, prices, room | |
-| Depth 7 after 5 accepted drafts | 2140–2146, 2171–2186 | on, for at most 2 slots that decode | last count of accepted drafts | |
-| Most drafts for a count of slots | 2195–2204, `max_proposals_per_slot` | on: 6 for 2 slots, 5 for 3 to 16, then 4, 3, 2 | count of slots | |
-| Depth by how long runs are | 2219–2248, `ds41_dspark_adapt_blk.hpp` | on for 2 to 16 slots | a score for each request | |
-| Rows for more than 16 slots | 2249–2269, `predraft_slot_cap` | on | count of slots, steps so far | |
+| Depth for one stream | 2126–2170, `ds41_c1_adaptive_depth.hpp` | on, up to 8 | accepted runs of the last 16 passes, prices, room | `alone` |
+| Depth 7 after 5 accepted drafts | 2140–2146, 2171–2186 | on, for at most 2 slots that decode | last count of accepted drafts | `drafts` |
+| Most drafts for a count of slots | 2195–2204, `max_proposals_per_slot` | on: 6 for 2 slots, 5 for 3 to 16, then 4, 3, 2 | count of slots | `drafts` |
+| Depth by how long runs are | 2219–2248, `ds41_dspark_adapt_blk.hpp` | on for 2 to 16 slots | a score for each request | `drafts` |
+| Rows for more than 16 slots | 2249–2269, `predraft_slot_cap` | on | count of slots, steps so far | `drafts` |
 | Fewer drafts for a slot that is ahead | `compute_straggler_slot_caps` | off: `DS41_B18_LEAD_CUTOFF` is 0 | | |
 | No drafts from so many slots on | `c64_k0_min_slots` | off: 0 | | |
-| A copy from the text for one stream | 2433–2475, `select_pld_draft` | on: greedy, or `top_p` 1 and `top_k` 0 | text, match, drafts | `copies` finds it |
-| A copy from the text otherwise | 2478–2513, `AdaptiveWideCopyPolicy` | on | text, what copies did before | `copies` finds it |
+| A copy from the text for one stream | 2433–2475, `select_pld_draft` | on: greedy, or `top_p` 1 and `top_k` 0 | text, match, drafts | `alone`: `copies` finds it |
+| A copy from the text otherwise | 2478–2513, `AdaptiveWideCopyPolicy` | on | text, what copies did before | `drafts`: `copies` finds it, `habits` says how long |
 | A guess from tables of what followed what | 2583–2620, `query_draft` in `ds41_tage_ras.hpp` | on for greedy slots without a copy: a table of 3.4 MiB for each request | the last 34 tokens | `guess` |
-| The end of a request, its positions and the pages | 2369–2700 | on | `max_tokens`, length of the model | |
-| All slots at most as deep as fits a rectangle | 2706–2752 | on | limits of a pass | |
+| The end of a request, its positions and the pages | 2369–2700 | on | `max_tokens`, length of the model | `drafts`, but for the pages |
+| All slots at most as deep as fits a rectangle | 2706–2752 | on | limits of a pass | `drafts` |
 
 ## After the drafter
 
 | Decision | Where | By default | From what | Ported |
 |---|---|---|---|---|
 | How likely a draft is accepted | `accept_probability` in `ds41_profiled_budget.hpp` | on for 2 to 64 slots | the drafter's two numbers for it, temperature | `chances` |
-| How likely a copy is accepted | `copy_survival` in `ds41_dspark_adapt_blk.hpp` | on for 8 to 64 slots, else 0.99 for each token | match, what copies did before | |
+| How likely a copy is accepted | `copy_survival` in `ds41_dspark_adapt_blk.hpp` | on for 8 to 64 slots, else 0.99 for each token | match, what copies did before | `habits` |
 | Shares of the slots | 4001–4185, `profiled_budget::plan` | on for 2 to 64 slots | the above, a table of prices | `shares` |
 | Shares by a fixed count of rows | `GlobalScoredPrefixBudget::allocate`, MoE-TETRIS | not reached: `plan` comes first | `DS41_PROFILED_BUDGET=0` | |
-| Cut where both numbers are low | 3535–3560, `dual_conf_prefix_limit` | on for temperatures up to 0.7 | the drafter's two numbers | |
+| Cut where both numbers are low | 3535–3560, `dual_conf_prefix_limit` | on for temperatures up to 0.7 | the drafter's two numbers | `alone` |
 | The tree of one stream, sampled | 3480–3870, `ds41_c1_routing_tree.hpp` | on, one branch of up to 3 tokens | three candidates for each depth, experts of tokens seen before | `branch`, with `routes` |
 | The tree of one stream, greedy | 3892–4000, `ds41_c1_opt_tree.hpp` | on | two candidates for each depth, and no experts | `tree` |
 | A line of 8 drafts instead of the tree | 3839–3868, `should_choose_linear_k8` | on | prices, whether 9 rows were tried | `eight` in `tree` |
-| The other token of the last miss as a branch | `WrongPathReuseState` in `ds41_gumbel_top8_switch.hpp` | on, one stream, sampled | what the target chose after a miss | |
-| Going on after the drafts from the text | 4215–4560 | on for 1 or 2 requests, up to 4 tokens | text with the drafts | `copies` finds it |
+| The other token of the last miss as a branch | `WrongPathReuseState` in `ds41_gumbel_top8_switch.hpp` | on, one stream, sampled | what the target chose after a miss | `misses` changes the chances |
+| Going on after the drafts from the text | 4215–4560 | on for 1 or 2 requests, up to 4 tokens | text with the drafts | `alone`: `copies` finds it |
 | Whether a branch has its pages | 4588–4850 | on | free pages | `serve` |
 
 ## After the check
 
 | What is learnt | Where | By default | Ported |
 |---|---|---|---|
-| Score of how long runs are | 5575–5880, `RunScore` | on | |
-| What copies did | the same, `observe_wide`, `observe_narrow` | on | |
-| Depth for one stream | `C1AdaptState` | on | |
+| Score of how long runs are | 5575–5880, `RunScore` | on | `habits` |
+| What copies did | the same, `observe_wide`, `observe_narrow` | on | `habits` |
+| Depth for one stream | `C1AdaptState` | on | `alone` |
 | What a step brought against its plan | 6096–6150, `TreeRenewalState` | on | `earns` |
 | Experts of a token | `route_history` | on | `routes` |
 | The same for planners of more streams | `expert_affinity` | on, but the default ones don't read it | |
-| Other token after a miss | `wpr_state` | on | |
+| Other token after a miss | `wpr_state` | on | `misses` |
+
+## What the loop holds, and when it calls what
+
+For each slot the loop holds a `drafts::Request`. It makes one with `Request::new(tokens, heat, at, left)` when the
+prompt is read and its first token is there: `tokens` are the prompt and that token, `at` is the place of that token,
+and `left` is how many more may come. A slot without a request has `Request::new(&[], Heat::Greedy, 0, 0)`, which
+never gets a draft. `heat` comes from `chances::heat_of`, with the temperature as the bits of a float.
+
+For the engine it holds `Limits`, which never changes, and a count of the passes with slots that decode. In `Limits`,
+`places` is the length of the model, `rows` how many rows a pass may have, and `heads` for how many the mover gives
+chances.
+
+Before a pass, with the slots that `step` chose in `who`:
+
+1. `plan(all, who, limits, turn)` says for each slot where its drafts come from. For `Source::Copy(copy)` they are
+   `text().tokens()[copy.from..]`.
+2. If `deepest(sources)` isn't 0, the drafter makes so many tokens for each slot with `Source::Drafter`, in the order
+   of `who`. Its answer is a rectangle, so it also makes tokens that nobody uses.
+3. With two slots or more, `cut(all, who, sources, seen, sure, limits, turn)` says how many drafts of each slot are
+   checked. `sure` are the drafter's confidences and `seen` the chances of the draw, both as bits of floats, `deepest`
+   for each slot that the drafter worked for. `seen` may be empty, but the C++ has both. A slot that decodes alone has
+   all its drafts checked.
+4. A pass has one row for each slot, and one for each draft that is checked. That is never more than `rows` or 192,
+   and no draft stands after a request's last token or the model's last position. Whether the slot has pages for its
+   drafts is the pool's to say. If it hasn't, the loop takes fewer drafts, and says so in step 5.
+
+After a pass, for each slot:
+
+5. `learn(source, chances, checked, accepted, more, tokens)`. `source` is what `plan` said, `chances` are the slot's
+   eight numbers in `Cut::chances` (none if it decoded alone), `checked` is how many drafts were in the pass,
+   `accepted` how many of these were right, and `tokens` what the request got, with the one that the model chose
+   itself. `more` is the time of other rows of this slot, 0 without any.
+
+## The same with one request
+
+While the engine holds only one request, `alone` takes the place of `plan` and `cut`. For each slot the loop also
+holds an `alone::Alone` and a `misses::Miss`, both new with each request.
+
+Before a pass:
+
+1. `most` is the least of 8, `request.room(places)` and `rows - 1`, and `extra` is `extra_of(request.at())`.
+   `alone.depth(most, extra)` is the drafter's depth. If it is 0, there are no drafts.
+2. A copy comes first. If the request is greedy, or has `top_p` 1 and `top_k` 0, then `copy` is
+   `request.text().propose(depth)` and `alone.copy(copy.count, copy.matched, depth, extra)` says how much of it is
+   taken. With other sampling `request.source(depth, most)` decides. If there is a copy, the drafter doesn't run, and
+   nothing more is chosen.
+3. For a sampled request without a grammar, `miss.raise(at, guesses, drawn)` changes how likely the drafter's tokens
+   are. `drawn` says that these chances are those of the draw. After that `miss.forget()`.
+4. `keep(sure, first, temperature)` says how many of the drafts stay. `sure` are the drafter's confidences, read with
+   `chances::read`, and `first` the raised chances of its own tokens. Then comes the tree.
+5. Without a tree, and also with two requests after `cut`, `go_on(request.text(), drafts, most, rows)` lets up to four
+   tokens of the text follow the drafter's. Here `most` isn't more than `keep` left, and `rows` is what the pass has
+   left. With two slots a pass has 12 rows in all.
+
+After a pass that gave the request a token:
+
+6. `alone.drafted(count, accepted, tokens, extra)`, where `count` are the drafter's tokens in the pass, also if there
+   were none, or `alone.copied(count, accepted)` after a copy. `extra` is that of step 1. Tokens of the text after the
+   drafter's count in neither.
+7. `miss.learn(at, chosen, accepted)` with what the model chose in each row of the drafts, for any slot whose request
+   goes on, and in passes with several slots too. If a branch was taken or there is a grammar, `miss.forget()`.
+8. `request.learn` as above, without chances. `checked` are the drafter's tokens, and the time of those that followed
+   goes into `more`: 1750 for each, and 1200 for each row of a branch.
 
 ## What the planners read
 

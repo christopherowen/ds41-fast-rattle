@@ -41,25 +41,25 @@ rows * 7168
 ----
 + lesser(fixed, FIXED)
 =>
-+ fixed % FIXED
++ lesser(fixed, FIXED + 1)
 ----
     if taken == 8 {
         return 0;
-    }
 =>
-
+    if taken == 8 {
+        return before;
 ----
     lesser(chances[8 * slot + taken as usize], before)
 =>
-    chances[8 * slot + taken as usize]
+    lesser(chances[8 * slot + taken as usize], SURE)
 ----
 old < new || (old == new && few < many)
 =>
 old <= new || (old == new && few < many)
 ----
-old < new || (old == new && few < many)
+offers[slot], taken[slot], taken[best]);
 =>
-old < new || (old == new && many < few)
+offers[slot], taken[best], taken[slot]);
 ----
 (first, first, slots - 1)
 =>
@@ -71,7 +71,7 @@ if slot + 1 == slots { first } else { slot + 1 }
 ----
 turn as usize % slots;
 =>
-0;
+(turn as usize + 1) % slots;
 ----
     if slots == 0 || cap <= slots {
 =>
@@ -79,9 +79,10 @@ turn as usize % slots;
 ----
         if chance == 0 {
             break;
-        }
 =>
-
+        if chance == 0 {
+            keep = 0;
+            break;
 ----
 offers[slot] = chance_of(chances, slot, taken[slot], chance);
 =>
@@ -93,11 +94,11 @@ if kept * (cost as u64) < value * (next as u64) {
 ----
                 cost = next;
 =>
-
+                cost = next + 1;
 ----
         if is_size(now) {
 =>
-        if now <= ROWS {
+        if is_size(now + 1) {
 ----
 count(order.as_slice(), keep, slots)
 =>

@@ -11,7 +11,7 @@ ghost {
     from Rattle.drafts.specs use
         All_there, Each_few, Each_inside, Each_most, Learnt, Whole, added, between, block, body, chances_for, count_of,
         cut, deepest, depths, drafting, drafts_of, equal_part, fits, fixed_price, flat, fresh, lesser, next_chance,
-        number, own_depth, pass_time, plan, room_of, source_of
+        narrow, number, own_depth, pass_time, plan, room_of, source_of
 };
 ghost { from Rattle.chances.specs use Within };
 ghost { from Rattle.copies.specs use Right };
@@ -102,20 +102,42 @@ impl Source {
 }
 
 impl Request {
-    /// How many drafts a request may have: none may stand after its last token, or after the last position.
+    /// The tokens of the request, with the one that comes next in the model as the last.
     #[total]
-    fn room(&self, places: u32) -> u32
-        ensures { result ≡ room_of places self.now }
+    pub fn text(&self) -> &Text
+        ensures { result.now ≡ self.now.text }
     {
-        if self.at == 0 { 0 } else { lesser(less(places, self.at + 1), less(self.left, 1)) }
+        &self.text
     }
 
-    /// `plan_depths` for fewer than eight slots: five drafts, or up to seven for a request whose runs are long.
+    /// Where the next token of the model is.
+    #[total]
+    pub fn at(&self) -> u32
+        ensures { result ≡ self.now.at }
+    {
+        self.at
+    }
+
+    /// How many drafts a request may have: none may stand after its last token, or after the last position.
+    #[total]
+    pub fn room(&self, places: u32) -> u32
+        ensures { result ≡ room_of places self.now }
+    {
+        if self.at == 0 { 0 } else { lesser(less(less(places, self.at), 1), less(self.left, 1)) }
+    }
+
+    /// `plan_depths` for fewer than eight slots: five drafts, or up to seven for a request whose runs are long. A slot
+    /// that decodes alone has seven after a pass with five right.
     #[total]
     fn depth(&self, slots: u32, limits: Limits) -> u32
         ensures { result ≡ own_depth slots limits self.now }
     {
-        if 3 * ONE < self.runs.mean() && fits(slots, 7, limits) {
+        let long = if slots == 1 {
+            5 <= self.accepted
+        } else {
+            3 * ONE < self.runs.mean() && fits(slots, 7, limits)
+        };
+        if long {
             7
         } else if slots == 2 && 5 <= self.accepted {
             6
@@ -127,7 +149,7 @@ impl Request {
     /// Where the drafts come from: up to `most` of a copy, if there is one that is worth it, and else up to `depth` of
     /// the drafter.
     #[total]
-    fn source(&self, depth: u32, most: u32) -> Source
+    pub fn source(&self, depth: u32, most: u32) -> Source
         requires { Whole self.now × depth ≤ most }
         ensures is { result ≡ source_of depth most self.now }
         ensures few { count_of result ≤ most }
@@ -211,10 +233,19 @@ fn depths(all: &[Request], who: &[usize], limits: Limits, turn: u64) -> Vec<u32>
     depths
 }
 
-/// Where the drafts of each slot of `who` come from, when 2 to 64 slots decode. `turn` counts the passes.
+/// With two to seven slots a copy gets no more rows than the drafter would.
+#[total]
+fn narrow(slots: u32) -> bool
+    ensures { result ≡ narrow slots }
+{
+    1 < slots && slots < WIDE
+}
+
+/// Where the drafts of each slot of `who` come from, when up to 64 slots decode. `turn` counts the passes. A slot that
+/// decodes alone while other requests wait has all of these drafts checked, without `cut`.
 #[total]
 pub fn plan(all: &[Request], who: &[usize], limits: Limits, turn: u64) -> Vec<Source>
-    requires { All_there all.now who.now × 2 ≤ length who.now × length who.now ≤ lesser 64 limits.rows }
+    requires { All_there all.now who.now × length who.now ≤ lesser 64 limits.rows }
     ensures is { result ≡ plan all.now who.now limits turn }
     ensures count { length result ≡ length who.now }
     ensures rows { length result + drafts_of result ≤ lesser 192 limits.rows }
@@ -237,7 +268,7 @@ pub fn plan(all: &[Request], who: &[usize], limits: Limits, turn: u64) -> Vec<So
         let depth = lesser(depths[index], limit - used - (slots - index as u32));
         ahead -= depths[index] + 1;
         // A copy costs no time of the drafter, so it may be longer where the rows allow it: `copy_cap`.
-        let most = if slots < WIDE || depth == 0 {
+        let most = if narrow(slots) || depth == 0 {
             depth
         } else {
             let free = lesser(DRAFTS, less(limit, used + ahead + 1));
@@ -444,7 +475,7 @@ fn fixed_price(slots: u32, drafting: u32, body: u32, places: u64) -> u32
 fn pass_time(rows: u32, at: u32) -> u32
     requires { rows ≤ 9 }
     ensures is { result ≡ pass_time rows at }
-    ensures few { 0 < result }
+    ensures few { 0 < result × result ≤ 137750 }
 {
     let floor = if at <= 8192 {
         29_000
@@ -500,11 +531,13 @@ impl Request {
 
     /// A pass is over. `source` is what `plan` said for this slot, `chances` its eight numbers of `Cut`, `checked` how
     /// many of its drafts were in the pass, `accepted` how many of them were right, and `tokens` what the request got.
+    /// `more` is the time in microseconds that other rows of this slot took: 1750 for each token that followed the
+    /// drafter's, for example.
     #[total]
-    pub fn learn(&mut self, source: Source, chances: &[u32], checked: u32, accepted: u32, tokens: &[u32])
-        requires { Whole self.old × checked ≤ 8 }
+    pub fn learn(&mut self, source: Source, chances: &[u32], checked: u32, accepted: u32, more: u32, tokens: &[u32])
+        requires { Whole self.old × checked ≤ 8 × more ≤ 1000000 }
         ensures whole { Whole self.new }
-        ensures is { Learnt self.old source chances.now checked accepted tokens.now self.new }
+        ensures is { Learnt self.old source chances.now checked accepted more tokens.now self.new }
     {
         self.accepted = if tokens.len() == 0 { 0 } else { lesser(accepted, checked) };
         if tokens.len() == 0 {
@@ -519,7 +552,7 @@ impl Request {
                 self.copying.copied(checked, accepted);
             } else {
                 let count = if tokens.len() < 64 { tokens.len() as u32 } else { 64 };
-                self.copying.passed(count, pass_time(checked + 1, self.at));
+                self.copying.passed(count, pass_time(checked + 1, self.at) + more);
             }
         }
         add_all(&mut self.text, tokens);
