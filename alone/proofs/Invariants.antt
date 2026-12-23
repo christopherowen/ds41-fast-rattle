@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.alone.crate.given as given
+use Rattle.alone.specs as specs
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.habits.specs use survival
+from std.Path use ◌≡◌
+
+abbrev pub expected {𝓁} : given.expected-given {𝓁, _}
+expected = record {
+  loop-at = λ now.
+      let outcomes = now.window.now.outcomes in
+      (now.at ≤ now.count) × (now.tokens ≡ specs.expected outcomes now.prior now.at)
+        × (now.survives ≡ survival outcomes now.at) × (now.power ≡ specs.power now.prior now.at)
+        × (now.survives ≤ 1073741824) × (now.power ≤ 1073741824)
+        × (1073741824 ≤ now.tokens) × (now.tokens ≤ (now.at + 1) * 1073741824);
+  loop-at-measure = λ now. now.count - now.at;
+}

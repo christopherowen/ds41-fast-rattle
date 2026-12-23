@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Runs the choices of one stream for tests/alone_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "alone_run",
+    deps = [
+        "//alone",
+        "@rattle//library/std",
+    ],
+)

@@ -1,0 +1,204 @@
+-- What one more pass, one more token and one more try change.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Steps ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.habits.specs use
+    best_of, blend, expected, failed, greatest, is_below, is_better, is_risked, risked, time_at, time_of, tokens_at
+from Rattle.habits.types use Outcome
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use length, set
+from native.Nat use div-le_of_le-mul
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub true_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+pub plain : (n : ℕ) → 0 + n ≡ n
+plain _ = omega only
+
+-- ## Products
+
+pub more-times : (a b k : ℕ) → a ≤ b → a * k ≤ b * k
+more-times zero _ _ _ = omega only
+more-times (suc _) zero _ never = absurd (omega only never)
+more-times (suc a) (suc b) k less = omega only (more-times a b k (omega only less))
+
+pub times-both : (a b c d : ℕ) → a ≤ b → c ≤ d → a * c ≤ b * d
+times-both a b c d one two = grind only (more-times a b c one, more-times c d b two)
+
+pub once-less : (a b k : ℕ) → 0 < k → a * k ≤ b * k → a ≤ b
+once-less a b k some less = elim (true_or_not (leb a b)) [
+  | inl is ↦ grind only is
+  | inr isnt ↦ absurd (omega only (more-times (suc b) a k (grind only isnt), some, less))
+]
+
+-- If a pays no more than b, and b no more than c, then a pays no more than c.
+pub pays-on : (a b c p q r : ℕ) → 0 < q → a * q ≤ b * p → b * r ≤ c * q → a * r ≤ c * p
+pays-on a b c p q r some one two =
+    once-less (a * r) (c * p) q some
+      (grind only (more-times (a * q) (b * p) r one, more-times (b * r) (c * q) p two))
+
+-- ## Roots
+
+is-more : (part more degree chance : ℕ) → part ≤ more → is_below more chance degree ≡ true
+    → is_below part chance degree ≡ true
+is-more part more degree chance less is-so =
+    let two = times-both part more part more less less in
+    let three = times-both (part * part) (more * more) part more two less in
+    let four = times-both (part * part) (more * more) (part * part) (more * more) two two in
+    grind only (less, is-so, two, three, four)
+
+not-more : (part more degree chance : ℕ) → part ≤ more → is_below part chance degree ≡ false
+    → is_below more chance degree ≡ false
+not-more part more degree chance less not-so = elim (true_or_not (is_below more chance degree)) [
+  | inl is-so ↦ absurd (grind only (is-more part more degree chance less is-so, not-so))
+  | inr is ↦ is
+]
+
+greatest-is : (holds : ℕ → Bool) (low most : ℕ) → low ≤ most → holds low ≡ true
+    → ((n : ℕ) → low < n → n ≤ most → holds n ≡ false) → greatest holds most ≡ low
+greatest-is holds low zero few _ _ = let none : low ≡ 0 = omega only few in sym none
+greatest-is holds low (suc most) few is-so not-so = elim (true_or_not (leb low most)) [
+  | inl less ↦
+      let here : holds (suc most) ≡ false = not-so (suc most) (grind only less) (omega only) in
+      let rest : greatest holds most ≡ low =
+          greatest-is holds low most (grind only less) is-so (λ n more few-n. not-so n more (omega only few-n)) in
+      grind only (here, rest)
+  | inr isnt ↦
+      let same : low ≡ suc most = grind only (few, isnt) in
+      let here : holds (suc most) ≡ true = ap holds (sym same) ∙ is-so in
+      grind only (here, same)
+]
+
+-- The search ends at the root.
+pub root-found : (chance degree low : ℕ) → low ≤ 32768 → is_below low chance degree ≡ true
+    → (low + 1 < 32769 → is_below (low + 1) chance degree ≡ false)
+    → greatest (λ part. is_below part chance degree) 32768 ≡ low
+root-found chance degree low few is-so not-so =
+    greatest-is (λ part. is_below part chance degree) low 32768 few is-so
+      (λ n more few-n. not-more (low + 1) n degree chance (omega only more) (not-so (omega only (more, few-n))))
+
+pub none-below : (chance degree : ℕ) → is_below 0 chance degree ≡ true
+none-below chance degree = grind only
+
+-- ## Parts
+
+pub quotient-few : (a b most : ℕ) → a ≤ b * most → a / b ≤ most
+quotient-few a b most few = div-le_of_le-mul b few
+
+pub times-few : (part most whole : ℕ) → part ≤ most → part * whole / whole ≤ most
+times-few part most whole few =
+    quotient-few (part * whole) whole most (grind only (more-times part most whole few))
+
+-- What is at most the base is at most one of it.
+pub ratio-few : (last base : ℕ) → last ≤ base → last * 1073741824 / base ≤ 1073741824
+ratio-few last base few = quotient-few (last * 1073741824) base 1073741824 (omega only few)
+
+pub each-few : (last each base : ℕ) → last ≤ base → each ≤ 32768 → last * each / 32768 ≤ base
+each-few last each base few small =
+    let all : last * each ≤ base * 32768 = times-both last base each 32768 few small in
+    quotient-few (last * each) 32768 base (omega only all)
+
+pub blend-few : (count prior survives : ℕ) → prior ≤ 1073741824 → survives ≤ 1073741824
+    → blend count prior survives ≤ 1073741824
+blend-few count prior survives one two =
+    let all : survives * count ≤ 1073741824 * count = more-times survives 1073741824 count two in
+    quotient-few (2 * prior + count * survives) (2 + count) 1073741824 (grind only (all, one))
+
+pub survive-few : (before risked failed : ℕ) → before * (risked - failed) / risked ≤ before
+survive-few before risked failed =
+    let all : (risked - failed) * before ≤ risked * before =
+        more-times (risked - failed) risked before (omega only) in
+    quotient-few (before * (risked - failed)) risked before (grind only all)
+
+pub part-few : (before part : ℕ) → before ≤ 1073741824 → part ≤ 1073741824 → before * part / 1073741824 ≤ 1073741824
+part-few before part one two =
+    let all : before * part ≤ 1073741824 * 1073741824 = times-both before 1073741824 part 1073741824 one two in
+    quotient-few (before * part) 1073741824 1073741824 (omega only all)
+
+-- ## Outcomes
+
+pub length-more : (list : List Outcome) (one : Outcome) → length (list ++ (one ∷ [])) ≡ suc (length list)
+length-more [] _ = refl
+length-more (_ ∷ rest) one = ap suc (length-more rest one)
+
+pub length-set : (list : List Outcome) (at : ℕ) (one : Outcome) → length (set list at one) ≡ length list
+length-set [] _ _ = grind only
+length-set (_ ∷ _) zero _ = grind only
+length-set (_ ∷ rest) (suc at) one = grind only (length-set rest at one)
+
+pub failed-few : (list : List Outcome) (count : ℕ) → failed list count ≤ risked list count
+failed-few [] _ = omega only
+failed-few (one ∷ rest) count = grind only (failed-few rest count)
+
+-- ## The best length
+
+expected-some : (copies : List Outcome) (at count : ℕ) → 1073741824 ≤ expected copies at count
+expected-some copies at zero = omega only
+expected-some copies at (suc count) = grind only (expected-some copies at count)
+
+-- No length up to `most` brings more for its time than the one that is found.
+pub best-is : (copies : List Outcome) (at most other : ℕ) → 2 ≤ other → other ≤ most
+    → (0 < best_of copies at most) × (tokens_at copies at other * time_at at (best_of copies at most)
+        ≤ tokens_at copies at (best_of copies at most) * time_at at other)
+best-is copies at zero other some few = absurd (omega only (some, few))
+best-is copies at (suc most) other some few =
+    let best = best_of copies at most in
+    let next = suc most in
+    let times : (count : ℕ) → 0 < time_at at count = λ count. grind only in
+    let real : 2 ≤ next = omega only (some, few) in
+    elim (true_or_not (is_better copies at best next)) [
+      | inl is-so ↦
+          let is : best_of copies at next ≡ next = grind only is-so in
+          let more : tokens_at copies at best * time_at at next ≤ tokens_at copies at next * time_at at best =
+              grind only is-so in
+          subst
+            (λ n. (0 < n) × (tokens_at copies at other * time_at at n ≤ tokens_at copies at n * time_at at other))
+            (sym is)
+            (omega only, elim (same_or_less other most few) [
+              | inl same ↦ subst
+                  (λ n. tokens_at copies at n * time_at at next ≤ tokens_at copies at next * time_at at n) (sym same)
+                  (omega only)
+              | inr less ↦
+                  pays-on (tokens_at copies at other) (tokens_at copies at best) (tokens_at copies at next)
+                    (time_at at other) (time_at at best) (time_at at next) (times best)
+                    (best-is copies at most other some less).1 more
+            ])
+      | inr not-so ↦
+          let is : best_of copies at next ≡ best = grind only not-so in
+          subst
+            (λ n. (0 < n) × (tokens_at copies at other * time_at at n ≤ tokens_at copies at n * time_at at other))
+            (sym is)
+            (elim (same_or_less other most few) [
+              | inl same ↦
+                  let less : tokens_at copies at next * time_at at best ≤ tokens_at copies at best * time_at at next =
+                      grind only (not-so, real) in
+                  let found : 0 < best = grind only (not-so, real, expected-some copies at next) in
+                  subst
+                    (λ n. (0 < best)
+                      × (tokens_at copies at n * time_at at best ≤ tokens_at copies at best * time_at at n)) (sym same)
+                    (found, less)
+              | inr less ↦ best-is copies at most other some less
+            ])
+    ]
+  where
+    same_or_less : (a b : ℕ) → a ≤ suc b → (a ≡ suc b) ⊎ (a ≤ b)
+    same_or_less a b less = elim (true_or_not (eqb a (suc b))) [
+      | inl is ↦ inl (grind only is)
+      | inr isnt ↦ inr (grind only (isnt, less))
+    ]
+
+pub best-two : (copies : List Outcome) (at most : ℕ) → (best_of copies at most ≡ 0) ⊎ (2 ≤ best_of copies at most)
+best-two copies at zero = inl refl
+best-two copies at (suc most) = elim (true_or_not (is_better copies at (best_of copies at most) (suc most))) [
+  | inl is-so ↦ inr (grind only is-so)
+  | inr not-so ↦
+      let is : best_of copies at (suc most) ≡ best_of copies at most = grind only not-so in
+      subst (λ n. (n ≡ 0) ⊎ (2 ≤ n)) (sym is) (best-two copies at most)
+]

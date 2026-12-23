@@ -1,0 +1,361 @@
+-- What each slot's drafts add to a pass.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Steps ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.copies.specs use found_by
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.drafts.specs use
+    All_there, Each_few, Inside, Whole, block, count_of, deepest, depth_left, depth_of, depths, depths_from, drafting,
+    drafts_of, equal_part, flat, flat_all, flat_one, greater, is_drafter, lesser, means_of, most_of, next_source,
+    own_depth, picked, places_of, room_of, rows_of, source_of, sources_from, the_copy
+from Rattle.drafts.types use Limits, Request, Source
+from Rattle.habits.specs use best_of, cap_of, choose, is_better, takes_all, time_at, tokens_at
+from Rattle.habits.types use Outcome
+from RattleGenerated.Prelude use None, Some, ⊤, cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub true_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+pub plain : (n : ℕ) → 0 + n ≡ n
+plain _ = omega only
+
+pub or-found : (list : List ℕ) (at : ℕ) {one : ℕ} → get_elem? list at ≡ Some one → get_or list at 0 ≡ one
+or-found [] _ never = absurd (grind only never)
+or-found (_ ∷ _) zero found = grind only found
+or-found (_ ∷ rest) (suc at) found = or-found rest at found
+
+-- ## Requests
+
+-- Slot `at` of a pass has this request.
+pub there-at : (all : List Request) (who : List ℕ) (at : ℕ) {slot : ℕ} → All_there all who
+    → get_elem? who at ≡ Some slot → (request : Request) × (get_elem? all slot ≡ Some request) × Whole request
+there-at all [] _ _ never = absurd (grind only never)
+there-at all (one ∷ rest) zero {slot} (there, _) found =
+    let same : one ≡ slot = grind only found in
+    subst (λ n. (request : Request) × (get_elem? all n ≡ Some request) × Whole request) same (is-there all one there)
+  where
+    is-there : (all : List Request) (slot : ℕ) → Rattle.drafts.specs.One_there (get_elem? all slot)
+        → (request : Request) × (get_elem? all slot ≡ Some request) × Whole request
+    is-there [] _ never = absurd (grind only never)
+    is-there (request ∷ _) zero whole = (request, refl, whole)
+    is-there (_ ∷ rest) (suc slot) whole = is-there rest slot whole
+there-at all (_ ∷ rest) (suc at) (_, others) found = there-at all rest at others found
+
+pub slot-inside : (all : List Request) (who : List ℕ) (at : ℕ) {slot : ℕ} → All_there all who
+    → get_elem? who at ≡ Some slot → slot < length all
+slot-inside all who at {slot} there found =
+    let (_, is, _) = there-at all who at there found in at_bound all slot is
+
+pub whole-at : (all : List Request) (who : List ℕ) (at : ℕ) {slot : ℕ} {request : Request} → All_there all who
+    → get_elem? who at ≡ Some slot → get_elem? all slot ≡ Some request → Whole request
+whole-at all who at {slot} {request} there found is =
+    let (other, too, whole) = there-at all who at there found in
+    subst Whole (same (sym too ∙ is)) whole
+  where
+    same : {a b : Request} → Some a ≡ Some b → a ≡ b
+    same is = grind only is
+
+pub picked-next : (all : List Request) (who : List ℕ) (at : ℕ) {slot : ℕ} {request : Request}
+    → get_elem? who at ≡ Some slot → get_elem? all slot ≡ Some request
+    → picked all (drop at who) ≡ request ∷ picked all (drop (at + 1) who)
+picked-next all who at found is =
+    ap (picked all) (drop_next who at found)
+      ∙ ap (λ one. Rattle.drafts.specs.with_picked one (picked all (drop (at + 1) who))) is
+
+pub picked-length : (all : List Request) (who : List ℕ) → All_there all who → length (picked all who) ≡ length who
+picked-length all [] _ = refl
+picked-length all (slot ∷ rest) (there, others) = one (get_elem? all slot) there (picked-length all rest others)
+  where
+    one : {requests : List Request} {slots : List ℕ} (found : RattleGenerated.Prelude.Option Request)
+        → Rattle.drafts.specs.One_there found → length requests ≡ length slots
+        → length (Rattle.drafts.specs.with_picked found requests) ≡ suc (length slots)
+    one None never _ = absurd never
+    one (Some _) _ is = ap suc is
+
+pub drop-all : {A : Type 0} (list : List A) (at : ℕ) → length list ≤ at → drop at list ≡ []
+drop-all [] zero _ = refl
+drop-all [] (suc _) _ = refl
+drop-all (_ ∷ _) zero never = absurd (omega only never)
+drop-all (_ ∷ rest) (suc at) few = drop-all rest at (omega only few)
+
+pub means-few : (all : List Request) (who : List ℕ) → All_there all who
+    → means_of (picked all who) ≤ length who * 5368709120
+means-few all [] _ = omega only
+means-few all (slot ∷ rest) (there, others) =
+    one (get_elem? all slot) there (means-few all rest others)
+  where
+    one : {requests : List Request} {most : ℕ} (found : RattleGenerated.Prelude.Option Request)
+        → Rattle.drafts.specs.One_there found → means_of requests ≤ most * 5368709120
+        → means_of (Rattle.drafts.specs.with_picked found requests) ≤ suc most * 5368709120
+    one None never _ = absurd never
+    one (Some _) whole few = omega only (whole.1, few)
+
+-- ## How deep the drafter goes
+
+-- Each slot's drafts have room, and there are at most seven.
+abbrev pub Rooms : (places : ℕ) → List Request → List ℕ → Type 0
+Rooms places [] _ = ⊤
+Rooms places (_ ∷ _) [] = ⊤
+Rooms places (request ∷ requests) (depth ∷ rest) =
+    (depth ≤ room_of places request) × (depth ≤ 7) × Rooms places requests rest
+
+pub depths-room : (slots means : ℕ) (limits : Limits) (turn index : ℕ) (requests : List Request)
+    → Rooms limits.places requests (depths_from slots means limits turn index requests)
+depths-room slots means limits turn index [] = tt
+depths-room slots means limits turn index (request ∷ rest) =
+    let own : own_depth slots limits request ≤ 7 = grind only in
+    let same : block means slots limits ≤ 7 = grind only in
+    let part : equal_part index slots limits turn ≤ 3 = grind only in
+    let one : (depth_of slots means limits turn index request ≤ room_of limits.places request)
+        × (depth_of slots means limits turn index request ≤ 7) =
+        lesser-of (cond (ltb slots 8) (own_depth slots limits request)
+            (cond (leb slots 16) (block means slots limits) (equal_part index slots limits turn)))
+          (room_of limits.places request) (pick (ltb slots 8) (leb slots 16) own same part) in
+    (one.0, one.1, depths-room slots means limits turn (suc index) rest)
+  where
+    pick : (a b : Bool) {x y z : ℕ} → x ≤ 7 → y ≤ 7 → z ≤ 3 → cond a x (cond b y z) ≤ 7
+    pick true _ one _ _ = one
+    pick false true _ two _ = two
+    pick false false _ _ three = omega only three
+    lesser-of : (a b : ℕ) → a ≤ 7 → (lesser a b ≤ b) × (lesser a b ≤ 7)
+    lesser-of a b few = grind only few
+
+pub depths-length : (slots means : ℕ) (limits : Limits) (turn index : ℕ) (requests : List Request)
+    → length (depths_from slots means limits turn index requests) ≡ length requests
+depths-length _ _ _ _ _ [] = refl
+depths-length slots means limits turn index (_ ∷ rest) =
+    ap suc (depths-length slots means limits turn (suc index) rest)
+
+pub room-seven : (places : ℕ) (requests : List Request) (depths : List ℕ) (at : ℕ) {depth : ℕ}
+    → Rooms places requests depths → length depths ≡ length requests → get_elem? depths at ≡ Some depth → depth ≤ 7
+room-seven _ _ [] _ _ _ never = absurd (grind only never)
+room-seven _ [] (_ ∷ _) _ _ never _ = absurd (omega only never)
+room-seven _ (_ ∷ _) (_ ∷ _) zero (_, few, _) _ found = grind only (few, found)
+room-seven places (_ ∷ requests) (_ ∷ rest) (suc at) (_, _, others) long found =
+    room-seven places requests rest at others (omega only long) found
+
+pub rows-most : (places : ℕ) (requests : List Request) (depths : List ℕ) → Rooms places requests depths
+    → length depths ≡ length requests → rows_of depths ≤ 8 * length depths
+rows-most _ _ [] _ _ = omega only
+rows-most _ [] (_ ∷ _) _ never = absurd (omega only never)
+rows-most places (_ ∷ requests) (_ ∷ rest) (_, few, others) long =
+    omega only (few, rows-most places requests rest others (omega only long))
+
+pub rows-some : (depths : List ℕ) → length depths ≤ rows_of depths
+rows-some [] = omega only
+rows-some (_ ∷ rest) = omega only (rows-some rest)
+
+-- ## Copies
+
+best-few : (copies : List Outcome) (at most : ℕ) → best_of copies at most ≤ most
+best-few copies at zero = omega only
+best-few copies at (suc most) = elim (true_or_not (is_better copies at (best_of copies at most) (suc most))) [
+  | inl is-so ↦ grind only is-so
+  | inr not-so ↦
+      let is : best_of copies at (suc most) ≡ best_of copies at most = grind only not-so in
+      omega only (is, best-few copies at most)
+]
+
+pub choose-few : (request : Request) (there most : ℕ) → choose request.copying there most request.at ≤ there
+choose-few request there most =
+    let copies = request.copying.copies.outcomes in
+    let best = best-few copies request.at (cap_of there most) in
+    elim (true_or_not (ltb there 2)) [
+      | inl is-so ↦ grind only is-so
+      | inr not-so ↦
+          let cap : cap_of there most ≤ there = grind only not-so in
+          out (ltb there 2) (takes_all request.copying)
+            (ltb (21 * time_at request.at (best_of copies request.at (cap_of there most)) * request.copying.rate)
+              (tokens_at copies request.at (best_of copies request.at (cap_of there most)) * 61440000)) cap
+            (omega only (best, cap))
+    ]
+  where
+    out : (a b c : Bool) {cap best there : ℕ} → cap ≤ there → best ≤ there
+        → cond a 0 (cond b cap (cond c best 0)) ≤ there
+    out true _ _ _ _ = omega only
+    out false true _ one _ = one
+    out false false true _ two = two
+    out false false false _ _ = omega only
+
+copy-few : (request : Request) (most : ℕ) → (the_copy most request).count ≤ most
+copy-few request most =
+    let tokens = request.text.tokens in
+    let tail = drop (length tokens - 64) tokens in
+    let found = found_by tokens tail in
+    one (leb 1 most && leb 5 (length tokens) && leb 4 (length tail)) (eqb found.1 3) (length tokens - (found.0 + 1))
+  where
+    one : (a b : Bool) (left : ℕ) {most from from-too matched : ℕ}
+        → (cond a
+            (cond b (record { from = 0; count = 0; matched = 0; })
+              (record { from = from; count = Rattle.copies.specs.lesser left (Rattle.copies.specs.lesser most 8);
+                        matched = matched; }))
+            (record { from = 0; count = 0; matched = 0; })).count ≤ most
+    one true true _ = omega only
+    one true false _ = grind only
+    one false _ _ = omega only
+
+pub source-few : (depth most : ℕ) (request : Request) → depth ≤ most
+    → count_of (source_of depth most request) ≤ most
+source-few depth most request few =
+    let count = choose request.copying (the_copy most request).count most request.at in
+    let less : count ≤ most = omega only (choose-few request (the_copy most request).count most,
+        copy-few request most) in
+    one (eqb depth 0) (eqb count 0) less few
+  where
+    one : (a b : Bool) {depth most count from matched : ℕ} → count ≤ most → depth ≤ most
+        → count_of (cond a Source.Nothing (cond b (Source.Drafter depth)
+            (Source.Copy (record { from = from; count = count; matched = matched; })))) ≤ most
+    one true _ _ _ = omega only
+    one false true _ two = two
+    one false false one _ = one
+
+-- ## One slot after the other
+
+pub most-enough : (limits : Limits) (slots used own : ℕ) (rest : List ℕ) (request : Request)
+    → own ≤ room_of limits.places request → own ≤ most_of limits slots used own rest request
+most-enough limits slots used own rest request room =
+    pick (ltb slots 8 || eqb own 0) (room_of limits.places request)
+      (lesser 8 (lesser 192 limits.rows - (used + rows_of rest + 1))) room
+  where
+    pick : (a : Bool) (room free : ℕ) {own : ℕ} → own ≤ room → own ≤ cond a own (lesser room (greater own free))
+    pick true _ _ _ = omega only
+    pick false _ _ few = grind only few
+
+pub most-room : (limits : Limits) (slots used own : ℕ) (rest : List ℕ) (request : Request)
+    → own ≤ room_of limits.places request → own ≤ 7
+    → (most_of limits slots used own rest request ≤ room_of limits.places request)
+      × (most_of limits slots used own rest request ≤ 8)
+most-room limits slots used own rest request room few =
+    pick (ltb slots 8 || eqb own 0) (room_of limits.places request)
+      (lesser 192 limits.rows - (used + rows_of rest + 1)) room few
+  where
+    pick : (a : Bool) (room free : ℕ) {own : ℕ} → own ≤ room → own ≤ 7
+        → (cond a own (lesser room (greater own (lesser 8 free))) ≤ room)
+          × (cond a own (lesser room (greater own (lesser 8 free))) ≤ 8)
+    pick true _ _ one two = (one, omega only two)
+    pick false _ _ one two = grind only (one, two)
+
+-- What a slot gets fits, and leaves a row to each that is still to come.
+pub next-few : (limits : Limits) (slots used depth : ℕ) (rest : List ℕ) (request : Request)
+    → depth ≤ room_of limits.places request → depth ≤ 7 → used + suc (length rest) ≤ lesser 192 limits.rows
+    → let count = count_of (next_source limits slots used depth rest request) in
+      (used + (count + 1) + length rest ≤ lesser 192 limits.rows) × (count ≤ room_of limits.places request)
+        × (count ≤ 8)
+next-few limits slots used depth rest request room seven fits =
+    let limit = lesser 192 limits.rows in
+    let own = depth_left limit used depth rest in
+    let most = most_of limits slots used own rest request in
+    let less : (own ≤ depth) × (own + (used + suc (length rest)) ≤ limit) =
+        left-few depth used (length rest) limit fits in
+    let own-room : own ≤ room_of limits.places request = omega only (less, room) in
+    let all : most + (used + suc (length rest)) ≤ limit =
+        within (ltb slots 8 || eqb own 0) (room_of limits.places request) own used (rows_of rest) (length rest) limit
+          (rows-some rest) less.1 fits in
+    let few = source-few own most request (most-enough limits slots used own rest request own-room) in
+    let inside = most-room limits slots used own rest request own-room (omega only (less, seven)) in
+    (omega only (few, all), omega only (few, inside), omega only (few, inside))
+  where
+    left-few : (depth used long limit : ℕ) → used + suc long ≤ limit
+        → (lesser depth (limit - used - suc long) ≤ depth)
+          × (lesser depth (limit - used - suc long) + (used + suc long) ≤ limit)
+    left-few depth used long limit fits = grind only fits
+    within : (a : Bool) (room own used rows long limit : ℕ) → long ≤ rows → own + (used + suc long) ≤ limit
+        → used + suc long ≤ limit
+        → cond a own (lesser room (greater own (lesser 8 (limit - (used + rows + 1))))) + (used + suc long) ≤ limit
+    within true _ _ _ _ _ _ _ one _ = one
+    within false room own used rows long limit more one two = grind only (more, one, two)
+
+in-room : (places count : ℕ) (request : Request) → count ≤ room_of places request → 0 < count
+    → (request.at + count < places) × (count < request.left)
+in-room places count request few some = grind only (few, some)
+
+-- All slots together: every one has its row, the rows fit, and no draft stands after the end of its request.
+pub sources-good : (limits : Limits) (slots used : ℕ) (depths : List ℕ) (requests : List Request)
+    → Rooms limits.places requests depths → length depths ≡ length requests
+    → used + length depths ≤ lesser 192 limits.rows
+    → let sources = sources_from limits slots used depths requests in
+      (length sources ≡ length depths) × (used + length sources + drafts_of sources ≤ lesser 192 limits.rows)
+        × Inside limits.places requests sources × Each_few sources
+sources-good limits slots used [] _ _ _ fits = (refl, omega only fits, tt, tt)
+sources-good limits slots used (_ ∷ _) [] _ never _ = absurd (omega only never)
+sources-good limits slots used (depth ∷ rest) (request ∷ requests) (room, seven, others) long fits =
+    let count = count_of (next_source limits slots used depth rest request) in
+    let (small, own, eight) = next-few limits slots used depth rest request room seven (omega only fits) in
+    let (as-long, rows, inside, few) = sources-good limits slots (used + (count + 1)) rest requests others
+        (omega only long) (omega only small) in
+    (ap suc as-long, omega only rows, (in-room limits.places count request own, inside), (eight, few))
+
+-- ## The drafter's rectangle
+
+flat-less : (most : ℕ) (source : Source) → count_of (flat_one most source) ≤ count_of source
+flat-less most Source.Nothing = omega only
+flat-less most (Source.Copy _) = omega only
+flat-less most (Source.Drafter depth) = grind only
+
+pub flat-good : (places most : ℕ) (requests : List Request) (sources : List Source) → Inside places requests sources
+    → Each_few sources
+    → (length (flat_all most sources) ≡ length sources) × (drafts_of (flat_all most sources) ≤ drafts_of sources)
+      × Inside places requests (flat_all most sources) × Each_few (flat_all most sources)
+flat-good places most _ [] _ _ = (refl, omega only, tt, tt)
+flat-good places most [] (source ∷ rest) _ (few, others) =
+    let (long, less, _, all) = flat-good places most [] rest (none rest) others in
+    let one = flat-less most source in
+    (ap suc long, omega only (one, less), tt, (omega only (one, few), all))
+  where
+    none : (sources : List Source) → Inside places [] sources
+    none [] = tt
+    none (_ ∷ _) = tt
+flat-good places most (request ∷ requests) (source ∷ rest) (own, inside) (few, others) =
+    let (long, less, in-all, all) = flat-good places most requests rest inside others in
+    let one = flat-less most source in
+    (ap suc long, omega only (one, less),
+      (λ some. let (before, left) = own (omega only (one, some)) in (omega only (one, before), omega only (one, left)),
+        in-all),
+      (omega only (one, few), all))
+
+-- ## The rows of a pass
+
+pub drafting-few : (sources : List Source) → drafting sources ≤ length sources
+drafting-few [] = omega only
+drafting-few (source ∷ rest) = pick (is_drafter source) (drafting-few rest)
+  where
+    pick : (a : Bool) {some all : ℕ} → some ≤ all → cond a (suc some) some ≤ suc all
+    pick true few = omega only few
+    pick false few = omega only few
+
+pub plan-good : (all : List Request) (who : List ℕ) (limits : Limits) (turn : ℕ) → All_there all who
+    → length who ≤ lesser 192 limits.rows
+    → let sources = Rattle.drafts.specs.plan all who limits turn in
+      (length sources ≡ length who) × (length sources + drafts_of sources ≤ lesser 192 limits.rows)
+        × Inside limits.places (picked all who) sources × Each_few sources
+plan-good all who limits turn there fits =
+    let requests = picked all who in
+    let found = depths all who limits turn in
+    let many : length requests ≡ length who = picked-length all who there in
+    let long : length found ≡ length requests =
+        depths-length (length who) (means_of requests) limits turn 0 requests in
+    let first = sources_from limits (length who) 0 found requests in
+    let (as-long, rows, inside, few) = sources-good limits (length who) 0 found requests
+        (depths-room (length who) (means_of requests) limits turn 0 requests) long
+        (omega only (long, many, fits)) in
+    let most = lesser (lesser 8 (cond (eqb limits.heads 0) 1 limits.heads)) (lesser limits.rows 512 / drafting first) in
+    let (same, less, inside-too, few-too) = flat-good limits.places most requests first inside few in
+    out (eqb (drafting first) 0)
+      (omega only (as-long, long, many), omega only rows, inside, few)
+      (omega only (same, as-long, long, many), omega only (same, less, rows), inside-too, few-too)
+  where
+    out : (a : Bool) {one two : List Source} {places slots limit : ℕ} {requests : List Request}
+        → (length one ≡ slots) × (length one + drafts_of one ≤ limit) × Inside places requests one × Each_few one
+        → (length two ≡ slots) × (length two + drafts_of two ≤ limit) × Inside places requests two × Each_few two
+        → (length (cond a one two) ≡ slots) × (length (cond a one two) + drafts_of (cond a one two) ≤ limit)
+          × Inside places requests (cond a one two) × Each_few (cond a one two)
+    out true is _ = is
+    out false _ is = is
