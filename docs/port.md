@@ -25,7 +25,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `reads` has how the Engram reads are cut up, filled up and counted. Left: the calls to `io_uring`, the reader's timeouts and its probe of the disk, the KV files, and the whole ring |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 31 of 744 |
-| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. For the server, `http` reads requests and writes responses and events, `json` reads and writes their bodies, and `decimal` the numbers in them. Left: see below |
+| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. For the server, `http` reads requests and writes responses and events, `json` reads and writes their bodies, and `decimal` the numbers in them. `ask` makes parameters, tools and messages from a body. Left: see below |
 
 ## What `serve` ties together, and what it assumes
 
@@ -121,6 +121,12 @@ Not in it yet:
 - **`http`, limits.** They count the bytes of the request, and not what came behind it in the same piece. A size line has at
   most 8192 bytes and a trailer 16384, always. In the original all of this depends on how the input was cut:
   the same request may pass or not.
+- **`ask`, numbers of more than 1100 digits.** As a parameter they aren't a finite number. In the text for the model they stay
+  as they are, and the original rounds them.
+- **`ask`, an `f32`.** `temperature` and `top_p` are the nearest ones to the text, as in `decimal`.
+- **`ask`, pictures.** They are only taken out of the request here. Whoever makes the pixels counts their tokens then, and
+  says if a file is broken. So with two mistakes in a request, the answer may name the other one.
+- **`ask`, the seed.** If the request has none, the answer is that it has none, and the caller draws one.
 
 ## What Rattle and its ARM64 backend still lack for this
 
