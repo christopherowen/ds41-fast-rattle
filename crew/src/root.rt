@@ -72,9 +72,10 @@ pub enum News {
 }
 
 impl Root {
-    /// `others` is how many other ranks there are. The rest is as in `Follower`.
+    /// `others` is how many other ranks there are, one at least. The rest is as in `Follower`.
     #[total]
     pub fn new(others: usize, slab: u64, floor: u64) -> Root
+        requires { 0 < others }
         ensures {
             result ≡ record { slab = slab; floor = floor; phase = Phase.New; replies = nobody others }
         }
@@ -261,10 +262,6 @@ impl Root {
             self.phase = Phase::Ended;
             return News::Failed(0);
         };
-        if own_is_full && self.replies.is_empty() {
-            self.phase = Phase::Idle;
-            return News::Full;
-        }
         let order = Order::Unmap { slabs };
         let Some(words) = message(&order) else {
             self.phase = Phase::Ended;

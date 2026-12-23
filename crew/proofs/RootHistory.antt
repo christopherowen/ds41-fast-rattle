@@ -1,0 +1,176 @@
+-- What rank 0 sends, and what its own mover is given.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from Rattle.crew.crate.proofs.History use Later, gave_it
+from Rattle.crew.specs.History use Deals, RootMet, as_it_is, order_in, root_history, root_meets, sends, undoes_in
+from Rattle.crew.specs.Root use
+    all_in, any_full, counts, did_of, fails, gives_in, goes_on, has_room_for, hears_in, is_full,
+    may_come, misses, own_in, settles, undoes
+from Rattle.crew.types use
+    follower-Phase as OtherPhase, reply-Reply as Reply, root-News as News, root-Phase as Phase, root-Root as Root, root-Round as Round,
+    root-Sent as Sent
+from Rattle.orders.specs use message_fits, message_words, suits
+from Rattle.orders.types use Answer, Order
+from RattleGenerated.Prelude use cond
+from native.List use set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Story : Type 0
+Story = List Order × List (List ℕ) × Root
+
+-- All that can happen in one step.
+data Steps (me : Root) : Story → Type 0 where
+  over : {next : Root} → next.phase ≡ Phase.Ended → Steps me ([], [], next)
+  same : Steps me ([], [], me)
+  done : {round : Round} {next : Root} → me.phase ≡ Phase.Waiting round → next.phase ≡ Phase.Idle → Steps me ([], [], next)
+  goes_on_waiting : {round later : Round} {next : Root} → me.phase ≡ Phase.Waiting round
+      → next.phase ≡ Phase.Waiting later → later.order ≡ round.order → Steps me ([], [], next)
+  begins : (order : Order) {round : Round} {next : Root} → (me.phase ≡ Phase.New) ⊎ (me.phase ≡ Phase.Idle)
+      → next.phase ≡ Phase.Waiting round → round.order ≡ order → Steps me ([ order ], [ message_words order ], next)
+  gives_back : (slabs : List ℕ) (own : Bool) {round later : Round} {next : Root} → me.phase ≡ Phase.Waiting round
+      → round.order ≡ Order.Map slabs → next.phase ≡ Phase.Waiting later → later.order ≡ Order.Unmap slabs
+      → Steps me ([ Order.Unmap slabs ], cond own [ message_words (Order.Unmap slabs) ] [], next)
+
+by_cond : {A : Type 0} (goal : A → Type 0) (test : Bool) {one other : A} → goal one → goal other → goal (cond test one other)
+by_cond _ true one _ = one
+by_cond _ false _ other = other
+
+abbrev Fine : (me : Root) → News × Root → Type 0
+Fine me outcome = Steps me (undoes_in outcome)
+
+undoes_or_fails : (me : Root) (order : Order) (own_is_full : Bool)
+    → ((slabs : List ℕ) × (order ≡ Order.Map slabs)) ⊎ (undoes me order own_is_full ≡ fails me 0)
+undoes_or_fails me (Order.Map slabs) own_is_full = inl (slabs, refl)
+undoes_or_fails me order own_is_full = inr grind
+
+goes_on_or_ends : (order : Order) → (goes_on order ≡ Phase.Ended) ⊎ (goes_on order ≡ Phase.Idle)
+goes_on_or_ends Order.Stop = inl refl
+goes_on_or_ends order = grind
+
+undo_steps : (me now : Root) (round : Round) → me.phase ≡ Phase.Waiting round → (own_is_full : Bool)
+    → Fine me (undoes now round.order own_is_full)
+undo_steps me now round waiting own_is_full =
+    elim (undoes_or_fails now round.order own_is_full) [
+      | inl (slabs, is_map) ↦ subst (λ (order : Order). Fine me (undoes now order own_is_full)) (sym is_map)
+          (by_cond (Fine me) (message_fits (Order.Unmap slabs))
+            (Steps.gives_back slabs (not own_is_full) waiting is_map refl refl) (Steps.over refl))
+      | inr is ↦ subst (Fine me) (sym is) (Steps.over refl)
+    ]
+
+settle_steps : (me now : Root) (round : Round) → me.phase ≡ Phase.Waiting round → (own : Option Answer) (back : Bool)
+    → Fine me (settles now round.order own back)
+settle_steps me now round waiting none back = Steps.goes_on_waiting waiting refl refl
+settle_steps me now round waiting (some own) true =
+    by_cond (Fine me) (all_in now.replies) (Steps.done waiting refl) (Steps.goes_on_waiting waiting refl refl)
+settle_steps me now round waiting (some own) false =
+    by_cond (Fine me) (all_in now.replies)
+      (by_cond (Fine me) (is_full (did_of own) || any_full now.replies)
+        (undo_steps me now round waiting (is_full (did_of own)))
+        (elim (goes_on_or_ends round.order) [
+          | inl ends ↦ Steps.over ends
+          | inr idle ↦ Steps.done waiting idle
+        ]))
+      (Steps.goes_on_waiting waiting refl refl)
+
+if_true : {A : Type 0} (goal : A → Type 0) (test : Bool) {one other : A} → (test ≡ true → goal one) → goal other
+    → goal (cond test one other)
+if_true _ true one _ = one refl
+if_true _ false _ other = other
+
+decide_steps : (me : Root) (phase : Phase) → me.phase ≡ phase → (order : Order) (available : Option ℕ)
+    → may_come phase order ≡ true → (me.phase ≡ Phase.New) ⊎ (me.phase ≡ Phase.Idle)
+decide_steps _ Phase.New is _ _ _ = inl is
+decide_steps _ Phase.Idle is _ _ _ = inr is
+decide_steps _ (Phase.Waiting _) _ _ _ may = absurd (grind only may)
+decide_steps _ Phase.Ended _ _ _ may = absurd (grind only may)
+
+own_answers : (me : Root) (phase : Phase) → me.phase ≡ phase → (answer : Answer) → Fine me (own_in me phase answer)
+own_answers me (Phase.Waiting (record { order = order; own = none; back = back; })) waiting answer =
+    by_cond (Fine me) (suits order answer && counts order (did_of answer))
+      (settle_steps me me (record { order = order; own = none; back = back; }) waiting (some answer) back)
+      (Steps.over refl)
+own_answers me (Phase.Waiting (record { order = _; own = some _; back = _; })) _ _ = Steps.over refl
+own_answers me Phase.New _ _ = Steps.over refl
+own_answers me Phase.Idle _ _ = Steps.over refl
+own_answers me Phase.Ended _ _ = Steps.over refl
+
+replies : (me : Root) (phase : Phase) → me.phase ≡ phase → (rank : ℕ) (reply : Reply)
+    → Fine me (hears_in me phase rank reply)
+replies me (Phase.Waiting round) waiting rank reply =
+    by_cond (Fine me) (misses me.replies rank && counts round.order reply.did)
+      (settle_steps me (record me { replies = set me.replies (rank - 1) (some reply) }) round waiting round.own round.back)
+      (Steps.over refl)
+replies me Phase.New _ _ _ = Steps.over refl
+replies me Phase.Idle _ _ _ = Steps.over refl
+replies me Phase.Ended _ _ _ = Steps.over refl
+
+steps : (me : Root) (met : RootMet) → Steps me (root_meets me met)
+steps me (RootMet.Decides order available) =
+    if_true (λ outcome. Steps me (sends order outcome)) (may_come me.phase order && message_fits order)
+      (λ may. by_cond (λ outcome. Steps me (sends order outcome)) (has_room_for me order available)
+        (Steps.begins order (decide_steps me me.phase refl order available (grind only may)) refl refl) Steps.same)
+      Steps.same
+steps me (RootMet.Own answer) = own_answers me me.phase refl answer
+steps me (RootMet.Hears rank reply) = replies me me.phase refl rank reply
+steps me RootMet.Silent = Steps.over refl
+
+-- What still comes. In the middle of a `Map` that may be its `Unmap`, which its own mover may not get.
+abbrev Rest : Phase → (orders : List Order) (given : List (List ℕ)) → Type 0
+Rest (Phase.Waiting round) orders given = Later as_it_is (OtherPhase.Busy round.order) orders given
+Rest _ orders given = Deals as_it_is orders given
+
+nothing_more : (phase : Phase) → Rest phase [] []
+nothing_more Phase.New = Deals.nothing
+nothing_more Phase.Idle = Deals.nothing
+nothing_more Phase.Ended = Deals.nothing
+nothing_more (Phase.Waiting _) = inl Deals.nothing
+
+-- If it just goes on, then the rest is the same.
+abbrev Told : Root → Story → Type 0
+Told me story = Rest me.phase story.0 story.1
+
+at_phase : (phase : Phase) {other : Phase} {orders : List Order} {given : List (List ℕ)} → other ≡ phase
+    → Rest other orders given → Rest phase orders given
+at_phase _ {orders = orders} {given = given} is rest = subst (λ (phase : Phase). Rest phase orders given) is rest
+
+from_deals : (phase : Phase) {orders : List Order} {given : List (List ℕ)} → Deals as_it_is orders given → Rest phase orders given
+from_deals Phase.New deals = deals
+from_deals Phase.Idle deals = deals
+from_deals Phase.Ended deals = deals
+from_deals (Phase.Waiting _) deals = inl deals
+
+only_deals : (slabs : List ℕ) {orders : List Order} {given : List (List ℕ)}
+    → Later as_it_is (OtherPhase.Busy (Order.Unmap slabs)) orders given → Deals as_it_is orders given
+only_deals _ (inl deals) = deals
+only_deals _ (inr (_, is_map, _)) = absurd (grind only is_map)
+
+undone : (own : Bool) {slabs : List ℕ} {order : Order} {orders : List Order} {given : List (List ℕ)}
+    → Later as_it_is (OtherPhase.Busy (Order.Unmap slabs)) orders given → order ≡ Order.Map slabs
+    → Later as_it_is (OtherPhase.Busy order) (Order.Unmap slabs ∷ orders)
+        (cond own [ message_words (Order.Unmap slabs) ] [] ++ given)
+undone true {slabs = slabs} rest _ = inl (gave_it (Order.Unmap slabs) refl rest)
+undone false {slabs = slabs} {orders = orders} rest is_map =
+    inr (slabs, is_map, inr (slabs, orders, refl, refl, only_deals slabs rest))
+
+one_more : {me : Root} {step : Story} → Steps me step → (later : List RootMet) → Told step.2 (root_history step.2 later)
+    → Told me (let rest = root_history step.2 later in (step.0 ++ rest.0, step.1 ++ rest.1, rest.2))
+one_more {me = me} (Steps.over ends) later told = from_deals me.phase (at_phase Phase.Ended ends told)
+one_more Steps.same later told = told
+one_more {me = me} (Steps.done _ idle) later told = from_deals me.phase (at_phase Phase.Idle idle told)
+one_more {me = me} (Steps.goes_on_waiting {round = round} {later = next} waiting goes_on equal) later told =
+    at_phase me.phase (sym waiting) (subst (λ (order : Order). Later as_it_is (OtherPhase.Busy order) _ _) equal
+      (at_phase (Phase.Waiting next) goes_on told))
+one_more {me = me} (Steps.begins order {round = round} _ waits equal) later told =
+    from_deals me.phase (gave_it order refl (subst (λ (order : Order). Later as_it_is (OtherPhase.Busy order) _ _) equal
+      (at_phase (Phase.Waiting round) waits told)))
+one_more {me = me} (Steps.gives_back slabs own {round = round} {later = next} waiting is_map waits equal) later told =
+    at_phase me.phase (sym waiting) (undone own (subst (λ (order : Order). Later as_it_is (OtherPhase.Busy order) _ _) equal
+      (at_phase (Phase.Waiting next) waits told)) is_map)
+
+root_follows : (me : Root) (events : List RootMet) → Told me (root_history me events)
+root_follows me [] = nothing_more me.phase
+root_follows me (met ∷ later) = one_more (steps me met) later (root_follows (root_meets me met).2 later)

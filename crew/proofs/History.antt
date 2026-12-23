@@ -171,12 +171,12 @@ ended me (Met.Nonsense ∷ later) = ended me later
 ended me (Met.Answers _ ∷ later) = ended me later
 
 -- What still comes after a `Map` that there was no memory for.
-abbrev After : (own : Order → Order) (slabs : List ℕ) (orders : List Order) (given : List (List ℕ)) → Type 0
+abbrev pub After : (own : Order → Order) (slabs : List ℕ) (orders : List Order) (given : List (List ℕ)) → Type 0
 After own slabs orders given =
     ((orders ≡ []) × (given ≡ []))
     ⊎ ((again : List ℕ) × (rest : List Order) × (orders ≡ Order.Unmap again ∷ rest) × (again ≡ slabs) × Deals own rest given)
 
-abbrev Later : (own : Order → Order) → Phase → (orders : List Order) (given : List (List ℕ)) → Type 0
+abbrev pub Later : (own : Order → Order) → Phase → (orders : List Order) (given : List (List ℕ)) → Type 0
 Later own (Phase.Refused slabs) orders given = After own slabs orders given
 Later own (Phase.Busy order) orders given =
     Deals own orders given ⊎ ((slabs : List ℕ) × (order ≡ Order.Map slabs) × After own slabs orders given)
@@ -188,13 +188,13 @@ mine me = own_order me.rank me.pack
 abbrev Goes : Follower → Phase → List Order × List (List ℕ) × Phase → Type 0
 Goes me phase story = Later (mine me) phase story.0 story.1
 
-no_deals : {own : Order → Order} {orders : List Order} {given : List (List ℕ)}
+pub no_deals : {own : Order → Order} {orders : List Order} {given : List (List ℕ)}
     → orders ≡ [] → given ≡ [] → Deals own orders given
 no_deals {own = own} {given = given} orders_empty given_empty =
     subst (λ orders. Deals own orders given) (sym orders_empty) (subst (Deals own []) (sym given_empty) Deals.nothing)
 
 -- An order that its mover got, and what came after it.
-gave_it : {own : Order → Order} (order : Order) {orders : List Order} {given : List (List ℕ)}
+pub gave_it : {own : Order → Order} (order : Order) {orders : List Order} {given : List (List ℕ)}
     → own order ≡ order → Later own (Phase.Busy order) orders given
     → Deals own (order ∷ orders) (message_words order ∷ given)
 gave_it {own = own} order {orders = orders} {given = given} same (inl deals) =

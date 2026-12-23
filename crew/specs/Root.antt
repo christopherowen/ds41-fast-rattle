@@ -116,17 +116,16 @@ abbrev pub goes_on : Order → Phase
 goes_on Order.Stop = Phase.Ended
 goes_on _ = Phase.Idle
 
--- A rank had no memory for the slabs of this order. Whoever has them gives them back. If nobody has them, that's all.
+-- A rank had no memory for the slabs of this order. Whoever has them gives them back.
 abbrev pub undoes : Root → Order → (own_is_full : Bool) → News × Root
 undoes me (Order.Map slabs) own_is_full =
-    cond (own_is_full && eqb (length me.replies) 0) (News.Full, record me { phase = Phase.Idle })
-      (cond (message_fits (Order.Unmap slabs))
-        (News.Undo (message_words (Order.Unmap slabs)) (not own_is_full),
-          record me {
-            phase = waits (Order.Unmap slabs) (cond own_is_full (some Answer.Done) none) true;
-            replies = nobody (length me.replies);
-          })
-        (fails me 0))
+    cond (message_fits (Order.Unmap slabs))
+      (News.Undo (message_words (Order.Unmap slabs)) (not own_is_full),
+        record me {
+          phase = waits (Order.Unmap slabs) (cond own_is_full (some Answer.Done) none) true;
+          replies = nobody (length me.replies);
+        })
+      (fails me 0)
 undoes me _ _ = fails me 0
 
 -- All have answered.
