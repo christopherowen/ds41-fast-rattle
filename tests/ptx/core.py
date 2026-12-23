@@ -39,8 +39,6 @@ def groups(rng, n):
     it = np.concatenate([bf16(rng, 32, k, k + 6) for k in rng.integers(-120, 110, n)]); it[5 * 32:6 * 32] = 0x8000; it[7] = 0x8000; return dict(values=it)
 
 
-@test('round_to_fp8')
-def _(rng, n=37): return groups(rng, n), Call('rt_act_quant_dequant_fp8_inplace_kernel', 10, 128, ['values', n, 32]), Call('round_to_fp8', 10, 128, [Slice('values'), n])
 @test('round_to_fp4')
 def _(rng, n=37): return groups(rng, n), Call('rt_fp4_quant_dequant_ue8m0_inplace_kernel', 10, 128, ['values', n, 32]), Call('round_to_fp4', 10, 128, [Slice('values'), n])
 

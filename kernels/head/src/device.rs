@@ -2,7 +2,24 @@
 
 use cuda_device::bf16x2::Bf16x2;
 use cuda_device::prmt::prmt;
-use cuda_device::ptx_asm;
+use cuda_device::{float, ptx_asm};
+
+/// A product that LLVM doesn't fuse with the sum it goes into, but that ptxas may, as nvcc leaves it: neither names a
+/// rounding mode. It fuses a product with only one use. `float::mul_rn_f32` is for those that it leaves apart.
+#[inline(always)]
+pub fn times(a: f32, b: f32) -> f32 {
+    let it: f32;
+    unsafe { ptx_asm!("mul.f32 %0, %1, %2;", out("=f") it, in("f") a, in("f") b, options(register_only)) };
+    it
+}
+
+/// The same for f64.
+#[inline(always)]
+pub fn times_f64(a: f64, b: f64) -> f64 {
+    let it: f64;
+    unsafe { ptx_asm!("mul.f64 %0, %1, %2;", out("=d") it, in("d") a, in("d") b, options(register_only)) };
+    it
+}
 
 /// Repeats a block for each number. The number is a constant, so that the arrays it indexes stay in registers.
 macro_rules! each {
@@ -34,6 +51,32 @@ pub fn load_16(from: &u128, policy: u64) -> [u32; 4] {
         )
     };
     [a, b, c, d]
+}
+
+/// Loads two words with a hint.
+#[inline(always)]
+pub fn load_8(from: &u64, policy: u64) -> [u32; 2] {
+    let (a, b): (u32, u32);
+    unsafe {
+        ptx_asm!(
+            "ld.global.L2::cache_hint.v2.u32 {%0,%1}, [%2], %3;",
+            out("=r") a, out("=r") b, in("l") from as *const u64 as u64, in("l") policy,
+        )
+    };
+    [a, b]
+}
+
+/// Loads a word with a hint.
+#[inline(always)]
+pub fn load_4(from: &u32, policy: u64) -> u32 {
+    let word: u32;
+    unsafe {
+        ptx_asm!(
+            "ld.global.L2::cache_hint.u32 %0, [%1], %2;",
+            out("=r") word, in("l") from as *const u32 as u64, in("l") policy,
+        )
+    };
+    word
 }
 
 /// The four words of 16 bytes.
@@ -112,7 +155,7 @@ pub fn joined(it: [u32; 4]) -> u128 {
     it[0] as u128 | (it[1] as u128) << 32 | (it[2] as u128) << 64 | (it[3] as u128) << 96
 }
 
-/// Two bf16 values from the lower two of a word's i8 values: `i8x2_packed_to_bf16x2` (ds41_dspark_int8_head.cuh:143).
+/// Two bf16 values from the lower two of a word's i8 values: `i8x2_packed_to_bf16x2` (ds41_dspark_int8_head.cuh:149).
 #[inline(always)]
 pub fn pair_of_i8(word: u32) -> u32 {
     let low = prmt(word, 0x4343, 0x5140);
@@ -126,4 +169,27 @@ pub fn of_i8(it: [u32; 4]) -> [u128; 2] {
         joined([pair_of_i8(it[0]), pair_of_i8(it[0] >> 16), pair_of_i8(it[1]), pair_of_i8(it[1] >> 16)]),
         joined([pair_of_i8(it[2]), pair_of_i8(it[2] >> 16), pair_of_i8(it[3]), pair_of_i8(it[3] >> 16)]),
     ]
+}
+
+/// Eight i8 codes as f32.
+#[inline(always)]
+pub fn floats(codes: [u32; 2]) -> [f32; 8] {
+    let mut out = [0.0f32; 8];
+    each!(I in [0 1 2 3 4 5 6 7] {
+        out[I] = (codes[I / 4] >> (I % 4 * 8)) as i8 as f32;
+    });
+    out
+}
+
+/// Eight weights times eight bf16 values, added up from the last product to the first.
+#[inline(always)]
+pub fn dot_8(weights: [f32; 8], x: u128) -> f32 {
+    let x = words(x);
+    let mut sum = 0.0f32;
+    each!(J in [3 2 1 0] {
+        let (a, b) = Bf16x2::from_bits(x[J]).to_f32_pair();
+        let last = weights[2 * J + 1];
+        sum = weights[2 * J].mul_add(a, if J == 3 { float::mul_rn_f32(last, b) } else { last.mul_add(b, sum) });
+    });
+    sum
 }

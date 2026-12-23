@@ -158,21 +158,10 @@ pub fn ordered_f32(x: f32) -> u32 {
     (if bits >= 0 { bits } else { bits ^ 0x7FFF_FFFF }) as u32 ^ 0x8000_0000
 }
 
-/// The 52 random bits of a token, by ten rounds of Philox4x32: `philox_bits52` (ds41_cert_head_tc.hpp:193).
+/// The 52 random bits of a token: `philox_bits52` (ds41_cert_head_tc.hpp:193).
 #[inline(always)]
 pub fn random_bits(seed: u64, position: u64, token: u32) -> u64 {
-    let (mut k0, mut k1) = (seed as u32, (seed >> 32) as u32);
-    let (mut c0, mut c1, mut c2, mut c3) = (token, position as u32, (position >> 32) as u32, 0x4453_3431u32);
-    let mut round = 0u32;
-    while round < 10 {
-        let (p0, p1) = (0xD251_1F53u64 * c0 as u64, 0xCD9E_8D57u64 * c2 as u64);
-        (c0, c1, c2, c3) = ((p1 >> 32) as u32 ^ c1 ^ k0, p1 as u32, (p0 >> 32) as u32 ^ c3 ^ k1, p0 as u32);
-        k0 = k0.wrapping_add(0x9E37_79B9);
-        k1 = k1.wrapping_add(0xBB67_AE85);
-        round += 1;
-    }
-    let _ = (c2, c3);
-    ((c0 as u64) << 20 ^ (c1 & 0xF_FFFF) as u64) & ((1 << 52) - 1)
+    crate::chance::random_bits(seed, position, token, 0x4453_3431)
 }
 
 /// The Gumbel noise of 52 random bits: `dev_philox_gumbel_f64`.
@@ -183,7 +172,7 @@ pub fn noise(bits: u64) -> f64 {
 }
 
 /// The least and the greatest that `noise` can be, without a logarithm: `gumbel_bounds_from_bits52`
-/// (ds41_cert_head_tc.hpp:237).
+/// (ds41_cert_head_tc.hpp:242).
 #[inline(always)]
 pub fn noise_bounds(bits: u64) -> (f32, f32) {
     let top = (bits >> 44) as usize;
@@ -204,19 +193,20 @@ pub fn noise_bounds(bits: u64) -> (f32, f32) {
 /// How a row's token is chosen.
 #[derive(Clone, Copy)]
 pub struct Row {
-    seed: u64,
-    position: u64,
+    pub seed: u64,
+    pub position: u64,
     /// One over the temperature, and f32 values below and above it.
-    by: f64,
+    pub by: f64,
     by_least: f32,
     by_most: f32,
     /// The norm of the row's hidden state, rounded up.
     norm: f32,
-    greedy: bool,
+    /// The best token is taken, without noise.
+    pub greedy: bool,
 }
 
 impl Row {
-    /// `Row` (16b_lm_head_g16.cuh:48).
+    /// `Row` (16b_lm_head_g16.cuh:47).
     #[inline(always)]
     pub fn of(seed: u64, position: u64, temperature: f32, norm: f32) -> Self {
         let greedy = !(temperature.abs() < f32::INFINITY) || temperature <= 0.0;
@@ -238,17 +228,10 @@ impl Row {
     }
 
     /// The least and the greatest score that a token can have, and one between: `certified_score_bounds_f32`
-    /// (ds41_cert_head_tc.hpp:463). The token may have any score if its logit is not finite or could overflow.
+    /// (ds41_cert_head_tc.hpp:471). The token may have any score if its logit is not finite or could overflow. The last
+    /// one adds the noise to a product that is `EXACT` or rounded first, as the C++ compiler chose for each kernel.
     #[inline(always)]
-    pub fn bounds(&self, logit: f32, bound: f32, token: u32) -> (f32, f32, f32) {
-        let (least_noise, most_noise) =
-            if self.greedy { (0.0, 0.0) } else { noise_bounds(random_bits(self.seed, self.position, token)) };
-        self.bounds_with(logit, bound, least_noise, most_noise)
-    }
-
-    /// The same with the noise's bounds given.
-    #[inline(always)]
-    pub fn bounds_with(&self, logit: f32, bound: f32, least_noise: f32, most_noise: f32) -> (f32, f32, f32) {
+    pub fn bounds<const EXACT: bool>(&self, logit: f32, bound: f32, token: u32) -> (f32, f32, f32) {
         const ANY: (f32, f32, f32) = (-3.4e38, f32::INFINITY, -3.4e38);
         if !finite(logit) {
             return ANY;
@@ -261,14 +244,25 @@ impl Row {
         if self.greedy {
             return (low, high, logit);
         }
+        let (least_noise, most_noise) = noise_bounds(random_bits(self.seed, self.position, token));
         let most = float::mul_rp_f32(high, if high >= 0.0 { self.by_most } else { self.by_least });
         let least = float::mul_rm_f32(low, if low >= 0.0 { self.by_least } else { self.by_most });
         let (most, least) = (float::add_rp_f32(most, most_noise), float::add_rm_f32(least, least_noise));
         (
             if finite(least) { next_down(least) } else { -3.4e38 },
             if finite(most) { next_up(most) } else { f32::INFINITY },
-            logit.mul_add(self.by_most, 0.5 * (least_noise + most_noise)),
+            if EXACT {
+                logit.mul_add(self.by_most, 0.5 * (least_noise + most_noise))
+            } else {
+                (least_noise + most_noise).mul_add(0.5, float::mul_rn_f32(logit, self.by_most))
+            },
         )
+    }
+
+    /// What a token's score has beside its logit.
+    #[inline(always)]
+    pub fn noise(&self, token: u32) -> f64 {
+        if self.greedy { 0.0 } else { noise(random_bits(self.seed, self.position, token)) }
     }
 
     /// The score of a token by its exact logit, as the kernel without a certificate has it. An infinity stands for a
@@ -280,7 +274,7 @@ impl Row {
         } else if self.greedy {
             logit as f64
         } else {
-            (logit as f64).mul_add(self.by, noise(random_bits(self.seed, self.position, token)))
+            (logit as f64).mul_add(self.by, self.noise(token))
         }
     }
 }
@@ -358,13 +352,7 @@ impl Seen {
     }
 }
 
-/// The norm and the best score of a row are such as the certificate relies on: `row_norm_ok` and `score_faulted`
-/// (ds41_numeric_guard.hpp:55).
-#[inline(always)]
-pub fn sound(norm: f32, score: f64) -> bool {
-    norm_sound(norm) && score > -1e299 && score < 1e300
-}
-
+/// The norm of a row is such as the certificate relies on: `row_norm_ok` (ds41_numeric_guard.hpp:55).
 #[inline(always)]
 pub fn norm_sound(norm: f32) -> bool {
     finite(norm) && norm > 1e-30
