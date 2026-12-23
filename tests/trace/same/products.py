@@ -69,10 +69,11 @@ def fused(l):
     is_bf16, _, _, steps, _, what, _, early, rows, load, by_rows = l.template
     # Weights that are read in wide words, whose scales are too.
     is_wide = load.endswith('2')
-    if by_rows == 'true': return '?', []
     before, numbers, size = product(l, 8 if is_wide else 1)
     positions, turns, codes, scales, a, b, to = l.arguments[16:]
     assert (a, b) == ('0', '0')
+    # Only what goes to the ring in waves counts its blocks the other way.
+    if by_rows == 'true' and not is_sent(to): return '?', []
     m, end = numbers[0], '_wide' * is_wide + '_early' * (early == 'true')
     if what == '3':
         groups = int(l.arguments[13]) // int(l.arguments[6])
@@ -81,8 +82,8 @@ def fused(l):
         return f'turned_{rows}{end}', [*before, l.arguments[4], size // 2, *turned(positions, turns, m), *numbers, 1]
     if is_sent(to):
         # The rows are in the ring's memory, and nobody reads the buffer that ds41-fast names too.
-        memory, (at, op, flags, direct) = ring(to)
-        return f'sent_{rows}{end}', [*before, *memory, op, flags, direct, 0, at, *numbers, 1]
+        memory, (order, op, flags, direct) = ring(to)
+        return f'sent_{rows}{end}', [*before, *memory, op, flags, direct, int(order == '2'), by_rows, *numbers, 1]
     return f'floats_{rows}_by_{steps}{end}', [*before, l.arguments[4], size, *numbers, 1]
 
 # ---------------------------------------------------------------- packed matrices

@@ -130,6 +130,10 @@ To port a phase:
 2. Write it where its `not_ported!` is. If a phase is new, add its orders to `bin/traced.rs`.
 3. Write `tests/trace/same/YOURS.py`. `same.launch` says how a launch of the C++ kernel looks here, with each slice as
    its buffer and its length. A launch without such a rule is compared by its buffers only, and `compare.py` says so.
+   Take the numbers from our kernel's documentation, and not from what ds41-fast passes: the same number may count
+   elements there and groups of 32 here, and a rule that copies a mistake of the mover agrees with it. `rules.py` gives
+   each rule the launches of the byte tests in `tests/ptx`, and says which numbers our kernels got other ones for there.
+   It runs in the image of `tests/ptx`: `python3 -O tests/trace/rules.py CRATE...`, for the crates of the kernels.
 4. Say with `same.covers` which lines of a phase are ported. When all are, take it out.
 5. Where the port differs on purpose, say it with `same.only`, `same.anywhere`, `same.host` or `same.name`, with a
    reason.

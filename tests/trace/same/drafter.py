@@ -31,15 +31,15 @@ def sink(of):
     """Where a kernel of the experts sends its sums: the ring's memory, and which of its places."""
     control, state, waves, op, flags, m, split, *_ = of.strip('{}').split()
     assert split == '0'
-    return [control, 1, state, 1, 'ring_control', '~', waves + '+~', 4], [op, flags]
+    # The counter of blocks is `direct_mr_cta_done`.
+    return [control, 1, state, 1, 'ring_control', '~', waves + '+80', 1], [op, flags]
 
 # ---------------------------------------------------------------- the batch
 @same.launch('dspark_unpack_meta_slab_kernel')
 def unpack_batch(l):
     slab, slots, firsts, spans, tokens, positions, once, seeds, heats, steps, tops, last, *commit = l.arguments
-    drafts, length = int(commit[3]), int(commit[4])
+    drafts, rows = int(commit[3]), int(commit[4])
     assert (l.template, commit[:3], commit[5]) == (['0'], ['0'] * 3, '0')
-    rows = drafts * length
     return 'unpack_batch', [
         slab, 1, slots, drafts, firsts, drafts, spans, drafts, tokens, rows, positions, rows, once, drafts + 1,
         seeds, drafts, heats, drafts, steps, drafts, tops, drafts, last, drafts, *same.nothing * 3]
@@ -69,7 +69,7 @@ def project_streams(l):
     assert (arrived == '0') == (m > 8)
     arrived = 'd_dspark_mhc_arrive'
     return 'project_streams_wide', [
-        streams, m * ROW, function, 24 * ROW, scale, m, parts, 192 * m, arrived, 1, factors, 3, *same.nothing,
+        streams, m * ROW, function, 24 * ROW, scale, m, parts, 48 * m, arrived, 1, factors, 3, *same.nothing,
         offsets, 24, *same.nothing, before, 4 * m, after, 4 * m, matrix, 16 * m]
 
 @same.launch('dspark_sinkhorn_tiles_kernel')
@@ -78,7 +78,7 @@ def balance(l):
     assert (a, b) == ('0', '0')
     m = int(m)
     return 'balance_draft_mixes', [
-        parts, 192 * m, scale, m, factors, 3, *same.nothing, offsets, 24, *same.nothing, before, 4 * m, after, 4 * m,
+        parts, 48 * m, scale, m, factors, 3, *same.nothing, offsets, 24, *same.nothing, before, 4 * m, after, 4 * m,
         matrix, 16 * m]
 
 @same.launch('dspark_mhc_post_update_norm_quant_256t_kernel')
@@ -107,7 +107,7 @@ def project_queries(l):
     return f'project_queries_{most}' + '_wide_early' * is_early, [
         *coded(x, scales, m, ROW, 16, scale), *matrix(q, q_scales, 320 * ROW, scale),
         *matrix(kv, kv_scales, 128 * ROW, scale), *same.nothing, control, 1, state, 1, waves, 1, 'ring_control',
-        '~', flags, 0, 0, *same.nothing, m, q_row, kv_row, row, 0, 0]
+        '~', flags, 0, 0, *same.nothing, m, q_row, kv_row, int(row) // 32, 0, 0]
 
 @same.launch('rt_unpack_qkv_ag_bf16')
 def join_shards(l):
@@ -154,6 +154,8 @@ def finish_keys(l):
 def attend(l):
     (queries, windows, slots, firsts, spans, keys, wide, narrow, out, scale, drafts, length, heads, first,
      kept) = l.arguments
+    # ds41-fast says 0 for all rows.
+    kept = length if kept == '0' else kept
     drafts, rows = int(drafts), int(drafts) * int(kept)
     at_once = {'32': 1, '32x2': 2, '32x4': 4}[l.block]
     assert (narrow, heads) == ('0', '16')
@@ -287,8 +289,10 @@ MANY = 160
 def parts_of_head(view):
     tiles, low, seventh, patches, rows, row, bits, _, coarse = view.strip('{}').split()
     assert (rows, row, bits) == (str(OWN), str(ROW), '7')
+    # Without patches ds41-fast has the end of its buffer there.
+    patches = same.nothing if patches == 'host' else ['head.seven_patches', '~']
     return coarse, ['head.seven_tiles', 10 * OWN, 'head.seven_low', 960 * OWN, 'head.seven_seventh', 320 * OWN,
-                    'head.seven_patches', '~']
+                    *patches]
 
 @same.launch('dspark_int8_head_gemv_kernel')
 def multiply_few(l):
@@ -296,6 +300,9 @@ def multiply_few(l):
     assert (extra, rows, row) == (['0'] * 3, str(OWN), str(ROW))
     m, (coarse, exact) = int(m), parts_of_head(view)
     if l.template[1:] == ['true', '7', 'true']:
+        # ds41-fast says one row, and has blocks for each row in the second direction.
+        assert l.template[0] == l.arguments[4] == '1'
+        m = int((l.grid + 'x1').split('x')[1])
         return 'refine_best', [x, m * ROW // 8, *exact, scales, OWN, out, m * OWN, m, rows]
     assert l.template == [str(m), 'true', '5', 'false']
     return f'draft_rows{m}', [x, m * ROW // 8, 'head.draft', '~', scales, OWN, out, m * OWN, rows]

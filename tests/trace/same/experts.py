@@ -106,8 +106,11 @@ def first_step(l):
     row, inner, count, work, some = l.arguments[14:]
     assert (l.template[0], row, inner) == ('16', str(ROW), str(INNER)) or l.template[0] == '8'
     name = f'first_{l.template[0]}' + '_early' * (l.template[1] == 'true')
-    return name, [*before, *tables(*at), made[0], '~', made[1], '~', INNER, count, 1, work, 1,
-                  *([some, EXPERTS] if some != '0' else same.nothing)]
+    given = [*before, *tables(*at), made[0], '~', made[1], '~', INNER, count, 1, work, 1,
+             *([some, EXPERTS] if some != '0' else same.nothing)]
+    # The drafter's layers have fewer experts.
+    fewer = {EXPERTS: 128, EXPERTS + 1: 129} if at[0].startswith('mtp.') else {}
+    return name, [fewer.get(it, it) for it in given]
 
 @same.launch('rt_moe_decode_w1w3_p15i_k16seq_kernel')
 def first_step_of_one(l):
