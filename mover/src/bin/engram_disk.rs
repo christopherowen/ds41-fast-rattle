@@ -3,6 +3,9 @@
 //! those of `engram_rank` in `mover-engram`, but OUT has the numbers that the layers get, in bf16, and only fetches.
 //! `tests/trace/engram/run.py mover` starts four of these.
 
+#[path = "../../../mover-engram/src/bin/engram_rank/links.rs"]
+mod links;
+
 use mover::check;
 use mover::device::{Device, Side};
 use mover::engram::LOOKED;
@@ -12,15 +15,11 @@ use mover::engram::store::Store;
 use mover::error::{Error, Result};
 use mover::kernels::{Kernels, On};
 use mover::ring::Missing;
-use mover_ring::mesh::{Addresses, Mesh};
-use mover_ring::slab::Slab;
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::{BufWriter, Write};
-use std::net::Ipv4Addr;
 use std::path::Path;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 /// The most rows of a pass in the scripts.
 const MOST: usize = 16_384;
@@ -56,9 +55,8 @@ fn main() {
 
 fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<usize> {
     let me = me.parse::<u32>().map_err(error)?;
-    let addresses = Addresses { ranks: [Ipv4Addr::LOCALHOST; 4], port: port.parse().map_err(error)? };
-    let slab = Slab::ordinary(me).map_err(error)?;
-    let mesh = Rc::new(RefCell::new(Mesh::connect(me, &addresses, 43, slab, None).map_err(error)?));
+    let mesh = links::connect(me, port.parse().map_err(error)?).map_err(error)?;
+    let mesh = Rc::new(RefCell::new(mesh));
     let device = Device::new(None)?;
     let kernels = Kernels::load(&device)?;
     // As in the mover, decode passes have a stream of their own for layer 14.
@@ -111,11 +109,7 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
     }
     out.flush().map_err(error)?;
     drop(store);
-    // Nobody leaves before all others have what they need of it.
-    let mut mesh = Rc::into_inner(mesh).ok_or_else(|| Error::new("somebody still has the links"))?.into_inner();
-    mesh.hosts(|hosts| hosts.small(&[1]).map(|_| ())).map_err(error)?;
-    mesh.drain().map_err(error)?;
-    mesh.sockets().meet(Instant::now() + Duration::from_secs(20)).map_err(error)?;
-    drop(mesh.close());
+    let mesh = Rc::into_inner(mesh).ok_or_else(|| Error::new("somebody still has the links"))?;
+    links::leave(mesh.into_inner()).map_err(error)?;
     Ok(fetched)
 }

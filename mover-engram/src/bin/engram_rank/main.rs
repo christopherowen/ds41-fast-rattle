@@ -13,16 +13,15 @@
 
 #![forbid(unsafe_code)]
 
+mod links;
+
 use mover_engram::error::{Error, Result};
 use mover_engram::files::{LAYERS, name};
 use mover_engram::store::{Fill, Staging, Store, TOKEN};
-use mover_ring::mesh::{Addresses, Mesh};
-use mover_ring::slab::Slab;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
-use std::net::Ipv4Addr;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Ordinary memory instead of what a GPU would read.
 #[derive(Default)]
@@ -61,8 +60,7 @@ fn main() {
 
 fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u64> {
     let me = me.parse::<u32>().map_err(error)?;
-    let addresses = Addresses { ranks: [Ipv4Addr::LOCALHOST; 4], port: port.parse().map_err(error)? };
-    let mut mesh = Mesh::connect(me, &addresses, 43, Slab::ordinary(me)?, None)?;
+    let mut mesh = links::connect(me, port.parse().map_err(error)?)?;
     let mib = std::env::var("ENGRAM_MIB").map_or(Ok(16), |mib| mib.parse()).map_err(error)?;
     let mut store = Store::open(&folder.join("engram_hash_meta_1214.bin"), folder, me, mib)?;
     mesh.hosts(|hosts| store.agree(hosts))?;
@@ -112,11 +110,7 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
         }
     }
     out.flush().map_err(error)?;
-    // Nobody leaves before all others have what they need of it.
-    mesh.hosts(|hosts| hosts.small(&[1]).map(|_| ()))?;
-    mesh.drain()?;
-    mesh.sockets().meet(Instant::now() + Duration::from_secs(20))?;
+    links::leave(mesh)?;
     drop(store);
-    drop(mesh.close());
     Ok(fetched)
 }
