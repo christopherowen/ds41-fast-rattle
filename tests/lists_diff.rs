@@ -145,9 +145,7 @@ fn made(r: &mut Random) -> Made {
     }
     let pairs = r.below(3) > 0;
     for _ in 0..r.below(12) {
-        // A space in the first part of `"a b"` would end it.
-        let (left, right) = (piece(r, trapped), piece(r, trapped));
-        lists.merges.push((left, right));
+        lists.merges.push((piece(r, trapped), piece(r, trapped)));
     }
     let added = lists.specials.iter().map(|(text, id)| {
         let mut fields = vec![(name("id"), number(*id)), (name("content"), Text(text.clone()))];
@@ -174,8 +172,9 @@ fn made(r: &mut Random) -> Made {
         lists.texts.insert(0, moved);
     }
     let merges = lists.merges.iter().map(|(left, right)| {
+        // A space in the first part would end it there.
         let joined = Text(format!("{left} {right}"));
-        if pairs || left.contains(' ') { joined } else { List(vec![Text(left.clone()), Text(right.clone())]) }
+        if pairs && !left.contains(' ') { joined } else { List(vec![Text(left.clone()), Text(right.clone())]) }
     });
     let merges = List(merges.collect());
     let mut model = vec![
