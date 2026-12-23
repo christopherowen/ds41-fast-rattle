@@ -6,8 +6,10 @@ somebody calls it. `DisjointSlice<T, Grid>` is the same bytes. For a domain of t
 
 A kernel that a macro makes inside of a `cuda_module` has none either, since that sees only the call of the macro. The
 macro has to make the whole module.
+
+Two crates may not have kernels of the same name either: the mover has both, and then it can't be linked.
 """
-import pathlib, re, sys
+import collections, pathlib, re, sys
 
 def block(text, start):
     """From the first brace after `start` to the one that closes it."""
@@ -20,6 +22,7 @@ def block(text, start):
 
 folder = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parents[2] / 'kernels')
 bad = good = 0
+crates = collections.defaultdict(set)
 for path in sorted(folder.glob('*/src/**/*.rs')):
     text = path.read_text()
     makers = {m[1]: block(text, m.start()) for m in re.finditer(r'macro_rules!\s*(\w+)', text)}
@@ -41,5 +44,14 @@ for path in sorted(folder.glob('*/src/**/*.rs')):
                   + (f' and {plain[0]}' if plain else ''))
             bad += 1
         else: good += 1
+    crate = path.relative_to(folder).parts[0]
+    # A module that a macro makes has the name of its kernel.
+    for name in (re.findall(r'#\[kernel\b.*?\]\s*(?:#\[.*?\]\s*)*pub fn (\w+)', text, re.S)
+                 + re.findall(r'^    (\w+) = (?:\w+::)*\1,$', text, re.M)):
+        crates[name].add(crate)
+for name, both in sorted(crates.items()):
+    if len(both) > 1:
+        print(f'{name} is a kernel of {" and ".join(sorted(both))}')
+        bad += 1
 print(f'{good} kernels can be launched, {bad} not')
 sys.exit(bad > 0)

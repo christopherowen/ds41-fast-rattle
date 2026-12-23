@@ -28,7 +28,7 @@ pub type Stays = (u32, u32, u32, u32);
 
 /// `Order::Cut`. `exec_worker_truncate_locked`.
 pub fn cut(all: &mut Loaded, slots: &[Cut]) -> Result<Answer> {
-    let on = On { kernels: &all.kernels, stream: &all.stream, ring: &*all.ring };
+    let on = all.gpu.on();
     let stay = slots.iter().map(|cut| all.slots.cut(on, cut)).collect::<Result<Vec<_>>>()?;
     let stay: Vec<Stays> = stay.into_iter().filter(|&(.., count)| count > 0).collect();
     if !stay.is_empty() {
@@ -39,13 +39,13 @@ pub fn cut(all: &mut Loaded, slots: &[Cut]) -> Result<Answer> {
 
 /// `Order::Branch`. `exec_prepare_fork_locked`.
 pub fn branch(all: &mut Loaded, slot: u32, base: u32, branches: Vec<Branch>) -> Result<Answer> {
-    all.slots.split(&all.stream, slot, base, branches)?;
+    all.slots.split(&all.gpu.stream, slot, base, branches)?;
     Ok(Answer::Done)
 }
 
 /// `Order::Join`. `exec_finish_fork_locked`.
 pub fn join(all: &mut Loaded, slot: u32, winner: Option<u32>, kept: u32) -> Result<Answer> {
-    let on = On { kernels: &all.kernels, stream: &all.stream, ring: &*all.ring };
+    let on = all.gpu.on();
     if let Some(stay) = all.slots.join(on, slot, winner, kept)? {
         drafter::take_rows(all, &stay)?;
     }
@@ -54,13 +54,13 @@ pub fn join(all: &mut Loaded, slot: u32, winner: Option<u32>, kept: u32) -> Resu
 
 /// `Order::Reset`. `reset_slot` and `reset_dspark_window_slot`.
 pub fn reset(all: &mut Loaded, slots: &[u32]) -> Result<Answer> {
-    slots.iter().try_for_each(|&slot| all.slots.reset(&all.stream, slot as usize))?;
+    slots.iter().try_for_each(|&slot| all.slots.reset(&all.gpu.stream, slot as usize))?;
     Ok(Answer::Done)
 }
 
 /// `Order::Replay`. `arm_prefix_resume`.
 pub fn replay(all: &mut Loaded, slot: u32, from: u32, kept: u32) -> Result<Answer> {
-    all.slots.replay(&all.stream, slot as usize, from, kept)?;
+    all.slots.replay(&all.gpu.stream, slot as usize, from, kept)?;
     Ok(Answer::Done)
 }
 
@@ -200,6 +200,7 @@ impl Slots {
         let known = &mut self.known[slot];
         check!(length <= known.length, "slot {slot} goes back to {length}, and has {} tokens", known.length);
         let (old, unsure) = (std::mem::replace(&mut known.length, length), known.unsure.take());
+        known.lose(old - length);
         let program = &kernels.core.slots;
         if length < old {
             if let Some(saved) = unsure.as_ref().filter(|saved| saved.contains(&length)) {
@@ -384,7 +385,10 @@ impl Slots {
                 rows.end - 1,
             )?;
         }
-        self.known[to].length = rows.end;
+        // It has all tokens before its own ones too.
+        let mut own = self.known[from].clone();
+        own.lose(own.length - rows.end);
+        (self.known[to].length, self.known[to].last) = (rows.end, own.last);
         Ok(())
     }
 
@@ -404,7 +408,8 @@ impl Slots {
 
     /// A slot that has started over gets the pages of the first `kept` tokens from another one, with its next pass. The
     /// tokens from `from` on run again, so that its window is as if all had. Their entries are there already, and the
-    /// other slot may be reading them: see `hide`. `arm_prefix_resume` and `arm_resume_redirect`.
+    /// other slot may be reading them: see `hide`. Before its next pass somebody has to say in `learn` which tokens are
+    /// before `from`. `arm_prefix_resume` and `arm_resume_redirect`.
     pub fn replay(&mut self, stream: &Stream, slot: usize, from: u32, kept: u32) -> Result<()> {
         self.is_whole(slot)?;
         let length = self.known[slot].length;

@@ -169,7 +169,7 @@ pub fn exp_less_one(x: f64) -> f64 {
 pub fn log_one_more(x: f64) -> f64 {
     let high = f32::from_bits((x.to_bits() >> 32) as u32);
     if high < f32::from_bits(0x3FE5_5555) && high > f32::from_bits(0xBFD9_9999) {
-        let less = x / (x + 2.0) * -x;
+        let less = times_f64(x / (x + 2.0), -x); // ptxas leaves the product and the sum apart, as in the original
         let r = x + less;
         let s = r * r;
         let p = s.mul_add(f64::from_bits(0x3EB3_72FB_2FBE_14B5), f64::from_bits(0x3ED0_87FF_CEB2_DC44));

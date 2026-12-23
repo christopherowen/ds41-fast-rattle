@@ -1,0 +1,20 @@
+-- What the end of a stream has to know of the calls before it.
+
+from Rattle.answers.specs.Tools use has_calls
+from Rattle.answers.types use seen-Seen as Seen
+from Rattle.calls.types use Answer, Event
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+
+abbrev pub seen_of : Answer → Seen
+seen_of answer = record { calls = has_calls answer; broken = answer.broken }
+
+abbrev pub seen_one : Seen → Event → Seen
+seen_one seen Event.Nameless = record seen { broken = true }
+seen_one seen (Event.Ended true) = record seen { calls = true }
+seen_one seen (Event.Ended false) = record seen { broken = true }
+seen_one seen _ = seen
+
+abbrev pub seen_all : Seen → List Event → Seen
+seen_all seen [] = seen
+seen_all seen (event ∷ rest) = seen_all (seen_one seen event) rest

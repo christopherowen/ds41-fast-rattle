@@ -9,7 +9,7 @@ use crate::chance::*;
 use crate::device::*;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU64};
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp};
-use ds41_common::put;
+use ds41_common::{Grid, put};
 
 /// `exp` of less than this is less than `TINY`, which stands for it in sums from above.
 const FAR: f32 = -24.0;
@@ -72,7 +72,7 @@ pub mod sum_interval {
     ))]
     pub fn sum_interval(
         logits: &[f32], known: &[u32], missed: &[f32], weights: &[f32], rest_norms: &[f32], norms: &[f32],
-        rows: &[i32], drafted: &[i32], by: &[f64], mut out: DisjointSlice<ShareBounds>, first: i32, parts: u32,
+        rows: &[i32], drafted: &[i32], by: &[f64], mut out: DisjointSlice<ShareBounds, Grid>, first: i32, parts: u32,
     ) {
         static mut MOST: SharedArray<[f32; 2], 8> = SharedArray::UNINIT;
         static mut SUMS: SharedArray<[f64; 2], 8> = SharedArray::UNINIT;
@@ -327,7 +327,7 @@ pub mod draw_interval {
         logits: &[f32], known: &[u32], missed: &[f32], weights: &[f32], rest_norms: &[f32], norms: &[f32],
         drafts: &[f32], rows: &[i32], draft_rows: &[i32], by: &[f64], draft_by: &[f64], log_weights: &[f64],
         high_log_weights: &[f64], log_z: &[f64], high_log_z: &[f64], draft_log_z: &[f64], seeds: &[u64],
-        positions: &[u64], mut out: DisjointSlice<DrawBounds>, first: i32, parts: u32, domain: u32, kinds: &[u8],
+        positions: &[u64], mut out: DisjointSlice<DrawBounds, Grid>, first: i32, parts: u32, domain: u32, kinds: &[u8],
         named: &[i32], shares: &[f64],
     ) {
         static mut BEST: SharedArray<BlockAtomicU64, 1> = SharedArray::UNINIT;

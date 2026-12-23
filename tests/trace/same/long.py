@@ -1,0 +1,276 @@
+# `mover/src/long.rs`, `mover/src/long/` and `mover/src/tiles.rs`.
+import re
+
+LONG = 'prefill_(9000|16384|40000)'
+no = same.nothing
+NEVER = -1
+
+# What a launch doesn't say, from one before it: how many rows a batch has, by its keys or its packets, how many pairs
+# of rows and experts a pass has, and where the ring's memory is.
+rows_of, pairs_of = {}, {}
+
+# Parts of what attention, the Engram and the experts take turns with, for up to 16388 rows.
+same.name('d_o_mid_local', 'd_q_local', 16388 * 32768)
+same.name('d_qr', 'd_q_local', 16388 * 36864)
+same.name('d_kv_win_cur', 'd_q_local', 16388 * 39424)
+same.name('d_moe_pair_out', 'd_q_local')
+# `hooks.hpp` makes it before any phase, and it has no name but this one then.
+same.name('ring_state1054', 'ring_state')
+# Each layer has both lists of these in one buffer, of 384 tiles in 128 bytes.
+for layer in range(48):
+    same.name(f'layers.{layer}.ffn.experts.w3_pipe_tiles', f'layers.{layer}.ffn.experts.w1_pipe_tiles', 384 * 128)
+
+# The lower layers of long prompts. What the source layers do to compress their keys, and to search among the entries,
+# is missing. It has events of its own. From layer 20 on there are others that use the same events.
+same.covers(LONG, r'^(?!.*\b(indexer|compressor)\.)launch .*\blayers\.1?\d\.|^(record|wait) (pp_ev_[ab]_|sp_w2_)|'
+            r'^ring w2_|\bd_pp_|^fill-async d_p16a_work_items\+196600 |^launch rt_(prefill_cqsp64_inv_rope|'
+            r'moe_build_tiles_seq|moe_pack_csr_scan_ab)|^launch rt_mhc_post_update_skip.*, 0, [1-9]\d*\) on',
+            until=r'\blayers\.20\.hc_')
+same.line(r'^(allocate device|fill) (d_pp_qkv_ag\[\d\])( 0)? 21676032', r'\1 \2\3 5136384',
+          "ds41-fast has room for the queries here, which a switch gathers too")
+same.only('cpp', '^fill d_rope_freqs 0 256 ', "these numbers never change, and nothing is there before them", 'start')
+same.only('rust', '^(allocate device|fill) d_cqsp64_topk_phys ', "ds41-fast makes it with the first long prompt",
+          'start')
+same.only('rust', '^fill d_hc_fn_hilo_scratch ', "ds41-fast leaves there what was there before", 'start')
+
+def at(pointer, more):
+    """A place `more` bytes behind another one."""
+    name, _, start = pointer.partition('+')
+    return f'{name}+{int(start or 0) + more}' if int(start or 0) + more else name
+
+# ---------------------------------------------------------------- mixes.rs
+@same.launch('rt_mhc_presplit_hc_fn_f32_p21b_kernel')
+def split_weights(l):
+    weights, split, width = l.arguments
+    assert width == '5120'
+    return 'split_weights', [weights, 122880, split, 368640]
+
+@same.launch('rt_mhc_p21b_128t_kernel')
+def mixes(l):
+    streams, sub, after, matrix, second, second_after, second_matrix, premix, split = l[:9]
+    factors, wide, offsets, _, norm, _, before, next_after, next_matrix, scratch, x, codes, scales, packed = l[9:23]
+    rows, width, epsilon, whole = int(l[23]), l[24], l[25], l[26]
+    assert (width, wide, l[30]) == ('5120', '0', '5376')
+    row = lambda pointer, each: [pointer, each * rows]
+    weights = [split, 184320, factors, 3, offsets, 24, norm, 640]
+    room = [scratch, int(l.grid) * 16 * 640]
+    input = [*room, *row(x, 640), *row(codes, 320), *row(scales, 10), *no, 336, rows, epsilon, whole]
+    if l.template == ['2', 'false', 'true']:
+        return 'start_layer', [*row(streams, 2560), *row(premix, 4), *weights, *row(before, 4), *row(next_after, 4),
+                               *row(next_matrix, 16), *input]
+    if l.template == ['1', 'false', 'true']:
+        assert (next_after, next_matrix, int(l[29])) == (after, matrix, rows)
+        return 'end_layer', [*row(streams, 2560), *row(sub, 640), *row(after, 4), *row(matrix, 16), *row(second, 640),
+                             *row(second_after, 4), *row(second_matrix, 16), 640, rows, *row(premix, 4), *weights,
+                             *row(before, 4), *no, *no, *input]
+    # ds41-fast gives this one the place of the packets, and it writes nothing there.
+    assert l.template == ['0', 'true', 'true'] and codes == scales == '0'
+    return 'between_halves_and_norm_later', [
+        *row(streams, 2560), *row(sub, 640), *row(after, 4), *row(matrix, 16), *row(premix, 4), *weights, *no,
+        *row(before, 4), *row(next_after, 4), *row(next_matrix, 16), *room, *row(x, 640), *no, *no, *no, 336,
+        l[31], rows, rows, epsilon]
+
+@same.launch('rt_mhc_post_update_skip_h4b_kernel')
+def update_twice(l):
+    streams, sub, after, matrix, second, second_after, second_matrix, rows, width, _, stride = l.arguments
+    m = int(rows)
+    assert (width, stride) == ('5120', rows)
+    return 'update_twice', [streams, 2560 * m, sub, 640 * m, after, 4 * m, matrix, 16 * m, second, 640 * m,
+                            second_after, 4 * m, second_matrix, 16 * m, 640, m]
+
+# ---------------------------------------------------------------- tiles.rs
+def matrix(tiles):
+    """The rows and columns of a matrix that a kernel copies in tiles."""
+    words = tiles.strip('{}').split()
+    return int(words[5]), int(words[3])
+
+def scales(l, tiles, scales):
+    rows, columns = matrix(tiles)
+    return [scales, rows * columns // 64 // (1 if rows == int(l) else 32)]
+
+@same.launch('rt_tma_256t_wq_a_wkv_kernel')
+def mapped_two(l):
+    x, down, keys, x_scales, down_scales, keys_scales, to, to_keys, *sizes = l.arguments
+    m = int(sizes[0])
+    name = {'128': 'mapped_two', '256': 'mapped_two_wide'}[l.template[0]]
+    return name, [x, down, keys, x_scales, 80 * m, down_scales, 1280 * 5120 // 2048, keys_scales, 512 * 5120 // 2048,
+                  to, 160 * m, to_keys, 64 * m, *sizes]
+
+@same.launch('rt_tma_256t_dense_kernel')
+def mapped_product(l):
+    x, w, x_scales, w_scales, to, m, n, k = l[:8]
+    rows = int(m)
+    if l.template[:2] == ['128', '128']:
+        assert (n, k) == ('32768', '1280') and l[8:18] == ['0', '0', '1280', '1280', '0', '32768', '0', '0', '0', '0']
+        return 'mapped_queries', [x, w, x_scales, 20 * rows, w_scales, 32768 * 1280 // 2048, to, 4096 * rows, m, n, k,
+                                  0, l[19], rows, l[20], 32]
+    assert l.template == '128, 256, 128, 2, 1, true, true, false, false, false'.split(', ') and to == '0'
+    # There are eight groups in the third dimension of the grid, and here they are in the second.
+    x_blocks, high, groups = map(int, l.grid.split('x'))
+    l.grid = f'{x_blocks}x{high * groups}'
+    w_row, _, x_group, x_stride, w_group, y_stride, y_group, _, codes, codes_scales = l[8:18]
+    assert (w_row, x_stride, x_group) == ('0', '32768', '4096') and l[13:16] == ['8192', '1024', '1024']
+    return 'mapped_codes', [x, w, x_scales, 512 * rows, w_scales, 8192 * 4096 // 2048, codes, 2048 * rows,
+                            codes_scales, 256 * rows, m, n, k, 0, 32768, 4096, 8192, 1024, 1024, high]
+
+@same.launch('rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel')
+def mapped_sum(l):
+    x, w, x_scales, w_scales, to, m, *sizes = l.arguments
+    return 'mapped_sum', [x, w, x_scales, 128 * int(m), w_scales, 5120 * 8192 // 2048, to, 640 * int(m), m, *sizes]
+
+# ---------------------------------------------------------------- attention.rs
+@same.launch('rt_rmsnorm_bf16_and_quant_fp8_inplace_kernel')
+def norm_to_fp8(l):
+    x, norm, is_bf16, codes, scales, rows, width, epsilon = l.arguments
+    m = int(rows)
+    assert (l.template, is_bf16, width) == (['false'], '1', '1280')
+    return 'norm_to_fp8', [x, 160 * m, *no, norm, 1280, codes, 320 * m, scales, 40 * m, m, epsilon]
+
+@same.launch('rt_kv_win_norm_rope_mxfp8_emit_kernel')
+def norm_and_pack(l):
+    x, norm, is_bf16, positions, speeds, packed, first, rows, epsilon = l.arguments
+    m = int(rows)
+    assert (is_bf16, first) == ('1', '0')
+    return 'norm_and_pack', [x, 64 * m, *no, norm, 512, positions, m, speeds, 32, packed, 33 * m, m, epsilon]
+
+@same.launch('rt_swa_boundary_scatter_mxfp8_kernel')
+def place_edges(l):
+    edges, all, rank, rows, stride = l.arguments
+    assert rank == '0'
+    rows_of[all] = int(rows)
+    return 'place_edges', [edges, 4 * 128 * 33, *no, at(all, (int(rows) - 128) * 528), 128 * 33, rank]
+
+@same.launch('rt_prefill_cqsp64_inv_rope_table_kernel')
+def turns(l):
+    positions, speeds, table, rows, copies = l.arguments
+    return 'turns', [positions, rows, speeds, 32, table, 4096 * int(rows), copies]
+
+@same.launch('rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel')
+def attend(l):
+    queries, keys, ring, entries, found, counts, slots, positions, sinks, are_bf16, turn, out, codes, scales = l[:14]
+    scale, rows, layer, layers, _, _, origin, _ = l[14:]
+    m = int(rows)
+    assert (are_bf16, turn, out) == ('0', '1', '0')
+    name = {'0': 'attend_window', '4': 'attend_rows'}[l.template[0]]
+    assert (entries == '0') == (name == 'attend_window')
+    chosen = [*no, *no] if entries == '0' else [entries, ALL_ENTRIES, found, 512 * m]
+    return name, [queries, 4096 * m, keys, rows_of[keys], *no, ring, ALL_KEYS, *chosen, counts, m, slots, m,
+                  positions, m, sinks, 64, *no, 1, *no, codes, 2048 * m, scales, 64 * m, scale, layer, layers, origin]
+
+# What the slots have room for: keys in 16 bytes, and entries in 288.
+ALL_KEYS, ALL_ENTRIES = 40 * 64 * 128 * 64, '~'
+
+@same.launch('rt_prefill_kv_win_ring_commit_mxfp8_contig_kernel')
+def commit_window(l):
+    # The blocks are in the second dimension there, for no reason.
+    keys, slots, positions, ring, rows, layer, layers = l.arguments
+    assert l.grid == '1x128'
+    l.grid = '128'
+    return 'commit_window', [keys, 132 * int(rows), slots, rows, positions, rows, ring, ALL_KEYS, rows, layer, layers]
+
+# ---------------------------------------------------------------- experts.rs
+@same.launch('rt_prefill_bf16_64x128_k64_opt_kernel')
+def project_scores_of_norm(l):
+    x, gate, scores, rows, experts, width, one, _, more = l.arguments
+    norm, inverses, _, _, _, _, packed, stride, _ = more.strip('{}').split()
+    m = int(rows)
+    assert (l.template, experts, width, one) == (['false', '2', 'true'], '384', '5120', '0x3f800000')
+    return 'project_scores_of_norm', [x, 640 * m, gate, 640 * 384, scores, 192 * m, norm, 640, inverses, m, *no, *no,
+                                      packed, 672 * m, stride]
+
+@same.launch('rt_prefill_p39e_router_packed_kernel')
+def pick_and_pack_experts(l):
+    scores, bias, is_bf16, ids, weights, rows, packed = l.arguments
+    m = int(rows)
+    assert is_bf16 == '0'
+    return 'pick_and_pack_experts', [scores, 384 * m, bias, 384, *no, ids, 6 * m, weights, 6 * m, m, packed, 1344 * m,
+                                     *no]
+
+@same.launch('rt_prefill_shared_w1w3_128x64_k64_s3_kernel')
+def project_shared(l):
+    x, x_scales, w1, s1, w3, s3, codes, scales, rows, columns, width, stride, scales_stride = l.arguments
+    m = int(rows)
+    assert (columns, width, stride, scales_stride) == ('576', '5120', '5376', '5376')
+    return 'project_shared', [x, 336 * m, x_scales, (5376 * m - 5120) // 2, w1, 184320, s1, 1440, w3, 184320, s3, 1440,
+                              codes, 36 * m, scales, 18 * m, m, 576, 80, 84, 2688]
+
+@same.launch('rt_moe_pack_csr_hist_ab_packed_kernel')
+def count_two(l):
+    a, of_a, b, of_b, stride, ids, counts_a, counts_b = l.arguments
+    return 'count_two', [a, int(of_a) * 224, b, int(of_b) * 224, counts_a, 18432, counts_b, 18432, of_a, of_b,
+                         int(stride) // 4, int(ids) // 4]
+
+@same.launch('rt_moe_pack_csr_scan_ab_kernel')
+def scan_two(l):
+    counts_a, counts_b, active, starts, middles, actives, tile, room, experts, firsts, tiles, counters, work = l[:13]
+    items, made, columns, most, whole, _, group, _ = work.strip('{}').split()
+    # The last word says how tasks of other sizes are made. This list has none of these.
+    assert l.template[0] == 'false' and (whole, group) == ('0', '1')
+    return 'scan_two', [counts_a, 18432, counts_b, 18432, active, 384, starts, 385, middles, 385, actives, 1,
+                        experts, room, firsts, room, tiles, 1, *no, *no, *no, counters, 32, items, most, made, 1,
+                        tile, columns, 0, 0, group, 0]
+
+@same.launch('rt_moe_pack_csr_scatter_ab_packed_kernel')
+def place_two(l):
+    a, of_a, b, of_b, first, stride, ids, shares, at_a, at_b, tokens, weights, _, slots = l.arguments
+    a_words, b_words, pairs = int(of_a) * 224, int(of_b) * 224, int(of_a) + int(of_b)
+    pairs_of['pass'] = pairs
+    return 'place_two', [a, a_words, a, a_words, b, b_words, b, b_words, at_a, 18432, at_b, 18432, tokens, pairs,
+                         weights, pairs, slots, pairs, of_a, 0, of_b, first,
+                         *(int(n) // 4 for n in (stride, ids, shares))]
+
+@same.launch('rt_moe_build_tiles_seq_kernel')
+def list_tiles_in_order(l):
+    starts, actives, tile, room, experts, firsts, tiles, counters, ends = l.arguments
+    return 'list_tiles_in_order', [starts, 384, ends, 384, actives, 1, experts, room, firsts, room, tiles, 1,
+                                   counters, 32, tile]
+
+@same.launch('rt_prefill_moe_w1w3_p24d_384t_kernel')
+def up_96(l):
+    # The two descriptions are for weights that lie one behind the other, which no pack has.
+    x, x_scales, rows, shares, starts, active, w1, s1, r1, w3, s3, r3, codes, scales, width, inner = l[2:18]
+    tasks, count, second, first, stride, _ = l[18:]
+    assert l.template == ['false', '96', 'false'] and (width, inner, stride) == ('5120', '576', '5376')
+    assert x_scales == at(x, 5120)
+    of = lambda *tables: [each for table in tables for each in (table, 384)]
+    pairs = pairs_of['pass']
+    return 'up_96', [x, 336 * int(first), second, 56 * pairs - 336 * int(first), *no, *no, *no,
+                     u32s(first, NEVER, NEVER), 336, rows, pairs, shares, pairs, starts, 385, active, 384,
+                     *of(w1, s1, r1, w3, s3, r3), 0, codes, 36 * pairs, scales, 18 * pairs, inner, tasks, 24576,
+                     count, 1]
+
+def u32s(*numbers): return '{' + ' '.join(map(str, numbers)) + '}'
+
+@same.launch('rt_prefill_moe_w1w3_pipe_kernel')
+def up_by_sm(l):
+    w1_maps, w3_maps, x, rows, shares, starts, active, w1, w3, s1, r1, s3, r3, codes, scales, tasks, count, next = \
+        l.arguments
+    a, b, c, d, first, end, last, stride = x.strip('{}').split()
+    m, pairs = int(end), 6 * int(end)
+    assert (b, c, last, stride) == (c, d, end, '5376')
+    of = lambda *tables: [each for table in tables for each in (table, 384)]
+    return 'up_by_sm', [*of(w1_maps, w3_maps), a, 336 * int(first), b, 336 * (m - int(first)), *no, *no,
+                        u32s(first, NEVER, NEVER), 336, rows, pairs, shares, pairs, starts, 385, active, 384,
+                        *of(w1, w3, s1, r1, s3, r3), codes, 36 * pairs, scales, 18 * pairs, tasks, 24575, count, 1,
+                        next, 1]
+
+# ---------------------------------------------------------------- bands.rs
+@same.launch('rt_prefill_moe_w2_p24a_kernel')
+def down(l):
+    x, x_scales, rows, slots, starts, active, experts, firsts, tiles, w, s, r, outside, band, turns, own = l[:16]
+    next, width, first_tile, count, stride, band_from, _, group, state, which, own_rows, split, a, b = l[16:30]
+    ends, first_row, m, turn, _, shared_x, shared_xs, shared_w, shared_ws, shared_rows, *rest = l[30:]
+    m, q, one_fence = int(m), int(own_rows), l.template[6]
+    assert l.template[:6] == ['true', 'true', 'false', 'false', 'ds41::runtime::P24aRawTx', 'false']
+    assert (outside, turn, int(shared_rows), rest) == ('0', '-1', m, ['0', '1', '0'])
+    of = lambda *tables: [each for table in tables for each in (table, 384)]
+    ends = [*no] if ends == '0' else [ends, 384]
+    pairs = pairs_of['pass']
+    return 'down', [
+        x, 36 * pairs, x_scales, 9 * pairs, rows, pairs, slots, pairs, starts, 384, *ends, active, 384,
+        experts, 4096, firsts, 4096, tiles, 1, *of(w, s, r), *no, 0, 0, band, m * int(group) * 64, turns, m * int(group),
+        own, q * int(stride) // 4, 0, next, 1, first_tile, count, group, width, stride, band_from, first_row,
+        u32s(q, split, a, b, NEVER), at(state, RESERVED), 48, which, 'ring_control', 16384, 0, 0, 0, 0, 0, 0,
+        int(one_fence == 'true'), 0, 0, 1, shared_x, 36 * m, shared_xs, 9 * m, shared_w, 184320, shared_ws, 1440,
+        0, *no, *no]
+RESERVED = 256

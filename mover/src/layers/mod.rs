@@ -6,14 +6,17 @@ pub mod mixes;
 pub mod plan;
 
 use crate::device::Device;
-use crate::engram::Engram;
+use crate::engram::{Engram, MADE};
 use crate::error::Result;
 use crate::kernels::On;
+use crate::long::Long;
 use crate::memory::Buffer;
-use crate::model::HIDDEN;
+use crate::model::{HIDDEN, RANKS};
+use crate::not_ported;
 use crate::pass::Pass;
 use crate::slots::Slots;
 use crate::weights::Weights;
+use crate::work::LONGEST;
 use attention::Attention;
 use experts::Experts;
 pub use plan::{Form, Halves};
@@ -47,9 +50,31 @@ pub struct Rows {
     pub scales: Buffer<u8>,
     /// What comes out of it, in f32, or in bf16 in the first half of the bytes. `d_sub_out`.
     pub output: Buffer<f32>,
+    /// The same in bf16 for the own rows of a long prompt, those of its first batch and then those of the second: of
+    /// attention, and of the experts. `d_sub_out_bf16` and `d_sub_out_band_bf16`.
+    pub attended: Buffer<u16>,
+    pub made: Buffer<u16>,
     /// What the ring's kernels of `sum_and_go_on` keep for themselves. `d_pdl_epilogue_scratch`.
     pub scratch: Buffer<u8>,
+    /// A quarter of what a few rows get, which this rank makes, and those of all ranks. `d_sharded_ag_tx` and
+    /// `d_sharded_ag_buf`.
+    pub quarter: Buffer<u16>,
+    pub quarters: Buffer<u16>,
+    /// What attention, the Engram and the experts take turns with. None of them finds anything in it. In the original
+    /// each of them has its own names for parts of it: `ds41_scratch_arena.hpp`. The first is `d_q_local`.
+    pub shared: Buffer<u8>,
 }
+
+/// What attention has in `Rows::shared` for each row, as it needs the most: the heads' queries and outputs, the halfway
+/// points on the way back to a row and to the queries, a row's own key and value, and what it searches the index with.
+const SHARED_ROW: usize = 32768 + 4096 + 2560 + 1024 + 8192 + 2176 + 128;
+/// Where the parts of attention for the last three of these start, for each row that there is room for.
+/// `d_o_mid_local`, `d_qr` and `d_kv_win_cur`.
+pub const SHARED_JOINED: usize = 32768;
+pub const SHARED_QUERIES: usize = SHARED_JOINED + 4096;
+pub const SHARED_KEYS: usize = SHARED_QUERIES + 2560;
+/// How well each entry of the longest text fits to 16 rows, and the best of each eight entries.
+const SHARED_SCORES: usize = 16 * LONGEST as usize * 4 * 9 / 8;
 
 impl Rows {
     /// For passes of up to `most` rows. The original adds up to three rows to some passes, so that each rank has as
@@ -70,9 +95,14 @@ impl Rows {
             next_scale: device.zeros("d_mhc_rsqrt_b", most)?,
             input: device.zeros("d_x_norm", most * HIDDEN)?,
             output: device.zeros("d_sub_out", most * HIDDEN)?,
+            attended: device.zeros("d_sub_out_bf16", (most + 3) / RANKS * HIDDEN)?,
+            made: device.zeros("d_sub_out_band_bf16", (most + 3) / RANKS * HIDDEN)?,
             // Attention joins heads here, which are wider than a row.
             codes: device.zeros("d_act_fp8", most * 8192)?,
             scales: device.zeros("d_act_scale", most * 256)?,
+            quarter: device.zeros("d_sharded_ag_tx", plan::FEW * MADE / RANKS)?,
+            quarters: device.zeros("d_sharded_ag_buf", plan::FEW * MADE)?,
+            shared: device.zeros("d_q_local", most * SHARED_ROW + SHARED_SCORES)?,
         })
     }
 }
@@ -82,6 +112,7 @@ pub struct Layers {
     pub rows: Rows,
     pub attention: Attention,
     pub experts: Experts,
+    pub long: Long,
 }
 
 impl Layers {
@@ -90,19 +121,30 @@ impl Layers {
             rows: Rows::new(device, most)?,
             attention: Attention::new(device, most)?,
             experts: Experts::new(device, most)?,
+            long: Long::new(device, most)?,
         })
     }
 
-    /// One layer for up to 128 rows, as `forward_single_layer_impl` runs it for a prompt. Decode passes run the ends of
-    /// both halves inside of the ring's kernels, and prompts of more rows use other kernels.
+    /// One layer. `forward_single_layer_impl`.
     pub fn run(
         &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass,
         engram: &mut Engram,
     ) -> Result<()> {
+        if half.form == Form::Two {
+            return self.run_two(on, half, weights, slots, pass, engram);
+        }
         let (number, count, kept) = (half.layer, half.rows(), half.kept());
         let (rows, layer) = (&mut self.rows, &weights.layers[number]);
         if layer.engram.is_some() {
-            engram.run(on, number, weights, pass, rows)?;
+            engram.run(on, half, weights, pass.images(), rows)?;
+        }
+        if half.form == Form::Few {
+            return self.run_few(on, half, weights, slots, pass);
+        }
+        if half.form != Form::Many || count > mixes::PARTED {
+            self.attention.run(on, half, weights, slots, pass, rows)?;
+            self.experts.run(on, half, weights, pass, rows)?;
+            return not_ported!("the ends of a layer for more than 128 rows");
         }
         if half.starts {
             rows.start(on, &layer.attention_mix, count, layer.chooser.is_some())?;
@@ -124,5 +166,23 @@ impl Layers {
         }
         let next = &weights.layers[number + 1];
         rows.go_on(on, &next.attention_mix, count, next.chooser.is_some())
+    }
+
+    /// The same for slots that write. The kernels that wait for the ring put the sums into the streams.
+    fn run_few(
+        &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass,
+    ) -> Result<()> {
+        let (count, rows, layer) = (half.rows(), &mut self.rows, &weights.layers[half.layer]);
+        if half.starts {
+            rows.start_few(on, &layer.attention_mix, count)?;
+        }
+        let sent = self.attention.run_few(on, half, weights, slots, pass, rows)?;
+        rows.sum_and_go_on(on, &layer.forward_mix, count, sent, None)?;
+        let sent = self.experts.run_few(on, half, weights, pass, rows)?;
+        if half.goes_on {
+            return rows.sum_and_go_on(on, &weights.layers[half.layer + 1].attention_mix, count, sent, None);
+        }
+        rows.sum(on, count, sent, None)?;
+        rows.update(on, 0, count)
     }
 }

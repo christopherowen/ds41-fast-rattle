@@ -9,8 +9,8 @@ use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
 use cuda_device::bf16x2::Bf16x2;
 use cuda_device::prmt::prmt;
 use cuda_device::{
-    DisjointSlice, DynamicSharedArray, SharedArray, convert, cuda_module, float, kernel, launch_bounds,
-    launch_contract, thread, warp, wmma,
+    DisjointSlice, DynamicSharedArray, SharedArray, convert, cuda_module, float, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread, warp, wmma,
 };
 use ds41_common::put;
 
@@ -308,6 +308,7 @@ macro_rules! scan_all {
             use super::*;
 
             #[doc = $doc]
+            #[programmatic_dependent_launch]
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, 1)]
             #[launch_contract(
@@ -404,6 +405,7 @@ macro_rules! scan_rests {
             use super::*;
 
             #[doc = $doc]
+            #[programmatic_dependent_launch]
             #[kernel(launch_context = launch)]
             #[launch_bounds(512, 1)]
             #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = $bytes, requires = (

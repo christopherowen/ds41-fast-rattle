@@ -24,6 +24,7 @@ use std::ops::{Bound, Deref, DerefMut, Range, RangeBounds};
 use std::ptr::null_mut;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Elements for which every pattern of bits is a value, and which have no gaps between their fields. So bytes from a
 /// file or from another kernel can be read as them. bf16 is `u16` here, and fp8 `u8`, as in the kernels.
@@ -65,6 +66,7 @@ macro_rules! shared {
 // A crate of kernels that has types of its own for this adds them here.
 shared! {
     cuda_device::atomic::DeviceAtomicU32
+    cuda_device::atomic::SystemAtomicU32
     ds41_ring::state::Control
     ds41_ring::state::State
 }
@@ -499,6 +501,30 @@ impl Stream {
         Ok(unsafe { DeviceBuffer::from_storage(RawDeviceBuffer::foreign(Arc::new(bytes), 0), 0) }?)
     }
 
+    /// A part of pinned memory for a kernel that reads it where it is.
+    pub fn read_here<'a, T: Plain>(&self, from: &'a Pinned<T>, range: impl RangeBounds<usize>) -> Result<Read<'a, T>> {
+        Ok(Read { view: self.pinned_view(from, range, false)?, from: PhantomData })
+    }
+
+    /// A part of pinned memory for a kernel that writes to it. The host can't read it before that has ended.
+    pub fn write_here<'a, T: Plain>(
+        &self, to: &'a mut Pinned<T>, range: impl RangeBounds<usize>,
+    ) -> Result<Write<'a, T>> {
+        Ok(Write { view: self.pinned_view(to, range, true)?, from: PhantomData })
+    }
+
+    fn pinned_view<T: Plain>(
+        &self, of: &Pinned<T>, range: impl RangeBounds<usize>, writes: bool,
+    ) -> Result<DeviceBuffer<T>> {
+        let part = of.view(self, range, writes)?;
+        let bytes = part.len * size_of::<T>();
+        // The GPU knows memory from `cuMemHostAlloc` by the same address as the host.
+        let whole = Bytes { start: part.start as u64, bytes, context: self.device().context().clone() };
+        // SAFETY: any bytes are a `T`, and `pinned` has written them all. The memory lives as long as the view, which
+        // borrows it, and after that until the log says that no work is left. The same log keeps the host away.
+        Ok(unsafe { DeviceBuffer::from_storage(RawDeviceBuffer::foreign(Arc::new(whole), bytes), part.len) }?)
+    }
+
     /// Sets each byte of a part. `cudaMemsetAsync`.
     pub fn fill<T: Plain>(&self, to: &mut Buffer<T>, range: impl RangeBounds<usize>, byte: u8) -> Result<()> {
         let name = Rc::clone(&to.name);
@@ -587,14 +613,23 @@ struct PinnedPart<T> {
 }
 
 impl Device {
-    /// Pinned memory, all zeros. `cudaHostAlloc`, whose flags the original gives in one place only.
+    /// Pinned memory, all zeros. `cudaHostAlloc`.
     pub fn pinned<T: Plain>(&self, name: impl Into<String>, len: usize) -> Result<Pinned<T>> {
-        let (name, bytes) = (name.into(), bytes_of::<T>(len)?);
+        self.pinned_with(name.into(), len, 0)
+    }
+
+    /// The same for kernels that use it where it is, and not by copies. `cudaHostAllocMapped`.
+    pub fn pinned_for_kernels<T: Plain>(&self, name: impl Into<String>, len: usize) -> Result<Pinned<T>> {
+        self.pinned_with(name.into(), len, sys::CU_MEMHOSTALLOC_DEVICEMAP)
+    }
+
+    fn pinned_with<T: Plain>(&self, name: String, len: usize, flags: u32) -> Result<Pinned<T>> {
+        let bytes = bytes_of::<T>(len)?;
         self.context().bind_to_thread()?;
         let mut start = null_mut();
         if bytes > 0 {
             // SAFETY: the context is current, and `start` is there to be written.
-            unsafe { sys::cuMemHostAlloc(&mut start, bytes, 0) }
+            unsafe { sys::cuMemHostAlloc(&mut start, bytes, flags) }
                 .result()
                 .during(format_args!("allocate {bytes} bytes of pinned memory for `{name}`"))?;
             check!((start as usize).is_multiple_of(align_of::<T>()), "`{name}` isn't aligned for its elements");
@@ -604,6 +639,37 @@ impl Device {
         self.name(Named::Bytes(start as u64), &name);
         let block = Block { name, start, log: Log::default(), device: self.clone() };
         Ok(Pinned { block: Rc::new(block), len, kind: PhantomData })
+    }
+}
+
+/// A word of pinned memory that the host may write at any time, while kernels read it. It is there until the process
+/// ends.
+pub struct Signal {
+    word: Open,
+    here: &'static AtomicU32,
+}
+
+impl Device {
+    /// A signal that is zero.
+    pub fn signal(&self, name: &str) -> Result<Signal> {
+        let word = self.pinned_for_kernels::<u32>(name, 1)?;
+        let start = word.block.start.cast::<u32>();
+        std::mem::forget(word);
+        // SAFETY: the word is aligned and never freed, and from here on it is only used as an atomic, here and by
+        // kernels.
+        let here = unsafe { AtomicU32::from_ptr(start) };
+        // SAFETY: the same. The GPU has it at the same address.
+        Ok(Signal { word: unsafe { Open::at(self, name, start as u64, size_of::<u32>()) }?, here })
+    }
+}
+
+impl Signal {
+    pub fn set(&self, value: u32) {
+        self.here.store(value, Ordering::Release);
+    }
+
+    pub fn read(&self) -> Result<Read<'_, cuda_device::atomic::SystemAtomicU32>> {
+        self.word.part(..)
     }
 }
 

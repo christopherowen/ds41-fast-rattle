@@ -1,0 +1,108 @@
+-- Server-sent events, and how a client takes them apart.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String
+from Rattle.answers.specs.Write use ascii, field, object, quoted, word
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- An event: a line with its name, if it has one, and a line with its data.
+pub data Frame : Type 0 where
+  Data : (data_line : List ℕ) → Frame
+  Event : (name data_line : List ℕ) → Frame
+
+abbrev pub lines : Frame → List ℕ
+lines (Data json) = ascii "data: " ++ json ++ [ b'\n' ]
+lines (Event name json) = ascii "event: " ++ name ++ b'\n' ∷ (ascii "data: " ++ json ++ [ b'\n' ])
+
+-- An empty line ends an event.
+abbrev pub frame : Frame → List ℕ
+frame one = lines one ++ [ b'\n' ]
+
+abbrev pub frames : List Frame → List ℕ
+frames [] = []
+frames (one ∷ rest) = frame one ++ frames rest
+
+abbrev pub all_lines : List Frame → List (List ℕ)
+all_lines [] = []
+all_lines (one ∷ rest) = lines one ∷ all_lines rest
+
+-- An Anthropic event has its name in its data too.
+unfoldable pub named : (name : String) (fields : List (List ℕ)) → Frame
+named name fields = Event (ascii name) (object (field "type" (word name) ∷ fields))
+
+-- ## Taking them apart
+
+-- Whether a text has no byte that ends a line.
+abbrev pub one_line : List ℕ → Bool
+one_line [] = true
+one_line (c ∷ rest) = not (eqb c b'\n') && (not (eqb c b'\r') && one_line rest)
+
+abbrev pub ahead : ℕ → Option (List ℕ × List ℕ) → Option (List ℕ × List ℕ)
+ahead _ None = None
+ahead c (Some (text, rest)) = Some (c ∷ text, rest)
+
+-- Where a client is: inside a line, or at the beginning of one. A `\n` right after a `\r` still belongs to the line
+-- before.
+pub data Line : Type 0 where
+  Inside : Line
+  AfterReturn : Line
+  AtStart : Line
+
+abbrev pub at_newline : Line → (rest : List ℕ) → (later : Option (List ℕ × List ℕ)) → Option (List ℕ × List ℕ)
+at_newline AtStart rest _ = Some ([], rest)
+at_newline _ _ later = ahead b'\n' later
+
+abbrev pub at_return : Line → (rest : List ℕ) → (later : Option (List ℕ × List ℕ)) → Option (List ℕ × List ℕ)
+at_return Inside _ later = ahead b'\r' later
+at_return _ rest _ = Some ([], rest)
+
+-- What stands before the first empty line, and what comes after that line. A line ends with `\n`, `\r` or both, as the
+-- standard of server-sent events says.
+abbrev pub take_from : Line → List ℕ → Option (List ℕ × List ℕ)
+take_from _ [] = None
+take_from line (c ∷ rest) =
+    cond (eqb c b'\n') (at_newline line rest (take_from AtStart rest))
+      (cond (eqb c b'\r') (at_return line rest (take_from AfterReturn rest)) (ahead c (take_from Inside rest)))
+
+abbrev pub take_frame : List ℕ → Option (List ℕ × List ℕ)
+take_frame = take_from AtStart
+
+abbrev pub add_frame : (one : List ℕ) → Option (List (List ℕ) × List ℕ) → Option (List (List ℕ) × List ℕ)
+add_frame _ None = None
+add_frame one (Some (more, rest)) = Some (one ∷ more, rest)
+
+abbrev pub go_on : Option (List ℕ × List ℕ) → (List ℕ → Option (List (List ℕ) × List ℕ))
+    → Option (List (List ℕ) × List ℕ)
+go_on None _ = None
+go_on (Some (one, rest)) later = add_frame one (later rest)
+
+abbrev pub take_frames : (count : ℕ) → List ℕ → Option (List (List ℕ) × List ℕ)
+take_frames zero text = Some ([], text)
+take_frames (suc count) text = go_on (take_frame text) (take_frames count)
+
+-- A client that takes the text apart gets these events, whatever comes after them.
+abbrev pub Apart : List Frame → Type 0
+Apart all = (rest : List ℕ) → take_frames (length all) (frames all ++ rest) ≡ Some (all_lines all, rest)
+
+-- ## The parts that both interfaces have
+
+abbrev pub sse_head : List ℕ
+sse_head =
+    ascii "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\n"
+    ++ ascii "Connection: close\r\n\r\n"
+
+abbrev pub openai_error : (code message : List ℕ) → Frame
+openai_error code message = Event (ascii "error") (object [ field "error" (object [
+  field "type" (word "server_error"),
+  field "code" (quoted code),
+  field "message" (quoted message)
+]) ])
+
+abbrev pub anthropic_error : (message : List ℕ) → Frame
+anthropic_error message =
+    named "error" [ field "error" (object [ field "type" (word "api_error"), field "message" (quoted message) ]) ]
