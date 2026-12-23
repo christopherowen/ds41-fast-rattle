@@ -1,5 +1,5 @@
-//! The best few tokens of a draft, with what the rest of them weigh. A rank keeps up to twelve of its tokens, sorted. The
-//! sum of the others' exponentials is kept as a greatest exponent and a factor of it, so that no large sum is taken
+//! The best few tokens of a draft, with what the rest of them weigh. A rank keeps up to twelve of its tokens, sorted.
+//! The sum of the others' exponentials is kept as a greatest exponent and a factor of it, so that no large sum is taken
 //! from another.
 //!
 //! The paths and lines are those of include/ds41_gumbel_top8_switch.hpp of ds41-fast, at the commit in upstreams.json.
