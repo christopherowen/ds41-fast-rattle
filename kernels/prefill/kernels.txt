@@ -1,10 +1,10 @@
 # FILE KERNEL STATE, where STATE is: ported RUST_KERNEL | off SWITCH (launched only with it) | never (nothing launches it) | todo
-include/ds41_cdfp16_ring_cuda.cuh ds41_cdfp16_backup_r1_if_overflow_kernel todo 45 lines
-include/ds41_cdfp16_ring_cuda.cuh ds41_cdfp16_certify_ring_rx_kernel todo 193 lines
-include/ds41_cdfp16_ring_cuda.cuh ds41_cdfp16_encode_4q_ring_tx_kernel todo 90 lines
-include/ds41_cdfp16_ring_cuda.cuh ds41_cdfp16_encode_4q_ring_tx_tail_kernel todo 63 lines
-include/ds41_cdfp16_ring_cuda.cuh ds41_cdfp16_stage_var_patch_tx_kernel todo 68 lines
-include/ds41_cdfp16_ring_cuda.cuh ds41_cdfp16_unpack_var_patch_rx_kernel todo 68 lines
+include/ds41_cdfp16_ring_cuda.cuh ds41_cdfp16_backup_r1_if_overflow_kernel ported coded::save_codes off DS41_CDFP16_RS
+include/ds41_cdfp16_ring_cuda.cuh ds41_cdfp16_certify_ring_rx_kernel ported coded::sum_codes off DS41_CDFP16_RS
+include/ds41_cdfp16_ring_cuda.cuh ds41_cdfp16_encode_4q_ring_tx_kernel ported coded::encode_quarters off DS41_CDFP16_RS
+include/ds41_cdfp16_ring_cuda.cuh ds41_cdfp16_encode_4q_ring_tx_tail_kernel ported coded::encode_last off DS41_CDFP16_RS
+include/ds41_cdfp16_ring_cuda.cuh ds41_cdfp16_stage_var_patch_tx_kernel ported coded::send_lost_bits off DS41_CDFP16_RS
+include/ds41_cdfp16_ring_cuda.cuh ds41_cdfp16_unpack_var_patch_rx_kernel ported coded::take_lost_bits off DS41_CDFP16_RS
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_apply_patch_stashed_4r_kernel ported lost::sum_unsure off DS41_CDFP16_RS
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_bitmap_compact_kernel ported lost::list_bits off DS41_CDFP16_RS
 include/ds41_cdfp16_rs_cuda.cuh cdfp16_bitmap_count_kernel ported lost::count_bits off DS41_CDFP16_RS

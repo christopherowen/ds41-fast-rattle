@@ -11,6 +11,7 @@ mod span;
 mod ring;
 
 mod chunks;
+mod coded;
 mod codes;
 mod copied;
 mod cyclic;

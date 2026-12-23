@@ -1030,4 +1030,57 @@ def _(rng, count):
     return b, Call(CDFP + 'cdfp16_finalize_any_esc_reduce4_kernel', 96, 256, ['floats', n, 'far', 'far_at', 'count', 'out']), Call('sum_far', 96, 256, [Slice('floats'), Slice('far'), Slice('far_at'), Slice('count', 1), Slice('out', 2 * n)])
 
 
+# ---------------------------------------------------------------- coded.rs
+def up(n, by=16): return -(-n // by) * by
+def of_codes(n): return up(2 * n), up(2 * n) + up(-(-n // 32))
+def put_in(r, at, data): it = np.ascontiguousarray(data).view(np.uint8).reshape(-1); r.slab[at:at + it.size] = it
+
+
+ENCODED = [dict(rank=k, count=[1000, 2050, 3000, 32][k]) for k in range(4)] + [dict(count=701, at=2, quarter=1001), dict(count=5), dict(count=77, failed=1)]
+for name, theirs in ('encode_quarters', 'ds41_cdfp16_encode_4q_ring_tx_kernel'), ('encode_last', 'ds41_cdfp16_encode_4q_ring_tx_tail_kernel'):
+    @test(name, 'engine', cases=ENCODED, seeds=1, flips=12)
+    def _(rng, count, at=64, quarter=3100, name=name, theirs=theirs, **how):
+        codes, part = of_codes(count); groups = blocks(count, 32); r = Ring(rng, send=3 * part + 64, **how); apart = up(groups, 256); last = name == 'encode_last'; grid, block = (4, 32) if last else ((max(1, blocks(count // 32, 32)), 4), 256)
+        b = r.buffers(floats=parts_of_sum(rng, quarter).reshape(-1), codes=junk(rng, up(count, 4), np.uint16), largest=junk(rng, groups, np.uint8), sent=junk(rng, 3 * apart, np.uint8)); sizes = [quarter, at, count, codes, part, apart]
+        return r.sides(b, Call(CDFP + theirs, grid, block, ['control', 'floats', *sizes, 'codes', 'largest', 'sent', 'state']), Call(name, grid, block, [STATE, SLAB, Slice('floats'), Slice('codes', b['codes'].size // (1 if last else 4)), Slice('largest', groups), Slice('sent', 3 * apart), *sizes]))
+
+
+def receive(r, codes, most, at):
+    """The codes of the other ranks come, their largest exponents from byte `at` on."""
+    for k in range(3): place = r.place(r.slot(r.seq), 'receive', k); put_in(r, place, codes[r.rank ^ k + 1]); put_in(r, place + at, most[r.rank ^ k + 1])
+
+
+@test('sum_codes', 'engine', cases=[dict(count=3000), dict(count=1005, rank=0), dict(count=2100, rank=2, room=30), dict(count=1300, rank=3, off=2, far=0.1), dict(count=64, failed=1)], seeds=1, flips=12)
+def _(rng, count, room=0, off=0, far=0.01, **how):
+    at, part = of_codes(count); groups = blocks(count, 32); grid = blocks(groups, 32); r = Ring(rng, receive=part + 64, **how); codes, most = coded(parts_of_sum(rng, count, far)); receive(r, codes, most, at); room = room or (blocks(groups, grid) * 32 + 3) // 4 + 64
+    b = r.buffers(codes=codes[r.rank].copy(), largest=most[r.rank].copy(), out=junk(rng, count + 4, np.uint16), unsure=u32(rng, groups), kept=u32(rng, (grid * room, 4)), counts=u32(rng, grid), full=u32(rng, grid))
+    return r.sides(b, Call(CDFP + 'ds41_cdfp16_certify_ring_rx_kernel', grid, 256, ['control', 'codes', 'largest', count, at, At('out', off), 'unsure', 'kept', room, 'counts', 'full', 'state']),
+                   Call('sum_codes', grid, 256, [STATE, SLAB, Slice('codes'), Slice('largest'), Slice('out', count, off), Slice('unsure', groups), Slice('kept', grid * room), Slice('counts', grid), Slice('full', grid), count, at, room]))
+
+
+@test('save_codes', 'engine', cases=[dict(full=(0, 1, 0)), dict(full=(0,) * 60 + (1,), count=5000, grid=3), dict(full=(0, 0)), dict(full=(1,), failed=1)], seeds=1, flips=12)
+def _(rng, full, count=1000, grid=1, **how):
+    _, part = of_codes(count); r = Ring(rng, receive=part + 64, **how); apart = up(part, 256); b = r.buffers(full=np.array(full, np.uint32), saved=u32(rng, (3 * apart // 16, 4)))
+    return r.sides(b, Call(CDFP + 'ds41_cdfp16_backup_r1_if_overflow_kernel', grid, 256, ['control', 'full', len(full), part, apart, 'saved', 'state']), Call('save_codes', grid, 256, [STATE, SLAB, Slice('full'), Slice('saved', 3 * apart // 16), part, apart // 16]))
+
+
+LOST = 'every block finds the same fault, and notes it for the next kernel. A block that sees the note early does nothing either'
+def lost_part(count, far): words = blocks(count, 32) * 11; return words, up(4 * words, 8), 16 + up(4 * words, 8) + 8 * far
+
+
+@test('send_lost_bits', 'engine', cases=[dict(rank=k, last=k + 2) for k in range(4)] + [dict(most=4000), dict(failed=1)], handover=LOST, seeds=1, flips=12)
+def _(rng, counts=(700, 33, 0), far=(300, 9, 0, 650), most=12000, grid=2, **how):
+    r = Ring(rng, send=3 * 12000, **how); w = lost_part(max(counts), 0)[0]; b = r.buffers(counts=np.array(counts, np.uint32), far_counts=np.array(far, np.uint32), packed=u32(rng, (4, w)), far=u32(rng, (4, 650, 2)))
+    return r.sides(b, Call(CDFP + 'ds41_cdfp16_stage_var_patch_tx_kernel', (grid, 3), 256, ['control', most, 'counts', 'far_counts', Struct('8Q', *(At('packed', 4 * w * k) for k in range(4)), *(At('far', 8 * 650 * k) for k in range(4))), 'state']),
+                   Call('send_lost_bits', (grid, 3), 256, [CONTROL, STATE, SLAB, Slice('counts'), Slice('far_counts'), *each_rank('packed', w, 4), *each_rank('far', 650, 8), most]), ('slab',) if most == 4000 else ())  # Whether a block does its part depends on whether it sees the fault.
+
+
+@test('take_lost_bits', 'engine', cases=[dict(rank=k, last=k + 2) for k in range(4)] + [dict(wrong=0), dict(wrong=1), dict(wrong=2), dict(wrong=3), dict(failed=1)], handover=LOST, seeds=1, flips=12)
+def _(rng, count=700, far=(300, 0, 650), most=12000, grid=2, wrong=None, **how):
+    r = Ring(rng, receive=12000, **how); w = lost_part(count, 0)[0]; b = r.buffers(count=np.array([count], np.uint32), far_counts=u32(rng, 4), packed=u32(rng, (4, w + 3)), far=u32(rng, (4, 660, 2)))
+    for k in range(3): head = np.array([0x56415231, lost_part(count, far[k])[2], count, far[k]], np.uint32); head[wrong if wrong is not None else 0] += wrong is not None and k == 1; put_in(r, r.place(r.slot(r.seq), 'receive', k), head)
+    return r.sides(b, Call(CDFP + 'ds41_cdfp16_unpack_var_patch_rx_kernel', (grid, 3), 256, ['control', 1024, most, 'count', 'far_counts', Struct('8Q', *(At('packed', 4 * (w + 3) * k) for k in range(4)), *(At('far', 8 * 660 * k) for k in range(4))), 'state']),
+                   Call('take_lost_bits', (grid, 3), 256, [CONTROL, STATE, SLAB, Slice('count'), Slice('far_counts', 4), *each_rank('packed', w + 3, 4), *each_rank('far', 660, 8), 1024, most]), ('far_counts', 'packed', 'far') if wrong is not None else ())  # Whether a block does its part depends on whether it sees the fault.
+
+
 if __name__ == '__main__': main('prefill')
