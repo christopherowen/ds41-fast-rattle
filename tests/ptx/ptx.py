@@ -232,9 +232,10 @@ class Pair:
         self.ran += 1; print(f'ok   {name}: {len(cases) * seeds} runs, ran {share}, {caught}, {time.time() - start:.1f} s', flush=True); return True
 
     def has(self, name):
-        """Whether a test compared this C++ kernel, with these template arguments."""
+        """Whether a test compared this C++ kernel, with these template arguments. The trace has just the number of an enum's value, and a kernel's full name has its type too."""
         try: return self.cuda.kernel(name) in self.variants
-        except Wrong: return False
+        except Wrong: number = lambda it: re.sub(r'\((?:\w+::)*\w+\)(?=-?\d)', '', it)
+        return any(self.cuda.kernel(it) in self.variants for it in self.cuda.names() if f'::{name}(' in number(it))
 
     def cover(self):
         out = []
