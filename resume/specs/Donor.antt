@@ -1,0 +1,164 @@
+-- Slots that still run, as donors.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.resume.specs use Chosen, Knows, Reuses, chunks_after, class_after, floor
+from Rattle.resume.types use
+    Case, Engine, Later, Neither, Now, Piece, Plan, Proven, Ready, Taken, donor-Choice as Choice, donor-Donor as Donor,
+    donor-Entries as Entries,
+    donor-Hold as Hold, donor-Offer as Offer, donor-Parked as Parked, donor-Seen as Seen
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, max, min, take, true, ⊤, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌,
+    ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+from std.Logic use ◌⊎◌
+
+-- ## What a prompt and a donor have in common
+
+abbrev pub common : List ℕ → List ℕ → ℕ
+common [] _ = 0
+common (_ ∷ _) [] = 0
+common (a ∷ rest) (b ∷ others) = cond (eqb a b) (suc (common rest others)) 0
+
+abbrev pub shares : (prompt : List ℕ) → Donor → ℕ
+shares prompt donor = min (common donor.tokens prompt) donor.most
+
+-- What makes any plan with a donor right: the donor's kept entries belong to the prompt's own tokens, and enough
+-- rows are computed again.
+abbrev pub Safe : (prompt : List ℕ) → Donor → Plan → Type 0
+Safe prompt donor plan =
+    (take plan.kept donor.tokens ≡ take plan.kept prompt)
+    × (plan.kept ≤ donor.most)
+    × Reuses (common donor.tokens prompt) (length prompt) plan
+
+-- A prompt waits only for a donor that still computes its own prompt, and that doesn't wait itself, since then its
+-- `most` would be 0. So those that wait never form a circle.
+abbrev pub SafeLater : (prompt : List ℕ) → Donor → Plan → Type 0
+SafeLater prompt donor plan = Safe prompt donor plan × (donor.done < length donor.tokens) × (0 < donor.most)
+
+abbrev pub OfferIs : (Donor → Plan → Type 0) → List Donor → Offer → Type 0
+OfferIs Fits donors offer = (donor : Donor) × (get_elem? donors offer.donor ≡ Some donor) × Fits donor offer.plan
+
+abbrev pub SafeChoice : (prompt : List ℕ) → List Donor → Choice → Type 0
+SafeChoice _ _ Neither = ⊤
+SafeChoice prompt donors (Now offer) = OfferIs (Safe prompt) donors offer
+SafeChoice prompt donors (Later offer) = OfferIs (SafeLater prompt) donors offer
+
+-- ## What will be known of a donor's entries
+
+-- How many rows the next piece may have after these, and whether it runs a full one's kernels in any case.
+abbrev pub next_rows : Engine → Donor → List Piece → ℕ
+next_rows engine donor [] = cond (eqb donor.next 0) engine.chunk (min donor.next engine.chunk)
+next_rows engine _ (_ ∷ _) = engine.chunk
+
+abbrev pub next_as_full : Donor → List Piece → Bool
+next_as_full donor [] = donor.next_as_full
+next_as_full _ (_ ∷ _) = false
+
+-- The entries that the next piece doesn't write, because they are another slot's.
+abbrev pub next_taken : Donor → List Piece → ℕ
+next_taken donor [] = taken donor.entries
+  where
+    taken : Entries → ℕ
+    taken (Ready _) = 0
+    taken (Taken count) = count
+next_taken _ (_ ∷ _) = 0
+
+-- The pieces that a donor runs from now on, the latest first, until it is at `at`.
+abbrev pub Ran : Engine → Donor → List Piece → (at : ℕ) → Type 0
+Ran _ donor [] at = at ≡ donor.done
+Ran engine donor (piece ∷ before) at =
+    Ran engine donor before piece.start
+    × (piece.start < length donor.tokens)
+    × (piece.rows ≡ min (next_rows engine donor before) (length donor.tokens - piece.start))
+    × (piece.from ≡ max (next_taken donor before) piece.start)
+    × (piece.prompt ≡ length donor.tokens)
+    × (piece.small_as_full ≡ next_as_full donor before)
+    × (at ≡ piece.start + piece.rows)
+
+abbrev pub Adds : Engine → List Piece → (before after : Proven) → Type 0
+Adds _ [] before after = after ≡ before
+Adds engine (piece ∷ earlier) before after =
+    (middle : Proven) × Adds engine earlier before middle
+    × class_after engine piece middle.same_class after.same_class
+    × chunks_after engine piece middle.frozen middle.same_chunks after.same_chunks
+    × (after.frozen ≡ middle.frozen)
+
+-- What holds after all of its prompt. It is also true of any history that the donor had.
+abbrev pub Finished : Engine → Donor → Proven → Type 0
+Finished engine donor proven =
+    (pieces : List Piece) × (at : ℕ)
+    × Ran engine donor pieces at
+    × (length donor.tokens ≤ at)
+    × Adds engine pieces donor.proven proven
+    × ((history : List Piece) → Knows engine donor.proven history → Knows engine proven (pieces ++ history))
+
+-- ## Which donor
+
+-- Fewer tokens than these aren't worth a message to all ranks.
+abbrev pub least : Parked → ℕ
+least parked = max 8192 (parked.tokens + 4096)
+
+abbrev pub worth : Parked → Option Plan → Option Plan
+worth parked None = None
+worth parked (Some plan) =
+    cond (leb (floor 128 (least parked)) plan.kept && ltb parked.start plan.start) (Some plan) None
+
+abbrev pub OffersWith : Engine → Parked → (all : ℕ) → Case → Option Plan → Type 0
+OffersWith engine parked all case result =
+    (all < least parked → result ≡ None)
+    × (least parked ≤ all → (best : Option Plan) × Chosen engine case best × (result ≡ worth parked best))
+
+abbrev pub case_of : (prompt : List ℕ) → (shared held : ℕ) → Proven → Case
+case_of prompt shared held proven = record { prompt = length prompt; shared = shared; held = held; proven = proven }
+
+abbrev pub OffersNow : Engine → (prompt : List ℕ) → Parked → Donor → Option Plan → Type 0
+OffersNow engine prompt parked donor result =
+    ((count : ℕ) → donor.entries ≡ Taken count → result ≡ None)
+    × ((held : ℕ) → donor.entries ≡ Ready held
+        → OffersWith engine parked (shares prompt donor)
+            (case_of prompt (min (shares prompt donor) held) held donor.proven) result)
+
+abbrev pub OffersLater : Engine → (prompt : List ℕ) → Parked → Donor → Option Plan → Type 0
+OffersLater engine prompt parked donor result =
+    (length donor.tokens ≤ donor.done → result ≡ None)
+    × (donor.done < length donor.tokens
+        → (proven : Proven) × Finished engine donor proven
+          × OffersWith engine parked (shares prompt donor)
+              (case_of prompt (shares prompt donor) (length donor.tokens) proven) result)
+
+-- The plan that starts later. If both start at the same place, the one that keeps more, or else the first.
+abbrev pub better : Option Offer → (donor : ℕ) → Option Plan → Option Offer
+better best _ None = best
+better None donor (Some plan) = Some (record { donor = donor; plan = plan })
+better (Some best) donor (Some plan) =
+    cond (ltb best.plan.start plan.start || eqb plan.start best.plan.start && ltb best.plan.kept plan.kept)
+      (Some (record { donor = donor; plan = plan })) (Some best)
+
+-- The best of these plans, where the first is that of donor `at`.
+abbrev pub best_from : Option Offer → (at : ℕ) → List (Option Plan) → Option Offer
+best_from best _ [] = best
+best_from best at (plan ∷ plans) = best_from (better best at plan) (suc at) plans
+
+abbrev pub Each : (Donor → Option Plan → Type 0) → List Donor → List (Option Plan) → Type 0
+Each _ [] [] = ⊤
+Each Offers (donor ∷ donors) (plan ∷ plans) = Offers donor plan × Each Offers donors plans
+Each _ _ _ = ⊥
+
+-- The donor is where it was when the prompt began to wait, or it can't be asked yet.
+abbrev pub StillWaits : Hold → Option Seen → Type 0
+StillWaits hold None = ⊥
+StillWaits hold (Some seen) =
+    (seen.donor ≡ hold.donor) × ((seen.is_inside ≡ true) ⊎ ((seen.is_over ≡ false) × (seen.done ≡ hold.done)))
+
+abbrev pub decide : (now later : Option Offer) → Choice
+decide None None = Neither
+decide (Some now) None = Now now
+decide None (Some later) = Later later
+decide (Some now) (Some later) = cond (leb (now.plan.start + 4096) later.plan.start) (Later later) (Now now)
+
+abbrev pub Picked : Engine → (prompt : List ℕ) → Parked → List Donor → Choice → Type 0
+Picked engine prompt parked donors choice =
+    (now : List (Option Plan)) × (later : List (Option Plan))
+    × Each (OffersNow engine prompt parked) donors now
+    × Each (OffersLater engine prompt parked) donors later
+    × (choice ≡ decide (best_from None 0 now) (best_from None 0 later))

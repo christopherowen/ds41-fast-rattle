@@ -29,8 +29,8 @@ Rattle's compiler nor the backend has to be right for that.
 
 What does have to be right: the claim itself (`passes/claim` and the specs that it names), the models of ARM64's
 instructions, of Linux's calls and of its loader, Rattle's semantics, and AnTT. The claim holds for all
-arguments and every environment. The process has one thread, and may stop if its stack or memory runs out. Rattle is a research preview that its
-authors say isn't maintained or audited.
+arguments and every environment. The process has one thread, and may stop if its stack or memory runs out. Rattle is a
+research preview that its authors say isn't maintained or audited.
 
 ## What was checked
 

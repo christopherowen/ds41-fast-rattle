@@ -1,11 +1,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Rattle.resume_run.crate.given use main-given
-from RattleGenerated.Prelude use ⊤
+from Rattle.resume_run.crate.given use are_short-given, main-given
+from RattleGenerated.Prelude use Some, length, ⊤, ◌^◌, ◌<◌, ◌≡◌
+from native.List use get_elem?
 
 abbrev pub main {𝓁} : main-given {𝓁, _}
 main = record {
   loop-rest = λ _. ⊤;
   loop-left = λ _. ⊤;
   loop-at = λ _. ⊤;
+}
+
+abbrev pub are_short {𝓁} : are_short-given {𝓁, _}
+are_short = record {
+  loop-at = λ now.
+    (place : _) (donor : _) → place < now.at → get_elem? now.donors.now place ≡ Some donor → length donor.tokens < 2 ^ 31;
 }

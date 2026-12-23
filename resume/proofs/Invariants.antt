@@ -1,11 +1,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.resume.crate.given use
-    layer20-boundaries-given, layer20-latest-given, layer20-prefill_cost-given, plan_near-given
+    donor-choose-given, donor-common-given, donor-finish-given, layer20-boundaries-given, layer20-latest-given, layer20-prefill_cost-given, plan_near-given
 from Rattle.resume.crate.proofs.Boundaries use Going
-from Rattle.resume.specs use Near, floor
+from Rattle.resume.crate.proofs.Donors use Best
+from Rattle.resume.specs use Knows, Near, floor
+from Rattle.resume.specs.Donor use Adds, OffersLater, OffersNow, Ran, Safe, SafeLater, next_as_full, next_rows, next_taken
 from Rattle.resume.specs.Layer20 use Latest, decoder_rows, lowest, newest
-from RattleGenerated.Prelude use length, take, ℕ, ◌*◌, ◌^◌, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌, ◌%◌
+from Rattle.resume.types use Piece
+from RattleGenerated.Prelude use List, length, take, ◌<◌, ◌++◌, ℕ, ◌*◌, ◌^◌, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌, ◌%◌
 
 -- No plan starts later than the one that is tried next.
 abbrev pub plan_near {𝓁} : plan_near-given {𝓁, _}
@@ -37,4 +40,36 @@ layer20-boundaries = record {
   loop-room = λ now.
     Going now.step now.least (newest now.prompt) (floor now.step (newest now.prompt - 1)) now.found now.room now.at;
   loop-room-measure = λ now. now.room;
+}
+
+abbrev pub donor-common {𝓁} : donor-common-given {𝓁, _}
+donor-common = record {
+  loop-at = λ now.
+    (now.at ≤ length now.a.now) × (now.at ≤ length now.b.now) × (take now.at now.a.now ≡ take now.at now.b.now);
+  loop-at-measure = λ now. length now.a - now.at;
+}
+
+abbrev pub donor-choose {𝓁} : donor-choose-given {𝓁, _}
+donor-choose = record {
+  loop-index = λ now.
+    (now.index ≤ length now.donors.now)
+      × Best (OffersNow now.engine.now now.prompt.now now.parked.now) (Safe now.prompt.now) now.donors.now now.index now.now
+      × Best (OffersLater now.engine.now now.prompt.now now.parked.now) (SafeLater now.prompt.now) now.donors.now now.index
+          now.later;
+  loop-index-measure = λ now. length now.donors - now.index;
+}
+
+abbrev pub donor-finish {𝓁} : donor-finish-given {𝓁, _}
+donor-finish = record {
+  loop-at = λ now.
+    (0 < now.rows)
+      × ((pieces : List Piece)
+        × (now.rows ≡ next_rows now.engine.now now.donor.now pieces)
+        × (now.as_full ≡ next_as_full now.donor.now pieces)
+        × (now.taken ≡ next_taken now.donor.now pieces)
+        × Ran now.engine.now now.donor.now pieces now.at
+        × Adds now.engine.now pieces now.donor.now.proven now.proven
+        × ((history : List Piece) → Knows now.engine.now now.donor.now.proven history
+            → Knows now.engine.now now.proven (pieces ++ history)));
+  loop-at-measure = λ now. now.prompt - now.at;
 }

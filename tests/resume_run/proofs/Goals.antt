@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.resume_run.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+
+pub are_short-returns : goal.are_short-returns-goal
+are_short-returns it short =
+    ( grind only (short, it.len-3.ensures.value)
+    , λ place donor here. it.loop-at.invariant place donor
+        (omega only (at_bound it.args.donors.now place here, it.loop-at-test.is, it.len.ensures.value)) here )

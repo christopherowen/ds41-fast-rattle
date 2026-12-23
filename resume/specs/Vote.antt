@@ -1,0 +1,66 @@
+-- The two votes of all ranks on one slot.
+
+from Rattle.resume.types use
+    GoOn, IsReset, Reset, vote-First as First, vote-Second as Second
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, length, true, ℕ, ◌&&◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?
+
+abbrev pub after_first : Option Bool → First
+after_first None = First.Stop
+after_first (Some false) = Reset
+after_first (Some true) = GoOn
+
+abbrev pub after_second : Option Bool → Second
+after_second None = Second.Stop
+after_second (Some false) = Second.Stop
+after_second (Some true) = IsReset
+
+-- What happens at a rank: whether its part works, whether it hears the first vote's outcome, whether the reset works,
+-- and whether it hears the second one's.
+pub record Rank : Type 0 where
+  pub works : Bool
+  pub hears_first : Bool
+  pub resets : Bool
+  pub hears_second : Bool
+
+abbrev pub all_of : (Rank → Bool) → List Rank → Bool
+all_of _ [] = true
+all_of says (rank ∷ ranks) = says rank && all_of says ranks
+
+-- A vote is over only when each rank has sent its own. One that stopped doesn't send, so then nobody hears an outcome.
+abbrev pub first_heard : List Rank → Rank → Option Bool
+first_heard ranks rank = cond rank.hears_first (Some (all_of (λ rank. rank.works) ranks)) None
+
+abbrev pub second_heard : List Rank → Rank → Option Bool
+second_heard ranks rank =
+    cond (rank.hears_second && all_of (λ rank. rank.hears_first) ranks) (Some (all_of (λ rank. rank.resets) ranks)) None
+
+pub data End : Type 0 where
+  goes_on : End
+  is_reset : End
+  stops : End
+
+abbrev pub after : First → Second → End
+after GoOn _ = goes_on
+after First.Stop _ = stops
+after Reset IsReset = is_reset
+after Reset Second.Stop = stops
+
+abbrev pub end : List Rank → Rank → End
+end ranks rank = after (after_first (first_heard ranks rank)) (after_second (second_heard ranks rank))
+
+abbrev pub In : List Rank → Rank → Type 0
+In ranks rank = (place : ℕ) × (get_elem? ranks place ≡ Some rank)
+
+-- However the network fails, no two ranks that go on have different ideas of the slot. If one uses the new pages, no
+-- other has an empty slot. And if the network doesn't fail, all of them end in the same way.
+pub record Agree : Type 0 where
+  pub goes_on_if : (ranks : List Rank) (rank : Rank) → In ranks rank → end ranks rank ≡ goes_on
+      → (other : Rank) → In ranks other → other.works ≡ true
+  pub is_reset_if : (ranks : List Rank) (rank : Rank) → In ranks rank → end ranks rank ≡ is_reset
+      → (other : Rank) → In ranks other → other.resets ≡ true
+  pub never_both : (ranks : List Rank) (one other : Rank) → In ranks one → In ranks other
+      → end ranks one ≡ goes_on → end ranks other ≡ is_reset → ⊥
+  pub same : (ranks : List Rank)
+      → ((rank : Rank) → In ranks rank → (rank.hears_first ≡ true) × (rank.hears_second ≡ true))
+      → (one other : Rank) → In ranks one → In ranks other → end ranks one ≡ end ranks other

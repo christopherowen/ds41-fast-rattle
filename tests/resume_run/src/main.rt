@@ -11,16 +11,36 @@
 //! - 6: the latest of them for a prompt of `a` tokens that shares `b`.
 //! - 7: what the last `a` rows of a prompt cost, and a prompt of `a` tokens from a Layer-20 checkpoint at `b`.
 //! - 8: where a prompt of `a` tokens keeps such checkpoints, in steps of `b`.
+//! - 9: a prompt of `a` tokens, and no donors yet. Its tokens are 0, 1, 2 and so on, with `c` added from the one at
+//!   `b` on.
+//! - 10: how far the next donor is: `most`, `done`, `next`, and twice the count of its entries, with 1 added if it
+//!   has them from another slot.
+//! - 11: a donor with such a prompt, about which is known what is known of the slot. `d` is 1 if its next chunk runs a
+//!   full one's kernels.
+//! - 12: chooses one of them, if a parked slot offers `a` tokens from `b` on.
+//! - 13: a rank that hears `a` in the first vote and `b` in the second: 0 for nothing, 1 for no and 2 for yes.
+//! - 14: a prompt waits for the donor with number `a`, which was at `b` and has to reach `c`.
+//! - 15: that place now has a request with number `a`, which is at `b`. `c` has a 1 if it is over, a 2 if it is inside
+//!   a chunk, and a 4 if there is none at all.
+//! - 16: the slot is now a new one that goes on at `a` with the entries before `b`, and its first chunk has `c` rows.
+//!   `d` is 1 if it is the very chunk that the kept entries come from.
+//! - 17: it runs that chunk of `b` rows from `a` on, of a prompt of `c` tokens. `d` is what `b` was in 16.
 //!
-//! The answer to 0, 1 and 2 is what is known of the slot. To 3 it is the near, the strict and the best plan, and to 4
+//! The answer to 0, 1, 2 and 17 is what is known of the slot. To 3 it is the near, the strict and the best plan, and to 4
 //! the first chunk. A plan has a 1 before it, and a missing one is only zeros. There is no answer to 5. To 6 it is the
 //! checkpoint, the first row that later layers run again, and the first chunk. To 7 it is two numbers of eight
-//! bytes, and to 8 a list, with its length in eight bytes. If a precondition doesn't hold, the answer is a 9.
+//! bytes, and to 8 a list, with its length in eight bytes. To 12 it is 0, 1 to go on or 2 to wait, then the donor
+//! in eight bytes and the plan. To 13 it is 0 to go on, 1 for a reset slot and 2 to stop, and to 15 whether to choose again, and the rows
+//! that are left. There is no answer to 9, 10, 11, 14 and 16. If a precondition doesn't hold, the answer is a 9.
 
 #![targets("x86_64-linux")]
 
+ghost { from native.List use get_elem? };
+
 use resume::checkpoint::go_on;
+use resume::donor::{choose, must_choose, rows_left, Choice, Donor, Entries, Hold, Parked, Seen};
 use resume::layer20::{boundaries, boundary_cost, latest, prefill_cost, Boundary};
+use resume::vote::{after_first, after_second, First, Second};
 use resume::{plan, plan_near, plan_strict, Case, Engine, Piece, Plan, Proven};
 use std::io;
 use std::vec::Vec;
@@ -34,6 +54,10 @@ fn main() -> u8 {
     let mut engine = Engine { chunk: 0, parallel_rows: 0, paired_rows: 0, wide_rows: 0 };
     let mut proven = Proven::new();
     let mut kept: Vec<Boundary> = Vec::new();
+    let mut prompt: Vec<u32> = Vec::new();
+    let mut donors: Vec<Donor> = Vec::new();
+    let mut far = (0, 0, 0, Entries::Ready(0));
+    let mut hold = Hold { donor: 0, done: 0, kept: 0 };
     let mut rest = input.as_slice();
     while let [e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, later @ ..] = rest {
         let kind = u32::from_le_bytes([*e, *f, *g, *h]);
@@ -53,7 +77,7 @@ fn main() -> u8 {
             proven.go_on_after(&engine, a);
             put_proven(&mut output, &proven);
         } else if kind == 2 && b > 0 && a < 2147483648 && b < 2147483648 {
-            proven.add(&engine, &Piece { start: a, rows: b, prompt: c, small_as_full: d == 1 });
+            proven.add(&engine, &Piece { start: a, rows: b, from: a, prompt: c, small_as_full: d == 1 });
             put_proven(&mut output, &proven);
         } else if kind == 3 && a < 2147483648 {
             let known = Proven { same_chunks: proven.same_chunks, same_class: proven.same_class, frozen: proven.frozen };
@@ -104,11 +128,90 @@ fn main() -> u8 {
                 put(&mut output, found[at]);
                 at += 1;
             }
+        } else if kind == 9 {
+            prompt = tokens(a, b, c);
+            donors = Vec::new();
+        } else if kind == 10 {
+            far = (a, b, c, if d % 2 == 1 { Entries::Taken(d / 2) } else { Entries::Ready(d / 2) });
+        } else if kind == 11 {
+            let known = Proven { same_chunks: proven.same_chunks, same_class: proven.same_class, frozen: proven.frozen };
+            let (most, done, next, entries) = far;
+            donors.push(Donor { tokens: tokens(a, b, c), most, done, next, next_as_full: d == 1, entries, proven: known });
+        } else if kind == 12 && a < 2147483648 && are_short(&prompt, &donors) {
+            match choose(&engine, prompt.as_slice(), &Parked { tokens: a, start: b }, donors.as_slice()) {
+                Choice::Neither => {
+                    put(&mut output, 0);
+                    output.extend_from_copies(&0u64.to_le_bytes());
+                    put_plan(&mut output, None);
+                }
+                Choice::Now(offer) => {
+                    put(&mut output, 1);
+                    output.extend_from_copies(&(offer.donor as u64).to_le_bytes());
+                    put_plan(&mut output, Some(offer.plan));
+                }
+                Choice::Later(offer) => {
+                    put(&mut output, 2);
+                    output.extend_from_copies(&(offer.donor as u64).to_le_bytes());
+                    put_plan(&mut output, Some(offer.plan));
+                }
+            }
+        } else if kind == 13 {
+            let end = match after_first(heard(a)) {
+                First::GoOn => 0,
+                First::Reset => match after_second(heard(b)) {
+                    Second::IsReset => 1,
+                    Second::Stop => 2,
+                },
+                First::Stop => 2,
+            };
+            put(&mut output, end);
+        } else if kind == 14 {
+            hold = Hold { donor: a as u64, done: b, kept: c };
+        } else if kind == 15 {
+            let seen = Seen { donor: a as u64, done: b, is_over: c % 2 == 1, is_inside: c / 2 % 2 == 1 };
+            put(&mut output, must_choose(&hold, if c < 4 { Some(seen) } else { None }) as u32);
+            put(&mut output, rows_left(&hold, b));
+        } else if kind == 16 && a < 2147483648 {
+            proven = proven.reuse(&engine, &Plan { start: a, kept: b, first: c, again: d == 1 });
+        } else if kind == 17 && b > 0 && a < 2147483648 && b < 2147483648 {
+            proven.add(&engine, &Piece { start: a, rows: b, from: d, prompt: c, small_as_full: false });
+            put_proven(&mut output, &proven);
         } else {
             put(&mut output, 9);
         }
     }
     write_output(output.as_slice())
+}
+
+/// Wraps around where a token would need more than 32 bits.
+fn tokens(count: u32, from: u32, add: u32) -> Vec<u32> {
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while at < count {
+        tokens.push(if at < from { at } else { at.wrapping_add(add) });
+        at += 1;
+    }
+    tokens
+}
+
+fn are_short(prompt: &Vec<u32>, donors: &Vec<Donor>) -> bool
+    ensures {
+        result ≡ true → (length prompt.now < 2 ^ 31)
+          × ((place : _) (donor : _) → get_elem? donors.now place ≡ Some donor → length donor.tokens < 2 ^ 31)
+    }
+{
+    let mut at = 0;
+    while at < donors.len() {
+        if donors[at].tokens.len() >= 2147483648 {
+            return false;
+        }
+        at += 1;
+    }
+    prompt.len() < 2147483648
+}
+
+fn heard(word: u32) -> Option<bool> {
+    if word == 0 { None } else { Some(word == 2) }
 }
 
 fn put_proven(output: &mut Vec<u8>, proven: &Proven) {
@@ -120,12 +223,13 @@ fn put_proven(output: &mut Vec<u8>, proven: &Proven) {
 fn put_plan(output: &mut Vec<u8>, plan: Option<Plan>) {
     let (found, plan) = match plan {
         Some(plan) => (1, plan),
-        None => (0, Plan { start: 0, kept: 0, first: 0 }),
+        None => (0, Plan { start: 0, kept: 0, first: 0, again: false }),
     };
     put(output, found);
     put(output, plan.start);
     put(output, plan.kept);
     put(output, plan.first);
+    put(output, plan.again as u32);
 }
 
 fn put(output: &mut Vec<u8>, value: u32) {

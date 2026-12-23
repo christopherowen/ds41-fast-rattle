@@ -7,7 +7,9 @@
 #![targets("x86_64-linux")]
 
 pub mod checkpoint;
+pub mod donor;
 pub mod layer20;
+pub mod vote;
 
 /// What all ranks and all prompts have in common.
 #[derive(Drop)]
@@ -27,6 +29,8 @@ pub struct Engine {
 pub struct Piece {
     pub start: u32,
     pub rows: u32,
+    /// It writes the entries from here on. This is `start`, or later if the slot has the ones before from another slot.
+    pub from: u32,
     /// How long its prompt is in all.
     pub prompt: u32,
     /// Whether it ran a full chunk's kernels although it has at most 1024 rows.
@@ -61,6 +65,8 @@ pub struct Plan {
     pub start: u32,
     pub kept: u32,
     pub first: u32,
+    /// Whether the first chunk is the very one that the kept entries in it come from.
+    pub again: bool,
 }
 
 #[total]
@@ -117,7 +123,7 @@ pub fn plan_near(engine: &Engine, case: &Case) -> Option<Plan>
         // The C++ also tests that this chunk has more than 1024 rows, and that the chunk with its rows in a
         // prompt that reuses nothing runs the same kernels. Both follow.
         if start + 2540 <= kept && runs_like_full(engine, end - start) {
-            return Some(Plan { start, kept, first: end - start });
+            return Some(Plan { start, kept, first: end - start, again: false });
         }
         start -= 128;
     }
@@ -144,7 +150,7 @@ pub fn plan_strict(engine: &Engine, case: &Case) -> Option<Plan>
     if start == 0 {
         return None;
     }
-    Some(Plan { start, kept: smaller(shared, start + chunk), first: chunk })
+    Some(Plan { start, kept: smaller(shared, start + chunk), first: chunk, again: true })
 }
 
 /// The plan that computes the fewest rows again, of both kinds.
@@ -153,6 +159,9 @@ pub fn plan(engine: &Engine, case: &Case) -> Option<Plan>
     requires fits { (engine.now.chunk < 2 ^ 31) × (case.now.prompt < 2 ^ 31) }
     ensures best { specs.Chosen engine.now case.now result }
     ensures exact { (plan : _) → result ≡ Some plan → specs.Reuses case.now.shared case.now.prompt plan }
+    ensures near_is_enough {
+        case.now.proven.same_chunks ≤ case.now.proven.same_class → specs.Best (specs.Near engine.now case.now) result
+    }
 {
     let near = plan_near(engine, case);
     let strict = plan_strict(engine, case);
@@ -180,10 +189,29 @@ impl Proven {
         ensures class { self.new.same_class ≡ min self.old.same_class length }
         ensures chunks { self.new.same_chunks ≡ min self.old.same_chunks (specs.floor engine.now.chunk length) }
         ensures freezes { self.new.frozen ≡ true }
+        ensures in_order { self.old.same_chunks ≤ self.old.same_class → self.new.same_chunks ≤ self.new.same_class }
     {
         self.same_class = smaller(self.same_class, length);
         self.same_chunks = smaller(self.same_chunks, floor_to(length, engine.chunk));
         self.frozen = true;
+    }
+
+    /// What is known of a new slot that has the kept entries of this one, until it has run the plan's first chunk.
+    #[total]
+    pub fn reuse(&self, engine: &Engine, plan: &Plan) -> Proven
+        requires some_chunk { 0 < engine.now.chunk }
+        ensures knows { (history : _) → specs.Knows engine.now self.now history → specs.Knows engine.now result history }
+        ensures kept { (result.same_class ≤ plan.now.kept) × (result.same_chunks ≤ plan.now.kept) }
+        ensures reused { specs.Reused engine.now plan.now self.now result }
+        ensures in_order { self.now.same_chunks ≤ self.now.same_class → result.same_chunks ≤ result.same_class }
+    {
+        let same_class = smaller(self.same_class, plan.kept);
+        if plan.again {
+            Proven { same_chunks: smaller(self.same_chunks, plan.kept), same_class, frozen: false }
+        } else {
+            let whole = floor_to(plan.start, engine.chunk);
+            Proven { same_chunks: smaller(self.same_chunks, smaller(whole, plan.kept)), same_class, frozen: true }
+        }
     }
 
     /// The slot has run a piece.
@@ -200,12 +228,15 @@ impl Proven {
             specs.chunks_after engine.now piece.now self.old.frozen self.old.same_chunks self.new.same_chunks
         }
         ensures stays { self.new.frozen ≡ self.old.frozen }
+        ensures in_order {
+            1024 < engine.now.chunk → self.old.same_chunks ≤ self.old.same_class → self.new.same_chunks ≤ self.new.same_class
+        }
     {
         let end = piece.start + piece.rows;
         let is_full = if piece.rows > 1024 { runs_like_full(engine, piece.rows) } else { piece.small_as_full };
-        self.same_class = known_after(self.same_class, piece.start, end, is_full, is_full);
+        self.same_class = known_after(self.same_class, piece.from, end, is_full, is_full);
         let is_whole = is_whole(engine, piece);
-        self.same_chunks = known_after(self.same_chunks, piece.start, end, is_whole, is_whole && !self.frozen);
+        self.same_chunks = known_after(self.same_chunks, piece.from, end, is_whole, is_whole && !self.frozen);
     }
 }
 

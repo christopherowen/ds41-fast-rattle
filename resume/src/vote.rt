@@ -1,0 +1,48 @@
+//! How all ranks agree that a slot goes on from another one's pages. A port of `run_resume_admission` in
+//! `include/ds41_prefix_resume.hpp`.
+//!
+//! Each rank does its own part and says if that worked. Unless it worked on all of them, each one resets the slot, and
+//! they vote on that too.
+
+ghost { from Rattle.resume.specs.Vote use Agree, after_first, after_second };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum First {
+    /// It worked on all ranks.
+    GoOn,
+    /// Reset the slot, and vote on that.
+    Reset,
+    /// The network failed, so stop the engine.
+    Stop,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Second {
+    /// The slot is empty on all ranks, and the prompt is computed in another way.
+    IsReset,
+    Stop,
+}
+
+/// `heard` is whether all ranks said yes, or none if this one couldn't hear it.
+#[total]
+pub fn after_first(heard: Option<bool>) -> First
+    ensures { result ≡ after_first heard }
+{
+    match heard {
+        Some(true) => First::GoOn,
+        Some(false) => First::Reset,
+        None => First::Stop,
+    }
+}
+
+/// Only for a rank that has reset the slot.
+#[total]
+pub fn after_second(heard: Option<bool>) -> Second
+    ensures { result ≡ after_second heard }
+    ensures agree { Agree }
+{
+    match heard {
+        Some(true) => Second::IsReset,
+        _ => Second::Stop,
+    }
+}

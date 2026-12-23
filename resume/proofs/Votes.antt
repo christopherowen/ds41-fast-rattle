@@ -1,0 +1,67 @@
+-- That all ranks agree on a slot, whatever the network does.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Votes ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero
+from Rattle.resume.specs.Vote use
+    Agree, In, Rank, after, after_first, after_second, all_of, end, goes_on, is_reset, second_heard
+from Rattle.resume.types use IsReset, vote-Second as Second
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, ℕ, ◌&&◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?
+from std.Bool use false, true
+from std.Path use refl, sym, ◌∙◌
+
+all-say : (says : Rank → Bool) (ranks : List Rank) → all_of says ranks ≡ true
+    → (rank : Rank) → In ranks rank → says rank ≡ true
+all-say says [] _ rank (_, at) = absurd (grind only at)
+all-say says (first ∷ ranks) all rank (zero, at) = grind only (all, at)
+all-say says (first ∷ ranks) all rank (suc place, at) = all-say says ranks (grind only all) rank (place, at)
+
+-- What an end says of the bits that it comes from.
+goes_on-only : (hears works : Bool) (second : Second) → after (after_first (cond hears (Some works) None)) second ≡ goes_on
+    → (hears ≡ true) × (works ≡ true)
+goes_on-only true true _ _ = (refl, refl)
+goes_on-only true false IsReset is = absurd (grind only is)
+goes_on-only true false Second.Stop is = absurd (grind only is)
+goes_on-only false _ _ is = absurd (grind only is)
+
+is_reset-only : (hears works hears_too all_heard resets : Bool)
+    → after (after_first (cond hears (Some works) None))
+        (after_second (cond (hears_too && all_heard) (Some resets) None)) ≡ is_reset
+    → (works ≡ false) × (resets ≡ true)
+is_reset-only true false true true true _ = (refl, refl)
+is_reset-only true false true true false is = absurd (grind only is)
+is_reset-only true false true false _ is = absurd (grind only is)
+is_reset-only true false false _ _ is = absurd (grind only is)
+is_reset-only true true _ _ _ is = absurd (grind only is)
+is_reset-only false _ _ _ _ is = absurd (grind only is)
+
+abbrev works : List Rank → Bool
+works = all_of (λ rank. rank.works)
+
+abbrev resets : List Rank → Bool
+resets = all_of (λ rank. rank.resets)
+
+abbrev hears : List Rank → Bool
+hears = all_of (λ rank. rank.hears_first)
+
+on : (ranks : List Rank) (rank : Rank) → end ranks rank ≡ goes_on → works ranks ≡ true
+on ranks rank is = (goes_on-only rank.hears_first (works ranks) (after_second (second_heard ranks rank)) is).1
+
+back : (ranks : List Rank) (rank : Rank) → end ranks rank ≡ is_reset → (works ranks ≡ false) × (resets ranks ≡ true)
+back ranks rank is =
+    is_reset-only rank.hears_first (works ranks) rank.hears_second (hears ranks) (resets ranks) is
+
+same-end : (ranks : List Rank) (rank : Rank) → rank.hears_first ≡ true → rank.hears_second ≡ true
+    → end ranks rank ≡ after (after_first (Some (works ranks))) (after_second (cond (hears ranks) (Some (resets ranks)) None))
+same-end ranks rank first second = rw first (rw second refl)
+
+pub agree : Agree
+agree = record {
+  goes_on_if = λ ranks rank _ is other there. all-say (λ rank. rank.works) ranks (on ranks rank is) other there;
+  is_reset_if = λ ranks rank _ is other there. all-say (λ rank. rank.resets) ranks (back ranks rank is).1 other there;
+  never_both = λ ranks one other _ _ is_on is_back. grind only (on ranks one is_on, (back ranks other is_back).0);
+  same = λ ranks each one other here there.
+    same-end ranks one (each one here).0 (each one here).1
+      ∙ sym (same-end ranks other (each other there).0 (each other there).1);
+}

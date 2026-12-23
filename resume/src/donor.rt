@@ -1,0 +1,259 @@
+//! Whether a prompt goes on from a slot that still runs, and whether it waits for that slot to get further. A port
+//! of `choose_live_donor` and `predict_prompt_provenance` in `include/ds41_prefix_resume.hpp`.
+//!
+//! Requests that come together often have a long start in common. One of them computes it, and the others wait.
+
+ghost { from native.List use get_elem? };
+ghost {
+    from Rattle.resume.specs.Donor use
+        Finished, OffersLater, OffersNow, OffersWith, Picked, Safe, SafeChoice, SafeLater, StillWaits, better, common, shares
+};
+
+use crate::{plan, smaller, Case, Engine, Piece, Plan, Proven};
+use std::vec::Vec;
+
+#[derive(Clone, Copy, Drop)]
+pub enum Entries {
+    /// It has so many, and other slots may use them.
+    Ready(u32),
+    /// It has so many from another slot, and hasn't run its first chunk yet. That one doesn't write them again. No
+    /// other slot can use them before it is done.
+    Taken(u32),
+}
+
+/// A slot that has the start of a prompt, or will have it soon.
+#[derive(Drop)]
+pub struct Donor {
+    /// Its own prompt.
+    pub tokens: Vec<u32>,
+    /// No more of its tokens count than this. It is 0 for a slot that can't share: one that waits itself, or that
+    /// failed, or that has another model or salt.
+    pub most: u32,
+    /// How many tokens of its prompt it has computed.
+    pub done: u32,
+    /// How many rows its next chunk has, or 0 if it is a whole one.
+    pub next: u32,
+    /// Whether that chunk runs a full one's kernels although it is small.
+    pub next_as_full: bool,
+    pub entries: Entries,
+    pub proven: Proven,
+}
+
+/// What the parked slots offer for the same prompt.
+#[derive(Drop)]
+pub struct Parked {
+    pub tokens: u32,
+    /// Where it would go on.
+    pub start: u32,
+}
+
+/// A plan with one of the donors.
+#[derive(Drop)]
+pub struct Offer {
+    pub donor: usize,
+    pub plan: Plan,
+}
+
+#[derive(Drop)]
+pub enum Choice {
+    /// None of them is worth it.
+    Neither,
+    Now(Offer),
+    /// It is possible once the donor has computed all that the plan keeps.
+    Later(Offer),
+}
+
+/// The donor whose plan computes the fewest rows again. The prompt waits for one only if that saves at least 4096 rows
+/// over going on now.
+#[total]
+pub fn choose(engine: &Engine, prompt: &[u32], parked: &Parked, donors: &[Donor]) -> Choice
+    requires chunk { (0 < engine.now.chunk) × (engine.now.chunk < 2 ^ 31) }
+    requires fits { (length prompt.now < 2 ^ 31) × (parked.now.tokens < 2 ^ 31) }
+    requires donors_fit { (place : _) (donor : _) → get_elem? donors.now place ≡ Some donor → length donor.tokens < 2 ^ 31 }
+    ensures picked { Picked engine.now prompt.now parked.now donors.now result }
+    ensures exact { SafeChoice prompt.now donors.now result }
+{
+    let mut now: Option<Offer> = None;
+    let mut later: Option<Offer> = None;
+    let mut index = 0;
+    while index < donors.len() {
+        let donor = &donors[index];
+        let shared = shares(prompt, donor);
+        now = better(now, index, offer_now(engine, prompt, parked, donor, shared));
+        later = better(later, index, offer_later(engine, prompt, parked, donor, shared));
+        index += 1;
+    }
+    match (now, later) {
+        (Some(now), Some(later)) => {
+            if later.plan.start as u64 >= now.plan.start as u64 + 4096 { Choice::Later(later) } else { Choice::Now(now) }
+        }
+        (Some(now), None) => Choice::Now(now),
+        (None, Some(later)) => Choice::Later(later),
+        (None, None) => Choice::Neither,
+    }
+}
+
+/// The one that starts later, or else the one that keeps more, or else the first.
+#[total]
+fn better(best: Option<Offer>, donor: usize, plan: Option<Plan>) -> Option<Offer>
+    ensures { result ≡ better best donor plan }
+{
+    match (best, plan) {
+        (Some(best), Some(plan)) => {
+            if plan.start > best.plan.start || plan.start == best.plan.start && plan.kept > best.plan.kept {
+                Some(Offer { donor, plan })
+            } else {
+                Some(best)
+            }
+        }
+        (Some(best), None) => Some(best),
+        (None, Some(plan)) => Some(Offer { donor, plan }),
+        (None, None) => None,
+    }
+}
+
+/// How many tokens from the first on are the same.
+#[total]
+fn common(a: &[u32], b: &[u32]) -> usize
+    ensures { result ≡ common a.now b.now }
+{
+    let mut at = 0;
+    while at < a.len() && at < b.len() && a[at] == b[at] {
+        at += 1;
+    }
+    at
+}
+
+#[total]
+fn shares(prompt: &[u32], donor: &Donor) -> u32
+    requires fits { length prompt.now < 2 ^ 31 }
+    ensures { result ≡ shares prompt.now donor.now }
+{
+    let same = common(donor.tokens.as_slice(), prompt);
+    if same < donor.most as usize { same as u32 } else { donor.most }
+}
+
+/// What a donor offers with the entries that it has now.
+#[total]
+fn offer_now(engine: &Engine, prompt: &[u32], parked: &Parked, donor: &Donor, shared: u32) -> Option<Plan>
+    requires fits { (engine.now.chunk < 2 ^ 31) × (length prompt.now < 2 ^ 31) × (parked.now.tokens < 2 ^ 31) }
+    requires shared { shared ≡ shares prompt.now donor.now }
+    ensures offers { OffersNow engine.now prompt.now parked.now donor.now result }
+    ensures exact { (plan : _) → result ≡ Some plan → Safe prompt.now donor.now plan }
+{
+    match donor.entries {
+        Entries::Ready(held) => offer(engine, prompt, parked, donor, shared, smaller(shared, held), held, &donor.proven),
+        Entries::Taken(_) => None,
+    }
+}
+
+/// What it offers once it has computed its prompt.
+#[total]
+fn offer_later(engine: &Engine, prompt: &[u32], parked: &Parked, donor: &Donor, shared: u32) -> Option<Plan>
+    requires chunk { (0 < engine.now.chunk) × (engine.now.chunk < 2 ^ 31) }
+    requires fits { (length prompt.now < 2 ^ 31) × (parked.now.tokens < 2 ^ 31) × (length donor.now.tokens < 2 ^ 31) }
+    requires shared { shared ≡ shares prompt.now donor.now }
+    ensures offers { OffersLater engine.now prompt.now parked.now donor.now result }
+    ensures exact { (plan : _) → result ≡ Some plan → SafeLater prompt.now donor.now plan }
+{
+    let length = donor.tokens.len() as u32;
+    if donor.done >= length {
+        return None;
+    }
+    let proven = finish(engine, donor);
+    offer(engine, prompt, parked, donor, shared, shared, length, &proven)
+}
+
+#[total]
+fn offer(
+    engine: &Engine, prompt: &[u32], parked: &Parked, donor: &Donor, all: u32, shared: u32, held: u32, proven: &Proven,
+) -> Option<Plan>
+    requires fits { (engine.now.chunk < 2 ^ 31) × (length prompt.now < 2 ^ 31) × (parked.now.tokens < 2 ^ 31) }
+    requires all { all ≡ shares prompt.now donor.now }
+    requires shared { shared ≤ all }
+    ensures offers {
+        OffersWith engine.now parked.now all
+          (record { prompt = length prompt.now; shared = shared; held = held; proven = proven.now }) result
+    }
+    ensures exact { (plan : _) → result ≡ Some plan → Safe prompt.now donor.now plan × (0 < donor.now.most) }
+{
+    let least = if parked.tokens > 4096 { parked.tokens + 4096 } else { 8192 };
+    if all < least {
+        return None;
+    }
+    let known = Proven { same_chunks: proven.same_chunks, same_class: proven.same_class, frozen: proven.frozen };
+    match plan(engine, &Case { prompt: prompt.len() as u32, shared, held, proven: known }) {
+        Some(plan) => if plan.kept >= least / 128 * 128 && plan.start > parked.start { Some(plan) } else { None },
+        None => None,
+    }
+}
+
+/// What will be known of the donor's entries when it has computed its prompt: `predict_prompt_provenance`.
+#[total]
+fn finish(engine: &Engine, donor: &Donor) -> Proven
+    requires chunk { (0 < engine.now.chunk) × (engine.now.chunk < 2 ^ 31) }
+    requires fits { length donor.now.tokens < 2 ^ 31 }
+    ensures finished { Finished engine.now donor.now result }
+{
+    let prompt = donor.tokens.len() as u32;
+    let known = &donor.proven;
+    let mut proven = Proven { same_chunks: known.same_chunks, same_class: known.same_class, frozen: known.frozen };
+    let mut at = donor.done;
+    let mut rows = if donor.next == 0 { engine.chunk } else { smaller(donor.next, engine.chunk) };
+    let mut as_full = donor.next_as_full;
+    let mut taken = if let Entries::Taken(taken) = donor.entries { taken } else { 0 };
+    while at < prompt {
+        let from = if taken > at { taken } else { at };
+        let piece = Piece { start: at, rows: smaller(rows, prompt - at), from, prompt, small_as_full: as_full };
+        proven.add(engine, &piece);
+        at += piece.rows;
+        rows = engine.chunk;
+        as_full = false;
+        taken = 0;
+    }
+    proven
+}
+
+/// A prompt that waits for a donor. Until it goes on, nothing of it is computed.
+#[derive(Clone, Copy)]
+pub struct Hold {
+    /// The donor's number, which no other request ever has.
+    pub donor: u64,
+    /// What the donor had computed when this was decided.
+    pub done: u32,
+    /// What it has to reach.
+    pub kept: u32,
+}
+
+/// What became of the donor.
+#[derive(Clone, Copy)]
+pub struct Seen {
+    pub donor: u64,
+    pub done: u32,
+    /// It was cancelled, or it failed.
+    pub is_over: bool,
+    /// It is in the middle of a chunk, and nothing else runs until that is done.
+    pub is_inside: bool,
+}
+
+/// Whether to choose again: if the donor is gone, or has computed more. `seen` is the request that now has the place
+/// of the donor.
+#[total]
+pub fn must_choose(hold: &Hold, seen: Option<Seen>) -> bool
+    ensures { result ≡ false ↔ StillWaits hold.now seen }
+{
+    match seen {
+        None => true,
+        Some(seen) => {
+            seen.donor != hold.donor || !seen.is_inside && (seen.is_over || seen.done != hold.done)
+        }
+    }
+}
+
+/// How many rows the donor still computes for the prompt that waits. The prefill order needs at least one.
+#[total]
+pub fn rows_left(hold: &Hold, done: u32) -> u32
+    ensures { result ≡ max 1 (hold.now.kept - done) }
+{
+    if hold.kept > done { hold.kept - done } else { 1 }
+}

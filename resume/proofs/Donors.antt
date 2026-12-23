@@ -1,0 +1,194 @@
+-- Slots that still run, as donors.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Donors ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.resume.specs use Knows, Reuses
+from Rattle.resume.specs.Donor use
+    Adds, Each, OfferIs, OffersLater, OffersNow, Ran, Safe, SafeChoice, SafeLater, best_from, better, common, next_as_full, next_rows, shares
+from Rattle.resume.types use
+    Engine, Later, Neither, Now, Piece, Plan, Proven, donor-Choice as Choice, donor-Donor as Donor, donor-Offer as Offer,
+    donor-Parked as Parked
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, length, ltb, take, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?, length-take_of_le, take_of_length-le
+from std.Bool use false, true
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ## Tokens in common
+
+eqb-cases : (a b : ℕ) → ((eqb a b ≡ true) × (a ≡ b)) ⊎ ((eqb a b ≡ false) × (a ≢ b))
+eqb-cases a b = grind
+
+pub take-common : (count : ℕ) (a b : List ℕ) → count ≤ common a b → take count a ≡ take count b
+take-common zero _ _ _ = refl
+take-common (suc _) [] _ low = absurd (omega only low)
+take-common (suc _) (_ ∷ _) [] low = absurd (omega only low)
+take-common (suc count) (x ∷ a) (y ∷ b) low =
+    elim (eqb-cases x y) [
+      | inl (yes_, same) ↦
+          let fewer : count ≤ common a b = omega only (subst (λ it. suc count ≤ cond it (suc (common a b)) 0) yes_ low) in
+          ap (λ rest. x ∷ rest) (take-common count a b fewer) ∙ ap (λ one. one ∷ take count b) same
+      | inr (no_, _) ↦ absurd (omega only (subst (λ it. suc count ≤ cond it (suc (common a b)) 0) no_ low))
+    ]
+
+-- Where the search for the first difference ends.
+abbrev pub Ends : (at : ℕ) → List ℕ → List ℕ → Type 0
+Ends at a b =
+    (at ≡ length a) ⊎ ((at ≡ length b)
+      ⊎ ((x : ℕ) × (y : ℕ) × (get_elem? a at ≡ Some x) × (get_elem? b at ≡ Some y) × (x ≢ y)))
+
+pub common-is : (at : ℕ) (a b : List ℕ) → at ≤ length a → at ≤ length b → take at a ≡ take at b → Ends at a b
+    → at ≡ common a b
+common-is zero [] _ _ _ _ _ = refl
+common-is zero (_ ∷ _) [] _ _ _ _ = refl
+common-is zero (x ∷ a) (y ∷ b) _ _ _ ends =
+    elim ends [
+      | inl none ↦ absurd (omega only none)
+      | inr (inl none) ↦ absurd (omega only none)
+      | inr (inr (_, _, is_x, is_y, differ)) ↦
+          elim (eqb-cases x y) [
+            | inl (_, same) ↦ absurd (grind only (is_x, is_y, differ, same))
+            | inr (no_, _) ↦ rw no_ refl
+          ]
+    ]
+common-is (suc _) [] _ low _ _ _ = absurd (omega only low)
+common-is (suc _) (_ ∷ _) [] _ low _ _ = absurd (omega only low)
+common-is (suc at) (x ∷ a) (y ∷ b) in_a in_b same ends =
+    elim (eqb-cases x y) [
+      | inl (yes_, _) ↦ rw yes_ (ap suc (common-is at a b (omega only in_a) (omega only in_b) (grind only same) (inside ends)))
+      | inr (_, differ) ↦ absurd (grind only (same, differ))
+    ]
+  where
+    inside : Ends (suc at) (x ∷ a) (y ∷ b) → Ends at a b
+    inside (inl it) = inl (omega only it)
+    inside (inr (inl it)) = inr (inl (omega only it))
+    inside (inr (inr it)) = inr (inr it)
+
+pub common-next : {at x y : ℕ} {a b : List ℕ} → get_elem? a at ≡ Some x → get_elem? b at ≡ Some y → x ≡ y
+    → take at a ≡ take at b → take (at + 1) a ≡ take (at + 1) b
+common-next {at} {a = a} {b = b} is_x is_y same before =
+    rw (take_next a at is_x) (rw (take_next b at is_y) (rw before (rw same refl)))
+
+-- ## Donors, one after the other
+
+pub best-next : (best : Option Offer) (at : ℕ) (plans : List (Option Plan)) (plan : Option Plan)
+    → best_from best at (plans ++ [ plan ]) ≡ better (best_from best at plans) (at + length plans) plan
+best-next best at [] plan = ap (λ at. better best at plan) (plus-none at)
+  where
+    plus-none : (at : ℕ) → at ≡ at + 0
+    plus-none at = omega
+best-next best at (one ∷ plans) plan =
+    best-next (better best at one) (suc at) plans plan
+      ∙ ap (λ place. better (best_from (better best at one) (suc at) plans) place plan) (move at (length plans))
+  where
+    move : (at count : ℕ) → suc at + count ≡ at + suc count
+    move at count = omega
+
+pub each-next : (Offers : Donor → Option Plan → Type 0) (donors : List Donor) (plans : List (Option Plan))
+    → (donor : Donor) (plan : Option Plan) → Each Offers donors plans → Offers donor plan
+    → Each Offers (donors ++ [ donor ]) (plans ++ [ plan ])
+each-next _ [] [] _ _ _ new = (new, _)
+each-next _ [] (_ ∷ _) _ _ none _ = absurd none
+each-next _ (_ ∷ _) [] _ _ none _ = absurd none
+each-next Offers (_ ∷ donors) (_ ∷ plans) donor plan (first, rest) new = (first, each-next Offers donors plans donor plan rest new)
+
+pub each-count : (Offers : Donor → Option Plan → Type 0) (donors : List Donor) (plans : List (Option Plan))
+    → Each Offers donors plans → length plans ≡ length donors
+each-count _ [] [] _ = refl
+each-count _ [] (_ ∷ _) none = absurd none
+each-count _ (_ ∷ _) [] none = absurd none
+each-count Offers (_ ∷ donors) (_ ∷ plans) (_, rest) = ap suc (each-count Offers donors plans rest)
+
+-- What holds of the best one after some of the donors.
+pub Best : (Donor → Option Plan → Type 0) → (Donor → Plan → Type 0) → (all : List Donor) → (index : ℕ) → Option Offer → Type 0
+Best Offers Fits all index best =
+    ((plans : List (Option Plan)) × Each Offers (take index all) plans × (best ≡ best_from None 0 plans))
+    × ((offer : Offer) → best ≡ Some offer → OfferIs Fits all offer)
+
+pub best-step : (Offers : Donor → Option Plan → Type 0) (Fits : Donor → Plan → Type 0) (all : List Donor) (index : ℕ) (donor : Donor)
+    → (best : Option Offer) (plan : Option Plan)
+    → get_elem? all index ≡ Some donor → index ≤ length all → Offers donor plan
+    → ((it : Plan) → plan ≡ Some it → Fits donor it)
+    → Best Offers Fits all index best → Best Offers Fits all (index + 1) (better best index plan)
+unfolding Best
+best-step Offers Fits all index donor best plan here inside offers is_safe ((plans, each, is), safe) =
+    ((plans ++ [ plan ],
+        subst (λ list. Each Offers list (plans ++ [ plan ])) (sym (take_next all index here))
+          (each-next Offers (take index all) plans donor plan each offers),
+        ap (λ best. better best index plan) is
+          ∙ ap (λ place. better (best_from None 0 plans) place plan) count
+          ∙ sym (best-next None 0 plans plan)),
+      still best plan safe is_safe)
+  where
+    count : index ≡ 0 + length plans
+    count = omega only (each-count Offers (take index all) plans each, length-take_of_le index all inside)
+    new : (it : Plan) → Fits donor it → (offer : Offer)
+        → Some (record { donor = index; plan = it }) ≡ Some offer → OfferIs Fits all offer
+    new it fits offer is = grind only (is, here, fits)
+    still : (best : Option Offer) (plan : Option Plan) → ((offer : Offer) → best ≡ Some offer → OfferIs Fits all offer)
+        → ((it : Plan) → plan ≡ Some it → Fits donor it)
+        → (offer : Offer) → better best index plan ≡ Some offer → OfferIs Fits all offer
+    still best None safe _ offer is = safe offer (still-none best offer is)
+      where
+        still-none : (best : Option Offer) (offer : Offer) → better best index None ≡ Some offer → best ≡ Some offer
+        still-none None _ is = is
+        still-none (Some _) _ is = is
+    still None (Some it) _ is_safe offer is = new it (is_safe it refl) offer is
+    still (Some old) (Some it) safe is_safe offer is =
+        elim (either (ltb old.plan.start it.start || eqb it.start old.plan.start && ltb old.plan.kept it.kept)) [
+          | inl yes_ ↦ new it (is_safe it refl) offer (sym (chosen it old _ yes_) ∙ is)
+          | inr no_ ↦ safe offer (sym (rest it old _ no_) ∙ is)
+        ]
+      where
+        either : (way : Bool) → (way ≡ true) ⊎ (way ≡ false)
+        either way = grind
+        chosen : (it : Plan) (old : Offer) (way : Bool) → way ≡ true
+            → cond way (Some (record { donor = index; plan = it })) (Some old) ≡ Some (record { donor = index; plan = it })
+        chosen it old way is = rw is refl
+        rest : (it : Plan) (old : Offer) (way : Bool) → way ≡ false
+            → cond way (Some (record { donor = index; plan = it })) (Some old) ≡ Some old
+        rest it old way is = rw is refl
+
+pub best-none : (Offers : Donor → Option Plan → Type 0) (Fits : Donor → Plan → Type 0) (all : List Donor) → Best Offers Fits all 0 None
+unfolding Best
+best-none _ _ _ = (([], _, refl), λ offer none. absurd (grind only none))
+
+pub best-all : (Offers : Donor → Option Plan → Type 0) (Fits : Donor → Plan → Type 0) (all : List Donor) (index : ℕ) (best : Option Offer)
+    → length all ≤ index → Best Offers Fits all index best
+    → ((plans : List (Option Plan)) × Each Offers all plans × (best ≡ best_from None 0 plans))
+      × ((offer : Offer) → best ≡ Some offer → OfferIs Fits all offer)
+unfolding Best
+best-all Offers Fits all index best past ((plans, each, is), safe) =
+    ((plans, subst (λ list. Each Offers list plans) (take_of_length-le _ past) each, is), safe)
+
+-- ## A plan with fewer tokens in common is one with all of them
+
+pub safe : (prompt : List ℕ) (donor : Donor) (plan : Plan) (shared : ℕ) → shared ≤ shares prompt donor
+    → Reuses shared (length prompt) plan → Safe prompt donor plan
+safe prompt donor plan shared few it =
+    ( take-common plan.kept donor.tokens prompt (omega only (few, it.kept_are_shared))
+    , omega only (few, it.kept_are_shared)
+    , record {
+        kept_are_shared = omega only (few, it.kept_are_shared);
+        entries = it.entries;
+        last_rows = it.last_rows;
+        starts_a_page = it.starts_a_page;
+        ends_a_page = it.ends_a_page;
+      } )
+
+-- One of the two best offers, or none.
+pub choice-safe : (prompt : List ℕ) (donors : List Donor) (now later : Option Offer)
+    → ((offer : Offer) → now ≡ Some offer → OfferIs (Safe prompt) donors offer)
+    → ((offer : Offer) → later ≡ Some offer → OfferIs (SafeLater prompt) donors offer)
+    → (choice : Choice)
+    → (choice ≡ Neither) ⊎ (((offer : Offer) × (now ≡ Some offer) × (choice ≡ Now offer))
+        ⊎ ((offer : Offer) × (later ≡ Some offer) × (choice ≡ Later offer)))
+    → SafeChoice prompt donors choice
+choice-safe prompt donors _ _ _ _ _ (inl is) = subst (SafeChoice prompt donors) (sym is) _
+choice-safe prompt donors _ _ safe _ _ (inr (inl (offer, there, is))) =
+    subst (SafeChoice prompt donors) (sym is) (safe offer there)
+choice-safe prompt donors _ _ _ safe _ (inr (inr (offer, there, is))) =
+    subst (SafeChoice prompt donors) (sym is) (safe offer there)

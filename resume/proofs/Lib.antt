@@ -3,6 +3,9 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Boundaries
 pub mod Chunks
 pub mod Cone
+pub mod Donors
 pub mod Floors
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 pub mod Goals
+pub mod Strict
+pub mod Votes

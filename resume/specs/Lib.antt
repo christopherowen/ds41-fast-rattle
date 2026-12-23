@@ -2,7 +2,9 @@
 -- would have computed itself. Start at `Reuses`.
 
 pub mod Checkpoint
+pub mod Donor
 pub mod Layer20
+pub mod Vote
 from Prim.Native.Nat use suc
 from Rattle.resume.types use Case, Engine, Piece, Plan, Proven
 from RattleGenerated.Prelude use
@@ -56,7 +58,7 @@ Full engine piece =
 abbrev pub writer : List Piece → (position : ℕ) → Option Piece
 writer [] _ = None
 writer (piece ∷ earlier) position =
-    cond (leb piece.start position && ltb position (piece.start + piece.rows)) (Some piece) (writer earlier position)
+    cond (leb piece.from position && ltb position (piece.start + piece.rows)) (Some piece) (writer earlier position)
 
 -- A whole chunk at its place, which isn't the prompt's last and which the last layers' cut doesn't touch.
 pub record Whole (engine : Engine) (piece : Piece) : Type 0 where
@@ -71,24 +73,33 @@ pub record Knows (engine : Engine) (proven : Proven) (history : List Piece) : Ty
   pub same_chunks : (position : ℕ) → position < proven.same_chunks
       → (piece : Piece) × (writer history position ≡ Some piece) × Whole engine piece
 
--- A piece that ran other kernels ends what is known where it starts. One that ran a full chunk's adds to it,
+-- A piece that ran other kernels ends what is known where it starts to write. One that ran a full chunk's adds to it,
 -- unless it leaves a gap.
 abbrev pub class_after : Engine → Piece → (before after : ℕ) → Type 0
 class_after engine piece before after =
-    ((Full engine piece → ⊥) → after ≡ min before piece.start)
-    × (Full engine piece → piece.start ≤ before → after ≡ max before (piece.start + piece.rows))
-    × (Full engine piece → before < piece.start → after ≡ before)
+    ((Full engine piece → ⊥) → after ≡ min before piece.from)
+    × (Full engine piece → piece.from ≤ before → after ≡ max before (piece.start + piece.rows))
+    × (Full engine piece → before < piece.from → after ≡ before)
 
 abbrev pub chunks_after : Engine → Piece → (frozen : Bool) → (before after : ℕ) → Type 0
 chunks_after engine piece frozen before after =
-    ((Whole engine piece → ⊥) → after ≡ min before piece.start)
-    × (Whole engine piece → frozen ≡ false → piece.start ≤ before → after ≡ max before (piece.start + piece.rows))
-    × (Whole engine piece → (frozen ≡ true) ⊎ (before < piece.start) → after ≡ before)
-
--- ## Plans
+    ((Whole engine piece → ⊥) → after ≡ min before piece.from)
+    × (Whole engine piece → frozen ≡ false → piece.from ≤ before → after ≡ max before (piece.start + piece.rows))
+    × (Whole engine piece → (frozen ≡ true) ⊎ (before < piece.from) → after ≡ before)
 
 abbrev pub floor : (step value : ℕ) → ℕ
 floor step value = value / step * step
+
+-- What is known of a slot that keeps another one's entries. `chunks_after` can add to `same_chunks` only if the
+-- plan's first chunk is one that the other slot ran too.
+abbrev pub Reused : Engine → Plan → (before after : Proven) → Type 0
+Reused engine plan before after =
+    (after.same_class ≡ min before.same_class plan.kept)
+    × (plan.again ≡ true → (after.same_chunks ≡ min before.same_chunks plan.kept) × (after.frozen ≡ false))
+    × (plan.again ≡ false → (after.same_chunks ≡ min before.same_chunks (min (floor engine.chunk plan.start) plan.kept))
+        × (after.frozen ≡ true))
+
+-- ## Plans
 
 pub record Usable (engine : Engine) (case : Case) : Type 0 where
   pub chunk : 2688 ≤ engine.chunk
@@ -107,6 +118,7 @@ pub record Near (engine : Engine) (case : Case) (plan : Plan) : Type 0 where
   pub covers : plan.start + 2540 ≤ plan.kept
   pub replays : plan.start + 5100 ≤ case.prompt
   pub is_long : 1024 < plan.first
+  pub not_again : plan.again ≡ false
   pub same : Same engine plan.first
   pub same_as_cold : Same engine (min engine.chunk (case.prompt - floor engine.chunk plan.start))
 
@@ -117,6 +129,7 @@ pub record Strict (engine : Engine) (case : Case) (plan : Plan) : Type 0 where
   pub not_first : 0 < plan.start
   pub at_its_place : plan.start % engine.chunk ≡ 0
   pub is_whole : plan.first ≡ engine.chunk
+  pub again : plan.again ≡ true
   pub same_chunks : plan.start + engine.chunk ≤ case.proven.same_chunks
   pub not_last : plan.start + engine.chunk + 2560 ≤ case.prompt
   pub covers : plan.start + 2560 ≤ floor 128 case.shared

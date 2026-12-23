@@ -45,8 +45,8 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 - **Threads.** The engine has one for each ring and for reading ahead. The proof about threads is for x86-64's memory
   order, and ARM64's is weaker, so it needs a model of that first.
 - **Floats**, for sampling on the CPU.
-- **Calls with a list of buffers**, such as `sendmsg`, and `io_uring`.
-- **Arguments and the environment.** A program gets its settings on its standard input until then.
+- **`io_uring`, `epoll` and mappings of files.** Files, sockets, lists of buffers and `ppoll` work, and so do arguments
+  and the environment.
 - **Speed.** The verified backend doesn't optimize. That is fine for decisions, which take microseconds in a step of
   milliseconds, and not for moving data.
 
