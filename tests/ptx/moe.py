@@ -205,7 +205,7 @@ def route(name, most, exact, m):
             port(b, name, 48, (32, 8), [Slice('x'), Slice('gate'), *other('bias', kind), *map(Slice, outs), Slice('work', 32), m, *EMPTY], x=16, gate=16)
 
 
-route('route_row', 1, 'true', 1); route('route_4_rows', 4, 'false', 3); route('route_6_rows', 6, 'true', 6); route('route_8_rows', 8, 'true', 8); route('route_to_8_rows', 8, 'false', 5)
+route('route_one_row', 1, 'true', 1); route('route_4_rows', 4, 'false', 3); route('route_6_rows', 6, 'true', 6); route('route_8_rows', 8, 'true', 8); route('route_to_8_rows', 8, 'false', 5)
 
 
 # ---------------------------------------------------------------- experts.rs

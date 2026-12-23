@@ -47,6 +47,8 @@ pub enum Form {
 pub struct Halves {
     pub layer: usize,
     pub form: Form,
+    /// Whether the pass is of one prompt.
+    pub alone: bool,
     /// The end of the rows: how many the pass has.
     pub end: usize,
     /// The first row that goes in, since the window needs it. `cur_off`.
@@ -158,7 +160,7 @@ pub fn plan(kind: Kind, rows: usize, after: Option<usize>) -> Result<Vec<Halves>
             before.goes_on = before.form == form && !ENGRAM_LAYERS.contains(&layer) && !compresses;
         }
         let starts = layers.last().is_none_or(|before| !before.goes_on);
-        layers.push(Halves { layer, form, end: rows, from, first, starts, goes_on: false });
+        layers.push(Halves { layer, form, alone: after.is_some(), end: rows, from, first, starts, goes_on: false });
         if first == rows {
             break;
         }

@@ -14,6 +14,7 @@ use crate::prim::{
     of_fp4_entry, of_scale, scale_for_fp8, scales_for_fp8, sin_cos, store4, times,
 };
 use crate::{each, place, weight};
+use cuda_core::DeviceCopy;
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_group};
 use cuda_device::float::ex2_approx_ftz_f32 as exp2;
 use cuda_device::{
@@ -36,7 +37,7 @@ const LOG2_E: f32 = 1.442_695_040_888_963_4;
 const NONE: f32 = f32::NEG_INFINITY;
 
 /// A compressed key: 512 e2m1 codes, and an e4m3 scale for each 16 of them.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, DeviceCopy)]
 #[repr(C, align(16))]
 pub struct Entry {
     codes: [[u32; 2]; 32],
@@ -44,7 +45,7 @@ pub struct Entry {
 }
 
 /// A key of the window: 512 e4m3 codes, and a scale for each 32 of them.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, DeviceCopy)]
 #[repr(C, align(16))]
 pub struct Coded {
     codes: [Quad; 32],

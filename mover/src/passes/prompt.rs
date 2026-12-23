@@ -10,7 +10,6 @@ use crate::layers::plan::{self, TRIMS};
 use crate::layers::{Form, Halves, Layers};
 use crate::model::{LAYERS, WINDOW};
 use crate::mover::Loaded;
-use crate::not_ported;
 use crate::orders::{Answer, Asked};
 use crate::pass::Pass;
 use crate::slots::Slots;
@@ -43,14 +42,15 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         super::embed(on, weights, pass, layers)?;
         pass.send_images(on.stream, work)?;
     }
-    if from == 0 && halves[0].form == Form::Two {
-        not_ported!("the lower layers of a long prompt")?;
-    }
     // If no layer from 20 on has anything to do, the entries for later rows are still made.
     if (from..to).contains(&TRIMS) && halves.len() == TRIMS {
         compress(on, halves[TRIMS - 1], weights, slots, pass, layers)?;
     }
-    for half in halves.iter().filter(|half| (from..to).contains(&half.layer) && half.form != Form::Two) {
+    for half in halves.iter().filter(|half| (from..to).contains(&half.layer)) {
+        if half.form == Form::Two {
+            layers.run(on, *half, weights, slots, pass, engram)?;
+            continue;
+        }
         if let Some(before) = half.layer.checked_sub(1).map(|layer| halves[layer]) {
             if half.layer == TRIMS {
                 compress(on, before, weights, slots, pass, layers)?;
