@@ -287,7 +287,7 @@ impl Large {
                 tile(on, shape, [shape.makes, SCALED], &scales, &mut stream.write(&mut tiled, ..)?)?;
                 stream.finish()?;
                 all.tiled.push((matrix.scale.address(), tiled.fix()?));
-                Some(scales_of(on, shape, matrix, &all.tiled, &all.tiles)?)
+                Some(scales_of(on, Shape { rows: most, ..shape }, matrix, &all.tiled, &all.tiles)?)
             } else {
                 None
             };
