@@ -286,10 +286,9 @@ def pair_tokens(l):
 CARRY, WAITING = 64 * 3 * 512, 64 * 3
 
 def number_of(number):
-    """The number of a pass. The mover counts each of the three pieces of `prefill_sliced`, which has 16 there. It
-    doesn't run `decode_logits` yet, which has 47."""
+    """The number of a pass. The mover counts each of the three pieces of `prefill_sliced`, which has 16 there."""
     number = int(number)
-    return '~' if number == 16 else number + (0 if number < 16 else 2 if number < 47 else 1)
+    return '~' if number == 16 else number + 2 * (number > 16)
 
 @same.launch('rt_csa2_pool_2to1_kernel')
 def pool_with_carry(l):
