@@ -2,6 +2,7 @@
 //!
 //! This program only builds the kernels. `tests/ptx/streams.py` compares them with those of ds41-fast.
 
+mod glp;
 mod rows;
 mod vision;
 

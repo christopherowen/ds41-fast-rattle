@@ -58,3 +58,21 @@ macro_rules! difference {
         it
     }};
 }
+
+/// Writes a block out 2 to 20 times, each with the constant `$k` for its turn. A thread's array stays in registers only
+/// if all of its indexes are constants, and LLVM leaves larger loops rolled.
+#[macro_export]
+macro_rules! repeat {
+    (2, $k:ident, $body:block) => { $crate::repeat!(@ [0 1] $k $body) };
+    (3, $k:ident, $body:block) => { $crate::repeat!(@ [0 1 2] $k $body) };
+    (4, $k:ident, $body:block) => { $crate::repeat!(@ [0 1 2 3] $k $body) };
+    (5, $k:ident, $body:block) => { $crate::repeat!(@ [0 1 2 3 4] $k $body) };
+    (6, $k:ident, $body:block) => { $crate::repeat!(@ [0 1 2 3 4 5] $k $body) };
+    (8, $k:ident, $body:block) => { $crate::repeat!(@ [0 1 2 3 4 5 6 7] $k $body) };
+    (10, $k:ident, $body:block) => { $crate::repeat!(@ [0 1 2 3 4 5 6 7 8 9] $k $body) };
+    (16, $k:ident, $body:block) => { $crate::repeat!(@ [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15] $k $body) };
+    (20, $k:ident, $body:block) => {
+        $crate::repeat!(@ [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19] $k $body)
+    };
+    (@ [$($turn:literal)*] $k:ident $body:block) => { $({ const $k: usize = $turn; $body })* };
+}

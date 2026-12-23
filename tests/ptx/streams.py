@@ -152,4 +152,27 @@ def _(rng, own, base, room=3):
 def _(rng, n): return {'x': junk(rng, n, np.uint8), 'prefetched x': lines(n)}, Call('rt_l2_prefetch_paced_kernel', 1, 32, ['x', n, np.uint32(16)]), Call('prefetch_slowly', 1, 32, [Slice('x'), 16])
 
 
+# ---------------------------------------------------------------- glp.rs
+def direction(rng): it = rng.normal(size=HIDDEN); return (it / np.sqrt((it * it).sum())).astype(np.float32)
+
+
+def steer(name, cpp, streams, wide, many):
+    """A test of a kernel that takes a direction out of rows. A row of zeros has nothing along it."""
+    @test(name, cases=[dict(alpha=0.85), dict(alpha=0.0)])
+    def _(rng, alpha, n=3):
+        it = (floats if wide else bf16)(rng, (n, streams * HIDDEN)); it[1] = 0
+        return dict(x=it, along=direction(rng)), Call(cpp, n, 256, ['x', 'along'] + ([n, HIDDEN] if many else []) + [alpha]), Call(name, n, 256, [Slice('x'), Slice('along'), alpha])
+
+
+steer('fold', 'ds41_glp_fold_cached<5120>', 4, False, False)
+steer('fold_many', 'ds41_glp_project_mhc4_mean_bf16_kernel', 4, False, True)
+steer('project_rows', 'ds41_glp_project_rows_bf16_kernel', 1, False, True)
+steer('project_wide_rows', 'ds41_glp_oproj_cached<5120>', 1, True, False)
+steer('project_many_wide_rows', 'ds41_glp_project_rows_f32_bf16canon_kernel', 1, True, True)
+
+
+@test('squares')
+def _(rng, n=3): return dict(x=bf16(rng, (n, 4 * HIDDEN), -60, 2), parts=junk(rng, (n, 8), np.float64)), Call('rt_glp_rsqrt_part_kernel', (8, n), 32, ['x', 'parts', n]), Call('squares', (8, n), 32, [Slice('x'), Slice('parts')])
+
+
 if __name__ == '__main__': main('streams')
