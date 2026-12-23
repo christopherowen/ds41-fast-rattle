@@ -24,7 +24,7 @@ const EVEN: usize = 8;
 pub struct Candidate(pub u64, pub u32, pub u32);
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     #[inline(always)]
@@ -466,7 +466,7 @@ mod kernels {
 }
 
 /// Runs each kernel on random state, and compares what it leaves in memory with plain loops on the CPU.
-pub fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
+pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
     let stream = ctx.default_stream();
     // SAFETY: the module is the one built from this file's `kernels`.
     let module = unsafe { kernels::load(ctx) }?;

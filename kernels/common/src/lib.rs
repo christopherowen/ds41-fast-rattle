@@ -32,3 +32,33 @@ macro_rules! put {
         unsafe { *$to.get_unchecked_mut(at) = $value }
     }};
 }
+
+/// The kernels of a crate for the mover: `programs! { linear_small = linear::linear_small, ... }` names each
+/// `cuda_module` and makes `Programs`, with a field for each. All of a crate's kernels are in one image, and `load`
+/// loads it once. Every `cuda_module` in a list has to be of the crate that calls this.
+#[macro_export]
+macro_rules! programs {
+    ($first:ident = $($first_path:ident)::+ $(, $name:ident = $($path:ident)::+)* $(,)?) => {
+        /// This crate's kernels on the GPU.
+        pub struct Programs {
+            pub $first: $($first_path)::+::LoadedModule,
+            $(pub $name: $($path)::+::LoadedModule,)*
+        }
+
+        impl Programs {
+            pub fn load(
+                context: &::std::sync::Arc<::cuda_core::CudaContext>,
+            ) -> ::core::result::Result<Self, ::cuda_host::EmbeddedModuleError> {
+                // SAFETY: the compiler has put the image of this crate into the program, and the image has the kernels
+                // with the arguments that their modules state, since both come from the same source.
+                let $first = unsafe { $($first_path)::+::load(context) }?;
+                $(
+                    // SAFETY: the same image has the kernels of all the crate's modules.
+                    let $name = unsafe { $($path)::+::from_module($first.as_cuda_module().clone()) }
+                        .map_err(::cuda_host::EmbeddedModuleError::Driver)?;
+                )*
+                Ok(Self { $first, $($name,)* })
+            }
+        }
+    };
+}

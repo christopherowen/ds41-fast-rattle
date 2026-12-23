@@ -24,6 +24,28 @@ how many there are. One Rust kernel can stand for several if the difference is a
 that no code launches stay out. Those that run by default come first; the switches and their defaults are in
 `src/runtime/02_env_flags.cuh`, `docs/tuning.md` and `scripts/cluster_4x_start.sh` of ds41-fast.
 
+## The crate
+
+A crate in `kernels/` is a library, since the mover links it and calls the launch methods that `cuda_module` makes:
+
+- The kernels start at `src/lib.rs`. Modules and `cuda_module`s are `pub`, and so are the structs that kernels take.
+- `lib.rs` ends in a list of the crate's `cuda_module`s, from which `programs!` of `kernels/common` makes `Programs`:
+
+  ```rust
+  pub mod linear;
+
+  ds41_common::programs! {
+      linear_small = linear::linear_small,
+  }
+  ```
+
+- A program that checks the kernels may stand beside it in `src/main.rs`. It has no kernels of its own, or the PTX file
+  of the crate would be that of the program.
+- A kernel that starts before the one in front of it has ended has `#[programmatic_dependent_launch]`. If ds41-fast
+  launches one both ways, it is two kernels here, made by one macro. `tests/trace/default_variants.txt` tells which.
+
+`cargo oxide build` in the crate's folder still writes `ds41_<crate>.ptx`, which `tests/ptx` reads.
+
 ## Two forms
 
 `kernels/core/src/small.rs` has kernels with proofs:

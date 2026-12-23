@@ -45,7 +45,7 @@ macro_rules! ask {
 macro_rules! small_batch {
     ($name:ident, $out:ty, $threads:literal, $columns:literal, $k:literal, $x_passes:literal, $w_passes:literal, $of:ident) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]

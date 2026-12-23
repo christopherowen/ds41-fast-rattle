@@ -144,7 +144,7 @@ macro_rules! line {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// One over a ue8m0 scale. 254 and 255 both give the least normal value, as in the C++.
@@ -452,7 +452,7 @@ fn mixed(row: &[u16], weights: &[f32], epsilon: f32) -> (Vec<u16>, f32) {
     (mixed, (1.0 / (total / 5120.0 + epsilon as f64).sqrt()) as f32)
 }
 
-pub fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
+pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
     const ROWS: usize = 3;
     let stream = check.stream.clone();
     // SAFETY: the module is the one built from this file's `kernels`.
