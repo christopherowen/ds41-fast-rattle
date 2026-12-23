@@ -84,7 +84,8 @@ def failed(seed, why, *more):
 if not os.path.exists(f"{top}/table"): subprocess.run([f"{folder}/original", top], check=True)
 whats = {"setup": 1, "register": 1, "mmap": 2, "open": 1, "enter": 40, "partial": 30, "intr": 30, "again": 30,
     "eio": 900, "short": 900, "twice": 900, "stranger": 900,
-         "stuck": 900, "dead": 900, "pread": 6, "pwrite": 20, "fdatasync": 2, "half": 20, "eintr": 20}
+         "stuck": 900, "dead": 900, "pread": 6, "pwrite": 20, "fdatasync": 2,
+    "half_pread": 6, "half_pwrite": 20, "eintr": 20}
 if kind == "files":
     env = dict(os.environ, LD_PRELOAD=f"{folder}/libdisk.so", DISK_ROOT=f"{os.path.abspath(top)}/", DISK_SLOW="1")
     each = ("setup", "register", "mmap", "enter", "partial", "intr", "eio", "short", "twice", "stranger", "stuck",

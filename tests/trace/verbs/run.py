@@ -5,7 +5,8 @@
 
 FOLDER holds `libibverbs.so.1`, `original` and `ring_rank` (the ported one). KIND is `original`, `ported`, or `mixed`:
 rings with one to three ranks of each. `same` runs a script with both and compares what each queue pair was asked to do.
-`broken` lets calls fail in one rank and looks at how all of them end. COUNT rings have scripts, orders and delays of
+`broken` lets calls fail in one rank and looks at how all of them end. `apart` takes both, and looks whether two ranks
+ever send something long to the same one at once. COUNT rings have scripts, orders and delays of
 their own, from SEED on."""
 import collections, itertools, os, random, re, signal, subprocess, sys, tempfile, time
 
@@ -48,6 +49,13 @@ def random_line(r, small):
         sparse = f"sparse {r.choice([1, 40, 800, 20_000 if small else 70_000])}"
         return [r.choice([sparse, f"compact {r.randrange(1, 300)} 4", f"compact {r.randrange(1, 40)} 2"])]
     return [r.choice([f"best {r.randrange(1, 200)}", f"small {r.choice([1, 8, 200, 4096])}"])]
+
+def long_ones(seed):
+    """Only operations that go in phases, some of them asked for ahead."""
+    r = random.Random(seed)
+    sizes = ((4, 524_289, 1), (6, 131_073, 4), (8, 524_289, 1))
+    return [gpu(op, r.randrange(least, 2 * least), width, 0, 1, r.randrange(2)) for op, least, width
+        in r.choices(sizes, k=10)]
 
 def script(seed, small=False, lines=14):
     r, out, message = random.Random(seed), [], 0
@@ -123,7 +131,7 @@ if kind in ("original", "ported", "mixed"):
     writes = 0
     for seed in range(seed0, seed0 + rounds):
         settings = {"RING_DELAY": str([0, 5, 30, 300][seed % 4])}
-        if seed % 3 == 0: settings["RING_SLOW"] = f"{seed % 8},{[2000, 20000][seed % 2]}"
+        if seed % 2 == 0: settings["RING_SLOW"] = f"{seed // 2 % 8},{[2000, 20000][seed % 3 == 0]}"
         programs = names(kind, seed)
         # With the longest delays a big operation would take longer than the 5 s that both rings give it.
         said, codes, _ = ring(programs, script(seed, small=seed % 4 != 1), seed, settings)
@@ -131,6 +139,12 @@ if kind in ("original", "ported", "mixed"):
             failed(seed, programs, said, codes, "it should end well")
         else: writes += sum(int(re.search(r"(\d+) writes", text)[1]) for text in said)
     print(f"{rounds - bad} of {rounds} rings ({kind}) have all results as computed, with {writes} writes between ranks")
+elif kind == "apart":
+    for seed, which in itertools.product(range(seed0, seed0 + rounds), ("original", "ported")):
+        settings = {"RING_DELAY": str([5, 30, 100][seed % 3]), "RING_APART": "1", "RING_SLOW": f"{seed % 8},1000"}
+        said, codes, _ = ring(names(which, seed), long_ones(seed), seed, settings)
+        if codes != [0] * 4 or any("WRONG" in text for text in said): failed(seed, which, said, codes, "they meet")
+    print(f"{rounds} rings of each kind, {bad} in which two ranks sent to the same one at once")
 elif kind == "same":
     lines = 0
     for seed in range(seed0, seed0 + rounds):

@@ -108,6 +108,8 @@ struct Gpu<'a> {
     known: Known,
     slab: &'a Slab,
     pending: VecDeque<Pending>,
+    /// Slots that the kernels are done with: the operation, and how many bytes went out and were added up.
+    spent: RefCell<Vec<(u64, usize, usize)>>,
     order: u64,
 }
 
@@ -123,8 +125,26 @@ impl Gpu<'_> {
                 self.slab.stop_for(fault::TOO_LATE);
                 self.known.stop(what, STOPPED);
             }
+            self.spoil();
             std::thread::yield_now();
         }
+    }
+
+    /// Once a slot's writes have ended, the next kernels may fill it. So whatever is there must not matter any more.
+    fn spoil(&self) {
+        self.spent.borrow_mut().retain(|&(seq, out, sums)| {
+            let at = slot_of(seq);
+            if !is_up(&self.slab.slot(at).sent.0, seq) {
+                return true;
+            }
+            // SAFETY: the slab checked the ranges. The slot's credit is up and its next flag isn't, so nobody else uses
+            // them.
+            unsafe {
+                self.slab.outgoing(at, 0..out).write_bytes(0xEE, out);
+                self.slab.sums(at, 0..sums).write_bytes(0xEE, sums);
+            }
+            false
+        });
     }
 
     /// Fills a part of what goes out.
@@ -150,6 +170,7 @@ impl Gpu<'_> {
         doing(format!("begins line {number}, operation {seq}"));
         if seq > 3 {
             self.until("no place", || is_up(&slot.sent.0, seq - 3));
+            self.spoil();
         }
         control.begun.store(seq, Release);
         slot.request.op.store(op, Relaxed);
@@ -251,6 +272,20 @@ impl Gpu<'_> {
         if self.slab.fault() != 0 {
             known.stop("fault", STOPPED);
         }
+        let out = match op {
+            4 => 4 * count * width,
+            6 => 12 * count,
+            7 => 2 * count,
+            8 => count,
+            _ => 4 * count,
+        };
+        let added = match op {
+            3 => 2 * if me == 3 { count - 3 * quarter } else { quarter },
+            11.. => count / 2,
+            _ => 0,
+        };
+        self.spent.borrow_mut().push((seq, out as usize, added as usize));
+        self.spoil();
     }
 }
 
@@ -372,7 +407,7 @@ fn run() {
     let slab = known.need(Slab::ordinary(me));
     let mut mesh = known.need(Mesh::connect(me, &addresses, 43, slab, None));
     let slab = mesh.slab().clone();
-    let mut gpu = Gpu { known, slab: &slab, pending: VecDeque::new(), order: seed };
+    let mut gpu = Gpu { known, slab: &slab, pending: VecDeque::new(), spent: RefCell::default(), order: seed };
     let mut number = 0;
     for line in script.lines() {
         let mut words = line.split_whitespace();

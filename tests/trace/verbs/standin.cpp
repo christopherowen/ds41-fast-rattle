@@ -14,8 +14,8 @@
 //   RING_DELAY=US      the longest delay of a part, 30 if not given
 //   RING_SLOW=N,US     queue pair N of each process is late by US more
 //   RING_FAIL=CALL:N   the Nth call of CALL fails: a function without `ibv_`, or `wc` (a completion with an error),
-//   `cut` (the
-//                      cable is pulled after N messages: they end with an error) or `mute` (they don't end at all)
+//                      `cut` (the cable is pulled after N messages: they end with an error) or `mute` (they don't end)
+//   RING_APART=1       it is wrong if two ranks send long messages to the same one at once
 //   RING_TRACE=FILE    gets a line for each call
 #include <infiniband/verbs.h>
 
@@ -52,7 +52,11 @@ struct Pair {
     std::atomic<uint32_t> state, dest, rq_psn, sq_psn, rail;
     alignas(64) char pipe[kPipe];
 };
-struct Sea { std::atomic<uint32_t> ready; alignas(4096) Pair pairs[kRanks * kPairs]; };
+struct Sea {
+    std::atomic<uint32_t> ready;
+    std::atomic<uint32_t> sending[kRanks][kRanks];  // How many long messages are on their way, from whom to whom.
+    alignas(4096) Pair pairs[kRanks * kPairs];
+};
 
 struct Part {
     uint32_t bytes, message_bytes;  // Of this part, and of its message.
@@ -105,7 +109,7 @@ uint32_t g_next_key = 0x1100;
 Sea* g_sea = nullptr;
 unsigned g_rank = 0;
 uint64_t g_delay_us = 30, g_messages = 0, g_cut_after = ~0ull;
-bool g_mute = false;
+bool g_mute = false, g_apart = false;
 std::atomic<bool> g_run{false};
 std::thread* g_card = nullptr;
 FILE* g_trace = nullptr;
@@ -225,6 +229,13 @@ bool send_some(Qp* qp, Random& random, uint64_t now) {
         memcpy(mine.pipe + start, from, first);
         memcpy(mine.pipe, from + first, count - first);
     };
+    if (qp->offset == 0 && next.bytes >= kPart) {
+        const uint32_t to = rank_of(mine.dest.load());
+        g_sea->sending[g_rank][to].fetch_add(1);
+        for (uint32_t other = 0; other < kRanks; ++other)
+            if (g_apart && other != g_rank && g_sea->sending[other][to].load() != 0)
+                wrong("%u and %u send to %u at once", other, g_rank, to);
+    }
     put(at, reinterpret_cast<const char*>(&part), sizeof part);
     put(at + sizeof part, (next.is_inline ? next.copy.data() : reinterpret_cast<const char*>(next.from)) + qp->offset,
         part.bytes);
@@ -327,6 +338,7 @@ bool receive_some(Qp* qp, Random& random, uint64_t now) {
         if (!whole && random.below(2)) break;
     }
     if (whole && qp->parts.empty()) {
+        if (last.message_bytes >= kPart) g_sea->sending[rank_of(dest)][g_rank].fetch_sub(1);
         if (last.with_imm) {
             ibv_wc entry{};
             entry.wr_id = qp->receives.front();
@@ -391,6 +403,7 @@ void begin() {
         g_random.state = (seed * 4 + g_rank + 1) * 0x9E3779B97F4A7C15ull | 1;
         g_poll_random.state = g_random.state ^ 0x5555555555ull;
         if (const char* delay = setting("RING_DELAY")) g_delay_us = strtoull(delay, nullptr, 10);
+        g_apart = setting("RING_APART") != nullptr;
         if (const char* slow = setting("RING_SLOW")) sscanf(slow, "%u,%lu", &g_slow_pair, &g_slow_us);
         if (const char* fail = setting("RING_FAIL")) {
             const char* colon = strchr(fail, ':');

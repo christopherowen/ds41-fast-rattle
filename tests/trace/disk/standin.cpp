@@ -15,7 +15,8 @@
 //                      answer until it is cancelled), `dead` (no answer ever, and the bytes come late). A call of
 //                      `enter`: `partial` (it takes only some requests), `intr`, `again`, `busy` (it takes some, one of
 //                      which is stuck, and no more until the program wants something cancelled). And once the program
-//                      says "begin": `pread`, `pwrite`, `fdatasync`, `half` (such a call does only half of it), `eintr`
+//                      says "begin": `pread`, `pwrite`, `fdatasync`, `half_pread` and `half_pwrite` (these do only half
+//                      of it), `eintr`
 #include <cerrno>
 #include <cstdarg>
 #include <cstdint>
@@ -429,7 +430,7 @@ static ssize_t read_any(const char* name, int fd, void* to, size_t len, off_t at
     if (!g_files.count(fd)) return real(fd, to, len, at);
     trace("pread from=%ld len=%zu to=%s", at, len, place(uint64_t(to)).c_str());
     if (g_begun && fails("pread")) { errno = EIO; return -1; }
-    if (g_begun && fails("half")) return real(fd, to, len / 8192 * 4096, at);
+    if (g_begun && fails("half_pread")) return real(fd, to, len / 8192 * 4096, at);
     if (g_begun && fails("eintr")) { errno = EINTR; return -1; }
     return real(fd, to, len, at);
 }
@@ -443,7 +444,7 @@ static ssize_t write_any(const char* name, int fd, const void* from, size_t len,
     if (!g_files.count(fd)) return real(fd, from, len, at);
     trace("pwrite to=%ld len=%zu", at, len);
     if (g_begun && fails("pwrite")) { errno = EIO; return -1; }
-    if (g_begun && fails("half")) return real(fd, from, len / 8192 * 4096, at);
+    if (g_begun && fails("half_pwrite")) return real(fd, from, len / 8192 * 4096, at);
     if (g_begun && fails("eintr")) { errno = EINTR; return -1; }
     return real(fd, from, len, at);
 }

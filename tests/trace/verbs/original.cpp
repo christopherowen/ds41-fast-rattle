@@ -113,6 +113,7 @@ struct Gpu {
     GpuDirectRingControl* control;
     std::deque<Pending> pending;
     uint64_t waves_order = 1;
+    std::deque<Pending> spent{};
 
     GpuDirectRingSlot& slot(uint64_t seq) { return control->slots[(seq - 1) % 3]; }
     bool fault() { return ring_host_load_acquire_u32(&control->fault) != 0; }
@@ -127,7 +128,21 @@ struct Gpu {
             if (std::chrono::steady_clock::now() - start > std::chrono::seconds(20)) {
                 ring_host_or_release_u32(&control->fault, kRingStatusTimeout); stop(what, 3);
             }
+            spoil();
             std::this_thread::yield();
+        }
+    }
+    // Once a slot's writes have ended, the next kernels may fill it. So whatever is there must not matter any more.
+    void spoil() {
+        for (size_t left = spent.size(); left > 0; --left) {
+            const Pending p = spent.front(); spent.pop_front();
+            GpuDirectRingSlot& s = slot(p.seq);
+            if (!reached(&s.send_done_seq, p.seq)) { spent.push_back(p); continue; }
+            const uint64_t each = p.op == 4 ? 4 * p.width : p.op == 6 ? 12 : p.op == 7 ? 2 : p.op == 8 ? 1 : 4;
+            memset(s.tx_buf, 0xEE, p.count * each);
+            const uint64_t quarter = p.count / 16 * 4;
+            if (p.op == 3) memset(s.aux_buf, 0xEE, 2 * (g_rank == 3 ? p.count - 3 * quarter : quarter));
+            if (p.op >= 11) memset(s.aux_buf, 0xEE, p.count / 2);
         }
     }
     static bool reached(uint64_t* flag, uint64_t seq) { return int64_t(ring_host_load_acquire(flag) - seq) >= 0; }
@@ -161,7 +176,7 @@ struct Gpu {
         const uint64_t seq = control->gpu_seq_counter + 1;
         GpuDirectRingSlot& s = slot(seq);
         snprintf(g_doing, sizeof g_doing, "begins line %lu, operation %lu", number, seq);
-        if (seq > 3) until("no place", [&] { return reached(&s.send_done_seq, seq - 3); });
+        if (seq > 3) { until("no place", [&] { return reached(&s.send_done_seq, seq - 3); }); spoil(); }
         control->gpu_seq_counter = seq;
         s.op = GpuDirectRingOp(op); s.flags = flags; s.elem_count = count; s.dtype_bytes = width; s.reserved0 = extra;
         const uint64_t quarter = count / 16 * 4;
@@ -231,6 +246,8 @@ struct Gpu {
             }
         }
         if (fault()) stop("fault", 3);
+        spent.push_back(p);
+        spoil();
     }
 };
 
