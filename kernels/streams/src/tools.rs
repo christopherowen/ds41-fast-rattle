@@ -1,7 +1,8 @@
 //! What the kernels of the streams share. They are macros, or functions without a branch that LLVM always inlines.
 
 use cuda_device::shared::cvta_generic_to_shared_u32;
-use cuda_device::{convert, grid, ptx_asm, warp};
+use cuda_device::{convert, ptx_asm, warp};
+use ds41_common::let_the_next_kernel_start;
 
 /// The four floats of a word.
 macro_rules! floats {
@@ -82,9 +83,9 @@ macro_rules! place {
 }
 pub(crate) use place;
 
-/// Whether this block comes last of the launch, by a counter that the last one sets back to zero. The last one sees what
-/// the others wrote before, because each releases it with its count, and the last acquires it. The C++ counts with a
-/// relaxed `atomicAdd` after the fence.
+/// Whether this block comes last of the launch, by a counter that the last one sets back to zero. The last one sees
+/// what the others wrote before, because each releases it with its count, and the last acquires it. The C++ counts with
+/// a relaxed `atomicAdd` after the fence.
 macro_rules! comes_last {
     ($arrived:ident, $thread:expr) => {{
         static mut LAST: SharedArray<u32, 1> = SharedArray::UNINIT;
@@ -115,9 +116,9 @@ macro_rules! four_lanes {
 }
 pub(crate) use four_lanes;
 
-/// `dev_mhc_sinkhorn_from_loader` (include/ds41_mhc_sinkhorn.cuh:4): turns the 24 numbers of row `$row` into four weights
-/// before the layer, four after it, and the 4 x 4 mixing matrix, which twenty rounds make doubly stochastic. Sixteen
-/// lanes in a row do it, of which this is `$lane`; `$first` is the first of them. `$number` is number `$at`.
+/// `dev_mhc_sinkhorn_from_loader` (include/ds41_mhc_sinkhorn.cuh:4): turns the 24 numbers of row `$row` into four
+/// weights before the layer, four after it, and the 4 x 4 mixing matrix, which twenty rounds make doubly stochastic.
+/// Sixteen lanes in a row do it, of which this is `$lane`; `$first` is the first of them. `$number` is number `$at`.
 macro_rules! balance {
     ($row:expr, $lane:expr, $first:expr, $by:expr, $factors:ident, $offsets:ident, $before:ident, $after:ident,
         $matrix:ident, |$at:ident| $number:expr) => {{
@@ -259,8 +260,8 @@ pub fn store_1(to: &mut u8, value: u8, policy: u64) {
     }
 }
 
-/// The e4m3 codes of four bf16 values over a ue8m0 scale, of which `by` has one over it as a pair: values past 448 become
-/// 448, and NaN too.
+/// The e4m3 codes of four bf16 values over a ue8m0 scale, of which `by` has one over it as a pair: values past 448
+/// become 448, and NaN too.
 #[inline(always)]
 pub fn four_codes(low: u32, high: u32, by: u32) -> u32 {
     let codes: u32;
@@ -325,6 +326,24 @@ pub fn scale_for(most: f32) -> u32 {
         )
     };
     scale & 255
+}
+
+/// The largest absolute value in a warp. NaN counts as zero.
+#[inline(always)]
+pub fn largest_of_warp(value: f32) -> f32 {
+    let bits = value.abs().to_bits();
+    f32::from_bits(warp::redux_sync_max_u32(u32::MAX, if bits > 0x7F80_0000 { 0 } else { bits }))
+}
+
+/// Loads a float that another block has just written, past the L1 cache.
+///
+/// # Safety
+/// The other block's store happened before.
+#[inline(always)]
+pub unsafe fn load_cg(from: *const f32) -> f32 {
+    let it: f32;
+    unsafe { ptx_asm!("ld.global.cg.f32 %0, [%1];", out("=f") it, in("l") from as u64, clobber("memory")) };
+    it
 }
 
 /// The largest of a value among eight neighbours of a warp, which are the lanes in `mask`.
@@ -396,19 +415,19 @@ pub unsafe fn copy_8(to: *mut u64, from: &u64) {
     }
 }
 
-/// Waits for the kernel before, if this one was allowed to start early.
+/// An element of a table of f32 or bf16, of which the other one is empty.
 #[inline(always)]
-pub fn wait_for_kernel() {
-    // SAFETY: it only waits.
-    unsafe { grid::dependency::wait() };
+pub fn either(wide: &[f32], narrow: &[u16], at: usize) -> f32 {
+    if wide.len() > 0 { wide[at] } else { convert::bf16_to_f32(narrow[at]) }
 }
 
-/// Lets the next kernel start, if it may start early, once all blocks have come this far. It waits for the end of this
-/// one before it reads what this one writes.
+/// Lets the next kernel start, if `early` is set, once all blocks have come this far. A launch sets it where the C++
+/// takes the kernel with `USE_PDL`.
 #[inline(always)]
-pub fn start_next_kernel() {
-    // SAFETY: the next kernel's own wait orders the two.
-    unsafe { grid::dependency::trigger_dependents() };
+pub fn start_next_kernel(early: u32) {
+    if early != 0 {
+        let_the_next_kernel_start();
+    }
 }
 
 /// The sine and the cosine, as `sincosf_exact_nostack` has them: the bits of CUDA's `sincosf` without its stack.
@@ -481,4 +500,10 @@ pub fn sin_cos(x: f32) -> (f32, f32) {
     let s = s.mul_add(r3, r);
     let (sine, cosine) = if q & 1 != 0 { (c, s) } else { (s, c) };
     (if q & 2 != 0 { -sine } else { sine }, if (q + 1) & 2 != 0 { -cosine } else { cosine })
+}
+
+/// Two values turned by an angle, of which the sine and the cosine are given, in bf16.
+#[inline(always)]
+pub fn turned_by((x, y): (f32, f32), (sine, cosine): (f32, f32)) -> u32 {
+    convert::cvt_bf16x2_f32(cosine.mul_add(x, -(sine * y)), cosine.mul_add(y, sine * x))
 }

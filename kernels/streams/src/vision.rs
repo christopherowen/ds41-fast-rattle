@@ -329,7 +329,8 @@ mod shapes {
         patches.len() == out.len(), branch.len() == out.len(), norm.len() == 1024,
     ))]
     pub fn add_and_norm(
-        mut patches: DisjointSlice<u16>, branch: &[f32], bias: &[u16], norm: &[u16], mut out: DisjointSlice<u16>, epsilon: f32,
+        mut patches: DisjointSlice<u16>, branch: &[f32], bias: &[u16], norm: &[u16],
+        mut out: DisjointSlice<u16>, epsilon: f32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_x() as usize;
@@ -448,10 +449,10 @@ mod attention {
         }
     }
 
-    /// `flash_attn_noncausal_d64_kernel` (:387) and `flash_attn_noncausal_d64_sharded_kernel` (:460): each patch attends
-    /// to all of them. A warp has one query, and a lane two of its values. The keys and values come 32 at a time through
-    /// shared memory. The kernels differ for a query whose sum isn't above zero, which only a NaN gives: the
-    /// first leaves its row as it was, and the second, with `clears`, writes zeros.
+    /// `flash_attn_noncausal_d64_kernel` (:387) and `flash_attn_noncausal_d64_sharded_kernel` (:460): each patch
+    /// attends to all of them. A warp has one query, and a lane two of its values. The keys and values come 32 at a
+    /// time through shared memory. The kernels differ for a query whose sum isn't above zero, which only a NaN gives:
+    /// the first leaves its row as it was, and the second, with `clears`, writes zeros.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (

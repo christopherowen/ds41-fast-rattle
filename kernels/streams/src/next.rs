@@ -20,8 +20,8 @@ const STREAM: usize = 640;
 /// Rows of a block.
 const TILE: usize = 16;
 
-/// Starts to load 64 columns of each stream's weights as three bf16 terms, or with `floats` loads them in f32 and splits
-/// them. The words are at `to`, ordered by stream, term and one of 24 numbers, and turned by the number.
+/// Starts to load 64 columns of each stream's weights as three bf16 terms, or with `floats` loads them in f32 and
+/// splits them. The words are at `to`, ordered by stream, term and one of 24 numbers, and turned by the number.
 ///
 /// # Safety
 /// `to` has room for 2304 words. Nobody touches them until the copies have arrived.
@@ -288,8 +288,8 @@ macro_rules! next {
         let (to_rows, to_by) = (&raw mut ROWS as *mut u128, &raw mut BY as *mut u128);
         let own = $thread / 8;
         let column = $thread % 8;
-        // A grid with fewer blocks than tiles goes over them in turns. If nobody needs the normalized rows, a block then
-        // keeps its mixed rows in one place.
+        // A grid with fewer blocks than tiles goes over them in turns. If nobody needs the normalized rows, a block
+        // then keeps its mixed rows in one place.
         let blocks = thread::gridDim_x() as usize;
         let reuse = $exact && $keep_norm == 0 && blocks * TILE <= rows;
         let mut tile = thread::blockIdx_x() as usize;
@@ -470,9 +470,9 @@ macro_rules! project_and_norm {
 }
 
 project_and_norm!(
-    /// `rt_mhc_project_and_pre_mix_fused_hilo_kernel<false>` (src/runtime/05_embed_mhc.cuh:650): from the four streams of
-    /// a row its 24 mixing numbers, by weights that `split_weights` split; and the layer's input, mixed by `premix` and
-    /// normalized, as e4m3 codes with a scale for each 32. `x` keeps the mixed rows, or the normalized ones if
+    /// `rt_mhc_project_and_pre_mix_fused_hilo_kernel<false>` (src/runtime/05_embed_mhc.cuh:650): from the four streams
+    /// of a row its 24 mixing numbers, by weights that `split_weights` split; and the layer's input, mixed by `premix`
+    /// and normalized, as e4m3 codes with a scale for each 32. `x` keeps the mixed rows, or the normalized ones if
     /// `keep_norm` isn't 0.
     project_and_norm_split, false
 );
@@ -533,7 +533,8 @@ macro_rules! update_and_norm {
                         if codes.len() > 0 {
                             keep_codes!(codes, scales, row, at, it, scale, policy);
                         }
-                        // The packed rows are the ones that the ranks exchange: codes, scales, and 48 bytes for the router.
+                        // The packed rows are the ones that the ranks exchange: codes, scales, and 48 bytes for the
+                        // router.
                         if $exact && packed.len() > 0 {
                             store_8(place!(packed, row * 666 + at), it, policy);
                             if at % 4 == 0 {
@@ -549,9 +550,10 @@ macro_rules! update_and_norm {
 }
 
 update_and_norm!(
-    /// `rt_mhc_post_update_next_fused_hilo_kernel<false, false>` (src/runtime/05_embed_mhc.cuh:336): the four new streams of
-    /// each row from the old ones and the layer's output in f32, and then what `project_and_norm_split` makes from them
-    /// for the next half of a layer. `after` may be empty, and so may `codes` with `scales`. `packed` stays unused.
+    /// `rt_mhc_post_update_next_fused_hilo_kernel<false, false>` (src/runtime/05_embed_mhc.cuh:336): the four new
+    /// streams of each row from the old ones and the layer's output in f32, and then what `project_and_norm_split`
+    /// makes from them for the next half of a layer. `after` may be empty, and so may `codes` with `scales`. `packed`
+    /// stays unused.
     update_wide_and_norm_split, false, false, false
 );
 update_and_norm!(
@@ -568,8 +570,8 @@ update_and_norm!(
 );
 update_and_norm!(
     /// `rt_mhc_post_update_next_fused_p13e_kernel<false, false>` (include/ds41_prefill_mhc_opt.cuh:105): as
-    /// `update_wide_and_norm_split`, with most squares added up in pairs of f32, and for a grid of any size. `packed` may
-    /// get the codes and scales too, in rows of 5328 bytes.
+    /// `update_wide_and_norm_split`, with most squares added up in pairs of f32, and for a grid of any size. `packed`
+    /// may get the codes and scales too, in rows of 5328 bytes.
     update_wide_and_norm_split_exact, true, false, false
 );
 update_and_norm!(
@@ -585,7 +587,8 @@ update_and_norm!(
     update_and_norm_exact, true, true, true
 );
 
-/// The word of the experts' output for word `$at` of a row, if it comes in bands of `$band` words with `$stride` rows each.
+/// The word of the experts' output for word `$at` of a row, if it comes in bands of `$band` words with `$stride` rows
+/// each.
 macro_rules! banded {
     ($at:expr, $row:expr, $band:ident, $stride:ident) => {{
         let (at, wide) = ($at, $band as usize);
@@ -656,10 +659,10 @@ macro_rules! update_twice_and_norm {
 }
 
 update_twice_and_norm!(
-    /// `rt_mhc_post_update_next_fused_p13e_skip_h4b_kernel<false>` (include/ds41_prefill_mhc_opt.cuh:494): the update of the
-    /// streams after both halves of a layer, attention and experts, in one go; and then what `project_and_norm_split`
-    /// makes from them for the next layer. The experts' output comes in bands of `band` words, with `stride` rows each. A
-    /// whole one is a band of 640.
+    /// `rt_mhc_post_update_next_fused_p13e_skip_h4b_kernel<false>` (include/ds41_prefill_mhc_opt.cuh:494): the update
+    /// of the streams after both halves of a layer, attention and experts, in one go; and then what
+    /// `project_and_norm_split` makes from them for the next layer. The experts' output comes in bands of `band` words,
+    /// with `stride` rows each. A whole one is a band of 640.
     update_twice_and_norm_split, false
 );
 update_twice_and_norm!(
@@ -671,8 +674,8 @@ update_twice_and_norm!(
 mod plain {
     use super::*;
 
-    /// `rt_mhc_post_update_skip_h4b_kernel` (include/ds41_prefill_mhc_opt.cuh:881): the update of the streams after both
-    /// halves of a layer, attention and experts, in one go. The bands are those of `update_twice_and_norm`.
+    /// `rt_mhc_post_update_skip_h4b_kernel` (include/ds41_prefill_mhc_opt.cuh:881): the update of the streams after
+    /// both halves of a layer, attention and experts, in one go. The bands are those of `update_twice_and_norm`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (

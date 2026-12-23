@@ -5,35 +5,39 @@
 //! different template arguments. A block has a tile of rows and one of columns. It asks for a step of 6, 8 or 16 groups
 //! of 32 inner elements while it multiplies the one before. In a wide kernel, the threads keep the next step of the
 //! weights in registers instead. Every kernel may start before the one that makes `x` has ended: it asks for the first
-//! weights, and then waits for that. In a launch that must not start early, the wait and its counterpart do nothing.
+//! weights, and then waits for that. With `early`, it also lets the next kernel start while it writes its results.
 //!
 //! The inner sizes `k`, `w_column`, `w_columns`, `x_stride` and `x_group` count groups of 32 elements. A launch may
 //! multiply several groups of columns at once, one for each `blockIdx.z`: `x_group` further on in a row of `x`,
 //! `w_group` rows on in `w`, and `y_group` elements on in a row of the result.
 
-use crate::span::Sink;
+use crate::ring::{Control, Send, Slab, State, op};
+use crate::span::{Sink, Word};
 use crate::tools::{
     copy_8, evict_first, largest, largest_of_eight, load_16, scale_for, scale_for_e2m1, sin_cos, start_next_kernel,
-    to_e2m1, value_of, wait_for_kernel, whole,
+    to_e2m1, turned_by, value_of, whole,
 };
+use crate::wire::{Waves, Wire, last_of, wait_for_shared_credit};
 use cuda_device::async_copy::{cp_async_cg_16, cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
-use cuda_device::wmma::{ldmatrix_x2, ldmatrix_x4, mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3};
-use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, device, kernel, launch_bounds, launch_contract, thread,
+use cuda_device::wmma::{
+    ldmatrix_x2, ldmatrix_x4, mma_m16n8k16_f32_bf16, mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3,
 };
-use ds41_common::inverse;
+use cuda_device::{
+    DisjointSlice, SharedArray, convert, cuda_module, device, fence, kernel, launch_bounds, launch_contract, thread,
+};
+use ds41_common::{inverse, wait_for_the_kernel_before};
 
-/// Where word `word` of a row lies in shared memory. The words of a row change places from row to row, so that the lanes
-/// of a warp read from different banks. With `halves`, those with even numbers come first in every 16.
+/// Where word `word` of a row lies in shared memory. The words of a row change places from row to row, so that the
+/// lanes of a warp read from different banks. With `halves`, those with even numbers come first in every 16.
 #[inline(always)]
-fn place(row: usize, word: usize, mask: usize, halves: bool) -> usize {
+pub fn place(row: usize, word: usize, mask: usize, halves: bool) -> usize {
     let word = if halves { word & !15 | (word & 1) << 3 | word >> 1 & 7 } else { word };
     word ^ row & mask
 }
 
 /// The bits of a row's number that change the places of its words, for rows of `width` words.
 #[inline(always)]
-fn mask_of(width: usize) -> usize {
+pub fn mask_of(width: usize) -> usize {
     if width % 8 == 0 { 7 } else { 3 }
 }
 
@@ -42,7 +46,7 @@ fn mask_of(width: usize) -> usize {
 /// # Safety
 /// Nobody touches the tile until the copies have arrived.
 #[inline(always)]
-unsafe fn ask(
+pub unsafe fn ask(
     to: *mut u128, from: &[u128], first: usize, stride: usize, rows: usize, words: usize, width: usize, thread: usize,
     threads: usize,
 ) {
@@ -63,7 +67,7 @@ unsafe fn ask(
 /// # Safety
 /// Nobody else touches the tiles until the next barrier.
 #[inline(always)]
-unsafe fn pad(
+pub unsafe fn pad(
     tiles: *mut u128, scales: *mut u8, rows: usize, tall: usize, step: usize, stages: usize, thread: usize,
     threads: usize,
 ) {
@@ -92,7 +96,7 @@ unsafe fn pad(
 /// # Safety
 /// Nobody else touches the tile until the next barrier.
 #[inline(always)]
-unsafe fn take_scales(
+pub unsafe fn take_scales(
     to: *mut u8, from: &[u8], first: usize, stride: usize, rows: usize, groups: usize, step: usize, thread: usize,
     threads: usize,
 ) {
@@ -109,7 +113,7 @@ unsafe fn take_scales(
 /// # Safety
 /// Nobody touches the tile until the copies have arrived.
 #[inline(always)]
-unsafe fn ask_scales(
+pub unsafe fn ask_scales(
     to: *mut u8, from: &[u64], first: usize, stride: usize, rows: usize, step: usize, thread: usize,
 ) {
     let eights = step / 8;
@@ -122,7 +126,7 @@ unsafe fn ask_scales(
 /// Loads a thread's words of the next step of the weights, for `rows` of their rows: `count` pairs of two neighbours.
 #[device]
 #[inline(always)]
-fn load_next(
+pub fn load_next(
     from: &[u128], first: usize, stride: usize, rows: usize, step: usize, count: usize, thread: usize, threads: usize,
 ) -> [[u32; 4]; 8] {
     let policy = evict_first();
@@ -145,7 +149,7 @@ fn load_next(
 /// Nobody else touches the tile until the next barrier.
 #[device]
 #[inline(always)]
-unsafe fn share_next(
+pub unsafe fn share_next(
     to: *mut u128, next: [[u32; 4]; 8], rows: usize, step: usize, count: usize, thread: usize, threads: usize,
 ) {
     #[unroll]
@@ -171,7 +175,7 @@ macro_rules! multiply {
         /// The tiles are in shared memory. All lanes of the warp call it together.
         #[device]
         #[inline(always)]
-        unsafe fn $plain(
+        pub unsafe fn $plain(
             mut sums: [f32; 4], x: *const u128, w: *const u128, x_scale: *const u8, w_scale: *const u8, warp_row: usize,
             column: usize, lane: usize, short: bool,
         ) -> [f32; 4] {
@@ -189,14 +193,14 @@ macro_rules! multiply {
             sums
         }
 
-        /// For a tile of 16 rows of `x` for each warp, and weights that the threads had in registers. The rows of `w` have
-        /// `w_width` words, of which it takes those from `w_first` on.
+        /// For a tile of 16 rows of `x` for each warp, and weights that the threads had in registers. The rows of `w`
+        /// have `w_width` words, of which it takes those from `w_first` on.
         ///
         /// # Safety
         /// As above.
         #[device]
         #[inline(always)]
-        unsafe fn $tall(
+        pub unsafe fn $tall(
             mut sums: [f32; 4], x: *const u128, w: *const u128, x_scale: *const u8, w_scale: *const u8, warp_row: usize,
             across: usize, lane: usize, w_width: usize, w_first: usize,
         ) -> [f32; 4] {
@@ -205,7 +209,8 @@ macro_rules! multiply {
             #[unroll]
             for i in 0..$step {
                 unsafe {
-                    let x = ldmatrix_x4(x.add(row * (2 * $step) + place(row, i * 2 + lane / 16, 7, false)) as *const u32);
+                    let at = row * (2 * $step) + place(row, i * 2 + lane / 16, 7, false);
+                    let x = ldmatrix_x4(x.add(at) as *const u32);
                     let at = place(column, i * 2 + lane / 8 % 2, 7, true) + w_first;
                     let w = ldmatrix_x2(w.add(column * w_width + at) as *const u32);
                     let (x_scale, w_scale) = (*x_scale.add(of_scale * $step + i), *w_scale.add(i));
@@ -222,7 +227,7 @@ macro_rules! multiply {
             /// As above.
             #[device]
             #[inline(always)]
-            unsafe fn $short(
+            pub unsafe fn $short(
                 mut sums: [f32; 4], x: *const u128, w: *const u128, x_scale: *const u8, w_scale: *const u8,
                 across: usize, lane: usize, halves: bool,
             ) -> [f32; 4] {
@@ -250,7 +255,7 @@ macro_rules! multiply {
 /// # Safety
 /// As for the functions that call it.
 #[inline(always)]
-unsafe fn products(
+pub unsafe fn products(
     sums: [f32; 4], x: *const u128, w: *const u128, x_scale: u8, w_scale: u8, row: usize, column: usize, lane: usize,
     short: bool, i: usize, width: usize,
 ) -> [f32; 4] {
@@ -271,7 +276,7 @@ unsafe fn products(
 /// # Safety
 /// As above.
 #[inline(always)]
-unsafe fn rest(
+pub unsafe fn rest(
     mut sums: [f32; 4], x: *const u128, w: *const u128, x_scale: *const u8, w_scale: *const u8, warp_row: usize,
     column: usize, lane: usize, short: bool, groups: usize, step: usize,
 ) -> [f32; 4] {
@@ -287,6 +292,38 @@ unsafe fn rest(
     }
     sums
 }
+
+/// Makes a function that adds the products of `$step` groups of 16 columns of bf16 to a warp's sums, for eight columns.
+macro_rules! multiply_floats {
+    ($name:ident, $step:literal) => {
+        /// `row` is the lane's row of `x`. A `short` tile has eight rows, whose lower half is zero.
+        ///
+        /// # Safety
+        /// The tiles are in shared memory. All lanes of the warp call it together.
+        #[device]
+        #[inline(always)]
+        pub unsafe fn $name(
+            mut sums: [f32; 4], x: *const u128, w: *const u128, warp_row: usize, lane: usize, short: bool,
+        ) -> [f32; 4] {
+            let (row, column) = (if short { lane % 8 } else { warp_row * 16 + lane % 16 }, lane % 8);
+            #[unroll]
+            for i in 0..$step {
+                unsafe {
+                    let at = row * (2 * $step) + place(row, i * 2 + lane / 16, 7, false);
+                    let mut x = ldmatrix_x4(x.add(at) as *const u32);
+                    if short {
+                        (x[1], x[3]) = (0, 0);
+                    }
+                    let at = column * (2 * $step) + place(column, i * 2 + lane / 8 % 2, 7, false);
+                    sums = mma_m16n8k16_f32_bf16(sums, x, ldmatrix_x2(w.add(at) as *const u32));
+                }
+            }
+            sums
+        }
+    };
+}
+multiply_floats!(floats_of_8, 8);
+multiply_floats!(floats_of_16, 16);
 
 multiply!(6, plain_6, tall_6);
 multiply!(8, plain_8, tall_8, short_8);
@@ -323,12 +360,78 @@ fn keep_floats(y: Sink<f32>, it: Tile) {
     }
 }
 
+/// The ring as a kernel's parameters have it.
+macro_rules! wire {
+    (
+        $control:ident, $state:ident, $waves:ident, $slab:ident, $op:ident, $flags:ident, $whole:ident, $by_rank:ident,
+        $rows_first:ident, $job:ident
+    ) => {
+        Wire {
+            control: &$control[0], state: &$state[0], waves: &$waves[0], slab: Slab($slab), op: $op, flags: $flags,
+            whole: $whole != 0, by_rank: $by_rank != 0, rows_first: $rows_first != 0, rows: $job.rows,
+            width: $job.width,
+        }
+    };
+}
+
+/// Writes the sums into the ring's send buffer, and counts the block. Says if this thread lets the next kernel start:
+/// all do in waves, and otherwise that which has signalled.
+///
+/// # Safety
+/// All threads of the block call it together, and `free` is in shared memory.
+#[inline(always)]
+unsafe fn send_floats(wire: Wire, it: Tile, free: *mut u32) -> bool {
+    let (row, column) = (it.first + it.row, it.group + it.column + it.across);
+    let bits = |k: usize| it.sums[k].to_bits();
+    if wire.whole {
+        if it.thread < 32 {
+            let next = wire.state.seq.get().wrapping_add(1);
+            let ok = wait_for_shared_credit(wire.control, wire.state, next);
+            if it.thread == 0 {
+                unsafe { *free = ok as u32 };
+            }
+        }
+        thread::sync_threads();
+        if unsafe { *free } != 0 {
+            let to = wire.next_buffer();
+            if it.row < it.rows {
+                to.store(row * it.stride + column, bits(0));
+                to.store(row * it.stride + column + 1, bits(1));
+            }
+            if it.row + 8 < it.rows {
+                to.store((row + 8) * it.stride + column, bits(2));
+                to.store((row + 8) * it.stride + column + 1, bits(3));
+            }
+        }
+        fence::threadfence();
+        thread::sync_threads();
+        return it.thread == 0 && wire.count();
+    }
+    if wire.state.failed.get() == 0 {
+        let to = wire.buffer();
+        if it.row < it.rows {
+            let at = wire.place(row, column);
+            to.put(at, bits(0));
+            to.put(at + 1, bits(1));
+        }
+        if it.row + 8 < it.rows {
+            let at = wire.place(row + 8, column);
+            to.put(at, bits(2));
+            to.put(at + 1, bits(3));
+        }
+        fence::threadfence_system();
+        thread::sync_threads();
+        if it.thread == 0 {
+            wire.count_wave(it.column);
+        }
+    }
+    true
+}
+
 /// Two bf16 values turned by the angle of their row's position.
 #[inline(always)]
 fn turned(pair: u32, position: i32, speed: f32) -> u32 {
-    let (sine, cosine) = sin_cos(position as f32 * speed);
-    let (x, y) = convert::cvt_f32x2_bf16x2(pair);
-    convert::cvt_bf16x2_f32(cosine.mul_add(x, -(sine * y)), cosine.mul_add(y, sine * x))
+    turned_by(convert::cvt_f32x2_bf16x2(pair), sin_cos(position as f32 * speed))
 }
 
 /// The lane's sums in bf16. The last 64 columns of each head of `head` columns are pairs, which turn with the position.
@@ -381,7 +484,8 @@ unsafe fn share(to: *mut u128, it: Tile, pairs: [u32; 2], tall: usize, wide: usi
     thread::sync_threads();
 }
 
-/// Rounds the block's values to e2m1, over a scale for 32 columns, and writes them in bf16. A warp takes a row at a time.
+/// Rounds the block's values to e2m1, over a scale for 32 columns, and writes them in bf16. A warp takes a row at a
+/// time.
 ///
 /// # Safety
 /// `share` has put the values there.
@@ -426,14 +530,152 @@ unsafe fn keep_coded(y: Sink<u32>, scales: Sink<u8>, it: Tile, values: *const u1
     }
 }
 
-/// Makes a kernel: `$threads` threads with `$tall` times `$across` warps, `$rows` rows, `$stages` steps of `$step` groups
-/// in shared memory, of which each has `$loads` words of the weights in a thread's registers if the kernel is `wide`.
-/// The scales come as elements of `$scale`, for which there are `$x_len` words of 16 bytes in `x` and `$w_len` in `w`.
+/// Where a block's part of the two matrices is, in groups of 32 columns, and how many groups and rows there are.
+pub struct From<'a, S> {
+    pub x: &'a [u128],
+    pub x_scale: &'a [S],
+    pub first: usize,
+    pub stride: usize,
+    pub rows: usize,
+    pub w: &'a [u128],
+    pub w_scale: &'a [S],
+    pub first_w: usize,
+    pub first_w_scale: usize,
+    pub columns: usize,
+    pub k: usize,
+}
+
+/// The block's shared memory: tiles for `$stages` steps of both matrices, and their scales.
+#[derive(Clone, Copy)]
+pub struct Room {
+    pub x: *mut u128,
+    pub w: *mut u128,
+    pub x_scale: *mut u8,
+    pub w_scale: *mut u8,
+}
+
+macro_rules! room {
+    ($across:tt, $step:tt in $stages:tt, $rows:tt, $load:tt) => {{
+        static mut X: SharedArray<u128, { $stages * $rows * 2 * $step }, 16> = SharedArray::UNINIT;
+        static mut W: SharedArray<u128, { tiles!($load, $stages) * $across * 16 * $step }, 16> = SharedArray::UNINIT;
+        static mut X_SCALE: SharedArray<u8, { $stages * $rows * $step }, 8> = SharedArray::UNINIT;
+        static mut W_SCALE: SharedArray<u8, { $stages * $step }, 8> = SharedArray::UNINIT;
+        Room {
+            x: &raw mut X as *mut u128, w: &raw mut W as *mut u128, x_scale: &raw mut X_SCALE as *mut u8,
+            w_scale: &raw mut W_SCALE as *mut u8,
+        }
+    }};
+}
+pub(crate) use room;
+
+/// Multiplies all groups, `$step` at a time, and waits for the kernel before when the first weights are on their way.
+/// Has the sums of the warp's tile, if it has one.
+macro_rules! all_steps {
+    (
+        $threads:tt, $tall:tt x $across:tt, $step:tt in $stages:tt, $rows:tt, $load:tt $loads:tt, $multiply:ident,
+        $from:ident, $room:ident, $thread:ident
+    ) => {{
+        let Room { x: to_x, w: to_w, x_scale: to_x_scale, w_scale: to_w_scale } = $room;
+        let From { x, x_scale, first, stride, rows, w, w_scale, first_w, first_w_scale, columns, k } = $from;
+        let (warp, lane) = ($thread / 32, $thread % 32);
+        let (warp_row, across) = (warp / $across, warp % $across);
+        unsafe { pad(to_x, to_x_scale, rows, $rows, $step, $stages, $thread, $threads) };
+        let mut next_w = [[0u32; 4]; 8];
+        let mut sums = [0.0f32; 4];
+
+        macro_rules! ask_w {
+            ($at:expr, $stage:expr) => {{
+                let (at, stage): (usize, usize) = ($at, $stage);
+                weights!($load, $loads, $step, $across, at, stage, k, $thread, $threads, w, first_w, columns, to_w,
+                    next_w, w_scale, first_w_scale, to_w_scale);
+            }};
+        }
+        macro_rules! ask_x {
+            ($at:expr, $stage:expr) => {{
+                let (at, stage): (usize, usize) = ($at, $stage);
+                unsafe {
+                    let to = to_x.add(stage * $rows * 2 * $step);
+                    let to_scale = to_x_scale.add(stage * $rows * $step);
+                    inputs!($load, $step, at, k, rows, $thread, $threads, x, first, stride, to, x_scale, to_scale);
+                }
+            }};
+        }
+
+        let steps = k.div_ceil($step);
+        if steps > 0 {
+            ask_w!(0, 0);
+            if $stages == 3 && steps > 1 {
+                ask_w!($step, 1);
+            }
+            unsafe { cp_async_commit_group() };
+        }
+        wait_for_the_kernel_before();
+        if steps > 0 {
+            ask_x!(0, 0);
+            unsafe { cp_async_commit_group() };
+            if $stages == 3 && steps > 1 {
+                ask_x!($step, 1);
+                unsafe { cp_async_commit_group() };
+            }
+        }
+        let mut step = 0usize;
+        while step < steps {
+            share_weights!($load, $loads, $step, $thread, $threads, $across, next_w, to_w);
+            let (now, next) = (step % $stages, step + $stages - 1);
+            if next < steps {
+                ask_w!(next * $step, next % $stages);
+                ask_x!(next * $step, next % $stages);
+                unsafe {
+                    cp_async_commit_group();
+                    if $stages == 3 { cp_async_wait_group(2) } else { cp_async_wait_group(1) };
+                }
+            } else {
+                unsafe { cp_async_wait_all() };
+            }
+            thread::sync_threads();
+            if $threads == $tall * $across * 32 || warp < $tall * $across {
+                sums = unsafe {
+                    let x = to_x.add(now * $rows * 2 * $step);
+                    let x_scale = to_x_scale.add(now * $rows * $step);
+                    let w_scale = to_w_scale.add(now * $step);
+                    let left = k - step * $step;
+                    multiplied!($load, $rows, $multiply, $step, $across, sums, x, to_w, now, x_scale, w_scale,
+                        warp_row, across, lane, left)
+                };
+            }
+            step += 1;
+            if step < steps {
+                thread::sync_threads();
+            }
+        }
+        sums
+    }};
+}
+pub(crate) use all_steps;
+
+/// Makes a kernel: `$threads` threads with `$tall` times `$across` warps, `$rows` rows, `$stages` steps of `$step`
+/// groups in shared memory, of which each has `$loads` words of the weights in a thread's registers if the kernel is
+/// `wide`. The scales come as elements of `$scale`, for which there are `$x_len` words of 16 bytes in `x` and `$w_len`
+/// in `w`.
+///
+/// With `$rows_first`, the blocks' first index is that of the rows. `$idle` is what a block does that has nothing to
+/// multiply, `$early` what one does after the last step, and `$end` what it does with the sums.
 macro_rules! linear {
     (
         $(#[doc = $doc:literal])* $name:ident, $threads:tt / $bounds:tt, $tall:tt x $across:tt, $step:tt in $stages:tt,
         $rows:tt, $load:tt $loads:tt $scale:tt $x_len:tt $w_len:tt, $multiply:ident,
         [$($out:tt)*], |$it:ident, $x_tiles:ident| $end:block
+    ) => {
+        linear!(
+            $(#[doc = $doc])* $name, $threads / $bounds, $tall x $across, $step in $stages, $rows,
+            $load $loads $scale $x_len $w_len, $multiply, [$($out)*], 0, |job| { start_next_kernel(job.early) },
+            { start_next_kernel(job.early) }, |$it, $x_tiles| $end
+        );
+    };
+    (
+        $(#[doc = $doc:literal])* $name:ident, $threads:tt / $bounds:tt, $tall:tt x $across:tt, $step:tt in $stages:tt,
+        $rows:tt, $load:tt $loads:tt $scale:tt $x_len:tt $w_len:tt, $multiply:ident, [$($out:tt)*],
+        $rows_first:expr, |$job:ident| $idle:block, $early:block, |$it:ident, $x_tiles:ident| $end:block
     ) => {
         #[cuda_module]
         mod $name {
@@ -448,110 +690,54 @@ macro_rules! linear {
             pub fn $name(
                 x: &[u128], x_scale: &[$scale], w: &[u128], w_scale: &[$scale], $($out)*, m: u32, n: u32,
                 k: u32, w_row: u32, w_column: u32, w_columns: u32, x_stride: u32, x_group: u32, y_stride: u32,
-                y_group: u32, w_group: u32,
+                y_group: u32, w_group: u32, early: u32,
             ) {
-                static mut X: SharedArray<u128, { $stages * $rows * 2 * $step }, 16> = SharedArray::UNINIT;
-                static mut W: SharedArray<u128, { tiles!($load, $stages) * $across * 16 * $step }, 16> =
-                    SharedArray::UNINIT;
-                static mut X_SCALE: SharedArray<u8, { $stages * $rows * $step }, 8> = SharedArray::UNINIT;
-                static mut W_SCALE: SharedArray<u8, { $stages * $step }, 8> = SharedArray::UNINIT;
                 let _ = launch;
-                let (to_x, to_w) = (&raw mut X as *mut u128, &raw mut W as *mut u128);
-                let (to_x_scale, to_w_scale) = (&raw mut X_SCALE as *mut u8, &raw mut W_SCALE as *mut u8);
                 let group = thread::blockIdx_z() as usize;
-                let first = thread::blockIdx_y() as usize * $rows;
-                let column = thread::blockIdx_x() as usize * ($across * 8);
+                let (x_block, y_block) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
+                let (down, over) = if $rows_first != 0 { (x_block, y_block) } else { (y_block, x_block) };
+                let (first, column) = (down * $rows, over * ($across * 8));
                 let rows = (m as usize).saturating_sub(first).min($rows);
-                if rows == 0 || column >= n as usize {
-                    wait_for_kernel();
-                    start_next_kernel();
+                let there = column < n as usize;
+                let $job = Job { rows: m as usize, column, there, width: y_stride as usize, early };
+                if rows == 0 || !there {
+                    wait_for_the_kernel_before();
+                    $idle;
                     return;
                 }
                 let thread = thread::threadIdx_x() as usize;
-                let (warp, lane) = (thread / 32, thread % 32);
-                let (warp_row, across) = (warp / $across, warp % $across);
-                let (k, x_stride, w_columns) = (k as usize, x_stride as usize, w_columns as usize);
-                let from_x = first * x_stride + group * x_group as usize;
+                let (warp_row, across, lane) = (thread / 32 / $across, thread / 32 % $across, thread % 32);
+                let (x_stride, w_columns) = (x_stride as usize, w_columns as usize);
                 let row_of_w = w_row as usize + group * w_group as usize + column;
-                let from_w = row_of_w * w_columns + w_column as usize;
-                let from_w_scale = row_of_w / 32 * w_columns + w_column as usize;
-                unsafe { pad(to_x, to_x_scale, rows, $rows, $step, $stages, thread, $threads) };
-                let mut next_w = [[0u32; 4]; 8];
-                let mut sums = [0.0f32; 4];
-
-                macro_rules! ask_w {
-                    ($at:expr, $stage:expr) => {{
-                        let (at, stage): (usize, usize) = ($at, $stage);
-                        weights!($load, $loads, $step, $across, at, stage, k, thread, $threads, w, from_w, w_columns, to_w,
-                            next_w, w_scale, from_w_scale, to_w_scale);
-                    }};
-                }
-                macro_rules! ask_x {
-                    ($at:expr, $stage:expr) => {{
-                        let (at, stage): (usize, usize) = ($at, $stage);
-                        unsafe {
-                            let to = to_x.add(stage * $rows * 2 * $step);
-                            let to_scale = to_x_scale.add(stage * $rows * $step);
-                            inputs!($load, $step, at, k, rows, thread, $threads, x, from_x, x_stride, to, x_scale, to_scale);
-                        }
-                    }};
-                }
-
-                let steps = k.div_ceil($step);
-                if steps > 0 {
-                    ask_w!(0, 0);
-                    if $stages == 3 && steps > 1 {
-                        ask_w!($step, 1);
-                    }
-                    unsafe { cp_async_commit_group() };
-                }
-                wait_for_kernel();
-                if steps > 0 {
-                    ask_x!(0, 0);
-                    unsafe { cp_async_commit_group() };
-                    if $stages == 3 && steps > 1 {
-                        ask_x!($step, 1);
-                        unsafe { cp_async_commit_group() };
-                    }
-                }
-                let mut step = 0usize;
-                while step < steps {
-                    share_weights!($load, $loads, $step, thread, $threads, $across, next_w, to_w);
-                    let (now, next) = (step % $stages, step + $stages - 1);
-                    if next < steps {
-                        ask_w!(next * $step, next % $stages);
-                        ask_x!(next * $step, next % $stages);
-                        unsafe {
-                            cp_async_commit_group();
-                            if $stages == 3 { cp_async_wait_group(2) } else { cp_async_wait_group(1) };
-                        }
-                    } else {
-                        unsafe { cp_async_wait_all() };
-                    }
-                    thread::sync_threads();
-                    sums = unsafe {
-                        let x = to_x.add(now * $rows * 2 * $step);
-                        let x_scale = to_x_scale.add(now * $rows * $step);
-                        let w_scale = to_w_scale.add(now * $step);
-                        let left = k - step * $step;
-                        multiplied!($load, $rows, $multiply, $step, $across, sums, x, to_w, now, x_scale, w_scale, warp_row,
-                            across, lane, left)
-                    };
-                    step += 1;
-                    if step < steps {
-                        thread::sync_threads();
-                    }
-                }
-                start_next_kernel();
+                let from = From {
+                    x, x_scale, first: first * x_stride + group * x_group as usize, stride: x_stride, rows, w, w_scale,
+                    first_w: row_of_w * w_columns + w_column as usize,
+                    first_w_scale: row_of_w / 32 * w_columns + w_column as usize, columns: w_columns, k: k as usize,
+                };
+                let room = room!($across, $step in $stages, $rows, $load);
+                let $x_tiles = room.x;
+                let sums = all_steps!(
+                    $threads, $tall x $across, $step in $stages, $rows, $load $loads, $multiply, from, room, thread
+                );
+                $early;
                 let $it = Tile {
                     sums, thread, first, rows, column, row: warp_row * 16 + lane / 4, across: across * 8 + lane % 4 * 2,
                     group: group * y_group as usize, stride: y_stride as usize,
                 };
-                let $x_tiles = to_x;
                 $end
             }
         }
     };
+}
+
+/// What the blocks of a launch have in common, and the block's first column, if it is `there`.
+#[derive(Clone, Copy)]
+struct Job {
+    rows: usize,
+    column: usize,
+    there: bool,
+    width: usize,
+    early: u32,
 }
 
 /// Tiles of the weights in shared memory.
@@ -559,6 +745,7 @@ macro_rules! tiles {
     (wide, $stages:tt) => { 1 };
     ($load:tt, $stages:tt) => { $stages };
 }
+pub(crate) use tiles;
 
 /// Asks for the weights of the step from group `$at` on.
 macro_rules! weights {
@@ -581,6 +768,15 @@ macro_rules! weights {
         }
     };
     (
+        floats, $loads:tt, $step:tt, $across:tt, $at:ident, $stage:ident, $k:ident, $thread:ident, $threads:tt,
+        $w:ident, $from:ident, $columns:ident, $to:ident, $next:ident, $scale:ident, $from_scale:ident, $to_scale:ident
+    ) => {
+        unsafe {
+            let to = $to.add($stage * $across * 16 * $step);
+            ask(to, $w, ($from + $at) * 2, $columns * 2, $across * 8, 2 * $step, 2 * $step, $thread, $threads);
+        }
+    };
+    (
         deep, $loads:tt, $step:tt, $across:tt, $at:ident, $stage:ident, $k:ident, $thread:ident, $threads:tt, $w:ident,
         $from:ident, $columns:ident, $to:ident, $next:ident, $scale:ident, $from_scale:ident, $to_scale:ident
     ) => {
@@ -599,6 +795,7 @@ macro_rules! weights {
         $next = load_next($w, first, $columns * 2, $across * 8, $step, $loads, $thread, $threads);
     };
 }
+pub(crate) use weights;
 
 /// Puts the weights that a thread has in registers into shared memory.
 macro_rules! share_weights {
@@ -608,6 +805,7 @@ macro_rules! share_weights {
     ($load:tt, $loads:tt, $step:tt, $thread:ident, $threads:tt, $across:tt, $next:ident, $to:ident) => {
     };
 }
+pub(crate) use share_weights;
 
 /// Asks for the rows of `x` of the step from group `$at` on.
 macro_rules! inputs {
@@ -625,6 +823,12 @@ macro_rules! inputs {
         }
     };
     (
+        floats, $step:tt, $at:ident, $k:ident, $rows:ident, $thread:ident, $threads:tt, $x:ident, $from:ident,
+        $stride:ident, $to:ident, $scale:ident, $to_scale:ident
+    ) => {
+        ask($to, $x, ($from + $at) * 2, $stride * 2, $rows, 2 * $step, 2 * $step, $thread, $threads);
+    };
+    (
         $load:tt, $step:tt, $at:ident, $k:ident, $rows:ident, $thread:ident, $threads:tt, $x:ident, $from:ident,
         $stride:ident, $to:ident, $scale:ident, $to_scale:ident
     ) => {
@@ -632,6 +836,7 @@ macro_rules! inputs {
         ask($to, $x, ($from + $at) * 2, $stride * 2, $rows, 2 * $step, 2 * $step, $thread, $threads);
     };
 }
+pub(crate) use inputs;
 
 /// The sums with the products of a step.
 macro_rules! multiplied {
@@ -646,6 +851,12 @@ macro_rules! multiplied {
             rest($sums, $x, w, $x_scale, $w_scale, $warp_row, column, $lane, $rows == 8, $left, $step)
         }
     }};
+    (
+        floats, $rows:tt, $multiply:ident, $step:tt, $across:tt, $sums:ident, $x:ident, $w:ident, $now:ident,
+        $x_scale:ident, $w_scale:ident, $warp_row:ident, $of:ident, $lane:ident, $left:ident
+    ) => {
+        $multiply($sums, $x, $w.add($now * $across * 16 * $step), $warp_row, $lane, $rows == 8)
+    };
     (
         deep, 8, $multiply:ident, $step:tt, $across:tt, $sums:ident, $x:ident, $w:ident, $now:ident,
         $x_scale:ident, $w_scale:ident, $warp_row:ident, $of:ident, $lane:ident, $left:ident
@@ -665,13 +876,15 @@ macro_rules! multiplied {
         $multiply($sums, $x, $w, $x_scale, $w_scale, $warp_row, $of, $lane, 2 * $step, 0)
     };
 }
+pub(crate) use multiplied;
 
 /// The kernels that write f32 sums, with 16 columns in a block.
 macro_rules! floats {
     ($name:ident, $threads:tt / $bounds:tt, $tall:tt, $step:tt, $rows:tt, $multiply:ident) => {
         linear!(
             /// Writes the sums in f32.
-            $name, $threads / $bounds, $tall x 2, $step in 2, $rows, plain 1 u8 2 64, $multiply, [mut y: DisjointSlice<f32>],
+            $name, $threads / $bounds, $tall x 2, $step in 2, $rows, plain 1 u8 2 64, $multiply,
+            [mut y: DisjointSlice<f32>],
             |it, _tiles| { keep_floats(Sink::of(&mut y), it) }
         );
     };
@@ -685,8 +898,40 @@ floats!(floats_16_by_16, 64 / 2, 1, 16, 16, plain_16);
 floats!(floats_32_by_16, 128 / 2, 2, 16, 32, plain_16);
 floats!(floats_64_by_8, 256 / 4, 4, 8, 64, plain_8);
 
-/// The kernels that turn the last 64 of each head's `head` columns by the row's position, and write bf16. `speeds` has 32
-/// angles for one position.
+/// The kernels that write f32 sums right into the ring's send buffer, if it is free: with `whole` all at once, and
+/// otherwise in four waves. The last block tells the CPU.
+macro_rules! sent {
+    ($name:ident, $threads:tt / $bounds:tt, $tall:tt, $step:tt, $rows:tt, $multiply:ident) => {
+        linear!(
+            /// Writes the sums in f32 for the ring.
+            $name, $threads / $bounds, $tall x 2, $step in 2, $rows, plain 1 u8 2 64, $multiply,
+            [control: &[Control], state: &[State], waves: &[Waves], slab: &[Word<u8>], op: u32, flags: u32, whole: u32,
+                by_rank: u32, rows_first: u32],
+            rows_first,
+            |job| {
+                wire!(control, state, waves, slab, op, flags, whole, by_rank, rows_first, job)
+                    .count_idle(job.column, job.there);
+                start_next_kernel(job.early);
+            },
+            {},
+            |it, _tiles| {
+                static mut FREE: SharedArray<u32, 1> = SharedArray::UNINIT;
+                let free = &raw mut FREE as *mut u32;
+                let wire = wire!(control, state, waves, slab, op, flags, whole, by_rank, rows_first, job);
+                if unsafe { send_floats(wire, it, free) } {
+                    start_next_kernel(job.early);
+                }
+            }
+        );
+    };
+}
+sent!(sent_8, 64 / 3, 1, 16, 8, plain_16);
+sent!(sent_16, 64 / 2, 1, 16, 16, plain_16);
+sent!(sent_32, 128 / 2, 2, 16, 32, plain_16);
+sent!(sent_64, 256 / 4, 4, 8, 64, plain_8);
+
+/// The kernels that turn the last 64 of each head's `head` columns by the row's position, and write bf16. `speeds` has
+/// 32 angles for one position.
 macro_rules! turned {
     (
         $name:ident, $threads:tt / $bounds:tt, $tall:tt x $across:tt, $step:tt in $stages:tt, $rows:tt,
@@ -694,7 +939,8 @@ macro_rules! turned {
     ) => {
         linear!(
             /// Writes the values in bf16, those at the end of each head turned.
-            $name, $threads / $bounds, $tall x $across, $step in $stages, $rows, $load $loads $scale $x_len $w_len, $multiply,
+            $name, $threads / $bounds, $tall x $across, $step in $stages, $rows,
+            $load $loads $scale $x_len $w_len, $multiply,
             [mut y: DisjointSlice<u32>, positions: &[i32], speeds: &[f32], head: u32],
             |it, _tiles| { keep_turned(Sink::of(&mut y), it, positions, speeds, head) }
         );
@@ -765,3 +1011,215 @@ coded!(coded_16_wide, 128 / 2, 1, 16 in 2, 16, wide 4 u64 16 512, tall_16);
 coded!(coded_32_wide, 256 / 4, 2, 8 in 2, 32, wide 1 u64 16 512, tall_8);
 coded!(coded_48_wide, 384 / 2, 3, 8 in 2, 48, wide 1 u64 16 512, tall_8);
 coded!(coded_64_wide, 512 / 2, 4, 8 in 2, 64, wide 1 u64 16 512, tall_8);
+
+/// Multiplies all groups for weights that come 16 groups at a time, and rows that come eight at a time, so that three
+/// blocks of up to 64 rows fit into the shared memory. The number of groups is a multiple of 16.
+macro_rules! by_halves {
+    ($threads:tt, $tall:tt, $rows:tt, $loads:tt, $from:ident, $thread:ident) => {{
+        static mut X: SharedArray<u128, { 2 * $rows * 16 }, 16> = SharedArray::UNINIT;
+        static mut W: SharedArray<u128, 256, 16> = SharedArray::UNINIT;
+        static mut X_SCALE: SharedArray<u8, { 2 * $rows * 8 }, 8> = SharedArray::UNINIT;
+        static mut W_SCALE: SharedArray<u8, 32, 8> = SharedArray::UNINIT;
+        let (to_x, to_w) = (&raw mut X as *mut u128, &raw mut W as *mut u128);
+        let (to_x_scale, to_w_scale) = (&raw mut X_SCALE as *mut u8, &raw mut W_SCALE as *mut u8);
+        let From { x, x_scale, first, stride, rows, w, w_scale, first_w, first_w_scale, columns, k } = $from;
+        let (warp, lane) = ($thread / 32, $thread % 32);
+        unsafe { pad(to_x, to_x_scale, rows, $rows, 8, 2, $thread, $threads) };
+        let mut next_w = [[0u32; 4]; 8];
+        let mut sums = [0.0f32; 4];
+
+        macro_rules! ask_w {
+            ($at:expr, $stage:expr) => {{
+                let (at, stage): (usize, usize) = ($at, $stage);
+                weights!(wide, $loads, 16, 1, at, stage, k, $thread, $threads, w, first_w, columns, to_w, next_w,
+                    w_scale, first_w_scale, to_w_scale);
+            }};
+        }
+        macro_rules! ask_x {
+            ($at:expr, $stage:expr) => {{
+                let (at, stage): (usize, usize) = ($at, $stage);
+                unsafe {
+                    let (to, to_scale) = (to_x.add(stage * $rows * 16), to_x_scale.add(stage * $rows * 8));
+                    inputs!(wide, 8, at, k, rows, $thread, $threads, x, first, stride, to, x_scale, to_scale);
+                }
+            }};
+        }
+
+        let steps = k / 8;
+        ask_w!(0, 0);
+        unsafe { cp_async_commit_group() };
+        wait_for_the_kernel_before();
+        ask_x!(0, 0);
+        unsafe { cp_async_commit_group() };
+        let mut step = 0usize;
+        while step < steps {
+            let (half, whole) = (step % 2, step / 2);
+            if half == 0 {
+                share_weights!(wide, $loads, 16, $thread, $threads, 1, next_w, to_w);
+                if step + 2 < steps {
+                    ask_w!((whole + 1) * 16, (whole + 1) % 2);
+                }
+            }
+            if step + 1 < steps {
+                ask_x!((step + 1) * 8, 1 - half);
+                unsafe {
+                    cp_async_commit_group();
+                    cp_async_wait_group(1);
+                }
+            } else {
+                unsafe { cp_async_wait_all() };
+            }
+            thread::sync_threads();
+            if warp < $tall {
+                sums = unsafe {
+                    let (x, x_scale) = (to_x.add(half * $rows * 16), to_x_scale.add(half * $rows * 8));
+                    let w_scale = to_w_scale.add(whole % 2 * 16 + half * 8);
+                    tall_8(sums, x, to_w, x_scale, w_scale, warp, 0, lane, 32, half * 16)
+                };
+            }
+            step += 1;
+            if step < steps {
+                thread::sync_threads();
+            }
+        }
+        sums
+    }};
+}
+
+/// The way through the groups.
+macro_rules! through {
+    ($threads:tt, $tall:tt, 16 in 2, $rows:tt, halves $loads:tt, $multiply:ident, $from:ident, $thread:ident) => {
+        by_halves!($threads, $tall, $rows, $loads, $from, $thread)
+    };
+    (
+        $threads:tt, $tall:tt, $step:tt in $stages:tt, $rows:tt, $load:tt $loads:tt, $multiply:ident, $from:ident,
+        $thread:ident
+    ) => {
+        {
+            let room = room!(1, $step in $stages, $rows, $load);
+            all_steps!($threads, $tall x 1, $step in $stages, $rows, $load $loads, $multiply, $from, room, $thread)
+        }
+    };
+}
+
+/// `rt_fused_qkv_shard_mxfp8_p12_kernel` (:736): multiplies rows by this rank's part of two matrices, that for the
+/// queries, from which the first blocks take eight columns each, and that for the keys and values. The results are
+/// bf16, first those for the queries of all rows. They go to `out`, or if there is a `state`, right into the ring's
+/// send buffer. In that case the last block tells the CPU. It counts `extra` blocks of another kernel too, and with
+/// them there are `count` numbers to send. `sent` then has the collective's number.
+macro_rules! project {
+    (
+        $name:ident, $threads:tt / $bounds:tt, $tall:tt, $step:tt in $stages:tt, $rows:tt,
+        $load:tt $loads:tt $scale:tt $x_len:tt $w_len:tt, $multiply:ident
+    ) => {
+        #[cuda_module]
+        mod $name {
+            use super::*;
+
+            /// `rt_fused_qkv_shard_mxfp8_p12_kernel` (:736).
+            #[kernel(launch_context = launch)]
+            #[launch_bounds($threads, $bounds)]
+            #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
+                x.len() == $x_len * x_scale.len(), queries.len() == $w_len * queries_scale.len(),
+                values.len() == $w_len * values_scale.len(),
+            ))]
+            pub fn $name(
+                x: &[u128], x_scale: &[$scale], queries: &[u128], queries_scale: &[$scale], values: &[u128],
+                values_scale: &[$scale], mut out: DisjointSlice<u32>, control: &[Control], state: &[State],
+                waves: &[Waves], slab: &[Word<u8>], flags: u32, extra: u32, count: u64, mut sent: DisjointSlice<u64>,
+                m: u32, for_queries: u32, for_values: u32, k: u32, queries_row: u32, values_row: u32, early: u32,
+            ) {
+                let _ = launch;
+                let (all_rows, k) = (m as usize, k as usize);
+                let (for_queries, for_values) = (for_queries as usize, for_values as usize);
+                let first = thread::blockIdx_y() as usize * $rows;
+                let column = thread::blockIdx_x() as usize * 8;
+                let rows = all_rows.saturating_sub(first).min($rows);
+                let thread = thread::threadIdx_x() as usize;
+                let sending = state.len() > 0;
+                let mut signal = || {
+                    let all = thread::gridDim_x() * thread::gridDim_y() + extra;
+                    let last = last_of(&waves[0].projected, all);
+                    if last {
+                        let own = (all_rows * (for_queries + for_values)) as u64;
+                        let count = if count > 0 { count } else { own };
+                        let order = Send { op: op::GATHER_BF16, flags, count, width: 2 };
+                        let seq = state[0].signal(&control[0], &order, false, -1);
+                        if sent.len() > 0 {
+                            Sink::of(&mut sent).put(0, seq);
+                        }
+                    }
+                    last
+                };
+                if rows == 0 || column >= for_queries + for_values {
+                    wait_for_the_kernel_before();
+                    if sending {
+                        thread::sync_threads();
+                        if thread == 0 {
+                            signal();
+                        }
+                    }
+                    start_next_kernel(early);
+                    return;
+                }
+                let second = column >= for_queries;
+                let (w, w_scale) = if second { (values, values_scale) } else { (queries, queries_scale) };
+                let first_row = if second { values_row } else { queries_row } as usize;
+                let (column, width) = if second { (column - for_queries, for_values) } else { (column, for_queries) };
+                let from = From {
+                    x, x_scale, first: first * k, stride: k, rows, w, w_scale, first_w: (first_row + column) * k,
+                    first_w_scale: (first_row + column) / 32 * k, columns: k, k,
+                };
+                let sums =
+                    through!($threads, $tall, $step in $stages, $rows, $load $loads, $multiply, from, thread);
+                let (warp, lane) = (thread / 32, thread % 32);
+                let put = |to: Sink<u32>, cached: bool| {
+                    let row = warp * 16 + lane / 4;
+                    let base = if second { all_rows * for_queries } else { 0 } + column + lane % 4 * 2;
+                    let mut one = |row: usize, a: f32, b: f32| {
+                        let (at, pair) = ((base + (first + row) * width) / 2, convert::cvt_bf16x2_f32(a, b));
+                        if cached { to.put(at, pair) } else { to.store(at, pair) }
+                    };
+                    if warp < $tall && row < rows {
+                        one(row, sums[0], sums[1]);
+                    }
+                    if warp < $tall && row + 8 < rows {
+                        one(row + 8, sums[2], sums[3]);
+                    }
+                };
+                if !sending {
+                    put(Sink::of(&mut out), true);
+                    start_next_kernel(early);
+                    return;
+                }
+                static mut FREE: SharedArray<u32, 1> = SharedArray::UNINIT;
+                let state = &state[0];
+                if thread < 32 {
+                    let ok = wait_for_shared_credit(&control[0], state, state.seq.get().wrapping_add(1));
+                    if thread == 0 {
+                        unsafe { FREE[0] = ok as u32 };
+                    }
+                }
+                thread::sync_threads();
+                if unsafe { FREE[0] } != 0 && warp < $tall {
+                    let slot = state.slot_of(state.seq.get().wrapping_add(1));
+                    put(Slab(slab).at(state.send[slot].get()).cast(), false);
+                }
+                fence::threadfence();
+                thread::sync_threads();
+                if thread == 0 && signal() {
+                    start_next_kernel(early);
+                }
+            }
+        }
+    };
+}
+project!(project_queries_8, 256 / 4, 1, 16 in 2, 8, plain 1 u8 2 64, plain_16);
+project!(project_queries_16, 256 / 4, 1, 16 in 2, 16, plain 1 u8 2 64, plain_16);
+project!(project_queries_32, 128 / 4, 2, 8 in 2, 32, plain 1 u8 2 64, plain_8);
+project!(project_queries_8_deep, 128 / 2, 1, 16 in 3, 8, deep 1 u64 16 512, short_16);
+project!(project_queries_8_wide, 128 / 4, 1, 16 in 2, 8, wide 2 u64 16 512, short_16);
+project!(project_queries_16_wide, 128 / 4, 1, 16 in 2, 16, wide 2 u64 16 512, tall_16);
+project!(project_queries_32_wide, 128 / 4, 2, 16 in 2, 32, wide 2 u64 16 512, tall_16);
+project!(project_queries_48_wide, 128 / 4, 3, 16 in 2, 48, halves 2 u64 16 512, tall_8);
+project!(project_queries_64_wide, 128 / 4, 4, 16 in 2, 64, halves 2 u64 16 512, tall_8);

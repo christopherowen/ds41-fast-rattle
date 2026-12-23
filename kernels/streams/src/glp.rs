@@ -11,7 +11,8 @@ use cuda_device::{
 /// Values of a row that a thread has.
 const EACH: usize = HIDDEN / 256;
 
-/// Adds up a block's sums in the order of `ds41_glp_block_reduce_f32`: each warp, and then the first warp the eight sums.
+/// Adds up a block's sums in the order of `ds41_glp_block_reduce_f32`: each warp, and then the first warp the eight
+/// sums.
 macro_rules! block_sum {
     ($sum:expr, $thread:ident) => {{
         static mut SUMS: SharedArray<f32, 8> = SharedArray::UNINIT;
@@ -77,8 +78,8 @@ mod kernels {
         }
     }
 
-    /// `ds41_glp_project_mhc4_mean_bf16_kernel` (kernels/ds41_glp.cu:465): the same for more than 256 rows. A thread loads
-    /// its values twice instead of keeping them.
+    /// `ds41_glp_project_mhc4_mean_bf16_kernel` (kernels/ds41_glp.cu:465): the same for more than 256 rows. A thread
+    /// loads its values twice instead of keeping them.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (direction.len() == 5120))]
@@ -175,8 +176,8 @@ mod kernels {
         }
     }
 
-    /// `ds41_glp_project_rows_f32_bf16canon_kernel` (kernels/ds41_glp.cu:290): the same for more than 256 rows. A thread
-    /// loads its values twice.
+    /// `ds41_glp_project_rows_f32_bf16canon_kernel` (kernels/ds41_glp.cu:290): the same for more than 256 rows. A
+    /// thread loads its values twice.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (direction.len() == 5120))]
@@ -203,11 +204,13 @@ mod kernels {
         }
     }
 
-    /// `rt_glp_rsqrt_part_kernel` (src/runtime/05b_glp_fused.cuh:187): a warp's part of the sum of squares of a row's four
-    /// streams. A square of a bf16 value is exact in f64.
+    /// `rt_glp_rsqrt_part_kernel` (src/runtime/05b_glp_fused.cuh:187): a warp's part of the sum of squares of a row's
+    /// four streams. A square of a bf16 value is exact in f64.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (32, 1, 1), requires = (streams.len() == 320 * parts.len()))]
+    #[launch_contract(domain = 2, coordinates = u32, block = (32, 1, 1), requires = (
+        streams.len() == 320 * parts.len(),
+    ))]
     pub fn squares(streams: &[u128], mut parts: DisjointSlice<f64>) {
         let _ = launch;
         let (part, row) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
@@ -395,7 +398,8 @@ mod kernels {
         #[unroll]
         for to in 0..4 {
             let at = row * 16 + to;
-            first[to] = (first_mix[at], first_mix[at + 4], first_mix[at + 8], first_mix[at + 12], first_post[row * 4 + to]);
+            let post = first_post[row * 4 + to];
+            first[to] = (first_mix[at], first_mix[at + 4], first_mix[at + 8], first_mix[at + 12], post);
             second[to] = (mix[at], mix[at + 4], mix[at + 8], mix[at + 12], post[row * 4 + to]);
         }
         let tiles = tiles as usize;

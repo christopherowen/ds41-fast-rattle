@@ -6,28 +6,26 @@
 //!
 //! The paths and lines are those of ds41-fast's include/ds41_decode_fused.cuh.
 
+use crate::shared::score_one_far_ahead;
 use crate::span::Sink;
-use crate::tools::{start_next_kernel, wait_for_kernel};
-use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32, SystemAtomicU32};
+use crate::tools::{either, load_cg, place, start_next_kernel};
+use crate::wire::last_of;
+use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32, DeviceAtomicU32, SystemAtomicU32};
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, device, kernel, launch_bounds, launch_contract, thread, warp,
+    DisjointSlice, SharedArray, convert, cuda_module, device, fence, kernel, launch_bounds, launch_contract, thread,
+    warp,
 };
+use ds41_common::{put, wait_for_the_kernel_before};
 
 /// The experts that a row chooses from, and how many it takes.
-pub const EXPERTS: usize = 384;
-pub const PICKS: usize = 6;
+const EXPERTS: usize = 384;
+const PICKS: usize = 6;
 
 /// The id for a pick that found no expert.
 const NONE: u32 = 1 << 29;
 
 /// The lanes with a pick.
 const PICKING: u32 = 0x3F;
-
-/// An element of a table of f32 or bf16, of which the other one is empty.
-#[inline(always)]
-pub fn either(wide: &[f32], narrow: &[u16], at: usize) -> f32 {
-    if wide.len() > 0 { wide[at] } else { convert::bf16_to_f32(narrow[at]) }
-}
 
 /// An integer in the order of the sums, or 0 for one that is no number or not above -1e30.
 #[inline(always)]
@@ -97,8 +95,8 @@ fn pick(sums: [f32; 12], lane: usize) -> u32 {
 }
 
 /// Gives the lanes of a row without six experts the lowest ids that it doesn't have. A row with too few experts, or
-/// with a sum of scores that is no number, goes to `bad` as its number plus one, if there is one. Returns the id, and if
-/// the row was such a one. `ds41::router_guard::repair_lanes` (include/ds41_router_guard.cuh:80).
+/// with a sum of scores that is no number, goes to `bad` as its number plus one, if there is one. Returns the id, and
+/// if the row was such a one. `ds41::router_guard::repair_lanes` (include/ds41_router_guard.cuh:80).
 #[device]
 #[inline(always)]
 fn repaired(id: u32, sum: f64, lane: usize, row: usize, bad: &[SystemAtomicU32]) -> (u32, bool) {
@@ -299,7 +297,7 @@ macro_rules! pick_and_list {
                 mut weights: DisjointSlice<f32>, mut active: DisjointSlice<u32>, mut starts: DisjointSlice<u32>,
                 mut rows: DisjointSlice<u32>, mut listed: DisjointSlice<f32>, mut places: DisjointSlice<u32>,
                 mut slots: DisjointSlice<u8>, mut actives: DisjointSlice<u32>, mut work: DisjointSlice<u32>, m: u32,
-                mut tap: DisjointSlice<u16>, bad: &[SystemAtomicU32],
+                mut tap: DisjointSlice<u16>, bad: &[SystemAtomicU32], early: u32,
             ) {
                 static mut MASKS: SharedArray<BlockAtomicU32, { $words * EXPERTS }> = SharedArray::UNINIT;
                 static mut FIRST: SharedArray<u32, EXPERTS> = SharedArray::UNINIT;
@@ -336,7 +334,7 @@ macro_rules! pick_and_list {
                     }
                 }
                 thread::sync_threads();
-                wait_for_kernel();
+                wait_for_the_kernel_before();
                 let (ids, weights, tap) = (Sink::of(&mut ids), Sink::of(&mut weights), Sink::of(&mut tap));
                 let mut row = thread / 32;
                 while row < m {
@@ -386,7 +384,7 @@ macro_rules! pick_and_list {
                     actives: Sink::of(&mut actives),
                 };
                 unsafe { list(shared, lists, m, $words, thread, $threads) };
-                start_next_kernel();
+                start_next_kernel(early);
             }
         }
     };
@@ -395,3 +393,87 @@ pick_and_list!(pick_and_list_16, 256, 16, 1);
 pick_and_list!(pick_and_list_64, 512, 64, 2);
 pick_and_list!(pick_and_list_128, 512, 128, 4);
 pick_and_list!(pick_and_list_192, 512, 192, 6);
+
+#[cuda_module]
+mod route_row {
+    use super::*;
+
+    /// `rt_router_rides_96cta_fused_kernel<1, true, *>` (:6130): the scores of one row, four experts in a block. The
+    /// last block then picks six and lists the pairs. Each has an expert of its own, so that the row's pairs in the
+    /// order of the ids are the lists already. `work[26]` counts the blocks.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(128, 8)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
+        8 * x.len() == k, scores.len() == 384, work.len() == 27,
+    ))]
+    pub fn route_row(
+        x: &[u128], w: &[u128], bias: &[f32], bias_bf16: &[u16], mut scores: DisjointSlice<f32>,
+        mut ids: DisjointSlice<u32>, mut weights: DisjointSlice<f32>, mut active: DisjointSlice<u32>,
+        mut starts: DisjointSlice<u32>, mut rows: DisjointSlice<u32>, mut listed: DisjointSlice<f32>,
+        mut places: DisjointSlice<u32>, mut slots: DisjointSlice<u8>, mut actives: DisjointSlice<u32>,
+        work: &[DeviceAtomicU32], k: u32, bad: &[SystemAtomicU32], early: u32,
+    ) {
+        static mut LAST: SharedArray<u32, 1> = SharedArray::UNINIT;
+        let _ = launch;
+        let (lane, warp) = (thread::threadIdx_x() as usize, thread::threadIdx_y() as usize);
+        let expert = thread::blockIdx_x() as usize * 4 + warp;
+        let eights = k as usize / 8;
+        let there = expert < EXPERTS;
+        score_one_far_ahead(x, w, expert * eights, there, &mut scores, EXPERTS, expert, lane, 1, eights);
+        fence::threadfence();
+        thread::sync_threads();
+        if warp == 0 && lane == 0 {
+            let last = last_of(&work[26], thread::gridDim_x());
+            if last {
+                work[0].store(0, Relaxed);
+                work[1].store(0, Relaxed);
+            }
+            unsafe { LAST[0] = last as u32 };
+        }
+        thread::sync_threads();
+        if unsafe { LAST[0] } == 0 {
+            return;
+        }
+        if warp == 0 {
+            let mut sums = [0.0f32; 12];
+            #[unroll]
+            for t in 0..12usize {
+                let at = t * 32 + lane;
+                sums[t] = unsafe { load_cg(place!(scores, at)) } + either(bias, bias_bf16, at);
+            }
+            let id = pick(sums, lane);
+            let found = lane < PICKS && id < EXPERTS as u32;
+            let score = if found { unsafe { load_cg(place!(scores, id as usize)) } } else { 0.0 };
+            let mut sum = 1e-20f64;
+            #[unroll]
+            for k in 0..PICKS {
+                sum += warp::shuffle_f32(score, k as u32) as f64;
+            }
+            if lane < PICKS {
+                let (id, none) = repaired(id, sum, lane, 0, bad);
+                let mut place = 0;
+                #[unroll]
+                for k in 0..PICKS {
+                    place += (warp::shuffle_sync(PICKING, id, k as u32) < id) as usize;
+                }
+                let weight = if none { 0.0 } else { (score as f64 / sum * 1.5) as f32 };
+                put!(ids, place, id);
+                put!(weights, place, weight);
+                put!(active, place, id);
+                put!(starts, place, place as u32);
+                put!(rows, place, 0);
+                put!(listed, place, weight);
+                put!(places, place, place as u32);
+                if slots.len() > 0 {
+                    put!(slots, place, place as u8);
+                }
+            }
+            if lane == 0 {
+                put!(starts, PICKS, PICKS as u32);
+                put!(actives, 0, PICKS as u32);
+            }
+        }
+        thread::sync_threads();
+        start_next_kernel(early);
+    }
+}

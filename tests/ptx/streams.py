@@ -1,6 +1,8 @@
 """The model's four streams, the embedding and the vision encoder, kernels/streams."""
 from inputs import *
-from ptx import At, Call, Slice, main, test
+from ptx import TESTS, At, Call, Slice, Struct, main, test
+from ring import CONTROL, OPS, SLAB, STATE, Ring
+TESTS.clear()  # those of ring.py are for its own kernels
 
 
 def blocks(n, of=256): return -(-n // of)
@@ -363,24 +365,24 @@ for early_ in (False, True):
     @test('update_row_and_norm_short' + (' early' if early_ else ''), cases=ROWS)
     def _(rng, m, spread=False, early=early_):
         names = 'x sub post mix pre norm after rms out codes scales'; it = row_inputs(rng, m, names, spread); names = names.split()
-        return it, Call(f'rt_mhc_post_update_rsqrt_premix_256t_p12_kernel<false, {low(early)}>', m + 1, 256, names + [m, HIDDEN, 1e-6]), Call('update_row_and_norm_short', m + 1, 256, [own(n, m) for n in names] + [1e-6])
+        return it, Call(f'rt_mhc_post_update_rsqrt_premix_256t_p12_kernel<false, {low(early)}>', m + 1, 256, names + [m, HIDDEN, 1e-6]), Call('update_row_and_norm_short', m + 1, 256, [own(n, m) for n in names] + [1e-6, int(early)])
 
     @test('update_part' + (' early' if early_ else ''), cases=ROWS)
     def _(rng, m, spread=False, early=early_):
         names = 'x sub post mix pre after out all some'; it = row_inputs(rng, m, names, spread); names = names.split()
-        return it, Call(f'rt_mhc_post_update_phase1_96t_p15i_kernel<false, {low(early)}>', (9, m + 1), 96, names + [m, HIDDEN]), Call('update_part', (9, m + 1), 96, [own(n, m) for n in names])
+        return it, Call(f'rt_mhc_post_update_phase1_96t_p15i_kernel<false, {low(early)}>', (9, m + 1), 96, names + [m, HIDDEN]), Call('update_part', (9, m + 1), 96, [own(n, m) for n in names] + [int(early)])
 
     @test('norm_part' + (' early' if early_ else ''), cases=[dict(m=2), dict(m=1)])
     def _(rng, m, early=early_):
         names = ['mixed', 'norm', 'all', 'some', 'rms', 'out', 'codes', 'scales']; it = row_inputs(rng, m, 'norm rms out codes scales') | dict(mixed=bf16(rng, (m, HIDDEN), -5, 2))
         it |= dict(all=rng.uniform(1, 9, (m, 8)), some=rng.uniform(1, 9, (m, 8)))
-        return it, Call(f'rt_mhc_post_update_phase2_48cta_pdl_p15i_kernel<{low(early)}>', (9, m + 1), 160, names + [m, HIDDEN, 1e-6]), Call('norm_part', (9, m + 1), 160, [own(n, m) for n in names] + [1e-6])
+        return it, Call(f'rt_mhc_post_update_phase2_48cta_pdl_p15i_kernel<{low(early)}>', (9, m + 1), 160, names + [m, HIDDEN, 1e-6]), Call('norm_part', (9, m + 1), 160, [own(n, m) for n in names] + [1e-6, int(early)])
 
 
 @test('update_row_and_norm', cases=ROWS)
 def _(rng, m, spread=False):
     names = 'x sub post mix pre norm after rms out codes scales'; it = row_inputs(rng, m, names, spread); names = names.split()
-    return it, Call('rt_mhc_post_update_rsqrt_premix_kernel<false>', m + 1, 256, names + [m, HIDDEN, 1e-6]), Call('update_row_and_norm', m + 1, 256, [own(n, m) for n in names] + [1e-6])
+    return it, Call('rt_mhc_post_update_rsqrt_premix_kernel<false>', m + 1, 256, names + [m, HIDDEN, 1e-6]), Call('update_row_and_norm', m + 1, 256, [own(n, m) for n in names] + [1e-6, 0])
 
 
 @test('mix_and_norm', cases=[dict(m=2, keep=1), dict(m=1, keep=0, spread=True)])
@@ -416,7 +418,7 @@ def dense(name, rows, across, step, stages, load='', head=512, early=(False, Tru
         grid = (n // (8 * across) + 1, blocks(m, rows) + (rows == 64 and not load), groups); way = ['floats', 'turned', 'coarse', 'coded'].index(end); out = [Slice('y')] + ([Slice('ys')] if end == 'coded' else [Slice('at'), Slice('speeds'), head] if way else [])
         cpp = f"rt_linear_mxfp8_tc_decode_p12_kernel<{low(way > 0)}, {tall}, {across}, {step}, {stages}, {way}, {head}, {low(early)}, {rows}, (ds41::decode_fused::DenseLoad){dict(deep=1, wide=2).get(load, 0)}, false>"
         return it, Call(cpp, grid, threads, ['x', 'xs', 'w', 'ws', 'y' if end != 'coded' else 0, m, n, k, 32, k, wide, groups * k, k, groups * n, n, n, some('at', 0 < way < 3), some('speeds', 0 < way < 3), some('y', way == 3), some('ys', way == 3), 0, 0, bytes(40)]), \
-            Call(name, grid, threads, [Slice(it) for it in ('x', 'xs', 'w', 'ws')] + out + [m, n, k // 32, 32, k // 32, wide // 32, groups * k // 32, k // 32, groups * n, n, n])
+            Call(name, grid, threads, [Slice(it) for it in ('x', 'xs', 'w', 'ws')] + out + [m, n, k // 32, 32, k // 32, wide // 32, groups * k // 32, k // 32, groups * n, n, n, int(early)])
 
 
 for rows_, tall_, early_ in ((8, 1, (False, True)), (16, 1, (False, True)), (32, 2, (False,)), (64, 4, (False,))):
@@ -428,6 +430,37 @@ for rows_ in (8, 16, 32, 48, 64): dense(f'turned_{rows_}_wide', rows_, 2 if rows
 for rows_, early_ in ((8, (False, True)), (16, (False, True)), (32, (False,))): dense(f'coarse_{rows_}', rows_, 4, 8, 2, head=128, early=early_, smaller=3)
 for rows_, early_ in ((8, (False, True)), (16, (False, True)), (32, (False, True)), (48, (False,))): dense(f'coded_{rows_}', rows_, 4, 16 if rows_ < 32 else 8, 2, early=early_, smaller=5)
 dense('coded_8_deep', 8, 4, 8, 3, 'deep')
+
+
+def wired(rng, bytes, op, waves=False, **how):
+    """A ring whose send buffers have at least `bytes`, and the counters of a step. With `waves`, a collective in waves has begun."""
+    r = Ring(rng, send=bytes, receive=64, aux=64, **how)
+    if waves: r.write(r.state, 192, r.seq); r.write(r.state, 200, r.slot(r.seq), op, dtype=np.uint32)
+    return r, Struct('QQQIII?3x', 'control', 'state', 'waves', waves, op, 5, not waves), [CONTROL, STATE, Slice('waves', 1), SLAB, op, 5, int(not waves), int(waves == 2)]
+
+
+# The ring has a free buffer, none, or has failed. In waves, each has its columns after those of another, or one rank's after those of another.
+WHOLE = [dict(), dict(m=1, last=2, rank=3), dict(fault=2), dict(failed=1), dict(credit=False, direct=0), dict(over=1)]
+WAVES = [dict(waves=1), dict(waves=2, over=1), dict(waves=1, failed=1)]
+for rows_, tall_, step_, early_ in ((8, 1, 16, (False, True)), (16, 1, 16, (False, True)), (32, 2, 16, (False,)), (64, 4, 8, (False,))):
+    @test(f'sent_{rows_}', seeds=1, flips=12, handover=LAST, cases=[dict(m=rows_ - 3, early=early_[k % len(early_)]) | how for k, how in enumerate(WHOLE)] + [dict(m=rows_ - 3 + (rows_ == 64) * 7, early=early_[k % len(early_)], down=rows_ == 64 and k % 2 == 0) | how for k, how in enumerate(WAVES)])
+    def _(rng, m, early, waves=0, down=False, over=0, rows=rows_, tall=tall_, step=step_, **how):
+        n = HIDDEN if waves else 64; k = 32 * (step + 3); wide = 2 * k; across, high = n // 16, blocks(m, rows) + over; r, cpp, port = wired(rng, 4 * m * n + 64, OPS['sum'], waves, **how)
+        b = r.buffers(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32)), w=fp8(rng, (n, wide)), ws=scales(rng, (n // 32, wide // 32)), waves=np.zeros(32, np.uint32))
+        return r.sides(b, Call(f'rt_linear_mxfp8_tc_decode_p12_kernel<false, {tall}, 2, {step}, 2, 0, 512, {low(early)}, {rows}, (ds41::decode_fused::DenseLoad)0, {low(down)}>', (high, across) if down else (across, high), tall * 64, ['x', 'xs', 'w', 'ws', None, m, n, k, 0, k, wide, k, 0, n, 0, 0, None, None, None, None, None, None, cpp]),
+                       Call(f'sent_{rows}', (high, across) if down else (across, high), tall * 64, [Slice(it) for it in ('x', 'xs', 'w', 'ws')] + port + [int(down), m, n, k // 32, 0, k // 32, wide // 32, k // 32, 0, n, 0, 0, int(early)]))
+
+
+# To memory, or right to the ring: alone, or with blocks of another kernel, of which it comes last or not.
+PROJECT = [dict(), dict(early=True), dict(sent=True, early=True), dict(sent=True, extra=3, counted=3, m=1), dict(sent=True, extra=3, counted=1, last=2, rank=3), dict(sent=True, fault=2), dict(sent=True, failed=1, over=1), dict(over=1, m=2)]
+for rows_, tall_, load_, wide_, step_, stages_ in ((8, 1, 8, '', 16, 2), (16, 1, 8, '', 16, 2), (32, 2, 4, '', 8, 2), (8, 1, 4, 'deep', 16, 3), (8, 1, 4, 'wide', 16, 2), (16, 1, 4, 'wide', 16, 2), (32, 2, 4, 'wide', 16, 2), (48, 3, 4, 'wide', 16, 2), (64, 4, 4, 'wide', 16, 2)):
+    @test(f'project_queries_{rows_}' + f'_{wide_}' * (wide_ != ''), seeds=1, flips=16, handover=LAST, cases=PROJECT)
+    def _(rng, m=None, early=False, sent=False, extra=0, counted=0, over=0, rows=rows_, tall=tall_, load=load_, wide=wide_, step=step_, stages=stages_, **how):
+        m = m or rows - 3; q, v = 40, 24; k = 32 * (step * (stages + 1) + (0 if wide else 3)); r, _, _ = wired(rng, 2 * m * (q + v) + 64, 0, **how); waves = np.zeros(32, np.uint32); waves[21] = counted
+        b = r.buffers(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32)), q=fp8(rng, (32 + 64, k)), qs=scales(rng, (3, k // 32)), v=fp8(rng, (64 + 32, k)), vs=scales(rng, (3, k // 32)), out=junk(rng, m * (q + v), np.uint16), sent=junk(rng, 1, np.uint64), waves=waves)
+        count = 9999 if extra else 0; on = lambda name: name if sent else None; grid = ((q + v) // 8 + 1, 1 + over); names = ('x', 'xs', 'q', 'qs', 'v', 'vs')
+        return r.sides(b, Call(f'rt_fused_qkv_shard_mxfp8_p12_kernel<{tall}, {load}, {step}, {stages}, {low(early)}, {rows}, (ds41::decode_fused::DenseLoad){dict(deep=1, wide=2).get(wide, 0)}>', grid, load * 32, [*names, 'out', m, q, v, k, 32, 64, Struct('QQQIIQQ', on('control'), on('state'), on('waves'), 5, extra, count, 'sent' if extra else None)]),
+                       Call(f'project_queries_{rows}' + f'_{wide}' * (wide != ''), grid, load * 32, [Slice(it) for it in (*names, 'out')] + [Slice('control', int(sent)), Slice('state', int(sent)), Slice('waves', int(sent)), SLAB, 5, extra, count, part('sent', extra > 0), m, q, v, k // 32, 32, 64, int(early)]))
 
 
 # ---------------------------------------------------------------- routes.rs
@@ -460,7 +493,87 @@ for most_, threads_, early_ in ((16, 256, (False, True)), (64, 512, (False, True
             return it, Call(f'rt_router_topk6_csr_pdl_p15i_kernel<{low(early)}, {threads}, {most}, true, (ds41::decode_fused::RouterSelect){int(sorts)}>', 1, threads,
                             ['scores', 'bias', int(kind != 'F32')] + lists_ + [if_('slots'), 'actives', if_('work'), m, if_('tap')], sets=FAULTS if more else {}), \
                 Call(f'pick_and_list_{most}', 1, threads, [Slice('scores')] + either('bias', kind) + [counted(n, m) for n in lists_] + [part('slots', more), counted('actives', m), counted('work', m) if more else part('work', False), m, part('tap', more),
-                     Slice('sink', int(more), 4 * ROUTER_ROW)])
+                     Slice('sink', int(more), 4 * ROUTER_ROW), int(early)])
+
+
+
+@test('route_row', cases=[dict(kind='F32'), dict(kind='BF16', early=True, more=False), dict(kind='F32', early=True, bad=True), dict(kind='BF16', bad=True, more=False)], handover=LAST)
+def _(rng, kind, early=False, more=True, bad=False):
+    k = 1536; it = picked(gate(rng, 1, kind), 'bias sink') | lists(rng, 1) | dict(x=bf16(rng, k, -6, 1), w=bf16(rng, (384, k), -6, 1), scores=junk(rng, 384, np.float32)); it['work'] = junk(rng, 27, np.uint32); it['work'][26] = 0
+    if bad: it['w'][3:, 9] = 0x7FC0; it['w'][0, :] = it['w'][1, :]
+    names = ['ids', 'weights', 'active', 'starts', 'rows', 'listed', 'places']
+    return it, Call(f'rt_router_rides_96cta_fused_kernel<1, true, {low(early)}>', 96, (32, 4), ['x', 'w', 'bias', int(kind != 'F32'), 'scores'] + names + [some('slots', more), 'actives', 'work', 1, k], sets=FAULTS if more else {}), \
+        Call('route_row', 96, (32, 4), [Slice('x'), Slice('w')] + either('bias', kind) + [Slice('scores')] + [Slice(n) for n in names] + [part('slots', more), Slice('actives'), Slice('work'), k, Slice('sink', int(more), 4 * ROUTER_ROW), int(early)])
+
+
+# ---------------------------------------------------------------- normed.rs
+def projections(rng, m, width):
+    """Rows of bf16, of which one is zero, one has a number that is none, and one an infinite one."""
+    x = bf16(rng, (m, width))
+    if m > 1: x[1] = 0
+    if m > 3: x[2, 9] = 0x7FC1; x[3, width - 5] = 0xFF80
+    return x
+
+
+def by_rank(m, q, v):
+    """What each rank sends: its quarter of the numbers for the queries, and then that of the keys and values."""
+    return [np.concatenate([q[:, k * 320:][:, :320].ravel(), v[:, k * 128:][:, :128].ravel()]) for k in range(4)]
+
+
+PROJECTED = [dict(m=5, way='gathered'), dict(m=4, way='own', kind='F32'), dict(m=6, way='ring', rank=0), dict(m=1, way='ring', rank=2, last=3, early=True), dict(m=4, way='ring', rank=3, last=2), dict(m=2, way='ring', failed=1), dict(m=4, way='gathered', early=True, kind='F32')]
+for name_, registers_ in ('norm_projections', True), ('norm_projections_shared', False):
+    @test(name_, cases=PROJECTED)
+    def _(rng, m, way, kind='BF16', early=False, name=name_, registers=registers_, **how):
+        q, v = projections(rng, m, 1280), projections(rng, m, 512); parts = by_rank(m, q, v); bytes = 896 * m; r = Ring(rng, send=bytes + 128, receive=bytes + 128, **how)
+        if way == 'ring':
+            slot = r.slot(r.seq)
+            for k in range(4): at = r.place(slot, 'send') if k == r.rank else r.place(slot, 'receive', (k ^ r.rank) - 1); r.slab[at:at + bytes] = parts[k].view(np.uint8)
+        own = way == 'own'; norm = lambda n: bf16(rng, n) if kind == 'BF16' or n == 1280 else floats(rng, n)
+        b = r.buffers(gathered=np.concatenate(parts), queries=q if own else junk(rng, (m, 1280), np.uint16), values=v if own else junk(rng, (m, 512), np.uint16), qn=norm(1280), vn=norm(512), positions=turns(rng, m)['at'], speeds=turns(rng, 1)['speeds'], codes=junk(rng, (m, 1280), np.uint8), shifts=junk(rng, (m, 40), np.uint8))
+        given = 'gathered' if way == 'gathered' else None; ring = way == 'ring'
+        return r.sides(b, Call(f'rt_fused_qkv_post_norms_pdl_p15i_kernel<{low(early)}, {low(registers)}>', (2, m + 1), 256, [given, 'queries', 'values', 'qn', 1, 'vn', int(kind != 'F32'), 'positions', 'speeds', 'codes', 'shifts', m, 1e-6, 'control' if ring else None, 'state' if ring else None]),
+                       Call(name, (2, m + 1), 256, [part('gathered', way == 'gathered'), Slice('state', int(ring)), SLAB, Slice('queries'), Slice('values'), Slice('qn')] + either('vn', kind) + [Slice('positions'), Slice('speeds'), Slice('codes'), Slice('shifts'), m, 1e-6, int(early)]))
+
+
+# ---------------------------------------------------------------- shared.rs
+def shared_inputs(rng, m, inner, k, none=False):
+    """Rows in e4m3 and bf16, the weights of the shared expert's two layers and of the router, and what they give."""
+    it = dict(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32), 118, 124))
+    for name in ('gate', 'up'): it |= {name: fp8(rng, (inner, k)), name + 's': scales(rng, (inner // 32, k // 32), 118, 126)}
+    if none: it['x'][-1, 40] = 0x7F  # no number
+    it |= dict(sums=junk(rng, (2, m, inner), np.float32), arrived=np.zeros(inner // 32, np.uint32), codes=junk(rng, (m, inner), np.uint8), shifts=junk(rng, (m, inner // 32), np.uint8))
+    floats_, router = bf16(rng, (m, k), -6, 0), bf16(rng, (384, k), -6, 1); router[5], router[6] = floats_[0], floats_[0] ^ 0x8000  # large sums
+    return it | dict(floats=floats_, router=router, scores=junk(rng, (m, 384), np.float32))
+
+
+SHARED = ['x', 'xs', 'gate', 'gates', 'up', 'ups', 'sums', 'arrived', 'codes', 'shifts']
+for rows_, step_, stages_, early_ in ((8, 16, 2, (False, True)), (16, 16, 2, (False, True)), (32, 8, 2, (False,)), (48, 8, 2, (False,))):
+    @test(f'shared_{rows_}', seeds=1, flips=16, handover=LAST, cases=[dict(m=rows_ - 3 * k, early=early_[k % len(early_)], none=k > 0) for k in range(2)])
+    def _(rng, m, early, none, rows=rows_, step=step_, stages=stages_):
+        inner, k = 64, 1536; it = picked(shared_inputs(rng, m, inner, k, none), ' '.join(SHARED))
+        return it, Call(f'rt_shared_w1w3_swiglu_quant_144cta_p12_kernel<4, {step}, {stages}, {low(early)}, {rows}>', inner // 4 + 1, 128, SHARED + [m, inner, k]), Call(f'shared_{rows}', inner // 4 + 1, 128, [Slice(n) for n in SHARED] + [m, inner, k // 32, int(early)])
+for rows_, step_, stages_, early_ in ((8, 16, 2, (False, True)), (16, 8, 3, (False, True)), (32, 8, 2, (False,)), (48, 8, 2, (False,))):
+    @test(f'shared_and_router_{rows_}', seeds=1, flips=16, handover=LAST, cases=[dict(m=rows_ - 3 * k, early=early_[k % len(early_)], none=k > 0) for k in range(2)])
+    def _(rng, m, early, none, rows=rows_, step=step_, stages=stages_):
+        inner, k = 32, 1536; it = shared_inputs(rng, m, inner, k, none); grid = 48 + inner // 4 + 1
+        return it, Call(f'rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel<{rows}, {step}, {stages}, {low(early)}, false>', grid, 128, SHARED + [inner, 'floats', 'router', 0, 0, 'scores'] + [0] * 10 + [m, k]), \
+            Call(f'shared_and_router_{rows}', grid, 128, [Slice(n) for n in SHARED] + [inner, Slice('floats'), Slice('router'), Slice('scores'), m, k // 32, int(early)])
+for name_, most_, exact_ in (('1', 1, True), ('6', 6, True), ('to_6', 6, False)):
+    @test(f'shared_then_router_{name_}', seeds=1, flips=16, handover=LAST, cases=[dict(m=most_ - 2 * k * (not exact_), early=k > 0) for k in range(2)])
+    def _(rng, m, early, name=name_, most=most_, exact=exact_):
+        inner, k = 32, 1536; it = shared_inputs(rng, m, inner, k); grid = 96 + inner // 4 + 1
+        return it, Call(f'rt_rides_shared_w1w3_plus_router_kernel<{most}, {low(exact)}, 8, {low(early)}>', grid, 128, SHARED + [inner, 'floats', 'router', 'scores', m, k]), \
+            Call(f'shared_then_router_{name}', grid, 128, [Slice(n) for n in SHARED] + [inner, Slice('floats'), Slice('router'), Slice('scores'), m, k // 32, int(early)])
+for most_, exact_ in ((6, True), (8, False), (16, False)):
+    @test(f'router_{most_}', seeds=1, cases=[dict(m=most_ - 2 * k * (not exact_), early=k > 0) for k in range(2)])
+    def _(rng, m, early, most=most_, exact=exact_):
+        n, k = 10, 640; it = dict(x=bf16(rng, (m, k), -6, 1), w=bf16(rng, (4 + n, k), -6, 1), scores=junk(rng, (m, n), np.float32))
+        return it, Call(f'rt_router_gemv_p12_kernel<{most}, {low(exact)}, 4, {low(early)}>', 3, (32, 4), ['x', 'w', 'scores', m, n, k, 4]), Call(f'router_{most}', 3, (32, 4), [Slice(n) for n in it] + [m, n, k, 4, int(early)])
+
+    @test(f'project_floats_{most_}', seeds=1, cases=[dict(m=most_ - 2 * k * (not exact_), early=k > 0) for k in range(2)])
+    def _(rng, m, early, most=most_, exact=exact_):
+        n, k = 5, 3072; it = dict(x=bf16(rng, (m, k), -6, 1), w=bf16(rng, (n, k), -6, 1), y=junk(rng, (m, n), np.float32))
+        return it, Call(f'rt_idx_weights_proj_cpasync_p12_kernel<{most}, {low(exact)}, {low(early)}>', n + 1, 128, ['x', 'w', 'y', m, n, k, 0.37]), Call(f'project_floats_{most}', n + 1, 128, [Slice(n) for n in it] + [m, n, k, 0.37, int(early)])
 
 
 if __name__ == '__main__': main('streams')

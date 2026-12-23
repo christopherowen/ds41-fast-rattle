@@ -5,6 +5,7 @@
 mod dense;
 mod glp;
 mod next;
+mod normed;
 mod project;
 // The ring's own view of its control block and state.
 #[allow(dead_code)]
@@ -12,6 +13,7 @@ mod project;
 mod ring;
 mod routes;
 mod rows;
+mod shared;
 mod single;
 #[allow(dead_code, unused_macros, unused_imports)]
 #[path = "../../ring/src/span.rs"]
@@ -19,5 +21,6 @@ mod span;
 mod tall;
 mod tools;
 mod vision;
+mod wire;
 
 fn main() {}

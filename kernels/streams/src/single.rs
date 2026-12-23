@@ -7,12 +7,12 @@
 use crate::next::{element, keep_codes, mix, most_of, normed, old_streams, output, update, weights_of};
 use crate::tools::{
     evict_first, four_codes, inverse_pair, largest, load_16, load_floats_cg, mixed, place, scale_for, start_next_kernel,
-    store_1, store_8, store_16, two, wait_for_kernel, whole, words,
+    store_1, store_8, store_16, two, whole, words,
 };
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, device, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::put;
+use ds41_common::{put, wait_for_the_kernel_before};
 
 /// Words of 16 bytes in a stream of a row.
 const STREAM: usize = 640;
@@ -51,7 +51,8 @@ fn step(
 fn normed_four(x: u64, norm: u64, by: f32) -> ([u32; 2], f32) {
     let ((a, b), (c, d)) = (two!(x, 0), two!(x, 32));
     let ((e, f), (g, h)) = (two!(norm, 0), two!(norm, 32));
-    let values = [convert::cvt_bf16x2_f32(e * (a * by), f * (b * by)), convert::cvt_bf16x2_f32(g * (c * by), h * (d * by))];
+    let low = convert::cvt_bf16x2_f32(e * (a * by), f * (b * by));
+    let values = [low, convert::cvt_bf16x2_f32(g * (c * by), h * (d * by))];
     let ((a, b), (c, d)) = (two!(values[0], 0), two!(values[1], 0));
     (values, a.abs().max(b.abs()).max(c.abs().max(d.abs())))
 }
@@ -113,8 +114,8 @@ macro_rules! put_streams {
     };
 }
 
-/// Normalizes and quantizes the four values of a thread at `$at` in units of four, and stores them, their codes, and the
-/// scale of the eight threads' 32 values.
+/// Normalizes and quantizes the four values of a thread at `$at` in units of four, and stores them, their codes, and
+/// the scale of the eight threads' 32 values.
 macro_rules! keep_four {
     ($x:expr, $norm:expr, $by:expr, $row:ident, $at:ident, $to:ident, $codes:ident, $shifts:ident) => {
         let (values, most) = normed_four($x, $norm, $by);
@@ -146,7 +147,7 @@ macro_rules! row_and_norm {
             pub fn $name(
                 before: &[u128], sub: &[u128], post: &[f32], matrix: &[f32], premix: &[f32], norm: &[u64],
                 mut after: DisjointSlice<u128>, mut scales: DisjointSlice<f32>, mut x: DisjointSlice<u64>,
-                mut codes: DisjointSlice<u32>, mut shifts: DisjointSlice<u8>, epsilon: f32,
+                mut codes: DisjointSlice<u32>, mut shifts: DisjointSlice<u8>, epsilon: f32, early: u32,
             ) {
                 static mut X: SharedArray<u128, STREAM, 16> = SharedArray::UNINIT;
                 static mut BY: SharedArray<f32, 24> = SharedArray::UNINIT;
@@ -155,8 +156,8 @@ macro_rules! row_and_norm {
                 let _ = launch;
                 let row = thread::blockIdx_x() as usize;
                 if row >= scales.len() {
-                    wait_for_kernel();
-                    start_next_kernel();
+                    wait_for_the_kernel_before();
+                    start_next_kernel(early);
                     return;
                 }
                 let thread = thread::threadIdx_x() as usize;
@@ -168,7 +169,7 @@ macro_rules! row_and_norm {
                     unsafe { BY[thread] = premix[row * 4 + thread - 20] };
                 }
                 thread::sync_threads();
-                wait_for_kernel();
+                wait_for_the_kernel_before();
                 let from = &raw const BY as *const f32;
                 let by = unsafe { weights_of(from, from.add(16), 0) };
                 let premix = unsafe { [BY[20], BY[21], BY[22], BY[23]] };
@@ -213,15 +214,15 @@ macro_rules! row_and_norm {
                     keep_four!(mine, norm[at], by, row, at, x, codes, shifts);
                     at += 256;
                 }
-                start_next_kernel();
+                start_next_kernel(early);
             }
         }
     };
 }
 
 row_and_norm!(
-    /// `rt_mhc_post_update_rsqrt_premix_kernel<false>` (src/runtime/05_embed_mhc.cuh:2017): the four new streams of a row
-    /// from the old ones and the layer's output in f32, one over their root mean square, and the next input: mixed,
+    /// `rt_mhc_post_update_rsqrt_premix_kernel<false>` (src/runtime/05_embed_mhc.cuh:2017): the four new streams of a
+    /// row from the old ones and the layer's output in f32, one over their root mean square, and the next input: mixed,
     /// normalized, and as e4m3 codes with a scale for each 32.
     update_row_and_norm, true
 );
@@ -248,31 +249,30 @@ mod update_part {
     pub fn update_part(
         before: &[u128], sub: &[u128], post: &[f32], matrix: &[f32], premix: &[f32],
         mut after: DisjointSlice<u128>, mut x: DisjointSlice<u128>, mut all_squares: DisjointSlice<f64>,
-        mut x_squares: DisjointSlice<f64>,
+        mut x_squares: DisjointSlice<f64>, early: u32,
     ) {
         static mut SQUARES: SharedArray<f64, 6> = SharedArray::UNINIT;
         let _ = launch;
         let (part, row) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
         if row * 4 >= post.len() || part >= 8 {
-            wait_for_kernel();
-            start_next_kernel();
+            wait_for_the_kernel_before();
+            start_next_kernel(early);
             return;
         }
         let thread = thread::threadIdx_x() as usize;
         let (third, lane) = (thread / 32, thread % 32);
         let at = third * 256 + part * 32 + lane;
         let from = row * (4 * STREAM) + at;
+        let old = if at < STREAM { four_streams!(before, from) } else { [[0u32; 4]; 4] };
+        wait_for_the_kernel_before();
         let mut by = [[0.0f32; 5]; 4];
         #[unroll]
         for to in 0..4usize {
             let first = row * 16 + to;
-            by[to] = [matrix[first], matrix[first + 4], matrix[first + 8], matrix[first + 12],
-                post[row * 4 + to]];
+            by[to] = [matrix[first], matrix[first + 4], matrix[first + 8], matrix[first + 12], post[row * 4 + to]];
         }
         let first = row * 4;
         let premix = [premix[first], premix[first + 1], premix[first + 2], premix[first + 3]];
-        let old = if at < STREAM { four_streams!(before, from) } else { [[0u32; 4]; 4] };
-        wait_for_kernel();
         let (mut all, mut mixed) = (0.0f64, 0.0f64);
         if at < STREAM {
             let (new, values, a, b) = step(false, by, premix, old, narrowed(sub, row * STREAM + at));
@@ -292,7 +292,7 @@ mod update_part {
             put!(all_squares, row * 8 + part, (SQUARES[0] + SQUARES[1]) + SQUARES[2]);
             put!(x_squares, row * 8 + part, (SQUARES[3] + SQUARES[4]) + SQUARES[5]);
         }
-        start_next_kernel();
+        start_next_kernel(early);
     }
 }
 
@@ -312,19 +312,20 @@ mod norm_part {
     pub fn norm_part(
         mixed: &[u64], norm: &[u64], all_squares: &[f64], x_squares: &[f64], mut scales: DisjointSlice<f32>,
         mut x: DisjointSlice<u64>, mut codes: DisjointSlice<u32>, mut shifts: DisjointSlice<u8>, epsilon: f32,
+        early: u32,
     ) {
         static mut INVERSE: SharedArray<f32, 1> = SharedArray::UNINIT;
         let _ = launch;
         let (part, row) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
         if row >= scales.len() || part >= 8 {
-            wait_for_kernel();
-            start_next_kernel();
+            wait_for_the_kernel_before();
+            start_next_kernel(early);
             return;
         }
         let thread = thread::threadIdx_x() as usize;
         let at = part * 160 + thread;
         let norm = norm[at];
-        wait_for_kernel();
+        wait_for_the_kernel_before();
         if thread == 0 {
             unsafe { INVERSE[0] = inverse!(eight!(x_squares, row * 8), 5120.0, epsilon) };
             if part == 0 {
@@ -333,7 +334,7 @@ mod norm_part {
         }
         thread::sync_threads();
         keep_four!(mixed[row * 1280 + at], norm, unsafe { INVERSE[0] }, row, at, x, codes, shifts);
-        start_next_kernel();
+        start_next_kernel(early);
     }
 }
 
@@ -341,8 +342,9 @@ mod norm_part {
 /// streams of row `$row`, at word `$at` of each.
 macro_rules! premix {
     (
-        $exact:literal, $premix:ident, $norm:ident, $scales:ident, $x:ident, $codes:ident, $shifts:ident, $epsilon:ident,
-        $keep_norm:ident; |$row:ident, $thread:ident, $policy:ident| { $($start:tt)* } |$at:ident| $streams:block
+        $exact:literal, $premix:ident, $norm:ident, $scales:ident, $x:ident, $codes:ident, $shifts:ident,
+        $epsilon:ident, $keep_norm:ident; |$row:ident, $thread:ident, $policy:ident| { $($start:tt)* }
+        |$at:ident| $streams:block
     ) => {
         static mut X: SharedArray<u128, STREAM, 16> = SharedArray::UNINIT;
         static mut SQUARES: SharedArray<f64, { 2 * STREAM }> = SharedArray::UNINIT;
@@ -429,8 +431,8 @@ mod premixing {
         );
     }
 
-    /// `rt_mhc_prefill_premix_kernel<true>`: the same after the update of the streams, from the old ones and the layer's
-    /// output in f32.
+    /// `rt_mhc_prefill_premix_kernel<true>`: the same after the update of the streams, from the old ones and the
+    /// layer's output in f32.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (

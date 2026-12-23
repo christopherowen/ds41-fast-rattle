@@ -135,9 +135,10 @@ mod small {
         }
     }
 
-    /// `rt_split_pack_hc_fn_f32_kernel` (include/ds41_mhc_split40.cuh:329): the 24 columns of f32 weights as sums of three
-    /// bf16, in the order in which `project_in_40` copies them: for each 64 of a stream, for each stream, the three terms.
-    /// The eight words of a column are turned by its number, which spares the tensor core's loads bank conflicts.
+    /// `rt_split_pack_hc_fn_f32_kernel` (include/ds41_mhc_split40.cuh:329): the 24 columns of f32 weights as sums of
+    /// three bf16, in the order in which `project_in_40` copies them: for each 64 of a stream, for each stream, the
+    /// three terms. The eight words of a column are turned by its number, which spares the tensor core's loads bank
+    /// conflicts.
     #[kernel(launch_context = launch)]
     #[launch_bounds(192)]
     #[launch_contract(domain = 2, coordinates = u32, block = (192, 1, 1), requires = (
@@ -171,8 +172,8 @@ fn add_two(sum: f32, pairs: u64, by: [u32; 4]) -> f32 {
     c.mul_add(f32::from_bits(by[2]), d.mul_add(f32::from_bits(by[3]), sum))
 }
 
-/// `rt_mhc_project_smallm_f32_kernel` with eight parts for each number, for blocks of `$rows` rows and `$columns` columns.
-/// `$exact` is for launches with exactly `$rows` rows.
+/// `rt_mhc_project_smallm_f32_kernel` with eight parts for each number, for blocks of `$rows` rows and `$columns`
+/// columns. `$exact` is for launches with exactly `$rows` rows.
 macro_rules! project_in_8 {
     ($(#[doc = $doc:literal])* $name:ident, $rows:literal, $columns:literal, $blocks:literal, $exact:literal) => {
         #[cuda_module]
@@ -278,9 +279,9 @@ macro_rules! project_in_8 {
 }
 
 project_in_8!(
-    /// `rt_mhc_project_smallm_f32_kernel<1, 8, 1, true>` (05_embed_mhc.cuh:176): a block multiplies an eighth of the only row
-    /// by an eighth of one of the 24 columns of f32 weights. With a counter in `arrived` the last block adds up the parts
-    /// and makes the weights and the mixing matrix from them, as `balance_mixes` does.
+    /// `rt_mhc_project_smallm_f32_kernel<1, 8, 1, true>` (05_embed_mhc.cuh:176): a block multiplies an eighth of the
+    /// only row by an eighth of one of the 24 columns of f32 weights. With a counter in `arrived` the last block adds
+    /// up the parts and makes the weights and the mixing matrix from them, as `balance_mixes` does.
     project_row_in_8, 1, 1, 4, true
 );
 project_in_8!(
@@ -300,13 +301,14 @@ project_in_8!(
     project_16_in_8, 16, 1, 4, false
 );
 project_in_8!(
-    /// `rt_mhc_project_smallm_f32_kernel<8, 8, 4, false>`: the same for any number of rows, with four columns to a block.
+    /// `rt_mhc_project_smallm_f32_kernel<8, 8, 4, false>`: the same for any number of rows, with four columns to a
+    /// block.
     project_many_in_8, 8, 4, 2, false
 );
 
-/// `rt_mhc_project_hilo_tc_split40_kernel` for `$tiles` warps of sixteen rows each. `$threads` threads, at least 128, load.
-/// With `$floats` the weights are f32, which the block splits into three bf16; otherwise they are split already. With
-/// `$paired` a warp of the last block balances two rows at once.
+/// `rt_mhc_project_hilo_tc_split40_kernel` for `$tiles` warps of sixteen rows each. `$threads` threads, at least 128,
+/// load. With `$floats` the weights are f32, which the block splits into three bf16; otherwise they are split already.
+/// With `$paired` a warp of the last block balances two rows at once.
 macro_rules! project_in_40 {
     ($(#[doc = $doc:literal])* $name:ident, $tiles:literal, $threads:literal, $blocks:literal, $ahead:literal,
         $floats:literal, $paired:literal) => {
@@ -498,10 +500,10 @@ macro_rules! project_in_40 {
 }
 
 project_in_40!(
-    /// `rt_mhc_project_hilo_tc_split40_kernel<1, true, false>` (include/ds41_mhc_split40.cuh:16): a block multiplies a fortieth of up to 16
-    /// rows by eight of the 24 columns of f32 weights, as tensor core tiles, with the weights as three bf16 terms. With a
-    /// counter in `arrived` the last block adds up the parts and makes the weights and the mixing matrix from them, as
-    /// `balance_mixes` does.
+    /// `rt_mhc_project_hilo_tc_split40_kernel<1, true, false>` (include/ds41_mhc_split40.cuh:16): a block multiplies a
+    /// fortieth of up to 16 rows by eight of the 24 columns of f32 weights, as tensor core tiles, with the weights as
+    /// three bf16 terms. With a counter in `arrived` the last block adds up the parts and makes the weights and the
+    /// mixing matrix from them, as `balance_mixes` does.
     project_16_in_40, 1, 128, 4, 4, true, false
 );
 project_in_40!(
@@ -521,11 +523,13 @@ project_in_40!(
     project_128_in_40, 8, 256, 2, 2, true, false
 );
 project_in_40!(
-    /// `rt_mhc_project_hilo_tc_split40_kernel<1, true, true>`: as `project_16_in_40`, but a warp of the last block balances two rows.
+    /// `rt_mhc_project_hilo_tc_split40_kernel<1, true, true>`: as `project_16_in_40`, but a warp of the last block
+    /// balances two rows.
     project_16_in_40_paired, 1, 128, 4, 4, true, true
 );
 project_in_40!(
-    /// `rt_mhc_project_hilo_tc_split40_kernel<1, false, false>`: as `project_16_in_40`, with weights that `split_weights` split before.
+    /// `rt_mhc_project_hilo_tc_split40_kernel<1, false, false>`: as `project_16_in_40`, with weights that
+    /// `split_weights` split before.
     project_16_in_40_split, 1, 128, 4, 4, false, false
 );
 project_in_40!(

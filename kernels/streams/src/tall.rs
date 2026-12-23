@@ -19,8 +19,8 @@ const STREAM: usize = 640;
 /// Rows of a block.
 const TILE: usize = 32;
 
-/// Loads 64 columns of the weights in f32 from word `from` on, and splits them into three bf16 terms at `to`, which each
-/// have 24 rows of nine words.
+/// Loads 64 columns of the weights in f32 from word `from` on, and splits them into three bf16 terms at `to`, which
+/// each have 24 rows of nine words.
 ///
 /// # Safety
 /// `to` is in shared memory and has room for 648 words, which nobody else touches.
@@ -42,14 +42,14 @@ unsafe fn split(to: *mut u128, weights: &[u128], from: usize, thread: usize, pol
     }
 }
 
-/// Makes a function that adds the products of `$steps` times 16 columns to a warp's sums, for weights in `$terms` terms.
-/// The rows have `$row` numbers of 32 bits in shared memory.
+/// Makes a function that adds the products of `$steps` times 16 columns to a warp's sums, for weights in `$terms`
+/// terms. The rows have `$row` numbers of 32 bits in shared memory.
 macro_rules! multiply {
     ($(#[doc = $doc:literal])* $name:ident, $steps:literal, $terms:literal, $row:literal) => {
         $(#[doc = $doc])*
         ///
-        /// # Safety
-        /// `rows` and `by` are in shared memory, with 32 rows, and 24 for each term. All lanes of the warp call it together.
+        /// # Safety `rows` and `by` are in shared memory, with 32 rows, and 24 for each term. All lanes of the warp
+        /// call it together.
         #[device]
         #[inline(always)]
         unsafe fn $name(mut sums: [f32; 4], rows: *const u128, by: *const u128, thread: usize) -> [f32; 4] {
@@ -167,8 +167,8 @@ macro_rules! keep_mixes {
     };
 }
 
-/// The kernels that also mix the next input. `$start` runs at the start, and `$streams` makes the thread's new values of
-/// the four streams of row `$row`, at word `$at` of each.
+/// The kernels that also mix the next input. `$start` runs at the start, and `$streams` makes the thread's new values
+/// of the four streams of row `$row`, at word `$at` of each.
 macro_rules! tall {
     (
         $rows:ident, $weights:ident, $premix:ident, $mixes:ident, $x:ident, $scales:ident, $epsilon:ident,
@@ -241,8 +241,8 @@ macro_rules! tall {
 mod mixing {
     use super::*;
 
-    /// `rt_mhc_project_and_pre_mix_fused_f32_kernel` (src/runtime/05_embed_mhc.cuh:1147): from the four streams of a row
-    /// its 24 mixing numbers, and the layer's input `x`, mixed by `premix`, with one over its root mean square in
+    /// `rt_mhc_project_and_pre_mix_fused_f32_kernel` (src/runtime/05_embed_mhc.cuh:1147): from the four streams of a
+    /// row its 24 mixing numbers, and the layer's input `x`, mixed by `premix`, with one over its root mean square in
     /// `scales`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
@@ -316,9 +316,9 @@ macro_rules! update_and_mix {
 }
 
 update_and_mix!(
-    /// `rt_mhc_post_update_next_fused_f32_kernel<false>` (src/runtime/05_embed_mhc.cuh:906): the four new streams of each
-    /// row from the old ones and the layer's output in f32, and then what `project_and_mix` makes from them for the next
-    /// half of a layer.
+    /// `rt_mhc_post_update_next_fused_f32_kernel<false>` (src/runtime/05_embed_mhc.cuh:906): the four new streams of
+    /// each row from the old ones and the layer's output in f32, and then what `project_and_mix` makes from them for
+    /// the next half of a layer.
     update_wide_and_mix, false
 );
 update_and_mix!(
@@ -391,8 +391,8 @@ macro_rules! project_many {
 mod projections {
     use super::*;
 
-    /// `rt_mhc_project_fused_large_f32_kernel` (src/runtime/05_embed_mhc.cuh:1334): from the four streams of a row its 24
-    /// mixing numbers, over the row's root mean square. The weights are f32.
+    /// `rt_mhc_project_fused_large_f32_kernel` (src/runtime/05_embed_mhc.cuh:1334): from the four streams of a row its
+    /// 24 mixing numbers, over the row's root mean square. The weights are f32.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
