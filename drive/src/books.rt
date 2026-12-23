@@ -4,6 +4,7 @@
 ghost { from native.List use length };
 
 use accept::{accept, Reason, Stop};
+use admit::Limits;
 use begin::{starts, Pasts};
 use cut::Config;
 use crate::flying::{are_alone, asked_for, copy_parts, line_of, shortened};
@@ -13,7 +14,7 @@ use order::{Order as Rule, Shape as Turn};
 use orders::{Cut, Order, Sample, Sampling, LONGEST, VOCABULARY};
 use crate::request::{End, Line, News, Request, Waiting};
 use resume::Engine as Rules;
-use serve::{Engine, Part};
+use serve::{Answer, Engine, Part};
 use stage::Stage;
 use std::vec::Vec;
 use step::{Running, Stepper};
@@ -29,6 +30,8 @@ pub struct Settings {
     pub rule: Rule,
     pub turn: Turn,
     pub cuts: Config,
+    /// How many parked slots and checkpoints there may be, as `begin::limits` gives it.
+    pub parked: Limits,
 }
 
 #[derive(Drop)]
@@ -165,9 +168,29 @@ impl Books {
             slots.push(Cut { slot, length, rows: 0 });
             self.orders.push(Order::Shorten { slots });
         }
+        let mut ended = Vec::new();
+        ended.push(slot);
+        self.tidy(stepper, ended.as_slice());
+        self.news.push(News { id, tokens: Vec::new(), end: Some(End::Cancelled) });
+    }
+
+    /// The requests in these slots have ended, in this order. Parked slots that are too many now are emptied, and the
+    /// mover forgets what nobody can use any more.
+    #[total]
+    fn tidy(&mut self, stepper: &mut Stepper, ended: &[u32])
+        ensures left { self.new.unwanted ≡ self.old.unwanted }
+        requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
+        ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures same { self.new.settings ≡ self.old.settings }
+    {
+        for &slot in ended {
+            let gone = self.pasts.crowd(stepper.engine(), slot, self.settings.parked);
+            for &one in gone.as_slice() {
+                stepper.evict(one);
+            }
+        }
         let mut orders = self.pasts.ended(stepper.engine());
         self.orders.append(&mut orders);
-        self.news.push(News { id, tokens: Vec::new(), end: Some(End::Cancelled) });
     }
 
     /// The request that this one waited for has got far enough, or is gone.
@@ -297,13 +320,17 @@ impl Books {
             return None;
         }
         let us = if us > 4294967295 { 4294967295 } else { us as u32 };
-        let (stepper, answers) = run.take(flight.given.as_slice(), true, us);
+        let (mut stepper, answers) = run.take(flight.given.as_slice(), true, us);
         let slots = shortened(stepper.engine(), parts.as_slice());
         if slots.len() > 0 {
             self.orders.push(Order::Shorten { slots });
         }
         let mut orders = self.pasts.ran(stepper.engine(), parts.as_slice(), alone.as_slice());
         self.orders.append(&mut orders);
+        let ended = ended_in(parts.as_slice(), answers.as_slice());
+        if ended.len() > 0 {
+            self.tidy(&mut stepper, ended.as_slice());
+        }
         for answer in answers {
             let end = end_of(answer.reason);
             if answer.tokens.len() > 0 || is_end(end) {
@@ -325,6 +352,19 @@ fn end_of(reason: Option<Reason>) -> Option<End>
         Some(Reason::Length) => Some(End::Length),
         Some(Reason::Fault) => Some(End::Fault),
     }
+}
+
+/// The slots of the parts whose requests have all of their tokens now, in the same order.
+#[total]
+fn ended_in(parts: &[Part], answers: &[Answer]) -> Vec<u32> {
+    let (mut ended, mut at) = (Vec::new(), 0);
+    while at < parts.len() && at < answers.len() {
+        if is_end(end_of(answers[at].reason)) {
+            ended.push(parts[at].slot);
+        }
+        at += 1;
+    }
+    ended
 }
 
 #[total]
