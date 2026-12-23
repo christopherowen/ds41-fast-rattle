@@ -1,0 +1,42 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Alphabet {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌
+use Rattle.tokens.crate.needs {𝓁} as goal
+from Rattle.core.specs.Text.Utf8 use IsScalar
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.tokens.crate.proofs.Steps {𝓁} use grown
+from Rattle.tokens.specs.Alphabet use byte_of, bytes_of, bytes_of_letter, letter_of
+from native.List use drop
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use refl, ◌≡◌
+
+pub alphabet-letter_of-returns : goal.alphabet-letter_of-returns-goal
+alphabet-letter_of-returns it =
+    let scalar : IsScalar it.if-code-lt33.letter = grind (it.if-code-lt33.branch, it.code.is) in
+    let some = (it.from_u32.ensures.value it.if-code-lt33.letter).1 (refl, scalar) in
+    grind (some, it.unwrap_or.ensures, it.if-code-lt33.branch)
+
+pub alphabet-bytes_of-loop-at-preserved : goal.alphabet-bytes_of-loop-at-preserved-goal
+alphabet-bytes_of-loop-at-preserved it =
+    let (in_text, same) = it.loop-at.invariant in
+    let step = drop_next it.args.spelled.now it.loop-at.at it.element-spelled.is in
+    let one : it.if-byte-lt256.bytes ≡ it.loop-at.bytes ++ bytes_of_letter it.element-spelled.value =
+        elim it.if-byte-lt256.branch [
+          | inl own ↦ grind (own.bytes-is, own.push.ensures, own.if-byte-lt256.is, it.byte_of-byte.ensures.value)
+          | inr other ↦ grind (other.bytes-is, other.extend_from_slice.ensures, other.as_bytes.ensures,
+              other.push-else-byte-lt256.ensures, other.new-own.ensures, other.if-byte-lt256.is,
+                  it.byte_of-byte.ensures.value)
+        ] in
+    (omega,
+      grown it.loop-at.bytes (bytes_of_letter it.element-spelled.value)
+          (bytes_of (drop it.at.result it.args.spelled.now)) one
+        (grind only (step, same, it.at.is)))
+
+-- Each byte has its own character.
+pub there-and-back : (byte : ℕ) → byte < 256 → byte_of (letter_of byte) ≡ byte
+there-and-back byte small = grind (small)
+
+pub bytes-append : (one other : List ℕ) → bytes_of (one ++ other) ≡ bytes_of one ++ bytes_of other
+bytes-append [] other = refl
+bytes-append (letter ∷ rest) other = grind (bytes-append rest other)

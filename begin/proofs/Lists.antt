@@ -1,0 +1,183 @@
+-- What is needed of lists.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Lists ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.serve.specs use starts_same
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, set, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub which : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+which true = inl refl
+which false = inr refl
+
+pub either : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+either a b = elim (which (ltb a b)) [
+  | inl is ↦ inl (grind only is)
+  | inr is ↦ inr (grind only is)
+]
+
+pub drop-found : {A : Type 0} (all : List A) (at : ℕ) {one : A} → get_elem? all at ≡ Some one
+    → drop at all ≡ one ∷ drop (at + 1) all
+drop-found [] _ never = absurd (grind only never)
+drop-found (first ∷ rest) zero found = grind only found
+drop-found (first ∷ rest) (suc at) {one} found =
+    drop-found rest at found ∙ ap (λ n. one ∷ drop n (first ∷ rest)) {x = suc (at + 1)} {y = suc at + 1} omega
+
+pub no-more : {A : Type 0} (all : List A) {at : ℕ} → length all ≤ at → drop at all ≡ []
+no-more [] _ = grind
+no-more (_ ∷ rest) {at = zero} short = absurd (omega only short)
+no-more (_ ∷ rest) {at = suc at} short = no-more rest {at = at} (omega only short)
+
+pub at-drop : {A : Type 0} (from at : ℕ) (all : List A) → get_elem? (drop from all) at ≡ get_elem? all (from + at)
+at-drop zero at all = ap (get_elem? all) {x = at} {y = 0 + at} omega
+at-drop (suc _) at [] = grind
+at-drop (suc from) at (one ∷ rest) =
+    at-drop from at rest ∙ ap (get_elem? (one ∷ rest)) {x = suc (from + at)} {y = suc from + at} omega
+
+-- What is found is what is there.
+pub is-item : {A : Type 0} {all : List A} {at : ℕ} {one : A} (other : A) → get_elem? all at ≡ Some one
+    → (at < length all) × (get_or all at other ≡ one)
+is-item {all = []} _ never = absurd (grind only never)
+is-item {all = _ ∷ _} {at = zero} _ found = grind only found
+is-item {all = _ ∷ rest} {at = suc at} other found =
+    let (inside, is) = is-item {all = rest} {at = at} other found in (omega only inside, is)
+
+pub read : {A : Type 0} {all slice : List A} {at at' : ℕ} {one : A} (other : A) → slice ≡ all → at' ≡ at
+    → get_elem? slice at' ≡ Some one → one ≡ get_or all at other
+read {all} {slice} {at} {at'} other same same_place found =
+    sym (is-item {all = slice} {at = at'} other found).1 ∙ ap (λ those. get_or those at' other) same
+      ∙ ap (λ i. get_or all i other) same_place
+
+pub is-there : {A : Type 0} (all : List A) (at : ℕ) (other : A) → at < length all
+    → get_elem? all at ≡ Some (get_or all at other)
+is-there all at other inside = get_elem?-eq-get_or all other {n = at} inside
+
+pub beyond : {A : Type 0} (all : List A) (at : ℕ) (other : A) → length all ≤ at → get_or all at other ≡ other
+beyond [] _ _ _ = refl
+beyond (_ ∷ _) zero _ short = absurd (omega only short)
+beyond (_ ∷ rest) (suc at) other short = beyond rest at other (omega only short)
+
+pub not-none : {A : Type 0} {one : A} → Some one ≡ None → ⊥
+not-none never = grind only never
+
+pub same-some : {A : Type 0} {one other : A} → Some one ≡ Some other → one ≡ other
+same-some is = grind only is
+
+-- ## The same first items
+
+pub and-both : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+and-both true true _ = (refl, refl)
+and-both true false never = absurd (cc only never)
+and-both false _ never = absurd (cc only never)
+
+pub conj : {a b : Bool} → a ≡ true → b ≡ true → a && b ≡ true
+conj one other = grind only (one, other)
+
+pub neither : (a : Bool) → a && false ≡ false
+neither true = refl
+neither false = refl
+
+pub both : {a b : Bool} → a && b ≡ true → (a ≡ true) × (b ≡ true)
+both {a} {b} = and-both a b
+
+pub same-long : (n : ℕ) (one other : List ℕ) → starts_same n one other ≡ true
+    → (n ≤ length one) × (n ≤ length other) × (take n one ≡ take n other)
+same-long zero _ _ _ = (omega, omega, refl)
+same-long (suc _) [] _ never = absurd (cc only never)
+same-long (suc _) (_ ∷ _) [] never = absurd (cc only never)
+same-long (suc n) (a ∷ one) (b ∷ other) is =
+    let (first, rest) = both {a = eqb a b} is in
+    let (long, long', same) = same-long n one other rest in
+    (omega only long, omega only long', grind only (first, same))
+
+pub too-short : (n : ℕ) (one other : List ℕ) → (length one < n) ⊎ (length other < n) → starts_same n one other ≡ false
+too-short n one other short = elim (which (starts_same n one other)) [
+  | inl is ↦ let (long, long', _) = same-long n one other is in
+      absurd (elim short [ inl few ↦ omega only (few, long) | inr few ↦ omega only (few, long') ])
+  | inr is ↦ is
+]
+
+pub take-long : {A : Type 0} {n : ℕ} (all : List A) → length all ≤ n → take n all ≡ all
+take-long {n = zero} [] _ = refl
+take-long {n = suc _} [] _ = refl
+take-long {n = zero} (_ ∷ _) short = absurd (omega only short)
+take-long {n = suc n} (one ∷ rest) short = ap (one ∷◌) (take-long {n = n} rest (omega only short))
+
+pub last-one : {A : Type 0} (all : List A) (one other : A) → get_or (all ++ [ one ]) (length all) other ≡ one
+last-one [] _ _ = refl
+last-one (_ ∷ rest) one other = last-one rest one other
+
+-- ## What is left of a list
+
+pub first-of : {A : Type 0} {other : A} (all : List A) (at : ℕ) → get_or (drop at all) 0 other ≡ get_or all at other
+first-of [] zero = refl
+first-of [] (suc _) = refl
+first-of (_ ∷ _) zero = refl
+first-of (_ ∷ rest) (suc at) = first-of rest at
+
+pub drop-more : {A : Type 0} (all : List A) (at : ℕ) → drop 1 (drop at all) ≡ drop (at + 1) all
+drop-more [] zero = refl
+drop-more [] (suc at) = grind
+drop-more (one ∷ rest) zero = grind
+drop-more (one ∷ rest) (suc at) =
+    drop-more rest at ∙ ap (λ n. drop n (one ∷ rest)) {x = suc (at + 1)} {y = suc at + 1} omega
+
+-- ## Longer lists
+
+pub append-nil : {A : Type 0} (all : List A) → all ++ [] ≡ all
+append-nil [] = refl
+append-nil (one ∷ rest) = ap (one ∷◌) (append-nil rest)
+
+pub append-more : {A : Type 0} (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+append-more [] _ _ = refl
+append-more (one ∷ rest) b c = ap (one ∷◌) (append-more rest b c)
+
+pub long-append : {A : Type 0} (a b : List A) → length (a ++ b) ≡ length a + length b
+long-append [] _ = omega
+long-append (_ ∷ rest) b = omega only (long-append rest b)
+
+pub long-drop : {A : Type 0} (n : ℕ) (all : List A) → length (drop n all) ≡ length all - n
+long-drop zero _ = omega
+long-drop (suc _) [] = omega
+long-drop (suc n) (_ ∷ rest) = omega only (long-drop n rest)
+
+pub within-append : {A : Type 0} (all : List A) (one other : A) (at : ℕ) → at < length all
+    → get_or (all ++ [ one ]) at other ≡ get_or all at other
+within-append [] _ _ _ never = absurd (omega only never)
+within-append (_ ∷ _) _ _ zero _ = refl
+within-append (_ ∷ rest) one other (suc at) below = within-append rest one other at (omega only below)
+
+-- A list of the same thing, and one more.
+pub all-same : {A : Type 0} (all : List A) (one : A) → ((at : ℕ) → get_or all at one ≡ one)
+    → (at : ℕ) → get_or (all ++ [ one ]) at one ≡ one
+all-same [] _ _ zero = refl
+all-same [] _ _ (suc _) = refl
+all-same (_ ∷ _) _ same zero = same 0
+all-same (_ ∷ rest) one same (suc at) = all-same rest one (λ at. same (suc at)) at
+
+pub long-set : {A : Type 0} (all : List A) (at : ℕ) (one : A) → length (set all at one) ≡ length all
+long-set [] _ _ = refl
+long-set (_ ∷ _) zero _ = refl
+long-set (_ ∷ rest) (suc at) one = ap suc (long-set rest at one)
+
+pub set-here : {A : Type 0} (all : List A) (at : ℕ) (one other : A) → at < length all
+    → get_or (set all at one) at other ≡ one
+set-here [] _ _ _ never = absurd (omega only never)
+set-here (_ ∷ _) zero _ _ _ = refl
+set-here (_ ∷ rest) (suc at) one other below = set-here rest at one other (omega only below)
+
+pub set-beside : {A : Type 0} (all : List A) (at place : ℕ) (one other : A) → place ≢ at
+    → get_or (set all at one) place other ≡ get_or all place other
+set-beside [] _ _ _ _ _ = refl
+set-beside (_ ∷ _) zero zero _ _ differs = absurd (differs refl)
+set-beside (_ ∷ _) zero (suc _) _ _ _ = refl
+set-beside (_ ∷ _) (suc _) zero _ _ _ = refl
+set-beside (_ ∷ rest) (suc at) (suc place) one other differs =
+    set-beside rest at place one other (λ same. differs (ap suc same))

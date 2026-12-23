@@ -12,7 +12,7 @@ def coded(x, scales, m, width, code=16, scale=1):
 def ring(to):
     """Where a kernel sends its rows: the ring's memory, and what the original says about the place there."""
     control, state, waves, *ends = to.strip('{}').split()
-    return [control, 1, state, 1, waves, 1, 'ring_control1053', '~'], ends
+    return [control, 1, state, 1, waves, 1, 'ring_control', '~'], ends
 
 def is_sent(to):
     return set(to.strip('{}').split()) != {'0'}

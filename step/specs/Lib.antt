@@ -156,7 +156,7 @@ pub record Lets_others (self : Stepper) (drafts : List (List ℕ)) (run : Runnin
   pub wants : List Want
   pub each : (slot : ℕ) → slot < self.inner.engine.memory.count
       → get_or wants slot nothing_wanted
-        ≡ want_for [] (get_or drafts slot []) true (held_by slot self.inner.engine) (job_of slot self.inner.engine)
+        ≡ want_for [] 0 (get_or drafts slot []) true (held_by slot self.inner.engine) (job_of slot self.inner.engine)
   pub passes : Passes self wants self.inner.begun false run
   pub kind : run.kind ≡ Kind.Others
   pub waits : run.waits ≡ self.waits
@@ -216,6 +216,10 @@ Does self asked _ after _ times (Choice.Stop one to) next =
 Does self asked wants after _ times Choice.Go next =
     (this : Stepper) × (run : Running) × (next ≡ Next.Pass run) × Same self (held_after self asked times) this
       × Runs_all this asked wants after times.now run
+
+abbrev pub slots_in : Next → ℕ
+slots_in (Next.Layers then _) = then.inner.engine.memory.count
+slots_in (Next.Pass run) = run.step.pass.engine.memory.count
 
 -- ## Between two steps
 

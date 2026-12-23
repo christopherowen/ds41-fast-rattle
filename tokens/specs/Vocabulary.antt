@@ -1,0 +1,164 @@
+-- The tokens, and what each stands for.
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.tokens.specs.Alphabet use bytes_of, letter_of
+from Rattle.tokens.types use
+    Free, NoByte, NoToken, Special, Text, TooLarge, TooMany, Twice, merge-Merge as Merge, vocabulary-Listed as Listed,
+    vocabulary-Name as Name, vocabulary-Pair as Pair, vocabulary-Texts as Texts, vocabulary-Vocabulary as Loaded,
+        vocabulary-Wrong as Wrong
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub same : (one other : List ℕ) → Bool
+same [] [] = true
+same [] (b ∷ other) = false
+same (a ∷ one) [] = false
+same (a ∷ one) (b ∷ other) = eqb a b && same one other
+
+-- The ID of the first with this text.
+abbrev pub find : (list : List Listed) (text : List ℕ) → Option ℕ
+find [] text = None
+find (listed ∷ later) text = cond (same listed.text text) (Some listed.id) (find later text)
+
+-- ## The table for `find`
+
+abbrev pub hash : (now : ℕ) (text : List ℕ) → ℕ
+hash now [] = now
+hash now (c ∷ rest) = hash ((now * 31 + c) % 4294967296) rest
+
+abbrev pub place_of : (text : List ℕ) (size : ℕ) → ℕ
+place_of text size = hash 0 text % size
+
+abbrev pub placed : (at size : ℕ) → List Listed → List Listed
+placed at size [] = []
+placed at size (listed ∷ later) =
+    cond (eqb (place_of listed.text size) at) (listed ∷ placed at size later) (placed at size later)
+
+abbrev pub Holds : Texts → List Listed → Type 0
+Holds texts list =
+    (at : ℕ) (some : List Listed) → get_elem? texts.table at ≡ Some some → some ≡ placed at (length texts.table) list
+
+-- ## Names
+
+-- What the token with this ID stands for.
+abbrev pub known : List Name → (id : ℕ) → Name
+known [] id = Free
+known (name ∷ rest) zero = name
+known (name ∷ rest) (suc id) = known rest id
+
+abbrev pub put : List Name → (id : ℕ) → Name → List Name
+put [] zero name = [ name ]
+put [] (suc id) name = Free ∷ put [] id name
+put (old ∷ rest) zero name = name ∷ rest
+put (old ∷ rest) (suc id) name = old ∷ put rest id name
+
+abbrev pub limit : ℕ
+limit = 1048576
+
+abbrev pub and_then : {A B : Type 0} → Result A Wrong → (A → Result B Wrong) → Result B Wrong
+and_then (Ok it) next = next it
+and_then (Err wrong) next = Err wrong
+
+abbrev pub special_at : Name → List Name → Listed → Result (List Name) Wrong
+special_at Free names listed = Ok (put names listed.id (Special listed.text))
+special_at (Text _) names listed = Err (Twice listed.id)
+special_at (Special _) names listed = Err (Twice listed.id)
+
+abbrev pub with_special : List Name → Listed → Result (List Name) Wrong
+with_special names listed =
+    cond (ltb listed.id limit) (special_at (known names listed.id) names listed) (Err (TooLarge listed.id))
+
+abbrev pub with_specials : List Name → List Listed → Result (List Name) Wrong
+with_specials names [] = Ok names
+with_specials names (listed ∷ later) = and_then (with_special names listed) (λ some. with_specials some later)
+
+-- A special token may be among the other tokens too. It stays special.
+abbrev pub text_at : Name → List Name → Listed → Result (List Name) Wrong
+text_at Free names listed = Ok (put names listed.id (Text (bytes_of listed.text)))
+text_at (Text _) names listed = Err (Twice listed.id)
+text_at (Special text) names listed = cond (same text listed.text) (Ok names) (Err (Twice listed.id))
+
+abbrev pub with_text : List Name → Listed → Result (List Name) Wrong
+with_text names listed =
+    cond (ltb listed.id limit) (text_at (known names listed.id) names listed) (Err (TooLarge listed.id))
+
+abbrev pub with_texts : List Name → List Listed → Result (List Name) Wrong
+with_texts names [] = Ok names
+with_texts names (listed ∷ later) = and_then (with_text names listed) (λ some. with_texts some later)
+
+abbrev pub named : (specials texts : List Listed) → Result (List Name) Wrong
+named specials texts = and_then (with_specials [] specials) (λ some. with_texts some texts)
+
+-- ## Merges
+
+abbrev pub unless_special : Name → ℕ → Option ℕ
+unless_special (Text _) id = Some id
+unless_special Free id = None
+unless_special (Special _) id = None
+
+abbrev pub if_some : {A B : Type 0} → Option A → (A → Option B) → Option B
+if_some None next = None
+if_some (Some it) next = next it
+
+-- The token of a text that is no special token's.
+abbrev pub resolve : List Name → (texts : List Listed) (text : List ℕ) → Option ℕ
+resolve names texts text = if_some (find texts text) (λ id. unless_special (known names id) id)
+
+abbrev pub merge_of : List Name → (texts : List Listed) → Pair → Option Merge
+merge_of names texts pair =
+    if_some (resolve names texts pair.left) (λ left.
+      if_some (resolve names texts pair.right) (λ right.
+        if_some (resolve names texts (pair.left ++ pair.right)) (λ result.
+          Some (record { left = left; right = right; result = result; }))))
+
+abbrev pub or_wrong : {A B : Type 0} → Option A → Wrong → (A → Result B Wrong) → Result B Wrong
+or_wrong None wrong next = Err wrong
+or_wrong (Some it) wrong next = next it
+
+-- The tokens of `left` more bytes.
+abbrev pub with_starts : List Name → (texts : List Listed) (left : ℕ) → List ℕ → Result (List ℕ) Wrong
+with_starts names texts zero starts = Ok starts
+with_starts names texts (suc left) starts =
+    or_wrong (resolve names texts [ letter_of (length starts) ]) (NoByte (length starts))
+      (λ id. with_starts names texts left (starts ++ [ id ]))
+
+-- The tokens of all bytes.
+unfoldable pub starts_of : List Name → (texts : List Listed) → Result (List ℕ) Wrong
+starts_of names texts = with_starts names texts 256 []
+
+abbrev pub with_merges : List Name → (texts : List Listed) → List Merge → List Pair → Result (List Merge) Wrong
+with_merges names texts merges [] = Ok merges
+with_merges names texts merges (pair ∷ later) =
+    or_wrong (merge_of names texts pair) (NoToken (length merges))
+      (λ merge. with_merges names texts (merges ++ [ merge ]) later)
+
+abbrev pub merges_of : List Name → (texts : List Listed) → List Pair → Result (List Merge) Wrong
+merges_of names texts pairs = cond (ltb (length pairs) 4294967295) (with_merges names texts [] pairs) (Err TooMany)
+
+-- ## The vocabulary
+
+abbrev pub load : (texts specials : List Listed) → List Pair → Result (Loaded (List Merge)) Wrong
+load texts specials pairs =
+    and_then (named specials texts) (λ names.
+      and_then (starts_of names texts) (λ starts.
+        and_then (merges_of names texts pairs) (λ merges.
+          Ok (record { names = names; specials = specials; starts = starts; merges = merges; }))))
+
+-- ## What holds in each
+
+abbrev pub Joins : List Name → Merge → Type 0
+Joins names merge =
+    (left right : List ℕ) × (known names merge.left ≡ Text left) × (known names merge.right ≡ Text right)
+    × (known names merge.result ≡ Text (left ++ right))
+
+-- Each byte has its token, a merge joins the bytes of its two tokens, and a special token stands for its text.
+abbrev pub Whole : List Name → (specials : List Listed) (starts : List ℕ) → List Merge → Type 0
+Whole names specials starts merges =
+    (length starts ≡ 256)
+    × ((byte id : ℕ) → get_elem? starts byte ≡ Some id → known names id ≡ Text [ byte ])
+    × ((at : ℕ) (merge : Merge) → get_elem? merges at ≡ Some merge → Joins names merge)
+    × ((at : ℕ) (listed : Listed) → get_elem? specials at ≡ Some listed → known names listed.id ≡ Special listed.text)

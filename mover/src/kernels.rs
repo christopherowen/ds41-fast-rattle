@@ -45,8 +45,6 @@ pub struct Kernels {
     pub prefill: ds41_prefill::Programs,
     pub ring: ds41_ring::Programs,
     pub streams: ds41_streams::Programs,
-    /// What isn't ported yet. These stop the GPU.
-    pub pending: ds41_pending::Programs,
     /// Preparing a launch asks the driver about a dozen things. The answers don't change.
     prepared: RefCell<HashMap<(TypeId, Shape), Rc<dyn Any>>>,
 }
@@ -64,7 +62,6 @@ impl Kernels {
             prefill: ds41_prefill::Programs::load(context).during("load the kernels of `prefill`")?,
             ring: ds41_ring::Programs::load(context).during("load the kernels of `ring`")?,
             streams: ds41_streams::Programs::load(context).during("load the kernels of `streams`")?,
-            pending: ds41_pending::Programs::load(context).during("load the kernels of `pending`")?,
             prepared: RefCell::default(),
         })
     }

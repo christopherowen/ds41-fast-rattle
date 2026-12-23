@@ -1,0 +1,299 @@
+-- How large the doubles on the way to a plan can be. So nothing overflows.
+from RattleGenerated.Prelude use ThisTarget
+mod Sizes where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.images.specs use IsNearest, IsPower, IsRoot, IsShrunk, IsSide, Nearest, third, tokens, up
+from Rattle.images.types use double-Double as Double
+from Rattle.images.crate.proofs.Doubles use power-some
+from RattleGenerated.Prelude use inl, inr, leb, ◌⊎◌
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
+from native.Nat use
+    div-le_of_le-mul, le-div_iff_mul-le, lt_of_mul-lt-mul_right, mul-le-mul, mul-le-mul_left, mul-le-mul_right, mul-lt-mul_of_pos_right, lt_of_mul-lt-mul_left, pow-add
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub power-times : (n m : ℕ) → IsPower n → IsPower m → IsPower (n * m)
+power-times n m (j, one) (k, other) = (j + k, ap (λ n. n * m) one ∙ ap (λ m. 2 ^ j * m) other ∙ sym (pow-add 2 j k))
+
+pub nearest-range : (num den : ℕ) (d : Double) → 0 < den → IsNearest num den d → (2 ^ 52 ≤ d.whole) × (d.whole ≤ 2 ^ 53) × (0 < d.parts)
+nearest-range num den d some (power, low, high, (over, under)) = (least (omega only), most (omega only), power-some d.parts power)
+  where
+    least : (2 ^ 52 ≤ d.whole) ⊎ (2 * d.whole + 1 ≤ 2 ^ 53 - 1) → 2 ^ 52 ≤ d.whole
+    least (inl is) = is
+    least (inr less) = absurd (omega only (mul-le-mul_right den less, low, under, some))
+    most : (d.whole ≤ 2 ^ 53) ⊎ (2 ^ 53 + 1 ≤ d.whole) → d.whole ≤ 2 ^ 53
+    most (inl is) = is
+    most (inr more) = absurd (omega only (mul-le-mul_right den more, high, over, some))
+
+pub root-range : (num den : ℕ) (d : Double) → 0 < den → IsRoot num den d → (2 ^ 52 ≤ d.whole) × (d.whole ≤ 2 ^ 53) × (0 < d.parts)
+root-range num den d some (power, low, high, over, under) = (least (omega only), most (omega only), power-some d.parts power)
+  where
+    least : (2 ^ 52 ≤ d.whole) ⊎ (2 * d.whole + 1 ≤ 2 ^ 53 - 1) → 2 ^ 52 ≤ d.whole
+    least (inl is) = is
+    least (inr less) = absurd (omega only (mul-le-mul_right den (mul-le-mul less less), low, under, some))
+    most : (d.whole ≤ 2 ^ 53) ⊎ (2 ^ 53 + 1 ≤ d.whole) → d.whole ≤ 2 ^ 53
+    most (inl is) = is
+    most (inr more) = absurd (omega only (mul-le-mul_right (d.whole * den) more, mul-le-mul_right den more, high, over, some))
+
+-- The factor that enlarges an image of 1 to 295935 pixels.
+pub missing-range : (pixels : ℕ) (d : Double) → 0 < pixels → pixels < 295936 → IsNearest 295936 pixels d → (2 ^ 33 ≤ d.parts) × (d.parts ≤ 2 ^ 80)
+missing-range pixels d some less (_, low, high, _) = (omega only (low, some), omega only (high, less))
+
+pub factor-range : (missing d : Double) → 2 ^ 33 ≤ missing.parts → missing.whole ≤ 2 ^ 53 → IsRoot missing.whole missing.parts d → 2 ^ 42 ≤ d.parts
+factor-range missing d parts whole (_, low, _, _, _) = go (omega only)
+  where
+    go : (2 ^ 42 ≤ d.parts) ⊎ (d.parts ≤ 2 ^ 42 - 1) → 2 ^ 42 ≤ d.parts
+    go (inl is) = is
+    go (inr less) = absurd (omega only (mul-le-mul whole (mul-le-mul less less), low, parts))
+
+pub larger-range : (side : ℕ) (factor d : Double) → side ≤ 16384 → 2 ^ 42 ≤ factor.parts → factor.whole ≤ 2 ^ 53
+    → IsNearest (side * factor.whole) factor.parts d → d.whole ≤ 2 ^ 53 → up (d.whole / d.parts) ≤ 2 ^ 26
+larger-range side factor d small parts whole (_, low, _, _) most =
+    let much : 2 ^ 27 ≤ d.parts = omega only (mul-le-mul_right d.parts (mul-le-mul small whole), low, parts) in
+    let less : d.whole / d.parts ≤ 2 ^ 26 = div-le_of_le-mul d.parts (omega only (much, most)) in
+    go (d.whole / d.parts) less
+  where
+    go : (n : ℕ) → n ≤ 2 ^ 26 → up n ≤ 2 ^ 26
+    go zero _ = omega only
+    go (suc n) less = less
+
+pub up-some : (n : ℕ) → 0 < up n
+up-some zero = omega only
+up-some (suc n) = omega only
+
+-- The four doubles before an image is made smaller.
+pub ratio-range : (width height : ℕ) (d : Double) → 0 < width → width ≤ 2 ^ 26 → 0 < height → height ≤ 2 ^ 26 → IsNearest height width d
+    → (2 ^ 26 ≤ d.parts) × (d.parts < 2 ^ 79)
+ratio-range width height d some small some' small' (_, low, high, _) =
+    (omega only (mul-le-mul_right d.parts small', low, some), omega only (mul-le-mul_right {m = 1} d.parts some', high, small))
+
+pub inverse-range : (ratio d : Double) → 2 ^ 26 ≤ ratio.parts → ratio.parts < 2 ^ 79 → 2 ^ 52 ≤ ratio.whole → ratio.whole ≤ 2 ^ 53
+    → IsNearest (1022 * ratio.parts) ratio.whole d
+    → (2 ^ 94 ≤ ratio.parts * d.parts) × (ratio.parts * d.parts < 2 ^ 97) × (2 ^ 15 ≤ d.parts) × (d.parts < 2 ^ 71)
+inverse-range ratio d low high least most (_, below, above, _) =
+    let one : 2 ^ 94 ≤ ratio.parts * d.parts = omega only (below, least) in
+    let other : ratio.parts * d.parts < 2 ^ 97 = omega only (above, most) in
+    (one, other, omega only (mul-le-mul_right {m = ratio.parts} {n = 2 ^ 79} d.parts (omega only high), one), omega only (mul-le-mul_right d.parts low, other))
+
+pub sum-range : (inverse d : Double) → 2 ^ 52 ≤ inverse.whole → inverse.whole ≤ 2 ^ 53 → 0 < inverse.parts
+    → IsNearest (4 * inverse.whole + inverse.parts) (4 * inverse.parts) d
+    → (d.parts < 2 * inverse.parts) × (d.parts < 2 ^ 55) × ((2 ^ 53 ≤ d.parts) ⊎ (inverse.parts ≤ 4 * d.parts))
+sum-range inverse d least most some (_, below, above, _) =
+    (omega only (mul-le-mul_right d.parts least, above),
+      lt_of_mul-lt-mul_left inverse.parts {m = d.parts} {n = 2 ^ 55} (omega only (above)),
+      go (omega only))
+  where
+    whole : inverse.whole * d.parts ≤ 2 ^ 53 * d.parts
+    whole = mul-le-mul_right d.parts most
+    go : (inverse.parts ≤ 2 ^ 55) ⊎ (2 ^ 55 ≤ inverse.parts) → (2 ^ 53 ≤ d.parts) ⊎ (inverse.parts ≤ 4 * d.parts)
+    go (inl less) = inr (omega only (whole, below, mul-le-mul_right d.parts less))
+    go (inr more) = inl (last (omega only))
+      where
+        last : (2 ^ 53 ≤ d.parts) ⊎ (d.parts ≤ 2 ^ 53 - 1) → 2 ^ 53 ≤ d.parts
+        last (inl is) = is
+        last (inr less) = absurd (omega only (whole, below, mul-le-mul_right d.parts more, mul-le-mul_left inverse.parts less, some))
+
+pub edge-range : (ratio inverse sum d : Double) → 2 ^ 26 ≤ ratio.parts → ratio.parts < 2 ^ 79 → 2 ^ 94 ≤ ratio.parts * inverse.parts
+    → ratio.parts * inverse.parts < 2 ^ 97 → 2 ^ 15 ≤ inverse.parts → sum.parts < 2 * inverse.parts → sum.parts < 2 ^ 55
+    → (2 ^ 53 ≤ sum.parts) ⊎ (inverse.parts ≤ 4 * sum.parts) → 2 ^ 52 ≤ sum.whole → sum.whole ≤ 2 ^ 53 → IsRoot sum.whole sum.parts d
+    → (2 ^ 32 ≤ d.parts) × (d.parts < 2 ^ 55) × (2 ^ 78 ≤ d.parts * ratio.parts) × (d.parts * ratio.parts < 2 ^ 116)
+edge-range ratio inverse sum d low high product product' some twice small way least most (_, below, above, _, _) =
+    (one way (omega only), other (omega only), both way (omega only), both' (omega only))
+  where
+    square : 2 ^ 51 * sum.parts ≤ d.parts * d.parts
+    square = omega only (mul-le-mul_right (d.parts * d.parts) most, below)
+    square' : d.parts * d.parts < 2 ^ 54 * sum.parts
+    square' = omega only (mul-le-mul_right (d.parts * d.parts) least, above)
+    one : (2 ^ 53 ≤ sum.parts) ⊎ (inverse.parts ≤ 4 * sum.parts) → (2 ^ 32 ≤ d.parts) ⊎ (d.parts ≤ 2 ^ 32 - 1) → 2 ^ 32 ≤ d.parts
+    one _ (inl is) = is
+    one way (inr less) = absurd (omega only (way, mul-le-mul less less, square, some))
+    other : (d.parts < 2 ^ 55) ⊎ (2 ^ 55 ≤ d.parts) → d.parts < 2 ^ 55
+    other (inl is) = is
+    other (inr more) = absurd (omega only (mul-le-mul more more, square', small))
+    both : (2 ^ 53 ≤ sum.parts) ⊎ (inverse.parts ≤ 4 * sum.parts) → (2 ^ 78 ≤ d.parts * ratio.parts) ⊎ (d.parts * ratio.parts ≤ 2 ^ 78 - 1)
+        → 2 ^ 78 ≤ d.parts * ratio.parts
+    both _ (inl is) = is
+    both (inl much) (inr less) = absurd (go (omega only))
+      where
+        go : (2 ^ 52 ≤ d.parts) ⊎ (d.parts ≤ 2 ^ 52 - 1) → ⊥
+        go (inl is) = omega only (mul-le-mul is low, less)
+        go (inr not) = omega only (mul-le-mul not not, square, much)
+    both (inr much) (inr less) =
+        let squares : (d.parts * d.parts) * (ratio.parts * ratio.parts) ≤ (2 ^ 78 - 1) * (2 ^ 78 - 1) = omega only (mul-le-mul less less) in
+        let first : (2 ^ 49 * inverse.parts) * (ratio.parts * ratio.parts) ≤ (d.parts * d.parts) * (ratio.parts * ratio.parts)
+              = mul-le-mul_right (ratio.parts * ratio.parts) (omega only (square, much)) in
+        let second : 2 ^ 94 * ratio.parts ≤ ratio.parts * inverse.parts * ratio.parts = mul-le-mul_right ratio.parts product in
+        absurd (omega only (squares, first, second, low))
+    both' : (d.parts * ratio.parts < 2 ^ 116) ⊎ (2 ^ 116 ≤ d.parts * ratio.parts) → d.parts * ratio.parts < 2 ^ 116
+    both' (inl is) = is
+    both' (inr more) =
+        let squares : 2 ^ 232 ≤ (d.parts * d.parts) * (ratio.parts * ratio.parts) = omega only (mul-le-mul more more) in
+        let first : (d.parts * d.parts) * (ratio.parts * ratio.parts) ≤ (2 ^ 55 * inverse.parts) * (ratio.parts * ratio.parts)
+              = mul-le-mul_right (ratio.parts * ratio.parts) (omega only (square', twice)) in
+        let second : ratio.parts * inverse.parts * ratio.parts ≤ 2 ^ 97 * ratio.parts = mul-le-mul_right ratio.parts (omega only (product')) in
+        absurd (omega only (squares, first, second, high))
+
+-- ---- After that
+
+-- The tokens in a row and in a column, times 42, before they are divided by the sides.
+pub across-range : (across half : ℕ) → 2 ^ 33 ≤ half → half ≤ across → across ≤ 2 ^ 54
+    → (42 ≤ across / half * 42) × (across / half * 42 ≤ 2 ^ 27)
+across-range across half much more less =
+    let one : 1 ≤ across / half = (le-div_iff_mul-le {k = half} {x = 1} {y = across} (omega only much)).1 (omega only more) in
+    let two : across / half ≤ 2 ^ 21 = div-le_of_le-mul half (omega only (much, less)) in
+    (omega only one, omega only two)
+
+pub down-range : (num den : ℕ) (d : Double) → num ≤ 2 ^ 107 → 2 ^ 79 ≤ den → IsNearest num den d → d.parts ≤ d.whole
+    → (42 ≤ d.whole / d.parts * 42) × (d.whole / d.parts * 42 ≤ 2 ^ 35)
+down-range num den d less more (power, low, high, near) one =
+    let (_, most, some) = nearest-range num den d (omega only more) (power, low, high, near) in
+    let much : 2 ^ 24 ≤ d.parts = omega only (mul-le-mul_right d.parts less, low, more) in
+    let first : 1 ≤ d.whole / d.parts = (le-div_iff_mul-le {k = d.parts} {x = 1} {y = d.whole} some).1 (omega only one) in
+    let second : d.whole / d.parts ≤ 2 ^ 29 = div-le_of_le-mul d.parts (omega only (much, most)) in
+    (omega only first, omega only second)
+
+pub scale-range : (num den : ℕ) (d : Double) → 42 ≤ num → den ≤ 2 ^ 26 → IsNearest num den d → d.parts ≤ 2 ^ 74
+scale-range num den d much small (_, _, high, _) = omega only (mul-le-mul_right d.parts much, high, small)
+
+-- A side times the factor of its own, or times a smaller one.
+pub scaled-side : (num side : ℕ) (one other : Double) → 0 < one.parts → 0 < other.parts → num + side < 2 ^ 53 → IsNearest num side other
+    → one.whole * other.parts ≤ other.whole * one.parts → side * one.whole < 2 ^ 53 * one.parts
+scaled-side num side one other some some' small (_, _, _, (over, _)) less =
+    let a : side * (one.whole * other.parts) ≤ side * (other.whole * one.parts) = mul-le-mul_left side less in
+    let b : 2 * other.whole * side * one.parts ≤ (2 * num * other.parts + side) * one.parts = mul-le-mul_right one.parts (omega only over) in
+    let c : side * one.parts ≤ side * one.parts * other.parts = omega only (mul-le-mul_left {m = 1} (side * one.parts) some') in
+    let any : 0 < one.parts * other.parts = omega only (mul-le-mul some some') in
+    let d : (num + side) * (one.parts * other.parts) < 2 ^ 53 * (one.parts * other.parts) = mul-lt-mul_of_pos_right small any in
+    lt_of_mul-lt-mul_right other.parts {m = side * one.whole} {n = 2 ^ 53 * one.parts} (omega only (a, b, c, d))
+
+pub count-range : (num parts : ℕ) (size count : Double) → 2 ^ 52 ≤ num → parts ≤ 2 ^ 74 → 0 < parts → IsNearest num parts size
+    → IsNearest size.whole 14 count → count.parts * size.parts < 2 ^ 80
+count-range num parts size count more less some near (_, _, high, _) =
+    let (least, _, _) = nearest-range num parts size some near in
+    let one : count.parts ≤ 27 = omega only (mul-le-mul_right count.parts least, high) in
+    let two : size.parts ≤ 2 ^ 75 = omega only (mul-le-mul_right size.parts more, near.2, less) in
+    omega only (mul-le-mul one two)
+
+-- Dividing by a power of two only moves the point.
+pub moved : (num den power : ℕ) (d : Double) → IsPower power → IsNearest num den d
+    → IsNearest num (den * power) (record { whole = d.whole; parts = d.parts * power })
+moved num den power d is (parts, low, high, (over, under)) =
+    let some : 1 ≤ power = power-some power is in
+    let odd : d.whole % 2 ≤ d.whole % 2 * power = omega only (mul-le-mul_left (d.whole % 2) some) in
+    (power-times d.parts power parts is, omega only (mul-le-mul_right power low), omega only (mul-lt-mul_of_pos_right high some),
+      (omega only (mul-le-mul_right power over, odd), omega only (mul-le-mul_right power under, odd)))
+
+-- ---- All steps together
+
+-- What the root of the missing pixels is like, for an image of 1 to 295935 pixels.
+pub enlarging : (width height : ℕ) (missing factor : Double) → 0 < width → 0 < height → width * height < 295936
+    → IsNearest 295936 (width * height) missing → IsRoot missing.whole missing.parts factor
+    → (2 ^ 42 ≤ factor.parts) × (2 ^ 52 ≤ factor.whole) × (factor.whole ≤ 2 ^ 53)
+enlarging width height missing factor some some' small near root =
+    let any : 0 < width * height = omega only (mul-le-mul some some') in
+    let (_, most, one) = nearest-range 295936 (width * height) missing any near in
+    let (parts, _) = missing-range (width * height) missing any small near in
+    let (low, high, _) = root-range missing.whole missing.parts factor one root in
+    (factor-range missing factor parts most root, low, high)
+
+-- What the first double is like when an image is made smaller, and what the second is.
+pub ratios : (width height : ℕ) (ratio inverse : Double) → 0 < width → width ≤ 2 ^ 26 → 0 < height → height ≤ 2 ^ 26
+    → IsNearest height width ratio → IsNearest (1022 * ratio.parts) ratio.whole inverse
+    → (2 ^ 52 ≤ ratio.whole) × (ratio.whole ≤ 2 ^ 53) × (2 ^ 26 ≤ ratio.parts) × (ratio.parts < 2 ^ 79)
+      × (2 ^ 52 ≤ inverse.whole) × (inverse.whole ≤ 2 ^ 53) × (2 ^ 15 ≤ inverse.parts) × (inverse.parts < 2 ^ 71)
+      × (2 ^ 94 ≤ ratio.parts * inverse.parts) × (ratio.parts * inverse.parts < 2 ^ 97)
+ratios width height ratio inverse some small some' small' one two =
+    let (a, b, _) = nearest-range height width ratio some one in
+    let (c, d) = ratio-range width height ratio some small some' small' one in
+    let (e, f, _) = nearest-range (1022 * ratio.parts) ratio.whole inverse (omega only a) two in
+    let (g, h, i, j) = inverse-range ratio inverse c d a b two in
+    (a, b, c, d, e, f, i, j, g, h)
+
+pub edges : (width height : ℕ) (ratio inverse sum edge : Double) → 0 < width → width ≤ 2 ^ 26 → 0 < height → height ≤ 2 ^ 26
+    → IsNearest height width ratio → IsNearest (1022 * ratio.parts) ratio.whole inverse
+    → IsNearest (4 * inverse.whole + inverse.parts) (4 * inverse.parts) sum → IsRoot sum.whole sum.parts edge
+    → (2 ^ 32 ≤ edge.parts) × (edge.parts < 2 ^ 55) × (2 ^ 78 ≤ edge.parts * ratio.parts) × (edge.parts * ratio.parts < 2 ^ 116)
+      × (edge.whole ≤ 2 ^ 53)
+edges width height ratio inverse sum edge some small some' small' one two three four =
+    let (_, _, c, d, e, f, i, j, g, h) = ratios width height ratio inverse some small some' small' one two in
+    let (least, most, any) = nearest-range (4 * inverse.whole + inverse.parts) (4 * inverse.parts) sum (omega only i) three in
+    let (k, l, m) = sum-range inverse sum e f (omega only i) three in
+    let (n, o, p, q) = edge-range ratio inverse sum edge c d g h i k l m least most four in
+    let (_, r, _) = root-range sum.whole sum.parts edge any four in
+    (n, o, p, q, r)
+
+-- ---- The tokens
+
+pub few-patches : (rows columns : ℕ) → 0 < rows → 0 < columns → tokens rows columns ≤ 1024
+    → (rows ≤ 1533) × (columns ≤ 3063) × (rows * columns ≤ 9189)
+few-patches rows columns some some' few = go (third rows) (third columns) omega omega omega omega (omega only few)
+  where
+    go : (high wide : ℕ) → 1 ≤ high → 1 ≤ wide → rows ≤ 3 * high → columns ≤ 3 * wide → high * (wide + 1) ≤ 1022
+        → (rows ≤ 1533) × (columns ≤ 3063) × (rows * columns ≤ 9189)
+    go high wide one one' most most' all =
+        (omega only (mul-le-mul_left high one', all, most), omega only (mul-le-mul_right (wide + 1) one, all, most'),
+          omega only (mul-le-mul most most', all, one))
+
+-- ---- The last steps
+
+then : (b : Bool) (X Y : Type 0) → b ≡ true → X → cond b X Y
+then b X Y is x = subst (λ b. cond b X Y) (sym is) x
+
+otherwise : (b : Bool) (X Y : Type 0) → b ≡ false → Y → cond b X Y
+otherwise b X Y is y = subst (λ b. cond b X Y) (sym is) y
+
+-- What `side` needs, if `other` fits its own side and `factor` isn't more.
+pub usable : (num side num' side' : ℕ) (factor other : Double) → 42 ≤ num → 0 < side → side ≤ 2 ^ 26 → IsNearest num side factor
+    → num' ≤ 2 ^ 35 → 0 < side' → side' ≤ 2 ^ 26 → IsNearest num' side' other → factor.whole * other.parts ≤ other.whole * factor.parts
+    → (0 < side') × (side' ≤ 2 ^ 26) × IsPower factor.parts × (0 < factor.parts) × (factor.parts ≤ 2 ^ 74) × (2 ^ 52 ≤ factor.whole)
+      × (factor.whole ≤ 2 ^ 53) × (side' * factor.whole < 2 ^ 53 * factor.parts)
+usable num side num' side' factor other much some small near less some' small' near' order =
+    let (least, most, any) = nearest-range num side factor some near in
+    let (_, _, any') = nearest-range num' side' other some' near' in
+    (some', small', near.0, any, scale-range num side factor much small near, least, most,
+      scaled-side num' side' factor other any any' (omega only (less, small')) near' order)
+
+pub first-is-less : (one other factor : Double) → one.whole * other.parts ≤ other.whole * one.parts → factor ≡ one
+    → factor ≡ cond (leb (one.whole * other.parts) (other.whole * one.parts)) one other
+first-is-less one other factor less same =
+    let is : leb (one.whole * other.parts) (other.whole * one.parts) ≡ true = grind only (less) in
+    same ∙ sym (ap (λ b. cond b one other) is)
+
+pub first-is-more : (one other factor : Double) → other.whole * one.parts < one.whole * other.parts → factor ≡ other
+    → factor ≡ cond (leb (one.whole * other.parts) (other.whole * one.parts)) one other
+first-is-more one other factor more same =
+    let is : leb (one.whole * other.parts) (other.whole * one.parts) ≡ false = grind only (more) in
+    same ∙ sym (ap (λ b. cond b one other) is)
+
+pub narrow : (width height : ℕ) (ratio inverse sum edge : Double) → IsNearest height width ratio
+    → IsNearest (1022 * ratio.parts) ratio.whole inverse → IsNearest (4 * inverse.whole + inverse.parts) (4 * inverse.parts) sum
+    → IsRoot sum.whole sum.parts edge → 2 * edge.whole - edge.parts < 2 * edge.parts → IsShrunk width height 1533 3
+narrow width height ratio inverse sum edge one two three four less =
+    let is : ltb (2 * edge.whole - edge.parts) (2 * edge.parts) ≡ true = grind only (less) in
+    (ratio, inverse, sum, edge, one, two, three, four, then _ _ _ is (refl, refl))
+
+pub low : (width height : ℕ) (ratio inverse sum edge down : Double) → IsNearest height width ratio
+    → IsNearest (1022 * ratio.parts) ratio.whole inverse → IsNearest (4 * inverse.whole + inverse.parts) (4 * inverse.parts) sum
+    → IsRoot sum.whole sum.parts edge → 2 * edge.parts ≤ 2 * edge.whole - edge.parts
+    → IsNearest ((2 * edge.whole - edge.parts) * ratio.whole) (2 * edge.parts * ratio.parts) down → down.whole < down.parts
+    → IsShrunk width height 3 3063
+low width height ratio inverse sum edge down one two three four more five less =
+    let is : ltb (2 * edge.whole - edge.parts) (2 * edge.parts) ≡ false = grind only (more) in
+    let is' : ltb down.whole down.parts ≡ true = grind only (less) in
+    (ratio, inverse, sum, edge, one, two, three, four,
+      otherwise _ _ _ is (down, five, then _ _ _ is' (refl, refl)))
+
+pub scaled : (width height rows columns : ℕ) (ratio inverse sum edge down first second factor : Double) → IsNearest height width ratio
+    → IsNearest (1022 * ratio.parts) ratio.whole inverse → IsNearest (4 * inverse.whole + inverse.parts) (4 * inverse.parts) sum
+    → IsRoot sum.whole sum.parts edge → 2 * edge.parts ≤ 2 * edge.whole - edge.parts
+    → IsNearest ((2 * edge.whole - edge.parts) * ratio.whole) (2 * edge.parts * ratio.parts) down → down.parts ≤ down.whole
+    → IsNearest ((2 * edge.whole - edge.parts) / (2 * edge.parts) * 42) width first
+    → IsNearest (down.whole / down.parts * 42) height second
+    → factor ≡ cond (leb (first.whole * second.parts) (second.whole * first.parts)) first second
+    → IsSide height factor rows → IsSide width factor columns → IsShrunk width height rows columns
+scaled width height rows columns ratio inverse sum edge down first second factor one two three four more five more' six seven same high wide =
+    let is : ltb (2 * edge.whole - edge.parts) (2 * edge.parts) ≡ false = grind only (more) in
+    let is' : ltb down.whole down.parts ≡ false = grind only (more') in
+    (ratio, inverse, sum, edge, one, two, three, four,
+      otherwise _ _ _ is (down, five, otherwise _ _ _ is'
+        (first, second, six, seven, subst (λ f. IsSide height f rows) same high, subst (λ f. IsSide width f columns) same wide)))

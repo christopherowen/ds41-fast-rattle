@@ -1,0 +1,89 @@
+//! What is said of a text that isn't JSON.
+
+use crate::Wrong;
+use std::vec::Vec;
+
+ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
+ghost { from Rattle.json.specs use first_character, hex_large, laters, message };
+
+/// Adds a number in decimal.
+#[total]
+pub fn push_number(out: &mut Vec<u8>, n: u64)
+    ensures { out.new ≡ out.old ++ of_natural n }
+{
+    if n >= 10 {
+        push_number(out, n / 10);
+    }
+    out.push(b'0' + (n % 10) as u8);
+}
+
+#[total]
+fn as_large_hex(value: u8) -> u8
+    requires { value < 16 }
+    ensures { result ≡ hex_large value }
+{
+    if value < 10 { b'0' + value } else { b'A' - 10 + value }
+}
+
+/// Adds the bytes of the character that begins at a place.
+#[total]
+fn push_character(out: &mut Vec<u8>, text: &[u8], at: usize)
+    requires { at ≤ length text.now }
+    ensures { out.new ≡ out.old ++ first_character (drop at text.now) }
+{
+    if at == text.len() {
+        return;
+    }
+    out.push(text[at]);
+    let mut now = at + 1;
+    while now < text.len() {
+        let c = text[now];
+        if c < 128 || c >= 192 {
+            break;
+        }
+        out.push(c);
+        now += 1;
+    }
+}
+
+/// The original's text for an error in `text`. `NotUtf8` is the only one that it doesn't have.
+#[total]
+pub fn message_of(text: &[u8], wrong: Wrong) -> Vec<u8>
+    ensures { result ≡ message text.now wrong }
+{
+    let mut out = Vec::new();
+    match wrong {
+        Wrong::TooDeep => out.extend_from_copies(b"JSON nesting depth exceeded"),
+        Wrong::End => out.extend_from_copies(b"unexpected EOF in JSON"),
+        Wrong::Literal => out.extend_from_copies(b"invalid JSON literal"),
+        Wrong::Token(left) => {
+            out.extend_from_copies(b"unexpected JSON token at byte ");
+            push_number(&mut out, text.len().saturating_sub(left) as u64);
+        }
+        Wrong::Digit => out.extend_from_copies(b"expected digit in JSON number"),
+        Wrong::Quote => out.extend_from_copies(b"expected '\"'"),
+        Wrong::Hex => out.extend_from_copies(b"invalid \\u hex escape"),
+        Wrong::NoLow => out.extend_from_copies(b"missing low surrogate"),
+        Wrong::BadLow => out.extend_from_copies(b"invalid low surrogate"),
+        Wrong::Scalar => out.extend_from_copies(b"invalid Unicode escape"),
+        Wrong::OpenEscape => out.extend_from_copies(b"unterminated escape"),
+        Wrong::Escape(left) => {
+            out.extend_from_copies(b"invalid JSON escape '\\");
+            push_character(&mut out, text, text.len().saturating_sub(left));
+            out.push(b'\'');
+        }
+        Wrong::Control(c) => {
+            out.extend_from_copies(b"unescaped control character U+00");
+            out.push(as_large_hex(c / 16));
+            out.push(as_large_hex(c % 16));
+            out.extend_from_copies(b" in JSON string");
+        }
+        Wrong::OpenString => out.extend_from_copies(b"unterminated JSON string"),
+        Wrong::NotUtf8 => out.extend_from_copies(b"a JSON string has to be UTF-8"),
+        Wrong::Items => out.extend_from_copies(b"expected ',' or ']' in JSON array"),
+        Wrong::Colon => out.extend_from_copies(b"expected ':' in JSON object"),
+        Wrong::Entries => out.extend_from_copies(b"expected ',' or '}' in JSON object"),
+        Wrong::Trailing => out.extend_from_copies(b"trailing data after JSON value"),
+    }
+    out
+}

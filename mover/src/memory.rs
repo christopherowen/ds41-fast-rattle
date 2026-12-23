@@ -49,7 +49,7 @@ unsafe impl Plain for ds41_core::Quad {}
 unsafe impl Plain for ds41_prefill::attention::Coded {}
 // SAFETY: the same.
 unsafe impl Plain for ds41_prefill::attention::Entry {}
-// SAFETY: words.
+// SAFETY: 32 heads with 128 codes and four scales each, all in words, with a size of 2176.
 unsafe impl Plain for ds41_attention::top_keys::Query {}
 // SAFETY: a word and two halves of one.
 unsafe impl Plain for ds41_prefill::routes::Work {}
@@ -554,6 +554,18 @@ impl<'a, T: Plain> Read<'a, T> {
 impl<'a, T: Plain> Write<'a, T> {
     pub fn of<U: Plain>(self) -> Result<Write<'a, U>> {
         Ok(Write { view: cast(self.view)?, from: PhantomData })
+    }
+
+    /// A part of it, for a launch that writes nothing else.
+    pub fn part(&mut self, range: impl RangeBounds<usize>) -> Result<Write<'_, T>> {
+        let (from, len) = part(range, self.view.len(), "a part of a buffer")?;
+        let start = self.view.cu_deviceptr() + (from * size_of::<T>()) as u64;
+        let bytes = len * size_of::<T>();
+        let whole = Bytes { start, bytes, context: self.view.context().clone() };
+        // SAFETY: the part is inside of what this has, any bytes are a `T`, and nobody can use the rest while the part
+        // borrows it.
+        let view = unsafe { DeviceBuffer::from_storage(RawDeviceBuffer::foreign(Arc::new(whole), bytes), len) }?;
+        Ok(Write { view, from: PhantomData })
     }
 
     /// For a kernel whose threads all write to it, with atomics.

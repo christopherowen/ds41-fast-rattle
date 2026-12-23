@@ -423,6 +423,8 @@ int main(int argc, char** argv) {
     run("fork_nothing", [] { branch({2}, {2}, -1, 1); });
     // Between 2561 and 4095 rows the first step of the experts has a kernel that no other prompt here needs.
     run("prefill_3000", [] { prefill(50, 3000, 16384); });
+    // From 12000 to 14335 rows it has yet another one. The odd count also leaves an entry of the index incomplete.
+    run("prefill_13001", [] { prefill(51, 13001, 16384); });
     // Fewer guesses than the drafter's layers always make, and then other tokens in the place of a guess.
     for (int k : {1, 2, 3, 4, 5}) run("draft_1_of_" + std::to_string(k), [&] { draft({9}, k); });
     run("draft_follow", [] { follow(9, 0, 2000, 2); });

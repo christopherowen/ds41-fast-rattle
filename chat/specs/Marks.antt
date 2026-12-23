@@ -1,0 +1,70 @@
+-- Which special tokens a prompt has.
+
+from Prim.Native.Nat use ℕ
+from Rattle.chat.specs.Parts use is_empty
+from Rattle.chat.specs.Prompt use is_assistant
+from Rattle.chat.types use
+    message-Block as Block, message-Call as Call, message-Message as Message, message-Piece as Piece,
+    prompt-Wrong as Wrong
+from Rattle.tokens.specs.Vocabulary use same
+from Rattle.tokens.types use prompt-Part as Part
+from RattleGenerated.Prelude use Err, Ok, Result
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+-- The special tokens of a prompt, in their order.
+abbrev pub marks : List Part → List (List ℕ)
+marks [] = []
+marks (part ∷ later) = cond (part.special && not (is_empty part.text)) (part.text ∷ marks later) (marks later)
+
+abbrev pub marked : Result (List Part) Wrong → Result (List (List ℕ)) Wrong
+marked (Ok parts) = Ok (marks parts)
+marked (Err wrong) = Err wrong
+
+abbrev pub is_one_of : (tokens : List (List ℕ)) (text : List ℕ) → Bool
+is_one_of [] text = false
+is_one_of (token ∷ others) text = same token text || is_one_of others text
+
+abbrev pub all_of : (tokens list : List (List ℕ)) → Bool
+all_of tokens [] = true
+all_of tokens (text ∷ later) = is_one_of tokens text && all_of tokens later
+
+-- ## A conversation without its texts
+--
+-- Only what the model said and thought stays, and what it gave to its tools: the format gives it some tokens there.
+
+abbrev pub bare_piece : Piece → Piece
+bare_piece (Piece.Text _) = Piece.Text []
+bare_piece (Piece.Other _) = Piece.Other []
+bare_piece piece = piece
+
+abbrev pub bare_pieces : List Piece → List Piece
+bare_pieces [] = []
+bare_pieces (piece ∷ later) = bare_piece piece ∷ bare_pieces later
+
+abbrev pub bare_block : Block → Block
+bare_block (Block.Text _) = Block.Text []
+bare_block (Block.Tools _ _) = Block.Tools [] []
+bare_block (Block.Format _) = Block.Format []
+bare_block (Block.Image image) = Block.Image image
+bare_block (Block.Answer _ pieces) = Block.Answer [] (bare_pieces pieces)
+bare_block (Block.Other _) = Block.Other []
+
+abbrev pub bare_blocks : List Block → List Block
+bare_blocks [] = []
+bare_blocks (block ∷ later) = bare_block block ∷ bare_blocks later
+
+abbrev pub bare_calls : List Call → List Call
+bare_calls [] = []
+bare_calls (call ∷ later) = record { name = []; params = call.params; } ∷ bare_calls later
+
+abbrev pub bare_message : Message → Message
+bare_message message = record {
+  role = message.role; blocks = cond (is_assistant message.role) message.blocks (bare_blocks message.blocks);
+  reasoning = message.reasoning; calls = bare_calls message.calls; ids = []; answers = [];
+  has_tools = message.has_tools; task = message.task; goes_on = message.goes_on;
+}
+
+abbrev pub bare : List Message → List Message
+bare [] = []
+bare (message ∷ later) = bare_message message ∷ bare later

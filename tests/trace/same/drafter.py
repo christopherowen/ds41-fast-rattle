@@ -31,7 +31,7 @@ def sink(of):
     """Where a kernel of the experts sends its sums: the ring's memory, and which of its places."""
     control, state, waves, op, flags, m, split, *_ = of.strip('{}').split()
     assert split == '0'
-    return [control, 1, state, 1, 'ring_control1053', '~', waves + '+~', 4], [op, flags]
+    return [control, 1, state, 1, 'ring_control', '~', waves + '+~', 4], [op, flags]
 
 # ---------------------------------------------------------------- the batch
 @same.launch('dspark_unpack_meta_slab_kernel')
@@ -106,7 +106,7 @@ def project_queries(l):
     # The ring's kernel sends them on, and nobody reads the buffer that ds41-fast names too.
     return f'project_queries_{most}' + '_wide_early' * is_early, [
         *coded(x, scales, m, ROW, 16, scale), *matrix(q, q_scales, 320 * ROW, scale),
-        *matrix(kv, kv_scales, 128 * ROW, scale), *same.nothing, control, 1, state, 1, waves, 1, 'ring_control1053',
+        *matrix(kv, kv_scales, 128 * ROW, scale), *same.nothing, control, 1, state, 1, waves, 1, 'ring_control',
         '~', flags, 0, 0, *same.nothing, m, q_row, kv_row, row, 0, 0]
 
 @same.launch('rt_unpack_qkv_ag_bf16')

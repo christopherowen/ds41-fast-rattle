@@ -1,0 +1,161 @@
+//! A string: what stands between its quotes, and what that means.
+
+use crate::Wrong;
+use std::vec::Vec;
+
+ghost { from Rattle.core.specs.Text.Str use is_utf8 };
+ghost { from Rattle.core.specs.Text.Utf8 use encode };
+ghost { from Rattle.json.specs use Reads, char_after, hex_value, is_hex, quad, string };
+
+/// Whether these bytes are UTF-8.
+#[total]
+pub fn is_text(bytes: &[u8]) -> bool
+    ensures { result ≡ is_utf8 bytes.now }
+{
+    match std::str::from_utf8(bytes) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+#[total]
+fn hex_digit(c: u8) -> Option<u32>
+    ensures { result ≡ cond (is_hex c) (Some (hex_value c)) None }
+    ensures small { (value : ℕ) → result ≡ Some value → value < 16 }
+{
+    if b'0' <= c && c <= b'9' {
+        Some((c - b'0') as u32)
+    } else if b'a' <= c && c <= b'f' {
+        Some((c - b'a' + 10) as u32)
+    } else if b'A' <= c && c <= b'F' {
+        Some((c - b'A' + 10) as u32)
+    } else {
+        None
+    }
+}
+
+/// `parse_hex_quad`: four digits.
+#[total]
+fn hex_quad(text: &[u8], at: usize) -> Result<(u32, usize), Wrong>
+    requires { at ≤ length text.now }
+    ensures { Reads text.now (quad (drop at text.now)) result }
+    ensures small { (done : _) → result ≡ Ok done → (done.0 < 65536) × (done.1 ≡ at + 4) }
+{
+    if text.len() - at < 4 {
+        return Err(Wrong::Hex);
+    }
+    let Some(a) = hex_digit(text[at]) else { return Err(Wrong::Hex) };
+    let Some(b) = hex_digit(text[at + 1]) else { return Err(Wrong::Hex) };
+    let Some(c) = hex_digit(text[at + 2]) else { return Err(Wrong::Hex) };
+    let Some(d) = hex_digit(text[at + 3]) else { return Err(Wrong::Hex) };
+    Ok((a * 4096 + b * 256 + c * 16 + d, at + 4))
+}
+
+/// The character that an escape stands for, from what follows its backslash.
+#[total]
+fn escaped(text: &[u8], at: usize) -> Result<(u32, usize), Wrong>
+    requires { at ≤ length text.now }
+    ensures { Reads text.now (char_after (drop at text.now)) result }
+    ensures small { (done : _) → result ≡ Ok done → (done.0 < 1114112) × (at < done.1) }
+{
+    if at == text.len() {
+        return Err(Wrong::OpenEscape);
+    }
+    let c = text[at];
+    let after = at + 1;
+    if c == b'"' || c == b'\\' || c == b'/' {
+        return Ok((c as u32, after));
+    }
+    if c == b'b' {
+        return Ok((8, after));
+    }
+    if c == b'f' {
+        return Ok((12, after));
+    }
+    if c == b'n' {
+        return Ok((10, after));
+    }
+    if c == b'r' {
+        return Ok((13, after));
+    }
+    if c == b't' {
+        return Ok((9, after));
+    }
+    if c != b'u' {
+        return Err(Wrong::Escape(text.len() - at));
+    }
+    let (high, after) = hex_quad(text, after)?;
+    if 0xdc00 <= high && high < 0xe000 {
+        return Err(Wrong::Scalar);
+    }
+    if high < 0xd800 || 0xe000 <= high {
+        return Ok((high, after));
+    }
+    if text.len() - after < 2 || text[after] != b'\\' || text[after + 1] != b'u' {
+        return Err(Wrong::NoLow);
+    }
+    let (low, after) = hex_quad(text, after + 2)?;
+    if low < 0xdc00 || 0xe000 <= low {
+        return Err(Wrong::BadLow);
+    }
+    Ok((0x10000 + (high - 0xd800) * 1024 + (low - 0xdc00), after))
+}
+
+/// Adds a character in UTF-8.
+#[total]
+pub fn push_char(found: &mut Vec<u8>, c: u32)
+    requires { c < 1114112 }
+    ensures { found.new ≡ found.old ++ encode c }
+{
+    if c < 0x80 {
+        found.push(c as u8);
+        return;
+    }
+    if c < 0x800 {
+        found.push((0xc0 + c / 0x40) as u8);
+        found.push((0x80 + c % 0x40) as u8);
+        return;
+    }
+    if c < 0x10000 {
+        found.push((0xe0 + c / 0x1000) as u8);
+        found.push((0x80 + c / 0x40 % 0x40) as u8);
+        found.push((0x80 + c % 0x40) as u8);
+        return;
+    }
+    found.push((0xf0 + c / 0x40000) as u8);
+    found.push((0x80 + c / 0x1000 % 0x40) as u8);
+    found.push((0x80 + c / 0x40 % 0x40) as u8);
+    found.push((0x80 + c % 0x40) as u8);
+}
+
+/// `parse_str` after the opening quote.
+#[total]
+pub fn read_string(text: &[u8], at: usize) -> Result<(Vec<u8>, usize), Wrong>
+    requires { at ≤ length text.now }
+    ensures { Reads text.now (string (length (drop at text.now)) [] (drop at text.now)) result }
+    ensures on { (done : _) → result ≡ Ok done → at < done.1 }
+{
+    let mut found: Vec<u8> = Vec::new();
+    let mut now = at;
+    while now < text.len() {
+        let c = text[now];
+        now += 1;
+        if c == b'"' {
+            if is_text(&found) {
+                return Ok((found, now));
+            }
+            return Err(Wrong::NotUtf8);
+        }
+        if c == b'\\' {
+            let (means, after) = escaped(text, now)?;
+            push_char(&mut found, means);
+            now = after;
+        } else {
+            if c < 0x20 {
+                return Err(Wrong::Control(c));
+            }
+            found.push(c);
+        }
+    }
+    Err(Wrong::OpenString)
+}

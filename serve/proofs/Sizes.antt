@@ -1,0 +1,47 @@
+-- What `job` says of a slot's text.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sizes {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.admit.specs.Memory use active_of, promised
+from Rattle.admit.types use memory-Active as Active
+use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Lists use not-none, read, same-some
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Each promise is a part of all that is promised.
+promised-one : (slot : ℕ) (all : List Active) {one : Active} → active_of slot all ≡ Some one → one.end ≤ promised all
+promised-one _ [] none = absurd (not-none (sym none))
+promised-one slot (first ∷ rest) {one} is = on (eqb first.slot slot) is (promised-one slot rest)
+  where
+    on : (test : Bool) → cond test (Some first) (active_of slot rest) ≡ Some one
+        → (active_of slot rest ≡ Some one → one.end ≤ promised rest) → one.end ≤ first.end + promised rest
+    on true same _ = omega only (ap (λ (it : Active). it.end) (same-some same))
+    on false there more = omega only (more there)
+
+pub impl-Engine-job-returns-clause-is : goal.impl-Engine-job-returns-clause-is-goal
+impl-Engine-job-returns-clause-is it = read None it.deref.ensures.value refl it.element-value.is
+
+pub impl-Engine-job-returns-clause-known : goal.impl-Engine-job-returns-clause-known-goal
+impl-Engine-job-returns-clause-known it one is =
+    let engine = it.args.self.now in
+    let runs = it.ranges.self-invariant.sane.runs it.args.slot one
+      (sym (read None it.deref.ensures.value refl it.element-value.is) ∙ is) in
+    let memory = it.ranges.self-memory-invariant in
+    (runs.prompt.0, runs.prompt.1, runs.more,
+      omega only (runs.same_end, promised-one it.args.slot engine.memory.active runs.active, memory.sound.fits, memory.bounded))
+
+pub impl-Pass-parts-returns-clause-inside : goal.impl-Pass-parts-returns-clause-inside-goal
+impl-Pass-parts-returns-clause-inside it at part is =
+    let engine = it.args.self.now.engine in
+    let own = it.ranges.self-invariant.planned.each at part (ap (λ parts. get_elem? parts at) (sym it.as_slice.ensures.value) ∙ is) in
+    let runs = it.ranges.self-engine-invariant.sane.runs part.slot own.one own.is_job in
+    let memory = it.ranges.self-engine-memory-invariant in
+    (runs.inside,
+      omega only (own.room, runs.same_end, promised-one part.slot engine.memory.active runs.active, memory.sound.fits,
+        memory.bounded))

@@ -1,0 +1,94 @@
+//! Arithmetic of doubles, in whole numbers only.
+//!
+//! The original plans the patches of an image in doubles, and what it rounds away changes the plan of each 20th size.
+//! So each step is rounded here in the same way, to the nearest double, and to the even one of two that are as near.
+
+ghost { from Rattle.images.specs use IsNearest, IsPower, IsRoot, Nearest };
+ghost { from std.Bool use false };
+
+/// 2 ^ 52 and 2 ^ 53. Each double here is a whole number between them, over a power of two.
+pub const LEAST: u128 = 4_503_599_627_370_496;
+pub const MOST: u128 = 9_007_199_254_740_992;
+
+/// A double above 0: `whole / parts`. It has all of its 53 bits in `whole`.
+#[derive(Clone, Copy)]
+#[total]
+pub struct Double {
+    pub whole: u128,
+    /// A power of two.
+    pub parts: u128,
+}
+
+/// `num / den` as the nearest whole number, and as the even one of two.
+#[total]
+fn half_even(num: u128, den: u128) -> u128
+    requires { 0 < den × den ≤ 2 ^ 126 × num < 2 ^ 127 }
+    ensures { Nearest num den result }
+{
+    let whole = num / den;
+    let twice = num % den * 2;
+    if twice > den || twice == den && whole % 2 == 1 { whole + 1 } else { whole }
+}
+
+/// The double nearest to `num / den`.
+#[total]
+pub fn quotient(num: u128, den: u128) -> Double
+    requires { 0 < num × 0 < den × den ≤ 2 ^ 74 × num < 2 ^ 53 * den }
+    ensures { IsNearest num den result }
+{
+    let mut scaled = num;
+    let mut parts = 1;
+    while scaled < den * LEAST {
+        scaled *= 2;
+        parts *= 2;
+    }
+    Double { whole: half_even(scaled, den), parts }
+}
+
+/// The double nearest to `num / parts`, if `parts` is a power of two.
+#[total]
+pub fn rounded(num: u128, parts: u128) -> Double
+    requires { IsPower parts × 2 ^ 52 ≤ num × num < 2 ^ 127 × num < 2 ^ 53 * parts }
+    ensures { IsNearest num parts result }
+{
+    let mut step = 1;
+    let mut left = parts;
+    while num / step >= MOST {
+        step *= 2;
+        left /= 2;
+    }
+    Double { whole: half_even(num, step), parts: left }
+}
+
+/// The double nearest to the square root of one.
+#[total]
+pub fn root(of: Double) -> Double
+    requires { IsPower of.parts × 2 ^ 52 ≤ of.whole × of.whole ≤ 2 ^ 53 × of.parts ≤ 2 ^ 80 }
+    ensures { IsRoot of.whole of.parts result }
+{
+    let mut parts = 1;
+    let mut rest = of.parts;
+    while rest >= 4 {
+        parts *= 2;
+        rest /= 4;
+    }
+    let mut scaled = of.whole;
+    if rest == 2 {
+        parts *= 2;
+        scaled *= 2;
+    }
+    while scaled < LEAST * LEAST {
+        parts *= 2;
+        scaled *= 4;
+    }
+    let mut low = 0;
+    let mut gap = MOST;
+    while gap > 1 {
+        gap /= 2;
+        if (low + gap) * (low + gap) <= scaled {
+            low += gap;
+        }
+    }
+    let whole = if scaled - low * low > low { low + 1 } else { low };
+    Double { whole, parts }
+}

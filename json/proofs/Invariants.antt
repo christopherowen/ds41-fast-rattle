@@ -1,0 +1,124 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.json.crate.given as given
+use Rattle.json.specs as specs
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.json.types use Entries, Entry, Entry-list-back, Items, Json, Json-list-back
+from RattleGenerated.Prelude use Ok
+from native.List use drop, length, take
+from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.std.specs.Collections.BTree use entries, lookup
+from RattleOwnership.References use MutValue, RefValue
+from RattleGenerated.Prelude use Bool, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub Json-impl-Drop-drop-size {𝓁} : given.Json-impl-Drop-drop-size-type {𝓁}
+Json-impl-Drop-drop-size = specs.size
+abbrev pub Entry-impl-Drop-drop-size {𝓁} : given.Entry-impl-Drop-drop-size-type {𝓁}
+Entry-impl-Drop-drop-size = specs.size_entry
+
+abbrev pub number-digits {𝓁} : given.number-digits-given {𝓁, _}
+number-digits = record {
+  loop-after = λ now. (now.at < now.after) × (now.after ≤ length now.text.now)
+      × (specs.some_digits (drop now.at now.text.now) ≡ Ok (specs.drop_digits (drop now.after now.text.now)));
+  loop-after-measure = λ now. length now.text - now.after;
+}
+
+abbrev pub string-read_string {𝓁} : given.string-read_string-given {𝓁, _}
+string-read_string = record {
+  loop-now = λ now. (now.at ≤ now.now) × (now.now ≤ length now.text.now)
+      × (specs.string (length (drop now.now now.text.now)) now.found (drop now.now now.text.now)
+        ≡ specs.string (length (drop now.at now.text.now)) [] (drop now.at now.text.now));
+  loop-now-measure = λ now. length now.text - now.now;
+}
+
+abbrev pub read-skip_blanks {𝓁} : given.read-skip_blanks-given {𝓁, _}
+read-skip_blanks = record {
+  loop-now = λ now. (now.at ≤ now.now) × (now.now ≤ length now.text.now)
+      × (specs.skip (drop now.now now.text.now) ≡ specs.skip (drop now.at now.text.now));
+  loop-now-measure = λ now. length now.text - now.now;
+}
+
+abbrev pub read-read_literal {𝓁} : given.read-read_literal-given {𝓁, _}
+read-read_literal = record {
+  loop-same = λ now. (now.same ≤ length now.word.now) × (now.at + length now.word.now ≤ length now.text.now)
+      × (specs.starts (drop now.same now.word.now) (drop (now.at + now.same) now.text.now)
+        ≡ specs.starts now.word.now (drop now.at now.text.now));
+  loop-same-measure = λ now. length now.word - now.same;
+}
+
+abbrev pub read-read_value-size : (text : RefValue (List ℕ)) (at levels : ℕ) → ℕ
+read-read_value-size _ _ levels = 4 * levels
+abbrev pub read-read_begun-size : (text : RefValue (List ℕ)) (at levels : ℕ) → ℕ
+read-read_begun-size _ _ levels = 4 * levels + 3
+abbrev pub read-read_member-size : (text : RefValue (List ℕ)) (at levels : ℕ) → ℕ
+read-read_member-size _ _ levels = 4 * levels + 1
+abbrev pub read-read_array-size : (text : RefValue (List ℕ)) (at levels : ℕ) → ℕ
+read-read_array-size _ _ levels = 4 * levels + 1
+abbrev pub read-read_object-size : (text : RefValue (List ℕ)) (at levels : ℕ) → ℕ
+read-read_object-size _ _ levels = 4 * levels + 2
+
+abbrev pub read-read_array {𝓁} : given.read-read_array-given {𝓁, _}
+read-read_array = record {
+  items = λ now. (now.at ≤ now.now) × (now.now ≤ length now.text.now)
+      × (specs.many (specs.value now.levels) 93 Items (suc (length (drop now.now now.text.now))) now.items
+        (drop now.now now.text.now)
+        ≡ specs.list (specs.value now.levels) 93 Items (drop now.at now.text.now));
+  items-measure = λ now. length now.text - now.now;
+}
+
+abbrev pub read-read_object {𝓁} : given.read-read_object-given {𝓁, _}
+read-read_object = record {
+  entries = λ now. (now.at ≤ now.now) × (now.now ≤ length now.text.now)
+      × (specs.many (specs.member (specs.value now.levels)) 125 Entries
+        (suc (length (drop now.now now.text.now))) now.entries (drop now.now now.text.now)
+        ≡ specs.list (specs.member (specs.value now.levels)) 125 Entries (drop now.at now.text.now));
+  entries-measure = λ now. length now.text - now.now;
+}
+
+abbrev pub names-last_values {𝓁} : given.names-last_values-given {𝓁, _}
+names-last_values = record {
+  loop-entry = λ now. (specs.put_all now.found now.entry-iterator ≡ specs.once now.args.entries)
+      × ((name : List ℕ) → lookup (text_cmp name) (entries now.places) ≡ specs.place_of name now.found);
+}
+
+abbrev pub names-impl-Json-get {𝓁} : given.names-impl-Json-get-given {𝓁, _}
+names-impl-Json-get = record {
+  loop-entry = λ now. specs.value_of now.name.now now.entry-iterator ≡ specs.named now.name.now now.self.now;
+}
+
+abbrev pub write-push_escaped {𝓁} : given.write-push_escaped-given {𝓁, _}
+write-push_escaped = record {
+  loop-c = λ now. (now.out.new ≡ now.args.out.new)
+    × (now.out.old ++ specs.escapes now.c-iterator ≡ now.args.out.old ++ specs.escapes now.text.now);
+}
+
+abbrev pub write-push_json-size : (out : MutValue (List ℕ)) (value : RefValue Json) (spaced : Bool) → ℕ
+write-push_json-size _ value _ = specs.size value.now
+abbrev pub write-push_entry-size : (out : MutValue (List ℕ)) (entry : RefValue Entry) (spaced : Bool) → ℕ
+write-push_entry-size _ entry _ = specs.size_entry entry.now
+
+abbrev pub write-push_json {𝓁} : given.write-push_json-given {𝓁, _}
+write-push_json = record {
+  loop-item = λ now. (now.out.new ≡ now.args.out.new)
+    × (now.out.old ++ specs.written_items now.spaced now.first (Json-list-back now.item-iterator)
+        ≡ now.args.out.old ++ (91 ∷ specs.written_items now.spaced true (Json-list-back now.items.now)))
+      × (specs.size_items (Json-list-back now.item-iterator) ≤ specs.size_items (Json-list-back now.items.now));
+  loop-entry = λ now. (now.out.new ≡ now.args.out.new)
+    × (now.out.old ++ specs.written_entries now.spaced now.first (Entry-list-back now.entry-iterator)
+        ≡ now.args.out.old ++ (123 ∷ specs.written_entries now.spaced true (Entry-list-back now.entries.now)))
+      × (specs.size_entries (Entry-list-back now.entry-iterator) ≤ specs.size_entries
+        (Entry-list-back now.entries.now));
+}
+
+abbrev pub message-push_number-size : (out : MutValue (List ℕ)) (n : ℕ) → ℕ
+message-push_number-size _ n = n
+
+abbrev pub message-push_character {𝓁} : given.message-push_character-given {𝓁, _}
+message-push_character = record {
+  loop-now = λ now. (now.now ≤ length now.text.now) × (now.out.new ≡ now.args.out.new)
+      × (now.out.old ++ specs.laters (drop now.now now.text.now)
+        ≡ now.args.out.old ++ specs.first_character (drop now.at now.text.now));
+  loop-now-measure = λ now. length now.text - now.now;
+}

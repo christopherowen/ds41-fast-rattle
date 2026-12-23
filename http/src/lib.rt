@@ -1,0 +1,167 @@
+//! HTTP/1.1: reading a request, and writing a response and its events.
+//!
+//! What is refused is refused so that no two readers can take the same bytes for different requests: a line of the head
+//! ends with CR and LF and with nothing else, a name stands right before its colon, a line isn't continued on the next
+//! one, there is one length or none, and never one beside a transfer coding.
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod answer;
+pub mod bytes;
+pub mod events;
+pub mod failure;
+pub mod framing;
+pub mod head;
+pub mod host;
+pub mod reader;
+pub mod sender;
+
+use std::vec::Vec;
+
+/// A line of the head.
+#[derive(Drop)]
+#[total]
+pub struct Field {
+    pub name: Vec<u8>,
+    /// Without the blanks around it.
+    pub value: Vec<u8>,
+}
+
+#[derive(Drop)]
+#[total]
+pub struct Head {
+    pub method: Vec<u8>,
+    pub target: Vec<u8>,
+    /// HTTP/1.1, and not HTTP/1.0.
+    pub newer: bool,
+    pub fields: Vec<Field>,
+}
+
+/// How long the body is.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Framing {
+    Length(usize),
+    Chunked,
+}
+
+/// Why a request is refused.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Why {
+    /// The head isn't one line `METHOD TARGET HTTP/1.1` and lines `NAME: VALUE`.
+    BadHead,
+    /// A `Content-Length` isn't digits.
+    BadLength,
+    /// Two of them aren't the same.
+    TwoLengths,
+    /// A `Transfer-Encoding` isn't `chunked`, or there are two.
+    Coding,
+    /// Both of them.
+    Both,
+    /// The request is longer than it may be.
+    TooLarge,
+    /// A chunk doesn't begin with its size.
+    Size,
+    /// The line with a chunk's size is too long.
+    LongSize,
+    /// No CR and LF follow a chunk.
+    ChunkEnd,
+    /// A line after the last chunk has a control character.
+    Trailer,
+    LongTrailer,
+    NotUtf8,
+    /// The bytes end before the request does.
+    Ended,
+}
+
+/// Where the reader is.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Stage {
+    /// In the head, with so many bytes of its end.
+    InHead(u8),
+    /// In a body with a length. So many bytes are left.
+    InBody(usize),
+    /// In a chunk's size: if there is a digit, and the size so far.
+    InSize(bool, usize),
+    /// In the blanks behind the size.
+    InBlanks(usize),
+    /// Behind a `;`.
+    InExtension(usize),
+    AfterSize(usize),
+    /// In a chunk. So many bytes are left.
+    InData(usize),
+    AfterData,
+    AfterDataCr,
+    /// Where a line behind the last chunk begins.
+    AtTrailer,
+    InTrailer,
+    AfterTrailer,
+    AfterLast,
+    Done,
+    Refused(Why),
+}
+
+/// A request.
+#[derive(Drop)]
+#[total]
+pub struct Request {
+    pub head: Head,
+    pub body: Vec<u8>,
+}
+
+/// Reads one request.
+#[derive(Drop)]
+#[total]
+pub struct Reader {
+    /// The head and the body together may have this many bytes.
+    pub most: usize,
+    pub stage: Stage,
+    /// The bytes of the head.
+    pub head: Vec<u8>,
+    pub body: Vec<u8>,
+    pub found: Option<Head>,
+    /// How many bytes of a chunked body aren't data, and how many of them are in this line.
+    pub extra: usize,
+    pub line: usize,
+}
+
+/// Whether a request may come in by the host that it names.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Access {
+    Open,
+    /// It names none.
+    NoHost,
+    /// It names another one, or two.
+    Elsewhere,
+}
+
+#[derive(Clone, Copy)]
+#[total]
+pub enum Status {
+    Fine,
+    BadRequest,
+    Forbidden,
+    NotFound,
+    Timeout,
+    PayloadTooLarge,
+    Internal,
+    NotImplemented,
+    Unavailable,
+    GatewayTimeout,
+    Overloaded,
+}
+
+/// What a response's body is.
+#[derive(Clone, Copy)]
+#[total]
+pub enum Kind {
+    JsonText,
+    PlainText,
+    /// Events that are there all at once.
+    EventStream,
+    /// Something without a type.
+    Bare,
+}

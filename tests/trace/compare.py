@@ -199,10 +199,10 @@ def main():
         rule = rules.launches.get(launch.name)
         if rule:
             try: name, arguments = rule(launch)
-            except (AssertionError, KeyError, ValueError) as e:
-                # Nothing here looks like this, so the line differs, and all others are still compared.
-                at = traceback.extract_tb(e.__traceback__)[-1]
-                return f'{line} but {os.path.basename(at.filename)}:{at.lineno} is not for it', False
+            except (AssertionError, LookupError, ValueError) as error:
+                # It counts as a difference.
+                at = traceback.extract_tb(error.__traceback__)[-1]
+                return f'the rule at {os.path.basename(at.filename)}:{at.lineno} does not expect: {line}', False
             arguments = [str(a) for a in arguments]
         else:
             loose[launch.name] += 1

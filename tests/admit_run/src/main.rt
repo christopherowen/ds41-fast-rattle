@@ -29,7 +29,7 @@ fn main() -> u8 {
     };
     let count = word(input.as_slice(), 0);
     let capacity = word(input.as_slice(), 1);
-    if count > 65536 {
+    if count > 65536 || capacity >= 2147483648 {
         return 2;
     }
     let mut memory = Memory::new(count, capacity);
