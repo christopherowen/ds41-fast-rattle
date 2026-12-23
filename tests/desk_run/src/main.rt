@@ -1,0 +1,274 @@
+//! Plays connections with `desk`, for a comparison with the server's Rust.
+//!
+//! The input is words of four bytes, the lowest first, and texts with their length before them. It is a list of games.
+//! Each has its own desk, and says step by step what happens. `play` has the steps. The output has, for each
+//! connection, what its client got, whether it was closed, and what the engine was asked.
+
+#![targets("x86_64-linux")]
+
+use desk::{Act, Desk, Hall};
+use drive::request::{End, News, Request};
+use pace::rule::Rule;
+use std::io;
+use std::vec::Vec;
+use tokens::built_in::built_in;
+use tokens::vocabulary::Vocabulary;
+
+/// The engine's number for a connection.
+const FIRST: u64 = 5000;
+
+struct Client {
+    got: Vec<u8>,
+    closed: u32,
+    refused: bool,
+    asked: Option<Request>,
+    cancelled: u32,
+}
+
+struct Game {
+    desk: Desk,
+    clients: Vec<Client>,
+    now: u64,
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() {
+        let Ok(vocabulary) = built_in() else {
+            return 2
+        };
+        play(vocabulary, input.as_slice(), &mut at, &mut output);
+    }
+    write_output(output.as_slice())
+}
+
+fn play(vocabulary: Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u8>) {
+    let (room, most, paced) = (next(input, at), next(input, at), next(input, at));
+    let mut hall = Hall::usual(1, room);
+    hall.most = most as usize;
+    let mut game = Game {
+        desk: Desk::new(hall, vocabulary, Rule::new(paced != 0, 250, 8)),
+        clients: Vec::new(),
+        now: 1_000_000,
+    };
+    let steps = next(input, at);
+    let mut step = 0;
+    while step < steps {
+        let what = next(input, at);
+        game.now += next(input, at) as u64;
+        one(&mut game, what, input, at);
+        acts(&mut game);
+        step += 1;
+    }
+    put(small(game.clients.len()), output);
+    for client in game.clients {
+        let Client { got, closed, asked, cancelled, .. } = client;
+        put(closed, output);
+        put(cancelled, output);
+        put_text(got.as_slice(), output);
+        match asked {
+            Some(request) => put_request(request, output),
+            None => put(0, output),
+        }
+    }
+}
+
+fn one(game: &mut Game, what: u32, input: &[u8], at: &mut usize) {
+    let now = game.now;
+    match what {
+        0 => {
+            let number = game.desk.open(now);
+            let closed = if number == Some(game.clients.len() as u64 + 1) { 0 } else { 9 };
+            game.clients.push(Client { got: Vec::new(), closed, refused: false, asked: None, cancelled: 0 });
+        }
+        1 => {
+            let key = next(input, at) as u64;
+            let size = next(input, at) as usize;
+            game.desk.came(key, some(input, at, size), now);
+        }
+        2 => {
+            let (key, count) = (next(input, at), next(input, at) as usize);
+            takes(game, key, count);
+        }
+        3 => game.desk.tick(now),
+        4 => {
+            game.desk.prepare(now, 1_800_000_000, 5);
+        }
+        5 => {
+            let mut news = Vec::new();
+            let mut left = next(input, at);
+            while left > 0 && *at < input.len() {
+                news.push(some_news(input, at));
+                left -= 1;
+            }
+            game.desk.news(news.as_slice(), now);
+        }
+        6 => game.desk.closed(next(input, at) as u64),
+        7 => {
+            let key = next(input, at) as usize;
+            if key > 0 && key <= game.clients.len() {
+                game.clients[key - 1].refused = true;
+            }
+        }
+        8 => game.desk.close(),
+        _ => game.desk.state(next(input, at) != 0),
+    }
+}
+
+fn some_news(input: &[u8], at: &mut usize) -> News {
+    let id = FIRST + next(input, at) as u64;
+    let end = match next(input, at) {
+        0 => None,
+        1 => Some(End::Stop),
+        2 => Some(End::Length),
+        3 => Some(End::Cancelled),
+        4 => Some(End::Refused),
+        _ => Some(End::Fault),
+    };
+    let cached = next(input, at);
+    let mut tokens = Vec::new();
+    let mut left = next(input, at);
+    while left > 0 && *at < input.len() {
+        tokens.push(next(input, at));
+        left -= 1;
+    }
+    News { id, tokens, end, cached }
+}
+
+/// The client's socket takes some bytes.
+fn takes(game: &mut Game, key: u32, count: usize) {
+    if key == 0 || key as usize > game.clients.len() {
+        return;
+    }
+    let waiting = game.desk.waiting(key as u64);
+    let count = if count < waiting.len() { count } else { waiting.len() };
+    game.clients[key as usize - 1].got.extend_from_copies(waiting.split_at(count).0);
+    if count > 0 {
+        game.desk.took(key as u64, count, game.now);
+    }
+}
+
+fn acts(game: &mut Game) {
+    loop {
+        let acts = game.desk.acts();
+        if acts.is_empty() {
+            return;
+        }
+        for act in acts {
+            match act {
+                Act::Close(key) => {
+                    if let Some(client) = client(game, key) {
+                        client.closed += 1;
+                    }
+                }
+                Act::Enter(key, request) => {
+                    let mut id = Some(FIRST + key);
+                    if let Some(client) = client(game, key) {
+                        if client.refused {
+                            id = None;
+                        }
+                        client.asked = Some(request);
+                    }
+                    game.desk.entered(key, id, game.now);
+                }
+                Act::Cancel(id) => {
+                    if id > FIRST {
+                        if let Some(client) = client(game, id - FIRST) {
+                            client.cancelled += 1;
+                        }
+                    }
+                }
+                Act::Page(key) => {
+                    let mut page = Vec::new();
+                    page.extend_from_copies(b"PAGE");
+                    game.desk.say(key, page, game.now);
+                }
+                Act::Look(key) => {
+                    let mut page = Vec::new();
+                    page.extend_from_copies(b"LOOK");
+                    game.desk.say(key, page, game.now);
+                }
+            }
+        }
+    }
+}
+
+fn client(game: &mut Game, key: u64) -> Option<&mut Client> {
+    if key == 0 || key > game.clients.len() as u64 {
+        return None;
+    }
+    Some(&mut game.clients[key as usize - 1])
+}
+
+fn put_request(request: Request, output: &mut Vec<u8>) {
+    let Request { prompt, most, stop, sample, .. } = request;
+    put(1, output);
+    put(small(prompt.len()), output);
+    for &token in &prompt {
+        put(token, output);
+    }
+    put(most, output);
+    put(stop.is_some() as u32, output);
+    put((sample.seed % 4294967296) as u32, output);
+    put(sample.temperature, output);
+    put(sample.top_p, output);
+    put(sample.top_k, output);
+}
+fn put_text(text: &[u8], output: &mut Vec<u8>) {
+    put(small(text.len()), output);
+    output.extend_from_copies(text);
+}
+
+fn some<'a>(input: &'a [u8], at: &mut usize, len: usize) -> &'a [u8] {
+    if *at > input.len() {
+        return input.split_at(0).0;
+    }
+    let left = input.split_at(*at).1;
+    let count = if len < left.len() { len } else { left.len() };
+    *at += count;
+    left.split_at(count).0
+}
+
+fn next(input: &[u8], at: &mut usize) -> u32 {
+    if let [a, b, c, d] = some(input, at, 4) { u32::from_le_bytes([*a, *b, *c, *d]) } else { 0 }
+}
+
+
+fn small(count: usize) -> u32 {
+    if count < 0xffff_ffff { count as u32 } else { 0xffff_ffff }
+}
+
+fn put(number: u32, output: &mut Vec<u8>) {
+    output.extend_from_copies(&number.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

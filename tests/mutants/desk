@@ -1,0 +1,157 @@
+        if place.number == number {
+            return Some(at);
+        }
+        at += 1;
+=>
+        at += 1;
+        if place.number == number {
+            return Some(at);
+        }
+----
+            if seat.is_whole() {
+=>
+            if !seat.is_reading() {
+----
+            if seat.number() == Some(id) {
+=>
+            if seat.number().is_some() {
+----
+        if one.id == id {
+            out.push(one.token);
+        }
+=>
+        out.push(one.token);
+----
+End::Stop => Done::Stop,
+=>
+End::Stop => Done::Length,
+----
+End::Refused => Done::Fails(Fault::Refused),
+=>
+End::Refused => Done::Fails(Fault::Cancelled),
+----
+            return Some(one.cached);
+=>
+            return Some(0);
+----
+over: one.end.is_some() }
+=>
+over: false }
+----
+        None => acts.push(Act::Close(number)),
+    }
+    if let Some(id) = cancel {
+=>
+        None => {}
+    }
+    if let Some(id) = cancel {
+----
+    if let Some(id) = cancel {
+        acts.push(Act::Cancel(id));
+    }
+=>
+
+----
+            if tokens.is_empty() {
+                return After { seat: Some(seat), cancel: None };
+            }
+            0
+=>
+            return After { seat: Some(seat), cancel: None };
+----
+            None => {
+                self.places.remove(at);
+
+=>
+            None => {
+
+----
+        if !self.lets_in || self.next == u64::MAX {
+=>
+        if self.next == u64::MAX {
+----
+        let seat = if there < self.hall.most {
+=>
+        let seat = if there <= self.hall.most {
+----
+        self.next += 1;
+
+=>
+
+----
+        self.acts.push(Act::Close(number));
+        if let Some(id) = seat.number() {
+=>
+        if let Some(id) = seat.number() {
+----
+        if let Some(id) = seat.number() {
+            self.acts.push(Act::Cancel(id));
+        }
+=>
+
+----
+        self.lets_in = false;
+
+=>
+
+----
+            if seat.is_reading() {
+                self.acts.push(Act::Close(number));
+=>
+            if seat.is_reading() {
+----
+        self.news(&[], now);
+
+=>
+
+----
+                first = sooner(first, seat.due());
+=>
+                first = seat.due();
+----
+            Plan::Look(draft) => {
+                self.acts.push(Act::Look(number));
+=>
+            Plan::Look(draft) => {
+----
+                self.acts.push(Act::Enter(number, request));
+                self.tell(number, Event::Ask(work), now);
+=>
+                self.acts.push(Act::Enter(number, request));
+----
+            if let Some(id) = id {
+                self.acts.push(Act::Cancel(id));
+            }
+            return;
+=>
+            return;
+----
+            if !is_used(self.places.as_slice(), id) {
+=>
+            {
+----
+                if self.pace.admit(id, streams, prompt) {
+=>
+                if self.pace.admit(id, true, prompt) {
+----
+        Work::Probe => if ready { well() } else { unwell() },
+=>
+        Work::Probe => unwell(),
+----
+        None => Some(0),
+        Some(text) =>
+=>
+        None => Some(1),
+        Some(text) =>
+----
+        None => facts.seed,
+=>
+        None => 0,
+----
+if options.ignore_eos { None } else { Some(END_ID) }
+=>
+Some(END_ID)
+----
+Head { id: facts.number,
+=>
+Head { id: facts.created,
