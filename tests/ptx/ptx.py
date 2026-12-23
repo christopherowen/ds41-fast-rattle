@@ -39,6 +39,15 @@ class At:
     def __init__(self, name, offset=0): self.name, self.offset = name, offset
 
 
+class Struct:
+    """A struct by value, for a C++ kernel: its layout as `struct.pack` has it, and numbers, None, names of buffers and `At`s."""
+    def __init__(self, layout, *fields): self.layout, self.fields = layout, fields
+
+    def raw(self, buffers):
+        def field(it): return 0 if it is None else buffers[it].ctypes.data if isinstance(it, str) else buffers[it.name].ctypes.data + it.offset if isinstance(it, At) else it
+        return struct.pack('<' + self.layout, *map(field, self.fields))
+
+
 class Module:
     def __init__(self, path):
         self.path, self.handle = path, c.c_void_p(LIB.px_open(path.encode()))
@@ -77,6 +86,7 @@ class Module:
                 b = buffers[arg.name]; put(struct.pack('<Q', b.ctypes.data), p); size = b.nbytes // p[4] if arg.length is None else arg.length; put(struct.pack('<Q', size), next_param())
             elif isinstance(arg, str): put(struct.pack('<Q', buffers[arg].ctypes.data), p)
             elif isinstance(arg, At): put(struct.pack('<Q', buffers[arg.name].ctypes.data + arg.offset), p)
+            elif isinstance(arg, Struct): put(arg.raw(buffers), p)
             elif arg is None: put(bytes(p[2]), p)
             elif isinstance(arg, bytes): put(arg, p)
             elif isinstance(arg, np.generic): put(arg.tobytes(), p)
