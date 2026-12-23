@@ -8,6 +8,7 @@ pub mod Step
 pub mod Meaning
 pub mod Good
 pub mod Run
+pub mod Settling
 pub mod Lemmas
 pub from Texts use *
 pub from Chars use *
@@ -18,3 +19,4 @@ pub from Step use *
 pub from Meaning use *
 pub from Good use *
 pub from Run use *
+pub from Settling use *

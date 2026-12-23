@@ -1,8 +1,8 @@
 //! Rows that were made already.
 //!
-//! In a text nearly every token may come, so its row takes the longest. But most tokens of a text lead back to the state
-//! before them, and so to the same row. The rows of texts, and of names that may be any text, are kept here. The original
-//! keeps those of all states.
+//! In a text nearly every token may come, so its row takes the longest. But most tokens of a text lead back to the
+//! state before them, and so to the same row. The rows of texts, and of names that may be any text, are kept here. The
+//! original keeps those of all states.
 
 ghost {
     from Rattle.masks.specs use kept

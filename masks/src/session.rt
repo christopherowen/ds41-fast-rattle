@@ -4,7 +4,8 @@
 
 ghost {
     from Rattle.masks.specs use
-        AdvanceRight, RowIs, RowsAre, RowsRight, SeenRight, advanced, begin, drafted, is_it, is_over, one_draft, read_word
+        AdvanceRight, RowIs, RowsAre, RowsRight, SeenRight, advanced, begin, drafted, is_it, is_over, one_draft,
+        read_word
 };
 ghost { from Rattle.grammar.specs use run_from };
 ghost { from Rattle.masks.types use session-Advance as NextOf };
@@ -89,8 +90,8 @@ impl Session {
     }
 
     /// The row for the next token, and one more for each draft. The rows end where a draft may not come, where it ends
-    /// the answer, and where nothing may come after it. There are no rows at all if nothing may come now. `seen` has rows
-    /// of this vocabulary and this grammar, and keeps more.
+    /// the answer, and where nothing may come after it. There are no rows at all if nothing may come now. `seen` has
+    /// rows of this vocabulary and this grammar, and keeps more.
     #[total]
     pub fn rows(&self, vocabulary: &Vocabulary, seen: &mut Seen, drafts: &[u32], width: usize) -> Option<Rows>
         requires { SeenRight self.now.grammar vocabulary.now.words vocabulary.now.end seen.old }

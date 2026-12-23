@@ -20,3 +20,4 @@ pub mod Running
 pub mod Ending
 pub mod Reading
 pub mod Runs
+pub mod Settling

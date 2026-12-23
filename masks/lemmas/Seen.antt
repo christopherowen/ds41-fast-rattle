@@ -1,18 +1,18 @@
 -- Rows that were made already, and the grammar of a request, which stays.
 
-from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌≤◌
 from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
-from Rattle.masks.specs.Rows use RowFor
+from Rattle.grammar.specs use complete, settled
+from Rattle.grammar.specs.Lemmas.Settling use settled-complete, settled-reads
+from Rattle.masks.specs.Rows use RowFor, inside, some_below
 from Rattle.masks.specs.Seeing use SeenRight, kept
 from Rattle.masks.specs.Sessions use advanced, advanced_from, after_word, at, first_state, is_over, is_token, read_word
-from Rattle.grammar.specs use complete
-from Rattle.masks.specs.Tokens use may_come, may_follow, size_of, word_of
-from Rattle.masks.specs.Rows use some_below
+from Rattle.masks.specs.Tokens use can_read, is_empty, may_come, may_follow, size_of, word_of
 from Rattle.masks.types use seen-Kept as Kept, seen-Seen as Seen, session-Advance as Advance, session-Session as Session
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb
 from native.List use get_elem?, length
-from std.Bool use Bool, cond, false, not, true, ◌||◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -85,3 +85,27 @@ grammar-stays words end session token next is = go (is_token token) session.stat
     go false _ never = absurd (grind_qf only never)
     go true none is = begins (eqb token end) is
     go true (some state) is = word state (eqb token end) is
+
+-- ## Settled states
+
+same-below : (count : ℕ) (may may' : ℕ → Bool) → ((token : ℕ) → may token ≡ may' token) → some_below count may ≡ some_below count may'
+same-below zero _ _ _ = refl
+same-below (suc count) may may' same =
+    ap (λ it. it || some_below count may) (same count) ∙ ap (λ it. may' count || it) (same-below count may may' same)
+
+same-row : (may may' : ℕ → Bool) → ((token : ℕ) → may token ≡ may' token) → (width : ℕ) (row : Option (List ℕ)) → RowFor may' width row → RowFor may width row
+same-row may may' same width none is = same-below (32 * width) may may' same ∙ is
+same-row may may' same width (some row) (any, long, all) =
+    (same-below (32 * width) may may' same ∙ any, long, λ token. all token ∙ ap (λ it. inside width token && it) (sym (same token)))
+
+pub settled-row : (g : Grammar) (words : List (List ℕ)) (end : ℕ) (state : State) (longest : ℕ) → ((token : ℕ) → length (word_of words token) ≤ longest)
+    → (width : ℕ) (row : Option (List ℕ)) → RowFor (may_come g words end (some (settled state longest))) width row
+    → RowFor (may_come g words end (some state)) width row
+settled-row g words end state longest short =
+    same-row (may_follow g words end state) (may_follow g words end (settled state longest)) same
+  where
+    same : (token : ℕ) → may_follow g words end state token ≡ may_follow g words end (settled state longest) token
+    same token =
+        ap (λ it. cond (eqb token end) it (not (is_empty (word_of words token)) && can_read g state (word_of words token))) (settled-complete g state longest)
+          ∙ ap (λ it. cond (eqb token end) (complete g (settled state longest)) (not (is_empty (word_of words token)) && it))
+              (settled-reads g state longest (word_of words token) (short token))

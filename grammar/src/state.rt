@@ -1,6 +1,6 @@
 //! What is known of a text so far.
 
-ghost { from Rattle.grammar.specs use has, with };
+ghost { from Rattle.grammar.specs use has, settled, settled_count, settled_place, with };
 ghost { from Rattle.grammar.types use chars-Char as CharValue };
 
 use super::chars::Char;
@@ -257,7 +257,41 @@ impl Open {
     }
 }
 
+/// A count of characters after which the same words of at most `longest` bytes can be read. `clamp_count_for_mask`
+#[total]
+fn settled_count(least: u64, most: Option<u64>, count: u64, longest: usize) -> u64
+    ensures { result ≡ settled_count least most count longest }
+{
+    let is_fine = match most {
+        None => true,
+        Some(most) => least <= most,
+    };
+    if count <= least && longest as u64 <= least - count && is_fine {
+        return least - longest as u64;
+    }
+    match most {
+        None => count,
+        Some(most) => {
+            if least <= count && count <= most && longest as u64 <= most - count { least } else { count }
+        }
+    }
+}
+
 impl State {
+    /// A state after which the same words of at most `longest` bytes can be read. In a text that is far from its limits
+    /// the count of its characters doesn't matter yet. `canonicalize_for_mask`
+    #[total]
+    pub fn settled(&self, longest: usize) -> State
+        ensures { result ≡ settled self.now longest }
+    {
+        let mut state = self.copy();
+        if let Place::Text { least, most, count, char } = &self.place {
+            let count = settled_count(*least, *most, *count, longest);
+            state.place = Place::Text { least: *least, most: *most, count, char: *char };
+        }
+        state
+    }
+
     /// Whether it is between two characters of a text or a name that may be any text. Then nearly every token may come.
     #[total]
     pub fn is_wide(&self) -> bool {

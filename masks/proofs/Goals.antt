@@ -8,16 +8,15 @@ from Rattle.masks.specs.Lemmas.Filling use
 from Rattle.masks.specs.Lemmas.Sorting use good-order, has-none, has-some, none-collected, one-collected, reordered
 from Rattle.masks.specs.Lemmas.Meanings use row-right
 from Rattle.masks.specs.Lemmas.Rows use adds, in-word, is-at, one-allowed, resized-same
-from Rattle.masks.specs.Lemmas.Seen use grammar-stays, kept-right
+from Rattle.masks.specs.Lemmas.Seen use grammar-stays, kept-right, settled-row
 from Rattle.masks.specs.Lemmas.Stages use few-known, few-rows, head-opens, is-message, is-wide, long-enough, split-up, unpack-all
 from Rattle.masks.specs.Lemmas.Trails use
     common-here, common-over, common-there, nothing-left, one-more-state, over, refused, same-end, stopped, taken, went
-from Rattle.grammar.specs use complete, run_from, step
+from Rattle.grammar.specs use complete, run_from, settled, step
 from Rattle.grammar.types use node-Grammar as Grammar
 from Rattle.masks.specs use
-    AdvanceRight, Collected, GoodOrder, Going, RowFor, RowIs, SeenRight, may_come, after_drafts, allows, can_read, common, count_known, entries, followers,
-    found, inside,
-    is_empty, may_follow, message, one_draft, size_of, staged_fits, trail, unpack, word_of, words_of, zeros
+    AdvanceRight, Collected, GoodOrder, Going, RowFor, RowIs, SeenRight, may_come, after_drafts, allows, can_read, common, count_known, entries,
+    followers, found, inside, is_empty, may_follow, message, one_draft, size_of, staged_fits, trail, unpack, word_of, words_of, zeros
 from native.List use
     drop, get_elem?, get_or, get_or-append, get_or-eq_default, length, length-append, length-replicate, length-take, replicate, take,
     take_of_length-le
@@ -443,17 +442,78 @@ vocabulary-impl-Vocabulary-row-returns-clause-right known =
     row-right known.args.grammar.now it.words it.end known.args.width known.args.state.now known.row_at.result
       known.row_at.ensures.value
 
-pub vocabulary-impl-Vocabulary-row_seen-returns-clause-seen : goal.vocabulary-impl-Vocabulary-row_seen-returns-clause-seen-goal
-vocabulary-impl-Vocabulary-row_seen-returns-clause-seen known =
+pub vocabulary-impl-Vocabulary-settled_row-returns-clause-seen : goal.vocabulary-impl-Vocabulary-settled_row-returns-clause-seen-goal
+vocabulary-impl-Vocabulary-settled_row-returns-clause-seen known =
     let it = known.args.self.now in
     let g = known.args.grammar.now in
-    let state = known.in-Some.field-0 in
+    let state = known.args.state.now in
     let row = known.in_ok-row.field-0 in
     let width = known.args.width in
     let is : RowFor (may_come g it.words it.end (some state)) width (some row) =
         subst (RowFor (may_follow g it.words it.end state) width) known.in_ok-row.is known.next_row-row.ensures.value in
     subst (SeenRight g it.words it.end) (sym known.keep.ensures.value)
       (kept-right g it.words it.end known.args.seen.old state row width known.requires is)
+
+below-or-not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+below-or-not a b = go (ltb a b) refl
+  where
+    go : (it : Bool) → ltb a b ≡ it → (a < b) ⊎ (b ≤ a)
+    go true is = inl (grind_qf only is)
+    go false is = inr (let not_below : ¬ (a < b) = grind_qf only is in omega only not_below)
+
+pub vocabulary-longest-loop-i-preserved : goal.vocabulary-longest-loop-i-preserved-goal
+vocabulary-longest-loop-i-preserved known =
+    let words = known.args.words.now in
+    let i = known.loop-i.i in
+    let was = known.loop-i.longest in
+    let now = known.if-len-longest.longest in
+    let word : List ℕ = known.element-words.value in
+    let (_, all) = known.loop-i.invariant in
+    let next : known.i.result ≡ i + 1 = known.i.is in
+    let both : (was ≤ now) × (length word ≤ now) =
+        elim known.if-len-longest.branch [
+          | inl way ↦
+              (omega only (way.if-len-longest.is, way.len-longest.ensures.value, known.len-2.ensures.value, way.longest-is),
+                omega only (way.len-longest.ensures.value, way.longest-is))
+          | inr way ↦
+              (omega only (way.longest-is), omega only (way.if-len-longest.is, known.len-2.ensures.value, way.longest-is))
+        ] in
+    let here : word_of words i ≡ word = is-at words i [] known.element-words.is in
+    (omega only (next, known.loop-i-test.is, known.len.ensures.value),
+      λ token below.
+        elim (same_or_not token i) [
+          | inl same ↦
+              let long : length (word_of words token) ≡ length word = ap (λ it. length (word_of words it)) same ∙ ap length here in
+              omega only (long, both.1)
+          | inr other ↦
+              let less : token < i = omega only (below, next, other) in
+              let old = all token less in
+              omega only (old, both.0)
+        ])
+
+pub vocabulary-longest-returns : goal.vocabulary-longest-returns-goal
+vocabulary-longest-returns known token =
+    let words = known.args.words.now in
+    let (_, all) = known.loop-i.invariant in
+    elim (below-or-not token known.loop-i.i) [
+      | inl below ↦ all token below
+      | inr over ↦
+          let past : length words ≤ token = omega only (over, known.loop-i-test.is, known.len.ensures.value) in
+          let empty : length (word_of words token) ≡ 0 = ap length (get_or-eq_default words [] past) in
+          omega only empty
+    ]
+
+pub vocabulary-impl-Vocabulary-row_seen-returns : goal.vocabulary-impl-Vocabulary-row_seen-returns-goal
+vocabulary-impl-Vocabulary-row_seen-returns known =
+    let it = known.args.self.now in
+    let g = known.args.grammar.now in
+    let state = known.in-Some.field-0 in
+    let width = known.args.width in
+    let row = known.settled_row.result in
+    let right : RowFor (may_come g it.words it.end (some (settled state it.longest))) width row =
+        subst (λ state. RowFor (may_follow g it.words it.end state) width row) known.settled.ensures.value known.settled_row.ensures.value in
+    subst (λ state. RowFor (may_come g it.words it.end state) width row) (sym known.in-Some.is)
+      (settled-row g it.words it.end state it.longest known.ranges.self-invariant.short width row right)
 
 -- ## A session
 

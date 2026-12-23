@@ -2,8 +2,8 @@
 
 ghost {
     from Rattle.masks.specs use
-        Collected, GoodOrder, RowFor, RowRight, SeenRight, allows, entries, is_free, may_come, may_follow, size_of, some_below,
-        word_of
+        Collected, GoodOrder, RowFor, RowRight, SeenRight, allows, entries, is_free, may_come, may_follow, size_of,
+        some_below, word_of
 };
 
 use super::row::{allow, resized, width_of, zeros};
@@ -31,8 +31,11 @@ pub struct Vocabulary {
     order: Vec<Entry>,
     /// All tokens but the end.
     free: Vec<u32>,
+    /// No token has more bytes.
+    longest: usize,
     ghost good: { GoodOrder words end order },
     ghost all: { (token : ℕ) → allows free token ≡ is_free words end token },
+    ghost short: { (token : ℕ) → length (word_of words token) ≤ longest },
 }
 
 impl Vocabulary {
@@ -44,7 +47,8 @@ impl Vocabulary {
     {
         let order = in_order(words.as_slice(), end);
         let free = free_tokens(words.as_slice(), end);
-        Vocabulary { words, end, order, free }
+        let longest = longest(words.as_slice());
+        Vocabulary { words, end, order, free, longest }
     }
 
     #[total]
@@ -89,6 +93,15 @@ impl Vocabulary {
         ensures seen { SeenRight grammar.now self.now.words self.now.end seen.new }
     {
         let Some(state) = state else { return self.free_row(width) };
+        self.settled_row(grammar, seen, &state.settled(self.longest), width)
+    }
+
+    #[total]
+    fn settled_row(&self, grammar: &Grammar, seen: &mut Seen, state: &State, width: usize) -> Option<Vec<u32>>
+        requires { SeenRight grammar.now self.now.words self.now.end seen.old }
+        ensures { RowFor (may_follow grammar.now self.now.words self.now.end state.now) width result }
+        ensures seen { SeenRight grammar.now self.now.words self.now.end seen.new }
+    {
         if !state.is_wide() {
             return self.next_row(grammar, state, width);
         }
@@ -152,6 +165,22 @@ impl Vocabulary {
         let mut walk = Walk::new(state);
         walk.next(grammar, self.words.as_slice(), self.order.as_slice()).is_some()
     }
+}
+
+/// How many bytes the longest token has.
+#[total]
+fn longest(words: &[Vec<u8>]) -> usize
+    ensures { (token : ℕ) → length (word_of words.now token) ≤ result }
+{
+    let mut longest = 0;
+    let mut i = 0;
+    while i < words.len() {
+        if words[i].len() > longest {
+            longest = words[i].len();
+        }
+        i += 1;
+    }
+    longest
 }
 
 /// All tokens but the end.

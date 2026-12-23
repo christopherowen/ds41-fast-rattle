@@ -217,3 +217,15 @@ None => if is_whole || byte == b',' { after_number(nodes, stack, byte) } else { 
     let mut i = 0;
     while i < one.len() && i < other.len() {
         if !one[i].is_same
+----
+longest as u64 <= most - count { least }
+=>
+count < most { least }
+----
+            if least <= count && count <= most &&
+=>
+            if count <= most &&
+----
+    if count <= least && longest as u64 <= least - count && is_fine {
+=>
+    if count <= least && longest as u64 <= least && is_fine {

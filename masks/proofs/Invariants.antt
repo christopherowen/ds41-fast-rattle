@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.masks.crate.given as given
 use Rattle.masks.specs as specs
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.grammar.specs use run_from
 from Rattle.grammar.types use state-State as State
 from native.List use drop, get_or, length, take
@@ -141,4 +141,11 @@ abbrev pub seen-impl-Seen-find {𝓁} : given.seen-impl-Seen-find-given {𝓁, _
 seen-impl-Seen-find = record {
   loop-i = λ now. now.i ≤ length now.self.now.rows;
   loop-i-measure = λ now. length now.self.rows - now.i;
+}
+
+abbrev pub vocabulary-longest {𝓁} : given.vocabulary-longest-given {𝓁, _}
+vocabulary-longest = record {
+  loop-i = λ now.
+      (now.i ≤ length now.words.now) × ((token : ℕ) → token < now.i → length (specs.word_of now.words.now token) ≤ now.longest);
+  loop-i-measure = λ now. length now.words - now.i;
 }

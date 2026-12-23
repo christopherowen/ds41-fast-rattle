@@ -151,3 +151,11 @@ one[i] <= other[i]
 =>
         seen.keep(state, &row, width + 1);
         Some(row)
+----
+&state.settled(self.longest)
+=>
+&state.settled(1)
+----
+        if words[i].len() > longest {
+=>
+        if words[i].len() > longest && i > 0 {
