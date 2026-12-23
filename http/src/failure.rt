@@ -1,0 +1,91 @@
+//! What a failure says, as JSON, and the event for one in a stream that has begun.
+
+ghost { from Rattle.http.specs use Heard, event_text, failed, one, open_failure, open_refusal, other_failure };
+ghost { from Rattle.json.specs use ascii };
+ghost { from Rattle.json.types use Str, make };
+
+use crate::events::push_event;
+use json::write::to_json;
+use json::{Entry, Json};
+use std::vec::Vec;
+
+#[total]
+fn text(bytes: &[u8]) -> Json
+    ensures { result ≡ Str bytes.now }
+{
+    let mut copy = Vec::new();
+    copy.extend_from_copies(bytes);
+    Json::Str(copy)
+}
+
+#[total]
+fn entry(name: &[u8], value: Json) -> Entry
+    ensures { result ≡ make name.now value }
+{
+    let mut key = Vec::new();
+    key.extend_from_copies(name);
+    Entry { key, value }
+}
+
+/// `{"error":{"type":KIND,"code":CODE,"message":MESSAGE}}`
+#[total]
+pub fn open_failure(kind: &[u8], code: &[u8], message: &[u8]) -> Json
+    ensures { result ≡ open_failure kind.now code.now message.now }
+{
+    let mut parts = Vec::new();
+    parts.push(entry(b"type", text(kind)));
+    parts.push(entry(b"code", text(code)));
+    parts.push(entry(b"message", text(message)));
+    let mut whole = Vec::new();
+    whole.push(entry(b"error", Json::Obj(parts)));
+    Json::Obj(whole)
+}
+
+/// What is wrong with a parameter. The original writes it in `sampling_error`.
+#[total]
+pub fn open_refusal(param: &[u8], code: &[u8], message: &[u8]) -> Json
+    ensures { result ≡ open_refusal param.now code.now message.now }
+{
+    let mut parts = Vec::new();
+    parts.push(entry(b"type", text(b"invalid_request_error")));
+    parts.push(entry(b"param", text(param)));
+    parts.push(entry(b"code", text(code)));
+    parts.push(entry(b"message", text(message)));
+    let mut whole = Vec::new();
+    whole.push(entry(b"error", Json::Obj(parts)));
+    Json::Obj(whole)
+}
+
+/// The other interface's failure. The original writes it in `anthropic_invalid_error` and in other places.
+#[total]
+pub fn other_failure(kind: &[u8], message: &[u8]) -> Json
+    ensures { result ≡ other_failure kind.now message.now }
+{
+    let mut parts = Vec::new();
+    parts.push(entry(b"type", text(kind)));
+    parts.push(entry(b"message", text(message)));
+    let mut whole = Vec::new();
+    whole.push(entry(b"type", text(b"error")));
+    whole.push(entry(b"error", Json::Obj(parts)));
+    Json::Obj(whole)
+}
+
+/// Adds the event `error` with this failure. The original is `write_sse_error`.
+#[total]
+pub fn push_open_failure(out: &mut Vec<u8>, code: &[u8], message: &[u8])
+    ensures { out.new ≡ out.old ++ event_text (failed (open_failure (ascii "server_error") code.now message.now)) }
+    ensures heard { Heard out.old out.new [ failed (open_failure (ascii "server_error") code.now message.now) ] }
+{
+    let said = to_json(&open_failure(b"server_error", code, message), false);
+    push_event(out, b"error", &said);
+}
+
+/// The same for the other interface. The original is `write_anthropic_sse_error`.
+#[total]
+pub fn push_other_failure(out: &mut Vec<u8>, message: &[u8])
+    ensures { out.new ≡ out.old ++ event_text (failed (other_failure (ascii "api_error") message.now)) }
+    ensures heard { Heard out.old out.new [ failed (other_failure (ascii "api_error") message.now) ] }
+{
+    let said = to_json(&other_failure(b"api_error", message), false);
+    push_event(out, b"error", &said);
+}

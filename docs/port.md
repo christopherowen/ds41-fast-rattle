@@ -25,7 +25,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `rdma_direct4.cpp`, `06_cluster_mesh.cuh`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `rounds` has which bytes go from which rank to which, and `mover-ring` sends them. `reads` has how the Engram reads are cut up, filled up and counted, and `mover-disk` makes them, reads and writes the KV files, and keeps the disk awake. `shelf` has the directory of the file with parked conversations, and every step that changes it. `label` has the file's bytes, and `recall` chooses the records, says what to read when, and how the ranks agree. For these the originals are `ds41_nvme_kv_store.hpp`, `ds41_nvme_kv_tier.hpp` and `10b_nvme_kv.cuh`. Left: the process that moves the pages of parked conversations, what the ranks tell each other when they start, and a run on real cards and disks |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 577 of the 612 that ds41-fast can reach. What is left is 34 of the MoE's, and one of the drafter's that does nothing. Those that [nothing launches](ds41-fast-bugs.md#kernels-that-nothing-launches) stay out |
-| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. Left: see below |
+| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. `http` reads requests and writes answers and events, and `json`, `decimal` and `ask` say what a request asks for. Left: see below |
 
 ## What `serve` ties together, and what it assumes
 
@@ -200,6 +200,28 @@ Not in it yet:
 - **`chat`, answers of tools in answers of tools.** They are one flat list with a mark where one begins and ends, so
   nothing here calls itself.
 - **`chat`, what is wrong with a message.** The error has the place of the message. The server has a text without it.
+- **`json`, a name that comes twice in an object.** The value has it once, where it first stood and with its last value. The
+  original keeps both, and skips the first one when it looks a name up or writes the value. So the text is the same.
+- **`json`, bytes that aren't UTF-8.** A string that has them is refused. The original only gets text.
+- **`decimal`, numbers of more than 1100 digits.** They have no float here, without the zeros in front. They stay text
+  unless someone asks for the float.
+- **`decimal`, an `f32`.** It is the nearest one to the text. The original reads an `f64` and makes the `f32` from it. That
+  rounds twice, and now and then gives the next one.
+- **`decimal`, what a number is.** Only what JSON calls one. `str::parse` also takes `inf`, `.5`, `5.` and `+5`.
+- **`http`, lines of a head.** Each ends with CR and LF. A name stands right before its colon, and a line isn't continued on
+  the next one. The original also ends a line at an LF alone, takes blanks before the colon, and skips lines without one.
+- **`http`, a second `Transfer-Encoding`.** It is refused, as is any coding but `chunked`. A `Content-Length` may come twice if
+  both are the same, as in the original.
+- **`http`, chunks.** Nothing may stand before a chunk's size, and no control character in its line or in a trailer.
+- **`http`, limits.** They count the bytes of the request, and not what came behind it in the same piece. A size line has at
+  most 8192 bytes and a trailer 16384, always. In the original all of this depends on how the input was cut:
+  the same request may pass or not.
+- **`ask`, numbers of more than 1100 digits.** As a parameter they aren't a finite number. In the text for the model they stay
+  as they are, and the original rounds them.
+- **`ask`, an `f32`.** `temperature` and `top_p` are the nearest ones to the text, as in `decimal`.
+- **`ask`, pictures.** They are only taken out of the request here. Whoever makes the pixels counts their tokens then, and
+  says if a file is broken. So with two mistakes in a request, the answer may name the other one.
+- **`ask`, the seed.** If the request has none, the answer is that it has none, and the caller draws one.
 
 ## What Rattle and its ARM64 backend still lack for this
 

@@ -1,0 +1,216 @@
+allowed(field(value, b"enable_thinking")) && allowed(field(value, b"thinking"))
+=>
+allowed(field(value, b"enable_thinking"))
+----
+return if whole.size <= 1 { Some(0) } else { None };
+=>
+return Some(0);
+----
+Some(Some(18_446_744_073_709_551_615 - whole.size + 1))
+=>
+Some(Some(18_446_744_073_709_551_615 - whole.size))
+----
+if whole.negative || whole.size == 0 || whole.size > 9_223_372_036_854_775_807 {
+=>
+if whole.negative || whole.size > 9_223_372_036_854_775_807 {
+----
+    if p.negative || p.single == 0 || p.double > ONE {
+=>
+    if p.negative || p.double > ONE {
+----
+tokens_of(limit, given(root, b"max_tokens"))
+=>
+tokens_of(USUAL_TOKENS, given(root, b"max_tokens"))
+----
+if p.negative || p.double < ONE || k > 0 {
+=>
+if p.negative || p.double < ONE {
+----
+    if both.double < 4_656_724_213_724_348_416 {
+=>
+    if both.double <= 4_656_724_213_724_348_416 {
+----
+if text.len() > LONGEST_SALT {
+=>
+if text.len() >= LONGEST_SALT {
+----
+some_texts(64, items)
+=>
+some_texts(16, items)
+----
+        if text.len() > 0 {
+            found.push(text.clone());
+        }
+    }
+=>
+        found.push(text.clone());
+    }
+----
+return (128 <= e && e <= 138) || e == 168 || e == 169 || e == 175;
+=>
+return (128 <= e && e <= 138) || e == 168 || e == 169;
+----
+stands_at(line, begin_of(line), b"x-anthropic-billing-header")
+=>
+stands_at(line, 0, b"x-anthropic-billing-header")
+----
+if !last || d != b'=' {
+=>
+if d != b'=' {
+----
+return Some(c - 71);
+=>
+return Some(c - 70);
+----
+    if comma == rest.len() {
+        return Err(words(b"malformed data: URL (missing comma separator)"));
+    }
+
+=>
+
+----
+if top < 396 || top >= 416 {
+=>
+if top < 396 || top > 416 {
+----
+    if by < 10 {
+        out.push(b'0');
+    }
+
+=>
+
+----
+push_zeros(out, 399 - top);
+=>
+push_zeros(out, 400 - top);
+----
+if c == b'.' || c == b'e' || c == b'E' {
+=>
+if c == b'.' || c == b'e' {
+----
+if pictures.len() >= MOST_PICTURES {
+=>
+if pictures.len() > MOST_PICTURES {
+----
+    if text.len() != raw.len() && trimmed_text(&text).is_empty() {
+=>
+    if trimmed_text(&text).is_empty() {
+----
+blocks_of(value, false, true, sees, levels, pictures)?
+=>
+blocks_of(value, strip, true, sees, levels, pictures)?
+----
+is_same(&kind, b"thinking") || is_same(&kind, b"redacted_thinking")
+=>
+is_same(&kind, b"thinking")
+----
+if colons(bare).is_some() || colons(space).is_some() {
+=>
+if colons(bare).is_some() {
+----
+            if is_same(own, space) {
+                spaced_name(name, own, bare)
+            } else {
+                Err(about_name(b"conflicting tool namespaces in '", name))
+            }
+=>
+            spaced_name(name, space, bare)
+----
+        Some(two) => params_or(raw, &two),
+        None => params_or(raw, &one),
+=>
+        Some(two) => params_or(&one, &two),
+        None => params_or(raw, &one),
+----
+    let id = match some_text(text_in(field(call, b"id"))) {
+=>
+    let id = match text_in(field(call, b"id")) {
+----
+        } else if own.is_none() {
+            own = Some(value);
+=>
+        } else {
+            own = Some(value);
+----
+            if !is_none {
+                lines.push(b'\n');
+            }
+=>
+            lines.push(b'\n');
+----
+Some(forced) => is_same(forced, &name),
+=>
+Some(_) => true,
+----
+push_escaped(&mut told, &name);
+=>
+told.extend_from_copies(&name);
+----
+    let mut at = ids.len();
+    while at > 0 {
+        at -= 1;
+        if is_same(&ids[at], id) {
+            return at;
+        }
+    }
+=>
+    let mut at = 0;
+    while at < ids.len() {
+        if is_same(&ids[at], id) {
+            return at;
+        }
+        at += 1;
+    }
+----
+is_same(&message.role, b"user") && has_name(&ids)
+=>
+is_same(&message.role, b"user") && !ids.is_empty()
+----
+Block::Results(_, inner) => push_shown(out, inner),
+=>
+Block::Results(_, _) => {}
+----
+is_same(role, b"developer") || is_model) && pictures.len() > before
+=>
+is_model) && pictures.len() > before
+----
+if is_same(&last.role, b"user") && last.task.is_none() {
+=>
+if is_same(&last.role, b"user") {
+----
+        if let Block::Format(_) = &block {
+            if let Some(tools) = tools.take() {
+                out.push(tools);
+            }
+        }
+
+=>
+
+----
+    if !message.has_tools {
+        message.blocks = with_tools_block(tools, message.blocks);
+        message.has_tools = true;
+    }
+=>
+    message.blocks = with_tools_block(tools, message.blocks);
+    message.has_tools = true;
+----
+blocks_of(value, true, false, sees, LEVELS, &mut pictures)?
+=>
+blocks_of(value, false, false, sees, LEVELS, &mut pictures)?
+----
+            if let Some(oldest) = self.order.pop_front() {
+                self.numbers.remove(&oldest);
+            }
+=>
+            self.order.pop_front();
+----
+        self.next += 1;
+        self.order.push_back(words(salt));
+=>
+        self.next = number;
+        self.order.push_back(words(salt));
+----
+if self.order.len() >= MOST_SALTS {
+=>
+if self.order.len() > MOST_SALTS {
