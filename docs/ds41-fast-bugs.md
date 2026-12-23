@@ -47,6 +47,7 @@ fixes one, name the commit here and keep the entry. Kernels that nothing launche
 | 32 | [Some images are decoded with old memory](#32-some-images-are-decoded-with-old-memory) | Colors are random | Confirmed | Yes, with a damaged PNG | Open |
 | 33 | [A PNG can keep a decoder busy for minutes](#33-a-png-can-keep-a-decoder-busy-for-minutes) | Other images wait | Confirmed | Yes, with a PNG made for it | Open |
 | 34 | [Small ones](#34-small-ones) | Little | Read | Some, see there | One fixed, the others open |
+| 35 | [The two Engram readers disagree on scale 255](#35-the-two-engram-readers-disagree-on-scale-255) | Zero or NaN | Read | Only if a row has this scale | Open |
 
 ## 1. Some long continuations are refused
 
@@ -424,6 +425,16 @@ Most of these were found by reading. None of them makes an answer wrong with the
 | `include/ds41_prefill_attn_opt.cuh:214`, `:587` | If N isn't a multiple of 128, threads of the first one wait for each other for ever. If it isn't one of 64, the second one writes past the end. The shapes of this model are multiples |
 | `include/ds41_prefill_opt.cuh:528`, `include/ds41_prefill_superbatch.cuh:1043` | If cuBLASLt offers no plan without a split K, a prefill takes another way without a word. So a new cuBLASLt could make it slower, or change last bits, and the log wouldn't show it. The port refuses to start |
 | `include/ds41_oco_sam_hfd.hpp:8`, `:166`, `:175` | The comments say that `DS41_OCO_GUMBEL_CAL` and `DS41_OCO_LOGIT_TEMP` are on by default. They are off (`:196`) |
+
+## 35. The two Engram readers disagree on scale 255
+
+`src/engine/07_engram_store.cuh:16` decodes the scale as zero on the host. At `:93` the device decodes it as NaN.
+For example, code `0x38` (one) gives bf16 `0x0000` on the host and a NaN by the device formula. The comment at `:89`
+says that the two agree for all 65,536 pairs. Comparing the formulas on the CPU gave 254 differences, all at scale
+255: the two NaN codes give NaN either way. Both branches are still there in v0.16.0 and v0.17.0.
+
+`tests/engram_rows.sh` checks the port against the host lookup table for all pairs. The device kernel wasn't run for
+this comparison. Whether a real shard contains this scale isn't known.
 
 ## Kernels that nothing launches
 

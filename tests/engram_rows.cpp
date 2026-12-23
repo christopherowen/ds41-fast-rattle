@@ -5,6 +5,7 @@
 #include <bit>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <random>
 
 using namespace ds41::engram;
@@ -54,6 +55,7 @@ int main() {
 
         std::ofstream expected("expected" + std::to_string(layer) + ".bin", std::ios::binary);
         expected.exceptions(std::ios::failbit | std::ios::badbit);
+        std::map<uint64_t, size_t> seen;
         for (int n = 0; n < 64; ++n) {
             int64_t four[] = {n * 701, n * 31, n + 2, 2};
             uint64_t rows[24];
@@ -63,9 +65,17 @@ int main() {
                 const auto& h = headers[rank];
                 uint64_t local;
                 if (!balanced_shard_v2_map_row(h, j, rows[j], local)) return 1;
-                std::mt19937_64 rng((uint64_t(layer) << 32) | rows[j]);
+                // One row per scale covers every (scale, code) pair, including scale 255 where the host and
+                // device disagree. Mix the scales within the remaining rows. Repeated IDs keep the same bytes.
+                const auto number = seen.emplace(rows[j], seen.size()).first->second;
                 uint8_t row[kPhysicalRowBytes];
-                for (auto& b : row) b = static_cast<uint8_t>(rng());
+                if (number < 256) {
+                    for (int i = 0; i < 256; ++i) row[i] = static_cast<uint8_t>(i);
+                    for (int i = 256; i < 264; ++i) row[i] = static_cast<uint8_t>(number);
+                } else {
+                    std::mt19937_64 rng((uint64_t(layer) << 32) | rows[j]);
+                    for (auto& b : row) b = static_cast<uint8_t>(rng());
+                }
                 shards[rank].seekp(h.data_offset_bytes + packed_row_file_offset(local));
                 shards[rank].write(reinterpret_cast<const char*>(row), sizeof row);
 
@@ -77,6 +87,7 @@ int main() {
                 expected.write(reinterpret_cast<const char*>(values), sizeof values);
             }
         }
+        if (seen.size() < 256) return 1;
         expected.close();
         for (auto& file : shards) file.close();
     }
