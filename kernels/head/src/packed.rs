@@ -9,8 +9,8 @@ use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
 use cuda_device::bf16x2::Bf16x2;
 use cuda_device::prmt::prmt;
 use cuda_device::{
-    DisjointSlice, DynamicSharedArray, SharedArray, convert, cuda_module, float, kernel, launch_bounds, launch_contract,
-    thread, warp, wmma,
+    DisjointSlice, DynamicSharedArray, SharedArray, convert, cuda_module, float, kernel, launch_bounds,
+    launch_contract, thread, warp, wmma,
 };
 use ds41_common::put;
 
@@ -49,7 +49,7 @@ fn unpack(word: u32) -> [u32; 4] {
 }
 
 #[inline(always)]
-fn times(a: u32, b: u32) -> u32 {
+fn float::mul_rn_f32(a: u32, b: u32) -> u32 {
     Bf16x2::from_bits(a).mul(Bf16x2::from_bits(b)).to_bits()
 }
 
@@ -155,7 +155,7 @@ fn multiply<const TILES: usize, const WORDS: usize>(
         each!(E in [0 1] {
             const STEP: usize = 2 * W + E;
             let scale = scale_pair(scales >> (8 * (STEP % 4)) & 0xFF);
-            let b = [times(pairs[2 * E], scale), times(pairs[2 * E + 1], scale)];
+            let b = [float::mul_rn_f32(pairs[2 * E], scale), float::mul_rn_f32(pairs[2 * E + 1], scale)];
             each!(J in [0 1 2 3] {
                 if J < TILES {
                     let from = at + (STEP * TILES + J) * 32 * WORDS;
@@ -298,7 +298,7 @@ impl<'a, P: Plane, const TILES: usize, const WORDS: usize, const PARTS: usize, c
     }
 }
 
-/// `g16_stage1_kernel` (16b_lm_head_g16.cuh:246): each token's logit by the first plane and the greatest score that it
+/// `g16_stage1_kernel` (16b_lm_head_g16.cuh:215): each token's logit by the first plane and the greatest score that it
 /// can have, for each row of X, and the best token of each warp as a start for the exact ones.
 macro_rules! scan_all {
     ($($name:ident $rows:literal $tiles:literal $words:literal $parts:literal $threads:literal $depth:literal
@@ -309,7 +309,7 @@ macro_rules! scan_all {
 
             #[doc = $doc]
             #[kernel(launch_context = launch)]
-            #[launch_bounds($threads)]
+            #[launch_bounds($threads, 1)]
             #[launch_contract(
                 domain = 1, coordinates = u32, block = ($threads, 1, 1), dynamic_shared = $bytes,
                 requires = (
@@ -339,7 +339,7 @@ macro_rules! scan_all {
                             each!(E in [0 1] {
                                 let token = tile * 8 + 2 * t + E;
                                 let logit = sums[H / 2 % $tiles][2 * (H % 2) + E];
-                                let (_, high, between) = row.bounds(logit, bounds[token], first + token as u32);
+                                let (_, high, between) = row.bounds::<true>(logit, bounds[token], first + token as u32);
                                 put!(logits, m * TOKENS + token, logit);
                                 put!(most, m * TOKENS + token, high);
                                 let key = (ordered_f32(between) as u64) << 32 | token as u64;
@@ -368,15 +368,15 @@ macro_rules! scan_all {
     )*};
 }
 scan_all! {
-    scan_8_16w 8 1 2 1 512 2 81920 "`g16_stage1_kernel<8, 16, 2>` (16b_lm_head_g16.cuh:246)."
-    scan_8_24w 8 1 2 1 768 2 81920 "`g16_stage1_kernel<8, 24, 2>` (16b_lm_head_g16.cuh:246)."
-    scan_8_8w 8 1 2 1 256 5 81920 "`g16_stage1_kernel<8, 8, 5>` (16b_lm_head_g16.cuh:246)."
-    scan_16_16w 16 1 4 2 512 2 81920 "`g16_stage1_kernel<16, 16, 2>` (16b_lm_head_g16.cuh:246)."
-    scan_16_24w 16 1 4 2 768 2 81920 "`g16_stage1_kernel<16, 24, 2>` (16b_lm_head_g16.cuh:246)."
-    scan_16_8w 16 1 4 2 256 5 81920 "`g16_stage1_kernel<16, 8, 5>` (16b_lm_head_g16.cuh:246)."
-    scan_32 32 2 4 5 512 2 65536 "`g16_stage1_kernel<32, 16, 2>` (16b_lm_head_g16.cuh:246)."
-    scan_48 48 3 4 10 512 2 49152 "`g16_stage1_kernel<48, 16, 2>` (16b_lm_head_g16.cuh:246)."
-    scan_64 64 4 4 10 512 2 65536 "`g16_stage1_kernel<64, 16, 2>` (16b_lm_head_g16.cuh:246)."
+    scan_8_16w 8 1 2 1 512 2 81920 "`g16_stage1_kernel<8, 16, 2>` (16b_lm_head_g16.cuh:215)."
+    scan_8_24w 8 1 2 1 768 2 81920 "`g16_stage1_kernel<8, 24, 2>` (16b_lm_head_g16.cuh:215)."
+    scan_8_8w 8 1 2 1 256 5 81920 "`g16_stage1_kernel<8, 8, 5>` (16b_lm_head_g16.cuh:215)."
+    scan_16_16w 16 1 4 2 512 2 81920 "`g16_stage1_kernel<16, 16, 2>` (16b_lm_head_g16.cuh:215)."
+    scan_16_24w 16 1 4 2 768 2 81920 "`g16_stage1_kernel<16, 24, 2>` (16b_lm_head_g16.cuh:215)."
+    scan_16_8w 16 1 4 2 256 5 81920 "`g16_stage1_kernel<16, 8, 5>` (16b_lm_head_g16.cuh:215)."
+    scan_32 32 2 4 5 512 2 65536 "`g16_stage1_kernel<32, 16, 2>` (16b_lm_head_g16.cuh:215)."
+    scan_48 48 3 4 10 512 2 49152 "`g16_stage1_kernel<48, 16, 2>` (16b_lm_head_g16.cuh:215)."
+    scan_64 64 4 4 10 512 2 65536 "`g16_stage1_kernel<64, 16, 2>` (16b_lm_head_g16.cuh:215)."
 }
 
 /// The rows of X that still need a lane's two tokens: in one word for 16 rows, and else in two.
@@ -394,7 +394,7 @@ macro_rules! kept {
     (u64 $kept:ident of $e:expr) => { $kept[$e] };
 }
 
-/// `g16_stage2_kernel` (16b_lm_head_g16.cuh:299): adds the second plane to the logits of the tokens that the first one
+/// `g16_stage2_kernel` (16b_lm_head_g16.cuh:269): adds the second plane to the logits of the tokens that the first one
 /// leaves, and lists those that can still win. `count` has the number of the first list, and `kept_count` of this one.
 macro_rules! scan_rests {
     ($($name:ident $rows:literal $tiles:literal $words:literal $parts:literal $mask:ident $bytes:literal
@@ -405,7 +405,7 @@ macro_rules! scan_rests {
 
             #[doc = $doc]
             #[kernel(launch_context = launch)]
-            #[launch_bounds(512)]
+            #[launch_bounds(512, 1)]
             #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = $bytes, requires = (
                 x.len() == 640 * norms.len(), logits.len() == 32320 * norms.len(), best.len() == norms.len(),
                 seeds.len() == norms.len(), positions.len() == norms.len(), temperatures.len() == norms.len(),
@@ -435,7 +435,7 @@ macro_rules! scan_rests {
                                 if at < count && masks[at] >> m & 1 != 0 {
                                     let token = ids[at] as usize;
                                     let logit = logits[m * TOKENS + token] + sums[H / 2 % $tiles][2 * (H % 2) + E];
-                                    let (_, high, _) = row.bounds(logit, bounds[token], first + token as u32);
+                                    let (_, high, _) = row.bounds::<true>(logit, bounds[token], first + token as u32);
                                     if high >= bound {
                                         kept!($mask kept add m, E);
                                     }
@@ -464,11 +464,11 @@ macro_rules! scan_rests {
     )*};
 }
 scan_rests! {
-    scan_rests_8 8 1 2 1 u32 81920 "`g16_stage2_kernel<8>` (16b_lm_head_g16.cuh:299)."
-    scan_rests_16 16 1 4 2 u32 81920 "`g16_stage2_kernel<16>` (16b_lm_head_g16.cuh:299)."
-    scan_rests_32 32 2 4 5 u64 65536 "`g16_stage2_kernel<32>` (16b_lm_head_g16.cuh:299)."
-    scan_rests_48 48 3 4 10 u64 49152 "`g16_stage2_kernel<48>` (16b_lm_head_g16.cuh:299)."
-    scan_rests_64 64 4 4 10 u64 65536 "`g16_stage2_kernel<64>` (16b_lm_head_g16.cuh:299)."
+    scan_rests_8 8 1 2 1 u32 81920 "`g16_stage2_kernel<8>` (16b_lm_head_g16.cuh:269)."
+    scan_rests_16 16 1 4 2 u32 81920 "`g16_stage2_kernel<16>` (16b_lm_head_g16.cuh:269)."
+    scan_rests_32 32 2 4 5 u64 65536 "`g16_stage2_kernel<32>` (16b_lm_head_g16.cuh:269)."
+    scan_rests_48 48 3 4 10 u64 49152 "`g16_stage2_kernel<48>` (16b_lm_head_g16.cuh:269)."
+    scan_rests_64 64 4 4 10 u64 65536 "`g16_stage2_kernel<64>` (16b_lm_head_g16.cuh:269)."
 }
 
 /// The level of a code.
@@ -505,7 +505,7 @@ fn encode(weights: &mut [f32; 32], from: usize, words: &mut [u32; 4]) -> u32 {
         let mut miss = 0.0f32;
         let mut i = 0usize;
         while i < 16 {
-            // As one instruction: LLVM would fuse it with the difference, and nvcc doesn't.
+            // As one instruction: LLVM would fuse it with the difference, and nvcc and ptxas don't.
             let x = float::mul_rn_f32(weights[from + i].abs(), by);
             let off = x - level(nearest(x));
             miss = off.mul_add(off, miss);
