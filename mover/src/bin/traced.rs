@@ -1,6 +1,6 @@
 //! Runs parts of the mover with the stand-ins of `tests/trace` in place of the GPU, and writes what it asked of CUDA:
-//! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work. `DS41_RANK` says
-//! which rank this is, as for ds41-fast.
+//! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work. `DS41_RANK`
+//! says which rank this is, as for ds41-fast.
 
 use cuda_core::DeviceBuffer;
 use ds41_ring::state::{BALANCE, op};
