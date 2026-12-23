@@ -119,7 +119,8 @@ mod _ {socket limit : ℕ} {own wanted : List ℕ} {before middle after : List E
   asked true first (came, talk, came_is) =
       subst (λ those. Talk socket limit before those (hello_bytes wanted) after) (append-nil (hello_bytes own))
         (talk_then first (subst (λ those. Talk socket limit middle [] those after) came_is talk))
-  asked false first (came, talk, why) = (hello_bytes own ++ [], came, talk_then first talk, why)
+  asked false first (came, talk, why) =
+      (hello_bytes own ++ [], [], came, talk_then first talk, append-nil _ ∙ append-nil (hello_bytes own), why)
 
   -- Rank 0 that answers.
   answered : (result : Bool) → Talk socket limit before [] (hello_bytes wanted) middle
@@ -129,7 +130,8 @@ mod _ {socket limit : ℕ} {own wanted : List ℕ} {before middle after : List E
   answered true first sent =
       subst (λ those. Talk socket limit before (hello_bytes own) those after) (append-nil (hello_bytes wanted))
         (talk_then first (all_sent sent refl))
-  answered false first (went, _, talk, _, missed) = (went, hello_bytes wanted ++ [], talk_then first talk, inl missed)
+  answered false first (went, left, talk, whole, missed) =
+      (went, left, hello_bytes wanted ++ [], talk_then first talk, whole, inl missed)
 
 pub meet-greet-hears-always : goal.meet-greet-hears-always-goal
 meet-greet-hears-always it = own_steps λ _. timely_then (timely it.send.ensures.io.2)
@@ -350,7 +352,7 @@ mod _ {asked : SystemRequest} {Opens : Opening} {deadline : ℕ} {own wanted : L
   tries_timely _ _ none_yet = nothing_yet
   tries_timely is within (rested _ earlier wait) = timely_then (tries_timely is within earlier) (waits_timely wait)
   tries_timely is within (gave_none call earlier same _) = quick call (tries_timely is within earlier) (subst IsQuick (sym same) is)
-  tries_timely is within (turned_away _ _ call earlier opens (_, _, talk, _) closed) =
+  tries_timely is within (turned_away _ _ call earlier opens (_, _, _, talk, _, _) closed) =
       let (opened, early) = within.in_time opens in
       quick call (timely_then (tries_timely is within earlier) (timely_then opened (timely_later early (timely talk))))
         (subst IsQuick (sym closed) closes_one)
@@ -389,7 +391,7 @@ mod _ {asked : SystemRequest} {Opens : Opening} {deadline : ℕ} {own wanted : L
 greeted : {socket limit : ℕ} {own wanted : List ℕ} {before after : List Exchange} (result : Bool)
     → Greets socket limit own wanted before after result → Timely limit before after
 greeted true talk = timely talk
-greeted false (_, _, talk, _) = timely talk
+greeted false (_, _, _, talk, _, _) = timely talk
 
 -- ## `welcome`
 

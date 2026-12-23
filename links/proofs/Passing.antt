@@ -201,7 +201,7 @@ mod _ {deadline ranks kind : ℕ} {own : List ℕ} {links : Links} {before after
     (ready : Ready ranks 0 kind own links) where
   -- After a whole round of rank 0.
   root_done : (all : List ℕ) → IsRound deadline kind own links all before after
-      → (passed : List Passed) × Shows deadline links passed before after × RootPassed ranks kind own links (some all) passed
+      → (passed : List Passed) × Talks deadline before passed after × RootPassed ranks kind own links (some all) passed
   root_done all (works, size, small, quotes, talks) =
       let count = length own in
       let hearing = heard links.turn kind count links.sockets (drop count all) in
@@ -210,7 +210,7 @@ mod _ {deadline ranks kind : ℕ} {own : List ℕ} {links : Links} {before after
           (cond test (hearing ++ telling)
             (told links.turn kind own links.sockets ++ heard (next links.turn) kind (links.ranks * count) links.sockets all)) after)
         (ap (λ rank. eqb rank 0) ready.is_rank) talks in
-      (hearing ++ telling, (after, talks_are, inl refl), record {
+      (hearing ++ telling, talks_are, record {
         words = some all;
         gives = λ _ is. is;
         silent = λ bad. absurd (grind only bad);
@@ -337,12 +337,12 @@ mod _ {deadline ranks rank kind : ℕ} {own : List ℕ} {links : Links} {before 
     (ap (λ rank. eqb rank 0) ready.is_rank ∙ is_not_zero rank worker)
 
   worker_done : (all : List ℕ) → IsRound deadline kind own links all before after
-      → (passed : List Passed) × Shows deadline links passed before after × WorkerPassed ranks kind own links (some all) passed
+      → (passed : List Passed) × Talks deadline before passed after × WorkerPassed ranks kind own links (some all) passed
   worker_done all (works, size, small, _, talks) =
       let hearing = heard (next links.turn) kind (links.ranks * length own) links.sockets all in
       let telling = told links.turn kind own links.sockets in
       let (socket, at) = has_place links.sockets 0 works in
-      (telling ++ hearing, (after, worker_talks all talks, inl refl), record {
+      (telling ++ hearing, worker_talks all talks, record {
         asks = ([], append-nil _ ∙ has_asked hearing (λ socket. heard_went (links.ranks * length own) socket links.sockets all) at,
           λ _. refl);
         hears = for_this
@@ -417,7 +417,8 @@ mod _ {deadline ranks rank kind : ℕ} {own : List ℕ} {links : Links} {before 
 mod _ {deadline ranks rank kind : ℕ} {own : List ℕ} {links new : Links} {before after : List Exchange} where
   pub root_shows : (result : Option (List ℕ)) → Ready ranks 0 kind own links → Gathers deadline kind own links new before after result
       → (passed : List Passed) × Shows deadline links passed before after × RootPassed ranks kind own links result passed
-  root_shows (some all) ready it = root_done ready all it.outcome.1
+  root_shows (some all) ready it =
+      let (passed, talks, right) = root_done ready all it.outcome.1 in (passed, (after, talks, inl refl), right)
   root_shows none ready it = root_stopped ready
       (subst (λ test. elim test [
           | true ↦ RootBreaks deadline kind own links before after
@@ -427,7 +428,8 @@ mod _ {deadline ranks rank kind : ℕ} {own : List ℕ} {links new : Links} {bef
   pub worker_shows : (result : Option (List ℕ)) → (rank ≡ 0 → ⊥) → Ready ranks rank kind own links
       → Gathers deadline kind own links new before after result
       → (passed : List Passed) × Shows deadline links passed before after × WorkerPassed ranks kind own links result passed
-  worker_shows (some all) worker ready it = worker_done worker ready all it.outcome.1
+  worker_shows (some all) worker ready it =
+      let (passed, talks, right) = worker_done worker ready all it.outcome.1 in (passed, (after, talks, inl refl), right)
   worker_shows none worker ready it = worker_stopped worker ready
       (subst (λ (test : Bool). elim test [
           | true ↦ RootBreaks deadline kind own links before after

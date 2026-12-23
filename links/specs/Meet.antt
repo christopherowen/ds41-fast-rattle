@@ -38,8 +38,8 @@ IsOther wanted came = (rest : List ℕ) → came ++ rest ≡ hello_bytes wanted 
 abbrev pub Greets : (socket limit : ℕ) (own wanted : List ℕ) (before after : List Exchange) → Bool → Type 0
 Greets socket limit own wanted before after true = Talk socket limit before (hello_bytes own) (hello_bytes wanted) after
 Greets socket limit own wanted before after false =
-    (went : List ℕ) × (came : List ℕ) × Talk socket limit before went came after
-    × (MissedBy limit after ⊎ IsOther wanted came)
+    (went : List ℕ) × (left : List ℕ) × (came : List ℕ) × Talk socket limit before went came after
+    × (went ++ left ≡ hello_bytes own) × (MissedBy limit after ⊎ IsOther wanted came)
 
 -- ## One socket after another, until the right rank is on it
 
