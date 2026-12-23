@@ -3,8 +3,8 @@
 //! A port of the schedule in `GpuDirectRingProxy` (`src/gpu_direct_ring.cpp`), and of `ring_make_quarter_partition` and
 //! `ring_use_dual_rail` (`include/ds41_gpu_direct_ring.hpp`), for four ranks behind a switch.
 //!
-//! Each rank keeps three areas in a slot, one for each other rank, and that rank's network card writes there. Area `k` is
-//! for rank `me ^ (k + 1)`. What is final goes to the first half of an area, and the parts of a sum to the second.
+//! Each rank keeps three areas in a slot, one for each other rank, and that rank's network card writes there. Area `k`
+//! is for rank `me ^ (k + 1)`. What is final goes to the first half of an area, and the parts of a sum to the second.
 
 #![targets("x86_64-linux")]
 
@@ -161,8 +161,8 @@ impl Job {
         }
     }
 
-    /// What goes to rank `to` in the first round of a wave, into its area `area`. If there is a sum, then this is also the
-    /// part of it that `to` adds up, so its own part is there too.
+    /// What goes to rank `to` in the first round of a wave, into its area `area`. If there is a sum, then this is also
+    /// the part of it that `to` adds up, so its own part is there too.
     #[total]
     pub fn first(&self, wave: u32, to: u32, area: u32) -> Piece
         requires inside { (wave < specs.waves self.now) × (to < 4) × (area < 3) }
@@ -215,8 +215,8 @@ pub fn partner(me: u32, area: u32) -> u32
     me ^ (area + 1)
 }
 
-/// To whom `me` sends in this step, and into which area. Phases have one partner each. Else the ranks take turns, so that
-/// no two of them start with the same one.
+/// To whom `me` sends in this step, and into which area. Phases have one partner each. Else the ranks take turns, so
+/// that no two of them start with the same one.
 #[total]
 pub fn turn(me: u32, step: u32, in_phases: bool) -> (u32, u32)
     requires inside { (me < 4) × (step < 3) }
@@ -267,8 +267,8 @@ pub fn halves(piece: &Piece, both: bool) -> (Piece, Option<Piece>)
     )
 }
 
-/// Which operation adds up this many of `all` numbers: 3 if each rank adds up a share, and 1 if everybody gets all numbers
-/// and its GPU adds them up. `rounded` says that the sum is rounded to BF16 anyway. `select_ring_direct_mode`.
+/// Which operation adds up this many of `all` numbers: 3 if each rank adds up a share, and 1 if everybody gets all
+/// numbers and its GPU adds them up. `rounded` says that the sum is rounded to BF16 anyway. `select_ring_direct_mode`.
 #[total]
 pub fn op_for_sum(all: u64, count: u64, rounded: bool) -> u32
     ensures { result ≡ cond (rounded && (leb 16384 all && leb 16 count)) 3 1 }
@@ -293,9 +293,10 @@ pub fn chunk(all: u64, most: u64, nth: u64) -> Option<(u64, u64)>
 
 /// Whether a GPU may ask for the next operation before it has read this one, whose pieces have `len` bytes.
 ///
-/// A slot is used again three operations later, so rank `from` may write to rank `to` only once `to` has read what was there.
-/// An operation in phases ends only when all ranks have begun it, so whoever is done with it knows that all others have asked
-/// for it, and have read the last but one. After an operation without phases, a GPU has to read it before it asks again.
+/// A slot is used again three operations later, so rank `from` may write to rank `to` only once `to` has read what was
+/// there. An operation in phases ends only when all ranks have begun it, so whoever is done with it knows that all
+/// others have asked for it, and have read the last but one. After an operation without phases, a GPU has to read it
+/// before it asks again.
 #[total]
 pub fn may_overlap(len: u64) -> bool
     ensures { result ≡ ltb 524288 len }
@@ -319,8 +320,8 @@ pub fn hop(me: u32, step: u32) -> u32
 }
 
 /// The quarter that `me` sends in a step, when each rank gets its own quarter of a union:
-/// `hypercube_reducescatter_disjoint_bf16`. The first two go to `me ^ 1`. The third goes to `me ^ 2`, together with what
-/// `me ^ 1` sent for it in the second step.
+/// `hypercube_reducescatter_disjoint_bf16`. The first two go to `me ^ 1`. The third goes to `me ^ 2`, together with
+/// what `me ^ 1` sent for it in the second step.
 #[total]
 pub fn quarter_sent(me: u32, step: u32) -> u32
     requires inside { (me < 4) × (step < 3) }
