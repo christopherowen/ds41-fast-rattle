@@ -6,7 +6,7 @@ use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32, DeviceAtomic
 use cuda_device::{
     DisjointSlice, SharedArray, cuda_module, float, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::put;
+use ds41_common::{Grid, put};
 
 /// Below all scores.
 const NONE: f64 = -1e300;
@@ -195,7 +195,7 @@ pub mod bound_drafted {
     ))]
     pub fn bound_drafted(
         logits: &[f32], bounds: &[f32], norms: &[f32], seeds: &[u64], positions: &[u64], temperatures: &[f32],
-        mut most: DisjointSlice<f32>, best: &[DeviceAtomicU64], found: &[DeviceAtomicU64], first: u32,
+        mut most: DisjointSlice<f32, Grid>, best: &[DeviceAtomicU64], found: &[DeviceAtomicU64], first: u32,
     ) {
         static mut LEAST: SharedArray<f64, 256> = SharedArray::UNINIT;
         static mut FOUND: SharedArray<u64, 256> = SharedArray::UNINIT;

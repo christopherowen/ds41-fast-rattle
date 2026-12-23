@@ -5,7 +5,7 @@ use crate::error::{During, Result};
 use crate::order::{DEFAULT, Moment, Order};
 use cuda_core::sys::{self, CUevent, CUstream};
 use cuda_core::{CudaContext, CudaEvent, CudaStream, IntoResult};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::ptr::null_mut;
 use std::rc::Rc;
@@ -26,12 +26,27 @@ pub struct Device {
     default: Arc<CudaStream>,
     order: Rc<Order>,
     names: Option<Names>,
+    recording: Rc<RefCell<Recording>>,
 }
+
+/// The graph that is being recorded, if there is one.
+#[derive(Default)]
+struct Recording {
+    /// How many there were, with this one.
+    number: u64,
+    /// The streams whose work goes into it. The first one began it.
+    streams: Vec<usize>,
+    uses: Uses,
+}
+
+/// The parts of buffers that a graph uses, to be noted again at each run.
+type Uses = Vec<Box<dyn Fn(&Stream) -> Result<()>>>;
 
 impl Device {
     pub fn new(names: Option<Names>) -> Result<Self> {
         let context = CudaContext::new(0).during("open the GPU")?;
-        Ok(Self { default: context.default_stream(), context, order: Rc::default(), names })
+        let (order, recording) = Default::default();
+        Ok(Self { default: context.default_stream(), context, order, names, recording })
     }
 
     pub fn context(&self) -> &Arc<CudaContext> {
@@ -68,29 +83,24 @@ impl Device {
         let cuda = unsafe { CudaStream::borrow_raw(made.cast(), &self.context) };
         self.name(Named::Stream(made as u64), name);
         let id = self.order.stream(name, tied);
-        Ok(Stream { cuda, device: self.clone(), name, id, capture: RefCell::default() })
+        Ok(Stream { cuda, device: self.clone(), name, id })
     }
 
     /// The stream of the copies that the host waits for. It has no name of its own, and is always there.
     pub(crate) fn default_stream(&self) -> Stream {
-        Stream {
-            cuda: Arc::clone(&self.default),
-            device: self.clone(),
-            name: "default",
-            id: DEFAULT,
-            capture: RefCell::default(),
-        }
+        Stream { cuda: Arc::clone(&self.default), device: self.clone(), name: "default", id: DEFAULT }
     }
 
     /// An event, without times, as all of the original's are that something waits for.
     pub fn event(&self, name: &str) -> Result<Event> {
         let cuda = self.context.new_event_with_flags(None).during(format_args!("make event {name}"))?;
         self.name(Named::Event(cuda.cu_event() as u64), name);
-        Ok(Event { cuda, moment: RefCell::default() })
+        Ok(Event { cuda, name: name.into(), moment: RefCell::default(), graph: Cell::new(0) })
     }
 
     /// The host waits for an event.
     pub fn reach(&self, event: &Event) -> Result<()> {
+        event.is_outside()?;
         event.cuda.synchronize()?;
         self.order.reached(&event.moment.borrow());
         Ok(())
@@ -98,6 +108,7 @@ impl Device {
 
     /// Whether an event has happened. If so, the host knows of all that was in front of it.
     pub fn has_reached(&self, event: &Event) -> Result<bool> {
+        event.is_outside()?;
         // SAFETY: the event is alive.
         match unsafe { sys::cuEventQuery(event.cuda.cu_event()) } {
             sys::cudaError_enum_CUDA_SUCCESS => {
@@ -113,10 +124,18 @@ impl Device {
 /// A point in the work of a stream that others can wait for.
 pub struct Event {
     cuda: CudaEvent,
+    name: Box<str>,
     moment: RefCell<Moment>,
+    /// The graph in which it was recorded last, or 0. Nobody outside of that can wait for it.
+    graph: Cell<u64>,
 }
 
 impl Event {
+    fn is_outside(&self) -> Result<()> {
+        check!(self.graph.get() == 0, "{} was recorded in a graph, and only that knows when it happens", self.name);
+        Ok(())
+    }
+
     pub(crate) fn raw(&self) -> CUevent {
         self.cuda.cu_event()
     }
@@ -129,12 +148,7 @@ pub struct Stream {
     device: Device,
     name: &'static str,
     id: usize,
-    /// What is being recorded into a graph, if anything is.
-    capture: RefCell<Option<Uses>>,
 }
-
-/// The parts of buffers that a graph uses, to be noted again at each run.
-type Uses = Vec<Box<dyn Fn(&Stream) -> Result<()>>>;
 
 impl Deref for Stream {
     type Target = CudaStream;
@@ -178,12 +192,24 @@ impl Stream {
     pub fn record(&self, event: &Event) -> Result<()> {
         // SAFETY: both are alive and of the same context.
         unsafe { sys::cuEventRecord(event.raw(), self.raw()) }.result()?;
+        let recording = self.device.recording.borrow();
+        event.graph.set(if recording.streams.contains(&self.id) { recording.number } else { 0 });
         *event.moment.borrow_mut() = self.device.order.moment(self.id);
         Ok(())
     }
 
-    /// What comes next on this stream waits for an event.
+    /// What comes next on this stream waits for an event. If that is in the graph that is being recorded, the stream
+    /// joins the graph, and what comes next is in it too.
     pub fn wait_for(&self, event: &Event) -> Result<()> {
+        let mut recording = self.device.recording.borrow_mut();
+        let joined = recording.streams.contains(&self.id);
+        if recording.streams.is_empty() || event.graph.get() != recording.number {
+            event.is_outside()?;
+            check!(!joined, "{} is in a graph, which can't wait for {} outside of it", self.name, event.name);
+        } else if !joined {
+            recording.streams.push(self.id);
+        }
+        drop(recording);
         self.cuda.wait_event(&event.cuda)?;
         self.device.order.wait(self.id, &event.moment.borrow());
         Ok(())
@@ -199,29 +225,34 @@ impl Stream {
     /// Notes that the next work here uses something, now and in each run of the graph that is being recorded.
     pub(crate) fn uses(&self, note: impl Fn(&Stream) -> Result<()> + 'static) -> Result<()> {
         note(self)?;
-        if let Some(uses) = &mut *self.capture.borrow_mut() {
-            uses.push(Box::new(note));
+        let mut recording = self.device.recording.borrow_mut();
+        if !recording.streams.is_empty() {
+            // It would run at once, and never again.
+            check!(recording.streams.contains(&self.id), "{} isn't in the graph that is being recorded", self.name);
+            recording.uses.push(Box::new(note));
         }
         Ok(())
     }
 
-    /// Records what `give` puts on this stream into a graph, without running it. Work that `give` puts on another
-    /// stream is in the graph too, if that one waited for an event out of it before, and this one waits for it at the
-    /// end. `others` are those streams.
-    pub fn capture(&self, others: &[&Stream], give: impl FnOnce() -> Result<()>) -> Result<Graph> {
-        check!(self.capture.borrow().is_none(), "{} is in a graph already", self.name);
+    /// Records what `give` puts on this stream into a graph, without running it. Another stream joins when it waits for
+    /// an event of the graph. In the end this one has to have waited for all that the others do in it.
+    pub fn capture(&self, give: impl FnOnce() -> Result<()>) -> Result<Graph> {
+        check!(self.device.recording.borrow().streams.is_empty(), "{} began a graph inside of another", self.name);
         self.context().bind_to_thread()?;
         let mode = sys::CUstreamCaptureMode_enum_CU_STREAM_CAPTURE_MODE_THREAD_LOCAL;
         // SAFETY: the stream is alive.
         unsafe { sys::cuStreamBeginCapture_v2(self.raw(), mode) }.result().during("begin a graph")?;
-        for stream in others.iter().chain([&self]) {
-            *stream.capture.borrow_mut() = Some(Vec::new());
-        }
+        let mut recording = self.device.recording.borrow_mut();
+        recording.number += 1;
+        recording.streams.push(self.id);
+        drop(recording);
         let given = give();
-        let mut uses = Uses::new();
-        for stream in others.iter().chain([&self]) {
-            uses.append(&mut stream.capture.borrow_mut().take().unwrap_or_default());
-        }
+        let Recording { streams, uses, .. } = {
+            let mut recording = self.device.recording.borrow_mut();
+            let number = recording.number;
+            std::mem::replace(&mut *recording, Recording { number, ..Default::default() })
+        };
+        let given = given.and_then(|()| self.device.order.has_waited(self.id, &streams));
         let mut plan = null_mut();
         // SAFETY: the capture began above. It is ended also after an error, since the stream is of no use otherwise.
         let ended = unsafe { sys::cuStreamEndCapture(self.raw(), &mut plan) }.result().during("end a graph");

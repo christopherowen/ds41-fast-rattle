@@ -96,6 +96,18 @@ impl Order {
         learn(&mut self.0.borrow_mut().lines[stream].known, moment);
     }
 
+    /// Fails if a stream hasn't waited for all that the others were given.
+    pub fn has_waited(&self, stream: usize, others: &[usize]) -> Result<()> {
+        let state = self.0.borrow();
+        for &other in others {
+            // A stream that was given nothing yet has no count.
+            let [known, given] = [stream, other].map(|line| state.lines[line].known.get(other).copied().unwrap_or(0));
+            let [name, its] = [stream, other].map(|line| state.lines[line].name);
+            crate::check!(known >= given, "{name} ends a graph without waiting for {its}");
+        }
+        Ok(())
+    }
+
     /// The host has waited for an event.
     pub fn reached(&self, moment: &Moment) {
         learn(&mut self.0.borrow_mut().host, moment);
@@ -211,6 +223,21 @@ mod tests {
         // The event says nothing about what comes after it.
         log.used_by(&order, main, "x", 0..4, false).unwrap();
         log.used_by(&order, main, "y", 0..4, true).unwrap_err();
+    }
+
+    #[test]
+    fn a_stream_knows_whether_it_has_waited_for_others() {
+        let order = Order::default();
+        let (main, aux) = (order.stream("main", true), order.stream("aux", false));
+        order.has_waited(main, &[main, aux]).unwrap();
+        let started = order.moment(main);
+        order.wait(aux, &started);
+        let done = order.moment(aux);
+        assert_eq!(order.has_waited(main, &[main, aux]).unwrap_err().0, "main ends a graph without waiting for aux");
+        order.wait(main, &done);
+        order.has_waited(main, &[main, aux]).unwrap();
+        order.next(aux);
+        order.has_waited(main, &[main, aux]).unwrap_err();
     }
 
     #[test]

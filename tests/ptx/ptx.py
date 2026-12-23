@@ -13,8 +13,8 @@ def library():
                         '-Wall', '-Wno-misleading-indentation', '-Wno-parentheses', source, '-o', f'{made}.{os.getpid()}', '-lpthread'], check=True)
         os.replace(f'{made}.{os.getpid()}', made)
     lib = c.CDLL(made)
-    for name in 'px_error px_find px_names px_params px_notes px_cover px_line px_early'.split(): getattr(lib, name).restype = c.c_char_p
-    lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64
+    for name in 'px_error px_find px_names px_params px_notes px_cover px_line px_early px_alone px_sums px_traced'.split(): getattr(lib, name).restype = c.c_char_p
+    lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64; lib.px_ways.restype = None; lib.px_trace.restype = None
     return lib
 
 
@@ -72,7 +72,7 @@ class Module:
     def run(self, name, grid, block, args, buffers, shared=0, jobs=None, limit=20_000_000_000, flip=-1, reverse=False, races=False, seed=0, constant=(), only=None, sets=None, fuse=0):
         """`args` are numbers, numpy scalars, bytes, None, names of `buffers`, `At`s and `Slice`s. Returns how many instructions ran.
         `only` lists the blocks to run, of the whole grid. `sets` gives pointers of the module the address of a buffer.
-        `fuse` makes one instruction of a sum and its first (1) or second (2) product, where ptxas may."""
+        `fuse` makes one instruction of a sum and its first (1) or second (2) product, where ptxas may. With 3 it's as `ways` said."""
         def three(it): return (c.c_int * 3)(*((tuple(it) if hasattr(it, '__len__') else (it,)) + (1, 1))[:3])
         params = self.params(name); data = bytearray(); k = 0
         def next_param():
@@ -111,6 +111,19 @@ class Module:
     def cover(self, name, reset=False): return LIB.px_cover(self.handle, self.kernel(name), int(reset)).decode()
     def line(self, name, at): return LIB.px_line(self.handle, self.kernel(name), at).decode()
     def fusable(self, name): return LIB.px_fusable(self.handle, self.kernel(name))
+    def alone(self, name): return LIB.px_alone(self.handle, self.kernel(name)).decode()
+
+    def sums(self, name):
+        """The sums that ptxas may fuse with a product: (the instruction, its line in `alone`, and for both operands (what, the product, its line)). See `px_sums`."""
+        out = []
+        for line in text(LIB.px_sums(self.handle, self.kernel(name))).splitlines():
+            at, line, *w = line.split(); out.append((int(at), int(line), [(w[k], int(w[k + 1]), int(w[k + 2])) for k in (0, 3)]))
+        return out
+
+    def ways(self, name, how):
+        """Says for `fuse=3` which product each sum is fused with: {instruction: 1 or 2}."""
+        size = len(self.cover(name)); LIB.px_ways(self.handle, self.kernel(name), bytes(48 + how.get(k, 0) for k in range(size)))
+    def rounded(self, name, at): return LIB.px_rounded(self.handle, self.kernel(name), at)
     def has_result(self, name, at): return bool(LIB.px_dest(self.handle, self.kernel(name), at))
 
 
@@ -206,8 +219,8 @@ class Pair:
         self.changed = [n for n in buffers if not np.array_equal(sides[0][n], first[n])]
         return None
 
-    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None):
-        """`handover` says how blocks or warps order what looks like a race, if they do. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, and `early` why it may do otherwise than the C++ while the kernel before still runs. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
+    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None):
+        """`handover` says how blocks or warps order what looks like a race, if they do. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, and `pairs` why it doesn't matter what `pairs.py` can't tell. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
         start = time.time(); self.longest = 0; self.hints = hints; self.early = early; changes = False; self.races = [set(), set()]; self.notes = set()
         try:
             for sizes in cases:

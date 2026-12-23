@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cxxabi.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <deque>
@@ -149,7 +150,8 @@ enum Cmp : u8 { EQ, NE, LT, LE, GT, GE, EQU, NEU, LTU, LEU, GTU, GEU, NUM, NANS 
 enum Rmw : u8 { A_ADD, A_MIN, A_MAX, A_AND, A_OR, A_XOR, A_EXCH, A_CAS, A_INC, A_DEC };
 struct Ins {
     Op op = O_NOP; T t = NONE, t2 = NONE; Rnd rnd = RN; Space sp = GENERIC; u8 sub = 0, bop = 0; bool ftz = false, sat = false, integral = false, sync = false, soft = false, open = false;
-    int keep = -1; struct Way { int keep = -1; u8 sign = 0; } ways[2];  // for `fuse_pairs`
+    int keep = -1; struct Way { int keep = -1; u8 sign = 0; bool open = false, exact = false; int from = -1; } ways[2];  // for `fuse_pairs`
+    u8 way = 0; size_t at = 0; std::atomic<u32> rounded{0};  // which product `px_ways` fuses this sum with, its place in the module's text, and how often fusing mattered
     int guard = -1; bool gneg = false; int dw = 4;
     vector<int> d, s;           // slots
     i64 off = 0; int target = -1; vector<int> targets; vector<int> extra;
@@ -158,7 +160,7 @@ struct Ins {
     Ins(const Ins& o) { *this = o; }
     Ins& operator=(const Ins& o) {
         op = o.op; t = o.t; t2 = o.t2; rnd = o.rnd; sp = o.sp; sub = o.sub; bop = o.bop; ftz = o.ftz; sat = o.sat; integral = o.integral; sync = o.sync; soft = o.soft; open = o.open; keep = o.keep; ways[0] = o.ways[0]; ways[1] = o.ways[1];
-        guard = o.guard; gneg = o.gneg; dw = o.dw; d = o.d; s = o.s; off = o.off; target = o.target; targets = o.targets; extra = o.extra;
+        guard = o.guard; gneg = o.gneg; dw = o.dw; d = o.d; s = o.s; off = o.off; target = o.target; targets = o.targets; extra = o.extra; way = o.way; at = o.at;
         text = o.text; scope = o.scope; label = o.label; return *this;
     }
 };
@@ -196,6 +198,7 @@ static bool word(char c) { return isalnum((unsigned char)c) || c == '_' || c == 
 
 struct Module {
     string text; std::unordered_map<string, size_t> entries, funcs; std::map<string, Var> vars; vector<string> names, pretty;
+    std::unordered_map<string, std::pair<size_t, size_t>> spans; size_t head = string::npos;  // where each kernel, function and variable is in the text, and where the first one starts
     std::map<string, std::unique_ptr<Program>> programs; std::mutex lock;
 
     explicit Module(const string& path) {
@@ -214,7 +217,7 @@ struct Module {
                 size_t open = text.find_first_of("{;", p);  // a declaration ends with ;
                 if (!entry) { p = text.find_first_not_of(" \t\n", p); if (text[p] == '(') p = text.find(')', p) + 1; p = text.find_first_not_of(" \t\n", p); }
                 size_t q = p; while (q < n && word(text[q])) ++q;
-                string name = text.substr(p, q - p);
+                string name = text.substr(p, q - p); head = std::min(head, i);
                 if (text[open] == '{') {
                     (entry ? entries : funcs)[name] = p; if (entry) names.push_back(name);
                     int depth = 0; size_t j = open;
@@ -224,12 +227,14 @@ struct Module {
                         if (c == '"') { j = text.find('"', j + 1); continue; }
                         if (c == '{') ++depth; else if (c == '}' && --depth == 0) break;
                     }
-                    i = j + 1;
+                    spans[name] = {i, j + 1}; i = j + 1;
                 } else i = open + 1;
                 continue;
             }
             if (l.find(".shared") != l.npos || l.find(".global") != l.npos || l.find(".const") != l.npos) {
-                size_t end = text.find(';', i); variable(string_view(text).substr(i, end - i), vars); i = end + 1; continue;
+                size_t end = text.find(';', i), eq = std::min(end, text.find('=', i)); variable(string_view(text).substr(i, end - i), vars); head = std::min(head, i);
+                for (size_t p = i; p < eq; ) { size_t q = p; while (q < eq && word(text[q])) ++q; if (q > p) { string name = text.substr(p, q - p); if (vars.count(name)) spans[name] = {i, end + 1}; } p = q + 1; }
+                i = end + 1; continue;
             }
             i = e + 1;
         }
@@ -299,6 +304,21 @@ struct Module {
         fail((hits.empty() ? "no kernel " : "more than one kernel ") + want + all);
     }
     Program& program(const string& name);
+    // A part of the text with each statement on a line of its own, so that a line says which one it is.
+    string spread(size_t a, size_t z) const {
+        string out; bool comment = false;
+        for (size_t k = a; k < z; ++k) { out += text[k]; if (text[k] == '\n') comment = false; else if (text[k] == '/' && k + 1 < z && text[k + 1] == '/') comment = true; else if (text[k] == ';' && !comment && k + 1 < text.size() && text[k + 1] != '\n') out += '\n'; }
+        return out;
+    }
+    // What a file needs to have this kernel alone: the parts of the text, in their order.
+    vector<std::pair<size_t, size_t>> parts(const string& name) const {
+        std::set<std::pair<size_t, size_t>> all; vector<std::pair<size_t, size_t>> left{spans.at(name)};
+        while (!left.empty()) {
+            auto it = left.back(); left.pop_back(); if (!all.insert(it).second) continue;
+            for (size_t p = it.first; p < it.second; ) { size_t q = p; while (q < it.second && word(text[q])) ++q; if (q - p > 3) if (auto x = spans.find(text.substr(p, q - p)); x != spans.end() && !entries.count(x->first)) left.push_back(x->second); p = q + 1; }
+        }
+        all.erase(spans.at(name)); vector<std::pair<size_t, size_t>> out(all.begin(), all.end()); out.push_back(spans.at(name)); return out;
+    }
 };
 
 struct Compiler {
@@ -373,7 +393,8 @@ struct Compiler {
         Slot tmp; if (auto* r = reg(base, tmp)) return r->at;
         return symbol(base);
     }
-    void emit(const Ins& i) { p.code.push_back(i); p.code.back().scope = stack.empty() ? 0 : stack.back(); }
+    size_t now = 0;  // where the statement is
+    void emit(const Ins& i) { p.code.push_back(i); p.code.back().at = now; p.code.back().scope = stack.empty() ? 0 : stack.back(); }
 
     // The parameters in ( ), from i on. Returns their names, sizes and places.
     static vector<Param> signature(string_view s) {
@@ -438,7 +459,7 @@ struct Compiler {
                 else scopes[stack.back()].labels[label] = int(p.code.size());
                 continue;
             }
-            size_t e = s.find(';', i); string_view st = trim(string_view(s).substr(i, e - i));
+            size_t e = s.find(';', i); string_view st = trim(string_view(s).substr(i, e - i)); now = i;
             try { statement(st); } catch (std::exception& x) { fail(string(x.what()) + " in `" + string(st.substr(0, 200)) + "`"); }
             i = e + 1;
         }
@@ -610,18 +631,35 @@ struct Compiler {
 };
 
 // ptxas may fuse a multiply with the sum or difference that uses it if neither names a rounding mode, which changes the last bit.
-// This finds such pairs. The multiply then keeps its factors, and the sum knows where. `Run::fuse` says whether to use them.
+// This finds such pairs, and those that can't be fused because they name one. The multiply then keeps its factors, and the sum
+// knows where. `Run::fuse` says whether to use them.
 static void fuse_pairs(Program& p) {
-    vector<const Ins*> made(p.slots, nullptr); vector<int> times(p.slots, 0);
+    vector<const Ins*> made(p.slots, nullptr); vector<int> times(p.slots, 0); std::unordered_map<int, u64> known(p.constants.begin(), p.constants.end());
     for (auto& i : p.code) for (int d : i.d) if (d >= 0 && d < int(times.size())) { made[d] = &i; ++times[d]; }
-    for (auto& i : p.code) if (i.open && (i.op == O_ADD || i.op == O_SUB)) for (int k = 0; k < 2; ++k) {
+    // How many bits a number of type `t` needs at most. A product is exact, so that fusing it changes nothing, if its factors need
+    // no more together than the type has, or if one is a power of two. This leaves out products that are too small for the type.
+    auto bits = [&](auto& self, int at, T t, int turn) -> int {
+        const int all = t == F32 ? 24 : 53;
+        if (auto k = known.find(at); k != known.end()) { u64 m = k->second << (t == F32 ? 41 : 12); return m ? 65 - std::countr_zero(m) : 1; }
+        if (turn > 8 || at < 0 || at >= int(times.size()) || times[at] != 1) return all;
+        const Ins& i = *made[at];
+        if (i.op == O_CVT) return i.t != t ? all : i.t2 == F32 ? 24 : i.t2 == F16 ? 11 : i.t2 == BF16 ? 8 : is_float(i.t2) ? all : std::min(all, 8 * bytes_of(i.t2));
+        if ((i.op == O_MOV && !i.sub && i.s.size() == 1) || (i.t == t && (i.op == O_NEG || i.op == O_ABS))) return self(self, i.s[0], t, turn + 1);
+        return all;
+    };
+    auto exact = [&](const Ins& mul) {
+        if (mul.t != F32 && mul.t != F64) return false; int a = bits(bits, mul.s[0], mul.t, 0), b = bits(bits, mul.s[1], mul.t, 0);
+        return a == 1 || b == 1 || a + b <= (mul.t == F32 ? 24 : 53);
+    };
+    for (auto& i : p.code) if ((i.t == F32 || i.t == F64 || i.t == F32X2) && i.rnd == RN && !i.sat && (i.op == O_ADD || i.op == O_SUB)) for (int k = 0; k < 2; ++k) {
         int at = i.s[k]; u8 sign = k == 1 && i.op == O_SUB; const Ins* from = nullptr;
         for (int turn = 0; turn < 8 && at >= 0 && at < int(times.size()) && times[at] == 1; ++turn) {
             from = made[at]; if (from->op == O_NEG && from->t == i.t) sign ^= 1; else if (from->op != O_MOV || from->sub || from->s.size() != 1) break;
             at = from->s[0]; from = nullptr;
         }
-        if (!from || from->op != O_MUL || !from->open || from->t != i.t) continue;
-        Ins& mul = const_cast<Ins&>(*from); if (mul.keep < 0) { mul.keep = p.slots; p.slots += 2; } i.ways[k] = {mul.keep, sign};
+        if (!from || from->op != O_MUL || from->rnd != RN || from->sat || from->t != i.t) continue;
+        Ins& mul = const_cast<Ins&>(*from); if (mul.keep < 0) { mul.keep = p.slots; p.slots += 2; }
+        i.ways[k] = {mul.keep, sign, i.open && mul.open, exact(mul), int(&mul - p.code.data())};
     }
 }
 
@@ -643,11 +681,25 @@ struct Warp {
 struct Block { vector<Warp> warps; vector<u8> shared; vector<u64> wrote, read; u32 phase = 1; int index = 0; std::map<u64, vector<Copy>> bulk; bool made = false; u32 cta[3]; };
 struct Tmap { u64 magic, base; u32 rank, elem, dims[3], box[3]; u64 stride[2]; };
 
+// What the sums of two kernels come to that have the same factors and the same third number. The first runs, with `mode` 1, note
+// those of the sums that ptxas may fuse, where it matters. The next, with 2, note what every sum of a product and a number makes
+// of them, in either kernel.
+struct Trace {
+    struct Seen { const Module* module; const Program* program; int ins; u64 result; };
+    static constexpr size_t MOST = 1 << 22;
+    int mode = 0; std::mutex lock; std::unordered_map<u64, vector<Seen>> sums;
+    static u64 mix(u64 x) { x = (x ^ x >> 31) * 0x9E3779B97F4A7C15ull; x = (x ^ x >> 29) * 0xBF58476D1CE4E5B9ull; return x ^ x >> 32; }
+};
+static Trace g_trace;
+
 struct Run {
     Program& p; vector<Buffer> bufs; vector<u8> params; int grid[3], block[3]; u64 dyn = 0, limit = 0; int jobs = 1; int flip = -1, fuse = 0; bool reverse = false, races = false; u64 seed = 0;
     std::atomic<u64> done_ins{0}; std::mutex lock; string error; std::atomic<bool> stop{false}; std::set<string> notes; std::atomic<int> finished{0};
     int threads_in_block = 0; vector<Module*> mods; std::atomic<bool> progress{false};
     vector<int> only;  // the blocks to run, or none for all
+    const Module* module = nullptr; Trace* trace = nullptr;
+    void act(Block& b, Warp& w, Ins& i, u32 m);
+    template <class V> void compare_sum(Ins& i, u32 m, const u64* x, const u64* y, u8 minus, const u64* z, bool less, const u64* made, bool ask);
     explicit Run(Program& p) : p(p) {}
     std::atomic<bool> waits{false}, goes{false};  // Some lane waited for the kernel before (`griddepcontrol.wait`), or let the next one start.
     std::atomic<u64> hinted{0};  // A sum over the cache lines that were prefetched, whose order doesn't matter.
@@ -838,7 +890,28 @@ static u64 as_int(double v, T t, Rnd r) {
 }
 static bool pair(T t) { return t == F16X2 || t == BF16X2; }
 
+// Looks at a sum of the product of `x` and `y` and of `z`. It is the same one if the factors are swapped, or if all signs are.
+template <class V> void Run::compare_sum(Ins& i, u32 m, const u64* x, const u64* y, u8 minus, const u64* z, bool less, const u64* made, bool ask) {
+    auto as = [&](u64 v) { V o; if constexpr (sizeof(V) == 4) { o = f(v); if (i.ftz) o = flush(o); } else o = g(v); return o; }; Rounding r(RN);
+    LANES(V p = as(x[l]), q = as(y[l]), o = as(z[l]); bool neg = (std::signbit(p) != std::signbit(q)) != bool(minus); if (less) o = -o;
+          p = std::fabs(p); q = std::fabs(q); if (p > q) std::swap(p, q); if (neg) o = -o;
+          V one = fma_(p, q, o), two = add_(mul_(p, q), o); if (of(one) == of(two) || !std::isfinite(two)) continue;
+          i.rounded.fetch_add(1, std::memory_order_relaxed); if (trace->mode == 1 && !ask) continue;
+          u64 key = Trace::mix(of(p) + sizeof(V)); key = Trace::mix(key ^ of(q)); key = Trace::mix(key ^ of(o)); u64 got = of(as(made[l]) == 0 ? V(0) : neg ? -as(made[l]) : as(made[l]));
+          if (trace->mode == 1) { std::lock_guard<std::mutex> a(trace->lock); if (trace->sums.size() < Trace::MOST) trace->sums[key]; continue; }
+          auto it = trace->sums.find(key); if (it == trace->sums.end()) continue;
+          std::lock_guard<std::mutex> a(trace->lock); int n = int(&i - this->p.code.data()); bool had = false; for (auto& q : it->second) had |= q.program == &this->p && q.ins == n && q.result == got; if (!had) it->second.push_back({module, &this->p, n, got}));
+}
 void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
+    const bool sum = (i.op == O_ADD || i.op == O_SUB) && (i.ways[0].keep >= 0 || i.ways[1].keep >= 0);
+    if (!trace || (i.t != F32 && i.t != F64) || !(sum || (i.op == O_FMA && i.rnd == RN && !i.sat))) return act(b, w, i, m);
+    vector<u64> in(i.s.size() * 32); for (size_t k = 0; k < i.s.size(); ++k) memcpy(&in[k * 32], S(k), 256);  // the result may take the place of one
+    act(b, w, i, m);
+    auto look = [&](const u64* x, const u64* y, u8 minus, const u64* z, bool less, bool ask) { i.t == F32 ? compare_sum<float>(i, m, x, y, minus, z, less, D(0), ask) : compare_sum<double>(i, m, x, y, minus, z, less, D(0), ask); };
+    if (!sum) return look(&in[0], &in[32], 0, &in[64], false, false);
+    for (int k = 0; k < 2; ++k) if (i.ways[k].keep >= 0) { const u64* x = &w.r[size_t(i.ways[k].keep) * 32]; look(x, x + 32, i.ways[k].sign, &in[(1 - k) * 32], k == 0 && i.op == O_SUB, i.ways[k].open && !i.ways[k].exact); }
+}
+void Run::act(Block& b, Warp& w, Ins& i, u32 m) {
     const T t = i.t; const int n = bytes_of(t); const u64 mk = mask_of(n); const bool sg = is_signed(t);
 #define FLOAT2(fn32, fn64) { const u64 *a = S(0), *c = S(1); u64* d = D(0); if (t == F32) { Rounding r(i.rnd); LANES(float x = f(a[l]), y = f(c[l]); if (i.ftz) x = flush(x), y = flush(y); float z = fn32(x, y); if (i.ftz) z = flush(z); if (i.sat) z = fmin_(fmax_(z, 0.0f), 1.0f); d[l] = of(z)); } \
         else if (t == F64) { Rounding r(i.rnd); LANES(d[l] = of(fn64(g(a[l]), g(c[l])))); } \
@@ -846,9 +919,9 @@ void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
         else if (pair(t)) LANES(d[l] = shrink(t, fn64(small(t, u32(a[l])), small(t, u32(c[l]))), i.rnd, false) | u64(shrink(t, fn64(small(t, u32(a[l] >> 16)), small(t, u32(c[l] >> 16))), i.rnd, false)) << 16); \
         else LANES(d[l] = shrink(t, fn64(small(t, u32(a[l])), small(t, u32(c[l]))), i.rnd, false)); return; }
     const bool fl = is_float(t) || pair(t) || t == F32X2;
-    if (fuse && i.open && i.op == O_MUL && i.keep >= 0) { const u64 *a = S(0), *c = S(1); u64 *x = &w.r[size_t(i.keep) * 32], *y = x + 32; LANES(x[l] = a[l]; y[l] = c[l]); }
-    if (fuse && i.open && i.op != O_MUL && (i.ways[0].keep >= 0 || i.ways[1].keep >= 0)) {
-        const int k = i.ways[fuse - 1].keep >= 0 ? fuse - 1 : 2 - fuse; const u64 *x = &w.r[size_t(i.ways[k].keep) * 32], *y = x + 32, *z = S(1 - k); u64* d = D(0); Rounding r(RN);
+    if (fuse && i.op == O_MUL && i.keep >= 0) { const u64 *a = S(0), *c = S(1); u64 *x = &w.r[size_t(i.keep) * 32], *y = x + 32; LANES(x[l] = a[l]; y[l] = c[l]); }
+    if (fuse == 3 ? i.way > 0 : fuse && i.op != O_MUL && (i.ways[0].open || i.ways[1].open)) {
+        const int k = fuse == 3 ? i.way - 1 : i.ways[fuse - 1].open ? fuse - 1 : 2 - fuse; const u64 *x = &w.r[size_t(i.ways[k].keep) * 32], *y = x + 32, *z = S(1 - k); u64* d = D(0); Rounding r(RN);
         const u64 bit = t == F32 ? 1ull << 31 : t == F64 ? 1ull << 63 : 1ull << 63 | 1ull << 31, minus = i.ways[k].sign ? bit : 0, less = k == 0 && i.op == O_SUB ? bit : 0;
         if (t == F32) LANES(float q = f(x[l] ^ minus), u = f(y[l]), v = f(z[l] ^ less); if (i.ftz) q = flush(q), u = flush(u), v = flush(v); float o = fma_(q, u, v); d[l] = of(i.ftz ? flush(o) : o));
         else if (t == F64) LANES(d[l] = of(fma_(g(x[l] ^ minus), g(y[l]), g(z[l] ^ less))));
@@ -1092,6 +1165,7 @@ int px_set(void* m, const char* var, const void* data, u64 n) { auto& v = static
 static vector<int> g_only;
 void px_only(const int* blocks, int n) { g_only.assign(blocks, blocks + n); }
 // In the next launch a sum of two products, or of one and something else, is fused with its first (1) or its second (2) if ptxas may do so.
+// With 3, `px_ways` says which.
 static int g_fuse = 0;
 void px_fuse(int which) { g_fuse = which; }
 // Returns 0, or 1 with px_error. `out` gets the count of instructions.
@@ -1099,7 +1173,7 @@ int px_run(void* m, const char* kernel, const int* grid, const int* block, const
     try {
         Module& M = *static_cast<Module*>(m); Program& p = M.program(kernel); Run r(p); memcpy(r.grid, grid, 12); memcpy(r.block, block, 12);
         for (int c = 0; c < 3; ++c) if (p.reqntid[0] && p.reqntid[c] != block[c]) fail("this kernel wants blocks of " + std::to_string(p.reqntid[0]) + " x " + std::to_string(p.reqntid[1]) + " x " + std::to_string(p.reqntid[2]));
-        r.params.assign(static_cast<const u8*>(params), static_cast<const u8*>(params) + nparams); r.dyn = dyn; r.jobs = jobs; r.only = std::exchange(g_only, {}); for (int n : r.only) if (n < 0 || n >= grid[0] * grid[1] * grid[2]) fail("no such block"); r.limit = limit; r.flip = flip; r.reverse = reverse; r.races = races; r.fuse = std::exchange(g_fuse, 0); r.seed = seed; r.threads_in_block = block[0] * block[1] * block[2];
+        r.params.assign(static_cast<const u8*>(params), static_cast<const u8*>(params) + nparams); r.dyn = dyn; r.jobs = jobs; r.only = std::exchange(g_only, {}); for (int n : r.only) if (n < 0 || n >= grid[0] * grid[1] * grid[2]) fail("no such block"); r.limit = limit; r.flip = flip; r.reverse = reverse; r.races = races; r.fuse = std::exchange(g_fuse, 0); r.module = &M; r.trace = g_trace.mode && r.fuse == 3 ? &g_trace : nullptr; r.seed = seed; r.threads_in_block = block[0] * block[1] * block[2];
         auto ns = split(names, '\n'); for (int q = 0; q < nbufs; ++q) r.bufs.push_back({bufs[3 * q], bufs[3 * q + 1], bufs[3 * q + 2] != 0, string(ns[q])});
         for (auto& [k, v] : M.vars) if (v.sp != SHARED && !v.init.empty()) r.bufs.push_back({u64(reinterpret_cast<uintptr_t>(v.init.data())), v.init.size(), v.sp == GLOBAL, k});
         struct Shadow { vector<u64*> all; ~Shadow() { for (auto* q : all) free(q); } } shadow;
@@ -1116,6 +1190,44 @@ const char* px_notes() { return g_text.c_str(); }
 const char* px_cover(void* m, const char* kernel, int reset) { auto& p = static_cast<Module*>(m)->program(kernel); g_text.clear(); for (auto& i : p.code) { g_text += i.hits.load() ? '1' : '0'; if (reset) i.hits = 0; } return g_text.c_str(); }
 const char* px_line(void* m, const char* kernel, int at) { auto& p = static_cast<Module*>(m)->program(kernel); g_text = p.code[at].text; return g_text.c_str(); }
 // How many of the sums that ran ptxas may fuse with a product.
-int px_fusable(void* m, const char* kernel) { int n = 0; for (auto& i : static_cast<Module*>(m)->program(kernel).code) n += i.op != O_MUL && i.hits.load() && (i.ways[0].keep >= 0 || i.ways[1].keep >= 0); return n; }
+int px_fusable(void* m, const char* kernel) { int n = 0; for (auto& i : static_cast<Module*>(m)->program(kernel).code) n += i.hits.load() && (i.ways[0].open || i.ways[1].open); return n; }
+// A file with this kernel alone and what it needs. `px_sums` gives lines of it.
+const char* px_alone(void* m, const char* kernel) {
+    auto& M = *static_cast<Module*>(m); g_text.clear(); for (auto w : split(string_view(M.text).substr(0, M.head), '\n')) if (w.starts_with(".version") || w.starts_with(".target") || w.starts_with(".address_size")) g_text += string(w) + "\n";
+    for (auto [a, z] : M.parts(kernel)) g_text += M.spread(a, z) + "\n"; return g_text.c_str();
+}
+// The sums that name no rounding mode and may use a product that names none: the instruction, its line, and for both operands what
+// it is: `-` no such product, `?` one of several values, of which one is such a product, `=` an exact one, `*` another one. Then the product's
+// instruction and line.
+const char* px_sums(void* m, const char* kernel) {
+    try {
+        auto& M = *static_cast<Module*>(m); auto& p = M.program(kernel); std::map<size_t, std::pair<size_t, int>> starts; int line = 3; std::ostringstream o;
+        auto lines = [&](size_t a, size_t z) { string part = M.spread(a, z); return int(std::count(part.begin(), part.end(), '\n')); };
+        for (auto [a, z] : M.parts(kernel)) { starts[a] = {z, line}; line += lines(a, z) + 1; }
+        auto line_of = [&](const Ins& i) { auto it = std::prev(starts.upper_bound(i.at)); return it->second.second + lines(it->first, i.at) + 1; };
+        std::set<int> loose; for (int turn = 0; turn < 4; ++turn) for (auto& i : p.code) if ((i.op == O_MUL && i.open) || (((i.op == O_MOV && !i.sub) || i.op == O_NEG) && i.s.size() == 1 && loose.count(i.s[0]))) loose.insert(i.d[0]);
+        for (auto& i : p.code) if (i.open && (i.op == O_ADD || i.op == O_SUB)) {
+            string out; bool any = false;
+            for (int k = 0; k < 2; ++k) { auto& y = i.ways[k]; bool q = y.keep < 0 && loose.count(i.s[k]); any |= y.open || q; out += y.open ? y.exact ? " =" : " *" : q ? " ?" : " -"; out += " " + std::to_string(y.from) + " " + std::to_string(y.open ? line_of(p.code[y.from]) : 0); }
+            if (any) o << &i - p.code.data() << " " << line_of(i) << out << "\n";
+        }
+        g_text = o.str(); return g_text.c_str();
+    } catch (std::exception& e) { g_error = e.what(); return nullptr; }
+}
+// For runs with `px_fuse(3)`: a character for each instruction, `1` or `2` for a sum that is fused with its first or its second product.
+void px_ways(void* m, const char* kernel, const char* how) { auto& c = static_cast<Module*>(m)->program(kernel).code; for (size_t k = 0; k < c.size() && how[k]; ++k) { c[k].way = u8(how[k] - '0'); c[k].rounded = 0; } }
+int px_rounded(void* m, const char* kernel, int at) { return int(std::min<u32>(static_cast<Module*>(m)->program(kernel).code[at].rounded, INT32_MAX)); }
+// See `Trace`. 0 forgets all.
+void px_trace(int mode) { g_trace.mode = mode; if (!mode) g_trace.sums.clear(); }
+// For each sum of either kernel: how many times the other kernel had the same result, another one, and never this sum at all. Then a sum of the other's that differs.
+const char* px_traced(void* mine) {
+    std::map<std::pair<const Program*, int>, std::array<u64, 5>> all; std::map<std::pair<const Program*, int>, std::pair<const Program*, int>> other;
+    for (auto& [key, seen] : g_trace.sums) for (auto& x : seen) {
+        bool met = false, same = false; const Trace::Seen* at = nullptr; for (auto& y : seen) if (y.module != x.module) { met = true; same |= y.result == x.result; at = &y; }
+        auto who = std::pair(x.program, x.ins); ++all[who][same ? 0 : met ? 1 : 2]; all[who][3] = x.module == mine; if (met && !same) other.emplace(who, std::pair(at->program, at->ins));
+    }
+    std::ostringstream o; for (auto& [who, n] : all) { auto it = other.find(who); o << (n[3] ? 0 : 1) << " " << who.first->name << " " << who.second << " " << n[0] << " " << n[1] << " " << n[2] << " " << (it == other.end() ? "-" : it->second.first->name) << " " << (it == other.end() ? -1 : it->second.second) << "\n"; }
+    g_text = o.str(); return g_text.c_str();
+}
 int px_dest(void* m, const char* kernel, int at) { auto& i = static_cast<Module*>(m)->program(kernel).code[at]; return i.d.empty() ? 0 : i.op == O_CVTA_TO || i.op == O_CVTA_FROM ? 0 : 1; }
 }

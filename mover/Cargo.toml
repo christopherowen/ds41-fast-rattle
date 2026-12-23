@@ -19,10 +19,12 @@ path = "src/main.rs"
 # cuda-oxide is the checkout that `kernels/core/Cargo.toml` describes.
 [dependencies]
 cuda-core = { path = "../kernels/target/cuda-rust/cuda-core" }
+cuda-device = { path = "../kernels/target/cuda-rust/cuda-oxide/crates/cuda-device" }
 cuda-host = { path = "../kernels/target/cuda-rust/cuda-oxide/crates/cuda-host" }
 ds41-common = { path = "../kernels/common" }
 ds41-core = { path = "../kernels/core" }
 ds41-moe = { path = "../kernels/moe" }
 ds41-pending = { path = "../kernels/pending" }
+ds41-ring = { path = "../kernels/ring" }
 ds41-streams = { path = "../kernels/streams" }
 libc = "0.2"

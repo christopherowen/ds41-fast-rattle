@@ -44,6 +44,29 @@ unsafe impl Plain for ds41_common::Quad {}
 // SAFETY: an array has no gaps that its elements don't have.
 unsafe impl<T: Plain, const N: usize> Plain for [T; N] {}
 
+/// Elements that others may write while a kernel reads or writes them: other threads of the same launch, kernels on other
+/// streams, the CPU, or the network card. So they are made of atomics and cells.
+///
+/// # Safety
+/// Every pattern of bits is a value of the type, and all of its bytes are in atomics or `UnsafeCell`s.
+pub unsafe trait Shared: 'static {}
+
+// SAFETY: a cell of numbers, for which any bits are fine.
+unsafe impl<T: Plain> Shared for ds41_ring::span::Word<T> {}
+
+macro_rules! shared {
+    ($($kind:ty)+) => {
+        // SAFETY: atomics and cells of numbers, and nothing else but the gaps between them.
+        $(unsafe impl Shared for $kind {})+
+    };
+}
+// A crate of kernels that has types of its own for this adds them here.
+shared! {
+    cuda_device::atomic::DeviceAtomicU32
+    ds41_ring::state::Control
+    ds41_ring::state::State
+}
+
 /// Bytes on the GPU, as cuda-core wants to know them.
 struct Bytes {
     start: CUdeviceptr,
@@ -141,6 +164,40 @@ impl<T: Plain> Fixed<T> {
     /// Its address, for the tables of addresses that some kernels read. It stays true, since this never goes away.
     pub fn address(&self) -> CUdeviceptr {
         self.memory.raw.cu_deviceptr() + self.start as u64
+    }
+}
+
+/// Memory that kernels on several streams, the CPU and the network card use at once: the ring's. What is in it says who
+/// may go on, so nobody notes who uses it. It is there until the process ends.
+pub struct Open {
+    raw: RawDeviceBuffer,
+    name: Rc<str>,
+}
+
+impl Open {
+    /// Memory that somebody else has made, by its address on the GPU.
+    ///
+    /// # Safety
+    /// All of it is there until the process ends, and nobody has a plain reference to it.
+    pub unsafe fn at(device: &Device, name: &str, start: CUdeviceptr, bytes: usize) -> Result<Self> {
+        check!(start != 0 && start.checked_add(bytes as u64).is_some(), "`{name}` has no address");
+        device.name(Named::Bytes(start), name);
+        let whole = Bytes { start, bytes, context: device.context().clone() };
+        Ok(Self { raw: RawDeviceBuffer::foreign(Arc::new(whole), bytes), name: name.into() })
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.raw.len_bytes()
+    }
+
+    /// Some of its bytes for a launch.
+    pub fn part<T: Shared>(&self, bytes: impl RangeBounds<usize>) -> Result<Read<'_, T>> {
+        let (from, count) = part(bytes, self.bytes(), &self.name)?;
+        check!(count.is_multiple_of(size_of::<T>()), "`{}` isn't whole elements there", self.name);
+        // SAFETY: the bytes are in the memory, which stays. Any bits are a `T`, and it may be written meanwhile.
+        // `from_storage` checks the alignment.
+        let view = unsafe { DeviceBuffer::from_storage(self.raw.slice_bytes(from, count)?, count / size_of::<T>()) }?;
+        Ok(Read { view, from: PhantomData })
     }
 }
 
@@ -285,6 +342,13 @@ impl<T: Plain> Buffer<T> {
         Ok(self.promise_fixed())
     }
 
+    /// Lets everybody use it at once from now on. The host has to have waited for whoever wrote it.
+    pub fn open(self) -> Result<Open> {
+        let Fixed(buffer) = self.fix()?;
+        // It is fixed now, so its memory stays.
+        Ok(Open { raw: buffer.memory.raw.slice_bytes(buffer.start, buffer.len * size_of::<T>())?, name: buffer.name })
+    }
+
     /// The same, for a caller that waits before anybody else gets it.
     pub(crate) fn promise_fixed(self) -> Fixed<T> {
         self.memory.fixed.set(true);
@@ -361,6 +425,15 @@ impl<'a, T: Plain> Read<'a, T> {
 impl<'a, T: Plain> Write<'a, T> {
     pub fn of<U: Plain>(self) -> Result<Write<'a, U>> {
         Ok(Write { view: cast(self.view)?, from: PhantomData })
+    }
+
+    /// For a kernel whose threads all write to it, with atomics.
+    pub fn shared<U: Shared>(self) -> Result<Read<'a, U>> {
+        let bytes = self.view.num_bytes();
+        check!(bytes.is_multiple_of(size_of::<U>()), "{bytes} bytes aren't whole elements of {}", size_of::<U>());
+        // SAFETY: any bits are a `U`, and only this launch has the part. `from_storage` checks the rest.
+        let view = unsafe { DeviceBuffer::from_storage(self.view.into_storage(), bytes / size_of::<U>()) }?;
+        Ok(Read { view, from: PhantomData })
     }
 }
 
