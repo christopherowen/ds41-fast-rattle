@@ -1,0 +1,55 @@
+-- In which order rows are fetched, and what comes ahead of it.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.engram.types use passes-Fetch as Fetch, passes-Turn as Turn
+from RattleGenerated.Prelude use None, Option, Some, cond, leb, min
+from native.Bool use ltb
+from std.Bool use Bool, false, true, ◌&&◌
+from std.Path use ◌≡◌
+
+-- The rows of a prompt's pass, and how many of them layers 1 and 14 have fetched.
+abbrev pub Prompt : Type 0
+Prompt = Option (ℕ × ℕ × ℕ)
+
+abbrev pub began : (rows : ℕ) → Prompt → Prompt × Bool
+began rows None = (Some (rows, 0, 0), true)
+began _ (Some it) = (Some it, false)
+
+abbrev pub ended : Prompt → Prompt × Bool
+ended None = (None, false)
+ended (Some _) = (None, true)
+
+abbrev pub at : (late : Bool) → Prompt → Option ℕ
+at _ None = None
+at late (Some (_, early_at, late_at)) = Some (cond late late_at early_at)
+
+-- Rows that are no prompt's.
+abbrev pub few : (rows : ℕ) → Fetch
+few rows = cond (ltb 0 rows && leb rows 192) Fetch.Few Fetch.Wrong
+
+abbrev pub first_or_later : (at : ℕ) → Fetch
+first_or_later at = cond (ltb 0 at) (Fetch.Copy at) Fetch.Exchange
+
+abbrev pub fetched : (late : Bool) → (rows : ℕ) → (next : Bool) → Prompt → Prompt × Fetch
+fetched _ rows _ None = (None, few rows)
+fetched late rows next (Some (all, early_at, late_at)) =
+    let at = cond late late_at early_at in
+    cond (next && (ltb 0 rows && leb (at + rows) all))
+      (Some (cond late (all, early_at, at + rows) (all, at + rows, late_at)), first_or_later at)
+      (Some (all, early_at, late_at), few rows)
+
+abbrev pub turn : (late early_busy : Bool) → (passes ahead : ℕ) → Turn
+turn late early_busy passes ahead =
+    cond (late && early_busy) Turn.Wait (cond (ltb 0 passes) Turn.Pass (cond (ltb 0 ahead) Turn.Ahead Turn.Wait))
+
+abbrev pub drafts : (streams depth : ℕ) → ℕ
+drafts streams depth = min depth (cond (leb 12 streams) 2 (cond (leb 6 streams) 3 depth))
+
+abbrev pub whole_64 : ℕ → ℕ
+whole_64 size = cond (leb 64 size) (size / 64 * 64) size
+
+-- 9 GiB stay free, or 8 GiB if there are no 256 MiB left then.
+abbrev pub budget : (available later : ℕ) → ℕ
+budget available later =
+    let spare = available - later - 8192 in
+    whole_64 (min 24576 (cond (leb 1280 spare) (spare - 1024) (min spare 256)))

@@ -10,7 +10,7 @@ compared, and the others are counted.
 A buffer without a name in the trace of ds41-fast (`device12`), or a graph, is the one that stands in its place here, as
 long as it is the same one each time.
 """
-import collections, glob, importlib.util, itertools, os, re, sys
+import collections, glob, importlib.util, itertools, os, re, sys, traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -33,11 +33,13 @@ class Rules:
 
     def __init__(self):
         self.launches, self.lines, self.renamed, self.hosts = {}, [], {}, []
+        self.renamed_there = []
         self.mixed, self.covered, self.moved, self.said = {}, [], [], []
 
     def launch(self, name):
         """Marks a function that takes a `Launch` and returns the name and the arguments of the launch here. A slice is
-        its buffer and then its length. It may change `grid`, `block`, `shared` and `marks` of what it is given."""
+        its buffer and then its length. It may change `grid`, `block`, `shared`, `marks` and `stream` of what it is
+        given."""
         def keep(function):
             assert name not in self.launches, name
             self.launches[name] = function
@@ -70,9 +72,11 @@ class Rules:
         """Lines that may come at another place of the same phase."""
         self.moved.append((re.compile(pattern), reason, re.compile(phases)))
 
-    def name(self, cpp, rust, offset=0):
-        """A buffer, stream or event that has another name here, or is a part of another one from `offset` on."""
-        self.renamed[cpp] = rust, offset
+    def name(self, cpp, rust, offset=0, phases=None):
+        """A buffer, stream or event that has another name here, or is a part of another one from `offset` on. If that
+        is so only in some phases, this goes before what holds for all."""
+        if phases: self.renamed_there.append((re.compile(phases), cpp, (rust, offset)))
+        else: self.renamed[cpp] = rust, offset
 
 def split(text):
     """Arguments at the commas that are in no brackets."""
@@ -154,7 +158,7 @@ def main():
 
     def renamed(line):
         def other(m):
-            name, offset = rules.renamed.get(m[1], (m[1], 0))
+            name, offset = renamed_here.get(m[1]) or rules.renamed.get(m[1], (m[1], 0))
             offset += int(m[2] or 0)
             return name + (f'+{offset}' if offset else '')
         return re.sub(r'\b([A-Za-z_][\w.\[\]]*)(?:\+(\d+)\b)?', other, line)
@@ -196,8 +200,13 @@ def main():
         captured, launch = found
         rule = rules.launches.get(launch.name)
         if rule:
-            name, arguments = rule(launch)
-            arguments = [str(a) for a in arguments]
+            try: name, arguments = rule(launch)
+            except (AssertionError, LookupError, ValueError) as error:
+                # It counts as a difference.
+                at = traceback.extract_tb(error.__traceback__)[-1]
+                return f'the rule at {os.path.basename(at.filename)}:{at.lineno} does not expect: {line}', False
+            # The trace of the mover has a bool as a number.
+            arguments = [{'true': '1', 'false': '0'}.get(str(a), str(a)) for a in arguments]
         else:
             loose[launch.name] += 1
             name, arguments = '/'.join(sorted(names.get(launch.name, ['?' + launch.name]))), launch.arguments
@@ -232,6 +241,8 @@ def main():
     show = int(options['--show'])
     for phase, lines in rust.items():
         if phase not in cpp or options['--phase'] and not re.fullmatch(options['--phase'], phase): continue
+        renamed_here = {cpp: rust for phases, cpp, rust in rules.renamed_there if phases.fullmatch(phase)}
+        rules.phase = phase
         theirs = [renamed(line) for line in ported_lines(phase, cpp[phase]) if keep('cpp', line, phase)]
         lines = [hosted(line) for line in lines if keep('rust', line, phase)]
         theirs = [here(line) for line in theirs]
@@ -248,6 +259,13 @@ def main():
             compared += len(theirs) - sum(max(count, 0) for count in left.values())
             theirs = [(line, False) for line, count in sorted(left.items()) for _ in range(count)]
             lines = [line for line, count in sorted(left.items()) for _ in range(-count)]
+            # These may still be the same but for what the rules leave open.
+            for line, _ in theirs[:]:
+                found = next((other for other in lines if same(line, other, False)), None)
+                if found is None: continue
+                theirs.remove((line, False))
+                lines.remove(found)
+                compared += 1
         else: compared += sum(move(lines, theirs))
         i = j = bad = 0
         while i < len(theirs) or j < len(lines):

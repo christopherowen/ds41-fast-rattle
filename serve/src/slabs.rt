@@ -39,7 +39,8 @@ impl Engine {
         ensures refused { result ≡ false → (self.new ≡ self.old) × CannotAdd slab self.old.memory.slots.pool }
         ensures added { result ≡ true → AddsSlab slab self.old.memory.slots.pool self.new.memory.slots.pool }
         ensures same {
-            Unmoved self.old.memory self.new.memory × (self.new.texts ≡ self.old.texts) × (self.new.jobs ≡ self.old.jobs)
+            Unmoved self.old.memory self.new.memory
+            × (self.new.texts ≡ self.old.texts) × (self.new.jobs ≡ self.old.jobs)
         }
         ensures right {
             (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old
@@ -56,7 +57,8 @@ impl Engine {
         ensures refused { result ≡ false → (self.new ≡ self.old) × MustStay slab self.old.memory }
         ensures taken { result ≡ true → TakesSlab slab self.old.memory.slots.pool self.new.memory.slots.pool }
         ensures same {
-            Unmoved self.old.memory self.new.memory × (self.new.texts ≡ self.old.texts) × (self.new.jobs ≡ self.old.jobs)
+            Unmoved self.old.memory self.new.memory
+            × (self.new.texts ≡ self.old.texts) × (self.new.jobs ≡ self.old.jobs)
         }
         ensures right {
             (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old
@@ -72,9 +74,11 @@ impl Engine {
     pub fn lacks(&self, prompt: &[u32], most: u32, choices: &[Start]) -> usize
         requires fits { length prompt.now + most < 2 ^ 32 }
         ensures {
-            (choice : _) × IsFirst (sensible self.now.texts prompt.now choices.now) (length prompt.now + most) self.now.memory choice
-                × (result
-                    ≡ lacking (start_at (sensible self.now.texts prompt.now choices.now) choice) (length prompt.now + most) self.now.memory)
+            (choice : _)
+            × IsFirst (sensible self.now.texts prompt.now choices.now) (length prompt.now + most) self.now.memory choice
+            × (result
+              ≡ lacking (start_at (sensible self.now.texts prompt.now choices.now) choice) (length prompt.now + most)
+                self.now.memory)
         }
     {
         let choices = self.sensible(choices, prompt);

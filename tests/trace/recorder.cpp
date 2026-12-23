@@ -17,7 +17,10 @@ namespace trace {
 namespace {
 
 constexpr size_t kPage = 65536;
-constexpr size_t kReallyCopied = 4u << 20;   // Bigger copies only leave a line.
+#ifndef REALLY_COPIED
+#define REALLY_COPIED (4u << 20)
+#endif
+constexpr size_t kReallyCopied = REALLY_COPIED;   // Bigger copies only leave a line.
 
 struct Buffer { size_t bytes; const char* kind; int number; bool live; };
 
@@ -269,6 +272,20 @@ std::string digest(const void* from, size_t bytes) {
         some += word != 0;
         addresses += is;
     }
+    // The mover's tables have slices, and those of ds41-fast only addresses. If all slices are equally long, this is said
+    // once, and the rest is what a table of the addresses has.
+    std::string each;
+    const size_t count = bytes / 16;
+    if (count > 1 && bytes % 16 == 0 && addresses == count && words[1] != 0) {
+        bool alike = true;
+        for (size_t i = 0; i < count; ++i) alike = alike && words[2 * i] >> 40 && words[2 * i + 1] == words[1];
+        if (alike) {
+            for (size_t i = 0; i < count; ++i) places[i] = places[2 * i];
+            places.resize(count);
+            places.push_back(0);
+            each = " each " + std::to_string(words[1]);
+        }
+    }
     uint64_t sum = 14695981039346656037u;
     for (const uint64_t word : 64 * addresses > some ? places : words) {
         sum = (sum ^ word) * 1099511628211u;
@@ -276,7 +293,7 @@ std::string digest(const void* from, size_t bytes) {
     }
     char text[20];
     std::snprintf(text, sizeof text, " = %08x", static_cast<uint32_t>(sum ^ sum >> 32));
-    return text;
+    return text + each;
 }
 
 void copy(Stream* s, const char* how, void* to, const void* from, size_t bytes, bool waits) {

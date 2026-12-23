@@ -94,9 +94,11 @@ inline ds41::runtime::Tp4CommHooks hooks(int rank) {
         call(s, "wave_sum", d, m, rsag);
         return sent(s);
     };
+    // These three first run what is meant for meanwhile, and then launch the kernels that wait and mix.
     h.wormhole_finish_fused_mhc_epilogue = [=](MIXES, bool rsag, Stream s) {
+        const bool good = sent(s);
         call(s, "wave_sum_mix", GIVEN, rsag);
-        return sent(s);
+        return good;
     };
     h.decode_direct_mr_enabled = h.lpt_wormhole_2wave_enabled = true;
     h.direct_mr_ring_flags = ds41::comm::kRingFlagRsbalDualRail | ds41::comm::kRingFlagInlineHint;
@@ -113,16 +115,18 @@ inline ds41::runtime::Tp4CommHooks hooks(int rank) {
         return sent(s);
     };
     h.direct_mr_finish_fused_mhc_epilogue = [=](MIXES, bool rsag, Stream s) {
+        const bool good = sent(s);
         call(s, "placed_sum_mix", GIVEN, rsag);
-        return sent(s);
+        return good;
     };
     h.wormhole_2wave_finish_allreduce_f32 = [=](float* d, int m, Stream s) {
         call(s, "two_waves_sum", d, m);
         return sent(s);
     };
     h.wormhole_2wave_finish_fused_mhc_epilogue = [=](MIXES, Stream s) {
+        const bool good = sent(s);
         call(s, "two_waves_sum_mix", GIVEN);
-        return sent(s);
+        return good;
     };
     h.direct_mr_wait_allgather_bf16 = [](size_t n, Stream s, const void* next, size_t bytes) {
         call(s, "placed_gather_wait", n, next, bytes);

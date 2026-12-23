@@ -47,7 +47,7 @@ pub struct Experts {
     /// The rows with their experts, sorted by the expert, and what the first step makes of them.
     pub pairs: Pairs,
     /// Where the pairs of each row are. `d_tok_to_pairs`.
-    places: Buffer<u32>,
+    pub(crate) places: Buffer<u32>,
     /// The experts with only a few rows, and those with many, in tiles: which expert, its first pair, and how many
     /// tiles there are. `d_moe_sparse_ei`, `d_moe_num_sparse`, `d_moe_dense_tile_ei`, `d_moe_dense_tile_moff` and
     /// `d_moe_num_dense_tiles`.
@@ -62,9 +62,9 @@ pub struct Experts {
     arrived: Buffer<u32>,
     /// The input is there, for the shared product on another stream, and its output is. `ev_moe_in_ready` and
     /// `ev_shared_done`.
-    begins: Event,
-    shared_made: Event,
-    few: Few,
+    pub(crate) begins: Event,
+    pub(crate) shared_made: Event,
+    pub(crate) few: Few,
 }
 
 /// Where this half has its parts of `Rows::shared`: the output of the shared product, `d_shared_up`, and after it

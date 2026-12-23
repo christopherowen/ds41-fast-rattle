@@ -119,6 +119,22 @@ Not in it yet:
   ranks could disagree on. A pass costs a message of about 70 words in the tests. How that grows with real prompts, and
   what it costs next to the C++, hasn't been measured.
 - **`reads`, a read outside of the buffer.** It is refused with the alignment. In the C++ the reader checks that apart.
+- **`engram`, who exchanges the rows.** The mover's thread does it when a pass fetches them. In the C++ the threads that
+  read also exchange the rows of decode passes, a little earlier.
+- **`engram`, a cache for each layer.** Each has half of the memory, and one list of what was used last. The C++ has one
+  cache for both, in 16 parts with a list each. So other rows stay in memory, and the same ones are found.
+- **`engram`, what is read ahead.** Drafted tokens and the next chunk of a prompt go straight into the cache, for both
+  layers. The C++ keeps them in tables of their own first, and reads layer 14's drafted rows only for a single stream.
+- **`engram`, rows that can't be read ahead.** The next fetch fails. The C++ goes on, and reads them again.
+- **`engram`, what a row is sent with.** Its number in the pass, and the receiver knows which numbers have to come. The
+  C++ sends its token's place in the receiver's quarter and its head, and only counts the rows that come.
+- **`engram`, files.** A file that isn't as it should be is refused. The C++ also takes the released `safetensors` files,
+  and takes any file without the mark of a header for one of the older kind. A header has to have the same heads as the
+  hash, and its rows have to start at 4096.
+- **`engram`, the ranks compare their files before the first rows.** All four must have the same hash and share both tables out in
+  the same way. The C++ compares the hash, the kind of the files and their number of rows, and not who has which heads.
+- **`engram`, memory that nobody can count.** If the system doesn't say how much is left, the store doesn't start. The
+  C++ takes a fixed size.
 - **`cards`, ranks with other settings.** From which size on both rails are used, up to which size something is sent in one
   phase, and the layout of the slab have to be the same on all ranks, or none starts. The C++ takes the most careful value
   of all ranks, or goes without RDMA from slab to slab, and only says so in the log.

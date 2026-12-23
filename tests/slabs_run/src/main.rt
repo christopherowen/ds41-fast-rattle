@@ -1,22 +1,26 @@
-//! Chooses the slabs of pages that get memory and lose it, for a comparison with the C++.
+//! Chooses the slabs that get memory or lose it, for a comparison with the C++.
 //!
-//! The input is a list of questions, and the output has the answers. Both have numbers of four bytes, the lowest first. An
-//! answer is a count and so many numbers. A question is a number that says which, and then:
+//! The input has questions of words with four bytes, the lowest first. A question has how many words come after this one,
+//! and then:
 //!
-//! - 0: how many pages there are, and how many a slab has; and `first`, `least`, `more`, `slack`, `pause` and `short` of the
-//!   settings. From now on it is about such a pool, where nothing has memory. The answer is what gets it first.
-//! - 1: how many pages are missing, and the free memory of the rank that has the least. The answer is what gets memory.
-//! - 2: a slab. It has memory now. The answer has a 1, or a 0 if it had some already.
-//! - 3: the time in milliseconds. The last slabs got their memory then. The answer is empty.
-//! - 4: how many slabs were refused, and how much memory was free. The answer is empty.
-//! - 5: whether nobody runs, the free memory, the time, and for each slab whether a page of it is used. The answer is what
-//!   can lose its memory.
-//! - 6: a slab. It has no memory now. The answer has a 1, or a 0 if it had none.
-//! - 7: slabs have lost their memory. The answer is empty.
+//! - which one: 0 for the slabs at the start, 1 for those that a request needs, 2 for those that may go;
+//! - the pages of a slab, and of the pool;
+//! - `first`, `least`, `more`, `slack`, `pause` and `short` of the settings;
+//! - how many pages are lacking, and how much memory is free;
+//! - whether no request runs, the time, and one more than the time when slabs got memory last, or 0;
+//! - how many slabs were refused, or 0, and what was free then;
+//! - for each slab 1 if it has memory, and 2 more if a slot has a page of it.
+//!
+//! An answer has how many slabs there are, and then these. If a question makes no sense, it is 0xffffffff.
+//!
+//! If the first word is 3, the pages of a slab, those of the pool and the count of slots come after it, and then steps of
+//! three words: 0, a slab and 0 to add it, 1, a slab and 0 to take it, 2, a slot and the tokens that it may come to, or 3,
+//! a slot and 0 to empty it. The answer has the count of its words, and for each step whether it did something, how many
+//! pages are free, how many have memory, whether the slab was in use, how many pages the tables have, and these.
 
 #![targets("x86_64-linux")]
 
-use pool::Pool;
+use pool::{Backing, Slots};
 use slabs::{Config, Slabs};
 use std::io;
 use std::vec::Vec;
@@ -24,74 +28,117 @@ use std::vec::Vec;
 #[unconfined]
 fn main() -> u8 {
     let Some(input) = read_input() else {
-        return 1;
+        return 1
     };
-    let (mut output, mut at) = (Vec::new(), 0);
-    let mut count = 0;
-    let mut pool = Pool::bare(0, 1, 0);
-    let mut slabs = Slabs::new(slabs::usual(0));
-    while at < input.len() {
-        let kind = next(&input, &mut at);
-        let mut answer = Vec::new();
-        if kind == 0 {
-            count = next(&input, &mut at);
-            let slab = next(&input, &mut at);
-            let config = Config {
-                first: next(&input, &mut at),
-                least: next(&input, &mut at),
-                more: next(&input, &mut at),
-                slack: next(&input, &mut at),
-                pause: next(&input, &mut at) as u64,
-                short: next(&input, &mut at) as u64,
-            };
-            if slab == 0 {
-                return 2;
-            }
-            pool = Pool::bare(count, slab, 0);
-            slabs = Slabs::new(config);
-            answer = slabs.first(pool.backing(), count);
-        } else if kind == 1 {
-            let (lacks, free) = (next(&input, &mut at), next(&input, &mut at));
-            answer = slabs.wanted(pool.backing(), count, lacks as usize, free as u64);
-        } else if kind == 2 {
-            answer.push(pool.add_slab(next(&input, &mut at)) as u32);
-        } else if kind == 3 {
-            slabs.got(next(&input, &mut at) as u64);
-        } else if kind == 4 {
-            let (some, free) = (next(&input, &mut at), next(&input, &mut at));
-            slabs.refused(some, free as u64);
-        } else if kind == 5 {
-            let (idle, free, now) = (next(&input, &mut at) != 0, next(&input, &mut at), next(&input, &mut at));
-            let (mut used, mut slab) = (Vec::new(), 0);
-            while slab < pool.backing().mapped.len() {
-                used.push(next(&input, &mut at) != 0);
-                slab += 1;
-            }
-            answer = slabs.spare(pool.backing(), used.as_slice(), idle, free as u64, now as u64);
-        } else if kind == 6 {
-            answer.push(pool.take_slab(next(&input, &mut at)) as u32);
-        } else if kind == 7 {
-            slabs.lost();
-        } else {
+    let words = words_of(input.as_slice());
+    let mut output = Vec::new();
+    let mut rest = words.as_slice();
+    while let [count, later @ ..] = rest {
+        if *count as usize > later.len() {
             return 2;
         }
-        put(&mut output, if answer.len() < 4294967296 { answer.len() as u32 } else { 4294967295 });
-        for &one in answer.as_slice() {
-            put(&mut output, one);
+        let (question, others) = later.split_at(*count as usize);
+        let found = if let [3, size, pages, slots, steps @ ..] = question {
+            replay(*size, *pages, *slots, steps)
+        } else {
+            answer(question)
+        };
+        match found {
+            Some(slabs) => {
+                put(&mut output, (slabs.len() % 4294967296) as u32);
+                for &slab in slabs.as_slice() {
+                    put(&mut output, slab);
+                }
+            }
+            None => put(&mut output, u32::MAX),
         }
+        rest = others;
     }
     write_output(output.as_slice())
 }
 
-// The next number of the input, or 0 after its end.
-fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
-    if input.len() < 4 || *at > input.len() - 4 {
-        *at = input.len();
-        return 0;
+fn answer(question: &[u32]) -> Option<Vec<u32>> {
+    let [kind, size, pages, first, least, more, slack, pause, short, lacks, free, idle, now, grown, many, before, flags @ ..] =
+        question
+    else {
+        return None;
+    };
+    let (mut mapped, mut used) = (Vec::new(), Vec::new());
+    for &flag in flags {
+        mapped.push(flag % 2 == 1);
+        used.push(flag / 2 % 2 == 1);
     }
-    let first = *at;
-    *at = first + 4;
-    u32::from_le_bytes([input[first], input[first + 1], input[first + 2], input[first + 3]])
+    if *size == 0 || mapped.len() > 1000000 {
+        return None;
+    }
+    let backing = Backing { slab: *size, mapped, away: Vec::new() };
+    let mut slabs = Slabs::new(Config {
+        first: *first,
+        least: *least,
+        more: *more,
+        slack: *slack,
+        pause: *pause as u64,
+        short: *short as u64,
+    });
+    if *grown > 0 {
+        slabs.got(*grown as u64 - 1);
+    }
+    if *many > 0 {
+        slabs.refused(*many, *before as u64);
+    }
+    match *kind {
+        0 => Some(slabs.first(&backing, *pages)),
+        1 => Some(slabs.wanted(&backing, *pages, *lacks as usize, *free as u64)),
+        2 => Some(slabs.spare(&backing, used.as_slice(), *idle == 1, *free as u64, *now as u64)),
+        _ => None,
+    }
+}
+
+/// Slabs that get memory and lose it, while slots take pages and give them back.
+fn replay(size: u32, pages: u32, slots: u32, steps: &[u32]) -> Option<Vec<u32>> {
+    if size == 0 || slots >= 65536 {
+        return None;
+    }
+    let mut state = Slots::bare(pages, size, slots as usize);
+    let (mut found, mut rest) = (Vec::new(), steps);
+    while let [kind, a, b, later @ ..] = rest {
+        let was_used = *kind < 2 && state.in_use(*a);
+        let did = if *kind == 0 {
+            state.add_slab(*a)
+        } else if *kind == 1 {
+            state.take_slab(*a)
+        } else if *a >= slots {
+            return None;
+        } else if *kind == 2 {
+            state.reserve(*a as usize, *b)
+        } else {
+            state.reset(*a as usize);
+            true
+        };
+        found.push(did as u32);
+        found.push((state.free_pages() % 4294967296) as u32);
+        found.push((state.pages() % 4294967296) as u32);
+        found.push(was_used as u32);
+        let (mut held, mut table) = (Vec::new(), 0);
+        while table < 4 * slots as usize {
+            held.extend_from_copies(state.row(table / 4, table % 4));
+            table += 1;
+        }
+        found.push((held.len() % 4294967296) as u32);
+        found.extend_from_copies(held.as_slice());
+        rest = later;
+    }
+    Some(found)
+}
+
+fn words_of(bytes: &[u8]) -> Vec<u32> {
+    let mut words = Vec::new();
+    let mut rest = bytes;
+    while let [a, b, c, d, later @ ..] = rest {
+        words.push(u32::from_le_bytes([*a, *b, *c, *d]));
+        rest = later;
+    }
+    words
 }
 
 fn put(output: &mut Vec<u8>, value: u32) {

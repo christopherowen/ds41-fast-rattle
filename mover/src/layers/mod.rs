@@ -14,11 +14,12 @@ use crate::kernels::On;
 use crate::long::Long;
 use crate::memory::Buffer;
 use crate::model::{HIDDEN, RANKS};
-use crate::not_ported;
 use crate::pass::Pass;
+use crate::products::Large;
 use crate::slots::Slots;
 use crate::weights::{Layer, Weights};
 use crate::work::LONGEST;
+use std::ops::Range;
 use attention::Attention;
 use experts::Experts;
 use mixes::{Half, PARTED};
@@ -82,6 +83,8 @@ pub struct Rows {
     /// Which six experts each row of a decode pass got in the layers `ROUTED`, one layer after the other, with room for
     /// `ROUTES` rows each. Rank 0 only keeps them for up to so many rows. `d_tetris_eids`.
     pub routes: Buffer<u16>,
+    /// What multiplies more rows than the kernels here do.
+    pub large: Large,
 }
 
 /// The layers whose experts the engine gets to know, and of how many rows. `kTapLayers` and `kMaxTetrisM`.
@@ -91,20 +94,40 @@ pub const ROUTES: usize = 64;
 /// What attention has in `Rows::shared` for each row, as it needs the most: the heads' queries and outputs, the halfway
 /// points on the way back to a row and to the queries, a row's own key and value, and what it searches the index with.
 const SHARED_ROW: usize = 32768 + 4096 + 2560 + 1024 + 8192 + 2176 + 128;
-/// Where the parts of attention for the last three of these start, for each row that there is room for.
-/// `d_o_mid_local`, `d_qr` and `d_kv_win_cur`.
+/// Where the parts of attention for the last ones of these start, for each row that there is room for.
+/// `d_o_mid_local`, `d_qr` and `d_kv_win_cur`, and before them `d_o_local`, which only has a part of the outputs.
+pub const SHARED_OUTPUTS: usize = 16384;
 pub const SHARED_JOINED: usize = 32768;
 pub const SHARED_QUERIES: usize = SHARED_JOINED + 4096;
 pub const SHARED_KEYS: usize = SHARED_QUERIES + 2560;
+/// What compresses the keys starts here, and later what searches: `d_comp_ckv`, `d_iq` and `d_flash_split_o`.
+pub const SHARED_SEARCH: usize = SHARED_KEYS + 1024;
 /// How well each entry of the longest text fits to 16 rows, and the best of each eight entries.
 const SHARED_SCORES: usize = 16 * LONGEST as usize * 4 * 9 / 8;
+
+/// Where the search writes these down, in `Rows::shared`. `d_lctx_ord_scores` and `d_lctx_blk_max`.
+#[derive(Clone)]
+pub struct Scores {
+    pub all: Range<usize>,
+    pub maxima: Range<usize>,
+}
+
+impl Scores {
+    pub fn of(rows: &Rows) -> Self {
+        let start = rows.scale.len() * SHARED_ROW;
+        let split = start + SHARED_SCORES / 9 * 8;
+        Self { all: start..split, maxima: split..start + SHARED_SCORES }
+    }
+}
 
 impl Rows {
     /// For passes of up to `most` rows. The original adds up to three rows to some passes, so that each rank has as
     /// many, and has eight more in `d_h4_b`.
-    pub fn new(device: &Device, most: usize) -> Result<Self> {
+    pub fn new(device: &Device, on: On<'_>, weights: &Weights, most: usize) -> Result<Self> {
+        let large = Large::new(device, on, weights, most)?;
         let most = (most + 3).next_multiple_of(4);
         Ok(Self {
+            large,
             streams: device.zeros("d_h4_a", most * 4 * HIDDEN)?,
             next: device.zeros("d_h4_b", (most + 8) * 4 * HIDDEN)?,
             weighed: device.zeros("d_pre_mix_a", most * 4)?,
@@ -146,9 +169,12 @@ pub struct Layers {
 
 impl Layers {
     pub fn new(device: &Device, on: On<'_>, weights: &Weights, most: usize) -> Result<Self> {
+        let mut rows = Rows::new(device, on, weights, most)?;
+        device.settle()?;
+        Large::warm(on, weights, &mut rows)?;
         Ok(Self {
-            rows: Rows::new(device, most)?,
-            attention: Attention::new(device, most)?,
+            rows,
+            attention: Attention::new(device, on, weights, most)?,
             experts: Experts::new(device, on, weights, most)?,
             long: Long::new(device, most)?,
         })
@@ -221,20 +247,10 @@ impl Layers {
         if half.starts {
             rows.start_few(on, &layer.attention_mix, count)?;
         }
-        if count > SHARES_MIXES {
-            rows.share_beside(on, &layer.attention_mix, Half::Attention, count)?;
-        } else {
-            // For `layers/attention.rs`: up to eight rows, the ranks share the mixes too, and send their parts together
-            // with those of the queries. That takes the place of these lines.
-            not_ported!("the mixes of attention, of which each rank makes a part")?;
-            on.stream.record(&rows.fork)?;
-            on.side.mhc.wait_for(&rows.fork)?;
-            on.side.mhc.record(&rows.mixed[Half::Attention as usize])?;
-        }
         let sent = self.attention.run_few(on, half, weights, slots, pass, rows)?;
         ahead::before_forward(on, layer, count)?;
         rows.sum_and_go_on(on, &layer.forward_mix, Half::Attention, count, sent)?;
-        rows.share_beside(on, &layer.forward_mix, Half::Forward, count)?;
+        rows.share_beside(on, &layer.forward_mix, Half::Forward, false, count)?;
         let sent = self.experts.run_few(on, half, weights, rows)?;
         ahead::before_next(on, weights, number + 1, count)?;
         if half.goes_on {

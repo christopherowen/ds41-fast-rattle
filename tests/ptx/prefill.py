@@ -397,7 +397,7 @@ def place(rng, sent, empty, count, first, slots=2, most=3, pages=20):
     b = dict(sent=sent, pages=table, values=junk(rng, (pages, 64, 512), np.uint16), codes=junk(rng, (pages, 64, 288), np.uint8), keys=junk(rng, (pages, 64, 128), np.uint16), packed=junk(rng, (pages, 4352), np.uint8))
     c = lambda k: None if k in empty else k
     r = lambda k, size: Slice(k, 0 if k in empty else b[k].nbytes // size)
-    return b, slot, source, row, most, [c(k) for k in ('values', 'codes', 'keys', 'packed')], [Slice('sent'), Slice('pages'), r('values', 4), r('codes', 8), r('codes', 1), r('keys', 4), r('packed', 1), row]
+    return b, slot, source, row, most, [c(k) for k in ('values', 'codes', 'keys', 'packed')], [Slice('sent'), Slice('pages'), r('values', 4), r('codes', 1), r('keys', 4), r('packed', 1), row]
 
 
 @test('place_entries', cases=POOLS, flips=12)

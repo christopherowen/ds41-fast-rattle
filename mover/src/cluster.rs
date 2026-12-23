@@ -232,12 +232,11 @@ impl Ring for Cluster {
         })
     }
 
-    fn wait_for_parts(&self, on: &Stream, rows: usize, sent: Sent) -> Result<()> {
-        self.together(|| self.wait_for_rows(on, rows, sent))
-    }
-
     fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
-        self.together(|| self.mix(on, sent, rows))
+        self.together(|| {
+            self.wait_for_rows(on, rows.scale.len(), sent)?;
+            self.mix(on, sent, rows)
+        })
     }
 
     fn wait_for_draft(&self, on: &Stream, values: usize, way: Way) -> Result<()> {
@@ -261,7 +260,7 @@ impl Ring for Cluster {
     }
 
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
-        check!(own.len() <= 4096, "{} bytes are too many for this", own.len());
+        check!(own.len() <= 8192, "{} bytes are too many for this", own.len());
         self.together(|| self.gather_bytes(on, Some(own), all))
     }
 
@@ -329,7 +328,8 @@ impl Ring for Cluster {
         Ok(said.iter().all(|&one| one == 1))
     }
 
+    /// Before the ranks are connected, nothing has come over the ring that could be wrong.
     fn check(&self) -> Result<()> {
-        self.goes()
+        Ok(self.slab.is_well()?)
     }
 }

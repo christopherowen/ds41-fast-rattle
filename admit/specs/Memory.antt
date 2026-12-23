@@ -8,7 +8,8 @@ from Rattle.pool.specs.Slots use
     Carries, Clean, Holds, IsEmpty, Only, Unshared, entries_of, fork_takes, lacks, pages, table_of
 from Rattle.pool.types use Copied, slots-Slots as Slots
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, max, true, ⊤, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≡◌, ◌≤◌
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, max, true, ⊤, ℕ,
+    ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≡◌, ◌≤◌
 from Prim.Native.Nat use suc, zero
 from native.List use drop, get_or
 from std.List use ◌++◌, ◌∷◌
@@ -107,8 +108,8 @@ abbrev pub wanted : List Active → ℕ
 wanted [] = 0
 wanted (one ∷ rest) = fork_takes 0 one.end + wanted rest
 
--- So many pages have memory at least, though requests may share some of theirs. So if one of them ends, there is room for
--- the same one again.
+-- So many pages have memory at least, though requests may share some of theirs. So if one of them ends, there is room
+-- for the same one again.
 abbrev pub HasAll : Slots → List Active → Type 0
 HasAll slots active = wanted active + length slots.pool.backing.away ≤ length slots.pool.holders
 
@@ -168,7 +169,8 @@ pub record Fits (start : Start) (end : ℕ) (now : Memory) : Type 0 where
 -- all that the requests want.
 abbrev pub MustStay : (slab : ℕ) → Memory → Type 0
 MustStay slab now = CannotTake slab now.slots.pool
-    ⊎ (length now.slots.pool.holders < wanted now.active + length now.slots.pool.backing.away + now.slots.pool.backing.slab)
+    ⊎ (length now.slots.pool.holders
+      < wanted now.active + length now.slots.pool.backing.away + now.slots.pool.backing.slab)
 
 -- How many pages more need memory, so that there is room for a request that goes to `end` when nothing is parked.
 abbrev pub must : (end : ℕ) → Memory → ℕ

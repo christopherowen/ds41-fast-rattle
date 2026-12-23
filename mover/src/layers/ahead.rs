@@ -49,15 +49,16 @@ pub fn before_next(on: On<'_>, weights: &Weights, next: usize, rows: usize) -> R
         }
         return Ok(());
     };
-    // A rank makes a quarter of the queries and of the keys.
+    // A rank makes a quarter of the queries and of the keys, with a quarter of the rows of each matrix.
     let quarter = |matrix: &Fixed<u8>| {
         let bytes = matrix.len() / RANKS;
         weights.rank * bytes..(weights.rank + 1) * bytes
     };
     let (down, up, keys) = (&layer.attention.down.weight, &layer.attention.up.weight, &layer.attention.keys.weight);
     let down = stream.read(down, quarter(down))?;
+    let own = quarter(up);
     if rows > QUARTERS {
-        ring.read_ahead(&down, Some(&stream.read(up, ..up.len().min(PART))?))?;
+        ring.read_ahead(&down, Some(&stream.read(up, own.start..own.end.min(own.start + PART))?))?;
         // A graph waits for these reads at its end, so they don't go on into the next one.
         return if GOES_ON.contains(&rows) && layer.engram.is_none() { ring.read_after(NANOSECONDS) } else { Ok(()) };
     }
@@ -74,7 +75,7 @@ pub fn before_next(on: On<'_>, weights: &Weights, next: usize, rows: usize) -> R
             ring.read_ahead(&down, Some(&keys))?;
             if has_third {
                 let row = 4 * HIDDEN / 16;
-                ring.read_ahead_too(&stream.read(up, up.len() - END / row * row..)?)?;
+                ring.read_ahead_too(&stream.read(up, own.end - END / row * row..own.end)?)?;
             }
             Ok(())
         }

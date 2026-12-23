@@ -1,6 +1,6 @@
 load("@rattle//bazel:rules.bzl", "rattle_binary")
 
-# Answers questions about the memory of pages for tests/slabs_diff.cpp. The engine doesn't have it.
+# Chooses slabs for tests/slabs_diff.cpp. The engine doesn't have it.
 rattle_binary(
     name = "slabs_run",
     deps = [

@@ -1,0 +1,527 @@
+//! Brings the rows that a pass needs: `ExternalEngramStore` of `src/engine/07_engram_store.cuh`.
+//!
+//! Each layer has a thread that reads this rank's rows. The mover's own thread hands them their work, waits for the
+//! rows of a pass, and exchanges them with the other ranks. So whatever all ranks do together is done by one thread, in
+//! the order of the calls.
+
+#![forbid(unsafe_code)]
+
+use crate::check;
+use crate::error::{During, Error, Result};
+use crate::files::{Hash, LAYERS, Table};
+use crate::layer::{Entries, Layer, Lists};
+use crate::rules::{FEW, Fetch, HEADS, Pass, Passes, Place, RANKS, Turn, budget, find, quarter, turn};
+use mover_disk::keep_awake::KeepAwake;
+use mover_ring::cpu::stay_on;
+use mover_ring::hosts::{ENTRY, Hosts, ROW};
+use std::collections::VecDeque;
+use std::ops::Range;
+use std::path::Path;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// A token and the three before it, the nearest one first.
+pub type Four = [u32; 4];
+
+/// Bytes of the rows of a token.
+pub const TOKEN: usize = HEADS * ROW;
+/// The CPUs of the two threads: `DS41_ENGRAM_PF_PIN`.
+const CPUS: [usize; 2] = [7, 8];
+/// How many rows are read ahead before the thread looks whether a pass needs it.
+const SLICE: usize = 4096;
+/// How many calls of `ahead` may wait, short ones and long ones. If there are more, the disk can't keep up, and the
+/// oldest is left out: its rows are read when a pass fetches them.
+const WAITING: [usize; 2] = [16, 4];
+/// How long nothing may be read while a pass waits. The disk has 15 s for each batch, and a failed one is read again.
+const PATIENCE: Duration = Duration::from_secs(40);
+
+/// Where rows go that the GPU then copies: one place for each layer and kind of pass. The rows stay there until the
+/// next pass of that kind.
+pub trait Staging {
+    /// Lets `fill` write the first `len` bytes of a place, once the GPU has read what was there.
+    fn write(&mut self, late: bool, prompt: bool, len: usize, fill: Fill<'_>) -> Result<()>;
+}
+
+pub type Fill<'a> = &'a mut dyn FnMut(&mut [u8]) -> Result<()>;
+
+/// Where the rows are that a fetch has brought.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// Whether they are in the place for prompts.
+    pub prompt: bool,
+    /// Which tokens of the block have their rows there: all, or those that this rank works on.
+    pub tokens: Range<usize>,
+    /// How many tokens have their rows before them in that place.
+    pub from: usize,
+}
+
+/// A prompt's pass.
+struct Prompt {
+    fours: Vec<Four>,
+    pass: Pass,
+    layers: [Share; 2],
+}
+
+/// What a layer's exchange brings.
+#[derive(Default)]
+struct Share {
+    ticket: u64,
+    /// The numbers of the rows that come from each rank, in order. Empty if every rank gets all rows.
+    expected: [Vec<u32>; 4],
+    /// The most rows that one rank sends to another.
+    most: u64,
+}
+
+/// What a thread has to do, and what it has done.
+#[derive(Default)]
+struct Work {
+    ended: bool,
+    passes: VecDeque<(u64, Lists)>,
+    /// It reads for a pass now.
+    busy: bool,
+    /// Rows that are needed later: those of a few tokens, which come first, and those of many.
+    ahead: [VecDeque<Vec<u64>>; 2],
+    done: Vec<(u64, Result<Entries>)>,
+    /// A pass whose rows nobody waits for any more, though they may be read now.
+    unwanted: Option<u64>,
+    /// Why rows couldn't be read ahead.
+    failed: Option<Error>,
+    /// Memory for the next pass.
+    spare: Vec<Entries>,
+}
+
+#[derive(Default)]
+struct State {
+    stops: bool,
+    /// How often the disk has answered.
+    beats: u64,
+    layers: [Work; 2],
+}
+
+/// What the threads share. All of it is behind one lock, so whoever has the lock sees all that others wrote before they
+/// gave it back, and that is all the order that the rows need. The tests in `tests/litmus` are about GPUs, and none of
+/// them has such a hand-over: this one rests on `Mutex` alone.
+#[derive(Default)]
+struct Shared {
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+impl Shared {
+    /// Nobody stops halfway through a change, so the state is good even if a thread has panicked.
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `prefetch_worker_loop`
+    fn run(&self, late: usize, layer: &mut Layer) {
+        let beat = || self.lock().beats += 1;
+        let mut scratch = Entries::default();
+        let mut state = self.lock();
+        while !state.stops {
+            let early_busy = state.layers[0].busy || !state.layers[0].passes.is_empty();
+            let own = &mut state.layers[late];
+            match turn(late == 1, early_busy, own.passes.len(), own.ahead[0].len() + own.ahead[1].len()) {
+                Turn::Wait => state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner),
+                Turn::Pass => {
+                    let Some((ticket, lists)) = own.passes.pop_front() else { continue };
+                    let mut entries = own.spare.pop().unwrap_or_default();
+                    own.busy = true;
+                    drop(state);
+                    let read = layer.fetch(&lists, &mut entries, beat).map(|()| entries);
+                    state = self.lock();
+                    let own = &mut state.layers[late];
+                    own.busy = false;
+                    if own.unwanted.take_if(|unwanted| *unwanted == ticket).is_none() {
+                        own.done.push((ticket, read));
+                    }
+                    self.changed.notify_all();
+                }
+                Turn::Ahead => {
+                    let queue = usize::from(own.ahead[0].is_empty());
+                    let Some(mut rows) = own.ahead[queue].pop_front() else { continue };
+                    let rest = rows.split_off(rows.len().min(SLICE));
+                    if !rest.is_empty() {
+                        own.ahead[queue].push_front(rest);
+                    }
+                    drop(state);
+                    let lists = [rows.into_iter().map(|row| (0, row)).collect(), vec![], vec![], vec![]];
+                    let read = layer.fetch(&lists, &mut scratch, beat);
+                    state = self.lock();
+                    if let Err(error) = read {
+                        state.layers[late].failed.get_or_insert(error);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Says that a thread has ended, however that came about.
+struct Ends<'a>(&'a Shared, usize);
+
+impl Drop for Ends<'_> {
+    fn drop(&mut self) {
+        self.0.lock().layers[self.1].ended = true;
+        self.0.changed.notify_all();
+    }
+}
+
+pub struct Store {
+    me: u32,
+    hash: Hash,
+    tables: [Arc<Table>; 2],
+    shared: Arc<Shared>,
+    threads: Vec<JoinHandle<()>>,
+    passes: Passes,
+    prompt: Option<Prompt>,
+    tickets: u64,
+    _awake: KeepAwake,
+}
+
+/// The tokens of a rank in a pass that is shared out: its quarter of each half.
+fn quarters(pass: &Pass, rank: u32) -> [Range<usize>; 2] {
+    [0..pass.first, pass.first..pass.tokens].map(|half| {
+        let own = quarter(half, rank);
+        own.start as usize..own.end as usize
+    })
+}
+
+fn len(range: &Range<usize>) -> usize {
+    range.end - range.start
+}
+
+/// Which of this rank's rows go to whom, and which ones come: `sent` for all that this rank has a part in, at once, and
+/// `map_tok` in `prepare_local_rows_sparse_a2a`. If every rank needs all rows, then the first list has them.
+fn split(places: &[Place], pass: &Pass, me: u32) -> (Lists, Share) {
+    let (mut lists, mut share, mut counts) = (Lists::default(), Share::default(), [[0u64; 4]; 4]);
+    for (token, places) in (0..).zip(places.chunks(HEADS)) {
+        let to = if pass.whole { 0 } else { pass.asker(token) };
+        for (number, place) in (token * HEADS as u32..).zip(places) {
+            counts[place.owner as usize][to as usize] += 1;
+            if place.owner == me {
+                lists[to as usize].push((number, place.local));
+            }
+            if to == me && !pass.whole {
+                share.expected[place.owner as usize].push(number);
+            }
+        }
+    }
+    share.most = counts.into_iter().flatten().max().unwrap_or(0);
+    (lists, share)
+}
+
+/// How large the cache of both layers may be, in MiB, by what the system has left: `MemAvailable` counts what it would
+/// give back. `later` MiB are still going to be taken by others.
+pub fn cache_mib(later: u64) -> Result<u64> {
+    let text = std::fs::read_to_string("/proc/meminfo").during("/proc/meminfo")?;
+    let line = text.lines().find_map(|line| line.strip_prefix("MemAvailable:"));
+    let kib = line.and_then(|rest| rest.trim().strip_suffix("kB")?.trim().parse::<u64>().ok());
+    kib.map(|kib| budget(kib / 1024, later)).ok_or_else(|| Error("the system doesn't say what memory is left".into()))
+}
+
+impl Store {
+    /// Opens the files and starts the threads. Both layers together keep rows of `mib` MiB in memory.
+    pub fn open(hash: &Path, folder: &Path, me: u32, mib: u64) -> Result<Self> {
+        check!(me < RANKS, "there is no rank {me}");
+        let hash = Hash::open(hash)?;
+        let table = |late| Table::open(folder, late, me, hash.keys(late)).map(Arc::new);
+        let tables = [table(false)?, table(true)?];
+        let awake = KeepAwake::start(&tables[0].path)?;
+        let shared = Arc::new(Shared::default());
+        let room = usize::try_from((mib << 20) / 2 / ROW as u64).map_err(|_| Error("too large a cache".into()))?;
+        let mut store = Self {
+            me,
+            hash,
+            tables,
+            shared,
+            threads: Vec::new(),
+            passes: Passes::default(),
+            prompt: None,
+            tickets: 0,
+            _awake: awake,
+        };
+        // Each thread makes its own memory, both at the same time.
+        let (says, hears) = std::sync::mpsc::channel();
+        for late in [0, 1] {
+            let (shared, table, says) = (store.shared.clone(), store.tables[late].clone(), says.clone());
+            let work = move || {
+                let _ends = Ends(&shared, late);
+                // Another CPU does as well, only slower.
+                let _ = stay_on(CPUS[late]);
+                let layer = Layer::open(table, me, room, late == 0);
+                let (layer, said) = layer.map_or_else(|error| (None, Err(error)), |layer| (Some(layer), Ok(())));
+                let _ = says.send(said);
+                if let Some(mut layer) = layer {
+                    shared.run(late, &mut layer);
+                }
+            };
+            let thread = std::thread::Builder::new().name(format!("engram-{}", LAYERS[late])).spawn(work);
+            store.threads.push(thread.map_err(|error| Error(format!("no thread for the Engram: {error}")))?);
+        }
+        drop(says);
+        for _ in 0..2 {
+            hears.recv().map_err(|_| Error("a thread of the Engram ended at its start".into()))??;
+        }
+        Ok(store)
+    }
+
+    /// All ranks do this once, before anything else. It fails if they would find rows in different ways.
+    pub fn agree(&self, hosts: &mut Hosts<'_>) -> Result<()> {
+        let mine = [self.hash.sum, self.tables[0].sum(), self.tables[1].sum()].concat();
+        let all = hosts.small(&mine)?;
+        for (rank, theirs) in all.chunks(mine.len()).enumerate() {
+            for (what, (mine, theirs)) in
+                ["hash", "table of layer 1", "table of layer 14"].iter().zip(mine.chunks(32).zip(theirs.chunks(32)))
+            {
+                check!(mine == theirs, "rank {rank} has another {what} of the Engram than rank {}", self.me);
+            }
+        }
+        Ok(())
+    }
+
+    /// Who has the rows of these tokens, and where: 24 for each, in the order of their numbers.
+    fn places(&self, late: bool, fours: &[Four]) -> Result<Vec<Place>> {
+        let (pieces, mut found) = (&self.tables[usize::from(late)].pieces, Vec::with_capacity(fours.len() * HEADS));
+        for four in fours {
+            for row in self.hash.rows(late, four)? {
+                found.push(find(pieces, row).ok_or_else(|| Error(format!("no rank has row {row}")))?);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Has this rank's rows for these tokens read into memory, if they aren't there. It returns at once. If they can't
+    /// be read, the next fetch fails.
+    pub fn ahead(&self, fours: &[Four]) -> Result<()> {
+        let own = |late| -> Result<Vec<u64>> {
+            let places = self.places(late, fours)?;
+            Ok(places.into_iter().filter(|place| place.owner == self.me).map(|place| place.local).collect())
+        };
+        let rows = [own(false)?, own(true)?];
+        let queue = usize::from(fours.len() > FEW as usize);
+        let mut state = self.shared.lock();
+        for (work, rows) in state.layers.iter_mut().zip(rows).filter(|(_, rows)| !rows.is_empty()) {
+            work.ahead[queue].push_back(rows);
+            if work.ahead[queue].len() > WAITING[queue] {
+                work.ahead[queue].pop_front();
+            }
+        }
+        self.shared.changed.notify_all();
+        Ok(())
+    }
+
+    /// Lets a thread read rows for a pass. The ticket is for `wait`.
+    fn read(&mut self, late: bool, lists: Lists) -> u64 {
+        self.tickets += 1;
+        self.shared.lock().layers[usize::from(late)].passes.push_back((self.tickets, lists));
+        self.shared.changed.notify_all();
+        self.tickets
+    }
+
+    fn wait(&self, late: bool, ticket: u64) -> Result<Entries> {
+        let mut state = self.shared.lock();
+        let (mut beats, mut since) = (state.beats, Instant::now());
+        loop {
+            for (work, layer) in state.layers.iter().zip(LAYERS) {
+                check!(!work.ended, "the thread that reads layer {layer}'s rows has ended");
+            }
+            let own = &mut state.layers[usize::from(late)];
+            if let Some(error) = &own.failed {
+                return Err(Error(format!("rows couldn't be read ahead: {error}")));
+            }
+            if let Some(at) = own.done.iter().position(|(done, _)| *done == ticket) {
+                return own.done.swap_remove(at).1;
+            }
+            if state.beats != beats {
+                (beats, since) = (state.beats, Instant::now());
+            }
+            let left = PATIENCE.checked_sub(since.elapsed());
+            let left = left.ok_or_else(|| Error(format!("the disk brought nothing for {PATIENCE:?}")))?;
+            state = self.shared.changed.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    /// Gives the memory of a pass back.
+    fn reuse(&self, late: bool, entries: Entries) {
+        self.shared.lock().layers[usize::from(late)].spare.push(entries);
+    }
+
+    /// A prompt's pass begins: both layers' rows are read from now on. `first` tokens are in the first half, if there
+    /// are two. If `shared`, each rank gets the rows of its quarter of each half, and else those of all tokens.
+    pub fn begin(&mut self, fours: &[Four], first: Option<usize>, shared: bool) -> Result<()> {
+        let tokens = u32::try_from(fours.len()).ok().filter(|&tokens| 0 < tokens && tokens <= u32::MAX / HEADS as u32);
+        let tokens = tokens.ok_or_else(|| Error(format!("a prompt's pass of {} tokens", fours.len())))?;
+        let first = first.map_or(Some(tokens), |first| u32::try_from(first).ok());
+        let first = first.filter(|&first| 0 < first && first <= tokens);
+        let first = first.ok_or_else(|| Error("the first half has no tokens, or too many".into()))?;
+        let pass = Pass { tokens, first, whole: !shared };
+        let shares =
+            [self.places(false, fours)?, self.places(true, fours)?].map(|places| split(&places, &pass, self.me));
+        check!(self.passes.begin(tokens), "a prompt's pass begins, and the last one hasn't ended");
+        let mut late = [false, true].into_iter();
+        let layers =
+            shares.map(|(lists, share)| Share { ticket: self.read(late.next() == Some(true), lists), ..share });
+        self.prompt = Some(Prompt { fours: fours.to_vec(), pass, layers });
+        Ok(())
+    }
+
+    /// Brings the rows that a layer needs for these tokens: a prompt's next block, or the rows of a decode pass, which
+    /// may come between a prompt's two layers.
+    pub fn fetch(&mut self, hosts: &mut Hosts<'_>, late: bool, fours: &[Four], to: &mut dyn Staging) -> Result<Found> {
+        let block = |at: u32| at as usize..at as usize + fours.len();
+        // A decode pass has no more than 192 tokens, and a prompt's first block has as few only if every rank gets all
+        // rows. So if a decode pass looks like the prompt's next block, it gets the right rows all the same, and then
+        // the block does so in the way of a decode pass.
+        let next = self.prompt.as_ref().zip(self.passes.at(late));
+        let next = next.is_some_and(|(prompt, at)| prompt.fours.get(block(at)) == Some(fours));
+        let count = u32::try_from(fours.len()).unwrap_or(u32::MAX);
+        let from = match self.passes.fetch(late, count, next) {
+            Fetch::Few => return self.fetch_few(hosts, late, fours, to),
+            Fetch::Wrong => return Err(Error(format!("nobody has begun a pass with these {count} tokens"))),
+            Fetch::Exchange => {
+                self.exchange(hosts, late, to)?;
+                0
+            }
+            Fetch::Copy { from } => from,
+        };
+        let prompt = self.prompt.as_ref().ok_or_else(|| Error("the prompt's pass is gone".into()))?;
+        let block = block(from);
+        if prompt.pass.whole {
+            return Ok(Found { prompt: true, tokens: 0..fours.len(), from: block.start });
+        }
+        let quarters = quarters(&prompt.pass, self.me);
+        let [one, two] =
+            quarters.clone().map(|own| own.start.clamp(block.start, block.end)..own.end.clamp(block.start, block.end));
+        check!(len(&one) == 0 || len(&two) == 0, "a block with tokens of both halves");
+        let (own, quarter, before) =
+            if len(&one) > 0 { (one, &quarters[0], 0) } else { (two, &quarters[1], len(&quarters[0])) };
+        if own.is_empty() {
+            return Ok(Found { prompt: true, tokens: 0..0, from: 0 });
+        }
+        let from = before + own.start - quarter.start;
+        Ok(Found { prompt: true, tokens: own.start - block.start..own.end - block.start, from })
+    }
+
+    /// `run_decode_compact_gather`
+    fn fetch_few(&mut self, hosts: &mut Hosts<'_>, late: bool, fours: &[Four], to: &mut dyn Staging) -> Result<Found> {
+        let tokens = fours.len() as u32;
+        let (lists, _) = split(&self.places(late, fours)?, &Pass { tokens, first: tokens, whole: true }, self.me);
+        let ticket = self.read(late, lists);
+        let entries = self.wait(late, ticket)?;
+        to.write(late, false, fours.len() * TOKEN, &mut |to| hosts.compact(&entries[0], to))?;
+        self.reuse(late, entries);
+        Ok(Found { prompt: false, tokens: 0..fours.len(), from: 0 })
+    }
+
+    /// Exchanges the rows of a prompt's pass: `run_decode_compact_gather`, or `exchange_engram_sparse_a2a_268b` and
+    /// `finish_sparse_a2a`.
+    fn exchange(&mut self, hosts: &mut Hosts<'_>, late: bool, to: &mut dyn Staging) -> Result<()> {
+        let prompt = self.prompt.as_ref().ok_or_else(|| Error("no prompt's pass has begun".into()))?;
+        let share = &prompt.layers[usize::from(late)];
+        let entries = self.wait(late, share.ticket)?;
+        if prompt.pass.whole {
+            let len = prompt.fours.len() * TOKEN;
+            to.write(late, true, len, &mut |to| hosts.compact(&entries[0], to))?;
+        } else {
+            let own = quarters(&prompt.pass, self.me);
+            let own_len = (len(&own[0]) + len(&own[1])) * TOKEN;
+            to.write(late, true, own_len, &mut |to| {
+                let mut left = share.expected.each_ref().map(|numbers| numbers.iter());
+                let mut take = |rank: u32, entries: &[u8]| {
+                    for entry in entries.as_chunks::<ENTRY>().0 {
+                        let (number, row) = entry.split_first_chunk().expect("an entry is longer than its number");
+                        let number = u32::from_le_bytes(*number);
+                        let next = left[rank as usize].next();
+                        check!(next == Some(&number), "rank {rank} sends row {number} instead of {next:?}");
+                        let (token, head) = (number as usize / HEADS, number as usize % HEADS);
+                        let at = if own[0].contains(&token) {
+                            token - own[0].start
+                        } else {
+                            len(&own[0]) + token - own[1].start
+                        };
+                        let at = at * TOKEN + head * ROW;
+                        to[at..at + ROW].copy_from_slice(row);
+                    }
+                    Ok(())
+                };
+                take(self.me, &entries[self.me as usize])?;
+                hosts.sparse(&entries, share.most, take)?;
+                for (rank, left) in left.iter().enumerate() {
+                    check!(left.len() == 0, "rank {rank} hasn't sent {} rows", left.len());
+                }
+                Ok(())
+            })?;
+        }
+        self.reuse(late, entries);
+        Ok(())
+    }
+
+    /// The prompt's pass has ended, or nobody wants the rest of it.
+    pub fn end(&mut self) -> Result<()> {
+        check!(self.passes.end(), "a prompt's pass ends that hasn't begun");
+        let Some(prompt) = self.prompt.take() else { return Ok(()) };
+        let mut state = self.shared.lock();
+        for (work, Share { ticket, .. }) in state.layers.iter_mut().zip(prompt.layers) {
+            work.passes.retain(|(waiting, _)| *waiting != ticket);
+            work.done.retain(|(done, _)| *done != ticket);
+            work.unwanted = work.busy.then_some(ticket);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        self.shared.lock().stops = true;
+        self.shared.changed.notify_all();
+        for thread in self.threads.drain(..) {
+            // It has said why, if it has panicked.
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::sent;
+
+    #[test]
+    fn the_system_says_what_memory_is_left() {
+        let all = cache_mib(0).unwrap();
+        assert!(all <= 24_576 && cache_mib(1 << 40) == Ok(0));
+    }
+
+    #[test]
+    fn a_split_pass_is_what_the_rules_say() {
+        for (tokens, first, whole) in [(1, 1, true), (640, 640, false), (700, 128, false), (191, 191, true)] {
+            let pass = Pass { tokens, first, whole };
+            let mut number = 1u64;
+            let places: Vec<Place> = (0..tokens as usize * HEADS)
+                .map(|_| {
+                    number = number.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                    Place { owner: (number >> 62) as u32, local: number >> 40 }
+                })
+                .collect();
+            let owners: Vec<u32> = places.iter().map(|place| place.owner).collect();
+            let mut most = 0;
+            for me in 0..RANKS {
+                let (lists, share) = split(&places, &pass, me);
+                for other in 0..RANKS {
+                    let (out, come) = (sent(&owners, &pass, me, other), sent(&owners, &pass, other, me));
+                    most = most.max(out.len() as u64);
+                    let list = &lists[if whole { 0 } else { other as usize }];
+                    assert!(list.iter().map(|(number, _)| *number).eq(out.iter().copied()));
+                    assert!(
+                        list.iter()
+                            .all(|(number, local)| places[*number as usize] == Place { owner: me, local: *local })
+                    );
+                    assert_eq!(share.expected[other as usize], if whole { vec![] } else { come });
+                }
+            }
+            assert_eq!(split(&places, &pass, 0).1.most, most);
+        }
+    }
+}
