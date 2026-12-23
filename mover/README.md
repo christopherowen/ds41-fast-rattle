@@ -112,6 +112,7 @@ $R cpp.txt                                              # ds41-fast, about a min
 (cd mover && cargo oxide build --arch sm_121a)
 $R rust.txt mover/target/release/traced
 python3 tests/trace/compare.py cpp.txt rust.txt         # --phase REGEX for some phases
+RANK=3 tests/trace/run.sh OUT OBJ rank3.ds41 cpp3.txt   # and so on for another rank, with a pack of its own
 python3 tests/trace/failures.py failures.txt $R OUT mover/target/release/traced
 python3 tests/trace/orders.py orders.txt rank0.ds41 $R /dev/null mover/target/release/mover
 (cd mover && RUSTC_BOOTSTRAP=1 cargo test --lib)
@@ -147,6 +148,10 @@ A line of a copy from the host ends in a digest of the bytes, so what goes to th
 only its place in the buffer counts. The tables here have slices, where those of ds41-fast have addresses. If all slices
 of a table are equally long, the digest is that of the addresses, and the length comes after it (`each 92160`). What
 kernels compute isn't compared: `tests/ptx` does that for each kernel.
+
+The traces are of rank 0. With `RANK=3` both programs are another rank, which shows what a rank takes from the wrong
+place. The rules know rank 0 best: those of the head expect its first token to be 0, and `deal_streams` gets the rows of
+this rank alone here, but the whole block there.
 
 `failures.py` lets the first, the middle and the last call of each kind fail. After that the mover may only clean up,
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are

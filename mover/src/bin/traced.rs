@@ -1,7 +1,8 @@
 //! Runs parts of the mover with the stand-ins of `tests/trace` in place of the GPU, and writes what it asked of CUDA:
-//! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work.
+//! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work. `DS41_RANK` says
+//! which rank this is, as for ds41-fast.
 //!
-//! With a folder in `TRACE_RING`, it has the real ring. Then four of these run at the same time, each with its `RANK`.
+//! With a folder in `TRACE_RING`, it has the real ring. Then four of these run at the same time, one for each rank.
 
 use cuda_core::DeviceBuffer;
 use ds41_ring::state::{BALANCE, op};
@@ -649,7 +650,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     leave_out_what_is_missing();
     let names = Rc::new(move |what, name: &str| recorder.named(what, name));
     let folder = std::env::var("TRACE_RING").ok().filter(|folder| !folder.is_empty()).map(PathBuf::from);
-    let rank = std::env::var("RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
+    let rank = std::env::var("DS41_RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
     let connect = Box::new(
         move |device: &Device, kernels: &Rc<Kernels>, rank: u32| -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
             recorder.phase("start");
