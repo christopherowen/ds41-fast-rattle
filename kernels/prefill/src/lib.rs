@@ -23,6 +23,7 @@ pub mod span;
 #[allow(dead_code)]
 pub mod ring;
 
+pub mod attention;
 pub mod bands;
 pub mod chunks;
 pub mod coded;
@@ -55,6 +56,11 @@ pub fn unknown(it: u32) -> u32 {
 }
 
 ds41_common::programs! {
+    attend_sixteen = attention::attend_sixteen,
+    attend_rows = attention::attend_rows,
+    attend_window = attention::attend_window,
+    attend_full = attention::attend_full,
+    attend_full_by_page = attention::attend_full_by_page,
     bands = bands::kernels,
     chunks = chunks::parts,
     down_by_expert = chunks::whole,

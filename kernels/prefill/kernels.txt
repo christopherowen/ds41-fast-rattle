@@ -20,8 +20,8 @@ include/ds41_ced_w2_slotbuf.cuh rt_ced_w2_slot6_combine_p18b_kernel ported slots
 include/ds41_prefill_cqsp64_enc.cuh rt_cyclic4_unpack_kv_mxfp8_kernel ported cyclic::unpack_rows
 include/ds41_prefill_cqsp64_enc.cuh rt_kv_win_norm_rope_mxfp8_emit_kernel ported encode::norm_and_pack
 include/ds41_prefill_cqsp64_enc.cuh rt_prefill_cqsp64_inv_rope_table_kernel ported encode::turns
-include/ds41_prefill_cqsp64_enc.cuh rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel todo 523 lines
-include/ds41_prefill_cqsp64_enc.cuh rt_prefill_csa2_flash_attn_cqsp64_kernel todo 637 lines
+include/ds41_prefill_cqsp64_enc.cuh rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel ported attention::attend_rows <4, *>, attention::attend_window <0, *>
+include/ds41_prefill_cqsp64_enc.cuh rt_prefill_csa2_flash_attn_cqsp64_kernel ported attention::attend_full <*, *, true>, attention::attend_full_by_page <*, *, false>
 include/ds41_prefill_cqsp64_enc.cuh rt_prefill_csa2_local_pool_2to1_kernel ported encode::pool_pairs
 include/ds41_prefill_cqsp64_enc.cuh rt_prefill_csa2_local_pool_2to1_off_kernel ported encode::pool_pairs
 include/ds41_prefill_cqsp64_enc.cuh rt_prefill_csa2_pack_356b_local_kernel ported encode::pack_entries
@@ -68,7 +68,7 @@ include/ds41_prefill_opt.cuh rt_prefill_shared_w1w3_64x64_k128_kernel ported sha
 include/ds41_prefill_opt.cuh rt_prefill_swizzle_sfa_kernel ported scales::tile_scales
 include/ds41_prefill_opt.cuh rt_prefill_swizzle_sfb_blk32_kernel ported scales::tile_scales
 include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_c4_unpack_qkv_ag_mxfp8_kernel ported window::unpack_all_ranks
-include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_csa2_flash_attn_opt_kernel todo 401 lines
+include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_csa2_flash_attn_opt_kernel ported attention::attend_sixteen
 include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_kv_win_norm_rope_qkv_ag_pack_kernel ported window::norm_and_pack_row
 include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_sp_unpack_qkv_ag_mxfp8_kernel ported window::unpack_other_ranks
 include/ds41_prefill_sp_a2a_kernels.cuh rt_p15k_wo_a_quant_sp_a2a_kernel ported slices::send_middle

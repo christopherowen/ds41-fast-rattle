@@ -934,6 +934,72 @@ for group in (16, 24):
         return b, Call(f'rt_p15k_wo_b_sp_a2a_64x128_k128_kernel<{group}>', grid, 256, [*b, m, share, n]), Call('sum_of_ranks', grid, 256, [*quarters(b, 'sent', 'w'), rows_of('w_scales', b, 4), *quarters(b, 'y'), m, share, n, group])
 
 
+# ---------------------------------------------------------------- attention.rs
+def attention(rng, positions, origin, picked, wide=False, wide_sinks=False, heads=64, sinks=64, share=None, turn=True, entries=400):
+    """Rows of queries and the keys that they attend to: those of this pass, the ring of two slots with three layers, and compressed ones."""
+    rows = len(positions); m = max(positions) - origin + 1; layers = 3; b = dict(q=bf16(rng, (rows, heads, 512), -6, 1), positions=i32(*positions), slots=rng.integers(0, 2, rows, np.int32), counts=i32(*picked))
+    b |= dict(coded=np.concatenate([fp8(rng, (m, 512)), scales(rng, (m, 16), 115, 121)], 1), wide=bf16(rng, (m, 512), -6, 1), ring=bf16(rng, (2 * layers, 128, 512), -6, 1), entries=np.concatenate([junk(rng, (entries, 256), np.uint8), rng.integers(0x18, 0x3C, (entries, 32)).astype(np.uint8)], 1))
+    b |= dict(found=np.where(rng.random((rows, 512)) < 0.1, -1, rng.integers(0, entries, (rows, 512))).astype(np.int32), sinks=bf16(rng, sinks, -3, 1) if not wide_sinks else floats(rng, sinks, -3, 1), speeds=(1e4 ** (-np.arange(32) / 32)).astype(np.float32))
+    b |= dict(out=junk(rng, (rows, heads, 512), np.uint16), codes=junk(rng, (rows, heads, 512), np.uint8), scales=junk(rng, (rows, heads, 16), np.uint8))
+    if wide_sinks: b['sinks'][3] = -np.inf
+    if share:  # The table of the angles, for each row or for each 16 heads.
+        angles = b['positions'][:, None] * b['speeds']; b['codes'][:, ::64 // share, :256] = np.stack([np.sin(angles), np.cos(angles)], -1).astype(np.float32).view(np.uint8).reshape(rows, 1, 256)
+    return b
+
+
+NEAR, FAR = dict(positions=(3, 40, 133, 139, 31), origin=0, picked=(0, 1, 37, 64, 33)), dict(positions=(1000, 1001, 1033, 1127, 1128), origin=1000, picked=(70, 0, 5, 32, 100))
+for name, cpp, grids, cases in (
+        ('attend_rows', '<4, 1, false>', (2, 2), [NEAR, dict(FAR, turn=False, wide=True), dict(positions=(-1, 7), origin=0, picked=(40, 0), wide_sinks=True)]),
+        ('attend_rows', '<4, 1, true>', (2, 2), [dict(FAR, out=True)]),
+        ('attend_window', '<0, 1, false>', (3, 5), [NEAR, dict(FAR, turn=False, wide=True)]),
+        ('attend_window', '<0, 1, true>', (3, 5), [dict(FAR, out=True, wide_sinks=True)])):
+    @test(f'{name} {cpp}', cases=cases, flips=8)
+    def _(rng, positions, origin, picked, turn=True, wide=False, wide_sinks=False, out=False, name=name, cpp=cpp, grids=grids):
+        b = attention(rng, positions, origin, picked, wide, wide_sinks, share=4 if turn else None); rows = len(positions); alone = name == 'attend_window'; grid = blocks(rows, 4) if not alone else min(rows, grids[0])
+        return b, Call('rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel' + cpp, grid, 256, ['q', 'coded', 'ring', *([None] * 2 if alone else ['entries', 'found']), 'counts', 'slots', 'positions', 'sinks', KIND[wide_sinks], turn, 'out' if out else None, 'codes', 'scales',
+                                                                                             0.05, rows, 1, 3, *((-1, 0) if alone else (2, 4)), origin, 'wide' if wide else None], 100928), \
+            Call(name, grid, 256, [*quarters(b, 'q'), rows_of('coded', b, 528), *([rows_of('wide', b, 16)] if wide else NOTHING), *quarters(b, 'ring'), *(NOTHING * 2 if alone else [rows_of('entries', b, 288), Slice('found')]), Slice('counts'), Slice('slots'), Slice('positions'),
+                                   *(NOTHING if not wide_sinks else [Slice('sinks')]), *(NOTHING if wide_sinks else [Slice('sinks')]), turn, *([rows_of('out', b, 4)] if out else NOTHING), *quarters(b, 'codes', 'scales'), 0.05, 1, 3, origin], 100928)
+
+
+def by_page(rng, b, slots=2, most=9):
+    """Numbers of keys instead of their entries, and a page table that finds these."""
+    pages = rng.integers(0, b['entries'].shape[0] // 64, (slots * 4, most)).astype(np.int32); pages[:, 4] = -1
+    b |= dict(pages=pages, keys=np.where(rng.random(b['found'].shape) < 0.1, -1, rng.integers(0, most * 64, b['found'].shape)).astype(np.int32)); return most
+
+
+def seen(rng, b, positions, origin):
+    """Which row of this pass has each token of a row's window, or -1."""
+    at = [[max(p - 127, 0) + i - origin for i in range(128)] for p in positions]; it = np.array(at, np.int32); it[it >= len(b['coded'])] = -1; it[it < 0] = -1; it[0, 1] = -1; b['before'] = it
+
+
+ALL = dict(NEAR, coded=True), dict(FAR, turn=False), dict(positions=(-1, 7), origin=0, picked=(40, 0), wide_sinks=True, coded=True), dict(positions=(1010, 1100), origin=1000, picked=(3, 60), told=True, coded=True)
+for each, out, phys, cases in ((1, False, True, ALL), (1, False, False, ALL), (2, True, True, [dict(NEAR, coded=True, none=True)]), (4, True, False, [dict(FAR, coded=True, only_wide=True)]), (4, False, True, [dict(FAR, coded=True)]), (2, False, False, [NEAR])) \
+        + tuple((each, out, phys, [dict(FAR if phys else NEAR, coded=True)]) for each, out, phys in ((1, True, False), (1, True, True), (2, False, True), (2, True, False), (4, False, False), (4, True, True))):
+    cpp = f'<{each}, {str(out).lower()}, {str(phys).lower()}>'
+    @test(f'attend_full {cpp}', cases=cases, flips=8 if len(cases) > 1 else 4)
+    def _(rng, positions, origin, picked, turn=True, coded=False, wide_sinks=False, told=False, none=False, only_wide=False, each=each, out=out, phys=phys, cpp=cpp):
+        b = attention(rng, positions, origin, picked, not coded, wide_sinks, share=1 if turn and not only_wide else None); turn = turn and not only_wide; rows = len(positions); grid = blocks(rows, each); most = by_page(rng, b); keys = 'found' if phys else 'keys'
+        if told: seen(rng, b, positions, origin)
+        has = lambda yes, *its: list(its) if yes else NOTHING * len(its)
+        return b, Call('rt_prefill_csa2_flash_attn_cqsp64_kernel' + cpp, grid, 256, ['q', 'coded' if coded else None, None if coded else 'wide', 'ring', 'before' if told else None, None if none else 'entries', 'pages', None if phys else 'keys', 'counts', 'slots', 'positions', 'sinks', KIND[wide_sinks],
+                                                                                    turn, 'out' if out else None, *([None] * 2 if only_wide else ['codes', 'scales']), 0.05, rows, 1, 3, 2, 4, most, origin, 'found' if phys else None], 101184), \
+            Call('attend_full' if phys else 'attend_full_by_page', grid, 256, [*quarters(b, 'q'), *has(coded, rows_of('coded', b, 528)), *has(not coded, rows_of('wide', b, 16)), *quarters(b, 'ring'), *has(told, Slice('before') if told else None), rows_of('entries', b, 288), Slice('pages'),
+                                                                              *has(not none, Slice(keys)), Slice('counts'), Slice('slots'), Slice('positions'), *has(wide_sinks, Slice('sinks')), *has(not wide_sinks, Slice('sinks')), turn, *has(out, rows_of('out', b, 4)),
+                                                                              *has(not only_wide, *quarters(b, 'codes', 'scales')), 0.05, 1, 3, 2, most, origin, each], 101184)
+
+
+@test('attend_sixteen', cases=[dict(NEAR, phys=True, out=True), dict(FAR, phys=False), dict(positions=(1010, 1100), origin=1000, picked=(3, 60), told=True, phys=False, turn=False), dict(positions=(-1, 7), origin=0, picked=(40, 0), wide_sinks=True, only_wide=True, out=True, phys=True),
+                               dict(NEAR, none=True, phys=False)], flips=8)
+def _(rng, positions, origin, picked, phys, turn=True, wide_sinks=False, told=False, none=False, out=False, only_wide=False, heads=32):
+    b = attention(rng, positions, origin, picked, True, wide_sinks, heads=heads); rows = len(positions); most = by_page(rng, b); has = lambda yes, *its: list(its) if yes else NOTHING * len(its)
+    if told: seen(rng, b, positions, origin)
+    return b, Call('rt_p15k_csa2_flash_attn_opt_kernel', (blocks(heads, 16), rows), 128, ['q', 'wide', 'ring', 'before' if told else None, None if none else 'entries', 'pages', 'keys', 'counts', 'slots', 'positions', 'sinks', KIND[wide_sinks], 'speeds' if turn else None, 'out' if out else None,
+                                                                                        *([None] * 2 if only_wide else ['codes', 'scales']), 0.05, rows, heads, 32, 1, 3, 2, 4, most, origin, 'found' if phys else None], 50176), \
+        Call('attend_sixteen', (blocks(heads, 16), rows), 128, [*quarters(b, 'q', 'wide', 'ring'), *has(told, Slice('before') if told else None), rows_of('entries', b, 288), Slice('pages'), *has(not none and not phys, Slice('keys')), *has(phys, Slice('found')), Slice('counts'), Slice('slots'), Slice('positions'),
+                                                               *has(wide_sinks, Slice('sinks')), *has(not wide_sinks, Slice('sinks')), *has(turn, Slice('speeds')), *has(out, rows_of('out', b, 4)), *has(not only_wide, *quarters(b, 'codes', 'scales')), 0.05, heads, 32, 1, 3, 2, most, origin], 50176)
+
+
 # ---------------------------------------------------------------- halves.rs
 def in_three(by):
     """The f32 weights as three bf16 terms, as `split_weights` orders them."""
