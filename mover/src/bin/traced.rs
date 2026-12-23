@@ -719,7 +719,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     all.phase("prefill_3000");
     all.prompt(50, 3000)?;
-    for depth in 1..=4 {
+    for depth in 1..=5 {
         all.phase(&format!("draft_1_of_{depth}"));
         all.draft(&[9], depth)?;
     }

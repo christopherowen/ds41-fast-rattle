@@ -64,6 +64,9 @@ def project_streams(l):
     assert (l.template, l.grid, a, b, width) == (['false', '8'], '24x1x8', '0', '0', str(4 * ROW))
     grid(l, 24 * 8)
     m = int(m)
+    # With more than 8 rows it counts nothing, and another kernel comes after it. Ours names the counter all the same.
+    assert (arrived == '0') == (m > 8)
+    arrived = 'd_dspark_mhc_arrive'
     return 'project_streams_wide', [
         streams, m * ROW, function, 24 * ROW, scale, m, parts, 192 * m, arrived, 1, factors, 3, *same.nothing,
         offsets, 24, *same.nothing, before, 4 * m, after, 4 * m, matrix, 16 * m]
@@ -372,6 +375,10 @@ def commit_staged(l):
 same.covers('(prefill|decode|verify)_.*|fork.*|resume|image',
             r'\bd_(dspark_seed_(slot|pos|x|act_fp8|kv)|seed_stage)\b|\brt_dspark_commit_staged|^([|>] )?ring gather_bf16 ')
 same.host(r'(?<=<- )h_dspark_seed(\+\d+)?', "ds41-fast sends these from vectors")
+
+# How the slot chooses its tokens is still there from its draft.
+same.only('cpp', r'^copy-async h2d d_sample_(seeds|temps|pos|top_ps) <- h_dspark_', "ds41-fast sends these again before "
+          "it follows another token", 'draft_follow.*')
 
 # ---------------------------------------------------------------- the start
 same.only('rust', r'^(allocate device|fill) d_(token_ids|positions|sample_(seeds|pos|temps|top_ps)) ',

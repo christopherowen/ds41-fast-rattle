@@ -423,7 +423,7 @@ int main(int argc, char** argv) {
     // Between 2561 and 4095 rows the first step of the experts has a kernel that no other prompt here needs.
     run("prefill_3000", [] { prefill(50, 3000, 16384); });
     // Fewer guesses than the drafter's layers always make, and then other tokens in the place of a guess.
-    for (int k : {1, 2, 3, 4}) run("draft_1_of_" + std::to_string(k), [&] { draft({9}, k); });
+    for (int k : {1, 2, 3, 4, 5}) run("draft_1_of_" + std::to_string(k), [&] { draft({9}, k); });
     run("draft_follow", [] { follow(9, 0, 2000, 2); });
     run("draft_follow_one", [] { follow(9, 2, 2001, 1); });
     for (int slots : {2, 4, 8, 16, 32}) run("draft_" + std::to_string(slots) + "_of_3", [&] {
@@ -431,7 +431,7 @@ int main(int argc, char** argv) {
         for (int i = 0; i < slots; ++i) list[i] = i;
         draft(list, 3);
     });
-    // More guesses for all, of which some slots want fewer.
+    // More guesses than usual, in a batch.
     run("draft_4_of_7", [] { draft({0, 1, 2, 3}, 7); });
     phase("stop");
     rt.destroy();
