@@ -1,0 +1,337 @@
+//! `/v1/responses`: the object that stands for an answer, and its errors.
+//!
+//! What the request chose comes back in the answer. Those values come in here as JSON (`Chosen`), because they are the
+//! request's own or have fractions.
+
+use crate::usage::Counts;
+use crate::write::{push_number, push_quoted};
+use std::vec::Vec;
+
+ghost {
+    from Rattle.answers.specs use
+        all_quoted, ascii, chosen_members, error_member, first_members, Fits, incomplete_member, last_members, laters, listed,
+        quoted_or_null, response, response_error, response_usage, status_after, status_name, usage_or_null, yes_no
+};
+ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
+
+/// The values that a request chose, in JSON. Texts have their quotes, and a value that is missing is `null`.
+#[derive(Drop)]
+#[total]
+pub struct Chosen {
+    pub instructions: Vec<u8>,
+    pub max_tokens: u64,
+    pub metadata: Vec<u8>,
+    pub parallel: bool,
+    pub previous: Vec<u8>,
+    pub effort: Vec<u8>,
+    pub temperature: Vec<u8>,
+    pub text_format: Vec<u8>,
+    pub tool_choice: Vec<u8>,
+    pub tools: Vec<u8>,
+    pub top_p: Vec<u8>,
+}
+
+/// `Envelope`: what stays the same in the object while the model writes.
+#[derive(Drop)]
+#[total]
+pub struct Envelope {
+    /// The random part of its name.
+    pub id: Vec<u8>,
+    pub created: u64,
+    pub store: bool,
+    pub chosen: Chosen,
+    pub effort: u64,
+    /// The names of the parameters that do nothing here.
+    pub ignored: Vec<Vec<u8>>,
+    pub advisory: Vec<Vec<u8>>,
+}
+
+#[derive(Drop)]
+#[total]
+pub enum Status {
+    InProgress,
+    Completed,
+    Incomplete,
+    /// A code and a message.
+    Failed(Vec<u8>, Vec<u8>),
+}
+
+#[total]
+fn copied(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
+    let mut out = Vec::new();
+    out.extend_from_copies(text);
+    out
+}
+
+/// The rules in `generate`: whether an answer is over, and how. `stopped`: it has the one call that the request allows. `done`:
+/// the engine is done, and says why. `broken`: a call of it isn't whole.
+#[total]
+pub fn status(stopped: bool, done: Option<u8>, broken: bool) -> Option<Status>
+    ensures { result ≡ status_after stopped done broken }
+{
+    if stopped {
+        return Some(Status::Completed);
+    }
+    if let Some(code) = done {
+        if code != 1 {
+            return Some(Status::Incomplete);
+        }
+    }
+    if broken {
+        return Some(Status::Failed(copied(b"server_error"), copied(b"The model produced a malformed tool call")));
+    }
+    if done.is_some() { Some(Status::Completed) } else { None }
+}
+
+#[total]
+fn push_yes_no(out: &mut Vec<u8>, is: bool)
+    ensures { out.new ≡ out.old ++ yes_no is }
+{
+    if is {
+        out.extend_from_copies(b"true");
+    } else {
+        out.extend_from_copies(b"false");
+    }
+}
+
+#[total]
+fn or_zero(n: Option<u64>) -> u64
+    ensures { result ≡ specs.or_zero n }
+{
+    match n {
+        Some(n) => n,
+        None => 0,
+    }
+}
+
+/// `Usage::json`
+#[total]
+pub fn push_usage(out: &mut Vec<u8>, counts: &Counts)
+    requires { counts.now.prompt + counts.now.written < 2 ^ 64 }
+    ensures { out.new ≡ out.old ++ response_usage counts.now }
+{
+    let reused = counts.cached.min(counts.prompt);
+    let thought = or_zero(counts.thought);
+    out.extend_from_copies(b"{\"input_tokens\":");
+    push_number(out, counts.prompt);
+    out.extend_from_copies(b",\"input_tokens_details\":{\"cached_tokens\":");
+    push_number(out, reused);
+    out.extend_from_copies(b",\"cache_write_tokens\":0},\"output_tokens\":");
+    push_number(out, counts.written);
+    out.extend_from_copies(b",\"output_tokens_details\":{\"reasoning_tokens\":");
+    push_number(out, thought);
+    out.extend_from_copies(b"},\"total_tokens\":");
+    push_number(out, counts.prompt + counts.written);
+    out.push(b'}');
+}
+
+#[total]
+fn push_usage_or_null(out: &mut Vec<u8>, counts: &Option<Counts>)
+    requires { Fits counts.now }
+    ensures { out.new ≡ out.old ++ usage_or_null counts.now }
+{
+    match counts {
+        None => out.extend_from_copies(b"null"),
+        Some(counts) => push_usage(out, counts),
+    }
+}
+
+#[total]
+fn push_error_member(out: &mut Vec<u8>, status: &Status)
+    ensures { out.new ≡ out.old ++ error_member status.now }
+{
+    match status {
+        Status::Failed(code, message) => {
+            out.extend_from_copies(b"{\"code\":");
+            push_quoted(out, code.as_slice());
+            out.extend_from_copies(b",\"message\":");
+            push_quoted(out, message.as_slice());
+            out.push(b'}');
+        }
+        _ => out.extend_from_copies(b"null"),
+    }
+}
+
+#[total]
+fn push_incomplete_member(out: &mut Vec<u8>, status: &Status)
+    ensures { out.new ≡ out.old ++ incomplete_member status.now }
+{
+    match status {
+        Status::Incomplete => out.extend_from_copies(b"{\"reason\":\"max_output_tokens\"}"),
+        _ => out.extend_from_copies(b"null"),
+    }
+}
+
+#[total]
+fn push_completed_at(out: &mut Vec<u8>, status: &Status, now: u64)
+    ensures { out.new ≡ out.old ++ cond (specs.is_completed status.now) (of_natural now) (ascii "null") }
+{
+    match status {
+        Status::Completed => push_number(out, now),
+        _ => out.extend_from_copies(b"null"),
+    }
+}
+
+/// `Status::name`
+#[total]
+pub fn push_status_name(out: &mut Vec<u8>, status: &Status)
+    ensures { out.new ≡ out.old ++ ascii (status_name status.now) }
+{
+    let name: &[u8] = match status {
+        Status::InProgress => b"in_progress",
+        Status::Completed => b"completed",
+        Status::Incomplete => b"incomplete",
+        Status::Failed(_, _) => b"failed",
+    };
+    out.extend_from_copies(name);
+}
+
+#[total]
+fn push_first(out: &mut Vec<u8>, envelope: &Envelope, status: &Status, now: u64)
+    ensures { out.new ≡ out.old ++ listed (first_members envelope.now status.now now) }
+{
+    let mut name = Vec::new();
+    name.extend_from_copies(b"resp_");
+    name.extend_from_copies(envelope.id.as_slice());
+    out.extend_from_copies(b"\"id\":");
+    push_quoted(out, name.as_slice());
+    out.extend_from_copies(b",\"object\":\"response\",\"created_at\":");
+    push_number(out, envelope.created);
+    out.extend_from_copies(b",\"completed_at\":");
+    push_completed_at(out, status, now);
+    out.extend_from_copies(b",\"status\":\"");
+    push_status_name(out, status);
+    out.extend_from_copies(b"\",\"error\":");
+    push_error_member(out, status);
+    out.extend_from_copies(b",\"incomplete_details\":");
+    push_incomplete_member(out, status);
+}
+
+/// The members that `Envelope::new` renders.
+#[total]
+fn push_chosen(out: &mut Vec<u8>, chosen: &Chosen)
+    ensures { out.new ≡ out.old ++ laters (chosen_members chosen.now) }
+{
+    out.extend_from_copies(b",\"background\":false,\"instructions\":");
+    out.extend_from_copies(chosen.instructions.as_slice());
+    out.extend_from_copies(b",\"max_output_tokens\":");
+    push_number(out, chosen.max_tokens);
+    out.extend_from_copies(b",\"max_tool_calls\":null,\"metadata\":");
+    out.extend_from_copies(chosen.metadata.as_slice());
+    out.extend_from_copies(b",\"model\":\"deepseek-v4.1-flash-1214\",\"parallel_tool_calls\":");
+    push_yes_no(out, chosen.parallel);
+    out.extend_from_copies(b",\"previous_response_id\":");
+    out.extend_from_copies(chosen.previous.as_slice());
+    out.extend_from_copies(b",\"reasoning\":{\"effort\":");
+    out.extend_from_copies(chosen.effort.as_slice());
+    out.extend_from_copies(b",\"summary\":null},\"service_tier\":\"default\",\"temperature\":");
+    out.extend_from_copies(chosen.temperature.as_slice());
+    out.extend_from_copies(b",\"text\":{\"format\":");
+    out.extend_from_copies(chosen.text_format.as_slice());
+    out.extend_from_copies(b"},\"tool_choice\":");
+    out.extend_from_copies(chosen.tool_choice.as_slice());
+    out.extend_from_copies(b",\"tools\":");
+    out.extend_from_copies(chosen.tools.as_slice());
+    out.extend_from_copies(b",\"top_logprobs\":0,\"top_p\":");
+    out.extend_from_copies(chosen.top_p.as_slice());
+    out.extend_from_copies(b",\"truncation\":\"disabled\",\"user\":null");
+}
+
+/// Adds texts with commas between them.
+#[total]
+fn push_names(out: &mut Vec<u8>, names: &[Vec<u8>])
+    ensures { out.new ≡ out.old ++ listed (all_quoted names.now) }
+{
+    let mut first = true;
+    for name in names {
+        if !first {
+            out.push(b',');
+        }
+        push_quoted(out, name.as_slice());
+        first = false;
+    }
+}
+
+/// Adds values with commas between them.
+#[total]
+fn push_items(out: &mut Vec<u8>, items: &[Vec<u8>])
+    ensures { out.new ≡ out.old ++ listed items.now }
+{
+    let mut first = true;
+    for item in items {
+        if !first {
+            out.push(b',');
+        }
+        out.extend_from_copies(item.as_slice());
+        first = false;
+    }
+}
+
+#[total]
+fn push_last(out: &mut Vec<u8>, envelope: &Envelope, items: &[Vec<u8>], counts: &Option<Counts>)
+    requires { Fits counts.now }
+    ensures { out.new ≡ out.old ++ laters (last_members envelope.now items.now counts.now) }
+{
+    out.extend_from_copies(b",\"store\":");
+    push_yes_no(out, envelope.store);
+    out.extend_from_copies(b",\"output\":[");
+    push_items(out, items);
+    out.extend_from_copies(b"],\"usage\":");
+    push_usage_or_null(out, counts);
+    out.extend_from_copies(b",\"ds41\":{\"reasoning_effort\":");
+    push_number(out, envelope.effort);
+    out.extend_from_copies(b",\"ignored_parameters\":[");
+    push_names(out, envelope.ignored.as_slice());
+    out.extend_from_copies(b"],\"advisory_parameters\":[");
+    push_names(out, envelope.advisory.as_slice());
+    out.extend_from_copies(b"]}");
+}
+
+/// `Envelope::render`. `items` are the items of the answer, in JSON. `now` is the time, and stands in the object if the answer is
+/// completed.
+#[total]
+pub fn push_response(
+    out: &mut Vec<u8>,
+    envelope: &Envelope,
+    status: &Status,
+    now: u64,
+    items: &[Vec<u8>],
+    counts: &Option<Counts>,
+)
+    requires { Fits counts.now }
+    ensures { out.new ≡ out.old ++ response envelope.now status.now now items.now counts.now }
+{
+    out.push(b'{');
+    push_first(out, envelope, status, now);
+    push_chosen(out, &envelope.chosen);
+    push_last(out, envelope, items, counts);
+    out.push(b'}');
+}
+
+#[total]
+fn push_quoted_or_null(out: &mut Vec<u8>, text: &Option<Vec<u8>>)
+    ensures { out.new ≡ out.old ++ quoted_or_null text.now }
+{
+    match text {
+        None => out.extend_from_copies(b"null"),
+        Some(text) => push_quoted(out, text.as_slice()),
+    }
+}
+
+/// The body of `error`. `param` is the parameter that is wrong, if there is one.
+#[total]
+pub fn push_error(out: &mut Vec<u8>, kind: &[u8], param: &Option<Vec<u8>>, code: &Option<Vec<u8>>, message: &[u8])
+    ensures { out.new ≡ out.old ++ response_error kind.now param.now code.now message.now }
+{
+    out.extend_from_copies(b"{\"error\":{\"message\":");
+    push_quoted(out, message);
+    out.extend_from_copies(b",\"type\":");
+    push_quoted(out, kind);
+    out.extend_from_copies(b",\"param\":");
+    push_quoted_or_null(out, param);
+    out.extend_from_copies(b",\"code\":");
+    push_quoted_or_null(out, code);
+    out.extend_from_copies(b"}}");
+}

@@ -74,3 +74,18 @@ stream-rehearse generics = record {
   loop-delta = λ now.
       specs.hear_all now.heard now.delta-iterator ≡ specs.hear_all now.heard-initial now.told;
 }
+
+abbrev pub response_stream-push_hex-size : (out : MutValue (List ℕ)) (more least n : ℕ) → ℕ
+response_stream-push_hex-size _ more _ _ = more
+
+abbrev pub responses-push_names {𝓁} : given.responses-push_names-given {𝓁, _}
+responses-push_names = record {
+  loop-name = λ now.
+      now.out.old ++ left now.first (specs.all_quoted now.name-iterator)
+      ≡ now.args.out.old ++ specs.listed (specs.all_quoted now.args.names.now);
+}
+
+abbrev pub responses-push_items {𝓁} : given.responses-push_items-given {𝓁, _}
+responses-push_items = record {
+  loop-item = λ now. now.out.old ++ left now.first now.item-iterator ≡ now.args.out.old ++ specs.listed now.args.items.now;
+}

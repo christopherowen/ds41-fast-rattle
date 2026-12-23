@@ -4,6 +4,8 @@ pub mod Frames
 pub mod MessageStream
 pub mod Messages
 pub mod Reason
+pub mod ResponseStream
+pub mod Responses
 pub mod Stream
 pub mod Text
 pub mod Tools
@@ -15,6 +17,7 @@ pub from Frames use *
 pub from MessageStream use *
 pub from Messages use *
 pub from Reason use *
+pub from Responses use *
 pub from Stream use *
 pub from Text use *
 pub from Tools use *

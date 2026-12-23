@@ -1,0 +1,384 @@
+-- The items of a response, and the events that tell them.
+
+mod Items where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.answers.crate.proofs.Frames use all_plain, both, frames-append, plain-append, plain-escapes, plain-number
+from Rattle.answers.crate.proofs.Lists use true_or_not
+from Rattle.answers.specs use
+    all_one_line, all_quoted, ascii, Clean, error_member, escapes, frames, incomplete_member, is_completed, laters, listed, one_line, quoted,
+    usage_or_null, yes_no
+from Rattle.answers.specs.ResponseStream use
+    Added, AllArgs, AllSaid, AllThought, args_told, begin_events, beginning_said, beginning_thought, call_item, call_told, calling,
+    closed, closing, closing_item, completed, counted, delta_told, Done, done_items, end_event, is_said, is_thought, more_text,
+    more_told, MoreArgs, MoreSaid, MoreThought, new_call, new_said, new_thought, numbered, opening_said, opening_thought, PartAdded,
+    PartDone, said_item, tells_of, thought_item, Told, told_frame, with_said, with_thought
+from Rattle.answers.specs.Responses use chosen_members, first_members, last_members, response, response_usage, status_name
+from Rattle.answers.types use
+    response_stream-Item as Item, response_stream-Output as Output, responses-Envelope as Envelope, responses-Status as Status,
+    stream-Delta as Delta, usage-Counts as Counts
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.List use length, length-append
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- ## Numbers of events
+
+numbered-append : (from : ℕ) (one other : List Told)
+    → numbered from (one ++ other) ≡ numbered from one ++ numbered (from + length one) other
+numbered-append from [] other = ap (λ at. numbered at other) (omega only)
+numbered-append from (told ∷ one) other =
+    ap (λ rest. told_frame from told ∷ rest)
+      (numbered-append (from + 1) one other ∙ ap (λ at. numbered (from + 1) one ++ numbered at other) (omega only))
+
+pub frames-numbered : (from : ℕ) (one other : List Told)
+    → frames (numbered from (one ++ other)) ≡ frames (numbered from one) ++ frames (numbered (from + length one) other)
+frames-numbered from one other =
+    ap frames (numbered-append from one other) ∙ frames-append (numbered from one) (numbered (from + length one) other)
+
+pub done-append : (one other : List Told) → done_items (one ++ other) ≡ done_items one ++ done_items other
+done-append [] _ = refl
+done-append (Added _ _ ∷ one) other = done-append one other
+done-append (PartAdded _ _ _ ∷ one) other = done-append one other
+done-append (MoreThought _ _ _ ∷ one) other = done-append one other
+done-append (MoreSaid _ _ _ ∷ one) other = done-append one other
+done-append (MoreArgs _ _ _ ∷ one) other = done-append one other
+done-append (AllThought _ _ _ ∷ one) other = done-append one other
+done-append (AllSaid _ _ _ ∷ one) other = done-append one other
+done-append (AllArgs _ _ _ _ ∷ one) other = done-append one other
+done-append (PartDone _ _ _ ∷ one) other = done-append one other
+done-append (Done _ item ∷ one) other = ap (item ∷◌) (done-append one other)
+
+closing-few : (status seed : List ℕ) (index : ℕ) (item : Item) → length (closing_item status seed index item) ≤ 3
+closing-few _ _ _ (Item.Thought _ _) = omega only
+closing-few _ _ _ (Item.Said _ _) = omega only
+closing-few _ _ _ Item.Nothing = omega only
+closing-few _ _ _ (Item.Call _ _ _) = omega only
+
+pub closed-few : (status : List ℕ) (output : Output) → (closed status output).sequence ≤ output.sequence + 3
+unfolding closed
+closed-few status output = omega only (closing-few status output.seed (length output.items) output.item)
+
+pub closed-sequence : (status : List ℕ) (output : Output)
+    → (closed status output).sequence ≡ output.sequence + length (closing status output)
+unfolding closed closing
+closed-sequence _ _ = refl
+
+pub closed-items : (status : List ℕ) (output : Output)
+    → (closed status output).items ≡ output.items ++ done_items (closing status output)
+unfolding closed closing
+closed-items _ _ = refl
+
+pub no-call-item : (name : List ℕ) (output : Output) → done_items (calling name output) ≡ []
+unfolding calling
+no-call-item _ _ = refl
+
+-- What opening a thought leaves.
+
+pub thought-sequence : (output : Output) → (with_thought output).sequence ≡ output.sequence + length (opening_thought output)
+unfolding with_thought opening_thought closed closing
+thought-sequence output = elim (true_or_not (is_thought output.item)) [
+  | inl is ↦ grind (is)
+  | inr is ↦ grind (is, length-append (closing_item completed output.seed (length output.items) output.item)
+      (beginning_thought (closed completed output)))
+]
+
+pub thought-few : (output : Output) → (with_thought output).sequence ≤ output.sequence + 5
+unfolding with_thought
+thought-few output = elim (true_or_not (is_thought output.item)) [
+  | inl is ↦ grind (is)
+  | inr is ↦ grind (is, closed-few completed output)
+]
+
+pub thought-items : (output : Output) → (with_thought output).items ≡ output.items ++ done_items (opening_thought output)
+unfolding with_thought opening_thought closed closing
+thought-items output = elim (true_or_not (is_thought output.item)) [
+  | inl is ↦ grind (is, append-nil)
+  | inr is ↦ grind (is, append-nil, done-append (closing_item completed output.seed (length output.items) output.item)
+      (beginning_thought (closed completed output)))
+]
+
+pub thought-names : (output : Output) → (with_thought output).names ≤ output.names + 1
+unfolding with_thought closed
+thought-names output = elim (true_or_not (is_thought output.item)) [ | inl is ↦ grind (is) | inr is ↦ grind (is) ]
+
+-- What opening a text leaves.
+
+pub said-sequence : (output : Output) → (with_said output).sequence ≡ output.sequence + length (opening_said output)
+unfolding with_said opening_said closed closing
+said-sequence output = elim (true_or_not (is_said output.item)) [
+  | inl is ↦ grind (is)
+  | inr is ↦ grind (is, length-append (closing_item completed output.seed (length output.items) output.item)
+      (beginning_said (closed completed output)))
+]
+
+pub said-few : (output : Output) → (with_said output).sequence ≤ output.sequence + 5
+unfolding with_said
+said-few output = elim (true_or_not (is_said output.item)) [
+  | inl is ↦ grind (is)
+  | inr is ↦ grind (is, closed-few completed output)
+]
+
+pub said-items : (output : Output) → (with_said output).items ≡ output.items ++ done_items (opening_said output)
+unfolding with_said opening_said closed closing
+said-items output = elim (true_or_not (is_said output.item)) [
+  | inl is ↦ grind (is, append-nil)
+  | inr is ↦ grind (is, append-nil, done-append (closing_item completed output.seed (length output.items) output.item)
+      (beginning_said (closed completed output)))
+]
+
+pub said-names : (output : Output) → (with_said output).names ≤ output.names + 1
+unfolding with_said closed
+said-names output = elim (true_or_not (is_said output.item)) [ | inl is ↦ grind (is) | inr is ↦ grind (is) ]
+
+pub no-item : (text : List ℕ) (output : Output) → done_items (more_text text output) ≡ []
+unfolding more_text
+no-item text output = by output.item
+  where
+    by : (item : Item) → done_items (more_told output.seed (length output.items) text item) ≡ []
+    by (Item.Thought _ _) = refl
+    by (Item.Said _ _) = refl
+    by Item.Nothing = refl
+    by (Item.Call _ _ _) = refl
+
+pub call-few : (seed : List ℕ) (index : ℕ) (whole : Bool) (item : Item) → length (call_told seed index whole item) ≤ 2
+call-few _ _ true (Item.Call _ _ _) = omega only
+call-few _ _ true (Item.Thought _ _) = omega only
+call-few _ _ true (Item.Said _ _) = omega only
+call-few _ _ true Item.Nothing = omega only
+call-few _ _ false _ = omega only
+
+pub args-few : (seed : List ℕ) (index : ℕ) (json : List ℕ) (item : Item) → length (args_told seed index json item) ≤ 1
+args-few _ _ _ (Item.Call _ _ _) = omega only
+args-few _ _ _ (Item.Thought _ _) = omega only
+args-few _ _ _ (Item.Said _ _) = omega only
+args-few _ _ _ Item.Nothing = omega only
+
+pub no-args-item : (seed : List ℕ) (index : ℕ) (json : List ℕ) (item : Item) → done_items (args_told seed index json item) ≡ []
+no-args-item _ _ _ (Item.Call _ _ _) = refl
+no-args-item _ _ _ (Item.Thought _ _) = refl
+no-args-item _ _ _ (Item.Said _ _) = refl
+no-args-item _ _ _ Item.Nothing = refl
+
+-- ## One line
+
+abbrev clean : Told → Bool
+clean (Added _ item) = one_line item
+clean (PartAdded _ _ part) = one_line part
+clean (PartDone _ _ part) = one_line part
+clean (Done _ item) = one_line item
+clean _ = true
+
+abbrev all_clean : List Told → Bool
+all_clean [] = true
+all_clean (one ∷ rest) = clean one && all_clean rest
+
+clean-append : (one other : List Told) → all_clean one ≡ true → all_clean other ≡ true → all_clean (one ++ other) ≡ true
+clean-append [] _ _ is = is
+clean-append (told ∷ one) other first second =
+    let (now, later) = both (clean told) (all_clean one) first in
+    grind only (now, clean-append one other later second)
+
+plain-one : (at : ℕ) (told : Told) → clean told ≡ true → all_plain [ told_frame at told ] ≡ true
+unfolding told_frame counted
+plain-one at (Added _ _) is = simp (plain-append, plain-escapes, plain-number, is)
+plain-one at (PartAdded _ _ _) is = simp (plain-append, plain-escapes, plain-number, is)
+plain-one at (MoreThought _ _ _) is = simp (plain-append, plain-escapes, plain-number)
+plain-one at (MoreSaid _ _ _) is = simp (plain-append, plain-escapes, plain-number)
+plain-one at (MoreArgs _ _ _) is = simp (plain-append, plain-escapes, plain-number)
+plain-one at (AllThought _ _ _) is = simp (plain-append, plain-escapes, plain-number)
+plain-one at (AllSaid _ _ _) is = simp (plain-append, plain-escapes, plain-number)
+plain-one at (AllArgs _ _ _ _) is = simp (plain-append, plain-escapes, plain-number)
+plain-one at (PartDone _ _ _) is = simp (plain-append, plain-escapes, plain-number, is)
+plain-one at (Done _ _) is = simp (plain-append, plain-escapes, plain-number, is)
+
+plain-told : (from : ℕ) (all : List Told) → all_clean all ≡ true → all_plain (numbered from all) ≡ true
+plain-told _ [] _ = refl
+plain-told from (told ∷ all) is =
+    let (now, later) = both (clean told) (all_clean all) is in
+    grind only (plain-one from told now, plain-told (from + 1) all later)
+
+clean-done : (all : List Told) → all_clean all ≡ true → all_one_line (done_items all) ≡ true
+clean-done [] _ = refl
+clean-done (Added _ item ∷ all) is = clean-done all (both (one_line item) (all_clean all) is).1
+clean-done (PartAdded _ _ part ∷ all) is = clean-done all (both (one_line part) (all_clean all) is).1
+clean-done (MoreThought _ _ _ ∷ all) is = clean-done all is
+clean-done (MoreSaid _ _ _ ∷ all) is = clean-done all is
+clean-done (MoreArgs _ _ _ ∷ all) is = clean-done all is
+clean-done (AllThought _ _ _ ∷ all) is = clean-done all is
+clean-done (AllSaid _ _ _ ∷ all) is = clean-done all is
+clean-done (AllArgs _ _ _ _ ∷ all) is = clean-done all is
+clean-done (PartDone _ _ part ∷ all) is = clean-done all (both (one_line part) (all_clean all) is).1
+clean-done (Done _ item ∷ all) is =
+    let (now, later) = both (one_line item) (all_clean all) is in grind only (now, clean-done all later)
+
+clean-closing : (status seed : List ℕ) (index : ℕ) (item : Item) → all_clean (closing_item status seed index item) ≡ true
+unfolding thought_item said_item
+clean-closing _ _ _ (Item.Thought _ _) = simp (plain-append, plain-escapes)
+clean-closing _ _ _ (Item.Said _ _) = simp (plain-append, plain-escapes)
+clean-closing _ _ _ Item.Nothing = refl
+clean-closing _ _ _ (Item.Call _ _ _) = refl
+
+clean-opening-thought : (output : Output) → all_clean (opening_thought output) ≡ true
+unfolding opening_thought closing new_thought
+clean-opening-thought output = elim (true_or_not (is_thought output.item)) [
+  | inl is ↦ grind (is)
+  | inr is ↦
+      let more : all_clean (beginning_thought (closed completed output)) ≡ true = simp (plain-append, plain-escapes) in
+      grind (is, clean-append (closing_item completed output.seed (length output.items) output.item)
+        (beginning_thought (closed completed output))
+        (clean-closing completed output.seed (length output.items) output.item) more)
+]
+
+clean-opening-said : (output : Output) → all_clean (opening_said output) ≡ true
+unfolding opening_said closing new_said
+clean-opening-said output = elim (true_or_not (is_said output.item)) [
+  | inl is ↦ grind (is)
+  | inr is ↦
+      let more : all_clean (beginning_said (closed completed output)) ≡ true = simp (plain-append, plain-escapes) in
+      grind (is, clean-append (closing_item completed output.seed (length output.items) output.item)
+        (beginning_said (closed completed output))
+        (clean-closing completed output.seed (length output.items) output.item) more)
+]
+
+clean-more : (seed : List ℕ) (index : ℕ) (text : List ℕ) (item : Item) → all_clean (more_told seed index text item) ≡ true
+clean-more _ _ _ (Item.Thought _ _) = refl
+clean-more _ _ _ (Item.Said _ _) = refl
+clean-more _ _ _ Item.Nothing = refl
+clean-more _ _ _ (Item.Call _ _ _) = refl
+
+clean-args : (seed : List ℕ) (index : ℕ) (json : List ℕ) (item : Item) → all_clean (args_told seed index json item) ≡ true
+clean-args _ _ _ (Item.Call _ _ _) = refl
+clean-args _ _ _ (Item.Thought _ _) = refl
+clean-args _ _ _ (Item.Said _ _) = refl
+clean-args _ _ _ Item.Nothing = refl
+
+clean-call : (seed : List ℕ) (index : ℕ) (whole : Bool) (item : Item) → all_clean (call_told seed index whole item) ≡ true
+unfolding call_item
+clean-call _ _ true (Item.Call _ _ _) = simp (plain-append, plain-escapes)
+clean-call _ _ true (Item.Thought _ _) = refl
+clean-call _ _ true (Item.Said _ _) = refl
+clean-call _ _ true Item.Nothing = refl
+clean-call _ _ false _ = refl
+
+clean-delta : (output : Output) (delta : Delta) → all_clean (delta_told output delta) ≡ true
+unfolding delta_told more_text closing calling new_call
+clean-delta output (Delta.Thought text) =
+    clean-append (opening_thought output) (more_text text (with_thought output)) (clean-opening-thought output)
+      (clean-more (with_thought output).seed (length (with_thought output).items) text (with_thought output).item)
+clean-delta output (Delta.Said text) =
+    clean-append (opening_said output) (more_text text (with_said output)) (clean-opening-said output)
+      (clean-more (with_said output).seed (length (with_said output).items) text (with_said output).item)
+clean-delta output (Delta.Called _ name) =
+    clean-append (closing completed output) (calling name (closed completed output))
+      (clean-closing completed output.seed (length output.items) output.item) (simp (plain-append, plain-escapes))
+clean-delta output (Delta.Args _ json) = clean-args output.seed (length output.items) json output.item
+clean-delta output (Delta.Ended _ whole) = clean-call output.seed (length output.items) whole output.item
+
+clean-tells : (output : Output) (delta : Delta) → all_clean (tells_of output delta) ≡ true
+unfolding tells_of
+clean-tells output delta = elim (true_or_not (output.stopped || output.broken)) [
+  | inl is ↦ grind only (is)
+  | inr is ↦ grind only (is, clean-delta output delta)
+]
+
+pub plain-close : (from : ℕ) (status : List ℕ) (output : Output) → all_plain (numbered from (closing status output)) ≡ true
+unfolding closing
+plain-close from status output = plain-told from _ (clean-closing status output.seed (length output.items) output.item)
+
+pub plain-tells : (from : ℕ) (output : Output) (delta : Delta) → all_plain (numbered from (tells_of output delta)) ≡ true
+plain-tells from output delta = plain-told from _ (clean-tells output delta)
+
+lines-append : (one other : List (List ℕ)) → all_one_line one ≡ true → all_one_line other ≡ true → all_one_line (one ++ other) ≡ true
+lines-append [] _ _ is = is
+lines-append (text ∷ one) other first second =
+    let (now, later) = both (one_line text) (all_one_line one) first in
+    grind only (now, lines-append one other later second)
+
+pub lines-close : (status : List ℕ) (output : Output) → all_one_line output.items ≡ true
+    → all_one_line (output.items ++ done_items (closing status output)) ≡ true
+unfolding closing
+lines-close status output are =
+    lines-append output.items (done_items (closing status output)) are
+      (clean-done (closing status output) (clean-closing status output.seed (length output.items) output.item))
+
+pub lines-tells : (output : Output) (delta : Delta) → all_one_line output.items ≡ true
+    → all_one_line (output.items ++ done_items (tells_of output delta)) ≡ true
+lines-tells output delta are =
+    lines-append output.items (done_items (tells_of output delta)) are
+      (clean-done (tells_of output delta) (clean-tells output delta))
+
+-- ## The response in one line
+
+pub status-plain : (status : Status) → escapes (ascii (status_name status)) ≡ ascii (status_name status)
+unfolding status_name
+status-plain Status.InProgress = refl
+status-plain Status.Completed = refl
+status-plain Status.Incomplete = refl
+status-plain (Status.Failed _ _) = refl
+
+plain-laters : (items : List (List ℕ)) → all_one_line items ≡ true → one_line (laters items) ≡ true
+plain-laters [] _ = refl
+plain-laters (item ∷ items) are =
+    let (now, later) = both (one_line item) (all_one_line items) are in
+    grind only (plain-append item (laters items), now, plain-laters items later)
+
+plain-listed : (items : List (List ℕ)) → all_one_line items ≡ true → one_line (listed items) ≡ true
+plain-listed [] _ = refl
+plain-listed (item ∷ items) are =
+    let (now, later) = both (one_line item) (all_one_line items) are in
+    grind only (plain-append item (laters items), now, plain-laters items later)
+
+plain-names : (names : List (List ℕ)) → all_one_line (all_quoted names) ≡ true
+plain-names [] = refl
+plain-names (name ∷ names) =
+    let now : one_line (quoted name) ≡ true = simp (plain-append, plain-escapes) in grind only (now, plain-names names)
+
+plain-usage : (counts : Option Counts) → one_line (usage_or_null counts) ≡ true
+unfolding response_usage
+plain-usage None = refl
+plain-usage (Some _) = simp (plain-append, plain-number)
+
+plain-status : (status : Status) → one_line (error_member status) ≡ true
+plain-status Status.InProgress = refl
+plain-status Status.Completed = refl
+plain-status Status.Incomplete = refl
+plain-status (Status.Failed _ _) = simp (plain-append, plain-escapes)
+
+plain-incomplete : (status : Status) → one_line (incomplete_member status) ≡ true
+plain-incomplete Status.InProgress = refl
+plain-incomplete Status.Completed = refl
+plain-incomplete Status.Incomplete = refl
+plain-incomplete (Status.Failed _ _) = refl
+
+plain-when : (is : Bool) (now : ℕ) → one_line (cond is (of_natural now) (ascii "null")) ≡ true
+plain-when true now = plain-number now
+plain-when false _ = refl
+
+plain-yes : (is : Bool) → one_line (yes_no is) ≡ true
+plain-yes true = refl
+plain-yes false = refl
+
+pub plain-response : (envelope : Envelope) (status : Status) (now : ℕ) (items : List (List ℕ)) (counts : Option Counts)
+    → Clean envelope → all_one_line items ≡ true → one_line (response envelope status now items counts) ≡ true
+unfolding response first_members chosen_members last_members
+plain-response envelope status now items counts chosen are =
+    simp (plain-append, plain-escapes, plain-number, plain-usage counts, plain-status status, plain-incomplete status,
+      plain-when (is_completed status) now, plain-yes envelope.store, plain-yes envelope.chosen.parallel, plain-listed items are,
+      plain-listed (all_quoted envelope.ignored) (plain-names envelope.ignored),
+      plain-listed (all_quoted envelope.advisory) (plain-names envelope.advisory),
+      chosen.0, chosen.1, chosen.2, chosen.3, chosen.4, chosen.5, chosen.6, chosen.7, chosen.8)
+
+pub plain-begin : (at : ℕ) (response : List ℕ) → one_line response ≡ true → all_plain (begin_events at response) ≡ true
+unfolding counted
+plain-begin at response is = simp (plain-append, plain-escapes, plain-number, is)
+
+pub plain-end : (status : Status) (at : ℕ) (response : List ℕ) → one_line response ≡ true
+    → all_plain [ end_event (status_name status) at response ] ≡ true
+unfolding counted status_name
+plain-end Status.InProgress at response is = simp (plain-append, plain-escapes, plain-number, is)
+plain-end Status.Completed at response is = simp (plain-append, plain-escapes, plain-number, is)
+plain-end Status.Incomplete at response is = simp (plain-append, plain-escapes, plain-number, is)
+plain-end (Status.Failed _ _) at response is = simp (plain-append, plain-escapes, plain-number, is)

@@ -6,18 +6,18 @@ from Rattle.answers.specs.Write use ascii, field, object, quoted, word
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
 from native.List use length
-from std.Bool use Bool, false, true, ◌&&◌
+from std.Bool use Bool, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
 -- An event: a line with its name, if it has one, and a line with its data.
 pub data Frame : Type 0 where
   Data : (data_line : List ℕ) → Frame
-  Event : (name : String) (data_line : List ℕ) → Frame
+  Event : (name data_line : List ℕ) → Frame
 
 abbrev pub lines : Frame → List ℕ
 lines (Data json) = ascii "data: " ++ json ++ [ b'\n' ]
-lines (Event name json) = ascii "event: " ++ ascii name ++ b'\n' ∷ (ascii "data: " ++ json ++ [ b'\n' ])
+lines (Event name json) = ascii "event: " ++ name ++ b'\n' ∷ (ascii "data: " ++ json ++ [ b'\n' ])
 
 -- An empty line ends an event.
 abbrev pub frame : Frame → List ℕ
@@ -33,9 +33,14 @@ all_lines (one ∷ rest) = lines one ∷ all_lines rest
 
 -- An Anthropic event has its name in its data too.
 unfoldable pub named : (name : String) (fields : List (List ℕ)) → Frame
-named name fields = Event name (object (field "type" (word name) ∷ fields))
+named name fields = Event (ascii name) (object (field "type" (word name) ∷ fields))
 
 -- ## Taking them apart
+
+-- Whether a text has no byte that ends a line.
+abbrev pub one_line : List ℕ → Bool
+one_line [] = true
+one_line (c ∷ rest) = not (eqb c b'\n') && (not (eqb c b'\r') && one_line rest)
 
 abbrev pub ahead : ℕ → Option (List ℕ × List ℕ) → Option (List ℕ × List ℕ)
 ahead _ None = None
@@ -90,7 +95,7 @@ sse_head =
     ++ ascii "Connection: close\r\n\r\n"
 
 abbrev pub openai_error : (code message : List ℕ) → Frame
-openai_error code message = Event "error" (object [ field "error" (object [
+openai_error code message = Event (ascii "error") (object [ field "error" (object [
   field "type" (word "server_error"),
   field "code" (quoted code),
   field "message" (quoted message)

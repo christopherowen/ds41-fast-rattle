@@ -1,0 +1,355 @@
+-- The items of an answer of `/v1/responses`, and the events that tell them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+from Prim.Native.String use String
+from Rattle.answers.specs.Frames use Event, Frame
+from Rattle.answers.specs.Write use array, ascii, field, hex_digit, laters, listed, object, quoted, word
+from Rattle.answers.types use response_stream-Item as Item, response_stream-Output as Output, stream-Delta as Delta
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Text.Utf8 use encode_all
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ## Names
+
+-- A number in hexadecimal with at least `least` digits. `more` digits can still come before the last one.
+abbrev pub hex_within : (more least n : ℕ) → List ℕ
+hex_within zero _ n = [ hex_digit (n % 16) ]
+hex_within (suc more) least n =
+    cond (ltb n 16 && ltb least 2) [] (hex_within more (least - 1) (n / 16)) ++ [ hex_digit (n % 16) ]
+
+-- The names are made of a part that is random for each answer, and a number.
+abbrev pub item_name : (start : String) (seed : List ℕ) (n : ℕ) → List ℕ
+item_name start seed n = ascii start ++ b'_' ∷ (seed ++ hex_within 15 4 n)
+
+abbrev pub thought_name : (seed : List ℕ) (n : ℕ) → List ℕ
+thought_name = item_name "rs"
+
+abbrev pub said_name : (seed : List ℕ) (n : ℕ) → List ℕ
+said_name = item_name "msg"
+
+-- A call has two names: that of the item, and the one that the answer of the tool must have.
+abbrev pub use_name : (seed : List ℕ) (n : ℕ) → List ℕ
+use_name = item_name "fc"
+
+abbrev pub answer_name : (seed : List ℕ) (n : ℕ) → List ℕ
+answer_name = item_name "call"
+
+-- ## Items
+
+abbrev pub thought_part : (text : List ℕ) → List ℕ
+thought_part text = object [ field "type" (word "reasoning_text"), field "text" (quoted (encode_all text)) ]
+
+abbrev pub said_part : (text : List ℕ) → List ℕ
+said_part text = object [
+  field "type" (word "output_text"),
+  field "text" (quoted (encode_all text)),
+  field "annotations" (array []),
+  field "logprobs" (array [])
+]
+
+unfoldable pub thought_item : (id status text : List ℕ) → List ℕ
+thought_item id status text = object [
+  field "id" (quoted id),
+  field "type" (word "reasoning"),
+  field "status" (quoted status),
+  field "summary" (array []),
+  field "content" (array [ thought_part text ])
+]
+
+unfoldable pub said_item : (id status text : List ℕ) → List ℕ
+said_item id status text = object [
+  field "id" (quoted id),
+  field "type" (word "message"),
+  field "status" (quoted status),
+  field "role" (word "assistant"),
+  field "content" (array [ said_part text ])
+]
+
+unfoldable pub call_item : (id answer name json : List ℕ) → List ℕ
+call_item id answer name json = object [
+  field "id" (quoted id),
+  field "type" (word "function_call"),
+  field "status" (word "completed"),
+  field "call_id" (quoted answer),
+  field "name" (quoted (encode_all name)),
+  field "arguments" (quoted json)
+]
+
+-- Items that have only begun.
+
+unfoldable pub new_thought : (id : List ℕ) → List ℕ
+new_thought id = object [
+  field "id" (quoted id),
+  field "status" (word "in_progress"),
+  field "type" (word "reasoning"),
+  field "summary" (array []),
+  field "content" (array [])
+]
+
+unfoldable pub new_said : (id : List ℕ) → List ℕ
+new_said id = object [
+  field "id" (quoted id),
+  field "status" (word "in_progress"),
+  field "type" (word "message"),
+  field "role" (word "assistant"),
+  field "content" (array [])
+]
+
+unfoldable pub new_call : (id answer name : List ℕ) → List ℕ
+new_call id answer name = object [
+  field "id" (quoted id),
+  field "status" (word "in_progress"),
+  field "type" (word "function_call"),
+  field "call_id" (quoted answer),
+  field "name" (quoted (encode_all name)),
+  field "arguments" (word "")
+]
+
+-- ## Events
+
+-- What a client is told. `index` is the item's place in the answer.
+pub data Told : Type 0 where
+  Added : (index : ℕ) (item : List ℕ) → Told
+  PartAdded : (id : List ℕ) (index : ℕ) (part : List ℕ) → Told
+  MoreThought : (id : List ℕ) (index : ℕ) (text : List ℕ) → Told
+  MoreSaid : (id : List ℕ) (index : ℕ) (text : List ℕ) → Told
+  MoreArgs : (id : List ℕ) (index : ℕ) (json : List ℕ) → Told
+  AllThought : (id : List ℕ) (index : ℕ) (text : List ℕ) → Told
+  AllSaid : (id : List ℕ) (index : ℕ) (text : List ℕ) → Told
+  AllArgs : (id : List ℕ) (index : ℕ) (name json : List ℕ) → Told
+  PartDone : (id : List ℕ) (index : ℕ) (part : List ℕ) → Told
+  Done : (index : ℕ) (item : List ℕ) → Told
+
+-- An event has its name in its data too, and its number.
+unfoldable pub counted : (name : List ℕ) (at : ℕ) (members : List (List ℕ)) → Frame
+counted name at members =
+    Event name (object (field "type" (quoted name) ∷ (field "sequence_number" (of_natural at) ∷ members)))
+
+-- How an event begins, up to its number.
+abbrev pub event_start : (name : List ℕ) (at : ℕ) → List ℕ
+event_start name at = ascii "event: " ++ name ++ (ascii "\ndata: {" ++ listed [ field "type" (quoted name), field "sequence_number" (of_natural at) ])
+
+-- The same for an event about a part of an item.
+abbrev pub part_event_start : (name : List ℕ) (at : ℕ) (id : List ℕ) (index : ℕ) → List ℕ
+part_event_start name at id index =
+    event_start name at ++ laters [ field "item_id" (quoted id), field "output_index" (of_natural index) ]
+
+abbrev pub item_event : (name : String) (at index : ℕ) (item : List ℕ) → Frame
+item_event name at index item = counted (ascii name) at [ field "output_index" (of_natural index), field "item" item ]
+
+abbrev pub part_event : (name : String) (at : ℕ) (id : List ℕ) (index : ℕ) (members : List (List ℕ)) → Frame
+part_event name at id index members =
+    counted (ascii name) at (field "item_id" (quoted id) ∷ (field "output_index" (of_natural index) ∷ members))
+
+unfoldable pub told_frame : (at : ℕ) → Told → Frame
+told_frame at (Added index item) = item_event "response.output_item.added" at index item
+told_frame at (PartAdded id index part) =
+    part_event "response.content_part.added" at id index [ field "content_index" (of_natural 0), field "part" part ]
+told_frame at (MoreThought id index text) = part_event "response.reasoning_text.delta" at id index
+  [ field "content_index" (of_natural 0), field "delta" (quoted (encode_all text)) ]
+told_frame at (MoreSaid id index text) = part_event "response.output_text.delta" at id index
+  [ field "content_index" (of_natural 0), field "delta" (quoted (encode_all text)), field "logprobs" (array []) ]
+told_frame at (MoreArgs id index json) =
+    part_event "response.function_call_arguments.delta" at id index [ field "delta" (quoted json) ]
+told_frame at (AllThought id index text) = part_event "response.reasoning_text.done" at id index
+  [ field "content_index" (of_natural 0), field "text" (quoted (encode_all text)) ]
+told_frame at (AllSaid id index text) = part_event "response.output_text.done" at id index
+  [ field "content_index" (of_natural 0), field "text" (quoted (encode_all text)), field "logprobs" (array []) ]
+told_frame at (AllArgs id index name json) = part_event "response.function_call_arguments.done" at id index
+  [ field "name" (quoted (encode_all name)), field "arguments" (quoted json) ]
+told_frame at (PartDone id index part) =
+    part_event "response.content_part.done" at id index [ field "content_index" (of_natural 0), field "part" part ]
+told_frame at (Done index item) = item_event "response.output_item.done" at index item
+
+-- The numbers go up by one.
+abbrev pub numbered : (from : ℕ) → List Told → List Frame
+numbered _ [] = []
+numbered from (one ∷ rest) = told_frame from one ∷ numbered (from + 1) rest
+
+-- The items that are told as done.
+abbrev pub done_items : List Told → List (List ℕ)
+done_items [] = []
+done_items (Done _ item ∷ rest) = item ∷ done_items rest
+done_items (_ ∷ rest) = done_items rest
+
+-- ## What each delta does
+
+abbrev pub is_thought : Item → Bool
+is_thought (Item.Thought _ _) = true
+is_thought _ = false
+
+abbrev pub is_said : Item → Bool
+is_said (Item.Said _ _) = true
+is_said _ = false
+
+abbrev pub completed : List ℕ
+completed = ascii "completed"
+
+abbrev pub closing_item : (status seed : List ℕ) (index : ℕ) → Item → List Told
+closing_item status seed index (Item.Thought n text) = [
+  AllThought (thought_name seed n) index text,
+  PartDone (thought_name seed n) index (thought_part text),
+  Done index (thought_item (thought_name seed n) status text)
+]
+closing_item status seed index (Item.Said n text) = [
+  AllSaid (said_name seed n) index text,
+  PartDone (said_name seed n) index (said_part text),
+  Done index (said_item (said_name seed n) status text)
+]
+closing_item _ _ _ _ = []
+
+-- A text that is open is whole when something else begins, or when the answer is over. A call that is open then never got
+-- whole, and is dropped.
+unfoldable pub closing : (status : List ℕ) → Output → List Told
+closing status output = closing_item status output.seed (length output.items) output.item
+
+unfoldable pub closed : (status : List ℕ) → Output → Output
+closed status output = record output {
+  sequence = output.sequence + length (closing_item status output.seed (length output.items) output.item);
+  items = output.items ++ done_items (closing_item status output.seed (length output.items) output.item);
+  item = Item.Nothing;
+}
+
+abbrev pub beginning_thought : Output → List Told
+beginning_thought output = [
+  Added (length output.items) (new_thought (thought_name output.seed (output.names + 1))),
+  PartAdded (thought_name output.seed (output.names + 1)) (length output.items) (thought_part [])
+]
+
+abbrev pub begun_thought : Output → Output
+begun_thought output = record output {
+  names = output.names + 1;
+  sequence = output.sequence + 2;
+  item = Item.Thought (output.names + 1) [];
+}
+
+abbrev pub beginning_said : Output → List Told
+beginning_said output = [
+  Added (length output.items) (new_said (said_name output.seed (output.names + 1))),
+  PartAdded (said_name output.seed (output.names + 1)) (length output.items) (said_part [])
+]
+
+abbrev pub begun_said : Output → Output
+begun_said output = record output {
+  names = output.names + 1;
+  sequence = output.sequence + 2;
+  item = Item.Said (output.names + 1) [];
+}
+
+-- Text goes to the item that is open, if that is one of its kind.
+
+unfoldable pub opening_thought : Output → List Told
+opening_thought output = cond (is_thought output.item) []
+  (closing completed output ++ beginning_thought (closed completed output))
+
+unfoldable pub with_thought : Output → Output
+with_thought output = cond (is_thought output.item) output (begun_thought (closed completed output))
+
+unfoldable pub opening_said : Output → List Told
+opening_said output = cond (is_said output.item) []
+  (closing completed output ++ beginning_said (closed completed output))
+
+unfoldable pub with_said : Output → Output
+with_said output = cond (is_said output.item) output (begun_said (closed completed output))
+
+abbrev pub more_told : (seed : List ℕ) (index : ℕ) (text : List ℕ) → Item → List Told
+more_told seed index text (Item.Thought n _) = [ MoreThought (thought_name seed n) index text ]
+more_told seed index text (Item.Said n _) = [ MoreSaid (said_name seed n) index text ]
+more_told _ _ _ _ = []
+
+abbrev pub longer : (text : List ℕ) → Item → Item
+longer text (Item.Thought n before) = Item.Thought n (before ++ text)
+longer text (Item.Said n before) = Item.Said n (before ++ text)
+longer _ item = item
+
+unfoldable pub more_text : (text : List ℕ) → Output → List Told
+more_text text output = more_told output.seed (length output.items) text output.item
+
+unfoldable pub with_text : (text : List ℕ) → Output → Output
+with_text text output = record output { sequence = output.sequence + 1; item = longer text output.item }
+
+-- A call has the number of its item. The name for its answer has the number before that.
+unfoldable pub calling : (name : List ℕ) → Output → List Told
+calling name output = [ Added (length output.items)
+  (new_call (use_name output.seed (output.names + 2)) (answer_name output.seed (output.names + 1)) name) ]
+
+unfoldable pub called : (name : List ℕ) → Output → Output
+called name output = record output {
+  names = output.names + 2;
+  sequence = output.sequence + 1;
+  item = Item.Call (output.names + 2) name [];
+}
+
+abbrev pub args_told : (seed : List ℕ) (index : ℕ) (json : List ℕ) → Item → List Told
+args_told seed index json (Item.Call n _ _) = [ MoreArgs (use_name seed n) index json ]
+args_told _ _ _ _ = []
+
+abbrev pub longer_args : (json : List ℕ) → Item → Item
+longer_args json (Item.Call n name before) = Item.Call n name (before ++ json)
+longer_args _ item = item
+
+unfoldable pub with_args : (json : List ℕ) → Output → Output
+with_args json output = record output {
+  sequence = output.sequence + length (args_told output.seed (length output.items) json output.item);
+  item = longer_args json output.item;
+}
+
+abbrev pub call_told : (seed : List ℕ) (index : ℕ) (whole : Bool) → Item → List Told
+call_told seed index true (Item.Call n name json) = [
+  AllArgs (use_name seed n) index name json,
+  Done index (call_item (use_name seed n) (answer_name seed (n - 1)) name json)
+]
+call_told _ _ _ _ = []
+
+abbrev pub is_whole : (whole : Bool) → Item → Bool
+is_whole true (Item.Call _ _ _) = true
+is_whole _ _ = false
+
+-- A call that isn't whole makes the answer a broken one. A whole one ends the answer, if the request allows no more than one.
+unfoldable pub call_over : (whole : Bool) → Output → Output
+call_over whole output = record output {
+  sequence = output.sequence + length (call_told output.seed (length output.items) whole output.item);
+  items = output.items ++ done_items (call_told output.seed (length output.items) whole output.item);
+  item = Item.Nothing;
+  stopped = is_whole whole output.item && output.single;
+  broken = cond (is_whole whole output.item) output.broken true;
+}
+
+unfoldable pub delta_told : Output → Delta → List Told
+delta_told output (Delta.Thought text) = opening_thought output ++ more_text text (with_thought output)
+delta_told output (Delta.Said text) = opening_said output ++ more_text text (with_said output)
+delta_told output (Delta.Called _ name) = closing completed output ++ calling name (closed completed output)
+delta_told output (Delta.Args _ json) = args_told output.seed (length output.items) json output.item
+delta_told output (Delta.Ended _ whole) = call_told output.seed (length output.items) whole output.item
+
+unfoldable pub delta_after : Output → Delta → Output
+delta_after output (Delta.Thought text) = with_text text (with_thought output)
+delta_after output (Delta.Said text) = with_text text (with_said output)
+delta_after output (Delta.Called _ name) = called name (closed completed output)
+delta_after output (Delta.Args _ json) = with_args json output
+delta_after output (Delta.Ended _ whole) = call_over whole output
+
+-- Nothing more is told once the answer has its one call, or a broken one.
+unfoldable pub tells_of : Output → Delta → List Told
+tells_of output delta = cond (output.stopped || output.broken) [] (delta_told output delta)
+
+unfoldable pub after : Output → Delta → Output
+after output delta = cond (output.stopped || output.broken) output (delta_after output delta)
+
+-- ## The events about the whole answer
+
+-- The response stands in them as it is then.
+abbrev pub about : (name : List ℕ) (at : ℕ) (response : List ℕ) → Frame
+about name at response = counted name at [ field "response" response ]
+
+-- Before anything else: that the response is there, and that it is being written.
+abbrev pub begin_events : (at : ℕ) (response : List ℕ) → List Frame
+begin_events at response = [ about (ascii "response.created") at response, about (ascii "response.in_progress") (at + 1) response ]
+
+-- The last event has the response as it is in the end, and its name says how that is.
+abbrev pub end_event : (status : String) (at : ℕ) (response : List ℕ) → Frame
+end_event status at response = about (ascii "response." ++ ascii status) at response
