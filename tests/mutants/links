@@ -1,0 +1,304 @@
+    if seconds >= 8_589_934_592 || rest >= SECOND {
+=>
+    if seconds >= 8_589_934_592 {
+----
+= (time % SECOND).to_le_bytes();
+=>
+= (time / 1000).to_le_bytes();
+----
+    if linux::clock_gettime(1, &mut raw) != 0 {
+        return None;
+    }
+
+=>
+
+----
+    if now >= deadline {
+        return false;
+    }
+    let mut span = clock::span(deadline - now);
+=>
+    let mut span = clock::span(deadline.saturating_sub(now) + 1);
+----
+    let mut entry = [a, b, c, d, events, 0, 0, 0];
+    linux::ppoll(&mut entry, 1, Some(&mut span), 0);
+=>
+    let mut entry = [a, b, c, d, events, 0, 0, 0];
+    linux::ppoll(&mut entry, 1, None, 0);
+----
+        if answer != AGAIN && answer != INTERRUPTED {
+            return Came::Gone;
+        }
+
+=>
+
+----
+            rest = rest.split_at(answer as usize).1;
+=>
+            rest = &[];
+----
+        } else if !wait(socket, WRITABLE, deadline) {
+            return false;
+        }
+=>
+        } else if !wait(socket, WRITABLE, deadline) {
+            return true;
+        }
+----
+        let Came::Bytes(more) = take(socket, size - bytes.len(), deadline) else {
+=>
+        let Came::Bytes(more) = take(socket, 4096, deadline) else {
+----
+    all.push(turn);
+    all.push(kind);
+    all.extend_from_copies(body);
+=>
+    all.push(kind);
+    all.push(turn);
+    all.extend_from_copies(body);
+----
+        && words::at(head, 1) == wanted.turn && words::at(head, 2) == wanted.kind
+=>
+        && words::at(head, 2) == wanted.kind
+----
+    wanted.fewest <= count && count <= wanted.most
+
+=>
+    count <= wanted.most
+
+----
+    if body.len() < size {
+        return Heard::Broken;
+    }
+
+=>
+
+----
+    let mut head = match talk::take(socket, HEAD, first) {
+=>
+    let mut head = match talk::take(socket, HEAD, last) {
+----
+        Came::Late => return Heard::Nothing,
+=>
+        Came::Late => return Heard::Broken,
+----
+        all.extend_from_copies(body.as_slice());
+    }
+    Some(all)
+=>
+        all = body;
+    }
+    Some(all)
+----
+        if !tell_all(self.sockets.as_slice(), self.turn, kind, body, deadline) {
+            self.close();
+            return false;
+=>
+        if !tell_all(self.sockets.as_slice(), self.turn, kind, body, deadline) {
+            return false;
+----
+        self.turn = self.turn.wrapping_add(1);
+=>
+        self.turn = self.turn.saturating_add(1);
+----
+            all.extend_from_copies(own);
+            all.extend_from_copies(others.as_slice());
+=>
+            all.extend_from_copies(others.as_slice());
+            all.extend_from_copies(own);
+----
+            let others = self.hear(kind, count, deadline)?;
+=>
+            let others = self.hear(kind, count, deadline.saturating_add(1))?;
+----
+        if !words::starts_with(words::after(all.as_slice(), own.len() * self.rank as usize), own) {
+            self.close();
+            return None;
+        }
+
+=>
+
+----
+own.len() * self.rank as usize), own)
+=>
+own.len()), own)
+----
+        close_all(self.sockets.as_slice());
+        self.sockets = Vec::new();
+=>
+        self.sockets = Vec::new();
+----
+        if vote == 0 || vote > most {
+=>
+        if vote > most {
+----
+    } else if all_among(votes, 2) {
+=>
+    } else if all_among(votes, 3) {
+----
+        if verdict == Verdict::Broken {
+            self.close();
+        }
+
+=>
+
+----
+        Vote::Fatal => 3,
+=>
+        Vote::Fatal => 2,
+----
+        let Some(votes) = self.gather_as(kind, &[word(vote)], deadline) else {
+            return Verdict::Broken;
+=>
+        let Some(votes) = self.gather_as(kind, &[word(vote)], deadline) else {
+            return Verdict::No;
+----
+        self.count(READY, vote, deadline)
+=>
+        self.count(VOTE, vote, deadline)
+----
+        rest = words::after(rest, 16);
+=>
+        rest = words::after(rest, 17);
+----
+        if problems.len() == 0 {
+            return Agreed::Yes;
+        }
+        self.close();
+=>
+        if problems.len() == 0 {
+            return Agreed::Yes;
+        }
+----
+        if problems.len() == 0 {
+=>
+        if problems.len() <= 1 {
+----
+        if self.say(COMMAND, words.as_slice(), deadline) { Told::Yes } else { Told::Broken }
+=>
+        self.say(COMMAND, words.as_slice(), deadline);
+        Told::Yes
+----
+    if used == words.len() { Some(command) } else { None }
+=>
+    if used <= words.len() { Some(command) } else { None }
+----
+        self.count_one();
+        Polled::Got(command)
+=>
+        Polled::Got(command)
+----
+match frame::take(self.sockets()[0], &wanted, first, last) {
+=>
+match frame::take(self.sockets()[0], &wanted, first, last.saturating_add(1)) {
+----
+            Heard::Nothing => return Polled::Nothing,
+=>
+            Heard::Nothing => return Polled::Broken,
+----
+            self.tell(&Command::Stop, deadline);
+=>
+            self.tell(&Command::Rest, deadline);
+----
+    words::push_wide(&mut all, job);
+=>
+    words::push_wide(&mut all, job % 4_294_967_296);
+----
+    let [high, low] = port.to_be_bytes();
+=>
+    let [high, low] = port.to_le_bytes();
+----
+    words::starts_with(words.as_slice(), wanted)
+
+=>
+    words::starts_with(words.as_slice(), &[wanted[0], wanted[1]])
+
+----
+    if !hears(socket, wanted, limit) {
+        return false;
+    }
+    frame::send(socket, 0, HELLO, own, limit)
+=>
+    frame::send(socket, 0, HELLO, own, limit)
+----
+        Some(now) if now + 5 * SECOND < deadline => now + 5 * SECOND,
+=>
+        Some(now) => now + 5 * SECOND,
+----
+            if greet(socket, false, own, wanted, limit) {
+                return Some(socket);
+            }
+            close(socket);
+=>
+            if greet(socket, false, own, wanted, limit) {
+                return Some(socket);
+            }
+----
+            if greet(socket, true, own, wanted, limit) {
+                return Some(socket);
+            }
+            close(socket);
+=>
+            greet(socket, true, own, wanted, limit);
+            return Some(socket);
+----
+    if linux::bind(socket, Some(address), 16) != 0 || linux::listen(socket, 16) != 0 {
+=>
+    if linux::bind(socket, Some(address), 16) != 0 {
+----
+listen_at(&address_of(address, first + number))
+=>
+listen_at(&address_of(address, first))
+----
+        let wanted = hello(home.job, Greeting { transport, rank, ranks, layers });
+=>
+        let wanted = hello(home.job, Greeting { transport, rank: 1, ranks, layers });
+----
+    close_all(listeners.as_slice());
+    sockets
+
+=>
+    sockets
+
+----
+home.port + 101, home.greeting.ranks as u16 - 1)?
+=>
+home.port + 101, 3)?
+----
+    let wanted = hello(home.job, Greeting { transport, rank: 0, ranks, layers });
+=>
+    let wanted = hello(home.job, Greeting { transport, rank: 0, ranks: 0, layers });
+----
+home.port + 100 + rank as u16)
+=>
+home.port + rank as u16)
+----
+    if rank >= ranks || ranks < 2
+=>
+    if rank > ranks || ranks < 2
+----
+        Agreed::Differ(found) => Started::Differ(found),
+=>
+        Agreed::Differ(_) => Started::Ready(links),
+----
+    let [a, b, c, d] = peer.address;
+    push_decimal(text, a as u16);
+=>
+    let [b, a, c, d] = peer.address;
+    push_decimal(text, a as u16);
+----
+        if *letter < 48 || *letter > 57 || value > 65_535 {
+=>
+        if *letter < 48 || *letter > 57 || value > 6_553 {
+----
+    push_digit(text, 1000 <= number,
+=>
+    push_digit(text, 10_000 <= number,
+----
+        if (a == 0 && b == 0 && c == 0 && d == 0) || peer.port == 0 {
+=>
+        if a == 0 && b == 0 && c == 0 && d == 0 {
+----
+    if are_peers(found.as_slice()) && are_same(text_of(found.as_slice()).as_slice(), whole.as_slice()) {
+=>
+    if are_peers(found.as_slice()) {

@@ -1,0 +1,58 @@
+-- Only the same weights and the same bytes of a file have the same message.
+from RattleGenerated.Prelude use ThisTarget
+mod Keys where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.gallery.crate.proofs.Lists use same-is, same-self
+from Rattle.gallery.specs use Collision, message, same, version
+from Rattle.digest.specs use sha256
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Two lists that begin with equally long ones.
+apart : (one other rest rest' : List ℕ) → length one ≡ length other → one ++ rest ≡ other ++ rest'
+    → (one ≡ other) × (rest ≡ rest')
+apart [] [] rest rest' _ is = (refl, is)
+apart [] (_ ∷ _) rest rest' never _ = absurd (grind only (never))
+apart (_ ∷ _) [] rest rest' never _ = absurd (grind only (never))
+apart (a ∷ one) (b ∷ other) rest rest' long is =
+    let (fronts, backs) = apart one other rest rest' (grind only (long)) (grind only (is)) in
+    (grind only (is, fronts), backs)
+
+le-long : (n x : ℕ) → length (little_endian n x) ≡ n
+le-long zero x = refl
+le-long (suc n) x = grind (le-long n (x / 256))
+
+le-same : (n x y : ℕ) → x < 256 ^ n → y < 256 ^ n → little_endian n x ≡ little_endian n y → x ≡ y
+le-same zero x y small small' _ = omega only (small, small')
+le-same (suc n) x y small small' is =
+    let low : x % 256 ≡ y % 256 = grind (is) in
+    let high : little_endian n (x / 256) ≡ little_endian n (y / 256) = grind (is) in
+    omega only (low, le-same n (x / 256) (y / 256) (omega only (small)) (omega only (small')) high)
+
+-- The length of the weights' name says where the file begins.
+pub one-message : (weights file weights' file' : List ℕ) → length weights < 2 ^ 64 → length weights' < 2 ^ 64
+    → message weights file ≡ message weights' file' → (weights ≡ weights') × (file ≡ file')
+one-message weights file weights' file' small small' is =
+    let (_, rest) = apart version version _ _ refl is in
+    let (sizes, rest') = apart (little_endian 8 (length weights)) (little_endian 8 (length weights')) _ _
+        (le-long 8 (length weights) ∙ sym (le-long 8 (length weights'))) rest in
+    apart weights weights' file file' (le-same 8 (length weights) (length weights') small small' sizes) rest'
+
+-- So with one key there is one image, or else two messages with the same SHA-256 are known.
+pub same-image : (weights file weights' file' : List ℕ) → length weights < 2 ^ 64 → length weights' < 2 ^ 64
+    → sha256 (message weights file) ≡ sha256 (message weights' file') → ((weights ≡ weights') × (file ≡ file')) ⊎ Collision
+same-image weights file weights' file' small small' is =
+    decide (same (message weights file) (message weights' file')) refl
+  where
+    decide : (b : Bool) → same (message weights file) (message weights' file') ≡ b → ((weights ≡ weights') × (file ≡ file')) ⊎ Collision
+    decide true so = inl (one-message weights file weights' file' small small' (same-is _ _ so))
+    decide false so = inr record {
+      one = message weights file;
+      other = message weights' file';
+      differ = λ equal. absurd (grind only (so, equal, same-self (message weights file)));
+      hashes = is;
+    }

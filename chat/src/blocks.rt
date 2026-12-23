@@ -1,0 +1,164 @@
+//! The blocks of a message.
+
+ghost {
+    from Rattle.chat.specs.Blocks use
+        all_fit, answer_said, block_fits, block_said, blocks_said, extras_said, gap, kind_named, piece_said, pieces_fit,
+        pieces_said, text_said, texts_said
+};
+ghost { from Rattle.chat.specs.Parts use add_all };
+
+use crate::content::push_content;
+use crate::message::{Block, Piece};
+use crate::parts::{mark, say, IMAGE};
+use crate::tools::push_tools;
+use std::vec::Vec;
+use tokens::prompt::Part;
+
+/// A blank line, but not before the first one.
+#[total]
+fn push_gap(parts: &mut Vec<Part>, first: bool)
+    ensures { parts.new ≡ add_all parts.old (gap first) }
+{
+    if !first {
+        say(parts, b"\n\n");
+    }
+}
+
+#[total]
+fn push_text(parts: &mut Vec<Part>, text: &[u8], by_model: bool)
+    ensures { parts.new ≡ add_all parts.old (text_said by_model text.now) }
+{
+    if by_model {
+        push_content(parts, text);
+    } else {
+        say(parts, text);
+    }
+}
+
+/// `push_joined_text`
+#[total]
+pub(crate) fn push_texts(parts: &mut Vec<Part>, blocks: &[Block], by_model: bool)
+    ensures { parts.new ≡ add_all parts.old (texts_said by_model true blocks.now) }
+{
+    let mut first = true;
+    for block in blocks {
+        let Block::Text(text) = block else {
+            continue;
+        };
+        push_gap(parts, first);
+        push_text(parts, text, by_model);
+        first = false;
+    }
+}
+
+/// The tools and the format of an answer, which stand after the texts of a system message.
+#[total]
+pub(crate) fn push_extras(parts: &mut Vec<Part>, blocks: &[Block])
+    ensures { parts.new ≡ add_all parts.old (extras_said blocks.now) }
+{
+    for block in blocks {
+        match block {
+            Block::Tools { schemas, instruction } => push_tools(parts, schemas, instruction),
+            Block::Format(schema) => {
+                say(parts, b"\n\n## Response Format:\n\n");
+                say(parts, b"You MUST strictly adhere to the following schema to reply:\n");
+                say(parts, schema);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `push_user_blocks`. False if there is a block that only a system message may have.
+#[total]
+pub(crate) fn push_blocks(parts: &mut Vec<Part>, blocks: &[Block]) -> bool
+    ensures { parts.new ≡ add_all parts.old (blocks_said true blocks.now) }
+    ensures fit { result ≡ all_fit blocks.now }
+{
+    let mut first = true;
+    let mut fit = true;
+    for block in blocks {
+        push_gap(parts, first);
+        let fits = push_block(parts, block);
+        fit = fit & fits;
+        first = false;
+    }
+    fit
+}
+
+#[total]
+fn push_block(parts: &mut Vec<Part>, block: &Block) -> bool
+    ensures { parts.new ≡ add_all parts.old (block_said block.now) }
+    ensures fit { result ≡ block_fits block.now }
+{
+    match block {
+        Block::Text(text) => {
+            say(parts, text);
+            true
+        }
+        Block::Image(_) => {
+            mark(parts, IMAGE);
+            true
+        }
+        Block::Other(kind) => {
+            push_kind(parts, kind);
+            true
+        }
+        Block::Answer { pieces, .. } => push_answer(parts, pieces),
+        Block::Tools { .. } => false,
+        Block::Format(_) => false,
+    }
+}
+
+#[total]
+fn push_answer(parts: &mut Vec<Part>, pieces: &[Piece]) -> bool
+    ensures { parts.new ≡ add_all parts.old (answer_said pieces.now) }
+    ensures fit { result ≡ pieces_fit pieces.now }
+{
+    say(parts, b"<tool_result>");
+    let fit = push_pieces(parts, pieces);
+    say(parts, b"</tool_result>");
+    fit
+}
+
+#[total]
+fn push_kind(parts: &mut Vec<Part>, kind: &[u8])
+    ensures { parts.new ≡ add_all parts.old (kind_named kind.now) }
+{
+    say(parts, b"[Unsupported ");
+    say(parts, kind);
+    say(parts, b"]");
+}
+
+/// `push_user_blocks` for what is in a tool's answer.
+#[total]
+fn push_pieces(parts: &mut Vec<Part>, pieces: &[Piece]) -> bool
+    ensures { parts.new ≡ add_all parts.old (pieces_said true pieces.now) }
+    ensures fit { result ≡ pieces_fit pieces.now }
+{
+    let mut first = true;
+    let mut fit = true;
+    for piece in pieces {
+        let opens = matches!(piece, Piece::Open);
+        let closes = matches!(piece, Piece::Close);
+        push_gap(parts, first || closes);
+        push_piece(parts, piece);
+        first = opens;
+        fit = fit && !matches!(piece, Piece::Misplaced);
+    }
+    fit
+}
+
+#[total]
+fn push_piece(parts: &mut Vec<Part>, piece: &Piece)
+    ensures { parts.new ≡ add_all parts.old (piece_said piece.now) }
+{
+    match piece {
+        Piece::Text(text) => say(parts, text),
+        Piece::Image(_) => mark(parts, IMAGE),
+        Piece::Other(kind) => push_kind(parts, kind),
+        Piece::Open => say(parts, b"<tool_result>"),
+        Piece::Close => say(parts, b"</tool_result>"),
+        Piece::Misplaced => {}
+    }
+}

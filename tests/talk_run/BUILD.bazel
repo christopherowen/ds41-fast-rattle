@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Reads what requests ask for, for tests/ask_diff.rs. The engine doesn't have it.
+rattle_binary(
+    name = "talk_run",
+    deps = [
+        "//ask",
+        "//http",
+        "//json",
+        "//tests/frames",
+        "@rattle//library/std",
+    ],
+)

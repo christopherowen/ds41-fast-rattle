@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# One rank for tests/links_check.cpp, which starts four of them. The engine doesn't have it.
+rattle_binary(
+    name = "links_run",
+    deps = [
+        "//links",
+        "//wire",
+        "@rattle//library/std",
+    ],
+)

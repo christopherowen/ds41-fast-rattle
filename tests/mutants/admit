@@ -99,6 +99,12 @@ goes_before(all, roots.as_slice(), newest.as_slice(), at, other) { Some(other) }
 =>
         let pages = (entries + 63) / 64;
 ----
+        if self.refuses(end) {
+            return None;
+        }
+=>
+
+----
         self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
 =>
         self.promised() + end as u64 > self.capacity as u64

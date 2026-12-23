@@ -1,0 +1,163 @@
+-- The bytes that tokens stand for, and why the merges keep them.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Spells {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, encode, encode_all
+from Rattle.tokens.crate.proofs.Split {𝓁} use glued, glued-split
+from Rattle.tokens.crate.proofs.Steps {𝓁} use either_way, get_or-at
+from Rattle.tokens.crate.proofs.Utf8 {𝓁} use read-scalars
+from Rattle.tokens.crate.proofs.Vocabulary {𝓁} use AllJoin, HaveBytes
+from Rattle.tokens.specs.Merge use fits, joined, joined_from, merge_all, next_merge, occurs, with_it
+from Rattle.tokens.specs.Split use split
+from Rattle.tokens.specs.Utf8 use read
+from Rattle.tokens.specs.Vocabulary use Joins, Whole, known
+from Rattle.tokens.specs.Words use ArePlain, Vocabulary, all_tokens, text_tokens, token_of, word_tokens
+from Rattle.tokens.types use Text, merge-Merge as Merge, vocabulary-Name as Name
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, length
+from std.List use List, [], append_assoc, map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Tokens that are bytes of a text
+
+abbrev pub Spells : List Name → (tokens bytes : List ℕ) → Type 0
+Spells names [] bytes = bytes ≡ []
+Spells names (token ∷ rest) bytes =
+    (first left : List ℕ) × (known names token ≡ Text first) × Spells names rest left × (bytes ≡ first ++ left)
+
+spells-append : (names : List Name) (one other : List ℕ) {first later : List ℕ} → Spells names one first
+    → Spells names other later
+    → Spells names (one ++ other) (first ++ later)
+spells-append names [] other {first} {later} is there = subst (Spells names other)
+    (ap (λ list. list ++ later) (sym is)) there
+spells-append names (token ∷ rest) other {first} {later} (head, left, is, here, whole) there =
+    (head, left ++ later, is, spells-append names rest other here there,
+      ap (λ list. list ++ later) whole ∙ append_assoc head left later)
+
+-- Each byte has its token.
+abbrev Small : (bytes : List ℕ) → Type 0
+Small [] = Unit
+Small (byte ∷ rest) = (byte < 256) × Small rest
+
+spells-starts : (names : List Name) (starts : List ℕ) → length starts ≡ 256 → HaveBytes names starts
+    → (bytes : List ℕ) → Small bytes → Spells names (map (token_of starts) bytes) bytes
+spells-starts names starts all have [] small = refl
+spells-starts names starts all have (byte ∷ rest) (small, others) =
+    let (id, there) = has_some starts byte (omega only (small, all)) in
+    ([ byte ], rest, ap (known names) (get_or-at starts byte there) ∙ have byte id there,
+      spells-starts names starts all have rest others, refl)
+
+-- A merge joins the bytes too.
+spells-joined : (names : List Name) (merge : Merge) → Joins names merge → (one : ℕ) (rest bytes : List ℕ)
+    → Spells names (one ∷ rest) bytes → Spells names (joined_from merge one rest) bytes
+spells-joined names merge joins one [] bytes there = there
+spells-joined names merge joins one (next ∷ rest) bytes
+    (first, left, is, (second, right, is_next, here, left_is), bytes_are) =
+    either_way (λ tokens. Spells names tokens bytes) (fits merge one next)
+      (λ fit.
+        let (one_bytes, other_bytes, left_text, right_text, both) = joins in
+        let same_first : first ≡ one_bytes = grind (fit, is, left_text) in
+        let same_second : second ≡ other_bytes = grind (fit, is_next, right_text) in
+        (one_bytes ++ other_bytes, right, both, here,
+          grind only (bytes_are, left_is, same_first, same_second, append_assoc one_bytes other_bytes right)))
+      (λ _. (first, left, is, spells-joined names merge joins next rest left (second, right, is_next, here, left_is),
+          bytes_are))
+
+next-in : (merges : List Merge) (tokens : List ℕ) (merge : Merge) → next_merge merges tokens ≡ std.Option.some merge
+    → (at : ℕ) × (get_elem? merges at ≡ Some merge)
+next-in [] tokens merge = λ is. grind (is)
+next-in (first ∷ later) tokens merge =
+    either_way (λ found. found ≡ std.Option.some merge → (at : ℕ) × (get_elem? (first ∷ later) at ≡ Some merge))
+        (occurs first tokens)
+      (λ _ is. (0, grind (is)))
+      (λ _ is. let (at, there) = next-in later tokens merge is in (suc at, there))
+
+spells-joined-all : (names : List Name) (merge : Merge) → Joins names merge → (tokens bytes : List ℕ)
+    → Spells names tokens bytes → Spells names (joined merge tokens) bytes
+spells-joined-all names merge joins [] bytes there = there
+spells-joined-all names merge joins (one ∷ rest) bytes there = spells-joined names merge joins one rest bytes there
+
+after-next : (names : List Name) (merges : List Merge) → AllJoin names merges
+    → (tokens bytes : List ℕ) (go_on : List ℕ → List ℕ)
+    → ((tokens : List ℕ) → Spells names tokens bytes → Spells names (go_on tokens) bytes) → Spells names tokens bytes
+    → (next : std.Option.Option Merge) → next_merge merges tokens ≡ next
+    → Spells names (with_it next tokens (λ merge. go_on (joined merge tokens))) bytes
+after-next names merges joins tokens bytes go_on again there std.Option.none is = there
+after-next names merges joins tokens bytes go_on again there (std.Option.some merge) is =
+    let (at, in_list) = next-in merges tokens merge is in
+    again (joined merge tokens) (spells-joined-all names merge (joins at merge in_list) tokens bytes there)
+
+spells-all : (names : List Name) (merges : List Merge) → AllJoin names merges → (most : ℕ) (tokens bytes : List ℕ)
+    → Spells names tokens bytes → Spells names (merge_all most merges tokens) bytes
+spells-all names merges joins zero tokens bytes there = there
+spells-all names merges joins (suc most) tokens bytes there =
+    after-next names merges joins tokens bytes (merge_all most merges)
+      (λ tokens there. spells-all names merges joins most tokens bytes there) there (next_merge merges tokens) refl
+
+-- ## Texts
+
+small-append : (one other : List ℕ) → Small one → Small other → Small (one ++ other)
+small-append [] other first later = later
+small-append (byte ∷ rest) other (small, first) later = (small, small-append rest other first later)
+
+encode-small : (c : ℕ) → IsScalar c → Small (encode c)
+encode-small c scalar = grind (scalar)
+
+all-small : (codes : List ℕ) → AreScalars codes → Small (encode_all codes)
+all-small [] scalars = tt
+all-small (c ∷ rest) (scalar, scalars) =
+    small-append (encode c) (encode_all rest) (encode-small c scalar) (all-small rest scalars)
+
+scalars-first : (one other : List ℕ) → AreScalars (one ++ other) → AreScalars one × AreScalars other
+scalars-first [] other all = (tt, all)
+scalars-first (c ∷ rest) other (scalar, all) = let (first, later) = scalars-first rest other all in
+    ((scalar, first), later)
+
+pub encode_all-append : (one other : List ℕ) → encode_all (one ++ other) ≡ encode_all one ++ encode_all other
+encode_all-append [] other = refl
+encode_all-append (c ∷ rest) other =
+    ap (λ list. encode c ++ list) (encode_all-append rest other)
+        ∙ sym (append_assoc (encode c) (encode_all rest) (encode_all other))
+
+abbrev pub IsWhole : Vocabulary → Type 0
+IsWhole vocabulary = Whole vocabulary.names vocabulary.specials vocabulary.starts vocabulary.merges
+
+spells-word : (vocabulary : Vocabulary) → IsWhole vocabulary → (word : List ℕ) → AreScalars word
+    → Spells vocabulary.names (word_tokens vocabulary word) (encode_all word)
+spells-word vocabulary (all, have, joins, _) word scalars =
+    let first = map (token_of vocabulary.starts) (encode_all word) in
+    spells-all vocabulary.names vocabulary.merges joins (length first) first (encode_all word)
+      (spells-starts vocabulary.names vocabulary.starts all have (encode_all word) (all-small word scalars))
+
+spells-words : (vocabulary : Vocabulary) → IsWhole vocabulary → (words : List (List ℕ)) → AreScalars (glued words)
+    → Spells vocabulary.names (all_tokens vocabulary words) (encode_all (glued words))
+spells-words vocabulary whole [] scalars = refl
+spells-words vocabulary whole (word ∷ later) scalars =
+    let (first, others) = scalars-first word (glued later) scalars in
+    subst (Spells vocabulary.names (all_tokens vocabulary (word ∷ later))) (sym (encode_all-append word (glued later)))
+      (spells-append vocabulary.names (word_tokens vocabulary word) (all_tokens vocabulary later)
+        (spells-word vocabulary whole word first) (spells-words vocabulary whole later others))
+
+-- The tokens of a text are its bytes, whatever they are, with U+FFFD for what isn't UTF-8.
+pub spells-text : (vocabulary : Vocabulary) → IsWhole vocabulary → (text : List ℕ)
+    → Spells vocabulary.names (text_tokens vocabulary text) (encode_all (read text))
+spells-text vocabulary whole text =
+    let same = glued-split (read text) in
+    subst (λ codes. Spells vocabulary.names (text_tokens vocabulary text) (encode_all codes)) same
+      (spells-words vocabulary whole (split (read text)) (subst AreScalars (sym same) (read-scalars text)))
+
+plain-spelled : (names : List Name) (tokens bytes : List ℕ) → Spells names tokens bytes
+    → (at id : ℕ) → get_elem? tokens at ≡ Some id → (bytes : List ℕ) × (known names id ≡ Text bytes)
+plain-spelled names [] bytes there at id found = grind (found)
+plain-spelled names (token ∷ rest) bytes (first, left, is, here, _) zero id found =
+    (first, ap (known names) (grind (found)) ∙ is)
+plain-spelled names (token ∷ rest) bytes (first, left, is, here, _) (suc at) id found =
+    plain-spelled names rest left here at id found
+
+pub text-plain : (vocabulary : Vocabulary) → IsWhole vocabulary → (text : List ℕ)
+    → ArePlain vocabulary (text_tokens vocabulary text)
+text-plain vocabulary whole text =
+    plain-spelled vocabulary.names (text_tokens vocabulary text) (encode_all (read text))
+        (spells-text vocabulary whole text)

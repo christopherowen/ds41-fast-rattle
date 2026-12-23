@@ -1,0 +1,118 @@
+-- What waited is done before the next command, and the message that takes it along is one that the workers accept.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Deferral {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+use Rattle.wire.crate.needs {𝓁} as goal
+from Rattle.wire.specs use has
+from Rattle.wire.specs.Command use command_fits
+from Rattle.wire.specs.Defer use
+    all_done, alone, are_fine, attach, bare, done, sent, waits_well, wanted
+from Rattle.wire.specs.Draft use draft_fits, has_allowed, table_words, trailer_as
+from Rattle.wire.specs.Forward use forward_fits, is_plain
+from Rattle.wire.specs.Trailer use trailer_fits
+from Rattle.wire.types use
+    command-Command as Command, draft-Draft as Draft, forward-Forward as Forward, trailer-Trailer as Trailer
+from std.Bool use false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## A bit that is set changes no other
+
+-- `unit` is 2 to some power. The flags have another bit, `other`, that is not set.
+pub draft_bits : (flags : ℕ) → has 536870912 flags ≡ false
+    → (has 536870912 (flags + 536870912) ≡ true) × (bare 536870912 (flags + 536870912) ≡ flags)
+      × ((flags + 536870912) % 65536 ≡ flags % 65536) × (has 65536 (flags + 536870912) ≡ has 65536 flags)
+      × (has 262144 (flags + 536870912) ≡ has 262144 flags)
+      × (table_words (flags + 536870912) ≡ table_words flags)
+      × (has_allowed (flags + 536870912) ≡ has_allowed flags)
+draft_bits flags is_clear = (grind, grind, omega, grind, grind, grind, grind)
+
+pub forward_bits : (flags : ℕ) → has 2048 flags ≡ false
+    → (has 2048 (flags + 2048) ≡ true) × (bare 2048 (flags + 2048) ≡ flags)
+      × (is_plain (flags + 2048) ≡ is_plain flags) × (has 1 (flags + 2048) ≡ has 1 flags)
+      × (has 4 (flags + 2048) ≡ has 4 flags) × (has 8 (flags + 2048) ≡ has 8 flags)
+      × (has 16 (flags + 2048) ≡ has 16 flags) × (has 128 (flags + 2048) ≡ has 128 flags)
+      × (has 512 (flags + 2048) ≡ has 512 flags) × (has 1024 (flags + 2048) ≡ has 1024 flags)
+      × (has 1048576 (flags + 2048) ≡ has 1048576 flags) × (has 4194304 (flags + 2048) ≡ has 4194304 flags)
+      × (has 8388608 (flags + 2048) ≡ has 8388608 flags) × (has 16777216 (flags + 2048) ≡ has 16777216 flags)
+forward_bits flags is_clear =
+    (grind, grind, grind, grind, grind, grind, grind, grind, grind, grind, grind, grind, grind, grind)
+
+-- ## The message that takes it along
+
+pub draft_takes : (trailer : Trailer) (draft : Draft)
+    → trailer_fits trailer ≡ true → draft_fits draft ≡ true → has 536870912 draft.flags ≡ false
+    → draft_fits (record draft { flags = draft.flags + 536870912; trailer = some trailer }) ≡ true
+draft_takes trailer draft trailer_fine fits is_clear =
+    let (is_set, _, drafts, samples, scales, tables, allowed) = draft_bits draft.flags is_clear in
+    grind only (trailer_fine, fits, is_set, drafts, samples, scales, tables, allowed)
+
+pub forward_takes : (trailer : Trailer) (forward : Forward)
+    → trailer_fits trailer ≡ true → forward_fits forward ≡ true → has 2048 forward.flags ≡ false
+    → forward_fits (record forward { flags = forward.flags + 2048; trailer = some trailer }) ≡ true
+forward_takes trailer forward trailer_fine fits is_clear =
+    let (is_set, _, plain, b1, b4, b8, b16, b128, b512, b1024, image, slice, pair, forced) =
+      forward_bits forward.flags is_clear in
+    grind only (trailer_fine, fits, is_set, plain, b1, b4, b8, b16, b128, b512, b1024, image, slice, pair, forced)
+
+pub none_there : (trailer : Option Trailer) → trailer_as false trailer ≡ true → trailer ≡ none
+none_there none _ = refl
+none_there (some _) is_there = grind only is_there
+
+pub attach_fits : (waiting : Option Trailer) (command : Command)
+    → waits_well waiting ≡ true → command_fits command ≡ true
+    → (waits_well (attach waiting command).first ≡ true) × (command_fits (attach waiting command).command ≡ true)
+attach_fits none command _ fits = (refl, fits)
+attach_fits (some trailer) (Command.Draft draft) trailer_fine fits =
+    grind (draft_takes trailer draft trailer_fine fits)
+attach_fits (some trailer) (Command.Forward forward) trailer_fine fits =
+    grind (forward_takes trailer forward trailer_fine fits)
+attach_fits (some trailer) command trailer_fine fits = (trailer_fine, fits)
+
+pub attach_order : (waiting : Option Trailer) (command : Command) → command_fits command ≡ true
+    → alone (attach waiting command).first ++ done (attach waiting command).command ≡ alone waiting ++ done command
+attach_order none command _ = refl
+attach_order (some trailer) (Command.Draft draft) fits =
+    grind (none_there draft.trailer, draft_bits draft.flags)
+attach_order (some trailer) (Command.Forward forward) fits =
+    grind (none_there forward.trailer, forward_bits forward.flags)
+attach_order (some trailer) command _ = refl
+
+-- ## Many steps
+
+pub all_done-append : (first more : List Command) → all_done (first ++ more) ≡ all_done first ++ all_done more
+all_done-append [] _ = refl
+all_done-append (command ∷ rest) more =
+    ap (λ list. done command ++ list) (all_done-append rest more)
+      ∙ sym (append_assoc (done command) (all_done rest) (all_done more))
+
+pub all_done-alone : (waiting : Option Trailer) → all_done (alone waiting) ≡ alone waiting
+all_done-alone none = refl
+all_done-alone (some _) = refl
+
+-- The workers do all that rank 0 wants done, in its order, whatever has waited for what.
+pub nothing_changes : (waiting : Option Trailer) (steps : List (Trailer ⊎ Command)) → are_fine steps ≡ true
+    → all_done (sent waiting steps) ≡ alone waiting ++ wanted steps
+nothing_changes waiting [] _ = all_done-alone waiting ∙ sym (append-nil (alone waiting))
+nothing_changes waiting (inl trailer ∷ rest) fine =
+    all_done-append (alone waiting) (sent (some trailer) rest)
+      ∙ ap (λ list. list ++ all_done (sent (some trailer) rest)) (all_done-alone waiting)
+      ∙ ap (λ list. alone waiting ++ list) (nothing_changes (some trailer) rest (grind only fine))
+nothing_changes waiting (inr command ∷ rest) fine =
+    let sending = attach waiting command in
+    let later = nothing_changes none rest (grind only fine) in
+    let order = attach_order waiting command (grind only fine) in
+    all_done-append (alone sending.first) (sending.command ∷ sent none rest)
+      ∙ grind only (all_done-alone sending.first, later, order, append_assoc)
+
+-- ## The code
+
+pub defer-impl-Deferral-send-returns-clause-fits : goal.defer-impl-Deferral-send-returns-clause-fits-goal
+defer-impl-Deferral-send-returns-clause-fits it =
+    let (waits, fits) = it.requires in
+    let value : it.match-command.value ≡ attach it.args.self.old.waiting it.args.command = grind in
+    let (first, command) = attach_fits it.args.self.old.waiting it.args.command waits fits in
+    (ap (λ sending. waits_well sending.first) value ∙ first, ap (λ sending. command_fits sending.command) value ∙ command)

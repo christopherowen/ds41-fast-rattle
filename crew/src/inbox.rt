@@ -1,0 +1,63 @@
+//! What a mover writes comes in pieces.
+
+ghost { from Rattle.crew.types use inbox-Fed as Fed };
+ghost { from Rattle.orders.specs use Sized, answer_fits, answer_message };
+ghost { from Rattle.wire.specs use bytes };
+ghost { from native.List use length };
+
+use orders::{take, Answer, Taken};
+use std::vec::Vec;
+
+/// What has come of the answer to the last order.
+#[derive(Drop)]
+pub struct Inbox {
+    bytes: Vec<u8>,
+}
+
+#[derive(Drop)]
+pub enum Fed {
+    /// The whole answer, and nothing after it.
+    Answer(Answer),
+    /// Only the front of one.
+    More,
+    /// No answer begins so, or something comes after it. A mover says nothing before it has the next order.
+    Wrong,
+}
+
+impl Inbox {
+    #[total]
+    pub fn new() -> Inbox
+        ensures { result.bytes ≡ [] }
+    {
+        Inbox { bytes: Vec::new() }
+    }
+
+    /// Takes the next piece. In whatever pieces an answer comes, the last one gives it.
+    #[total]
+    pub fn feed(&mut self, piece: &[u8]) -> Fed
+        ensures an_answer {
+            (answer : _) → result ≡ Fed.Answer answer
+            → (answer_fits answer ≡ true) × (self.old.bytes ++ piece.now ≡ bytes (answer_message answer))
+                × (self.new.bytes ≡ [])
+        }
+        ensures each_answer {
+            (answer : _) → answer_fits answer ≡ true → Sized answer
+            → self.old.bytes ++ piece.now ≡ bytes (answer_message answer) → result ≡ Fed.Answer answer
+        }
+        ensures more {
+            (answer : _) (later : List ℕ) → answer_fits answer ≡ true → Sized answer
+            → (self.old.bytes ++ piece.now) ++ later ≡ bytes (answer_message answer) → 0 < length later
+            → (result ≡ Fed.More) × (self.new.bytes ≡ self.old.bytes ++ piece.now)
+        }
+    {
+        self.bytes.extend_from_copies(piece);
+        match take(self.bytes.as_slice()) {
+            Taken::Whole(answer, count) if count == self.bytes.len() => {
+                self.bytes = Vec::new();
+                Fed::Answer(answer)
+            }
+            Taken::More(_) => Fed::More,
+            _ => Fed::Wrong,
+        }
+    }
+}

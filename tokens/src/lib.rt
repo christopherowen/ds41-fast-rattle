@@ -1,0 +1,19 @@
+//! Text to tokens and back.
+//!
+//! Ports of `front/src/tokenizer1214.rs`.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+mod alphabet;
+pub mod built_in;
+pub mod decode;
+mod kinds;
+mod merge;
+pub mod prompt;
+mod split;
+mod tree;
+pub mod trip;
+pub mod utf8;
+pub mod vocabulary;
+mod words;

@@ -1,0 +1,135 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.http.crate.given as given
+use Rattle.http.specs as specs
+from Rattle.core.specs.Numbers.Decimal use value_after
+from RattleGenerated.Prelude use Ok, ◌↔◌
+from native.List use drop, length, take
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+-- A run of bytes of a kind goes on.
+abbrev pub RunsTo : (is : ℕ → std.Bool.Bool) (text : List ℕ) (at end : ℕ) → Type 0
+RunsTo is text at end =
+    (at ≤ end) × (end ≤ length text) × (specs.behind is (drop end text) ≡ specs.behind is (drop at text))
+    × (drop at (take end text) ++ specs.front is (drop end text) ≡ specs.front is (drop at text))
+
+abbrev pub bytes-token_end {𝓁} : given.bytes-token_end-given {𝓁, _}
+bytes-token_end = record {
+  loop-end = λ now. RunsTo specs.is_token now.text.now now.at now.end;
+  loop-end-measure = λ now. length now.text - now.end;
+}
+
+abbrev pub bytes-visible_end {𝓁} : given.bytes-visible_end-given {𝓁, _}
+bytes-visible_end = record {
+  loop-end = λ now. RunsTo specs.is_visible now.text.now now.at now.end;
+  loop-end-measure = λ now. length now.text - now.end;
+}
+
+abbrev pub bytes-value_end {𝓁} : given.bytes-value_end-given {𝓁, _}
+bytes-value_end = record {
+  loop-end = λ now. RunsTo specs.is_value now.text.now now.at now.end;
+  loop-end-measure = λ now. length now.text - now.end;
+}
+
+abbrev pub bytes-stands_at {𝓁} : given.bytes-stands_at-given {𝓁, _}
+bytes-stands_at = record {
+  loop-same = λ now. (now.same ≤ length now.word.now)
+      × (specs.starts (drop now.same now.word.now) (drop (now.at + now.same) now.text.now)
+        ≡ specs.starts now.word.now (drop now.at now.text.now));
+  loop-same-measure = λ now. length now.word - now.same;
+}
+
+abbrev pub bytes-trimmed {𝓁} : given.bytes-trimmed-given {𝓁, _}
+bytes-trimmed = record {
+  loop-begin = λ now. (now.begin ≤ length now.text.now)
+      × (specs.behind specs.is_blank (drop now.begin now.text.now) ≡ specs.behind specs.is_blank now.text.now);
+  loop-begin-measure = λ now. length now.text - now.begin;
+  loop-end = λ now. (now.begin ≤ now.end) × (now.end ≤ length now.text.now)
+      × (specs.trim_end (drop now.begin (take now.end now.text.now)) ≡ specs.trim now.text.now);
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub bytes-is_named {𝓁} : given.bytes-is_named-given {𝓁, _}
+bytes-is_named = record {
+  loop-same = λ now. (now.same ≤ length now.word.now)
+      × (specs.is_word (drop now.same now.word.now) (drop now.same now.name.now)
+        ≡ specs.is_word now.word.now now.name.now);
+  loop-same-measure = λ now. length now.word - now.same;
+}
+
+abbrev pub joined : {A : Type 0} → List A → std.Option.Option (List A) → std.Option.Option (List A)
+joined _ none = none
+joined before (some after) = some (before ++ after)
+
+abbrev pub head-read_fields {𝓁} : given.head-read_fields-given {𝓁, _}
+head-read_fields = record {
+  loop-most = λ now. (now.now ≤ length now.text.now)
+      × (joined now.fields (specs.fields_of now.most (drop now.now now.text.now))
+        ≡ specs.fields_of (length now.text.now) (drop now.at now.text.now));
+  loop-most-measure = λ now. now.most;
+}
+
+abbrev pub framing-values_of {𝓁} : given.framing-values_of-given {𝓁, _}
+framing-values_of = record {
+  loop-field = λ now. now.found ++ specs.named now.word.now now.field-iterator
+    ≡ specs.named now.word.now now.fields.now;
+}
+
+abbrev pub framing-read_length {𝓁} : given.framing-read_length-given {𝓁, _}
+framing-read_length = record {
+  loop-c = λ now. specs.all_digits now.c-iterator ≡ specs.all_digits now.text.now;
+  loop-digit = λ now. (now.value ≤ specs.endless)
+    × (value_after now.value now.digit-iterator ≡ value_after 0 now.text.now);
+}
+
+abbrev pub framing-framing_from {𝓁} : given.framing-framing_from-given {𝓁, _}
+framing-framing_from = record {
+  loop-at = λ now. (1 ≤ now.at) × (now.at ≤ length now.lengths)
+      × (specs.same_length now.first (drop now.at now.lengths) ≡ specs.same_length now.first (drop 1 now.lengths));
+  loop-at-measure = λ now. length now.lengths - now.at;
+}
+
+abbrev pub reader-any_is {𝓁} : given.reader-any_is-given {𝓁, _}
+reader-any_is = record {
+  loop-value = λ now. specs.has_word now.word.now now.value-iterator ≡ specs.has_word now.word.now now.values.now;
+}
+
+abbrev pub reader-impl-Reader-feed {𝓁} : given.reader-impl-Reader-feed-given {𝓁, _}
+reader-impl-Reader-feed = record {
+  loop-at = λ now. (now.at ≤ length now.bytes.now) × (now.self.new ≡ now.args.self.new) × specs.Sound now.self.old
+      × (specs.run now.args.self.old (take now.at now.bytes.now) ≡ now.self.old)
+      × (now.at + specs.taken now.self.old (drop now.at now.bytes.now) ≡ specs.taken now.args.self.old now.bytes.now);
+  loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub host-mark_end {𝓁} : given.host-mark_end-given {𝓁, _}
+host-mark_end = record {
+  loop-end = λ now. RunsTo (specs.isnt now.mark) now.text.now now.at now.end;
+  loop-end-measure = λ now. length now.text - now.end;
+}
+
+abbrev pub bytes-is_same {𝓁} : given.bytes-is_same-given {𝓁, _}
+bytes-is_same = record {
+  loop-same = λ now. (now.same ≤ length now.one.now)
+      × (specs.is_same (drop now.same now.one.now) (drop now.same now.other.now)
+        ≡ specs.is_same now.one.now now.other.now);
+  loop-same-measure = λ now. length now.one - now.same;
+}
+
+abbrev pub host-are_octets {𝓁} : given.host-are_octets-given {𝓁, _}
+host-are_octets = record {
+  loop-dots = λ now. (now.at ≤ length now.text.now)
+    × (specs.octets now.dots (drop now.at now.text.now) ≡ specs.octets 2 now.text.now);
+  loop-dots-measure = λ now. now.dots;
+}
+
+abbrev pub events-is_line {𝓁} : given.events-is_line-given {𝓁, _}
+events-is_line = record {
+  loop-at = λ now. (now.at ≤ length now.text.now)
+    × (specs.All specs.in_line now.text.now ↔ specs.All specs.in_line (drop now.at now.text.now));
+  loop-at-measure = λ now. length now.text - now.at;
+}

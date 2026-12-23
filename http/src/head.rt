@@ -1,0 +1,79 @@
+//! The head of a request: its first line and its fields.
+
+ghost { from Rattle.http.specs use IsHead, field_of, fields_of, head_of };
+ghost { from std.Option use none, some };
+
+use crate::bytes::{stands_at, token_end, trimmed, value_end, visible_end};
+use crate::{Field, Head};
+use std::vec::Vec;
+
+/// Reads `Name: value` and the end of its line, and gives the place behind it.
+#[total]
+fn read_field(text: &[u8], at: usize) -> Option<(Field, usize)>
+    requires { at ≤ length text.now }
+    ensures {
+        elim result [
+          | Some found ↦ (field_of (drop at text.now) ≡ some (found.0, drop found.1 text.now)) × (at < found.1)
+            × (found.1 ≤ length text.now)
+          | None ↦ field_of (drop at text.now) ≡ none
+        ]
+    }
+{
+    let colon = token_end(text, at);
+    if colon == at || !stands_at(text, colon, b":") {
+        return None;
+    }
+    let end = value_end(text, colon + 1);
+    if !stands_at(text, end, b"\r\n") {
+        return None;
+    }
+    let mut name = Vec::new();
+    name.extend_from_copies(&text[at..colon]);
+    Some((Field { name, value: trimmed(&text[colon + 1..end]) }, end + 2))
+}
+
+/// Reads all fields and the empty line behind them, which has to be the end.
+#[total]
+fn read_fields(text: &[u8], at: usize) -> Option<Vec<Field>>
+    requires { at ≤ length text.now }
+    ensures { elim result [ Some fields ↦ some fields | None ↦ none ] ≡ fields_of (length text.now) (drop at text.now) }
+{
+    let mut fields: Vec<Field> = Vec::new();
+    let mut now = at;
+    let mut most = text.len();
+    while most > 0 {
+        most -= 1;
+        if stands_at(text, now, b"\r\n") {
+            return if now + 2 == text.len() { Some(fields) } else { None };
+        }
+        let (field, after) = read_field(text, now)?;
+        fields.push(field);
+        now = after;
+    }
+    None
+}
+
+/// Reads a head with its empty line, or refuses it. A head can be read in one way only.
+#[total]
+pub fn read_head(text: &[u8]) -> Option<Head>
+    ensures { elim result [ Some head ↦ some head | None ↦ none ] ≡ head_of text.now }
+{
+    let blank = token_end(text, 0);
+    if blank == 0 || !stands_at(text, blank, b" ") {
+        return None;
+    }
+    let end = visible_end(text, blank + 1);
+    if end == blank + 1 {
+        return None;
+    }
+    let newer = stands_at(text, end, b" HTTP/1.1\r\n");
+    if !newer && !stands_at(text, end, b" HTTP/1.0\r\n") {
+        return None;
+    }
+    let fields = read_fields(text, end + 11)?;
+    let mut method = Vec::new();
+    method.extend_from_copies(&text[0..blank]);
+    let mut target = Vec::new();
+    target.extend_from_copies(&text[blank + 1..end]);
+    Some(Head { method, target, newer, fields })
+}

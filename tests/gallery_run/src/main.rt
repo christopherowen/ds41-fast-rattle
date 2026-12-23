@@ -1,0 +1,213 @@
+//! Keeps features of images and compares prompts with images, for a comparison with the original.
+//!
+//! The input and the output are words of four bytes, the lowest first. A number of eight bytes has two words, the lower
+//! one first. `memory` is a word that says whether it is known, and eight bytes. An image is one word, and its file has
+//! those four bytes. The weights are "w1", and all plans but their tokens are 39 by 39 patches.
+//!
+//! - 0, `most`, `reserve`, eight bytes each. A new gallery. There is no answer.
+//! - 1, a count and that many bytes, and the same again. Both are filled up to a whole word. The answer is the key of
+//!   the file, which comes last, with the weights of the name before it, in eight words.
+//! - 2, an image. The answer is 0, or 1 and the tokens, or 2, the tokens and the lower word of the features' number.
+//! - 3, an image, its tokens, whether there are features, `memory`. The answer is 0, or 1 and the lower word of the
+//!   number, then a count and the lower words of the numbers to forget, and the bytes that are held.
+//! - 4, `memory`. The answer is as from the count on.
+//! - 5, tokens, `memory`. The answer is whether there is room.
+//! - 6, the marks of the donor and of the prompt, `common`, `chunk`, `kinds_matter`. The answer is the rows and the
+//!   reason, from 0. Marks are a count, and for each its start, count, rows, columns and image.
+//! - 7, marks, `chunk`, `low`, `high`, `reused`. The answer is whether the chunk runs as one with images.
+//! - 8, the four numbers of an `Engine`, marks, `prompt`, `hit`, `same_class`. The answer is 0, or the rows of the
+//!   first chunk.
+
+#![targets("x86_64-linux")]
+
+ghost { from Rattle.gallery.specs.Sane use Sane };
+
+use gallery::cache::{Found, Gallery};
+use gallery::key::Key;
+use gallery::prefix_image::{go_on, limit, runs_with_images, Mark, Reason};
+use images::grid::Grid;
+use resume::Engine;
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut gallery = Gallery::new(0, 0);
+    let mut at = 0;
+    while at < input.len() / 4 {
+        let kind = next(&input, &mut at);
+        if kind == 0 {
+            gallery = Gallery::new(long(&input, &mut at), long(&input, &mut at));
+        } else if kind == 1 {
+            let weights = bytes(&input, &mut at);
+            let file = bytes(&input, &mut at);
+            let hash = Key::of(weights.as_slice(), file.as_slice()).hash();
+            output.extend_from_copies(&hash);
+        } else if kind <= 5 {
+            ask(&mut gallery, kind, &input, &mut at, &mut output);
+        } else {
+            compare(kind, &input, &mut at, &mut output);
+        }
+    }
+    write_output(output.as_slice())
+}
+
+fn ask(gallery: &mut Gallery, kind: u32, input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>)
+    requires { Sane gallery.old }
+    ensures { Sane gallery.new }
+{
+    let mut forget = Vec::new();
+    if kind == 2 {
+        match gallery.look_up(&image(next(input, at))) {
+            Found::Unknown => put(output, 0),
+            Found::Known(grid) => {
+                put(output, 1);
+                put(output, grid.tokens);
+            }
+            Found::Kept(grid, number) => {
+                put(output, 2);
+                put(output, grid.tokens);
+                put(output, (number % 4294967296) as u32);
+            }
+        }
+        return;
+    }
+    if kind == 5 {
+        let tokens = next(input, at);
+        put(output, gallery.has_room(tokens, memory(input, at)) as u32);
+        return;
+    }
+    if kind == 3 {
+        let key = image(next(input, at));
+        let grid = Grid { rows: 39, columns: 39, height: 546, width: 546, tokens: next(input, at) };
+        let with_features = next(input, at) != 0;
+        match gallery.admit(&key, grid, with_features, memory(input, at), &mut forget) {
+            Some(number) => {
+                put(output, 1);
+                put(output, (number % 4294967296) as u32);
+            }
+            None => put(output, 0),
+        }
+    } else {
+        gallery.trim(memory(input, at), &mut forget);
+    }
+    put(output, (forget.len() % 4294967296) as u32);
+    for number in forget.as_slice() {
+        put(output, (*number % 4294967296) as u32);
+    }
+    output.extend_from_copies(&gallery.held().to_le_bytes());
+}
+
+fn compare(kind: u32, input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    if kind == 6 {
+        let donor = marks(input, at);
+        let prompt = marks(input, at);
+        let (common, chunk) = (next(input, at), next(input, at));
+        let found = limit(donor.as_slice(), prompt.as_slice(), common, chunk, next(input, at) != 0);
+        put(output, found.rows);
+        put(output, match found.reason {
+            Reason::Nothing => 0,
+            Reason::Image => 1,
+            Reason::Kind => 2,
+        });
+    } else if kind == 7 {
+        let marks = marks(input, at);
+        let (chunk, low, high) = (next(input, at), next(input, at), next(input, at));
+        let reused = next(input, at) != 0;
+        if chunk > 0 && low <= high {
+            put(output, runs_with_images(marks.as_slice(), chunk, low, high, reused) as u32);
+        }
+    } else {
+        let engine = Engine {
+            chunk: next(input, at),
+            parallel_rows: next(input, at),
+            paired_rows: next(input, at),
+            wide_rows: next(input, at),
+        };
+        let marks = marks(input, at);
+        let (prompt, hit, same_class) = (next(input, at), next(input, at), next(input, at));
+        if engine.chunk < 2147483648 && prompt < 2147483648 && 0 < hit && hit < prompt {
+            put(output, go_on(&engine, marks.as_slice(), prompt, hit, same_class).unwrap_or(0));
+        }
+    }
+}
+
+fn image(number: u32) -> Key {
+    Key::of(b"w1", &number.to_le_bytes())
+}
+
+fn marks(input: &Vec<u8>, at: &mut usize) -> Vec<Mark> {
+    let (mut marks, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        let (start, count) = (next(input, at), next(input, at));
+        let (rows, columns) = (next(input, at), next(input, at));
+        marks.push(Mark { start, count, rows, columns, key: image(next(input, at)) });
+        left -= 1;
+    }
+    marks
+}
+
+fn memory(input: &Vec<u8>, at: &mut usize) -> Option<u64> {
+    let known = next(input, at) != 0;
+    let count = long(input, at);
+    if known { Some(count) } else { None }
+}
+
+fn bytes(input: &Vec<u8>, at: &mut usize) -> Vec<u8> {
+    let count = next(input, at) as usize;
+    let mut bytes = Vec::new();
+    if *at <= input.len() / 4 && count <= input.len() - 4 * *at {
+        bytes.extend_from_copies(input.as_slice().split_at(4 * *at).1.split_at(count).0);
+        *at += count.div_ceil(4);
+    }
+    bytes
+}
+
+fn long(input: &Vec<u8>, at: &mut usize) -> u64 {
+    let low = next(input, at) as u64;
+    low + next(input, at) as u64 * 4294967296
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

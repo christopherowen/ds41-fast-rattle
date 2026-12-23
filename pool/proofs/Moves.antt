@@ -7,12 +7,12 @@ use Rattle.pool.crate.needs {𝓁} as goal
 from Rattle.pool.crate.proofs.Counts use adds, after_less, drops, split_last, was_held
 from Rattle.pool.crate.proofs.Steps {𝓁} use is_there
 from Rattle.pool.crate.proofs.Free use frees-last
-from Rattle.pool.specs use Accounts, uses, without_last
+from Rattle.pool.specs use Accounts, Apart, uses, without_last
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb
 from native.List use
-    get_elem?, get_elem?-eq-get_or, get_or, get_or-set_same, length, length-append, set, set-get_or, set-set, take
-from std.List use List, [], ◌++◌, ◌∷◌
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-set_same, length, length-append, length-set, set, set-get_or, set-set, take
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -29,13 +29,14 @@ read {items} {at} {item} other inside same found =
 -- ## Adding
 
 -- With the page back at the end of the free list, the accounts are as they were.
-before : {free left holders : List ℕ} {tables : List (List ℕ)} {page : ℕ}
+before : {away free left holders : List ℕ} {tables : List (List ℕ)} {page : ℕ}
     → get_elem? free (length free - 1) ≡ some page
     → left ≡ take (length free - 1) free
-    → Accounts free holders tables
-    → Accounts (left ++ [ page ]) holders tables
-before {free} {holders} {tables} {page} found rest accounts =
-    subst (λ those. Accounts those holders tables) (sym (ap (◌++ [ page ]) rest ∙ split_last free found)) accounts
+    → Accounts (away ++ free) holders tables
+    → Accounts ((away ++ left) ++ [ page ]) holders tables
+before {away} {free} {left} {holders} {tables} {page} found rest accounts =
+    subst (λ those. Accounts those holders tables)
+      (sym (append_assoc away left [ page ] ∙ ap (away ++◌) (ap (◌++ [ page ]) rest ∙ split_last free found))) accounts
 
 pub impl-Pool-add_page-in_bounds-value : goal.impl-Pool-add_page-in_bounds-value-goal
 impl-Pool-add_page-in_bounds-value it =
@@ -58,7 +59,10 @@ impl-Pool-add_page-invariant_of-self it = elim it.match-pop.branch [
           ≡ set old.tables it.args.table (get_or old.tables it.args.table [] ++ [ page ]) =
         cc only (way.self-tables-is, way.deref_mut-in-Some.ensures.after, way.end-value-2,
           way.deref_mut-in-Some.ensures.before, way.push.ensures.value, was) in
-      record { accounts = rw (holders, tables) (adds page it.args.table it.requires.here popped).2 }
+      record {
+        accounts = rw (holders, tables) (adds page it.args.table it.requires.here popped).2;
+        apart = rw holders (subst (Apart old.backing) (sym (length-set old.holders page 1)) it.ranges.self-invariant.apart);
+      }
   | inr way ↦ absurd (omega only (it.requires.some_free, it.pop.ensures.some way.in-None.is))
 ]
 
@@ -130,13 +134,17 @@ impl-Pool-drop_page-invariant_of-self it =
               way.deref_mut-in-Some.ensures.before) in
           let tables : it.borrow-deref_mut.new ≡ set old.tables it.args.table it.borrow-pop.new =
             cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
-          let free : it.after-match-pop.self-free ≡ after_less page it.args.table it.requires.here accounts is_last left =
-            way.self-free-is ∙ elim way.if-left-eq0.branch [
-              | inl none ↦ none.self-free-is ∙ none.push.ensures.value ∙ (rw none.if-left-eq0.is refl)
-              | inr shared ↦ shared.self-free-is ∙ grind only shared.if-left-eq0.is
-            ] in
+          let free : old.backing.away ++ it.after-match-pop.self-free
+              ≡ after_less page it.args.table it.requires.here accounts is_last left =
+            rw way.self-free-is (elim way.if-left-eq0.branch [
+              | inl none ↦
+                  ap (old.backing.away ++◌) (none.self-free-is ∙ none.push.ensures.value)
+                    ∙ sym (append_assoc old.backing.away old.free [ page ]) ∙ (rw none.if-left-eq0.is refl)
+              | inr shared ↦ ap (old.backing.away ++◌) shared.self-free-is ∙ grind only shared.if-left-eq0.is
+            ]) in
           record {
             accounts = rw (free, holders, tables) (drops page it.args.table it.requires.here accounts is_last one_less);
+            apart = rw holders (subst (Apart old.backing) (sym (length-set old.holders page left)) it.ranges.self-invariant.apart);
           }
       | inr way ↦ absurd (omega only (it.requires.some_page, ap length was, it.pop.ensures.some way.in-None.is))
     ]

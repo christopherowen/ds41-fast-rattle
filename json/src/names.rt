@@ -1,0 +1,45 @@
+//! The names in an object.
+
+use crate::{Entry, Json};
+use std::collections::BTreeMap;
+use std::vec::Vec;
+
+ghost { from Rattle.json.specs use named, once, value_of };
+
+/// `last_values`: each name once, where it first stood, with its last value.
+#[total]
+pub fn last_values(entries: Vec<Entry>) -> Vec<Entry>
+    ensures { result ≡ once entries }
+{
+    let mut places: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
+    let mut found: Vec<Entry> = Vec::new();
+    for entry in entries {
+        match places.get(&entry.key) {
+            Some(&at) => found[at].value = entry.value,
+            None => {
+                places.insert(entry.key.clone(), found.len());
+                found.push(entry);
+            }
+        }
+    }
+    found
+}
+
+impl Json {
+    /// `get`: the value under a name, if this is an object that has it.
+    #[total]
+    pub fn get(&self, name: &[u8]) -> Option<&Json>
+        ensures {
+            elim result [ Some value ↦ Some value.now | None ↦ None ]
+            ≡ named name.now self.now
+        }
+    {
+        let Json::Obj(entries) = self else { return None };
+        for entry in entries {
+            if *name == *entry.key {
+                return Some(&entry.value);
+            }
+        }
+        None
+    }
+}

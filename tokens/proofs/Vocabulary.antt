@@ -1,0 +1,538 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Vocabulary {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_bound, at_end, at_front, at_set_other, at_set_same, drop_next, same_or_not,
+    take_next
+from Rattle.tokens.crate.proofs.Alphabet {𝓁} use bytes-append, there-and-back
+use Rattle.tokens.crate.needs {𝓁} as goal
+from Rattle.tokens.crate.proofs.Steps {𝓁} use copied
+from Rattle.tokens.specs.Alphabet use bytes_of, letter_of
+from Rattle.tokens.specs.Vocabulary use
+    Holds, Joins, Whole, and_then, find, hash, if_some, known, merge_of, merges_of, named, or_wrong, place_of, placed,
+    put, resolve, same, starts_of, text_at, with_merges, with_special, with_specials, with_starts, with_text, with_texts
+from Rattle.tokens.types use
+    Free, NoByte, Special, merge-Merge as Merge, Text, vocabulary-Listed as Listed, vocabulary-Name as Name,
+        vocabulary-Pair as Pair, vocabulary-Texts as Texts,
+    vocabulary-Wrong as Wrong
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.List use drop, drop_of_length-le, get_elem?, length, length-append, length-set, set, take, take_of_length-le
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Texts that are the same
+
+same-length : (one other : List ℕ) → length one ≢ length other → same one other ≡ false
+same-length [] [] not = grind (not)
+same-length [] (b ∷ other) not = refl
+same-length (a ∷ one) [] not = refl
+same-length (a ∷ one) (b ∷ other) not = grind (same-length one other, not)
+
+pub same-is : (one other : List ℕ) → same one other ≡ std.Bool.true → one ≡ other
+same-is [] [] is = refl
+same-is [] (b ∷ other) is = grind (is)
+same-is (a ∷ one) [] is = grind (is)
+same-is (a ∷ one) (b ∷ other) is = grind (same-is one other, is)
+
+pub vocabulary-same-returns-then-len-len : goal.vocabulary-same-returns-then-len-len-goal
+vocabulary-same-returns-then-len-len it = grind (same-length it.args.one.now it.args.other.now, it.if-len-len.is,
+    it.len.ensures.value, it.len-2.ensures.value)
+
+pub vocabulary-same-returns-then-one-other : goal.vocabulary-same-returns-then-one-other-goal
+vocabulary-same-returns-then-one-other it =
+    grind (drop_next it.args.one.now it.loop-at.at it.element-one.is,
+        drop_next it.args.other.now it.loop-at.at it.element-other.is,
+      it.loop-at.invariant, it.if-one-other.is)
+
+pub vocabulary-same-loop-at-preserved : goal.vocabulary-same-loop-at-preserved-goal
+vocabulary-same-loop-at-preserved it =
+    grind (drop_next it.args.one.now it.loop-at.at it.element-one.is,
+        drop_next it.args.other.now it.loop-at.at it.element-other.is,
+      it.loop-at.invariant, it.if-one-other.is)
+
+pub vocabulary-place_of-loop-at-preserved : goal.vocabulary-place_of-loop-at-preserved-goal
+vocabulary-place_of-loop-at-preserved it =
+    let (in_text, small, same) = it.loop-at.invariant in
+    let step = drop_next it.args.text.now it.loop-at.at it.element-text.is in
+    (omega, grind (it.hash.is), grind (it.hash.is, it.at.is, step, same))
+
+pub vocabulary-impl-Texts-new-loop-table-preserved : goal.vocabulary-impl-Texts-new-loop-table-preserved-goal
+vocabulary-impl-Texts-new-loop-table-preserved it =
+    let (some, all) = it.loop-table.invariant in
+    ( grind only (some, it.push-2.ensures.value, length-append it.loop-table.table [ it.new-2.result ]),
+      λ at one is.
+        elim (same_or_not at (length it.loop-table.table)) [
+          | inl last ↦ grind (at_end it.loop-table.table it.new-2.result)
+          | inr other ↦ all at one (grind (at_front it.loop-table.table [ it.new-2.result ] at,
+              length-append it.loop-table.table [ it.new-2.result ], it.push-2.ensures.value,
+              at_bound it.borrow-push-2.new at is))
+        ])
+
+-- Looking a text up among those of its place is as good as in the whole list.
+find-placed : (list : List Listed) (size : ℕ) (text : List ℕ)
+    → find (placed (place_of text size) size list) text ≡ find list text
+find-placed [] size text = refl
+find-placed (listed ∷ later) size text = grind (find-placed later size text, same-is listed.text text)
+
+placed-end : (at size : ℕ) (list : List Listed) (last : Listed)
+    → placed at size (list ++ [ last ]) ≡ placed at size list ++ placed at size [ last ]
+placed-end at size [] last = refl
+placed-end at size (listed ∷ later) last = grind (placed-end at size later last)
+
+pub vocabulary-impl-Texts-find-loop-at-init : goal.vocabulary-impl-Texts-find-loop-at-init-goal
+vocabulary-impl-Texts-find-loop-at-init it list holds =
+    let is = subst (λ table. get_elem? table it.place_of.result
+        ≡ Some it.element-value.value) it.deref-some.ensures.value
+        it.element-value.is in
+    grind (holds it.place_of.result it.element-value.value is, it.deref-some.ensures.value, it.place_of.ensures.value,
+        it.len.ensures.value,
+      find-placed list it.len.result it.args.text.now)
+
+pub vocabulary-impl-Texts-find-returns-then-same : goal.vocabulary-impl-Texts-find-returns-then-same-goal
+vocabulary-impl-Texts-find-returns-then-same it list holds =
+    grind (drop_next it.deref-then-same.result.now it.loop-at.at it.element-value-3.is, it.loop-at.invariant list holds,
+      it.if-same.is, it.same.ensures.value, it.deref-2.ensures.value, it.deref.ensures.value, it.element-value-2.is,
+          it.element-value-3.is,
+      it.deref-then-same.ensures.value)
+
+pub vocabulary-impl-Texts-find-loop-at-preserved : goal.vocabulary-impl-Texts-find-loop-at-preserved-goal
+vocabulary-impl-Texts-find-loop-at-preserved it list holds =
+    grind (drop_next it.deref.result.now it.loop-at.at it.element-value-2.is, it.loop-at.invariant list holds,
+      it.if-same.is, it.same.ensures.value, it.deref-2.ensures.value, it.deref.ensures.value, it.element-value-2.is,
+          it.at.is)
+
+pub vocabulary-impl-Texts-add-returns : goal.vocabulary-impl-Texts-add-returns-goal
+vocabulary-impl-Texts-add-returns it list holds =
+    let old : List (List Listed) = it.args.self.old.table in
+    let new : it.args.self.new.table ≡ set old it.place_of-at.result it.borrow-push.new =
+        grind (it.deref_mut.ensures.before, it.deref_mut.ensures.after, it.end-value, it.end-self) in
+    let len : length it.args.self.new.table ≡ length old = grind
+        (new, length-set old it.place_of-at.result it.borrow-push.new) in
+    λ at one is.
+      elim (same_or_not at it.place_of-at.result) [
+        | inl same ↦
+            let was = at_set_same old it.place_of-at.result it.borrow-push.new in
+            let before = holds it.place_of-at.result it.element-value.value in
+            let after = placed-end it.place_of-at.result (length old) list it.args.listed in
+            grind (same, was, before, after, new, len, is, it.place_of-at.ensures.value, it.push.ensures.value,
+              it.element-value.is, it.deref_mut.ensures.before, it.len.ensures.value)
+        | inr other ↦
+            let was = at_set_other old it.place_of-at.result at it.borrow-push.new other in
+            let after = placed-end at (length old) list it.args.listed in
+            let before = holds at one (grind only (new, was, is)) in
+            let none : placed at (length old) [ it.args.listed ] ≡ [] =
+                grind only (other, it.place_of-at.ensures.value, it.len.ensures.value, it.deref.ensures.value) in
+            grind only (before, after, none, len, append-nil (placed at (length old) list))
+      ]
+
+-- ## Names
+
+-- Out of the list, all are free.
+known-past : (names : List Name) (id : ℕ) → length names ≤ id → known names id ≡ Free
+known-past [] id past = refl
+known-past (name ∷ rest) zero past = absurd (omega only (past))
+known-past (name ∷ rest) (suc id) past = known-past rest id (omega only (past))
+
+known-at : (names : List Name) (id : ℕ) (name : Name) → get_elem? names id ≡ Some name → known names id ≡ name
+known-at [] id name is = grind (is)
+known-at (first ∷ rest) zero name is = grind (is)
+known-at (first ∷ rest) (suc id) name is = known-at rest id name is
+
+pub vocabulary-known-returns-then-id-len : goal.vocabulary-known-returns-then-id-len-goal
+vocabulary-known-returns-then-id-len it =
+    sym (known-past it.args.names.now it.args.id (grind only (it.if-id-len.is, it.len.ensures.value)))
+
+pub vocabulary-known-returns : goal.vocabulary-known-returns-goal
+vocabulary-known-returns it = sym (known-at it.args.names.now it.args.id it.element-names.value it.element-names.is)
+
+put-free : (names : List Name) (id : ℕ) (name : Name) → length names ≤ id
+    → put (names ++ [ Free ]) id name ≡ put names id name
+put-free [] zero name past = refl
+put-free [] (suc id) name past = refl
+put-free (first ∷ rest) zero name past = absurd (omega only (past))
+put-free (first ∷ rest) (suc id) name past = ap (λ it. first ∷ it) (put-free rest id name (omega only (past)))
+
+put-set : (names : List Name) (id : ℕ) (name : Name) → id < length names → put names id name ≡ set names id name
+put-set [] id name in_list = absurd (omega only (in_list))
+put-set (first ∷ rest) zero name in_list = refl
+put-set (first ∷ rest) (suc id) name in_list = ap (λ it. first ∷ it) (put-set rest id name (omega only (in_list)))
+
+pub vocabulary-put-loop-names-preserved : goal.vocabulary-put-loop-names-preserved-goal
+vocabulary-put-loop-names-preserved it =
+    grind (put-free it.loop-names.names it.args.id it.args.name, it.loop-names-test.is, it.loop-names.invariant,
+      it.push.ensures.value)
+
+pub vocabulary-put-returns : goal.vocabulary-put-returns-goal
+vocabulary-put-returns it =
+    grind (put-set it.loop-names.names it.args.id it.args.name, it.loop-names-test.is, it.loop-names.invariant)
+
+pub vocabulary-names_of-returns-in_err-add_special : goal.vocabulary-names_of-returns-in_err-add_special-goal
+vocabulary-names_of-returns-in_err-add_special it =
+    let step = drop_next it.args.specials.now it.loop-at.at it.element-specials.is in
+    let (_, same) = it.loop-at.invariant in
+    let wrong : with_special it.loop-at.names it.element-specials.value ≡ Err it.in_err-add_special.field-0 =
+        grind (it.add_special.ensures.value, it.in_err-add_special.is) in
+    grind only (step, same, wrong)
+
+pub vocabulary-names_of-loop-at-preserved : goal.vocabulary-names_of-loop-at-preserved-goal
+vocabulary-names_of-loop-at-preserved it =
+    let step = drop_next it.args.specials.now it.loop-at.at it.element-specials.is in
+    let (_, same) = it.loop-at.invariant in
+    let added : with_special it.loop-at.names it.element-specials.value ≡ Ok it.borrow-add_special.new =
+        grind (it.add_special.ensures.value, it.in_ok-add_special.is) in
+    (omega, grind only (step, same, added, it.at.is))
+
+pub vocabulary-names_of-returns-in_err-add_text : goal.vocabulary-names_of-returns-in_err-add_text-goal
+vocabulary-names_of-returns-in_err-add_text it =
+    let step = drop_next it.args.texts.now it.loop-next.next it.element-texts.is in
+    let (_, _, same) = it.loop-next.invariant in
+    let wrong : with_text it.loop-next.names it.element-texts.value ≡ Err it.in_err-add_text.field-0 =
+        grind (it.add_text.ensures.value, it.in_err-add_text.is) in
+    grind only (step, same, wrong)
+
+pub vocabulary-names_of-loop-next-preserved : goal.vocabulary-names_of-loop-next-preserved-goal
+vocabulary-names_of-loop-next-preserved it =
+    let step = drop_next it.args.texts.now it.loop-next.next it.element-texts.is in
+    let (_, holds, same) = it.loop-next.invariant in
+    let added : with_text it.loop-next.names it.element-texts.value ≡ Ok it.borrow-add_text.new =
+        grind (it.add_text.ensures.value, it.in_ok-add_text.is) in
+    let more = it.add.ensures.value (take it.loop-next.next it.args.texts.now) holds in
+    let so_far = take_next it.args.texts.now it.loop-next.next it.element-texts.is in
+    let new_list : take it.next.result it.args.texts.now
+          ≡ take it.loop-next.next it.args.texts.now
+              ++ [ record { text = it.clone.result; id = it.element-texts.value.id; } ] =
+        grind only (so_far, it.next.is, copied it.clone.ensures.value) in
+    (omega, subst (Holds it.borrow-add.new) (sym new_list) more, grind only (step, same, added, it.next.is))
+
+pub vocabulary-names_of-returns : goal.vocabulary-names_of-returns-goal
+vocabulary-names_of-returns it =
+    let (_, holds, same) = it.loop-next.invariant in
+    let all : take it.loop-next.next it.args.texts.now ≡ it.args.texts.now =
+        take_of_length-le it.args.texts.now (grind only (it.loop-next-test.is, it.len-3.ensures.value)) in
+    let end : drop it.loop-next.next it.args.texts.now ≡ [] =
+        drop_of_length-le it.args.texts.now (grind only (it.loop-next-test.is, it.len-3.ensures.value)) in
+    (grind only (same, end), subst (Holds it.loop-next.list) all holds)
+
+starts-next : (names : List Name) (texts : List Listed) (left : ℕ)
+    (starts : List ℕ) {id : ℕ} {whole : Result (List ℕ) Wrong}
+    → resolve names texts [ letter_of (length starts) ] ≡ Some id → with_starts names texts (suc left) starts ≡ whole
+    → with_starts names texts left (starts ++ [ id ]) ≡ whole
+starts-next names texts left starts {id} {whole} is same = grind only (is, same)
+
+starts-stop : (names : List Name) (texts : List Listed) (left : ℕ) (starts : List ℕ) {whole : Result (List ℕ) Wrong}
+    → resolve names texts [ letter_of (length starts) ] ≡ None → with_starts names texts (suc left) starts ≡ whole
+    → Err (NoByte (length starts)) ≡ whole
+starts-stop names texts left starts {whole} is same = grind only (is, same)
+
+pub vocabulary-starts_of-returns-else-resolve : goal.vocabulary-starts_of-returns-else-resolve-goal
+vocabulary-starts_of-returns-else-resolve it texts holds =
+    let (few, same) = it.loop-starts.invariant in
+    let names = it.args.names.now in
+    let starts = it.loop-starts.starts in
+    let one : 256 - length starts ≡ suc (256 - (length starts + 1)) = omega only
+        (it.loop-starts-test.is, it.len.ensures.value) in
+    let none : resolve names texts [ letter_of (length starts) ] ≡ None =
+        grind (it.resolve-id.ensures.value texts holds, it.in-None.is, it.letter_of.ensures.value, it.byte.is,
+            it.len-2.ensures.value,
+          it.len.ensures.value, it.loop-starts-test.is) in
+    grind only (it.byte.is, it.len-2.ensures.value, starts-stop names texts (256 - (length starts + 1)) starts none
+        (subst (λ left. with_starts names texts left starts ≡ starts_of names texts) one (same texts holds)))
+
+pub vocabulary-starts_of-loop-starts-preserved : goal.vocabulary-starts_of-loop-starts-preserved-goal
+vocabulary-starts_of-loop-starts-preserved it =
+    let (few, same) = it.loop-starts.invariant in
+    let names = it.args.names.now in
+    let starts = it.loop-starts.starts in
+    let one : 256 - length starts ≡ suc (256 - (length starts + 1)) = omega only
+        (it.loop-starts-test.is, it.len.ensures.value) in
+    let new_length : length it.borrow-push.new ≡ length starts + 1 =
+        grind (it.push.ensures.value, length-append starts [ it.in-Some.field-0 ]) in
+    (omega only (new_length, it.loop-starts-test.is, it.len.ensures.value),
+      λ texts holds.
+        let some : resolve names texts [ letter_of (length starts) ] ≡ Some it.in-Some.field-0 =
+            grind (it.resolve-id.ensures.value texts holds, it.in-Some.is, it.letter_of.ensures.value, it.byte.is,
+              it.len-2.ensures.value, it.len.ensures.value, it.loop-starts-test.is) in
+        let next = starts-next names texts (256 - (length starts + 1)) starts some
+            (subst (λ left. with_starts names texts left starts ≡ starts_of names texts) one (same texts holds)) in
+        grind only (next, new_length, it.push.ensures.value))
+
+pub vocabulary-starts_of-loop-starts-init : goal.vocabulary-starts_of-loop-starts-init-goal
+unfolding starts_of
+vocabulary-starts_of-loop-starts-init it = grind (it.new-starts.ensures)
+
+pub vocabulary-merges_of-returns-else-merge_of : goal.vocabulary-merges_of-returns-else-merge_of-goal
+vocabulary-merges_of-returns-else-merge_of it texts holds =
+    let (few, length_is, same) = it.loop-at.invariant in
+    let step = drop_next it.args.pairs.now it.loop-at.at it.element-pairs.is in
+    let none = it.merge_of-merge.ensures.value texts holds in
+    grind only (step, same texts holds, none, it.in-None.is, length_is, it.if-len-ge4294967295.is, it.len.ensures.value)
+
+pub vocabulary-merges_of-loop-at-preserved : goal.vocabulary-merges_of-loop-at-preserved-goal
+vocabulary-merges_of-loop-at-preserved it =
+    let (few, length_is, same) = it.loop-at.invariant in
+    let step = drop_next it.args.pairs.now it.loop-at.at it.element-pairs.is in
+    (omega, grind only (it.add.ensures.value, length_is, it.at.is,
+        length-append it.loop-at.merges [ it.in-Some.field-0 ]),
+      λ texts holds.
+        grind only (step, same texts holds, it.merge_of-merge.ensures.value texts holds, it.in-Some.is,
+            it.add.ensures.value,
+          it.at.is))
+
+abbrev Named : (specials texts : List Listed) → Result (List Name × Texts) Wrong → Type 0
+Named specials texts (Ok made) = (named specials texts ≡ Ok made.0) × Holds made.1 texts
+Named specials texts (Err wrong) = named specials texts ≡ Err wrong
+
+-- ## Why a loaded vocabulary is whole
+
+known-put : (names : List Name) (id at : ℕ) (name : Name)
+    → known (put names id name) at ≡ cond (eqb at id) name (known names at)
+known-put [] zero zero name = refl
+known-put [] zero (suc at) name = grind
+known-put [] (suc id) zero name = grind
+known-put [] (suc id) (suc at) name = grind (known-put [] id at name)
+known-put (first ∷ rest) zero zero name = refl
+known-put (first ∷ rest) zero (suc at) name = grind
+known-put (first ∷ rest) (suc id) zero name = grind
+known-put (first ∷ rest) (suc id) (suc at) name = grind (known-put rest id at name)
+
+-- If a whole chain is good, so is its first step.
+split_ok : {A B : Type 0} (first : Result A Wrong) {next : A → Result B Wrong} {end : B} → and_then first next ≡ Ok end
+    → (it : A) × (first ≡ Ok it) × (next it ≡ Ok end)
+split_ok (Ok it) is = (it, refl, is)
+split_ok (Err wrong) is = grind (is)
+
+-- No token loses its name.
+abbrev Keeps : (old new : List Name) → Type 0
+Keeps old new = (id : ℕ) → (known new id ≡ known old id) ⊎ (known old id ≡ Free)
+
+keeps-both : {one two three : List Name} → Keeps one two → Keeps two three → Keeps one three
+keeps-both first second id = grind (first id, second id)
+
+special-kept : (names : List Name) (listed : Listed) {new : List Name} → with_special names listed ≡ Ok new
+    → Keeps names new × (known new listed.id ≡ Special listed.text)
+special-kept names listed {new} is =
+    let put_there : (at : ℕ) → known (put names listed.id (Special listed.text)) at
+          ≡ cond (eqb at listed.id) (Special listed.text) (known names at) = λ at. known-put names listed.id at _ in
+    (λ at. grind (is, put_there at), grind (is, put_there listed.id))
+
+-- A name that is not free stays.
+stays : {old new : List Name} → Keeps old new → (id : ℕ) (name : Name) → known old id ≡ name → name ≢ Free
+    → known new id ≡ name
+stays keeps id name is not_free = grind (keeps id, is, not_free)
+
+abbrev pub Each : (P : Listed → Type 0) → List Listed → Type 0
+Each P list = (at : ℕ) (listed : Listed) → get_elem? list at ≡ Some listed → P listed
+
+each-next : (P : Listed → Type 0) (listed : Listed) (later : List Listed) → P listed → Each P later
+    → Each P (listed ∷ later)
+each-next P listed later here there zero one found = subst P (grind (found)) here
+each-next P listed later here there (suc at) one found = there at one found
+
+abbrev pub IsSpecial : List Name → Listed → Type 0
+IsSpecial names listed = known names listed.id ≡ Special listed.text
+
+specials-kept : (names : List Name) (list : List Listed) {new : List Name} → with_specials names list ≡ Ok new
+    → Keeps names new × Each (IsSpecial new) list
+specials-kept names [] {new} is = (λ id. grind (is), λ at listed found. grind (found))
+specials-kept names (listed ∷ later) {new} is =
+    let (some, now, rest) = split_ok (with_special names listed) is in
+    let (first, here) = special-kept names listed now in
+    let (second, there) = specials-kept some later rest in
+    (keeps-both first second,
+      each-next (IsSpecial new) listed later (stays second listed.id (Special listed.text) here
+          (λ is. grind (is))) there)
+
+abbrev IsText : List Name → Listed → Type 0
+IsText names listed =
+    (known names listed.id ≡ Text (bytes_of listed.text)) ⊎ ((text : List ℕ) × (known names listed.id ≡ Special text))
+
+text-there : (names : List Name) (listed : Listed) {new : List Name} (now : Name) → known names listed.id ≡ now
+    → text_at now names listed ≡ Ok new → IsText new listed
+text-there names listed {new} Free is made =
+    inl (grind (made, known-put names listed.id listed.id (Text (bytes_of listed.text))))
+text-there names listed {new} (Text bytes) is made = grind (made)
+text-there names listed {new} (Special text) is made = inr (text, grind (made, is))
+
+text-kept : (names : List Name) (listed : Listed) {new : List Name} → with_text names listed ≡ Ok new
+    → Keeps names new × IsText new listed
+text-kept names listed {new} is =
+    let text = Text (bytes_of listed.text) in
+    let put_there : (at : ℕ) → known (put names listed.id text) at ≡ cond (eqb at listed.id) text (known names at) =
+        λ at. known-put names listed.id at text in
+    (λ at. grind (is, put_there at), text-there names listed (known names listed.id) refl (grind (is)))
+
+text-stays : {old new : List Name} → Keeps old new → (listed : Listed) → IsText old listed → IsText new listed
+text-stays keeps listed (inl is) = inl (stays keeps listed.id _ is (λ is. grind (is)))
+text-stays keeps listed (inr (text, is)) = inr (text, stays keeps listed.id _ is (λ is. grind (is)))
+
+texts-kept : (names : List Name) (list : List Listed) {new : List Name} → with_texts names list ≡ Ok new
+    → Keeps names new × Each (IsText new) list
+texts-kept names [] {new} is = (λ id. grind (is), λ at listed found. grind (found))
+texts-kept names (listed ∷ later) {new} is =
+    let (some, now, rest) = split_ok (with_text names listed) is in
+    let (first, here) = text-kept names listed now in
+    let (second, there) = texts-kept some later rest in
+    (keeps-both first second, each-next (IsText new) listed later (text-stays second listed here) there)
+
+some-first : {A B : Type 0} (first : Option A) {next : A → Option B} {end : B} → if_some first next ≡ Some end
+    → (it : A) × (first ≡ Some it) × (next it ≡ Some end)
+some-first None is = grind (is)
+some-first (Some it) is = (it, refl, is)
+
+some-of : {A B : Type 0} (first : Option A) {wrong : Wrong} {next : A → Result B Wrong} {end : B}
+    → or_wrong first wrong next ≡ Ok end
+    → (it : A) × (first ≡ Some it) × (next it ≡ Ok end)
+some-of None is = grind (is)
+some-of (Some it) is = (it, refl, is)
+
+abbrev pub HaveBytes : List Name → (starts : List ℕ) → Type 0
+HaveBytes names starts = (byte id : ℕ) → get_elem? starts byte ≡ Some id → known names id ≡ Text [ byte ]
+
+bytes-next : (names : List Name) (starts : List ℕ) (id : ℕ) → HaveBytes names starts
+    → known names id ≡ Text [ length starts ]
+    → HaveBytes names (starts ++ [ id ])
+bytes-next names starts id good this at one is =
+    elim (same_or_not at (length starts)) [
+      | inl last ↦ grind (at_end starts id, this)
+      | inr other ↦ good at one (grind (at_front starts [ id ] at, length-append starts [ id ],
+          at_bound (starts ++ [ id ]) at is))
+    ]
+
+abbrev pub AllJoin : List Name → List Merge → Type 0
+AllJoin names merges = (at : ℕ) (merge : Merge) → get_elem? merges at ≡ Some merge → Joins names merge
+
+joins-next : (names : List Name) (merges : List Merge) (merge : Merge) → AllJoin names merges → Joins names merge
+    → AllJoin names (merges ++ [ merge ])
+joins-next names merges merge good this at one is =
+    elim (same_or_not at (length merges)) [
+      | inl last ↦ subst (Joins names) (grind (at_end merges merge, is, last)) this
+      | inr other ↦ good at one (grind (at_front merges [ merge ] at, length-append merges [ merge ],
+          at_bound (merges ++ [ merge ]) at is))
+    ]
+
+-- What `resolve` finds has the bytes of the text.
+abbrev pub Found : (P : Listed → Type 0) (text : List ℕ) (id : ℕ) → Type 0
+Found P text id = (listed : Listed) × P listed × (listed.id ≡ id) × (listed.text ≡ text)
+
+found-one : (P : Listed → Type 0) (listed : Listed) (text : List ℕ) {id : ℕ} {rest : Option ℕ} (is_same : Bool)
+    → same listed.text text ≡ is_same → P listed → (rest ≡ Some id → Found P text id)
+    → cond is_same (Some listed.id) rest ≡ Some id → Found P text id
+found-one P listed text true is here later found = (listed, here, grind (found), same-is listed.text text is)
+found-one P listed text false is here later found = later found
+
+pub find-sound : (P : Listed → Type 0) (list : List Listed) (text : List ℕ) {id : ℕ} → Each P list
+    → find list text ≡ Some id
+    → Found P text id
+find-sound P [] text each is = grind (is)
+find-sound P (listed ∷ later) text {id} each is =
+    found-one P listed text (same listed.text text) refl (each 0 listed refl)
+      (find-sound P later text (λ at one found. each (suc at) one found)) is
+
+resolve-sound : (names : List Name) (texts : List Listed) (text : List ℕ) {id : ℕ} → Each (IsText names) texts
+    → resolve names texts text ≡ Some id → known names id ≡ Text (bytes_of text)
+resolve-sound names texts text {id} each is =
+    let (it, found, rest) = some-first (find texts text) is in
+    let (listed, is_text, same_id, same_text) = find-sound (IsText names) texts text each found in
+    let same_ids : it ≡ id = grind (rest) in
+    elim is_text [
+      | inl plain ↦ grind only (plain, same_id, same_text, same_ids)
+      | inr special ↦ grind (special.1, rest, same_id)
+    ]
+
+starts-sound : (names : List Name) (texts : List Listed) (left : ℕ) (starts : List ℕ) {all : List ℕ}
+    → Each (IsText names) texts
+    → length starts + left ≤ 256 → with_starts names texts left starts ≡ Ok all → HaveBytes names starts
+    → HaveBytes names all × (length all ≡ length starts + left)
+starts-sound names texts zero starts {all} each small is good = (subst (HaveBytes names) (grind (is)) good, grind (is))
+starts-sound names texts (suc left) starts {all} each small is good =
+    let byte = length starts in
+    let (id, found, rest) = some-of (resolve names texts [ letter_of byte ]) is in
+    let bytes : bytes_of [ letter_of byte ] ≡ [ byte ] = grind (there-and-back byte (omega only (small))) in
+    let more = length-append starts [ id ] in
+    let next = starts-sound names texts left (starts ++ [ id ]) each (omega only (small, more)) rest
+        (bytes-next names starts id good (resolve-sound names texts [ letter_of byte ] each found ∙ ap Text bytes)) in
+    (next.0, omega only (next.1, more))
+
+merge-sound : (names : List Name) (texts : List Listed) (pair : Pair) {merge : Merge} → Each (IsText names) texts
+    → merge_of names texts pair ≡ Some merge → Joins names merge
+merge-sound names texts pair {merge} each is =
+    let (left, found_left, is_1) = some-first (resolve names texts pair.left) is in
+    let (right, found_right, is_2) = some-first (resolve names texts pair.right) is_1 in
+    let (result, found, is_3) = some-first (resolve names texts (pair.left ++ pair.right)) is_2 in
+    let the_merge : record { left = left; right = right; result = result; } ≡ merge = grind (is_3) in
+    subst (Joins names) the_merge
+      (bytes_of pair.left, bytes_of pair.right, resolve-sound names texts pair.left each found_left,
+        resolve-sound names texts pair.right each found_right,
+        resolve-sound names texts (pair.left ++ pair.right) each found ∙ ap Text (bytes-append pair.left pair.right))
+
+merges-sound : (names : List Name) (texts : List Listed) (merges : List Merge) (pairs : List Pair) {all : List Merge}
+    → Each (IsText names) texts → with_merges names texts merges pairs ≡ Ok all → AllJoin names merges
+        → AllJoin names all
+merges-sound names texts merges [] {all} each is good = subst (AllJoin names) (grind (is)) good
+merges-sound names texts merges (pair ∷ later) {all} each is good =
+    let (merge, found, rest) = some-of (merge_of names texts pair) is in
+    merges-sound names texts (merges ++ [ merge ]) later each rest
+      (joins-next names merges merge good (merge-sound names texts pair each found))
+
+starts-are : (names : List Name) (texts : List Listed) {starts : List ℕ} → starts_of names texts ≡ Ok starts
+    → with_starts names texts 256 [] ≡ Ok starts
+unfolding starts_of
+starts-are names texts is = is
+
+merges-are : (names : List Name) (texts : List Listed) (pairs : List Pair) {merges : List Merge}
+    → merges_of names texts pairs ≡ Ok merges → with_merges names texts [] pairs ≡ Ok merges
+merges-are names texts pairs is = grind only (is)
+
+whole : (specials texts : List Listed) (pairs : List Pair) {names : List Name} {starts : List ℕ} {merges : List Merge}
+    → named specials texts ≡ Ok names → starts_of names texts ≡ Ok starts → merges_of names texts pairs ≡ Ok merges
+    → Whole names specials starts merges
+whole specials texts pairs {names} {starts} {merges} is_names is_starts is_merges =
+    let (some, with_them, rest) = split_ok (with_specials [] specials) is_names in
+    let (_, are_special) = specials-kept [] specials with_them in
+    let (keeps, are_text) = texts-kept some texts rest in
+    let (bytes, all) = starts-sound names texts 256 [] are_text omega (starts-are names texts is_starts)
+        (λ byte id is. grind (is)) in
+    let joined = merges-sound names texts [] pairs are_text (merges-are names texts pairs is_merges)
+        (λ at merge is. grind (is)) in
+    (all, bytes, joined, λ at listed is. stays keeps listed.id (Special listed.text) (are_special at listed is)
+        (λ is. grind (is)))
+
+pub vocabulary-impl-Vocabulary-load-returns-in_err-merges :
+  goal.vocabulary-impl-Vocabulary-load-returns-in_err-merges-goal
+vocabulary-impl-Vocabulary-load-returns-in_err-merges it =
+    let (names, holds) = subst (Named it.args.specials it.args.texts.now) it.in_ok-names.is
+        (grind only (it.names_of-names.ensures.value, it.deref.ensures.value)) in
+    let starts : starts_of it.in_ok-names.field-0.0 it.args.texts.now ≡ Ok it.in_ok-starts.field-0 =
+        grind only (it.starts_of-starts.ensures.value it.args.texts.now holds, it.deref-2.ensures.value,
+            it.in_ok-starts.is) in
+    let merges : merges_of it.in_ok-names.field-0.0 it.args.texts.now it.args.pairs.now ≡ Err it.in_err-merges.field-0 =
+        grind only (it.merges_of-merges.ensures.value it.args.texts.now holds, it.deref-3.ensures.value,
+            it.in_err-merges.is) in
+    grind only (names, starts, merges)
+
+pub vocabulary-impl-Vocabulary-load-invariant_of-result : goal.vocabulary-impl-Vocabulary-load-invariant_of-result-goal
+vocabulary-impl-Vocabulary-load-invariant_of-result it =
+    let (names, holds) = subst (Named it.args.specials it.args.texts.now) it.in_ok-names.is
+        (grind only (it.names_of-names.ensures.value, it.deref.ensures.value)) in
+    let starts : starts_of it.in_ok-names.field-0.0 it.args.texts.now ≡ Ok it.in_ok-starts.field-0 =
+        grind only (it.starts_of-starts.ensures.value it.args.texts.now holds, it.deref-2.ensures.value,
+            it.in_ok-starts.is) in
+    let merges : merges_of it.in_ok-names.field-0.0 it.args.texts.now it.args.pairs.now ≡ Ok it.in_ok-merges.field-0 =
+        grind only (it.merges_of-merges.ensures.value it.args.texts.now holds, it.deref-3.ensures.value,
+            it.in_ok-merges.is) in
+    record { whole = whole it.args.specials it.args.texts.now it.args.pairs.now names starts merges }
+
+pub vocabulary-impl-Vocabulary-load-returns : goal.vocabulary-impl-Vocabulary-load-returns-goal
+vocabulary-impl-Vocabulary-load-returns it =
+    let (names, holds) = subst (Named it.args.specials it.args.texts.now) it.in_ok-names.is
+        (grind only (it.names_of-names.ensures.value, it.deref.ensures.value)) in
+    let starts : starts_of it.in_ok-names.field-0.0 it.args.texts.now ≡ Ok it.in_ok-starts.field-0 =
+        grind only (it.starts_of-starts.ensures.value it.args.texts.now holds, it.deref-2.ensures.value,
+            it.in_ok-starts.is) in
+    let merges : merges_of it.in_ok-names.field-0.0 it.args.texts.now it.args.pairs.now ≡ Ok it.in_ok-merges.field-0 =
+        grind only (it.merges_of-merges.ensures.value it.args.texts.now holds, it.deref-3.ensures.value,
+            it.in_ok-merges.is) in
+    grind only (names, starts, merges)

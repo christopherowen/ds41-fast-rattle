@@ -30,7 +30,7 @@ same.only('cpp', r'^(record|finish) ev_fwd_out|^finish stream', LATER, DECODES)
 same.only('rust', r'^finish stream', LATER, DECODES)
 same.only('cpp', r'^(capture|ready|run) graph', LATER, DECODES)
 same.only('rust', r'^(capture|ready|run) graph', LATER, DECODES)
-same.only('rust', r'^launch (project_16|balance_mixes|update_mix_project|update_streams) ',
+same.only('rust', r'^launch (project_16_in_40|balance_mixes|update_wide_and_norm_exact|update_streams) ',
           "nothing turns the streams in the layers before the last one yet", '.*_(600|[1-9]\\d{3,}|sliced)|resume|image')
 for side in 'cpp', 'rust':
     same.only(side, '.*', LATER, 'warm|sample|prefill_sliced')

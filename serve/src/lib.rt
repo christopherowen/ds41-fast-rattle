@@ -16,12 +16,15 @@ ghost {
         Beside, Cancelled, Failed, IsPart, Passed, Planned, Refused, Restarted, Runs_on, Sane, Submitted, Took, held_by, is_bad,
         job_of, part_of, parts_of, sensible, shares, starts_same, text_of, work
 };
+ghost { from Rattle.serve.specs use backing_of };
 ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Says };
 ghost { from Rattle.accept.specs use Model, run };
 ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost { from native.List use drop, get_elem?, get_or, length, take };
 ghost { from std.Logic use ◌≢◌ };
+
+mod slabs;
 
 use accept::{accept, Reason, Stop};
 use admit::{Admitted, Memory, Start};
@@ -167,6 +170,7 @@ impl Engine {
             → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.old
             → Made got.copies before after → Right model rows after self.new
         }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
     {
         let count = prompt.len() as u32;
         self.submit_text(id, prompt, count, most, stop, choices)
@@ -193,6 +197,7 @@ impl Engine {
             → (model : Model) (rows : Rows _) (before after : Cells _) → Says model prompt text → Right model rows before self.old
             → Made got.copies before after → Right model rows after self.new
         }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
     {
         let end = prompt + most;
         let choices = self.sensible(choices, text.as_slice());
@@ -284,6 +289,7 @@ impl Engine {
             (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old
             → Right model rows cells self.new
         }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
     {
         let at = slot as usize;
         if at >= self.jobs.len() {
@@ -310,6 +316,7 @@ impl Engine {
             (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old
             → Right model rows cells self.new
         }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
     {
         if !self.memory.is_parked(slot) {
             return false;
@@ -339,6 +346,7 @@ impl Engine {
             → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.old
             → Made got.copies before after → Right model rows after self.new
         }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
     {
         let at = slot as usize;
         if at >= self.jobs.len() {
@@ -384,6 +392,7 @@ impl Engine {
         requires is_part { IsPart self.old part.now }
         ensures took { Took keep part.now given.now result self.old self.new }
         ensures others { Beside part.now.slot self.old self.new }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
     {
         let slot = part.slot as usize;
         let Some(job) = self.jobs[slot] else {
@@ -424,6 +433,7 @@ impl Engine {
         requires runs { (job : _) × (job_of slot self.old ≡ Some job) }
         ensures failed { Failed slot tokens.now self.old self.new }
         ensures others { Beside slot self.old self.new }
+        ensures backing { backing_of self.new ≡ backing_of self.old }
     {
         self.cancel(slot, false);
         append(&mut self.texts[slot as usize], tokens);
@@ -485,6 +495,7 @@ impl Pass {
                   → (get_or result.1 at specs.nothing).tokens
                     ≡ run model (text_of part.slot self.engine) (length (get_or result.1 at specs.nothing).tokens))
         }
+        ensures backing { backing_of result.0 ≡ backing_of self.engine }
     {
         let Pass { mut engine, parts } = self;
         let (mut answers, mut at) = (Vec::new(), 0);

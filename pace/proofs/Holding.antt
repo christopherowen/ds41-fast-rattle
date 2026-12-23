@@ -1,0 +1,231 @@
+-- How long tokens are held, and how long a reserve lasts.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.pace.crate.proofs.Times use covers-more, sooner-with-more, within-gap
+from Rattle.pace.specs use
+    after, after_one, all_rest, by, covers, dry, due, first_dry, first_due, give, in_time, interval, is_before,
+    is_fine, is_late, is_paced, is_resting, is_some, play, sent, sooner, time_since
+from Rattle.pace.types use News, rule-Rule as Rule, stream-Stream as Stream
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.Logic use ◌⊎◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The first of many times
+
+late-none : (now : ℕ) (a b : Option ℕ) → is_late now (sooner a b) ≡ false
+    → (is_late now a ≡ false) × (is_late now b ≡ false)
+late-none _ None _ is = (refl, is)
+late-none _ (Some _) None is = (is, refl)
+late-none _ (Some _) (Some _) is = grind (is)
+
+pub sooner-assoc : (a b c : Option ℕ) → sooner (sooner a b) c ≡ sooner a (sooner b c)
+sooner-assoc None _ _ = refl
+sooner-assoc (Some _) None _ = refl
+sooner-assoc (Some _) (Some _) None = refl
+sooner-assoc (Some _) (Some _) (Some _) = grind
+
+pub rests-at : (waits : Bool) (all : List Stream) (place : ℕ) {stream : Stream} → get_elem? all place ≡ Some stream
+    → all_rest waits all ≡ true → is_resting waits stream ≡ true
+rests-at _ [] _ never _ = absurd (grind only never)
+rests-at _ (_ ∷ _) zero is calm = grind (is, calm)
+rests-at waits (_ ∷ rest) (suc place) {stream = stream} is calm =
+    rests-at waits rest place {stream = stream} is (grind (calm))
+
+late-at : (rule : Rule) (waits : Bool) (now : ℕ) (all : List Stream) (place : ℕ) {stream : Stream}
+    → get_elem? all place ≡ Some stream → is_late now (first_due rule waits all) ≡ false
+    → is_late now (due rule waits stream) ≡ false
+late-at _ _ _ [] _ never _ = absurd (grind only never)
+late-at rule waits now (first ∷ rest) zero is on_time =
+    grind (is, late-none now (due rule waits first) (first_due rule waits rest) on_time)
+late-at rule waits now (first ∷ rest) (suc place) {stream = stream} is on_time =
+    late-at rule waits now rest place {stream = stream} is
+      (late-none now (due rule waits first) (first_due rule waits rest) on_time).1
+
+-- ## News add tokens behind the others
+
+after-adds : (now : ℕ) (news : List News) (stream : Stream)
+    → (more : List ℕ) × ((after now news stream).held ≡ stream.held ++ more)
+      × ((after now news stream).last_out ≡ stream.last_out)
+after-adds _ [] stream = ([], sym (append-nil stream.held), refl)
+after-adds now (one ∷ news) stream =
+    by (eqb stream.id one.id) refl (after-adds now news (after_one now one stream))
+  where
+    by : (same : Bool) → eqb stream.id one.id ≡ same
+        → (more : List ℕ) × ((after now news (after_one now one stream)).held ≡ (after_one now one stream).held ++ more)
+          × ((after now news (after_one now one stream)).last_out ≡ (after_one now one stream).last_out)
+        → (more : List ℕ) × ((after now (one ∷ news) stream).held ≡ stream.held ++ more)
+          × ((after now (one ∷ news) stream).last_out ≡ stream.last_out)
+    by true same (more, held, last) =
+        (one.tokens ++ more,
+         held ∙ ap (◌++ more) (grind (same)) ∙ append_assoc stream.held one.tokens more,
+         last ∙ grind (same))
+    by false other (more, held, last) = (more, held ∙ ap (◌++ more) (grind (other)), last ∙ grind (other))
+
+length-sent : (id : ℕ) (tokens : List ℕ) → length (sent id tokens) ≡ length tokens
+length-sent _ [] = refl
+length-sent id (_ ∷ rest) = grind only (length-sent id rest)
+
+length-more : (one two : List ℕ) → length (one ++ two) ≡ length one + length two
+length-more [] _ = grind only
+length-more (_ ∷ rest) two = grind only (length-more rest two)
+
+-- ## In time
+
+-- The time of a token that comes later is never sooner, and the first one's is at least one interval.
+one-interval : (rule : Rule) (at count : ℕ) → 60000 ≤ rule.gap → at < count
+    → interval rule count + covers rule at ≤ covers rule (suc at)
+one-interval rule at count wide less =
+    let shorter = sooner-with-more rule (suc at) count wide (omega only) (omega only less) in grind (shorter)
+
+pub token-in-time : (rule : Rule) (now : ℕ) (paced : Bool) (all news_all : List Stream) (news : List News)
+    (place at : ℕ) {stream : Stream}
+    → 60000 ≤ rule.gap → get_elem? all place ≡ Some stream → all_rest paced all ≡ true
+    → is_late now (first_due rule paced all) ≡ false → at < length stream.held
+    → in_time rule now news_all (after now news stream) stream at ≡ true
+token-in-time rule now paced all news_all news place at {stream = stream} wide is calm on_time held =
+    by_held stream.held refl (after-adds now news stream)
+  where
+    rested : is_resting paced stream ≡ true
+    rested = rests-at paced all place {stream = stream} is calm
+    due_so : is_late now (due rule paced stream) ≡ false
+    due_so = late-at rule paced now all place {stream = stream} is on_time
+    next : Stream
+    next = after now news stream
+    by_held : (tokens : List ℕ) → stream.held ≡ tokens
+        → (more : List ℕ) × (next.held ≡ stream.held ++ more) × (next.last_out ≡ stream.last_out)
+        → in_time rule now news_all next stream at ≡ true
+    by_held [] none _ = absurd (grind only (held, none))
+    by_held (token ∷ rest) some (more, all_held, same_last) = by_last stream.last_out refl
+      where
+        next_held : next.held ≡ token ∷ (rest ++ more)
+        next_held = all_held ∙ ap (◌++ more) some
+        by_last : (last : Option ℕ) → stream.last_out ≡ last → in_time rule now news_all next stream at ≡ true
+        by_last None none = absurd (grind (rested, none, some))
+        by_last (Some last) known =
+            let now_so : now ≤ last + interval rule (suc (length rest)) = grind (due_so, rested, known, some) in
+            let less : at < suc (length rest) = grind only (held, some) in
+            let sum = one-interval rule at (suc (length rest)) wide less in
+            by_at at refl now_so less sum
+          where
+            by_at : (which : ℕ) → at ≡ which → now ≤ last + interval rule (suc (length rest))
+                → at < suc (length rest)
+                → interval rule (suc (length rest)) + covers rule at ≤ covers rule (suc at)
+                → in_time rule now news_all next stream at ≡ true
+            by_at zero first now_so less sum =
+                grind (first, now_so, less, sum, next_held, same_last, known,
+                    length-sent next.id (token ∷ (rest ++ more)), length-more rest more)
+            by_at (suc before) later now_so less sum =
+                grind (later, now_so, less, sum, next_held, same_last, known,
+                    length-sent next.id (token ∷ (rest ++ more)), length-more rest more)
+
+-- ## A reserve
+
+-- If each token goes out when it is due, the client never waits longer than the gap before the reserve is at its end.
+play-lasts : (rule : Rule) (later : ℕ) (held : List ℕ) (stream : Stream) (last : ℕ) → 60000 ≤ rule.gap
+    → stream.held ≡ held → stream.last_out ≡ Some last → stream.streams ≡ true → stream.over ≡ false
+    → length held ≤ 256 → later ≤ last + covers rule (length held) + rule.gap
+    → time_since later (play rule (length held) later stream).last_out ≤ rule.gap
+play-lasts rule later [] stream last wide none known _ _ _ soon = grind (none, known, soon)
+play-lasts rule later (token ∷ rest) stream last wide some known shown on few soon =
+    by (ltb later (last + interval rule (suc (length rest)))) refl
+      (play-lasts rule later rest next (last + interval rule (suc (length rest))) wide (ap (λ it. it.held) next_is)
+        (ap (λ it. it.last_out) next_is) (ap (λ it. it.streams) next_is ∙ shown) (ap (λ it. it.over) next_is ∙ on)
+        (omega only few) (omega only soon))
+  where
+    then_due : due rule true stream ≡ Some (last + interval rule (suc (length rest)))
+    then_due = grind (some, known, shown, on, few)
+    next : Stream
+    next = (give rule true (last + interval rule (suc (length rest))) stream).1
+    next_is : next ≡ record stream { held = rest; last_out = Some (last + interval rule (suc (length rest))) }
+    next_is = grind (some, known, shown, on, few)
+    by : (before : Bool) → ltb later (last + interval rule (suc (length rest))) ≡ before
+        → time_since later (play rule (length rest) later next).last_out ≤ rule.gap
+        → time_since later (play rule (suc (length rest)) later stream).last_out ≤ rule.gap
+    by true before _ = grind (before, then_due, known, within-gap rule (suc (length rest)) wide)
+    by false after others = grind (after, then_due, others)
+
+at-most-first : (a b : Option ℕ) {first one : ℕ} → sooner a b ≡ Some first → a ≡ Some one → first ≤ one
+at-most-first _ None sum is = grind only (sum, is)
+at-most-first _ (Some _) sum is = grind (sum, is)
+
+at-most-second : (a b : Option ℕ) {first one : ℕ} → sooner a b ≡ Some first → b ≡ Some one → first ≤ one
+at-most-second None _ sum is = grind only (sum, is)
+at-most-second (Some _) _ sum is = grind (sum, is)
+
+none-first : (a b : Option ℕ) → sooner a b ≡ None → a ≡ None
+none-first None _ _ = refl
+none-first (Some _) None never = absurd (grind only never)
+none-first (Some _) (Some _) never = absurd (grind only never)
+
+none-second : (a b : Option ℕ) → sooner a b ≡ None → b ≡ None
+none-second None _ is = is
+none-second (Some _) None _ = refl
+none-second (Some _) (Some _) never = absurd (grind only never)
+
+none-dries : (rule : Rule) (stream : Stream) (time : ℕ) → dry rule stream ≡ Some time → (all : List Stream) (at : ℕ)
+    → get_elem? all at ≡ Some stream → first_dry rule all ≡ None → ⊥
+none-dries _ _ _ _ [] _ never _ = absurd (grind only never)
+none-dries rule stream time dries (one ∷ rest) zero is none =
+    absurd (grind only (is, dries, none-first (dry rule one) (first_dry rule rest) none))
+none-dries rule stream time dries (one ∷ rest) (suc at) is none =
+    none-dries rule stream time dries rest at is (none-second (dry rule one) (first_dry rule rest) none)
+
+pub first-before : (rule : Rule) (all : List Stream) (place : ℕ) {stream : Stream} {time first : ℕ}
+    → get_elem? all place ≡ Some stream → dry rule stream ≡ Some time → first_dry rule all ≡ Some first → first ≤ time
+first-before _ [] _ never _ _ = absurd (grind only never)
+first-before rule (one ∷ rest) zero {stream = stream} {time = time} is dries sum =
+    at-most-first (dry rule one) (first_dry rule rest) {one = time} sum (grind only (is, dries))
+first-before rule (one ∷ rest) (suc place) {stream = stream} {time = time} {first = first} is dries sum =
+    by (first_dry rule rest) refl
+      (λ other some. first-before rule rest place {stream = stream} {first = other} is dries some)
+  where
+    by : (others : Option ℕ) → first_dry rule rest ≡ others
+        → ((other : ℕ) → first_dry rule rest ≡ Some other → other ≤ time) → first ≤ time
+    by None none _ = absurd (none-dries rule stream time dries rest place is none)
+    by (Some other) some less =
+        let first_less = at-most-second (dry rule one) (first_dry rule rest) {one = other} sum some in
+        omega only (first_less, less other some)
+
+pub covers-all : (rule : Rule) (now time later : ℕ) (all : List Stream) (place : ℕ) {stream : Stream}
+    → 60000 ≤ rule.gap → get_elem? all place ≡ Some stream → all_rest true all ≡ true
+    → (first : ℕ) → first_dry rule all ≡ Some first → now + time ≤ first ⊎ (time ≡ 0) → now < later → later ≤ now + time
+    → is_fine rule later stream ≡ true
+covers-all rule now time later all place {stream = stream} wide is calm first first_is bound after soon =
+    by_shown stream.streams refl
+  where
+    rested : is_resting true stream ≡ true
+    rested = rests-at true all place {stream = stream} is calm
+    before : later ≤ first
+    before = grind only (bound, after, soon)
+    by_shown : (shown : Bool) → stream.streams ≡ shown → is_fine rule later stream ≡ true
+    by_shown false hidden = by_last stream.last_in refl
+      where
+        by_last : (last : Option ℕ) → stream.last_in ≡ last → is_fine rule later stream ≡ true
+        by_last None none = grind (hidden, none)
+        by_last (Some last) some =
+            let less = first-before rule all place {stream = stream} {time = 1100000 + last} is (grind (hidden, some))
+                  first_is in
+            grind (hidden, some, before, less)
+    by_shown true shown = by_last stream.last_out refl
+      where
+        by_last : (last : Option ℕ) → stream.last_out ≡ last → is_fine rule later stream ≡ true
+        by_last None none = by_held stream.held refl
+          where
+            by_held : (held : List ℕ) → stream.held ≡ held → is_fine rule later stream ≡ true
+            by_held [] empty = grind (shown, none, empty)
+            by_held (_ ∷ _) some = absurd (grind (rested, none, some))
+        by_last (Some last) some =
+            let less = first-before rule all place {stream = stream}
+                  {time = rule.gap + (covers rule (length stream.held) + last)} is (grind (shown, some)) first_is in
+            let few : length stream.held ≤ 256 = few_of stream.held refl in
+            let lasts = play-lasts rule later stream.held stream last wide refl some shown (grind (rested)) few
+                  (omega only (before, less)) in
+            grind (shown, lasts)
+          where
+            few_of : (held : List ℕ) → stream.held ≡ held → length stream.held ≤ 256
+            few_of [] empty = grind (empty)
+            few_of (_ ∷ _) full = grind (rested, full)

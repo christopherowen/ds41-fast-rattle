@@ -1,0 +1,195 @@
+//! Says what `stage` thinks of each order, for a comparison with the mover.
+//!
+//! All numbers have four bytes, the lowest first. A question is the message of an order. It is answered before the next
+//! one is read: how many words follow, and these. The first one is 0 if `Stage` refuses the order, 1 if it takes it,
+//! and 2 if `orders` doesn't write such an order, or `share` no such pass. A refused order changes nothing. After it
+//! comes what the mover has by now, as `Stage` knows it: see `tell`.
+
+#![targets("x86_64-linux")]
+
+use orders::{order_of, Order};
+use share::Tables;
+use stage::{Known, Stage};
+use std::io;
+use std::vec::Vec;
+use wire::words::{copy, from_bytes};
+
+const REFUSED: u32 = 0;
+const TAKEN: u32 = 1;
+const NONE: u32 = 2;
+
+#[unconfined]
+fn main() -> u8 {
+    // The orders that were taken. A refused one leaves no `Stage` behind, so these are given again after it.
+    let mut taken: Vec<Vec<u32>> = Vec::new();
+    let mut now: Option<Both> = None;
+    let mut input = Vec::new();
+    loop {
+        let Some(size) = whole(input.as_slice()) else {
+            if !more(&mut input) {
+                return 0;
+            }
+            continue;
+        };
+        let Some(words) = from_bytes(input.as_slice().split_at(size).0) else {
+            return 1;
+        };
+        let mut rest = Vec::new();
+        rest.extend_from_copies(input.as_slice().split_at(size).1);
+        input = rest;
+        let (said, next) = give(now, words.as_slice());
+        now = next;
+        if said == TAKEN {
+            taken.push(words);
+        } else {
+            now = None;
+            for old in taken.as_slice() {
+                now = give(now, old.as_slice()).1;
+            }
+        }
+        let mut output = Vec::new();
+        output.push(said);
+        if let Some(both) = &now {
+            tell(&mut output, &both.stage);
+        }
+        if !say(output.as_slice()) {
+            return 1;
+        }
+    }
+}
+
+/// What rank 0 has: the mirror of the mover, and the tables that all ranks know.
+#[derive(Drop)]
+struct Both {
+    stage: Stage,
+    tables: Tables,
+}
+
+/// What comes of an order, and what is there after it. Before the first one, `Load`, there is nothing.
+fn give(now: Option<Both>, words: &[u32]) -> (u32, Option<Both>) {
+    let Some(order) = order_of(words) else {
+        return (NONE, now);
+    };
+    let Some(both) = now else {
+        return match order {
+            Order::Load { rank: _, rows, pages, slab, checks: _, pack: _ } => {
+                if slab == 0 {
+                    return (REFUSED, None);
+                }
+                let slabs = pages / slab + if pages % slab == 0 { 0 } else { 1 };
+                (TAKEN, Some(Both { stage: Stage::new(rows, pages, slab, slabs), tables: Tables::new(64) }))
+            }
+            _ => (REFUSED, None),
+        };
+    };
+    let Both { stage, mut tables } = both;
+    let next = match &order {
+        Order::Run { as_many: _, asked, work } => match tables.follow(work.as_slice()) {
+            Some(work) => stage.run(asked.as_slice(), &work),
+            None => return (NONE, None),
+        },
+        _ => stage.give(&order),
+    };
+    match next {
+        Some(stage) => (TAKEN, Some(Both { stage, tables })),
+        None => (REFUSED, None),
+    }
+}
+
+/// In this order: each slot, with 10 numbers. Then lists: which slabs have memory, the number and the length of each
+/// checkpoint, the chunk that has stopped (slot, first position, rows, layer, kind, prompt), the branches (slot, base,
+/// whether they ran, and the slot, the drafts before it and the length of each). At last for how many rows `Experts`
+/// may ask, and for how many drafts `Follow`.
+fn tell(output: &mut Vec<u32>, stage: &Stage) {
+    for known in stage.slots.as_slice() {
+        tell_slot(output, known);
+    }
+    let mut list = Vec::new();
+    let mut slab: u32 = 0;
+    for &mapped in stage.mapped.as_slice() {
+        if mapped {
+            list.push(slab);
+        }
+        slab = if slab < 4294967295 { slab + 1 } else { slab };
+    }
+    put_list(output, list.as_slice());
+    let mut list = Vec::new();
+    for point in stage.points.as_slice() {
+        list.push(point.number);
+        list.push(point.length);
+    }
+    put_list(output, list.as_slice());
+    let mut list = Vec::new();
+    if let Some(half) = &stage.half {
+        list.extend_from_copies(&[half.part.slot, half.part.from, size(half.part.tokens.len())]);
+        list.extend_from_copies(&[half.layer, half.kind, half.prompt]);
+    }
+    put_list(output, list.as_slice());
+    let mut list = Vec::new();
+    if let Some(forked) = &stage.forked {
+        list.extend_from_copies(&[forked.slot, forked.base, bit(forked.ran)]);
+        for one in forked.branches.as_slice() {
+            list.extend_from_copies(&[one.slot, one.depth, one.length]);
+        }
+    }
+    put_list(output, list.as_slice());
+    output.push(stage.routed);
+    output.push(stage.drafted);
+}
+
+fn tell_slot(output: &mut Vec<u32>, known: &Known) {
+    output.extend_from_copies(&[known.length, known.from, known.rows, bit(known.unsure), known.last]);
+    output.extend_from_copies(&[known.whole, known.kept, bit(known.window), bit(known.end), 0]);
+}
+
+fn bit(yes: bool) -> u32 {
+    if yes { 1 } else { 0 }
+}
+
+fn size(count: usize) -> u32 {
+    (count % 4294967296) as u32
+}
+
+fn put_list(output: &mut Vec<u32>, list: &[u32]) {
+    output.push(size(list.len()));
+    output.extend_from_copies(list);
+}
+
+/// How many bytes the first message has, if they are all there.
+fn whole(input: &[u8]) -> Option<usize>
+    ensures { (count : _) → result ≡ Some count → count ≤ length input.now }
+{
+    if input.len() < 8 {
+        return None;
+    }
+    let size = 8 + 4 * u32::from_le_bytes([input[4], input[5], input[6], input[7]]) as usize;
+    if input.len() < size { None } else { Some(size) }
+}
+
+/// Reads what is there, or waits for it. There may be no more.
+#[unconfined]
+fn more(input: &mut Vec<u8>) -> bool {
+    let mut buffer = [0; 65536];
+    let Ok(count) = io::read(0, &mut buffer) else {
+        return false;
+    };
+    input.extend_from_copies(buffer.split_at(count).0);
+    count > 0
+}
+
+#[unconfined]
+fn say(words: &[u32]) -> bool {
+    let mut bytes = Vec::new();
+    bytes.extend_from_copies(&size(words.len()).to_le_bytes());
+    for &word in words {
+        bytes.extend_from_copies(&word.to_le_bytes());
+    }
+    let mut rest = bytes.as_slice();
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return false;
+        };
+        rest = rest.split_at(count).1;
+    }
+    true
+}

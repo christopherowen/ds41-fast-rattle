@@ -1,0 +1,172 @@
+//! Any words, from rank 0 to all workers, and each worker's own words back. The engine's orders go this way, and what
+//! each rank's mover answers.
+//!
+//! A rank waits for its links together with its other sockets and pipes. It gives `descriptors` to its own `ppoll`, and
+//! calls `next` or `heard_from` for those that are ready.
+
+ghost { from Rattle.links.specs.Relay use AreShort, Comes, PassesOn, RepliedPart, Replies, replied };
+ghost { from Rattle.links.specs.Round use Fits, Says, Talks, after_turn };
+ghost { from Rattle.links.specs.Talk use Timely };
+ghost { from Rattle.std.specs.System.Io use Own };
+ghost { from native.List use length };
+
+use crate::commands::Told;
+use crate::frame::{self, Heard, MOST, Wanted};
+use crate::star::Links;
+use std::vec::Vec;
+
+/// What a message is for.
+const PASSED: u32 = 8;
+const REPLY: u32 = 9;
+
+#[derive(Drop)]
+pub enum Next {
+    Got(Vec<u32>),
+    /// No message has begun yet.
+    Nothing,
+    /// The other side is gone, or it sent something else. All links are closed.
+    Broken,
+}
+
+#[partial]
+#[never_panics]
+fn hear_replies(sockets: &[u32], turn: u32, deadline: u64) -> Option<Vec<Vec<u32>>>
+    ensures size { elim result [ Some lists ↦ (length lists ≡ length sockets.now) × AreShort lists | None ↦ ⊤ ] }
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io {
+        elim result [
+            Some lists ↦ Talks deadline io.old (replied turn sockets.now lists) io.new
+            | None ↦ RepliedPart deadline turn sockets.now io.old io.new
+        ]
+    }
+{
+    let wanted = Wanted { turn, kind: REPLY, fewest: 0, most: MOST };
+    let mut lists = Vec::new();
+    for &socket in sockets {
+        let Heard::Whole(words) = frame::take(socket, &wanted, deadline, deadline) else {
+            return None;
+        };
+        lists.push(words);
+    }
+    Some(lists)
+}
+
+impl Links {
+    /// The sockets, for a `ppoll` of the caller's that asks for `POLLIN`. Rank 0 has one for each worker, rank 1 first,
+    /// and a worker has one, for rank 0. Broken links have none.
+    ///
+    /// One is ready if some of a message is there, or if the other side is gone. `next` and `heard_from` say which.
+    /// The caller must not read, write or close them. They are valid until a call breaks the links.
+    #[total]
+    pub fn descriptors(&self) -> &[u32]
+        ensures { result.now ≡ self.now.sockets }
+    {
+        self.sockets()
+    }
+
+    /// Rank 0 passes these words on to all workers, as they are.
+    #[partial]
+    #[never_panics]
+    pub fn pass_on(&mut self, words: &[u32], deadline: u64) -> Told
+        always io { Own (Timely deadline io.old) io.log }
+        ensures io { PassesOn deadline words.now self.old self.new io.old io.new result }
+    {
+        if words.len() > MOST as usize {
+            return Told::NoSuch;
+        }
+        if self.say(PASSED, words, deadline) { Told::Yes } else { Told::Broken }
+    }
+
+    /// The words that rank 0 passes on next. They have to begin until `first`, and end until `last`. If `first` is over
+    /// already, this doesn't wait for a message, and only takes one that has begun.
+    #[partial]
+    #[never_panics]
+    pub fn next(&mut self, first: u64, last: u64) -> Next
+        requires worker { self.old.rank ≡ 0 → ⊥ }
+        requires order { first ≤ last }
+        always io { Own (Timely last io.old) io.log }
+        ensures io { Comes first last 8 0 self.old (after_turn self.old) self.new io.old io.new result }
+    {
+        let next = self.hear_at(0, PASSED, first, last);
+        if let Next::Got(_) = &next {
+            self.count_one();
+        }
+        next
+    }
+
+    /// Tells rank 0 what came of the words that it passed on. Each worker has to do that once.
+    #[partial]
+    #[never_panics]
+    pub fn reply(&mut self, words: &[u32], deadline: u64) -> bool
+        requires { length words.now ≤ 16777216 }
+        always io { Own (Timely deadline io.old) io.log }
+        ensures io { Says deadline 9 words.now self.old self.new io.old io.new result }
+    {
+        self.say(REPLY, words, deadline)
+    }
+
+    /// What all workers replied, rank 1 first. This waits for them.
+    #[partial]
+    #[never_panics]
+    pub fn heard(&mut self, deadline: u64) -> Option<Vec<Vec<u32>>>
+        always io { Own (Timely deadline io.old) io.log }
+        ensures io { Replies deadline self.old self.new io.old io.new result }
+    {
+        if self.sockets().len() == 0 {
+            return None;
+        }
+        let Some(lists) = hear_replies(self.sockets(), self.turn(), deadline) else {
+            self.close();
+            return None;
+        };
+        self.count_one();
+        Some(lists)
+    }
+
+    /// What one worker replied. That has to begin until `first`, and end until `last`. If `first` is over already, this
+    /// doesn't wait for a reply, and only takes one that has begun. Short replies come in one piece.
+    ///
+    /// Each worker's reply can be taken in any order. Once all are there, the caller has to call `all_heard`.
+    #[partial]
+    #[never_panics]
+    pub fn heard_from(&mut self, rank: u32, first: u64, last: u64) -> Next
+        requires root { self.old.rank ≡ 0 }
+        requires other { (0 < rank) × (rank < self.old.ranks) }
+        requires order { first ≤ last }
+        always io { Own (Timely last io.old) io.log }
+        ensures io { Comes first last 9 (rank - 1) self.old self.old self.new io.old io.new result }
+    {
+        self.hear_at(rank as usize - 1, REPLY, first, last)
+    }
+
+    /// Rank 0 has every worker's reply, and goes on to the next message.
+    #[total]
+    pub fn all_heard(&mut self)
+        ensures { self.new ≡ after_turn self.old }
+    {
+        self.count_one();
+    }
+
+    /// The next message on one link. It isn't counted yet.
+    #[partial]
+    #[never_panics]
+    fn hear_at(&mut self, place: usize, kind: u32, first: u64, last: u64) -> Next
+        requires place { (self.old.sockets ≡ []) ⊎ (place < length self.old.sockets) }
+        requires order { first ≤ last }
+        always io { Own (Timely last io.old) io.log }
+        ensures io { Comes first last kind place self.old self.old self.new io.old io.new result }
+    {
+        if self.sockets().len() == 0 {
+            return Next::Broken;
+        }
+        let wanted = Wanted { turn: self.turn(), kind, fewest: 0, most: MOST };
+        match frame::take(self.sockets()[place], &wanted, first, last) {
+            Heard::Whole(words) => Next::Got(words),
+            Heard::Nothing => Next::Nothing,
+            Heard::Broken => {
+                self.close();
+                Next::Broken
+            }
+        }
+    }
+}

@@ -3,14 +3,15 @@
 pub mod Cells
 pub mod Slots
 pub mod Sums
-from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.pool.types use Own
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.pool.types use Backing, Own, Pool
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length, set, take
-from std.Bool use ◌&&◌
+from std.Bool use Bool, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, some
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
 -- How often a list has this page.
@@ -86,3 +87,77 @@ abbrev pub OwnedFree : Own → (before after : ℕ) → Type 0
 OwnedFree Own.Ours before after = after ≡ before
 OwnedFree Own.Full before after = (after ≡ before) × (before ≡ 0)
 OwnedFree (Own.Copy _ _) before after = after + 1 ≡ before
+
+-- ## Memory
+
+-- The slab that a page is in, if a slab has `size` pages.
+abbrev pub slab_of : (page size : ℕ) → ℕ
+slab_of page size = page / size
+
+-- How many slabs so many pages make.
+abbrev pub slabs_of : (pages size : ℕ) → ℕ
+slabs_of pages size = (pages + (size - 1)) / size
+
+-- How many pages a slab has. The last one may have fewer than the others.
+abbrev pub pages_in : (slab size pages : ℕ) → ℕ
+pages_in slab size pages = min size (pages - slab * size)
+
+abbrev pub has_memory : (page : ℕ) → Backing → Bool
+has_memory page backing = get_or backing.mapped (slab_of page backing.slab) false
+
+-- Exactly the pages of the slabs without memory are away.
+abbrev pub Apart : Backing → (pages : ℕ) → Type 0
+Apart backing pages =
+    (page : ℕ) → count page backing.away ≡ cond (ltb page pages && not (has_memory page backing)) 1 0
+
+abbrev pub all_away : (slabs : ℕ) → List Bool
+all_away zero = []
+all_away (suc slabs) = false ∷ all_away slabs
+
+abbrev pub in_slab : (size slab : ℕ) → List ℕ → List ℕ
+in_slab _ _ [] = []
+in_slab size slab (page ∷ rest) =
+    cond (eqb (slab_of page size) slab) (page ∷ in_slab size slab rest) (in_slab size slab rest)
+
+abbrev pub other_slabs : (size slab : ℕ) → List ℕ → List ℕ
+other_slabs _ _ [] = []
+other_slabs size slab (page ∷ rest) =
+    cond (eqb (slab_of page size) slab) (other_slabs size slab rest) (page ∷ other_slabs size slab rest)
+
+abbrev pub CannotAdd : (slab : ℕ) → Pool → Type 0
+CannotAdd slab pool = (length pool.backing.mapped ≤ slab) ⊎ (get_or pool.backing.mapped slab false ≡ true)
+
+-- Whether a page of the slab is in a table.
+abbrev pub UsedSlab : (is : Bool) → (slab : ℕ) → Pool → Type 0
+UsedSlab true slab pool = (page : ℕ) × (slab_of page pool.backing.slab ≡ slab) × (0 < uses page pool.tables)
+UsedSlab false slab pool = (page : ℕ) → slab_of page pool.backing.slab ≡ slab → uses page pool.tables ≡ 0
+
+abbrev pub CannotTake : (slab : ℕ) → Pool → Type 0
+CannotTake slab pool = (get_or pool.backing.mapped slab false ≡ false) ⊎ UsedSlab true slab pool
+
+-- What stays when a slab gets memory, or loses it.
+pub record SameTables (before after : Pool) : Type 0 where
+  pub tables : after.tables ≡ before.tables
+  pub holders : after.holders ≡ before.holders
+  pub size : after.backing.slab ≡ before.backing.slab
+
+-- The slab has memory now, and all its pages are free. Nothing else differs.
+pub record AddsSlab (slab : ℕ) (before after : Pool) : Type 0 where
+  pub was : (slab < length before.backing.mapped) × (get_or before.backing.mapped slab false ≡ false)
+  pub mapped : after.backing.mapped ≡ set before.backing.mapped slab true
+  pub same : SameTables before after
+  pub free : length after.free ≡ length before.free + pages_in slab before.backing.slab (length before.holders)
+  pub away :
+      length after.backing.away + pages_in slab before.backing.slab (length before.holders)
+      ≡ length before.backing.away
+
+-- The slab has no memory now. No table had one of its pages.
+pub record TakesSlab (slab : ℕ) (before after : Pool) : Type 0 where
+  pub was : (slab < length before.backing.mapped) × (get_or before.backing.mapped slab false ≡ true)
+  pub unused : UsedSlab false slab before
+  pub mapped : after.backing.mapped ≡ set before.backing.mapped slab false
+  pub same : SameTables before after
+  pub free : length after.free + pages_in slab before.backing.slab (length before.holders) ≡ length before.free
+  pub away :
+      length after.backing.away
+      ≡ length before.backing.away + pages_in slab before.backing.slab (length before.holders)
