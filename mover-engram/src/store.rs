@@ -388,7 +388,10 @@ impl Store {
         check!(len(&one) == 0 || len(&two) == 0, "a block with tokens of both halves");
         let (own, quarter, before) =
             if len(&one) > 0 { (one, &quarters[0], 0) } else { (two, &quarters[1], len(&quarters[0])) };
-        let from = if own.is_empty() { 0 } else { before + own.start - quarter.start };
+        if own.is_empty() {
+            return Ok(Found { prompt: true, tokens: 0..0, from: 0 });
+        }
+        let from = before + own.start - quarter.start;
         Ok(Found { prompt: true, tokens: own.start - block.start..own.end - block.start, from })
     }
 
