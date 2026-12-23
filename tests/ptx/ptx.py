@@ -13,7 +13,7 @@ def library():
                         '-Wall', '-Wno-misleading-indentation', '-Wno-parentheses', source, '-o', f'{made}.{os.getpid()}', '-lpthread'], check=True)
         os.replace(f'{made}.{os.getpid()}', made)
     lib = c.CDLL(made)
-    for name in 'px_error px_find px_names px_params px_notes px_cover px_line'.split(): getattr(lib, name).restype = c.c_char_p
+    for name in 'px_error px_find px_names px_params px_notes px_cover px_line px_early'.split(): getattr(lib, name).restype = c.c_char_p
     lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64
     return lib
 
@@ -108,6 +108,7 @@ class Module:
                          len(buffers), '\n'.join(buffers).encode(), jobs or int(os.environ.get('PTX_JOBS', '4')), c.c_uint64(limit), flip, int(reverse), int(races), c.c_uint64(seed), c.byref(out))
         for variable in sets or {}: self.set(variable, bytes(8))
         self.notes = LIB.px_notes().decode().strip(); self.hinted = LIB.px_hinted()
+        early = LIB.px_early().decode(); self.waited = early[0] == 'w'; self.lets_go = early[1] == 'g'; self.early = dict(zip(buffers, map(int, early[2:])))
         if bad: raise Wrong(f'{name}: {LIB.px_error().decode()}')
         return out.value
 
@@ -178,12 +179,12 @@ def weaker(cpp, rust):
 
 class Pair:
     """A kernel in C++ and its port. `make(rng, **sizes)` returns the buffers, the C++ launch or launches, the Rust ones, buffers that may differ, and `linked`'s links."""
-    def __init__(self, cuda, rust): self.cuda, self.rust, self.ran, self.failed, self.compared = cuda, rust, 0, 0, set()
+    def __init__(self, cuda, rust): self.cuda, self.rust, self.ran, self.failed, self.compared, self.variants = cuda, rust, 0, 0, set(), set()
 
     def once(self, make, seed, flip=None, reverse=False, races=False, fuse=0, **sizes):
         rust_ran = 0
         buffers, cpp, port, *rest = make(np.random.default_rng(seed), **sizes); loose = rest[0] if rest else (); links = rest[1] if len(rest) > 1 else {}
-        cpp, port = ([it] if isinstance(it, Call) else it for it in (cpp, port)); sides = []; hinted = []
+        cpp, port = ([it] if isinstance(it, Call) else it for it in (cpp, port)); sides = []; hinted = []; soon = [{}, {}]; waited = [False, False]; go = [False, False]
         for module, calls in ((self.cuda, cpp), (self.rust, port)):
             if flip and module is self.cuda and self.kept is not None: sides.append(self.kept[0]); hinted.append(self.kept[1]); continue
             hinted.append(0); mine = linked({n: fresh(b) for n, b in buffers.items()}, links)
@@ -193,11 +194,18 @@ class Pair:
                 for a, n in it.aligned.items(): module.align(it.name, a, n)
                 ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000, only=it.only, sets=it.sets, jobs=it.jobs, fuse=fuse)
                 if module is self.rust: rust_ran = max(rust_ran, ran)
-                hinted[-1] += module.hinted
+                hinted[-1] += module.hinted; k = module is self.rust; waited[k] |= module.waited; go[k] |= module.lets_go
+                for n, bits in module.early.items(): soon[k][n] = soon[k].get(n, 0) | bits
                 if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('race')}; self.notes |= {n for n in module.notes.split('\n') if n and not n.startswith('race')}
             sides.append(unlinked(mine, links))
-        self.kept = sides[0], hinted[0]; self.port = port; self.cpp = cpp; self.compared |= {x.name.split('<')[0].split('::')[-1] for x in cpp}
+        self.kept = sides[0], hinted[0]; self.port = port; self.cpp = cpp; self.compared |= {x.name.split('<')[0].split('::')[-1] for x in cpp}; self.variants |= {self.cuda.kernel(x.name) for x in cpp}
         if self.hints and (hinted[0] - hinted[1]) % 2 ** 64: return 'the two prefetch different lines'
+        if go[0] != go[1] and not flip and not self.early: return f'only the {"C++" if go[0] else "Rust"} lets the next kernel start early (griddepcontrol.launch_dependents)'
+        if waited[0] and not flip and not self.early:
+            if not waited[1]: return "it doesn't wait for the kernel before, as the C++ does (griddepcontrol.wait)"
+            for n, bits in soon[1].items():
+                more = bits & ~soon[0].get(n, 0)
+                if more: return f'it {"writes" if more & 2 else "reads"} {n} before it waits for the kernel before, and the C++ only after'
         if not flip: self.longest = max(getattr(self, 'longest', 0), rust_ran)
         for n, b in buffers.items():
             if n not in loose and not np.array_equal(sides[0][n], sides[1][n]): return f'{n}: {differ(sides[0][n], sides[1][n], np.ascontiguousarray(b))}'
@@ -205,9 +213,9 @@ class Pair:
         self.changed = [n for n in buffers if not np.array_equal(sides[0][n], first[n])]
         return None
 
-    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None):
-        """`handover` says how blocks or warps order what looks like a race, if they do. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, and `fused` why it doesn't matter what ptxas fuses. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
-        start = time.time(); self.longest = 0; self.hints = hints; changes = False; self.races = [set(), set()]; self.notes = set()
+    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None):
+        """`handover` says how blocks or warps order what looks like a race, if they do. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, and `early` why it may do otherwise than the C++ while the kernel before still runs. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
+        start = time.time(); self.longest = 0; self.hints = hints; self.early = early; changes = False; self.races = [set(), set()]; self.notes = set()
         try:
             for sizes in cases:
                 for seed in range(seeds):
@@ -229,6 +237,11 @@ class Pair:
         _, share = self.cover()
         caught = self.flips(make, cases, flips) if flips else 'not tried'
         self.ran += 1; print(f'ok   {name}: {len(cases) * seeds} runs, ran {share}, {caught}, {time.time() - start:.1f} s', flush=True); return True
+
+    def has(self, name):
+        """Whether a test compared this C++ kernel, with these template arguments."""
+        try: return self.cuda.kernel(name) in self.variants
+        except Wrong: return False
 
     def cover(self):
         out = []
@@ -264,6 +277,14 @@ class Pair:
 TESTS = {}
 
 
+def by_default(kernels):
+    """The variants of these kernels that ds41-fast launches with its usual settings, as tests/trace recorded them."""
+    path = f'{HERE}/../trace/default_variants.txt'
+    if not os.path.exists(path): print('no list of the default variants: tests/trace has none'); return []
+    lines = [line.split(None, 1)[1].split(' block ')[0].removesuffix('<>') for line in open(path) if line[0] != '#']
+    return [it for it in dict.fromkeys(lines) if it.split('<')[0] in kernels]
+
+
 def test(name, module='runtime', **how):
     """Marks a function that makes the buffers and launches of a kernel. `module` has the C++ one."""
     def keep(make): TESTS[name] = (module, make, how); return make
@@ -281,4 +302,6 @@ def main(crate):
         said = [line.split()[1] for line in open(f'{os.environ["RUST"]}/{crate}/kernels.txt') if ' ported' in line and line[0] != '#']
         alone = [it for it in said if not any(it in pair.compared for pair in pairs.values())]
         if alone: bad += 1; print('FAIL: the list calls these ported, and no test compared them: ' + ', '.join(alone))
+        left = [it for it in by_default(said) if not any(pair.has(it) for pair in pairs.values())]
+        if left: bad += 1; print('FAIL: ds41-fast launches these by default, and no test compared them:\n  ' + '\n  '.join(left))
     print(f'{"FAIL" if bad else "PASS"}: {n - bad} of {n} kernels'); sys.exit(bool(bad or not n))
