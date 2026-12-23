@@ -93,6 +93,8 @@ pub struct Pass {
     rows: usize,
     /// The first position, if the kernels find the rows of a window themselves. `inline_win_p0_`.
     pub inline: Option<u32>,
+    /// A mark for each row that an image fills, if the pass has any. Whoever ports images makes it. `d_vis_row_mask`.
+    pub images: Option<Buffer<u8>>,
 }
 
 impl Block {
@@ -112,7 +114,7 @@ impl Pass {
             samples("h_fwd_spos", Part::SampledAt)?,
             samples("h_fwd_temps", Part::Temperatures)?,
         ];
-        Ok(Self { few: Block::new(device, "d_dec_meta_slab", FEW)?, many, samples, rows: 0, inline: None })
+        Ok(Self { few: Block::new(device, "d_dec_meta_slab", FEW)?, many, samples, rows: 0, inline: None, images: None })
     }
 
     pub fn rows(&self) -> usize {

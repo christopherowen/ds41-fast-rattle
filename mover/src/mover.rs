@@ -6,7 +6,7 @@ use crate::branches;
 use crate::check;
 use crate::device::{Device, Names, Stream};
 use crate::drafter::{self, Drafter};
-use crate::engram::{self, Engram};
+use crate::engram::{self, Engram, store::Store};
 use crate::error::Result;
 use crate::kernels::Kernels;
 use crate::layers::Layers;
@@ -25,6 +25,7 @@ use std::rc::Rc;
 pub struct Mover {
     names: Option<Names>,
     ring: Rc<dyn Ring>,
+    store: Rc<dyn Store>,
     loaded: Option<Loaded>,
 }
 
@@ -47,14 +48,14 @@ pub struct Loaded {
 }
 
 impl Mover {
-    pub fn new(names: Option<Names>, ring: Rc<dyn Ring>) -> Self {
-        Self { names, ring, loaded: None }
+    pub fn new(names: Option<Names>, ring: Rc<dyn Ring>, store: Rc<dyn Store>) -> Self {
+        Self { names, ring, store, loaded: None }
     }
 }
 
 impl Loaded {
     /// `Ds41Tp4Runtime::init`, and before that the weights.
-    fn new(names: Option<Names>, ring: Rc<dyn Ring>, order: Order) -> Result<Self> {
+    fn new(names: Option<Names>, ring: Rc<dyn Ring>, store: Rc<dyn Store>, order: Order) -> Result<Self> {
         let Order::Load { rank, rows, pages, slab, checks, pack } = order else {
             return Err(crate::error::Error::new(format!("order {} comes before the one to load", order.kind())));
         };
@@ -68,7 +69,7 @@ impl Loaded {
         let most = rows as usize;
         let pass = Pass::new(&device, most)?;
         let layers = Layers::new(&device, most)?;
-        let engram = Engram::new(&device, most)?;
+        let engram = Engram::new(&device, most, rank as usize, store)?;
         let passes = Passes::new(&device, most)?;
         let drafter = Drafter::new(&device, most)?;
         device.settle()?;
@@ -81,7 +82,8 @@ impl Obey for Mover {
     fn obey(&mut self, order: Order) -> Result<Answer> {
         let Some(all) = &mut self.loaded else {
             if order != Order::Stop {
-                self.loaded = Some(Loaded::new(self.names.clone(), Rc::clone(&self.ring), order)?);
+                let (ring, store) = (Rc::clone(&self.ring), Rc::clone(&self.store));
+                self.loaded = Some(Loaded::new(self.names.clone(), ring, store, order)?);
             }
             return Ok(Answer::Done);
         };

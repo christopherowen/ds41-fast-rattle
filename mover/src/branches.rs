@@ -200,6 +200,7 @@ impl Slots {
         let known = &mut self.known[slot];
         check!(length <= known.length, "slot {slot} goes back to {length}, and has {} tokens", known.length);
         let (old, unsure) = (std::mem::replace(&mut known.length, length), known.unsure.take());
+        known.lose(old - length);
         let program = &kernels.core.slots;
         if length < old {
             if let Some(saved) = unsure.as_ref().filter(|saved| saved.contains(&length)) {
@@ -384,7 +385,10 @@ impl Slots {
                 rows.end - 1,
             )?;
         }
-        self.known[to].length = rows.end;
+        // It has all tokens before its own ones too.
+        let mut own = self.known[from].clone();
+        own.lose(own.length - rows.end);
+        (self.known[to].length, self.known[to].last) = (rows.end, own.last);
         Ok(())
     }
 
@@ -404,7 +408,8 @@ impl Slots {
 
     /// A slot that has started over gets the pages of the first `kept` tokens from another one, with its next pass. The
     /// tokens from `from` on run again, so that its window is as if all had. Their entries are there already, and the
-    /// other slot may be reading them: see `hide`. `arm_prefix_resume` and `arm_resume_redirect`.
+    /// other slot may be reading them: see `hide`. Before its next pass somebody has to say in `learn` which tokens are
+    /// before `from`. `arm_prefix_resume` and `arm_resume_redirect`.
     pub fn replay(&mut self, stream: &Stream, slot: usize, from: u32, kept: u32) -> Result<()> {
         self.is_whole(slot)?;
         let length = self.known[slot].length;

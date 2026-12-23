@@ -33,7 +33,7 @@ class Rules:
 
     def __init__(self):
         self.launches, self.lines, self.renamed, self.hosts = {}, [], {}, []
-        self.mixed, self.covered, self.moved, self.said = {}, [], [], []
+        self.mixed, self.covered, self.moved, self.said, self.eager = {}, [], [], [], []
 
     def launch(self, name):
         """Marks a function that takes a `Launch` and returns the name and the arguments of the launch here. A slice is
@@ -65,6 +65,10 @@ class Rules:
         """Which lines of ds41-fast are ported in phases of which only parts are. All rules for a phase count together.
         `until` ends this one at the first line that matches."""
         self.covered.append((re.compile(phases), re.compile(lines), until and re.compile(until)))
+
+    def without_graphs(self, phases, lines, reason):
+        """Lines that ds41-fast captures into a graph and runs so, and that run without one here."""
+        self.eager.append((re.compile(phases), re.compile(r'^[|>] .*(' + lines + ')'), reason))
 
     def anywhere(self, pattern, reason, phases='.*'):
         """Lines that may come at another place of the same phase."""
@@ -169,6 +173,16 @@ def main():
                 if pattern.search(line): chosen.add(i)
         return [lines[i] for i in sorted(chosen)]
 
+    def run(phase, lines):
+        """Without those that are only captured, and as if the others weren't in a graph."""
+        for phases, pattern, reason in rules.eager:
+            if not phases.fullmatch(phase): continue
+            graphs = [bool(pattern.search(line)) for line in lines]
+            used['cpp', reason] += sum(graphs)
+            lines = [line[2:] if graph else line for line, graph in zip(lines, graphs)
+                     if not (graph and line[0] == '|')]
+        return lines
+
     def move(lines, others):
         """Takes out of both what may come anywhere and is in both."""
         for pattern, reason, phases in rules.moved:
@@ -231,7 +245,7 @@ def main():
     show = int(options['--show'])
     for phase, lines in rust.items():
         if phase not in cpp or options['--phase'] and not re.fullmatch(options['--phase'], phase): continue
-        theirs = [renamed(line) for line in ported_lines(phase, cpp[phase]) if keep('cpp', line, phase)]
+        theirs = [renamed(line) for line in ported_lines(phase, run(phase, cpp[phase])) if keep('cpp', line, phase)]
         lines = [hosted(line) for line in lines if keep('rust', line, phase)]
         theirs = [here(line) for line in theirs]
         if phase in rules.mixed:

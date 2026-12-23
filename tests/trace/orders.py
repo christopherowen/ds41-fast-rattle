@@ -39,14 +39,15 @@ def give(data, fail='', out=out):
     return done.returncode, answers, done.stderr.decode().strip().split('\n')[-1]
 
 sys.stdout.reconfigure(line_buffering=True)
-work = [message(MAP, 2, 0, 1), message(KEEP, 9, 100, 1), message(RESTORE, 9, 100, 1), message(FORGET, 1, 1),
-        message(UNMAP, 1, 1), message(MAP, 1, 1)]
+# The second one is two orders: only a slot with tokens can be kept.
+work = [message(MAP, 2, 0, 1), message(REPLAY, 9, 128, 256) + message(KEEP, 9, 128, 1), message(RESTORE, 9, 128, 1),
+        message(FORGET, 1, 1), message(UNMAP, 1, 1), message(MAP, 1, 1)]
 stop = message(STOP)
-def run_12(page, *copies):
-    """A prompt of 12 tokens in slot 0, whose tables have a page each, the first of which is `page`. `copies` are pages
-    that are copied before it."""
-    work = [1, 0, 40, len(copies), 1, *(page for pair in copies for page in pair), 0, 0, 12, *range(12), 0]
-    for each in (page, 1, 2, 3): work += [0, 1, each]
+def run_12(page, *copies, slot=0, start=0):
+    """12 tokens of a prompt, whose tables have a page for each 64 tokens, the first of which is `page`. `copies` are
+    pages that are copied before it."""
+    work = [1, 0, 40, len(copies), 1, *(page for pair in copies for page in pair), slot, start, 12, *range(12), 0]
+    for each in (page, 1, 2, 3): work += [0, start // 64 + 1, *[each] * (start // 64 + 1)]
     return message(RUN, 0, 1, 12, 42, 0, 0, 0, 0, len(work), *work)
 NONE = 0xffffffff
 def branch(slot, base, *branches):
@@ -60,7 +61,7 @@ def copied(page, to):
             for size in (64 * 288, 64 * 68)]
 # What it is given, which call fails, the status, the kinds of the answers, and lines that its trace has in this order.
 cases = [
-    ('all orders', load() + b''.join(work) + stop, '', 0, [DONE] * 8),
+    ('all orders', load() + b''.join(work) + stop, '', 0, [DONE] * 9),
     ('stop before anything', stop, '', 0, [DONE]),
     # The slabs of an order that is answered with `Full` are not there, so slab 0 can be asked for again.
     ('no memory at all', load() + work[0] + stop, 'cuMemCreate:1', 0, [DONE, FULL, DONE]),
@@ -69,7 +70,7 @@ cases = [
     ('slots split and go back', splits + message(JOIN, 3, NONE, 0) + message(CUT, 1, 3, 100, 0)
      + branch(3, 100, (5, 7, 1)) + message(JOIN, 3, NONE, 0) + message(RESET, 1, 3) + message(REPLAY, 3, 256, 384)
      + stop, '', 0, [DONE] * 11),
-    ('no memory later', load() + b''.join(work) + stop, 'cuMemCreate:67', 0, [DONE] * 6 + [FULL, DONE]),
+    ('no memory later', load() + b''.join(work) + stop, 'cuMemCreate:67', 0, [DONE] * 7 + [FULL, DONE]),
 ]
 for what, data, answers in [
         ('the engine goes away', b'', 0),
@@ -86,11 +87,19 @@ for what, data, answers in [
         ('a slab that is there', load() + work[0] * 2 + stop, 2),
         ('a slab that is not there', load() + work[4] + stop, 1),
         ('no such checkpoint', load() + work[2] + stop, 1),
-        ('another length', load() + work[0] + work[1] + message(RESTORE, 9, 99, 1) + stop, 3),
+        ('another length', load() + work[0] + work[1] + message(RESTORE, 9, 99, 1) + stop, 4),
         ('a pass that is none', load() + message(RUN, 0, 0, 1, 7) + stop, 1),
         ('a pass with a page that has no memory', load() + work[0] + run_12(2048 * 2) + stop, 2),
         ('a copy of a page that has no memory', load() + work[0] + run_12(0, (5, 4096)) + stop, 2),
         ('a pass, of which only the start is ported', load() + work[0] + run_12(0) + stop, 2),
+        ('a pass after tokens that nobody knows', shares + work[0] + run_12(0, slot=3, start=128) + stop, 4),
+        ('it knows two of them',
+         shares + work[0] + message(AHEAD, 3, 126, 2, 7, 8) + run_12(0, slot=3, start=128) + stop, 5),
+        ('other tokens than before',
+         shares + message(AHEAD, 3, 125, 3, 7, 8, 9) + message(AHEAD, 3, 127, 1, 8) + stop, 4),
+        ('tokens past the longest text', load() + message(AHEAD, 3, 1 << 20, 1, 7) + stop, 1),
+        ('tokens of no slot', load() + message(AHEAD, 64, 0, 0) + stop, 1),
+        ('a slot is kept with another length', load() + message(KEEP, 9, 100, 1) + stop, 1),
         ('two branches at a time', splits + branch(0, 0, (6, 0, 1)) + stop, 4),
         ('branches somewhere else', shares + branch(3, 129, (4, 0, 1)) + stop, 3),
         ('no branches', shares + branch(3, 128) + stop, 3),

@@ -6,14 +6,15 @@ pub mod mixes;
 pub mod plan;
 
 use crate::device::Device;
-use crate::engram::Engram;
+use crate::engram::{Engram, MADE};
 use crate::error::Result;
 use crate::kernels::On;
 use crate::memory::Buffer;
-use crate::model::HIDDEN;
+use crate::model::{HIDDEN, RANKS};
 use crate::pass::Pass;
 use crate::slots::Slots;
 use crate::weights::Weights;
+use crate::work::LONGEST;
 use attention::Attention;
 use experts::Experts;
 pub use plan::{Form, Halves};
@@ -49,7 +50,20 @@ pub struct Rows {
     pub output: Buffer<f32>,
     /// What the ring's kernels of `sum_and_go_on` keep for themselves. `d_pdl_epilogue_scratch`.
     pub scratch: Buffer<u8>,
+    /// A quarter of what a few rows get, which this rank makes, and those of all ranks. `d_sharded_ag_tx` and
+    /// `d_sharded_ag_buf`.
+    pub quarter: Buffer<u16>,
+    pub quarters: Buffer<u16>,
+    /// What attention, the Engram and the experts take turns with. None of them finds anything in it. In the original
+    /// each of them has its own names for parts of it: `ds41_scratch_arena.hpp`. The first is `d_q_local`.
+    pub shared: Buffer<u8>,
 }
+
+/// What attention has in `Rows::shared` for each row, as it needs the most: the heads' queries and outputs, the halfway
+/// points on the way back to a row and to the queries, a row's own key and value, and what it searches the index with.
+const SHARED_ROW: usize = 32768 + 4096 + 2560 + 1024 + 8192 + 2176 + 128;
+/// How well each entry of the longest text fits to 16 rows, and the best of each eight entries.
+const SHARED_SCORES: usize = 16 * LONGEST as usize * 4 * 9 / 8;
 
 impl Rows {
     /// For passes of up to `most` rows. The original adds up to three rows to some passes, so that each rank has as
@@ -73,6 +87,9 @@ impl Rows {
             // Attention joins heads here, which are wider than a row.
             codes: device.zeros("d_act_fp8", most * 8192)?,
             scales: device.zeros("d_act_scale", most * 256)?,
+            quarter: device.zeros("d_sharded_ag_tx", plan::FEW * MADE / RANKS)?,
+            quarters: device.zeros("d_sharded_ag_buf", plan::FEW * MADE)?,
+            shared: device.zeros("d_q_local", most * SHARED_ROW + SHARED_SCORES)?,
         })
     }
 }
@@ -102,7 +119,7 @@ impl Layers {
         let (number, count, kept) = (half.layer, half.rows(), half.kept());
         let (rows, layer) = (&mut self.rows, &weights.layers[number]);
         if layer.engram.is_some() {
-            engram.run(on, number, weights, pass, rows)?;
+            engram.run(on, half, weights, pass.images.as_ref(), rows)?;
         }
         if half.starts {
             rows.start(on, &layer.attention_mix, count, layer.chooser.is_some())?;

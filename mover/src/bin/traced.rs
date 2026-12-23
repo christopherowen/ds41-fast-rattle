@@ -5,11 +5,13 @@ use cuda_core::DeviceBuffer;
 use ds41_ring::state::{BALANCE, op};
 use mover::check;
 use mover::device::{Device, Event, Named, Stream};
+use mover::engram::fours::{Four, IMAGE};
+use mover::engram::{Engram, store::Store};
 use mover::error::{Error, Result};
 use mover::kernels::{Kernels, On};
-use mover::layers::{self, plan::plan};
-use mover::memory::Write;
-use mover::model::{HIDDEN, LAYERS, PAGE};
+use mover::layers::{self, Form, plan::plan};
+use mover::memory::{Buffer, Read, Write};
+use mover::model::{ENGRAM_LAYERS, HIDDEN, LAYERS, PAGE, RANKS};
 use mover::orders::{Asked, Branch, Cut, Sample};
 use mover::pack::Pack;
 use mover::pass::Pass;
@@ -19,7 +21,7 @@ use mover::weights::Weights;
 use mover::work::{Copied, Kind, Rows, Work};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::mem::swap;
+use std::mem::{swap, take};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -52,7 +54,8 @@ impl Told {
         let (name, on) = (text(&format!("ring {name}")), on.map_or(0, Stream::address));
         // SAFETY: both lists have as many elements as it says, and the recorder copies what it reads.
         unsafe {
-            (self.recorder.call)(on as *const c_void, name.as_ptr(), addresses.as_ptr(), numbers.as_ptr(), given.len() as i32)
+            let (on, count) = (on as *const c_void, given.len() as i32);
+            (self.recorder.call)(on, name.as_ptr(), addresses.as_ptr(), numbers.as_ptr(), count)
         };
         Ok(())
     }
@@ -72,6 +75,16 @@ impl Ring for Told {
     fn flags(&self) -> Result<u32> {
         // And `kRingFlagInlineHint`, which only the CPU looks at.
         Ok(BALANCE | 1 << 2)
+    }
+
+    fn gather_rows(&self, on: &Stream, own: &Read<'_, u16>, all: &mut Write<'_, u16>) -> Result<()> {
+        let given = [At(own.cu_deviceptr()), At(all.cu_deviceptr()), Number(own.len() as u64)];
+        self.tell(Some(on), "gather_bf16", &given)
+    }
+
+    fn gather_host(&self, own: &[u8]) -> Result<Vec<u8>> {
+        self.tell(None, "gather_host", &[Number(own.len() as u64)])?;
+        Ok(own.repeat(RANKS))
     }
 
     fn sum(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
@@ -136,6 +149,27 @@ impl Ring for Told {
     }
 }
 
+impl Store for Told {
+    fn ahead(&self, fours: &[Four]) -> Result<()> {
+        self.tell(None, "engram_ahead", &[Number(fours.len() as u64)])
+    }
+
+    fn begin(&self, fours: &[Four], first: Option<usize>, beside: bool) -> Result<()> {
+        let (rows, first) = (fours.len() as u64, first.map(|first| first as u64));
+        self.tell(None, "engram_start", &[Number(rows), Number(first.is_some().into()), Number(first.unwrap_or(0))])?;
+        self.tell(None, "engram_arm", &[Number(beside.into()), Number(1), Number(1)])
+    }
+
+    fn fetch(&self, on: &Stream, layer: usize, fours: &[Four], to: &mut Write<'_, u16>) -> Result<()> {
+        let given = [Number(layer as u64), Number(fours.len() as u64), At(to.cu_deviceptr())];
+        self.tell(Some(on), "engram_rows", &given)
+    }
+
+    fn end(&self) -> Result<()> {
+        self.tell(None, "engram_finish", &[])
+    }
+}
+
 /// How many tokens the drafter guesses at once.
 const DRAFTED: usize = 5;
 
@@ -144,6 +178,11 @@ const ASKED: Asked = Asked {
     prompt: 0,
     sample: Sample { seed: 42, temperature: 0.6_f32.to_bits(), top_p: 0.95_f32.to_bits(), top_k: 0 },
 };
+
+/// The token at a position, as in `original.cu`.
+fn token(at: u32) -> u32 {
+    1000 + at % 5000
+}
 
 /// Gives out pages, as the engine would.
 #[derive(Default)]
@@ -155,11 +194,11 @@ struct Pages {
 }
 
 impl Pages {
-    /// Rows of slots: which slot, from which position on, and how many. The tokens are those of `original.cu`.
+    /// Rows of slots: which slot, from which position on, and how many.
     fn work(&mut self, kind: Kind, rows: &[(u32, usize, usize)]) -> Work {
         let mut parts: Vec<Rows> = Vec::new();
         for &(slot, from, count) in rows {
-            let tokens: Vec<u32> = (from..from + count).map(|at| 1000 + at as u32 % 5000).collect();
+            let tokens: Vec<u32> = (from as u32..(from + count) as u32).map(token).collect();
             let same = self.tables.entry(slot).or_default().each_ref().map(|table| table.len() as u32);
             parts.push(Rows { slot, from: from as u32, tokens, drafts: Vec::new(), tables: Default::default(), same });
         }
@@ -236,12 +275,17 @@ enum Ends {
 
 /// All that is ported of the layers for a few rows, and the norm in front of the head. `Layers::run` has them in this
 /// order too.
-fn mix_layers(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, length: usize) -> Result<()> {
+fn mix_layers(
+    on: On<'_>, weights: &Weights, engram: &mut Engram, rows: &mut layers::Rows, length: usize,
+) -> Result<()> {
     let (stream, numbers) = (on.stream, ..length * HIDDEN);
     for half in plan(Kind::PromptEnd, length, Some(0))? {
         let (number, layer) = (half.layer, &weights.layers[half.layer]);
         if half.is_compressed() {
             rows.norm(on, &layer.attention_mix.norm, 0, length)?;
+        }
+        if layer.engram.is_some() {
+            engram.run(on, half, weights, None, rows)?;
         }
         if half.starts {
             rows.start(on, &layer.attention_mix, length, layer.chooser.is_some())?;
@@ -270,12 +314,42 @@ fn mix_layers(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, length: us
     Ok(())
 }
 
-/// The sums of a decode pass that mix the streams too, in the graphs that it is cut into. An Engram adds to the streams
-/// before its layer, so the end of the layer before is another kernel.
-fn mix_decode(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, count: usize) -> Result<()> {
-    let sent = Sent::Placed { halves: count > 1 };
+/// What the Engram does in a prompt's pass, or in a piece of one. More rows need the product of cuBLASLt.
+fn look_up(
+    on: On<'_>, weights: &Weights, engram: &mut Engram, rows: &mut layers::Rows, slots: &mut Slots, work: &Work,
+    images: Option<&Buffer<u8>>,
+) -> Result<()> {
+    let halves = plan(work.kind()?, work.rows(), (work.parts.len() == 1).then_some(0))?;
+    if work.from == 0 {
+        engram.begin(on, take(&mut slots.fours), halves[0].form, None)?;
+    }
+    for layer in ENGRAM_LAYERS.into_iter().filter(|&layer| (work.from..work.to).contains(&(layer as u32))) {
+        engram.run(on, halves[layer], weights, images, rows)?;
+    }
+    Ok(())
+}
+
+/// The Engram of a decode pass, and its sums that mix the streams too, in the graphs that it is cut into. An Engram
+/// adds to the streams before its layer, so the end of the layer before is another kernel. If not `whole`, this is only
+/// the Engram, and there are no graphs.
+fn mix_decode(
+    on: On<'_>, weights: &Weights, engram: &mut Engram, rows: &mut layers::Rows, slots: &mut Slots, whole: bool,
+) -> Result<()> {
+    let count = slots.fours.len();
+    let (sent, halves) = (Sent::Placed { halves: count > 1 }, plan(Kind::Decode, count, None)?);
+    engram.begin(on, take(&mut slots.fours), Form::Few, None)?;
     for part in [0..1, 1..14, 14..LAYERS] {
+        engram.bring(on, part.start, weights)?;
+        if !whole {
+            if part.start > 0 {
+                engram.run(on, halves[part.start], weights, None, rows)?;
+            }
+            continue;
+        }
         let graph = on.stream.capture(|| {
+            if part.start > 0 {
+                engram.run(on, halves[part.start], weights, None, rows)?;
+            }
             for number in part.clone() {
                 rows.sum_and_go_on(on, &weights.layers[number].forward_mix, count, sent, None)?;
                 if number + 1 < part.end {
@@ -432,10 +506,11 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     let out = device.event("ev_fwd_out")?;
     let aux = device.stream("s_aux", -5, false)?;
     let (mixing, mixed) = (device.event("ev_dspark_mhc_start")?, device.event("ev_dspark_mhc_done")?);
-    let ring = Told::new(recorder, &device)?;
+    let ring = Rc::new(Told::new(recorder, &device)?);
+    let mut engram = Engram::new(&device, 16384, pack.rank, ring.clone())?;
     device.settle()?;
 
-    let on = On { kernels: &kernels, stream: &stream, ring: &ring };
+    let on = On { kernels: &kernels, stream: &stream, ring: &*ring };
     let mut pages = Pages::default();
     // Of the longer prompts only what they do to their slots is here.
     for (slot, length) in [(0, 12), (1, 100), (2, 600), (3, 1000), (4, 1500), (5, 2000), (6, 5000), (7, 9000),
@@ -450,11 +525,20 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
             if length <= 1500 {
                 pass.send(&stream, &work, &[ASKED], None)?;
                 if length == 100 {
-                    mix_layers(on, &weights, &mut streams, length)?;
+                    engram.begin(on, take(&mut slots.fours), Form::Many, None)?;
+                    mix_layers(on, &weights, &mut engram, &mut streams, length)?;
                 }
+            }
+            if length != 100 && length <= 2000 {
+                look_up(on, &weights, &mut engram, &mut streams, &mut slots, &work, None)?;
+            }
+            if length <= 1500 {
                 pass.send_samples(&stream, &[(length as u32 - 1, ASKED.sample)])?;
             }
             stream.finish()?;
+            if length <= 2000 {
+                engram.end()?;
+            }
         }
     }
     recorder.phase("prefill_3x300");
@@ -462,8 +546,10 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     let work = pages.work(Kind::PromptEnd, &[(10, 0, 300), (11, 0, 300), (12, 0, 300)]);
     slots.send(&stream, &work)?;
     pass.send(&stream, &work, &[ASKED; 3], None)?;
+    look_up(on, &weights, &mut engram, &mut streams, &mut slots, &work, None)?;
     pass.send_samples(&stream, &[(299, ASKED.sample); 3])?;
     stream.finish()?;
+    engram.end()?;
     recorder.phase("prefill_24x64");
     for slot in 10..34 {
         slots.reset(&stream, slot)?;
@@ -471,7 +557,9 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     let work = pages.work(Kind::PromptEnd, &(10..34).map(|slot| (slot, 0, 64)).collect::<Vec<_>>());
     slots.send(&stream, &work)?;
+    look_up(on, &weights, &mut engram, &mut streams, &mut slots, &work, None)?;
     stream.finish()?;
+    engram.end()?;
     recorder.phase("prefill_sliced");
     slots.reset(&stream, 9)?;
     pages.cut(9, 0);
@@ -487,29 +575,35 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         for (name, kept, rows) in [
             ("decode_1", 1, &[(0, 1)][..]),
             ("decode_4", 1, &[(0, 1), (1, 1), (2, 1), (3, 1)]),
+            ("draft_1", 0, &[(9, 1)]),
             ("verify_1", 3, &[(9, 6)]),
+            ("draft_4", 0, &[(0, 1), (1, 1), (2, 1), (3, 1)]),
             ("verify_4", 6, &[(0, 6), (1, 6), (2, 6), (3, 6)]),
+            ("draft_1_deep", 0, &[(9, 1)]),
             ("verify_1_deep", 8, &[(9, 8)]),
         ] {
             recorder.phase(&format!("{name}{again}"));
+            let whole = again.is_empty() && !name.ends_with("deep");
+            if name.starts_with("draft") {
+                if whole {
+                    mix_drafts(on, &aux, [&mixing, &mixed], &weights, &mut streams, rows.len())?;
+                }
+                engram.early.read_layer_0(on, &weights, pack.rank)?;
+                device.settle()?;
+                continue;
+            }
             let from = |slot: u32| slots.length(slot as usize) as usize;
             let rows: Vec<_> = rows.iter().map(|&(slot, count)| (slot, from(slot), count)).collect();
             let work = pages.drafts(&rows);
             slots.save(on, &work)?;
             slots.send(&stream, &work)?;
-            if again.is_empty() && !name.ends_with("deep") {
+            if whole {
                 pass.send(&stream, &work, &vec![ASKED; rows.len()], None)?;
             }
-            if name.starts_with("decode") {
-                if !again.is_empty() {
-                    stream.finish()?;
-                    continue;
-                }
-                mix_decode(on, &weights, &mut streams, rows.len())?;
+            let is_decode = name.starts_with("decode");
+            mix_decode(on, &weights, &mut engram, &mut streams, &mut slots, whole && is_decode)?;
+            if is_decode {
                 stream.finish()?;
-                recorder.phase(&name.replace("decode", "draft"));
-                mix_drafts(on, &aux, [&mixing, &mixed], &weights, &mut streams, rows.len())?;
-                device.settle()?;
                 continue;
             }
             stream.record(&out)?;
@@ -523,12 +617,22 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     let wide = [2, 3, 5, 8, 9, 12, 16, 17, 24, 32, 33, 48, 49, 64, 65, 96, 128, 129, 192];
     let wide = wide.map(|count| (format!("decode_{count}_rows"), count));
+    let drafts = [2, 8, 16, 32].map(|count| (format!("draft_{count}"), 0));
     let more = ["greedy", "logits", "grammar"].map(|name| (format!("decode_{name}"), 6));
-    for (name, count) in wide.into_iter().chain(more) {
+    for (name, count) in wide.into_iter().chain(drafts).chain(more) {
         recorder.phase(&name);
+        if count == 0 {
+            engram.early.read_layer_0(on, &weights, pack.rank)?;
+            device.settle()?;
+            continue;
+        }
         let of = |slot: usize| (slot as u32, slots.length(slot) as usize, (count - slot * 6).min(6));
         let work = pages.work(Kind::Decode, &(0..count.div_ceil(6)).map(of).collect::<Vec<_>>());
         slots.send(&stream, &work)?;
+        // A pass with grammars goes by way of the kernels for prompts there, and here like the others.
+        if name != "decode_grammar" {
+            mix_decode(on, &weights, &mut engram, &mut streams, &mut slots, false)?;
+        }
         if count > 64 || name == "decode_grammar" {
             stream.finish()?;
         } else {
@@ -538,7 +642,8 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
 
     // Six rows of slot 9, and branches in slots 40 and 41 after so many drafts, with so many tokens.
-    let branch = |slots: &mut Slots, pages: &mut Pages, pass: &mut Pass, given: &[(u32, u32)], ends| -> Result<()> {
+    type Parts<'a> = (&'a mut Slots, &'a mut Pages, &'a mut Pass, &'a mut Engram, &'a mut layers::Rows);
+    let branch = |(slots, pages, pass, engram, streams): Parts<'_>, given: &[(u32, u32)], ends| -> Result<()> {
         let base = slots.length(9);
         let branches: Vec<_> =
             (40..).zip(given).map(|(slot, &(depth, length))| Branch { slot, depth, length }).collect();
@@ -552,6 +657,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         slots.save(on, &work)?;
         slots.send(&stream, &work)?;
         pass.send(&stream, &work, &vec![ASKED; rows.len()], slots.branched.as_ref())?;
+        mix_decode(on, &weights, engram, streams, slots, false)?;
         stream.record(&out)?;
         device.reach(&out)?;
         match ends {
@@ -568,7 +674,8 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         Ok(())
     };
     recorder.phase("fork");
-    branch(&mut slots, &mut pages, &mut pass, &[(1, 1), (2, 1)], Ends::With(40, 1))?;
+    let parts = (&mut slots, &mut pages, &mut pass, &mut engram, &mut streams);
+    branch(parts, &[(1, 1), (2, 1)], Ends::With(40, 1))?;
 
     recorder.phase("checkpoint");
     let length = slots.length(9);
@@ -587,17 +694,26 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     slots.replay(&stream, 8, 4096 - 256, 4096)?;
     let mut work = pages.work(Kind::PromptEnd, &[(8, 4096 - 256, 256 + 40)]);
     work.parts[0].same = [0; 4];
+    slots.learn(8, 4096 - 256 - 3, &(4096 - 256 - 3..4096).map(token).collect::<Vec<_>>())?;
     slots.send(&stream, &work)?;
+    look_up(on, &weights, &mut engram, &mut streams, &mut slots, &work, None)?;
     for source in 0..4 {
         slots.hide(&stream, source)?;
         slots.show(&stream, source)?;
     }
     stream.finish()?;
+    engram.end()?;
     recorder.phase("image");
     slots.reset(&stream, 7)?;
     pages.cut(7, 0);
-    slots.send(&stream, &pages.work(Kind::PromptEnd, &[(7, 0, 1200)]))?;
+    let mut work = pages.work(Kind::PromptEnd, &[(7, 0, 1200)]);
+    work.parts[0].tokens[100..500].fill(IMAGE);
+    slots.send(&stream, &work)?;
+    let marks = device.zeros("d_vis_row_mask", 1200)?;
+    device.settle()?;
+    look_up(on, &weights, &mut engram, &mut streams, &mut slots, &work, Some(&marks))?;
     stream.finish()?;
+    engram.end()?;
 
     for (name, branches, ends) in [
         ("fork_deep", [(1, 3), (2, 1)].as_slice(), Ends::With(40, 2)),
@@ -606,7 +722,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         ("fork_nothing", &[(2, 2)], Ends::Without(2)),
     ] {
         recorder.phase(name);
-        branch(&mut slots, &mut pages, &mut pass, branches, ends)?;
+        branch((&mut slots, &mut pages, &mut pass, &mut engram, &mut streams), branches, ends)?;
     }
     recorder.phase("end");
     stream.finish()

@@ -6,13 +6,14 @@
 
 use crate::check;
 use crate::device::{Device, Stream};
+use crate::engram::fours::{self, BEFORE, Four};
 use crate::error::{During, Error, Result};
 use crate::memory::{Buffer, Pinned};
 use crate::model::{DRAFT_LAYERS, HEAD_WIDTH, HIDDEN, LAYERS, PAGE, SOURCES, TAPS, WINDOW};
 use crate::orders::Branch;
 use crate::pages::Pages;
 use crate::pass::Branched;
-use crate::work::{LONGEST, SLOTS, Work};
+use crate::work::{LONGEST, Rows, SLOTS, Work};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -70,6 +71,8 @@ pub struct Slots {
     pub(crate) known: Vec<Known>,
     /// The slots of the last pass, in its order.
     pub(crate) ran: Vec<usize>,
+    /// What the rows of the pass look up in the Engram, for whoever runs it.
+    pub fours: Vec<Four>,
     kept: BTreeMap<u32, Kept>,
     /// Checkpoints that are forgotten. Their memory is used again.
     free: Vec<Kept>,
@@ -109,11 +112,52 @@ pub(crate) struct Known {
     pub again: Option<Range<u32>>,
     /// How many pages each of its tables had in its last pass.
     pub pages: [usize; SOURCES.len()],
+    /// The last of its tokens, up to `REMEMBERED`, or fewer if nobody has said what they are. The Engram needs those
+    /// before a pass.
+    pub last: Vec<u32>,
+}
+
+/// So many tokens are known after drafts are taken back too.
+const REMEMBERED: usize = 16;
+const _: () = assert!(REMEMBERED >= UNSURE + BEFORE);
+
+impl Known {
+    /// It gets more tokens, or its text ends with these.
+    fn add(&mut self, tokens: &[u32]) {
+        self.last.extend(&tokens[tokens.len().saturating_sub(REMEMBERED)..]);
+        self.last.drain(..self.last.len().saturating_sub(REMEMBERED));
+    }
+
+    /// It loses its last tokens.
+    pub fn lose(&mut self, count: u32) {
+        self.last.truncate(self.last.len().saturating_sub(count as usize));
+    }
+
+    /// `Slots::learn`.
+    fn learn(&mut self, from: u32, tokens: &[u32]) -> Result<Vec<Four>> {
+        check!(from <= LONGEST && tokens.len() as u32 <= LONGEST - from, "they are longer than the longest text");
+        let (length, first) = (self.length, self.length - self.last.len() as u32);
+        // What is known right before them.
+        let before = if (first..=length).contains(&from) { &self.last[..(from - first) as usize] } else { &[] };
+        let ran = (length.saturating_sub(from) as usize).min(tokens.len());
+        let fours = fours::fours(from, before, tokens).into_iter().skip(ran).flatten().collect();
+        let old = &tokens[..ran];
+        if from + ran as u32 == length {
+            let both = ran.min(self.last.len());
+            check!(old[ran - both..] == self.last[self.last.len() - both..], "it has others before {length}");
+            if ran > both {
+                self.last.clear();
+                self.add(old);
+            }
+        }
+        Ok(fours)
+    }
 }
 
 /// A checkpoint: what a slot has beside its pages. `SlotStateCheckpoint`.
 struct Kept {
     length: u32,
+    last: Vec<u32>,
     /// The slot's parts of `ring`, `last`, `taps` and `drafter`.
     rows: Pinned<u16>,
     /// Those of `carry` and `carry_weight`.
@@ -185,6 +229,7 @@ impl Slots {
             branched: None,
             known: vec![Known::default(); SLOTS],
             ran: Vec::new(),
+            fours: Vec::new(),
             kept: BTreeMap::new(),
             free: Vec::new(),
         })
@@ -205,6 +250,9 @@ impl Slots {
     /// `ensure_compressed_capacity`. From here on the slots have the rows of this pass, or if it stops between two
     /// layers, from the piece on that ends it.
     pub fn send(&mut self, stream: &Stream, work: &Work) -> Result<()> {
+        if work.from == 0 {
+            self.fours = self.looked_up(work)?;
+        }
         self.ran.clear();
         let mut row = 0;
         for part in &work.parts {
@@ -223,6 +271,7 @@ impl Slots {
             known.again = known.again.take().filter(|again| part.from < again.end);
             if work.to as usize == LAYERS {
                 known.length += part.len() as u32;
+                known.add(&[&part.tokens[..], &part.drafts].concat());
             }
             row += part.len();
             self.ran.push(slot);
@@ -253,15 +302,49 @@ impl Slots {
         Ok(())
     }
 
+    /// What each row of a pass looks up. `snapshot_toks4`, which takes tokens that it doesn't know for missing ones.
+    fn looked_up(&mut self, work: &Work) -> Result<Vec<Four>> {
+        let tokens = |part: &Rows| [&part.tokens[..], &part.drafts].concat();
+        let mut fours = Vec::with_capacity(work.rows());
+        for part in &work.parts {
+            check!((part.slot as usize) < SLOTS, "there is no slot {}", part.slot);
+            if let (Some(all), Some(one)) = (&self.branched, self.branch(part.slot)) {
+                // The tokens before a branch run in the same pass, unless it goes on.
+                let whole = work.parts.iter().find(|part| part.slot == all.slot).map(tokens).unwrap_or_default();
+                let (mut last, depth) = (self.known[all.slot as usize].last.clone(), one.depth as usize);
+                last.extend(whole.get(..=depth).unwrap_or_default());
+                let own = &mut self.known[part.slot as usize].last;
+                if own.is_empty() {
+                    *own = last;
+                }
+            }
+            let before = &self.known[part.slot as usize].last;
+            let found: Option<Vec<Four>> = fours::fours(part.from, before, &tokens(part)).into_iter().collect();
+            fours.extend(found.ok_or_else(|| {
+                Error(format!("slot {} goes on at {}, and nobody has said after which tokens", part.slot, part.from))
+            })?);
+        }
+        Ok(fours)
+    }
+
+    /// Tokens of a slot from `from` on, some of which may have run already. Returns what those look up that haven't, as
+    /// far as the tokens before them are known.
+    pub fn learn(&mut self, slot: usize, from: u32, tokens: &[u32]) -> Result<Vec<Four>> {
+        check!(slot < SLOTS, "there is no slot {slot}");
+        self.known[slot].learn(from, tokens).during(format_args!("tokens of slot {slot}"))
+    }
+
     /// Copies what a slot has beside its pages into the host's memory, and waits for it. `checkpoint_slot_state`.
     pub fn keep(&mut self, stream: &Stream, slot: usize, length: u32, number: u32) -> Result<()> {
         check!(slot < SLOTS, "there is no slot {slot}");
+        let known = &self.known[slot];
+        check!(length == known.length, "slot {slot} has {} tokens, and is kept with {length}", known.length);
         check!(!self.kept.contains_key(&number), "there is a checkpoint {number} already");
         let mut to = match self.free.pop() {
             Some(old) => old,
             None => Kept::new(stream.device())?,
         };
-        to.length = length;
+        (to.length, to.last) = (length, known.last.clone());
         let (mut at, from) = (0, &mut *self);
         stream.get(&mut to.rows, at, &from.ring, slot * RING..(slot + 1) * RING)?;
         at += RING;
@@ -288,7 +371,8 @@ impl Slots {
         self.is_whole(slot)?;
         let from = self.kept.get(&number).ok_or_else(|| Error::new(format!("there is no checkpoint {number}")))?;
         check!(from.length == length, "checkpoint {number} is after {} tokens, and not after {length}", from.length);
-        self.known[slot] = Known { length, begun: self.known[slot].begun + 1, ..Known::default() };
+        let begun = self.known[slot].begun + 1;
+        self.known[slot] = Known { length, begun, last: from.last.clone(), ..Known::default() };
         let mut at = 0;
         let mut next = |len: usize| {
             at += len;
@@ -331,9 +415,55 @@ impl Kept {
     fn new(device: &Device) -> Result<Self> {
         Ok(Self {
             length: 0,
+            last: Vec::new(),
             rows: device.pinned("checkpoint_rows", RING + HIDDEN + TAP + DRAFT_LAYERS * DRAFTER)?,
             carry: device.pinned("checkpoint_carry", 2 * CARRY)?,
             carry_at: device.pinned("checkpoint_carry_at", HALVED)?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slot_remembers_its_last_tokens() {
+        let mut slot = Known::default();
+        slot.add(&(0..40).collect::<Vec<_>>());
+        assert_eq!(slot.last, (24..40).collect::<Vec<_>>());
+        slot.add(&[40, 41]);
+        assert_eq!(slot.last, (26..42).collect::<Vec<_>>());
+        slot.lose(8);
+        assert_eq!(slot.last, (26..34).collect::<Vec<_>>());
+        slot.lose(100);
+        assert_eq!(slot.last, []);
+    }
+
+    #[test]
+    fn a_slot_learns_what_is_before_its_next_token() {
+        let known = |length, last: &[u32]| Known { length, last: last.to_vec(), ..Known::default() };
+        // A new one starts with its first tokens, and knows no more by that.
+        let mut slot = known(0, &[]);
+        assert_eq!(slot.learn(0, &[7, 8]).unwrap(), [[7, 2, 2, 2], [8, 7, 2, 2]]);
+        assert_eq!(slot.last, []);
+        // One that got its pages from another has to hear at least three.
+        let mut slot = known(256, &[]);
+        assert_eq!(slot.learn(256, &[7, 8, 9, 10]).unwrap(), [[10, 9, 8, 7]]);
+        assert_eq!(slot.last, []);
+        assert_eq!(slot.learn(253, &[4, 5, 6, 7, 8]).unwrap(), [[7, 6, 5, 4], [8, 7, 6, 5]]);
+        assert_eq!(slot.last, [4, 5, 6]);
+        // It knows these now.
+        assert_eq!(slot.learn(256, &[7]).unwrap(), [[7, 6, 5, 4]]);
+        assert_eq!(slot.learn(255, &[6, 7]).unwrap(), [[7, 6, 5, 4]]);
+        assert!(slot.learn(255, &[5, 7]).is_err());
+        // More of what it knows, and tokens far behind and far ahead.
+        assert_eq!(slot.learn(251, &[2, 3, 4, 5, 6]).unwrap(), [[0; 4]; 0]);
+        assert_eq!(slot.last, [2, 3, 4, 5, 6]);
+        assert_eq!(slot.learn(100, &[1, 1, 1]).unwrap(), [[0; 4]; 0]);
+        assert_eq!(slot.learn(300, &[1, 1, 1, 9]).unwrap(), [[9, 1, 1, 1]]);
+        assert_eq!(slot.last, [2, 3, 4, 5, 6]);
+        assert!(slot.learn(LONGEST - 1, &[1, 1]).is_err());
+        assert!(slot.learn(u32::MAX, &[1]).is_err());
     }
 }
