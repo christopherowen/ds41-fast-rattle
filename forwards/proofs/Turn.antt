@@ -9,12 +9,13 @@ from Rattle.forwards.specs use nobody
 from Rattle.forwards.specs.Turn use In_turn, Once, distinct, has, joined, those_of
 from Rattle.pool.specs.Cells use Cells, Reads, Rows, page_of
 from Rattle.pool.specs.Slots use entries_of
-from Rattle.serve.specs.Right use Apart, Ran, Touches, Writes, all_rows
+from Rattle.serve.specs.Right use Apart, Ran, Touches, Writes, all_rows, good_rows
 from Rattle.serve.types use Part
 from RattleGenerated.Prelude use Some
-from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-take, take
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -157,7 +158,7 @@ apart-picked parts which all inside apart k k' part part' source source' i i' he
 
 -- ## What a pass leaves alone
 
-mod _ {model : Model} {rows : Rows ℕ} {tables : List (List ℕ)} (parts : List Part) (given : List (List ℕ))
+mod _ {model : Model} {rows : Rows ℕ} {tables : List (List ℕ)} (parts : List Part) (given : List (List (Option ℕ)))
     (apart : Apart tables parts) where
   -- The entries that a part needs stay as they are while others run.
   abbrev Same_for : Part → (before after : Cells ℕ) → Type 0
@@ -192,6 +193,15 @@ mod _ {model : Model} {rows : Rows ℕ} {tables : List (List ℕ)} (parts : List
   still-reads part history few same reads source i below inside =
       same source i (below, omega only (inside, entries-more (length history) (all_rows part) source few)) ∙ reads source i below inside
 
+  -- What a slot has after a part, up to a row that has numbers that aren't any.
+  abbrev front : Part → (given : List (Option ℕ)) → (history : List ℕ) → List ℕ
+  front part own history = take (part.from + good_rows part own) (history ++ (part.tokens ++ part.drafts))
+
+  front-few : (part : Part) (own : List (Option ℕ)) (history : List ℕ) → length history ≡ part.from
+      → length (front part own history) ≤ all_rows part
+  front-few part own history long = omega only (long, length-take (part.from + good_rows part own) (history ++ (part.tokens ++ part.drafts)),
+      length-append history (part.tokens ++ part.drafts), length-append part.tokens part.drafts)
+
   -- ## All passes
 
   turn-keeps : (passes : List (List ℕ)) {before after : Cells ℕ}
@@ -214,7 +224,7 @@ mod _ {model : Model} {rows : Rows ℕ} {tables : List (List ℕ)} (parts : List
       → In_turn model rows tables parts given passes before after
       → let part = get_or parts at nobody in
         length history ≡ part.from → Reads rows before tables part.slot history
-      → Reads rows after tables part.slot (history ++ (part.tokens ++ part.drafts))
+      → Reads rows after tables part.slot (front part (get_or given at []) history)
         × Follows model (history ++ part.tokens) part.drafts (get_or given at [])
   turn-right _ [] _ _ there _ _ _ _ _ = absurd (grind (there))
   turn-right at (which ∷ rest) {before} {after} history here there all inside (mid, ran, later) long reads =
@@ -224,20 +234,22 @@ mod _ {model : Model} {rows : Rows ℕ} {tables : List (List ℕ)} (parts : List
       elim (has-or at which) [
         | inl now ↦
             let (k, below, is) = spot at which now in
+            let same = item_or [] given which k below ∙ ap (λ it. get_or given it []) is in
             let (reads', follows) =
               ran.right (apart-picked parts which (distinct-front which (joined rest) all) inside-front apart) k part history
                 (item nobody parts which k below ∙ ap (λ it. Some (get_or parts it nobody)) is) long reads in
-            (still-reads part (history ++ (part.tokens ++ part.drafts)) {before = mid} {after = after}
-              (omega only (long, length-append history (part.tokens ++ part.drafts), length-append part.tokens part.drafts))
-              (all-leave at rest here (apart-lists at which (joined rest) all now) inside-back later) reads',
-              subst (Follows model (history ++ part.tokens) part.drafts) (item_or [] given which k below ∙ ap (λ it. get_or given it []) is) follows)
+            (still-reads part (front part (get_or given at []) history) {before = mid} {after = after}
+              (front-few part (get_or given at []) history long)
+              (all-leave at rest here (apart-lists at which (joined rest) all now) inside-back later)
+              (subst (λ it. Reads rows mid tables part.slot (front part it history)) same reads'),
+              subst (Follows model (history ++ part.tokens) part.drafts) same follows)
         | inr never ↦
             turn-right at rest history here (has-joined at which (joined rest) there never) (distinct-back which (joined rest) all) inside-back later long
               (still-reads part history {before = before} {after = mid} (omega only (long)) (one-leaves at which here never inside-front ran) reads)
       ]
 
 -- What passes do one after another is what one pass with all parts does, if each part is in exactly one of them.
-pub turn-ran : {model : Model} {rows : Rows ℕ} {tables : List (List ℕ)} (parts : List Part) (given : List (List ℕ))
+pub turn-ran : {model : Model} {rows : Rows ℕ} {tables : List (List ℕ)} (parts : List Part) (given : List (List (Option ℕ)))
     (passes : List (List ℕ)) {before after : Cells ℕ} → Once (length parts) (joined passes) → Apart tables parts
     → In_turn model rows tables parts given passes before after → Ran model rows tables parts given before after
 turn-ran {tables} parts given passes once apart turn = record {

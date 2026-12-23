@@ -40,12 +40,6 @@ books-impl-Books-admit = record {
   loop-self-measure = λ now. length now.self.waiting;
 }
 
-abbrev pub books-are_enough {𝓁} : given.books-are_enough-given {𝓁, _}
-books-are_enough = record {
-  loop-at = λ now. ⊤;
-  loop-at-measure = λ now. length now.parts - now.at;
-}
-
 abbrev pub books-slot_of {𝓁} : given.books-slot_of-given {𝓁, _}
 books-slot_of = record {
   loop-slot = λ now. now.slot ≤ now.engine.now.memory.count;

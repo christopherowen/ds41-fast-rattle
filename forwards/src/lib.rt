@@ -11,7 +11,7 @@ pub mod flight;
 
 ghost {
     from Rattle.forwards.specs use
-        all_fine, all_parts, old_for, place, rows_for, some_of, those
+        all_fine, all_parts, old_for, place, rows_for, those
 };
 ghost { from native.List use length };
 ghost { from std.List use ◌++◌ };
@@ -98,9 +98,11 @@ fn kind_of(ends: bool) -> u32
 }
 
 /// Puts the mover's answer to a pass where `serve` wants it: for each part the tokens after its last token and after each
-/// of its drafts, up to a row that had none. It gives nothing if there are too many tokens or too few.
+/// of its drafts. A row without numbers has none. It gives nothing if there are too many rows or too few.
 #[total]
-pub fn place(given: Vec<Vec<u32>>, forward: &Forward, parts: &[Part], tokens: &[Option<u32>]) -> Option<Vec<Vec<u32>>>
+pub fn place(
+    given: Vec<Vec<Option<u32>>>, forward: &Forward, parts: &[Part], tokens: &[Option<u32>],
+) -> Option<Vec<Vec<Option<u32>>>>
     ensures { result ≡ place forward.now.kind parts.now forward.now.parts tokens.now given }
     ensures as_long { (placed : _) → result ≡ Some placed → length placed ≡ length given }
 {
@@ -112,7 +114,9 @@ pub fn place(given: Vec<Vec<u32>>, forward: &Forward, parts: &[Part], tokens: &[
         }
         let (own, later) = rest.split_at(rows);
         if at < given.len() {
-            given[at] = some_of(own.split_at(before).1);
+            let mut new = Vec::new();
+            new.extend_from_copies(own.split_at(before).1);
+            given[at] = new;
         }
         rest = later;
     }
@@ -133,19 +137,4 @@ fn size_of(kind: u32, part: &Part) -> (usize, usize)
     } else {
         (count - 1, count + part.drafts.len())
     }
-}
-
-/// The tokens before the first row that had none.
-#[total]
-fn some_of(tokens: &[Option<u32>]) -> Vec<u32>
-    ensures { result ≡ some_of tokens.now }
-{
-    let mut found = Vec::new();
-    for &token in tokens {
-        let Some(token) = token else {
-            return found;
-        };
-        found.push(token);
-    }
-    found
 }

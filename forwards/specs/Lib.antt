@@ -88,18 +88,14 @@ abbrev pub old_for : (kind : ℕ) → Part → ℕ
 old_for kind part =
     cond (eqb kind 0 || eqb (length part.tokens) 0) 0 (cond (eqb kind 1) 0 (length part.tokens - 1))
 
-abbrev pub some_of : List (Option ℕ) → List ℕ
-some_of [] = []
-some_of (none ∷ _) = []
-some_of (some token ∷ rest) = token ∷ some_of rest
-
 -- `which` are the parts of a pass, in its order.
-abbrev pub place : (kind : ℕ) → List Part → (which : List ℕ) → List (Option ℕ) → List (List ℕ) → Option (List (List ℕ))
+abbrev pub place : (kind : ℕ) → List Part → (which : List ℕ) → List (Option ℕ) → (given : List (List (Option ℕ)))
+    → Option (List (List (Option ℕ)))
 place _ _ [] [] given = some given
 place _ _ [] (_ ∷ _) _ = none
 place kind parts (at ∷ rest) tokens given =
     let part = get_or parts at nobody in
     cond (leb (rows_for kind part) (length tokens))
       (place kind parts rest (drop (rows_for kind part) tokens)
-        (set given at (some_of (drop (old_for kind part) (take (rows_for kind part) tokens)))))
+        (set given at (drop (old_for kind part) (take (rows_for kind part) tokens))))
       none

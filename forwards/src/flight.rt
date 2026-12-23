@@ -16,7 +16,7 @@ pub struct Flight {
     /// How many of the passes have run.
     pub at: usize,
     /// For each part the tokens that the mover gave to it.
-    pub given: Vec<Vec<u32>>,
+    pub given: Vec<Vec<Option<u32>>>,
     ghost inside: { at ≤ length forwards },
 }
 

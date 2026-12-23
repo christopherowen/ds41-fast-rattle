@@ -155,7 +155,7 @@ all-parts (part ∷ rest) alone slots world comes =
 -- How it is after the pass, before any order.
 at-first : {old : Pasts} {before engine : Engine} {world world' : World} {parts : List Part} {alone : List Bool}
     {keep : Bool}
-    {given : List (List ℕ)} {answers : List Answer} → Fits old before world → Planned before parts
+    {given : List (List (Option ℕ))} {answers : List Answer} → Fits old before world → Planned before parts
     → Passed keep parts given answers before engine → Passes parts alone before engine world world'
     → length old.slots ≡ engine.memory.count
     → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → part.slot < engine.memory.count)

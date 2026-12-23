@@ -48,7 +48,7 @@ pub books-impl-Books-land-ran-orders-requires-clause-inside : goal.books-impl-Bo
 books-impl-Books-land-ran-orders-requires-clause-inside it at part is =
     let same = it.as_slice-4.ensures.value ∙ it.copy_parts-parts.ensures.value in
     let (there, few) = it.parts.ensures.inside at part (sym (ap (λ parts. get_elem? parts at) same) ∙ is) in
-    let count = ap (λ (engine : Engine). engine.memory.count) it.engine-3.ensures.value
+    let count = ap (λ (engine : Engine). engine.memory.count) it.engine-2.ensures.value
       ∙ it.take-stepper.ensures.passed.same_size.0 in
     (omega only (there, count), omega only few)
 
@@ -59,6 +59,6 @@ books-impl-Books-land-invariant_of-self it =
     let (lines, slots) = it.ranges.self-invariant.sizes in
     record {
       sizes = (lines, goes.sweeps.0
-        ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-4.result.now it.as_slice-5.result.now old.pasts.slots ∙ slots);
+        ∙ slots-length old.pasts.rules it.engine-2.result.now it.as_slice-4.result.now it.as_slice-5.result.now old.pasts.slots ∙ slots);
       bounded = it.ranges.self-invariant.bounded;
     }
