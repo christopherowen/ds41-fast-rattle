@@ -3,6 +3,7 @@
 //!
 //! Each worker has one TCP connection, to rank 0. All sockets are non-blocking, and only `ppoll` waits.
 //! `specs/Talk.antt` says what a call may be, and that no wait goes on after its deadline.
+//! What talks is `partial`. It looks at the clock before each wait, so it ends if the clock goes on. That isn't proved.
 
 #![targets("x86_64-linux")]
 #![total(derives)]

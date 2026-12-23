@@ -61,7 +61,8 @@ research preview that its authors say isn't maintained or audited.
 | `resume` | `Provenance`, `plan_best`, `checkpoint_gate`, `choose_live_donor`, `run_resume_admission`, and the plans, costs and boundaries of Layer-20 checkpoints | 5.5 million questions. The same, but `resume` finds a way for some long continuations that the C++ refuses |
 | `store` | `l20_ckpt::Store`: every block, share, window and eviction | 6.5 million operations with 42 million numbers, all the same |
 | `cut` | The adaptive policy of `ds41_prefill_slice.hpp` | 2.6 million pieces, 860,000 times to wait or not, and 5.5 million costs, which differ by 0.006 ms at most. 48 choices differ by rounding, 24 on purpose, and 8,570 because the C++ [stops too late](docs/ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could) |
-| `wire` | The C++ encoders and decoders, and which way a message goes | 3.5 million requests, all the same |
+| `wire` | The C++ encoders and decoders, which way a message goes, and what goes along with it | 4.2 million requests. The same, but `wire` refuses more of the messages with a changed word |
+| `links` | `parse_peers_csv` | 100,000 lists of ranks. 23,000 are the same in both, and the C++ takes 1,150 more |
 | `reads` | `split_requests_for_mdts`, `pad_count_mod8` and `CqeBatchTracker` | 800,000 questions, all the same |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 
@@ -76,6 +77,12 @@ gives alone. 22,700 of them were cancelled, and 15,100 waited for another one. 1
 entry, also one of a chunk that has stopped, or takes a wrong draft, on purpose, the tokens differ. A changed bit in a
 message shows too: the rank refuses the message, or the pass or the tokens differ. The ARM64 executable of the same
 program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,000 requests.
+
+`tests/links_check.cpp` starts four ranks as processes that talk over loopback, and tries to get them to disagree. It
+halts or kills one, asks one too late or for something else, cuts a link or puts garbage into it, or lets a stranger come
+first, with garbage, with silence, or with the greeting of another job, build or rank. In 1,000 clusters with 7,600
+rounds, no two ranks had different results, none said yes if one had voted no, and none started with a wrong one. On a
+busy computer, the latest answer came LATEST s after its deadline.
 
 - With bugs put in, one at a time, to see if the proofs refuse them:
 
