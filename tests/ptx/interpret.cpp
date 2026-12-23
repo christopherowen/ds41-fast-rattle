@@ -23,6 +23,7 @@
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 using u8 = uint8_t; using u16 = uint16_t; using u32 = uint32_t; using u64 = uint64_t;
 using i8 = int8_t; using i16 = int16_t; using i32 = int32_t; using i64 = int64_t; using u128 = unsigned __int128;
@@ -620,6 +621,7 @@ struct Run {
     Program& p; vector<Buffer> bufs; vector<u8> params; int grid[3], block[3]; u64 dyn = 0, limit = 0; int jobs = 1; int flip = -1; bool reverse = false, races = false; u64 seed = 0;
     std::atomic<u64> done_ins{0}; std::mutex lock; string error; std::atomic<bool> stop{false}; std::set<string> notes; std::atomic<int> finished{0};
     int threads_in_block = 0; vector<Module*> mods; std::atomic<bool> progress{false};
+    vector<int> only;  // the blocks to run, or none for all
     explicit Run(Program& p) : p(p) {}
     void note(const string& s) { std::lock_guard<std::mutex> g(lock); if (notes.size() < 20) notes.insert(s); }
 
@@ -752,12 +754,12 @@ struct Run {
         }
     }
     void go() {
-        int total = grid[0] * grid[1] * grid[2]; std::atomic<int> next{0}; std::deque<std::unique_ptr<Block>> later; std::atomic<int> left{total};
+        int total = only.empty() ? grid[0] * grid[1] * grid[2] : int(only.size()); std::atomic<int> next{0}; std::deque<std::unique_ptr<Block>> later; std::atomic<int> left{total};
         auto work = [&] {
             try {
                 while (left > 0 && !stop) {
                     std::unique_ptr<Block> b; int n = next++;
-                    if (n < total) { b = std::make_unique<Block>(); make(*b, reverse ? total - 1 - n : n); }
+                    if (n < total) { b = std::make_unique<Block>(); n = reverse ? total - 1 - n : n; make(*b, only.empty() ? n : only[n]); }
                     else { std::lock_guard<std::mutex> g(lock); if (!later.empty()) { b = std::move(later.front()); later.pop_front(); } }
                     if (!b) { std::this_thread::yield(); continue; }
                     u64 used = 0; bool ended = run_block(*b, limit ? std::min<u64>(3000000, limit) : 3000000, used); u64 sum = done_ins += used;
@@ -1028,12 +1030,15 @@ const char* px_params(void* m, const char* kernel) {
     catch (std::exception& e) { g_error = e.what(); return nullptr; }
 }
 int px_set(void* m, const char* var, const void* data, u64 n) { auto& v = static_cast<Module*>(m)->vars; int hit = 0; for (auto& [k, x] : v) if (k.find(var) != string::npos && x.sp != SHARED) { if (n > x.init.size()) { g_error = "too long"; return -1; } memcpy(x.init.data(), data, n); ++hit; } return hit; }
+// The next launch runs only these blocks of its grid. A kernel whose size is fixed takes too long otherwise.
+static vector<int> g_only;
+void px_only(const int* blocks, int n) { g_only.assign(blocks, blocks + n); }
 // Returns 0, or 1 with px_error. `out` gets the count of instructions.
 int px_run(void* m, const char* kernel, const int* grid, const int* block, const void* params, u64 nparams, u64 dyn, const u64* bufs, int nbufs, const char* names, int jobs, u64 limit, int flip, int reverse, int races, u64 seed, u64* out) {
     try {
         Module& M = *static_cast<Module*>(m); Program& p = M.program(kernel); Run r(p); memcpy(r.grid, grid, 12); memcpy(r.block, block, 12);
         for (int c = 0; c < 3; ++c) if (p.reqntid[0] && p.reqntid[c] != block[c]) fail("this kernel wants blocks of " + std::to_string(p.reqntid[0]) + " x " + std::to_string(p.reqntid[1]) + " x " + std::to_string(p.reqntid[2]));
-        r.params.assign(static_cast<const u8*>(params), static_cast<const u8*>(params) + nparams); r.dyn = dyn; r.jobs = jobs; r.limit = limit; r.flip = flip; r.reverse = reverse; r.races = races; r.seed = seed; r.threads_in_block = block[0] * block[1] * block[2];
+        r.params.assign(static_cast<const u8*>(params), static_cast<const u8*>(params) + nparams); r.dyn = dyn; r.jobs = jobs; r.only = std::exchange(g_only, {}); for (int n : r.only) if (n < 0 || n >= grid[0] * grid[1] * grid[2]) fail("no such block"); r.limit = limit; r.flip = flip; r.reverse = reverse; r.races = races; r.seed = seed; r.threads_in_block = block[0] * block[1] * block[2];
         auto ns = split(names, '\n'); for (int q = 0; q < nbufs; ++q) r.bufs.push_back({bufs[3 * q], bufs[3 * q + 1], bufs[3 * q + 2] != 0, string(ns[q])});
         for (auto& [k, v] : M.vars) if (v.sp != SHARED && !v.init.empty()) r.bufs.push_back({u64(reinterpret_cast<uintptr_t>(v.init.data())), v.init.size(), v.sp == GLOBAL, k});
         struct Shadow { vector<u64*> all; ~Shadow() { for (auto* q : all) free(q); } } shadow;

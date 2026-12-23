@@ -30,8 +30,8 @@ def text(it):
 
 
 class Slice:
-    """An array as Rust has it: where it is, and how many elements."""
-    def __init__(self, name, length=None): self.name, self.length = name, length
+    """An array as Rust has it: where it is, and how many elements. `offset` is in bytes."""
+    def __init__(self, name, length=None, offset=0): self.name, self.length, self.offset = name, length, offset
 
 
 class At:
@@ -60,8 +60,9 @@ class Module:
         n = LIB.px_set(self.handle, variable.encode(), bytes(data), c.c_uint64(len(data)))
         if n < 1: raise Wrong(f'no variable {variable}')
 
-    def run(self, name, grid, block, args, buffers, shared=0, jobs=None, limit=20_000_000_000, flip=-1, reverse=False, races=False, seed=0, constant=()):
-        """`args` are numbers, numpy scalars, bytes, None, names of `buffers`, `At`s and `Slice`s. Returns how many instructions ran."""
+    def run(self, name, grid, block, args, buffers, shared=0, jobs=None, limit=20_000_000_000, flip=-1, reverse=False, races=False, seed=0, constant=(), only=None, sets=None):
+        """`args` are numbers, numpy scalars, bytes, None, names of `buffers`, `At`s and `Slice`s. Returns how many instructions ran.
+        `only` lists the blocks to run, of the whole grid. `sets` gives pointers of the module the address of a buffer."""
         def three(it): return (c.c_int * 3)(*((tuple(it) if hasattr(it, '__len__') else (it,)) + (1, 1))[:3])
         params = self.params(name); data = bytearray(); k = 0
         def next_param():
@@ -74,7 +75,7 @@ class Module:
         for arg in args:
             p = next_param()
             if isinstance(arg, Slice):
-                b = buffers[arg.name]; put(struct.pack('<Q', b.ctypes.data), p); size = b.nbytes // p[4] if arg.length is None else arg.length; put(struct.pack('<Q', size), next_param())
+                b = buffers[arg.name]; put(struct.pack('<Q', b.ctypes.data + arg.offset), p); size = (b.nbytes - arg.offset) // p[4] if arg.length is None else arg.length; put(struct.pack('<Q', size), next_param())
             elif isinstance(arg, str): put(struct.pack('<Q', buffers[arg].ctypes.data), p)
             elif isinstance(arg, At): put(struct.pack('<Q', buffers[arg.name].ctypes.data + arg.offset), p)
             elif arg is None: put(bytes(p[2]), p)
@@ -85,9 +86,11 @@ class Module:
             else: put((int(arg) & (1 << 8 * p[2]) - 1).to_bytes(p[2], 'little'), p)
         if k != len(params): raise Wrong(f'{name} has {len(params)} parameters, not {k}: {[p[0][-12:] + ":" + str(p[2]) for p in params]}')
         flat = [x for n, b in buffers.items() for x in (b.ctypes.data, b.nbytes, int(n not in constant))]
-        out = c.c_uint64()
+        for variable, name_of in (sets or {}).items(): self.set(variable, struct.pack('<Q', buffers[name_of].ctypes.data))
+        out = c.c_uint64(); LIB.px_only((c.c_int * len(only or ()))(*(only or ())), len(only or ()))
         bad = LIB.px_run(self.handle, self.kernel(name), three(grid), three(block), bytes(data), c.c_uint64(len(data)), c.c_uint64(shared), (c.c_uint64 * len(flat))(*flat),
                          len(buffers), '\n'.join(buffers).encode(), jobs or int(os.environ.get('PTX_JOBS', '4')), c.c_uint64(limit), flip, int(reverse), int(races), c.c_uint64(seed), c.byref(out))
+        for variable in sets or {}: self.set(variable, bytes(8))
         self.notes = LIB.px_notes().decode().strip()
         if bad: raise Wrong(f'{name}: {LIB.px_error().decode()}')
         return out.value
@@ -98,8 +101,8 @@ class Module:
 
 
 class Call:
-    """One launch: the kernel, its grid and block, and its arguments."""
-    def __init__(self, name, grid, block, args, shared=0): self.name, self.grid, self.block, self.args, self.shared = name, grid, block, list(args), shared
+    """One launch: the kernel, its grid and block, and its arguments. For `only` and `sets` see `Module.run`."""
+    def __init__(self, name, grid, block, args, shared=0, only=None, sets=None): self.name, self.grid, self.block, self.args, self.shared, self.only, self.sets = name, grid, block, list(args), shared, only, sets
 
 
 def fresh(array):
@@ -126,7 +129,7 @@ class Pair:
             if flip and module is self.cuda and self.kept is not None: sides.append(self.kept); continue
             mine = {n: fresh(b) for n, b in buffers.items()}
             for it in calls:
-                ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000)
+                ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000, only=it.only, sets=it.sets)
                 if module is self.rust: rust_ran = max(rust_ran, ran)
                 if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('race')}; self.notes |= {n for n in module.notes.split('\n') if n and not n.startswith('race')}
             sides.append(mine)
