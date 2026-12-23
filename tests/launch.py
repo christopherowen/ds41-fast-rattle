@@ -266,9 +266,12 @@ class Launch(unittest.TestCase):
             with self.subTest(i):
                 self.start()
                 keepers = [self.keeper(rank) for rank in range(4)]
-                for rank in range(1, 4):
+                others = [
                     subprocess.Popen(['bash', '-c', f'sleep 0.{random.randrange(1, 9)}; kill -TERM {keepers[rank]}'], stderr=subprocess.DEVNULL)
+                    for rank in range(1, 4)
+                ]
                 status, said = self.call('stop.sh')
+                for other in others: other.wait()
                 self.assertEqual(status, 0, said)
                 for rank in range(4):
                     self.assertIn('the mover ended with 0, the engine with 0', self.log(rank))
