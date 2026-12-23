@@ -1,0 +1,97 @@
+-- What `hears` means for all ranks together. All of them hear the same words.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Together ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from Rattle.cards.specs use
+    all_yes, connect_words, count_of, failures, has_ended, hears, part, went
+from Rattle.cards.types use Meeting, Step, Trouble
+from native.List use drop, drop-append_of_le, drop-drop, drop_left, length, length-append, length-drop, take, take_left
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## All do the same
+
+-- Two ranks in the same phase are in the same phase after it, too.
+pub in-step : (one other : Meeting) (all : List ℕ) → one.phase ≡ other.phase
+    → (hears one all).1.phase ≡ (hears other all).1.phase
+in-step one other all same = grind (same)
+
+-- With the same CPU, they do the same altogether.
+pub same-step : (one other : Meeting) (all : List ℕ) → one.phase ≡ other.phase → one.cpu ≡ other.cpu
+    → (hears one all).0 ≡ (hears other all).0
+same-step one other all same cpus = grind (same, cpus)
+
+-- If one stops, all do, and with the same list.
+pub all-stop : (one other : Meeting) (all : List ℕ) (why : List Trouble) → one.phase ≡ other.phase
+    → (hears one all).0 ≡ Step.Stop why → (hears other all).0 ≡ Step.Stop why
+all-stop one other all why same stops = grind (same, stops)
+
+-- If one is ready, all are, and they agree on messages.
+pub all-ready : (one other : Meeting) (all : List ℕ) (messages : Bool) → one.phase ≡ other.phase
+    → (hears one all).0 ≡ Step.Ready messages → (hears other all).0 ≡ Step.Ready messages
+all-ready one other all messages same ready = grind (same, ready)
+
+-- ## Nobody goes on without the others
+
+-- A rank whose mover failed is on the list of all.
+pub first-failed : (it : Meeting) (all : List ℕ) → went all (count_of it.phase) 0 ≡ false
+    → (why : List Trouble) × ((hears it all).0 ≡ Step.Stop why)
+first-failed it all failed = (failures (count_of it.phase) all, grind (failed))
+
+pub second-failed : (it : Meeting) (all : List ℕ) → went all (count_of it.phase) 1 ≡ false
+    → (why : List Trouble) × ((hears it all).0 ≡ Step.Stop why)
+second-failed it all failed = (failures (count_of it.phase) all, grind (failed))
+
+pub third-failed : (it : Meeting) (all : List ℕ) → went all (count_of it.phase) 2 ≡ false
+    → (why : List Trouble) × ((hears it all).0 ≡ Step.Stop why)
+third-failed it all failed = (failures (count_of it.phase) all, grind (failed))
+
+pub fourth-failed : (it : Meeting) (all : List ℕ) → went all (count_of it.phase) 3 ≡ false
+    → (why : List Trouble) × ((hears it all).0 ≡ Step.Stop why)
+fourth-failed it all failed = (failures (count_of it.phase) all, grind (failed))
+
+-- ## What the four told
+
+-- The words that a rank told after the first one, if those before it told so many each.
+told : (front mine rest : List ℕ) (count rank : ℕ) → length front ≡ (1 + count) * rank → length mine ≡ 1 + count
+    → part (front ++ (mine ++ rest)) count rank ≡ drop 1 mine
+told front mine rest count rank before long =
+    ap (take count) (sym (drop-drop 1 ((1 + count) * rank) (front ++ (mine ++ rest)))
+      ∙ ap (drop 1) (ap (λ size. drop size (front ++ (mine ++ rest))) (sym before) ∙ drop_left refl))
+      ∙ ap (take count) (drop-append_of_le 1 mine rest (omega only long)) ∙ take_left (length-drop 1 mine ∙ omega only long)
+
+-- The order to connect has what each mover said, rank 0 first.
+pub all-offers : (zero one two three : List ℕ)
+    → length zero ≡ 106 → length one ≡ 106 → length two ≡ 106 → length three ≡ 106
+    → connect_words (zero ++ (one ++ (two ++ three)))
+      ≡ 34 ∷ 420 ∷ (drop 1 zero ++ (drop 1 one ++ (drop 1 two ++ drop 1 three)))
+all-offers zero one two three zero-long one-long two-long three-long =
+    let first : part (zero ++ (one ++ (two ++ three))) 105 0 ≡ drop 1 zero =
+      told [] zero (one ++ (two ++ three)) 105 0 refl zero-long in
+    let second : part (zero ++ (one ++ (two ++ three))) 105 1 ≡ drop 1 one =
+      told zero one (two ++ three) 105 1 zero-long one-long in
+    let third : part (zero ++ (one ++ (two ++ three))) 105 2 ≡ drop 1 two =
+      ap (λ all. part all 105 2) (sym (append_assoc zero one (two ++ three)))
+        ∙ told (zero ++ one) two three 105 2 (length-append zero one ∙ omega only (zero-long, one-long)) two-long in
+    let fourth : part (zero ++ (one ++ (two ++ three))) 105 3 ≡ drop 1 three =
+      ap (λ all. part all 105 3) (sym (append_assoc zero one (two ++ three))
+        ∙ sym (append_assoc (zero ++ one) two three) ∙ ap (λ last. ((zero ++ one) ++ two) ++ last) (sym (append-nil three)))
+        ∙ told ((zero ++ one) ++ two) three [] 105 3
+          (length-append (zero ++ one) two ∙ ap (◌+ length two) (length-append zero one)
+            ∙ omega only (zero-long, one-long, two-long)) three-long in
+    grind only (first, second, third, fourth)
+
+-- Messages go only if each rank can send them to the three others and get theirs. Each told a 1, and then a 1 for each
+-- rank that messages can go to, and something for itself.
+pub all-can-send : (own own-1 own-2 own-3 a b c d e f g h i j k l : ℕ)
+    → all_yes [ 1, own, a, b, c, 1, d, own-1, e, f, 1, g, h, own-2, i, 1, j, k, l, own-3 ] ≡ true
+    → (a ≡ 1) × (b ≡ 1) × (c ≡ 1) × (d ≡ 1) × (e ≡ 1) × (f ≡ 1) × (g ≡ 1) × (h ≡ 1) × (i ≡ 1) × (j ≡ 1) × (k ≡ 1) × (l ≡ 1)
+all-can-send own own-1 own-2 own-3 a b c d e f g h i j k l yes =
+    grind (yes)
+
+-- Nobody stops without a reason.
+pub says-why : (it : Meeting) (all : List ℕ) (why : List Trouble) → has_ended it.phase ≡ false
+    → (hears it all).0 ≡ Step.Stop why → ¬ (length why ≡ 0)
+says-why it all why going stops none = grind (going, stops, none)
