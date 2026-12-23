@@ -1,0 +1,16 @@
+[package]
+name = "ds41-mover-common"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "What the parts of the mover share: errors, and memory that devices use too."
+
+# The kernels' crates have workspaces of their own, and so have the parts of the mover.
+[workspace]
+exclude = ["target"]
+
+[lib]
+name = "mover_common"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

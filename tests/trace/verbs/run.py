@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Runs rings of four processes on the stand-in for libibverbs.
+
+    run.py FOLDER KIND [COUNT] [SEED]
+
+FOLDER holds `libibverbs.so.1`, `original` and `ring_rank` (the ported one). KIND is `original`, `ported`, or `mixed`:
+rings with one to three ranks of each. `same` runs a script with both and compares what each queue pair was asked to do.
+`broken` lets calls fail in one rank and looks at how all of them end. `apart` takes both, and looks whether two ranks
+ever send something long to the same one at once. COUNT rings have scripts, orders and delays of
+their own, from SEED on."""
+import collections, itertools, os, random, re, signal, subprocess, sys, tempfile, time
+
+ROWS = 5120
+folder, kind = os.path.abspath(sys.argv[1]), sys.argv[2]
+rounds, seed0 = int(sys.argv[3]) if len(sys.argv) > 3 else 4, int(sys.argv[4]) if len(sys.argv) > 4 else 1
+
+def gpu(op, count, width=0, extra=0, flags=1, overlap=0): return f"gpu {op} {count} {width} {extra} {flags} {overlap}"
+
+def random_line(r, small):
+    """An operation as the engine asks for it: sizes of its drivers, flags that it sets."""
+    most = 200_000 if small else 3_145_728
+    pick = r.randrange(14)
+    flags = 1 if r.random() < 0.9 else 0
+    if pick <= 1: return [gpu(1, r.choice([1, 5, 64, 65, 3000, 6144, ROWS, r.randrange(1, most)]), 4, 0, flags | 4)]
+    if pick == 2:
+        return [gpu(3, r.choice([16, 17, 31, 16384, 16399, ROWS * r.randrange(4, 193), r.randrange(16, most + 1)]), 4,
+        0, flags | 8)]
+    if pick == 3: return [gpu(4, r.randrange(1, most // 2), r.choice([1, 2]), 0, flags)]
+    if pick == 4: return [gpu(6, r.randrange(1, most // 4), 4, 0, flags)]
+    if pick == 5: return [gpu(7, r.randrange(1, most // 2), 2, 0, flags)]
+    if pick == 6:
+        return [gpu(8, r.choice([1, 256, 257, 24575, 24576, 524288, 524289, r.randrange(1, most * 4)]), 1, 0, flags)]
+    if pick == 7: rows = r.randrange(1, 9); return [gpu(10, ROWS * rows, 4, rows, flags)]
+    if pick == 8: rows = r.randrange(9, 193 if not small else 24); return [gpu(11, ROWS * rows, 4, rows, flags | 8)]
+    if pick == 9:
+        rows = r.randrange(9, 193 if not small else 24)
+        return [gpu(12, ROWS * rows, 4, rows + r.choice([0, 2560]) * 65536, flags | 8)]
+    if pick == 10:
+        # Chunks of something long, each asked for once the last but one is read. Only pieces that go in phases may do
+        # so.
+        op, each = r.choice([(4, r.randrange(524289, 9 << 20)), (6, r.randrange(131073, 3 << 20)),
+            (8, r.randrange(524289, 12 << 20))])
+        if small: each = {4: 600_000, 6: 140_000, 8: 700_000}[op]
+        return [gpu(op, each, 4 if op == 6 else 1, 0, flags, 1 if i else 0) for i in range(r.randrange(2, 5))]
+    if pick == 11:
+        what, long = r.choice(["gather", "scatter"]), r.randrange(1, 200_000 if small else 3_000_000)
+        return [f"{what} {4 * r.choice([1, 100, 2048, 2049, 81920, long])}"]
+    if pick == 12:
+        sparse = f"sparse {r.choice([1, 40, 800, 20_000 if small else 70_000])}"
+        return [r.choice([sparse, f"compact {r.randrange(1, 300)} 4", f"compact {r.randrange(1, 40)} 2"])]
+    return [r.choice([f"best {r.randrange(1, 200)}", f"small {r.choice([1, 8, 200, 4096])}"])]
+
+def long_ones(seed):
+    """Only operations that go in phases, some of them asked for ahead."""
+    r = random.Random(seed)
+    sizes = ((4, 524_289, 1), (6, 131_073, 4), (8, 524_289, 1))
+    return [gpu(op, r.randrange(least, 2 * least), width, 0, 1, r.randrange(2)) for op, least, width
+        in r.choices(sizes, k=10)]
+
+def script(seed, small=False, lines=14):
+    r, out, message = random.Random(seed), [], 0
+    while len(out) < lines:
+        if r.random() < 0.15:
+            out.append(f"message {r.choice([1, 200, 256, 257, 5000, 300_000])} {message}"); message += 1
+        out += random_line(r, small)
+    return out + ["small 8"]
+
+def ring(programs, lines, seed, settings={}, trace=False, wait=240, each={}):
+    """One ring. Returns what each rank said, how it ended (a negative number for a signal, `None` if it never did) and
+    its trace."""
+    place = tempfile.mkdtemp(prefix="ring-", dir=os.environ.get("RING_TMP", "/tmp"))
+    with open(f"{place}/script", "w") as f: f.write("\n".join(lines) + "\n")
+    # Linux gives ports from 32768 on to whoever connects.
+    port, running = 12000 + (os.getpid() * 131 + seed * 257) % 20000, []
+    for rank, program in enumerate(programs):
+        env = dict(os.environ, RING_SEA=f"{place}/sea", RING_RANK=str(rank), RING_SEED=str(seed),
+            LD_LIBRARY_PATH=folder, **settings, **each.get(rank, {}))
+        if trace: env["RING_TRACE"] = f"{place}/trace{rank}"
+        out = open(f"{place}/out{rank}", "w")
+        running.append(subprocess.Popen([f"{folder}/{program}", str(rank), str(port), str(seed), f"{place}/script"],
+            stdout=out, stderr=subprocess.STDOUT, env=env))
+    # Once one has failed, the others get 30 more seconds to notice.
+    end = time.time() + wait
+    while time.time() < end and any(process.poll() is None for process in running):
+        if any(process.poll() for process in running): end = min(end, time.time() + 30)
+        time.sleep(0.02)
+    codes = [process.poll() for process in running]
+    for process in running:
+        if process.poll() is None: process.kill(); process.wait()
+    said = [open(f"{place}/out{rank}").read() for rank in range(4)]
+    traces = [open(f"{place}/trace{rank}").read().splitlines() if trace and os.path.exists(f"{place}/trace{rank}")
+        else [] for rank in range(4)]
+    subprocess.run(["rm", "-rf", place])
+    return said, codes, traces
+
+def names(kind, seed):
+    if kind != "mixed": return [{"original": "original", "ported": "ring_rank"}[kind]] * 4
+    mask = seed % 14 + 1
+    return ["ring_rank" if mask >> rank & 1 else "original" for rank in range(4)]
+
+def by_pair(trace):
+    """What was posted on each queue pair, and all other calls. Which completion comes first is chance, so only each
+    pair has an order.
+
+    Within an operation the pieces go out as soon as their waves and sums are there, which is chance too. So these are
+    sorted, each with the flag behind it. So are the calls that close everything: the stand-in refuses wrong orders."""
+    posts, rest = collections.defaultdict(list), []
+    for line in trace:
+        found = re.match(r"post pair=(\d+) (.*) name=\S+ (.*) to=\S+$", line)
+        if found: posts[int(found[1])].append(f"{found[2]} {found[3]}")
+        else: rest.append(line)
+    for pair, lines in posts.items():
+        units = [[]]
+        for line in lines:
+            units[-1].append(line)
+            if "signaled=1" in line: units.append([])
+        flag = lambda numbered: numbered[1][-1] if numbered[1] and numbered[1][-1].startswith("op=0") else numbered[0]
+        operations = [[unit for _, unit in group] for _, group in itertools.groupby(enumerate(units), flag)]
+        posts[pair] = [line for operation in operations for unit in sorted(operation) for line in unit]
+    end = next((i for i, line in enumerate(rest) if line.startswith("destroy_qp")), len(rest))
+    return posts, rest[:end] + sorted(rest[end:])
+
+bad = 0
+def failed(seed, programs, said, codes, why):
+    global bad
+    bad += 1
+    print(f"ring {seed} {programs}: {why}; ends {codes}")
+    for text in said: print("    " + "\n    ".join(text.strip().splitlines()[-4:]))
+
+if kind in ("original", "ported", "mixed"):
+    writes = 0
+    for seed in range(seed0, seed0 + rounds):
+        settings = {"RING_DELAY": str([0, 5, 30, 300][seed % 4])}
+        if seed % 2 == 0: settings["RING_SLOW"] = f"{seed // 2 % 8},{[2000, 20000][seed % 3 == 0]}"
+        programs = names(kind, seed)
+        # With the longest delays a big operation would take longer than the 5 s that both rings give it.
+        said, codes, _ = ring(programs, script(seed, small=seed % 4 != 1), seed, settings)
+        if codes != [0] * 4 or any("WRONG" in text for text in said):
+            failed(seed, programs, said, codes, "it should end well")
+        else: writes += sum(int(re.search(r"(\d+) writes", text)[1]) for text in said)
+    print(f"{rounds - bad} of {rounds} rings ({kind}) have all results as computed, with {writes} writes between ranks")
+elif kind == "apart":
+    for seed, which in itertools.product(range(seed0, seed0 + rounds), ("original", "ported")):
+        settings = {"RING_DELAY": str([5, 30, 100][seed % 3]), "RING_APART": "1", "RING_SLOW": f"{seed % 8},1000"}
+        said, codes, _ = ring(names(which, seed), long_ones(seed), seed, settings)
+        if codes != [0] * 4 or any("WRONG" in text for text in said): failed(seed, which, said, codes, "they meet")
+    print(f"{rounds} rings of each kind, {bad} in which two ranks sent to the same one at once")
+elif kind == "same":
+    lines = 0
+    for seed in range(seed0, seed0 + rounds):
+        runs = [ring(names(which, seed), script(seed, small=True), seed, {"RING_DELAY": "5"}, trace=True) for which
+            in ("original", "ported")]
+        for said, codes, _ in runs:
+            if codes != [0] * 4: failed(seed, [], said, codes, "it should end well")
+        for rank in range(4):
+            (one, rest), (two, other) = by_pair(runs[0][2][rank]), by_pair(runs[1][2][rank])
+            lines += sum(map(len, one.values())) + len(rest)
+            for pair in sorted(set(one) | set(two)):
+                if one[pair] != two[pair]:
+                    at = next((i for i, (a, b) in enumerate(zip(one[pair], two[pair])) if a != b),
+                        min(len(one[pair]), len(two[pair])))
+                    failed(seed, [], [str(one[pair][at:at + 2]), str(two[pair][at:at + 2])], [],
+                        f"rank {rank} pair {pair} differs at post {at} of {len(one[pair])} and {len(two[pair])}")
+            if rest != other:
+                at = next((i for i, (a, b) in enumerate(zip(rest, other)) if a != b), min(len(rest), len(other)))
+                failed(seed, [], [str(rest[at:at + 3]), str(other[at:at + 3])], [],
+                    f"rank {rank} makes other calls from {at} of {len(rest)} and {len(other)} on")
+    print(f"{rounds} scripts, {lines} calls of the original compared, {bad} differences")
+elif kind == "broken":
+    # Each call that can fail, at some of the times it is made, in rank 1 of a ring that is otherwise well.
+    calls = {"get_device_list": 6, "open_device": 6, "alloc_pd": 6, "create_cq": 13, "reg_mr": 24, "create_qp": 15,
+        "query_gid": 6, "modify_qp": 45,
+             "post_recv": 385, "post_send": 60, "poll_cq": 3000, "wc": 40, "cut": 30, "mute": 30, "note": 8}
+    program, ends = os.environ.get("RING_BROKEN", "ported"), collections.Counter()
+    for seed in range(seed0, seed0 + rounds):
+        r = random.Random(seed)
+        call = list(calls)[seed % len(calls)]
+        nth = 1 if seed < len(calls) else r.randrange(1, calls[call] + 1)
+        start = time.time()
+        said, codes, traces = ring(names(program, seed), script(seed, small=True, lines=10), seed, {"RING_DELAY": "5"},
+            trace=True, wait=90, each={1: {"RING_FAIL": f"{call}:{nth}"}})
+        hit = any(line.startswith(("FAIL", "cut")) for line in traces[1]) or call == "mute"
+        # A rank may end well (0) or say that it stops (3). It never says that a result is right when it isn't (5),
+        # waits for ever or dies of a signal.
+        for code in codes: ends[code] += 1
+        left = [line for trace, code in zip(traces, codes) if code in (0, 3) for line in trace
+            if line.startswith("left") and re.search(r"=[1-9]", line)]
+        if any(code not in (0, 3) for code in codes) or any("WRONG" in text for text in said):
+            failed(seed, [f"{call}:{nth}"], said, codes, "bad end")
+        elif program == "ported" and left: failed(seed, [f"{call}:{nth}"], said, codes, f"something is left: {left}")
+        elif program == "ported" and hit and call in ("post_send", "poll_cq", "wc") and "nothing came" in said[1]:
+            failed(seed, [f"{call}:{nth}"], said, codes, "the kernels of that rank weren't told")
+        elif program == "ported" and hit and call == "wc" and not re.search(r"a (write|message).*(fail|n't)", said[1]):
+            failed(seed, [f"{call}:{nth}"], said, codes, "the ring didn't look at how a write ended")
+        elif hit and codes[1] == 0 and call not in ("create_qp", "post_recv", "modify_qp", "create_cq", "reg_mr"):
+            failed(seed, [f"{call}:{nth}"], said, codes, "the failure went unseen")
+        if os.environ.get("RING_SAY"):
+            print(f"{call}:{nth} hit={hit} {codes} {time.time() - start:.1f} s",
+            [text.strip().splitlines()[-1:] for text in said])
+    print(f"{rounds} rings with a failure, {bad} bad. Ends: {dict(ends)}")
+else: sys.exit(__doc__)
+sys.exit(bad != 0)
