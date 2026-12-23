@@ -263,7 +263,7 @@ def wide_product(l):
     assert (l.template[2], width, one, chance, is_all_zero(more)) == ('false', '5120', '0x3f800000', '0', True)
     m, n = int(rows), int(columns)
     return {'false': 'project_wide', 'true': 'project_narrow'}[l.template[0]], [
-        x, 640 * m, w, 640 * n, to, m * n, m, n, 80, one]
+        x, 640 * m, w, 640 * n, to, m * n // 2, m, n, 80, one]
 
 def is_all_zero(struct):
     return set(struct.strip('{}').split()) == {'0'}
@@ -499,6 +499,8 @@ def filter_keys(l):
     scores, histogram, positions, tops, values, taken, ranks_of, places, tied, finer, rows, most = l[:12]
     ratio, stride, parts, rank, ranks = l[12:]
     m = int(rows)
+    # The kernel only looks at this number if the ranks share the entries, and a graph here is kept for any number.
+    if ranks == '1': most = '~'
     return 'filter_keys', [scores, SCORES // 4, histogram, BINS * m, positions, m, tops, 512 * m,
                            *(no if values == '0' else (values, 512 * m)), taken, m, ranks_of, TIES * m, places,
                            TIES * m, tied, m, finer, BINS * m, most, ratio, stride, parts, rank, ranks]

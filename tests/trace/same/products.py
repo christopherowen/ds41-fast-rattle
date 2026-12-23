@@ -2,7 +2,7 @@
 
 # The numbers that each matrix has, by the end of its name.
 NUMBERS = {'attn.wq_a': 1280 * 5120, 'attn.wkv': 512 * 5120, 'attn.wq_b': 32768 * 1280, 'attn.wo_a': 8192 * 4096,
-           'attn.wo_b': 5120 * 8192, 'attn.indexer.wq_b': 8192 * 1280, 'ffn.shared_experts.w2': 5120 * 576,
+           'attn.wo_b': 5120 * 8192, 'attn.indexer.wq_b': 4096 * 1280, 'ffn.shared_experts.w2': 5120 * 576,
            'main_proj': 5120 * 15360, 'engram.wkv': 25600 * 6144}
 
 def coded(x, scales, m, width, code=16, scale=1):

@@ -152,9 +152,9 @@ fn multiply_packed(
                 m as u32,
                 n,
                 k,
-                0,
+                k,
                 n,
-                0,
+                n,
                 room,
                 false,
                 &*stream.nothing_mut::<u8>()?.shared()?,
@@ -176,7 +176,7 @@ fn multiply_packed(
         }};
     }
     match m {
-        ..=8 => launch!(tide_8_early, prepare_tide_8_early, TIDE_ROOMS),
+        ..=8 => launch!(tide_8_dense_early, prepare_tide_8_dense_early, TIDE_ROOMS),
         ..=16 => launch!(tide_16_early, prepare_tide_16_early, TIDE_ROOMS),
         ..=32 => launch!(many_32, prepare_many_32, ROOMS),
         _ => launch!(many_48, prepare_many_48, ROOMS),
