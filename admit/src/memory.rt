@@ -6,15 +6,18 @@
 
 ghost {
     from Rattle.admit.specs.Memory use
-        Advanced, Allowed, Finished, Fits, Granted, IsNext, Reaches, Same, Sound, Usable, active_of, adopt, child, cold, is_parked, keep_of,
-        later, number_of, others, promised, start_at, takes, touched, without, without_active
+        Advanced, Allowed, Finished, Fits, Granted, HasAll, HasRoomFor, IsNext, Reaches, Same, Short, Sound, Usable, active_of,
+        adopt, child, cold, is_parked, keep_of, later, number_of, others, promised, start_at, takes, touched, wanted,
+        without, without_active
 };
-ghost { from Rattle.pool.specs use held };
-ghost { from Rattle.pool.specs.Slots use Holds, IsEmpty, Kept, Only };
+ghost { from Rattle.pool.specs use all_away, held, slabs_of };
+ghost { from Rattle.pool.specs.Slots use Holds, IsEmpty, Kept, Only, fork_takes, pages };
 ghost { from native.List use drop, length };
 
+mod slabs;
+
 use crate::parked::{total, victim, Parked};
-use pool::{Copied, Slots, fork_pages};
+use pool::{fork_pages, Copied, Slots};
 use std::vec::Vec;
 
 /// A request that runs.
@@ -66,21 +69,44 @@ pub struct Memory {
     ghost sound: { Sound slots parked active count capacity },
     ghost kept: { Kept slots.pool.tables slots.entries },
     ghost bounded: { capacity < 2 ^ 31 },
+    ghost there: { HasAll slots active },
 }
 
 impl Memory {
-    /// Room for this many tokens in all, in this many slots.
+    /// Room for this many tokens in all, in this many slots. All pages have memory.
     #[total]
     pub fn new(count: u32, capacity: u32) -> Memory
         requires few { count ≤ 2 ^ 16 }
         requires bounded { capacity < 2 ^ 31 }
         ensures nobody { (result.parked ≡ []) × (result.active ≡ []) }
         ensures size { (result.count ≡ count) × (result.capacity ≡ capacity) }
+        ensures all_there { (result.slots.pool.backing.away ≡ []) × (result.slots.pool.backing.mapped ≡ [ true ]) }
     {
-        let entries = (5 * capacity as u64 + 1) / 2;
-        let pages = (entries + 63) / 64 + 4 * count as u64;
         Memory {
-            slots: Slots::new(pages as u32, count as usize),
+            slots: Slots::new(pages_for(count, capacity), count as usize),
+            parked: Vec::new(),
+            active: Vec::new(),
+            count,
+            capacity,
+            clock: 0,
+        }
+    }
+
+    /// The same, but the pages are in slabs of `slab`, and none has memory yet.
+    #[total]
+    pub fn bare(count: u32, capacity: u32, slab: u32) -> Memory
+        requires few { count ≤ 2 ^ 16 }
+        requires bounded { capacity < 2 ^ 31 }
+        requires some { 0 < slab }
+        ensures nobody { (result.parked ≡ []) × (result.active ≡ []) }
+        ensures size { (result.count ≡ count) × (result.capacity ≡ capacity) }
+        ensures none_mapped {
+            (result.slots.pool.backing.slab ≡ slab)
+            × (result.slots.pool.backing.mapped ≡ all_away (slabs_of (pages ((5 * capacity + 1) / 2) + 4 * count) slab))
+        }
+    {
+        Memory {
+            slots: Slots::bare(pages_for(count, capacity), slab, count as usize),
             parked: Vec::new(),
             active: Vec::new(),
             count,
@@ -139,13 +165,19 @@ impl Memory {
     /// empty slot is what is left after them. Parked slots go if that makes a choice possible, but never the next one
     /// that a choice still needs.
     ///
-    /// The request is refused only if all slots run, or if those that run may need too many tokens for it to fit.
+    /// The request is refused only if all slots run, if those that run may need too many tokens for it to fit, or if too
+    /// few pages have memory. The last can't be if all have.
     #[total]
     pub fn admit(&mut self, choices: &[Start], end: u32) -> Option<Admitted>
         ensures refused {
             result ≡ None
             → (self.new ≡ self.old)
-                × ((length self.old.active ≡ self.old.count) ⊎ (self.old.capacity < promised self.old.active + end))
+                × ((length self.old.active ≡ self.old.count) ⊎ (self.old.capacity < promised self.old.active + end)
+                    ⊎ Short end self.old)
+        }
+        ensures all_there {
+            result ≡ None → self.old.slots.pool.backing.away ≡ []
+            → (length self.old.active ≡ self.old.count) ⊎ (self.old.capacity < promised self.old.active + end)
         }
         ensures admitted {
             (got : _) → result ≡ Some got
@@ -247,19 +279,35 @@ impl Memory {
         all
     }
 
+    /// The pages that the requests that run have.
+    #[total]
+    fn wanted(&self) -> usize
+        ensures { result ≡ wanted self.now.active }
+    {
+        let (mut all, mut at) = (0, 0);
+        while at < self.active.len() {
+            all += fork_pages(0, self.active[at].end);
+            at += 1;
+        }
+        all
+    }
+
     /// Whether `admit` refuses a request that goes to `end`.
     #[total]
     pub fn refuses(&self, end: u32) -> bool
         ensures refused {
             result ≡ true
             → (length self.now.active ≡ self.now.count) ⊎ (self.now.capacity < promised self.now.active + end)
+              ⊎ Short end self.now
         }
         ensures room {
             result ≡ false
             → (length self.now.active < self.now.count) × (promised self.now.active + end ≤ self.now.capacity)
+              × HasRoomFor end self.now
         }
     {
         self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
+            || self.wanted() + fork_pages(0, end) > self.slots.pages()
     }
 
     /// Whether a request that goes to `end` can begin so.
@@ -289,7 +337,8 @@ impl Memory {
         ensures yes { result ≡ true → Fits start end self.now }
         ensures no { result ≡ false → Fits start end self.now → ⊥ }
         ensures others_held {
-            length self.now.slots.pool.holders ≤ length self.now.slots.pool.free + held self.now.slots.pool.tables
+            length self.now.slots.pool.holders
+            ≤ length self.now.slots.pool.free + length self.now.slots.pool.backing.away + held self.now.slots.pool.tables
         }
     {
         let free = self.slots.free_pages();
@@ -378,6 +427,7 @@ impl Memory {
     fn grant(&mut self, start: Start, end: u32) -> (u32, Vec<Copied>)
         requires can { Usable start end self.old }
         requires fits { Fits start end self.old }
+        requires there { HasRoomFor end self.old }
         ensures { Granted start end result.0 result.1 self.old self.new }
     {
         match start {
@@ -393,6 +443,7 @@ impl Memory {
     #[total]
     fn grant_empty(&mut self, end: u32) -> u32
         requires fits { Fits cold end self.old }
+        requires there { HasRoomFor end self.old }
         ensures { Granted cold end result [] self.old self.new }
     {
         let slot = self.next_slot();
@@ -405,6 +456,7 @@ impl Memory {
     fn grant_child(&mut self, donor: u32, tokens: u32, renews: bool, end: u32) -> (u32, Vec<Copied>)
         requires can { Usable (child donor tokens renews) end self.old }
         requires fits { Fits (child donor tokens renews) end self.old }
+        requires there { HasRoomFor end self.old }
         ensures { Granted (child donor tokens renews) end result.0 result.1 self.old self.new }
     {
         let slot = self.next_slot();
@@ -438,6 +490,7 @@ impl Memory {
     fn adopt(&mut self, slot: u32, tokens: u32, end: u32)
         requires can { Usable (adopt slot tokens) end self.old }
         requires fits { Fits (adopt slot tokens) end self.old }
+        requires there { HasRoomFor end self.old }
         ensures { Granted (adopt slot tokens) end slot [] self.old self.new }
     {
         self.parked = without(self.parked.as_slice(), slot);
@@ -445,6 +498,16 @@ impl Memory {
         self.slots.reserve(slot as usize, end);
         self.active.push(Active { slot, end, donor: 0, shared: 0 });
     }
+}
+
+/// The pages for this many tokens in this many slots, however they are spread.
+#[total]
+fn pages_for(count: u32, capacity: u32) -> u32
+    requires few { count ≤ 2 ^ 16 }
+    ensures { result ≡ pages ((5 * capacity + 1) / 2) + 4 * count }
+{
+    let entries = (5 * capacity as u64 + 1) / 2;
+    ((entries + 63) / 64 + 4 * count as u64) as u32
 }
 
 #[total]

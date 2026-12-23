@@ -1,0 +1,77 @@
+//! Slabs of pages that get memory, or lose it.
+
+ghost { from Rattle.admit.specs.Memory use IsFirst, MustStay, Unmoved, lacking, start_at };
+ghost { from Rattle.pool.specs use AddsSlab, CannotAdd, TakesSlab, UsedSlab, count, has_memory };
+ghost { from native.List use get_or };
+
+use super::{Memory, Start};
+use pool::{fork_pages, Backing};
+
+impl Memory {
+    /// Which slabs have memory. Every page of every slot has some.
+    #[total]
+    pub fn backing(&self) -> &Backing
+        ensures is { result.now ≡ self.now.slots.pool.backing }
+        ensures have_memory {
+            (page table : _) → 0 < count page (get_or self.now.slots.pool.tables table [])
+            → has_memory page self.now.slots.pool.backing ≡ true
+        }
+    {
+        self.slots.backing()
+    }
+
+    /// Whether a slot has a page of this slab.
+    #[total]
+    pub fn in_use(&self, slab: u32) -> bool
+        ensures { UsedSlab result slab self.now.slots.pool }
+    {
+        self.slots.in_use(slab)
+    }
+
+    /// This slab has got memory: its pages are free. It is false, and does nothing, if there is no such slab, or if it
+    /// had memory already.
+    #[total]
+    pub fn add_slab(&mut self, slab: u32) -> bool
+        ensures refused { result ≡ false → (self.new ≡ self.old) × CannotAdd slab self.old.slots.pool }
+        ensures added { result ≡ true → AddsSlab slab self.old.slots.pool self.new.slots.pool }
+        ensures same { Unmoved self.old self.new }
+    {
+        self.slots.add_slab(slab)
+    }
+
+    /// Lets go of a slab, so that its memory can be taken away. It is false, and does nothing, if the slab has no
+    /// memory, or if a slot has one of its pages, or if fewer pages would be left than the requests want that run. They
+    /// may share pages now, and don't any more if one of them begins again.
+    #[total]
+    pub fn take_slab(&mut self, slab: u32) -> bool
+        ensures refused { result ≡ false → (self.new ≡ self.old) × MustStay slab self.old }
+        ensures taken { result ≡ true → TakesSlab slab self.old.slots.pool self.new.slots.pool }
+        ensures same { Unmoved self.old self.new }
+    {
+        if self.slots.pages() < self.wanted() + self.slots.backing().slab as usize {
+            return false;
+        }
+        self.slots.take_slab(slab)
+    }
+
+    /// How many pages more need memory, so that `admit` can take the first of these choices that is possible without
+    /// evicting a slot for want of pages, and isn't short of them.
+    #[total]
+    pub fn lacks(&self, choices: &[Start], end: u32) -> usize
+        ensures {
+            (choice : _) × IsFirst choices.now end self.now choice
+                × (result ≡ lacking (start_at choices.now choice) end self.now)
+        }
+    {
+        let mut at = 0;
+        while at < choices.len() && !self.usable(choices[at], end) {
+            at += 1;
+        }
+        let start = if at < choices.len() { choices[at] } else { Start::Cold };
+        let (takes, free) = (self.takes(start, end), self.slots.free_pages());
+        let (wanted, there) = (self.wanted() + fork_pages(0, end), self.slots.pages());
+        let more = if takes < free { 0 } else { takes - free };
+        let enough = if wanted < there { 0 } else { wanted - there };
+        if more < enough { enough } else { more }
+    }
+}
