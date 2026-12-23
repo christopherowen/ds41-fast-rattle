@@ -11,11 +11,14 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
-ghost { from Prim.Native.Nat use ℕ };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from Rattle.stops.types use Token };
+ghost { from native.List use length };
 ghost { from Rattle.calls.types use Letter };
 ghost {
     from Rattle.stops.specs use
-        after, could, first, goes_on, is_some, meets, says, sent, settle, shortest, starts, step, stop_of, Waits
+        after, could, ended, ends, filter_for, first, goes_on, has_end, is_some, joined, meets, run_for, says, sent, settle, shortest, starts,
+        step, stop_of, takes, takes_one, tells, to_end, Waits, why, written
 };
 
 use calls::Letter;
@@ -119,6 +122,7 @@ impl Filter {
     pub fn new(thinks: bool, stops: Vec<Vec<char>>) -> Filter
         ensures text { (text : List Letter) → says result text ≡ sent thinks stops text }
         ensures stop { (text : List Letter) → meets result text ≡ stop_of thinks stops text }
+        ensures made { result ≡ filter_for thinks stops }
     {
         Filter { thinks, stops, held: Vec::new(), hit: None }
     }
@@ -133,10 +137,13 @@ impl Filter {
 
     /// The stop sequence that ended the answer.
     #[total]
-    pub fn hit(self) -> Option<Vec<char>>
-        ensures { result ≡ self.hit }
+    pub fn hit(&self) -> Option<Vec<char>>
+        ensures { result ≡ self.now.hit }
     {
-        self.hit
+        let Some(stop) = &self.hit else { return None };
+        let mut copy = Vec::new();
+        copy.extend_from_copies(stop.as_slice());
+        Some(copy)
     }
 
     /// `PostThinkStopFilter::push`: the part of the next piece that is certainly sent, after what was held.
@@ -166,6 +173,7 @@ impl Filter {
         ensures found { out.new ≡ out.old ++ says self.old [] }
         ensures stop { self.new.hit ≡ meets self.old [] }
         ensures over { self.new.held ≡ [] }
+        ensures then { self.new ≡ ended self.old }
     {
         if self.hit.is_some() || self.thinks {
             return;
@@ -220,4 +228,134 @@ impl Filter {
             rest = after;
         }
     }
+}
+
+/// `truncate_at_stop_sequence`, for a text that is all there: the part before the first stop sequence, and that one.
+#[total]
+pub fn cut_at_stop(thinks: bool, stops: Vec<Vec<char>>, text: &[Letter]) -> (Vec<Letter>, Option<Vec<char>>)
+    ensures { result.0 ≡ sent thinks stops text.now }
+    ensures { result.1 ≡ stop_of thinks stops text.now }
+{
+    let mut filter = Filter::new(thinks, stops);
+    let mut found = Vec::new();
+    filter.push(text, &mut found);
+    filter.finish(&mut found);
+    (found, filter.hit())
+}
+
+// ## Tokens
+
+/// `finish_reason` of a request that was cancelled. What comes with it is no token.
+pub const CANCELLED: u8 = 3;
+
+/// A token of a step (`Ds41StepToken`).
+#[derive(Drop)]
+pub struct Token {
+    /// The text that it adds. The end of the model's text adds what the tokenizer still had.
+    pub letters: Vec<Letter>,
+    /// If the request ends with it, why.
+    pub done: Option<u8>,
+}
+
+/// Why an answer is over.
+#[derive(Drop)]
+pub enum End {
+    /// This stop sequence came.
+    Stop(Vec<char>),
+    /// The engine ended it, for this reason.
+    Done(u8),
+}
+
+/// An answer that the engine is making.
+#[derive(Drop)]
+pub struct Run {
+    filter: Filter,
+    /// The tokens that were used, for the bill. Those after a stop sequence don't count.
+    pub used: u64,
+    /// How many of them were thinking, with the `</think>`: `ReasoningTokens`.
+    pub thought: u64,
+    pub end: Option<End>,
+    /// Whether the engine still works on it. If it is over and still runs, the engine has to be told.
+    pub runs: bool,
+}
+
+impl Run {
+    #[total]
+    pub fn new(thinks: bool, stops: Vec<Vec<char>>) -> Run
+        ensures { result ≡ run_for thinks stops }
+    {
+        Run { filter: Filter::new(thinks, stops), used: 0, thought: 0, end: None, runs: true }
+    }
+
+    /// `decode_step_with_stop_filter`: takes the tokens of the next step, and gives the text that is certainly sent.
+    ///
+    /// `same` and `stop` say that it doesn't matter which tokens come in one step: what was sent and what is still to come
+    /// are together the text of all tokens before the first stop sequence, and it is over for the same reason. `then` has
+    /// the counts too. `over` says that it doesn't miss the last token.
+    #[total]
+    pub fn step(&mut self, tokens: &[Token], out: &mut Vec<Letter>)
+        requires { self.old.used + length tokens.now < 2 ^ 64 }
+        requires { self.old.thought ≤ self.old.used }
+        ensures then { self.new ≡ (takes self.old tokens.now).1 }
+        ensures same { (rest : List Token) → out.old ++ tells self.old (tokens.now ++ rest) ≡ out.new ++ tells self.new rest }
+        ensures stop { (rest : List Token) → ends self.old (tokens.now ++ rest) ≡ ends self.new rest }
+        ensures over { has_end tokens.now ≡ true → is_some self.new.end ≡ true }
+        ensures used { self.new.used ≤ self.old.used + length tokens.now }
+        ensures thought { self.new.thought ≤ self.new.used }
+    {
+        for token in tokens {
+            if self.end.is_some() {
+                return;
+            }
+            self.token(token, out);
+        }
+    }
+
+    #[total]
+    fn token(&mut self, token: &Token, out: &mut Vec<Letter>)
+        requires { self.old.used + 1 < 2 ^ 64 }
+        requires { self.old.thought ≤ self.old.used }
+        requires { self.old.end ≡ None }
+        ensures then { self.new ≡ (takes_one self.old token.now).1 }
+        ensures found { out.new ≡ out.old ++ (takes_one self.old token.now).0 }
+    {
+        let cancelled = matches!(token.done, Some(CANCELLED));
+        if !cancelled {
+            self.used += 1;
+            if self.filter.thinks {
+                self.thought += 1;
+            }
+        }
+        self.filter.push(token.letters.as_slice(), out);
+        if token.done.is_some() {
+            self.filter.finish(out);
+            self.runs = false;
+        }
+        self.end = match self.filter.hit() {
+            Some(stop) => Some(End::Stop(stop)),
+            None => match token.done {
+                Some(reason) => Some(End::Done(reason)),
+                None => None,
+            },
+        };
+    }
+}
+
+/// `run_stream_to_completion_with_stops_and_pending`, for steps that are all there: the text and the run at the end.
+#[total]
+pub fn rehearse(thinks: bool, stops: Vec<Vec<char>>, steps: &[Vec<Token>]) -> (Vec<Letter>, Run)
+    requires { length (joined steps.now) < 2 ^ 64 }
+    ensures then { result.1 ≡ (takes (run_for thinks stops) (joined steps.now)).1 }
+    ensures text { has_end (joined steps.now) ≡ true → result.0 ≡ sent thinks stops (written (to_end (joined steps.now))) }
+    ensures end {
+        has_end (joined steps.now) ≡ true
+            → result.1.end ≡ why (stop_of thinks stops (written (to_end (joined steps.now)))) (joined steps.now)
+    }
+{
+    let mut run = Run::new(thinks, stops);
+    let mut found = Vec::new();
+    for step in steps {
+        run.step(step.as_slice(), &mut found);
+    }
+    (found, run)
 }

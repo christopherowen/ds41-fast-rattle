@@ -1,8 +1,8 @@
 -- Which text comes before the first stop sequence. Start at `sent` and `stop_of`.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.calls.types use Letter
-from Rattle.stops.types use Filter
+from Rattle.stops.types use End, Filter, Run, Token
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
 from native.List use length
@@ -111,3 +111,82 @@ meets filter rest = or_else filter.hit (stop_of filter.thinks filter.stops (filt
 abbrev pub first : List Letter → Option Letter
 first [] = None
 first (letter ∷ _) = Some letter
+
+abbrev pub filter_for : (thinks : Bool) (stops : List (List ℕ)) → Filter
+filter_for thinks stops = record { thinks = thinks; stops = stops; held = []; hit = None }
+
+-- What is left of a filter when the text ends.
+abbrev pub ended : Filter → Filter
+ended filter = record filter { held = []; hit = meets filter [] }
+
+-- ## Tokens
+
+abbrev pub is_end : Token → Bool
+is_end token = is_some token.done
+
+abbrev pub has_end : List Token → Bool
+has_end [] = false
+has_end (token ∷ rest) = is_end token || has_end rest
+
+-- The tokens up to the last one of the request.
+abbrev pub to_end : List Token → List Token
+to_end [] = []
+to_end (token ∷ rest) = token ∷ cond (is_end token) [] (to_end rest)
+
+abbrev pub written : List Token → List Letter
+written [] = []
+written (token ∷ rest) = token.letters ++ written rest
+
+abbrev pub reason : List Token → Option End
+reason [] = None
+reason (token ∷ rest) = elim token.done [ Some code ↦ Some (End.Done code) | None ↦ reason rest ]
+
+-- Why it is over: the stop sequence, if there was one, and else what the engine says.
+abbrev pub why : (stop : Option (List ℕ)) → List Token → Option End
+why (Some stop) _ = Some (End.Stop stop)
+why None tokens = reason tokens
+
+abbrev pub tells : Run → (rest : List Token) → List Letter
+tells run rest = elim run.end [ Some _ ↦ [] | None ↦ says run.filter (written (to_end rest)) ]
+
+abbrev pub ends : Run → (rest : List Token) → Option End
+ends run rest = elim run.end [ Some end ↦ Some end | None ↦ why (meets run.filter (written (to_end rest))) rest ]
+
+abbrev pub is_used : Token → Bool
+is_used token = elim token.done [ Some code ↦ not (eqb code 3) | None ↦ true ]
+
+abbrev pub one_if : Bool → ℕ
+one_if true = 1
+one_if false = 0
+
+abbrev pub takes_one : Run → Token → List Letter × Run
+takes_one run token =
+    let (found, open_filter) = after run.filter token.letters in
+    let filter = cond (is_end token) (ended open_filter) open_filter in
+    ( found ++ cond (is_end token) (says open_filter []) [],
+      record run {
+        filter = filter;
+        used = run.used + one_if (is_used token);
+        thought = run.thought + one_if (is_used token && run.filter.thinks);
+        end = why filter.hit [ token ];
+        runs = run.runs && not (is_end token);
+      } )
+
+abbrev pub takes : Run → List Token → List Letter × Run
+takes run [] = ([], run)
+takes run (token ∷ rest) =
+    cond (is_some run.end) ([], run)
+      (let (found, next) = takes_one run token in let (more, last) = takes next rest in (found ++ more, last))
+
+abbrev pub run_for : (thinks : Bool) (stops : List (List ℕ)) → Run
+run_for thinks stops = record {
+  filter = filter_for thinks stops;
+  used = 0;
+  thought = 0;
+  end = None;
+  runs = true;
+}
+
+abbrev pub joined : List (List Token) → List Token
+joined [] = []
+joined (step ∷ steps) = step ++ joined steps

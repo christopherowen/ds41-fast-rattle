@@ -1,11 +1,11 @@
 -- Taking a character at a time gives what `sent` and `stop_of` say, which see the whole text.
 
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.calls.types use Letter
 from Rattle.stops.specs use
-    Waits, could, ends_thought, first, goes_on, is_full, is_some, meets, or_else, says, sent, settle, settle_at, shorter, shortest, starts, step,
-    stop_of, unless
-from Rattle.stops.types use Filter
+    Waits, after, could, ended, ends, ends_thought, first, goes_on, has_end, is_end, is_full, is_some, is_used, meets, one_if, or_else, says, sent, settle, settle_at, shorter, shortest, starts, step,
+    stop_of, takes, takes_one, tells, to_end, unless, why, written
+from Rattle.stops.types use End, Filter, Run, Token
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
 from native.List use length
@@ -14,7 +14,7 @@ from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-true_or_not : (is : Bool) → (is ≡ true) ⊎ (is ≡ false)
+pub true_or_not : (is : Bool) → (is ≡ true) ⊎ (is ≡ false)
 true_or_not true = inl refl
 true_or_not false = inr refl
 
@@ -245,6 +245,149 @@ step-meets filter letter rest waits = by filter.hit refl
       | inl thinks ↦ let nothing = nothing-held filter waits thinks in rw (known, thinks, nothing) refl
       | inr not_now ↦ rw (known, not_now) (ap (stop_of false filter.stops) (sym whole) ∙ settle-stop filter.stops (filter.held ++ [ letter ]) rest)
     ]
+
+settle-stands : (stops : List (List ℕ)) (held : List Letter)
+    → Waits false stops (settle false stops held).2 (settle false stops held).1
+settle-stands _ [] = inl refl
+settle-stands stops (one ∷ held) = let then = settle-stands stops held in by (shortest stops (one ∷ held)) refl then
+  where
+    by : (hit : Option (List ℕ)) → shortest stops (one ∷ held) ≡ hit → Waits false stops (settle false stops held).2 (settle false stops held).1
+        → Waits false stops (settle false stops (one ∷ held)).2 (settle false stops (one ∷ held)).1
+    by (Some stop) known _ = rw known (inl refl)
+    by None known then = elim (true_or_not (could stops (one ∷ held))) [
+      | inl holds ↦ rw (known, holds) (inr (refl, refl, known, holds))
+      | inr never ↦ rw (known, never) then
+    ]
+
+step-stands : (filter : Filter) (letter : Letter) → Stands filter → Stands (step filter letter).1
+step-stands filter letter waits = by filter.hit refl
+  where
+    by : (hit : Option (List ℕ)) → filter.hit ≡ hit → Stands (step filter letter).1
+    by (Some stop) known = rw known (rw known at waits)
+    by None known = elim (true_or_not filter.thinks) [
+      | inl thinks ↦ let nothing = nothing-held filter waits thinks in rw (known, thinks) (inl nothing)
+      | inr not_now ↦ rw (known, not_now) (settle-stands filter.stops (filter.held ++ [ letter ]))
+    ]
+
+after-stands : (filter : Filter) (text : List Letter) → Stands filter → Stands (after filter text).1
+after-stands _ [] waits = waits
+after-stands filter (letter ∷ text) waits = after-stands (step filter letter).1 text (step-stands filter letter waits)
+
+after-says : (filter : Filter) (text rest : List Letter) → Stands filter
+    → says filter (text ++ rest) ≡ (after filter text).0 ++ says (after filter text).1 rest
+after-says _ [] _ _ = refl
+after-says filter (letter ∷ text) rest waits =
+    let next = (step filter letter).1 in
+    step-says filter letter (text ++ rest) waits
+      ∙ ap ((step filter letter).0 ++◌) (after-says next text rest (step-stands filter letter waits))
+      ∙ sym (append_assoc (step filter letter).0 (after next text).0 (says (after next text).1 rest))
+
+after-meets : (filter : Filter) (text rest : List Letter) → Stands filter → meets filter (text ++ rest) ≡ meets (after filter text).1 rest
+after-meets _ [] _ _ = refl
+after-meets filter (letter ∷ text) rest waits =
+    step-meets filter letter (text ++ rest) waits ∙ after-meets (step filter letter).1 text rest (step-stands filter letter waits)
+
+-- ## Tokens
+
+abbrev found-in : Run → Token → List Letter
+found-in run token = (after run.filter token.letters).0
+
+abbrev open-after : Run → Token → Filter
+open-after run token = (after run.filter token.letters).1
+
+pub one-tells : (run : Run) (token : Token) (rest : List Token) → Stands run.filter → run.end ≡ None
+    → tells run (token ∷ rest) ≡ (takes_one run token).0 ++ tells (takes_one run token).1 rest
+one-tells run token rest waits going = by token.done refl
+  where
+    by : (done : Option ℕ) → token.done ≡ done → tells run (token ∷ rest) ≡ (takes_one run token).0 ++ tells (takes_one run token).1 rest
+    by (Some code) is = last (meets (open-after run token) []) refl
+      where
+        whole : says run.filter (token.letters ++ [])
+            ≡ (found-in run token ++ says (open-after run token) []) ++ []
+        whole = after-says run.filter token.letters [] waits ∙ sym (append-nil (found-in run token ++ says (open-after run token) []))
+        last : (hit : Option (List ℕ)) → meets (open-after run token) [] ≡ hit
+            → tells run (token ∷ rest) ≡ (takes_one run token).0 ++ tells (takes_one run token).1 rest
+        last (Some stop) known = rw (going, is, known) whole
+        last None known = rw (going, is, known) whole
+    by None is = last (open-after run token).hit refl
+      where
+        whole : says run.filter (token.letters ++ written (to_end rest))
+            ≡ (found-in run token ++ []) ++ says (open-after run token) (written (to_end rest))
+        whole = after-says run.filter token.letters (written (to_end rest)) waits
+          ∙ ap (◌++ says (open-after run token) (written (to_end rest))) (sym (append-nil (found-in run token)))
+        last : (hit : Option (List ℕ)) → (open-after run token).hit ≡ hit
+            → tells run (token ∷ rest) ≡ (takes_one run token).0 ++ tells (takes_one run token).1 rest
+        last (Some stop) known = rw (going, is, known) (rw known at whole)
+        last None known = rw (going, is, known) (rw known at whole)
+
+skip-why : (stop : Option (List ℕ)) (token : Token) (rest : List Token) → token.done ≡ None → why stop (token ∷ rest) ≡ why stop rest
+skip-why (Some _) _ _ _ = refl
+skip-why None _ _ is = rw is refl
+
+pub one-ends : (run : Run) (token : Token) (rest : List Token) → Stands run.filter → run.end ≡ None
+    → ends run (token ∷ rest) ≡ ends (takes_one run token).1 rest
+one-ends run token rest waits going = by token.done refl
+  where
+    by : (done : Option ℕ) → token.done ≡ done → ends run (token ∷ rest) ≡ ends (takes_one run token).1 rest
+    by (Some code) is = last (meets (open-after run token) []) refl
+      where
+        whole : meets run.filter (token.letters ++ []) ≡ meets (open-after run token) []
+        whole = after-meets run.filter token.letters [] waits
+        last : (hit : Option (List ℕ)) → meets (open-after run token) [] ≡ hit → ends run (token ∷ rest) ≡ ends (takes_one run token).1 rest
+        last (Some stop) known = rw (going, is, whole, known) refl
+        last None known = rw (going, is, whole, known) refl
+    by None is = last (open-after run token).hit refl
+      where
+        whole : meets run.filter (token.letters ++ written (to_end rest)) ≡ meets (open-after run token) (written (to_end rest))
+        whole = after-meets run.filter token.letters (written (to_end rest)) waits
+        last : (hit : Option (List ℕ)) → (open-after run token).hit ≡ hit → ends run (token ∷ rest) ≡ ends (takes_one run token).1 rest
+        last (Some stop) known = rw (going, is, whole, known) refl
+        last None known = rw (going, is, whole, known)
+          (skip-why (stop_of (open-after run token).thinks (open-after run token).stops ((open-after run token).held ++ written (to_end rest)))
+            (record { letters = token.letters; done = None }) rest refl)
+
+pub one-over : (run : Run) (token : Token) → is_end token ≡ true → is_some (takes_one run token).1.end ≡ true
+one-over run token is = by token.done refl
+  where
+    by : (done : Option ℕ) → token.done ≡ done → is_some (takes_one run token).1.end ≡ true
+    by None never = absurd (grind_qf only (is, never))
+    by (Some code) known = last (meets (open-after run token) []) refl
+      where
+        last : (hit : Option (List ℕ)) → meets (open-after run token) [] ≡ hit → is_some (takes_one run token).1.end ≡ true
+        last (Some _) stop = rw (known, stop) refl
+        last None stop = rw (known, stop) refl
+
+-- A token counts once, and it may be a thought.
+pub one-used : (run : Run) (token : Token)
+    → ((takes_one run token).1.used ≤ run.used + 1) × (run.thought ≤ run.used → (takes_one run token).1.thought ≤ (takes_one run token).1.used)
+one-used run token = by (is_used token) run.filter.thinks
+  where
+    by : (used thinks : Bool) → (run.used + one_if used ≤ run.used + 1)
+        × (run.thought ≤ run.used → run.thought + one_if (used && thinks) ≤ run.used + one_if used)
+    by true true = (omega only, λ less. omega only less)
+    by true false = (omega only, λ less. omega only less)
+    by false _ = (omega only, λ less. omega only less)
+
+pub length-more : {A : Type 0} (list more : List A) → length (list ++ more) ≡ length list + length more
+length-more [] _ = omega only
+length-more (_ ∷ list) more = let then = length-more list more in omega only then
+
+pub over-takes : (run : Run) (tokens : List Token) → is_some run.end ≡ true → takes run tokens ≡ ([], run)
+over-takes _ [] _ = refl
+over-takes run (_ ∷ _) over = rw over refl
+
+pub takes-more : (run : Run) (tokens rest : List Token) → (takes run (tokens ++ rest)).1 ≡ (takes (takes run tokens).1 rest).1
+takes-more run [] rest = refl
+takes-more run (token ∷ tokens) rest =
+    let then = takes-more (takes_one run token).1 tokens rest in
+    elim (true_or_not (is_some run.end)) [
+      | inl over ↦ rw over (sym (ap (λ it. it.1) (over-takes run rest over)))
+      | inr going ↦ rw going then
+    ]
+
+pub ends-more : (tokens rest : List Token) → has_end (tokens ++ rest) ≡ (has_end tokens || has_end rest)
+ends-more [] _ = refl
+ends-more (token ∷ tokens) rest = let then = ends-more tokens rest in grind only then
 
 -- ## Nothing waits without need
 

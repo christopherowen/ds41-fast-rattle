@@ -2,8 +2,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.stops.crate.given as given
 use Rattle.stops.specs as specs
-from Prim.Native.Nat use ℕ, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
 from Rattle.calls.types use Letter
+from Rattle.stops.types use Token
+from std.Bool use true, ◌||◌
 from native.List use drop, length
 from std.List use List, ◌++◌, []
 from std.Path use ◌≡◌
@@ -51,4 +53,32 @@ impl-Filter-settle = record {
       × ((specs.settle now.args.ends stops now.args.held.now).2 ≡ (specs.settle now.args.ends stops now.rest.now).2)
       × (now.self.old ≡ now.args.self.old);
   loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub impl-Run-step {𝓁} : given.impl-Run-step-given {𝓁, _}
+impl-Run-step = record {
+  loop-token = λ now.
+      let before = now.args.self.old in
+      let tokens = now.args.tokens.now in
+      ((specs.takes before tokens).1 ≡ (specs.takes now.self.old now.token-iterator).1)
+      × ((rest : List Token) → now.args.out.old ++ specs.tells before (tokens ++ rest)
+        ≡ now.out.old ++ specs.tells now.self.old (now.token-iterator ++ rest))
+      × ((rest : List Token) → specs.ends before (tokens ++ rest) ≡ specs.ends now.self.old (now.token-iterator ++ rest))
+      × (specs.has_end tokens ≡ true → (specs.is_some now.self.old.end || specs.has_end now.token-iterator) ≡ true)
+      × (now.self.old.used + length now.token-iterator ≤ before.used + length tokens)
+      × (now.self.old.thought ≤ now.self.old.used);
+}
+
+abbrev pub rehearse {𝓁} : given.rehearse-given {𝓁, _}
+rehearse = record {
+  loop-step = λ now.
+      let before = specs.run_for now.args.thinks now.args.stops in
+      let all = specs.joined now.steps.now in
+      let left = specs.joined now.step-iterator in
+      ((specs.takes before all).1 ≡ (specs.takes now.run left).1)
+      × (specs.tells before all ≡ now.found ++ specs.tells now.run left)
+      × (specs.ends before all ≡ specs.ends now.run left)
+      × (specs.has_end all ≡ true → (specs.is_some now.run.end || specs.has_end left) ≡ true)
+      × (now.run.used + length left ≤ length all)
+      × (now.run.thought ≤ now.run.used);
 }
