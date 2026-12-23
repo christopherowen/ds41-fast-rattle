@@ -1,8 +1,10 @@
 //! What the model said, in which the tokens for places in images are special.
 
 ghost { from Rattle.chat.specs.Content use content, grounding, starts_with, token_at };
+ghost { from Rattle.chat.specs.Marks use all_of, marks };
 ghost { from Rattle.chat.specs.Parts use add_all };
 ghost { from native.List use drop, length };
+ghost { from std.Bool use true };
 
 use crate::parts::{push, say};
 use std::vec::Vec;
@@ -62,10 +64,11 @@ fn grounding_at(text: &[u8], at: usize) -> usize
     0
 }
 
-/// `push_assistant_content`
+/// `push_assistant_content`: no text has other special tokens than those of `GROUNDING`.
 #[total]
 pub(crate) fn push_content(parts: &mut Vec<Part>, text: &[u8])
     ensures { parts.new ≡ add_all parts.old (content text.now) }
+    ensures own { all_of grounding (marks (content text.now)) ≡ true }
 {
     let mut start = 0;
     let mut at = 0;

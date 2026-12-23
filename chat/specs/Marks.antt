@@ -6,9 +6,10 @@ from Rattle.chat.specs.Prompt use is_assistant
 from Rattle.chat.types use
     message-Block as Block, message-Call as Call, message-Message as Message, message-Piece as Piece,
     prompt-Wrong as Wrong
+from Rattle.tokens.specs.Vocabulary use same
 from Rattle.tokens.types use prompt-Part as Part
 from RattleGenerated.Prelude use Err, Ok, Result
-from std.Bool use cond, not, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 
 -- The special tokens of a prompt, in their order.
@@ -19,6 +20,14 @@ marks (part ∷ later) = cond (part.special && not (is_empty part.text)) (part.t
 abbrev pub marked : Result (List Part) Wrong → Result (List (List ℕ)) Wrong
 marked (Ok parts) = Ok (marks parts)
 marked (Err wrong) = Err wrong
+
+abbrev pub is_one_of : (tokens : List (List ℕ)) (text : List ℕ) → Bool
+is_one_of [] text = false
+is_one_of (token ∷ others) text = same token text || is_one_of others text
+
+abbrev pub all_of : (tokens list : List (List ℕ)) → Bool
+all_of tokens [] = true
+all_of tokens (text ∷ later) = is_one_of tokens text && all_of tokens later
 
 -- ## A conversation without its texts
 --

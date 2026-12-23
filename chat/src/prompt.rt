@@ -51,7 +51,8 @@ pub(crate) struct Setting {
 ///
 /// No text of a user, a system message or a tool can pass for a special token. `apart` says it so: two conversations
 /// that differ only in such texts have the same special tokens in the same order, if their last turn begins at the same
-/// message. `bare` is what is left without these texts.
+/// message. `bare` is what is left without these texts. What the model said before keeps its tokens for places in
+/// images, and no others: see `push_content`.
 #[total]
 pub fn encode(messages: &[Message], thinking: bool, effort: u32) -> Result<Vec<Part>, Wrong>
     ensures { result ≡ encoded messages.now thinking effort }

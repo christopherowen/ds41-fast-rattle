@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Content {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.chat.crate.needs {𝓁} as goal
+from Rattle.chat.crate.proofs.Own use own
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
 from Rattle.chat.crate.proofs.Parts {𝓁} use add-plain
 from Rattle.chat.specs.Content use content_from, grounding, starts_with, token_at, with_token
@@ -161,3 +162,6 @@ content-push_content-returns it =
     let done : it.loop-at.at ≡ length text = omega only (bound, it.loop-at-test.is, it.len.ensures.value) in
     grind only (done, same, take-length text, drop_of_length-le text {i = it.loop-at.at} (omega only (done)),
       it.index-3.ensures.value, it.say-2.ensures.value)
+
+pub content-push_content-returns-clause-own : goal.content-push_content-returns-clause-own-goal
+content-push_content-returns-clause-own it = own 0 it.args.text.now
