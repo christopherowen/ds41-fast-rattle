@@ -102,6 +102,9 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `reads` | 22 of 22 | |
 | `wire` | 23 of 23 | |
 | `digest` | 24 of 24 | |
+| `shelf` | 30 of 30 | |
+| `label` | 26 of 26 | |
+| `recall` | 46 of 46 | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - How lanes, blocks, kernels, the CPU and the network card hand data over, against NVIDIA's memory model:

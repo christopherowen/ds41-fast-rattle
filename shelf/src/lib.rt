@@ -20,7 +20,6 @@
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from Rattle.shelf.specs.Calls use stored, what_of };
 ghost { from Rattle.shelf.specs.Sane use Sane };
-ghost { from native.List use get_elem? };
 ghost { from std.Option use map };
 
 mod calls;
