@@ -35,6 +35,11 @@ Kernels that nothing launches have [a list of their own](#kernels-that-nothing-l
 | 21 | [Two faults of the ring make a third](#21-two-faults-of-the-ring-make-a-third) | The log names a fault that didn't happen | Confirmed on the same stand-in | Yes, after a failure in the ring |
 | 22 | [Reads that hang are never cancelled](#22-reads-that-hang-are-never-cancelled) | The Engram reader and its buffer are lost after one stuck read | Confirmed on a stand-in for the kernel | Yes, if the disk doesn't answer in time |
 | 23 | [A bad score in an image leaves old values](#23-a-bad-score-in-an-image-leaves-old-values) | A row of an image keeps what an earlier layer left there | Read | Only after a number that isn't one, and only if the image runs on one rank |
+| 24 | [The drafter's head ignores the scale of each draft](#24-the-drafters-head-ignores-the-scale-of-each-draft) | Worse drafts, never wrong | Read | Only with `DS41_DSPARK_FAST_P17F=0` |
+| 25 | [Shared arrays may be misaligned](#25-shared-arrays-may-be-misaligned) | The GPU stops with an error | Read | Only with a causal refiner, if the compiler places them so |
+| 26 | [A merge whose result isn't a token gives other bytes](#26-a-merge-whose-result-isnt-a-token-gives-other-bytes) | Wrong tokens | Read | Only with an odd `tokenizer.json` |
+| 27 | [An image in a reminder is refused for the wrong reason](#27-an-image-in-a-reminder-is-refused-for-the-wrong-reason) | A confusing message | Read | Yes |
+| 28 | [Small ones](#28-small-ones) | Little | Read | Some, see there |
 
 ## 1. Some long continuations are refused
 
@@ -253,6 +258,55 @@ A fix: test for the kernel's version or `IORING_ASYNC_CANCEL_ALL`, which is a ma
 weights is above zero. If a score is infinite or no number, the sum isn't a number, and the row keeps what an earlier layer
 left in the buffer. Then the image goes on with numbers that look fine. The kernel for images on several ranks had the same
 fault: it writes zeros there now, and a comment says why (`:526`). The fix is the same.
+
+## 24. The drafter's head ignores the scale of each draft
+
+`dspark_markov_asym_lse_clean_batched_part_kernel` (`include/ds41_dspark_int8_head.cuh:4182`) gets a scale for each draft in
+`mk_scale_vec`, and its caller passes one (`src/runtime/32_dspark_draft.cuh:1119`). The kernel only uses it to decide that
+the scales aren't all 1 (`:4239`). The sums at `:4517` and `:4603` multiply by `mk_scale`, the one scale for all, instead.
+The kernel that takes the best token does it right (`:2021`, `:2278`). `:3148` and `:3728`, in kernels that nothing launches,
+have the same fault.
+
+This path runs only with `DS41_DSPARK_FAST_P17F=0`, and wrong scales make worse drafts, not wrong answers. The port leaves
+the argument out. A fix: `sm_mscale`, as in the kernel for the best token.
+
+## 25. Shared arrays may be misaligned
+
+`include/ds41_causal_refiner.cuh` declares `sm_x` (`:1186`) as an array of `__nv_bfloat16`, and `sm_emk`, `sm_tbn` (`:1344`),
+`sm_u` and `sm_h` (`:1521`, `:1618`) as arrays of `float`. That promises 2 or 4 bytes of alignment, but the kernels read them
+as `uint4` and `float4`, which need 16. It works as long as the compiler happens to put them on a multiple of 16. If a change
+moves them, the GPU stops with an error. They are used with a pack that has the causal refiner's tensors. A fix:
+`alignas(16)`, which the port has.
+
+## 26. A merge whose result isn't a token gives other bytes
+
+If two parts merge into something that the vocabulary lacks, `front/src/tokenizer1214.rs:485` keeps the bytes of its spelling
+in the alphabet that `tokenizer.json` uses for bytes, and `emit_sym` (`:769`) gives their tokens. But that alphabet writes a
+space as `Ġ`, so a space and an `a` come out as the bytes C4 A0 61 and not 20 61. It needs a vocabulary with such a merge.
+Two more things there need an odd file as well: if two texts have the same ID, the order in a `HashMap` decides what it reads
+as (`:466`), and `from_hf_json` (`:552`) finds its parts by searching the text for `"vocab"` and the like, so a token with
+that text before them misleads it.
+
+The port refuses such a vocabulary when it starts.
+
+## 27. An image in a reminder is refused for the wrong reason
+
+`front/src/main.rs:1038` refuses images in system, developer and assistant messages, but not in `latest_reminder`. There the
+prompt leaves the image out (`front/src/encoding1214.rs:355`), while it still counts. So the request fails later with `image
+placeholder count (0) does not match decoded images (1)`. A fix: add the role to the list.
+
+## 28. Small ones
+
+These were found by reading. None of them makes an answer wrong with the default settings.
+
+| Where | What |
+|---|---|
+| `src/runtime/34_eagle3.cuh:590` | Copies the confidences also if the head has fewer than two features. Then no kernel has written them (`:523`), and the copy has old numbers. Only with `DS41_EAGLE3_PATH` |
+| `include/ds41_nvme_kv_store.hpp:570` | `flush_usage` notes that the times are written before it writes them. If the write fails, they are lost until the next use of any entry |
+| `include/ds41_dspark_svd_head.cuh:706` | Some threads of a warp may leave before a shuffle that names all 32 (`:712`). It needs a rank whose part of the vocabulary isn't a multiple of 4, as with three ranks |
+| `include/ds41_dspark_diet_cuda.cuh:1153` | The last block to arrive reads what the others wrote, but its `atomicAdd` is relaxed and has no fence after it. The memory model of PTX doesn't promise that it sees their writes |
+| `include/ds41_dspark_diet_cuda.cuh:1418` | Publishes a draft without clearing its two alternatives, unlike `publish_single`. The disk may prefetch for old ones. Only with `DS41_DSPARK_MK_SHORTLIST_1AG` |
+| `front/src/dsml_parser.rs:1195` | If one stop sequence is the beginning of another, the name of the one that is reported depends on how the text arrived. The text is the same |
 
 ## Kernels that nothing launches
 

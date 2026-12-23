@@ -1,0 +1,153 @@
+//! Where the last turn of the user begins.
+
+ghost { from Rattle.chat.specs.Content use starts_with };
+ghost {
+    from Rattle.chat.specs.Turns use
+        all_blank, any_answers, block_starts, last_turn, only_reminders, only_text_of_reminders, starts_turn,
+        user_starts
+};
+ghost { from native.List use drop, length };
+
+use crate::message::{Block, Message, Role};
+use std::vec::Vec;
+use tokens::utf8::characters;
+
+#[total]
+fn stands_at(text: &[char], at: usize, start: &[u8]) -> bool
+    requires { at ≤ length text.now }
+    ensures { result ≡ starts_with start.now (drop at text.now) }
+{
+    let mut same = 0;
+    while same < start.len() {
+        if text.len() - at <= same {
+            return false;
+        }
+        if text[at + same] as u32 != start[same] as u32 {
+            return false;
+        }
+        same += 1;
+    }
+    true
+}
+
+/// `is_system_reminder_only`
+#[total]
+fn only_reminders(text: &[char]) -> bool
+    ensures { result ≡ only_reminders text.now }
+{
+    let mut inside = false;
+    let mut at = 0;
+    while at < text.len() {
+        if inside {
+            if stands_at(text, at, b"</system-reminder>") {
+                inside = false;
+                at += 18;
+                continue;
+            }
+            if stands_at(text, at, b"<system-reminder>") {
+                return false;
+            }
+            at += 1;
+            continue;
+        }
+        if text[at].is_whitespace() {
+            at += 1;
+            continue;
+        }
+        if !stands_at(text, at, b"<system-reminder>") {
+            return false;
+        }
+        inside = true;
+        at += 17;
+    }
+    !inside
+}
+
+#[total]
+fn all_blank(text: &[char]) -> bool
+    ensures { result ≡ all_blank text.now }
+{
+    for &c in text {
+        if !c.is_whitespace() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether a text has reminders and nothing else.
+#[total]
+fn is_reminder(text: &[u8]) -> bool
+    ensures { result ≡ only_text_of_reminders text.now }
+{
+    let text = characters(text);
+    if all_blank(&text) {
+        return false;
+    }
+    only_reminders(&text)
+}
+
+#[total]
+fn any_answers(blocks: &[Block]) -> bool
+    ensures { result ≡ any_answers blocks.now }
+{
+    for block in blocks {
+        if matches!(block, Block::Answer { .. }) {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn block_starts(block: &Block, answered: bool) -> bool
+    ensures { result ≡ block_starts answered block.now }
+{
+    match block {
+        Block::Image(_) => true,
+        Block::Text(text) => !answered || !is_reminder(text),
+        _ => false,
+    }
+}
+
+/// A message of the user begins a turn, unless it only has answers of tools, perhaps with reminders.
+#[total]
+fn user_starts(blocks: &[Block]) -> bool
+    ensures { result ≡ user_starts blocks.now }
+{
+    if blocks.len() == 0 {
+        return true;
+    }
+    let answered = any_answers(blocks);
+    for block in blocks {
+        if block_starts(block, answered) {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn starts_turn(at: usize, message: &Message) -> bool
+    ensures { result ≡ starts_turn at message.now }
+{
+    match &message.role {
+        Role::System => at > 0,
+        Role::User => user_starts(&message.blocks),
+        _ => false,
+    }
+}
+
+/// `last_user_index`
+#[total]
+pub(crate) fn last_turn(messages: &[Message]) -> Option<usize>
+    ensures { result ≡ last_turn 0 None messages.now }
+{
+    let mut last = None;
+    let mut at = 0;
+    while at < messages.len() {
+        last = if starts_turn(at, &messages[at]) { Some(at) } else { last };
+        at += 1;
+    }
+    last
+}

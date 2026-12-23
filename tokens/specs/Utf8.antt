@@ -1,0 +1,63 @@
+-- Characters from UTF-8, one byte at a time. Bytes that aren't UTF-8 give U+FFFD, as `String::from_utf8_lossy` does:
+-- one for each longest start of a character that doesn't go on, and one for each other byte.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.tokens.types use utf8-Started as Started
+from native.Bool use eqb, ltb
+from std.Bool use cond, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub bad : ℕ
+bad = 0xfffd
+
+-- Between two characters.
+abbrev pub nothing : Started
+nothing = record { left = 0; code = 0; low = 0x80; high = 0xbf; }
+
+abbrev pub started : (left code low high : ℕ) → List ℕ × Started
+started left code low high = ([], record { left = left; code = code; low = low; high = high; })
+
+-- A byte where a character starts: the characters that it ends, and what is started after it.
+abbrev pub first_byte : ℕ → List ℕ × Started
+first_byte byte =
+    cond (ltb byte 0x80) ([ byte ], nothing) (
+      cond (ltb byte 0xc2) ([ bad ], nothing) (
+        cond (ltb byte 0xe0) (started 1 (byte - 0xc0) 0x80 0xbf) (
+          cond (ltb byte 0xf0)
+            (started 2 (byte - 0xe0) (cond (eqb byte 0xe0) 0xa0 0x80) (cond (eqb byte 0xed) 0x9f 0xbf)) (
+              cond (ltb byte 0xf5)
+                (started 3 (byte - 0xf0) (cond (eqb byte 0xf0) 0x90 0x80) (cond (eqb byte 0xf4) 0x8f 0xbf))
+                ([ bad ], nothing)))))
+
+-- Any byte.
+abbrev pub next : Started → ℕ → List ℕ × Started
+next now byte =
+    cond (eqb now.left 0) (first_byte byte) (
+      cond (ltb byte now.low || ltb now.high byte) (bad ∷ (first_byte byte).0, (first_byte byte).1) (
+        cond (ltb 1 now.left) (started (now.left - 1) (now.code * 64 + (byte - 0x80)) 0x80 0xbf)
+          ([ now.code * 64 + (byte - 0x80) ], nothing)))
+
+abbrev pub read_from : Started → (bytes : List ℕ) → List ℕ × Started
+read_from now [] = ([], now)
+read_from now (byte ∷ rest) =
+    ((next now byte).0 ++ (read_from (next now byte).1 rest).0, (read_from (next now byte).1 rest).1)
+
+-- The end of the text comes.
+abbrev pub ended : Started → List ℕ
+ended now = cond (eqb now.left 0) [] [ bad ]
+
+-- The characters of a whole text.
+abbrev pub read : (bytes : List ℕ) → List ℕ
+read bytes = (read_from nothing bytes).0 ++ ended (read_from nothing bytes).1
+
+-- What holds between two bytes: each character that comes is a scalar value.
+abbrev pub Sound : Started → Type 0
+Sound now =
+    (0x80 ≤ now.low) × (now.low ≤ now.high) × (now.high ≤ 0xbf)
+    × ((now.left ≡ 0)
+      ⊎ ((now.left ≡ 1) × ((now.code < 0x360) ⊎ ((0x380 ≤ now.code) × (now.code < 0x4400))))
+      ⊎ ((now.left ≡ 2) × ((now.code * 64 + (now.high - 0x80) < 0x360)
+          ⊎ ((0x380 ≤ now.code * 64 + (now.low - 0x80)) × (now.code * 64 + (now.high - 0x80) < 0x4400))))
+      ⊎ ((now.left ≡ 3) × (0x10 ≤ now.code * 64 + (now.low - 0x80)) × (now.code * 64 + (now.high - 0x80) < 0x110)))
