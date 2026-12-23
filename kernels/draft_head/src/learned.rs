@@ -7,7 +7,9 @@
 use crate::hint;
 use cuda_core::DeviceCopy;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
-use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp};
+use cuda_device::{
+    DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
+};
 use ds41_common::{NOTHING, Quad, put};
 
 /// The most rows of a block that a slot learns from.

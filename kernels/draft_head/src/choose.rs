@@ -15,6 +15,12 @@ macro_rules! choice {
     };
 }
 
+macro_rules! set {
+    ($to:ident, $at:expr, $value:expr) => {
+        $to[$at] = $value
+    };
+}
+
 #[cuda_module]
 mod kernels {
     use super::*;
@@ -67,9 +73,9 @@ mod kernels {
         }
     }
 
-    /// `dspark_reduce4_argmax_pack_kernel` (:2650): the best of the four ranks' choices for each draft, and how sure this
-    /// rank's drafter is. A single draft also goes to the host's mailbox: its token, no second and no third one, and
-    /// then, released to the whole system, the number of steps that are there.
+    /// `dspark_reduce4_argmax_pack_kernel` (:2650): the best of the four ranks' choices for each draft, and how sure
+    /// this rank's drafter is. A single draft also goes to the host's mailbox: its token, no second and no third one,
+    /// and then, released to the whole system, the number of steps that are there.
     #[kernel(launch_context = launch)]
     #[launch_bounds(1)]
     #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (gathered.len() == 4 * drafts,))]
@@ -107,7 +113,7 @@ mod kernels {
             previous[draft] = chosen;
         }
         if drafts == 1 && published.len() > 0 {
-            crate::mail!(mail, published, first as usize, chosen);
+            crate::mail!(set, mail, published, first as usize, chosen);
         }
     }
 
@@ -120,8 +126,8 @@ mod kernels {
     ))]
     pub fn best_of_rows(
         logits: &[f32], seeds: &[u64], positions: &[u64], temperatures: &[f32], sure: &[f32],
-        mut out: DisjointSlice<u128>, mut previous: DisjointSlice<i32>, noise: f64, drafts: u32, depths: u32, depth: u32, vocabulary: u32,
-        first_token: u32, first: u32,
+        mut out: DisjointSlice<u128>, mut previous: DisjointSlice<i32>, noise: f64, drafts: u32, depths: u32,
+        depth: u32, vocabulary: u32, first_token: u32, first: u32,
     ) {
         static mut BOUND: SharedArray<BlockAtomicI32, 1> = SharedArray::UNINIT;
         static mut BEST: SharedArray<f64, 8> = SharedArray::UNINIT;

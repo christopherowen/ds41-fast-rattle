@@ -71,7 +71,10 @@ macro_rules! above {
 /// bounds for this token's score, each closer than the one before and slower, may show that it can't win. So how many
 /// tokens get noise in f64 depends on the lanes' timing, but not which one is the best of the block.
 macro_rules! consider {
-    ($seed:expr, $position:expr, $token:expr, $logit:expr, $by:expr, $noise:expr, $bound:expr, $best:ident, $chosen:ident) => {{
+    (
+        $seed:expr, $position:expr, $token:expr, $logit:expr, $by:expr, $noise:expr, $bound:expr, $best:ident,
+        $chosen:ident
+    ) => {{
         let (token, logit, by, noise): (u32, f32, f64, f64) = ($token, $logit, $by, $noise);
         let noise_f32 = noise as f32;
         let mut bound = f32::from_bits(ordered!($bound.load(cuda_device::atomic::AtomicOrdering::Relaxed)) as u32);
@@ -98,7 +101,8 @@ macro_rules! consider {
                     $chosen = token as i32;
                     let least = below!(score);
                     if least.abs() < f32::INFINITY && least > bound {
-                        $bound.fetch_max(ordered!(least.to_bits() as i32), cuda_device::atomic::AtomicOrdering::Relaxed);
+                        let least = ordered!(least.to_bits() as i32);
+                        $bound.fetch_max(least, cuda_device::atomic::AtomicOrdering::Relaxed);
                     }
                 }
             }
@@ -125,7 +129,8 @@ macro_rules! best_of_warp {
     ($best:ident, $chosen:ident, $($off:literal)*) => {{
         $(or_better!(
             $best, $chosen,
-            cuda_device::warp::shuffle_down_f64($best, $off), cuda_device::warp::shuffle_down($chosen as u32, $off) as i32
+            cuda_device::warp::shuffle_down_f64($best, $off),
+            cuda_device::warp::shuffle_down($chosen as u32, $off) as i32
         );)*
     }};
 }
