@@ -60,7 +60,7 @@ public:
         }
         refuse();
     }
-    static u64 tokens, drafts, forks, kept, full, refused;
+    static u64 tokens, drafts, firsts, right, forks, kept, full, refused;
 
 private:
     Rng rng_;
@@ -255,6 +255,8 @@ private:
             took(one, tokens, right + 1);
             first += 1 + piece.drafts.size();
             if (piece.drafts.empty()) continue;
+            ++firsts;
+            Small::right += right > 0;
             ++count;
             // Now and then all of the pass goes, and its first rows run again.
             const u32 stay = rng_.once_in(8) ? 0 : right + 1;
@@ -447,7 +449,7 @@ private:
         ++refused;
     }
 };
-u64 Small::tokens = 0, Small::drafts = 0, Small::forks = 0, Small::kept = 0, Small::full = 0, Small::refused = 0;
+u64 Small::tokens = 0, Small::drafts = 0, Small::firsts = 0, Small::right = 0, Small::forks = 0, Small::kept = 0, Small::full = 0, Small::refused = 0;
 
 }  // namespace
 
@@ -463,6 +465,10 @@ int main(int count, char **words) {
     printf("%u schedules, %" PRIu64 " tokens, %" PRIu64 " of them drafts; %" PRIu64 " times branches, %" PRIu64 " "
         "checkpoints, %" PRIu64 " times no memory, %" PRIu64 " wrong orders refused\n",
            schedules, Small::tokens, Small::drafts, Small::forks, Small::kept, Small::full, Small::refused);
+    // The drafter knows three of four tokens, and makes a mistake on purpose in the others.
+    const double known = (double)Small::right / std::max<u64>(1, Small::firsts);
+    printf("%.1f%% of %" PRIu64 " first drafts were right\n", 100 * known, Small::firsts);
+    if (Small::firsts > 1000 && (known < 0.7 || known > 0.8)) ++failed;
     printf("%s\n", failed ? "failed" : "all is as it should be");
     return failed != 0;
 }
