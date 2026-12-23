@@ -646,7 +646,7 @@ def _(rng, first, all):
 
 
 # ---------------------------------------------------------------- bringup.rs
-@test('balance_logits', module='engine')
+@test('balance_logits', module='engine', pairs='one factor is a power of two, so the products are exact. One too small for that goes into a sum with the largest, which is 1')
 def _(rng, m=3):
     return dict(logits=rng.normal(0, 3, (m, 16)).astype(np.float32), out=junk(rng, (m, 16), np.float32)), Call('ds41_mhc_sinkhorn20_kernel', m, 16, ['logits', 'out', m]), Call('balance_logits', m, 16, [Slice('logits'), Slice('out')])
 
