@@ -1,0 +1,194 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.chances.crate.needs {𝓁} as goal
+from Rattle.chances.crate.proofs.Sizes use
+    all-of-it, doublings-end, less-power, less-quotient, near-big, ninth, none-of-it, odds-few, part-few, part-few-of,
+    shift-down, shift-up, third, third-few, times-both
+from Rattle.chances.specs use doublings, lesser, log_near, odds, read
+from RattleGenerated.Prelude use Some
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ## Floats
+
+-- What a float is, when it is a number and not below 0.
+read-is : (bits value : ℕ) → bits ≤ 2147483648 → bits / 8388608 % 256 < 255
+    → value ≡ lesser ((8388608 + bits % 8388608) * 2 ^ (bits / 8388608 % 256) / 2 ^ 120) 1073741824
+    → Some value ≡ read bits
+read-is bits value few small is = grind only (few, small, is)
+
+pub read-returns : goal.read-returns-goal
+read-returns it =
+    let e = it.args.bits / 8388608 % 256 in
+    let digits = 8388608 + it.args.bits % 8388608 in
+    let few : e < 255 = omega only (it.if-exponent-eq255.is, it.exponent.is) in
+    let more : it.digits.result ≡ digits = it.digits.is in
+    let same : it.exponent.result ≡ e = it.exponent.is in
+    let out = read-is it.args.bits in
+    elim it.if-exponent.branch [
+      | inl way ↦
+          let all : 1073741824 ≤ digits * 2 ^ e / 2 ^ 120 =
+              all-of-it digits e (omega only) (omega only (way.if-exponent.is, same)) in
+          way.value-is ∙ out 1073741824 it.if-bits.is few (grind only all)
+      | inr way ↦ way.value-is ∙ elim way.if-exponent-else-exponent.branch [
+          | inl by ↦
+              let high = it.exponent.result - 120 in
+              let sum : 120 + high ≡ e = omega only (by.if-exponent-else-exponent.is, same) in
+              let up : digits * 2 ^ e / 2 ^ 120 ≡ digits * 2 ^ high =
+                  ap (λ n. digits * 2 ^ n / 2 ^ 120) (sym sum) ∙ shift-up digits high in
+              let small : digits * 2 ^ high < 1073741824 = small-shift digits high (omega only)
+                  (omega only (by.if-exponent-else-exponent.is, way.if-exponent.is)) in
+              by.value-is ∙ ap (λ n. Some ((n * 2 ^ high) % 2 ^ 32)) more
+                ∙ out (digits * 2 ^ high % 2 ^ 32) it.if-bits.is few (grind only (up, small))
+          | inr by ↦ by.value-is ∙ elim by.if-exponent-else-exponent-2.branch [
+              | inl so ↦
+                  let high = 120 - it.exponent.result in
+                  let sum : high + e ≡ 120 = omega only (by.if-exponent-else-exponent.is, same) in
+                  let down : digits * 2 ^ e / 2 ^ 120 ≡ digits / 2 ^ high = shift-down digits e high sum in
+                  let small : digits / 2 ^ high ≤ digits = less-quotient digits high in
+                  so.value-is ∙ ap (λ n. Some (n / 2 ^ high)) more
+                    ∙ out (digits / 2 ^ high) it.if-bits.is few (grind only (down, small))
+              | inr so ↦
+                  let none : digits * 2 ^ e / 2 ^ 120 ≡ 0 =
+                      none-of-it digits e (omega only) (omega only (so.if-exponent-else-exponent-2.is, same)) in
+                  so.value-is ∙ out 0 it.if-bits.is few (grind only none)
+            ]
+        ]
+    ]
+  where
+    small-shift : (digits high : ℕ) → digits < 16777216 → high < 7 → digits * 2 ^ high < 1073741824
+    small-shift digits high few small =
+        let power : 2 ^ high ≤ 2 ^ 6 = less-power high 6 (omega only small) in
+        let all : digits * 2 ^ high ≤ 16777215 * 2 ^ 6 =
+            times-both digits 16777215 (2 ^ high) (2 ^ 6) (omega only few) power in
+        omega only all
+
+-- ## Logarithms
+
+-- The part of a logarithm that is left is at most a third, because twice the number that it is about is above `high`.
+abbrev Few_left : (part square : ℕ) → Type 0
+Few_left part square = (part * 3 ≤ 1073741824) × (square * 9 ≤ 1073741824)
+
+few-left : {high low near : ℕ} (part square : ℕ) → 10737 ≤ low → low ≤ near → near ≤ high → high < near * 2
+    → part ≡ (high - near) * 1073741824 / (high + near) → square ≡ part * part / 1073741824 → Few_left part square
+few-left {high} {low} {near} part square some more few big is squared =
+    let small : part * 3 ≤ 1073741824 =
+        subst (λ n. n * 3 ≤ 1073741824) (sym is) (third near high (omega only (some, more)) few big) in
+    (small, subst (λ n. n * 9 ≤ 1073741824) (sym squared) (ninth part small))
+
+pub log_of-overflow_mul-square : goal.log_of-overflow_mul-square-goal
+log_of-overflow_mul-square it =
+    let (few, more, less, is, _) = it.loop-count.invariant in
+    let (low, _, high) = it.requires in
+    let big : it.args.high < it.loop-count.near * 2 = elim it.not-then-count-lt16.branch [
+      | inl way ↦ near-big it.args.high it.args.low it.loop-count.near it.loop-count.count low high is
+          way.if-count-lt16.is
+      | inr way ↦ way.if-near-high.is
+    ] in
+    let small = (few-left it.part.result (it.part.result * it.part.result / 1073741824) low more less big it.part.is
+        refl).0 in
+    omega only (times-both it.part.result 357913942 it.part.result 357913942 (omega only small) (omega only small))
+
+pub log_of-overflow_mul-sum-2 : goal.log_of-overflow_mul-sum-2-goal
+log_of-overflow_mul-sum-2 it =
+    let (few, more, less, is, _) = it.loop-count.invariant in
+    let (low, _, high) = it.requires in
+    let big : it.args.high < it.loop-count.near * 2 = elim it.not-then-count-lt16.branch [
+      | inl way ↦ near-big it.args.high it.args.low it.loop-count.near it.loop-count.count low high is
+          way.if-count-lt16.is
+      | inr way ↦ way.if-near-high.is
+    ] in
+    let small = (few-left it.part.result it.square.result low more less big it.part.is it.square.is).1 in
+    omega only (times-both it.loop-left.sum 2147483648 it.square.result 119304647 it.loop-left.invariant.1
+      (omega only small))
+
+pub log_of-overflow_add-sum-2 : goal.log_of-overflow_add-sum-2-goal
+log_of-overflow_add-sum-2 it =
+    let (few, more, less, is, _) = it.loop-count.invariant in
+    let (low, _, high) = it.requires in
+    let big : it.args.high < it.loop-count.near * 2 = elim it.not-then-count-lt16.branch [
+      | inl way ↦ near-big it.args.high it.args.low it.loop-count.near it.loop-count.count low high is
+          way.if-count-lt16.is
+      | inr way ↦ way.if-near-high.is
+    ] in
+    let small = (few-left it.part.result it.square.result low more less big it.part.is it.square.is).1 in
+    let one = part-few-of 1073741824 (2 * it.left.result) in
+    omega only (odds-few it.loop-left.sum it.square.result it.loop-left.invariant.1 small, one)
+
+pub log_of-loop-left-preserved : goal.log_of-loop-left-preserved-goal
+log_of-loop-left-preserved it =
+    let (few, more, less, is, _) = it.loop-count.invariant in
+    let (low, _, high) = it.requires in
+    let big : it.args.high < it.loop-count.near * 2 = elim it.not-then-count-lt16.branch [
+      | inl way ↦ near-big it.args.high it.args.low it.loop-count.near it.loop-count.count low high is
+          way.if-count-lt16.is
+      | inr way ↦ way.if-near-high.is
+    ] in
+    let small = (few-left it.part.result it.square.result low more less big it.part.is it.square.is).1 in
+    let one = part-few-of 1073741824 (2 * it.left.result) in
+    let (at-most, sum-few, sum-is) = it.loop-left.invariant in
+    let before : it.loop-left.left ≡ suc it.left.result = omega only (it.left.is, it.loop-left-test.is) in
+    let terms : 8 - it.left.result ≡ suc (8 - it.loop-left.left) = omega only (before, at-most) in
+    let sum : it.sum.result ≡ odds it.square.result it.left.result (suc (8 - it.loop-left.left)) =
+        it.sum.is
+          ∙ ap (λ n. 1073741824 / (2 * it.left.result + 1) + n * it.square.result / 1073741824)
+            (sum-is ∙ ap (λ n. odds it.square.result n (8 - it.loop-left.left)) before) in
+    (omega only (before, at-most),
+      omega only (it.sum.is, odds-few it.loop-left.sum it.square.result sum-few small, one),
+      sum ∙ ap (odds it.square.result it.left.result) (sym terms))
+
+pub log_of-returns-clause-is : goal.log_of-returns-clause-is-goal
+log_of-returns-clause-is it =
+    let (few, _, _, is, all) = it.loop-count.invariant in
+    let near = it.loop-count.near in
+    let count = it.loop-count.count in
+    let none : doublings (16 - count) it.args.high near ≡ 0 = elim it.not-then-count-lt16.branch [
+      | inl way ↦
+          let zero-left : 16 - count ≡ 0 = omega only way.if-count-lt16.is in
+          ap (λ n. doublings n it.args.high near) zero-left
+      | inr way ↦ doublings-end (16 - count) it.args.high near way.if-near-high.is
+    ] in
+    let times : count ≡ doublings 16 it.args.high it.args.low = omega only (none, all) in
+    let (_, _, sum) = it.loop-left.invariant in
+    let end : it.loop-left.left ≡ 0 = omega only it.loop-left-test.is in
+    let terms : it.loop-left.sum ≡ odds it.square.result 0 8 =
+        sum ∙ ap (λ n. odds it.square.result n (8 - n)) end in
+    whole it.args.high near count (doublings 16 it.args.high it.args.low) it.part.result it.square.result
+        it.loop-left.sum times it.part.is it.square.is terms
+      ∙ ap (λ n. doublings 16 it.args.high it.args.low * 744261118 + log_near it.args.high n)
+        (is ∙ ap (λ n. it.args.low * 2 ^ n) times)
+  where
+    whole : (high near n m part square sum : ℕ) → n ≡ m → part ≡ (high - near) * 1073741824 / (high + near)
+        → square ≡ part * part / 1073741824 → sum ≡ odds square 0 8
+        → n * 744261118 + 2 * (part * sum / 1073741824) ≡ m * 744261118 + log_near high near
+    whole high near n m part square sum times is squared terms =
+        let last : part * sum ≡ part * odds (part * part / 1073741824) 0 8 =
+            ap (λ s. part * s) (terms ∙ ap (λ q. odds q 0 8) squared) in
+        ap (λ k. k * 744261118 + 2 * (part * sum / 1073741824)) times
+          ∙ ap (λ k. m * 744261118 + 2 * (k / 1073741824)) last
+          ∙ ap (λ k. m * 744261118 + 2 * (k * odds (k * k / 1073741824) 0 8 / 1073741824)) is
+
+pub log_of-returns-clause-few : goal.log_of-returns-clause-few-goal
+log_of-returns-clause-few it =
+    let (few, more, less, is, _) = it.loop-count.invariant in
+    let (low, _, high) = it.requires in
+    let big : it.args.high < it.loop-count.near * 2 = elim it.not-then-count-lt16.branch [
+      | inl way ↦ near-big it.args.high it.args.low it.loop-count.near it.loop-count.count low high is
+          way.if-count-lt16.is
+      | inr way ↦ way.if-near-high.is
+    ] in
+    let small = (few-left it.part.result it.square.result low more less big it.part.is it.square.is).0 in
+    omega only (third-few it.part.result it.loop-left.sum small it.loop-left.invariant.1, few)
+
+-- ## Exponentials
+
+pub sigmoid-returns-clause-within : goal.sigmoid-returns-clause-within-goal
+sigmoid-returns-clause-within it = elim it.if-contra-pro.branch [
+  | inl way ↦ subst (λ n. n ≤ 1073741824) (sym way.value-is) (part-few 1073741824 way.decay.result)
+  | inr way ↦
+      let turned : 1073741824 + way.decay-less.result ≡ way.decay-less.result + 1073741824 = omega only in
+      subst (λ n. n ≤ 1073741824)
+        (sym (way.value-is ∙ ap (λ n. 1073741824 * way.decay-less.result / n) turned))
+        (part-few way.decay-less.result 1073741824)
+]

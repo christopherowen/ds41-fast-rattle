@@ -33,25 +33,25 @@ in the lines 4925 to 4955 and belongs to the grammars.
 | Whether a part of a prompt goes first | 1761–1782 | on | `DS41_PREFILL_SLICE_ADAPTIVE` | `passes` |
 | Passes with few slots each | 1840–1895 | off: only with token or block checks | `DS41_SPEC_VERIFY_MODE` | |
 | Depth for one stream | 2126–2170, `ds41_c1_adaptive_depth.hpp` | on, up to 8 | accepted runs of the last 16 passes, prices, room | |
-| Depth 7 after 5 accepted drafts | 2140–2146, 2171–2186 | on, for at most 2 slots that decode | last count of accepted drafts | `drafts` |
-| Most drafts for a count of slots | 2195–2204, `max_proposals_per_slot` | on: 6 for 2 slots, 5 for 3 to 16, then 4, 3, 2 | count of slots | `drafts` |
-| Depth by how long runs are | 2219–2248, `ds41_dspark_adapt_blk.hpp` | on for 2 to 16 slots | a score for each request | `drafts` |
-| Rows for more than 16 slots | 2249–2269, `predraft_slot_cap` | on | count of slots, steps so far | `drafts` |
+| Depth 7 after 5 accepted drafts | 2140–2146, 2171–2186 | on, for at most 2 slots that decode | last count of accepted drafts | |
+| Most drafts for a count of slots | 2195–2204, `max_proposals_per_slot` | on: 6 for 2 slots, 5 for 3 to 16, then 4, 3, 2 | count of slots | |
+| Depth by how long runs are | 2219–2248, `ds41_dspark_adapt_blk.hpp` | on for 2 to 16 slots | a score for each request | |
+| Rows for more than 16 slots | 2249–2269, `predraft_slot_cap` | on | count of slots, steps so far | |
 | Fewer drafts for a slot that is ahead | `compute_straggler_slot_caps` | off: `DS41_B18_LEAD_CUTOFF` is 0 | | |
 | No drafts from so many slots on | `c64_k0_min_slots` | off: 0 | | |
 | A copy from the text for one stream | 2433–2475, `select_pld_draft` | on: greedy, or `top_p` 1 and `top_k` 0 | text, match, drafts | `copies` finds it |
 | A copy from the text otherwise | 2478–2513, `AdaptiveWideCopyPolicy` | on | text, what copies did before | `copies` finds it |
 | A guess from tables of what followed what | 2583–2620, `query_draft` in `ds41_tage_ras.hpp` | on for greedy slots without a copy: a table of 3.4 MiB for each request | the last 34 tokens, brackets that are open | |
-| The end of a request, its positions and the pages | 2369–2700 | on | `max_tokens`, length of the model | `drafts` |
-| All slots at most as deep as fits a rectangle | 2706–2752 | on | limits of a pass | `drafts` |
+| The end of a request, its positions and the pages | 2369–2700 | on | `max_tokens`, length of the model | |
+| All slots at most as deep as fits a rectangle | 2706–2752 | on | limits of a pass | |
 
 ## After the drafter
 
 | Decision | Where | By default | From what | Ported |
 |---|---|---|---|---|
-| How likely a draft is accepted | `accept_probability` in `ds41_profiled_budget.hpp` | on for 2 to 64 slots | the drafter's two numbers for it, temperature | `drafts` |
-| How likely a copy is accepted | `copy_survival` in `ds41_dspark_adapt_blk.hpp` | on for 8 to 16 slots, else 0.99 for each token | match, what copies did before | |
-| Shares of the slots | 4001–4185, `profiled_budget::plan` | on for 2 to 64 slots | the above, a table of prices | `drafts` |
+| How likely a draft is accepted | `accept_probability` in `ds41_profiled_budget.hpp` | on for 2 to 64 slots | the drafter's two numbers for it, temperature | `chances` |
+| How likely a copy is accepted | `copy_survival` in `ds41_dspark_adapt_blk.hpp` | on for 8 to 64 slots, else 0.99 for each token | match, what copies did before | |
+| Shares of the slots | 4001–4185, `profiled_budget::plan` | on for 2 to 64 slots | the above, a table of prices | `shares` |
 | Shares by a fixed count of rows | `GlobalScoredPrefixBudget::allocate`, MoE-TETRIS | not reached: `plan` comes first | `DS41_PROFILED_BUDGET=0` | |
 | Cut where both numbers are low | 3535–3560, `dual_conf_prefix_limit` | on for temperatures up to 0.7 | the drafter's two numbers | |
 | The tree of one stream, sampled | 3480–3870, `ds41_c1_routing_tree.hpp` | on, one branch of up to 3 tokens | three candidates for each depth, experts of tokens seen before | |
@@ -65,7 +65,7 @@ in the lines 4925 to 4955 and belongs to the grammars.
 
 | What is learnt | Where | By default | Ported |
 |---|---|---|---|
-| Score of how long runs are | 5575–5880, `RunScore` | on | `drafts` |
+| Score of how long runs are | 5575–5880, `RunScore` | on | |
 | What copies did | the same, `observe_wide`, `observe_narrow` | on | |
 | Depth for one stream | `C1AdaptState` | on | |
 | What a step brought against its plan | 6096–6150, `TreeRenewalState` | on | |

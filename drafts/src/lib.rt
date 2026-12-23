@@ -1,0 +1,530 @@
+//! Which drafts a pass has when several slots decode: 2 to 64 of them.
+//!
+//! `plan` says before the drafter runs what each slot gets: a copy from its own text, so many tokens from the drafter,
+//! or nothing. `cut` says from the drafter's numbers how many of these are worth a row. `learn` hears what became of
+//! them. A slot's drafts depend on the slot itself, on how many slots there are, and on the rows that are left.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost {
+    from Rattle.drafts.specs use
+        All_there, Each_few, Each_inside, Each_most, Learnt, Whole, added, between, block, body, chances_for, count_of,
+        cut, deepest, depths, drafting, drafts_of, equal_part, fits, fixed_price, flat, fresh, lesser, next_chance,
+        number, own_depth, pass_time, plan, room_of, source_of
+};
+ghost { from Rattle.chances.specs use Within };
+ghost { from Rattle.copies.specs use Right };
+ghost { from Rattle.shares.specs use sum_of };
+ghost { from native.List use drop, length };
+ghost { from std.List use ◌++◌ };
+
+use chances::{accept, read, Heat};
+use copies::{Copy, Text};
+use habits::{Copying, Runs};
+use shares::share;
+use std::vec::Vec;
+
+/// The chance of what is certain.
+const SURE: u32 = 1_073_741_824;
+const ONE: u64 = 1_073_741_824;
+/// No pass has more rows: `kMaxVerifyRows`.
+const ROWS: u32 = 192;
+/// No slot has more drafts: `kMaxSpecK`.
+const DRAFTS: u32 = 8;
+/// From this many slots on they all draft equally deep: `kWideMinBatch`. Above the other their rows are counted.
+const WIDE: u32 = 8;
+const MANY: u32 = 16;
+
+/// What a pass can have, on this GPU and with this model.
+#[derive(Clone, Copy)]
+pub struct Limits {
+    /// Positions of a text: `max_model_len`.
+    pub places: u32,
+    /// Rows of a pass: `max_prefill_chunk`.
+    pub rows: u32,
+    /// Rows that logits are made for: `logits_buf_rows`.
+    pub heads: u32,
+}
+
+/// A request that decodes.
+#[derive(Drop)]
+pub struct Request {
+    text: Text,
+    runs: Runs,
+    copying: Copying,
+    heat: Heat,
+    /// The position of the next token.
+    at: u32,
+    /// How many tokens may still come.
+    left: u32,
+    /// How many drafts were accepted in the last pass.
+    accepted: u32,
+}
+
+/// Where the drafts of a slot come from.
+#[derive(Clone, Copy)]
+pub enum Source {
+    Nothing,
+    /// The drafter makes so many.
+    Drafter(u32),
+    /// They stand in the slot's text already.
+    Copy(Copy),
+}
+
+#[total]
+fn lesser(a: u32, b: u32) -> u32
+    ensures { result ≡ lesser a b }
+{
+    if a < b { a } else { b }
+}
+
+/// `a - b`, or 0.
+#[total]
+fn less(a: u32, b: u32) -> u32
+    ensures { result ≡ a - b }
+{
+    if b < a { a - b } else { 0 }
+}
+
+impl Source {
+    /// How many drafts these are.
+    #[total]
+    pub fn count(&self) -> u32
+        ensures { result ≡ count_of self.now }
+    {
+        match *self {
+            Source::Nothing => 0,
+            Source::Drafter(count) => count,
+            Source::Copy(copy) => copy.count,
+        }
+    }
+}
+
+impl Request {
+    /// How many drafts a request may have: none may stand after its last token, or after the last position.
+    #[total]
+    fn room(&self, places: u32) -> u32
+        ensures { result ≡ room_of places self.now }
+    {
+        if self.at == 0 { 0 } else { lesser(less(places, self.at + 1), less(self.left, 1)) }
+    }
+
+    /// `plan_depths` for fewer than eight slots: five drafts, or up to seven for a request whose runs are long.
+    #[total]
+    fn depth(&self, slots: u32, limits: Limits) -> u32
+        ensures { result ≡ own_depth slots limits self.now }
+    {
+        if 3 * ONE < self.runs.mean() && fits(slots, 7, limits) {
+            7
+        } else if slots == 2 && 5 <= self.accepted {
+            6
+        } else {
+            5
+        }
+    }
+
+    /// Where the drafts come from: up to `most` of a copy, if there is one that is worth it, and else up to `depth` of
+    /// the drafter.
+    #[total]
+    fn source(&self, depth: u32, most: u32) -> Source
+        requires { Whole self.now × depth ≤ most }
+        ensures is { result ≡ source_of depth most self.now }
+        ensures few { count_of result ≤ most }
+    {
+        if depth == 0 {
+            return Source::Nothing;
+        }
+        let copy = self.text.propose(most);
+        let count = self.copying.choose(copy.count, most, self.at);
+        if count == 0 { Source::Drafter(depth) } else { Source::Copy(Copy { count, ..copy }) }
+    }
+}
+
+/// `fits`: whether all slots can have as many drafts, in a pass and in a run of the drafter.
+#[total]
+fn fits(slots: u32, depth: u32, limits: Limits) -> bool
+    requires { depth ≤ 8 }
+    ensures { result ≡ fits slots depth limits }
+{
+    slots <= 64 && slots * (depth + 1) <= lesser(ROWS, limits.rows)
+        && slots * depth <= lesser(limits.rows, limits.heads) && slots * depth <= 128
+}
+
+/// `wide_block`: one depth for all of 8 to 16 slots, by how long their runs are on average.
+#[total]
+fn block(means: u64, slots: u32, limits: Limits) -> u32
+    requires { slots ≤ 16 × means ≤ 16 * 5368709120 }
+    ensures { result ≡ block means slots limits }
+{
+    if 3 * ONE * (slots as u64) < means && fits(slots, 7, limits) {
+        7
+    } else if 9 * ONE * (slots as u64) < 5 * means && fits(slots, 5, limits) {
+        5
+    } else {
+        3
+    }
+}
+
+/// `predraft_slot_cap`: with more than 16 slots the rows are shared equally, up to three drafts each. What is left over
+/// goes to other slots in each pass.
+#[total]
+fn equal_part(index: u32, slots: u32, limits: Limits, turn: u64) -> u32
+    requires { index < slots × 16 < slots × slots ≤ 64 }
+    ensures is { result ≡ equal_part index slots limits turn }
+    ensures few { result ≤ 3 }
+{
+    let most = if slots < 32 { 64 } else { lesser(ROWS, 64 + 5 * (slots - 16)) };
+    let extra = less(lesser(most, limits.rows), slots);
+    let rank = (index + (turn % slots as u64) as u32) % slots;
+    lesser(3, extra / slots + (rank < extra % slots) as u32)
+}
+
+/// How deep the drafter goes for each slot of `who` as long as there are rows for it.
+#[total]
+fn depths(all: &[Request], who: &[usize], limits: Limits, turn: u64) -> Vec<u32>
+    requires { All_there all.now who.now × length who.now ≤ 64 }
+    ensures is { result ≡ depths all.now who.now limits turn }
+    ensures count { length result ≡ length who.now }
+{
+    let slots = who.len() as u32;
+    let (mut means, mut index) = (0, 0);
+    while index < who.len() {
+        means += all[who[index]].runs.mean();
+        index += 1;
+    }
+    let same = if WIDE <= slots && slots <= MANY { block(means, slots, limits) } else { 0 };
+    let mut depths = Vec::new();
+    let mut index = 0;
+    while index < who.len() {
+        let request = &all[who[index]];
+        let depth = if slots < WIDE {
+            request.depth(slots, limits)
+        } else if slots <= MANY {
+            same
+        } else {
+            equal_part(index as u32, slots, limits, turn)
+        };
+        depths.push(lesser(depth, request.room(limits.places)));
+        index += 1;
+    }
+    depths
+}
+
+/// Where the drafts of each slot of `who` come from, when 2 to 64 slots decode. `turn` counts the passes.
+#[total]
+pub fn plan(all: &[Request], who: &[usize], limits: Limits, turn: u64) -> Vec<Source>
+    requires { All_there all.now who.now × 2 ≤ length who.now × length who.now ≤ lesser 64 limits.rows }
+    ensures is { result ≡ plan all.now who.now limits turn }
+    ensures count { length result ≡ length who.now }
+    ensures rows { length result + drafts_of result ≤ lesser 192 limits.rows }
+    ensures inside { Each_inside limits.places all.now who.now result }
+    ensures few { Each_few result }
+{
+    let slots = who.len() as u32;
+    let limit = lesser(ROWS, limits.rows);
+    let depths = depths(all, who, limits, turn);
+    // The rows of the slots that are still to come.
+    let (mut ahead, mut index) = (0, 0);
+    while index < depths.len() {
+        ahead += depths[index] + 1;
+        index += 1;
+    }
+    let mut sources = Vec::new();
+    let (mut used, mut index) = (0, 0);
+    while index < who.len() {
+        let request = &all[who[index]];
+        let depth = lesser(depths[index], limit - used - (slots - index as u32));
+        ahead -= depths[index] + 1;
+        // A copy costs no time of the drafter, so it may be longer where the rows allow it: `copy_cap`.
+        let most = if slots < WIDE || depth == 0 {
+            depth
+        } else {
+            let free = lesser(DRAFTS, less(limit, used + ahead + 1));
+            lesser(request.room(limits.places), if depth < free { free } else { depth })
+        };
+        let source = request.source(depth, most);
+        used += source.count() + 1;
+        sources.push(source);
+        index += 1;
+    }
+    flat(sources, limits)
+}
+
+/// How many slots the drafter works for.
+#[total]
+fn drafting(sources: &[Source]) -> u32
+    requires { length sources.now ≤ 64 }
+    ensures is { result ≡ drafting sources.now }
+    ensures few { result ≤ length sources.now }
+{
+    let (mut count, mut index) = (0, 0);
+    while index < sources.len() {
+        if let Source::Drafter(_) = sources[index] {
+            count += 1;
+        }
+        index += 1;
+    }
+    count
+}
+
+/// No slot gets more from the drafter than all of them can have together, because its answer is a rectangle.
+#[total]
+fn flat(sources: Vec<Source>, limits: Limits) -> Vec<Source>
+    requires { length sources ≤ 64 }
+    ensures { result ≡ flat sources limits }
+{
+    let count = drafting(sources.as_slice());
+    if count == 0 {
+        return sources;
+    }
+    let heads = if limits.heads == 0 { 1 } else { limits.heads };
+    let most = lesser(lesser(DRAFTS, heads), lesser(limits.rows, 512) / count);
+    let mut flat = Vec::new();
+    let mut index = 0;
+    while index < sources.len() {
+        flat.push(match sources[index] {
+            Source::Drafter(depth) => if most == 0 { Source::Nothing } else { Source::Drafter(lesser(depth, most)) },
+            other => other,
+        });
+        index += 1;
+    }
+    flat
+}
+
+/// The deepest drafts of one slot: so many tokens the drafter's answer has for each slot.
+#[total]
+pub fn deepest(sources: &[Source]) -> u32
+    ensures { result ≡ deepest sources.now }
+{
+    let (mut most, mut index) = (0, 0);
+    while index < sources.len() {
+        if let Source::Drafter(depth) = sources[index] {
+            most = if most < depth { depth } else { most };
+        }
+        index += 1;
+    }
+    most
+}
+
+/// What a pass checks.
+#[derive(Drop)]
+pub struct Cut {
+    /// For each slot how many of its drafts.
+    pub counts: Vec<u32>,
+    /// For each slot eight numbers: how likely it is that this draft and all before it are accepted.
+    pub chances: Vec<u32>,
+}
+
+/// One of the drafter's numbers. It may have made none.
+#[total]
+fn number(numbers: &[u32], at: u32) -> Option<u32>
+    ensures is { result ≡ number numbers.now at }
+    ensures within { Within result }
+{
+    if (at as usize) < numbers.len() { read(numbers[at as usize]) } else { None }
+}
+
+/// The chance of draft `at` and all before it, where `all` is that of those before it. `from` is where the numbers of
+/// the slot begin.
+#[total]
+fn next_chance(source: Source, heat: Heat, seen: &[u32], sure: &[u32], from: u32, at: u32, all: u32) -> u32
+    requires { all ≤ 1073741824 × from ≤ 4096 × at < 8 }
+    ensures is { result ≡ next_chance source heat seen.now sure.now from at all }
+    ensures few { result ≤ 1073741824 }
+{
+    if source.count() <= at {
+        return 0;
+    }
+    let own = match source {
+        // 0.99
+        Source::Copy(_) => 1_063_004_405,
+        _ => accept(number(seen, from + at), number(sure, from + at), heat, at == 0),
+    };
+    (all as u64 * own as u64 / ONE) as u32
+}
+
+/// The eight numbers of a slot in `Cut::chances`.
+#[total]
+fn put_chances(
+    request: &Request,
+    source: Source,
+    wide: bool,
+    seen: &[u32],
+    sure: &[u32],
+    from: u32,
+    chances: &mut Vec<u32>,
+)
+    requires { Whole request.now × from ≤ 4096 × length chances.old ≤ 4096 }
+    ensures { chances.new ≡ chances.old ++ chances_for request.now source wide seen.now sure.now from }
+{
+    let mut at = 0;
+    if let Source::Copy(copy) = source && wide {
+        let own = request.copying.chances(copy.matched, lesser(copy.count, DRAFTS));
+        while at < 8 {
+            chances.push(if at < own.len() { own[at] } else { 0 });
+            at += 1;
+        }
+        return;
+    }
+    let mut all = SURE;
+    while at < 8 {
+        all = next_chance(source, request.heat, seen, sure, from, at as u32, all);
+        chances.push(all);
+        at += 1;
+    }
+}
+
+/// `resolve_dspark_body_blk`: how many tokens the drafter makes for each slot. It has one form for three tokens, which
+/// only eight slots or more use, and one for five.
+#[total]
+fn body(slots: u32, deepest: u32, limits: Limits) -> u32
+    requires { slots ≤ 64 × deepest ≤ 8 }
+    ensures is { result ≡ body slots deepest limits }
+    ensures few { result ≤ 8 }
+{
+    let body = if WIDE <= slots && deepest <= 3 { 3 } else if deepest <= 5 { 5 } else { deepest };
+    if limits.rows < slots * body { deepest } else { body }
+}
+
+/// How many drafts of each slot are checked: as many as bring the most tokens for the time that the pass takes. `seen`
+/// and `sure` are the drafter's numbers, as bits of floats, `deepest` for each slot that it worked for. `seen` may be
+/// empty.
+#[total]
+pub fn cut(
+    all: &[Request],
+    who: &[usize],
+    sources: &[Source],
+    seen: &[u32],
+    sure: &[u32],
+    limits: Limits,
+    turn: u32,
+) -> Cut
+    requires {
+        All_there all.now who.now × length who.now ≤ 64 × (length sources.now ≡ length who.now) × Each_few sources.now
+    }
+    ensures is { result ≡ cut all.now who.now sources.now seen.now sure.now limits turn }
+    ensures count { length result.counts ≡ length who.now }
+    ensures few { Each_most result.counts sources.now }
+    ensures rows { 0 < sum_of result.counts → length who.now + sum_of result.counts ≤ lesser 192 limits.rows }
+{
+    let wide = 8 <= who.len();
+    let deep = deepest(sources);
+    let mut chances = Vec::new();
+    let (mut from, mut places, mut index) = (0, 0, 0);
+    while index < who.len() {
+        let request = &all[who[index]];
+        put_chances(request, sources[index], wide, seen, sure, from, &mut chances);
+        if let Source::Drafter(_) = sources[index] {
+            from += deep;
+        }
+        places += request.at as u64;
+        index += 1;
+    }
+    let slots = who.len() as u32;
+    let count = drafting(sources);
+    let fixed = fixed_price(slots, count, body(count, deep, limits), places);
+    let counts = share(chances.as_slice(), lesser(ROWS, limits.rows), fixed, turn);
+    Cut { counts, chances }
+}
+
+/// The part of `step_ms` that the rows don't change, in units of 10 ns: 3.4 ms, 0.1 ms for each token of the drafter,
+/// and 0.27 ms for each 1000 tokens that the slots have on average, up to 8192.
+#[total]
+fn fixed_price(slots: u32, drafting: u32, body: u32, places: u64) -> u32
+    requires { slots ≤ 64 × drafting ≤ 64 × body ≤ 8 }
+    ensures { result ≡ fixed_price slots drafting body places }
+{
+    let mean = if slots == 0 { 0 } else { places / slots as u64 };
+    340_000 + 10_000 * drafting * body + 27 * (if mean < 8192 { mean as u32 } else { 8192 })
+}
+
+/// `StaticSpecCostTable::step_ms`: what a pass with one slot takes, in microseconds, when the next token is at `at`.
+#[total]
+fn pass_time(rows: u32, at: u32) -> u32
+    requires { rows ≤ 9 }
+    ensures is { result ≡ pass_time rows at }
+    ensures few { 0 < result }
+{
+    let floor = if at <= 8192 {
+        29_000
+    } else if at <= 16384 {
+        between(at - 8192, 8192, 29_000, 44_000)
+    } else if at <= 32768 {
+        between(at - 16384, 16384, 44_000, 58_000)
+    } else if at <= 65536 {
+        between(at - 32768, 32768, 58_000, 80_000)
+    } else if at <= 131_072 {
+        between(at - 65536, 65536, 80_000, 122_000)
+    } else {
+        122_000
+    };
+    floor + 1750 * rows
+}
+
+/// The nearest whole number on the line from `low` to `high`, at `part` of `whole`.
+#[total]
+fn between(part: u32, whole: u32, low: u32, high: u32) -> u32
+    requires { part ≤ whole × 0 < whole × whole ≤ 65536 × low ≤ high × high ≤ 122000 }
+    ensures is { result ≡ between part whole low high }
+    ensures few { low ≤ result × result ≤ high }
+{
+    let sum = (whole - part) as u64 * low as u64 + part as u64 * high as u64;
+    ((sum + whole as u64 / 2) / whole as u64) as u32
+}
+
+#[total]
+fn add_all(text: &mut Text, tokens: &[u32])
+    requires { Right text.old }
+    ensures right { Right text.new }
+    ensures is { text.new.tokens ≡ added text.old.tokens tokens.now }
+{
+    let mut index = 0;
+    while index < tokens.len() {
+        text.add(tokens[index]);
+        index += 1;
+    }
+}
+
+impl Request {
+    /// A request that has read its prompt. The next token is at `at`, and up to `left` more may come.
+    #[total]
+    pub fn new(prompt: &[u32], heat: Heat, at: u32, left: u32) -> Request
+        ensures whole { Whole result }
+        ensures is { result ≡ fresh prompt.now heat at left result.text }
+        ensures text { result.text.tokens ≡ drop (length prompt.now - 65536) prompt.now }
+    {
+        let (text, runs, copying) = (Text::new(prompt), Runs::new(), Copying::new());
+        Request { text, runs, copying, heat, at, left, accepted: 0 }
+    }
+
+    /// A pass is over. `source` is what `plan` said for this slot, `chances` its eight numbers of `Cut`, `checked` how
+    /// many of its drafts were in the pass, `accepted` how many of them were right, and `tokens` what the request got.
+    #[total]
+    pub fn learn(&mut self, source: Source, chances: &[u32], checked: u32, accepted: u32, tokens: &[u32])
+        requires { Whole self.old × checked ≤ 8 }
+        ensures whole { Whole self.new }
+        ensures is { Learnt self.old source chances.now checked accepted tokens.now self.new }
+    {
+        self.accepted = if tokens.len() == 0 { 0 } else { lesser(accepted, checked) };
+        if tokens.len() == 0 {
+            return;
+        }
+        if let Source::Drafter(depth) = source {
+            let count = if (depth as usize) < chances.len() { depth as usize } else { chances.len() };
+            self.runs.learn(chances.split_at(count).0, checked, accepted);
+        }
+        if 0 < checked {
+            if let Source::Copy(_) = source {
+                self.copying.copied(checked, accepted);
+            } else {
+                let count = if tokens.len() < 64 { tokens.len() as u32 } else { 64 };
+                self.copying.passed(count, pass_time(checked + 1, self.at));
+            }
+        }
+        add_all(&mut self.text, tokens);
+        let end = self.at as u64 + tokens.len() as u64;
+        self.at = if end < 4_294_967_295 { end as u32 } else { 4_294_967_295 };
+        self.left = if tokens.len() < self.left as usize { self.left - tokens.len() as u32 } else { 0 };
+    }
+}

@@ -1,0 +1,400 @@
+//! What the drafts of one request did so far, and what that says about the next ones.
+//!
+//! `Runs` has how many tokens in a row are accepted, and `Copying` how far copies from the text are right. Only the
+//! request's own passes count, so what one request does never changes the drafts of another. Chances are parts of
+//! `SURE`.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost {
+    from Rattle.habits.specs use
+        Kept, Right, added, all_right, blend, cap_of, chances_of, choose, copied, expected, is_below, learnt, lesser,
+        part_of, passed, prior_of, root, run_of, survive_next, takes_all, time_of
+};
+ghost { from native.List use length };
+ghost { from std.Bool use false };
+ghost { from std.List use [] };
+ghost { from std.Logic use ◌⊎◌ };
+
+use std::vec::Vec;
+
+/// The chance of what is certain.
+pub const SURE: u32 = 1_073_741_824;
+const ONE: u64 = 1_073_741_824;
+/// A run counts up to this many tokens: `kMidBlk`.
+const RUN: u32 = 5;
+/// How many copies are remembered: `kHistoryCap`.
+const COPIES: usize = 8;
+/// A copy is no longer than this.
+const LONGEST: u32 = 8;
+
+#[total]
+fn lesser(a: u32, b: u32) -> u32
+    ensures { result ≡ lesser a b }
+{
+    if a < b { a } else { b }
+}
+
+/// The greatest 32768th that is no more than the root of a chance: its square, cube or fourth power is at most
+/// `chance`.
+#[total]
+fn root(chance: u32, degree: u32) -> u32
+    requires { chance ≤ 1073741824 × 1 ≤ degree × degree ≤ 4 }
+    ensures is { result ≡ root chance degree }
+    ensures few { result ≤ 32768 }
+{
+    let (mut low, mut high) = (0, 32769);
+    while low + 1 < high {
+        let middle = (low + high) / 2;
+        if below(middle, chance, degree) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
+/// Whether a power of `part`, in 32768ths, is no more than a chance.
+#[total]
+fn below(part: u32, chance: u32, degree: u32) -> bool
+    requires { part ≤ 32768 × chance ≤ 1073741824 × 1 ≤ degree × degree ≤ 4 }
+    ensures { result ≡ is_below part chance degree }
+{
+    let (one, chance) = (part as u64, chance as u64);
+    if degree == 1 {
+        one * 32768 <= chance
+    } else if degree == 2 {
+        one * one <= chance
+    } else if degree == 3 {
+        one * one * one <= chance * 32768
+    } else {
+        one * one * (one * one) <= chance * ONE
+    }
+}
+
+/// `RunScore`: how many drafts in a row are accepted, on average. The last passes count most.
+#[derive(Clone, Copy)]
+pub struct Runs {
+    /// As a part of `SURE`.
+    mean: u64,
+}
+
+impl Runs {
+    /// `kStartScore`: one and a half.
+    #[total]
+    pub fn new() -> Runs
+        ensures { result.mean ≡ 1610612736 }
+    {
+        Runs { mean: 1_610_612_736 }
+    }
+
+    #[total]
+    pub fn mean(&self) -> u64
+        ensures { result ≡ self.now.mean }
+    {
+        self.mean
+    }
+
+    /// `RunScore::observe`: a pass is over. `chances` has for each draft how likely it was that it and all before it
+    /// are accepted. The first `checked` of them were in the pass, and the first `accepted` of these were right.
+    #[total]
+    pub fn learn(&mut self, chances: &[u32], checked: u32, accepted: u32)
+        requires { self.old.mean ≤ 5368709120 }
+        ensures is { self.new.mean ≡ learnt self.old.mean chances.now checked accepted }
+        ensures few { self.new.mean ≤ 5368709120 }
+    {
+        if chances.len() == 0 {
+            return;
+        }
+        self.mean = (4 * self.mean + run(chances, checked, accepted)) / 5;
+    }
+}
+
+/// `expected_run`: how many drafts in a row would have been accepted. If the pass didn't show where the run ends, the
+/// chances say how far it would have gone, up to five tokens.
+#[total]
+fn run(chances: &[u32], checked: u32, accepted: u32) -> u64
+    requires { 0 < length chances.now }
+    ensures is { result ≡ run_of chances.now checked accepted }
+    ensures few { result ≤ 5368709120 }
+{
+    let drafted = if chances.len() < 8 { chances.len() as u32 } else { 8 };
+    let shown = lesser(checked, drafted);
+    let right = lesser(accepted, shown);
+    if right < shown || RUN <= shown {
+        return lesser(right, RUN) as u64 * ONE;
+    }
+    let base = if shown == 0 { SURE } else { lesser(chances[shown as usize - 1], SURE) };
+    if base <= 1073 {
+        return shown as u64 * ONE;
+    }
+    // For the drafts that there weren't, each is as likely as those before it were on average.
+    let each = if drafted < RUN { root(lesser(chances[drafted as usize - 1], SURE), drafted) } else { 0 };
+    let (mut run, mut last, mut at) = (shown as u64 * ONE, base, shown);
+    while at < RUN {
+        last = if at < drafted {
+            lesser(last, chances[at as usize])
+        } else {
+            (last as u64 * each as u64 / 32768) as u32
+        };
+        run += last as u64 * ONE / base as u64;
+        at += 1;
+    }
+    run
+}
+
+/// Drafts that were in a pass, and how many of them were right.
+#[derive(Clone, Copy)]
+pub struct Outcome {
+    pub count: u32,
+    pub accepted: u32,
+}
+
+/// The last outcomes, up to `room` of them. They say how likely the first tokens of the next drafts are right.
+#[derive(Drop)]
+pub struct Window {
+    room: usize,
+    outcomes: Vec<Outcome>,
+    /// Where the next one goes. In a full window that is the place of the oldest.
+    next: usize,
+}
+
+impl Window {
+    #[total]
+    pub fn new(room: usize) -> Window
+        requires { 0 < room × room ≤ 16 }
+        ensures right { Right result }
+        ensures is { result ≡ record { room = room; outcomes = []; next = 0; } }
+    {
+        Window { room, outcomes: Vec::new(), next: 0 }
+    }
+
+    /// How many outcomes it has.
+    #[total]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.outcomes }
+    {
+        self.outcomes.len()
+    }
+
+    /// `accepted` of `count` drafts were right.
+    #[total]
+    pub fn add(&mut self, count: u32, accepted: u32)
+        requires { Right self.old }
+        ensures right { Right self.new }
+        ensures is { self.new ≡ added self.old count accepted }
+    {
+        if count == 0 {
+            return;
+        }
+        let count = lesser(count, 64);
+        let outcome = Outcome { count, accepted: lesser(accepted, count) };
+        if self.outcomes.len() < self.room {
+            self.outcomes.push(outcome);
+        } else {
+            self.outcomes[self.next] = outcome;
+        }
+        self.next = if self.next + 1 == self.room { 0 } else { self.next + 1 };
+    }
+
+    /// Whether the last drafts were all right. It is so if there were none.
+    #[total]
+    pub fn all_right(&self) -> bool
+        requires { Right self.now }
+        ensures { result ≡ all_right self.now }
+    {
+        if self.outcomes.len() == 0 {
+            return true;
+        }
+        let last = self.outcomes[if self.next == 0 { self.room - 1 } else { self.next - 1 }];
+        last.count <= last.accepted
+    }
+
+    /// `km_survival`, one token further: of the drafts that got this far, how many had this token right.
+    #[total]
+    pub fn survive(&self, before: u32, count: u32) -> u32
+        requires { Right self.now × before ≤ 1073741824 }
+        ensures is { result ≡ survive_next self.now.outcomes before count }
+        ensures few { result ≤ before }
+    {
+        let (mut risked, mut failed, mut at) = (0, 0, 0);
+        while at < self.outcomes.len() {
+            let outcome = self.outcomes[at];
+            if count <= outcome.count && count as u64 <= outcome.accepted as u64 + 1 {
+                risked += 1;
+                if outcome.accepted < count {
+                    failed += 1;
+                }
+            }
+            at += 1;
+        }
+        if risked == 0 { before } else { (before as u64 * (risked - failed) / risked) as u32 }
+    }
+
+    /// `blended_survival`: the chance from the outcomes, and as much of the prior one as two outcomes weigh.
+    #[total]
+    pub fn blend(&self, prior: u32, survives: u32) -> u32
+        requires { Right self.now × prior ≤ 1073741824 × survives ≤ 1073741824 }
+        ensures is { result ≡ blend (length self.now.outcomes) prior survives }
+        ensures few { result ≤ 1073741824 }
+    {
+        let count = self.outcomes.len() as u64;
+        ((2 * prior as u64 + count * survives as u64) / (2 + count)) as u32
+    }
+}
+
+/// `AdaptiveWideCopyPolicy`: whether a copy is worth its rows, and how much of it.
+#[derive(Drop)]
+pub struct Copying {
+    /// The last eight copies.
+    copies: Window,
+    /// Passes since the last copy, up to eight.
+    passes: u32,
+    /// Tokens for each millisecond without copies, as a part of `SURE`.
+    rate: u32,
+}
+
+impl Copying {
+    #[total]
+    pub fn new() -> Copying
+        ensures right { Kept result }
+        ensures is {
+            result ≡ record {
+              copies = record { room = 8; outcomes = []; next = 0; };
+              passes = 0;
+              rate = 123480309;
+            }
+        }
+    {
+        Copying { copies: Window::new(COPIES), passes: 0, rate: 123_480_309 }
+    }
+
+    /// `observe_wide`: `accepted` tokens of a copy of `count` were right.
+    #[total]
+    pub fn copied(&mut self, count: u32, accepted: u32)
+        requires { Kept self.old }
+        ensures right { Kept self.new }
+        ensures is { self.new ≡ copied self.old count accepted }
+    {
+        if count == 0 {
+            return;
+        }
+        self.copies.add(count, accepted);
+        self.passes = 0;
+    }
+
+    /// `observe_narrow`: a pass without a copy brought `tokens`, and was to take this many microseconds.
+    #[total]
+    pub fn passed(&mut self, tokens: u32, time: u32)
+        requires { Kept self.old }
+        ensures right { Kept self.new }
+        ensures is { self.new ≡ passed self.old tokens time }
+    {
+        self.passes = lesser(self.passes + 1, 8);
+        if tokens == 0 || time == 0 {
+            return;
+        }
+        let now = lesser(tokens, 64) as u64 * 1000 * ONE / time as u64;
+        let now = if now < 4_294_967_295 { now } else { 4_294_967_295 };
+        self.rate = if self.rate == 0 { now as u32 } else { ((4 * self.rate as u64 + now) / 5) as u32 };
+    }
+
+    /// `should_full_probe`: whether a copy is taken as long as it is. It is after one that was all right, and if there
+    /// was none for eight passes.
+    #[total]
+    fn takes_all(&self) -> bool
+        requires { Kept self.now }
+        ensures { result ≡ takes_all self.now }
+    {
+        8 <= self.passes || self.copies.all_right()
+    }
+
+    /// `choose`: how many of the `there` tokens of a copy are taken, at most `most`. `at` is the position of the next
+    /// token. It is the count that brings the most tokens for its time, or 0 if passes without a copy bring about as
+    /// many.
+    #[total]
+    pub fn choose(&self, there: u32, most: u32, at: u32) -> u32
+        requires { Kept self.now × there ≤ 8 }
+        ensures is { result ≡ choose self.now there most at }
+        ensures few { result ≤ there × (result ≡ 0 ⊎ 2 ≤ result) }
+        ensures best {
+            (other : ℕ) → takes_all self.now ≡ false → 2 ≤ other → other ≤ cap_of there most → 0 < result
+                → expected self.now.copies.outcomes at other * time_of result at
+                    ≤ expected self.now.copies.outcomes at result * time_of other at
+        }
+    {
+        if there < 2 {
+            return 0;
+        }
+        let cap = if most <= 2 { 2 } else { lesser(there, most) };
+        if self.takes_all() {
+            return cap;
+        }
+        let (mut survives, mut prior, mut expected) = (SURE, SURE, ONE);
+        let (mut best, mut tokens, mut time) = (0, 0, 1);
+        let mut count = 0;
+        while count < cap {
+            count += 1;
+            survives = self.copies.survive(survives, count);
+            prior = prior_of(prior, count, at);
+            expected += self.copies.blend(prior, survives) as u64;
+            let next = time_of(count, at);
+            if 2 <= count && tokens * next < expected * time {
+                best = count;
+                tokens = expected;
+                time = next;
+            }
+        }
+        if 21 * time * (self.rate as u64) < tokens * 61_440_000 { best } else { 0 }
+    }
+
+    /// `copy_survival`: how likely it is for each of the first `count` tokens of a copy that it and all before it are
+    /// right. `matched` is how many tokens before the copy are the same as at the end of the text.
+    #[total]
+    pub fn chances(&self, matched: u32, count: u32) -> Vec<u32>
+        requires { Kept self.now }
+        ensures is { result ≡ chances_of self.now.copies.outcomes (part_of matched) count }
+        ensures all { length result ≡ count }
+    {
+        let part = if matched < 8 { 665_719_930 } else { 773_094_113 };
+        let mut chances = Vec::new();
+        let (mut survives, mut prior, mut last, mut at) = (SURE, SURE, SURE, 0);
+        while at < count {
+            at += 1;
+            survives = self.copies.survive(survives, at);
+            prior = (prior as u64 * part / ONE) as u32;
+            last = lesser(last, self.copies.blend(prior, survives));
+            chances.push(last);
+        }
+        chances
+    }
+}
+
+/// `prior_survival`, one token further: how far copies are right, before the request has any.
+#[total]
+fn prior_of(before: u32, count: u32, at: u32) -> u32
+    requires { before ≤ 1073741824 }
+    ensures is { result ≡ prior_of before count at }
+    ensures few { result ≤ 1073741824 }
+{
+    if at < 20480 {
+        (before as u64 * 1_052_148_973 / ONE) as u32
+    } else if count <= 4 {
+        SURE
+    } else {
+        644_245_094
+    }
+}
+
+/// `TwoBandHorizonCost::step_ms` for a copy of `count` tokens, in 3072000ths of a millisecond.
+#[total]
+fn time_of(count: u32, at: u32) -> u64
+    requires { count ≤ 8 }
+    ensures is { result ≡ time_of count at }
+    ensures few { 0 < result × result ≤ 153907200 }
+{
+    let far = if at <= 2048 { 0 } else { lesser(at - 2048, 30720) } as u64;
+    58_245_120 + 684 * far + (4_730_880 + 116 * far) * (1 + count as u64)
+}

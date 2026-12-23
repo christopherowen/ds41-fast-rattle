@@ -1,0 +1,7 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.alone_run.crate.given as given
+from Rattle.alone.specs use Right
+
+abbrev pub main {𝓁} : given.main-given {𝓁, _}
+main = record { loop-at = λ now. Right now.state; }

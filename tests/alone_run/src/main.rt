@@ -1,0 +1,77 @@
+//! Runs the choices of one stream, for a comparison with the C++.
+//!
+//! The input and the output are words of four bytes, the lowest first. Each command is a number and what it needs:
+//! 0 begins with a new request, 1 is `Alone::depth`, 2 `Alone::copy`, 3 `Alone::drafted` and 4 `Alone::copied`.
+
+#![targets("x86_64-linux")]
+
+use alone::Alone;
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    let mut state = Alone::new();
+    while at < input.len() / 4 {
+        let command = next(&input, &mut at);
+        let (one, two) = (next(&input, &mut at), next(&input, &mut at));
+        let (three, extra) = (next(&input, &mut at), next(&input, &mut at) % 1_000_001);
+        if command == 0 {
+            state = Alone::new();
+        } else if command == 1 {
+            put(&mut output, state.depth(one, extra));
+        } else if command == 2 {
+            put(&mut output, state.copy(one, two, 1 + three % 8, extra));
+        } else if command == 3 {
+            state.drafted(one % 9, two, three, extra);
+        } else {
+            state.copied(one, two);
+        }
+    }
+    write_output(output.as_slice())
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

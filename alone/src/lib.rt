@@ -1,0 +1,273 @@
+//! How deep the drafter goes when only one request decodes, and when a copy from its text takes the drafter's place.
+//!
+//! `depth` says how many drafts the drafter makes, `copy` how much of a copy is taken, and `drafted` and `copied` hear
+//! what became of them. Everything comes from the request itself and from fixed prices, never from a clock.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost {
+    from Rattle.alone.specs use
+        Right, copy, copied, depth, drafted, eighth_pays, expected, lesser, next_depth, price
+};
+ghost { from Rattle.habits.specs use [Right as Window_right] };
+
+use habits::Window;
+
+const ONE: u64 = 1_073_741_824;
+/// `DS41_SPEC_K`: how deep it goes by default.
+const USUAL: u32 = 5;
+/// How many outcomes are remembered: `CensoredSurvivalWindow::kCap`.
+const OUTCOMES: usize = 16;
+/// `TreeCostV2Config`: what a pass takes with 0 to 8 drafts, in microseconds.
+const PRICES: [u32; 9] = [21_000, 23_420, 25_890, 27_780, 29_850, 31_770, 33_590, 34_870, 38_500];
+/// 0.8: how likely the drafter's tokens are right before there are any.
+const DRAFTED: u32 = 858_993_459;
+
+/// `C1AdaptiveDepthState`: what became of the drafts of one request.
+#[derive(Drop)]
+pub struct Alone {
+    drafts: Window,
+    copies: Window,
+    /// How many drafts there are next, from 5 to 8.
+    depth: u32,
+    /// Passes in a row that had five drafts right, that had seven of seven or more right, and that had two or fewer
+    /// right. Up to two are counted.
+    fives: u32,
+    sevens: u32,
+    lows: u32,
+    /// For so many passes the depth stays as usual.
+    wait: u32,
+    /// The last copy had fewer than two tokens right.
+    low_copy: bool,
+    /// For so many passes only long matches are copied.
+    copy_wait: u32,
+    /// There were eight drafts once.
+    tested: bool,
+    /// There was a copy once.
+    copied: bool,
+    /// Tokens for each millisecond with the drafter, in parts of 2^30.
+    rate: u64,
+}
+
+#[total]
+fn lesser(a: u32, b: u32) -> u32
+    ensures { result ≡ lesser a b }
+{
+    if a < b { a } else { b }
+}
+
+/// `modeled_primary_ms`: what a pass takes with so many drafts, in microseconds. `extra` is what the length of the text
+/// adds.
+#[total]
+fn price(drafts: u32, extra: u32) -> u32
+    requires { drafts ≤ 8 × extra ≤ 1000000 }
+    ensures is { result ≡ price drafts extra }
+    ensures few { 21000 ≤ result × result ≤ 1038500 }
+{
+    PRICES[drafts as usize] + extra
+}
+
+/// `expected_emit`: how many tokens a pass brings, in parts of 2^30, if the next draft is right with the chance `prior`
+/// before there are any outcomes.
+#[total]
+fn expected(window: &Window, prior: u32, count: u32) -> u64
+    requires { Window_right window.now × prior ≤ 1073741824 × count ≤ 8 }
+    ensures is { result ≡ expected window.now.outcomes prior count }
+    ensures few { 1073741824 ≤ result × result ≤ 9663676416 }
+{
+    let (mut tokens, mut survives, mut power, mut at) = (ONE, ONE as u32, ONE as u32, 0);
+    while at < count {
+        at += 1;
+        survives = window.survive(survives, at);
+        power = (power as u64 * prior as u64 / ONE) as u32;
+        tokens += window.blend(power, survives) as u64;
+    }
+    tokens
+}
+
+impl Alone {
+    #[total]
+    pub fn new() -> Alone
+        ensures right { Right result }
+        ensures is {
+            result ≡ record {
+              drafts = record { room = 16; outcomes = []; next = 0; };
+              copies = record { room = 16; outcomes = []; next = 0; };
+              depth = 5;
+              fives = 0;
+              sevens = 0;
+              lows = 0;
+              wait = 0;
+              low_copy = false;
+              copy_wait = 0;
+              tested = false;
+              copied = false;
+              rate = 0;
+            }
+        }
+    {
+        Alone {
+            drafts: Window::new(OUTCOMES),
+            copies: Window::new(OUTCOMES),
+            depth: USUAL,
+            fives: 0,
+            sevens: 0,
+            lows: 0,
+            wait: 0,
+            low_copy: false,
+            copy_wait: 0,
+            tested: false,
+            copied: false,
+            rate: 0,
+        }
+    }
+
+    /// `m9_passes_profitability_gate`: whether an eighth draft brings more tokens for its time. As long as there was
+    /// none, it has to be 5% more. A draft costs the drafter 0.25 ms.
+    #[total]
+    fn eighth_pays(&self, extra: u32) -> bool
+        requires { Right self.now × extra ≤ 1000000 }
+        ensures { result ≡ eighth_pays self.now extra }
+    {
+        let (seven, eight) = (expected(&self.drafts, DRAFTED, 7), expected(&self.drafts, DRAFTED, 8));
+        let more = if self.tested { 20 } else { 21 };
+        seven * (price(8, extra) + 250) as u64 * more < eight * price(7, extra) as u64 * 20
+    }
+
+    /// `select_neural_width`: how many drafts the drafter makes, at most `most`.
+    #[total]
+    pub fn depth(&self, most: u32, extra: u32) -> u32
+        requires { Right self.now × extra ≤ 1000000 }
+        ensures is { result ≡ depth self.now most extra }
+        ensures few { result ≤ most × result ≤ 8 }
+    {
+        let depth = if 0 < self.wait {
+            USUAL
+        } else if self.depth == 8 && !self.eighth_pays(extra) {
+            7
+        } else {
+            self.depth
+        };
+        lesser(depth, most)
+    }
+
+    /// `select_pld_draft`: how many tokens of a copy are taken in place of `most` drafts. There are `there` of them,
+    /// and `matched` tokens before them are the same as at the end of the text. 0 means that the drafter works.
+    #[total]
+    pub fn copy(&self, there: u32, matched: u32, most: u32, extra: u32) -> u32
+        requires { Right self.now × 1 ≤ most × most ≤ 8 × extra ≤ 1000000 }
+        ensures is { result ≡ copy self.now there matched most extra }
+        ensures few { result ≤ there × result ≤ most }
+    {
+        let count = lesser(there, most);
+        if count < 3 || matched < 6 || (0 < self.copy_wait && matched < 16) {
+            return 0;
+        }
+        // The whole copy, or a shorter one that is 5% better.
+        let whole = most <= there;
+        if whole && !self.copied {
+            return count;
+        }
+        if !whole && matched < 8 {
+            return 0;
+        }
+        let prior = (84 + lesser(matched - 4, 10)) as u64 * ONE / 100;
+        let tokens = expected(&self.copies, prior as u32, count);
+        let time = (price(count, extra) - (2100 + 250 * most)) as u64;
+        let (drafted, needs) = if self.rate == 0 {
+            (expected(&self.drafts, DRAFTED, most), price(most, extra) as u64)
+        } else {
+            (self.rate, 1000)
+        };
+        let more = if whole { 20 } else { 21 };
+        if drafted * time * more <= tokens * needs * 20 { count } else { 0 }
+    }
+
+    /// `observe_neural_step`: a pass with `count` drafts of the drafter is over. `accepted` of them were right, and it
+    /// brought `tokens`.
+    #[total]
+    pub fn drafted(&mut self, count: u32, accepted: u32, tokens: u32, extra: u32)
+        requires { Right self.old × count ≤ 8 × extra ≤ 1000000 }
+        ensures right { Right self.new }
+        ensures is { self.new ≡ drafted self.old count accepted tokens extra }
+    {
+        self.drafts.add(count, accepted);
+        self.tested = self.tested || count == 8;
+        self.copy_wait = if self.copy_wait == 0 { 0 } else { self.copy_wait - 1 };
+        if 0 < tokens {
+            let now = lesser(tokens, 64) as u64 * 1000 * ONE / price(count, extra) as u64;
+            self.rate = if self.rate == 0 { now } else { (4 * self.rate + now) / 5 };
+        }
+        self.fives = if 5 <= accepted { lesser(self.fives + 1, 2) } else { 0 };
+        self.sevens = if 7 <= count && 7 <= accepted { lesser(self.sevens + 1, 2) } else { 0 };
+        let waited = 0 < self.wait;
+        if accepted <= 2 {
+            self.lows = lesser(self.lows + 1, 2);
+            if self.lows == 2 {
+                self.wait = 2;
+            } else if self.depth == USUAL && waited {
+                self.wait -= 1;
+            }
+            self.depth = USUAL;
+            return;
+        }
+        self.lows = 0;
+        if waited {
+            self.wait -= 1;
+            self.depth = USUAL;
+        } else {
+            self.depth = next_depth(self.depth, accepted, self.fives == 2, self.sevens == 2);
+        }
+    }
+
+    /// `observe_pld_step`: a pass with `count` copied tokens is over. `accepted` of them were right. After two in a row
+    /// that had fewer than two right, it takes only long matches for a while.
+    #[total]
+    pub fn copied(&mut self, count: u32, accepted: u32)
+        requires { Right self.old }
+        ensures right { Right self.new }
+        ensures is { self.new ≡ copied self.old count accepted }
+    {
+        self.copies.add(count, accepted);
+        self.copied = true;
+        if 2 <= accepted {
+            self.copy_wait = 0;
+            self.low_copy = false;
+        } else if self.low_copy {
+            self.copy_wait = 2;
+            self.low_copy = false;
+        } else {
+            self.low_copy = true;
+        }
+    }
+}
+
+/// The depth after a pass with `accepted` drafts right. `twice` says that the last two had five or more right, and
+/// `whole` that they had all of seven or more.
+#[total]
+fn next_depth(depth: u32, accepted: u32, twice: bool, whole: bool) -> u32
+    requires { 5 ≤ depth × depth ≤ 8 }
+    ensures is { result ≡ next_depth depth accepted twice whole }
+    ensures few { 5 ≤ result × result ≤ 8 }
+{
+    if accepted < 5 {
+        USUAL
+    } else if depth == 5 {
+        7
+    } else if depth == 6 {
+        if twice && 6 <= accepted { 7 } else { 6 }
+    } else if depth == 7 {
+        if whole {
+            8
+        } else if twice && 6 <= accepted {
+            7
+        } else {
+            6
+        }
+    } else if 7 <= accepted {
+        8
+    } else {
+        accepted + 1
+    }
+}
