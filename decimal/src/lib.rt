@@ -20,6 +20,14 @@ pub struct Both {
     pub single: u32,
 }
 
+/// An `f64`: its sign, and its bits without the sign.
+#[derive(Clone, Copy)]
+#[total]
+pub struct Size {
+    pub negative: bool,
+    pub bits: u64,
+}
+
 /// `digits * 10 ^ (place - 400)`
 #[derive(Clone, Copy)]
 #[total]

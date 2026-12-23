@@ -2,14 +2,14 @@
 
 ghost { from Rattle.core.specs.Numbers.Decimal use value_after };
 ghost { from Rattle.core.specs.Numbers.Decimal use AreDigits };
-ghost { from Rattle.decimal.specs use BothOf, FloatOf, IsUsual, Parts, Sees, SizeOf, big, number };
+ghost { from Rattle.decimal.specs use BothOf, FloatOf, IsUsual, Parts, Sees, SizeOf, big, number, significant, size_in };
 ghost { from RattleGenerated.Prelude use Some };
 ghost { from std.Option use some };
 
 use crate::big::times;
 use crate::nearest::{nearest, Format, DOUBLE, SINGLE};
 use crate::number::{read, Number};
-use crate::Both;
+use crate::{Both, Size};
 use std::vec::Vec;
 
 /// So many digits are read, without the zeros in front.
@@ -52,6 +52,9 @@ fn size_bits(format: Format, number: &Number) -> Option<u64>
     requires { IsUsual format.hidden format.low format.ones }
     requires { AreDigits number.now.digits × number.now.places ≤ 2 ^ 32 × number.now.exponent ≤ 1000000000000000 }
     ensures { (n : Parts) → Sees (some n) (Some number.now) → SizeOf format.hidden format.low format.ones n result }
+    ensures few {
+        elim result [ Some _ ↦ length (significant number.now.digits) ≤ 1100 | None ↦ 1100 < length (significant number.now.digits) ]
+    }
 {
     let digits = &number.digits;
     let mut from = 0;
@@ -125,4 +128,18 @@ pub fn both_of(text: &[u8]) -> Option<Both>
     let double = size_bits(DOUBLE, &number)?;
     let single = size_bits(SINGLE, &number)? as u32;
     Some(Both { negative: number.negative, double, single })
+}
+
+/// The sign and the bits of the `f64` that is nearest to a number's text, or nothing for too many digits.
+#[total]
+pub fn size_in(text: &[u8]) -> Option<Size>
+    ensures { result ≡ size_in text.now }
+    ensures range { elim result [ Some size ↦ size.bits ≤ 9218868437227405312 | None ↦ ⊤ ] }
+{
+    let number = read(text)?;
+    if text.len() > MOST_BYTES {
+        return None;
+    }
+    let bits = size_bits(DOUBLE, &number)?;
+    Some(Size { negative: number.negative, bits })
 }

@@ -3,7 +3,13 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.decimal.specs.Big use big
 from Rattle.decimal.specs.Nearest use IsNearest, units
-from Rattle.decimal.types use Short, shortest-Scales
+from Rattle.decimal.types use Short, Size, shortest-Scales
+from Rattle.decimal.specs.Float use significant
+from Rattle.decimal.specs.Number use Parts, den, num, number
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use length
+from std.List use List
+from std.Option use none, some
 from native.Bool use ltb
 from std.Bool use Bool, cond, not, ◌&&◌, ◌||◌
 from RattleGenerated.Prelude use leb
@@ -27,6 +33,15 @@ first_below num den (suc left) at = cond (is_below num den at) at (first_below n
 
 abbrev pub nearest_to : (num den : ℕ) → ℕ
 nearest_to num den = first_below num den infinite 0
+
+-- The `f64` of a text. There is none for texts with too many digits.
+abbrev pub size_of_parts : (text : List ℕ) → Parts → Option Size
+size_of_parts text n =
+    cond (ltb 4294967296 (length text) || ltb 1100 (length (significant n.digits))) None
+      (Some (record { negative = n.negative; bits = nearest_to (num n) (den n); }))
+
+abbrev pub size_in : (text : List ℕ) → Option Size
+size_in text = elim (number text) [ none ↦ None | some n ↦ size_of_parts text n ]
 
 -- ---- The shortest digits
 

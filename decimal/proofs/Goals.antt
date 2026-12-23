@@ -6,7 +6,7 @@ from Rattle.decimal.crate.proofs.Bigs use big-append, get-is, limb-more, get-non
 from Rattle.decimal.crate.proofs.Digits use
     fits-scaled, low-is, low-small, nearer-scaled, not-last, place-less, reads-scaled, short-here, short-lower, shortest-is, size-least, size-most, skipped, step-more,
     step-next
-from Rattle.decimal.crate.proofs.Floats use both-digits, both-is, both-isnt, float-is, float-isnt, float-long, front-digits, size-bound, sized-huge, sized-tiny, value-fits, value-some
+from Rattle.decimal.crate.proofs.Floats use both-digits, both-is, both-isnt, float-is, float-isnt, float-long, front-digits, size-bound, size-is, size-isnt, size-long, sized-huge, sized-tiny, value-fits, value-some
 from Rattle.decimal.crate.proofs.Near use settled
 from Rattle.decimal.crate.proofs.Texts use
     capped, digits-next, exponent-more, exponent-none, exponent-on, fraction-none, fraction-on, one-dropped, sign-begins, some-off, some-on
@@ -14,7 +14,7 @@ from Rattle.decimal.crate.proofs.Whole use integer-utf8, natural-utf8
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.core.specs.Numbers.Decimal use value_after
 from Rattle.decimal.specs.Shortest use short_from
-from Rattle.decimal.specs use IsShortest, found, low_at, picked, reads, short_of, size, step, Parts, Sees, SizeOf, behind, drop_one, front, is_e, is_minus, is_sign, number, with_exponent, big, limb, weight
+from Rattle.decimal.specs use IsShortest, found, low_at, significant, size_in, picked, reads, short_of, size, step, Parts, Sees, SizeOf, behind, drop_one, front, is_e, is_minus, is_sign, number, with_exponent, big, limb, weight
 from RattleGenerated.Prelude use Err, None, Ok, false, leb, not, true, Some, inl, inr
 from native.Bool use ltb
 from native.List use drop, drop-take, drop_of_length-le, length, length-append, length-drop, take
@@ -321,3 +321,25 @@ shortest-shortest-place-preserved it =
     let place-is : it.finer-scales.result.place ≤ start = grind in
     let still : start ≤ it.finer-scales.result.place + 17 = grind (near) in
     (it.finer-scales.ensures.scaled bits it.place.invariant.0, (start, grind, grind, grind, grind, place-is, still, it.low_from-low.ensures.value, grind, grind (from, lower)))
+
+-- ---- A text as a float
+
+pub float-size_in-returns : goal.float-size_in-returns-goal
+float-size_in-returns it =
+    let text = it.args.text.now in let number-is = it.in_ok-number.field-0 in
+    let sees : Sees (number text) (Some number-is) = grind only (it.read-number.ensures.value, it.in_ok-number.is) in
+    let few : length (significant number-is.digits) ≤ 1100 = grind in
+    size-is (number text) number-is text it.in_ok-bits.field-0 refl sees
+      (λ n is. subst (SizeOf 4503599627370496 1074 2047 n) it.in_ok-bits.is (it.size_bits-bits.ensures.value n is)) (grind) few
+
+pub float-size_in-returns-in_err-bits : goal.float-size_in-returns-in_err-bits-goal
+float-size_in-returns-in_err-bits it =
+    let text = it.args.text.now in let number-is = it.in_ok-number.field-0 in
+    let sees : Sees (number text) (Some number-is) = grind only (it.read-number.ensures.value, it.in_ok-number.is) in
+    let many : 1100 < length (significant number-is.digits) = grind in sym (size-isnt (number text) number-is text refl sees many)
+
+pub float-size_in-returns-clause-range : goal.float-size_in-returns-clause-range-goal
+float-size_in-returns-clause-range it =
+    let sees : Sees (number it.args.text.now) (Some it.in_ok-number.field-0) = grind only (it.read-number.ensures.value, it.in_ok-number.is) in
+    let bound = size-bound 4503599627370496 1074 2047 (number it.args.text.now) it.in_ok-number.field-0 sees it.size_bits-bits.result it.size_bits-bits.ensures.value it.in_ok-bits.field-0 it.in_ok-bits.is in
+    omega (bound)

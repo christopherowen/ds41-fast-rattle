@@ -6,7 +6,9 @@ from Rattle.core.specs.Lemmas.Numbers.Decimal use value_grows
 from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
 from Rattle.decimal.crate.proofs.Near use units-grow
 from Rattle.decimal.types use number-Number
-from Rattle.decimal.specs use BothOf, FloatOf, Sees, SizeOf, IsNearest, IsUsual, Parts, front, infinity, is_digit, num, den, downs, significant, units, ups
+from Rattle.decimal.crate.proofs.Digits use nearest-is
+from native.Bool use ltb
+from Rattle.decimal.specs use nearest_to, number, size_in, BothOf, FloatOf, Sees, SizeOf, IsNearest, IsUsual, Parts, front, infinity, is_digit, num, den, downs, significant, units, ups
 from RattleGenerated.Prelude use Bool, None, Some, cond, false, inl, inr, true
 from native.List use drop, length
 from native.Nat use mul-le-mul, mul_assoc, pow-add, pow-le-pow_right
@@ -130,3 +132,29 @@ both-isnt (some n) seen is _ _ _ _ long = inr (long n is)
 pub both-long : (text : List ℕ) (found : Option Parts) → 4294967296 < length text → BothOf text found None
 both-long _ none _ = tt
 both-long _ (some _) long = inl long
+
+-- ---- As a function of the text
+
+pub size-is : (found : Option Parts) (seen : number-Number) (text : List ℕ) (bits : ℕ) → number text ≡ found → Sees found (Some seen)
+    → ((n : Parts) → Sees (some n) (Some seen) → SizeOf 4503599627370496 1074 2047 n (Some bits))
+    → length text ≤ 4294967296 → length (significant seen.digits) ≤ 1100
+    → Some (record { negative = seen.negative; bits = bits; }) ≡ size_in text
+size-is none _ _ _ _ never _ _ _ = absurd never
+size-is (some n) seen text bits found is nearest short few =
+    let same : nearest_to (num n) (den n) ≡ bits = nearest-is (num n) (den n) bits (omega only) (nearest n is) in
+    let count : length (significant n.digits) ≤ 1100 = subst (λ digits. length (significant digits) ≤ 1100) is.1 few in
+    let sign : seen.negative ≡ n.negative = is.0 in
+    let long : ltb 4294967296 (length text) ≡ false = grind only (short) in
+    let many : ltb 1100 (length (significant n.digits)) ≡ false = grind only (count) in
+    grind only (found, same, long, many, sign)
+
+pub size-isnt : (found : Option Parts) (seen : number-Number) (text : List ℕ) → number text ≡ found → Sees found (Some seen)
+    → 1100 < length (significant seen.digits) → size_in text ≡ None
+size-isnt none _ _ _ never _ = absurd never
+size-isnt (some n) seen text found is many =
+    let count : 1100 < length (significant n.digits) = subst (λ digits. 1100 < length (significant digits)) is.1 many in
+    let long : ltb 1100 (length (significant n.digits)) ≡ true = grind only (count) in grind only (found, long)
+
+pub size-long : (found : Option Parts) (text : List ℕ) → number text ≡ found → 4294967296 < length text → size_in text ≡ None
+size-long none _ found _ = grind only (found)
+size-long (some _) text found many = let long : ltb 4294967296 (length text) ≡ true = grind only (many) in grind only (found, long)
