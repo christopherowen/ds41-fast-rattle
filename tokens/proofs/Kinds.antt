@@ -1,0 +1,100 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Kinds {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.tokens.crate.needs {𝓁} as goal
+from Rattle.tokens.specs.Kinds use in_runs, kind, runs
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, drop_next, is_nil
+from RattleGenerated.Prelude use Some
+from native.Bool use ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+ascending : List ℕ → Bool
+ascending [] = true
+ascending (first ∷ rest) = ascends first rest where
+  ascends : ℕ → List ℕ → Bool
+  ascends first [] = true
+  ascends first (second ∷ rest) = ltb first second && ascends second rest
+
+runs-length : length runs ≡ 1772
+unfolding runs
+runs-length = refl
+
+runs-ascend : ascending runs ≡ true
+unfolding ascending runs
+runs-ascend = refl
+
+runs-first : get_elem? runs 0 ≡ Some 0
+unfolding runs
+runs-first = refl
+
+ascends-rest : (first : ℕ) (rest : List ℕ) → ascending (first ∷ rest) ≡ true → ascending rest ≡ true
+unfolding ascending
+ascends-rest first [] up = refl
+ascends-rest first (second ∷ rest) up = grind only (up)
+
+ascends-to : (first : ℕ) (rest : List ℕ) (at : ℕ) {run : ℕ} → ascending (first ∷ rest) ≡ true
+    → get_elem? rest at ≡ Some run → first ≤ run
+unfolding ascending
+ascends-to first [] at up is = grind only (is)
+ascends-to first (second ∷ rest) zero up is = grind only (up, is)
+ascends-to first (second ∷ rest) (suc at) {run = run} up is =
+    grind only (up, ascends-to second rest at {run = run} (ascends-rest first (second ∷ rest) up) is)
+
+-- The runs up to one that begins at `c` or before it don't matter, but for the last.
+skip : (list : List ℕ) (at c so_far : ℕ) {run : ℕ} → ascending list ≡ true → get_elem? list at ≡ Some run
+    → run / 512 ≤ c → in_runs list c so_far ≡ in_runs (drop (at + 1) list) c (run % 512)
+skip [] at c so_far _ is _ = grind only (is)
+skip (first ∷ rest) zero c so_far up is starts = grind only (is, starts)
+skip (first ∷ rest) (suc at) c so_far {run = run} up is starts =
+    grind only (skip rest at c (first % 512) (ascends-rest first rest up) is starts, starts,
+      ascends-to first rest at up is)
+
+pub kinds-kind_of-in_bounds-value : goal.kinds-kind_of-in_bounds-value-goal
+kinds-kind_of-in_bounds-value it =
+    let (order, bound, before, after) = it.loop-high.invariant in
+    omega only (order, bound, runs-length, it.middle.is, it.loop-high-test.is)
+
+pub kinds-kind_of-in_bounds-value-2 : goal.kinds-kind_of-in_bounds-value-2-goal
+kinds-kind_of-in_bounds-value-2 it =
+    let (order, bound, before, after) = it.loop-high.invariant in omega only (order, bound, runs-length)
+
+pub kinds-kind_of-loop-high-init : goal.kinds-kind_of-loop-high-init-goal
+kinds-kind_of-loop-high-init it =
+    let len : it.len-high.result ≡ 1772 = it.len-high.ensures.value in
+    ( grind only (len), grind only (len, runs-length),
+      λ run is. grind only (runs-first, is),
+      λ run is. grind only (len, runs-length, at_bound runs it.len-high.result is))
+
+pub kinds-kind_of-loop-high-preserved : goal.kinds-kind_of-loop-high-preserved-goal
+unfolding runs
+kinds-kind_of-loop-high-preserved it =
+    let (order, bound, before, after) = it.loop-high.invariant in
+    let value : get_elem? runs it.middle.result ≡ Some it.element-value.value = it.element-value.is in
+    let middle = it.middle.is in
+    let test = it.loop-high-test.is in
+    elim it.if-c.branch [
+      | inl way ↦ grind only (order, bound, middle, test, way.high-is, way.low-is, way.if-c.is, value, after)
+      | inr way ↦ grind only (order, bound, middle, test, way.high-is, way.low-is, way.if-c.is, value, before)
+    ]
+
+-- What is found if the run at `low` begins at `c` or before it, and the next one after it.
+found : (low c : ℕ) {run : ℕ} → get_elem? runs low ≡ Some run → run / 512 ≤ c
+    → ((it : ℕ) → get_elem? runs (low + 1) ≡ Some it → c < it / 512) → run % 512 ≡ kind c
+found low c {run = run} is starts next = sym (
+    skip runs low c 0 runs-ascend is starts
+      ∙ ends (drop (low + 1) runs) (λ it first. next it (sym (at_drop runs (low + 1)) ∙ first))) where
+  ends : (rest : List ℕ) → ((it : ℕ) → get_elem? rest 0 ≡ Some it → c < it / 512) → in_runs rest c (run % 512) ≡ run % 512
+  ends [] later = refl
+  ends (first ∷ rest) later = grind only (later first refl)
+
+pub kinds-kind_of-returns : goal.kinds-kind_of-returns-goal
+unfolding runs
+kinds-kind_of-returns it =
+    let (order, bound, before, after) = it.loop-high.invariant in
+    let next : it.loop-high.high ≡ it.loop-high.low + 1 = omega only (order, it.loop-high-test.is) in
+    found it.loop-high.low it.args.c it.element-value.is (before it.element-value.value it.element-value.is)
+      (subst (λ high. (run : ℕ) → get_elem? runs high ≡ Some run → it.args.c < run / 512) next after)
