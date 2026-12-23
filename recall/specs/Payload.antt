@@ -1,0 +1,105 @@
+-- The bytes of a record and where they are in memory. Start at `source`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.recall.types use
+    payload-Part as Part, payload-Payload as Payload, payload-Piece as Piece, payload-Pool as Pool
+from RattleGenerated.Prelude use cond, leb, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- Where a byte of the payload is, and if the GPU has it.
+abbrev pub source : (at : ℕ) → List Piece → Option (ℕ × Bool)
+source _ [] = none
+source at (piece ∷ rest) = cond (ltb at piece.bytes) (some (piece.address + at, piece.gpu))
+    (source (at - piece.bytes) rest)
+
+abbrev pub all_bytes : List Piece → ℕ
+all_bytes [] = 0
+all_bytes (piece ∷ rest) = piece.bytes + all_bytes rest
+
+abbrev pub Pieces : List Piece → Type 0
+Pieces [] = ⊤
+Pieces (piece ∷ rest) = (0 < piece.bytes) × (piece.address + piece.bytes < 18446744073709551616) × Pieces rest
+
+abbrev pub InMemory : Payload → Type 0
+InMemory payload = (payload.bytes ≡ all_bytes payload.pieces) × (payload.bytes ≤ 1073741824) × Pieces payload.pieces
+
+-- ## Adding
+
+abbrev pub same_kind : Bool → Bool → Bool
+same_kind true other = other
+same_kind false other = not other
+
+-- `more` starts where the last piece ends.
+abbrev pub joined : Piece → List Piece → List Piece
+joined more [] = [ more ]
+joined more (last ∷ []) =
+    cond (same_kind last.gpu more.gpu && eqb (last.address + last.bytes) more.address)
+      [ record last { bytes = last.bytes + more.bytes; } ] (last ∷ more ∷ [])
+joined more (piece ∷ next ∷ rest) = piece ∷ joined more (next ∷ rest)
+
+abbrev pub added : (address bytes : ℕ) → (gpu : Bool) → Payload → Payload × Bool
+added address bytes gpu payload =
+    cond (leb (payload.bytes + bytes) 1073741824)
+      (cond (eqb bytes 0) (payload, true)
+        (record {
+          pieces = joined (record { address = address; bytes = bytes; gpu = gpu; }) payload.pieces;
+          bytes = payload.bytes + bytes;
+        }, true))
+      (payload, false)
+
+abbrev pub added_page : (start size pages : ℕ) → Option ℕ → Payload → Payload × Bool
+added_page _ _ _ none payload = (payload, false)
+added_page start size pages (some page) payload =
+    cond (ltb page pages) (added (start + page * size) size true payload) (payload, false)
+
+abbrev pub added_all : (left place start size pages : ℕ) → (table : List ℕ) → Payload → Payload × Bool
+added_all zero _ _ _ _ _ payload = (payload, true)
+added_all (suc left) place start size pages table payload =
+    let (after, worked) = added_page start size pages (get_elem? table place) payload in
+    cond worked (added_all left (suc place) start size pages table after) (after, false)
+
+abbrev pub added_pages : Pool → (table : List ℕ) → (pages : ℕ) → Payload → Payload × Bool
+added_pages pool table pages payload =
+    cond (leb pages (length table))
+      (let (after, worked) = added_all pages 0 pool.keys pool.key_bytes pool.pages table payload in
+        cond worked (added_all pages 0 pool.index pool.index_bytes pool.pages table after) (after, false))
+      (payload, false)
+
+abbrev pub pages_for : (tokens ratio : ℕ) → ℕ
+pages_for tokens ratio = tokens / ratio / 64 + cond (eqb (tokens / ratio % 64) 0) 0 1
+
+-- ## Copying
+
+abbrev pub smaller : (one other : ℕ) → ℕ
+smaller one other = cond (ltb one other) one other
+
+abbrev pub copies : (skip left at : ℕ) → List Piece → List Part
+copies _ _ _ [] = []
+copies skip left at (piece ∷ rest) =
+    cond (leb piece.bytes skip) (copies (skip - piece.bytes) left at rest)
+      (cond (eqb left 0) (copies skip left at rest)
+        (let bytes = smaller (piece.bytes - skip) left in
+          record { address = piece.address + skip; at = at; bytes = bytes; gpu = piece.gpu; }
+              ∷ copies 0 (left - bytes) (at + bytes) rest))
+
+abbrev pub as_pieces : List Part → List Piece
+as_pieces [] = []
+as_pieces (copy ∷ rest) = record { address = copy.address; bytes = copy.bytes; gpu = copy.gpu; } ∷ as_pieces rest
+
+-- Each copy goes on where the one before has ended.
+abbrev pub Joined : (at : ℕ) → List Part → Type 0
+Joined _ [] = ⊤
+Joined at (copy ∷ rest) = (copy.at ≡ at) × (0 < copy.bytes) × Joined (at + copy.bytes) rest
+
+abbrev pub copied : List Part → ℕ
+copied [] = 0
+copied (copy ∷ rest) = copy.bytes + copied rest
+
+-- How many bytes there are to copy.
+abbrev pub size_of : (from count : ℕ) → Payload → ℕ
+size_of from count payload = smaller (payload.bytes - from) count

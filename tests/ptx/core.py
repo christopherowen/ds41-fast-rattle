@@ -3,12 +3,12 @@ from inputs import *
 from ptx import Call, Slice, main, test
 
 # ---------------------------------------------------------------- small.rs
-@test('embed_tokens', cases=[dict(wide=True), dict(wide=False)])
-def _(rng, wide):
-    n = 7; b = dict(tokens=np.array([3, 10, 11, 0, 2**32 - 1, 7, 3], np.uint32), wide=floats(rng, (11, HIDDEN)), narrow=bf16(rng, (11, HIDDEN)), streams=junk(rng, (n * 4, HIDDEN), np.uint16), mix=junk(rng, n * 4, np.float32))
+@test('embed_tokens', cases=[dict(wide=True), dict(wide=False), dict(wide=False, counts=False)])
+def _(rng, wide, counts=True):
+    n = 7; b = dict(tokens=np.array([3, 10, 11, 0, 2**32 - 1, 7, 3], np.uint32), wide=floats(rng, (11, HIDDEN)), narrow=bf16(rng, (11, HIDDEN)), streams=junk(rng, (n * 4, HIDDEN), np.uint16), mix=junk(rng, n * 4, np.float32), chosen=junk(rng, n, np.int32), candidates=junk(rng, n, np.int32))
     F32, BF16 = 0, 1
-    return b, Call('rt_embed_mhc_init_kernel', (20, n), 256, ['tokens', 'wide' if wide else 'narrow', DTYPE['F32' if wide else 'BF16'], 'streams', 'mix', n, HIDDEN, 11, None, None]), \
-        Call('embed_tokens', (20, n * 4), 256, [Slice('tokens'), Slice('wide', None if wide else 0), Slice('narrow', 0 if wide else None), Slice('streams'), Slice('mix'), 11])
+    return b, Call('rt_embed_mhc_init_kernel', (20, n), 256, ['tokens', 'wide' if wide else 'narrow', DTYPE['F32' if wide else 'BF16'], 'streams', 'mix', n, HIDDEN, 11, *(('chosen', 'candidates') if counts else (None, None))]), \
+        Call('embed_tokens', (80, n), 256, [Slice('tokens'), Slice('wide', None if wide else 0), Slice('narrow', 0 if wide else None), Slice('streams'), Slice('mix'), *(Slice(name, None if counts else 0) for name in ('chosen', 'candidates')), 11])
 
 
 @test('inverse_rms')

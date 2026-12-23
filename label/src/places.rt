@@ -1,0 +1,83 @@
+//! Where everything is in the file, and how large it is.
+
+ghost { from Rattle.label.specs.Tables use bitmap_length };
+ghost { from Rattle.label.types use places-Misfit as Misfit };
+
+use shelf::{Step, BLOCK, ENTRIES};
+
+/// `kSectorBytes`. All reads and writes are whole sectors.
+pub const SECTOR: u64 = 4096;
+/// `kUsageOffset`. The table has a slot for each entry.
+pub const USAGE: u64 = 4096;
+/// `kTtlOffset`.
+pub const TTL: u64 = 20_480;
+/// `kBitmapOffset`.
+pub const BITMAP: u64 = 65_536;
+/// `kDirOffset`.
+pub const DIRECTORY: u64 = 1_048_576;
+/// `kDataOffset`.
+pub const DATA: u64 = 17_825_792;
+/// `kMaxFileBlocks`: more don't fit in the bitmap.
+pub const MOST_BLOCKS: u64 = 7_864_320;
+
+/// Why a size won't do.
+#[derive(Clone, Copy)]
+pub enum Misfit {
+    TooSmall,
+    TooLarge,
+}
+
+/// How many blocks of data a file of this size has. The file is cut to whole blocks.
+#[total]
+pub fn blocks_in(bytes: u64) -> Result<u32, Misfit>
+    ensures fine {
+        (count : ℕ) → result ≡ Ok count → (8 ≤ count) × (count ≤ 7864303) × (17825792 + 1048576 * count ≤ bytes)
+            × (bytes < 17825792 + 1048576 * (count + 1))
+    }
+    ensures small { result ≡ Err Misfit.TooSmall → bytes < 17825792 + 8 * 1048576 }
+    ensures large { result ≡ Err Misfit.TooLarge → 7864321 * 1048576 ≤ bytes }
+{
+    if bytes < DATA + 8 * BLOCK {
+        Err(Misfit::TooSmall)
+    } else if bytes / BLOCK > MOST_BLOCKS {
+        Err(Misfit::TooLarge)
+    } else {
+        Ok(((bytes - DATA) / BLOCK) as u32)
+    }
+}
+
+/// `size_`: the bytes of a file with `count` blocks.
+#[total]
+pub fn size_of(count: u32) -> u64
+    ensures { result ≡ 17825792 + 1048576 * count }
+{
+    DATA + BLOCK * count as u64
+}
+
+/// `entry_offset`.
+#[total]
+pub fn entry_at(entry: u32) -> u64
+    ensures { result ≡ 1048576 + 32768 * entry }
+    ensures before_data { entry < 512 → result + 32768 ≤ 17825792 }
+{
+    DIRECTORY + 32_768 * entry as u64
+}
+
+/// `data_offset`.
+#[total]
+pub fn block_at(block: u32) -> u64
+    ensures { result ≡ 17825792 + 1048576 * block }
+    ensures after_entries { 17825792 ≤ result }
+{
+    DATA + BLOCK * block as u64
+}
+
+/// The bytes of the bitmap for `count` blocks.
+#[total]
+pub fn bitmap_length(count: u32) -> u64
+    ensures { result ≡ bitmap_length count }
+    ensures enough { count ≤ 8 * result }
+    ensures before_entries { count ≤ 7864303 → 65536 + result ≤ 1048576 }
+{
+    (count as u64 / 8 + 4096) / 4096 * 4096
+}

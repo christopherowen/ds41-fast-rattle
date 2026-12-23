@@ -1,0 +1,315 @@
+-- What each call of the engine does to a shelf.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.shelf.types use
+    Clean, Clear, Clearing, Cleared, Data, Describing, Empty, Held, Idle, Job, Kept, Live, Mark, Meta, Owner, Place,
+    Record, Sealing, Shelf, Stage, Stale, Step, Stored, Sum, Writing
+from RattleGenerated.Prelude use cond, leb, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_or, length, set, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ## Looking things up
+
+abbrev pub place_at : (entry : ℕ) → List Place → Place
+place_at entry places = get_or places entry Empty
+
+abbrev pub mark_at : (entry : ℕ) → List Mark → Mark
+mark_at entry marks = get_or marks entry Clean
+
+abbrev pub owner_of : (block : ℕ) → List (Option Owner) → Option Owner
+owner_of block owners = get_or owners block none
+
+abbrev pub is_full : (block : ℕ) → List Bool → Bool
+is_full block full = get_or full block false
+
+-- All these blocks are in the file.
+abbrev pub Below : (count : ℕ) → List ℕ → Type 0
+Below _ [] = ⊤
+Below count (block ∷ rest) = (block < count) × Below count rest
+
+abbrev pub what_of : Place → Option Record
+what_of Empty = none
+what_of (Stored kept) = some kept.what
+what_of (Held job) = some job.what
+
+abbrev pub blocks_of : Place → List ℕ
+blocks_of Empty = []
+blocks_of (Stored kept) = kept.what.blocks
+blocks_of (Held job) = job.what.blocks
+
+abbrev pub is_none : {A : Type 0} → Option A → Bool
+is_none none = true
+is_none (some _) = false
+
+-- The entry of the job that is being written.
+abbrev pub is_working_on : (entry : ℕ) → Stage → Bool
+is_working_on _ Idle = false
+is_working_on entry (Clearing one) = eqb one entry
+is_working_on entry (Writing one) = eqb one entry
+is_working_on entry (Describing one) = eqb one entry
+is_working_on entry (Sealing one) = eqb one entry
+
+-- And its entry may be on the disk.
+abbrev pub is_describing : (entry : ℕ) → Stage → Bool
+is_describing _ Idle = false
+is_describing _ (Clearing _) = false
+is_describing _ (Writing _) = false
+is_describing entry (Describing one) = eqb one entry
+is_describing entry (Sealing one) = eqb one entry
+
+-- The entry of the stored record `uid`.
+abbrev pub stored : (uid entry : ℕ) → List Place → Option ℕ
+stored _ _ [] = none
+stored uid entry (Stored kept ∷ rest) = cond (eqb kept.what.meta.uid uid) (some entry) (stored uid (suc entry) rest)
+stored uid entry (Empty ∷ rest) = stored uid (suc entry) rest
+stored uid entry (Held _ ∷ rest) = stored uid (suc entry) rest
+
+-- ## Giving an entry up
+
+-- Nobody owns these blocks any more.
+abbrev pub freed : (blocks : List ℕ) → List (Option Owner) → List (Option Owner)
+freed [] owners = owners
+freed (block ∷ rest) owners = freed rest (set owners block none)
+
+-- `stale` says that the disk may have the entry.
+abbrev pub vacated : (entry : ℕ) → (stale : Bool) → Shelf → Shelf
+vacated entry stale shelf = record shelf {
+  places = set shelf.places entry Empty;
+  marks = cond stale (set shelf.marks entry Stale) shelf.marks;
+  owners = freed (blocks_of (place_at entry shelf.places)) shelf.owners;
+  stage = cond (is_working_on entry shelf.stage) Idle shelf.stage;
+  tidy = true;
+}
+
+abbrev pub dropped_at : Option ℕ → Shelf → Shelf
+dropped_at none shelf = shelf
+dropped_at (some entry) shelf = vacated entry true shelf
+
+abbrev pub dropped : (uid : ℕ) → Shelf → Shelf
+dropped uid shelf = dropped_at (stored uid 0 shelf.places) shelf
+
+-- ## Times
+
+-- The clock stops at the last number that it can have.
+abbrev pub tick : ℕ → ℕ
+tick clock = cond (ltb clock 18446744073709551615) (clock + 1) clock
+
+abbrev pub retimed : (used last : ℕ) → Place → Place
+retimed used last Empty = Empty
+retimed used last (Stored kept) = Stored (record kept { used = used; last = last; })
+retimed used last (Held job) = Held job
+
+abbrev pub timed : (entry used last : ℕ) → Shelf → Shelf
+timed entry used last shelf = record shelf {
+  places = set shelf.places entry (retimed used last (place_at entry shelf.places));
+  late = true;
+}
+
+abbrev pub touched_at : Option ℕ → (now : ℕ) → Shelf → Shelf
+touched_at none _ shelf = shelf
+touched_at (some entry) now shelf =
+    record (timed entry (tick shelf.clock) now shelf) { clock = tick shelf.clock; }
+
+abbrev pub touched : (uid now : ℕ) → Shelf → Shelf
+touched uid now shelf = touched_at (stored uid 0 shelf.places) now shelf
+
+-- `ttl_expired`. Without a `ttl`, nothing is too old.
+abbrev pub is_old : (ttl now last : ℕ) → Bool
+is_old ttl now last = ltb 0 ttl && leb ttl (now - last)
+
+-- A last use in the future counts as one now.
+abbrev pub aged_place : (now entry : ℕ) → Place → Shelf → Shelf
+aged_place now entry Empty shelf = shelf
+aged_place now entry (Held _) shelf = shelf
+aged_place now entry (Stored kept) shelf =
+    cond (ltb now kept.last) (timed entry kept.used now shelf)
+      (cond (is_old shelf.ttl now kept.last) (vacated entry true shelf) shelf)
+
+abbrev pub aged_name : (ttl now : ℕ) → Place → List ℕ
+aged_name _ _ Empty = []
+aged_name _ _ (Held _) = []
+aged_name ttl now (Stored kept) = cond (is_old ttl now kept.last) [ kept.what.meta.uid ] []
+
+abbrev pub aged : (left entry now : ℕ) → Shelf → Shelf
+aged zero _ _ shelf = shelf
+aged (suc left) entry now shelf = aged left (suc entry) now (aged_place now entry (place_at entry shelf.places) shelf)
+
+abbrev pub aged_names : (ttl now : ℕ) → List Place → List ℕ
+aged_names _ _ [] = []
+aged_names ttl now (place ∷ rest) = aged_name ttl now place ++ aged_names ttl now rest
+
+-- When rank 0 says that a record was used last, if it still has it. The last one in the list counts.
+abbrev pub listed : (uid : ℕ) → List Live → Option ℕ → Option ℕ
+listed _ [] found = found
+listed uid (one ∷ rest) found = listed uid rest (cond (eqb one.uid uid) (some one.last) found)
+
+abbrev pub retained_place : Option ℕ → (entry : ℕ) → Kept → Shelf → Shelf
+retained_place none entry _ shelf = vacated entry true shelf
+retained_place (some last) entry kept shelf = cond (eqb last kept.last) shelf (timed entry kept.used last shelf)
+
+abbrev pub retained_at : List Live → (entry : ℕ) → Place → Shelf → Shelf
+retained_at _ _ Empty shelf = shelf
+retained_at _ _ (Held _) shelf = shelf
+retained_at list entry (Stored kept) shelf = retained_place (listed kept.what.meta.uid list none) entry kept shelf
+
+abbrev pub retained : (left entry : ℕ) → List Live → Shelf → Shelf
+retained zero _ _ shelf = shelf
+retained (suc left) entry list shelf =
+    retained left (suc entry) list (retained_at list entry (place_at entry shelf.places) shelf)
+
+abbrev pub stored_lives : List Place → List Live
+stored_lives [] = []
+stored_lives (Empty ∷ rest) = stored_lives rest
+stored_lives (Held _ ∷ rest) = stored_lives rest
+stored_lives (Stored kept ∷ rest) = record { uid = kept.what.meta.uid; last = kept.last; } ∷ stored_lives rest
+
+abbrev pub held_lives : (now : ℕ) → List Place → List Live
+held_lives _ [] = []
+held_lives now (Empty ∷ rest) = held_lives now rest
+held_lives now (Stored _ ∷ rest) = held_lives now rest
+held_lives now (Held job ∷ rest) = record { uid = job.what.meta.uid; last = now; } ∷ held_lives now rest
+
+-- ## Jobs
+
+abbrev pub is_wanted : Option ℕ → (slot : ℕ) → Bool
+is_wanted none _ = true
+is_wanted (some wanted) slot = eqb slot wanted
+
+abbrev pub may_cancel : Option ℕ → (entry : ℕ) → Stage → Place → Bool
+may_cancel _ _ _ Empty = false
+may_cancel _ _ _ (Stored _) = false
+may_cancel slot entry stage (Held job) = is_wanted slot job.slot && not (is_describing entry stage)
+
+abbrev pub cancelled : (left entry : ℕ) → Option ℕ → Shelf → Shelf
+cancelled zero _ _ shelf = shelf
+cancelled (suc left) entry slot shelf =
+    cancelled left (suc entry) slot
+      (cond (may_cancel slot entry shelf.stage (place_at entry shelf.places)) (vacated entry false shelf) shelf)
+
+-- The step that is being carried out reads the memory of this slot.
+abbrev pub is_reading : Option ℕ → Option Step → Bool
+is_reading slot (some (Data _ one _ _)) = is_wanted slot one
+is_reading _ _ = false
+
+abbrev pub needed : (bytes : ℕ) → ℕ
+needed bytes = bytes / 1048576 + cond (eqb (bytes % 1048576) 0) 0 1
+
+-- Whether a record or a job has this name.
+abbrev pub is_named : (uid : ℕ) → List Place → Bool
+is_named _ [] = false
+is_named uid (Empty ∷ rest) = is_named uid rest
+is_named uid (Stored kept ∷ rest) = eqb kept.what.meta.uid uid || is_named uid rest
+is_named uid (Held job ∷ rest) = eqb job.what.meta.uid uid || is_named uid rest
+
+abbrev pub empty_at : (entry : ℕ) → List Place → Option ℕ
+empty_at _ [] = none
+empty_at entry (Empty ∷ _) = some entry
+empty_at entry (Stored _ ∷ rest) = empty_at (suc entry) rest
+empty_at entry (Held _ ∷ rest) = empty_at (suc entry) rest
+
+abbrev pub free_blocks : List (Option Owner) → ℕ
+free_blocks [] = 0
+free_blocks (none ∷ rest) = suc (free_blocks rest)
+free_blocks (some _ ∷ rest) = free_blocks rest
+
+abbrev pub fits : (need : ℕ) → Shelf → Bool
+fits need shelf = not (is_none (empty_at 0 shelf.places)) && leb need (free_blocks shelf.owners)
+
+-- The stored record that was used the longest ago.
+abbrev pub oldest : (entry : ℕ) → List Place → (best : Option ℕ) → (least : ℕ) → Option ℕ
+oldest _ [] best _ = best
+oldest entry (Empty ∷ rest) best least = oldest (suc entry) rest best least
+oldest entry (Held _ ∷ rest) best least = oldest (suc entry) rest best least
+oldest entry (Stored kept ∷ rest) best least =
+    cond (is_none best || ltb kept.used least) (oldest (suc entry) rest (some entry) kept.used)
+      (oldest (suc entry) rest best least)
+
+-- Records are given up until the job fits, the one that was used the longest ago first.
+abbrev pub evicted : (most need : ℕ) → Shelf → Shelf
+evicted zero _ shelf = shelf
+evicted (suc most) need shelf =
+    cond (fits need shelf) shelf (evicted most need (dropped_at (oldest 0 shelf.places none 0) shelf))
+
+-- The blocks that a job could have if all stored records were given up.
+abbrev pub is_held : Place → Bool
+is_held Empty = false
+is_held (Stored _) = false
+is_held (Held _) = true
+
+abbrev pub is_owned : List Place → Option Owner → Bool
+is_owned _ none = false
+is_owned places (some owner) = is_held (place_at owner.entry places)
+
+abbrev pub room : List Place → List (Option Owner) → ℕ
+room _ [] = 0
+room places (owner ∷ rest) = cond (is_owned places owner) 0 1 + room places rest
+
+abbrev pub all_held : List Place → Bool
+all_held [] = true
+all_held (place ∷ rest) = is_held place && all_held rest
+
+abbrev pub refuses : Meta → Shelf → Bool
+refuses meta shelf =
+    let need = needed meta.bytes in
+    (eqb meta.uid 0 || (eqb need 0 || ltb 1024 need))
+      || (is_named meta.uid shelf.places
+        || (eqb shelf.seq 18446744073709551615 || (all_held shelf.places || ltb (room shelf.places shelf.owners) need)))
+
+-- `count` blocks from `block` on, where the first comes after the last.
+abbrev pub after_block : (block count : ℕ) → ℕ
+after_block block count = cond (ltb (block + 1) count) (block + 1) 0
+
+abbrev pub turn : (left block count : ℕ) → List ℕ
+turn zero _ _ = []
+turn (suc left) block count = block ∷ turn left (after_block block count) count
+
+abbrev pub all_from : (next count : ℕ) → List ℕ
+all_from next count = turn count (cond (ltb next count) next 0) count
+
+abbrev pub chosen : (flag : Bool) → List ℕ → Shelf → List ℕ
+chosen _ [] _ = []
+chosen flag (block ∷ rest) shelf =
+    let full = is_full block shelf.full in
+    cond (is_none (owner_of block shelf.owners) && cond flag full (not full)) (block ∷ chosen flag rest shelf)
+      (chosen flag rest shelf)
+
+abbrev pub taken : (flag : Bool) → (need : ℕ) → Shelf → List ℕ
+taken flag need shelf = take need (chosen flag (all_from shelf.next (length shelf.owners)) shelf)
+
+-- Those that wait for zeros go first, since the new data overwrites them.
+abbrev pub picked : (need : ℕ) → Shelf → List ℕ
+picked need shelf =
+    let one = taken true need shelf in one ++ taken false (need - length one) shelf
+
+abbrev pub given : (entry index : ℕ) → (blocks : List ℕ) → List (Option Owner) → List (Option Owner)
+given _ _ [] owners = owners
+given entry index (block ∷ rest) owners =
+    given entry (suc index) rest (set owners block (some (record { entry = entry; index = index; })))
+
+abbrev pub after_last : (blocks : List ℕ) → (next count : ℕ) → ℕ
+after_last [] next _ = next
+after_last (block ∷ rest) _ count = after_last rest (after_block block count) count
+
+-- A job for a shelf where it fits.
+abbrev pub held_at : Option ℕ → (need : ℕ) → Meta → (slot : ℕ) → (replaces : List ℕ) → Shelf → Shelf
+held_at none _ _ _ _ shelf = shelf
+held_at (some entry) need meta slot replaces shelf =
+    let blocks = picked need shelf in
+    record shelf {
+      places = set shelf.places entry (Held (record {
+        what = record { meta = record meta { seq = shelf.seq + 1; }; blocks = blocks; sums = []; };
+        slot = slot;
+        replaces = replaces;
+      }));
+      owners = given entry 0 blocks shelf.owners;
+      next = after_last blocks shelf.next (length shelf.owners);
+      seq = shelf.seq + 1;
+    }
+
+abbrev pub reserved : Meta → (slot : ℕ) → (replaces : List ℕ) → Shelf → Shelf
+reserved meta slot replaces shelf =
+    let ready = evicted 512 (needed meta.bytes) shelf in
+    cond (refuses meta shelf) shelf (held_at (empty_at 0 ready.places) (needed meta.bytes) meta slot replaces ready)
