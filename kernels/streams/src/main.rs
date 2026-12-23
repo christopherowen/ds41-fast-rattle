@@ -6,6 +6,8 @@ mod glp;
 mod next;
 mod project;
 mod rows;
+mod single;
+mod tall;
 mod tools;
 mod vision;
 

@@ -189,14 +189,11 @@ unsafe fn put_rows(to: *mut u128, streams: [[u32; 4]; 4]) {
     }
 }
 
-/// Mixes eight values of the four streams, and puts the streams in shared memory. Returns the mixed values, and the sums
-/// of squares of the streams and of the mixed values.
-///
-/// # Safety
-/// As for `put_rows`.
+/// Mixes eight values of the four streams. Returns the mixed values, and the sums of squares of the streams and of the
+/// mixed values.
 #[device]
 #[inline(always)]
-unsafe fn mix(exact: bool, streams: [[u32; 4]; 4], premix: [f32; 4], to: *mut u128) -> ([u32; 4], f64, f64) {
+pub fn mix(exact: bool, streams: [[u32; 4]; 4], premix: [f32; 4]) -> ([u32; 4], f64, f64) {
     let mut mix = [(0.0f32, 0.0f32); 4];
     let mut squares = NONE;
     #[unroll]
@@ -208,7 +205,6 @@ unsafe fn mix(exact: bool, streams: [[u32; 4]; 4], premix: [f32; 4], to: *mut u1
             mix[k] = (premix[stream].mul_add(a, mix[k].0), premix[stream].mul_add(b, mix[k].1));
         }
     }
-    unsafe { put_rows(to, streams) };
     let mut values = [0u32; 4];
     #[unroll]
     for k in 0..4usize {
@@ -237,7 +233,7 @@ unsafe fn share(to: *mut f32, from: &[f32], first: usize, each: usize, thread: u
 /// `mix` and `post` are what `share` filled.
 #[device]
 #[inline(always)]
-unsafe fn weights_of(mix: *const f32, post: *const f32, row: usize) -> [[f32; 5]; 4] {
+pub unsafe fn weights_of(mix: *const f32, post: *const f32, row: usize) -> [[f32; 5]; 4] {
     let mut by = [[0.0f32; 5]; 4];
     #[unroll]
     for to in 0..4usize {
@@ -253,7 +249,7 @@ unsafe fn weights_of(mix: *const f32, post: *const f32, row: usize) -> [[f32; 5]
 /// Eight values by the norm's weights and the row's scale.
 #[device]
 #[inline(always)]
-fn normed(values: [u32; 4], norm: [u32; 4], by: f32) -> [u32; 4] {
+pub fn normed(values: [u32; 4], norm: [u32; 4], by: f32) -> [u32; 4] {
     let mut out = [0u32; 4];
     #[unroll]
     for k in 0..4usize {
@@ -265,7 +261,7 @@ fn normed(values: [u32; 4], norm: [u32; 4], by: f32) -> [u32; 4] {
 
 /// The largest magnitude of eight values.
 #[inline(always)]
-fn most_of(values: [u32; 4]) -> f32 {
+pub fn most_of(values: [u32; 4]) -> f32 {
     let first = max_bf16x2(max_bf16x2(0, abs_bf16x2(values[0])), abs_bf16x2(values[1]));
     let (x, y) = two!(max_bf16x2(max_bf16x2(first, abs_bf16x2(values[2])), abs_bf16x2(values[3])), 0);
     x.max(y)
@@ -319,7 +315,8 @@ macro_rules! next {
                 let to = unsafe { to_rows.add(own * 8 + (column ^ own % 8)) };
                 if there {
                     let streams: [[u32; 4]; 4] = $streams;
-                    let (values, squares, x_square) = unsafe { mix($exact, streams, premix, to) };
+                    let (values, squares, x_square) = mix($exact, streams, premix);
+                    unsafe { put_rows(to, streams) };
                     all_squares += squares;
                     x_squares += x_square;
                     store_16(place!($x, x_row * STREAM + $at), values, last);
@@ -409,6 +406,7 @@ macro_rules! output {
         }
     };
 }
+pub(crate) use output;
 
 /// The four old streams at word `$at` of a row.
 macro_rules! old_streams {
@@ -419,6 +417,7 @@ macro_rules! old_streams {
         [a, b, c, load_16($get!($streams, from + 3 * STREAM), $policy)]
     }};
 }
+pub(crate) use old_streams;
 
 /// An element of a slice.
 macro_rules! element {
@@ -426,6 +425,7 @@ macro_rules! element {
         &$of[$at]
     };
 }
+pub(crate) use element;
 
 /// Stores a thread's codes, and the scale of its 32 if it has the first of them.
 macro_rules! keep_codes {
@@ -436,6 +436,7 @@ macro_rules! keep_codes {
         }
     };
 }
+pub(crate) use keep_codes;
 
 /// `rt_mhc_project_and_pre_mix_fused_hilo_kernel`.
 macro_rules! project_and_norm {
