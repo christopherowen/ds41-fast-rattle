@@ -1,0 +1,161 @@
+        if stream.id() == id {
+            return Some(at);
+        }
+=>
+        if stream.id() == id && !stream.is_over() {
+            return Some(at);
+        }
+----
+        self.streams.push(Stream::new(id, streams, self.rule.is_long(rows)));
+=>
+        self.streams.push(Stream::new(id, streams, streams && self.rule.is_long(rows)));
+----
+        if stream.is_awaited() {
+            return true;
+        }
+=>
+        return stream.is_awaited();
+----
+        let mut streams = std::mem::replace(&mut self.streams, Vec::new());
+        for one in news {
+            if let Some(at) = place(streams.as_slice(), one.id) {
+                streams[at].add(one.tokens.as_slice(), one.over, now);
+            }
+        }
+        let waits = waits(&self.rule, streams.as_slice());
+=>
+        let waits = waits(&self.rule, self.streams.as_slice());
+        let mut streams = std::mem::replace(&mut self.streams, Vec::new());
+        for one in news {
+            if let Some(at) = place(streams.as_slice(), one.id) {
+                streams[at].add(one.tokens.as_slice(), one.over, now);
+            }
+        }
+----
+        if !stream.is_over() {
+            left.push(stream);
+        }
+=>
+        left.push(stream);
+----
+        Some(if slack < 60_000_000 { slack as u32 } else { 60_000_000 })
+=>
+        Some(if slack < 60_000_000 { slack as u32 } else { 90_000_000 })
+----
+        (a, None) => a,
+=>
+        (_, None) => None,
+----
+        (Some(a), Some(b)) => Some(if a < b { a } else { b }),
+=>
+        (Some(a), Some(b)) => Some(if b < a { a } else { b }),
+----
+        let slack = first.saturating_sub(now);
+=>
+        let slack = first;
+----
+        self.over = self.over || over;
+        if tokens.len() == 0 {
+            return;
+        }
+=>
+        if tokens.len() == 0 {
+            return;
+        }
+        self.over = self.over || over;
+----
+        self.long = false;
+=>
+        self.long = self.long && !self.streams;
+----
+        self.last_in = Some(now);
+=>
+        if self.last_in.is_none() {
+            self.last_in = Some(now);
+        }
+----
+        waits && self.streams && !self.over && self.held.len() <= MOST
+=>
+        waits && self.streams && self.held.len() <= MOST
+----
+            Some(last) => Some(last + rule.interval(self.held.len() as u64)),
+=>
+            Some(last) => Some(last + rule.interval(self.held.len() as u64 - 1)),
+----
+        if now < due {
+=>
+        if now <= due {
+----
+            rest = after;
+            if paced {
+=>
+            rest = after;
+            if paced && rest.len() > 1 {
+----
+                self.held.extend_from_copies(rest);
+=>
+                self.held.extend_from_copies(held.as_slice());
+----
+            return Some(last + HIDDEN);
+=>
+            return Some(last + rule.gap());
+----
+        Some(last + rule.covers(self.held.len() as u64) + rule.gap())
+=>
+        Some(last + rule.covers(self.held.len() as u64 + 1) + rule.gap())
+----
+        self.on && self.long <= rows
+=>
+        self.on && self.long < rows
+----
+        let longest = self.gap / 10 * 9;
+=>
+        let longest = self.gap;
+----
+        while count < held {
+            count += 1;
+            all += self.interval(count);
+        }
+=>
+        while count < held {
+            count += 1;
+            all += self.interval(held);
+        }
+----
+    code == b' ' || (9 <= code && code <= 13)
+=>
+    code == b' ' || (9 <= code && code < 13)
+----
+        b'A'..=b'F' => (code - b'A') as u64 + 10,
+=>
+        b'A'..=b'F' => (code - b'A') as u64 + 16,
+----
+        [b'0', b'X', rest @ ..] => (16, rest),
+=>
+
+----
+        if base <= digit {
+=>
+        if base < digit {
+----
+            size = MANY;
+=>
+            size = 0;
+----
+    if digits.len() == 0 {
+        return None;
+    }
+=>
+
+----
+    if number.is_some() {
+        return is_positive(&number);
+    }
+=>
+    if is_positive(&number) {
+        return true;
+    }
+----
+    if number.negative || number.size < low {
+=>
+    if number.size < low {
