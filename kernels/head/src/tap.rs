@@ -4,7 +4,7 @@ use cuda_device::atomic::{AtomicOrdering::Release, SystemAtomicU32};
 use cuda_device::{
     DisjointSlice, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, verify, warp,
 };
-use ds41_common::{inverse, put};
+use ds41_common::{Grid, inverse, put};
 
 /// The e4m3 code of a value, after its division by the scale.
 macro_rules! code {
@@ -84,7 +84,7 @@ pub mod taps {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         out.len() == slots.len() * width,
     ))]
-    pub fn gather_taps(taps: &[u128], slots: &[u32], mut out: DisjointSlice<u128>, width: u32) {
+    pub fn gather_taps(taps: &[u128], slots: &[u32], mut out: DisjointSlice<u128, Grid>, width: u32) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;
         let at = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;

@@ -6,9 +6,11 @@
 //!
 //! All ranks make the same calls in the same order. Unless something else is said, a call only starts work on a stream.
 
-use crate::device::Stream;
+use crate::check;
+use crate::device::{Device, Stream};
 use crate::error::{Error, Result};
-use crate::memory::{Read, Write};
+use crate::memory::{Open, Read, Shared, Write};
+use ds41_ring::state::{self, op};
 
 /// Work for the GPU while the bytes are on their way, launched after the own ones are sent. `set_next_ar_overlap_fn`.
 pub type Meanwhile<'a> = Option<&'a mut dyn FnMut(&Stream) -> Result<()>>;
@@ -46,6 +48,65 @@ pub enum Sent {
     TwoWaves,
 }
 
+impl Sent {
+    /// What `Ring::way` said to the kernel that has placed the rows.
+    pub fn placed(way: Way) -> Self {
+        Self::Placed { halves: way.op == op::SCATTER_THEN_GATHER }
+    }
+}
+
+/// What a kernel that puts rows into the ring's memory has to ask of the CPU: `op` and `flags` of the kernels in
+/// `kernels/ring`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Way {
+    pub op: u32,
+    pub flags: u32,
+}
+
+/// The ring's own memory, for kernels that send from it, or wait for what arrives in it.
+pub struct Memory {
+    slab: Open,
+    state: Open,
+    waves: Open,
+}
+
+impl Memory {
+    /// `slab` begins with the control block, and the buffers of the slots come after it. The CPU, the network card and
+    /// the GPU all use it. `state` is what only the GPU knows.
+    pub fn new(device: &Device, slab: Open, state: Open) -> Result<Self> {
+        check!(slab.bytes() >= size_of::<state::Control>(), "the ring's memory has no room for its control block");
+        check!(state.bytes() >= size_of::<state::State>(), "the ring's state has {} bytes", state.bytes());
+        let waves = device.zeros::<u32>("d_wormhole_wave_sync", 32)?;
+        device.settle()?;
+        Ok(Self { slab, state, waves: waves.open()? })
+    }
+
+    /// The control block, as `Control` of `kernels/ring` or of another crate that has it. `wormhole_ring_ctrl_dev` and
+    /// `direct_mr_ring_ctrl_dev`, which are the same.
+    pub fn control<T: Shared>(&self) -> Result<Read<'_, T>> {
+        const { assert!(size_of::<T>() == size_of::<state::Control>()) };
+        self.slab.part(..size_of::<T>())
+    }
+
+    /// The GPU's own state, as `State` of any crate. `wormhole_ring_dev_state`, `direct_mr_ring_dev_state` and
+    /// `w2_direct_mr_ring_ds`.
+    pub fn state<T: Shared>(&self) -> Result<Read<'_, T>> {
+        const { assert!(size_of::<T>() == size_of::<state::State>()) };
+        self.state.part(..size_of::<T>())
+    }
+
+    /// The control block and all buffers of the slots. The state has their addresses, and a kernel can only follow
+    /// these into a slice that it was given.
+    pub fn slab<T: Shared>(&self) -> Result<Read<'_, T>> {
+        self.slab.part(..)
+    }
+
+    /// Which of its waves a kernel has sent, counted by its blocks. `d_wormhole_wave_sync`.
+    pub fn waves<T: Shared>(&self) -> Result<Read<'_, T>> {
+        self.waves.part(..)
+    }
+}
+
 /// What the ring's kernel needs beside the sum to do `Rows::go_on` too, in the same names as `Rows`.
 pub struct Mixing<'a> {
     pub streams: Read<'a, u16>,
@@ -61,12 +122,50 @@ pub struct Mixing<'a> {
     pub scratch: Write<'a, u8>,
 }
 
+/// The same for the drafter. Its rows are the tokens that it guesses, `length` for each of its drafts.
+pub struct DraftMixing<'a> {
+    pub streams: Read<'a, u16>,
+    pub shares: Read<'a, f32>,
+    pub crossed: Read<'a, f32>,
+    pub weighed: Read<'a, f32>,
+    pub norm: Read<'a, u16>,
+    pub input: Write<'a, u16>,
+    pub then: Then<'a>,
+    pub drafts: usize,
+    pub length: usize,
+}
+
+/// What comes after half a layer of the drafter.
+pub enum Then<'a> {
+    /// The next half. If `once`, the streams and the numbers for them have only the first row of each draft, and after
+    /// these one row for all the others, which are alike before the first half.
+    Half { once: bool, next: Write<'a, u16>, scale: Write<'a, f32>, codes: Write<'a, u8>, scales: Write<'a, u8> },
+    /// The drafter's heads. One of them takes the rows as they are before the norm.
+    Heads { before: Write<'a, u16> },
+}
+
 fn missing<T>(what: &str) -> Result<T> {
     Err(Error::new(format!("the ring can't {what} yet")))
 }
 
 #[allow(unused_variables)]
 pub trait Ring {
+    /// Its memory, for kernels of others.
+    fn memory(&self) -> Result<&Memory> {
+        missing("lend its memory")
+    }
+
+    /// How a kernel that puts so many numbers into it goes on, if their sum only has to be as exact as bf16.
+    /// `direct_mr_select_op`.
+    fn way(&self, values: usize) -> Result<Way> {
+        missing("say how to send")
+    }
+
+    /// The flags alone, for a kernel that always sends in the same way. `direct_mr_ring_flags`.
+    fn flags(&self) -> Result<u32> {
+        missing("say how to send")
+    }
+
     // Sums, in which each rank ends up with the same.
 
     /// Adds up f32, and the sum is as exact as bf16. `allreduce_f32_bf16ag`.
@@ -104,6 +203,18 @@ pub trait Ring {
     /// `wormhole_2wave_finish_fused_mhc_epilogue`.
     fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>, meanwhile: Meanwhile<'_>) -> Result<()> {
         missing("add up and mix")
+    }
+
+    /// The first half of `sum_and_mix` for the drafter, whose kernel has placed its rows: waits until those of the other
+    /// ranks are there. Meanwhile another stream may find the mixes. `allreduce_f32_dspark_fused_mhc`, up to
+    /// `after_wait_cb`.
+    fn wait_for_draft(&self, on: &Stream, values: usize, way: Way) -> Result<()> {
+        missing("wait for the drafter's rows")
+    }
+
+    /// The second half: adds up, and mixes. The stream has to have waited for the mixes.
+    fn sum_and_mix_draft(&self, on: &Stream, way: Way, rows: DraftMixing<'_>) -> Result<()> {
+        missing("add up and mix the drafter's rows")
     }
 
     // Gathers. Each rank has a quarter, and ends up with all four, in the order of the ranks.
