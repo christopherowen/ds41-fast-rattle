@@ -483,5 +483,41 @@ test('search_4', cases=SEARCHES, flips=16)(search('search_4', 4, 41472, SEARCH_4
 test('search_8', cases=[dict(keys=(640, 600, 513, 577, 640, 512, 3, 576, 620)), SEARCHES[1], *(dict(it, four=True) for it in SEARCHES)], flips=16)(search('search_8', 8, 49664, 'lctx_csa2_indexer_prefill_mxf4_kernel<1,8>'))
 test('search_pairs', cases=SEARCHES, flips=16)(search('search_pairs', 8, 82944, 'lctx_csa2_indexer_prefill_mxf4_q8_512t_kernel', 512, False))
 
+# ---------------------------------------------------------------- bounded_keys.rs
+def clustered(rng, keys, ratio, pages, rows, whole=1 << 20):
+    """Rows of one slot in each block of `rows`. The keys of a page are near one another, and few pages are near a query, as in a text."""
+    m = len(keys); slots = np.repeat(rng.integers(0, 4, m), rows)[:m]; b = index(rng, keys, ratio, slots, pages); n = len(b['keys'])
+    codes = np.repeat(raw(rng, (n, 1, 64)), 64, 1); codes ^= np.where(rng.random(codes.shape) < 0.15, rng.choice([1, 16, 17], codes.shape), 0).astype(np.uint8); b['keys'][:, :4096] = codes.reshape(n, -1)
+    b['keys'][:, 4096:] = np.repeat(scales(rng, (n, 1, 4), 112, 116), 64, 1).reshape(n, -1); hot = rng.random(n) < 0.05; b['keys'][hot, 4096:] += 2; b['keys'][3, 4096 + 21] = 255; b['weights'] = np.abs(b['weights'])
+    return dict(b, tops=junk(rng, (m, 512), np.int32), n=junk(rng, m, np.int32)), slots
+
+
+def centers(rng, pages): n = (pages + 63) // 64; return dict(centers=junk(rng, (n, 4352), np.uint8), low=junk(rng, n * 64, np.float32), high=junk(rng, n * 64, np.float32))
+
+
+def bound(b, slot, pages, total, most, first=0):
+    grid = len(b['low']) - first; rest = [slot, 1, pages, total, most, first]
+    return Call('csa2_build_page_certs_kernel', grid, 128, ['pages', 'keys', 'centers', 'low', 'high', *rest]), Call('bound_pages', grid, 128, [Slice('pages'), Slice('keys', len(b['keys'])), Slice('centers', len(b['centers'])), Slice('low'), Slice('high'), *rest])
+
+
+@test('bound_pages', cases=[dict(most=48 * 64 - 7), dict(most=40 * 64, first=20), dict(most=48 * 64, bad=True)])
+def _(rng, most, first=0, bad=False, pages=48):
+    b, _ = clustered(rng, (most,), 1, pages, 1); b['pages'][2, 1, 5] = -1; b.update(centers(rng, pages))
+    if bad: b['keys'][b['pages'][2, 1, 1:4], 4096 + 9] = 255; b['keys'][b['pages'][2, 1, 9], 4096:] = 254; b['keys'][b['pages'][2, 1, 10], 4096:] = 0; b['keys'][b['pages'][2, 1, 11], :4096] = 0
+    return (b, *bound(b, 2, pages, (most + 63) // 64, most, first))
+
+
+def bounded(name, rows, room, more, cpp, threads):
+    def make(rng, keys, ratio=2, pages=48):
+        m = len(keys); b, slots = clustered(rng, keys, ratio, pages, m); b.update(centers(rng, pages)); most = max(keys); grid = (m + rows - 1) // rows; ours = [Slice('centers', len(b['centers'])), Slice('low'), Slice('high'), Slice('tops'), Slice('n')]
+        theirs = INDEX + ['centers', 'low', 'high', 'tops', 'n', *([None, None, m, 8] if rows == 4 else [m]), 1, ratio, pages, None]; first = bound(b, int(slots[0]), pages, (most + 63) // 64, most)
+        return b, [first[0], Call(cpp, grid, threads, theirs, shared=room)], [first[1], Call(name, grid, threads, [*index_slices(b), *ours, 1, ratio, pages], shared=more)]
+    return make
+
+
+BOUNDED = [dict(keys=(2816, 2300, 2751, 900, 1200, 513, 2100, 512, 0)), dict(keys=(512, 3, 500, 100, 7)), dict(keys=(9000, 8900, 8191, 8192, 4097), pages=144, ratio=1), dict(keys=(67000, 66000, 65537, 67001, 1000, 66999), pages=1088)]
+test('search_4_bounded', cases=BOUNDED, flips=12)(bounded('search_4_bounded', 4, 41472, 45264, 'csa2_prefill_indexer_mxf4_pruned_q4_256t_kernel', 256))
+test('search_pairs_bounded', cases=BOUNDED, flips=12)(bounded('search_pairs_bounded', 8, 89344, 95824, 'csa2_prefill_indexer_mxf4_pruned_q8_512t_kernel', 512))
+
 
 if __name__ == '__main__': main('attention')
