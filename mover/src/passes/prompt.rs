@@ -29,7 +29,10 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         ([part], [asked]) => Some((asked.prompt as usize).saturating_sub(part.from as usize + part.len())),
         _ => None,
     };
-    let halves = plan::plan(work.kind()?, rows, after)?;
+    let mut halves = plan::plan(work.kind()?, rows, after)?;
+    if all.pass.images().is_some() {
+        plan::in_one_batch(&mut halves);
+    }
     let Loaded { gpu, weights, slots, pass, layers, engram, .. } = &mut *all;
     let (on, rank) = (gpu.on(), weights.rank);
     let (from, to) = (work.from as usize, work.to as usize);
@@ -38,9 +41,6 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         engram.begin(on, take(&mut slots.fours), halves[0].form, first)?;
         super::embed(on, weights, pass, layers)?;
         pass.send_images(on.stream, work)?;
-    }
-    if from == 0 && halves[0].form == Form::Two {
-        check!(to >= TRIMS, "the first {to} layers of a long prompt, whose two batches go on together");
     }
     // If no layer from 20 on has anything to do, the entries for later rows are still made.
     if (from..to).contains(&TRIMS) && halves.len() == TRIMS {

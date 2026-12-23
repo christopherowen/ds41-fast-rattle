@@ -149,6 +149,7 @@ impl Obey for Mover {
             Order::Reset { slots } => return branches::reset(all, &slots),
             Order::Replay { slot, from, kept } => return branches::replay(all, slot, from, kept),
             Order::Sample { slots } => return passes::sample(all, &slots),
+            Order::Experts => return passes::experts(all),
             Order::Ahead { slot, from, tokens } => {
                 pause::check_whole(all, [slot])?;
                 return engram::ahead(all, slot, from, &tokens);

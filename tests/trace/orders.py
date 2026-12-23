@@ -11,6 +11,7 @@ from failures import calls_of, each_failure
 LOAD, MAP, UNMAP, WARM, RUN, DRAFT, CUT, BRANCH, JOIN = range(1, 10)
 KEEP, RESTORE, FORGET, RESET, REPLAY, SAMPLE, AHEAD, STOP = range(10, 18)
 DONE, FULL, TOKENS, DRAFTS, FAILED = range(1, 6)
+EXPERTS = 32
 
 out, pack, program = os.path.abspath(sys.argv[1]), sys.argv[2], sys.argv[3:]
 
@@ -84,6 +85,8 @@ for what, data, answers in [
         ('two times the first', load() * 2 + stop, 1),
         ('another rank', load(rank=1) + stop, 0),
         ('no pack', load(name='/nothing') + stop, 0),
+        ('the experts of no pass', load() + message(EXPERTS) + stop, 1),
+        ('the experts of a row', load() + message(EXPERTS, 0) + stop, 1),
         ('a slab that is there', load() + work[0] * 2 + stop, 2),
         ('a slab that is not there', load() + work[4] + stop, 1),
         ('no such checkpoint', load() + work[2] + stop, 1),

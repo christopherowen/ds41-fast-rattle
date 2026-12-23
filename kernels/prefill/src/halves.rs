@@ -170,7 +170,9 @@ fn normed(values: Quad, norm: Quad, by: f32) -> [u32; 4] {
 /// # Safety
 /// `rows` and `by` are in shared memory, with 512 and 2304 words. All lanes of the warp call it together.
 #[device]
-unsafe fn multiply(mut sums: [[f32; 4]; 3], rows: *const Quad, by: *const Quad, thread: usize) -> [[f32; 4]; 3] {
+unsafe fn multiply_streams(
+    mut sums: [[f32; 4]; 3], rows: *const Quad, by: *const Quad, thread: usize,
+) -> [[f32; 4]; 3] {
     let (eight, lane) = (thread / 32, thread % 32);
     #[unroll]
     for stream in 0..4usize {
@@ -389,7 +391,7 @@ macro_rules! mix_and_project {
             unsafe { cp_async_wait_group(0) };
             thread::sync_threads();
             if warp < 3 {
-                sums = unsafe { multiply(sums, to_rows, to_by, $thread) };
+                sums = unsafe { multiply_streams(sums, to_rows, to_by, $thread) };
                 if part % 2 == 1 {
                     tree = tree.and(part / 2, sums);
                     sums = [[0.0; 4]; 3];
