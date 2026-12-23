@@ -122,7 +122,7 @@ src/runtime/04_prefill_wire_philox.cuh rt_p15q_idx_ag_unperm_packed_topk_kernel 
 src/runtime/27b_prefill_slice.cuh rt_prefill_slice_page_sum_kernel ported state::sum_pages
 src/runtime/27b_prefill_slice.cuh rt_prefill_slice_sum_kernel ported state::sum_words
 include/ds41_ced_w2_slotbuf.cuh rt_ced_w2_dense_slot_p18b_kernel ported slots::many_rows_to_parts
-include/ds41_ced_w2_tiled.cuh rt_ced_w2_direct_mr_p24b_kernel todo 28 lines, 8 variants in the PTX
+include/ds41_ced_w2_tiled.cuh rt_ced_w2_direct_mr_p24b_kernel ported down_small::down_32
 include/ds41_ced_w2_slotbuf.cuh rt_ced_w2_sparse_slot_p18b_kernel ported slots::few_rows_to_parts
 include/ds41_prefill_opt.cuh rt_prefill_moe_w1w3_a4_opt_kernel ported copied::copied_128 <128>, copied::copied_64 <64>
 include/ds41_prefill_ldmatrix_moe.cuh rt_prefill_moe_w1w3_p15l_ldmat_kernel ported copied::copied_96 <96, 192, false> off DS41_PREFILL_W1W3_M96

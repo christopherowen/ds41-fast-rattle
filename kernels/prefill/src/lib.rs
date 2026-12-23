@@ -31,6 +31,7 @@ pub mod copied;
 pub mod cyclic;
 pub mod dense;
 pub mod down;
+pub mod down_small;
 pub mod encode;
 pub mod experts;
 pub mod halves;
@@ -77,6 +78,7 @@ ds41_common::programs! {
     down_64 = down::down_64,
     down_64_coded = down::down_64_coded,
     down_two = down::down_two,
+    down_32 = down_small::down_32,
     encode_rows = encode::rows,
     encode = encode::encode,
     split_weights = halves::split,

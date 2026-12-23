@@ -688,6 +688,29 @@ for tile, name in ((128, 'down'), (64, 'down_64')):
         down(f'{name}, {kernel[18:-6]} apart', name, older(kernel, *forced), [dict(how, ring=False, m=20, tiles=3, group=group), dict(how, ring=False, m=20, shared='band') | (dict(in_own=True) if forced else {})], tile=tile, flips=8 if 'p13e' in kernel else 2)
 
 
+# ---------------------------------------------------------------- down_small.rs
+for name, (drop, pair, fused), cases, flips in (
+        ('down_32', (True, True, True), [dict(m=75, tiles=1, most=NEVER, blocks=2), dict(m=70, tiles=2, split=34, ok=(1, 0, 1)), dict(m=30, tiles=3, turn=2, ring=False)], 12),
+        ('down_32, one slice', (True, False, True), [dict(m=40, tiles=2, turn=3)], 2), ('down_32, kept', (False, True, True), [dict(m=40, tiles=2)], 2), ('down_32, one slice, kept', (False, False, True), [dict(m=40, tiles=2)], 2),
+        ('down_32 without the shared expert', (True, True, False), [dict(m=45, tiles=16, n=6, shared='outside', blocks=3), dict(m=45, tiles=2, shared='band', most=NEVER)], 8),
+        ('down_32 without it, one slice', (True, False, False), [dict(m=40, tiles=2)], 2), ('down_32 without it, kept', (False, True, False), [dict(m=40, tiles=2)], 2), ('down_32 without it, one slice, kept', (False, False, False), [dict(m=40, tiles=2)], 2)):
+    @test(name, cases=cases, seeds=1, flips=flips, handover='a row has a counter for each tile of columns, which says whose turn it is to add')
+    def _(rng, m=30, n=7, first=1, tiles=2, blocks=3, shared='', ring=True, rank=2, which=4, split=0, turn=-1, ok=(1, 1, 1), most=0, width=1280, drop=drop, pair=pair, fused=fused):
+        most = most or (64 if pair else 32); it = Picks(rng, m, n, 0, None, min(most, 4096)); b, links = it.b, it.links; columns, stride = (first + tiles) * 64, tiles * 64; del b['ends']
+        it.table('w', [raw(rng, (columns, 288)) for _ in it.kinds], 16); it.scales('s', columns, 576); parts = [-(-split // 4), -(-(m - split) // 4)] if split else [-(-m // 4) + (turn > 0), 0]; q = sum(parts)
+        b |= dict(x=fp8(rng, (it.pairs, 576)), xs=scales(rng, (it.pairs, 18)), band=floats(rng, (m, stride)), own=junk(rng, (q, stride), np.float32), turns=np.zeros((m, tiles), np.uint32))
+        if shared == 'outside': b['outside'] = floats(rng, (m, width))
+        if fused: b |= dict(shx=fp8(rng, (m, 576)), shxs=scales(rng, (m, 18)), shw=fp8(rng, (columns, 576)), shws=scales(rng, (columns // 32, 18)))
+        if ring: b['slab'] = junk(rng, 3 * 3 * q * stride * 4 + 64, np.uint8); links['ring'] = {}; b['ring'] = ring_state(rank, [('slab', 16 * i + i * 3 * q * stride * 4) for i in range(3)], links['ring'], ok)
+        slice_or = lambda name, *size: Slice(name, *size) if name in b else NOTHING; name_or = lambda it: it if it in b else None
+        theirs = Struct('4QQ', *map(name_or, ('shx', 'shxs', 'shw', 'shws')), m if fused else 0)
+        return b, Call('rt_ced_w2_direct_mr_p24b_kernel' + said(576, 2, 2, drop, pair, fused), blocks, 128, ['x', 'xs', 'rows', 'slots', 'starts', 'active', 'tile_expert', 'tile_row', 'count', 'w_at', 'ss_at', 'so_at', name_or('outside'), 'band', 'turns', 'own', 'next',
+                width, first * 64, stride, shared == 'band', name_or('ring'), which, q, turn, most == NEVER, theirs, split, *(parts if split else (0, 0))]), \
+            Call('down_32', blocks, 128, flat([Slice('x', it.pairs * 36), Slice('xs', it.pairs * 9), Slice('rows'), Slice('slots'), Slice('starts'), Slice('active'), Slice('tile_expert'), Slice('tile_row'), Slice('count'), Slice('w_of', 384), Slice('ss_of', 384), Slice('so_of', 384),
+                slice_or('outside', m * width // 4), shared == 'band', Slice('band', m * stride // 4), Slice('turns', m * tiles), Slice('own', q * stride // 4), Slice('next', 1), width, first * 64, stride, u32s(q, split, *(parts if split else (0, 0)), turn & NEVER),
+                Slice('ring', 3, 256) if ring else NOTHING, which, slice_or('slab', b['slab'].size // 16 if ring else 0), most, drop, slice_or('shx', m * 36), slice_or('shxs', m * 9), slice_or('shw', columns * 36), slice_or('shws', columns // 32 * 9)])), (), links
+
+
 # ---------------------------------------------------------------- slots.rs
 def to_parts(rng, m, n, first, width, tile):
     """Picks of experts whose outputs from column `first` on go to a place for each pair."""
