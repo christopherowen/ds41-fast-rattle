@@ -10,3 +10,5 @@ ds41-common = { path = "../common" }
 cuda-core = { path = "../target/cuda-rust/cuda-core" }
 cuda-device = { path = "../target/cuda-rust/cuda-oxide/crates/cuda-device" }
 cuda-host = { path = "../target/cuda-rust/cuda-oxide/crates/cuda-host" }
+# Its `erff` stands for that of CUDA: cuda-oxide links `__nv_erff` in its place.
+libm = "=0.2.16"

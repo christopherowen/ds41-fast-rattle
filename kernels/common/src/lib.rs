@@ -32,3 +32,29 @@ macro_rules! put {
         unsafe { *$to.get_unchecked_mut(at) = $value }
     }};
 }
+
+/// Reads an element of a `DisjointSlice` that the kernel also writes, with the check that a slice has.
+#[macro_export]
+macro_rules! take {
+    ($from:ident, $at:expr) => {{
+        let at: usize = $at;
+        assert!(at < $from.len());
+        unsafe { *$from.get_unchecked_mut(at) }
+    }};
+}
+
+/// `a * b - c * d` as nvcc leaves it to ptxas: two products and a difference, none with a rounding mode, so that ptxas
+/// fuses the same two in both kernels. LLVM would fuse the first product with the difference itself.
+#[macro_export]
+macro_rules! difference {
+    ($a:expr, $b:expr, $c:expr, $d:expr) => {{
+        let it: f32;
+        unsafe {
+            cuda_device::ptx_asm!(
+                "{ .reg .f32 one, two; mul.f32 one, %1, %2; mul.f32 two, %3, %4; sub.f32 %0, one, two; }",
+                out("=f") it, in("f") $a, in("f") $b, in("f") $c, in("f") $d, options(register_only),
+            )
+        };
+        it
+    }};
+}
