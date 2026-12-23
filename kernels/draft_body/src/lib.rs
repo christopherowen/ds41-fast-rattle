@@ -37,9 +37,9 @@ pub mod three;
 
 ds41_common::programs! {
     adapter = adapter::kernels,
-    attend_1 = attention::attend_1,
-    attend_2 = attention::attend_2,
-    attend_4 = attention::attend_4,
+    attend_draft_1 = attention::attend_draft_1,
+    attend_draft_2 = attention::attend_draft_2,
+    attend_draft_4 = attention::attend_draft_4,
     attention = attention::kernels,
     choice = choice::kernels,
     shrink_1 = eagle::shrink_1,
@@ -104,8 +104,8 @@ ds41_common::programs! {
     start_streams = streams::start,
     project_streams_wide = streams::project_streams_wide,
     project_streams_narrow = streams::project_streams_narrow,
-    balance_mixes = streams::balance,
-    update_streams = streams::update_streams,
+    balance_draft_mixes = streams::balance,
+    update_draft_streams = streams::update_draft_streams,
     update_streams_from_sums = streams::update_streams_from_sums,
     update_streams_from_quarters = streams::update_streams_from_quarters,
     taps = taps::kernels,

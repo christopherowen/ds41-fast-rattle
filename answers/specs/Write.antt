@@ -1,0 +1,118 @@
+-- How JSON is written, in bytes, and how a text in it is read.
+
+from Prim.Native.Char use char
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+from Prim.Native.String use String
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Text.Utf8 use encode
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ## Writing
+
+-- The bytes of a text in ASCII.
+abbrev pub ascii : String → List ℕ
+ascii Prim.Native.String.[] = []
+ascii (Prim.Native.String.◌∷◌ (char code _) rest) = code ∷ ascii rest
+
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit value = cond (ltb value 10) (48 + value) (87 + value)
+
+-- A byte of a text.
+abbrev pub escape : ℕ → List ℕ
+escape c =
+    cond (eqb c b'"') [ b'\\', b'"' ] (cond (eqb c b'\\') [ b'\\', b'\\' ] (cond (ltb c 32)
+      (cond (eqb c 8) [ b'\\', b'b' ] (cond (eqb c 12) [ b'\\', b'f' ] (cond (eqb c 10) [ b'\\', b'n' ]
+        (cond (eqb c 13) [ b'\\', b'r' ] (cond (eqb c 9) [ b'\\', b't' ]
+          [ b'\\', b'u', b'0', b'0', hex_digit (c / 16), hex_digit (c % 16) ])))))
+      [ c ]))
+
+abbrev pub escapes : List ℕ → List ℕ
+escapes [] = []
+escapes (c ∷ rest) = escape c ++ escapes rest
+
+abbrev pub quoted : (text : List ℕ) → List ℕ
+quoted text = b'"' ∷ (escapes text ++ [ b'"' ])
+
+-- Some values, each with a comma before it.
+abbrev pub laters : List (List ℕ) → List ℕ
+laters [] = []
+laters (one ∷ rest) = b',' ∷ (one ++ laters rest)
+
+-- Some values, with commas between them.
+abbrev pub listed : List (List ℕ) → List ℕ
+listed [] = []
+listed (one ∷ rest) = one ++ laters rest
+
+abbrev pub array : (items : List (List ℕ)) → List ℕ
+array items = b'[' ∷ (listed items ++ [ b']' ])
+
+abbrev pub object : (fields : List (List ℕ)) → List ℕ
+object fields = b'{' ∷ (listed fields ++ [ b'}' ])
+
+abbrev pub field : (name : String) (value : List ℕ) → List ℕ
+field name value = quoted (ascii name) ++ b':' ∷ value
+
+abbrev pub word : String → List ℕ
+word text = quoted (ascii text)
+
+-- ## Reading a text
+
+pub data Where : Type 0 where
+  Plain : Where
+  AfterSlash : Where
+  -- This many digits are left, and those before them have this value.
+  InHex : (left value : ℕ) → Where
+
+abbrev pub before : List ℕ → Option (List ℕ × List ℕ) → Option (List ℕ × List ℕ)
+before _ None = None
+before start (Some (text, rest)) = Some (start ++ text, rest)
+
+abbrev pub hex_value : ℕ → Option ℕ
+hex_value c =
+    cond (ltb c 48) None (cond (ltb c 58) (Some (c - 48)) (cond (ltb c 65) None (cond (ltb c 71) (Some (c - 55))
+      (cond (ltb c 97) None (cond (ltb c 103) (Some (c - 87)) None)))))
+
+-- What a letter after a backslash stands for.
+abbrev pub meaning : ℕ → Option ℕ
+meaning c =
+    cond (eqb c b'"') (Some b'"') (cond (eqb c b'\\') (Some b'\\') (cond (eqb c b'/') (Some b'/')
+      (cond (eqb c b'b') (Some 8) (cond (eqb c b'f') (Some 12) (cond (eqb c b'n') (Some 10)
+        (cond (eqb c b'r') (Some 13) (cond (eqb c b't') (Some 9) None)))))))
+
+abbrev pub is_pair_half : ℕ → Bool
+is_pair_half value = cond (ltb value 0xd800) false (ltb value 0xe000)
+
+abbrev pub after_slash : Option ℕ → (later : Option (List ℕ × List ℕ)) → Option (List ℕ × List ℕ)
+after_slash None _ = None
+after_slash (Some is) later = before [ is ] later
+
+abbrev pub in_hex : (left value : ℕ) → Option ℕ → (later : Where → Option (List ℕ × List ℕ)) → Option (List ℕ × List ℕ)
+in_hex _ _ None _ = None
+in_hex (suc left) value (Some digit) later = later (InHex left (value * 16 + digit))
+in_hex zero value (Some digit) later =
+    cond (is_pair_half (value * 16 + digit)) None (before (encode (value * 16 + digit)) (later Plain))
+
+-- Reads a text up to its quote, as RFC 8259 says, and gives the text and what comes after the quote. The one thing it
+-- leaves out is a character in two halves, `\ud83d\ude00`. Nothing here writes that.
+abbrev pub read_from : Where → List ℕ → Option (List ℕ × List ℕ)
+read_from _ [] = None
+read_from Plain (c ∷ rest) =
+    cond (eqb c b'"') (Some ([], rest)) (cond (eqb c b'\\') (read_from AfterSlash rest)
+      (cond (ltb c 32) None (before [ c ] (read_from Plain rest))))
+read_from AfterSlash (c ∷ rest) =
+    cond (eqb c b'u') (read_from (InHex 3 0) rest) (after_slash (meaning c) (read_from Plain rest))
+read_from (InHex left value) (c ∷ rest) = in_hex left value (hex_value c) (λ next. read_from next rest)
+
+abbrev pub read_text : List ℕ → Option (List ℕ × List ℕ)
+read_text = read_from Plain
+
+-- ## HTTP
+
+abbrev pub http : (body : List ℕ) → List ℕ
+http body =
+    ascii "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " ++ of_natural (length body)
+    ++ ascii "\r\nConnection: close\r\n\r\n" ++ body

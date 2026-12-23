@@ -1,0 +1,286 @@
+//! What rank 0 knows of the records on the disk, to choose one without reading it.
+
+ghost { from Rattle.recall.specs.Hashes use chain_of };
+ghost {
+    from Rattle.recall.specs.Index use
+        Best, Fewest, FewestOf, Kept, any_covers, checkpoint_counts, covers, is_among, is_better, is_covered,
+        is_covered_by, is_in_line, kept, line, offered, replaced, stored_len, without
+};
+ghost { from Rattle.recall.types use index-Entry as Entry };
+ghost { from native.List use length };
+
+use crate::hashes::{common, hash_of_first};
+use resume::checkpoint::go_on;
+use resume::{plan, Case, Engine};
+use std::mem;
+use std::vec::Vec;
+
+/// What is known of one record.
+#[derive(Drop)]
+pub struct Entry {
+    pub uid: u64,
+    /// `namespace_id`: records of another one don't count.
+    pub space: u64,
+    /// How many tokens it has.
+    pub len: u32,
+    /// Where its checkpoint is, or 0.
+    pub checkpoint: u32,
+    /// The hash of the tokens before the checkpoint.
+    pub start: u64,
+    /// `Provenance`: its entries before this one come from chunks that ran a full chunk's kernels.
+    pub same_class: u32,
+    pub chain: Vec<u64>,
+}
+
+/// What a prompt may take from a record, or from a parked slot.
+#[derive(Clone, Copy)]
+pub struct Offer {
+    /// How many of the prompt's tokens it has, from the first on.
+    pub shared: u32,
+    /// How many tokens it has in all.
+    pub held: u32,
+    /// Its checkpoint, if the prompt has the same tokens before it.
+    pub checkpoint: Option<u32>,
+    pub same_class: u32,
+}
+
+/// The record that saves the most.
+#[derive(Clone, Copy)]
+pub struct Best {
+    pub uid: u64,
+    /// The rows that the prompt still has to compute then.
+    pub rows: u32,
+    pub len: u32,
+}
+
+/// `stored_len`: no prompt ever goes on from a later place in the slot, so the rest of it isn't stored.
+#[total]
+pub fn stored_len(same_class: u32, checkpoint: u32, slot: u32) -> u32
+    ensures { result ≡ stored_len same_class checkpoint slot }
+{
+    let most = if same_class < checkpoint { checkpoint } else { same_class };
+    if slot < most { slot } else { most }
+}
+
+/// How many rows are left after the checkpoint, or all of the prompt's if it can't go on from there.
+#[total]
+fn after_checkpoint(engine: &Engine, prompt: u32, offer: &Offer) -> u32
+    requires fits { (engine.now.chunk < 2 ^ 31) × (prompt < 2 ^ 31) }
+    ensures { FewestOf prompt (Kept engine.now prompt offer.now) result }
+{
+    let Some(at) = offer.checkpoint else { return prompt };
+    if at == 0 || at > prompt || engine.chunk <= 1024 {
+        return prompt;
+    }
+    if at == prompt {
+        return 0;
+    }
+    if go_on(engine, prompt, at, offer.same_class).is_some() { prompt - at } else { prompt }
+}
+
+/// `rows_left`: how many rows of the prompt are left to compute with this offer.
+#[total]
+pub fn rows_left(engine: &Engine, prompt: u32, offer: &Offer) -> u32
+    requires fits { (engine.now.chunk < 2 ^ 31) × (prompt < 2 ^ 31) }
+    ensures { Fewest engine.now prompt offer.now result }
+{
+    let mut rows = after_checkpoint(engine, prompt, offer);
+    let shared = if offer.shared < offer.held { offer.shared } else { offer.held };
+    let case = Case { prompt, shared, held: offer.held, same_class: offer.same_class };
+    if let Some(plan) = plan(engine, &case) && prompt - plan.start < rows {
+        rows = prompt - plan.start;
+    }
+    rows
+}
+
+/// What a record offers a prompt. `chain` is the prompt's.
+#[total]
+pub fn offered(entry: &Entry, prompt: &[u32], chain: &[u64], space: u64) -> Option<Offer>
+    requires { chain.now ≡ chain_of prompt.now }
+    requires fits { length prompt.now < 2 ^ 31 }
+    ensures { result ≡ offered prompt.now space entry.now }
+{
+    if entry.space != space {
+        return None;
+    }
+    let steps = common(&entry.chain, chain);
+    if steps == 0 {
+        return None;
+    }
+    let at = entry.checkpoint;
+    let counts = 0 < at
+        && (at as usize) <= prompt.len()
+        && at as usize / 128 <= steps
+        && hash_of_first(chain, prompt, at as usize) == entry.start;
+    Some(Offer {
+        shared: 128 * steps as u32,
+        held: entry.len,
+        checkpoint: if counts { Some(at) } else { None },
+        same_class: entry.same_class,
+    })
+}
+
+#[derive(Drop)]
+pub struct Index {
+    pub entries: Vec<Entry>,
+}
+
+impl Index {
+    #[total]
+    pub fn new() -> Index
+        ensures { result.entries ≡ [] }
+    {
+        Index { entries: Vec::new() }
+    }
+
+    /// A record is on the disk now.
+    #[total]
+    pub fn put(&mut self, entry: Entry)
+        ensures { self.new.entries ≡ replaced entry self.old.entries }
+    {
+        self.erase(entry.uid);
+        self.entries.push(entry);
+    }
+
+    #[total]
+    pub fn erase(&mut self, uid: u64)
+        ensures { self.new.entries ≡ without uid self.old.entries }
+    {
+        let mut left = Vec::new();
+        for entry in mem::replace(&mut self.entries, Vec::new()) {
+            if entry.uid != uid {
+                left.push(entry);
+            }
+        }
+        self.entries = left;
+    }
+
+    /// Only these are still there.
+    #[total]
+    pub fn retain(&mut self, uids: &[u64])
+        ensures { self.new.entries ≡ kept uids.now self.old.entries }
+    {
+        let mut left = Vec::new();
+        for entry in mem::replace(&mut self.entries, Vec::new()) {
+            if is_among(entry.uid, uids) {
+                left.push(entry);
+            }
+        }
+        self.entries = left;
+    }
+
+    /// The record that leaves the fewest rows. If there are more of these, it is the shortest, and of those the first.
+    #[total]
+    pub fn best(&self, engine: &Engine, prompt: &[u32], chain: &[u64], space: u64) -> Option<Best>
+        requires { chain.now ≡ chain_of prompt.now }
+        requires fits { (engine.now.chunk < 2 ^ 31) × (length prompt.now < 2 ^ 31) }
+        ensures { Best engine.now prompt.now space self.now.entries result }
+    {
+        let count = prompt.len() as u32;
+        let mut best: Option<Best> = None;
+        for entry in &self.entries {
+            if let Some(offer) = offered(entry, prompt, chain, space) {
+                let rows = rows_left(engine, count, &offer);
+                if is_better(rows, entry.len, count, best) {
+                    best = Some(Best { uid: entry.uid, rows, len: entry.len });
+                }
+            }
+        }
+        best
+    }
+
+    /// The records of the same conversation, which a use of these tokens keeps alive too. One of the two is a start of
+    /// the other.
+    #[total]
+    pub fn same_line(&self, chain: &[u64], len: u32, space: u64) -> Vec<u64>
+        ensures { result ≡ line chain.now len space self.now.entries }
+    {
+        let mut uids = Vec::new();
+        for entry in &self.entries {
+            if is_in_line(entry, chain, len, space) {
+                uids.push(entry.uid);
+            }
+        }
+        uids
+    }
+
+    /// Whether a record already offers all that this slot does.
+    #[total]
+    pub fn covers(&self, slot: &Entry) -> bool
+        ensures { result ≡ any_covers slot.now self.now.entries }
+    {
+        for entry in &self.entries {
+            if covers(entry, slot) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The records that this slot makes superfluous, but at most `most`.
+    #[total]
+    pub fn covered_by(&self, slot: &Entry, most: usize) -> Vec<u64>
+        ensures { result ≡ is_covered_by slot.now most self.now.entries }
+    {
+        let mut uids = Vec::new();
+        let mut left = most;
+        for entry in &self.entries {
+            if 0 < left && is_covered(entry, slot) {
+                uids.push(entry.uid);
+                left -= 1;
+            }
+        }
+        uids
+    }
+}
+
+#[total]
+fn is_better(rows: u32, len: u32, prompt: u32, best: Option<Best>) -> bool
+    ensures { result ≡ is_better rows len prompt best }
+{
+    match best {
+        None => rows < prompt,
+        Some(best) => rows < best.rows || (rows == best.rows && len < best.len),
+    }
+}
+
+#[total]
+fn is_among(uid: u64, uids: &[u64]) -> bool
+    ensures { result ≡ is_among uid uids.now }
+{
+    for &one in uids {
+        if one == uid {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn is_in_line(entry: &Entry, chain: &[u64], len: u32, space: u64) -> bool
+    ensures { result ≡ is_in_line chain.now len space entry.now }
+{
+    let least = if entry.len < len { entry.len } else { len };
+    entry.space == space && least as usize / 128 <= common(&entry.chain, chain)
+}
+
+#[total]
+fn covers(entry: &Entry, slot: &Entry) -> bool
+    ensures { result ≡ covers slot.now entry.now }
+{
+    entry.space == slot.space
+        && slot.len <= entry.len
+        && slot.same_class <= entry.same_class
+        && (slot.len < entry.len || slot.checkpoint <= entry.checkpoint)
+        && slot.len as usize / 128 <= common(&entry.chain, &slot.chain)
+}
+
+#[total]
+fn is_covered(entry: &Entry, slot: &Entry) -> bool
+    ensures { result ≡ is_covered slot.now entry.now }
+{
+    entry.space == slot.space
+        && entry.len <= slot.len
+        && entry.same_class <= slot.same_class
+        && entry.len as usize / 128 <= common(&entry.chain, &slot.chain)
+}

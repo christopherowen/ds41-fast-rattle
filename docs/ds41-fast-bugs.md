@@ -1,7 +1,7 @@
 # Bugs found in ds41-fast
 
 What the port found in the original's C++, at `6ada186` (v0.15.0), and one that it missed. A place in the code is a file
-and a line of that commit. Up to `d29e908`, upstream has fixed 13 and none of the others. Add an entry when you find
+and a line of that commit, or from 15 on, of `d29e908`. Up to `d29e908`, upstream has fixed 13 and none of the others. Add an entry when you find
 something, and say how you know. When upstream fixes one, name the commit here and keep the entry.
 Kernels that nothing launches have [a list of their own](#kernels-that-nothing-launches).
 
@@ -26,6 +26,11 @@ Kernels that nothing launches have [a list of their own](#kernels-that-nothing-l
 | 12 | [A long prompt stops later than it could](#12-a-long-prompt-stops-later-than-it-could) | The next tokens of the other requests are late, never wrong | Confirmed | Yes, when another long prompt waits, or if a chunk runs more than one layer at a time |
 | 13 | [A long command doesn't fit in sparknet's ring](#13-a-long-command-doesnt-fit-in-sparknets-ring) | The engine stops until it is restarted | Reported by a user, and fixed upstream | Yes, with sparknet, when a command has 113 to 9,101 rows |
 | 14 | [Two kernels overwrite a sum that others may still read](#14-two-kernels-overwrite-a-sum-that-others-may-still-read) | None | Confirmed: the race detector reports it | Yes, while the INT8 head is built |
+| 15 | [A dropped conversation is erased while it still counts](#15-a-dropped-conversation-is-erased-while-it-still-counts) | After a crash the file offers a conversation whose data is zeros | Confirmed, with the original's own crash hook | Yes, with `DS41_NVME_KV` |
+| 16 | [An entry that can't be read counts as free](#16-an-entry-that-cant-be-read-counts-as-free) | Later it may point to the data of another conversation | Confirmed | Yes, with `DS41_NVME_KV`, after a read error |
+| 17 | [A failed sync forgets which entries to clear](#17-a-failed-sync-forgets-which-entries-to-clear) | As in 15 | Confirmed | Yes, with `DS41_NVME_KV`, after a failed sync |
+| 18 | [A failed wipe leaves data that nothing erases](#18-a-failed-wipe-leaves-data-that-nothing-erases) | Conversations stay on the disk | Confirmed | Yes, with `DS41_NVME_KV`, if the wipe can't read or write the file |
+| 19 | [The search on the disk ignores short continuations](#19-the-search-on-the-disk-ignores-short-continuations) | Slower, never wrong | Confirmed | Yes, with `DS41_NVME_KV` |
 
 ## 1. Some long continuations are refused
 
@@ -160,6 +165,52 @@ the first sum for `w_norm`, and later lane 0 writes a new sum to the same place,
 lane can read the new one. Only lane 0 uses `w_norm`, and it reads before it writes, so no result can change.
 
 A fix: only lane 0 reads the sum.
+
+## 15. A dropped conversation is erased while it still counts
+
+`include/ds41_nvme_kv_tier.hpp:516`, `sweep`. It first clears the entries of dropped conversations, and then erases their
+blocks, 64 at a time, until none is left. A conversation that is dropped in the meantime joins the blocks to erase, but
+its entry is cleared only by the next sweep. If the node crashes in between, the file has a valid entry whose blocks are
+zeros. Expiry, a failed restore and an eviction can each drop one at that moment. `halt_sweep` would stop the sweep, but
+only a wipe and the shutdown call it.
+
+A restore notices, because the checksums are wrong. So the cost is a restore that fails.
+
+Found by the crash test of `shelf`, and shown with the original's `CrashHook`: one conversation in the file, 3 of 3 blocks zeros.
+A fix: clear the entries again before each 64 blocks.
+
+## 16. An entry that can't be read counts as free
+
+`include/ds41_nvme_kv_store.hpp:761`, `load`. When a sector of the directory can't be read, it goes on with the next one.
+The place then counts as empty, and so do the blocks of its conversation, which others may take. If the sector can be read at a
+later start, its entry is valid and names blocks with another conversation's data. The checksums notice that at a restore.
+
+A fix: write zeros there before the place or its blocks are used again. `shelf` does that.
+
+## 17. A failed sync forgets which entries to clear
+
+`include/ds41_nvme_kv_store.hpp:470`, `flush_clears`. It empties `clear_pending_`, and writes zeros over the entries. The caller
+syncs after that (`include/ds41_nvme_kv_tier.hpp:435` and `:524`). If the sync fails, the zeros may never have reached the disk, but
+nothing remembers that, and the blocks are erased or used again later. A crash then gives what 15 or 16 describes.
+
+A fix: forget them only after the sync.
+
+## 18. A failed wipe leaves data that nothing erases
+
+`include/ds41_nvme_kv_store.hpp:580`, `wipe`. It first clears what it knows of the file in memory, also which blocks have data.
+Then it reads the superblock and formats the file. If either fails, the blocks still have their data, and nothing knows of it
+until another wipe works.
+
+A fix: clear the memory at the end, and leave all blocks marked until then.
+
+## 19. The search on the disk ignores short continuations
+
+`include/ds41_nvme_kv_tier.hpp:127`, `rows_left`. It asks `checkpoint_gate` without the last argument, which is false by default.
+The admission passes `prefix_micro_cont_enabled` there (`src/engine/14_c_api.cuh:2033`), which is on by default. So a stored
+conversation with at most 1024 rows after its checkpoint seems not to help, and a worse one or none is restored. The same
+function rates the parked slots, so a restore may also happen that wasn't needed.
+
+Found by the comparison of `recall`. A fix: pass the setting on.
 
 ## Kernels that nothing launches
 

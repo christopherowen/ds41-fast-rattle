@@ -1,0 +1,165 @@
+-- The answers of `/v1/responses`: the object and the errors. `specs/ResponseStream.antt` has the items and their
+-- events.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+from Prim.Native.String use String
+from Rattle.answers.specs.Frames use one_line
+from Rattle.answers.specs.Usage use reused
+from Rattle.answers.specs.Write use array, ascii, field, object, quoted, word
+from Rattle.answers.types use
+    responses-Chosen as Chosen, responses-Envelope as Envelope, responses-Status as Status, usage-Counts as Counts
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub quoted_or_null : Option (List ℕ) → List ℕ
+quoted_or_null None = ascii "null"
+quoted_or_null (Some text) = quoted text
+
+abbrev pub yes_no : Bool → List ℕ
+yes_no is = cond is (ascii "true") (ascii "false")
+
+-- ## Numbers of tokens
+
+abbrev pub or_zero : Option ℕ → ℕ
+or_zero None = 0
+or_zero (Some n) = n
+
+unfoldable pub response_usage : Counts → List ℕ
+response_usage counts = object [
+  field "input_tokens" (of_natural counts.prompt),
+  field "input_tokens_details" (object [
+    field "cached_tokens" (of_natural (reused counts)),
+    field "cache_write_tokens" (of_natural 0)
+  ]),
+  field "output_tokens" (of_natural counts.written),
+  field "output_tokens_details" (object [ field "reasoning_tokens" (of_natural (or_zero counts.thought)) ]),
+  field "total_tokens" (of_natural (counts.prompt + counts.written))
+]
+
+abbrev pub usage_or_null : Option Counts → List ℕ
+usage_or_null None = ascii "null"
+usage_or_null (Some counts) = response_usage counts
+
+-- The sum of the tokens has to be a number of 64 bits.
+abbrev pub Fits : Option Counts → Type 0
+Fits None = Unit {0}
+Fits (Some counts) = counts.prompt + counts.written < 2 ^ 64
+
+-- ## The object
+
+unfoldable pub status_name : Status → String
+status_name Status.InProgress = "in_progress"
+status_name Status.Completed = "completed"
+status_name Status.Incomplete = "incomplete"
+status_name (Status.Failed _ _) = "failed"
+
+abbrev pub is_completed : Status → Bool
+is_completed Status.Completed = true
+is_completed _ = false
+
+abbrev pub error_member : Status → List ℕ
+error_member (Status.Failed code message) = object [ field "code" (quoted code), field "message" (quoted message) ]
+error_member _ = ascii "null"
+
+abbrev pub incomplete_member : Status → List ℕ
+incomplete_member Status.Incomplete = object [ field "reason" (word "max_output_tokens") ]
+incomplete_member _ = ascii "null"
+
+abbrev pub all_quoted : List (List ℕ) → List (List ℕ)
+all_quoted [] = []
+all_quoted (one ∷ rest) = quoted one ∷ all_quoted rest
+
+-- What the request chose. These values are JSON already.
+unfoldable pub chosen_members : Chosen → List (List ℕ)
+chosen_members chosen = [
+  field "background" (ascii "false"),
+  field "instructions" chosen.instructions,
+  field "max_output_tokens" (of_natural chosen.max_tokens),
+  field "max_tool_calls" (ascii "null"),
+  field "metadata" chosen.metadata,
+  field "model" (word "deepseek-v4.1-flash-1214"),
+  field "parallel_tool_calls" (yes_no chosen.parallel),
+  field "previous_response_id" chosen.previous,
+  field "reasoning" (object [ field "effort" chosen.effort, field "summary" (ascii "null") ]),
+  field "service_tier" (word "default"),
+  field "temperature" chosen.temperature,
+  field "text" (object [ field "format" chosen.text_format ]),
+  field "tool_choice" chosen.tool_choice,
+  field "tools" chosen.tools,
+  field "top_logprobs" (of_natural 0),
+  field "top_p" chosen.top_p,
+  field "truncation" (word "disabled"),
+  field "user" (ascii "null")
+]
+
+-- The members before those that the request chose, and the ones after them.
+unfoldable pub first_members : Envelope → Status → (now : ℕ) → List (List ℕ)
+first_members envelope status now = [
+  field "id" (quoted (ascii "resp_" ++ envelope.id)),
+  field "object" (word "response"),
+  field "created_at" (of_natural envelope.created),
+  field "completed_at" (cond (is_completed status) (of_natural now) (ascii "null")),
+  field "status" (word (status_name status)),
+  field "error" (error_member status),
+  field "incomplete_details" (incomplete_member status)
+]
+
+unfoldable pub last_members : Envelope → (items : List (List ℕ)) → Option Counts → List (List ℕ)
+last_members envelope items counts = [
+  field "store" (yes_no envelope.store),
+  field "output" (array items),
+  field "usage" (usage_or_null counts),
+  field "ds41" (object [
+    field "reasoning_effort" (of_natural envelope.effort),
+    field "ignored_parameters" (array (all_quoted envelope.ignored)),
+    field "advisory_parameters" (array (all_quoted envelope.advisory))
+  ])
+]
+
+-- `now` is when the answer was completed.
+unfoldable pub response : Envelope → Status → (now : ℕ) → (items : List (List ℕ)) → Option Counts → List ℕ
+response envelope status now items counts =
+    object (first_members envelope status now ++ (chosen_members envelope.chosen ++ last_members envelope items counts))
+
+-- ## Why an answer is over
+
+-- `stopped`: the one call that the request allows is whole. `done`: the engine is done, and says why. `broken`: a call
+-- isn't whole. The first of these that holds is told.
+unfoldable pub status_after : (stopped : Bool) → (done : Option ℕ) → (broken : Bool) → Option Status
+status_after true _ _ = Some Status.Completed
+status_after false None false = None
+status_after false None true =
+    Some (Status.Failed (ascii "server_error") (ascii "The model produced a malformed tool call"))
+status_after false (Some code) broken =
+    cond (eqb code 1)
+      (cond broken (Some (Status.Failed (ascii "server_error") (ascii "The model produced a malformed tool call")))
+        (Some Status.Completed))
+      (Some Status.Incomplete)
+
+-- ## Errors
+
+unfoldable pub response_error : (kind : List ℕ) (param code : Option (List ℕ)) (message : List ℕ) → List ℕ
+response_error kind param code message = object [ field "error" (object [
+  field "message" (quoted message),
+  field "type" (quoted kind),
+  field "param" (quoted_or_null param),
+  field "code" (quoted_or_null code)
+]) ]
+
+-- ## One line
+
+-- The values that the request chose have no line ends, as all JSON that this server writes.
+abbrev pub Clean : Envelope → Type 0
+Clean envelope =
+    let chosen = envelope.chosen in
+    (one_line chosen.instructions ≡ true) × (one_line chosen.metadata ≡ true) × (one_line chosen.previous ≡ true)
+    × (one_line chosen.effort ≡ true) × (one_line chosen.temperature ≡ true) × (one_line chosen.text_format ≡ true)
+    × (one_line chosen.tool_choice ≡ true) × (one_line chosen.tools ≡ true) × (one_line chosen.top_p ≡ true)
+
+abbrev pub all_one_line : List (List ℕ) → Bool
+all_one_line [] = true
+all_one_line (one ∷ rest) = one_line one && all_one_line rest

@@ -1,0 +1,264 @@
+-- The search for the best record.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Bests ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Lists use at_pushed
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front
+from Rattle.recall.specs.Index use
+    Best, Fewest, FewestOf, FromCheckpoint, FromPlan, IsBest, Kept, Leaves, Sooner, Way, case_of, is_better, offered
+from Rattle.recall.types use index-Best as Found, index-Entry as Entry, index-Offer as Offer
+from Rattle.resume.specs use Near, Best as BestPlan
+from Rattle.resume.specs.Checkpoint use Goes
+from Rattle.resume.types use Engine, Plan, checkpoint-Continuation as Continuation
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, length-append
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The rows of one offer
+
+-- The checkpoint is before the prompt's end. A slot goes on from there, or not.
+pub on-checkpoint : {engine : Engine} {prompt : ℕ} {offer : Offer} {at value : ℕ} (found : Option Continuation)
+    → offer.checkpoint ≡ some at → (0 < at) × (at < prompt)
+    → ((it : Continuation) → found ≡ some it → Goes engine prompt at offer.same_class it)
+    → (found ≡ none → (it : Continuation) → Goes engine prompt at offer.same_class it → ⊥)
+    → (found ≡ none → value ≡ prompt) → ((it : Continuation) → found ≡ some it → value ≡ prompt - at)
+    → FewestOf prompt (Kept engine prompt offer) value
+on-checkpoint {engine} {prompt} {offer} {at} {value} none is inside _ never all _ = record {
+  is_one = inl (all refl);
+  least = other-way;
+  within = omega only (all refl);
+}
+  where
+    other-way : (other : ℕ) → Kept engine prompt offer other → value ≤ other
+    other-way other (inl (ends, _, _, _)) =
+        let same : at ≡ prompt = grind only (is, ends) in absurd (omega only (same, inside))
+    other-way other (inr from) =
+        let same : from.place ≡ at = grind only (is, from.is) in
+        absurd (never refl from.it (subst (λ n. Goes engine prompt n offer.same_class from.it) same from.goes))
+on-checkpoint {engine} {prompt} {offer} {at} {value} (some it) is inside goes _ _ less = record {
+  is_one = inr (inr (record {
+    place = at; it = it; is = is; inside = inside; goes = goes it refl; rows_are = less it refl;
+  }));
+  least = other-way;
+  within = omega only (less it refl);
+}
+  where
+    other-way : (other : ℕ) → Kept engine prompt offer other → value ≤ other
+    other-way other (inl (ends, _, _, _)) =
+        let same : at ≡ prompt = grind only (is, ends) in absurd (omega only (same, inside))
+    other-way other (inr from) =
+        let same : from.place ≡ at = grind only (is, from.is) in omega only (same, from.rows_are, less it refl)
+
+-- What the checkpoint leaves, or what the best plan leaves, if that is less.
+pub with-plan : {engine : Engine} {prompt : ℕ} {offer : Offer} {rows value : ℕ} (found : Option Plan)
+    → FewestOf prompt (Kept engine prompt offer) rows → BestPlan (Near engine (case_of prompt offer)) found
+    → (found ≡ none → value ≡ rows)
+    → ((plan : Plan) → found ≡ some plan → (value ≤ rows) × (value ≤ prompt - plan.start)
+      × ((value ≡ rows) ⊎ (value ≡ prompt - plan.start)))
+    → Fewest engine prompt offer value
+with-plan {engine} {prompt} {offer} {rows} {value} none kept never same _ = record {
+  is_one = one kept.is_one;
+  least = other-way;
+  within = omega only (same refl, kept.within);
+}
+  where
+    one : (rows ≡ prompt) ⊎ Kept engine prompt offer rows → (value ≡ prompt) ⊎ Way engine prompt offer value
+    one (inl all) = inl (same refl ∙ all)
+    one (inr way) = inr (inl (subst (Kept engine prompt offer) (sym (same refl)) way))
+    other-way : (other : ℕ) → Way engine prompt offer other → value ≤ other
+    other-way other (inl way) = let most = kept.least other way in omega only (most, same refl)
+    other-way other (inr from) = absurd (never from.plan from.near)
+with-plan {engine} {prompt} {offer} {rows} {value} (some best) kept (near, most) _ facts = record {
+  is_one = one kept.is_one (facts best refl).2;
+  least = other-way;
+  within = omega only ((facts best refl).0, kept.within);
+}
+  where
+    one : (rows ≡ prompt) ⊎ Kept engine prompt offer rows → (value ≡ rows) ⊎ (value ≡ prompt - best.start)
+        → (value ≡ prompt) ⊎ Way engine prompt offer value
+    one (inl all) (inl same) = inl (same ∙ all)
+    one (inr way) (inl same) = inr (inl (subst (Kept engine prompt offer) (sym same) way))
+    one _ (inr same) = inr (inr (record { plan = best; near = near; rows_are = same; }))
+    other-way : (other : ℕ) → Way engine prompt offer other → value ≤ other
+    other-way other (inl way) = let least = kept.least other way in omega only (least, (facts best refl).0)
+    other-way other (inr from) =
+        let later = most from.plan from.near in omega only (later, from.rows_are, (facts best refl).1)
+
+-- There is only one fewest.
+at-most : {engine : Engine} {prompt : ℕ} {offer : Offer} {one other : ℕ} → Fewest engine prompt offer one
+    → Fewest engine prompt offer other → one ≤ other
+at-most {engine} {prompt} {offer} {one} {other} this that = on that.is_one
+  where
+    on : (other ≡ prompt) ⊎ Way engine prompt offer other → one ≤ other
+    on (inl all) = omega only (this.within, all)
+    on (inr way) = this.least other way
+
+pub one-fewest : {engine : Engine} {prompt : ℕ} {offer : Offer} {one other : ℕ} → Fewest engine prompt offer one
+    → Fewest engine prompt offer other → one ≡ other
+one-fewest this that = omega only (at-most this that, at-most that this)
+
+one-leaves : {engine : Engine} {prompt : List ℕ} {space : ℕ} {entry : Entry} {one other : ℕ}
+    → Leaves engine prompt space entry one → Leaves engine prompt space entry other → one ≡ other
+one-leaves {engine} {prompt} {space} {entry} {one} {other} this that =
+    let same : this.offer ≡ that.offer = grind only (this.is, that.is) in
+    one-fewest (subst (λ offer. Fewest engine (length prompt) offer one) same this.fewest) that.fewest
+
+-- An element of a longer list is one from before, or the new one.
+pub one-more : {A : Type 0} (done : List A) (new : A) (at : ℕ) {one : A} → get_elem? (done ++ [ new ]) at ≡ some one
+    → ((at < length done) × (get_elem? done at ≡ some one)) ⊎ ((at ≡ length done) × (one ≡ new))
+one-more [] new zero is = inr (refl, grind only is)
+one-more [] new (suc at) is = absurd (grind only is)
+one-more (first ∷ done) new zero is = inl (omega, is)
+one-more {A} (first ∷ done) new (suc at) {one} is = on (one-more done new at is)
+  where
+    on : ((at < length done) × (get_elem? done at ≡ some one)) ⊎ ((at ≡ length done) × (one ≡ new))
+        → ((suc at < suc (length done)) × (get_elem? done at ≡ some one)) ⊎ ((suc at ≡ suc (length done)) × (one ≡ new))
+    on (inl (less, there)) = inl (omega only less, there)
+    on (inr (last, same)) = inr (omega only last, same)
+
+abbrev pub BestOf : (engine : Engine) (prompt : List ℕ) (space : ℕ) (entries rest : List Entry) (best : Option Found)
+    → Type 0
+BestOf engine prompt space entries rest best = (done : List Entry) × (entries ≡ done ++ rest)
+    × Best engine prompt space done best
+
+pub at-first : (engine : Engine) (prompt : List ℕ) (space : ℕ) (entries : List Entry)
+    → BestOf engine prompt space entries entries none
+at-first engine prompt space entries = ([], refl, λ place entry rows is _. absurd (grind only is))
+
+pub at-last : {engine : Engine} {prompt : List ℕ} {space : ℕ} {entries : List Entry} {best : Option Found}
+    → BestOf engine prompt space entries [] best → Best engine prompt space entries best
+at-last {engine} {prompt} {space} {best = best} (done, is, right) =
+    subst (λ l. Best engine prompt space l best) (sym (append-nil done) ∙ sym is) right
+
+-- The next record doesn't change the choice.
+abbrev Worse : (engine : Engine) (prompt : List ℕ) (space : ℕ) (entry : Entry) (best : Option Found) → Type 0
+Worse engine prompt space entry best = (rows : ℕ) → Leaves engine prompt space entry rows
+    → is_better rows entry.len (length prompt) best ≡ false
+
+stays : (engine : Engine) (prompt : List ℕ) (space : ℕ) (done : List Entry) (entry : Entry) (best : Option Found)
+    → Best engine prompt space done best → Worse engine prompt space entry best → Best engine prompt space
+        (done ++ [ entry ]) best
+stays engine prompt space done entry none right worse = λ place one rows is leaves. on place one rows leaves
+    (one-more done entry place is)
+  where
+    on : (place : ℕ) (one : Entry) (rows : ℕ) → Leaves engine prompt space one rows
+        → ((place < length done) × (get_elem? done place ≡ some one)) ⊎ ((place ≡ length done) × (one ≡ entry))
+            → length prompt ≤ rows
+    on place one rows leaves (inl (_, there)) = right place one rows there leaves
+    on place one rows leaves (inr (_, same)) =
+        grind only (worse rows (subst (λ e. Leaves engine prompt space e rows) same leaves))
+stays engine prompt space done entry (some best) right worse = record {
+  place = right.place;
+  entry = right.entry;
+  is = at_front done [ entry ] right.place inside ∙ right.is;
+  named = right.named;
+  leaves = right.leaves;
+  saves = right.saves;
+  first = λ other one rows is leaves less. right.first other one rows
+      (sym (at_front done [ entry ] other (omega only (less, inside))) ∙ is) leaves less;
+  later = λ other one rows is leaves sooner. on other one rows leaves sooner (one-more done entry other is);
+}
+  where
+    inside : right.place < length done
+    inside = at_bound done right.place right.is
+    on : (other : ℕ) (one : Entry) (rows : ℕ) → Leaves engine prompt space one rows
+        → Sooner rows one.len best.rows best.len
+        → ((other < length done) × (get_elem? done other ≡ some one)) ⊎ ((other ≡ length done) × (one ≡ entry)) → ⊥
+    on other one rows leaves sooner (inl (_, there)) = right.later other one rows there leaves sooner
+    on other one rows leaves sooner (inr (_, same)) =
+        grind only (worse rows (subst (λ e. Leaves engine prompt space e rows) same leaves), same, sooner)
+
+changes : (engine : Engine) (prompt : List ℕ) (space : ℕ) (done : List Entry) (entry : Entry) (best : Option Found)
+    (rows : ℕ)
+    → Best engine prompt space done best → Leaves engine prompt space entry rows → is_better rows entry.len
+        (length prompt) best ≡ true
+    → (new : Found) → new ≡ record { uid = entry.uid; rows = rows; len = entry.len; }
+    → Best engine prompt space (done ++ [ entry ]) (some new)
+changes engine prompt space done entry best rows right leaves better new is =
+    subst (λ found. IsBest engine prompt space (done ++ [ entry ]) found) (sym is) (record {
+      place = length done;
+      entry = entry;
+      is = at_pushed done entry (length done) refl;
+      named = (refl, refl);
+      leaves = leaves;
+      saves = saves best right better;
+      first = λ other one rows' is leaves' less. first best right better other one rows' leaves' less
+          (one-more done entry other is);
+      later = λ other one rows' is leaves' sooner. later best right better other one rows' leaves' sooner
+          (one-more done entry other is);
+    })
+  where
+    saves : (best : Option Found) → Best engine prompt space done best → is_better rows entry.len (length prompt) best
+        ≡ true
+        → rows < length prompt
+    saves none _ better = grind only better
+    saves (some best) right better = let less = right.saves in grind only (better, less)
+    before : (best : Option Found) → Best engine prompt space done best → is_better rows entry.len
+        (length prompt) best ≡ true
+        → (other : ℕ) (one : Entry) (rows' : ℕ) → get_elem? done other ≡ some one → Leaves engine prompt space one rows'
+        → Sooner rows entry.len rows' one.len
+    before none right better other one rows' there leaves' =
+        let much = right other one rows' there leaves' in
+        inl (omega only (much, saves none right better))
+    before (some best) right better other one rows' there leaves' =
+        let not = right.later other one rows' there leaves' in
+        by-order best.rows best.len rows' one.len (grind only better) not
+      where
+        by-order : (r l r' l' : ℕ) → Sooner rows entry.len r l → (Sooner r' l' r l → ⊥) → Sooner rows entry.len r' l'
+        by-order r l r' l' sooner not = grind only (sooner, not)
+    first : (best : Option Found) → Best engine prompt space done best → is_better rows entry.len (length prompt) best
+        ≡ true
+        → (other : ℕ) (one : Entry) (rows' : ℕ) → Leaves engine prompt space one rows' → other < length done
+        → ((other < length done) × (get_elem? done other ≡ some one)) ⊎ ((other ≡ length done) × (one ≡ entry))
+        → Sooner rows entry.len rows' one.len
+    first best right better other one rows' leaves' _ (inl (_, there)) =
+        before best right better other one rows' there leaves'
+    first _ _ _ other _ _ _ less (inr (last, _)) = absurd (omega only (less, last))
+    later : (best : Option Found) → Best engine prompt space done best → is_better rows entry.len (length prompt) best
+        ≡ true
+        → (other : ℕ) (one : Entry) (rows' : ℕ) → Leaves engine prompt space one rows'
+            → Sooner rows' one.len rows entry.len
+        → ((other < length done) × (get_elem? done other ≡ some one)) ⊎ ((other ≡ length done) × (one ≡ entry))
+        → ⊥
+    later best right better other one rows' leaves' sooner (inl (_, there)) =
+        grind only (sooner, before best right better other one rows' there leaves')
+    later _ _ _ other one rows' leaves' sooner (inr (_, same)) =
+        let equal : rows' ≡ rows = one-leaves (subst (λ e. Leaves engine prompt space e rows') same leaves') leaves in
+        grind only (sooner, equal, same)
+
+pub next-none : (engine : Engine) (prompt : List ℕ) (space : ℕ) (entries : List Entry) (entry : Entry)
+    (rest : List Entry)
+    (best : Option Found) → BestOf engine prompt space entries (entry ∷ rest) best → offered prompt space entry ≡ none
+    → BestOf engine prompt space entries rest best
+next-none engine prompt space entries entry rest best (done, is, right) nothing =
+    (done ++ [ entry ], is ∙ sym (append_assoc done [ entry ] rest),
+      stays engine prompt space done entry best right (λ rows leaves. absurd (grind only (nothing, leaves.is))))
+
+pub next-worse : (engine : Engine) (prompt : List ℕ) (space : ℕ) (entries : List Entry) (entry : Entry)
+    (rest : List Entry)
+    (best : Option Found) (offer : Offer) (rows : ℕ) → BestOf engine prompt space entries (entry ∷ rest) best
+    → offered prompt space entry ≡ some offer → Fewest engine (length prompt) offer rows
+    → is_better rows entry.len (length prompt) best ≡ false → BestOf engine prompt space entries rest best
+next-worse engine prompt space entries entry rest best offer rows (done, is, right) offers fewest not =
+    (done ++ [ entry ], is ∙ sym (append_assoc done [ entry ] rest),
+      stays engine prompt space done entry best right (λ rows' leaves.
+        subst (λ n. is_better n entry.len (length prompt) best ≡ false)
+          (one-leaves (record { offer = offer; is = offers; fewest = fewest; }) leaves) not))
+
+pub next-better : (engine : Engine) (prompt : List ℕ) (space : ℕ) (entries : List Entry) (entry : Entry)
+    (rest : List Entry)
+    (best : Option Found) (offer : Offer) (rows : ℕ) (new : Found) → BestOf engine prompt space entries
+        (entry ∷ rest) best
+    → offered prompt space entry ≡ some offer → Fewest engine (length prompt) offer rows
+    → is_better rows entry.len (length prompt) best ≡ true
+        → new ≡ record { uid = entry.uid; rows = rows; len = entry.len; }
+    → BestOf engine prompt space entries rest (some new)
+next-better engine prompt space entries entry rest best offer rows new (done, is, right) offers fewest better made =
+    (done ++ [ entry ], is ∙ sym (append_assoc done [ entry ] rest),
+      changes engine prompt space done entry best rows right
+          (record { offer = offer; is = offers; fewest = fewest; }) better new made)

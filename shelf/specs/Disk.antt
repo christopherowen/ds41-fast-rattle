@@ -1,0 +1,82 @@
+-- What the disk may hold after a crash. Start at `Left`.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.shelf.types use Record, Sum
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use Bool, false, true
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- What a block holds: zeros, one block of a record's data, or anything else. `seq` is the number of the record, and
+-- `sum`
+-- is of the block's bytes.
+pub data Content : Type 0 where
+  Zeros : Content
+  Of : (seq index : ℕ) → Sum → Content
+  Junk : Content
+
+-- A part of the disk that a crash treats as one, as all that was done to it. The latest is outermost.
+pub data Cell (V : Type 0) : Type 0 where
+  -- It was read when the engine started.
+  Was : V → Cell V
+  -- This was written, and the disk said so.
+  Wrote : V → Cell V → Cell V
+  -- This is being written, or that failed.
+  Tried : V → Cell V → Cell V
+  Synced : Cell V → Cell V
+  -- A sync failed. A later one that works says nothing of what was written before.
+  Unsure : Cell V → Cell V
+
+abbrev mutual
+  -- What a sync that works leaves.
+  pub Last : {V : Type 0} → Cell V → V → Type 0
+  Last (Was v) x = x ≡ v
+  Last (Wrote v _) x = x ≡ v
+  Last (Tried v cell) x = (x ≡ v) ⊎ Last cell x
+  Last (Synced cell) x = Last cell x
+  Last (Unsure cell) x = Last cell x ⊎ Older cell x
+
+  -- What may be there instead if there is no sync.
+  pub Older : {V : Type 0} → Cell V → V → Type 0
+  Older (Was _) _ = ⊥
+  Older (Wrote _ cell) x = Last cell x ⊎ Older cell x
+  Older (Tried _ cell) x = Older cell x
+  Older (Synced _) _ = ⊥
+  Older (Unsure _) _ = ⊥
+
+-- What a crash may leave.
+abbrev pub May : {V : Type 0} → Cell V → V → Type 0
+May cell x = Last cell x ⊎ Older cell x
+
+pub record Disk : Type 0 where
+  -- An entry that isn't valid is none. One that is torn isn't, if SHA-256 is good.
+  pub entries : ℕ → Cell (Option Record)
+  pub blocks : ℕ → Cell Content
+  pub bits : ℕ → Cell Bool
+
+-- What is read after a crash.
+pub record Image : Type 0 where
+  pub entries : ℕ → Option Record
+  pub blocks : ℕ → Content
+  pub bits : ℕ → Bool
+
+-- This may be left if there is a crash now.
+pub record Left (disk : Disk) (image : Image) : Type 0 where
+  pub entries : (entry : ℕ) → May (disk.entries entry) (image.entries entry)
+  pub blocks : (block : ℕ) → May (disk.blocks block) (image.blocks block)
+  pub bits : (block : ℕ) → May (disk.bits block) (image.bits block)
+
+-- What is on the disk when the engine starts.
+abbrev pub start : Image → Disk
+start image = record {
+  entries = λ entry. Was (image.entries entry);
+  blocks = λ block. Was (image.blocks block);
+  bits = λ block. Was (image.bits block);
+}
+
+-- One cell changes.
+abbrev pub at : {V : Type 0} → (place : ℕ) → (Cell V → Cell V) → (ℕ → Cell V) → ℕ → Cell V
+at place change cells other = cond (eqb other place) (change (cells other)) (cells other)

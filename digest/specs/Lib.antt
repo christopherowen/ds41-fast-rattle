@@ -1,0 +1,160 @@
+-- SHA-256, as FIPS 180-4 defines it. Bytes and words are numbers here, and data is a list of bytes.
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.digest.types use Sha256, State
+from native.List use drop, get_or, length, replicate, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ## The functions on words, §4.1.2
+
+abbrev pub mod32 : ℕ → ℕ
+mod32 n = n % 4294967296
+
+abbrev pub rotr : (places x : ℕ) → ℕ
+rotr places x = (x / 2 ^ places + x * 2 ^ (32 - places)) % 4294967296
+
+abbrev pub shr : (places x : ℕ) → ℕ
+shr places x = x / 2 ^ places
+
+abbrev pub choose : (x y z : ℕ) → ℕ
+choose x y z = bit_xor (bit_and x y) (bit_and (4294967295 - x) z)
+
+abbrev pub majority : (x y z : ℕ) → ℕ
+majority x y z = bit_xor (bit_xor (bit_and x y) (bit_and x z)) (bit_and y z)
+
+-- Σ₀, Σ₁, σ₀ and σ₁.
+abbrev pub big0 : ℕ → ℕ
+big0 x = bit_xor (bit_xor (rotr 2 x) (rotr 13 x)) (rotr 22 x)
+
+abbrev pub big1 : ℕ → ℕ
+big1 x = bit_xor (bit_xor (rotr 6 x) (rotr 11 x)) (rotr 25 x)
+
+abbrev pub small0 : ℕ → ℕ
+small0 x = bit_xor (bit_xor (rotr 7 x) (rotr 18 x)) (shr 3 x)
+
+abbrev pub small1 : ℕ → ℕ
+small1 x = bit_xor (bit_xor (rotr 17 x) (rotr 19 x)) (shr 10 x)
+
+-- ## The constants, §4.2.2 and §5.3.3
+
+abbrev pub keys : List ℕ
+keys = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+]
+
+abbrev pub start : State
+start = record {
+  a = 0x6a09e667;
+  b = 0xbb67ae85;
+  c = 0x3c6ef372;
+  d = 0xa54ff53a;
+  e = 0x510e527f;
+  f = 0x9b05688c;
+  g = 0x1f83d9ab;
+  h = 0x5be0cd19;
+}
+
+-- ## A block, §6.2.2
+
+-- The data in words of four bytes, the highest first.
+abbrev pub words : List ℕ → List ℕ
+words (a ∷ b ∷ c ∷ d ∷ rest) = (a * 16777216 + b * 65536 + c * 256 + d) ∷ words rest
+words _ = []
+
+-- The word after these, which are at least 16.
+abbrev pub next_word : List ℕ → ℕ
+next_word before =
+    let t = length before in
+    mod32 (small1 (get_or before (t - 2) 0) + get_or before (t - 7) 0
+      + small0 (get_or before (t - 15) 0) + get_or before (t - 16) 0)
+
+unfoldable pub with_more : (count : ℕ) → List ℕ → List ℕ
+with_more zero before = before
+with_more (suc count) before = with_more count (before ++ [ next_word before ])
+
+-- The message schedule: the 16 words of the block, and 48 more.
+abbrev pub schedule : (block : List ℕ) → List ℕ
+schedule block = with_more 48 (words block)
+
+abbrev pub turn : (key word : ℕ) → State → State
+turn key word now =
+    let one = now.h + big1 now.e + choose now.e now.f now.g + key + word in
+    let two = big0 now.a + majority now.a now.b now.c in
+    record {
+      a = mod32 (one + two);
+      b = now.a;
+      c = now.b;
+      d = now.c;
+      e = mod32 (now.d + one);
+      f = now.e;
+      g = now.f;
+      h = now.g;
+    }
+
+unfoldable pub turns : (keys words : List ℕ) → State → State
+turns (key ∷ keys) (word ∷ words) now = turns keys words (turn key word now)
+turns _ _ now = now
+
+abbrev pub compress : State → (block : List ℕ) → State
+compress before block =
+    let now = turns keys (schedule block) before in
+    record {
+      a = mod32 (before.a + now.a);
+      b = mod32 (before.b + now.b);
+      c = mod32 (before.c + now.c);
+      d = mod32 (before.d + now.d);
+      e = mod32 (before.e + now.e);
+      f = mod32 (before.f + now.f);
+      g = mod32 (before.g + now.g);
+      h = mod32 (before.h + now.h);
+    }
+
+-- ## All of the data
+
+unfoldable pub blocks : (count : ℕ) → State → List ℕ → State
+blocks zero now _ = now
+blocks (suc count) now data' = blocks count (compress now (take 64 data')) (drop 64 data')
+
+-- The state after all whole blocks.
+abbrev pub hash : State → List ℕ → State
+hash before bytes = blocks (length bytes / 64) before bytes
+
+-- What is left after the last whole block.
+abbrev pub rest_of : List ℕ → List ℕ
+rest_of bytes = drop (length bytes / 64 * 64) bytes
+
+-- The number in eight bytes, the highest first.
+abbrev pub eight_bytes : ℕ → List ℕ
+eight_bytes n = [
+  n / 2 ^ 56 % 256, n / 2 ^ 48 % 256, n / 2 ^ 40 % 256, n / 2 ^ 32 % 256,
+  n / 2 ^ 24 % 256, n / 2 ^ 16 % 256, n / 2 ^ 8 % 256, n % 256
+]
+
+-- §5.1.1: a bit that is 1, then as few zeros as fill the last block up, and then the count of bits.
+abbrev pub padding : (count : ℕ) → List ℕ
+padding count = 128 ∷ (replicate ((119 - count % 64) % 64) 0 ++ eight_bytes (8 * count))
+
+abbrev pub four_bytes : ℕ → List ℕ
+four_bytes n = [ n / 2 ^ 24 % 256, n / 2 ^ 16 % 256, n / 2 ^ 8 % 256, n % 256 ]
+
+abbrev pub bytes_of : State → List ℕ
+bytes_of now = four_bytes now.a ++ (four_bytes now.b ++ (four_bytes now.c ++ (four_bytes now.d
+  ++ (four_bytes now.e ++ (four_bytes now.f ++ (four_bytes now.g ++ four_bytes now.h))))))
+
+abbrev pub sha256 : List ℕ → List ℕ
+sha256 bytes = bytes_of (hash start (bytes ++ padding (length bytes)))
+
+-- ## Data in parts
+
+-- The hasher has had these bytes, and no others.
+abbrev pub Holds : Sha256 → List ℕ → Type 0
+Holds now bytes =
+    (now.state ≡ hash start bytes) × (now.rest ≡ rest_of bytes) × (now.count ≡ length bytes % 18446744073709551616)

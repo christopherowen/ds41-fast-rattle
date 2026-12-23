@@ -44,10 +44,10 @@ class Rules:
             return function
         return keep
 
-    def only(self, side, pattern, reason):
+    def only(self, side, pattern, reason, phases='.*'):
         """Lines that only `cpp` or only `rust` has."""
         assert side in ('cpp', 'rust') and reason
-        self.lines.append((side, re.compile(pattern), reason))
+        self.lines.append((side, re.compile(pattern), reason, re.compile(phases)))
 
     def host(self, pattern, reason):
         """Pinned memory here, where ds41-fast copies from memory that isn't pinned."""
@@ -66,9 +66,9 @@ class Rules:
         `until` ends this one at the first line that matches."""
         self.covered.append((re.compile(phases), re.compile(lines), until and re.compile(until)))
 
-    def anywhere(self, pattern, reason):
+    def anywhere(self, pattern, reason, phases='.*'):
         """Lines that may come at another place of the same phase."""
-        self.moved.append((re.compile(pattern), reason))
+        self.moved.append((re.compile(pattern), reason, re.compile(phases)))
 
     def name(self, cpp, rust, offset=0):
         """A buffer, stream or event that has another name here, or is a part of another one from `offset` on."""
@@ -134,9 +134,9 @@ def main():
 
     used, loose, unnamed, back = collections.Counter(), collections.Counter(), {}, {}
 
-    def keep(side, line):
-        for which, pattern, reason in rules.lines:
-            if which == side and pattern.search(line): used[side, reason] += 1; return False
+    def keep(side, line, phase):
+        for which, pattern, reason, phases in rules.lines:
+            if which == side and pattern.search(line) and phases.fullmatch(phase): used[side, reason] += 1; return False
         return True
 
     def name(line):
@@ -171,7 +171,8 @@ def main():
 
     def move(lines, others):
         """Takes out of both what may come anywhere and is in both."""
-        for pattern, reason in rules.moved:
+        for pattern, reason, phases in rules.moved:
+            if not phases.fullmatch(phase): continue
             left = collections.Counter(line for line in lines if pattern.search(line))
             left &= collections.Counter(line for line, _ in others if pattern.search(line))
             used['both', reason] += sum(left.values())
@@ -230,8 +231,8 @@ def main():
     show = int(options['--show'])
     for phase, lines in rust.items():
         if phase not in cpp or options['--phase'] and not re.fullmatch(options['--phase'], phase): continue
-        theirs = [renamed(line) for line in ported_lines(phase, cpp[phase]) if keep('cpp', line)]
-        lines = [hosted(line) for line in lines if keep('rust', line)]
+        theirs = [renamed(line) for line in ported_lines(phase, cpp[phase]) if keep('cpp', line, phase)]
+        lines = [hosted(line) for line in lines if keep('rust', line, phase)]
         theirs = [here(line) for line in theirs]
         if phase in rules.mixed:
             there = {name(line) for line in lines if re.match('allocate|make', line)}

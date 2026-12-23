@@ -1,0 +1,290 @@
+-- What is written and then read is the same again.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.orders.specs use
+    AreBytes, Sized, answer_fits, answer_kind, answer_message, answer_words, asked_words, body, branch_words, cut_words,
+    drafting_words, each_fits, each_rest, each_words, is_letter, is_number, is_token, kind, list_rest, list_words,
+    message_fits, message_words, order_fits, packed, path_fits, read_answer, read_asked, read_branch, read_cut,
+    read_drafting, read_each, read_list, read_order, read_sample, read_sampling, read_text, sample_words,
+    sampling_words, text_words, token_fits, tokens_fit
+from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, Order, Sample, Sampling
+from Rattle.wire.specs use AreWords, bytes, number, options_words, read_options, starts_with, word
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Lists
+
+pub front_of : (first second : List ℕ) → take (length first) (first ++ second) ≡ first
+front_of [] _ = refl
+front_of (one ∷ first) second = ap (one ∷◌) (front_of first second)
+
+pub back_of : (first second : List ℕ) → drop (length first) (first ++ second) ≡ second
+back_of [] _ = refl
+back_of (_ ∷ first) second = back_of first second
+
+pub length_append : (first second : List ℕ) → length (first ++ second) ≡ length first + length second
+length_append [] second = omega
+length_append (_ ∷ first) second = omega only (length_append first second)
+
+pub all_of : (list : List ℕ) → take (length list) list ≡ list
+all_of [] = refl
+all_of (one ∷ list) = ap (one ∷◌) (all_of list)
+
+pub begins : (start : List ℕ) → starts_with start start ≡ true
+begins [] = refl
+begins (first ∷ start) = grind (begins start)
+
+-- A list that starts with another one of its length is that one.
+pub whole : (words start : List ℕ) → length start ≡ length words → starts_with words start ≡ true → words ≡ start
+whole [] [] _ _ = refl
+whole (_ ∷ _) [] long _ = absurd (omega only long)
+whole [] (_ ∷ _) long _ = absurd (omega only long)
+whole (word ∷ words) (first ∷ start) long same = grind (whole words start)
+
+pub list_again : (list rest : List ℕ)
+    → (read_list (list_words list ++ rest) ≡ list) × (list_rest (list_words list ++ rest) ≡ rest)
+list_again list rest = (front_of list rest, back_of list rest)
+
+-- ## Things of several words
+
+-- What one thing's words have to do for a list of them to come back.
+abbrev pub ComesBack : {A : Type 0} → (words : A → List ℕ) → (read : List ℕ → A) → (size : ℕ) → A → Type 0
+ComesBack words read size one =
+    ((first : ℕ) × (others : List ℕ) × (words one ≡ first ∷ others))
+      × ((rest : List ℕ) → (read (words one ++ rest) ≡ one) × (drop size (words one ++ rest) ≡ rest))
+
+pub each_again : {A : Type 0} (words : A → List ℕ) (read : List ℕ → A) (size : ℕ)
+    → ((one : A) → ComesBack words read size one)
+    → (all : List A) (rest : List ℕ)
+    → (read_each read size (length all) (each_words words all ++ rest) ≡ all)
+      × (each_rest size (length all) (each_words words all ++ rest) ≡ rest)
+each_again words read size back [] rest = (refl, refl)
+each_again words read size back (one ∷ all) rest =
+    let later = each_words words all ++ rest in
+    let ((first, others, opens), again) = back one in
+    let (is_one, leaves) = again later in
+    let (are_all, ends) = each_again words read size back all rest in
+    let moved : (words one ++ each_words words all) ++ rest ≡ first ∷ (others ++ later) =
+      append_assoc (words one) (each_words words all) rest ∙ ap (◌++ later) opens in
+    let whole : words one ++ later ≡ first ∷ (others ++ later) = ap (◌++ later) opens in
+    let one_is : read (first ∷ (others ++ later)) ≡ one = ap read (sym whole) ∙ is_one in
+    let left : drop size (first ∷ (others ++ later)) ≡ later = ap (drop size) (sym whole) ∙ leaves in
+    (ap (read_each read size (suc (length all))) moved
+        ∙ ap (◌∷ read_each read size (length all) (drop size (first ∷ (others ++ later)))) one_is
+        ∙ ap (λ those. one ∷ read_each read size (length all) those) left
+        ∙ ap (one ∷◌) are_all,
+      ap (each_rest size (suc (length all))) moved ∙ ap (each_rest size (length all)) left ∙ ends)
+
+seed : (n : ℕ) → n % 4294967296 + 4294967296 * (n / 4294967296) ≡ n
+seed n = omega
+
+pub sample_again : (sample : Sample) (rest : List ℕ) → read_sample (sample_words sample ++ rest) ≡ sample
+sample_again sample rest = grind (seed sample.seed)
+
+asked_back : (one : Asked) → ComesBack asked_words read_asked 6 one
+asked_back one = ((_, _, refl), λ rest. (ap (λ sample. record { prompt = one.prompt; sample = sample; }) (sample_again one.sample rest), refl))
+
+drafting_back : (one : Drafting) → ComesBack drafting_words read_drafting 9 one
+drafting_back one =
+    ((_, _, refl), λ rest.
+      (ap (λ sample. record { slot = one.slot; token = one.token; position = one.position; depth = one.depth; sample = sample; })
+        (sample_again one.sample rest), refl))
+
+cut_back : (one : Cut) → ComesBack cut_words read_cut 3 one
+cut_back one = ((_, _, refl), λ rest. (refl, refl))
+
+branch_back : (one : Branch) → ComesBack branch_words read_branch 3 one
+branch_back one = ((_, _, refl), λ rest. (refl, refl))
+
+sampling_back : (one : Sampling) → ComesBack sampling_words read_sampling 7 one
+sampling_back one =
+    ((_, _, refl), λ rest.
+      (ap (λ sample. record { slot = one.slot; position = one.position; sample = sample; }) (sample_again one.sample rest), refl))
+
+-- ## Text
+
+four_bytes : (a b c d : ℕ) → a < 256 → b < 256 → c < 256 → d < 256
+    → little_endian 4 (a + 256 * b + 65536 * c + 16777216 * d) ≡ [ a, b, c, d ]
+four_bytes a b c d a_small b_small c_small d_small =
+    let all = a + 256 * b + 65536 * c + 16777216 * d in
+    let first : all % 256 ≡ a = omega only (a_small, b_small, c_small, d_small) in
+    let second : all / 256 % 256 ≡ b = omega only (a_small, b_small, c_small, d_small) in
+    let third : all / 256 / 256 % 256 ≡ c = omega only (a_small, b_small, c_small, d_small) in
+    let fourth : all / 256 / 256 / 256 % 256 ≡ d = omega only (a_small, b_small, c_small, d_small) in
+    grind only (first, second, third, fourth)
+
+pub text_again : (text : List ℕ) → AreBytes text
+    → take (length text) (bytes (take ((length text + 3) / 4) (packed text))) ≡ text
+text_again [] _ = refl
+text_again [ a ] (a_small, _) = grind (four_bytes a 0 0 0 a_small)
+text_again [ a, b ] (a_small, (b_small, _)) = grind (four_bytes a b 0 0 a_small b_small)
+text_again [ a, b, c ] (a_small, (b_small, (c_small, _))) = grind (four_bytes a b c 0 a_small b_small c_small)
+text_again (a ∷ b ∷ c ∷ d ∷ text) (a_small, (b_small, (c_small, (d_small, small)))) =
+    let more : (4 + length text + 3) / 4 ≡ suc ((length text + 3) / 4) = omega in
+    let one = four_bytes a b c d a_small b_small c_small d_small in
+    grind (more, one, text_again text small)
+
+pub path_bytes : (path : List ℕ) → path_fits path ≡ true → AreBytes path
+path_bytes [] _ = tt
+path_bytes (byte ∷ path) fits = (grind, path_bytes path (grind))
+
+-- ## Orders
+
+pub order_again : (order : Order) → order_fits order ≡ true → read_order (kind order) (body order) ≡ order
+order_again (Order.Load rank rows pages slab true pack) fits =
+    ap (Order.Load rank rows pages slab true) (text_again pack (path_bytes pack (grind only fits)))
+order_again (Order.Load rank rows pages slab false pack) fits =
+    ap (Order.Load rank rows pages slab false) (text_again pack (path_bytes pack (grind only fits)))
+order_again (Order.Map slabs) _ = ap Order.Map (all_of slabs)
+order_again (Order.Unmap slabs) _ = ap Order.Unmap (all_of slabs)
+order_again Order.Warm _ = refl
+order_again (Order.Run as_many asked work) _ =
+    let (those, left) = each_again asked_words read_asked 6 asked_back asked (list_words work) in
+    let rest : read_list (each_rest 6 (length asked) (each_words asked_words asked ++ list_words work)) ≡ work =
+      ap read_list left ∙ all_of work in
+    elim as_many [
+      | true ↦ grind only (those, rest)
+      | false ↦ grind only (those, rest)
+    ]
+order_again (Order.Draft count slots) _ =
+    ap (Order.Draft count)
+      (ap (read_each read_drafting 9 (length slots)) (sym (append-nil (each_words drafting_words slots)))
+        ∙ (each_again drafting_words read_drafting 9 drafting_back slots []).0)
+order_again (Order.Shorten slots) _ =
+    ap Order.Shorten
+      (ap (read_each read_cut 3 (length slots)) (sym (append-nil (each_words cut_words slots)))
+        ∙ (each_again cut_words read_cut 3 cut_back slots []).0)
+order_again (Order.Fork slot base branches) _ =
+    ap (Order.Fork slot base)
+      (ap (read_each read_branch 3 (length branches)) (sym (append-nil (each_words branch_words branches)))
+        ∙ (each_again branch_words read_branch 3 branch_back branches []).0)
+order_again (Order.Join slot none kept) _ = refl
+order_again (Order.Join slot (some winner) kept) fits = grind only fits
+order_again (Order.Keep _ _ _) _ = refl
+order_again (Order.Restore _ _ _) _ = refl
+order_again (Order.Forget numbers) _ = ap Order.Forget (all_of numbers)
+order_again (Order.Reset slots) _ = ap Order.Reset (all_of slots)
+order_again (Order.Replay _ _ _) _ = refl
+order_again (Order.Choose slots) _ =
+    ap Order.Choose
+      (ap (read_each read_sampling 7 (length slots)) (sym (append-nil (each_words sampling_words slots)))
+        ∙ (each_again sampling_words read_sampling 7 sampling_back slots []).0)
+order_again (Order.Ahead slot from_ tokens) _ = ap (Order.Ahead slot from_) (all_of tokens)
+order_again Order.Stop _ = refl
+
+-- ## Answers
+
+pub options_again : (tokens : List (Option ℕ)) → each_fits token_fits tokens ≡ true
+    → (length (options_words tokens) ≡ length tokens) × (read_options (options_words tokens) ≡ tokens)
+options_again [] _ = (refl, refl)
+options_again (none ∷ tokens) fits = grind (options_again tokens (grind only fits))
+options_again (some token ∷ tokens) fits = grind (options_again tokens (grind only fits))
+
+pub answer_again : (answer : Answer) → answer_fits answer ≡ true → Sized answer
+    → read_answer (answer_kind answer) (answer_words answer) ≡ answer
+answer_again Answer.Done _ _ = refl
+answer_again Answer.Full _ _ = refl
+answer_again (Answer.Tokens tokens) fits _ =
+    let (long, again) = options_again tokens (grind only fits) in
+    let front : take (length tokens) (options_words tokens) ≡ options_words tokens =
+      ap (λ count. take count (options_words tokens)) (sym long) ∙ all_of (options_words tokens) in
+    ap Answer.Tokens (ap read_options front ∙ again)
+answer_again (Answer.Drafts tokens sure) _ _ =
+    let (first, left) = list_again tokens (list_words sure) in
+    let second : read_list (list_rest (list_words tokens ++ list_words sure)) ≡ sure =
+      ap read_list left ∙ all_of sure in
+    grind only (first, second)
+answer_again (Answer.Failed why) _ sized = ap Answer.Failed (text_again why sized)
+
+-- ## The size of the words
+
+tokens_small : (tokens : List ℕ) → tokens_fit tokens ≡ true → AreWords tokens
+tokens_small [] _ = tt
+tokens_small (token ∷ tokens) fits = (grind, tokens_small tokens (grind))
+
+options_small : (tokens : List (Option ℕ)) → each_fits token_fits tokens ≡ true → AreWords (options_words tokens)
+options_small [] _ = tt
+options_small (none ∷ tokens) fits = (grind, options_small tokens (grind))
+options_small (some token ∷ tokens) fits = (grind, options_small tokens (grind))
+
+packed_small : (text : List ℕ) → AreBytes text → AreWords (packed text)
+packed_small [] _ = tt
+packed_small [ a ] (a_small, _) = (omega only a_small, tt)
+packed_small [ a, b ] (a_small, (b_small, _)) = (omega only (a_small, b_small), tt)
+packed_small [ a, b, c ] (a_small, (b_small, (c_small, _))) = (omega only (a_small, b_small, c_small), tt)
+packed_small (a ∷ b ∷ c ∷ d ∷ text) (a_small, (b_small, (c_small, (d_small, small)))) =
+    (omega only (a_small, b_small, c_small, d_small), packed_small text small)
+
+words_append : (first second : List ℕ) → AreWords first → AreWords second → AreWords (first ++ second)
+words_append [] _ _ those = those
+words_append (_ ∷ first) second (small, are) those = (small, words_append first second are those)
+
+body_small : (answer : Answer) → answer_fits answer ≡ true → Sized answer → AreWords (answer_words answer)
+body_small Answer.Done _ _ = tt
+body_small Answer.Full _ _ = tt
+body_small (Answer.Tokens tokens) fits _ = (grind, options_small tokens (grind only fits))
+body_small (Answer.Drafts tokens sure) fits sized =
+    words_append (list_words tokens) (list_words sure) (grind, tokens_small tokens (grind only fits)) (grind, sized)
+body_small (Answer.Failed why) fits sized = (grind, packed_small why sized)
+
+kind_small : (answer : Answer) → answer_kind answer < 2 ^ 32
+kind_small Answer.Done = grind
+kind_small Answer.Full = grind
+kind_small (Answer.Tokens _) = grind
+kind_small (Answer.Drafts _ _) = grind
+kind_small (Answer.Failed _) = grind
+
+pub count_small : (answer : Answer) → answer_fits answer ≡ true → length (answer_words answer) < 16777217
+count_small answer fits = grind only fits
+
+pub message_small : (answer : Answer) → answer_fits answer ≡ true → Sized answer → AreWords (answer_message answer)
+message_small answer fits sized =
+    (kind_small answer, (omega only (count_small answer fits), body_small answer fits sized))
+
+-- ## The front of an answer
+
+pub length_bytes : (words : List ℕ) → length (bytes words) ≡ 4 * length words
+length_bytes [] = refl
+length_bytes (word ∷ words) = grind (length_bytes words)
+
+pub size_of : (answer : Answer) → length (bytes (answer_message answer)) ≡ 8 + 4 * length (answer_words answer)
+size_of answer = grind (length_bytes (answer_message answer))
+
+take_within : (count : ℕ) (from_ later : List ℕ) → count < suc (length from_) → take count (from_ ++ later) ≡ take count from_
+take_within zero _ _ _ = refl
+take_within (suc _) [] _ few = absurd (omega only few)
+take_within (suc count) (one ∷ from_) later few = ap (one ∷◌) (take_within count from_ later (omega only few))
+
+pub head_of : (answer : Answer) (from_ later rest : List ℕ)
+    → from_ ++ later ≡ bytes (answer_message answer) ++ rest → 8 < suc (length from_)
+    → take 8 from_ ≡ bytes [ answer_kind answer, length (answer_words answer) ]
+head_of answer from_ later rest same long =
+    sym (take_within 8 from_ later long) ∙ ap (take 8) same
+
+pub front_is : (answer : Answer) (from_ rest : List ℕ)
+    → from_ ≡ bytes (answer_message answer) ++ rest
+    → take (8 + 4 * length (answer_words answer)) from_ ≡ bytes (answer_message answer)
+front_is answer from_ rest same =
+    ap (take (8 + 4 * length (answer_words answer))) same
+    ∙ ap (λ count. take count (bytes (answer_message answer) ++ rest)) (sym (size_of answer))
+    ∙ front_of (bytes (answer_message answer)) rest
+
+pub long_enough : (answer : Answer) (from_ rest : List ℕ)
+    → from_ ≡ bytes (answer_message answer) ++ rest → 8 + 4 * length (answer_words answer) < suc (length from_)
+long_enough answer from_ rest same =
+    omega only (size_of answer, ap length same, length_append (bytes (answer_message answer)) rest)
+
+pub too_short : (answer : Answer) (from_ later : List ℕ)
+    → from_ ++ later ≡ bytes (answer_message answer) → 0 < length later
+    → length from_ < 8 + 4 * length (answer_words answer)
+too_short answer from_ later same more =
+    omega only (size_of answer, ap length same, length_append from_ later, more)
+
+pub joined : (count : ℕ) (all : List ℕ) → take count all ++ drop count all ≡ all
+joined zero _ = refl
+joined (suc _) [] = refl
+joined (suc count) (one ∷ all) = ap (one ∷◌) (joined count all)
