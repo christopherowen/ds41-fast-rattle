@@ -142,7 +142,7 @@ enum Op : u8 {
     O_AND, O_OR, O_XOR, O_NOT, O_CNOT, O_SHL, O_SHR, O_SHFL, O_SHFR, O_PRMT, O_BFE, O_BFI, O_BFIND, O_BREV, O_POPC, O_CLZ, O_LOP3, O_SAD,
     O_FMA, O_SQRT, O_RCP, O_RSQRT, O_EX2, O_LG2, O_SIN, O_COS, O_TANH, O_COPYSIGN, O_TESTP, O_CVT, O_SETP, O_SET, O_SELP, O_DP4A, O_DP2A,
     O_CVTA_TO, O_CVTA_FROM, O_LD, O_ST, O_LDP, O_STP, O_ATOM, O_BRA, O_BRX, O_RET, O_TRAP, O_BAR, O_BARRED, O_WARPBAR, O_SHFLSYNC, O_VOTE, O_REDUX,
-    O_ACTIVE, O_MATCH, O_MMA, O_WMMA, O_WMMALD, O_WMMAST, O_LDMATRIX, O_STMATRIX, O_CPASYNC, O_CPBULK, O_CPTENSOR, O_MBAR, O_CLOCK, O_YIELD, O_DISCARD, O_CPCOMMIT, O_CPWAIT };
+    O_ACTIVE, O_MATCH, O_MMA, O_WMMA, O_WMMALD, O_WMMAST, O_LDMATRIX, O_STMATRIX, O_CPASYNC, O_CPBULK, O_CPTENSOR, O_MBAR, O_CLOCK, O_YIELD, O_DISCARD, O_CPCOMMIT, O_CPWAIT, O_PREFETCH, O_CARRY };
 enum Space : u8 { GENERIC, GLOBAL, SHARED, LOCAL, PARAM, CONSTANT };
 enum Cmp : u8 { EQ, NE, LT, LE, GT, GE, EQU, NEU, LTU, LEU, GTU, GEU, NUM, NANS };
 enum Rmw : u8 { A_ADD, A_MIN, A_MAX, A_AND, A_OR, A_XOR, A_EXCH, A_CAS, A_INC, A_DEC };
@@ -506,6 +506,9 @@ struct Compiler {
                 I.extra = {bytes_of(st2 == NONE ? B32 : st2)}; if (I.t == B128 && I.s.size() == 1) I.sub = 2; else if (I.t == B128) I.sub = 3; emit(I); return; }
             return simple(O_MOV);
         }
+        if (k == "addc" || k == "madc" || ((k == "add" || k == "mad") && has("cc"))) {  // sums of more than one word: the carry goes from one to the next
+            if (has("wide") || is_float(I.t)) fail("carry"); I.sub = k[0] == 'a' ? 0 : has("hi") ? 2 : 1; I.bop = (k.back() == 'c') | (has("cc") << 1); return simple(O_CARRY); }
+        if (k == "subc" || (k == "sub" && has("cc"))) fail("borrow");
         if (k == "add") return simple(O_ADD); if (k == "sub") return simple(O_SUB);
         if (k == "mul") return simple(has("wide") ? O_MULWIDE : has("hi") ? O_MULHI : O_MUL);
         if (k == "mad") return simple(has("wide") ? O_MADWIDE : has("hi") ? O_MADHI : is_float(I.t) ? O_FMA : O_MAD);
@@ -592,6 +595,7 @@ struct Compiler {
         }
         if (k == "nanosleep") { I.op = O_YIELD; emit(I); return; }
         if (k == "discard") { I.op = O_DISCARD; I.extra = {address(o[0], I.off, GLOBAL)}; I.s = {source(o[1])}; emit(I); return; }
+        if (k == "prefetch" && has("global")) { I.op = O_PREFETCH; I.extra = {address(o[0], I.off, GLOBAL)}; emit(I); return; }
         if (k == "membar" || k == "fence" || k == "griddepcontrol" || k == "prefetch" || k == "prefetchu" || k == "setmaxnreg" || k == "nop") { I.op = O_NOP; emit(I); return; }
         if (k == "createpolicy") { I.op = O_MOV; I.t = B64; I.d = {dest(o[0], &dt)}; I.dw = 8; I.s = {constant(0)}; emit(I); return; }
         fail("unknown instruction " + string(opc));
@@ -610,7 +614,7 @@ struct Buffer { u64 at, size; bool writable; string name; u64 *wrote = nullptr, 
 struct Group { int pc; u32 mask; };
 struct Copy { u64 to, from; u32 size, have; int group; const Ins* by; int lane; };
 struct Warp {
-    vector<Copy> copies; int groups[32] = {};
+    vector<Copy> copies; int groups[32] = {}; u32 carry = 0;
     vector<u64> r; vector<u8> local; u32 alive = 0; vector<Group> run, parked, barred; int id = 0; int turn = 0;
     struct Red { int slot, op; }; vector<std::pair<const Ins*, u32>> reds;
 };
@@ -826,6 +830,9 @@ void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
         case O_MUL: if (fl) FLOAT2(mul_<float>, mul_<double>) { const u64 *a = S(0), *c = S(1); u64* d = D(0); LANES(d[l] = (a[l] * c[l]) & mk); return; }
         case O_DIV: if (fl) FLOAT2(div_<float>, div_<double>) { const u64 *a = S(0), *c = S(1); u64* d = D(0); if (sg) LANES(i64 x = sx(a[l], n), y = sx(c[l], n); d[l] = (y == 0 ? ~0ull : y == -1 ? 0 - u64(x) : u64(x / y)) & mk); else LANES(u64 x = a[l] & mk, y = c[l] & mk; d[l] = (y ? x / y : ~0ull) & mk); return; }
         case O_REM: { const u64 *a = S(0), *c = S(1); u64* d = D(0); if (sg) LANES(i64 x = sx(a[l], n), y = sx(c[l], n); d[l] = u64(y == 0 ? x : y == -1 ? 0 : x % y) & mk); else LANES(u64 x = a[l] & mk, y = c[l] & mk; d[l] = y ? x % y : x); return; }
+        case O_CARRY: { const u64 *a = S(0), *c = S(1), *e = i.sub ? S(2) : nullptr; u64* d = D(0);
+            LANES(u64 x = a[l] & mk, y = c[l] & mk; if (i.sub) { x = i.sub == 1 ? u64(u128(x) * y) & mk : sg ? u64((__int128(sx(x, n)) * sx(y, n)) >> (8 * n)) & mk : u64((u128(x) * y) >> (8 * n)) & mk; y = e[l] & mk; }
+                  u128 sum = u128(x) + y + (i.bop & 1 ? w.carry >> l & 1 : 0); d[l] = u64(sum) & mk; if (i.bop & 2) w.carry = (w.carry & ~(1u << l)) | u32(sum >> (8 * n) & 1) << l); return; }
         case O_MULHI: case O_MADHI: { const u64 *a = S(0), *c = S(1); u64* d = D(0); if (sg) LANES(d[l] = u64((__int128(sx(a[l], n)) * sx(c[l], n)) >> (8 * n)) & mk); else LANES(d[l] = u64((u128(a[l] & mk) * (c[l] & mk)) >> (8 * n)) & mk); if (i.op == O_MADHI) { const u64* e = S(2); LANES(d[l] = (d[l] + e[l]) & mk); } return; }
         case O_MULWIDE: case O_MADWIDE: { const u64 *a = S(0), *c = S(1); u64* d = D(0); const u64 k = mask_of(2 * n); const u64* e = i.op == O_MADWIDE ? S(2) : nullptr; if (sg) LANES(u64 v = u64(sx(a[l], n) * sx(c[l], n)); d[l] = (v + (e ? e[l] : 0)) & k); else LANES(u64 v = (a[l] & mk) * (c[l] & mk); d[l] = (v + (e ? e[l] : 0)) & k); return; }
         case O_MAD: { const u64 *a = S(0), *c = S(1), *e = S(2); u64* d = D(0); LANES(d[l] = (a[l] * c[l] + e[l]) & mk); return; }
@@ -936,6 +943,8 @@ void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
         case O_MBAR: { const u64* a = &w.r[size_t(i.extra[0]) * 32];
             LANES(u64 at = a[l] + u64(i.off); if (i.sub == 0) { u64 k = S(0)[l] & 0x3FF; u64 v = k | k << 12 | 1ull << 53; memcpy(mem(i, b, w, l, SHARED, at, 8, true), &v, 8); } else if (i.sub == 1) arrive(i, b, w, l, at, 1, 0); else if (i.sub == 2) arrive(i, b, w, l, at, 1, i64(u32(S(0)[l]))); else if (i.sub == 3) arrive(i, b, w, l, at, 0, i64(u32(S(0)[l])));
                   else { land(i, b, w, u32(at)); u64 v; memcpy(&v, mem(i, b, w, l, SHARED, at, 8, false), 8); D(0)[l] = (v >> 63) != (S(0)[l] & 1); }); return; }
+        // Prefetched lines of 128 bytes are counted in a buffer `prefetched NAME`, a byte for each, if the test has one.
+        case O_PREFETCH: { const u64* a = &w.r[size_t(i.extra[0]) * 32]; LANES(u64 at = a[l] + u64(i.off); for (auto& q : bufs) if (at >= q.at && at < q.at + q.size) for (auto& c : bufs) if (c.name == "prefetched " + q.name && (at - q.at) / 128 < c.size) ++*reinterpret_cast<std::atomic<u8>*>(c.at + (at - q.at) / 128)); return; }
         case O_DISCARD: { const u64 *a = &w.r[size_t(i.extra[0]) * 32], *c = S(0); LANES(u64 k = c[l]; for (u64 q = 0; q < k; q += 16) memset(mem(i, b, w, l, GLOBAL, a[l] + u64(i.off) + q, 16, true), 0xDB, 16)); return; }
         default: bad(i, b, w, __builtin_ctz(m), "not modelled");
     }
