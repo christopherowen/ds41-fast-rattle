@@ -14,13 +14,14 @@ ghost {
 };
 ghost { from Rattle.step.types use Choice, Kind, Next };
 ghost { from Rattle.accept.specs use Model, run };
+ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.cut.specs use Legal, at_first, has_tail, with_piece, with_stop };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost {
     from Rattle.serve.specs use Beside, Cancelled, Passed, Reaches_end, Refused, Restarted, Submitted, enough, held_by,
         job_of, nothing, nothing_wanted, part_of, text_of
 };
-ghost { from Rattle.serve.specs.Right use Apart, Ran, Right };
+ghost { from Rattle.serve.specs.Right use Apart, Ran, Right, Says };
 ghost { from Rattle.turn.specs use Turned, hold_of, is_free };
 ghost { from Rattle.turn.specs use stays as stays_there };
 ghost { from Rattle.weave.specs use begun_part, is_begun, part_from };
@@ -180,6 +181,58 @@ impl Stepper {
         got
     }
 
+    /// As `Loop::submit_text`: the text is the prompt, and tokens that the request has already.
+    #[total]
+    pub fn submit_text(
+        &mut self, id: u64, text: Vec<u32>, prompt: u32, most: u32, stop: Option<u32>, choices: &[Start],
+    ) -> Option<Admitted>
+        requires some { (0 < prompt) × (prompt ≤ length text) }
+        requires fits { (length text < prompt + most) × (prompt + most < 2 ^ 32) }
+        ensures refused { result ≡ None → (self.new ≡ self.old) × Refused (prompt + most) self.old.inner.engine }
+        ensures admitted {
+            (got : _) → result ≡ Some got
+            → Submitted (record { id = id; prompt = prompt; end = prompt + most; stop = stop; })
+                text choices.now got self.old.inner.engine self.new.inner.engine
+        }
+        ensures right {
+            (got : _) → result ≡ Some got
+            → (model : Model) (rows : Rows _) (before after : Cells _) → Says model prompt text
+            → Right model rows before self.old.inner.engine → Made got.copies before after → Right model rows after self.new.inner.engine
+        }
+        ensures waits { (got : _) → result ≡ Some got → Begins got.slot None self.old.waits self.new.waits }
+        ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
+        ensures rest { Rest self.old self.new }
+    {
+        let got = self.inner.submit_text(id, text, prompt, most, stop, choices);
+        if let Some(one) = &got {
+            self.waits.begins(one.slot, None);
+        }
+        got
+    }
+
+    /// As `Loop::evict`.
+    #[total]
+    pub fn evict(&mut self, slot: u32) -> bool
+        ensures not_parked {
+            result ≡ false → (self.new ≡ self.old)
+                × (is_begun slot self.old.inner.begun ≡ false → is_parked slot self.old.inner.engine.memory.parked ≡ false)
+        }
+        ensures evicted {
+            result ≡ true → (is_parked slot self.old.inner.engine.memory.parked ≡ true)
+                × Evicted slot self.old.inner.engine.memory self.new.inner.engine.memory
+        }
+        ensures same { (self.new.inner.engine.texts ≡ self.old.inner.engine.texts) × (self.new.inner.engine.jobs ≡ self.old.inner.engine.jobs) }
+        ensures others { Beside slot self.old.inner.engine self.new.inner.engine }
+        ensures right {
+            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.inner.engine
+            → Right model rows cells self.new.inner.engine
+        }
+        ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
+        ensures rest { (self.new.waits ≡ self.old.waits) × Rest self.old self.new }
+    {
+        self.inner.evict(slot)
+    }
+
     /// Lets the request in a slot wait until another one has computed what they have in common. It does only if
     /// `turn::stays` holds.
     #[total]
@@ -262,11 +315,12 @@ impl Stepper {
         self.inner.cancel(slot, keep)
     }
 
-    /// What the GPU does next. `drafts` has what was guessed for each slot.
+    /// What the GPU does next. `drafts` has what was guessed for each slot, and `firsts` how long its next chunk may be, as
+    /// for `turn::wishes`.
     #[total]
-    pub fn next(self, order: &Order, shape: &Shape, drafts: &[Vec<u32>], times: &Times) -> Next
+    pub fn next(self, order: &Order, shape: &Shape, drafts: &[Vec<u32>], firsts: &[u32], times: &Times) -> Next
         ensures does {
-            (wants : _) × (after : _) × Turned self.inner.engine order.now shape.now drafts.now wants self.waits after
+            (wants : _) × (after : _) × Turned self.inner.engine order.now shape.now drafts.now firsts.now wants self.waits after
                 × Does self (asked self wants order.now times.now) wants after drafts.now times.now
                   (choice self (asked self wants order.now times.now) times.now) result
         }
@@ -281,7 +335,7 @@ impl Stepper {
         ensures tokens { Makes_all self result }
     {
         let mut after = self.waits.copy();
-        let wants = wishes(self.inner.engine(), &mut after, order, shape, drafts);
+        let wants = wishes(self.inner.engine(), &mut after, order, shape, drafts, firsts);
         let asked = self.ask(wants.as_slice(), order, times);
         let mut this = self;
         match this.choose(&asked, times) {

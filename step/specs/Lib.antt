@@ -156,7 +156,7 @@ pub record Lets_others (self : Stepper) (drafts : List (List ℕ)) (run : Runnin
   pub wants : List Want
   pub each : (slot : ℕ) → slot < self.inner.engine.memory.count
       → get_or wants slot nothing_wanted
-        ≡ want_for [] (get_or drafts slot []) true (held_by slot self.inner.engine) (job_of slot self.inner.engine)
+        ≡ want_for [] 0 (get_or drafts slot []) true (held_by slot self.inner.engine) (job_of slot self.inner.engine)
   pub passes : Passes self wants self.inner.begun false run
   pub kind : run.kind ≡ Kind.Others
   pub waits : run.waits ≡ self.waits

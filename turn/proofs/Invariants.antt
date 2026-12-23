@@ -15,7 +15,7 @@ wishes = record {
   loop-slot = λ now.
       (now.slot ≤ now.count) × (length now.wants ≡ now.slot) × (length now.turns ≡ now.slot) × (length now.holds ≡ now.slot)
       × ((slot : ℕ) → slot < now.slot → get_or now.wants slot nothing_wanted
-        ≡ want_for now.turn.slices (get_or now.drafts.now slot []) (stays_there slot now.engine.now now.args.waits.old.holds) (held_by slot now.engine.now) (job_of slot now.engine.now))
+        ≡ want_for now.turn.slices (get_or now.firsts.now slot 0) (get_or now.drafts.now slot []) (stays_there slot now.engine.now now.args.waits.old.holds) (held_by slot now.engine.now) (job_of slot now.engine.now))
       × ((slot : ℕ) → slot < now.slot → get_or now.turns slot 0
         ≡ turns_for now.turn.slices (get_or now.args.waits.old.turns slot 0) (stays_there slot now.engine.now now.args.waits.old.holds) (held_by slot now.engine.now) (job_of slot now.engine.now))
       × ((slot : ℕ) → slot < now.slot → hold_of slot now.holds
@@ -28,7 +28,7 @@ others = record {
   loop-slot = λ now.
       (now.slot ≤ now.count) × (length now.wants ≡ now.slot)
       × ((slot : ℕ) → slot < now.slot → get_or now.wants slot nothing_wanted
-        ≡ want_for [] (get_or now.drafts.now slot []) true (held_by slot now.engine.now) (job_of slot now.engine.now));
+        ≡ want_for [] 0 (get_or now.drafts.now slot []) true (held_by slot now.engine.now) (job_of slot now.engine.now));
   loop-slot-measure = λ now. now.count - now.slot;
 }
 
