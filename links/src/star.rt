@@ -74,7 +74,7 @@ fn tell_all(sockets: &[u32], turn: u32, kind: u32, body: &[u32], deadline: u64) 
 
 #[partial]
 #[never_panics]
-fn close_all(sockets: &[u32])
+pub(crate) fn close_all(sockets: &[u32])
     always io { Own (Timely 0 io.old) io.log }
     ensures io { Closes sockets.now io.old io.new }
 {
@@ -84,6 +84,15 @@ fn close_all(sockets: &[u32])
 }
 
 impl Links {
+    /// New links, from the sockets that rank `rank` has.
+    #[total]
+    pub(crate) fn new(rank: u32, ranks: u32, sockets: Vec<u32>) -> Links
+        requires { Fits rank ranks sockets }
+        ensures { result ≡ record { rank = rank; ranks = ranks; sockets = sockets; turn = 0 } }
+    {
+        Links { rank, ranks, sockets, turn: 0 }
+    }
+
     /// Breaks all links. The other sides find out as soon as they have read what was sent before.
     #[partial]
     #[never_panics]

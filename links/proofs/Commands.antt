@@ -3,12 +3,12 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Commands {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
-from Rattle.links.crate.proofs.Calls use talks_timely, timely, timely_later, timely_then
+from Rattle.links.crate.proofs.Calls use closes_timely, talks_timely, timely, timely_later, timely_then
 from Rattle.links.crate.proofs.Words use one_frame
 use Rattle.links.crate.needs {𝓁} as goal
 from Rattle.links.specs.Frame use HeardAs, frame_bytes
-from Rattle.links.specs.Round use Breaks, Closes, Gathers, IsRound, ToldPart, after_turn
-from Rattle.links.specs.Talk use IsQuick, Talk, Timely, closes_one, nothing_yet, quick
+from Rattle.links.specs.Round use Breaks, Gathers, IsRound, ToldPart, after_turn
+from Rattle.links.specs.Talk use Talk, Timely, nothing_yet
 from Rattle.links.specs.Votes use IsNoCommand, Tells, is_among
 from Rattle.links.types use commands-Told as Told, star-Links as Links
 from Rattle.std.specs.System.Io use Exchange
@@ -146,12 +146,6 @@ commands-impl-Links-poll-returns-else-whole it =
             it.close-else-whole.ensures.io));
       };
     }
-
-closes_timely : {deadline : ℕ} (sockets : List ℕ) {before after : List Exchange}
-    → Closes sockets before after → Timely deadline before after
-closes_timely {deadline} [] {before} same = subst (Timely deadline before) same nothing_yet
-closes_timely (socket ∷ rest) (call, asked, more) =
-    timely_then (quick call nothing_yet (subst IsQuick (sym asked) closes_one)) (closes_timely rest more)
 
 told_timely : {deadline : ℕ} {command : Command} {old new : Links} {before after : List Exchange} (result : Told)
     → Tells deadline command old new before after result → Timely deadline before after

@@ -2,10 +2,10 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.links.specs.Talk use
-    EndsLate, EndsLost, IsQuick, IsWait, Talk, Timely, Waits, bytes_of, is_lost, looks, looks_at_clock, nothing_yet, quick, rested, sends,
+    closes_one, EndsLate, EndsLost, IsQuick, IsWait, Talk, Timely, Waits, bytes_of, is_lost, looks, looks_at_clock, nothing_yet, quick, rested, sends,
     sends_some, silent, sent, takes, takes_some, took, too_late, waited, waits_once
 use Rattle.links.specs.Talk as talks
-from Rattle.links.specs.Round use Passed, Talks, and_then, nobody_yet
+from Rattle.links.specs.Round use Closes, Passed, Talks, and_then, nobody_yet
 from Rattle.links.types use talk-Came as Came
 from Rattle.std.specs.System.Io use Exchange, bytes_read, bytes_written, count_of
 from Rattle.std.specs.System.Linux use Appends
@@ -14,6 +14,7 @@ from RattleIntegers.Integer use neg_ℤ, negsuc, pos, positive_part, ℤ, ◌<�
 from native.List use get_or, take
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -65,26 +66,27 @@ mod _ {before : List Exchange} where
   one_more {deadline} earlier is made =
       subst (Timely deadline before) made.is_next (quick made.call earlier (subst IsQuick (sym made.is_call.0) is))
 
+  -- Two parts of a talk are one.
+  pub talk_then : {socket deadline : ℕ} {went came : List ℕ} {middle now : List Exchange} {sent_too came_too : List ℕ}
+      → Talk socket deadline before went came middle → Talk socket deadline middle sent_too came_too now
+      → Talk socket deadline before (went ++ sent_too) (came ++ came_too) now
+  talk_then {socket} {deadline} {went} {came} {now} first silent =
+      subst (λ those. Talk socket deadline before those (came ++ []) now) (sym (append-nil went))
+        (subst (λ those. Talk socket deadline before went those now) (sym (append-nil came)) first)
+  talk_then first (talks.looked call rest is) = talks.looked call (talk_then first rest) is
+  talk_then first (rested clock call rest is) = rested clock call (talk_then first rest) is
+  talk_then {socket} {deadline} {went} {came} {now = now} {came_too = all} first (sent {went = went_too} call rest is) =
+      subst (λ those. Talk socket deadline before those (came ++ all) now)
+        (append_assoc went went_too (bytes_written call)) (sent call (talk_then first rest) is)
+  talk_then {socket} {deadline} {went} {came} {now = now} {sent_too = all} first (took {came = came_too} call rest is) =
+      subst (λ those. Talk socket deadline before (went ++ all) those now)
+        (append_assoc came came_too (bytes_read call)) (took call (talk_then first rest) is)
+
   -- Received bytes only.
   pub talk_heard : {socket deadline : ℕ} {came more : List ℕ} {middle now : List Exchange}
       → Talk socket deadline before [] came middle → Talk socket deadline middle [] more now
       → Talk socket deadline before [] (came ++ more) now
   talk_heard first rest = talk_then first rest
-    where
-      talk_then : {socket deadline : ℕ} {went came : List ℕ} {middle now : List Exchange} {sent_too came_too : List ℕ}
-          → Talk socket deadline before went came middle → Talk socket deadline middle sent_too came_too now
-          → Talk socket deadline before (went ++ sent_too) (came ++ came_too) now
-      talk_then {socket} {deadline} {went} {came} {now} first silent =
-          subst (λ those. Talk socket deadline before those (came ++ []) now) (sym (append-nil went))
-            (subst (λ those. Talk socket deadline before went those now) (sym (append-nil came)) first)
-      talk_then first (talks.looked call rest is) = talks.looked call (talk_then first rest) is
-      talk_then first (rested clock call rest is) = rested clock call (talk_then first rest) is
-      talk_then {socket} {deadline} {went} {came} {now = now} {came_too = all} first (sent {went = went_too} call rest is) =
-          subst (λ those. Talk socket deadline before those (came ++ all) now)
-            (append_assoc went went_too (bytes_written call)) (sent call (talk_then first rest) is)
-      talk_then {socket} {deadline} {went} {came} {now = now} {sent_too = all} first (took {came = came_too} call rest is) =
-          subst (λ those. Talk socket deadline before (went ++ all) those now)
-            (append_assoc came came_too (bytes_read call)) (took call (talk_then first rest) is)
 
   pub talk_waits : {socket deadline : ℕ} {went came : List ℕ} {goes_on : Bool} {now after : List Exchange}
       → Talk socket deadline before went came now → Waits deadline now goes_on after
@@ -167,7 +169,17 @@ talks_all {deadline} {before} {done} {now = now} first nobody_yet =
 talks_all {deadline} {before} {done} {now = now} first (and_then {done = more} next rest talk) =
     subst (λ those. Talks deadline before those now) (append_assoc done more [ next ]) (and_then next (talks_all first rest) talk)
 
+pub closes_timely : {deadline : ℕ} (sockets : List ℕ) {before after : List Exchange}
+    → Closes sockets before after → Timely deadline before after
+closes_timely {deadline} [] {before} same = subst (Timely deadline before) same nothing_yet
+closes_timely (socket ∷ rest) (call, asked, more) =
+    timely_then (quick call nothing_yet (subst IsQuick (sym asked) closes_one)) (closes_timely rest more)
+
 -- ## Which way a result went
+
+pub either : {A B : Type 0} (test : Bool) → elim test [ true ↦ A | false ↦ B ] → ((test ≡ true) × A) ⊎ ((test ≡ false) × B)
+either true it = inl (refl, it)
+either false it = inr (refl, it)
 
 pub if_false : {A B : Type 0} (result : Bool) → result ≡ false → elim result [ true ↦ A | false ↦ B ] → B
 if_false true same _ = absurd (grind only same)

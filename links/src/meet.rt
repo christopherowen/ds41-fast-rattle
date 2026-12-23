@@ -1,0 +1,379 @@
+//! How the ranks find each other: `connect_control_sockets`.
+//!
+//! Rank 0 listens on a port for each worker, and the worker connects there. Then each side says who it is, and in which
+//! job. A socket is kept only if the right rank is on it. Others are closed, and don't stop the right one from coming.
+//! At last all compare what they run. This is the only way to get `Links`.
+
+ghost {
+    from Rattle.links.specs.Meet use
+        Arrives, EntersIf, Greets, IsOther, Listening, Listens, Meets, MeetsWorkers, OpensIf, Reaches,
+        StartsAs, Welcomes, hello, hello_bytes
+};
+ghost { from Rattle.links.specs.Frame use MissedBy };
+ghost { from Rattle.links.specs.Talk use Talk, Timely, Waits, address_of, closes, lets_in, makes };
+ghost { from Rattle.std.specs.System.Io use Own };
+ghost { from native.List use length };
+
+use crate::agree::Agreed;
+use crate::clock::{self, SECOND};
+use crate::frame::{self, Heard, Wanted};
+use crate::star::{Links, close_all};
+use crate::talk::{self, READABLE};
+use std::os::linux;
+use std::vec::Vec;
+use wire::agreement::{Agreement, Problem};
+use wire::handshake::{self, Greeting};
+use wire::words;
+
+/// What the message is for.
+const HELLO: u32 = 6;
+/// How many words that has.
+const SIZE: u32 = 6;
+
+/// Who this rank is, and where it meets the others.
+#[derive(Clone, Copy)]
+pub struct Home {
+    /// All ranks of a cluster get the same number when they are started, and no other cluster has it.
+    pub job: u64,
+    /// This rank's. All others have to have the same except for the rank.
+    pub greeting: Greeting,
+    /// Rank 0's address.
+    pub address: [u8; 4],
+    /// Worker 1 connects to this one plus 101, worker 2 to the next one, and so on.
+    pub port: u16,
+}
+
+#[derive(Drop)]
+pub enum Started {
+    /// All ranks are there, and agree.
+    Ready(Links),
+    /// All ranks are there, but this is wrong. All links are closed.
+    Differ(Vec<Problem>),
+    /// It is too late, or there is no such port or address, or some rank is gone again.
+    Failed,
+}
+
+#[total]
+fn hello(job: u64, greeting: Greeting) -> Vec<u32>
+    ensures { result ≡ hello job greeting }
+    ensures size { length result ≡ 6 }
+{
+    let mut all = Vec::new();
+    all.extend_from_copies(&handshake::encode(greeting));
+    words::push_wide(&mut all, job);
+    all
+}
+
+#[total]
+fn address_of(address: [u8; 4], port: u16) -> [u8; 16]
+    ensures { result ≡ address_of address port }
+{
+    let [a, b, c, d] = address;
+    let [high, low] = port.to_be_bytes();
+    [2, 0, high, low, a, b, c, d, 0, 0, 0, 0, 0, 0, 0, 0]
+}
+
+/// Whether the other side says these words.
+#[partial]
+#[never_panics]
+fn hears(socket: u32, wanted: &[u32], limit: u64) -> bool
+    requires { length wanted.now ≡ 6 }
+    always io { Own (Timely limit io.old) io.log }
+    ensures io {
+        (came : List ℕ) × Talk socket limit io.old [] came io.new
+        × elim result [ true ↦ came ≡ hello_bytes wanted.now | false ↦ MissedBy limit io.new ⊎ IsOther wanted.now came ]
+    }
+{
+    let shape = Wanted { turn: 0, kind: HELLO, fewest: SIZE, most: SIZE };
+    let Heard::Whole(words) = frame::take(socket, &shape, limit, limit) else {
+        return false;
+    };
+    words::starts_with(words.as_slice(), wanted)
+}
+
+/// Says who this rank is, and hears who the other one is. A worker speaks first. False if that isn't who it has to be.
+#[partial]
+#[never_panics]
+fn greet(socket: u32, speaks_first: bool, own: &[u32], wanted: &[u32], limit: u64) -> bool
+    requires own { length own.now ≡ 6 }
+    requires wanted { length wanted.now ≡ 6 }
+    always io { Own (Timely limit io.old) io.log }
+    ensures io { Greets socket limit own.now wanted.now io.old io.new result }
+{
+    if speaks_first {
+        if !frame::send(socket, 0, HELLO, own, limit) {
+            return false;
+        }
+        return hears(socket, wanted, limit);
+    }
+    if !hears(socket, wanted, limit) {
+        return false;
+    }
+    frame::send(socket, 0, HELLO, own, limit)
+}
+
+#[partial]
+#[never_panics]
+fn close(socket: u32)
+    always io { Own (Timely 0 io.old) io.log }
+    ensures io { (call : _) × (call.request ≡ closes socket) × (io.old ++ [ call ] ≡ io.new) }
+{
+    unsafe { linux::close(socket) };
+}
+
+/// A tenth of a second, or less if the deadline comes earlier. False if it is over.
+#[partial]
+#[never_panics]
+fn pause(deadline: u64) -> bool
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io { Waits deadline io.old result io.new }
+{
+    let Some(now) = clock::now() else {
+        return false;
+    };
+    if now >= deadline {
+        return false;
+    }
+    let left = deadline - now;
+    let mut span = clock::span(if left < SECOND / 10 { left } else { SECOND / 10 });
+    // `ppoll` ignores an entry with -1 for its socket.
+    let mut entry = [255, 255, 255, 255, 0, 0, 0, 0];
+    linux::ppoll(&mut entry, 1, Some(&mut span), 0);
+    true
+}
+
+/// Lets somebody in, and says until when they have to greet.
+#[partial]
+#[never_panics]
+fn let_in(listener: u32, deadline: u64) -> Option<(u32, u64)>
+    ensures early { elim result [ Some it ↦ it.1 ≤ deadline | None ↦ ⊤ ] }
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io { OpensIf (lets_in listener) (Arrives listener deadline) io.old io.new result }
+{
+    let mut address = [0; 128];
+    let answer = linux::accept4(listener, &mut address, &mut [128, 0, 0, 0], 0x80800);
+    if answer < 0 {
+        return None;
+    }
+    let socket = answer as u32;
+    linux::setsockopt_nodelay(socket, 6, 1, Some(&[1, 0, 0, 0]), 4);
+    let limit = match clock::now() {
+        Some(now) if now + 5 * SECOND < deadline => now + 5 * SECOND,
+        _ => deadline,
+    };
+    Some((socket, limit))
+}
+
+/// Starts to connect.
+#[partial]
+#[never_panics]
+fn reach(address: &[u8], deadline: u64) -> Option<(u32, u64)>
+    requires { length address.now ≡ 16 }
+    ensures early { elim result [ Some it ↦ it.1 ≤ deadline | None ↦ ⊤ ] }
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io { OpensIf makes (Reaches address.now deadline) io.old io.new result }
+{
+    let answer = linux::socket(2, 0x80801, 0);
+    if answer < 0 {
+        return None;
+    }
+    let socket = answer as u32;
+    linux::setsockopt_nodelay(socket, 6, 1, Some(&[1, 0, 0, 0]), 4);
+    linux::connect(socket, Some(address), 16);
+    Some((socket, deadline))
+}
+
+/// Waits for one worker.
+#[partial]
+#[never_panics]
+fn welcome(listener: u32, own: &[u32], wanted: &[u32], deadline: u64) -> Option<u32>
+    requires own { length own.now ≡ 6 }
+    requires wanted { length wanted.now ≡ 6 }
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io {
+        EntersIf (lets_in listener) (Arrives listener deadline) deadline own.now wanted.now io.old io.new result
+    }
+{
+    loop {
+        if !talk::wait(listener, READABLE, deadline) {
+            return None;
+        }
+        if let Some((socket, limit)) = let_in(listener, deadline) {
+            if greet(socket, false, own, wanted, limit) {
+                return Some(socket);
+            }
+            close(socket);
+        } else if !pause(deadline) {
+            return None;
+        }
+    }
+}
+
+/// Connects to rank 0, however long it takes to start.
+#[partial]
+#[never_panics]
+fn find_root(address: &[u8], own: &[u32], wanted: &[u32], deadline: u64) -> Option<u32>
+    requires address { length address.now ≡ 16 }
+    requires own { length own.now ≡ 6 }
+    requires wanted { length wanted.now ≡ 6 }
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io { EntersIf makes (Reaches address.now deadline) deadline own.now wanted.now io.old io.new result }
+{
+    loop {
+        if let Some((socket, limit)) = reach(address, deadline) {
+            if greet(socket, true, own, wanted, limit) {
+                return Some(socket);
+            }
+            close(socket);
+        }
+        if !pause(deadline) {
+            return None;
+        }
+    }
+}
+
+#[partial]
+#[never_panics]
+fn listen_at(address: &[u8]) -> Option<u32>
+    requires { length address.now ≡ 16 }
+    always io { Own (Timely 0 io.old) io.log }
+    ensures io { elim result [ Some socket ↦ Listening address.now socket io.old io.new | None ↦ Timely 0 io.old io.new ] }
+{
+    let answer = linux::socket(2, 0x80801, 0);
+    if answer < 0 {
+        return None;
+    }
+    let socket = answer as u32;
+    linux::setsockopt_reuseaddr(socket, 1, 2, Some(&[1, 0, 0, 0]), 4);
+    if linux::bind(socket, Some(address), 16) != 0 || linux::listen(socket, 16) != 0 {
+        close(socket);
+        return None;
+    }
+    Some(socket)
+}
+
+/// A listening socket on each of so many ports.
+#[partial]
+#[never_panics]
+fn listen_on_all(address: [u8; 4], first: u16, count: u16) -> Option<Vec<u32>>
+    requires { first + count ≤ 65535 }
+    ensures count { elim result [ Some listeners ↦ length listeners ≡ count | None ↦ ⊤ ] }
+    always io { Own (Timely 0 io.old) io.log }
+    ensures io {
+        elim result [ Some listeners ↦ Listens address first listeners io.old io.new | None ↦ Timely 0 io.old io.new ]
+    }
+{
+    let mut listeners = Vec::new();
+    let mut number = 0;
+    while number < count {
+        let Some(listener) = listen_at(&address_of(address, first + number)) else {
+            close_all(listeners.as_slice());
+            return None;
+        };
+        listeners.push(listener);
+        number += 1;
+    }
+    Some(listeners)
+}
+
+/// The sockets of all workers, rank 1 first.
+#[partial]
+#[never_panics]
+fn welcome_all(listeners: &[u32], home: &Home, own: &[u32], deadline: u64) -> Option<Vec<u32>>
+    requires count { length listeners.now < 64 }
+    requires own { own.now ≡ hello home.now.job home.now.greeting }
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io {
+        elim result [
+            Some sockets ↦ Welcomes deadline home.now 1 listeners.now sockets io.old io.new
+            | None ↦ Timely deadline io.old io.new
+        ]
+    }
+{
+    let Greeting { transport, rank: _, ranks, layers } = home.greeting;
+    let mut sockets = Vec::new();
+    let mut rank = 1;
+    for &listener in listeners {
+        let wanted = hello(home.job, Greeting { transport, rank, ranks, layers });
+        let Some(socket) = welcome(listener, own, wanted.as_slice(), deadline) else {
+            close_all(sockets.as_slice());
+            return None;
+        };
+        sockets.push(socket);
+        rank += 1;
+    }
+    Some(sockets)
+}
+
+/// What rank 0 does to meet all others.
+#[partial]
+#[never_panics]
+fn meet_workers(home: &Home, own: &[u32], deadline: u64) -> Option<Vec<u32>>
+    requires ranks { (1 < home.now.greeting.ranks) × (home.now.greeting.ranks ≤ 64) }
+    requires port { home.now.port ≤ 65371 }
+    requires own { own.now ≡ hello home.now.job home.now.greeting }
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io {
+        elim result [
+            Some sockets ↦ MeetsWorkers deadline home.now sockets io.old io.new
+            | None ↦ Timely deadline io.old io.new
+        ]
+    }
+{
+    let listeners = listen_on_all(home.address, home.port + 101, home.greeting.ranks as u16 - 1)?;
+    let sockets = welcome_all(listeners.as_slice(), home, own, deadline);
+    close_all(listeners.as_slice());
+    sockets
+}
+
+/// One socket for each rank that this one talks to.
+#[partial]
+#[never_panics]
+fn meet(home: &Home, deadline: u64) -> Option<Vec<u32>>
+    requires ranks { (1 < home.now.greeting.ranks) × (home.now.greeting.ranks ≤ 64) }
+    requires rank { home.now.greeting.rank < home.now.greeting.ranks }
+    requires port { home.now.port ≤ 65371 }
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io {
+        elim result [
+            Some sockets ↦ Meets deadline home.now sockets io.old io.new
+            | None ↦ Timely deadline io.old io.new
+        ]
+    }
+{
+    let own = hello(home.job, home.greeting);
+    let Greeting { transport, rank, ranks, layers } = home.greeting;
+    if rank == 0 {
+        return meet_workers(home, own.as_slice(), deadline);
+    }
+    let wanted = hello(home.job, Greeting { transport, rank: 0, ranks, layers });
+    let address = address_of(home.address, home.port + 100 + rank as u16);
+    let socket = find_root(&address, own.as_slice(), wanted.as_slice(), deadline)?;
+    let mut sockets = Vec::new();
+    sockets.push(socket);
+    Some(sockets)
+}
+
+/// Meets all other ranks, and compares what they run. It takes no longer than until the deadline.
+///
+/// If it fails, the contract only says that it was in time. That all of its sockets are closed then isn't proved.
+#[partial]
+#[never_panics]
+pub fn start(home: &Home, own: &Agreement, deadline: u64) -> Started
+    always io { Own (Timely deadline io.old) io.log }
+    ensures io { StartsAs deadline home.now own.now io.old io.new result }
+{
+    let (rank, ranks) = (home.greeting.rank, home.greeting.ranks);
+    if rank >= ranks || ranks < 2 || ranks > 64 || home.port > 65_371 {
+        return Started::Failed;
+    }
+    let Some(sockets) = meet(home, deadline) else {
+        return Started::Failed;
+    };
+    let mut links = Links::new(rank, ranks, sockets);
+    match links.agree(own, deadline) {
+        Agreed::Yes => Started::Ready(links),
+        Agreed::Differ(found) => Started::Differ(found),
+        Agreed::Broken => Started::Failed,
+    }
+}

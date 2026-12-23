@@ -2,8 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.links.crate.given as given
 from Rattle.wire.specs use AreWords, bytes
+from Rattle.links.specs.Meet use Arrives, Listens, Reaches, Tries, Welcomes
 from Rattle.links.specs.Round use Closes, Talks, heard, told
-from Rattle.links.specs.Talk use Talk, Timely
+from Rattle.links.specs.Talk use Talk, Timely, lets_in, makes
 from Rattle.links.specs.Votes use Each, agreements_words, is_among
 from Rattle.wire.types use agreement-Agreement as Agreement
 from RattleLanguage.Options use all
@@ -72,4 +73,34 @@ agree-read_all = record {
       × ((those : List Agreement) → Each those → now.all.now ≡ agreements_words those
         → (left : List Agreement) × Each left × (those ≡ now.found ++ left) × (now.rest.now ≡ agreements_words left));
   loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub meet-welcome {𝓁} : given.meet-welcome-given {𝓁, _}
+meet-welcome = record {
+  loop-listener = λ now.
+      Tries (lets_in now.listener) (Arrives now.listener now.deadline) now.deadline now.own.now now.wanted.now now.io.old now.io.now;
+}
+
+abbrev pub meet-find_root {𝓁} : given.meet-find_root-given {𝓁, _}
+meet-find_root = record {
+  loop-address = λ now.
+      Tries makes (Reaches now.address.now now.deadline) now.deadline now.own.now now.wanted.now now.io.old now.io.now;
+}
+
+-- Whatever comes after, it adds to what is there.
+abbrev pub meet-listen_on_all {𝓁} : given.meet-listen_on_all-given {𝓁, _}
+meet-listen_on_all = record {
+  loop-number = λ now.
+      Timely 0 now.io.old now.io.now × (now.number ≤ now.count) × (length now.listeners ≡ now.number)
+      × ((more : List ℕ) (after : _) → Listens now.address (now.first + now.number) more now.io.now after
+        → Listens now.address now.first (now.listeners ++ more) now.io.old after);
+}
+
+abbrev pub meet-welcome_all {𝓁} : given.meet-welcome_all-given {𝓁, _}
+meet-welcome_all = record {
+  loop-listener = λ now.
+      Timely now.deadline now.io.old now.io.now × (now.rank + length now.listener-iterator ≡ 1 + length now.listeners.now)
+      × ((more : List ℕ) (after : _)
+        → Welcomes now.deadline now.home.now now.rank now.listener-iterator more now.io.now after
+        → Welcomes now.deadline now.home.now 1 now.listeners.now (now.sockets ++ more) now.io.old after);
 }

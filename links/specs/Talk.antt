@@ -1,6 +1,6 @@
 -- What a rank does with one socket, call by call: which bytes go out and come in, and how long it may wait.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from Rattle.links.types use talk-Came as Came
 from Rattle.std.specs.System.Io use Exchange, bytes_read, bytes_written
@@ -48,12 +48,47 @@ waits entry span = request "ppoll" [ 1, 1, 0 ] [ entry, span ]
 abbrev pub closes : (socket : ℕ) → SystemRequest
 closes socket = request "close" [ socket ] []
 
--- The calls that never wait.
+-- Two bytes for IPv4, two for the port, high byte first, four for the address, and eight zeros.
+abbrev pub address_of : (address : List ℕ) (port : ℕ) → List ℕ
+address_of address port = [ 2, 0, port / 256, port % 256 ] ++ address ++ [ 0, 0, 0, 0, 0, 0, 0, 0 ]
+-- TCP over IPv4, with `SOCK_NONBLOCK` and `SOCK_CLOEXEC`.
+abbrev pub makes : SystemRequest
+makes = request "socket" [ 2, 0x80801, 0 ] []
+
+-- `SO_REUSEADDR`.
+abbrev pub reuses : (socket : ℕ) → SystemRequest
+reuses socket = request "setsockopt_reuseaddr" [ socket, 1, 2, 1, 4 ] [ [ 1, 0, 0, 0 ] ]
+
+-- `TCP_NODELAY`.
+abbrev pub hurries : (socket : ℕ) → SystemRequest
+hurries socket = request "setsockopt_nodelay" [ socket, 6, 1, 1, 4 ] [ [ 1, 0, 0, 0 ] ]
+
+abbrev pub binds : (socket : ℕ) (address : List ℕ) → SystemRequest
+binds socket address = request "bind" [ socket, 1, 16 ] [ address ]
+
+abbrev pub listens : (socket : ℕ) → SystemRequest
+listens socket = request "listen" [ socket, 16 ] []
+
+-- The new socket gets `SOCK_NONBLOCK` and `SOCK_CLOEXEC` too.
+abbrev pub lets_in : (listener : ℕ) → SystemRequest
+lets_in listener = request "accept4" [ listener, 1, 0x80800 ] [ [ 128, 0, 0, 0 ] ]
+
+abbrev pub connects : (socket : ℕ) (address : List ℕ) → SystemRequest
+connects socket address = request "connect" [ socket, 1, 16 ] [ address ]
+
+-- The calls that never wait. Every socket is made with `SOCK_NONBLOCK`, so this includes the last three.
 pub data IsQuick : SystemRequest → Type 0 where
   looks_at_clock : IsQuick looks
   sends_some : {socket : ℕ} {bytes : List ℕ} → IsQuick (sends socket bytes)
   takes_some : {socket size : ℕ} → IsQuick (takes socket size)
   closes_one : {socket : ℕ} → IsQuick (closes socket)
+  makes_one : IsQuick makes
+  sets_reuse : {socket : ℕ} → IsQuick (reuses socket)
+  sets_hurry : {socket : ℕ} → IsQuick (hurries socket)
+  binds_one : {socket : ℕ} {address : List ℕ} → IsQuick (binds socket address)
+  listens_on : {socket : ℕ} → IsQuick (listens socket)
+  lets_one_in : {socket : ℕ} → IsQuick (lets_in socket)
+  connects_one : {socket : ℕ} {address : List ℕ} → IsQuick (connects socket address)
 
 -- The clock shows a time, and the wait right after it isn't longer than what is left then.
 pub record IsWait (deadline : ℕ) (clock call : Exchange) : Type 0 where

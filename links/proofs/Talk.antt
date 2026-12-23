@@ -59,7 +59,7 @@ talk-wait-ppoll-requires it = record {
   io = tt;
 }
 
-waited_as : {deadline : ℕ} {entry span : List ℕ} {before middle after : List Exchange}
+pub waited_as : {deadline : ℕ} {entry span : List ℕ} {before middle after : List Exchange}
     → (now : ℕ) (looked_at : Looks (some now) before middle) → now + time_in span ≤ deadline
     → Appends (waits entry span) middle after
     → Waits deadline before true after
@@ -77,7 +77,7 @@ waited_as {deadline} {entry} {span} {before} {after} now (clock, next, is, known
         in_time = in_time;
       }))
 
-seen : {found : Option ℕ} {now : ℕ} {before after : List Exchange}
+pub seen : {found : Option ℕ} {now : ℕ} {before after : List Exchange}
     → found ≡ some now → Looks found before after → Looks (some now) before after
 seen {before} {after} is = subst (λ it. Looks it before after) is
 
