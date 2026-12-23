@@ -12,11 +12,11 @@ include/ds41_causal_refiner.cuh k_w_out_bs_conf ported refiner::query1, 4 and 8,
 include/ds41_dspark_b2_adapter.hpp project ported adapter::context_of off DS41_DSPARK_B2_ADAPTER
 include/ds41_dspark_diet_cuda.cuh dspark_quant_fp8_to_mxfp4_kernel ported weights::shorten_bytes off DS41_DSPARK_DENSE_FP4
 include/ds41_dspark_diet_cuda.cuh dspark_quant_mk_head_bf16_to_i8_kernel ported weights::shorten_head
-include/ds41_dspark_diet_cuda.cuh dspark_shared_w1w3_swiglu_quant_mxfp4_p20a_kernel todo 150 lines
+include/ds41_dspark_diet_cuda.cuh dspark_shared_w1w3_swiglu_quant_mxfp4_p20a_kernel ported dense::gated8, 16 and 32 off DS41_DSPARK_DENSE_FP4
 include/ds41_dspark_diet_cuda.cuh dspark_shortlist_1ag_rollout_kernel ported shortlist::choose_listed off DS41_DSPARK_MK_SHORTLIST_1AG
 include/ds41_dspark_diet_cuda.cuh dspark_shortlist_extract_top128_i8_kernel ported shortlist::list_best off DS41_DSPARK_MK_SHORTLIST_1AG
-include/ds41_dspark_diet_cuda.cuh rt_fused_qkv_shard_mxfp4_p20a_kernel todo 0 lines
-include/ds41_dspark_diet_cuda.cuh rt_linear_mxfp4_tc_decode_p20a_kernel todo
+include/ds41_dspark_diet_cuda.cuh rt_fused_qkv_shard_mxfp4_p20a_kernel ported dense::shared_rows8, 16 and 32 off DS41_DSPARK_DENSE_FP4
+include/ds41_dspark_diet_cuda.cuh rt_linear_mxfp4_tc_decode_p20a_kernel ported dense::dense8, 16, 32 and 64 (bf16), dense_sums and narrow_sums8, 16, 32 and 64 (f32, narrow with 6 blocks a step), turned8, 16 and 32 (queries), grouped8, 16 and 32 (e4m3) off DS41_DSPARK_DENSE_FP4
 include/ds41_dspark_gumbel_1ag.cuh pack_rows ported gather_once::best_of_tiles off DS41_DSPARK_GUMBEL_1AG
 include/ds41_dspark_gumbel_1ag.cuh pack_top16 ported gather_once::pack_listed off DS41_DSPARK_GUMBEL_1AG
 include/ds41_dspark_gumbel_1ag.cuh score_rows ported gather_once::score_listed off DS41_DSPARK_GUMBEL_1AG

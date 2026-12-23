@@ -678,4 +678,84 @@ for int8 in (True, False):
                 Call(name, grid(42), 256, [Slice(k) for k in b if k != 'sure'] + [Slice('sure', drafts if sure else 0), drafts, depth, scale])
 
 
+# ---------------------------------------------------------------- dense.rs
+def fp4(rng, rows, blocks, low=113, high=121):
+    """Packed e2m1 codes, and a scale for 32 of a row's."""
+    return raw(rng, (rows, blocks * 16)), scales(rng, (rows, blocks), low, high)
+
+
+def codes(rng, rows, blocks): return fp8(rng, (rows, blocks * 32)), scales(rng, (rows, blocks), 118, 126)
+
+
+class Wire:
+    """The ring's control block and the GPU's state before a collective is sent, and its buffers of `size` bytes. `way`: a credit that is there, one that the card's flag gives, no flags from the card, a fault known or not, and the first use of the state."""
+    def __init__(self, rng, way, size, dtype, counter):
+        self.b = b = dict(control=np.zeros(29312, np.uint8), state=np.zeros(640, np.uint8), slab=junk(rng, 3 * size // dtype().nbytes, dtype), waves=np.zeros(128, np.uint8)); last, first = (1001, 1000) if way == 'first' else (1007, 1000)
+        def word(name, at, value, kind=np.uint64): b[name][at:at + kind().nbytes] = np.array([value], kind).view(np.uint8)
+        word('state', 0, last); word('state', 8, first); word('state', 16, 2, np.uint32); word('state', 20, way == 'known', np.uint32); word('state', 160, {'first': 0xFFFFFFFF, 'plain': 0}.get(way, 1), np.uint32)
+        word('state', 224, last + (way == 'there')); word('state', 232, last + (way == 'there')); word('control', 28, 5 * (way == 'fault'), np.uint32); word('control', 32, 1, np.uint32); word('control', 36, 1, np.uint32); word('control', 40, 4096)
+        for slot in range(3): word('control', 128 + 9728 * slot + 384, last - 2)
+        self.links = dict(state={24 + 8 * slot: ('slab', slot * size) for slot in range(3)}); self.port = [Slice('control', 1), Slice('state', 1), Slice('slab', 3 * size // 4), Slice('waves', 1, counter)]
+
+
+WAYS = [dict(way=it) for it in ('there', 'card', 'plain', 'first', 'fault', 'known')] + [dict(way='card', more=1)]; FLAGS = 1 << 31 | 5
+BY_COUNTER = 'the last block to count itself acts, after all others'
+
+
+def product(rng, tile, across, step, mode, bf, rows, columns, blocks, wide=None, first=0, skip=0, way=None, groups=1, more=0):
+    """A layer whose weights have `wide` blocks a row, of which this rank takes `blocks` from `skip` on, from row `first` on. The grid has `more` blocks than it needs."""
+    wide = wide or blocks; a, a_scales = codes(rng, rows, groups * blocks); w, w_scales = fp4(rng, first + groups * columns, wide); out = groups * columns; b = dict(a=a, a_scales=a_scales, w=w, w_scales=w_scales); links = {}; sink = [None, None, None, None, bytes(40)]
+    if mode == 3: b |= dict(codes=junk(rng, (rows, out), np.uint8), code_scales=junk(rng, (rows, out // 32), np.uint8)); sink[2:4] = ['codes', 'code_scales']
+    else: b['out'] = junk(rng, (rows, out), np.uint16 if bf else np.float32)
+    if mode == 1: b |= dict(positions=np.concatenate([[0, 200000], rng.integers(0, 260000, max(rows - 2, 0))]).astype(np.int32)[:rows], frequencies=(1 / 10000 ** (np.arange(32) / 32)).astype(np.float32)); sink[:2] = ['positions', 'frequencies']
+    if way: it = Wire(rng, way, rows * columns * 4, np.float32, 80); b |= it.b; links = it.links; sink[4] = Struct('QQQIII?3x', 'control', 'state', 'waves', 0, 3, FLAGS, True)
+    grid = (columns // (across * 8) + more, -(-rows // tile), groups); at = first * wide + skip; w_, s_ = Slice('w', w.size // 16 - at, at * 16), Slice('w_scales', w_scales.size - at, at)
+    cpp = Call(f'rt_linear_mxfp4_tc_decode_p20a_kernel<{flag(bf)}, {max(tile // 16, 1)}, {across}, {step}, 2, {mode}, 512, false, {tile}>', grid, max(tile // 16, 1) * across * 32,
+               ['a', 'a_scales', 'w', 'w_scales', 'out' if 'out' in b else None, rows, columns, blocks * 32, first, skip * 32, wide * 32, groups * blocks * 32, blocks * 32 if groups > 1 else 0, out, columns if groups > 1 else 0, columns if groups > 1 else 0, *sink])
+    return b, cpp, [Slice('a'), Slice('a_scales'), w_, s_], grid, wide, links
+
+
+for tile, across, step in ((8, 2, 16), (16, 2, 16), (32, 2, 16), (64, 2, 8)):
+    @test(f'dense{tile}', cases=[dict(), dict(rows=max(tile * 3 // 4 - 1, 1), blocks=37, wide=48, first=3, skip=9), dict(rows=tile + 5 if tile == 64 else 1, blocks=160)])
+    def _(rng, tile=tile, across=across, step=step, rows=None, columns=32, blocks=32, **how):
+        rows = rows or tile; b, cpp, port, grid, wide, _ = product(rng, tile, across, step, 0, True, rows, columns, blocks, **how)
+        return b, cpp, Call(f'dense{tile}', grid, cpp.block, [*port, Slice('out', rows * columns // 2), rows, columns, blocks, wide])
+
+
+for name, tile, step in (('dense_sums', 8, 16), ('dense_sums', 16, 16), ('dense_sums', 32, 16), ('dense_sums', 64, 8), ('narrow_sums', 8, 6), ('narrow_sums', 16, 6), ('narrow_sums', 32, 6), ('narrow_sums', 64, 6)):
+    def sums(rng, name=name, tile=tile, step=step, rows=None, columns=32, blocks=24, **how):
+        rows = rows or tile; b, cpp, port, grid, wide, links = product(rng, tile, 2, step, 0, False, rows, columns, blocks, **how); none = Slice('a', 0)
+        ring = [Slice('control', 1), Slice('state', 1), Slice('slab', 3 * rows * columns), Slice('waves', 1, 80)] if links else [none] * 4
+        return b, cpp, Call(f'{name}{tile}', grid, cpp.block, [*port, Slice('out'), *ring, rows, columns, blocks, wide, 3, FLAGS]), (), links
+    test(f'{name}{tile}', cases=[dict(), dict(rows=max(tile * 3 // 4 - 1, 1), blocks=37, wide=48, first=3, skip=9), dict(rows=tile + 5 if tile == 64 else 1, blocks=24)])(sums)
+    if name == 'dense_sums': test(f'{name}{tile}_to_ring', cases=WAYS, handover=BY_COUNTER)(sums)
+
+
+for tile in (8, 16, 32):
+    @test(f'turned{tile}', cases=[dict(), dict(rows=tile * 3 // 4 - 1, blocks=13, first=5), dict(rows=tile + 5 if tile == 32 else 2, columns=1024)])
+    def _(rng, tile=tile, rows=None, columns=512, blocks=16, **how):
+        rows = rows or tile; b, cpp, port, grid, wide, _ = product(rng, tile, 4, 8, 1, True, rows, columns, blocks, **how)
+        return b, cpp, Call(f'turned{tile}', grid, cpp.block, [*port, Slice('positions'), Slice('frequencies'), Slice('out', rows * columns // 2), rows, columns, blocks, wide])
+
+    @test(f'grouped{tile}', cases=[dict(), dict(rows=tile * 3 // 4 - 1, blocks=13, first=32, groups=3), dict(rows=tile + 5 if tile == 32 else 2, blocks=32)])
+    def _(rng, tile=tile, rows=None, columns=64, blocks=16, groups=2, **how):
+        rows = rows or tile; b, cpp, port, grid, wide, _ = product(rng, tile, 4, 16 if tile < 32 else 8, 3, True, rows, columns, blocks, groups=groups, **how); b['a'][0, :blocks * 32] = 0
+        return b, cpp, Call(f'grouped{tile}', grid, cpp.block, [*port, Slice('codes', rows * columns * groups // 4), Slice('code_scales'), rows, columns, blocks, wide, groups])
+
+    def two(rng, tile=tile, rows=None, blocks=32, q=16, kv=8, rank=1, way=None, more=0):
+        rows = rows or tile; warps, step = max(tile // 16, 1), 16 if tile < 32 else 8; a, a_scales = codes(rng, rows, blocks); wq, wq_scales = fp4(rng, (rank + 1) * q, blocks); wkv, wkv_scales = fp4(rng, (rank + 1) * kv, blocks)
+        b = dict(a=a, a_scales=a_scales, q=wq, q_scales=wq_scales, kv=wkv, kv_scales=wkv_scales, out=junk(rng, rows * (q + kv), np.uint16)); it = Wire(rng, way, rows * (q + kv) * 2, np.uint16, 84) if way else None; none = Slice('a', 0); grid = ((q + kv) // 8 + more, -(-rows // tile))
+        of = lambda name, n: [Slice(name, n * blocks, rank * n * blocks * 16), Slice(name + '_scales', n * blocks, rank * n * blocks)]
+        return b | (it.b if it else {}), Call(f'rt_fused_qkv_shard_mxfp4_p20a_kernel<{warps}, 4, {step}, 2, {tile}>', grid, 128, ['a', 'a_scales', 'q', 'q_scales', 'kv', 'kv_scales', 'out', rows, q, kv, blocks * 32, rank * q, rank * kv, Struct('QQQIIQQ', 'control', 'state', 'waves', FLAGS, 0, 0, None) if it else bytes(48)]), \
+            Call(f'shared_rows{tile}', grid, 128, [Slice('a'), Slice('a_scales'), *of('q', q), *of('kv', kv), Slice('out', rows * (q + kv) // 2), *(it.port if it else [none] * 4), rows, q, kv, blocks, FLAGS]), (), it.links if it else {}
+    test(f'shared_rows{tile}', cases=[dict(), dict(rows=tile * 3 // 4 - 1, blocks=37, q=24, kv=16, rank=2), dict(rows=tile + 5 if tile == 32 else 2, blocks=160)])(two)
+    test(f'shared_rows{tile}_to_ring', cases=WAYS, handover=BY_COUNTER)(two)
+
+    @test(f'gated{tile}', handover=BY_COUNTER, cases=[dict(), dict(rows=tile * 3 // 4 - 1, columns=32), dict(rows=tile + 5 if tile == 32 else 2, blocks=160)])
+    def _(rng, tile=tile, rows=None, columns=64, blocks=32):
+        rows = rows or tile; a, a_scales = codes(rng, rows, blocks); a[0, :] = 0; gate, gate_scales = fp4(rng, columns, blocks, 112, 118); up, up_scales = fp4(rng, columns, blocks, 112, 118); grid = (columns // 4, -(-rows // tile))
+        b = dict(a=a, a_scales=a_scales, gate=gate, gate_scales=gate_scales, up=up, up_scales=up_scales, sums=junk(rng, (2, rows, columns), np.float32), arrived=np.zeros(grid[1] * columns // 32, np.uint32), codes=junk(rng, (rows, columns), np.uint8), code_scales=junk(rng, (rows, columns // 32), np.uint8))
+        return b, Call(f'dspark_shared_w1w3_swiglu_quant_mxfp4_p20a_kernel<{max(tile // 16, 1)}, 16, {tile}>', grid, 128, [*b, rows, columns, blocks * 32]), Call(f'gated{tile}', grid, 128, [*[Slice(k) for k in list(b)[:8]], Slice('codes', rows * columns), Slice('code_scales', rows * columns // 32), rows, columns, blocks])
+
+
 if __name__ == '__main__': main('draft_head')

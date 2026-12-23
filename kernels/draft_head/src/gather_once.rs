@@ -103,7 +103,8 @@ mod kernels {
         thread::sync_threads();
         sort!(KEYS, TILE, TILE / 512, thread);
         if thread < EACH {
-            put!(out, (depth * TILES + tile) * EACH + thread, unsafe { KEYS[thread] });
+            let it = unsafe { KEYS[thread] };
+            put!(out, (depth * TILES + tile) * EACH + thread, it);
         }
     }
 

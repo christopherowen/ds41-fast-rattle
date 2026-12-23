@@ -7,6 +7,7 @@ mod calibrate;
 #[allow(dead_code)]
 mod candidates;
 mod choose;
+mod dense;
 mod gather_once;
 #[allow(dead_code)]
 mod heads;
@@ -18,6 +19,7 @@ mod network;
 mod noise;
 mod reduce;
 mod refiner;
+mod ring;
 mod shortlist;
 mod svd;
 #[allow(dead_code)]

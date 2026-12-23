@@ -202,7 +202,8 @@ macro_rules! screen {
                         let sum = sum.wrapping_add(warp::shuffle_down(sum as u32, 2) as i32);
                         let sum = sum.wrapping_add(warp::shuffle_down(sum as u32, 1) as i32);
                         if part == 0 && row < n {
-                            put!(y, i * n + row, sum as f32 * unsafe { SCALES[i] } * scale);
+                            let of_state = unsafe { SCALES[i] };
+                            put!(y, i * n + row, sum as f32 * of_state * scale);
                         }
                     }
                     i += 1;
@@ -254,7 +255,7 @@ macro_rules! tiles {
             ) {
                 static mut X: SharedArray<Quad, { 2 * $m_tile * 8 }, 16> = SharedArray::UNINIT;
                 static mut W: SharedArray<Quad, { 2 * $n_tile * 8 }, 16> = SharedArray::UNINIT;
-                let _ = launch;
+                let _ = (launch, x_scales, scales);
                 let (m, n, wide) = (m as usize, n as usize, wide as usize);
                 let first_row = thread::blockIdx_y() as usize * $m_tile;
                 let first_column = thread::blockIdx_x() as usize * $n_tile;
@@ -559,6 +560,7 @@ macro_rules! rescore {
                 }
                 let token = token as usize;
                 let first = hint::evict_first();
+                let _ = first;
                 let mut sum = 0.0f32;
                 let mut at = lane;
                 while at < $words {
@@ -590,6 +592,7 @@ macro_rules! rescore {
                 let lane = thread::threadIdx_x() as usize;
                 let (turn, turns) = (thread::blockIdx_y(), thread::gridDim_y());
                 let first = hint::evict_first();
+                let _ = first;
                 let mut token = thread::blockIdx_x() as usize * 4 + thread::threadIdx_y() as usize;
                 while token < n {
                     let mut now = heads[token];
@@ -622,6 +625,7 @@ macro_rules! rescore {
                             break;
                         }
                         cached = cached || now >= 0;
+                        let _ = cached;
                         let mut sums = [0.0f32; 4];
                         let mut at = lane;
                         while at < $words {
