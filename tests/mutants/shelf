@@ -1,0 +1,152 @@
+        if stale {
+            self.marks[entry as usize] = Mark::Stale;
+        }
+=>
+
+----
+            Place::Held(job) => free(&mut self.owners, &job.what.blocks),
+=>
+            Place::Held(_) => {}
+----
+ttl > 0 && now >= last && now - last >= ttl
+=>
+ttl > 0 && now >= last && now - last > ttl
+----
+                } else if is_old(self.ttl, now, last) {
+                    names.push(uid);
+                    self.vacate(entry, true);
+=>
+                } else if is_old(self.ttl, now, last) {
+                    names.push(uid);
+                    self.vacate(entry, false);
+----
+        if let Some(entry) = self.find(uid) {
+            self.vacate(entry, true);
+=>
+        if let Some(entry) = self.find(uid) {
+            self.vacate(entry, false);
+----
+is_wanted(slot, job.slot) && !is_describing(entry, self.stage)
+=>
+is_wanted(slot, job.slot)
+----
+                || (self.seq == 18_446_744_073_709_551_615 || (self.all_held() || self.room() < need)))
+=>
+                || (self.seq == 18_446_744_073_709_551_615 || self.all_held()))
+----
+best.is_none() || kept.used < least
+=>
+best.is_none() || kept.used > least
+----
+self.owners[block as usize].is_none() && self.full[block as usize] == flag
+=>
+self.full[block as usize] == flag
+----
+        self.seq += 1;
+=>
+
+----
+            if !fill(&mut self.full, &job.what.blocks) {
+                self.bits = Progress::Behind;
+            }
+            self.stage
+=>
+            self.stage
+----
+marks[entry as usize] = if worked { Mark::Clean } else { Mark::Stale };
+=>
+marks[entry as usize] = Mark::Clean;
+----
+                let step = self.unsettled();
+                if step.is_some() {
+                    return step;
+                }
+=>
+
+----
+            Progress::Written => Some(Step::Sync),
+            Progress::Same => if
+=>
+            Progress::Written => None,
+            Progress::Same => if
+----
+if self.owners[block].is_none() && self.full[block] {
+=>
+if self.full[block] {
+----
+        if self.any_cleared() || (!matches!(self.bits, Progress::Same) || self.zeroed.len() >= 64) {
+=>
+        if !matches!(self.bits, Progress::Same) || self.zeroed.len() >= 64 {
+----
+            if self.zeroed.is_empty() {
+                self.begin(entry);
+                self.work_on()
+            } else {
+                Some(Step::Sync)
+            }
+=>
+            self.begin(entry);
+            self.work_on()
+----
+Stage::Writing(entry) => self.stage = Stage::Describing(entry),
+                    Stage::Sealing(entry) => self.publish(entry),
+=>
+Stage::Writing(entry) => self.stage = Stage::Describing(entry),
+                    Stage::Describing(entry) | Stage::Sealing(entry) => self.publish(entry),
+----
+Step::Entry { entry } => self.stage = Stage::Sealing(entry),
+=>
+Step::Entry { entry } => self.publish(entry),
+----
+Step::Clear { entry } => self.marks[entry as usize] = Mark::Cleared,
+=>
+Step::Clear { entry } => self.marks[entry as usize] = Mark::Clean,
+----
+                if matches!(self.bits, Progress::Written) {
+                    self.bits = Progress::Behind;
+                }
+=>
+
+----
+Stage::Describing(entry) | Stage::Sealing(entry) => self.vacate(entry, true),
+=>
+Stage::Describing(entry) | Stage::Sealing(entry) => self.vacate(entry, false),
+----
+            if uid != but {
+                self.forget(uid);
+            }
+=>
+            self.forget(uid);
+----
+_ => if zeroed.is_empty() { Progress::Same } else { Progress::Behind },
+=>
+_ => Progress::Same,
+----
+marks.push(if let Found::Nothing = one { Mark::Clean } else { Mark::Stale });
+=>
+marks.push(if let Found::Valid(_) = one { Mark::Stale } else { Mark::Clean });
+----
+_ => (all_full(blocks), Progress::Behind),
+=>
+_ => (all_full(blocks), Progress::Same),
+----
+best.is_none() || what.meta.seq > most
+=>
+best.is_none() || what.meta.seq < most
+----
+|| is_in(block, later) {
+=>
+{
+----
+        if self.seq < what.meta.seq {
+            self.seq = what.meta.seq;
+        }
+=>
+
+----
+        if !fill(&mut self.full, &what.blocks) {
+            self.bits = Progress::Behind;
+        }
+        self.marks
+=>
+        self.marks

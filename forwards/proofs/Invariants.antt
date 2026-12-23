@@ -1,0 +1,42 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.forwards.crate.given as given
+use Rattle.forwards.specs as specs
+from Rattle.forwards.specs.Turn use empties
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from RattleGenerated.Prelude use Some
+from native.List use drop, length
+from std.Bool use false, true
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub split {𝓁} : given.split-given {𝓁, _}
+split = record {
+  loop-at = λ now.
+      let left = drop now.at now.shapes.now in
+      (now.at ≤ length now.shapes.now)
+      × (specs.all_parts now.found ++ (now.open ++ specs.those false now.at left) ≡ specs.those false 0 now.shapes.now)
+      × (now.writers ++ specs.those true now.at left ≡ specs.those true 0 now.shapes.now)
+      × (specs.all_fine now.shapes.now now.found ≡ true)
+      × (specs.all_plain now.shapes.now now.open ≡ true)
+      × (specs.any_ends now.shapes.now now.open ≡ now.ends)
+      × (specs.rows_in now.shapes.now now.open ≡ now.rows)
+      × (now.rows ≤ 2048)
+      × (specs.all_write now.shapes.now now.writers ≡ true);
+  loop-at-measure = λ now. length now.shapes - now.at;
+}
+
+abbrev pub place {𝓁} : given.place-given {𝓁, _}
+place = record {
+  loop-at = λ now.
+      (specs.place now.forward.now.kind now.parts.now now.at-iterator now.rest.now now.given
+        ≡ specs.place now.forward.now.kind now.parts.now now.forward.now.parts now.tokens.now now.args.given)
+      × (length now.given ≡ length now.args.given);
+}
+
+
+abbrev pub flight-impl-Flight-new {𝓁} : given.flight-impl-Flight-new-given {𝓁, _}
+flight-impl-Flight-new = record {
+  loop-left = λ now. now.given ++ empties now.left ≡ empties (length now.parts);
+  loop-left-measure = λ now. now.left;
+}

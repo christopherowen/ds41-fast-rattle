@@ -1,0 +1,81 @@
+//! Hashes data in parts, for a comparison with the original.
+//!
+//! The input has questions, one after the other: a count of parts, the length of each part, and the bytes of all.
+//! Numbers have four bytes, the lowest first. The answer is the hash of the parts one after the other, by `Sha256`, and
+//! then that of the whole at once.
+
+#![targets("x86_64-linux")]
+
+use digest::{sha256, Sha256};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() {
+        answer(input.as_slice(), &mut at, &mut output);
+    }
+    write_output(output.as_slice())
+}
+
+fn answer(input: &[u8], at: &mut usize, output: &mut Vec<u8>) {
+    let (mut lengths, mut count) = (Vec::new(), next(input, at));
+    while 0 < count && *at < input.len() {
+        lengths.push(next(input, at) as usize);
+        count -= 1;
+    }
+    let (start, mut parts) = (*at, Sha256::new());
+    for &len in lengths.as_slice() {
+        parts.update(some(input, at, len));
+    }
+    output.extend_from_copies(&parts.finish());
+    if start <= *at && *at <= input.len() {
+        output.extend_from_copies(&sha256(input.split_at(*at).0.split_at(start).1));
+    }
+}
+
+// The next bytes, or as many as there are.
+fn some<'a>(input: &'a [u8], at: &mut usize, len: usize) -> &'a [u8] {
+    if *at > input.len() {
+        return input.split_at(0).0;
+    }
+    let left = input.split_at(*at).1;
+    let count = if len < left.len() { len } else { left.len() };
+    *at += count;
+    left.split_at(count).0
+}
+
+fn next(input: &[u8], at: &mut usize) -> u32 {
+    if let [a, b, c, d] = some(input, at, 4) { u32::from_le_bytes([*a, *b, *c, *d]) } else { 0 }
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

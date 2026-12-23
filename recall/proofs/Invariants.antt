@@ -1,0 +1,171 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.recall.crate.given as given
+from Prim.Native.Nat use zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.recall.specs.Fetch use are_here, emptied, has_asked, many_free
+from Rattle.recall.specs.Hashes use chain_from, chain_of, common, hash
+from Rattle.recall.specs.Index use any_covers, is_among, is_covered_by, kept, line, without
+from Rattle.recall.specs.Payload use InMemory, Pieces, added_all, copies
+from Rattle.recall.specs.Ranks use begins, has_later, looked, next
+from Rattle.recall.crate.proofs.Bests use BestOf
+from Rattle.recall.types use payload-Payload as Payload
+from native.List use drop, length, take
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use none
+from std.Path use ◌≡◌
+
+-- ## Hashes
+
+abbrev pub hashes-hash {𝓁} : given.hashes-hash-given {𝓁, _}
+hashes-hash = record { loop-token = λ now. hash now.now now.token-iterator ≡ hash now.before now.tokens.now; }
+
+abbrev pub hashes-chain {𝓁} : given.hashes-chain-given {𝓁, _}
+hashes-chain = record {
+  loop-rest = λ now. now.all ++ chain_from (length now.rest.now / 128) now.now now.rest.now ≡ chain_of now.tokens.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub hashes-common {𝓁} : given.hashes-common-given {𝓁, _}
+hashes-common = record {
+  loop-at = λ now.
+      (now.at + common (drop now.at now.one.now) (drop now.at now.other.now) ≡ common now.one.now now.other.now)
+      × (now.at ≤ length now.one.now) × (now.at ≤ length now.other.now);
+  loop-at-measure = λ now. length now.one - now.at;
+}
+
+-- ## The index
+
+abbrev pub index-impl-Index-erase {𝓁} : given.index-impl-Index-erase-given {𝓁, _}
+index-impl-Index-erase = record {
+  loop-entry = λ now. now.left ++ without now.uid now.entry-iterator ≡ without now.uid now.entry-iterator-initial;
+}
+
+abbrev pub index-impl-Index-retain {𝓁} : given.index-impl-Index-retain-given {𝓁, _}
+index-impl-Index-retain = record {
+  loop-entry = λ now. now.left ++ kept now.uids.now now.entry-iterator ≡ kept now.uids.now now.entry-iterator-initial;
+}
+
+abbrev pub index-impl-Index-best {𝓁} : given.index-impl-Index-best-given {𝓁, _}
+index-impl-Index-best = record {
+  loop-entry = λ now. BestOf now.engine.now now.prompt.now now.space now.self.now.entries now.entry-iterator now.best;
+}
+
+abbrev pub index-impl-Index-same_line {𝓁} : given.index-impl-Index-same_line-given {𝓁, _}
+index-impl-Index-same_line = record {
+  loop-entry = λ now.
+      now.uids ++ line now.chain.now now.len now.space now.entry-iterator
+          ≡ line now.chain.now now.len now.space now.self.now.entries;
+}
+
+abbrev pub index-impl-Index-covers {𝓁} : given.index-impl-Index-covers-given {𝓁, _}
+index-impl-Index-covers = record {
+  loop-entry = λ now. any_covers now.slot.now now.entry-iterator ≡ any_covers now.slot.now now.self.now.entries;
+}
+
+abbrev pub index-impl-Index-covered_by {𝓁} : given.index-impl-Index-covered_by-given {𝓁, _}
+index-impl-Index-covered_by = record {
+  loop-entry = λ now.
+      now.uids ++ is_covered_by now.slot.now now.left now.entry-iterator
+          ≡ is_covered_by now.slot.now now.most now.self.now.entries;
+}
+
+abbrev pub index-is_among {𝓁} : given.index-is_among-given {𝓁, _}
+index-is_among = record { loop-one = λ now. is_among now.uid now.one-iterator ≡ is_among now.uid now.uids.now; }
+
+-- ## Reading
+
+abbrev pub fetch-impl-Fetch-new {𝓁} : given.fetch-impl-Fetch-new-given {𝓁, _}
+fetch-impl-Fetch-new = record {
+  loop-left = λ now. now.spots ++ many_free now.left ≡ many_free 32;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub fetch-impl-Fetch-are_here {𝓁} : given.fetch-impl-Fetch-are_here-given {𝓁, _}
+fetch-impl-Fetch-are_here = record {
+  loop-left = λ now.
+      (are_here now.left now.at now.self.now.spots ≡ are_here now.count now.first now.self.now.spots)
+      × (now.at + now.left ≡ now.first + now.count);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub fetch-impl-Fetch-empty {𝓁} : given.fetch-impl-Fetch-empty-given {𝓁, _}
+fetch-impl-Fetch-empty = record {
+  loop-left = λ now.
+      (emptied now.left now.at now.self.old.spots ≡ emptied 16 now.from now.self-initial.old.spots)
+      × (now.self.old ≡ record now.self-initial.old { spots = now.self.old.spots; })
+      × (now.at + now.left ≡ now.from + 16) × (length now.self.old.spots ≡ 32);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub fetch-has_asked {𝓁} : given.fetch-has_asked-given {𝓁, _}
+fetch-has_asked = record { loop-spot = λ now. has_asked now.spot-iterator ≡ has_asked now.spots.now; }
+
+-- ## The payload
+
+-- What is still to be added gives the same as all of it would have.
+abbrev pub Adding : (start size pages count place : ℕ) → (table : List ℕ) → (now first : Payload) → Type 0
+Adding start size pages count place table now first =
+    (added_all (count - place) place start size pages table now ≡ added_all count 0 start size pages table first)
+        × (place ≤ count) × InMemory now
+
+abbrev pub payload-impl-Payload-add_pages {𝓁} : given.payload-impl-Payload-add_pages-given {𝓁, _}
+payload-impl-Payload-add_pages = record {
+  loop-place = λ now.
+      Adding now.pool.now.keys now.pool.now.key_bytes now.pool.now.pages now.pages now.place now.table.now now.self.old
+        now.self-initial.old;
+  loop-place-measure = λ now. now.pages - now.place;
+  loop-place-2 = λ now.
+      Adding now.pool.now.index now.pool.now.index_bytes now.pool.now.pages now.pages now.place now.table.now
+        now.self.old now.self-initial.old;
+  loop-place-2-measure = λ now. now.pages - now.place;
+}
+
+abbrev pub payload-impl-Payload-copies {𝓁} : given.payload-impl-Payload-copies-given {𝓁, _}
+payload-impl-Payload-copies = record {
+  loop-piece = λ now.
+      (now.list ++ copies now.skip now.left now.at now.piece-iterator ≡ copies now.from now.count 0 now.self.now.pieces)
+      × (now.at + now.left ≡ now.count) × Pieces now.piece-iterator;
+}
+
+-- ## The ranks
+
+abbrev pub ranks-look {𝓁} : given.ranks-look-given {𝓁, _}
+ranks-look = record {
+  loop-slot = λ now.
+      (now.seen.old ≡ looked now.now (take now.slot now.seen-initial.old) (take now.slot now.parked.now)
+          ++ drop now.slot now.seen-initial.old)
+      × (now.slot ≤ length now.parked.now);
+  loop-slot-measure = λ now. length now.parked - now.slot;
+}
+
+abbrev pub ranks-next {𝓁} : given.ranks-next-given {𝓁, _}
+ranks-next = record {
+  loop-one = λ now.
+      (next now.now now.delay now.slot now.one-iterator now.best now.least
+          ≡ next now.now now.delay 0 now.seen.now none 0)
+      × (now.slot + length now.one-iterator ≡ length now.seen.now);
+}
+
+abbrev pub ranks-begins {𝓁} : given.ranks-begins-given {𝓁, _}
+ranks-begins = record {
+  loop-at = λ now.
+      (begins (now.count - now.at) (drop now.at now.one.now) (drop now.at now.other.now)
+          ≡ begins now.count now.one.now now.other.now)
+      × (now.at ≤ now.count);
+  loop-at-measure = λ now. now.count - now.at;
+}
+
+abbrev pub ranks-has_later {𝓁} : given.ranks-has_later-given {𝓁, _}
+ranks-has_later = record {
+  loop-other = λ now. has_later now.slot.now now.len now.other-iterator ≡ has_later now.slot.now now.len now.others.now;
+}
+
+abbrev pub ranks-can_store {𝓁} : given.ranks-can_store-given {𝓁, _}
+ranks-can_store = record {
+  loop-source = λ now.
+      (now.source ≤ 4) × ((at : ℕ) → at < now.source
+        → now.len / native.List.get_or now.ratios.now at 0 ≤ native.List.get_or now.sources.now at 0);
+  loop-source-measure = λ now. 4 - now.source;
+}

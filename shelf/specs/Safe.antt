@@ -1,0 +1,177 @@
+-- What a crash can't break. Start at `Right` and `Has`, and then `Safe`.
+
+from Prim.Native.Nat use ℕ
+from Rattle.shelf.specs.Calls use is_describing, is_full, mark_at, place_at, what_of
+from Rattle.shelf.specs.Disk use
+    Cell, Content, Disk, Image, Junk, Last, May, Of, Synced, Tried, Unsure, Wrote, Zeros, at
+from Rattle.shelf.specs.Sane use Fits
+from Rattle.shelf.types use
+    Bits, Clean, Clear, Cleared, Data, Describing, Entry, Kept, Mark, Place, Progress, Record, Same, Sealing, Shelf,
+    Stage, Step, Stored, Sum, Sync, Usage, Writing, Written, Zero
+from RattleGenerated.Prelude use ⊤
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## What is read after a crash
+
+-- These are two records, and no block is in both.
+pub record Apart (one other : Record) : Type 0 where
+  pub names : one.meta.uid ≢ other.meta.uid
+  pub numbers : one.meta.seq ≢ other.meta.seq
+  pub blocks : (here there block : ℕ) → get_elem? one.blocks here ≡ some block
+      → get_elem? other.blocks there ≢ some block
+
+pub record Right (image : Image) : Type 0 where
+  -- The blocks of an entry have exactly the data of its record, and all of it.
+  pub whole : (entry index block : ℕ) (what : Record) (sum : Sum) → image.entries entry ≡ some what
+      → get_elem? what.blocks index ≡ some block → get_elem? what.sums index ≡ some sum
+      → image.blocks block ≡ Of what.meta.seq index sum
+  pub fits : (entry : ℕ) (what : Record) → image.entries entry ≡ some what
+      → Fits what × (length what.sums ≡ length what.blocks)
+  -- What isn't zero is marked, so that it will be erased.
+  pub marked : (block : ℕ) → image.blocks block ≢ Zeros → image.bits block ≡ true
+  pub apart : (one other : ℕ) (what that : Record) → image.entries one ≡ some what → image.entries other ≡ some that
+      → one ≢ other → Apart what that
+
+-- The records that are stored are there.
+abbrev pub Has : Image → List Place → Type 0
+Has image places = (entry : ℕ) (kept : Kept) → place_at entry places ≡ Stored kept → image.entries entry
+    ≡ some kept.what
+
+-- ## What a step does to the disk
+
+-- From when `next` gives it, until `done`. A block or an entry may be torn. A bit is the old one or the new one.
+abbrev pub begun : Option Step → Shelf → Disk → Disk
+begun none _ disk = disk
+begun (some (Clear entry)) _ disk = record disk { entries = at entry (λ cell. Tried none cell) disk.entries; }
+begun (some (Entry entry)) shelf disk = record disk {
+  entries = at entry (λ cell. Tried (what_of (place_at entry shelf.places)) (Tried none cell)) disk.entries;
+}
+begun (some (Data _ _ _ block)) _ disk = record disk { blocks = at block (λ cell. Tried Junk cell) disk.blocks; }
+begun (some (Zero block)) _ disk = record disk { blocks = at block (λ cell. Tried Junk cell) disk.blocks; }
+begun (some Bits) shelf disk = record disk { bits = λ block. Tried (is_full block shelf.full) (disk.bits block); }
+begun (some Sync) _ disk = disk
+begun (some Usage) _ disk = disk
+
+-- What was tried has worked.
+abbrev pub confirmed : {V : Type 0} → Cell V → Cell V
+confirmed (Tried v cell) = Wrote v cell
+confirmed cell = cell
+
+abbrev pub synced_all : Disk → Disk
+synced_all disk = record {
+  entries = λ entry. Synced (disk.entries entry);
+  blocks = λ block. Synced (disk.blocks block);
+  bits = λ block. Synced (disk.bits block);
+}
+
+abbrev pub unsure_all : Disk → Disk
+unsure_all disk = record {
+  entries = λ entry. Unsure (disk.entries entry);
+  blocks = λ block. Unsure (disk.blocks block);
+  bits = λ block. Unsure (disk.bits block);
+}
+
+-- After a step that worked. `sum` is that of the block that was written.
+abbrev pub after : Step → Sum → Disk → Disk
+after (Clear entry) _ disk = record disk { entries = at entry confirmed disk.entries; }
+after (Entry entry) _ disk = record disk { entries = at entry confirmed disk.entries; }
+after (Data seq _ index block) sum disk =
+    record disk { blocks = at block (λ cell. Wrote (Of seq index sum) cell) disk.blocks; }
+after (Zero block) _ disk = record disk { blocks = at block (λ cell. Wrote Zeros cell) disk.blocks; }
+after Bits _ disk = record disk { bits = λ block. confirmed (disk.bits block); }
+after Sync _ disk = synced_all disk
+after Usage _ disk = disk
+
+-- A sync that failed may have lost any write since the last one that worked. For another step, `begun` has said all.
+abbrev pub after_failure : Step → Disk → Disk
+after_failure Sync disk = unsure_all disk
+after_failure (Clear _) disk = disk
+after_failure (Entry _) disk = disk
+after_failure (Data _ _ _ _) disk = disk
+after_failure (Zero _) disk = disk
+after_failure Bits disk = disk
+after_failure Usage disk = disk
+
+abbrev pub ended : Option Step → (worked : Bool) → Sum → Disk → Disk
+ended none _ _ disk = disk
+ended (some step) true sum disk = after step sum disk
+ended (some step) false _ disk = after_failure step disk
+
+-- ## What always holds
+
+-- `Right`, for whatever a crash may leave.
+pub record Sound (disk : Disk) : Type 0 where
+  pub whole : (entry index block : ℕ) (what : Record) (sum : Sum) → May (disk.entries entry) (some what)
+      → get_elem? what.blocks index ≡ some block → get_elem? what.sums index ≡ some sum
+      → (x : Content) → May (disk.blocks block) x → x ≡ Of what.meta.seq index sum
+  pub fits : (entry : ℕ) (what : Record) → May (disk.entries entry) (some what)
+      → Fits what × (length what.sums ≡ length what.blocks)
+  pub marked : (block : ℕ) (x : Content) → May (disk.blocks block) x → x ≢ Zeros
+      → (bit : Bool) → May (disk.bits block) bit → bit ≡ true
+  pub apart : (one other : ℕ) (what that : Record) → May (disk.entries one) (some what) → May (disk.entries other)
+      (some that)
+      → one ≢ other → Apart what that
+
+-- `Has`, for whatever a crash may leave.
+abbrev pub Kept_on : (ℕ → Cell (Option Record)) → List Place → Type 0
+Kept_on entries places = (entry : ℕ) (kept : Kept) → place_at entry places ≡ Stored kept
+    → (x : Option Record) → May (entries entry) x → x ≡ some kept.what
+
+pub record Entries (places : List Place) (marks : List Mark) (stage : Stage) (entries : ℕ → Cell (Option Record)) :
+    Type 0 where
+  pub clean : (entry : ℕ) → mark_at entry marks ≡ Clean → ((kept : Kept) → place_at entry places ≢ Stored kept)
+      → is_describing entry stage ≡ false → (x : Option Record) → May (entries entry) x → x ≡ none
+  pub cleared : (entry : ℕ) → mark_at entry marks ≡ Cleared → (x : Option Record) → Last (entries entry) x → x ≡ none
+
+pub record Marks (full : List Bool) (bits : Progress) (zeroed : List ℕ) (disk : Disk) : Type 0 where
+  pub full_is : (block : ℕ) (x : Content) → May (disk.blocks block) x → x ≢ Zeros → is_full block full ≡ true
+  pub same : bits ≡ Same → (block : ℕ) (bit : Bool) → May (disk.bits block) bit → bit ≡ is_full block full
+  pub written : bits ≡ Written → (block : ℕ) (bit : Bool) → Last (disk.bits block) bit → bit ≡ is_full block full
+  pub zeros : (index block : ℕ) → get_elem? zeroed index ≡ some block → (x : Content) → Last (disk.blocks block) x
+      → x ≡ Zeros
+
+-- The job that is being written.
+pub record Writes (places : List Place) (stage : Stage) (disk : Disk) : Type 0 where
+  pub apart_writing : (entry other : ℕ) (what that : Record) → stage ≡ Writing entry
+      → what_of (place_at entry places) ≡ some what → May (disk.entries other) (some that) → Apart what that
+  pub apart_describing : (entry other : ℕ) (what that : Record) → is_describing entry stage ≡ true
+      → what_of (place_at entry places) ≡ some what → May (disk.entries other) (some that) → entry ≢ other
+          → Apart what that
+  pub written : (entry index block : ℕ) (what : Record) (sum : Sum) → stage ≡ Writing entry
+      → what_of (place_at entry places) ≡ some what → get_elem? what.blocks index ≡ some block
+      → get_elem? what.sums index ≡ some sum → (x : Content) → Last (disk.blocks block) x
+          → x ≡ Of what.meta.seq index sum
+  pub there : (entry index block : ℕ) (what : Record) (sum : Sum) → is_describing entry stage ≡ true
+      → what_of (place_at entry places) ≡ some what → get_elem? what.blocks index ≡ some block
+      → get_elem? what.sums index ≡ some sum → (x : Content) → May (disk.blocks block) x
+          → x ≡ Of what.meta.seq index sum
+  -- What its entry may be.
+  pub may_be : (entry : ℕ) (that : Record) → is_describing entry stage ≡ true → May (disk.entries entry) (some that)
+      → what_of (place_at entry places) ≡ some that
+  pub described : (entry : ℕ) → stage ≡ Sealing entry → (x : Option Record) → Last (disk.entries entry) x
+      → x ≡ what_of (place_at entry places)
+
+-- What the step that runs has done to the disk so far.
+abbrev pub Tries : Option Step → List Place → List Bool → Disk → Type 0
+Tries none _ _ _ = ⊤
+Tries (some (Clear entry)) _ _ disk = (cell : Cell (Option Record)) × (disk.entries entry ≡ Tried none cell)
+Tries (some (Entry entry)) places _ disk =
+    (cell : Cell (Option Record)) × (disk.entries entry ≡ Tried (what_of (place_at entry places)) cell)
+Tries (some Bits) _ full disk = (block : ℕ) → (cell : Cell Bool) × (disk.bits block ≡ Tried (is_full block full) cell)
+Tries (some (Data _ _ _ block)) _ _ disk = May (disk.blocks block) Junk
+Tries (some (Zero block)) _ _ disk = May (disk.blocks block) Junk
+Tries (some Sync) _ _ _ = ⊤
+Tries (some Usage) _ _ _ = ⊤
+
+pub record Safe (shelf : Shelf) (disk : Disk) : Type 0 where
+  pub sound : Sound disk
+  pub has : Kept_on disk.entries shelf.places
+  pub entries : Entries shelf.places shelf.marks shelf.stage disk.entries
+  pub marks : Marks shelf.full shelf.bits shelf.zeroed disk
+  pub writes : Writes shelf.places shelf.stage disk
+  pub tries : Tries shelf.doing shelf.places shelf.full disk

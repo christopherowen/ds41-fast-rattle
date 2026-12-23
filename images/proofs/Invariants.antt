@@ -1,0 +1,66 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.images.crate.given as given
+use Rattle.images.specs as specs
+from native.List use drop, length, take
+from std.Path use ◌≡◌
+from std.Logic use ◌⊎◌
+
+abbrev pub double-quotient {𝓁} : given.double-quotient-given {𝓁, _}
+double-quotient = record {
+  loop-scaled = λ now. specs.IsPower now.parts × (now.scaled ≡ now.num * now.parts) × (now.scaled < 2 ^ 53 * now.den);
+  loop-scaled-measure = λ now. 2 ^ 52 * now.den - now.scaled;
+}
+
+abbrev pub double-rounded {𝓁} : given.double-rounded-given {𝓁, _}
+double-rounded = record {
+  loop-num = λ now. specs.IsPower now.step × specs.IsPower now.left × (now.step * now.left ≡ now.parts) × (2 ^ 52 * now.step ≤ now.num);
+  loop-num-measure = λ now. now.left;
+}
+
+abbrev pub double-root {𝓁} : given.double-root-given {𝓁, _}
+double-root = record {
+  loop-rest = λ now. specs.IsPower now.parts × specs.IsPower now.rest × (now.parts * now.parts * now.rest ≡ now.of.parts);
+  loop-rest-measure = λ now. now.rest;
+  loop-scaled = λ now. specs.IsPower now.parts × (now.of.whole * now.parts * now.parts ≡ now.scaled * now.of.parts)
+      × (now.scaled < 2 ^ 106) × (0 < now.scaled);
+  loop-scaled-measure = λ now. 2 ^ 104 - now.scaled;
+  loop-gap = λ now. specs.IsPower now.gap × (now.low * now.low ≤ now.scaled) × (now.scaled < (now.low + now.gap) * (now.low + now.gap))
+      × (now.low + now.gap ≤ 2 ^ 53);
+  loop-gap-measure = λ now. now.gap;
+}
+
+abbrev pub size-png {𝓁} : given.size-png-given {𝓁, _}
+size-png = record {
+  loop-left = λ now. (now.at ≤ 2 ^ 33)
+      × (specs.png_from now.left now.file.now now.at ≡ specs.png_from now.most now.file.now 8);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub size-jpeg {𝓁} : given.size-jpeg-given {𝓁, _}
+size-jpeg = record {
+  loop-left = λ now. (now.at ≤ 2 ^ 33)
+      × (specs.jpeg_from now.left now.file.now now.at ≡ specs.jpeg_from now.most now.file.now 2);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub spans-are_placeholders {𝓁} : given.spans-are_placeholders-given {𝓁, _}
+spans-are_placeholders = record {
+  loop-at = λ now. (now.from ≤ now.at) × (now.at ≤ now.to)
+      × (specs.is_placeholders (take (now.to - now.at) (drop now.at now.tokens.now))
+        ≡ specs.is_placeholders (take (now.to - now.from) (drop now.from now.tokens.now)));
+  loop-at-measure = λ now. now.to - now.at;
+}
+
+abbrev pub spans-may_have {𝓁} : given.spans-may_have-given {𝓁, _}
+spans-may_have = record {
+  loop-span = λ now. (now.rows ≤ 4096) × (now.rows + specs.rows_in now.span-iterator ≡ specs.rows_in now.spans.now)
+      × (specs.fits now.from now.prompt.now now.span-iterator ≡ specs.fits 0 now.prompt.now now.spans.now);
+}
+
+abbrev pub spans-rows_before {𝓁} : given.spans-rows_before-given {𝓁, _}
+spans-rows_before = record {
+  loop-span = λ now. (now.rows + specs.rows_in now.span-iterator ≤ specs.rows_in now.spans.now)
+      × (now.rows + specs.before now.kept now.at now.span-iterator ≡ specs.before now.kept now.at now.spans.now);
+}

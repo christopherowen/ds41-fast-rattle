@@ -1,0 +1,134 @@
+//! Reads orders and answers, for a comparison with the mover.
+//!
+//! All numbers have four bytes, the lowest first. A question is a kind, how many bytes follow, and these.
+//!
+//! - 0: the words of an order. The answer is how many words `message` writes for what was read, and these words, or a 0
+//!   if there is no such order.
+//! - 1: the bytes that came through a pipe. The answer is 0 if no answer begins so, 1 and how many bytes are needed if
+//!   more have to come, and 2, how many bytes the answer has, its kind and its fields.
+
+#![targets("x86_64-linux")]
+
+use orders::{message, order_of, suits, take, Answer, Order, Taken};
+use std::io;
+use std::vec::Vec;
+use wire::words::{from_bytes, word};
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut rest = input.as_slice();
+    while rest.len() >= 8 {
+        let (head, later) = rest.split_at(8);
+        let count = number(head, 4) as usize;
+        if later.len() < count {
+            return 2;
+        }
+        let (question, later) = later.split_at(count);
+        rest = later;
+        if number(head, 0) == 0 {
+            order(&mut output, question);
+        } else {
+            answer(&mut output, question);
+        }
+    }
+    write_output(output.as_slice())
+}
+
+fn order(output: &mut Vec<u8>, question: &[u8]) {
+    if let Some(words) = from_bytes(question) {
+        if let Some(order) = order_of(words.as_slice()) {
+            if let Some(again) = message(&order) {
+                put_list(output, again.as_slice());
+                return;
+            }
+        }
+    }
+    put(output, 0);
+}
+
+fn answer(output: &mut Vec<u8>, question: &[u8]) {
+    match take(question) {
+        Taken::Wrong => put(output, 0),
+        Taken::More(count) => {
+            put(output, 1);
+            put_size(output, count);
+        }
+        Taken::Whole(answer, count) => {
+            put(output, 2);
+            put_size(output, count);
+            put(output, if suits(&Order::Warm, &answer) { 1 } else { 0 });
+            match answer {
+                Answer::Done => put(output, 1),
+                Answer::Full => put(output, 2),
+                Answer::Tokens { tokens } => {
+                    put(output, 3);
+                    put_size(output, tokens.len());
+                    for &token in tokens.as_slice() {
+                        put(output, word(token));
+                    }
+                }
+                Answer::Drafts { tokens, sure } => {
+                    put(output, 4);
+                    put_list(output, tokens.as_slice());
+                    put_list(output, sure.as_slice());
+                }
+                Answer::Failed { why } => {
+                    put(output, 5);
+                    put_size(output, why.len());
+                    output.extend_from_copies(why.as_slice());
+                }
+            }
+        }
+    }
+}
+
+fn number(bytes: &[u8], at: usize) -> u32
+    requires there { at + 4 ≤ length bytes.now }
+{
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+fn put_size(output: &mut Vec<u8>, size: usize) {
+    put(output, (size % 4294967296) as u32);
+}
+
+fn put_list(output: &mut Vec<u8>, list: &[u32]) {
+    put_size(output, list.len());
+    for &value in list {
+        put(output, value);
+    }
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

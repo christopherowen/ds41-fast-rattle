@@ -1,0 +1,492 @@
+-- Taking a character at a time gives what `sent` and `stop_of` say, which see the whole text.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.calls.types use Letter
+from Rattle.stops.specs use
+    Waits, after, could, ended, ends, ends_thought, first, goes_on, has_end, is_end, is_full, is_some, is_used, meets, one_if, or_else, says, sent, settle, settle_at, shorter, shortest, starts, step,
+    stop_of, takes, takes_one, tells, to_end, unless, why, written
+from Rattle.stops.types use End, Filter, Run, Token
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub true_or_not : (is : Bool) → (is ≡ true) ⊎ (is ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+-- ## One stop sequence
+
+starts-short : (text : List Letter) (stop : List ℕ) → starts text stop ≡ true → length stop ≤ length text
+starts-short _ [] _ = omega only
+starts-short [] (_ ∷ _) never = absurd (grind only never)
+starts-short (_ ∷ text) (_ ∷ stop) is = let less = starts-short text stop (grind_qf only is) in omega only less
+
+starts-more : (text more : List Letter) (stop : List ℕ) → starts text stop ≡ true → starts (text ++ more) stop ≡ true
+starts-more _ _ [] _ = refl
+starts-more [] _ (_ ∷ _) never = absurd (grind only never)
+starts-more (one ∷ text) more (_ ∷ stop) is = let then = starts-more text more stop (grind_qf only is) in grind_qf only (is, then)
+
+-- If the text can't grow into it, it doesn't.
+starts-later : (text more : List Letter) (stop : List ℕ) → starts text stop ≡ false → goes_on text stop ≡ false
+    → starts (text ++ more) stop ≡ false
+starts-later _ _ [] never _ = absurd (grind only never)
+starts-later [] _ (_ ∷ _) _ never = absurd (grind only never)
+starts-later (one ∷ text) more (wanted ∷ stop) not_here not_on = elim (true_or_not (eqb one.code wanted)) [
+  | inl same ↦ let then = starts-later text more stop (grind_qf only (not_here, same)) (grind_qf only (not_on, same)) in grind_qf only then
+  | inr other ↦ grind_qf only other
+]
+
+starts-long : (text more : List Letter) (stop : List ℕ) → starts text stop ≡ false → starts (text ++ more) stop ≡ true
+    → length text < length stop
+starts-long _ _ [] never _ = absurd (grind only never)
+starts-long [] _ (_ ∷ _) _ _ = omega only
+starts-long (_ ∷ text) more (_ ∷ stop) not_here is =
+    let less = starts-long text more stop (grind_qf only (not_here, is)) (grind_qf only is) in omega only less
+
+-- ## The shortest one
+
+abbrev stands : (text : List Letter) (stop : List ℕ) → Bool
+stands text stop = is_full stop && starts text stop
+
+abbrev add : (here : Bool) (stop : List ℕ) (rest : Option (List ℕ)) → Option (List ℕ)
+add here stop rest = cond here (shorter stop rest) rest
+
+not-less : (a b : ℕ) → ltb a b ≡ false → b ≤ a
+not-less a b is = grind only is
+
+is-less : (a b : ℕ) → a < b → ltb a b ≡ true
+is-less a b is = grind only is
+
+not-more : (a b : ℕ) → b ≤ a → ltb a b ≡ false
+not-more a b is = grind only is
+
+-- What is true of both is true of the one that is found.
+add-all : (Good : List ℕ → Type 0) (here : Bool) (stop : List ℕ) (rest : Option (List ℕ)) {found : List ℕ}
+    → (here ≡ true → Good stop) → ((other : List ℕ) → rest ≡ Some other → Good other)
+    → add here stop rest ≡ Some found → Good found
+add-all Good false stop rest {found = found} _ others is = others found is
+add-all Good true stop None {found = found} one _ is = subst Good (grind_qf only is) (one refl)
+add-all Good true stop (Some other) {found = found} one others is = elim (true_or_not (ltb (length other) (length stop))) [
+  | inl less ↦ subst Good (grind_qf only (is, less)) (others other refl)
+  | inr more ↦ subst Good (grind_qf only (is, more)) (one refl)
+]
+
+add-none : (here : Bool) (stop : List ℕ) (rest : Option (List ℕ)) → add here stop rest ≡ None → (here ≡ false) × (rest ≡ None)
+add-none false _ _ is = (refl, is)
+add-none true stop None never = absurd (grind_qf only never)
+add-none true stop (Some other) never = absurd (elim (true_or_not (ltb (length other) (length stop))) [
+  | inl less ↦ grind_qf only (never, less)
+  | inr more ↦ grind_qf only (never, more)
+])
+
+-- When there is more text, the stop sequences that come to it are longer than all of the text before.
+add-more : (here there : Bool) (stop : List ℕ) (rest later : Option (List ℕ)) (most : ℕ) {found : List ℕ}
+    → (here ≡ true → (there ≡ true) × (length stop ≤ most))
+    → (here ≡ false → there ≡ true → most < length stop)
+    → ((other : List ℕ) → rest ≡ Some other → (later ≡ Some other) × (length other ≤ most))
+    → (rest ≡ None → (other : List ℕ) → later ≡ Some other → most < length other)
+    → add here stop rest ≡ Some found → add there stop later ≡ Some found
+add-more false there stop None later most _ _ _ _ never = absurd (grind_qf only never)
+add-more false false stop (Some other) later most {found = found} _ _ olds _ is = (olds other refl).0 ∙ is
+add-more false true stop (Some other) later most {found = found} _ new olds _ is =
+    let old = olds other refl in
+    let less = is-less (length other) (length stop) (let long = new refl refl in let short = old.1 in omega only (long, short)) in
+    rw (old.0, less) is
+add-more true there stop None None most here _ _ _ is = rw ((here refl).0) is
+add-more true there stop None (Some other) most here _ _ news is =
+    let long = news refl other refl in
+    let short = (here refl).1 in
+    rw ((here refl).0, not-more (length other) (length stop) (omega only (long, short))) is
+add-more true there stop (Some other) later most here _ olds _ is = rw ((here refl).0, (olds other refl).0) is
+
+shortest-short : (stops : List (List ℕ)) (text : List Letter) {found : List ℕ} → shortest stops text ≡ Some found
+    → length found ≤ length text
+shortest-short [] _ never = absurd (grind only never)
+shortest-short (stop ∷ stops) text {found = found} is =
+    add-all (λ it. length it ≤ length text) (stands text stop) stop (shortest stops text) {found = found}
+      (λ yes. starts-short text stop (grind_qf only yes))
+      (λ other known. shortest-short stops text {found = other} known) is
+
+stands-long : (text more : List Letter) (stop : List ℕ) → stands text stop ≡ false → stands (text ++ more) stop ≡ true
+    → length text < length stop
+stands-long text more stop not_here is = starts-long text more stop (grind_qf only (not_here, is)) (grind_qf only is)
+
+shortest-long : (stops : List (List ℕ)) (text more : List Letter) {found : List ℕ} → shortest stops text ≡ None
+    → shortest stops (text ++ more) ≡ Some found → length text < length found
+shortest-long [] _ _ _ never = absurd (grind only never)
+shortest-long (stop ∷ stops) text more {found = found} none is =
+    let (not_here, nothing) = add-none (stands text stop) stop (shortest stops text) none in
+    add-all (λ it. length text < length it) (stands (text ++ more) stop) stop (shortest stops (text ++ more)) {found = found}
+      (stands-long text more stop not_here)
+      (λ other known. shortest-long stops text more {found = other} nothing known) is
+
+shortest-later : (stops : List (List ℕ)) (text more : List Letter) → shortest stops text ≡ None → could stops text ≡ false
+    → shortest stops (text ++ more) ≡ None
+shortest-later [] _ _ _ _ = refl
+shortest-later (stop ∷ stops) text more none never =
+    let (not_here, nothing) = add-none (stands text stop) stop (shortest stops text) none in
+    rw (not_there (is_full stop) refl not_here, shortest-later stops text more nothing (grind_qf only never)) refl
+  where
+    not_there : (full : Bool) → is_full stop ≡ full → stands text stop ≡ false → stands (text ++ more) stop ≡ false
+    not_there false empty _ = grind_qf only empty
+    not_there true full not_here = let later = starts-later text more stop (grind_qf only (full, not_here)) (grind_qf only never) in grind_qf only later
+
+shortest-more : (stops : List (List ℕ)) (text more : List Letter) {found : List ℕ} → shortest stops text ≡ Some found
+    → shortest stops (text ++ more) ≡ Some found
+shortest-more [] _ _ never = absurd (grind only never)
+shortest-more (stop ∷ stops) text more {found = found} is =
+    add-more (stands text stop) (stands (text ++ more) stop) stop (shortest stops text) (shortest stops (text ++ more)) (length text)
+      {found = found}
+      (λ yes. (let still = starts-more text more stop (grind_qf only yes) in grind_qf only (yes, still), starts-short text stop (grind_qf only yes)))
+      (stands-long text more stop)
+      (λ other known. (shortest-more stops text more {found = other} known, shortest-short stops text {found = other} known))
+      (λ nothing other known. shortest-long stops text more {found = other} nothing known) is
+
+-- ## What is let go
+
+settle-sent : (stops : List (List ℕ)) (held rest : List Letter)
+    → sent false stops (held ++ rest)
+      ≡ (settle false stops held).0 ++ unless (settle false stops held).1 (sent false stops ((settle false stops held).2 ++ rest))
+settle-sent _ [] _ = refl
+settle-sent stops (one ∷ held) rest = let then = settle-sent stops held rest in by (shortest stops (one ∷ held)) refl then
+  where
+    by : (hit : Option (List ℕ)) → shortest stops (one ∷ held) ≡ hit
+        → sent false stops (held ++ rest)
+          ≡ (settle false stops held).0 ++ unless (settle false stops held).1 (sent false stops ((settle false stops held).2 ++ rest))
+        → sent false stops ((one ∷ held) ++ rest)
+          ≡ (settle false stops (one ∷ held)).0
+            ++ unless (settle false stops (one ∷ held)).1 (sent false stops ((settle false stops (one ∷ held)).2 ++ rest))
+    by (Some stop) known _ = rw (known, shortest-more stops (one ∷ held) rest {found = stop} known) refl
+    by None known then = elim (true_or_not (could stops (one ∷ held))) [
+      | inl holds ↦ rw (known, holds) refl
+      | inr never ↦ rw (known, never, shortest-later stops (one ∷ held) rest known never) (ap (one ∷◌) then)
+    ]
+
+settle-stop : (stops : List (List ℕ)) (held rest : List Letter)
+    → stop_of false stops (held ++ rest)
+      ≡ or_else (settle false stops held).1 (stop_of false stops ((settle false stops held).2 ++ rest))
+settle-stop _ [] _ = refl
+settle-stop stops (one ∷ held) rest = let then = settle-stop stops held rest in by (shortest stops (one ∷ held)) refl then
+  where
+    by : (hit : Option (List ℕ)) → shortest stops (one ∷ held) ≡ hit
+        → stop_of false stops (held ++ rest)
+          ≡ or_else (settle false stops held).1 (stop_of false stops ((settle false stops held).2 ++ rest))
+        → stop_of false stops ((one ∷ held) ++ rest)
+          ≡ or_else (settle false stops (one ∷ held)).1 (stop_of false stops ((settle false stops (one ∷ held)).2 ++ rest))
+    by (Some stop) known _ = rw (known, shortest-more stops (one ∷ held) rest {found = stop} known) refl
+    by None known then = elim (true_or_not (could stops (one ∷ held))) [
+      | inl holds ↦ rw (known, holds) refl
+      | inr never ↦ rw (known, never, shortest-later stops (one ∷ held) rest known never) then
+    ]
+
+pub ends-sent : (stops : List (List ℕ)) (held : List Letter) → (settle true stops held).0 ≡ sent false stops held
+ends-sent _ [] = refl
+ends-sent stops (one ∷ held) = let then = ends-sent stops held in by (shortest stops (one ∷ held)) refl then
+  where
+    by : (hit : Option (List ℕ)) → shortest stops (one ∷ held) ≡ hit → (settle true stops held).0 ≡ sent false stops held
+        → (settle true stops (one ∷ held)).0 ≡ sent false stops (one ∷ held)
+    by (Some stop) known _ = rw known refl
+    by None known then = rw known (ap (one ∷◌) then)
+
+pub ends-stop : (stops : List (List ℕ)) (held : List Letter) → (settle true stops held).1 ≡ stop_of false stops held
+ends-stop _ [] = refl
+ends-stop stops (one ∷ held) = let then = ends-stop stops held in by (shortest stops (one ∷ held)) refl then
+  where
+    by : (hit : Option (List ℕ)) → shortest stops (one ∷ held) ≡ hit → (settle true stops held).1 ≡ stop_of false stops held
+        → (settle true stops (one ∷ held)).1 ≡ stop_of false stops (one ∷ held)
+    by (Some stop) known _ = rw known refl
+    by None known then = rw known then
+
+pub ends-held : (stops : List (List ℕ)) (held : List Letter) → (settle true stops held).2 ≡ []
+ends-held _ [] = refl
+ends-held stops (one ∷ held) = let then = ends-held stops held in by (shortest stops (one ∷ held)) refl then
+  where
+    by : (hit : Option (List ℕ)) → shortest stops (one ∷ held) ≡ hit → (settle true stops held).2 ≡ []
+        → (settle true stops (one ∷ held)).2 ≡ []
+    by (Some stop) known _ = rw known refl
+    by None known then = rw known then
+
+-- ## A filter
+
+abbrev Stands : Filter → Type 0
+Stands filter = Waits filter.thinks filter.stops filter.held filter.hit
+
+nothing-held : (filter : Filter) → Stands filter → filter.thinks ≡ true → filter.held ≡ []
+nothing-held filter (inl nothing) _ = nothing
+nothing-held filter (inr (open_now, _, _, _)) thinks = absurd (grind only (open_now, thinks))
+
+pub step-says : (filter : Filter) (letter : Letter) (rest : List Letter) → Stands filter
+    → says filter (letter ∷ rest) ≡ (step filter letter).0 ++ says (step filter letter).1 rest
+step-says filter letter rest waits = by filter.hit refl
+  where
+    whole : (filter.held ++ [ letter ]) ++ rest ≡ filter.held ++ (letter ∷ rest)
+    whole = append_assoc filter.held [ letter ] rest
+    by : (hit : Option (List ℕ)) → filter.hit ≡ hit
+        → says filter (letter ∷ rest) ≡ (step filter letter).0 ++ says (step filter letter).1 rest
+    by (Some stop) known = rw known refl
+    by None known = elim (true_or_not filter.thinks) [
+      | inl thinks ↦ let nothing = nothing-held filter waits thinks in rw (known, thinks, nothing) refl
+      | inr not_now ↦ rw (known, not_now) (ap (sent false filter.stops) (sym whole) ∙ settle-sent filter.stops (filter.held ++ [ letter ]) rest)
+    ]
+
+pub step-meets : (filter : Filter) (letter : Letter) (rest : List Letter) → Stands filter
+    → meets filter (letter ∷ rest) ≡ meets (step filter letter).1 rest
+step-meets filter letter rest waits = by filter.hit refl
+  where
+    whole : (filter.held ++ [ letter ]) ++ rest ≡ filter.held ++ (letter ∷ rest)
+    whole = append_assoc filter.held [ letter ] rest
+    by : (hit : Option (List ℕ)) → filter.hit ≡ hit → meets filter (letter ∷ rest) ≡ meets (step filter letter).1 rest
+    by (Some stop) known = rw known refl
+    by None known = elim (true_or_not filter.thinks) [
+      | inl thinks ↦ let nothing = nothing-held filter waits thinks in rw (known, thinks, nothing) refl
+      | inr not_now ↦ rw (known, not_now) (ap (stop_of false filter.stops) (sym whole) ∙ settle-stop filter.stops (filter.held ++ [ letter ]) rest)
+    ]
+
+settle-stands : (stops : List (List ℕ)) (held : List Letter)
+    → Waits false stops (settle false stops held).2 (settle false stops held).1
+settle-stands _ [] = inl refl
+settle-stands stops (one ∷ held) = let then = settle-stands stops held in by (shortest stops (one ∷ held)) refl then
+  where
+    by : (hit : Option (List ℕ)) → shortest stops (one ∷ held) ≡ hit → Waits false stops (settle false stops held).2 (settle false stops held).1
+        → Waits false stops (settle false stops (one ∷ held)).2 (settle false stops (one ∷ held)).1
+    by (Some stop) known _ = rw known (inl refl)
+    by None known then = elim (true_or_not (could stops (one ∷ held))) [
+      | inl holds ↦ rw (known, holds) (inr (refl, refl, known, holds))
+      | inr never ↦ rw (known, never) then
+    ]
+
+step-stands : (filter : Filter) (letter : Letter) → Stands filter → Stands (step filter letter).1
+step-stands filter letter waits = by filter.hit refl
+  where
+    by : (hit : Option (List ℕ)) → filter.hit ≡ hit → Stands (step filter letter).1
+    by (Some stop) known = rw known (rw known at waits)
+    by None known = elim (true_or_not filter.thinks) [
+      | inl thinks ↦ let nothing = nothing-held filter waits thinks in rw (known, thinks) (inl nothing)
+      | inr not_now ↦ rw (known, not_now) (settle-stands filter.stops (filter.held ++ [ letter ]))
+    ]
+
+after-stands : (filter : Filter) (text : List Letter) → Stands filter → Stands (after filter text).1
+after-stands _ [] waits = waits
+after-stands filter (letter ∷ text) waits = after-stands (step filter letter).1 text (step-stands filter letter waits)
+
+after-says : (filter : Filter) (text rest : List Letter) → Stands filter
+    → says filter (text ++ rest) ≡ (after filter text).0 ++ says (after filter text).1 rest
+after-says _ [] _ _ = refl
+after-says filter (letter ∷ text) rest waits =
+    let next = (step filter letter).1 in
+    step-says filter letter (text ++ rest) waits
+      ∙ ap ((step filter letter).0 ++◌) (after-says next text rest (step-stands filter letter waits))
+      ∙ sym (append_assoc (step filter letter).0 (after next text).0 (says (after next text).1 rest))
+
+after-meets : (filter : Filter) (text rest : List Letter) → Stands filter → meets filter (text ++ rest) ≡ meets (after filter text).1 rest
+after-meets _ [] _ _ = refl
+after-meets filter (letter ∷ text) rest waits =
+    step-meets filter letter (text ++ rest) waits ∙ after-meets (step filter letter).1 text rest (step-stands filter letter waits)
+
+-- ## Tokens
+
+abbrev found-in : Run → Token → List Letter
+found-in run token = (after run.filter token.letters).0
+
+abbrev open-after : Run → Token → Filter
+open-after run token = (after run.filter token.letters).1
+
+pub one-tells : (run : Run) (token : Token) (rest : List Token) → Stands run.filter → run.end ≡ None
+    → tells run (token ∷ rest) ≡ (takes_one run token).0 ++ tells (takes_one run token).1 rest
+one-tells run token rest waits going = by token.done refl
+  where
+    by : (done : Option ℕ) → token.done ≡ done → tells run (token ∷ rest) ≡ (takes_one run token).0 ++ tells (takes_one run token).1 rest
+    by (Some code) is = last (meets (open-after run token) []) refl
+      where
+        whole : says run.filter (token.letters ++ [])
+            ≡ (found-in run token ++ says (open-after run token) []) ++ []
+        whole = after-says run.filter token.letters [] waits ∙ sym (append-nil (found-in run token ++ says (open-after run token) []))
+        last : (hit : Option (List ℕ)) → meets (open-after run token) [] ≡ hit
+            → tells run (token ∷ rest) ≡ (takes_one run token).0 ++ tells (takes_one run token).1 rest
+        last (Some stop) known = rw (going, is, known) whole
+        last None known = rw (going, is, known) whole
+    by None is = last (open-after run token).hit refl
+      where
+        whole : says run.filter (token.letters ++ written (to_end rest))
+            ≡ (found-in run token ++ []) ++ says (open-after run token) (written (to_end rest))
+        whole = after-says run.filter token.letters (written (to_end rest)) waits
+          ∙ ap (◌++ says (open-after run token) (written (to_end rest))) (sym (append-nil (found-in run token)))
+        last : (hit : Option (List ℕ)) → (open-after run token).hit ≡ hit
+            → tells run (token ∷ rest) ≡ (takes_one run token).0 ++ tells (takes_one run token).1 rest
+        last (Some stop) known = rw (going, is, known) (rw known at whole)
+        last None known = rw (going, is, known) (rw known at whole)
+
+skip-why : (stop : Option (List ℕ)) (token : Token) (rest : List Token) → token.done ≡ None → why stop (token ∷ rest) ≡ why stop rest
+skip-why (Some _) _ _ _ = refl
+skip-why None _ _ is = rw is refl
+
+pub one-ends : (run : Run) (token : Token) (rest : List Token) → Stands run.filter → run.end ≡ None
+    → ends run (token ∷ rest) ≡ ends (takes_one run token).1 rest
+one-ends run token rest waits going = by token.done refl
+  where
+    by : (done : Option ℕ) → token.done ≡ done → ends run (token ∷ rest) ≡ ends (takes_one run token).1 rest
+    by (Some code) is = last (meets (open-after run token) []) refl
+      where
+        whole : meets run.filter (token.letters ++ []) ≡ meets (open-after run token) []
+        whole = after-meets run.filter token.letters [] waits
+        last : (hit : Option (List ℕ)) → meets (open-after run token) [] ≡ hit → ends run (token ∷ rest) ≡ ends (takes_one run token).1 rest
+        last (Some stop) known = rw (going, is, whole, known) refl
+        last None known = rw (going, is, whole, known) refl
+    by None is = last (open-after run token).hit refl
+      where
+        whole : meets run.filter (token.letters ++ written (to_end rest)) ≡ meets (open-after run token) (written (to_end rest))
+        whole = after-meets run.filter token.letters (written (to_end rest)) waits
+        last : (hit : Option (List ℕ)) → (open-after run token).hit ≡ hit → ends run (token ∷ rest) ≡ ends (takes_one run token).1 rest
+        last (Some stop) known = rw (going, is, whole, known) refl
+        last None known = rw (going, is, whole, known)
+          (skip-why (stop_of (open-after run token).thinks (open-after run token).stops ((open-after run token).held ++ written (to_end rest)))
+            (record { letters = token.letters; done = None }) rest refl)
+
+pub one-over : (run : Run) (token : Token) → is_end token ≡ true → is_some (takes_one run token).1.end ≡ true
+one-over run token is = by token.done refl
+  where
+    by : (done : Option ℕ) → token.done ≡ done → is_some (takes_one run token).1.end ≡ true
+    by None never = absurd (grind_qf only (is, never))
+    by (Some code) known = last (meets (open-after run token) []) refl
+      where
+        last : (hit : Option (List ℕ)) → meets (open-after run token) [] ≡ hit → is_some (takes_one run token).1.end ≡ true
+        last (Some _) stop = rw (known, stop) refl
+        last None stop = rw (known, stop) refl
+
+-- A token counts once, and it may be a thought.
+pub one-used : (run : Run) (token : Token)
+    → ((takes_one run token).1.used ≤ run.used + 1) × (run.thought ≤ run.used → (takes_one run token).1.thought ≤ (takes_one run token).1.used)
+one-used run token = by (is_used token) run.filter.thinks
+  where
+    by : (used thinks : Bool) → (run.used + one_if used ≤ run.used + 1)
+        × (run.thought ≤ run.used → run.thought + one_if (used && thinks) ≤ run.used + one_if used)
+    by true true = (omega only, λ less. omega only less)
+    by true false = (omega only, λ less. omega only less)
+    by false _ = (omega only, λ less. omega only less)
+
+pub length-more : {A : Type 0} (list more : List A) → length (list ++ more) ≡ length list + length more
+length-more [] _ = omega only
+length-more (_ ∷ list) more = let then = length-more list more in omega only then
+
+pub over-takes : (run : Run) (tokens : List Token) → is_some run.end ≡ true → takes run tokens ≡ ([], run)
+over-takes _ [] _ = refl
+over-takes run (_ ∷ _) over = rw over refl
+
+pub takes-more : (run : Run) (tokens rest : List Token) → (takes run (tokens ++ rest)).1 ≡ (takes (takes run tokens).1 rest).1
+takes-more run [] rest = refl
+takes-more run (token ∷ tokens) rest =
+    let then = takes-more (takes_one run token).1 tokens rest in
+    elim (true_or_not (is_some run.end)) [
+      | inl over ↦ rw over (sym (ap (λ it. it.1) (over-takes run rest over)))
+      | inr going ↦ rw going then
+    ]
+
+pub ends-more : (tokens rest : List Token) → has_end (tokens ++ rest) ≡ (has_end tokens || has_end rest)
+ends-more [] _ = refl
+ends-more (token ∷ tokens) rest = let then = ends-more tokens rest in grind only then
+
+-- ## Nothing waits without need
+
+abbrev letters : List ℕ → List Letter
+letters [] = []
+letters (code ∷ rest) = record { code = code; control = false } ∷ letters rest
+
+-- What is held can go on to be a stop sequence.
+rest-of : (held : List Letter) (stop : List ℕ) → goes_on held stop ≡ true
+    → (rest : List Letter) × (stands (held ++ rest) stop ≡ true)
+rest-of [] stop full = (letters stop, let is = all stop in grind_qf only (full, is))
+  where
+    all : (stop : List ℕ) → starts (letters stop) stop ≡ true
+    all [] = refl
+    all (code ∷ stop) = let then = all stop in grind only then
+rest-of (_ ∷ _) [] never = absurd (grind_qf only never)
+rest-of (one ∷ held) (wanted ∷ stop) goes =
+    let (rest, is) = rest-of held stop (grind_qf only goes) in (rest, grind_qf only (goes, is))
+
+one-of : (stops : List (List ℕ)) (held : List Letter) → could stops held ≡ true
+    → (rest : List Letter) × ((stop : List ℕ) × (shortest stops (held ++ rest) ≡ Some stop))
+one-of [] _ never = absurd (grind only never)
+one-of (stop ∷ stops) held holds = elim (true_or_not (goes_on held stop)) [
+  | inl goes ↦ let (rest, is) = rest-of held stop goes in (rest, there-is rest (stands (held ++ rest) stop) is)
+  | inr not_it ↦
+      let (rest, later) = one-of stops held (grind_qf only (holds, not_it)) in
+      let (other, is) = later in
+      (rest, with-other (stands (held ++ rest) stop) (shortest stops (held ++ rest)) other is)
+]
+  where
+    with-other : (here : Bool) (rest : Option (List ℕ)) (other : List ℕ) → rest ≡ Some other
+        → (found : List ℕ) × (add here stop rest ≡ Some found)
+    with-other false rest other is = (other, is)
+    with-other true None other never = absurd (grind_qf only never)
+    with-other true (Some one) other is = elim (true_or_not (ltb (length one) (length stop))) [
+      | inl less ↦ (one, rw less refl)
+      | inr more ↦ (stop, rw more refl)
+    ]
+    there-is : (rest : List Letter) (here : Bool) → here ≡ true
+        → (found : List ℕ) × (add here stop (shortest stops (held ++ rest)) ≡ Some found)
+    there-is rest false never = absurd (grind only never)
+    there-is rest true _ = with (shortest stops (held ++ rest))
+      where
+        with : (others : Option (List ℕ)) → (found : List ℕ) × (add true stop others ≡ Some found)
+        with None = (stop, refl)
+        with (Some one) = with-other true (Some one) one refl
+
+stop-short : (stops : List (List ℕ)) (text : List Letter) {found : List ℕ} → stop_of false stops text ≡ Some found
+    → length found ≤ length text
+stop-short _ [] never = absurd (grind only never)
+stop-short stops (one ∷ text) {found = found} is =
+    by (shortest stops (one ∷ text)) refl (λ later. stop-short stops text {found = found} later)
+  where
+    by : (hit : Option (List ℕ)) → shortest stops (one ∷ text) ≡ hit
+        → (stop_of false stops text ≡ Some found → length found ≤ length text) → length found ≤ length (one ∷ text)
+    by (Some stop) known _ = shortest-short stops (one ∷ text) {found = found} (grind_qf only (known, is))
+    by None known then = let less = then (grind_qf only (known, is)) in omega only less
+
+stopped-sent : (stops : List (List ℕ)) (text : List Letter) {stop : List ℕ} → shortest stops text ≡ Some stop → sent false stops text ≡ []
+stopped-sent _ [] _ = refl
+stopped-sent stops (one ∷ text) is = rw is refl
+
+pub soon : (filter : Filter) (letter : Letter) → Stands filter → ((rest : List Letter) → first (says filter rest) ≡ Some letter) → ⊥
+soon filter letter waits all = by filter.hit refl
+  where
+    by : (hit : Option (List ℕ)) → filter.hit ≡ hit → ⊥
+    by (Some stop) known = grind_qf only (rw known at (all []))
+    by None known = elim waits [
+      | inl nothing ↦ grind_qf only (rw (known, nothing) at (all []))
+      | inr (not_now, _, none, holds) ↦
+          let (rest, later) = one-of filter.stops filter.held holds in
+          let (stop, is) = later in
+          grind_qf only (rw (known, not_now, stopped-sent filter.stops (filter.held ++ rest) {stop = stop} is) at (all rest))
+    ]
+
+-- A stop sequence that begins with what is held is longer than one that is in it.
+two-stops : (stops : List (List ℕ)) (held rest : List Letter) {stop other : List ℕ} → shortest stops held ≡ None
+    → shortest stops (held ++ rest) ≡ Some other
+    → stop_of false stops held ≡ Some stop → stop_of false stops (held ++ rest) ≡ Some stop → ⊥
+two-stops _ [] _ _ _ never _ = grind only never
+two-stops stops (one ∷ held) rest {stop = stop} {other = other} none is now later =
+    let short = stop-short stops (one ∷ held) {found = stop} now in
+    let long = shortest-long stops (one ∷ held) rest {found = other} none is in
+    let same : other ≡ stop = grind_qf only (rw is at later) in
+    let less = subst (λ it. length (one ∷ held) < length it) same long in
+    omega only (short, less)
+
+pub known : (filter : Filter) (stop : List ℕ) → Stands filter → ((rest : List Letter) → meets filter rest ≡ Some stop)
+    → filter.hit ≡ Some stop
+known filter stop waits all = by filter.hit refl
+  where
+    by : (hit : Option (List ℕ)) → filter.hit ≡ hit → filter.hit ≡ Some stop
+    by (Some other) is = grind_qf only (is, rw is at (all []))
+    by None is = absurd (elim waits [
+      | inl nothing ↦ grind_qf only (rw (is, nothing) at (all []))
+      | inr (not_now, _, none, holds) ↦
+          let (rest, later) = one-of filter.stops filter.held holds in
+          let (other, there) = later in
+          two-stops filter.stops filter.held rest {stop = stop} {other = other} none there
+            (subst (λ those. stop_of false filter.stops those ≡ Some stop) (append-nil filter.held) (rw (is, not_now) at (all [])))
+            (rw (is, not_now) at (all rest))
+    ])

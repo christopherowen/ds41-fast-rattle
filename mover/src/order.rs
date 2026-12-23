@@ -96,14 +96,19 @@ impl Order {
         learn(&mut self.0.borrow_mut().lines[stream].known, moment);
     }
 
+    /// Whether a stream has waited for all that another one was given.
+    pub fn is_behind(&self, stream: usize, other: usize) -> bool {
+        let state = self.0.borrow();
+        // A stream that was given nothing yet has no count.
+        let [known, given] = [stream, other].map(|line| state.lines[line].known.get(other).copied().unwrap_or(0));
+        known >= given
+    }
+
     /// Fails if a stream hasn't waited for all that the others were given.
     pub fn has_waited(&self, stream: usize, others: &[usize]) -> Result<()> {
-        let state = self.0.borrow();
         for &other in others {
-            // A stream that was given nothing yet has no count.
-            let [known, given] = [stream, other].map(|line| state.lines[line].known.get(other).copied().unwrap_or(0));
-            let [name, its] = [stream, other].map(|line| state.lines[line].name);
-            crate::check!(known >= given, "{name} ends a graph without waiting for {its}");
+            let [name, its] = [stream, other].map(|line| self.0.borrow().lines[line].name);
+            crate::check!(self.is_behind(stream, other), "{name} ends a graph without waiting for {its}");
         }
         Ok(())
     }
@@ -192,6 +197,13 @@ impl Log {
         crate::check!(host == 0 || (host > 0 && !writes), "the host has `{name}` in its hands already");
         self.host.set(if writes { -1 } else { host + 1 });
         Ok(Held { host: &self.host, writes })
+    }
+
+    /// Whether nothing on the GPU can still be at these bytes.
+    pub fn is_idle_at(&self, order: &Order, bytes: &Range<usize>) -> bool {
+        let state = order.0.borrow();
+        let uses = self.uses.borrow();
+        uses.iter().all(|old| !overlap(&old.bytes, bytes) || knows(&state.host, old.stream, old.count))
     }
 
     /// Whether nothing on the GPU can still be at the buffer.

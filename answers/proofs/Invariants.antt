@@ -1,0 +1,100 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.answers.crate.given as given
+use Rattle.answers.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleOwnership.References use MutValue, RefValue
+from Rattle.core.specs.Text.Utf8 use encode_all
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub write-push_number-size : (out : MutValue (List ℕ)) (n : ℕ) → ℕ
+write-push_number-size _ n = n
+
+abbrev pub write-push_escaped {𝓁} : given.write-push_escaped-given {𝓁, _}
+write-push_escaped = record {
+  loop-c = λ now. now.out.old ++ specs.escapes now.c-iterator ≡ now.args.out.old ++ specs.escapes now.text.now;
+}
+
+abbrev pub write-push_escaped_text {𝓁} : given.write-push_escaped_text-given {𝓁, _}
+write-push_escaped_text = record {
+  loop-c = λ now.
+      now.out.old ++ specs.escapes (encode_all now.c-iterator)
+          ≡ now.args.out.old ++ specs.escapes (encode_all now.text.now);
+}
+
+-- What is still to be written of some values.
+abbrev pub left : (first : Bool) → List (List ℕ) → List ℕ
+left first items = cond first (specs.listed items) (specs.laters items)
+
+abbrev pub tools-push_arguments {𝓁} : (generics : _) → given.tools-push_arguments-given {𝓁, _} generics
+tools-push_arguments generics = record {
+  loop-param = λ now.
+      now.out.old ++ left now.first (specs.param_fields generics.T-Tidy.tidied now.param-iterator)
+      ≡ now.out-initial.old ++ specs.listed (specs.param_fields generics.T-Tidy.tidied now.args.call.now.params);
+}
+
+abbrev pub tools-push_openai_calls {𝓁} : (generics : _) → given.tools-push_openai_calls-given {𝓁, _} generics
+tools-push_openai_calls generics = record {
+  loop-call = λ now.
+      (now.out.old
+          ++ left (eqb now.at 0) (specs.openai_calls_from generics.T-Tidy.tidied now.id now.at now.call-iterator)
+        ≡ now.out-initial.old ++ specs.listed (specs.openai_calls_from generics.T-Tidy.tidied now.id 0 now.calls.now))
+      × (now.at + length now.call-iterator ≡ length now.calls.now);
+}
+
+abbrev pub messages-push_blocks {𝓁} : (generics : _) → given.messages-push_blocks-given {𝓁, _} generics
+messages-push_blocks generics = record {
+  loop-segment = λ now.
+      now.out.old
+        ++ specs.blocks_left now.first
+          (specs.segment_blocks generics.T-Tidy.tidied now.id now.answer.now.calls now.segment-iterator)
+      ≡ now.args.out.old ++ specs.listed (specs.message_blocks generics.T-Tidy.tidied now.id now.answer.now);
+}
+
+abbrev pub stream-impl-Teller-tell {𝓁} : (generics : _) → given.stream-impl-Teller-tell-given {𝓁, _} generics
+stream-impl-Teller-tell generics = record {
+  loop-event = λ now.
+      ((specs.tell_all generics.T-Tidy.tidied now.args.self.old now.args.events.now).1
+        ≡ (specs.tell_all generics.T-Tidy.tidied now.self.old now.event-iterator).1)
+      × (specs.join_all now.args.out.old (specs.tell_all generics.T-Tidy.tidied now.args.self.old now.args.events.now).0
+        ≡ specs.join_all now.out.old (specs.tell_all generics.T-Tidy.tidied now.self.old now.event-iterator).0)
+      × (now.self.old.started + length now.event-iterator ≤ now.args.self.old.started + length now.args.events.now);
+}
+
+abbrev pub stream-rehearse {𝓁} : (generics : _) → given.stream-rehearse-given {𝓁, _} generics
+stream-rehearse generics = record {
+  loop-step = λ now.
+      (specs.hear_all now.heard (specs.tell_all generics.T-Tidy.tidied now.teller (specs.joined now.step-iterator)).0
+        ≡ specs.hear_all specs.nothing
+          (specs.tell_all generics.T-Tidy.tidied now.teller-initial (specs.joined now.steps.now)).0)
+      × (now.teller.started + length (specs.joined now.step-iterator) < 2 ^ 64);
+  loop-delta = λ now.
+      specs.hear_all now.heard now.delta-iterator ≡ specs.hear_all now.heard-initial now.told;
+}
+
+abbrev pub response_stream-push_hex-size : (out : MutValue (List ℕ)) (more least n : ℕ) → ℕ
+response_stream-push_hex-size _ more _ _ = more
+
+abbrev pub responses-push_names {𝓁} : given.responses-push_names-given {𝓁, _}
+responses-push_names = record {
+  loop-name = λ now.
+      now.out.old ++ left now.first (specs.all_quoted now.name-iterator)
+      ≡ now.args.out.old ++ specs.listed (specs.all_quoted now.args.names.now);
+}
+
+abbrev pub responses-push_items {𝓁} : given.responses-push_items-given {𝓁, _}
+responses-push_items = record {
+  loop-item = λ now. now.out.old ++ left now.first now.item-iterator
+      ≡ now.args.out.old ++ specs.listed now.args.items.now;
+}
+
+abbrev pub seen-impl-Seen-see {𝓁} : given.seen-impl-Seen-see-given {𝓁, _}
+seen-impl-Seen-see = record {
+  loop-event = λ now.
+      specs.seen_all now.args.self.old now.args.events.now ≡ specs.seen_all now.self.old now.event-iterator;
+}

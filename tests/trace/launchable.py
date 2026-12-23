@@ -6,8 +6,11 @@ somebody calls it. `DisjointSlice<T, Grid>` is the same bytes. For a domain of t
 
 A kernel that a macro makes inside of a `cuda_module` has none either, since that sees only the call of the macro. The
 macro has to make the whole module.
+
+Two crates may not have kernels of the same name either: the mover has both, and then it can't be linked. The same goes
+for functions with `#[device]` that have no parameters in angle brackets.
 """
-import pathlib, re, sys
+import collections, pathlib, re, sys
 
 def block(text, start):
     """From the first brace after `start` to the one that closes it."""
@@ -20,6 +23,7 @@ def block(text, start):
 
 folder = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parents[2] / 'kernels')
 bad = good = 0
+crates = collections.defaultdict(set)
 for path in sorted(folder.glob('*/src/**/*.rs')):
     text = path.read_text()
     makers = {m[1]: block(text, m.start()) for m in re.finditer(r'macro_rules!\s*(\w+)', text)}
@@ -41,5 +45,18 @@ for path in sorted(folder.glob('*/src/**/*.rs')):
                   + (f' and {plain[0]}' if plain else ''))
             bad += 1
         else: good += 1
+    crate = path.relative_to(folder).parts[0]
+    # A module that a macro makes has the name of its kernel.
+    inside = r'(?:[^\[\]]|\[[^\[\]]*\])*'
+    between = rf'(?:(?:#\[{inside}\]|//[^\n]*)\s*)*'
+    for name in (re.findall(rf'#\[kernel\b{inside}\]\s*{between}pub (?:unsafe )?fn (\w+)', text)
+                 + re.findall(r'^    (\w+) = (?:\w+::)*\1,$', text, re.M)):
+        crates[f'{name} is a kernel'].add(crate)
+    for name in re.findall(rf'#\[device\]\s*{between}(?:pub(?:\([^)]*\))? )?(?:unsafe )?fn (\w+)\(', text):
+        crates[f'{name} is a device function'].add(crate)
+for name, both in sorted(crates.items()):
+    if len(both) > 1:
+        print(f'{name} of {" and ".join(sorted(both))}')
+        bad += 1
 print(f'{good} kernels can be launched, {bad} not')
 sys.exit(bad > 0)

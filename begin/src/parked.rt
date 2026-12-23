@@ -1,0 +1,162 @@
+//! What the parked slots offer a prompt. A port of `ParkedSlotPrefixManager::find_longest_match` in
+//! `include/ds41_spec.hpp`, and of the search for a replay plan in `src/engine/14_c_api.cuh`.
+
+ghost {
+    from Rattle.begin.specs use
+        Best_of, By_checkpoint, By_pages, No_worse, Offers_checkpoint, Offers_pages, past_at, plan_of
+};
+ghost { from Rattle.resume.specs use Reuses };
+ghost { from Rattle.resume.specs.Donor use case_of, common };
+ghost { from Rattle.serve.specs use held_by, text_of };
+ghost { from native.List use get_or, length };
+
+use crate::{number, Past, Pasts};
+use resume::checkpoint::go_on;
+use resume::donor::common;
+use resume::{plan, Case, Engine as Rules};
+use serve::{starts_same, Engine};
+
+/// What a parked slot offers.
+#[derive(Clone, Copy)]
+pub struct Offer {
+    pub slot: u32,
+    /// When it was last of use.
+    pub time: u64,
+    /// So many rows don't have to run.
+    pub saves: u32,
+    /// So many tokens' pages are used.
+    pub kept: u32,
+    /// How many rows the next chunk has, or 0 if none has to run.
+    pub first: u32,
+    pub as_full: bool,
+}
+
+/// The one that saves more rows, or whose slot was of use later, or that has the lower slot.
+#[total]
+fn better(best: Option<Offer>, other: Option<Offer>) -> Option<Offer>
+    ensures none { result ≡ None → (best ≡ None) × (other ≡ None) }
+    ensures one { (offer : _) → result ≡ Some offer → (best ≡ Some offer) ⊎ (other ≡ Some offer) }
+    ensures first { (offer one : _) → result ≡ Some offer → best ≡ Some one → No_worse offer one }
+    ensures second { (offer one : _) → result ≡ Some offer → other ≡ Some one → No_worse offer one }
+{
+    let (Some(one), Some(two)) = (best, other) else {
+        return if let Some(_) = best { best } else { other };
+    };
+    let is_better = two.saves > one.saves
+        || two.saves == one.saves && (two.time > one.time || two.time == one.time && two.slot < one.slot);
+    if is_better { other } else { best }
+}
+
+/// From a slot's checkpoint, if `resume` allows it: `checkpoint_gate`.
+#[total]
+fn by_checkpoint(
+    rules: &Rules, past: &Past, own: &[u32], asked: &[u32], salt: u64, limit: u32, least: u32, most: u32, slot: u32,
+    time: u64,
+) -> Option<Offer>
+    requires fits { (rules.now.chunk < 2 ^ 31) × (length asked.now < 2 ^ 31) }
+    requires some { 0 < least }
+    ensures only {
+        (offer : _) → result ≡ Some offer
+        → (offer.slot ≡ slot) × (offer.time ≡ time)
+            × By_checkpoint rules.now past.now own.now asked.now salt limit least most offer
+    }
+    ensures all {
+        result ≡ None
+        → (offer : _) → By_checkpoint rules.now past.now own.now asked.now salt limit least most offer → ⊥
+    }
+{
+    let kept = past.kept;
+    if past.salt != salt || kept < least || kept > most || kept > limit {
+        return None;
+    }
+    if !starts_same(own, asked, kept as usize) {
+        return None;
+    }
+    let prompt = asked.len() as u32;
+    if kept >= prompt {
+        return Some(Offer { slot, time, saves: kept, kept, first: 0, as_full: false });
+    }
+    match go_on(rules, prompt, kept, past.known) {
+        Some(it) => Some(Offer { slot, time, saves: kept, kept, first: it.first, as_full: it.as_full }),
+        None => None,
+    }
+}
+
+/// From a slot's pages, with rows that run again: `plan_best`.
+#[total]
+fn by_pages(
+    rules: &Rules, past: &Past, own: &[u32], asked: &[u32], held: u32, salt: u64, limit: u32, slot: u32, time: u64,
+) -> Option<Offer>
+    requires fits { (rules.now.chunk < 2 ^ 31) × (length asked.now < 2 ^ 31) }
+    ensures only {
+        (offer : _) → result ≡ Some offer
+        → (offer.slot ≡ slot) × (offer.time ≡ time)
+            × By_pages rules.now past.now own.now asked.now held salt limit offer
+    }
+    ensures all {
+        result ≡ None → (offer : _) → By_pages rules.now past.now own.now asked.now held salt limit offer → ⊥
+    }
+    ensures exact { (offer : _) → result ≡ Some offer → Reuses offer.kept (length asked.now) (plan_of offer) }
+{
+    if past.salt != salt {
+        return None;
+    }
+    let same = common(own, asked) as u32;
+    let same = if same < limit { same } else { limit };
+    let shared = if same < held { same } else { held };
+    match plan(rules, &Case { prompt: asked.len() as u32, shared, held, same_class: past.known }) {
+        Some(it) => Some(Offer { slot, time, saves: it.start, kept: it.kept, first: it.first, as_full: false }),
+        None => None,
+    }
+}
+
+/// The best checkpoint with at least `least` tokens and at most `most`.
+#[total]
+pub fn best_checkpoint(
+    pasts: &Pasts, engine: &Engine, asked: &[u32], salt: u64, limits: &[u32], least: u32, most: u32,
+) -> Option<Offer>
+    requires fits { length asked.now < 2 ^ 31 }
+    requires some { 0 < least }
+    ensures {
+        Best_of (Offers_checkpoint pasts.now engine.now asked.now salt limits.now least most) engine.now.memory.parked
+          (length engine.now.memory.parked) result
+    }
+{
+    let parked = engine.memory().parked();
+    let (mut best, mut at) = (None, 0);
+    while at < parked.len() {
+        let one = &parked[at];
+        let past = pasts.past(one.slot);
+        let limit = number(limits, one.slot);
+        let own = engine.text(one.slot);
+        best = better(
+            best, by_checkpoint(&pasts.rules, &past, own, asked, salt, limit, least, most, one.slot, one.time),
+        );
+        at += 1;
+    }
+    best
+}
+
+/// The best plan that runs rows again.
+#[total]
+pub fn best_replay(pasts: &Pasts, engine: &Engine, asked: &[u32], salt: u64, limits: &[u32]) -> Option<Offer>
+    requires fits { length asked.now < 2 ^ 31 }
+    ensures best {
+        Best_of (Offers_pages pasts.now engine.now asked.now salt limits.now) engine.now.memory.parked
+          (length engine.now.memory.parked) result
+    }
+    ensures exact { (offer : _) → result ≡ Some offer → Reuses offer.kept (length asked.now) (plan_of offer) }
+{
+    let parked = engine.memory().parked();
+    let (mut best, mut at) = (None, 0);
+    while at < parked.len() {
+        let one = &parked[at];
+        let past = pasts.past(one.slot);
+        let limit = number(limits, one.slot);
+        let held = engine.held(one.slot);
+        let own = engine.text(one.slot);
+        best = better(best, by_pages(&pasts.rules, &past, own, asked, held, salt, limit, one.slot, one.time));
+        at += 1;
+    }
+    best
+}

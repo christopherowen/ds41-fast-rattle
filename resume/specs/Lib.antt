@@ -8,8 +8,8 @@ pub mod Vote
 from Prim.Native.Nat use suc
 from Rattle.resume.types use Case, Engine, Piece, Plan
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, false, leb, ltb, max, min, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌%◌, ◌∷◌,
-    ◌≡◌, ◌≤◌
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, ltb, max, min, not, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌,
+    ◌%◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
 from std.Logic use ◌⊎◌
 
 -- ## Which rows are exact
@@ -97,6 +97,18 @@ pub record Near (engine : Engine) (case : Case) (plan : Plan) : Type 0 where
   pub is_long : 1024 < plan.first
   pub same : Same engine plan.first
   pub same_as_cold : Same engine (min engine.chunk (case.prompt - floor engine.chunk plan.start))
+
+-- The same chunk, but with at least one page of entries that are new, for those who can't run a pass without any. If the
+-- plan leaves none, it keeps a page less. Then it begins a page earlier, if it has to for the rows to be exact.
+abbrev pub shortened : Plan → Option Plan
+shortened plan =
+    let to = plan.start + plan.first in
+    cond (ltb plan.kept to) (Some plan)
+      (cond (ltb plan.kept 128 || not (eqb plan.kept to)) None
+        (cond (leb 2688 plan.first)
+          (Some (record { start = plan.start; kept = plan.kept - 128; first = plan.first }))
+          (cond (leb 256 plan.start)
+            (Some (record { start = plan.start - 128; kept = plan.kept - 128; first = plan.first + 128 })) None)))
 
 -- The plan that computes the fewest rows again. The rest of it follows from its start.
 abbrev pub Best : (Plan → Type 0) → Option Plan → Type 0

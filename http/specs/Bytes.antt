@@ -1,0 +1,77 @@
+-- Bytes of a request's head, and lists of them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub is_digit : ℕ → Bool
+is_digit c = leb 48 c && leb c 57
+
+abbrev pub is_letter : ℕ → Bool
+is_letter c = (leb 97 c && leb c 122) || (leb 65 c && leb c 90)
+
+abbrev pub one_of : List ℕ → ℕ → Bool
+one_of [] _ = false
+one_of (some ∷ rest) c = eqb c some || one_of rest c
+
+-- What names and methods are made of: letters, digits and !#$%&'*+-.^_`|~
+abbrev pub is_token : ℕ → Bool
+is_token c = is_letter c || (is_digit c || one_of [ 33, 35, 36, 37, 38, 39, 42, 43, 45, 46, 94, 95, 96, 124, 126 ] c)
+
+-- Neither a blank nor a control character.
+abbrev pub is_visible : ℕ → Bool
+is_visible c = ltb 32 c && not (eqb c 127)
+
+-- A tab, or no control character.
+abbrev pub is_value : ℕ → Bool
+is_value c = eqb c 9 || (leb 32 c && not (eqb c 127))
+
+abbrev pub is_blank : ℕ → Bool
+is_blank c = eqb c 9 || eqb c 32
+
+abbrev pub lower : ℕ → ℕ
+lower c = cond (leb 65 c && leb c 90) (c + 32) c
+
+-- The bytes in front that are of a kind, and what is behind them.
+abbrev pub front : (is : ℕ → Bool) → List ℕ → List ℕ
+front _ [] = []
+front is (c ∷ rest) = cond (is c) (c ∷ front is rest) []
+
+abbrev pub behind : (is : ℕ → Bool) → List ℕ → List ℕ
+behind _ [] = []
+behind is (c ∷ rest) = cond (is c) (behind is rest) (c ∷ rest)
+
+abbrev pub All : (is : ℕ → Bool) → List ℕ → Type 0
+All _ [] = Unit {0}
+All is (c ∷ rest) = (is c ≡ true) × All is rest
+
+abbrev pub Some-of : (is : ℕ → Bool) → List ℕ → Type 0
+Some-of _ [] = ⊥
+Some-of is (c ∷ rest) = All is (c ∷ rest)
+
+abbrev pub starts : (word text : List ℕ) → Bool
+starts [] _ = true
+starts (_ ∷ _) [] = false
+starts (one ∷ word) (c ∷ text) = eqb one c && starts word text
+
+-- A name is this word, in capital letters or small ones.
+abbrev pub is_word : (word name : List ℕ) → Bool
+is_word [] [] = true
+is_word [] (_ ∷ _) = false
+is_word (_ ∷ _) [] = false
+is_word (one ∷ word) (c ∷ name) = eqb (lower c) one && is_word word name
+
+-- Without blanks at the end, and without blanks around it.
+abbrev pub put_front : ℕ → List ℕ → List ℕ
+put_front c [] = cond (is_blank c) [] [ c ]
+put_front c (next ∷ rest) = c ∷ next ∷ rest
+
+abbrev pub trim_end : List ℕ → List ℕ
+trim_end [] = []
+trim_end (c ∷ rest) = put_front c (trim_end rest)
+
+abbrev pub trim : List ℕ → List ℕ
+trim text = trim_end (behind is_blank text)

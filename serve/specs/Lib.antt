@@ -3,8 +3,8 @@
 
 pub mod Right
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
-from Rattle.accept.specs use reason, walked
-from Rattle.accept.types use Stop
+from Rattle.accept.specs use lacks, walked, why
+from Rattle.accept.types use End, Fault, Length, Reason, Stop
 from Rattle.admit.specs.Memory use Fits, Granted, Reaches, Usable, active_of, is_parked, promised, start_at, tokens_in
 from Rattle.admit.types use memory-Admitted as Admitted, memory-Active as Active, memory-Memory as Memory, memory-Start as Start
 from Rattle.pool.specs.Slots use Carries, IsEmpty, Only, Others
@@ -73,6 +73,14 @@ abbrev pub Refused : (end : ℕ) → Engine → Type 0
 Refused end now =
     (length now.memory.active ≡ now.memory.count) ⊎ (now.memory.capacity < promised now.memory.active + end)
 
+-- While another slot gets a request, this one is as before, or it was parked and is empty now.
+pub record Stays_or_goes (slot : ℕ) (before after : Engine) : Type 0 where
+  pub text : text_of slot after ≡ text_of slot before
+  pub job : job_of slot after ≡ job_of slot before
+  pub leaves :
+      ((held_by slot after ≡ held_by slot before) × (is_parked slot after.memory.parked ≡ is_parked slot before.memory.parked))
+      ⊎ ((is_parked slot before.memory.parked ≡ true) × (is_parked slot after.memory.parked ≡ false) × (held_by slot after ≡ 0))
+
 pub record Submitted (job : Job) (prompt : List ℕ) (choices : List Start) (got : Admitted) (before after : Engine)
     : Type 0 where
   -- The memory after all that had to go.
@@ -84,6 +92,7 @@ pub record Submitted (job : Job) (prompt : List ℕ) (choices : List Start) (got
   pub jobs : after.jobs ≡ set before.jobs got.slot (Some job)
   -- Nobody loses a slot.
   pub was_free : job_of got.slot before ≡ None
+  pub elsewhere : (other : ℕ) → other ≢ got.slot → Stays_or_goes other before after
 
 -- A slot that runs isn't touched. (Whether slots are parked may change, but this one isn't.)
 pub record Runs_on (slot : ℕ) (before after : Engine) : Type 0 where
@@ -141,11 +150,6 @@ pub record Planned (engine : Engine) (parts : List Part) : Type 0 where
 abbrev pub Reaches_end : Engine → Part → Type 0
 Reaches_end engine part = length (text_of part.slot engine) ≤ part.from + length part.tokens
 
--- There is at least one token for each part that needs one.
-abbrev pub enough : Engine → List Part → (given : List (List ℕ)) → Type 0
-enough engine parts given =
-    (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → Reaches_end engine part → 0 < length (get_or given at [])
-
 abbrev pub nothing : Answer
 nothing = record { id = 0; tokens = []; reason = None }
 
@@ -170,9 +174,28 @@ pub record Beside (slot : ℕ) (before after : Engine) : Type 0 where
 abbrev pub stop_of : Job → (text : List ℕ) → Stop
 stop_of job text = record { end = job.stop; left = job.end - length text }
 
-abbrev pub tokens_of : Job → Part → (text given : List ℕ) → List ℕ
+abbrev pub tokens_of : Job → Part → (text : List ℕ) → (given : List (Option ℕ)) → List ℕ
 tokens_of job part text given = cond (ltb (part.from + length part.tokens) (length text)) []
     (walked job.stop (job.end - length text) part.drafts given)
+
+abbrev pub is_bad : (given : List (Option ℕ)) → Bool
+is_bad [] = false
+is_bad (None ∷ _) = true
+is_bad (Some _ ∷ _) = false
+
+abbrev pub fault_if : Bool → Option Reason
+fault_if bad = cond bad (Some Fault) None
+
+abbrev pub reason_of : Job → Part → (text : List ℕ) → (given : List (Option ℕ)) → (tokens : List ℕ) → Option Reason
+reason_of job part text given tokens = cond (ltb (part.from + length part.tokens) (length text)) (fault_if (is_bad given))
+    (why (lacks job.stop (job.end - length text) part.drafts given) (stop_of job text) tokens)
+
+-- After a fault nothing is kept.
+abbrev pub keeps : (keep : Bool) → Option Reason → Bool
+keeps keep None = keep
+keeps keep (Some End) = keep
+keeps keep (Some Length) = keep
+keeps _ (Some Fault) = false
 
 -- Its request goes on. The slot keeps the rows whose input is part of the text now.
 pub record Goes_on (one : Job) (held slot : ℕ) (before after : Engine) : Type 0 where
@@ -199,6 +222,11 @@ pub record Cancelled (keep : Bool) (slot : ℕ) (before after : Engine) : Type 0
   -- There is room for the same request again.
   pub room : Refused one.end after → ⊥
 
+-- A request ends since its next token can't be known, and nothing of its slot is left.
+pub record Failed (slot : ℕ) (tokens : List ℕ) (before after : Engine) : Type 0 where
+  pub text : text_of slot after ≡ text_of slot before ++ tokens
+  pub ends : Ends false 0 slot before after
+
 -- A request that has no token yet begins again, with other choices. In between it has no slot.
 pub record Restarted (slot : ℕ) (choices : List Start) (got : Admitted) (before after : Engine) : Type 0 where
   pub one : Job
@@ -208,21 +236,19 @@ pub record Restarted (slot : ℕ) (choices : List Start) (got : Admitted) (befor
   pub ends : Cancelled false slot before between × Beside slot before between
   pub begins : Submitted one (text_of slot before) choices got between after
 
-pub record Took (keep : Bool) (part : Part) (given : List ℕ) (answer : Answer) (before after : Engine) : Type 0 where
+pub record Took (keep : Bool) (part : Part) (given : List (Option ℕ)) (answer : Answer) (before after : Engine) : Type 0 where
   pub one : Job
   pub is_job : job_of part.slot before ≡ Some one
   pub same_id : answer.id ≡ one.id
   pub tokens : answer.tokens ≡ tokens_of one part (text_of part.slot before) given
-  pub reason : answer.reason
-      ≡ cond (ltb (part.from + length part.tokens) (length (text_of part.slot before))) None
-        (reason (stop_of one (text_of part.slot before)) answer.tokens)
+  pub reason : answer.reason ≡ reason_of one part (text_of part.slot before) given answer.tokens
   pub text : text_of part.slot after ≡ text_of part.slot before ++ answer.tokens
   pub goes_on : answer.reason ≡ None
       → Goes_on one (part.from + length part.tokens + (length answer.tokens - 1)) part.slot before after
   pub ends : answer.reason ≢ None
-      → Ends keep (part.from + length part.tokens + (length answer.tokens - 1)) part.slot before after
+      → Ends (keeps keep answer.reason) (part.from + length part.tokens + (length answer.tokens - 1)) part.slot before after
 
-pub record Passed (keep : Bool) (parts : List Part) (given : List (List ℕ)) (answers : List Answer) (before after : Engine)
+pub record Passed (keep : Bool) (parts : List Part) (given : List (List (Option ℕ))) (answers : List Answer) (before after : Engine)
     : Type 0 where
   pub count : length answers ≡ length parts
   pub took : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part

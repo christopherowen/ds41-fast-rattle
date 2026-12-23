@@ -1,0 +1,140 @@
+//! Writing a value.
+
+use crate::{Entry, Json};
+use std::vec::Vec;
+
+ghost { from Rattle.json.specs use Means, Whole, escape, escapes, hex_digit, mark, quote, written, written_entry };
+
+#[total]
+fn as_hex(value: u8) -> u8
+    requires { value < 16 }
+    ensures { result ≡ hex_digit value }
+{
+    if value < 10 { b'0' + value } else { b'a' - 10 + value }
+}
+
+#[total]
+fn push_escape(out: &mut Vec<u8>, c: u8)
+    ensures { out.new ≡ out.old ++ escape c }
+{
+    if c == b'"' || c == b'\\' {
+        out.push(b'\\');
+        out.push(c);
+        return;
+    }
+    if c >= 0x20 {
+        out.push(c);
+        return;
+    }
+    out.push(b'\\');
+    if c == 8 {
+        out.push(b'b');
+    } else if c == 12 {
+        out.push(b'f');
+    } else if c == b'\n' {
+        out.push(b'n');
+    } else if c == b'\r' {
+        out.push(b'r');
+    } else if c == b'\t' {
+        out.push(b't');
+    } else {
+        out.push(b'u');
+        out.push(b'0');
+        out.push(b'0');
+        out.push(as_hex(c / 16));
+        out.push(as_hex(c % 16));
+    }
+}
+
+/// `push_json_escaped`
+#[total]
+pub fn push_escaped(out: &mut Vec<u8>, text: &[u8])
+    ensures { out.new ≡ out.old ++ escapes text.now }
+{
+    for &c in text {
+        push_escape(out, c);
+    }
+}
+
+#[total]
+pub fn push_quoted(out: &mut Vec<u8>, text: &[u8])
+    ensures { out.new ≡ out.old ++ quote text.now }
+{
+    out.push(b'"');
+    push_escaped(out, text);
+    out.push(b'"');
+}
+
+#[total]
+fn push_mark(out: &mut Vec<u8>, c: u8, spaced: bool)
+    ensures { out.new ≡ out.old ++ mark c spaced }
+{
+    out.push(c);
+    if spaced {
+        out.push(b' ');
+    }
+}
+
+/// `to_json_string` if it isn't `spaced`. Reading the text gives the same value again, if it is one that a text can
+/// mean.
+#[total]
+pub fn to_json(value: &Json, spaced: bool) -> Vec<u8>
+    ensures { result ≡ written spaced value.now }
+    ensures reads_back { Whole 65 value.now → Means result value.now }
+{
+    let mut out = Vec::new();
+    push_json(&mut out, value, spaced);
+    out
+}
+
+/// `write_json`
+#[total]
+pub fn push_json(out: &mut Vec<u8>, value: &Json, spaced: bool)
+    ensures { out.new ≡ out.old ++ written spaced value.now }
+{
+    match value {
+        Json::Null => out.extend_from_copies(&[b'n', b'u', b'l', b'l']),
+        Json::Bool(yes) => {
+            if *yes {
+                out.extend_from_copies(&[b't', b'r', b'u', b'e']);
+            } else {
+                out.extend_from_copies(&[b'f', b'a', b'l', b's', b'e']);
+            }
+        }
+        Json::Num(number) => out.extend_from_copies(number),
+        Json::Str(text) => push_quoted(out, text),
+        Json::Arr(items) => {
+            out.push(b'[');
+            let mut first = true;
+            for item in items {
+                if !first {
+                    push_mark(out, b',', spaced);
+                }
+                push_json(out, item, spaced);
+                first = false;
+            }
+            out.push(b']');
+        }
+        Json::Obj(entries) => {
+            out.push(b'{');
+            let mut first = true;
+            for entry in entries {
+                if !first {
+                    push_mark(out, b',', spaced);
+                }
+                push_entry(out, entry, spaced);
+                first = false;
+            }
+            out.push(b'}');
+        }
+    }
+}
+
+#[total]
+fn push_entry(out: &mut Vec<u8>, entry: &Entry, spaced: bool)
+    ensures { out.new ≡ out.old ++ written_entry spaced entry.now }
+{
+    push_quoted(out, &entry.key);
+    push_mark(out, b':', spaced);
+    push_json(out, &entry.value, spaced);
+}

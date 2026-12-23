@@ -1,0 +1,110 @@
+-- Runs of bytes, words and blanks.
+from RattleGenerated.Prelude use ThisTarget
+mod Runs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.http.crate.invariants use RunsTo
+from Rattle.http.crate.proofs.Words use trim_end-gone
+from Rattle.http.specs use
+    All, behind, front, is_blank, is_octet, is_same, is_word, isnt, lower, octets, put_front, starts, trim, trim_end
+from RattleGenerated.Prelude use Bool, Some, cond, false, inl, inr, not, true, ◌&&◌, ◌⊎◌
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, length-append, length-drop, length-take, take
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub take-more : (list : List ℕ) (at x : ℕ) → get_elem? list at ≡ Some x → take (suc at) list ≡ take at list ++ [ x ]
+take-more [] _ _ never = absurd (grind only never)
+take-more (_ ∷ _) zero _ is = grind only is
+take-more (y ∷ rest) (suc at) x is = ap (λ list. y ∷ list) (take-more rest at x is)
+
+pub drop-both : (at : ℕ) (a b : List ℕ) → at ≤ length a → drop at (a ++ b) ≡ drop at a ++ b
+drop-both zero _ _ _ = refl
+drop-both (suc at) [] _ never = absurd (omega only never)
+drop-both (suc at) (_ ∷ a) b more = drop-both at a b (omega only more)
+
+pub between-more : (list : List ℕ) (at end x : ℕ) → at ≤ end → end < length list → get_elem? list end ≡ Some x
+    → drop at (take (suc end) list) ≡ drop at (take end list) ++ [ x ]
+between-more list at end x more fits is =
+    ap (drop at) (take-more list end x is) ∙ drop-both at (take end list) [ x ]
+      (omega only (length-take end list, more, fits))
+
+pub run-next : (is : ℕ → Bool) (text : List ℕ) (at end x : ℕ) → end < length text → get_elem? text end ≡ Some x
+  → is x ≡ true
+    → RunsTo is text at end → RunsTo is text at (suc end)
+run-next is text at end x fits here yes_is (more, _, rest, run) =
+    let next : drop end text ≡ x ∷ drop (suc end) text = grind only (drop_next text end, here) in
+    let one : front is (drop end text) ≡ x ∷ front is (drop (suc end) text) = grind only (next, yes_is) in
+    (omega only (more), omega only (fits), grind only (next, yes_is, rest),
+      grind only (run, one, between-more text at end x more fits here,
+        append_assoc (drop at (take end text)) [ x ] (front is (drop (suc end) text))))
+
+-- ---- Words that are too long or too short
+
+pub short-no : (word text : List ℕ) → length text < length word → starts word text ≡ false
+short-no [] _ never = absurd (omega only never)
+short-no (_ ∷ _) [] _ = refl
+short-no (one ∷ word) (c ∷ text) less = grind only (short-no word text (omega only less))
+
+pub unlike : (word name : List ℕ) → ¬ (length word ≡ length name) → is_word word name ≡ false
+unlike [] [] never = absurd (never refl)
+unlike [] (_ ∷ _) _ = refl
+unlike (_ ∷ _) [] _ = refl
+unlike (one ∷ word) (c ∷ name) differ = grind only (unlike word name (λ same. differ (ap suc same)))
+
+-- ---- Blanks at the ends
+
+-- Over, or a byte that is no blank.
+abbrev pub Solid : List ℕ → (at : ℕ) → Type 0
+Solid text at = (length text ≤ at) ⊎ ((x : ℕ) × (get_elem? text at ≡ Some x) × (is_blank x ≡ false))
+
+pub solid-front : (text : List ℕ) (at : ℕ) → Solid text at → behind is_blank (drop at text) ≡ drop at text
+solid-front [] at _ = grind only
+solid-front (c ∷ rest) zero (inl never) = absurd (omega only never)
+solid-front (c ∷ rest) zero (inr (x, is, solid)) = grind only (is, solid)
+solid-front (_ ∷ rest) (suc at) (inl over) = solid-front rest at (inl (omega only over))
+solid-front (_ ∷ rest) (suc at) (inr (x, is, solid)) = solid-front rest at (inr (x, is, solid))
+
+pub solid-end : (list : List ℕ) (x : ℕ) → is_blank x ≡ false → trim_end (list ++ [ x ]) ≡ list ++ [ x ]
+solid-end [] x solid = grind only solid
+solid-end (c ∷ list) x solid = go list (solid-end list x solid)
+  where
+    go : (list : List ℕ) → trim_end (list ++ [ x ]) ≡ list ++ [ x ]
+      → trim_end (c ∷ (list ++ [ x ])) ≡ c ∷ (list ++ [ x ])
+    go [] same = ap (Rattle.http.specs.put_front c) same
+    go (d ∷ list) same = ap (Rattle.http.specs.put_front c) same
+
+-- One blank less.
+pub less-blank : (text : List ℕ) (begin end x : ℕ) → begin ≤ end → end < length text → get_elem? text end ≡ Some x
+  → is_blank x ≡ true
+    → trim_end (drop begin (take end text)) ≡ trim_end (drop begin (take (suc end) text))
+less-blank text begin end x more fits is blank =
+    sym (ap trim_end (between-more text begin end x more fits is)
+      ∙ trim_end-gone (drop begin (take end text)) [ x ] (blank, tt))
+
+pub more-solid : (text : List ℕ) (begin end x : ℕ) → begin ≤ end → end < length text → get_elem? text end ≡ Some x
+  → is_blank x ≡ false
+    → trim_end (drop begin (take (suc end) text)) ≡ drop begin (take (suc end) text)
+more-solid text begin end x more fits is solid =
+    let longer = between-more text begin end x more fits is in
+    ap trim_end longer ∙ (solid-end (drop begin (take end text)) x solid ∙ sym longer)
+
+pub take-sum : {A : Type 0} (a n : ℕ) (list : List A) → take (a + n) list ≡ take a list ++ take n (drop a list)
+take-sum zero n list = let none-more : 0 + n ≡ n = omega in ap (λ m. take m list) none-more
+take-sum (suc a) n [] = grind only
+take-sum (suc a) n (item ∷ list) =
+    let one-more : suc a + n ≡ suc (a + n) = omega in
+      ap (λ m. take m (item ∷ list)) one-more ∙ ap (λ list. item ∷ list) (take-sum a n list)
+
+pub octet-step : (dots : ℕ) (text : List ℕ) → 0 < dots → is_octet (front (isnt 46) text) ≡ true
+  → starts [ 46 ] (behind (isnt 46) text) ≡ true
+    → octets dots text ≡ octets (dots - 1) (drop 1 (behind (isnt 46) text))
+octet-step zero _ never _ _ = absurd (omega (never))
+octet-step (suc dots) text _ octet dot =
+    let less : suc dots - 1 ≡ dots = omega in grind only (octet, dot, less)
+
+pub lengths-differ : (one other : List ℕ) → (length one ≡ length other → ⊥) → is_same one other ≡ false
+lengths-differ [] [] differ = absurd (differ refl)
+lengths-differ [] (_ ∷ _) _ = refl
+lengths-differ (_ ∷ _) [] _ = refl
+lengths-differ (a ∷ one) (b ∷ other) differ = grind only (lengths-differ one other (λ same. differ (ap suc same)))

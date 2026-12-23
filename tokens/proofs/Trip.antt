@@ -1,0 +1,126 @@
+-- Why the text of a prompt's tokens is the prompt's own.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Trip {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all
+from Rattle.tokens.crate.proofs.Decode {𝓁} use said-append
+from Rattle.tokens.crate.proofs.Spells {𝓁} use IsWhole, Spells, encode_all-append, spells-text
+from Rattle.tokens.crate.proofs.Utf8 {𝓁} use read-append, read-scalars
+from Rattle.tokens.crate.proofs.Utf8 {𝓁} use all as whole-text
+from Rattle.tokens.crate.proofs.Vocabulary {𝓁} use IsSpecial, find-sound
+use Rattle.tokens.crate.needs {𝓁} as goal
+from Rattle.tokens.specs.Decode use all_tokens, ended_letters, is_control, marked, said, said_from, said_one
+from Rattle.tokens.specs.Prompt use is_there, or_text, part_tokens, prompt_tokens
+from Rattle.tokens.specs.Trip use AreTexts, codes, letters, part_letters, texts
+from Rattle.tokens.specs.Utf8 use ended, nothing, read, read_from
+from Rattle.tokens.specs.Vocabulary use find, known
+from Rattle.tokens.specs.Words use Vocabulary, text_tokens
+from Rattle.tokens.types use Special, Text, decode-Letter as Letter, prompt-Part as Part, utf8-Started as Started
+from RattleGenerated.Prelude use None, Option, Some
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The text of such tokens
+
+marked-append : (control : Bool) (one other : List ℕ) → marked control (one ++ other) ≡ marked control one
+    ++ marked control other
+marked-append control [] other = refl
+marked-append control (c ∷ rest) other = ap (λ list. record { code = c; control = control; } ∷ list)
+    (marked-append control rest other)
+
+spelled-said : (vocabulary : Vocabulary) (now : Started) (tokens bytes : List ℕ) → Spells vocabulary.names tokens bytes
+    → said_from vocabulary now tokens ≡ (marked false (read_from now bytes).0, (read_from now bytes).1)
+spelled-said vocabulary now [] bytes is = ap (λ bytes.
+    (marked false (read_from now bytes).0, (read_from now bytes).1)) (sym is)
+spelled-said vocabulary now (token ∷ rest) bytes (first, left, is, here, whole) =
+    let one = read_from now first in
+    let now_is : said_from vocabulary now (token ∷ rest)
+          ≡ (marked false one.0 ++ (said_from vocabulary one.1 rest).0, (said_from vocabulary one.1 rest).1) =
+        ap (λ name. let it = said_one name now in (it.0 ++ (said_from vocabulary it.1 rest).0,
+            (said_from vocabulary it.1 rest).1)) is in
+    let later = spelled-said vocabulary one.1 rest left here in
+    let bytes_are : read_from now bytes ≡ (one.0 ++ (read_from one.1 left).0, (read_from one.1 left).1) =
+        ap (read_from now) whole ∙ read-append now first left in
+    now_is
+      ∙ ap (λ (it : List Letter × Started). (marked false one.0 ++ it.0, it.1)) later
+      ∙ ap (λ list. (list, (read_from one.1 left).1)) (sym (marked-append false one.0 (read_from one.1 left).0))
+      ∙ ap (λ (it : List ℕ × Started). (marked false it.0, it.1)) (sym bytes_are)
+
+text-said : (vocabulary : Vocabulary) → IsWhole vocabulary → (text : List ℕ)
+    → said_from vocabulary nothing (text_tokens vocabulary text) ≡ (marked false (read text), nothing)
+text-said vocabulary whole text =
+    let codes = read text in
+    spelled-said vocabulary nothing (text_tokens vocabulary text) (encode_all codes) (spells-text vocabulary whole text)
+      ∙ ap (λ (it : List ℕ × Started). (marked false it.0, it.1)) (whole-text codes (read-scalars text))
+
+part-said : (vocabulary : Vocabulary) → IsWhole vocabulary → (part : Part)
+    → said_from vocabulary nothing (part_tokens vocabulary part) ≡ (part_letters vocabulary part, nothing)
+part-said vocabulary whole part = said_as part.special (find vocabulary.specials (read part.text)) refl
+  where
+    said_as : (special : Bool) (found : Option ℕ) → find vocabulary.specials (read part.text) ≡ found
+        → said_from vocabulary nothing (cond special (or_text vocabulary part.text found)
+            (text_tokens vocabulary part.text))
+          ≡ (marked (special && is_there found && is_control (read part.text)) (read part.text), nothing)
+    said_as false found is = text-said vocabulary whole part.text
+    said_as true None is = text-said vocabulary whole part.text
+    said_as true (Some id) is =
+        let (listed, is_special, same_id, same_text) =
+            find-sound (IsSpecial vocabulary.names) vocabulary.specials (read part.text) whole.3 is in
+        let name : known vocabulary.names id ≡ Special (read part.text) =
+            ap (known vocabulary.names) (sym same_id) ∙ is_special ∙ ap Special same_text in
+        ap (λ name. let it = said_one name nothing in (it.0 ++ [], it.1)) name
+          ∙ ap (λ list. (list, nothing)) (append-nil (marked (is_control (read part.text)) (read part.text)))
+
+parts-said : (vocabulary : Vocabulary) → IsWhole vocabulary → (parts : List Part)
+    → said_from vocabulary nothing (prompt_tokens vocabulary parts) ≡ (letters vocabulary parts, nothing)
+parts-said vocabulary whole [] = refl
+parts-said vocabulary whole (part ∷ later) =
+    let one = part-said vocabulary whole part in
+    said-append vocabulary nothing (part_tokens vocabulary part) (prompt_tokens vocabulary later)
+      ∙ ap (λ (it : List Letter × Started). (it.0 ++ (said_from vocabulary it.1 (prompt_tokens vocabulary later)).0,
+            (said_from vocabulary it.1 (prompt_tokens vocabulary later)).1)) one
+      ∙ ap (λ (it : List Letter × Started). (part_letters vocabulary part ++ it.0, it.1))
+          (parts-said vocabulary whole later)
+
+codes-marked : (control : Bool) (list : List ℕ) → codes (marked control list) ≡ list
+codes-marked control [] = refl
+codes-marked control (code ∷ rest) = ap (λ list. code ∷ list) (codes-marked control rest)
+
+codes-append : (one other : List Letter) → codes (one ++ other) ≡ codes one ++ codes other
+codes-append [] other = refl
+codes-append (letter ∷ rest) other = ap (λ list. letter.code ∷ list) (codes-append rest other)
+
+same-bytes : (vocabulary : Vocabulary) (parts : List Part) → AreTexts parts
+    → encode_all (codes (letters vocabulary parts)) ≡ texts parts
+same-bytes vocabulary [] are = refl
+same-bytes vocabulary (part ∷ later) ((characters, scalars, is), are) =
+    let control = part.special && is_there (find vocabulary.specials (read part.text)) && is_control (read part.text) in
+    let is_read : read part.text ≡ characters =
+        ap read is ∙ ap (λ (it : List ℕ × Started). it.0 ++ ended it.1) (whole-text characters scalars)
+            ∙ append-nil characters in
+    ap encode_all (codes-append (part_letters vocabulary part) (letters vocabulary later))
+      ∙ encode_all-append (codes (part_letters vocabulary part)) (codes (letters vocabulary later))
+      ∙ ap (λ list. encode_all list ++ encode_all (codes (letters vocabulary later)))
+          (codes-marked control (read part.text) ∙ is_read)
+      ∙ ap (λ list. list ++ encode_all (codes (letters vocabulary later))) (sym is)
+      ∙ ap (λ list. part.text ++ list) (same-bytes vocabulary later are)
+
+pub trip-rehearse-returns : goal.trip-rehearse-returns-goal
+trip-rehearse-returns it =
+    let vocabulary = it.args.vocabulary.now in
+    let tokens = prompt_tokens vocabulary it.args.parts.now in
+    let said_it = parts-said vocabulary it.ranges.vocabulary-invariant.whole it.args.parts.now in
+    let steps : all_tokens it.deref.result.now ≡ tokens =
+        ap all_tokens (it.deref.ensures.value ∙ it.push.ensures.value
+            ∙ ap (λ list. list ++ [ it.encode.result ]) it.new-steps.ensures.value
+            ∙ ap (λ list. [ list ]) it.encode.ensures.value) ∙ append-nil tokens in
+    it.decode.ensures.value ∙ ap (said vocabulary) steps
+      ∙ ap (λ (it : List Letter × Started). it.0 ++ ended_letters it.1) said_it
+          ∙ append-nil (letters vocabulary it.args.parts.now)
+
+pub trip-rehearse-returns-clause-same : goal.trip-rehearse-returns-clause-same-goal
+trip-rehearse-returns-clause-same it are =
+    ap (λ letters. encode_all (codes letters)) (trip-rehearse-returns it)
+      ∙ same-bytes it.args.vocabulary.now it.args.parts.now are

@@ -1,0 +1,270 @@
+// Compares `rounds` with the C++ that it replaces, by way of the program `rounds_run`, or `rounds_table` of
+// `mover-ring`. DS41 is a checkout of ds41-fast at the commit in upstreams.json.
+//   g++ -std=c++20 -O2 -I$DS41 -I$DS41/include tests/rounds_diff.cpp -o rounds_diff && ./rounds_diff COUNT SEED
+//   ./rounds_run
+//
+// The other side of the comparison is `GpuDirectRingProxy` itself: four of them run here, one for each rank, and a
+// stand-in for the network notes what they post. First come all sizes that the engine asks for, then COUNT others.
+#include "src/gpu_direct_ring.cpp"
+
+#include <map>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace {
+using namespace ds41::comm;
+using Words = std::vector<uint32_t>;
+std::mt19937_64 rng;
+uint64_t below(uint64_t n) { return rng() % n; }
+void put(Words& out, uint64_t value) { out.push_back(uint32_t(value)); out.push_back(uint32_t(value >> 32)); }
+[[noreturn]] void stop(const std::string& why) { fprintf(stderr, "%s\n", why.c_str()); exit(1); }
+
+struct Post { int to; uint32_t rail; size_t from, at, bytes, flag; };
+GpuDirectRingAllocator slabs[4];
+GpuDirectRingControl& control(int rank) { return *slabs[rank].control_host(); }
+
+// Notes each write, and sets its flag at the other rank. The bytes themselves don't matter here.
+struct Net final : IRingTransport {
+    int me = 0;
+    std::vector<Post> posts;
+    std::vector<uint64_t> ended[4][2];
+    int rank() const noexcept override { return me; }
+    int world_size() const noexcept override { return 4; }
+    size_t max_msg_bytes() const noexcept override { return 16u << 20; }
+    bool exchange_round(const RingPeerTransfer*, size_t) override { return false; }
+    bool supports_direct_mr() const noexcept override { return true; }
+    bool post_direct_write_with_flag(int to, uint32_t rail, size_t from, size_t at, size_t bytes, size_t flag,
+        uint64_t value, uint64_t name) override {
+        posts.push_back({to, rail, from, at, bytes, flag});
+        ended[to][rail].push_back(name);
+        ring_host_store_release(reinterpret_cast<uint64_t*>(static_cast<uint8_t*>(slabs[to].slab_host_ptr()) + flag),
+            value);
+        return true;
+    }
+    int poll_direct_send_cq(int to, uint32_t rail, uint64_t* names, int most) override {
+        auto& list = ended[to][rail];
+        const int count = std::min(most, int(list.size()));
+        std::copy_n(list.begin(), count, names);
+        list.erase(list.begin(), list.begin() + count);
+        return count;
+    }
+} nets[4];
+GpuDirectRingProxy proxies[4];
+uint64_t seq = 0;
+
+void start() {
+    for (int r = 0; r < 4; ++r) {
+        control(r).fault = 0; control(r).initial_seq = seq; control(r).gpu_seq_counter = seq;
+        nets[r].me = r;
+        for (auto& list : nets[r].ended) list[0].clear(), list[1].clear();
+        GpuDirectRingProxyConfig config;
+        config.rank = r; config.sched_fifo_prio = 0; config.initial_seq = seq; config.idle_spin_ns = 50'000'000;
+        if (!proxies[r].start(&control(r), &nets[r], config)) stop("no proxy");
+    }
+}
+
+size_t refused = 0, planned = 0, pieces = 0;
+
+// What the four proxies do with a slot, in the form of the program's answer.
+void ask(Words& in, Words& out, uint32_t op, uint64_t items, uint32_t width, uint32_t extra, uint32_t flags) {
+    in.insert(in.end(), {0, op}); put(in, items); in.insert(in.end(), {width, extra, flags});
+    const uint32_t columns = extra >> 16;
+    // Left out on purpose: operations and shapes that no default path uses, and sums of so few numbers that a rank has
+    // none.
+    if (op == 0 || op == 2 || op == 5 || op == 9 || op > 12 || (op == 12 && columns != 0 && columns != 2560)
+        || (op == 3 && items < 16)) {
+        ++refused;
+        out.push_back(0);
+        return;
+    }
+    ++seq;
+    const uint32_t index = ring_slot_index(seq, control(0).initial_seq),
+        waves = op == 10 || op == 11 ? 4 : op == 12 ? 2 : 1;
+    for (int r = 0; r < 4; ++r) {
+        nets[r].posts.clear();
+        GpuDirectRingSlot& slot = control(r).slots[index];
+        slot.op = GpuDirectRingOp(op); slot.elem_count = items; slot.dtype_bytes = width; slot.reserved0 = extra;
+            slot.flags = flags;
+        for (auto& wave : slot.gpu_wave_ready_seq) ring_host_store_release(&wave.seq, seq);
+        control(r).gpu_seq_counter = seq;
+    }
+    for (int r = 0; r < 4; ++r) ring_host_store_release(&control(r).slots[index].gpu_ready_seq, seq);
+    uint32_t faults = 0;
+    for (int r = 0; r < 4; ++r) while (!ring_seq_reached(proxies[r].stats().last_completed_seq, seq))
+        std::this_thread::yield();
+    for (int r = 0; r < 4; ++r) faults += ring_host_load_acquire_u32(&control(r).fault) != 0;
+    if (faults != 0) {
+        if (faults != 4) stop("only some ranks refuse operation " + std::to_string(op) + " of "
+            + std::to_string(items));
+        ++refused;
+        out.push_back(0);
+        for (auto& proxy : proxies) proxy.stop();
+        start();
+        return;
+    }
+    ++planned;
+    // Each flag's place in the slab says what a write is for.
+    struct Role { int round, area, wave; uint32_t rail; };
+    static std::map<size_t, Role> roles[3];
+    if (roles[index].empty()) {
+        const GpuDirectRingSlot& slot = control(0).slots[index];
+        const auto offset = [&](const auto& flag) {
+            const auto* slab = static_cast<const uint8_t*>(slabs[0].slab_host_ptr());
+            return size_t(reinterpret_cast<const uint8_t*>(&flag) - slab);
+        };
+        for (int area = 0; area < 3; ++area) for (uint32_t rail = 0; rail < 2; ++rail) {
+            roles[index][offset(slot.peer_rx_flag[area][rail])] = {2, area, 0, rail};
+            roles[index][offset(slot.peer_rx_flag_r1[area][rail])] = {1, area, 0, rail};
+            for (int wave = 0; wave < 4; ++wave) {
+                roles[index][offset(slot.peer_wave_rx_flag[area][wave][rail])] = {2, area, 4 + wave, rail};
+                roles[index][offset(slot.peer_wave_rx_flag_r1[area][wave][rail])] = {1, area, 4 + wave, rail};
+            }
+        }
+    }
+    const bool has_sum = op == 3 || op == 11 || op == 12;
+    const GpuDirectRingSlot& slot = control(0).slots[index];
+    const auto offset = [&](const uint8_t* at) {
+        return size_t(at - static_cast<const uint8_t*>(slabs[0].slab_host_ptr()));
+    };
+    bool in_phases = false;
+    for (const Post& post : nets[0].posts) in_phases = in_phases || post.bytes == 0;
+    out.insert(out.end(), {1, waves, in_phases, has_sum});
+    for (int me = 0; me < 4; ++me) for (uint32_t wave = 0; wave < waves; ++wave)
+        for (int round = has_sum ? 1 : 2; round <= 2; ++round) {
+        std::vector<uint32_t> words;
+        int steps = 0;
+        for (const Post& post : nets[me].posts) {
+            if (post.bytes == 0) continue;
+            const auto role = roles[index].find(post.flag);
+            if (role == roles[index].end()) stop("a write with an unknown flag");
+            if (role->second.round != round || role->second.wave != int(waves == 1 ? 0 : 4 + wave)) continue;
+            const size_t source = offset(has_sum && round == 2 ? slot.aux_buf : slot.tx_buf);
+            const Words piece = {uint32_t(post.from - source),
+                uint32_t(post.at - offset(slot.rx_buf[role->second.area])), uint32_t(post.bytes)};
+            ++pieces;
+            if (role->second.rail == 0) {
+                ++steps;
+                words.insert(words.end(), {uint32_t(post.to), uint32_t(role->second.area)});
+                words.insert(words.end(), piece.begin(), piece.end());
+                words.insert(words.end(), {0, 0, 0});
+            } else {
+                if (words.size() < 8 || words[words.size() - 8] != uint32_t(post.to)
+                    || words[words.size() - 7] != uint32_t(role->second.area)) stop("the rails go apart");
+                std::copy(piece.begin(), piece.end(), words.end() - 3);
+            }
+        }
+        if (steps != 3) stop("rank " + std::to_string(me) + " has " + std::to_string(steps) + " steps");
+        out.insert(out.end(), words.begin(), words.end());
+    }
+}
+
+// The choices that the engine makes before it asks.
+void choices(Words& in, Words& out) {
+    const uint64_t all = below(2) ? below(40'000'000) : 16'380 + below(10),
+        count = below(2) ? below(3'145'729) : below(20);
+    const bool rounded = below(2);
+    in.push_back(1); put(in, all); put(in, count); in.push_back(rounded);
+    // The whole sum decides first, and then a part that is too short for shares goes to all:
+    // `ring_direct_mr_select_op`.
+    const RingDispatchConfig config{true, true, 4, ~size_t(0), 16'384, true, true};
+    const bool shares = select_ring_direct_mode(config, all, rounded)
+        == RingDispatchMode::RING_RS_F32_AG_BF16 && count >= 16;
+    out.push_back(all == 0 ? 1 : shares ? 3 : 1);
+
+    const uint64_t most = 1 + below(below(2) ? 100 : 12'582'912),
+        total = below(3) == 0 ? most * below(6) : below(most * 5), which = below(8);
+    in.push_back(2); put(in, total); put(in, most); put(in, which);
+    uint64_t nth = 0, from = 0;
+    while (from < total && nth < which) from += most, ++nth;
+    out.push_back(from < total);
+    if (from < total) put(out, from), put(out, std::min(most, total - from));
+
+    const uint64_t len = below(2) ? 524'280 + below(20) : 1 + below(12'582'912);
+    in.push_back(3); put(in, len);
+    out.push_back(ring_row_chunk_pipeline_2stage_allowed(2 * len, 1, len, true, kGpuDirectRingPairwiseMinBytes));
+
+    const uint32_t me = uint32_t(below(4)), rank = uint32_t(below(4));
+    in.insert(in.end(), {4, me});
+    // `peer0`, `peer1`, then `s_my`, `s_peer` and `peer_q` of `hypercube_reducescatter_disjoint_bf16`.
+    out.insert(out.end(), {me ^ 1, me ^ 2, me ^ 1, me ^ 3, me ^ 2});
+    in.insert(in.end(), {5, me, rank});
+    out.push_back(rank == me ? 3 : uint32_t(ring_peer_index(int(me), int(rank))));
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc != 4) return 2;
+    const size_t count = strtoull(argv[1], nullptr, 10);
+    rng.seed(strtoull(argv[2], nullptr, 10));
+    setenv("DS41_RING_RSAG_THREADS", "1", 1);  // Twelve helpers that spin would only be in the way here.
+    for (int r = 0; r < 4; ++r) {
+        GpuDirectRingSlabConfig config;
+        config.rank = r; config.prefer_cu_mem_host_numa = false; config.allow_cuda_mapped_fallback = false;
+        if (!slabs[r].allocate_ring_slab(config)) stop("no memory");
+    }
+    start();
+    Words in, expected;
+    // All sizes of the engine: the hidden state and its waves, queries and keys, the experts' inputs and the prompt's
+    // exchanges.
+    for (uint32_t flags : {1u, 5u, 9u, 0u}) for (uint32_t rows = 1; rows <= 192; ++rows) {
+        ask(in, expected, 1, 5120 * rows, 4, 0, flags); ask(in, expected, 3, 5120 * rows, 4, 0, flags);
+            ask(in, expected, 7, 448 * rows, 2, 0, flags);
+        ask(in, expected, 10, 5120 * rows, 4, rows, flags); ask(in, expected, 11, 5120 * rows, 4, rows, flags);
+        ask(in, expected, 12, 5120 * rows, 4, rows, flags);
+            ask(in, expected, 12, 5120 * rows, 4, rows + (2560 << 16), flags);
+        ask(in, expected, 8, 5280 * rows, 1, 0, flags); ask(in, expected, 4, 2112 * rows, 1, 0, flags);
+            ask(in, expected, 6, 5120 * rows, 4, 0, flags);
+        ask(in, expected, 4, 2304 * rows, 1, 0, flags); ask(in, expected, 4, 2064 * rows, 1, 0, flags);
+    }
+    for (uint64_t rows = 193; 2064 * rows <= (10u << 20); ++rows) {
+        ask(in, expected, 4, 2064 * rows, 1, 0, 1); ask(in, expected, 4, 2112 * rows, 1, 0, 1);
+            ask(in, expected, 4, 2304 * rows, 1, 0, 1);
+        if (rows <= 2400) ask(in, expected, 8, 5280 * rows, 1, 0, 1);
+        if (rows <= 620) ask(in, expected, 6, 5120 * rows, 4, 0, 1);
+    }
+    const size_t fixed = refused + planned;
+    for (size_t i = 0; i < count; ++i) {
+        if (below(2)) { choices(in, expected); continue; }
+        static const uint32_t widths[] = {4, 4, 0, 2, 1, 1, 3};
+        const uint32_t op = uint32_t(below(15)), flags = uint32_t(below(4) ? 1 : 0) | uint32_t(below(4) << 2);
+        uint32_t width = widths[below(7)], extra = 0;
+        uint64_t items = 0;
+        switch (below(6)) {
+            case 0: items = below(40); break;
+            case 1: items = 6130 + below(20); break;
+            case 2: items = 131'060 + below(30); break;
+            case 3: items = 3'145'700 + below(60); break;
+            case 4: items = below(uint64_t(1) << (8 + below(18))); break;
+            default: items = below(30) ? below(12'600'000) : rng() >> below(40); break;
+        }
+        if (op >= 10 && op <= 12) {
+            const uint32_t rows = uint32_t(below(below(10) ? 200 : 65536));
+            extra = rows + (op == 12 ? uint32_t(below(4) ? 2560 : below(2) ? 0 : 4096) << 16 : 0);
+            items = 5120ull * rows + (below(10) ? 0 : 1);
+            if (below(8)) width = 4;
+        }
+        ask(in, expected, op, items, width, extra, flags);
+    }
+    for (auto& proxy : proxies) proxy.stop();
+
+    const std::string base = "/tmp/rounds_diff." + std::to_string(getpid()),
+        command = std::string(argv[3]) + " < " + base + ".in > " + base + ".out";
+    FILE* file = fopen((base + ".in").c_str(), "wb");
+    if (!file || fwrite(in.data(), 4, in.size(), file) != in.size() || fclose(file) != 0)
+        stop("can't write the questions");
+    if (system(command.c_str()) != 0) stop("the program fails");
+    Words got(expected.size() + 1);
+    file = fopen((base + ".out").c_str(), "rb");
+    got.resize(file ? fread(got.data(), 4, got.size(), file) : 0);
+    if (file) fclose(file);
+    for (const char* end : {".in", ".out"}) remove((base + end).c_str());
+    const size_t shorter = std::min(got.size(), expected.size());
+    const size_t at = size_t(std::mismatch(got.begin(), got.begin() + long(shorter),
+        expected.begin()).first - got.begin());
+    if (at != shorter || got.size() != expected.size())
+        stop("differs at word " + std::to_string(at) + " of " + std::to_string(expected.size()) + " and "
+        + std::to_string(got.size()));
+    printf("the same: %zu sizes of the engine and %zu other questions, %zu planned with %zu pieces, %zu refused\n",
+        fixed, count, planned, pieces, refused);
+}

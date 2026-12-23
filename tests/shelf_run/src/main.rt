@@ -1,0 +1,305 @@
+//! Keeps a shelf for a comparison with the C++, which also plays the disk.
+//!
+//! All numbers have eight bytes, the lowest first. A question is a number that says what it is, and what follows it. An
+//! answer is a list of numbers, with its length before it, and then bytes, also with their length.
+//!
+//! - 0: starts with a file of so many blocks, a TTL, the bitmap, the usage table, and a count of entries. Each of these
+//!   has its place, 0 if it couldn't be read, and its bytes. A bitmap without bytes couldn't be read. The answer is the
+//!   superblock for an identity of ones, and the sector with the TTL.
+//! - 1: reserves: uid, tokens, space, created, bytes, start, len, checkpoint, slot, and the list of what it replaces.
+//! - 2: cancels the jobs of a slot, or all if it is 64.
+//! - 3: forgets a record. 4: it was used at this time.
+//! - 5: what is too old at this time. 6: keeps those of a list, with the time of each. 7: what there is at this time.
+//! - 8: where a record is, with its last use and its blocks.
+//! - 9: cleans up. 10: the next step, and what it writes. 11: whether it worked, and four sums.
+
+#![targets("x86_64-linux")]
+
+ghost { from Rattle.shelf.specs.Sane use Sane };
+ghost { from Rattle.shelf.types use Shelf };
+
+use label::entry;
+use label::places::size_of;
+use label::tables;
+use shelf::{load, Found, Live, Meta, Place, Shelf, Snap, Step, Sum, ENTRIES};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(mut shelf) = begin() else {
+        return 1;
+    };
+    'questions: loop {
+        let Some(kind) = number() else {
+            return 0;
+        };
+        if kind == 0 {
+            let Some(fresh) = file() else {
+                return 1;
+            };
+            shelf = fresh;
+        } else if answer(&mut shelf, kind).is_none() {
+            return 1;
+        }
+    }
+}
+
+#[unconfined]
+fn begin() -> Option<Shelf>
+    ensures { (shelf : Shelf) → result ≡ Some shelf → Sane shelf }
+{
+    if number()? != 0 {
+        return None;
+    }
+    file()
+}
+
+#[unconfined]
+fn file() -> Option<Shelf>
+    ensures { (shelf : Shelf) → result ≡ Some shelf → Sane shelf }
+{
+    let blocks = number()?;
+    let ttl = number()?;
+    if blocks >= 1_000_000 {
+        return None;
+    }
+    let blocks = blocks as u32;
+    let bitmap = bytes()?;
+    let bits = if bitmap.len() == 0 { None } else { Some(tables::read_bitmap(&bitmap, blocks)) };
+    let usage = tables::read_usage(&bytes()?);
+    let mut found = Vec::new();
+    let mut left = ENTRIES;
+    while 0 < left {
+        found.push(Found::Nothing);
+        left -= 1;
+    }
+    let mut more = number()?;
+    while 0 < more {
+        let at = number()?;
+        let could = number()?;
+        let all = bytes()?;
+        if at >= 512 {
+            return None;
+        }
+        found[at as usize] = if could == 0 { Found::Broken } else { entry::read(&all, blocks) };
+        more -= 1;
+    }
+    let mut front = tables::superblock(size_of(blocks), &[1; 32]);
+    front.extend_from_copies(&tables::ttl(ttl));
+    say(&[], &front)?;
+    Some(load(blocks, ttl, bits, found, &usage))
+}
+
+#[unconfined]
+fn answer(shelf: &mut Shelf, kind: u64) -> Option<()>
+    requires { Sane shelf.old }
+    ensures { Sane shelf.new }
+{
+    match kind {
+        1 => {
+            let meta = Meta {
+                uid: number()?,
+                tokens: number()?,
+                space: number()?,
+                seq: 0,
+                created: number()?,
+                bytes: number()?,
+                start: number()?,
+                len: low(number()?),
+                checkpoint: low(number()?),
+                strict_end: 5,
+                strict_chunk: 6,
+                strict_frozen: 7,
+                relaxed_end: 8,
+                snap: Snap {
+                    layers: 43,
+                    taps: 3,
+                    held: [11, 12, 13, 14],
+                    carry: [4_294_967_295, 16, 17],
+                    drafter_layers: 5,
+                    drafter_last: 4_294_967_295,
+                    drafter_valid: 9,
+                },
+            };
+            let slot = low(number()?);
+            let replaces = numbers()?;
+            let fits = shelf.reserve(meta, slot, replaces);
+            say(&[fits as u64], &[])
+        }
+        2 => {
+            let slot = number()?;
+            let reads = shelf.cancel(if slot == 64 { None } else { Some(low(slot)) });
+            say(&[reads as u64], &[])
+        }
+        3 => {
+            shelf.forget(number()?);
+            say(&[], &[])
+        }
+        4 => {
+            let uid = number()?;
+            shelf.touch(uid, number()?);
+            say(&[], &[])
+        }
+        5 => {
+            let names = shelf.expire(number()?);
+            say(&names, &[])
+        }
+        6 => {
+            let list = lives(&numbers()?);
+            shelf.retain(&list);
+            say(&[], &[])
+        }
+        7 => {
+            let list = shelf.live(number()?);
+            say(&pairs(&list), &[])
+        }
+        8 => {
+            let uid = number()?;
+            say(&described(shelf, uid), &[])
+        }
+        9 => {
+            shelf.kick();
+            say(&[], &[])
+        }
+        10 => {
+            let step = shelf.next();
+            say_step(shelf, step)
+        }
+        11 => {
+            let worked = number()? == 1;
+            let sum = Sum { a: low(number()?), b: low(number()?), c: low(number()?), d: low(number()?) };
+            shelf.done(worked, sum);
+            say(&[], &[])
+        }
+        _ => None,
+    }
+}
+
+/// The low half of a number.
+fn low(number: u64) -> u32 {
+    (number % 4_294_967_296) as u32
+}
+
+/// What it is, its numbers, and the bytes that it writes.
+#[unconfined]
+fn say_step(shelf: &Shelf, step: Option<Step>) -> Option<()> {
+    match step {
+        None => say(&[0], &[]),
+        Some(Step::Clear { entry }) => say(&[1, entry as u64], &[]),
+        Some(Step::Bits) if shelf.full().len() < 1_000_000 => say(&[2], &tables::bitmap(shelf.full())),
+        Some(Step::Sync) => say(&[3], &[]),
+        Some(Step::Data { seq, slot, index, block }) => say(&[4, seq, slot as u64, index as u64, block as u64], &[]),
+        Some(Step::Entry { entry }) => match shelf.place(entry) {
+            Some(Place::Held(job)) if job.what.blocks.len() <= 1024 && job.what.sums.len() <= 1024 => {
+                say(&[5, entry as u64, job.what.meta.uid], &entry::entry(&job.what))
+            }
+            _ => None,
+        },
+        Some(Step::Zero { block }) => say(&[6, block as u64], &[]),
+        Some(Step::Usage) => say(&[7], &tables::usage(shelf.places())),
+        _ => None,
+    }
+}
+
+/// Its entry, when it was used last, how it is ordered, its number, and its blocks.
+fn described(shelf: &Shelf, uid: u64) -> Vec<u64>
+    requires { Sane shelf.now }
+{
+    let mut all = Vec::new();
+    let Some(entry) = shelf.find(uid) else {
+        return all;
+    };
+    if let Some(Place::Stored(kept)) = shelf.place(entry) {
+        all.push(entry as u64);
+        all.push(kept.last);
+        all.push(kept.used);
+        all.push(kept.what.meta.seq);
+        for &block in &kept.what.blocks {
+            all.push(block as u64);
+        }
+    }
+    all
+}
+
+fn pairs(list: &[Live]) -> Vec<u64> {
+    let mut all = Vec::new();
+    for one in list {
+        all.push(one.uid);
+        all.push(one.last);
+    }
+    all
+}
+
+fn lives(numbers: &[u64]) -> Vec<Live> {
+    let mut list = Vec::new();
+    let mut rest = numbers;
+    while let [uid, last, later @ ..] = rest {
+        list.push(Live { uid: *uid, last: *last });
+        rest = later;
+    }
+    list
+}
+
+#[unconfined]
+fn number() -> Option<u64> {
+    let all = exactly(8)?;
+    let [a, b, c, d, e, f, g, h] = all.as_slice() else {
+        return None;
+    };
+    Some(u64::from_le_bytes([*a, *b, *c, *d, *e, *f, *g, *h]))
+}
+
+#[unconfined]
+fn numbers() -> Option<Vec<u64>> {
+    let mut all = Vec::new();
+    let mut left = number()?;
+    while 0 < left {
+        all.push(number()?);
+        left -= 1;
+    }
+    Some(all)
+}
+
+#[unconfined]
+fn bytes() -> Option<Vec<u8>> {
+    let count = number()?;
+    exactly(count as usize)
+}
+
+#[unconfined]
+fn exactly(count: usize) -> Option<Vec<u8>> {
+    let mut all = Vec::new();
+    let mut buffer = [0; 4096];
+    while all.len() < count {
+        let left = count - all.len();
+        let most = if left < 4096 { left } else { 4096 };
+        let Ok(got) = io::read(0, buffer.split_at_mut(most).0) else {
+            return None;
+        };
+        if got == 0 {
+            return None;
+        }
+        all.extend_from_copies(buffer.split_at(got).0);
+    }
+    Some(all)
+}
+
+#[unconfined]
+fn say(numbers: &[u64], bytes: &[u8]) -> Option<()> {
+    let mut all = Vec::new();
+    all.extend_from_copies(&(numbers.len() as u64).to_le_bytes());
+    for &number in numbers {
+        all.extend_from_copies(&number.to_le_bytes());
+    }
+    all.extend_from_copies(&(bytes.len() as u64).to_le_bytes());
+    all.extend_from_copies(bytes);
+    let mut rest = all.as_slice();
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return None;
+        };
+        rest = rest.split_at(count).1;
+    }
+    Some(())
+}
