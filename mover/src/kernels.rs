@@ -1,0 +1,82 @@
+//! The kernels on the GPU, and how they are launched.
+//!
+//! Each crate in `kernels/` is a library that ends in a `programs!` list. A launch looks like this:
+//!
+//! ```ignore
+//! let small = &kernels.core.small;
+//! let launch = kernels.one(rows, 256, |shape| small.prepare_embed_tokens(shape))?;
+//! small.embed_tokens(stream, &launch, &stream.read(&tokens, ..rows)?, &mut stream.write(&mut x, ..)?)?;
+//! ```
+//!
+//! The launch method exists because the kernel has a `launch_contract`: it checks the block's shape when the launch is
+//! prepared, and the lengths of the buffers at each launch. A kernel without one can't be launched without `unsafe`,
+//! and the mover has none for that.
+
+use crate::device::Device;
+use crate::error::{During, Result};
+use cuda_core::{LaunchConfig1D, LaunchConfig2D, LaunchConfig3D, LaunchContractError};
+use std::any::{Any, TypeId};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+type Shape = [u32; 6];
+type Prepared<L> = std::result::Result<L, LaunchContractError>;
+
+pub struct Kernels {
+    pub core: ds41_core::Programs,
+    pub moe: ds41_moe::Programs,
+    /// Preparing a launch asks the driver about a dozen things. The answers don't change.
+    prepared: RefCell<HashMap<(TypeId, Shape), Rc<dyn Any>>>,
+}
+
+impl Kernels {
+    pub fn load(device: &Device) -> Result<Self> {
+        let context = device.context();
+        Ok(Self {
+            core: ds41_core::Programs::load(context).during("load the kernels of `core`")?,
+            moe: ds41_moe::Programs::load(context).during("load the kernels of `moe`")?,
+            prepared: RefCell::default(),
+        })
+    }
+
+    fn get<L: 'static>(&self, shape: Shape, prepare: impl FnOnce() -> Prepared<L>) -> Result<Rc<L>> {
+        let key = (TypeId::of::<L>(), shape);
+        if let Some(ready) = self.prepared.borrow().get(&key).cloned() {
+            // The key has the type, so this is one.
+            if let Ok(ready) = ready.downcast() {
+                return Ok(ready);
+            }
+        }
+        let ready = Rc::new(prepare()?);
+        self.prepared.borrow_mut().insert(key, ready.clone());
+        Ok(ready)
+    }
+
+    /// A launch of so many blocks in a row, with so many threads each.
+    pub fn one<L: 'static>(
+        &self, blocks: usize, threads: u32, prepare: impl FnOnce(LaunchConfig1D) -> Prepared<L>,
+    ) -> Result<Rc<L>> {
+        let blocks = count(blocks)?;
+        self.get([blocks, 1, 1, threads, 1, 1], || prepare(LaunchConfig1D::new(blocks, threads, 0)))
+    }
+
+    pub fn two<L: 'static>(
+        &self, blocks: [usize; 2], threads: [u32; 2], prepare: impl FnOnce(LaunchConfig2D) -> Prepared<L>,
+    ) -> Result<Rc<L>> {
+        let ([x, y], [tx, ty]) = ([count(blocks[0])?, count(blocks[1])?], threads);
+        self.get([x, y, 1, tx, ty, 1], || prepare(LaunchConfig2D::new((x, y), (tx, ty), 0)))
+    }
+
+    pub fn three<L: 'static>(
+        &self, blocks: [usize; 3], threads: [u32; 3], prepare: impl FnOnce(LaunchConfig3D) -> Prepared<L>,
+    ) -> Result<Rc<L>> {
+        let ([x, y, z], [tx, ty, tz]) = ([count(blocks[0])?, count(blocks[1])?, count(blocks[2])?], threads);
+        self.get([x, y, z, tx, ty, tz], || prepare(LaunchConfig3D::new((x, y, z), (tx, ty, tz), 0)))
+    }
+}
+
+fn count(blocks: usize) -> Result<u32> {
+    crate::check!(blocks > 0 && blocks <= u32::MAX as usize, "a launch of {blocks} blocks");
+    Ok(blocks as u32)
+}

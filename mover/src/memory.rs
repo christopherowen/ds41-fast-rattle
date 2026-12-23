@@ -1,0 +1,579 @@
+//! Memory of the GPU and pinned memory of the host, with types and lengths, and the copies between them.
+//!
+//! A `Buffer` belongs to one struct of the mover. For a launch a stream lends out parts of it: `stream.read(&buffer,
+//! 0..n)` gives a `Read`, and `stream.write(&mut buffer, 0..n)` a `Write`. Both deref to cuda-core's `DeviceBuffer`,
+//! which the kernels' launch methods take. Three things are checked on the way:
+//!
+//! - The part lies in the buffer.
+//! - Rust's borrows keep a launch from getting the same part twice if it writes one of them.
+//! - `Order` knows that no other stream can still be at the part.
+//!
+//! That is why the functions here are safe, though a launch returns long before the kernel ends. The tracking of
+//! cuda-core isn't used: it records an event for each launch, and refuses a stream that has waited for another one.
+
+use crate::check;
+use crate::device::{Device, Named, Stream};
+use crate::error::{During, Result};
+use crate::order::{Held, Log};
+use cuda_core::sys::{self, CUdeviceptr};
+use cuda_core::{CudaContext, DeviceAllocation, DeviceBuffer, DeviceCopy, IntoResult, RawDeviceBuffer};
+use std::cell::Cell;
+use std::ffi::c_void;
+use std::marker::PhantomData;
+use std::ops::{Bound, Deref, DerefMut, Range, RangeBounds};
+use std::ptr::null_mut;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// Elements for which every pattern of bits is a value, and which have no gaps between their fields. So bytes from a
+/// file or from another kernel can be read as them. bf16 is `u16` here, and fp8 `u8`, as in the kernels.
+///
+/// # Safety
+/// Both have to be true of the type.
+pub unsafe trait Plain: DeviceCopy + 'static {}
+
+macro_rules! plain {
+    ($($number:ty)+) => {
+        // SAFETY: numbers have no gaps, and every pattern is one.
+        $(unsafe impl Plain for $number {})+
+    };
+}
+plain!(u8 u16 u32 u64 u128 i32 i64 f32 f64);
+// SAFETY: four words, with a size of 16.
+unsafe impl Plain for ds41_common::Quad {}
+// SAFETY: an array has no gaps that its elements don't have.
+unsafe impl<T: Plain, const N: usize> Plain for [T; N] {}
+
+/// Bytes on the GPU, as cuda-core wants to know them.
+struct Bytes {
+    start: CUdeviceptr,
+    bytes: usize,
+    context: Arc<CudaContext>,
+}
+
+// SAFETY: `start` and `bytes` are of a live allocation in `context`, and don't change. `Memory` keeps the allocation as
+// long as anybody has a view, since views borrow a buffer and graphs hold its `Memory`.
+unsafe impl DeviceAllocation for Bytes {
+    fn device_ptr(&self) -> CUdeviceptr {
+        self.start
+    }
+
+    fn len_bytes(&self) -> usize {
+        self.bytes
+    }
+
+    fn context(&self) -> Arc<CudaContext> {
+        self.context.clone()
+    }
+}
+
+/// Who gives the memory back.
+enum Owner {
+    /// This, with `cuMemFree`.
+    Here,
+    /// The pages below it, which `pages` maps and unmaps.
+    Pages(Rc<dyn std::any::Any>),
+}
+
+struct Memory {
+    raw: RawDeviceBuffer,
+    log: Rc<Log>,
+    device: Device,
+    owner: Owner,
+    /// Nobody writes it any more, and it stays to the end of the process.
+    fixed: Cell<bool>,
+}
+
+impl Drop for Memory {
+    fn drop(&mut self) {
+        if self.fixed.get() {
+            return;
+        }
+        let idle = self.log.is_idle(self.device.order());
+        match &self.owner {
+            // If something may still run on it, it is left to the end of the process, as the original does after a
+            // failure.
+            Owner::Pages(kept) if !idle => std::mem::forget(Rc::clone(kept)),
+            Owner::Here if idle && self.raw.len_bytes() > 0 && self.device.context().bind_to_thread().is_ok() => {
+                // SAFETY: `unwritten` got it from `cuMemAlloc`, no view of it is left, and no work.
+                let _ = unsafe { sys::cuMemFree_v2(self.raw.cu_deviceptr()) };
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Elements on the GPU.
+pub struct Buffer<T> {
+    memory: Rc<Memory>,
+    name: Rc<str>,
+    /// Where it starts in the memory, in bytes. Only a `Fixed` one starts inside.
+    start: usize,
+    len: usize,
+    kind: PhantomData<T>,
+}
+
+/// Elements on the GPU that never change again, and are there until the process ends: the weights. Any number of these
+/// may be of the same memory, and streams read them without a note.
+pub struct Fixed<T>(Buffer<T>);
+
+impl<T> Deref for Fixed<T> {
+    type Target = Buffer<T>;
+
+    fn deref(&self) -> &Buffer<T> {
+        &self.0
+    }
+}
+
+impl<T: Plain> Fixed<T> {
+    /// Some of its bytes, as other elements and with a name of their own.
+    pub fn part<U: Plain>(&self, name: &str, bytes: Range<usize>) -> Result<Fixed<U>> {
+        let all = self.len * size_of::<T>();
+        check!(bytes.start <= bytes.end && bytes.end <= all, "`{name}` isn't inside of `{}`", self.name);
+        let (start, len) = (self.start + bytes.start, bytes.len() / size_of::<U>());
+        let address = self.memory.raw.cu_deviceptr() + start as u64;
+        check!(bytes.len().is_multiple_of(size_of::<U>()), "`{name}` ends inside of an element");
+        check!(address.is_multiple_of(align_of::<U>() as u64), "`{name}` isn't aligned for its elements");
+        self.memory.device.name(Named::Bytes(address), name);
+        Ok(Fixed(Buffer { memory: Rc::clone(&self.memory), name: name.into(), start, len, kind: PhantomData }))
+    }
+
+    /// Its address, for the tables of addresses that some kernels read. It stays true, since this never goes away.
+    pub fn address(&self) -> CUdeviceptr {
+        self.memory.raw.cu_deviceptr() + self.start as u64
+    }
+}
+
+/// The part of `0..len` that a range means.
+fn part(range: impl RangeBounds<usize>, len: usize, name: &str) -> Result<(usize, usize)> {
+    let start = match range.start_bound() {
+        Bound::Included(&at) => at,
+        Bound::Excluded(&at) => at.saturating_add(1),
+        Bound::Unbounded => 0,
+    };
+    let end = match range.end_bound() {
+        Bound::Included(&at) => at.saturating_add(1),
+        Bound::Excluded(&at) => at,
+        Bound::Unbounded => len,
+    };
+    check!(start <= end && end <= len, "{start}..{end} of `{name}`, which has {len} elements");
+    Ok((start, end - start))
+}
+
+/// How many bytes some elements take.
+pub fn bytes_of<T>(len: usize) -> Result<usize> {
+    len.checked_mul(size_of::<T>()).filter(|&bytes| bytes <= isize::MAX as usize).ok_or_else(|| {
+        crate::error::Error(format!("{len} elements of {} bytes are too many", size_of::<T>()))
+    })
+}
+
+impl Device {
+    /// Memory with whatever is in it. Only for those who write all of it before anyone reads it.
+    pub(crate) fn unwritten<T: Plain>(&self, name: impl Into<String>, len: usize) -> Result<Buffer<T>> {
+        let (name, bytes) = (name.into(), bytes_of::<T>(len)?);
+        self.context().bind_to_thread()?;
+        let mut start: CUdeviceptr = 0;
+        if bytes > 0 {
+            // SAFETY: the context is current, and `start` is there to be written.
+            unsafe { sys::cuMemAlloc_v2(&mut start, bytes) }
+                .result()
+                .during(format_args!("allocate {bytes} bytes for `{name}`"))?;
+        }
+        self.held(name, start, bytes, len, Owner::Here, Rc::default())
+    }
+
+    /// A buffer on addresses that `pages` maps. `kept` has to unmap them when it goes away. It has the same `log`.
+    ///
+    /// # Safety
+    /// `bytes_of::<T>(len)` bytes from `start` on are reserved as long as `kept` lives, and nobody else uses them.
+    pub(crate) unsafe fn on_pages<T: Plain>(
+        &self, name: &str, start: CUdeviceptr, len: usize, kept: Rc<dyn std::any::Any>, log: Rc<Log>,
+    ) -> Result<Buffer<T>> {
+        self.held(name.into(), start, bytes_of::<T>(len)?, len, Owner::Pages(kept), log)
+    }
+
+    fn held<T>(
+        &self, name: String, start: CUdeviceptr, bytes: usize, len: usize, owner: Owner, log: Rc<Log>,
+    ) -> Result<Buffer<T>> {
+        self.name(Named::Bytes(start), &name);
+        let raw = RawDeviceBuffer::foreign(Arc::new(Bytes { start, bytes, context: self.context().clone() }), bytes);
+        let memory = Memory { raw, log, device: self.clone(), owner, fixed: Cell::new(false) };
+        check!(start.is_multiple_of(align_of::<T>() as u64), "`{name}` isn't aligned for its elements");
+        Ok(Buffer { memory: Rc::new(memory), name: name.into(), start: 0, len, kind: PhantomData })
+    }
+
+    /// Memory that is all zeros. `alloc_z`.
+    pub fn zeros<T: Plain>(&self, name: impl Into<String>, len: usize) -> Result<Buffer<T>> {
+        let mut buffer = self.unwritten(name, len)?;
+        self.fill_now(&mut buffer, .., 0)?;
+        Ok(buffer)
+    }
+
+    /// Sets each byte of a part, on the default stream. `cudaMemset`. It may still run when this returns. Streams that
+    /// are tied to the default one wait for it by themselves, and `settle` is for the others.
+    pub fn fill_now<T: Plain>(&self, to: &mut Buffer<T>, range: impl RangeBounds<usize>, byte: u8) -> Result<()> {
+        let stream = self.default_stream();
+        let to = stream.write(to, range)?;
+        if to.num_bytes() > 0 {
+            // SAFETY: the part is alive and in bounds, `write` saw that nobody uses it, and any byte is fine in it.
+            unsafe { sys::cuMemsetD8_v2(to.cu_deviceptr(), byte, to.num_bytes()) }.result()?;
+        }
+        Ok(())
+    }
+
+    /// Waits for the default stream.
+    pub fn settle(&self) -> Result<()> {
+        self.default_stream().finish()
+    }
+
+    /// Copies from the host, on the default stream. `cudaMemcpy`. `values` have been read when this returns. For fewer
+    /// than 64 KiB, CUDA may still be writing them to the GPU.
+    pub fn put_now<T: Plain>(&self, to: &mut Buffer<T>, from: usize, values: &[T]) -> Result<()> {
+        let stream = self.default_stream();
+        let to = stream.write(to, from..from.saturating_add(values.len()))?;
+        if to.num_bytes() > 0 {
+            // SAFETY: both are alive and have these bytes, and the call returns when they have been read.
+            unsafe { sys::cuMemcpyHtoD_v2(to.cu_deviceptr(), values.as_ptr().cast(), to.num_bytes()) }.result()?;
+        }
+        Ok(())
+    }
+
+    /// Copies to the host, and waits for it. `cudaMemcpy`.
+    pub fn get_now<T: Plain>(&self, from: &Buffer<T>, range: impl RangeBounds<usize>) -> Result<Vec<T>> {
+        let stream = self.default_stream();
+        let from = stream.read(from, range)?;
+        let mut values = Vec::<T>::with_capacity(from.len());
+        if from.num_bytes() > 0 {
+            // SAFETY: both have room for these bytes, and the call returns when they have been written.
+            unsafe { sys::cuMemcpyDtoH_v2(values.as_mut_ptr().cast(), from.cu_deviceptr(), from.num_bytes()) }
+                .result()?;
+        }
+        // SAFETY: the copy has written them all, and any bytes are fine in them.
+        unsafe { values.set_len(from.len()) };
+        self.order().finished(stream.id());
+        Ok(values)
+    }
+}
+
+impl<T: Plain> Buffer<T> {
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Promises that nobody writes it from now on. The host has to have waited for whoever wrote it.
+    pub fn fix(self) -> Result<Fixed<T>> {
+        check!(self.memory.log.is_idle(self.memory.device.order()), "`{}` may still be written", self.name);
+        self.memory.fixed.set(true);
+        Ok(Fixed(self))
+    }
+
+    fn view<'a>(&self, on: &Stream, range: impl RangeBounds<usize>, writes: bool) -> Result<DeviceBuffer<T>>
+    where
+        T: 'a,
+    {
+        let (start, len) = part(range, self.len, &self.name)?;
+        let (from, bytes) = (self.start + start * size_of::<T>(), len * size_of::<T>());
+        if !self.memory.fixed.get() {
+            let (memory, name) = (Rc::clone(&self.memory), Rc::clone(&self.name));
+            on.uses(move |stream| {
+                memory.log.used_by(stream.device().order(), stream.id(), &name, from..from + bytes, writes)
+            })?;
+        }
+        let raw = self.memory.raw.slice_bytes(from, bytes)?;
+        // SAFETY: any bytes are a `T`, by `Plain`. The memory has been written before: `unwritten` says so. It lives as
+        // long as the view, which borrows this buffer, and the log above keeps other work away.
+        Ok(unsafe { DeviceBuffer::from_storage(raw, len) }?)
+    }
+}
+
+/// A part of a buffer that a launch reads.
+pub struct Read<'a, T> {
+    view: DeviceBuffer<T>,
+    from: PhantomData<&'a T>,
+}
+
+/// A part of a buffer that a launch writes, and may read too.
+pub struct Write<'a, T> {
+    view: DeviceBuffer<T>,
+    from: PhantomData<&'a mut T>,
+}
+
+impl<T> Deref for Read<'_, T> {
+    type Target = DeviceBuffer<T>;
+
+    fn deref(&self) -> &DeviceBuffer<T> {
+        &self.view
+    }
+}
+
+impl<T> Deref for Write<'_, T> {
+    type Target = DeviceBuffer<T>;
+
+    fn deref(&self) -> &DeviceBuffer<T> {
+        &self.view
+    }
+}
+
+impl<T> DerefMut for Write<'_, T> {
+    fn deref_mut(&mut self) -> &mut DeviceBuffer<T> {
+        &mut self.view
+    }
+}
+
+/// The same bytes as other elements, such as four rows of bf16 as `u64`.
+fn cast<T: Plain, U: Plain>(view: DeviceBuffer<T>) -> Result<DeviceBuffer<U>> {
+    let bytes = view.num_bytes();
+    check!(bytes.is_multiple_of(size_of::<U>()), "{bytes} bytes aren't whole elements of {}", size_of::<U>());
+    // SAFETY: any bytes are a `U`. `from_storage` checks the length and the alignment.
+    Ok(unsafe { DeviceBuffer::from_storage(view.into_storage(), bytes / size_of::<U>()) }?)
+}
+
+impl<'a, T: Plain> Read<'a, T> {
+    pub fn of<U: Plain>(self) -> Result<Read<'a, U>> {
+        Ok(Read { view: cast(self.view)?, from: PhantomData })
+    }
+}
+
+impl<'a, T: Plain> Write<'a, T> {
+    pub fn of<U: Plain>(self) -> Result<Write<'a, U>> {
+        Ok(Write { view: cast(self.view)?, from: PhantomData })
+    }
+}
+
+impl Stream {
+    /// A part of a buffer for work on this stream that only reads it.
+    pub fn read<'a, T: Plain>(&self, buffer: &'a Buffer<T>, range: impl RangeBounds<usize>) -> Result<Read<'a, T>> {
+        Ok(Read { view: buffer.view(self, range, false)?, from: PhantomData })
+    }
+
+    /// A part of a buffer for work on this stream that writes it.
+    pub fn write<'a, T: Plain>(
+        &self, buffer: &'a mut Buffer<T>, range: impl RangeBounds<usize>,
+    ) -> Result<Write<'a, T>> {
+        Ok(Write { view: buffer.view(self, range, true)?, from: PhantomData })
+    }
+
+    /// Two parts of one buffer for the same work, which writes the second one.
+    pub fn read_and_write<'a, T: Plain>(
+        &self, buffer: &'a mut Buffer<T>, reads: impl RangeBounds<usize>, writes: impl RangeBounds<usize>,
+    ) -> Result<(Read<'a, T>, Write<'a, T>)> {
+        let ((a, m), (b, n)) = (part(reads, buffer.len, buffer.name())?, part(writes, buffer.len, buffer.name())?);
+        check!(a + m <= b || b + n <= a, "a launch reads and writes the same part of `{}`", buffer.name());
+        let read = Read { view: buffer.view(self, a..a + m, false)?, from: PhantomData };
+        Ok((read, Write { view: buffer.view(self, b..b + n, true)?, from: PhantomData }))
+    }
+
+    /// For a slice that the C++ kernel takes as a null pointer.
+    pub fn nothing<T: Plain>(&self) -> Result<Read<'static, T>> {
+        Ok(Read { view: self.empty()?, from: PhantomData })
+    }
+
+    /// For a slice that the C++ kernel takes as a null pointer, and would write.
+    pub fn nothing_mut<T: Plain>(&self) -> Result<Write<'static, T>> {
+        Ok(Write { view: self.empty()?, from: PhantomData })
+    }
+
+    fn empty<T: Plain>(&self) -> Result<DeviceBuffer<T>> {
+        let bytes = Bytes { start: 0, bytes: 0, context: self.device().context().clone() };
+        // SAFETY: there are no elements.
+        Ok(unsafe { DeviceBuffer::from_storage(RawDeviceBuffer::foreign(Arc::new(bytes), 0), 0) }?)
+    }
+
+    /// Sets each byte of a part. `cudaMemsetAsync`.
+    pub fn fill<T: Plain>(&self, to: &mut Buffer<T>, range: impl RangeBounds<usize>, byte: u8) -> Result<()> {
+        let to = self.write(to, range)?;
+        if to.num_bytes() == 0 {
+            return Ok(());
+        }
+        // SAFETY: the part is in bounds, nothing else uses it, and any byte is fine in it.
+        Ok(unsafe { sys::cuMemsetD8Async(to.cu_deviceptr(), byte, to.num_bytes(), self.raw()) }.result()?)
+    }
+
+    /// Copies on the GPU. `cudaMemcpyAsync`.
+    pub fn copy<T: Plain>(&self, to: Write<'_, T>, from: Read<'_, T>) -> Result<()> {
+        check!(to.len() == from.len(), "a copy of {} elements to {}", from.len(), to.len());
+        if to.num_bytes() == 0 {
+            return Ok(());
+        }
+        // SAFETY: both have as many bytes, and `to` is nowhere else, since it was borrowed for writing.
+        let done = unsafe {
+            sys::cuMemcpyDtoDAsync_v2(to.cu_deviceptr(), from.cu_deviceptr(), to.num_bytes(), self.raw())
+        };
+        Ok(done.result()?)
+    }
+
+    /// Copies pinned memory to the GPU while the host goes on. The host can't write `from` until it knows that the
+    /// copy has ended.
+    pub fn put<T: Plain>(
+        &self, to: &mut Buffer<T>, at: usize, from: &Pinned<T>, range: impl RangeBounds<usize>,
+    ) -> Result<()> {
+        let from = from.view(self, range, false)?;
+        let to = self.write(to, at..at.saturating_add(from.len))?;
+        if to.num_bytes() == 0 {
+            return Ok(());
+        }
+        // SAFETY: both have these bytes. `from` stays as it is until the copy has ended, since `Pinned` asks `Order`
+        // before the host writes it or it is freed.
+        Ok(unsafe { sys::cuMemcpyHtoDAsync_v2(to.cu_deviceptr(), from.start.cast(), to.num_bytes(), self.raw()) }
+            .result()?)
+    }
+
+    /// Copies to pinned memory while the host goes on. The host can't read `to` until it knows that the copy has ended.
+    pub fn get<T: Plain>(
+        &self, to: &mut Pinned<T>, at: usize, from: &Buffer<T>, range: impl RangeBounds<usize>,
+    ) -> Result<()> {
+        let from = self.read(from, range)?;
+        let to = to.view(self, at..at.saturating_add(from.len()), true)?;
+        if from.num_bytes() == 0 {
+            return Ok(());
+        }
+        // SAFETY: both have these bytes, and nobody reads `to` before the copy has ended, as `put` says.
+        Ok(unsafe { sys::cuMemcpyDtoHAsync_v2(to.start.cast(), from.cu_deviceptr(), from.num_bytes(), self.raw()) }
+            .result()?)
+    }
+}
+
+struct Block {
+    name: String,
+    start: *mut c_void,
+    log: Log,
+    device: Device,
+}
+
+impl Drop for Block {
+    fn drop(&mut self) {
+        if self.log.is_idle(self.device.order()) && !self.start.is_null() {
+            // SAFETY: `pinned` got it from `cuMemHostAlloc`, and no copy is left that uses it.
+            let _ = unsafe { sys::cuMemFreeHost(self.start) };
+        }
+    }
+}
+
+/// Memory of the host that the GPU can copy from and to by itself.
+pub struct Pinned<T> {
+    block: Rc<Block>,
+    len: usize,
+    kind: PhantomData<T>,
+}
+
+struct PinnedPart<T> {
+    start: *mut T,
+    len: usize,
+}
+
+impl Device {
+    /// Pinned memory, all zeros. `cudaHostAlloc`, whose flags the original gives in one place only.
+    pub fn pinned<T: Plain>(&self, name: impl Into<String>, len: usize) -> Result<Pinned<T>> {
+        let (name, bytes) = (name.into(), bytes_of::<T>(len)?);
+        self.context().bind_to_thread()?;
+        let mut start = null_mut();
+        if bytes > 0 {
+            // SAFETY: the context is current, and `start` is there to be written.
+            unsafe { sys::cuMemHostAlloc(&mut start, bytes, 0) }
+                .result()
+                .during(format_args!("allocate {bytes} bytes of pinned memory for `{name}`"))?;
+            check!((start as usize).is_multiple_of(align_of::<T>()), "`{name}` isn't aligned for its elements");
+            // SAFETY: it has that many bytes, and nobody else knows of it.
+            unsafe { std::ptr::write_bytes(start.cast::<u8>(), 0, bytes) };
+        }
+        self.name(Named::Bytes(start as u64), &name);
+        let block = Block { name, start, log: Log::default(), device: self.clone() };
+        Ok(Pinned { block: Rc::new(block), len, kind: PhantomData })
+    }
+}
+
+impl<T: Plain> Pinned<T> {
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn name(&self) -> &str {
+        &self.block.name
+    }
+
+    fn view(&self, on: &Stream, range: impl RangeBounds<usize>, writes: bool) -> Result<PinnedPart<T>> {
+        let (from, len) = part(range, self.len, self.name())?;
+        let (block, bytes) = (Rc::clone(&self.block), from * size_of::<T>()..(from + len) * size_of::<T>());
+        on.uses(move |stream| {
+            block.log.used_by(stream.device().order(), stream.id(), &block.name, bytes.clone(), writes)
+        })?;
+        Ok(PinnedPart { start: self.start(from), len })
+    }
+
+    /// What is in a part. It fails if the GPU may still write there. While the host has the values, the GPU gets no
+    /// work that writes them, which a graph could do without borrowing this.
+    pub fn values(&self, range: impl RangeBounds<usize>) -> Result<Values<'_, T>> {
+        let (from, len) = part(range, self.len, self.name())?;
+        let bytes = from * size_of::<T>()..(from + len) * size_of::<T>();
+        let held = self.block.log.used_by_host(self.block.device.order(), self.name(), bytes, false)?;
+        // SAFETY: the part is in the block, and any bytes are a `T`. Copies that write it have ended, and `held` and
+        // the borrow keep new ones away.
+        let values = unsafe { std::slice::from_raw_parts(self.start(from), len) };
+        Ok(Values { values, _held: held })
+    }
+
+    /// The same, to write it. It fails if the GPU may still be at it.
+    pub fn values_mut(&mut self, range: impl RangeBounds<usize>) -> Result<ValuesMut<'_, T>> {
+        let (from, len) = part(range, self.len, self.name())?;
+        let bytes = from * size_of::<T>()..(from + len) * size_of::<T>();
+        let held = self.block.log.used_by_host(self.block.device.order(), self.name(), bytes, true)?;
+        // SAFETY: as in `values`, and this borrows the block's only owner for writing.
+        let values = unsafe { std::slice::from_raw_parts_mut(self.start(from), len) };
+        Ok(ValuesMut { values, _held: held })
+    }
+
+    /// The address of an element that is there or one past the end, and never null.
+    fn start(&self, from: usize) -> *mut T {
+        if self.block.start.is_null() {
+            return std::ptr::NonNull::dangling().as_ptr();
+        }
+        // SAFETY: the caller has checked `from` against `len`.
+        unsafe { self.block.start.cast::<T>().add(from) }
+    }
+}
+
+/// Values in pinned memory that the host reads.
+pub struct Values<'a, T> {
+    values: &'a [T],
+    _held: Held<'a>,
+}
+
+/// Values in pinned memory that the host writes.
+pub struct ValuesMut<'a, T> {
+    values: &'a mut [T],
+    _held: Held<'a>,
+}
+
+impl<T> Deref for Values<'_, T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        self.values
+    }
+}
+
+impl<T> Deref for ValuesMut<'_, T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        self.values
+    }
+}
+
+impl<T> DerefMut for ValuesMut<'_, T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        self.values
+    }
+}

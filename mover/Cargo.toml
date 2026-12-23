@@ -1,0 +1,26 @@
+[package]
+name = "ds41-mover"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "The process of each rank that holds the GPU's memory, launches the kernels and moves bytes."
+
+# The kernels' crates and cuda-oxide have workspaces of their own.
+[workspace]
+exclude = ["target"]
+
+[lib]
+name = "mover"
+
+[[bin]]
+name = "mover"
+path = "src/main.rs"
+
+# cuda-oxide is the checkout that `kernels/core/Cargo.toml` describes.
+[dependencies]
+cuda-core = { path = "../kernels/target/cuda-rust/cuda-core" }
+cuda-host = { path = "../kernels/target/cuda-rust/cuda-oxide/crates/cuda-host" }
+ds41-common = { path = "../kernels/common" }
+ds41-core = { path = "../kernels/core" }
+ds41-moe = { path = "../kernels/moe" }
+libc = "0.2"
