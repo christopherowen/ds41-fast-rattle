@@ -1,0 +1,110 @@
+        self.pair.write([
+            Write { name, source: Source::Region(slab, from), to: there + piece.at, key, signaled: false, note: None },
+            raised,
+        ])
+=>
+        self.pair.write([
+            raised,
+            Write { name, source: Source::Region(slab, from), to: there + piece.at, key, signaled: false, note: None },
+        ])
+----
+        if !sends.posting && sends.pending == 0 && self.slab.fault() == fault::NONE {
+=>
+        if self.slab.fault() == fault::NONE {
+----
+        if !sends.posting && sends.pending == 0 && self.slab.fault() == fault::NONE {
+=>
+        if sends.pending == 0 && self.slab.fault() == fault::NONE {
+----
+            Some(second) => self.write(at, seq, area, 1, Some(second), &raised[1]),
+=>
+            Some(second) => self.write(at, seq, area, 1, Some(second), &raised[0]),
+----
+            let is_there = if apart { has(rail) } else { has(0) && (!both || has(1)) };
+=>
+            let is_there = if apart { has(rail) } else { has(0) };
+----
+            let is_there = if apart { has(rail) } else { has(0) && (!both || has(1)) };
+=>
+            let is_there = true;
+----
+                Ok(has_come && it.pending[area as usize] == [0; 2] && is_up(&slot.phase[next].0, seq))
+=>
+                Ok(has_come && it.pending[area as usize] == [0; 2])
+----
+                Ok(has_come && it.pending[area as usize] == [0; 2] && is_up(&slot.phase[next].0, seq))
+=>
+                Ok(is_up(&slot.phase[next].0, seq))
+----
+        self.last_in_phases = Some((seq, both));
+=>
+----
+                    if state[wave] == Wave::Waiting && (one || is_up(&slot.wave_ready[wave].0, seq)) {
+=>
+                    if state[wave] == Wave::Waiting {
+----
+        *added == [true; 2]
+=>
+        added[0]
+----
+                    slab.stop_for(why);
+                    raise(&slot.done.seq, seq);
+=>
+                    raise(&slot.done.seq, seq);
+----
+            check!(ended.good, "a write into another rank's slab failed");
+=>
+----
+        check!(good && kind == Kind::Received && note == Some(seq), "message {seq} was due, but {note:?} came");
+=>
+        check!(good && kind == Kind::Received, "message {seq} was due, but {note:?} came");
+----
+        let to = address + Self::slot(seq) as u64;
+=>
+        let to = address + Self::slot(seq + 1) as u64;
+----
+        let to = address + u64::from(number & 1) * BUFFER as u64 + piece.at;
+=>
+        let to = address + piece.at;
+----
+                        if !got {
+=>
+                        if true {
+----
+                        check!(!sent && ended.name == u64::from(len) << 32 | u64::from(note), "an unknown write ended");
+                        sent = true;
+=>
+                        sent = true;
+                        got = true;
+----
+            merge(all, &second.exchange(part.len(), both)?);
+=>
+            all.copy_from_slice(second.exchange(part.len(), both)?.got);
+----
+            copy(&mut first.outgoing()?[..part.len()], &all[of(quarter_sent(me, 1), &part)]);
+=>
+            copy(&mut first.outgoing()?[..part.len()], &all[of(quarter_sent(me, 2), &part)]);
+----
+                let some = theirs.min(part.end).saturating_sub(part.start);
+=>
+                let some = theirs.min(part.len());
+----
+                if score > candidate.score || (score == candidate.score && token < candidate.token) {
+=>
+                if score > candidate.score {
+----
+            let (from, to) = (me >> step, (me >> step) ^ 1);
+=>
+            let (from, to) = (me >> step, (me >> step) + 1 & 3 >> step);
+----
+        _ => ((shift + count * i / (HELPERS + 1) + LINE / 2) / LINE * LINE).saturating_sub(shift).min(count),
+=>
+        _ => count * i / (HELPERS + 1),
+----
+        _ if i > HELPERS => count,
+=>
+        _ if i > HELPERS => count / LINE * LINE,
+----
+                for (key, rail) in slab.keys.into_iter().zip(rails) {
+=>
+                for (key, rail) in [slab.keys[0]; 2].into_iter().zip(rails) {
