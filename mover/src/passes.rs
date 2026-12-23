@@ -11,6 +11,7 @@ mod states;
 
 use crate::check;
 use crate::device::{Device, Event};
+use crate::drafter;
 use crate::error::Result;
 use crate::kernels::On;
 use crate::layers::Layers;
@@ -51,6 +52,7 @@ impl Passes {
 pub fn run(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32]) -> Result<Answer> {
     let work = all.tables.follow(work)?;
     check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());
+    drafter::catch_up(all)?;
     pause::follow(all, &work)?;
     let on = all.gpu.on();
     all.slots.save(on, &work)?;

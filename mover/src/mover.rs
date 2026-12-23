@@ -123,6 +123,7 @@ impl Obey for Mover {
             Order::Run { as_many, asked, work } => return passes::run(all, as_many, &asked, &work),
             Order::Draft { count, slots } => {
                 pause::check_whole(all, slots.iter().map(|one| one.slot))?;
+                drafter::catch_up(all)?;
                 return drafter::draft(all, count, &slots);
             }
             Order::Cut { slots } => return branches::cut(all, &slots),
@@ -130,6 +131,7 @@ impl Obey for Mover {
             Order::Join { slot, winner, kept } => return branches::join(all, slot, winner, kept),
             Order::Keep { slot, length, number } => {
                 pause::check_whole(all, [slot])?;
+                drafter::catch_up(all)?;
                 all.slots.keep(&all.gpu.stream, slot as usize, length, number)?;
             }
             Order::Restore { slot, length, number } => {

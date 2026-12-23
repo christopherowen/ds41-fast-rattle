@@ -3,11 +3,12 @@
 use super::head::{self, Suspects};
 use super::pause::Paused;
 use super::{moves, states};
+use crate::drafter;
 use crate::error::Result;
 use crate::kernels::On;
 use crate::layers::plan::{self, TRIMS};
 use crate::layers::{Form, Halves, Layers};
-use crate::model::LAYERS;
+use crate::model::{LAYERS, WINDOW};
 use crate::mover::Loaded;
 use crate::not_ported;
 use crate::orders::{Answer, Asked};
@@ -30,7 +31,7 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         _ => None,
     };
     let halves = plan::plan(work.kind()?, rows, after)?;
-    let Loaded { gpu, weights, slots, pass, layers, engram, passes, .. } = &mut *all;
+    let Loaded { gpu, weights, slots, pass, layers, engram, .. } = &mut *all;
     let (on, rank) = (gpu.on(), weights.rank);
     let (from, to) = (work.from as usize, work.to as usize);
     if from == 0 {
@@ -68,6 +69,12 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         states::keep_last(on, last.first..last.end, &layers.rows, pass, slots, false)?;
     }
     let chooses = last.is_some() && work.kind()? == Kind::PromptEnd;
+    // The drafter reads what has gone into the last layers.
+    if let Some(half) = halves.last().filter(|half| half.layer + 1 == LAYERS) {
+        drafter::seed_prompts(all, work, half.rows().min(WINDOW), chooses)?;
+    }
+    let Loaded { gpu, weights, slots, pass, layers, engram, passes, .. } = &mut *all;
+    let on = gpu.on();
     if !chooses {
         on.side.join(on.stream)?;
         on.stream.finish()?;
