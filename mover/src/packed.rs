@@ -264,11 +264,15 @@ mod tests {
 
     /// Rows and columns, the bytes that ds41-fast packs them into, and the FNV-1a hash of these. The numbers come from
     /// a program with its `encode_mxfp8` and the same weights.
-    const THEIRS: [(usize, usize, usize, u64); 4] = [
+    const THEIRS: [(usize, usize, usize, u64); 8] = [
         (64, 576, 33024, 0x5753_f601_9f74_6044),
         (32, 1280, 36608, 0xd8ec_f5a8_ff7f_a14b),
         (96, 4096, 345344, 0x99da_25df_1276_7f1c),
         (64, 2048, 115456, 0x4713_81e3_c6b0_ebf0),
+        (128, 576, 65792, 0xf673_9a30_db77_0e05),
+        (64, 1280, 72448, 0x61a0_e2cc_fd3f_18af),
+        (256, 5120, 1_149_440, 0x1988_644c_22f9_bae6),
+        (5120, 576, 2_598_912, 0x4889_e043_6136_0974),
     ];
 
     #[test]

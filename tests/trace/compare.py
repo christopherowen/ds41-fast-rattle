@@ -203,7 +203,8 @@ def main():
                 # It counts as a difference.
                 at = traceback.extract_tb(error.__traceback__)[-1]
                 return f'the rule at {os.path.basename(at.filename)}:{at.lineno} does not expect: {line}', False
-            arguments = [str(a) for a in arguments]
+            # The trace of the mover has a bool as a number.
+            arguments = [{'true': '1', 'false': '0'}.get(str(a), str(a)) for a in arguments]
         else:
             loose[launch.name] += 1
             name, arguments = '/'.join(sorted(names.get(launch.name, ['?' + launch.name]))), launch.arguments
@@ -239,6 +240,7 @@ def main():
     for phase, lines in rust.items():
         if phase not in cpp or options['--phase'] and not re.fullmatch(options['--phase'], phase): continue
         renamed_here = {cpp: rust for phases, cpp, rust in rules.renamed_there if phases.fullmatch(phase)}
+        rules.phase = phase
         theirs = [renamed(line) for line in ported_lines(phase, cpp[phase]) if keep('cpp', line, phase)]
         lines = [hosted(line) for line in lines if keep('rust', line, phase)]
         theirs = [here(line) for line in theirs]

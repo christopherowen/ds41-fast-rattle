@@ -37,12 +37,18 @@ def product(l, word=1):
     return [*coded(x, scales, m, x_row * 32, 16, word), w, numbers // 16, w_scale, numbers // 1024 // word], [
         m, n, k, row, column, columns, x_row, x_group, y_row, y_group, w_group], m * int(y_row)
 
+def made_codes(l, size):
+    """Where a kernel writes its product if that gets codes right away."""
+    codes, scales, *more = l.arguments[16:]
+    assert l.arguments[4] == '0' and set(more) <= {'0'}, l.arguments
+    return [codes, size // 4, scales, size // 32]
+
 @same.launch('rt_linear_mxfp8_mma_tiled_kernel')
 def tiles(l):
     is_bf16, high, wide, is_coded = l.template
-    if is_coded == 'true': return '?', []
-    assert set(l.arguments[16:]) == {'0'}
     before, numbers, size = product(l)
+    if is_coded == 'true': return f'coded_{high}x{wide}_codes', [*before, *made_codes(l, size), *numbers]
+    assert set(l.arguments[16:]) == {'0'}
     size = [size // 8] if is_bf16 == 'true' else [size // 4]
     last = [] if is_bf16 == 'true' else [0]
     return f'coded_{high}x{wide}' + '_bf16' * (is_bf16 == 'true'), [*before, l.arguments[4], *size, *numbers, *last]
@@ -51,11 +57,12 @@ def tiles(l):
 def few_rows(l):
     # Warps over the rows and the columns, and what each warp of these makes.
     is_bf16, high, wide, _, halves, is_coded, last = l.template
-    if is_coded == 'true': return '?', []
-    assert (is_bf16, last, set(l.arguments[16:])) == ('true', 'false', {'0'})
+    assert (is_bf16, last) == ('true', 'false')
     before, numbers, size = product(l)
-    return f'decode_{16 * int(high)}x{8 * int(wide) * int(halves)}_bf16', [
-        *before, l.arguments[4], size // 2, *numbers]
+    name = f'decode_{16 * int(high)}x{8 * int(wide) * int(halves)}'
+    if is_coded == 'true': return name + '_codes', [*before, *made_codes(l, size), *numbers]
+    assert set(l.arguments[16:]) == {'0'}
+    return name + '_bf16', [*before, l.arguments[4], size // 2, *numbers]
 
 @same.launch('rt_linear_mxfp8_tc_decode_p12_kernel')
 def fused(l):
