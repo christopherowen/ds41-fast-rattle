@@ -233,6 +233,13 @@ impl Pass {
         stream.read(&block.memory, part.words(block.most, self.rows))
     }
 
+    /// A part that has one word for each row, for some of the rows.
+    pub fn rows_of(&self, stream: &Stream, part: Part, rows: Range<usize>) -> Result<Read<'_, u32>> {
+        let all = part.words(self.block().most, self.rows);
+        check!(all.len() == self.rows && rows.end <= self.rows, "rows {rows:?} of {} in {part:?}", self.rows);
+        stream.read(&self.block().memory, all.start + rows.start..all.start + rows.end)
+    }
+
     /// Several parts for a kernel that writes some of them.
     pub fn parts<const R: usize, const W: usize>(
         &mut self, stream: &Stream, reads: [Part; R], writes: [Part; W],

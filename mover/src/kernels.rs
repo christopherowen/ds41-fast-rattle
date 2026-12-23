@@ -92,8 +92,14 @@ impl Kernels {
     pub fn two<L: 'static>(
         &self, blocks: [usize; 2], threads: [u32; 2], prepare: impl FnOnce(LaunchConfig2D) -> Prepared<L>,
     ) -> Result<Rc<L>> {
+        self.two_sharing(blocks, threads, 0, prepare)
+    }
+
+    pub fn two_sharing<L: 'static>(
+        &self, blocks: [usize; 2], threads: [u32; 2], bytes: u32, prepare: impl FnOnce(LaunchConfig2D) -> Prepared<L>,
+    ) -> Result<Rc<L>> {
         let ([x, y], [tx, ty]) = ([count(blocks[0])?, count(blocks[1])?], threads);
-        self.get([x, y, 1, tx, ty, 1, 0], || prepare(LaunchConfig2D::new((x, y), (tx, ty), 0)))
+        self.get([x, y, 1, tx, ty, 1, bytes], || prepare(LaunchConfig2D::new((x, y), (tx, ty), bytes)))
     }
 }
 

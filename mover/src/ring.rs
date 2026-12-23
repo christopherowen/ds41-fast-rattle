@@ -112,6 +112,13 @@ impl Memory {
         self.slab.part(..)
     }
 
+    /// Where a kernel that makes a band finds what `reserve_band` has reserved, for each of the slots. It is a part of
+    /// the state.
+    pub fn reserved<T: Shared>(&self) -> Result<Read<'_, T>> {
+        let start = std::mem::offset_of!(state::State, reserved);
+        self.state.part(start..start + size_of::<state::Reservation>() * state::SLOTS)
+    }
+
     /// Which of its waves a kernel has sent, counted by its blocks. `d_wormhole_wave_sync`.
     pub fn waves<T: Shared>(&self) -> Result<Read<'_, T>> {
         self.waves.part(..)
@@ -240,6 +247,11 @@ pub trait Ring {
         missing("gather")
     }
 
+    /// The same with the own quarter elsewhere.
+    fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
+        missing("gather")
+    }
+
     /// Up to 4096 bytes from each. `allgather_decode_bytes`.
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
         missing("gather a little")
@@ -278,6 +290,19 @@ pub trait Ring {
     /// `w2_direct_mr_wait_reduce`.
     fn sum_band(
         &self, on: &Stream, own: &Read<'_, f32>, values: usize, to: &mut Write<'_, u16>, columns: Columns,
+    ) -> Result<()> {
+        missing("add up a band")
+    }
+
+    /// Sends what was reserved as the first band from here on, and says in which of the ring's slots it is, so that
+    /// another stream can wait for it while this one goes on with the next. `w2_direct_mr_signal_tx_decoupled`.
+    fn send_band_in(&self, on: &Stream, values: usize, at: u32, slot: usize) -> Result<()> {
+        missing("send a band")
+    }
+
+    /// Adds up a band of that slot. `w2_direct_mr_wait_reduce_band`.
+    fn sum_band_in(
+        &self, on: &Stream, own: &Read<'_, f32>, to: &mut Write<'_, u16>, columns: Columns, slot: usize,
     ) -> Result<()> {
         missing("add up a band")
     }

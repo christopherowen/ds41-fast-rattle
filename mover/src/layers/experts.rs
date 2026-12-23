@@ -5,17 +5,21 @@ use super::{Halves, Rows};
 use crate::device::Device;
 use crate::error::Result;
 use crate::kernels::On;
+use crate::long::experts::Pairs;
 use crate::not_ported;
 use crate::pass::Pass;
 use crate::ring::Sent;
 use crate::weights::Weights;
 
 /// What the experts have on the GPU for themselves, such as `d_moe_act_fp8` and `d_pair_slot`.
-pub struct Experts {}
+pub struct Experts {
+    /// The sorted pairs of a prompt's rows and their experts.
+    pub pairs: Pairs,
+}
 
 impl Experts {
-    pub fn new(_device: &Device, _most: usize) -> Result<Self> {
-        Ok(Self {})
+    pub fn new(device: &Device, most: usize) -> Result<Self> {
+        Ok(Self { pairs: Pairs::new(device, most)? })
     }
 
     /// Reads `rows.input` and `rows.codes`, and leaves the sum over all ranks in `rows.output`. `run_moe_sublayer`.

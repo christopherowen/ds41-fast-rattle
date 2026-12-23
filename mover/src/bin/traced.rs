@@ -13,7 +13,7 @@ use mover::model::{HIDDEN, LAYERS, PAGE};
 use mover::mover::Mover;
 use mover::orders::{Answer, Asked, Branch, Cut, Drafting, Order, Sample, Sampling};
 use mover::pipe::Obey;
-use mover::ring::{DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Then, Way};
+use mover::ring::{Band, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Then, Way};
 use mover::work::{Copied, Kind, Rows, Tables, Work};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -158,6 +158,51 @@ impl Ring for Told {
         check!(all.len().is_multiple_of(4), "quarters of {} bytes", all.len());
         let at = At(all.cu_deviceptr());
         self.tell(Some(on), "gather", &[at, at, Number(all.len() as u64 / 4)])
+    }
+
+    fn gather_from(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
+        check!(all.len() == 4 * own.len(), "quarters of {} bytes for {}", own.len(), all.len());
+        let said = [At(own.cu_deviceptr()), At(all.cu_deviceptr()), Number(own.len() as u64)];
+        self.tell(Some(on), "gather", &said)
+    }
+
+    fn reserve_band(&self, on: &Stream, band: Band, own: &mut Write<'_, f32>) -> Result<()> {
+        check!(own.len() == band.values, "{} own values of a band of {}", own.len(), band.values);
+        let [at, ranks] = [band.at, band.ranks].map(|number| Number(number.into()));
+        let [values, empty, empties] = [band.values, band.empty, band.empties].map(|number| Number(number as u64));
+        let said = [at, values, empty, empties, At(own.cu_deviceptr()), ranks, Number(band.ahead)];
+        self.tell(Some(on), "w2_reserve", &said)
+    }
+
+    fn send_band(&self, on: &Stream, values: usize, at: u32) -> Result<()> {
+        self.tell(Some(on), "w2_send", &[Number(values as u64), Number(at.into())])
+    }
+
+    fn sum_band(
+        &self, on: &Stream, own: &Read<'_, f32>, values: usize, to: &mut Write<'_, u16>, columns: Columns,
+    ) -> Result<()> {
+        check!(own.len() == values, "{} own values of a band of {values}", own.len());
+        let second = match columns.split * columns.row {
+            0 => Number(0),
+            numbers => At(to.cu_deviceptr() + 2 * numbers as u64),
+        };
+        let mut said = vec![At(own.cu_deviceptr()), At(to.cu_deviceptr()), second];
+        let numbers = [values, columns.row, columns.count, columns.from, columns.split, columns.lag as usize];
+        said.extend(numbers.map(|number| Number(number as u64)));
+        self.tell(Some(on), "w2_sum", &said)
+    }
+
+    fn send_band_in(&self, on: &Stream, values: usize, at: u32, slot: usize) -> Result<()> {
+        self.tell(Some(on), "w2_send_band", &[Number(values as u64), Number(at.into()), Number(slot as u64)])
+    }
+
+    fn sum_band_in(
+        &self, on: &Stream, own: &Read<'_, f32>, to: &mut Write<'_, u16>, columns: Columns, slot: usize,
+    ) -> Result<()> {
+        let mut said = vec![At(own.cu_deviceptr()), At(to.cu_deviceptr()), Number(0)];
+        let numbers = [own.len(), columns.row, columns.count, columns.from, columns.split, slot];
+        said.extend(numbers.map(|number| Number(number as u64)));
+        self.tell(Some(on), "w2_sum_band", &said)
     }
 
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {

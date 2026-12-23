@@ -14,8 +14,7 @@ use crate::model::{
     RANKS, SCALED, SOURCES, VOCABULARY, halves,
 };
 use crate::pack::{Kind, Pack, row_starts, rows};
-use cuda_core::IntoResult;
-use cuda_core::sys;
+use crate::tiles::Tile;
 
 /// A matrix in fp8, with a scale for each 32 x 32 of it.
 pub struct Fp8 {
@@ -280,15 +279,15 @@ fn bind_experts(pack: &Pack, prefix: &str, count: usize) -> Result<Experts> {
     let tiles = |found: &Found, rows: usize, columns: usize, tile: Tile| -> Result<Vec<[u64; 16]>> {
         found.weights.iter().map(|&address| tile.of(address, rows, columns / 2)).collect()
     };
-    let up = Tile { columns: 64, rows: 96, wide: true, fetch: true };
+    let up = Tile { columns: 64, rows: 96, fetch: 128 };
     let (tiles_1, tiles_3) = (tiles(&found[0], INNER, HIDDEN, up)?, tiles(&found[1], INNER, HIDDEN, up)?);
     let mut tiles_1_to = device.unwritten(name("w1_tiles".into()), count)?;
     let mut tiles_3_to = device.unwritten(name("w3_tiles".into()), count)?;
     device.put_now(&mut tiles_1_to, 0, &tiles_1)?;
     device.put_now(&mut tiles_3_to, 0, &tiles_3)?;
-    let down = Tile { columns: 64, rows: 256, wide: true, fetch: false };
+    let down = Tile { columns: 64, rows: 256, fetch: 0 };
     let tiles_2 = device.fixed(&name("w2_tiles".into()), &tiles(&found[2], HIDDEN, INNER, down)?)?;
-    let narrow = Tile { columns: 32, rows: 96, wide: false, fetch: true };
+    let narrow = Tile { columns: 32, rows: 96, fetch: 128 };
     let mut narrow_tiles = None;
     if coded {
         let mut both = tiles(&found[0], INNER, HIDDEN, narrow)?;
@@ -307,60 +306,6 @@ fn bind_experts(pack: &Pack, prefix: &str, count: usize) -> Result<Experts> {
         w2: Matrices { weights: w2, scales: s2, rows: next(), tiles: tiles_2 },
         narrow_tiles,
     })
-}
-
-/// What a kernel copies at once from a matrix of bytes into shared memory.
-#[derive(Clone, Copy)]
-struct Tile {
-    columns: u32,
-    rows: u32,
-    /// Whether 64 bytes lie together in shared memory, or 32.
-    wide: bool,
-    /// Whether the L2 cache fetches 128 bytes at a time.
-    fetch: bool,
-}
-
-impl Tile {
-    /// The description of a matrix that the GPU's copies take. `encode_tma_2d_u8_raw`.
-    fn of(self, address: u64, rows: usize, columns: usize) -> Result<[u64; 16]> {
-        check!(address.is_multiple_of(16) && columns.is_multiple_of(16), "tiles need rows that start at 16 bytes");
-        let (size, stride) = ([columns as u64, rows as u64], [columns as u64]);
-        let (tile, step) = ([self.columns, self.rows], [1u32, 1]);
-        let together = if self.wide {
-            sys::CUtensorMapSwizzle_enum_CU_TENSOR_MAP_SWIZZLE_64B
-        } else {
-            sys::CUtensorMapSwizzle_enum_CU_TENSOR_MAP_SWIZZLE_32B
-        };
-        let fetch = if self.fetch {
-            sys::CUtensorMapL2promotion_enum_CU_TENSOR_MAP_L2_PROMOTION_L2_128B
-        } else {
-            sys::CUtensorMapL2promotion_enum_CU_TENSOR_MAP_L2_PROMOTION_NONE
-        };
-        // SAFETY: it is 128 bytes of plain numbers, for which zeros are fine.
-        let mut map: sys::CUtensorMap = unsafe { std::mem::zeroed() };
-        // SAFETY: the arrays have two elements each, as many as there are dimensions, or one for the only stride. The
-        // address is that of a matrix of this size.
-        unsafe {
-            sys::cuTensorMapEncodeTiled(
-                &mut map,
-                sys::CUtensorMapDataType_enum_CU_TENSOR_MAP_DATA_TYPE_UINT8,
-                2,
-                address as *mut std::ffi::c_void,
-                size.as_ptr(),
-                stride.as_ptr(),
-                tile.as_ptr(),
-                step.as_ptr(),
-                sys::CUtensorMapInterleave_enum_CU_TENSOR_MAP_INTERLEAVE_NONE,
-                together,
-                fetch,
-                sys::CUtensorMapFloatOOBfill_enum_CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE,
-            )
-        }
-        .result()
-        .during("describe the tiles of a matrix")?;
-        // SAFETY: both are 128 bytes, and any numbers are fine.
-        Ok(unsafe { std::mem::transmute::<sys::CUtensorMap, [u64; 16]>(map) })
-    }
 }
 
 fn bind_layer(pack: &Pack, kernels: &Kernels, number: usize) -> Result<Layer> {

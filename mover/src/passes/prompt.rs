@@ -25,13 +25,11 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         super::embed(on, weights, pass, layers)?;
         pass.send_images(on.stream, work)?;
     }
-    let mut now = halves.iter().filter(|half| (work.from..work.to).contains(&(half.layer as u32))).peekable();
-    if now.next_if(|half| half.form == Form::Two).is_some() {
-        while now.next_if(|half| half.form == Form::Two).is_some() {}
-        not_ported!("the lower layers of a long prompt")?;
-    }
-    for half in now {
+    for half in halves.iter().filter(|half| (work.from..work.to).contains(&(half.layer as u32))) {
         layers.run(on, *half, weights, slots, pass, engram)?;
+    }
+    if layers.long.is_open() {
+        not_ported!("keeping the rows of a prompt that stops between two layers")?;
     }
     all.gpu.stream.finish()?;
     all.gpu.ring.check()?;
