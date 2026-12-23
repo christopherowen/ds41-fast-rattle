@@ -7,6 +7,7 @@ pub mod drive;
 pub mod hosts;
 pub mod layout;
 pub mod link;
+pub mod map;
 pub mod mesh;
 pub mod rounds;
 pub mod serve;
