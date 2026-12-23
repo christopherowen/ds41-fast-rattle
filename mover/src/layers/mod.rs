@@ -14,7 +14,6 @@ use crate::kernels::On;
 use crate::long::Long;
 use crate::memory::Buffer;
 use crate::model::{HIDDEN, RANKS};
-use crate::not_ported;
 use crate::pass::Pass;
 use crate::products::Large;
 use crate::slots::Slots;
@@ -175,7 +174,7 @@ impl Layers {
         Large::warm(on, weights, &mut rows)?;
         Ok(Self {
             rows,
-            attention: Attention::new(device, most)?,
+            attention: Attention::new(device, on, weights, most)?,
             experts: Experts::new(device, on, weights, most)?,
             long: Long::new(device, most)?,
         })
@@ -248,20 +247,10 @@ impl Layers {
         if half.starts {
             rows.start_few(on, &layer.attention_mix, count)?;
         }
-        if count > SHARES_MIXES {
-            rows.share_beside(on, &layer.attention_mix, Half::Attention, count)?;
-        } else {
-            // For `layers/attention.rs`: up to eight rows, the ranks share the mixes too, and send their parts together
-            // with those of the queries. That takes the place of these lines.
-            not_ported!("the mixes of attention, of which each rank makes a part")?;
-            on.stream.record(&rows.fork)?;
-            on.side.mhc.wait_for(&rows.fork)?;
-            on.side.mhc.record(&rows.mixed[Half::Attention as usize])?;
-        }
         let sent = self.attention.run_few(on, half, weights, slots, pass, rows)?;
         ahead::before_forward(on, layer, count)?;
         rows.sum_and_go_on(on, &layer.forward_mix, Half::Attention, count, sent)?;
-        rows.share_beside(on, &layer.forward_mix, Half::Forward, count)?;
+        rows.share_beside(on, &layer.forward_mix, Half::Forward, false, count)?;
         let sent = self.experts.run_few(on, half, weights, rows)?;
         ahead::before_next(on, weights, number + 1, count)?;
         if half.goes_on {

@@ -74,6 +74,7 @@ plain_structs! {
     ds41_attention::verify::Support: 8 * 4 + 32 * 4 + 2 * 32 * 8;
     ds41_attention::verify::ForkShare: 32 * 8 + 2 * 8 + 4 * 4;
     ds41_attention::verify::Decision: 6 * 4 + 7 * 8;
+    ds41_draft_body::forks::Forks: (3 + 4 + 4 + 5) * 4;
 }
 // SAFETY: a word and two halves of one.
 unsafe impl Plain for ds41_prefill::routes::Work {}
@@ -553,6 +554,16 @@ fn cast<T: Plain, U: Plain>(view: DeviceBuffer<T>) -> Result<DeviceBuffer<U>> {
 impl<'a, T: Plain> Read<'a, T> {
     pub fn of<U: Plain>(self) -> Result<Read<'a, U>> {
         Ok(Read { view: cast(self.view)?, from: PhantomData })
+    }
+
+    /// Some of its bytes, as other elements.
+    pub fn bytes<U: Plain>(self, bytes: Range<usize>) -> Result<Read<'a, U>> {
+        let (from, count) = part(bytes, self.view.num_bytes(), "a part of a buffer")?;
+        check!(count.is_multiple_of(size_of::<U>()), "{count} bytes aren't whole elements of {}", size_of::<U>());
+        let all = self.view.into_storage();
+        // SAFETY: the part is inside of what this has, and any bytes are a `U`. `from_storage` checks the alignment.
+        let view = unsafe { DeviceBuffer::from_storage(all.slice_bytes(from, count)?, count / size_of::<U>()) }?;
+        Ok(Read { view, from: PhantomData })
     }
 }
 

@@ -126,6 +126,46 @@ pub fn rounded<T: Plain>(
     }
 }
 
+/// `rounded` in decode passes, which have other kernels for up to 128 rows. `rt_linear_mxfp8_tc_decode_kernel`.
+pub fn few_rounded<T: Plain>(
+    on: On<'_>, large: &mut Large, x: &Coded<'_>, w: &Part<'_>, to: Write<'_, T>,
+) -> Result<()> {
+    macro_rules! launch {
+        ($name:ident, $prepare:ident, $rows:literal, $threads:literal) => {{
+            let On { kernels, stream, .. } = on;
+            let (m, n, program) = (x.rows(), w.makes.len(), &kernels.moe.$name);
+            let [k, w_row, w_column, w_columns] = w.groups(x)?;
+            let blocks = [n.div_ceil(32), m.div_ceil($rows)];
+            program.$name(
+                stream,
+                &*kernels.two(blocks, [$threads, 1], |shape| program.$prepare(shape))?,
+                &*x.codes,
+                &*x.scales,
+                &*stream.read(&w.of.weight, ..)?.of()?,
+                &*stream.read(&w.of.scale, ..)?,
+                &mut *to.of()?,
+                m as u32,
+                n as u32,
+                k,
+                w_row,
+                w_column,
+                w_columns,
+                k,
+                0,
+                n as u32,
+                0,
+                0,
+            )?;
+            Ok(())
+        }};
+    }
+    match x.rows() {
+        65..=96 => launch!(decode_96x32_bf16, prepare_decode_96x32_bf16, 96, 384),
+        ..=128 => launch!(decode_64x32_bf16, prepare_decode_64x32_bf16, 64, 512),
+        _ => rounded(on, large, x, w, to),
+    }
+}
+
 macro_rules! plain {
     ($on:ident, $x:ident, $w:ident, $to:ident, $scale:ident, $rows:ident, $columns:ident, $name:ident,
      $prepare:ident, [$high:literal, $wide:literal]) => {{
@@ -186,6 +226,82 @@ pub fn plain_rounded<T: Plain>(
             plain!(on, x, w, to, scale, rows, columns, linear_128x128_bf16, prepare_linear_128x128_bf16, [128, 128])
         }
         _ => plain!(on, x, w, to, scale, rows, columns, linear_64x128_bf16, prepare_linear_64x128_bf16, [64, 128]),
+    }
+}
+
+/// A block does eight columns for all rows. `rt_linear_bf16_tc_decode_kernel`.
+macro_rules! tall {
+    ($on:ident, $x:ident, $w:ident, $to:ident, $rows:ident, $columns:ident, $name:ident, $prepare:ident,
+     $threads:literal) => {{
+        let On { kernels, stream, .. } = $on;
+        let program = &kernels.moe.$name;
+        program.$name(
+            stream,
+            &*kernels.two([$columns.div_ceil(8), 1], [$threads, 1], |shape| program.$prepare(shape))?,
+            &*$x.of()?,
+            &*stream.read($w, ..)?.of()?,
+            &mut *$to.of()?,
+            $rows as u32,
+            $columns as u32,
+            1.0,
+        )?;
+        Ok(())
+    }};
+}
+
+/// Tiles of 64 rows and 128 columns. `rt_prefill_bf16_64x128_k64_opt_kernel`.
+macro_rules! over {
+    ($on:ident, $x:ident, $w:ident, $to:ident, $rows:ident, $columns:ident, $name:ident, $prepare:ident) => {{
+        let On { kernels, stream, .. } = $on;
+        let program = &kernels.attention.$name;
+        let blocks = [$columns.div_ceil(128), $rows.div_ceil(64)];
+        program.$name(
+            stream,
+            &*kernels.two(blocks, [256, 1], |shape| program.$prepare(shape))?,
+            &*$x.of()?,
+            &*stream.read($w, ..)?.of()?,
+            &mut *$to.of()?,
+            $rows as u32,
+            $columns as u32,
+            HIDDEN as u32 / 64,
+            1.0,
+        )?;
+        Ok(())
+    }};
+}
+
+/// `plain` in decode passes, which have other kernels for up to 128 rows.
+pub fn plain_few<T: Plain>(
+    on: On<'_>, large: &mut Large, x: Read<'_, u16>, w: &Fixed<u16>, to: Write<'_, T>,
+) -> Result<()> {
+    let (rows, columns) = sizes(&x, w)?;
+    macro_rules! launch {
+        ($name:ident, $prepare:ident, $threads:literal) => {
+            tall!(on, x, w, to, rows, columns, $name, $prepare, $threads)
+        };
+    }
+    match (rows, columns) {
+        (129.., _) | (_, ..8) => plain(on, large, x, w, to),
+        (..=16, _) => launch!(decode_16, prepare_decode_16, 128),
+        (..=32, _) => launch!(decode_32, prepare_decode_32, 128),
+        (_, 128..) => over!(on, x, w, to, rows, columns, project_wide, prepare_project_wide),
+        (..=64, _) => launch!(decode_64, prepare_decode_64, 128),
+        (..=96, _) => launch!(decode_96, prepare_decode_96, 192),
+        _ => launch!(decode_128, prepare_decode_128, 256),
+    }
+}
+
+/// The same with a result in bf16, for a matrix that makes 128 numbers or more.
+pub fn plain_few_rounded<T: Plain>(
+    on: On<'_>, large: &mut Large, x: Read<'_, u16>, w: &Fixed<u16>, to: Write<'_, T>,
+) -> Result<()> {
+    let (rows, columns) = sizes(&x, w)?;
+    check!(columns >= 128, "a product of {rows} rows with {columns} numbers in bf16");
+    match rows {
+        ..=16 => tall!(on, x, w, to, rows, columns, decode_16_bf16, prepare_decode_16_bf16, 128),
+        ..=32 => tall!(on, x, w, to, rows, columns, decode_32_bf16, prepare_decode_32_bf16, 128),
+        ..=128 => over!(on, x, w, to, rows, columns, project_narrow, prepare_project_narrow),
+        _ => plain_rounded(on, large, x, w, to),
     }
 }
 

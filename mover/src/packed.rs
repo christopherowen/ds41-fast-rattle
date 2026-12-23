@@ -12,7 +12,8 @@ use crate::check;
 use crate::device::Device;
 use crate::error::Result;
 use crate::kernels::On;
-use crate::memory::Fixed;
+use crate::memory::{Fixed, Read};
+use crate::model::SCALED;
 use crate::weights::Fp8;
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -173,14 +174,47 @@ fn pack(matrix: &[u8], scales: &[u8], columns: usize) -> Result<Blob> {
     Ok(Blob { bytes, panels, starts, scales, extra, frequent, most: most as usize })
 }
 
+/// Some columns of each row.
+fn pick(matrix: &[u8], columns: usize, which: Range<usize>) -> Result<Vec<u8>> {
+    let is_whole = which.end <= columns && !which.is_empty() && matrix.len().is_multiple_of(columns);
+    check!(is_whole, "columns {which:?} of {columns}, in {} numbers", matrix.len());
+    Ok(matrix.chunks(columns).flat_map(|row| &row[which.clone()]).copied().collect())
+}
+
 impl Packed {
     /// Packs a matrix that is on the GPU already, and lets a kernel compare both. `init_from_sources` and
     /// `verify_z2b_roundtrip_gpu`. The original goes on without packing if a matrix gets hardly smaller, if there is
     /// little memory or after a failure. A rank that does so alone gets other sums, so here each of these is an error.
     pub fn new(device: &Device, on: On<'_>, name: &str, matrix: &Fp8, columns: usize) -> Result<Self> {
-        let On { kernels, stream, .. } = on;
         let (numbers, scales) = (device.get_now(&matrix.weight, ..)?, device.get_now(&matrix.scale, ..)?);
-        let blob = pack(&numbers, &scales, columns)?;
+        let (weight, scale) = (on.stream.read(&matrix.weight, ..)?, on.stream.read(&matrix.scale, ..)?);
+        Self::of(device, on, name, &numbers, &scales, columns, weight, scale)
+    }
+
+    /// The same for some of the columns, whose numbers aren't next to each other. The original has them copied on the
+    /// GPU, and here the host picks them. What the kernel compares with is only there for that.
+    pub fn of_columns(
+        device: &Device, on: On<'_>, name: &str, matrix: &Fp8, columns: usize, which: Range<usize>,
+    ) -> Result<Self> {
+        let (numbers, scales) = (device.get_now(&matrix.weight, ..)?, device.get_now(&matrix.scale, ..)?);
+        let numbers = pick(&numbers, columns, which.clone())?;
+        let scales = pick(&scales, columns / SCALED, which.start / SCALED..which.end / SCALED)?;
+        let mut weight = device.zeros(format!("{name}.weight"), numbers.len())?;
+        let mut scale = device.zeros(format!("{name}.scale"), scales.len())?;
+        device.settle()?;
+        device.put_now(&mut weight, 0, &numbers)?;
+        device.put_now(&mut scale, 0, &scales)?;
+        let (weight, scale) = (on.stream.read(&weight, ..)?, on.stream.read(&scale, ..)?);
+        Self::of(device, on, name, &numbers, &scales, which.len(), weight, scale)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn of(
+        device: &Device, on: On<'_>, name: &str, numbers: &[u8], scales: &[u8], columns: usize,
+        weight: Read<'_, u8>, scale: Read<'_, u8>,
+    ) -> Result<Self> {
+        let On { kernels, stream, .. } = on;
+        let blob = pack(numbers, scales, columns)?;
         let (before, after) = (numbers.len() + scales.len(), blob.bytes.len());
         // `kDefaultMaxRatio`.
         check!(after * 100 < before * 96, "`{name}` has {before} bytes, and packed it still has {after}");
@@ -209,8 +243,8 @@ impl Packed {
             columns as u32,
             LAYOUT[0],
             true,
-            &*stream.read(&matrix.weight, ..)?.of()?,
-            &*stream.read(&matrix.scale, ..)?,
+            &*weight.of()?,
+            &*scale,
             &*stream.write(&mut wrong, ..)?.shared()?,
         )?;
         stream.finish()?;
@@ -227,6 +261,14 @@ mod tests {
     /// Rows and columns, the bytes that ds41-fast packs them into, and the FNV-1a hash of these. The numbers come from a
     /// program with its `encode_mxfp8` and the same weights.
     const THEIRS: [(usize, usize, usize, u64); 0] = [];
+
+    #[test]
+    fn some_columns_are_picked_from_each_row() {
+        let matrix: Vec<u8> = (0..24).collect();
+        assert_eq!(pick(&matrix, 8, 2..4).unwrap(), [2, 3, 10, 11, 18, 19]);
+        assert_eq!(pick(&matrix, 24, 0..24).unwrap(), matrix);
+        assert!(pick(&matrix, 8, 6..9).is_err() && pick(&matrix, 7, 0..2).is_err() && pick(&matrix, 8, 4..4).is_err());
+    }
 
     #[test]
     fn matrices_are_packed_as_in_ds41_fast() {

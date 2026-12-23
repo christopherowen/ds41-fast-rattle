@@ -73,15 +73,33 @@ impl Rows {
     }
 
     /// The same in decode passes, for all rows. It runs beside the half itself, on `side.mhc`, and `sum_and_go_on` or
-    /// `sum` wait for it.
-    pub fn share_beside(&mut self, on: On<'_>, mix: &Mix, half: Half, rows: usize) -> Result<()> {
+    /// `sum` wait for it. If the pass or a graph `starts` with this half, nobody has found the size of the rows yet.
+    pub fn share_beside(&mut self, on: On<'_>, mix: &Mix, half: Half, starts: bool, rows: usize) -> Result<()> {
         let mhc = &on.side.mhc;
         on.stream.record(&self.fork)?;
         mhc.wait_for(&self.fork)?;
+        if starts {
+            self.measure(On { stream: mhc, ..on }, rows)?;
+        }
         for first in (0..rows).step_by(PARTED) {
             self.project(On { stream: mhc, ..on }, mix, first..rows.min(first + PARTED), true)?;
         }
         mhc.record(&self.mixed[half as usize])
+    }
+
+    /// Finds one over the root mean square of each row's streams. Else the kernel that made the streams has done so.
+    /// `rt_mhc_rsqrt_kernel`.
+    pub(super) fn measure(&mut self, on: On<'_>, rows: usize) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        let program = &kernels.core.small;
+        program.inverse_rms(
+            stream,
+            &*kernels.one(rows, 256, |shape| program.prepare_inverse_rms(shape))?,
+            &*stream.read(&self.streams, ..rows * 4 * HIDDEN)?.of()?,
+            &mut *stream.write(&mut self.scale, ..rows)?,
+            EPSILON,
+        )?;
+        Ok(())
     }
 
     /// Makes the 24 numbers of the mixes of up to `PARTED` rows, in 40 parts each. If `balances`, the last block does
