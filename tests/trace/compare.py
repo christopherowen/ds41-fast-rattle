@@ -7,8 +7,8 @@ a difference, and the program fails. As long as only a part of a phase is ported
 ds41-fast are. In a phase whose order doesn't matter, only the buffers, streams and events that the mover has are
 compared, and the others are counted.
 
-A buffer without a name in the trace of ds41-fast (`device12`) is the one that stands in its place here, as long as it
-is the same one each time.
+A buffer without a name in the trace of ds41-fast (`device12`), or a graph, is the one that stands in its place here, as
+long as it is the same one each time.
 """
 import collections, glob, importlib.util, itertools, os, re, sys
 
@@ -33,7 +33,7 @@ class Rules:
 
     def __init__(self):
         self.launches, self.lines, self.renamed, self.hosts = {}, [], {}, []
-        self.mixed, self.covered, self.moved = {}, [], []
+        self.mixed, self.covered, self.moved, self.said = {}, [], [], []
 
     def launch(self, name):
         """Marks a function that takes a `Launch` and returns the name and the arguments of the launch here. A slice is
@@ -52,6 +52,10 @@ class Rules:
     def host(self, pattern, reason):
         """Pinned memory here, where ds41-fast copies from memory that isn't pinned."""
         self.hosts.append((re.compile(pattern), reason))
+
+    def line(self, pattern, here, reason):
+        """How a line of ds41-fast that isn't a launch looks here, as in `re.sub`."""
+        self.said.append((re.compile(pattern), here, reason))
 
     def in_any_order(self, phase, reason):
         """A phase in which only the lines matter, and not their order."""
@@ -183,7 +187,11 @@ def main():
     def here(line):
         """How a line of ds41-fast looks here. Without a rule for a launch, only its buffers are compared."""
         found = parse(line)
-        if not found: return line, False
+        if not found:
+            for pattern, there, reason in rules.said:
+                line, count = pattern.subn(there, line)
+                if count: used['both', reason] += 1
+            return line, False
         captured, launch = found
         rule = rules.launches.get(launch.name)
         if rule:
@@ -206,8 +214,8 @@ def main():
             buffers = filter(is_pointer, found[1].arguments)
             b = b.replace(f'({", ".join(found[1].arguments)})', f'({", ".join(buffers)})')
         if a == b: return True
-        # Now only names that ds41-fast doesn't have may differ, and the addresses of empty slices.
-        x, y = re.split(r'(\bdevice\d+\b)', a), b
+        # Now only names that ds41-fast doesn't have may differ, graphs, and the addresses of empty slices.
+        x, y = re.split(r'(\b(?:device|graph)\d+\b)', a), b
         pattern = ''.join(r'([\w.\[\]]+)' if i % 2 else re.escape(p).replace(re.escape('~'), r'\d+')
                           for i, p in enumerate(x))
         m = re.fullmatch(pattern, y)
