@@ -740,6 +740,8 @@ struct Run {
         }
         b.made = true;
     }
+    // Lanes end. Others that wait at a `sync` instruction don't wait for them, so they look again.
+    static void end(Warp& w, u32 mask) { w.alive &= ~mask; for (auto& g : w.parked) put(w.run, g.pc, g.mask); w.parked.clear(); }
     static void put(vector<Group>& g, int pc, u32 mask) { for (auto& x : g) if (x.pc == pc) { x.mask |= mask; return; } g.push_back({pc, mask}); }
 
     void step(Block& b, Warp& w, Ins& i, u32 m);  // everything that isn't control
@@ -758,14 +760,14 @@ struct Run {
             for (;;) {
                 if (c.pc >= next) { put(w.run, c.pc, c.mask); break; }
                 if (used >= quantum) { put(w.run, c.pc, c.mask); ++w.turn; return true; }
-                if (size_t(c.pc) >= p.code.size()) { w.alive &= ~c.mask; break; }
+                if (size_t(c.pc) >= p.code.size()) { end(w, c.mask); break; }
                 Ins& i = p.code[c.pc]; u32 m = c.mask; ++used;
                 if (i.guard >= 0) { u32 t = 0; const u64* g = &w.r[size_t(i.guard) * 32]; for (int l = 0; l < 32; ++l) t |= u32((g[l] & 1) ^ i.gneg) << l; m &= t; }
                 if (i.op == O_BRA) { i.hits.store(1, std::memory_order_relaxed); u32 stay = c.mask & ~m; if (!m) { ++c.pc; continue; } if (!stay) { if (i.target < c.pc && w.turn) { put(w.run, i.target, m); w.turn = 0; break; } c.pc = i.target; continue; } put(w.run, c.pc + 1, stay); put(w.run, i.target, m); break; }
                 if (!m) { ++c.pc; continue; }
                 i.hits.store(1, std::memory_order_relaxed);
                 if (i.op == O_BRX) { u32 stay = c.mask & ~m; if (stay) put(w.run, c.pc + 1, stay); for (u32 x = m; x; x &= x - 1) { int l = __builtin_ctz(x); u64 v = u32(w.r[size_t(i.s[0]) * 32 + l]); if (v >= i.targets.size()) bad(i, b, w, l, "no such branch"); put(w.run, i.targets[v], 1u << l); } break; }
-                if (i.op == O_RET) { w.alive &= ~m; if (c.mask & ~m) { c.mask &= ~m; ++c.pc; continue; } progress = true; break; }
+                if (i.op == O_RET) { end(w, m); if (c.mask & ~m) { c.mask &= ~m; ++c.pc; continue; } progress = true; break; }
                 if (i.op == O_TRAP) bad(i, b, w, __builtin_ctz(m), "trap");
                 if (i.op == O_BAR || i.op == O_BARRED) { if (c.mask & ~m) put(w.run, c.pc + 1, c.mask & ~m); put(w.barred, c.pc + 1, m); if (i.op == O_BARRED) w.reds.push_back({&i, m}); break; }
                 if (i.op == O_YIELD) { put(w.run, c.pc + 1, c.mask); used += 200; if (used >= quantum) { ++w.turn; return true; } break; }
