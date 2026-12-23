@@ -9,27 +9,31 @@ include/ds41_block_verify_cuda.cuh rt_sharded_residual_gumbel_argmax_final_kerne
 include/ds41_block_verify_cuda.cuh rt_sharded_residual_gumbel_argmax_part_kernel ported verify::draw_part off DS41_SPEC_VERIFY_MODE
 include/ds41_block_verify_cuda.cuh rt_sharded_sparse_fork_r2_final_kernel ported verify::fork_parts off DS41_SPEC_VERIFY_MODE
 include/ds41_block_verify_cuda.cuh rt_sharded_sparse_fork_r2_part_kernel ported verify::fork_part off DS41_SPEC_VERIFY_MODE
-include/ds41_csa2_longctx.cuh lctx_cand_radix_kernel todo 81 lines
+include/ds41_csa2_longctx.cuh lctx_cand_radix_kernel ported top_keys::choose_candidates
 include/ds41_csa2_longctx.cuh lctx_csa2_flash_decode_cqsp_serial3_kernel todo 492 lines
 include/ds41_csa2_longctx.cuh lctx_csa2_flash_decode_cqsp_splitk_kernel never 629 lines
 include/ds41_csa2_longctx.cuh lctx_csa2_flash_split_merge_kernel todo 6 lines
 include/ds41_csa2_longctx.cuh lctx_csa2_flash_split_merge_pdl_kernel never 6 lines
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_cand_mxf4_kernel todo 168 lines
+include/ds41_csa2_longctx.cuh lctx_csa2_indexer_decode_mxf4_splitk_kernel never
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_grouped_radix_score_kernel todo 26 lines
+include/ds41_csa2_longctx.cuh lctx_csa2_indexer_mq_mxf4_radix_score_kernel todo
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_mq_splitk_score_kernel todo 365 lines
+include/ds41_csa2_longctx.cuh lctx_csa2_indexer_prefill_mxf4_kernel todo
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_prefill_mxf4_q4_256t_kernel todo 221 lines
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_prefill_mxf4_q8_512t_kernel todo 125 lines
-include/ds41_csa2_longctx.cuh lctx_csa2_split_tree_merge_step_kernel todo 40 lines
-include/ds41_csa2_longctx.cuh lctx_csa2_tp4_merge_top512_kernel todo 51 lines
-include/ds41_csa2_longctx.cuh lctx_decode_cutoffs_kernel todo 33 lines
+include/ds41_csa2_longctx.cuh lctx_csa2_indexer_prefill_tc_kernel never
+include/ds41_csa2_longctx.cuh lctx_csa2_split_tree_merge_step_kernel never
+include/ds41_csa2_longctx.cuh lctx_csa2_tp4_merge_top512_kernel ported top_keys::merge_ranks (<true>, the only one launched)
+include/ds41_csa2_longctx.cuh lctx_decode_cutoffs_kernel ported top_keys::find_cutoffs
 include/ds41_csa2_longctx.cuh lctx_pack_idx_k_pages_kernel never 84 lines
-include/ds41_csa2_longctx.cuh lctx_pack_iq_bf16_to_mxf4_kernel todo 81 lines
-include/ds41_csa2_longctx.cuh lctx_radix_topk_filter_kernel todo 108 lines
-include/ds41_csa2_longctx.cuh lctx_radix_topk_finalize_kernel todo 226 lines
-include/ds41_csa2_longctx.cuh lctx_resolve_topk_phys_rows_kernel todo 3 lines
+include/ds41_csa2_longctx.cuh lctx_pack_iq_bf16_to_mxf4_kernel ported top_keys::pack_queries
+include/ds41_csa2_longctx.cuh lctx_radix_topk_filter_kernel ported top_keys::filter_keys
+include/ds41_csa2_longctx.cuh lctx_radix_topk_finalize_kernel ported top_keys::finish_keys (<512, false>), top_keys::finish_part (<512, true>)
+include/ds41_csa2_longctx.cuh lctx_resolve_topk_phys_rows_kernel ported top_keys::find_entries
 include/ds41_csa2_longctx.cuh lctx_resolve_topk_phys_rows_pdl_kernel never 3 lines
-include/ds41_csa2_longctx.cuh lctx_scale_index_weights_kernel todo 4 lines
-include/ds41_csa2_longctx.cuh lctx_select_l20_blocks_kernel todo 105 lines
+include/ds41_csa2_longctx.cuh lctx_scale_index_weights_kernel ported top_keys::scale_weights
+include/ds41_csa2_longctx.cuh lctx_select_l20_blocks_kernel ported top_keys::choose_blocks
 include/ds41_csa2_longctx.cuh lctx_unpack_idx_k_pages_kernel never 14 lines
 include/ds41_csa2_prefill_prune.cuh csa2_build_page_certs_kernel todo 139 lines
 include/ds41_csa2_prefill_prune.cuh csa2_prefill_indexer_mxf4_pruned_q4_256t_kernel todo 519 lines

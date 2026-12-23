@@ -313,3 +313,94 @@ pub unsafe fn store4(to: *mut Quad, value: Quad, policy: u64) {
         )
     };
 }
+
+/// Eight values as e2m1 codes, the first in the low four bits. A NaN gives 6, and -0 gives 0.
+#[inline(always)]
+pub fn fp4x8(v: [f32; 8]) -> u32 {
+    let codes: u32;
+    unsafe {
+        ptx_asm!(
+            "{
+             .reg .b8 q0, q1, q2, q3;
+             cvt.rn.satfinite.e2m1x2.f32 q0, %2, %1;
+             cvt.rn.satfinite.e2m1x2.f32 q1, %4, %3;
+             cvt.rn.satfinite.e2m1x2.f32 q2, %6, %5;
+             cvt.rn.satfinite.e2m1x2.f32 q3, %8, %7;
+             mov.b32 %0, {q0, q1, q2, q3};
+             }",
+            out("=r") codes,
+            in("f") (v[0] + 0.0).min(6.0), in("f") (v[1] + 0.0).min(6.0),
+            in("f") (v[2] + 0.0).min(6.0), in("f") (v[3] + 0.0).min(6.0),
+            in("f") (v[4] + 0.0).min(6.0), in("f") (v[5] + 0.0).min(6.0),
+            in("f") (v[6] + 0.0).min(6.0), in("f") (v[7] + 0.0).min(6.0),
+            options(register_only),
+        )
+    };
+    codes
+}
+
+/// Eight e2m1 codes times a scale, as bf16.
+#[inline(always)]
+pub fn of_fp4x8(codes: u32, scale: u32) -> Quad {
+    let by = if scale == 255 { 0 } else if scale == 0 { 0x40 } else { scale << 7 };
+    let (a, b, c, d): (u32, u32, u32, u32);
+    unsafe {
+        ptx_asm!(
+            "{
+             .reg .b8 b0, b1, b2, b3;
+             .reg .b32 v0, v1, v2, v3;
+             mov.b32 {b0, b1, b2, b3}, %4;
+             cvt.rn.bf16x2.e2m1x2 v0, b0;
+             cvt.rn.bf16x2.e2m1x2 v1, b1;
+             cvt.rn.bf16x2.e2m1x2 v2, b2;
+             cvt.rn.bf16x2.e2m1x2 v3, b3;
+             mul.rn.bf16x2 v0, v0, %5;
+             mul.rn.bf16x2 v1, v1, %5;
+             mul.rn.bf16x2 v2, v2, %5;
+             mul.rn.bf16x2 v3, v3, %5;
+             mov.b32 %0, v0;
+             mov.b32 %1, v1;
+             mov.b32 %2, v2;
+             mov.b32 %3, v3;
+             }",
+            out("=r") a, out("=r") b, out("=r") c, out("=r") d, in("r") codes, in("r") by | by << 16,
+            options(register_only),
+        )
+    };
+    Quad(a, b, c, d)
+}
+
+/// The larger magnitude of each of two bf16 pairs. A NaN loses.
+#[inline(always)]
+pub fn largest_x2(a: u32, b: u32) -> u32 {
+    let most: u32;
+    unsafe {
+        ptx_asm!(
+            "{
+             .reg .b32 y;
+             abs.bf16x2 y, %2;
+             max.bf16x2 %0, %1, y;
+             }",
+            out("=r") most, in("r") a, in("r") b, options(register_only),
+        )
+    };
+    most
+}
+
+/// A barrier for the whole block. Gives whether `yes` holds in any of its threads.
+#[inline(always)]
+pub fn sync_any(yes: bool) -> bool {
+    let any: u32;
+    unsafe {
+        ptx_asm!(
+            "{
+             .reg .pred p, q;
+             setp.ne.b32 p, %1, 0;
+             bar.red.or.pred q, 0, p;
+             selp.b32 %0, 1, 0, q;
+             }",
+            out("=r") any, in("r") yes as u32, clobber("memory"),
+        )
+    };
+    any != 0
+}

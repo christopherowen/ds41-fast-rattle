@@ -265,5 +265,143 @@ def _(rng, kind, ranks, items=9, inside=20):
     b = dict(results=records(VERDICT, 1, accepted=1 if kind == 'elsewhere' else 2, token=-1 if kind in ('no_token', 'nothing') else 4321), candidates=all, support=s, out=junk(rng, DECISION.itemsize, np.uint8)); seed, at = int(rng.integers(0, 2**62)), int(rng.integers(0, 2**33)); siblings = (-1 if kind == 'no_token' else 3, 4)
     return b, Call('bv_merge4_sparse_ot_fork_decision_kernel', 1, 32, ['results', 'candidates', 'support', 'out', seed, at, *siblings, items, stride, ranks]), Call('resolve_fork', 1, 32, [Slice('results', 1), Slice('candidates', ranks * stride), Slice('support', 1), Slice('out', 1), seed, at, *siblings, items, stride, ranks])
 
+# ---------------------------------------------------------------- top_keys.rs
+QUERY = np.dtype([('values', np.uint8, (32, 64)), ('scales', np.uint8, (32, 4))])
+STRIDE = 24576
+
+
+def rank_of(x):
+    bits = np.asarray(x, np.float32).view(np.uint32); return np.where(bits >> 31, ~bits, bits | 2**31).astype(np.uint32)
+
+
+def ranks_like(rng, n, kind):
+    """Numbers of scores. `spread` has all kinds, `near` has most in one bin, `same` has most equal, and `some` has a few of these."""
+    x = rng.normal(1, 3, n).astype(np.float32); x[rng.random(n) < 0.01] = 0; x[rng.random(n) < 0.002] = -np.inf
+    if kind == 'near': x = np.where(rng.random(n) < 0.97, 1 + rng.random(n) / 5, 3 * (rng.random(n) < 0.3)).astype(np.float32)
+    if kind == 'same': x = np.where(rng.random(n) < 0.97, 1.5, rng.normal(1.2, 0.2, n)).astype(np.float32)
+    if kind == 'some': x = np.where(rng.random(n) < 0.9, 1 + rng.integers(0, 64, n) / 1024, 0.5).astype(np.float32); x[rng.permutation(n)[:500]] = 1.2; x[x > 1.2] = 1.1; x[rng.permutation(n)[:100]] = 1.24
+    return rank_of(x)
+
+
+def scored(rng, keys, kind, first=0, stride=STRIDE):
+    """What the scorers leave for rows with these numbers of keys, of which the first is `first`."""
+    m = len(keys); scores = junk(rng, (m, stride), np.uint32); bins = np.zeros((m, 2048), np.uint32)
+    for row, n in enumerate(keys):
+        n = max(0, n - first); scores[row, :n] = ranks_like(rng, n, kind); np.add.at(bins[row], scores[row, :n] >> 21, 1)
+    return scores, bins
+
+
+def work(m): return dict(taken=np.zeros(m, np.int32), tie_ranks=np.zeros((m, 4096), np.uint32), tie_places=np.zeros((m, 4096), np.int32), tied=np.zeros(m, np.int32), finer=np.zeros((m, 2048), np.uint32))
+
+
+def positions_of(keys, ratio): return np.array([k * ratio - 1 + (i % ratio) for i, k in enumerate(keys)], np.int32)
+
+
+KINDS = [dict(kind='spread'), dict(kind='near'), dict(kind='same', ratio=1), dict(kind='some', keys=(9000, 24576)), dict(kind='spread', keys=(600, 513, 512, 3, 0), parts=1), dict(kind='spread', rank=1, ranks=4, keys=(12003, 24573, 7000)), dict(kind='same', rank=3, ranks=4, keys=(24576, 24000), most=24576)]
+
+
+@test('filter_keys', cases=KINDS)
+def _(rng, kind, keys=(12003, 700, 24573), ratio=2, parts=3, rank=0, ranks=1, most=24576):
+    """With the kernel that comes after it, since the order of the keys is that in which the warps come."""
+    m = len(keys); each = (most // 64 + ranks - 1) // ranks * 64; scores, bins = scored(rng, [min(k, (rank + 1) * each) for k in keys], kind, rank * each)
+    b = dict(scores=scores, bins=bins, positions=positions_of(keys, ratio), tops=junk(rng, (m, 512), np.int32), values=junk(rng, (m, 512), np.float32), n=junk(rng, m, np.int32), **work(m)); both = ranks > 1
+    cpp = [Call('lctx_radix_topk_filter_kernel<512>', (parts, m), 256, ['scores', 'bins', 'positions', 'tops', 'values' if both else None, 'taken', 'tie_ranks', 'tie_places', 'tied', 'finer', m, most, ratio, STRIDE, parts, rank, ranks]),
+        Call(f'lctx_radix_topk_finalize_kernel<512,{"true" if both else "false"}>', m, 256, ['scores', 'bins', 'finer', 'tie_ranks', 'tie_places', 'taken', 'tied', 'positions', 'tops', 'values' if both else None, None if both else 'n', None, None, m, most, 24, ratio, STRIDE, rank, ranks])]
+    rust = [Call('filter_keys', (parts, m), 256, [Slice('scores', m * STRIDE // 4), Slice('bins'), Slice('positions'), Slice('tops'), Slice('values', None if both else 0), Slice('taken'), Slice('tie_ranks'), Slice('tie_places'), Slice('tied'), Slice('finer'), most, ratio, STRIDE, parts, rank, ranks]),
+        Call('finish_part' if both else 'finish_keys', m, 256, [Slice(k) for k in ('scores', 'bins', 'finer', 'tie_ranks', 'tie_places', 'taken', 'tied', 'positions', 'tops', 'values' if both else 'n')] + ([most, ratio, STRIDE, rank, ranks] if both else [Slice('n', 0), 24, ratio, STRIDE]))]
+    return b, cpp, rust, ('tie_ranks', 'tie_places')
+
+
+def filtered(rng, keys, kind, first=0):
+    """What `filter_keys` leaves."""
+    m = len(keys); scores, bins = scored(rng, keys, kind, first); w = work(m); tops = junk(rng, (m, 512), np.int32); values = junk(rng, (m, 512), np.float32)
+    for row, n in enumerate(keys):
+        n = max(0, n - first)
+        if n <= 512: continue
+        s = scores[row, :n]; last = np.sort(s)[::-1][511] >> 21; order = rng.permutation(n); above = order[s[order] >> 21 > last]; equal = order[s[order] >> 21 == last]
+        tops[row, :len(above)] = above + first; values[row, :len(above)] = np.where(s[above] >> 31, s[above] ^ 2**31, ~s[above]).astype(np.uint32).view(np.float32); w['taken'][row] = len(above)
+        if len(equal) <= 4096: w['tie_ranks'][row, :len(equal)] = s[equal]; w['tie_places'][row, :len(equal)] = equal + first; w['tied'][row] = len(equal)
+        else: np.add.at(w['finer'][row], s[equal] >> 10 & 2047, 1)
+    return dict(scores=scores, bins=bins, tops=tops, values=values, **w)
+
+
+@test('finish_keys', cases=[dict(kind='spread'), dict(kind='near'), dict(kind='same', ratio=1), dict(kind='some', keys=(9000, 24576)), dict(kind='spread', keys=(600, 513, 512, 3, 0)), dict(kind='spread', layer=20, blocks=True), dict(kind='spread', layer=20, blocks=False, keys=(16384, 500))])
+def _(rng, kind, keys=(12003, 700, 24573), ratio=2, layer=24, blocks=True):
+    m = len(keys); b = dict(filtered(rng, keys, kind), positions=positions_of(keys, ratio), n=junk(rng, m, np.int32), blocks=junk(rng, m, np.int32)); del b['values']
+    return b, Call('lctx_radix_topk_finalize_kernel<512,false>', m, 256, ['scores', 'bins', 'finer', 'tie_ranks', 'tie_places', 'taken', 'tied', 'positions', 'tops', None, 'n', None, 'blocks' if blocks else None, m, STRIDE, layer, ratio, STRIDE, 0, 1]), \
+        Call('finish_keys', m, 256, [Slice('scores'), Slice('bins'), Slice('finer'), Slice('tie_ranks'), Slice('tie_places'), Slice('taken'), Slice('tied'), Slice('positions'), Slice('tops'), Slice('n'), Slice('blocks', None if blocks else 0), layer, ratio, STRIDE])
+
+
+@test('finish_part', cases=[dict(kind='spread'), dict(kind='near'), dict(kind='same', ratio=1), dict(kind='some', rank=0, ranks=1, keys=(9000, 24576))])
+def _(rng, kind, keys=(24573, 6144 + 700, 6144 + 512, 6144 + 5, 700), ratio=2, rank=1, ranks=4):
+    m = len(keys); most = STRIDE; each = (most // 64 + ranks - 1) // ranks * 64; b = dict(filtered(rng, [min(k, (rank + 1) * each) for k in keys], kind, rank * each), positions=positions_of(keys, ratio))
+    return b, Call('lctx_radix_topk_finalize_kernel<512,true>', m, 256, ['scores', 'bins', 'finer', 'tie_ranks', 'tie_places', 'taken', 'tied', 'positions', 'tops', 'values', None, None, None, m, most, 24, ratio, STRIDE, rank, ranks]), \
+        Call('finish_part', m, 256, [Slice('scores'), Slice('bins'), Slice('finer'), Slice('tie_ranks'), Slice('tie_places'), Slice('taken'), Slice('tied'), Slice('positions'), Slice('tops'), Slice('values'), most, ratio, STRIDE, rank, ranks])
+
+
+@test('merge_ranks', cases=[dict(layer=24), dict(layer=20)])
+def _(rng, layer, keys=(24573, 6144 + 100, 700, 512, 4, 16384), ratio=2, ranks=4):
+    m = len(keys); values = np.full((ranks, m, 512), -np.inf, np.float32); places = np.full((ranks, m, 512), -1, np.int32); each = 6144
+    for rank in range(ranks):
+        for row, n in enumerate(keys):
+            first = rank * each; n = max(0, min(n, first + each) - first); x = np.where(rng.random(n) < 0.1, 2, rng.normal(1, 3, n)).astype(np.float32)
+            order = np.lexsort((np.arange(n), -x))[:512]; values[rank, row, :len(order)] = x[order]; places[rank, row, :len(order)] = order + first
+    b = dict(values=values, places=places, positions=positions_of(keys, ratio), tops=junk(rng, (m, 512), np.int32), n=junk(rng, m, np.int32), blocks=junk(rng, m, np.int32))
+    return b, Call('lctx_csa2_tp4_merge_top512_kernel<true>', m, 256, ['values', 'places', 'positions', 'tops', 'n', None, 'blocks', m, layer, ratio, ranks]), \
+        Call('merge_ranks', m, 256, [Slice('values'), Slice('places'), Slice('positions'), Slice('tops'), Slice('n'), Slice('blocks'), layer, ratio, ranks])
+
+
+@test('choose_blocks', handover='The last block to add to `done` goes on, behind a fence', cases=[dict(kind='spread'), dict(kind='same', parts=1), dict(kind='near', ratio=1, keys=(24570, 16391)), dict(kind='low', keys=(24576, 20001))])
+def _(rng, kind, keys=(24573, 16383, 16384), ratio=2, parts=3):
+    m = len(keys); scores = scored(rng, keys, 'spread' if kind == 'low' else kind)[0]
+    if kind == 'low': scores[:, 2000:] = rank_of(-np.inf)
+    b = dict(scores=scores, positions=positions_of(keys, ratio), blocks=junk(rng, (m, 2048), np.int32), n=junk(rng, m, np.int32), maxima=junk(rng, (m, STRIDE // 8), np.uint32), bins=np.zeros((m, 2048), np.uint32), done=np.zeros(m, np.int32))
+    return b, Call('lctx_select_l20_blocks_kernel', (parts, m), 256, ['scores', STRIDE, 'positions', ratio, 'blocks', 'n', 'maxima', 'bins', 'done', parts]), \
+        Call('choose_blocks', (parts, m), 256, [Slice('scores'), STRIDE, Slice('positions'), ratio, Slice('blocks'), Slice('n'), Slice('maxima'), Slice('bins'), Slice('done'), parts])
+
+
+@test('choose_candidates', cases=[dict(kind='spread'), dict(kind='near'), dict(kind='same'), dict(kind='some')])
+def _(rng, kind, ratio=2):
+    keys = np.array([40000, 40003, 3000, 16384, 17000, 300]); n = i32(2048, 1000, 0, 0, 20, 0); m = len(keys)
+    count = [(b - 1) * 8 + ((k - 1) & 7) + 1 if b else k for b, k in zip(n, keys)]; blocks = np.full((m, 2048), -1, np.int32)
+    for row in range(m): last = (keys[row] - 1) // 8; blocks[row, :n[row]] = np.sort(np.append(rng.permutation(last)[:max(0, n[row] - 1)], last))[:n[row]]
+    all = junk(rng, (m, 16384), np.uint32)
+    for row in range(m): all[row, :count[row]] = ranks_like(rng, count[row], kind)
+    b = dict(low=all[:, :8192].copy(), high=all[:, 8192:].copy(), blocks=blocks, n=n, positions=positions_of(keys, ratio), tops=junk(rng, (m, 512), np.int32), got=junk(rng, m, np.int32))
+    return b, Call('lctx_cand_radix_kernel', m, 256, ['low', 'high', 'blocks', 'n', 'positions', ratio, 'tops', 'got']), Call('choose_candidates', m, 256, [Slice('low'), Slice('high'), Slice('blocks'), Slice('n'), Slice('positions'), ratio, Slice('tops'), Slice('got')])
+
+
+def queries(rng, m): q = np.zeros(m, QUERY); q['values'] = junk(rng, (m, 32, 64), np.uint8); q['scales'] = scales(rng, (m, 32, 4), 122, 129); return q
+
+
+def index_weights(rng, m): return (np.abs(rng.normal(0, 1, (m, 32))) / 64).astype(np.float32)
+
+
+@test('find_cutoffs', cases=[dict(), dict(groups=((0, 1, 4, 5, 9),)), dict(rank=2)])
+def _(rng, groups=None, rank=0, ratio=2):
+    m = 9; keys = [9000, 2048, 2049, 12000, 24000, 6000, 7000, 8000, 9999]; bins = scored(rng, [2048 * 4] * m, 'spread')[1]; q = queries(rng, m); w = index_weights(rng, m); bins[:, :4] = bins[:, -4:] = 0
+    q['scales'][3, 4, 1] = 255; q['scales'][4] = 126; bins[5, 2] = 1; bins[8, 2045] = 1; w[6, 3] = 2.0**60; w[7] = 1e-30; w[4] = 1 / 64; b = dict(bins=bins, queries=q, weights=w, positions=positions_of(keys, ratio), cutoffs=junk(rng, m, np.int32))
+    if groups: b['groups'] = np.array([len(groups[0]) - 1, *groups[0], *[0] * (33 - len(groups[0]))], np.uint8)
+    b['none'] = np.zeros(34, np.uint8); rank_keys = 6144 if rank else STRIDE
+    return b, Call('lctx_decode_cutoffs_kernel<512>', m, 256, ['bins', 'queries', 'weights', 'positions', ratio, rank * 64 * 5, rank_keys, 'cutoffs', 'groups' if groups else None]), \
+        Call('find_cutoffs', m, 256, [Slice('bins'), Slice('queries', m), Slice('weights'), Slice('positions'), ratio, rank * 64 * 5, rank_keys, Slice('cutoffs'), Slice('groups' if groups else 'none', 1 if groups else 0)])
+
+
+@test('pack_queries', cases=[dict(both=False), dict(both=True)])
+def _(rng, both, m=3):
+    b = dict(x=bf16(rng, (m, 32, 128), -12, 3), packed=junk(rng, m, QUERY), rounded=junk(rng, (m, 32, 128), np.uint16)); b['x'][0, 0, :32] = 0; b['x'][1, 1, 5] = 0x7FC0; b['x'][1, 2, 40] = 0x7F80; b['x'][2, 3, 7] = 0x0003
+    return b, Call('lctx_pack_iq_bf16_to_mxf4_kernel', m + 1, 128, ['x', 'packed', 'rounded' if both else None, m]), Call('pack_queries', m + 1, 128, [Slice('x', m * 512), Slice('packed', m), Slice('rounded', m * 512 if both else 0)])
+
+
+@test('find_entries')
+def _(rng, m=3):
+    b = dict(tops=rng.integers(-1, 700, (m, 512)).astype(np.int32), n=i32(512, 300, 0), slots=i32(3, 0, 63), pages=rng.integers(-1, 90000, (64, 4, 11)).astype(np.int32), entries=junk(rng, (m, 512), np.int32))
+    return b, Call('lctx_resolve_topk_phys_rows_kernel', m, 256, ['tops', 'n', 'slots', 'pages', 'entries', m, 2, 11]), Call('find_entries', m, 256, [Slice('tops'), Slice('n'), Slice('slots'), Slice('pages'), Slice('entries'), 2, 11])
+
+
+@test('scale_weights')
+def _(rng, n=5 * 32):
+    b = dict(weights=floats(rng, n, -6, 2)); return b, Call('lctx_scale_index_weights_kernel', 1, 256, ['weights', n]), Call('scale_weights', 1, 256, [Slice('weights')])
+
 
 if __name__ == '__main__': main('attention')

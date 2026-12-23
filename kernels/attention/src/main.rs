@@ -5,6 +5,7 @@
 mod caches;
 mod norms;
 mod prim;
+mod top_keys;
 mod verify;
 
 fn main() {}
