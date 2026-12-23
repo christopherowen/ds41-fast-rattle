@@ -1,0 +1,273 @@
+-- What the ranks exchange, piece by piece.
+
+from Prim.Native.Nat use bit_xor, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.rounds.types use Job, Piece, Work
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ## Work
+
+abbrev pub quarter : (count : ℕ) → ℕ
+quarter count = count / 16 * 4
+
+abbrev pub share : (count rank : ℕ) → ℕ
+share count rank = cond (eqb rank 3) (count - 3 * quarter count) (quarter count)
+
+abbrev pub fine : Work → Bool
+fine (Work.Whole waves len) = ltb 0 waves && (leb waves 4 && (ltb 0 len && leb (waves * len) 12582912))
+fine (Work.Partners len) = ltb 0 len && leb len 12582912
+fine (Work.Ranks len) = ltb 0 len && leb (4 * len) 37748736
+fine (Work.Sum count) = leb 16 count && leb (4 * share count 3) 6291456
+fine (Work.Sums waves len) =
+    ltb 0 waves && (leb waves 4 && (ltb 0 len && (eqb (len % 4) 0 && leb (waves * len) 6291456)))
+
+abbrev pub is_floats : (width : ℕ) → Bool
+is_floats width = eqb width 0 || eqb width 4
+
+abbrev pub job : Work → (in_phases : Bool) → Option Job
+job work in_phases = cond (fine work) (Some (record { work = work; in_phases = in_phases; })) None
+
+abbrev pub check : (op items width extra : ℕ) → Option Job
+check op items width extra =
+    cond (eqb items 0) None
+      (cond (eqb op 1 && is_floats width) (job (Work.Whole 1 (4 * items)) false)
+      (cond (eqb op 3 && is_floats width) (job (Work.Sum items) false)
+      (cond (eqb op 4 && not (eqb width 0)) (job (Work.Ranks (items * width)) (ltb 524288 (items * width)))
+      (cond (eqb op 6 && is_floats width) (job (Work.Partners (4 * items)) (ltb 524288 (4 * items)))
+      (cond (eqb op 7 && (eqb width 0 || eqb width 2)) (job (Work.Whole 1 (2 * items)) false)
+      (cond (eqb op 8 && ltb width 2) (job (Work.Whole 1 items) (ltb 524288 items))
+      (cond (eqb op 10 && (is_floats width && eqb items (5120 * extra))) (job (Work.Whole 4 (5120 * extra)) false)
+      (cond (eqb op 11 && (is_floats width && eqb items (5120 * extra))) (job (Work.Sums 4 (1280 * extra)) false)
+      (cond (eqb op 12 && (is_floats width && (eqb (extra / 65536) 0 || eqb (extra / 65536) 2560)
+            && eqb items (5120 * (extra % 65536)))) (job (Work.Sums 2 (2560 * (extra % 65536))) false)
+        None)))))))))
+
+abbrev pub waves_in : Work → ℕ
+waves_in (Work.Whole waves _) = waves
+waves_in (Work.Sums waves _) = waves
+waves_in _ = 1
+
+abbrev pub waves : Job → ℕ
+waves job = waves_in job.work
+
+abbrev pub is_sum : Work → Bool
+is_sum (Work.Sum _) = true
+is_sum (Work.Sums _ _) = true
+is_sum _ = false
+
+abbrev pub has_sum : Job → Bool
+has_sum job = is_sum job.work
+
+-- ## Pieces
+
+abbrev pub piece : (from at len : ℕ) → Piece
+piece from at len = record { from = from; at = at; len = len; }
+
+-- What goes to rank `to` in the first round of a wave, into its area `area`.
+abbrev pub first_of : Work → (wave to area : ℕ) → Piece
+first_of (Work.Whole _ len) wave _ _ = piece (wave * len) (wave * len) len
+first_of (Work.Partners len) _ _ area = piece (area * len) 0 len
+first_of (Work.Ranks len) _ to _ = piece (to * len) 0 len
+first_of (Work.Sum count) _ to _ = piece (4 * (to * quarter count)) 6291456 (4 * share count to)
+first_of (Work.Sums _ len) wave to _ = piece ((4 * wave + to) * len) (6291456 + wave * len) len
+
+abbrev pub first : Job → (wave to area : ℕ) → Piece
+first job = first_of job.work
+
+-- The sums that rank `me` sends to all others in the second round of a wave.
+abbrev pub second_of : Work → (wave me : ℕ) → Piece
+second_of (Work.Sum count) _ me = piece 0 0 (2 * share count me)
+second_of (Work.Sums _ len) wave _ = piece (wave * (len / 2)) (wave * (len / 2)) (len / 2)
+second_of _ _ _ = piece 0 0 0
+
+abbrev pub second : Job → (wave me : ℕ) → Piece
+second job = second_of job.work
+
+pub record Piece_fits (room area : ℕ) (piece : Piece) : Type 0 where
+  pub some : 0 < piece.len
+  pub read : piece.from + piece.len ≤ room
+  pub written : piece.at + piece.len ≤ area
+
+-- What two pieces of one area have to do with each other.
+abbrev pub Before : Piece → Piece → Type 0
+Before one other = one.at + one.len ≤ other.at
+
+-- ## Ranks
+
+abbrev pub partner : (me area : ℕ) → ℕ
+partner me area = bit_xor me (area + 1)
+
+-- To whom rank `me` sends in this step, and into which area.
+abbrev pub turn : (in_phases : Bool) → (me step : ℕ) → ℕ × ℕ
+turn in_phases me step = cond in_phases (partner me step, step) ((me + step + 1) % 4, bit_xor ((me + step + 1) % 4) me - 1)
+
+-- The area in which `me` has what comes from `rank`. Its own is elsewhere.
+abbrev pub source : (me rank : ℕ) → Option ℕ
+source me rank = cond (eqb me rank) None (Some (bit_xor me rank - 1))
+
+abbrev pub count : ℕ → List ℕ → ℕ
+count _ [] = 0
+count one (other ∷ rest) = cond (eqb one other) 1 0 + count one rest
+
+-- All ranks from which `me` has a piece, its own one first.
+abbrev pub sources : (me : ℕ) → List ℕ
+sources me = me ∷ partner me 0 ∷ partner me 1 ∷ partner me 2 ∷ []
+
+-- ## Bytes on their way
+
+-- Each byte: where it is at the sender, and where it goes in the area.
+abbrev pub run : (from at count : ℕ) → List (ℕ × ℕ)
+run _ _ zero = []
+run from at (suc count) = (from, at) ∷ run (suc from) (suc at) count
+
+abbrev pub span : Piece → List (ℕ × ℕ)
+span piece = run piece.from piece.at piece.len
+
+abbrev pub both_rails : (flags len : ℕ) → Bool
+both_rails flags len = eqb (flags % 2) 1 && leb 24576 len
+
+-- What goes on the first rail and what goes on the second.
+abbrev pub halves : (both : Bool) → Piece → Piece × Option Piece
+halves false whole = (whole, None)
+halves true whole =
+    let half = whole.len / 2 in
+    (piece whole.from whole.at half, Some (piece (whole.from + half) (whole.at + half) (whole.len - half)))
+
+pub record Post : Type 0 where
+  pub to : ℕ
+  pub area : ℕ
+  pub rail : ℕ
+  pub piece : Piece
+
+abbrev pub posts_of : (to area : ℕ) → Piece × Option Piece → List Post
+posts_of to area (one, None) = record { to = to; area = area; rail = 0; piece = one; } ∷ []
+posts_of to area (one, Some other) =
+    record { to = to; area = area; rail = 0; piece = one; } ∷ record { to = to; area = area; rail = 1; piece = other; } ∷ []
+
+-- What a rank sends in one step, if `piece` says what goes to a rank and into an area.
+abbrev pub in_step : (piece : ℕ → ℕ → Piece) → (both : ℕ → Bool) → (turn : ℕ × ℕ) → List Post
+in_step piece both (to, area) = posts_of to area (halves (both (piece to area).len) (piece to area))
+
+abbrev pub from_one : (piece : ℕ → ℕ → Piece) → (both : ℕ → Bool) → (in_phases : Bool) → (me : ℕ) → List Post
+from_one piece both in_phases me =
+    in_step piece both (turn in_phases me 0) ++ (in_step piece both (turn in_phases me 1) ++ in_step piece both (turn in_phases me 2))
+
+-- All that four ranks send, if `piece` has the sender first.
+abbrev pub from_all : (piece : ℕ → ℕ → ℕ → Piece) → (both : ℕ → Bool) → (in_phases : Bool) → List Post
+from_all piece both in_phases =
+    from_one (piece 0) both in_phases 0 ++ (from_one (piece 1) both in_phases 1
+      ++ (from_one (piece 2) both in_phases 2 ++ from_one (piece 3) both in_phases 3))
+
+abbrev pub is_for : (there area : ℕ) → Post → Bool
+is_for there area post = eqb post.to there && eqb post.area area
+
+-- The bytes that get into one area of one rank, whoever sends them.
+abbrev pub landed : (there area : ℕ) → List Post → List (ℕ × ℕ)
+landed _ _ [] = []
+landed there area (post ∷ rest) = cond (is_for there area post) (span post.piece) [] ++ landed there area rest
+
+-- The rails whose flags of one area of one rank are set.
+abbrev pub signals : (there area : ℕ) → List Post → List ℕ
+signals _ _ [] = []
+signals there area (post ∷ rest) = cond (is_for there area post) (post.rail ∷ []) [] ++ signals there area rest
+
+-- If all ranks send, then each area gets the piece of its own partner: each byte once, in its place, and nothing else. The
+-- flags that are set are those of the rails for a piece of this size, so the receiver knows which to wait for.
+abbrev pub Lands : (piece : ℕ → ℕ → ℕ → Piece) → Type 0
+Lands piece = (both : ℕ → Bool) (in_phases : Bool) (there area : ℕ) → there < 4 → area < 3 →
+    let whole = piece (partner there area) there area in
+    let sent = from_all piece both in_phases in
+    (landed there area sent ≡ span whole) × (signals there area sent ≡ cond (both whole.len) (0 ∷ 1 ∷ []) (0 ∷ []))
+
+-- ## What is added up
+
+-- The bytes from `from` on.
+abbrev pub line : (from count : ℕ) → List ℕ
+line _ zero = []
+line from (suc count) = from ∷ line (suc from) count
+
+abbrev pub of_payload : Piece → List ℕ
+of_payload piece = line piece.from piece.len
+
+abbrev pub shares_in : Work → (wave : ℕ) → List ℕ
+shares_in work wave =
+    of_payload (first_of work wave 0 0) ++ (of_payload (first_of work wave 1 0)
+      ++ (of_payload (first_of work wave 2 0) ++ of_payload (first_of work wave 3 0)))
+
+-- The bytes of the payload that some rank adds up, for the first waves, one rank after another.
+abbrev pub shares : Work → (waves : ℕ) → List ℕ
+shares _ zero = []
+shares work (suc wave) = shares work wave ++ shares_in work wave
+
+abbrev pub payload : Work → ℕ
+payload (Work.Whole waves len) = waves * len
+payload (Work.Partners len) = 3 * len
+payload (Work.Ranks len) = 4 * len
+payload (Work.Sum count) = 4 * count
+payload (Work.Sums waves len) = 4 * waves * len
+
+-- ## Chunks
+
+abbrev pub chunk : (all most nth : ℕ) → Option (ℕ × ℕ)
+chunk all most nth = cond (ltb (nth * most) all) (Some (nth * most, min most (all - nth * most))) None
+
+abbrev pub bytes_of : Option (ℕ × ℕ) → List ℕ
+bytes_of (Some (from, count)) = line from count
+bytes_of None = []
+
+abbrev pub chunks : (all most count : ℕ) → List ℕ
+chunks _ _ zero = []
+chunks all most (suc nth) = chunks all most nth ++ bytes_of (chunk all most nth)
+
+-- What happens in a chain of operations.
+pub data Event : Type 0 where
+  -- The GPU of a rank asks for an operation, or has read all that came for it.
+  asks : (rank op : ℕ) → Event
+  has_read : (rank op : ℕ) → Event
+  -- The rank's proxy begins an operation, or is done with it.
+  begins : (rank op : ℕ) → Event
+  ends : (rank op : ℕ) → Event
+  -- What a rank sends to another one lands.
+  lands : (from to op : ℕ) → Event
+
+-- What surely comes before what. With `overlap`, a GPU asks for an operation once it has read the last but one, and all
+-- operations go in phases. Without, it asks once it has read the last one.
+pub data Before_in (overlap : Bool) : Event → Event → Type 0 where
+  then : {one next last : Event} → Before_in overlap one next → Before_in overlap next last → Before_in overlap one last
+  asked : (rank op : ℕ) → Before_in overlap (has_read rank op) (asks rank (cond overlap 2 1 + op))
+  begun : (rank op : ℕ) → Before_in overlap (asks rank op) (begins rank op)
+  sent : (from to op : ℕ) → Before_in overlap (begins from op) (lands from to op)
+  waited : (from to op : ℕ) → Before_in overlap (lands from to op) (has_read to op)
+  begun_first : (rank op : ℕ) → Before_in overlap (begins rank op) (ends rank op)
+  in_turn : (rank op : ℕ) → Before_in overlap (ends rank op) (begins rank (1 + op))
+  in_phases : overlap ≡ true → (one other op : ℕ) → Before_in overlap (begins one op) (ends other op)
+
+-- ## Among the CPUs
+
+abbrev pub hop : (me step : ℕ) → ℕ
+hop me step = bit_xor me (cond (eqb step 0) 1 2)
+
+-- The ranks whose data `me` has after some steps.
+abbrev pub held : (steps me : ℕ) → List ℕ
+held zero me = me ∷ []
+held (suc step) me = held step me ++ held step (hop me step)
+
+abbrev pub quarter_sent : (me step : ℕ) → ℕ
+quarter_sent me step = bit_xor me (cond (eqb step 0) 1 (cond (eqb step 1) 3 2))
+
+-- What is in the quarter that `me` ends up with: of which rank, and which of its quarters.
+abbrev pub scattered : (me : ℕ) → List (ℕ × ℕ)
+scattered me =
+    (me, me) ∷ (bit_xor me 1, quarter_sent (bit_xor me 1) 0) ∷ (bit_xor me 2, quarter_sent (bit_xor me 2) 2)
+      ∷ (bit_xor (bit_xor me 2) 1, quarter_sent (bit_xor (bit_xor me 2) 1) 1) ∷ []
+
+abbrev pub firsts : List (ℕ × ℕ) → List ℕ
+firsts [] = []
+firsts ((rank, _) ∷ rest) = rank ∷ firsts rest
+
+abbrev pub is_in : ℕ × ℕ → List (ℕ × ℕ) → Bool
+is_in _ [] = false
+is_in (rank, quarter) ((other, another) ∷ rest) = (eqb rank other && eqb quarter another) || is_in (rank, quarter) rest

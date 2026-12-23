@@ -1,0 +1,337 @@
+//! Which bytes go from which rank to which when the GPUs of four ranks exchange something.
+//!
+//! A port of the schedule in `GpuDirectRingProxy` (`src/gpu_direct_ring.cpp`), and of `ring_make_quarter_partition` and
+//! `ring_use_dual_rail` (`include/ds41_gpu_direct_ring.hpp`), for four ranks behind a switch.
+//!
+//! Each rank keeps three areas in a slot, one for each other rank, and that rank's network card writes there. Area `k` is
+//! for rank `me ^ (k + 1)`. What is final goes to the first half of an area, and the parts of a sum to the second.
+
+#![targets("x86_64-linux")]
+
+ghost { from Rattle.rounds.specs use Before, Lands, Piece_fits };
+
+pub const RANKS: u32 = 4;
+/// The bytes of a slot that a rank fills: `kRingSlotTxBytes`.
+pub const ROOM: u64 = 37_748_736;
+/// The bytes of a slot that each other rank fills: `kRingSlotRxBytes`.
+pub const AREA: u64 = 12_582_912;
+/// Where the parts of a sum start in an area.
+pub const HALF: u64 = 6_291_456;
+/// The bytes of a slot for a rank's own sums: `kRingSlotAuxBytes`.
+pub const SUMS: u64 = 3_145_728;
+/// A piece of this size or above uses both rails: `kGpuDirectRingRsbalMinBytes`.
+pub const BOTH_RAILS: u64 = 24_576;
+/// A piece above this size goes in three phases: `kGpuDirectRingPairwiseMinBytes`.
+pub const ONE_PHASE: u64 = 524_288;
+
+/// What the ranks exchange.
+#[derive(Clone, Copy)]
+pub enum Work {
+    /// Each rank's payload goes to all others, in this many waves of this many bytes.
+    Whole { waves: u32, len: u64 },
+    /// A rank's payload is three pieces: for `me ^ 1`, `me ^ 2` and `me ^ 3`.
+    Partners { len: u64 },
+    /// A rank's payload is four pieces, one for each rank.
+    Ranks { len: u64 },
+    /// All ranks get the sum of this many numbers. Each rank adds up a quarter, and the last one what is left too.
+    Sum { count: u64 },
+    /// The same for this many waves, each of four pieces of this many bytes.
+    Sums { waves: u32, len: u64 },
+}
+
+/// Work that fits in a slot.
+#[derive(Clone, Copy)]
+pub struct Job {
+    pub work: Work,
+    /// Whether it goes in three phases, in each of which every rank has one partner.
+    pub in_phases: bool,
+    ghost fine: { specs.fine work ≡ true },
+}
+
+/// Some bytes that go from one rank to another.
+#[derive(Clone, Copy)]
+pub struct Piece {
+    /// Where they start in the sender's payload, or in its sums if this is the second round of a sum.
+    pub from: u64,
+    /// Where they go in the area that the receiver has for the sender.
+    pub at: u64,
+    pub len: u64,
+}
+
+/// How many numbers of a sum each rank adds up, but for the last one: `ring_make_quarter_partition`.
+#[total]
+fn quarter(count: u64) -> u64
+    ensures { result ≡ specs.quarter count }
+    ensures few { 4 * result ≤ count }
+{
+    count / 16 * 4
+}
+
+/// The numbers that this rank adds up.
+#[total]
+fn share(count: u64, rank: u32) -> u64
+    ensures { result ≡ specs.share count rank }
+    ensures few { result ≤ count }
+{
+    let one = quarter(count);
+    if rank == 3 { count - 3 * one } else { one }
+}
+
+/// What a slot asks for, or nothing if it makes no sense or doesn't fit: the checks at the start of each `run_*`.
+///
+/// `op` is a `GpuDirectRingOp`, `width` the bytes of one item, and `extra` is `reserved0`.
+#[total]
+pub fn check(op: u32, items: u64, width: u32, extra: u32) -> Option<Job>
+    ensures { result ≡ specs.check op items width extra }
+    ensures shared {
+        (job : _) → result ≡ Some job → specs.has_sum job ≡ true
+        → specs.shares job.work (specs.waves job) ≡ specs.line 0 (specs.payload job.work)
+    }
+{
+    if items == 0 || items > ROOM {
+        return None;
+    }
+    let as_floats = width == 0 || width == 4;
+    let (work, in_phases) = if op == 1 && as_floats {
+        (Work::Whole { waves: 1, len: 4 * items }, false)
+    } else if op == 3 && as_floats {
+        (Work::Sum { count: items }, false)
+    } else if op == 4 && width != 0 {
+        let len = items * width as u64;
+        (Work::Ranks { len }, len > ONE_PHASE)
+    } else if op == 6 && as_floats {
+        (Work::Partners { len: 4 * items }, 4 * items > ONE_PHASE)
+    } else if op == 7 && (width == 0 || width == 2) {
+        (Work::Whole { waves: 1, len: 2 * items }, false)
+    } else if op == 8 && width <= 1 {
+        (Work::Whole { waves: 1, len: items }, items > ONE_PHASE)
+    } else if op == 10 && as_floats && items == 5120 * extra as u64 {
+        (Work::Whole { waves: 4, len: items }, false)
+    } else if op == 11 && as_floats && items == 5120 * extra as u64 {
+        (Work::Sums { waves: 4, len: items / 4 }, false)
+    } else if op == 12 && as_floats && (extra / 65536 == 0 || extra / 65536 == 2560) && items == 5120 * (extra % 65536) as u64 {
+        (Work::Sums { waves: 2, len: items / 2 }, false)
+    } else {
+        return None;
+    };
+    if !fine(&work) {
+        return None;
+    }
+    Some(Job { work, in_phases })
+}
+
+/// Whether all pieces of some work fit where they go.
+#[total]
+fn fine(work: &Work) -> bool
+    ensures { result ≡ specs.fine work.now }
+{
+    match *work {
+        Work::Whole { waves, len } => 0 < waves && waves <= 4 && 0 < len && len <= AREA && waves as u64 * len <= AREA,
+        Work::Partners { len } => 0 < len && len <= AREA,
+        Work::Ranks { len } => 0 < len && len <= ROOM / 4,
+        Work::Sum { count } => 16 <= count && count <= ROOM && 4 * share(count, 3) <= HALF,
+        Work::Sums { waves, len } => {
+            0 < waves && waves <= 4 && 0 < len && len % 4 == 0 && len <= HALF && waves as u64 * len <= HALF
+        }
+    }
+}
+
+impl Job {
+    #[total]
+    pub fn waves(&self) -> u32
+        ensures { result ≡ specs.waves self.now }
+        ensures few { result ≤ 4 }
+    {
+        match self.work {
+            Work::Whole { waves, .. } => waves,
+            Work::Sums { waves, .. } => waves,
+            _ => 1,
+        }
+    }
+
+    /// Whether each rank adds up its share, and sends it to all others in a second round.
+    #[total]
+    pub fn has_sum(&self) -> bool
+        ensures { result ≡ specs.has_sum self.now }
+    {
+        match self.work {
+            Work::Sum { .. } => true,
+            Work::Sums { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// What goes to rank `to` in the first round of a wave, into its area `area`. If there is a sum, then this is also the
+    /// part of it that `to` adds up, so its own part is there too.
+    #[total]
+    pub fn first(&self, wave: u32, to: u32, area: u32) -> Piece
+        requires inside { (wave < specs.waves self.now) × (to < 4) × (area < 3) }
+        ensures { result ≡ specs.first self.now wave to area }
+        ensures fits { Piece_fits 37748736 12582912 result }
+        ensures behind { specs.has_sum self.now ≡ true → 6291456 ≤ result.at }
+        ensures apart { (earlier : ℕ) → earlier < wave → Before (specs.first self.now earlier to area) result }
+        ensures lands { Lands (λ me to area. specs.first self.now wave to area) }
+    {
+        match self.work {
+            Work::Whole { len, .. } => Piece { from: wave as u64 * len, at: wave as u64 * len, len },
+            Work::Partners { len } => Piece { from: area as u64 * len, at: 0, len },
+            Work::Ranks { len } => Piece { from: to as u64 * len, at: 0, len },
+            Work::Sum { count } => {
+                Piece { from: 4 * (to as u64 * quarter(count)), at: HALF, len: 4 * share(count, to) }
+            }
+            Work::Sums { len, .. } => {
+                Piece { from: (4 * wave + to) as u64 * len, at: HALF + wave as u64 * len, len }
+            }
+        }
+    }
+
+    /// The sums that rank `me` sends to all others in the second round of a wave.
+    #[total]
+    pub fn second(&self, wave: u32, me: u32) -> Piece
+        requires inside { (wave < specs.waves self.now) × (me < 4) }
+        requires summed { specs.has_sum self.now ≡ true }
+        ensures { result ≡ specs.second self.now wave me }
+        ensures fits { Piece_fits 3145728 6291456 result }
+        ensures apart { (earlier : ℕ) → earlier < wave → Before (specs.second self.now earlier me) result }
+        ensures lands { Lands (λ me to area. specs.second self.now wave me) }
+    {
+        match self.work {
+            Work::Sum { count } => Piece { from: 0, at: 0, len: 2 * share(count, me) },
+            Work::Sums { len, .. } => Piece { from: wave as u64 * (len / 2), at: wave as u64 * (len / 2), len: len / 2 },
+            _ => Piece { from: 0, at: 0, len: 0 },
+        }
+    }
+}
+
+/// The rank that writes into this area of `me`: `ring_peer_rank`. In the phase with this number, the two are partners.
+#[total]
+pub fn partner(me: u32, area: u32) -> u32
+    requires inside { (me < 4) × (area < 3) }
+    ensures { result ≡ specs.partner me area }
+    ensures few { result < 4 }
+    ensures back { specs.partner result area ≡ me }
+    ensures each_once { (rank : ℕ) → rank < 4 → specs.count rank (specs.sources me) ≡ 1 }
+{
+    me ^ (area + 1)
+}
+
+/// To whom `me` sends in this step, and into which area. Phases have one partner each. Else the ranks take turns, so that
+/// no two of them start with the same one.
+#[total]
+pub fn turn(me: u32, step: u32, in_phases: bool) -> (u32, u32)
+    requires inside { (me < 4) × (step < 3) }
+    ensures { result ≡ specs.turn in_phases me step }
+    ensures few { (result.0 < 4) × (result.1 < 3) }
+    ensures from_me { specs.partner result.0 result.1 ≡ me }
+    ensures alone { (other : ℕ) → other < 4 → (specs.turn in_phases other step).0 ≡ result.0 → other ≡ me }
+{
+    if in_phases {
+        return (partner(me, step), step);
+    }
+    let to = (me + step + 1) % 4;
+    (to, (to ^ me) - 1)
+}
+
+/// Where `me` has the piece of this rank: in which area, or nothing for its own.
+#[total]
+pub fn source(me: u32, rank: u32) -> Option<u32>
+    requires inside { (me < 4) × (rank < 4) }
+    ensures { result ≡ specs.source me rank }
+    ensures own { result ≡ None → rank ≡ me }
+    ensures from { (area : ℕ) → result ≡ Some area → (area < 3) × (specs.partner me area ≡ rank) }
+{
+    if me == rank { None } else { Some((me ^ rank) - 1) }
+}
+
+/// Whether a piece uses both rails: `ring_use_dual_rail`.
+#[total]
+pub fn both_rails(flags: u32, len: u64) -> bool
+    ensures { result ≡ specs.both_rails flags len }
+{
+    flags % 2 == 1 && len >= BOTH_RAILS
+}
+
+/// What goes on the first rail, and what goes on the second: `dual_rail_split_bytes`.
+#[total]
+pub fn halves(piece: &Piece, both: bool) -> (Piece, Option<Piece>)
+    requires short { (piece.now.from + piece.now.len < 2 ^ 64) × (piece.now.at + piece.now.len < 2 ^ 64) }
+    ensures { result ≡ specs.halves both piece.now }
+{
+    if !both {
+        return (*piece, None);
+    }
+    let half = piece.len / 2;
+    (
+        Piece { from: piece.from, at: piece.at, len: half },
+        Some(Piece { from: piece.from + half, at: piece.at + half, len: piece.len - half }),
+    )
+}
+
+/// Which operation adds up this many of `all` numbers: 3 if each rank adds up a share, and 1 if everybody gets all numbers
+/// and its GPU adds them up. `rounded` says that the sum is rounded to BF16 anyway. `select_ring_direct_mode`.
+#[total]
+pub fn op_for_sum(all: u64, count: u64, rounded: bool) -> u32
+    ensures { result ≡ cond (rounded && (leb 16384 all && leb 16 count)) 3 1 }
+{
+    if rounded && all >= 16_384 && count >= 16 { 3 } else { 1 }
+}
+
+/// Part `nth` of something too long for a slot: where it starts and its length. Nothing after the last one.
+#[total]
+pub fn chunk(all: u64, most: u64, nth: u64) -> Option<(u64, u64)>
+    requires some { 0 < most }
+    ensures { result ≡ specs.chunk all most nth }
+    ensures all_of_it { specs.chunks all most (all / most + 1) ≡ specs.line 0 all }
+    ensures ends { all / most < nth → result ≡ None }
+{
+    if nth > all / most || nth * most == all {
+        return None;
+    }
+    let from = nth * most;
+    Some((from, if all - from < most { all - from } else { most }))
+}
+
+/// Whether a GPU may ask for the next chunk before it has read the last one. `most` is the size of a piece of a whole chunk.
+///
+/// Rank `r` may write a slot's areas at rank `s` only once `s` has read what was there three operations ago. A slot that
+/// goes in phases ends only when all ranks have begun it, and a rank begins it when its GPU asks for it. If the GPU asks
+/// only after it has read the last slot but one, that is enough. Without phases it has to read each before it asks again.
+#[total]
+pub fn may_overlap(most: u64) -> bool
+    ensures { result ≡ ltb 524288 most }
+    ensures safe { (from to op : ℕ) → specs.Before_in result (specs.has_read to op) (specs.lands from to (3 + op)) }
+{
+    most > ONE_PHASE
+}
+
+/// Whom a rank exchanges with in the first step and in the second, when each passes on what it has: `hypercube_*`.
+#[total]
+pub fn hop(me: u32, step: u32) -> u32
+    requires inside { (me < 4) × (step < 2) }
+    ensures { result ≡ specs.hop me step }
+    ensures few { result < 4 }
+    ensures back { specs.hop result step ≡ me }
+    ensures each_once { (rank : ℕ) → rank < 4 → specs.count rank (specs.held 2 me) ≡ 1 }
+{
+    if step == 0 { me ^ 1 } else { me ^ 2 }
+}
+
+/// The quarter that `me` sends in a step, when each rank gets its own quarter of a union:
+/// `hypercube_reducescatter_disjoint_bf16`. The first two go to `me ^ 1`. The third goes to `me ^ 2`, together with what
+/// `me ^ 1` sent for it in the second step.
+#[total]
+pub fn quarter_sent(me: u32, step: u32) -> u32
+    requires inside { (me < 4) × (step < 3) }
+    ensures { result ≡ specs.quarter_sent me step }
+    ensures few { result < 4 }
+    ensures fits { (sent : ℕ × ℕ) → specs.is_in sent (specs.scattered me) ≡ true → sent.1 ≡ me }
+    ensures each_once { (rank : ℕ) → rank < 4 → specs.count rank (specs.firsts (specs.scattered me)) ≡ 1 }
+{
+    if step == 0 {
+        me ^ 1
+    } else if step == 1 {
+        me ^ 3
+    } else {
+        me ^ 2
+    }
+}

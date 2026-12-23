@@ -1,0 +1,139 @@
+-- The ranks add up each number once, and all pieces fit.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Shares ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.rounds.crate.proofs.Ranks use four
+from Rattle.rounds.specs use Piece_fits, bytes_of, chunk, chunks, fine, first_of, is_sum, line, payload, quarter, second_of, share, shares, shares_in, waves_in
+from Rattle.rounds.types use Job, Work
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use ltb
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+line-on : (from some more : ℕ) → line from some ++ line (from + some) more ≡ line from (some + more)
+line-on from zero more = grind only
+line-on from (suc some) more =
+    let left : suc from + some ≡ from + suc some = omega only in
+    let longer : suc (some + more) ≡ suc some + more = omega only in
+    ap (λ rest. from ∷ rest) (sym (ap (λ a. line (suc from) some ++ line a more) left) ∙ line-on (suc from) some more)
+      ∙ ap (line from) longer
+
+-- Two lines of which the second starts where the first ends.
+joined : (from some next more all : ℕ) → next ≡ from + some → all ≡ some + more → line from some ++ line next more ≡ line from all
+joined from some next more all is whole =
+    ap (λ a. line from some ++ line a more) is ∙ line-on from some more ∙ sym (ap (line from) whole)
+
+four-lines : (a b c d l m n o all : ℕ) → b ≡ a + l → c ≡ b + m → d ≡ c + n → all ≡ l + m + n + o
+    → line a l ++ (line b m ++ (line c n ++ line d o)) ≡ line a all
+four-lines a b c d l m n o all second third fourth whole =
+    ap (λ rest. line a l ++ (line b m ++ rest)) (joined c n d o (n + o) fourth refl)
+      ∙ ap (λ rest. line a l ++ rest) (joined b m c (n + o) (m + (n + o)) third refl)
+      ∙ joined a l b (m + (n + o)) all second (omega only whole)
+
+from-none : (from count : ℕ) → from ≡ 0 → line from count ≡ line 0 count
+from-none _ count is = ap (λ from. line from count) is
+
+all-waves : (total len waves : ℕ) → shares (Work.Sums total len) waves ≡ line 0 (4 * waves * len)
+all-waves _ len zero =
+    let none : 0 ≡ 4 * 0 * len = omega only in
+    ap (line 0) none
+all-waves total len (suc wave) =
+    ap (λ before. before ++ shares_in (Work.Sums total len) wave) (all-waves total len wave)
+      ∙ ap (λ here. line 0 (4 * wave * len) ++ here)
+          (four-lines ((4 * wave + 0) * len) ((4 * wave + 1) * len) ((4 * wave + 2) * len) ((4 * wave + 3) * len) len len len len (4 * len)
+            grind grind grind grind)
+      ∙ joined 0 (4 * wave * len) ((4 * wave + 0) * len) (4 * len) (4 * suc wave * len) grind grind
+
+pub all-shares : (work : Work) → is_sum work ≡ true → shares work (waves_in work) ≡ line 0 (payload work)
+all-shares (Work.Whole _ _) never = absurd (grind only never)
+all-shares (Work.Partners _) never = absurd (grind only never)
+all-shares (Work.Ranks _) never = absurd (grind only never)
+all-shares (Work.Sum count) _ =
+    let one = quarter count in
+    let few : 4 * one ≤ count = omega only in
+    four-lines (4 * (0 * one)) (4 * (1 * one)) (4 * (2 * one)) (4 * (3 * one)) (4 * one) (4 * one) (4 * one) (4 * (count - 3 * one)) (4 * count)
+      (omega only) (omega only) (omega only) (omega only few)
+      ∙ from-none (4 * (0 * one)) (4 * count) (omega only)
+all-shares (Work.Sums waves len) _ = all-waves waves len waves
+
+within : (wave waves len most : ℕ) → wave < waves → waves * len ≤ most → wave * len + len ≤ most
+within wave waves len most before fits = grind
+
+pub first-fits : (work : Work) → fine work ≡ true → (wave to area : ℕ) → wave < waves_in work → to < 4 → area < 3
+    → Piece_fits 37748736 12582912 (first_of work wave to area)
+first-fits (Work.Whole waves len) good wave to area before few third =
+    let (some, most) : (0 < len) × (waves * len ≤ 12582912) = grind only good in
+    let fits = within wave waves len 12582912 before most in
+    record { some = some; read = omega only fits; written = fits; }
+first-fits (Work.Partners len) good wave to area before few third =
+    let (some, most) : (0 < len) × (len ≤ 12582912) = grind only good in
+    record { some = some; read = within area 3 len 37748736 third (omega only most); written = omega only most; }
+first-fits (Work.Ranks len) good wave to area before few third =
+    let (some, most) : (0 < len) × (4 * len ≤ 37748736) = grind only good in
+    record { some = some; read = within to 4 len 37748736 few most; written = omega only most; }
+first-fits (Work.Sum count) good wave to area before few third =
+    let (enough, most) : (16 ≤ count) × (4 * share count 3 ≤ 6291456) = grind only good in
+    let one = quarter count in
+    let some : 0 < one = omega only enough in
+    let room : 4 * one ≤ count = omega only in
+    four (λ to. Piece_fits 37748736 12582912 (first_of (Work.Sum count) wave to area))
+      (record { some = omega only some; read = omega only (room, most); written = omega only (room, most); })
+      (record { some = omega only some; read = omega only (room, most); written = omega only (room, most); })
+      (record { some = omega only some; read = omega only (room, most); written = omega only (room, most); })
+      (record { some = omega only (some, room); read = omega only (room, most); written = omega only most; })
+      to few
+first-fits (Work.Sums waves len) good wave to area before few third =
+    let (some, most) : (0 < len) × (waves * len ≤ 6291456) = grind only good in
+    let fits = within wave waves len 6291456 before most in
+    record {
+      some = some;
+      read = within (4 * wave + to) (4 * waves) len 37748736 (omega only (before, few)) (omega only most);
+      written = omega only fits;
+    }
+
+pub second-fits : (work : Work) → fine work ≡ true → is_sum work ≡ true → (wave me : ℕ) → wave < waves_in work → me < 4
+    → Piece_fits 3145728 6291456 (second_of work wave me)
+second-fits (Work.Whole _ _) _ never _ _ _ _ = absurd (grind only never)
+second-fits (Work.Partners _) _ never _ _ _ _ = absurd (grind only never)
+second-fits (Work.Ranks _) _ never _ _ _ _ = absurd (grind only never)
+second-fits (Work.Sum count) good _ wave me before few =
+    let (enough, most) : (16 ≤ count) × (4 * share count 3 ≤ 6291456) = grind only good in
+    let one = quarter count in
+    let some : 0 < one = omega only enough in
+    let room : 4 * one ≤ count = omega only in
+    four (λ me. Piece_fits 3145728 6291456 (second_of (Work.Sum count) wave me))
+      (record { some = omega only some; read = omega only (room, most); written = omega only (room, most); })
+      (record { some = omega only some; read = omega only (room, most); written = omega only (room, most); })
+      (record { some = omega only some; read = omega only (room, most); written = omega only (room, most); })
+      (record { some = omega only (some, room); read = omega only most; written = omega only most; })
+      me few
+second-fits (Work.Sums waves len) good _ wave me before few =
+    let (some, whole, most) : (0 < len) × (len % 4 ≡ 0) × (waves * len ≤ 6291456) = grind only good in
+    let half : 2 * (len / 2) ≡ len = omega only whole in
+    let fits = within wave waves (len / 2) 3145728 before (omega only (most, ap (λ l. waves * l) half)) in
+    record { some = omega only (some, whole); read = fits; written = omega only fits; }
+
+-- ## Chunks
+
+one-more : (all most nth : ℕ) (less : Bool) → ltb (nth * most) all ≡ less
+    → line 0 (min (nth * most) all) ++ bytes_of (cond less (Some (nth * most, min most (all - nth * most))) None) ≡ line 0 (min (suc nth * most) all)
+one-more all most nth true is =
+    let less : nth * most < all = grind only is in
+    joined 0 (min (nth * most) all) (nth * most) (min most (all - nth * most)) (min (suc nth * most) all) (omega only less) (grind only less)
+one-more all most nth false is =
+    let past : all ≤ nth * most = grind only is in
+    append-nil (line 0 (min (nth * most) all)) ∙ ap (line 0) (grind only past)
+
+chunks-are : (all most count : ℕ) → chunks all most count ≡ line 0 (min (count * most) all)
+chunks-are all most zero =
+    let none : 0 ≡ min (0 * most) all = omega only in
+    ap (line 0) none
+chunks-are all most (suc nth) =
+    ap (λ before. before ++ bytes_of (chunk all most nth)) (chunks-are all most nth) ∙ one-more all most nth (ltb (nth * most) all) refl
+
+pub all-chunks : (all most : ℕ) → 0 < most → chunks all most (all / most + 1) ≡ line 0 all
+all-chunks all most some =
+    let past : all ≤ (all / most + 1) * most = grind only some in
+    chunks-are all most (all / most + 1) ∙ ap (line 0) (omega only past)

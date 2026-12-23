@@ -1,0 +1,94 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.rounds.crate.needs {𝓁} as goal
+from Rattle.rounds.crate.proofs.Order use is-safe
+from Rattle.rounds.crate.proofs.Ranks use
+    alone, differ, each-once, held-once, hop-back, lands, partner-back, scattered-fits, scattered-once, source-there, turn-from-me
+from Rattle.rounds.crate.proofs.Shares use all-chunks, all-shares, first-fits, second-fits
+from Rattle.rounds.specs use Piece_fits, first, partner, hop, second, source, turn
+from std.Bool use false, true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub partner-returns-clause-back : goal.partner-returns-clause-back-goal
+partner-returns-clause-back it = partner-back it.args.me it.requires.inside.0 it.args.area it.requires.inside.1
+
+pub partner-returns-clause-each_once : goal.partner-returns-clause-each_once-goal
+partner-returns-clause-each_once it = each-once it.args.me it.requires.inside.0
+
+pub impl-Job-first-returns-clause-lands : goal.impl-Job-first-returns-clause-lands-goal
+impl-Job-first-returns-clause-lands it = lands (λ me to area. first it.args.self.now it.args.wave to area)
+
+pub impl-Job-second-returns-clause-lands : goal.impl-Job-second-returns-clause-lands-goal
+impl-Job-second-returns-clause-lands it = lands (λ me to area. second it.args.self.now it.args.wave me)
+
+pub check-returns-clause-shared : goal.check-returns-clause-shared-goal
+check-returns-clause-shared _ job _ sum = all-shares job.work sum
+
+pub turn-returns-then-in_phases-clause-alone : goal.turn-returns-then-in_phases-clause-alone-goal
+turn-returns-then-in_phases-clause-alone it other there same =
+    alone it.args.in_phases it.args.step it.requires.inside.1 it.args.me it.requires.inside.0 other there
+      (same ∙ it.partner.ensures.value ∙ ap (λ phases. (turn phases it.args.me it.args.step).0) (sym it.if-in_phases.is))
+
+pub turn-overflow_sub-result : goal.turn-overflow_sub-result-goal
+turn-overflow_sub-result it =
+    let (here, few) = it.requires.inside in
+    let is = it.to.is in
+    differ it.to.result (omega only is) it.args.me here (λ same. omega only (same, is, here, few))
+
+pub turn-returns-clause-from_me : goal.turn-returns-clause-from_me-goal
+turn-returns-clause-from_me it =
+    let (here, few) = it.requires.inside in
+    subst (λ to. partner to (bit_xor to it.args.me - 1) ≡ it.args.me) (sym it.to.is) (turn-from-me it.args.me here it.args.step few)
+
+pub source-overflow_sub-result : goal.source-overflow_sub-result-goal
+source-overflow_sub-result it = differ it.args.me it.requires.inside.0 it.args.rank it.requires.inside.1 it.if-me-rank.is
+
+answer : (it : goal.source-known-3) → source it.args.me it.args.rank ≡ it.if-me-rank.value
+answer it = grind_qf
+
+pub source-returns-clause-from : goal.source-returns-clause-from-goal
+source-returns-clause-from it area is =
+    source-there it.args.me it.requires.inside.0 it.args.rank it.requires.inside.1 area (answer it ∙ is)
+
+first-is : (it : goal.impl-Job-first-known-9) → first it.args.self.now it.args.wave it.args.to it.args.area ≡ it.match-work.value
+first-is it = grind_qf
+
+pub impl-Job-first-returns-clause-fits : goal.impl-Job-first-returns-clause-fits-goal
+impl-Job-first-returns-clause-fits it =
+    let (before, few, third) = it.requires.inside in
+    subst (Piece_fits 37748736 12582912) (first-is it)
+      (first-fits it.args.self.now.work it.ranges.self-invariant.fine it.args.wave it.args.to it.args.area before few third)
+
+second-is : (it : goal.impl-Job-second-known-4) → second it.args.self.now it.args.wave it.args.me ≡ it.match-work.value
+second-is it = grind_qf
+
+pub impl-Job-second-returns-clause-fits : goal.impl-Job-second-returns-clause-fits-goal
+impl-Job-second-returns-clause-fits it =
+    let (before, few) = it.requires.inside in
+    subst (Piece_fits 3145728 6291456) (second-is it)
+      (second-fits it.args.self.now.work it.ranges.self-invariant.fine it.requires.summed it.args.wave it.args.me before few)
+
+pub chunk-returns-then-nth-all-clause-all_of_it : goal.chunk-returns-then-nth-all-clause-all_of_it-goal
+chunk-returns-then-nth-all-clause-all_of_it it = all-chunks it.args.all it.args.most it.requires.some
+
+pub chunk-returns-clause-all_of_it : goal.chunk-returns-clause-all_of_it-goal
+chunk-returns-clause-all_of_it it = all-chunks it.args.all it.args.most it.requires.some
+
+pub may_overlap-returns-clause-safe : goal.may_overlap-returns-clause-safe-goal
+may_overlap-returns-clause-safe it = is-safe _
+
+pub hop-returns-clause-back : goal.hop-returns-clause-back-goal
+hop-returns-clause-back it =
+    let (here, few) = it.requires.inside in
+    let is : hop it.args.me it.args.step ≡ it.if-step-eq0.value = grind_qf in
+    subst (λ to. hop to it.args.step ≡ it.args.me) is (hop-back it.args.me here it.args.step few)
+
+pub hop-returns-clause-each_once : goal.hop-returns-clause-each_once-goal
+hop-returns-clause-each_once it = held-once it.args.me it.requires.inside.0
+
+pub quarter_sent-returns-clause-fits : goal.quarter_sent-returns-clause-fits-goal
+quarter_sent-returns-clause-fits it = scattered-fits it.args.me it.requires.inside.0
+
+pub quarter_sent-returns-clause-each_once : goal.quarter_sent-returns-clause-each_once-goal
+quarter_sent-returns-clause-each_once it = scattered-once it.args.me it.requires.inside.0

@@ -1,0 +1,20 @@
+-- Why no rank writes over what a GPU still reads.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Order ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.rounds.specs use Before_in, asked, asks, begins, begun, begun_first, ends, has_read, in_phases, in_turn, lands, sent, then, waited
+from std.Bool use Bool, false, true
+from std.Path use refl, subst, ◌≡◌
+
+pub is-safe : (overlap : Bool) (from to op : ℕ) → Before_in overlap (has_read to op) (lands from to (3 + op))
+is-safe true from to op =
+    let three : 1 + (2 + op) ≡ 3 + op = omega only in
+    subst (λ op'. Before_in true (has_read to op) (lands from to op')) three
+      (then (asked to op) (then (begun to (2 + op)) (then (in_phases refl to from (2 + op)) (then (in_turn from (2 + op)) (sent from to (1 + (2 + op)))))))
+is-safe false from to op =
+    let heard = then (asked to op) (then (begun to (1 + op)) (then (sent to from (1 + op)) (waited to from (1 + op)))) in
+    let done = then (asked from (1 + op)) (then (begun from (1 + (1 + op))) (begun_first from (1 + (1 + op)))) in
+    let three : 1 + (1 + (1 + op)) ≡ 3 + op = omega only in
+    subst (λ op'. Before_in false (has_read to op) (lands from to op')) three
+      (then heard (then done (then (in_turn from (1 + (1 + op))) (sent from to (1 + (1 + (1 + op)))))))
