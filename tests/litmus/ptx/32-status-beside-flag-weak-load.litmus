@@ -1,0 +1,8 @@
+PTX 32_status_beside_flag_weak_load
+"weakened: a relaxed load of the flag"
+{ s=0; e=0; P1:r0=0; P1:r1=0; }
+ P0@cta 9,gpu 9      | P1@cta 0,gpu 0       ;
+ st.relaxed.sys s, 1 | ld.relaxed.sys r0, e ;
+ st.release.sys e, 1 | ld.relaxed.sys r1, s ;
+exists
+(P1:r0 == 1 /\ P1:r1 == 0)
