@@ -199,7 +199,7 @@ mod _ (nodes : List Node) where
       ]
 
   -- Closing an object or a list.
-  closes-means : (stack : List Open) (may : Bool) (rest : List ℕ)
+  pub closes-means : (stack : List Open) (may : Bool) (rest : List ℕ)
       → Goes nodes (cond may (some (ended stack)) none) rest ↔ ((may ≡ true) × Held nodes (reverse stack) rest)
   closes-means stack true rest =
       let same = ended-means stack rest in (λ it. (refl, same.0 it), λ it. same.1 (it.1))
@@ -283,7 +283,7 @@ mod _ (nodes : List Node) where
         ]
       )
 
-  room-less : (n : ℕ) → 12 - suc n ≡ 11 - n
+  pub room-less : (n : ℕ) → 12 - suc n ≡ 11 - n
   room-less n = omega
 
   -- A value in a list.
