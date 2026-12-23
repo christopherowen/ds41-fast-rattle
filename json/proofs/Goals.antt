@@ -15,7 +15,7 @@ from Rattle.json.crate.proofs.Shorter use literal-said, many-on, member-shorter,
 from Rattle.json.specs use Means, document, ended, member, skip, starts, value
 from Rattle.json.types use Entries, Entry-list-view-back, Items, Json, Trailing
 from RattleGenerated.Prelude use Err, Ok, inl, inr
-from native.List use drop, drop-take, drop_of_length-le, length, length-drop, take
+from native.List use drop, drop-take, drop_of_length-le, length, length-append, length-drop, take
 from std.Bool use Bool, cond, false, true
 from native.Bool use ltb
 from Rattle.core.specs.Numbers.Decimal use digit, digits_within, of_natural

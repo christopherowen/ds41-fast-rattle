@@ -62,9 +62,14 @@ impl Answers {
     fn want_number(&mut self, wanted: usize, of: &dyn std::fmt::Debug) {
         let found = self.number();
         if found != wanted {
-            let more = String::from_utf8_lossy(&self.frame()).into_owned();
+            let more = String::from_utf8_lossy(&self.bytes[self.at..self.bytes.len().min(self.at + 100)]).into_owned();
             panic!("{found} and not {wanted} for {of:?}: {more}");
         }
+    }
+    fn want_long(&mut self, wanted: u64, of: &dyn std::fmt::Debug) {
+        let found = u64::from_le_bytes(self.bytes[self.at..self.at + 8].try_into().unwrap());
+        self.at += 8;
+        assert!(found == wanted, "{found:x} and not {wanted:x} for {of:?}");
     }
     fn want(&mut self, wanted: &[u8], of: &dyn std::fmt::Debug) {
         let found = self.frame();

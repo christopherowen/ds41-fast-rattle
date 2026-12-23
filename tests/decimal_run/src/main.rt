@@ -1,0 +1,46 @@
+//! Reads numbers, for a comparison with the original.
+//!
+//! Each frame of the input is a text. The answer is four times a 1 and a value in eight bytes, or a 0: the bits of the `f64` and
+//! of the `f32`, and the whole number as a `u64` and as an `i64`.
+
+#![targets("x86_64-linux")]
+
+use decimal::float::{double_of, single_of};
+use decimal::integer::{integer_in, natural_in};
+use frames::{put_number, write_output, Input};
+use std::vec::Vec;
+
+fn put(output: &mut Vec<u8>, value: Option<u64>) {
+    match value {
+        Some(value) => {
+            put_number(output, 1);
+            output.extend_from_copies(&value.to_le_bytes());
+        }
+        None => put_number(output, 0),
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(mut input) = Input::read() else {
+        return 1;
+    };
+    let mut output = Vec::new();
+    while !input.is_over() {
+        let text = input.frame();
+        put(&mut output, double_of(&text));
+        put(&mut output, match single_of(&text) {
+            Some(bits) => Some(bits as u64),
+            None => None,
+        });
+        put(&mut output, natural_in(&text, u64::MAX));
+        match integer_in(&text, i64::MIN, i64::MAX) {
+            Some(value) => {
+                put_number(&mut output, 1);
+                output.extend_from_copies(&value.to_le_bytes());
+            }
+            None => put_number(&mut output, 0),
+        }
+    }
+    write_output(&output)
+}

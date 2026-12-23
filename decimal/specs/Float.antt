@@ -1,0 +1,36 @@
+-- The float that a number's text means.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.decimal.specs.Nearest use IsNearest, infinity, units
+from Rattle.decimal.specs.Number use Parts, den, num
+from RattleGenerated.Prelude use None, Some
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- Without the zeros in front.
+abbrev pub significant : List ℕ → List ℕ
+significant [] = []
+significant (c ∷ rest) = cond (eqb c 48) (significant rest) (c ∷ rest)
+
+-- What a format has to be for the shortcuts with very large and very small numbers.
+abbrev pub IsUsual : (hidden low ones : ℕ) → Type 0
+IsUsual hidden low ones = (1 < hidden) × (hidden ≤ 2 ^ 62) × (0 < ones) × (ones ≤ 2047) × (infinity hidden low ones < 2 ^ 63)
+    × (units hidden low ones (infinity hidden low ones) ≤ 10 ^ 309 * 2 ^ low) × (2 * 2 ^ low ≤ 10 ^ 330)
+
+-- The bits without the sign are the nearest ones. There may be nothing only if there are more than 1100 digits.
+abbrev pub SizeOf : (hidden low ones : ℕ) → Parts → RattleGenerated.Prelude.Option ℕ → Type 0
+SizeOf hidden low ones n (Some size) = IsNearest hidden low ones (num n) (den n) size
+SizeOf _ _ _ n None = 1100 < length (significant n.digits)
+
+-- `sign` is the bit of the sign. A text that isn't a number has no float.
+abbrev pub FloatOf : (hidden low ones sign : ℕ) (text : List ℕ) → Option Parts → RattleGenerated.Prelude.Option ℕ → Type 0
+FloatOf _ _ _ _ _ none None = Unit {0}
+FloatOf _ _ _ _ _ none (Some _) = ⊥
+FloatOf hidden low ones sign _ (some n) (Some bits) =
+    (size : ℕ) × (bits ≡ cond n.negative sign 0 + size) × IsNearest hidden low ones (num n) (den n) size
+FloatOf _ _ _ _ text (some n) None = (4294967296 < length text) ⊎ (1100 < length (significant n.digits))

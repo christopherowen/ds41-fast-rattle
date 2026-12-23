@@ -1,0 +1,111 @@
+//! The bits of the float that a number's text means.
+
+ghost { from Rattle.core.specs.Numbers.Decimal use value_after };
+ghost { from Rattle.core.specs.Numbers.Decimal use AreDigits };
+ghost { from Rattle.decimal.specs use FloatOf, IsUsual, Parts, Sees, SizeOf, big, number };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from std.Option use some };
+
+use crate::big::times;
+use crate::nearest::{nearest, Format, DOUBLE, SINGLE};
+use crate::number::{read, Number};
+use std::vec::Vec;
+
+/// So many digits are read, without the zeros in front.
+pub const MOST_DIGITS: usize = 1100;
+/// Texts of this many bytes are read.
+pub const MOST_BYTES: usize = 4_294_967_296;
+
+/// `number * 10 ^ by`
+#[total]
+fn tens(number: Vec<u32>, by: u64) -> Vec<u32>
+    ensures { big result ≡ big number * 10 ^ by }
+{
+    let mut out = number;
+    let mut left = by;
+    while left > 0 {
+        out = times(&out, 10, 0);
+        left -= 1;
+    }
+    out
+}
+
+/// The value of the digits from a place on.
+#[total]
+fn digits_value(digits: &[u8], from: usize) -> Vec<u32>
+    requires { from ≤ length digits.now }
+    ensures { big result ≡ value_after 0 (drop from digits.now) }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut at = from;
+    while at < digits.len() {
+        out = times(&out, 10, digits[at].saturating_sub(48) as u32);
+        at += 1;
+    }
+    out
+}
+
+/// The bits without the sign, or nothing if there are too many digits.
+#[total]
+fn size_bits(format: Format, number: &Number) -> Option<u64>
+    requires { IsUsual format.hidden format.low format.ones }
+    requires { AreDigits number.now.digits × number.now.places ≤ 2 ^ 32 × number.now.exponent ≤ 1000000000000000 }
+    ensures { (n : Parts) → Sees (some n) (Some number.now) → SizeOf format.hidden format.low format.ones n result }
+{
+    let digits = &number.digits;
+    let mut from = 0;
+    while from < digits.len() && digits[from] == b'0' {
+        from += 1;
+    }
+    let count = digits.len() - from;
+    if count == 0 {
+        return Some(0);
+    }
+    if count > MOST_DIGITS {
+        return None;
+    }
+    let (up, down) = if number.falls {
+        (0, number.places as u64 + number.exponent)
+    } else {
+        (number.exponent, number.places as u64)
+    };
+    let rise = up.saturating_sub(down);
+    let fall = down.saturating_sub(up);
+    if rise >= 310 {
+        return Some(format.ones * format.hidden);
+    }
+    if fall >= count as u64 + 330 {
+        return Some(0);
+    }
+    let mut one: Vec<u32> = Vec::new();
+    one.push(1);
+    Some(nearest(format, &tens(digits_value(digits, from), rise), &tens(one, fall)))
+}
+
+/// The bits of the `f64` that is nearest to a number's text, and of the even one in the middle of two. What is too large is infinity.
+///
+/// `str::parse` gives the same. This refuses a number with more than `MOST_DIGITS` digits, which that reads.
+#[total]
+pub fn double_of(text: &[u8]) -> Option<u64>
+    ensures { FloatOf 4503599627370496 1074 2047 (2 ^ 63) text.now (number text.now) result }
+{
+    let number = read(text)?;
+    if text.len() > MOST_BYTES {
+        return None;
+    }
+    let size = size_bits(DOUBLE, &number)?;
+    Some(if number.negative { 9_223_372_036_854_775_808 + size } else { size })
+}
+
+/// The bits of the `f32` that is nearest to a number's text, in the same way.
+#[total]
+pub fn single_of(text: &[u8]) -> Option<u32>
+    ensures { FloatOf 8388608 149 255 (2 ^ 31) text.now (number text.now) result }
+{
+    let number = read(text)?;
+    if text.len() > MOST_BYTES {
+        return None;
+    }
+    let size = size_bits(SINGLE, &number)? as u32;
+    Some(if number.negative { 2_147_483_648 + size } else { size })
+}

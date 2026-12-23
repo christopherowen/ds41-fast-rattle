@@ -1,0 +1,104 @@
+-- What a number in decimal is: `-12.5e-3`.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.decimal.types use number-Number
+from RattleGenerated.Prelude use None, Some, leb
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub is_digit : ℕ → Bool
+is_digit c = leb 48 c && leb c 57
+
+-- The digits in front, and what is behind them.
+abbrev pub front : List ℕ → List ℕ
+front [] = []
+front (c ∷ rest) = cond (is_digit c) (c ∷ front rest) []
+
+abbrev pub behind : List ℕ → List ℕ
+behind [] = []
+behind (c ∷ rest) = cond (is_digit c) (behind rest) (c ∷ rest)
+
+abbrev pub drop_one : (is : ℕ → Bool) → List ℕ → List ℕ
+drop_one _ [] = []
+drop_one is (c ∷ rest) = cond (is c) rest (c ∷ rest)
+
+abbrev pub begins : (is : ℕ → Bool) → List ℕ → Bool
+begins _ [] = false
+begins is (c ∷ _) = is c
+
+abbrev pub is_minus : ℕ → Bool
+is_minus c = eqb c 45
+
+abbrev pub is_sign : ℕ → Bool
+is_sign c = eqb c 43 || eqb c 45
+
+abbrev pub is_point : ℕ → Bool
+is_point c = eqb c 46
+
+abbrev pub is_e : ℕ → Bool
+is_e c = eqb c 101 || eqb c 69
+
+pub record Parts : Type 0 where
+  pub negative : Bool
+  -- All digits before the exponent.
+  pub digits : List ℕ
+  -- How many of them are behind the point.
+  pub places : ℕ
+  pub falls : Bool
+  pub exponent : ℕ
+
+-- Digits that have to be there.
+abbrev pub if_some : {A : Type 0} → List ℕ → Option A → Option A
+if_some [] _ = none
+if_some (_ ∷ _) then = then
+
+abbrev pub if_over : {A : Type 0} → List ℕ → Option A → Option A
+if_over [] then = then
+if_over (_ ∷ _) _ = none
+
+abbrev pub with_exponent : (negative : Bool) (digits : List ℕ) (places : ℕ) → List ℕ → Option Parts
+with_exponent negative digits places [] = some (record { negative = negative; digits = digits; places = places; falls = false; exponent = 0; })
+with_exponent negative digits places (c ∷ rest) =
+    cond (is_e c)
+      (if_some (front (drop_one is_sign rest)) (if_over (behind (drop_one is_sign rest)) (some (record {
+        negative = negative; digits = digits; places = places; falls = begins is_minus rest;
+        exponent = value_after 0 (front (drop_one is_sign rest)); }))))
+      none
+
+abbrev pub with_fraction : (negative : Bool) (whole : List ℕ) → List ℕ → Option Parts
+with_fraction negative whole [] = with_exponent negative whole 0 []
+with_fraction negative whole (c ∷ rest) =
+    cond (is_point c) (if_some (front rest) (with_exponent negative (whole ++ front rest) (length (front rest)) (behind rest)))
+      (with_exponent negative whole 0 (c ∷ rest))
+
+abbrev pub number : List ℕ → Option Parts
+number text =
+    if_some (front (drop_one is_minus text))
+      (with_fraction (begins is_minus text) (front (drop_one is_minus text)) (behind (drop_one is_minus text)))
+
+-- The number is `num / den`, or that much below 0.
+abbrev pub ups : Parts → ℕ
+ups n = cond n.falls 0 n.exponent
+
+abbrev pub downs : Parts → ℕ
+downs n = n.places + cond n.falls n.exponent 0
+
+abbrev pub num : Parts → ℕ
+num n = value_after 0 n.digits * 10 ^ (ups n - downs n)
+
+abbrev pub den : Parts → ℕ
+den n = 10 ^ (downs n - ups n)
+
+-- What the reader gives for them. An exponent may be cut down to one that is large enough.
+abbrev pub Sees : Option Parts → RattleGenerated.Prelude.Option number-Number → Type 0
+Sees none None = Unit {0}
+Sees none (Some _) = ⊥
+Sees (some _) None = ⊥
+Sees (some n) (Some found) =
+    (found.negative ≡ n.negative) × (found.digits ≡ n.digits) × (found.places ≡ n.places) × (found.falls ≡ n.falls)
+      × (found.exponent ≡ min n.exponent 1000000000000000)

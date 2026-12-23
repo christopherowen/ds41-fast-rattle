@@ -5,7 +5,7 @@ use Rattle.json.specs as specs
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.json.types use Entries, Entry, Entry-list-back, Items, Json, Json-list-back
 from RattleGenerated.Prelude use Ok
-from native.List use drop, length
+from native.List use drop, length, take
 from Rattle.core.specs.Traits.Cmp use text_cmp
 from Rattle.std.specs.Collections.BTree use entries, lookup
 from RattleOwnership.References use MutValue, RefValue
