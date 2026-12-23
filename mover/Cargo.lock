@@ -356,6 +356,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ds41-prefill"
+version = "0.1.0"
+dependencies = [
+ "cuda-core",
+ "cuda-device",
+ "cuda-host",
+ "ds41-common",
+]
+
+[[package]]
 name = "ds41-ring"
 version = "0.1.0"
 dependencies = [

@@ -1,7 +1,7 @@
 # `mover/src/long.rs`, `mover/src/long/` and `mover/src/tiles.rs`.
 import re
 
-LONG = 'prefill_(9000|13001|16384|40000)'
+LONG = 'prefill_(9000|13001|16384|40000|sliced)'
 no = same.nothing
 NEVER = -1
 
@@ -17,7 +17,8 @@ same.name('d_flash_split_o', 'd_q_local', 16388 * 40448)
 same.name('d_iq_packed', 'd_q_local', 16388 * 48640)
 same.name('d_iw', 'd_q_local', 16388 * 50816)
 same.name('d_moe_pair_out', 'd_q_local')
-# `hooks.hpp` makes it before any phase, and it has no name but this one then.
+# `hooks.hpp` makes both before any phase, and they have no names but these then.
+same.name('ring_control1053', 'ring_control')
 same.name('ring_state1054', 'ring_state')
 # Each layer has both lists of these in one buffer, of 384 tiles in 128 bytes.
 for layer in range(48):
@@ -81,9 +82,9 @@ def mixes(l):
 @same.launch('rt_mhc_post_update_skip_h4b_kernel')
 def update_twice(l):
     # The last one is for an output of the experts in bands, and here they have been put together.
-    streams, sub, after, matrix, second, second_after, second_matrix, rows, width, bands, _ = l.arguments
+    streams, sub, after, matrix, second, second_after, second_matrix, rows, width, bands, stride = l.arguments
     m = int(rows)
-    assert (width, bands) == ('5120', '0')
+    assert (width, bands) == ('5120', '0') and stride in ('0', rows)
     return 'update_twice', [streams, 2560 * m, sub, 640 * m, after, 4 * m, matrix, 16 * m, second, 640 * m,
                             second_after, 4 * m, second_matrix, 16 * m, 640, m]
 
@@ -218,8 +219,8 @@ def project_scores_of_norm(l):
     m = int(rows)
     assert (l.template[:2], experts, width, one) == (['false', '2'], '384', '5120', '0x3f800000')
     if l.template[2] == 'false':
-        return 'project_scores', [x, 640 * m, gate, 640 * 384, scores, 384 * m, m, 384, 80]
-    norm, inverses, codes, codes_scales, _, _, packed, stride, _ = more.strip('{}').split()
+        return 'project_scores', [x, 640 * m, gate, 640 * 384, scores, 192 * m, m, 384, 80]
+    norm, inverses, codes, codes_scales, *_, packed, stride, _ = more.strip('{}').split()
     coded = [*no, *no] if codes == '0' else [codes, 640 * m, codes_scales, 160 * m]
     return 'project_scores_of_norm', [x, 640 * m, gate, 640 * 384, scores, 192 * m, norm, 640, inverses, m, *coded,
                                       packed, int(stride) // 8 * m, stride]
@@ -238,8 +239,8 @@ def project_shared(l):
     m = int(rows)
     assert (columns, width) == ('576', '5120')
     if (stride, scales_stride) == ('0', '0'):
-        return 'project_shared', [x, 320 * m, x_scales, 10 * m, w1, 184320, s1, 180, w3, 184320, s3, 180, codes,
-                                  144 * m, scales, 18 * m, m, 576, 80, 80, 80]
+        return 'project_shared', [x, 320 * m, x_scales, 80 * m, w1, 184320, s1, 1440, w3, 184320, s3, 1440, codes,
+                                  36 * m, scales, 18 * m, m, 576, 80, 80, 80]
     assert (stride, scales_stride) == ('5376', '5376')
     return 'project_shared', [x, 336 * m, x_scales, (5376 * m - 5120) // 2, w1, 184320, s1, 1440, w3, 184320, s3, 1440,
                               codes, 36 * m, scales, 18 * m, m, 576, 80, 84, 2688]
@@ -356,7 +357,7 @@ def down_32_by_64(l):
     return 'down_32_by_64', [
         x, 36 * pairs, x_scales, 9 * pairs, rows, pairs, slots, pairs, starts, 385, active, 384, experts, 4096, firsts,
         4096, tiles, 1, *of(w, s, r), *no, 1, band, m * stride // 4, turns, m * stride // 64, own, q * stride // 4,
-        next, 1, width, band_from, stride, u32s(q, 0, 0, 0, first), at(state, RESERVED), 48, which, 'ring_control',
+        next, 1, width, band_from, stride, u32s(q, 0, 0, 0, first), at(state, RESERVED), 3, which, 'ring_control',
         '~', 64, 1, shared_x, 36 * m, shared_xs, 9 * m, shared_w, 184320, shared_ws, 1440]
 
 # ---------------------------------------------------------------- bands.rs
@@ -367,7 +368,8 @@ def down(l):
     ends, first_row, m, turn, _, shared_x, shared_xs, shared_w, shared_ws, shared_rows, *rest = l[30:]
     m, q, one_fence = int(m), int(own_rows), l.template[6]
     assert l.template[:6] == ['true', 'true', 'false', 'false', 'ds41::runtime::P24aRawTx', 'false']
-    assert (outside, turn, int(shared_rows), rest) == ('0', '-1', m, ['0', '1', '0'])
+    (far, keep, sender) = rest
+    assert (outside, turn, int(shared_rows), far, sender) == ('0', '-1', m, '0', '0')
     of = lambda *tables: [each for table in tables for each in (table, 384)]
     ends = [*no] if ends == '0' else [ends, 384]
     pairs = pairs_of['pass']
@@ -375,7 +377,7 @@ def down(l):
         x, 36 * pairs, x_scales, 9 * pairs, rows, pairs, slots, pairs, starts, 384, *ends, active, 384,
         experts, 4096, firsts, 4096, tiles, 1, *of(w, s, r), *no, 0, 0, band, m * int(group) * 64, turns, m * int(group),
         own, q * int(stride) // 4, 0, next, 1, first_tile, count, group, width, stride, band_from, first_row,
-        u32s(q, split, a, b, NEVER), at(state, RESERVED), 48, which, 'ring_control', 16384, 0, 0, 0, 0, 0, 0,
+        u32s(q, split, a, b, NEVER), at(state, RESERVED), 3, which, 'ring_control', 4096, 0, 0, 0, 0, keep, 0,
         int(one_fence == 'true'), 0, 0, 1, shared_x, 36 * m, shared_xs, 9 * m, shared_w, 184320, shared_ws, 1440,
         0, *no, *no]
 RESERVED = 256
