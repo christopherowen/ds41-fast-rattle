@@ -1,0 +1,475 @@
+-- What holds when a request has its slot.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Begin ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs use parked_at
+from Rattle.admit.specs.Memory use Evicted, Granted, Reaches, Usable, is_parked, start_at, tokens_in, users, without
+from Rattle.admit.types use
+    memory-Admitted as Admitted, memory-Memory as Memory, memory-Start as Start, parked-Parked as Parked
+from Rattle.begin.crate.proofs.Inside use some-parked
+from Rattle.begin.crate.proofs.Lists use both, conj, long-set, not-none, same-long, same-some, set-beside,
+    set-here, which
+from Rattle.begin.crate.proofs.Orders use after-both, at-other, at-same, obeys-both
+from Rattle.begin.crate.proofs.Slots use No_more, Same_world, fits-kept, still
+from Rattle.begin.crate.proofs.Sweep use
+    after-forget, check-beyond, check-goes, check-stays, no-number, obeys-sweep, one-swept, some-number,
+    without as less
+from Rattle.begin.specs use
+    At_checkpoint, Begins, Begins_well, Continues, Fits, Fits_slot, Lends, Numbered, Of_slot, Placed, Sound,
+    Waits_well, all_starts,
+    begun, cold_past, first_orders, forget, goes_on_from, has_job, hold_for, is_kept, is_slot, is_used,
+    left_over, lender,
+    new_slot, nobody, past_at, start_of, stays, way_at
+from Rattle.begin.specs.Mover use Check, Obeys, Place, World, admitted, after, at, check_of, restored, told_of
+from Rattle.begin.types use Begun, Past, Pasts, Way
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.resume.specs use Knows, Reuses
+from Rattle.resume.specs.Checkpoint use Goes, last_start
+from Rattle.resume.types use Engine as Rules, Piece
+from Rattle.orders.types use Order
+from Rattle.serve.specs use
+    Stays_or_goes, Submitted, held_by, is_sensible, job_of, sensible, shares, starts_same, text_of
+from Rattle.serve.types use Engine, Job
+from Rattle.turn.types use Hold
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, set, take
+from native.Nat use div-mul-le_self
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## `serve` takes each choice
+
+pub all-sensible : (texts : List (List ℕ)) (text : List ℕ) (ways : List Way)
+    → ((at : ℕ) (way : Way) → get_elem? ways at ≡ Some way → is_sensible texts text (start_of way) ≡ true)
+    → sensible texts text (all_starts ways) ≡ all_starts ways
+all-sensible _ _ [] _ = refl
+all-sensible texts text (way ∷ rest) are =
+    ap (λ test. cond test (start_of way ∷ sensible texts text (all_starts rest))
+        (sensible texts text (all_starts rest)))
+        (are 0 way refl)
+      ∙ ap (start_of way ∷◌) (all-sensible texts text rest (λ at one found. are (suc at) one found))
+
+abbrev pub start_for : Option Way → Start
+start_for None = Start.Cold
+start_for (Some way) = start_of way
+
+pub start-is : (ways : List Way) (at : ℕ) → start_at (all_starts ways) at ≡ start_for (way_at ways at)
+start-is [] zero = refl
+start-is [] (suc _) = refl
+start-is (_ ∷ _) zero = refl
+start-is (_ ∷ rest) (suc at) = start-is rest at
+
+lends-sensible : {pasts : Pasts} {engine : Engine} {texts : List (List ℕ)} {text : List ℕ} {salt : ℕ} {limits : List ℕ}
+    {slot tokens : ℕ} → length texts ≡ engine.memory.count → get_or texts slot [] ≡ text_of slot engine
+    → Lends pasts engine text salt limits slot tokens → shares texts text slot tokens ≡ true
+lends-sensible {engine} {texts} {text} {slot} {tokens} long same lends =
+    conj (grind only lends.fewer)
+      (conj {a = ltb slot (length texts)} (grind only (lends.inside, long))
+        (ap (λ those. starts_same tokens those text) same ∙ lends.same))
+
+pub sound-sensible : {pasts : Pasts} {engine : Engine} {texts : List (List ℕ)} {prompt : ℕ} {text : List ℕ} {salt : ℕ}
+    {limits : List ℕ} (way : Way) → length texts ≡ engine.memory.count
+    → ((slot : ℕ) → get_or texts slot [] ≡ text_of slot engine)
+    → Sound pasts engine prompt text salt limits way → is_sensible texts text (start_of way) ≡ true
+sound-sensible (Way.Wait _ _ _) _ _ _ = refl
+sound-sensible {pasts} {engine} {texts} {text} {salt} {limits} (Way.Replay slot _ _ _) long same sound =
+    lends-sensible {pasts = pasts} {engine = engine} {salt = salt} {limits = limits} long (same slot) sound.0
+sound-sensible {pasts} {engine} {texts} {text} {salt} {limits} (Way.Share slot _ _ _) long same sound =
+    lends-sensible {pasts = pasts} {engine = engine} {salt = salt} {limits = limits} long (same slot) sound.0
+sound-sensible {pasts} {engine} {texts} {text} {salt} {limits} (Way.Adopt slot _ _ _) long same sound =
+    lends-sensible {pasts = pasts} {engine = engine} {salt = salt} {limits = limits} long (same slot) sound.0
+
+-- ## The slots that had to go
+
+still-parked : (gone slot : ℕ) (all : List Parked) → slot ≢ gone → is_parked slot all ≡ true
+    → is_parked slot (without gone all) ≡ true
+still-parked _ _ [] _ never = absurd (cc only never)
+still-parked gone slot (first ∷ rest) differs is =
+    on (eqb first.slot gone) (eqb first.slot slot) refl refl is (still-parked gone slot rest differs)
+  where
+    on : (goes here : Bool) → eqb first.slot gone ≡ goes → eqb first.slot slot ≡ here
+        → cond here true (is_parked slot rest) ≡ true
+        → (is_parked slot rest ≡ true → is_parked slot (without gone rest) ≡ true)
+        → is_parked slot (cond goes (without gone rest) (first ∷ without gone rest)) ≡ true
+    on true true one other _ _ = absurd (grind only (one, other, differs))
+    on true false _ _ is more = more is
+    on false true _ other _ _ = ap (λ test. cond test true (is_parked slot (without gone rest))) other
+    on false false _ other is more = ap (λ test. cond test true (is_parked slot (without gone rest))) other ∙ more is
+
+-- A slot has what it had, or nothing.
+abbrev Had : (slot : ℕ) (before after : Memory) → Type 0
+Had slot before after =
+    ((tokens_in slot after.slots.entries ≡ tokens_in slot before.slots.entries)
+      × (is_parked slot before.parked ≡ true → is_parked slot after.parked ≡ true))
+    ⊎ (tokens_in slot after.slots.entries ≡ 0)
+
+pub had : {choices : List Start} {end : ℕ} {before : Memory} {choice : ℕ} {gone : List ℕ} {last : Memory} (slot : ℕ)
+    → Reaches choices end before choice gone last → Had slot before last
+had slot Reaches.begins = inl (refl, λ is. is)
+had slot (Reaches.gives_up so_far _) = had slot so_far
+had slot (Reaches.evicts {at = at} {now = now} {next = next} so_far _ _ _ out) =
+    elim (same_or_not slot (parked_at now.parked at).slot) [
+      | inl same ↦ inr (ap (λ it. tokens_in it next.slots.entries) same ∙ out.empty.1 3 omega)
+      | inr differs ↦
+          let entries = out.others.1 (4 * slot + 3) (omega only differs) in
+          elim (had slot so_far) [
+            | inl (tokens, parked) ↦ inl (entries ∙ tokens, λ is.
+                ap (is_parked slot) out.goes
+                  ∙ still-parked (parked_at now.parked at).slot slot now.parked differs (parked is))
+            | inr none ↦ inr (entries ∙ none)
+          ]
+    ]
+
+no-users : {slot : ℕ} {memory : Memory} → users slot memory.parked memory.active ≡ 0
+    → is_parked slot memory.parked ≡ true
+    → ⊥
+no-users {slot} {memory} none is = omega only (some-parked slot memory.parked is, none)
+
+-- ## The slot that a request begins from
+
+is-job : (job : Option Job) → has_job job ≡ true → job ≡ None → ⊥
+is-job None never _ = cc only never
+is-job (Some _) _ never = not-none never
+
+or-kept : (job : Option Job) (kept : Bool) → has_job job || kept ≡ true → (has_job job ≡ true) ⊎ (kept ≡ true)
+or-kept None _ is = inr is
+or-kept (Some _) _ _ = inl refl
+
+-- It keeps its pages, and it isn't the new one's.
+pub record Lent (donor slot : ℕ) (before engine : Engine) : Type 0 where
+  pub apart : donor ≢ slot
+  pub used : is_used donor engine ≡ true
+
+pub lent : {choices : List Start} {prompt : List ℕ} {got : Admitted} {job : Job} {before engine : Engine}
+    {donor tokens : ℕ} {renews : Bool} (sub : Submitted job prompt choices got before engine)
+    → start_at (sensible before.texts prompt choices) got.choice ≡ Start.Child donor tokens renews
+    → is_used donor before ≡ true → Lent donor got.slot before engine
+lent {got} {job} {before} {engine} {donor} {tokens} {renews} sub is used =
+    record { apart = apart; used = still_used }
+  where
+    usable : Usable (Start.Child donor tokens renews) job.end sub.last
+    usable = subst (λ start. Usable start job.end sub.last) is sub.usable
+
+    granted : Granted (Start.Child donor tokens renews) job.end got.slot got.copies sub.last engine.memory
+    granted = subst (λ start. Granted start job.end got.slot got.copies sub.last engine.memory) is sub.granted
+
+    some : 0 < tokens_in donor sub.last.slots.entries
+    some = omega only (usable.1, usable.3)
+
+    apart : donor ≢ got.slot
+    apart same = elim (or-kept (job_of donor before) (is_kept donor before) used) [
+      | inl runs ↦ is-job (job_of donor before) runs (ap (λ it. job_of it before) same ∙ sub.was_free)
+      | inr kept ↦ elim (had donor sub.reaches) [
+          | inl (_, parked) ↦ no-users {slot = got.slot} {memory = sub.last} granted.gets.0.1
+              (ap (λ it. is_parked it sub.last.parked) (sym same)
+                  ∙ parked (both {a = is_parked donor before.memory.parked} kept).0)
+          | inr none ↦ omega only (none, some)
+        ]
+    ]
+
+    has : held_by donor engine ≡ tokens_in donor sub.last.slots.entries
+    has = granted.others.1 (4 * donor + 3) (omega only apart)
+
+    still_used : is_used donor engine ≡ true
+    still_used = elim (sub.elsewhere donor apart).leaves [
+      | inl (held, parked) ↦
+          ap (λ job. has_job job || is_kept donor engine) (sub.elsewhere donor apart).job
+            ∙ ap (λ test. has_job (job_of donor before) || (test && ltb 0 (held_by donor engine))) parked
+            ∙ ap (λ n. has_job (job_of donor before) || (is_parked donor before.memory.parked && ltb 0 n)) held
+            ∙ used
+      | inr (_, _, none) ↦ absurd (omega only (has, none, some))
+    ]
+
+-- ## What the others have
+
+-- Another slot has no more than before.
+pub beside-no-more : {rules : Rules} {slot : ℕ} {past : Past} {before after : Engine} {world : World}
+    → Fits_slot rules slot past before world → Stays_or_goes slot before after → No_more slot before after
+beside-no-more {rules} {slot} {past} {before} {after} fits stays =
+    elim stays.leaves [
+      | inl (held, parked) ↦ record {
+          used = λ is.
+            sym (ap (λ job. has_job job || is_kept slot after) stays.job
+                ∙ ap (λ test. has_job (job_of slot before) || (test && ltb 0 (held_by slot after))) parked
+                ∙ ap (λ n. has_job (job_of slot before) || (is_parked slot before.memory.parked && ltb 0 n)) held)
+              ∙ is;
+          text = λ _. stays.text; held = λ _. held; job = λ job is. sym stays.job ∙ is;
+        }
+      | inr (was, isnt, none) ↦ record {
+          used = λ is. ap (λ test. test || is_kept slot before) (runs isnt is);
+          text = λ _. stays.text;
+          held = λ is. elim (which (ltb 0 (held_by slot before))) [
+            | inl some ↦ absurd (is-job (job_of slot before) (runs isnt is) (fits.ended (conj was some)))
+            | inr nothing ↦ omega only (none, is_none nothing)
+          ];
+          job = λ job is. sym stays.job ∙ is;
+        }
+    ]
+  where
+    is_none : ltb 0 (held_by slot before) ≡ false → held_by slot before ≡ 0
+    is_none nothing = grind only nothing
+
+    -- If it isn't parked any more, only its request can use it.
+    runs : is_parked slot after.memory.parked ≡ false → is_used slot after ≡ true → has_job (job_of slot before) ≡ true
+    runs isnt is = elim (or-kept (job_of slot after) (is_kept slot after) is) [
+      | inl job ↦ ap has_job (sym stays.job) ∙ job
+      | inr kept ↦ absurd (cc only ((both {a = is_parked slot after.memory.parked} kept).0, isnt))
+    ]
+
+pub admitted-other : {slot salt other : ℕ} (start : Start) (world : World) → other ≢ slot
+    → Same_world other world (admitted start slot salt world)
+admitted-other {slot} {salt} {other} Start.Cold world differs = record {
+  checks = refl; places = refl;
+  salts = at-other slot other salt world.salts differs; runs = at-other slot other [] world.runs differs;
+}
+admitted-other {slot} {salt} {other} (Start.Child donor _ _) world differs = record {
+  checks = refl; places = refl;
+  salts = at-other slot other salt world.salts differs; runs =
+      at-other slot other (world.runs donor) world.runs differs;
+}
+admitted-other {slot} {salt} {other} (Start.Adopt _ _) world differs =
+    record { checks = refl; places = refl; salts = at-other slot other salt world.salts differs; runs = refl }
+
+pub admitted-opens : {slot salt : ℕ} (start : Start) (world : World)
+    → (admitted start slot salt world).opens ≡ world.opens
+admitted-opens Start.Cold _ = refl
+admitted-opens (Start.Child _ _ _) _ = refl
+admitted-opens (Start.Adopt _ _) _ = refl
+
+pub admitted-checks : {slot salt : ℕ} (start : Start) (world : World)
+    → (admitted start slot salt world).checks ≡ world.checks
+admitted-checks Start.Cold _ = refl
+admitted-checks (Start.Child _ _ _) _ = refl
+admitted-checks (Start.Adopt _ _) _ = refl
+
+pub admitted-salt : {slot salt : ℕ} (start : Start) (world : World) → (admitted start slot salt world).salts slot ≡ salt
+admitted-salt {slot} {salt} Start.Cold world = at-same slot salt world.salts
+admitted-salt {slot} {salt} (Start.Child _ _ _) world = at-same slot salt world.salts
+admitted-salt {slot} {salt} (Start.Adopt _ _) world = at-same slot salt world.salts
+
+-- The first orders are for the new slot only.
+pub record Only_here (slot : ℕ) (world world' : World) : Type 0 where
+  pub same : (other : ℕ) → other ≢ slot → Same_world other world world'
+  pub opens : (other : ℕ) → other ≢ slot → world'.opens other ≡ world.opens other
+
+reset : (slot : ℕ) (world : World) → Only_here slot world (after [ Order.Reset [ slot ] ] world)
+reset slot world = record {
+  same = λ other differs. record {
+    checks = refl; salts = refl; runs = refl; places = at-other slot other (Place.Has []) world.places differs;
+  };
+  opens = λ other differs. at-other slot other false world.opens differs;
+}
+
+mod _ (slot tokens donor : ℕ) (world : World) where
+  abbrev both_done : World
+  both_done = after [ Order.Reset [ slot ], Order.Restore slot tokens donor ] world
+
+  so_far : Only_here slot world both_done
+  so_far = record {
+    same = λ other differs. record {
+      checks = refl; salts = refl; runs = refl;
+      places =
+        at-other slot other (restored (world.checks donor) ((at slot (Place.Has []) world.places) slot))
+            (at slot (Place.Has []) world.places) differs
+          ∙ at-other slot other (Place.Has []) world.places differs;
+    };
+    opens = λ other differs. at-other slot other false world.opens differs;
+  }
+
+  shared-here : (short : Bool) → Only_here slot world (after (cond short [] [ Order.Keep slot tokens slot ]) both_done)
+  shared-here true = so_far
+  shared-here false = record {
+    same = λ other differs.
+      let same = so_far.same other differs in
+      record {
+        checks = at-other slot other (check_of (both_done.places slot) (both_done.salts slot)) both_done.checks differs;
+        salts = refl; runs = refl; places = same.places;
+      };
+    opens = so_far.opens;
+  }
+
+pub first-here : {slot prompt : ℕ} {text : List ℕ} (way : Option Way) (world : World)
+    → Only_here slot world (after (first_orders way slot prompt text) world)
+first-here {slot} None world = reset slot world
+first-here {slot} (Some (Way.Wait _ _ _)) world = reset slot world
+first-here {slot} {text} (Some (Way.Replay _ from_ kept _)) world = record {
+  same = λ other differs. record {
+    checks = refl; salts = refl; runs = refl;
+    places =
+      let emptied = at slot (Place.Has []) world.places in
+      let again = at slot (Place.Again from_ kept []) emptied in
+      at-other slot other (told_of (again slot) (take 3 (drop (from_ - 3) text))) again differs
+        ∙ at-other slot other (Place.Again from_ kept []) emptied differs
+        ∙ at-other slot other (Place.Has []) world.places differs;
+  };
+  opens = λ other differs. at-other slot other false world.opens differs;
+}
+first-here {slot} {prompt} (Some (Way.Share donor tokens _ _)) world =
+    shared-here slot tokens donor world (ltb tokens prompt || ltb tokens 512)
+first-here {slot} (Some (Way.Adopt _ _ _ _)) world = record {
+  same = λ other differs. record {
+    checks = refl; salts = refl; runs = refl;
+    places = at-other slot other (restored (world.checks slot) (world.places slot)) world.places differs;
+  };
+  opens = λ _ _. refl;
+}
+
+-- ## What the new slot has
+
+take-none : {A : Type 0} (all : List A) → take 0 all ≡ []
+take-none [] = refl
+take-none (_ ∷ _) = refl
+
+pub long-take : {A : Type 0} (n : ℕ) (all : List A) → n ≤ length all → length (take n all) ≡ n
+long-take zero [] _ = refl
+long-take zero (_ ∷ _) _ = refl
+long-take (suc _) [] short = absurd (omega only short)
+long-take (suc n) (_ ∷ rest) long = ap suc (long-take n rest (omega only long))
+
+reads-more : (held prompt : ℕ) → held < prompt → prompt ≡ cond (ltb held prompt) prompt 0
+reads-more held prompt less =
+    let is : ltb held prompt ≡ true = grind only less in
+    sym (ap (λ test. cond test prompt 0) is)
+
+pub fewer-known : {rules : Rules} {known less : ℕ} {runs : List Piece} → Knows rules known runs → less ≤ known
+    → Knows rules less runs
+fewer-known knows fewer position below = knows position (omega only (below, fewer))
+
+-- The next chunk doesn't go past the prompt's end.
+pub ends-inside : {rules : Rules} {prompt tokens known first : ℕ} {as_full : Bool}
+    → Continues rules prompt tokens known first as_full → first ≤ prompt - tokens
+ends-inside (inl (_, none, _)) = omega only none
+ends-inside {rules} {prompt} {tokens} {first} (inr (some, goes, _)) = elim (which (ltb 1024 (prompt - tokens))) [
+  | inl is ↦ (goes.long (grind only is)).first_fits.1
+  | inr is ↦
+      let short = goes.short (grind only is) in
+      let floor : last_start rules.chunk prompt ≤ prompt - 1 = div-mul-le_self (prompt - 1) rules.chunk in
+      elim (which (ltb tokens (last_start rules.chunk prompt))) [
+        | inl before ↦ omega only (short.first_before (grind only before), floor)
+        | inr past ↦ omega only (short.first_after (grind only past))
+      ]
+]
+
+mod _ {rules : Rules} {slot prompt salt : ℕ} {engine : Engine} {job : Job} (is_job : job_of slot engine ≡ Some job)
+    (same_prompt : job.prompt ≡ prompt) (ended : is_kept slot engine ≡ true → job_of slot engine ≡ None)
+    where
+  abbrev pub Goes_there : Past → World → Type 0
+  Goes_there past world =
+      Placed past (held_by slot engine) prompt (text_of slot engine) (world.places slot)
+        × (past.reads ≡ cond (ltb (held_by slot engine) prompt) prompt 0)
+        × ((past.until ≡ 0) ⊎ ((held_by slot engine < past.until) × (past.until ≤ prompt)))
+
+  for-job : {past : Past} {world : World} → Goes_there past world → (other : Job) → job_of slot engine ≡ Some other
+      → Placed past (held_by slot engine) other.prompt (text_of slot engine) (world.places slot)
+        × (past.reads ≡ cond (ltb (held_by slot engine) other.prompt) other.prompt 0)
+        × ((past.until ≡ 0) ⊎ ((held_by slot engine < past.until) × (past.until ≤ other.prompt)))
+  for-job {past} {world} goes other is =
+      let same : prompt ≡ other.prompt = sym same_prompt ∙ ap (λ job. job.prompt) (same-some (sym is_job ∙ is)) in
+      subst (λ prompt. Placed past (held_by slot engine) prompt (text_of slot engine) (world.places slot)
+        × (past.reads ≡ cond (ltb (held_by slot engine) prompt) prompt 0)
+        × ((past.until ≡ 0) ⊎ ((held_by slot engine < past.until) × (past.until ≤ prompt)))) same goes
+
+  -- An empty slot.
+  pub cold-fits : (waits : Bool) (world : World) → 0 < prompt → held_by slot engine ≡ 0 → world.salts slot ≡ salt
+      → world.checks slot ≡ None
+      → Fits_slot rules slot (cold_past prompt salt waits) engine (after [ Order.Reset [ slot ] ] world)
+  cold-fits waits world some empty same_salt none = record {
+    number = subst (Numbered 0) (sym none) refl;
+    used = λ _. record {
+      salt = same_salt;
+      knows = λ position never. absurd (omega only never);
+      known = omega;
+      kept = omega;
+      check = λ check there. absurd (not-none (sym there ∙ none));
+      place = for-job {past = cold_past prompt salt waits} {world = after [ Order.Reset [ slot ] ] world}
+        (subst (Placed (cold_past prompt salt waits) (held_by slot engine) prompt (text_of slot engine))
+            (sym (at-same slot (Place.Has []) world.places))
+            (refl, sym (take-none (text_of slot engine)) ∙ ap (λ n. take n (text_of slot engine)) (sym empty)),
+          reads-more (held_by slot engine) prompt (omega only (empty, some)),
+          inl refl);
+    };
+    closed = λ _. at-same slot false world.opens;
+    ended = ended;
+  }
+
+  -- Pages, of which some rows run again.
+  pub replay-fits : (from_ kept first known : ℕ) (told : List ℕ) (world : World)
+      → held_by slot engine ≡ kept → world.salts slot ≡ salt → world.checks slot ≡ None
+      → Knows rules known (world.runs slot) → world.places slot ≡ Place.Again from_ kept told → world.opens slot ≡ false
+      → told ≡ take 3 (drop (from_ - 3) (text_of slot engine)) → 128 ≤ from_ → from_ < kept → 0 < first
+      → kept + first ≤ prompt
+      → Reuses kept prompt (record { start = from_; kept = kept; first = kept + first - from_ })
+      → Fits_slot rules slot (record (cold_past prompt salt false) {
+          known = min known kept; again = from_; until = kept + first;
+        }) engine world
+  replay-fits from_ kept first known told world held same_salt none knows is_there closed is_told far inside some
+      fits exact =
+      let past : Past = record (cold_past prompt salt false) {
+          known = min known kept; again = from_; until = kept + first;
+        } in
+      record {
+        number = subst (Numbered 0) (sym none) refl;
+        used = λ _. record {
+          salt = same_salt;
+          knows = fewer-known {rules = rules} knows omega;
+          known = omega only held;
+          kept = omega;
+          check = λ check there. absurd (not-none (sym there ∙ none));
+          place = for-job {past = past} {world = world}
+            (subst (Placed past (held_by slot engine) prompt (text_of slot engine)) (sym is_there)
+                (refl, sym held, is_told, far, omega only (inside, held), omega only (held, some, fits),
+                  omega only (held, some),
+                  subst (λ n. Reuses n prompt (record { start = from_; kept = n; first = kept + first - from_ }))
+                      (sym held)
+                    exact),
+              reads-more (held_by slot engine) prompt (omega only (held, some, fits)),
+              inr (omega only (held, some), fits));
+        };
+        closed = λ _. closed;
+        ended = ended;
+      }
+
+  -- The state after its tokens.
+  pub goes-on-fits : (tokens first known kept : ℕ) (as_full : Bool) (those : List ℕ) (world : World)
+      → held_by slot engine ≡ tokens → world.salts slot ≡ salt → Knows rules known (world.runs slot)
+      → world.places slot ≡ Place.Has those → those ≡ take tokens (text_of slot engine) → world.opens slot ≡ false
+      → Numbered kept (world.checks slot) → kept ≤ tokens
+      → ((check : Check) → world.checks slot ≡ Some check
+        → (check.tokens ≡ take kept (text_of slot engine)) × (check.salt ≡ salt))
+      → tokens ≤ prompt → first ≤ prompt - tokens
+      → Fits_slot rules slot (goes_on_from (cold_past prompt salt false) tokens first as_full known kept) engine world
+  goes-on-fits tokens first known kept as_full those world held same_salt knows is_there are closed number few check
+      inside ends =
+      let past = goes_on_from (cold_past prompt salt false) tokens first as_full known kept in
+      let until : (cond (eqb first 0) 0 (tokens + first) ≡ 0)
+            ⊎ ((held_by slot engine < cond (eqb first 0) 0 (tokens + first))
+              × (cond (eqb first 0) 0 (tokens + first) ≤ prompt)) =
+        elim (which (eqb first 0)) [
+          | inl is ↦ inl (ap (λ test. cond test 0 (tokens + first)) is)
+          | inr isnt ↦
+              let is : cond (eqb first 0) 0 (tokens + first) ≡ tokens + first =
+                ap (λ test. cond test 0 (tokens + first)) isnt in
+              let some : 0 < first = grind only isnt in
+              inr (omega only (is, held, some), omega only (is, ends, inside, some))
+        ] in
+      record {
+        number = number;
+        used = λ _. record {
+          salt = same_salt;
+          knows = fewer-known {rules = rules} knows omega;
+          known = omega only held;
+          kept = omega only (held, few);
+          check = check;
+          place = for-job {past = past} {world = world}
+            (subst (Placed past (held_by slot engine) prompt (text_of slot engine)) (sym is_there)
+                (refl, are ∙ ap (λ n. take n (text_of slot engine)) (sym held)),
+              ap (λ n. cond (ltb n prompt) prompt 0) (sym held),
+              until);
+        };
+        closed = λ _. closed;
+        ended = ended;
+      }

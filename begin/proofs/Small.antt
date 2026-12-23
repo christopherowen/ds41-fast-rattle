@@ -1,0 +1,267 @@
+-- The functions that say what follows for one slot.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Small {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.begin.crate.needs {𝓁} as goal
+from Rattle.begin.crate.proofs.Known use known-is
+from Rattle.begin.crate.proofs.Lists use append-more, append-nil, same-some, which
+from Rattle.begin.crate.proofs.Inside use active-inside, active-runs
+from Rattle.begin.specs use
+    first_orders, forget, from_running, id_of, known_next, least_of, max_of, orders_after, past_after,
+    piece_for, replay, slot_at, still_full
+from Rattle.begin.types use Past, Way
+from Rattle.admit.types use memory-Active as Active
+from Rattle.orders.types use Order
+from Rattle.serve.specs use held_by, job_of
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## After a pass
+
+pub past_after-returns : goal.past_after-returns-goal
+past_after-returns it =
+    let rules = it.args.rules.now in
+    let part = it.args.part.now in
+    let past = it.args.past.now in
+    let held = it.args.held in
+    let runs = it.args.runs in
+    let reads : eqb past.reads 0 ≡ false = grind only it.if-reads-eq0.is in
+    let start : it.if-again-eq0.start ≡ (piece_for past part).start = elim it.if-again-eq0.branch [
+        | inl way ↦ way.start-is ∙ sym (ap (λ test. cond test part.from past.again) {x = eqb past.again 0} {y = true}
+            (grind only way.if-again-eq0.is))
+        | inr way ↦ way.start-is ∙ sym (ap (λ test. cond test part.from past.again) {x = eqb past.again 0} {y = false}
+            (grind only way.if-again-eq0.is))
+      ] in
+    let known : it.if-alone.known ≡ cond it.args.alone (known_next rules (piece_for past part) past.known) past.known =
+      elim it.if-alone.branch [
+        | inl way ↦ way.known-is
+            ∙ known-is rules (record {
+                start = it.if-again-eq0.start; rows = it.less.result; from = part.from; prompt = past.reads;
+                small_as_full = true;
+              }) past.known way.known_after-known.result way.known_after-known.ensures.class
+            ∙ ap (λ start. known_next rules (record {
+                start = start; rows = it.less.result; from = part.from; prompt = past.reads; small_as_full = true;
+              }) past.known) start
+            ∙ ap (λ rows. known_next rules (record {
+                start = (piece_for past part).start; rows = rows; from = part.from; prompt =
+                    past.reads; small_as_full = true;
+              }) past.known) {x = it.less.result} {y = (piece_for past part).rows}
+                (omega only (it.less.ensures.value, it.to.is, it.len.ensures.value, start))
+            ∙ sym (ap (λ test. cond test (known_next rules (piece_for past part) past.known) past.known)
+                way.if-alone.is)
+        | inr way ↦ way.known-is ∙ sym (ap
+            (λ test. cond test (known_next rules (piece_for past part) past.known) past.known) way.if-alone.is)
+      ] in
+    let ends : it.ends.result ≡ not (ltb held past.reads) = grind only it.ends.is in
+    let kept : it.after-if-ends.value ≡ cond (not (ltb held past.reads) && leb (least_of runs) held) held past.kept =
+      elim it.after-if-ends.branch [
+        | inl way ↦
+            let long : leb (least_of runs) held ≡ true = grind only (way.if-held-least.is, way.least.ensures.value) in
+            way.value-is ∙ sym (ap (λ test. cond (test && leb (least_of runs) held) held past.kept)
+                (sym ends ∙ way.if-ends.is) ∙ ap (λ test. cond test held past.kept) long)
+        | inr way ↦ way.value-is ∙ elim way.not-then-ends.branch [
+            | inl way ↦ sym (ap (λ test. cond (test && leb (least_of runs) held) held past.kept)
+                (sym ends ∙ way.if-ends.is))
+            | inr way ↦
+                let short : leb (least_of runs) held ≡ false =
+                  grind only (way.if-held-least.is, way.least.ensures.value) in
+                sym (ap (λ test. cond (test && leb (least_of runs) held) held past.kept)
+                  (sym ends ∙ way.if-ends.is) ∙ ap (λ test. cond test held past.kept) short)
+          ]
+      ] in
+    let still : it.if-ends-2.value ≡ cond (not (ltb held past.reads)) 0 past.reads = elim it.if-ends-2.branch [
+        | inl way ↦ way.value-is ∙ sym (ap (λ test. cond test 0 past.reads) (sym ends ∙ way.if-ends-2.is))
+        | inr way ↦ way.value-is ∙ sym (ap (λ test. cond test 0 past.reads) (sym ends ∙ way.if-ends-2.is))
+      ] in
+    let made_with : (known kept reads until : ℕ) → (as_full : Bool) → Past = λ known kept reads until as_full. record {
+        salt = past.salt; known = known; kept = kept; again = 0; until = until; as_full = as_full; reads = reads;
+        waits = false;
+      } in
+    let made : (known kept reads : ℕ) → Past = λ known kept reads.
+      made_with known kept reads (cond (still_full held past) past.until 0) (still_full held past) in
+    ap (λ until. made_with it.if-alone.known it.after-if-ends.value it.if-ends-2.value until it.still_full-more.result)
+        it.if_so.ensures.value
+      ∙ ap (λ more. made_with it.if-alone.known it.after-if-ends.value it.if-ends-2.value (cond more past.until 0) more)
+          it.still_full-more.ensures.value
+      ∙ ap (λ known. made known it.after-if-ends.value it.if-ends-2.value) known
+      ∙ ap (λ kept. made (cond it.args.alone (known_next rules (piece_for past part) past.known) past.known) kept
+          it.if-ends-2.value) kept
+      ∙ ap (made (cond it.args.alone (known_next rules (piece_for past part) past.known) past.known)
+          (cond (not (ltb held past.reads) && leb (least_of runs) held) held past.kept)) still
+      ∙ sym (ap (λ test. cond test past
+          (made (cond it.args.alone (known_next rules (piece_for past part) past.known) past.known)
+            (cond (not (ltb held past.reads) && leb (least_of runs) held) held past.kept)
+            (cond (not (ltb held past.reads)) 0 past.reads))) reads)
+
+pub push_after-returns-then-held-least : goal.push_after-returns-then-held-least-goal
+push_after-returns-then-held-least it =
+    let past = it.args.past.now in
+    let held = it.args.held in
+    let runs = it.args.runs in
+    let give = λ (test : Bool). it.args.orders.old
+        ++ cond test (forget (cond (eqb past.kept 0) [] [ it.args.part.now.slot ])
+          ++ [ Order.Keep it.args.part.now.slot held it.args.part.now.slot ]) [] in
+    let no : not (eqb past.reads 0) && (not (ltb held past.reads) && leb (least_of runs) held) ≡ false =
+      elim it.after-if-reads-eq0-2.branch [
+        | inl way ↦ elim way.after-if-reads-eq0-3.branch [
+            | inl way ↦ grind only way.if-reads-eq0.is
+            | inr way ↦ grind only way.if-held-reads.is
+          ]
+        | inr way ↦ grind only (way.if-held-least.is, way.least.ensures.value)
+      ] in
+    it.end-orders ∙ sym (append-nil it.args.orders.old) ∙ sym (ap give no)
+
+pub push_after-returns : goal.push_after-returns-goal
+push_after-returns it =
+    let past = it.args.past.now in
+    let slot = it.args.part.now.slot in
+    let held = it.args.held in
+    let runs = it.args.runs in
+    let old = it.args.orders.old in
+    let keep = [ Order.Keep slot held slot ] in
+    let give = λ (test : Bool). old ++ cond test (forget (cond (eqb past.kept 0) [] [ slot ]) ++ keep) [] in
+    let yes : not (eqb past.reads 0) && (not (ltb held past.reads) && leb (least_of runs) held) ≡ true =
+      grind only (it.if-reads-eq0.is, it.if-held-reads.is, it.if-held-least.is, it.least.ensures.value) in
+    it.push-2.ensures.value ∙ elim it.if-kept-ne0.branch [
+        | inl way ↦
+            let some : eqb past.kept 0 ≡ false = grind only way.if-kept-ne0.is in
+            let numbers : way.borrow-push.new ≡ [ slot ] =
+              way.push.ensures.value ∙ ap (◌++ [ slot ]) way.new-numbers.ensures.value in
+            ap (◌++ keep) (way.orders-is ∙ way.push-then-kept-ne0.ensures.value
+                ∙ ap (λ those. old ++ [ Order.Forget those ]) numbers)
+              ∙ append-more old [ Order.Forget [ slot ] ] keep
+              ∙ sym (ap (λ test. old ++ (forget (cond test [] [ slot ]) ++ keep)) some)
+        | inr way ↦
+            let none : eqb past.kept 0 ≡ true = grind only way.if-kept-ne0.is in
+            ap (◌++ keep) way.orders-is ∙ sym (ap (λ test. old ++ (forget (cond test [] [ slot ]) ++ keep)) none)
+      ] ∙ sym (ap give yes)
+
+-- ## For a new request
+
+pub push_first-returns : goal.push_first-returns-goal
+push_first-returns it =
+    let old = it.args.orders.old in
+    let slot = it.args.slot in
+    let prompt = it.args.prompt in
+    let text = it.args.text.now in
+    let give = λ (way : Option Way). old ++ first_orders way slot prompt text in
+    elim it.after-match-way.branch [
+      | inl way ↦
+          let tokens = way.in-Share.tokens in
+          let two = [ Order.Reset [ slot ], Order.Restore slot tokens way.in-Share.slot ] in
+          let keep = [ Order.Keep slot tokens slot ] in
+          let so_far : way.borrow-push-in-Share.new ≡ old ++ two =
+            way.push-in-Share.ensures.value
+              ∙ ap (◌++ [ Order.Restore slot tokens way.in-Share.slot ])
+                (way.push.ensures.value ∙ ap (λ one. old ++ [ one ]) way.only_reset.ensures.value)
+              ∙ append-more old [ Order.Reset [ slot ] ] _ in
+          elim way.after-if-tokens-prompt-in-Share.branch [
+              | inl whole ↦
+                  let is : ltb tokens prompt || ltb tokens 512 ≡ false =
+                    grind only (whole.if-tokens-prompt.is, whole.if-tokens-ge512.is) in
+                  whole.push-then-tokens-ge512.ensures.value ∙ ap (◌++ keep) so_far ∙ append-more old two keep
+                    ∙ sym (ap (λ test. old ++ (two ++ cond test [] keep)) is)
+              | inr part ↦
+                  let is : ltb tokens prompt || ltb tokens 512 ≡ true = elim part.not-then-tokens-prompt.branch [
+                      | inl way ↦ grind only way.if-tokens-prompt.is
+                      | inr way ↦ grind only way.if-tokens-ge512.is
+                    ] in
+                  part.end-orders ∙ so_far ∙ sym (ap (λ test. old ++ (two ++ cond test [] keep)) is)
+            ]
+            ∙ sym (ap give (way.in-Some.is ∙ ap Some way.in-Share.is))
+      | inr (inl way) ↦
+          way.push-in-Adopt.ensures.value ∙ sym (ap give (way.in-Some.is ∙ ap Some way.in-Adopt.is))
+      | inr (inr (inl way)) ↦
+          let from_ = way.in-Replay.from in
+          let again = [ Order.Replay slot from_ way.in-Replay.kept ] in
+          let ahead = λ (before : ℕ) (those : List ℕ). [ Order.Ahead slot before those ] in
+          way.push-in-Replay-3.ensures.value
+            ∙ ap (◌++ ahead way.less-before.result way.tokens.result)
+              (way.push-in-Replay-2.ensures.value ∙ ap (◌++ again)
+                (way.push-in-Replay.ensures.value ∙ ap (λ one. old ++ [ one ]) way.only_reset-in-Replay.ensures.value))
+            ∙ append-more (old ++ [ Order.Reset [ slot ] ]) again _
+            ∙ append-more old [ Order.Reset [ slot ] ] _
+            ∙ ap (λ those. old ++ (Order.Reset [ slot ] ∷ (again ++ ahead way.less-before.result those)))
+              (way.tokens.ensures.value ∙ ap (λ n. take n (drop way.less-before.result text))
+                {x = way.less-before.result + 3 - way.less-before.result} {y = 3} omega)
+            ∙ ap (λ n. old ++ (Order.Reset [ slot ] ∷ (again ++ ahead n (take 3 (drop n text)))))
+              way.less-before.ensures.value
+            ∙ sym (ap give (way.in-Some.is ∙ ap Some way.in-Replay.is))
+      | inr (inr (inr way)) ↦
+          way.push-2.ensures.value ∙ ap (λ one. old ++ [ one ]) way.only_reset-2.ensures.value
+            ∙ elim way.match-way.branch [
+              | inl way ↦ sym (ap give (way.in-Some.is ∙ ap Some way.in-Wait.is))
+              | inr way ↦ sym (ap give way.in-None.is)
+            ]
+    ]
+
+-- ## From a slot that runs
+
+slot-is : (all : List Active) (at : ℕ) {one : Active} → get_elem? all at ≡ Some one → slot_at all at ≡ one.slot
+slot-is [] _ never = absurd (grind only never)
+slot-is (first ∷ _) zero found = ap (λ it. it.slot) (same-some found)
+slot-is (_ ∷ rest) (suc at) found = slot-is rest at found
+
+pub from_running-job-job-requires : goal.from_running-job-job-requires-goal
+from_running-job-job-requires it =
+    active-inside {engine = it.args.engine.now}
+        {memory = it.memory-in-Later.result.now} it.memory-in-Later.range-invariant.sound
+      it.memory-in-Later.ensures.value it.in-Later.field-0.donor
+      (ap (λ all. get_elem? all it.in-Later.field-0.donor) (sym it.active-slot.ensures.value) ∙ it.element-value.is)
+
+pub from_running-returns-else-job-clause-is : goal.from_running-returns-else-job-clause-is-goal
+from_running-returns-else-job-clause-is it =
+    absurd (active-runs {engine = it.args.engine.now} {memory = it.memory-in-Later.result.now}
+      it.memory-in-Later.range-invariant.sound it.memory-in-Later.ensures.value
+      it.ranges.engine-invariant.sane it.in-Later.field-0.donor
+      (ap (λ all. get_elem? all it.in-Later.field-0.donor) (sym it.active-slot.ensures.value) ∙ it.element-value.is)
+      (sym it.job-job.ensures.value ∙ it.in-None.is))
+
+pub from_running-returns-clause-is : goal.from_running-returns-clause-is-goal
+from_running-returns-clause-is it =
+    let engine = it.args.engine.now in
+    elim it.match-choice.branch [
+      | inl way ↦ way.value-is ∙ sym (ap (from_running engine) way.in-Neither.is)
+      | inr (inl way) ↦
+          let offer = way.in-Now.field-0 in
+          let slot : slot_at engine.memory.active offer.donor ≡ way.element-value.value.slot =
+            ap (λ all. slot_at all offer.donor)
+                (sym (way.active.ensures.value ∙ ap (λ memory. memory.active) way.memory.ensures.value))
+              ∙ slot-is way.active.result.now offer.donor way.element-value.is in
+          way.value-is ∙ way.replay.ensures.is ∙ ap (λ slot. replay slot offer.plan) (sym slot)
+            ∙ sym (ap (from_running engine) way.in-Now.is)
+      | inr (inr way) ↦
+          let offer = way.in-Later.field-0 in
+          let slot : slot_at engine.memory.active offer.donor ≡ way.element-value.value.slot =
+            ap (λ all. slot_at all offer.donor)
+                (sym (way.active-slot.ensures.value ∙ ap (λ memory. memory.active) way.memory-in-Later.ensures.value))
+              ∙ slot-is way.active-slot.result.now offer.donor way.element-value.is in
+          let held = held_by way.element-value.value.slot engine in
+          let job : id_of (job_of way.element-value.value.slot engine) ≡ way.in-Some.field-0.id =
+            ap id_of (sym way.job-job.ensures.value ∙ way.in-Some.is) in
+          let kept : max_of offer.plan.kept (held + 1) ≡ way.if-kept-held.kept = elim way.if-kept-held.branch [
+              | inl more ↦ elim (which (ltb offer.plan.kept (held + 1))) [
+                  | inl less ↦
+                      let below : offer.plan.kept < held + 1 = grind only less in
+                      absurd (omega only (more.if-kept-held.is, way.held-held.ensures.value, below))
+                  | inr is ↦ ap (λ test. cond test (held + 1) offer.plan.kept) is ∙ sym more.kept-is
+                ]
+              | inr less ↦
+                  let is : ltb offer.plan.kept (held + 1) ≡ true =
+                    grind only (less.if-kept-held.is, way.held-held.ensures.value) in
+                  ap (λ test. cond test (held + 1) offer.plan.kept) is
+                    ∙ omega only (less.kept-is, less.kept.is, way.held-held.ensures.value)
+            ] in
+          way.value-is
+            ∙ sym (ap (from_running engine) way.in-Later.is
+              ∙ ap (λ slot. Some (Way.Wait slot (id_of (job_of slot engine))
+                  (max_of offer.plan.kept (held_by slot engine + 1)))) slot
+              ∙ ap (λ id. Some (Way.Wait way.element-value.value.slot id (max_of offer.plan.kept (held + 1)))) job
+              ∙ ap (λ n. Some (Way.Wait way.element-value.value.slot way.in-Some.field-0.id n)) kept)
+    ]

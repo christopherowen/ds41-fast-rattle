@@ -11,7 +11,7 @@
 
 #![targets("x86_64-linux")]
 
-ghost { from Rattle.turn.specs use Turned, chunk_of, hold_of, is_reading, makes, queue_of, stays, turns_for, unblocks, want_for };
+ghost { from Rattle.turn.specs use Turned, chunk_of, hold_of, is_reading, makes, queue_of, stays, turns_for, unblocks, up_to, want_for };
 ghost { from Rattle.serve.specs use Reaches_end, held_by, job_of, nothing_wanted, part_of, parts_of };
 ghost { from native.List use get_or, length };
 ghost { from std.List use [] };
@@ -84,10 +84,13 @@ impl Waits {
     }
 }
 
-/// What the next pass should run. `drafts` has what was guessed for each slot.
+/// What the next pass should run. `drafts` has what was guessed for each slot. `firsts` has how many rows the next chunk
+/// of each prompt has at most, or 0 if it is a whole one: `resume_first_chunk`.
 #[total]
-pub fn wishes(engine: &Engine, waits: &mut Waits, order: &Order, shape: &Shape, drafts: &[Vec<u32>]) -> Vec<Want>
-    ensures turned { Turned engine.now order.now shape.now drafts.now result waits.old waits.new }
+pub fn wishes(
+    engine: &Engine, waits: &mut Waits, order: &Order, shape: &Shape, drafts: &[Vec<u32>], firsts: &[u32],
+) -> Vec<Want>
+    ensures turned { Turned engine.now order.now shape.now drafts.now firsts.now result waits.old waits.new }
     ensures tokens {
         (slot : _) (job : _) → job_of slot engine.now ≡ Some job → job.prompt ≤ held_by slot engine.now
         → (part : _) × (part_of (get_or result slot nothing_wanted) slot engine.now ≡ Some part) × Reaches_end engine.now part
@@ -103,7 +106,7 @@ pub fn wishes(engine: &Engine, waits: &mut Waits, order: &Order, shape: &Shape, 
     let (mut wants, mut turns, mut holds, mut slot) = (Vec::new(), Vec::new(), Vec::new(), 0);
     while slot < count {
         let stays = stays(engine, waits.holds.as_slice(), slot);
-        wants.push(want(engine, turn.slices.as_slice(), drafts, stays, slot));
+        wants.push(want(engine, turn.slices.as_slice(), number_of(firsts, slot), drafts, stays, slot));
         turns.push(waited(engine, turn.slices.as_slice(), waits.turns.as_slice(), stays, slot));
         holds.push(if stays { hold_of(waits.holds.as_slice(), slot) } else { None });
         slot += 1;
@@ -119,7 +122,7 @@ pub fn wishes(engine: &Engine, waits: &mut Waits, order: &Order, shape: &Shape, 
 pub fn others(engine: &Engine, drafts: &[Vec<u32>]) -> Vec<Want>
     ensures each {
         (length result ≡ engine.now.memory.count) × ((slot : _) → slot < engine.now.memory.count
-            → get_or result slot nothing_wanted ≡ want_for [] (get_or drafts.now slot []) true (held_by slot engine.now) (job_of slot engine.now))
+            → get_or result slot nothing_wanted ≡ want_for [] 0 (get_or drafts.now slot []) true (held_by slot engine.now) (job_of slot engine.now))
     }
     ensures tokens {
         (slot : _) (job : _) → job_of slot engine.now ≡ Some job → job.prompt ≤ held_by slot engine.now
@@ -129,7 +132,7 @@ pub fn others(engine: &Engine, drafts: &[Vec<u32>]) -> Vec<Want>
     let count = engine.memory().count();
     let (mut wants, mut slot) = (Vec::new(), 0);
     while slot < count {
-        wants.push(want(engine, &[], drafts, true, slot));
+        wants.push(want(engine, &[], 0, drafts, true, slot));
         slot += 1;
     }
     wants
@@ -230,7 +233,7 @@ fn waiting(engine: &Engine, turns: &[u32], holds: &[Option<Hold>]) -> Vec<Waitin
                     id: job.id,
                     remaining: job.prompt - held,
                     total: job.prompt,
-                    turns: turns_of(turns, slot),
+                    turns: number_of(turns, slot),
                     unblock: unblocks(engine, holds, slot),
                 });
             }
@@ -241,10 +244,10 @@ fn waiting(engine: &Engine, turns: &[u32], holds: &[Option<Hold>]) -> Vec<Waitin
 }
 
 #[total]
-fn turns_of(turns: &[u32], slot: u32) -> u32
-    ensures { result ≡ get_or turns.now slot 0 }
+fn number_of(all: &[u32], slot: u32) -> u32
+    ensures { result ≡ get_or all.now slot 0 }
 {
-    if (slot as usize) < turns.len() { turns[slot as usize] } else { 0 }
+    if (slot as usize) < all.len() { all[slot as usize] } else { 0 }
 }
 
 /// How much of a prompt runs in this turn.
@@ -262,16 +265,24 @@ fn chunk_of(slices: &[Slice], id: u64) -> u32
     0
 }
 
+/// `first`, unless that is 0 or more than `chunk`.
 #[total]
-fn want(engine: &Engine, slices: &[Slice], drafts: &[Vec<u32>], stays: bool, slot: u32) -> Want
+fn up_to(first: u32, chunk: u32) -> u32
+    ensures { result ≡ up_to first chunk }
+{
+    if first != 0 && first < chunk { first } else { chunk }
+}
+
+#[total]
+fn want(engine: &Engine, slices: &[Slice], first: u32, drafts: &[Vec<u32>], stays: bool, slot: u32) -> Want
     requires { slot < engine.now.memory.count }
-    ensures { result ≡ want_for slices.now (get_or drafts.now slot []) stays (held_by slot engine.now) (job_of slot engine.now) }
+    ensures { result ≡ want_for slices.now first (get_or drafts.now slot []) stays (held_by slot engine.now) (job_of slot engine.now) }
 {
     let Some(job) = engine.job(slot) else {
         return Want { rows: 0, drafts: Vec::new() };
     };
     if engine.held(slot) < job.prompt {
-        return Want { rows: if stays { 0 } else { chunk_of(slices, job.id) }, drafts: Vec::new() };
+        return Want { rows: if stays { 0 } else { up_to(first, chunk_of(slices, job.id)) }, drafts: Vec::new() };
     }
     let mut own = Vec::new();
     if (slot as usize) < drafts.len() {
@@ -290,10 +301,10 @@ fn waited(engine: &Engine, slices: &[Slice], turns: &[u32], stays: bool, slot: u
         return 0;
     };
     if stays {
-        return turns_of(turns, slot);
+        return number_of(turns, slot);
     }
     if engine.held(slot) < job.prompt && chunk_of(slices, job.id) == 0 {
-        let before = turns_of(turns, slot);
+        let before = number_of(turns, slot);
         if before < 4294967295 { before + 1 } else { before }
     } else {
         0

@@ -3,9 +3,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Walk ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.accept.specs use Rest, Whole, ends, last, reason, unless, walked
-from Rattle.accept.types use End, Length, Reason, Step, Stop
+from Rattle.accept.specs use Rest, Whole, ends, lacks, last, reason, unless, walked, why
+from Rattle.accept.types use End, Fault, Length, Reason, Step, Stop
 from Rattle.serve.crate.proofs.Lists use not-none, which
+from Rattle.serve.specs use is_bad
+from Rattle.serve.specs.Right use healthy
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, leb
 from native.List use length
@@ -14,22 +16,27 @@ from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
-pub no-branch : {drafts given : List ℕ} {stop : Stop} {it : Step} → Whole drafts given [] stop it
-    → (it.tokens ≡ walked stop.end stop.left drafts given) × (it.reason ≡ reason stop it.tokens)
-no-branch {drafts} {given} {stop} {it} (_, rest, why) =
-    (on (reason stop (walked stop.end stop.left drafts given)) rest, why)
+pub no-branch : {drafts : List ℕ} {given : List (Option ℕ)} {stop : Stop} {it : Step} → Whole drafts given [] stop it
+    → (it.tokens ≡ walked stop.end stop.left drafts given)
+      × (it.reason ≡ why (lacks stop.end stop.left drafts given) stop it.tokens)
+no-branch {drafts} {given} {stop} {it} (_, rest) =
+    let (is, so) = on ended rest in (is, so ∙ ap (why (lacks stop.end stop.left drafts given) stop) (sym is))
   where
-    on : (test : Option Reason) → Rest stop (walked stop.end stop.left drafts given) (unless test None) it
-        → it.tokens ≡ walked stop.end stop.left drafts given
-    on None (is, _) = is
-    on (Some _) (is, _) = is
+    first : List ℕ
+    first = walked stop.end stop.left drafts given
+    ended : Option Reason
+    ended = why (lacks stop.end stop.left drafts given) stop first
+    on : (test : Option Reason) → Rest stop first ended (unless test None) it → (it.tokens ≡ first) × (it.reason ≡ ended)
+    on None (is, _, so) = (is, so)
+    on (Some _) (is, _, so) = (is, so)
 
-pub walked-most : (end : Option ℕ) (left : ℕ) (drafts given : List ℕ)
+pub walked-most : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ))
     → (length (walked end left drafts given) ≤ left) × (length (walked end left drafts given) ≤ length drafts + 1)
 walked-most _ zero _ _ = (omega, omega)
 walked-most _ (suc _) _ [] = (omega, omega)
-walked-most _ (suc _) [] (_ ∷ _) = (omega, omega)
-walked-most end (suc left) (draft ∷ drafts) (token ∷ given) =
+walked-most _ (suc _) _ (None ∷ _) = (omega, omega)
+walked-most _ (suc _) [] (Some _ ∷ _) = (omega, omega)
+walked-most end (suc left) (draft ∷ drafts) (Some token ∷ given) =
     on (ends end token || not (eqb draft token)) (walked-most end left drafts given)
   where
     on : (test : Bool) {rest : List ℕ} → (length rest ≤ left) × (length rest ≤ length drafts + 1)
@@ -37,15 +44,37 @@ walked-most end (suc left) (draft ∷ drafts) (token ∷ given) =
     on true _ = (omega, omega)
     on false (few, fewer) = (omega only few, omega only fewer)
 
-pub walked-some : (end : Option ℕ) (left : ℕ) (drafts given : List ℕ) → 0 < left → 0 < length given
-    → 0 < length (walked end left drafts given)
-walked-some _ zero _ _ none _ = absurd (omega only none)
-walked-some _ (suc _) _ [] _ none = absurd (omega only none)
-walked-some _ (suc _) [] (_ ∷ _) _ _ = omega
-walked-some _ (suc _) (_ ∷ _) (_ ∷ _) _ _ = omega
+-- Each token comes from a row that has one.
+pub walked-healthy : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ))
+    → length (walked end left drafts given) ≤ healthy given
+walked-healthy _ zero _ _ = omega
+walked-healthy _ (suc _) _ [] = omega
+walked-healthy _ (suc _) _ (None ∷ _) = omega
+walked-healthy _ (suc _) [] (Some _ ∷ _) = omega
+walked-healthy end (suc left) (draft ∷ drafts) (Some token ∷ given) =
+    on (ends end token || not (eqb draft token)) (walked-healthy end left drafts given)
+  where
+    on : (test : Bool) {rest : List ℕ} → length rest ≤ healthy given
+        → length (token ∷ cond test [] rest) ≤ healthy (Some token ∷ given)
+    on true _ = omega
+    on false few = omega only few
 
-pub goes-on : (stop : Stop) (tokens : List ℕ) → reason stop tokens ≡ None → length tokens < stop.left
-goes-on stop tokens is = on (ends stop.end (last tokens)) (leb stop.left (length tokens)) refl is
+-- A walk that has all that it needs.
+pub walked-some : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ)) → 0 < left
+    → lacks end left drafts given ≡ false → (0 < length (walked end left drafts given)) × (is_bad given ≡ false)
+walked-some _ zero _ _ none _ = absurd (omega only none)
+walked-some _ (suc _) _ [] _ never = absurd (cc only never)
+walked-some _ (suc _) _ (None ∷ _) _ never = absurd (cc only never)
+walked-some _ (suc _) [] (Some _ ∷ _) _ _ = (omega, refl)
+walked-some _ (suc _) (_ ∷ _) (Some _ ∷ _) _ _ = (omega, refl)
+
+pub has-all : (lacking : Bool) {stop : Stop} {tokens : List ℕ} → (why lacking stop tokens ≡ Some Fault → ⊥) → lacking ≡ false
+has-all false _ = refl
+has-all true never = absurd (never refl)
+
+pub goes-on : (lacking : Bool) (stop : Stop) (tokens : List ℕ) → why lacking stop tokens ≡ None → length tokens < stop.left
+goes-on true _ _ never = absurd (not-none never)
+goes-on false stop tokens is = on (ends stop.end (last tokens)) (leb stop.left (length tokens)) refl is
   where
     on : (test test' : Bool) → leb stop.left (length tokens) ≡ test'
         → cond test (Some End) (cond test' (Some Length) None) ≡ None → length tokens < stop.left

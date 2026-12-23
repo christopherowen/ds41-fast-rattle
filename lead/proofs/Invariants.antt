@@ -1,13 +1,15 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.lead.crate.given as given
-from Rattle.lead.specs use all_rows, are_inside
+from Rattle.lead.specs use all_rows, are_there, picked
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 
-abbrev pub impl-Others-tell {𝓁} : given.impl-Others-tell-given {𝓁, _}
-impl-Others-tell = record {
-  loop-part = λ now.
-      (now.rows ++ all_rows now.engine.now now.part-iterator ≡ all_rows now.engine.now now.parts.now)
-      × (are_inside now.engine.now.memory.count now.part-iterator ≡ are_inside now.engine.now.memory.count now.parts.now);
+abbrev pub impl-Others-work {𝓁} : given.impl-Others-work-given {𝓁, _}
+impl-Others-work = record {
+  loop-at = λ now.
+      (now.rows ++ all_rows now.engine.now (picked now.parts.now now.at-iterator)
+        ≡ all_rows now.engine.now (picked now.parts.now now.which.now))
+      × (are_there now.engine.now.memory.count now.parts.now now.at-iterator
+        ≡ are_there now.engine.now.memory.count now.parts.now now.which.now);
 }

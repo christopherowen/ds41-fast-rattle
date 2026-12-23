@@ -33,7 +33,7 @@ Some(0)
 =>
                     total: job.prompt - held,
 ----
-                    turns: turns_of(turns, slot),
+                    turns: number_of(turns, slot),
 =>
                     turns: 0,
 ----
@@ -86,7 +86,7 @@ if before < 4294967295 { before + 1 } else { 0 }
 
 =>
     } else {
-        turns_of(turns, slot)
+        number_of(turns, slot)
     }
 }
 ----
@@ -94,9 +94,9 @@ if held < job.prompt && !stays(engine, holds, slot) {
 =>
 if held < job.prompt {
 ----
-rows: if stays { 0 } else { chunk_of(slices, job.id) },
+rows: if stays { 0 } else { up_to(first, chunk_of(slices, job.id)) },
 =>
-rows: chunk_of(slices, job.id),
+rows: up_to(first, chunk_of(slices, job.id)),
 ----
     if engine.held(hold.slot) >= hold.kept {
 =>
@@ -166,7 +166,7 @@ holds.push(None);
 
 ----
     if stays {
-        return turns_of(turns, slot);
+        return number_of(turns, slot);
     }
 
 =>
@@ -185,3 +185,15 @@ while self.holds.len() <= at {
 =>
 while self.holds.len() <= at {
             self.holds.push(hold);
+----
+    if first != 0 && first < chunk { first } else { chunk }
+=>
+    if first < chunk { first } else { chunk }
+----
+    if first != 0 && first < chunk { first } else { chunk }
+=>
+    if first != 0 { first } else { chunk }
+----
+    if first != 0 && first < chunk { first } else { chunk }
+=>
+    chunk

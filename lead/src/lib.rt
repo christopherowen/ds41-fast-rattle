@@ -3,7 +3,7 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
-ghost { from Rattle.lead.specs use all_rows, are_inside, page_lists, rows_of, work_of };
+ghost { from Rattle.lead.specs use all_rows, are_there, page_lists, picked, rows_of, work_of };
 ghost { from Rattle.share.specs use after, empties, fits, work_words };
 
 use pool::Copied;
@@ -43,29 +43,39 @@ impl Others {
         self.copies.extend_from_copies(copies);
     }
 
-    /// The message with all that a rank needs to run these parts. Nothing if there is no such slot, or if it is too long.
+    /// All that a rank needs to run some of these parts. Nothing if there is no such part, or no such slot.
     #[total]
-    pub fn tell(&mut self, engine: &Engine, span: &Span, parts: &[Part]) -> Option<Vec<u32>>
-        ensures says {
-            result ≡ cond (are_inside engine.now.memory.count parts.now && fits self.old.tables.lists (work_of self.old.copies engine.now span.now parts.now))
-              (Some (work_words self.old.tables.lists (work_of self.old.copies engine.now span.now parts.now))) None
-        }
-        ensures then {
-            (words : _) → result ≡ Some words
-            → (self.new.tables.lists ≡ after self.old.tables.lists (all_rows engine.now parts.now)) × (self.new.copies ≡ [])
+    pub fn work(&self, engine: &Engine, span: &Span, parts: &[Part], which: &[usize]) -> Option<Work>
+        ensures {
+            result ≡ cond (are_there engine.now.memory.count parts.now which.now)
+                (Some (work_of self.now.copies engine.now span.now (picked parts.now which.now))) None
         }
     {
         let mut rows = Vec::new();
-        for part in parts {
-            if part.slot >= engine.memory().count() {
+        for &at in which {
+            if at >= parts.len() || parts[at].slot >= engine.memory().count() {
                 return None;
             }
-            rows.push(rows_of(engine, part));
+            rows.push(rows_of(engine, &parts[at]));
         }
         let mut copies = Vec::new();
         copies.extend_from_copies(self.copies.as_slice());
-        let work = Work { copies, kind: span.kind, from: span.from, to: span.to, parts: rows };
-        let words = self.tables.tell(&work)?;
+        Some(Work { copies, kind: span.kind, from: span.from, to: span.to, parts: rows })
+    }
+
+    /// The message that says this work, which has the copies now. Nothing if it is too long.
+    #[total]
+    pub fn tell(&mut self, work: &Work) -> Option<Vec<u32>>
+        ensures says {
+            result ≡ cond (fits self.old.tables.lists work.now) (Some (work_words self.old.tables.lists work.now)) None
+        }
+        ensures then {
+            (words : _) → result ≡ Some words
+            → (self.new.tables.lists ≡ after self.old.tables.lists work.now.parts) × (self.new.copies ≡ [])
+        }
+        ensures not_then { result ≡ None → self.new ≡ self.old }
+    {
+        let words = self.tables.tell(work)?;
         self.copies = Vec::new();
         Some(words)
     }
