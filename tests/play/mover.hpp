@@ -658,7 +658,7 @@ private:
         }
         List words = from.list();
         // A bit changes on the way from rank 0 to another one.
-        if (rank_ != 0 && breaker_ && breaker_->now("word")) {
+        if (rank_ != 0 && breaker_ && breaker_->now("word", words.at(4) == 1 ? words.at(5 + 2 * words[3]) : kSlots)) {
             const u64 which = mix(breaker_->which, 8);
             words[which % words.size()] ^= 1u << (which >> 32) % 32;
         }
