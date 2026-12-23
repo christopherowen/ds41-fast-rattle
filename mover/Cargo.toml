@@ -27,4 +27,5 @@ ds41-draft-body = { path = "../kernels/draft_body" }
 ds41-moe = { path = "../kernels/moe" }
 ds41-pending = { path = "../kernels/pending" }
 ds41-ring = { path = "../kernels/ring" }
+ds41-streams = { path = "../kernels/streams" }
 libc = "0.2"

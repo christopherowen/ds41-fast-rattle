@@ -23,7 +23,9 @@ function states what it does, and the build fails unless a proof shows that it d
 | `share` | What rank 0 tells the other ranks of each pass: the pages to copy, the tokens, and what has changed in the page tables. A rank accepts exactly the messages that rank 0 writes, and finds the very same work in them | Proved |
 | `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass | Proved |
 | `orders` | What the engine tells its mover, the process that drives the GPU. Each order's message means that order and no other, and only orders that the mover takes can be written. Of an answer the engine knows at each moment if it is whole, how many bytes are missing, or that it is none | Proved |
-| `reads` | Reads from the disk: how they are cut up, and when a batch is there. The pieces are the bytes that were asked for, each once and in its place, and a batch counts as read only if each piece had exactly one answer, with all its bytes | Proved. The calls to `io_uring` are missing |
+| `reads` | Reads from the disk: how they are cut up, and when a batch is there. The pieces are the bytes that were asked for, each once and in its place, and a batch counts as read only if each piece had exactly one answer, with all its bytes | Proved. `mover-disk` makes the calls |
+| `rounds` | What the four ranks send each other in the ring: which piece goes to whom, in which step, on which rail and to which place. Then each rank has every byte exactly once and in its place, each sum has each rank's part once, and no two ranks send to the same one in a step | Proved. `mover-ring` makes the calls |
+| `mover-ring`, `mover-disk` | The calls to the network cards and to the disk, in Rust. They decide nothing: `rounds`, `reads` and `store` do | [Tested](mover-ring/README.md) on [stand-ins](mover-disk/README.md) for libibverbs and the kernel, and not on a Spark |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order | Proved, for text generation. Images, grammars and a few others are missing |
 | `digest` | SHA-256, whole or in parts: the result is what the standard's formulas give, written out in `specs` | Proved |
 | `shelf` | Where parked conversations lie on the disk, and each step that changes it. It may crash after any step, and each write that wasn't synced may be there, or not, or torn. Still every record that is found afterwards has all of its own data, every stored one is found unless it was dropped, and no block with data is forgotten. That holds whatever is asked for in between and whichever step fails | Proved, if no torn entry has the right SHA-256 |
@@ -32,6 +34,7 @@ function states what it does, and the build fails unless a proof shows that it d
 | `calls` | The thinking, the text and the tool calls in what the model writes, whole or as it comes. A call that is written as it should be is found as it is. However the text is cut into pieces, the events are in the end the same. What was sent is never taken back, nothing is lost or sent twice, and text waits only while it could still begin a marker | Proved |
 | `stops` | Where an answer ends: at the first stop sequence in its text, or because the engine is done. The text that is sent is exactly the text before that, and it waits only while it could still begin a stop sequence | Proved |
 | `answers` | The answers of the OpenAI and Anthropic interfaces, whole and as a stream, byte for byte. A JSON reader gets each text back as it was. A client can take the events apart again, whatever the model or a request wrote. A client that puts the pieces of a call or a text together has in the end what the whole answer has | Proved. The reader of JSON is not here yet, so the calls of custom tools in `/v1/responses` are missing |
+| `pace` | When the tokens of each stream go out while a long prompt is read, and how long the engine may leave the streams waiting. No token is lost, sent twice or out of order. Nothing is held when no long prompt waits, or after a request ends for whatever reason. A held token goes out by the time that the rule promises, however many come after it, and the engine never gets more time than every reserve lasts | Proved, in whole microseconds |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
 | `kernels` | 251 of ds41-fast's CUDA kernels, in Rust for NVIDIA's cuda-oxide: the choice of a token, a slot's state, the four streams around a layer, the images, the LM head, the body of the drafter, and all of the ring between the ranks. ds41-fast launches [614](kernels/launched.txt). A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels on a CPU; not run on a GPU |
 
@@ -77,6 +80,8 @@ research preview that its authors say isn't maintained or audited.
 | `calls` | `StreamingDsmlSseState` and `parse_completion` | 122,000 answers in 7.6 million pieces. The same events and the same whole answers, but the end of a broken call is [told sooner](docs/port.md#where-it-differs-from-the-c-on-purpose) |
 | `stops` | `decode_step_with_stop_filter` and `run_stream_to_completion_with_stops_and_pending` | 203,000 answers in 3.4 million steps. The same text, reason and count, but `stops` always names the shortest of two stop sequences at one place |
 | `answers` | `format_openai_chat_response_with_stop`, `format_anthropic_message_response_with_stop`, the code that writes in the three `serve_parsed_*_live`, and `Envelope`, `Output` and `generate` of `responses.rs` | 85,000 answers, each in 10 forms, with 1.9 GB of text, all the same byte for byte |
+| `rounds` | What four `GpuDirectRingProxy` post, for all sizes that the engine asks for and for others | 29,516 questions. 24,869 of them need 844,140 pieces, and all are the same |
+| `pace` | `Hub`, `Ledger`, `Reserve` and `Pacer` of `pace.rs`, with a clock that the test sets, and the settings | 37,000 plays with 870,000 steps and 19 million tokens, all the same: what goes out, when the next one does, and the time for the engine |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 
 `accept`, `serve`, `weave` and `step` have no counterpart in the C++ that could be called alone: there they are in the
@@ -112,6 +117,8 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
 | `answers` | 32 of 32 | |
+| `rounds` | 30 of 30 | |
+| `pace` | 30 of 30 | |
 | `wire` | 23 of 23 | |
 | `digest` | 24 of 24 | |
 | `shelf` | 30 of 30 | |
@@ -119,6 +126,17 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `recall` | 46 of 46 | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
+- `mover-ring` and ds41-fast's ring, on a [stand-in](tests/trace/verbs) for libibverbs that connects four processes and
+  delivers writes in any order that RDMA allows. 60 rings with ranks of both, 40 with the port's only and 10 with
+  ds41-fast's only did 1,130 operations for the GPU and 614 exchanges between CPUs. Each result was the one that plain
+  arithmetic gives. In 12 more scripts both posted the same 19,974 writes and calls. In 90 rings one call failed in one
+  rank, or its cable was pulled. In 82 of them all four ranks stopped, and in 8 the rank could do without that call, as
+  ds41-fast's does.
+- `mover-disk` and ds41-fast's readers, on a [stand-in](tests/trace/disk) for the kernel. They made the same 124,128
+  calls in 100 scripts, with the same bytes and files. In 200 more scripts, with 228,375 calls, a call or a read failed
+  in 159. Again there was no difference, but for 22 that failed while the reader started only the results were compared.
+- 62 bugs that were put into `mover-ring` and `mover-disk`, one at a time. The checks missed 17 of them at first and were
+  made sharper. Now they find all.
 - How lanes, blocks, kernels, the CPU and the network card hand data over, against NVIDIA's memory model:
   [tests/litmus](tests/litmus) has each pattern of ds41-fast and of our kernels as a small test, and two model checkers
   say if the reader can miss the data. Ours are sound. Three of the original's aren't, and are in the bug list.
@@ -141,7 +159,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //orders //reads //wire //digest //shelf //label //recall //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //orders //reads //rounds //wire //digest //shelf //label //recall //pace //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

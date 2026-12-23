@@ -1,0 +1,276 @@
+-- When the tokens of each stream go out. Start at `give`, for one stream, and at `after_all`, `given` and `left`.
+
+pub mod Settings
+pub from Settings use *
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.pace.types use News, Pace, rule-Rule as Rule, stream-Sent as Sent, stream-Stream as Stream
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌, map
+from std.Path use ◌≡◌
+
+-- ## The rule
+
+abbrev pub at_most : (most value : ℕ) → ℕ
+at_most most value = cond (ltb most value) most value
+
+abbrev pub rule_for : (on : Bool) (gap long : ℕ) → Rule
+rule_for on gap long = record { on = on; gap = cond (ltb gap 60) 60 (at_most 5000 gap) * 1000; long = long }
+
+abbrev pub is_long : Rule → (rows : ℕ) → Bool
+is_long rule rows = rule.on && not (ltb rows rule.long)
+
+-- The time between two tokens in microseconds, if this many are held.
+abbrev pub interval : Rule → (held : ℕ) → ℕ
+interval rule held =
+    let even = 1000000 / cond (eqb held 0) 1 held in
+    cond (ltb even 5000) 5000 (at_most (rule.gap / 10 * 9) even)
+
+-- How long this many tokens last.
+abbrev pub covers : Rule → (held : ℕ) → ℕ
+covers _ zero = 0
+covers rule (suc held) = covers rule held + interval rule (suc held)
+
+-- ## One stream
+
+abbrev pub stream_for : (id : ℕ) (streams long : Bool) → Stream
+stream_for id streams long =
+    record { id = id; streams = streams; long = long; over = false; held = []; last_in = None; last_out = None }
+
+abbrev pub is_empty : {A : Type 0} → List A → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+abbrev pub no_later : (last : ℕ) → Option ℕ → Bool
+no_later _ None = true
+no_later last (Some time) = not (ltb last time)
+
+abbrev pub is_early : (last_in last_out : Option ℕ) → Bool
+is_early last_in last_out = no_later 4611686018427387904 last_in && no_later 4611686018427387904 last_out
+
+abbrev pub is_awaited : Stream → Bool
+is_awaited stream = stream.long && not stream.over
+
+-- The engine made these tokens.
+abbrev pub add : (now : ℕ) (tokens : List ℕ) (over : Bool) → Stream → Stream
+add now tokens over stream = record stream {
+    long = stream.long && is_empty tokens;
+    over = stream.over || over;
+    held = stream.held ++ tokens;
+    last_in = cond (is_empty tokens) stream.last_in (Some now);
+  }
+
+-- Whether its tokens go out one after the other. `waits` says that a long prompt waits for its first token.
+abbrev pub is_paced : (waits : Bool) → Stream → Bool
+is_paced waits stream = waits && (stream.streams && (not stream.over && not (ltb 256 (length stream.held))))
+
+abbrev pub time_after : (more : ℕ) → Option ℕ → ℕ
+time_after _ None = 0
+time_after more (Some last) = last + more
+
+-- When its next token goes out.
+abbrev pub due : Rule → (waits : Bool) → Stream → Option ℕ
+due rule waits stream =
+    cond (is_empty stream.held) None
+      (cond (is_paced waits stream) (Some (time_after (interval rule (length stream.held)) stream.last_out)) (Some 0))
+
+abbrev pub sent : (id : ℕ) → (tokens : List ℕ) → List Sent
+sent _ [] = []
+sent id (token ∷ rest) = record { id = id; token = token } ∷ sent id rest
+
+abbrev pub is_before : (now : ℕ) → Option ℕ → Bool
+is_before _ None = true
+is_before now (Some time) = ltb now time
+
+-- What goes out now: one token if they are paced, or else all.
+abbrev pub release : (paced : Bool) (now : ℕ) → Stream → (held : List ℕ) → List Sent × Stream
+release _ _ stream [] = ([], stream)
+release true now stream (token ∷ rest) =
+    ([ record { id = stream.id; token = token } ], record stream { held = rest; last_out = Some now })
+release false now stream (token ∷ rest) =
+    (sent stream.id (token ∷ rest), record stream { held = []; last_out = Some now })
+
+abbrev pub give : Rule → (waits : Bool) (now : ℕ) → Stream → List Sent × Stream
+give rule waits now stream =
+    cond (is_before now (due rule waits stream)) ([], stream) (release (is_paced waits stream) now stream stream.held)
+
+abbrev pub later : (more : ℕ) → Option ℕ → Option ℕ
+later _ None = None
+later more (Some time) = Some (more + time)
+
+-- When the client misses a token, if the engine makes nothing more.
+abbrev pub dry : Rule → Stream → Option ℕ
+dry rule stream =
+    cond stream.streams (later rule.gap (later (covers rule (length stream.held)) stream.last_out))
+      (later 1100000 stream.last_in)
+
+-- ## All streams
+
+abbrev pub has : (id : ℕ) → List Stream → Bool
+has _ [] = false
+has id (stream ∷ rest) = eqb stream.id id || has id rest
+
+abbrev pub place_of : (id : ℕ) → List Stream → Option ℕ
+place_of _ [] = None
+place_of id (stream ∷ rest) = cond (eqb stream.id id) (Some 0) (later 1 (place_of id rest))
+
+abbrev pub admitted : Rule → List Stream → (id : ℕ) (streams : Bool) (rows : ℕ) → List Stream × Bool
+admitted rule all id streams rows =
+    cond (has id all) (all, false) (all ++ [ stream_for id streams (is_long rule rows) ], true)
+
+abbrev pub is_awaiting : List Stream → Bool
+is_awaiting [] = false
+is_awaiting (stream ∷ rest) = is_awaited stream || is_awaiting rest
+
+abbrev pub waits : Rule → List Stream → Bool
+waits rule all = rule.on && is_awaiting all
+
+-- A stream after a request's news, and after all news.
+abbrev pub after_one : (now : ℕ) → News → Stream → Stream
+after_one now one stream = cond (eqb stream.id one.id) (add now one.tokens one.over stream) stream
+
+abbrev pub after : (now : ℕ) → List News → Stream → Stream
+after _ [] stream = stream
+after now (one ∷ rest) stream = after now rest (after_one now one stream)
+
+abbrev pub all_after_one : (now : ℕ) → News → List Stream → List Stream
+all_after_one _ _ [] = []
+all_after_one now one (stream ∷ rest) = after_one now one stream ∷ all_after_one now one rest
+
+abbrev pub after_all : (now : ℕ) → List News → List Stream → List Stream
+after_all _ [] all = all
+after_all now (one ∷ rest) all = after_all now rest (all_after_one now one all)
+
+abbrev pub settled : Rule → (waits : Bool) (now : ℕ) → List Stream → List Sent × List Stream
+settled _ _ _ [] = ([], [])
+settled rule waits now (stream ∷ rest) =
+    let (out, next) = give rule waits now stream in
+    let (more, left) = settled rule waits now rest in
+    (out ++ more, cond next.over left (next ∷ left))
+
+-- What goes out now, and what is left then.
+abbrev pub given : Rule → (now : ℕ) → List Stream → List Sent
+given rule now all = (settled rule (waits rule all) now all).0
+
+abbrev pub left : Rule → (now : ℕ) → List Stream → List Stream
+left rule now all = (settled rule (waits rule all) now all).1
+
+abbrev pub sooner : (a b : Option ℕ) → Option ℕ
+sooner None b = b
+sooner (Some a) None = Some a
+sooner (Some a) (Some b) = Some (cond (ltb a b) a b)
+
+abbrev pub first_due : Rule → (waits : Bool) → List Stream → Option ℕ
+first_due _ _ [] = None
+first_due rule waits (stream ∷ rest) = sooner (due rule waits stream) (first_due rule waits rest)
+
+-- When the next token goes out.
+abbrev pub earliest : Rule → List Stream → Option ℕ
+earliest rule all = first_due rule (waits rule all) all
+
+abbrev pub first_dry : Rule → List Stream → Option ℕ
+first_dry _ [] = None
+first_dry rule (stream ∷ rest) = sooner (dry rule stream) (first_dry rule rest)
+
+abbrev pub time_until : (now : ℕ) → Option ℕ → Option ℕ
+time_until _ None = None
+time_until now (Some time) = Some (at_most 60000000 (time - now))
+
+abbrev pub slack : Rule → (now : ℕ) → List Stream → Option ℕ
+slack rule now all = cond (waits rule all) (time_until now (first_dry rule all)) None
+
+-- ## What the clients get
+
+abbrev pub tokens_of : (id : ℕ) → List Sent → List ℕ
+tokens_of _ [] = []
+tokens_of id (one ∷ rest) = cond (eqb one.id id) (one.token ∷ tokens_of id rest) (tokens_of id rest)
+
+abbrev pub held_by : (id : ℕ) → List Stream → List ℕ
+held_by _ [] = []
+held_by id (stream ∷ rest) = cond (eqb stream.id id) stream.held (held_by id rest)
+
+abbrev pub news_for : (id : ℕ) → List News → List ℕ
+news_for _ [] = []
+news_for id (one ∷ rest) = cond (eqb one.id id) one.tokens [] ++ news_for id rest
+
+-- Whether a request is there and isn't over.
+abbrev pub is_open : (id : ℕ) → List Stream → Bool
+is_open _ [] = false
+is_open id (stream ∷ rest) = (eqb stream.id id && not stream.over) || is_open id rest
+
+abbrev pub is_over : (id : ℕ) → List News → Bool
+is_over _ [] = false
+is_over id (one ∷ rest) = (eqb one.id id && one.over) || is_over id rest
+
+abbrev pub holds_nothing : List Stream → Bool
+holds_nothing [] = true
+holds_nothing (stream ∷ rest) = is_empty stream.held && holds_nothing rest
+
+-- ## The state between two calls
+
+-- No request is there twice.
+abbrev pub are_distinct : List Stream → Bool
+are_distinct [] = true
+are_distinct (stream ∷ rest) = not (has stream.id rest) && are_distinct rest
+
+abbrev pub is_some : {A : Type 0} → Option A → Bool
+is_some None = false
+is_some (Some _) = true
+
+-- A stream that holds tokens gave one already, and gives the others one after the other.
+abbrev pub is_resting : (waits : Bool) → Stream → Bool
+is_resting waits stream =
+    not stream.over && (is_empty stream.held || (is_paced waits stream && is_some stream.last_out))
+
+abbrev pub all_rest : (waits : Bool) → List Stream → Bool
+all_rest _ [] = true
+all_rest waits (stream ∷ rest) = is_resting waits stream && all_rest waits rest
+
+abbrev pub Rested : Rule → List Stream → Type 0
+Rested rule all = (are_distinct all ≡ true) × (all_rest (waits rule all) all ≡ true)
+
+-- ## How long a token is held
+
+-- When the rule has given this token out, with `at` others before it. If more tokens come, it goes sooner.
+abbrev pub by : Rule → Stream → (at : ℕ) → ℕ
+by rule stream at = time_after (covers rule (suc at)) stream.last_out
+
+abbrev pub is_late : (now : ℕ) → Option ℕ → Bool
+is_late _ None = false
+is_late now (Some time) = ltb time now
+
+-- Token `at` of the stream `before` is out by its time, or its time is not later than it was. `next` is the stream
+-- after the news, and `all` are all streams after them.
+abbrev pub in_time : Rule → (now : ℕ) → (all : List Stream) → (next before : Stream) → (at : ℕ) → Bool
+in_time rule now all next before at =
+    let (out, rest) = give rule (waits rule all) now next in
+    cond (ltb at (length out)) (not (ltb (by rule before at) now))
+      (not (ltb (by rule before at) (by rule rest (at - length out))))
+
+-- ## What a reserve covers
+
+-- The stream at the time `later`, if each token goes out when it is due and the engine makes nothing more.
+abbrev pub is_due_by : (later : ℕ) → Option ℕ → Bool
+is_due_by _ None = false
+is_due_by later (Some time) = not (ltb later time)
+
+abbrev pub play : Rule → (tokens later : ℕ) → Stream → Stream
+play _ zero _ stream = stream
+play rule (suc more) later stream =
+    cond (is_due_by later (due rule true stream))
+      (play rule more later (give rule true (time_after 0 (due rule true stream)) stream).1) stream
+
+abbrev pub time_since : (now : ℕ) → Option ℕ → ℕ
+time_since _ None = 0
+time_since now (Some time) = now - time
+
+-- Whether the client doesn't wait too long at that time: no longer than the gap for the next token, or 1.1 seconds for
+-- an engine's step if it gets its answer in one piece.
+abbrev pub is_fine : Rule → (later : ℕ) → Stream → Bool
+is_fine rule later stream =
+    cond stream.streams
+      (not (ltb rule.gap (time_since later (play rule (length stream.held) later stream).last_out)))
+      (not (ltb 1100000 (time_since later stream.last_in)))

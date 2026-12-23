@@ -1,0 +1,173 @@
+//! The settings of the pace, as the environment has them.
+
+ghost { from Prim.Native.Nat use ◌≤◌ };
+ghost { from Rattle.pace.specs use chooses, clamped, counted };
+
+use std::vec::Vec;
+
+/// A number is only counted up to here. All limits are far below.
+const MANY: u64 = 1 << 32;
+
+#[total]
+fn is_blank(code: u8) -> bool
+    ensures { result ≡ specs.is_blank code }
+{
+    code == b' ' || (9 <= code && code <= 13)
+}
+
+/// `trim_ascii`.
+#[total]
+fn trimmed(text: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.trimmed text.now }
+{
+    let mut text = text;
+    while let [first, rest @ ..] = text {
+        if !is_blank(*first) {
+            break;
+        }
+        text = rest;
+    }
+    while let [rest @ .., last] = text {
+        if !is_blank(*last) {
+            break;
+        }
+        text = rest;
+    }
+    text
+}
+
+#[total]
+fn digit(code: u8) -> u64
+    ensures { result ≡ specs.digit code }
+{
+    match code {
+        b'0'..=b'9' => (code - b'0') as u64,
+        b'a'..=b'f' => (code - b'a') as u64 + 10,
+        b'A'..=b'F' => (code - b'A') as u64 + 10,
+        _ => 16,
+    }
+}
+
+/// What a setting says. `size` is at most 2^32.
+#[derive(Clone, Copy)]
+struct Number {
+    negative: bool,
+    size: u64,
+}
+
+/// `parse_base0_i64`: a number as C writes it: with a sign, and in base 16 after `0x` or in base 8 after `0`.
+#[total]
+fn number(text: &[u8]) -> Option<Number>
+    ensures { result ≡ counted text.now }
+{
+    let text = trimmed(text);
+    let (negative, size) = match text {
+        [b'-', rest @ ..] => (true, rest),
+        [b'+', rest @ ..] => (false, rest),
+        _ => (false, text),
+    };
+    let (base, digits) = match size {
+        [b'0', b'x', rest @ ..] => (16, rest),
+        [b'0', b'X', rest @ ..] => (16, rest),
+        [b'0', first, rest @ ..] => (8, size.split_at(1).1),
+        _ => (10, size),
+    };
+    if digits.len() == 0 {
+        return None;
+    }
+    let size = value(base, digits)?;
+    Some(Number { negative, size })
+}
+
+/// The number that these digits write, or `None` if one of them isn't a digit in this base.
+#[total]
+fn value(base: u64, digits: &[u8]) -> Option<u64>
+    requires { (8 ≤ base) × (base ≤ 16) }
+    ensures { result ≡ specs.at_most_many (specs.value base 0 digits.now) }
+{
+    let mut size = 0;
+    for code in digits {
+        let digit = digit(*code);
+        if base <= digit {
+            return None;
+        }
+        size = size * base + digit;
+        if MANY < size {
+            size = MANY;
+        }
+    }
+    Some(size)
+}
+
+#[total]
+fn read(text: &Option<Vec<u8>>) -> Option<Number>
+    ensures { result ≡ specs.read text.now }
+{
+    let Some(text) = text else { return None };
+    number(text.as_slice())
+}
+
+/// Whether a setting is there and says something.
+#[total]
+fn is_said(text: &Option<Vec<u8>>) -> bool
+    ensures { result ≡ specs.is_said text.now }
+{
+    let Some(text) = text else { return false };
+    trimmed(text.as_slice()).len() > 0
+}
+
+#[total]
+fn is_positive(number: &Option<Number>) -> bool
+    ensures { result ≡ specs.is_positive number.now }
+{
+    let Some(number) = number else { return false };
+    !number.negative && number.size > 0
+}
+
+/// `resolve_enabled_os`: whether streams are paced. `DS41_STREAM_PACE` says so if it has a number, then
+/// `DS41_PREFILL_SLICE` if it isn't blank, then `DS41_PREFILL_SLICE_ADAPTIVE`. Without any of them they are.
+#[total]
+pub fn is_on(own: &Option<Vec<u8>>, slice: &Option<Vec<u8>>, adaptive: &Option<Vec<u8>>) -> bool
+    ensures { result ≡ chooses own.now slice.now adaptive.now }
+{
+    let number = read(own);
+    if number.is_some() {
+        return is_positive(&number);
+    }
+    if is_said(slice) {
+        return is_positive(&read(slice));
+    }
+    !is_said(adaptive) || is_positive(&read(adaptive))
+}
+
+/// `resolve_env_i64`: a number between two bounds, or `other` if there is none.
+#[total]
+fn between(text: &Option<Vec<u8>>, other: u64, low: u64, high: u64) -> u64
+    requires { (low ≤ high) × (high ≤ 4294967296) }
+    ensures { result ≡ clamped (specs.whole text.now) other low high }
+{
+    let Some(number) = read(text) else { return other };
+    if number.negative || number.size < low {
+        low
+    } else if high < number.size {
+        high
+    } else {
+        number.size
+    }
+}
+
+/// `DS41_PREFILL_SLICE_GAP_MS`: how long a client may wait for its next token, in milliseconds.
+#[total]
+pub fn gap(text: &Option<Vec<u8>>) -> u64
+    ensures { result ≡ clamped (specs.whole text.now) 250 60 5000 }
+{
+    between(text, 250, 60, 5_000)
+}
+
+/// `DS41_PREFILL_SLICE_MIN_ROWS`: from how many tokens on a prompt is long.
+#[total]
+pub fn long(text: &Option<Vec<u8>>) -> u64
+    ensures { result ≡ clamped (specs.whole text.now) 2048 1025 1048576 }
+{
+    between(text, 2_048, 1_025, 1 << 20)
+}

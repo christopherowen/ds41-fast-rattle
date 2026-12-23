@@ -7,13 +7,10 @@
 
 pub mod coded;
 pub mod engram;
-pub mod mixes;
 pub mod weights;
 
 ds41_common::programs! {
     weights = weights::kernels,
-    mixes = mixes::kernels,
-    mix_parts = mixes::parts,
     engram = engram::kernels,
     coded_few = coded::few,
     coded_tiles = coded::tiles,
