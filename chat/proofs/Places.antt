@@ -4,16 +4,16 @@ mod Places where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.chat.crate.proofs.Marks use gap-none, marks-all, marks-append, marks-three, texts
 from Rattle.chat.crate.proofs.Own use own
-from Rattle.chat.specs.Blocks use block_said, blocks_said, closes, extra_said, extras_said, gap, opens, piece_said,
-    pieces_said, texts_said
+from Rattle.chat.specs.Blocks use
+    block_said, blocks_said, closes, extra_said, extras_said, gap, opens, piece_said, pieces_said, texts_said
 from Rattle.chat.specs.Content use content, content_from, grounding
 from Rattle.chat.specs.Images use block_images, images_of, order_of_images, piece_images
 from Rattle.chat.specs.Marks use all_of, is_one_of, marks
 from Rattle.chat.specs.Parts use add_all, dsml, is_empty, says, start, system, think_end
 from Rattle.chat.specs.Prompt use
-    asks, body_said, effort_said, encoded, end_said, first_wrong, goes_on_after, has_task, head_said, if_calls_said, is_system,
-    keeps, later_said, message_said, or_else, over, rest_encoded, setting_of, tail_said, task_said, thought_said, turn_said,
-    unless_images, unless_wrong, wrong_body, wrong_task
+    asks, body_said, effort_said, encoded, end_said, first_wrong, goes_on_after, has_task, head_said, if_calls_said,
+    is_system, keeps, later_said, message_said, or_else, over, rest_encoded, setting_of, tail_said, task_said,
+    thought_said, turn_said, unless_images, unless_wrong, wrong_body, wrong_task
 from Rattle.chat.specs.Tools use all_calls_said, all_params_said, call_said, kind_said, param_said, params_said
 from Rattle.chat.types use
     message-Block as Block, message-Call as Call, message-Message as Message, message-Param as Param,

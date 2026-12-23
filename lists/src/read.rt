@@ -2,8 +2,8 @@
 
 ghost {
     from Rattle.lists.specs use
-        Fits, Reads, added, added_token, entries_of, id_of, items_of, lists_of, merges, pair_of, part_of, split, text_of,
-        text_pair, vocab
+        Fits, Reads, added, added_token, entries_of, id_of, items_of, lists_of, merges, pair_of, part_of, split,
+        text_of, text_pair, vocab
 };
 ghost { from Rattle.json.specs use Means };
 ghost { from Rattle.json.types use Json as Value };
@@ -22,9 +22,9 @@ use tokens::vocabulary::{Listed, Pair};
 
 /// The lists of a file's text.
 ///
-/// `exact` says that they have what stands in the file, all of it and in its order. `Reads` writes each token and merge
-/// out again, and that is what the file has in its place. `all` says that no other file is refused than one that lacks
-/// a part, has one of another kind, or has an ID of 2^32 or more.
+/// `exact` says that they have what stands in the file, all of it and in its order: `Reads` writes each token and merge
+/// out again, and that is what the file has in its place. `all` says that every file with such lists is taken, if its
+/// IDs are below 2^32.
 #[total]
 pub fn read(text: &[u8]) -> Result<Lists, Wrong>
     ensures exact { (lists : Found) → result ≡ Ok lists → (file : Value) × Means text.now file × Reads file lists }
