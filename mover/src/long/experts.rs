@@ -17,7 +17,7 @@ use crate::weights::Layer;
 pub const PICKED: usize = 6;
 /// The most tiles of an expert's rows in a list, and the most tasks for the first product. `p16a_work_cap_`.
 pub const TILES: usize = 4096;
-const TASKS: usize = 24576;
+pub const TASKS: usize = 24576;
 /// The parts in which pairs are counted, each by a block.
 const PARTS: usize = 48;
 const COUNTS: usize = PARTS * EXPERTS;
