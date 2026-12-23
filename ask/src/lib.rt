@@ -5,11 +5,16 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+pub mod block;
 pub mod fault;
 pub mod image;
+pub mod message;
+pub mod order;
 pub mod params;
+pub mod python;
 pub mod stops;
 pub mod text;
+pub mod tool;
 pub mod whole;
 
 use decimal::Both;
@@ -86,4 +91,77 @@ pub struct Options {
     /// Requests share the start of their prompts only with those that have the same salt.
     pub salt: Option<Vec<u8>>,
     pub ignore_eos: bool,
+}
+
+/// A piece of a message.
+#[derive(Drop)]
+#[total]
+pub enum Block {
+    Text(Vec<u8>),
+    /// The tools that the model may call, a line for each, and what else it is told about them.
+    Tools(Vec<u8>, Vec<u8>),
+    /// What a system message says about the form of the answer.
+    Format(Vec<u8>),
+    /// A picture, by its place among those of the request.
+    Image(usize),
+    /// What a tool has answered to the call of this name.
+    Results(Vec<u8>, Vec<Block>),
+    /// A kind of piece that can't be shown.
+    Unsupported(Vec<u8>),
+}
+
+/// An argument of a call. The value is a text as it is, or JSON.
+#[derive(Drop)]
+#[total]
+pub struct Param {
+    pub name: Vec<u8>,
+    pub is_string: bool,
+    pub value: Vec<u8>,
+}
+
+#[derive(Drop)]
+#[total]
+pub struct Call {
+    pub name: Vec<u8>,
+    pub params: Vec<Param>,
+}
+
+/// What `tool_choice` says.
+#[derive(Drop)]
+#[total]
+pub enum Choice {
+    /// No tools at all.
+    NoTools,
+    MayCall,
+    MustCall,
+    MustCallThis(Vec<u8>),
+}
+
+#[derive(Drop)]
+#[total]
+pub struct Message {
+    pub role: Vec<u8>,
+    pub blocks: Vec<Block>,
+    pub reasoning: Option<Vec<u8>>,
+    pub calls: Vec<Call>,
+    /// What the calls are called by, in the same order. It is empty if nothing is said.
+    pub call_ids: Vec<Vec<u8>>,
+    /// The call that a message of a tool answers.
+    pub call_id: Vec<u8>,
+    /// It has tools of its own.
+    pub has_tools: bool,
+    pub task: Option<Vec<u8>>,
+    /// The model goes on with this message.
+    pub is_open: bool,
+}
+
+/// The messages of a request.
+#[derive(Drop)]
+#[total]
+pub struct Talk {
+    pub messages: Vec<Message>,
+    /// The files of the pictures, as they came in the request.
+    pub pictures: Vec<Vec<u8>>,
+    /// The places of the pictures in the order in which the messages show them.
+    pub shown: Vec<usize>,
 }

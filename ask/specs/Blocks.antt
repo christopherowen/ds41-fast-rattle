@@ -1,0 +1,88 @@
+-- What a message holds, piece by piece.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.ask.specs.Images use Said, is_empty, picture_of
+from Rattle.ask.specs.Params use field_of, given, text_in
+from Rattle.ask.specs.Texts use trimmed_text, unbilled
+from Rattle.ask.types use Block, Image, Results, Text, Unsupported
+from Rattle.http.specs use is_same
+from Rattle.json.specs use ascii
+from Rattle.json.types use Arr, Json, Json-list-view, Str
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, leb
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub or_empty : Option (List ℕ) → List ℕ
+or_empty None = []
+or_empty (Some text) = text
+
+abbrev pub list_of : Option Json → List Json
+list_of (Some (Arr items)) = Json-list-view items
+list_of _ = []
+
+abbrev pub text_of : (name : Prim.Native.String.String) → Json → Option (List ℕ)
+text_of name value = text_in (field_of name value)
+
+-- The pieces so far, and the pictures of the whole request so far.
+abbrev pub State : Type 0
+State = List Block × List (List ℕ)
+
+abbrev pub Stated : Type 0
+Stated = Result State (List ℕ)
+
+-- A text that has nothing left without its bill is left out.
+abbrev pub with_text : (strip : Bool) (raw : List ℕ) → List Block → List Block
+with_text false raw blocks = blocks ++ [ Text raw ]
+with_text true raw blocks =
+    cond (not (eqb (length (unbilled raw)) (length raw)) && is_empty (trimmed_text (unbilled raw))) blocks (blocks ++ [ Text (unbilled raw) ])
+
+abbrev pub kind_of : Json → List ℕ
+kind_of item = elim (text_of "type" item) [ None ↦ ascii "text" | Some kind ↦ kind ]
+
+abbrev pub kind_is : (name : Prim.Native.String.String) (kind : List ℕ) → Bool
+kind_is name kind = is_same kind (ascii name)
+
+abbrev pub with_picture : Said (List ℕ) → State → Stated
+with_picture (Err wrong) _ = Err wrong
+with_picture (Ok bytes) (blocks, pictures) = Ok (blocks ++ [ Image (length pictures) ], pictures ++ [ bytes ])
+
+abbrev pub with_results : (id : List ℕ) (blocks : List Block) → Stated → Stated
+with_results _ _ (Err wrong) = Err wrong
+with_results id blocks (Ok (found, pictures)) = Ok (blocks ++ [ Results id (Rattle.ask.types.Block-list-back found) ], pictures)
+
+abbrev pub picture_item : (sees : Bool) (kind : List ℕ) (item : Json) → State → Stated
+picture_item sees kind item state =
+    cond sees
+      (cond (leb 16 (length state.1)) (Err (ascii "too many images in request (max 16)")) (with_picture (picture_of (kind_is "image_url" kind) item) state))
+      (Err (ascii "vision is disabled; restart without --no-vision"))
+
+abbrev pub other_item : (strip mark : Bool) (kind : List ℕ) → Option (List ℕ) → State → State
+other_item strip _ _ (Some text) (blocks, pictures) = (with_text strip text blocks, pictures)
+other_item _ mark kind None (blocks, pictures) = (cond mark (blocks ++ [ Unsupported kind ]) blocks, pictures)
+
+-- `inner` reads what a result of a tool holds.
+abbrev pub with_item : (inner : Json → List (List ℕ) → Stated) (strip mark sees : Bool) (kind : List ℕ) (item : Json) → State → Stated
+with_item inner strip mark sees kind item state =
+    cond (kind_is "text" kind) (Ok (with_text strip (or_empty (text_of "text" item)) state.0, state.1))
+      (cond (kind_is "thinking" kind || kind_is "redacted_thinking" kind) (Ok state)
+        (cond (kind_is "image" kind || kind_is "image_url" kind) (picture_item sees kind item state)
+          (cond (kind_is "tool_result" kind)
+            (with_results (or_empty (text_of "tool_use_id" item)) state.0 (elim (field_of "content" item) [ None ↦ Ok ([], state.1) | Some value ↦ inner value state.1 ]))
+            (Ok (other_item strip mark kind (text_of "text" item) state)))))
+
+abbrev pub with_items : (inner : Json → List (List ℕ) → Stated) (strip mark sees : Bool) → List Json → Stated → Stated
+with_items _ _ _ _ _ (Err wrong) = Err wrong
+with_items _ _ _ _ [] (Ok state) = Ok state
+with_items inner strip mark sees (item ∷ rest) (Ok state) = with_items inner strip mark sees rest (with_item inner strip mark sees (kind_of item) item state)
+
+abbrev pub with_value : (inner : Json → List (List ℕ) → Stated) (strip mark sees : Bool) → Json → State → Stated
+with_value _ strip _ _ (Str text) (blocks, pictures) = Ok (with_text strip text blocks, pictures)
+with_value inner strip mark sees (Arr items) state = with_items inner strip mark sees (Json-list-view items) (Ok state)
+with_value _ _ _ _ _ state = Ok state
+
+-- `levels` says how deep results may stand in each other. No text that is read as JSON gets there.
+abbrev pub blocks_of : (levels : ℕ) (strip mark sees : Bool) → Json → (pictures : List (List ℕ)) → Stated
+blocks_of zero _ _ _ _ _ = Err (ascii "tool results nested too deeply")
+blocks_of (suc levels) strip mark sees value pictures = with_value (blocks_of levels false true sees) strip mark sees value ([], pictures)

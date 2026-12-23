@@ -1,0 +1,356 @@
+//! The messages of a request.
+
+ghost {
+    from Rattle.ask.specs use
+        Below, all_of, armed, begun, content_of, is_truth, join, join_tool, join_user, message_of_item,
+        own_blocks, plain_message, reasoning_of, talk_of, thoughts_from, with_tools, with_tools_block
+};
+ghost { from Rattle.json.specs use ascii };
+
+use crate::block::{blocks_of, list_in, push_all, text_or_empty, LEVELS};
+use crate::image::words;
+use crate::order::{ordered_messages, shown_in};
+use crate::params::{field, given, text_in};
+use crate::python::python_text;
+use crate::tool::{calls_of, schemas_of, tools_block};
+use crate::{Block, Call, Message, Talk};
+use http::bytes::is_same;
+use json::Json;
+use std::vec::Vec;
+
+// ---- One message
+
+#[total]
+fn copy_of(text: Option<&Vec<u8>>) -> Option<Vec<u8>>
+    ensures { result ≡ elim text [ Some text ↦ Some text.now | None ↦ None ] }
+{
+    match text {
+        Some(text) => Some(words(text)),
+        None => None,
+    }
+}
+
+/// `parse_assistant_thinking_blocks`
+#[total]
+fn thoughts_of(items: &[Json]) -> Option<Vec<u8>>
+    ensures { result ≡ thoughts_from None items.now }
+{
+    let mut thoughts: Option<Vec<u8>> = None;
+    for item in items {
+        let is_thought = match text_in(field(item, b"type")) {
+            Some(kind) => is_same(kind, b"thinking"),
+            None => false,
+        };
+        if !is_thought {
+            continue;
+        }
+        let Some(text) = text_in(field(item, b"thinking")) else { continue };
+        thoughts = Some(match thoughts {
+            Some(before) => {
+                let mut all = before;
+                all.push(b'\n');
+                all.push(b'\n');
+                all.extend_from_copies(text);
+                all
+            }
+            None => words(text),
+        });
+    }
+    thoughts
+}
+
+#[total]
+fn reasoning_of(item: &Json) -> Option<Vec<u8>>
+    ensures { result ≡ reasoning_of item.now }
+{
+    if let Some(text) = text_in(field(item, b"reasoning_content")) {
+        return Some(words(text));
+    }
+    if let Some(text) = text_in(field(item, b"reasoning")) {
+        return Some(words(text));
+    }
+    thoughts_of(list_in(field(item, b"content")))
+}
+
+/// The pieces of a message. Without content, a message of the user has one empty text.
+#[total]
+fn content_of(role: &[u8], sees: bool, content: Option<&Json>, pictures: &mut Vec<Vec<u8>>) -> Result<Vec<Block>, Vec<u8>>
+    ensures {
+        elim result [ Ok blocks ↦ Ok (blocks, pictures.new) | Err wrong ↦ Err wrong ]
+        ≡ content_of role.now sees (elim content [ Some value ↦ Some value.now | None ↦ None ]) pictures.old
+    }
+{
+    let is_user = is_same(role, b"user");
+    let strips = is_same(role, b"system") || is_same(role, b"developer") || is_user;
+    let marks = is_user || is_same(role, b"tool");
+    let mut empty = Vec::new();
+    match content {
+        None => {
+            if is_user {
+                empty.push(Block::Text(Vec::new()));
+            }
+            Ok(empty)
+        }
+        Some(value) => {
+            if is_user {
+                if let Json::Null = value {
+                    empty.push(Block::Text(Vec::new()));
+                    return Ok(empty);
+                }
+            }
+            blocks_of(value, strips, marks, sees, LEVELS, pictures)
+        }
+    }
+}
+
+#[total]
+fn no_pictures(role: &[u8]) -> Vec<u8>
+    ensures { result ≡ ascii "images are not supported in '" ++ (role.now ++ ascii "' messages") }
+{
+    let mut out = words(b"images are not supported in '");
+    out.extend_from_copies(role);
+    out.extend_from_copies(b"' messages");
+    out
+}
+
+/// What a system message says besides its text: its tools, and the form of the answer.
+#[total]
+fn own_blocks(item: &Json) -> Result<Vec<Block>, Vec<u8>>
+    ensures { result ≡ own_blocks item.now }
+{
+    let mut out = Vec::new();
+    let (lines, is_none) = schemas_of(None, list_in(field(item, b"tools")))?;
+    if !is_none {
+        out.push(Block::Tools(lines, Vec::new()));
+    }
+    if let Some(form) = given(item, b"response_format") {
+        out.push(Block::Format(python_text(form)));
+    }
+    Ok(out)
+}
+
+#[total]
+fn is_true(value: Option<&Json>) -> bool
+    ensures { result ≡ is_truth (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    match value {
+        Some(Json::Bool(is)) => *is,
+        _ => false,
+    }
+}
+
+#[total]
+fn message_of(sees: bool, item: &Json, pictures: &mut Vec<Vec<u8>>) -> Result<Message, Vec<u8>>
+    ensures {
+        elim result [ Ok message ↦ Ok (message, pictures.new) | Err wrong ↦ Err wrong ]
+        ≡ message_of_item sees item.now pictures.old
+    }
+{
+    let Some(role) = text_in(field(item, b"role")) else { return Err(words(b"message missing string 'role'")) };
+    let before = pictures.len();
+    let mut blocks = content_of(role, sees, field(item, b"content"), pictures)?;
+    let is_system = is_same(role, b"system");
+    let is_model = is_same(role, b"assistant");
+    if (is_system || is_same(role, b"developer") || is_model) && pictures.len() > before {
+        return Err(no_pictures(role));
+    }
+    let (calls, call_ids) = if is_model { calls_of(item)? } else { (Vec::new(), Vec::new()) };
+    if is_system {
+        push_all(&mut blocks, own_blocks(item)?);
+    }
+    Ok(Message {
+        role: words(role),
+        blocks,
+        reasoning: if is_model { reasoning_of(item) } else { None },
+        calls,
+        call_ids,
+        call_id: text_or_empty(item, b"tool_call_id"),
+        has_tools: !list_in(field(item, b"tools")).is_empty(),
+        task: copy_of(text_in(field(item, b"task"))),
+        is_open: is_true(field(item, b"wo_eos")),
+    })
+}
+
+// ---- Messages that belong together
+
+#[total]
+fn plain_message(role: &[u8], blocks: Vec<Block>) -> Message
+    ensures { result ≡ plain_message role.now blocks }
+{
+    Message {
+        role: words(role),
+        blocks,
+        reasoning: None,
+        calls: Vec::new(),
+        call_ids: Vec::new(),
+        call_id: Vec::new(),
+        has_tools: false,
+        task: None,
+        is_open: false,
+    }
+}
+
+#[total]
+fn finish(done: &mut Vec<Message>, last: Option<Message>)
+    ensures { done.new ≡ all_of (done.old, last) }
+{
+    if let Some(last) = last {
+        done.push(last);
+    }
+}
+
+#[total]
+fn join_tool(done: &mut Vec<Message>, last: Option<Message>, message: Message) -> Message
+    ensures { (done.new, Some result) ≡ join_tool (done.old, last) message }
+{
+    let answer = Block::Results(message.call_id, message.blocks);
+    if let Some(last) = last {
+        if is_same(&last.role, b"user") {
+            let mut last = last;
+            last.blocks.push(answer);
+            return last;
+        }
+        done.push(last);
+    }
+    let mut blocks = Vec::new();
+    blocks.push(answer);
+    plain_message(b"user", blocks)
+}
+
+#[total]
+fn join_user(done: &mut Vec<Message>, last: Option<Message>, message: Message) -> Message
+    ensures { (done.new, Some result) ≡ join_user (done.old, last) message }
+{
+    if let Some(last) = last {
+        if is_same(&last.role, b"user") && last.task.is_none() {
+            let mut last = last;
+            push_all(&mut last.blocks, message.blocks);
+            return last;
+        }
+        done.push(last);
+    }
+    message
+}
+
+/// The first half of `normalize_messages`, for one message. It gives the message that can still get more.
+#[total]
+fn join(done: &mut Vec<Message>, last: Option<Message>, message: Message) -> Message
+    ensures { (done.new, Some result) ≡ join (done.old, last) message }
+{
+    if is_same(&message.role, b"developer") {
+        finish(done, last);
+        let mut message = message;
+        message.role = words(b"system");
+        return message;
+    }
+    if is_same(&message.role, b"tool") {
+        return join_tool(done, last, message);
+    }
+    if is_same(&message.role, b"user") {
+        return join_user(done, last, message);
+    }
+    finish(done, last);
+    message
+}
+
+/// The message for the field `system`, if it says anything.
+#[total]
+fn begun(sees: bool, system: Option<&Json>) -> Result<Option<Message>, Vec<u8>>
+    ensures {
+        elim result [ Ok last ↦ Ok ([], last) | Err wrong ↦ Err wrong ]
+        ≡ begun sees (elim system [ Some value ↦ Some value.now | None ↦ None ])
+    }
+{
+    let Some(value) = system else { return Ok(None) };
+    let mut pictures = Vec::new();
+    let blocks = blocks_of(value, true, false, sees, LEVELS, &mut pictures)?;
+    if !pictures.is_empty() {
+        return Err(words(b"images are not supported in system messages"));
+    }
+    if blocks.is_empty() { Ok(None) } else { Ok(Some(plain_message(b"system", blocks))) }
+}
+
+// ---- The whole request
+
+#[total]
+fn with_tools_block(tools: Block, blocks: Vec<Block>) -> Vec<Block>
+    ensures { result ≡ with_tools_block tools blocks }
+{
+    let mut out = Vec::new();
+    let mut tools = Some(tools);
+    for block in blocks {
+        if let Block::Format(_) = &block {
+            if let Some(tools) = tools.take() {
+                out.push(tools);
+            }
+        }
+        out.push(block);
+    }
+    if let Some(tools) = tools {
+        out.push(tools);
+    }
+    out
+}
+
+#[total]
+fn armed(tools: Block, message: Message) -> Message
+    ensures { result ≡ armed tools message }
+{
+    let mut message = message;
+    if !message.has_tools {
+        message.blocks = with_tools_block(tools, message.blocks);
+        message.has_tools = true;
+    }
+    message
+}
+
+/// The first message has the tools. If it isn't a system message, there is a new one before it.
+#[total]
+fn with_tools(tools: Option<Block>, messages: Vec<Message>) -> Vec<Message>
+    ensures { result ≡ with_tools tools messages }
+{
+    let Some(tools) = tools else { return messages };
+    let mut out = Vec::new();
+    let mut tools = Some(tools);
+    for message in messages {
+        match tools.take() {
+            Some(tools) => {
+                if is_same(&message.role, b"system") {
+                    out.push(armed(tools, message));
+                } else {
+                    out.push(armed(tools, plain_message(b"system", Vec::new())));
+                    out.push(message);
+                }
+            }
+            None => out.push(message),
+        }
+    }
+    out
+}
+
+/// `parse_chat_messages_with_images`: the messages in the form in which the model gets them.
+///
+/// `sees` is false for a model without vision. The caller reads the pictures, and counts their tokens. Each place that is shown is
+/// that of a picture.
+#[total]
+pub fn talk_of(sees: bool, root: &Json) -> Result<Talk, Vec<u8>>
+    ensures value { result ≡ talk_of sees root.now }
+    ensures places { elim result [ Ok talk ↦ Below (length talk.pictures) talk.shown | Err _ ↦ ⊤ ] }
+{
+    let mut last = begun(sees, field(root, b"system"))?;
+    let Some(Json::Arr(items)) = field(root, b"messages") else { return Err(words(b"missing or non-array 'messages' field")) };
+    let mut done = Vec::new();
+    let mut pictures = Vec::new();
+    for item in items {
+        let message = message_of(sees, item, &mut pictures)?;
+        last = Some(join(&mut done, last, message));
+    }
+    finish(&mut done, last);
+    if done.is_empty() {
+        return Err(words(b"'messages' must not be empty"));
+    }
+    let tools = tools_block(root)?;
+    let messages = with_tools(tools, ordered_messages(done));
+    let shown = shown_in(&messages);
+    Ok(Talk { messages, pictures, shown })
+}

@@ -1,0 +1,409 @@
+-- Every place that is shown is that of a picture.
+from RattleGenerated.Prelude use ThisTarget
+mod Places where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.ask.specs use
+    Below, Calls, Joining, Made, Read-one, Reading, Said, State, Stated, all_answers, all_of, answers, armed, begun, begun_with, blocks_in, blocks_of, calls_in, calls_of,
+    checked, choice_of, content_of, field_of, filled, format_blocks, given, has_calls, in_one, is_answer, is_answered, is_blind, is_free, is_role, items_of, join, join_tool,
+    join_user, joined_one, kind_is, list_of, made_any, made_by, made_forced, made_free, made_this, made_with, marks, message_from, message_of_item, message_with, messages_from,
+    more_blocks, next_message, or_empty, ordered, ordered_message, ordered_messages, other_item, own_blocks, picture_item, picture_of, plain_message, python_text, qualified,
+    reading_from, reading_of, result_block, schemas_of, shown_block, shown_blocks, shown_in, slot, slots, strips, system_message, talk_from, talk_of, talk_with, text_of,
+    tools_block, tools_of, trimmed_text, unbilled, with_item, with_items, with_picture, with_results, with_text, with_tools, with_tools_block, with_value, is_empty, Lines
+from Rattle.ask.types use
+    Block, Block-list, Block-list-back, Choice, Format, Image, MayCall, Message, MustCall, MustCallThis, NoTools, Results, Talk, Text, Tools, Unsupported
+from Rattle.json.specs use ascii
+from Rattle.json.types use Arr, Bool as Truth, Json, Json-list-view, Null, Num, Obj, Str
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Option, Some, cond, false, inl, inr, leb, not, true, ⊤, ◌&&◌, ◌||◌
+from native.Bool use eqb, ltb
+from native.List use length, length-append
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+either : {A : Type 0} (P : A → Type 0) (is : Bool) (one other : A) → P one → P other → P (cond is one other)
+either _ true _ _ here _ = here
+either _ false _ _ _ here = here
+
+-- ---- Places
+
+below-append : (count : ℕ) (one other : List ℕ) → Below count one → Below count other → Below count (one ++ other)
+below-append _ [] _ _ there = there
+below-append count (_ ∷ one) other here there = (here.0, below-append count one other here.1 there)
+
+below-more : (count more : ℕ) (places : List ℕ) → count ≤ more → Below count places → Below more places
+below-more _ _ [] _ _ = tt
+below-more count more (_ ∷ places) less here = (omega only (here.0, less), below-more count more places less here.1)
+
+-- ---- Pieces that show some of the first `count` pictures only
+
+In : (count : ℕ) → List Block → Type 0
+In _ [] = ⊤
+In count (block ∷ rest) = Below count (shown_block block) × In count rest
+
+in-append : (count : ℕ) (one other : List Block) → In count one → In count other → In count (one ++ other)
+in-append _ [] _ _ there = there
+in-append count (_ ∷ one) other here there = (here.0, in-append count one other here.1 there)
+
+in-more : (count more : ℕ) (blocks : List Block) → count ≤ more → In count blocks → In more blocks
+in-more _ _ [] _ _ = tt
+in-more count more (block ∷ rest) less here = (below-more count more (shown_block block) less here.0, in-more count more rest less here.1)
+
+in-back : (count : ℕ) (blocks : List Block) → In count blocks → Below count (shown_blocks (Block-list-back blocks))
+in-back _ [] _ = tt
+in-back count (block ∷ rest) here = below-append count (shown_block block) (shown_blocks (Block-list-back rest)) here.0 (in-back count rest here.1)
+
+-- What is read shows pictures that are there, and no picture goes away.
+Good : (before : ℕ) → Stated → Type 0
+Good _ (Err _) = ⊤
+Good before (Ok (blocks, pictures)) = In (length pictures) blocks × (before ≤ length pictures)
+
+good-later : (before more : ℕ) (stated : Stated) → before ≤ more → Good more stated → Good before stated
+good-later _ _ (Err _) _ _ = tt
+good-later before more (Ok _) less here = (here.0, omega only (less, here.1))
+
+in-text : (count : ℕ) (strip : Bool) (raw : List ℕ) (blocks : List Block) → In count blocks → In count (with_text strip raw blocks)
+in-text count false raw blocks here = in-append count blocks [ Text raw ] here (tt, tt)
+in-text count true raw blocks here =
+    either (In count) (not (eqb (length (unbilled raw)) (length raw)) && is_empty (trimmed_text (unbilled raw))) blocks (blocks ++ [ Text (unbilled raw) ])
+      here (in-append count blocks [ Text (unbilled raw) ] here (tt, tt))
+
+good-picture : (found : Said (List ℕ)) (blocks : List Block) (pictures : List (List ℕ)) → In (length pictures) blocks
+    → Good (length pictures) (with_picture found (blocks, pictures))
+good-picture (Err _) _ _ _ = tt
+good-picture (Ok bytes) blocks pictures here =
+    let count : length (pictures ++ [ bytes ]) ≡ suc (length pictures) = length-append pictures [ bytes ] ∙ omega only in
+    let all = in-more (length pictures) (length (pictures ++ [ bytes ])) blocks (omega only (count)) here in
+    (in-append (length (pictures ++ [ bytes ])) blocks [ Image (length pictures) ] all ((omega only (count), tt), tt), omega only (count))
+
+good-results : (id : List ℕ) (blocks : List Block) (before : ℕ) (inside : Stated) → In before blocks → Good before inside → Good before (with_results id blocks inside)
+good-results _ _ _ (Err _) _ _ = tt
+good-results id blocks before (Ok (found, pictures)) here inside =
+    (in-append (length pictures) blocks [ Results id (Block-list-back found) ] (in-more before (length pictures) blocks inside.1 here)
+      (in-back (length pictures) found inside.0, tt), inside.1)
+
+mod _ (inner : Json → List (List ℕ) → Stated) (inner-good : (value : Json) (pictures : List (List ℕ)) → Good (length pictures) (inner value pictures)) where
+  good-item : (strip mark sees : Bool) (kind : List ℕ) (item : Json) (blocks : List Block) (pictures : List (List ℕ)) → In (length pictures) blocks
+      → Good (length pictures) (with_item inner strip mark sees kind item (blocks, pictures))
+  good-item strip mark sees kind item blocks pictures here =
+      either Fine (kind_is "text" kind) _ _ (in-text count strip (or_empty (text_of "text" item)) blocks here, omega only)
+        (either Fine (kind_is "thinking" kind || kind_is "redacted_thinking" kind) _ _ (here, omega only)
+          (either Fine (kind_is "image" kind || kind_is "image_url" kind) _ _ shows
+            (either Fine (kind_is "tool_result" kind) _ _ (good-results (or_empty (text_of "tool_use_id" item)) blocks count _ here (results (field_of "content" item)))
+              (other (text_of "text" item)))))
+    where
+      count : ℕ
+      count = length pictures
+      Fine : Stated → Type 0
+      Fine = Good (length pictures)
+      shows : Good (length pictures) (picture_item sees kind item (blocks, pictures))
+      shows = either (Good (length pictures)) sees _ _
+          (either (Good (length pictures)) (leb 16 (length pictures)) _ _ tt (good-picture (picture_of (kind_is "image_url" kind) item) blocks pictures here)) tt
+      results : (value : Option Json) → Good (length pictures) (elim value [ None ↦ Ok ([], pictures) | Some value ↦ inner value pictures ])
+      results None = (tt, omega only)
+      results (Some value) = inner-good value pictures
+      other : (text : Option (List ℕ)) → Good (length pictures) (Ok (other_item strip mark kind text (blocks, pictures)))
+      other (Some text) = (in-text (length pictures) strip text blocks here, omega only)
+      other None = (either (In (length pictures)) mark (blocks ++ [ Unsupported kind ]) blocks (in-append (length pictures) blocks [ Unsupported kind ] here (tt, tt)) here, omega only)
+
+  good-items : (strip mark sees : Bool) (before : ℕ) (items : List Json) (state : Stated) → Good before state
+      → Good before (with_items inner strip mark sees items state)
+  good-items _ _ _ _ [] (Err _) _ = tt
+  good-items _ _ _ _ (_ ∷ _) (Err _) _ = tt
+  good-items _ _ _ _ [] (Ok _) here = here
+  good-items strip mark sees before (item ∷ rest) (Ok (blocks, pictures)) here =
+      let next = good-item strip mark sees (Rattle.ask.specs.kind_of item) item blocks pictures here.0 in
+      good-items strip mark sees before rest (with_item inner strip mark sees (Rattle.ask.specs.kind_of item) item (blocks, pictures))
+        (good-later before (length pictures) _ here.1 next)
+
+  good-value : (strip mark sees : Bool) (value : Json) (pictures : List (List ℕ)) → Good (length pictures) (with_value inner strip mark sees value ([], pictures))
+  good-value strip _ _ (Str text) pictures = (in-text (length pictures) strip text [] tt, omega only)
+  good-value strip mark sees (Arr items) pictures = good-items strip mark sees (length pictures) (Json-list-view items) (Ok ([], pictures)) (tt, omega only)
+  good-value _ _ _ Null _ = (tt, omega only)
+  good-value _ _ _ (Truth _) _ = (tt, omega only)
+  good-value _ _ _ (Num _) _ = (tt, omega only)
+  good-value _ _ _ (Obj _) _ = (tt, omega only)
+
+good-blocks : (levels : ℕ) (strip mark sees : Bool) (value : Json) (pictures : List (List ℕ)) → Good (length pictures) (blocks_of levels strip mark sees value pictures)
+good-blocks zero _ _ _ _ _ = tt
+good-blocks (suc levels) strip mark sees value pictures = good-value (blocks_of levels false true sees) (good-blocks levels false true sees) strip mark sees value pictures
+
+-- ---- Messages
+
+Good-one : (before : ℕ) → Read-one → Type 0
+Good-one _ (Err _) = ⊤
+Good-one before (Ok (m, pictures)) = In (length pictures) m.blocks × (before ≤ length pictures)
+
+good-content : (role : List ℕ) (sees : Bool) (content : Option Json) (pictures : List (List ℕ)) → Good (length pictures) (content_of role sees content pictures)
+good-content role _ None pictures = (either (In (length pictures)) (is_role "user" role) [ Text [] ] [] (tt, tt) tt, omega only)
+good-content role sees (Some Null) pictures =
+    either (Good (length pictures)) (is_role "user" role) _ _ ((tt, tt), omega only) (good-blocks 64 (strips role) (marks role) sees Null pictures)
+good-content role sees (Some (Str text)) pictures = good-blocks 64 (strips role) (marks role) sees (Str text) pictures
+good-content role sees (Some (Arr items)) pictures = good-blocks 64 (strips role) (marks role) sees (Arr items) pictures
+good-content role sees (Some (Truth is)) pictures = good-blocks 64 (strips role) (marks role) sees (Truth is) pictures
+good-content role sees (Some (Num text)) pictures = good-blocks 64 (strips role) (marks role) sees (Num text) pictures
+good-content role sees (Some (Obj entries)) pictures = good-blocks 64 (strips role) (marks role) sees (Obj entries) pictures
+
+good-checked : (role : List ℕ) (before : ℕ) (stated : Stated) → Good before stated → Good before (checked role before stated)
+good-checked _ _ (Err _) _ = tt
+good-checked role before (Ok state) here = either (Good before) (is_blind role && ltb before (length state.1)) _ _ tt here
+
+-- Blocks that show nothing.
+Blind : Said (List Block) → Type 0
+Blind (Err _) = ⊤
+Blind (Ok blocks) = (count : ℕ) → In count blocks
+
+own-blind : (item : Json) → Blind (own_blocks item)
+own-blind item = go (schemas_of None (list_of (field_of "tools" item))) (given "response_format" item)
+  where
+    form : (value : Option Json) (count : ℕ) → In count (format_blocks value)
+    form None _ = tt
+    form (Some _) _ = (tt, tt)
+    go : (lines : Said Lines) (value : Option Json)
+        → Blind (elim lines [ Err wrong ↦ Err wrong | Ok (lines, is_none) ↦ Ok (cond is_none [] [ Tools lines [] ] ++ format_blocks value) ])
+    go (Err _) _ = tt
+    go (Ok (lines, is_none)) value = λ count.
+        in-append count (cond is_none [] [ Tools lines [] ]) (format_blocks value) (either (In count) is_none [] [ Tools lines [] ] tt (tt, tt)) (form value count)
+
+good-message : (sees : Bool) (item : Json) (pictures : List (List ℕ)) → Good-one (length pictures) (message_of_item sees item pictures)
+good-message sees item pictures = go (text_of "role" item)
+  where
+    from : (role : List ℕ) (stated : Stated) → Good (length pictures) stated → Good-one (length pictures) (message_from role item stated)
+    from _ (Err _) _ = tt
+    from role (Ok state) here = with-calls (calls_in role item)
+      where
+        with-more : (calls : Calls) (more : Said (List Block)) → Blind more
+            → Good-one (length pictures) (elim more [ Err wrong ↦ Err wrong | Ok more ↦ Ok (message_with role item state calls more) ])
+        with-more _ (Err _) _ = tt
+        with-more _ (Ok more) blind = (in-append (length state.1) state.0 more here.0 (blind (length state.1)), here.1)
+        blocks-blind : (is : Bool) → Blind (cond is (own_blocks item) (Ok []))
+        blocks-blind true = own-blind item
+        blocks-blind false = λ _. tt
+        with-calls : (calls : Said Calls)
+            → Good-one (length pictures) (elim calls [
+                | Err wrong ↦ Err wrong
+                | Ok calls ↦ elim (blocks_in role item) [ Err wrong ↦ Err wrong | Ok more ↦ Ok (message_with role item state calls more) ]
+              ])
+        with-calls (Err _) = tt
+        with-calls (Ok calls) = with-more calls (blocks_in role item) (blocks-blind (is_role "system" role))
+    go : (role : Option (List ℕ)) → Good-one (length pictures) (elim role [
+          | None ↦ Err (ascii "message missing string 'role'")
+          | Some role ↦ message_from role item (checked role (length pictures) (content_of role sees (field_of "content" item) pictures))
+        ])
+    go None = tt
+    go (Some role) = from role _ (good-checked role (length pictures) _ (good-content role sees (field_of "content" item) pictures))
+
+In-all : (count : ℕ) → List Message → Type 0
+In-all _ [] = ⊤
+In-all count (m ∷ rest) = In count m.blocks × In-all count rest
+
+In-last : (count : ℕ) → Option Message → Type 0
+In-last _ None = ⊤
+In-last count (Some m) = In count m.blocks
+
+In-both : (count : ℕ) → Joining → Type 0
+In-both count joining = In-all count joining.0 × In-last count joining.1
+
+all-append : (count : ℕ) (one other : List Message) → In-all count one → In-all count other → In-all count (one ++ other)
+all-append _ [] _ _ there = there
+all-append count (_ ∷ one) other here there = (here.0, all-append count one other here.1 there)
+
+all-more : (count more : ℕ) (messages : List Message) → count ≤ more → In-all count messages → In-all more messages
+all-more _ _ [] _ _ = tt
+all-more count more (m ∷ rest) less here = (in-more count more m.blocks less here.0, all-more count more rest less here.1)
+
+both-more : (count more : ℕ) (joining : Joining) → count ≤ more → In-both count joining → In-both more joining
+both-more count more (done, None) less here = (all-more count more done less here.0, tt)
+both-more count more (done, Some m) less here = (all-more count more done less here.0, in-more count more m.blocks less here.1)
+
+in-all-of : (count : ℕ) (joining : Joining) → In-both count joining → In-all count (all_of joining)
+in-all-of _ (_, None) here = here.0
+in-all-of count (done, Some last) here = all-append count done [ last ] here.0 (here.1, tt)
+
+in-join : (count : ℕ) (joining : Joining) (m : Message) → In-both count joining → In count m.blocks → In-both count (join joining m)
+in-join count joining m here there =
+    either (In-both count) (is_role "developer" m.role) _ _ (in-all-of count joining here, there)
+      (either (In-both count) (is_role "tool" m.role) _ _ (tool joining here)
+        (either (In-both count) (is_role "user" m.role) _ _ (user joining here) (in-all-of count joining here, there)))
+  where
+    answer : In count [ result_block m ]
+    answer = (in-back count m.blocks there, tt)
+    tool : (joining : Joining) → In-both count joining → In-both count (join_tool joining m)
+    tool (_, None) here = (here.0, answer)
+    tool (done, Some last) here =
+        either (In-both count) (is_role "user" last.role) _ _ (here.0, in-append count last.blocks [ result_block m ] here.1 answer)
+          (all-append count done [ last ] here.0 (here.1, tt), answer)
+    user : (joining : Joining) → In-both count joining → In-both count (join_user joining m)
+    user (_, None) here = (here.0, there)
+    user (done, Some last) here =
+        either (In-both count) (is_role "user" last.role && is_free last.task) _ _ (here.0, in-append count last.blocks m.blocks here.1 there)
+          (all-append count done [ last ] here.0 (here.1, tt), there)
+
+Good-reading : Reading → Type 0
+Good-reading (Err _) = ⊤
+Good-reading (Ok (joining, pictures)) = In-both (length pictures) joining
+
+good-reading : (sees : Bool) (items : List Json) (reading : Reading) → Good-reading reading → Good-reading (messages_from sees items reading)
+good-reading _ [] (Err _) _ = tt
+good-reading _ (_ ∷ _) (Err _) _ = tt
+good-reading _ [] (Ok _) here = here
+good-reading sees (item ∷ rest) (Ok (joining, pictures)) here =
+    good-reading sees rest (joined_one joining (message_of_item sees item pictures)) (one (message_of_item sees item pictures) (good-message sees item pictures))
+  where
+    one : (read : Read-one) → Good-one (length pictures) read → Good-reading (joined_one joining read)
+    one (Err _) _ = tt
+    one (Ok (m, after)) there = in-join (length after) joining m (both-more (length pictures) (length after) joining there.1 here) there.0
+
+good-all : (sees : Bool) (root : Json) → Good-reading (reading_of sees root)
+good-all sees root = from (begun sees (field_of "system" root)) (first (field_of "system" root))
+  where
+    Good-begun : Said Joining → Type 0
+    Good-begun (Err _) = ⊤
+    Good-begun (Ok joining) = In-both 0 joining
+    system : (blocks : List Block) → In 0 blocks → In-both 0 (system_message blocks)
+    system [] _ = (tt, tt)
+    system (_ ∷ _) here = (tt, here)
+    stated : (stated : Stated) → Good 0 stated → Good-begun (begun_with stated)
+    stated (Err _) _ = tt
+    stated (Ok (blocks, [])) here = system blocks here.0
+    stated (Ok (_, _ ∷ _)) _ = tt
+    first : (value : Option Json) → Good-begun (begun sees value)
+    first None = (tt, tt)
+    first (Some value) = stated (blocks_of 64 true false sees value []) (good-blocks 64 true false sees value [])
+    with-items : (joining : Joining) → In-both 0 joining → (items : Said (List Json))
+        → Good-reading (elim items [ Err wrong ↦ Err wrong | Ok items ↦ messages_from sees items (Ok (joining, [])) ])
+    with-items _ _ (Err _) = tt
+    with-items joining here (Ok items) = good-reading sees items (Ok (joining, [])) here
+    from : (joining : Said Joining) → Good-begun joining → Good-reading (reading_from sees root joining)
+    from (Err _) _ = tt
+    from (Ok joining) here = with-items joining here (items_of (field_of "messages" root))
+
+-- ---- The order of answers
+
+mod _ (count : ℕ) (ids : List (List ℕ)) where
+  in-answers : (at : ℕ) (blocks : List Block) → In count blocks → In count (answers ids at blocks)
+  in-answers _ [] _ = tt
+  in-answers at (block ∷ rest) here =
+      either (In count) (is_answer ids at block) (block ∷ answers ids at rest) (answers ids at rest) (here.0, in-answers at rest here.1) (in-answers at rest here.1)
+
+  in-all-answers : (left at : ℕ) (blocks : List Block) → In count blocks → In count (in_one (all_answers ids left at blocks))
+  in-all-answers zero _ _ _ = tt
+  in-all-answers (suc left) at blocks here =
+      in-append count (answers ids at blocks) (in_one (all_answers ids left (suc at) blocks)) (in-answers at blocks here) (in-all-answers left (suc at) blocks here)
+
+  In-slots : List (Option Block) → Type 0
+  In-slots [] = ⊤
+  In-slots (None ∷ rest) = In-slots rest
+  In-slots (Some block ∷ rest) = Below count (shown_block block) × In-slots rest
+
+  in-slots : (blocks : List Block) → In count blocks → In-slots (slots blocks)
+  in-slots [] _ = tt
+  in-slots (Results _ _ ∷ rest) here = in-slots rest here.1
+  in-slots (Text _ ∷ rest) here = (here.0, in-slots rest here.1)
+  in-slots (Tools _ _ ∷ rest) here = (here.0, in-slots rest here.1)
+  in-slots (Format _ ∷ rest) here = (here.0, in-slots rest here.1)
+  in-slots (Image _ ∷ rest) here = (here.0, in-slots rest here.1)
+  in-slots (Unsupported _ ∷ rest) here = (here.0, in-slots rest here.1)
+
+  in-filled : (places : List (Option Block)) (blocks : List Block) → In-slots places → In count blocks → In count (filled places blocks)
+  in-filled [] _ _ _ = tt
+  in-filled (Some _ ∷ rest) blocks here there = (here.0, in-filled rest blocks here.1 there)
+  in-filled (None ∷ rest) [] here _ = in-filled rest [] here tt
+  in-filled (None ∷ rest) (_ ∷ blocks) here there = (there.0, in-filled rest blocks here there.1)
+
+  in-ordered : (blocks : List Block) → In count blocks → In count (ordered ids blocks)
+  in-ordered blocks here = in-filled (slots blocks) (in_one (all_answers ids (length ids) 0 blocks)) (in-slots blocks here) (in-all-answers (length ids) 0 blocks here)
+
+  in-message : (m : Message) → In count m.blocks → In count (ordered_message ids m).blocks
+  in-message m here = either (λ m. In count m.blocks) (is_answered ids m) _ m (in-ordered m.blocks here) here
+
+in-messages : (count : ℕ) (ids : List (List ℕ)) (messages : List Message) → In-all count messages → In-all count (ordered_messages ids messages)
+in-messages _ _ [] _ = tt
+in-messages count ids (m ∷ rest) here =
+    either (In-all count) (has_calls m) (m ∷ ordered_messages m.call_ids rest) (ordered_message ids m ∷ ordered_messages ids rest)
+      (here.0, in-messages count m.call_ids rest here.1) (in-message count ids m here.0, in-messages count ids rest here.1)
+
+-- ---- The tools
+
+Blind-tools : Made → Type 0
+Blind-tools (Err _) = ⊤
+Blind-tools (Ok None) = ⊤
+Blind-tools (Ok (Some block)) = (count : ℕ) → Below count (shown_block block)
+
+tools-blind : (root : Json) → Blind-tools (tools_block root)
+tools-blind root = go (choice_of (field_of "tool_choice" root))
+  where
+    free : (lines : Said Lines) → Blind-tools (made_free lines)
+    free (Err _) = tt
+    free (Ok (_, true)) = tt
+    free (Ok (_, false)) = λ _. tt
+    any : (lines : Said Lines) → Blind-tools (made_any lines)
+    any (Err _) = tt
+    any (Ok (_, true)) = tt
+    any (Ok (_, false)) = λ _. tt
+    forced : (name : List ℕ) (lines : Said Lines) → Blind-tools (made_forced name lines)
+    forced _ (Err _) = tt
+    forced _ (Ok (_, true)) = tt
+    forced _ (Ok (_, false)) = λ _. tt
+    this : (tools : List Json) (name : Said (List ℕ)) → Blind-tools (made_this tools name)
+    this _ (Err _) = tt
+    this tools (Ok name) = forced name (schemas_of (Some name) tools)
+    by : (choice : Choice) (tools : List Json) → Blind-tools (made_by choice tools)
+    by NoTools _ = tt
+    by MayCall tools = free (schemas_of None tools)
+    by MustCall tools = any (schemas_of None tools)
+    by (MustCallThis name) tools = this tools (qualified name None)
+    listed : (choice : Choice) (tools : Said (List Json)) → Blind-tools (elim tools [ Err wrong ↦ Err wrong | Ok tools ↦ made_by choice tools ])
+    listed _ (Err _) = tt
+    listed choice (Ok tools) = by choice tools
+    go : (choice : Said Choice) → Blind-tools (made_with root choice)
+    go (Err _) = tt
+    go (Ok NoTools) = tt
+    go (Ok MayCall) = listed MayCall (tools_of (field_of "tools" root))
+    go (Ok MustCall) = listed MustCall (tools_of (field_of "tools" root))
+    go (Ok (MustCallThis name)) = listed (MustCallThis name) (tools_of (field_of "tools" root))
+
+mod _ (count : ℕ) (tools : Block) (blind : Below count (shown_block tools)) where
+  in-tools-block : (blocks : List Block) → In count blocks → In count (with_tools_block tools blocks)
+  in-tools-block [] _ = (blind, tt)
+  in-tools-block (Format _ ∷ _) here = (blind, here)
+  in-tools-block (Text _ ∷ rest) here = (here.0, in-tools-block rest here.1)
+  in-tools-block (Tools _ _ ∷ rest) here = (here.0, in-tools-block rest here.1)
+  in-tools-block (Image _ ∷ rest) here = (here.0, in-tools-block rest here.1)
+  in-tools-block (Results _ _ ∷ rest) here = (here.0, in-tools-block rest here.1)
+  in-tools-block (Unsupported _ ∷ rest) here = (here.0, in-tools-block rest here.1)
+
+  in-armed : (m : Message) → In count m.blocks → In count (armed tools m).blocks
+  in-armed m here = either (λ m. In count m.blocks) m.has_tools m _ here (in-tools-block m.blocks here)
+
+  in-tools : (messages : List Message) → In-all count messages → In-all count (with_tools (Some tools) messages)
+  in-tools [] _ = tt
+  in-tools (m ∷ rest) here =
+      either (In-all count) (is_role "system" m.role) _ _ (in-armed m here.0, here.1) (in-armed (plain_message (ascii "system") []) tt, here)
+
+in-shown : (count : ℕ) (messages : List Message) → In-all count messages → Below count (shown_in messages)
+in-shown _ [] _ = tt
+in-shown count (m ∷ rest) here =
+    below-append count (shown_blocks (Block-list-back m.blocks)) (shown_in rest) (in-back count m.blocks here.0) (in-shown count rest here.1)
+
+-- ---- The whole request
+
+pub Shows : Said Talk → Type 0
+Shows (Err _) = ⊤
+Shows (Ok talk) = Below (length talk.pictures) talk.shown
+
+pub talk-shows : (sees : Bool) (root : Json) → Shows (talk_of sees root)
+talk-shows sees root = from (reading_of sees root) (good-all sees root)
+  where
+    with-tools : (messages : List Message) (pictures : List (List ℕ)) → In-all (length pictures) messages → (made : Made) → Blind-tools made
+        → Shows (talk_with messages pictures made)
+    with-tools _ _ _ (Err _) _ = tt
+    with-tools messages pictures here (Ok None) _ = in-shown (length pictures) (ordered_messages [] messages) (in-messages (length pictures) [] messages here)
+    with-tools messages pictures here (Ok (Some tools)) blind =
+        in-shown (length pictures) (with_tools (Some tools) (ordered_messages [] messages))
+          (in-tools (length pictures) tools (blind (length pictures)) (ordered_messages [] messages) (in-messages (length pictures) [] messages here))
+    some : (messages : List Message) (pictures : List (List ℕ)) → In-all (length pictures) messages
+        → Shows (elim messages [ [] ↦ Err (ascii "'messages' must not be empty") | m ∷ rest ↦ talk_with (m ∷ rest) pictures (tools_block root) ])
+    some [] _ _ = tt
+    some (m ∷ rest) pictures here = with-tools (m ∷ rest) pictures here (tools_block root) (tools-blind root)
+    from : (reading : Reading) → Good-reading reading → Shows (talk_from root reading)
+    from (Err _) _ = tt
+    from (Ok (joining, pictures)) here = some (all_of joining) pictures (in-all-of (length pictures) joining here)

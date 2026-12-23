@@ -1,0 +1,89 @@
+-- Lists of lists, one for each call.
+mod Orders where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.ask.specs use all_answers, answers, is_answer, last_place
+from Rattle.ask.types use Block
+from Rattle.http.specs use is_same
+from RattleGenerated.Prelude use None, Some
+from native.Bool use eqb
+from native.List use drop, get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub empties : ℕ → List (List Block)
+empties zero = []
+empties (suc count) = [] ∷ empties count
+
+abbrev pub beside : (one other : List (List Block)) → List (List Block)
+beside [] _ = []
+beside (_ ∷ _) [] = []
+beside (a ∷ one) (b ∷ other) = (a ++ b) ∷ beside one other
+
+-- One more in one of the lists.
+abbrev pub put : (at : ℕ) (block : Block) → List (List Block) → List (List Block)
+put _ _ [] = []
+put zero block (some ∷ rest) = (some ++ [ block ]) ∷ rest
+put (suc at) block (some ∷ rest) = some ∷ put at block rest
+
+pub empties-length : (count : ℕ) → length (empties count) ≡ count
+empties-length zero = refl
+empties-length (suc count) = omega (empties-length count)
+
+pub empties-end : (count : ℕ) → empties count ++ [ [] ] ≡ empties (suc count)
+empties-end zero = refl
+empties-end (suc count) = ap (λ list. [] ∷ list) (empties-end count)
+
+pub beside-empties : (ids : List (List ℕ)) (count at : ℕ) (blocks : List Block) → beside (empties count) (all_answers ids count at blocks) ≡ all_answers ids count at blocks
+beside-empties _ zero _ _ = refl
+beside-empties ids (suc count) at blocks = ap (λ list. answers ids at blocks ∷ list) (beside-empties ids count (suc at) blocks)
+
+-- With no blocks left, the lists are complete.
+pub beside-done : (ids : List (List ℕ)) (some : List (List Block)) (count at : ℕ) → length some ≡ count → beside some (all_answers ids count at []) ≡ some
+beside-done _ [] _ _ _ = refl
+beside-done _ (_ ∷ _) zero _ never = absurd (omega (never))
+beside-done ids (a ∷ some) (suc count) at is = grind only (append-nil a, beside-done ids some count (suc at) (omega (is)))
+
+pub put-length : (at : ℕ) (block : Block) (some : List (List Block)) → length (put at block some) ≡ length some
+put-length _ _ [] = refl
+put-length zero _ (_ ∷ _) = refl
+put-length (suc at) block (_ ∷ some) = omega (put-length at block some)
+
+-- A block that is no answer changes nothing.
+pub answers-other : (ids : List (List ℕ)) (block : Block) (count at : ℕ) (rest : List Block) → ((at : ℕ) → is_answer ids at block ≡ false)
+    → all_answers ids count at (block ∷ rest) ≡ all_answers ids count at rest
+answers-other _ _ zero _ _ _ = refl
+answers-other ids block (suc count) at rest none = grind only (none at, answers-other ids block count (suc at) rest none)
+
+-- An answer to a call before those of the list changes nothing either.
+answers-before : (ids : List (List ℕ)) (block : Block) (from count at : ℕ) (rest : List Block) → ((at : ℕ) → is_answer ids at block ≡ eqb from at) → from < at
+    → all_answers ids count at (block ∷ rest) ≡ all_answers ids count at rest
+answers-before _ _ _ zero _ _ _ _ = refl
+answers-before ids block from (suc count) at rest is small = grind only (is at, small, answers-before ids block from count (suc at) rest is (omega (small)))
+
+pub answers-put : (ids : List (List ℕ)) (block : Block) (some : List (List Block)) (more count at : ℕ) (rest : List Block)
+    → ((other : ℕ) → is_answer ids other block ≡ eqb (at + more) other) → more < count → length some ≡ count
+    → beside (put more block some) (all_answers ids count at rest) ≡ beside some (all_answers ids count at (block ∷ rest))
+answers-put _ _ [] _ _ _ _ _ _ _ = refl
+answers-put _ _ (_ ∷ _) _ zero _ _ _ never _ = absurd (omega (never))
+answers-put ids block (a ∷ some) zero (suc count) at rest is _ _ =
+    let here : is_answer ids at block ≡ true = grind only (is at) in
+    let later = answers-before ids block at count (suc at) rest (λ other. is other ∙ ap (λ at. eqb at other) (omega)) (omega) in
+    grind only (here, later, append_assoc a [ block ] (answers ids at rest))
+answers-put ids block (a ∷ some) (suc more) (suc count) at rest is small long =
+    let here : is_answer ids at block ≡ false = grind only (is at) in
+    grind only (here, answers-put ids block some more count (suc at) rest (λ other. is other ∙ ap (λ at. eqb at other) (omega)) (omega (small)) (omega (long)))
+
+-- ---- The last place of a name
+
+pub place-found : (id : List ℕ) (ids : List (List ℕ)) (at : ℕ) (one : List ℕ) → get_elem? ids at ≡ Some one → is_same one id ≡ true
+    → last_place id (drop (suc at) ids) ≡ None → last_place id ids ≡ Some at
+place-found _ [] _ _ never _ _ = absurd (grind only (never))
+place-found id (_ ∷ ids) zero one here is none = grind only (here, is, none)
+place-found id (_ ∷ ids) (suc at) one here is none = grind only (place-found id ids at one here is none)
+
+pub place-none : (id : List ℕ) (ids : List (List ℕ)) (at : ℕ) (one : List ℕ) → get_elem? ids at ≡ Some one → is_same one id ≡ false
+    → last_place id (drop (suc at) ids) ≡ None → last_place id (drop at ids) ≡ None
+place-none _ [] _ _ never _ _ = absurd (grind only (never))
+place-none id (_ ∷ ids) zero one here is none = grind only (here, is, none)
+place-none id (_ ∷ ids) (suc at) one here is none = place-none id ids at one here is none

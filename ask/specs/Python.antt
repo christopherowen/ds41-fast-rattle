@@ -1,0 +1,88 @@
+-- JSON as Python writes it, which is what the model has learned.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.decimal.specs use infinite, is_e, is_point, short_of, size_in
+from Rattle.decimal.types use Short, Size
+from Rattle.json.specs use written
+from Rattle.json.types use
+    Arr, Entry, Entry-list, Entry-list-cons, Entry-list-nil, Json, Json-list, Json-list-cons, Json-list-nil, Null, Num, Obj, Str, make
+from Rattle.json.types use Bool as Truth
+from RattleGenerated.Prelude use None, Some, leb
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub zeros : ℕ → List ℕ
+zeros zero = []
+zeros (suc n) = 48 ∷ zeros n
+
+-- At least two digits.
+abbrev pub two_digits : ℕ → List ℕ
+two_digits n = cond (ltb n 10) (48 ∷ of_natural n) (of_natural n)
+
+-- `top` is the place of the first digit, and 400 is that of the ones.
+abbrev pub exponent_text : (top : ℕ) → List ℕ
+exponent_text top = 101 ∷ cond (ltb top 400) (45 ∷ two_digits (400 - top)) (43 ∷ two_digits (top - 400))
+
+-- A point behind the first digit, if there are more.
+abbrev pub pointed : List ℕ → List ℕ
+pointed [] = []
+pointed (c ∷ []) = [ c ]
+pointed (c ∷ d ∷ rest) = c ∷ 46 ∷ d ∷ rest
+
+-- From 10^-4 up to 10^16 there is no exponent, and at least one digit behind the point.
+abbrev pub laid_out : (digits : List ℕ) (place top : ℕ) → List ℕ
+laid_out digits place top =
+    cond (ltb top 396 || leb 416 top) (pointed digits ++ exponent_text top)
+      (cond (ltb top 400) (48 ∷ 46 ∷ (zeros (399 - top) ++ digits))
+        (cond (leb 400 place) (digits ++ (zeros (place - 400) ++ [ 46, 48 ]))
+          (take (top - 399) digits ++ (46 ∷ drop (top - 399) digits))))
+
+abbrev pub short_text : Short → List ℕ
+short_text short = laid_out (of_natural short.digits) short.place (short.place + length (of_natural short.digits) - 1)
+
+-- "0.0" and "Infinity"
+abbrev pub size_text : (bits : ℕ) → List ℕ
+size_text bits = cond (eqb bits 0) [ 48, 46, 48 ] (cond (eqb bits infinite) [ 73, 110, 102, 105, 110, 105, 116, 121 ] (short_text (short_of bits)))
+
+abbrev pub float_text : Size → List ℕ
+float_text size = cond size.negative (45 ∷ size_text size.bits) (size_text size.bits)
+
+abbrev pub is_whole : List ℕ → Bool
+is_whole [] = true
+is_whole (c ∷ rest) = not (is_point c || is_e c) && is_whole rest
+
+abbrev pub is_minus_zero : List ℕ → Bool
+is_minus_zero (sign ∷ digit ∷ []) = eqb sign 45 && eqb digit 48
+is_minus_zero _ = false
+
+-- `repr` of the number that Python reads from a text. Texts with more than 1100 digits stay as they are.
+abbrev pub python_number : List ℕ → List ℕ
+python_number text =
+    cond (is_whole text) (cond (is_minus_zero text) [ 48 ] text)
+      (elim (size_in text) [ None ↦ text | Some size ↦ float_text size ])
+
+abbrev mutual
+  pub pythonic : Json → Json
+  pythonic Null = Null
+  pythonic (Truth is) = Truth is
+  pythonic (Num text) = Num (python_number text)
+  pythonic (Str text) = Str text
+  pythonic (Arr items) = Arr (pythonic_items items)
+  pythonic (Obj entries) = Obj (pythonic_entries entries)
+
+  pub pythonic_items : Json-list → Json-list
+  pythonic_items Json-list-nil = Json-list-nil
+  pythonic_items (Json-list-cons item rest) = Json-list-cons (pythonic item) (pythonic_items rest)
+
+  pub pythonic_entry : Entry → Entry
+  pythonic_entry (make name value) = make name (pythonic value)
+
+  pub pythonic_entries : Entry-list → Entry-list
+  pythonic_entries Entry-list-nil = Entry-list-nil
+  pythonic_entries (Entry-list-cons entry rest) = Entry-list-cons (pythonic_entry entry) (pythonic_entries rest)
+
+abbrev pub python_text : Json → List ℕ
+python_text value = written true (pythonic value)

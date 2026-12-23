@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Drops {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+use Rattle.ask.crate.needs {𝓁} as goal
+from Rattle.ask.specs use depth_block, depth_blocks
+from Rattle.ask.types use Block, Block-list-back
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?
+from std.List use List, [], ◌∷◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- A piece ends its drop, since what is in it is smaller.
+pub block-smaller : (blocks : List Block) (at : ℕ) (block : Block) → get_elem? blocks at ≡ Some block
+    → depth_block block < suc (depth_blocks (Block-list-back blocks))
+block-smaller [] _ _ never = absurd (grind only never)
+block-smaller (_ ∷ _) zero _ found = grind only found
+block-smaller (_ ∷ rest) (suc at) block found = omega only (block-smaller rest at block found)
+
+pub Block-impl-Drop-drop-drop-value-field-1-ends : goal.Block-impl-Drop-drop-drop-value-field-1-ends-goal
+Block-impl-Drop-drop-drop-value-field-1-ends it _ limit within =
+    ((λ at block found. (record {}, omega only (block-smaller it.in-Results.field-1 at block found, ap depth_block it.in-Results.is, within))),
+      ((λ _ _ _. tt), ((λ _ _ _ _. tt), ((λ _ _ _. tt), ((λ _ _ _ _ _. tt), tt)))), λ _. tt)
