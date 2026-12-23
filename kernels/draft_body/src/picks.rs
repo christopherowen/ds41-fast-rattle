@@ -69,7 +69,7 @@ impl Rest {
             (self.most, self.sum) = (most, sum);
         } else if most > self.most {
             let less = self.most - most;
-            self.sum = if less > -88.0 { self.sum * less.exp() } else { 0.0 } + sum;
+            self.sum = if less > -88.0 { product(self.sum, less.exp()) } else { 0.0 } + sum;
             self.most = most;
         } else {
             let less = most - self.most;
@@ -162,8 +162,8 @@ impl Pick {
         let most = warp::redux_sync_max_i32(ALL, order);
         let token = warp::redux_sync_min_i32(ALL, if order == most { self.token } else { i32::MAX });
         let lane = warp::ballot_sync(ALL, self.token == token && order == most).trailing_zeros();
-        let key = if RACE { warp::shuffle_f32_sync(ALL, self.key, lane) } else { NONE };
-        Pick { key, value: warp::shuffle_f32_sync(ALL, self.value, lane), token }
+        let value = warp::shuffle_f32_sync(ALL, self.value, lane);
+        Pick { key: if RACE { warp::shuffle_f32_sync(ALL, self.key, lane) } else { value }, value, token }
     }
 }
 

@@ -24,7 +24,7 @@ include/ds41_dspark_body_opt.cuh dspark_sinkhorn_tiles_kernel ported streams::ba
 include/ds41_dspark_fast_body.cuh dspark_asym_lse_final_pack_p17f_kernel ported picks::join_12, picks::join_8, picks::join_4
 include/ds41_dspark_fast_body.cuh dspark_kv_norm_rope_qdq_scatter_pred_kernel ported keys::keys_to_window
 include/ds41_dspark_fast_body.cuh dspark_main_norm_quant_5120_kernel ported keys::norm_and_quantize
-include/ds41_dspark_fast_body.cuh dspark_markov_asym_p17f_part_kernel todo 844 lines
+include/ds41_dspark_fast_body.cuh dspark_markov_asym_p17f_part_kernel ported scores::best1, best2, best4, best8 and best16, with _wide for 512 columns and _int8 for the packed head
 include/ds41_dspark_fast_body.cuh dspark_reduce_asym_top16_lse_pack_p17f_kernel ported choice::choose
 include/ds41_dspark_fast_body.cuh dspark_ring_fused_mhc_epilogue_256t_kernel ported streams::update_streams_from_sums for floats, streams::update_streams_from_quarters for bf16
 include/ds41_dspark_fast_body.cuh dspark_unpack_meta_slab_kernel ported setup::unpack_batch
@@ -51,7 +51,7 @@ src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_gemm_kernel ported eagle::mul
 src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_qkv_kernel ported eagle::project_16 off DS41_EAGLE3_PATH
 src/runtime/17_eagle3_kernels.cuh rt_eag3_mxfp4_tc_swiglu_kernel ported eagle::gate_16 off DS41_EAGLE3_PATH
 src/runtime/17_eagle3_kernels.cuh rt_eag3_rmsnorm_f32_kernel ported eagle::norm off DS41_EAGLE3_PATH
-src/runtime/17_eagle3_kernels.cuh rt_eag3_rope_kv_gqa_attn_kernel todo 81 lines
+src/runtime/17_eagle3_kernels.cuh rt_eag3_rope_kv_gqa_attn_kernel ported eagle::attend_to_steps off DS41_EAGLE3_PATH
 src/runtime/17_eagle3_kernels.cuh rt_eag3_tap_down_silu_kernel ported eagle::shrink_1, eagle::shrink_8, eagle::shrink_16 off DS41_EAGLE3_PATH
 src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_final_kernel ported eagle::best_of_parts off DS41_EAGLE3_PATH
 src/runtime/17_eagle3_kernels.cuh rt_eag3_vocab_head_part_kernel ported eagle::best_token_1, eagle::best_token_8 off DS41_EAGLE3_PATH

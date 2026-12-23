@@ -417,11 +417,11 @@ macro_rules! best {
                             }
 
                             // What is on no place now goes to the rest.
-                            let exponent = |it: Pick, counts: bool| {
-                                if counts && it.token >= 0 { product(it.value, draft.by) } else { NONE }
-                            };
-                            let mine = [exponent(mine[0], true), exponent(mine[1], finds)];
-                            let most = most_of_warp(mine[0].max(mine[1]));
+                            let counts = [mine[0].token >= 0, finds && mine[1].token >= 0];
+                            let mine = [product(mine[0].value, draft.by), product(mine[1].value, draft.by)];
+                            let a = if counts[0] { mine[0] } else { NONE };
+                            let b = if counts[1] { mine[1] } else { NONE };
+                            let most = most_of_warp(a.max(b));
                             if lane == 0 {
                                 unsafe { WEIGHTS[warp] = most };
                             }
@@ -437,8 +437,11 @@ macro_rules! best {
                             if finite(most) {
                                 let mut sum = 0.0;
                                 each!(K in [0 1] {
-                                    if mine[K] - most > -88.0 {
-                                        sum += (mine[K] - most).exp();
+                                    if counts[K] {
+                                        let less = mine[K] - most;
+                                        if less > -88.0 {
+                                            sum += less.exp();
+                                        }
                                     }
                                 });
                                 let sum = warp_sum_down!(sum);
