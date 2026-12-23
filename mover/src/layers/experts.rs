@@ -134,7 +134,7 @@ impl Experts {
                 self.pick(on, weights, 0..count, Some((images, half.first, 1)), None)?;
                 if count < PARTED { self.list_few(on, count)? } else { self.list(on, count, 0, rows)? }
             }
-            None if count <= EARLY => self.pick_and_list_few(on, weights, count)?,
+            None if count <= EARLY => self.pick_and_list_few(on, weights, count, None)?,
             None => self.pick_and_list(on, weights, count)?,
         }
         let sent = match count {
