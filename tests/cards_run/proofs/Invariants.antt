@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌<◌
+from Rattle.cards_run.crate.given use main-given, rails-given
+from RattleGenerated.Prelude use ⊤
+
+abbrev pub main {𝓁} : main-given {𝓁, _}
+main = record { loop-meeting = λ _. ⊤; }
+
+abbrev pub rails {𝓁} : rails-given {𝓁, _}
+rails = record { loop-at = λ now. 11 < now.at; }

@@ -1,0 +1,141 @@
+//! One rank of the engine: `engine --rank R …`. `settings` has all arguments, and `docs/engine.md` the plan.
+//!
+//! The launcher starts this rank's mover too, and connects them: the engine writes orders into file 3, and reads answers
+//! from file 4. It ends with 0 if the engine was told to stop, with 2 if its settings are wrong, and else with 1.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod lead;
+mod log;
+mod usual;
+
+use cards::{Rails, What};
+use crew::follower::Follower;
+use crate::log::{copy, digit, say};
+use links::clock::{self, SECOND};
+use links::meet::Started;
+use links::star::Links;
+use pipes::Pipes;
+use ranks::follow::{self, End};
+use ranks::ring::{self, Apart};
+use ranks::start;
+use settings::{Settings, Why};
+use std::env;
+use std::vec::Vec;
+
+const PIPES: Pipes = Pipes { orders: 3, answers: 4 };
+/// How long the ranks wait for each other at the start.
+const MEETING: u64 = 120 * SECOND;
+/// How long a mover may take for each step until its network cards are connected.
+const CARDS: u64 = 60 * SECOND;
+/// How long the rest of a message may take once it has begun.
+const MESSAGE: u64 = 10 * SECOND;
+
+fn main() -> u8
+    always io { ⊤ }
+{
+    let mut all = env::args();
+    let _ = all.next_bytes();
+    let mut args = Vec::new();
+    while let Some(text) = all.next_bytes() {
+        args.push(copy(text));
+    }
+    let settings = match settings::read(args.as_slice()) {
+        Ok(settings) => settings,
+        Err(wrong) => {
+            let why: &[u8] = match wrong.why {
+                Why::Unknown => b" is no setting",
+                Why::Twice => b" is there twice",
+                Why::Missing => b" is missing, or it has no value",
+                Why::Value => b" can't have this value",
+            };
+            say(&[wrong.name.as_slice(), why]);
+            return 2;
+        }
+    };
+    let Some(links) = meet(&settings) else {
+        return 1;
+    };
+    if links.rank() == 0 {
+        return lead::lead(&settings, links);
+    }
+    follow_all(&settings, links)
+}
+
+/// Meets the other ranks, which have to run the same programs with the same settings.
+fn meet(settings: &Settings) -> Option<Links>
+    always io { ⊤ }
+{
+    match start::meet(settings, after(MEETING)) {
+        Started::Ready(links) => Some(links),
+        Started::Differ(problems) => {
+            for problem in problems.as_slice() {
+                say(&[b"rank ", digit(problem.rank).as_slice(), b" doesn't run the same as rank 0, or can't run it"]);
+            }
+            None
+        }
+        Started::Failed => {
+            say(&[b"not all ranks are there"]);
+            None
+        }
+    }
+}
+
+/// What a rank other than 0 does.
+fn follow_all(settings: &Settings, links: Links) -> u8
+    requires worker { links.rank ≡ 0 → ⊥ }
+    always io { ⊤ }
+{
+    let mut links = links;
+    let mut follower = Follower::new(settings.rank, copy(settings.pack.as_slice()), start::SLAB_BYTES, settings.floor as u64);
+    let end = follow::run(&mut links, PIPES, &mut follower, MESSAGE, true);
+    let End::Loaded = end else {
+        return over(end);
+    };
+    let rails = Rails { first: copy(settings.card.as_slice()), second: copy(settings.other_card.as_slice()), index: settings.index };
+    if let Err(apart) = ring::connect(&mut links, PIPES, &rails, settings.cpu, CARDS) {
+        tell(&apart);
+        return 1;
+    }
+    over(follow::run(&mut links, PIPES, &mut follower, MESSAGE, false))
+}
+
+fn over(end: End) -> u8
+    always io { ⊤ }
+{
+    match end {
+        End::Stopped => return 0,
+        End::Loaded => (),
+        End::NoLeader => say(&[b"rank 0 is gone, or it said something that is no order"]),
+        End::NoMover => say(&[b"the mover is gone, or it failed"]),
+    }
+    1
+}
+
+/// Why the network cards don't reach each other.
+fn tell(apart: &Apart)
+    always io { ⊤ }
+{
+    match apart {
+        Apart::Names => say(&[b"no network cards have such names"]),
+        Apart::NoLinks => say(&[b"a rank is gone"]),
+        Apart::Trouble(troubles) => {
+            for trouble in troubles.as_slice() {
+                say(&[b"the network cards of rank ", digit(trouble.rank as usize).as_slice(), match trouble.what {
+                    What::Failed => b" can't be used",
+                    _ => b" don't fit to the others",
+                }]);
+            }
+        }
+    }
+}
+
+fn after(time: u64) -> u64
+    always io { ⊤ }
+{
+    match clock::now() {
+        Some(now) if now <= u64::MAX - time => now + time,
+        _ => 0,
+    }
+}

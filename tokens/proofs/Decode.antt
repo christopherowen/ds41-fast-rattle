@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Decode {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.calls.types use Letter
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.tokens.crate.proofs.Steps {𝓁} use grown
 use Rattle.tokens.crate.needs {𝓁} as goal
@@ -8,7 +9,7 @@ from Rattle.tokens.specs.Decode use all_tokens, ended_letters, marked, said_from
 from Rattle.tokens.specs.Utf8 use nothing
 from Rattle.tokens.specs.Vocabulary use known
 from Rattle.tokens.specs.Words use Vocabulary
-from Rattle.tokens.types use decode-Letter as Letter, utf8-Started as Started
+from Rattle.tokens.types use utf8-Started as Started
 from native.List use drop, drop_of_length-le, length
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌

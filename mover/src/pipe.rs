@@ -1,9 +1,12 @@
 //! How orders and answers go through the two pipes to the engine.
 //!
+//! Orders 33 to 35 connect the ranks and have words of their own (`cards`). All others are in `orders`.
+//!
 //! A message is two words, its kind and how many words follow, and then these. The mover answers each order before it
 //! reads the next one. If anything goes wrong, it says so in a last answer and ends: what the GPU has may be wrong
 //! then, and only the engine can decide what to do about that.
 
+use crate::cards;
 use crate::check;
 use crate::error::{During, Error, Result};
 use crate::orders::{Answer, Order};
@@ -58,19 +61,26 @@ pub fn answers() -> Result<File> {
 /// Whoever carries out orders.
 pub trait Obey {
     fn obey(&mut self, order: Order) -> Result<Answer>;
+
+    /// Carries out an order that connects the ranks.
+    fn meet(&mut self, order: cards::Order) -> Result<cards::Answer> {
+        Err(Error::new(format!("order {} is for a ring", order.kind())))
+    }
 }
 
 /// Carries out orders until the last one, or until something goes wrong.
 pub fn serve(from: &mut impl Read, to: &mut impl Write, mover: &mut impl Obey) -> Result<()> {
     loop {
         let done = next(from, mover);
-        let answer = match &done {
-            Ok((answer, _)) => answer.clone(),
-            Err(error) => Answer::Failed(error.to_string()),
+        let told = match &done {
+            Ok((kind, words, _)) => write(to, *kind, words),
+            Err(error) => {
+                let failed = Answer::Failed(error.to_string());
+                write(to, failed.kind(), &failed.words())
+            }
         };
-        let told = write(to, answer.kind(), &answer.words());
         // The first of the two is why it ends.
-        let (_, last) = done?;
+        let (_, _, last) = done?;
         told?;
         if last {
             return Ok(());
@@ -78,12 +88,17 @@ pub fn serve(from: &mut impl Read, to: &mut impl Write, mover: &mut impl Obey) -
     }
 }
 
-/// The answer to the next order, and whether that was the last one.
-fn next(from: &mut impl Read, mover: &mut impl Obey) -> Result<(Answer, bool)> {
+/// The kind and the words of the answer to the next order, and whether that was the last one.
+fn next(from: &mut impl Read, mover: &mut impl Obey) -> Result<(u32, Vec<u32>, bool)> {
     let (kind, words) = read(from)?.ok_or_else(|| Error::new("the engine is gone"))?;
+    if cards::is_one(kind) {
+        let answer = mover.meet(cards::Order::read(kind, &words)?)?;
+        return Ok((answer.kind(), answer.words(), false));
+    }
     let order = Order::read(kind, &words)?;
     let last = order == Order::Stop;
-    Ok((mover.obey(order)?, last))
+    let answer = mover.obey(order)?;
+    Ok((answer.kind(), answer.words(), last))
 }
 
 #[cfg(test)]

@@ -98,6 +98,18 @@ pub mod fault {
     pub const NETWORK: u32 = 3;
     pub const SHUTDOWN: u32 = 4;
     pub const TOO_LATE: u32 = 5;
+
+    /// The same in words. A kernel ORs its reason onto one that is there, so not every number is one of these.
+    pub fn why(fault: u32) -> &'static str {
+        match fault {
+            NONE => "nothing is wrong",
+            BAD_REQUEST => "a kernel asked for something that makes no sense",
+            NETWORK => "the network failed",
+            SHUTDOWN => "the ring's thread has ended",
+            TOO_LATE => "another rank didn't send in time",
+            _ => "several things went wrong",
+        }
+    }
 }
 
 const fn pages(bytes: usize) -> usize {

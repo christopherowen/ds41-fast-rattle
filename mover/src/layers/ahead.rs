@@ -1,0 +1,82 @@
+//! What the kernels that wait for the ring read into the GPU's L2 cache until the sum is there: the weights that the
+//! next half of a layer begins with. It changes no number, only when these are at hand. `arm_next_layer_wait_l2pf` of
+//! `26_moe.cuh`, and the end of `run_attention_sublayer`.
+
+use crate::error::Result;
+use crate::kernels::On;
+use crate::memory::Fixed;
+use crate::model::{ENGRAM_LAYERS, HIDDEN, RANKS};
+use crate::weights::{Layer, Weights};
+use std::ops::Range;
+
+/// With more rows, what is read ahead would push out of the cache what is still needed.
+const MOST: usize = 42;
+/// The most bytes of one part. `kSpanCapBytes`.
+const PART: usize = 8 << 20;
+/// Up to so many rows, the next layer begins with quarters of two matrices only. `kW1QkvMaxM`.
+const QUARTERS: usize = 8;
+/// From so many rows on, there is time for a third part. `kW1TailMinM`.
+const THIRD: usize = 4;
+/// How much that is, and how much of the head's first matrix. `kW1TailBytes` and `kHeadHintBytes`.
+const END: usize = 6 << 20;
+const HEAD: usize = 5_000_000;
+/// Eight rows of that matrix, which are packed together. `kTileBytes`.
+const HEAD_TILE: usize = 23040;
+/// For so many rows the ring goes on reading after the sum, for so long. `kW1PostMinM` and `kPostBudgetNs`.
+const GOES_ON: Range<usize> = 17..33;
+const NANOSECONDS: u32 = 60_000;
+
+/// Before the sum of attention's output: how experts are chosen, and the shared matrix.
+pub fn before_forward(on: On<'_>, layer: &Layer, rows: usize) -> Result<()> {
+    let (stream, weights) = (on.stream, &layer.forward);
+    if rows > MOST {
+        return Ok(());
+    }
+    on.ring.read_ahead(&stream.read(&weights.gate, ..)?.of()?, Some(&stream.read(&weights.shared.w1.weight, ..)?))
+}
+
+/// Before the sum of the experts' output: what attention in layer `next` makes the queries and keys with, or the head.
+pub fn before_next(on: On<'_>, weights: &Weights, next: usize, rows: usize) -> Result<()> {
+    let On { stream, ring, .. } = on;
+    if rows > MOST {
+        return Ok(());
+    }
+    let has_third = (THIRD..=QUARTERS).contains(&rows);
+    let Some(layer) = weights.layers.get(next) else {
+        if has_third {
+            let head = stream.read(&weights.packed_head.coarse, ..HEAD / HEAD_TILE * HEAD_TILE / 2)?;
+            return ring.read_ahead(&head.of()?, None);
+        }
+        return Ok(());
+    };
+    // A rank makes a quarter of the queries and of the keys.
+    let quarter = |matrix: &Fixed<u8>| {
+        let bytes = matrix.len() / RANKS;
+        weights.rank * bytes..(weights.rank + 1) * bytes
+    };
+    let (down, up, keys) = (&layer.attention.down.weight, &layer.attention.up.weight, &layer.attention.keys.weight);
+    let down = stream.read(down, quarter(down))?;
+    if rows > QUARTERS {
+        ring.read_ahead(&down, Some(&stream.read(up, ..up.len().min(PART))?))?;
+        // A graph waits for these reads at its end, so they don't go on into the next one.
+        return if GOES_ON.contains(&rows) && layer.engram.is_none() { ring.read_after(NANOSECONDS) } else { Ok(()) };
+    }
+    let keys = stream.read(keys, quarter(keys))?;
+    match &layer.engram {
+        // The rows for layer 14 are made beside the layers before it.
+        Some(engram) if has_third && next == ENGRAM_LAYERS[0] => {
+            let (table, row) = (&engram.table.weight, crate::engram::LOOKED);
+            let from = quarter(table).start;
+            ring.read_ahead(&stream.read(table, from..from + PART / row * row)?, Some(&down))?;
+            ring.read_ahead_too(&keys)
+        }
+        _ => {
+            ring.read_ahead(&down, Some(&keys))?;
+            if has_third {
+                let row = 4 * HIDDEN / 16;
+                ring.read_ahead_too(&stream.read(up, up.len() - END / row * row..)?)?;
+            }
+            Ok(())
+        }
+    }
+}

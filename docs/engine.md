@@ -20,13 +20,15 @@ prompts begin anew after that.
 
 Rank 0 decides, and says it as an order (`orders`). It sends every other rank the very words that it gives its own mover.
 So all four movers get the same orders in the same sequence, but for two. The first one, `Load`, names the rank and its
-pack. `Experts` is only for rank 0: it asks what the last pass has left there, and changes nothing. No rank decides anything that another one could decide differently. In ds41-fast each rank keeps tables of its own
-and decides alike, and much of its protocol checks that they still agree.
+pack. `Experts` is only for rank 0: it asks what the last pass has left there, and changes nothing. No rank decides
+anything that another one could decide differently. In ds41-fast each rank keeps tables of its own and decides alike, and
+much of its protocol checks that they still agree.
 
 - Rank 0 writes the order to the links and to its own mover, and goes on serving HTTP.
-- Its own mover can't end a pass before the others take part in it. So once that answers, rank 0 waits for the others'
-  answers, with a deadline.
+- Its own mover can't end a pass before the others take part in it. If the GPU of any rank hangs, those of all others wait
+  for it. So rank 0's own mover has a deadline, 60 s for a pass. Once that answers, the others have 30 s.
 - The next order goes out only after all have answered this one. If any says `Failed`, or is silent, the engine ends.
+  Without an order nobody can be late.
 - Before a rank gives a `Map` to its mover, it looks how much memory is available (`/proc/meminfo`). If less than the
   floor would be left, it says `Full` itself, and its mover never hears of the order.
 - `Full` from any rank counts as `Full` for all. Then rank 0 sends an `Unmap` for the same slabs. A rank that said `Full`
@@ -34,9 +36,45 @@ and decides alike, and much of its protocol checks that they still agree.
 - The answers of the other ranks have no tokens, since only rank 0 has the last word on them. They say how much memory
   is available there.
 
-`crew` has this. Its contract: what the movers of any two ranks were given is the same, up to the last order that one of
+`crew` decides this. Its contract: what the movers of any two ranks were given is the same, up to the last order that one of
 them hasn't got yet, but for `Load`, `Experts`, and each `Map` that one of them had no memory for, with its `Unmap`. After
-those two all ranks have the same slabs again. (Not written.)
+those two all ranks have the same slabs again. `ranks` has the loops around it, `guide` for rank 0 and `follow` for the others. Their
+contract is about the bytes in the pipe to a rank's mover: at every moment they are a front of the orders that `crew` gives
+it. `pipes` has the calls for that.
+
+A rank that has done `Stop` ends, perhaps before others have answered. So nobody listens to it any more, and its closed
+socket isn't an error.
+
+## How the ranks connect
+
+The movers send their bytes by RDMA, but none of them opens a socket, and none decides whether the four fit together. Each
+engine does the same in `ranks::ring`, after all movers have answered `Load`. Only rank 0 knows when that is, so it sends
+the others an empty message then. All words of a message count here, also the first two.
+
+```
+let mut meeting = cards::Meeting::new(cpu);             // DS41_PIN_CPU, as ds41-fast reads it
+let mut order = cards::open(&rails)?;                   // DS41_VERBS. Nothing if these aren't names of two cards
+loop {
+    // Write `order` to the mover. `cards::front` finds the answer in the bytes from its pipe.
+    // If the mover ends or is silent, `answer` is empty. The others have to hear of that too.
+    let told = meeting.tell(answer);
+    let all = links.gather(told, deadline)?;            // each rank tells as many words, whatever its mover said
+    match meeting.hear(all) {
+        Step::Give(next) => order = next,
+        Step::Ready { messages } => break,              // from here on rank 0 gives the orders
+        Step::Stop(troubles) => return,                 // the same list on all ranks
+    }
+}
+```
+
+| | The mover gets | It answers with | Then all ranks look |
+| :--- | :--- | :--- | :--- |
+| 1 | `Open`: which two network cards, and which address of theirs | `Opened`: its addresses, keys and sizes | that each says the rank that it is, that the slabs have the same layout, that all cut what they send at the same places, and that no two have the same address |
+| 2 | `Connect`: what all four said | `Connected`: which ranks it can exchange messages with | whether every rank can with every other one. Else none uses messages |
+| 3 | `Start`: whether there are messages, and the CPU of its main thread | `Started`, once it has heard from all others over the ring | nothing more |
+
+All ranks hear the same words and decide by the same function, `hears` in `cards/specs`. So they are always at the same step,
+and if one can't go on, all stop, with the same reasons. `cards/proofs/Together.antt` has what follows from that.
 
 ## What an engine knows
 
@@ -80,7 +118,7 @@ These orders depend on others before them:
 | `Follow` | After a `Draft` for one slot. Only `Map`, `Unmap`, `Experts` and another `Follow` may come between |
 | The rest of a chunk that has stopped | It says the same of the chunk again. Meanwhile only passes of other slots that write run |
 
-Orders for images, masks and the ring's set-up aren't there yet. `mover/README.md` has the numbers that are kept for them.
+Orders for images and masks aren't there yet. `mover/README.md` has the numbers that are kept for them.
 
 `serve` proves that the tokens of each request are those that the model gives one at a time, if the GPU does what a pass
 says. So `drive` has to show four things, and these are its contract:
@@ -152,13 +190,13 @@ without memory, and a refused `Map` leaves no request behind with pages that it 
 `slabs` says when. If a request that waits needs more pages than there are, a `Map` comes before it is admitted. When any
 rank refuses that, parked slots go, the oldest first. If that isn't enough, the request waits for those that run, and if
 nobody runs, it is refused. Slabs without a page in use are given back when nothing runs, or when any rank has little memory
-left. (Not written.)
+left. `drive` looks for those at most twice a second.
 
 ## The HTTP side
 
 `desk` has the connections. For each one it holds how far its request is read (`http`), the request (`ask`), and while it
 runs, the decoder of its tokens (`tokens`), the finder of calls (`calls`), the stop sequences (`stops`), the format of its
-answer (`answers`), and the bytes that the socket hasn't taken yet. (Not written.)
+answer (`answers`), and the bytes that the socket hasn't taken yet. `door` makes the calls to the sockets.
 
 - Sockets never block. A connection that doesn't take its bytes for too long is closed, and its request cancelled. How much
   may wait for one is limited.
@@ -172,9 +210,19 @@ at most one answer for each request that it sent.
 
 ## Programs
 
-- `engine` without a rank other than 0: `desk`, `drive`, `crew`, `links`, and the loop around `ppoll`.
-- `engine` on ranks 1 to 3: `links` and `crew`. An order is checked with `orders::order_of`, passed on, and its answer sent
-  back.
+- `engine` on all ranks: `ranks::start` until they have met, and `ranks::ring` after the first order, which is `Load`.
+- `engine` on rank 0: `door`, `drive`, `ranks::guide`, and the loop around `ppoll` (`engine/src/lead.rt`). While an order
+  runs, it serves the clients. When the answer comes, the next order goes out before the tokens do. It opens its port once
+  the weights are there, the movers are connected and the kernels have run once. When its standard input ends, the clients
+  have 5 s to get the rest of their answers. Then it says `Stop` to all ranks.
+- `engine` on ranks 1 to 3: `links`, and the loop of `ranks::follow`. An order is checked with `orders::order_of`, passed on,
+  and its answer sent back.
+- `launch/start.sh` checks the four nodes, starts a mover and an engine on each, and waits until rank 0 answers. On each node
+  a process stays with the two: when one ends, so does the other, and both end when too little memory is free.
+  `launch/stop.sh` tells that process on each node to stop. It holds the other end of the engine's standard input. So rank 0
+  stops too if that process is killed. The engine takes no signals: the ARM64 backend of Rattle doesn't have their calls.
 
-The settings come from the environment, as in ds41-fast, for those that aren't settled ([mover/README.md](../mover/README.md)).
-All ranks compare theirs when they meet (`links::agree`).
+Its settings are arguments, `--name value`, and `settings` reads them. Each has to be there, once: only the launcher has
+defaults. It gives all ranks the same but for `--rank`, and the ranks compare what they have to share when they meet
+(`links::agree`). ds41-fast reads more than 500 environment variables, and ignores one whose
+name is mistyped.

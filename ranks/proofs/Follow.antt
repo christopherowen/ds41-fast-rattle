@@ -1,0 +1,320 @@
+-- Ranks other than 0.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Follow {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.links.specs.Relay use Comes
+from Rattle.links.specs.Round use Says, after_turn
+from Rattle.links.specs.Silent use Silent, comes_is_silent, readies_is_silent, says_is_silent, silent_then, timely_is_silent
+from Rattle.links.types use relay-Next as Next, star-Links as Links
+from Rattle.pipes.specs use Given
+use Rattle.ranks.crate.needs {𝓁} as goal
+from Rattle.ranks.specs.Follow use
+    Goes, ends_loaded, gave, gave_nothing, given_by, goes_then, handed, nothing_met, passed_then, still_passed, takes_meets, then_silent, unmoved,
+    was_answered
+from Rattle.ranks.specs.Then use asking_is_silent, reading_is_silent, took_is_silent
+from Rattle.std.specs.System.Io use Exchange
+from Rattle.wire.specs use bytes
+from RattleStatements.Proofs.OwnCalls use own_steps
+from std.Bool use Bool, false, true
+from std.List use List, []
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The links are still those of this rank
+
+says_rank : {deadline kind : ℕ} {body : List ℕ} {old new : Links} {before after : List Exchange} (result : Bool)
+    → Says deadline kind body old new before after result → new.rank ≡ old.rank
+says_rank true it = let (_, is, _) = it.outcome in ap (λ (links : Links). links.rank) is
+says_rank false it = ap (λ (links : Links). links.rank) it.outcome.0
+
+comes_rank : {first last kind place : ℕ} {old new : Links} {before after : List Exchange} (result : Next)
+    → Comes first last kind place old (after_turn old) new before after result → new.rank ≡ old.rank
+comes_rank (Next.Got _) it = let (_, is, _, _, _) = it.outcome in ap (λ (links : Links). links.rank) is
+comes_rank Next.Nothing it = let (_, is, _, _) = it.outcome in ap (λ (links : Links). links.rank) is
+comes_rank Next.Broken it = ap (λ (links : Links). links.rank) it.outcome.0
+
+-- ## `from_mover`
+
+pub follow-from_mover-take-piece-always : goal.follow-from_mover-take-piece-always-goal
+follow-from_mover-take-piece-always it = own_steps λ _ calls. reading_is_silent calls
+
+pub follow-from_mover-returns-else-take : goal.follow-from_mover-returns-else-take-goal
+follow-from_mover-returns-else-take it = record {
+  plain = record { rank = ap (λ (links : Links). links.rank) it.end-links };
+  io = unmoved it.end-follower (took_is_silent _ it.take-piece.ensures.io);
+}
+
+pub follow-from_mover-returns-in-More : goal.follow-from_mover-returns-in-More-goal
+follow-from_mover-returns-in-More it = record {
+  plain = record { rank = ap (λ (links : Links). links.rank) it.end-links };
+  io = unmoved it.end-follower (took_is_silent _ it.take-piece.ensures.io);
+}
+
+pub follow-from_mover-returns-in-Wrong : goal.follow-from_mover-returns-in-Wrong-goal
+follow-from_mover-returns-in-Wrong it = record {
+  plain = record { rank = ap (λ (links : Links). links.rank) it.end-links };
+  io = unmoved it.end-follower (took_is_silent _ it.take-piece.ensures.io);
+}
+
+pub follow-from_mover-available-always : goal.follow-from_mover-available-always-goal
+follow-from_mover-available-always it =
+    let quiet = took_is_silent _ it.take-piece.ensures.io in
+    own_steps λ _ calls. silent_then quiet (asking_is_silent calls)
+
+pub follow-from_mover-after-always : goal.follow-from_mover-after-always-goal
+follow-from_mover-after-always it =
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
+    own_steps λ _ calls. silent_then quiet calls
+
+pub follow-from_mover-reply-always : goal.follow-from_mover-reply-always-goal
+follow-from_mover-reply-always it =
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
+    own_steps λ _ calls. silent_then (silent_then quiet it.after.ensures.io) (timely_is_silent calls)
+
+pub follow-from_mover-returns-then-not-reply : goal.follow-from_mover-returns-then-not-reply-goal
+follow-from_mover-returns-then-not-reply it =
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
+    record {
+      plain = record { rank = says_rank _ it.reply.ensures.io };
+      io = was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
+        (silent_then (silent_then quiet it.after.ensures.io) (says_is_silent _ it.reply.ensures.io));
+    }
+
+pub follow-from_mover-returns-then-not-is_over : goal.follow-from_mover-returns-then-not-is_over-goal
+follow-from_mover-returns-then-not-is_over it =
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
+    record {
+      plain = record { rank = says_rank _ it.reply.ensures.io };
+      io = was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
+        (silent_then (silent_then quiet it.after.ensures.io) (says_is_silent _ it.reply.ensures.io));
+    }
+
+pub follow-from_mover-returns : goal.follow-from_mover-returns-goal
+follow-from_mover-returns it =
+    let quiet = silent_then (took_is_silent _ it.take-piece.ensures.io) (asking_is_silent it.available.ensures.io) in
+    record {
+      plain = record { rank = says_rank _ it.reply.ensures.io };
+      io = was_answered it.in-Answer.field-0 (it.end-follower ∙ it.answered-reply.ensures.value.1)
+        (silent_then (silent_then quiet it.after.ensures.io) (says_is_silent _ it.reply.ensures.io));
+    }
+
+-- ## `from_leader`
+
+pub follow-from_leader-after-always : goal.follow-from_leader-after-always-goal
+follow-from_leader-after-always it = own_steps λ _ calls. still_passed it.args.follower.old calls
+
+pub follow-from_leader-next-always : goal.follow-from_leader-next-always-goal
+follow-from_leader-next-always it =
+    own_steps λ _ calls. still_passed it.args.follower.old (silent_then it.after.ensures.io (timely_is_silent calls))
+
+pub follow-from_leader-returns-in-Nothing : goal.follow-from_leader-returns-in-Nothing-goal
+follow-from_leader-returns-in-Nothing it = record {
+  plain = record {
+    rank = ap (λ (links : Links). links.rank) it.end-links ∙ comes_rank _ it.next.ensures.io;
+    loaded = refl;
+  };
+  io = ([], λ _. refl, unmoved it.end-follower (silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io)));
+}
+
+pub follow-from_leader-returns-in-Broken : goal.follow-from_leader-returns-in-Broken-goal
+follow-from_leader-returns-in-Broken it = record {
+  plain = record {
+    rank = ap (λ (links : Links). links.rank) it.end-links ∙ comes_rank _ it.next.ensures.io;
+    loaded = refl;
+  };
+  io = ([], λ _. refl, unmoved it.end-follower (silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io)));
+}
+
+pub follow-from_leader-available-available-always : goal.follow-from_leader-available-available-always-goal
+follow-from_leader-available-available-always it =
+    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    own_steps λ _ calls. still_passed it.args.follower.old (silent_then quiet (asking_is_silent calls))
+
+pub follow-from_leader-give-always : goal.follow-from_leader-give-always-goal
+follow-from_leader-give-always it =
+    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
+      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
+      | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
+    ] in
+    let meets = takes_meets it.take.result it.take.ensures.either in
+    own_steps λ _ (left, writes). (it.args.follower.new, left,
+      gave it.take.result meets (silent_then quiet asked)
+        (handed it.take.result it.in-Give.is it.as_slice-in-Give.ensures.value writes))
+
+pub follow-from_leader-after-in-Say-always : goal.follow-from_leader-after-in-Say-always-goal
+follow-from_leader-after-in-Say-always it =
+    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
+      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
+      | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
+    ] in
+    own_steps λ _ calls. still_passed it.args.follower.old (silent_then (silent_then quiet asked) calls)
+
+pub follow-from_leader-reply-always : goal.follow-from_leader-reply-always-goal
+follow-from_leader-reply-always it =
+    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
+      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
+      | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
+    ] in
+    own_steps λ _ calls. still_passed it.args.follower.old
+      (silent_then (silent_then (silent_then quiet asked) it.after-in-Say.ensures.io) (timely_is_silent calls))
+
+pub follow-from_leader-returns : goal.follow-from_leader-returns-goal
+follow-from_leader-returns it =
+    let old = it.args.follower.old in
+    let new = it.args.follower.new in
+    let file = it.args.pipes.orders in
+    let quiet = silent_then it.after.ensures.io (comes_is_silent _ it.next.ensures.io) in
+    let asked : Silent it.next.io it.if-needs_memory.io = elim it.if-needs_memory.branch [
+      | inl way ↦ subst (Silent it.next.io) (sym way.io-is) (asking_is_silent way.available-available.ensures.io)
+      | inr way ↦ subst (Silent it.next.io) (sym way.io-is) (record { same = λ _. refl })
+    ] in
+    let until_then = silent_then quiet asked in
+    let meets = takes_meets it.take.result it.take.ensures.either in
+    let came = comes_rank _ it.next.ensures.io in
+    elim it.match-take.branch [
+      | inl way ↦
+          record {
+            plain = record {
+              rank = ap (λ (links : Links). links.rank) way.end-links ∙ came;
+              loaded = elim way.if-give.branch [
+                | inl all ↦ ap ends_loaded (way.value-is ∙ all.value-is)
+                | inr part ↦ ap ends_loaded (way.value-is ∙ part.value-is)
+              ];
+            };
+            io = elim way.if-give.branch [
+              | inl all ↦ ([], λ _. refl,
+                  subst (λ io. Goes file old new it.io.old io []) (sym way.io-is)
+                    (gave it.take.result meets until_then (handed it.take.result way.in-Give.is way.as_slice-in-Give.ensures.value
+                      (subst (Given file (bytes way.as_slice-in-Give.result.now) it.if-needs_memory.io way.give.io) all.if-give.is way.give.ensures.io))))
+              | inr part ↦
+                  let (left, writes) = subst (Given file (bytes way.as_slice-in-Give.result.now) it.if-needs_memory.io way.give.io) part.if-give.is way.give.ensures.io in
+                  (left, λ none. absurd (cc only (none, way.value-is, part.value-is)),
+                    subst (λ io. Goes file old new it.io.old io left) (sym way.io-is)
+                      (gave it.take.result meets until_then
+                        (handed it.take.result way.in-Give.is way.as_slice-in-Give.ensures.value writes)))
+            ];
+          }
+      | inr (inl way) ↦ record {
+          plain = record {
+            rank = says_rank _ way.reply.ensures.io ∙ came;
+            loaded = elim way.if-reply.branch [
+              | inl all ↦ ap ends_loaded (way.value-is ∙ all.value-is)
+              | inr part ↦ ap ends_loaded (way.value-is ∙ part.value-is)
+            ];
+          };
+          io = ([], λ _. refl, subst (λ io. Goes file old new it.io.old io []) (sym way.io-is)
+            (gave_nothing it.take.result (ap given_by way.in-Say.is) meets
+              (silent_then (silent_then until_then way.after-in-Say.ensures.io) (says_is_silent _ way.reply.ensures.io))));
+        }
+      | inr (inr way) ↦ record {
+          plain = record {
+            rank = ap (λ (links : Links). links.rank) way.end-links ∙ came;
+            loaded = ap ends_loaded way.value-is;
+          };
+          io = ([], λ _. refl, subst (λ io. Goes file old new it.io.old io []) (sym way.io-is)
+            (gave_nothing it.take.result (ap given_by way.in-Wrong.is) meets until_then));
+        }
+    ]
+
+-- ## `run`
+
+pub follow-run-ready-there-always : goal.follow-run-ready-there-always-goal
+follow-run-ready-there-always it =
+    own_steps λ _ calls. passed_then it.loop-links.invariant.1 (still_passed it.loop-links.follower (timely_is_silent calls))
+
+pub follow-run-from_mover-always : goal.follow-run-from_mover-always-goal
+follow-run-from_mover-always it =
+    own_steps λ _ calls. passed_then it.loop-links.invariant.1
+      (still_passed it.loop-links.follower (silent_then (readies_is_silent it.ready-there.ensures.io) calls))
+
+pub follow-run-returns-in-Some : goal.follow-run-returns-in-Some-goal
+follow-run-returns-in-Some it =
+    let file = it.args.pipes.orders in
+    let waited = goes_then it.loop-links.invariant.1
+      (nothing_met it.loop-links.follower (readies_is_silent it.ready-there.ensures.io)) in
+    record {
+      plain = record {
+        rank = ap (λ (links : Links). links.rank) it.end-links ∙ it.from_mover.ensures.plain.rank ∙ it.loop-links.invariant.0;
+      };
+      io = ([], λ _. refl,
+        subst (λ new. Goes file it.args.follower.old new it.io.old it.from_mover.io []) (sym it.end-follower)
+          (goes_then waited it.from_mover.ensures.io));
+    }
+
+pub follow-run-from_leader-always : goal.follow-run-from_leader-always-goal
+follow-run-from_leader-always it =
+    let file = it.args.pipes.orders in
+    let old = it.args.follower.old in
+    let waited = goes_then it.loop-links.invariant.1
+      (nothing_met it.loop-links.follower (readies_is_silent it.ready-there.ensures.io)) in
+    let so_far : Goes file old it.if-deref.follower it.io.old it.if-deref.io [] = elim it.if-deref.branch [
+      | inl way ↦ subst (λ now. Goes file old now it.io.old it.if-deref.io []) (sym way.follower-is)
+          (subst (λ io. Goes file old way.borrow-from_mover-then-deref-2.new it.io.old io []) (sym way.io-is)
+            (goes_then waited way.from_mover.ensures.io))
+      | inr way ↦ subst (λ now. Goes file old now it.io.old it.if-deref.io []) (sym way.follower-is)
+          (subst (λ io. Goes file old it.loop-links.follower it.io.old io []) (sym way.io-is) waited)
+    ] in
+    own_steps λ _ passed. passed_then so_far passed
+
+pub follow-run-returns-in-Some-2 : goal.follow-run-returns-in-Some-2-goal
+follow-run-returns-in-Some-2 it =
+    let file = it.args.pipes.orders in
+    let old = it.args.follower.old in
+    let waited = goes_then it.loop-links.invariant.1
+      (nothing_met it.loop-links.follower (readies_is_silent it.ready-there.ensures.io)) in
+    let so_far : Goes file old it.if-deref.follower it.io.old it.if-deref.io [] = elim it.if-deref.branch [
+      | inl way ↦ subst (λ now. Goes file old now it.io.old it.if-deref.io []) (sym way.follower-is)
+          (subst (λ io. Goes file old way.borrow-from_mover-then-deref-2.new it.io.old io []) (sym way.io-is)
+            (goes_then waited way.from_mover.ensures.io))
+      | inr way ↦ subst (λ now. Goes file old now it.io.old it.if-deref.io []) (sym way.follower-is)
+          (subst (λ io. Goes file old it.loop-links.follower it.io.old io []) (sym way.io-is) waited)
+    ] in
+    let rank : it.if-deref.links.rank ≡ it.args.links.old.rank = elim it.if-deref.branch [
+      | inl way ↦ ap (λ (links : Links). links.rank) way.links-is ∙ way.from_mover.ensures.plain.rank ∙ it.loop-links.invariant.0
+      | inr way ↦ ap (λ (links : Links). links.rank) way.links-is ∙ it.loop-links.invariant.0
+    ] in
+    let (left, _, went) = it.from_leader.ensures.io in
+    let not_loaded = sym (ap ends_loaded it.in-Some-from_leader.is) ∙ it.from_leader.ensures.plain.loaded in
+    record {
+      plain = record {
+        rank = ap (λ (links : Links). links.rank) it.end-links ∙ it.from_leader.ensures.plain.rank ∙ rank;
+      };
+      io = (left, λ yes. absurd (cc only (yes, not_loaded)),
+        subst (λ new. Goes file old new it.io.old it.from_leader.io left) (sym it.end-follower) (goes_then so_far went));
+    }
+
+pub follow-run-loop-links-preserved : goal.follow-run-loop-links-preserved-goal
+follow-run-loop-links-preserved it =
+    let file = it.args.pipes.orders in
+    let old = it.args.follower.old in
+    let waited = goes_then it.loop-links.invariant.1
+      (nothing_met it.loop-links.follower (readies_is_silent it.ready-there.ensures.io)) in
+    let so_far : Goes file old it.if-deref.follower it.io.old it.if-deref.io [] = elim it.if-deref.branch [
+      | inl way ↦ subst (λ now. Goes file old now it.io.old it.if-deref.io []) (sym way.follower-is)
+          (subst (λ io. Goes file old way.borrow-from_mover-then-deref-2.new it.io.old io []) (sym way.io-is)
+            (goes_then waited way.from_mover.ensures.io))
+      | inr way ↦ subst (λ now. Goes file old now it.io.old it.if-deref.io []) (sym way.follower-is)
+          (subst (λ io. Goes file old it.loop-links.follower it.io.old io []) (sym way.io-is) waited)
+    ] in
+    let rank : it.if-deref.links.rank ≡ it.args.links.old.rank = elim it.if-deref.branch [
+      | inl way ↦ ap (λ (links : Links). links.rank) way.links-is ∙ way.from_mover.ensures.plain.rank ∙ it.loop-links.invariant.0
+      | inr way ↦ ap (λ (links : Links). links.rank) way.links-is ∙ it.loop-links.invariant.0
+    ] in
+    elim it.if-deref-2.branch [
+      | inl way ↦
+          let (left, all, went) = way.from_leader.ensures.io in
+          let whole : Goes file it.if-deref.follower way.borrow-from_leader.new it.if-deref.io way.from_leader.io [] =
+            subst (λ left. Goes file it.if-deref.follower way.borrow-from_leader.new it.if-deref.io way.from_leader.io left)
+              (all way.in-None-from_leader.is) went in
+          (ap (λ (links : Links). links.rank) way.links-is ∙ way.from_leader.ensures.plain.rank ∙ rank,
+            subst (λ now. Goes file old now it.io.old it.if-deref-2.io []) (sym way.follower-is)
+              (subst (λ io. Goes file old way.borrow-from_leader.new it.io.old io []) (sym way.io-is) (goes_then so_far whole)))
+      | inr way ↦
+          (ap (λ (links : Links). links.rank) way.links-is ∙ rank,
+            subst (λ now. Goes file old now it.io.old it.if-deref-2.io []) (sym way.follower-is)
+              (subst (λ io. Goes file old it.if-deref.follower it.io.old io []) (sym way.io-is) so_far))
+    ]

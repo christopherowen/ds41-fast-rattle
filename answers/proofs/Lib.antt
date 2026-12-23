@@ -10,7 +10,6 @@ pub mod Bodies
 pub mod Frames
 pub mod Lists
 pub mod Seen
-pub mod Stream
 pub mod StreamGoals
 pub mod Turns
 pub mod Writing

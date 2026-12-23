@@ -1,0 +1,157 @@
+-- Texts, numbers and pairs of a file, and what is read from them.
+from RattleGenerated.Prelude use ThisTarget
+mod Texts where
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Numbers.Decimal use is_numeral
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Lemmas.Text.Str use test_out
+from Rattle.core.specs.Lemmas.Traits.Cmp use list_ties
+from Rattle.core.specs.Numbers.Decimal use ReadsAs, of_natural, value_after
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, encode, encode_all
+from Rattle.core.specs.Traits.Cmp use list_eq, nat_cmp, text_eq
+from Rattle.json.types use Json, Num, Str
+from Rattle.lists.specs use NoSpace, id_from, id_of, split, text_of, with_left
+from Rattle.tokens.specs.Utf8 use ended, nothing, read, read_from
+from Rattle.tokens.types use vocabulary-Pair as Pair
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## UTF-8
+
+read-one : (c : ℕ) (rest : List ℕ) → IsScalar c
+    → read_from nothing (encode c ++ rest) ≡ (c ∷ (read_from nothing rest).0, (read_from nothing rest).1)
+read-one c rest scalar = grind (scalar)
+
+read-all : (codes : List ℕ) → AreScalars codes → read_from nothing (encode_all codes) ≡ (codes, nothing)
+read-all [] scalars = refl
+read-all (c ∷ codes) (scalar, scalars) = grind only (read-one c (encode_all codes) scalar, read-all codes scalars)
+
+pub read-back : (codes : List ℕ) → AreScalars codes → read (encode_all codes) ≡ codes
+read-back codes scalars =
+    ap (λ it. it.0 ++ ended it.1) (read-all codes scalars) ∙ append-nil codes
+
+pub read-exact : (text : List ℕ) → is_utf8 text ≡ true → text ≡ encode_all (read text)
+read-exact text is =
+    let (codes, scalars, same) = test_out text is in
+    same ∙ ap encode_all (sym (ap read same ∙ read-back codes scalars))
+
+pub encode-append : (one other : List ℕ) → encode_all (one ++ other) ≡ encode_all one ++ encode_all other
+encode-append [] other = refl
+encode-append (c ∷ rest) other =
+    ap (λ list. encode c ++ list) (encode-append rest other)
+      ∙ sym (append_assoc (encode c) (encode_all rest) (encode_all other))
+
+pub scalars-append : (one other : List ℕ) → AreScalars one → AreScalars other → AreScalars (one ++ other)
+scalars-append [] other first second = second
+scalars-append (c ∷ rest) other (scalar, first) second = (scalar, scalars-append rest other first second)
+
+pub text-exact : (value : Json) (text : List ℕ) → ((own : List ℕ) → value ≡ Str own → is_utf8 own ≡ true)
+    → text_of value ≡ Some text → value ≡ Str (encode_all text)
+text-exact (Str own) text whole is = grind only (read-exact own (whole own refl), is)
+text-exact Rattle.json.types.Null text whole is = grind only (is)
+text-exact (Rattle.json.types.Bool _) text whole is = grind only (is)
+text-exact (Num _) text whole is = grind only (is)
+text-exact (Rattle.json.types.Arr _) text whole is = grind only (is)
+text-exact (Rattle.json.types.Obj _) text whole is = grind only (is)
+
+-- What `==` says of two texts.
+pub same-eq : (one other : List ℕ) → list_eq eqb one other ≡ text_eq one other
+same-eq one other = list_ties eqb nat_cmp (λ a b. grind) one other
+
+-- ## IDs
+
+pub id-exact : (value : Json) (id : ℕ) → id_of value ≡ Some id
+    → (value ≡ Num (of_natural id)) × id < 4294967296
+id-exact (Num text) id is =
+    by_case (value_after 0 text) (text_eq (of_natural (value_after 0 text)) text)
+      (ltb (value_after 0 text) 4294967296) refl refl is
+  where
+    by_case : (n : ℕ) (same small : Bool) → text_eq (of_natural n) text ≡ same → ltb n 4294967296 ≡ small
+        → cond (same && small) (Some n) None ≡ Some id → (Num text ≡ Num (of_natural id)) × id < 4294967296
+    by_case n true true same small is =
+        let own : of_natural n ≡ text = (text_eq-eq (of_natural n) text).0 same in
+        (grind only (own, is), grind (small, is))
+    by_case n true false same small is = grind only (is)
+    by_case n false small same _ is = grind only (is)
+id-exact (Str _) id is = grind only (is)
+id-exact Rattle.json.types.Null id is = grind only (is)
+id-exact (Rattle.json.types.Bool _) id is = grind only (is)
+id-exact (Rattle.json.types.Arr _) id is = grind only (is)
+id-exact (Rattle.json.types.Obj _) id is = grind only (is)
+
+pub id-back : (id : ℕ) → id < 4294967296 → id_of (Num (of_natural id)) ≡ Some id
+id-back id small =
+    let value : value_after 0 (of_natural id) ≡ id = (is_numeral id).2 in
+    let same : text_eq (of_natural id) (of_natural id) ≡ true = (text_eq-eq (of_natural id) (of_natural id)).1 refl in
+    let less : ltb id 4294967296 ≡ true = grind (small) in
+    ap (id_from (of_natural id)) value ∙ ap (λ both. cond both (Some id) None)
+      (ap (λ same. same && ltb id 4294967296) same ∙ less)
+
+-- `result` is what `natural_in` finds in the text.
+abbrev Found : (text : List ℕ) (result : Option ℕ) → Type 0
+Found text result = (n : ℕ) → result ≡ Some n ↔ (ReadsAs text n × n ≤ 4294967295)
+
+same-number : (text : List ℕ) (result : Option ℕ) (n : ℕ) → Found text result → id_of (Num text) ≡ Some n
+    → (result ≡ Some n) × (of_natural n ≡ text)
+same-number text result n found is =
+    let (own, small) = id-exact (Num text) n is in
+    let text_is : of_natural n ≡ text = grind only (own) in
+    ((found n).1 (subst (λ text. ReadsAs text n) text_is (inl (is_numeral n)), omega only (small)), text_is)
+
+not-some : (it : Option ℕ) → ((n : ℕ) → ¬ (it ≡ Some n)) → None ≡ it
+not-some None never = refl
+not-some (Some n) never = absurd (never n refl)
+
+pub no-number : (text : List ℕ) (result : Option ℕ) → Found text result → result ≡ None → None ≡ id_of (Num text)
+no-number text result found none =
+    not-some (id_of (Num text)) (λ n is. grind only (none, (same-number text result n found is).0))
+
+pub number-written : (text : List ℕ) (result : Option ℕ) (id : ℕ) → Found text result → result ≡ Some id
+    → of_natural id ≡ text → Some id ≡ id_of (Num text)
+number-written text result id found is same =
+    let small : id < 4294967296 = omega only (((found id).0 is).1) in
+    sym (id-back id small) ∙ ap (λ text. id_of (Num text)) same
+
+pub number-other : (text : List ℕ) (result : Option ℕ) (id : ℕ) → Found text result → result ≡ Some id
+    → ¬ (of_natural id ≡ text) → None ≡ id_of (Num text)
+number-other text result id found is other =
+    not-some (id_of (Num text)) (λ n is_n.
+      let (same, own) = same-number text result n found is_n in
+      let id_is : id ≡ n = grind only (is, same) in
+      other (ap of_natural id_is ∙ own))
+
+-- ## Pairs
+
+pub split-exact : (codes : List ℕ) (pair : Pair) → split codes ≡ Some pair
+    → (codes ≡ pair.left ++ (32 ∷ pair.right)) × NoSpace pair.left
+split-exact [] pair is = grind only (is)
+split-exact (code ∷ later) pair is = by_case (eqb code 32) refl (split later) refl is (split-exact later)
+  where
+    by_case : (space : Bool) → eqb code 32 ≡ space → (rest : Option Pair) → split later ≡ rest
+        → cond space (Some (record { left = []; right = later; })) (with_left [ code ] rest) ≡ Some pair
+        → ((other : Pair) → split later ≡ Some other
+          → (later ≡ other.left ++ (32 ∷ other.right)) × NoSpace other.left)
+        → (code ∷ later ≡ pair.left ++ (32 ∷ pair.right)) × NoSpace pair.left
+    by_case true here rest _ is after =
+        let code_is : code ≡ 32 = grind (here) in
+        let own : record { left = []; right = later; } ≡ pair = grind only (is) in
+        subst (λ pair. (code ∷ later ≡ pair.left ++ (32 ∷ pair.right)) × NoSpace pair.left) own
+          (ap (λ code. code ∷ later) code_is, tt)
+    by_case false here None there is after = grind only (is)
+    by_case false here (Some other) there is after =
+        let (same, none) = after other there in
+        let own : record { left = code ∷ other.left; right = other.right; } ≡ pair = grind only (is) in
+        subst (λ pair. (code ∷ later ≡ pair.left ++ (32 ∷ pair.right)) × NoSpace pair.left) own
+          (ap (λ list. code ∷ list) same, (λ is. grind (here, is), none))
+
+pub split-back : (left right : List ℕ) → NoSpace left
+    → split (left ++ (32 ∷ right)) ≡ Some (record { left = left; right = right; })
+split-back [] right none = refl
+split-back (code ∷ left) right (other, none) =
+    let here : eqb code 32 ≡ false = grind (other) in
+    grind only (here, split-back left right none)

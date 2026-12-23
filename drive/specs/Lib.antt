@@ -1,17 +1,19 @@
 -- What holds between the parts of `Drive`.
 
+pub mod Counts
+
 from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.accept.types use Reason
 from Rattle.begin.specs.Faults use origin_at
 from Rattle.begin.types use Way, faults-Origin as Origin
-from Rattle.drive.types use Doing, books-Books as Books, books-Settings as Settings, request-Line as Line, request-Request as Request
+from Rattle.drive.types use Doing, books-Books as Books, books-Settings as Settings, counts-Origin as Begins, request-Line as Line, request-Request as Request
 from Rattle.orders.specs use tokens_fit
 from Rattle.orders.types use Asked
 from Rattle.serve.specs use job_of
 from Rattle.serve.types use Answer, Engine, Part
 from RattleGenerated.Prelude use None, Some, cond
 from native.Bool use eqb
-from std.Bool use true
+from std.Bool use false, true
 from native.List use get_elem?, length
 from std.List use List, [], ◌∷◌
 from std.Option use Option
@@ -55,6 +57,14 @@ cached_by (Some (Way.Wait _ _ _)) = 0
 cached_by (Some (Way.Replay _ from _ _)) = from
 cached_by (Some (Way.Share _ tokens _ _)) = tokens
 cached_by (Some (Way.Adopt _ tokens _ _)) = tokens
+
+-- What a prompt began with. Nothing is known yet of one that waits for another request.
+abbrev pub origin_by : Option Way → Option Begins
+origin_by None = Some Begins.Nothing
+origin_by (Some (Way.Wait _ _ _)) = None
+origin_by (Some (Way.Replay _ _ _ _)) = Some Begins.Replay
+origin_by (Some (Way.Share _ _ _ _)) = Some (Begins.Checkpoint true)
+origin_by (Some (Way.Adopt _ _ _ _)) = Some (Begins.Checkpoint false)
 
 -- Nobody may use the slot of any of the first `count` parts whose request had a fault.
 abbrev pub Blamed : (count : ℕ) → List Part → List Answer → List Origin → Type 0

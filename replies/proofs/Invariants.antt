@@ -1,0 +1,138 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.replies.crate.given as given
+use Rattle.replies.specs as specs
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
+from RattleGenerated.Prelude use cond
+from native.List use length
+from std.Bool use false, true, ◌||◌
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub turns-store {𝓁} : given.turns-store-given {𝓁, _}
+turns-store = record {
+  loop-turn = λ now.
+      let all = specs.store now.args.end now.args.turns in
+      let more = specs.store now.end now.turn-iterator in
+      (all.0 ≡ now.done ++ more.0) × (all.1 ≡ now.added + more.1) × (specs.are_few now.turn-iterator ≡ true)
+        × (now.added + specs.chain_size now.turn-iterator now.end ≤ 4611686018427387904);
+}
+
+abbrev pub turns-free {𝓁} : given.turns-free-given {𝓁, _}
+turns-free = record {
+  loop-turn = λ now.
+      let all = specs.free now.args.end now.args.turns in
+      let more = specs.free now.end now.turn-iterator in
+      (all.0 ≡ now.done ++ more.0) × (all.1 ≡ now.freed + more.1)
+        × (now.freed + specs.stored_size now.turn-iterator ≤ 4611686018427387904);
+}
+
+abbrev pub turns-reaches {𝓁} : given.turns-reaches-given {𝓁, _}
+turns-reaches = record {
+  loop-end = λ now. specs.reaches now.key now.ends.now ≡ specs.reaches now.key now.end-iterator;
+}
+
+abbrev pub turns-moved {𝓁} : given.turns-moved-given {𝓁, _}
+turns-moved = record {
+  loop-end = λ now.
+      specs.moved now.key now.before now.args.ends ≡ now.all ++ specs.moved now.key now.before now.end-iterator;
+}
+
+abbrev pub turns-kept {𝓁} : given.turns-kept-given {𝓁, _}
+turns-kept = record {
+  loop-turn = λ now.
+      specs.kept now.args.held.now now.args.turns ≡ now.left ++ specs.kept now.wanted now.turn-iterator;
+}
+
+abbrev pub turns-chain {𝓁} : given.turns-chain-given {𝓁, _}
+turns-chain = record {
+  loop-turn = λ now.
+      specs.chain now.args.turns.now now.args.end ≡ specs.seen now.found ++ specs.chain now.turn-iterator now.end;
+}
+
+abbrev pub turns-history {𝓁} : given.turns-history-given {𝓁, _}
+turns-history = record {
+  loop-chain = λ now.
+      specs.history now.args.turns.now now.args.end ≡ specs.texts now.found ++ specs.told (specs.seen now.chain);
+  loop-chain-measure = λ now. length now.chain;
+  loop-item = λ now.
+      specs.history now.args.turns.now now.args.end
+        ≡ specs.texts now.found ++ (now.item-iterator ++ specs.told (specs.seen now.chain));
+}
+
+abbrev pub turns-room_after {𝓁} : given.turns-room_after-given {𝓁, _}
+turns-room_after = record {
+  loop-turn = λ now.
+      specs.room_after now.args.room (specs.chain_size now.args.turns.now now.args.end)
+        ≡ specs.room_after now.left (specs.chain_size now.turn-iterator now.end);
+}
+
+abbrev pub turns-size_of {𝓁} : given.turns-size_of-given {𝓁, _}
+turns-size_of = record {
+  loop-item = λ now.
+      (now.left ≤ now.args.room)
+        × (specs.size_of now.args.items.now ≡ (now.args.room - now.left) + specs.items_size now.item-iterator);
+}
+
+abbrev pub shelf-is_same {𝓁} : given.shelf-is_same-given {𝓁, _}
+shelf-is_same = record {
+  loop-a = λ now. specs.is_same now.args.one.now now.args.other.now ≡ specs.is_same now.one.now now.other.now;
+  loop-a-measure = λ now. length now.one;
+}
+
+abbrev pub shelf-impl-Shelf-fresh {𝓁} : given.shelf-impl-Shelf-fresh-given {𝓁, _}
+shelf-impl-Shelf-fresh = record {
+  loop-entry = λ now.
+      (specs.fresh now.idle now.now now.args.self.entries ≡ now.left ++ specs.fresh now.idle now.now now.entry-iterator)
+        × (now.bytes ≤ now.args.self.bytes)
+        × specs.Right now.args.self.turns now.turns (now.left ++ now.entry-iterator) now.bytes;
+}
+
+abbrev pub shelf-impl-Shelf-without {𝓁} : given.shelf-impl-Shelf-without-given {𝓁, _}
+shelf-impl-Shelf-without = record {
+  loop-entry = λ now.
+      let id = now.id.now in
+      (specs.without id now.args.self.entries
+          ≡ now.left ++ cond now.found now.entry-iterator (specs.without id now.entry-iterator))
+        × (specs.has id now.args.self.entries ≡ (now.found || specs.has id now.entry-iterator))
+        × (now.bytes ≤ now.args.self.bytes)
+        × specs.Right now.args.self.turns now.turns (now.left ++ now.entry-iterator) now.bytes;
+}
+
+abbrev pub shelf-impl-Shelf-touched {𝓁} : given.shelf-impl-Shelf-touched-given {𝓁, _}
+shelf-impl-Shelf-touched = record {
+  loop-entry = λ now.
+      let id = now.id.now in
+      let was = specs.is_some now.found in
+      (specs.without id now.args.self.entries
+          ≡ now.left ++ cond was now.entry-iterator (specs.without id now.entry-iterator))
+        × (specs.find id now.args.self.entries ≡ cond was now.found (specs.find id now.entry-iterator));
+}
+
+abbrev pub shelf-impl-Shelf-evicted {𝓁} : given.shelf-impl-Shelf-evicted-given {𝓁, _}
+shelf-impl-Shelf-evicted = record {
+  loop-entry = λ now.
+      let some = specs.evicted now.most now.room now.args.self.turns now.entry-iterator in
+      (specs.evicted now.most now.room now.args.self.turns now.args.self.entries
+          ≡ now.left ++ cond (specs.is_empty now.left) some now.entry-iterator)
+        × (now.count ≡ length now.left + length now.entry-iterator)
+        × (specs.is_empty now.left ≡ false → (now.count ≤ now.most) × (now.bytes ≤ now.room))
+        × specs.Right now.args.self.turns now.turns (now.left ++ now.entry-iterator) now.bytes;
+}
+
+abbrev pub shelf-impl-Shelf-body {𝓁} : given.shelf-impl-Shelf-body-given {𝓁, _}
+shelf-impl-Shelf-body = record {
+  loop-entry = λ now. specs.find now.id.now now.self.now.entries ≡ specs.find now.id.now now.entry-iterator;
+}
+
+abbrev pub given_back {𝓁} : given.given_back-given {𝓁, _}
+given_back = record {
+  loop-one = λ now.
+      specs.without_one now.end now.args.held
+        ≡ now.left ++ cond now.found now.one-iterator (specs.without_one now.end now.one-iterator);
+}
+
+abbrev pub is_held {𝓁} : given.is_held-given {𝓁, _}
+is_held = record {
+  loop-one = λ now. specs.is_one_of now.end now.held.now ≡ specs.is_one_of now.end now.one-iterator;
+}

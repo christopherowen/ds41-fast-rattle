@@ -44,6 +44,12 @@ impl From<EmbeddedModuleError> for Error {
     }
 }
 
+impl From<mover_common::error::Error> for Error {
+    fn from(error: mover_common::error::Error) -> Self {
+        Self(error.0)
+    }
+}
+
 /// Says what was being done when something failed.
 pub trait During<T> {
     fn during(self, what: impl fmt::Display) -> Result<T>;
