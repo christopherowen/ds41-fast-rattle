@@ -37,6 +37,9 @@ function states what it does, and the build fails unless a proof shows that it d
 | `pace` | When the tokens of each stream go out while a long prompt is read, and how long the engine may leave the streams waiting. No token is lost, sent twice or out of order. Nothing is held when no long prompt waits, or after a request ends for whatever reason. A held token goes out by the time that the rule promises, however many come after it, and the engine never gets more time than every reserve lasts | Proved, in whole microseconds |
 | `replies` | The answers that `/v1/responses` keeps, so that a later request can go on from one. A conversation is a chain of turns, and answers to the same turn share all before it. It keeps all its items in order for as long as an answer or a request needs it, whatever is deleted. After each call there are no more answers and bytes than the limits say, and none that is too old. The first to go is the one that nobody asked for longest | Proved, with sizes that `replies` counts itself |
 | `gauges` | The text of `/metrics`. Each counter is where it belongs, and whoever reads the text line by line finds each name with its number. Each bucket has the count of all times up to its bound, and fractions are the nearest ones with six digits | Proved, without floats |
+| `json` | JSON: which texts mean which value, by the grammar of RFC 8259 and up to 64 levels deep, and anything else is refused. What the writer writes reads back as the same value | Proved |
+| `decimal` | Numbers in decimal: whole ones in a range, and the bits of the nearest `f64` and `f32`, computed without floats | Proved |
+| `http` | HTTP/1.1 for the server. A request is read from its bytes as they come, and any way to cut them gives the same request, which ends at the same byte. It is refused if two readers could disagree on where it ends. Responses and events: a reader gets back what was written | Proved. The sockets are missing |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
 | `kernels` | 251 of ds41-fast's CUDA kernels, in Rust for NVIDIA's cuda-oxide: the choice of a token, a slot's state, the four streams around a layer, the images, the LM head, the body of the drafter, and all of the ring between the ranks. ds41-fast launches [614](kernels/launched.txt). A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels on a CPU; not run on a GPU |
 
@@ -86,6 +89,10 @@ research preview that its authors say isn't maintained or audited.
 | `pace` | `Hub`, `Ledger`, `Reserve` and `Pacer` of `pace.rs`, with a clock that the test sets, and the settings | 37,000 plays with 870,000 steps and 19 million tokens, all the same: what goes out, when the next one does, and the time for the engine |
 | `replies` | `ResponseStore`, `History` and `Segment` of `response_store.rs`, with a clock that the test sets | 7,000 plays with 720,000 events, all the same: which answers are there, their bytes, what each one says, and all items of the conversations |
 | `gauges` | `format_prometheus_with_limits`, `format_prefix_prometheus`, `format_frontend_prometheus`, `FeatureCache::prometheus` and `FrontendMetrics` | 42,000 pages with 3.7 million lines, all the same but for 9,500 pages with a [nearer fraction](docs/port.md#where-it-differs-from-the-c-on-purpose) |
+| `json` | `parse_json`, `to_json_string` and the error texts | 200,000 texts, 74,600 of them JSON, all the same |
+| `decimal` | `str::parse` for `f64`, `f32`, `u64` and `i64` | 100,000 texts, all the same |
+| `http` | `read_full_http_request_inner`, with the body cut at random places | 100,000 requests: 60,495 the same, 31,239 refused by both, and 8,266 refused by one of them, all for a reason in [the port plan](docs/port.md) |
+| `http` | the check of the host, the responses and the events | 100,000 orders, all the same |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 
 `accept`, `serve`, `weave` and `step` have no counterpart in the C++ that could be called alone: there they are in the
@@ -130,6 +137,9 @@ program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,
 | `shelf` | 30 of 30 | |
 | `label` | 26 of 26 | |
 | `recall` | 46 of 46 | |
+| `json` | 24 of 24 | |
+| `decimal` | 23 of 23 | |
+| `http` | 33 of 33 | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - `mover-ring` and ds41-fast's ring, on a [stand-in](tests/trace/verbs) for libibverbs that connects four processes and
@@ -165,7 +175,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //orders //reads //rounds //wire //digest //shelf //label //recall //pace //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //orders //reads //rounds //wire //digest //shelf //label //recall //json //decimal //http //calls //stops //answers //pace //replies //gauges //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 
