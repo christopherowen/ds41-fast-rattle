@@ -10,11 +10,11 @@ include/ds41_causal_refiner.cuh k_quant_row_sym_int8_f32 todo 28 lines
 include/ds41_causal_refiner.cuh k_swiglu_gate_up todo 47 lines
 include/ds41_causal_refiner.cuh k_w_out_bs_conf todo 86 lines
 include/ds41_dspark_b2_adapter.hpp project todo 14 lines
-include/ds41_dspark_diet_cuda.cuh dspark_quant_fp8_to_mxfp4_kernel todo 32 lines
-include/ds41_dspark_diet_cuda.cuh dspark_quant_mk_head_bf16_to_i8_kernel todo 57 lines
+include/ds41_dspark_diet_cuda.cuh dspark_quant_fp8_to_mxfp4_kernel ported weights::shorten_bytes off DS41_DSPARK_DENSE_FP4
+include/ds41_dspark_diet_cuda.cuh dspark_quant_mk_head_bf16_to_i8_kernel ported weights::shorten_head
 include/ds41_dspark_diet_cuda.cuh dspark_shared_w1w3_swiglu_quant_mxfp4_p20a_kernel todo 150 lines
-include/ds41_dspark_diet_cuda.cuh dspark_shortlist_1ag_rollout_kernel todo 114 lines
-include/ds41_dspark_diet_cuda.cuh dspark_shortlist_extract_top128_i8_kernel todo 74 lines
+include/ds41_dspark_diet_cuda.cuh dspark_shortlist_1ag_rollout_kernel ported shortlist::choose_listed off DS41_DSPARK_MK_SHORTLIST_1AG
+include/ds41_dspark_diet_cuda.cuh dspark_shortlist_extract_top128_i8_kernel ported shortlist::list_best off DS41_DSPARK_MK_SHORTLIST_1AG
 include/ds41_dspark_diet_cuda.cuh rt_fused_qkv_shard_mxfp4_p20a_kernel todo 0 lines
 include/ds41_dspark_diet_cuda.cuh rt_linear_mxfp4_tc_decode_p20a_kernel todo
 include/ds41_dspark_gumbel_1ag.cuh pack_rows todo 25 lines
@@ -22,7 +22,7 @@ include/ds41_dspark_gumbel_1ag.cuh pack_top16 todo 22 lines
 include/ds41_dspark_gumbel_1ag.cuh score_rows todo 17 lines
 include/ds41_dspark_gumbel_1ag.cuh select_tiles todo 12 lines
 include/ds41_dspark_int8_head.cuh dspark_argmax_final_pack_kernel ported choose::best_of_blocks
-include/ds41_dspark_int8_head.cuh dspark_asym_lse_final_pack_kernel todo 45 lines
+include/ds41_dspark_int8_head.cuh dspark_asym_lse_final_pack_kernel ported candidates::join_parts off DS41_DSPARK_FAST_P17F
 include/ds41_dspark_int8_head.cuh dspark_int4_build_from_int8_kernel ported heads::build_int4 off DS41_DSPARK_INT4_HEAD
 include/ds41_dspark_int8_head.cuh dspark_int4_build_from_split_nibble_kernel ported heads::build_int4_split off DS41_DSPARK_INT4_HEAD
 include/ds41_dspark_int8_head.cuh dspark_int4_head_gemv_kernel ported heads::int4_rows1 off DS41_DSPARK_INT4_HEAD
@@ -31,11 +31,11 @@ include/ds41_dspark_int8_head.cuh dspark_int4_head_mma_kernel ported heads::int4
 include/ds41_dspark_int8_head.cuh dspark_int8_head_gemv_kernel ported heads::draft_rows1 to 8, packed_rows1 to 8, int8_rows1, 4, 5, 6, 7 and 8, and refine_best
 include/ds41_dspark_int8_head.cuh dspark_int8_head_mma_kernel ported heads::int8_tiles16, 32, 48, 64, 80, 96, 112 and 128
 include/ds41_dspark_int8_head.cuh dspark_local_argmax_strided_pack_kernel ported choose::best_of_rows
-include/ds41_dspark_int8_head.cuh dspark_local_asym_lse_strided_pack_kernel todo 224 lines
+include/ds41_dspark_int8_head.cuh dspark_local_asym_lse_strided_pack_kernel ported candidates::best_of_rank
 include/ds41_dspark_int8_head.cuh dspark_local_top2_strided_pack_kernel never 35 lines
 include/ds41_dspark_int8_head.cuh dspark_local_top4_lse_strided_pack_kernel never 48 lines
-include/ds41_dspark_int8_head.cuh dspark_markov_argmax_batched_part_kernel todo 627 lines
-include/ds41_dspark_int8_head.cuh dspark_markov_asym_lse_clean_batched_part_kernel todo 501 lines
+include/ds41_dspark_int8_head.cuh dspark_markov_argmax_batched_part_kernel ported markov::best1, 4 and 8, each also _wide, and best16, all also _int8
+include/ds41_dspark_int8_head.cuh dspark_markov_asym_lse_clean_batched_part_kernel ported markov::many1, 4, 8 and 16 (12 tokens a list or fewer), few4_wide, few8 and few16 (4 or fewer), also _wide and _int8 off DS41_DSPARK_FAST_P17F
 include/ds41_dspark_int8_head.cuh dspark_markov_top2_clean_batched_part_kernel never
 include/ds41_dspark_int8_head.cuh dspark_markov_top4_lse_clean_batched_part_kernel never
 include/ds41_dspark_int8_head.cuh dspark_p19c_base_entropy_kernel ported calibrate::measure_spread

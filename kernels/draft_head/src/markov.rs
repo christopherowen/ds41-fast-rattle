@@ -8,7 +8,7 @@ use crate::candidates::{Candidates, NONE, Rest, better, insert, inverse, push};
 use crate::hint;
 use crate::learned::finite;
 use crate::noise::*;
-use crate::values::{adapt, from_bf16, from_int8, to_bf16};
+use crate::values::{adapt, dot, from_bf16, from_int8, to_bf16};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicI32, BlockAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
@@ -40,13 +40,6 @@ struct Draft {
 fn of_lane(values: &Lanes, lane: usize) -> [f32; 8] {
     let one = |k: usize| values[k][lane % 32];
     [one(0), one(1), one(2), one(3), one(4), one(5), one(6), one(7)]
-}
-
-/// Adds eight products to a sum, from the first to the last.
-#[inline(always)]
-fn dot(sum: f32, a: [f32; 8], b: [f32; 8]) -> f32 {
-    let sum = a[3].mul_add(b[3], a[2].mul_add(b[2], a[1].mul_add(b[1], a[0].mul_add(b[0], sum))));
-    a[7].mul_add(b[7], a[6].mul_add(b[6], a[5].mul_add(b[5], a[4].mul_add(b[4], sum))))
 }
 
 // LLVM unrolls the loops of these three, whose counts are constants.

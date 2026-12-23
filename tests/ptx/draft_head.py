@@ -408,4 +408,44 @@ def _(rng, count, clean=0, deep=False, bare=False, vocabulary=2000, depths=3, de
         Call('best_of_rank', (drafts, rows), 256, [*slices(b, 'logits', 'temperatures', *noise), Slice('out', 8), drafts, depths, depth, vocabulary, first_token, first, count, clean])
 
 
+# ---------------------------------------------------------------- shortlist.rs
+LISTED = np.dtype([('token', '<i4'), ('logit', '<f4'), ('scale', '<f4'), ('unused', '<f4'), ('row', 'i1', 256)])
+
+
+@test('list_best', cases=[dict(), dict(vocabulary=140, depths=1)], flips=12)
+def _(rng, vocabulary=2500, depths=2, first=64640):
+    logits = floats(rng, (depths, vocabulary), -1, 4); logits[0, ::7] = np.round(logits[0, ::7]); logits[0, 9] = np.nan; logits[-1, 40:80] = -np.inf; logits[0, 100] = np.inf
+    b = dict(logits=logits, head=matrix(rng, vocabulary)[:, :256], scales=floats(rng, vocabulary, -9, -5, 0), out=junk(rng, (depths, 128, 68), np.uint32))
+    return b, Call('dspark_shortlist_extract_top128_i8_kernel', depths, 256, ['logits', 'head', 'scales', 'out', depths, vocabulary, first]), Call('list_best', depths, 256, [Slice('logits'), Slice('head'), Slice('scales'), Slice('out', depths * 128), depths, vocabulary, first])
+
+
+@test('choose_listed', cases=[dict(), dict(ranks=1, each=128, scale=0.6, mailed=False), dict(ranks=2, previous=-1)])
+def _(rng, ranks=4, each=60, depths=3, base_scale=1.1, scale=1.3, mailed=True, previous=5, tokens=300):
+    listed = np.zeros((ranks, depths, each), LISTED); n = ranks * each
+    for depth in range(depths): listed['token'][:, depth] = rng.choice(tokens, n, replace=False).reshape(ranks, each)
+    listed['logit'] = np.round(rng.normal(3, 2, listed.shape)); listed['scale'] = np.abs(floats(rng, listed.shape, -8, -6, 0)); listed['row'] = np.clip(np.rint(rng.normal(0, 30, (*listed.shape, 256))), -127, 127)
+    listed['token'][0, :, 3] = -1; listed['logit'][0, :, 3] = 99; listed['logit'][-1, 1, 5:9] = 40; listed['row'][-1, 1, 5:9] = 0; listed['row'][:, -1] = 0
+    b = dict(listed=listed.view(np.uint8).reshape(ranks, depths, each * 272), previous=i32(previous), embedding=bf16(rng, (tokens - 20, 256), -4, 0), out=junk(rng, (depths, 4), np.uint32), mail=junk(rng, 16 + 3 * 512, np.uint32))
+    return b, Call('dspark_shortlist_1ag_rollout_kernel', 1, 256, ['listed', 'previous', 'embedding', tokens - 20, 'out', ranks, depths, each, base_scale, scale, 'mail' if mailed else None]), \
+        Call('choose_listed', 1, 256, [Slice('listed', ranks * depths * each), Slice('previous'), Slice('embedding'), Slice('out', depths), At('mail', 64), 512, At('mail', 16), int(mailed), ranks, depths, each, base_scale, scale])
+
+
+# ---------------------------------------------------------------- weights.rs
+@test('shorten_head', cases=[dict(wide=256), dict(wide=512), dict(wide=256, first=0, more=300), dict(wide=8, first=40)])
+def _(rng, wide, first=101, vocabulary=150, more=20):
+    """`more` than the rank's rows, or fewer if some are missing."""
+    head = bf16(rng, (max(first + vocabulary + more - 40, 1), wide), -9, 1); head[first + 3] = 0; head[first + 5, :9:2] = 0x7F80; head[first + 6, 1] = 0x7FC1; head[first + 7] = np.where(rng.random(wide) < 0.5, 0x3F80, 0xBF80)
+    head[first + 8] = bf16_any(rng, wide)
+    b = dict(head=head, out=junk(rng, (vocabulary, wide), np.int8), scales=junk(rng, vocabulary, np.float32)); grid = (vocabulary + 3) // 4
+    return b, Call('dspark_quant_mk_head_bf16_to_i8_kernel', grid, 128, ['head', len(head), first, 'out', 'scales', vocabulary, wide]), Call('shorten_head', grid, 128, [Slice('head'), Slice('out'), Slice('scales'), len(head), first, vocabulary, wide])
+
+
+@test('shorten_bytes', cases=[dict(), dict(rows=33, columns=320)])
+def _(rng, rows=64, columns=512):
+    tiles = columns // 32; w = fp8(rng, (rows, columns)); w[1] = raw(rng, columns); w[2] = 0; w[3] = w[3] & 0x8F; w[4:20] = np.clip(rng.normal(0x30, 6, (16, columns)), 0, 0x7E).astype(np.uint8) ^ rng.choice([0, 0x80], (16, columns)).astype(np.uint8)
+    s = scales(rng, ((rows + 31) // 32, tiles)); s[0, :6] = (0, 1, 2, 3, 254, 255); s[-1, :2] = (7, 8)
+    b = dict(w=w, s=s, out=junk(rng, (rows, columns // 2), np.uint8), scales=junk(rng, (rows, tiles), np.uint8)); grid = (rows * tiles + 255) // 256
+    return b, Call('dspark_quant_fp8_to_mxfp4_kernel', grid, 256, ['w', 's', 'out', 'scales', rows, columns]), Call('shorten_bytes', grid, 256, [Slice(k) for k in b] + [rows, columns])
+
+
 if __name__ == '__main__': main('draft_head')

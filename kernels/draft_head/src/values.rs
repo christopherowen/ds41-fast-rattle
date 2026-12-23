@@ -24,6 +24,12 @@ pub fn from_bf16(a: u32, b: u32, c: u32, d: u32) -> [f32; 8] {
     [a.0, a.1, b.0, b.1, c.0, c.1, d.0, d.1]
 }
 
+/// One bf16 as f32.
+#[inline(always)]
+pub fn of_bf16(value: u16) -> f32 {
+    convert::cvt_f32x2_bf16x2(value as u32).0
+}
+
 /// `__float2bfloat16`: the nearest bf16, ties to even. A NaN becomes 0x7FFF, as the instruction has it, and not what
 /// `convert::f32_to_bf16_rne` makes of it.
 #[inline(always)]
@@ -51,4 +57,11 @@ pub fn adapt(value: f32, u: &[u128], h: &[f32; 16], by: f32, token: usize) -> f3
     let first = (two(a[0], 0) + two(a[1], 2)) + (two(a[2], 4) + two(a[3], 6));
     let second = (two(b[0], 8) + two(b[1], 10)) + (two(b[2], 12) + two(b[3], 14));
     by.mul_add((first + second).tanh(), value)
+}
+
+/// Adds eight products to a sum, from the first to the last.
+#[inline(always)]
+pub fn dot(sum: f32, a: [f32; 8], b: [f32; 8]) -> f32 {
+    let sum = a[3].mul_add(b[3], a[2].mul_add(b[2], a[1].mul_add(b[1], a[0].mul_add(b[0], sum))));
+    a[7].mul_add(b[7], a[6].mul_add(b[6], a[5].mul_add(b[5], a[4].mul_add(b[4], sum))))
 }

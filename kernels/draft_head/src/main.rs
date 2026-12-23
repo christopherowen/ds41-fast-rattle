@@ -6,14 +6,16 @@ mod calibrate;
 #[allow(dead_code)]
 mod candidates;
 mod choose;
-// mod heads;
+mod heads;
 #[allow(dead_code)]
 mod hint;
 mod learned;
 mod markov;
 mod noise;
+mod shortlist;
 #[allow(dead_code)]
 mod values;
+mod weights;
 
 /// Four words as the sixteen bytes that a store takes at once.
 #[inline(always)]
