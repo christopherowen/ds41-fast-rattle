@@ -2,7 +2,7 @@
 //!
 //! The paths and lines are those of ds41-fast's vision/ds41_vision_kernels.cu.
 
-use ds41_common::{HIDDEN, difference, put, take};
+use ds41_common::{Grid, HIDDEN, difference, put, take};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, float, kernel, launch_bounds, launch_contract, thread, verify,
     warp,
@@ -51,7 +51,7 @@ macro_rules! turned {
 }
 
 #[cuda_module]
-mod maps {
+pub mod maps {
     use super::*;
 
     /// `cast_f32_to_bf16_kernel` (:51). The host launches a block for each 256 values, however many there are. The C++
@@ -257,7 +257,7 @@ macro_rules! inverse_rms {
 }
 
 #[cuda_module]
-mod shapes {
+pub mod shapes {
     use super::*;
 
     /// `aligner_unfold_3x3_kernel` (:566): a row for each 3 x 3 patches, with zeros for those past the right and the
@@ -329,7 +329,8 @@ mod shapes {
         patches.len() == out.len(), branch.len() == out.len(), norm.len() == 1024,
     ))]
     pub fn add_and_norm(
-        mut patches: DisjointSlice<u16>, branch: &[f32], bias: &[u16], norm: &[u16], mut out: DisjointSlice<u16>, epsilon: f32,
+        mut patches: DisjointSlice<u16>, branch: &[f32], bias: &[u16], norm: &[u16],
+        mut out: DisjointSlice<u16>, epsilon: f32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_x() as usize;
@@ -360,7 +361,7 @@ mod shapes {
 }
 
 #[cuda_module]
-mod attention {
+pub mod attention {
     use super::*;
 
     /// `qkv_bias_split_rope_1214_kernel` (:216) and `qkv_bias_split_rope_sharded_kernel` (:263): adds the bias, if
@@ -448,17 +449,17 @@ mod attention {
         }
     }
 
-    /// `flash_attn_noncausal_d64_kernel` (:387) and `flash_attn_noncausal_d64_sharded_kernel` (:460): each patch attends
-    /// to all of them. A warp has one query, and a lane two of its values. The keys and values come 32 at a time through
-    /// shared memory. The kernels differ for a query whose sum isn't above zero, which only a NaN gives: the
-    /// first leaves its row as it was, and the second, with `clears`, writes zeros.
+    /// `flash_attn_noncausal_d64_kernel` (:387) and `flash_attn_noncausal_d64_sharded_kernel` (:460): each patch
+    /// attends to all of them. A warp has one query, and a lane two of its values. The keys and values come 32 at a
+    /// time through shared memory. The kernels differ for a query whose sum isn't above zero, which only a NaN gives:
+    /// the first leaves its row as it was, and the second, with `clears`, writes zeros.
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         q.len() == k.len(), q.len() == v.len(), q.len() == out.len(),
     ))]
-    pub fn attend(
-        q: &[u16], k: &[u16], v: &[u16], mut out: DisjointSlice<u16>, patches: u32, heads: u32, clears: u32,
+    pub fn attend_patches(
+        q: &[u16], k: &[u16], v: &[u16], mut out: DisjointSlice<u16, Grid>, patches: u32, heads: u32, clears: u32,
     ) {
         static mut KEYS: SharedArray<u16, 2048> = SharedArray::UNINIT;
         static mut VALUES: SharedArray<u16, 2048> = SharedArray::UNINIT;

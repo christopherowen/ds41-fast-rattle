@@ -1,0 +1,89 @@
+//! The numbers of the rule.
+
+ghost { from Prim.Native.Nat use ◌*◌, ◌/◌, ◌≤◌ };
+
+/// A reserve of more than about four tokens is spread over this time: `SPREAD_US`.
+const SPREAD: u64 = 1_000_000;
+/// `MIN_INTERVAL_US`.
+const SHORTEST: u64 = 5_000;
+/// A stream that holds more gives all of it: `MAX_HELD`.
+pub const MOST: usize = 256;
+/// How long a client that gets its answer in one piece may be left without a token: `HIDDEN_GAP_US`.
+pub const HIDDEN: u64 = 1_100_000;
+/// The last time for which the rule is made: after more than 100,000 years.
+pub const LAST: u64 = 1 << 62;
+
+#[derive(Clone, Copy)]
+pub struct Rule {
+    on: bool,
+    /// How long a client may wait for its next token, in microseconds.
+    gap: u64,
+    /// From how many tokens on a prompt is long.
+    long: u64,
+    ghost sane: { (60000 ≤ gap) × (gap ≤ 5000000) },
+}
+
+impl Rule {
+    /// `Hub::new`. The gap is in milliseconds, and at least 60 and at most 5,000 of them.
+    #[total]
+    pub fn new(on: bool, gap: u64, long: u64) -> Rule
+        ensures { result ≡ specs.rule_for on gap long }
+    {
+        let gap = if gap < 60 { 60 } else if 5_000 < gap { 5_000 } else { gap };
+        Rule { on, gap: gap * 1_000, long }
+    }
+
+    #[total]
+    pub fn is_on(&self) -> bool
+        ensures { result ≡ self.now.on }
+    {
+        self.on
+    }
+
+    #[total]
+    pub fn is_long(&self, rows: u64) -> bool
+        ensures { result ≡ specs.is_long self.now rows }
+    {
+        self.on && self.long <= rows
+    }
+
+    #[total]
+    pub fn gap(&self) -> u64
+        ensures { result ≡ self.now.gap }
+    {
+        self.gap
+    }
+
+    /// `Hub::interval_us`: the time between two tokens, if this many are held. The more there are, the shorter. It
+    /// leaves a tenth of the gap for the way to the client.
+    #[total]
+    pub fn interval(&self, held: u64) -> u64
+        ensures { result ≡ specs.interval self.now held }
+        ensures short { result ≤ self.now.gap / 10 * 9 }
+    {
+        let even = SPREAD / if held == 0 { 1 } else { held };
+        let longest = self.gap / 10 * 9;
+        if even < SHORTEST {
+            SHORTEST
+        } else if longest < even {
+            longest
+        } else {
+            even
+        }
+    }
+
+    /// How long this many tokens last.
+    #[total]
+    pub fn covers(&self, held: u64) -> u64
+        requires { held ≤ 256 }
+        ensures { result ≡ specs.covers self.now held }
+        ensures short { result ≤ held * 1000000 }
+    {
+        let (mut all, mut count) = (0, 0);
+        while count < held {
+            count += 1;
+            all += self.interval(count);
+        }
+        all
+    }
+}

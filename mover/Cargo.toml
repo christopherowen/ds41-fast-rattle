@@ -29,4 +29,5 @@ ds41-mover-common = { path = "../mover-common" }
 ds41-mover-ring = { path = "../mover-ring" }
 ds41-pending = { path = "../kernels/pending" }
 ds41-ring = { path = "../kernels/ring" }
+ds41-streams = { path = "../kernels/streams" }
 libc = "0.2"

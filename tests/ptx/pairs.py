@@ -2,12 +2,29 @@
 
 Runs the tests of the crate as `ptx.py` does, with CPP and RUST as there, but with each sum fused or not as in the machine code. It
 needs ptxas and nvdisasm of the toolkit that builds the engine. README.md says how it works."""
-import collections, importlib, os, sys
+import collections, importlib, os, re, sys
 from concurrent.futures import ThreadPoolExecutor
 import fused, ptx
 
+NOWHERE = 'has no instruction of its own'
 SEEDS = 6  # the most inputs for each case, if the first don't settle all sums
 MOST = 12  # lines for a test
+
+
+def values(text):
+    """What the lines of a kernel compute, for those that add, multiply or convert registers that no other line sets. Lines with the same have the same value."""
+    made = {}; sets = collections.Counter(); at = {}
+    for n, line in enumerate(text.split('\n'), 1):
+        if m := re.match(r'\s*(@!?%\w+\s+)?([a-z][\w.]*)\s+([^,;]*),\s*([^;]*);', line):
+            to = re.findall(r'%\w+', m[3]); sets.update(to)
+            if m[2].split('.')[0] in ('add', 'sub', 'mul', 'cvt') and len(to) == 1 and not m[1]: made[to[0]] = m[2], m[4]; at[n] = to[0]
+    known = {}
+    def write(reg):
+        if reg not in known: known[reg] = None if sets[reg] > 1 else reg if reg not in made else within(*made[reg])
+        return known[reg]
+    def within(op, rest):
+        parts = [write(it) if it[0] == '%' else it for it in re.split(r'(%\w+)', rest) if it]; return None if None in parts else f'{op}({"".join(parts)})'
+    return {n: it for n, reg in at.items() if (it := write(reg))}
 
 
 class Kernel:
@@ -26,11 +43,17 @@ class Kernel:
         for at, line, sides in self.sums:
             made = code[line] & {'ADD', 'FMA'}; known = [k for k, it in enumerate(sides) if it[0] in '*=']; loose = any(it[0] == '?' for it in sides)
             gone = [k for k in known if 'MUL' not in code[sides[k][2]]]
-            if len(made) != 1: self.unclear[at] = 'is fused in some places and not in others' if made else 'has no instruction of its own'
+            if len(made) != 1: self.unclear[at] = 'is fused in some places and not in others' if made else NOWHERE
             elif made == {'ADD'}: continue
             elif len(known) == 1 and not loose: self.fused[at] = known[0] + 1
             elif len(gone) == 1: self.fused[at] = gone[0] + 1
             else: self.unclear[at] = 'is fused with one of two products, and the machine code does not show with which' if known else 'is fused with a product that is one of several values'
+        # What stands in several places ptxas may compute once, and the instruction is then for one of them.
+        value = values(self.module.alone(self.name)) if NOWHERE in self.unclear.values() else {}; ways = collections.defaultdict(set)
+        for at, line, _ in self.sums:
+            if at not in self.unclear and line in value: ways[value[line]].add(self.fused.get(at, 0))
+        for at, line, _ in self.sums:
+            if self.unclear.get(at) == NOWHERE and len(way := ways[value.get(line)]) == 1: del self.unclear[at]; self.fused.update({at: k for k in way if k})
 
     def says(self, at):
         k = self.fused.get(at); it = next((it for it in self.all if it[0] == at), None); line = ' '.join(self.module.line(self.name, at).split())
@@ -83,6 +106,7 @@ def main():
             for side, calls in enumerate(make(ptx.np.random.default_rng(0), **sizes)[1:3]):
                 for it in [calls] if isinstance(calls, ptx.Call) else calls:
                     m = (pair.cuda, rust)[side]; key = m.path, m.kernel(it.name).decode()
+                    for variable, n in it.aligned.items(): m.align(it.name, variable, n)  # before the first look at the kernel
                     if key not in kernels: kernels[key] = Kernel(m, key[1], it.name)
                     sides[side][key] = kernels[key]
         todo.append((name, make, how, pair, [list(it.values()) for it in sides]))
