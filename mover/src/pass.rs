@@ -1,0 +1,347 @@
+//! What the GPU has to know of the rows of a pass: which token of which slot each one is, where the earlier rows of its
+//! window are, and how its next token is sampled. `forward_tokens` writes this down before any layer runs.
+//!
+//! It is one block, so that a pass of few rows needs a single copy, and each part of it stays at its address, as the
+//! graphs of decode passes ask. Passes of more rows have a block of their own, with the same parts further apart.
+
+use crate::check;
+use crate::device::{Device, Stream};
+use crate::error::Result;
+use crate::memory::{Buffer, Pinned, Read, Write};
+use crate::model::WINDOW;
+use crate::orders::{Asked, Branch, Sample};
+use crate::work::{Kind, SLOTS, Work};
+use std::ops::Range;
+
+/// The most rows with a single copy, and in a graph. `kDecodeGraphMaxM`.
+pub const FEW: usize = 192;
+/// The most branches of a slot. `TreeBudget::max_forks`.
+pub const BRANCHES: usize = 4;
+/// The search for old tokens takes this many rows at a time, in groups of up to 8 neighbours of a slot.
+/// `LctxQueryGroups`.
+const TILE: usize = 16;
+const GROUP: usize = 8;
+const GROUP_BYTES: usize = 34;
+
+/// Slots that try other tokens, from `Order::Branch` until `Order::Join`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Branched {
+    pub slot: u32,
+    /// How many tokens they have in common, before the drafts.
+    pub base: u32,
+    pub branches: Vec<Branch>,
+}
+
+/// A part of the block. `DecodeMetaSlab` has the same order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The slot, the position and the token of each row.
+    Slots,
+    Positions,
+    Tokens,
+    /// The slot, if this is its last row, or -1.
+    Last,
+    /// The row with the first token of a row's pair, or -1. In prompts the GPU finds that out itself.
+    First,
+    /// Whether the row is the first token of a pair whose second one is not in this pass.
+    Waits,
+    /// `Branched` as `ForkMetaDev` has it.
+    Branches,
+    /// Two words for each row, two words, and a float. The original sends 64 bits for a position.
+    Seeds,
+    SampledAt,
+    Temperatures,
+    /// `LctxQueryGroups` for each 16 rows.
+    Groups,
+    /// For each row the rows of its window that are in this pass, or -1: the oldest first. `d_batch_win_prev`.
+    Window,
+}
+
+impl Part {
+    /// The words of `rows` rows in a block for up to `most`.
+    fn words(self, most: usize, rows: usize) -> Range<usize> {
+        let groups = (most / TILE * GROUP_BYTES).div_ceil(4).next_multiple_of(16);
+        let (start, len) = match self {
+            Self::Slots => (0, rows),
+            Self::Positions => (most, rows),
+            Self::Tokens => (2 * most, rows),
+            Self::Last => (3 * most, rows),
+            Self::First => (4 * most, rows),
+            Self::Waits => (5 * most, rows),
+            Self::Branches => (6 * most, 16),
+            Self::Seeds => (6 * most + 16, 2 * rows),
+            Self::SampledAt => (8 * most + 16, 2 * rows),
+            Self::Temperatures => (10 * most + 16, rows),
+            Self::Groups => (11 * most + 16, groups),
+            Self::Window => (11 * most + 16 + groups, rows * WINDOW),
+        };
+        start..start + len
+    }
+}
+
+struct Block {
+    most: usize,
+    memory: Buffer<u32>,
+    here: Pinned<u32>,
+}
+
+pub struct Pass {
+    few: Block,
+    many: Block,
+    /// The samples of a prompt on their way, since the copy of its block may not have ended. `h_fwd_seeds` and others.
+    samples: [Pinned<u32>; 3],
+    rows: usize,
+    /// The first position, if the kernels find the rows of a window themselves. `inline_win_p0_`.
+    pub inline: Option<u32>,
+}
+
+impl Block {
+    fn new(device: &Device, name: &str, most: usize) -> Result<Self> {
+        let words = Part::Window.words(most, most).end;
+        let here = device.pinned(name.replacen("d_", "h_", 1), words)?;
+        Ok(Self { most, memory: device.zeros(name, words)?, here })
+    }
+}
+
+impl Pass {
+    pub fn new(device: &Device, most: usize) -> Result<Self> {
+        let many = Block::new(device, "d_pass", (most + 3).next_multiple_of(16).max(FEW))?;
+        let samples = |name, part| device.pinned(name, size_of_sample(part) * SLOTS);
+        let samples = [
+            samples("h_fwd_seeds", Part::Seeds)?,
+            samples("h_fwd_spos", Part::SampledAt)?,
+            samples("h_fwd_temps", Part::Temperatures)?,
+        ];
+        Ok(Self { few: Block::new(device, "d_dec_meta_slab", FEW)?, many, samples, rows: 0, inline: None })
+    }
+
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    fn block(&self) -> &Block {
+        if self.rows <= FEW { &self.few } else { &self.many }
+    }
+
+    pub fn read(&self, stream: &Stream, part: Part) -> Result<Read<'_, u32>> {
+        let block = self.block();
+        stream.read(&block.memory, part.words(block.most, self.rows))
+    }
+
+    /// Several parts for a kernel that writes some of them.
+    pub fn parts<const R: usize, const W: usize>(
+        &mut self, stream: &Stream, reads: [Part; R], writes: [Part; W],
+    ) -> Result<([Read<'_, u32>; R], [Write<'_, u32>; W])> {
+        let rows = self.rows;
+        let block = if rows <= FEW { &mut self.few } else { &mut self.many };
+        let words = |part: Part| part.words(block.most, rows);
+        stream.parts(&mut block.memory, reads.map(words), writes.map(words))
+    }
+
+    /// Sends what is known of a pass before it runs. The last pass must have ended, since its values go away here.
+    pub fn send(&mut self, stream: &Stream, work: &Work, asked: &[Asked], branched: Option<&Branched>) -> Result<()> {
+        let decodes = work.kind()? == Kind::Decode;
+        let rows = work.rows();
+        check!(0 < rows && rows <= self.many.most, "a pass of {rows} rows");
+        check!(!decodes || rows <= FEW, "{rows} rows with drafts");
+        check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());
+        let few = rows <= FEW;
+        let inline = !few && !decodes && branched.is_none() && work.parts.len() == 1 && rows > 1024;
+        self.rows = rows;
+        self.inline = inline.then(|| work.parts[0].from);
+
+        let block = if few { &mut self.few } else { &mut self.many };
+        let most = block.most;
+        let words = |part: Part| part.words(most, rows);
+        let end = if inline { words(Part::Window).start } else { words(Part::Window).end };
+        let mut to = block.here.values_mut(..end)?;
+        to[..words(Part::Window).start].fill(0);
+        fill_rows(&mut to, work, words);
+        fill_branches(&mut to[words(Part::Branches)], branched)?;
+        if !inline {
+            fill_window(&mut to[words(Part::Window)], work, branched);
+        }
+        if decodes {
+            fill_pairs(&mut to, work, branched, words);
+            let of = work.parts.iter().zip(asked).flat_map(|(part, asked)| std::iter::repeat_n(asked, part.len()));
+            let at = to[words(Part::Positions)].to_vec();
+            fill_samples(&mut to, of.zip(at).map(|(asked, at)| (at, asked.sample)), words);
+            if rows > 8 {
+                fill_groups(&mut to[words(Part::Groups)], work);
+            }
+        }
+        drop(to);
+        let mut put = |words: Range<usize>| stream.put(&mut block.memory, words.start, &block.here, words);
+        if few {
+            return put(0..end);
+        }
+        for part in [Part::Slots, Part::Positions, Part::Tokens] {
+            put(words(part))?;
+        }
+        if !inline {
+            put(words(Part::Window))?;
+        }
+        if branched.is_some() {
+            put(words(Part::Branches))?;
+        }
+        put(words(Part::Last))
+    }
+
+    /// Sends how to sample the rows that a prompt's pass was asked for, one for each part: a position and a sample. A
+    /// decode pass has them already.
+    pub fn send_samples(&mut self, stream: &Stream, samples: &[(u32, Sample)]) -> Result<()> {
+        let few = self.rows <= FEW;
+        check!(samples.len() <= SLOTS.min(self.rows), "{} samples for {} rows", samples.len(), self.rows);
+        for (part, here) in SAMPLED.into_iter().zip(&mut self.samples) {
+            let block = if few { &mut self.few } else { &mut self.many };
+            let words = part.words(block.most, samples.len());
+            let mut to = here.values_mut(..words.len())?;
+            for (words, (at, sample)) in to.chunks_exact_mut(size_of_sample(part)).zip(samples) {
+                write_sample(part, words, *at, sample);
+            }
+            drop(to);
+            stream.put(&mut block.memory, words.start, here, ..words.len())?;
+        }
+        Ok(())
+    }
+}
+
+const NONE: u32 = u32::MAX;
+
+/// The first three parts, and `fill_tap_dst`.
+fn fill_rows(to: &mut [u32], work: &Work, words: impl Fn(Part) -> Range<usize>) {
+    to[words(Part::Last)].fill(NONE);
+    let mut row = 0;
+    for part in &work.parts {
+        for (position, &token) in (part.from..).zip(part.tokens.iter().chain(&part.drafts)) {
+            to[words(Part::Slots).start + row] = part.slot;
+            to[words(Part::Positions).start + row] = position;
+            to[words(Part::Tokens).start + row] = token;
+            row += 1;
+        }
+        to[words(Part::Last).start + row - 1] = part.slot;
+    }
+}
+
+/// `DecodeMetaForkPod`.
+fn fill_branches(to: &mut [u32], branched: Option<&Branched>) -> Result<()> {
+    let Some(all) = branched else { return Ok(()) };
+    check!(all.branches.len() <= BRANCHES, "{} branches", all.branches.len());
+    to[..3].copy_from_slice(&[all.branches.len() as u32, all.slot, all.base]);
+    to[3..3 + 2 * BRANCHES].fill(NONE);
+    for (at, branch) in all.branches.iter().enumerate() {
+        to[3 + at] = branch.slot;
+        to[3 + BRANCHES + at] = branch.depth;
+    }
+    Ok(())
+}
+
+/// The row of a slot's position, if it is in this pass.
+fn row_of(work: &Work, slot: u32, position: u32) -> Option<usize> {
+    let at = work.parts.iter().position(|part| part.slot == slot)?;
+    let first: usize = work.parts[..at].iter().map(|part| part.len()).sum();
+    let offset = position.checked_sub(work.parts[at].from)? as usize;
+    (offset < work.parts[at].len()).then_some(first + offset)
+}
+
+fn branch_of(branched: Option<&Branched>, slot: u32) -> Option<(&Branched, &Branch)> {
+    branched.and_then(|all| all.branches.iter().find(|branch| branch.slot == slot).map(|branch| (all, branch)))
+}
+
+/// `fill_win_prev_small` and `fill_swa_win_prev_flat`. A branch also sees the drafts that it follows, in the rows of
+/// the slot that it comes from.
+fn fill_window(to: &mut [u32], work: &Work, branched: Option<&Branched>) {
+    to.fill(NONE);
+    let mut first = 0;
+    for part in &work.parts {
+        for (offset, position) in (0..part.len()).zip(part.from..) {
+            let oldest = position.saturating_sub(WINDOW as u32 - 1);
+            let window = &mut to[(first + offset) * WINDOW..][..WINDOW];
+            for seen in oldest.max(part.from)..=position {
+                window[(seen - oldest) as usize] = (first + (seen - part.from) as usize) as u32;
+            }
+            if let Some((all, branch)) = branch_of(branched, part.slot) {
+                for seen in oldest.max(all.base)..position.min(all.base + branch.depth + 1) {
+                    if let Some(row) = row_of(work, all.slot, seen) {
+                        window[(seen - oldest) as usize] = row as u32;
+                    }
+                }
+            }
+        }
+        first += part.len();
+    }
+}
+
+/// `fill_comp_pairs`.
+fn fill_pairs(to: &mut [u32], work: &Work, branched: Option<&Branched>, words: impl Fn(Part) -> Range<usize>) {
+    let (first_of, waits) = (words(Part::First).start, words(Part::Waits).start);
+    let mut row = 0;
+    for part in &work.parts {
+        for (offset, position) in (0..part.len()).zip(part.from..) {
+            to[first_of + row] = NONE;
+            to[waits + row] = u32::from(position % 2 == 0);
+            if position % 2 == 1 {
+                if offset > 0 {
+                    to[first_of + row] = row as u32 - 1;
+                    to[waits + row - 1] = 0;
+                } else if let Some((all, branch)) = branch_of(branched, part.slot)
+                    && position == all.base + branch.depth + 1
+                    && let Some(first) = row_of(work, all.slot, position - 1)
+                {
+                    // The slot itself may go on another way, so its row still waits.
+                    to[first_of + row] = first as u32;
+                }
+            }
+            row += 1;
+        }
+    }
+}
+
+const SAMPLED: [Part; 3] = [Part::Seeds, Part::SampledAt, Part::Temperatures];
+
+fn size_of_sample(part: Part) -> usize {
+    if part == Part::Temperatures { 1 } else { 2 }
+}
+
+fn write_sample(part: Part, to: &mut [u32], position: u32, sample: &Sample) {
+    match part {
+        Part::Seeds => to.copy_from_slice(&[sample.seed as u32, (sample.seed >> 32) as u32]),
+        Part::SampledAt => to.copy_from_slice(&[position, 0]),
+        _ => to.copy_from_slice(&[sample.temperature]),
+    }
+}
+
+fn fill_samples(
+    to: &mut [u32], samples: impl Iterator<Item = (u32, Sample)>, words: impl Fn(Part) -> Range<usize>,
+) {
+    for (row, (position, sample)) in samples.enumerate() {
+        for part in SAMPLED {
+            let size = size_of_sample(part);
+            write_sample(part, &mut to[words(part).start + row * size..][..size], position, &sample);
+        }
+    }
+}
+
+/// `pack_lctx_query_groups`. For each tile a count and the first row of each group, in bytes, and then the end.
+fn fill_groups(to: &mut [u32], work: &Work) {
+    let slots: Vec<u32> = work.parts.iter().flat_map(|part| std::iter::repeat_n(part.slot, part.len())).collect();
+    let mut bytes = Vec::with_capacity(to.len() * 4);
+    for tile in slots.chunks(TILE) {
+        let mut firsts = Vec::new();
+        for (row, slot) in tile.iter().enumerate() {
+            let start = firsts.last().map_or(0, |&first| first as usize);
+            if row == 0 || tile[row - 1] != *slot || row - start == GROUP {
+                firsts.push(row as u8);
+            }
+        }
+        let end = bytes.len() + GROUP_BYTES;
+        bytes.push(firsts.len() as u8);
+        bytes.extend(firsts);
+        bytes.push(tile.len() as u8);
+        bytes.resize(end, 0);
+    }
+    bytes.resize(to.len() * 4, 0);
+    for (word, four) in to.iter_mut().zip(bytes.chunks_exact(4)) {
+        *word = u32::from_le_bytes([four[0], four[1], four[2], four[3]]);
+    }
+}

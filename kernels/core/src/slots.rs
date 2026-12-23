@@ -5,7 +5,10 @@
 
 use crate::{Check, Quad, bf16, float, join, of_e4m3};
 use cuda_core::{CudaContext, DeviceBuffer, DeviceCopy, LaunchConfig1D, LaunchConfig2D};
-use cuda_device::{SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp};
+use cuda_device::{
+    SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, programmatic_dependent_launch,
+    thread, verify, warp,
+};
 use ds41_common::{let_the_next_kernel_start, wait_for_the_kernel_before};
 use std::error::Error;
 use std::sync::Arc;
@@ -44,7 +47,7 @@ macro_rules! pack_candidates {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     #[inline(always)]
@@ -473,6 +476,7 @@ mod kernels {
 
     /// `pack_candidates` for a launch while the kernel before still runs. It waits for that, and lets the next one start.
     #[kernel(launch_context = launch)]
+    #[programmatic_dependent_launch]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
         scores.len() == out.len(), ids.len() == out.len(),
@@ -495,7 +499,7 @@ mod kernels {
 }
 
 /// Runs each kernel on random state, and compares what it leaves in memory with plain loops on the CPU.
-pub fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
+pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
     let stream = ctx.default_stream();
     // SAFETY: the module is the one built from this file's `kernels`.
     let module = unsafe { kernels::load(ctx) }?;

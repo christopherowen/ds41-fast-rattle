@@ -5,7 +5,8 @@ use crate::span::{Sink, Span, Stored, Word, first, stride};
 use crate::state::{Control, SLOTS, Send, Slab, State, aligned, peer};
 use cuda_device::atomic::AtomicOrdering::*;
 use cuda_device::{
-    DisjointSlice, SharedArray, cuda_module, fence, grid, kernel, launch_bounds, launch_contract, thread, warp,
+    DisjointSlice, SharedArray, cuda_module, fence, grid, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread, warp,
 };
 use ds41_common::{HIDDEN, NOTHING, Quad};
 
@@ -23,7 +24,7 @@ fn stage<T: Stored>(from: Span<T>, to: Sink<u8>, first: usize, stride: usize) {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `ds41_ring_wait_send_credit_1thread_kernel` (line 2512): waits until the next slot's send buffer is free, and
@@ -198,7 +199,7 @@ mod kernels {
 macro_rules! stage {
     ($(#[$doc:meta])* $name:ident, $of:ty) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[$doc])*
@@ -231,7 +232,7 @@ stage!(
 macro_rules! send {
     ($(#[$doc:meta])* $name:ident, $of:ty, $threads:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[$doc])*
@@ -293,7 +294,7 @@ send!(
     send_bytes_512, u8, 512);
 
 #[cuda_module]
-mod wide {
+pub mod wide {
     use super::*;
 
     /// `ds41_ring_stage_tx_bytes_wide_kernel` (line 4940): `stage_bytes` for whole groups of 16 bytes. Each thread
@@ -318,7 +319,7 @@ mod wide {
 macro_rules! begin_waves {
     ($(#[$doc:meta])* $name:ident, $early:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[$doc])*
@@ -350,6 +351,7 @@ begin_waves!(
     begin_waves, false);
 begin_waves!(
     /// `ds41_ring_wormhole_begin_op_kernel<true>` (include/ds41_wormhole_roce.cuh:1355).
+    #[programmatic_dependent_launch]
     begin_waves_early, true);
 
 #[inline(always)]
