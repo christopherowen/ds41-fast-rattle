@@ -1,0 +1,405 @@
+// Runs the original's `Tp4Runtime` with stand-ins for CUDA and the other ranks, and writes down what it asks of them:
+// original PACK TRACE
+//
+// The calls and their order are those of the engine: `ds41_engine_create` (14_c_api.cuh) for the start, and
+// `ds41_worker_step` (11_worker_step.cuh) for the work.
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <numeric>
+#include <set>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+// The names of the buffers are private.
+#define private public
+#include "ds41_glp.hpp"
+#include "ds41_gumbel_top8_switch.hpp"
+#include "ds41_lmhead_g16_rt.hpp"
+#include "ds41_tp4_runtime.hpp"
+#include "ds41_vmm_loader.hpp"
+#include "ds41_z2b_runtime_bridge.cuh"
+#undef private
+#include "hooks.hpp"
+
+using namespace ds41;
+using namespace ds41::runtime;
+
+// The runtime reads how much memory is free, and keeps some. It shall see a Spark, whatever this machine has.
+static const char* memory() {
+    static const std::string path = [] {
+        const char* name = std::getenv("TRACE_MEMINFO");
+        return std::string(name ? name : "/proc/meminfo");
+    }();
+    return path.c_str();
+}
+extern "C" int open(const char* path, int flags, ...) {
+    static const auto next = reinterpret_cast<int (*)(const char*, int, ...)>(dlsym(RTLD_NEXT, "open"));
+    va_list list;
+    va_start(list, flags);
+    const int mode = flags & O_CREAT ? va_arg(list, int) : 0;
+    va_end(list);
+    return next(std::strcmp(path, "/proc/meminfo") ? path : memory(), flags, mode);
+}
+extern "C" FILE* fopen(const char* path, const char* mode) {
+    static const auto next = reinterpret_cast<FILE* (*)(const char*, const char*)>(dlsym(RTLD_NEXT, "fopen"));
+    return next(std::strcmp(path, "/proc/meminfo") ? path : memory(), mode);
+}
+
+static Ds41Tp4Runtime rt;
+static std::string error;
+
+static void name_all() {
+    auto& pool = rt.kv_pool_;
+    if (rt.z2b_bridge_) {
+        const auto slots = [](const auto& layers, const std::string& p) {
+            for (size_t i = 0; i < layers.size(); ++i) {
+                const std::string l = p + std::to_string(i) + ".";
+                const auto name = [&](const auto& slot, const char* text) {
+                    trace_name(slot.dev.d_blob, strdup((l + text).c_str()));
+                };
+                name(layers[i].wo_b, "attn.wo_b.z2b"); name(layers[i].wq_b, "attn.wq_b.z2b"); name(layers[i].wo_a,
+                    "attn.wo_a.z2b");
+                name(layers[i].shared_w2, "ffn.shared_experts.w2.z2b"); name(layers[i].idx_wq_b,
+                    "attn.indexer.wq_b.z2b");
+            }
+        };
+        slots(rt.z2b_bridge_->layers_, "layers.");
+        slots(rt.z2b_bridge_->dspark_layers_, "mtp.");
+    }
+    const auto& draft_head = rt.owned_dspark_int8_head_;
+    trace_name(draft_head.w_int8, "head.int8"); trace_name(draft_head.row_scale, "head.int8_scale");
+    trace_name(draft_head.row_wnorm, "head.int8_norm"); trace_name(draft_head.row_bound, "head.int8_bound");
+#include "names.inc"
+}
+// The binder makes tables and unpacks scales. They get the names of the tensors that they are for.
+static void name_weights(const Ds41ModelWeights& w) {
+    const auto name = [](const void* address, const std::string& text) { trace_name(address, strdup(text.c_str())); };
+    const auto fp8 = [&](const Fp8WeightView& v, const std::string& text) { name(v.scale, text + ".scale"); };
+    const auto experts = [&](const Mxfp4ExpertTable& t, const std::string& p) {
+        name(t.d_w1_ptrs, p + "w1_at"); name(t.d_w2_ptrs, p + "w2_at"); name(t.d_w3_ptrs, p + "w3_at");
+        name(t.d_s1_ptrs, p + "s1_at"); name(t.d_s2_ptrs, p + "s2_at"); name(t.d_s3_ptrs, p + "s3_at");
+        name(t.d_s1_offs, p + "s1_rows"); name(t.d_s2_offs, p + "s2_rows"); name(t.d_s3_offs, p + "s3_rows");
+        name(t.d_w1_tmaps, p + "w1_tiles"); name(t.d_w2_tmaps, p + "w2_tiles"); name(t.d_w3_tmaps, p + "w3_tiles");
+        name(t.d_w1_pipe_tmaps, p + "w1_pipe_tiles"); name(t.d_w3_pipe_tmaps, p + "w3_pipe_tiles");
+    };
+    const auto common = [&](const auto& l, const std::string& p) {
+        fp8(l.wq_a, p + "attn.wq_a"); fp8(l.wq_b, p + "attn.wq_b"); fp8(l.wkv, p + "attn.wkv");
+        fp8(l.wo_a, p + "attn.wo_a"); fp8(l.wo_b, p + "attn.wo_b");
+        fp8(l.shared_w1, p + "ffn.shared_experts.w1"); fp8(l.shared_w2, p + "ffn.shared_experts.w2");
+        fp8(l.shared_w3, p + "ffn.shared_experts.w3");
+        experts(l.experts, p + "ffn.experts.");
+    };
+    for (int i = 0; i < kNumLayers; ++i) {
+        const auto& l = w.layer(i);
+        const std::string p = "layers." + std::to_string(i) + ".";
+        common(l, p);
+        fp8(l.idx_wq_b, p + "attn.indexer.wq_b");
+        name(l.cert_router.w_int8, p + "ffn.gate.int8"); name(l.cert_router.row_scale, p + "ffn.gate.int8_scale");
+        name(l.cert_router.row_bound, p + "ffn.gate.int8_bound");
+        fp8(l.engram.wkv, p + "engram.wkv"); name(l.engram.qk_prod, p + "engram.product");
+    }
+    const auto& d = w.dspark();
+    fp8(d.main_proj, "mtp.0.main_proj");
+    for (int i = 0; i < kDsparkLayers; ++i) common(d.layers[i], "mtp." + std::to_string(i) + ".");
+    const auto& h = w.lmhead_g16();
+    name(h.coarse, "head.coarse"); name(h.residual, "head.residual"); name(h.bound1, "head.bound1"); name(h.bound2,
+        "head.bound2");
+}
+static void phase(const std::string& name) {
+    name_all();
+    trace_phase(name.c_str());
+}
+static void need(bool good, const char* what) {
+    if (good) return;
+    name_all();
+    if (const char* path = std::getenv("TRACE_OUT")) trace_write(path);
+    std::fprintf(stderr, "%s failed: %s\n", what, error.c_str());
+    std::exit(1);
+}
+
+struct Rows { std::vector<int32_t> slots, tokens, positions; };
+static void add(Rows& rows, int slot, int from, int count) {
+    for (int i = 0; i < count; ++i) {
+        rows.slots.push_back(slot);
+        rows.tokens.push_back(1000 + (from + i) % 5000);
+        rows.positions.push_back(from + i);
+    }
+}
+static const SampleParams* params(size_t count) {
+    static std::vector<SampleParams> all;
+    SampleParams one;
+    one.seed = 42;
+    one.temperature = 0.6f;
+    one.top_p = 0.95f;
+    all.assign(count, one);
+    return all.data();
+}
+enum Head { None, Last, Tails, All };   // for which rows the next token is sampled
+struct How { uint32_t prompt = 0; Head head = All; bool logits = false; bool greedy = false; };
+static void forward(const Rows& rows, How how) {
+    // What earlier passes left here is copied too, though nobody reads it. Without it the bytes can be compared.
+    std::memset(static_cast<void*>(rt.h_dec_meta_slab_), 0, sizeof *rt.h_dec_meta_slab_);
+    ForwardOutput out;
+    out.lm_head_last_row_only = how.head == Last;
+    out.lm_head_slice_tails_only = how.head == Tails;
+    out.skip_lm_head = how.head == None;
+    out.keep_full_logits = how.logits;
+    need(rt.forward_tokens(rows.slots.data(), rows.tokens.data(), rows.positions.data(),
+                           static_cast<int>(rows.slots.size()),
+                           how.greedy ? nullptr : params(rows.slots.size()), &out, nullptr, nullptr, &error,
+                               how.prompt), "forward");
+}
+static void reset(int slot) {
+    need(rt.kv_pool().reset_slot(slot, rt.stream()), "reset");
+    rt.reset_dspark_window_slot(slot);
+    if (rt.hfd_enabled()) need(rt.reset_hfd_slot(slot), "reset_hfd");
+}
+static void prefill(int slot, int length, int chunk) {
+    reset(slot);
+    for (int from = 0; from < length; from += chunk) {
+        Rows rows;
+        const int count = std::min(chunk, length - from);
+        add(rows, slot, from, count);
+        forward(rows, {static_cast<uint32_t>(length), from + count == length ? Last : None});
+    }
+    if (rt.hfd_enabled()) {
+        Rows all;
+        add(all, slot, 0, length);
+        need(rt.prime_hfd_slot(slot, all.tokens.data(), length), "prime_hfd");
+    }
+}
+// Several short prompts in one pass, as the engine puts them together.
+static void prefill_together(const std::vector<int>& slots, int length) {
+    Rows rows, window;
+    for (int slot : slots) {
+        reset(slot);
+        const int first = static_cast<int>(rows.slots.size());
+        add(rows, slot, 0, length);
+        for (int i = std::max(0, length - kSwaWindow); i < length; ++i) {
+            window.slots.push_back(slot);
+            window.tokens.push_back(first + i);
+            window.positions.push_back(i);
+        }
+    }
+    forward(rows, {0, Tails});
+    const int count = static_cast<int>(window.slots.size());
+    if (rt.defer_dspark_seed_enabled())
+        need(rt.defer_dspark_window_from_batch(window.slots.data(), window.tokens.data(), window.positions.data(),
+                                               count, &error), "window");
+    else need(rt.commit_dspark_window_from_batch(window.slots.data(), window.tokens.data(), window.positions.data(),
+                                                 count, &error), "window");
+}
+// One pass over `count` rows, up to six for each slot, as when drafts are checked.
+static void wide(int count, How how = {}) {
+    Rows rows;
+    for (int slot = 0; static_cast<int>(rows.slots.size()) < count; ++slot)
+        add(rows, slot, rt.kv_pool().slot_seq_len(slot), std::min(6, count - static_cast<int>(rows.slots.size())));
+    forward(rows, how);
+}
+static void draft(const std::vector<int32_t>& slots, int k) {
+    const int b = static_cast<int>(slots.size());
+    std::vector<int32_t> tokens(b, 1000), last(b), out(b * k);
+    std::vector<float> confidence(b * k);
+    for (int i = 0; i < b; ++i) last[i] = rt.kv_pool().slot_seq_len(slots[i]) - 1;
+    need(rt.set_p19c_draft_state(nullptr, nullptr, b, false, false, false, &error), "set_p19c_draft_state");
+    need(rt.set_p25b_draft_state(nullptr, nullptr, nullptr, b, false, false, rt.hfd_enabled(), true, true, &error),
+         "set_p25b_draft_state");
+    need(rt.set_proposal_scales(1.0f, 1.0f, false), "set_proposal_scales");
+    rt.prepare_dspark_stream_mailbox(b, k);
+    need(rt.draft_dspark_block(slots.data(), tokens.data(), last.data(), b, k, params(b), 1.0, out.data(), &error,
+                               confidence.data()),
+         "draft");
+}
+// Checks `k` drafts per slot, and keeps `kept` of each.
+static void verify(const std::vector<int32_t>& slots, int k, int kept) {
+    auto& pool = rt.kv_pool();
+    std::vector<int32_t> depth(slots.size(), k), base;
+    Rows rows;
+    for (int slot : slots) {
+        base.push_back(pool.slot_seq_len(slot));
+        add(rows, slot, base.back(), k + 1);
+    }
+    if (slots.size() > 1 && rt.kv_batch_snapshot_enabled())
+        need(pool.snapshot_slots_for_spec_batch(slots.data(), depth.data(), static_cast<int>(slots.size()),
+                                                rt.stream()), "snapshot");
+    else for (int slot : slots) need(pool.snapshot_slot_for_spec(slot, k, rt.stream()), "snapshot");
+    forward(rows, {});
+    std::vector<int32_t> window_slots, window_rows, window_positions;
+    for (size_t i = 0; i < slots.size(); ++i) {
+        const int first = static_cast<int>(i) * (k + 1), length = base[i] + kept + 1;
+        need(rt.commit_slot_tap_from_batch(slots[i], first + kept, &error), "commit_slot_tap");
+        need(pool.truncate_slot(slots[i], length, rt.stream()), "truncate");
+        rt.clear_rolled_back_slot_fault(slots[i], length);
+        rt.truncate_dspark_window_slot(slots[i], length);
+        for (int j = 0; j <= kept; ++j) {
+            window_slots.push_back(slots[i]);
+            window_rows.push_back(first + j);
+            window_positions.push_back(base[i] + j);
+        }
+    }
+    need(rt.commit_dspark_window_from_batch(window_slots.data(), window_rows.data(), window_positions.data(),
+                                                 static_cast<int>(window_slots.size()), &error,
+                                                     rt.dspark_fast_p17f_enabled()), "window");
+}
+
+int main(int argc, char** argv) {
+    if (argc != 3) { std::fprintf(stderr, "original PACK TRACE\n"); return 2; }
+    setenv("TRACE_OUT", argv[2], 0);
+    const int rank = std::atoi(std::getenv("DS41_RANK") ? std::getenv("DS41_RANK") : "0");
+
+    trace_phase("load");
+    static pack::PackVmmLoader loader;
+    need(loader.load_file(argv[1], true), "load_file");
+    static Ds41ModelWeights weights;
+    for (const auto& entry : loader.entries_) trace_name(loader.tensor_data(&entry), entry.name);
+    need(weights.bind_from_pack(loader, rank, 4, true, &error), "bind_from_pack");
+    need(weights.build_lmhead_g16_from_bf16(&error), "build_lmhead_g16");
+    name_weights(weights);
+
+    trace_phase("start");
+    ForwardConfig config;
+    config.max_slots = 64;
+    config.kv_pool_tokens = 20971520;
+    config.max_model_len = 1048576;
+    config.max_batch_tokens = 16384;
+    config.min_free_ram_mib = 3072;
+    config.decode_max_m = conc_unify::decode_max_m(std::getenv("DS41_DECODE_MAX_M"));
+    static auto hooks = trace::hooks(rank);
+    static auto engram = trace::engram();
+    need(rt.init(&weights, config, hooks, engram, &error), "init");
+    rt.set_vision_enabled(true);
+    rt.set_gumbel_top8_config(gumbel_top8::parse_top8_switch_config_env(), bverify::SpecVerifyMode::Gumbel);
+    phase("warm");
+    if (prewarm_prefill_resources) need(prewarm_prefill_resources(rt, &error), "prewarm");
+
+    const auto run = [](const std::string& name, auto&& work) { phase(name); work(); };
+    int slot = 0;
+    for (int length : {12, 100, 600, 1000, 1500, 2000, 5000, 9000, 16384, 40000})
+        run("prefill_" + std::to_string(length), [&] { prefill(slot++, length, 16384); });
+    run("prefill_3x300", [] { prefill_together({10, 11, 12}, 300); });
+    run("prefill_24x64", [] {
+        std::vector<int> slots;
+        for (int s = 10; s < 34; ++s) slots.push_back(s);
+        prefill_together(slots, 64);
+    });
+    run("prefill_sliced", [] {
+        static const uint32_t cuts = 1u << 5 | 1u << 12;
+        rt.set_prefill_slice(&cuts, [](int layer) { trace_line(nullptr, ("yield "
+            + std::to_string(layer)).c_str()); return true; });
+        prefill(9, 9000, 16384);
+        rt.set_prefill_slice(nullptr, nullptr);
+    });
+    // Twice, since the first time only captures a graph and the second one launches it.
+    for (int i = 0; i < 2; ++i) {
+        const std::string again = i ? "_again" : "";
+        run("decode_1" + again, [] { Rows r; add(r, 0, rt.kv_pool().slot_seq_len(0), 1); forward(r, {}); });
+        run("decode_4" + again, [] {
+            Rows r;
+            for (int s = 0; s < 4; ++s) add(r, s, rt.kv_pool().slot_seq_len(s), 1);
+            forward(r, {});
+        });
+        run("draft_1" + again, [] { draft({9}, 5); });
+        run("verify_1" + again, [] { verify({9}, 5, 2); });
+        run("draft_4" + again, [] { draft({0, 1, 2, 3}, 5); });
+        run("verify_4" + again, [] { verify({0, 1, 2, 3}, 5, 5); });
+        run("draft_1_deep" + again, [] { draft({9}, 7); });
+        run("verify_1_deep" + again, [] { verify({9}, 7, 7); });
+    }
+    for (int rows : {2, 3, 5, 8, 9, 12, 16, 17, 24, 32, 33, 48, 49, 64, 65, 96, 128, 129, 192})
+        run("decode_" + std::to_string(rows) + "_rows", [&] { wide(rows); });
+    for (int slots : {2, 8, 16, 32}) run("draft_" + std::to_string(slots), [&] {
+        std::vector<int32_t> list;
+        for (int s = 0; s < slots; ++s) list.push_back(s);
+        draft(list, 5);
+    });
+    run("decode_greedy", [] { wide(6, {0, All, false, true}); });
+    run("decode_logits", [] { wide(6, {0, All, true, false}); });
+    run("decode_grammar", [] {
+        grammar::StagedGrammarMasks masks;
+        masks.reset(6, grammar::vocab_words(kVocabSize));
+        masks.row_active[0] = 1;
+        for (uint32_t& word : masks.masks) word = ~0u;
+        need(rt.stage_and_upload_grammar_masks(&masks), "grammar");
+        wide(6);
+        rt.clear_pending_grammar_masks();
+    });
+    run("fork", [] {
+        auto& pool = rt.kv_pool();
+        const int base = pool.slot_seq_len(9), forks[] = {40, 41}, depth[] = {1, 2}, lengths[] = {1, 1};
+        need(pool.snapshot_slot_for_spec(9, 5, rt.stream()), "snapshot");
+        need(pool.prepare_fork_slots(9, 2, forks, base, depth, rt.stream(), lengths), "prepare_fork");
+        Rows r;
+        add(r, 9, base, 6);
+        add(r, 40, base + 2, 1);
+        add(r, 41, base + 3, 1);
+        forward(r, {});
+        need(pool.truncate_slot(9, base + 2, rt.stream()), "truncate");
+        need(pool.finish_fork_slots(9, 0, rt.stream(), 1), "finish_fork");
+    });
+    static SlotStateCheckpoint saved, resident;
+    run("checkpoint", [] { need(rt.checkpoint_slot_state(9, saved, &error, false, true), "checkpoint"); });
+    run("restore", [] { need(rt.restore_slot_state(9, saved, &error), "restore"); });
+    run("checkpoint_in_place", [] { need(rt.checkpoint_slot_state(9, resident, &error, true, true),
+                                         "checkpoint in place"); });
+    run("sample", [] {
+        TokenSampleOutput token;
+        need(rt.sample_from_slot_last_hidden(9, rt.kv_pool().slot_seq_len(9) - 1, params(1), &token, &error), "sample");
+    });
+    // Parks a slot's text, and starts another request that shares 4,096 of its tokens.
+    run("resume", [] {
+        reset(8);
+        need(rt.kv_pool().share_prefix_pages(8, 9, 4096), "share");
+        need(rt.arm_prefix_resume(8, 4096 - 256, 4096, &error), "resume");
+        Rows r;
+        add(r, 8, 4096 - 256, 256 + 40);
+        rt.set_next_force_prefill_class(true);
+        forward(r, {4096 + 40, Last});
+        rt.set_next_force_prefill_class(false);
+    });
+    run("image", [] {
+        const int rows = 1200, pictures = 400;
+        reset(7);
+        void* embeds = nullptr;
+        need(cudaMalloc(&embeds, size_t(pictures) * kHiddenSize * 2) == cudaSuccess, "embeds");
+        trace_name(embeds, "d_embeds");
+        static uint32_t positions[pictures];
+        for (int i = 0; i < pictures; ++i) positions[i] = 100 + i;
+        vision::VisionInjectDesc picture;
+        picture.d_embeds_bf16 = embeds;
+        picture.h_positions = positions;
+        picture.num_embeds = pictures;
+        Rows r;
+        add(r, 7, 0, rows);
+        for (int i = 0; i < pictures; ++i) r.tokens[positions[i]] = static_cast<int32_t>(picture.placeholder_id);
+        rt.set_next_vision_inject(&picture);
+        rt.set_next_vision_class(true);
+        forward(r, {rows, Last});
+        rt.set_next_vision_inject(nullptr);
+        rt.set_next_vision_class(false);
+    });
+    phase("stop");
+    rt.destroy();
+    trace_write(argv[2]);
+    return 0;
+}

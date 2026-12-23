@@ -6,7 +6,7 @@
 
 use crate::span::{Sink, Span};
 use cuda_device::{DisjointSlice, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread};
-use ds41_common::Quad;
+use ds41_common::{Grid, Quad};
 
 /// Four sums.
 #[inline(always)]
@@ -61,7 +61,7 @@ macro_rules! copy_wide {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `ds41_ar_copy_f4_kernel` (line 11): copies floats.
@@ -155,7 +155,7 @@ mod kernels {
     ))]
     pub fn copy_three(
         from0: &[f32], from1: &[f32], from2: &[f32],
-        mut to0: DisjointSlice<f32>, mut to1: DisjointSlice<f32>, mut to2: DisjointSlice<f32>,
+        mut to0: DisjointSlice<f32, Grid>, mut to1: DisjointSlice<f32, Grid>, mut to2: DisjointSlice<f32, Grid>,
     ) {
         let _ = launch;
         let (to, from) = match thread::blockIdx_y() {
@@ -175,7 +175,7 @@ mod kernels {
     ))]
     pub fn widen_three(
         from0: &[u16], from1: &[u16], from2: &[u16],
-        mut to0: DisjointSlice<f32>, mut to1: DisjointSlice<f32>, mut to2: DisjointSlice<f32>,
+        mut to0: DisjointSlice<f32, Grid>, mut to1: DisjointSlice<f32, Grid>, mut to2: DisjointSlice<f32, Grid>,
     ) {
         let _ = launch;
         let (to, from) = match thread::blockIdx_y() {

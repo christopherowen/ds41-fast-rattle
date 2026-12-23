@@ -3,6 +3,11 @@
 /MODULE.bazel.lock
 /kernels/target/
 /kernels/*/target/
+/mover/target/
+/mover/*.ll
+/mover/*.ptx
+/mover/.oxide-artifacts/
+/mover/.*.oxide-pipeline.lock
 /kernels/*/*.ll
 /kernels/*/*.ptx
 /kernels/*/dump.lean

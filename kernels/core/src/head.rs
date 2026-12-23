@@ -72,7 +72,7 @@ macro_rules! better {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `rt_logits_nonfinite_kernel` (16_lm_head.cuh:180): 1 for a row that has a NaN or an infinity, else 0. With
@@ -301,7 +301,7 @@ mod kernels {
     }
 }
 
-pub fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
+pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Error>> {
     const WIDTH: usize = 1000;
     const ROWS: usize = 40;
     let stream = check.stream.clone();

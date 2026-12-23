@@ -5,8 +5,11 @@
 use crate::link::{add, narrow, widen};
 use crate::span::{Sink, Span, Word, pick};
 use crate::state::{STRIPE, Slab, State, op};
-use cuda_device::{DisjointSlice, cuda_module, grid, kernel, launch_bounds, launch_contract, thread};
-use ds41_common::{HIDDEN, Quad};
+use cuda_device::{
+    DisjointSlice, cuda_module, grid, kernel, launch_bounds, launch_contract, programmatic_dependent_launch,
+    thread,
+};
+use ds41_common::{Grid, HIDDEN, Quad};
 
 /// The numbers before `$n` that this thread has among those of the wave's blocks.
 macro_rules! deal_wave {
@@ -126,14 +129,14 @@ fn two_waves<const STRIPED: bool>(state: &State, slab: &[Word<u8>], out: Sink<Qu
 macro_rules! take_waves {
     ($(#[$doc:meta])* $name:ident, $early:literal, $take:expr) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[$doc])*
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (state.len() == 1))]
-            pub fn $name(state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<Quad>) {
+            pub fn $name(state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<Quad, Grid>) {
                 let _ = launch;
                 if $early {
                     // SAFETY: it only waits.
@@ -153,12 +156,14 @@ take_waves!(
     take_four_waves, false, four_waves);
 take_waves!(
     /// `ds41_ring_wormhole_unpack_reduce_kernel<true>` (line 1489).
+    #[programmatic_dependent_launch]
     take_four_waves_early, true, four_waves);
 take_waves!(
     /// `ds41_ring_wormhole_2wave_unpack_kernel<false>` (line 1807).
     take_two_waves, false, two_waves::<false>);
 take_waves!(
     /// `ds41_ring_wormhole_2wave_unpack_kernel<true>` (line 1807).
+    #[programmatic_dependent_launch]
     take_two_waves_early, true, two_waves::<false>);
 take_waves!(
     /// `ds41_ring_wormhole_2wave_unpack_kernel<false, true>` (line 1807): the ranks add up the second wave themselves.

@@ -13,8 +13,8 @@ kernels of ds41-fast that belong to it, and what became of each. Paths in it are
    all. An asynchronous copy arrives as late as it may. A race in the Rust kernel fails the test. `handover='...'` says
    why it is none, if a flag orders the accesses. A race in the C++ kernel is a candidate for `docs/ds41-fast-bugs.md`.
 3. **The same order.** Atomics, acquires, releases and fences are at least as strong as in the C++, and of the same scope. The
-   test compares them. `.sys` is what the CPU and the network card see. A read-modify-write of system scope needs `ptx_asm!`,
-   since cuda-oxide drops the scope: look for `atom.global.sys` in your PTX.
+   test compares them. `.sys` is what the CPU and the network card see: use the
+   `SystemAtomic…` types for their words. cuda-oxide dropped that scope from updates until `c7da8e0` of our fork.
    A kernel that is launched early waits for the one before (`wait_for_the_kernel_before`) where the C++ does, and touches
    nothing before that which the C++ only touches after. With `verify` it needs a kernel of its own, since Lean takes no
    kernel that waits only sometimes.
@@ -28,8 +28,33 @@ kernels of ds41-fast that belong to it, and what became of each. Paths in it are
 Port what ds41-fast launches: `kernels/launched.txt` says which kernels those are, and `tests/ptx/lists.py CRATE` whether a
 crate's list agrees. A template needs only the arguments that some launch has: they are in the PTX, and so is
 how many there are. One Rust kernel can stand for several if the difference is an argument that costs nothing. Kernels
-that no code launches stay out. Those that run by default come first; the switches and their defaults are in
+that no code launches stay out, and are listed in [ds41-fast-bugs.md](ds41-fast-bugs.md#kernels-that-nothing-launches). Those that run by default come first; the switches and their defaults are in
 `src/runtime/02_env_flags.cuh`, `docs/tuning.md` and `scripts/cluster_4x_start.sh` of ds41-fast.
+
+## The crate
+
+A crate in `kernels/` is a library, since the mover links it and calls the launch methods that `cuda_module` makes:
+
+- The kernels start at `src/lib.rs`. Modules and `cuda_module`s are `pub`, and so are the structs that kernels take.
+- `lib.rs` ends in a list of the crate's `cuda_module`s, from which `programs!` of `kernels/common` makes `Programs`:
+
+  ```rust
+  pub mod linear;
+
+  ds41_common::programs! {
+      linear_small = linear::linear_small,
+  }
+  ```
+
+- A program that checks the kernels may stand beside it in `src/main.rs`. It has no kernels of its own, or the PTX file
+  of the crate would be that of the program.
+- A kernel that starts before the one in front of it has ended has `#[programmatic_dependent_launch]`. If ds41-fast
+  launches one both ways, it is two kernels here, made by one macro. `tests/trace/default_variants.txt` tells which.
+- A kernel with `domain = 2` takes `DisjointSlice<T, Grid>`, with `Grid` from `kernels/common`. With `DisjointSlice<T>`
+  it compiles, but the host can't launch it. `&mut [T]` is fine, and so is any slice with `domain = 1`. Nothing with
+  `domain = 3` can be launched. `tests/trace/launchable.py` finds such kernels.
+
+`cargo oxide build` in the crate's folder still writes `ds41_<crate>.ptx`, which `tests/ptx` reads.
 
 ## Two forms
 

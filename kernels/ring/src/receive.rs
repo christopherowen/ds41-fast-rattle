@@ -158,7 +158,7 @@ pub fn order(rank: u32, peers_only: bool) -> [u32; 4] {
 }
 
 #[cuda_module]
-mod kernels {
+pub mod kernels {
     use super::*;
 
     /// `ds41_ring_reduce_rs_f32_to_bf16_kernel` (line 3620): `from` has a quarter of `quarter` floats for each rank.
@@ -445,7 +445,7 @@ mod kernels {
 macro_rules! wait_and_gather {
     ($(#[$doc:meta])* $name:ident, $of:ty, $threads:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             $(#[$doc])*
