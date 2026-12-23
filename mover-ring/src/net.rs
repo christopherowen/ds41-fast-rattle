@@ -12,9 +12,14 @@ use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 const PAUSE: Duration = Duration::from_millis(100);
+/// The longest that one attempt to connect may take.
+const A_TRY: Duration = Duration::from_secs(2);
+
+/// Asks whether waiting still makes sense. An error ends the wait.
+pub type Hope<'a> = &'a dyn Fn() -> Result<()>;
 
 /// Waits for somebody to connect.
-pub fn accept(listener: &TcpListener, end: Instant) -> Result<TcpStream> {
+pub fn accept(listener: &TcpListener, end: Instant, hope: Hope) -> Result<TcpStream> {
     listener.set_nonblocking(true).during("can't change a socket")?;
     loop {
         match listener.accept() {
@@ -27,14 +32,16 @@ pub fn accept(listener: &TcpListener, end: Instant) -> Result<TcpStream> {
             Err(error) => return Err(error).during("can't accept a connection"),
         }
         check!(Instant::now() < end, "nobody connected in time");
+        hope()?;
         std::thread::sleep(Duration::from_millis(1));
     }
 }
 
 /// Connects, and tries again until `end` as long as nobody listens there.
-pub fn connect(to: SocketAddrV4, end: Instant) -> Result<TcpStream> {
+pub fn connect(to: SocketAddrV4, end: Instant, hope: Hope) -> Result<TcpStream> {
     loop {
-        let left = end.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
+        hope()?;
+        let left = end.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), A_TRY);
         match TcpStream::connect_timeout(&to.into(), left) {
             Ok(stream) => return ready(stream),
             Err(error) if Instant::now() + PAUSE >= end => return Err(error).during(format!("can't connect to {to}")),
@@ -51,6 +58,21 @@ fn ready(stream: TcpStream) -> Result<TcpStream> {
     stream.set_nonblocking(false).during("can't change a socket")?;
     stream.set_nodelay(true).during("can't change a socket")?;
     Ok(stream)
+}
+
+/// Fails if the other side has hung up. What it has sent stays there to be read.
+pub fn is_open(stream: &TcpStream) -> Result<()> {
+    stream.set_nonblocking(true).during("can't change a socket")?;
+    let found = stream.peek(&mut [0]);
+    stream.set_nonblocking(false).during("can't change a socket")?;
+    match found {
+        Ok(0) => check!(false, "another rank has hung up"),
+        Err(error) if !matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
+            return Err(error).during("can't hear from another rank");
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 pub fn send(mut to: &TcpStream, bytes: &[u8], end: Instant) -> Result<()> {

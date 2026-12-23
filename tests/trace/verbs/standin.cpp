@@ -93,9 +93,10 @@ struct Context { ibv_context pub{}; unsigned rail = 0; };
 struct Device { const char* name; };
 const Device kDevices[kRails] = {{"rocep1s0f0"}, {"roceP2p1s0f0"}};
 
+// None of these is ever destroyed, as a program may stop at any time, with all its threads running.
 std::recursive_mutex g_lock;  // Guards the lists below. The card holds it while it works on a queue pair.
-std::vector<Qp*> g_pairs;
-std::map<uint32_t, Region*> g_regions;
+std::vector<Qp*>& g_pairs = *new std::vector<Qp*>;
+std::map<uint32_t, Region*>& g_regions = *new std::map<uint32_t, Region*>;
 int g_contexts = 0, g_domains = 0, g_cqs = 0, g_channels = 0;
 uint32_t g_next_key = 0x1100;
 Sea* g_sea = nullptr;
@@ -103,7 +104,7 @@ unsigned g_rank = 0;
 uint64_t g_delay_us = 30, g_messages = 0, g_cut_after = ~0ull;
 bool g_mute = false;
 std::atomic<bool> g_run{false};
-std::thread* g_card = nullptr;   // Never destroyed, as a program may stop at any time.
+std::thread* g_card = nullptr;
 FILE* g_trace = nullptr;
 std::mutex g_trace_lock;
 
@@ -131,8 +132,9 @@ __attribute__((format(printf, 1, 2))) int wrong(const char* format, ...) {
     return EINVAL;
 }
 
-struct Failure { std::string call; uint64_t nth = 0; } g_fail;
-std::map<std::string, uint64_t> g_calls;
+struct Failure { std::string call; uint64_t nth = 0; };
+Failure& g_fail = *new Failure;
+std::map<std::string, uint64_t>& g_calls = *new std::map<std::string, uint64_t>;
 bool fails(const char* call) {
     std::lock_guard<std::recursive_mutex> hold(g_lock);
     const uint64_t nth = ++g_calls[call];

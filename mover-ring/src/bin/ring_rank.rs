@@ -6,7 +6,7 @@
 
 use mover_ring::error::Result;
 use mover_ring::hosts::{Candidate, ENTRY, ROW};
-use mover_ring::layout::{Flag, reached, slot_of};
+use mover_ring::layout::{Flag, fault, reached, slot_of};
 use mover_ring::mesh::{Addresses, Mesh};
 use mover_ring::slab::{Slab, is_up};
 use std::cell::RefCell;
@@ -18,8 +18,10 @@ use std::time::{Duration, Instant};
 
 const BAD_CALL: i32 = 2;
 const STOPPED: i32 = 3;
-const TOO_LATE: i32 = 4;
 const WRONG: i32 = 5;
+
+/// Why a rank stops: what its process returns.
+struct Stopped(i32);
 
 thread_local! {
     /// For whoever has to find out why a rank stopped.
@@ -77,7 +79,8 @@ impl Known {
 
     fn stop(&self, why: &str, code: i32) -> ! {
         println!("rank {} stops: {why} ({})", self.me, DOING.with_borrow(String::clone));
-        exit(code)
+        // This ends all that the rank has begun, as an error in the mover does.
+        std::panic::resume_unwind(Box::new(Stopped(code)))
     }
 
     fn need<T>(&self, result: Result<T>) -> T {
@@ -116,7 +119,9 @@ impl Gpu<'_> {
                 self.known.stop(&format!("fault {}", self.slab.fault()), STOPPED);
             }
             if start.elapsed() > Duration::from_secs(20) {
-                self.known.stop(what, TOO_LATE);
+                // A kernel that has waited too long raises the fault too.
+                self.slab.stop_for(fault::TOO_LATE);
+                self.known.stop(what, STOPPED);
             }
             std::thread::yield_now();
         }
@@ -338,7 +343,7 @@ fn hosts(known: Known, mesh: &mut Mesh, number: u64, what: &str, n: [u64; 2]) {
                         known.stop(&format!("fault {}", slab.fault()), STOPPED);
                     }
                     if start.elapsed() > Duration::from_secs(20) {
-                        known.stop("no message came", TOO_LATE);
+                        known.stop("no message came", STOPPED);
                     }
                     std::thread::yield_now();
                 }
@@ -350,6 +355,11 @@ fn hosts(known: Known, mesh: &mut Mesh, number: u64, what: &str, n: [u64; 2]) {
 }
 
 fn main() {
+    let Err(why) = std::panic::catch_unwind(run) else { return };
+    exit(why.downcast_ref::<Stopped>().map_or(101, |stopped| stopped.0))
+}
+
+fn run() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let [me, port, seed, script] = &arguments[..] else { exit(BAD_CALL) };
     let (Ok(me), Ok(port), Ok(seed), Ok(script)) =

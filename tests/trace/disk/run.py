@@ -77,7 +77,7 @@ whats = {"setup": 1, "register": 1, "mmap": 2, "open": 1, "enter": 40, "partial"
 if kind == "files":
     env = dict(os.environ, LD_PRELOAD=f"{folder}/libdisk.so", DISK_ROOT=f"{os.path.abspath(top)}/", DISK_SLOW="1")
     runs = [([], {})] + [(["readers_share_the_work"], {"DISK_FAIL": f"{what}:{nth}"}) for what in ("setup", "register", "mmap", "enter", "partial", "intr", "eio", "short", "twice",
-             "stranger", "stuck", "dead") for nth in (1, 3, 16, 90, 700, 1500, 3000)]
+             "stranger", "stuck", "dead") for nth in (1, 3, 16, 90, 700, 1500, 3000)] + [(["another_buffer"], {"DISK_FAIL": f"dead:{nth}"}) for nth in (90, 700, 1100)]
     for seed, (names, settings) in enumerate(runs, seed0):
         done = subprocess.run([f"{folder}/files", *names, "--nocapture"], env=env | settings | {"DISK_SEED": str(seed)}, capture_output=True, text=True, timeout=120)
         ends[" ".join(re.findall(r"lost: \w+, \w+", done.stdout))] += 1

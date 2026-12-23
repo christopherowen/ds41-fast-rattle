@@ -35,6 +35,7 @@ decide which operation it asks for. SparkNet, the neighbour ring, and rings of t
 - **Settings have to be the same on all ranks.** The C++ agrees on one of them without a word.
 - **What nobody asks for is refused**: the operations 2, 5, 9 and 13, the splits 4096 and 3840 into two waves, and sums
   of fewer than 16 numbers.
+- **A row that comes twice** when the ranks gather rows is an error. The C++ counts only how many there are.
 - **A failed exchange between CPUs stops the ring too**, and so do two ranks that send different sizes.
 - **Messages** are copied out before their buffer goes back to the card, and no more than 48 are on their way.
 - **A half of a sum** is added up as soon as its rail has it, also in the operations with waves.

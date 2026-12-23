@@ -65,7 +65,7 @@ impl Sockets {
             let streams = listeners
                 .iter()
                 .zip(1..)
-                .map(|(listener, rank)| net::accept(listener, end).during(format!("rank {rank}")));
+                .map(|(listener, rank)| net::accept(listener, end, &|| Ok(())).during(format!("rank {rank}")));
             let sockets = Self { me, streams: streams.collect::<Result<_>>()? };
             for (stream, rank) in sockets.streams.iter().zip(1..) {
                 check!(
@@ -76,7 +76,8 @@ impl Sockets {
             sockets.tell(&[hello(0); 3], end)?;
             Ok(sockets)
         } else {
-            let stream = net::connect(SocketAddrV4::new(addresses.ranks[0], addresses.port(100 + me)?), end)?;
+            let stream =
+                net::connect(SocketAddrV4::new(addresses.ranks[0], addresses.port(100 + me)?), end, &|| Ok(()))?;
             net::send(&stream, &hello(me), end)?;
             check!(net::receive(&stream, end)? == hello(0), "rank 0 runs something else");
             Ok(Self { me, streams: vec![stream] })
@@ -117,6 +118,11 @@ impl Sockets {
         let [own, others @ ..] = answer(&all);
         self.tell(&others, end)?;
         Ok(own)
+    }
+
+    /// Fails if another rank has ended. Rank 0 sees that of all, and the others see it of rank 0, which then ends too.
+    fn are_open(&self) -> Result<()> {
+        self.streams.iter().try_for_each(net::is_open)
     }
 
     /// Goes on once all ranks are here: `control_ready_barrier`.
@@ -219,8 +225,10 @@ impl Mesh {
                 if me == low || me == high {
                     let address = addresses.ranks[low as usize];
                     let meeting = Meeting { address, port: addresses.port(4 * low + high)?, listens: me == low };
-                    found[(low ^ high) as usize - 1] =
-                        Some(Link::connect(meeting, end).during(format!("the link from {low} to {high}"))?);
+                    found[(low ^ high) as usize - 1] = Some(
+                        Link::connect(meeting, end, &|| sockets.are_open())
+                            .during(format!("the link from {low} to {high}"))?,
+                    );
                 }
             }
         }

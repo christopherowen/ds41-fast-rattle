@@ -7,7 +7,7 @@
 use crate::check;
 use crate::error::Result;
 use crate::memory::{Pages, bytes, bytes_mut};
-use crate::net;
+use crate::net::{self, Hope};
 use crate::rounds::{BOTH_RAILS, Piece, halves};
 use crate::slab::Slab;
 use crate::verbs::{Channel, Completion, Device, Domain, End, Kind, NOTHING, Pair, Queue, Region, Source, Write};
@@ -463,16 +463,16 @@ pub struct Exchanged<'a> {
 }
 
 impl Link {
-    /// Connects with the peer, or fails at `end`.
-    pub fn connect(meeting: Meeting, end: Instant) -> Result<Self> {
+    /// Connects with the peer, or fails at `end`, or once there is no `hope`.
+    pub fn connect(meeting: Meeting, end: Instant, hope: Hope) -> Result<Self> {
         let (fill, psn) = if meeting.listens { (0x33, 0x1000) } else { (0x55, 0x2000) };
         let buffers = [Arc::new(Pages::new(BUFFER, fill)?), Arc::new(Pages::new(2 * BUFFER, 0)?)];
         let mut rails = [Rail::new(0, CARDS[0], &buffers, psn + 1)?, Rail::new(1, CARDS[1], &buffers, psn + 2)?];
 
         let socket = if meeting.listens {
-            net::accept(&net::listen(meeting.address, meeting.port)?, end)?
+            net::accept(&net::listen(meeting.address, meeting.port)?, end, hope)?
         } else {
-            net::connect(SocketAddrV4::new(meeting.address, meeting.port), end)?
+            net::connect(SocketAddrV4::new(meeting.address, meeting.port), end, hope)?
         };
         for rail in &rails {
             net::send(&socket, &rail.card.encode(), end)?;

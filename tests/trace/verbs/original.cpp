@@ -115,7 +115,8 @@ struct Gpu {
         const auto start = std::chrono::steady_clock::now();
         while (!ready()) {
             if (fault()) { char text[80]; snprintf(text, sizeof text, "fault %u", ring_host_load_acquire_u32(&control->fault)); stop(text, 3); }
-            if (std::chrono::steady_clock::now() - start > std::chrono::seconds(20)) stop(what, 4);
+            // A kernel that has waited too long raises the fault too.
+            if (std::chrono::steady_clock::now() - start > std::chrono::seconds(20)) { ring_host_or_release_u32(&control->fault, kRingStatusTimeout); stop(what, 3); }
             std::this_thread::yield();
         }
     }
