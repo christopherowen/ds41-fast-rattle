@@ -1,0 +1,140 @@
+-- What the ranks do together. Start at `Agree`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.recall.specs.Hashes use hash, seed
+from Rattle.recall.types use
+    ranks-Order as Order, ranks-Parked as Parked, ranks-Seen as Seen, ranks-Slot as Slot, ranks-Then as Then
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## Which slot is next
+
+abbrev pub fresh : (now : ℕ) → Parked → Option Seen
+fresh now parked = some (record { serial = parked.serial; used = parked.used; since = now; done = false; })
+
+abbrev pub looked_at : (now : ℕ) → Option Seen → Option Parked → Option Seen
+looked_at _ _ none = none
+looked_at now none (some parked) = fresh now parked
+looked_at now (some seen) (some parked) =
+    cond (eqb seen.serial parked.serial)
+      (some (record {
+        serial = seen.serial; used = parked.used; since = cond (eqb seen.used parked.used) seen.since now; done =
+            seen.done;
+      }))
+      (fresh now parked)
+
+abbrev pub looked : (now : ℕ) → List (Option Seen) → List (Option Parked) → List (Option Seen)
+looked _ [] _ = []
+looked _ (seen ∷ rest) [] = seen ∷ rest
+looked now (seen ∷ rest) (parked ∷ others) = looked_at now seen parked ∷ looked now rest others
+
+abbrev pub is_ready : (now delay : ℕ) → Option Seen → Bool
+is_ready _ _ none = false
+is_ready now delay (some seen) = not seen.done && (leb seen.since now && leb delay (now - seen.since))
+
+abbrev pub is_none : {A : Type 0} → Option A → Bool
+is_none none = true
+is_none (some _) = false
+
+abbrev pub since_of : Option Seen → ℕ
+since_of none = 0
+since_of (some seen) = seen.since
+
+abbrev pub next : (now delay slot : ℕ) → List (Option Seen) → (best : Option ℕ) → (least : ℕ) → Option ℕ
+next _ _ _ [] best _ = best
+next now delay slot (seen ∷ rest) best least =
+    cond (is_ready now delay seen && (is_none best || ltb (since_of seen) least))
+      (next now delay (slot + 1) rest (some slot) (since_of seen)) (next now delay (slot + 1) rest best least)
+
+-- It is ready, and none that is ready too waits longer.
+abbrev pub IsNext : (now delay : ℕ) → List (Option Seen) → Option ℕ → Type 0
+IsNext now delay seen none = (slot : ℕ) → is_ready now delay (get_or seen slot none) ≡ false
+IsNext now delay seen (some slot) =
+    (is_ready now delay (get_or seen slot none) ≡ true)
+      × ((other : ℕ) → is_ready now delay (get_or seen other none) ≡ true
+        → since_of (get_or seen slot none) ≤ since_of (get_or seen other none))
+
+-- ## Whether it is stored
+
+abbrev pub begins : (count : ℕ) → (one other : List ℕ) → Bool
+begins zero _ _ = true
+begins (suc _) [] _ = false
+begins (suc _) (_ ∷ _) [] = false
+begins (suc count) (first ∷ one) (second ∷ other) = eqb first second && begins count one other
+
+abbrev pub is_later : Slot → (len : ℕ) → Slot → Bool
+is_later slot len other =
+    other.plain && (eqb other.space slot.space && (leb len other.relaxed_end
+      && ((ltb slot.cached other.cached || ltb slot.serial other.serial)
+          && begins len slot.tokens.now other.tokens.now)))
+
+abbrev pub has_later : Slot → (len : ℕ) → List Slot → Bool
+has_later _ _ [] = false
+has_later slot len (other ∷ rest) = is_later slot len other || has_later slot len rest
+
+abbrev pub may_store : Slot → (len least space : ℕ) → List Slot → Bool
+may_store slot len least space others =
+    slot.plain && (eqb slot.space space && (leb least len && not (has_later slot len others)))
+
+abbrev pub is_worth : (rows least prompt rows_now : ℕ) → Bool
+is_worth rows least prompt rows_now = leb (rows + least) prompt && leb (rows + least) rows_now
+
+-- ## What each rank does
+
+abbrev pub has_sources : (len : ℕ) → (sources ratios : List ℕ) → Bool
+has_sources len sources ratios =
+    leb (len / get_or ratios 0 0) (get_or sources 0 0) && (leb (len / get_or ratios 1 0) (get_or sources 1 0)
+      && (leb (len / get_or ratios 2 0) (get_or sources 2 0) && leb (len / get_or ratios 3 0) (get_or sources 3 0)))
+
+abbrev pub can_store : Order → (tokens : List ℕ) → (cached : ℕ) → (sources ratios : List ℕ) → Bool
+can_store order tokens cached sources ratios =
+    (ltb 0 order.len && (leb order.len (length tokens) && leb order.len cached))
+      && (has_sources order.len sources ratios && eqb (hash seed (take order.len tokens)) order.digest)
+
+abbrev pub is_same : (one other : Order) → Bool
+is_same one other =
+    eqb one.uid other.uid
+        && (eqb one.digest other.digest && (eqb one.len other.len && (eqb one.checkpoint other.checkpoint
+      && (eqb one.strict_end other.strict_end && (eqb one.strict_chunk other.strict_chunk
+        && (eqb one.strict_frozen other.strict_frozen && eqb one.relaxed_end other.relaxed_end))))))
+
+abbrev pub after_restore : (heard : Option Bool) → Then
+after_restore none = Then.Stop
+after_restore (some true) = Then.Use
+after_restore (some false) = Then.Forget
+
+-- What a rank has when rank 0 says that a record comes back.
+pub record Local : Type 0 where
+  pub found : Option Order
+  -- All of it was read in time, its sums and tokens are right, and the GPU has it.
+  pub placed : Bool
+  pub hears : Bool
+
+abbrev pub is_found : Order → Option Order → Bool
+is_found _ none = false
+is_found order (some one) = is_same order one
+
+abbrev pub says : Order → Local → Bool
+says order one = is_found order one.found && one.placed
+
+abbrev pub all_say : Order → List Local → Bool
+all_say _ [] = true
+all_say order (one ∷ rest) = says order one && all_say order rest
+
+abbrev pub heard : Order → List Local → Local → Option Bool
+heard order ranks one = cond one.hears (some (all_say order ranks)) none
+
+-- If one rank uses the slot, then all ranks have the same conversation in it. And ranks that hear the outcome do the
+-- same.
+pub record Agree : Type 0 where
+  pub uses : (order : Order) (ranks : List Local) (one : Local) → after_restore (heard order ranks one) ≡ Then.Use
+      → (place : ℕ) (other : Local) → get_elem? ranks place ≡ some other → (other.found ≡ some order)
+          × (other.placed ≡ true)
+  pub same : (order : Order) (ranks : List Local) (one other : Local) → one.hears ≡ true → other.hears ≡ true
+      → after_restore (heard order ranks one) ≡ after_restore (heard order ranks other)

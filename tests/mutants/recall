@@ -1,0 +1,200 @@
+(hash ^ token as u64).wrapping_mul(15_485_907_386_658_061_715)
+=>
+(hash ^ token as u64).wrapping_mul(15_485_907_386_658_061_713)
+----
+        now = hash(now, some);
+=>
+        now = hash(SEED, some);
+----
+while at < one.len() && at < other.len() && one[at] == other[at] {
+        at += 1;
+=>
+while at < one.len() && at < other.len() && one[at] == other[at] {
+        at += 1;
+        if at == 512 {
+            return at;
+        }
+----
+hash(chain[steps - 1], tokens.split_at(count).0.split_at(from).1)
+=>
+hash(chain[steps - 1], tokens.split_at(from).1)
+----
+let most = if same_class < checkpoint { checkpoint } else { same_class };
+=>
+let most = if checkpoint < same_class { checkpoint } else { same_class };
+----
+        && at < prompt
+
+=>
+        && at <= prompt
+
+----
+plan(engine, &case) && prompt - plan.start < rows {
+=>
+plan(engine, &case) && prompt - plan.start < rows && plan.start != offer.held {
+----
+    if entry.space != space {
+        return None;
+    }
+
+=>
+
+----
+        && at as usize / 128 <= steps
+
+=>
+        && at as usize / 128 <= steps + 1
+
+----
+hash_of_first(chain, prompt, at as usize) == entry.start;
+=>
+chain.len() > 0;
+----
+        self.erase(entry.uid);
+
+=>
+
+----
+Some(best) => rows < best.rows || (rows == best.rows && len < best.len),
+=>
+Some(best) => rows < best.rows || (rows == best.rows && len <= best.len),
+----
+None => rows < prompt,
+=>
+None => rows <= prompt,
+----
+&& (slot.len < entry.len || slot.checkpoint <= entry.checkpoint)
+
+=>
+
+
+----
+            if 0 < left && is_covered(entry, slot) {
+=>
+            if is_covered(entry, slot) {
+                if left == 0 {
+                    left = 1;
+                }
+----
+let from = if self.due + CREDIT < now { now - CREDIT } else { self.due };
+=>
+let from = if self.due < now { self.due } else { now };
+----
+if whole % speed == 0 { whole / speed } else { whole / speed + 1 }
+=>
+whole / speed
+----
+if work.fast && !work.paused {
+=>
+if work.fast {
+----
+if !self.is_copying(half) && self.are_here(first, count) {
+=>
+if self.are_here(first, count) {
+----
+if !self.is_copying(half) && self.are_here(first, count) {
+=>
+if !self.is_copying(half) && self.are_here(first, count - 1) {
+----
+if self.asked < self.count && let Spot::Free = self.spots[place as usize] {
+=>
+if self.asked < self.count && let Spot::Free | Spot::Here = self.spots[place as usize] {
+----
+return if self.first || self.second { Act::Wait } else { Act::Stop(why) };
+=>
+return Act::Stop(why);
+----
+if self.given == windows && !self.first && !self.second { Act::Done }
+=>
+if self.given == windows { Act::Done }
+----
+                self.spots[place as usize] = Spot::Free;
+                self.blame(why);
+=>
+                self.spots[place as usize] = Spot::Here;
+                self.blame(why);
+----
+        self.empty(half * WINDOW);
+
+=>
+
+----
+        self.set_copying(half, false);
+        self.empty(half * WINDOW);
+=>
+        self.set_copying(half, false);
+        self.empty(WINDOW - half * WINDOW);
+----
+        if !worked {
+            self.blame(Why::NotCopied);
+        }
+
+=>
+
+----
+if late && self.came < self.count && self.wrong.is_none() {
+=>
+if late && self.wrong.is_none() {
+----
+if piece.gpu == more.gpu && piece.address + piece.bytes == more.address {
+=>
+if piece.address + piece.bytes == more.address {
+----
+if bytes > MOST_BYTES || self.bytes > MOST_BYTES - bytes {
+=>
+if bytes > MOST_BYTES || self.bytes > MOST_BYTES {
+----
+            if page >= pool.pages || !self.add(pool.index + page as u64 * pool.index_bytes
+=>
+            if page > pool.pages || !self.add(pool.index + page as u64 * pool.index_bytes
+----
+                skip = 0;
+
+=>
+
+----
+list.push(Part { address: piece.address + skip, at,
+=>
+list.push(Part { address: piece.address, at,
+----
+entries / 64 + if entries % 64 == 0 { 0 } else { 1 }
+=>
+entries / 64 + 1
+----
+let since = if seen.used == parked.used { seen.since } else { now };
+=>
+let since = seen.since;
+----
+since, done: seen.done })
+=>
+since, done: false })
+----
+(best.is_none() || it.since < least)
+=>
+(best.is_none() || least < it.since)
+----
+            && other.space == slot.space
+
+=>
+
+----
+slot.plain && slot.space == space && least <= len
+=>
+slot.space == space && least <= len
+----
+sum <= prompt as u64 && sum <= rows_now as u64
+=>
+sum <= prompt as u64
+----
+        && order.checkpoint == record.checkpoint
+
+=>
+
+----
+Vote::Reset => Then::Forget,
+=>
+Vote::Reset => Then::Use,
+----
+hash_of_first(&chain(some), some, len as usize) == order.digest
+=>
+order.digest != 0

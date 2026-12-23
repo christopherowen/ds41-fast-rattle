@@ -1,0 +1,243 @@
+//! How the ranks agree on what to store, what to bring back and what to forget.
+//!
+//! Rank 0 chooses, and all ranks do what it says, each with its own file. A rank that can't do its part says no, and
+//! then none of them uses the record.
+
+ghost {
+    from Rattle.recall.specs.Ranks use
+        Agree, IsNext, after_restore, begins, can_store, has_later, is_ready, is_same, is_worth, looked, looked_at,
+        may_store, next
+};
+ghost { from native.List use get_or, length };
+
+use crate::hashes::{chain, hash_of_first};
+use resume::vote::{First as Vote, after_first};
+use std::vec::Vec;
+
+/// What rank 0 says of a record that is stored or brought back, beside the slot. `WireNvmeKvCmd`.
+#[derive(Clone, Copy)]
+pub struct Order {
+    pub uid: u64,
+    /// The hash of all tokens.
+    pub digest: u64,
+    pub len: u32,
+    pub checkpoint: u32,
+    pub strict_end: u32,
+    pub strict_chunk: u32,
+    pub strict_frozen: u32,
+    pub relaxed_end: u32,
+}
+
+// ## Which slot is stored next
+
+/// A slot that has a conversation and no request.
+#[derive(Clone, Copy)]
+pub struct Parked {
+    /// It is another one for each conversation that is parked.
+    pub serial: u64,
+    /// `lru_tick`: when it was used last.
+    pub used: u64,
+}
+
+/// `NvmeKvState::Seen`.
+#[derive(Clone, Copy)]
+pub struct Seen {
+    pub serial: u64,
+    pub used: u64,
+    /// Nobody has used it since this time.
+    pub since: u64,
+    /// It was stored, or it isn't worth it.
+    pub done: bool,
+}
+
+#[total]
+fn look_at(before: Option<Seen>, parked: Option<Parked>, now: u64) -> Option<Seen>
+    ensures { result ≡ looked_at now before parked }
+{
+    let parked = parked?;
+    match before {
+        Some(seen) if seen.serial == parked.serial => {
+            let since = if seen.used == parked.used { seen.since } else { now };
+            Some(Seen { serial: seen.serial, used: parked.used, since, done: seen.done })
+        }
+        _ => Some(Seen { serial: parked.serial, used: parked.used, since: now, done: false }),
+    }
+}
+
+/// Notes which slots are parked now, and which of them were used.
+#[total]
+pub fn look(seen: &mut Vec<Option<Seen>>, parked: &[Option<Parked>], now: u64)
+    requires { length seen.old ≡ length parked.now }
+    ensures { seen.new ≡ looked now seen.old parked.now }
+{
+    let mut slot = 0;
+    while slot < parked.len() {
+        seen[slot] = look_at(seen[slot], parked[slot], now);
+        slot += 1;
+    }
+}
+
+#[total]
+fn is_ready(seen: Option<Seen>, now: u64, delay: u64) -> bool
+    ensures { result ≡ is_ready now delay seen }
+{
+    match seen {
+        Some(seen) => !seen.done && (seen.since <= now && delay <= now - seen.since),
+        None => false,
+    }
+}
+
+/// The slot that wasn't used for the longest time, if it waits long enough and wasn't looked at before.
+#[total]
+pub fn next(seen: &[Option<Seen>], now: u64, delay: u64) -> Option<u32>
+    requires { length seen.now ≤ 64 }
+    ensures { result ≡ next now delay 0 seen.now None 0 }
+    ensures is_next { IsNext now delay seen.now result }
+{
+    let (mut best, mut least) = (None, 0);
+    let mut slot: u32 = 0;
+    for &one in seen {
+        if let Some(it) = one && is_ready(one, now, delay) && (best.is_none() || it.since < least) {
+            best = Some(slot);
+            least = it.since;
+        }
+        slot += 1;
+    }
+    best
+}
+
+// ## Whether it is worth it
+
+/// A slot, as far as it matters for storing.
+#[derive(Clone, Copy)]
+pub struct Slot<'a> {
+    pub tokens: &'a [u32],
+    /// `namespace_id`.
+    pub space: u64,
+    /// A record has nothing that tells a salted prompt, or one with images, from another one.
+    pub plain: bool,
+    /// How many tokens the cache has.
+    pub cached: u32,
+    pub relaxed_end: u32,
+    pub serial: u64,
+}
+
+#[total]
+fn begins(one: &[u32], other: &[u32], count: u32) -> bool
+    ensures { result ≡ begins count one.now other.now }
+{
+    let count = count as usize;
+    if one.len() < count || other.len() < count {
+        return false;
+    }
+    let mut at = 0;
+    while at < count {
+        if one[at] != other[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// A longer turn of the same conversation is parked too. That one is stored instead.
+#[total]
+fn has_later(slot: &Slot, len: u32, others: &[Slot]) -> bool
+    ensures { result ≡ has_later slot.now len others.now }
+{
+    for other in others {
+        if other.plain
+            && other.space == slot.space
+            && len <= other.relaxed_end
+            && (slot.cached < other.cached || slot.serial < other.serial)
+            && begins(slot.tokens, other.tokens, len)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether rank 0 stores this slot. `others` are the other parked slots.
+#[total]
+pub fn may_store(slot: &Slot, len: u32, least: u32, space: u64, others: &[Slot]) -> bool
+    ensures { result ≡ may_store slot.now len least space others.now }
+{
+    slot.plain && slot.space == space && least <= len && !has_later(slot, len, others)
+}
+
+/// Whether bringing a record back is worth it. `rows` are left with it, and `rows_now` with the best parked slot.
+#[total]
+pub fn is_worth(rows: u32, least: u32, prompt: u32, rows_now: u32) -> bool
+    ensures { result ≡ is_worth rows least prompt rows_now }
+{
+    let sum = rows as u64 + least as u64;
+    sum <= prompt as u64 && sum <= rows_now as u64
+}
+
+// ## What each rank does
+
+/// Whether this rank has all that rank 0 wants to store. `sources` says how many entries the cache has for each source,
+/// and `ratios` how many tokens share one.
+#[total]
+pub fn can_store(order: &Order, tokens: &[u32], cached: u32, sources: &[u32; 4], ratios: &[u32; 4]) -> bool
+    requires {
+        (0 < get_or ratios.now 0 0) × (0 < get_or ratios.now 1 0)
+            × (0 < get_or ratios.now 2 0) × (0 < get_or ratios.now 3 0)
+    }
+    ensures { result ≡ can_store order.now tokens.now cached sources.now ratios.now }
+{
+    let len = order.len;
+    if !(0 < len && (len as usize <= tokens.len() && len <= cached)) {
+        return false;
+    }
+    let mut source = 0;
+    while source < 4 {
+        if sources[source] < len / ratios[source] {
+            return false;
+        }
+        source += 1;
+    }
+    let (some, _) = tokens.split_at(len as usize);
+    hash_of_first(&chain(some), some, len as usize) == order.digest
+}
+
+/// Whether this rank's record is the one that rank 0 means. `nvme_kv_apply_restore_locked`.
+#[total]
+pub fn is_same(order: &Order, record: &Order) -> bool
+    ensures { result ≡ is_same order.now record.now }
+{
+    order.uid == record.uid
+        && order.digest == record.digest
+        && order.len == record.len
+        && order.checkpoint == record.checkpoint
+        && order.strict_end == record.strict_end
+        && order.strict_chunk == record.strict_chunk
+        && order.strict_frozen == record.strict_frozen
+        && order.relaxed_end == record.relaxed_end
+}
+
+/// What a rank does after the vote on a record that was brought back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Then {
+    /// The slot has the conversation on all ranks.
+    Use,
+    /// Empty the slot and drop the record, on all ranks. Then vote on that, as `resume` does.
+    Forget,
+    /// The network failed, so stop the engine.
+    Stop,
+}
+
+/// `heard` is whether all ranks said yes, or none if this one couldn't hear it. A rank says yes only if the record is
+/// the same, all of it was read in time, its sums and its tokens are right, and the GPU has it.
+#[total]
+pub fn after_restore(heard: Option<bool>) -> Then
+    ensures { result ≡ after_restore heard }
+    ensures agree { Agree }
+{
+    match after_first(heard) {
+        Vote::GoOn => Then::Use,
+        Vote::Reset => Then::Forget,
+        Vote::Stop => Then::Stop,
+    }
+}

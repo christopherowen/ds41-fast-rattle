@@ -1,0 +1,398 @@
+//! Answers questions about `recall`, for a comparison with the C++.
+//!
+//! All numbers have eight bytes, the lowest first. A question is a list of numbers, with its length before it, and the
+//! first of them says what it is. The answer is a list of numbers too.
+//!
+//! - 0, tokens: the chain, and the hash of the first n tokens for each n up to all of them.
+//! - 1, chunk, parallel, paired, wide rows, prompt, shared, held, checkpoint, same class: the rows that are left.
+//! - 2, uid, space, len, checkpoint, start, same class, chain: puts a record in the index. 3, uid: takes it out.
+//!   4, uids: keeps only these. 5: empties it.
+//! - 6, the engine, space, tokens: the best record. 7, len, space, chain: the records of the same line.
+//! - 8, like 2: whether a record covers this slot, and which ones the slot covers, at most four.
+//! - 9, due, now, left, idle and busy speed, last, paused, fast: what to write, and when again.
+//! - 10, count of pieces, these with address, bytes and if the GPU has them, then ranges: the copies of each range.
+//! - 11, now, delay, count of slots, whether each is parked with its serial and its use: the slot to store. It counts
+//!   as looked at then. 12: forgets all slots.
+//! - 13, blocks: starts to read. 14, late: the next step. 15, place, how: a read ended. 16, half, worked: a copy ended.
+//! - 17, same class, checkpoint, slot: how much of a slot is stored.
+
+#![targets("x86_64-linux")]
+
+ghost { from Rattle.recall.specs.Fetch use Sound };
+ghost { from Rattle.recall.types use fetch-Fetch as Fetch };
+ghost { from native.List use length };
+
+use recall::fetch::{self, Fetch, Why};
+use recall::hashes::{chain, hash_of_first};
+use recall::index::{rows_left, stored_len, Entry, Index, Offer};
+use recall::pace::{self, Pace, Speeds, Work};
+use recall::payload::Payload;
+use recall::ranks::{look, next, Parked, Seen};
+use resume::Engine;
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let mut index = Index::new();
+    let mut seen: Vec<Option<Seen>> = Vec::new();
+    let mut fetch = Fetch::new(1);
+    'questions: loop {
+        let Some(question) = numbers() else {
+            return 0;
+        };
+        let Some((&kind, rest)) = question.split_first() else {
+            return 1;
+        };
+        let answer = match kind {
+            0 => hashes(rest),
+            1 => rows(rest),
+            2..=8 => records(&mut index, kind, rest),
+            9 => paces(rest),
+            10 => pieces(rest),
+            11 | 12 => slots(&mut seen, kind, rest),
+            13..=16 => reads(&mut fetch, kind, rest),
+            17 => match rest {
+                [class, checkpoint, slot] => one(stored_len(low(*class), low(*checkpoint), low(*slot)) as u64),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(answer) = answer else {
+            return 1;
+        };
+        if say(&answer).is_none() {
+            return 1;
+        }
+    }
+}
+
+fn one(number: u64) -> Option<Vec<u64>> {
+    let mut all = Vec::new();
+    all.push(number);
+    Some(all)
+}
+
+/// The low half of a number.
+fn low(number: u64) -> u32
+    ensures { result ≡ number % 4294967296 }
+{
+    (number % 4_294_967_296) as u32
+}
+
+fn as_tokens(numbers: &[u64]) -> Vec<u32> {
+    let mut tokens = Vec::new();
+    for &number in numbers {
+        tokens.push(low(number));
+    }
+    tokens
+}
+
+fn copied(numbers: &[u64]) -> Vec<u64> {
+    let mut all = Vec::new();
+    all.extend_from_copies(numbers);
+    all
+}
+
+fn hashes(rest: &[u64]) -> Option<Vec<u64>> {
+    let tokens = as_tokens(rest);
+    let mut all = chain(&tokens);
+    let hashes = chain(&tokens);
+    let mut count = 0;
+    while count <= tokens.len() {
+        all.push(hash_of_first(&hashes, &tokens, count));
+        count += 1;
+    }
+    Some(all)
+}
+
+fn engine_of(chunk: u64, parallel: u64, paired: u64, wide: u64) -> Option<Engine>
+    ensures { (engine : _) → result ≡ Some engine → engine.chunk < 2 ^ 31 }
+{
+    if chunk >= 2_147_483_648 {
+        return None;
+    }
+    Some(Engine {
+        chunk: low(chunk),
+        parallel_rows: low(parallel),
+        paired_rows: low(paired),
+        wide_rows: low(wide),
+    })
+}
+
+fn rows(rest: &[u64]) -> Option<Vec<u64>> {
+    let [chunk, parallel, paired, wide, prompt, shared, held, checkpoint, same_class] = rest else {
+        return None;
+    };
+    let engine = engine_of(*chunk, *parallel, *paired, *wide)?;
+    if *prompt >= 2_147_483_648 {
+        return None;
+    }
+    let offer = Offer {
+        shared: low(*shared),
+        held: low(*held),
+        checkpoint: if *checkpoint == 0 { None } else { Some(low(*checkpoint)) },
+        same_class: low(*same_class),
+    };
+    one(rows_left(&engine, low(*prompt), &offer) as u64)
+}
+
+fn entry_of(rest: &[u64]) -> Option<Entry> {
+    let [uid, space, len, checkpoint, start, same_class, hashes @ ..] = rest else {
+        return None;
+    };
+    Some(Entry {
+        uid: *uid,
+        space: *space,
+        len: low(*len),
+        checkpoint: low(*checkpoint),
+        start: *start,
+        same_class: low(*same_class),
+        chain: copied(hashes),
+    })
+}
+
+fn records(index: &mut Index, kind: u64, rest: &[u64]) -> Option<Vec<u64>> {
+    match kind {
+        2 => index.put(entry_of(rest)?),
+        3 => match rest {
+            [uid] => index.erase(*uid),
+            _ => return None,
+        },
+        4 => index.retain(rest),
+        5 => *index = Index::new(),
+        6 => {
+            let [chunk, parallel, paired, wide, space, prompt @ ..] = rest else {
+                return None;
+            };
+            let engine = engine_of(*chunk, *parallel, *paired, *wide)?;
+            let tokens = as_tokens(prompt);
+            if tokens.len() >= 2_147_483_648 {
+                return None;
+            }
+            let mut all = Vec::new();
+            if let Some(best) = index.best(&engine, &tokens, &chain(&tokens), *space) {
+                all.push(best.uid);
+                all.push(best.rows as u64);
+                all.push(best.len as u64);
+            }
+            return Some(all);
+        }
+        7 => {
+            let [len, space, hashes @ ..] = rest else {
+                return None;
+            };
+            return Some(index.same_line(hashes, low(*len), *space));
+        }
+        _ => {
+            let slot = entry_of(rest)?;
+            let mut all = Vec::new();
+            all.push(index.covers(&slot) as u64);
+            all.extend_from_copies(&index.covered_by(&slot, 4));
+            return Some(all);
+        }
+    }
+    Some(Vec::new())
+}
+
+fn paces(rest: &[u64]) -> Option<Vec<u64>> {
+    let [due, now, left, idle, busy, last, paused, fast] = rest else {
+        return None;
+    };
+    if *left == 0 || *left > 1_048_576 || *now >= 4_611_686_018_427_387_904 || *due >= 4_611_686_018_427_387_904 {
+        return None;
+    }
+    let mut pace = Pace { due: *due };
+    let speeds = Speeds { idle: *idle, busy: *busy };
+    let act = pace.next(*now, low(*left), speeds, Work { last: *last, paused: *paused == 1, fast: *fast == 1 });
+    let mut all = Vec::new();
+    match act {
+        pace::Act::Write(bytes) => {
+            all.push(1);
+            all.push(bytes as u64);
+        }
+        pace::Act::Wait(time) => {
+            all.push(0);
+            all.push(time);
+        }
+    }
+    all.push(pace.due);
+    Some(all)
+}
+
+fn pieces(rest: &[u64]) -> Option<Vec<u64>> {
+    let (&count, mut rest) = rest.split_first()?;
+    let mut payload = Payload::new();
+    let mut left = count;
+    while 0 < left {
+        let [address, bytes, gpu, later @ ..] = rest else {
+            return None;
+        };
+        if *address >= 9_223_372_036_854_775_808 || *bytes >= 9_223_372_036_854_775_808 {
+            return None;
+        }
+        if !payload.add(*address, *bytes, *gpu == 1) {
+            return Some(Vec::new());
+        }
+        rest = later;
+        left -= 1;
+    }
+    let mut all = Vec::new();
+    all.push(payload.bytes());
+    while let [from, many, later @ ..] = rest {
+        if *many > 1_073_741_824 {
+            return None;
+        }
+        for copy in &payload.copies(*from, *many) {
+            all.push(copy.address);
+            all.push(copy.at);
+            all.push(copy.bytes);
+            all.push(copy.gpu as u64);
+        }
+        rest = later;
+    }
+    Some(all)
+}
+
+fn slots(seen: &mut Vec<Option<Seen>>, kind: u64, rest: &[u64]) -> Option<Vec<u64>> {
+    if kind == 12 {
+        *seen = Vec::new();
+        return Some(Vec::new());
+    }
+    let [now, delay, count, slots @ ..] = rest else {
+        return None;
+    };
+    if *count > 64 {
+        return None;
+    }
+    let mut parked = Vec::new();
+    let mut rest = slots;
+    let mut left = *count;
+    while 0 < left {
+        let [is, serial, used, later @ ..] = rest else {
+            return None;
+        };
+        parked.push(if *is == 1 { Some(Parked { serial: *serial, used: *used }) } else { None });
+        rest = later;
+        left -= 1;
+    }
+    while seen.len() < parked.len() {
+        seen.push(None);
+    }
+    if seen.len() != parked.len() {
+        return None;
+    }
+    look(seen, &parked, *now);
+    if seen.len() > 64 {
+        return None;
+    }
+    let slot = next(seen, *now, *delay);
+    let mut all = Vec::new();
+    if let Some(slot) = slot {
+        all.push(slot as u64);
+        if (slot as usize) < seen.len() && let Some(one) = seen[slot as usize] {
+            seen[slot as usize] = Some(Seen { done: true, ..one });
+        }
+    }
+    Some(all)
+}
+
+fn reads(fetch: &mut Fetch, kind: u64, rest: &[u64]) -> Option<Vec<u64>>
+    requires { Sound fetch.old }
+    ensures { Sound fetch.new }
+{
+    let mut all = Vec::new();
+    match (kind, rest) {
+        (13, [count]) => {
+            if *count == 0 || *count > 1024 {
+                return None;
+            }
+            *fetch = Fetch::new(low(*count));
+        }
+        (14, [late]) => match fetch.next(*late == 1) {
+            fetch::Act::Read { index, place } => {
+                all.push(1);
+                all.push(index as u64);
+                all.push(place as u64);
+            }
+            fetch::Act::Copy { half, first, count } => {
+                all.push(2);
+                all.push(half as u64);
+                all.push(first as u64);
+                all.push(count as u64);
+            }
+            fetch::Act::Wait => all.push(3),
+            fetch::Act::Done => all.push(4),
+            fetch::Act::Stop(why) => {
+                all.push(5);
+                all.push(match why {
+                    Why::Late => 0,
+                    Why::Unreadable => 1,
+                    Why::WrongSum => 2,
+                    Why::NotCopied => 3,
+                });
+            }
+        },
+        (15, [place, how]) => {
+            fetch.came(low(*place), match *how {
+                0 => Ok(()),
+                1 => Err(Why::Unreadable),
+                _ => Err(Why::WrongSum),
+            });
+            all.push(fetch.is_quiet() as u64);
+        }
+        (16, [half, worked]) => {
+            fetch.landed(low(*half), *worked == 1);
+            all.push(fetch.is_quiet() as u64);
+        }
+        _ => return None,
+    }
+    Some(all)
+}
+
+#[unconfined]
+fn numbers() -> Option<Vec<u64>> {
+    let mut all = Vec::new();
+    let mut left = number()?;
+    while 0 < left {
+        all.push(number()?);
+        left -= 1;
+    }
+    Some(all)
+}
+
+#[unconfined]
+fn number() -> Option<u64> {
+    let mut all = Vec::new();
+    let mut buffer = [0; 8];
+    while all.len() < 8 {
+        let Ok(got) = io::read(0, buffer.split_at_mut(8 - all.len()).0) else {
+            return None;
+        };
+        if got == 0 {
+            return None;
+        }
+        all.extend_from_copies(buffer.split_at(got).0);
+    }
+    let [a, b, c, d, e, f, g, h] = all.as_slice() else {
+        return None;
+    };
+    Some(u64::from_le_bytes([*a, *b, *c, *d, *e, *f, *g, *h]))
+}
+
+#[unconfined]
+fn say(numbers: &[u64]) -> Option<()> {
+    let mut all = Vec::new();
+    all.extend_from_copies(&(numbers.len() as u64).to_le_bytes());
+    for &number in numbers {
+        all.extend_from_copies(&number.to_le_bytes());
+    }
+    let mut rest = all.as_slice();
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return None;
+        };
+        rest = rest.split_at(count).1;
+    }
+    Some(())
+}

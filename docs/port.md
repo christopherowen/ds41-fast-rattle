@@ -23,7 +23,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 3 | The page pool's tables | `src/runtime/21_kv_pool.cuh` | `pool`. The calls that map memory are left |
 | 4 | Admission, accept, rollback and prefix reuse, with Layer-20 checkpoints | `14_c_api.cuh`, `ds41_sched.hpp`, `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, the plans of Layer-20 checkpoints, slots that still run, and the vote of the ranks. `store` has the memory of Layer-20 checkpoints. `admit` has what a request falls back to when a plan can't be used, and what is evicted for it. `serve` ends a cancelled request and keeps its pages. `turn` and `serve` have requests that wait for a running one. Left: which checkpoints of a cancelled slot stay exact. `accept` takes draft tokens that the model gives too. Left: block verify, which accepts by chance, and grammars |
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
-| 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `reads` has how the Engram reads are cut up, filled up and counted. Left: the calls to `io_uring`, the reader's timeouts and its probe of the disk, the KV files, and the whole ring |
+| 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `reads` has how the Engram reads are cut up, filled up and counted. `shelf` has the directory of the file with parked conversations, and every step that changes it. `label` has the file's bytes, and `recall` chooses the records, says what to read when, and how the ranks agree. For these the originals are `ds41_nvme_kv_store.hpp`, `ds41_nvme_kv_tier.hpp` and `10b_nvme_kv.cuh`. Left: the calls to `io_uring`, the Engram reader's timeouts and its probe of the disk, the process that moves the data of the KV files, and the whole ring |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 31 of 744 |
 | 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. Left: see below |
 
@@ -103,6 +103,33 @@ Not in it yet:
   Without shortest-first, the C++ guesses here: the prompt with the most rows left, and none while a short one waits.
 - **`step`, how long ago a prompt began.** It counts from the prompt's first chunk. The C++ counts from the first one that
   ran while others made tokens.
+- **`shelf`, what is done before a block is erased.** The entries of all dropped records are cleared and synced first,
+  every time. The C++ does that once, when it begins to erase. So a record that is dropped a little later comes back
+  after a crash, with zeros for its data.
+- **`shelf`, a step that fails.** After a failed sync, everything that wasn't synced is done again. The C++ takes the
+  entries for cleared.
+- **`shelf`, an entry that can't be read.** It is cleared, and then its place is used again. The C++ takes the place for
+  empty and its blocks for free, and leaves the entry on the disk.
+- **`shelf`, a file that is wiped.** A new shelf takes the old one's place only after the file was written. The C++ forgets
+  first, and if the disk fails then, it no longer knows which blocks have data.
+- **`shelf`, a record that doesn't fit.** If the jobs that wait have all the room, nothing is evicted. The C++ evicts
+  every record, and then says no all the same. A uid that is reserved already is refused.
+- **`shelf`, a job that is cancelled.** Its room is free at once, or after the step that is running. What it had written is
+  erased as soon as nothing else is to do. The C++ waits until somebody asks for that, which may take an hour.
+- **`shelf`, times.** They are seconds from 1970 on, and a record that was used before that has no time.
+- **`shelf`, two records with one uid.** Only the newer one stays on the disk. The C++ clears the other one too, but only
+  before the next writing.
+- **`label`, what else is refused.** An entry with a block twice, one whose sum of all blocks is wrong, and entries and
+  superblocks with other bytes where nothing belongs. The C++ never writes any of these.
+- **`recall`, two records that save as much.** The one that was stored first is taken. The C++ takes the one with the
+  lower uid.
+- **`recall`, a checkpoint with few rows after it.** It counts, as it does when the request is admitted. The C++ leaves
+  it out when it looks for a record, and so it may take a worse one, or none. For long continuations see `resume`.
+- **`recall`, a payload that is too large.** It is refused when its parts are put together. The C++ finds out when it
+  reserves the blocks.
+- **`recall`, how fast it writes.** It counts in whole nanoseconds, rounded up, and not with doubles.
+- **`recall`, reading.** The next blocks are read as soon as there is a place for them. The C++ waits until half of the
+  memory is free. If a read never ends, it can go on once it does, and the C++ never reads again.
 - **`wire`** refuses flags that it doesn't know, slots from 64 on, and padding that isn't zero. The C++ ignores the
   first and doesn't check the second.
 

@@ -1,0 +1,15 @@
+//! Which parked conversations go to the disk, and which ones a prompt gets back from there.
+//!
+//! A port of the policy in `include/ds41_nvme_kv_tier.hpp` and `src/engine/10b_nvme_kv.cuh`. Rank 0 decides, and every
+//! rank has a file of its own. Nothing here touches the disk or the GPU: `shelf` says how the file changes, and `fetch`
+//! says what has to be read when.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod fetch;
+pub mod hashes;
+pub mod index;
+pub mod pace;
+pub mod payload;
+pub mod ranks;
