@@ -1,0 +1,303 @@
+-- What `/metrics` says. Start at `page_rows`, which has every line, and at `samples`, which reads a text.
+
+from Prim.Native.Char use char
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+from Prim.Native.String use String
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.gauges.types use
+    Engine, Event, Outcome, Prefix, Requests, times-Bucket as Bucket, times-Times as Times, Vision, write-Kind as Kind
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub ascii : String → List ℕ
+ascii Prim.Native.String.[] = []
+ascii (Prim.Native.String.◌∷◌ (char code _) rest) = code ∷ ascii rest
+
+-- ## Numbers
+
+-- The last digits of a number.
+abbrev pub digits : (count n : ℕ) → List ℕ
+digits zero _ = []
+digits (suc count) n = digits count (n / 10) ++ [ 48 + n % 10 ]
+
+-- So many numbers have that many digits.
+abbrev pub power : (count : ℕ) → ℕ
+power zero = 1
+power (suc count) = 10 * power count
+
+abbrev pub parts : (whole rest : ℕ) → List ℕ
+parts whole rest = of_natural whole ++ (b'.' ∷ digits 6 rest)
+
+-- `part / all` in millionths, rounded to the nearest, and a half to the even one.
+abbrev pub rounded : (part all : ℕ) → ℕ
+rounded part all =
+    let down = part * 1000000 / all in
+    let left = part * 1000000 % all in
+    cond (eqb all 0) 0
+      (cond (ltb (all - left) left || (eqb left (all - left) && eqb (down % 2) 1)) (down + 1) down)
+
+-- ## Lines
+
+pub data Row : Type 0 where
+  Help : (name help : List ℕ) → Row
+  IsKind : (name : List ℕ) (kind : Kind) → Row
+  Count : (name : List ℕ) (n : ℕ) → Row
+  Millionths : (name : List ℕ) (n : ℕ) → Row
+
+abbrev pub kind_name : Kind → List ℕ
+kind_name Kind.Counter = ascii " counter"
+kind_name Kind.Gauge = ascii " gauge"
+kind_name Kind.Histogram = ascii " histogram"
+
+abbrev pub line : Row → List ℕ
+line (Help name help) = ascii "# HELP " ++ (name ++ (b' ' ∷ help))
+line (IsKind name kind) = ascii "# TYPE " ++ (name ++ kind_name kind)
+line (Count name n) = name ++ (b' ' ∷ of_natural n)
+line (Millionths name n) = name ++ (b' ' ∷ parts (n / 1000000) (n % 1000000))
+
+abbrev pub row : Row → List ℕ
+row one = line one ++ [ b'\n' ]
+
+abbrev pub text_of : List Row → List ℕ
+text_of [] = []
+text_of (one ∷ rest) = row one ++ text_of rest
+
+-- ## Times
+
+abbrev pub capped : ℕ → ℕ
+capped n = min n 18446744073709551615
+
+abbrev pub bounds : List ℕ
+bounds = [ 50, 100, 250, 500, 1000, 2000, 5000, 10000, 20000, 30000, 60000, 120000, 300000 ]
+
+abbrev pub is_within : (nanos most : ℕ) → Bool
+is_within nanos most = not (ltb (most * 1000000) nanos)
+
+-- How many of these times are no longer than this many milliseconds, and how long they are together.
+abbrev pub how_many : (most : ℕ) → (seen : List ℕ) → ℕ
+how_many _ [] = 0
+how_many most (nanos ∷ rest) = cond (is_within nanos most) 1 0 + how_many most rest
+
+abbrev pub together : (seen : List ℕ) → ℕ
+together [] = 0
+together (nanos ∷ rest) = nanos / 1000 + together rest
+
+abbrev pub buckets_for : (seen : List ℕ) → (bounds : List ℕ) → List Bucket
+buckets_for _ [] = []
+buckets_for seen (most ∷ rest) = record { most = most; count = capped (how_many most seen) } ∷ buckets_for seen rest
+
+abbrev pub summary : (seen : List ℕ) → Times
+summary seen =
+    record { buckets = buckets_for seen bounds; count = capped (length seen); micros = capped (together seen) }
+
+abbrev pub no_times : Times
+no_times = record { buckets = buckets_for [] bounds; count = 0; micros = 0 }
+
+abbrev pub buckets_after : (nanos : ℕ) → List Bucket → List Bucket
+buckets_after _ [] = []
+buckets_after nanos (bucket ∷ rest) =
+    record bucket { count = capped (bucket.count + cond (is_within nanos bucket.most) 1 0) } ∷ buckets_after nanos rest
+
+abbrev pub times_after : (nanos : ℕ) → Times → Times
+times_after nanos times =
+    record {
+      buckets = buckets_after nanos times.buckets;
+      count = capped (times.count + 1);
+      micros = capped (times.micros + nanos / 1000);
+    }
+
+abbrev pub seconds : (millis : ℕ) → List ℕ
+seconds millis =
+    let rest = millis % 1000 in
+    of_natural (millis / 1000) ++ cond (eqb rest 0) []
+      (b'.' ∷ cond (eqb (rest % 100) 0) (digits 1 (rest / 100))
+        (cond (eqb (rest % 10) 0) (digits 2 (rest / 10)) (digits 3 rest)))
+
+abbrev pub bucket_row : (name : List ℕ) → Bucket → Row
+bucket_row name bucket = Count (name ++ (ascii "_bucket{le=\"" ++ (seconds bucket.most ++ ascii "\"}"))) bucket.count
+
+abbrev pub bucket_rows : (name : List ℕ) → List Bucket → List Row
+bucket_rows _ [] = []
+bucket_rows name (bucket ∷ rest) = bucket_row name bucket ∷ bucket_rows name rest
+
+abbrev pub times_rows : (name help : List ℕ) → Times → List Row
+times_rows name help times =
+    Help name help ∷ (IsKind name Kind.Histogram ∷ (bucket_rows name times.buckets ++ [
+      Count (name ++ ascii "_bucket{le=\"+Inf\"}") times.count,
+      Millionths (name ++ ascii "_sum") times.micros,
+      Count (name ++ ascii "_count") times.count
+    ]))
+
+-- ## Requests
+
+abbrev pub no_requests : Requests
+no_requests =
+    record { prompt_tokens = 0; whole = 0; cancelled = 0; failed = 0; first = no_times; last = no_times }
+
+abbrev pub over : Outcome → Requests → Requests
+over Outcome.Whole requests = record requests { whole = capped (requests.whole + 1) }
+over Outcome.Cancelled requests = record requests { cancelled = capped (requests.cancelled + 1) }
+over Outcome.Failed requests = record requests { failed = capped (requests.failed + 1) }
+
+abbrev pub after : Event → Requests → Requests
+after (Event.Admitted tokens) requests = record requests { prompt_tokens = capped (requests.prompt_tokens + tokens) }
+after (Event.Began nanos) requests = record requests { first = times_after nanos requests.first }
+after (Event.Ended outcome nanos) requests = over outcome (record requests { last = times_after nanos requests.last })
+
+-- ## The page
+
+-- A metric without labels.
+abbrev pub single : (name : List ℕ) → Kind → (n : ℕ) → List Row
+single name kind n = [ IsKind name kind, Count name n ]
+
+abbrev pub share : (name : List ℕ) → (part all : ℕ) → List Row
+share name part all = [ IsKind name Kind.Gauge, Millionths name (rounded part all) ]
+
+abbrev pub engine_rows : Engine → List Row
+engine_rows engine =
+    single (ascii "ds41_steps_total") Kind.Counter engine.steps
+      ++ (single (ascii "ds41_draft_tokens_total") Kind.Counter engine.drafts
+      ++ (single (ascii "ds41_accepted_tokens_total") Kind.Counter engine.accepted
+      ++ (single (ascii "ds41_emitted_tokens_total") Kind.Counter engine.emitted
+      ++ (single (ascii "ds41_spec_slot_steps_total") Kind.Counter engine.slot_steps
+      ++ (single (ascii "ds41_sam_accepted_total") Kind.Counter engine.sam_accepted
+      ++ (single (ascii "ds41_prefix_cache_hits") Kind.Counter engine.hits
+      ++ (single (ascii "ds41_prefix_cache_misses") Kind.Counter engine.misses
+      ++ (share (ascii "ds41_avg_accepted_drafts_per_step") engine.accepted engine.slot_steps
+      ++ (share (ascii "ds41_avg_emitted_tokens_per_step") engine.emitted engine.steps
+      ++ (single (ascii "ds41_active_slots") Kind.Gauge engine.active_slots
+      ++ (single (ascii "ds41_slots_total") Kind.Gauge engine.slots
+      ++ (single (ascii "ds41_queue_depth") Kind.Gauge engine.queued
+      ++ (single (ascii "ds41_kv_used_tokens") Kind.Gauge engine.kv_used
+      ++ (single (ascii "ds41_kv_pool_tokens") Kind.Gauge engine.kv_pool
+      ++ single (ascii "ds41_numerical_faults_total") Kind.Counter engine.faults))))))))))))))
+
+abbrev pub prefix_rows : Prefix → List Row
+prefix_rows prefix =
+    IsKind (ascii "ds41_prefix_requests_total") Kind.Counter
+      ∷ (Count (ascii "ds41_prefix_requests_total{outcome=\"exact\"}") prefix.exact
+      ∷ (Count (ascii "ds41_prefix_requests_total{outcome=\"checkpoint\"}") prefix.checkpoint
+      ∷ (Count (ascii "ds41_prefix_requests_total{outcome=\"resume\"}") prefix.resume
+      ∷ (Count (ascii "ds41_prefix_requests_total{outcome=\"miss\"}") prefix.miss
+      ∷ (single (ascii "ds41_prefix_reused_tokens_total") Kind.Counter prefix.reused
+      ++ (single (ascii "ds41_prefix_prefilled_tokens_total") Kind.Counter prefix.prefilled
+      ++ (IsKind (ascii "ds41_prefix_cancel_parks_total") Kind.Counter
+      ∷ (Count (ascii "ds41_prefix_cancel_parks_total{mode=\"checkpoint\"}") prefix.parks
+      ∷ (Count (ascii "ds41_prefix_cancel_parks_total{mode=\"resume_only\"}") prefix.resume_parks
+      ∷ (single (ascii "ds41_prefix_shared_adoptions_total") Kind.Counter prefix.shared
+      ++ (IsKind (ascii "ds41_prefix_gate_redirects_total") Kind.Counter
+      ∷ [
+        Count (ascii "ds41_prefix_gate_redirects_total{reason=\"exact_hit_not_prompt_end\"}") prefix.not_prompt_end,
+        Count (ascii "ds41_prefix_gate_redirects_total{reason=\"provenance_below_hit\"}") prefix.provenance,
+        Count (ascii "ds41_prefix_gate_redirects_total{reason=\"small_continuation\"}") prefix.small,
+        Count (ascii "ds41_prefix_gate_redirects_total{reason=\"cold_final_chunk_class\"}") prefix.cold
+      ])))))))))))
+
+abbrev pub vision_rows : Vision → List Row
+vision_rows vision =
+    IsKind (ascii "ds41_vision_images_total") Kind.Counter
+      ∷ (Count (ascii "ds41_vision_images_total{result=\"skipped\"}") vision.skipped
+      ∷ (Count (ascii "ds41_vision_images_total{result=\"cached\"}") vision.cached
+      ∷ (Count (ascii "ds41_vision_images_total{result=\"encoded\"}") vision.encoded
+      ∷ (single (ascii "ds41_vision_late_decodes_total") Kind.Counter vision.late
+      ++ (single (ascii "ds41_vision_cache_evictions_total") Kind.Counter vision.evicted
+      ++ (single (ascii "ds41_vision_cache_bytes") Kind.Gauge vision.bytes
+      ++ single (ascii "ds41_vision_cache_images") Kind.Gauge vision.images))))))
+
+abbrev pub completed_help : List ℕ
+completed_help =
+    ascii "Total requests completed by outcome (ok, cancelled, error), including pre-admission timeouts, "
+      ++ ascii "disconnects, and engine errors."
+
+abbrev pub first_help : List ℕ
+first_help =
+    ascii "Time from before queueing until the frontend receives the first emitted token (includes queue wait; "
+      ++ ascii "excludes delivery to the client)."
+
+abbrev pub last_help : List ℕ
+last_help =
+    ascii "Time from before queueing until the frontend receives the final token or terminates the request (includes "
+      ++ ascii "queue wait; excludes delivery to the client)."
+
+abbrev pub requests_rows : Requests → List Row
+requests_rows requests =
+    Help (ascii "ds41_prompt_tokens_total")
+        (ascii "Total prompt tokens admitted to the inference engine across HTTP API requests.")
+      ∷ (single (ascii "ds41_prompt_tokens_total") Kind.Counter requests.prompt_tokens
+      ++ (Help (ascii "ds41_requests_completed_total") completed_help
+      ∷ (IsKind (ascii "ds41_requests_completed_total") Kind.Counter
+      ∷ (Count (ascii "ds41_requests_completed_total{outcome=\"ok\"}") requests.whole
+      ∷ (Count (ascii "ds41_requests_completed_total{outcome=\"cancelled\"}") requests.cancelled
+      ∷ (Count (ascii "ds41_requests_completed_total{outcome=\"error\"}") requests.failed
+      ∷ (times_rows (ascii "ds41_time_to_first_token_seconds") first_help requests.first
+      ++ times_rows (ascii "ds41_request_duration_seconds") last_help requests.last)))))))
+
+abbrev pub if_some : {A : Type 0} → (A → List Row) → Option A → List Row
+if_some _ None = []
+if_some rows (Some it) = rows it
+
+abbrev pub page_rows : Engine → Option Prefix → Option Vision → Option Requests → List Row
+page_rows engine prefix vision requests =
+    engine_rows engine
+      ++ (if_some prefix_rows prefix ++ (if_some vision_rows vision ++ if_some requests_rows requests))
+
+-- ## Reading it
+
+-- The lines of a text, each without its end.
+abbrev pub in_front : (code : ℕ) → List (List ℕ) → List (List ℕ)
+in_front code [] = [ [ code ] ]
+in_front code (first ∷ rest) = (code ∷ first) ∷ rest
+
+abbrev pub lines : List ℕ → List (List ℕ)
+lines [] = []
+lines (code ∷ rest) = cond (eqb code b'\n') ([] ∷ lines rest) (in_front code (lines rest))
+
+abbrev pub before : (code : ℕ) → List ℕ → List ℕ
+before _ [] = []
+before code (one ∷ rest) = cond (eqb one code) [] (one ∷ before code rest)
+
+abbrev pub behind : (code : ℕ) → List ℕ → List ℕ
+behind _ [] = []
+behind code (one ∷ rest) = cond (eqb one code) rest (behind code rest)
+
+abbrev pub is_comment : List ℕ → Bool
+is_comment [] = true
+is_comment (code ∷ _) = eqb code b'#'
+
+-- The number that a text begins with, and the rest of the text.
+abbrev pub number : (sofar : ℕ) → List ℕ → ℕ × List ℕ
+number sofar [] = (sofar, [])
+number sofar (code ∷ rest) =
+    cond (not (ltb code 48) && ltb code 58) (number (sofar * 10 + (code - 48)) rest) (sofar, code ∷ rest)
+
+abbrev pub fraction : List ℕ → ℕ
+fraction [] = 0
+fraction (_ ∷ rest) = (number 0 rest).0
+
+-- A number that is whole or has six digits after its point, in millionths.
+abbrev pub value : List ℕ → ℕ
+value text = let (whole, rest) = number 0 text in whole * 1000000 + fraction rest
+
+abbrev pub sample : List ℕ → List (List ℕ × ℕ)
+sample text = cond (is_comment text) [] [ (before b' ' text, value (behind b' ' text)) ]
+
+abbrev pub all_samples : List (List ℕ) → List (List ℕ × ℕ)
+all_samples [] = []
+all_samples (one ∷ rest) = sample one ++ all_samples rest
+
+-- Each name and its number in millionths.
+abbrev pub samples : (text : List ℕ) → List (List ℕ × ℕ)
+samples text = all_samples (lines text)
+
+abbrev pub told_by : Row → List (List ℕ × ℕ)
+told_by (Help _ _) = []
+told_by (IsKind _ _) = []
+told_by (Count name n) = [ (name, n * 1000000) ]
+told_by (Millionths name n) = [ (name, n) ]
+
+abbrev pub told : List Row → List (List ℕ × ℕ)
+told [] = []
+told (one ∷ rest) = told_by one ++ told rest

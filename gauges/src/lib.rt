@@ -1,0 +1,249 @@
+//! The text of `/metrics`: how much work the engine and the server have done, and how long the requests took.
+//!
+//! Start at `push_page`. `write` has the lines, and `times` the histograms.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod times;
+pub mod write;
+
+ghost { from Prim.Native.Nat use ◌+◌ };
+ghost { from Rattle.gauges.specs use after, engine_rows, page_rows, prefix_rows, requests_rows, samples, text_of };
+ghost { from Rattle.gauges.specs use told, vision_rows };
+
+use std::vec::Vec;
+use times::Times;
+use write::{push_count, push_help, push_of_kind, push_ratio, push_type, Kind};
+
+/// `Ds41Metrics`, `EngineLimits` and `NUMERICAL_FAULTS`: what the engine counts.
+#[derive(Clone, Copy)]
+pub struct Engine {
+    pub steps: u64,
+    pub drafts: u64,
+    pub accepted: u64,
+    pub emitted: u64,
+    pub slot_steps: u64,
+    pub sam_accepted: u64,
+    pub hits: u64,
+    pub misses: u64,
+    pub active_slots: u32,
+    pub slots: u32,
+    pub queued: u64,
+    pub kv_used: u32,
+    pub kv_pool: u32,
+    pub faults: u64,
+}
+
+/// `Ds41PrefixStats`: what the prompts reused.
+#[derive(Clone, Copy)]
+pub struct Prefix {
+    pub exact: u64,
+    pub checkpoint: u64,
+    pub resume: u64,
+    pub miss: u64,
+    pub reused: u64,
+    pub prefilled: u64,
+    pub parks: u64,
+    pub resume_parks: u64,
+    pub shared: u64,
+    pub not_prompt_end: u64,
+    pub provenance: u64,
+    pub small: u64,
+    pub cold: u64,
+}
+
+/// The counters of `FeatureCache`, and what it has.
+#[derive(Clone, Copy)]
+pub struct Vision {
+    pub skipped: u64,
+    pub cached: u64,
+    pub encoded: u64,
+    pub late: u64,
+    pub evicted: u64,
+    pub bytes: u64,
+    pub images: u64,
+}
+
+/// `RequestOutcome`.
+#[derive(Clone, Copy)]
+pub enum Outcome {
+    Whole,
+    Cancelled,
+    Failed,
+}
+
+/// `FrontendMetrics`: what the server counts.
+#[derive(Drop)]
+pub struct Requests {
+    prompt_tokens: u64,
+    whole: u64,
+    cancelled: u64,
+    failed: u64,
+    /// The time to the first token.
+    first: Times,
+    /// The time to the last one.
+    last: Times,
+}
+
+/// What happens to a request, with the time since it came in nanoseconds.
+#[derive(Clone, Copy)]
+pub enum Event {
+    /// `record_admitted`, with the tokens of its prompt.
+    Admitted(u64),
+    /// `record_ttft`: its first token is here.
+    Began(u64),
+    /// `record_completed`: it is over.
+    Ended(Outcome, u64),
+}
+
+impl Requests {
+    #[total]
+    pub fn new() -> Requests
+        ensures { result ≡ specs.no_requests }
+    {
+        Requests { prompt_tokens: 0, whole: 0, cancelled: 0, failed: 0, first: Times::new(), last: Times::new() }
+    }
+
+    /// Counts what happened. All numbers stop at 2^64 - 1.
+    #[total]
+    pub fn count(&mut self, event: Event)
+        ensures { self.new ≡ after event self.old }
+    {
+        match event {
+            Event::Admitted(tokens) => self.prompt_tokens = self.prompt_tokens.saturating_add(tokens),
+            Event::Began(nanos) => self.first.add(nanos),
+            Event::Ended(outcome, nanos) => {
+                match outcome {
+                    Outcome::Whole => self.whole = self.whole.saturating_add(1),
+                    Outcome::Cancelled => self.cancelled = self.cancelled.saturating_add(1),
+                    Outcome::Failed => self.failed = self.failed.saturating_add(1),
+                }
+                self.last.add(nanos);
+            }
+        }
+    }
+}
+
+/// `GET /metrics`: the whole text. What the engine or the server doesn't count is left out.
+///
+/// `reads`: whoever takes the text apart line by line finds each name with its number, in this order, and no others.
+#[total]
+pub fn push_page(
+    out: &mut Vec<u8>, engine: &Engine, prefix: &Option<Prefix>, vision: &Option<Vision>, requests: &Option<Requests>,
+)
+    ensures { out.new ≡ out.old ++ text_of (page_rows engine.now prefix.now vision.now requests.now) }
+    ensures reads {
+        samples (text_of (page_rows engine.now prefix.now vision.now requests.now))
+          ≡ told (page_rows engine.now prefix.now vision.now requests.now)
+    }
+{
+    push_engine(out, engine);
+    if let Some(prefix) = prefix {
+        push_prefix(out, prefix);
+    }
+    if let Some(vision) = vision {
+        push_vision(out, vision);
+    }
+    if let Some(requests) = requests {
+        push_requests(out, requests);
+    }
+}
+
+/// `format_prometheus_with_limits`.
+#[total]
+fn push_engine(out: &mut Vec<u8>, engine: &Engine)
+    ensures { out.new ≡ out.old ++ text_of (engine_rows engine.now) }
+{
+    push_of_kind(out, b"ds41_steps_total", Kind::Counter, engine.steps);
+    push_of_kind(out, b"ds41_draft_tokens_total", Kind::Counter, engine.drafts);
+    push_of_kind(out, b"ds41_accepted_tokens_total", Kind::Counter, engine.accepted);
+    push_of_kind(out, b"ds41_emitted_tokens_total", Kind::Counter, engine.emitted);
+    push_of_kind(out, b"ds41_spec_slot_steps_total", Kind::Counter, engine.slot_steps);
+    push_of_kind(out, b"ds41_sam_accepted_total", Kind::Counter, engine.sam_accepted);
+    push_of_kind(out, b"ds41_prefix_cache_hits", Kind::Counter, engine.hits);
+    push_of_kind(out, b"ds41_prefix_cache_misses", Kind::Counter, engine.misses);
+    push_type(out, b"ds41_avg_accepted_drafts_per_step", Kind::Gauge);
+    push_ratio(out, b"ds41_avg_accepted_drafts_per_step", engine.accepted, engine.slot_steps);
+    push_type(out, b"ds41_avg_emitted_tokens_per_step", Kind::Gauge);
+    push_ratio(out, b"ds41_avg_emitted_tokens_per_step", engine.emitted, engine.steps);
+    push_of_kind(out, b"ds41_active_slots", Kind::Gauge, engine.active_slots as u64);
+    push_of_kind(out, b"ds41_slots_total", Kind::Gauge, engine.slots as u64);
+    push_of_kind(out, b"ds41_queue_depth", Kind::Gauge, engine.queued);
+    push_of_kind(out, b"ds41_kv_used_tokens", Kind::Gauge, engine.kv_used as u64);
+    push_of_kind(out, b"ds41_kv_pool_tokens", Kind::Gauge, engine.kv_pool as u64);
+    push_of_kind(out, b"ds41_numerical_faults_total", Kind::Counter, engine.faults);
+}
+
+/// `format_prefix_prometheus`.
+#[total]
+fn push_prefix(out: &mut Vec<u8>, prefix: &Prefix)
+    ensures { out.new ≡ out.old ++ text_of (prefix_rows prefix.now) }
+{
+    push_type(out, b"ds41_prefix_requests_total", Kind::Counter);
+    push_count(out, b"ds41_prefix_requests_total{outcome=\"exact\"}", prefix.exact);
+    push_count(out, b"ds41_prefix_requests_total{outcome=\"checkpoint\"}", prefix.checkpoint);
+    push_count(out, b"ds41_prefix_requests_total{outcome=\"resume\"}", prefix.resume);
+    push_count(out, b"ds41_prefix_requests_total{outcome=\"miss\"}", prefix.miss);
+    push_of_kind(out, b"ds41_prefix_reused_tokens_total", Kind::Counter, prefix.reused);
+    push_of_kind(out, b"ds41_prefix_prefilled_tokens_total", Kind::Counter, prefix.prefilled);
+    push_type(out, b"ds41_prefix_cancel_parks_total", Kind::Counter);
+    push_count(out, b"ds41_prefix_cancel_parks_total{mode=\"checkpoint\"}", prefix.parks);
+    push_count(out, b"ds41_prefix_cancel_parks_total{mode=\"resume_only\"}", prefix.resume_parks);
+    push_of_kind(out, b"ds41_prefix_shared_adoptions_total", Kind::Counter, prefix.shared);
+    push_type(out, b"ds41_prefix_gate_redirects_total", Kind::Counter);
+    push_count(out, b"ds41_prefix_gate_redirects_total{reason=\"exact_hit_not_prompt_end\"}", prefix.not_prompt_end);
+    push_count(out, b"ds41_prefix_gate_redirects_total{reason=\"provenance_below_hit\"}", prefix.provenance);
+    push_count(out, b"ds41_prefix_gate_redirects_total{reason=\"small_continuation\"}", prefix.small);
+    push_count(out, b"ds41_prefix_gate_redirects_total{reason=\"cold_final_chunk_class\"}", prefix.cold);
+}
+
+/// `FeatureCache::prometheus`.
+#[total]
+fn push_vision(out: &mut Vec<u8>, vision: &Vision)
+    ensures { out.new ≡ out.old ++ text_of (vision_rows vision.now) }
+{
+    push_type(out, b"ds41_vision_images_total", Kind::Counter);
+    push_count(out, b"ds41_vision_images_total{result=\"skipped\"}", vision.skipped);
+    push_count(out, b"ds41_vision_images_total{result=\"cached\"}", vision.cached);
+    push_count(out, b"ds41_vision_images_total{result=\"encoded\"}", vision.encoded);
+    push_of_kind(out, b"ds41_vision_late_decodes_total", Kind::Counter, vision.late);
+    push_of_kind(out, b"ds41_vision_cache_evictions_total", Kind::Counter, vision.evicted);
+    push_of_kind(out, b"ds41_vision_cache_bytes", Kind::Gauge, vision.bytes);
+    push_of_kind(out, b"ds41_vision_cache_images", Kind::Gauge, vision.images);
+}
+
+/// `format_frontend_prometheus`.
+#[total]
+fn push_requests(out: &mut Vec<u8>, requests: &Requests)
+    ensures { out.new ≡ out.old ++ text_of (requests_rows requests.now) }
+{
+    push_help(
+        out,
+        b"ds41_prompt_tokens_total",
+        b"Total prompt tokens admitted to the inference engine across HTTP API requests.",
+    );
+    push_of_kind(out, b"ds41_prompt_tokens_total", Kind::Counter, requests.prompt_tokens);
+    push_help(
+        out,
+        b"ds41_requests_completed_total",
+        b"Total requests completed by outcome (ok, cancelled, error), including pre-admission timeouts, disconnects, \
+          and engine errors.",
+    );
+    push_type(out, b"ds41_requests_completed_total", Kind::Counter);
+    push_count(out, b"ds41_requests_completed_total{outcome=\"ok\"}", requests.whole);
+    push_count(out, b"ds41_requests_completed_total{outcome=\"cancelled\"}", requests.cancelled);
+    push_count(out, b"ds41_requests_completed_total{outcome=\"error\"}", requests.failed);
+    requests.first.push(
+        out,
+        b"ds41_time_to_first_token_seconds",
+        b"Time from before queueing until the frontend receives the first emitted token (includes queue wait; excludes \
+          delivery to the client).",
+    );
+    requests.last.push(
+        out,
+        b"ds41_request_duration_seconds",
+        b"Time from before queueing until the frontend receives the final token or terminates the request (includes \
+          queue wait; excludes delivery to the client).",
+    );
+}
