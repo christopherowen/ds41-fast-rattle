@@ -1,0 +1,286 @@
+//! How many drafts of a single stream are checked, and whether one place gets a second token, when the stream always
+//! takes the likeliest token.
+//!
+//! A pass checks a line of drafts, and perhaps a branch: another token in the place of one of them. Each row costs
+//! time. What a millisecond is worth is the stream's own rate, and the best tree is the one that brings the most tokens
+//! after its time is paid. `specs` says what that is, and it is proved that no other tree is better.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+use chances::{lean, read, sigmoid};
+use std::vec::Vec;
+
+ghost { from native.List use get_or, length };
+ghost {
+    from Rattle.tree.specs use
+        Allowed, Branch_allowed, Chances, No_better, Real, Useful, best_line, best_tree, better, branch_of, chance_of,
+        eight, gain, greedy, hit, hit_at, hits_to, instead, kept, known, known_to, lines, margin, other_at, others_to,
+        pays, planned, price, reach, side, sures_to, tokens, tree_at
+};
+
+/// A chance is a part of this.
+pub const SURE: u32 = 1_073_741_824;
+const ONE: u64 = 1_073_741_824;
+/// No drafter gives more drafts than this.
+pub const DRAFTS: usize = 8;
+/// A pass with a branch has at most 8 rows, and one is the last token's: `kMaxTreeK`.
+const DEEPEST: usize = 7;
+/// `kDefaultStepMs`: what a pass takes with 0 to 8 drafts, in microseconds.
+const PRICES: [u32; 9] = [21_000, 23_420, 25_890, 27_780, 29_850, 31_770, 33_590, 34_870, 38_500];
+/// `kDefaultSiblingMs`: what the row of a branch takes.
+const BRANCH: u32 = 1_780;
+
+/// What a pass checks.
+#[derive(Clone, Copy)]
+pub struct Tree {
+    /// So many drafts, one after the other.
+    pub depth: u32,
+    /// How many of them are before the place that has a second token.
+    pub branch: Option<u32>,
+}
+
+/// A tree, the tokens that it brings on average, in parts of 2^30, and its time in microseconds.
+#[derive(Clone, Copy)]
+pub struct Plan {
+    pub tree: Tree,
+    pub tokens: u64,
+    pub time: u32,
+}
+
+/// `primary_ms`: what a pass takes with so many drafts, in microseconds. `extra` is what the length of the text adds.
+#[total]
+pub fn price(drafts: u32, extra: u32) -> u32
+    requires { drafts ≤ 8 × extra ≤ 1000000 }
+    ensures is { result ≡ price drafts extra }
+    ensures few { 21000 ≤ result × result ≤ 1038500 }
+{
+    PRICES[drafts as usize] + extra
+}
+
+/// The part of `chance` that `of` is.
+#[total]
+fn times(chance: u32, of: u32) -> u32
+    requires { chance ≤ 1073741824 × of ≤ 1073741824 }
+    ensures is { result ≡ chance * of / 1073741824 }
+    ensures few { result ≤ chance × result ≤ of }
+{
+    (chance as u64 * of as u64 / ONE) as u32
+}
+
+/// `plan_opt_tree`, without its models: the best tree. `hits` has for each draft how likely it is accepted if all
+/// before it are, and `others` how likely the second token is right instead. A microsecond is worth `hurdle` tokens, in
+/// parts of 2^40. `free` says that there may be a branch.
+#[total]
+pub fn best_tree(hits: &[u32], others: &[u32], free: bool, hurdle: u32, extra: u32) -> Plan
+    requires {
+        Chances hits.now × Chances others.now × (length others.now ≡ length hits.now) × length hits.now ≤ 8
+            × hurdle ≤ 268435456 × extra ≤ 1000000
+    }
+    ensures is { result ≡ planned hits.now others.now extra (best_tree hits.now others.now free hurdle extra) }
+    ensures allowed { Allowed hits.now free result.tree }
+    ensures best {
+        (other : _) → Allowed hits.now free other → No_better hits.now others.now hurdle extra other result.tree
+    }
+    ensures useful { Useful others.now result.tree.branch }
+    ensures few { result.tokens ≤ 9663676416 × 21000 ≤ result.time × result.time ≤ 1040280 }
+{
+    let most = if hits.len() < DEEPEST { hits.len() } else { DEEPEST };
+    let (mut depth, mut now, mut sum) = (0, SURE, ONE);
+    // The best branch so far, and what it brings.
+    let (mut place, mut more) = (0, 0);
+    let mut best = Tree { depth: 0, branch: None };
+    let (mut value, mut time) = (ONE, price(0, extra));
+    while depth < most {
+        let gain = times(now, others[depth]);
+        if more < gain {
+            place = depth as u32;
+            more = gain;
+        }
+        now = times(now, hits[depth]);
+        sum += now as u64;
+        depth += 1;
+        let (mut branch, mut all, mut cost) = (None, sum, price(depth as u32, extra));
+        if free && depth < DEEPEST && hurdle as u64 * (BRANCH as u64) < more as u64 * 1024 {
+            branch = Some(place);
+            all += more as u64;
+            cost += BRANCH;
+        }
+        if value * 1024 + hurdle as u64 * (cost as u64) < all * 1024 + hurdle as u64 * (time as u64) {
+            best = Tree { depth: depth as u32, branch };
+            value = all;
+            time = cost;
+        }
+    }
+    Plan { tree: best, tokens: value, time }
+}
+
+/// How likely the first `count` drafts are all accepted, and how many tokens they bring.
+#[total]
+fn chain(hits: &[u32], count: usize) -> (u32, u64)
+    requires { Chances hits.now × count ≤ length hits.now × count ≤ 8 }
+    ensures is { result ≡ (reach hits.now count, tokens hits.now count) }
+    ensures few { result.0 ≤ 1073741824 × result.1 ≤ 9663676416 }
+{
+    let (mut depth, mut now, mut sum) = (0, SURE, ONE);
+    while depth < count {
+        now = times(now, hits[depth]);
+        sum += now as u64;
+        depth += 1;
+    }
+    (now, sum)
+}
+
+/// `should_choose_linear_k8`: the tokens and the time of eight drafts, if these bring more for the time than a plan
+/// that brings `brought` tokens in `time`. As long as there never was a pass with eight, it has to be 5% more.
+#[total]
+pub fn eight(hits: &[u32], brought: u64, time: u32, extra: u32, tested: bool) -> Option<(u64, u32)>
+    requires { Chances hits.now × brought ≤ 9663676416 × time ≤ 2000000 × extra ≤ 1000000 }
+    ensures is { result ≡ eight hits.now brought time extra tested }
+    ensures there { (plan : _) → result ≡ Some plan → 8 ≤ length hits.now }
+{
+    if hits.len() < DRAFTS {
+        return None;
+    }
+    let sum = chain(hits, DRAFTS).1;
+    let (cost, more) = (price(8, extra), if tested { 20 } else { 21 });
+    if brought * cost as u64 * more < sum * time as u64 * 20 { Some((sum, cost)) } else { None }
+}
+
+/// `select_verify_k_linear`: how many drafts bring the most tokens for the time if there is no branch. As long as there
+/// never was a pass with eight, the eighth has to bring 5% more.
+#[total]
+pub fn best_line(sure: &[u32], extra: u32, tested: bool) -> Plan
+    requires { Chances sure.now × length sure.now ≤ 8 × extra ≤ 1000000 }
+    ensures is {
+        result ≡ planned sure.now [] extra (record { depth = best_line sure.now extra tested; branch = None; })
+    }
+    ensures few { result.tree.depth ≤ length sure.now }
+{
+    let (mut depth, mut now, mut sum) = (0, SURE, ONE);
+    let (mut best, mut value, mut time) = (0, ONE, price(0, extra));
+    while depth < sure.len() {
+        now = times(now, sure[depth]);
+        sum += now as u64;
+        depth += 1;
+        let cost = price(depth as u32, extra);
+        let more = if depth == 8 && !tested { 21 } else { 20 };
+        if value * cost as u64 * more < sum * time as u64 * 20 {
+            best = depth as u32;
+            value = sum;
+            time = cost;
+        }
+    }
+    Plan { tree: Tree { depth: best, branch: None }, tokens: value, time }
+}
+
+// ## What the drafter says
+
+/// No chance is nearer to 0 or 1 than this: `1e-5`.
+const EDGE: u32 = 10_737;
+/// `kKeepShippedReach`: 0.4.
+const LIKELY: u32 = 429_496_730;
+/// Where there is no token.
+const NONE: u32 = 0xffff_ffff;
+
+/// How likely a draft is accepted if all before it are, by the frozen numbers of `kOptTreeWeights`. `sure` is how sure
+/// the drafter is, and `seen` how likely the token is. Drafts after the fifth are accepted less often.
+#[total]
+fn hit(sure: u32, seen: u32, late: bool) -> u32
+    ensures is { result ≡ hit sure seen late }
+    ensures few { result ≤ 1073741824 }
+{
+    let pro = 6_650 * lean(sure, EDGE) + 4_123 * lean(seen, EDGE);
+    // `lean` is 14 more than the logarithm, for each of the weights.
+    let contra = 4_152 + 14 * 10_773 + if late { 10_550 } else { 0 };
+    sigmoid(pro, contra * ONE, 10_000)
+}
+
+/// How likely the second token is right in the place of a draft that is accepted with the chance `hit`. `second` is how
+/// likely that token is.
+#[total]
+fn instead(sure: u32, seen: u32, second: u32, hit: u32) -> u32
+    requires { seen ≤ 1073741824 × second ≤ 1073741824 × hit ≤ 1073741824 }
+    ensures is { result ≡ instead sure seen second hit }
+    ensures few { result ≤ 1073741824 }
+{
+    if second == 0 {
+        return 0;
+    }
+    let rest = if SURE - seen < EDGE { EDGE } else { SURE - seen };
+    let part = second as u64 * ONE / rest as u64;
+    let share = if ONE < part { SURE } else { part as u32 };
+    let pro = 5_876 * lean(share, EDGE) + 4_436 * lean(sure, EDGE);
+    times(SURE - hit, sigmoid(pro, (6_747 + 14 * 10_312) * ONE, 10_000))
+}
+
+/// Whether a float is a chance.
+#[total]
+fn known(bits: u32) -> bool
+    ensures { result ≡ known bits }
+{
+    if let Some(_) = read(bits) { true } else { false }
+}
+
+/// A float as a chance, or 0 if it is none.
+#[total]
+fn chance_of(bits: u32) -> u32
+    ensures is { result ≡ chance_of bits }
+    ensures few { result ≤ 1073741824 }
+{
+    if let Some(chance) = read(bits) { chance } else { 0 }
+}
+
+/// The plan for a request that is the only one with drafts, at temperature 0: lines 3892 to 3957 of `12_step_tp4.cuh`.
+///
+/// `token`, `sure`, `seen` and `other` are lists of the mover's `Drafts`. `hurdle` is from `earns`, and `extra` is the
+/// time that the length of the text adds. `free` says that there may be a branch, `alone` that no other request runs
+/// or waits, and `tested` that there was a pass with eight drafts.
+///
+/// If the usual line is five or more drafts that are likely all right, or if a number is no chance, it stays that line.
+/// Else it is the best tree, or eight drafts if they bring more for the time. The branch's token is
+/// `other[4 * before]`: it is one, and not the draft in its place.
+#[total]
+pub fn greedy(
+    token: &[u32],
+    sure: &[u32],
+    seen: &[u32],
+    other: &[u32],
+    free: bool,
+    hurdle: u32,
+    extra: u32,
+    alone: bool,
+    tested: bool,
+) -> Plan
+    requires {
+        length token.now ≤ 8 × (length sure.now ≡ length token.now) × (length seen.now ≡ length token.now)
+            × (length other.now ≡ 4 * length token.now) × hurdle ≤ 268435456 × extra ≤ 1000000
+    }
+    ensures is { result ≡ greedy token.now sure.now seen.now other.now free hurdle extra alone tested }
+    ensures allowed { result.tree.depth ≤ length token.now × Branch_allowed free result.tree.depth result.tree.branch }
+    ensures real { Real token.now other.now result.tree.branch }
+{
+    let (mut sures, mut hits, mut others) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut fine, mut at) = (true, 0);
+    while at < token.len() {
+        let (one, two, three) = (chance_of(sure[at]), chance_of(seen[at]), chance_of(other[4 * at + 1]));
+        fine = fine && known(sure[at]) && known(seen[at]) && known(other[4 * at + 1]);
+        let (second, hit) = (other[4 * at], hit(one, two, 5 <= at));
+        let instead = if second == NONE || second == token[at] { 0 } else { instead(one, two, three, hit) };
+        sures.push(one);
+        hits.push(hit);
+        others.push(instead);
+        at += 1;
+    }
+    let line = best_line(sures.as_slice(), extra, tested || !alone);
+    if !fine || (5 <= line.tree.depth && LIKELY <= chain(sures.as_slice(), line.tree.depth as usize).0) {
+        return line;
+    }
+    let best = best_tree(hits.as_slice(), others.as_slice(), free, hurdle, extra);
+    if alone {
+        if let Some((tokens, time)) = eight(hits.as_slice(), best.tokens, best.time, extra, tested) {
+            return Plan { tree: Tree { depth: 8, branch: None }, tokens, time };
+        }
+    }
+    best
+}

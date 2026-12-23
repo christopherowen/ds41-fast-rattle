@@ -1,0 +1,294 @@
+-- One round of each loop.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Steps {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.tree.crate.contracts {𝓁} use PRICES-value
+from Rattle.tree.crate.proofs.Best use get-before, get-last, length-more, true_or_not
+from Rattle.tree.specs use
+    Real, best_line, best_tree, better, branch_brings, branch_costs, branch_of, brings, chance_of, costs, decided,
+    eight, gain, hit_at, instead, kept, likely, line_plan, lines, longer, margin, one, or_eight, other_at, others_to,
+    pays, planned, price, prices, reach, side, tokens, top, tree_at
+from Rattle.tree.types use Plan, Tree
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub or-found : (list : List ℕ) (at : ℕ) {one : ℕ} → get_elem? list at ≡ Some one → get_or list at 0 ≡ one
+or-found [] _ never = absurd (grind only never)
+or-found (_ ∷ _) zero found = grind only found
+or-found (_ ∷ rest) (suc at) found = or-found rest at found
+
+pub found-price : (at : ℕ) {one : ℕ} → get_elem? PRICES-value at ≡ Some one → get_or prices at 0 ≡ one
+unfolding prices
+found-price at found = or-found PRICES-value at found
+
+-- The part of a chance that a number of a list is.
+pub part-of : (list : List ℕ) (at : ℕ) {result now old value : ℕ} → result ≡ now * value / 1073741824 → now ≡ old
+    → get_elem? list at ≡ Some value → result ≡ old * get_or list at 0 / 1073741824
+part-of list at {result} {now} {old} {value} is same found =
+    is ∙ ap (λ n. n * value / 1073741824) same ∙ ap (λ n. old * n / 1073741824) (sym (or-found list at found))
+
+-- The place of the branch, and what it brings, after one more draft.
+pub place-next : (hits others : List ℕ) (depth place more place-on more-on new : ℕ) → place ≡ side hits others depth
+    → more ≡ top hits others depth → new ≡ gain hits others depth
+    → ((more < new) × (place-on ≡ depth) × (more-on ≡ new)) ⊎ ((new ≤ more) × (place-on ≡ place) × (more-on ≡ more))
+    → (place-on ≡ side hits others (suc depth)) × (more-on ≡ top hits others (suc depth))
+place-next hits others zero place more place-on more-on new where-is most is way = elim way [
+  | inl by ↦ grind only (where-is, most, is, by)
+  | inr by ↦ grind only (where-is, most, is, by)
+]
+place-next hits others (suc depth) place more place-on more-on new where-is most is way = elim way [
+  | inl by ↦
+      let less : ltb (gain hits others (side hits others (suc depth))) (gain hits others (suc depth)) ≡ true =
+          grind only (most, is, by.0) in
+      let on : side hits others (suc (suc depth)) ≡ suc depth =
+          ap (λ b. cond b (suc depth) (side hits others (suc depth))) less in
+      (by.1 ∙ sym on, by.2 ∙ is ∙ ap (gain hits others) (sym on))
+  | inr by ↦
+      let more-is : ltb (gain hits others (side hits others (suc depth))) (gain hits others (suc depth)) ≡ false =
+          grind only (most, is, by.0) in
+      let on : side hits others (suc (suc depth)) ≡ side hits others (suc depth) =
+          ap (λ b. cond b (suc depth) (side hits others (suc depth))) more-is in
+      (by.1 ∙ where-is ∙ sym on, by.2 ∙ most ∙ ap (gain hits others) (sym on))
+]
+
+-- The best tree with one more draft, what it brings and what it costs.
+pub at-next : (hits others : List ℕ) (free : Bool) (hurdle extra depth place more sum time all cost : ℕ)
+    (branch : Option ℕ)
+    → place ≡ side hits others (suc depth) → more ≡ top hits others (suc depth) → sum ≡ tokens hits (suc depth)
+    → time ≡ price (suc depth) extra
+    → ((free && (ltb (suc depth) 7 && ltb (hurdle * 1780) (more * 1024)) ≡ true) × (branch ≡ Some place)
+        × (all ≡ sum + more) × (cost ≡ time + 1780))
+      ⊎ ((free && (ltb (suc depth) 7 && ltb (hurdle * 1780) (more * 1024)) ≡ false) × (branch ≡ None)
+        × (all ≡ sum) × (cost ≡ time))
+    → (branch ≡ branch_of hits others free hurdle (suc depth))
+      × (all ≡ brings hits others (tree_at hits others free hurdle (suc depth)))
+      × (cost ≡ costs extra (tree_at hits others free hurdle (suc depth)))
+at-next hits others free hurdle extra depth place more sum time all cost branch where-is most sums times way =
+    let Check = λ (n : ℕ). free && (ltb (suc depth) 7 && ltb (hurdle * 1780) (n * 1024)) in
+    let same : Check more ≡ Check (top hits others (suc depth)) = ap Check most in
+    let place-is = side hits others (suc depth) in
+    let With = λ (b : Bool). cond b (Some place-is) None in
+    elim way [
+      | inl by ↦
+          let is : branch_of hits others free hurdle (suc depth) ≡ Some place-is = ap With (sym same ∙ by.0) in
+          (by.1 ∙ ap Some where-is ∙ sym is,
+            by.2 ∙ ap (λ n. n + more) sums ∙ ap (λ n. tokens hits (suc depth) + n) most
+              ∙ ap (λ o. tokens hits (suc depth) + branch_brings hits others o) (sym is),
+            by.3 ∙ ap (λ n. n + 1780) times ∙ ap (λ o. price (suc depth) extra + branch_costs o) (sym is))
+      | inr by ↦
+          let is : branch_of hits others free hurdle (suc depth) ≡ None = ap With (sym same ∙ by.0) in
+          (by.1 ∙ sym is,
+            by.2 ∙ sums ∙ sym (none (tokens hits (suc depth)))
+              ∙ ap (λ o. tokens hits (suc depth) + branch_brings hits others o) (sym is),
+            by.3 ∙ times ∙ sym (none (price (suc depth) extra))
+              ∙ ap (λ o. price (suc depth) extra + branch_costs o) (sym is))
+    ]
+  where
+    none : (n : ℕ) → n + 0 ≡ n
+    none _ = omega only
+
+-- The best tree up to one more draft.
+pub kept-next : (hits others : List ℕ) (free : Bool) (hurdle extra depth all cost value time value-on time-on : ℕ)
+    (new best best-on : Tree)
+    → new ≡ tree_at hits others free hurdle (suc depth) → all ≡ brings hits others new → cost ≡ costs extra new
+    → best ≡ kept hits others free hurdle extra depth → value ≡ brings hits others best → time ≡ costs extra best
+    → ((value * 1024 + hurdle * cost < all * 1024 + hurdle * time) × (best-on ≡ new) × (value-on ≡ all)
+        × (time-on ≡ cost))
+      ⊎ ((all * 1024 + hurdle * time ≤ value * 1024 + hurdle * cost) × (best-on ≡ best) × (value-on ≡ value)
+        × (time-on ≡ time))
+    → (best-on ≡ kept hits others free hurdle extra (suc depth)) × (value-on ≡ brings hits others best-on)
+      × (time-on ≡ costs extra best-on)
+kept-next hits others free hurdle extra depth all cost value time value-on time-on new best best-on tree-is all-is
+    cost-is best-is value-is time-is way =
+    let old = kept hits others free hurdle extra depth in
+    let this = tree_at hits others free hurdle (suc depth) in
+    let With = λ (b : Bool). cond b this old in
+    let check : better hits others hurdle extra this old
+          ≡ ltb (value * 1024 + hurdle * cost) (all * 1024 + hurdle * time) =
+        sym (ap (λ n. ltb (n * 1024 + hurdle * cost) (all * 1024 + hurdle * time))
+              (value-is ∙ ap (brings hits others) best-is)
+          ∙ ap (λ n. ltb (brings hits others old * 1024 + hurdle * n) (all * 1024 + hurdle * time))
+              (cost-is ∙ ap (costs extra) tree-is)
+          ∙ ap (λ n. ltb (brings hits others old * 1024 + hurdle * costs extra this) (n * 1024 + hurdle * time))
+              (all-is ∙ ap (brings hits others) tree-is)
+          ∙ ap (λ n. ltb (brings hits others old * 1024 + hurdle * costs extra this)
+                (brings hits others this * 1024 + hurdle * n))
+              (time-is ∙ ap (costs extra) best-is)) in
+    elim way [
+      | inl by ↦
+          let yes : ltb (value * 1024 + hurdle * cost) (all * 1024 + hurdle * time) ≡ true = grind only by.0 in
+          (by.1 ∙ tree-is ∙ sym (ap With (check ∙ yes)),
+            by.2 ∙ all-is ∙ ap (brings hits others) (sym by.1),
+            by.3 ∙ cost-is ∙ ap (costs extra) (sym by.1))
+      | inr by ↦
+          let no : ltb (value * 1024 + hurdle * cost) (all * 1024 + hurdle * time) ≡ false = grind only by.0 in
+          (by.1 ∙ best-is ∙ sym (ap With (check ∙ no)),
+            by.2 ∙ value-is ∙ ap (brings hits others) (sym by.1),
+            by.3 ∙ time-is ∙ ap (costs extra) (sym by.1))
+    ]
+
+-- The best line up to one more draft.
+pub line-next : (sure : List ℕ) (extra : ℕ) (tested : Bool) (depth sum cost more best value time best-on value-on
+      time-on : ℕ)
+    → sum ≡ tokens sure (suc depth) → cost ≡ price (suc depth) extra → more ≡ margin tested (suc depth)
+    → best ≡ lines sure extra tested depth → value ≡ tokens sure best → time ≡ price best extra
+    → ((value * cost * more < sum * time * 20) × (best-on ≡ suc depth) × (value-on ≡ sum) × (time-on ≡ cost))
+      ⊎ ((sum * time * 20 ≤ value * cost * more) × (best-on ≡ best) × (value-on ≡ value) × (time-on ≡ time))
+    → (best-on ≡ lines sure extra tested (suc depth)) × (value-on ≡ tokens sure best-on)
+      × (time-on ≡ price best-on extra)
+line-next sure extra tested depth sum cost more best value time best-on value-on time-on sum-is cost-is more-is
+    best-is value-is time-is way =
+    let old = lines sure extra tested depth in
+    let With = λ (b : Bool). cond b (suc depth) old in
+    let check : ltb (tokens sure old * price (suc depth) extra * margin tested (suc depth))
+            (tokens sure (suc depth) * price old extra * 20)
+          ≡ ltb (value * cost * more) (sum * time * 20) =
+        sym (ap (λ n. ltb (n * cost * more) (sum * time * 20)) (value-is ∙ ap (tokens sure) best-is)
+          ∙ ap (λ n. ltb (tokens sure old * n * more) (sum * time * 20)) cost-is
+          ∙ ap (λ n. ltb (tokens sure old * price (suc depth) extra * n) (sum * time * 20)) more-is
+          ∙ ap (λ n. ltb (tokens sure old * price (suc depth) extra * margin tested (suc depth)) (n * time * 20))
+              sum-is
+          ∙ ap (λ n. ltb (tokens sure old * price (suc depth) extra * margin tested (suc depth))
+                (tokens sure (suc depth) * n * 20))
+              (time-is ∙ ap (λ n. price n extra) best-is)) in
+    elim way [
+      | inl by ↦
+          let yes : ltb (value * cost * more) (sum * time * 20) ≡ true = grind only by.0 in
+          (by.1 ∙ sym (ap With (check ∙ yes)), by.2 ∙ sum-is ∙ ap (tokens sure) (sym by.1),
+            by.3 ∙ cost-is ∙ ap (λ n. price n extra) (sym by.1))
+      | inr by ↦
+          let no : ltb (value * cost * more) (sum * time * 20) ≡ false = grind only by.0 in
+          (by.1 ∙ best-is ∙ sym (ap With (check ∙ no)), by.2 ∙ value-is ∙ ap (tokens sure) (sym by.1),
+            by.3 ∙ time-is ∙ ap (λ n. price n extra) (sym by.1))
+    ]
+
+-- ## The words of the drafter
+
+others-long : (token sure seen other : List ℕ) (count : ℕ) → length (others_to token sure seen other count) ≡ count
+others-long _ _ _ _ zero = refl
+others-long token sure seen other (suc count) =
+    length-more (others_to token sure seen other count) (other_at token sure seen other count)
+      ∙ ap suc (others-long token sure seen other count)
+
+others-get : (token sure seen other : List ℕ) (count at : ℕ) → at < count
+    → get_or (others_to token sure seen other count) at 0 ≡ other_at token sure seen other at
+others-get _ _ _ _ zero _ never = absurd (omega only never)
+others-get token sure seen other (suc count) at inside =
+    let before = others_to token sure seen other count in
+    let last = other_at token sure seen other count in
+    let long = others-long token sure seen other count in
+    let where-at : (at < count) ⊎ (at ≡ count) = elim (true_or_not (ltb at count)) [
+      | inl is ↦ inl (grind only is)
+      | inr isnt ↦ inr (grind only (isnt, inside))
+    ] in
+    elim where-at [
+      | inl by ↦ get-before before last at (omega only (by, long)) ∙ others-get token sure seen other count at by
+      | inr by ↦
+          ap (λ n. get_or (before ++ (last ∷ [])) n 0) (by ∙ sym long) ∙ get-last before last
+            ∙ ap (other_at token sure seen other) (sym by)
+    ]
+
+-- What may be right is a token, and another one than the draft.
+pub real-token : (token sure seen other : List ℕ) (count before : ℕ) → before < count
+    → 0 < get_or (others_to token sure seen other count) before 0 → Real token other (Some before)
+real-token token sure seen other count before inside some =
+    let given : 0 < other_at token sure seen other before =
+        subst (λ n. 0 < n) (others-get token sure seen other count before inside) some in
+    let word = get_or other (4 * before) 0 in
+    elim (true_or_not (eqb word 4294967295)) [
+      | inl is ↦ absurd (grind only (given, is))
+      | inr isnt ↦ elim (true_or_not (eqb word (get_or token before 0))) [
+          | inl is ↦ absurd (grind only (given, is))
+          | inr differs ↦ (isnt, differs)
+        ]
+    ]
+
+-- A list and what is put after it.
+pub pushed : {list same : List ℕ} {last one : ℕ} → list ≡ same → last ≡ one
+    → list ++ (last ∷ []) ≡ same ++ (one ∷ [])
+pushed {list} {same} {last} {one} lists lasts =
+    ap (λ l. l ++ (last ∷ [])) lists ∙ ap (λ n. same ++ (n ∷ [])) lasts
+
+pub all-four : {a b c d : Bool} → a ≡ true → b ≡ true → c ≡ true → d ≡ true → (a && (b && (c && d))) ≡ true
+all-four one two three four = grind only (one, two, three, four)
+
+pub not-second : (a b c d : Bool) → b ≡ false → (a && (b && (c && d))) ≡ false
+not-second a b c d isnt = grind only isnt
+
+pub not-third : (a b c d : Bool) → c ≡ false → (a && (b && (c && d))) ≡ false
+not-third a b c d isnt = grind only isnt
+
+pub not-fourth : (a b c d : Bool) → d ≡ false → (a && (b && (c && d))) ≡ false
+not-fourth a b c d isnt = grind only isnt
+
+pub instead-same : {a b c d e f g h : ℕ} → a ≡ e → b ≡ f → c ≡ g → d ≡ h → instead a b c d ≡ instead e f g h
+instead-same {a} {b} {c} {d} {e} {f} {g} {h} one two three four =
+    ap (λ n. instead n b c d) one ∙ ap (λ n. instead e n c d) two ∙ ap (λ n. instead e f n d) three
+      ∙ ap (instead e f g) four
+
+-- No second token, or the draft once more.
+pub other-none : (token sure seen other : List ℕ) (at : ℕ) {value : ℕ}
+    → (get_or other (4 * at) 0 ≡ 4294967295) ⊎ (get_or other (4 * at) 0 ≡ get_or token at 0) → value ≡ 0
+    → value ≡ other_at token sure seen other at
+other-none token sure seen other at why none =
+    let word = get_or other (4 * at) 0 in
+    let check : (eqb word 4294967295 || eqb word (get_or token at 0)) ≡ true = elim why [
+      | inl is ↦ grind only is
+      | inr is ↦ grind only is
+    ] in
+    none ∙ sym (ap (λ b. cond b 0
+        (instead (chance_of (get_or sure at 0)) (chance_of (get_or seen at 0))
+          (chance_of (get_or other (4 * at + 1) 0)) (hit_at sure seen at))) check)
+
+pub other-some : (token sure seen other : List ℕ) (at : ℕ)
+    → ¬ (get_or other (4 * at) 0 ≡ 4294967295) → ¬ (get_or other (4 * at) 0 ≡ get_or token at 0)
+    → other_at token sure seen other at
+      ≡ instead (chance_of (get_or sure at 0)) (chance_of (get_or seen at 0))
+          (chance_of (get_or other (4 * at + 1) 0)) (hit_at sure seen at)
+other-some token sure seen other at some differs =
+    let word = get_or other (4 * at) 0 in
+    let check : (eqb word 4294967295 || eqb word (get_or token at 0)) ≡ false = grind only (some, differs) in
+    ap (λ b. cond b 0
+        (instead (chance_of (get_or sure at 0)) (chance_of (get_or seen at 0))
+          (chance_of (get_or other (4 * at + 1) 0)) (hit_at sure seen at))) check
+
+-- ## The last answer: the best tree
+
+pub decided-best : (sures hits others : List ℕ) (fine free : Bool) (hurdle extra : ℕ) (alone tested : Bool)
+      (best : Plan)
+    → fine ≡ true → likely sures (best_line sures extra (tested || not alone)) ≡ false
+    → best ≡ planned hits others extra (best_tree hits others free hurdle extra)
+    → (alone ≡ false) ⊎ (eight hits best.tokens best.time extra tested ≡ None)
+    → best ≡ decided sures hits others fine free hurdle extra alone tested
+decided-best sures hits others fine free hurdle extra alone tested best is-fine unlikely best-is no-eight =
+    let line = line_plan sures extra (tested || not alone) in
+    let rest = longer hits extra alone tested (planned hits others extra (best_tree hits others free hurdle extra)) in
+    let check : (not fine || likely sures (best_line sures extra (tested || not alone))) ≡ false =
+        grind only (is-fine, unlikely) in
+    let kept-is : best ≡ longer hits extra alone tested best = elim no-eight [
+      | inl off ↦ sym (ap (λ b. cond b (or_eight (eight hits best.tokens best.time extra tested) best) best) off)
+      | inr none ↦ keeps alone (sym (ap (λ e. or_eight e best) none))
+    ] in
+    kept-is ∙ ap (longer hits extra alone tested) best-is ∙ sym (ap (λ b. cond b line rest) check)
+  where
+    keeps : (b : Bool) {same : Plan} → best ≡ same → best ≡ cond b same best
+    keeps true is = is
+    keeps false _ = refl
+
+pub same-lists : {sures sures-on hits hits-on others others-on : List ℕ} {fine fine-on : Bool} (free : Bool)
+      (hurdle extra : ℕ) (alone tested : Bool)
+    → sures ≡ sures-on → hits ≡ hits-on → others ≡ others-on → fine ≡ fine-on
+    → decided sures hits others fine free hurdle extra alone tested
+      ≡ decided sures-on hits-on others-on fine-on free hurdle extra alone tested
+same-lists {sures} {sures-on} {hits} {hits-on} {others} {others-on} {fine} {fine-on} free hurdle extra alone tested
+    one two three four =
+    ap (λ l. decided l hits others fine free hurdle extra alone tested) one
+      ∙ ap (λ l. decided sures-on l others fine free hurdle extra alone tested) two
+      ∙ ap (λ l. decided sures-on hits-on l fine free hurdle extra alone tested) three
+      ∙ ap (λ b. decided sures-on hits-on others-on b free hurdle extra alone tested) four

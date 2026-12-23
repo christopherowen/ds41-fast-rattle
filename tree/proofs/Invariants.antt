@@ -1,0 +1,57 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.tree.crate.given as given
+use Rattle.tree.specs as specs
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub best_tree {𝓁} : given.best_tree-given {𝓁, _}
+best_tree = record {
+  loop-depth = λ now.
+      let hits = now.hits.now in
+      let others = now.others.now in
+      (now.depth ≤ now.most) × (now.now ≡ specs.reach hits now.depth) × (now.sum ≡ specs.tokens hits now.depth)
+        × (now.place ≡ specs.side hits others now.depth) × (now.more ≡ specs.top hits others now.depth)
+        × (now.now ≤ 1073741824) × (now.sum ≤ (now.depth + 1) * 1073741824) × (now.more ≤ 1073741824)
+        × (now.best ≡ specs.kept hits others now.free now.hurdle now.extra now.depth)
+        × (now.value ≡ specs.brings hits others now.best) × (now.time ≡ specs.costs now.extra now.best)
+        × (now.value ≤ 9663676416) × (21000 ≤ now.time) × (now.time ≤ 1040280);
+  loop-depth-measure = λ now. now.most - now.depth;
+}
+
+abbrev pub best_line {𝓁} : given.best_line-given {𝓁, _}
+best_line = record {
+  loop-depth = λ now.
+      let sure = now.sure.now in
+      (now.depth ≤ length sure) × (now.now ≡ specs.reach sure now.depth) × (now.sum ≡ specs.tokens sure now.depth)
+        × (now.now ≤ 1073741824) × (now.sum ≤ (now.depth + 1) * 1073741824)
+        × (now.best ≡ specs.lines sure now.extra now.tested now.depth) × (now.best ≤ now.depth)
+        × (now.value ≡ specs.tokens sure now.best) × (now.time ≡ specs.price now.best now.extra)
+        × (now.value ≤ 9663676416) × (21000 ≤ now.time) × (now.time ≤ 1038500);
+  loop-depth-measure = λ now. length now.sure - now.depth;
+}
+
+abbrev pub chain {𝓁} : given.chain-given {𝓁, _}
+chain = record {
+  loop-depth = λ now.
+      let hits = now.hits.now in
+      (now.depth ≤ now.count) × (now.now ≡ specs.reach hits now.depth) × (now.sum ≡ specs.tokens hits now.depth)
+        × (now.now ≤ 1073741824) × (now.sum ≤ (now.depth + 1) * 1073741824);
+  loop-depth-measure = λ now. now.count - now.depth;
+}
+
+abbrev pub greedy {𝓁} : given.greedy-given {𝓁, _}
+greedy = record {
+  loop-at = λ now.
+      let sure = now.sure.now in
+      let seen = now.seen.now in
+      let other = now.other.now in
+      (now.at ≤ length now.token.now) × ((length now.sures ≡ now.at) × specs.Chances now.sures)
+        × ((length now.hits ≡ now.at) × specs.Chances now.hits)
+        × ((length now.others ≡ now.at) × specs.Chances now.others) × (now.sures ≡ specs.sures_to sure now.at)
+        × (now.hits ≡ specs.hits_to sure seen now.at)
+        × (now.others ≡ specs.others_to now.token.now sure seen other now.at)
+        × (now.fine ≡ specs.known_to sure seen other now.at);
+  loop-at-measure = λ now. length now.token - now.at;
+}

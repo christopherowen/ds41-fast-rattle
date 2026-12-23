@@ -1,0 +1,299 @@
+-- That no other tree is better, and how big the numbers get.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Best ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.tree.specs use
+    Allowed, Branch_allowed, Chances, No_better, Useful, better, branch_brings, branch_costs, branch_of, brings, costs,
+    gain, kept, one, pays, price, prices, reach, side, tokens, tree_at
+from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub true_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+true_or_not true = inl refl
+true_or_not false = inr refl
+
+pub more-times : (a b k : ℕ) → a ≤ b → a * k ≤ b * k
+more-times zero _ _ _ = omega only
+more-times (suc _) zero _ never = absurd (omega only never)
+more-times (suc a) (suc b) k less = omega only (more-times a b k (omega only less))
+
+-- ## Chances
+
+-- A part of a chance is no more than either.
+pub part-few : (a b : ℕ) → a ≤ 1073741824 → b ≤ 1073741824
+    → (a * b / 1073741824 ≤ a) × (a * b / 1073741824 ≤ b)
+part-few a b few less =
+    let left : a * b ≤ 1073741824 * a = grind only (more-times b 1073741824 a less) in
+    let right : a * b ≤ 1073741824 * b = more-times a 1073741824 b few in
+    (omega only left, omega only right)
+
+pub chance-at : (list : List ℕ) (at : ℕ) → Chances list → get_or list at 0 ≤ 1073741824
+chance-at [] _ _ = grind only
+chance-at (_ ∷ _) zero all = all.0
+chance-at (_ ∷ rest) (suc at) all = chance-at rest at all.1
+
+pub reach-few : (hits : List ℕ) (count : ℕ) → Chances hits → reach hits count ≤ 1073741824
+reach-few hits zero _ = omega only
+reach-few hits (suc count) all =
+    omega only
+      ((part-few (reach hits count) (get_or hits count 0) (reach-few hits count all) (chance-at hits count all)).1,
+        chance-at hits count all)
+
+pub gain-few : (hits others : List ℕ) (before : ℕ) → Chances hits → Chances others
+    → gain hits others before ≤ 1073741824
+gain-few hits others before all each =
+    let few = chance-at others before each in
+    omega only ((part-few (reach hits before) (get_or others before 0) (reach-few hits before all) few).1, few)
+
+pub tokens-few : (hits : List ℕ) (count : ℕ) → Chances hits → tokens hits count ≤ (count + 1) * 1073741824
+tokens-few hits zero _ = omega only
+tokens-few hits (suc count) all = omega only (tokens-few hits count all, reach-few hits (suc count) all)
+
+-- The list one longer has the chance after the first `count`, and nothing before is different.
+pub length-more : (list : List ℕ) (last : ℕ) → length (list ++ (last ∷ [])) ≡ suc (length list)
+length-more [] _ = refl
+length-more (_ ∷ rest) last = ap suc (length-more rest last)
+
+pub chances-more : (list : List ℕ) (last : ℕ) → Chances list → last ≤ 1073741824 → Chances (list ++ (last ∷ []))
+chances-more [] _ _ few = (few, _)
+chances-more (_ ∷ rest) last all few = (all.0, chances-more rest last all.1 few)
+
+pub get-before : (list : List ℕ) (last at : ℕ) → at < length list → get_or (list ++ (last ∷ [])) at 0 ≡ get_or list at 0
+get-before [] _ _ never = absurd (omega only never)
+get-before (_ ∷ _) _ zero _ = refl
+get-before (_ ∷ rest) last (suc at) inside = get-before rest last at (omega only inside)
+
+pub get-last : (list : List ℕ) (last : ℕ) → get_or (list ++ (last ∷ [])) (length list) 0 ≡ last
+get-last [] _ = refl
+get-last (_ ∷ rest) last = get-last rest last
+
+-- ## Prices
+
+all_in : List ℕ → Bool
+all_in [] = true
+all_in (cost ∷ rest) = leb 21000 cost && leb cost 38500 && all_in rest
+
+in-all : (list : List ℕ) (at : ℕ) → all_in list ≡ true → at < length list
+    → (21000 ≤ get_or list at 0) × (get_or list at 0 ≤ 38500)
+unfolding all_in
+in-all [] _ _ never = absurd (omega only never)
+in-all (_ ∷ _) zero all _ = grind only all
+in-all (_ ∷ rest) (suc at) all inside = in-all rest at (grind only all) (omega only inside)
+
+pub prices-in : (at : ℕ) → at ≤ 8 → (21000 ≤ get_or prices at 0) × (get_or prices at 0 ≤ 38500)
+unfolding prices all_in
+prices-in at inside = in-all prices at refl (omega only inside)
+
+-- ## The place of the branch
+
+pub side-in : (hits others : List ℕ) (count : ℕ) → side hits others (suc count) ≤ count
+side-in hits others zero = grind only
+side-in hits others (suc count) = grind only (side-in hits others count)
+
+pub side-best : (hits others : List ℕ) (count before : ℕ) → before < count
+    → gain hits others before ≤ gain hits others (side hits others count)
+side-best _ _ zero _ never = absurd (omega only never)
+side-best hits others (suc count) before inside =
+    let old = gain hits others (side hits others count) in
+    let new = gain hits others count in
+    let earlier : before < count → gain hits others before ≤ old = side-best hits others count before in
+    let last : (before < count) ⊎ (before ≡ count) = elim (true_or_not (ltb before count)) [
+      | inl is ↦ inl (grind only is)
+      | inr isnt ↦ inr (grind only (isnt, inside))
+    ] in
+    elim (true_or_not (ltb old new)) [
+      | inl is ↦
+          let chosen : side hits others (suc count) ≡ count =
+              ap (λ b. cond b count (side hits others count)) is in
+          let below : old < new = grind only is in
+          subst (λ n. gain hits others before ≤ gain hits others n) (sym chosen) (elim last [
+            | inl by ↦ omega only (earlier by, below)
+            | inr by ↦ subst (λ n. gain hits others n ≤ new) (sym by) (omega only)
+          ])
+      | inr isnt ↦
+          let chosen : side hits others (suc count) ≡ side hits others count =
+              ap (λ b. cond b count (side hits others count)) isnt in
+          subst (λ n. gain hits others before ≤ gain hits others n) (sym chosen) (elim last [
+            | inl by ↦ earlier by
+            | inr by ↦ subst (λ n. gain hits others n ≤ old) (sym by) (grind only isnt)
+          ])
+    ]
+
+-- ## The best with a given depth
+
+-- A second token is worth its row, or it isn't, whatever the line brings and costs.
+worth-it : (t g p h : ℕ) → h * 1780 ≤ g * 1024 → (t + 0) * 1024 + h * (p + 1780) ≤ (t + g) * 1024 + h * (p + 0)
+worth-it t g p h less =
+    let all : h * (p + 1780) ≡ h * p + h * 1780 = grind only in
+    let none : h * (p + 0) ≡ h * p = grind only in
+    omega only (all, none, less)
+
+not-worth-it : (t g p h : ℕ) → g * 1024 ≤ h * 1780
+    → (t + g) * 1024 + h * (p + 0) ≤ (t + 0) * 1024 + h * (p + 1780)
+not-worth-it t g p h less =
+    let all : h * (p + 1780) ≡ h * p + h * 1780 = grind only in
+    let none : h * (p + 0) ≡ h * p = grind only in
+    omega only (all, none, less)
+
+pub at-best : (hits others : List ℕ) (free : Bool) (hurdle extra depth : ℕ) (branch : Option ℕ)
+    → Branch_allowed free depth branch
+    → No_better hits others hurdle extra (record { depth = depth; branch = branch; })
+        (tree_at hits others free hurdle depth)
+at-best hits others free hurdle extra zero None _ = omega only
+at-best hits others free hurdle extra zero (Some before) allowed = absurd (omega only allowed.1)
+at-best hits others free hurdle extra (suc count) None _ =
+    let place = side hits others (suc count) in
+    let t = tokens hits (suc count) in
+    let p = price (suc count) extra in
+    let check = free && (ltb (suc count) 7 && pays hits others hurdle place) in
+    let Fine = λ (b : Bool). (t + 0) * 1024 + hurdle * (p + branch_costs (cond b (Some place) None))
+        ≤ (t + branch_brings hits others (cond b (Some place) None)) * 1024 + hurdle * (p + 0) in
+    elim (true_or_not check) [
+      | inl is ↦
+          let pay : hurdle * 1780 ≤ gain hits others place * 1024 = grind only is in
+          subst Fine (sym is) (worth-it t (gain hits others place) p hurdle pay)
+      | inr isnt ↦ subst Fine (sym isnt) (omega only)
+    ]
+at-best hits others free hurdle extra (suc count) (Some before) allowed =
+    let place = side hits others (suc count) in
+    let t = tokens hits (suc count) in
+    let p = price (suc count) extra in
+    let check = free && (ltb (suc count) 7 && pays hits others hurdle place) in
+    let best = side-best hits others (suc count) before allowed.1 in
+    let Fine = λ (b : Bool).
+        (t + gain hits others before) * 1024 + hurdle * (p + branch_costs (cond b (Some place) None))
+        ≤ (t + branch_brings hits others (cond b (Some place) None)) * 1024 + hurdle * (p + 1780) in
+    elim (true_or_not check) [
+      | inl is ↦ subst Fine (sym is) (omega only best)
+      | inr isnt ↦
+          let small : ltb (suc count) 7 ≡ true = grind only allowed.2 in
+          let pay : gain hits others place * 1024 ≤ hurdle * 1780 = grind only (isnt, allowed.0, small) in
+          subst Fine (sym isnt)
+            (not-worth-it t (gain hits others before) p hurdle (omega only (best, pay)))
+    ]
+
+-- ## The best of all depths
+
+-- If b is no better than a, and c is no better than b, then c is no better than a.
+no-better-on : (a b c p q r h : ℕ) → c * 1024 + h * q ≤ b * 1024 + h * r → b * 1024 + h * p ≤ a * 1024 + h * q
+    → c * 1024 + h * p ≤ a * 1024 + h * r
+no-better-on a b c p q r h one two = omega only (one, two)
+
+pub kept-best : (hits others : List ℕ) (free : Bool) (hurdle extra depth at : ℕ) → at ≤ depth
+    → No_better hits others hurdle extra (tree_at hits others free hurdle at)
+        (kept hits others free hurdle extra depth)
+kept-best hits others free hurdle extra zero zero _ = omega only
+kept-best hits others free hurdle extra zero (suc _) never = absurd (omega only never)
+kept-best hits others free hurdle extra (suc depth) at inside =
+    let old = kept hits others free hurdle extra depth in
+    let new = tree_at hits others free hurdle (suc depth) in
+    let this = tree_at hits others free hurdle at in
+    let last : (at ≤ depth) ⊎ (at ≡ suc depth) = elim (true_or_not (leb at depth)) [
+      | inl is ↦ inl (grind only is)
+      | inr isnt ↦ inr (grind only (isnt, inside))
+    ] in
+    let Fine = λ (b : Bool). No_better hits others hurdle extra this (cond b new old) in
+    elim (true_or_not (better hits others hurdle extra new old)) [
+      | inl is ↦
+          let more : No_better hits others hurdle extra old new = grind only is in
+          subst Fine (sym is) (elim last [
+            | inl by ↦
+                no-better-on (brings hits others new) (brings hits others old) (brings hits others this)
+                  (costs extra new) (costs extra old) (costs extra this) hurdle
+                  (kept-best hits others free hurdle extra depth at by) more
+            | inr by ↦
+                subst (λ n. No_better hits others hurdle extra (tree_at hits others free hurdle n) new) (sym by)
+                  (omega only)
+          ])
+      | inr isnt ↦
+          let less : No_better hits others hurdle extra new old = grind only isnt in
+          subst Fine (sym isnt) (elim last [
+            | inl by ↦ kept-best hits others free hurdle extra depth at by
+            | inr by ↦
+                subst (λ n. No_better hits others hurdle extra (tree_at hits others free hurdle n) old) (sym by) less
+          ])
+    ]
+
+pub all-best : (hits others : List ℕ) (free : Bool) (hurdle extra depth : ℕ) (other : _)
+    → other.depth ≤ depth → Branch_allowed free other.depth other.branch
+    → No_better hits others hurdle extra other (kept hits others free hurdle extra depth)
+all-best hits others free hurdle extra depth other inside allowed =
+    let this = tree_at hits others free hurdle other.depth in
+    let best = kept hits others free hurdle extra depth in
+    no-better-on (brings hits others best) (brings hits others this) (brings hits others other)
+      (costs extra best) (costs extra this) (costs extra other) hurdle
+      (at-best hits others free hurdle extra other.depth other.branch allowed)
+      (kept-best hits others free hurdle extra depth other.depth inside)
+
+-- ## It is allowed
+
+at-allowed : (hits others : List ℕ) (free : Bool) (hurdle depth : ℕ)
+    → Branch_allowed free depth (branch_of hits others free hurdle depth)
+at-allowed hits others free hurdle zero = _
+at-allowed hits others free hurdle (suc count) =
+    let place = side hits others (suc count) in
+    let check = free && (ltb (suc count) 7 && pays hits others hurdle place) in
+    let Fine = λ (b : Bool). Branch_allowed free (suc count) (cond b (Some place) None) in
+    elim (true_or_not check) [
+      | inl is ↦
+          let may : free ≡ true = grind only is in
+          let small : suc count ≤ 6 = grind only is in
+          subst Fine (sym is) (may, omega only (side-in hits others count), small)
+      | inr isnt ↦ subst Fine (sym isnt) _
+    ]
+
+pub kept-allowed : (hits others : List ℕ) (free : Bool) (hurdle extra depth : ℕ)
+    → ((kept hits others free hurdle extra depth).depth ≤ depth)
+      × Branch_allowed free (kept hits others free hurdle extra depth).depth
+          (kept hits others free hurdle extra depth).branch
+kept-allowed hits others free hurdle extra zero = (omega only, _)
+kept-allowed hits others free hurdle extra (suc depth) =
+    let old = kept hits others free hurdle extra depth in
+    let new = tree_at hits others free hurdle (suc depth) in
+    let Fine = λ (b : Bool). ((cond b new old).depth ≤ suc depth)
+        × Branch_allowed free (cond b new old).depth (cond b new old).branch in
+    let before = kept-allowed hits others free hurdle extra depth in
+    elim (true_or_not (better hits others hurdle extra new old)) [
+      | inl is ↦ subst Fine (sym is) (omega only, at-allowed hits others free hurdle (suc depth))
+      | inr isnt ↦ subst Fine (sym isnt) (omega only before.0, before.1)
+    ]
+
+-- ## A branch is worth its row
+
+at-useful : (hits others : List ℕ) (free : Bool) (hurdle depth : ℕ)
+    → Useful others (branch_of hits others free hurdle depth)
+at-useful hits others free hurdle zero = _
+at-useful hits others free hurdle (suc count) =
+    let place = side hits others (suc count) in
+    let check = free && (ltb (suc count) 7 && pays hits others hurdle place) in
+    let Fine = λ (b : Bool). Useful others (cond b (Some place) None) in
+    elim (true_or_not check) [
+      | inl is ↦
+          let some : hurdle * 1780 < gain hits others place * 1024 = grind only is in
+          subst Fine (sym is) (not-none (reach hits place) (get_or others place 0) (omega only some))
+      | inr isnt ↦ subst Fine (sym isnt) _
+    ]
+  where
+    not-none : (a b : ℕ) → 0 < a * b / 1073741824 → 0 < b
+    not-none a zero some =
+        let none : a * 0 ≡ 0 = grind only in
+        absurd (omega only (some, none))
+    not-none a (suc b) _ = omega only
+
+pub kept-useful : (hits others : List ℕ) (free : Bool) (hurdle extra depth : ℕ)
+    → Useful others (kept hits others free hurdle extra depth).branch
+kept-useful hits others free hurdle extra zero = _
+kept-useful hits others free hurdle extra (suc depth) =
+    let old = kept hits others free hurdle extra depth in
+    let new = tree_at hits others free hurdle (suc depth) in
+    let Fine = λ (b : Bool). Useful others (cond b new old).branch in
+    elim (true_or_not (better hits others hurdle extra new old)) [
+      | inl is ↦ subst Fine (sym is) (at-useful hits others free hurdle (suc depth))
+      | inr isnt ↦ subst Fine (sym isnt) (kept-useful hits others free hurdle extra depth)
+    ]

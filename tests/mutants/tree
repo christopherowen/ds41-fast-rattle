@@ -1,0 +1,120 @@
+        if more < gain {
+=>
+        if more <= gain {
+----
+        let gain = times(now, others[depth]);
+=>
+        let gain = others[depth];
+----
+            place = depth as u32;
+=>
+            place = depth as u32 + 1;
+----
+        if free && depth < DEEPEST && hurdle
+=>
+        if depth < DEEPEST && hurdle
+----
+        if free && depth < DEEPEST && hurdle
+=>
+        if free && hurdle
+----
+        if free && depth < DEEPEST && hurdle
+=>
+        if free && depth <= DEEPEST && hurdle
+----
+            cost += BRANCH;
+=>
+            cost += BRANCH - 1;
+----
+            all += more as u64;
+=>
+
+----
+        if value * 1024 + hurdle as u64 * (cost as u64) < all * 1024 + hurdle as u64 * (time as u64) {
+=>
+        if value * 1024 + hurdle as u64 * (cost as u64) <= all * 1024 + hurdle as u64 * (time as u64) {
+----
+    if hits.len() < DRAFTS {
+=>
+    if hits.len() < DRAFTS - 1 {
+----
+(price(8, extra), if tested { 20 } else { 21 })
+=>
+(price(8, extra), if tested { 21 } else { 20 })
+----
+    if brought * cost as u64 * more < sum * time as u64 * 20 {
+=>
+    if brought * cost as u64 * more <= sum * time as u64 * 20 {
+----
+        let more = if depth == 8 && !tested { 21 } else { 20 };
+=>
+        let more = if !tested { 21 } else { 20 };
+----
+            best = depth as u32;
+            value = sum;
+=>
+            best = depth as u32;
+----
+if late { 10_550 } else { 0 }
+=>
+if late { 0 } else { 10_550 }
+----
+    let pro = 6_650 * lean(sure, EDGE) + 4_123 * lean(seen, EDGE);
+=>
+    let pro = 6_650 * lean(seen, EDGE) + 4_123 * lean(sure, EDGE);
+----
+    if second == 0 {
+        return 0;
+    }
+=>
+
+----
+    let share = if ONE < part { SURE } else { part as u32 };
+=>
+    let share = part as u32;
+----
+    times(SURE - hit, sigmoid(
+=>
+    times(SURE, sigmoid(
+----
+hit(one, two, 5 <= at)
+=>
+hit(one, two, 4 <= at)
+----
+fine && known(sure[at]) && known(seen[at]) &&
+=>
+fine && known(sure[at]) &&
+----
+if second == NONE || second == token[at] { 0 }
+=>
+if second == NONE { 0 }
+----
+if second == NONE || second == token[at] { 0 }
+=>
+if second == token[at] { 0 }
+----
+best_line(sures.as_slice(), extra, tested || !alone)
+=>
+best_line(sures.as_slice(), extra, tested)
+----
+    if !fine || (5 <=
+=>
+    if (5 <=
+----
+(5 <= line.tree.depth && LIKELY
+=>
+(4 <= line.tree.depth && LIKELY
+----
+chain(sures.as_slice(), line.tree.depth as usize).0
+=>
+chain(hits.as_slice(), line.tree.depth as usize).0
+----
+    if alone {
+        if let
+=>
+    if !alone {
+        if let
+----
+others.push(instead);
+=>
+others.push(three);
