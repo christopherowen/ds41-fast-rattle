@@ -46,11 +46,13 @@ def pick_and_list(l):
 @same.launch('rt_router_topk6_csr_pdl_p15i_kernel')
 def pick_and_list_few(l):
     scores, bias, bf16, ids, weights, active, starts, of, shares, places, slots, count, work, m, tap = l.arguments
-    assert (l.template[3:], bf16, tap) == (['true', '(ds41::decode_fused::RouterSelect)1'], '0', '0')
+    assert (l.template[3:], bf16) == (['true', '(ds41::decode_fused::RouterSelect)1'], '0')
     m, early = int(m), '_early' * (l.template[0] == 'true')
+    # In four layers of small passes, rank 0 also keeps the experts for the engine.
+    kept = [tap, CHOSEN * m] if tap != '0' else same.nothing
     return f'pick_and_list_{l.template[2]}{early}', [
         scores, EXPERTS * m, bias, EXPERTS, *same.nothing, *pairs(m, ids, weights), *lists(active, starts),
-        *pairs(m, of, shares, places, slots), count, 1, work, 2, m, *same.nothing, *same.nothing]
+        *pairs(m, of, shares, places, slots), count, 1, work, 2, m, *kept, *same.nothing]
 
 @same.launch('rt_router_topk6_canonical_kernel')
 def pick_experts(l):

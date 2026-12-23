@@ -12,6 +12,7 @@ use crate::kernels::On;
 use crate::layers::{Halves, Rows};
 use crate::memory::{Buffer, Place, Table};
 use crate::model::{EXPERTS, HIDDEN, INNER, RANKS, SCALED};
+use crate::not_ported;
 use crate::packed::Packed;
 use crate::ring::Sent;
 use crate::weights::{self, FeedForward, Weights};
@@ -109,7 +110,8 @@ impl Experts {
     /// The experts in decode passes. The ring has the sums in its own memory after that, and `Sent` says how.
     pub fn run_few(&mut self, on: On<'_>, half: Halves, weights: &Weights, rows: &mut Rows) -> Result<Sent> {
         let On { stream, side, ring, .. } = on;
-        let (count, layer, weights) = (half.rows(), half.layer, &weights.layers[half.layer].forward);
+        let (count, layer, rank) = (half.rows(), half.layer, weights.rank);
+        let weights = &weights.layers[layer].forward;
         let beside = On { stream: &side.aux, ..on };
         if count <= TOGETHER {
             self.score_and_gate(on, weights, count, rows)?;
@@ -126,7 +128,11 @@ impl Experts {
         if count > TOGETHER {
             self.score(on, weights, 0..count, rows)?;
         }
-        self.pick_and_list_few(on, weights, count)?;
+        // PLACE FOR `Rows::routes`: rank 0 tells the engine which experts the rows chose in four layers.
+        if rank == 0 && matches!(layer, 8 | 16 | 24 | 36) && count <= 64 {
+            not_ported!("the experts of the rows, for the engine")?;
+        }
+        self.pick_and_list_few(on, weights, count, None)?;
         if count <= AT_ONCE {
             return self.both(on, &weights.experts, layer, count, rows);
         }
@@ -455,8 +461,12 @@ impl Experts {
         Ok(())
     }
 
-    /// The six experts of each row, and the lists of them. `rt_router_topk6_csr_pdl_p15i_kernel`.
-    pub(super) fn pick_and_list_few(&mut self, on: On<'_>, weights: &FeedForward, count: usize) -> Result<()> {
+    /// The six experts of each row, and the lists of them. The experts also go to `routes`, for the engine.
+    /// `rt_router_topk6_csr_pdl_p15i_kernel`.
+    pub(super) fn pick_and_list_few(
+        &mut self, on: On<'_>, weights: &FeedForward, count: usize,
+        mut routes: Option<(&mut Buffer<u16>, Range<usize>)>,
+    ) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let pairs = count * CHOSEN;
         macro_rules! launch {
@@ -479,7 +489,10 @@ impl Experts {
                     &mut *stream.write(&mut self.pairs.actives, ..)?,
                     &mut *stream.write(&mut self.pairs.next, ..2)?,
                     count as u32,
-                    &mut *stream.nothing_mut()?,
+                    &mut *match &mut routes {
+                        Some((routes, range)) => stream.write(routes, range.clone())?,
+                        None => stream.nothing_mut()?,
+                    },
                     &*stream.nothing_mut::<u32>()?.shared()?,
                 )?
             }};

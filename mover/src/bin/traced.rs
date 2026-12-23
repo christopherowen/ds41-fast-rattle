@@ -693,6 +693,8 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         all.phase(name);
         all.branch(branches, ends)?;
     }
+    all.phase("prefill_3000");
+    all.prompt(50, 3000)?;
     all.phase("stop");
     all.order(Order::Stop)?;
     Ok(())

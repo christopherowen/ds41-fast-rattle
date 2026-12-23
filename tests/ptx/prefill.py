@@ -561,8 +561,8 @@ def boxes(rust, cpp, block, cases, **how):
             Call(name, n + 1, block, [*mine, Slice('rows'), Slice('shares'), Slice('starts'), Slice('active'), *ours('w1'), *ours('w3'), stacked, Slice('codes', it.pairs * width // 16), Slice('scales', it.pairs * width // 32), width, Slice('tasks', n + 2), Slice('count'), *more.values()], size), (), links
 
 
-# The small ones come first, since a flipped result is looked for in one after the other.
-WAYS = [dict(width=128), dict(stacked=True, parts=2, packed=True, width=192, sizes=(5, 20)), dict(parts=4, packed=True, four=True, width=320), dict(stacked=True, parts=4, packed=True, four=True, width=64, sizes=(7,))]
+# The first one is a full tile, since a flipped result is looked for in one after the other.
+WAYS = [dict(width=192), dict(stacked=True, parts=2, packed=True, width=128, sizes=(5, 20)), dict(parts=4, packed=True, four=True, width=320), dict(stacked=True, parts=4, packed=True, four=True, width=64, sizes=(7,))]
 for tile, sizes in ((96, (3, 97)), (64, (33, 5)), (32, (17, 32))):
     boxes(f'up_{tile}', lambda stacked, tile, four, _: 'rt_prefill_moe_w1w3_p24d_384t_kernel' + said(stacked, tile, four), 384,
           [dict(sizes=(tile - 5,) if it == WAYS[0] else sizes, tile=tile) | it for it in WAYS] + ([dict(sizes=(98,), together=2, width=64)] if tile == 96 else []), flips=8)
@@ -1068,7 +1068,7 @@ halves('end_layer', 1, False, [dict(m=19, out=CODED, keep=True, band=2560), dict
 def _(rng, m, wide, bad=(), found=0, told=False):
     """Some experts tie, and the rows `bad` have too few scores that are numbers, or none. Only one bad row may be `told`, as all tell it at one place."""
     s = np.abs(floats(rng, (m, 384), -4, 1)); s[:, 100:110] = s[:, 200:210]; bias = floats(rng, 384, -6, -1); bias[200:210] = bias[100:110]
-    s[2 % m, 7] = np.inf; s[3 % m, 9] = -np.inf; s[4 % m, :300] = -bias[:300]
+    if not told: s[2 % m, 7] = np.inf; s[3 % m, 9] = -np.inf; s[4 % m, :300] = -bias[:300]
     for k, row in enumerate(bad): s[row, found + 3 * k:] = np.nan
     b = dict(scores=s, bias=bias if wide else (bias.view(np.uint32) >> 16).astype(np.uint16), ids=junk(rng, (m, 6), np.uint32), weights=junk(rng, (m, 6), np.float32), packed=junk(rng, (m, 5376), np.uint8), sink=junk(rng, 3 * 64 + 3, np.uint32))
     return b, Call('rt_prefill_p39e_router_packed_kernel', blocks(m, 4), 128, ['scores', 'bias', KIND[wide], 'ids', 'weights', m, 'packed'], sets=dict(g_fault_sink='sink') if told else {}), \
@@ -1136,10 +1136,10 @@ def _(rng, words, grid=None, share=0.05):
 def some_of(rng, n, count): return np.sort(rng.permutation(n)[:count]).astype(np.uint32)
 
 
-@test('pack_lost_bits', 'engine', cases=[dict(count=900), dict(count=45), dict(count=0)], seeds=1, flips=12)
+@test('pack_lost_bits', 'engine', cases=[dict(count=32), dict(count=900), dict(count=45), dict(count=0)], seeds=1, flips=12)
 def _(rng, count, n=4000):
     x = parts_of_sum(rng, n, 0.05); b = dict(floats=x[0], largest=coded(x)[1][0], list=some_of(rng, n, max(count, 1)), count=np.array([count], np.uint32), packed=u32(rng, blocks(count, 32) * 11 + 5), far=u32(rng, (count + 1, 2)), far_count=np.array([0], np.uint32))
-    return b, Call(CDFP + 'cdfp16_pack_patch_kernel', 192, 256, list(b)), Call('pack_lost_bits', 192, 256, [Slice('floats'), Slice('largest'), Slice('list'), Slice('count', 1), Slice('packed', b['packed'].size), Slice('far', count + 1), Slice('far_count', 1)])
+    return b, Call(CDFP + 'cdfp16_pack_patch_kernel', 192, 256, list(b)), Call('pack_lost_bits', 192, 256, [Slice('floats'), Slice('largest'), Slice('list'), Slice('count', 1), Slice('packed', b['packed'].size), Slice('far', count + 1), Slice('far_count', 1)]), ('far',) if count > 32 else ()  # Warps add to the list in any order.
 
 
 @test('sum_unsure', 'engine', cases=[dict(counts=(33, 0, 90)), dict(counts=(300,), room=310), dict(counts=(270,), room=20), dict(counts=(5, 270), room=20)], flips=12)
