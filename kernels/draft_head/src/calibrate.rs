@@ -4,10 +4,10 @@
 //!
 //! The paths and lines are those of include/ds41_dspark_int8_head.cuh of ds41-fast, at the commit in upstreams.json.
 
+use crate::mailbox::Mailbox;
 use crate::noise::*;
 use crate::values::{finite, finite64, share, times, to_bf16};
 use cuda_core::DeviceCopy;
-use cuda_device::atomic::SystemAtomicU32;
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp};
 use ds41_common::{Grid, put};
 
@@ -518,8 +518,8 @@ pub mod kernels {
     pub fn mix_suffix(
         gathered: &[Part], tables: &[Suffixes], seeds: &[u64], positions: &[u64], temperatures: &[f32], ranges: &[u8],
         mut out: DisjointSlice<u128>, mut mixed: DisjointSlice<Mixed>, mut previous: DisjointSlice<i32>,
-        mut last: DisjointSlice<i32>, mut known: DisjointSlice<i32>, mut mail: DisjointSlice<i32>,
-        published: &[SystemAtomicU32], noise: f64, drafts: u32, depth: u32, ranks: u32, rank: u32, first: u32,
+        mut last: DisjointSlice<i32>, mut known: DisjointSlice<i32>, mailbox: &[Mailbox], noise: f64,
+        drafts: u32, depth: u32, ranks: u32, rank: u32, first: u32,
     ) {
         let _ = launch;
         let draft = thread::blockIdx_x() as usize;
@@ -630,8 +630,8 @@ pub mod kernels {
                 alpha, chance, token, neural, suffix, order, kind, range, pad: [0; 2], sure: mine.sure,
             });
         }
-        if drafts == 1 && published.len() > 0 {
-            crate::mail!(mail, published, depth as usize, token);
+        if drafts == 1 && mailbox.len() > 0 {
+            mailbox[0].publish(depth as usize, token);
         }
     }
 }

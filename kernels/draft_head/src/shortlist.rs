@@ -4,9 +4,9 @@
 //! The paths and lines are those of include/ds41_dspark_diet_cuda.cuh of ds41-fast, at the commit in upstreams.json.
 //! A choice (`DsparkStepOut`) is sixteen bytes: a score in f64, a token, and how sure the drafter is.
 
+use crate::mailbox::Mailbox;
 use crate::values::{dot, from_int8, of_bf16};
 use cuda_core::DeviceCopy;
-use cuda_device::atomic::SystemAtomicU32;
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp};
 use ds41_common::put;
 
@@ -144,8 +144,7 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
     pub fn choose_listed(
         listed: &[[u128; 17]], previous: &[i32], embedding: &[u16], mut out: DisjointSlice<u128>,
-        mut mail: DisjointSlice<i32>, published: &[SystemAtomicU32], ranks: u32, depths: u32, each: u32,
-        base_scale: f32, scale: f32,
+        mailbox: &[Mailbox], ranks: u32, depths: u32, each: u32, base_scale: f32, scale: f32,
     ) {
         static mut EMBEDDING: SharedArray<f32, WIDE> = SharedArray::UNINIT;
         static mut PREVIOUS: SharedArray<i32, 1> = SharedArray::UNINIT;
@@ -228,10 +227,9 @@ pub mod kernels {
                     let sure = (-1.0f32).to_bits() as u128;
                     put!(out, depth, best.to_bits() as u128 | (chosen as u32 as u128) << 64 | sure << 96);
                     unsafe { PREVIOUS[0] = chosen };
-                    if published.len() > 0 {
-                        put!(mail, depth, chosen);
-                        cuda_device::fence::threadfence_system();
-                        published[0].store(depth as u32 + 1, cuda_device::atomic::AtomicOrdering::Release);
+                    if mailbox.len() > 0 {
+                        mailbox[0].tokens[depth].set(chosen);
+                        mailbox[0].tell(depth);
                     }
                 }
             }

@@ -3,8 +3,9 @@
 //! The paths and lines are those of include/ds41_dspark_int8_head.cuh of ds41-fast, at the commit in upstreams.json.
 //! A choice (`DsparkStepOut`) is sixteen bytes: a score in f64, a token, and how sure the drafter is.
 
+use crate::mailbox::Mailbox;
 use crate::noise::*;
-use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicI32, SystemAtomicU32};
+use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicI32};
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, verify};
 use ds41_common::put;
 
@@ -75,7 +76,7 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (1, 1, 1), requires = (gathered.len() == 4 * drafts,))]
     pub fn best_of_ranks(
         gathered: &[u128], mut out: DisjointSlice<u128>, mut previous: DisjointSlice<i32>,
-        mut mail: DisjointSlice<i32>, published: &[SystemAtomicU32], drafts: u32, rank: u32, first: u32,
+        mailbox: &[Mailbox], drafts: u32, rank: u32, first: u32,
     ) {
         let _ = launch;
         let draft = thread::blockIdx_x() as usize;
@@ -105,8 +106,8 @@ pub mod kernels {
         if draft < previous.len() {
             put!(previous, draft, chosen);
         }
-        if drafts == 1 && published.len() > 0 {
-            crate::mail!(mail, published, first as usize, chosen);
+        if drafts == 1 && mailbox.len() > 0 {
+            mailbox[0].publish(first as usize, chosen);
         }
     }
 

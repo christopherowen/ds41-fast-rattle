@@ -89,7 +89,7 @@ def _(rng, parts, more=True, drafts=5, first=3):
 def _(rng, drafts, rank=2, mailed=True, first=3):
     b = dict(gathered=choices(rng, 4 * drafts), out=junk(rng, (12, 4), np.uint32), previous=junk(rng, drafts, np.int32), mail=junk(rng, 16 + 3 * 512, np.uint32))
     return b, Call('dspark_reduce4_argmax_pack_kernel<0>', drafts, 1, ['gathered', 'out', 'previous', drafts, rank, first, 'mail' if mailed and drafts == 1 else None]), \
-        Call('best_of_ranks', drafts, 1, [Slice('gathered', 4 * drafts), Slice('out', 12), Slice('previous'), At('mail', 64), 1536 if mailed else 0, At('mail', 16), int(mailed), drafts, rank, first])
+        Call('best_of_ranks', drafts, 1, [Slice('gathered', 4 * drafts), Slice('out', 12), Slice('previous'), At('mail'), int(mailed), drafts, rank, first])
 
 
 @test('best_of_rows', cases=[dict(noise=1.0), dict(noise=0.3, vocabulary=700), dict(noise=0.0), dict(noise=1.0, more=False)])
@@ -208,7 +208,7 @@ def _(rng, ranks, rank=1, drafts=24, noise=0.9, more=True, depth=2, first=3):
     absent = () if more else ('tables', 'seeds', 'positions', 'ranges', 'previous', 'known', 'last')
     cpp = {k: None if k in absent else k for k in names}
     return b, Call('dspark_p19c_reduce_qmix_kernel<0>', drafts, 1, ['gathered', cpp['tables'], cpp['seeds'], cpp['positions'], 'temperatures', noise, cpp['ranges'], 'out', 'mixed', cpp['previous'], cpp['last'], cpp['known'], drafts, depth, ranks, rank, first, 'mail' if mailed else None]), \
-        Call('mix_suffix', drafts, 1, [Slice('gathered', 4 * drafts), *(Slice(k, 0 if k in absent else {'tables': drafts, 'out': drafts + 5, 'mixed': drafts + 5}.get(k)) for k in names), At('mail', 64), 1536 if mailed else 0, At('mail', 16), int(mailed), noise, drafts, depth, ranks, rank, first])
+        Call('mix_suffix', drafts, 1, [Slice('gathered', 4 * drafts), *(Slice(k, 0 if k in absent else {'tables': drafts, 'out': drafts + 5, 'mixed': drafts + 5}.get(k)) for k in names), At('mail'), int(mailed), noise, drafts, depth, ranks, rank, first])
 
 
 # ---------------------------------------------------------------- heads.rs
@@ -428,7 +428,7 @@ def _(rng, ranks=4, each=60, depths=3, base_scale=1.1, scale=1.3, mailed=True, p
     listed['token'][0, :, 3] = -1; listed['logit'][0, :, 3] = 99; listed['logit'][-1, 1, 5:9] = 40; listed['row'][-1, 1, 5:9] = 0; listed['row'][:, -1] = 0
     b = dict(listed=listed.view(np.uint8).reshape(ranks, depths, each * 272), previous=i32(previous), embedding=bf16(rng, (tokens - 20, 256), -4, 0), out=junk(rng, (depths, 4), np.uint32), mail=junk(rng, 16 + 3 * 512, np.uint32))
     return b, Call('dspark_shortlist_1ag_rollout_kernel', 1, 256, ['listed', 'previous', 'embedding', tokens - 20, 'out', ranks, depths, each, base_scale, scale, 'mail' if mailed else None]), \
-        Call('choose_listed', 1, 256, [Slice('listed', ranks * depths * each), Slice('previous'), Slice('embedding'), Slice('out', depths), At('mail', 64), 512, At('mail', 16), int(mailed), ranks, depths, each, base_scale, scale])
+        Call('choose_listed', 1, 256, [Slice('listed', ranks * depths * each), Slice('previous'), Slice('embedding'), Slice('out', depths), At('mail'), int(mailed), ranks, depths, each, base_scale, scale])
 
 
 # ---------------------------------------------------------------- reduce.rs
