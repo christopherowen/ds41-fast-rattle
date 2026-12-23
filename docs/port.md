@@ -25,7 +25,7 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | `reads` has how the Engram reads are cut up, filled up and counted. Left: the calls to `io_uring`, the reader's timeouts and its probe of the disk, the KV files, and the whole ring |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 174 of the 614 that ds41-fast launches: all of the ring's, the LM head's, the vision's and those of a slot's state, and a part of the streams'. Those that [nothing launches](ds41-fast-bugs.md#kernels-that-nothing-launches) stay out |
-| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. Left: see below |
+| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run, `cut` and `weave` stop a long chunk between two layers so that others get their tokens, and `step` decides from all of these what comes next. `lead` and `share` bring each pass to the other ranks. `calls` finds the thinking, the text and the tool calls in what the model writes. `stops` ends an answer at a stop sequence, counts its tokens, and says why it is over. `answers` writes the answers of the four interfaces, whole and as a stream. `pace` spreads the tokens of the streams while a long prompt is read. `replies` keeps earlier answers with their conversations. Left: see below |
 
 ## What `serve` ties together, and what it assumes
 
@@ -120,6 +120,8 @@ Not in it yet:
   stream only learns that when its next token is due or comes, up to nine tenths of the gap later.
 - **`pace`, tokens that are still on their way.** Tokens go out in the same call that brings them. In the server another
   thread does that a little later, and until then the engine may get more time than the reserve lasts.
+- **`replies`, the size of a turn.** It is 64 bytes, and 24 for each item beside its text. The server's Rust counts the
+  trees of its JSON as they are in memory. So the limit in bytes lets another number of answers stay.
 - **`wire`** refuses flags that it doesn't know, slots from 64 on, and padding that isn't zero. The C++ ignores the
   first and doesn't check the second.
 
