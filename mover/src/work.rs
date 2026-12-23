@@ -1,8 +1,8 @@
 //! The work of a pass, as rank 0 tells it to all ranks. `share/src/lib.rt` has the same message, and its proofs.
 //!
-//! The words are `kind, from, to`, the counts of copies and parts, then two for each copy, and then the parts. A part has
-//! `slot, from`, its tokens, its drafts, and four tables. A table is how many entries of the last one stay, and a list
-//! of those that come after them. So the reader has to know the tables that each slot had in its last pass.
+//! The words are `kind, from, to`, the counts of copies and parts, then two for each copy, and then the parts. A part
+//! has `slot, from`, its tokens, its drafts, and four tables. A table is how many entries of the last one stay, and a
+//! list of those that come after them. So the reader has to know the tables that each slot had in its last pass.
 
 use crate::check;
 use crate::error::Result;
@@ -37,6 +37,8 @@ pub struct Rows {
     pub drafts: Vec<u32>,
     /// The pages of the slot's four tables, one for each source of compressed entries.
     pub tables: [Vec<u32>; 4],
+    /// How many pages at the front of each table were there in the slot's last pass too.
+    pub same: [u32; 4],
 }
 
 impl Rows {
@@ -167,13 +169,15 @@ impl Tables {
             let [slot, start] = from.words();
             let (tokens, drafts) = (from.list(), from.list());
             let old = self.lists.get(slot as usize);
+            let mut same = [0; 4];
             let tables = std::array::from_fn(|source| {
-                let (same, old) = (from.word() as usize, old.map_or(&[][..], |old| &old[source]));
-                let mut table = old[..same.min(old.len())].to_vec();
+                same[source] = from.word();
+                let old = old.map_or(&[][..], |old| &old[source]);
+                let mut table = old[..old.len().min(same[source] as usize)].to_vec();
                 table.extend(from.list());
                 table
             });
-            Rows { slot, from: start, tokens, drafts, tables }
+            Rows { slot, from: start, tokens, drafts, tables, same }
         });
         Work { copies, kind, from: first, to: last, parts: parts.collect() }
     }
@@ -190,6 +194,7 @@ mod tests {
             tokens: tokens.to_vec(),
             drafts: drafts.to_vec(),
             tables: std::array::from_fn(|source| pages[source..].to_vec()),
+            same: [0; 4],
         };
         Work {
             copies: vec![Copied { from: 3, to: 4 }],
@@ -210,6 +215,7 @@ mod tests {
         work.parts[0].tables[0] = vec![1, 2, 9];
         let second = other.write(&work);
         assert_eq!(second, [2, 0, 40, 1, 1, 3, 4, 5, 100, 1, 7, 2, 8, 9, 2, 1, 9, 4, 0, 3, 0, 2, 0]);
+        work.parts[0].same = [2, 4, 3, 2];
         assert_eq!(other.follow(&second), Ok(work));
         assert_eq!(other.of(5)[0], [1, 2, 9]);
     }

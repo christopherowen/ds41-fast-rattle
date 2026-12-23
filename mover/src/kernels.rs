@@ -14,6 +14,7 @@
 
 use crate::device::{Device, Stream};
 use crate::error::{During, Result};
+use crate::ring::Ring;
 use cuda_core::{LaunchConfig1D, LaunchConfig2D, LaunchConfig3D, LaunchContractError};
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
@@ -25,6 +26,7 @@ use std::rc::Rc;
 pub struct On<'a> {
     pub kernels: &'a Kernels,
     pub stream: &'a Stream,
+    pub ring: &'a dyn Ring,
 }
 
 /// Blocks, threads in a block, and bytes of shared memory that the launch asks for.

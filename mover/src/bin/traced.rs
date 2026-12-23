@@ -2,17 +2,128 @@
 //! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work.
 
 use mover::check;
-use mover::device::{Device, Named};
+use mover::device::{Device, Named, Stream};
 use mover::error::{Error, Result};
 use mover::kernels::{Kernels, On};
-use mover::layers::Rows;
-use mover::model::LAYERS;
+use mover::layers;
+use mover::memory::Write;
+use mover::model::{HIDDEN, LAYERS, PAGE};
+use mover::orders::{Asked, Branch, Sample};
 use mover::pack::Pack;
+use mover::pass::{Branched, Pass};
+use mover::ring::{Meanwhile, Ring};
 use mover::slots::Slots;
 use mover::weights::Weights;
+use mover::work::{Kind, Rows, Work};
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
 use std::rc::Rc;
+
+/// The other three ranks, as `hooks.hpp` has them: a call leaves its name and what it was given.
+struct Told(Recorder);
+
+enum Given {
+    At(u64),
+    Number(u64),
+}
+use Given::{At, Number};
+
+impl Told {
+    fn tell(&self, on: Option<&Stream>, name: &str, given: &[Given]) -> Result<()> {
+        let addresses: Vec<*const c_void> =
+            given.iter().map(|each| if let At(at) = each { *at as *const c_void } else { std::ptr::null() }).collect();
+        let numbers: Vec<u64> = given.iter().map(|each| if let Number(number) = each { *number } else { 0 }).collect();
+        let (name, on) = (text(&format!("ring {name}")), on.map_or(0, Stream::address));
+        // SAFETY: both lists have as many elements as it says, and the recorder copies what it reads.
+        unsafe {
+            (self.0.call)(on as *const c_void, name.as_ptr(), addresses.as_ptr(), numbers.as_ptr(), given.len() as i32)
+        };
+        Ok(())
+    }
+}
+
+impl Ring for Told {
+    fn sum(&self, on: &Stream, values: &mut Write<'_, f32>, meanwhile: Meanwhile<'_>) -> Result<()> {
+        self.tell(Some(on), "sum_bf16", &[At(values.cu_deviceptr()), Number(values.len() as u64)])?;
+        meanwhile.map_or(Ok(()), |run| run(on))
+    }
+
+    fn begin_waves(&self, on: &Stream, rows: usize, halves: bool, overlaps: bool) -> Result<()> {
+        self.tell(Some(on), "wave_begin", &[Number(rows as u64), Number(halves.into()), Number(overlaps.into())])
+    }
+
+    fn sum_waves(
+        &self, on: &Stream, values: &mut Write<'_, f32>, halves: bool, meanwhile: Meanwhile<'_>,
+    ) -> Result<()> {
+        let rows = values.len() / HIDDEN;
+        self.tell(Some(on), "wave_sum", &[At(values.cu_deviceptr()), Number(rows as u64), Number(halves.into())])?;
+        meanwhile.map_or(Ok(()), |run| run(on))
+    }
+}
+
+/// As the driver of `original.cu` samples.
+const ASKED: Asked = Asked {
+    prompt: 0,
+    sample: Sample { seed: 42, temperature: 0.6_f32.to_bits(), top_p: 0.95_f32.to_bits(), top_k: 0 },
+};
+
+/// Gives out pages, as the engine would.
+#[derive(Default)]
+struct Pages {
+    tables: BTreeMap<u32, [Vec<u32>; 4]>,
+    next: u32,
+}
+
+impl Pages {
+    /// Rows of slots: which slot, from which position on, and how many. The tokens are those of `original.cu`.
+    fn work(&mut self, kind: Kind, rows: &[(u32, usize, usize)]) -> Work {
+        let mut parts: Vec<Rows> = Vec::new();
+        for &(slot, from, count) in rows {
+            let mut tokens: Vec<u32> = (from..from + count).map(|at| 1000 + at as u32 % 5000).collect();
+            let drafts = if kind == Kind::Decode { tokens.split_off(1) } else { Vec::new() };
+            let same = self.tables.entry(slot).or_default().each_ref().map(|table| table.len() as u32);
+            parts.push(Rows { slot, from: from as u32, tokens, drafts, tables: Default::default(), same });
+        }
+        for source in 0..4 {
+            for &(slot, from, count) in rows.iter().rev() {
+                let entries = if source == 3 { from + count } else { (from + count).div_ceil(2) };
+                let table = &mut self.tables.get_mut(&slot).expect("it was made above")[source];
+                while table.len() < entries.div_ceil(PAGE) {
+                    table.push(self.next);
+                    self.next += 1;
+                }
+            }
+        }
+        for part in &mut parts {
+            part.tables = self.tables[&part.slot].clone();
+        }
+        Work { copies: Vec::new(), kind: kind as u32, from: 0, to: LAYERS as u32, parts }
+    }
+}
+
+/// All that is ported of the layers for a few rows, up to the last layer.
+fn mix_layers(on: On<'_>, weights: &Weights, rows: &mut layers::Rows, length: usize) -> Result<()> {
+    let (stream, numbers) = (on.stream, ..length * HIDDEN);
+    for (number, layer) in weights.layers.iter().enumerate() {
+        if number == 20 {
+            rows.norm(on, &layer.attention_mix, length)?;
+        }
+        if number == LAYERS - 1 {
+            // Only the last row goes on from here, and what comes next isn't ported.
+            rows.mix(on, &layer.attention_mix, length, 1)?;
+            return on.ring.sum(stream, &mut stream.write(&mut rows.output, ..HIDDEN)?, None);
+        }
+        rows.mix(on, &layer.attention_mix, length, length)?;
+        on.ring.sum(stream, &mut stream.write(&mut rows.output, numbers)?, None)?;
+        rows.update(on, length)?;
+        rows.mix(on, &layer.forward_mix, length, length)?;
+        on.ring.begin_waves(stream, length, true, false)?;
+        on.ring.sum_waves(stream, &mut stream.write(&mut rows.output, numbers)?, true, None)?;
+        rows.update(on, length)?;
+    }
+    Ok(())
+}
 
 /// What the stand-in for the driver has beside the driver's own functions: `tests/trace/recorder.hpp`.
 #[derive(Clone, Copy)]
@@ -21,8 +132,11 @@ struct Recorder {
     name: unsafe extern "C" fn(*const c_void, *const c_char),
     name_stream: unsafe extern "C" fn(*const c_void, *const c_char),
     name_event: unsafe extern "C" fn(*const c_void, *const c_char),
+    call: Call,
     write: unsafe extern "C" fn(*const c_char),
 }
+
+type Call = unsafe extern "C" fn(*const c_void, *const c_char, *const *const c_void, *const u64, i32);
 
 impl Recorder {
     fn find() -> Result<Self> {
@@ -48,6 +162,7 @@ impl Recorder {
                 name_event: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_void, *const c_char)>(
                     find(c"trace_name_event")?,
                 ),
+                call: std::mem::transmute::<*mut c_void, Call>(find(c"trace_call")?),
                 write: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_char)>(find(c"trace_write")?),
             })
         }
@@ -99,24 +214,55 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     // As many pages as `kv_pool_layout` gives for 20,971,520 tokens and 64 slots.
     let mut slots = Slots::new(&device, 819_456, 2048)?;
     check!(slots.pages.map(&[0, 1, 2, 3], &stream)?, "no memory for the first slabs");
-    let mut rows = Rows::new(&device, 16384)?;
+    let mut pass = Pass::new(&device, 16384)?;
+    let mut rows = layers::Rows::new(&device, 16384)?;
+    let out = device.event("ev_fwd_out")?;
     device.settle()?;
 
-    let on = On { kernels: &kernels, stream: &stream };
-    recorder.phase("prefill_100");
-    for (number, layer) in weights.layers.iter().enumerate() {
-        if number == 20 {
-            rows.norm(on, &layer.attention_mix, 100)?;
+    let on = On { kernels: &kernels, stream: &stream, ring: &Told(recorder) };
+    let mut pages = Pages::default();
+    for (slot, length) in [(0, 12), (1, 100), (2, 600), (3, 1000), (4, 1500)] {
+        recorder.phase(&format!("prefill_{length}"));
+        let work = pages.work(Kind::PromptEnd, &[(slot, 0, length)]);
+        slots.send(&stream, &work)?;
+        pass.send(&stream, &work, &[ASKED], None)?;
+        if length == 100 {
+            mix_layers(on, &weights, &mut rows, length)?;
         }
-        if number == LAYERS - 1 {
-            // Only the last row goes on from here.
-            rows.mix(on, &layer.attention_mix, 100, 1)?;
-            break;
+        pass.send_samples(&stream, &[(length as u32 - 1, ASKED.sample)])?;
+        stream.finish()?;
+    }
+    // These phases of `original.cu` aren't here, but they take pages.
+    for (slot, from, count) in
+        [(5, 0, 2000), (6, 0, 5000), (7, 0, 9000), (8, 0, 16384), (9, 0, 16384), (9, 16384, 16384), (9, 32768, 7232)]
+    {
+        pages.work(Kind::Prompt, &[(slot, from, count)]);
+    }
+    recorder.phase("prefill_3x300");
+    let work = pages.work(Kind::PromptEnd, &[(10, 0, 300), (11, 0, 300), (12, 0, 300)]);
+    slots.send(&stream, &work)?;
+    pass.send(&stream, &work, &[ASKED; 3], None)?;
+    pass.send_samples(&stream, &[(299, ASKED.sample); 3])?;
+    stream.finish()?;
+
+    let branches = vec![Branch { slot: 40, depth: 1, length: 1 }, Branch { slot: 41, depth: 2, length: 1 }];
+    let branched = Branched { slot: 9, base: 9058, branches };
+    for (name, rows) in [
+        ("decode_1", &[(0, 12, 1)][..]),
+        ("decode_4", &[(0, 13, 1), (1, 100, 1), (2, 600, 1), (3, 1000, 1)]),
+        ("verify_1", &[(9, 9000, 6)]),
+        ("verify_4", &[(0, 14, 6), (1, 101, 6), (2, 601, 6), (3, 1001, 6)]),
+        ("fork", &[(9, 9058, 6), (40, 9060, 1), (41, 9061, 1)]),
+    ] {
+        recorder.phase(name);
+        let work = pages.work(Kind::Decode, rows);
+        pass.send(&stream, &work, &vec![ASKED; rows.len()], (name == "fork").then_some(&branched))?;
+        if name.starts_with("decode") {
+            stream.finish()?;
+        } else {
+            stream.record(&out)?;
+            device.reach(&out)?;
         }
-        rows.mix(on, &layer.attention_mix, 100, 100)?;
-        rows.update(on, 100)?;
-        rows.mix(on, &layer.forward_mix, 100, 100)?;
-        rows.update(on, 100)?;
     }
 
     recorder.phase("checkpoint");

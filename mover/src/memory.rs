@@ -382,9 +382,30 @@ impl Stream {
         &self, buffer: &'a mut Buffer<T>, reads: impl RangeBounds<usize>, writes: impl RangeBounds<usize>,
     ) -> Result<(Read<'a, T>, Write<'a, T>)> {
         let ((a, m), (b, n)) = (part(reads, buffer.len, buffer.name())?, part(writes, buffer.len, buffer.name())?);
-        check!(a + m <= b || b + n <= a, "a launch reads and writes the same part of `{}`", buffer.name());
-        let read = Read { view: buffer.view(self, a..a + m, false)?, from: PhantomData };
-        Ok((read, Write { view: buffer.view(self, b..b + n, true)?, from: PhantomData }))
+        let ([read], [write]) = self.parts(buffer, [a..a + m], [b..b + n])?;
+        Ok((read, write))
+    }
+
+    /// Any number of parts of one buffer for the same work. What is written may not overlap with anything else.
+    pub fn parts<'a, T: Plain, const R: usize, const W: usize>(
+        &self, buffer: &'a mut Buffer<T>, reads: [Range<usize>; R], writes: [Range<usize>; W],
+    ) -> Result<([Read<'a, T>; R], [Write<'a, T>; W])> {
+        for (at, one) in writes.iter().enumerate() {
+            let mut others = reads.iter().chain(&writes[..at]);
+            check!(
+                others.all(|other| other.is_empty() || other.end <= one.start || one.end <= other.start),
+                "a launch uses a part of `{}` twice, and writes it",
+                buffer.name()
+            );
+        }
+        // Views of parts that don't overlap, or are only read, may be there at the same time.
+        let view = |range: &Range<usize>, writes| buffer.view(self, range.clone(), writes);
+        let read = |range| Ok(Read { view: view(range, false)?, from: PhantomData });
+        let write = |range| Ok(Write { view: view(range, true)?, from: PhantomData });
+        let reads = reads.iter().map(read).collect::<Result<Vec<_>>>()?;
+        let writes = writes.iter().map(write).collect::<Result<Vec<_>>>()?;
+        let counted = "as many views as parts";
+        Ok((reads.try_into().ok().expect(counted), writes.try_into().ok().expect(counted)))
     }
 
     /// For a slice that the C++ kernel takes as a null pointer.

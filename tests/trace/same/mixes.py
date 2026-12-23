@@ -20,8 +20,8 @@ def balance_mixes(l):
     mixes, factors, f, offsets, o, before, after, matrix, rows, split, scales, parts = l.arguments
     assert (f, o, split, scales) == ('0', '0', '0', '0')
     m = int(rows)
-    return 'balance_mixes', [mixes, 24 * m, *same.nothing, *same.nothing, factors, 3, offsets, 24, before, 4 * m, after, 4 * m,
-                             matrix, 16 * m, parts]
+    return 'balance_mixes', [mixes, 24 * m, *same.nothing, *same.nothing, factors, 3, offsets, 24, before, 4 * m,
+                             after, 4 * m, matrix, 16 * m, parts]
 
 @same.launch('rt_mhc_pre_mix_rmsnorm_kernel')
 def mix_norm_quantize(l):
@@ -40,3 +40,6 @@ def update_streams(l):
     m = int(rows)
     return 'update_streams', [streams, 2560 * m, output, 640 * m, *same.nothing, shares, m, crossed, 4 * m,
                               out, 2560 * m, 1, 640]
+
+# Layer 39 goes on with the last row only, and that part isn't here yet.
+same.covers('prefill_100', '^launch rt_mhc_|^ring (sum_bf16|wave_)', until=r'd_h4_a\+4055040')

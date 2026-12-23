@@ -69,3 +69,11 @@ macro_rules! check {
         }
     };
 }
+
+/// Ends a function of which only the start is ported. The mover then stops, like at anything else that goes wrong.
+#[macro_export]
+macro_rules! not_ported {
+    ($what:literal) => {
+        Err($crate::error::Error::new(concat!($what, " is not ported yet")))
+    };
+}

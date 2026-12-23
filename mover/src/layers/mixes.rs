@@ -15,7 +15,7 @@ impl Rows {
     /// Makes the input of half a layer from the streams of so many rows, and how its output goes back into them. In
     /// the last layer only the last rows have an output, `kept` of them.
     pub fn mix(&mut self, on: On<'_>, mix: &Mix, rows: usize, kept: usize) -> Result<()> {
-        let On { kernels, stream } = on;
+        let On { kernels, stream, .. } = on;
         check!(0 < kept && kept <= rows, "{kept} of {rows} rows go on");
         let program = &kernels.core.small;
         program.inverse_rms(
@@ -64,7 +64,7 @@ impl Rows {
 
     /// Makes only the rows in bf16. The compressor of layer 20 needs them before the layer itself runs.
     pub fn norm(&mut self, on: On<'_>, mix: &Mix, rows: usize) -> Result<()> {
-        let On { kernels, stream } = on;
+        let On { kernels, stream, .. } = on;
         let program = &kernels.core.mhc;
         program.mix_and_norm(
             stream,
@@ -81,7 +81,7 @@ impl Rows {
 
     /// Puts the output of half a layer, in bf16, into the streams.
     pub fn update(&mut self, on: On<'_>, rows: usize) -> Result<()> {
-        let On { kernels, stream } = on;
+        let On { kernels, stream, .. } = on;
         let program = &kernels.core.mhc;
         program.update_streams(
             stream,

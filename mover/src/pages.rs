@@ -93,6 +93,11 @@ impl Pages {
         self.mapped.get(slab).copied().unwrap_or(false)
     }
 
+    /// Whether a page has memory.
+    pub fn has(&self, page: usize) -> bool {
+        page < self.pages && self.is_mapped(page / self.slab)
+    }
+
     /// The granules that a slab needs in a buffer. `slab_granule_range`. It can't overflow: `reserve` checked the end.
     fn granules(&self, space: &Space, slab: usize) -> Range<usize> {
         let first = slab * self.slab;

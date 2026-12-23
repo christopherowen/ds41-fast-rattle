@@ -1,11 +1,20 @@
 //! What the layers of a pass have in common. `src/runtime/27_layer_forward.cuh`.
 
+pub mod attention;
+pub mod experts;
 pub mod mixes;
 
 use crate::device::Device;
+use crate::engram::Engram;
 use crate::error::Result;
+use crate::kernels::On;
 use crate::memory::Buffer;
 use crate::model::HIDDEN;
+use crate::pass::Pass;
+use crate::slots::Slots;
+use crate::weights::Weights;
+use attention::Attention;
+use experts::Experts;
 
 /// The smallest epsilon of the norms. `kRmsNormEps`.
 pub const EPSILON: f32 = 1e-20;
@@ -55,5 +64,51 @@ impl Rows {
             codes: device.zeros("d_act_fp8", most * 8192)?,
             scales: device.zeros("d_act_scale", most * 256)?,
         })
+    }
+}
+
+/// What one half of a layer has to do.
+#[derive(Clone, Copy, Debug)]
+pub struct Halves {
+    pub layer: usize,
+    /// The rows that go in, and how many of the last ones come out. In the last layer of a prompt's end that is one,
+    /// and in all others all.
+    pub rows: usize,
+    pub kept: usize,
+}
+
+/// The buffers of all layers.
+pub struct Layers {
+    pub rows: Rows,
+    pub attention: Attention,
+    pub experts: Experts,
+}
+
+impl Layers {
+    pub fn new(device: &Device, most: usize) -> Result<Self> {
+        Ok(Self {
+            rows: Rows::new(device, most)?,
+            attention: Attention::new(device, most)?,
+            experts: Experts::new(device, most)?,
+        })
+    }
+
+    /// One layer for a few rows, as `forward_single_layer_impl` runs it if nothing is fused: for prompts of up to 1024
+    /// rows. Decode passes run the ends of both halves inside of the ring's kernels, and long prompts share the rows
+    /// among the ranks.
+    pub fn run(
+        &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass,
+        engram: &mut Engram,
+    ) -> Result<()> {
+        let (rows, layer) = (&mut self.rows, &weights.layers[half.layer]);
+        if layer.engram.is_some() {
+            engram.run(on, half.layer, weights, pass, rows)?;
+        }
+        rows.mix(on, &layer.attention_mix, half.rows, half.kept)?;
+        self.attention.run(on, half, weights, slots, pass, rows)?;
+        rows.update(on, half.kept)?;
+        rows.mix(on, &layer.forward_mix, half.kept, half.kept)?;
+        self.experts.run(on, Halves { rows: half.kept, ..half }, weights, pass, rows)?;
+        rows.update(on, half.kept)
     }
 }

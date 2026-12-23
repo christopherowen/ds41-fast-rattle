@@ -9,7 +9,8 @@ use crate::error::{During, Error, Result};
 use crate::memory::{Buffer, Pinned};
 use crate::model::{DRAFT_LAYERS, HEAD_WIDTH, HIDDEN, LAYERS, PAGE, SOURCES, TAPS, WINDOW};
 use crate::pages::Pages;
-use crate::work::{LONGEST, SLOTS};
+use crate::pass::Branched;
+use crate::work::{LONGEST, SLOTS, Work};
 use std::collections::BTreeMap;
 
 /// A compressed entry: 512 numbers in fp4 with their scales, and its key in the index. `kKvEntryBytes` and
@@ -37,6 +38,7 @@ pub struct Slots {
     pub keys: Buffer<u8>,
     /// `d_page_tables`: four for each slot. -1 where there is no page.
     pub tables: Buffer<i32>,
+    tables_here: Pinned<i32>,
     /// The last 128 tokens in each layer, at their position modulo 128. `d_win_ring`.
     pub ring: Buffer<u16>,
     /// The first token of a pair, how it is weighed, and its position or -1. `d_carry_ckv`, `d_carry_cscore` and
@@ -52,6 +54,8 @@ pub struct Slots {
     pub taps: Buffer<u16>,
     /// The last 128 tokens in each layer of the drafter. `d_dspark_win_kv`.
     pub drafter: Vec<Buffer<u16>>,
+    /// The branches of a slot, while there are any.
+    pub branched: Option<Branched>,
     kept: BTreeMap<u32, Kept>,
     /// Checkpoints that are forgotten. Their memory is used again.
     free: Vec<Kept>,
@@ -92,6 +96,7 @@ impl Slots {
         };
         let ring = device.zeros("d_win_ring", SLOTS * RING)?;
         let tables = none("d_page_tables", SLOTS * SOURCES.len() * TABLE)?;
+        let tables_here = device.pinned("h_page_tables", SLOTS * SOURCES.len() * TABLE)?;
         let carry = device.zeros("d_carry_ckv", SLOTS * CARRY)?;
         let carry_weight = device.zeros("d_carry_cscore", SLOTS * CARRY)?;
         let carry_at = none("d_carry_pos", SLOTS * HALVED)?;
@@ -118,6 +123,7 @@ impl Slots {
             entries,
             keys,
             tables,
+            tables_here,
             ring,
             carry,
             carry_weight,
@@ -127,9 +133,40 @@ impl Slots {
             last,
             taps,
             drafter,
+            branched: None,
             kept: BTreeMap::new(),
             free: Vec::new(),
         })
+    }
+
+    /// Makes the pages ready that a pass writes: copies those that another slot goes on reading, and then sends the
+    /// new entries of the tables. The last pass must have ended. `cow_shared_tail_pages_` and
+    /// `ensure_compressed_capacity`.
+    pub fn send(&mut self, stream: &Stream, work: &Work) -> Result<()> {
+        for copy in &work.copies {
+            for page in [copy.from, copy.to] {
+                check!(self.pages.has(page as usize), "page {page} is copied, and has no memory");
+            }
+            for (memory, bytes) in [(&mut self.entries, PAGE * ENTRY_BYTES), (&mut self.keys, PAGE * KEY_BYTES)] {
+                let page = |page: u32| page as usize * bytes..(page as usize + 1) * bytes;
+                let (from, to) = stream.read_and_write(memory, page(copy.from), page(copy.to))?;
+                stream.copy(to, from)?;
+            }
+        }
+        for source in 0..SOURCES.len() {
+            for part in &work.parts {
+                let (table, same) = (&part.tables[source], part.same[source] as usize);
+                check!(table.len() <= TABLE, "a table of {} pages", table.len());
+                let start = (part.slot as usize * SOURCES.len() + source) * TABLE;
+                let new = start + same..start + table.len();
+                for (to, &page) in self.tables_here.values_mut(new.clone())?.iter_mut().zip(&table[same..]) {
+                    check!(self.pages.has(page as usize), "slot {} gets page {page}, which has no memory", part.slot);
+                    *to = page as i32;
+                }
+                stream.put(&mut self.tables, new.start, &self.tables_here, new)?;
+            }
+        }
+        Ok(())
     }
 
     /// Copies what a slot has beside its pages into the host's memory, and waits for it. `checkpoint_slot_state`.

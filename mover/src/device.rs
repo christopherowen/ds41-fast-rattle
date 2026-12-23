@@ -166,6 +166,11 @@ impl Stream {
         self.id
     }
 
+    /// What the driver calls it, for stand-ins of other libraries.
+    pub fn address(&self) -> usize {
+        self.raw() as usize
+    }
+
     pub(crate) fn raw(&self) -> CUstream {
         self.cuda.cu_stream()
     }
