@@ -2,11 +2,11 @@
 //! network for each draft and depth, and adds the result to the head's logits. The lines are those of
 //! include/ds41_res16_adapter.hpp in ds41-fast.
 
-use crate::parts::tanh;
+use crate::parts::{self, tanh};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread, warp,
 };
-use ds41_common::{HIDDEN, put};
+use ds41_common::{HIDDEN, Quad, put};
 
 /// The width of a projected state.
 const WIDTH: usize = 128;
@@ -20,11 +20,7 @@ const PER_DEPTH: f32 = 1.0 / 7.0;
 /// The eight numbers in 16 bytes of bf16.
 #[inline(always)]
 fn eight(word: u128) -> [f32; 8] {
-    let (a, b) = convert::cvt_f32x2_bf16x2(word as u32);
-    let (c, d) = convert::cvt_f32x2_bf16x2((word >> 32) as u32);
-    let (e, f) = convert::cvt_f32x2_bf16x2((word >> 64) as u32);
-    let (g, h) = convert::cvt_f32x2_bf16x2((word >> 96) as u32);
-    [a, b, c, d, e, f, g, h]
+    parts::eight(Quad(word as u32, (word >> 32) as u32, (word >> 64) as u32, (word >> 96) as u32))
 }
 
 /// `sum` with eight products added, one after another.
@@ -55,6 +51,8 @@ macro_rules! sixteen {
             + ((pair(&high, 0, 8) + pair(&high, 2, 8)) + (pair(&high, 4, 8) + pair(&high, 6, 8)))
     }};
 }
+
+pub(crate) use sixteen;
 
 /// Loads 16 bytes that L2 should keep. A reference is aligned and inside of its slice, so the load is too.
 #[inline(always)]

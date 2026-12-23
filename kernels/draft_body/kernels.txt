@@ -1,35 +1,35 @@
 # FILE KERNEL STATE, where STATE is: ported RUST_KERNEL | off SWITCH (launched only with it) | never (nothing launches it) | todo
-include/ds41_dspark_body_opt.cuh dspark_dedup_embed_mhc_init_norm_quant_kernel todo 152 lines
+include/ds41_dspark_body_opt.cuh dspark_dedup_embed_mhc_init_norm_quant_kernel ported streams::start_streams
 include/ds41_dspark_body_opt.cuh dspark_dedup_kv_norm_rope_qdq_kernel ported keys::spread_keys
 include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_bf16_kernel never (its launch wrapper has no caller)
 include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_f32_kernel never (its launch wrapper has no caller)
 include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_fp8_kernel never (its launch wrapper has no caller)
 include/ds41_dspark_body_opt.cuh dspark_dedup_scatter_rope_tail64_bf16_kernel ported attention::spread_queries
-include/ds41_dspark_body_opt.cuh dspark_dedup_wq_b_rope_kernel todo 158 lines, 2 variants in the PTX
+include/ds41_dspark_body_opt.cuh dspark_dedup_wq_b_rope_kernel ported products::first_queries_16 for <1, 4, 8, 2>, products::first_queries_32 for <2, 4, 8, 2>
 include/ds41_dspark_body_opt.cuh dspark_inv_rope_tail64_quant_fp8_kernel ported attention::turn_back_and_quantize
-include/ds41_dspark_body_opt.cuh dspark_mhc_post_update_norm_quant_256t_kernel todo 220 lines
-include/ds41_dspark_body_opt.cuh dspark_mhc_project_sinkhorn_kernel todo 181 lines
-include/ds41_dspark_body_opt.cuh dspark_moe_w1w3_fused_pdl_kernel todo 362 lines, 4 variants in the PTX
-include/ds41_dspark_body_opt.cuh dspark_moe_w2_compact_pdl_kernel todo 18 lines, 8 variants in the PTX
-include/ds41_dspark_body_opt.cuh dspark_moe_w2_fused_combine_kernel todo 14 lines, 8 variants in the PTX
-include/ds41_dspark_body_opt.cuh dspark_router_bf16_tc_kernel todo 89 lines
-include/ds41_dspark_body_opt.cuh dspark_router_topk3_csr_kernel todo 164 lines
-include/ds41_dspark_body_opt.cuh dspark_router_topk3_csr_pdl_kernel never 150 lines
-include/ds41_dspark_body_opt.cuh dspark_router_warp_kernel todo 24 lines
-include/ds41_dspark_body_opt.cuh dspark_router_warp_pdl_kernel never 30 lines
-include/ds41_dspark_body_opt.cuh dspark_shared_w1w3_swiglu_quant_m32_kernel todo 138 lines
+include/ds41_dspark_body_opt.cuh dspark_mhc_post_update_norm_quant_256t_kernel ported streams::update_streams (all four)
+include/ds41_dspark_body_opt.cuh dspark_mhc_project_sinkhorn_kernel ported streams::project_streams_wide, streams::project_streams_narrow for <false, 8> and <true, 8>
+include/ds41_dspark_body_opt.cuh dspark_moe_w1w3_fused_pdl_kernel ported experts::first_layers_8, experts::first_layers_16
+include/ds41_dspark_body_opt.cuh dspark_moe_w2_compact_pdl_kernel ported experts::all_last_layers_8, experts::all_last_layers_16, and both with _to_ring
+include/ds41_dspark_body_opt.cuh dspark_moe_w2_fused_combine_kernel ported experts::last_layers_16, experts::last_layers_32, and both with _to_ring; those for 512 columns would take another model
+include/ds41_dspark_body_opt.cuh dspark_router_bf16_tc_kernel ported three::score_many for <2>; <1> would take more than 128 experts or 8192 columns
+include/ds41_dspark_body_opt.cuh dspark_router_topk3_csr_kernel ported three::route_three
+include/ds41_dspark_body_opt.cuh dspark_router_topk3_csr_pdl_kernel ported three::route_three_early
+include/ds41_dspark_body_opt.cuh dspark_router_warp_kernel ported three::score_few
+include/ds41_dspark_body_opt.cuh dspark_router_warp_pdl_kernel ported three::score_few
+include/ds41_dspark_body_opt.cuh dspark_shared_w1w3_swiglu_quant_m32_kernel ported products::shared_expert
 include/ds41_dspark_body_opt.cuh dspark_shortlist_merge4_contig_kernel never (its launch wrapper has no caller)
 include/ds41_dspark_body_opt.cuh dspark_shortlist_merge4_ptrs_kernel never (its launch wrapper has no caller)
-include/ds41_dspark_body_opt.cuh dspark_sinkhorn_tiles_kernel todo 8 lines
+include/ds41_dspark_body_opt.cuh dspark_sinkhorn_tiles_kernel ported streams::balance_mixes
 include/ds41_dspark_fast_body.cuh dspark_asym_lse_final_pack_p17f_kernel todo 257 lines
 include/ds41_dspark_fast_body.cuh dspark_kv_norm_rope_qdq_scatter_pred_kernel ported keys::keys_to_window
 include/ds41_dspark_fast_body.cuh dspark_main_norm_quant_5120_kernel ported keys::norm_and_quantize
 include/ds41_dspark_fast_body.cuh dspark_markov_asym_p17f_part_kernel todo 844 lines
 include/ds41_dspark_fast_body.cuh dspark_reduce_asym_top16_lse_pack_p17f_kernel todo 997 lines
-include/ds41_dspark_fast_body.cuh dspark_ring_fused_mhc_epilogue_256t_kernel todo 235 lines
-include/ds41_dspark_fast_body.cuh dspark_unpack_meta_slab_kernel todo 24 lines
-include/ds41_dspark_fast_body.cuh pack_draft5_kernel todo 5 lines
-include/ds41_dspark_fast_body.cuh unpack_head7_kernel todo 5 lines
+include/ds41_dspark_fast_body.cuh dspark_ring_fused_mhc_epilogue_256t_kernel ported streams::update_streams_from_sums for floats, streams::update_streams_from_quarters for bf16
+include/ds41_dspark_fast_body.cuh dspark_unpack_meta_slab_kernel ported setup::unpack_batch
+include/ds41_dspark_fast_body.cuh pack_draft5_kernel ported setup::pack_draft
+include/ds41_dspark_fast_body.cuh unpack_head7_kernel ported setup::unpack_head
 include/ds41_res16_adapter.hpp res16_add_logits_inplace_kernel ported adapter::add_adapter off DS41_DSPARK_RES16_ADAPTER
 include/ds41_res16_adapter.hpp res16_mlp_all_rows_kernel ported adapter::adapt_all off DS41_DSPARK_RES16_ADAPTER
 include/ds41_res16_adapter.hpp res16_mlp_step_kernel ported adapter::adapt_step off DS41_DSPARK_RES16_ADAPTER

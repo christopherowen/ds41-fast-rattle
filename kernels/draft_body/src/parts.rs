@@ -133,6 +133,14 @@ pub fn floats(it: Quad) -> [f32; 4] {
     [f32::from_bits(it.0), f32::from_bits(it.1), f32::from_bits(it.2), f32::from_bits(it.3)]
 }
 
+/// The eight numbers of 16 bytes of bf16.
+#[inline(always)]
+pub fn eight(Quad(a, b, c, d): Quad) -> [f32; 8] {
+    let (a, b) = (convert::cvt_f32x2_bf16x2(a), convert::cvt_f32x2_bf16x2(b));
+    let (c, d) = (convert::cvt_f32x2_bf16x2(c), convert::cvt_f32x2_bf16x2(d));
+    [a.0, a.1, b.0, b.1, c.0, c.1, d.0, d.1]
+}
+
 /// A policy for lines that the L2 cache may drop first, because they are read once.
 #[inline(always)]
 pub fn evict_first() -> u64 {

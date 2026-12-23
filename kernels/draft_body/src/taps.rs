@@ -207,17 +207,15 @@ mod kernels {
 
     /// `rt_csa2_check_even_carry_kernel` (18_dspark_kernels.cuh:317): reports a NaN or an infinity in the compressed key
     /// or the scores of a row at an even position, which a later row will need. One at an odd position passes. `slots`
-    /// or `positions` may be empty,
-    /// and then `slot` and `position` hold for the row. The number of the pass is in `passes`, or else `pass`.
+    /// or `positions` may be empty, and then `slot` and `position` hold for the row. The number of the pass is in
+    /// `passes`, or else `pass`.
+    ///
+    /// Lean can't prove it, because `lower` needs an instruction that cuda-oxide doesn't have.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         keys.len() == 512 * rows,
     ))]
-    #[verify(
-        no_oob_idx(keys, scores, slots, positions, faults, fault_at, passes, SEEN), no_data_race(SEEN),
-        uniform_barriers,
-    )]
     pub fn check_carry(
         keys: &[f32], scores: &[f32], slots: &[u32], positions: &[i32], rows: u32, width: u32,
         faults: &[SystemAtomicU32], fault_at: &[SystemAtomicU32], passes: &[SystemAtomicU32], pass: u32, slot: u32,
@@ -236,10 +234,12 @@ mod kernels {
         look!(bad, keys, scores, row, width, lane + 256);
         let bad = warp::redux_sync_or(u32::MAX, if position & 1 == 0 { bad } else { 0 });
         if lane % 32 == 0 {
-            SEEN[lane / 32] = bad;
+            unsafe { SEEN[lane / 32] = bad };
         }
         thread::sync_threads();
-        if lane == 0 && SEEN[0] | SEEN[1] | SEEN[2] | SEEN[3] | SEEN[4] | SEEN[5] | SEEN[6] | SEEN[7] != 0 {
+        // SAFETY: nobody writes it after the barrier.
+        let seen = |warp: usize| unsafe { SEEN[warp] };
+        if lane == 0 && seen(0) | seen(1) | seen(2) | seen(3) | seen(4) | seen(5) | seen(6) | seen(7) != 0 {
             let slot = if row < slots.len() { slots[row] } else { slot } as usize;
             if slot < faults.len() {
                 if slot < fault_at.len() {

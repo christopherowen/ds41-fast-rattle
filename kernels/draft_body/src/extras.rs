@@ -2,9 +2,10 @@
 //! of the head's two parts, and the bridge from the certified verify's records to those of the block verify. The paths
 //! and lines are those of ds41-fast.
 
+use crate::parts::product;
 use cuda_core::DeviceCopy;
 use cuda_device::{
-    DisjointSlice, convert, cuda_module, float, kernel, launch_bounds, launch_contract, thread, warp,
+    DisjointSlice, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
 };
 use ds41_common::{HIDDEN, put};
 
@@ -139,8 +140,7 @@ macro_rules! fast_keys {
             /// The sum of the squares in the lanes that work.
             #[inline(always)]
             fn squares(value: f32) -> f32 {
-                // Without fusing, as nvcc does it.
-                let mut sum = float::mul_rn_f32(value, value);
+                let mut sum = product(value, value);
                 let mut step = 1u32;
                 while step < $rank {
                     sum += warp::shuffle_xor_f32_sync($mask, sum, step);
