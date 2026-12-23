@@ -11,6 +11,7 @@ use crate::kernels::On;
 use crate::layers::Rows;
 use crate::memory::Buffer;
 use crate::model::{EXPERTS, HIDDEN, INNER, SCALED};
+use crate::not_ported;
 use crate::weights::Layer;
 
 /// How many experts a row has. `kTopK`.
@@ -327,34 +328,8 @@ impl Long {
         let Some(maps) = &experts.narrow_tiles else {
             return Err(crate::error::Error::new("passes of 14336 rows need a pack with coded scales of the experts"));
         };
-        let ([tasks], [next]) = stream.parts(&mut pairs.tasks, [0..last], [last..last + 1])?;
-        program.up_by_sm(
-            stream,
-            &*kernels.one_sharing(PROCESSORS, 512, 94720, |shape| program.prepare_up_by_sm(shape))?,
-            &*stream.tiles(maps, ..EXPERTS)?,
-            &*stream.tiles(maps, EXPERTS..)?,
-            &*stream.read(&self.packets[0], ..a.rows.len() * PACKET)?.of()?,
-            &*stream.read(&self.packets[1], ..b.rows.len() * PACKET)?.of()?,
-            &*stream.nothing()?,
-            &*stream.nothing()?,
-            [a.rows.end as u32, u32::MAX, u32::MAX],
-            (PACKET / 16) as u32,
-            &*stream.read(&pairs.rows, ..all)?,
-            &*stream.read(&pairs.weights, ..all)?.of()?,
-            &*stream.read(&pairs.starts, ..)?,
-            &*stream.read(&pairs.active, ..)?,
-            &*stream.places(&experts.w1.weights)?,
-            &*stream.places(&experts.w3.weights)?,
-            &*stream.places(&experts.w1.scales)?,
-            &*stream.places(&experts.w1.rows)?,
-            &*stream.places(&experts.w3.scales)?,
-            &*stream.places(&experts.w3.rows)?,
-            &mut *stream.write(&mut pairs.codes, ..all * INNER)?.of()?,
-            &mut *stream.write(&mut pairs.scales, ..all * INNER / SCALED)?,
-            &*tasks.of()?,
-            &*stream.read(&pairs.count, ..)?,
-            &*next.shared()?,
-        )?;
-        Ok(())
+        // The kernel takes the tables of `w1.weights` and `w3.weights` in bytes, and they are in words of 16 bytes.
+        let _ = (kernels, program, maps, a, all);
+        not_ported!("the first step of the experts with a block for each processor")
     }
 }
