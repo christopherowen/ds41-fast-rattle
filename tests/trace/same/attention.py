@@ -21,8 +21,10 @@ same.name('d_lctx_blk_max', 'd_q_local', 16388 * 50944 + 4 * SCORES)
 # With attention, the passes of prompts are whole but for what the drafter does after them, and for the pages of the
 # slots, which `same/passes.py` and `same/branches.py` compare. At the end of a pass ds41-fast also waits for the work
 # beside `stream`, which has waited for the last of it before.
-same.covers('prefill_.*|resume', r'^(?!yield |make ev_slice_|(record|wait) ev_aux_idle |'
-            r'.*(dspark|\bmtp\.|d_sharded_ag_|h2d d_page_tables))')
+BESIDE = r'yield |make ev_slice_|(record|wait) ev_aux_idle |.*(dspark|\bmtp\.|d_sharded_ag_|h2d d_page_tables)'
+same.covers('prefill_.*|resume', f'^(?!{BESIDE})')
+# What images put into their rows isn't there yet.
+same.covers('image', rf'^(?!{BESIDE}|.*\bd_(embeds|vis_(chunk_rows|embed_idx))\b)')
 
 # Decode passes are whole too, until the drafter gets what it starts from.
 same.covers('(decode|verify)_.*|fork.*', r'^(?!yield |.*(dspark|\bmtp\.))', until='^record ev_fwd_out')
@@ -122,6 +124,15 @@ def commit_window_of_some(l):
                                   layers, ordered]
 
 # ---------------------------------------------------------------- products.rs
+# The scales of the matrices in tiles have no names there.
+TILED = {1312: '2.attn.indexer.wq_b', 1343: '8.attn.indexer.wq_b', 1374: '14.attn.indexer.wq_b',
+         1406: '20.attn.indexer.wq_b', 1427: '24.attn.indexer.wq_b', 1448: '28.attn.indexer.wq_b',
+         1469: '32.attn.indexer.wq_b', 1490: '36.attn.indexer.wq_b', 1308: '1.engram.wkv', 1377: '14.engram.wkv'}
+for number, name in TILED.items(): same.name(f'device{number}', f'layers.{name}.scale.tiles')
+same.name('device1296', 'd_large_room')
+same.name('device1297', 'd_large_scales')
+same.line(r'^(allocate device d_large_scales) 2621440$', r'\1 442368', "a rank never has so many rows of a prompt")
+
 def tile_scales(l, each):
     scales, tiled, rows, blocks, whole, tiles = l.arguments
     return 'tile_scales', [scales, int(rows) // each * int(blocks), tiled, int(whole) * int(tiles), rows, blocks, tiles,
@@ -274,6 +285,12 @@ def pair_tokens(l):
 
 CARRY, WAITING = 64 * 3 * 512, 64 * 3
 
+def number_of(number):
+    """The number of a pass. The mover counts each of the three pieces of `prefill_sliced`, which has 16 there. It
+    doesn't run `decode_logits` yet, which has 47."""
+    number = int(number)
+    return '~' if number == 16 else number + (0 if number < 16 else 2 if number < 47 else 1)
+
 @same.launch('rt_csa2_pool_2to1_kernel')
 def pool_with_carry(l):
     keys, weights, slots, positions, even, carry, carry_weights, carry_at, pooled, rows, source, width = l.arguments
@@ -287,7 +304,7 @@ def check_carry(l):
     m = int(rows)
     each = lambda pointer: no if pointer == '0' else (pointer, m)
     return 'check_carry', [keys, 512 * m, weights, m, *each(slots), *each(positions), m, width, bad, 64, bad_from, 64,
-                           *(no if passes == '0' else (passes, 1)), number, slot, position]
+                           *(no if passes == '0' else (passes, 1)), number_of(number), slot, position]
 
 @same.launch('rt_csa2_save_even_carry_kernel')
 def keep_even(l):
@@ -315,10 +332,8 @@ def norm_in_place(l):
     m = int(rows)
     assert (is_bf16, width) == ('1', '512')
     each = lambda pointer: no if pointer == '0' else (pointer, m)
-    # The mover counts each piece of a prompt that stops between two layers as a pass.
-    if same.phase == 'prefill_sliced': number = '~'
     return 'norm_in_place', [x, 512 * m, *no, norm, 512, m, width, epsilon, bad, 64, *each(slots), slot, *each(pairs),
-                             number, bad_from, 64, *each(positions), *(no if passes == '0' else (passes, 1))]
+                             number_of(number), bad_from, 64, *each(positions), *(no if passes == '0' else (passes, 1))]
 
 @same.launch('rt_csa2_write_compressed_pool_kernel')
 def write_entries(l):

@@ -391,8 +391,8 @@ impl Large {
             library: Library::load()?,
             ways: Vec::new(),
             tiled: Vec::new(),
-            tiles: device.zeros("d_large_scales", tiles.unwrap_or(0))?,
-            room: device.zeros("d_large_room", ROOM)?,
+            tiles: device.unwritten("d_large_scales", tiles.unwrap_or(0))?,
+            room: device.unwritten("d_large_room", ROOM)?,
         };
         device.settle()?;
         for (shape, matrix) in matrices {
@@ -403,7 +403,7 @@ impl Large {
                 tile(on, shape, [shape.makes, SCALED], &scales, &mut stream.write(&mut tiled, ..)?)?;
                 stream.finish()?;
                 all.tiled.push((matrix.scale.address(), tiled.fix()?));
-                Some(scales_of(on, shape, matrix, &all.tiled, &all.tiles)?)
+                Some(scales_of(on, Shape { rows: most, ..shape }, matrix, &all.tiled, &all.tiles)?)
             } else {
                 None
             };
