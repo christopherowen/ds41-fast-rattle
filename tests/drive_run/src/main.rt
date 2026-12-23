@@ -11,7 +11,8 @@
 //! - for `cut` how many rows make a chunk that may stop, and how soon a prompt must end so that it doesn't;
 //! - for `resume` the most rows of a chunk, and from how many rows on the ranks share it, two halves of it take turns, and
 //!   the wide kernels run;
-//! - for `stage` the most rows of a pass, the pages, those of a slab, and the slabs.
+//! - for `stage` the most rows of a pass, the pages, those of a slab, and the slabs;
+//! - for `begin` how many parked slots a conversation may have, and the memory of checkpoints in MiB.
 //!
 //! The answer to it is the first order for the movers, which gives memory to all pages. An order is its message, as the
 //! mover gets it. Later messages begin with their kind.
@@ -31,6 +32,7 @@
 
 #![targets("x86_64-linux")]
 
+use begin::limits;
 use cut::Config;
 use drive::books::Settings;
 use drive::request::{End, Request};
@@ -62,6 +64,7 @@ fn main() -> u8 {
     };
     let (most, all, slab, slabs) =
         (next(&first, &mut at), next(&first, &mut at), next(&first, &mut at), next(&first, &mut at));
+    let parked = limits(next(&first, &mut at), next(&first, &mut at));
     if slots > 64 || pages >= 2147483648 || rules.chunk == 0 || rules.chunk >= 2147483648 || slab == 0 {
         return 2;
     }
@@ -75,7 +78,7 @@ fn main() -> u8 {
     let (Some(stage), Some(words)) = (Stage::new(most, all, slab, slabs).give(&map), message(&map)) else {
         return 2;
     };
-    let mut drive = Drive::new(Settings { slots, pages, longest, rule, turn, cuts }, rules, stage);
+    let mut drive = Drive::new(Settings { slots, pages, longest, rule, turn, cuts, parked }, rules, stage);
     if !write_message(&words) {
         return 3;
     }

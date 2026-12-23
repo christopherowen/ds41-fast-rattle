@@ -104,11 +104,18 @@ struct Breaker {
     std::string kind;
     u64 which = ~0ull, seen = 0;
     bool done = false;
-    u32 slot = kSlots;  // where it went wrong, if that is one slot
+    u32 slot = kSlots, page = ~0u;  // where it went wrong, if that is one slot or page
+    u32 who = 0;                    // the low half of the seed of the first sample that ran there from then on
     bool now(const char *what, u32 where = kSlots) {
         if (kind != what || seen++ != which) return false;
         slot = where;
         return done = true;
+    }
+    void runs(u32 where, u32 whose) {
+        if (done && who == 0 && slot == where) who = whose;
+    }
+    void reads(u32 number, u32 whose) {
+        if (done && who == 0 && page == number) who = whose;
     }
 };
 
@@ -255,7 +262,7 @@ struct Seen {
     const Part &part;
     u64 text;                       // the text up to its last row
     bool starts;                    // whether it is the slot's first pass since it started over or got a checkpoint
-    const std::vector<u32> &others; // the requests that wrote what it reads, but only if it starts
+    const std::vector<u32> &others; // the requests that wrote what it reads or runs again, but only if it starts
     u32 spoiled;                    // one of these whose rows had no numbers, or 0
     u32 unusual;                    // one of these whose entries come from other kernels than a whole chunk's, or 0
     bool struck;                    // whether one of its own rows had none now, and not only what it read
@@ -274,6 +281,9 @@ public:
     // For each token that is asked for: the low half of its sample's seed, after how many tokens it comes, what all
     // ranks say about it, and whether the row had no numbers.
     std::function<void(u32, u32, u64, bool)> told;
+    // The slots whose checkpoints there are, if they go by the slot's number, and the first page of a slot.
+    List kept() const { List all; for (const auto &[name, one] : kept_) all.push_back(name); return all; }
+    u32 first_page(u32 slot) const { return slots_[slot].tables[3].empty() ? ~0u : slots_[slot].tables[3][0]; }
     // Counts for whoever wants to know what happened.
     u64 passes = 0, runs = 0, copies = 0, stops = 0, replays = 0, restores = 0, keeps = 0, cuts = 0, forks = 0;
 
@@ -430,7 +440,8 @@ private:
             PLAY_NEED(!branch(number) && !(branched_ && branched_->slot == number),
                 "slot %u starts over, and has branches or is one", number);
             PLAY_NEED(!one.unsure, "slot %u starts over, and nobody has said which of its drafts stay", number);
-            if (one.length > 0 && breaker_ && breaker_->kind == "reset") old_[number] = one.now;
+            if (breaker_ && breaker_->kind == "reset" && one.now.low.sum() != 0) old_[number] = one.now;
+            if (breaker_) breaker_->runs(number, ~0u);  // nobody ran there
             one.clear();
         }
     }
@@ -751,6 +762,7 @@ private:
         for (u32 first = 0; first < count; first += kPage) {
             const u32 wanted = std::min(kPage, count - first), number = table[first / kPage];
             Page &one = page(number, "read");
+            if (breaker_) breaker_->reads(number, part.sample[0]);
             const Page::Sum &all = wanted == kPage ? one.sum() : (sum_ = one.sum(wanted));
             if (all.before != found.end || all.chained < wanted) {
                 u64 before = found.end;
@@ -797,7 +809,10 @@ private:
             const Page &old = page(of, "copy");
             Page &next = page(to, "copy to");
             ++copies;
-            if (breaker_ && breaker_->now("copy", owner(work, to))) continue;
+            if (breaker_ && breaker_->now("copy")) {
+                breaker_->page = to;
+                continue;
+            }
             next = old;
         }
         for (const Part &part : work.parts) slots_[part.slot].tables = part.tables;
@@ -869,7 +884,9 @@ private:
                 one.now.waits = old.waits; }
         }
         old_.erase(part.slot);
-        const bool starts = one.rows == 0 && one.from == 0 && work.from == 0 && length > 0;
+        if (breaker_) breaker_->runs(part.slot, part.sample[0]);
+        const bool begins = one.rows == 0 && one.from == 0 && work.from == 0;
+        const bool starts = begins && length > 0;
         std::vector<u32> others;
         spoiled_ = unusual_ = 0;
         std::array<Found, kSources> found;
@@ -941,6 +958,8 @@ private:
                         "slot %u runs again at %u, and entry %u of source %d isn't there", part.slot, position, number,
                         source);
                     value = old.value;
+                    if (breaker_) breaker_->reads(table[number / kPage], part.sample[0]);
+                    if (begins && (others.empty() || others.back() != old.by)) others.push_back(old.by);
                     if (old.bad) bad_from = std::min(bad_from, at);
                 } else {
                     value = entry_from(wait, hidden[at], source);
@@ -1118,14 +1137,6 @@ private:
     }
 
     // ---- Broken on purpose
-
-    // The slot of this pass that has a page.
-    static u32 owner(const Work &work, u32 page) {
-        for (const Part &part : work.parts) {
-            for (const List &table : part.tables) if (std::count(table.begin(), table.end(), page)) return part.slot;
-        }
-        return kSlots;
-    }
 
     // Changes a bit of an entry that a part of this pass has from an earlier one.
     void change_an_entry(const Work &work) {

@@ -87,6 +87,7 @@ struct Settings {
     u32 slots, pages, longest;
     u32 shortest_first, max_turns, shorts, max_short, chunk, min_rows, grace;
     u32 parallel, paired, wide, most, all, slab, slabs;
+    u32 line, mib;  // how many parked slots a conversation may have, and the memory of checkpoints
     u32 words, few, bad_once, salts;
     u32 kind;
 };
@@ -134,6 +135,13 @@ static Settings choose(Rng &rng) {
     one.words = rng.once_in(3) ? 2 : rng.within(2, 60);
     one.bad_once = rng.once_in(4) ? rng.within(20, 400) : 0;
     one.salts = rng.once_in(3) ? rng.within(2, 3) : 1;
+    one.line = 4;
+    one.mib = 256;
+    if (rng.below(2)) {
+        // Slots are emptied often.
+        one.line = rng.once_in(3) ? 1 : rng.below(5);
+        one.mib = rng.once_in(3) ? 16 : rng.within(1, 80);
+    }
     return one;
 }
 
@@ -147,6 +155,8 @@ struct Request {
     bool has_stop = false, entered = false, cancelled = false, bad = false, done = false;
     bool struck = false;     // whether a row of its own had no numbers
     bool alone = true;       // whether there has been no other request beside it
+    std::vector<u32> from;   // the requests whose entries or checkpoints it began with
+    u64 barred = 0;          // the order after which nobody may begin with its entries any more, or 0
     u32 end = 0;
     u64 unwanted = 0;        // how many orders there had been when nobody wanted it any more
 };
@@ -171,7 +181,7 @@ struct Counts {
     u64 schedules = 0, requests = 0, refused = 0, tokens = 0, rows = 0, orders = 0, passes = 0, stops = 0, copies = 0,
         keeps = 0;
     u64 restores = 0, replays = 0, prompts = 0, prompt_rows = 0, during = 0, shared = 0, adopted = 0, running = 0,
-        caught = 0, innocent = 0;
+        caught = 0, innocent = 0, line = 0, most_kept = 0, limits = 0, after_error = 0;
     u64 decodes = 0, decode_rows = 0, could = 0, several = 0, late = 0;
     u64 ends[6] = {};
     double most_orders = 0;
@@ -188,8 +198,9 @@ public:
         Settings &s = set_;
         if (loud) printf("slots %u, pages for %u tokens, texts up to %u; shortest first %u, %u turns; short up to %u, "
             "%u of them, chunk %u; stops from %u rows, grace %u; most %u, %u pages, slabs of %u; %u tokens, bad once "
-            "in %u\n", s.slots, s.pages, s.longest, s.shortest_first, s.max_turns, s.shorts, s.max_short, s.chunk,
-            s.min_rows, s.grace, s.most, s.all, s.slab, s.words, s.bad_once);
+            "in %u; %u parked of a conversation, %u MiB\n", s.slots, s.pages, s.longest, s.shortest_first, s.max_turns,
+                s.shorts, s.max_short, s.chunk,
+            s.min_rows, s.grace, s.most, s.all, s.slab, s.words, s.bad_once, s.line, s.mib);
         ring_.load(s.most, s.all, s.slab, text("toy %u %u", s.words, s.few));
         Mover &first = ring_.ranks[0];
         first.watch = [this](const Seen &seen) { look(seen); };
@@ -206,7 +217,7 @@ public:
         for (Mover &rank : ring_.ranks) { rank.bad_once = s.bad_once; rank.chance = seed_; }
         engine_.send({s.slots, s.pages, s.longest, s.shortest_first, s.max_turns, s.shorts, s.max_short, s.chunk,
             s.min_rows, s.grace,
-                      s.chunk, s.parallel, s.paired, s.wide, s.most, s.all, s.slab, s.slabs});
+                      s.chunk, s.parallel, s.paired, s.wide, s.most, s.all, s.slab, s.slabs, s.line, s.mib});
         fail_unless(ring_.obey(engine_.receive())[0] == kDone, "no memory");
         const u32 bases = rng_.within(1, 4);
         for (u32 at = 0; at < bases; ++at) bases_.push_back(some_tokens(s.longest));
@@ -228,6 +239,7 @@ public:
             if (living_ > 0 && rng_.once_in(calm_)) cancel();
             const List next = ask_next();
             if (next[0] == 0) {
+                if (ended_) check_limits();
                 fail_unless(living_ == 0, text("the engine rests, and %u requests are left", living_));
                 if (made_ == count_) break;
                 fail_unless(++idle < 1000, "no request can run");
@@ -244,7 +256,11 @@ public:
     }
 
     // Whether the request for which something was broken has all its tokens.
-    bool hurt_whole() { return hurt_ > 0 && (request(hurt_).end == 1 || request(hurt_).end == 2); }
+    bool hurt_whole() {
+        if (breaker_->slot == kSlots && breaker_->page == ~0u) return true;
+        const u32 who = breaker_->who;
+        return who > 0 && who <= all_.size() && (request(who).end == 1 || request(who).end == 2);
+    }
 
 private:
     Rng rng_;
@@ -253,14 +269,18 @@ private:
     Settings set_;
     Program engine_;
     Breaker *breaker_;
-    u32 hurt_ = 0;                     // the request for which something was broken
-    std::map<u32, u32> in_pass_;       // the requests in the slots of this pass
     Ring ring_;
     Counts &counts_;
     std::vector<List> bases_;
     std::vector<Request> all_;
     std::map<u64, u32> ids_;
     std::array<u32, kSlots> in_slots_{};
+    std::array<u64, kSlots> begun_{}, ran_{};  // after how many orders each slot began anew, and ran last
+    std::array<u64, kSlots> parked_{};         // after how many orders the request in a slot ended, or 0
+    std::map<u32, std::pair<u32, u64>> links_; // the slot whose pages a slot has, and when that one was parked
+    bool ended_ = false;                       // whether one has since the limits were looked at
+    std::map<u32, u32> kept_by_;       // the request that made each checkpoint
+    std::map<u32, u32> restored_;      // the request whose checkpoint a slot has, until its first pass
     u32 made_ = 0, living_ = 0;
     // How seldom requests come and are cancelled, and how often one goes on from an earlier one, or comes together with
     // others that begin like it.
@@ -395,14 +415,76 @@ private:
         return heard;
     }
 
+    void begin_slot(u32 slot) {
+        begun_[slot] = orders_;
+        parked_[slot] = 0;
+        links_.erase(slot);
+    }
+
+    // The slot whose pages a new one has, if there can be no doubt about it and that one was parked then.
+    void link(u32 slot) {
+        const Mover &first = ring_.ranks[0];
+        const auto was_parked = [&](u32 other) { return parked_[other] > 0 && parked_[other] <= begun_[slot]; };
+        u32 donor = kSlots, many = 0;
+        for (u32 other = 0; other < kSlots; ++other) {
+            if (other == slot || first.first_page(other) != first.first_page(slot)) continue;
+            ++many;
+            donor = other;
+        }
+        if (many == 1 && was_parked(donor)) links_[slot] = {donor, parked_[donor]};
+    }
+
+    // How many parked slots with a checkpoint belong together at most. Two do if one of them was parked when the other
+    // one got its pages, and hasn't been used since. Requests that ran together aren't one conversation, in the C++
+    // too.
+    u32 longest_line(const List &kept) const {
+        std::map<u32, u32> names;
+        for (u32 slot : kept) if (parked_[slot]) names[slot] = slot;
+        for (bool more = true; more;) {
+            more = false;
+            for (const auto &[slot, link] : links_) {
+                if (!names.count(slot) || !names.count(link.first) || parked_[link.first] != link.second) continue;
+                const u32 least = std::min(names[slot], names[link.first]);
+                more |= names[slot] != least || names[link.first] != least;
+                names[slot] = names[link.first] = least;
+            }
+        }
+        std::map<u32, u32> sizes;
+        u32 most = 0;
+        for (const auto &[slot, name] : names) most = std::max(most, ++sizes[name]);
+        return most;
+    }
+
+    // What was parked as too many has been emptied by now, and nothing new has begun.
+    void check_limits() {
+        const List kept = ring_.ranks[0].kept();
+        const u32 line = longest_line(kept), room = std::max(set_.mib, 16u) * 1048576ull / 5689356;
+        u32 parked = 0;
+        for (u32 slot : kept) parked += parked_[slot] > 0;
+        fail_unless(set_.line == 0 || line <= set_.line, text("%u parked slots of a conversation have checkpoints, and "
+            "%u may", line, set_.line));
+        // The slot that was parked last stays, and so do those that run.
+        fail_unless(kept.size() <= room || parked <= 1, text("%zu checkpoints, %u of them of parked slots, and there "
+            "may be %u", kept.size(), parked, room));
+        counts_.line = std::max<u64>(counts_.line, line);
+        counts_.most_kept = std::max<u64>(counts_.most_kept, kept.size());
+        ++counts_.limits;
+        ended_ = false;
+    }
+
     void obey(const List &order) {
         ++orders_;
         if (loud) show(order);
         if (order[0] == kRun) count_writers(order);
-        in_pass_.clear();
-        if (order[0] == kChoose) in_pass_[order[3]] = order[5];
+        if (ended_ && order[0] != kKeep && order[0] != kForget) check_limits();
+        if (order[0] == kReset) for (u32 at = 3; at < order.size(); ++at) begin_slot(order[at]);
+        if (order[0] == kRestore || order[0] == kReplay) begin_slot(order[2]);
+        if (order[0] == kKeep) kept_by_[order[4]] = restored_.count(order[2]) ? restored_[order[2]]
+            : in_slots_[order[2]];
+        if (order[0] == kRestore && kept_by_.count(order[4])) restored_[order[2]] = kept_by_[order[4]];
+        if (order[0] == kReset) for (u32 at = 3; at < order.size(); ++at) restored_.erase(order[at]);
+        if (order[0] == kChoose && kept_by_.count(order[3])) take_from(order[5], kept_by_[order[3]], orders_);
         const List answer = ring_.obey(order);
-        if (breaker_->done && hurt_ == 0 && in_pass_.count(breaker_->slot)) hurt_ = in_pass_[breaker_->slot];
         if (loud && answer[0] == kTokens && answer[2] > 0) {
             printf("   tokens");
             for (size_t at = 3; at < answer.size(); ++at) printf(" %d", (int)answer[at]);
@@ -457,6 +539,11 @@ private:
                 which));
             one.done = true;
             one.end = end;
+            if (end == 5) bar(which);
+            for (u32 slot = 0; slot < kSlots; ++slot) {
+                if (in_slots_[slot] == which && begun_[slot] <= ran_[slot]) parked_[slot] = orders_;
+            }
+            if (end == 1 || end == 2) ended_ = true;
             counts_.innocent += end == 5 && !one.struck;
             if (one.cancelled) counts_.late = std::max(counts_.late, orders_ - one.unwanted);
             --living_;
@@ -472,6 +559,37 @@ private:
         const size_t place = after - one.prompt.size();
         fail_unless(after >= one.prompt.size() && place < one.sums.size() && one.sums[place] == sum,
             text("request %u has another state after %u tokens than it should", which, after));
+    }
+
+    // A request has ended with an error. Nobody can begin with its entries from now on, nor with those of the requests
+    // that began with them, through any number of steps. Whoever has begun already may go on.
+    void bar(u32 which) {
+        request(which).barred = std::max<u64>(1, orders_);
+        for (bool more = true; more;) {
+            more = false;
+            for (Request &one : all_) {
+                if (one.barred) continue;
+                for (u32 other : one.from) more |= request(other).barred > 0;
+                if (!more) continue;
+                one.barred = std::max<u64>(1, orders_);
+                break;
+            }
+        }
+    }
+
+    // A request begins with something of another one.
+    void take_from(u32 which, u32 other, u64 begun) {
+        if (other == which) return;
+        Request &one = request(which);
+        const Request &old = request(other);
+        // To be a failure as soon as `begin` marks the slots that have something of a request with an error.
+        if (old.barred && begun > old.barred) {
+            ++counts_.after_error;
+            if (loud) printf("request %u begins with something of request %u, after an error in that one or in one "
+                "before it\n", which, other);
+        }
+        one.from.push_back(other);
+        if (old.barred && !one.barred) one.barred = old.barred;
     }
 
     // Compares a part of a pass with the request that it is for.
@@ -503,15 +621,22 @@ private:
                 text("request %u begins with entries of request %u, which had no numbers", which, seen.spoiled));
             ++counts_.caught;
         }
+        for (u32 other : seen.others) take_from(which, other, begun_[seen.part.slot]);
+        if (restored_.count(seen.part.slot)) {
+            take_from(which, restored_[seen.part.slot], begun_[seen.part.slot]);
+            restored_.erase(seen.part.slot);
+        }
         // A prompt that was there as a whole ran like this one would have.
-        fail_unless(!seen.unusual || seen.work.kind == kDecode, text("request %u begins with entries of request %u from "
+        fail_unless(!seen.unusual || seen.work.kind == kDecode,
+            text("request %u begins with entries of request %u from "
             "other kernels than a whole chunk's", which, seen.unusual));
         one.struck |= seen.struck;
         counts_.rows += seen.part.rows();
         u32 &last = in_slots_[seen.part.slot];
         if (last != which && seen.part.from > 0 && !seen.starts) ++counts_.adopted;
+        if (last != which) link(seen.part.slot);
         last = which;
-        in_pass_[seen.part.slot] = which;
+        ran_[seen.part.slot] = orders_;
         if (seen.starts) {
             ++counts_.shared;
             bool running = false;
@@ -592,7 +717,9 @@ int main(int count, char **words) {
             Counts others;
             Schedule again(at, requests, path, &breaker, others);
             again.play();
-            ++reasons[again.hurt_whole() ? "nobody noticed" : "the request was cancelled or had no numbers"];
+            const bool whole = again.hurt_whole();
+            if (whole) printf("nobody noticed the one in schedule %" PRIu64 "\n", at);
+            ++reasons[whole ? "nobody noticed" : "it was cancelled or had no numbers"];
         } catch (const Failure &failure) {
             ++reasons[failure.why.find("refuses") != std::string::npos ? "a mover refused"
                 : failure.why.find("another state") != std::string::npos ? "another state"
@@ -616,6 +743,11 @@ int main(int count, char **words) {
         "before the end of one\n",
            counts.decodes, counts.decode_rows, counts.could, counts.several, counts.caught, counts.innocent,
                counts.during, counts.late);
+    printf("%" PRIu64 " times there were no more parked slots than may be, and at most %" PRIu64 " of a conversation "
+        "and %" PRIu64 " checkpoints\n", counts.limits, counts.line, counts.most_kept);
+    printf("%" PRIu64 " times a request began with something of another one after an error in that one or in one "
+        "before "
+        "it\n", counts.after_error);
     printf("at most %.2f of the orders that are allowed\n", counts.most_orders);
     if (!broken.empty()) {
         printf("%u times %s was wrong:", breaks, broken.c_str());

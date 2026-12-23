@@ -5,6 +5,7 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "drive_run",
     deps = [
+        "//begin",
         "//cut",
         "//drive",
         "//order",
