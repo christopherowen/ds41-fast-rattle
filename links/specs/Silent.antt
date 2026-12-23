@@ -1,19 +1,21 @@
 -- Which bytes a rank writes into a file with `write`. The links write none: they only send to sockets.
 
 from Prim.Native.Nat use ℕ
-from Rattle.links.specs.Relay use Comes, ComesNot
+from Rattle.links.specs.Relay use Comes, ComesNot, PassesOn
 from Rattle.links.specs.Round use Breaks, Closes, Passed, Says, Talks, ToldPart, and_then, nobody_yet
 from Rattle.links.specs.Talk use
-    IsQuick, IsWait, Talk, Timely, asks_after, asks_each, binds, closes, connects, gives_up, hurries, lets_in, listens, looked, looks, makes,
+    IsQuick, IsWait, Looks, Talk, Timely, asks_after, asks_each, binds, closes, connects, gives_up, hurries, lets_in, listens, looked, looks, makes,
     nothing_yet, quick, rested, reuses, sends, sent, silent, takes, took, waited, waits, watches
 use Rattle.links.specs.Talk as talk
-from Rattle.links.types use relay-Next as Next, star-Links as Links
+from Rattle.links.specs.Wait use Readies, too_late, waited
+from Rattle.links.types use commands-Told as Told, relay-Next as Next, star-Links as Links, wait-Interest as Interest
 from Rattle.std.specs.Lemmas.Io use append_assoc, append_nothing, joined_append
 from Rattle.std.specs.System.Io use Exchange, bytes_out, joined, output_of
 from RattleDenotation.Platform use SystemRequest
 from native.List use get_or, length
 from std.Bool use Bool, false, true
 from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -113,3 +115,19 @@ pub says_is_silent : {deadline kind : ℕ} {body : List ℕ} {old new : Links} {
 says_is_silent true it = let (_, _, talked) = it.outcome in talks_are_silent talked
 says_is_silent {deadline} {kind} {body} {old} false it =
     breaks_is_silent old {Wrong = ToldPart deadline old.turn kind body old.sockets} it.outcome.1 (λ _ part. talks_are_silent part.talks)
+
+pub passes_is_silent : {deadline : ℕ} {words : List ℕ} {old new : Links} {before after : List Exchange} (result : Told)
+    → PassesOn deadline words old new before after result → Silent before after
+passes_is_silent Told.Yes it = let (_, _, talked) = it.outcome in talks_are_silent talked
+passes_is_silent {before = before} Told.NoSuch it = let (_, same, _) = it.outcome in subst (Silent before) same (record { same = λ _. refl })
+passes_is_silent {deadline} {words} {old} Told.Broken it =
+    breaks_is_silent old {Wrong = ToldPart deadline old.turn 8 words old.sockets} it.outcome.1 (λ _ part. talks_are_silent part.talks)
+
+pub looks_is_silent : (found : Option ℕ) {before after : List Exchange} → Looks found before after → Silent before after
+looks_is_silent _ (call, same, is, _, _) = silent_request looks call is (λ _. refl) same
+
+pub readies_is_silent : {deadline : ℕ} {those : List Interest} {before after : List Exchange} {there : List Bool}
+    → Readies deadline those before after there → Silent before after
+readies_is_silent (too_late clock (is, _)) = silent_next looks clock is (λ _. refl)
+readies_is_silent (waited clock call is _) =
+    silent_then (silent_next looks clock is.looked (λ _. refl)) (wait_is_silent clock call is)

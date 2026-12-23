@@ -8,6 +8,7 @@ ghost {
 ghost { from Rattle.crew.specs.Reply use in_mib };
 ghost { from Rattle.crew.types use follower-Phase as Phase, follower-Step as Step };
 ghost { from Rattle.orders.specs use message_fits, message_words };
+ghost { from std.Logic use ◌⊎◌ };
 
 use crate::memory;
 use crate::reply::{in_mib, Did, Reply};
@@ -81,6 +82,11 @@ impl Follower {
         ensures no_order {
             ((order : _) → message_fits order ≡ true → words.now ≡ message_words order → ⊥)
             → (result ≡ Step.Wrong) × (self.new ≡ record self.old { phase = Phase.Ended })
+        }
+        ensures either {
+            ((order : _) × (message_fits order ≡ true) × (words.now ≡ message_words order)
+                × Follows (takes_in self.old self.old.phase order available) self.old self.new result)
+            ⊎ ((result ≡ Step.Wrong) × (self.new ≡ record self.old { phase = Phase.Ended }))
         }
     {
         let phase = mem::replace(&mut self.phase, Phase::Ended);
