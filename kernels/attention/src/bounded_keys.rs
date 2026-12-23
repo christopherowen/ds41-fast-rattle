@@ -61,7 +61,7 @@ fn bf16_above(x: f32) -> u16 {
 /// center is the mean of the keys as e2m1 codes. A page that isn't there or isn't full gets infinite radii, and so does
 /// one with a value that is no number.
 #[cuda_module]
-mod bound_pages {
+pub mod bound_pages {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -541,7 +541,7 @@ struct Room {
 /// `csa2_prefill_indexer_mxf4_pruned_q4_256t_kernel` (:689): the best keys of four rows of one slot. `centers`, `low`
 /// and `high` are what `bound_pages` has made for the slot, for at least as many pages as the longest row has.
 #[cuda_module]
-mod search_4_bounded {
+pub mod search_4_bounded {
     use super::*;
 
     const _: () = assert!(size_of::<Room>() == 45264);
@@ -580,7 +580,7 @@ mod search_4_bounded {
             while q < 4 {
                 if first + q < rows {
                     let keys = unsafe { (*lengths)[q] };
-                    write_keys::<256>(&mut tops, &mut top_counts, first + q, keys, thread, |i| i as i32);
+                    write_keys::<256, _>(&mut tops, &mut top_counts, first + q, keys, thread, |i| i as i32);
                 }
                 q += 1;
             }
@@ -768,9 +768,9 @@ mod search_4_bounded {
                     if list.count() > 0 {
                         list.merge::<256>(thread, true);
                     }
-                    list.finish::<256>(&mut tops, &mut top_counts, first + q, rows, keys, thread);
+                    list.finish::<256, _>(&mut tops, &mut top_counts, first + q, rows, keys, thread);
                 } else {
-                    write_keys::<256>(&mut tops, &mut top_counts, first + q, keys, thread, |i| i as i32);
+                    write_keys::<256, _>(&mut tops, &mut top_counts, first + q, keys, thread, |i| i as i32);
                 }
             }
             q += 1;
@@ -806,7 +806,7 @@ struct Walk {
 /// `csa2_prefill_indexer_mxf4_pruned_q8_512t_kernel` (:1254): the same for eight rows, two warps each, in the way of
 /// `search_pairs`. The next pages are picked while the current ones are scored, also from one group to another.
 #[cuda_module]
-mod search_pairs_bounded {
+pub mod search_pairs_bounded {
     use super::*;
 
     const _: () = assert!(size_of::<PairRoom>() == 95824);
@@ -1024,6 +1024,6 @@ mod search_pairs_bounded {
                 }
             }
         }
-        best.finish::<64>(&mut tops, &mut top_counts, at, rows, length, member);
+        best.finish::<64, _>(&mut tops, &mut top_counts, at, rows, length, member);
     }
 }

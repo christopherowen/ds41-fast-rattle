@@ -3,7 +3,7 @@
 //! The conversions are those of ds41-fast's include/ds41_cuda_primitives.cuh for PTX 9.2, instruction by instruction,
 //! so that both give the same bits for every input. A scale is a ue8m0 byte, two to the power of `scale - 127`.
 
-use cuda_device::atomic::{DeviceAtomicU32, SystemAtomicU32};
+use cuda_device::atomic::DeviceAtomicU32;
 use cuda_device::{convert, float, ptx_asm, shared, warp};
 use ds41_common::Quad;
 pub use ds41_common::inverse;
@@ -476,19 +476,6 @@ pub fn sync_any(yes: bool) -> bool {
         )
     };
     any != 0
-}
-
-/// Lowers a word to `value` if it is larger, in an order that the CPU sees too. The atomic of the device library loses
-/// its scope in the compiler.
-#[inline(always)]
-pub fn min_for_all(word: &SystemAtomicU32, value: u32) {
-    let _was: u32;
-    unsafe {
-        ptx_asm!(
-            "atom.global.sys.min.u32 %0, [%1], %2;",
-            out("=r") _was, in("l") word as *const SystemAtomicU32 as u64, in("r") value, clobber("memory"),
-        )
-    };
 }
 
 /// `exp`, as CUDA's `expf` computes it.

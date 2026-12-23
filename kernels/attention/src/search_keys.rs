@@ -11,7 +11,9 @@ use crate::each;
 use crate::top_keys::{BLOCK_KEYS, BLOCK_LAYER, HEADS, PAGE, Query, TOP, add, before, keys_before, merge_best,
     sort_best, sort_places};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_group};
-use cuda_device::{DisjointSlice, DynamicSharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp};
+use cuda_device::{
+    DisjointSlice, DynamicSharedArray, SpaceLayout, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
+};
 use ds41_common::{NOTHING, Quad, put};
 
 /// A score and its key.
@@ -202,23 +204,23 @@ impl<const ROOM: usize> Best<ROOM> {
 
     /// Writes the keys of a row, the lowest first: the best ones, or all of them if it has no more than 512.
     #[inline(always)]
-    pub fn finish<const THREADS: usize>(
-        self, tops: &mut DisjointSlice<i32>, top_counts: &mut DisjointSlice<i32>, row: usize, rows: usize,
-        keys: i32, thread: usize,
+    pub fn finish<const THREADS: usize, Space: SpaceLayout>(
+        self, tops: &mut DisjointSlice<i32, Space>, top_counts: &mut DisjointSlice<i32, Space>, row: usize,
+        rows: usize, keys: i32, thread: usize,
     ) {
         let all = keys <= TOP as i32;
         sort_places::<THREADS>(self.places, thread, !all && row < rows);
         if row < rows {
-            write_keys::<THREADS>(tops, top_counts, row, keys, thread, |i| unsafe { (*self.places)[i] });
+            write_keys::<THREADS, _>(tops, top_counts, row, keys, thread, |i| unsafe { (*self.places)[i] });
         }
     }
 }
 
 /// Writes the keys of a row: `best(i)` for the 512 places, or all keys if there are no more than 512.
 #[inline(always)]
-pub fn write_keys<const THREADS: usize>(
-    tops: &mut DisjointSlice<i32>, top_counts: &mut DisjointSlice<i32>, row: usize, keys: i32, thread: usize,
-    best: impl Fn(usize) -> i32,
+pub fn write_keys<const THREADS: usize, Space: SpaceLayout>(
+    tops: &mut DisjointSlice<i32, Space>, top_counts: &mut DisjointSlice<i32, Space>, row: usize, keys: i32,
+    thread: usize, best: impl Fn(usize) -> i32,
 ) {
     let all = keys <= TOP as i32;
     let n = if all { keys } else { TOP as i32 };
@@ -341,7 +343,7 @@ fn search<const ROWS: usize, const ROOM: usize, const STEPS: usize>(
         let mut q = 0;
         while q < ROWS {
             if first + q < rows {
-                write_keys::<256>(tops, top_counts, first + q, unsafe { (*lengths)[q] }, thread, |i| i as i32);
+                write_keys::<256, _>(tops, top_counts, first + q, unsafe { (*lengths)[q] }, thread, |i| i as i32);
             }
             q += 1;
         }
@@ -416,9 +418,9 @@ fn search<const ROWS: usize, const ROOM: usize, const STEPS: usize>(
                 list.merge::<256>(thread, true);
             }
             if keys > TOP as i32 {
-                list.finish::<256>(tops, top_counts, first + q, rows, keys, thread);
+                list.finish::<256, _>(tops, top_counts, first + q, rows, keys, thread);
             } else {
-                write_keys::<256>(tops, top_counts, first + q, keys, thread, |i| i as i32);
+                write_keys::<256, _>(tops, top_counts, first + q, keys, thread, |i| i as i32);
             }
         }
         q += 1;
@@ -429,7 +431,7 @@ macro_rules! searcher {
     ($(#[$doc:meta])* $name:ident, $rows:literal, $room:literal, $steps:literal, $bytes:literal) => {
         $(#[$doc])*
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             const _: () = assert!(size_of::<Room<$rows, $room>>() == $bytes);
@@ -511,7 +513,7 @@ struct PairRoom {
 /// `lctx_csa2_indexer_prefill_mxf4_q8_512t_kernel` (:6412): the best keys of eight rows, which must be of one slot. Two
 /// warps have a row. Two pages are scored while two more come, and all rows merge their lists at the same time.
 #[cuda_module]
-mod search_pairs {
+pub mod search_pairs {
     use super::*;
 
     const _: () = assert!(size_of::<PairRoom>() == 83008);
@@ -613,6 +615,6 @@ mod search_pairs {
                 stage ^= 1;
             }
         }
-        best.finish::<64>(&mut tops, &mut top_counts, row, rows, length, member);
+        best.finish::<64, _>(&mut tops, &mut top_counts, row, rows, length, member);
     }
 }

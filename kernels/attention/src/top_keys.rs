@@ -7,13 +7,14 @@
 
 use crate::prim::{fp4x8, largest_x2, of_fp4x8, scale_for_fp4, sync_any};
 use crate::{cast, place};
+use cuda_core::DeviceCopy;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract,
     programmatic_dependent_launch, thread,
     verify, warp,
 };
-use ds41_common::{Quad, inverse, let_the_next_kernel_start, put, take, wait_for_the_kernel_before};
+use ds41_common::{Grid, Quad, inverse, let_the_next_kernel_start, put, take, wait_for_the_kernel_before};
 
 /// Keys that a query gets.
 pub const TOP: usize = 512;
@@ -41,7 +42,7 @@ const SEEDS: i32 = 2048;
 
 /// The index's queries for one row: for each head 128 e2m1 codes and four scales, a byte each.
 #[repr(C, align(16))]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, DeviceCopy)]
 pub struct Query {
     pub values: [[u32; 16]; HEADS],
     pub scales: [u32; HEADS],
@@ -49,7 +50,7 @@ pub struct Query {
 
 /// Rows that are scored together: group `g` has rows `first[g]..first[g + 1]`.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, DeviceCopy)]
 pub struct Groups {
     pub count: u8,
     pub first: [u8; 33],
@@ -430,7 +431,7 @@ macro_rules! find_entries {
     ($(#[$doc:meta])* $name:ident, [$(#[$pdl:meta])*] $starts:expr) => {
         $(#[$doc])*
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -489,7 +490,7 @@ find_entries! {
 
 /// `lctx_scale_index_weights_kernel` (:785): rounds the index's weights to bf16 and divides them by 64, in place.
 #[cuda_module]
-mod scale_weights {
+pub mod scale_weights {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -519,7 +520,7 @@ pub fn rank_of(score: f32) -> u32 {
 /// these. The one that is done last picks from them. A row with fewer keys gets a count of zero, which means all.
 /// `histogram` and `done` are zero before and after.
 #[cuda_module]
-mod choose_blocks {
+pub mod choose_blocks {
     use super::*;
 
     /// Most words of 32 blocks. Each has a pair of bit masks. The keys of one bin are where they go later.
@@ -532,9 +533,9 @@ mod choose_blocks {
         ratio >= 1, parts >= 1, counts.len() == positions.len(), chosen.len() == 2048 * positions.len(),
     ))]
     pub fn choose_blocks(
-        scores: &[u32], stride: u32, positions: &[i32], ratio: u32, mut chosen: DisjointSlice<i32>,
-        mut counts: DisjointSlice<i32>, mut maxima: DisjointSlice<u32>, mut histogram: DisjointSlice<u32>,
-        mut done: DisjointSlice<u32>, parts: u32,
+        scores: &[u32], stride: u32, positions: &[i32], ratio: u32, mut chosen: DisjointSlice<i32, Grid>,
+        mut counts: DisjointSlice<i32, Grid>, mut maxima: DisjointSlice<u32, Grid>,
+        mut histogram: DisjointSlice<u32, Grid>, mut done: DisjointSlice<u32, Grid>, parts: u32,
     ) {
         static mut COUNTS: SharedArray<u32, BINS> = SharedArray::UNINIT;
         static mut KEYS: SharedArray<u32, LIVE, 8> = SharedArray::UNINIT;
@@ -716,7 +717,7 @@ mod choose_blocks {
 /// them. If not, the next 11 bits of their scores are counted in `finer`. `parts` blocks share a row. Rows of up to 512
 /// keys are left alone. `taken` and `tied` count the keys of both kinds.
 #[cuda_module]
-mod filter_keys {
+pub mod filter_keys {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -725,10 +726,11 @@ mod filter_keys {
         ratio >= 1, ranks >= 1, rank < ranks, parts >= 1, tops.len() == 512 * positions.len(),
     ))]
     pub fn filter_keys(
-        scores: &[Quad], histogram: &[u32], positions: &[i32], mut tops: DisjointSlice<i32>,
-        mut values: DisjointSlice<f32>, mut taken: DisjointSlice<u32>, mut tie_ranks: DisjointSlice<u32>,
-        mut tie_places: DisjointSlice<i32>, mut tied: DisjointSlice<u32>, mut finer: DisjointSlice<u32>,
-        most_keys: u32, ratio: u32, stride: u32, parts: u32, rank: u32, ranks: u32,
+        scores: &[Quad], histogram: &[u32], positions: &[i32], mut tops: DisjointSlice<i32, Grid>,
+        mut values: DisjointSlice<f32, Grid>, mut taken: DisjointSlice<u32, Grid>,
+        mut tie_ranks: DisjointSlice<u32, Grid>, mut tie_places: DisjointSlice<i32, Grid>,
+        mut tied: DisjointSlice<u32, Grid>, mut finer: DisjointSlice<u32, Grid>, most_keys: u32, ratio: u32,
+        stride: u32, parts: u32, rank: u32, ranks: u32,
     ) {
         static mut COUNTS: SharedArray<u32, BINS> = SharedArray::UNINIT;
         static mut SUMS: SharedArray<u32, 8> = SharedArray::UNINIT;
@@ -1087,7 +1089,7 @@ fn clear(
 /// A row of up to 512 keys gets them all. A row of the layer that picks blocks gets a count of zero blocks if it is too
 /// short for them. `block_counts` may be empty.
 #[cuda_module]
-mod finish_keys {
+pub mod finish_keys {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -1158,7 +1160,7 @@ mod finish_keys {
 /// `lctx_radix_topk_finalize_kernel<512, true>` (:1568): the best 512 keys of a rank's part of each row after
 /// `filter_keys`, the best first, with their scores. Where there are fewer, -1 and -inf follow them.
 #[cuda_module]
-mod finish_part {
+pub mod finish_part {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -1225,7 +1227,7 @@ mod finish_part {
 /// `lctx_csa2_tp4_merge_top512_kernel<true>` (:1880): the best 512 keys of each row from the sorted lists of all ranks,
 /// in order. `values` and `places` have rank after rank. The rest is as in `finish_keys`.
 #[cuda_module]
-mod merge_ranks {
+pub mod merge_ranks {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -1315,7 +1317,7 @@ pub fn candidates(blocks: i32, keys: i32) -> i32 {
 /// `lctx_cand_radix_kernel` (:4960): the best 512 keys of each row among those of its chosen blocks, in order. The
 /// keys' scores are in `low` and, from 8192 on, in `high`. A row without blocks has its first keys there.
 #[cuda_module]
-mod choose_candidates {
+pub mod choose_candidates {
     use super::*;
 
     /// Keys for each thread, and most keys that are kept apart.
@@ -1460,7 +1462,7 @@ mod choose_candidates {
 /// among the best 512, after the first 2048 keys of a rank have been scored. Pages with lower scales can be left out.
 /// Zero means that none can. A row that is scored alone, by `groups`, needs none and is left as it is.
 #[cuda_module]
-mod find_cutoffs {
+pub mod find_cutoffs {
     use super::*;
 
     /// A scale that is far from 1 or no number at all makes the bound useless. It counts as the highest one.
@@ -1536,7 +1538,7 @@ mod find_cutoffs {
 /// `lctx_pack_iq_bf16_to_mxf4_kernel` (:4360): packs the index's queries as e2m1 codes, with a scale for each 32 of
 /// them. `rounded` gets the values that the codes stand for, if it isn't empty.
 #[cuda_module]
-mod pack_queries {
+pub mod pack_queries {
     use super::*;
 
     #[kernel(launch_context = launch)]

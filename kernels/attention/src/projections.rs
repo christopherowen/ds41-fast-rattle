@@ -16,7 +16,7 @@ use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp, wmma,
 };
-use ds41_common::{HIDDEN, NOTHING, Quad, put};
+use ds41_common::{Grid, HIDDEN, NOTHING, Quad, put};
 
 macro_rules! shared {
     ($name:ident) => {
@@ -144,8 +144,14 @@ fn right<const N: usize>(from: *const [Quad; N], stage: usize, row: usize, half:
 fn tile(columns: usize) -> (usize, usize) {
     let across = thread::gridDim_x() as usize;
     let block = thread::blockIdx_y() as usize * across + thread::blockIdx_x() as usize;
+    tile_of(block, across, thread::gridDim_y() as usize, columns)
+}
+
+/// The same for a block of a product with `down` rows of `across` blocks each.
+#[inline(always)]
+fn tile_of(block: usize, across: usize, down: usize, columns: usize) -> (usize, usize) {
     let first = block / (8 * across) * 8;
-    let rows = (thread::gridDim_y() as usize - first).min(8);
+    let rows = (down - first).min(8);
     let rest = block % (8 * across);
     ((first + rest % rows) * 128, rest / rows * columns)
 }
@@ -238,7 +244,9 @@ impl Tile {
 
     /// Writes the product as bf16, 1024 bits at a time.
     #[inline(always)]
-    fn write(&self, mut to: DisjointSlice<Quad>, row: usize, column: usize, rows: usize, columns: usize, policy: u64) {
+    fn write(
+        &self, mut to: DisjointSlice<Quad, Grid>, row: usize, column: usize, rows: usize, columns: usize, policy: u64,
+    ) {
         let thread = thread::threadIdx_x() as usize;
         each!(k in 8 {
             let u = thread + k * 256;
@@ -255,7 +263,7 @@ impl Tile {
 /// matrices, which give the first part of the queries, and the keys. The blocks after those of the first matrix have
 /// the second one.
 #[cuda_module]
-mod project_twice {
+pub mod project_twice {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -265,8 +273,8 @@ mod project_twice {
         d.len() == 4 * steps * more_columns, 8 * out.len() == rows * columns, 8 * more.len() == rows * more_columns,
     ))]
     pub fn project_twice(
-        a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], out: DisjointSlice<Quad>, d: &[Quad],
-        d_scales: &[u16], more: DisjointSlice<Quad>, rows: u32, columns: u32, more_columns: u32, steps: u32,
+        a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], out: DisjointSlice<Quad, Grid>, d: &[Quad],
+        d_scales: &[u16], more: DisjointSlice<Quad, Grid>, rows: u32, columns: u32, more_columns: u32, steps: u32,
     ) {
         static mut PIECES: SharedArray<Quad, 3072> = SharedArray::UNINIT;
         static mut ROW_SCALES: SharedArray<u16, 384> = SharedArray::UNINIT;
@@ -298,7 +306,7 @@ mod project_twice {
 /// `rt_prefill_mxfp8_128x128_k64_s3_kernel<true, false, true, false, false>`: the queries of 512 numbers for each head.
 /// The last 64 of a head's are turned by the row's position.
 #[cuda_module]
-mod project_queries {
+pub mod project_queries {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -308,7 +316,7 @@ mod project_queries {
         8 * out.len() == columns * positions.len(), frequencies.len() == 32,
     ))]
     pub fn project_queries(
-        a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], out: DisjointSlice<Quad>, positions: &[i32],
+        a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], out: DisjointSlice<Quad, Grid>, positions: &[i32],
         frequencies: &[f32], columns: u32, steps: u32, first: u32,
     ) {
         static mut PIECES: SharedArray<Quad, 3072> = SharedArray::UNINIT;
@@ -351,23 +359,24 @@ mod project_queries {
 
 /// What the kernels below that a launch runs for several groups of heads need to know: how many columns a group has in
 /// the left matrix, in pieces of 16, how many of all groups together, and in the result; where its part of the right
-/// matrix starts, and how many rows on that of the next group does.
+/// matrix starts, and how many rows on that of the next group does. The grid has a row for each group, with all
+/// blocks of its product, one row of them after the other.
 macro_rules! project_groups {
     ($(#[$doc:meta])* $name:ident, $policy:ident) => {
         $(#[$doc])*
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(256, 2)]
-            #[launch_contract(domain = 3, coordinates = u32, block = (256, 1, 1), requires = (
+            #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
                 a.len() == a_steps * 4 * rows, a_scales.len() == a_steps * rows, 4 * codes.len() == rows * all_columns,
                 32 * scales.len() == rows * all_columns,
             ))]
             pub fn $name(
-                a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], mut codes: DisjointSlice<u32>,
-                mut scales: DisjointSlice<u8>, rows: u32, columns: u32, steps: u32, a_steps: u32, a_group: u32,
+                a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], mut codes: DisjointSlice<u32, Grid>,
+                mut scales: DisjointSlice<u8, Grid>, rows: u32, columns: u32, steps: u32, a_steps: u32, a_group: u32,
                 all_columns: u32, group_columns: u32, first: u32, b_group: u32,
             ) {
                 static mut PIECES: SharedArray<Quad, 3072> = SharedArray::UNINIT;
@@ -375,8 +384,9 @@ macro_rules! project_groups {
                 static mut COLUMN_SCALES: SharedArray<u16, 12> = SharedArray::UNINIT;
                 let _ = launch;
                 let (rows, columns, steps) = (rows as usize, columns as usize, steps as usize);
-                let (row, column) = tile(128);
-                let group = thread::blockIdx_z() as usize;
+                let (across, group) = (columns.div_ceil(128), thread::blockIdx_y() as usize);
+                let down = thread::gridDim_x() as usize / across;
+                let (row, column) = tile_of(thread::blockIdx_x() as usize, across, down, 128);
                 let first = first as usize + group * b_group as usize;
                 let tile = Tile {
                     pieces: shared!(PIECES), row_scales: shared!(ROW_SCALES), column_scales: shared!(COLUMN_SCALES),
@@ -441,7 +451,7 @@ fn swiglu(gate: f32, up: f32) -> f32 {
 /// `rt_prefill_shared_w1w3_128x64_k64_s3_kernel` (:587): the shared expert's first two matrices and the SwiGLU of their
 /// products, as e4m3 with a scale for each 32 numbers. A block has 64 columns of both, and a warp 32 by 32 of the sums.
 #[cuda_module]
-mod project_shared {
+pub mod project_shared {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -452,7 +462,7 @@ mod project_shared {
     ))]
     pub fn project_shared(
         a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], d: &[Quad], d_scales: &[u16],
-        mut codes: DisjointSlice<Quad>, mut scales: DisjointSlice<u8>, rows: u32, columns: u32, steps: u32,
+        mut codes: DisjointSlice<Quad, Grid>, mut scales: DisjointSlice<u8, Grid>, rows: u32, columns: u32, steps: u32,
         a_steps: u32, a_scale_steps: u32,
     ) {
         static mut STAGES: SharedArray<Quad, 3072> = SharedArray::UNINIT;
@@ -685,7 +695,7 @@ macro_rules! project {
         $write:block) => {
         $(#[$doc])*
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -694,7 +704,8 @@ macro_rules! project {
                 a.len() == 8 * steps * rows, b.len() == 8 * steps * columns, 2 * out.len() == rows * columns,
             ))]
             pub fn $name(
-                a: &[Quad], b: &[Quad], out: DisjointSlice<$out>, rows: u32, columns: u32, steps: u32, $($by: f32,)?
+                a: &[Quad], b: &[Quad], out: DisjointSlice<$out, Grid>, rows: u32, columns: u32, steps: u32,
+                $($by: f32,)?
             ) {
                 static mut LEFT: SharedArray<Quad, 1024> = SharedArray::UNINIT;
                 static mut RIGHT: SharedArray<Quad, 2048> = SharedArray::UNINIT;
@@ -741,7 +752,7 @@ project! {
 /// them as e4m3 with a scale for each 32 numbers: codes and scales apart, and together, each if there is a place for
 /// them.
 #[cuda_module]
-mod project_scores_of_norm {
+pub mod project_scores_of_norm {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -750,9 +761,9 @@ mod project_scores_of_norm {
         a.len() == 640 * inverses.len(), b.len() == 640 * 384, out.len() == 192 * inverses.len(), weight.len() == 640,
     ))]
     pub fn project_scores_of_norm(
-        a: &[Quad], b: &[Quad], mut out: DisjointSlice<[u32; 2]>, weight: &[Quad], inverses: &[f32],
-        mut codes: DisjointSlice<[u32; 2]>, mut scales: DisjointSlice<u8>, mut together: DisjointSlice<[u32; 2]>,
-        stride: u32,
+        a: &[Quad], b: &[Quad], mut out: DisjointSlice<[u32; 2], Grid>, weight: &[Quad], inverses: &[f32],
+        mut codes: DisjointSlice<[u32; 2], Grid>, mut scales: DisjointSlice<u8, Grid>,
+        mut together: DisjointSlice<[u32; 2], Grid>, stride: u32,
     ) {
         static mut LEFT: SharedArray<Quad, 1024> = SharedArray::UNINIT;
         static mut RIGHT: SharedArray<Quad, 2048> = SharedArray::UNINIT;
@@ -818,8 +829,9 @@ mod project_scores_of_norm {
             },
         );
         let drop = evict_first();
-        each_two(sums, row, column, rows, 384, |at, one, two| unsafe {
-            store2_past_l1(place!(out, at, 1), [strength(one).to_bits(), strength(two).to_bits()], drop)
+        each_two(sums, row, column, rows, 384, |at, one, two| {
+            let to = place!(out, at, 1);
+            unsafe { store2_past_l1(to, [strength(one).to_bits(), strength(two).to_bits()], drop) }
         });
     }
 }
@@ -979,7 +991,7 @@ fn quantize(rows: usize, of: impl Fn(usize, usize) -> [u32; 2], mut to: impl FnM
 
 /// `rt_prefill_mxfp8_narrow_k64_s4_kernel<NarrowOut::Bf16>` (:1599): what `project_twice` does, for up to 128 rows.
 #[cuda_module]
-mod project_twice_narrow {
+pub mod project_twice_narrow {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -1024,18 +1036,18 @@ mod project_twice_narrow {
 
 /// `rt_prefill_mxfp8_narrow_k64_s4_kernel<NarrowOut::Quant>`: what `project_groups` does, for up to 128 rows.
 #[cuda_module]
-mod project_groups_narrow {
+pub mod project_groups_narrow {
     use super::*;
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
-    #[launch_contract(domain = 3, coordinates = u32, block = (256, 1, 1), requires = (
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         rows <= 128, a.len() == a_steps * 4 * rows, a_scales.len() == a_steps * rows,
         4 * codes.len() == rows * all_columns, 32 * scales.len() == rows * all_columns,
     ))]
     pub fn project_groups_narrow(
-        a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], mut codes: DisjointSlice<u32>,
-        mut scales: DisjointSlice<u8>, rows: u32, steps: u32, a_steps: u32, a_group: u32, all_columns: u32,
+        a: &[Quad], a_scales: &[u16], b: &[Quad], b_scales: &[u16], mut codes: DisjointSlice<u32, Grid>,
+        mut scales: DisjointSlice<u8, Grid>, rows: u32, steps: u32, a_steps: u32, a_group: u32, all_columns: u32,
         group_columns: u32, first: u32, b_group: u32,
     ) {
         static mut STAGES: SharedArray<Quad, 2560> = SharedArray::UNINIT;
@@ -1043,7 +1055,7 @@ mod project_groups_narrow {
         static mut COLUMN_SCALES: SharedArray<u16, 8> = SharedArray::UNINIT;
         let _ = launch;
         let (rows, steps, all) = (rows as usize, steps as usize, all_columns as usize);
-        let group = thread::blockIdx_z() as usize;
+        let group = thread::blockIdx_y() as usize;
         let column = thread::blockIdx_x() as usize * 32;
         let row = first as usize + group * b_group as usize + column;
         let room = Narrow {
@@ -1076,7 +1088,7 @@ mod project_groups_narrow {
 /// block has 16 columns of both matrices. It leaves its half of 32 columns in `pairs`, and counts itself in `arrivals`.
 /// The one that comes second turns both to e4m3 and sets the count back to zero.
 #[cuda_module]
-mod project_shared_narrow {
+pub mod project_shared_narrow {
     use super::*;
 
     #[kernel(launch_context = launch)]

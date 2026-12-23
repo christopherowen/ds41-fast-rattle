@@ -12,13 +12,14 @@ use crate::prim::{
 };
 use crate::top_keys::{PAGE, SOURCES, TOP};
 use crate::{each, place, weight};
+use cuda_core::DeviceCopy;
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_group};
 use cuda_device::float::ex2_approx_ftz_f32 as exp2;
 use cuda_device::{
     DisjointSlice, DynamicSharedArray, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract,
     programmatic_dependent_launch, thread, warp, wmma,
 };
-use ds41_common::{Quad, difference, let_the_next_kernel_start, put, wait_for_the_kernel_before};
+use ds41_common::{Grid, Quad, difference, let_the_next_kernel_start, put, wait_for_the_kernel_before};
 
 /// The tokens that every row attends to, in a ring.
 pub const WINDOW: usize = 128;
@@ -29,7 +30,7 @@ const LN_2: f32 = 0.693_147_180_559_945_3;
 const NONE: f32 = f32::NEG_INFINITY;
 
 /// A compressed key: 512 e2m1 codes, and an e4m3 scale for each 16 of them.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, DeviceCopy)]
 #[repr(C, align(16))]
 pub struct Entry {
     pub codes: [[u32; 2]; 32],
@@ -532,8 +533,8 @@ impl<const HEADS: usize, const QUERIES: usize, const TAIL: usize> Desk<HEADS, QU
     /// so that they are written in larger pieces.
     #[inline(always)]
     pub fn write<const JOINED: bool>(
-        &self, sums: &Sums, by: [f32; 2], position: i32, frequencies: &[f32], mut codes: DisjointSlice<Quad>,
-        mut scales: DisjointSlice<Quad>, head: usize, policy: u64,
+        &self, sums: &Sums, by: [f32; 2], position: i32, frequencies: &[f32], mut codes: DisjointSlice<Quad, Grid>,
+        mut scales: DisjointSlice<Quad, Grid>, head: usize, policy: u64,
     ) {
         let (row, column, warp) = (self.head(), self.column(), self.warp());
         let turns = warp == 3 && frequencies.len() > 0;
@@ -626,30 +627,30 @@ macro_rules! attend {
         shared: $shared:literal, fine: $fine:literal, [$(#[$pdl:meta])*] $starts:expr) => {
         $(#[$doc])*
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
             $(#[$pdl])*
             #[launch_bounds(128, 2)]
-            #[launch_contract(domain = 3, coordinates = u32, block = (128, 1, 1), dynamic_shared = $room, requires = (
+            #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), dynamic_shared = $room, requires = (
                 slots.len() == positions.len(), top_counts.len() == positions.len(),
                 queries.len() == 64 * heads * positions.len(), scales.len() == heads * positions.len(),
-                codes.len() == 32 * scales.len(), source <= 4,
+                codes.len() == 32 * scales.len(), source <= 4, splits >= 1,
             ))]
             pub fn $name(
                 queries: &[Quad], current: &[Quad], ring: &[Quad], before: &[i32], first: i32, entries: &[Entry],
                 pages: &[i32], tops: &[i32], top_counts: &[i32], found: &[i32], slots: &[i32], positions: &[i32],
-                ring_slots: &[i32], wide: &[f32], narrow: &[u16], frequencies: &[f32], codes: DisjointSlice<Quad>,
-                scales: DisjointSlice<Quad>, mut parts: DisjointSlice<u64>, mut shares: DisjointSlice<f32>, scale: f32,
-                heads: u32, first_head: u32, layer: u32, layers: u32, source: u32, pages_per_slot: u32, splits: u32,
+                ring_slots: &[i32], wide: &[f32], narrow: &[u16], frequencies: &[f32], codes: DisjointSlice<Quad, Grid>,
+                scales: DisjointSlice<Quad, Grid>, mut parts: DisjointSlice<u64, Grid>,
+                mut shares: DisjointSlice<f32, Grid>, scale: f32, heads: u32, first_head: u32, layer: u32, layers: u32,
+                source: u32, pages_per_slot: u32, splits: u32,
             ) {
                 let _ = launch;
-                let split = thread::blockIdx_x() as usize;
-                let tile = thread::blockIdx_y() as usize * $heads;
-                let row = thread::blockIdx_z() as usize;
+                let (block, row) = (thread::blockIdx_x(), thread::blockIdx_y() as usize);
+                let (split, tile) = ((block % splits) as usize, (block / splits) as usize * $heads);
                 let (heads, splits) = (heads as usize, splits as usize);
-                if row >= positions.len() || tile >= heads || split >= splits {
+                if row >= positions.len() || tile >= heads {
                     $starts;
                     return;
                 }
@@ -745,11 +746,14 @@ macro_rules! attend_all {
         attend! {
             $(#[$doc])*
             ///
-            /// The block has this kernel's number of heads, and `splits` of them share a row's keys.
+            /// The block has this kernel's number of heads, and `splits` of them share a row's keys. These follow one
+            /// another in a row of the grid, which has `heads / HEADS * splits` blocks. The original has a third
+            /// dimension for that, which the host can't launch here, and starts them in the same order.
             $name, $heads, $queries, $tail, $room, shared: $shared, fine: $fine, [] ()
         }
         attend! {
-            /// The same, started before the launches that write its inputs are done.
+            /// The same, started before the launches that write its inputs are done. It reads a row's slot and position
+            /// before it waits, as the original does: these are there before the pass starts.
             $early, $heads, $queries, $tail, $room, shared: $shared, fine: $fine, [#[programmatic_dependent_launch]] {
                 let_the_next_kernel_start();
                 wait_for_the_kernel_before();
@@ -804,12 +808,12 @@ macro_rules! attend_in_turn {
     ($(#[$doc:meta])* $name:ident, $heads:literal, $queries:literal, $parts:literal, $room:literal, $fine:literal) => {
         $(#[$doc])*
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
             #[launch_bounds(128)]
-            #[launch_contract(domain = 3, coordinates = u32, block = (128, 1, 1), dynamic_shared = $room, requires = (
+            #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), dynamic_shared = $room, requires = (
                 slots.len() == positions.len(), top_counts.len() == positions.len(),
                 queries.len() == 64 * heads * positions.len(), scales.len() == heads * positions.len(),
                 codes.len() == 32 * scales.len(), source <= 4,
@@ -817,13 +821,13 @@ macro_rules! attend_in_turn {
             pub fn $name(
                 queries: &[Quad], current: &[Quad], ring: &[Quad], before: &[i32], first: i32, entries: &[Entry],
                 pages: &[i32], tops: &[i32], top_counts: &[i32], found: &[i32], slots: &[i32], positions: &[i32],
-                ring_slots: &[i32], wide: &[f32], narrow: &[u16], frequencies: &[f32], codes: DisjointSlice<Quad>,
-                scales: DisjointSlice<Quad>, scale: f32, heads: u32, first_head: u32, layer: u32, layers: u32,
+                ring_slots: &[i32], wide: &[f32], narrow: &[u16], frequencies: &[f32], codes: DisjointSlice<Quad, Grid>,
+                scales: DisjointSlice<Quad, Grid>, scale: f32, heads: u32, first_head: u32, layer: u32, layers: u32,
                 source: u32, pages_per_slot: u32,
             ) {
                 let _ = launch;
-                let tile = thread::blockIdx_y() as usize * $heads;
-                let row = thread::blockIdx_z() as usize;
+                let tile = thread::blockIdx_x() as usize * $heads;
+                let row = thread::blockIdx_y() as usize;
                 let heads = heads as usize;
                 if row >= positions.len() || tile >= heads {
                     return;
@@ -865,7 +869,7 @@ macro_rules! attend_in_turn {
                 };
                 let mut most = [NONE; 3];
                 let mut totals = [0.0f32; 3];
-                let mut sums = Sums { most: [NONE; 2], total: [0.0; 2], out: [[0.0; 4]; 16] };
+                let mut sums;
                 macro_rules! split {
                     ($split:literal) => {
                         let from = $split * share;
@@ -947,7 +951,7 @@ macro_rules! join_splits {
     ($(#[$doc:meta])* $name:ident, [$(#[$pdl:meta])*] $starts:expr) => {
         $(#[$doc])*
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -959,9 +963,9 @@ macro_rules! join_splits {
                 scales.len() == 16 * heads * positions.len(),
             ))]
             pub fn $name(
-                parts: &[Quad], shares: &[f32], positions: &[i32], frequencies: &[f32], mut codes: DisjointSlice<u32>,
-                mut scales: DisjointSlice<u8>, current: &[u64], mut ring: DisjointSlice<u64>, slots: &[i32], layer: u32,
-                layers: u32, heads: u32, splits: u32,
+                parts: &[Quad], shares: &[f32], positions: &[i32], frequencies: &[f32],
+                mut codes: DisjointSlice<u32, Grid>, mut scales: DisjointSlice<u8, Grid>, current: &[u64],
+                mut ring: DisjointSlice<u64, Grid>, slots: &[i32], layer: u32, layers: u32, heads: u32, splits: u32,
             ) {
                 static mut WORTHS: SharedArray<f32, 32> = SharedArray::UNINIT;
                 static mut BY: SharedArray<f32, 1> = SharedArray::UNINIT;

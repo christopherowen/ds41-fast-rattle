@@ -11,7 +11,7 @@ use crate::{each, weight};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp, wmma,
 };
-use ds41_common::{NOTHING, Quad, put};
+use ds41_common::{Grid, NOTHING, Quad, put};
 
 /// A row of a tile: 512 numbers in bf16, and eight more so that rows don't start in the same bank.
 const ROW: usize = 65;
@@ -44,23 +44,24 @@ fn two_weights(of: *mut [Quad; 32], head: usize, key: usize) -> u32 {
 }
 
 /// `rt_csa2_swa_flash_attn_tc_kernel` (:482): the attention of 16 heads of a row, or a part of it over every `splits`th
-/// of its keys, which `join_tiles` puts together. Each warp has 64 of the 512 columns.
+/// of its keys, which `join_tiles` puts together. Each warp has 64 of the 512 columns. The grid has
+/// `heads / 16 * splits` blocks for each row, and those of the same heads follow one another.
 #[cuda_module]
-mod attend_in_tiles {
+pub mod attend_in_tiles {
     use super::*;
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256, 2)]
-    #[launch_contract(domain = 3, coordinates = u32, block = (256, 1, 1), requires = (
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         splits >= 1, source <= 4, layer < layers, top_counts.len() == positions.len(),
         slots.len() == positions.len(), queries.len() == 64 * heads * positions.len(),
     ))]
     pub fn attend_in_tiles(
-        queries: &[Quad], current: &[Quad], ring: &[Quad], before: &[i32], first: i32, entries: &[Entry],
-        pages: &[i32], tops: &[i32], top_counts: &[i32], slots: &[i32], positions: &[i32], ring_slots: &[i32],
-        wide: &[f32], narrow: &[u16], mut out: DisjointSlice<u32>, mut parts: DisjointSlice<u64>,
-        mut shares: DisjointSlice<f32>, scale: f32, heads: u32, first_head: u32, layer: u32, layers: u32, source: u32,
-        pages_per_slot: u32, splits: u32,
+        queries: &[Quad], current: &[Quad], ring: &[Quad], before: &[i32], first: i32, entries: &[Entry], pages: &[i32],
+        tops: &[i32], top_counts: &[i32], slots: &[i32], positions: &[i32], ring_slots: &[i32], wide: &[f32],
+        narrow: &[u16], mut out: DisjointSlice<u32, Grid>, mut parts: DisjointSlice<u64, Grid>,
+        mut shares: DisjointSlice<f32, Grid>, scale: f32, heads: u32, first_head: u32, layer: u32, layers: u32,
+        source: u32, pages_per_slot: u32, splits: u32,
     ) {
         static mut QUERIES: SharedArray<Quad, 1040> = SharedArray::UNINIT;
         static mut KEYS: SharedArray<Quad, 1040> = SharedArray::UNINIT;
@@ -72,11 +73,10 @@ mod attend_in_tiles {
         static mut DECAY: SharedArray<f32, 16> = SharedArray::UNINIT;
         static mut PLACES: SharedArray<u64, 16> = SharedArray::UNINIT;
         let _ = launch;
-        let split = thread::blockIdx_x() as usize;
-        let tile = thread::blockIdx_y() as usize * 16;
-        let row = thread::blockIdx_z() as usize;
+        let (block, row) = (thread::blockIdx_x(), thread::blockIdx_y() as usize);
+        let (split, tile) = ((block % splits) as usize, (block / splits) as usize * 16);
         let (heads, splits) = (heads as usize, splits as usize);
-        if row >= positions.len() || tile >= heads || split >= splits {
+        if row >= positions.len() || tile >= heads {
             return;
         }
         let thread = thread::threadIdx_x() as usize;
@@ -266,7 +266,7 @@ mod attend_in_tiles {
 /// `rt_csa2_flash_split_merge_kernel` (:780): puts the parts of a head's attention together, turns the last 64 numbers
 /// back by the row's position, and writes all as e4m3 with a scale for each 32. A thread has two of the 512 numbers.
 #[cuda_module]
-mod join_tiles {
+pub mod join_tiles {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -276,8 +276,8 @@ mod join_tiles {
         scales.len() == 16 * heads * positions.len(),
     ))]
     pub fn join_tiles(
-        parts: &[[f32; 2]], shares: &[f32], positions: &[i32], frequencies: &[f32], mut codes: DisjointSlice<u16>,
-        mut scales: DisjointSlice<u8>, heads: u32, splits: u32,
+        parts: &[[f32; 2]], shares: &[f32], positions: &[i32], frequencies: &[f32], mut codes: DisjointSlice<u16, Grid>,
+        mut scales: DisjointSlice<u8, Grid>, heads: u32, splits: u32,
     ) {
         let _ = launch;
         let (heads, splits) = (heads as usize, splits as usize);
@@ -340,7 +340,7 @@ mod join_tiles {
 /// `rt_csa2_swa_flash_attn_kernel` (:856): the attention of one head for each warp, which goes through the keys one by
 /// one. The compressed keys are bf16 in `wide_entries`, or else in `entries`.
 #[cuda_module]
-mod attend_alone {
+pub mod attend_alone {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -351,7 +351,7 @@ mod attend_alone {
     pub fn attend_alone(
         queries: &[u16], current: &[u16], ring: &[u16], before: &[i32], first: i32, wide_entries: &[u16],
         entries: &[Entry], pages: &[i32], tops: &[i32], top_counts: &[i32], slots: &[i32], positions: &[i32],
-        ring_slots: &[i32], wide: &[f32], narrow: &[u16], mut out: DisjointSlice<u16>, scale: f32, heads: u32,
+        ring_slots: &[i32], wide: &[f32], narrow: &[u16], mut out: DisjointSlice<u16, Grid>, scale: f32, heads: u32,
         first_head: u32, layer: u32, layers: u32, source: u32, pages_per_slot: u32,
     ) {
         let _ = launch;

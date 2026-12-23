@@ -10,11 +10,12 @@ use crate::top_keys::{
     entry_of, keys_before, rank_of,
 };
 use crate::{add_global, place, shared};
+use cuda_core::DeviceCopy;
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_group};
 use cuda_device::{
-    DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
+    DisjointSlice, SharedArray, SpaceLayout, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::{NOTHING, Quad, put};
+use ds41_common::{Grid, NOTHING, Quad, put};
 
 /// Pages that are scored first, so that whole pages can be left out later.
 const SEED_PAGES: usize = 32;
@@ -23,7 +24,7 @@ const LEAST_SCALE: i32 = 95;
 
 /// The keys of a page: for each 128 e2m1 codes, and their four scales, a byte each.
 #[repr(C, align(128))]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, DeviceCopy)]
 pub struct KeyPage {
     pub values: [[Quad; 4]; PAGE],
     pub scales: [u32; PAGE],
@@ -210,7 +211,7 @@ fn largest_scale(four: u32) -> i32 {
 /// in their order, for `choose_candidates`. A row without blocks has its first keys scored. `parts` blocks share a row,
 /// each with every `parts`-th 64 keys. A row of up to 512 keys needs no scores.
 #[cuda_module]
-mod score_candidates {
+pub mod score_candidates {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -221,8 +222,8 @@ mod score_candidates {
     ))]
     pub fn score_candidates(
         queries: &[Query], weights: &[f32], slots: &[i32], positions: &[i32], pages: &[i32], keys: &[KeyPage],
-        blocks: &[i32], counts: &[i32], mut low: DisjointSlice<u32>, mut high: DisjointSlice<u32>, source: u32,
-        ratio: u32, pages_per_slot: u32, parts: u32,
+        blocks: &[i32], counts: &[i32], mut low: DisjointSlice<u32, Grid>, mut high: DisjointSlice<u32, Grid>,
+        source: u32, ratio: u32, pages_per_slot: u32, parts: u32,
     ) {
         static mut VALUES: SharedArray<Quad, 512> = SharedArray::UNINIT;
         static mut SCALES: SharedArray<u32, 128> = SharedArray::UNINIT;
@@ -318,15 +319,15 @@ mod score_candidates {
 }
 
 /// What the scorers write.
-pub struct Scored<'a, 's, 'h, 't, 'n, 'b> {
+pub struct Scored<'a, 's, 'h, 't, 'n, 'b, Space: SpaceLayout> {
     /// A number for each key's score, in the scores' order, `stride` for each row.
-    pub scores: &'a mut DisjointSlice<'s, u32>,
+    pub scores: &'a mut DisjointSlice<'s, u32, Space>,
     /// How many keys of a row have each upper 11 bits of their numbers. Blocks add to them.
-    pub histogram: &'a mut DisjointSlice<'h, u32>,
+    pub histogram: &'a mut DisjointSlice<'h, u32, Space>,
     /// All keys, for a row of up to 512, how many these are, and a zero for the layer that picks blocks.
-    pub tops: &'a mut DisjointSlice<'t, i32>,
-    pub top_counts: &'a mut DisjointSlice<'n, i32>,
-    pub block_counts: &'a mut DisjointSlice<'b, i32>,
+    pub tops: &'a mut DisjointSlice<'t, i32, Space>,
+    pub top_counts: &'a mut DisjointSlice<'n, i32, Space>,
+    pub block_counts: &'a mut DisjointSlice<'b, i32, Space>,
 }
 
 /// Which of the keys a block scores: those of part `part` of `parts` of the pages that rank `rank` has. `most_keys` is
@@ -360,8 +361,10 @@ struct Page {
 /// what comes after the seeds, except for pages whose scales are below the `cutoffs` of all of its rows: such keys get
 /// a score of zero, which is no key's.
 #[inline(always)]
-pub fn score_rows<const WIDTH: usize, const WORDS: usize, const FORKS: bool, const SCREEN: bool>(
-    index: &Index, out: &mut Scored, range: Range, cutoffs: &[i32], first: usize, end: usize, values: Values,
+pub fn score_rows<
+    const WIDTH: usize, const WORDS: usize, const FORKS: bool, const SCREEN: bool, Space: SpaceLayout,
+>(
+    index: &Index, out: &mut Scored<Space>, range: Range, cutoffs: &[i32], first: usize, end: usize, values: Values,
     scales: Scales, counts: *mut [u32; WORDS], lengths: *mut [i32; WIDTH], skips: *mut [bool; 2],
 ) {
     let Scored { scores, histogram, tops, top_counts, block_counts } = out;
@@ -619,7 +622,7 @@ pub fn score_rows<const WIDTH: usize, const WORDS: usize, const FORKS: bool, con
 macro_rules! scorer {
     ($name:ident, $width:literal, $threads:literal, $least:literal, $forks:literal, $screen:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -630,10 +633,10 @@ macro_rules! scorer {
             ))]
             pub fn $name(
                 queries: &[Query], weights: &[f32], slots: &[i32], positions: &[i32], pages: &[i32], keys: &[KeyPage],
-                mut scores: DisjointSlice<u32>, mut histogram: DisjointSlice<u32>, mut tops: DisjointSlice<i32>,
-                mut top_counts: DisjointSlice<i32>, mut block_counts: DisjointSlice<i32>, layer: i32, source: u32,
-                ratio: u32, pages_per_slot: u32, parts: u32, stride: u32, rank: u32, ranks: u32, most_keys: u32,
-                seeds: u32, cutoffs: &[i32],
+                mut scores: DisjointSlice<u32, Grid>, mut histogram: DisjointSlice<u32, Grid>,
+                mut tops: DisjointSlice<i32, Grid>, mut top_counts: DisjointSlice<i32, Grid>,
+                mut block_counts: DisjointSlice<i32, Grid>, layer: i32, source: u32, ratio: u32, pages_per_slot: u32,
+                parts: u32, stride: u32, rank: u32, ranks: u32, most_keys: u32, seeds: u32, cutoffs: &[i32],
             ) {
                 static mut VALUES: SharedArray<Quad, 512> = SharedArray::UNINIT;
                 static mut SCALES: SharedArray<u32, 128, 16> = SharedArray::UNINIT;
@@ -655,7 +658,7 @@ macro_rules! scorer {
                     layer, stride, part, parts: parts as usize, rank: rank as usize, ranks: ranks as usize, most_keys,
                     seeds: seeds != 0,
                 };
-                score_rows::<$width, { $width * 1024 }, $forks, $screen>(
+                score_rows::<$width, { $width * 1024 }, $forks, $screen, _>(
                     &index, &mut out, range, cutoffs, first, positions.len(), shared!(VALUES), shared!(SCALES),
                     shared!(COUNTS), shared!(LENGTHS), shared!(SKIPS),
                 );
@@ -689,7 +692,7 @@ scorer!(score_8_forks_screened, 8, 256, 2, true, true);
 macro_rules! grouped_scorer {
     ($name:ident, $screen:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -737,22 +740,22 @@ macro_rules! grouped_scorer {
                 };
                 // Width by width, with as much of the shared memory as each needs.
                 if end - first <= 1 {
-                    score_rows::<1, 1024, false, false>(
+                    score_rows::<1, 1024, false, false, _>(
                         &index, &mut out, range, cutoffs, first, end, shared!(VALUES), shared!(SCALES),
                         shared!(COUNTS), shared!(LENGTHS), shared!(SKIPS),
                     );
                 } else if end - first <= 2 {
-                    score_rows::<2, 2048, false, $screen>(
+                    score_rows::<2, 2048, false, $screen, _>(
                         &index, &mut out, range, cutoffs, first, end, shared!(VALUES), shared!(SCALES),
                         shared!(COUNTS), shared!(LENGTHS), shared!(SKIPS),
                     );
                 } else if end - first <= 4 {
-                    score_rows::<4, 4096, false, $screen>(
+                    score_rows::<4, 4096, false, $screen, _>(
                         &index, &mut out, range, cutoffs, first, end, shared!(VALUES), shared!(SCALES),
                         shared!(COUNTS), shared!(LENGTHS), shared!(SKIPS),
                     );
                 } else {
-                    score_rows::<8, 8192, false, $screen>(
+                    score_rows::<8, 8192, false, $screen, _>(
                         &index, &mut out, range, cutoffs, first, end, shared!(VALUES), shared!(SCALES),
                         shared!(COUNTS), shared!(LENGTHS), shared!(SKIPS),
                     );

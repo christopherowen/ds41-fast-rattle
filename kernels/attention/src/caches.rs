@@ -11,7 +11,7 @@ use crate::{cast, place};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
 };
-use ds41_common::{Quad, difference, put, take};
+use ds41_common::{Grid, Quad, difference, put, take};
 
 /// A head's dimensions, and those of an index key.
 const DIM: usize = 512;
@@ -51,14 +51,14 @@ fn mild(value: f32) -> bool {
 /// row that an image fills, which the kernel skips, or is empty. `sources` has which row of the Engram a row gets, or
 /// is empty. The weights have one row, or one for each stream.
 #[cuda_module]
-mod add_engram {
+pub mod add_engram {
     use super::*;
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (streams.len() == 2560 * rows))]
     pub fn add_engram(
-        mut streams: DisjointSlice<Quad>, engram: &[Quad], query: &[Quad], key: &[Quad], rows: u32, epsilon: f32,
+        mut streams: DisjointSlice<Quad, Grid>, engram: &[Quad], query: &[Quad], key: &[Quad], rows: u32, epsilon: f32,
         sources: &[u32], images: &[u8],
     ) {
         static mut STREAM: SharedArray<u16, 5120, 16> = SharedArray::UNINIT;
@@ -176,7 +176,7 @@ fn add_scaled(to: u32, more: u32, by: f32) -> u32 {
 /// positions, which every slot has for every layer. Where several rows go to one place, the last one does. `ordered`
 /// says that all rows are of one slot, at positions that follow each other.
 #[cuda_module]
-mod commit_window {
+pub mod commit_window {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -185,7 +185,7 @@ mod commit_window {
         values.len() == 512 * rows, slots.len() == rows, positions.len() == rows, layer < layers,
     ))]
     pub fn commit_window(
-        values: &[u16], slots: &[u32], positions: &[i32], mut ring: DisjointSlice<u16>, rows: u32, layer: u32,
+        values: &[u16], slots: &[u32], positions: &[i32], mut ring: DisjointSlice<u16, Grid>, rows: u32, layer: u32,
         layers: u32, ordered: u32,
     ) {
         static mut LATER: SharedArray<u32, 1> = SharedArray::UNINIT;
@@ -232,7 +232,7 @@ mod commit_window {
 /// `rt_csa2_build_pairs_kernel` (09_engram_csa2_kv.cuh:202): for a token at an odd position, the row with the token
 /// before it, or -1. For one at an even position, whether the token after it is missing, and so whether to carry it.
 #[cuda_module]
-mod pair_tokens {
+pub mod pair_tokens {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -272,7 +272,7 @@ mod pair_tokens {
 }
 
 #[cuda_module]
-mod move_rows {
+pub mod move_rows {
     use super::*;
 
     /// `rt_rebase_batch_win_prev_kernel` (09_engram_csa2_kv.cuh:189): moves indexes back by the rows that were cut off
@@ -295,7 +295,7 @@ mod move_rows {
 /// their scores. The first one is in the row that `even` names, or in the slot's carry, which is then used up. There
 /// is a score for each dimension, or one for all.
 #[cuda_module]
-mod pool_pairs {
+pub mod pool_pairs {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -306,8 +306,8 @@ mod pool_pairs {
     ))]
     pub fn pool_pairs(
         values: &[f32], scores: &[f32], slots: &[u32], positions: &[i32], even: &[u32], carry: &[f32],
-        carry_scores: &[f32], mut carried: DisjointSlice<i32>, mut pooled: DisjointSlice<u16>, rows: u32, source: u32,
-        width: u32,
+        carry_scores: &[f32], mut carried: DisjointSlice<i32, Grid>, mut pooled: DisjointSlice<u16, Grid>, rows: u32,
+        source: u32, width: u32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;
@@ -339,7 +339,7 @@ mod pool_pairs {
 /// `rt_csa2_save_even_carry_kernel` (09_engram_csa2_kv.cuh:288): keeps a slot's last token, if it waits for the next
 /// one.
 #[cuda_module]
-mod keep_even {
+pub mod keep_even {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -349,8 +349,9 @@ mod keep_even {
         scores.len() == width * rows,
     ))]
     pub fn keep_even(
-        values: &[f32], scores: &[f32], slots: &[u32], positions: &[i32], keep: &[u32], mut carry: DisjointSlice<f32>,
-        mut carry_scores: DisjointSlice<f32>, mut carried: DisjointSlice<i32>, rows: u32, source: u32, width: u32,
+        values: &[f32], scores: &[f32], slots: &[u32], positions: &[i32], keep: &[u32],
+        mut carry: DisjointSlice<f32, Grid>, mut carry_scores: DisjointSlice<f32, Grid>,
+        mut carried: DisjointSlice<i32, Grid>, rows: u32, source: u32, width: u32,
     ) {
         let _ = launch;
         let row = thread::blockIdx_y() as usize;
@@ -375,7 +376,7 @@ mod keep_even {
 /// `ratio` 2, only rows at odd positions have an entry. The two bf16 copies are written where there are any, and
 /// `keep_minus` says whether an entry's -0 stays one.
 #[cuda_module]
-mod write_entries {
+pub mod write_entries {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -532,7 +533,7 @@ mod write_entries {
 /// start of a page once more, a block for each, so that they get the scale and the zeros that a longer append would
 /// give them. The first element of `page` is the page.
 #[cuda_module]
-mod repack_keys {
+pub mod repack_keys {
     use super::*;
 
     #[kernel(launch_context = launch)]

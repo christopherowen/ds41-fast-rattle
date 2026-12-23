@@ -7,11 +7,12 @@
 //! ranks get the same bits.
 
 use crate::place;
+use cuda_core::DeviceCopy;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU64};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, ptx_asm, thread, warp,
 };
-use ds41_common::put;
+use ds41_common::{Grid, put};
 
 /// Most parts that a rank's vocabulary is cut into, a block for each.
 const PARTS: usize = 16;
@@ -41,104 +42,104 @@ const FOR_SIBLING: [u32; 2] = [0x534F_5531, 0x534F_5532];
 
 /// `ShardLogSumExpTok`: a sum of `exp(x - most)`, and the logit of the drafted token where this rank has it.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, DeviceCopy)]
 pub struct Share {
-    most: f64,
-    sum: f64,
-    logit: f64,
-    found: i32,
-    pad: i32,
+    pub most: f64,
+    pub sum: f64,
+    pub logit: f64,
+    pub found: i32,
+    pub pad: i32,
 }
 
 /// `ShardResidualCand`: the mass of the residual, and its best token or -1.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, DeviceCopy)]
 pub struct Candidate {
-    mass: f64,
-    score: f64,
-    token: i32,
-    pad: i32,
+    pub mass: f64,
+    pub score: f64,
+    pub token: i32,
+    pub pad: i32,
 }
 
 /// `R2PiggybackPacket`: a candidate with the ten sums of `PropCalMomentsShard`, and the target's probability of the
 /// automaton's token.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, DeviceCopy)]
 pub struct Packet {
-    candidate: Candidate,
-    moments: [f64; 10],
-    probability: f64,
+    pub candidate: Candidate,
+    pub moments: [f64; 10],
+    pub probability: f64,
 }
 
 /// `DeviceBlockVerifyR1Slot`
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, DeviceCopy)]
 pub struct Weights {
-    log_z_p: [f64; DEPTH],
-    log_z_q: [f64; DEPTH],
-    log_p: [f64; DEPTH],
-    log_q: [f64; DEPTH],
-    weight: [f64; DEPTH + 1],
-    log_weight: [f64; DEPTH + 1],
-    uniform: [f64; DEPTH + 1],
-    depth: i32,
-    token_depth: i32,
+    pub log_z_p: [f64; DEPTH],
+    pub log_z_q: [f64; DEPTH],
+    pub log_p: [f64; DEPTH],
+    pub log_q: [f64; DEPTH],
+    pub weight: [f64; DEPTH + 1],
+    pub log_weight: [f64; DEPTH + 1],
+    pub uniform: [f64; DEPTH + 1],
+    pub depth: i32,
+    pub token_depth: i32,
 }
 
 /// `DeviceBlockVerifyResult`
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, DeviceCopy)]
 pub struct Verdict {
-    accepted: i32,
-    token: i32,
-    proposed: i32,
-    needs_fallback: i32,
-    sibling_token: i32,
-    pad: i32,
-    weight: [f64; DEPTH + 1],
-    log_weight: [f64; DEPTH + 1],
-    mass: [f64; DEPTH + 1],
+    pub accepted: i32,
+    pub token: i32,
+    pub proposed: i32,
+    pub needs_fallback: i32,
+    pub sibling_token: i32,
+    pub pad: i32,
+    pub weight: [f64; DEPTH + 1],
+    pub log_weight: [f64; DEPTH + 1],
+    pub mass: [f64; DEPTH + 1],
 }
 
 /// `SparseForkSupport`: the tokens that a fork's siblings are drawn from, and how likely each one is.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, DeviceCopy)]
 pub struct Support {
-    count: i32,
-    depth: i32,
-    primary: i32,
-    siblings: i32,
-    sibling: [i32; 2],
-    place: [i32; 2],
-    tokens: [i32; SUPPORT],
-    chances: [[f64; SUPPORT]; 2],
+    pub count: i32,
+    pub depth: i32,
+    pub primary: i32,
+    pub siblings: i32,
+    pub sibling: [i32; 2],
+    pub place: [i32; 2],
+    pub tokens: [i32; SUPPORT],
+    pub chances: [[f64; SUPPORT]; 2],
 }
 
 /// `ShardSparseForkR2Payload`: the residual of each of those tokens, and the mass and the best of all others.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, DeviceCopy)]
 pub struct ForkShare {
-    inside: [f64; SUPPORT],
-    outside: f64,
-    score: f64,
-    token: i32,
-    valid: i32,
-    pad: [i32; 2],
+    pub inside: [f64; SUPPORT],
+    pub outside: f64,
+    pub score: f64,
+    pub token: i32,
+    pub valid: i32,
+    pub pad: [i32; 2],
 }
 
 /// `SparseOtForkDecision`
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, DeviceCopy)]
 pub struct Decision {
-    accepted: i32,
-    sibling: i32,
-    token: i32,
-    sibling_token: i32,
-    needs_fallback: i32,
-    path: i32,
-    chance: [f64; 2],
-    uniform: [f64; 2],
-    mass: [f64; 3],
+    pub accepted: i32,
+    pub sibling: i32,
+    pub token: i32,
+    pub sibling_token: i32,
+    pub needs_fallback: i32,
+    pub path: i32,
+    pub chance: [f64; 2],
+    pub uniform: [f64; 2],
+    pub mass: [f64; 3],
 }
 
 /// The candidates that make up a `ForkShare`, which travels in their place.
@@ -541,7 +542,7 @@ macro_rules! each_logit {
 /// row's drafted token. The rows are the target's, and then as many of the draft's, if `draft` isn't empty. A row less
 /// than zero is one of the automaton's, which has all the mass on one token.
 #[cuda_module]
-mod sum_part {
+pub mod sum_part {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -549,7 +550,7 @@ mod sum_part {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (tokens.len() == rows.len()))]
     pub fn sum_part(
         logits: &[f32], draft: &[f32], rows: &[i32], draft_rows: &[i32], tokens: &[i32], by: &[f64], draft_by: &[f64],
-        mut parts: DisjointSlice<Share>, width: u32, first: u32, count: u32,
+        mut parts: DisjointSlice<Share, Grid>, width: u32, first: u32, count: u32,
     ) {
         static mut MOST: SharedArray<f32, 8> = SharedArray::UNINIT;
         static mut SUMS: SharedArray<f64, 8> = SharedArray::UNINIT;
@@ -642,7 +643,7 @@ mod sum_part {
 
 /// `rt_sharded_logsumexp_and_tok_final_kernel` (:254): puts a row's parts together.
 #[cuda_module]
-mod sum_parts {
+pub mod sum_parts {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -692,7 +693,7 @@ mod sum_parts {
 /// in the proposal, or are empty. If `moments` isn't empty, the kernel also sums the draft's two terms, `base` and
 /// `markov`, over the target and the draft, and gives the target's probability of the automaton's token.
 #[cuda_module]
-mod draw_part {
+pub mod draw_part {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -701,9 +702,9 @@ mod draw_part {
     pub fn draw_part(
         logits: &[f32], draft: &[f32], rows: &[u32], draft_rows: &[i32], by: &[f64], draft_by: &[f64],
         log_weights: &[f64], log_z_p: &[f64], log_z_q: &[f64], seeds: &[u64], positions: &[u64],
-        mut parts: DisjointSlice<Candidate>, width: u32, first: u32, count: u32, domain: u32, kinds: &[u8],
+        mut parts: DisjointSlice<Candidate, Grid>, width: u32, first: u32, count: u32, domain: u32, kinds: &[u8],
         named: &[i32], shares: &[f64], domains: &[u32], base: &[u16], markov: &[u16],
-        mut moments: DisjointSlice<[f64; 10]>, mut probabilities: DisjointSlice<f64>,
+        mut moments: DisjointSlice<[f64; 10], Grid>, mut probabilities: DisjointSlice<f64, Grid>,
     ) {
         static mut BOUND: SharedArray<BlockAtomicU64, 1> = SharedArray::UNINIT;
         static mut MASS: SharedArray<f64, 8> = SharedArray::UNINIT;
@@ -879,7 +880,7 @@ mod draw_part {
 /// `rt_sharded_residual_gumbel_argmax_final_kernel` (:662): puts a row's parts together, and with `moments` also the
 /// packet that takes the sums to the other ranks.
 #[cuda_module]
-mod draw_parts {
+pub mod draw_parts {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -935,7 +936,7 @@ mod draw_parts {
 /// `bv_unpack_r2_piggyback_kernel` (:748): takes the candidates of all ranks out of the packets, unless `candidates` is
 /// empty, and sums the rest of them.
 #[cuda_module]
-mod unpack {
+pub mod unpack {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -979,7 +980,7 @@ mod unpack {
 /// the draft, from the sums of all ranks, and the weights of block verification. The three flat arrays get what the
 /// second round needs. A slot is one warp: eight lanes for the target, eight for the draft, and nine for the uniforms.
 #[cuda_module]
-mod weigh {
+pub mod weigh {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -1122,7 +1123,7 @@ mod weigh {
 /// `bv_merge4_choose_depth_and_token_kernel` (:890): for each slot, how many drafted tokens stay, and the token after
 /// them. `stride` is how many candidates each rank has. `siblings` has the item of a slot's fork, or -1.
 #[cuda_module]
-mod choose {
+pub mod choose {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -1221,7 +1222,7 @@ mod choose {
 /// `rt_sharded_sparse_fork_r2_part_kernel` (:1121): the residual of one row, as `draw_part` has it, but apart for the
 /// tokens that the fork's siblings were drawn from. The weight and the two sums are the first elements of their slices.
 #[cuda_module]
-mod fork_part {
+pub mod fork_part {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -1342,8 +1343,9 @@ mod fork_part {
                 unsafe { (*out).inside[at] = if at < inside { INSIDE[at] } else { 0.0 } };
                 at += 1;
             }
+            let outside = sum_of_8!(MASS, 0);
             unsafe {
-                (*out).outside = sum_of_8!(MASS, 0);
+                (*out).outside = outside;
                 (*out).score = score;
                 (*out).token = token;
                 (*out).valid = valid as i32;
@@ -1370,7 +1372,7 @@ fn is_valid(support: &Support) -> bool {
 /// `rt_sharded_sparse_fork_r2_final_kernel` (:1310): puts the parts together. The result is as long as twelve
 /// candidates, and goes to the other ranks behind them.
 #[cuda_module]
-mod fork_parts {
+pub mod fork_parts {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -1432,7 +1434,7 @@ fn mass_or_zero(value: f64) -> f64 {
 /// first elements of their slices. `first_sibling` and `second_sibling` are the items of the siblings' own rows, or -1,
 /// and `share` is where each rank's `ForkShare` starts among its candidates.
 #[cuda_module]
-mod resolve_fork {
+pub mod resolve_fork {
     use super::*;
 
     #[kernel(launch_context = launch)]

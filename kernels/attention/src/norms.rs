@@ -2,13 +2,13 @@
 //!
 //! The paths and lines are those of ds41-fast's src/runtime.
 
-use crate::prim::{fp8x2, fp8x4, inverse_pair, largest, min_for_all, of_fp8x2, scale_for_fp8, sin_cos};
+use crate::prim::{fp8x2, fp8x4, inverse_pair, largest, of_fp8x2, scale_for_fp8, sin_cos};
 use crate::weight;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, SystemAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::{Quad, difference, put, take};
+use ds41_common::{Grid, Quad, difference, put, take};
 
 /// The rank of the queries' first matrix.
 const RANK: usize = 1280;
@@ -75,7 +75,7 @@ macro_rules! back {
 macro_rules! norm_to_fp8 {
     ($name:ident, [$($rows:tt)*], $($get:ident)?, $back:ident) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -150,7 +150,7 @@ norm_to_fp8!(norm_to_fp8, [&[Quad]], , drop);
 /// `rt_kv_win_norm_rope_fp8qdq_kernel` (06_norm_rope_quant.cuh:125): norms the window's new keys and values, rotates
 /// the last 64 dimensions by the position, and rounds to e4m3 and back, with a scale for each 32 values.
 #[cuda_module]
-mod norm_window {
+pub mod norm_window {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -223,7 +223,7 @@ mod norm_window {
 /// all rows are of `slot`. With `pairs`, only the rows at an odd position hold anything. The others are normed all the
 /// same.
 #[cuda_module]
-mod norm_rows {
+pub mod norm_rows {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -265,7 +265,7 @@ mod norm_rows {
             if slot < SLOTS {
                 if first.len() > 0 {
                     let position = if positions.len() > 0 { positions[row].max(0) as u32 } else { 0 };
-                    min_for_all(&first[slot], position);
+                    first[slot].fetch_min(position, Relaxed);
                     fence::threadfence_system();
                 }
                 faults[slot].store(if mark.len() > 0 { mark[0] } else { number }, Relaxed);
@@ -284,7 +284,7 @@ mod norm_rows {
 /// `rt_rmsnorm_scale_and_quant_fp8_kernel` (06_norm_rope_quant.cuh:271): the end of a norm whose scale another kernel
 /// worked out. The rows are of 5120, the only ones that ds41-fast has.
 #[cuda_module]
-mod scale_and_fp8 {
+pub mod scale_and_fp8 {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -326,7 +326,7 @@ mod scale_and_fp8 {
 macro_rules! rotate {
     ($name:ident, $heads:literal, $threads:literal) => {
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -335,7 +335,7 @@ macro_rules! rotate {
                 positions.len() == rows, speeds.len() == 32,
             ))]
             pub fn $name(
-                mut x: DisjointSlice<u32>, positions: &[i32], speeds: &[f32], rows: u32, heads: u32, dim: u32,
+                mut x: DisjointSlice<u32, Grid>, positions: &[i32], speeds: &[f32], rows: u32, heads: u32, dim: u32,
                 back: u32,
             ) {
                 let _ = launch;

@@ -554,7 +554,7 @@ ROOT = float(np.float32(512 ** -0.5)); PARTED = dict(picked=(512, 5, 0, 200), sp
 def attend(name, per, room, cpp):
     def make(rng, splits, **how):
         b, theirs, ours, a, c, last = attention(rng, **how); m, heads = a[:2]; b.update(parts=junk(rng, (m, heads, splits, 256), np.uint64), shares=junk(rng, (m, heads, splits, 2), np.float32)); grid = (splits + 1, heads // per, m + 1)
-        return b, Call(f'lctx_csa2_flash_decode_cqsp_splitk_kernel<{cpp}>', grid, 128, [*theirs, 'parts', 'shares', ROOT, *a, splits, *last], shared=room), Call(name, grid, 128, [*ours, Slice('parts'), Slice('shares'), ROOT, *c, splits], shared=room)
+        return b, Call(f'lctx_csa2_flash_decode_cqsp_splitk_kernel<{cpp}>', grid, 128, [*theirs, 'parts', 'shares', ROOT, *a, splits, *last], shared=room), Call(name, (splits * (heads // per + 1), m + 1), 128, [*ours, Slice('parts'), Slice('shares'), ROOT, *c, splits], shared=room)
     return make
 
 
@@ -569,13 +569,13 @@ for per, room in (16, 50176), (8, 41856), (4, 37760):
 @test('attend_16_whole', fused='ptxas 13.5.79 leaves the products apart: the machine code has an FADD before each of the 12 MUFU.EX2, as attend_16 has', cases=[dict(picked=(512, 5, 0, 200)), dict(picked=(70, 100), wide=False, table=False, inline=True)], flips=0)
 def _(rng, **how):
     b, theirs, ours, a, c, last = attention(rng, found=False, moved=False, **how); m, heads = a[:2]; b.update(none=np.zeros(1, np.uint64)); theirs = [it for k, it in enumerate(theirs) if k not in (5, 9)]
-    return b, Call('rt_csa2_swa_flash_attn_cqsp_v2_kernel', (heads // 16, m + 1), 128, [*theirs, ROOT, *a, *last], shared=50176), Call('attend_16', (1, heads // 16, m + 1), 128, [*ours, Slice('none', 0), Slice('none', 0), ROOT, *c, 1], shared=50176)
+    return b, Call('rt_csa2_swa_flash_attn_cqsp_v2_kernel', (heads // 16, m + 1), 128, [*theirs, ROOT, *a, *last], shared=50176), Call('attend_16', (heads // 16, m + 1), 128, [*ours, Slice('none', 0), Slice('none', 0), ROOT, *c, 1], shared=50176)
 
 
 def attend_in_turn(name, per, fine):
     def make(rng, **how):
         b, theirs, ours, a, c, last = attention(rng, **how); m, heads = a[:2]; grid = (1, heads // per, m + 1); room = per * 64 * 16 + 32768 + 1664 + per * 4096
-        return b, Call(f'lctx_csa2_flash_decode_cqsp_serial3_kernel<{"true" if fine else "false"}, {per}>', grid, 128, [*theirs, ROOT, *a, *last], shared=room), Call(name, grid, 128, [*ours, ROOT, *c], shared=room - 768)
+        return b, Call(f'lctx_csa2_flash_decode_cqsp_serial3_kernel<{"true" if fine else "false"}, {per}>', grid, 128, [*theirs, ROOT, *a, *last], shared=room), Call(name, grid[1:], 128, [*ours, ROOT, *c], shared=room - 768)
     return make
 
 
@@ -643,9 +643,9 @@ def groups(name, cpp):
         n = n or (128 if cpp else 160)
         b = dict(**named(a=matrix(rng, m, k * count), w=right_matrix(rng, first + n * count, k)), codes=junk(rng, (m, n * count), np.uint8), scales=junk(rng, (m, n * count // 32), np.uint8)); b['a'][m // 3] = 0; step = k // 64
         ours = [Slice('a'), Slice('a_by'), Slice('w'), Slice('w_by'), Slice('codes', m * n * count // 4), Slice('scales'), m, *([n] if cpp else []), step, step * count, step, n * count, n, first, n]
-        if cpp: grid = ((n + 127) // 128, (m + 127) // 128, count); return b, Call(cpp, grid, 256, ['a', 'a_by', 'w', 'w_by', None, m, n, k, first, 0, k, k * count, k, n * count, n, n, 'codes', 'scales', 0, None, None, None, None, None, 0]), Call(name, grid, 256, ours)
+        if cpp: grid = ((n + 127) // 128, (m + 127) // 128, count); return b, Call(cpp, grid, 256, ['a', 'a_by', 'w', 'w_by', None, m, n, k, first, 0, k, k * count, k, n * count, n, n, 'codes', 'scales', 0, None, None, None, None, None, 0]), Call(name, (grid[0] * grid[1], count), 256, ours)
         args = Struct('12Q11i4x', 'a', 'a_by', 'w', 'w_by', None, None, None, None, 'codes', 'scales', None, None, m, n, 0, k, k * count, k * count // 32, k, n * count, n, first, n)
-        return b, Call(NARROW.format(1), (n // 32, 1, count), 256, [args]), Call(name, (n // 32, 1, count), 256, ours)
+        return b, Call(NARROW.format(1), (n // 32, 1, count), 256, [args]), Call(name, (n // 32, count), 256, ours)
     return make
 
 
@@ -697,7 +697,7 @@ TILED = [dict(picked=(512, 5, 0, 200)), dict(picked=(77, 3), wide=False, table=F
 def in_tiles(rng, splits=1, **how):
     b, theirs, ours, a, c, last = attention(rng, found=False, **how); m, heads = a[:2]; grid = (splits, heads // 16, m + 1)
     b.update(out=junk(rng, (m, heads, 512), np.uint16), parts=junk(rng, (m, heads, splits, 256), np.uint64), shares=junk(rng, (m, heads, splits, 2), np.float32)); places = theirs[:4] + [None] + theirs[6:9] + theirs[10:14]
-    return b, Call('rt_csa2_swa_flash_attn_tc_kernel', grid, 256, [*places, 'out', 'parts', 'shares', ROOT, *a, splits, 'entries', *last]), Call('attend_in_tiles', grid, 256, [*ours[:9], *ours[10:15], Slice('out', m * heads * 256), Slice('parts'), Slice('shares'), ROOT, *c, splits])
+    return b, Call('rt_csa2_swa_flash_attn_tc_kernel', grid, 256, [*places, 'out', 'parts', 'shares', ROOT, *a, splits, 'entries', *last]), Call('attend_in_tiles', (splits * (heads // 16 + 1), m + 1), 256, [*ours[:9], *ours[10:15], Slice('out', m * heads * 256), Slice('parts'), Slice('shares'), ROOT, *c, splits])
 
 
 test('attend_in_tiles', cases=TILED, flips=16, fused=APART)(in_tiles)

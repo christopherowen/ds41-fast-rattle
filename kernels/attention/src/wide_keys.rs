@@ -16,7 +16,7 @@ use cuda_device::{
     DisjointSlice, DynamicSharedArray, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
     wmma,
 };
-use ds41_common::{NOTHING, Quad, put, take};
+use ds41_common::{Grid, NOTHING, Quad, put, take};
 
 /// Pieces of 16 bytes in a key or in a head's query: 128 numbers.
 const PIECES: usize = 16;
@@ -145,7 +145,7 @@ const _: () = assert!(size_of::<RoomFor4>() == 49696);
 /// `rt_csa2_indexer_q4_tc_kernel` (:153): the best keys of four rows of one slot. Two warps have the queries of a row
 /// in registers, and share 32 keys at a time.
 #[cuda_module]
-mod search_wide_4 {
+pub mod search_wide_4 {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -179,7 +179,7 @@ mod search_wide_4 {
                     if thread == 0 && layer == BLOCK_LAYER {
                         put!(block_counts, first + q, 0);
                     }
-                    write_keys::<256>(&mut tops, &mut top_counts, first + q, length(q), thread, |i| i as i32);
+                    write_keys::<256, _>(&mut tops, &mut top_counts, first + q, length(q), thread, |i| i as i32);
                 }
             });
             return;
@@ -234,24 +234,18 @@ mod search_wide_4 {
             if active && (base as i32) < keys {
                 let from = stage * 512;
                 let mut sums = [[[0.0f32; 4]; 2]; 2];
-                let mut tiles_of = [
-                    keys_of(tiles, from, half * 16, 0),
-                    keys_of(tiles, from, half * 16 + 8, 0),
-                ];
+                let both = |k| [keys_of(tiles, from, half * 16, k), keys_of(tiles, from, half * 16 + 8, k)];
+                let mut tiles_of = [[[0; 4]; 2]; 4];
+                tiles_of[0] = both(0);
                 each!(k in 4 {
-                    let mut next = [[0; 4]; 2];
                     if k < 3 {
-                        next = [
-                            keys_of(tiles, from, half * 16, k + 1),
-                            keys_of(tiles, from, half * 16 + 8, k + 1),
-                        ];
+                        tiles_of[k + 1] = both(k + 1);
                     }
-                    let [low, high] = tiles_of;
+                    let [low, high] = tiles_of[k];
                     part.multiply(&mut sums[0], k * 2, [low[0], low[1]]);
                     part.multiply(&mut sums[1], k * 2, [high[0], high[1]]);
                     part.multiply(&mut sums[0], k * 2 + 1, [low[2], low[3]]);
                     part.multiply(&mut sums[1], k * 2 + 1, [high[2], high[3]]);
-                    tiles_of = next;
                 });
                 let (low, high) = (part.scores(&sums[0]), part.scores(&sums[1]));
                 let key = (base + half * 16 + (lane & 3) * 2) as i32;
@@ -288,12 +282,12 @@ mod search_wide_4 {
                     put!(block_counts, first + q, 0);
                 }
                 if keys <= TOP as i32 {
-                    write_keys::<256>(&mut tops, &mut top_counts, first + q, keys, thread, |i| i as i32);
+                    write_keys::<256, _>(&mut tops, &mut top_counts, first + q, keys, thread, |i| i as i32);
                 } else {
                     if list.count() > 0 {
                         list.merge::<256>(thread, true);
                     }
-                    list.finish::<256>(&mut tops, &mut top_counts, first + q, rows, keys, thread);
+                    list.finish::<256, _>(&mut tops, &mut top_counts, first + q, rows, keys, thread);
                 }
             }
         });
@@ -316,7 +310,7 @@ const _: () = assert!(size_of::<RoomFor1>() == 49808);
 /// parts' lists are left for `join_wide`. Layers after 20 only look at the blocks of eight keys that layer 20 picked,
 /// if the row is long. Each warp has eight of the 64 keys.
 #[cuda_module]
-mod search_wide {
+pub mod search_wide {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -328,9 +322,10 @@ mod search_wide {
     ))]
     pub fn search_wide(
         queries: &[Heads], weights: &[f32], slots: &[i32], positions: &[i32], pages: &[i32], wide: &[WidePage],
-        packed: &[KeyPage], mut tops: DisjointSlice<i32>, mut top_counts: DisjointSlice<i32>, blocks: &[i32],
-        mut block_counts: DisjointSlice<i32>, mut part_scores: DisjointSlice<f32>, mut part_keys: DisjointSlice<i32>,
-        mut part_counts: DisjointSlice<i32>, layer: i32, source: u32, ratio: u32, pages_per_slot: u32, splits: u32,
+        packed: &[KeyPage], mut tops: DisjointSlice<i32, Grid>, mut top_counts: DisjointSlice<i32, Grid>,
+        blocks: &[i32], mut block_counts: DisjointSlice<i32, Grid>, mut part_scores: DisjointSlice<f32, Grid>,
+        mut part_keys: DisjointSlice<i32, Grid>, mut part_counts: DisjointSlice<i32, Grid>, layer: i32, source: u32,
+        ratio: u32, pages_per_slot: u32, splits: u32,
     ) {
         let _ = launch;
         let (row, split) = (thread::blockIdx_y() as usize, thread::blockIdx_x() as usize);
@@ -345,7 +340,7 @@ mod search_wide {
                 if thread == 0 && layer == BLOCK_LAYER {
                     put!(block_counts, row, 0);
                 }
-                write_keys::<256>(&mut tops, &mut top_counts, row, keys, thread, |i| i as i32);
+                write_keys::<256, _>(&mut tops, &mut top_counts, row, keys, thread, |i| i as i32);
             }
             return;
         }
@@ -462,7 +457,7 @@ mod search_wide {
             if thread == 0 && layer == BLOCK_LAYER && keys < BLOCK_KEYS as i32 {
                 put!(block_counts, row, 0);
             }
-            best.finish::<256>(&mut tops, &mut top_counts, row, rows, keys, thread);
+            best.finish::<256, _>(&mut tops, &mut top_counts, row, rows, keys, thread);
             return;
         }
         let part = row * splits + split;
@@ -490,7 +485,7 @@ mod search_wide {
 /// `rt_csa2_indexer_split_merge_kernel` (:705): the best keys of a row out of the lists that `search_wide` left for its
 /// parts. Rows of up to 512 keys are done already.
 #[cuda_module]
-mod join_wide {
+pub mod join_wide {
     use super::*;
 
     #[kernel(launch_context = launch)]
@@ -553,7 +548,7 @@ mod join_wide {
         if thread == 0 && layer == BLOCK_LAYER && keys < BLOCK_KEYS as i32 {
             put!(block_counts, row, 0);
         }
-        best.finish::<256>(&mut tops, &mut top_counts, row, positions.len(), keys, thread);
+        best.finish::<256, _>(&mut tops, &mut top_counts, row, positions.len(), keys, thread);
     }
 }
 
@@ -573,7 +568,7 @@ macro_rules! score_wide {
         [$($keys:ident: $keys_type:ty)?]) => {
         $(#[$doc])*
         #[cuda_module]
-        mod $name {
+        pub mod $name {
             use super::*;
 
             #[kernel(launch_context = launch)]
@@ -585,10 +580,10 @@ macro_rules! score_wide {
             ))]
             pub fn $name(
                 queries: &[Heads], weights: &[f32], slots: &[i32], positions: &[i32], pages: &[i32],
-                $($wide: &[$wide_type],)? $($keys: &[$keys_type],)? mut scores: DisjointSlice<u32>,
-                mut histogram: DisjointSlice<u32>, mut tops: DisjointSlice<i32>, mut top_counts: DisjointSlice<i32>,
-                mut block_counts: DisjointSlice<i32>, layer: i32, source: u32, ratio: u32, pages_per_slot: u32,
-                splits: u32, stride: u32,
+                $($wide: &[$wide_type],)? $($keys: &[$keys_type],)? mut scores: DisjointSlice<u32, Grid>,
+                mut histogram: DisjointSlice<u32, Grid>, mut tops: DisjointSlice<i32, Grid>,
+                mut top_counts: DisjointSlice<i32, Grid>, mut block_counts: DisjointSlice<i32, Grid>, layer: i32,
+                source: u32, ratio: u32, pages_per_slot: u32, splits: u32, stride: u32,
             ) {
                 let _ = launch;
                 let (row, split) = (thread::blockIdx_y() as usize, thread::blockIdx_x() as usize);
@@ -604,7 +599,7 @@ macro_rules! score_wide {
                         if thread == 0 && layer == BLOCK_LAYER {
                             put!(block_counts, row, 0);
                         }
-                        write_keys::<256>(&mut tops, &mut top_counts, row, keys, thread, |i| i as i32);
+                        write_keys::<256, _>(&mut tops, &mut top_counts, row, keys, thread, |i| i as i32);
                     }
                     return;
                 }
