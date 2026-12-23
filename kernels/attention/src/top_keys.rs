@@ -7,7 +7,7 @@
 
 use crate::prim::{fp4x8, largest_x2, of_fp4x8, scale_for_fp4, sync_any};
 use crate::{cast, place, take};
-use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32, DeviceAtomicU32};
+use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread,
     verify, warp,
@@ -42,7 +42,7 @@ const SEEDS: i32 = 2048;
 #[repr(C, align(16))]
 #[derive(Clone, Copy)]
 pub struct Query {
-    pub values: [[Quad; 4]; HEADS],
+    pub values: [[u32; 16]; HEADS],
     pub scales: [u32; HEADS],
 }
 
@@ -56,7 +56,7 @@ pub struct Groups {
 
 #[repr(C, align(8))]
 #[derive(Clone, Copy)]
-struct Pair(u32, u32);
+pub struct Pair(pub u32, pub u32);
 
 /// A shared array as a pointer to a plain one, whose indexes are checked.
 #[macro_export]
@@ -82,12 +82,24 @@ pub fn add<const N: usize>(words: *mut [u32; N], at: usize, by: u32) -> u32 {
 }
 
 /// Adds to a word of a buffer that other blocks add to as well. Gives what it was.
+#[macro_export]
 macro_rules! add_global {
     ($to:ident, $at:expr, $by:expr) => {{
         let by: u32 = $by;
-        let word: *mut u32 = place!($to, $at, 1);
-        unsafe { (*(word as *const DeviceAtomicU32)).fetch_add(by, Relaxed) }
+        let word: *mut u32 = $crate::place!($to, $at, 1);
+        let word = word as *const cuda_device::atomic::DeviceAtomicU32;
+        unsafe { (*word).fetch_add(by, cuda_device::atomic::AtomicOrdering::Relaxed) }
     }};
+}
+
+/// The entry of a page table, if the page has keys of a row with `keys` keys, or -1.
+#[inline(always)]
+pub fn entry_of(pages: &[i32], slot: i32, source: u32, pages_per_slot: u32, page: usize, keys: i32) -> i32 {
+    if ((page * PAGE) as i32) < keys {
+        pages[(slot as usize * SOURCES + source as usize) * pages_per_slot as usize + page]
+    } else {
+        -1
+    }
 }
 
 /// How many keys a row has before its position.
@@ -1515,7 +1527,7 @@ mod pack_queries {
         }
         let to: *mut Query = place!(packed, row, 1);
         unsafe {
-            (*to).values[head][part] = Quad(codes[0], codes[1], codes[2], codes[3]);
+            *((&raw mut (*to).values[head][part * 4]) as *mut Quad) = Quad(codes[0], codes[1], codes[2], codes[3]);
             *((&raw mut (*to).scales[head]) as *mut u8).add(part) = scale as u8;
         }
         if rounded.len() > 0 {

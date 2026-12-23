@@ -14,10 +14,10 @@ include/ds41_csa2_longctx.cuh lctx_csa2_flash_decode_cqsp_serial3_kernel todo 49
 include/ds41_csa2_longctx.cuh lctx_csa2_flash_decode_cqsp_splitk_kernel never 629 lines
 include/ds41_csa2_longctx.cuh lctx_csa2_flash_split_merge_kernel todo 6 lines
 include/ds41_csa2_longctx.cuh lctx_csa2_flash_split_merge_pdl_kernel never 6 lines
-include/ds41_csa2_longctx.cuh lctx_csa2_indexer_cand_mxf4_kernel todo 168 lines
+include/ds41_csa2_longctx.cuh lctx_csa2_indexer_cand_mxf4_kernel ported key_scores::score_candidates (<true>, the only one launched)
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_decode_mxf4_splitk_kernel never
-include/ds41_csa2_longctx.cuh lctx_csa2_indexer_grouped_radix_score_kernel todo 26 lines
-include/ds41_csa2_longctx.cuh lctx_csa2_indexer_mq_mxf4_radix_score_kernel todo
+include/ds41_csa2_longctx.cuh lctx_csa2_indexer_grouped_radix_score_kernel ported key_scores::score_groups (<512, false>), key_scores::score_groups_screened (<512, true>)
+include/ds41_csa2_longctx.cuh lctx_csa2_indexer_mq_mxf4_radix_score_kernel ported key_scores::score_1, score_2, score_4, score_6 and score_8_rows, with _forks and _screened for <.., FORKS, SCREEN>
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_mq_splitk_score_kernel todo 365 lines
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_prefill_mxf4_kernel todo
 include/ds41_csa2_longctx.cuh lctx_csa2_indexer_prefill_mxf4_q4_256t_kernel todo 221 lines

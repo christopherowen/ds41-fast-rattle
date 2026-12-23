@@ -3,7 +3,7 @@
 //! The conversions are those of ds41-fast's include/ds41_cuda_primitives.cuh for PTX 9.2, instruction by instruction,
 //! so that both give the same bits for every input. A scale is a ue8m0 byte, two to the power of `scale - 127`.
 
-use cuda_device::{convert, ptx_asm, warp};
+use cuda_device::{convert, ptx_asm, shared, warp};
 use ds41_common::Quad;
 pub use ds41_common::inverse;
 
@@ -310,6 +310,39 @@ pub unsafe fn store4(to: *mut Quad, value: Quad, policy: u64) {
             "st.global.L2::cache_hint.v4.u32 [%0], {%1,%2,%3,%4}, %5;",
             in("l") to as u64, in("r") value.0, in("r") value.1, in("r") value.2, in("r") value.3, in("l") policy,
             clobber("memory"),
+        )
+    };
+}
+
+/// Sixteen rows of 64 e2m1 codes by eight columns of them, added to `sum`. `a` and `b` are the lane's fragments, and the
+/// lower half of `scale_a` and of `scale_b` has its scales for each 32 of the 64. The device library has this too, but
+/// only for sm_120a. All lanes must come here.
+#[inline(always)]
+pub fn multiply_fp4(sum: [f32; 4], a: [u32; 4], b: [u32; 2], scale_a: u32, scale_b: u32) -> [f32; 4] {
+    let [mut c0, mut c1, mut c2, mut c3] = sum;
+    unsafe {
+        ptx_asm!(
+            "mma.sync.aligned.m16n8k64.row.col.kind::mxf4.block_scale.scale_vec::2X.f32.e2m1.e2m1.f32.ue8m0
+             {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, %10, {%12,%12}, %11, {%12,%12};",
+            inout("+f") c0, inout("+f") c1, inout("+f") c2, inout("+f") c3,
+            in("r") a[0], in("r") a[1], in("r") a[2], in("r") a[3], in("r") b[0], in("r") b[1],
+            in("r") scale_a, in("r") scale_b, in("h") 0u16, options(register_only),
+        )
+    };
+    [c0, c1, c2, c3]
+}
+
+/// Starts to copy 16 bytes to shared memory, with a hint. They are there after a wait for the group of copies.
+///
+/// # Safety
+/// Nothing may touch the place in shared memory before that wait.
+#[inline(always)]
+pub unsafe fn copy4(to: *mut Quad, from: &Quad, policy: u64) {
+    unsafe {
+        ptx_asm!(
+            "cp.async.cg.shared.global.L2::cache_hint [%0], [%1], 16, %2;",
+            in("r") shared::cvta_generic_to_shared_u32(to as *const u8), in("l") from as *const Quad as u64,
+            in("l") policy, clobber("memory"),
         )
     };
 }

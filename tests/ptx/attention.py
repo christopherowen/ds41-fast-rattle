@@ -403,5 +403,61 @@ def _(rng, m=3):
 def _(rng, n=5 * 32):
     b = dict(weights=floats(rng, n, -6, 2)); return b, Call('lctx_scale_index_weights_kernel', 1, 256, ['weights', n]), Call('scale_weights', 1, 256, [Slice('weights')])
 
+# ---------------------------------------------------------------- key_scores.rs
+def index(rng, keys, ratio, slots=None, pages=48, shared=False, low=0.3):
+    """Rows with these numbers of keys, their queries, and the store of keys with a page table for each of four slots."""
+    m = len(keys); slots = np.zeros(m, np.int32) + 2 if slots is None else np.array(slots, np.int32); n = 4 * 4 * pages; at = rng.permutation(n + 7)[:n].reshape(4, 4, pages).astype(np.int32)
+    if shared: at[1:, :, :pages // 2] = at[0, :, :pages // 2]; at[2, :, pages // 2:] = at[1, :, pages // 2:]
+    store = key_pages(rng, n + 7); store[:, 4096:] = scales(rng, (n + 7, 256), 112, 118); store[rng.random(n + 7) < low, 4096:] = 110; store[3, 4096 + 21] = 255
+    return dict(queries=queries(rng, m), weights=index_weights(rng, m) * rng.choice([-1, 1, 1, 1], (m, 32)).astype(np.float32), slots=slots, positions=positions_of(keys, ratio), pages=at, keys=store)
+
+
+INDEX = ['queries', 'weights', 'slots', 'positions', 'pages', 'keys']
+
+
+def index_slices(b): return [Slice('queries', len(b['queries'])), Slice('weights'), Slice('slots'), Slice('positions'), Slice('pages'), Slice('keys', len(b['keys']))]
+
+
+def scorer(width, forks, screen):
+    def make(rng, keys, parts=3, slots=None, seeds=0, rank=0, ranks=1, layer=8, ratio=2, stride=2816):
+        m = len(keys); b = dict(index(rng, keys, ratio, slots, shared=forks), scores=junk(rng, (m, stride), np.uint32), bins=rng.integers(0, 9, (m, 2048)).astype(np.uint32), tops=junk(rng, (m, 512), np.int32), n=junk(rng, m, np.int32), blocks=junk(rng, m, np.int32), cutoffs=rng.choice([0, 90, 112, 115, 119], m).astype(np.int32))
+        if screen: b['cutoffs'][:] = 115; b['cutoffs'][-1] = rng.choice([115, 119]); b['cutoffs'][0] = rng.choice([112, 0, 115])
+        threads = 192 if width == 6 else 256; grid = (parts, (m + width - 1) // width); most = max(keys) if ranks > 1 else 0; rest = [parts, stride, rank, ranks, most, seeds]
+        return b, Call(f'lctx_csa2_indexer_mq_mxf4_radix_score_kernel<{width},512,{str(forks).lower()},{str(screen).lower()}>', grid, threads, INDEX + ['scores', 'bins', 'tops', 'n', 'blocks', m, layer, 1, ratio, 48, *rest, 'cutoffs' if screen else None], shared=8704 + width * 4096), \
+            Call(f'score_{width}{"_rows" if width == 8 and not forks else ""}{"_forks" if forks else ""}{"_screened" if screen else ""}', grid, threads, [*index_slices(b), *[Slice(k) for k in ('scores', 'bins', 'tops', 'n', 'blocks')], layer, 1, ratio, 48, *rest, Slice('cutoffs', None if screen else 0)])
+    return make
+
+
+def lengths(width, low, high): return tuple(int(k) for k in np.linspace(low, high, width).round())
+
+
+for width in (1, 2, 4, 6, 8):
+    for forks in (False, True)[:1 if width == 1 else 2]:
+        slots = [0, 1, 2, 1, 0, 3, 2, 2, 1][:width + 1] if forks else None; whole = lengths(width, 1500, 501) + (1377,); long = (2751,) + lengths(width, 2816, 2300)[1:] + (2100,)
+        name = f'score_{width}{"_rows" if width == 8 and not forks else ""}{"_forks" if forks else ""}'
+        test(name, flips=16, cases=[dict(keys=whole, slots=slots), dict(keys=(512, 3, 500, 100, 7, 0, 77, 508, 9)[:width], layer=20), dict(keys=(700,) + whole[1:], rank=1, ranks=4, parts=1, slots=slots), dict(keys=long, seeds=1, slots=slots)])(scorer(width, forks, False))
+        test(name + '_screened', flips=16, cases=[dict(keys=long, slots=slots), dict(keys=(2816,) * width, rank=0, ranks=1, parts=2, slots=slots and [1] * width), dict(keys=(100,) * width)])(scorer(width, forks, True))
+
+
+def grouped(screen):
+    def make(rng, first, keys, seeds=0, budget=9, most=4, layer=8, ratio=2, stride=2816):
+        m = len(keys); slots = np.repeat(np.arange(len(first) - 1) % 4, np.diff(first)); b = dict(index(rng, keys, ratio, slots), scores=junk(rng, (m, stride), np.uint32), bins=np.zeros((m, 2048), np.uint32), tops=junk(rng, (m, 512), np.int32), n=junk(rng, m, np.int32), blocks=junk(rng, m, np.int32), cutoffs=np.full(m, 115, np.int32), groups=np.array([len(first) - 1, *first, *[0] * (33 - len(first))], np.uint8))
+        return b, Call(f'lctx_csa2_indexer_grouped_radix_score_kernel<512,{str(screen).lower()}>', budget, 256, INDEX + ['scores', 'bins', 'tops', 'n', 'blocks', 'groups', np.array([budget, 1, most], np.int32).tobytes(), layer, 1, ratio, 48, stride, seeds, 'cutoffs' if screen else None], shared=8704 + 8 * 4096), \
+            Call('score_groups_screened' if screen else 'score_groups', budget, 256, [*index_slices(b), *[Slice(k) for k in ('scores', 'bins', 'tops', 'n', 'blocks')], Slice('groups', 1), budget, 1, most, layer, 1, ratio, 48, stride, seeds, Slice('cutoffs', None if screen else 0)])
+    return make
+
+
+GROUPS = dict(first=(0, 1, 3, 6, 11), keys=(2816, 2300, 2751, 900, 1200, 513, 2100, 2200, 2300, 400, 2816))
+test('score_groups', flips=16, cases=[GROUPS, dict(GROUPS, seeds=1), dict(first=(0, 0), keys=(9,)), dict(first=(0,), keys=(9,)), dict(first=(0, 1, 3), keys=(500, 3, 512), layer=20)])(grouped(False))
+test('score_groups_screened', flips=16, cases=[GROUPS, dict(first=(0, 1, 3), keys=(500, 3, 512), layer=20)])(grouped(True))
+
+
+@test('score_candidates')
+def _(rng, ratio=2, parts=3):
+    keys = [2500, 3001, 1031, 512, 17000, 2999]; n = np.array([100, 65, 0, 0, 0, 64], np.int32); m = len(keys); blocks = np.full((m, 2048), -1, np.int32)
+    for row in range(m): last = (keys[row] - 1) // 8; blocks[row, :n[row]] = np.sort(np.append(rng.permutation(last)[:max(0, n[row] - 1)], last))[:n[row]]
+    b = dict(index(rng, keys, ratio, [0, 1, 2, 3, 0, 1], pages=270), blocks=blocks, n=n, low=junk(rng, (m, 8192), np.uint32), high=junk(rng, (m, 8192), np.uint32))
+    return b, Call('lctx_csa2_indexer_cand_mxf4_kernel<true>', (parts, m), 256, INDEX + ['blocks', 'n', None, 'low', None, None, m, 1, ratio, 270, parts, 'high']), Call('score_candidates', (parts, m), 256, [*index_slices(b), Slice('blocks'), Slice('n'), Slice('low'), Slice('high'), 1, ratio, 270, parts])
+
 
 if __name__ == '__main__': main('attention')
