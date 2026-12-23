@@ -4,9 +4,8 @@
 //!
 //! The paths and lines are those of include/ds41_dspark_int8_head.cuh of ds41-fast, at the commit in upstreams.json.
 
-use crate::learned::{finite, finite64};
 use crate::noise::*;
-use crate::values::to_bf16;
+use crate::values::{finite, finite64, to_bf16};
 use cuda_core::DeviceCopy;
 use cuda_device::atomic::SystemAtomicU32;
 use cuda_device::{

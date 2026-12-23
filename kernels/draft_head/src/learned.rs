@@ -5,6 +5,7 @@
 //! its weights, eight to a `u128`. What isn't finite counts as zero.
 
 use crate::hint;
+use crate::values::{finite, finite64};
 use cuda_core::DeviceCopy;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
 use cuda_device::{
@@ -43,16 +44,6 @@ pub struct Verdict {
     pub w: [f64; 9],
     pub log_w: [f64; 9],
     pub residual_mass: [f64; 9],
-}
-
-#[inline(always)]
-pub fn finite(value: f32) -> bool {
-    value.to_bits() & 0x7F80_0000 != 0x7F80_0000
-}
-
-#[inline(always)]
-pub fn finite64(value: f64) -> bool {
-    value.abs() < f64::INFINITY
 }
 
 /// `clamp_finite_f32`.

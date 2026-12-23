@@ -2,21 +2,23 @@
 //!
 //! This program only builds the kernels. `tests/ptx/draft_head.py` compares them with those of ds41-fast.
 
-// mod calibrate;
+mod adapter;
+mod calibrate;
 #[allow(dead_code)]
-// mod candidates;
-// mod choose;
-// mod heads;
+mod candidates;
+mod choose;
+mod heads;
+mod gather_once;
 #[allow(dead_code)]
 mod hint;
-// mod learned;
-// mod markov;
+mod learned;
+mod markov;
 mod noise;
 mod refiner;
-// mod shortlist;
+mod shortlist;
 #[allow(dead_code)]
 mod values;
-// mod weights;
+mod weights;
 
 /// Four words as the sixteen bytes that a store takes at once.
 #[inline(always)]

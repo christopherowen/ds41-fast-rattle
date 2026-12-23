@@ -3,6 +3,16 @@
 use crate::hint;
 use cuda_device::{convert, ptx_asm};
 
+#[inline(always)]
+pub fn finite(value: f32) -> bool {
+    value.to_bits() & 0x7F80_0000 != 0x7F80_0000
+}
+
+#[inline(always)]
+pub fn finite64(value: f64) -> bool {
+    value.abs() < f64::INFINITY
+}
+
 /// The four bytes of a word as numbers with a sign.
 #[inline(always)]
 fn signed(word: u32) -> [f32; 4] {
@@ -57,6 +67,20 @@ pub fn adapt(value: f32, u: &[u128], h: &[f32; 16], by: f32, token: usize) -> f3
     let first = (two(a[0], 0) + two(a[1], 2)) + (two(a[2], 4) + two(a[3], 6));
     let second = (two(b[0], 8) + two(b[1], 10)) + (two(b[2], 12) + two(b[3], 14));
     by.mul_add((first + second).tanh(), value)
+}
+
+/// `a * b - c` as nvcc leaves it to ptxas: a product and a difference without a rounding mode, which ptxas may make one
+/// instruction of. LLVM would do so itself.
+#[inline(always)]
+pub fn times_less(a: f32, b: f32, c: f32) -> f32 {
+    let it: f32;
+    unsafe {
+        ptx_asm!(
+            "{ .reg .f32 one; mul.f32 one, %1, %2; sub.f32 %0, one, %3; }",
+            out("=f") it, in("f") a, in("f") b, in("f") c, options(register_only),
+        )
+    };
+    it
 }
 
 /// Adds eight products to a sum, from the first to the last.

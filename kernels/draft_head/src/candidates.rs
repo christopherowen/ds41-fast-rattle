@@ -4,8 +4,8 @@
 //!
 //! The paths and lines are those of include/ds41_gumbel_top8_switch.hpp of ds41-fast, at the commit in upstreams.json.
 
-use crate::learned::finite;
 use crate::noise::random_bits;
+use crate::values::finite;
 use cuda_core::DeviceCopy;
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread};
 use ds41_common::put;

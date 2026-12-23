@@ -6,9 +6,8 @@
 
 use crate::candidates::{Candidates, NONE, Rest, better, insert, inverse, push};
 use crate::hint;
-use crate::learned::finite;
 use crate::noise::*;
-use crate::values::{adapt, dot, from_bf16, from_int8, to_bf16};
+use crate::values::{adapt, dot, finite, from_bf16, from_int8, to_bf16};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicI32, BlockAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,

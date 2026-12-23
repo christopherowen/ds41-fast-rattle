@@ -430,6 +430,49 @@ def _(rng, ranks=4, each=60, depths=3, base_scale=1.1, scale=1.3, mailed=True, p
         Call('choose_listed', 1, 256, [Slice('listed', ranks * depths * each), Slice('previous'), Slice('embedding'), Slice('out', depths), At('mail', 64), 512, At('mail', 16), int(mailed), ranks, depths, each, base_scale, scale])
 
 
+# ---------------------------------------------------------------- gather_once.rs
+def keys(values, tokens):
+    """`key` of ds41_dspark_gumbel_1ag.hpp."""
+    bits = np.asarray(values, np.float32).view(np.uint32).astype(np.uint64); bits[bits == 1 << 31] = 0; tokens = np.asarray(tokens)
+    return np.where(((bits & 0x7FFFFFFF) >= 0x7F800000) | (tokens < 0), 0, np.where(bits >> 31 == 1, bits ^ 0xFFFFFFFF, bits ^ (1 << 31)) << np.uint64(17) | (0x1FFFF - tokens).astype(np.uint64)).astype(np.uint64)
+
+
+@test('best_of_tile', flips=12)
+def _(rng, vocabulary=6000, depths=2):
+    logits = floats(rng, (depths, vocabulary), -3, 4); logits[0, ::5] = np.round(logits[0, ::5]); logits[:, 7:11] = (np.nan, np.inf, -np.inf, -0.0); logits[1, 4096:4200] = -np.inf
+    b = dict(logits=logits, out=junk(rng, (depths, 16, 64), np.uint64)); grid = (4, depths)
+    return b, Call('select_tiles', grid, 256, ['logits', 'out', vocabulary]), Call('best_of_tile', grid, 256, [Slice('logits'), Slice('out'), vocabulary])
+
+
+@test('best_of_tiles', flips=12)
+def _(rng, vocabulary=6000, depths=2, first=64640):
+    it = keys(np.round(rng.normal(3, 3, (depths, 1024)) * 4) / 4, np.stack([rng.choice(vocabulary, 1024, replace=False) for _ in range(depths)])); it[0, 60:] = 0
+    b = dict(keys=it, head=matrix(rng, vocabulary)[:, :256], scales=floats(rng, vocabulary, -9, -5, 0), out=junk(rng, (depths, 64, 68), np.uint32))
+    return b, Call('pack_rows', depths, 256, ['keys', 'head', 'scales', 'out', first]), Call('best_of_tiles', depths, 256, [Slice('keys'), Slice('head'), Slice('scales'), Slice('out', depths * 64), first])
+
+
+@test('score_listed', cases=[dict(), dict(previous=-1), dict(previous=999, scale=0.6)])
+def _(rng, previous=5, depths=3, depth=1, base_scale=1.1, scale=1.3, tokens=300):
+    listed = np.zeros((4, depths, 64), LISTED); listed['token'] = rng.integers(0, 129280, listed.shape); listed['logit'] = rng.normal(3, 2, listed.shape); listed['scale'] = np.abs(floats(rng, listed.shape, -8, -6, 0))
+    listed['row'] = rng.integers(-128, 128, (*listed.shape, 256)); listed['token'][0, :, 3] = -1; listed['logit'][1, :, 4] = -np.inf; listed['logit'][2, :, 5] = -0.0; listed['row'][2, :, 5] = 0
+    b = dict(listed=listed.view(np.uint8).reshape(4, depths, 64 * 272), previous=i32(previous), embedding=bf16(rng, (tokens, 256), -4, 0), out=junk(rng, 256, np.uint64))
+    return b, Call('score_rows', 32, 256, ['listed', 'previous', 'embedding', tokens, depths, depth, base_scale, scale, 'out']), Call('score_listed', 32, 256, [Slice('listed', 4 * depths * 64), Slice('previous'), Slice('embedding'), Slice('out'), depths, depth, base_scale, scale])
+
+
+@test('pack_listed', cases=[dict(), dict(there=9), dict(there=17, temperature=0), dict(temperature=np.inf)])
+def _(rng, there=256, temperature=0.7):
+    it = keys(np.round(rng.normal(3, 3, 256) * 8) / 8, rng.choice(129280, 256, replace=False)); it[rng.permutation(256)[there:]] = 0
+    b = dict(keys=it, temperature=np.array([temperature], np.float32), out=junk(rng, (5, 28), np.uint32))
+    return b, Call('pack_top16', 1, 256, ['keys', 'temperature', 'out']), Call('pack_listed', 1, 256, [Slice('keys'), Slice('temperature'), Slice('out', 4)])
+
+
+# ---------------------------------------------------------------- adapter.rs
+@test('context_of')
+def _(rng, rows=3):
+    b = dict(matrix=bf16(rng, (16, 5120), -9, -4), hidden=bf16(rng, (rows, 5120), -4, 2), out=junk(rng, (rows, 16), np.float32)); b['hidden'][2] = bf16(rng, 5120, -9, -7)
+    return b, Call('project<0>', (16, rows), 256, ['matrix', 'hidden', 'out']), Call('context_of', (16, rows), 256, [Slice(k) for k in b])
+
+
 # ---------------------------------------------------------------- weights.rs
 @test('shorten_head', cases=[dict(wide=256), dict(wide=512), dict(wide=256, first=0, more=300), dict(wide=8, first=40)])
 def _(rng, wide, first=101, vocabulary=150, more=20):
