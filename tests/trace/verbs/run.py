@@ -49,7 +49,8 @@ def ring(programs, lines, seed, settings={}, trace=False, wait=240, each={}):
     """One ring. Returns what each rank said, how it ended (a negative number for a signal, `None` if it never did) and its trace."""
     place = tempfile.mkdtemp(prefix="ring-", dir=os.environ.get("RING_TMP", "/tmp"))
     with open(f"{place}/script", "w") as f: f.write("\n".join(lines) + "\n")
-    port, running = 20000 + (os.getpid() * 131 + seed * 257) % 30000, []
+    # Linux gives ports from 32768 on to whoever connects.
+    port, running = 12000 + (os.getpid() * 131 + seed * 257) % 20000, []
     for rank, program in enumerate(programs):
         env = dict(os.environ, RING_SEA=f"{place}/sea", RING_RANK=str(rank), RING_SEED=str(seed), LD_LIBRARY_PATH=folder, **settings, **each.get(rank, {}))
         if trace: env["RING_TRACE"] = f"{place}/trace{rank}"
@@ -147,6 +148,7 @@ elif kind == "broken":
         left = [line for trace, code in zip(traces, codes) if code in (0, 3) for line in trace if line.startswith("left") and re.search(r"=[1-9]", line)]
         if any(code not in (0, 3) for code in codes) or any("WRONG" in text for text in said): failed(seed, [f"{call}:{nth}"], said, codes, "bad end")
         elif program == "ported" and left: failed(seed, [f"{call}:{nth}"], said, codes, f"something is left: {left}")
+        elif program == "ported" and hit and call in ("post_send", "poll_cq", "wc") and "nothing came" in said[1]: failed(seed, [f"{call}:{nth}"], said, codes, "the kernels of that rank weren't told")
         elif hit and codes[1] == 0 and call not in ("create_qp", "post_recv", "modify_qp", "create_cq", "reg_mr"): failed(seed, [f"{call}:{nth}"], said, codes, "the failure went unseen")
         if os.environ.get("RING_SAY"): print(f"{call}:{nth} hit={hit} {codes} {time.time() - start:.1f} s", [text.strip().splitlines()[-1:] for text in said])
     print(f"{rounds} rings with a failure, {bad} bad. Ends: {dict(ends)}")
