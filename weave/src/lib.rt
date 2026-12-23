@@ -305,6 +305,10 @@ impl Step {
     #[total]
     pub fn parts(&self) -> &[Part]
         ensures is { result.now ≡ self.now.pass.parts }
+        ensures inside {
+            (at : ℕ) (part : _) → get_elem? result.now at ≡ Some part
+            → (part.slot < self.now.pass.engine.memory.count) × (part.from + length part.tokens < 2 ^ 31)
+        }
         ensures apart { Apart self.now.pass.engine.memory.slots.pool.tables result.now }
     {
         self.pass.parts()

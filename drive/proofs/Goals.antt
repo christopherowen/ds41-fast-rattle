@@ -13,7 +13,7 @@ from Rattle.serve.specs use held_by, job_of, text_of
 from Rattle.serve.types use Engine, Part
 from RattleGenerated.Prelude use None, Some, cond
 from native.Bool use leb
-from native.List use drop, get_or, length, length-set, set
+from native.List use drop, get_elem?, get_or, length, length-set, set
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -22,7 +22,9 @@ pub books-impl-Books-restart-ways-ways-requires-clause-fits : goal.books-impl-Bo
 books-impl-Books-restart-ways-ways-requires-clause-fits it =
     let (_, _, more, few) = it.job-job.ensures.known it.in-Some.field-0 it.in-Some.is in
     let same = it.engine-3.ensures.value ∙ sym it.engine.ensures.value in
-    (omega only (ap length it.text.ensures.value, ap (λ engine. length (text_of it.args.slot engine)) same, more, few), grind)
+    let same-2 = it.engine.ensures.value ∙ sym it.engine-2.ensures.value in
+    (omega only (ap length it.text.ensures.value, ap (λ engine. length (text_of it.args.slot engine)) same, more, few),
+      omega only (ap (λ (engine : Engine). engine.memory.capacity) same-2, it.job-job.ensures.few))
 
 pub books-impl-Books-admit-begins-begun-requires-clause-there : goal.books-impl-Books-admit-begins-begun-requires-clause-there-goal
 books-impl-Books-admit-begins-begun-requires-clause-there it =
@@ -43,15 +45,20 @@ slots-length rules engine (part ∷ rest) alone slots =
     slots-length rules engine rest (drop 1 alone) (set slots part.slot next) ∙ length-set slots part.slot next
 
 pub books-impl-Books-land-ran-orders-requires-clause-inside : goal.books-impl-Books-land-ran-orders-requires-clause-inside-goal
-books-impl-Books-land-ran-orders-requires-clause-inside it at part is = grind
+books-impl-Books-land-ran-orders-requires-clause-inside it at part is =
+    let same = it.as_slice-4.ensures.value ∙ it.copy_parts-parts.ensures.value in
+    let (there, few) = it.parts.ensures.inside at part (sym (ap (λ parts. get_elem? parts at) same) ∙ is) in
+    let count = ap (λ (engine : Engine). engine.memory.count) it.engine-3.ensures.value
+      ∙ it.take-stepper.ensures.passed.same_size.0 in
+    (omega only (there, count), omega only few)
 
 pub books-impl-Books-land-invariant_of-self : goal.books-impl-Books-land-invariant_of-self-goal
 books-impl-Books-land-invariant_of-self it =
     let goes = it.ran-orders.ensures.goes_by in
     let old = it.args.self.old in
-    let ((lines, slots), bounded) = (it.ranges.self-invariant.sizes, it.ranges.self-invariant.bounded) in
+    let (lines, slots) = it.ranges.self-invariant.sizes in
     record {
       sizes = (lines, goes.sweeps.0
         ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-4.result.now it.as_slice-5.result.now old.pasts.slots ∙ slots);
-      bounded = bounded;
+      bounded = it.ranges.self-invariant.bounded;
     }

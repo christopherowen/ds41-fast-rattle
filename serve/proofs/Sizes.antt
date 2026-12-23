@@ -9,6 +9,7 @@ use Rattle.serve.crate.needs {𝓁} as goal
 from Rattle.serve.crate.proofs.Lists use not-none, read, same-some
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb
+from native.List use get_elem?
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -34,3 +35,13 @@ impl-Engine-job-returns-clause-known it one is =
     let memory = it.ranges.self-memory-invariant in
     (runs.prompt.0, runs.prompt.1, runs.more,
       omega only (runs.same_end, promised-one it.args.slot engine.memory.active runs.active, memory.sound.fits, memory.bounded))
+
+pub impl-Pass-parts-returns-clause-inside : goal.impl-Pass-parts-returns-clause-inside-goal
+impl-Pass-parts-returns-clause-inside it at part is =
+    let engine = it.args.self.now.engine in
+    let own = it.ranges.self-invariant.planned.each at part (ap (λ parts. get_elem? parts at) (sym it.as_slice.ensures.value) ∙ is) in
+    let runs = it.ranges.self-engine-invariant.sane.runs part.slot own.one own.is_job in
+    let memory = it.ranges.self-engine-memory-invariant in
+    (runs.inside,
+      omega only (own.room, runs.same_end, promised-one part.slot engine.memory.active runs.active, memory.sound.fits,
+        memory.bounded))
