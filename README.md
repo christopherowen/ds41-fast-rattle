@@ -21,7 +21,7 @@ function states what it does, and the build fails unless a proof shows that it d
 | `turn` | Which slots run in the next pass, by the rules of `order`. Each request whose prompt is read gets at least one token from every pass. A prompt can wait for another one with the same start. While any request is left, something runs, whoever waits for whom. So with `serve` the loop never stalls | Proved |
 | `step` | What the GPU does next, from all of these: a pass, or some layers of a long chunk. Each brings the end nearer, so the loop always ends. After each piece of a chunk, those that make tokens go first, and the chunk never waits for more than three passes in a row | Proved |
 | `share` | What rank 0 tells the other ranks of each pass: the pages to copy, the tokens, and what has changed in the page tables. A rank accepts exactly the messages that rank 0 writes, and finds the very same work in them | Proved |
-| `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass | Proved |
+| `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass. Each branch is one more part, with its own slot and pages, and its copies come last | Proved |
 | `begin` | What a prompt starts from, and which orders for the mover follow: a slot as it is, one whose pages it shares, or a checkpoint, the best first. After each step, what the mover has of a slot is what the engine remembers of it | Proved |
 | `forwards` | In which passes the parts of a turn run, and which token belongs to which part. Each part runs exactly once, and short chunks of prompts run together | Proved |
 | `stage` | What the mover knows of its slots and pages. An order that it would refuse never leaves the engine, and neither does one that it would take although the result would be wrong | Proved. Orders for branches are missing |
@@ -144,7 +144,7 @@ busy computer, the latest answer came LATEST s after its deadline.
 | `cut` | 73 of 73 | |
 | `step` | 72 of 72 | |
 | `share` | 29 of 29 | |
-| `lead` | 10 of 10 | |
+| `lead` | 17 of 17 | |
 | `orders` | 29 of 29 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `reads` | 22 of 22 | |
 | `calls` | 24 of 24 | |

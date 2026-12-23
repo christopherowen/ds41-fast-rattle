@@ -3,12 +3,13 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
 from Rattle.lead.types use Span
 from Rattle.pool.types use Copied
-from Rattle.serve.types use Engine, Part
+from Rattle.serve.specs.Forks use copies_of
+from Rattle.serve.types use Engine, Fork, Part
 from Rattle.share.types use Rows, Work
 from native.Bool use ltb
 from native.List use get_or, length
 from std.Bool use Bool, true, ◌&&◌
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 
 abbrev pub page_lists : (tables : List (List ℕ)) → (slot : ℕ) → List (List ℕ)
 page_lists tables slot =
@@ -48,4 +49,27 @@ work_of copies engine span parts = record {
   from = span.from;
   to = span.to;
   parts = all_rows engine parts;
+}
+
+-- A branch is one more part, with a slot and pages of its own.
+abbrev pub rows_of_fork : Fork → Rows
+rows_of_fork fork = record {
+  slot = fork.part.slot;
+  from = fork.part.from;
+  tokens = fork.part.tokens;
+  drafts = fork.part.drafts;
+  tables = fork.tables;
+}
+
+abbrev pub fork_rows : List Fork → List Rows
+fork_rows [] = []
+fork_rows (fork ∷ rest) = rows_of_fork fork ∷ fork_rows rest
+
+abbrev pub with_forks : Work → List Fork → Work
+with_forks work forks = record {
+  copies = work.copies ++ copies_of forks;
+  kind = work.kind;
+  from = work.from;
+  to = work.to;
+  parts = work.parts ++ fork_rows forks;
 }

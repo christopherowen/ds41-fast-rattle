@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.lead.crate.given as given
-from Rattle.lead.specs use all_rows, are_there, picked
+from Rattle.lead.specs use all_rows, are_there, picked, with_forks
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 
@@ -12,4 +12,14 @@ impl-Others-work = record {
         ≡ all_rows now.engine.now (picked now.parts.now now.which.now))
       × (are_there now.engine.now.memory.count now.parts.now now.at-iterator
         ≡ are_there now.engine.now.memory.count now.parts.now now.which.now);
+}
+
+abbrev pub add_branches {𝓁} : given.add_branches-given {𝓁, _}
+add_branches = record {
+  loop-fork = λ now. with_forks now.work.old now.fork-iterator ≡ with_forks now.args.work.old now.forks.now;
+}
+
+abbrev pub rows_of_fork {𝓁} : given.rows_of_fork-given {𝓁, _}
+rows_of_fork = record {
+  loop-table = λ now. now.tables ++ now.table-iterator ≡ now.fork.now.tables;
 }
