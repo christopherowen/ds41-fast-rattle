@@ -90,7 +90,7 @@ research preview that its authors say isn't maintained or audited.
 | `wire` | The C++ encoders and decoders, and which way a message goes | 3.5 million requests, all the same |
 | `orders` | The mover's own reader and writer, which are in Rust | 200,000 orders and 200,000 answers, half of them damaged. Both sides take the same ones and refuse the same ones |
 | `reads` | `split_requests_for_mdts`, `pad_count_mod8` and `CqeBatchTracker` | 800,000 questions, all the same |
-| `engram` | `ExactHash`, `BalancedShardHeaderV2`, `EngramCoalescingPlan`, `SessionEngramReplayCache`, `compute_safe_engram_cache_mib`, and copies of the lines that share rows out | 46,000 questions, with 75,000 tokens hashed and 780,000 looks into the cache, all the same. `mover-engram` was asked the same |
+| `engram` | `ExactHash`, `BalancedShardHeaderV2`, `EngramCoalescingPlan`, `SessionEngramReplayCache`, `compute_safe_engram_cache_mib`, and copies of the lines that share rows out | 46,000 questions, with 75,000 tokens hashed and 780,000 looks into the cache, all the same. `mover-engram` was asked the same. With it, four processes also fetched rows from made-up tables, [with what goes wrong](mover-engram/README.md#how-it-was-checked) |
 | `digest` | `sha256.rs` of the server, whole and in parts | 40,000 messages, all the same |
 | `tokens` | `tokenizer1214.rs` of the server | 620 vocabularies, with 37,200 prompts, as many answers that come in steps, and every character beside others of each kind, all the same |
 | `chat` | `encoding1214.rs` of the server | 302,000 conversations, as they are and with their messages in order, those that it refuses too, all the same |
