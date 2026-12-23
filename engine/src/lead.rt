@@ -207,7 +207,7 @@ fn answer_to(guide: &mut Guide, order: Order, most: u64, grace: u64, stop: u32) 
             say(&[b"was told to stop"]);
             return None;
         }
-        match hear(guide, front(there.as_slice(), count)) {
+        match hear(guide, first(there.as_slice(), count)) {
             Heard::Nothing => (),
             Heard::Answer(answer) => return Some(answer),
             Heard::Over => return None,
@@ -304,7 +304,7 @@ fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> Option<
             return None;
         }
         let there = ready(files.as_slice(), until(&guide, &door, end, out, rests, now));
-        match hear(&mut guide, front(there.as_slice(), count)) {
+        match hear(&mut guide, first(there.as_slice(), count)) {
             Heard::Nothing => (),
             Heard::Answer(answer) => {
                 out = false;
@@ -399,7 +399,7 @@ fn is_at(there: &[bool], at: usize) -> bool {
 }
 
 /// The first `count`.
-fn front(there: &[bool], count: usize) -> &[bool] {
+fn first(there: &[bool], count: usize) -> &[bool] {
     if count < there.len() { there.split_at(count).0 } else { there }
 }
 
