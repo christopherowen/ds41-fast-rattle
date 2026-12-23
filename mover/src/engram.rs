@@ -256,7 +256,7 @@ impl Engram {
                 let to = stream.write(&mut rows.shared, ..unlike * MADE * size_of::<u16>())?;
                 multiply(on, &engram.table, 0..MADE, unlike, &rows.codes, &rows.scales, to)?;
             }
-            let program = &kernels.pending.engram;
+            let program = &kernels.attention.add_engram;
             program.add_engram(
                 stream,
                 &*kernels.two([4, own.len()], [256, 1], |shape| program.prepare_add_engram(shape))?,
@@ -311,7 +311,7 @@ impl Engram {
 fn quantize(on: On<'_>, looked: Read<'_, u16>, codes: &mut Buffer<u8>, scales: &mut Buffer<u8>) -> Result<usize> {
     let On { kernels, stream, .. } = on;
     let numbers = looked.len();
-    let program = &kernels.pending.engram;
+    let program = &kernels.head.taps;
     program.quantize_rows(
         stream,
         // A thread takes four numbers.
