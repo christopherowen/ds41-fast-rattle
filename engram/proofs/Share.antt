@@ -19,7 +19,8 @@ times-first : (index first : ℕ) (rest : List ℕ) (is : Bool) → times index 
 times-first index first rest true none differs = grind only (none, differs)
 times-first _ _ _ false none _ = none
 
-before : (pass : Pass) (from to index start : ℕ) (owners : List ℕ) → index < start → times index (sent pass from to start owners) ≡ 0
+before : (pass : Pass) (from to index start : ℕ) (owners : List ℕ) → index < start
+    → times index (sent pass from to start owners) ≡ 0
 before _ _ _ _ _ [] _ = refl
 before pass from to index start (owner ∷ rest) low =
     times-first index start (sent pass from to (suc start) rest) (eqb owner from && wants pass to (start / 24))
@@ -32,16 +33,19 @@ behind pass from to index start (owner ∷ rest) high =
     times-first index start (sent pass from to (suc start) rest) (eqb owner from && wants pass to (start / 24))
       (behind pass from to index (suc start) rest (omega only high)) (λ same. omega only (same, high))
 
-here : (start : ℕ) (rest : List ℕ) (is : Bool) → times start rest ≡ 0 → times start (cond is (start ∷ rest) rest) ≡ cond is 1 0
+here : (start : ℕ) (rest : List ℕ) (is : Bool) → times start rest ≡ 0
+    → times start (cond is (start ∷ rest) rest) ≡ cond is 1 0
 here start rest true none = grind only none
 here _ _ false none = none
 
-past : (index start : ℕ) (rest : List ℕ) (is : Bool) → index ≢ start → times index (cond is (start ∷ rest) rest) ≡ times index rest
+past : (index start : ℕ) (rest : List ℕ) (is : Bool) → index ≢ start
+    → times index (cond is (start ∷ rest) rest) ≡ times index rest
 past index start rest true differs = grind only differs
 past _ _ _ false _ = refl
 
 among : (pass : Pass) (from to start : ℕ) (owners : List ℕ) (at owner : ℕ) → get_elem? owners at ≡ Some owner
-    → times (start + at) (sent pass from to start owners) ≡ cond (eqb owner from && wants pass to ((start + at) / 24)) 1 0
+    → times (start + at) (sent pass from to start owners) ≡ cond
+        (eqb owner from && wants pass to ((start + at) / 24)) 1 0
 among _ _ _ _ [] _ _ never = absurd (grind only never)
 among pass from to start (first ∷ rest) zero owner is =
     let same : first ≡ owner = grind only is in
@@ -69,7 +73,8 @@ once pass from to owners =
 
 pub share-sent-returns-clause-once : goal.share-sent-returns-clause-once-goal
 share-sent-returns-clause-once it =
-    let (pass, from, to, owners) : Pass × ℕ × ℕ × List ℕ = (it.args.pass.now, it.args.from, it.args.to, it.args.owners.now) in
+    let (pass, from, to, owners) : Pass × ℕ × ℕ × List ℕ =
+        (it.args.pass.now, it.args.from, it.args.to, it.args.owners.now) in
     subst (Once pass from to owners)
       (sym (grind only (it.loop-owner.invariant, it.next.ensures.value, it.in-None.is, append-nil it.loop-owner.found)))
       (once pass from to owners)

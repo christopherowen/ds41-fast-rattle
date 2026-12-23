@@ -3,20 +3,20 @@
 //! The input and the output are words of four bytes, the lowest first. A long number has its low half first. A list
 //! begins with how many it has.
 //!
-//! - 0, a list of names, how many names there should be, four long factors, 24 sizes, 24 starts, a long count of rows, a
-//!   list of fours. The answer is whether the names are right and whether the heads are, and if these are, for each
+//! - 0, a list of names, how many names there should be, four long factors, 24 sizes, 24 starts, a long count of rows,
+//!   a list of fours. The answer is whether the names are right and whether the heads are, and if these are, for each
 //!   four 0, or 1 and its 24 long rows.
-//! - 1, a list of owners, as many long counts of rows, a start, a list of long rows. The answer is 0, or 1 with how many
-//!   rows each of four ranks has and how long its file is, and for each row 0, or 1 with its owner, its long number
-//!   there and its long place in the file.
+//! - 1, a list of owners, as many long counts of rows, a start, a list of long rows. The answer is 0, or 1 with how
+//!   many rows each of four ranks has and how long its file is, and for each row 0, or 1 with its owner, its long
+//!   number there and its long place in the file.
 //! - 2, a long count of rows. The answer is four long quarters.
 //! - 3, a list of long rows. The answer is the list without the equal ones, and for each row its place in that.
 //! - 4, a list of long pages. The answer is 0 if they aren't in order, or 1 and a list of long runs: page and length.
 //! - 5, how many slots, how many batches, and each batch as a list of long rows. The answer for each batch is a list of
 //!   the slots that its rows have, plus one, and then a list of the slots that the missing rows get.
 //! - 6, `tokens`, `first`, `whole`, a list of owners. The answer is for each rank and each other one what is sent.
-//! - 7, how many calls. Each is a kind, and for a fetch also `late`, `rows` and `next`: 0 begins with `rows`, 1 fetches,
-//!   and 2 ends. The answer is a word for each, and one more for a copy.
+//! - 7, how many calls. Each is a kind, and for a fetch also `late`, `rows` and `next`: 0 begins with `rows`, 1
+//!   fetches, and 2 ends. The answer is a word for each, and one more for a copy.
 //! - 8, `late`, `early_busy`, `passes`, `ahead`. The answer is 0 for a pass, 1 for rows ahead, and 2 for waiting.
 //! - 9, `streams`, `depth`. The answer is how many drafted tokens are read ahead.
 //! - 10, long `available`, long `later`. The answer is the long size of the caches.

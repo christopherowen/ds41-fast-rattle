@@ -4,9 +4,9 @@
 
 //
 // The hash, the places by a header, the runs, the cache, its size and the drafts are asked of the original's own
-// functions. Places without a header and who gets a row of a prompt are lines of `src/engine/07_engram_store.cuh`, which
-// needs CUDA; they are copied here with their numbers. Nothing in the original answers what `once`, `passes` and `turn`
-// do in one place, so for these the other side is written here.
+// functions. Places without a header and who gets a row of a prompt are lines of `src/engine/07_engram_store.cuh`,
+// which needs CUDA; they are copied here with their numbers. Nothing in the original answers what `once`, `passes` and
+// `turn` do in one place, so for these the other side is written here.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -212,7 +212,8 @@ void ask_places(size_t count) {
             BalancedShardHeaderV2 read;
             encode_balanced_shard_header_v2(h, page);
             const uint64_t size = 4096 + (local + 14) / 15 * 4096;
-            if (!decode_balanced_shard_header_v2(page, read) || !validate_balanced_shard_header_v2(read, 1, rank, 4, size)
+            if (!decode_balanced_shard_header_v2(page, read) ||
+                !validate_balanced_shard_header_v2(read, 1, rank, 4, size)
                 || validate_balanced_shard_header_v2(read, 1, rank, 4, size - 1))
                 stop("the original doesn't read its own header");
         }
@@ -223,7 +224,11 @@ void ask_places(size_t count) {
     std::vector<uint64_t> asked;
     for (size_t i = 0; i < count; ++i) {
         uint64_t row = below(all + 2);
-        if (below(3) == 0) { row = 0; for (uint64_t p = below(owners.size() + 1); p-- > 0;) row += rows[p]; row -= row && below(2); }
+        if (below(3) == 0) {
+            row = 0;
+            for (uint64_t p = below(owners.size() + 1); p-- > 0;) row += rows[p];
+            row -= row && below(2);
+        }
         asked.push_back(row); put(in, row);
     }
     const uint64_t part = (total + 3) / 4;
@@ -243,7 +248,9 @@ void ask_places(size_t count) {
                 if (header) {
                     uint64_t here;
                     for (uint32_t h = 0; h < 24; ++h)
-                        if (balanced_shard_v2_map_row(all_headers[rank], h, row, here)) ++found, owner = rank, local = here;
+                        if (balanced_shard_v2_map_row(all_headers[rank], h, row, here)) {
+                            ++found, owner = rank, local = here;
+                        }
                 } else if (row >= std::min(rank * part, total) && row < std::min((rank + 1) * part, total)) {
                     ++found, owner = rank, local = row - rank * part;
                 }
@@ -303,14 +310,17 @@ void ask_runs() {
     for (size_t i = 0; i < count; ++i) {
         page += below(dense) ? below(2) : below(gaps);
         pages.push_back(page);
-        tasks[i].page_offset = page * 4096; tasks[i].raw_idx = uint32_t(i); tasks[i].in_page = uint16_t(264 * below(15));
+        tasks[i].page_offset = page * 4096;
+        tasks[i].raw_idx = uint32_t(i);
+        tasks[i].in_page = uint16_t(264 * below(15));
     }
     in.insert(in.end(), {4, uint32_t(count)});
     for (uint64_t each : pages) put(in, each);
     std::shuffle(tasks.begin(), tasks.end(), rng);
     EngramCoalescingPlan plan;
     // The store passes what its reader takes at most, and not the default of `build`: `store:2022` and `:2781`.
-    if (!plan.build(tasks.data(), count, kDefaultMdtsBytes, kDefaultCoalesceGapPages)) stop("the original refuses to join pages");
+    if (!plan.build(tasks.data(), count, kDefaultMdtsBytes, kDefaultCoalesceGapPages))
+        stop("the original refuses to join pages");
     checks.push_back({"runs", [runs = plan.runs()] {
         same(word(), 1, "whether the pages are in order");
         same(word(), runs.size(), "how many runs there are");
@@ -351,7 +361,10 @@ void ask_cache() {
                 const uint32_t slot = word();
                 ++looked; hits += there;
                 same(slot != 0, there, "whether the row is there");
-                if (there) { same((*memory)[slot - 1], row, "the row in the slot"); same(bytes, row, "the original's row"); }
+                if (there) {
+                    same((*memory)[slot - 1], row, "the row in the slot");
+                    same(bytes, row, "the original's row");
+                }
                 else if (std::find(missing.begin(), missing.end(), row) == missing.end()) missing.push_back(row);
             }
             same(word(), missing.size(), "how many are put in");
@@ -404,7 +417,8 @@ void ask_passes() {
     struct Call { uint32_t kind, late, rows, next; };
     std::vector<Call> all(calls);
     for (auto& call : all) {
-        call = {uint32_t(below(4)), uint32_t(below(2)), uint32_t(below(3) ? below(400) : below(3) * 0x7fffffff), uint32_t(below(4) != 0)};
+        const uint64_t rows = below(3) ? below(400) : below(3) * 0x7fffffff;
+        call = {uint32_t(below(4)), uint32_t(below(2)), uint32_t(rows), uint32_t(below(4) != 0)};
         if (call.kind == 0) in.insert(in.end(), {0, call.rows});
         else if (call.kind == 2) in.push_back(2);
         else in.insert(in.end(), {1, call.late, call.rows, call.next});
@@ -430,7 +444,8 @@ void ask_passes() {
 }
 
 void ask_small() {
-    const uint32_t late = uint32_t(below(2)), busy = uint32_t(below(2)), passes = uint32_t(below(3)), ahead = uint32_t(below(3));
+    const uint32_t late = uint32_t(below(2)), busy = uint32_t(below(2));
+    const uint32_t passes = uint32_t(below(3)), ahead = uint32_t(below(3));
     in.insert(in.end(), {8, late, busy, passes, ahead});
     checks.push_back({"turn", [=] { same(word(), late && busy ? 2 : passes ? 0 : ahead ? 1 : 2, "the turn"); }});
     const uint32_t streams = uint32_t(below(40)), depth = uint32_t(below(12));
@@ -438,7 +453,8 @@ void ask_small() {
     checks.push_back({"drafts", [=] {
         same(word(), ds41::engram_dpf::select_draft_pf_k_cap(int(streams ? streams : 1), int(depth)), "the depth");
     }});
-    const uint64_t later = below(2) ? 0 : below(5000), available = below(2) ? below(130'000) : later + 8000 + below(2600);
+    const uint64_t later = below(2) ? 0 : below(5000);
+    const uint64_t available = below(2) ? below(130'000) : later + 8000 + below(2600);
     in.push_back(10); put(in, available); put(in, later);
     checks.push_back({"budget", [=] {
         // `store:438` with the floors that `src/engine/14_c_api.cuh:638` finds without any variable.

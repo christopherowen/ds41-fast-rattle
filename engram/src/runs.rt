@@ -1,7 +1,7 @@
 //! Which pages of a file are read together: `EngramCoalescingPlan` in `include/ds41_engram_uring.hpp`.
 //!
-//! The pages are in order. A run goes on with the next page if at most one page that nobody needs is between them, and if
-//! the run doesn't get longer than one read may be.
+//! The pages are in order. A run goes on with the next page if at most one page that nobody needs is between them, and
+//! if the run doesn't get longer than one read may be.
 
 ghost { from Rattle.engram.specs.Runs use Covers, in_order, runs };
 

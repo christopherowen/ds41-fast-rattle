@@ -64,7 +64,8 @@ Found pieces row (Some place) = (row < all pieces) × (place.local < held place.
 
 -- No other row has the same place.
 abbrev pub Apart : List Piece → (row : ℕ) → Option Place → Type 0
-Apart pieces row found = (other : ℕ) → (place : Place) → found ≡ Some place → find pieces other ≡ Some place → other ≡ row
+Apart pieces row found = (other : ℕ) → (place : Place) → found ≡ Some place → find pieces other ≡ Some place
+    → other ≡ row
 
 abbrev pub at : (start local : ℕ) → ℕ
 at start local = start + local / 15 * 4096 + local % 15 * 264

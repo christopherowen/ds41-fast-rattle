@@ -125,7 +125,8 @@ cache-keep_all = record {
       cache.Fine now.room now.kept.old
       × (now.slots ++ cache.slots_for now.room now.row-iterator now.kept.old
         ≡ cache.slots_for now.room now.rows.now now.args.kept.old)
-      × (cache.after_all now.room now.row-iterator now.kept.old ≡ cache.after_all now.room now.rows.now now.args.kept.old)
+      × (cache.after_all now.room now.row-iterator now.kept.old
+        ≡ cache.after_all now.room now.rows.now now.args.kept.old)
       × (length now.row-iterator ≤ now.room);
 }
 

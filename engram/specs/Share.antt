@@ -22,7 +22,8 @@ inside from end rank token = leb (border from end rank) token && ltb token (bord
 -- Whether a rank needs a token's rows.
 abbrev pub wants : Pass → (rank token : ℕ) → Bool
 wants pass rank token = ltb token pass.tokens
-    && (pass.whole || cond (ltb token pass.first) (inside 0 pass.first rank token) (inside pass.first pass.tokens rank token))
+    && (pass.whole || cond (ltb token pass.first) (inside 0 pass.first rank token)
+        (inside pass.first pass.tokens rank token))
 
 -- The numbers of the rows that `from` sends to `to`. The first of these owners is that of the row `index`.
 abbrev pub sent : Pass → (from to index : ℕ) → (owners : List ℕ) → List ℕ

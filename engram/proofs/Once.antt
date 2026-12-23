@@ -39,7 +39,8 @@ at-end (one ∷ rest) row is = grind (at-end rest row, inside rest row)
 
 -- ## Lists without equal rows
 
-keeps : (found : List ℕ) (new row : ℕ) → place found row < length found → place (with_new found new) row ≡ place found row
+keeps : (found : List ℕ) (new row : ℕ) → place found row < length found
+    → place (with_new found new) row ≡ place found row
 keeps found new row there = grind (longer found (new ∷ []) row there)
 
 grows : (found : List ℕ) (new : ℕ) → length found ≤ length (with_new found new)
@@ -51,7 +52,8 @@ has-new found new = grind (at-end found new)
 new-inside : (found : List ℕ) (new : ℕ) → place found new < length (with_new found new)
 new-inside found new = grind (inside found new, length-append found (new ∷ []))
 
-still : (found asked : List ℕ) (row : ℕ) → place found row < length found → place (gather found asked) row ≡ place found row
+still : (found asked : List ℕ) (row : ℕ) → place found row < length found
+    → place (gather found asked) row ≡ place found row
 still _ [] _ _ = refl
 still found (new ∷ rest) row there =
     let kept = keeps found new row there in
@@ -87,7 +89,8 @@ first-more found new first isnt at row is = elim (same_or_not at (length found))
       let same : row ≡ new = grind only (at_pushed found new at last, is) in
       ap (place (found ++ (new ∷ []))) same ∙ at-end found new isnt ∙ sym last
   | inr differs ↦
-      let here : at < length found = grind only (at_bound (found ++ (new ∷ [])) at is, length-append found (new ∷ []), differs) in
+      let here : at < length found = grind only (at_bound (found ++ (new ∷ [])) at is, length-append found (new ∷ []),
+          differs) in
       let was : get_elem? found at ≡ Some row = sym (at_front found (new ∷ []) at here) ∙ is in
       let same = first at row was in
       longer found (new ∷ []) row (grind only (same, here)) ∙ same

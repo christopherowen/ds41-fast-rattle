@@ -25,12 +25,14 @@ some-rows from end (size ∷ sizes) (start ∷ starts) (suc head) fine found =
 
 pub hash-rows-nonzero_rem-mixed : goal.hash-rows-nonzero_rem-mixed-goal
 hash-rows-nonzero_rem-mixed it =
-    some-rows 0 it.requires.fine.0 it.args.keys.now.sizes it.args.keys.now.starts it.loop-head.head it.requires.fine.1
+    some-rows 0 it.requires.fine.0 it.args.keys.now.sizes it.args.keys.now.starts it.loop-head.head
+        it.requires.fine.1
       it.element-keys-sizes.is
 
 pub hash-rows-overflow_add-mixed : goal.hash-rows-overflow_add-mixed-goal
 hash-rows-overflow_add-mixed it =
-    let some = some-rows 0 it.requires.fine.0 it.args.keys.now.sizes it.args.keys.now.starts it.loop-head.head it.requires.fine.1
+    let some = some-rows 0 it.requires.fine.0 it.args.keys.now.sizes it.args.keys.now.starts it.loop-head.head
+        it.requires.fine.1
           it.element-keys-sizes.is in
     omega (some, it.ranges-keys-sizes.value, it.ranges-keys-starts.value)
 
@@ -44,7 +46,8 @@ one-more keys names head before {name} {factor} first is named by =
     let next : head / 8 + 1 ≡ suc (head / 8) = omega only in
     let new : name * factor % 2 ^ 64 ≡ product keys names (suc (head / 8)) =
           grind only (get_elem?-eq-get_or names 0 {n = head / 8 + 1} (at_bound names (head / 8 + 1) named),
-            get_elem?-eq-get_or keys.factors 0 {n = head / 8 + 1} (at_bound keys.factors (head / 8 + 1) by), named, by, next) in
+            get_elem?-eq-get_or keys.factors 0 {n = head / 8 + 1} (at_bound keys.factors (head / 8 + 1) by), named, by,
+                next) in
     ap (λ first. bit_xor first (name * factor % 2 ^ 64)) (is ∙ ap (mixed keys names) same)
       ∙ ap (bit_xor (mixed keys names (head / 8))) new ∙ sym (ap (mixed keys names) next)
 
@@ -62,7 +65,8 @@ rows-next : (keys : Keys) (names : List ℕ) (head : ℕ) → head < 24
 rows-next keys names head inside =
     let left : 24 - head ≡ suc (24 - (head + 1)) = omega only inside in
     let next : suc head ≡ head + 1 = omega only in
-    ap (rows_from keys names head) left ∙ ap (λ at. row keys names head ∷ rows_from keys names at (24 - (head + 1))) next
+    ap (rows_from keys names head) left ∙ ap (λ at. row keys names head ∷ rows_from keys names at
+        (24 - (head + 1))) next
 
 pub hash-rows-loop-head-preserved : goal.hash-rows-loop-head-preserved-goal
 hash-rows-loop-head-preserved it =
@@ -71,7 +75,8 @@ hash-rows-loop-head-preserved it =
     let head = it.loop-head.head in
     let now : it.if-head-eq0.mixed ≡ mixed keys names (head / 8 + 1) = elim it.if-head-eq0.branch [
           | inl way ↦ grind (one-more keys names head it.loop-head.mixed
-                {name = way.element-value-2.value} {factor = way.element-keys-factors-2.value} way.if-head-eq0.is it.loop-head.invariant.1
+                {name = way.element-value-2.value} {factor =
+                    way.element-keys-factors-2.value} way.if-head-eq0.is it.loop-head.invariant.1
                 (grind only (way.deref-then-head-eq0.ensures.value, way.element-value-2.is, way.more.is))
                 (grind only (way.element-keys-factors-2.is, way.more.is)),
               way.mixed-is, way.mixed.is, way.wrapping_mul.ensures.value)
@@ -82,9 +87,12 @@ hash-rows-loop-head-preserved it =
             ∙ the-row keys names head it.element-keys-sizes.is it.element-keys-starts.is in
     let next : head + 1 ≡ it.head.result = sym it.head.is in
     let same : (head / 8 + 1) ≡ (it.head.result + 7) / 8 = omega only next in
-    let all : it.borrow-push.new ++ rows_from keys names it.head.result (24 - it.head.result) ≡ rows_from keys names 0 24 =
-          grind (it.push.ensures.value, new, rows-next keys names head it.loop-head-test.is, it.loop-head.invariant, next,
-            append_assoc it.loop-head.found [ row keys names head ] (rows_from keys names (head + 1) (24 - (head + 1)))) in
+    let all : it.borrow-push.new ++ rows_from keys names it.head.result
+        (24 - it.head.result) ≡ rows_from keys names 0 24 =
+          grind (it.push.ensures.value, new, rows-next keys names head it.loop-head-test.is, it.loop-head.invariant,
+              next,
+            append_assoc it.loop-head.found [ row keys names head ]
+                (rows_from keys names (head + 1) (24 - (head + 1)))) in
     (all, now ∙ ap (mixed keys names) same, grind only (next, it.loop-head-test.is))
 
 length-rows : (keys : Keys) (names : List ℕ) (head count : ℕ) → length (rows_from keys names head count) ≡ count
@@ -104,7 +112,8 @@ ended keys names found head past is =
     let none : 24 - head ≡ 0 = omega only past in
     sym (append-nil found) ∙ ap (λ left. found ++ rows_from keys names head left) (sym none) ∙ is
 
-below : (keys : Keys) (names found : List ℕ) (count : ℕ) → are_fine keys count ≡ true → found ≡ rows_from keys names 0 24
+below : (keys : Keys) (names found : List ℕ) (count : ℕ) → are_fine keys count ≡ true
+    → found ≡ rows_from keys names 0 24
     → length keys.sizes ≡ 24 → (all : List ℕ) → Some found ≡ Some all → Below keys all
 below keys names found count fine is whole all same = subst (Below keys) (sym is ∙ grind only same)
     (length-rows keys names 0 24,
@@ -126,4 +135,5 @@ hash-rows-returns-clause-below it = below it.args.keys.now it.in_ok-name.field-0
 
 pub hash-names_of-returns-then-token-len : goal.hash-names_of-returns-then-token-len-goal
 hash-names_of-returns-then-token-len it =
-    grind (get_elem?-eq-none it.args.names.now {n = it.in-Some.field-0.now} (grind only (it.if-token-len.is, it.len.ensures.value)))
+    grind (get_elem?-eq-none it.args.names.now {n = it.in-Some.field-0.now}
+        (grind only (it.if-token-len.is, it.len.ensures.value)))

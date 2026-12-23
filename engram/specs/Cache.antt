@@ -107,4 +107,5 @@ put_all memory (row ∷ rows) (slot ∷ slots) = put_all (put memory row slot) r
 -- In the end the cache still has each of the rows, in the slot that it was given.
 abbrev pub Holds : (rows slots : List ℕ) → List Held → Type 0
 Holds rows slots kept =
-    (index row slot : ℕ) → get_elem? rows index ≡ Some row → get_elem? slots index ≡ Some slot → slot_of kept row ≡ Some slot
+    (index row slot : ℕ) → get_elem? rows index ≡ Some row → get_elem? slots index ≡ Some slot
+        → slot_of kept row ≡ Some slot

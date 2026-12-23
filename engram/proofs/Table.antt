@@ -69,18 +69,22 @@ where-is from used (first ∷ rest) row (at, earlier, fine) low =
       (where-is (from + first.rows) (after used first) rest row fine)
 
 -- A place in a later piece comes after all of the first one's.
-comes-later : (from : ℕ) (used : ℕ → ℕ) (rest : List Piece) (row : ℕ) {it : Place} → Laid_from from used rest → from ≤ row
+comes-later : (from : ℕ) (used : ℕ → ℕ) (rest : List Piece) (row : ℕ) {it : Place} → Laid_from from used rest
+    → from ≤ row
     → find rest row ≡ Some it → used it.owner ≤ it.local
-comes-later from used rest row fine low found = (subst (Where from used rest row) found (where-is from used rest row fine low)).1
+comes-later from used rest row fine low found =
+    (subst (Where from used rest row) found (where-is from used rest row fine low)).1
 
 -- Two rows with the same place are one.
-apart-first : (from : ℕ) (used : ℕ → ℕ) (first : Piece) (rest : List Piece) (one other : ℕ) {it : Place} (near close : Bool)
+apart-first : (from : ℕ) (used : ℕ → ℕ) (first : Piece) (rest : List Piece) (one other : ℕ) {it : Place}
+    (near close : Bool)
     → ltb one (first.from + first.rows) ≡ near → ltb other (first.from + first.rows) ≡ close
     → first.from ≡ from → first.before ≡ used first.owner → Laid_from (from + first.rows) (after used first) rest
     → from ≤ one → from ≤ other
     → cond near (Some (place first one)) (find rest one) ≡ Some it
     → cond close (Some (place first other)) (find rest other) ≡ Some it
-    → (from + first.rows ≤ one → from + first.rows ≤ other → find rest one ≡ Some it → find rest other ≡ Some it → other ≡ one)
+    → (from + first.rows ≤ one → from + first.rows ≤ other → find rest one ≡ Some it → find rest other ≡ Some it
+        → other ≡ one)
     → other ≡ one
 apart-first from _ first _ one other true true a b at _ _ low also is same _ =
     let locals : first.before + (one - first.from) ≡ first.before + (other - first.from) = grind only (is, same) in
@@ -89,16 +93,19 @@ apart-first _ _ _ _ _ _ false false a b at _ _ _ _ is same next =
     next (grind only (a, at)) (grind only (b, at)) is same
 apart-first from used first rest one other true false a b at earlier fine low also is same _ =
     absurd (grind only
-      (comes-later (from + first.rows) (after used first) rest other fine (grind only (b, at)) same, a, is, at, earlier, low))
+      (comes-later (from + first.rows) (after used first) rest other fine (grind only (b, at)) same, a, is, at, earlier,
+          low))
 apart-first from used first rest one other false true a b at earlier fine low also is same _ =
     absurd (grind only
-      (comes-later (from + first.rows) (after used first) rest one fine (grind only (a, at)) is, b, same, at, earlier, also))
+      (comes-later (from + first.rows) (after used first) rest one fine (grind only (a, at)) is, b, same, at, earlier,
+          also))
 
 apart : (from : ℕ) (used : ℕ → ℕ) (pieces : List Piece) (one other : ℕ) {it : Place} → Laid_from from used pieces
     → from ≤ one → from ≤ other → find pieces one ≡ Some it → find pieces other ≡ Some it → other ≡ one
 apart _ _ [] _ _ _ _ _ never _ = absurd (grind only never)
 apart from used (first ∷ rest) one other {it} (at, earlier, fine) low also is same =
-    apart-first from used first rest one other {it = it} (ltb one (first.from + first.rows)) (ltb other (first.from + first.rows))
+    apart-first from used first rest one other {it = it} (ltb one (first.from + first.rows))
+        (ltb other (first.from + first.rows))
       refl refl at earlier fine low also is same
       (apart (from + first.rows) (after used first) rest one other {it = it} fine)
 
@@ -108,7 +115,8 @@ found _ _ (Some _) (inside, _, there) = (grind only inside, grind only there)
 
 there : (pieces : List Piece) (row : ℕ) (it : Option Place) → Laid pieces → it ≡ find pieces row → Found pieces row it
 there pieces row _ fine is =
-    subst (Found pieces row) (sym is) (found pieces row (find pieces row) (where-is 0 (λ _. 0) pieces row fine (omega only)))
+    subst (Found pieces row) (sym is) (found pieces row (find pieces row)
+        (where-is 0 (λ _. 0) pieces row fine (omega only)))
 
 own : (pieces : List Piece) (row : ℕ) (it : Option Place) → Laid pieces → it ≡ find pieces row → Apart pieces row it
 own pieces row _ fine found other place is same =
@@ -117,7 +125,8 @@ own pieces row _ fine found other place is same =
 pub table-laid-loop-index-preserved : goal.table-laid-loop-index-preserved-goal
 table-laid-loop-index-preserved it =
     let last = piece it.loop-index.from it.element-rows.value it.element-owners.value it.held-before.result in
-    grind (laid-more 0 (λ _. 0) it.loop-index.found last (grind only it.loop-index.invariant) (grind only it.loop-index.invariant)
+    grind (laid-more 0 (λ _. 0) it.loop-index.found last (grind only it.loop-index.invariant)
+        (grind only it.loop-index.invariant)
         (grind only (it.held-before.ensures.value, it.deref.ensures.value)),
       all-append it.loop-index.found (last ∷ []), it.index.is, it.loop-index.invariant,
       drop_next it.args.owners.now it.loop-index.index it.element-owners.is,
@@ -125,11 +134,13 @@ table-laid-loop-index-preserved it =
 
 pub table-find-returns-clause-there : goal.table-find-returns-clause-there-goal
 table-find-returns-clause-there it =
-    there it.args.pieces.now it.args.row None it.requires.fine.0 (grind only (it.loop-piece.invariant, it.next.ensures.value, it.in-None.is))
+    there it.args.pieces.now it.args.row None it.requires.fine.0
+        (grind only (it.loop-piece.invariant, it.next.ensures.value, it.in-None.is))
 
 pub table-find-returns-clause-apart : goal.table-find-returns-clause-apart-goal
 table-find-returns-clause-apart it =
-    own it.args.pieces.now it.args.row None it.requires.fine.0 (grind only (it.loop-piece.invariant, it.next.ensures.value, it.in-None.is))
+    own it.args.pieces.now it.args.row None it.requires.fine.0
+        (grind only (it.loop-piece.invariant, it.next.ensures.value, it.in-None.is))
 
 pub table-find-returns-then-row-from-clause-there : goal.table-find-returns-then-row-from-clause-there-goal
 table-find-returns-then-row-from-clause-there it =

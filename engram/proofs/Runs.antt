@@ -87,9 +87,11 @@ has-case one page rest false zero wanted _ goes found _ =
 has-case one page rest true (suc index) wanted is goes found next =
     next (longer one page) (goes-longer one page rest is goes) index found
 has-case one page rest false (suc index) wanted _ goes found next =
-    in-later one wanted (runs_after (Some (run page 1)) rest) (next (run page 1) (goes-new page rest goes.3.1 goes.3.2) index found)
+    in-later one wanted (runs_after (Some (run page 1)) rest)
+        (next (run page 1) (goes-new page rest goes.3.1 goes.3.2) index found)
 
-has-all : (wanted : ℕ) (rest : List ℕ) (one : Run) → Goes (Some one) rest → (index : ℕ) → get_elem? rest index ≡ Some wanted
+has-all : (wanted : ℕ) (rest : List ℕ) (one : Run) → Goes (Some one) rest → (index : ℕ)
+    → get_elem? rest index ≡ Some wanted
     → Somewhere (runs_after (Some one) rest) wanted
 has-all _ [] _ _ _ never = absurd (grind only never)
 has-all wanted (page ∷ rest) one goes index found =
@@ -100,9 +102,11 @@ has-all wanted (page ∷ rest) one goes index found =
 abbrev Bounds : (asked : ℕ → Type 0) → Run → Type 0
 Bounds asked one = (1 ≤ one.pages) × (one.pages ≤ 32) × asked one.page × asked (one.page + one.pages - 1)
 
-bounds-case : (asked : ℕ → Type 0) (one : Run) (page : ℕ) (rest : List ℕ) (is : Bool) (at : ℕ) (it : Run) → goes_on one page ≡ is
+bounds-case : (asked : ℕ → Type 0) (one : Run) (page : ℕ) (rest : List ℕ) (is : Bool) (at : ℕ) (it : Run)
+    → goes_on one page ≡ is
     → Goes (Some one) (page ∷ rest) → asked one.page → asked (one.page + one.pages - 1) → asked page
-    → get_elem? (cond is (runs_after (Some (longer one page)) rest) (one ∷ runs_after (Some (run page 1)) rest)) at ≡ Some it
+    → get_elem? (cond is (runs_after (Some (longer one page)) rest)
+        (one ∷ runs_after (Some (run page 1)) rest)) at ≡ Some it
     → ((now : Run) → Goes (Some now) rest → asked now.page → asked (now.page + now.pages - 1) → (later : ℕ)
         → get_elem? (runs_after (Some now) rest) later ≡ Some it → Bounds asked it)
     → Bounds asked it
@@ -115,11 +119,13 @@ bounds-case asked one page rest false (suc at) it _ goes _ _ new found next =
     let last : page ≡ page + 1 - 1 = omega only in
     next (run page 1) (goes-new page rest goes.3.1 goes.3.2) new (subst asked last new) at found
 
-bounds-one : (asked : ℕ → Type 0) (one : Run) (at : ℕ) (it : Run) → Bounds asked one → get_elem? (one ∷ []) at ≡ Some it → Bounds asked it
+bounds-one : (asked : ℕ → Type 0) (one : Run) (at : ℕ) (it : Run) → Bounds asked one → get_elem? (one ∷ []) at ≡ Some it
+    → Bounds asked it
 bounds-one asked one zero it fine found = subst (Bounds asked) (grind only found) fine
 bounds-one _ _ (suc _) _ _ never = absurd (grind only never)
 
-bounds-all : (asked : ℕ → Type 0) (it : Run) (rest : List ℕ) → ((index page : ℕ) → get_elem? rest index ≡ Some page → asked page)
+bounds-all : (asked : ℕ → Type 0) (it : Run) (rest : List ℕ)
+    → ((index page : ℕ) → get_elem? rest index ≡ Some page → asked page)
     → (one : Run) → Goes (Some one) rest → asked one.page → asked (one.page + one.pages - 1) → (at : ℕ)
     → get_elem? (runs_after (Some one) rest) at ≡ Some it → Bounds asked it
 bounds-all asked it [] _ one goes first last at found = bounds-one asked one at it (goes.0, goes.1, first, last) found
@@ -133,7 +139,8 @@ apart-case : (least : ℕ) (one : Run) (page : ℕ) (rest : List ℕ) (is : Bool
     → Goes (Some one) (page ∷ rest) → least ≤ one.page
     → ((now : Run) (from : ℕ) → Goes (Some now) rest → from ≤ now.page → Apart_from from (runs_after (Some now) rest))
     → Apart_from least (cond is (runs_after (Some (longer one page)) rest) (one ∷ runs_after (Some (run page 1)) rest))
-apart-case least one page rest true is goes low next = next (longer one page) least (goes-longer one page rest is goes) low
+apart-case least one page rest true is goes low next =
+    next (longer one page) least (goes-longer one page rest is goes) low
 apart-case least one page rest false is goes low next =
     (low, next (run page 1) (one.page + one.pages) (goes-new page rest goes.3.1 goes.3.2) (past one page rest is goes))
 
