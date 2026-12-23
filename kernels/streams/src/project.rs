@@ -43,7 +43,7 @@ pub mod small {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * scales.len(), weights.len() == 61440, mixes.len() == 24 * scales.len(),
     ))]
-    pub fn project_narrow(streams: &[u128], weights: &[u128], scales: &[f32], mut mixes: DisjointSlice<f32, Grid>) {
+    pub fn project_few_rows(streams: &[u128], weights: &[u128], scales: &[f32], mut mixes: DisjointSlice<f32, Grid>) {
         static mut PARTS: SharedArray<f32, 64> = SharedArray::UNINIT;
         let _ = launch;
         let column = thread::blockIdx_x() as usize;
@@ -97,7 +97,9 @@ pub mod small {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 5120 * scales.len(), weights.len() == 122880, mixes.len() == 24 * scales.len(),
     ))]
-    pub fn project_wide(streams: &[u64], weights: &[u128], scales: &[f32], mut mixes: DisjointSlice<f32, Grid>) {
+    pub fn project_few_wide_rows(
+        streams: &[u64], weights: &[u128], scales: &[f32], mut mixes: DisjointSlice<f32, Grid>,
+    ) {
         static mut PARTS: SharedArray<f32, 64> = SharedArray::UNINIT;
         let _ = launch;
         let column = thread::blockIdx_x() as usize;
@@ -150,7 +152,7 @@ pub mod small {
     #[launch_contract(domain = 2, coordinates = u32, block = (192, 1, 1), requires = (
         weights.len() == 122880, split.len() == 184320,
     ))]
-    pub fn split_weights(weights: &[u128], mut split: DisjointSlice<u128, Grid>) {
+    pub fn split_mix_weights(weights: &[u128], mut split: DisjointSlice<u128, Grid>) {
         let _ = launch;
         let (part, stream) = (thread::blockIdx_x() as usize, thread::blockIdx_y() as usize);
         let thread = thread::threadIdx_x() as usize;
@@ -492,9 +494,9 @@ macro_rules! project_in_40 {
             $(#[doc = $doc])*
             $name, $tiles, $threads, $blocks, $ahead, $floats, 40, from 0, requires (parts.len() == 960 * rows),
             (
-                streams, weights, rows, mut parts: DisjointSlice<f32>, arrived: &[DeviceAtomicU32], scales: &[f32],
-                factors: &[f32], offsets: &[f32], mut before: DisjointSlice<f32>, mut after: DisjointSlice<f32>,
-                mut matrix: DisjointSlice<f32>
+                streams, weights, rows, mut parts: DisjointSlice<f32, Grid>, arrived: &[DeviceAtomicU32],
+                scales: &[f32], factors: &[f32], offsets: &[f32], mut before: DisjointSlice<f32, Grid>,
+                mut after: DisjointSlice<f32, Grid>, mut matrix: DisjointSlice<f32, Grid>
             ),
             |thread, tile, lane, eight, sums| {
                 if tile < $tiles {
@@ -556,7 +558,7 @@ project_in_40!(
 );
 project_in_40!(
     /// `rt_mhc_project_hilo_tc_split40_kernel<1, false, false>`: as `project_16_in_40`, with weights that
-    /// `split_weights` split before.
+    /// `split_mix_weights` split before.
     project_16_in_40_split, 1, 128, 4, 4, false, false
 );
 project_in_40!(
@@ -698,9 +700,9 @@ in_40!(
     requires (parts.len() == 240 * rows, rows <= 8, rank < 4, groups.len() == 9, control.len() == 1, state.len() == 1,
         waves.len() == 1, told.len() == 1),
     (
-        streams, weights, rows, mut parts: DisjointSlice<f32>, groups: &[DeviceAtomicU32], rank: u32,
+        streams, weights, rows, mut parts: DisjointSlice<f32, Grid>, groups: &[DeviceAtomicU32], rank: u32,
         control: &[Control], state: &[State], waves: &[Waves], slab: &[Word<u8>], begin: u32, all: u32, count: u64,
-        flags: u32, mut told: DisjointSlice<u64>
+        flags: u32, mut told: DisjointSlice<u64, Grid>
     ),
     |thread, tile, lane, eight, sums| {
         let place = thread::blockIdx_y() as usize;

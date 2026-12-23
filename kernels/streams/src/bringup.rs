@@ -152,7 +152,7 @@ pub mod step {
         used.len() == 1, weights.len() == experts.len(), rows.len() == experts.len(), listed.len() == experts.len(),
         places.len() == experts.len(), starts.len() == active.len() + 1,
     ))]
-    pub fn list_pairs(
+    pub fn list_pairs_of_six(
         experts: &[i32], weights: &[f32], used: &[i32], loaded: u32, mut active: DisjointSlice<i32>,
         mut starts: DisjointSlice<i32>, mut rows: DisjointSlice<i32>, mut listed: DisjointSlice<f32>,
         mut places: DisjointSlice<i32>,

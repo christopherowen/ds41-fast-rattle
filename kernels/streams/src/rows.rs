@@ -180,7 +180,7 @@ pub mod copies {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * mixes.len(), packed.len() == 10244 * room, firsts.len() == 4, counts.len() == 4,
     ))]
-    pub fn pack_streams(
+    pub fn pack_stream_rows(
         streams: &[Quad], mixes: &[Quad], mut packed: DisjointSlice<Quad, Grid>, firsts: &[u32], counts: &[u32],
         room: u32,
     ) {
@@ -206,7 +206,7 @@ pub mod copies {
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * mixes.len(), packed.len() == 10244 * room, firsts.len() == 4, counts.len() == 4,
     ))]
-    pub fn unpack_streams(
+    pub fn unpack_stream_rows(
         packed: &[Quad], mut streams: DisjointSlice<Quad, Grid>, mut mixes: DisjointSlice<Quad, Grid>, firsts: &[u32],
         counts: &[u32], room: u32, base: u32, own: u32,
     ) {

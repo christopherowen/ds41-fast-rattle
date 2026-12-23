@@ -31,14 +31,14 @@ include/ds41_decode_fused.cuh rt_router_topk6_csr_p12_kernel never 68 lines
 include/ds41_decode_fused.cuh rt_router_topk6_csr_pdl_p15i_kernel ported routes::pick_and_list_16 routes::pick_and_list_64 routes::pick_and_list_128 routes::pick_and_list_192
 include/ds41_decode_stage_telemetry.hpp stamp_kernel ported early::stamp off DS41_DECODE_STAGE_PROF
 include/ds41_engram_dedup.hpp rt_engram_gather_quant_mxfp8_kernel ported engram::gather_coded
-include/ds41_engram_gate.cuh rt_engram_gate_add_fast_kernel ported engram::add_engram (false) and engram::add_engram_by_products (true)
-include/ds41_engram_gate.cuh rt_engram_gate_add_kernel ported engram::add_engram off DS41_ENGRAM_GATE_FAST=0, or with gates that aren't bf16
+include/ds41_engram_gate.cuh rt_engram_gate_add_fast_kernel ported engram::add_engram_rows (false) and engram::add_engram_rows_by_products (true)
+include/ds41_engram_gate.cuh rt_engram_gate_add_kernel ported engram::add_engram_rows off DS41_ENGRAM_GATE_FAST=0, or with gates that aren't bf16
 include/ds41_engram_gate.cuh rt_engram_weight_product_kernel ported engram::multiply_weights
 include/ds41_mhc_behind_ar.hpp rt_mhc_split40_terms_kernel ported project::project_8_in_40_by_terms off DS41_P41A_MHC_TERMS=1
-include/ds41_mhc_prefill_premix.cuh rt_mhc_prefill_premix_kernel ported single::mix_and_norm single::update_mix_and_norm
+include/ds41_mhc_prefill_premix.cuh rt_mhc_prefill_premix_kernel ported single::mix_and_quantize single::update_mix_and_quantize
 include/ds41_mhc_sharded.cuh rt_mhc_shard_dmr_rx_sinkhorn_kernel ported project::balance_shares
 include/ds41_mhc_sharded.cuh rt_mhc_shard_split30_dmr_kernel ported project::project_share
-include/ds41_mhc_split40.cuh rt_split_pack_hc_fn_f32_kernel ported project::split_weights off DS41_MHC_ONTHEFLY_FP32=0
+include/ds41_mhc_split40.cuh rt_split_pack_hc_fn_f32_kernel ported project::split_mix_weights off DS41_MHC_ONTHEFLY_FP32=0
 include/ds41_prefill_mhc64.cuh rt_mhc_post_update_next_fused_mhc64_kernel ported next::update{,_wide}_and_norm{,_split}_32 off DS41_PREFILL_MHC64=1
 include/ds41_prefill_mhc_opt.cuh rt_mhc_post_update_next_fused_p13e_kernel ported next::update{,_wide}_and_norm{,_split}_exact
 include/ds41_prefill_mhc_opt.cuh rt_mhc_post_update_next_fused_p13e_skip_h4b_kernel ported next::update_twice_and_norm{,_split}
@@ -67,8 +67,8 @@ kernels/ds41_mhc_norm.cu ds41_canonical_router_topk6_kernel todo 48 lines
 kernels/ds41_mhc_norm.cu ds41_mhc_sinkhorn20_kernel todo 50 lines
 src/engine/07_engram_store.cuh rt_engram_dequant_264b_to_bf16_kernel ported engram::decode_rows
 src/runtime/03_device_mem_mma.cuh rt_l2_prefetch_paced_kernel ported rows::prefetch_slowly
-src/runtime/03_device_mem_mma.cuh rt_sp_ced_pack_h4_ranges_kernel ported rows::pack_streams
-src/runtime/03_device_mem_mma.cuh rt_sp_ced_unpack_h4_ranges_kernel ported rows::unpack_streams
+src/runtime/03_device_mem_mma.cuh rt_sp_ced_pack_h4_ranges_kernel ported rows::pack_stream_rows
+src/runtime/03_device_mem_mma.cuh rt_sp_ced_unpack_h4_ranges_kernel ported rows::unpack_stream_rows
 src/runtime/03_device_mem_mma.cuh rt_sp_pack_moe_ag_kernel ported rows::pack_activations
 src/runtime/03_device_mem_mma.cuh rt_sp_pack_qkv_ag_kernel never 33 lines
 src/runtime/03_device_mem_mma.cuh rt_sp_unpack_moe_ag_kernel ported rows::unpack_activations
@@ -84,7 +84,7 @@ src/runtime/05_embed_mhc.cuh rt_mhc_project_and_pre_mix_fused_f32_kernel never r
 src/runtime/05_embed_mhc.cuh rt_mhc_project_and_pre_mix_fused_hilo_kernel ported next::project_and_norm{,_split}
 src/runtime/05_embed_mhc.cuh rt_mhc_project_fused_large_f32_kernel ported tall::project_many_wide
 src/runtime/05_embed_mhc.cuh rt_mhc_project_fused_large_kernel ported tall::project_many_rows
-src/runtime/05_embed_mhc.cuh rt_mhc_project_smallm_bf16_kernel ported project::project_narrow
+src/runtime/05_embed_mhc.cuh rt_mhc_project_smallm_bf16_kernel ported project::project_few_rows
 src/runtime/05b_glp_fused.cuh rt_glp_ffn_post_fold_premix_kernel ported glp::update_fold_and_norm off --glp
 src/runtime/05b_glp_fused.cuh rt_glp_pp_post_update_fold_kernel ported glp::update_twice_and_fold off --glp
 src/runtime/05b_glp_fused.cuh rt_glp_rsqrt_part_kernel ported glp::squares off --glp
@@ -97,8 +97,8 @@ vision/ds41_vision_kernels.cu aligner_unfold_3x3_kernel ported vision::unfold
 vision/ds41_vision_kernels.cu assemble_image_span_kernel ported vision::assemble
 vision/ds41_vision_kernels.cu cast_f32_add_bias_bf16_kernel ported vision::cast_add_bias
 vision/ds41_vision_kernels.cu cast_f32_to_bf16_kernel ported vision::cast
-vision/ds41_vision_kernels.cu flash_attn_noncausal_d64_kernel ported vision::attend
-vision/ds41_vision_kernels.cu flash_attn_noncausal_d64_sharded_kernel ported vision::attend
+vision/ds41_vision_kernels.cu flash_attn_noncausal_d64_kernel ported vision::attend_patches
+vision/ds41_vision_kernels.cu flash_attn_noncausal_d64_sharded_kernel ported vision::attend_patches
 vision/ds41_vision_kernels.cu gelu_erf_bias_inplace_kernel ported vision::gelu
 vision/ds41_vision_kernels.cu qkv_bias_split_rope_1214_kernel ported vision::split_heads
 vision/ds41_vision_kernels.cu qkv_bias_split_rope_parts_sharded_kernel ported vision::split_heads_parts
@@ -117,7 +117,7 @@ include/ds41_decode_fused.cuh rt_binv_cosched_shared_w1w3_plus_router_p17e_kerne
 include/ds41_decode_fused.cuh rt_fused_qkv_shard_mxfp8_p12_kernel ported dense::project_queries_*
 include/ds41_decode_fused.cuh rt_linear_mxfp8_tc_decode_p12_kernel ported dense::{floats,turned,coarse,coded,sent}_*
 include/ds41_mhc_split40.cuh rt_mhc_project_hilo_tc_split40_kernel ported project::project_{16,32,64,96,128}_in_40, their _split, and project_16_in_40_paired
-src/runtime/05_embed_mhc.cuh rt_mhc_project_smallm_f32_kernel ported project::{project_wide, project_row_in_8, project_4_in_8, project_6_in_8, project_8_in_8, project_16_in_8, project_many_in_8}
+src/runtime/05_embed_mhc.cuh rt_mhc_project_smallm_f32_kernel ported project::{project_few_wide_rows, project_row_in_8, project_4_in_8, project_6_in_8, project_8_in_8, project_16_in_8, project_many_in_8}
 include/ds41_decode_fused.cuh rt_mhc_project_split8_gemv_p12_kernel never launched
 include/ds41_decode_fused.cuh rt_router_gemv_p12_kernel ported shared::router_{6,8,16} off DS41_BATCH_INVARIANT_EXACT=0
 include/ds41_decode_fused.cuh rt_router_rides_96cta_fused_kernel ported routes::route_row off DS41_BATCH_INVARIANT_EXACT=0

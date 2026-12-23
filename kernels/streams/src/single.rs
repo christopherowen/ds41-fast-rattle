@@ -442,9 +442,10 @@ pub mod premixing {
     #[launch_bounds(256, 2)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 2560 * scales.len(), premix.len() == 4 * scales.len(), norm.len() == 640,
-        x.len() == 640 * scales.len() * keep_norm, codes.len() == 640 * scales.len(), shifts.len() == 160 * scales.len(),
+        x.len() == 640 * scales.len() * keep_norm, codes.len() == 640 * scales.len(),
+        shifts.len() == 160 * scales.len(),
     ))]
-    pub fn mix_and_norm(
+    pub fn mix_and_quantize(
         streams: &[u128], premix: &[f32], norm: &[u128], mut scales: DisjointSlice<f32>, mut x: DisjointSlice<u128>,
         mut codes: DisjointSlice<u64>, mut shifts: DisjointSlice<u8>, epsilon: f32, keep_norm: u32,
     ) {
@@ -463,10 +464,10 @@ pub mod premixing {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         before.len() == 2560 * scales.len(), sub.len() == 1280 * scales.len(), post.len() == 4 * scales.len(),
         matrix.len() == 16 * scales.len(), premix.len() == 4 * scales.len(), norm.len() == 640,
-        after.len() == 2560 * scales.len(), x.len() == 640 * scales.len() * keep_norm, codes.len() == 640 * scales.len(),
-        shifts.len() == 160 * scales.len(),
+        after.len() == 2560 * scales.len(), x.len() == 640 * scales.len() * keep_norm,
+        codes.len() == 640 * scales.len(), shifts.len() == 160 * scales.len(),
     ))]
-    pub fn update_mix_and_norm(
+    pub fn update_mix_and_quantize(
         before: &[u128], sub: &[u128], post: &[f32], matrix: &[f32], premix: &[f32], norm: &[u128],
         mut after: DisjointSlice<u128>, mut scales: DisjointSlice<f32>, mut x: DisjointSlice<u128>,
         mut codes: DisjointSlice<u64>, mut shifts: DisjointSlice<u8>, epsilon: f32, keep_norm: u32,

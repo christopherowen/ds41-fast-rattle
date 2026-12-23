@@ -21,9 +21,9 @@ impl Rows {
     pub fn start(&mut self, on: On<'_>, mix: &Mix, rows: usize, whole: bool) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let program = &kernels.streams.premixing;
-        program.mix_and_norm(
+        program.mix_and_quantize(
             stream,
-            &*kernels.one(rows, 256, |shape| program.prepare_mix_and_norm(shape))?,
+            &*kernels.one(rows, 256, |shape| program.prepare_mix_and_quantize(shape))?,
             &*stream.read(&self.streams, ..rows * 4 * HIDDEN)?.of()?,
             &*stream.read(&self.weighed, ..rows * 4)?,
             &*stream.read(&mix.norm, ..)?.of()?,
@@ -107,9 +107,9 @@ impl Rows {
     pub fn go_on(&mut self, on: On<'_>, mix: &Mix, rows: usize, whole: bool) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let program = &kernels.streams.premixing;
-        program.update_mix_and_norm(
+        program.update_mix_and_quantize(
             stream,
-            &*kernels.one(rows, 256, |shape| program.prepare_update_mix_and_norm(shape))?,
+            &*kernels.one(rows, 256, |shape| program.prepare_update_mix_and_quantize(shape))?,
             &*stream.read(&self.streams, ..rows * 4 * HIDDEN)?.of()?,
             &*stream.read(&self.output, ..rows * HIDDEN)?.of()?,
             &*stream.read(&self.shares, ..rows * 4)?,

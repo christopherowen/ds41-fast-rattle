@@ -13,8 +13,8 @@
 //!
 //! `tests/ptx/streams.py` compares them with those of ds41-fast.
 
-// rustc says that it ignores `#[inline]` on what `#[device]` exports. cuda-oxide doesn't, and without it these functions
-// stay calls.
+// rustc says that it ignores `#[inline]` on what `#[device]` exports. cuda-oxide doesn't, and without it these
+// functions stay calls.
 #![allow(unused_attributes)]
 
 pub mod ahead;
@@ -68,6 +68,8 @@ ds41_common::programs! {
     turned_64 = dense::turned_64,
     turned_8_in_three = dense::turned_8_in_three,
     turned_8_in_three_early = dense::turned_8_in_three_early,
+    turned_16_in_three = dense::turned_16_in_three,
+    turned_16_in_three_early = dense::turned_16_in_three_early,
     turned_8_deep = dense::turned_8_deep,
     turned_8_deep_early = dense::turned_8_deep_early,
     turned_8_wide = dense::turned_8_wide,
@@ -140,8 +142,8 @@ ds41_common::programs! {
     end_striped_in_5 = ends::end_striped_in_5,
     end_striped_in_5_early = ends::end_striped_in_5_early,
     end_after_wait = ends::end_after_wait,
-    add_engram = engram::add_engram,
-    add_engram_by_products = engram::add_engram_by_products,
+    add_engram_rows = engram::add_engram_rows,
+    add_engram_rows_by_products = engram::add_engram_rows_by_products,
     multiply_weights = engram::multiply_weights,
     gather_coded = engram::gather_coded,
     decode_rows = engram::decode_rows,

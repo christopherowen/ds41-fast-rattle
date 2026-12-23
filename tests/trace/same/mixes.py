@@ -42,9 +42,9 @@ def mix_and_quantize(l):
             epsilon, whole]
     if l.template == ['false']:
         assert (output, shares, crossed, out) == ('0',) * 4
-        return 'mix_and_norm', [streams, 2560 * m, weighed, 4 * m, norm, 640, *made]
-    return 'update_mix_and_norm', [streams, 2560 * m, output, 1280 * m, shares, 4 * m, crossed, 16 * m,
-                                   weighed, 4 * m, norm, 640, out, 2560 * m, *made]
+        return 'mix_and_quantize', [streams, 2560 * m, weighed, 4 * m, norm, 640, *made]
+    return 'update_mix_and_quantize', [streams, 2560 * m, output, 1280 * m, shares, 4 * m, crossed, 16 * m,
+                                       weighed, 4 * m, norm, 640, out, 2560 * m, *made]
 
 @same.launch('rt_mhc_pre_mix_rmsnorm_kernel')
 def mix_norm_quantize(l):

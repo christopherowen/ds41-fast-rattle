@@ -158,7 +158,7 @@ macro_rules! gate {
 gate!(
     /// `rt_engram_gate_add_fast_kernel<false>` (include/ds41_engram_gate.cuh:87), and `rt_engram_gate_add_kernel` (:9),
     /// which adds up in the same order with more barriers.
-    add_engram, [query: &[f32], query_bf16: &[u16], key: &[f32], key_bf16: &[u16]],
+    add_engram_rows, [query: &[f32], query_bf16: &[u16], key: &[f32], key_bf16: &[u16]],
     |it, at| {
         let query = Weights { wide: query, narrow: query_bf16 };
         let key = Weights { wide: key, narrow: key_bf16 };
@@ -167,7 +167,7 @@ gate!(
 );
 gate!(
     /// `rt_engram_gate_add_fast_kernel<true>` (include/ds41_engram_gate.cuh:87), with the products of the weights.
-    add_engram_by_products, [products: &[f32]],
+    add_engram_rows_by_products, [products: &[f32]],
     |it, at| products[if products.len() > HIDDEN { it.stream * HIDDEN } else { 0 } + at] as f64
 );
 

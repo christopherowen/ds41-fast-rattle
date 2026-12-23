@@ -458,7 +458,7 @@ pub mod attention {
     #[launch_contract(domain = 2, coordinates = u32, block = (128, 1, 1), requires = (
         q.len() == k.len(), q.len() == v.len(), q.len() == out.len(),
     ))]
-    pub fn attend(
+    pub fn attend_patches(
         q: &[u16], k: &[u16], v: &[u16], mut out: DisjointSlice<u16, Grid>, patches: u32, heads: u32, clears: u32,
     ) {
         static mut KEYS: SharedArray<u16, 2048> = SharedArray::UNINIT;

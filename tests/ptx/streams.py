@@ -91,13 +91,13 @@ def _(rng, kernel, heads, bias, n=3):
     return b, Call(f'qkv_bias_split_rope_{kernel}_kernel', n, 256, cpp), Call('split_heads_parts' if apart else 'split_heads', n, 256, mine + [Slice(k) for k in ('cos', 'sin', 'qh', 'kh', 'vh')] + [n, heads])
 
 
-@test('attend', module='vision', cases=[dict(sharded=False, n=38), dict(sharded=True, n=38), dict(sharded=True, n=33, bad=True), dict(sharded=False, n=5, bad=True)], flips=12)
+@test('attend_patches', module='vision', cases=[dict(sharded=False, n=38), dict(sharded=True, n=38), dict(sharded=True, n=33, bad=True), dict(sharded=False, n=5, bad=True)], flips=12)
 def _(rng, sharded, n, bad=False):
     heads = 4 if sharded else 16
     b = dict(q=bf16(rng, (heads, n, 64), -3, 2), k=bf16(rng, (heads, n, 64), -3, 2), v=bf16(rng, (heads, n, 64)), out=junk(rng, (n, heads * 64), np.uint16))
     if bad: b['q'][1, 2, 7] = 0x7FC0
     return b, Call('flash_attn_noncausal_d64_sharded_kernel' if sharded else 'flash_attn_noncausal_d64_kernel', (blocks(n, 4), heads), 128, ['q', 'k', 'v', 'out', n] + ([heads] if sharded else [])), \
-        Call('attend', (blocks(n, 4), heads), 128, [Slice('q'), Slice('k'), Slice('v'), Slice('out'), n, heads, sharded])
+        Call('attend_patches', (blocks(n, 4), heads), 128, [Slice('q'), Slice('k'), Slice('v'), Slice('out'), n, heads, sharded])
 
 
 # ---------------------------------------------------------------- rows.rs
@@ -137,18 +137,18 @@ def ranges(rng, room, start=0):
     counts = i32(room, 0, 1, room - 1); return start + np.cumsum(np.concatenate([[0], counts[:-1]])).astype(np.int32), counts
 
 
-@test('pack_streams')
+@test('pack_stream_rows')
 def _(rng, room=3):
     firsts, counts = ranges(rng, room); m = int(counts.sum()); n = blocks(room * 2561)
     b = dict(streams=junk(rng, (m, 4 * HIDDEN), np.uint16), mixes=junk(rng, (m, 4), np.float32), packed=junk(rng, (4 * room, 40976), np.uint8), firsts=firsts, counts=counts)
-    return b, Call('rt_sp_ced_pack_h4_ranges_kernel', (n, 4), 256, ['streams', 'mixes', 'packed', firsts.tobytes() + counts.tobytes(), room]), Call('pack_streams', (n, 4), 256, [Slice(k) for k in b] + [room])
+    return b, Call('rt_sp_ced_pack_h4_ranges_kernel', (n, 4), 256, ['streams', 'mixes', 'packed', firsts.tobytes() + counts.tobytes(), room]), Call('pack_stream_rows', (n, 4), 256, [Slice(k) for k in b] + [room])
 
 
-@test('unpack_streams', cases=[dict(own=0, base=0), dict(own=-1, base=5)])
+@test('unpack_stream_rows', cases=[dict(own=0, base=0), dict(own=-1, base=5)])
 def _(rng, own, base, room=3):
     firsts, counts = ranges(rng, room, base); m = int(counts.sum()); n = blocks(room * 2561)
     b = dict(packed=junk(rng, (4 * room, 40976), np.uint8), streams=junk(rng, (m, 4 * HIDDEN), np.uint16), mixes=junk(rng, (m, 4), np.float32), firsts=firsts, counts=counts)
-    return b, Call('rt_sp_ced_unpack_h4_ranges_kernel', (n, 4), 256, ['packed', 'streams', 'mixes', firsts.tobytes() + counts.tobytes(), room, base, own]), Call('unpack_streams', (n, 4), 256, [Slice(k) for k in b] + [room, base, own])
+    return b, Call('rt_sp_ced_unpack_h4_ranges_kernel', (n, 4), 256, ['packed', 'streams', 'mixes', firsts.tobytes() + counts.tobytes(), room, base, own]), Call('unpack_stream_rows', (n, 4), 256, [Slice(k) for k in b] + [room, base, own])
 
 
 @test('prefetch_slowly', cases=[dict(n=20000), dict(n=8192), dict(n=300)], hints=True)
@@ -210,21 +210,21 @@ def balance_cpp(last): return ['arrived', 'factor', F32, 'offset', F32, 'before'
 LAST = 'the last block reads the parts after it has counted the others, and each counts once its parts are written'
 
 
-@test('project_narrow', cases=[dict(m=3), dict(m=11)])
+@test('project_few_rows', cases=[dict(m=3), dict(m=11)])
 def _(rng, m):
     it = projection(rng, m); it = dict(x=it['x'], rsqrt=it['rsqrt'], by=bf16(rng, (24, 4 * HIDDEN), -9, -5), mixes=junk(rng, (m, 24), np.float32))
-    return it, Call('rt_mhc_project_smallm_bf16_kernel', (24, blocks(m, 8)), 256, ['x', 'by', 'rsqrt', 'mixes', m, 4 * HIDDEN]), Call('project_narrow', (24, blocks(m, 8)), 256, [Slice('x'), Slice('by'), Slice('rsqrt'), Slice('mixes')])
+    return it, Call('rt_mhc_project_smallm_bf16_kernel', (24, blocks(m, 8)), 256, ['x', 'by', 'rsqrt', 'mixes', m, 4 * HIDDEN]), Call('project_few_rows', (24, blocks(m, 8)), 256, [Slice('x'), Slice('by'), Slice('rsqrt'), Slice('mixes')])
 
 
-@test('project_wide', cases=[dict(m=3), dict(m=11)])
+@test('project_few_wide_rows', cases=[dict(m=3), dict(m=11)])
 def _(rng, m):
     it = projection(rng, m); it = {k: it[k] for k in ('x', 'by', 'rsqrt')} | dict(mixes=junk(rng, (m, 24), np.float32))
-    return it, Call('rt_mhc_project_smallm_f32_kernel<8, 1, 1, false>', (24, blocks(m, 8)), 256, ['x', 'by', 'rsqrt', 'mixes', m, 4 * HIDDEN] + balance_cpp(False)), Call('project_wide', (24, blocks(m, 8)), 256, [Slice('x'), Slice('by'), Slice('rsqrt'), Slice('mixes')])
+    return it, Call('rt_mhc_project_smallm_f32_kernel<8, 1, 1, false>', (24, blocks(m, 8)), 256, ['x', 'by', 'rsqrt', 'mixes', m, 4 * HIDDEN] + balance_cpp(False)), Call('project_few_wide_rows', (24, blocks(m, 8)), 256, [Slice('x'), Slice('by'), Slice('rsqrt'), Slice('mixes')])
 
 
-@test('split_weights')
+@test('split_mix_weights')
 def _(rng):
-    return dict(by=rng.normal(0, 0.01, (24, 4 * HIDDEN)).astype(np.float32), out=junk(rng, (80, 4, 3, 24, 64), np.uint16)), Call('rt_split_pack_hc_fn_f32_kernel', (80, 4), 192, ['by', 'out', HIDDEN]), Call('split_weights', (80, 4), 192, [Slice('by'), Slice('out')])
+    return dict(by=rng.normal(0, 0.01, (24, 4 * HIDDEN)).astype(np.float32), out=junk(rng, (80, 4, 3, 24, 64), np.uint16)), Call('rt_split_pack_hc_fn_f32_kernel', (80, 4), 192, ['by', 'out', HIDDEN]), Call('split_mix_weights', (80, 4), 192, [Slice('by'), Slice('out')])
 
 
 def in_8(name, rows, columns, exact, sizes):
@@ -244,7 +244,7 @@ in_8('project_many_in_8', 8, 4, False, [(11, True), (17, False)])
 
 
 def in_three(by):
-    """The f32 weights as three bf16 terms, as `split_weights` orders them."""
+    """The f32 weights as three bf16 terms, as `split_mix_weights` orders them."""
     def near(x):
         bits = x.view(np.uint32).astype(np.uint64); return ((bits + 0x7FFF + (bits >> 16 & 1)) >> 16).astype(np.uint16)
     out = []; rest = by.copy()
@@ -315,7 +315,7 @@ def picked(it, names): return {n: it[n] for n in names.split()}
 
 
 for floats_ in (False, True):
-    @test('project_and_norm' + ('' if floats_ else '_split'), seeds=1, flips=16, cases=[dict(m=19, keep=1), dict(m=16, keep=0, spread=True)])
+    @test('project_and_norm' + ('' if floats_ else '_split'), seeds=1, flips=16, cases=[dict(m=30, keep=1), dict(m=16, keep=0, spread=True)])
     def _(rng, m, keep, spread=False, floats_=floats_):
         it = picked(tile_inputs(rng, m, floats=floats_, spread=spread), 'x pre by norm mixes out codes scales')
         return it, Call(f'rt_mhc_project_and_pre_mix_fused_hilo_kernel<{low(floats_)}>', blocks(m, 16), 128, ['x', 'pre', 'by', 'norm', 'mixes', 'out', 'codes', 'scales', m, HIDDEN, 1e-6, keep]), \
@@ -324,7 +324,7 @@ for floats_ in (False, True):
 
 def update_and_norm(narrow, floats_, exact):
     name = ('update_and_norm' if narrow else 'update_wide_and_norm') + ('' if floats_ else '_split') + ('_exact' if exact else '')
-    cases = [dict(m=19, keep=1), dict(m=21, keep=0, spread=True)] + ([dict(m=37, keep=0, grid=2), dict(m=35, keep=1, grid=2, packed=True)] if exact else [])
+    cases = [dict(m=30, keep=1), dict(m=27, keep=0, spread=True)] + ([dict(m=37, keep=0, grid=2), dict(m=35, keep=1, grid=2, packed=True)] if exact else [])
     @test(name, seeds=1, flips=16, cases=cases)
     def _(rng, m, keep, spread=False, grid=None, packed=False):
         it = tile_inputs(rng, m, narrow, floats_, spread) | dict(packed=junk(rng, (m, 5328), np.uint8)); grid = grid or blocks(m, 16)
@@ -338,7 +338,7 @@ for it in range(8): update_and_norm(bool(it & 1), bool(it & 2), bool(it & 4))
 
 def update_and_norm_32(narrow, floats_):
     name = ('update_and_norm' if narrow else 'update_wide_and_norm') + ('' if floats_ else '_split') + '_32'
-    @test(name, seeds=1, flips=16, cases=[dict(m=35, keep=1), dict(m=69, keep=0, grid=2, spread=True), dict(m=37, keep=0, grid=2)])
+    @test(name, seeds=1, flips=16, cases=[dict(m=61, keep=1), dict(m=69, keep=0, grid=2, spread=True), dict(m=54, keep=0, grid=2)])
     def _(rng, m, keep, spread=False, grid=None):
         it = tile_inputs(rng, m, narrow, floats_, spread); grid = grid or blocks(m, 32)
         return it, Call(f"rt_mhc_post_update_next_fused_mhc64_kernel<{low(narrow)}, {low(floats_)}>", grid, 256, ['x', 'sub', 'post', 'mix', 'pre', 'by', 'norm', 'after', 'mixes', 'out', 'codes', 'scales', m, HIDDEN, 1e-6, keep], shared=53248), \
@@ -353,7 +353,7 @@ def twice_inputs(rng, m, band, stride, **more):
 
 
 for floats_ in (False, True):
-    @test('update_twice_and_norm' + ('' if floats_ else '_split'), seeds=1, flips=16, cases=[dict(m=19, keep=1), dict(m=21, keep=0, spread=True, band=2560), dict(m=37, keep=0, grid=2, band=1280, stride=40)])
+    @test('update_twice_and_norm' + ('' if floats_ else '_split'), seeds=1, flips=16, cases=[dict(m=30, keep=1), dict(m=27, keep=0, spread=True, band=2560), dict(m=37, keep=0, grid=2, band=1280, stride=40)])
     def _(rng, m, keep, spread=False, grid=None, band=0, stride=0, floats_=floats_):
         it = twice_inputs(rng, m, band, stride, floats=floats_, spread=spread); it = {n: b for n, b in it.items() if n != 'after'}; grid = grid or blocks(m, 16)
         names = ['x', 'sub', 'post1', 'mix1', 'experts', 'post', 'mix', 'pre', 'by', 'norm', 'mixes', 'out', 'codes', 'scales']
@@ -410,17 +410,17 @@ def _(rng, m, spread=False):
     return it, Call('rt_mhc_post_update_rsqrt_premix_kernel<false>', m + 1, 256, names + [m, HIDDEN, 1e-6]), Call('update_row_and_norm', m + 1, 256, [own(n, m) for n in names] + [1e-6, 0])
 
 
-@test('mix_and_norm', cases=[dict(m=2, keep=1), dict(m=1, keep=0, spread=True)])
+@test('mix_and_quantize', cases=[dict(m=2, keep=1), dict(m=1, keep=0, spread=True)])
 def _(rng, m, keep, spread=False):
     it = row_inputs(rng, m, 'x pre norm rms out codes scales', spread)
     return it, Call('rt_mhc_prefill_premix_kernel<false>', m + 1, 256, ['x', 0, 0, 0, 'pre', 'norm', 0, 'rms', 'out', 'codes', 'scales', m, 1e-6, keep]), \
-        Call('mix_and_norm', m + 1, 256, [own(n, m) for n in it] + [1e-6, keep])
+        Call('mix_and_quantize', m + 1, 256, [own(n, m) for n in it] + [1e-6, keep])
 
 
-@test('update_mix_and_norm', cases=[dict(m=2, keep=1), dict(m=1, keep=0, spread=True)])
+@test('update_mix_and_quantize', cases=[dict(m=2, keep=1), dict(m=1, keep=0, spread=True)])
 def _(rng, m, keep, spread=False):
     names = 'x sub post mix pre norm after rms out codes scales'; it = row_inputs(rng, m, names, spread)
-    return it, Call('rt_mhc_prefill_premix_kernel<true>', m + 1, 256, names.split() + [m, 1e-6, keep]), Call('update_mix_and_norm', m + 1, 256, [own(n, m) for n in names.split()] + [1e-6, keep])
+    return it, Call('rt_mhc_prefill_premix_kernel<true>', m + 1, 256, names.split() + [m, 1e-6, keep]), Call('update_mix_and_quantize', m + 1, 256, [own(n, m) for n in names.split()] + [1e-6, keep])
 
 
 # ---------------------------------------------------------------- dense.rs
@@ -659,13 +659,13 @@ def _(rng, ties=False, none=False, m=4):
     return b, Call('ds41_canonical_router_topk6_kernel', m, 32, ['scores', 'bias', 'ids', 'weights', m]), Call('choose_six', m, 32, [Slice(n) for n in ('scores', 'bias', 'ids', 'weights')])
 
 
-@test('list_pairs', module='engine', cases=[dict(used=5), dict(used=8), dict(used=20, loaded=0), dict(used=-3), dict(used=7, strange=True)])
+@test('list_pairs_of_six', module='engine', cases=[dict(used=5), dict(used=8), dict(used=20, loaded=0), dict(used=-3), dict(used=7, strange=True)])
 def _(rng, used, loaded=8, strange=False, m=8):
     ids = np.sort(np.stack([rng.choice(24, 6, replace=False) * 16 for _ in range(m)]), 1).astype(np.int32)
     if strange: ids[2, 1], ids[3, 4] = -1, 384
     b = dict(ids=ids, weights=rng.uniform(0, 1, (m, 6)).astype(np.float32), used=i32(used), active=junk(rng, 6 * m, np.int32), starts=junk(rng, 6 * m + 1, np.int32), rows=junk(rng, 6 * m, np.int32), listed=junk(rng, 6 * m, np.float32), places=junk(rng, 6 * m, np.int32))
     return b, Call('ds41_device_pack_routed_pairs_devm_kernel', 1, 1, ['ids', 'weights', m, 'used', 6, 6 * m, loaded, 'active', 'starts', 'rows', 'listed', 'places']), \
-        Call('list_pairs', 1, 1, [Slice('ids'), Slice('weights'), Slice('used'), loaded] + [Slice(n, 6 * m + (n == 'starts')) for n in ('active', 'starts', 'rows', 'listed', 'places')])
+        Call('list_pairs_of_six', 1, 1, [Slice('ids'), Slice('weights'), Slice('used'), loaded] + [Slice(n, 6 * m + (n == 'starts')) for n in ('active', 'starts', 'rows', 'listed', 'places')])
 
 
 # ---------------------------------------------------------------- shared.rs
@@ -714,7 +714,7 @@ def weighing(rng, name, kind, four): return {name: floats(rng, (4 if four else 1
 
 
 for way_ in ('slow', 'fast', 'products'):
-    @test('add_engram' + dict(slow='', fast=' fast', products='_by_products')[way_], cases=[dict(four=True), dict(kind='BF16', gathered=True), dict(kind='BF16', four=True, images=True, m=2)])
+    @test('add_engram_rows' + dict(slow='', fast=' fast', products='_by_products')[way_], cases=[dict(four=True), dict(kind='BF16', gathered=True), dict(kind='BF16', four=True, images=True, m=2)])
     def _(rng, kind='F32', four=False, gathered=False, images=False, m=3, way=way_):
         streams, engram = bf16(rng, (m, 4, HIDDEN), -4, 2), bf16(rng, (4, 5, HIDDEN), -4, 2); streams[0, 1:3] = engram[2, 1:3] ^ np.uint16([[0], [0x8000]]) if gathered else 0
         it = dict(streams=streams, engram=engram) | weighing(rng, 'query', kind, four) | weighing(rng, 'key', kind, False) | dict(sources=i32(*[2, 0, 1][:m]), images=np.uint8([0, 1, 0][:m]))
@@ -723,7 +723,7 @@ for way_ in ('slow', 'fast', 'products'):
         if way == 'products': it |= dict(products=floats(rng, (4 if four else 1, HIDDEN), -5, 3)); weights = [Slice('products')]
         cpp = Call('rt_engram_gate_add_kernel', (5, m + 1), 256, ['streams', 'engram'] + given + [m, HIDDEN, 1e-6] + more) if way == 'slow' else \
             Call(f'rt_engram_gate_add_fast_kernel<{low(way == "products")}>', (5, m + 1), 256, ['streams', 'engram', some('products', way == 'products'), four] + given + [m, HIDDEN, 1e-6] + more)
-        return it, cpp, Call('add_engram' + '_by_products' * (way == 'products'), (5, m + 1), 256, [Slice('streams'), Slice('engram')] + weights + [m, 1e-6] + port)
+        return it, cpp, Call('add_engram_rows' + '_by_products' * (way == 'products'), (5, m + 1), 256, [Slice('streams'), Slice('engram')] + weights + [m, 1e-6] + port)
 
 
 @test('multiply_weights', cases=[dict(kind='F32', four=True), dict(kind='BF16', four=False), dict(kind='BF16', four=True)])

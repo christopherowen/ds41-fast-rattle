@@ -483,9 +483,9 @@ macro_rules! project_and_norm {
 
 project_and_norm!(
     /// `rt_mhc_project_and_pre_mix_fused_hilo_kernel<false>` (src/runtime/05_embed_mhc.cuh:650): from the four streams
-    /// of a row its 24 mixing numbers, by weights that `split_weights` split; and the layer's input, mixed by `premix`
-    /// and normalized, as e4m3 codes with a scale for each 32. `x` keeps the mixed rows, or the normalized ones if
-    /// `keep_norm` isn't 0.
+    /// of a row its 24 mixing numbers, by weights that `split_mix_weights` split; and the layer's input, mixed by
+    /// `premix` and normalized, as e4m3 codes with a scale for each 32. `x` keeps the mixed rows, or the normalized ones
+    /// if `keep_norm` isn't 0.
     project_and_norm_split, false
 );
 project_and_norm!(
