@@ -18,6 +18,7 @@ pub mod Fine
 pub mod Staying
 pub mod Living
 pub mod Running
+pub mod Ending
 pub mod Reading
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)

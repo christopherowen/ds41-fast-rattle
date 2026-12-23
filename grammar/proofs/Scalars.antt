@@ -35,7 +35,7 @@ without never one = (λ a. elim (one.0 a) [ inl b ↦ absurd (never b) | inr c �
 
 -- ## Words
 
-word-goes-on : (word : Word) (i : ℕ) → 0 < i → i < word_length word
+pub word-goes-on : (word : Word) (i : ℕ) → 0 < i → i < word_length word
     → drop i (letters_of word) ≡ letter word i ∷ drop (i + 1) (letters_of word)
 word-goes-on _ zero never _ = absurd (omega only never)
 word-goes-on Word.True (suc zero) _ _ = refl
