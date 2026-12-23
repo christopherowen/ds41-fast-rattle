@@ -384,7 +384,7 @@ def found(rng, shape, counts, by, first=0):
     """Lists of the best tokens of parts of the vocabulary, sorted, with what the rest weighs."""
     it = np.zeros(shape, FOUND).reshape(-1); by = np.broadcast_to(by, shape).reshape(-1); counts = np.broadcast_to(counts, shape).reshape(-1)
     for i, one in enumerate(it):
-        n = counts[i]; one['values'] = -np.inf; one['tokens'] = -1; values = np.sort(rng.normal(4, 3, n).astype(np.float32))[::-1]; values[:2] = values[0] if i % 3 == 0 else values[:2]
+        n = counts[i]; one['values'] = -np.inf; one['tokens'] = -1; values = np.sort(rng.normal(4, 3, n).astype(np.float32))[::-1]; values[:2] = values[:1] if n and i % 3 == 0 else values[:2]
         one['values'][:n] = values; one['tokens'][:n] = np.sort(rng.choice(2000, n, replace=False)) + 2000 * i + first
         most, total = ((values[-1] if n else 2) - 0.3) * by[i], rng.uniform(1, 40)
         one['most'], one['sum'], one['by'], one['log'] = (most, total, by[i], most + np.log(total)) if i % 5 != 4 else (-np.inf, 0, by[i], -np.inf)

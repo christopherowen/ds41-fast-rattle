@@ -9,7 +9,7 @@ use crate::hint;
 use crate::learned::finite;
 use crate::noise::*;
 use crate::values::{adapt, from_bf16, from_int8, to_bf16};
-use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicI32};
+use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicI32, BlockAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
 };
@@ -222,6 +222,8 @@ macro_rules! best {
                 static mut DRAFTS: SharedArray<Draft, $m> = SharedArray::UNINIT;
                 static mut H: SharedArray<[f32; 16], $m> = SharedArray::UNINIT;
                 static mut BOUNDS: SharedArray<BlockAtomicI32, $m> = SharedArray::UNINIT;
+                // Whether any draft samples, and whether any has the adapter.
+                static mut ANY: SharedArray<BlockAtomicU32, 2> = SharedArray::UNINIT;
                 let _ = launch;
                 let part = thread::blockIdx_x() as usize;
                 let first = thread::blockIdx_y() as usize * $m;
@@ -233,6 +235,14 @@ macro_rules! best {
                 let thread = thread::threadIdx_x() as usize;
                 let (warp, lane) = (thread / 32, thread % 32);
                 let slot = warp * $m;
+
+                if thread == 0 {
+                    unsafe {
+                        ANY[0].store(0, Relaxed);
+                        ANY[1].store(0, Relaxed);
+                    }
+                }
+                thread::sync_threads();
 
                 if thread < drafts {
                     let i = first + thread;
@@ -253,6 +263,12 @@ macro_rules! best {
                     unsafe {
                         DRAFTS[thread] = draft;
                         BOUNDS[thread].store(LOWEST, Relaxed);
+                        if !draft.greedy {
+                            ANY[0].fetch_or(1, Relaxed);
+                        }
+                        if draft.adapt != 0.0 {
+                            ANY[1].fetch_or(1, Relaxed);
+                        }
                     }
                 }
                 let mut at = thread;
@@ -280,14 +296,7 @@ macro_rules! best {
                     only[chunk] = of_lane(&embeddings[chunk], lane);
                     chunk += 1;
                 }
-                let (mut samples, mut adapts) = (false, false);
-                let mut i = 0;
-                while i < drafts {
-                    let draft = unsafe { &DRAFTS[i] };
-                    samples |= !draft.greedy;
-                    adapts |= draft.adapt != 0.0;
-                    i += 1;
-                }
+                let (samples, adapts) = unsafe { (ANY[0].load(Relaxed) != 0, ANY[1].load(Relaxed) != 0) };
                 let mut only_h = [0.0f32; 16];
                 if $m == 1 && adapts {
                     only_h = unsafe { H[0] };
@@ -520,6 +529,8 @@ macro_rules! several {
                 static mut RESTS: SharedArray<Rest, { $warps * $m }> = SharedArray::UNINIT;
                 static mut DRAFTS: SharedArray<Draft, $m> = SharedArray::UNINIT;
                 static mut H: SharedArray<[f32; 16], $m> = SharedArray::UNINIT;
+                // Whether any draft has the adapter.
+                static mut ANY: SharedArray<BlockAtomicU32, 1> = SharedArray::UNINIT;
                 let _ = launch;
                 let part = thread::blockIdx_x() as usize;
                 let first = thread::blockIdx_y() as usize * $m;
@@ -531,6 +542,11 @@ macro_rules! several {
                 let thread = thread::threadIdx_x() as usize;
                 let (warp, lane) = (thread / 32, thread % 32);
                 let (slot, count) = (warp * $m, count as usize);
+
+                if thread == 0 {
+                    unsafe { ANY[0].store(0, Relaxed) };
+                }
+                thread::sync_threads();
 
                 if thread < drafts {
                     let i = first + thread;
@@ -546,6 +562,9 @@ macro_rules! several {
                         adapt: if i < by.len() { by[i] } else { 0.0 },
                     };
                     unsafe { DRAFTS[thread] = draft };
+                    if draft.adapt != 0.0 {
+                        unsafe { ANY[0].fetch_or(1, Relaxed) };
+                    }
                 }
                 let mut at = thread;
                 while by.len() > 0 && at < drafts * 16 {
@@ -566,12 +585,7 @@ macro_rules! several {
                     only[chunk] = of_lane(&embeddings[chunk], lane);
                     chunk += 1;
                 }
-                let mut adapts = false;
-                let mut i = 0;
-                while i < drafts {
-                    adapts |= unsafe { DRAFTS[i].adapt } != 0.0;
-                    i += 1;
-                }
+                let adapts = unsafe { ANY[0].load(Relaxed) } != 0;
                 let mut only_h = [0.0f32; 16];
                 if $m == 1 && adapts {
                     only_h = unsafe { H[0] };
