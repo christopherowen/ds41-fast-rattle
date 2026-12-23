@@ -1,9 +1,10 @@
 // One rank of ds41-fast's ring on the CPU, against the stand-in for libibverbs: `original RANK PORT SEED SCRIPT`.
 //
-// Its proxy, mesh and links are the original's files, and the exchanges between CPUs are cut out of `ClusterMesh`. Only what a
-// GPU does is written here: fill a slot, ring, wait for the flags, and read. Each result is compared with plain arithmetic on what
-// all ranks sent, which anybody can compute. `mover-ring/src/bin/ring_rank.rs` does the same with the ported ring, and the two may
-// sit in one ring. `run.py` writes the scripts: a line is an operation and its numbers.
+// Its proxy, mesh and links are the original's files, and the exchanges between CPUs are cut out of `ClusterMesh`. Only
+// what a GPU does is written here: fill a slot, ring, wait for the flags, and read. Each result is compared with plain
+// arithmetic on what all ranks sent, which anybody can compute. `mover-ring/src/bin/ring_rank.rs` does the same with
+// the ported ring, and the two may sit in one ring. `run.py` writes the scripts: a line is an operation and its
+// numbers.
 #include <algorithm>
 #include <arpa/inet.h>
 #include <array>
@@ -74,7 +75,8 @@ namespace {
 
 uint64_t g_seed = 0;
 int g_rank = 0;
-[[noreturn]] void stop(const char* what, int code) { printf("rank %d stops: %s\n", g_rank, what); fflush(stdout); exit(code); }
+char g_doing[100] = "the start";
+[[noreturn]] void stop(const char* what, int code) { printf("rank %d stops: %s (%s)\n", g_rank, what, g_doing); fflush(stdout); exit(code); }
 
 // What everybody knows everybody sends: a number for each rank, operation and place.
 uint64_t mix(uint64_t op, uint64_t rank, uint64_t at) {
@@ -137,6 +139,7 @@ struct Gpu {
     void begin(uint64_t number, uint32_t op, uint64_t count, uint32_t width, uint32_t extra, uint32_t flags) {
         const uint64_t seq = control->gpu_seq_counter + 1;
         GpuDirectRingSlot& s = slot(seq);
+        snprintf(g_doing, sizeof g_doing, "begins line %lu, operation %lu", number, seq);
         if (seq > 3) until("no place", [&] { return reached(&s.send_done_seq, seq - 3); });
         control->gpu_seq_counter = seq;
         s.op = GpuDirectRingOp(op); s.flags = flags; s.elem_count = count; s.dtype_bytes = width; s.reserved0 = extra;
@@ -164,6 +167,7 @@ struct Gpu {
     void finish() {
         const Pending p = pending.front();
         pending.pop_front();
+        snprintf(g_doing, sizeof g_doing, "waits for line %lu, operation %lu", p.number, p.seq);
         GpuDirectRingSlot& s = slot(p.seq);
         const uint32_t waves = p.op < 10 ? 1 : p.op == 12 ? 2 : 4;
         const uint64_t quarter = p.count / 16 * 4, each = p.count / waves;
@@ -254,6 +258,7 @@ int main(int argc, char** argv) {
         for (auto& value : n) words >> value;
         ++number;
         while (gpu.pending.size() > (what == "gpu" ? n[5] : 0)) gpu.finish();
+        snprintf(g_doing, sizeof g_doing, "line %lu", number);
         if (what == "gpu") { gpu.begin(number, uint32_t(n[0]), n[1], uint32_t(n[2]), uint32_t(n[3]), uint32_t(n[4])); continue; }
         if (what == "gather" || what == "scatter") {
             // Each block of 64 numbers belongs to one rank. All others have nothing there.

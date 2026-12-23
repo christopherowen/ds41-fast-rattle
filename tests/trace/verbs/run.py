@@ -6,7 +6,7 @@
 FOLDER holds `libibverbs.so.1`, `original` and `ring_rank` (the ported one). KIND is `original`, `ported`, or `mixed`: rings with
 one to three ranks of each. `same` runs a script with both and compares what each queue pair was asked to do. `broken` lets calls
 fail in one rank and looks at how all of them end. COUNT rings have scripts, orders and delays of their own, from SEED on."""
-import collections, os, random, re, signal, subprocess, sys, tempfile, time
+import collections, itertools, os, random, re, signal, subprocess, sys, tempfile, time
 
 ROWS = 5120
 folder, kind = os.path.abspath(sys.argv[1]), sys.argv[2]
@@ -29,7 +29,8 @@ def random_line(r, small):
     if pick == 8: rows = r.randrange(9, 193 if not small else 24); return [gpu(11, ROWS * rows, 4, rows, flags | 8)]
     if pick == 9: rows = r.randrange(9, 193 if not small else 24); return [gpu(12, ROWS * rows, 4, rows + r.choice([0, 2560]) * 65536, flags | 8)]
     if pick == 10:
-        # Chunks of something long, each asked for once the last but one is read. Only pieces that go in phases may do so.
+        # Chunks of something long, each asked for once the last but one is read. Only pieces that go in phases may do
+        # so.
         op, each = r.choice([(4, r.randrange(524289, 9 << 20)), (6, r.randrange(131073, 3 << 20)), (8, r.randrange(524289, 12 << 20))])
         if small: each = {4: 600_000, 6: 140_000, 8: 700_000}[op]
         return [gpu(op, each, 4 if op == 6 else 1, 0, flags, 1 if i else 0) for i in range(r.randrange(2, 5))]
@@ -54,11 +55,12 @@ def ring(programs, lines, seed, settings={}, trace=False, wait=240, each={}):
         if trace: env["RING_TRACE"] = f"{place}/trace{rank}"
         out = open(f"{place}/out{rank}", "w")
         running.append(subprocess.Popen([f"{folder}/{program}", str(rank), str(port), str(seed), f"{place}/script"], stdout=out, stderr=subprocess.STDOUT, env=env))
+    # Once one has failed, the others get 30 more seconds to notice.
     end = time.time() + wait
-    codes = []
-    for process in running:
-        try: codes.append(process.wait(max(0.1, end - time.time())))
-        except subprocess.TimeoutExpired: codes.append(None)
+    while time.time() < end and any(process.poll() is None for process in running):
+        if any(process.poll() for process in running): end = min(end, time.time() + 30)
+        time.sleep(0.02)
+    codes = [process.poll() for process in running]
     for process in running:
         if process.poll() is None: process.kill(); process.wait()
     said = [open(f"{place}/out{rank}").read() for rank in range(4)]
@@ -72,13 +74,25 @@ def names(kind, seed):
     return ["ring_rank" if mask >> rank & 1 else "original" for rank in range(4)]
 
 def by_pair(trace):
-    """What was posted on each queue pair, and all other calls. Which completion comes first is chance, so only each pair has an order."""
+    """What was posted on each queue pair, and all other calls. Which completion comes first is chance, so only each pair has an order.
+
+    Within an operation the pieces go out as soon as their waves and sums are there, which is chance too. So these are sorted,
+    each with the flag behind it. So are the calls that close everything: the stand-in refuses wrong orders."""
     posts, rest = collections.defaultdict(list), []
     for line in trace:
         found = re.match(r"post pair=(\d+) (.*) name=\S+ (.*) to=\S+$", line)
         if found: posts[int(found[1])].append(f"{found[2]} {found[3]}")
         else: rest.append(line)
-    return posts, rest
+    for pair, lines in posts.items():
+        units = [[]]
+        for line in lines:
+            units[-1].append(line)
+            if "signaled=1" in line: units.append([])
+        flag = lambda numbered: numbered[1][-1] if numbered[1] and numbered[1][-1].startswith("op=0") else numbered[0]
+        operations = [[unit for _, unit in group] for _, group in itertools.groupby(enumerate(units), flag)]
+        posts[pair] = [line for operation in operations for unit in sorted(operation) for line in unit]
+    end = next((i for i, line in enumerate(rest) if line.startswith("destroy_qp")), len(rest))
+    return posts, rest[:end] + sorted(rest[end:])
 
 bad = 0
 def failed(seed, programs, said, codes, why):
@@ -93,7 +107,8 @@ if kind in ("original", "ported", "mixed"):
         settings = {"RING_DELAY": str([0, 5, 30, 300][seed % 4])}
         if seed % 3 == 0: settings["RING_SLOW"] = f"{seed % 8},{[2000, 20000][seed % 2]}"
         programs = names(kind, seed)
-        said, codes, _ = ring(programs, script(seed, small=seed % 2 == 0), seed, settings)
+        # With the longest delays a big operation would take longer than the 5 s that both rings give it.
+        said, codes, _ = ring(programs, script(seed, small=seed % 4 != 1), seed, settings)
         if codes != [0] * 4 or any("WRONG" in text for text in said): failed(seed, programs, said, codes, "it should end well")
         else: writes += sum(int(re.search(r"(\d+) writes", text)[1]) for text in said)
     print(f"{rounds - bad} of {rounds} rings ({kind}) have all results as computed, with {writes} writes between ranks")
@@ -126,8 +141,8 @@ elif kind == "broken":
         start = time.time()
         said, codes, traces = ring(names(program, seed), script(seed, small=True, lines=10), seed, {"RING_DELAY": "5"}, trace=True, wait=90, each={1: {"RING_FAIL": f"{call}:{nth}"}})
         hit = any(line.startswith(("FAIL", "cut")) for line in traces[1]) or call == "mute"
-        # A rank may end well (0) or say that it stops (3). It never says that a result is right when it isn't (5), waits for ever
-        # or dies of a signal.
+        # A rank may end well (0) or say that it stops (3). It never says that a result is right when it isn't (5),
+        # waits for ever or dies of a signal.
         for code in codes: ends[code] += 1
         left = [line for trace, code in zip(traces, codes) if code in (0, 3) for line in trace if line.startswith("left") and re.search(r"=[1-9]", line)]
         if any(code not in (0, 3) for code in codes) or any("WRONG" in text for text in said): failed(seed, [f"{call}:{nth}"], said, codes, "bad end")

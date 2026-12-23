@@ -1,6 +1,7 @@
 // The part of libibverbs that the ring uses, for machines that lack its header. The layouts are those of rdma-core on
 // machines with 64 bits: `ibv_post_send` and its like are no functions of the library but calls through a table in the
-// context, so a program and the library must agree on every offset. `layout.sh` compares the table with an installed library.
+// context, so a program and the library must agree on every offset. `layout.sh` compares them with an
+// installed header.
 #pragma once
 #include <cstddef>
 #include <cstdint>

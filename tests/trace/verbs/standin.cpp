@@ -1,12 +1,13 @@
-// A stand-in for libibverbs that joins four processes on one computer through a shared file. A thread in each process plays the
-// network card: it reads what is posted, passes it on, and writes what arrives into the memory of its process.
+// A stand-in for libibverbs that joins four processes on one computer through a shared file. A thread in each process
+// plays the network card: it reads what is posted, passes it on, and writes what arrives into the memory of its
+// process.
 //
-// What it promises is what RDMA promises: the messages of one queue pair land in order, each only after all of the one before.
-// The bytes of one message land in any order. Nothing is promised between two queue pairs, and all may be late. The bytes to send
-// are read long after the call that posts them, but before its completion.
+// What it promises is what RDMA promises: the messages of one queue pair land in order, each only after all of the one
+// before. The bytes of one message land in any order. Nothing is promised between two queue pairs, and all may be late.
+// The bytes to send are read long after the call that posts them, but before its completion.
 //
-// It refuses what a card refuses: unknown keys, ranges outside a region, too much inline data, a full send queue, a wrong step
-// from state to state, an address or number that isn't the other side's. Settings from the environment:
+// It refuses what a card refuses: unknown keys, ranges outside a region, too much inline data, a full send queue, a
+// wrong step from state to state, an address or number that isn't the other side's. Settings from the environment:
 //   RING_SEA=FILE      the shared file, made by the first process
 //   RING_RANK=0..3
 //   RING_SEED=N        what order and delays to choose
@@ -102,7 +103,7 @@ unsigned g_rank = 0;
 uint64_t g_delay_us = 30, g_messages = 0, g_cut_after = ~0ull;
 bool g_mute = false;
 std::atomic<bool> g_run{false};
-std::thread g_card;
+std::thread* g_card = nullptr;   // Never destroyed, as a program may stop at any time.
 FILE* g_trace = nullptr;
 std::mutex g_trace_lock;
 
@@ -256,7 +257,8 @@ void land(const Part& part, const std::string& bytes, Random& random) {
     memcpy(to, bytes.data(), half);
 }
 
-// Takes parts that the other side sent, and writes them to memory: those of one message in any order, then the next message.
+// Takes parts that the other side sent, and writes them to memory: those of one message in any order, then the next
+// message.
 bool receive_some(Qp* qp, Random& random, uint64_t now) {
     if ((qp->pub.state != IBV_QPS_RTR && qp->pub.state != IBV_QPS_RTS) || now < qp->late_until) return false;
     if (g_messages >= g_cut_after) return false;
@@ -386,11 +388,11 @@ void begin() {
 
 void start_card() {
     if (g_run.exchange(true)) return;
-    g_card = std::thread(play_card);
+    g_card = new std::thread(play_card);
 }
 void stop_card() {
     if (!g_run.exchange(false)) return;
-    g_card.join();
+    g_card->join();
 }
 
 int poll_cq(ibv_cq* pub, int count, ibv_wc* entries) {
