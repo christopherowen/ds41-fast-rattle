@@ -42,7 +42,8 @@ def tiles(l):
     assert set(l.arguments[16:]) == {'0'}
     before, numbers, size = product(l)
     size = [size // 8] if is_bf16 == 'true' else [size // 4]
-    return f'coded_{high}x{wide}' + '_bf16' * (is_bf16 == 'true'), [*before, l.arguments[4], *size, *numbers]
+    last = [] if is_bf16 == 'true' else [0]
+    return f'coded_{high}x{wide}' + '_bf16' * (is_bf16 == 'true'), [*before, l.arguments[4], *size, *numbers, *last]
 
 @same.launch('rt_linear_mxfp8_tc_decode_kernel')
 def few_rows(l):

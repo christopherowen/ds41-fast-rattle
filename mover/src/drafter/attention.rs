@@ -538,9 +538,9 @@ impl Body {
         let sizes = Sizes { column, columns: JOINED, ..Sizes::whole(count, HIDDEN, OWN_JOINED) };
         let Some(way) = way else {
             let x = coded(on, &rows.codes, &rows.scales, count, OWN_JOINED)?;
-            let mut to = stream.write(&mut rows.output, ..count * HIDDEN)?;
+            let mut to = stream.write(&mut rows.output, ..count * HIDDEN)?.of()?;
             check!(!sizes.is_small(), "{count} rows don't go through the ring's memory");
-            product!(on, moe.coded_128x128, prepare_coded_128x128, [128, 128], 256, x, table, sizes, [&mut *to]);
+            product!(on, moe.coded_128x128, prepare_coded_128x128, [128, 128], 256, x, table, sizes, [&mut *to], false);
             return Ok(());
         };
         let [codes, scales] = joined(rows, count);

@@ -15,7 +15,7 @@ use crate::device::{Device, Stream};
 use crate::error::{Error, Result};
 use crate::kernels::On;
 use crate::layers::Rows;
-use crate::memory::{Buffer, Pinned};
+use crate::memory::{Buffer, Pinned, Values};
 use crate::model::{HEAD_ROWS, HIDDEN, RANKS, VOCABULARY};
 use crate::passes::draft_head::DraftHead;
 use crate::weights::Weights;
@@ -185,7 +185,7 @@ impl Rollout {
     }
 
     /// The same there. The stream has to have finished.
-    pub fn read(&self, count: usize) -> Result<&[Choice]> {
+    pub fn read(&self, count: usize) -> Result<Values<'_, Choice>> {
         self.here.values(..count)
     }
 

@@ -73,11 +73,12 @@ pub fn draft(all: &mut Loaded, count: u32, slots: &[Drafting]) -> Result<Answer>
         let shape = Shape { drafts: some.len(), depth };
         run(all, shape, some)?;
         let choices = all.drafter.rollout.read(shape.drafts * depth + shape.after())?;
-        add(&mut drafts, choices, shape)?;
+        add(&mut drafts, &choices, shape)?;
     }
     if slots.len() == 1 {
         let choices = all.drafter.rollout.read(depth + Shape { drafts: 1, depth }.after())?;
-        (drafts.other, drafts.after) = others(choices, depth)?;
+        (drafts.other, drafts.after) = others(&choices, depth)?;
+        drop(choices);
         all.drafter.last = Some(depth);
     }
     Ok(Answer::Drafts(drafts))
@@ -135,7 +136,7 @@ pub fn follow(all: &mut Loaded, before: u32, token: u32, wanted: u32) -> Result<
     on.stream.finish()?;
     on.ring.check()?;
     let mut drafts = Drafts::default();
-    for choice in rollout.read(wanted)? {
+    for choice in rollout.read(wanted)?.iter() {
         drafts.tokens.push(token_of(choice.token)?);
         drafts.seen.push(choice.p.to_bits());
     }

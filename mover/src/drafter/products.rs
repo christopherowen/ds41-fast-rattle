@@ -9,7 +9,6 @@ use crate::kernels::On;
 use crate::memory::{Buffer, Read, Write};
 use crate::model::{INNER, SCALED};
 use crate::packed::Packed;
-use crate::ring::Way;
 use crate::weights::{Fp8, Weights};
 use std::ops::Range;
 
@@ -106,7 +105,9 @@ impl Sizes {
 macro_rules! product {
     ($on:expr, $krate:ident.$name:ident, $prepare:ident, [$wide:literal, $high:literal], $threads:literal, $x:expr,
      $table:expr, $sizes:expr, [$($to:expr),*] $(, $last:expr)*) => {{
-        let (On { kernels, stream, .. }, x, table, sizes): (_, Coded<'_>, &Fp8, Sizes) = ($on, $x, $table, $sizes);
+        use $crate::{drafter::products as own, kernels::On, model::SCALED, weights::Fp8};
+        let (On { kernels, stream, .. }, x, table, sizes): (_, own::Coded<'_>, &Fp8, own::Sizes) =
+            ($on, $x, $table, $sizes);
         let program = &kernels.$krate.$name;
         let blocks = [sizes.made.div_ceil($wide), sizes.rows.div_ceil($high) * sizes.groups];
         // Between two groups there is nothing if there is one. What the kernels look at is counted in scales.
@@ -170,7 +171,8 @@ pub fn multiply_wide(on: On<'_>, x: Coded<'_>, table: &Fp8, sizes: Sizes, to: Wr
 macro_rules! packed {
     ($on:expr, $name:ident, $prepare:ident, [$wide:literal], $threads:literal, $x:expr, $table:expr, $sizes:expr,
      $room:expr, $sent:expr, [$bf16:expr, $to:expr] $(, $last:expr)*) => {{
-        let (On { kernels, stream, ring, .. }, x, table, sizes): (_, Coded<'_>, &Packed, Sizes) =
+        use $crate::{drafter::products as own, kernels::On, packed::Packed, ring::Way};
+        let (On { kernels, stream, ring, .. }, x, table, sizes): (_, own::Coded<'_>, &Packed, own::Sizes) =
             ($on, $x, $table, $sizes);
         let (program, (room, turning), sent): (_, (usize, bool), Option<Way>) = (&kernels.moe.$name, $room, $sent);
         let blocks = [sizes.made / $wide, sizes.groups];
