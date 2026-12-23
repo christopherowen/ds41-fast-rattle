@@ -138,3 +138,10 @@ pub fn state(device: &Device, slab: &Slab, rank: u32) -> Result<Open> {
     device.put_now(&mut state, 0, &words)?;
     state.open()
 }
+
+/// Waits for all that the GPU was given, on every stream.
+pub fn finish_all(device: &Device) -> Result<()> {
+    device.context().bind_to_thread()?;
+    // SAFETY: the context is current.
+    unsafe { sys::cuCtxSynchronize() }.result().during("finish what the GPU has to do")
+}

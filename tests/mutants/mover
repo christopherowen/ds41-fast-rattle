@@ -1,0 +1,119 @@
+        mesh.greet(messages)?;
+=>
+        mesh.greet(true)?;
+----
+            mesh.hosts(|hosts| hosts.small(&[1]))?;
+            mesh.close();
+=>
+            std::mem::forget(mesh);
+----
+            (Stage::Closed, Order::Open(cards)) =>
+=>
+            (Stage::Closed | Stage::Opened(_), Order::Open(cards)) =>
+----
+            self.slab.stop_for(fault::SHUTDOWN);
+=>
+            let _ = fault::SHUTDOWN;
+----
+            Self::Connected { messages } => words.extend(messages.map(u32::from)),
+=>
+            Self::Connected { messages } => words.extend(messages.map(|yes| u32::from(!yes))),
+----
+to.extend([card.direct.0, card.direct.1, key]);
+=>
+to.extend([card.direct.1, card.direct.0, key]);
+----
+        Ok(BALANCE | INLINE_HINT)
+=>
+        Ok(INLINE_HINT)
+----
+        Ok(said.iter().all(|&one| one == 1))
+=>
+        Ok(said.contains(&1))
+----
+    put(offset_of!(State, balance_from), BOTH_RAILS, true);
+=>
+    put(offset_of!(State, balance_from), BOTH_RAILS / 2, true);
+----
+            put(offset_of!(State, receive) + 8 * (PEERS * slot + area), at(incoming(slot, area)), true);
+=>
+            put(offset_of!(State, receive) + 8 * (PEERS * slot + area), at(incoming(slot, 2 - area)), true);
+----
+        put(offset_of!(State, aux) + 8 * slot, at(sums(slot)), true);
+=>
+        put(offset_of!(State, aux) + 8 * slot, at(outgoing(slot)), true);
+----
+const FOUR_WAVES: u32 = 1;
+=>
+const FOUR_WAVES: u32 = 0;
+----
+/// Up to so many rows a kernel starts before the last one has ended: `kPdlMaxM`.
+const EARLY: usize = 16;
+=>
+const EARLY: usize = 15;
+----
+            let hints = if from + count == all { hints.take() } else { None };
+=>
+            let hints = if from > 0 { hints.take() } else { None };
+----
+            _ => self.wait_for_bytes(on, 4 * values, 0, &hints),
+=>
+            _ => self.wait_for_bytes(on, 2 * values, 0, &hints),
+----
+        self.waits.set(rows == 1 && floats && !self.ahead.has_any());
+=>
+        self.waits.set(rows == 1 && floats);
+----
+            (true, ..=12) => several!(10 x 64,
+=>
+            (true, ..=9) => several!(10 x 64,
+----
+        let length = if once { it.length as u32 } else { 0 };
+=>
+        let length = if once { 0 } else { it.length as u32 };
+----
+        if rows > EARLY && hints.go_on() {
+=>
+        if hints.go_on() {
+----
+        take(piece, u64::from(next))?;
+=>
+        take(piece, 0)?;
+----
+            None => all.seen(first + from..first + from + count)?,
+=>
+            None => all.seen(from..from + count)?,
+----
+                    gather_bytes_wide(&state, &slab, &mut out, n, apart, at, lag, peer, peer + 1));
+=>
+                    gather_bytes_wide(&state, &slab, &mut out, n, apart, at, lag, 0, peer + 1));
+----
+self.flags()? | TO_HALVES, at as i32)
+=>
+self.flags()?, at as i32)
+----
+            ..=512 => with!(32,
+=>
+            ..=500 => with!(32,
+----
+if is_main(on) { 32 } else { 16 }
+=>
+if is_main(on) { 16 } else { 32 }
+----
+    if is_main(on) { 48 } else { 8 }
+=>
+    48
+----
+        self.after > 0 && self.any() && whole
+=>
+        self.after > 0 && self.any()
+----
+            on.wait_for(&self.joined)?;
+=>
+            let _ = on;
+----
+        self.next.take()
+
+=>
+        Hints { third: None, ..self.next.take() }
+

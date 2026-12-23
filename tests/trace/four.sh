@@ -1,0 +1,17 @@
+#!/bin/bash
+# In the container: four.sh PROGRAMS CARDS_RUN FOLDER fills the folder for `four.py`: the stand-ins for CUDA, whose
+# kernels can really run, and for libibverbs, four packs, and `mover` and `ringed` from PROGRAMS. CARDS_RUN is what bazel
+# builds from `tests/cards_run`.
+set -e
+here=$(cd "$(dirname "$0")" && pwd); programs=$1; cards=$2; folder=$3
+mkdir -p "$folder/pack" "$folder/verbs"
+if [ ! -f "$folder/libcuda.so.1" ] || [ -n "$AGAIN" ]; then
+    LIVE=1 ONLY_STAND_INS=1 "$here/build.sh" - "$folder" "$folder"
+    g++ -std=c++17 -O2 -g -Wall -Wextra -I"$here/verbs" -shared -fPIC -Wl,-soname,libibverbs.so.1 \
+        "$here/verbs/standin.cpp" -o "$folder/verbs/libibverbs.so.1" -lpthread
+fi
+for rank in 0 1 2 3; do
+    [ -f "$folder/pack/rank$rank.ds41" ] || python3 "$here/fake_pack.py" "$folder/pack/rank$rank.ds41" $rank
+done
+printf 'MemTotal: 125513728 kB\nMemFree: 32000000 kB\nMemAvailable: 32000000 kB\n' > "$folder/meminfo"
+cp "$programs/mover" "$programs/ringed" "$cards" "$folder/"

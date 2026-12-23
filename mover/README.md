@@ -1,6 +1,6 @@
 # The mover
 
-The mover is the one process of each rank that calls foreign libraries: CUDA, and later RDMA and the disk. The engine,
+The mover is the one process of each rank that calls foreign libraries: CUDA, libibverbs, and later the disk. The engine,
 which is in Rattle, starts it and talks to it through two pipes. The mover decides nothing. It gets an order, launches
 the kernels in the right order, moves bytes, and answers. It takes the place of `src/runtime`,
 `src/pack_vmm_loader.cpp`, `src/gpu_direct_ring.cpp` and the Engram's store of ds41-fast.
@@ -22,8 +22,11 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `layers/` | a layer; `layers/plan.rs` says which rows it works on, and `layers/mixes.rs` is the example for a port |
 | `engram.rs`, `engram/` | what layers 1 and 14 look up; `engram/store.rs` is a trait for where it comes from |
 | `ring.rs` | what the ranks do together, as a trait |
+| `cluster.rs`, `cluster/`, `slab.rs` | the real one: it launches the kernels of `kernels/ring`, and `mover-ring` serves them |
+| `cards.rs` | the orders that connect the ranks |
 | `layers/attention.rs`, `layers/experts.rs`, `passes.rs`, `drafter.rs` | only where they start |
 | `bin/traced.rs` | gives the mover the orders for all phases of `original.cu`, with the stand-ins of `tests/trace` |
+| `bin/ringed.rs` | a mover that uses the ring in every way when it gets `Warm`, for `tests/trace/four.py` |
 
 What isn't ported says so with `not_ported!`, and there the mover ends like after any other error. Only `bin/traced.rs`
 goes on without it (`leave_out_what_is_missing`), so that all the rest is in the trace.
@@ -60,8 +63,8 @@ program.mix_and_norm(
 - Weights are `Fixed`: nobody can write them any more, and nothing is noted for them.
 - Name buffers, streams and events as ds41-fast does. The names are in the traces.
 
-`unsafe` is only in `device.rs`, `memory.rs`, `pages.rs`, `pack.rs`, `weights.rs`, `pipe.rs` and `bin/traced.rs`. A port
-of a phase needs none.
+`unsafe` is only in `device.rs`, `memory.rs`, `pages.rs`, `pack.rs`, `weights.rs`, `pipe.rs`, `slab.rs`, `cluster/ahead.rs`
+and the two programs in `bin`. A port of a phase needs none.
 
 ## How a crate of kernels has to look
 
@@ -136,6 +139,29 @@ compute isn't: `tests/ptx` compares that for each kernel.
 and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
 none.
 
+### With four ranks
+
+`bin/traced.rs` has a stand-in for the ring, and so has the traced original. Three more checks have the real one:
+
+```sh
+tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR    # fills the folder FOUR
+tests/trace/four.py FOUR start                          # four movers connect through their pipes, and stop
+tests/trace/four.py FOUR exam                           # they use the ring in every way, and compare each result
+tests/trace/four.py FOUR misfit                         # one says something that doesn't fit: all have to stop
+tests/trace/four.py FOUR broken 60 1                    # a call of one fails, or it dies: all have to stop
+RING=1 tests/trace/build.sh ORIG OBJ2 OUT2              # the traced original with its own `ClusterMesh`
+tests/trace/real.sh OUT2 OBJ2 FOUR/pack mover/target/release/traced OUT2    # all launches of both rings, in all phases
+REAL="OUT2 OBJ2 FOUR/pack" tests/trace/mutants.py mover FOUR                # with bugs: a check has to fail
+```
+
+- `four.py` starts four movers. The network cards are the stand-ins of `tests/trace/verbs`, and `tests/cards_run`, which is
+  the package `cards` of the engine, decides on each rank what comes next. Its only own part is to carry the words.
+- In `exam` the ring's kernels really run: `live.cpp` lets the interpreter of `tests/ptx` carry out their PTX. What
+  other kernels would put into the ring, `ringed` puts there itself. It has no part for the kernels that also mix the
+  streams.
+- `real.sh` compares what both ask of CUDA for a sum, a gather or a swap: which kernels with how many blocks, in which order
+  and with which arguments. No kernel runs there.
+
 ## The pipes
 
 Orders come in through the standard input, and answers go out through the standard output. Whatever a library prints
@@ -168,6 +194,9 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 15 | `Sample` | (slot, position, sample)* | Tokens |
 | 16 | `Ahead` | slot, first position, token* | Done |
 | 17 | `Stop`, the last one | | Done |
+| 33 | `Open` | index of the address, text*2: the network cards of both rails | Opened |
+| 34 | `Connect` | what each of the four ranks answered to `Open` | Connected |
+| 35 | `Start` | whether messages can go between all ranks (0 or 1), the CPU of the mover's thread, or none | Started |
 
 | Kind | Answer | Words |
 |---|---|---|
@@ -176,10 +205,28 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 3 | `Tokens` | token*, or none where a row had numbers that aren't any |
 | 4 | `Drafts` | token*, how sure (bits of a float)* |
 | 5 | `Failed`, the last one | text |
+| 33 | `Opened` | the 105 words of an offer, see below |
+| 34 | `Connected` | for each rank, whether messages can go to and from it (0 or 1; 0 for this rank itself) |
+| 35 | `Started`: this rank has heard from all others over the ring | |
 
 The last list of `Run` is the message of `share/src/lib.rt` as it is: rank 0 writes it for all ranks, and each engine
-passes it on. It has the rows, the tokens and the pages. The kinds of answers and orders from 32 on are for what is
-left: the ring's set-up, images, and masks for grammars.
+passes it on. It has the rows, the tokens and the pages. The kinds from 36 on are for what is left: images, and masks for
+grammars.
+
+`Open`, `Connect` and `Start` come in this order after `Load`, and before anything that needs the other ranks. The package
+`cards` of the engine makes them (`docs/engine.md`, "How the ranks connect"), and `cards.rs` reads them. An offer has:
+
+| Words | What |
+|---|---|
+| 1 | the rank |
+| 5 × 2 | checksum of the slab's layout, bytes of the slab, from how many bytes on both rails are used, up to how many something goes in one phase, the most bytes of a piece |
+| 2 | where the slab starts |
+| 2 × 4 | the address (GID) of each rail's card, its bytes in their order |
+| 4 × 21 | for each rank, how it reaches this one: for each rail a queue pair, its first number, a key and an address for the bells, a queue pair and its first number for the slab, and the slab's key; then a queue pair, its first number, a key and an address (2) for messages, zeros if there are none. For the rank itself all are zeros |
+
+After `Start` the ring's thread runs (`mover-ring`). If anything goes wrong there, the kernels that wait give up, the next
+call of the ring fails with the reason, and the mover answers `Failed`. `Stop` waits for the GPU, lets all bytes arrive that
+others wait for, and closes the queue pairs once all ranks are that far. So all ranks have to get it.
 
 Rules for the engine that follow from this:
 
@@ -254,6 +301,13 @@ pass.
   `SYNC_OVERLAP_AUTOSEED`, `SYNC_ASYNC_CKPT`, `C1_GPU_PIPELINE`, `ENGRAM_STALL_LOG`, `SAM_SOFT_PRIOR`, `OCO_*`,
   `PROPOSAL_CALIBRATE`, `L20_CKPT`, `EAGLE3`, `GLP`, `NVME_KV`, and images by RDMA. The fast weights of the drafter
   (`HFD`) are on, but ds41-fast turns them off itself for 64 slots.
+- **For the ring:** on are `RING_DIRECT`, `RING_ZERO_COPY`, `AR_BF16_AG`, `AR_DECODE_RSAG`, `AR_RSBAL`, `SP_PREFILL`,
+  `SP_W2_OVERLAP`, `RING_PREFILL_RS`, `RING_PREFILL_AG`, `RING_DECODE_AG` and `RDMA_CTRL`. Their limits are the defaults:
+  sums of up to 1024 rows, a sum in quarters from 16,384 numbers on, both rails from 24,576 bytes on, one phase up to
+  524,288 bytes, pieces of 12 MiB, or of 9 MiB for each rank in a swap, and 8 blocks on the streams beside the main one.
+  `AR_RABENSEIFNER` only matters without the ring. `VISION_ROCE_BCAST` and SparkNet are off, and not ported.
+- **An argument of `Open` and `Start`:** `VERBS` and `PIN_CPU`. The CPUs of the ring's threads follow from the latter, as in
+  ds41-fast without `RING_PIN_CPU`.
 - **An argument of `Load`:** the checksums of the pack, the most rows of a pass, the pages, and the pages of a slab.
 
 In the trace of the default launch these have no part either: `forward_tokens_paired_32k` (`28b`, 1,000 lines) and
@@ -282,6 +336,11 @@ It seems better that the mover refuses to start then, but that is for the owner 
   result. The lists for it are in pinned memory, and are made once for both layers.
 - Buffers for `-1` are filled once, and not first with zeros.
 - Buffers aren't freed at the end. The process ends, and the driver takes them.
+- The ring has one kind of memory, `cuMemCreate` on the host's node. If that fails the mover ends. ds41-fast tries
+  `cudaHostAlloc` then, and after that goes on without a ring. A sum of more than 1024 rows is refused, which ds41-fast
+  sends through the hosts.
+- What a stream reads ahead after a wait has a place of its own for each wait. ds41-fast has one for all, which the next
+  wait may write while the stream still reads it.
 - The device isn't waited for as a whole. The mover waits for its streams.
 
 ## What is left
