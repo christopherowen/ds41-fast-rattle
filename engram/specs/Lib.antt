@@ -1,0 +1,28 @@
+-- One head of one Engram layer. The four products are in order, newest token first.
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, ◌&&◌
+
+abbrev pub mix : (head a b c d : ℕ) → ℕ
+mix head a b c d =
+    let two = bit_xor a b in
+    let three = bit_xor two c in
+    cond (ltb head 8) two (cond (ltb head 16) three (bit_xor three d))
+
+abbrev pub row : (first count hash : ℕ) → ℕ
+row first count hash = first + hash % count
+
+-- Balanced v2 gives a rank whole heads, not a contiguous quarter of the global rows.
+abbrev pub owns : (rank head first count global : ℕ) → Bool
+owns rank head first count global = ltb head 24 && eqb rank (head % 4)
+    && leb first global && ltb global (first + count)
+
+abbrev pub local : (start first global : ℕ) → ℕ
+local start first global = start + (global - first)
+
+-- The header gives the first data byte. Each data page ends with 136 unused bytes.
+abbrev pub page : (base index : ℕ) → ℕ
+page base index = base + index / 15 * 4096
+
+abbrev pub within : ℕ → ℕ
+within index = index % 15 * 264
