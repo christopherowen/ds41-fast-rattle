@@ -78,4 +78,4 @@ def update_mix_project(l):
                                           input, 640 * m, codes, 640 * m, scales, 160 * m, *same.nothing, m, epsilon,
                                           whole]
 
-same.covers('prefill_100', '^launch rt_mhc_|^ring (sum_bf16|wave_)')
+same.covers('prefill_(12|100)', '^launch rt_mhc_')

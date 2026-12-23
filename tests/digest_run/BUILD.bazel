@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Hashes data for tests/digest_diff.rs. The engine doesn't have it.
+rattle_binary(
+    name = "digest_run",
+    deps = [
+        "//digest",
+        "@rattle//library/std",
+    ],
+)

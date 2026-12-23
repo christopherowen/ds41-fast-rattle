@@ -1,0 +1,89 @@
+-- How long the parts are.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Lengths ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.digest.specs use bytes_of, hash, padding, sha256, start
+from Rattle.digest.types use State
+from Rattle.label.specs use padded, zeros
+from Rattle.label.specs.Entry use entry, entry_words, meta_words, sealed, sums_words
+from Rattle.label.specs.Tables use bytes_from, slot_words, slots_words, super_body, super_bytes
+from Rattle.shelf.types use Empty, Held, Place, Record, Stored, Sum
+from Rattle.wire.specs use bytes
+from native.List use drop, drop_left, length, length-append, take, take_left
+from std.Bool use Bool
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub length-bytes : (words : List ℕ) → length (bytes words) ≡ 4 * length words
+length-bytes [] = refl
+length-bytes (word ∷ rest) = grind (length-bytes rest)
+
+pub length-zeros : (count : ℕ) → length (zeros count) ≡ count
+length-zeros zero = refl
+length-zeros (suc count) = grind (length-zeros count)
+
+pub length-padded : (count : ℕ) (part : List ℕ) → length part ≤ count → length (padded count part) ≡ count
+length-padded count part fits = grind (length-append part (zeros (count - length part)), length-zeros
+    (count - length part))
+
+pub length-sha : (all : List ℕ) → length (sha256 all) ≡ 32
+length-sha all = of_state (hash start (all ++ padding (length all)))
+  where
+    of_state : (now : State) → length (bytes_of now) ≡ 32
+    of_state _ = refl
+
+pub length-sums : (sums : List Sum) → length (sums_words sums) ≡ 4 * length sums
+length-sums [] = refl
+length-sums (sum ∷ rest) = grind (length-sums rest)
+
+-- A part whose length is known is taken from the front, and the rest is left.
+pub cut : {A : Type 0} (count : ℕ) (part rest : List A)
+    → length part ≡ count → (take count (part ++ rest) ≡ part) × (drop count (part ++ rest) ≡ rest)
+cut count part rest long =
+    (subst (λ size. take size (part ++ rest) ≡ part) long (take_left part rest),
+      subst (λ size. drop size (part ++ rest) ≡ rest) long (drop_left part rest))
+
+pub length-slots : (places : List Place) → length (slots_words places) ≡ 8 * length places
+length-slots [] = refl
+length-slots (Empty ∷ rest) = grind (length-slots rest)
+length-slots (Held _ ∷ rest) = grind (length-slots rest)
+length-slots (Stored _ ∷ rest) = grind (length-slots rest)
+
+pub length-bytes_from : (left at : ℕ) (full : List Bool) → length (bytes_from left at full) ≡ left
+length-bytes_from zero _ _ = refl
+length-bytes_from (suc left) at full = grind (length-bytes_from left (at + 1) full)
+
+pub length-super : (size : ℕ) (identity : List ℕ) → length identity ≡ 32
+    → (length (super_body size identity) ≡ 4064) × (length (super_bytes size identity) ≡ 4096)
+length-super size identity long =
+    let body : length (super_body size identity) ≡ 4064 = grind (length-append, length-zeros 4000, long) in
+    (body, grind (length-append (super_body size identity) (sha256 (super_body size identity)), body,
+        length-sha (super_body size identity)))
+
+pub length-entry_words : (what : Record) → length what.blocks ≤ 1024 → length what.sums ≤ 1024
+    → length what.meta.snap.held ≡ 4 → length what.meta.snap.carry ≡ 3 → length (entry_words what) ≡ 8184
+length-entry_words what few_blocks few_sums held carry =
+    let snap : length (what.meta.snap.held
+          ++ (what.meta.snap.carry
+            ++ [ what.meta.snap.drafter_layers, what.meta.snap.drafter_last, what.meta.snap.drafter_valid ])) ≡ 10 =
+        grind only (length-append, held, carry) in
+    let blocks : length (padded 1024 what.blocks) ≡ 1024 = length-padded 1024 what.blocks few_blocks in
+    let sums : length (padded 4096 (sums_words what.sums)) ≡ 4096 =
+        length-padded 4096 (sums_words what.sums) (omega only (length-sums what.sums, few_sums)) in
+    let rest : length (padded 3026 []) ≡ 3026 = length-padded 3026 [] (omega only) in
+    let end : length (padded 1024 what.blocks ++ (padded 4096 (sums_words what.sums) ++ padded 3026 [])) ≡ 8146 =
+        omega only (length-append (padded 1024 what.blocks) (padded 4096 (sums_words what.sums) ++ padded 3026 []),
+          length-append (padded 4096 (sums_words what.sums)) (padded 3026 []), blocks, sums, rest) in
+    let meta : length (meta_words (length what.blocks) what.meta) ≡ 34 = omega only snap in
+    omega only (length-append (meta_words (length what.blocks) what.meta)
+        (padded 1024 what.blocks ++ (padded 4096 (sums_words what.sums) ++ padded 3026 [])), meta, end)
+
+pub length-entry : (what : Record) → length what.blocks ≤ 1024 → length what.sums ≤ 1024
+    → length what.meta.snap.held ≡ 4 → length what.meta.snap.carry ≡ 3
+    → (length (bytes (entry_words what)) ≡ 32736) × (length (entry what) ≡ 32768)
+length-entry what few_blocks few_sums held carry =
+    let body : length (bytes (entry_words what)) ≡ 32736 =
+        length-bytes (entry_words what) ∙ omega only (length-entry_words what few_blocks few_sums held carry) in
+    (body, omega only (length-append (bytes (entry_words what)) (sha256 (bytes (entry_words what))), body,
+        length-sha (bytes (entry_words what))))

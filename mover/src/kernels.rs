@@ -12,7 +12,7 @@
 //! prepared, and the lengths of the buffers at each launch. A kernel without one can't be launched without `unsafe`,
 //! and the mover has none for that.
 
-use crate::device::{Device, Stream};
+use crate::device::{Device, Side, Stream};
 use crate::error::{During, Result};
 use crate::ring::Ring;
 use cuda_core::{LaunchConfig1D, LaunchConfig2D, LaunchContractError};
@@ -26,6 +26,8 @@ use std::rc::Rc;
 pub struct On<'a> {
     pub kernels: &'a Kernels,
     pub stream: &'a Stream,
+    /// The other streams, for work beside that.
+    pub side: &'a Side,
     pub ring: &'a dyn Ring,
 }
 
@@ -35,6 +37,7 @@ type Prepared<L> = std::result::Result<L, LaunchContractError>;
 
 pub struct Kernels {
     pub core: ds41_core::Programs,
+    pub draft_body: ds41_draft_body::Programs,
     pub moe: ds41_moe::Programs,
     pub ring: ds41_ring::Programs,
     pub streams: ds41_streams::Programs,
@@ -49,6 +52,7 @@ impl Kernels {
         let context = device.context();
         Ok(Self {
             core: ds41_core::Programs::load(context).during("load the kernels of `core`")?,
+            draft_body: ds41_draft_body::Programs::load(context).during("load the kernels of `draft_body`")?,
             moe: ds41_moe::Programs::load(context).during("load the kernels of `moe`")?,
             ring: ds41_ring::Programs::load(context).during("load the kernels of `ring`")?,
             streams: ds41_streams::Programs::load(context).during("load the kernels of `streams`")?,

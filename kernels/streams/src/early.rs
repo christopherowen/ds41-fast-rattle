@@ -67,9 +67,10 @@ pub mod commit_staged {
 #[repr(C)]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Heads {
-    rows: u32,
-    stride: u32,
-    head: u32,
+    pub rows: u32,
+    /// How far apart the rows are, and how much of each is a head, in bytes.
+    pub stride: u32,
+    pub head: u32,
 }
 
 #[cuda_module]

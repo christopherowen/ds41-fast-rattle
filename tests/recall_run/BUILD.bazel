@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Answers the questions of tests/recall_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "recall_run",
+    deps = [
+        "//recall",
+        "//resume",
+        "@rattle//library/std",
+    ],
+)

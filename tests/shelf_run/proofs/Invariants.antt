@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.shelf_run.crate.given as given
+from Rattle.shelf.specs.Sane use Sane
+from RattleGenerated.Prelude use ⊤
+from native.List use length
+from Prim.Native.Nat use ◌+◌
+from std.Path use ◌≡◌
+
+abbrev pub main {𝓁} : given.main-given {𝓁, _}
+main = record { questions = λ now. Sane now.shelf; }
+
+abbrev pub file {𝓁} : given.file-given {𝓁, _}
+file = record {
+  loop-left = λ now. length now.found + now.left ≡ 512;
+  loop-more = λ now. length now.found ≡ 512;
+}
+
+abbrev pub described {𝓁} : given.described-given {𝓁, _}
+described = record { loop-block = λ _. ⊤; }
+
+abbrev pub pairs {𝓁} : given.pairs-given {𝓁, _}
+pairs = record { loop-one = λ _. ⊤; }
+
+abbrev pub lives {𝓁} : given.lives-given {𝓁, _}
+lives = record { loop-rest = λ _. ⊤; }
+
+abbrev pub numbers {𝓁} : given.numbers-given {𝓁, _}
+numbers = record { loop-left = λ _. ⊤; }
+
+abbrev pub exactly {𝓁} : given.exactly-given {𝓁, _}
+exactly = record { loop-all = λ _. ⊤; }
+
+abbrev pub say {𝓁} : given.say-given {𝓁, _}
+say = record { loop-number = λ _. ⊤; loop-rest = λ _. ⊤; }

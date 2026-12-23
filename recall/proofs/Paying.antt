@@ -1,0 +1,294 @@
+-- The bytes of a payload, and which of them each copy moves.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Paying ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.recall.specs.Payload use
+    InMemory, Joined, Pieces, added, all_bytes, as_pieces, copied, copies, joined, same_kind, size_of, smaller, source
+from Rattle.recall.types use payload-Part as Part, payload-Payload as Payload, payload-Piece as Piece
+from RattleGenerated.Prelude use cond, leb, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, set
+from std.Bool use Bool, beq, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+the : (A : Type 0) → A → A
+the _ it = it
+
+either : (one other : ℕ) → (one < other) ⊎ (other ≤ one)
+either one other = grind
+
+-- ## Adding
+
+joined-bytes : (more : Piece) (list : List Piece) → all_bytes (joined more list) ≡ all_bytes list + more.bytes
+joined-bytes more [] = omega
+joined-bytes more (last ∷ []) = on (same_kind last.gpu more.gpu && eqb (last.address + last.bytes) more.address)
+  where
+    on : (test : Bool) → all_bytes (cond test [ record last { bytes = last.bytes + more.bytes; } ] (last ∷ more ∷ []))
+        ≡ all_bytes (last ∷ []) + more.bytes
+    on true = omega
+    on false = omega
+joined-bytes more (piece ∷ next ∷ rest) = omega only (joined-bytes more (next ∷ rest))
+
+joined-in : (more : Piece) (list : List Piece) → 0 < more.bytes → more.address + more.bytes < 18446744073709551616
+    → Pieces list
+    → Pieces (joined more list)
+joined-in more [] any fits _ = (any, fits, grind)
+joined-in more (last ∷ []) any fits (one, two, _) =
+    on (same_kind last.gpu more.gpu && eqb (last.address + last.bytes) more.address) refl
+  where
+    on : (test : Bool) → (same_kind last.gpu more.gpu && eqb (last.address + last.bytes) more.address) ≡ test
+        → Pieces (cond test [ record last { bytes = last.bytes + more.bytes; } ] (last ∷ more ∷ []))
+    on true is =
+        let ends : last.address + last.bytes ≡ more.address = grind only is in
+            (omega only any, omega only (ends, fits), grind)
+    on false _ = (one, two, (any, fits, grind))
+joined-in more (piece ∷ next ∷ rest) any fits (one, two, those) =
+    (one, two, joined-in more (next ∷ rest) any fits those)
+
+-- What the code does for it.
+kind-is : (one other : Bool) → beq one other ≡ same_kind one other
+kind-is true true = refl
+kind-is true false = refl
+kind-is false true = refl
+kind-is false false = refl
+
+pub piece-fits : (list : List Piece) (at : ℕ) {piece : Piece} → Pieces list → get_elem? list at ≡ some piece
+    → (piece.address + piece.bytes < 18446744073709551616) × (piece.bytes ≤ all_bytes list)
+piece-fits [] _ _ is = absurd (grind only is)
+piece-fits (first ∷ rest) zero (_, fits, _) is =
+    grind only (fits, is, the (first.bytes ≤ first.bytes + all_bytes rest) omega)
+piece-fits (first ∷ rest) (suc at) (_, _, those) is =
+    let (fits, within) = piece-fits rest at those is in (fits, omega only within)
+
+pub joined-last : (more : Piece) (list : List Piece) (at : ℕ) {last : Piece} → suc at ≡ length list
+    → get_elem? list at ≡ some last → beq last.gpu more.gpu ≡ true → last.address + last.bytes ≡ more.address
+    → joined more list ≡ set list at (record last { bytes = last.bytes + more.bytes; })
+joined-last more [] _ long _ _ _ = absurd (omega only long)
+joined-last more (one ∷ []) zero _ is gpu ends = grind only (is, gpu, ends, kind-is one.gpu more.gpu)
+joined-last more (one ∷ []) (suc _) long _ _ _ = absurd (omega only long)
+joined-last more (one ∷ next ∷ rest) zero long _ _ _ = absurd (omega only long)
+joined-last more (one ∷ next ∷ rest) (suc at) long is gpu ends =
+    ap (λ l. one ∷ l) (joined-last more (next ∷ rest) at (omega only long) is gpu ends)
+
+pub joined-first : (more : Piece) (list : List Piece) → length list ≡ 0 → joined more list ≡ list ++ [ more ]
+joined-first _ [] _ = refl
+joined-first _ (_ ∷ _) is = absurd (omega only is)
+
+pub joined-new : (more : Piece) (list : List Piece) (at : ℕ) {last : Piece} → suc at ≡ length list
+    → get_elem? list at ≡ some last → (beq last.gpu more.gpu ≡ false) ⊎ (last.address + last.bytes ≢ more.address)
+    → joined more list ≡ set list at last ++ [ more ]
+joined-new more [] _ long _ _ = absurd (omega only long)
+joined-new more (one ∷ []) zero _ is not = grind only (is, not, kind-is one.gpu more.gpu)
+joined-new more (one ∷ []) (suc _) long _ _ = absurd (omega only long)
+joined-new more (one ∷ next ∷ rest) zero long _ _ = absurd (omega only long)
+joined-new more (one ∷ next ∷ rest) (suc at) long is not =
+    ap (λ l. one ∷ l) (joined-new more (next ∷ rest) at (omega only long) is not)
+
+-- The bytes from before stay where they are.
+joined-keeps : (more : Piece) (list : List Piece) (at : ℕ) → at < all_bytes list → source at (joined more list)
+    ≡ source at list
+joined-keeps more [] at less = absurd (omega only less)
+joined-keeps more (last ∷ []) at less = on (same_kind last.gpu more.gpu && eqb (last.address + last.bytes) more.address)
+  where
+    inside : at < last.bytes
+    inside = omega only less
+    on : (test : Bool) → source at (cond test [ record last { bytes = last.bytes + more.bytes; } ] (last ∷ more ∷ []))
+        ≡ source at (last ∷ [])
+    on true = grind only (inside, the (at < last.bytes + more.bytes) (omega only inside))
+    on false = grind only inside
+joined-keeps more (piece ∷ next ∷ rest) at less =
+    on (λ high. joined-keeps more (next ∷ rest) (at - piece.bytes) (omega only (less, high))) (either at piece.bytes)
+  where
+    on : (piece.bytes ≤ at
+          → source (at - piece.bytes) (joined more (next ∷ rest)) ≡ source (at - piece.bytes) (next ∷ rest))
+        → (at < piece.bytes) ⊎ (piece.bytes ≤ at) → source at (joined more (piece ∷ next ∷ rest)) ≡ source at
+        (piece ∷ next ∷ rest)
+    on _ (inl low) = grind only low
+    on same (inr high) = ap (λ s. cond (ltb at piece.bytes) (some (piece.address + at, piece.gpu)) s) (same high)
+
+-- The new ones follow.
+joined-adds : (more : Piece) (list : List Piece) (at : ℕ) → at < more.bytes
+    → source (all_bytes list + at) (joined more list) ≡ some (more.address + at, more.gpu)
+joined-adds more [] at less = grind only (less, the (0 + at ≡ at) (omega only))
+joined-adds more (last ∷ []) at less =
+    on (same_kind last.gpu more.gpu && eqb (last.address + last.bytes) more.address) refl
+  where
+    kinds : (one other : Bool) → same_kind one other ≡ true → one ≡ other
+    kinds true true _ = refl
+    kinds false false _ = refl
+    kinds true false is = absurd (grind only is)
+    kinds false true is = absurd (grind only is)
+    on : (test : Bool) → (same_kind last.gpu more.gpu && eqb (last.address + last.bytes) more.address) ≡ test
+        → source (last.bytes + 0 + at) (cond test [ record last { bytes = last.bytes + more.bytes; } ]
+            (last ∷ more ∷ []))
+          ≡ some (more.address + at, more.gpu)
+    on true is =
+        let ends : last.address + last.bytes ≡ more.address = grind only is in
+        let gpu : last.gpu ≡ more.gpu = kinds last.gpu more.gpu (grind only is) in
+        let low : last.bytes + 0 + at < last.bytes + more.bytes = omega only less in
+        let place : last.address + (last.bytes + 0 + at) ≡ more.address + at = omega only ends in
+        grind only (low, place, gpu)
+    on false _ =
+        let high : last.bytes ≤ last.bytes + 0 + at = omega in
+        let rest : last.bytes + 0 + at - last.bytes ≡ at = omega in
+        grind only (high, rest, less)
+joined-adds more (piece ∷ next ∷ rest) at less =
+    let high : piece.bytes ≤ piece.bytes + all_bytes (next ∷ rest) + at = omega in
+    let place : piece.bytes + all_bytes (next ∷ rest) + at - piece.bytes ≡ all_bytes (next ∷ rest) + at = omega in
+    (the (cond (ltb (piece.bytes + all_bytes (next ∷ rest) + at) piece.bytes)
+          (some (piece.address + (piece.bytes + all_bytes (next ∷ rest) + at), piece.gpu))
+          (source (piece.bytes + all_bytes (next ∷ rest) + at - piece.bytes) (joined more (next ∷ rest)))
+        ≡ source (piece.bytes + all_bytes (next ∷ rest) + at - piece.bytes) (joined more (next ∷ rest)))
+            (grind only high))
+      ∙ ap (λ n. source n (joined more (next ∷ rest))) place ∙ joined-adds more (next ∷ rest) at less
+
+pub record Adds (address bytes : ℕ) (gpu : Bool) (payload : Payload) (result : Payload × Bool) : Type 0 where
+  pub sound : InMemory result.0
+  pub keeps : (at : ℕ) → at < payload.bytes → source at result.0.pieces ≡ source at payload.pieces
+  pub adds : result.1 ≡ true → (at : ℕ) → at < bytes → source (payload.bytes + at) result.0.pieces ≡ some
+      (address + at, gpu)
+
+pub adds : (address bytes : ℕ) (gpu : Bool) (payload : Payload) → address + bytes < 18446744073709551616
+    → InMemory payload
+    → Adds address bytes gpu payload (added address bytes gpu payload)
+adds address bytes gpu payload fits (total, few, those) = on (leb (payload.bytes + bytes) 1073741824) refl
+  where
+    more : Piece
+    more = record { address = address; bytes = bytes; gpu = gpu; }
+    some' : (test : Bool) → eqb bytes 0 ≡ test → payload.bytes + bytes ≤ 1073741824
+        → Adds address bytes gpu payload (cond test (payload, true)
+            (record { pieces = joined more payload.pieces; bytes = payload.bytes + bytes; }, true))
+    some' true is _ = record {
+      sound = (total, few, those);
+      keeps = λ _ _. refl;
+      adds = λ _ at less. absurd (omega only (less, (the (bytes ≡ 0) (grind only is))));
+    }
+    some' false is room = record {
+      sound = (ap (λ n. n + bytes) total ∙ sym (joined-bytes more payload.pieces), room,
+        joined-in more payload.pieces (grind only is) fits those);
+      keeps = λ at less. joined-keeps more payload.pieces at (omega only (less, total));
+      adds = λ _ at less. ap (λ n. source (n + at) (joined more payload.pieces)) total
+          ∙ joined-adds more payload.pieces at less;
+    }
+    on : (test : Bool) → leb (payload.bytes + bytes) 1073741824 ≡ test
+        → Adds address bytes gpu payload (cond test (cond (eqb bytes 0) (payload, true)
+            (record { pieces = joined more payload.pieces; bytes = payload.bytes + bytes; }, true)) (payload, false))
+    on true is = some' (eqb bytes 0) refl (grind only is)
+    on false _ = record { sound = (total, few, those); keeps = λ _ _. refl; adds = λ is. absurd (grind only is); }
+
+-- ## Copying
+
+smaller-either : (one other : ℕ) → ((smaller one other ≡ one) × (one < other))
+    ⊎ ((smaller one other ≡ other) × (other ≤ one))
+smaller-either one other = grind
+
+none-left : (skip at : ℕ) (list : List Piece) → copies skip 0 at list ≡ []
+none-left _ _ [] = refl
+none-left skip at (piece ∷ rest) =
+    on (leb piece.bytes skip) (none-left (skip - piece.bytes) at rest) (none-left skip at rest)
+  where
+    on : (test : Bool) → copies (skip - piece.bytes) 0 at rest ≡ [] → copies skip 0 at rest ≡ []
+        → cond test (copies (skip - piece.bytes) 0 at rest) (copies skip 0 at rest) ≡ []
+    on true one _ = one
+    on false _ other = other
+
+pub record Copies (skip left at : ℕ) (list : List Piece) (result : List Part) : Type 0 where
+  pub joined : Joined at result
+  pub whole : copied result ≡ smaller (all_bytes list - skip) left
+  pub right : (byte : ℕ) → byte < copied result → source byte (as_pieces result) ≡ source (skip + byte) list
+
+pub copies-right : (skip left at : ℕ) (list : List Piece) → Pieces list → Copies skip left at list
+    (copies skip left at list)
+copies-right skip left at [] _ =
+    record { joined = grind; whole = grind; right = λ byte less. absurd (omega only less); }
+copies-right skip left at (piece ∷ rest) (some', _, those) =
+    on (λ skip' left' at'. copies-right skip' left' at' rest those) (either skip piece.bytes) (either 0 left)
+  where
+    Rest : Type 0
+    Rest = (skip' left' at' : ℕ) → Copies skip' left' at' rest (copies skip' left' at' rest)
+    Good : List Part → Type 0
+    Good = Copies skip left at (piece ∷ rest)
+    on : Rest → (skip < piece.bytes) ⊎ (piece.bytes ≤ skip) → (0 < left) ⊎ (left ≤ 0)
+        → Good (copies skip left at (piece ∷ rest))
+    on others (inr past) _ =
+        let is : copies skip left at (piece ∷ rest) ≡ copies (skip - piece.bytes) left at rest = grind only past in
+        let later = others (skip - piece.bytes) left at in
+        subst Good (sym is) (record {
+          joined = later.joined;
+          whole = later.whole ∙ ap (λ n. smaller n left)
+              (the (all_bytes rest - (skip - piece.bytes) ≡ piece.bytes + all_bytes rest - skip) (omega only past));
+          right = λ byte less. later.right byte less ∙ sym (skipped byte);
+        })
+      where
+        skipped : (byte : ℕ) → source (skip + byte) (piece ∷ rest) ≡ source (skip - piece.bytes + byte) rest
+        skipped byte =
+            let high : piece.bytes ≤ skip + byte = omega only past in
+            let same : skip + byte - piece.bytes ≡ skip - piece.bytes + byte = omega only past in
+            grind only (high, same)
+    on _ (inl inside) (inr nothing) =
+        let zero' : left ≡ 0 = omega only nothing in
+        let is : copies skip left at (piece ∷ rest) ≡ [] =
+            ap (λ n. copies skip n at (piece ∷ rest)) zero' ∙ none-left skip at (piece ∷ rest) in
+        subst Good (sym is) (record {
+          joined = grind;
+          whole = grind only (zero', smaller-either (piece.bytes + all_bytes rest - skip) left);
+          right = λ byte less. absurd (omega only less);
+        })
+    on others (inl inside) (inl more) = subst Good (sym is) (record {
+          joined = (refl, some_bytes, later.joined);
+          whole = whole';
+          right = right';
+        })
+      where
+        bytes : ℕ
+        bytes = smaller (piece.bytes - skip) left
+        copy : Part
+        copy = record { address = piece.address + skip; at = at; bytes = bytes; gpu = piece.gpu; }
+        is : copies skip left at (piece ∷ rest) ≡ copy ∷ copies 0 (left - bytes) (at + bytes) rest
+        is = grind only (inside, more)
+        later : Copies 0 (left - bytes) (at + bytes) rest (copies 0 (left - bytes) (at + bytes) rest)
+        later = others 0 (left - bytes) (at + bytes)
+        some_bytes : 0 < bytes
+        some_bytes = omega only (smaller-either (piece.bytes - skip) left, inside, more)
+        whole' : bytes + copied (copies 0 (left - bytes) (at + bytes) rest) ≡ smaller
+            (piece.bytes + all_bytes rest - skip) left
+        whole' = omega only (later.whole, smaller-either (piece.bytes - skip) left, smaller-either
+            (all_bytes rest - 0) (left - bytes),
+            smaller-either (piece.bytes + all_bytes rest - skip) left, inside)
+        right' : (byte : ℕ) → byte < bytes + copied (copies 0 (left - bytes) (at + bytes) rest)
+            → source byte (as_pieces (copy ∷ copies 0 (left - bytes) (at + bytes) rest)) ≡ source (skip + byte)
+                (piece ∷ rest)
+        right' byte less = by (either byte bytes)
+          where
+            by : (byte < bytes) ⊎ (bytes ≤ byte)
+                → source byte (as_pieces (copy ∷ copies 0 (left - bytes) (at + bytes) rest)) ≡ source (skip + byte)
+                    (piece ∷ rest)
+            by (inl low) =
+                let here : skip + byte < piece.bytes = omega only (low, smaller-either (piece.bytes - skip) left,
+                    inside) in
+                let same : piece.address + skip + byte ≡ piece.address + (skip + byte) = omega in
+                (the (cond (ltb byte bytes) (some (piece.address + skip + byte, piece.gpu))
+                      (source (byte - bytes) (as_pieces (copies 0 (left - bytes) (at + bytes) rest)))
+                    ≡ some (piece.address + skip + byte, piece.gpu)) (grind only low))
+                  ∙ ap (λ n. some (n, piece.gpu)) same
+                  ∙ sym (the (cond (ltb (skip + byte) piece.bytes) (some (piece.address + (skip + byte), piece.gpu))
+                        (source (skip + byte - piece.bytes) rest)
+                      ≡ some (piece.address + (skip + byte), piece.gpu)) (grind only here))
+            by (inr high) =
+                let all : bytes ≡ piece.bytes - skip =
+                    omega only (smaller-either (piece.bytes - skip) left, later.whole,
+                    smaller-either (all_bytes rest - 0) (left - bytes), high, less) in
+                let there : piece.bytes ≤ skip + byte = omega only (all, high, inside) in
+                let same : 0 + (byte - bytes) ≡ skip + byte - piece.bytes = omega only (all, high, inside) in
+                (the (cond (ltb byte bytes) (some (piece.address + skip + byte, piece.gpu))
+                      (source (byte - bytes) (as_pieces (copies 0 (left - bytes) (at + bytes) rest)))
+                    ≡ source (byte - bytes) (as_pieces (copies 0 (left - bytes) (at + bytes) rest))) (grind only high))
+                  ∙ later.right (byte - bytes) (omega only (high, less))
+                  ∙ ap (λ n. source n rest) same
+                  ∙ sym (the (cond (ltb (skip + byte) piece.bytes) (some (piece.address + (skip + byte), piece.gpu))
+                        (source (skip + byte - piece.bytes) rest)
+                      ≡ source (skip + byte - piece.bytes) rest) (grind only there))

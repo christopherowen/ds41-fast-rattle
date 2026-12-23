@@ -64,7 +64,7 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         keys.len() == 512 * positions.len(),
     ))]
-    pub fn finish_keys(
+    pub fn finish_draft_keys(
         mut keys: DisjointSlice<u16>, wide: &[f32], narrow: &[u16], positions: &[i32], turns: &[f32], epsilon: f32,
     ) {
         let _ = launch;

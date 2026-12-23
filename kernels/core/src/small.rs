@@ -68,30 +68,41 @@ pub mod kernels {
         (raw.to_bits() + 0x7F_FFFF) >> 23
     }
 
-    /// `rt_embed_mhc_init_kernel` (05_embed_mhc.cuh:8) without its two optional counters. The table is `wide` or
-    /// `narrow`, and the other is empty. The grid is 20 x 4 rows, a stream to a block, where the C++ writes the
-    /// four streams from one.
+    /// `rt_embed_mhc_init_kernel` (05_embed_mhc.cuh:8). The table is `wide` or `narrow`, and the other is empty. Two
+    /// counters of each row become 0, unless they are empty. The grid is 80 x rows, a stream to 20 blocks, where a block
+    /// of the C++ writes to all four streams. 4 rows blocks in the other direction would be too many for 16384 rows.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         streams.len() == 20480 * tokens.len(), mix.len() == 4 * tokens.len(),
     ))]
-    #[verify(no_oob_idx(tokens, wide, narrow, streams, mix), disjoint_writes(streams, mix))]
+    #[verify(
+        no_oob_idx(tokens, wide, narrow, streams, mix, chosen, candidates),
+        disjoint_writes(streams, mix, chosen, candidates),
+    )]
     pub fn embed_tokens(
-        tokens: &[u32], wide: &[f32], narrow: &[u16], streams: &mut [u16], mix: &mut [f32], vocabulary: u32,
+        tokens: &[u32], wide: &[f32], narrow: &[u16], streams: &mut [u16], mix: &mut [f32], chosen: &mut [u32],
+        candidates: &mut [u32], vocabulary: u32,
     ) {
         let _ = launch;
-        let stream = thread::blockIdx_y() as usize;
-        let row = stream / 4;
-        let d = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
-        if row >= tokens.len() || d >= HIDDEN {
+        let (row, block) = (thread::blockIdx_y() as usize, thread::blockIdx_x() as usize);
+        let lane = thread::threadIdx_x() as usize;
+        if row >= tokens.len() || block >= 80 {
             return;
         }
-        if d == 0 {
-            mix[stream] = if stream % 4 == 0 { 1.0 } else { 0.0 };
+        if lane == 0 && block % 20 == 0 {
+            mix[row * 4 + block / 20] = if block == 0 { 1.0 } else { 0.0 };
+        }
+        if lane == 0 && block == 0 {
+            if row < chosen.len() {
+                chosen[row] = 0;
+            }
+            if row < candidates.len() {
+                candidates[row] = 0;
+            }
         }
         let token = tokens[row];
-        let of = if token < vocabulary { token as usize } else { 0 } * HIDDEN + d;
+        let of = if token < vocabulary { token as usize } else { 0 } * HIDDEN + block % 20 * 256 + lane;
         let value = if of < wide.len() {
             wide[of]
         } else if of < narrow.len() {
@@ -99,7 +110,7 @@ pub mod kernels {
         } else {
             0.0
         };
-        streams[stream * HIDDEN + d] = convert::f32_to_bf16_rne(value);
+        streams[row * 20480 + block * 256 + lane] = convert::f32_to_bf16_rne(value);
     }
 
     /// `rt_mhc_rsqrt_kernel` (05_embed_mhc.cuh:73): one over the root mean square of a row's four streams, summed in
@@ -446,7 +457,7 @@ pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box
     let on_tokens = check.give("embed.tokens", &tokens)?;
     let on_wide = check.give("embed.wide", &wide)?;
     let on_narrow = check.give("embed.narrow", &narrow)?;
-    let launch = module.prepare_embed_tokens(LaunchConfig2D::new((20, 28), (256, 1), 0))?;
+    let launch = module.prepare_embed_tokens(LaunchConfig2D::new((80, 7), (256, 1), 0))?;
     let rows: Vec<usize> = tokens.iter().map(|&token| if token < 11 { token as usize } else { 0 }).collect();
     for name in ["wide", "narrow"] {
         let mut streams = DeviceBuffer::<u16>::zeroed(&stream, 7 * 4 * HIDDEN)?;
@@ -454,7 +465,14 @@ pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box
         let (no_wide, no_narrow) = (DeviceBuffer::zeroed(&stream, 0)?, DeviceBuffer::zeroed(&stream, 0)?);
         let is_wide = name == "wide";
         let (from_wide, from_narrow) = if is_wide { (&on_wide, &no_narrow) } else { (&no_wide, &on_narrow) };
-        module.embed_tokens(&stream, &launch, &on_tokens, from_wide, from_narrow, &mut streams, &mut mix, 11)?;
+        let mut counts = [check.give("embed.chosen", &[9u32; 7])?, check.give("embed.candidates", &[9u32; 7])?];
+        let [chosen, candidates] = &mut counts;
+        module.embed_tokens(
+            &stream, &launch, &on_tokens, from_wide, from_narrow, &mut streams, &mut mix, chosen, candidates, 11,
+        )?;
+        for counts in &counts {
+            check.same(&format!("embed.{name}.counts"), counts, &[0; 7])?;
+        }
         let expected: Vec<u16> = (0..7 * 4 * HIDDEN)
             .map(|at| {
                 let of = rows[at / (4 * HIDDEN)] * HIDDEN + at % HIDDEN;

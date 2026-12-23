@@ -1,0 +1,258 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.digest.specs use sha256
+from Rattle.label.crate.proofs.Again use entry-again, slots-again, slots-are
+from Rattle.label.crate.proofs.Bits use bits-again, length-bits, set-is
+from Rattle.label.crate.proofs.Lengths use cut, length-bytes, length-bytes_from, length-entry, length-slots
+from Rattle.label.specs use same
+from Rattle.label.specs.Entry use
+    Describes, IsRecord, are_inside, entry, entry_words, fits, has_twice, is_in, take_apart
+from Rattle.label.specs.Tables use bit_of, bitmap_length, bits_from, bytes_from, is_set, is_set_in, slots_words, unit
+from Rattle.shelf.types use Record
+from Rattle.wire.specs use bytes
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use drop, drop_of_length-le, get_elem?, get_elem?-eq-none, get_or, length, take
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+use Rattle.label.crate.needs {𝓁} as goal
+
+the : (A : Type 0) → A → A
+the _ it = it
+
+-- ## Equal bytes
+
+same-long : (one other : List ℕ) → same one other ≡ true → length one ≡ length other
+same-long [] [] _ = refl
+same-long [] (_ ∷ _) is = absurd (grind only is)
+same-long (_ ∷ _) [] is = absurd (grind only is)
+same-long (first ∷ one) (second ∷ other) is = omega only (same-long one other (grind only is))
+
+same-is : (one other : List ℕ) → same one other ≡ true → one ≡ other
+same-is [] [] _ = refl
+same-is [] (_ ∷ _) is = absurd (grind only is)
+same-is (_ ∷ _) [] is = absurd (grind only is)
+same-is (first ∷ one) (second ∷ other) is =
+    let head : first ≡ second = grind only is in
+    let tail : one ≡ other = same-is one other (grind only is) in
+    grind only (head, tail)
+
+same-self : (one : List ℕ) → same one one ≡ true
+same-self [] = refl
+same-self (first ∷ one) = grind only (same-self one)
+
+same-step : (one other : List ℕ) (at : ℕ) {x y : ℕ} → get_elem? one at ≡ some x → get_elem? other at ≡ some y
+    → same (drop at one) (drop at other) ≡ (eqb x y && same (drop (at + 1) one) (drop (at + 1) other))
+same-step [] _ _ is _ = absurd (grind only is)
+same-step (_ ∷ _) [] _ _ is = absurd (grind only is)
+same-step (first ∷ one) (second ∷ other) zero here there = grind only (here, there)
+same-step (first ∷ one) (second ∷ other) (suc at) {x} {y} here there =
+    same-step one other at here there
+      ∙ ap (λ n. eqb x y && same (drop n (first ∷ one)) (drop n (second ∷ other)))
+          (the (suc (at + 1) ≡ suc at + 1) (omega only))
+
+pub parts-is_same-returns-then-len-len : goal.parts-is_same-returns-then-len-len-goal
+parts-is_same-returns-then-len-len it = on (same it.args.one.now it.args.other.now) refl
+  where
+    on : (test : Bool) → same it.args.one.now it.args.other.now ≡ test → false ≡ same it.args.one.now it.args.other.now
+    on false is = sym is
+    on true is =
+        absurd (grind only (it.if-len-len.is, it.len.ensures.value, it.len-2.ensures.value,
+            same-long it.args.one.now it.args.other.now is))
+
+pub parts-is_same-returns-then-one-other : goal.parts-is_same-returns-then-one-other-goal
+parts-is_same-returns-then-one-other it =
+    let (_, was) = it.loop-at.invariant in
+    let step = same-step it.args.one.now it.args.other.now it.loop-at.at it.element-one.is it.element-other.is in
+    grind only (was, step, it.if-one-other.is)
+
+pub parts-is_same-loop-at-preserved : goal.parts-is_same-loop-at-preserved-goal
+parts-is_same-loop-at-preserved it =
+    let (long, was) = it.loop-at.invariant in
+    let step = same-step it.args.one.now it.args.other.now it.loop-at.at it.element-one.is it.element-other.is in
+    rw it.at.is (long, grind only (was, step, it.if-one-other.is))
+
+pub parts-is_same-returns-clause-yes : goal.parts-is_same-returns-clause-yes-goal
+parts-is_same-returns-clause-yes it = λ _.
+    let (long, was) = it.loop-at.invariant in
+    let one : drop it.loop-at.at it.args.one.now ≡ [] =
+        drop_of_length-le it.args.one.now (omega only (it.loop-at-test.is, it.len-3.ensures.value)) in
+    let other : drop it.loop-at.at it.args.other.now ≡ [] =
+        drop_of_length-le it.args.other.now (omega only (it.loop-at-test.is, it.len-3.ensures.value, long)) in
+    same-is it.args.one.now it.args.other.now (sym was ∙ grind only (one, other))
+
+-- ## Entries
+
+inside-all : (count : ℕ) (blocks : List ℕ) → are_inside count blocks ≡ true → (at block : ℕ) → get_elem? blocks at
+    ≡ some block
+    → block < count
+inside-all _ [] _ _ _ there = absurd (grind only there)
+inside-all count (first ∷ blocks) is zero block there = grind only (is, there)
+inside-all count (first ∷ blocks) is (suc at) block there = inside-all count blocks (grind only is) at block there
+
+in-list : (blocks : List ℕ) (at block : ℕ) → get_elem? blocks at ≡ some block → is_in block blocks ≡ true
+in-list [] _ _ there = absurd (grind only there)
+in-list (first ∷ blocks) zero block there = grind only there
+in-list (first ∷ blocks) (suc at) block there = grind only (in-list blocks at block there)
+
+all-once : (blocks : List ℕ) → has_twice blocks ≡ false → (at other block : ℕ) → get_elem? blocks at ≡ some block
+    → get_elem? blocks other ≡ some block → at ≡ other
+all-once [] _ _ _ _ there _ = absurd (grind only there)
+all-once (_ ∷ _) _ zero zero _ _ _ = refl
+all-once (first ∷ blocks) once zero (suc other) block here there =
+    absurd (grind only (once, here, in-list blocks other block there))
+all-once (first ∷ blocks) once (suc at) zero block here there =
+    absurd (grind only (once, there, in-list blocks at block here))
+all-once (first ∷ blocks) once (suc at) (suc other) block here there =
+    ap suc (all-once blocks (grind only once) at other block here there)
+
+describes : (count : ℕ) (what : Record) → fits count what ≡ true → Describes count what
+describes count what is = record {
+  named = grind only is;
+  some_blocks = grind only is;
+  few_blocks = grind only is;
+  a_sum_each = grind only is;
+  inside = inside-all count what.blocks (grind only is);
+  once = all-once what.blocks (grind only is);
+  tokens = (grind only is, grind only is);
+}
+
+long-again : (count : ℕ) (what : Record) → IsRecord what → fits count what ≡ true
+    → (length (bytes (entry_words what)) ≡ 32736) × (length (entry what) ≡ 32768)
+long-again count what is fit =
+    let all = describes count what fit in
+    length-entry what all.few_blocks (omega only (all.a_sum_each, all.few_blocks)) is.held is.carry
+
+pub entry-entry-returns-clause-long : goal.entry-entry-returns-clause-long-goal
+entry-entry-returns-clause-long it =
+    let same' : it.seal.result ≡ entry it.args.record.now = grind (append_assoc) in
+    ap length same' ∙ (length-entry it.args.record.now it.requires.few.0 it.requires.few.1
+        it.ranges.record-meta-snap-held-length it.ranges.record-meta-snap-carry-length).1
+
+pub entry-read-returns-in-Some-clause-valid : goal.entry-read-returns-in-Some-clause-valid-goal
+entry-read-returns-in-Some-clause-valid it = λ what is.
+    let found : it.read_entry.result ≡ some what = grind only (it.in-Some.is, is) in
+    let (from, fit) = it.read_entry.ensures.only_these what found in
+    (from, describes it.args.count what fit)
+
+pub entry-read_entry-returns-then-len-ne32768-clause-all_of_these :
+    goal.entry-read_entry-returns-then-len-ne32768-clause-all_of_these-goal
+entry-read_entry-returns-then-len-ne32768-clause-all_of_these it = λ what is fit from.
+    absurd (it.if-len-ne32768.is (it.len.ensures.value ∙ ap length from ∙ (long-again it.args.count what is fit).1))
+
+-- The words in the bytes of an entry.
+front : (what : Record) (all : List ℕ) (count : ℕ) → IsRecord what → fits count what ≡ true → all ≡ entry what
+    → take 32736 all ≡ bytes (entry_words what)
+front what all count is fit from =
+    ap (take 32736) from ∙ (cut 32736 (bytes (entry_words what)) (sha256 (bytes (entry_words what)))
+        (long-again count what is fit).0).0
+
+pub entry-read_entry-returns-else-from_bytes-clause-all_of_these :
+    goal.entry-read_entry-returns-else-from_bytes-clause-all_of_these-goal
+entry-read_entry-returns-else-from_bytes-clause-all_of_these it = λ what is fit from.
+    let some' = it.from_bytes-words.ensures.all_of_these (entry_words what) is.words
+        (it.split_at.ensures.front ∙ front what it.args.bytes.now it.args.count is fit from) in
+    absurd (grind only (some', it.in-None.is))
+
+pub entry-read_entry-returns-clause-all_of_these : goal.entry-read_entry-returns-clause-all_of_these-goal
+entry-read_entry-returns-clause-all_of_these it = λ what is fit from.
+    let some' = it.from_bytes-words.ensures.all_of_these (entry_words what) is.words
+        (it.split_at.ensures.front ∙ front what it.args.bytes.now it.args.count is fit from) in
+    let words : it.in-Some.field-0 ≡ entry_words what = grind only (some', it.in-Some.is) in
+    let all = describes it.args.count what fit in
+    let made : it.take_apart-record.result ≡ what =
+        it.take_apart-record.ensures.value ∙ ap take_apart (it.deref.ensures.value ∙ words)
+          ∙ entry-again what is all.few_blocks all.a_sum_each in
+    let fine : it.fits.result ≡ true = it.fits.ensures.value ∙ ap (fits it.args.count) made ∙ fit in
+    elim it.after-if-fits.branch [
+      | inl way ↦ way.value-is ∙ ap some made
+      | inr way ↦ elim way.not-then-fits.branch [
+        | inl other ↦ absurd (grind only (fine, other.if-fits.is))
+        | inr other ↦
+          let equal : other.deref-then-fits.result.now ≡ it.args.bytes.now =
+              other.deref-then-fits.ensures.value ∙ other.entry.ensures.value ∙ ap entry made ∙ sym from in
+          absurd (other.is_same.ensures.no other.if-is_same.is equal)
+      ]
+    ]
+
+-- ## Tables
+
+pub tables-usage-returns-clause-long : goal.tables-usage-returns-clause-long-goal
+tables-usage-returns-clause-long it =
+    let words : it.loop-place.words ≡ slots_words it.args.places.now = all-words in
+    ap length it.to_bytes.ensures.value ∙ length-bytes it.deref.result.now
+      ∙ omega only (ap length (it.deref.ensures.value ∙ words), length-slots it.args.places.now)
+  where
+    all-words : it.loop-place.words ≡ slots_words it.args.places.now
+    all-words = grind only (it.loop-place.invariant, it.next.ensures.value, it.in-None.is, append-nil)
+
+pub tables-read_usage-returns-clause-again : goal.tables-read_usage-returns-clause-again-goal
+tables-read_usage-returns-clause-again it = λ places long times from.
+    let some' = it.from_bytes.ensures.all_of_these (slots_words places) (slots-are places times) from in
+    let words : it.match-from_bytes.words ≡ slots_words places = elim it.match-from_bytes.branch [
+      | inl way ↦ way.words-is ∙ grind only (way.in-Some.is, some')
+      | inr way ↦ absurd (grind only (way.in-None.is, some'))
+    ] in
+    it.read_slots.ensures.value ∙ ap (Rattle.label.specs.Tables.read_slots 512) (it.deref.ensures.value ∙ words)
+      ∙ ap (λ n. Rattle.label.specs.Tables.read_slots n (slots_words places)) (sym long) ∙ slots-again places times
+
+pub tables-bitmap-returns : goal.tables-bitmap-returns-goal
+tables-bitmap-returns it =
+    let (made, _) = it.loop-left.invariant in
+    let over : it.loop-left.left ≡ 0 = omega only it.loop-left-test.is in
+    sym (append-nil it.loop-left.bytes)
+      ∙ ap (λ n. it.loop-left.bytes ++ bytes_from n it.loop-left.at it.args.full.now) (sym over) ∙ made
+
+pub tables-bitmap-returns-clause-long : goal.tables-bitmap-returns-clause-long-goal
+tables-bitmap-returns-clause-long it =
+    ap length (tables-bitmap-returns it) ∙ length-bytes_from
+        (bitmap_length (length it.args.full.now)) 0 it.args.full.now
+
+pub tables-bitmap-returns-clause-each : goal.tables-bitmap-returns-clause-each-goal
+tables-bitmap-returns-clause-each it = λ block less.
+    ap (is_set block) (tables-bitmap-returns it) ∙ set-is block it.args.full.now less
+
+pub tables-bit-returns : goal.tables-bit-returns-goal
+tables-bit-returns it = elim it.after-if-at-len.branch [
+  | inl way ↦ way.value-is ∙ sym (ap bit_of way.element-full.is ∙ ap (λ is. cond is 1 0) way.if-full.is)
+  | inr way ↦ way.value-is ∙ sym (elim way.not-then-at-len.branch [
+    | inl other ↦ ap bit_of (get_elem?-eq-none it.args.full.now (omega only (other.if-at-len.is, it.len.ensures.value)))
+    | inr other ↦ ap bit_of other.element-full.is ∙ ap (λ is. cond is 1 0) other.if-full.is
+  ])
+]
+
+pub tables-read_bitmap-returns-clause-long : goal.tables-read_bitmap-returns-clause-long-goal
+tables-read_bitmap-returns-clause-long it =
+    let (made, _) = it.loop-left.invariant in
+    let over : it.loop-left.left ≡ 0 = omega only it.loop-left-test.is in
+    ap length (sym (append-nil it.loop-left.full)
+        ∙ ap (λ n. it.loop-left.full ++ bits_from n it.loop-left.at it.args.bytes.now) (sym over) ∙ made)
+      ∙ length-bits it.args.count 0 it.args.bytes.now
+
+pub tables-read_bitmap-returns-clause-again : goal.tables-read_bitmap-returns-clause-again-goal
+tables-read_bitmap-returns-clause-again it = λ full long from.
+    let (made, _) = it.loop-left.invariant in
+    let over : it.loop-left.left ≡ 0 = omega only it.loop-left-test.is in
+    sym (append-nil it.loop-left.full)
+      ∙ ap (λ n. it.loop-left.full ++ bits_from n it.loop-left.at it.args.bytes.now) (sym over) ∙ made
+      ∙ ap (bits_from it.args.count 0) from
+      ∙ ap (λ n. bits_from n 0 (bytes_from (bitmap_length n) 0 full)) (sym long) ∙ bits-again full
+
+pub tables-is_set-returns : goal.tables-is_set-returns-goal
+tables-is_set-returns it = elim it.after-if-at-len.branch [
+  | inl way ↦ way.value-is ∙ sym (elim way.after-if-at-len-2.branch [
+    | inl other ↦ ap (λ found. is_set_in found (it.args.block % 8))
+        (get_elem?-eq-none it.args.bytes.now (omega only (other.if-at-len.is, it.at.is, it.len.ensures.value)))
+    | inr other ↦ found other.element-bytes.is
+        ∙ grind only (other.if-bytes-eq1.is, other.unit.ensures.value)
+  ])
+  | inr way ↦ way.value-is ∙ sym (found way.element-bytes.is ∙ grind only (way.if-bytes-eq1.is, way.unit.ensures.value))
+]
+  where
+    found : {byte : ℕ} → get_elem? it.args.bytes.now it.at.result ≡ some byte
+        → is_set it.args.block it.args.bytes.now ≡ eqb (byte / unit (it.args.block % 8) % 2) 1
+    found is = ap (λ found. is_set_in found (it.args.block % 8)) (ap (get_elem? it.args.bytes.now) (sym it.at.is) ∙ is)
