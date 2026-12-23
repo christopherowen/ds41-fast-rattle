@@ -104,7 +104,11 @@ impl Ring for Told {
         meanwhile.map_or(Ok(()), |run| run(on))
     }
 
-    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>, meanwhile: Meanwhile<'_>) -> Result<()> {
+    fn wait_for_parts(&self, on: &Stream, _rows: usize, _sent: Sent) -> Result<()> {
+        self.tell(Some(on), "sum_mix_wait", &[])
+    }
+
+    fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
         let mut said = vec![
             At(rows.streams.cu_deviceptr()), At(rows.shares.cu_deviceptr()), At(rows.crossed.cu_deviceptr()),
             At(rows.weighed.cu_deviceptr()), At(rows.norm.cu_deviceptr()), At(rows.next.cu_deviceptr()),
@@ -117,8 +121,7 @@ impl Ring for Told {
             Sent::Waves { halves } => { said.push(Number(halves.into())); "wave_sum_mix" }
             Sent::TwoWaves => "two_waves_sum_mix",
         };
-        self.tell(Some(on), name, &said)?;
-        meanwhile.map_or(Ok(()), |run| run(on))
+        self.tell(Some(on), name, &said)
     }
 
     fn wait_for_draft(&self, on: &Stream, _values: usize, _way: Way) -> Result<()> {

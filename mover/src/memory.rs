@@ -167,7 +167,10 @@ impl<T: Plain> Fixed<T> {
         let address = self.memory.raw.cu_deviceptr() + start as u64;
         check!(bytes.len().is_multiple_of(size_of::<U>()), "`{name}` ends inside of an element");
         check!(address.is_multiple_of(align_of::<U>() as u64), "`{name}` isn't aligned for its elements");
-        self.memory.device.name(Named::Bytes(address), name);
+        // An empty part may start where something else does.
+        if !bytes.is_empty() {
+            self.memory.device.name(Named::Bytes(address), name);
+        }
         Ok(Fixed(Buffer { memory: Rc::clone(&self.memory), name: name.into(), start, len, kind: PhantomData }))
     }
 
@@ -218,7 +221,15 @@ impl<T: Plain> Place<T> {
 /// address and a length for each, where ds41-fast has the address alone.
 pub struct Table<T> {
     places: Fixed<[u64; 2]>,
+    /// Which of them have elements.
+    filled: Vec<bool>,
     kind: PhantomData<T>,
+}
+
+impl<T> Table<T> {
+    pub fn has(&self, at: usize) -> bool {
+        self.filled.get(at).is_some_and(|&filled| filled)
+    }
 }
 
 /// Memory that kernels on several streams, the CPU and the network card use at once: the ring's. What is in it says who
@@ -325,7 +336,8 @@ impl Device {
     pub(crate) fn table<T: Plain>(&self, name: &str, places: &[Place<T>]) -> Result<Table<T>> {
         // SAFETY: a pointer to a slice is two words, and any words are two numbers.
         let words = places.iter().map(|place| unsafe { std::mem::transmute::<*const [T], [u64; 2]>(place.0) });
-        Ok(Table { places: self.fixed(name, &words.collect::<Vec<_>>())?, kind: PhantomData })
+        let filled = places.iter().map(|place| place.0.len() > 0).collect();
+        Ok(Table { places: self.fixed(name, &words.collect::<Vec<_>>())?, filled, kind: PhantomData })
     }
 
     /// Memory that is all zeros. `alloc_z`.

@@ -7,14 +7,22 @@ use super::{EPSILON, Rows};
 use crate::check;
 use crate::error::Result;
 use crate::kernels::On;
-use crate::model::HIDDEN;
-use crate::ring::{Meanwhile, Mixing, Sent};
 use crate::memory::Fixed;
+use crate::model::HIDDEN;
+use crate::ring::{Mixing, Sent};
 use crate::weights::Mix;
 use std::mem::swap;
+use std::ops::Range;
 
 /// For how many rows there is room in `Rows::parts`. `kMhcSplitScratchMaxM`.
 pub const PARTED: usize = 128;
+
+/// The halves of a layer. In decode passes each finds its mixes beside itself, and has an event for that.
+#[derive(Clone, Copy, Debug)]
+pub enum Half {
+    Attention,
+    Forward,
+}
 
 impl Rows {
     /// Makes the input of the first half of a layer from the streams: in fp8, and if `whole`, in bf16 too.
@@ -59,42 +67,60 @@ impl Rows {
     /// Finds how the output of half a layer goes into the streams, and how these are weighed after that. In the last
     /// layer of a prompt only the last rows have an output, `kept` of them.
     pub fn share(&mut self, on: On<'_>, mix: &Mix, rows: usize, kept: usize) -> Result<()> {
+        check!(0 < kept && kept <= rows, "{kept} of {rows} rows go on");
+        self.project(on, mix, rows - kept..rows, false)?;
+        self.balance(on, mix, rows - kept, 0, kept, true)
+    }
+
+    /// The same in decode passes, for all rows. It runs beside the half itself, on `side.mhc`, and `sum_and_go_on` or
+    /// `sum` wait for it.
+    pub fn share_beside(&mut self, on: On<'_>, mix: &Mix, half: Half, rows: usize) -> Result<()> {
+        let mhc = &on.side.mhc;
+        on.stream.record(&self.fork)?;
+        mhc.wait_for(&self.fork)?;
+        for first in (0..rows).step_by(PARTED) {
+            self.project(On { stream: mhc, ..on }, mix, first..rows.min(first + PARTED), true)?;
+        }
+        mhc.record(&self.mixed[half as usize])
+    }
+
+    /// Makes the 24 numbers of the mixes of up to `PARTED` rows, in 40 parts each. If `balances`, the last block does
+    /// what `balance` does too.
+    fn project(&mut self, on: On<'_>, mix: &Mix, rows: Range<usize>, balances: bool) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        check!(0 < kept && kept <= rows && kept <= PARTED, "{kept} of {rows} rows go on");
-        let programs = &kernels.streams;
-        let streams = stream.read(&self.streams, (rows - kept) * 4 * HIDDEN..rows * 4 * HIDDEN)?.of()?;
-        let function = stream.read(&mix.function, ..)?.of()?;
-        let mut parts = stream.write(&mut self.parts, ..kept * 24 * 40)?;
+        let (programs, count) = (&kernels.streams, rows.len());
+        check!(count <= PARTED, "the mixes of {count} rows in parts");
+        let of = |each: usize| rows.start * each..rows.end * each;
         // A block takes eight of the 24 numbers and one of the 40 parts, for all rows.
         macro_rules! project {
-            ($kernel:ident, $prepare:ident, $threads:literal) => {
-                programs.$kernel.$kernel(
+            ($kernel:ident, $prepare:ident, $threads:literal) => {{
+                let program = &programs.$kernel;
+                program.$kernel(
                     stream,
-                    &*kernels.two([3, 40], [$threads, 1], |shape| programs.$kernel.$prepare(shape))?,
-                    &*streams,
-                    &*function,
-                    kept as u32,
-                    &mut *parts,
-                    // The last block could balance the mixes too. `balance` does it here.
-                    &*stream.nothing_mut::<u32>()?.shared()?,
-                    &*stream.nothing()?,
-                    &*stream.nothing()?,
-                    &*stream.nothing()?,
-                    &mut *stream.nothing_mut()?,
-                    &mut *stream.nothing_mut()?,
-                    &mut *stream.nothing_mut()?,
+                    &*kernels.two([3, 40], [$threads, 1], |shape| program.$prepare(shape))?,
+                    &*stream.read(&self.streams, of(4 * HIDDEN))?.of()?,
+                    &*stream.read(&mix.function, ..)?.of()?,
+                    count as u32,
+                    &mut *stream.write(&mut self.parts, ..count * 24 * 40)?,
+                    &*if balances { stream.write(&mut self.arrived, ..1)? } else { stream.nothing_mut()? }.shared()?,
+                    &*if balances { stream.read(&self.scale, of(1))? } else { stream.nothing()? },
+                    &*if balances { stream.read(&mix.scale, ..)? } else { stream.nothing()? },
+                    &*if balances { stream.read(&mix.base, ..)? } else { stream.nothing()? },
+                    &mut *if balances { stream.write(&mut self.next_weighed, of(4))? } else { stream.nothing_mut()? },
+                    &mut *if balances { stream.write(&mut self.shares, of(4))? } else { stream.nothing_mut()? },
+                    &mut *if balances { stream.write(&mut self.crossed, of(16))? } else { stream.nothing_mut()? },
                 )?
-            };
+            }};
         }
-        match kept {
+        match count {
+            ..=8 if balances => project!(project_16_in_40_paired, prepare_project_16_in_40_paired, 128),
             ..=16 => project!(project_16_in_40, prepare_project_16_in_40, 128),
             ..=32 => project!(project_32_in_40, prepare_project_32_in_40, 128),
             ..=64 => project!(project_64_in_40, prepare_project_64_in_40, 128),
             ..=96 => project!(project_96_in_40, prepare_project_96_in_40, 192),
             _ => project!(project_128_in_40, prepare_project_128_in_40, 256),
-        };
-        drop((streams, function, parts));
-        self.balance(on, mix, rows - kept, 0, kept, true)
+        }
+        Ok(())
     }
 
     /// Balances the mixes of `kept` rows. These are whole, in `mixes` from row `from` on, or in 40 parts and not scaled
@@ -206,11 +232,12 @@ impl Rows {
     }
 
     /// `go_on` for the sum of what a kernel has sent to all ranks, in the kernel that waits for it. Decode passes do
-    /// this at the end of nearly every half of a layer.
-    pub fn sum_and_go_on(
-        &mut self, on: On<'_>, mix: &Mix, rows: usize, sent: Sent, meanwhile: Meanwhile<'_>,
-    ) -> Result<()> {
+    /// this at the end of nearly every half of a layer. `mix` is the one of the next half. How the output of this one,
+    /// `half`, goes into the streams comes from another stream, and is recorded in `mixed`.
+    pub fn sum_and_go_on(&mut self, on: On<'_>, mix: &Mix, half: Half, rows: usize, sent: Sent) -> Result<()> {
         let On { stream, ring, .. } = on;
+        ring.wait_for_parts(stream, rows, sent)?;
+        stream.wait_for(&self.mixed[half as usize])?;
         let mixing = Mixing {
             streams: stream.read(&self.streams, ..rows * 4 * HIDDEN)?,
             shares: stream.read(&self.shares, ..rows * 4)?,
@@ -224,20 +251,16 @@ impl Rows {
             scales: stream.write(&mut self.scales, ..rows * HIDDEN / 32)?,
             scratch: stream.write(&mut self.scratch, ..)?,
         };
-        ring.sum_and_mix(stream, sent, mixing, meanwhile)?;
+        ring.sum_and_mix(stream, sent, mixing)?;
         self.turn();
         Ok(())
     }
 
     /// Only the sum, into `output`. It ends the last layer of a graph.
-    pub fn sum(&mut self, on: On<'_>, rows: usize, sent: Sent, meanwhile: Meanwhile<'_>) -> Result<()> {
+    pub fn sum(&mut self, on: On<'_>, half: Half, rows: usize, sent: Sent) -> Result<()> {
         let On { stream, ring, .. } = on;
-        let mut output = stream.write(&mut self.output, ..rows * HIDDEN)?;
-        match sent {
-            Sent::Placed { halves } => ring.sum_placed(stream, &mut output, halves, meanwhile),
-            Sent::Waves { halves } => ring.sum_waves(stream, &mut output, halves, meanwhile),
-            Sent::TwoWaves => ring.sum_two_waves(stream, &mut output, meanwhile),
-        }
+        sent.sum(ring, stream, &mut stream.write(&mut self.output, ..rows * HIDDEN)?)?;
+        stream.wait_for(&self.mixed[half as usize])
     }
 
     /// What was next is now. Each half of a layer ends so, whichever kernel mixes.

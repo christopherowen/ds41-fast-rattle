@@ -14,6 +14,7 @@ pub mod mover;
 pub mod order;
 pub mod orders;
 pub mod pack;
+pub mod packed;
 pub mod pages;
 pub mod pass;
 pub mod passes;

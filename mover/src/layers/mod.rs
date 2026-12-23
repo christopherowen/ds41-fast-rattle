@@ -1,11 +1,12 @@
 //! What the layers of a pass have in common. `src/runtime/27_layer_forward.cuh`.
 
+mod ahead;
 pub mod attention;
 pub mod experts;
 pub mod mixes;
 pub mod plan;
 
-use crate::device::Device;
+use crate::device::{Device, Event};
 use crate::engram::{Engram, MADE};
 use crate::error::Result;
 use crate::kernels::On;
@@ -18,8 +19,11 @@ use crate::weights::{Layer, Weights};
 use crate::work::LONGEST;
 use attention::Attention;
 use experts::Experts;
+use mixes::{Half, PARTED};
 pub use plan::{Form, Halves};
 
+/// Up to so many rows of a decode pass, `Attention` finds its own mixes, which the ranks share. `kMhcShardMaxM`.
+pub const SHARES_MIXES: usize = 8;
 /// The smallest epsilon of the norms. `kRmsNormEps`.
 pub const EPSILON: f32 = 1e-20;
 
@@ -38,6 +42,12 @@ pub struct Rows {
     pub parts: Buffer<f32>,
     /// Whether the kernel that made the input of the next half has found these numbers of its mixes too.
     pub projected: bool,
+    /// In decode passes another stream makes the mixes. `d_mhc_arrive_ctr` counts its blocks. The events say that the
+    /// streams are there, and that the mixes of each `Half` are: `ev_mhc_fork`, `ev_mhc_join_attn` and
+    /// `ev_mhc_join_ffn`.
+    pub arrived: Buffer<u32>,
+    pub fork: Event,
+    pub mixed: [Event; 2],
     /// What each stream gets of the output of half a layer, and of each other stream. `d_hc_post` and `d_hc_comb`.
     pub shares: Buffer<f32>,
     pub crossed: Buffer<f32>,
@@ -81,6 +91,9 @@ impl Rows {
             mixes: device.zeros("d_hc_mixes", most * 24)?,
             parts: device.zeros("d_mhc_split_scratch", 1 << 17)?,
             projected: false,
+            arrived: device.zeros("d_mhc_arrive_ctr", 32)?,
+            fork: device.event("ev_mhc_fork")?,
+            mixed: [device.event("ev_mhc_join_attn")?, device.event("ev_mhc_join_ffn")?],
             scratch: device.zeros("d_pdl_epilogue_scratch", 31872)?,
             shares: device.zeros("d_hc_post", most * 4)?,
             crossed: device.zeros("d_hc_comb", most * 16)?,
@@ -106,18 +119,17 @@ pub struct Layers {
 }
 
 impl Layers {
-    pub fn new(device: &Device, most: usize) -> Result<Self> {
+    pub fn new(device: &Device, on: On<'_>, weights: &Weights, most: usize) -> Result<Self> {
         Ok(Self {
             rows: Rows::new(device, most)?,
             attention: Attention::new(device, most)?,
-            experts: Experts::new(device, most)?,
+            experts: Experts::new(device, on, weights, most)?,
         })
     }
 
     /// One layer. `forward_single_layer_impl`.
     pub fn run(
-        &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass,
-        engram: &mut Engram,
+        &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass, engram: &mut Engram,
     ) -> Result<()> {
         let (number, count, kept) = (half.layer, half.rows(), half.kept());
         let (rows, layer) = (&mut self.rows, &weights.layers[number]);
@@ -129,11 +141,11 @@ impl Layers {
         }
         if half.form != Form::Many {
             self.attention.run(on, half, weights, slots, pass, rows)?;
-            self.experts.run(on, half, weights, pass, rows)?;
+            self.experts.run(on, half, weights, pass.images(), rows)?;
             return not_ported!("the ends of a layer for rows that the ranks share");
         }
         // For a few rows other kernels find the mixes after attention, in parts. They only do so if all rows go on.
-        let parted = count <= mixes::PARTED && kept == count;
+        let parted = count <= PARTED && kept == count;
         let whole = |layer: &Layer| layer.chooser.is_some();
         if half.starts && parted {
             rows.start(on, &layer.attention_mix, count, whole(layer))?;
@@ -155,12 +167,12 @@ impl Layers {
                 rows.share(on, &layer.attention_mix, count, count)?;
             }
             rows.go_on(on, &layer.forward_mix, count, true)?;
-            self.experts.run(on, half, weights, pass, rows)?;
+            self.experts.run(on, half, weights, pass.images(), rows)?;
             rows.share(on, &layer.forward_mix, count, count)?;
         } else {
             rows.go_on_wide(on, &layer.forward_mix, half.first, 0, kept, true)?;
             rows.balance(on, &layer.forward_mix, 0, half.first, kept, false)?;
-            self.experts.run(on, half, weights, pass, rows)?;
+            self.experts.run(on, half, weights, pass.images(), rows)?;
         }
         if !half.goes_on {
             return rows.update(on, half.first, kept);
@@ -177,17 +189,25 @@ impl Layers {
     fn run_few(
         &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass,
     ) -> Result<()> {
-        let (count, rows, layer) = (half.rows(), &mut self.rows, &weights.layers[half.layer]);
+        let (number, count, rows, layer) = (half.layer, half.rows(), &mut self.rows, &weights.layers[half.layer]);
         if half.starts {
             rows.start_few(on, &layer.attention_mix, count)?;
         }
-        let sent = self.attention.run_few(on, half, weights, slots, pass, rows)?;
-        rows.sum_and_go_on(on, &layer.forward_mix, count, sent, None)?;
-        let sent = self.experts.run_few(on, half, weights, pass, rows)?;
-        if half.goes_on {
-            return rows.sum_and_go_on(on, &weights.layers[half.layer + 1].attention_mix, count, sent, None);
+        // Up to eight rows, the ranks share the mixes too, and send their parts together with those of the queries.
+        if count > SHARES_MIXES {
+            rows.share_beside(on, &layer.attention_mix, Half::Attention, count)?;
         }
-        rows.sum(on, count, sent, None)?;
+        let sent = self.attention.run_few(on, half, weights, slots, pass, rows)?;
+        ahead::before_forward(on, layer, count)?;
+        rows.sum_and_go_on(on, &layer.forward_mix, Half::Attention, count, sent)?;
+        rows.share_beside(on, &layer.forward_mix, Half::Forward, count)?;
+        let sent = self.experts.run_few(on, half, weights, rows)?;
+        ahead::before_next(on, weights, number + 1, count)?;
+        if half.goes_on {
+            let mix = &weights.layers[number + 1].attention_mix;
+            return rows.sum_and_go_on(on, mix, Half::Forward, count, sent);
+        }
+        rows.sum(on, Half::Forward, count, sent)?;
         rows.update(on, 0, count)
     }
 }
