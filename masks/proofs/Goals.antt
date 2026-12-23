@@ -8,13 +8,15 @@ from Rattle.masks.specs.Lemmas.Filling use
 from Rattle.masks.specs.Lemmas.Sorting use good-order, has-none, has-some, none-collected, one-collected, reordered
 from Rattle.masks.specs.Lemmas.Meanings use row-right
 from Rattle.masks.specs.Lemmas.Rows use adds, in-word, is-at, one-allowed, resized-same
+from Rattle.masks.specs.Lemmas.Seen use grammar-stays, kept-right
 from Rattle.masks.specs.Lemmas.Stages use few-known, few-rows, head-opens, is-message, is-wide, long-enough, split-up, unpack-all
 from Rattle.masks.specs.Lemmas.Trails use
     common-here, common-over, common-there, nothing-left, one-more-state, over, refused, same-end, stopped, taken, went
 from Rattle.grammar.specs use complete, run_from, step
 from Rattle.grammar.types use node-Grammar as Grammar
 from Rattle.masks.specs use
-    AdvanceRight, Collected, GoodOrder, Going, RowFor, RowIs, after_drafts, allows, can_read, common, count_known, entries, followers, found, inside,
+    AdvanceRight, Collected, GoodOrder, Going, RowFor, RowIs, SeenRight, may_come, after_drafts, allows, can_read, common, count_known, entries, followers,
+    found, inside,
     is_empty, may_follow, message, one_draft, size_of, staged_fits, trail, unpack, word_of, words_of, zeros
 from native.List use
     drop, get_elem?, get_or, get_or-append, get_or-eq_default, length, length-append, length-replicate, length-take, replicate, take,
@@ -441,6 +443,18 @@ vocabulary-impl-Vocabulary-row-returns-clause-right known =
     row-right known.args.grammar.now it.words it.end known.args.width known.args.state.now known.row_at.result
       known.row_at.ensures.value
 
+pub vocabulary-impl-Vocabulary-row_seen-returns-clause-seen : goal.vocabulary-impl-Vocabulary-row_seen-returns-clause-seen-goal
+vocabulary-impl-Vocabulary-row_seen-returns-clause-seen known =
+    let it = known.args.self.now in
+    let g = known.args.grammar.now in
+    let state = known.in-Some.field-0 in
+    let row = known.in_ok-row.field-0 in
+    let width = known.args.width in
+    let is : RowFor (may_come g it.words it.end (some state)) width (some row) =
+        subst (RowFor (may_follow g it.words it.end state) width) known.in_ok-row.is known.next_row-row.ensures.value in
+    subst (SeenRight g it.words it.end) (sym known.keep.ensures.value)
+      (kept-right g it.words it.end known.args.seen.old state row width known.requires is)
+
 -- ## A session
 
 pub session-read_word-returns-in_err-state : goal.session-read_word-returns-in_err-state-goal
@@ -480,6 +494,11 @@ session-impl-Session-advance-returns-clause-right known =
     subst (AdvanceRight it.words it.end known.args.self known.args.token) (sym known.advance_at.ensures.value)
       (advance-right it.words it.end known.args.self known.args.token)
 
+pub session-impl-Session-advance-returns-clause-grammar : goal.session-impl-Session-advance-returns-clause-grammar-goal
+session-impl-Session-advance-returns-clause-grammar known next is =
+    let it = known.args.vocabulary.now in
+    grammar-stays it.words it.end known.args.self known.args.token next (sym known.advance_at.ensures.value ∙ is)
+
 pub session-impl-Session-rows-returns-clause-right : goal.session-impl-Session-rows-returns-clause-right-goal
 session-impl-Session-rows-returns-clause-right known =
     let it = known.args.vocabulary.now in
@@ -492,7 +511,7 @@ session-impl-Session-rows_at-loop-i-preserved known =
     let drafts = known.args.drafts.now in
     let width = known.args.width in
     let i = known.loop-i.i in
-    let (below, long, place-is, any, all) = known.loop-i.invariant in
+    let (below, long, place-is, any, all, _) = known.loop-i.invariant in
     let next : known.i.result ≡ i + 1 = known.i.is in
     let after = λ (r : ℕ). after_drafts it.words it.end width session (some session.state) (take r drafts) in
     let place-now : known.after_draft-next.result.0 ≡ after known.i.result =
@@ -516,7 +535,7 @@ session-impl-Session-rows_at-loop-i-preserved known =
                   ap (λ rows. get_or rows r none) rows-are
                     ∙ get_or-append known.loop-i.rows [ row ] none r (omega only (before, long)) in
               subst (RowIs it.words it.end width session (after r)) (sym row-is) (all r before)
-        ])
+        ], known.after_draft-next.ensures.seen)
   where
     last-one : {A : Type 0} (rows : List (Option A)) (row : Option A) → get_or (rows ++ [ row ]) (length rows) none ≡ row
     last-one [] _ = refl

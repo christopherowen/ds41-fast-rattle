@@ -126,3 +126,28 @@ one[i] <= other[i]
     if staged.known() == sent.head.known as usize { Some(staged) } else { None }
 =>
     Some(staged)
+----
+            if self.rows[i].state.is_same(state) {
+=>
+            if state.is_wide() {
+----
+        if self.width != width {
+            return None;
+        }
+        let mut i = 0;
+=>
+        let mut i = 0;
+----
+        if self.width != width || self.rows.len() >= MOST_KEPT {
+=>
+        if self.rows.len() >= MOST_KEPT {
+----
+        self.rows.push(Kept { state: state.copy(), row: copy(row) });
+=>
+        self.rows.push(Kept { state: state.copy(), row: Vec::new() });
+----
+        seen.keep(state, &row, width);
+        Some(row)
+=>
+        seen.keep(state, &row, width + 1);
+        Some(row)

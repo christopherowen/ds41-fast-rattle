@@ -1,0 +1,87 @@
+-- Rows that were made already, and the grammar of a request, which stays.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
+from Rattle.masks.specs.Rows use RowFor
+from Rattle.masks.specs.Seeing use SeenRight, kept
+from Rattle.masks.specs.Sessions use advanced, advanced_from, after_word, at, first_state, is_over, is_token, read_word
+from Rattle.grammar.specs use complete
+from Rattle.masks.specs.Tokens use may_come, may_follow, size_of, word_of
+from Rattle.masks.specs.Rows use some_below
+from Rattle.masks.types use seen-Kept as Kept, seen-Seen as Seen, session-Advance as Advance, session-Session as Session
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, not, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+old-or-new : {A : Type 0} (xs : List A) (x : A) (i : ℕ) (it : A) → get_elem? (xs ++ [ x ]) i ≡ some it → get_elem? xs i ≡ some it ⊎ x ≡ it
+old-or-new [] x zero it is = inr (grind_qf only is)
+old-or-new [] x (suc i) it never = absurd (grind_qf only never)
+old-or-new (_ ∷ _) x zero it is = inl is
+old-or-new (_ ∷ xs) x (suc i) it is = old-or-new xs x i it is
+
+pub kept-right : (g : Grammar) (words : List (List ℕ)) (end : ℕ) (seen : Seen) (state : State) (row : List ℕ) (width : ℕ) → SeenRight g words end seen
+    → RowFor (may_come g words end (some state)) width (some row) → SeenRight g words end (kept seen state row width)
+kept-right g words end seen state row width all right = go (eqb seen.width width) refl (leb 256 (length seen.rows))
+  where
+    one : Kept
+    one = record { state = state; row = row; }
+
+    Fits : ℕ → Kept → Type 0
+    Fits width it = RowFor (may_come g words end (some it.state)) width (some it.row)
+
+    alone : (i : ℕ) (it : Kept) → get_elem? ([] ++ [ one ]) i ≡ some it → Fits width it
+    alone zero it is = subst (Fits width) (let same : one ≡ it = grind_qf only is in same) right
+    alone (suc _) it never = absurd (grind_qf only never)
+
+    go : (same : Bool) → eqb seen.width width ≡ same → (many : Bool)
+        → (i : ℕ) (it : Kept) → get_elem? (cond (not same || many) [] seen.rows ++ [ one ]) i ≡ some it → Fits width it
+    go false _ _ i it is = alone i it is
+    go true _ true i it is = alone i it is
+    go true same false i it is =
+        elim (old-or-new seen.rows one i it is) [
+          | inl there ↦ subst (λ width. Fits width it) (let same : seen.width ≡ width = grind_qf only same in same) (all i it there)
+          | inr new ↦ subst (Fits width) new right
+        ]
+
+pub grammar-stays : (words : List (List ℕ)) (end : ℕ) (session : Session) (token : ℕ) (next : Session)
+    → advanced words end session token ≡ Advance.Continue next → next.grammar ≡ session.grammar
+grammar-stays words end session token next is = go (is_token token) session.state is
+  where
+    from : (state : Option State) → Advance.Continue (at session state) ≡ Advance.Continue next → next.grammar ≡ session.grammar
+    from state is = let same : at session state ≡ next = grind_qf only is in sym (ap (λ (it : Session). it.grammar) same)
+
+    begins : (ends : Bool) → cond ends Advance.DeadEnd (Advance.Continue (at session (first_state session token))) ≡ Advance.Continue next
+        → next.grammar ≡ session.grammar
+    begins true never = absurd (grind_qf only never)
+    begins false is = from (first_state session token) is
+
+    ends : (is_right : Bool) → cond is_right Advance.Complete Advance.DeadEnd ≡ Advance.Continue next → next.grammar ≡ session.grammar
+    ends true never = absurd (grind_qf only never)
+    ends false never = absurd (grind_qf only never)
+
+    more : (state : State) (over any : Bool) → cond over Advance.Complete (cond any (Advance.Continue (at session (some state))) Advance.DeadEnd) ≡ Advance.Continue next
+        → next.grammar ≡ session.grammar
+    more _ true _ never = absurd (grind_qf only never)
+    more _ false false never = absurd (grind_qf only never)
+    more state false true is = from (some state) is
+
+    after : (state : Option State) → after_word words end session state ≡ Advance.Continue next → next.grammar ≡ session.grammar
+    after none never = absurd (grind_qf only never)
+    after (some state) is = more state (is_over state) (some_below (size_of words end) (may_follow session.grammar words end state)) is
+
+    word : (state : State) (is_end : Bool)
+        → cond is_end (cond (complete session.grammar state) Advance.Complete Advance.DeadEnd) (after_word words end session (read_word session.grammar state (word_of words token)))
+          ≡ Advance.Continue next → next.grammar ≡ session.grammar
+    word state true is = ends (complete session.grammar state) is
+    word state false is = after (read_word session.grammar state (word_of words token)) is
+
+    go : (known : Bool) (state : Option State) → cond known (advanced_from words end session state token) Advance.DeadEnd ≡ Advance.Continue next
+        → next.grammar ≡ session.grammar
+    go false _ never = absurd (grind_qf only never)
+    go true none is = begins (eqb token end) is
+    go true (some state) is = word state (eqb token end) is

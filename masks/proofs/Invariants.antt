@@ -97,7 +97,8 @@ session-impl-Session-rows_at = record {
       let after = λ (r : ℕ). specs.after_drafts words end now.width now.self.now (some now.self.now.state) (take r now.drafts.now) in
       (now.i ≤ length now.drafts.now) × (length now.rows ≡ now.i + 1) × (now.place ≡ after now.i)
         × (specs.some_below (32 * now.width) (specs.may_come now.self.now.grammar words end now.self.now.state) ≡ true)
-        × ((r : ℕ) → r ≤ now.i → specs.RowIs words end now.width now.self.now (after r) (get_or now.rows r none));
+        × ((r : ℕ) → r ≤ now.i → specs.RowIs words end now.width now.self.now (after r) (get_or now.rows r none))
+        × specs.SeenRight now.self.now.grammar words end now.seen.old;
   loop-i-measure = λ now. length now.drafts - now.i;
 }
 
@@ -134,4 +135,10 @@ staged-unpack = record {
   loop-flag = λ now.
       specs.unpack now.width now.flags.now now.words.now
       ≡ specs.rows_first now.rows (specs.unpack now.width now.flag-iterator now.rest.now);
+}
+
+abbrev pub seen-impl-Seen-find {𝓁} : given.seen-impl-Seen-find-given {𝓁, _}
+seen-impl-Seen-find = record {
+  loop-i = λ now. now.i ≤ length now.self.now.rows;
+  loop-i-measure = λ now. length now.self.rows - now.i;
 }

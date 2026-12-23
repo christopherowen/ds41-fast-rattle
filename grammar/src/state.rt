@@ -1,6 +1,7 @@
 //! What is known of a text so far.
 
 ghost { from Rattle.grammar.specs use has, with };
+ghost { from Rattle.grammar.types use chars-Char as CharValue };
 
 use super::chars::Char;
 use super::range::SoFar;
@@ -88,6 +89,14 @@ pub enum Stage {
 }
 
 impl Used {
+    #[total]
+    #[inline]
+    fn is_same(self, other: Used) -> bool
+        ensures { result ≡ true → self ≡ other }
+    {
+        self.low == other.low && self.high == other.high
+    }
+
     /// If the name with the number `name` is there.
     #[total]
     #[inline]
@@ -118,7 +127,46 @@ impl Used {
     }
 }
 
+#[total]
+fn is_between(char: Char) -> bool
+    ensures { result ≡ true → char ≡ CharValue.Between }
+{
+    match char {
+        Char::Between => true,
+        _ => false,
+    }
+}
+
 impl Place {
+    #[total]
+    fn is_same(&self, other: &Place) -> bool
+        ensures { result ≡ true → self.now ≡ other.now }
+    {
+        match self {
+            Place::Text { least, most, count, char } => match other {
+                Place::Text { least: other_least, most: other_most, count: other_count, char: other_char } => {
+                    *least == *other_least
+                        && same_number(*most, *other_most)
+                        && *count == *other_count
+                        && is_between(*char)
+                        && is_between(*other_char)
+                }
+                _ => false,
+            },
+            Place::AnyName { which, used, char, like } => match other {
+                Place::AnyName { which: other_which, used: other_used, char: other_char, like: other_like } => {
+                    *which == *other_which
+                        && used.is_same(*other_used)
+                        && is_between(*char)
+                        && is_between(*other_char)
+                        && same_like(*like, *other_like)
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     #[total]
     #[inline]
     fn copy(&self) -> Place
@@ -147,7 +195,89 @@ impl Place {
     }
 }
 
+/// Whether two states wait for the ends of the same values.
+#[total]
+fn same_stack(one: &[Open], other: &[Open]) -> bool
+    ensures { result ≡ true → one.now ≡ other.now }
+{
+    if one.len() != other.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < one.len() {
+        if !one[i].is_same(other[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn same_number(one: Option<u64>, other: Option<u64>) -> bool
+    ensures { result ≡ true → one ≡ other }
+{
+    match one {
+        None => other.is_none(),
+        Some(one) => match other {
+            None => false,
+            Some(other) => one == other,
+        },
+    }
+}
+
+#[total]
+fn same_like(one: Option<Like>, other: Option<Like>) -> bool
+    ensures { result ≡ true → one ≡ other }
+{
+    match one {
+        None => other.is_none(),
+        Some(one) => match other {
+            None => false,
+            Some(other) => one.name == other.name && one.at == other.at,
+        },
+    }
+}
+
+impl Open {
+    #[total]
+    fn is_same(self, other: Open) -> bool
+        ensures { result ≡ true → self ≡ other }
+    {
+        match self {
+            Open::Object { which, used } => match other {
+                Open::Object { which: other, used: more } => which == other && used.is_same(more),
+                _ => false,
+            },
+            Open::List { which, count } => match other {
+                Open::List { which: other, count: more } => which == other && count == more,
+                _ => false,
+            },
+        }
+    }
+}
+
 impl State {
+    /// Whether it is between two characters of a text or a name that may be any text. Then nearly every token may come.
+    #[total]
+    pub fn is_wide(&self) -> bool {
+        match &self.place {
+            Place::Text { least: _, most: _, count: _, char } => is_between(*char),
+            Place::AnyName { which: _, used: _, char, like: _ } => is_between(*char),
+            _ => false,
+        }
+    }
+
+    /// Whether the other state is the same one. If they aren't wide, it may say no though they are.
+    #[total]
+    pub fn is_same(&self, other: &State) -> bool
+        ensures { result ≡ true → self.now ≡ other.now }
+    {
+        self.gap == other.gap
+            && self.place.is_same(&other.place)
+            && same_stack(self.stack.as_slice(), other.stack.as_slice())
+    }
+
     #[total]
     #[inline]
     pub fn copy(&self) -> State

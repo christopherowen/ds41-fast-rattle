@@ -14,7 +14,10 @@
 
 #![targets("x86_64-linux")]
 
+ghost { from Rattle.masks.specs use SeenRight };
+
 use grammar::node::Grammar;
+use masks::seen::Seen;
 use masks::session::{Advance, Session};
 use masks::vocabulary::Vocabulary;
 use schema::compile::compile;
@@ -54,6 +57,7 @@ fn answer(vocabulary: &Vocabulary, input: &Vec<u8>, at: &mut usize, output: &mut
     let until = next(input, at);
     let until = if until == NO_TOKEN { None } else { Some(until) };
     let width = next(input, at) as usize;
+    let mut seen = Seen::new();
     let mut session = None;
     match grammar_of(kind, &value) {
         None => put(output, 0),
@@ -73,7 +77,7 @@ fn answer(vocabulary: &Vocabulary, input: &Vec<u8>, at: &mut usize, output: &mut
         let token = next(input, at);
         session = match session {
             None => None,
-            Some(session) => step(vocabulary, session, drafts.as_slice(), width, token, output),
+            Some(session) => step(vocabulary, session, &mut seen, drafts.as_slice(), width, token, output),
         };
         left -= 1;
     }
@@ -89,10 +93,13 @@ fn grammar_of(kind: u32, value: &Json) -> Option<Option<Grammar>> {
     Some(Some(compile(value)?))
 }
 
-fn step(vocabulary: &Vocabulary, session: Session, drafts: &[u32], width: usize, token: u32, output: &mut Vec<u8>)
-    -> Option<Session>
+fn step(
+    vocabulary: &Vocabulary, session: Session, seen: &mut Seen, drafts: &[u32], width: usize, token: u32, output: &mut Vec<u8>,
+) -> Option<Session>
+    requires { SeenRight session.grammar vocabulary.now.words vocabulary.now.end seen.old }
+    ensures { (next : _) → result ≡ Some next → SeenRight next.grammar vocabulary.now.words vocabulary.now.end seen.new }
 {
-    match session.rows(vocabulary, drafts, width) {
+    match session.rows(vocabulary, seen, drafts, width) {
         None => put(output, 0),
         Some(rows) => {
             put(output, 1);

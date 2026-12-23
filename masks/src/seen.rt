@@ -1,0 +1,81 @@
+//! Rows that were made already.
+//!
+//! In a text nearly every token may come, so its row takes the longest. But most tokens of a text lead back to the state
+//! before them, and so to the same row. The rows of texts, and of names that may be any text, are kept here. The original
+//! keeps those of all states.
+
+ghost {
+    from Rattle.masks.specs use kept
+};
+ghost { from native.List use get_elem? };
+
+use grammar::state::State;
+use std::vec::Vec;
+
+/// `MAX_ALLOWED_CACHE_ENTRIES`. If there are more, it begins anew.
+const MOST_KEPT: usize = 256;
+
+#[derive(Drop)]
+pub struct Kept {
+    pub state: State,
+    pub row: Vec<u32>,
+}
+
+/// `allowed_cache`. The rows of one grammar and one vocabulary.
+#[derive(Drop)]
+pub struct Seen {
+    /// How many words a row has.
+    pub width: usize,
+    pub rows: Vec<Kept>,
+}
+
+impl Seen {
+    #[total]
+    pub fn new() -> Seen
+        ensures { result ≡ record { width = 0; rows = [] } }
+    {
+        Seen { width: 0, rows: Vec::new() }
+    }
+
+    /// The row for this state, if it was kept.
+    #[total]
+    pub(crate) fn find(&self, state: &State, width: usize) -> Option<Vec<u32>>
+        ensures {
+            (row : _) → result ≡ Some row
+                → (self.now.width ≡ width) × (i : ℕ)
+                  × (get_elem? self.now.rows i ≡ Some (record { state = state.now; row = row }))
+        }
+    {
+        if self.width != width {
+            return None;
+        }
+        let mut i = 0;
+        while i < self.rows.len() {
+            if self.rows[i].state.is_same(state) {
+                return Some(copy(&self.rows[i].row));
+            }
+            i += 1;
+        }
+        None
+    }
+
+    #[total]
+    pub(crate) fn keep(&mut self, state: &State, row: &Vec<u32>, width: usize)
+        ensures { self.new ≡ kept self.old state.now row.now width }
+    {
+        if self.width != width || self.rows.len() >= MOST_KEPT {
+            self.rows = Vec::new();
+            self.width = width;
+        }
+        self.rows.push(Kept { state: state.copy(), row: copy(row) });
+    }
+}
+
+#[total]
+fn copy(row: &Vec<u32>) -> Vec<u32>
+    ensures { result ≡ row.now }
+{
+    let mut words = Vec::new();
+    words.extend_from_copies(row.as_slice());
+    words
+}

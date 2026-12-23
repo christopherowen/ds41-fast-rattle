@@ -4,10 +4,12 @@
 
 ghost {
     from Rattle.masks.specs use
-        AdvanceRight, RowIs, RowsAre, RowsRight, advanced, begin, drafted, is_it, is_over, one_draft, read_word
+        AdvanceRight, RowIs, RowsAre, RowsRight, SeenRight, advanced, begin, drafted, is_it, is_over, one_draft, read_word
 };
 ghost { from Rattle.grammar.specs use run_from };
+ghost { from Rattle.masks.types use session-Advance as NextOf };
 
+use super::seen::Seen;
 use super::vocabulary::Vocabulary;
 use grammar::node::Grammar;
 use grammar::state::{Place, State};
@@ -47,11 +49,13 @@ impl Session {
         Session { grammar, until, state }
     }
 
-    /// Goes on with a token that was taken. `advance_committed` in the original, for one token.
+    /// Goes on with a token that was taken. `advance_committed` in the original, for one token. The grammar stays, so
+    /// `Seen` stays right.
     #[total]
     pub fn advance(self, vocabulary: &Vocabulary, token: u32) -> Advance
         ensures { result ≡ advanced vocabulary.now.words vocabulary.now.end self token }
         ensures right { AdvanceRight vocabulary.now.words vocabulary.now.end self token result }
+        ensures grammar { (next : _) → result ≡ NextOf.Continue next → next.grammar ≡ self.grammar }
     {
         self.advance_at(vocabulary, token)
     }
@@ -85,26 +89,31 @@ impl Session {
     }
 
     /// The row for the next token, and one more for each draft. The rows end where a draft may not come, where it ends
-    /// the answer, and where nothing may come after it. There are no rows at all if nothing may come now.
+    /// the answer, and where nothing may come after it. There are no rows at all if nothing may come now. `seen` has rows
+    /// of this vocabulary and this grammar, and keeps more.
     #[total]
-    pub fn rows(&self, vocabulary: &Vocabulary, drafts: &[u32], width: usize) -> Option<Rows>
+    pub fn rows(&self, vocabulary: &Vocabulary, seen: &mut Seen, drafts: &[u32], width: usize) -> Option<Rows>
+        requires { SeenRight self.now.grammar vocabulary.now.words vocabulary.now.end seen.old }
         ensures { RowsAre vocabulary.now.words vocabulary.now.end self.now drafts.now width result }
         ensures right { RowsRight vocabulary.now.words vocabulary.now.end self.now drafts.now width result }
+        ensures seen { SeenRight self.now.grammar vocabulary.now.words vocabulary.now.end seen.new }
     {
-        self.rows_at(vocabulary, drafts, width)
+        self.rows_at(vocabulary, seen, drafts, width)
     }
 
     #[total]
-    fn rows_at(&self, vocabulary: &Vocabulary, drafts: &[u32], width: usize) -> Option<Rows>
+    fn rows_at(&self, vocabulary: &Vocabulary, seen: &mut Seen, drafts: &[u32], width: usize) -> Option<Rows>
+        requires { SeenRight self.now.grammar vocabulary.now.words vocabulary.now.end seen.old }
         ensures { RowsAre vocabulary.now.words vocabulary.now.end self.now drafts.now width result }
+        ensures seen { SeenRight self.now.grammar vocabulary.now.words vocabulary.now.end seen.new }
     {
-        let first = vocabulary.row(&self.grammar, &self.state, width)?;
+        let first = vocabulary.row_seen(&self.grammar, seen, &self.state, width)?;
         let mut rows = Vec::new();
         rows.push(Some(first));
         let mut place = Some(copy(&self.state));
         let mut i = 0;
         while i < drafts.len() {
-            let (next, row) = self.after_draft(vocabulary, place, drafts[i], width);
+            let (next, row) = self.after_draft(vocabulary, seen, place, drafts[i], width);
             place = next;
             rows.push(row);
             i += 1;
@@ -114,14 +123,17 @@ impl Session {
 
     /// Where one more draft leads to, and the row for what comes then.
     #[total]
-    fn after_draft(&self, vocabulary: &Vocabulary, place: Option<Option<State>>, token: u32, width: usize)
-        -> (Option<Option<State>>, Option<Vec<u32>>)
+    fn after_draft(
+        &self, vocabulary: &Vocabulary, seen: &mut Seen, place: Option<Option<State>>, token: u32, width: usize,
+    ) -> (Option<Option<State>>, Option<Vec<u32>>)
+        requires { SeenRight self.now.grammar vocabulary.now.words vocabulary.now.end seen.old }
         ensures { result.0 ≡ one_draft vocabulary.now.words vocabulary.now.end width self.now place token }
         ensures row { RowIs vocabulary.now.words vocabulary.now.end width self.now result.0 result.1 }
+        ensures seen { SeenRight self.now.grammar vocabulary.now.words vocabulary.now.end seen.new }
     {
         let Some(state) = place else { return (None, None) };
         let Some(next) = self.drafted(vocabulary, state, token) else { return (None, None) };
-        let Some(row) = vocabulary.row(&self.grammar, &next, width) else { return (None, None) };
+        let Some(row) = vocabulary.row_seen(&self.grammar, seen, &next, width) else { return (None, None) };
         (Some(next), Some(row))
     }
 

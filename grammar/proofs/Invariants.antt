@@ -131,3 +131,11 @@ range-impl-Range-some_digit = record {
         ≡ specs.some_digit now.fractions (specs.span_for now.self.now now.minus) now.minus (58 - now.digit) now.digit);
   loop-digit-measure = λ now. 58 - now.digit;
 }
+
+abbrev pub state-same_stack {𝓁} : given.state-same_stack-given {𝓁, _}
+state-same_stack = record {
+  loop-i = λ now.
+      (now.i ≤ length now.one.now) × (length now.one.now ≡ length now.other.now)
+      × (drop now.i now.one.now ≡ drop now.i now.other.now → now.one.now ≡ now.other.now);
+  loop-i-measure = λ now. length now.one - now.i;
+}

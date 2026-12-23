@@ -1,7 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.schema_run.crate.given as given
+from Rattle.masks.specs use SeenRight
+from Rattle.masks.types use session-Session as Session
 from RattleGenerated.Prelude use ⊤
+from std.Option use some
+from std.Path use ◌≡◌
 
 abbrev pub main {𝓁} : given.main-given {𝓁, _}
 main = record { loop-at = λ _. ⊤; }
@@ -10,7 +14,13 @@ abbrev pub vocabulary {𝓁} : given.vocabulary-given {𝓁, _}
 vocabulary = record { loop-left = λ _. ⊤; }
 
 abbrev pub answer {𝓁} : given.answer-given {𝓁, _}
-answer = record { loop-left = λ _. ⊤; loop-more = λ _. ⊤; }
+answer = record {
+  -- The rows that were kept are those of the grammar.
+  loop-left = λ now.
+      (session : Session) → now.session ≡ some session
+      → SeenRight session.grammar now.vocabulary.now.words now.vocabulary.now.end now.seen;
+  loop-more = λ _. ⊤;
+}
 
 abbrev pub json {𝓁} : given.json-given {𝓁, _}
 json = record { loop-left = λ _. ⊤; loop-left-then-kind-eq5 = λ _. ⊤; }

@@ -2,11 +2,12 @@
 
 ghost {
     from Rattle.masks.specs use
-        Collected, GoodOrder, RowFor, RowRight, allows, entries, is_free, may_come, may_follow, size_of, some_below,
+        Collected, GoodOrder, RowFor, RowRight, SeenRight, allows, entries, is_free, may_come, may_follow, size_of, some_below,
         word_of
 };
 
 use super::row::{allow, resized, width_of, zeros};
+use super::seen::Seen;
 use super::walk::{common, word, Walk};
 use grammar::node::Grammar;
 use grammar::state::State;
@@ -78,6 +79,25 @@ impl Vocabulary {
         ensures right { RowRight grammar.now self.now.words self.now.end width state.now result }
     {
         self.row_at(grammar, state, width)
+    }
+
+    /// The same row, if `seen` is of this vocabulary and this grammar. It is kept there.
+    #[total]
+    pub fn row_seen(&self, grammar: &Grammar, seen: &mut Seen, state: &Option<State>, width: usize) -> Option<Vec<u32>>
+        requires { SeenRight grammar.now self.now.words self.now.end seen.old }
+        ensures { RowFor (may_come grammar.now self.now.words self.now.end state.now) width result }
+        ensures seen { SeenRight grammar.now self.now.words self.now.end seen.new }
+    {
+        let Some(state) = state else { return self.free_row(width) };
+        if !state.is_wide() {
+            return self.next_row(grammar, state, width);
+        }
+        if let Some(row) = seen.find(state, width) {
+            return Some(row);
+        }
+        let row = self.next_row(grammar, state, width)?;
+        seen.keep(state, &row, width);
+        Some(row)
     }
 
     #[total]

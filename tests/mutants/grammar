@@ -186,3 +186,34 @@ None => if is_whole || byte == b',' { after_number(nodes, stack, byte) } else { 
 }
 
 /// In one of the texts
+----
+        self.low == other.low && self.high == other.high
+=>
+        self.low == other.low
+----
+                    *least == *other_least
+                        && same_number(*most, *other_most)
+
+=>
+                    *least == *other_least
+
+----
+            Some(other) => one.name == other.name && one.at == other.at,
+=>
+            Some(other) => one.name == other.name,
+----
+        self.gap == other.gap
+            && self.place
+=>
+        self.place
+----
+    if one.len() != other.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < one.len() {
+        if !one[i].is_same
+=>
+    let mut i = 0;
+    while i < one.len() && i < other.len() {
+        if !one[i].is_same
