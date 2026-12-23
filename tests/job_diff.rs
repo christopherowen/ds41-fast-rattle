@@ -68,7 +68,7 @@ mod compares {
         let late = (random.below(10) == 0).then(|| 1 + random.below(steps.len() as u64) as usize);
         let count = steps.len();
         let results = steps.iter().enumerate().map(|(at, step)| {
-            let records: Vec<ffi::Ds41StepToken> = step.iter().enumerate().map(|(place, token)| {
+            let records = step.iter().enumerate().map(|(place, token)| {
                 let ends = at + 1 == count && place + 1 == step.len();
                 ffi::Ds41StepToken {
                     request_id: 1,
