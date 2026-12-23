@@ -3,6 +3,31 @@ from inputs import *
 from ptx import Call, Slice, main, test
 
 
+DTYPE = dict(F32=0, BF16=1)
+
+
+def port(b, name, grid, block, args, **sizes):
+    """A call of a Rust kernel. A slice gets its true length: the PTX doesn't tell the size of an output's elements, so that `Slice` alone would
+    count bytes. `sizes` has the bytes of an element where they aren't those of the numpy array, as for rows of u128."""
+    for it in args:
+        if isinstance(it, Slice) and it.length is None: it.length = b[it.name].nbytes // sizes.get(it.name, b[it.name].itemsize)
+    return Call(name, grid, block, args)
+
+
+EMPTY = [None, 0]
+
+
+def either(name, kind):
+    """The arguments for the two slices of an array that may be of bf16 or f32."""
+    return [Slice(name), *EMPTY] if kind == 'BF16' else [*EMPTY, Slice(name)]
+
+
+
+def other(name, kind):
+    """The same for a kernel whose first slice is the one of f32."""
+    return either(name, 'F32' if kind == 'BF16' else 'BF16')
+
+
 # ---------------------------------------------------------------- linear.rs
 KINDS = dict(plain=('false, 0', np.float32), bf16=('true, 0', np.uint16), chance=('false, 2', np.float32), index=('false, 3', np.float32))
 
@@ -13,7 +38,7 @@ def dense(rust, cpp, kind, block, tile, cases, inner=HIDDEN, **how):
     @test(rust, cases=[dict(m=m, n=n) for m, n in cases], **how)
     def _(rng, m, n):
         b = dict(x=bf16(rng, (m, inner), -9, 2), w=bf16(rng, (n, inner), -9, 1), y=junk(rng, (m, n), out)); grid = (-(-n // tile[1]), -(-m // tile[0]))
-        return b, Call(f'{cpp[0]}<{first}, {cpp[1]}>', grid, block, ['x', 'w', 'y', m, n, inner, 0.75, None]), Call(rust, grid, block, [Slice('x'), Slice('w'), Slice('y'), m, n, 0.75])
+        return b, Call(f'{cpp[0]}<{first}, {cpp[1]}>', grid, block, ['x', 'w', 'y', m, n, inner, 0.75, None]), port(b, rust, grid, block, [Slice('x'), Slice('w'), Slice('y'), m, n, 0.75], x=16, w=16)
 
 
 for kind in ('plain', 'bf16', 'chance', 'index'):
@@ -26,6 +51,18 @@ for kind in ('plain', 'bf16', 'chance', 'index'):
     dense(f'linear_128x128{end}', (large, '128, 128, 4, 2'), kind, 256, (128, 128), [(131, 130), (90, 77)], flips=12)
     for most, exact in ((1, 'true'), (4, 'false'), (6, 'true'), (8, 'false')):
         dense(f'linear_{most}_rows{end}' if most > 1 else f'linear_row{end}', ('rt_linear_bf16_gemv_multi_kernel', f'{most}, {exact}'), kind, (32, 4), (most, 4), [(most, 9)] + ([(most // 2 + 1, 4)] if exact == 'false' else []), flips=12)
+
+
+@test('linear_any', cases=[dict(kind='BF16'), dict(kind='F32')])
+def _(rng, kind, m=2, n=6):
+    b = dict(x=bf16(rng, (m, HIDDEN), -9, 2), w=bf16(rng, (n, HIDDEN), -9, 1) if kind == 'BF16' else floats(rng, (n, HIDDEN), -9, 1), y=junk(rng, (m, n), np.float32))
+    return b, Call('rt_linear_dense_kernel<false>', (2, m), (32, 4), ['x', 'w', DTYPE[kind], 'y', m, n, HIDDEN, 0.75]), port(b, 'linear_any', (2, m), (32, 4), [Slice('x'), *either('w', kind), Slice('y'), m, n, 0.75], x=16, w=16 if kind == 'BF16' else 4)
+
+
+@test('linear_any_bf16')
+def _(rng, m=3, n=5):
+    b = dict(x=bf16(rng, (m, HIDDEN), -9, 2), w=bf16(rng, (n, HIDDEN), -9, 1), y=junk(rng, (m, n), np.uint16))
+    return b, Call('rt_linear_dense_kernel<true>', (2, m), (32, 4), ['x', 'w', DTYPE['BF16'], 'y', m, n, HIDDEN, 0.75]), port(b, 'linear_any_bf16', (2, m), (32, 4), [Slice('x'), Slice('w'), *EMPTY, Slice('y'), m, n, 0.75], x=16, w=16)
 
 
 # ---------------------------------------------------------------- coded.rs
@@ -43,7 +80,7 @@ def coded(rust, cpp, block, tile, m, n, k, seeds=1, flips=16, groups=1, last=Non
         strides = [] if few else [y_stride, n, n]; ours = [] if few else [x_stride // 32, k // 32]
         theirs = [] if few else [x_stride, k]
         return (b, Call(name, grid, block, [*first, out, m, n, k, before, left, w_columns, *theirs, *strides, *end]),
-                Call(rust, grid, block, [*map(Slice, first), *map(Slice, mine), m, n, *inner, *ours, *strides, *([last] if last is not None and not wide and not codes else [])]))
+                port(b, rust, grid, block, [*map(Slice, first), *map(Slice, mine), m, n, *inner, *ours, *strides, *([last] if last is not None and not wide and not codes else [])], x=16, w=16, c=4, **({'y': 16} if 'tiled' in cpp[0] else {'y': 4} if 'smallm' in cpp[0] else {})))
 
 
 for end in ('', '_bf16'):
@@ -57,6 +94,84 @@ for end in ('', '_bf16'):
     coded(f'coded_128x128{end}', ('mma_tiled', ', 128, 128, false'), 256, (128, 128), 140, 160, 320, last=False)
 coded('coded_64x64_codes', ('mma_tiled', ', 64, 64, true'), 256, (64, 64), 70, 96, 256, groups=2, codes=True)
 coded('coded_128x128_codes', ('mma_tiled', ', 128, 128, true'), 256, (128, 128), 140, 160, 320, codes=True)
+
+
+# ---------------------------------------------------------------- router.rs
+def gate(rng, m, kind='F32', bad=()):
+    """The scores of rows and a bias. Some experts tie, and the rows `bad` have too few scores that are numbers."""
+    scores = np.abs(floats(rng, (m, 384), -4, 1)); scores[:, 100:110] = scores[:, 200:210]; bias = floats(rng, 384, -6, -1); bias[200:210] = bias[100:110]
+    for row in bad: scores[row, 3:] = np.nan
+    return dict(scores=scores, bias=bias if kind == 'F32' else (bias.view(np.uint32) >> 16).astype(np.uint16))
+
+
+def routed(rng, m):
+    """Six experts for each row in the order of their ids, with weights. A third of the experts are popular."""
+    chance = np.where(np.arange(384) % 3, 1.0, 9.0); ids = np.stack([np.sort(rng.choice(384, 6, False, chance / chance.sum())) for _ in range(m)]).astype(np.int32)
+    weights = rng.uniform(0.05, 1, (m, 6)); return ids, (1.5 * weights / weights.sum(1, keepdims=True)).astype(np.float32)
+
+
+def lists(rng, m, tiles=2048):
+    """Places for the lists of the pairs."""
+    n = 6 * m; word = np.uint32
+    return dict(active=junk(rng, 384, word), starts=junk(rng, 385, word), rows=junk(rng, n, word), listed=junk(rng, n, np.float32), places=junk(rng, n, word), slots=junk(rng, n, np.uint8), actives=junk(rng, 1, word),
+                tile_expert=junk(rng, tiles, word), tile_first=junk(rng, tiles, word), tiles=junk(rng, 1, word), work=junk(rng, 2, word))
+
+
+LISTS = ['active', 'starts', 'rows', 'listed', 'places', 'slots', 'actives']; TILES = ['tile_expert', 'tile_first', 'tiles', 'work']
+
+
+@test('score_experts', cases=[dict(kind='F32', n=9), dict(kind='BF16', n=4)])
+def _(rng, kind, n, m=2):
+    b = dict(x=bf16(rng, (m, HIDDEN), -9, 2), w=floats(rng, (n, HIDDEN), -9, 1) if kind == 'F32' else bf16(rng, (n, HIDDEN), -9, 1), y=junk(rng, (m, n), np.float32)); grid = ((n + 3) // 4, m)
+    return b, Call('rt_router_scores_kernel', grid, (32, 4), ['x', 'w', DTYPE[kind], 'y', m, n, HIDDEN]), port(b, 'score_experts', grid, (32, 4), [Slice('x'), *other('w', kind), Slice('y'), m, n, HIDDEN])
+
+
+@test('pick_experts', cases=[dict(kind='F32', stride=5376), dict(kind='BF16', stride=0), dict(kind='F32', stride=5328, images=True, bad=(1, 3)), dict(kind='BF16', stride=0, images=True)])
+def _(rng, kind, stride, images=False, bad=(), m=5):
+    b = gate(rng, m, kind, bad) | dict(ids=junk(rng, (m, 6), np.uint32), weights=junk(rng, (m, 6), np.float32)); pack, more, mine = [None, stride], [None, 0, None, 0, 1], [*EMPTY * 3, 0, 1]
+    if stride: b['packed'] = junk(rng, (m, stride), np.uint8); pack = ['packed', stride]
+    if images: b |= dict(other=gate(rng, 1, kind)['bias'], images=rng.integers(0, 2, 4 * m).astype(np.uint8)); more = ['other', DTYPE[kind], 'images', 2, 3]; mine = [*other('other', kind), Slice('images'), 2, 3]
+    return b, Call('rt_router_topk6_canonical_kernel', m, 32, ['scores', 'bias', DTYPE[kind], 'ids', 'weights', m, *pack, *more]), \
+        port(b, 'pick_experts', m, 32, [Slice('scores'), *other('bias', kind), Slice('ids'), Slice('weights'), m, *([Slice('packed', stride * m // 4)] if stride else EMPTY), stride // 4, *mine, *EMPTY])
+
+
+@test('pick_and_list', cases=[dict(kind='F32', m=40, tile=3), dict(kind='BF16', m=3, tile=0), dict(kind='F32', m=14, tile=64, bad=(2, 13))])
+def _(rng, kind, m, tile, bad=()):
+    b = gate(rng, m, kind, bad) | dict(ids=junk(rng, (m, 6), np.uint32), weights=junk(rng, (m, 6), np.float32)) | lists(rng, m)
+    return b, Call('rt_router_topk6_pack_csr_fused_kernel', 1, 384, ['scores', 'bias', DTYPE[kind], m, 'ids', 'weights', *LISTS, tile, *TILES]), \
+        port(b, 'pick_and_list', 1, 384, [Slice('scores'), *other('bias', kind), m, Slice('ids'), Slice('weights'), *map(Slice, LISTS), tile, *map(Slice, TILES), *EMPTY])
+
+
+@test('list_pairs', cases=[dict(m=127, tile=5), dict(m=2, tile=0)])
+def _(rng, m, tile):
+    ids, weights = routed(rng, m); b = dict(ids=ids, weights=weights) | lists(rng, m)
+    return b, Call('rt_moe_pack_csr_kernel', 1, 384, ['ids', 'weights', m, *LISTS, tile, *TILES]), port(b, 'list_pairs', 1, 384, [Slice('ids'), Slice('weights'), m, *map(Slice, LISTS), tile, *map(Slice, TILES)])
+
+
+@test('scatter_pairs', cases=[dict(m=300), dict(m=3)])
+def _(rng, m):
+    ids, weights = routed(rng, m); every = ids.ravel(); share = (len(every) + 47) // 48; counts = np.zeros((48, 384), int); np.add.at(counts, (np.arange(len(every)) // share, every), 1)
+    first = np.cumsum(counts.T.ravel()).reshape(384, 48).T - counts; b = dict(ids=ids, weights=weights, first=first.astype(np.uint32)) | {k: v for k, v in lists(rng, m).items() if k in LISTS[2:6]}
+    return b, Call('rt_moe_pack_csr_scatter_kernel', 48, 256, ['ids', 'weights', 6 * m, 'first', *LISTS[2:6]]), port(b, 'scatter_pairs', 48, 256, [Slice(k) for k in ('ids', 'weights', 'first', *LISTS[2:6])])
+
+
+@test('split_experts', cases=[dict(room=4096, few=16), dict(room=20, few=0)])
+def _(rng, room, few):
+    active = 311; counts = np.where(rng.random(active) < 0.7, rng.integers(1, 20, active), rng.integers(1, 700, active)); starts = np.full(385, counts.sum()); starts[:active] = np.cumsum(counts) - counts; word = np.uint32
+    b = dict(starts=starts.astype(np.int32), actives=i32(active), sparse=junk(rng, 384, word), sparses=junk(rng, 1, word), tile_expert=junk(rng, room, word), tile_first=junk(rng, room, word), tiles=junk(rng, 1, word), work=junk(rng, 1, word))
+    outs = list(b)[2:]; return b, Call('rt_moe_split_sparse_dense_w1w3_kernel', 1, 384, ['starts', 'actives', few, 128, room, *outs]), port(b, 'split_experts', 1, 384, [Slice('starts'), Slice('actives'), few, 128, *map(Slice, outs)])
+
+
+def route(name, most, exact, m):
+    @test(name, seeds=1, flips=16, handover='the last block reads the scores after it has counted the others, and each counts once its scores are written')
+    def _(rng):
+        kind = 'BF16' if m == 3 else 'F32'; b = dict(x=bf16(rng, (m, HIDDEN), -9, 0), gate=bf16(rng, (384, HIDDEN), -9, 0), bias=gate(rng, 1, kind)['bias'], scores=junk(rng, (m, 384), np.float32), ids=junk(rng, (m, 6), np.uint32), weights=junk(rng, (m, 6), np.float32))
+        b |= {k: v for k, v in lists(rng, m).items() if k in LISTS} | dict(work=np.zeros(32, np.uint32)); b['work'][:2] = 9; outs = ['scores', 'ids', 'weights', *LISTS]
+        return b, Call(f'rt_router_gemv_topk6_csr_fused_kernel<{most}, {exact}>', 48, (32, 8), ['x', 'gate', 'bias', DTYPE[kind], *outs, 'work', m, HIDDEN]), \
+            port(b, name, 48, (32, 8), [Slice('x'), Slice('gate'), *other('bias', kind), *map(Slice, outs), Slice('work', 32), m, *EMPTY], x=16, gate=16)
+
+
+route('route_row', 1, 'true', 1); route('route_4_rows', 4, 'false', 3); route('route_6_rows', 6, 'true', 6); route('route_8_rows', 8, 'true', 8); route('route_to_8_rows', 8, 'false', 5)
 
 
 if __name__ == '__main__': main('moe')

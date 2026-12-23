@@ -50,14 +50,14 @@ src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_mma_tiled_kernel ported coded::c
 src/runtime/08_linear_bf16.cuh rt_linear_bf16_gemv_multi_kernel ported linear::linear_{row,4_rows,6_rows,8_rows}{,_bf16,_chance} off DS41_BATCH_INVARIANT_EXACT=0
 src/runtime/08_linear_bf16.cuh rt_linear_bf16_mma_large_kernel ported linear::linear_{32x32,64x128,128x128}{,_bf16,_chance} and linear_32x32_index
 src/runtime/08_linear_bf16.cuh rt_linear_bf16_mma_smallm_kernel ported linear::linear_{small,one_warp}{,_bf16,_chance}
-src/runtime/08_linear_bf16.cuh rt_linear_dense_kernel todo 46 lines
-src/runtime/12_moe_router_csr.cuh rt_moe_pack_csr_kernel todo 261 lines
-src/runtime/12_moe_router_csr.cuh rt_moe_pack_csr_scatter_kernel todo 23 lines
-src/runtime/12_moe_router_csr.cuh rt_moe_split_sparse_dense_w1w3_kernel todo 64 lines
-src/runtime/12_moe_router_csr.cuh rt_router_gemv_topk6_csr_fused_kernel todo 249 lines
-src/runtime/12_moe_router_csr.cuh rt_router_scores_kernel todo 20 lines
-src/runtime/12_moe_router_csr.cuh rt_router_topk6_canonical_kernel todo 96 lines
-src/runtime/12_moe_router_csr.cuh rt_router_topk6_pack_csr_fused_kernel todo 182 lines
+src/runtime/08_linear_bf16.cuh rt_linear_dense_kernel ported linear::linear_any{,_bf16}
+src/runtime/12_moe_router_csr.cuh rt_moe_pack_csr_kernel ported router::list_pairs
+src/runtime/12_moe_router_csr.cuh rt_moe_pack_csr_scatter_kernel ported router::scatter_pairs
+src/runtime/12_moe_router_csr.cuh rt_moe_split_sparse_dense_w1w3_kernel ported router::split_experts
+src/runtime/12_moe_router_csr.cuh rt_router_gemv_topk6_csr_fused_kernel ported router::route_{row,4_rows,6_rows,8_rows,to_8_rows} off DS41_BATCH_INVARIANT_EXACT=0
+src/runtime/12_moe_router_csr.cuh rt_router_scores_kernel ported router::score_experts
+src/runtime/12_moe_router_csr.cuh rt_router_topk6_canonical_kernel ported router::pick_experts
+src/runtime/12_moe_router_csr.cuh rt_router_topk6_pack_csr_fused_kernel ported router::pick_and_list
 src/runtime/13_moe_decode.cuh rt_moe_exact1214_w1w3_gemv_kernel todo 191 lines
 src/runtime/13_moe_decode.cuh rt_moe_exact1214_w2_gemv_kernel todo 180 lines
 src/runtime/14_moe_prefill.cuh rt_moe_prefill_w1w3_a4_kernel todo 335 lines

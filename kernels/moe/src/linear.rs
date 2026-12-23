@@ -273,3 +273,50 @@ column!(linear_6_rows_chance, chance, f32, 6, true, [0 1 2 3 4 5]);
 column!(linear_8_rows, plain, f32, 8, false, [0 1 2 3 4 5 6 7]);
 column!(linear_8_rows_bf16, plain, u16, 8, false, [0 1 2 3 4 5 6 7]);
 column!(linear_8_rows_chance, chance, f32, 8, false, [0 1 2 3 4 5 6 7]);
+
+/// `rt_linear_dense_kernel` (08_linear_bf16.cuh:453): a row of `x` times a column of `w` in each warp. It serves weights
+/// of f32 in `w_f32`, or fewer than 8 columns of bf16 in `w`; the other slice is empty.
+macro_rules! any {
+    ($name:ident, $out:tt) => {
+        #[cuda_module]
+        mod $name {
+            use super::*;
+
+            #[kernel(launch_context = launch)]
+            #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
+                x.len() == 640 * m, y.len() == m * n,
+            ))]
+            pub fn $name(x: &[u128], w: &[u128], w_f32: &[f32], mut y: DisjointSlice<$out>, m: u32, n: u32, scale: f32) {
+                let _ = launch;
+                let (m, n) = (m as usize, n as usize);
+                let row = thread::blockIdx_y() as usize;
+                let column = thread::blockIdx_x() as usize * 4 + thread::threadIdx_y() as usize;
+                if row >= m || column >= n {
+                    return;
+                }
+                let lane = thread::threadIdx_x() as usize;
+                let mut sum = 0.0f32;
+                if w.len() > 0 {
+                    let mut at = lane;
+                    while at < ROW {
+                        sum = add_eight(sum, words(x[row * ROW + at]), words(w[column * ROW + at]));
+                        at += 32;
+                    }
+                } else {
+                    let mut at = lane;
+                    while at < HIDDEN {
+                        let of_x = (words(x[row * ROW + at / 8])[at % 8 / 2] >> (at % 2 * 16)) as u16;
+                        sum = convert::bf16_to_f32(of_x).mul_add(w_f32[column * HIDDEN + at], sum);
+                        at += 32;
+                    }
+                }
+                let sum = total(sum) * scale;
+                if lane == 0 {
+                    put!(y, row * n + column, store!($out, sum));
+                }
+            }
+        }
+    };
+}
+any!(linear_any, f32);
+any!(linear_any_bf16, u16);

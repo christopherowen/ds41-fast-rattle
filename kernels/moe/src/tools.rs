@@ -155,3 +155,13 @@ pub fn code(value: f32) -> u32 {
 pub unsafe fn mma_codes(sums: [f32; 4], a: [u32; 4], b: [u32; 2], scale_a: u32, scale_b: u32) -> [f32; 4] {
     unsafe { mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3(sums, a, b, scale_a, 0, 0, scale_b, 0, 0) }
 }
+
+/// Loads a number that another block wrote, past the L1 cache.
+#[inline(always)]
+pub fn load_past_l1(from: &f32) -> f32 {
+    let value: f32;
+    unsafe {
+        ptx_asm!("ld.global.cg.f32 %0, [%1];", out("=f") value, in("l") from as *const f32 as u64, clobber("memory"))
+    };
+    value
+}
