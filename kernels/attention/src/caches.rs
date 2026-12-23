@@ -7,11 +7,11 @@ use crate::norms::inverse_rms;
 use crate::prim::{
     evict_first, fp4, fp4x2, fp8, inverse, largest, load4, of_fp4, of_fp8, of_scale, scale_for_fp4, sin_cos, store4,
 };
-use crate::{cast, place, take};
+use crate::{cast, place};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
 };
-use ds41_common::{Quad, put};
+use ds41_common::{Quad, put, take};
 
 /// A head's dimensions, and those of an index key.
 const DIM: usize = 512;

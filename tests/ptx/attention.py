@@ -665,7 +665,7 @@ def shared_expert(name, cpp):
 
 
 test('project_shared', cases=[dict(m=130, k=64), dict(m=77, k=128, wider=64), dict(m=1040, k=192, n=64), dict(m=5, k=320, n=192), dict(m=33, k=576)])(shared_expert('project_shared', 'rt_prefill_shared_w1w3_128x64_k64_s3_kernel'))
-test('project_shared_narrow', cases=[*SMALL, dict(m=60, k=128, n=96, wider=64)])(shared_expert('project_shared_narrow', None))
+test('project_shared_narrow', handover='The last block to add to `arrivals` goes on, and its atomic is acquire and release', cases=[*SMALL, dict(m=60, k=128, n=96, wider=64)])(shared_expert('project_shared_narrow', None))
 
 
 def router(name, out, how):

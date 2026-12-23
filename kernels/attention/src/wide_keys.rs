@@ -10,13 +10,13 @@ use crate::search_keys::{Best, Found, Lists, NONE, row_lengths, write_keys};
 use crate::top_keys::{
     BINS, BLOCK_KEYS, BLOCK_LAYER, BLOCKS, HEADS, PAGE, Pair, SOURCES, TOP, add, before, keys_before, rank_of,
 };
-use crate::{add_global, each, place, take};
+use crate::{add_global, each, place};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_group};
 use cuda_device::{
     DisjointSlice, DynamicSharedArray, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, thread, warp,
     wmma,
 };
-use ds41_common::{NOTHING, Quad, put};
+use ds41_common::{NOTHING, Quad, put, take};
 
 /// Pieces of 16 bytes in a key or in a head's query: 128 numbers.
 const PIECES: usize = 16;

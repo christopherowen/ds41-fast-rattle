@@ -6,14 +6,14 @@
 //! ds41_longctx_radix_cand.hpp and ds41_longctx_decode.hpp are here too.
 
 use crate::prim::{fp4x8, largest_x2, of_fp4x8, scale_for_fp4, sync_any};
-use crate::{cast, place, take};
+use crate::{cast, place};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract,
     programmatic_dependent_launch, thread,
     verify, warp,
 };
-use ds41_common::{Quad, inverse, let_the_next_kernel_start, put, wait_for_the_kernel_before};
+use ds41_common::{Quad, inverse, let_the_next_kernel_start, put, take, wait_for_the_kernel_before};
 
 /// Keys that a query gets.
 pub const TOP: usize = 512;

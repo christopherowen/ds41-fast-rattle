@@ -3,12 +3,12 @@
 //! The paths and lines are those of ds41-fast's src/runtime.
 
 use crate::prim::{fp8x2, fp8x4, inverse_pair, largest, min_for_all, of_fp8x2, scale_for_fp8, sin_cos};
-use crate::{take, weight};
+use crate::weight;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, SystemAtomicU32};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp,
 };
-use ds41_common::{Quad, put};
+use ds41_common::{Quad, put, take};
 
 /// The rank of the queries' first matrix.
 const RANK: usize = 1280;

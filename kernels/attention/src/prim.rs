@@ -18,16 +18,6 @@ macro_rules! cast {
     };
 }
 
-/// Reads an element of a `DisjointSlice`, which a kernel does that changes a buffer in place. The index is checked.
-#[macro_export]
-macro_rules! take {
-    ($from:ident, $at:expr) => {{
-        let at: usize = $at;
-        assert!(at < $from.len());
-        unsafe { *$from.get_unchecked_mut(at) }
-    }};
-}
-
 /// The address of `$count` elements of a `DisjointSlice` from one on. All of them are checked.
 #[macro_export]
 macro_rules! place {

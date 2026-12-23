@@ -10,7 +10,7 @@ include/ds41_block_verify_cuda.cuh rt_sharded_residual_gumbel_argmax_part_kernel
 include/ds41_block_verify_cuda.cuh rt_sharded_sparse_fork_r2_final_kernel ported verify::fork_parts off DS41_SPEC_VERIFY_MODE
 include/ds41_block_verify_cuda.cuh rt_sharded_sparse_fork_r2_part_kernel ported verify::fork_part off DS41_SPEC_VERIFY_MODE
 include/ds41_csa2_longctx.cuh lctx_cand_radix_kernel ported top_keys::choose_candidates
-include/ds41_csa2_longctx.cuh lctx_csa2_flash_decode_cqsp_serial3_kernel ported flash::attend_{8,4}_in_turn, _fine for P_HI_LO
+include/ds41_csa2_longctx.cuh lctx_csa2_flash_decode_cqsp_serial3_kernel ported flash::attend_{8,4}_in_turn, _fine for P_HI_LO off DS41_ATTN_SERIAL3_M16
 include/ds41_csa2_longctx.cuh lctx_csa2_flash_decode_cqsp_splitk_kernel ported flash::attend_{16,8,4}, _shared for WARP_ROWS, _fine for P_HI_LO, _early for PDL
 include/ds41_csa2_longctx.cuh lctx_csa2_flash_split_merge_kernel ported flash::join_splits
 include/ds41_csa2_longctx.cuh lctx_csa2_flash_split_merge_pdl_kernel ported flash::join_splits_early <true>
@@ -38,11 +38,11 @@ include/ds41_csa2_longctx.cuh lctx_unpack_idx_k_pages_kernel never 14 lines
 include/ds41_csa2_prefill_prune.cuh csa2_build_page_certs_kernel ported bounded_keys::bound_pages
 include/ds41_csa2_prefill_prune.cuh csa2_prefill_indexer_mxf4_pruned_q4_256t_kernel ported bounded_keys::search_4_bounded
 include/ds41_csa2_prefill_prune.cuh csa2_prefill_indexer_mxf4_pruned_q8_512t_kernel ported bounded_keys::search_pairs_bounded
-include/ds41_prefill_attn_opt.cuh rt_prefill_bf16_64x128_k64_opt_kernel todo 0 lines
+include/ds41_prefill_attn_opt.cuh rt_prefill_bf16_64x128_k64_opt_kernel ported projections::project_scores (<false, 2, false>), project_wide (<false, 0, false>), project_narrow (<true, 0, false>), project_scores_of_norm (<false, 2, true>)
 include/ds41_prefill_attn_opt.cuh rt_prefill_csa2_flash_attn_opt_kernel never (only its attributes are set)
-include/ds41_prefill_attn_opt.cuh rt_prefill_mxfp8_128x128_k64_s3_kernel todo 345 lines
-include/ds41_prefill_attn_opt.cuh rt_prefill_mxfp8_narrow_k64_s4_kernel todo 202 lines
-include/ds41_prefill_attn_opt.cuh rt_prefill_shared_w1w3_128x64_k64_s3_kernel todo 219 lines
+include/ds41_prefill_attn_opt.cuh rt_prefill_mxfp8_128x128_k64_s3_kernel ported projections::project_twice (<true, false, false, true, false>), project_queries (<true, false, true, false, false>), project_groups (<true, true, false, false, false>), project_groups_once (<true, true, false, false, true>)
+include/ds41_prefill_attn_opt.cuh rt_prefill_mxfp8_narrow_k64_s4_kernel ported projections::project_twice_narrow (<Bf16>), project_groups_narrow (<Quant>), project_shared_narrow (<SharedSwiglu>)
+include/ds41_prefill_attn_opt.cuh rt_prefill_shared_w1w3_128x64_k64_s3_kernel ported projections::project_shared
 src/runtime/06_norm_rope_quant.cuh rt_kv_win_norm_rope_fp8qdq_kernel ported norms::norm_window
 src/runtime/06_norm_rope_quant.cuh rt_rmsnorm_bf16_and_quant_fp8_inplace_kernel ported norms::norm_and_fp8 (<true>), norms::norm_to_fp8 (<false>), rows of 1280
 src/runtime/06_norm_rope_quant.cuh rt_rmsnorm_bf16_inplace_kernel ported norms::norm_rows
@@ -59,10 +59,10 @@ src/runtime/09_engram_csa2_kv.cuh rt_repack_index_prefix_kernel ported caches::r
 src/runtime/10_csa2_indexer.cuh rt_csa2_indexer_q4_tc_kernel todo 262 lines
 src/runtime/10_csa2_indexer.cuh rt_csa2_indexer_split_merge_kernel todo 69 lines
 src/runtime/10_csa2_indexer.cuh rt_csa2_indexer_tc_kernel todo 250 lines
-src/runtime/11_csa2_flash_attn.cuh rt_csa2_flash_split_merge_kernel todo 64 lines
-src/runtime/11_csa2_flash_attn.cuh rt_csa2_swa_flash_attn_cqsp_v2_kernel todo 404 lines
-src/runtime/11_csa2_flash_attn.cuh rt_csa2_swa_flash_attn_kernel todo 81 lines
-src/runtime/11_csa2_flash_attn.cuh rt_csa2_swa_flash_attn_tc_kernel todo 273 lines
+src/runtime/11_csa2_flash_attn.cuh rt_csa2_flash_split_merge_kernel ported flash_tiles::join_tiles off DS41_BATCH_INVARIANT_EXACT and DS41_LONGCTX_OPT
+src/runtime/11_csa2_flash_attn.cuh rt_csa2_swa_flash_attn_cqsp_v2_kernel ported flash::attend_16 off DS41_PREFILL_ATTN_OPT
+src/runtime/11_csa2_flash_attn.cuh rt_csa2_swa_flash_attn_kernel ported flash_tiles::attend_alone (where a rank's heads aren't a multiple of 16)
+src/runtime/11_csa2_flash_attn.cuh rt_csa2_swa_flash_attn_tc_kernel ported flash_tiles::attend_in_tiles off DS41_BATCH_INVARIANT_EXACT and DS41_LONGCTX_OPT
 kernels/ds41_csa2_attn.cu ds41_csa2_subpage_ub_kernel never 40 lines
 kernels/ds41_csa2_attn.cu ds41_csa2_exact_score_surviving_kernel never 29 lines
 kernels/ds41_csa2_attn.cu ds41_kv_compress_2to1_kernel never 6 lines
