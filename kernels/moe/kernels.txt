@@ -74,8 +74,8 @@ kernels/ds41_mxfp4_moe.cu ds41_moe_combine_canonical_kernel never 11 lines
 kernels/ds41_mxfp4_moe.cu ds41_moe_down_mxfp4_0ulp_kernel never 49 lines
 kernels/ds41_mxfp4_moe.cu ds41_moe_cold_m1_smem_h_kernel never 63 lines
 kernels/ds41_mxfp4_moe.cu ds41_moe_tc_fused_w1w3_swiglu_kernel never 120 lines
-src/runtime/08_linear_bf16.cuh rt_linear_bf16_tc_decode_kernel todo 176 lines, 15 variants in the PTX
-src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_tc_decode_kernel todo 285 lines, 24 variants in the PTX
+src/runtime/08_linear_bf16.cuh rt_linear_bf16_tc_decode_kernel ported linear::decode_{16,32,64,96,128}{,_bf16,_chance}
+src/runtime/07_linear_mxfp8.cuh rt_linear_mxfp8_tc_decode_kernel ported coded::decode_{16x16,16x32,32x16,32x32,64x16,64x32,96x16,96x32}{,_bf16}, decode_{16x32,32x32,64x32,96x32}_codes and decode_{16x16,32x16,64x32,96x32}_two
 include/ds41_decode_moe_opt.cuh rt_moe_decode_w1w3_p13c_k32pp_kernel todo 314 lines, 4 variants in the PTX
 include/ds41_decode_moe_opt.cuh rt_moe_decode_w2_fast_p13c_kernel todo 432 lines, 10 variants in the PTX
 include/ds41_wormhole_roce.cuh rt_moe_decode_w2_wormhole_p15o_kernel todo 547 lines, 28 variants in the PTX

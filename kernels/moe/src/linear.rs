@@ -6,8 +6,8 @@
 //! - `index`: the sum rounded to bf16, over 64.
 
 use crate::{ask, each};
-use crate::tools::{evict_first, load_16, words};
-use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all};
+use crate::tools::{copy_16, evict_first, evict_last, load_16, words};
+use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp, wmma,
 };
@@ -320,3 +320,131 @@ macro_rules! any {
 }
 any!(linear_any, f32);
 any!(linear_any_bf16, u16);
+
+/// `rt_linear_bf16_tc_decode_kernel` (08_linear_bf16.cuh:145): a tile of `$rows` rows, one warp to 16, and 8 columns, for
+/// up to 128 rows. A step takes `$step` x 16 of the inner elements. Of the block's `$threads`, those without a tile only
+/// help to copy. The parts of a row change places from row to row, as in `coded::decode_16x16`.
+macro_rules! decode {
+    ($name:ident, $kind:ident, $out:tt, $threads:literal at $blocks:literal, $rows:literal, $step:literal) => {
+        #[cuda_module]
+        mod $name {
+            use super::*;
+
+            #[kernel(launch_context = launch)]
+            #[launch_bounds($threads, $blocks)]
+            #[launch_contract(domain = 2, coordinates = u32, block = ($threads, 1, 1), requires = (
+                x.len() == 640 * m, w.len() == 640 * n, y.len() == m * n,
+            ))]
+            pub fn $name(x: &[u128], w: &[u128], mut y: DisjointSlice<$out>, m: u32, n: u32, scale: f32) {
+                const WIDE: usize = $step * 2;
+                const STEPS: usize = HIDDEN / 16 / $step;
+                static mut X: SharedArray<u32, { 2 * $rows * $step * 8 }, 16> = SharedArray::UNINIT;
+                static mut W: SharedArray<u32, { 2 * 8 * $step * 8 }, 16> = SharedArray::UNINIT;
+                let _ = launch;
+                let (m, n) = (m as usize, n as usize);
+                let first_row = thread::blockIdx_y() as usize * $rows;
+                let first_column = thread::blockIdx_x() as usize * 8;
+                let rows = m.saturating_sub(first_row).min($rows);
+                if rows == 0 || first_column >= n {
+                    return;
+                }
+                let thread = thread::threadIdx_x() as usize;
+                let (warp, lane) = (thread / 32, thread % 32);
+                let (g, t) = (lane / 4, lane % 4);
+                let (first, last) = (evict_first(), evict_last());
+
+                // Rows past the end count as zeros.
+                let mut at = thread;
+                while at < ($rows - rows) * WIDE {
+                    let to = (rows * WIDE + at) * 4;
+                    unsafe {
+                        *(&raw mut X[to] as *mut u128) = 0;
+                        *(&raw mut X[to + $rows * WIDE * 4] as *mut u128) = 0;
+                    }
+                    at += $threads;
+                }
+                macro_rules! fetch {
+                    ($which:expr, $half:expr) => {
+                        let (step, stage): (usize, usize) = ($which, $half);
+                        let mut at = thread;
+                        while at < rows * WIDE {
+                            let (row, part) = (at / WIDE, at % WIDE);
+                            let to = ((stage * $rows + row) * WIDE + (part ^ row % 8)) * 4;
+                            unsafe { copy_16(&raw mut X[to], &x[(first_row + row) * ROW + step * WIDE + part], last) };
+                            at += $threads;
+                        }
+                        let mut at = thread;
+                        while at < 8 * WIDE {
+                            let (column, part) = (at / WIDE, at % WIDE);
+                            let to = ((stage * 8 + column) * WIDE + (part ^ column % 8)) * 4;
+                            unsafe {
+                                if first_column + column < n {
+                                    let from = &w[(first_column + column) * ROW + step * WIDE + part];
+                                    copy_16(&raw mut W[to], from, first);
+                                } else {
+                                    *(&raw mut W[to] as *mut u128) = 0;
+                                }
+                            }
+                            at += $threads;
+                        }
+                        unsafe { cp_async_commit_group() };
+                    };
+                }
+                let row = warp * 16 + g;
+                let mut sums = [0.0f32; 4];
+                fetch!(0, 0);
+                let mut step = 0usize;
+                while step < STEPS {
+                    let stage = step % 2;
+                    if step + 1 < STEPS {
+                        fetch!(step + 1, stage ^ 1);
+                        unsafe { cp_async_wait_group(1) };
+                    } else {
+                        unsafe { cp_async_wait_all() };
+                    }
+                    thread::sync_threads();
+                    if warp < $rows / 16 {
+                        let at_x = (stage * $rows + row) * (WIDE * 4) + t;
+                        let at_w = (stage * 8 + g) * (WIDE * 4) + t;
+                        let mut part = 0usize;
+                        while part < WIDE {
+                            each!(HALF in [0 1] {
+                                let low = ((part + HALF * 2) ^ g) * 4;
+                                let high = ((part + HALF * 2 + 1) ^ g) * 4;
+                                unsafe {
+                                    let below = at_x + 8 * WIDE * 4;
+                                    let of_x = [X[at_x + low], X[below + low], X[at_x + high], X[below + high]];
+                                    let of_w = [W[at_w + low], W[at_w + high]];
+                                    sums = wmma::mma_m16n8k16_f32_bf16(sums, of_x, of_w);
+                                }
+                            });
+                            part += 4;
+                        }
+                    }
+                    if step + 1 < STEPS {
+                        thread::sync_threads();
+                    }
+                    step += 1;
+                }
+                if warp < $rows / 16 {
+                    keep!(y, sums, first_row + row, first_column + t * 2, m, n, scale, $kind, $out);
+                }
+            }
+        }
+    };
+}
+decode!(decode_16, plain, f32, 128 at 4, 16, 16);
+decode!(decode_16_bf16, plain, u16, 128 at 4, 16, 16);
+decode!(decode_16_chance, chance, f32, 128 at 4, 16, 16);
+decode!(decode_32, plain, f32, 128 at 4, 32, 8);
+decode!(decode_32_bf16, plain, u16, 128 at 4, 32, 8);
+decode!(decode_32_chance, chance, f32, 128 at 4, 32, 8);
+decode!(decode_64, plain, f32, 128 at 2, 64, 8);
+decode!(decode_64_bf16, plain, u16, 128 at 2, 64, 8);
+decode!(decode_64_chance, chance, f32, 128 at 2, 64, 8);
+decode!(decode_96, plain, f32, 192 at 2, 96, 4);
+decode!(decode_96_bf16, plain, u16, 192 at 2, 96, 4);
+decode!(decode_96_chance, chance, f32, 192 at 2, 96, 4);
+decode!(decode_128, plain, f32, 256 at 2, 128, 4);
+decode!(decode_128_bf16, plain, u16, 256 at 2, 128, 4);
+decode!(decode_128_chance, chance, f32, 256 at 2, 128, 4);

@@ -53,6 +53,11 @@ for kind in ('plain', 'bf16', 'chance', 'index'):
         dense(f'linear_{most}_rows{end}' if most > 1 else f'linear_row{end}', ('rt_linear_bf16_gemv_multi_kernel', f'{most}, {exact}'), kind, (32, 4), (most, 4), [(most, 9)] + ([(most // 2 + 1, 4)] if exact == 'false' else []), flips=12)
 
 
+for rows, warps, threads in ((16, 1, 128), (32, 2, 128), (64, 4, 128), (96, 6, 192), (128, 8, 256)):
+    for kind in ('plain', 'bf16', 'chance'):
+        dense(f'decode_{rows}' + ('' if kind == 'plain' else f'_{kind}'), ('rt_linear_bf16_tc_decode_kernel', f'{warps}'), kind, threads, (rows, 8), [(rows - 5, 13), (3, 8)], seeds=1, flips=12)
+
+
 @test('linear_any', cases=[dict(kind='BF16'), dict(kind='F32')])
 def _(rng, kind, m=2, n=6):
     b = dict(x=bf16(rng, (m, HIDDEN), -9, 2), w=bf16(rng, (n, HIDDEN), -9, 1) if kind == 'BF16' else floats(rng, (n, HIDDEN), -9, 1), y=junk(rng, (m, n), np.float32))
@@ -94,6 +99,30 @@ for end in ('', '_bf16'):
     coded(f'coded_128x128{end}', ('mma_tiled', ', 128, 128, false'), 256, (128, 128), 140, 160, 320, last=False)
 coded('coded_64x64_codes', ('mma_tiled', ', 64, 64, true'), 256, (64, 64), 70, 96, 256, groups=2, codes=True)
 coded('coded_128x128_codes', ('mma_tiled', ', 128, 128, true'), 256, (128, 128), 140, 160, 320, codes=True)
+
+
+def decode(rust, shape, m, n, k, groups=1, second=0):
+    """A decode layer: `shape` has warps down and across, blocks of a step, and tiles of a warp. `second` are the columns of a second layer."""
+    down, across, step, parts = shape; codes = 'codes' in rust; wide = 'bf16' in rust or codes or second; block = 32 * down * across; tile = (16 * down, 8 * across * parts)
+    name = f"rt_linear_mxfp8_tc_decode_kernel<{'true' if wide else 'false'}, {down}, {across}, {step}, {parts}, {'true' if codes else 'false'}, {'true' if second else 'false'}>"
+    @test(rust, seeds=1, flips=16)
+    def _(rng):
+        before, left, more = (0, 0, 0) if second else (32, 64, 32); x_stride, w_columns, w_rows = k * groups, k + 2 * left, before + n * groups + more; y_stride = n * groups + more
+        b = dict(x=fp8(rng, (m, x_stride)), xs=scales(rng, (m, x_stride // 32)), w=fp8(rng, (w_rows, w_columns)), ws=scales(rng, (w_rows // 32, w_columns // 32))); first = ['x', 'xs', 'w', 'ws']
+        grid = (-(-(n + second) // tile[1]), -(-m // tile[0]), groups); out, codes_, extra, mine, end = 'y', [None, None], [None, None, None, 0], ['y'], []
+        if codes: b |= dict(c=junk(rng, (m, y_stride), np.uint8), cs=junk(rng, (m, y_stride // 32), np.uint8)); out, codes_, mine = None, ['c', 'cs'], ['c', 'cs']
+        else: b['y'] = junk(rng, (m, y_stride), np.uint16 if wide else np.float32)
+        if second: b |= dict(w2=fp8(rng, (second, k)), ws2=scales(rng, (second // 32, k // 32)), y2=junk(rng, (m, second), np.uint16)); extra = ['w2', 'ws2', 'y2', second]; mine = ['y', 'y2']; end = [Slice('w2'), Slice('ws2'), second]
+        return b, Call(name, grid, block, [*first, out, m, n, k, before, left, w_columns, x_stride, k, y_stride, n, n, *codes_, *extra]), \
+            port(b, rust, grid, block, [*map(Slice, first), *map(Slice, mine), m, n, k // 32, before, left // 32, w_columns // 32, x_stride // 32, k // 32, y_stride, n, n, *end], x=16, w=16, w2=16, y=4, y2=4, c=4)
+
+
+# A last step with fewer blocks comes with 576 inner elements.
+for name, shape, m, n in (('16x16', (1, 2, 8, 1), 11, 32), ('16x32', (1, 4, 8, 1), 16, 64), ('32x16', (2, 2, 8, 1), 21, 32), ('32x32', (2, 4, 8, 1), 32, 64), ('64x16', (4, 2, 8, 1), 100, 32), ('64x32', (4, 4, 4, 1), 81, 64),
+                          ('96x16', (6, 2, 4, 1), 70, 32), ('96x32', (6, 2, 4, 2), 95, 64)):
+    decode(f'decode_{name}', shape, m, n, 576, groups=2); decode(f'decode_{name}_bf16', shape, m, n, 1280)
+    if name in ('16x32', '32x32', '64x32', '96x32'): decode(f'decode_{name}_codes', shape, m, n, 576 if name != '32x32' else 1280, groups=2)
+    if name in ('16x16', '32x16', '64x32', '96x32'): decode(f'decode_{name}_two', shape, m, n, 1280 if name != '16x16' else 576, second=32)
 
 
 # ---------------------------------------------------------------- router.rs
