@@ -10,6 +10,7 @@ pub mod Commands
 pub mod Frame
 pub mod Gather
 pub mod Meet
+pub mod Peers
 pub mod Star
 pub mod Talk
 pub mod Words

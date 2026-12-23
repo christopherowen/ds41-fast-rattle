@@ -12,6 +12,7 @@ pub mod clock;
 pub mod commands;
 pub mod frame;
 pub mod meet;
+pub mod peers;
 pub mod star;
 pub mod talk;
 pub mod votes;
