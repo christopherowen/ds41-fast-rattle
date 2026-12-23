@@ -5,10 +5,10 @@ use crate::bounds::*;
 use crate::device::*;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU64};
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, float, kernel, launch_bounds, launch_contract, thread, warp,
-    wmma,
+    DisjointSlice, SharedArray, SpaceLayout, convert, cuda_module, float, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread, warp, wmma,
 };
-use ds41_common::put;
+use ds41_common::{Grid, put};
 
 /// 16 bytes in a row of X, and in a token's row of codes.
 const ROW: usize = WIDTH / 8;
@@ -298,9 +298,9 @@ impl<
     /// and tokens. With `dots` it keeps the sums and takes them for eight times as much, as those of codes without
     /// their low bits. The rows' data and their bests take the place of the last columns.
     #[inline(always)]
-    pub fn choose(
-        &self, sums: &[[f32; 4]; TILES], tables: Tables, most: &mut DisjointSlice<f32>,
-        mut dots: Option<&mut DisjointSlice<f32>>, best: &[DeviceAtomicU64], found: &[DeviceAtomicU64],
+    pub fn choose<Space: SpaceLayout>(
+        &self, sums: &[[f32; 4]; TILES], tables: Tables, most: &mut DisjointSlice<f32, Space>,
+        mut dots: Option<&mut DisjointSlice<f32, Space>>, best: &[DeviceAtomicU64], found: &[DeviceAtomicU64],
     ) {
         let (thread, rows, tokens) = (thread::threadIdx_x() as usize, self.rows, self.tokens);
         let of_rows = unsafe { Shared::new(self.of_x.start() as *mut Row, ROWS) };
@@ -381,13 +381,14 @@ impl Tables<'_> {
 /// `p17c_cert_int8_m16_fused_pass1_kernel` and its relatives for more rows: the greatest score that each token can
 /// have, for each row of X. It raises the row's lower bound of the best score, and its token to start with.
 macro_rules! scan_int8 {
-    ($($name:ident $how:ident $rows:literal $across:literal $stages:literal $tiles:literal $threads:literal
-        $least:literal $size:literal $doc:literal)*) => {$(
+    ($($(#[$early:ident])? $name:ident $how:ident $rows:literal $across:literal $stages:literal $tiles:literal
+        $threads:literal $least:literal $size:literal $doc:literal)*) => {$(
         #[cuda_module]
         pub mod $name {
             use super::*;
 
             #[doc = $doc]
+            $(#[$early])?
             #[kernel(launch_context = launch)]
             #[launch_bounds($threads, $least)]
             #[launch_contract(domain = 1, coordinates = u32, block = ($threads, 1, 1), requires = (
@@ -427,6 +428,7 @@ macro_rules! scan_int8 {
 scan_int8! {
     scan_int8_16 alone 16 8 2 1 256 3 1280
         "`p17c_cert_int8_m16_fused_pass1_kernel<false>` (ds41_cert_head_tc_cuda.cuh:143)."
+    #[programmatic_dependent_launch]
     scan_int8_16_chained chained 16 8 2 1 256 3 1280
         "`p17c_cert_int8_m16_fused_pass1_kernel<true>` (ds41_cert_head_tc_cuda.cuh:143)."
     scan_int8_32 alone 32 4 2 2 256 3 1536 "`p17c_cert_int8_m32_fused_pass1_kernel` (ds41_cert_head_tc_cuda.cuh:397)."
@@ -441,12 +443,13 @@ scan_int8! {
 /// `p17c_cert_int8_bounds_from_yhat_kernel` (ds41_cert_head_tc_cuda.cuh:953): the same bounds for logits that another
 /// kernel left in memory. A row of blocks does a row of X.
 macro_rules! bound_logits {
-    ($($name:ident $how:ident $doc:literal)*) => {$(
+    ($($(#[$early:ident])? $name:ident $how:ident $doc:literal)*) => {$(
         #[cuda_module]
         pub mod $name {
             use super::*;
 
             #[doc = $doc]
+            $(#[$early])?
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
@@ -455,7 +458,7 @@ macro_rules! bound_logits {
             ))]
             pub fn $name(
                 logits: &[f32], bounds: &[f32], norms: &[f32], seeds: &[u64], positions: &[u64], temperatures: &[f32],
-                mut most: DisjointSlice<f32>, best: &[DeviceAtomicU64], found: &[DeviceAtomicU64], first: u32,
+                mut most: DisjointSlice<f32, Grid>, best: &[DeviceAtomicU64], found: &[DeviceAtomicU64], first: u32,
             ) {
                 static mut SEEN: SharedArray<Seen, 8> = SharedArray::UNINIT;
                 let _ = launch;
@@ -494,6 +497,7 @@ macro_rules! bound_logits {
 }
 bound_logits! {
     bound_logits alone "`p17c_cert_int8_bounds_from_yhat_kernel<false>` (ds41_cert_head_tc_cuda.cuh:953)."
+    #[programmatic_dependent_launch]
     bound_logits_chained chained "`p17c_cert_int8_bounds_from_yhat_kernel<true>` (ds41_cert_head_tc_cuda.cuh:953)."
 }
 
@@ -656,12 +660,14 @@ macro_rules! exact_loop {
 /// Exact scores of the tokens of a list, or of all if the list was too short or is empty, and the best for each row
 /// that a block saw. Warps take the tokens in turns.
 macro_rules! best_exact {
-    ($($name:ident $how:ident $kind:ident $rows:literal $mask:ty, $words:literal $doc:literal)*) => {$(
+    ($($(#[$early:ident])? $name:ident $how:ident $kind:ident $rows:literal $mask:ty, $words:literal
+        $doc:literal)*) => {$(
         #[cuda_module]
         pub mod $name {
             use super::*;
 
             #[doc = $doc]
+            $(#[$early])?
             #[kernel(launch_context = launch)]
             #[launch_bounds(256)]
             #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
@@ -739,6 +745,7 @@ macro_rules! best_exact {
 
 best_exact! {
     best_exact_16 alone staged 16 u32, 1 "`rt_cert_int8_rescore_part_kernel<false>` (16_lm_head.cuh:678)."
+    #[programmatic_dependent_launch]
     best_exact_16_chained chained staged 16 u32, 1 "`rt_cert_int8_rescore_part_kernel<true>` (16_lm_head.cuh:678)."
     best_exact_64 alone direct 64 u64, 1 "`rt_cert_int8_rescore_part_wide_kernel` (16_lm_head.cuh:984)."
     best_exact_96 alone direct 96 u64, 2 "`rt_cert_int8_rescore_part_m96_kernel` (16_lm_head.cuh:1103)."
