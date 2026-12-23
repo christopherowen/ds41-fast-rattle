@@ -1,0 +1,144 @@
+//! What the server counts for `/metrics`: how long the requests of the engine take, and how they end.
+//!
+//! A request counts from the moment when the engine is asked for it until its connection doesn't wait for the engine
+//! any more. The places are those of `FrontendMetrics` in `front/src/main.rs`.
+
+ghost { from Prim.Native.Nat use ◌+◌ };
+ghost { from Rattle.gauges.specs use Admitted, after };
+
+use gauges::{Front, Outcome};
+use std::vec::Vec;
+
+/// A request that a connection waits for.
+#[derive(Clone, Copy)]
+pub struct Run {
+    /// The connection's number.
+    number: u64,
+    /// When the engine was asked, in microseconds.
+    since: u64,
+    /// Its first token was there.
+    begun: bool,
+}
+
+#[derive(Drop)]
+pub struct Tally {
+    runs: Vec<Run>,
+    front: Front,
+}
+
+/// The nanoseconds between two times in microseconds.
+#[total]
+fn nanos(since: u64, now: u64) -> u64
+    ensures { result ≡ specs.nanos since now }
+{
+    now.saturating_sub(since).saturating_mul(1_000)
+}
+
+/// When the engine was asked for the request of this connection.
+#[total]
+fn asked_at(runs: &[Run], number: u64) -> Option<u64>
+    ensures { result ≡ specs.asked_at number runs.now }
+{
+    for run in runs {
+        if run.number == number {
+            return Some(run.since);
+        }
+    }
+    None
+}
+
+/// The same, but only if the request has no token yet.
+#[total]
+fn awaited(runs: &[Run], number: u64) -> Option<u64>
+    ensures { result ≡ specs.awaited number runs.now }
+{
+    for run in runs {
+        if run.number == number {
+            return if run.begun { None } else { Some(run.since) };
+        }
+    }
+    None
+}
+
+impl Tally {
+    #[total]
+    pub fn new() -> Tally
+        ensures { result ≡ specs.nobody }
+    {
+        Tally { runs: Vec::new(), front: Front::new() }
+    }
+
+    /// The numbers for `gauges::page`.
+    #[total]
+    pub fn front(&self) -> &Front
+        ensures { result.now ≡ self.now.front }
+    {
+        &self.front
+    }
+
+    /// The engine is asked for the request of this connection.
+    #[total]
+    fn asks(&mut self, number: u64, now: u64)
+        ensures { self.new ≡ specs.asks_for number now self.old }
+    {
+        self.runs.push(Run { number, since: now, begun: false });
+    }
+
+    /// `record_admitted`: the engine takes a request with so many tokens in its prompt.
+    #[total]
+    pub fn admits(&mut self, tokens: u64)
+        ensures { self.new ≡ specs.admits tokens self.old }
+    {
+        self.front.admitted(tokens);
+    }
+
+    /// `record_ttft`: tokens go to this connection. Only the first ones count.
+    #[total]
+    fn begins(&mut self, number: u64, now: u64)
+        ensures { self.new ≡ specs.begins number now self.old }
+    {
+        let Some(since) = awaited(self.runs.as_slice(), number) else {
+            return;
+        };
+        self.front.first(nanos(since, now));
+        let runs = std::mem::replace(&mut self.runs, Vec::new());
+        for run in runs {
+            let Run { number: one, since, begun } = run;
+            self.runs.push(Run { number: one, since, begun: begun || one == number });
+        }
+    }
+
+    /// `record_completed`: this connection doesn't wait for the engine any more. If it hasn't waited, nothing counts.
+    #[total]
+    pub fn ends(&mut self, number: u64, outcome: Outcome, now: u64)
+        ensures { self.new ≡ specs.ends number outcome now self.old }
+    {
+        let Some(since) = asked_at(self.runs.as_slice(), number) else {
+            return;
+        };
+        self.front.done(outcome, nanos(since, now));
+        let runs = std::mem::replace(&mut self.runs, Vec::new());
+        for run in runs {
+            if run.number != number {
+                self.runs.push(run);
+            }
+        }
+    }
+
+    /// Something has happened to a connection. `asks`: the engine is asked for its request. `gets`: tokens go to it.
+    /// `waits`: after that it waits for the engine. If it doesn't, its request ends like this.
+    #[total]
+    pub fn goes(&mut self, number: u64, asks: bool, gets: bool, waits: bool, outcome: Outcome, now: u64)
+        ensures { self.new ≡ specs.goes number asks gets waits outcome now self.old }
+    {
+        if asks {
+            self.asks(number, now);
+        }
+        if gets {
+            self.begins(number, now);
+        }
+        if !waits {
+            self.ends(number, outcome, now);
+        }
+    }
+}

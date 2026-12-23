@@ -173,9 +173,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `pace` | 30 of 30 | |
 | `replies` | 30 of 30 | |
 | `gauges` | 22 of 22 | |
-| `digest` | 24 of 24 | |
 | `images` | 54 of 54 | |
 | `gallery` | 64 of 64 | |
+| `digest` | 24 of 24 | |
 | `tokens` | 26 of 26 | |
 | `chat` | 30 of 30 | |
 | `shelf` | 30 of 30 | |

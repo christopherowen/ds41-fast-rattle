@@ -2,10 +2,11 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌
 from Rattle.core.specs.Numbers.Decimal use digit, digits_within, of_natural
-from Rattle.gauges.crate.proofs.Numbers use count-read, parts-read
+from Rattle.decimal.specs use last_digits, six_places
+from Rattle.gauges.crate.proofs.Numbers use count-read, places-read
 from Rattle.gauges.specs use
-    ascii, all_samples, before, behind, Count, digits, Help, in_front, is_comment, IsKind, kind_name, line, lines,
-    Millionths, parts, Row, row, sample, samples, text_of, told, told_by, value
+    ascii, all_samples, before, behind, Count, Help, in_front, is_comment, IsKind, kind_name, line, lines,
+    Millionths, Row, row, sample, samples, text_of, told, told_by, value
 from Rattle.gauges.types use write-Kind as Kind
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb, ltb
@@ -41,10 +42,10 @@ within-plain code (suc fuel) n low =
 pub natural-plain : (code n : ℕ) → ltb code 48 ≡ true → has_no code (of_natural n) ≡ true
 natural-plain code n low = within-plain code n n low
 
-pub digits-plain : (code count n : ℕ) → ltb code 48 ≡ true → has_no code (digits count n) ≡ true
+pub digits-plain : (code count n : ℕ) → ltb code 48 ≡ true → has_no code (last_digits count n) ≡ true
 digits-plain _ zero _ _ = refl
 digits-plain code (suc count) n low =
-    grind (low, digits-plain code count (n / 10) low, no-append code (digits count (n / 10)) [ 48 + n % 10 ])
+    grind (low, digits-plain code count (n / 10) low, no-append code (last_digits count (n / 10)) [ 48 + n % 10 ])
 
 -- ## Rows
 
@@ -84,9 +85,9 @@ one-line (Count name n) plain =
 one-line (Millionths name n) plain =
     let whole = n / 1000000 in
     let rest = n % 1000000 in
-    (grind (plain, no-append b'\n' name (b' ' ∷ parts whole rest), natural-plain b'\n' whole, digits-plain b'\n' 6 rest,
-        no-append b'\n' (of_natural whole) (b'.' ∷ digits 6 rest)),
-      number-line name (parts whole rest) plain ∙ ap (λ it. [ (name, it) ]) (parts-read n))
+    (grind (plain, no-append b'\n' name (b' ' ∷ six_places n), natural-plain b'\n' whole, digits-plain b'\n' 6 rest,
+        no-append b'\n' (of_natural whole) (b'.' ∷ last_digits 6 rest)),
+      number-line name (six_places n) plain ∙ ap (λ it. [ (name, it) ]) (places-read n))
 
 pub all-read : (rows : List Row) → are_plain rows ≡ true → samples (text_of rows) ≡ told rows
 all-read [] _ = refl

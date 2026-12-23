@@ -459,6 +459,22 @@ impl Seat {
         matches!(self.stage, Stage::Reads(_, _))
     }
 
+    /// Whether it waits for the engine.
+    #[total]
+    pub fn works(&self) -> bool
+        ensures { result ≡ specs.works self.now.stage }
+    {
+        matches!(self.stage, Stage::Asks(_) | Stage::Runs(_, _))
+    }
+
+    /// Whether the client has taken nothing for too long.
+    #[total]
+    pub fn is_stuck(&self, now: u64) -> bool
+        ensures { result ≡ specs.is_stuck now (view self.now).line }
+    {
+        self.line.is_stuck(now)
+    }
+
     /// The conversation, while its pictures aren't there.
     #[total]
     pub fn looks(&self) -> Option<&Draft>

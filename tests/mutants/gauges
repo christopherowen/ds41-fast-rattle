@@ -1,47 +1,6 @@
-    if n >= 10 {
-=>
-    if n > 10 {
-----
-        push_digits(out, count - 1, n / 10);
-=>
-        push_digits(out, count - 1, n);
-----
         Kind::Counter => out.extend_from_copies(b" counter\n"),
 =>
         Kind::Counter => out.extend_from_copies(b" gauge\n"),
-----
-    push_digits(out, 6, rest);
-=>
-    push_number(out, rest);
-----
-        if left >= all - rest {
-=>
-        if left > all - rest {
-----
-        millionths = 10 * millionths + digit;
-        left = rest;
-=>
-        millionths = 10 * millionths + digit;
-----
-    if left > all - left || (left == all - left && millionths % 2 == 1) {
-=>
-    if left > all - left || left == all - left {
-----
-    if left > all - left || (left == all - left && millionths % 2 == 1) {
-=>
-    if left > all - left {
-----
-        return (whole + 1, 0);
-=>
-        return (whole, 0);
-----
-    if all == 0 {
-        return (0, 0);
-    }
-=>
-    if all == 0 {
-        return (part, 0);
-    }
 ----
 const BOUNDS: [u64; 13] = [50, 100, 250, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 30_000, 60_000, 120_000, 300_000];
 =>
@@ -55,9 +14,9 @@ const BOUNDS: [u64; 13] = [50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_00
 =>
             let more = if nanos / 1_000_000 <= bucket.most { 1 } else { 0 };
 ----
-        self.micros = self.micros.saturating_add(nanos / 1_000);
+        let micros = self.micros.saturating_add(nanos / 1_000);
 =>
-        self.micros = self.micros.saturating_add(nanos / 1_000 + 1);
+        let micros = self.micros.saturating_add(nanos / 1_000 + 1);
 ----
         push_with(out, name, b"_bucket{le=\"+Inf\"}", self.count);
 =>
@@ -83,14 +42,77 @@ const BOUNDS: [u64; 13] = [50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_00
     push_of_kind(out, b"ds41_vision_cache_images", Kind::Gauge, vision.images);
     push_of_kind(out, b"ds41_vision_cache_bytes", Kind::Gauge, vision.bytes);
 ----
-                    Outcome::Cancelled => self.cancelled = self.cancelled.saturating_add(1),
+            Outcome::Cancelled => self.cancelled = self.cancelled.saturating_add(1),
 =>
-                    Outcome::Cancelled => self.failed = self.failed.saturating_add(1),
+            Outcome::Cancelled => self.failed = self.failed.saturating_add(1),
 ----
-            Event::Began(nanos) => self.first.add(nanos),
+        self.first.add(nanos);
 =>
-            Event::Began(nanos) => self.last.add(nanos),
+        self.last.add(nanos);
 ----
-            Event::Admitted(tokens) => self.prompt_tokens = self.prompt_tokens.saturating_add(tokens),
+        self.prompt_tokens = self.prompt_tokens.saturating_add(tokens);
 =>
-            Event::Admitted(tokens) => self.prompt_tokens = self.prompt_tokens.wrapping_add(tokens),
+        self.prompt_tokens = self.prompt_tokens.wrapping_add(tokens);
+----
+        push_double(out, quotient(part, all));
+=>
+        push_double(out, quotient(all, part));
+----
+        out.extend_from_copies(b"0.000000");
+=>
+        out.extend_from_copies(b"0.00000");
+----
+    if all == 0 {
+=>
+    if part == 0 {
+----
+        push_ratio(out, sum.as_slice(), self.micros, 1_000_000);
+=>
+        push_ratio(out, sum.as_slice(), self.micros, self.count);
+----
+        push_with(out, name, b"_count", self.count);
+=>
+        push_with(out, name, b"_count", self.micros);
+----
+        let count = self.count.saturating_add(1);
+=>
+        let count = self.count.wrapping_add(1);
+----
+count: bucket.count.saturating_add(more) });
+=>
+count: more });
+----
+    if let Some(vision) = &engine.images {
+        push_vision(out, vision);
+    }
+    push_front(out, front);
+=>
+    push_front(out, front);
+    if let Some(vision) = &engine.images {
+        push_vision(out, vision);
+    }
+----
+    push_prefix(out, &engine.prefixes);
+
+=>
+
+----
+Status::Fine, Body::PlainText
+=>
+Status::Fine, Body::JsonText
+----
+        push_vision(out, vision);
+    }
+    push_front
+=>
+    }
+    push_front
+----
+        self.last.add(nanos);
+    }
+=>
+    }
+----
+    push_of_kind(out, b"ds41_kv_used_tokens", Kind::Gauge, engine.kv_used as u64);
+=>
+    push_of_kind(out, b"ds41_kv_used_tokens", Kind::Gauge, engine.kv_pool as u64);

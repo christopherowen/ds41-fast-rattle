@@ -15,3 +15,8 @@ abbrev pub impl-Door-acts {𝓁} : given.impl-Door-acts-given {𝓁, _}
 impl-Door-acts = record {
   loop-act = λ here. length here.self.old.lines ≤ 8192;
 }
+
+abbrev pub impl-Door-opens {𝓁} : given.impl-Door-opens-given {𝓁, _}
+impl-Door-opens = record {
+  loop-left = λ here. length here.self.old.lines ≤ 8192;
+}

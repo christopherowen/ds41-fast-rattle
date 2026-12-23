@@ -3,5 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from std.List use append-nil, append_assoc
 
+pub mod Known
+pub mod Places
 pub mod Goals
 pub ruleset default_tactic = (auto, append-nil, append_assoc)

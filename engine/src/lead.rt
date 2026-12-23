@@ -12,7 +12,6 @@ use crate::{files, net_of, shown, tell, usual, CARDS, MESSAGE, PIPES};
 use desk::Hall;
 use door::{Asked, Door};
 use drive::{Drive, Fault, Next};
-use gauges::Front;
 use links::clock::{self, SECOND};
 use links::star::Links;
 use links::wait::{ready, Interest, READABLE};
@@ -207,7 +206,7 @@ fn answer_to(guide: &mut Guide, order: Order, most: u64, grace: u64, stop: u32) 
             say(&[b"was told to stop"]);
             return None;
         }
-        match hear(guide, front(there.as_slice(), count)) {
+        match hear(guide, first(there.as_slice(), count)) {
             Heard::Nothing => (),
             Heard::Answer(answer) => return Some(answer),
             Heard::Over => return None,
@@ -253,7 +252,6 @@ fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> Option<
 {
     let (mut guide, mut drive, mut door) = (guide, drive, door);
     // The door doesn't count its requests yet.
-    let front = Front::new();
     // Whether an order is on its way, since when, whether there is nothing to do, and when the engine ends.
     let (mut out, mut began, mut rests, mut end) = (false, 0, false, None);
     loop {
@@ -265,7 +263,7 @@ fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> Option<
                     door.entered(key, id, now);
                 }
                 Asked::Cancel { id } => drive.cancel(id),
-                Asked::Page { key } => door.page(key, gauges::page(&shown::engine(&drive, settings), &front), now),
+                Asked::Page { key } => door.page(key, gauges::page(&shown::engine(&drive, settings), door.front()), now),
             }
         }
         if !out {
@@ -304,7 +302,7 @@ fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> Option<
             return None;
         }
         let there = ready(files.as_slice(), until(&guide, &door, end, out, rests, now));
-        match hear(&mut guide, front(there.as_slice(), count)) {
+        match hear(&mut guide, first(there.as_slice(), count)) {
             Heard::Nothing => (),
             Heard::Answer(answer) => {
                 out = false;
@@ -399,7 +397,7 @@ fn is_at(there: &[bool], at: usize) -> bool {
 }
 
 /// The first `count`.
-fn front(there: &[bool], count: usize) -> &[bool] {
+fn first(there: &[bool], count: usize) -> &[bool] {
     if count < there.len() { there.split_at(count).0 } else { there }
 }
 

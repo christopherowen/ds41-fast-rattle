@@ -1,9 +1,10 @@
 //! The lines of the text: Prometheus' format, in ASCII.
 
-ghost { from Prim.Native.Nat use ◌*◌, ◌+◌, ◌<◌ };
-ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
-ghost { from Rattle.gauges.specs use digits, parts, rounded, row };
+ghost { from Prim.Native.Nat use ◌*◌, ◌+◌, ◌≤◌ };
+ghost { from Rattle.gauges.specs use row, shown };
+ghost { from native.List use length };
 
+use decimal::fixed::{push_double, push_number, quotient};
 use std::vec::Vec;
 
 #[derive(Clone, Copy)]
@@ -13,32 +14,11 @@ pub enum Kind {
     Histogram,
 }
 
-/// Adds a number in decimal.
-#[total]
-pub fn push_number(out: &mut Vec<u8>, n: u64)
-    ensures { out.new ≡ out.old ++ of_natural n }
-{
-    if n >= 10 {
-        push_number(out, n / 10);
-    }
-    out.push(b'0' + (n % 10) as u8);
-}
-
-/// Adds the last digits of a number, as many as `count` says.
-#[total]
-pub fn push_digits(out: &mut Vec<u8>, count: u32, n: u64)
-    ensures { out.new ≡ out.old ++ digits count n }
-{
-    if count > 0 {
-        push_digits(out, count - 1, n / 10);
-        out.push(b'0' + (n % 10) as u8);
-    }
-}
-
 /// What a metric is for a reader.
 #[total]
 pub fn push_help(out: &mut Vec<u8>, name: &[u8], help: &[u8])
     ensures { out.new ≡ out.old ++ row (specs.Help name.now help.now) }
+    ensures short { length out.new ≤ length out.old + length name.now + length help.now + 9 }
 {
     out.extend_from_copies(b"# HELP ");
     out.extend_from_copies(name);
@@ -50,6 +30,7 @@ pub fn push_help(out: &mut Vec<u8>, name: &[u8], help: &[u8])
 #[total]
 pub fn push_type(out: &mut Vec<u8>, name: &[u8], kind: Kind)
     ensures { out.new ≡ out.old ++ row (specs.IsKind name.now kind) }
+    ensures short { length out.new ≤ length out.old + length name.now + 18 }
 {
     out.extend_from_copies(b"# TYPE ");
     out.extend_from_copies(name);
@@ -64,6 +45,7 @@ pub fn push_type(out: &mut Vec<u8>, name: &[u8], kind: Kind)
 #[total]
 pub fn push_count(out: &mut Vec<u8>, name: &[u8], n: u64)
     ensures { out.new ≡ out.old ++ row (specs.Count name.now n) }
+    ensures short { length out.new ≤ length out.old + length name.now + 22 }
 {
     out.extend_from_copies(name);
     out.push(b' ');
@@ -75,83 +57,24 @@ pub fn push_count(out: &mut Vec<u8>, name: &[u8], n: u64)
 #[total]
 pub fn push_of_kind(out: &mut Vec<u8>, name: &[u8], kind: Kind, n: u64)
     ensures { out.new ≡ out.old ++ (row (specs.IsKind name.now kind) ++ row (specs.Count name.now n)) }
+    ensures short { length out.new ≤ length out.old + 2 * length name.now + 40 }
 {
     push_type(out, name, kind);
     push_count(out, name, n);
 }
 
-/// A name and its number in millionths, which come as those of the whole and the rest.
+/// A name and `part as f64 / all as f64`, as `{:.6}` writes it. Without `all` it is 0.
 #[total]
-fn push_parts(out: &mut Vec<u8>, name: &[u8], whole: u64, rest: u64)
-    ensures { out.new ≡ out.old ++ (name.now ++ (b' ' ∷ (parts whole rest ++ [ b'\n' ]))) }
+pub fn push_ratio(out: &mut Vec<u8>, name: &[u8], part: u64, all: u64)
+    ensures { out.new ≡ out.old ++ row (specs.Millionths name.now (shown part all)) }
+    ensures short { length out.new ≤ length out.old + length name.now + 318 }
 {
     out.extend_from_copies(name);
     out.push(b' ');
-    push_number(out, whole);
-    out.push(b'.');
-    push_digits(out, 6, rest);
-    out.push(b'\n');
-}
-
-#[total]
-pub fn push_millionths(out: &mut Vec<u8>, name: &[u8], millionths: u64)
-    ensures { out.new ≡ out.old ++ row (specs.Millionths name.now millionths) }
-{
-    push_parts(out, name, millionths / 1_000_000, millionths % 1_000_000);
-}
-
-/// A name and `part / all`, rounded to millionths. Without `all` it is 0.
-#[total]
-pub fn push_ratio(out: &mut Vec<u8>, name: &[u8], part: u64, all: u64)
-    ensures { out.new ≡ out.old ++ row (specs.Millionths name.now (rounded part all)) }
-{
-    let (whole, rest) = ratio(part, all);
-    push_parts(out, name, whole, rest);
-}
-
-/// The next digit of a fraction, and what is left then: `rest * 10 / all` and `rest * 10 % all`, for any numbers.
-#[total]
-fn next_digit(rest: u64, all: u64) -> (u64, u64)
-    requires { rest < all }
-    ensures { (rest * 10 ≡ all * result.0 + result.1) × (result.1 < all) }
-    ensures small { result.0 < 10 }
-{
-    let (mut digit, mut left, mut count) = (0, 0, 0u32);
-    while count < 10 {
-        count += 1;
-        if left >= all - rest {
-            left -= all - rest;
-            digit += 1;
-        } else {
-            left += rest;
-        }
-    }
-    (digit, left)
-}
-
-/// `part / all` in millionths. A half goes to the even one, as in the server's Rust.
-#[total]
-fn ratio(part: u64, all: u64) -> (u64, u64)
-    ensures {
-        (result.0 ≡ rounded part all / 1000000) × (result.1 ≡ rounded part all % 1000000)
-    }
-{
     if all == 0 {
-        return (0, 0);
+        out.extend_from_copies(b"0.000000");
+    } else {
+        push_double(out, quotient(part, all));
     }
-    let (whole, mut left) = (part / all, part % all);
-    let (mut millionths, mut count) = (0, 0u32);
-    while count < 6 {
-        count += 1;
-        let (digit, rest) = next_digit(left, all);
-        millionths = 10 * millionths + digit;
-        left = rest;
-    }
-    if left > all - left || (left == all - left && millionths % 2 == 1) {
-        millionths += 1;
-    }
-    if millionths == 1_000_000 {
-        return (whole + 1, 0);
-    }
-    (whole, millionths)
+    out.push(b'\n');
 }

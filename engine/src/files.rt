@@ -1,48 +1,74 @@
 //! Files that are read whole.
 //!
-//! `std::fs::read` asks Linux for the size first, with a call that Rattle's ARM64 backend doesn't have. This only reads.
+//! `std::fs` asks Linux for a file's size with a call that Rattle's ARM64 backend doesn't have, so this does without.
+
+ghost { use Rattle.std.specs.System.Linux as system };
 
 use crate::log::copy;
-use std::ffi::OsString;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::os::unix::ffi::OsStringExt;
+use std::io;
+use std::os::linux;
 use std::vec::Vec;
 
-fn open(path: &[u8]) -> Option<File>
+/// `O_CLOEXEC` and `O_NOCTTY`, to read only.
+const FOR_ITSELF: u32 = 0x80100;
+
+/// A file that is open for reading.
+fn open(path: &[u8]) -> Option<u32>
     always io { ⊤ }
 {
-    match File::open(OsString::from_vec(copy(path))) {
-        Ok(file) => Some(file),
-        Err(_) => None,
+    let mut string = copy(path);
+    string.push(0);
+    if !is_string(string.as_slice()) {
+        return None;
     }
+    let file = linux::open(string.as_slice(), FOR_ITSELF, 0);
+    if file < 0 || file > 0x7fff_ffff { None } else { Some(file as u32) }
+}
+
+/// Whether Linux takes this for a path: the last byte is the only zero, and it isn't too long.
+#[total]
+fn is_string(text: &[u8]) -> bool
+    ensures { result ≡ system.is_string text.now }
+{
+    let mut rest = text;
+    while rest.len() > 1 {
+        if rest[0] == 0 {
+            return false;
+        }
+        rest = rest.split_at(1).1;
+    }
+    text.len() <= 4096 && rest.len() == 1 && rest[0] == 0
 }
 
 /// All that the file has. Nothing if some of it can't be read.
 pub fn read(path: &[u8]) -> Option<Vec<u8>>
     always io { ⊤ }
 {
-    let mut file = open(path)?;
+    let file = open(path)?;
     let mut all = Vec::new();
     let mut buffer = [0; 65536];
-    loop {
-        match file.read(&mut buffer) {
-            Ok(0) => return Some(all),
+    let whole = loop {
+        match io::read(file, &mut buffer) {
+            Ok(0) => break true,
             Ok(count) => all.extend_from_copies(front(&buffer, count)),
-            Err(_) => return None,
+            Err(_) => break false,
         }
-    }
+    };
+    // Nobody else has this file.
+    unsafe { linux::close(file) };
+    if whole { Some(all) } else { None }
 }
 
 /// How many bytes it has.
 pub fn size(path: &[u8]) -> Option<u64>
     always io { ⊤ }
 {
-    let mut file = open(path)?;
-    match file.seek(SeekFrom::End(0)) {
-        Ok(size) => Some(size),
-        Err(_) => None,
-    }
+    let file = open(path)?;
+    // From the file's end.
+    let size = linux::lseek(file, 0, 2);
+    // Nobody else has this file.
+    unsafe { linux::close(file) };
+    if size < 0 { None } else { Some(size as u64) }
 }
 
 fn front(all: &[u8], count: usize) -> &[u8] {

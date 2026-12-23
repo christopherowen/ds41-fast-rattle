@@ -1,0 +1,207 @@
+//! An `f64` with six digits behind its point, as Rust's `{:.6}` writes it.
+
+ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
+ghost {
+    from Rattle.decimal.specs use
+        as_double, big, high_first, infinite, last_digits, millionths, quotient, six_places, unit
+};
+ghost { from native.Bool use eqb };
+ghost { from native.List use length };
+ghost { from std.List use ◌++◌ };
+
+use crate::big::{at_most, limb_at, shifted, times};
+use crate::nearest::{nearest, units_of, DOUBLE};
+use std::vec::Vec;
+
+const LIMB: u64 = 4_294_967_296;
+/// 2^1074 times `EVEN` is 2^(32 * `POINT`).
+const EVEN: u32 = 16_384;
+const POINT: usize = 34;
+
+/// Adds a number in decimal.
+#[total]
+pub fn push_number(out: &mut Vec<u8>, n: u64)
+    ensures { out.new ≡ out.old ++ of_natural n }
+    ensures short { length out.new ≤ length out.old + 20 }
+{
+    if n >= 10 {
+        push_number(out, n / 10);
+    }
+    out.push(b'0' + (n % 10) as u8);
+}
+
+/// Adds the last digits of a number, as many as `count` says.
+#[total]
+pub fn push_digits(out: &mut Vec<u8>, count: u32, n: u64)
+    ensures { out.new ≡ out.old ++ last_digits count n }
+{
+    if count > 0 {
+        push_digits(out, count - 1, n / 10);
+        out.push(b'0' + (n % 10) as u8);
+    }
+}
+
+/// The limbs with the highest one first.
+#[total]
+fn turned(number: &[u32]) -> Vec<u32>
+    ensures { high_first 0 result ≡ big number.now }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut at = number.len();
+    while at > 0 {
+        at -= 1;
+        out.push(number[at]);
+    }
+    out
+}
+
+/// `number / by` and `number % by`, for limbs with the highest one first.
+#[total]
+fn divided(number: &[u32], by: u32) -> (Vec<u32>, u32)
+    requires { 0 < by }
+    ensures { (high_first 0 number.now ≡ by * high_first 0 result.0 + result.1) × (result.1 < by) }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut left: u32 = 0;
+    for &high in number {
+        let sum = left as u64 * LIMB + high as u64;
+        out.push((sum / by as u64) as u32);
+        left = (sum % by as u64) as u32;
+    }
+    (out, left)
+}
+
+#[total]
+fn is_zero(number: &[u32]) -> bool
+    ensures { result ≡ eqb (high_first 0 number.now) 0 }
+{
+    for &high in number {
+        if high != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Adds a large number in decimal. It calls itself once for each digit, and an `f64` has at most 309 before its point.
+#[total]
+fn push_large(out: &mut Vec<u8>, number: &[u32])
+    ensures { out.new ≡ out.old ++ of_natural (high_first 0 number.now) }
+{
+    let (front, last) = divided(number, 10);
+    if !is_zero(&front) {
+        push_large(out, &front);
+    }
+    out.push(b'0' + last as u8);
+}
+
+#[total]
+fn single(number: u32) -> Vec<u32>
+    ensures { result ≡ [ number ] }
+{
+    let mut out: Vec<u32> = Vec::new();
+    out.push(number);
+    out
+}
+
+/// The millionths of a float, with the highest limb first.
+#[total]
+fn millionths(bits: u64) -> Vec<u32>
+    ensures { high_first 0 result ≡ millionths bits }
+{
+    let one = single(1);
+    let number = times(&times(&units_of(DOUBLE, bits, &one), 1_000_000, 0), EVEN, 0);
+    let point = if number.len() < POINT { number.len() } else { POINT };
+    let (left, down) = number.split_at(point);
+    let half = shifted(&one, 1087);
+    let up = if limb_at(down, 0) % 2 == 1 { at_most(&half, left) } else { !at_most(left, &half) };
+    turned(&times(down, 1, if up { 1 } else { 0 }))
+}
+
+/// Adds the text that `{:.6}` gives for the `f64` with these bits, which isn't below 0.
+#[total]
+pub fn push_double(out: &mut Vec<u8>, bits: u64)
+    requires { bits < infinite }
+    ensures { out.new ≡ out.old ++ six_places (millionths bits) }
+    ensures short { length out.new ≤ length out.old + 316 }
+{
+    let (whole, rest) = divided(&millionths(bits), 1_000_000);
+    push_large(out, &whole);
+    out.push(b'.');
+    push_digits(out, 6, rest as u64);
+}
+
+const HIDDEN: u64 = 4_503_599_627_370_496;
+
+/// The bits of `n as f64`, or of the float below. It is only a guess, and nothing is claimed.
+#[total]
+fn guess_double(n: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    let (mut digits, mut exponent) = (n, 1075_u64);
+    let mut left: u32 = 64;
+    while left > 0 {
+        left -= 1;
+        if digits < HIDDEN {
+            digits = digits.wrapping_mul(2);
+            exponent = exponent.wrapping_sub(1);
+        } else if digits / 2 >= HIDDEN {
+            digits /= 2;
+            exponent = exponent.wrapping_add(1);
+        }
+    }
+    exponent.wrapping_sub(1).wrapping_mul(HIDDEN).wrapping_add(digits)
+}
+
+/// The bits of the quotient of two floats from 1 on, or of the float below. It is only a guess, too.
+#[total]
+fn guess_quotient(part: u64, all: u64) -> u64 {
+    if part == 0 {
+        return 0;
+    }
+    let by = HIDDEN + all % HIDDEN;
+    let mut rest = HIDDEN + part % HIDDEN;
+    let mut exponent = (part / HIDDEN).wrapping_add(1023).wrapping_sub(all / HIDDEN);
+    if rest < by {
+        rest *= 2;
+        exponent = exponent.wrapping_sub(1);
+    }
+    let mut digits: u64 = 0;
+    let mut left: u32 = 53;
+    while left > 0 {
+        left -= 1;
+        digits = digits.wrapping_mul(2);
+        if rest >= by {
+            rest -= by;
+            digits = digits.wrapping_add(1);
+        }
+        rest = rest.wrapping_mul(2);
+    }
+    exponent.wrapping_sub(1).wrapping_mul(HIDDEN).wrapping_add(digits)
+}
+
+/// `n as f64`: its bits, and what it stands for in units of the least float above 0.
+#[total]
+fn double(n: u64) -> (u64, Vec<u32>)
+    ensures { big result.1 ≡ unit (as_double n) }
+    ensures size { (0 < n → 2 ^ 1074 ≤ big result.1) × big result.1 ≤ 2 ^ 1144 }
+{
+    let mut limbs = single((n % LIMB) as u32);
+    limbs.push((n / LIMB) as u32);
+    let one = single(1);
+    let bits = nearest(DOUBLE, &limbs, &one, guess_double(n));
+    (bits, units_of(DOUBLE, bits, &one))
+}
+
+/// The bits of `part as f64 / all as f64`.
+#[total]
+pub fn quotient(part: u64, all: u64) -> u64
+    requires { 0 < all }
+    ensures { result ≡ quotient part all }
+    ensures finite { result < infinite }
+{
+    let (part, num) = double(part);
+    let (all, den) = double(all);
+    nearest(DOUBLE, &num, &den, guess_quotient(part, all))
+}
