@@ -1,0 +1,70 @@
+-- Who has which rows of a table.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.engram.types use table-Piece as Piece, table-Place as Place
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use eqb, ltb
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub all : List Piece → ℕ
+all [] = 0
+all (piece ∷ rest) = piece.rows + all rest
+
+-- How many rows a rank has.
+abbrev pub held : (rank : ℕ) → List Piece → ℕ
+held _ [] = 0
+held rank (piece ∷ rest) = cond (eqb piece.owner rank) piece.rows 0 + held rank rest
+
+abbrev pub piece : (from rows owner before : ℕ) → Piece
+piece from rows owner before = record { from = from; rows = rows; owner = owner; before = before; }
+
+-- The pieces go on after `found`.
+abbrev pub lay : (found : List Piece) → (from : ℕ) → (owners rows : List ℕ) → Option (List Piece)
+lay found _ _ [] = Some found
+lay found _ [] (_ ∷ _) = Some found
+lay found from (owner ∷ owners) (rows ∷ more) =
+    cond (ltb (4294967296 - from) rows) None
+      (lay (found ++ (piece from rows owner (held owner found) ∷ [])) (from + rows) owners more)
+
+abbrev pub laid : (owners rows : List ℕ) → Option (List Piece)
+laid = lay [] 0
+
+-- The pieces cover all rows from `from` on, and a rank's own pieces follow each other, where `used` says how many rows
+-- each rank has already.
+abbrev pub Laid_from : (from : ℕ) → (used : ℕ → ℕ) → List Piece → Type 0
+Laid_from _ _ [] = ⊤
+Laid_from from used (piece ∷ rest) =
+    (piece.from ≡ from) × (piece.before ≡ used piece.owner)
+      × Laid_from (from + piece.rows) (λ rank. used rank + cond (eqb piece.owner rank) piece.rows 0) rest
+
+abbrev pub Laid : List Piece → Type 0
+Laid = Laid_from 0 (λ _. 0)
+
+abbrev pub least : ℕ → ℕ → ℕ
+least a b = cond (ltb a b) a b
+
+abbrev pub quarters : (rows : ℕ) → List ℕ
+quarters rows =
+    let each = (rows + 3) / 4 in
+    least rows each ∷ least (rows - each) each ∷ least (rows - 2 * each) each ∷ (rows - 3 * each) ∷ []
+
+abbrev pub place : Piece → (row : ℕ) → Place
+place piece row = record { owner = piece.owner; local = piece.before + (row - piece.from); }
+
+-- The first piece that ends after the row.
+abbrev pub find : List Piece → (row : ℕ) → Option Place
+find [] _ = None
+find (piece ∷ rest) row = cond (ltb row (piece.from + piece.rows)) (Some (place piece row)) (find rest row)
+
+-- Each row of the table has a place, and it is one of the rows that its owner has.
+abbrev pub Found : List Piece → (row : ℕ) → Option Place → Type 0
+Found pieces row None = all pieces ≤ row
+Found pieces row (Some place) = (row < all pieces) × (place.local < held place.owner pieces)
+
+-- No other row has the same place.
+abbrev pub Apart : List Piece → (row : ℕ) → Option Place → Type 0
+Apart pieces row found = (other : ℕ) → (place : Place) → found ≡ Some place → find pieces other ≡ Some place → other ≡ row
+
+abbrev pub at : (start local : ℕ) → ℕ
+at start local = start + local / 15 * 4096 + local % 15 * 264
