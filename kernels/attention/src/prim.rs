@@ -524,14 +524,6 @@ pub fn log_one_more(x: f32) -> f32 {
     if x == 0.0 { -0.0 } else { y }
 }
 
-/// A product that ptxas doesn't fuse with a sum.
-#[inline(always)]
-pub fn times(a: f32, b: f32) -> f32 {
-    let it: f32;
-    unsafe { ptx_asm!("mul.rn.f32 %0, %1, %2;", out("=f") it, in("f") a, in("f") b, options(register_only)) };
-    it
-}
-
 /// Two numbers as bf16 in one word, the first in its lower half.
 #[inline(always)]
 pub fn pair(first: f32, second: f32) -> u32 {

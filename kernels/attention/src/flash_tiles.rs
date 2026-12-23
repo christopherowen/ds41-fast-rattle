@@ -5,9 +5,10 @@
 //! The paths and lines are those of ds41-fast's src/runtime/11_csa2_flash_attn.cuh.
 
 use crate::flash::{Entry, Keys, NOWHERE, RING, WINDOW, turn_back_joined};
-use crate::prim::{exp, fp8, inverse, of_fp4, of_fp4_entry, of_fp8, pair, scale_for_fp8, sin_cos, times, two};
+use crate::prim::{exp, fp8, inverse, of_fp4, of_fp4_entry, of_fp8, pair, scale_for_fp8, sin_cos, two};
 use crate::top_keys::SOURCES;
 use crate::{each, weight};
+use cuda_device::float::mul_rn_f32 as times;
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, warp, wmma,
 };
@@ -182,8 +183,8 @@ pub mod attend_in_tiles {
             let mut dot = unsafe { DOTS[thread] };
             each!(k in 7 { dot += unsafe { DOTS[(k + 1) * 256 + thread] }; });
             let there = unsafe { PLACES[key] } != NOWHERE;
-            let score = if there { times(dot, scale) } else { NONE };
-            let mut most = score;
+            let score = times(dot, scale);
+            let mut most = if there { score } else { NONE };
             most = most.max(warp::shuffle_xor_f32(most, 8));
             most = most.max(warp::shuffle_xor_f32(most, 4));
             most = most.max(warp::shuffle_xor_f32(most, 2));

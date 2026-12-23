@@ -265,7 +265,7 @@ fn exp_less_one(x: f64) -> f64 {
 fn log_one_more(x: f64) -> f64 {
     let high = f32::from_bits((x.to_bits() >> 32) as u32);
     if high < f32::from_bits(0x3FE5_5555) && high > f32::from_bits(0xBFD9_9999) {
-        let less = x / (x + 2.0) * -x;
+        let less = product(x / (x + 2.0), -x);
         let r = x + less;
         let s = r * r;
         let p = s.mul_add(f64::from_bits(0x3EB3_72FB_2FBE_14B5), f64::from_bits(0x3ED0_87FF_CEB2_DC44));
@@ -762,7 +762,7 @@ pub mod draw_part {
             while at < end {
                 let logit = logits[start + at];
                 let has = finite_f32(logit);
-                let base = by * if has { logit as f64 } else { NONE };
+                let base = product(by, if has { logit as f64 } else { NONE });
                 let id = first as i32 + at as i32;
                 draw!(BOUND, best, chosen, base, base, has, seed, position, id, domain);
                 at += 256;

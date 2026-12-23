@@ -69,4 +69,7 @@ other kernel. A kernel is
   the same numbers, or if the machine code doesn't show what became of it. It says which. Give the test more numbers first.
 - `settled` if that is so, and the test says in `pairs='...'` why it doesn't matter.
 
+`ptxas` may compute once what stands in several places. Such a sum has no instruction, and counts as the sum of the same registers
+that has one.
+
 It holds for the version of `ptxas` that it prints, and a change of the code around a pair can change what `ptxas` does with it.

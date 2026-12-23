@@ -8,11 +8,12 @@
 
 use crate::prim::{
     arrive, copy4, evict_first, evict_last, exp, fp8, fp8_of_block, inverse, load2_past_l1, log_one_more, pair,
-    scale_for_fp8, sin_cos, store2_past_l1, store4, times, two,
+    scale_for_fp8, sin_cos, store2_past_l1, store4, two,
 };
 use crate::{each, place};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_group};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, DeviceAtomicU32};
+use cuda_device::float::mul_rn_f32 as times;
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract, thread, warp, wmma,
 };
