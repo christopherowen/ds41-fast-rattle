@@ -36,7 +36,11 @@ fn from_f16(bits: u16) -> f32 {
 fn from_e2m1(codes: u8) -> u32 {
     let it: u32;
     unsafe {
-        ptx_asm!("cvt.rn.f16x2.e2m1x2 %0, %1;", out("=r") it, in("h") codes as u16, options(register_only));
+        // ptxas only takes the codes from a register of 8 bits.
+        ptx_asm!(
+            "{ .reg .b8 low, high; mov.b16 {low, high}, %1; cvt.rn.f16x2.e2m1x2 %0, low; }",
+            out("=r") it, in("h") codes as u16, options(register_only)
+        );
     }
     it
 }
@@ -723,11 +727,11 @@ fn consider(
     let high = (bits >> 28) as u32;
     let (mut low, mut most) = (LEAST, f32::INFINITY);
     if there && finite && high < 0xFF_0000 {
-        let term = logit * draft.noise.by;
-        let above = coupling as f32 * (about(high + 1) + 0.05);
+        let term = product(logit, draft.noise.by);
+        let above = product(coupling as f32, about(high + 1) + 0.05);
         most = term + above + 1e-4 * (term.abs() + above.abs()) + 0.05;
         if high > 0 {
-            let below = coupling as f32 * (about(high) - 0.05);
+            let below = product(coupling as f32, about(high) - 0.05);
             low = ordered((term + below - 1e-4 * (term.abs() + below.abs()) - 0.05).to_bits() as i32);
         }
     }
