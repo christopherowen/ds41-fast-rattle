@@ -144,7 +144,7 @@ impl Memory {
                 × Granted (start_at choices.now got.choice) end got.slot got.copies last self.new
         }
     {
-        if self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64 {
+        if self.refuses(end) {
             return None;
         }
         let (mut choice, mut gone) = (0, Vec::new());
@@ -235,6 +235,21 @@ impl Memory {
             at += 1;
         }
         all
+    }
+
+    /// Whether `admit` refuses a request that goes to `end`.
+    #[total]
+    pub fn refuses(&self, end: u32) -> bool
+        ensures refused {
+            result ≡ true
+            → (length self.now.active ≡ self.now.count) ⊎ (self.now.capacity < promised self.now.active + end)
+        }
+        ensures room {
+            result ≡ false
+            → (length self.now.active < self.now.count) × (promised self.now.active + end ≤ self.now.capacity)
+        }
+    {
+        self.active.len() >= self.count as usize || self.promised() + end as u64 > self.capacity as u64
     }
 
     /// Whether a request that goes to `end` can begin so.

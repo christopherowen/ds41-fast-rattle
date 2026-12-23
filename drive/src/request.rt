@@ -1,0 +1,54 @@
+//! What a request is, and what it gets.
+
+use orders::Sample;
+use std::vec::Vec;
+
+/// What a client asks for.
+#[derive(Drop)]
+pub struct Request {
+    pub prompt: Vec<u32>,
+    /// The most tokens that it gets.
+    pub most: u32,
+    /// The token that ends the text, unless the request ignores it.
+    pub stop: Option<u32>,
+    pub sample: Sample,
+    /// Only requests with the same one may use what another one has computed.
+    pub salt: u64,
+}
+
+/// A request that has no slot yet.
+#[derive(Drop)]
+pub struct Waiting {
+    pub id: u64,
+    pub request: Request,
+    /// Its first token, if a checkpoint had its whole prompt.
+    pub first: Option<u32>,
+}
+
+/// What the passes have to know of the request in a slot, beside its text.
+#[derive(Clone, Copy)]
+pub struct Line {
+    pub sample: Sample,
+    pub salt: u64,
+}
+
+/// Why a request has all that it gets.
+#[derive(Clone, Copy, Drop)]
+pub enum End {
+    /// Its text ends with the token that says so.
+    Stop,
+    /// It has as many tokens as it may get.
+    Length,
+    /// Nobody wants it any more.
+    Cancelled,
+    /// It could never have a slot.
+    Refused,
+}
+
+/// Tokens for a request, and whether they are its last ones.
+#[derive(Drop)]
+pub struct News {
+    pub id: u64,
+    pub tokens: Vec<u32>,
+    pub end: Option<End>,
+}
