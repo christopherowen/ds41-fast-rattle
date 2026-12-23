@@ -13,7 +13,7 @@ ghost { from Rattle.accept.specs use Model, run };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost {
     from Rattle.serve.specs use
-        Beside, Cancelled, IsPart, Passed, Refused, Restarted, Submitted, enough, job_of, nothing, nothing_wanted, part_of, parts_of, text_of, work
+        Beside, Cancelled, IsPart, Passed, Refused, Restarted, Submitted, job_of, nothing, nothing_wanted, part_of, parts_of, text_of, work
 };
 ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right };
 ghost { from native.List use get_elem?, get_or, length };
@@ -255,9 +255,8 @@ impl Step {
 
     /// Ends the pass, as `Pass::take`.
     #[total]
-    pub fn take(self, given: &[Vec<u32>], keep: bool) -> (Loop, Vec<Answer>)
+    pub fn take(self, given: &[Vec<Option<u32>>], keep: bool) -> (Loop, Vec<Answer>)
         requires all { length given.now ≡ length self.pass.parts }
-        requires some { enough self.pass.engine self.pass.parts given.now }
         ensures passed { Passed keep self.pass.parts given.now result.1 self.pass.engine result.0.engine }
         ensures nearer {
             0 < length self.pass.parts
