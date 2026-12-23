@@ -53,7 +53,7 @@ def prefetch_early(l):
         start, rows, stride, head = span.strip('{}').split()[:4]
         given += same.nothing if start == '0' else (start, int(rows) * int(stride))
         heads += [rows, stride, head]
-    return 'prefetch_early', [*given, '{' + ' '.join(heads) + '}', stop, 1, same.number_of(number)]
+    return 'prefetch_early', [*given, '{' + ' '.join(heads) + '}', stop, 1, number]
 
 # How many rows a phase has.
 MANY = {'prefill_12': 12, 'prefill_100': 100, 'prefill_600': 600, 'prefill_1000': 1000, 'prefill_1500': 1500,
