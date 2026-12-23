@@ -2,6 +2,9 @@
 
 The file has holes, so it takes a few megabytes on disk. The scales are stored row by row, as in a real pack, and the
 zero in front of a row says that it isn't compressed.
+
+The types matter: ds41-fast chooses kernels by them, and says nothing. A pack keeps those of the checkpoint. The weights
+that mix the streams (`hc_*`) are F32 there, all other dense ones BF16, but for biases and sinks.
 """
 import struct, sys
 
@@ -26,7 +29,7 @@ def fp4(name, rows, columns):
 
 def layer(p, experts):
     for part in 'attn', 'ffn':
-        add(f'{p}hc_{part}_fn', BF16, 24, 4 * H); add(f'{p}hc_{part}_scale', F32, 3); add(f'{p}hc_{part}_base', F32, 24)
+        add(f'{p}hc_{part}_fn', F32, 24, 4 * H); add(f'{p}hc_{part}_scale', F32, 3); add(f'{p}hc_{part}_base', F32, 24)
         add(f'{p}{part}_norm.weight', BF16, H)
     a = p + 'attn.'
     fp8(a + 'wq_a', 1280, H); add(a + 'q_norm.weight', BF16, 1280); fp8(a + 'wq_b', HEADS * 512, 1280)
