@@ -424,7 +424,10 @@ struct Compiler {
                 size_t e = s.find(';', i); string_view all = string_view(s).substr(j, e - j);
                 if (w == ".reg") registers(all);
                 else if (w == ".local") Module::variable(string_view(s).substr(i, e - i), scopes[stack.back()].vars, &p.local_bytes);
-                else if (w == ".shared") Module::variable(string_view(s).substr(i, e - i), scopes[stack.back()].vars);
+                else if (w == ".shared") {  // in the order of the declarations: PTX leaves it open, and some kernels need more than the alignment that they ask for
+                    std::map<string, Var> these; Module::variable(string_view(s).substr(i, e - i), these);
+                    for (auto& [n, v] : these) { auto& kept = scopes[stack.back()].vars[n] = v; if (!kept.open) place(n, kept); }
+                }
                 else if (w == ".param") { for (auto& q : signature(string_view(s).substr(i, e - i))) { Var v; v.sp = LOCAL; v.size = q.size; v.align = q.align; p.local_bytes = (p.local_bytes + 15) / 16 * 16; v.at = p.local_bytes; p.local_bytes += q.size; scopes[stack.back()].vars[q.name] = v; } }
                 else if (w == ".pragma" || w == ".noreturn") {}
                 else fail("unknown directive " + string(w));
