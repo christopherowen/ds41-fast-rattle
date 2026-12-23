@@ -4,8 +4,22 @@
 //! so that both give the same bits for every input. A scale is a ue8m0 byte, two to the power of `scale - 127`.
 
 use cuda_device::{convert, ptx_asm, shared, warp};
+use cuda_device::wmma::{mma_m16n8k32_mxf8f6f4_f32_e4m3_e2m1, mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3};
+use cuda_device::prmt::prmt;
 use ds41_common::Quad;
-pub use ds41_common::inverse;
+pub use ds41_common::{NOTHING, inverse};
+
+/// Repeats a block for each number. The number is a constant, so that arrays which it indexes stay in registers.
+#[macro_export]
+macro_rules! each {
+    ($i:ident in [$($n:literal)*] $body:block) => {
+        $({
+            #[allow(dead_code)]
+            const $i: usize = $n;
+            $body
+        })*
+    };
+}
 
 /// The pointer to an element, or to several from it on, in shared memory that is declared in other words.
 /// `$ratio` words make one element, and the index of the first one is checked. The array's length must be a multiple
@@ -475,4 +489,69 @@ pub fn warp_sum(mut sum: f64) -> f64 {
 #[inline(always)]
 pub fn inverse_rms(sum: f64, width: usize, epsilon: f32) -> f32 {
     (1.0 / sum.mul_add(1.0 / width as f64, epsilon as f64).sqrt()) as f32
+}
+
+/// The largest magnitude of four bf16 values in each of eight lanes. A NaN loses.
+#[inline(always)]
+pub fn largest_of_32(low: u32, high: u32) -> f32 {
+    let (a, b) = convert::cvt_f32x2_bf16x2(low);
+    let (c, d) = convert::cvt_f32x2_bf16x2(high);
+    let mut most = (a.abs().max(c.abs())).max(b.abs().max(d.abs()));
+    most = most.max(warp::shuffle_xor_f32(most, 1));
+    most = most.max(warp::shuffle_xor_f32(most, 2));
+    most.max(warp::shuffle_xor_f32(most, 4))
+}
+
+/// Two values as e4m3 codes, the first in the low byte. A NaN gives 448.
+#[inline(always)]
+pub fn fp8_pair(low: f32, high: f32) -> u16 {
+    convert::cvt_rn_satfinite_e4m3x2_f32(low.min(448.0), high.min(448.0))
+}
+
+/// The scales of four blocks. They take one load if their address allows it.
+#[inline(always)]
+pub fn four_scales(scales: &[u16], at: usize) -> u32 {
+    assert!(at + 1 < scales.len());
+    let from = &raw const scales[at];
+    if from as usize % 4 == 0 { unsafe { *(from as *const u32) } } else { scales[at] as u32 | (scales[at + 1] as u32) << 16 }
+}
+
+/// Stores 16 bytes past the L1 cache, with a hint.
+///
+/// # Safety
+/// `to` must be a place in a global buffer that no other thread touches.
+#[inline(always)]
+pub unsafe fn store4_cg(to: *mut Quad, value: Quad, policy: u64) {
+    unsafe {
+        ptx_asm!(
+            "st.global.cg.L2::cache_hint.v4.u32 [%0], {%1,%2,%3,%4}, %5;",
+            in("l") to as u64, in("r") value.0, in("r") value.1, in("r") value.2, in("r") value.3, in("l") policy,
+            clobber("memory"),
+        )
+    };
+}
+
+/// Adds the products of a tile of 16 x 8, 32 of the inner elements, in e4m3 with their ue8m0 scales.
+///
+/// # Safety
+/// All lanes of the warp have to call it together.
+#[inline(always)]
+pub unsafe fn mma_codes(sums: [f32; 4], a: [u32; 4], b: [u32; 2], scale_a: u32, scale_b: u32) -> [f32; 4] {
+    unsafe { mma_m16n8k32_mxf8f6f4_f32_e4m3_e4m3(sums, a, b, scale_a, 0, 0, scale_b, 0, 0) }
+}
+
+/// The same with `b` in e2m1. The scales have four blocks each, of which `block` counts.
+///
+/// # Safety
+/// All lanes of the warp have to call it together.
+#[inline(always)]
+pub unsafe fn mma_mixed(sums: [f32; 4], a: [u32; 4], b: [u32; 2], scales: [u32; 2], block: u16) -> [f32; 4] {
+    unsafe { mma_m16n8k32_mxf8f6f4_f32_e4m3_e2m1(sums, a, b, scales[0], block, 0, scales[1], block, 0) }
+}
+
+/// Eight e2m1 codes of four bits, as the tensor cores take them: a byte each.
+#[inline(always)]
+pub fn spread(codes: u32) -> [u32; 2] {
+    let (low, high) = ((codes & 0x0F0F_0F0F) << 2, (codes & 0xF0F0_F0F0) >> 2);
+    [prmt(low, high, 0x5140), prmt(low, high, 0x7362)]
 }

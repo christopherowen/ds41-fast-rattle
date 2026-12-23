@@ -406,4 +406,57 @@ def _(rng, empty, counts=(3, 2, 4, 3), first=58):
         Call('place_entries', 2, 256, [*r, stride // 4, i32(*counts).tobytes(), i32(*(first + it for it in firsts)).tobytes()])
 
 
+# ---------------------------------------------------------------- dense.rs
+@test('tile_scales', cases=[dict(cpp=k, each=e, rows=r, blocks=c, tiles=-(-c // 4) + t) for k, e in (('rt_prefill_swizzle_sfa', 1), ('sb_swizzle_sfa', 1), ('rt_prefill_swizzle_sfb_blk32', 32), ('sb_swizzle_sfb_blk32', 32))
+                            for r, c, t in ((200, 12, 0), (96, 8, 1), (130, 10, 0))])
+def _(rng, cpp, each, rows, blocks, tiles):
+    if cpp.startswith('rt') and blocks % 4: blocks = 12  # That one reads four at a time from any row.
+    tall = -(-rows // 128) * 128; b = dict(scales=raw(rng, (-(-rows // each), blocks)), tiled=u32(rng, tall * tiles))
+    return b, Call(f'{cpp}_kernel', -(-tall * tiles // 256), 256, ['scales', 'tiled', rows, blocks, tall, tiles]), Call('tile_scales', -(-tall * tiles // 256), 256, [Slice('scales'), Slice('tiled'), rows, blocks, tiles, each])
+
+
+LAYERS = [dict(m=100, n=160, k=192), dict(m=64, n=128, k=64), dict(m=70, n=96, k=384), dict(m=33, n=256, k=320, groups=2)]
+
+
+def layer(rng, port, cpp, wide, m, n, k, groups=1, keep=0, pack=0):
+    """Codes and weights, both with a part before and after what is used."""
+    row, column, cols = 32 * (groups > 1), 64 * (groups > 1), k + 64 * (groups > 1); far = groups * k + 64; out = groups * n + 32
+    w_rows = row + groups * (n + 32); value = [np.uint16, np.uint32][wide]
+    b = dict(x=fp8(rng, (m, far)), x_scales=scales(rng, (m, far // 32)), w=fp8(rng, (w_rows, cols)), w_scales=scales(rng, (w_rows // 32, cols // 32)))
+    b['x'][3] = 0; b['x_scales'][5, :3] = 0, 255, 254
+    grid = (blocks(n, 128), blocks(m, 64), groups)
+    if pack: b |= dict(y=junk(rng, (m, out), np.uint8), y_scales=junk(rng, (m, out // 32), np.uint8))
+    else: b |= dict(y=junk(rng, (m, out), value))
+    w = [row, column, cols]; y = [None, 'y', 'y_scales'] if pack else ['y', None, None]
+    c = ['x', 'x_scales', 'w', 'w_scales', y[0], m, n, k, *w, far, k, out, n, n + 32, y[1], y[2], keep]
+    r = [Slice('x'), Slice('x_scales'), Slice('w'), Slice('w_scales'), Slice('y', b['y'].nbytes // (4 if pack else 16)), *([Slice('y_scales', b['y_scales'].size)] if pack else []),
+         m, n // 32, k // 64, row, column // 64, cols // 64, far // 64, k // 64, out // 32, n // 32, n + 32, keep]
+    return b, Call(f'rt_prefill_linear_mxfp8_64x128_k128_kernel{cpp}', grid, 256, c), Call(port, grid, 256, r)
+
+
+@test('dense_bf16', cases=LAYERS)
+def _(rng, **c): return layer(rng, 'dense_bf16', '<true, false>', 0, **c)
+@test('dense_f32', cases=[dict(it, keep=i % 2) for i, it in enumerate(LAYERS)])
+def _(rng, **c): return layer(rng, 'dense_f32', '<false, false>', 1, **c)
+@test('dense_codes', cases=LAYERS)
+def _(rng, **c): return layer(rng, 'dense_codes', '<true, true>', 0, pack=1, **c)
+
+
+@test('shared_gate', cases=[dict(m=100, n=128, k=256), dict(m=70, n=192, k=384)])
+def _(rng, m, n, k):
+    b = dict(x=fp8(rng, (m, k)), x_scales=scales(rng, (m, k // 32)))
+    for w in ('w1', 'w3'): b |= {w: fp8(rng, (n, k)), w + '_scales': scales(rng, (n // 32, k // 32), 112, 121)}
+    b |= dict(codes=junk(rng, (m, n), np.uint8), scales=junk(rng, (m, n // 32), np.uint8)); b['x'][3] = 0
+    grid = (blocks(n, 64), blocks(m, 64)); names = [*b]
+    return b, Call('rt_prefill_shared_w1w3_64x64_k128_kernel', grid, 256, [*names, m, n, k]), \
+        Call('shared_gate', grid, 256, [Slice(it) for it in names[:6]] + [Slice('codes', m * n // 16), Slice('scales', m * n // 32), m, n // 64, k // 128])
+
+
+@test('narrow', cases=[dict(port=p, cpp=t, m=m, n=n, k=k) for p, t in (('narrow_bf16', '<true, 0>'), ('narrow_f32', '<false, 0>'), ('narrow_chance', '<false, 2>')) for m, n, k in ((100, 96, 192), (30, 70, 64))])
+def _(rng, port, cpp, m, n, k):
+    b = dict(x=bf16(rng, (m, k), -4, 1), w=bf16(rng, (n, k), -4, 0), y=junk(rng, (m, n), np.uint16 if port == 'narrow_bf16' else np.uint32)); grid = (blocks(n, 64), blocks(m, 64))
+    b['x'][2] = 0x4120; b['w'][5] = 0x3F80; b['w'][6] = 0xBF80
+    return b, Call(f'rt_prefill_bf16_gemm_64x64_kernel{cpp}', grid, 128, ['x', 'w', 'y', m, n, k, 0.75, None]), Call(port, grid, 128, [Slice('x'), Slice('w'), Slice('y', m * n // 2), m, n // 2, k // 64, 0.75])
+
+
 if __name__ == '__main__': main('prefill')
