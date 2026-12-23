@@ -364,20 +364,16 @@ fn hosts(known: Known, mesh: &mut Mesh, number: u64, what: &str, n: [u64; 2]) {
             let slab = mesh.slab().clone();
             if me == 0 {
                 for rank in 1..4 {
-                    let Some(messages) = mesh.messages(rank) else { known.stop("no messages", STOPPED) };
                     // Nobody answers here, but a barrier follows long before the window is full.
-                    messages.answered();
-                    known.need(messages.send(&text, seq));
+                    known.need(mesh.answered(rank));
+                    known.need(mesh.send(rank, &text, seq));
                 }
                 for rank in 1..4 {
-                    if let Some(messages) = mesh.messages(rank) {
-                        known.need(messages.sent());
-                    }
+                    known.need(mesh.sent(rank, seq));
                 }
             } else {
-                let Some(messages) = mesh.messages(0) else { known.stop("no messages", STOPPED) };
                 let (mut got, start) = (Vec::new(), Instant::now());
-                while !known.need(messages.take(seq, &mut got)) {
+                while !known.need(mesh.take(0, seq, &mut got)) {
                     if slab.fault() != 0 {
                         known.stop(&format!("fault {}", slab.fault()), STOPPED);
                     }

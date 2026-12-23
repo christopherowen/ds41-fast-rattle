@@ -2,15 +2,18 @@
 
 pub use mover_common::{check, error, memory};
 
+pub mod cables;
 pub mod cpu;
 pub mod drive;
 pub mod hosts;
 pub mod layout;
+mod library;
 pub mod link;
 pub mod map;
 pub mod mesh;
 pub mod rounds;
 pub mod serve;
 pub mod slab;
+pub mod sparknet;
 pub mod sum;
 pub mod verbs;
