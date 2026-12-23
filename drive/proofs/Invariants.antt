@@ -28,6 +28,23 @@ books-impl-Books-prepare = record {
   loop-slot-measure = λ now. now.count - now.slot;
 }
 
+abbrev pub books-impl-Books-mapped {𝓁} : given.books-impl-Books-mapped-given {𝓁, _}
+books-impl-Books-mapped = record {
+  loop-slab = λ now. now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots;
+}
+
+abbrev pub books-impl-Books-shrink {𝓁} : given.books-impl-Books-shrink-given {𝓁, _}
+books-impl-Books-shrink = record {
+  loop-left = λ now. now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub books-impl-Books-spare {𝓁} : given.books-impl-Books-spare-given {𝓁, _}
+books-impl-Books-spare = record {
+  loop-slab = λ now. now.slab ≤ length now.backing.now.mapped;
+  loop-slab-measure = λ now. length now.backing.mapped - now.slab;
+}
+
 abbrev pub books-impl-Books-end_one {𝓁} : given.books-impl-Books-end_one-given {𝓁, _}
 books-impl-Books-end_one = record {
   loop-at = λ now. ⊤;
