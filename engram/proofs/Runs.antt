@@ -26,7 +26,7 @@ goes-longer : (one : Run) (page : ℕ) (rest : List ℕ) → goes_on one page �
     → Goes (Some (longer one page)) rest
 goes-longer one page rest is (some, few, below, (least, small, fine)) =
     let last : one.page + (page + 1 - one.page) - 1 ≡ page = omega only (some, least) in
-    (grind only (some, least), grind only is, grind only (some, least, small), 
+    (grind only (some, least), grind only is, grind only (some, least, small),
       subst (λ from. Ordered_from from rest) (sym last) fine)
 
 goes-new : (page : ℕ) (rest : List ℕ) → page < 4294967296 → Ordered_from page rest → Goes (Some (run page 1)) rest
@@ -65,7 +65,7 @@ abbrev Somewhere : List Run → (page : ℕ) → Type 0
 Somewhere all page = (at : ℕ) × (one : Run) × (get_elem? all at ≡ Some one) × Has one page
 
 in-front : (one : Run) (page : ℕ) (all : List Run) → Has one page → Front one all → Somewhere all page
-in-front one page all (low, high) (first, there, same, more) = 
+in-front one page all (low, high) (first, there, same, more) =
     (0, first, there, (grind only (low, same), grind only (high, same, more)))
 
 in-later : (one : Run) (page : ℕ) (all : List Run) → Somewhere all page → Somewhere (one ∷ all) page

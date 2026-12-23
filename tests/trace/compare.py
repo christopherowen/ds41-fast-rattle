@@ -1,9 +1,9 @@
 """Compares what the mover asked of CUDA with what ds41-fast asked for the same work:
-compare.py CPP_TRACE RUST_TRACE [--phase REGEX] [--show N]
+compare.py CPP_TRACE RUST_TRACE [--phase REGEX] [--show N] [--more FOLDER]
 
 The phases that both have are compared line by line, in the order in which the host asked. What differs on purpose is
-in `same/*.py`, each with a reason: how a launch looks here, and lines that only one of the two has. Everything else is
-a difference, and the program fails. As long as only a part of a phase is ported, `same.covers` says which lines of
+in `same/*.py`, each with a reason: how a launch looks here, and lines that only one of the two has. The folder FOLDER of
+`same` has more of these, for traces that need them. Everything else is a difference, and the program fails. As long as only a part of a phase is ported, `same.covers` says which lines of
 ds41-fast are. In a phase whose order doesn't matter, only the buffers, streams and events that the mover has are
 compared, and the others are counted.
 
@@ -38,7 +38,8 @@ class Rules:
 
     def launch(self, name):
         """Marks a function that takes a `Launch` and returns the name and the arguments of the launch here. A slice is
-        its buffer and then its length. It may change `grid`, `block`, `shared` and `marks` of what it is given."""
+        its buffer and then its length. It may change `grid`, `block`, `shared`, `marks` and `stream` of what it is
+        given."""
         def keep(function):
             assert name not in self.launches, name
             self.launches[name] = function
@@ -121,7 +122,7 @@ def ported(crates):
 
 def main():
     words = sys.argv[1:]
-    options = {'--phase': None, '--show': '20'}
+    options = {'--phase': None, '--show': '20', '--more': None}
     for option in options:
         if option in words:
             at = words.index(option)
@@ -129,7 +130,8 @@ def main():
             del words[at:at + 2]
     cpp, rust = map(phases, words)
     rules, names = Rules(), ported(HERE + '/../../kernels')
-    for path in sorted(glob.glob(HERE + '/same/*.py')):
+    more = glob.glob(f"{HERE}/same/{options['--more']}/*.py") if options['--more'] else []
+    for path in sorted(glob.glob(HERE + '/same/*.py')) + sorted(more):
         spec = importlib.util.spec_from_file_location(os.path.basename(path)[:-3], path)
         module = importlib.util.module_from_spec(spec)
         module.same = rules
@@ -257,10 +259,13 @@ def main():
             compared += len(theirs) - sum(max(count, 0) for count in left.values())
             theirs = [(line, False) for line, count in sorted(left.items()) for _ in range(count)]
             lines = [line for line, count in sorted(left.items()) for _ in range(-count)]
-            # Those with a `~` don't look the same yet.
-            for line in lines[:]:
-                other = next((each for each in theirs if same(each[0], line, False)), None)
-                if other: theirs.remove(other); lines.remove(line); compared += 1
+            # These may still be the same but for what the rules leave open.
+            for line, _ in theirs[:]:
+                found = next((other for other in lines if same(line, other, False)), None)
+                if found is None: continue
+                theirs.remove((line, False))
+                lines.remove(found)
+                compared += 1
         else: compared += sum(move(lines, theirs))
         i = j = bad = 0
         while i < len(theirs) or j < len(lines):

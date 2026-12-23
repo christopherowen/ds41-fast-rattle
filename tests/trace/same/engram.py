@@ -57,20 +57,20 @@ def prefetch_early(l):
 
 # How many rows a phase has.
 MANY = {'prefill_12': 12, 'prefill_100': 100, 'prefill_600': 600, 'prefill_1000': 1000, 'prefill_1500': 1500,
-        'prefill_2000': 2000, 'prefill_5000': 5000, 'prefill_3x300': 900, 'prefill_24x64': 1536, 'resume': 296,
-        'image': 1200}
-same.covers('prefill_sliced', '^ring engram_(start|arm|finish)')
+        'prefill_2000': 2000, 'prefill_3000': 3000, 'prefill_5000': 5000, 'prefill_3x300': 900,
+        'prefill_24x64': 1536, 'resume': 296, 'image': 1200}
 FEW = {'decode_1': 1, 'decode_4': 4, 'verify_1': 6, 'verify_4': 24, 'verify_1_deep': 8, 'decode_1_again': 1,
        'decode_4_again': 4, 'verify_1_again': 6, 'verify_4_again': 24, 'verify_1_deep_again': 8, 'decode_greedy': 6,
        'decode_logits': 6, 'fork': 8, 'fork_deep': 10, 'fork_whole': 10, 'fork_second': 8, 'fork_nothing': 8}
 FEW |= {f'decode_{m}_rows': m for m in [2, 3, 5, 8, 9, 12, 16, 17, 24, 32, 33, 48, 49, 64, 65, 96, 128, 129, 192]}
+FEW |= {f'decode_{m}_slots': m for m in [2, 8, 9, 16, 17, 32, 33, 48, 49, 64]}
 LINES = (r'launch .*(engram\.(wkv\.weight, |q_weight|product)|\(d_engram_rows|d_q_local, \d+, 6400\) on)|'
          r'ring gather_bf16 \(d_sharded_ag_tx, (d_sharded_ag_buf|d_q_local), {quarter}\) ')
 for phase, rows in MANY.items():
     mine = LINES.replace('{quarter}', str(rows * 6400))
     same.covers(phase, rf'^ring engram_|d_engram_dedup|h2d d_vis_row_mask|^({mine})')
 # Long prompts gather nothing, since a rank needs the numbers of its own rows alone.
-same.covers('prefill_(9000|13001|16384|40000)', rf'^ring engram_|d_engram_dedup|^({LINES})')
+same.covers('prefill_(9000|13001|16384|40000|sliced)', rf'^ring engram_|d_engram_dedup|^({LINES})')
 for phase, rows in FEW.items():
     mine = LINES.replace('{quarter}', str(rows * 6400))
     same.covers(phase, rf'^ring engram_|\b(s|ev|h)_early|^ring gather_host \({rows * 12800}\)|^([|>] )?({mine})')
@@ -78,7 +78,6 @@ same.only('rust', '^ring engram_ahead ', "the engine of ds41-fast says this to t
           "pass")
 same.host('(?<=<- )h_engram_dedup_(src|map)', "ds41-fast copies these lists from vectors")
 same.only('rust', '^allocate pinned h_engram_dedup_', "the same")
-same.only('cpp', '^multiply d_q_local ', "cuBLASLt isn't called yet, and these warm it up at the start", 'start')
 same.host('(?<=<- )h_vis_row_mask', "ds41-fast copies the marks of images from a vector")
 same.only('rust', '^(allocate|fill) .*[dh]_vis_row_mask ', "there these come with the first image")
 same.anywhere('^copy-async h2d d_vis_row_mask ', "the pages of all layers come before these here")

@@ -171,11 +171,6 @@ def turn_back(l):
     return 'turn_back_and_quantize', [x, m * HEADS // 4, positions, m, turns, 32, *coded(codes, scales, m, HEADS, 4),
                                       heads]
 
-@same.launch('rt_rope_tail64_bf16_kernel')
-def turn(l):
-    x, positions, turns, m, heads, width, first = l.arguments
-    return 'rotate_head', [x, '~', kept(positions), m, turns, 32, m, heads, width, first]
-
 # The last layer drops the guesses that nobody asked for.
 def kept(positions):
     """ds41-fast borrows a buffer of the windows for what is left."""

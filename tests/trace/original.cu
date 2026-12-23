@@ -66,6 +66,23 @@ extern "C" FILE* fopen(const char* path, const char* mode) {
     return next(std::strcmp(path, "/proc/meminfo") ? path : memory(), mode);
 }
 
+// With `mesh.cu` the hooks that work on a stream are those of ds41-fast. The others ask the hosts of the other ranks.
+Tp4CommHooks real_ring(int rank) __attribute__((weak));
+static Tp4CommHooks with_ring(Tp4CommHooks hooks, int rank) {
+    if (!real_ring) return hooks;
+    auto real = real_ring(rank);
+    real.allreduce_argmax = hooks.allreduce_argmax;
+    real.allgather_host_small = hooks.allgather_host_small;
+    real.vote_bool = hooks.vote_bool;
+    real.check_queued_fault = hooks.check_queued_fault;
+    real.check_fault = hooks.check_fault;
+    real.probe_fault = hooks.probe_fault;
+    real.check_fault_joined = hooks.check_fault_joined;
+    real.poison_ring = hooks.poison_ring;
+    real.abort_transport = hooks.abort_transport;
+    return real;
+}
+
 static Ds41Tp4Runtime rt;
 static std::string error;
 
@@ -326,7 +343,7 @@ int main(int argc, char** argv) {
     config.max_batch_tokens = 16384;
     config.min_free_ram_mib = 3072;
     config.decode_max_m = conc_unify::decode_max_m(std::getenv("DS41_DECODE_MAX_M"));
-    static auto hooks = trace::hooks(rank);
+    static auto hooks = with_ring(trace::hooks(rank), rank);
     static auto engram = trace::engram();
     need(rt.init(&weights, config, hooks, engram, &error), "init");
     rt.set_vision_enabled(true);
@@ -449,6 +466,21 @@ int main(int argc, char** argv) {
         });
     }
     run("draft_uneven", [] { draft({0, 1, 2, 3}, 7, {7, 3, 6, 5}); });
+    // One row for each slot, as without drafts. The slots that aren't in use yet, and those of the branches, get rows
+    // first. That is `prefill_24x64` again, and has another name in the mover's trace.
+    for (int from : {0, 34, 49}) run("fill_" + std::to_string(from), [&] {
+        std::vector<int> slots;
+        for (int s = from; s < (from ? from + 15 : 9); ++s) if (s != 50 && s != 51) slots.push_back(s);
+        prefill_together(slots, 64);
+    });
+    for (int slots : {2, 8, 9, 16, 17, 32, 33, 48, 49, 64}) run("decode_" + std::to_string(slots) + "_slots", [&] {
+        Rows r;
+        for (int s = 0; s < slots; ++s) add(r, s, rt.kv_pool().slot_seq_len(s), 1);
+        forward(r, {});
+    });
+    // One more slab of pages than at the start, and its memory goes back again.
+    run("map", [] { need(rt.kv_pool().vmm_map_slabs({4}, 3072, rt.stream()) == kv_vmm::MapResult::kOk, "map"); });
+    run("unmap", [] { need(rt.kv_pool().vmm_unmap_slabs({4}, rt.stream()), "unmap"); });
     // The mover has no order for this one. It is the last, so that no other phase sees its rows.
     run("decode_grammar", [] {
         grammar::StagedGrammarMasks masks;

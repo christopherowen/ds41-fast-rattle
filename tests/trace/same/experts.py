@@ -60,7 +60,7 @@ def pick_experts(l):
     assert (bf16, theirs_bf16) == ('0', '0')
     m, words = int(m), int(stride) // 4
     sent = [packed, m * words] if packed != '0' else same.nothing
-    images = [theirs, EXPERTS, *same.nothing, marks, 16388] if marks != '0' else [*same.nothing * 3]
+    images = [theirs, EXPERTS, *same.nothing, marks, 16384] if marks != '0' else [*same.nothing * 3]
     return 'pick_experts', [scores, EXPERTS * m, bias, EXPERTS, *same.nothing, *pairs(m, ids, weights), m, *sent,
                             words or '~', *images, first, step, *same.nothing]
 
@@ -127,7 +127,9 @@ def first_step_in_tiles(l):
 
 def sink(of):
     """Where the pair sends its sums."""
-    control, state, waves, op, flags, m, split, mode, _ = of.strip('{}').split()[:9]
+    words = of.strip('{}').split()
+    if words[2] == '0': del words[3]  # No address, but two numbers.
+    control, state, waves, op, flags, m, split, mode = words[:8]
     return [mode, control, 1, state, 1, *([waves, 1] if waves != '0' else same.nothing), 'ring_control', '~'], [
         op, flags, m, split]
 
@@ -226,7 +228,9 @@ def apart(l):
 # A table of the experts' matrices has slices here, with a length after each address: 16 bytes for each expert.
 def table(l):
     of, kind = l[2], l[3]
-    each = 92160 if kind == 'at' else ROW if of[1] == '2' else INNER
+    rows, columns = (ROW, INNER) if of[1] == '2' else (INNER, ROW)
+    # Weights are counted in 16 bytes. Each row of the scales has a byte before them, which says how they are packed.
+    each = rows if kind == 'rows' else rows * columns // 32 if of[0] == 'w' else rows * (1 + columns // 32)
     return f'{l[1]}{of}_{kind} <- host {2 * int(l[4])} = {l[5]} each {each} '
 
 TABLE = r'ffn\.experts\.)([ws][123])_(at|rows)'
@@ -239,14 +243,18 @@ for layer in range(40): same.name(f'device{1508 + layer}', f'layers.{layer}.ffn.
 @same.launch('build_w2_table')
 def table_of_scales(l):
     words, scales, starts = l.arguments
+    l.stream = 'stream'  # ds41-fast makes one for each table, and waits for it.
     return 'table_of_scales', [words, EXPERTS, f'{words}+{8 * EXPERTS}', EXPERTS * ROW, *tables(scales, starts)]
 
-same.only('rust', r'^record ev_w1w3_pdl\[', "`cuda-core` has no launch with an event that the kernel itself signals")
+same.only('rust', r'^(allocate device|copy h2d) \S+\.ffn\.experts\.w2\.words_at ', "the kernels check the lengths",
+          'start')
+same.only('rust', r'^([|>] )?record ev_w1w3_pdl\[',
+          "`cuda-core` has no launch with an event that the kernel itself signals")
 
 # ---------------------------------------------------------------- what is here
 PASSES = '(prefill|decode|verify|fork).*|resume|image'
 BUFFERS = r'(d_(moe|router|shared|expert|tetris|sh_pair)_|d_(num_active|active_exp|tok_to_pairs|sub_out_band)|\.ffn\.)'
 same.covers(PASSES, rf'^([|>] )?((launch|fill-async) .*\b{BUFFERS}|(record|wait) (ev_(moe_in|shared|csr|w2|w1w3)_|'
-            r'sp_(moe_ag|comm)_done_ev|sp_w2_)|ring (w2_|prefetch_next .*ffn))')
-# The sum over the ranks for the last rows, in prompts. What else the ring does there is compared with attention.
-same.covers('prefill_.*|resume|image', r'^ring (two_waves_sum|wave_begin|wave_sum) ')
+            r'sp_(moe_ag|comm)_done_ev|sp_w2_)|ring (w2_|prefetch_(next|next_third|after) ))')
+# The sum over the ranks for the last rows. What else the ring does there is compared with attention.
+same.covers(PASSES, r'^([|>] )?ring (two_waves_sum|wave_begin|wave_sum) ')
