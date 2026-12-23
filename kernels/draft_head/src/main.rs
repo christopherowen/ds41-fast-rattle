@@ -4,6 +4,7 @@
 
 mod calibrate;
 mod choose;
+mod heads;
 #[allow(dead_code)]
 mod hint;
 mod learned;

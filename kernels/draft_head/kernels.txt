@@ -23,13 +23,13 @@ include/ds41_dspark_gumbel_1ag.cuh score_rows todo 17 lines
 include/ds41_dspark_gumbel_1ag.cuh select_tiles todo 12 lines
 include/ds41_dspark_int8_head.cuh dspark_argmax_final_pack_kernel ported choose::best_of_blocks
 include/ds41_dspark_int8_head.cuh dspark_asym_lse_final_pack_kernel todo 45 lines
-include/ds41_dspark_int8_head.cuh dspark_int4_build_from_int8_kernel todo 34 lines
-include/ds41_dspark_int8_head.cuh dspark_int4_build_from_split_nibble_kernel todo 41 lines
-include/ds41_dspark_int8_head.cuh dspark_int4_head_gemv_kernel todo 94 lines
-include/ds41_dspark_int8_head.cuh dspark_int4_head_mma_batched_kernel todo
-include/ds41_dspark_int8_head.cuh dspark_int4_head_mma_kernel todo 176 lines
-include/ds41_dspark_int8_head.cuh dspark_int8_head_gemv_kernel todo
-include/ds41_dspark_int8_head.cuh dspark_int8_head_mma_kernel todo
+include/ds41_dspark_int8_head.cuh dspark_int4_build_from_int8_kernel ported heads::build_int4 off DS41_DSPARK_INT4_HEAD
+include/ds41_dspark_int8_head.cuh dspark_int4_build_from_split_nibble_kernel ported heads::build_int4_split off DS41_DSPARK_INT4_HEAD
+include/ds41_dspark_int8_head.cuh dspark_int4_head_gemv_kernel ported heads::int4_rows1 off DS41_DSPARK_INT4_HEAD
+include/ds41_dspark_int8_head.cuh dspark_int4_head_mma_batched_kernel ported heads::int4_tiles16, 32, 48, 64, 80, 96, 112 and 128 off DS41_DSPARK_INT4_HEAD
+include/ds41_dspark_int8_head.cuh dspark_int4_head_mma_kernel ported heads::int4_small off DS41_DSPARK_INT4_HEAD
+include/ds41_dspark_int8_head.cuh dspark_int8_head_gemv_kernel ported heads::draft_rows1 to 8, packed_rows1 to 8, int8_rows1, 4, 5, 6, 7 and 8, and refine_best
+include/ds41_dspark_int8_head.cuh dspark_int8_head_mma_kernel ported heads::int8_tiles16, 32, 48, 64, 80, 96, 112 and 128
 include/ds41_dspark_int8_head.cuh dspark_local_argmax_strided_pack_kernel ported choose::best_of_rows
 include/ds41_dspark_int8_head.cuh dspark_local_asym_lse_strided_pack_kernel todo 224 lines
 include/ds41_dspark_int8_head.cuh dspark_local_top2_strided_pack_kernel never 35 lines

@@ -344,7 +344,7 @@ mod kernels {
         }
     }
 
-    /// `dspark_p19c_entropy_merge_and_scales_kernel` (:5741): joins the ranks' parts of each row's entropy, and looks
+    /// `dspark_p19c_entropy_merge_and_scales_kernel` (:5752): joins the ranks' parts of each row's entropy, and looks
     /// up the scales for it. The results have the drafts of a depth side by side.
     #[kernel(launch_context = launch)]
     #[launch_bounds(1)]
@@ -398,7 +398,7 @@ mod kernels {
         }
     }
 
-    /// `dspark_p19c_scale_base_row_inplace_kernel` (:5784): multiplies the logits of depth `depth` with the
+    /// `dspark_p19c_scale_base_row_inplace_kernel` (:5790): multiplies the logits of depth `depth` with the
     /// draft's scale.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
@@ -421,7 +421,7 @@ mod kernels {
         }
     }
 
-    /// `dspark_p19c_init_ctx_kernel` (:5804): the last tokens of each draft's text, at most five, and how many they
+    /// `dspark_p19c_init_ctx_kernel` (:5809): the last tokens of each draft's text, at most five, and how many they
     /// are. The C++ has one block with a thread for each draft. Here a block has 32 of them.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
@@ -444,7 +444,7 @@ mod kernels {
         }
     }
 
-    /// `dspark_p19c_lookup_suffix_kernel` (:5825): looks up which token followed the last tokens of each draft.
+    /// `dspark_p19c_lookup_suffix_kernel` (:5830): looks up which token followed the last tokens of each draft.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1))]
@@ -463,7 +463,7 @@ mod kernels {
         put!(orders, draft, found.2);
     }
 
-    /// `dspark_p19c_pack_qmix_kernel` (:5853): the best of the `parts` blocks' tokens for each draft, and what this
+    /// `dspark_p19c_pack_qmix_kernel` (:5857): the best of the `parts` blocks' tokens for each draft, and what this
     /// rank knows of the suffix token's probability: its logit, if it is one of this rank's, and the sum over the
     /// logits.
     #[kernel(launch_context = launch)]
@@ -545,7 +545,7 @@ mod kernels {
         }
     }
 
-    /// `dspark_p19c_reduce_qmix_kernel` (:5991): the best token of all ranks for each draft, or else the suffix token,
+    /// `dspark_p19c_reduce_qmix_kernel` (:5997): the best token of all ranks for each draft, or else the suffix token,
     /// by chance. The chance makes the mixture closest to what the suffix table promises. The token goes on to the next
     /// step and to the draft's last tokens, and a single draft's to the host's mailbox too.
     #[kernel(launch_context = launch)]

@@ -210,4 +210,112 @@ def _(rng, ranks, rank=1, drafts=24, noise=0.9, more=True, depth=2, first=3):
         Call('mix_suffix', drafts, 1, [Slice('gathered', 4 * drafts), *(Slice(k, 0 if k in absent else {'tables': drafts, 'out': drafts + 5, 'mixed': drafts + 5}.get(k)) for k in names), At('mail', 64), 1536 if mailed else 0, At('mail', 16), int(mailed), noise, drafts, depth, ranks, rank, first])
 
 
+# ---------------------------------------------------------------- heads.rs
+DRAFT5 = np.dtype([('codes', '<u4', (32, 2)), ('meta', '<u2', 32)])
+TILE = np.dtype([('mask', '<u4'), ('offset', '<u4')])
+
+
+def matrix(rng, n):
+    """An int8 matrix. Most of its values are small, as those of the head are."""
+    return np.clip(np.rint(rng.normal(0, 22, (n, 5120)) * rng.choice([1, 1, 1, 3], (n, 5120))), -128, 127).astype(np.int8)
+
+
+def draft5(rng, n):
+    """Tiles of random codes. The steps, places and exact values are random too, which is all that the kernel reads."""
+    it = np.zeros((n, 10), DRAFT5); it['codes'] = rng.integers(0, 2**32, it['codes'].shape, np.uint64); it['meta'] = rng.integers(0, 2**16, it['meta'].shape)
+    return it
+
+
+def packed7(w):
+    """`pack_head` for seven bits (include/ds41_dspark_packed_head.hpp). A lane has sixteen values, four to a word."""
+    n = len(w); it = w.astype(np.uint8).reshape(n * 10, 32, 4, 4).astype(np.uint32); words = lambda x: (x << np.arange(4, dtype=np.uint32) * 8).sum(-1, dtype=np.uint32)
+    low = np.stack([words(it[:, :, k] & 63 | (it[:, :, 3] >> 2 * k & 3) << 6) for k in range(3)], 1)
+    bits = lambda of: ((it >> of & 1) << np.arange(4)[:, None] + 4 * np.arange(4)).sum((-1, -2)).astype(np.uint16)
+    wrong = ((it >> 7 & 1 ^ it >> 6 & 1) << np.arange(4)[:, None] + 4 * np.arange(4)).sum((-1, -2)).astype(np.uint16)
+    tiles = np.zeros(n * 10, TILE); tiles['mask'] = ((wrong != 0).astype(np.uint32) << np.arange(32, dtype=np.uint32)).sum(1, dtype=np.uint32)
+    count = (wrong != 0).sum(1); tiles['offset'] = np.cumsum(count) - count
+    return dict(tiles=tiles, low=low, seventh=bits(6), patches=wrong[wrong != 0])
+
+
+def head_view(n, draft=None, tiles='tiles'): return Struct('QQQQiiiiQ', tiles, 'low', 'seventh', 'patches', n, 5120, 7, 0, draft)
+
+
+def wide(rng, m, n): return dict(x=bf16(rng, (m, 5120), -6, 2), scales=np.abs(floats(rng, n, -12, -6, 0)), y=junk(rng, (m, n), np.float32))
+
+
+ADAPTER = ('u', 'h', 'by')
+
+
+def adapter(rng, m, n):
+    it = dict(u=bf16(rng, (n, 16), -4, 0), h=floats(rng, (m, 16), -4, 0), by=floats(rng, m, -2, 1, 0.3)); return it
+
+
+for split in (False, True):
+    @test('build_int4_split' if split else 'build_int4')
+    def _(rng, split=split, n=3):
+        w = matrix(rng, n); w[1, 64:96] = 0; w[2, 7] = -128; b = dict(to=junk(rng, (n, 2560), np.uint8), scales=junk(rng, (n, 160), np.uint8), low=np.zeros(1, np.uint8)); tail = ['to', 'scales', n, 5120]
+        if not split: return b | dict(w=w), Call('dspark_int4_build_from_int8_kernel<0>', n, 256, ['w', *tail]), Call('build_int4', n, 256, [Slice('w'), Slice('low', 0), Slice('to'), Slice('scales'), n])
+        v = w.view(np.uint8) ^ 0x80; pair = lambda x: x[:, ::2] | x[:, 1::2] << 4
+        return b | dict(w=pair(v >> 4), low=pair(v & 15)), Call('dspark_int4_build_from_split_nibble_kernel<0>', n, 256, ['w', 'low', *tail]), Call('build_int4_split', n, 256, [Slice('w'), Slice('low'), Slice('to'), Slice('scales'), n])
+
+
+for rows, exact in ((1, True), (4, False), (5, True), (6, True), (7, True), (8, False)):
+    @test(f'int8_rows{rows}', cases=[dict(adapted=False), dict(adapted=True)] + [dict(adapted=True, m=rows - 1)] * (not exact))
+    def _(rng, adapted, rows=rows, exact=exact, m=None, n=6):
+        m = m or rows; b = wide(rng, m, n) | dict(w=matrix(rng, n)) | adapter(rng, m, n); by = [k if adapted else None for k in ADAPTER]
+        return b, Call(f'dspark_int8_head_gemv_kernel<{rows}, {str(exact).lower()}, 0, false>', 2, (32, 4), ['x', 'w', 'scales', 'y', m, n, 5120, *by, Struct('QQQQiiiiQ', None, None, None, None, 0, 0, 0, 0, None)]), \
+            Call(f'int8_rows{rows}', (2, 1), (32, 4), [Slice(k) for k in ('x', 'w', 'scales', 'y')] + [Slice(k, None if adapted else 0) for k in ADAPTER] + [m, n])
+
+for rows in range(1, 9):
+    @test(f'draft_rows{rows}')
+    def _(rng, rows=rows, n=6):
+        b = wide(rng, rows, n) | dict(draft=draft5(rng, n)) | packed7(matrix(rng, n))
+        return b, Call(f'dspark_int8_head_gemv_kernel<{rows}, true, 5, false>', 2, (32, 4), ['x', None, 'scales', 'y', rows, n, 5120, None, None, None, head_view(n, 'draft')]), \
+            Call(f'draft_rows{rows}', (2, 1), (32, 4), [Slice('x'), Slice('draft', 10 * n), Slice('scales'), Slice('y'), n])
+
+    @test(f'packed_rows{rows}')
+    def _(rng, rows=rows, n=6):
+        b = wide(rng, rows, n) | packed7(matrix(rng, n))
+        return b, Call(f'dspark_int8_head_gemv_kernel<{rows}, true, 7, false>', 2, (32, 4), ['x', None, 'scales', 'y', rows, n, 5120, None, None, None, head_view(n)]), \
+            Call(f'packed_rows{rows}', (2, 1), (32, 4), [Slice('x'), Slice('tiles', 10 * n), *map(Slice, ('low', 'seventh', 'patches', 'scales', 'y')), n])
+
+
+@test('refine_best')
+def _(rng, m=3, n=600):
+    b = wide(rng, m, n) | packed7(matrix(rng, n)); b['y'][:] = floats(rng, (m, n), -3, 3, 0.1); b['y'][0, 100:130] = 99; b['y'][1, 512:] = -np.inf; b['y'][2, 256:512] = -np.abs(b['y'][2, 256:512]); b['y'][2, 300] = -0.0; b['y'][2, 290] = 0
+    return b, Call('dspark_int8_head_gemv_kernel<1, true, 7, true>', (3, m), (32, 4), ['x', None, 'scales', 'y', 1, n, 5120, None, None, None, head_view(n)]), \
+        Call('refine_best', (3, m), (32, 4), [Slice('x'), Slice('tiles', 10 * n), *map(Slice, ('low', 'seventh', 'patches', 'scales', 'y')), m, n])
+
+
+def int4(rng, n): return dict(w=junk(rng, (n, 2560), np.uint8), groups=rng.integers(0, 129, (n, 160)).astype(np.uint8))
+
+
+@test('int4_rows1')
+def _(rng, n=6):
+    b = wide(rng, 1, n) | int4(rng, n)
+    return b, Call('dspark_int4_head_gemv_kernel<1, true>', 2, (32, 4), ['x', 'w', 'groups', 'scales', 'y', 1, n, 5120]), Call('int4_rows1', (2, 1), (32, 4), [Slice(k) for k in ('x', 'w', 'groups', 'scales', 'y')] + [n])
+
+
+@test('int4_small', cases=[dict(m=8), dict(m=3)])
+def _(rng, m, n=45):
+    b = wide(rng, m, n) | int4(rng, n)
+    return b, Call('dspark_int4_head_mma_kernel<0>', 2, 128, ['x', 'w', 'groups', 'scales', 'y', m, n, 5120]), Call('int4_small', 2, 128, [Slice(k) for k in ('x', 'w', 'groups', 'scales', 'y')] + [m, n])
+
+
+for rows, columns, up, across, stages in ((16, 64, 1, 8, 2), (32, 64, 2, 4, 2), (48, 64, 3, 4, 2), (64, 64, 4, 2, 2), (80, 32, 5, 2, 2), (96, 64, 6, 2, 1), (112, 64, 7, 2, 1), (128, 64, 4, 2, 1)):
+    @test(f'int8_tiles{rows}', cases=[dict(adapted=False), dict(adapted=True)], flips=12)
+    def _(rng, adapted, rows=rows, columns=columns, up=up, across=across, stages=stages):
+        m, n = rows - 5 if rows < 128 else 150, columns + 13; grid = (2, 1 + (m > rows)); block = up * across * 32
+        b = wide(rng, m, n) | dict(w=matrix(rng, n), groups=np.zeros(1, np.uint8)) | adapter(rng, m, n); by = [k if adapted else None for k in ADAPTER]
+        return b, Call(f'dspark_int8_head_mma_kernel<{rows}, {columns}, {up}, {across}, {stages}>', grid, block, ['x', 'w', 'scales', 'y', m, n, 5120, *by]), \
+            Call(f'int8_tiles{rows}', grid, block, [Slice('x'), Slice('w'), Slice('groups', 0), Slice('scales'), Slice('y')] + [Slice(k, None if adapted else 0) for k in ADAPTER] + [m, n])
+
+    @test(f'int4_tiles{rows}', flips=12)
+    def _(rng, rows=rows, columns=columns, up=up, across=across):
+        m, n = rows - 5 if rows < 128 else 150, columns + 13; grid = (2, 1 + (m > rows)); block = up * across * 32
+        b = wide(rng, m, n) | int4(rng, n) | dict(none=np.zeros(4, np.float32))
+        return b, Call(f'dspark_int4_head_mma_batched_kernel<{rows}, {columns}, {up}, {across}>', grid, block, ['x', 'w', 'groups', 'scales', 'y', m, n, 5120]), \
+            Call(f'int4_tiles{rows}', grid, block, [Slice(k) for k in ('x', 'w', 'groups', 'scales', 'y')] + [Slice('none', 0)] * 3 + [m, n])
+
+
 if __name__ == '__main__': main('draft_head')
