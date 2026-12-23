@@ -254,26 +254,6 @@ mod kernels {
         }
     }
 
-    /// `rt_act_quant_dequant_fp8_inplace_kernel` (06_norm_rope_quant.cuh:339).
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(128)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (values.len() == 32 * blocks))]
-    #[verify(no_oob_idx(values), disjoint_writes(values), uniform_barriers)]
-    pub fn round_to_fp8(values: &mut [u16], blocks: u32) {
-        let _ = (launch, blocks);
-        let at = thread::blockIdx_x() as usize * 128 + thread::threadIdx_x() as usize;
-        let bits = if at < values.len() { values[at] } else { 0 };
-        let value = convert::bf16_to_f32(bits);
-        let scale = exponent(largest(value).max(1e-4) * (1.0 / 448.0));
-        let scaled = (value * inverse(scale)).min(448.0).max(-448.0);
-        let code = convert::cvt_rn_satfinite_e4m3x2_f32(scaled, scaled) as u16;
-        let (value, _) = convert::cvt_f32x2_f16x2(convert::cvt_rn_f16x2_e4m3x2(code));
-        let rounded = convert::f32_to_bf16_rne(value * of_scale(scale));
-        if at < values.len() {
-            values[at] = rounded;
-        }
-    }
-
     /// `rt_fp4_quant_dequant_ue8m0_inplace_kernel` (06_norm_rope_quant.cuh:368).
     #[kernel(launch_context = launch)]
     #[launch_bounds(128)]
@@ -575,7 +555,7 @@ pub fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Er
     }
     values[5 * 32..6 * 32].fill(0x8000);
     values[7] = 0x8000;
-    let mut fp8 = check.give("round.values", &values)?;
+    let mut fp4 = check.give("round.values", &values)?;
     let groups = |amax: f32, each: &dyn Fn(f32, u32) -> f32, least: f32| -> Vec<u16> {
         let group = |group: &[u16]| {
             let most = group.iter().fold(0.0f32, |most, &bits| most.max(float(bits).abs()));
@@ -585,12 +565,6 @@ pub fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box<dyn Er
         values.chunks(32).flat_map(group).collect()
     };
     let shape = LaunchConfig1D::new(10, 128, 0);
-    module.round_to_fp8(&stream, &module.prepare_round_to_fp8(shape)?, &mut fp8, 37)?;
-    let to_fp8 = |value: f32, scale: u32| {
-        of_e4m3(e4m3((value * kernels::inverse(scale)).min(448.0).max(-448.0))) * kernels::of_scale(scale)
-    };
-    check.same("round.fp8", &fp8, &groups(448.0, &to_fp8, 1e-4))?;
-    let mut fp4 = DeviceBuffer::from_host(&stream, &values)?;
     module.round_to_fp4(&stream, &module.prepare_round_to_fp4(shape)?, &mut fp4, 37)?;
     let to_fp4 = |value: f32, scale: u32| {
         e2m1((value * kernels::inverse(scale)).min(6.0).max(-6.0)) * kernels::of_scale(scale)
