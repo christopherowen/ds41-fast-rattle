@@ -49,6 +49,8 @@ unsafe impl Plain for ds41_core::Quad {}
 unsafe impl Plain for ds41_prefill::attention::Coded {}
 // SAFETY: the same.
 unsafe impl Plain for ds41_prefill::attention::Entry {}
+// SAFETY: words.
+unsafe impl Plain for ds41_attention::top_keys::Query {}
 // SAFETY: a word and two halves of one.
 unsafe impl Plain for ds41_prefill::routes::Work {}
 // SAFETY: a score, a token and a word that is zero, with a size of 16.
