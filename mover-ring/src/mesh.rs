@@ -317,6 +317,34 @@ impl Mesh {
     /// agree.
     pub fn hosts<T>(&mut self, work: impl FnOnce(&mut Hosts<'_>) -> Result<T>) -> Result<T> {
         self.is_well()?;
+        self.exchange(work)
+    }
+
+    /// `vote_bool_all_ranks`. A no (2) is recoverable. A fault (3) has to reach the other ranks even if the
+    /// GPU ring has stopped. Only the vote may still use the separate host links, which refuse a broken link.
+    pub fn vote(&mut self, yes: bool) -> Result<bool> {
+        let health = self.drain().and_then(|()| self.is_well());
+        let mine = if health.is_err() {
+            3u64
+        } else if yes {
+            1
+        } else {
+            2
+        };
+        self.exchange(|hosts| {
+            let all = hosts.small(&mine.to_le_bytes())?;
+            health?;
+            let mut agreed = true;
+            for (rank, &word) in all.as_chunks::<8>().0.iter().enumerate() {
+                let vote = u64::from_le_bytes(word);
+                check!(matches!(vote, 1 | 2), "rank {rank} reported a ring fault or an invalid vote: {vote}");
+                agreed &= vote == 1;
+            }
+            Ok(agreed)
+        })
+    }
+
+    fn exchange<T>(&mut self, work: impl FnOnce(&mut Hosts<'_>) -> Result<T>) -> Result<T> {
         let done = work(&mut Hosts { me: self.me, links: &mut self.links });
         if done.is_err() {
             self.slab.stop_for(fault::NETWORK);

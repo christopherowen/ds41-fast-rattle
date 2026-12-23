@@ -18,19 +18,21 @@ for line in sys.stdin:
     event = json.loads(line)
     if event.get("executable"): print(event["executable"])')
 test -x "$program"
-name=engram::rows::tests::packed_rows_on_four_ranks
-"$program" --ignored --list | grep -Fx "$name: test"
 cd "$work"
 ./make
 mkdir missing
 ln -s ../engram_hash_meta_1214.bin missing/
-export RING_SEA="$work/sea" ENGRAM_PORT=$((12000 + $$ % 20000))
-pids=()
-for rank in 0 1 2 3; do
-    RING_RANK=$rank LD_LIBRARY_PATH="$work" timeout 120 "$program" --ignored --exact "$name" >"rank$rank.log" 2>&1 &
-    pids+=("$!")
-done
-result=0
-for pid in "${pids[@]}"; do wait "$pid" || result=1; done
-cat rank*.log
-exit "$result"
+run() {
+    local name=$1 pid rank result=0 pids=()
+    "$program" --ignored --list | grep -Fx "$name: test"
+    export RING_SEA="$work/sea-$2" ENGRAM_PORT=$((12000 + $$ % 20000 + $2))
+    for rank in 0 1 2 3; do
+        RING_RANK=$rank LD_LIBRARY_PATH="$work" timeout 120 "$program" --ignored --exact "$name" >"rank$rank.log" 2>&1 &
+        pids+=("$!")
+    done
+    for pid in "${pids[@]}"; do wait "$pid" || result=1; done
+    cat rank*.log
+    return "$result"
+}
+run engram::rows::tests::packed_rows_on_four_ranks 0
+run ring::votes_on_four_ranks 200

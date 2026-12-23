@@ -114,7 +114,9 @@ fn dequant_table() -> Vec<[u16; 256]> {
 mod tests {
     use super::*;
     use crate::device::Device;
+    use crate::engram::MADE;
     use crate::engram::store::{Packed, Store};
+    use crate::ring::Ring;
     use mover_ring::mesh::{Addresses, Mesh};
     use mover_ring::slab::Slab;
     use std::cell::RefCell;
@@ -163,6 +165,15 @@ mod tests {
         store.fetch(&main, 1, &fours, &mut main.write(&mut one, ..)?)?;
         store.ahead(&fours[3..19])?;
         store.fetch(&other, 14, &fours[3..19], &mut other.write(&mut two, ..)?)?;
+        // Early::make gathers one quarter of the projected layer 14 rows on the very same links.
+        let ring: &dyn Ring = &*mesh;
+        let bytes = 16 * MADE / 4 * size_of::<u16>();
+        let gathered = ring.gather_host(&vec![me as u8; bytes])?;
+        assert_eq!(gathered.len(), 4 * bytes);
+        for (rank, part) in gathered.chunks_exact(bytes).enumerate() {
+            assert!(part.iter().all(|&byte| byte == rank as u8));
+        }
+        ring.check()?;
         store.end()?;
         main.finish()?;
         other.finish()?;

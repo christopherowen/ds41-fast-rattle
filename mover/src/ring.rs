@@ -1,8 +1,7 @@
 //! What the four ranks do together. `Tp4CommHooks`, without the hooks that no default launch reaches.
 //!
-//! The mover only knows this trait. The real one sends the bytes by RDMA and has kernels of its own that wait for them;
-//! it isn't ported yet, and until then every call fails. The one of `src/bin/traced.rs` leaves the same line in the
-//! trace as `tests/trace/hooks.hpp`.
+//! The mover only knows this trait. The mesh shared with the Engram handles the calls between hosts. Calls that need
+//! the ring's kernels still fail. `src/bin/traced.rs` leaves the same line in the trace as `tests/trace/hooks.hpp`.
 //!
 //! All ranks make the same calls in the same order. Unless something else is said, a call only starts work on a stream.
 
@@ -12,6 +11,8 @@ use crate::error::{Error, Result};
 use crate::memory::{Open, Read, Shared, Write};
 use crate::model::HIDDEN;
 use ds41_ring::state::{self, op};
+use mover_ring::mesh::Mesh;
+use std::cell::RefCell;
 
 /// Work for the GPU while the bytes are on their way, launched after the own ones are sent. `set_next_ar_overlap_fn`.
 pub type Meanwhile<'a> = Option<&'a mut dyn FnMut(&Stream) -> Result<()>>;
@@ -323,7 +324,62 @@ pub trait Ring {
     }
 }
 
+/// The same `Rc<RefCell<Mesh>>` serves the store and the mover. End each borrow before the next collective.
+impl Ring for RefCell<Mesh> {
+    fn gather_host(&self, own: &[u8]) -> Result<Vec<u8>> {
+        self.borrow_mut().hosts(|hosts| hosts.small(own)).map_err(|e| Error(e.0))
+    }
+
+    fn vote(&self, yes: bool) -> Result<bool> {
+        self.borrow_mut().vote(yes).map_err(|e| Error(e.0))
+    }
+
+    fn check(&self) -> Result<()> {
+        let mesh = self.borrow();
+        // The last request may be over even though it stopped the ring.
+        mesh.drain().and_then(|()| mesh.is_well()).map_err(|e| Error(e.0))
+    }
+}
+
 /// No ring.
 pub struct Missing;
 
 impl Ring for Missing {}
+
+/// `tests/engram_rows.sh` starts four ranks with the stand-in for verbs. One rank speaks the C++ vote format.
+#[test]
+#[ignore = "needs the four ranks of tests/engram_rows.sh"]
+fn votes_on_four_ranks() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use mover_ring::layout::fault;
+    use mover_ring::mesh::Addresses;
+    use mover_ring::slab::Slab;
+    use std::net::Ipv4Addr;
+    use std::time::{Duration, Instant};
+
+    let me = std::env::var("RING_RANK")?.parse()?;
+    let addresses = Addresses { ranks: [Ipv4Addr::LOCALHOST; 4], port: std::env::var("ENGRAM_PORT")?.parse()? };
+    let mesh = RefCell::new(Mesh::connect(me, &addresses, 43, Slab::ordinary(me)?, None)?);
+    let ring: &dyn Ring = &mesh;
+    if me == 0 {
+        let all = ring.gather_host(&1u64.to_le_bytes())?;
+        assert_eq!(all, [1u64, 1, 2, 1].map(u64::to_le_bytes).as_flattened());
+    } else {
+        assert!(!ring.vote(me != 2)?);
+    }
+    assert!(ring.vote(true)?);
+    ring.check()?;
+
+    // A recoverable no must not hide a fatal vote from a later rank. Even with no outstanding requests,
+    // the stopped rank must still tell its peers, and the original fault must survive.
+    if me == 3 {
+        mesh.borrow().slab().stop_for(fault::BAD_REQUEST);
+        assert!(ring.check().is_err());
+    }
+    assert!(ring.vote(me != 1).is_err());
+    assert!(ring.check().is_err());
+    let mesh = mesh.into_inner();
+    assert_eq!(mesh.slab().fault(), if me == 3 { fault::BAD_REQUEST } else { fault::NETWORK });
+    mesh.sockets().meet(Instant::now() + Duration::from_secs(20))?;
+    drop(mesh.close());
+    Ok(())
+}
