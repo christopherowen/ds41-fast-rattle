@@ -43,6 +43,7 @@ pub mod routes;
 pub mod slices;
 pub mod slots;
 pub mod state;
+pub mod tiled;
 pub mod window;
 
 /// The same number, about which Lean then knows nothing. It gives up on a check whose terms get too long, so an index
@@ -104,6 +105,10 @@ ds41_common::programs! {
     sum_parts_512 = slots::sum_parts_512,
     sum_parts_1024 = slots::sum_parts_1024,
     state = state::kernels,
+    up_team = tiled::up_team,
+    up_96 = tiled::up_96,
+    up_64 = tiled::up_64,
+    up_32 = tiled::up_32,
     window = window::window,
     write_eight_entries = window::write_eight_entries,
 }

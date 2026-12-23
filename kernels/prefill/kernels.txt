@@ -86,8 +86,8 @@ include/ds41_prefill_tma.cuh rt_tma_256t_wq_a_wkv_kernel ported mapped::mapped_t
 include/ds41_prefill_tma.cuh rt_tma_ws_wob_128x128_k128_s3_6mb_kernel ported mapped::mapped_sum_kept off DS41_PREFILL_WOB_REGCKPT=0
 include/ds41_prefill_w1w3_pipe.cuh rt_prefill_moe_w1w3_pipe_kernel ported pipe::up_by_sm
 include/ds41_prefill_w1w3_tiled.cuh rt_p24d_build_work_96_kernel ported routes::list_tiles_of_96
-include/ds41_prefill_w1w3_tiled.cuh rt_prefill_moe_w1w3_p24d_384t_kernel todo 0 lines
-include/ds41_prefill_w1w3_tiled.cuh rt_prefill_moe_w1w3_p24d_ws_kernel todo
+include/ds41_prefill_w1w3_tiled.cuh rt_prefill_moe_w1w3_p24d_384t_kernel ported tiled::up_96 <*, 96, *>, tiled::up_64 <*, 64, *>, tiled::up_32 <*, 32, *>
+include/ds41_prefill_w1w3_tiled.cuh rt_prefill_moe_w1w3_p24d_ws_kernel ported tiled::up_team
 include/ds41_prefill_w1w3_warp_tma.cuh rt_moe_build_tiles_range_kernel never (nothing launches it)
 include/ds41_prefill_w1w3_warp_tma.cuh rt_moe_pack_csr_hist_ab4_packed_kernel ported routes::count_four
 include/ds41_prefill_w1w3_warp_tma.cuh rt_moe_pack_csr_hist_ab_kernel ported routes::count_two

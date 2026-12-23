@@ -531,6 +531,43 @@ def chunk(rng, m, parts, packed):
 def u32s(*it): return np.array(it, np.uint32).tobytes()
 
 
+# ---------------------------------------------------------------- tiled.rs
+def tasks_96(sizes, columns, tile, together):
+    """The tasks for blocks of 96 rows and 192 columns, for `together` tiles of rows at a time or, with 0, all of an expert's."""
+    out = []
+    for e, rows in enumerate(sizes):
+        for part in range(-(-columns // 192)):
+            if not together: out.append((-1, e, part)); continue
+            for row in range(0, rows, 96 * together): out.append((row | min((rows - 1 - row) // 96, together - 1), e, part))
+    it = np.zeros((len(out) + 2, 2), np.uint32); it[:len(out)] = [(a & NEVER, e | part << 16) for a, e, part in out]; it[len(out):] = 0, 0; return it
+
+
+def boxes(rust, cpp, block, cases, **how):
+    name = rust.split()[0]
+    @test(rust, cases=cases, **{'seeds': 1, 'flips': 12} | how)
+    def _(rng, sizes, tile=96, together=1, width=576, m=150, stacked=False, parts=1, packed=False, four=False, **more):
+        it = Experts(rng, m, sizes); x, theirs, split, all_four, mine = chunk(rng, m, parts, packed); links = it.links
+        for w in ('w1', 'w3'): it.maps(w, width, HIDDEN, (64, 96), 64, stacked); it.scales(w, width, HIDDEN)
+        tasks = tasks_96(sizes, width, tile, together); n = len(tasks) - 2; b = x | it.b | dict(codes=junk(rng, (it.pairs, width), np.uint8), scales=junk(rng, (it.pairs, width // 32), np.uint8), tasks=tasks, count=np.array([n], np.uint32))
+        one = lambda w: Struct('16Q', *np.frombuffer(b[w + '_map'].tobytes()[:128], np.uint64).tolist()[:1], w, *np.frombuffer(b[w + '_map'].tobytes()[:128], np.uint64).tolist()[2:]) if stacked else bytes(128)
+        each = lambda w: [None if stacked else w + '_map', w + 's_at', w + 'o_at']; ours = lambda w: [Slice(w + '_map', b[w + '_map'].size // 128), Slice(w + 's_of', 384), Slice(w + 'o_of', 384)]
+        size = {96: 79616, 64: 70528, 32: 61440}.get(tile) if block == 384 else 90368
+        return b, Call(cpp(stacked, tile, four, more), n + 1, block, [one('w1'), one('w3'), *theirs, 'rows', 'shares', 'starts', 'active', *each('w1'), *each('w3'), 'codes', 'scales', HIDDEN, width, 'tasks', 'count', *split, all_four], size), \
+            Call(name, n + 1, block, [*mine, Slice('rows'), Slice('shares'), Slice('starts'), Slice('active'), *ours('w1'), *ours('w3'), stacked, Slice('codes', it.pairs * width // 16), Slice('scales', it.pairs * width // 32), width, Slice('tasks', n + 2), Slice('count'), *more.values()], size), (), links
+
+
+# The small ones come first, since a flipped result is looked for in one after the other.
+WAYS = [dict(width=128), dict(stacked=True, parts=2, packed=True, width=192, sizes=(5, 20)), dict(parts=4, packed=True, four=True, width=320), dict(stacked=True, parts=4, packed=True, four=True, width=64, sizes=(7,))]
+for tile, sizes in ((96, (3, 97)), (64, (33, 5)), (32, (17, 32))):
+    boxes(f'up_{tile}', lambda stacked, tile, four, _: 'rt_prefill_moe_w1w3_p24d_384t_kernel' + said(stacked, tile, four), 384,
+          [dict(sizes=(tile - 5,) if it == WAYS[0] else sizes, tile=tile) | it for it in WAYS] + ([dict(sizes=(98,), together=2, width=64)] if tile == 96 else []), flips=8)
+
+
+for prime in (False, True):
+    boxes('up_team' + ' first' * prime, lambda stacked, tile, four, more: 'rt_prefill_moe_w1w3_p24d_ws_kernel' + said(stacked, more['prime'], four), 512,
+          [dict(sizes=(91,) if it == WAYS[0] else (3, 97), prime=prime) | it for it in WAYS] + [dict(sizes=(98,), together=2, width=64, prime=prime)], flips=8)
+
+
 # ---------------------------------------------------------------- pipe.rs
 @test('up_by_sm', cases=[dict(sizes=(20, 9), parts=2, columns=192), dict(sizes=(40, 17, 97), parts=4)], seeds=1, flips=8)
 def _(rng, sizes, parts, m=150, blocks=2, width=576, columns=576):
