@@ -10,7 +10,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def uses(folder):
     text = open(os.path.join(HERE, folder, 'BUILD.bazel')).read()
-    return [one for one in re.findall(r'"//([a-z0-9_/]+)(?::[a-z0-9_]+)?"', text) if one != folder]
+    return [one for one in re.findall(r'"//([a-z0-9_/]+)(?::[a-z0-9_]+)?"', text) if one not in (folder, 'visibility')]
 
 
 def add(folder, found, path=()):
