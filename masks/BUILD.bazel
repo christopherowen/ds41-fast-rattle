@@ -4,6 +4,7 @@ rattle_library(
     name = "masks",
     deps = [
         "//grammar",
+        "//wire",
         "@rattle//library/std",
     ],
 )

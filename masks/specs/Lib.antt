@@ -1,13 +1,16 @@
 -- `Tokens` says which tokens may come, and `Meaning` what that means for the text. What the code computes on its way is in
--- `Rows` and `Walking`. `Sessions` has what a request does with its tokens.
+-- `Rows` and `Walking`. `Sessions` has what a request does with its tokens, and `Staging` the
+-- rows of a batch.
 pub mod Rows
 pub mod Tokens
 pub mod Walking
 pub mod Meaning
 pub mod Sessions
+pub mod Staging
 pub mod Lemmas
 pub from Rows use *
 pub from Tokens use *
 pub from Walking use *
 pub from Meaning use *
 pub from Sessions use *
+pub from Staging use *

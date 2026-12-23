@@ -100,3 +100,38 @@ session-impl-Session-rows_at = record {
         × ((r : ℕ) → r ≤ now.i → specs.RowIs words end now.width now.self.now (after r) (get_or now.rows r none));
   loop-i-measure = λ now. length now.drafts - now.i;
 }
+
+abbrev pub staged-impl-Staged-known {𝓁} : given.staged-impl-Staged-known-given {𝓁, _}
+staged-impl-Staged-known = record {
+  loop-i = λ now.
+      (now.count ≤ now.i) × (now.count + specs.count_known (drop now.i now.self.now.rows) ≡ specs.count_known now.self.now.rows);
+  loop-i-measure = λ now. length now.self.rows - now.i;
+}
+
+abbrev pub staged-impl-Staged-fits {𝓁} : given.staged-impl-Staged-fits-given {𝓁, _}
+staged-impl-Staged-fits = record {
+  loop-row = λ now. specs.are_wide now.self.now.width now.row-iterator ≡ specs.are_wide now.self.now.width now.self.now.rows;
+}
+
+abbrev pub staged-impl-Staged-flags {𝓁} : given.staged-impl-Staged-flags-given {𝓁, _}
+staged-impl-Staged-flags = record {
+  loop-row = λ now. now.flags ++ specs.flags_of now.row-iterator ≡ specs.flags_of now.self.now.rows;
+}
+
+abbrev pub staged-impl-Staged-flat {𝓁} : given.staged-impl-Staged-flat-given {𝓁, _}
+staged-impl-Staged-flat = record {
+  loop-row = λ now.
+      now.words ++ specs.flat now.self.now.width now.row-iterator ≡ specs.flat now.self.now.width now.self.now.rows;
+}
+
+abbrev pub staged-impl-Staged-message {𝓁} : given.staged-impl-Staged-message-given {𝓁, _}
+staged-impl-Staged-message = record {
+  loop-row = λ now. now.words ++ specs.words_of now.row-iterator ≡ specs.words_of now.self.now.rows;
+}
+
+abbrev pub staged-unpack {𝓁} : given.staged-unpack-given {𝓁, _}
+staged-unpack = record {
+  loop-flag = λ now.
+      specs.unpack now.width now.flags.now now.words.now
+      ≡ specs.rows_first now.rows (specs.unpack now.width now.flag-iterator now.rest.now);
+}
