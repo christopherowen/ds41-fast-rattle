@@ -257,6 +257,10 @@ def main():
             compared += len(theirs) - sum(max(count, 0) for count in left.values())
             theirs = [(line, False) for line, count in sorted(left.items()) for _ in range(count)]
             lines = [line for line, count in sorted(left.items()) for _ in range(-count)]
+            # Those with a `~` don't look the same yet.
+            for line in lines[:]:
+                other = next((each for each in theirs if same(each[0], line, False)), None)
+                if other: theirs.remove(other); lines.remove(line); compared += 1
         else: compared += sum(move(lines, theirs))
         i = j = bad = 0
         while i < len(theirs) or j < len(lines):
