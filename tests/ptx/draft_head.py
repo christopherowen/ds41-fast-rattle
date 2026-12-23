@@ -448,4 +448,77 @@ def _(rng, rows=64, columns=512):
     return b, Call('dspark_quant_fp8_to_mxfp4_kernel', grid, 256, ['w', 's', 'out', 'scales', rows, columns]), Call('shorten_bytes', grid, 256, [Slice(k) for k in b] + [rows, columns])
 
 
+# ---------------------------------------------------------------- refiner.rs
+def state(rng, shape): return rng.normal(0, 1, shape).astype(np.float32)
+def weights(rng, int8, rows, columns):
+    """A matrix of the refiner, and the scales of its rows if it is int8."""
+    if not int8: return bf16(rng, (rows, columns), -9, -3), np.zeros(0, np.float32)
+    return rng.integers(-127, 128, (rows, columns)).astype(np.int8), np.abs(floats(rng, rows, -13, -9, 0))
+
+
+def scales_of(b, name): return name if b[name].size else None
+
+
+for kind, value in (('bf16', np.uint16), ('f32', np.float32)):
+    @test(f'shorten_rows{"_f32" * (kind == "f32")}')
+    def _(rng, kind=kind, rows=6, columns=1000):
+        it = floats(rng, (rows, columns), -9, 1) if kind == 'f32' else bf16(rng, (rows, columns), -9, 1); it[2] = 0; it[3, 700:] = it[3, 0]
+        b = dict(it=it, out=junk(rng, (rows, columns), np.int8), scales=junk(rng, rows, np.float32))
+        return b, Call(f'k_quant_row_sym_int8_{kind}<0>', rows + 1, 256, ['it', 'out', 'scales', rows, columns]), Call(f'shorten_rows{"_f32" * (kind == "f32")}', rows + 1, 256, [Slice(k) for k in b] + [rows, columns])
+
+
+for int8 in (True, False):
+    after = '' if int8 else '_bf16'
+
+    @test(f'project1{after}', cases=[dict(token=7), dict(token=-1), dict(token=20)], flips=12)
+    def _(rng, token, int8=int8, after=after, rows=10, tokens=20):
+        w, s = weights(rng, int8, rows, 5120); b = dict(table=bf16(rng, (tokens, 5120), -7, 1), token=i32(token), w=w, scales=s, out=junk(rng, rows, np.float32))
+        return b, Call(f'k_bf16_in_k5120_gemv_m1<{flag(int8)}>', 3, 128, ['table', 'token', tokens, 'w', scales_of(b, 'scales'), 'out', rows]), Call(f'project1{after}', 3, 128, [Slice(k) for k in b] + [rows])
+
+    for m in (4, 5, 8):
+        @test(f'project{m}{after}', cases=[dict(), dict(named=True)] if m == 8 else [dict(named=m == 4)], flips=12)
+        def _(rng, named=False, int8=int8, after=after, m=m, rows=10, tokens=20):
+            n = m + 2; w, s = weights(rng, int8, rows, 5120); b = dict(table=bf16(rng, (tokens, 5120), -7, 1), named=rng.integers(-1, tokens + 1, n * named).astype(np.int32), w=w, scales=s, out=junk(rng, (n, rows), np.float32))
+            if named: b['named'][:3] = (3, tokens, -1)
+            return b, Call(f'k_bf16_in_k5120_gemv<{flag(int8)}, {m}, {flag(named)}>', (2, 2), 256, ['table', 'named' if named else None, tokens, 'w', scales_of(b, 'scales'), 'out', n, rows]), Call(f'project{m}{after}', (2, 2), 256, [Slice(k) for k in b] + [n, rows])
+
+    for m in (1, 4, 8):
+        kind = f'<{flag(int8)}, {m}>'; drafts = m if m == 1 else m + m // 2; grid = lambda blocks, m=m: (blocks, 1 if m == 1 else 2)
+
+        @test(f'fuse{m}{after}', cases=[dict(), dict(depth=0, token=99)], flips=12)
+        def _(rng, depth=2, token=3, int8=int8, kind=kind, drafts=drafts, grid=grid, name=f'fuse{m}{after}', tokens=40):
+            by_token, token_scales = weights(rng, int8, 512, 320); by_word, word_scales = weights(rng, int8, 512, 256); its = rng.integers(0, tokens, drafts).astype(np.int32); its[-1] = token
+            if drafts > 2: its[1] = -1
+            b = dict(hidden=state(rng, (drafts, 5, 512)), slots=state(rng, (8, 5)), places=state(rng, (8, 512)), tokens=its, markov=bf16(rng, (tokens, 320), -4, 1), short=state(rng, (drafts, 256)), by_token=by_token, token_scales=token_scales, by_word=by_word, word_scales=word_scales, out=junk(rng, (drafts, 512), np.float32))
+            return b, Call('k_input_fuse' + kind, grid(65), 256, ['hidden', 'slots', 'places', 'tokens', 'markov', tokens, 'short', 'by_token', scales_of(b, 'token_scales'), 'by_word', scales_of(b, 'word_scales'), 'out', drafts, depth]), Call(name, grid(65), 256, [Slice(k) for k in b] + [drafts, depth])
+
+        @test(f'gate{m}{after}', cases=[dict(), dict(fresh=1)], flips=12)
+        def _(rng, fresh=0, int8=int8, kind=kind, drafts=drafts, grid=grid, name=f'gate{m}{after}'):
+            w, s = weights(rng, int8, 1024, 1024); b = dict(input=state(rng, (drafts, 512)), norm=state(rng, 512), state=state(rng, (drafts, 512)), w=w, scales=s, bias=state(rng, 1024)) | {k: junk(rng, (drafts, 512), np.float32) for k in ('even', 'renew', 'seen')}; b['input'][0, 9:] = 0
+            return b, Call('k_gru_zr' + kind, grid(129), 256, ['input', 'norm', 'state', 'w', scales_of(b, 'scales'), 'bias', 'even', 'renew', 'seen', drafts, fresh]), Call(name, grid(129), 256, [Slice(k) for k in b] + [drafts, fresh])
+
+        @test(f'update{m}{after}', cases=[dict(), dict(fresh=1)], flips=12)
+        def _(rng, fresh=0, int8=int8, kind=kind, drafts=drafts, grid=grid, name=f'update{m}{after}'):
+            w, s = weights(rng, int8, 512, 1024); b = dict(even=state(rng, (drafts, 512)), seen=state(rng, (drafts, 512)), renew=rng.random((drafts, 512)).astype(np.float32), w=w, scales=s, bias=state(rng, 512), state=state(rng, (drafts, 512)), out=junk(rng, (drafts, 512), np.float32)); b['bias'][:9] *= 20
+            return b, Call('k_gru_n_update' + kind, grid(65), 256, ['even', 'seen', 'renew', 'w', scales_of(b, 'scales'), 'bias', 'state', 'out', drafts, fresh]), Call(name, grid(65), 256, [Slice(k) for k in b] + [drafts, fresh])
+
+        @test(f'widen{m}{after}', flips=12)
+        def _(rng, int8=int8, kind=kind, drafts=drafts, grid=grid, name=f'widen{m}{after}'):
+            gate, gate_scales = weights(rng, int8, 1024, 512); up, up_scales = weights(rng, int8, 1024, 512); b = dict(it=state(rng, (drafts, 512)), norm=state(rng, 512), gate=gate, gate_scales=gate_scales, up=up, up_scales=up_scales, out=junk(rng, (drafts, 1024), np.float32))
+            return b, Call('k_swiglu_gate_up' + kind, grid(129), 256, ['it', 'norm', 'gate', scales_of(b, 'gate_scales'), 'up', scales_of(b, 'up_scales'), 'out', drafts]), Call(name, grid(129), 256, [Slice(k) for k in b] + [drafts])
+
+        @test(f'narrow{m}{after}', flips=12)
+        def _(rng, int8=int8, kind=kind, drafts=drafts, grid=grid, name=f'narrow{m}{after}'):
+            w, s = weights(rng, int8, 512, 1024); b = dict(it=state(rng, (drafts, 1024)), w=w, scales=s, out=state(rng, (drafts, 512)))
+            return b, Call('k_ff_down_res' + kind, grid(65), 256, ['it', 'w', scales_of(b, 'scales'), 'out', drafts]), Call(name, grid(65), 256, [Slice(k) for k in b] + [drafts])
+
+        @test(f'query{m}{after}', cases=[dict(), dict(depth=0, sure=False, scale=0.7)], flips=12)
+        def _(rng, depth=2, sure=True, scale=1.0, int8=int8, kind=kind, drafts=drafts, grid=grid, name=f'query{m}{after}', tokens=40):
+            w, s = weights(rng, int8, 320, 512); its = rng.integers(0, tokens, drafts).astype(np.int32)
+            if drafts > 2: its[1:3] = (-1, tokens)
+            b = dict(it=state(rng, (drafts, 512)), norm=state(rng, 512), w=w, scales=s, bias=state(rng, 320), markov_scales=state(rng, 8), logit_scales=rng.uniform(0, 1.5, 8).astype(np.float32), scale_weights=state(rng, 512) / 16, scale_bias=state(rng, 1), sure_weights=state(rng, 832) / 16, sure_bias=state(rng, 1), tokens=its, markov=bf16(rng, (tokens, 320), -4, 1), out=junk(rng, (drafts, 320), np.uint16), by=junk(rng, drafts, np.float32), sure=junk(rng, drafts, np.float32))
+            return b, Call('k_w_out_bs_conf' + kind, grid(42), 256, ['it', 'norm', 'w', scales_of(b, 'scales'), 'bias', 'markov_scales', 'logit_scales', 'scale_weights', 'scale_bias', 'sure_weights', 'sure_bias', 'tokens', 'markov', tokens, 'out', 'by', 'sure' if sure else None, drafts, depth, scale]), \
+                Call(name, grid(42), 256, [Slice(k) for k in b if k != 'sure'] + [Slice('sure', drafts if sure else 0), drafts, depth, scale])
+
+
 if __name__ == '__main__': main('draft_head')
