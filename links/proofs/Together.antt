@@ -7,12 +7,13 @@ from Rattle.links.specs.Frame use frame_bytes, framed
 from Rattle.links.specs.Round use Passed, next, part
 from Rattle.links.specs.Together use Arrives, IsHome, Ready, Round, Sends, Voting, came_over, is_none, over, went_over
 from Rattle.links.specs.Meet use hello, hello_bytes
-from Rattle.links.specs.Votes use AllAgree, is_among, repeated, verdict_of, vote_word
+from Rattle.links.specs.Votes use AllAgree, IsOnly, is_among, repeated, verdict_of, vote_word
 from Rattle.links.types use meet-Home as Home, star-Links as Links, votes-Verdict as Verdict, votes-Vote as Vote
 from Rattle.wire.specs use AreWords
 from Rattle.wire.specs.Agreement use agreement_words
+from Rattle.wire.specs.Command use command_fits, command_words
 from Rattle.wire.specs.Handshake use magic
-from Rattle.wire.types use agreement-Agreement as Agreement, handshake-Greeting as Greeting, handshake-Transport as Transport
+from Rattle.wire.types use agreement-Agreement as Agreement, command-Command as Command, handshake-Greeting as Greeting, handshake-Transport as Transport
 from RattleGenerated.Prelude use cond
 from RattleLanguage.Options use all
 from native.List use drop, get_or, length, length-append, length-take, take
@@ -241,6 +242,18 @@ one_agreement {ranks} {agreement = agreement} it small rank other below other_be
     let (other_ranks_small, other_slots_small) = small other other_below in
     same_agreement (agreement other) (agreement rank) other_ranks_small other_slots_small ranks_small slots_small
       (said ∙ ap (part 16 other) repeats ∙ part_repeated ranks other (agreement_words (agreement rank)) other_below)
+
+-- ## Commands
+
+-- What a worker gets is what rank 0 told in the same turn, also if rank 0 stopped right then.
+pub same_command : {stopped : Bool} {sent got : List ℕ} {turn other_turn : ℕ} (command other : Command)
+    → IsOnly command → command_fits other ≡ true
+    → AreWords (framed turn 4 (command_words command)) → AreWords (framed other_turn 4 (command_words other))
+    → Arrives stopped sent got → Sends stopped sent (frame_bytes other_turn 4 (command_words other))
+    → got ≡ frame_bytes turn 4 (command_words command) → (other ≡ command) × (other_turn ≡ turn)
+same_command command other only fits small other_small link sends is =
+    let (turns, _, same) = one_message (command_words command) (command_words other) small other_small link sends is in
+    (only other fits (sym same), sym turns)
 
 -- ## The start
 

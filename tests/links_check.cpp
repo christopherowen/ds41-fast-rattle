@@ -377,14 +377,16 @@ static void expect(Rank &rank, const List &right, const char *what) {
     if (!got || *got != right) fail(std::string(what) + ": got " + (got ? show(*got) : "nothing") + ", not " + show(right));
 }
 
+// Some of the short ones, of `WireCtrlHeader` alone. `tests/wire_diff.cpp` has all.
 static List random_command() {
+    const u32 magic = 1146307405;
     switch (below(6)) {
-    case 0: return {0, 0, 0, 0};
-    case 1: return {2, below(64), below(3), 0};
-    case 2: return {14, below(1000), below(2), 0};
-    case 3: return {20, (u32)rng(), below(40), 0};
-    case 4: return {9, below(64), 2, 0};
-    default: return {3, 0, 0, 0};
+    case 0: return {magic, 0, 0, 0, 0};
+    case 1: return {magic, 2, below(64), below(3), 0};
+    case 2: return {magic, 14, below(1000), below(2), 0};
+    case 3: return {magic, 20, 1 + below(1000000), 4 * below(500000), 0};
+    case 4: return {magic, 9, below(64), 2, 0};
+    default: return {magic, 3, 0, 0, 0};
     }
 }
 
