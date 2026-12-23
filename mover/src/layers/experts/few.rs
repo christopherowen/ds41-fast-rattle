@@ -17,6 +17,7 @@ use crate::packed::Packed;
 use crate::ring::Sent;
 use crate::weights::{self, FeedForward, Weights};
 use ds41_ring::state::op;
+use std::ops::Range;
 
 /// Up to so many rows the scores are made together with the shared product. `kBinvCoschedMaxM`.
 const TOGETHER: usize = 48;
