@@ -158,7 +158,9 @@ impl Root {
     /// The deadline is over. These are the ranks that haven't answered, and the engine has to end.
     #[total]
     pub fn silent(&mut self) -> Vec<usize>
-        ensures { (result ≡ missing_in self.old.phase self.old.replies) × (self.new ≡ record self.old { phase = Phase.Ended }) }
+        ensures {
+            (result ≡ missing_in self.old.phase self.old.replies) × (self.new ≡ record self.old { phase = Phase.Ended })
+        }
     {
         let missing = self.missing();
         self.phase = Phase::Ended;
@@ -188,8 +190,8 @@ impl Root {
         missing
     }
 
-    /// Whether rank 0's own mover has answered, and others haven't. No mover can end a pass before the others do, so from
-    /// now on it can't take long: here the caller begins to count the time.
+    /// Whether rank 0's own mover has answered, and others haven't. No mover can end a pass before the others do, so
+    /// from now on it can't take long: here the caller begins to count the time.
     #[total]
     pub fn only_others(&self) -> bool
         ensures { result ≡ only_others self.now.phase }

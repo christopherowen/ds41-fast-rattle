@@ -1,7 +1,7 @@
 //! How much memory is left: the parser and the test of `include/ds41_kv_vmm.hpp`.
 //!
-//! The GPU and Linux share one memory. If too little is left, Linux ends some process. So each rank looks before it takes
-//! more.
+//! The GPU and Linux share one memory. If too little is left, Linux ends some process. So each rank looks before it
+//! takes more.
 
 ghost { from Rattle.crew.specs.Memory use available_in, fits, is_named, needed, number_at };
 ghost { from Rattle.wire.specs use starts_with };
@@ -104,8 +104,8 @@ pub fn needed(bytes: u64) -> u64
     all / 1_048_576 + if all % 1_048_576 == 0 { 0 } else { 1 }
 }
 
-/// Whether at least `floor` MiB stay free if so many bytes are taken: `fits_mem_floor`. If nobody knows how much is free,
-/// then nothing fits.
+/// Whether at least `floor` MiB stay free if so many bytes are taken: `fits_mem_floor`. If nobody knows how much is
+/// free, then nothing fits.
 #[total]
 pub fn fits(available: Option<u64>, floor: u64, bytes: u64) -> bool
     ensures { result ≡ fits available floor bytes }

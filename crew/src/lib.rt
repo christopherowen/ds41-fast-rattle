@@ -1,7 +1,8 @@
 //! All ranks do the same, one order at a time. `docs/engine.md` has the plan.
 //!
-//! Rank 0 decides on an order, and gives the same words to its own mover and to the other ranks. Each of them checks the
-//! order, gives it to its mover, and tells rank 0 how that went. The next order goes out only once all have answered.
+//! Rank 0 decides on an order, and gives the same words to its own mover and to the other ranks. Each of them checks
+//! the order, gives it to its mover, and tells rank 0 how that went. The next order goes out only once all have
+//! answered.
 //!
 //! Nothing here makes a system call. `root` and `follower` say what to send and to whom, and are told what came.
 //! `specs/History.antt` says what that means for all ranks over the whole run: their movers got the same orders.

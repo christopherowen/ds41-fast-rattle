@@ -1,4 +1,4 @@
-//! Waiting for several sockets and pipes together. An engine has one thread, and this is the only place where that rests.
+//! Waiting for several sockets and pipes together. An engine has one thread, and it rests only here.
 
 ghost { from Rattle.links.specs.Wait use Readies, answers, entries };
 ghost { from Rattle.links.specs.Talk use Timely };

@@ -4,7 +4,8 @@ from Prim.Native.Nat use ℕ
 from Rattle.crew.specs.Follower use answers_in, own_order, takes_in
 from Rattle.crew.specs.Root use did_of, ends, gives_in, hears_in, own_in
 from Rattle.crew.types use
-    follower-Follower as Follower, follower-Phase as Phase, follower-Step as Step, reply-Did as Did, reply-Reply as Reply,
+    follower-Follower as Follower, follower-Phase as Phase, follower-Step as Step, reply-Did as Did,
+    reply-Reply as Reply,
     root-News as News, root-Phase as RootPhase, root-Root as Root, root-Sent as Sent
 from Rattle.orders.specs use message_words
 from Rattle.orders.types use Answer, Order
@@ -129,8 +130,8 @@ abbrev pub IsSome : (slabs : List ℕ) → (part : List (List ℕ)) → Type 0
 IsSome slabs part =
     IsPart slabs part ⊎ (part ≡ [ message_words (Order.Map slabs), message_words (Order.Unmap slabs) ])
 
--- What the movers of two ranks were given is the same, but for `Load`, which has the rank's own number and pack, and for a
--- `Map` that one of them had no memory for, with its `Unmap`.
+-- What the movers of two ranks were given is the same, but for `Load`, which has the rank's own number and pack, and
+-- for a `Map` that one of them had no memory for, with its `Unmap`.
 pub data Alike (own other_own : Order → Order) : (given others : List (List ℕ)) → Type 0 where
   nothing : Alike own other_own [] []
   both : (order : Order) {given others : List (List ℕ)} → Alike own other_own given others
@@ -142,8 +143,8 @@ pub data Alike (own other_own : Order → Order) : (given others : List (List �
 abbrev pub as_it_is : Order → Order
 as_it_is order = order
 
--- One rank took these orders, and another one took them and maybe `more`. What the first one's mover was given is the same
--- as the `front` of what the other one's was, and all of it if there are no more.
+-- One rank took these orders, and another one took them and maybe `more`. What the first one's mover was given is the
+-- same as the `front` of what the other one's was, and all of it if there are no more.
 pub record SoFar (own other_own : Order → Order) (orders other_orders : List Order) (given others : List (List ℕ))
     : Type 0 where
   pub more : List Order
@@ -221,4 +222,5 @@ is_own _ = false
 abbrev pub waits_for : (is_it : RootMet → Bool) → Root → List RootMet → Type 0
 waits_for _ _ [] = ⊤
 waits_for is_it me (met ∷ later) =
-    (is_it met ≡ true) ⊎ ((is_it met ≡ false) × (is_new (root_meets me met).0 ≡ false) × waits_for is_it (root_meets me met).2 later)
+    let step = root_meets me met in
+    (is_it met ≡ true) ⊎ ((is_it met ≡ false) × (is_new step.0 ≡ false) × waits_for is_it step.2 later)

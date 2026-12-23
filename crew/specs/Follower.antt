@@ -4,7 +4,8 @@ from Prim.Native.Nat use ℕ, ◌*◌
 from Rattle.crew.specs.Memory use fits
 from Rattle.crew.specs.Reply use in_mib
 from Rattle.crew.types use
-    follower-Follower as Follower, follower-Phase as Phase, follower-Step as Step, reply-Did as Did, reply-Reply as Reply
+    follower-Follower as Follower, follower-Phase as Phase, follower-Step as Step, reply-Did as Did,
+    reply-Reply as Reply
 from Rattle.orders.specs use message_fits, message_words, suits
 from Rattle.orders.types use Answer, Order
 from Rattle.wire.specs use starts_with

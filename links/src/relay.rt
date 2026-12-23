@@ -55,7 +55,7 @@ impl Links {
     /// The sockets, for a `ppoll` of the caller's that asks for `POLLIN`. Rank 0 has one for each worker, rank 1 first,
     /// and a worker has one, for rank 0. Broken links have none.
     ///
-    /// One is ready if some of a message is there, or if the other side is gone. Then `next` or `heard_from` says which.
+    /// One is ready if some of a message is there, or if the other side is gone. `next` and `heard_from` say which.
     /// The caller must not read, write or close them. They are valid until a call breaks the links.
     #[total]
     pub fn descriptors(&self) -> &[u32]

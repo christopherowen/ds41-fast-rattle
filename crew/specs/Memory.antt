@@ -49,7 +49,8 @@ mib (some kib) = some (kib / 1024)
 abbrev pub available_from : (starts : Bool) → List ℕ → Option ℕ
 available_from _ [] = none
 available_from starts (byte ∷ rest) =
-    cond (starts && is_named (byte ∷ rest)) (mib (number_at (drop 13 (byte ∷ rest)))) (available_from (eqb byte 10) rest)
+    cond (starts && is_named (byte ∷ rest)) (mib (number_at (drop 13 (byte ∷ rest))))
+      (available_from (eqb byte 10) rest)
 
 abbrev pub available_in : (text : List ℕ) → Option ℕ
 available_in text = available_from true text
