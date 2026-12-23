@@ -34,12 +34,12 @@ include/ds41_engram_dedup.hpp rt_engram_gather_quant_mxfp8_kernel ported engram:
 include/ds41_engram_gate.cuh rt_engram_gate_add_fast_kernel ported engram::add_engram (false) and engram::add_engram_by_products (true)
 include/ds41_engram_gate.cuh rt_engram_gate_add_kernel ported engram::add_engram
 include/ds41_engram_gate.cuh rt_engram_weight_product_kernel ported engram::multiply_weights
-include/ds41_mhc_behind_ar.hpp rt_mhc_split40_terms_kernel todo 91 lines
+include/ds41_mhc_behind_ar.hpp rt_mhc_split40_terms_kernel ported project::project_8_in_40_by_terms off DS41_P41A_MHC_TERMS=1
 include/ds41_mhc_prefill_premix.cuh rt_mhc_prefill_premix_kernel ported single::mix_and_norm single::update_mix_and_norm
-include/ds41_mhc_sharded.cuh rt_mhc_shard_dmr_rx_sinkhorn_kernel todo 37 lines
-include/ds41_mhc_sharded.cuh rt_mhc_shard_split30_dmr_kernel todo 62 lines
-include/ds41_mhc_split40.cuh rt_split_pack_hc_fn_f32_kernel ported project::split_weights
-include/ds41_prefill_mhc64.cuh rt_mhc_post_update_next_fused_mhc64_kernel todo 373 lines
+include/ds41_mhc_sharded.cuh rt_mhc_shard_dmr_rx_sinkhorn_kernel ported project::balance_shares
+include/ds41_mhc_sharded.cuh rt_mhc_shard_split30_dmr_kernel ported project::project_share
+include/ds41_mhc_split40.cuh rt_split_pack_hc_fn_f32_kernel ported project::split_weights off DS41_MHC_ONTHEFLY_FP32=0
+include/ds41_prefill_mhc64.cuh rt_mhc_post_update_next_fused_mhc64_kernel ported next::update{,_wide}_and_norm{,_split}_32 off DS41_PREFILL_MHC64=1
 include/ds41_prefill_mhc_opt.cuh rt_mhc_post_update_next_fused_p13e_kernel ported next::update{,_wide}_and_norm{,_split}_exact
 include/ds41_prefill_mhc_opt.cuh rt_mhc_post_update_next_fused_p13e_skip_h4b_kernel ported next::update_twice_and_norm{,_split}
 include/ds41_prefill_mhc_opt.cuh rt_mhc_post_update_skip_h4b_kernel ported next::update_twice

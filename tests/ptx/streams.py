@@ -257,12 +257,37 @@ def in_40(tiles, split, paired, sizes):
         it = projection(rng, m) | dict(parts=junk(rng, (m, 24, 40), np.float32)); grid = (3, 1, 40)
         if split: it['by'] = in_three(it['by'])
         return it, Call(f'rt_mhc_project_hilo_tc_split40_kernel<{tiles}, {str(not split).lower()}, {str(paired).lower()}>', grid, block, ['x', 'by', 'parts', m, HIDDEN, 'arrived' if last else None, 'rsqrt'] + balance_cpp(True)[1:]), \
-            Call(name, grid, block, [Slice('x'), Slice('by'), Slice('parts'), m, part('arrived', last), Slice('rsqrt'), Slice('factor'), Slice('offset'), Slice('before'), Slice('after'), Slice('matrix')])
+            Call(name, grid, block, [Slice('x'), Slice('by'), m, Slice('parts'), part('arrived', last), Slice('rsqrt'), Slice('factor'), Slice('offset'), Slice('before'), Slice('after'), Slice('matrix')])
 
 
 for it in (1, 2, 4, 6, 8):
     for split in (False, True): in_40(it, split, False, [(16 * it - 3, True), (16 * it, False)] if it < 4 else [(16 * it - 5, True)])
 in_40(1, False, True, [(5, True), (16, True)])
+
+
+@test('project_8_in_40_by_terms', seeds=1, flips=16, handover=LAST, cases=[dict(m=5), dict(m=8)])
+def _(rng, m):
+    it = projection(rng, m) | dict(parts=junk(rng, (m, 24, 40), np.float32)); grid = (3, 1, 40)
+    return it, Call('rt_mhc_split40_terms_kernel', grid, 128, ['x', 'by', 'parts', m, 'arrived', 'rsqrt'] + balance_cpp(True)[1:]), \
+        Call('project_8_in_40_by_terms', grid, 128, [Slice('x'), Slice('by'), Slice('parts'), m] + [Slice(n) for n in ('arrived', 'rsqrt', 'factor', 'offset', 'before', 'after', 'matrix')])
+
+
+SHARES = [dict(m=1, rank=k) for k in range(4)] + [dict(m=8, rank=1), dict(m=5, rank=2), dict(m=3, credit=False, direct=0), dict(m=2, failed=1), dict(m=2, others=7)]
+@test('project_share', seeds=1, handover=LAST, cases=SHARES)
+def _(rng, m, others=0, **how):
+    # `others` blocks of the projections before have not come yet.
+    r = Ring(rng, send=1184 * m, receive=64, aux=64, **how); grid = (3, 1, 10); it = projection(rng, m)
+    b = r.buffers(x=it['x'], by=it['by'], parts=junk(rng, (m, 24, 10), np.float32), groups=np.zeros(9, np.uint32), waves=np.zeros(32, np.uint32), told=junk(rng, 1, np.uint64)); b['waves'][21] = 56 - others
+    return r.sides(b, Call('rt_mhc_shard_split30_dmr_kernel', grid, 128, ['x', 'by', 'parts', 'groups', m, HIDDEN, r.rank, 'control', 'state', 'waves', 896 * m, 86, 592 * m, 5, 'told']),
+                   Call('project_share', grid, 128, [Slice('x'), Slice('by'), m, Slice('parts'), Slice('groups'), r.rank, CONTROL, STATE, Slice('waves', 1), SLAB, 224 * m, 86, 592 * m, 5, Slice('told')]))
+
+
+@test('balance_shares', cases=[dict(m=8, rank=k) for k in range(4)] + [dict(m=1), dict(m=5, behind=1), dict(m=3, failed=1)])
+def _(rng, m, behind=0, **how):
+    r = Ring(rng, send=1184 * m, receive=1184 * m, aux=64, data=floats, **how); it = projection(rng, m)
+    b = r.buffers(told=np.array([r.seq - behind], np.uint64), **{n: it[n] for n in ('rsqrt', 'factor', 'offset', 'before', 'after', 'matrix')})
+    return r.sides(b, Call('rt_mhc_shard_dmr_rx_sinkhorn_kernel', 1, 128, ['state', 'told', 896 * m, m, 'rsqrt'] + balance_cpp(True)[1:]),
+                   Call('balance_shares', 1, 128, [STATE, SLAB, Slice('told'), 224 * m, m] + [Slice(n) for n in ('rsqrt', 'factor', 'offset', 'before', 'after', 'matrix')]))
 
 
 # ---------------------------------------------------------------- next.rs
