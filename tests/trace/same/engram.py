@@ -1,4 +1,5 @@
 # `mover/src/engram.rs` and `mover/src/engram/`. A row looks up 6144 numbers, and gets 25,600 of them.
+import re
 
 LOOKED, MADE, GROUPS = 6144, 25600, 192
 
@@ -17,12 +18,14 @@ def gather_coded(l):
     m = int(count)
     return 'gather_coded', [rows, '~', chosen, m, codes, m * LOOKED // 4, scales, m * GROUPS, GROUPS]
 
+# The columns and rows of the matrices that these kernels multiply with.
+TABLES = {'engram.wkv': (LOOKED, MADE), 'attn.indexer.wq_b': (1280, 4096), 'ffn.shared_experts.w2': (576, 5120)}
+
 def table(l):
     """The arguments of a product in fp8 without those that are for other users of the kernel, which are all 0."""
     codes, scales, weight, scale, out, rows, columns, width, *rest = l.arguments
     from_row, _, width_2, stride, _, out_stride = rest[:6]
-    # The index's queries are made with the same kernel, and they are narrower.
-    looked, made = (1280, 4096) if '.indexer.' in weight else (LOOKED, MADE)
+    looked, made = TABLES[re.sub(r'^layers\.\d+\.|\.weight.*', '', weight)]
     assert (width, width_2, stride, out_stride) == (*[str(looked)] * 3, columns), l.arguments
     assert set(rest[1:2] + rest[4:5] + rest[6:]) == {'0'}, l.arguments
     m, n = int(rows), int(columns)
@@ -30,15 +33,22 @@ def table(l):
     given = [codes, m * looked // 16, scales, m * groups, weight, made * looked // 16, scale, made * looked // 1024]
     return given, m * n * 2, [out], [rows, columns, groups, from_row, 0, groups, groups, 0, columns, 0, 0]
 
+def in_tables(l):
+    """Not so for the matrices of attention and the drafter, whose packages aren't here yet."""
+    return any(f'.{name}.' in l[2] for name in TABLES)
+
 @same.launch('rt_linear_mxfp8_mma_tiled_kernel')
 def coded_tiles(l):
     is_bf16, high, wide, last = l.template
-    assert (is_bf16, high, last) == ('true', wide, 'false')
+    if not in_tables(l): return 'coded_tiles', l.arguments
+    assert (high, last) == (wide, 'false')
     given, size, out, numbers = table(l)
+    if is_bf16 == 'false': return f'coded_{high}x{wide}', [*given, *out, size // 8, *numbers]
     return f'coded_{high}x{wide}_bf16', [*given, *out, size // 16, *numbers]
 
 @same.launch('rt_linear_mxfp8_tc_decode_kernel')
 def coded_few(l):
+    if not in_tables(l): return 'coded_few', l.arguments
     # Warps over the rows and the columns, and what each warp of these makes.
     name = {'1, 4, 8, 1': 'decode_16x32', '2, 4, 8, 1': 'decode_32x32', '4, 4, 4, 1': 'decode_64x32',
             '6, 2, 4, 2': 'decode_96x32'}[', '.join(l.template[1:5])]

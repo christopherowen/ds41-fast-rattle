@@ -284,26 +284,24 @@ def up_96(l):
 @same.launch('rt_prefill_moe_w1w3_p24d_ws_kernel')
 def up_team(l):
     assert l.template == ['false', 'false', 'false']
-    name, given = up_tiled(l, 'up_team')
-    return name, [*given, 0]
+    return up_tiled(l, 'up_team', 0)
 
-def up_tiled(l, name):
+def up_tiled(l, name, *more):
     # The two descriptions are for weights that lie one behind the other, which no pack has.
     x, x_scales, rows, shares, starts, active, w1, s1, r1, w3, s3, r3, codes, scales, width, inner = l[2:18]
     tasks, count, second, first, stride, _ = l[18:]
-    pairs = pairs_of['pass']
+    pairs, wide = pairs_of['pass'], name in ('up_96', 'up_team')
     assert (width, inner) == ('5120', '576')
     of = lambda *tables: [each for table in tables for each in (table, 384)]
     if second == '0':
         assert (first, stride) == ('0', '0')
         input = [x, 320 * (pairs // 6), *no, *no, *no, x_scales, 10 * (pairs // 6), u32s(NEVER, NEVER, NEVER), 320]
     else:
-        assert (name in ('up_96', 'up_team'), stride, x_scales) == (True, '5376', at(x, 5120))
+        assert (wide, stride, x_scales) == (True, '5376', at(x, 5120))
         input = [x, 336 * int(first), second, 56 * pairs - 336 * int(first), *no, *no, *no,
                  u32s(first, NEVER, NEVER), 336]
-    few = name in ('up_64', 'up_32')
     return name, [*input, rows, pairs, shares, pairs, starts, 385, active, 384, *of(w1, s1, r1, w3, s3, r3), 0, codes,
-                  36 * pairs, scales, 18 * pairs, inner, tasks, 1152 if few else 24576, count, 1]
+                  36 * pairs, scales, 18 * pairs, inner, tasks, 24576 if wide else 1152, count, 1, *more]
 
 @same.launch('rt_p24d_build_work_96_kernel')
 def list_tiles_of_96(l):
@@ -375,7 +373,8 @@ def down(l):
     pairs = pairs_of['pass']
     return 'down', [
         x, 36 * pairs, x_scales, 9 * pairs, rows, pairs, slots, pairs, starts, 384, *ends, active, 384,
-        experts, 4096, firsts, 4096, tiles, 1, *of(w, s, r), *no, 0, 0, band, m * int(group) * 64, turns, m * int(group),
+        experts, 4096, firsts, 4096, tiles, 1, *of(w, s, r), *no, 0, 0, band, m * int(group) * 64, turns,
+        m * int(group),
         own, q * int(stride) // 4, 0, next, 1, first_tile, count, group, width, stride, band_from, first_row,
         u32s(q, split, a, b, NEVER), at(state, RESERVED), 48, which, 'ring_control', 16384, 0, 0, 0, 0, 0, 0,
         int(one_fence == 'true'), 0, 0, 1, shared_x, 36 * m, shared_xs, 9 * m, shared_w, 184320, shared_ws, 1440,

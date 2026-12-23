@@ -290,7 +290,7 @@ impl Long {
         let blocks = ((all.div_ceil(TASK[0]) + EXPERTS) * columns).min(2 * all / (TASK[0] + 1) * columns);
         check!(blocks <= TASKS, "{blocks} tasks of up to {TASKS}");
         macro_rules! up {
-            ($launch:ident, $prepare:ident, $threads:literal, $shared:literal $(, $prime:literal)?) => {{
+            ($launch:ident, $prepare:ident, $threads:literal, $shared:literal $(, $more:expr)?) => {{
                 let program = &kernels.prefill.$launch;
                 program.$launch(
                     stream,
@@ -318,8 +318,8 @@ impl Long {
                     INNER as u32,
                     &*stream.read(&pairs.tasks, ..)?.of()?,
                     &*stream.read(&pairs.count, ..)?,
-                    $($prime,)?
-                )?;
+                    $($more,)?
+                )?
             }};
         }
         if b.rows.end < FED {

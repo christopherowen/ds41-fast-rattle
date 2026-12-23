@@ -51,10 +51,10 @@ impl Attention {
         let queries = Queries { coded: part(AT_CODED, CODED), counts: part(AT_COUNTS, COUNTS) };
         multiply(on, &chooser.queries, rows, batch, plain.clone())?;
 
-        let program = &kernels.prefill.window;
-        program.turn_heads(
+        let (window, program) = (&kernels.prefill.window, &kernels.attention.pack_queries);
+        window.turn_heads(
             stream,
-            &*kernels.two([m.div_ceil(8), 1], [32, 8], |shape| program.prepare_turn_heads(shape))?,
+            &*kernels.two([m.div_ceil(8), 1], [32, 8], |shape| window.prepare_turn_heads(shape))?,
             &mut *stream.write(&mut rows.shared, plain.clone())?.of()?,
             &*pass.read_rows(stream, Part::Positions, own.clone())?.of()?,
             &*self.speeds_of(stream, number)?,
@@ -64,7 +64,6 @@ impl Attention {
         )?;
         {
             let ([plain], [coded]) = stream.parts(&mut rows.shared, [plain], [queries.coded.clone()])?;
-            let program = &kernels.attention.pack_queries;
             program.pack_queries(
                 stream,
                 &*kernels.one(m, 128, |shape| program.prepare_pack_queries(shape))?,
