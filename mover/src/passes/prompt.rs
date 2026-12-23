@@ -42,10 +42,6 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         super::embed(on, weights, pass, layers)?;
         pass.send_images(on.stream, work)?;
     }
-    // If no layer from 20 on has anything to do, the entries for later rows are still made.
-    if (from..to).contains(&TRIMS) && halves.len() == TRIMS {
-        compress(on, halves[TRIMS - 1], weights, slots, pass, layers)?;
-    }
     for half in halves.iter().filter(|half| (from..to).contains(&half.layer)) {
         if half.form == Form::Two {
             layers.run(on, *half, weights, slots, pass, engram)?;
@@ -59,6 +55,10 @@ pub fn run(all: &mut Loaded, work: &Work, asked: &[Asked]) -> Result<Answer> {
         }
         states::keep_means(on, *half, rank, &mut layers.rows, pass, slots)?;
         layers.run(on, *half, weights, slots, pass, engram)?;
+    }
+    // If no layer from 20 on has anything to do, the entries for later rows are still made.
+    if (from..to).contains(&TRIMS) && halves.len() == TRIMS {
+        compress(on, halves[TRIMS - 1], weights, slots, pass, layers)?;
     }
     if to < LAYERS {
         all.passes.paused = Some(Paused::stop(all, work, &halves)?);
