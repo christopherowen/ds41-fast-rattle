@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Chooses slabs for tests/slabs_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "slabs_run",
+    deps = [
+        "//pool",
+        "//slabs",
+        "@rattle//library/std",
+    ],
+)
