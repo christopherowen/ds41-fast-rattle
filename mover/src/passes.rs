@@ -2,54 +2,75 @@
 //! `29_decode_forward.cuh`, and `sample_from_slots_last_hidden_batch` of `35_slot_state.cuh`.
 
 mod decode;
+mod draft_head;
 mod graphs;
 mod head;
 mod moves;
+pub mod pause;
 mod prompt;
 mod states;
 
 use crate::check;
 use crate::device::{Device, Event};
-use crate::error::Result;
-use crate::kernels::On;
-use crate::layers::Layers;
+use crate::drafter;
+use crate::error::{Error, Result};
+use crate::kernels::{Kernels, On};
+use crate::layers::{Layers, ROUTED, ROUTES};
 use crate::memory::Pinned;
-use crate::model::{HIDDEN, VOCABULARY};
+use crate::model::{HIDDEN, RANKS, VOCABULARY};
 use crate::mover::Loaded;
-use crate::not_ported;
 use crate::orders::{Answer, Asked, Sampling};
 use crate::pass::{Part, Pass};
 use crate::slots::Slots;
 use crate::weights::Weights;
 use crate::work::{Kind, SLOTS};
+use draft_head::DraftHead;
 use graphs::Graphs;
 use head::{Head, Suspects};
+use pause::Paused;
 
 /// What passes have on the GPU for themselves: what the head needs, and the graphs of decode passes.
 pub struct Passes {
     graphs: Graphs,
     head: Head,
+    /// The head for the drafter.
+    pub draft_head: DraftHead,
     /// When a pass with drafts has ended but for what the drafter gets of it. `ev_fwd_out`.
     ended: Event,
+    /// A chunk of a prompt that has stopped between two layers.
+    paused: Option<Paused>,
     /// For each slot the weights 1, 0, 0 and 0.
     first: Pinned<f32>,
+    /// `Rows::routes` of the last decode pass, and of how many rows. `h_tetris_eids`.
+    routes: Pinned<u16>,
+    routed: Option<usize>,
 }
 
 impl Passes {
-    pub fn new(device: &Device) -> Result<Self> {
+    pub fn new(device: &Device, kernels: &Kernels, weights: &Weights) -> Result<Self> {
         let mut first = device.pinned("h_first_stream", 4 * SLOTS)?;
         first.values_mut(..)?.iter_mut().step_by(4).for_each(|weight| *weight = 1.0);
-        Ok(Self { graphs: Graphs::default(), head: Head::new(device)?, ended: device.event("ev_fwd_out")?, first })
+        let (graphs, head, ended) = (Graphs::default(), Head::new(device)?, device.event("ev_fwd_out")?);
+        let draft_head = DraftHead::new(device, kernels, &weights.head)?;
+        let mut routes = device.pinned("h_tetris_eids", ROUTED.len() * ROUTES * 6)?;
+        routes.values_mut(..)?.fill(u16::MAX);
+        Ok(Self { graphs, head, draft_head, ended, paused: None, first, routes, routed: None })
     }
 }
 
 /// `Order::Run`. `work` are the words that rank 0 wrote for all ranks.
 pub fn run(all: &mut Loaded, _as_many: bool, asked: &[Asked], work: &[u32]) -> Result<Answer> {
     let work = all.tables.follow(work)?;
+    check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());
+    drafter::catch_up(all)?;
+    pause::follow(all, &work)?;
+    all.passes.routed = None;
     let on = all.gpu.on();
     all.slots.save(on, &work)?;
     all.slots.send(on.stream, &work)?;
-    all.pass.send(on.stream, &work, asked, &all.slots)?;
+    if work.from == 0 {
+        all.pass.send(on.stream, &work, asked, &all.slots)?;
+    }
     match work.kind()? {
         Kind::Decode => decode::run(all, &work),
         Kind::Prompt | Kind::PromptEnd => prompt::run(all, &work, asked),
@@ -75,9 +96,37 @@ fn embed(on: On<'_>, weights: &Weights, pass: &Pass, layers: &mut Layers) -> Res
     Ok(())
 }
 
-/// `Order::Warm`. `prewarm_prefill_cluster_agreed`.
-pub fn warm(_all: &mut Loaded) -> Result<Answer> {
-    not_ported!("warming up")?;
+/// `Order::Experts`. `get_last_tetris_row_eids`, for all rows at once.
+pub fn experts(all: &Loaded) -> Result<Answer> {
+    let Some(rows) = all.passes.routed else {
+        return Err(Error::new("the last pass has left no experts here"));
+    };
+    let ids = all.passes.routes.values(..)?;
+    let mut words = Vec::with_capacity(rows * ROUTED.len() * 3);
+    for row in 0..rows {
+        for layer in 0..ROUTED.len() {
+            let six = &ids[(layer * ROUTES + row) * 6..][..6];
+            words.extend(six.chunks_exact(2).map(|two| u32::from(two[0]) | u32::from(two[1]) << 16));
+        }
+    }
+    Ok(Answer::Experts(words))
+}
+
+/// `Order::Warm`: all ranks are ready, and will launch the same for the same work. `prewarm_prefill_cluster_agreed`.
+///
+/// Whatever a rank has found out about its own machine, and goes by when it launches, belongs into `own`.
+pub fn warm(all: &mut Loaded) -> Result<Answer> {
+    let Loaded { gpu, slots, pass, .. } = all;
+    let own = [pass.most(), slots.pages.count(), slots.pages.slab()];
+    let bytes: Vec<u8> = own.iter().flat_map(|&number| (number as u64).to_le_bytes()).collect();
+    let said = gpu.ring.gather_host(&bytes)?;
+    check!(said.len() == RANKS * bytes.len(), "{} bytes from all ranks", said.len());
+    for (rank, theirs) in said.chunks_exact(bytes.len()).enumerate() {
+        check!(theirs == bytes, "rank {rank} has other room for rows and pages than {own:?}");
+    }
+    gpu.stream.finish()?;
+    gpu.ring.check()?;
+    check!(gpu.ring.vote(true)?, "another rank isn't ready");
     Ok(Answer::Done)
 }
 
@@ -88,6 +137,7 @@ pub fn warm(_all: &mut Loaded) -> Result<Answer> {
 pub fn sample(all: &mut Loaded, asked: &[Sampling]) -> Result<Answer> {
     let count = asked.len();
     check!(0 < count && count <= SLOTS, "a token for {count} slots");
+    pause::check_whole(all, asked.iter().map(|of| of.slot))?;
     let Loaded { gpu, weights, slots, pass, layers, passes, .. } = &mut *all;
     let (on, stream, rows) = (gpu.on(), &gpu.stream, &mut layers.rows);
     stream.fill(&mut rows.streams, ..count * 4 * HIDDEN, 0)?;

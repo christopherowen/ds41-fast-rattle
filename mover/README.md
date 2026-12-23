@@ -26,7 +26,14 @@ This is also the guide for those who port the rest. Paths of ds41-fast are those
 | `long.rs`, `long/` | the lower layers of long prompts, whose rows go in two batches; `long/plan.rs` has their sizes |
 | `tiles.rs` | matrices that a kernel reads tile by tile, and their products |
 | `ring.rs` | what the ranks do together, as a trait |
-| `layers/attention.rs`, `passes.rs`, `drafter.rs` | only where they start |
+| `passes.rs`, `passes/prompt.rs`, `passes/decode.rs` | a pass from its tokens to the next ones, `Warm` and `Sample` |
+| `passes/graphs.rs` | the graphs of decode passes |
+| `passes/head.rs`, `passes/draft_head.rs` | the head: each rank's best token, and the head's forms for the drafter |
+| `passes/states.rs` | the rows that a pass leaves behind for the head and the drafter |
+| `passes/moves.rs` | how rows change places when the ranks share them in another way from a layer on |
+| `passes/pause.rs` | a chunk of a prompt that stops between two layers |
+| `faults.rs` | what kernels find wrong, and whose rows it was |
+| `layers/attention.rs`, `drafter.rs` | only where they start |
 | `bin/traced.rs` | gives the mover the orders for all phases of `original.cu`, with the stand-ins of `tests/trace` |
 
 What isn't ported says so with `not_ported!`, and there the mover ends like after any other error. Only `bin/traced.rs`
@@ -172,6 +179,7 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 15 | `Sample` | (slot, position, sample)* | Tokens |
 | 16 | `Ahead` | slot, first position, token* | Done |
 | 17 | `Stop`, the last one | | Done |
+| 32 | `Experts`, only on rank 0 | | Experts |
 
 | Kind | Answer | Words |
 |---|---|---|
@@ -180,10 +188,27 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 3 | `Tokens` | token*, or none where a row had numbers that aren't any |
 | 4 | `Drafts` | token*, how sure (bits of a float)* |
 | 5 | `Failed`, the last one | text |
+| 32 | `Experts` | word*: twelve for each row |
 
 The last list of `Run` is the message of `share/src/lib.rt` as it is: rank 0 writes it for all ranks, and each engine
-passes it on. It has the rows, the tokens and the pages. The kinds of answers and orders from 32 on are for what is
-left: the ring's set-up, images, and masks for grammars.
+passes it on. It has the rows, the tokens and the pages.
+
+Orders and answers from 32 on came later than the others. These numbers are given out, for both alike:
+
+| Kinds | For |
+|---|---|
+| 32 | `Experts` |
+| 33 to 39 | the ring's set-up |
+| 40 to 47 | images |
+| 48 to 55 | masks for grammars |
+
+`Experts` asks which experts the rows of the last `Run` got. The planner of branches for a single stream goes by that.
+The order has no words. It is only for rank 0, after a decode pass of up to 64 rows and before the next `Run`. At any
+other time it is an error, which ends the mover. The answer is a list, so its first word is how many follow: twelve for
+each row of that pass. The rows are in the order in which the pass had them: all of its first part, then all of its
+second one, and so on. A row's twelve words are three for layer 8, three for layer 16, three for layer 24 and three for
+layer 36. Each word has two numbers of experts, the first one in the low half. The six of a layer are in the order of
+their numbers, and 65535 stands for none, if the row had numbers that aren't any.
 
 Rules for the engine that follow from this:
 
@@ -280,7 +305,7 @@ and each step of a batch is a function in `long/`:
   14,336 rows on `up` runs a kernel with a block for each processor. It needs the scales of the experts in codes. A pack
   without them is refused, where ds41-fast takes another kernel without a word.
 - The last sums of a layer are still on their way when the next one starts. Between two layers `Long::is_open` says so.
-  A prompt that stops there has to finish them first, or keep the rows that they belong to. Neither is here yet.
+  If a prompt stops there, `passes/pause.rs` keeps the rows that they belong to.
 - A pass with images can't go in two batches. The plan has to give it another form.
 - `Experts::pairs` has the buffers of the sorted pairs. Prompts in one batch use the same ones.
 - The functions of `long/mixes.rs` take `Places`, and those of `long/bands.rs` take `Bands`, so rows in one batch use
@@ -319,9 +344,25 @@ In the trace of the default launch these have no part either: `forward_tokens_pa
 `verify_dspark_block_distributed` (`33`, 1,570 lines). cuBLASLt and `forward_prefill_pingpong_range` do. Prompts take
 the latter from 7,168 rows on.
 
-What cuBLASLt offers isn't settled. ds41-fast asks it for a way that doesn't split K, and takes a kernel of its own if
-there is none, without a word. Nobody has compared the results of the two here, and two ranks may take different ones.
-It seems better that the mover refuses to start then, but that is for the owner to decide.
+## When it refuses to start
+
+ds41-fast often goes on with other kernels when something is missing at the start: memory, a kernel's setting, a way of
+cuBLASLt. Some of these change the numbers, others only the speed. Mostly nobody hears of it, and the ranks compare only
+a part of what they chose. The mover has one way, and ends with a message if that isn't there. What a package still has
+to do for it has the package's number:
+
+- **Memory.** Whatever can't be allocated is an error, also the forms of weights that only save time: the drafter's of
+  the head (`passes/draft_head.rs`), those of `wo_b`, `wq_b` and `wo_a` (1), its dense matrices and its small head
+  (4), and the buffers of long prompts (5). ds41-fast also chooses by free memory how a long prompt runs, and does so
+  anew for each prompt. Here the engine's work alone decides it (`layers/plan.rs`).
+- **Weights** of another type than the one that the kernels are for (`Pack::tensor`).
+- **cuBLASLt** (1): each shape that prompts use is asked for at the start. If there is no way that doesn't split K for
+  one of them, the mover refuses to start. What it chose goes into `own` in `passes::warm`, so that ranks with
+  different ways refuse too. ds41-fast takes a kernel of its own then. Its ranks compare whether they have cuBLASLt,
+  and which version, but not that.
+- **Graphs.** A graph that can't be captured is an error. In ds41-fast this rank then launches the kernels one by one,
+  and after two such errors never tries again.
+- **All ranks** compare what they were loaded with in `Warm`, and vote. No rank answers `Done` before all are ready.
 
 ## Different on purpose
 
@@ -342,6 +383,16 @@ It seems better that the mover refuses to start then, but that is for the owner 
 - Buffers for `-1` are filled once, and not first with zeros.
 - The keys of a batch have no room for queries. ds41-fast gathers these too if a switch says so.
 - Buffers aren't freed at the end. The process ends, and the driver takes them.
+- How a prompt runs follows from the work alone, which is the same on all ranks. So they don't ask each other for it
+  before each prompt.
+- When a prompt drops so many rows that each rank has all of them from then on, they are gathered with copies and the
+  gather that all other moves use. ds41-fast has two kernels for that case, `rt_sp_ced_pack_h4_ranges_kernel` and
+  `rt_sp_ced_unpack_h4_ranges_kernel`. None of the traced phases comes to that, but a chunk of 1000 rows does, if 2000
+  tokens come after it.
+- A prompt with fewer than 640 rows and images runs the same kernels as one without. ds41-fast has other ones there for
+  some numbers of rows.
+- The mover forgets a chunk that has stopped between two layers when its slot is cut or starts over. ds41-fast lets the
+  chunk run to its end first.
 - The device isn't waited for as a whole. The mover waits for its streams.
 
 ## What is left
@@ -355,9 +406,13 @@ default, of all that are code (`tests/trace/default_lines.txt`).
 |---|---|---|---|
 | 1 Attention | `layers/attention.rs`, `layers/attention/`, `products.rs` | `25_attention`; `run_kv_source_write` and `_impl` of `24_engram_kv_write`; `23_cqsp_comm` but for the Engram; cuBLASLt with `prewarm_prefill_cublaslt` of `22_init_lifecycle` | 1,060 of 1,610 |
 | 2 Experts and the layer | `layers/experts.rs`, `layers/experts/`, `layers/mod.rs`, `layers/mixes.rs` | `26_moe`, `27_layer_forward` | 880 of 1,660 |
-| 3 Passes and the head | `passes.rs`, `passes/` | `29_decode_forward`, `27b_prefill_slice`; `prewarm_prefill_cluster_agreed` of `22_init_lifecycle`; `sample_from_slot_last_hidden` of `35_slot_state` | 1,520 of 2,860 |
+| 3 Passes and the head, which are there | `passes.rs`, `passes/`, `faults.rs` | `29_decode_forward`, `27b_prefill_slice`; `prewarm_prefill_cluster_agreed` of `22_init_lifecycle`; `sample_from_slot_last_hidden` of `35_slot_state` | 1,520 of 2,860 |
 | 4 Drafter | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
 | 5 Long prompts | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
+
+Package 3 is done but for what needs the others. Which graphs a decode pass captures and runs is compared, but not how
+much is in them, as long as launches are missing (`same/passes.py`). No order asks for logits or brings a grammar's mask
+yet.
 
 They compare: 1 its launches in all `prefill_*` and `decode_*`, 2 the same for the experts and the ends of layers, 3
 whole phases, `start`, `warm` and `sample`, 4 `draft_*` and the seeds at the start of `decode_*`, and 5 `prefill_9000`
@@ -367,8 +422,8 @@ Notes for them:
 
 - `init` of `22_init_lifecycle` (550 lines) is mostly buffers. Each package makes its own in its `new`. That is also
   where the second forms of the weights are made that only it uses: `z2b` for `wo_b`, `wq_b` and `wo_a` (1), for the
-  shared `w2` and the tables of `build_w2_table` (2), the INT8 head (3), and the drafter's heads (4). `destroy` (520
-  lines) needs no port.
+  shared `w2` and the tables of `build_w2_table` (2), the head for the drafter (3, `passes/draft_head.rs`), and the
+  drafter's own (4). `destroy` (520 lines) needs no port.
 - `layers/plan.rs` decides before a pass starts which rows each layer works on, and in which form, and `Layers::run`
   gets a `Halves` for each layer. `Few` is for slots that write. Prompts have the other forms, which run the kernels
   for many rows (`force_prefill_kernels`) whatever the count is: `Many`, where each rank has all rows, and `Blocks` and
@@ -396,6 +451,19 @@ Notes for them:
   found by its first layer, by `Engram::way`, and by `Alike`: what the kernels are chosen by. What is launched in a
   decode pass may depend on nothing else, and everything that the mover remembers has to be as before after a graph,
   since nothing of it happens when the graph runs again.
+- The kernel that chooses the experts of a few rows also gives them to `rows.routes`, in the layers `ROUTED`, for up to
+  `ROUTES` rows, and on rank 0 (2). The end of a decode pass copies them to the host for `Experts`.
+- `layers/attention.rs` has `compress`, which `passes/prompt.rs` calls for layer 20: all rows of the chunk are
+  compressed there, although only the last ones go on. Its input has been made by then (1).
+- What a chunk that stops between two layers still needs of the buffers that decode passes use has to be in
+  `Paused::copy` in `passes/pause.rs`. The choice of entries belongs there too, `d_comp_topk` and `d_cqsp64_topk_phys`
+  (1): see `same/pause.py`. Two batches (5) may stop as well. What they leave for the next layer has to be in buffers
+  that no decode pass writes.
+- `passes::run` calls the drafter where ds41-fast does (4). `catch_up` comes before each pass, before `Draft` and before
+  `Keep`. `seed` and `stage` come after decode passes, and `seed_prompts` after prompts: at once if no token was
+  chosen, and else only as a note for `catch_up`. `forget` comes with `Cut` and `Reset`.
+- The drafter reads the head from `passes.draft_head` (4). Its codes are `Draft5` for scans, and `SevenBits` for the
+  scores of the tokens that a scan finds.
 - 3 owns the graphs. `Stream::capture` records what a stream is given. Another stream joins when it waits for an event
   that was recorded in the graph, and from then on its work is in the graph too. In the end the first stream has to
   have waited for all of that. What would go wrong is refused: work on a stream that isn't in the graph, a wait in the
@@ -414,8 +482,8 @@ Notes for them:
 - `Slots::cut` and `Slots::join` end in `drafter::take_rows`, the rows that the drafter needs (4). It is only called
   when rows stay, and until it is there such orders fail after all else that they do.
 - `Slots` has the states after the rows of a pass, `pass_last` and `pass_taps`, which the end of a pass fills (3).
-  ds41-fast forgets faults of the experts' tables when a slot goes back (`clear_rolled_back_slot_fault`). That comes
-  with the memory for these faults (3).
+- Kernels that find a fault write it to `slots.faults` (`faults.rs`). The host reads it with the tokens, and forgets it
+  when the slot goes back.
 
 Beside `src/runtime`, and in none of the packages: the ring (`src/gpu_direct_ring.cpp`, 4,009 lines,
 `include/ds41_wormhole_roce.*`, 3,732, and the connections of `src/engine/06_cluster_mesh.cuh`), the Engram's store

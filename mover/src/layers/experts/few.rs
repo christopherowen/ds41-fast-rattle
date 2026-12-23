@@ -9,10 +9,9 @@ use crate::check;
 use crate::device::{Device, Event};
 use crate::error::Result;
 use crate::kernels::On;
-use crate::layers::{Halves, Rows};
+use crate::layers::{Halves, ROUTED, ROUTES, Rows};
 use crate::memory::{Buffer, Place, Table};
 use crate::model::{EXPERTS, HIDDEN, INNER, RANKS, SCALED};
-use crate::not_ported;
 use crate::packed::Packed;
 use crate::ring::Sent;
 use crate::weights::{self, FeedForward, Weights};
@@ -129,11 +128,10 @@ impl Experts {
         if count > TOGETHER {
             self.score(on, weights, 0..count, rows)?;
         }
-        // PLACE FOR `Rows::routes`: rank 0 tells the engine which experts the rows chose in four layers.
-        if rank == 0 && matches!(layer, 8 | 16 | 24 | 36) && count <= 64 {
-            not_ported!("the experts of the rows, for the engine")?;
-        }
-        self.pick_and_list_few(on, weights, count, None)?;
+        // Rank 0 tells the engine which experts the rows got in four layers.
+        let place = ROUTED.iter().position(|&routed| routed == layer).filter(|_| rank == 0 && count <= ROUTES);
+        let routes = place.map(|place| place * ROUTES * CHOSEN).map(|start| start..start + count * CHOSEN);
+        self.pick_and_list_few(on, weights, count, routes.map(|range| (&mut rows.routes, range)))?;
         if count <= AT_ONCE {
             return self.both(on, &weights.experts, layer, count, rows);
         }

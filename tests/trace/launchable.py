@@ -46,7 +46,9 @@ for path in sorted(folder.glob('*/src/**/*.rs')):
         else: good += 1
     crate = path.relative_to(folder).parts[0]
     # A module that a macro makes has the name of its kernel.
-    for name in (re.findall(r'#\[kernel\b.*?\]\s*(?:#\[.*?\]\s*)*pub fn (\w+)', text, re.S)
+    inside = r'(?:[^\[\]]|\[[^\[\]]*\])*'
+    between = rf'(?:(?:#\[{inside}\]|//[^\n]*)\s*)*'
+    for name in (re.findall(rf'#\[kernel\b{inside}\]\s*{between}pub (?:unsafe )?fn (\w+)', text)
                  + re.findall(r'^    (\w+) = (?:\w+::)*\1,$', text, re.M)):
         crates[name].add(crate)
 for name, both in sorted(crates.items()):
