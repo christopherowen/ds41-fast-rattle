@@ -529,9 +529,8 @@ buffer in `Rows`. "Lines" are those of the code that ran by default, of all that
 | 4 Drafter, which is there | `drafter.rs`, `drafter/` | `30_dspark_window`, `31_dspark_body`, `32_dspark_draft`; the three setters of `33_verify`; `stage_dspark_seed`, `commit_staged_seed`, `run_seed_stage_body` and `clear_seed_graphs` of `37_early_work` | 1,160 of 2,790 |
 | 5 Long prompts, which are there but for what they need of 1 | `long.rs`, `long/` | `28_prefill_pingpong` | 880 of 2,070 |
 
-Package 3 is done but for what needs the others. Which graphs a decode pass captures and runs is compared, but not how
-much is in them, as long as launches are missing (`same/passes.py`). No order asks for logits or brings a grammar's mask
-yet.
+Package 3 is done but for what images put into their rows. The graphs of a decode pass are compared whole, and so is
+how many steps each has. No order asks for logits or brings a grammar's mask yet.
 
 Package 4 has the default way only. Drafts with a second model (`EAGLE3`), the check of whole blocks
 (`verify_dspark_block_distributed`), `GLP`, `SAM_SOFT_PRIOR` and `PROPOSAL_CALIBRATE` are off in ds41-fast, and not
