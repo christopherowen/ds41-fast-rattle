@@ -30,6 +30,8 @@ pub struct Disk {
 
 struct Inner {
     store: rows::Store,
+    /// All ranks have tables that belong together.
+    agreed: bool,
     /// Rows as the disk has them: for each layer those of a decode pass and those of a prompt. `pf_raw_buf_`.
     here: [[Pinned<u8>; 2]; 2],
     /// The same on the GPU, one block of them. Layer 14's for a decode pass have a buffer of their own, since another
@@ -57,8 +59,9 @@ fn ours<T>(result: mover_engram::error::Result<T>) -> Result<T> {
 }
 
 impl Disk {
-    /// Opens the tables in `folder` for passes of up to `most` rows. All ranks do this at the same point, and find out
-    /// whether their tables belong together. `later` MiB of memory are still going to be taken by others.
+    /// Opens the tables in `folder` for passes of up to `most` rows. `later` MiB of memory are still going to be taken by
+    /// others. This may take longer on one rank than on another, and an exchange only waits for seconds. So the ranks
+    /// find out in the first fetch whether their tables belong together.
     pub fn open(
         device: &Device, mesh: Rc<RefCell<Mesh>>, hash: &Path, folder: &Path, most: usize, later: u64,
     ) -> Result<Self> {
@@ -74,8 +77,7 @@ impl Disk {
         let there_14 = device.zeros("d_engram_raw_stage_l14", FEW * TOKEN)?;
         // The cache gets what is left when all this is there.
         let store = ours(rows::Store::open(hash, folder, me, ours(cache_mib(later))?))?;
-        ours(mesh.borrow_mut().hosts(|hosts| store.agree(hosts)))?;
-        Ok(Self { mesh, inner: RefCell::new(Inner { store, here, there, there_14 }) })
+        Ok(Self { mesh, inner: RefCell::new(Inner { store, agreed: false, here, there, there_14 }) })
     }
 }
 
@@ -95,9 +97,15 @@ impl Store for Disk {
         check!(late || layer == ENGRAM_LAYERS[0], "layer {layer} has no Engram");
         check!(to.len() == fours.len() * LOOKED, "room for {} numbers, and {} rows", to.len(), fours.len());
         let On { kernels, stream, .. } = on;
-        let Inner { store, here, there, there_14 } = &mut *self.inner.borrow_mut();
+        let Inner { store, agreed, here, there, there_14 } = &mut *self.inner.borrow_mut();
         let mut places = Here { places: here, stream };
-        let found = ours(self.mesh.borrow_mut().hosts(|hosts| store.fetch(hosts, late, fours, &mut places)))?;
+        let found = ours(self.mesh.borrow_mut().hosts(|hosts| {
+            if !*agreed {
+                store.agree(hosts)?;
+                *agreed = true;
+            }
+            store.fetch(hosts, late, fours, &mut places)
+        }))?;
         let rows = found.tokens.len();
         if rows == 0 {
             return Ok(());
