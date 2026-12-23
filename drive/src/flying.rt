@@ -1,5 +1,6 @@
 //! From a planned pass to what the mover needs of it, and from its answer back.
 
+ghost { from Rattle.drive.specs use Asks, line_of };
 ghost { from native.List use length };
 
 use begin::Pasts;
@@ -47,19 +48,33 @@ fn fewer(count: usize) -> u32
     if count > 4294967295 { 4294967295 } else { count as u32 }
 }
 
-/// What the mover has to know of each part of a pass beside its rows.
+/// What there is to know of this request.
+#[total]
+pub fn line_of(lines: &[Line], id: u64) -> Option<Line>
+    ensures { result ≡ line_of id lines.now }
+{
+    for &line in lines {
+        if line.id == id {
+            return Some(line);
+        }
+    }
+    None
+}
+
+/// What the mover has to know of each part of a pass beside its rows. Each gets what its own request asked for.
 #[total]
 pub fn asked_for(engine: &Engine, lines: &[Line], kind: u32, parts: &[Part], which: &[usize]) -> Option<Vec<Asked>>
     ensures { (all : _) → result ≡ Some all → length all ≡ length which.now }
+    ensures own { (all : _) → result ≡ Some all → Asks engine.now lines.now kind parts.now which.now all }
 {
     let mut all = Vec::new();
     for &at in which {
-        if at >= parts.len() || parts[at].slot as usize >= lines.len() {
+        if at >= parts.len() || parts[at].slot >= engine.memory().count() {
             return None;
         }
-        let slot = parts[at].slot;
-        let line = lines[slot as usize];
-        all.push(Asked { prompt: if kind == DECODE { 0 } else { prompt_of(engine, slot) }, sample: line.sample });
+        let job = engine.job(parts[at].slot)?;
+        let line = line_of(lines, job.id)?;
+        all.push(Asked { prompt: if kind == DECODE { 0 } else { job.prompt }, sample: line.sample });
     }
     Some(all)
 }
