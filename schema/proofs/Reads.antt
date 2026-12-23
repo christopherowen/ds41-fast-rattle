@@ -1,0 +1,250 @@
+-- Reading a schema.
+from RattleGenerated.Prelude use ThisTarget
+mod Reads {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.schema.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Lemmas.Traits.Cmp use list_ties
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.schema.crate.proofs.Drops use entry-smaller
+from Rattle.schema.specs use
+    allowed, and_then, ascii, each, find, first_property, has_key, is_there, items_in, joined, keys_fine, made, made_with, may_nest, name_fine, names_fine,
+    note_fine, properties, properties_in, read, require_at, size, size_entries, size_entry, types_in
+from Rattle.schema.specs.Lemmas.Numbers use take-one
+from Rattle.schema.types use
+    json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-back, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view,
+    json-Entry-list-view-back, json-Json as Json, read-Types as Types, tree-Property as Property, tree-Schema as Schema
+from Rattle.core.specs.Traits.Cmp use list_eq, nat_cmp, text_eq
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, set, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+not-text : (bytes : List ℕ) → ¬ (IsUtf8 bytes) → is_utf8 bytes ≡ false
+not-text bytes isnt = go (is_utf8 bytes) refl
+  where
+    go : (says : Bool) → is_utf8 bytes ≡ says → says ≡ false
+    go true is = absurd (isnt (test_out bytes is))
+    go false _ = refl
+
+pub words-is_text-returns : goal.words-is_text-returns-goal
+words-is_text-returns known = elim known.match-from_utf8.branch [
+  | inl way ↦ grind (test_in, way)
+  | inr way ↦ grind (not-text, way)
+]
+
+same-eq : (a b : List ℕ) → list_eq eqb a b ≡ text_eq a b
+same-eq a b = list_ties eqb nat_cmp (λ x y. grind) a b
+
+pub words-is-returns : goal.words-is-returns-goal
+words-is-returns known = grind (same-eq known.args.text.now known.args.other.now)
+
+suc-is : (i : ℕ) {next : ℕ} → next ≡ i + 1 → next ≡ suc i
+suc-is i is = omega only is
+
+-- ## Words
+
+key-goes : (types : Option Types) (entries : List Entry) (at : ℕ) (key : List ℕ) (value : Json) → get_elem? entries at ≡ some (Entry.make key value)
+    → allowed types key ≡ true → note_fine key value ≡ true → has_key key (take at entries) ≡ false
+    → keys_fine types (take at entries) (drop at entries) ≡ keys_fine types (take (suc at) entries) (drop (suc at) entries)
+key-goes types entries at key value there a b c =
+    ap (keys_fine types (take at entries)) (drop_at entries at there) ∙ go
+      ∙ ap (λ before. keys_fine types before (drop (suc at) entries)) (sym (taken entries at there))
+  where
+    go : keys_fine types (take at entries) (Entry.make key value ∷ drop (suc at) entries)
+        ≡ keys_fine types (take at entries ++ [ Entry.make key value ]) (drop (suc at) entries)
+    go = rw (a, b, c) refl
+    taken : (entries : List Entry) (at : ℕ) {entry : Entry} → get_elem? entries at ≡ some entry → take (suc at) entries ≡ take at entries ++ [ entry ]
+    taken [] _ never = absurd (grind_qf only never)
+    taken (a ∷ rest) zero is = grind_qf only is
+    taken (a ∷ rest) (suc at) is = ap (a ∷◌) (taken rest at is)
+
+name-goes : (entries : List Entry) (at : ℕ) (key : List ℕ) (value : Json) → get_elem? entries at ≡ some (Entry.make key value)
+    → name_fine key ≡ true → has_key key (take at entries) ≡ false
+    → names_fine (take at entries) (drop at entries) ≡ names_fine (take (suc at) entries) (drop (suc at) entries)
+name-goes entries at key value there a c =
+    ap (names_fine (take at entries)) (drop_at entries at there) ∙ go
+      ∙ ap (λ before. names_fine before (drop (suc at) entries)) (sym (taken entries at there))
+  where
+    go : names_fine (take at entries) (Entry.make key value ∷ drop (suc at) entries)
+        ≡ names_fine (take at entries ++ [ Entry.make key value ]) (drop (suc at) entries)
+    go = rw (a, c) refl
+    taken : (entries : List Entry) (at : ℕ) {entry : Entry} → get_elem? entries at ≡ some entry → take (suc at) entries ≡ take at entries ++ [ entry ]
+    taken [] _ never = absurd (grind_qf only never)
+    taken (a ∷ rest) zero is = grind_qf only is
+    taken (a ∷ rest) (suc at) is = ap (a ∷◌) (taken rest at is)
+
+pub read-keys_fine-loop-at-preserved : goal.read-keys_fine-loop-at-preserved-goal
+read-keys_fine-loop-at-preserved known =
+    let entries = known.args.entries.now in
+    let at = known.loop-at.at in
+    let entry = known.fields_of-entry in
+    let next = suc-is at known.at.is in
+    let goes = key-goes known.args.types.now entries at entry.key entry.value (known.element-entries.is ∙ ap some entry.is)
+        (grind only (known.allowed.ensures.value, known.deref.ensures.value, known.if-not-allowed-1.is))
+        (grind only (known.note_fine.ensures.value, known.deref-else-not-allowed-1.ensures.value, known.if-not-note_fine.is))
+        (grind only (known.has_key.ensures.value, known.deref-else-not-note_fine.ensures.value, known.split_at.ensures.front, known.if-has_key.is)) in
+    (omega only (known.loop-at-test.is, known.len.ensures.value, known.at.is),
+      ap (λ at. keys_fine known.args.types.now (take at entries) (drop at entries)) next ∙ sym goes ∙ known.loop-at.invariant.1)
+
+pub read-names_fine-loop-at-preserved : goal.read-names_fine-loop-at-preserved-goal
+read-names_fine-loop-at-preserved known =
+    let entries = known.args.entries.now in
+    let at = known.loop-at.at in
+    let entry = known.fields_of-entry in
+    let next = suc-is at known.at.is in
+    let goes = name-goes entries at entry.key entry.value (known.element-entries.is ∙ ap some entry.is)
+        (grind only (known.name_fine.ensures.value, known.deref.ensures.value, known.if-not-name_fine.is))
+        (grind only (known.has_key.ensures.value, known.deref-else-not-name_fine.ensures.value, known.split_at.ensures.front, known.if-has_key.is)) in
+    (omega only (known.loop-at-test.is, known.len.ensures.value, known.at.is),
+      ap (λ at. names_fine (take at entries) (drop at entries)) next ∙ sym goes ∙ known.loop-at.invariant.1)
+
+-- ## Names
+
+pub required-here : (names : List Property) (at : ℕ) (name : List ℕ) (is : Bool) (value : Schema) → get_elem? names at ≡ some (Property.make name is value)
+    → set names at (Property.make name true value) ≡ require_at at names
+required-here [] _ _ _ _ never = absurd (grind_qf only never)
+required-here (Property.make one was old ∷ rest) zero name is value there = same (inside there)
+  where
+    inside : {a b : Property} → some a ≡ some b → a ≡ b
+    inside it = grind_qf only it
+    same : Property.make one was old ≡ Property.make name is value → Property.make name true value ∷ rest ≡ Property.make one true old ∷ rest
+    same it = grind_qf only it
+required-here (first ∷ rest) (suc at) name is value there = ap (first ∷◌) (required-here rest at name is value there)
+
+pub read-need-returns-in-Some : goal.read-need-returns-in-Some-goal
+read-need-returns-in-Some known =
+    let kept = known.args.kept in
+    let names-are : known.borrow-deref_mut.new ≡ require_at known.in-Some.field-0 kept.names =
+        sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ names. set names known.in-Some.field-0 (Property.make known.fields_of-value.name true known.fields_of-value.value)) known.deref_mut.ensures.before
+          ∙ required-here kept.names known.in-Some.field-0 known.fields_of-value.name known.fields_of-value.required known.fields_of-value.value
+              (ap (λ names. get_elem? names known.in-Some.field-0) (sym known.deref_mut.ensures.before) ∙ known.element-value.is ∙ ap some known.fields_of-value.is) in
+    grind only (names-are, known.place_of.ensures.value, known.as_slice.ensures.value, known.in-Some.is)
+
+-- ## What is inside
+
+pub properties-found : (entries : Entries) (room : ℕ) → properties_in entries room
+    ≡ elim (find (ascii "properties") (json-Entry-list-view entries)) [ none ↦ some [] | some value ↦ properties value room ]
+properties-found json-Entry-list-nil _ = refl
+properties-found (json-Entry-list-cons (Entry.make key value) rest) room = go (text_eq key (ascii "properties")) (properties-found rest room)
+  where
+    go : (is : Bool)
+        → properties_in rest room ≡ elim (find (ascii "properties") (json-Entry-list-view rest)) [ none ↦ some [] | some value ↦ properties value room ]
+        → cond is (properties value room) (properties_in rest room)
+          ≡ elim (cond is (some value) (find (ascii "properties") (json-Entry-list-view rest))) [ none ↦ some [] | some value ↦ properties value room ]
+    go true _ = refl
+    go false is = is
+
+pub items-found : (entries : Entries) (room : ℕ) → items_in entries room
+    ≡ elim (find (ascii "items") (json-Entry-list-view entries)) [ none ↦ some Schema.Any | some value ↦ read value room ]
+items-found json-Entry-list-nil _ = refl
+items-found (json-Entry-list-cons (Entry.make key value) rest) room = go (text_eq key (ascii "items")) (items-found rest room)
+  where
+    go : (is : Bool)
+        → items_in rest room ≡ elim (find (ascii "items") (json-Entry-list-view rest)) [ none ↦ some Schema.Any | some value ↦ read value room ]
+        → cond is (read value room) (items_in rest room)
+          ≡ elim (cond is (some value) (find (ascii "items") (json-Entry-list-view rest))) [ none ↦ some Schema.Any | some value ↦ read value room ]
+    go true _ = refl
+    go false is = is
+
+pub found-smaller : (name : List ℕ) (entries : List Entry) (value : Json) → find name entries ≡ some value
+    → size value < size (Json.Obj (json-Entry-list-back entries))
+found-smaller _ [] _ never = absurd (grind_qf only never)
+found-smaller name (Entry.make key it ∷ rest) value is = go (text_eq key name) is (found-smaller name rest value)
+  where
+    go : (here : Bool) → cond here (some it) (find name rest) ≡ some value
+        → (find name rest ≡ some value → size value < size (Json.Obj (json-Entry-list-back rest)))
+        → size value < size (Json.Obj (json-Entry-list-back (Entry.make key it ∷ rest)))
+    go true same _ = let is : size it ≡ size value = ap size (inside same) in omega only is
+      where
+        inside : {a b : Json} → some a ≡ some b → a ≡ b
+        inside it = grind_qf only it
+    go false later smaller = let less = smaller later in omega only less
+
+inner : (entries : List Entry) → json-Entry-list-view (json-Entry-list-back entries) ≡ entries
+inner = json-Entry-list-view-back
+
+pub read-read-properties-names-smaller : goal.read-read-properties-names-smaller-goal
+read-read-properties-names-smaller known _ =
+    let found : find (ascii "properties") known.in-Obj.field-0 ≡ some known.in-Some.field-0.now =
+        grind only (known.find-2.ensures.value, known.deref-3.ensures.value, known.in-Some.is) in
+    let less = found-smaller (ascii "properties") known.in-Obj.field-0 known.in-Some.field-0.now found in
+    let whole = ap size known.in-Obj.is in
+    omega only (less, whole)
+
+pub read-read-read-items-smaller : goal.read-read-read-items-smaller-goal
+read-read-read-items-smaller known _ =
+    let found : find (ascii "items") known.in-Obj.field-0 ≡ some known.in-Some-find.field-0.now =
+        grind only (known.find-3.ensures.value, known.deref-4.ensures.value, known.in-Some-find.is) in
+    let less = found-smaller (ascii "items") known.in-Obj.field-0 known.in-Some-find.field-0.now found in
+    let whole = ap size known.in-Obj.is in
+    omega only (less, whole)
+
+in-object : (schema : Json) (entries : List Entry) (room : ℕ) → schema ≡ Json.Obj (json-Entry-list-back entries)
+    → read schema room ≡ made_with room entries (types_in (find (ascii "type") entries))
+        (elim (find (ascii "properties") entries) [ none ↦ some [] | some value ↦ properties value (room - 1) ])
+        (elim (find (ascii "items") entries) [ none ↦ some Schema.Any | some value ↦ read value (room - 1) ])
+in-object schema entries room is =
+    ap (λ it. read it room) is
+      ∙ ap (λ it. made_with room it (types_in (find (ascii "type") it)) (properties_in (json-Entry-list-back entries) (room - 1))
+            (items_in (json-Entry-list-back entries) (room - 1))) (inner entries)
+      ∙ ap (λ names. made_with room entries (types_in (find (ascii "type") entries)) names (items_in (json-Entry-list-back entries) (room - 1)))
+          (properties-found (json-Entry-list-back entries) (room - 1)
+            ∙ ap (λ it. elim (find (ascii "properties") it) [ none ↦ some [] | some value ↦ properties value (room - 1) ]) (inner entries))
+      ∙ ap (made_with room entries (types_in (find (ascii "type") entries)) _)
+          (items-found (json-Entry-list-back entries) (room - 1)
+            ∙ ap (λ it. elim (find (ascii "items") it) [ none ↦ some Schema.Any | some value ↦ read value (room - 1) ]) (inner entries))
+
+pub read-read-returns-in_err-names : goal.read-read-returns-in_err-names-goal
+read-read-returns-in_err-names known =
+    let entries = known.in-Obj.field-0 in
+    let whole = in-object known.args.schema.now entries known.args.room known.in-Obj.is in
+    grind only (whole, known.types_in-types.ensures.value, known.find.ensures.value, known.deref.ensures.value, known.in_ok-types.is,
+      known.find-2.ensures.value, known.deref-3.ensures.value, known.in-Some.is, known.properties-names.ensures.value, known.in_err-names.is,
+      known.saturating_sub-inside.ensures.value, known.keys_fine.ensures.value, known.deref-2.ensures.value, known.if-not-keys_fine.is,
+      known.may_nest.ensures.value, known.if-not-may_nest.is)
+
+no-items : (room : ℕ) (entries : List Entry) (types : Option (Option Types)) (names : Option (List Property)) → made_with room entries types names none ≡ none
+no-items _ _ none _ = refl
+no-items room entries (some types) names = go (keys_fine types [] entries && may_nest types room) names
+  where
+    go : (fine : Bool) (given : Option (List Property))
+        → cond fine (and_then given λ given. and_then {A = Schema} {B = Schema} none λ items. made room entries types given items) none ≡ none
+    go false _ = refl
+    go true none = refl
+    go true (some _) = refl
+
+pub read-read-returns-in_err-items : goal.read-read-returns-in_err-items-goal
+read-read-returns-in_err-items known =
+    let entries = known.in-Obj.field-0 in
+    let whole = in-object known.args.schema.now entries known.args.room known.in-Obj.is in
+    let nothing : elim (find (ascii "items") entries) [ none ↦ some Schema.Any | some value ↦ read value (known.args.room - 1) ] ≡ none =
+        grind only (known.find-3.ensures.value, known.deref-4.ensures.value, known.in-Some-find.is, known.read-items.ensures.value, known.in_err-items.is,
+          known.saturating_sub-inside.ensures.value) in
+    sym (whole ∙ ap (made_with known.args.room entries _ _) nothing ∙ no-items known.args.room entries _ _)
+
+pub read-read-returns : goal.read-read-returns-goal
+read-read-returns known =
+    let entries = known.in-Obj.field-0 in
+    let room = known.args.room in
+    let whole = in-object known.args.schema.now entries room known.in-Obj.is in
+    let names : elim (find (ascii "properties") entries) [ none ↦ some [] | some value ↦ properties value (room - 1) ] ≡ some known.match-find.names =
+        elim known.match-find.branch [
+          | inl way ↦ grind only (known.find-2.ensures.value, known.deref-3.ensures.value, way.in-None.is, way.new-names.ensures.value, way.names-is)
+          | inr way ↦ grind only (known.find-2.ensures.value, known.deref-3.ensures.value, way.in-Some.is, way.properties-names.ensures.value, way.in_ok-names.is,
+              way.names-is, known.saturating_sub-inside.ensures.value)
+        ] in
+    let items : elim (find (ascii "items") entries) [ none ↦ some Schema.Any | some value ↦ read value (room - 1) ] ≡ some known.match-find-2.items =
+        elim known.match-find-2.branch [
+          | inl way ↦ grind only (known.find-3.ensures.value, known.deref-4.ensures.value, way.in-None-find.is, way.items-is)
+          | inr way ↦ grind only (known.find-3.ensures.value, known.deref-4.ensures.value, way.in-Some-find.is, way.read-items.ensures.value, way.in_ok-items.is,
+              way.items-is, known.saturating_sub-inside.ensures.value)
+        ] in
+    grind only (whole, names, items, known.types_in-types.ensures.value, known.find.ensures.value, known.deref.ensures.value, known.in_ok-types.is,
+      known.keys_fine.ensures.value, known.deref-2.ensures.value, known.if-not-keys_fine.is, known.may_nest.ensures.value, known.if-not-may_nest.is,
+      known.made.ensures.value, known.deref-5.ensures.value)

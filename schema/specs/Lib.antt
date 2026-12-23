@@ -1,0 +1,14 @@
+-- What a schema means.
+pub mod Size
+pub mod Numbers
+pub mod Words
+pub mod Read
+pub mod Tree
+pub mod Table
+pub mod Lemmas
+pub from Size use *
+pub from Numbers use *
+pub from Words use *
+pub from Read use *
+pub from Tree use *
+pub from Table use *

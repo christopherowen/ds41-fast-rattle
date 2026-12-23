@@ -1,0 +1,72 @@
+-- Digits and their numbers.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.grammar.specs use is_digit
+from Rattle.schema.specs.Numbers use after_digits, digits_of, if_small, power_of, size_of, zeros_after, zeros_at_end
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, take
+from native.Nat use one-le-pow, suc-mul
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The digits at the front
+
+pub take-one : (text : List ℕ) (at c : ℕ) → get_elem? text at ≡ some c → take (suc at) text ≡ take at text ++ [ c ]
+take-one [] _ _ never = absurd (grind_qf only never)
+take-one (a ∷ rest) zero c is = grind_qf only is
+take-one (a ∷ rest) (suc at) c is = ap (a ∷◌) (take-one rest at c is)
+
+pub one-digit : (text : List ℕ) (at c : ℕ) → get_elem? text at ≡ some c → is_digit c ≡ true
+    → digits_of text ≡ take at text ++ digits_of (drop at text) → after_digits text ≡ after_digits (drop at text)
+    → (digits_of text ≡ take (suc at) text ++ digits_of (drop (suc at) text)) × (after_digits text ≡ after_digits (drop (suc at) text))
+one-digit text at c there digit front rest =
+    let split = drop_at text at there in
+    let one : digits_of (c ∷ drop (suc at) text) ≡ c ∷ digits_of (drop (suc at) text) = rw (digit) refl in
+    let past : after_digits (c ∷ drop (suc at) text) ≡ after_digits (drop (suc at) text) = rw (digit) refl in
+    (front ∙ ap (λ it. take at text ++ digits_of it) split ∙ ap (take at text ++◌) one
+        ∙ sym (append_assoc (take at text) [ c ] (digits_of (drop (suc at) text)))
+        ∙ ap (◌++ digits_of (drop (suc at) text)) (sym (take-one text at c there)),
+      rest ∙ ap after_digits split ∙ past)
+
+pub no-digit : (text : List ℕ) (at c : ℕ) → get_elem? text at ≡ some c → is_digit c ≡ false
+    → (digits_of (drop at text) ≡ []) × (after_digits (drop at text) ≡ drop at text)
+no-digit text at c there digit =
+    let split = drop_at text at there in
+    let one : digits_of (c ∷ drop (suc at) text) ≡ [] = rw (digit) refl in
+    let past : after_digits (c ∷ drop (suc at) text) ≡ c ∷ drop (suc at) text = rw (digit) refl in
+    (ap digits_of split ∙ one, ap after_digits split ∙ past ∙ sym split)
+
+-- ## Values
+
+pub grows : (size : ℕ) (digits : List ℕ) → size ≤ value_after size digits
+grows size [] = omega
+grows size (c ∷ rest) = let more = grows (size * 10 + (c - 48)) rest in omega only more
+
+pub some-power : (zeros : ℕ) → 1 ≤ 10 ^ zeros
+some-power zeros = one-le-pow zeros 10 omega
+
+pub not-less : (size zeros : ℕ) → size ≤ size * 10 ^ zeros
+not-less zero _ = omega
+not-less (suc less) zeros =
+    let one = some-power zeros in let more = not-less less zeros in
+    let is : suc less * 10 ^ zeros ≡ less * 10 ^ zeros + 10 ^ zeros = suc-mul less (10 ^ zeros) in omega only (one, more, is)
+
+pub too-large : (size : ℕ) → 18446744073709551616 ≤ size → none ≡ if_small size
+too-large size large = let it : ltb size 18446744073709551616 ≡ false = grind_qf only large in rw (it) refl
+
+pub is-small : (size : ℕ) → size < 18446744073709551616 → some size ≡ if_small size
+is-small size small = let it : ltb size 18446744073709551616 ≡ true = grind_qf only small in rw (it) refl
+
+pub few-zeros : (count : ℕ) (digits : List ℕ) → zeros_after count digits ≤ count + length digits
+few-zeros count [] = omega
+few-zeros count (c ∷ rest) = go (eqb c 48) (few-zeros (count + 1) rest) (few-zeros 0 rest)
+  where
+    go : (is : Bool) → zeros_after (count + 1) rest ≤ count + 1 + length rest → zeros_after 0 rest ≤ 0 + length rest
+        → zeros_after (cond is (count + 1) 0) rest ≤ count + suc (length rest)
+    go true a _ = omega only a
+    go false _ b = omega only b

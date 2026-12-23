@@ -1,0 +1,333 @@
+-- How a schema is read.
+--
+-- `read` is the definition of which schemas there are. It says no by `none`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Prim.Native.String use String
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.grammar.types use node-Numbers as Numbers, node-Texts as Texts
+from Rattle.schema.specs.Numbers use is_empty, is_whole, natural_of, read_number
+from Rattle.schema.specs.Words use ascii, characters, written
+from Rattle.schema.types use
+    json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view, json-Json as Json,
+    json-Json-list-view, number-Number as Number, read-Kept as Kept, read-Types as Types, read-Words as Words, tree-Plain as Plain,
+    tree-Property as Property, tree-Property-list-back, tree-Schema as Schema
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub is : List ℕ → String → Bool
+is key word = text_eq key (ascii word)
+
+-- Goes on if there is something.
+abbrev pub and_then : {A B : Type 0} → Option A → (A → Option B) → Option B
+and_then none _ = none
+and_then (some it) next = next it
+
+abbrev pub or_zero : Option ℕ → ℕ
+or_zero none = 0
+or_zero (some n) = n
+
+abbrev pub is_there : {A : Type 0} → Option A → Bool
+is_there none = false
+is_there (some _) = true
+
+-- ## Words of a schema
+
+abbrev pub find : (name : List ℕ) → List Entry → Option Json
+find _ [] = none
+find name (Entry.make key value ∷ rest) = cond (text_eq key name) (some value) (find name rest)
+
+abbrev pub has_key : (name : List ℕ) → List Entry → Bool
+has_key _ [] = false
+has_key name (Entry.make key _ ∷ rest) = text_eq key name || has_key name rest
+
+-- They say nothing of a value.
+abbrev pub is_note : List ℕ → Bool
+is_note key = is key "title" || is key "description" || is key "$schema" || is key "default"
+
+abbrev pub is_text : Json → Bool
+is_text (Json.Str _) = true
+is_text _ = false
+
+abbrev pub note_fine : (key : List ℕ) → Json → Bool
+note_fine key value = is_text value || not (is key "title" || is key "description" || is key "$schema")
+
+abbrev pub about_object : List ℕ → Bool
+about_object key = is key "properties" || is key "required" || is key "additionalProperties"
+
+abbrev pub about_list : List ℕ → Bool
+about_list key = is key "items" || is key "minItems" || is key "maxItems"
+
+abbrev pub about_text : List ℕ → Bool
+about_text key = is key "minLength" || is key "maxLength"
+
+-- Without types only an `enum` may say something.
+abbrev pub allowed : Option Types → List ℕ → Bool
+allowed none key = is_note key || is key "enum"
+allowed (some types) key =
+    is_note key || is key "enum"
+      || (is key "type" || (types.object && about_object key) || (types.list && about_list key) || (types.text && about_text key))
+
+abbrev pub keys_fine : Option Types → (before after : List Entry) → Bool
+keys_fine _ _ [] = true
+keys_fine types before (Entry.make key value ∷ rest) =
+    allowed types key && note_fine key value && not (has_key key before) && keys_fine types (before ++ [ Entry.make key value ]) rest
+
+-- ## Types
+
+abbrev pub no_types : Types
+no_types = record {
+  object = false; list = false; text = false; whole = false; number = false; truth = false; null = false;
+}
+
+abbrev pub every_type : Types
+every_type = record { object = true; list = true; text = true; whole = true; number = true; truth = true; null = true; }
+
+abbrev pub unless : {A : Type 0} → Bool → A → Option A
+unless true _ = none
+unless false it = some it
+
+-- Not twice the same one.
+abbrev pub add_type : Types → (name : List ℕ) → Option Types
+add_type types name =
+    cond (is name "object") (unless types.object (record types { object = true; }))
+      (cond (is name "array") (unless types.list (record types { list = true; }))
+      (cond (is name "string") (unless types.text (record types { text = true; }))
+      (cond (is name "integer") (unless types.whole (record types { whole = true; }))
+      (cond (is name "number") (unless types.number (record types { number = true; }))
+      (cond (is name "boolean") (unless types.truth (record types { truth = true; }))
+      (cond (is name "null") (unless types.null (record types { null = true; })) none))))))
+
+abbrev pub add_types : Option Types → List Json → Option Types
+add_types none _ = none
+add_types (some types) [] = some types
+add_types (some types) (Json.Str name ∷ rest) = add_types (add_type types name) rest
+add_types (some _) (_ ∷ _) = none
+
+abbrev pub types_of : Json → Option Types
+types_of (Json.Str name) = add_type no_types name
+types_of (Json.Arr items) =
+    cond (is_empty (json-Json-list-view items)) none (add_types (some no_types) (json-Json-list-view items))
+types_of _ = none
+
+abbrev pub just : Option Types → Option (Option Types)
+just none = none
+just (some types) = some (some types)
+
+abbrev pub types_in : Option Json → Option (Option Types)
+types_in none = some none
+types_in (some value) = just (types_of value)
+
+-- Where no object or list may begin any more, it is a mistake if nothing else is right.
+abbrev pub may_nest : Option Types → (room : ℕ) → Bool
+may_nest none _ = true
+may_nest (some types) room = not (eqb room 1) || types.text || types.whole || types.number || types.truth || types.null
+
+abbrev pub types_or_all : Option Types → Types
+types_or_all none = every_type
+types_or_all (some types) = types
+
+-- ## Objects
+
+abbrev pub name_fine : List ℕ → Bool
+name_fine name = leb (length name) 512 && is_utf8 name
+
+-- No name twice.
+abbrev pub names_fine : (before after : List Entry) → Bool
+names_fine _ [] = true
+names_fine before (Entry.make key value ∷ rest) =
+    name_fine key && not (has_key key before) && names_fine (before ++ [ Entry.make key value ]) rest
+
+abbrev pub among : (name : List ℕ) → List (List ℕ) → Bool
+among _ [] = false
+among name (other ∷ rest) = text_eq other name || among name rest
+
+abbrev pub required : (found : List (List ℕ)) → List Json → Option (List (List ℕ))
+required found [] = some found
+required found (Json.Str name ∷ rest) = cond (name_fine name && not (among name found)) (required (found ++ [ name ]) rest) none
+required _ (_ ∷ _) = none
+
+abbrev pub required_in : Option Json → Option (List (List ℕ))
+required_in none = some []
+required_in (some (Json.Arr items)) =
+    cond (ltb 128 (length (json-Json-list-view items))) none (required [] (json-Json-list-view items))
+required_in (some _) = none
+
+abbrev pub open_in : Option Json → Option Bool
+open_in none = some true
+open_in (some (Json.Bool is)) = some is
+open_in (some _) = none
+
+abbrev pub place_from : (at : ℕ) (name : List ℕ) → List Property → Option ℕ
+place_from _ _ [] = none
+place_from at name (Property.make other _ _ ∷ rest) = cond (text_eq other name) (some at) (place_from (at + 1) name rest)
+
+abbrev pub place_of : (name : List ℕ) → List Property → Option ℕ
+place_of = place_from 0
+
+abbrev pub require_at : (at : ℕ) → List Property → List Property
+require_at _ [] = []
+require_at zero (Property.make name _ value ∷ rest) = Property.make name true value ∷ rest
+require_at (suc at) (first ∷ rest) = first ∷ require_at at rest
+
+abbrev pub add_need : (room : ℕ) (more : Bool) → Kept → (name : List ℕ) → Option ℕ → Option Kept
+add_need _ _ kept _ (some at) = some (record kept { names = require_at at kept.names; })
+add_need room more kept name none =
+    cond more
+      (cond (leb room 1) (some kept)
+        (cond (leb 128 (length kept.names)) none (some (record kept { names = kept.names ++ [ Property.make name true Schema.Any ]; }))))
+      (some (record kept { missing = true; }))
+
+-- A name that has to be there and is no property may have any value, or it is missing.
+abbrev pub need : (room : ℕ) (more : Bool) → Kept → (name : List ℕ) → Option Kept
+need room more kept name = add_need room more kept name (place_of name kept.names)
+
+abbrev pub need_all : (room : ℕ) (more : Bool) → Option Kept → (names : List (List ℕ)) → Option Kept
+need_all _ _ none _ = none
+need_all _ _ (some kept) [] = some kept
+need_all room more (some kept) (name ∷ rest) = need_all room more (need room more kept name) rest
+
+abbrev pub names_part : (room : ℕ) → List Entry → List Property → (more : Bool) → Option Kept
+names_part room entries names more =
+    and_then (required_in (find (ascii "required") entries)) λ required.
+      need_all room more (some (record { names = names; missing = false; })) required
+
+-- ## Counts and words
+
+abbrev pub count_of : Option Number → Option (Option ℕ)
+count_of none = none
+count_of (some number) = and_then (natural_of number) λ count. some (some count)
+
+abbrev pub count_in : Option Json → Option (Option ℕ)
+count_in none = some none
+count_in (some (Json.Num text)) = count_of (read_number text)
+count_in (some _) = none
+
+abbrev pub at_most : ℕ → Option ℕ → Bool
+at_most _ none = true
+at_most count (some most) = leb count most
+
+abbrev pub fits_length : (least : ℕ) → (most : Option ℕ) → List ℕ → Bool
+fits_length least most text = leb least (characters text) && at_most (characters text) most
+
+abbrev pub take_number : Types → Words → List ℕ → Option Number → Option Words
+take_number _ _ _ none = none
+take_number types words text (some number) =
+    some (cond (types.number || is_whole number) (record words { numbers = words.numbers ++ [ text ]; }) words)
+
+abbrev pub take_word : Types → (least : ℕ) → (most : Option ℕ) → Words → Json → Option Words
+take_word types _ _ words Json.Null = some (record words { null = words.null || types.null; })
+take_word types _ _ words (Json.Bool true) = some (record words { yes = words.yes || types.truth; })
+take_word types _ _ words (Json.Bool false) = some (record words { no = words.no || types.truth; })
+take_word types least most words (Json.Str text) =
+    cond (is_utf8 text)
+      (some (cond (types.text && fits_length least most text) (record words { texts = words.texts ++ [ written text ]; }) words)) none
+take_word types _ _ words (Json.Num text) =
+    cond (types.whole || types.number) (take_number types words text (read_number text)) (some words)
+take_word _ _ _ _ _ = none
+
+abbrev pub take_words : Types → (least : ℕ) → (most : Option ℕ) → Option Words → List Json → Option Words
+take_words _ _ _ none _ = none
+take_words _ _ _ (some words) [] = some words
+take_words types least most (some words) (item ∷ rest) = take_words types least most (take_word types least most words item) rest
+
+abbrev pub no_words : Words
+no_words = record { yes = false; no = false; null = false; texts = []; numbers = []; }
+
+abbrev pub words_of : Types → (least : ℕ) → (most : Option ℕ) → List Json → Option Words
+words_of types least most items =
+    cond (is_empty items || ltb 4096 (length items)) none (take_words types least most (some no_words) items)
+
+abbrev pub words_in : Types → (least : ℕ) → (most : Option ℕ) → Option Json → Option (Option Words)
+words_in _ _ _ none = some none
+words_in types least most (some (Json.Arr items)) =
+    and_then (words_of types least most (json-Json-list-view items)) λ words. some (some words)
+words_in _ _ _ (some _) = none
+
+-- ## All of it
+
+abbrev pub texts_of : List (List ℕ) → Texts
+texts_of [] = Texts.Never
+texts_of (word ∷ rest) = Texts.These (word ∷ rest)
+
+abbrev pub numbers_of : List (List ℕ) → Numbers
+numbers_of [] = Numbers.Never
+numbers_of (word ∷ rest) = Numbers.These (word ∷ rest)
+
+-- With at least more than at most, there is no text.
+abbrev pub plain_of : Types → (least : ℕ) → (most : Option ℕ) → Option Words → Plain
+plain_of types least most none = record {
+  yes = types.truth;
+  no = types.truth;
+  null = types.null;
+  text = cond (types.text && at_most least most) (Texts.Any least most) Texts.Never;
+  number = cond (types.whole || types.number) (Numbers.Any types.number) Numbers.Never;
+}
+plain_of _ _ _ (some words) = record {
+  yes = words.yes;
+  no = words.no;
+  null = words.null;
+  text = texts_of words.texts;
+  number = numbers_of words.numbers;
+}
+
+abbrev pub made : (room : ℕ) → List Entry → Option Types → List Property → Schema → Option Schema
+made room entries named names items =
+    let types = types_or_all named in
+    and_then (open_in (find (ascii "additionalProperties") entries)) λ more.
+    and_then (names_part room entries names more) λ kept.
+    and_then (count_in (find (ascii "minItems") entries)) λ least.
+    and_then (count_in (find (ascii "maxItems") entries)) λ most.
+    and_then (count_in (find (ascii "minLength") entries)) λ shortest.
+    and_then (count_in (find (ascii "maxLength") entries)) λ longest.
+    and_then (words_in types (or_zero shortest) longest (find (ascii "enum") entries)) λ words.
+    let may_nest = not (is_there words) in
+    some (Schema.Of (plain_of types (or_zero shortest) longest words) (may_nest && types.object && not kept.missing)
+      (tree-Property-list-back kept.names) more
+      (may_nest && types.list && at_most (or_zero least) most) items (or_zero least) most)
+
+-- If the words may be there with these types, puts it together with the schemas inside, which were read already.
+abbrev pub made_with : (room : ℕ) → List Entry → Option (Option Types) → Option (List Property) → Option Schema → Option Schema
+made_with room entries types names items =
+    and_then types λ types.
+    cond (keys_fine types [] entries && may_nest types room)
+      (and_then names λ names. and_then items λ items. made room entries types names items) none
+
+abbrev pub first_property : (name : List ℕ) → Option Schema → Option (List Property) → Option (List Property)
+first_property name value rest = and_then value λ value. and_then rest λ rest. some (Property.make name false value ∷ rest)
+
+abbrev pub joined : List Property → Option (List Property) → Option (List Property)
+joined _ none = none
+joined names (some rest) = some (names ++ rest)
+
+abbrev mutual
+  -- `room` is how many objects and lists may still be inside of each other, and one more. It is 0 if no value gets here.
+  pub read : Json → (room : ℕ) → Option Schema
+  read (Json.Obj entries) room =
+      made_with room (json-Entry-list-view entries) (types_in (find (ascii "type") (json-Entry-list-view entries)))
+        (properties_in entries (room - 1)) (items_in entries (room - 1))
+  read _ _ = none
+
+  pub properties : Json → (room : ℕ) → Option (List Property)
+  properties (Json.Obj entries) room =
+      cond (ltb 128 (length (json-Entry-list-view entries)) || not (names_fine [] (json-Entry-list-view entries))) none (each entries room)
+  properties _ _ = none
+
+  pub each : Entries → (room : ℕ) → Option (List Property)
+  each json-Entry-list-nil _ = some []
+  each (json-Entry-list-cons (Entry.make name value) rest) room = first_property name (read value room) (each rest room)
+
+  pub properties_in : Entries → (room : ℕ) → Option (List Property)
+  properties_in json-Entry-list-nil _ = some []
+  properties_in (json-Entry-list-cons (Entry.make key value) rest) room =
+      cond (text_eq key (ascii "properties")) (properties value room) (properties_in rest room)
+
+  pub items_in : Entries → (room : ℕ) → Option Schema
+  items_in json-Entry-list-nil _ = some Schema.Any
+  items_in (json-Entry-list-cons (Entry.make key value) rest) room =
+      cond (text_eq key (ascii "items")) (read value room) (items_in rest room)

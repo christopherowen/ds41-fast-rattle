@@ -1,0 +1,143 @@
+//! Puts a schema into a table of nodes, which is what a grammar is.
+
+ghost {
+    from Rattle.schema.specs use
+        AreLinked, AreProper, GoodTable, Links, Proper, any_node, count_schemas, count_values, node_of
+};
+ghost { from Rattle.schema.types use tree-Property-list-back as as_tree };
+ghost { from Rattle.grammar.specs use from_of, names_from };
+ghost { from native.List use length };
+
+use crate::tree::{Plain, Property, Schema};
+use crate::words::written;
+use grammar::node::{List, Name, Node, Numbers, Object, Texts};
+use std::vec::Vec;
+
+/// `MAX_SCHEMA_NODES`. The node of any value is one of them.
+const MOST_NODES: usize = 1024;
+
+#[total]
+fn node_of(plain: Plain, object: Option<Object>, list: Option<List>) -> Node
+    ensures { result ≡ node_of plain object list }
+{
+    let Plain { yes, no, null, text, number } = plain;
+    let has_text = match &text {
+        Texts::Never => false,
+        _ => true,
+    };
+    let has_number = match &number {
+        Numbers::Never => false,
+        _ => true,
+    };
+    let from = if yes || no || null || has_text || has_number {
+        0
+    } else {
+        let by_object = match &object {
+            None => 1000,
+            Some(object) => object.from,
+        };
+        let by_list = match &list {
+            None => 1000,
+            Some(list) => list.from,
+        };
+        if by_object <= by_list { by_object } else { by_list }
+    };
+    Node { yes, no, null, text, number, object, list, from }
+}
+
+/// Any value.
+#[total]
+fn any_node() -> Node
+    ensures { result ≡ any_node }
+{
+    let plain = Plain {
+        yes: true,
+        no: true,
+        null: true,
+        text: Texts::Any { least: 0, most: None },
+        number: Numbers::Any { fractions: true },
+    };
+    let object = Object { names: Vec::new(), others: Some(0), from: 1 };
+    node_of(plain, Some(object), Some(List { items: 0, least: 0, most: None, from: 1 }))
+}
+
+#[total]
+fn from_of(nodes: &[Node], which: usize) -> usize
+    ensures { result ≡ from_of nodes.now which }
+{
+    match nodes.get(which) {
+        None => 1000,
+        Some(node) => node.from,
+    }
+}
+
+/// How deep the names need to be that have to be there.
+#[total]
+fn names_from(nodes: &[Node], names: &[Name]) -> usize
+    ensures { result ≡ names_from nodes.now names.now }
+{
+    let mut at = names.len();
+    let mut worst = 0;
+    while at > 0 {
+        at -= 1;
+        let name = &names[at];
+        let from = if name.required { from_of(nodes, name.value) } else { 0 };
+        if from > worst {
+            worst = from;
+        }
+    }
+    worst
+}
+
+/// Adds the nodes of a schema, and gives the number of its own. There is none if there are too many.
+#[total]
+fn add(nodes: &mut Vec<Node>, schema: Schema) -> Option<usize>
+    requires { GoodTable nodes.old × (length nodes.old ≤ 1024) × Proper schema }
+    ensures few {
+        elim result [ None ↦ 1024 < length nodes.old + count_schemas schema | Some _ ↦ length nodes.old + count_schemas schema ≤ 1024 ]
+    }
+    ensures put {
+        (which : _) → result ≡ Some which
+            → (added : _) × (nodes.new ≡ nodes.old ++ added) × (length added ≡ count_schemas schema) × GoodTable nodes.new
+              × Links nodes.new which schema
+    }
+{
+    let Schema::Of { plain, object, names, more, list, items, least, most } = schema else { return Some(0) };
+    let names = add_all(nodes, names)?;
+    let items = add(nodes, *items)?;
+    let which = nodes.len();
+    if which >= MOST_NODES {
+        return None;
+    }
+    let from = 1 + names_from(nodes.as_slice(), names.as_slice());
+    let object = if object { Some(Object { names, others: if more { Some(0) } else { None }, from }) } else { None };
+    let from = if least == 0 { 1 } else { 1 + from_of(nodes.as_slice(), items) };
+    let list = if list { Some(List { items, least, most, from }) } else { None };
+    nodes.push(node_of(plain, object, list));
+    Some(which)
+}
+
+#[total]
+fn add_all(nodes: &mut Vec<Node>, names: Vec<Property>) -> Option<Vec<Name>>
+    requires { GoodTable nodes.old × (length nodes.old ≤ 1024) × AreProper (as_tree names) }
+    ensures few {
+        elim result [
+            None ↦ 1024 < length nodes.old + count_values (as_tree names)
+            | Some _ ↦ length nodes.old + count_values (as_tree names) ≤ 1024
+        ]
+    }
+    ensures put {
+        (made : _) → result ≡ Some made
+            → (added : _) × (nodes.new ≡ nodes.old ++ added) × (length added ≡ count_values (as_tree names))
+              × GoodTable nodes.new × AreLinked nodes.new made (as_tree names)
+    }
+{
+    let mut made = Vec::new();
+    for property in names {
+        let Property { name, required, value } = property;
+        let value = add(nodes, value)?;
+        let written = written(&name);
+        made.push(Name { name, written, required, value });
+    }
+    Some(made)
+}
