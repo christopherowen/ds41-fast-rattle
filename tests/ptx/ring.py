@@ -103,6 +103,13 @@ def _(rng, rows, q=320, kv=128):
     return b, Call('rt_unpack_qkv_ag_bf16', grid, 256, ['a', 'q', 'kv', rows, q, kv]), Call('join_q_and_kv', grid, 256, [Slice('a', n // 8), Slice('q', rows * q // 2), Slice('kv', rows * kv // 2), rows, q // 8, kv // 8])
 
 
+for name, template, block, most, wide in ('multiply_q_and_kv_16', '1, 1, 16', 32, 16, 8), ('multiply_q_and_kv_16_wide', '1, 2, 16', 64, 16, 16), ('multiply_q_and_kv_32', '2, 2, 8', 128, 32, 16):
+    @test(name, seeds=1, flips=16, cases=[dict(rows=most - 9, rank=2), dict(rows=most, rank=0), dict(rows=1, rank=1)])
+    def _(rng, rows, rank, q=64, kv=32, name=name, template=template, block=block, wide=wide):
+        b = dict(x=fp8(rng, (rows, HIDDEN)), xs=scales(rng, (rows, 160)), q=fp8(rng, (4 * q, HIDDEN)), qs=scales(rng, (q // 8, 160)), kv=fp8(rng, (4 * kv, HIDDEN)), kvs=scales(rng, (kv // 8, 160)), out=junk(rng, rows * (q + kv), np.uint16)); grid = (q + kv) // wide
+        return b, Call(f'rt_fused_qkv_shard_mxfp8_kernel<{template}>', grid, block, ['x', 'xs', 'q', 'qs', 'kv', 'kvs', 'out', rows, q, kv, HIDDEN, rank * q, rank * kv]), Call(name, grid, block, [*map(Slice, ('x', 'xs', 'q', 'qs', 'kv', 'kvs', 'out')), rows, q, kv, rank * q, rank * kv])
+
+
 OPS = dict(sum=1, scatter=3, swap=4, prefill=6, gather=7, gather_bytes=8, swap_some=9, four_sum=10, four_scatter=11, two=12, first=13)
 UNSET = 0xFFFFFFFF
 

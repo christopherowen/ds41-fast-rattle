@@ -41,12 +41,12 @@ include/ds41_gpu_direct_ring.hpp ds41_ring_wait_peer_flags_1thread_kernel ported
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_ready_1thread_kernel ported wait::wait_for_floats
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_ready_band_kernel ported wait::wait_for_band
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_send_credit_1thread_kernel ported send::wait_for_credit
+include/ds41_sharded_reads.cuh rt_fused_qkv_shard_mxfp8_kernel ported shards::multiply_q_and_kv_16 <1, 1, 16>, shards::multiply_q_and_kv_16_wide <1, 2, 16>, shards::multiply_q_and_kv_32 <2, 2, 8>; attention uses it with DS41_DECODE_FUSED=0
 include/ds41_sharded_reads.cuh rt_pack_qkv_shard_bf16 never
 include/ds41_sharded_reads.cuh rt_unpack_qkv_ag_bf16 ported shards::join_q_and_kv
 include/ds41_sharded_reads.cuh rt_unpack_rowshard_bf16 ported shards::join_rows
 include/ds41_vision_roce_bcast.hpp ds41_vision_rx_begin_kernel todo 7 lines
 include/ds41_vision_roce_bcast.hpp ds41_vision_rx_commit_kernel todo 11 lines
-include/ds41_wormhole_roce.cuh __launch_bounds__ never 524 lines
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_2wave_unpack_kernel todo 119 lines
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_2wave_wait_1warp_kernel ported wait::wait_for_two_waves, and with _early for <true>, with _and_fetch for 256 threads
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_begin_op_kernel ported send::begin_waves <false>, send::begin_waves_early <true>
