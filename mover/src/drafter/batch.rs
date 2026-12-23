@@ -30,6 +30,8 @@ const NOISE: i32 = 128799;
 const STEPS: usize = 4;
 const TOKENS: usize = 16;
 pub const MAIL: usize = 512;
+/// The most slots whose tokens the mailbox has room for. `kMaxDraftBatch`.
+const MAILED: usize = MAIL / DEEPEST;
 
 const _: () = {
     use ds41_draft_body::choice::Mailbox;
@@ -63,6 +65,11 @@ impl Shape {
     /// How many tokens after the second choice for the first guess are drafted as well. `ingraph_ycont`.
     pub fn after(self) -> usize {
         if self.drafts == 1 { (self.depth - 1).min(2) } else { 0 }
+    }
+
+    /// Whether the CPU can read each token as soon as it is there. `stream_mb_publish`.
+    pub fn is_mailed(self) -> bool {
+        self.drafts <= MAILED
     }
 }
 
@@ -122,6 +129,9 @@ impl Batch {
     pub fn fill(&mut self, on: &Stream, shape: Shape, slots: &[(Drafting, Known)]) -> Result<()> {
         check!(slots.len() == shape.drafts, "{} slots for a batch of {}", slots.len(), shape.drafts);
         write(&mut self.here.rewrite(on, ..)?[0], shape, slots)?;
+        if !shape.is_mailed() {
+            return Ok(());
+        }
         // `arm_host`. Whoever reads the mailbox looks at the steps last.
         self.number += 1;
         let words = [self.number as u32, (self.number >> 32) as u32, shape.drafts as u32, shape.depth as u32];
@@ -245,6 +255,13 @@ mod tests {
 
     fn known(end: u32, count: u32) -> Known {
         Known { end, count, ..Known::default() }
+    }
+
+    #[test]
+    fn the_mailbox_has_room_for_32_slots() {
+        assert_eq!(MAILED, 32);
+        assert!(Shape { drafts: 32, depth: 7 }.is_mailed());
+        assert!(!Shape { drafts: 33, depth: 1 }.is_mailed());
     }
 
     #[test]

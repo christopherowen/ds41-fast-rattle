@@ -393,15 +393,6 @@ int main(int argc, char** argv) {
     });
     run("decode_greedy", [] { wide(6, {0, All, false, true}); });
     run("decode_logits", [] { wide(6, {0, All, true, false}); });
-    run("decode_grammar", [] {
-        grammar::StagedGrammarMasks masks;
-        masks.reset(6, grammar::vocab_words(kVocabSize));
-        masks.row_active[0] = 1;
-        for (uint32_t& word : masks.masks) word = ~0u;
-        need(rt.stage_and_upload_grammar_masks(&masks), "grammar");
-        wide(6);
-        rt.clear_pending_grammar_masks();
-    });
     run("fork", [] { branch({1, 2}, {1, 1}, 0, 1); });
     static SlotStateCheckpoint saved, resident;
     run("checkpoint", [] { need(rt.checkpoint_slot_state(9, saved, &error, false, true), "checkpoint"); });
@@ -490,6 +481,16 @@ int main(int argc, char** argv) {
     // One more slab of pages than at the start, and its memory goes back again.
     run("map", [] { need(rt.kv_pool().vmm_map_slabs({4}, 3072, rt.stream()) == kv_vmm::MapResult::kOk, "map"); });
     run("unmap", [] { need(rt.kv_pool().vmm_unmap_slabs({4}, rt.stream()), "unmap"); });
+    // The mover has no order for this one. It is the last, so that no other phase sees its rows.
+    run("decode_grammar", [] {
+        grammar::StagedGrammarMasks masks;
+        masks.reset(6, grammar::vocab_words(kVocabSize));
+        masks.row_active[0] = 1;
+        for (uint32_t& word : masks.masks) word = ~0u;
+        need(rt.stage_and_upload_grammar_masks(&masks), "grammar");
+        wide(6);
+        rt.clear_pending_grammar_masks();
+    });
     phase("stop");
     rt.destroy();
     trace_write(argv[2]);
