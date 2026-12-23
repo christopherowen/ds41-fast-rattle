@@ -1,0 +1,9 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.serve_run.crate.given use each_some-given
+from native.List use get_or, length
+from std.List use []
+
+abbrev pub each_some {𝓁} : each_some-given {𝓁, _}
+each_some = record { loop-at = λ now. (at : ℕ) → at < now.at → 0 < length (get_or now.lists.now at []); }

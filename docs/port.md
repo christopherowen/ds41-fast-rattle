@@ -1,7 +1,7 @@
 # The port
 
 ds41-fast at `6ada186` (v0.15.0) compiles about 215,000 lines of C++ and CUDA into its two parts, the engine and the
-runtime, with 744 kernels. This has most of the first 5 of 8 steps, and those are the small ones.
+runtime, with 744 kernels. This has most of the first 5 of 8 steps, and the core of the last one. Those are the small ones.
 
 ## What goes where
 
@@ -21,11 +21,32 @@ same work on all four ranks, and that no page, buffer or message is mixed up on 
 | 1 | KV pages, capacity, prefill grouping | `ds41_kv_layout.hpp`, `ds41_sched.hpp` | `plan`, `passes` |
 | 2 | Prefill order | `ds41_sched.hpp` | `order` |
 | 3 | The page pool's tables | `src/runtime/21_kv_pool.cuh` | `pool`. The calls that map memory are left |
-| 4 | Admission, accept, rollback and prefix reuse, with Layer-20 checkpoints | `14_c_api.cuh`, `ds41_sched.hpp`, `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, the plans of Layer-20 checkpoints, slots that still run, and the vote of the ranks. `store` has the memory of Layer-20 checkpoints. `admit` has what a request falls back to when a plan can't be used, and what is evicted for it. Left: requests that wait for a running one, and slots that are cancelled. `accept` takes draft tokens that the model gives too. Left: block verify, which accepts by chance, and grammars |
+| 4 | Admission, accept, rollback and prefix reuse, with Layer-20 checkpoints | `14_c_api.cuh`, `ds41_sched.hpp`, `ds41_block_verify.hpp`, `ds41_prefix_resume.hpp`, `ds41_l20_ckpt.hpp` | `resume` has the plans, the checkpoint gate, the plans of Layer-20 checkpoints, slots that still run, and the vote of the ranks. `store` has the memory of Layer-20 checkpoints. `admit` has what a request falls back to when a plan can't be used, and what is evicted for it. `serve` ends a cancelled request and keeps its pages. Left: requests that wait for a running one, and which checkpoints of a cancelled slot stay exact. `accept` takes draft tokens that the model gives too. Left: block verify, which accepts by chance, and grammars |
 | 5 | The control protocol between ranks: each message decodes to what was sent | `05_ctrl_protocol.cuh`, `ds41_ctrl_fastpath.hpp`, `ds41_startup_agree.hpp` | `wire`. Left: images, grammar masks, block verify, probabilities for evaluations and prompts, fork continuation, and the sockets themselves |
 | 6 | RDMA ring, Engram reads, NVMe KV | `gpu_direct_ring.cpp`, `ds41_engram_uring.hpp`, `ds41_kv_nvme_l2.hpp` | |
 | 7 | Kernels, hottest first: MoE, attention, LM head, drafter, mHC, vision | `src/runtime`, `include`, `kernels`, `vision` | 28 of 744 |
-| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | |
+| 8 | The step loop, and the HTTP server in `front/` (28,850 lines of Rust) | `src/engine`, `front` | `serve` has the loop's core: a request comes in, each pass runs a part of some slots, and tokens come out. `turn` says which slots run. Left: see below |
+
+## What `serve` ties together, and what it assumes
+
+`serve/specs/Right.antt` says what "right" is: the pages of each slot have the rows that its tokens need, and the text of
+each request is its prompt with what the model gives after it. `submit` and `take` keep that. So it holds from the first
+request to the last one.
+
+`Ran`, in the same file, is all that it assumes of the GPU. A pass changes only the new entries of its parts. And if a
+part finds the right entries before its own, its own are right, and so are its tokens. The kernels, the tables that they
+get, and the copies of pages have to do that. A pass is a type of its own, so nothing can be submitted or finished
+between a plan and its answers.
+
+Not in it yet:
+
+- What a slot has beside its pages: the ring of its last rows, and the first token of a pair. `resume` and `store` say how
+  a slot that shares a prefix gets them.
+- Which parts of a pass run in one forward. `serve` proves that they don't touch each other, so any grouping gives the
+  same. `plan` makes the groups of the prompts.
+- The policy that holds a long chunk back while others make tokens (`ds41_prefill_slice.hpp`), and requests that wait for
+  the prefix of a running one.
+- The other ranks. `wire` has their messages.
 
 ## Where it differs from the C++ on purpose
 

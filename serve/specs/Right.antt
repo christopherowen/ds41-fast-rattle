@@ -1,0 +1,56 @@
+-- What a request gets is what the model says. Start at `Right`. `Ran` is what is assumed of the GPU.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.accept.specs use Follows, Model, run
+from Rattle.admit.specs.Memory use tokens_in
+from Rattle.pool.specs.Cells use Cells, Reads, Rows, page_of
+from Rattle.pool.specs.Slots use entries_of
+from Rattle.serve.types use Engine, Job, Part
+from RattleGenerated.Prelude use None, Some
+from native.List use get_elem?, get_or, length, take
+from std.List use List, [], ◌++◌
+from std.Path use ◌≡◌
+
+-- Each slot's pages have the rows of the tokens that it holds, and what a request got after its prompt is what the
+-- model gives one at a time.
+pub record Right (model : Model) (rows : Rows ℕ) (cells : Cells ℕ) (engine : Engine) : Type 0 where
+  pub reads : (slot : ℕ) → slot < engine.memory.count
+      → Reads rows cells engine.memory.slots.pool.tables slot
+        (take (tokens_in slot engine.memory.slots.entries) (get_or engine.texts slot []))
+  pub made : (slot : ℕ) (job : Job) → get_or engine.jobs slot None ≡ Some job
+      → let text = get_or engine.texts slot [] in
+        text ≡ take job.prompt text ++ run model (take job.prompt text) (length text - job.prompt)
+
+-- The rows after the part, if all its drafts were kept.
+abbrev pub all_rows : Part → ℕ
+all_rows part = part.from + (length part.tokens + length part.drafts)
+
+-- The part computes entry `i` of this source.
+abbrev pub Writes : Part → (source i : ℕ) → Type 0
+Writes part source i = (source < 4) × (entries_of part.from source ≤ i) × (i < entries_of (all_rows part) source)
+
+-- And it may read any of these.
+abbrev pub Touches : Part → (source i : ℕ) → Type 0
+Touches part source i = (source < 4) × (i < entries_of (all_rows part) source)
+
+-- Nothing that a part writes is read or written for anything else.
+abbrev pub Apart : (tables : List (List ℕ)) → List Part → Type 0
+Apart tables parts = (at at' : ℕ) (part part' : Part) (source source' i i' : ℕ)
+    → get_elem? parts at ≡ Some part → get_elem? parts at' ≡ Some part'
+    → Writes part source i → Touches part' source' i'
+    → page_of tables part.slot source i ≡ page_of tables part'.slot source' i' → i % 64 ≡ i' % 64
+    → (at ≡ at') × (source ≡ source') × (i ≡ i')
+
+-- What a pass does.
+pub record Ran (model : Model) (rows : Rows ℕ) (tables : List (List ℕ)) (parts : List Part) (given : List (List ℕ))
+    (before after : Cells ℕ) : Type 0 where
+  -- It writes the new entries of its parts, and nothing else.
+  pub keeps : (page entry : ℕ)
+      → ((at : ℕ) (part : Part) (source i : ℕ) → get_elem? parts at ≡ Some part → Writes part source i
+        → page_of tables part.slot source i ≡ page → i % 64 ≡ entry → ⊥)
+      → after page entry ≡ before page entry
+  -- If the entries before a part are right, its own ones are, and so is each token.
+  pub right : Apart tables parts → (at : ℕ) (part : Part) (history : List ℕ) → get_elem? parts at ≡ Some part
+      → length history ≡ part.from → Reads rows before tables part.slot history
+      → Reads rows after tables part.slot (history ++ (part.tokens ++ part.drafts))
+        × Follows model (history ++ part.tokens) part.drafts (get_or given at [])

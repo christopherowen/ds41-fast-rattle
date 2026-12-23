@@ -1,0 +1,524 @@
+-- A new request: what the evictions leave alone, and what its slot has.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Submit {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.accept.specs use Model, run
+from Rattle.admit.specs.Memory use
+    Evicted, Fits, Granted, HasPages, IsNext, Reaches, Sound, Usable, active_of, active_slots, donor_number, donor_tokens, is_parked, parked_slots,
+    start_at, tokens_in, users, without
+from Rattle.admit.types use
+    memory-Admitted as Admitted, memory-Active as Active, memory-Memory as Memory, memory-Start as Start, parked-Parked as Parked
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs use count
+from Rattle.pool.specs.Cells use Cells, Made, Reads, Rows, clean-none, page_of, reads-beside, reads-carried, reads-fewer, reads-none, reads-same
+from Rattle.pool.specs.Slots use Carries, Clean, HasRoom, Holds, Kept, Only, entries_of
+from Rattle.pool.types use Copied
+use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Exact use more-entries, slot-room
+from Rattle.serve.crate.proofs.Lists use both, not-none, same-long, same-some, which
+from Rattle.serve.crate.proofs.State use active-append, active-new, others-set, sane-one
+from Rattle.serve.specs use Runs, Sane, Submitted, held_by, is_sensible, job_of, sensible, shares, starts_same, text_of
+from Rattle.serve.specs.Right use Right
+from Rattle.serve.types use Engine, Job
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_or, get_or-set_same, length, length-set, length-take_of_le, set, take, take-take, take_of_length-le
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Who has a slot
+
+none-active : (slot : ℕ) (all : List Active) → count slot (active_slots all) ≡ 0 → active_of slot all ≡ None
+none-active _ [] _ = refl
+none-active slot (first ∷ rest) none = on (eqb first.slot slot) none (none-active slot rest)
+  where
+    on : (test : Bool) → cond test 1 0 + count slot (active_slots rest) ≡ 0
+        → (count slot (active_slots rest) ≡ 0 → active_of slot rest ≡ None) → cond test (Some first) (active_of slot rest) ≡ None
+    on true never _ = absurd (omega only never)
+    on false none more = more (omega only none)
+
+some-parked : (slot : ℕ) (all : List Parked) → is_parked slot all ≡ true → 0 < count slot (parked_slots all)
+some-parked _ [] never = absurd (cc only never)
+some-parked slot (first ∷ rest) is = on (eqb first.slot slot) is (some-parked slot rest)
+  where
+    on : (test : Bool) → cond test true (is_parked slot rest) ≡ true
+        → (is_parked slot rest ≡ true → 0 < count slot (parked_slots rest)) → 0 < cond test 1 0 + count slot (parked_slots rest)
+    on true _ _ = omega
+    on false is more = omega only (more is)
+
+parked-less : (gone slot : ℕ) (all : List Parked) → is_parked slot (without gone all) ≡ true → is_parked slot all ≡ true
+parked-less _ _ [] is = is
+parked-less gone slot (first ∷ rest) is_in = on (eqb first.slot gone) (eqb first.slot slot) refl (parked-less gone slot rest) is_in
+  where
+    on : (goes here : Bool) → eqb first.slot slot ≡ here → (is_parked slot (without gone rest) ≡ true → is_parked slot rest ≡ true)
+        → is_parked slot (cond goes (without gone rest) (first ∷ without gone rest)) ≡ true
+        → cond here true (is_parked slot rest) ≡ true
+    on _ true _ _ _ = refl
+    on true false _ more is = more is
+    on false false other more is =
+        more (sym (ap (λ test. cond test true (is_parked slot (without gone rest))) other) ∙ is)
+
+-- ## The evictions
+
+-- The slot's tables and entries are as before.
+abbrev Kept_as : (slot : ℕ) (before after : Memory) → Type 0
+Kept_as slot before after =
+    ((table : ℕ) → table / 4 ≡ slot
+      → get_or after.slots.pool.tables table [] ≡ get_or before.slots.pool.tables table [])
+    × ((table : ℕ) → table / 4 ≡ slot → get_or after.slots.entries table 0 ≡ get_or before.slots.entries table 0)
+
+record Left (before after : Memory) : Type 0 where
+  pub active : after.active ≡ before.active
+  pub count : after.count ≡ before.count
+  pub slots : (slot : ℕ) → Kept_as slot before after ⊎ (tokens_in slot after.slots.entries ≡ 0)
+  pub parked : (slot : ℕ) → is_parked slot after.parked ≡ true → is_parked slot before.parked ≡ true
+
+left-one : {gone : ℕ} {before now after : Memory} → Left before now → Evicted gone now after → Left before after
+left-one {gone} {before} {now} {after} so_far out = record {
+  active = out.same.0 ∙ so_far.active;
+  count = out.same.2.0 ∙ so_far.count;
+  slots = λ slot. elim (same_or_not slot gone) [
+    | inl same ↦ inr (ap (λ it. tokens_in it after.slots.entries) same ∙ out.empty.1 3 omega)
+    | inr differs ↦ elim (so_far.slots slot) [
+        | inl (tables, entries) ↦ inl (
+            λ table is. out.others.0 table (λ it. differs (sym is ∙ it)) ∙ tables table is,
+            λ table is. out.others.1 table (λ it. differs (sym is ∙ it)) ∙ entries table is)
+        | inr none ↦ inr (out.others.1 (4 * slot + 3) (omega only differs) ∙ none)
+      ]
+  ];
+  parked = λ slot is. so_far.parked slot (parked-less gone slot now.parked (ap (is_parked slot) (sym out.goes) ∙ is));
+}
+
+left : {choices : List Start} {end : ℕ} {before : Memory} {choice : ℕ} {gone : List ℕ} {last : Memory} → Reaches choices end before choice gone last
+    → Left before last
+left Reaches.begins = record { active = refl; count = refl; slots = λ _. inl (λ _ _. refl, λ _ _. refl); parked = λ _ is. is }
+left (Reaches.evicts so_far _ _ _ out) = left-one (left so_far) out
+left (Reaches.gives_up so_far _) = left so_far
+
+-- ## What the choice gives
+
+all-sensible : (texts : List (List ℕ)) (prompt : List ℕ) (choices : List Start) (at : ℕ)
+    → is_sensible texts prompt (start_at (sensible texts prompt choices) at) ≡ true
+all-sensible _ _ [] _ = refl
+all-sensible texts prompt (start ∷ rest) at = on (is_sensible texts prompt start) refl at (all-sensible texts prompt rest)
+  where
+    on : (test : Bool) → is_sensible texts prompt start ≡ test → (at : ℕ)
+        → ((at : ℕ) → is_sensible texts prompt (start_at (sensible texts prompt rest) at) ≡ true)
+        → is_sensible texts prompt (start_at (cond test (start ∷ sensible texts prompt rest) (sensible texts prompt rest)) at) ≡ true
+    on true is zero _ = is
+    on true _ (suc at) more = more at
+    on false _ at more = more at
+
+-- Whatever it begins with, its slot was free, and has the first `n` tokens of the prompt from some slot that had them.
+record Begun (texts : List (List ℕ)) (prompt : List ℕ) (slot : ℕ) (copies : List Copied) (last after : Memory) : Type 0 where
+  pub n : ℕ
+  pub holds : Holds n slot after.slots.entries
+  pub some : 0 < length prompt → n < length prompt
+  pub clean : Clean last.slots.pool.tables copies
+  pub free : (is_parked slot last.parked ≡ true) ⊎ ((slot < last.count) × (users slot last.parked last.active ≡ 0))
+  pub from : (n ≡ 0) ⊎ ((from : ℕ) × (from < length texts) × (n ≤ tokens_in from last.slots.entries)
+      × Carries copies n slot from last.slots.pool.tables after.slots.pool.tables
+      × (take n (get_or texts from []) ≡ take n prompt))
+
+shared-start : {texts : List (List ℕ)} {prompt : List ℕ} {slot tokens : ℕ} → shares texts prompt slot tokens ≡ true
+    → (tokens < length prompt) × (slot < length texts) × (take tokens (get_or texts slot []) ≡ take tokens prompt)
+shared-start {texts} {prompt} {slot} {tokens} is =
+    let (few, more) = both is in
+    let (inside, same) = both more in
+    let (_, _, is_same) = same-long tokens (get_or texts slot []) prompt same in
+    (grind only few, grind only inside, is_same)
+
+begun : {texts : List (List ℕ)} {prompt : List ℕ} {end slot : ℕ} {copies : List Copied} {last after : Memory} (start : Start)
+    → is_sensible texts prompt start ≡ true → Usable start end last → Granted start end slot copies last after
+    → Begun texts prompt slot copies last after
+begun {texts} {prompt} {slot} {copies} {last} {after} Start.Cold _ _ granted =
+    let (next, none, holds, _) = granted.gets in
+    record {
+      n = 0;
+      holds = holds;
+      some = λ is. is;
+      clean = rw none clean-none;
+      free = inr (next.0, next.1);
+      from = inl refl;
+    }
+begun {texts} {prompt} {slot} {copies} {last} {after} (Start.Child donor tokens renews) fits usable granted =
+    let (next, carries, holds, _, clean) = granted.gets in
+    let (few, inside, same) = shared-start {texts = texts} {prompt = prompt} {slot = donor} {tokens = tokens} fits in
+    record {
+      n = tokens;
+      holds = holds;
+      some = λ _. few;
+      clean = clean;
+      free = inr (next.0, next.1);
+      from = inr (donor, inside, usable.3, carries, same);
+    }
+begun {texts} {prompt} {slot} {copies} {last} {after} (Start.Adopt adopted tokens) fits usable granted =
+    let (same_slot, none, carries, holds, _) = granted.gets in
+    let (few, inside, same) = shared-start {texts = texts} {prompt = prompt} {slot = adopted} {tokens = tokens} fits in
+    record {
+      n = tokens;
+      holds = holds;
+      some = λ _. few;
+      clean = rw none clean-none;
+      free = inl (ap (λ it. is_parked it last.parked) same_slot ∙ usable.0);
+      from = inr (adopted, inside, usable.2,
+        subst (λ those. Carries those tokens slot adopted last.slots.pool.tables after.slots.pool.tables) (sym none)
+          (subst (λ it. Carries [] tokens slot it last.slots.pool.tables after.slots.pool.tables) same_slot carries), same);
+    }
+
+only-prompt : (model : Model) (prompt : List ℕ)
+    → prompt ≡ take (length prompt) prompt ++ run model (take (length prompt) prompt) (length prompt - length prompt)
+only-prompt model prompt =
+    let all : take (length prompt) prompt ≡ prompt = take_of_length-le prompt omega in
+    sym (ap (λ n. take (length prompt) prompt ++ run model (take (length prompt) prompt) n) {x = length prompt - length prompt} {y = 0} omega
+      ∙ append-nil _ ∙ all)
+
+-- ## Afterwards
+
+mod _ {before after : Engine} {last : Memory} {prompt : List ℕ} {job : Job} {start : Start} {slot end : ℕ}
+    {copies : List Copied}
+    (sane : Sane before.memory before.texts before.jobs)
+    (sound : Sound before.memory.slots before.memory.parked before.memory.active before.memory.count before.memory.capacity)
+    (kept : Kept before.memory.slots.pool.tables before.memory.slots.entries)
+    (kept' : Kept after.memory.slots.pool.tables after.memory.slots.entries)
+    (rest : Left before.memory last)
+    (begins : Begun before.texts prompt slot copies last after.memory)
+    (granted : Granted start end slot copies last after.memory)
+    (texts : after.texts ≡ set before.texts slot prompt)
+    (jobs : after.jobs ≡ set before.jobs slot (Some job))
+    (is_job : (job.end ≡ end) × (job.prompt ≡ length prompt) × (0 < length prompt) × (length prompt < end)) where
+
+  abbrev new_active : Active
+  new_active = record { slot = slot; end = end; donor = donor_number start last.parked; shared = donor_tokens start }
+
+  no-parked : is_parked slot before.memory.parked ≡ true → (slot < before.memory.count) × (active_of slot before.memory.active ≡ None)
+  no-parked is =
+      let one = some-parked slot before.memory.parked is in
+      let most = sound.apart slot in
+      (sound.inside slot (omega only one), none-active slot before.memory.active (omega only (one, most)))
+
+  was-free : (slot < before.memory.count) × (active_of slot before.memory.active ≡ None)
+  was-free = elim begins.free [
+    | inl parked ↦ no-parked (rest.parked slot parked)
+    | inr (inside, nobody) ↦ (omega only (inside, rest.count),
+        ap (active_of slot) (sym rest.active) ∙ none-active slot last.active (omega only nobody))
+  ]
+
+  no-job : job_of slot before ≡ None
+  no-job = on (job_of slot before) refl
+    where
+      on : (it : Option Job) → job_of slot before ≡ it → it ≡ None
+      on None _ = refl
+      on (Some one) is =
+          let runs = sane.runs slot one is in
+          absurd (not-none (sym runs.active ∙ was-free.1))
+
+  text-inside : slot < length before.texts
+  text-inside = omega only (was-free.0, sane.size.0)
+
+  job-inside : slot < length before.jobs
+  job-inside = omega only (was-free.0, sane.size.1)
+
+  text-is : text_of slot after ≡ prompt
+  text-is = ap (λ those. get_or those slot []) texts ∙ get_or-set_same before.texts slot prompt [] text-inside
+
+  job-is : job_of slot after ≡ Some job
+  job-is = ap (λ those. get_or those slot None) jobs ∙ get_or-set_same before.jobs slot (Some job) None job-inside
+
+  same-count : after.memory.count ≡ before.memory.count
+  same-count = granted.same.0 ∙ rest.count
+
+  held-is : held_by slot after ≡ begins.n
+  held-is = begins.holds 3 omega
+
+  other-entries : (other : ℕ) → other ≢ slot → held_by other after ≡ tokens_in other last.slots.entries
+  other-entries other differs = granted.others.1 (4 * other + 3) (omega only differs)
+
+  fewer : (other : ℕ) → tokens_in other last.slots.entries ≤ held_by other before
+  fewer other = elim (rest.slots other) [
+    | inl (_, entries) ↦ omega only (entries (4 * other + 3) omega)
+    | inr none ↦ omega only none
+  ]
+
+  now-sane : Sane after.memory after.texts after.jobs
+  now-sane = sane-one {memory = before.memory} {memory' = after.memory} {texts = before.texts} {texts' = after.texts}
+      {jobs = before.jobs} {jobs' = after.jobs} slot sane same-count
+      (λ other differs. omega only (other-entries other differs, fewer other))
+      (λ other differs. ap (active_of other) granted.runs
+        ∙ active-append other last.active new_active (λ same. differs (sym same)) ∙ ap (active_of other) rest.active)
+      (ap length texts ∙ length-set before.texts slot prompt) (ap length jobs ∙ length-set before.jobs slot (Some job))
+      (others-set [] texts) (others-set None jobs)
+      (omega only (held-is, begins.some is_job.2, ap length text-is))
+      (λ one is.
+        let same : job ≡ one = same-some (sym job-is ∙ is) in
+        subst (λ it. Runs it slot after.memory (text_of slot after)) same (record {
+          inside = omega only (was-free.0, same-count);
+          one = new_active;
+          active = ap (active_of slot) granted.runs
+            ∙ active-new slot last.active new_active refl (ap (active_of slot) rest.active ∙ was-free.1);
+          same_end = sym is_job.0;
+          waits = omega only (held-is, begins.some is_job.2, ap length text-is);
+          prompt = (omega only (is_job.1, is_job.2), omega only (is_job.1, ap length text-is));
+          more = omega only (is_job.3, is_job.0, ap length text-is);
+        }))
+      (λ none. absurd (not-none (sym job-is ∙ none)))
+
+  -- ### What each slot reads
+
+  mod _ {model : Model} {rows : Rows ℕ} {cells cells' : Cells ℕ} (right : Right model rows cells before) (made : Made copies cells cells') where
+    abbrev last_tables : List (List ℕ)
+    last_tables = last.slots.pool.tables
+
+    abbrev new_tables : List (List ℕ)
+    new_tables = after.memory.slots.pool.tables
+
+    -- After the evictions a slot still reads what it has.
+    reads-last : (from n : ℕ) → from < before.memory.count → n ≤ tokens_in from last.slots.entries
+        → Reads rows cells last_tables from (take n (text_of from before)) × HasRoom n from last_tables
+    reads-last from n inside few = elim (rest.slots from) [
+      | inl (tables, entries) ↦
+          let same : tokens_in from last.slots.entries ≡ held_by from before = entries (4 * from + 3) omega in
+          let text = text_of from before in
+          let long : held_by from before ≤ length text = sane.known from inside in
+          let all : Reads rows cells before.memory.slots.pool.tables from (take n text) =
+            subst (Reads rows cells before.memory.slots.pool.tables from)
+              (take-take n (held_by from before) text ∙ ap (λ m. take m text) {x = min n (held_by from before)} {y = n} (omega only (few, same)))
+              (reads-fewer {rows = rows} {cells = cells} {tables = before.memory.slots.pool.tables} {slot = from} n
+                (take (held_by from before) text)
+                (omega only (length-take_of_le (held_by from before) text long, few, same)) (right.reads from inside)) in
+          (reads-same {rows = rows} {cells = cells} {cells' = cells} {tables = before.memory.slots.pool.tables} {tables' = last_tables}
+              {slot = from} {slot' = from} (take n text)
+              (λ source i below _. ap (λ those. cells (get_or those (i / 64) 0) (i % 64)) (tables (4 * from + source) (omega only below)))
+              all,
+            λ source below.
+              omega only (slot-room {engine = before} sane sound kept from inside source below,
+                more-entries {a = n} {b = held_by from before} source (omega only (few, same)),
+                ap length (tables (4 * from + source) (omega only below))))
+      | inr none ↦
+          let zero_is : n ≡ 0 = omega only (few, none) in
+          (rw zero_is (reads-none {rows = rows} {cells = cells} {tables = last_tables} {slot = from}),
+            λ source below. omega only (more-entries {a = n} {b = 0} source (omega only zero_is), entries-none source))
+    ]
+      where
+        entries-none : (source : ℕ) → entries_of 0 source ≡ 0
+        entries-none source = grind
+
+    reads-new : Reads rows cells' new_tables slot (take (held_by slot after) (text_of slot after))
+    reads-new =
+        let size : length (take begins.n prompt) ≡ begins.n = length-take_of_le begins.n prompt (omega only (begins.some is_job.2)) in
+        subst (Reads rows cells' new_tables slot) (sym (ap (λ n. take n (text_of slot after)) held-is ∙ ap (take begins.n) text-is))
+          (elim begins.from [
+            | inl none ↦ rw none (reads-none {rows = rows} {cells = cells'} {tables = new_tables} {slot = slot})
+            | inr (from, inside, few, carries, same) ↦
+                let (reads, room) = reads-last from begins.n (omega only (inside, sane.size.0)) few in
+                reads-carried {rows = rows} {cells = cells} {cells' = cells'} {tables = last_tables} {tables' = new_tables} {copies = copies}
+                  slot from (take begins.n prompt) begins.clean made
+                  (subst (λ n. Carries copies n slot from last_tables new_tables) (sym size) carries)
+                  (subst (λ n. HasRoom n from last_tables) (sym size) room)
+                  (subst (λ n. HasRoom n slot new_tables) (sym size)
+                    (λ source below. omega only (kept'.has_room (4 * slot + source), begins.holds source below)))
+                  (subst (Reads rows cells last_tables from) same reads)
+          ])
+
+    submit-right : Right model rows cells' after
+    submit-right = record {
+      reads = λ other inside'. elim (same_or_not other slot) [
+        | inl same ↦ rw same reads-new
+        | inr differs ↦
+            let inside : other < before.memory.count = omega only (inside', same-count) in
+            let held = other-entries other differs in
+            let text : text_of other after ≡ text_of other before = others-set [] texts other differs in
+            let (reads, room) = reads-last other (tokens_in other last.slots.entries) inside omega in
+            let history = take (tokens_in other last.slots.entries) (text_of other before) in
+            let size : length history ≡ tokens_in other last.slots.entries =
+              length-take_of_le _ (text_of other before) (omega only (sane.known other inside, fewer other)) in
+            subst (Reads rows cells' new_tables other) (sym (ap (λ n. take n (text_of other after)) held ∙ ap (take _) text))
+              (reads-beside {rows = rows} {cells = cells} {cells' = cells'} {tables = last_tables} {tables' = new_tables} {copies = copies}
+                other history begins.clean made (λ source below. granted.others.0 (4 * other + source) (omega only (below, differs)))
+                (subst (λ n. HasRoom n other last_tables) (sym size) room) reads)
+      ];
+      made = λ other one has. elim (same_or_not other slot) [
+        | inl same ↦
+            let is : job ≡ one = same-some (sym job-is ∙ ap (λ it. job_of it after) (sym same) ∙ has) in
+            let size : one.prompt ≡ length prompt = ap (λ (it : Job). it.prompt) (sym is) ∙ is_job.1 in
+            subst (λ those. those ≡ take one.prompt those ++ run model (take one.prompt those) (length those - one.prompt))
+              (sym (ap (λ it. text_of it after) same ∙ text-is)) (rw size (only-prompt model prompt))
+        | inr differs ↦
+            subst (λ those. those ≡ take one.prompt those ++ run model (take one.prompt those) (length those - one.prompt))
+              (sym (others-set [] texts other differs)) (right.made other one (sym (others-set None jobs other differs) ∙ has))
+      ];
+    }
+
+-- ## The goals
+
+record Submission (old : Engine) (prompt : List ℕ) (most : ℕ) (choices : List Start) (got : Admitted) (new : Memory) : Type 0 where
+  pub last : Memory
+  pub reaches : Reaches (sensible old.texts prompt choices) (length prompt + most) old.memory got.choice got.gone last
+  pub usable : Usable (start_at (sensible old.texts prompt choices) got.choice) (length prompt + most) last
+  pub granted : Granted (start_at (sensible old.texts prompt choices) got.choice) (length prompt + most) got.slot got.copies last new
+  pub begins : Begun old.texts prompt got.slot got.copies last new
+
+submission : {old : Engine} {prompt : List ℕ} {most : ℕ} {choices : List Start} {got : Admitted} {new : Memory} {those : List Start} {end : ℕ}
+    → those ≡ sensible old.texts prompt choices → end ≡ length prompt + most
+    → ((last : Memory) × Reaches those end old.memory got.choice got.gone last × Usable (start_at those got.choice) end last
+      × Fits (start_at those got.choice) end last × Granted (start_at those got.choice) end got.slot got.copies last new)
+    → Submission old prompt most choices got new
+submission {old} {prompt} {most} {choices} {got} {new} {those} {end} same same_end (last, reaches, usable, _, granted) =
+    let start = start_at (sensible old.texts prompt choices) got.choice in
+    let is : start_at those got.choice ≡ start = ap (λ all. start_at all got.choice) same in
+    let usable' : Usable start (length prompt + most) last =
+      subst (λ to. Usable start to last) same_end (subst (λ it. Usable it end last) is usable) in
+    let granted' : Granted start (length prompt + most) got.slot got.copies last new =
+      subst (λ to. Granted start to got.slot got.copies last new) same_end
+        (subst (λ it. Granted it end got.slot got.copies last new) is granted) in
+    record {
+      last = last;
+      reaches = subst (λ to. Reaches (sensible old.texts prompt choices) to old.memory got.choice got.gone last) same_end
+        (subst (λ all. Reaches all end old.memory got.choice got.gone last) same reaches);
+      usable = usable';
+      granted = granted';
+      begins = begun {texts = old.texts} {prompt = prompt} start (all-sensible old.texts prompt choices got.choice) usable' granted';
+    }
+
+pub impl-Engine-submit-in_bounds-value : goal.impl-Engine-submit-in_bounds-value-goal
+impl-Engine-submit-in_bounds-value it =
+    let old = it.args.self.old in
+    let prompt = it.args.prompt in
+    let got = it.in-Some.field-0 in
+    let job : Job = record { id = it.args.id; prompt = length prompt; end = length prompt + it.args.most; stop = it.args.stop } in
+    let those = it.as_slice-2.ensures.value ∙ it.sensible-choices.ensures.value
+      ∙ ap (λ tokens. sensible old.texts tokens it.args.choices.now) it.as_slice.ensures.value in
+    let end = it.end.is ∙ ap (◌+ it.args.most) it.len.ensures.value in
+    let step : Submission old prompt it.args.most it.args.choices.now got it.borrow-admit.new =
+      submission those end (it.admit.ensures.admitted got it.in-Some.is) in
+    let good : (job.end ≡ length prompt + it.args.most) × (job.prompt ≡ length prompt) × (0 < length prompt)
+        × (length prompt < length prompt + it.args.most) =
+      (refl, refl, it.requires.some.0, omega only it.requires.some.1) in
+    let after : Engine = record {
+      memory = it.borrow-admit.new; texts = set old.texts got.slot prompt; jobs = set old.jobs got.slot (Some job);
+    } in
+    omega only (it.slot.is, ap length it.deref_mut.ensures.before, job-inside {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
+      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted refl refl good)
+
+pub impl-Engine-submit-in_bounds-value-2 : goal.impl-Engine-submit-in_bounds-value-2-goal
+impl-Engine-submit-in_bounds-value-2 it =
+    let old = it.args.self.old in
+    let prompt = it.args.prompt in
+    let got = it.in-Some.field-0 in
+    let job : Job = record { id = it.args.id; prompt = length prompt; end = length prompt + it.args.most; stop = it.args.stop } in
+    let those = it.as_slice-2.ensures.value ∙ it.sensible-choices.ensures.value
+      ∙ ap (λ tokens. sensible old.texts tokens it.args.choices.now) it.as_slice.ensures.value in
+    let end = it.end.is ∙ ap (◌+ it.args.most) it.len.ensures.value in
+    let step : Submission old prompt it.args.most it.args.choices.now got it.borrow-admit.new =
+      submission those end (it.admit.ensures.admitted got it.in-Some.is) in
+    let good : (job.end ≡ length prompt + it.args.most) × (job.prompt ≡ length prompt) × (0 < length prompt)
+        × (length prompt < length prompt + it.args.most) =
+      (refl, refl, it.requires.some.0, omega only it.requires.some.1) in
+    let after : Engine = record {
+      memory = it.borrow-admit.new; texts = set old.texts got.slot prompt; jobs = set old.jobs got.slot (Some job);
+    } in
+    omega only (it.slot.is, ap length it.deref_mut-2.ensures.before, text-inside {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
+      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted refl refl good)
+
+pub impl-Engine-submit-invariant_of-self-2 : goal.impl-Engine-submit-invariant_of-self-2-goal
+impl-Engine-submit-invariant_of-self-2 it =
+    let old = it.args.self.old in
+    let prompt = it.args.prompt in
+    let got = it.in-Some.field-0 in
+    let job : Job = record { id = it.args.id; prompt = length prompt; end = length prompt + it.args.most; stop = it.args.stop } in
+    let those = it.as_slice-2.ensures.value ∙ it.sensible-choices.ensures.value
+      ∙ ap (λ tokens. sensible old.texts tokens it.args.choices.now) it.as_slice.ensures.value in
+    let end = it.end.is ∙ ap (◌+ it.args.most) it.len.ensures.value in
+    let step : Submission old prompt it.args.most it.args.choices.now got it.borrow-admit.new =
+      submission those end (it.admit.ensures.admitted got it.in-Some.is) in
+    let good : (job.end ≡ length prompt + it.args.most) × (job.prompt ≡ length prompt) × (0 < length prompt)
+        × (length prompt < length prompt + it.args.most) =
+      (refl, refl, it.requires.some.0, omega only it.requires.some.1) in
+    let made_job : Option Job =
+      Some (record { id = it.args.id; prompt = it.len-2.result; end = it.end.result; stop = it.args.stop }) in
+    let is_job : made_job ≡ Some job =
+      ap (λ n. Some (record { id = it.args.id; prompt = n; end = it.end.result; stop = it.args.stop })) it.len-2.ensures.value
+        ∙ ap (λ n. Some (record { id = it.args.id; prompt = length prompt; end = n; stop = it.args.stop })) end in
+    let is_jobs : it.borrow-deref_mut.new ≡ set old.jobs got.slot (Some job) =
+      sym it.deref_mut.ensures.after ∙ it.end-value ∙ ap (λ those. set those it.slot.result made_job) it.deref_mut.ensures.before
+        ∙ ap (λ i. set old.jobs i made_job) it.slot.is ∙ ap (set old.jobs got.slot) is_job in
+    let is_texts : it.borrow-deref_mut-2.new ≡ set old.texts got.slot prompt =
+      sym it.deref_mut-2.ensures.after ∙ it.end-value-2 ∙ ap (λ those. set those it.slot.result prompt) it.deref_mut-2.ensures.before
+        ∙ ap (λ i. set old.texts i prompt) it.slot.is in
+    let after : Engine = record { memory = it.borrow-admit.new; texts = it.borrow-deref_mut-2.new; jobs = it.borrow-deref_mut.new } in
+    record {
+      sane = now-sane {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
+      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good;
+    }
+
+pub impl-Engine-submit-returns-clause-admitted : goal.impl-Engine-submit-returns-clause-admitted-goal
+impl-Engine-submit-returns-clause-admitted it other is =
+    let old = it.args.self.old in
+    let prompt = it.args.prompt in
+    let got = it.in-Some.field-0 in
+    let job : Job = record { id = it.args.id; prompt = length prompt; end = length prompt + it.args.most; stop = it.args.stop } in
+    let those = it.as_slice-2.ensures.value ∙ it.sensible-choices.ensures.value
+      ∙ ap (λ tokens. sensible old.texts tokens it.args.choices.now) it.as_slice.ensures.value in
+    let end = it.end.is ∙ ap (◌+ it.args.most) it.len.ensures.value in
+    let step : Submission old prompt it.args.most it.args.choices.now got it.borrow-admit.new =
+      submission those end (it.admit.ensures.admitted got it.in-Some.is) in
+    let good : (job.end ≡ length prompt + it.args.most) × (job.prompt ≡ length prompt) × (0 < length prompt)
+        × (length prompt < length prompt + it.args.most) =
+      (refl, refl, it.requires.some.0, omega only it.requires.some.1) in
+    let made_job : Option Job =
+      Some (record { id = it.args.id; prompt = it.len-2.result; end = it.end.result; stop = it.args.stop }) in
+    let is_job : made_job ≡ Some job =
+      ap (λ n. Some (record { id = it.args.id; prompt = n; end = it.end.result; stop = it.args.stop })) it.len-2.ensures.value
+        ∙ ap (λ n. Some (record { id = it.args.id; prompt = length prompt; end = n; stop = it.args.stop })) end in
+    let is_jobs : it.borrow-deref_mut.new ≡ set old.jobs got.slot (Some job) =
+      sym it.deref_mut.ensures.after ∙ it.end-value ∙ ap (λ those. set those it.slot.result made_job) it.deref_mut.ensures.before
+        ∙ ap (λ i. set old.jobs i made_job) it.slot.is ∙ ap (set old.jobs got.slot) is_job in
+    let is_texts : it.borrow-deref_mut-2.new ≡ set old.texts got.slot prompt =
+      sym it.deref_mut-2.ensures.after ∙ it.end-value-2 ∙ ap (λ those. set those it.slot.result prompt) it.deref_mut-2.ensures.before
+        ∙ ap (λ i. set old.texts i prompt) it.slot.is in
+    let after : Engine = record { memory = it.borrow-admit.new; texts = it.borrow-deref_mut-2.new; jobs = it.borrow-deref_mut.new } in
+    let same : got ≡ other = same-some is in
+    subst (λ it'. Submitted job prompt it.args.choices.now it' old it.args.self.new) same (rw it.end-self (record {
+      last = step.last;
+      reaches = step.reaches;
+      usable = step.usable;
+      granted = step.granted;
+      texts = is_texts;
+      jobs = is_jobs;
+      was_free = no-job {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
+      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good;
+    }))
+
+pub impl-Engine-submit-returns-clause-right : goal.impl-Engine-submit-returns-clause-right-goal
+impl-Engine-submit-returns-clause-right it other is model rows cells cells' right made =
+    let old = it.args.self.old in
+    let prompt = it.args.prompt in
+    let got = it.in-Some.field-0 in
+    let job : Job = record { id = it.args.id; prompt = length prompt; end = length prompt + it.args.most; stop = it.args.stop } in
+    let those = it.as_slice-2.ensures.value ∙ it.sensible-choices.ensures.value
+      ∙ ap (λ tokens. sensible old.texts tokens it.args.choices.now) it.as_slice.ensures.value in
+    let end = it.end.is ∙ ap (◌+ it.args.most) it.len.ensures.value in
+    let step : Submission old prompt it.args.most it.args.choices.now got it.borrow-admit.new =
+      submission those end (it.admit.ensures.admitted got it.in-Some.is) in
+    let good : (job.end ≡ length prompt + it.args.most) × (job.prompt ≡ length prompt) × (0 < length prompt)
+        × (length prompt < length prompt + it.args.most) =
+      (refl, refl, it.requires.some.0, omega only it.requires.some.1) in
+    let made_job : Option Job =
+      Some (record { id = it.args.id; prompt = it.len-2.result; end = it.end.result; stop = it.args.stop }) in
+    let is_job : made_job ≡ Some job =
+      ap (λ n. Some (record { id = it.args.id; prompt = n; end = it.end.result; stop = it.args.stop })) it.len-2.ensures.value
+        ∙ ap (λ n. Some (record { id = it.args.id; prompt = length prompt; end = n; stop = it.args.stop })) end in
+    let is_jobs : it.borrow-deref_mut.new ≡ set old.jobs got.slot (Some job) =
+      sym it.deref_mut.ensures.after ∙ it.end-value ∙ ap (λ those. set those it.slot.result made_job) it.deref_mut.ensures.before
+        ∙ ap (λ i. set old.jobs i made_job) it.slot.is ∙ ap (set old.jobs got.slot) is_job in
+    let is_texts : it.borrow-deref_mut-2.new ≡ set old.texts got.slot prompt =
+      sym it.deref_mut-2.ensures.after ∙ it.end-value-2 ∙ ap (λ those. set those it.slot.result prompt) it.deref_mut-2.ensures.before
+        ∙ ap (λ i. set old.texts i prompt) it.slot.is in
+    let after : Engine = record { memory = it.borrow-admit.new; texts = it.borrow-deref_mut-2.new; jobs = it.borrow-deref_mut.new } in
+    let same : got ≡ other = same-some is in
+    rw it.end-self (submit-right {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
+      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good
+      {model = model} {rows = rows} {cells = cells} {cells' = cells'} right (subst (λ (it' : Admitted). Made it'.copies cells cells') (sym same) made))

@@ -1,0 +1,60 @@
+-- The goals of a pass.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Pass {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Exact use apart, exact, pass-right
+from Rattle.serve.crate.proofs.Lists use is-item, read
+from Rattle.serve.crate.proofs.Steps use Passing, passed, passes
+from Rattle.serve.specs use Planned, Reaches_end, Took, Untouched, enough
+from Rattle.serve.specs.Right use Apart
+from Rattle.serve.types use Engine, Part
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_or, length
+from std.List use []
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-Pass-parts-returns-clause-apart : goal.impl-Pass-parts-returns-clause-apart-goal
+impl-Pass-parts-returns-clause-apart it =
+    let self = it.args.self.now in
+    subst (Apart self.engine.memory.slots.pool.tables) (sym it.as_slice.ensures.value)
+      (apart it.ranges.self-engine-invariant.sane it.ranges.self-engine-memory-invariant.sound
+        it.ranges.self-engine-memory-invariant.kept it.ranges.self-invariant.planned)
+
+pub impl-Pass-take-take_part-requires-clause-some : goal.impl-Pass-take-take_part-requires-clause-some-goal
+impl-Pass-take-take_part-requires-clause-some it late =
+    let part = it.element-value.value in
+    let there : get_elem? it.args.self.parts it.loop-at.at ≡ Some part =
+      ap (λ those. get_elem? those it.loop-at.at) (sym it.deref.ensures.value) ∙ it.element-value.is in
+    let still : Untouched part.slot it.args.self.engine it.loop-at.engine =
+      it.loop-at.invariant.1.rest part.slot (λ i other early is same.
+        omega only (it.ranges.self-invariant.planned.ordered i it.loop-at.at other part is there early, same)) in
+    let some = it.requires.some it.loop-at.at part there (omega only (late, ap length still.text)) in
+    omega only (some, ap length (it.as_slice.ensures.value ∙ read {all = it.args.given.now} {at = it.loop-at.at} [] refl refl it.element-given.is))
+
+pub impl-Pass-take-loop-at-preserved : goal.impl-Pass-take-loop-at-preserved-goal
+impl-Pass-take-loop-at-preserved it =
+    let part = it.element-value.value in
+    let there : get_elem? it.args.self.parts it.loop-at.at ≡ Some part =
+      ap (λ those. get_elem? those it.loop-at.at) (sym it.deref.ensures.value) ∙ it.element-value.is in
+    rw (it.at.is, it.push.ensures.value)
+      (omega only (it.loop-at-test.is, it.len.ensures.value),
+        passes it.ranges.self-invariant.planned there it.loop-at.invariant.1
+          (subst (λ given. Took it.args.keep part given it.take_part.result it.loop-at.engine it.borrow-take_part.new)
+            (it.as_slice.ensures.value ∙ read {all = it.args.given.now} {at = it.loop-at.at} [] refl refl it.element-given.is) it.take_part.ensures.took)
+          it.take_part.ensures.others)
+
+pub impl-Pass-take-returns-clause-passed : goal.impl-Pass-take-returns-clause-passed-goal
+impl-Pass-take-returns-clause-passed it =
+    passed it.loop-at.invariant.1 (omega only (it.loop-at.invariant.0, it.loop-at-test.is, it.len.ensures.value))
+
+pub impl-Pass-take-returns-clause-right : goal.impl-Pass-take-returns-clause-right-goal
+impl-Pass-take-returns-clause-right it model rows before after right ran =
+    let sane = it.ranges.self-engine-invariant.sane in
+    let memory = it.ranges.self-engine-memory-invariant in
+    let memory' = it.ranges-loop-at.engine-memory-invariant in
+    let plan = it.ranges.self-invariant.planned in
+    let done = passed it.loop-at.invariant.1 (omega only (it.loop-at.invariant.0, it.loop-at-test.is, it.len.ensures.value)) in
+    (pass-right sane memory.sound memory.kept memory'.sound memory'.kept plan done right ran,
+      exact sane memory.sound memory.kept memory'.sound memory'.kept plan done right ran)

@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "turn",
+    deps = [
+        "//accept",
+        "//admit",
+        "//order",
+        "//pool",
+        "//serve",
+        "@rattle//library/std",
+    ],
+)

@@ -1,0 +1,61 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.serve.crate.given use
+    append-given, copy_of-given, impl-Engine-new-given, impl-Engine-plan-given, impl-Engine-sensible-given,
+    impl-Pass-take-given, starts_same-given
+from Rattle.serve.crate.proofs.Steps use Passing
+from Rattle.serve.specs use parts_of, sensible, starts_same as is_same_start
+from RattleGenerated.Prelude use None, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use drop, get_or, length, take
+from std.List use [], ◌++◌
+
+abbrev pub impl-Engine-new {𝓁} : impl-Engine-new-given {𝓁, _}
+impl-Engine-new = record {
+  loop-left = λ now.
+      (length now.texts + now.left ≡ now.count) × (length now.jobs + now.left ≡ now.count)
+      × ((slot : ℕ) → get_or now.texts slot [] ≡ []) × ((slot : ℕ) → get_or now.jobs slot None ≡ None);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub impl-Engine-sensible {𝓁} : impl-Engine-sensible-given {𝓁, _}
+impl-Engine-sensible = record {
+  loop-at = λ now.
+      (now.at ≤ length now.choices.now)
+      × (now.left ++ sensible now.self.now.texts now.prompt.now (drop now.at now.choices.now)
+        ≡ sensible now.self.now.texts now.prompt.now now.choices.now);
+  loop-at-measure = λ now. length now.choices - now.at;
+}
+
+abbrev pub impl-Engine-plan {𝓁} : impl-Engine-plan-given {𝓁, _}
+impl-Engine-plan = record {
+  loop-slot = λ now. (now.slot ≤ now.count) × (now.parts ≡ parts_of now.self now.wants.now now.slot);
+  loop-slot-measure = λ now. now.count - now.slot;
+}
+
+abbrev pub impl-Pass-take {𝓁} : impl-Pass-take-given {𝓁, _}
+impl-Pass-take = record {
+  loop-at = λ now.
+      (now.at ≤ length now.parts) × Passing now.keep now.parts now.given.now now.answers now.at now.args.self.engine now.engine;
+  loop-at-measure = λ now. length now.parts - now.at;
+}
+
+abbrev pub starts_same {𝓁} : starts_same-given {𝓁, _}
+starts_same = record {
+  loop-at = λ now.
+      (now.at ≤ now.count)
+      × (is_same_start now.count now.one.now now.other.now
+        ≡ is_same_start (now.count - now.at) (drop now.at now.one.now) (drop now.at now.other.now));
+  loop-at-measure = λ now. now.count - now.at;
+}
+
+abbrev pub copy_of {𝓁} : copy_of-given {𝓁, _}
+copy_of = record {
+  loop-at = λ now. (now.at ≤ now.count) × (now.some ≡ take now.at (drop now.from now.all.now));
+  loop-at-measure = λ now. now.count - now.at;
+}
+
+abbrev pub append {𝓁} : append-given {𝓁, _}
+append = record {
+  loop-at = λ now. (now.at ≤ length now.more.now) × (now.text.old ≡ now.args.text.old ++ take now.at now.more.now);
+  loop-at-measure = λ now. length now.more - now.at;
+}

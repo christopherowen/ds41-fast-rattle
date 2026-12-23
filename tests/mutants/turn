@@ -1,0 +1,93 @@
+    while slot < count {
+        wants.push
+=>
+    while slot + 1 < count {
+        wants.push
+----
+Some(waits.short_turns)
+=>
+None
+----
+Some(waits.short_turns)
+=>
+Some(0)
+----
+    waits.turns = turns;
+
+=>
+
+----
+    waits.short_turns = turn.short_turns;
+=>
+    waits.short_turns = 0;
+----
+            if held < job.prompt {
+                queue
+=>
+            if held + 1 < job.prompt {
+                queue
+----
+                    remaining: job.prompt - held,
+=>
+                    remaining: job.prompt,
+----
+                    total: job.prompt,
+=>
+                    total: job.prompt - held,
+----
+                    turns: turns_of(turns, slot),
+=>
+                    turns: 0,
+----
+                    unblock: 0,
+=>
+                    unblock: 1,
+----
+        if slices[at].id == id {
+=>
+        if slices[at].id >= id {
+----
+            return slices[at].chunk;
+=>
+            return 0;
+----
+        return Want { rows: 0, drafts: Vec::new() };
+=>
+        return Want { rows: 1, drafts: Vec::new() };
+----
+    if engine.held(slot) < job.prompt {
+        return Want
+=>
+    if engine.held(slot) <= job.prompt {
+        return Want
+----
+        own.extend_from_copies(drafts[slot as usize].as_slice());
+=>
+        own.extend_from_copies(drafts[0].as_slice());
+----
+    Want { rows: job.end, drafts: own }
+=>
+    Want { rows: 1, drafts: own }
+----
+    Want { rows: job.end, drafts: own }
+=>
+    Want { rows: job.end, drafts: Vec::new() }
+----
+&& chunk_of(slices, job.id) == 0 {
+=>
+{
+----
+if before < 4294967295 { before + 1 } else { before }
+=>
+if before < 4294967295 { before + 1 } else { 0 }
+----
+    } else {
+        0
+    }
+}
+
+=>
+    } else {
+        turns_of(turns, slot)
+    }
+}

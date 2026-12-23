@@ -1,0 +1,32 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.serve.specs use held_by, job_of, nothing_wanted
+from Rattle.turn.crate.given use chunk_of-given, waiting-given, wishes-given
+from Rattle.turn.specs use chunk_of as chunk_for, queue_of, turns_for, want_for
+from native.List use drop, get_or, length
+from std.List use []
+from std.Path use ◌≡◌
+
+abbrev pub wishes {𝓁} : wishes-given {𝓁, _}
+wishes = record {
+  loop-slot = λ now.
+      (now.slot ≤ now.count) × (length now.wants ≡ now.slot) × (length now.turns ≡ now.slot)
+      × ((slot : ℕ) → slot < now.slot → get_or now.wants slot nothing_wanted
+        ≡ want_for now.turn.slices (get_or now.drafts.now slot []) (held_by slot now.engine.now) (job_of slot now.engine.now))
+      × ((slot : ℕ) → slot < now.slot → get_or now.turns slot 0
+        ≡ turns_for now.turn.slices (get_or now.args.waits.old.turns slot 0) (held_by slot now.engine.now) (job_of slot now.engine.now));
+  loop-slot-measure = λ now. now.count - now.slot;
+}
+
+abbrev pub waiting {𝓁} : waiting-given {𝓁, _}
+waiting = record {
+  loop-slot = λ now. (now.slot ≤ now.count) × (now.queue ≡ queue_of now.engine.now now.turns.now now.slot);
+  loop-slot-measure = λ now. now.count - now.slot;
+}
+
+abbrev pub chunk_of {𝓁} : chunk_of-given {𝓁, _}
+chunk_of = record {
+  loop-at = λ now. (now.at ≤ length now.slices.now) × (chunk_for now.id now.slices.now ≡ chunk_for now.id (drop now.at now.slices.now));
+  loop-at-measure = λ now. length now.slices - now.at;
+}

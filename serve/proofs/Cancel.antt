@@ -1,0 +1,149 @@
+-- A request that ends before its text does.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Cancel {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.accept.specs use run
+from Rattle.admit.specs.Memory use Sound, active_of, tokens_in
+from Rattle.admit.types use memory-Active as Active
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs.Cells use Cells, Reads, Rows, clean-none, made-none, reads-carried, reads-none, reads-same
+from Rattle.pool.specs.Slots use Carries, HasRoom, Kept, entries_of
+use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Exact use slot-room
+from Rattle.serve.crate.proofs.Lists use not-none, read
+from Rattle.serve.crate.proofs.Part {𝓁} use left-over
+from Rattle.serve.crate.proofs.State use active-without, beside, finish-holds, keeps-finished, others-set, sane-ended
+from Rattle.serve.specs use Beside, Cancelled, Sane, held_by, job_of, text_of
+from Rattle.serve.specs.Right use Right
+from Rattle.serve.types use Engine, Job
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_elem?, get_or, get_or-set_same, length, length-set, length-take_of_le, set, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-Engine-cancel-returns-else-deref-clause-nobody : goal.impl-Engine-cancel-returns-else-deref-clause-nobody-goal
+impl-Engine-cancel-returns-else-deref-clause-nobody it _ =
+    (it.end-self, sym (read None it.deref.ensures.value it.at.is it.element-value.is) ∙ it.in-None.is)
+
+-- What nobody else notices, and what the slot is afterwards.
+mod _ {old : Engine} {slot at : ℕ} {jobs slice slice' : List (Option Job)}
+    (before : slice ≡ old.jobs) (after : slice' ≡ jobs) (changed : slice' ≡ set slice at None) (place : at ≡ slot) where
+  set-jobs : jobs ≡ set old.jobs slot None
+  set-jobs = sym after ∙ changed ∙ ap (λ those. set those at None) before ∙ ap (λ i. set old.jobs i None) place
+
+  no-job : slot < length old.jobs → get_or jobs slot None ≡ None
+  no-job inside = ap (λ those. get_or those slot None) set-jobs ∙ get_or-set_same old.jobs slot None None inside
+
+  same-size : length jobs ≡ length old.jobs
+  same-size = ap length set-jobs ∙ length-set old.jobs slot None
+
+pub impl-Engine-cancel-invariant_of-self : goal.impl-Engine-cancel-invariant_of-self-goal
+impl-Engine-cancel-invariant_of-self it =
+    let old = it.args.self.old in
+    let slot = it.args.slot in
+    let sane = it.ranges.self-invariant.sane in
+    let is_job : job_of slot old ≡ Some it.in-Some.field-0 =
+      sym (read None it.deref.ensures.value it.at.is it.element-value.is) ∙ it.in-Some.is in
+    let runs = sane.runs slot it.in-Some.field-0 is_job in
+    let ended = it.finish.ensures.value in
+    let kept = it.ranges-returned-self-memory.self-memory-invariant.kept in
+    let before = it.deref_mut.ensures.before in
+    let after = it.deref_mut.ensures.after in
+    record {
+      sane = sane-ended slot sane (keeps-finished ended) (ap (active_of slot) ended.ends ∙ active-without slot old.memory.active)
+        refl (same-size {old = old} {slot = slot} before after it.end-value it.at.is) (λ _ _. refl)
+        (others-set None (set-jobs {old = old} {slot = slot} before after it.end-value it.at.is))
+        (no-job {old = old} {slot = slot} before after it.end-value it.at.is (omega only (runs.inside, sane.size.1)))
+        (elim (finish-holds ended kept runs.active) [
+          | inl same ↦ omega only (same, sane.known slot runs.inside)
+          | inr none ↦ omega only none
+        ]);
+    }
+
+pub impl-Engine-cancel-returns-clause-others : goal.impl-Engine-cancel-returns-clause-others-goal
+impl-Engine-cancel-returns-clause-others it =
+    let old = it.args.self.old in
+    rw it.end-self (beside (keeps-finished it.finish.ensures.value) (λ _ _. refl)
+      (others-set None (set-jobs {old = old} {slot = it.args.slot} it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value it.at.is)))
+
+pub impl-Engine-cancel-returns-clause-cancelled : goal.impl-Engine-cancel-returns-clause-cancelled-goal
+impl-Engine-cancel-returns-clause-cancelled it _ =
+    let old = it.args.self.old in
+    let slot = it.args.slot in
+    let sane = it.ranges.self-invariant.sane in
+    let is_job : job_of slot old ≡ Some it.in-Some.field-0 =
+      sym (read None it.deref.ensures.value it.at.is it.element-value.is) ∙ it.in-Some.is in
+    let runs = sane.runs slot it.in-Some.field-0 is_job in
+    rw it.end-self (record {
+      one = it.in-Some.field-0;
+      is_job = is_job;
+      text = refl;
+      ends = record {
+        job = no-job {old = old} {slot = slot} it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value it.at.is
+          (omega only (runs.inside, sane.size.1));
+        leaves = left-over it.finish.ensures.value refl runs.active it.ranges-returned-self-memory.self-memory-invariant.kept;
+      };
+    })
+
+mod _ {before after : Engine} {keep : Bool} {slot : ℕ}
+    (sane : Sane before.memory before.texts before.jobs)
+    (sound : Sound before.memory.slots before.memory.parked before.memory.active before.memory.count before.memory.capacity)
+    (kept : Kept before.memory.slots.pool.tables before.memory.slots.entries)
+    (sound' : Sound after.memory.slots after.memory.parked after.memory.active after.memory.count after.memory.capacity)
+    (kept' : Kept after.memory.slots.pool.tables after.memory.slots.entries)
+    (over : Cancelled keep slot before after) (rest : Beside slot before after) where
+  cancelled-right : {model : _} {rows : Rows ℕ} {cells : Cells ℕ} → Right model rows cells before → Right model rows cells after
+  cancelled-right {model} {rows} {cells} right =
+      let tables = before.memory.slots.pool.tables in
+      let tables' = after.memory.slots.pool.tables in
+      let reads-slot : Reads rows cells tables' slot (take (held_by slot after) (text_of slot after)) =
+        let inside = (sane.runs slot over.one over.is_job).inside in
+        let history = take (held_by slot before) (text_of slot before) in
+        let size : length history ≡ held_by slot before = length-take_of_le _ (text_of slot before) (sane.known slot inside) in
+        elim over.ends.leaves [
+          | inl (_, _, held, carries) ↦
+              subst (Reads rows cells tables' slot) (sym (ap (λ n. take n (text_of slot after)) held ∙ ap (take (held_by slot before)) over.text))
+                (reads-carried {rows = rows} {cells = cells} {cells' = cells} {tables = tables} {tables' = tables'} slot slot history
+                  clean-none made-none (subst (λ n. Carries [] n slot slot tables tables') (sym size) carries)
+                  (subst (λ n. HasRoom n slot tables) (sym size) (slot-room {engine = before} sane sound kept slot inside))
+                  (subst (λ n. HasRoom n slot tables') (sym size) (λ source below.
+                    omega only (kept'.has_room (4 * slot + source), sound'.holds slot (omega only (inside, rest.same_size.0)) source below,
+                      ap (λ n. entries_of n source) held)))
+                  (right.reads slot inside))
+          | inr (_, held, _) ↦
+              rw held (reads-none {rows = rows} {cells = cells} {tables = tables'} {slot = slot})
+        ] in
+      record {
+        reads = λ other inside. elim (same_or_not other slot) [
+          | inl same ↦ rw same reads-slot
+          | inr differs ↦
+              let still = rest.others other differs in
+              subst (Reads rows cells tables' other)
+                (sym (ap (λ n. take n (text_of other after)) (still.entries (4 * other + 3) omega) ∙ ap (take (held_by other before)) still.text))
+                (reads-same {rows = rows} {cells = cells} {cells' = cells} {tables = tables} {tables' = tables'} {slot = other} {slot' = other}
+                  (take (held_by other before) (text_of other before))
+                  (λ source i below _. ap (λ those. cells (get_or those (i / 64) 0) (i % 64)) (still.tables (4 * other + source) (omega only below)))
+                  (right.reads other (omega only (inside, rest.same_size.0))))
+        ];
+        made = λ other job has. elim (same_or_not other slot) [
+          | inl same ↦ absurd (not-none (sym has ∙ ap (λ it. job_of it after) same ∙ over.ends.job))
+          | inr differs ↦
+              let still = rest.others other differs in
+              subst (λ those. those ≡ take job.prompt those ++ run model (take job.prompt those) (length those - job.prompt)) (sym still.text)
+                (right.made other job (sym still.job ∙ has))
+        ];
+      }
+
+pub impl-Engine-cancel-returns-clause-right : goal.impl-Engine-cancel-returns-clause-right-goal
+impl-Engine-cancel-returns-clause-right it model rows cells right =
+    let new = it.ranges-returned-self-memory.self-memory-invariant in
+    let old = it.ranges.self-memory-invariant in
+    let over : Cancelled it.args.keep it.args.slot it.args.self.old it.args.self.new = impl-Engine-cancel-returns-clause-cancelled it refl in
+    let rest : Beside it.args.slot it.args.self.old it.args.self.new = impl-Engine-cancel-returns-clause-others it in
+    rw it.end-self (cancelled-right {before = it.args.self.old} {after = record { memory = it.borrow-finish.new; texts = it.args.self.old.texts; jobs = it.borrow-deref_mut.new }}
+      it.ranges.self-invariant.sane old.sound old.kept new.sound new.kept
+      (subst (Cancelled it.args.keep it.args.slot it.args.self.old) it.end-self over)
+      (subst (Beside it.args.slot it.args.self.old) it.end-self rest) {model = model} {rows = rows} {cells = cells} right)

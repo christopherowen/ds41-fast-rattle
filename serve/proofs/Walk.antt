@@ -1,0 +1,54 @@
+-- What a walk over drafts gives, without branches.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Walk ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.accept.specs use Rest, Whole, ends, last, reason, unless, walked
+from Rattle.accept.types use End, Length, Reason, Step, Stop
+from Rattle.serve.crate.proofs.Lists use not-none, which
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, leb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub no-branch : {drafts given : List ℕ} {stop : Stop} {it : Step} → Whole drafts given [] stop it
+    → (it.tokens ≡ walked stop.end stop.left drafts given) × (it.reason ≡ reason stop it.tokens)
+no-branch {drafts} {given} {stop} {it} (_, rest, why) =
+    (on (reason stop (walked stop.end stop.left drafts given)) rest, why)
+  where
+    on : (test : Option Reason) → Rest stop (walked stop.end stop.left drafts given) (unless test None) it
+        → it.tokens ≡ walked stop.end stop.left drafts given
+    on None (is, _) = is
+    on (Some _) (is, _) = is
+
+pub walked-most : (end : Option ℕ) (left : ℕ) (drafts given : List ℕ)
+    → (length (walked end left drafts given) ≤ left) × (length (walked end left drafts given) ≤ length drafts + 1)
+walked-most _ zero _ _ = (omega, omega)
+walked-most _ (suc _) _ [] = (omega, omega)
+walked-most _ (suc _) [] (_ ∷ _) = (omega, omega)
+walked-most end (suc left) (draft ∷ drafts) (token ∷ given) =
+    on (ends end token || not (eqb draft token)) (walked-most end left drafts given)
+  where
+    on : (test : Bool) {rest : List ℕ} → (length rest ≤ left) × (length rest ≤ length drafts + 1)
+        → (length (token ∷ cond test [] rest) ≤ suc left) × (length (token ∷ cond test [] rest) ≤ length (draft ∷ drafts) + 1)
+    on true _ = (omega, omega)
+    on false (few, fewer) = (omega only few, omega only fewer)
+
+pub walked-some : (end : Option ℕ) (left : ℕ) (drafts given : List ℕ) → 0 < left → 0 < length given
+    → 0 < length (walked end left drafts given)
+walked-some _ zero _ _ none _ = absurd (omega only none)
+walked-some _ (suc _) _ [] _ none = absurd (omega only none)
+walked-some _ (suc _) [] (_ ∷ _) _ _ = omega
+walked-some _ (suc _) (_ ∷ _) (_ ∷ _) _ _ = omega
+
+pub goes-on : (stop : Stop) (tokens : List ℕ) → reason stop tokens ≡ None → length tokens < stop.left
+goes-on stop tokens is = on (ends stop.end (last tokens)) (leb stop.left (length tokens)) refl is
+  where
+    on : (test test' : Bool) → leb stop.left (length tokens) ≡ test'
+        → cond test (Some End) (cond test' (Some Length) None) ≡ None → length tokens < stop.left
+    on true _ _ never = absurd (not-none never)
+    on false true _ never = absurd (not-none never)
+    on false false more _ = grind only more

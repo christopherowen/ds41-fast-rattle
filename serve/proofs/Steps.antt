@@ -1,0 +1,151 @@
+-- A pass, part by part.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Steps ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.accept.specs use reason
+from Rattle.serve.crate.proofs.Lists use is-item, last-one, same-some
+from Rattle.serve.specs use
+    Beside, Ends, Goes_on, Passed, Planned, Same_size, Took, Untouched, nothing, stop_of, tokens_of
+from Rattle.serve.types use Answer, Engine, Part
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use ltb
+from native.List use get_elem?, get_or, get_or-append, length, length-append
+from std.Bool use Bool
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The first `at` parts are done.
+pub record Passing (keep : Bool) (parts : List Part) (given : List (List ℕ)) (answers : List Answer) (at : ℕ)
+    (before now : Engine) : Type 0 where
+  pub count : length answers ≡ at
+  pub took : (i : ℕ) (part : Part) → i < at → get_elem? parts i ≡ Some part
+      → Took keep part (get_or given i []) (get_or answers i nothing) before now
+  pub rest : (slot : ℕ) → ((i : ℕ) (part : Part) → i < at → get_elem? parts i ≡ Some part → slot ≢ part.slot)
+      → Untouched slot before now
+  pub same_size : Same_size before now
+
+pub untouched-same : {slot : ℕ} {engine : Engine} → Untouched slot engine engine
+untouched-same = record { text = refl; job = refl; tables = λ _ _. refl; entries = λ _ _. refl; parked = refl }
+
+pub untouched-then : {slot : ℕ} {a b c : Engine} → Untouched slot a b → Untouched slot b c → Untouched slot a c
+untouched-then one other = record {
+  text = other.text ∙ one.text;
+  job = other.job ∙ one.job;
+  tables = λ table is. other.tables table is ∙ one.tables table is;
+  entries = λ table is. other.entries table is ∙ one.entries table is;
+  parked = other.parked ∙ one.parked;
+}
+
+pub begins : {keep : Bool} {parts : List Part} {given : List (List ℕ)} {engine : Engine} → Passing keep parts given [] 0 engine engine
+begins = record {
+  count = refl;
+  took = λ _ _ early. absurd (omega only early);
+  rest = λ _ _. untouched-same;
+  same_size = (refl, omega);
+}
+
+mod _ {keep : Bool} {part : Part} {given : List ℕ} {answer : Answer} {a b c : Engine} where
+  -- What happens to other slots afterwards doesn't matter.
+  took-early : Took keep part given answer a b → Untouched part.slot b c → Same_size b c → Took keep part given answer a c
+  took-early took still later = record {
+    one = took.one;
+    is_job = took.is_job;
+    same_id = took.same_id;
+    tokens = took.tokens;
+    reason = took.reason;
+    text = still.text ∙ took.text;
+    goes_on = λ is.
+        let on = took.goes_on is in
+        record {
+          job = still.job ∙ on.job;
+          holds = still.entries (4 * part.slot + 3) omega ∙ on.holds;
+          tables = λ table is. still.tables table is ∙ on.tables table is;
+        };
+    ends = λ is.
+        let end = took.ends is in
+        record {
+          job = still.job ∙ end.job;
+          leaves = elim end.leaves [
+            | inl (parked, is_keep, held, carries) ↦
+                inl (still.parked ∙ parked, is_keep, still.entries (4 * part.slot + 3) omega ∙ held,
+                  λ source below i from to small was now.
+                    carries source below i from to small was
+                      (ap (λ those. get_elem? those i) (sym (still.tables (4 * part.slot + source) (omega only below))) ∙ now))
+            | inr (why, held, empty) ↦
+                inr (elim why [
+                      | inl not_kept ↦ inl not_kept
+                      | inr (inl none) ↦ inr (inl none)
+                      | inr (inr last) ↦ inr (inr (omega only (last, later.1)))
+                    ],
+                  still.entries (4 * part.slot + 3) omega ∙ held,
+                  λ source below. still.tables (4 * part.slot + source) (omega only below) ∙ empty source below)
+          ];
+        };
+  }
+
+  -- Nor what happened to them before.
+  took-late : Untouched part.slot a b → Took keep part given answer b c → Took keep part given answer a c
+  took-late still took = record {
+    one = took.one;
+    is_job = sym still.job ∙ took.is_job;
+    same_id = took.same_id;
+    tokens = took.tokens ∙ ap (λ text. tokens_of took.one part text given) still.text;
+    reason = took.reason ∙ ap (λ text. cond (ltb (part.from + length part.tokens) (length text)) None
+      (reason (stop_of took.one text) answer.tokens)) still.text;
+    text = took.text ∙ ap (◌++ answer.tokens) still.text;
+    goes_on = λ is.
+        let on = took.goes_on is in
+        record { job = on.job; holds = on.holds; tables = λ table is. on.tables table is ∙ still.tables table is; };
+    ends = λ is.
+        let end = took.ends is in
+        record {
+          job = end.job;
+          leaves = elim end.leaves [
+            | inl (parked, is_keep, held, carries) ↦
+                inl (parked, is_keep, held,
+                  λ source below i from to small was now.
+                    carries source below i from to small
+                      (ap (λ those. get_elem? those i) (still.tables (4 * part.slot + source) (omega only below)) ∙ was) now)
+            | inr rest ↦ inr rest
+          ];
+        };
+  }
+
+pub passes : {keep : Bool} {parts : List Part} {given : List (List ℕ)} {answers : List Answer} {at : ℕ} {before now after : Engine}
+    {part : Part} {answer : Answer} → Planned before parts → get_elem? parts at ≡ Some part
+    → Passing keep parts given answers at before now → Took keep part (get_or given at []) answer now after
+    → Beside part.slot now after → Passing keep parts given (answers ++ [ answer ]) (at + 1) before after
+passes {keep} {parts} {given} {answers} {at} {before} {now} {after} {part} {answer} plan is so_far took beside = record {
+  count = omega only (so_far.count, length-append answers [ answer ]);
+  took = λ i other early there. elim (same_or_not i at) [
+    | inl same ↦
+        let other_is : part ≡ other = same-some (sym is ∙ ap (get_elem? parts) (sym same) ∙ there) in
+        let here : get_or (answers ++ [ answer ]) i nothing ≡ answer =
+          ap (λ n. get_or (answers ++ [ answer ]) n nothing) (same ∙ sym so_far.count) ∙ last-one answers answer nothing in
+        subst (λ (it : Part). Took keep it (get_or given i []) (get_or (answers ++ [ answer ]) i nothing) before after) other_is
+          (rw (here, same) (took-late still took))
+    | inr differs ↦
+        let sooner : i < at = omega only (early, differs) in
+        let apart : other.slot ≢ part.slot = λ same. omega only (plan.ordered i at other part there is sooner, same) in
+        rw (get_or-append answers [ answer ] nothing i (omega only (sooner, so_far.count)))
+          (took-early (so_far.took i other sooner there) (beside.others other.slot apart) beside.same_size)
+  ];
+  rest = λ slot none. untouched-then (so_far.rest slot (λ i other early. none i other (omega only early)))
+    (beside.others slot (none at part omega is));
+  same_size = (beside.same_size.0 ∙ so_far.same_size.0, omega only (so_far.same_size.1, beside.same_size.1));
+}
+  where
+    still : Untouched part.slot before now
+    still = so_far.rest part.slot (λ i other early there same. omega only (plan.ordered i at other part there is early, same))
+
+pub passed : {keep : Bool} {parts : List Part} {given : List (List ℕ)} {answers : List Answer} {at : ℕ} {before after : Engine}
+    → Passing keep parts given answers at before after → at ≡ length parts → Passed keep parts given answers before after
+passed {parts} so_far all = record {
+  count = so_far.count ∙ all;
+  took = λ i part is. so_far.took i part (omega only ((is-item {all = parts} {at = i} part is).0, all)) is;
+  rest = λ slot none. so_far.rest slot (λ i part _. none i part);
+  same_size = so_far.same_size;
+}

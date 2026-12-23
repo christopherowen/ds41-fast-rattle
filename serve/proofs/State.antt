@@ -1,0 +1,246 @@
+-- What a step of one slot leaves alone.
+
+from RattleGenerated.Prelude use ThisTarget
+mod State ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.admit.specs.Memory use
+    Advanced, Allowed, Finished, active_of, is_parked, tokens_in, without, without_active
+from Rattle.admit.types use memory-Active as Active, memory-Memory as Memory, parked-Parked as Parked
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs.Slots use Holds, IsEmpty, Kept, Only, Others, entries_of
+from Rattle.serve.crate.proofs.Lists use not-none, same-some, which
+from Rattle.serve.specs use Beside, Runs, Same_size, Sane, Untouched
+from Rattle.serve.types use Engine, Job
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Lists of slots
+
+pub active-append : (slot : ℕ) (all : List Active) (one : Active) → one.slot ≢ slot
+    → active_of slot (all ++ [ one ]) ≡ active_of slot all
+active-append slot [] one other = grind only other
+active-append slot (first ∷ rest) one other = ap (cond (eqb first.slot slot) (Some first)) (active-append slot rest one other)
+
+pub active-new : (slot : ℕ) (all : List Active) (one : Active) → one.slot ≡ slot → active_of slot all ≡ None
+    → active_of slot (all ++ [ one ]) ≡ Some one
+active-new slot [] one same _ = grind only same
+active-new slot (first ∷ rest) one same none = on (eqb first.slot slot) none (active-new slot rest one same)
+  where
+    on : (test : Bool) → cond test (Some first) (active_of slot rest) ≡ None
+        → (active_of slot rest ≡ None → active_of slot (rest ++ [ one ]) ≡ Some one)
+        → cond test (Some first) (active_of slot (rest ++ [ one ])) ≡ Some one
+    on true never _ = absurd (not-none never)
+    on false none rest = rest none
+
+pub active-without : (slot : ℕ) (all : List Active) → active_of slot (without_active slot all) ≡ None
+active-without _ [] = refl
+active-without slot (first ∷ rest) = on (eqb first.slot slot) refl (active-without slot rest)
+  where
+    on : (test : Bool) → eqb first.slot slot ≡ test
+        → active_of slot (without_active slot rest) ≡ None
+        → active_of slot (cond test (without_active slot rest) (first ∷ without_active slot rest)) ≡ None
+    on true _ none = none
+    on false differs none = ap (λ test. cond test (Some first) (active_of slot (without_active slot rest))) differs ∙ none
+
+pub active-others : (slot other : ℕ) (all : List Active) → other ≢ slot
+    → active_of other (without_active slot all) ≡ active_of other all
+active-others _ _ [] _ = refl
+active-others slot other (first ∷ rest) differs = on (eqb first.slot slot) refl (active-others slot other rest differs)
+  where
+    on : (test : Bool) → eqb first.slot slot ≡ test
+        → active_of other (without_active slot rest) ≡ active_of other rest
+        → active_of other (cond test (without_active slot rest) (first ∷ without_active slot rest))
+          ≡ cond (eqb first.slot other) (Some first) (active_of other rest)
+    on true same is =
+        let not_it : eqb first.slot other ≡ false = grind only (same, differs) in
+        is ∙ ap (λ test. cond test (Some first) (active_of other rest)) (sym not_it)
+    on false _ is = ap (cond (eqb first.slot other) (Some first)) is
+
+pub parked-append : (slot : ℕ) (all : List Parked) (one : Parked)
+    → is_parked slot (all ++ [ one ]) ≡ cond (is_parked slot all) true (eqb one.slot slot)
+parked-append slot [] one = grind
+parked-append slot (first ∷ rest) one = on (eqb first.slot slot) (parked-append slot rest one)
+  where
+    on : (test : Bool) {all more : Bool} → all ≡ cond more true (eqb one.slot slot)
+        → cond test true all ≡ cond (cond test true more) true (eqb one.slot slot)
+    on true _ = refl
+    on false same = same
+
+-- ## Steps
+
+-- All that a step of one slot leaves alone in the memory.
+pub record Keeps (slot : ℕ) (before after : Memory) : Type 0 where
+  pub tables : Only slot [] before.slots.pool.tables after.slots.pool.tables
+  pub entries : Only slot 0 before.slots.entries after.slots.entries
+  pub active : (other : ℕ) → other ≢ slot → active_of other after.active ≡ active_of other before.active
+  pub parked : (other : ℕ) → other ≢ slot → is_parked other after.parked ≡ is_parked other before.parked
+  pub count : after.count ≡ before.count
+  pub clock : before.clock ≤ after.clock
+
+pub keeps-advanced : {slot tokens : ℕ} {before after : Memory} → Advanced slot tokens before after → Keeps slot before after
+keeps-advanced {before} {after} went = record {
+  tables = λ table _. ap (λ pool. get_or pool.tables table []) went.same_pages;
+  entries = went.others;
+  active = λ other _. ap (active_of other) went.same_lists.0;
+  parked = λ other _. ap (is_parked other) went.same_lists.1;
+  count = went.same.0;
+  clock = omega only went.same_lists.2;
+}
+
+pub keeps-finished : {stays keep : Bool} {slot : ℕ} {before after : Memory} → Finished stays slot keep before after
+    → Keeps slot before after
+keeps-finished {stays} {slot} {before} {after} done = record {
+  tables = done.others.0;
+  entries = done.others.1;
+  active = λ other differs. ap (active_of other) done.ends ∙ active-others slot other before.active differs;
+  parked = λ other differs. elim (which stays) [
+    | inl is ↦
+        let (_, _, _, _, parked, _, _, _) = done.parks is in
+        ap (is_parked other) parked ∙ parked-append other before.parked _
+          ∙ not_new (is_parked other before.parked) (grind only differs)
+    | inr is ↦ ap (is_parked other) (done.not_parked is).0
+  ];
+  count = done.same.0;
+  clock = elim (which stays) [
+    | inl is ↦ let (_, _, _, _, _, clock, _, _) = done.parks is in omega only clock
+    | inr is ↦ omega only (done.not_parked is).1
+  ];
+}
+  where
+    not_new : (was : Bool) {is : Bool} → is ≡ false → cond was true is ≡ was
+    not_new true _ = refl
+    not_new false none = none
+
+pub keeps-both : {slot : ℕ} {before middle after : Memory} → Keeps slot before middle → Keeps slot middle after
+    → Keeps slot before after
+keeps-both one other = record {
+  tables = λ table differs. other.tables table differs ∙ one.tables table differs;
+  entries = λ table differs. other.entries table differs ∙ one.entries table differs;
+  active = λ it differs. other.active it differs ∙ one.active it differs;
+  parked = λ it differs. other.parked it differs ∙ one.parked it differs;
+  count = other.count ∙ one.count;
+  clock = omega only (one.clock, other.clock);
+}
+
+pub beside : {slot : ℕ} {before after : Engine} → Keeps slot before.memory after.memory
+    → Others slot [] before.texts after.texts → Others slot None before.jobs after.jobs → Beside slot before after
+beside {slot} keeps texts jobs = record {
+  others = λ other differs. record {
+    text = texts other differs;
+    job = jobs other differs;
+    tables = λ table is. keeps.tables table (λ same. differs (omega only (is, same)));
+    entries = λ table is. keeps.entries table (λ same. differs (omega only (is, same)));
+    parked = keeps.parked other differs;
+  };
+  same_size = (keeps.count, keeps.clock);
+}
+
+pub others-set : {A : Type 0} {all after : List A} {slot : ℕ} {one : A} (other : A) → after ≡ set all slot one
+    → Others slot other all after
+others-set {all} {slot} {one} other is at differs =
+    ap (λ those. get_or those at other) is ∙ get_or-set-ne all slot at one other (λ same. differs (sym same))
+
+-- An engine is as it should be if its other slots are as before, or have less, and this one is as it should be.
+pub sane-one : {memory memory' : Memory} {texts texts' : List (List ℕ)} {jobs jobs' : List (Option Job)} (slot : ℕ)
+    → Sane memory texts jobs → memory'.count ≡ memory.count
+    → ((other : ℕ) → other ≢ slot → tokens_in other memory'.slots.entries ≤ tokens_in other memory.slots.entries)
+    → ((other : ℕ) → other ≢ slot → active_of other memory'.active ≡ active_of other memory.active)
+    → length texts' ≡ length texts → length jobs' ≡ length jobs
+    → Others slot [] texts texts' → Others slot None jobs jobs'
+    → tokens_in slot memory'.slots.entries ≤ length (get_or texts' slot [])
+    → ((job : Job) → get_or jobs' slot None ≡ Some job → Runs job slot memory' (get_or texts' slot []))
+    → (get_or jobs' slot None ≡ None → active_of slot memory'.active ≡ None)
+    → Sane memory' texts' jobs'
+sane-one {memory} {memory'} {texts} {texts'} {jobs} {jobs'} slot sane count fewer active size size' same_texts same_jobs known runs idle =
+    record {
+      size = (size ∙ sane.size.0 ∙ sym count, size' ∙ sane.size.1 ∙ sym count);
+      known = λ other inside. elim (same_or_not other slot) [
+        | inl same ↦ subst (λ it. tokens_in it memory'.slots.entries ≤ length (get_or texts' it [])) (sym same) known
+        | inr differs ↦ omega only (fewer other differs, sane.known other (omega only (inside, count)),
+            ap length (same_texts other differs))
+      ];
+      runs = λ other job is. elim (same_or_not other slot) [
+        | inl same ↦ subst (λ it. Runs job it memory' (get_or texts' it [])) (sym same)
+            (runs job (ap (λ it. get_or jobs' it None) (sym same) ∙ is))
+        | inr differs ↦
+            let was = sane.runs other job (sym (same_jobs other differs) ∙ is) in
+            let text = ap length (same_texts other differs) in
+            record {
+              inside = omega only (was.inside, count);
+              one = was.one;
+              active = active other differs ∙ was.active;
+              same_end = was.same_end;
+              waits = omega only (fewer other differs, was.waits, text);
+              prompt = (was.prompt.0, omega only (was.prompt.1, text));
+              more = omega only (was.more, text);
+            }
+      ];
+      idle = λ other is. elim (same_or_not other slot) [
+        | inl same ↦ subst (λ it. active_of it memory'.active ≡ None) (sym same) (idle (ap (λ it. get_or jobs' it None) (sym same) ∙ is))
+        | inr differs ↦ active other differs ∙ sane.idle other (sym (same_jobs other differs) ∙ is)
+      ];
+    }
+
+pub fewer-entries : {slot : ℕ} {before after : Memory} → Keeps slot before after → (other : ℕ) → other ≢ slot
+    → tokens_in other after.slots.entries ≤ tokens_in other before.slots.entries
+fewer-entries keeps other differs = omega only (keeps.entries (4 * other + 3) (λ same. differs (omega only same)))
+
+-- Whether a slot may go on to so many tokens.
+pub went : {slot tokens : ℕ} {before after : Memory} (result : Bool) → (result ≡ true → Advanced slot tokens before after)
+    → (result ≡ false → (after ≡ before) × (Allowed slot tokens before → ⊥)) → Allowed slot tokens before
+    → Advanced slot tokens before after
+went true is _ _ = is refl
+went false _ not allowed = absurd ((not refl).1 allowed)
+
+-- An empty slot has no tokens.
+pub empty-holds : (slot : ℕ) {memory : Memory} → Kept memory.slots.pool.tables memory.slots.entries
+    → IsEmpty slot memory.slots.pool.tables → tokens_in slot memory.slots.entries ≡ 0
+empty-holds slot kept empty = omega only (kept.has_room (4 * slot + 3), ap length (empty 3 omega))
+
+pub sane-went : {memory memory' : Memory} {texts texts' : List (List ℕ)} {jobs : List (Option Job)} (slot n : ℕ) (one : Job)
+    → Sane memory texts jobs → get_or jobs slot None ≡ Some one → Advanced slot n memory memory'
+    → length texts' ≡ length texts → Others slot [] texts texts' → n < length (get_or texts' slot [])
+    → length (get_or texts slot []) ≤ length (get_or texts' slot []) → length (get_or texts' slot []) < one.end
+    → Sane memory' texts' jobs
+sane-went {memory} {memory'} {texts} {texts'} {jobs} slot n one sane is_job done size same_texts few grown more =
+    let keeps = keeps-advanced done in
+    let was = sane.runs slot one is_job in
+    let holds : tokens_in slot memory'.slots.entries ≡ n = done.holds 3 omega in
+    let active : active_of slot memory'.active ≡ Some was.one = ap (active_of slot) done.same_lists.0 ∙ was.active in
+    sane-one slot sane keeps.count (fewer-entries keeps) keeps.active size refl same_texts (λ _ _. refl) (omega only (holds, few))
+      (λ job is.
+        let same : one ≡ job = same-some (sym is_job ∙ is) in
+        record {
+          inside = omega only (was.inside, keeps.count);
+          one = was.one;
+          active = active;
+          same_end = was.same_end ∙ ap (λ (it : Job). it.end) same;
+          waits = omega only (holds, few);
+          prompt = (subst (λ (it : Job). 0 < it.prompt) same was.prompt.0,
+            omega only (was.prompt.1, grown, ap (λ (it : Job). it.prompt) same));
+          more = omega only (more, ap (λ (it : Job). it.end) same);
+        })
+      (λ none. absurd (not-none (sym is_job ∙ none)))
+
+pub sane-ended : {memory memory' : Memory} {texts texts' : List (List ℕ)} {jobs jobs' : List (Option Job)} (slot : ℕ)
+    → Sane memory texts jobs → Keeps slot memory memory' → active_of slot memory'.active ≡ None
+    → length texts' ≡ length texts → length jobs' ≡ length jobs
+    → Others slot [] texts texts' → Others slot None jobs jobs' → get_or jobs' slot None ≡ None
+    → tokens_in slot memory'.slots.entries ≤ length (get_or texts' slot [])
+    → Sane memory' texts' jobs'
+sane-ended slot sane keeps idle size size' same_texts same_jobs none few =
+    sane-one slot sane keeps.count (fewer-entries keeps) keeps.active size size' same_texts same_jobs few
+      (λ _ is. absurd (not-none (sym is ∙ none))) (λ _. idle)
+
+pub finish-holds : {stays keep : Bool} {slot : ℕ} {before after : Memory} {one : Active} → Finished stays slot keep before after
+    → Kept after.slots.pool.tables after.slots.entries → active_of slot before.active ≡ Some one
+    → (tokens_in slot after.slots.entries ≡ tokens_in slot before.slots.entries) ⊎ (tokens_in slot after.slots.entries ≡ 0)
+finish-holds {stays} {slot} {after} done kept runs = elim (which stays) [
+  | inl is ↦ let (_, _, _, _, _, _, entries, _) = done.parks is in inl (ap (tokens_in slot) entries)
+  | inr is ↦ inr (empty-holds slot {memory = after} kept (done.empties is (λ none. not-none (sym runs ∙ none))))
+]

@@ -1,0 +1,73 @@
+-- A pass that runs something brings the end nearer.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Nearer {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Exact use find-part, is-none
+from Rattle.serve.crate.proofs.Lists use is-there
+from Rattle.serve.crate.proofs.Steps use passed
+from Rattle.serve.specs use Passed, Planned, Sane, Took, held_by, job_of, left_for, nothing, work
+from Rattle.serve.types use Answer, Engine, Job, Part
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {before after : Engine} {keep : Bool} {parts : List Part} {given : List (List ℕ)} {answers : List Answer}
+    (sane : Sane before.memory before.texts before.jobs) (plan : Planned before parts)
+    (done : Passed keep parts given answers before after) where
+  abbrev left : Engine → ℕ → ℕ
+  left engine slot = left_for (held_by slot engine) (job_of slot engine)
+
+  less : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → left after part.slot < left before part.slot
+  less at part is =
+      let took = done.took at part is in
+      let good = plan.each at part is in
+      let runs = sane.runs part.slot took.one took.is_job in
+      let was : left before part.slot ≡ took.one.end - held_by part.slot before = ap (left_for (held_by part.slot before)) took.is_job in
+      let room : held_by part.slot before < took.one.end = omega only (runs.waits, runs.more) in
+      elim (is-none (get_or answers at nothing).reason) [
+        | inl none ↦
+            let on = took.goes_on none in
+            omega only (ap (left_for (held_by part.slot after)) on.job, on.holds, was, room, good.from, good.some)
+        | inr some ↦
+            omega only (ap (left_for (held_by part.slot after)) (took.ends some).job, was, room)
+      ]
+
+  same : (slot : ℕ) → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → slot ≢ part.slot) → left after slot ≡ left before slot
+  same slot none =
+      let still = done.rest slot none in
+      ap (left_for (held_by slot after)) still.job ∙ ap (λ held. left_for held (job_of slot before)) (still.entries (4 * slot + 3) omega)
+
+  no-more : (slot : ℕ) → left after slot ≤ left before slot
+  no-more slot = elim (find-part parts slot) [
+    | inl (at, part, is, here) ↦ omega only (subst (λ it. left after it < left before it) here (less at part is))
+    | inr none ↦ omega only (same slot none)
+  ]
+
+  all : (count : ℕ) → work after count ≤ work before count
+  all zero = omega
+  all (suc slot) = omega only (all slot, no-more slot)
+
+  one : (count at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → part.slot < count → work after count < work before count
+  one zero _ _ _ below = absurd (omega only below)
+  one (suc slot) at part is below = elim (same_or_not part.slot slot) [
+    | inl here ↦ omega only (all slot, subst (λ it. left after it < left before it) here (less at part is))
+    | inr differs ↦ omega only (one slot at part is (omega only (below, differs)), no-more slot)
+  ]
+
+pub impl-Pass-take-returns-clause-nearer : goal.impl-Pass-take-returns-clause-nearer-goal
+impl-Pass-take-returns-clause-nearer it some =
+    let sane = it.ranges.self-engine-invariant.sane in
+    let plan = it.ranges.self-invariant.planned in
+    let done = passed it.loop-at.invariant.1 (omega only (it.loop-at.invariant.0, it.loop-at-test.is, it.len.ensures.value)) in
+    let none : Part = record { slot = 0; from = 0; tokens = []; drafts = [] } in
+    let first = is-there it.args.self.parts 0 none some in
+    let good = plan.each 0 _ first in
+    let runs = sane.runs _ good.one good.is_job in
+    subst (λ count. work it.loop-at.engine count < work it.args.self.engine it.args.self.engine.memory.count) (sym done.same_size.0)
+      (one sane plan done it.args.self.engine.memory.count 0 _ first runs.inside)

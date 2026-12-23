@@ -1,0 +1,293 @@
+//! Runs the step loop for a program that plays the GPU, `tests/serve_check.cpp`.
+//!
+//! Both sides send messages in turn: a count, and then so many numbers, all of four bytes with the lowest first. A list
+//! is its count and its items. The first message has the count of slots, the capacity, and for `turn` whether
+//! the shortest prompt goes first, how many turns it may pass others over, how long a short one is, how many of these run
+//! together, and the chunk of a long one. It gets an empty answer. Then there are four kinds.
+//!
+//! 0, an id, the most tokens to make, 1 and the token that ends the text or 0 and 0, the prompt, and a list of choices,
+//! each with its kind, slot and tokens. The answer is 0, or 1, the slot, the choice, and a list of the pages to copy, each
+//! from and to.
+//!
+//! 1, whether to keep slots of requests that end, and for each slot the rows that it may run and a list of drafts. The
+//! answer is a list of parts, each with its slot, the rows it has, its tokens, its drafts, and the pages of its four
+//! tables. The next message is the list of what the model gave for each part, each a list. The answer to that is a list,
+//! for each part its id, its tokens, and 0, or 1 at the token that ends a text, or 2 at its length.
+//!
+//! 2, the same, but `turn` says which rows run: only the drafts of each slot follow.
+//!
+//! 3, a slot whose request ends now, and whether to keep it. The answer is 1, or 0 if it ran none.
+
+#![targets("x86_64-linux")]
+
+ghost { from Rattle.serve_run.specs use Each };
+
+use accept::Reason;
+use admit::{Admitted, Start};
+use order::{Order, Shape};
+use serve::{Answer, Engine, Part, Want};
+use std::io;
+use std::vec::Vec;
+use turn::{wishes, Waits};
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(first) = read_message() else {
+        return 1;
+    };
+    let mut at = 0;
+    let (count, capacity) = (next(&first, &mut at), next(&first, &mut at));
+    if count > 65536 {
+        return 2;
+    }
+    let mut engine = Engine::new(count, capacity);
+    let mut waits = Waits::new();
+    let order = Order { shortest_first: next(&first, &mut at) != 0, max_turns: next(&first, &mut at) };
+    let shape = Shape { short: next(&first, &mut at), max_short: next(&first, &mut at), chunk: next(&first, &mut at) };
+    if !write_message(&Vec::new()) {
+        return 3;
+    }
+    loop {
+        let Some(message) = read_message() else {
+            return 0;
+        };
+        let mut at = 0;
+        let kind = next(&message, &mut at);
+        let mut answer = Vec::new();
+        if kind == 0 {
+            submit(&mut engine, &message, &mut at, &mut answer);
+        } else if kind == 3 {
+            let slot = next(&message, &mut at);
+            answer.push(engine.cancel(slot, next(&message, &mut at) != 0) as u32);
+        } else {
+            let keep = next(&message, &mut at) != 0;
+            let wants = if kind == 1 {
+                read_wants(&message, &mut at)
+            } else {
+                let drafts = read_all(&message, &mut at);
+                wishes(&engine, &mut waits, &order, &shape, drafts.as_slice())
+            };
+            let pass = engine.plan(wants.as_slice());
+            write_parts(&mut answer, pass.engine(), pass.parts());
+            if !write_message(&answer) {
+                return 3;
+            }
+            let Some(message) = read_message() else {
+                return 4;
+            };
+            let mut at = 0;
+            let given = read_lists(&message, &mut at);
+            if given.len() != pass.parts().len() || !each_some(given.as_slice()) {
+                return 5;
+            }
+            let (after, answers) = pass.take(given.as_slice(), keep);
+            engine = after;
+            answer = Vec::new();
+            write_answers(&mut answer, answers.as_slice());
+        }
+        if !write_message(&answer) {
+            return 3;
+        }
+    }
+}
+
+fn submit(engine: &mut Engine, message: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>) {
+    let id = next(message, at) as u64;
+    let most = next(message, at);
+    let (has_stop, stop) = (next(message, at), next(message, at));
+    let prompt = read_list(message, at);
+    let choices = read_choices(message, at);
+    if prompt.len() == 0 || prompt.len() > 1048576 || most == 0 || most > 1048576 {
+        answer.push(9);
+        return;
+    }
+    let stop = if has_stop == 0 { None } else { Some(stop) };
+    match engine.submit(id, prompt, most, stop, choices.as_slice()) {
+        Some(got) => write_admitted(answer, &got),
+        None => answer.push(0),
+    }
+}
+
+// Whether no list is empty.
+fn each_some(lists: &[Vec<u32>]) -> bool
+    ensures { result ≡ true → Each lists.now }
+{
+    let mut at = 0;
+    while at < lists.len() {
+        if lists[at].len() == 0 {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+// All numbers here are small. A larger one would be sent as the largest.
+fn low(value: u64) -> u32 {
+    if value > 4294967295 { 4294967295 } else { value as u32 }
+}
+
+// The next number of a message, or 0 after its end.
+fn next(message: &Vec<u32>, at: &mut usize) -> u32 {
+    if *at >= message.len() {
+        return 0;
+    }
+    let one = message[*at];
+    *at += 1;
+    one
+}
+
+fn read_list(message: &Vec<u32>, at: &mut usize) -> Vec<u32> {
+    let (mut list, mut left) = (Vec::new(), next(message, at));
+    while left > 0 && *at < message.len() {
+        list.push(next(message, at));
+        left -= 1;
+    }
+    list
+}
+
+fn read_lists(message: &Vec<u32>, at: &mut usize) -> Vec<Vec<u32>> {
+    let (mut lists, mut left) = (Vec::new(), next(message, at));
+    while left > 0 && *at < message.len() {
+        lists.push(read_list(message, at));
+        left -= 1;
+    }
+    lists
+}
+
+fn read_all(message: &Vec<u32>, at: &mut usize) -> Vec<Vec<u32>> {
+    let mut lists = Vec::new();
+    while *at < message.len() {
+        lists.push(read_list(message, at));
+    }
+    lists
+}
+
+fn read_wants(message: &Vec<u32>, at: &mut usize) -> Vec<Want> {
+    let mut wants = Vec::new();
+    while *at < message.len() {
+        let rows = next(message, at);
+        wants.push(Want { rows, drafts: read_list(message, at) });
+    }
+    wants
+}
+
+fn read_choices(message: &Vec<u32>, at: &mut usize) -> Vec<Start> {
+    let (mut choices, mut left) = (Vec::new(), next(message, at));
+    while left > 0 && *at < message.len() {
+        let (kind, slot, tokens) = (next(message, at), next(message, at), next(message, at));
+        choices.push(if kind == 2 {
+            Start::Adopt { slot, tokens }
+        } else {
+            Start::Child { donor: slot, tokens, renews: kind == 0 }
+        });
+        left -= 1;
+    }
+    choices
+}
+
+fn write_list(answer: &mut Vec<u32>, list: &[u32]) {
+    answer.push(low(list.len() as u64));
+    answer.extend_from_copies(list);
+}
+
+fn write_admitted(answer: &mut Vec<u32>, got: &Admitted) {
+    answer.push(1);
+    answer.push(got.slot);
+    answer.push(low(got.choice as u64));
+    answer.push(low(got.copies.len() as u64));
+    let mut at = 0;
+    while at < got.copies.len() {
+        answer.push(got.copies[at].from);
+        answer.push(got.copies[at].to);
+        at += 1;
+    }
+}
+
+fn write_parts(answer: &mut Vec<u32>, engine: &Engine, parts: &[Part]) {
+    answer.push(low(parts.len() as u64));
+    let mut at = 0;
+    while at < parts.len() {
+        let part = &parts[at];
+        answer.push(part.slot);
+        answer.push(part.from);
+        write_list(answer, part.tokens.as_slice());
+        write_list(answer, part.drafts.as_slice());
+        let mut source = 0;
+        while source < 4 {
+            if part.slot < engine.memory().count() {
+                write_list(answer, engine.memory().slots().row(part.slot as usize, source));
+            }
+            source += 1;
+        }
+        at += 1;
+    }
+}
+
+fn write_answers(answer: &mut Vec<u32>, answers: &[Answer]) {
+    answer.push(low(answers.len() as u64));
+    let mut at = 0;
+    while at < answers.len() {
+        let one = &answers[at];
+        answer.push(low(one.id));
+        write_list(answer, one.tokens.as_slice());
+        answer.push(match one.reason {
+            None => 0,
+            Some(Reason::End) => 1,
+            Some(Reason::Length) => 2,
+        });
+        at += 1;
+    }
+}
+
+// One message, without its count. The other side waits for an answer to it, so nothing comes after it.
+#[unconfined]
+fn read_message() -> Option<Vec<u32>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let words = words_of(&input);
+        if words.len() > 0 && words.len() - 1 >= words[0] as usize {
+            let (mut message, mut at) = (Vec::new(), 1);
+            while at < words.len() {
+                message.push(words[at]);
+                at += 1;
+            }
+            return Some(message);
+        }
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return None;
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+fn words_of(input: &Vec<u8>) -> Vec<u32> {
+    let (mut words, mut at) = (Vec::new(), 0);
+    while at < input.len() / 4 {
+        words.push(u32::from_le_bytes([input[4 * at], input[4 * at + 1], input[4 * at + 2], input[4 * at + 3]]));
+        at += 1;
+    }
+    words
+}
+
+#[unconfined]
+fn write_message(message: &Vec<u32>) -> bool {
+    let mut output = Vec::new();
+    output.extend_from_copies(&low(message.len() as u64).to_le_bytes());
+    let mut at = 0;
+    while at < message.len() {
+        output.extend_from_copies(&message[at].to_le_bytes());
+        at += 1;
+    }
+    let mut rest = output.as_slice();
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return false;
+        };
+        rest = rest.split_at(count).1;
+    }
+    true
+}

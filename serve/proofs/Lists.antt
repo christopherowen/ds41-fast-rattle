@@ -1,0 +1,122 @@
+-- What is needed of lists.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Lists ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.serve.specs use starts_same
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length, set, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub which : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+which true = inl refl
+which false = inr refl
+
+pub either : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+either a b = elim (which (ltb a b)) [
+  | inl is ↦ inl (grind only is)
+  | inr is ↦ inr (grind only is)
+]
+
+pub drop-found : {A : Type 0} (all : List A) (at : ℕ) {one : A} → get_elem? all at ≡ Some one
+    → drop at all ≡ one ∷ drop (at + 1) all
+drop-found [] _ never = absurd (grind only never)
+drop-found (first ∷ rest) zero found = grind only found
+drop-found (first ∷ rest) (suc at) {one} found =
+    drop-found rest at found ∙ ap (λ n. one ∷ drop n (first ∷ rest)) {x = suc (at + 1)} {y = suc at + 1} omega
+
+pub no-more : {A : Type 0} (all : List A) {at : ℕ} → length all ≤ at → drop at all ≡ []
+no-more [] _ = grind
+no-more (_ ∷ rest) {at = zero} short = absurd (omega only short)
+no-more (_ ∷ rest) {at = suc at} short = no-more rest {at = at} (omega only short)
+
+pub at-drop : {A : Type 0} (from at : ℕ) (all : List A) → get_elem? (drop from all) at ≡ get_elem? all (from + at)
+at-drop zero at all = ap (get_elem? all) {x = at} {y = 0 + at} omega
+at-drop (suc _) at [] = grind
+at-drop (suc from) at (one ∷ rest) =
+    at-drop from at rest ∙ ap (get_elem? (one ∷ rest)) {x = suc (from + at)} {y = suc from + at} omega
+
+-- What is found is what is there.
+pub is-item : {A : Type 0} {all : List A} {at : ℕ} {one : A} (other : A) → get_elem? all at ≡ Some one
+    → (at < length all) × (get_or all at other ≡ one)
+is-item {all = []} _ never = absurd (grind only never)
+is-item {all = _ ∷ _} {at = zero} _ found = grind only found
+is-item {all = _ ∷ rest} {at = suc at} other found =
+    let (inside, is) = is-item {all = rest} {at = at} other found in (omega only inside, is)
+
+pub read : {A : Type 0} {all slice : List A} {at at' : ℕ} {one : A} (other : A) → slice ≡ all → at' ≡ at
+    → get_elem? slice at' ≡ Some one → one ≡ get_or all at other
+read {all} {slice} {at} {at'} other same same_place found =
+    sym (is-item {all = slice} {at = at'} other found).1 ∙ ap (λ those. get_or those at' other) same
+      ∙ ap (λ i. get_or all i other) same_place
+
+pub is-there : {A : Type 0} (all : List A) (at : ℕ) (other : A) → at < length all → get_elem? all at ≡ Some (get_or all at other)
+is-there all at other inside = get_elem?-eq-get_or all other {n = at} inside
+
+pub beyond : {A : Type 0} (all : List A) (at : ℕ) (other : A) → length all ≤ at → get_or all at other ≡ other
+beyond [] _ _ _ = refl
+beyond (_ ∷ _) zero _ short = absurd (omega only short)
+beyond (_ ∷ rest) (suc at) other short = beyond rest at other (omega only short)
+
+pub not-none : {A : Type 0} {one : A} → Some one ≡ None → ⊥
+not-none never = grind only never
+
+pub same-some : {A : Type 0} {one other : A} → Some one ≡ Some other → one ≡ other
+same-some is = grind only is
+
+-- ## The same first items
+
+pub same-step : (n at : ℕ) (one other : List ℕ) {a b : ℕ} → at < n → get_elem? one at ≡ Some a → get_elem? other at ≡ Some b
+    → starts_same (n - at) (drop at one) (drop at other)
+      ≡ eqb a b && starts_same (n - (at + 1)) (drop (at + 1) one) (drop (at + 1) other)
+same-step n at one other {a} {b} below here there =
+    ap (λ it. starts_same it (drop at one) (drop at other)) {x = n - at} {y = suc (n - (at + 1))} (omega only below)
+      ∙ ap (λ it. starts_same (suc (n - (at + 1))) it (drop at other)) (drop-found one at here)
+      ∙ ap (λ it. starts_same (suc (n - (at + 1))) (a ∷ drop (at + 1) one) it) (drop-found other at there)
+
+and-both : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+and-both true true _ = (refl, refl)
+and-both true false never = absurd (cc only never)
+and-both false _ never = absurd (cc only never)
+
+pub conj : {a b : Bool} → a ≡ true → b ≡ true → a && b ≡ true
+conj one other = grind only (one, other)
+
+pub neither : (a : Bool) → a && false ≡ false
+neither true = refl
+neither false = refl
+
+pub both : {a b : Bool} → a && b ≡ true → (a ≡ true) × (b ≡ true)
+both {a} {b} = and-both a b
+
+pub same-long : (n : ℕ) (one other : List ℕ) → starts_same n one other ≡ true
+    → (n ≤ length one) × (n ≤ length other) × (take n one ≡ take n other)
+same-long zero _ _ _ = (omega, omega, refl)
+same-long (suc _) [] _ never = absurd (cc only never)
+same-long (suc _) (_ ∷ _) [] never = absurd (cc only never)
+same-long (suc n) (a ∷ one) (b ∷ other) is =
+    let (first, rest) = both {a = eqb a b} is in
+    let (long, long', same) = same-long n one other rest in
+    (omega only long, omega only long', grind only (first, same))
+
+pub too-short : (n : ℕ) (one other : List ℕ) → (length one < n) ⊎ (length other < n) → starts_same n one other ≡ false
+too-short n one other short = elim (which (starts_same n one other)) [
+  | inl is ↦ let (long, long', _) = same-long n one other is in
+      absurd (elim short [ inl few ↦ omega only (few, long) | inr few ↦ omega only (few, long') ])
+  | inr is ↦ is
+]
+
+pub take-long : {A : Type 0} {n : ℕ} (all : List A) → length all ≤ n → take n all ≡ all
+take-long {n = zero} [] _ = refl
+take-long {n = suc _} [] _ = refl
+take-long {n = zero} (_ ∷ _) short = absurd (omega only short)
+take-long {n = suc n} (one ∷ rest) short = ap (one ∷◌) (take-long {n = n} rest (omega only short))
+
+pub last-one : {A : Type 0} (all : List A) (one other : A) → get_or (all ++ [ one ]) (length all) other ≡ one
+last-one [] _ _ = refl
+last-one (_ ∷ rest) one other = last-one rest one other

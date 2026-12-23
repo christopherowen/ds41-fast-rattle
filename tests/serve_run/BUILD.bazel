@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Runs the step loop for tests/serve_check.cpp, which plays the GPU. The engine doesn't have it.
+rattle_binary(
+    name = "serve_run",
+    deps = [
+        "//accept",
+        "//admit",
+        "//order",
+        "//pool",
+        "//serve",
+        "//turn",
+        "@rattle//library/std",
+    ],
+)

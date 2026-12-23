@@ -1,0 +1,53 @@
+-- What the next pass should run. Start at `Turned`.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.order.specs use Planned
+from Rattle.order.types use Order, Shape, Slice, Turn, Waiting
+from Rattle.serve.specs use held_by, job_of, nothing_wanted
+from Rattle.serve.types use Engine, Job, Want
+from Rattle.turn.types use Waits
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- A slot whose prompt isn't read yet is in the queue.
+abbrev pub waits_for : (turns held : ℕ) → Option Job → List Waiting
+waits_for _ _ None = []
+waits_for turns held (Some job) = cond (ltb held job.prompt)
+    [ record { id = job.id; remaining = job.prompt - held; total = job.prompt; turns = turns; unblock = 0 } ] []
+
+abbrev pub queue_of : Engine → (turns : List ℕ) → (count : ℕ) → List Waiting
+queue_of _ _ zero = []
+queue_of engine turns (suc slot) =
+    queue_of engine turns slot ++ waits_for (get_or turns slot 0) (held_by slot engine) (job_of slot engine)
+
+abbrev pub chunk_of : (id : ℕ) → List Slice → ℕ
+chunk_of _ [] = 0
+chunk_of id (slice ∷ rest) = cond (eqb slice.id id) slice.chunk (chunk_of id rest)
+
+-- It runs its slice, or nothing. Once the prompt is read, the slot runs all that is known, and then its drafts.
+abbrev pub want_for : List Slice → (drafts : List ℕ) → (held : ℕ) → Option Job → Want
+want_for _ _ _ None = nothing_wanted
+want_for slices drafts held (Some job) = cond (ltb held job.prompt)
+    (record { rows = chunk_of job.id slices; drafts = [] })
+    (record { rows = job.end; drafts = drafts })
+
+abbrev pub turns_for : List Slice → (turns held : ℕ) → Option Job → ℕ
+turns_for _ _ _ None = 0
+turns_for slices turns held (Some job) =
+    cond (ltb held job.prompt && eqb (chunk_of job.id slices) 0) (cond (ltb turns 4294967295) (turns + 1) turns) 0
+
+pub record Turned (engine : Engine) (order : Order) (shape : Shape) (drafts : List (List ℕ)) (wants : List Want)
+    (before after : Waits) : Type 0 where
+  pub turn : Turn
+  pub planned : Planned order shape (queue_of engine before.turns engine.memory.count) (Some before.short_turns) turn
+  pub short_turns : after.short_turns ≡ turn.short_turns
+  pub size : (length wants ≡ engine.memory.count) × (length after.turns ≡ engine.memory.count)
+  pub each : (slot : ℕ) → slot < engine.memory.count
+      → get_or wants slot nothing_wanted ≡ want_for turn.slices (get_or drafts slot []) (held_by slot engine) (job_of slot engine)
+  pub waits : (slot : ℕ) → slot < engine.memory.count
+      → get_or after.turns slot 0
+        ≡ turns_for turn.slices (get_or before.turns slot 0) (held_by slot engine) (job_of slot engine)

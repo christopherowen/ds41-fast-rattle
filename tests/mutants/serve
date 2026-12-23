@@ -1,0 +1,236 @@
+        while left > 0 {
+            texts.push
+=>
+        while left > 1 {
+            texts.push
+----
+            jobs.push(None);
+            left -= 1;
+=>
+            left -= 1;
+----
+let end = prompt.len() as u32 + most;
+=>
+let end = prompt.len() as u32;
+----
+let choices = self.sensible(choices, prompt.as_slice());
+=>
+let choices = { let mut all = Vec::new(); all.extend_from_copies(choices); all };
+----
+self.jobs[slot] = Some(Job { id, prompt: prompt.len() as u32, end, stop });
+=>
+self.jobs[slot] = Some(Job { id, prompt: prompt.len() as u32, end, stop: None });
+----
+Some(Job { id, prompt: prompt.len() as u32, end, stop })
+=>
+Some(Job { id, prompt: 1, end, stop })
+----
+Some(Job { id, prompt: prompt.len() as u32, end, stop })
+=>
+Some(Job { id, prompt: prompt.len() as u32, end: most, stop })
+----
+        self.texts[slot] = prompt;
+
+=>
+
+----
+            None => return None,
+        };
+        let slot
+=>
+            None => { self.jobs = Vec::new(); return None }
+        };
+        let slot
+----
+                Start::Child { donor, tokens, .. } => self.shares(donor, tokens, prompt),
+=>
+                Start::Child { .. } => true,
+----
+                Start::Adopt { slot, tokens } => self.shares(slot, tokens, prompt),
+=>
+                Start::Adopt { slot, .. } => self.shares(slot, 0, prompt),
+----
+                Start::Cold => true,
+=>
+                Start::Cold => false,
+----
+            if fits {
+                left.push(choices[at]);
+            }
+=>
+            left.push(choices[at]);
+----
+(tokens as usize) < prompt.len()
+=>
+(tokens as usize) <= prompt.len()
+----
+            && starts_same(self.texts[slot].as_slice(), prompt, tokens as usize)
+=>
+
+----
+        while slot < count {
+            if (slot as usize) < wants.len() {
+=>
+        while slot + 1 < count {
+            if (slot as usize) < wants.len() {
+----
+                    parts.push(part);
+=>
+                    if parts.len() == 0 { parts.push(part); }
+----
+let from = self.memory.slots().count(slot as usize, 3);
+=>
+let from = self.memory.slots().count(slot as usize, 0);
+----
+let rows = if want.rows < left { want.rows } else { left };
+=>
+let rows = left;
+----
+let rows = if want.rows < left { want.rows } else { left };
+=>
+let rows = if want.rows < left && left > 1 { want.rows } else { left };
+----
+let tokens = copy_of(text, from as usize, rows as usize);
+=>
+let tokens = copy_of(text, 0, rows as usize);
+----
+let room = (job.end - text.len() as u32 - 1) as usize;
+=>
+let room = (job.end - text.len() as u32) as usize;
+----
+let count = if room < want.drafts.len() { room } else { want.drafts.len() };
+=>
+let count = want.drafts.len();
+----
+let drafts = if rows == left { copy_of(want.drafts.as_slice(), 0, count) } else { Vec::new() };
+=>
+let drafts = copy_of(want.drafts.as_slice(), 0, count);
+----
+Some(Part { slot, from, tokens, drafts })
+=>
+Some(Part { slot, from, tokens, drafts: Vec::new() })
+----
+        if (rows as usize) < known {
+=>
+        if (rows as usize) <= known {
+----
+            self.memory.advance(part.slot, rows);
+
+=>
+            self.memory.advance(part.slot, part.from);
+
+----
+            self.memory.advance(part.slot, rows);
+
+=>
+
+----
+&Stop { end: job.stop, left: job.end as usize - known },
+=>
+&Stop { end: None, left: job.end as usize - known },
+----
+&Stop { end: job.stop, left: job.end as usize - known },
+=>
+&Stop { end: job.stop, left: job.end as usize },
+----
+self.memory.advance(part.slot, rows + (step.tokens.len() as u32 - 1));
+=>
+self.memory.advance(part.slot, rows + part.drafts.len() as u32);
+----
+self.memory.advance(part.slot, rows + (step.tokens.len() as u32 - 1));
+=>
+self.memory.advance(part.slot, rows);
+----
+        append(&mut self.texts[slot], step.tokens.as_slice());
+
+=>
+
+----
+append(&mut self.texts[slot], step.tokens.as_slice());
+=>
+append(&mut self.texts[slot], given);
+----
+            self.memory.finish(part.slot, keep);
+            self.jobs[slot] = None;
+=>
+            self.jobs[slot] = None;
+----
+            self.memory.finish(part.slot, keep);
+            self.jobs[slot] = None;
+=>
+            self.memory.finish(part.slot, keep);
+----
+self.memory.finish(part.slot, keep);
+=>
+self.memory.finish(part.slot, false);
+----
+        if let Some(_) = step.reason {
+=>
+        if step.tokens.len() > 1 {
+----
+Answer { id: job.id, tokens: step.tokens, reason: step.reason }
+=>
+Answer { id: job.id, tokens: step.tokens, reason: None }
+----
+Answer { id: job.id, tokens: step.tokens, reason: step.reason }
+=>
+Answer { id: 0, tokens: step.tokens, reason: step.reason }
+----
+answers.push(engine.take_part(&parts[at], given[at].as_slice(), keep));
+=>
+answers.push(engine.take_part(&parts[at], given[0].as_slice(), keep));
+----
+        while at < parts.len() {
+            answers
+=>
+        while at + 1 < parts.len() {
+            answers
+----
+if one.len() < count || other.len() < count {
+=>
+if one.len() < count && other.len() < count {
+----
+        if one[at] != other[at] {
+=>
+        if one[at] > other[at] {
+----
+        some.push(all[from + at]);
+=>
+        some.push(all[at]);
+----
+    while at < more.len() {
+=>
+    while at + 1 < more.len() {
+----
+        let Some(_) = self.jobs[at] else {
+            return false;
+        };
+
+=>
+        let Some(_) = self.jobs[at] else {
+            return true;
+        };
+
+----
+        self.memory.finish(slot, keep);
+        self.jobs[at] = None;
+=>
+        self.memory.finish(slot, true);
+        self.jobs[at] = None;
+----
+        self.memory.finish(slot, keep);
+        self.jobs[at] = None;
+=>
+        self.jobs[at] = None;
+----
+        self.memory.finish(slot, keep);
+        self.jobs[at] = None;
+=>
+        self.memory.finish(slot, keep);
+        self.jobs[at] = None;
+        self.texts[at] = Vec::new();
+----
+        self.memory.finish(slot, keep);
+        self.jobs[at] = None;
+=>
+        self.memory.finish(slot, keep);

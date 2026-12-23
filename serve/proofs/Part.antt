@@ -1,0 +1,387 @@
+-- One part's answer: which tokens it adds to the text, and what the slot keeps.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Part {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.accept.specs use reason, walked
+from Rattle.admit.specs.Memory use Advanced, Allowed, Finished, active_of, is_parked, tokens_in
+from Rattle.admit.types use memory-Active as Active, memory-Memory as Memory
+from Rattle.pool.specs.Slots use Carries, IsEmpty, Kept, Others
+use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Lists use not-none, read, same-some, which
+from Rattle.serve.crate.proofs.State use
+    active-without, beside, empty-holds, finish-holds, keeps-advanced, keeps-both, keeps-finished, others-set, parked-append,
+    sane-ended, sane-went, went
+from Rattle.serve.crate.proofs.Walk use goes-on, no-branch, walked-most, walked-some
+from Rattle.serve.specs use Ends, Goes_on, IsPart, Runs, Sane, Took, held_by, job_of, stop_of, text_of, tokens_of
+from Rattle.serve.types use Engine, Job, Part
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, get_or-set_same, length, length-append, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+there : {A : Type 0} {all slice : List A} {at at' : ℕ} {found : A} (other : A) → slice ≡ all → at' ≡ at
+    → get_elem? slice at' ≡ Some found → get_or all at other ≡ found
+there other same place is = sym (read other same place is)
+
+-- What is known of a part's request.
+record Known (old : Engine) (part : Part) (one : Job) (n m : ℕ) : Type 0 where
+  pub is_job : job_of part.slot old ≡ Some one
+  pub runs : Runs one part.slot old.memory (text_of part.slot old)
+  pub tokens : n ≡ length part.tokens
+  pub known : m ≡ length (text_of part.slot old)
+  pub inside : part.slot < length old.texts
+  pub inside' : part.slot < length old.jobs
+
+known-of : {old : Engine} {part : Part} {one : Job} {found : Option Job} {jobs : List (Option Job)} {at tokens known : ℕ}
+    → Sane old.memory old.texts old.jobs → jobs ≡ old.jobs → at ≡ part.slot → get_elem? jobs at ≡ Some found → found ≡ Some one
+    → tokens ≡ length part.tokens → known ≡ length (text_of part.slot old) → Known old part one tokens known
+known-of {old} {part} {one} sane same place is found tokens known =
+    let is_job : job_of part.slot old ≡ Some one = there None same place is ∙ found in
+    let runs = sane.runs part.slot one is_job in
+    record {
+      is_job = is_job;
+      runs = runs;
+      tokens = tokens;
+      known = known;
+      inside = omega only (runs.inside, sane.size.0);
+      inside' = omega only (runs.inside, sane.size.1);
+    }
+
+same-room : {old : Engine} {part : Part} {one : Job} {tokens known : ℕ} (good : IsPart old part) → Known old part one tokens known
+    → good.one.end ≡ one.end
+same-room good facts = ap (λ (it : Job). it.end) (same-some (sym good.is_job ∙ facts.is_job))
+
+allowed : {old : Engine} {part : Part} {one : Job} {tokens known : ℕ} (n : ℕ) → Known old part one tokens known
+    → held_by part.slot old ≤ n → n ≤ one.end → Allowed part.slot n old.memory
+allowed n facts more few =
+    (facts.runs.one, facts.runs.active, omega only (few, facts.runs.same_end), more)
+
+pub impl-Engine-take_part-returns-else-deref-clause-took : goal.impl-Engine-take_part-returns-else-deref-clause-took-goal
+impl-Engine-take_part-returns-else-deref-clause-took it =
+    absurd (not-none (sym it.requires.is_part.is_job
+      ∙ there None it.deref.ensures.value it.slot.is it.element-value.is ∙ it.in-None.is))
+
+pub impl-Engine-take_part-cast-rows : goal.impl-Engine-take_part-cast-rows-goal
+impl-Engine-take_part-cast-rows it =
+    let good = it.requires.is_part in
+    let facts = known-of {part = it.args.part.now} it.ranges.self-invariant.sane it.deref.ensures.value it.slot.is it.element-value.is it.in-Some.is
+      it.len.ensures.value refl in
+    omega only (facts.tokens, good.fits, facts.runs.more, it.ranges-job.job-end)
+
+pub impl-Engine-take_part-overflow_add-rows : goal.impl-Engine-take_part-overflow_add-rows-goal
+impl-Engine-take_part-overflow_add-rows it =
+    let good = it.requires.is_part in
+    let facts = known-of {part = it.args.part.now} it.ranges.self-invariant.sane it.deref.ensures.value it.slot.is it.element-value.is it.in-Some.is
+      it.len.ensures.value refl in
+    omega only (facts.tokens, good.fits, facts.runs.more, it.ranges-job.job-end)
+
+-- ## A part that doesn't reach the end of its text
+
+pub impl-Engine-take_part-invariant_of-self : goal.impl-Engine-take_part-invariant_of-self-goal
+impl-Engine-take_part-invariant_of-self it =
+    let old = it.args.self.old in
+    let sane = it.ranges.self-invariant.sane in
+    let good = it.requires.is_part in
+    let facts = known-of {part = it.args.part.now} sane it.deref.ensures.value it.slot.is it.element-value.is it.in-Some.is
+      it.len.ensures.value
+      (it.len-2.ensures.value ∙ ap length (sym (there [] it.deref-2.ensures.value it.slot.is it.element-value-2.is))) in
+    let few = it.if-rows-known.is in
+    let done = went it.advance.result it.advance.ensures.advanced it.advance.ensures.not_allowed
+      (allowed (it.args.part.now.from + it.len.result) facts (omega only good.from)
+        (omega only (few, facts.known, facts.runs.more))) in
+    record {
+      sane = sane-went it.args.part.now.slot (it.args.part.now.from + it.len.result) it.in-Some.field-0 sane facts.is_job done
+        refl (λ _ _. refl) (omega only (few, facts.known)) omega facts.runs.more;
+    }
+
+pub impl-Engine-take_part-returns-then-rows-known-clause-took : goal.impl-Engine-take_part-returns-then-rows-known-clause-took-goal
+impl-Engine-take_part-returns-then-rows-known-clause-took it =
+    let old = it.args.self.old in
+    let part = it.args.part.now in
+    let one = it.in-Some.field-0 in
+    let good = it.requires.is_part in
+    let facts = known-of {part = part} it.ranges.self-invariant.sane it.deref.ensures.value it.slot.is it.element-value.is it.in-Some.is
+      it.len.ensures.value
+      (it.len-2.ensures.value ∙ ap length (sym (there [] it.deref-2.ensures.value it.slot.is it.element-value-2.is))) in
+    let few : part.from + length part.tokens < length (text_of part.slot old) =
+      omega only (it.if-rows-known.is, facts.known, facts.tokens) in
+    let is_less : ltb (part.from + length part.tokens) (length (text_of part.slot old)) ≡ true = grind only few in
+    let done = went it.advance.result it.advance.ensures.advanced it.advance.ensures.not_allowed
+      (allowed (part.from + it.len.result) facts (omega only good.from) (omega only (few, facts.tokens, facts.runs.more))) in
+    let none = it.new-then-rows-known.ensures.value in
+    rw it.end-self (record {
+      one = one;
+      is_job = facts.is_job;
+      same_id = refl;
+      tokens = none ∙ ap (λ test. cond test [] (walked one.stop (one.end - length (text_of part.slot old)) part.drafts it.args.given.now)) (sym is_less);
+      reason = ap (λ test. cond test None (reason (stop_of one (text_of part.slot old)) it.new-then-rows-known.result)) (sym is_less);
+      text = sym (append-nil _) ∙ ap (text_of part.slot old ++◌) (sym none);
+      goes_on = λ _. record {
+        job = facts.is_job;
+        holds = omega only (done.holds 3 omega, facts.tokens, ap length none);
+        tables = λ table _. ap (λ pool. get_or pool.tables table []) done.same_pages;
+      };
+      ends = λ never. absurd (never refl);
+    })
+
+-- ## A part that reaches it
+
+pub impl-Engine-take_part-overflow_sub-step : goal.impl-Engine-take_part-overflow_sub-step-goal
+impl-Engine-take_part-overflow_sub-step it =
+    let facts = known-of {part = it.args.part.now} it.ranges.self-invariant.sane it.deref.ensures.value it.slot.is it.element-value.is it.in-Some.is
+      it.len.ensures.value
+      (it.len-2.ensures.value ∙ ap length (sym (there [] it.deref-2.ensures.value it.slot.is it.element-value-2.is))) in
+    omega only (facts.known, facts.runs.more)
+
+pub impl-Engine-take_part-accept-step-requires-clause-some : goal.impl-Engine-take_part-accept-step-requires-clause-some-goal
+impl-Engine-take_part-accept-step-requires-clause-some it =
+    let facts = known-of {part = it.args.part.now} it.ranges.self-invariant.sane it.deref.ensures.value it.slot.is it.element-value.is it.in-Some.is
+      it.len.ensures.value
+      (it.len-2.ensures.value ∙ ap length (sym (there [] it.deref-2.ensures.value it.slot.is it.element-value-2.is))) in
+    (it.requires.some (omega only (it.if-rows-known.is, facts.known, facts.tokens)), omega only (facts.known, facts.runs.more))
+
+pub impl-Engine-take_part-cast-len : goal.impl-Engine-take_part-cast-len-goal
+impl-Engine-take_part-cast-len it =
+    let (tokens, _) = no-branch it.accept-step.ensures.whole in
+    omega only (it.len-3.ensures.value, ap length tokens, it.ranges-job.job-end,
+      (walked-most it.in-Some.field-0.stop (it.in-Some.field-0.end - it.len-2.result) it.as_slice.result.now it.args.given.now).0)
+
+pub impl-Engine-take_part-overflow_sub-len : goal.impl-Engine-take_part-overflow_sub-len-goal
+impl-Engine-take_part-overflow_sub-len it =
+    let facts = known-of {part = it.args.part.now} it.ranges.self-invariant.sane it.deref.ensures.value it.slot.is it.element-value.is it.in-Some.is
+      it.len.ensures.value
+      (it.len-2.ensures.value ∙ ap length (sym (there [] it.deref-2.ensures.value it.slot.is it.element-value-2.is))) in
+    let (tokens, _) = no-branch it.accept-step.ensures.whole in
+    omega only (it.len-3.ensures.value, ap length tokens,
+      walked-some it.in-Some.field-0.stop (it.in-Some.field-0.end - it.len-2.result) it.as_slice.result.now it.args.given.now
+        (omega only (facts.known, facts.runs.more))
+        (it.requires.some (omega only (it.if-rows-known.is, facts.known, facts.tokens))))
+
+pub impl-Engine-take_part-overflow_add-rows-2 : goal.impl-Engine-take_part-overflow_add-rows-2-goal
+impl-Engine-take_part-overflow_add-rows-2 it =
+    let good = it.requires.is_part in
+    let facts = known-of {part = it.args.part.now} it.ranges.self-invariant.sane it.deref.ensures.value it.slot.is it.element-value.is it.in-Some.is
+      it.len.ensures.value
+      (it.len-2.ensures.value ∙ ap length (sym (there [] it.deref-2.ensures.value it.slot.is it.element-value-2.is))) in
+    let (tokens, _) = no-branch it.accept-step.ensures.whole in
+    omega only (it.len-3.ensures.value, ap length tokens, it.ranges-job.job-end, good.fits, facts.known, facts.tokens, facts.runs.more,
+      (walked-most it.in-Some.field-0.stop (it.in-Some.field-0.end - it.len-2.result) it.as_slice.result.now it.args.given.now).0)
+
+-- What the slot's memory and text are after the step, before the request ends if it does.
+record Reached (old : Engine) (part : Part) (one : Job) (tokens : List ℕ) (middle : Memory) (texts : List (List ℕ))
+    : Type 0 where
+  pub done : Advanced part.slot (part.from + length part.tokens + (length tokens - 1)) old.memory middle
+  pub is_texts : texts ≡ set old.texts part.slot (text_of part.slot old ++ tokens)
+  pub some : 0 < length tokens
+  pub few : length (text_of part.slot old) + length tokens ≤ one.end
+  pub all : part.from + length part.tokens ≡ length (text_of part.slot old)
+  pub text : get_or texts part.slot [] ≡ text_of part.slot old ++ tokens
+  pub size : length texts ≡ length old.texts
+
+reached : {old : Engine} {part : Part} {one : Job} {n m k at : ℕ} {tokens given was new : List ℕ} {middle : Memory}
+    {slice slice' texts : List (List ℕ)} {result : Bool}
+    → IsPart old part → Known old part one n m → m ≤ part.from + n
+    → tokens ≡ walked one.stop (one.end - m) part.drafts given → 0 < length given → k ≡ length tokens
+    → (result ≡ true → Advanced part.slot (part.from + n + (k - 1)) old.memory middle)
+    → (result ≡ false → (middle ≡ old.memory) × (Allowed part.slot (part.from + n + (k - 1)) old.memory → ⊥))
+    → slice ≡ old.texts → slice' ≡ texts → slice' ≡ set slice at new → at ≡ part.slot → get_elem? slice at ≡ Some was
+    → new ≡ was ++ tokens → Reached old part one tokens middle texts
+reached {old} {part} {one} {n} {m} {k} {at = where_it_is} {tokens} {given} {was} {new} {middle} {slice} {slice'} {texts} {result}
+    good facts late is_tokens some size does doesnt before after changed place found is_new =
+    let text = text_of part.slot old in
+    let left : 0 < one.end - m = omega only (facts.known, facts.runs.more) in
+    let there_are : 0 < length tokens = omega only (ap length is_tokens, walked-some one.stop (one.end - m) part.drafts given left some) in
+    let few : length text + length tokens ≤ one.end = omega only (ap length is_tokens, facts.known, facts.runs.more,
+      (walked-most one.stop (one.end - m) part.drafts given).0) in
+    let all : part.from + length part.tokens ≡ length text = omega only (late, facts.known, facts.tokens, good.fits) in
+    let is : texts ≡ set old.texts part.slot (text ++ tokens) =
+      sym after ∙ changed ∙ ap (λ those. set those where_it_is new) before ∙ ap (λ i. set old.texts i new) place
+        ∙ ap (set old.texts part.slot) (is_new ∙ ap (◌++ tokens) (sym (there [] before place found))) in
+    record {
+      done = subst (λ to. Advanced part.slot to old.memory middle)
+        {x = part.from + n + (k - 1)} {y = part.from + length part.tokens + (length tokens - 1)} (omega only (facts.tokens, size))
+        (went result does doesnt (allowed (part.from + n + (k - 1)) facts (omega only good.from) (omega only (all, facts.tokens, size, few, there_are))));
+      is_texts = is;
+      some = there_are;
+      few = few;
+      all = all;
+      text = ap (λ those. get_or those part.slot []) is ∙ get_or-set_same old.texts part.slot (text ++ tokens) [] facts.inside;
+      size = ap length is ∙ length-set old.texts part.slot (text ++ tokens);
+    }
+
+pub impl-Engine-take_part-invariant_of-self-2 : goal.impl-Engine-take_part-invariant_of-self-2-goal
+impl-Engine-take_part-invariant_of-self-2 it =
+    let old = it.args.self.old in
+    let part = it.args.part.now in
+    let slot = part.slot in
+    let one = it.in-Some.field-0 in
+    let sane = it.ranges.self-invariant.sane in
+    let facts = known-of {part = part} sane it.deref.ensures.value it.slot.is it.element-value.is it.in-Some.is
+      it.len.ensures.value
+      (it.len-2.ensures.value ∙ ap length (sym (there [] it.deref-2.ensures.value it.slot.is it.element-value-2.is))) in
+    let (is_tokens, is_reason) = no-branch it.accept-step.ensures.whole in
+    let step = reached it.requires.is_part facts it.if-rows-known.is
+      (is_tokens ∙ ap (λ drafts. walked one.stop (one.end - it.len-2.result) drafts it.args.given.now) it.as_slice.ensures.value)
+      (it.requires.some (omega only (it.if-rows-known.is, facts.known, facts.tokens))) it.len-3.ensures.value
+      it.advance-2.ensures.advanced it.advance-2.ensures.not_allowed
+      it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value it.slot.is it.element-value-3.is
+      (it.append.ensures.value ∙ ap (it.element-value-3.value ++◌) it.as_slice-2.ensures.value) in
+    let tokens = it.accept-step.result.tokens in
+    let size : length (get_or it.borrow-deref_mut.new slot []) ≡ length (text_of slot old) + length tokens =
+      ap length step.text ∙ length-append (text_of slot old) tokens in
+    record {
+      sane = elim it.after-match-reason.branch [
+        | inl way ↦
+            let ended = way.finish.ensures.value in
+            let keeps = keeps-both (keeps-advanced step.done) (keeps-finished ended) in
+            let is_jobs : way.borrow-deref_mut-in-Some.new ≡ set old.jobs slot None =
+              sym way.deref_mut-in-Some.ensures.after ∙ way.end-value-2 ∙ ap (λ those. set those it.slot.result None) way.deref_mut-in-Some.ensures.before
+                ∙ ap (λ i. set old.jobs i None) it.slot.is in
+            let held : tokens_in slot it.borrow-advance-2.new.slots.entries ≡ part.from + length part.tokens + (length tokens - 1) = step.done.holds 3 omega in
+            let runs : active_of slot it.borrow-advance-2.new.active ≡ Some facts.runs.one =
+              ap (active_of slot) step.done.same_lists.0 ∙ facts.runs.active in
+            let good = sane-ended slot sane keeps (ap (active_of slot) ended.ends ∙ active-without slot it.borrow-advance-2.new.active)
+              step.size (ap length is_jobs ∙ length-set old.jobs slot None) (others-set [] step.is_texts) (others-set None is_jobs)
+              (ap (λ those. get_or those slot None) is_jobs ∙ get_or-set_same old.jobs slot None None facts.inside')
+              (elim (finish-holds ended (subst (λ (memory : Memory). Kept memory.slots.pool.tables memory.slots.entries) way.self-memory-is it.ranges-after-match-reason.self-memory-invariant.kept) runs) [
+                | inl same ↦ omega only (same, held, size, step.all, step.some)
+                | inr none ↦ omega only none
+              ]) in
+            rw (way.self-memory-is, way.self-jobs-is) good
+        | inr way ↦
+            let more = goes-on (stop_of one (text_of slot old)) tokens
+              (ap (λ left. reason (record { end = one.stop; left = left }) tokens) (ap (one.end -◌) (sym facts.known))
+                ∙ sym is_reason ∙ way.in-None-reason.is) in
+            let good = sane-went slot (part.from + length part.tokens + (length tokens - 1)) one sane facts.is_job step.done step.size
+              (others-set [] step.is_texts) (omega only (size, step.all, step.some)) (omega only size) (omega only (size, more)) in
+            rw (way.self-memory-is, way.self-jobs-is) good
+      ];
+    }
+
+pub impl-Engine-take_part-returns-clause-others : goal.impl-Engine-take_part-returns-clause-others-goal
+impl-Engine-take_part-returns-clause-others it =
+    let old = it.args.self.old in
+    let part = it.args.part.now in
+    let slot = part.slot in
+    let one = it.in-Some.field-0 in
+    let sane = it.ranges.self-invariant.sane in
+    let facts = known-of {part = part} sane it.deref.ensures.value it.slot.is it.element-value.is it.in-Some.is
+      it.len.ensures.value
+      (it.len-2.ensures.value ∙ ap length (sym (there [] it.deref-2.ensures.value it.slot.is it.element-value-2.is))) in
+    let (is_tokens, is_reason) = no-branch it.accept-step.ensures.whole in
+    let step = reached it.requires.is_part facts it.if-rows-known.is
+      (is_tokens ∙ ap (λ drafts. walked one.stop (one.end - it.len-2.result) drafts it.args.given.now) it.as_slice.ensures.value)
+      (it.requires.some (omega only (it.if-rows-known.is, facts.known, facts.tokens))) it.len-3.ensures.value
+      it.advance-2.ensures.advanced it.advance-2.ensures.not_allowed
+      it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value it.slot.is it.element-value-3.is
+      (it.append.ensures.value ∙ ap (it.element-value-3.value ++◌) it.as_slice-2.ensures.value) in
+    let tokens = it.accept-step.result.tokens in
+    rw it.end-self (elim it.after-match-reason.branch [
+      | inl way ↦
+          let is_jobs : way.borrow-deref_mut-in-Some.new ≡ set old.jobs slot None =
+            sym way.deref_mut-in-Some.ensures.after ∙ way.end-value-2 ∙ ap (λ those. set those it.slot.result None) way.deref_mut-in-Some.ensures.before
+              ∙ ap (λ i. set old.jobs i None) it.slot.is in
+          rw (way.self-memory-is, way.self-jobs-is)
+            (beside (keeps-both (keeps-advanced step.done) (keeps-finished way.finish.ensures.value))
+              (others-set [] step.is_texts) (others-set None is_jobs))
+      | inr way ↦
+          rw (way.self-memory-is, way.self-jobs-is)
+            (beside (keeps-advanced step.done) (others-set [] step.is_texts) (λ _ _. refl))
+    ])
+
+abbrev pub Leaves : (keep : Bool) → (n slot : ℕ) → (tables : List (List ℕ)) → (after : Memory) → Type 0
+Leaves keep n slot tables after =
+    ((is_parked slot after.parked ≡ true) × (keep ≡ true) × (tokens_in slot after.slots.entries ≡ n)
+      × Carries [] n slot slot tables after.slots.pool.tables)
+    ⊎ (((keep ≡ false) ⊎ (n ≡ 0) ⊎ (2 ^ 64 - 1 ≤ after.clock)) × (tokens_in slot after.slots.entries ≡ 0)
+      × IsEmpty slot after.slots.pool.tables)
+
+-- What the slot of a request that ended keeps.
+pub left-over : {stays keep : Bool} {slot n : ℕ} {middle after : Memory} {one : Active} → Finished stays slot keep middle after
+    → tokens_in slot middle.slots.entries ≡ n → active_of slot middle.active ≡ Some one
+    → Kept after.slots.pool.tables after.slots.entries
+    → Leaves keep n slot middle.slots.pool.tables after
+left-over {stays} {keep} {slot} {n} {middle} {after} ended held runs kept =
+    elim (which stays) [
+      | inl is ↦
+          let (_, _, is_keep, _, parked, _, entries, carries) = ended.parks is in
+          inl (ap (is_parked slot) parked ∙ parked-append slot middle.parked _ ∙ now_in (is_parked slot middle.parked),
+            is_keep, ap (tokens_in slot) entries ∙ held,
+            subst (λ to. Carries [] to slot slot middle.slots.pool.tables after.slots.pool.tables) held carries)
+      | inr is ↦
+          let (_, clock, why) = ended.not_parked is in
+          let empty = ended.empties is (λ none. not-none (sym runs ∙ none)) in
+          inr (elim why [
+              | inl idle ↦ absurd (not-none (sym runs ∙ idle))
+              | inr (inl not_kept) ↦ inl not_kept
+              | inr (inr (inl none)) ↦ inr (inl (sym held ∙ none))
+              | inr (inr (inr last)) ↦ inr (inr (omega only (last, clock)))
+            ], empty-holds slot {memory = after} kept empty, empty)
+    ]
+  where
+    now_in : (was : Bool) → cond was true (eqb slot slot) ≡ true
+    now_in true = refl
+    now_in false = grind
+
+pub impl-Engine-take_part-returns-clause-took : goal.impl-Engine-take_part-returns-clause-took-goal
+impl-Engine-take_part-returns-clause-took it =
+    let old = it.args.self.old in
+    let part = it.args.part.now in
+    let slot = part.slot in
+    let one = it.in-Some.field-0 in
+    let sane = it.ranges.self-invariant.sane in
+    let facts = known-of {part = part} sane it.deref.ensures.value it.slot.is it.element-value.is it.in-Some.is
+      it.len.ensures.value
+      (it.len-2.ensures.value ∙ ap length (sym (there [] it.deref-2.ensures.value it.slot.is it.element-value-2.is))) in
+    let (is_tokens, is_reason) = no-branch it.accept-step.ensures.whole in
+    let step = reached it.requires.is_part facts it.if-rows-known.is
+      (is_tokens ∙ ap (λ drafts. walked one.stop (one.end - it.len-2.result) drafts it.args.given.now) it.as_slice.ensures.value)
+      (it.requires.some (omega only (it.if-rows-known.is, facts.known, facts.tokens))) it.len-3.ensures.value
+      it.advance-2.ensures.advanced it.advance-2.ensures.not_allowed
+      it.deref_mut.ensures.before it.deref_mut.ensures.after it.end-value it.slot.is it.element-value-3.is
+      (it.append.ensures.value ∙ ap (it.element-value-3.value ++◌) it.as_slice-2.ensures.value) in
+    let tokens = it.accept-step.result.tokens in
+    let text = text_of slot old in
+    let given = it.args.given.now in
+    let is_more : ltb (part.from + length part.tokens) (length text) ≡ false = grind only step.all in
+    let why : it.accept-step.result.reason ≡ reason (stop_of one text) tokens =
+      is_reason ∙ ap (λ left. reason (record { end = one.stop; left = left }) tokens) (ap (one.end -◌) facts.known) in
+    rw it.end-self (record {
+      one = one;
+      is_job = facts.is_job;
+      same_id = refl;
+      tokens = is_tokens ∙ ap (λ drafts. walked one.stop (one.end - it.len-2.result) drafts given) it.as_slice.ensures.value
+        ∙ ap (λ left. walked one.stop left part.drafts given) (ap (one.end -◌) facts.known)
+        ∙ ap (λ test. cond test [] (walked one.stop (one.end - length text) part.drafts given)) (sym is_more);
+      reason = why ∙ ap (λ test. cond test None (reason (stop_of one text) tokens)) (sym is_more);
+      text = step.text;
+      goes_on = λ none. elim it.after-match-reason.branch [
+        | inl way ↦ absurd (not-none (sym way.in-Some-reason.is ∙ none))
+        | inr way ↦ rw (way.self-memory-is, way.self-jobs-is) (record {
+            job = facts.is_job;
+            holds = step.done.holds 3 omega;
+            tables = λ table _. ap (λ pool. get_or pool.tables table []) step.done.same_pages;
+          })
+      ];
+      ends = λ some. elim it.after-match-reason.branch [
+        | inl way ↦
+            let is_jobs : way.borrow-deref_mut-in-Some.new ≡ set old.jobs slot None =
+              sym way.deref_mut-in-Some.ensures.after ∙ way.end-value-2 ∙ ap (λ those. set those it.slot.result None) way.deref_mut-in-Some.ensures.before
+                ∙ ap (λ i. set old.jobs i None) it.slot.is in
+            let kept = subst (λ (memory : Memory). Kept memory.slots.pool.tables memory.slots.entries) way.self-memory-is
+              it.ranges-after-match-reason.self-memory-invariant.kept in
+            rw (way.self-memory-is, way.self-jobs-is) (record {
+              job = ap (λ those. get_or those slot None) is_jobs ∙ get_or-set_same old.jobs slot None None facts.inside';
+              leaves =
+                let held = step.done.holds 3 omega in
+                let runs = ap (active_of slot) step.done.same_lists.0 ∙ facts.runs.active in
+                subst (λ tables. Leaves it.args.keep (part.from + length part.tokens + (length tokens - 1)) slot tables way.borrow-finish.new) (ap (λ pool. pool.tables) step.done.same_pages)
+                  (left-over way.finish.ensures.value held runs kept);
+            })
+        | inr way ↦ absurd (some way.in-None-reason.is)
+      ];
+    })

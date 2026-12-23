@@ -1,0 +1,225 @@
+-- What the engine keeps for its slots, and what a pass changes. Start at `Sane`, and then `Submitted` and `Took`.
+-- `Right` has what follows for the tokens.
+
+pub mod Right
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.accept.specs use reason, walked
+from Rattle.accept.types use Stop
+from Rattle.admit.specs.Memory use Fits, Granted, Reaches, Usable, active_of, is_parked, promised, start_at, tokens_in
+from Rattle.admit.types use memory-Admitted as Admitted, memory-Active as Active, memory-Memory as Memory, memory-Start as Start
+from Rattle.pool.specs.Slots use Carries, IsEmpty, Only, Others
+from Rattle.serve.types use Answer, Engine, Job, Part, Want
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, set, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ## What there is
+
+abbrev pub text_of : (slot : ℕ) → Engine → List ℕ
+text_of slot engine = get_or engine.texts slot []
+
+abbrev pub job_of : (slot : ℕ) → Engine → Option Job
+job_of slot engine = get_or engine.jobs slot None
+
+-- How many tokens of its text the slot's pages have.
+abbrev pub held_by : (slot : ℕ) → Engine → ℕ
+held_by slot engine = tokens_in slot engine.memory.slots.entries
+
+-- The slot is this request's, and there is a token that hasn't run yet: the pages have all others at most.
+pub record Runs (job : Job) (slot : ℕ) (memory : Memory) (text : List ℕ) : Type 0 where
+  pub inside : slot < memory.count
+  pub one : Active
+  pub active : active_of slot memory.active ≡ Some one
+  pub same_end : one.end ≡ job.end
+  pub waits : tokens_in slot memory.slots.entries < length text
+  pub prompt : (0 < job.prompt) × (job.prompt ≤ length text)
+  pub more : length text < job.end
+
+pub record Sane (memory : Memory) (texts : List (List ℕ)) (jobs : List (Option Job)) : Type 0 where
+  pub size : (length texts ≡ memory.count) × (length jobs ≡ memory.count)
+  pub known : (slot : ℕ) → slot < memory.count → tokens_in slot memory.slots.entries ≤ length (get_or texts slot [])
+  pub runs : (slot : ℕ) (job : Job) → get_or jobs slot None ≡ Some job → Runs job slot memory (get_or texts slot [])
+  -- No slot runs for nobody.
+  pub idle : (slot : ℕ) → get_or jobs slot None ≡ None → active_of slot memory.active ≡ None
+
+-- ## A new request
+
+abbrev pub starts_same : (count : ℕ) → (one other : List ℕ) → Bool
+starts_same zero _ _ = true
+starts_same (suc _) [] _ = false
+starts_same (suc _) (_ ∷ _) [] = false
+starts_same (suc count) (a ∷ one) (b ∷ other) = eqb a b && starts_same count one other
+
+abbrev pub shares : (texts : List (List ℕ)) → (prompt : List ℕ) → (slot tokens : ℕ) → Bool
+shares texts prompt slot tokens =
+    ltb tokens (length prompt) && (ltb slot (length texts) && starts_same tokens (get_or texts slot []) prompt)
+
+abbrev pub is_sensible : (texts : List (List ℕ)) → (prompt : List ℕ) → Start → Bool
+is_sensible _ _ Start.Cold = true
+is_sensible texts prompt (Start.Child donor tokens _) = shares texts prompt donor tokens
+is_sensible texts prompt (Start.Adopt slot tokens) = shares texts prompt slot tokens
+
+-- The choices whose slot has the prompt's first tokens, but not all of them.
+abbrev pub sensible : (texts : List (List ℕ)) → (prompt : List ℕ) → List Start → List Start
+sensible _ _ [] = []
+sensible texts prompt (start ∷ rest) =
+    cond (is_sensible texts prompt start) (start ∷ sensible texts prompt rest) (sensible texts prompt rest)
+
+abbrev pub Refused : (end : ℕ) → Engine → Type 0
+Refused end now =
+    (length now.memory.active ≡ now.memory.count) ⊎ (now.memory.capacity < promised now.memory.active + end)
+
+pub record Submitted (job : Job) (prompt : List ℕ) (choices : List Start) (got : Admitted) (before after : Engine)
+    : Type 0 where
+  -- The memory after all that had to go.
+  pub last : Memory
+  pub reaches : Reaches (sensible before.texts prompt choices) job.end before.memory got.choice got.gone last
+  pub usable : Usable (start_at (sensible before.texts prompt choices) got.choice) job.end last
+  pub granted : Granted (start_at (sensible before.texts prompt choices) got.choice) job.end got.slot got.copies last after.memory
+  pub texts : after.texts ≡ set before.texts got.slot prompt
+  pub jobs : after.jobs ≡ set before.jobs got.slot (Some job)
+  -- Nobody loses a slot.
+  pub was_free : job_of got.slot before ≡ None
+
+-- ## A pass
+
+abbrev pub part_for : Want → (slot from : ℕ) → (text : List ℕ) → Option Job → Option Part
+part_for _ _ _ _ None = None
+part_for want slot from text (Some job) =
+    let rows = min want.rows (length text - from) in
+    cond (eqb rows 0) None (Some (record {
+      slot = slot; from = from; tokens = take rows (drop from text);
+      drafts = cond (eqb rows (length text - from)) (take (job.end - length text - 1) want.drafts) [];
+    }))
+
+abbrev pub part_of : Want → (slot : ℕ) → Engine → Option Part
+part_of want slot engine = part_for want slot (held_by slot engine) (text_of slot engine) (job_of slot engine)
+
+abbrev pub if_some : Option Part → List Part
+if_some None = []
+if_some (Some part) = [ part ]
+
+abbrev pub nothing_wanted : Want
+nothing_wanted = record { rows = 0; drafts = [] }
+
+-- What the first `count` slots run, in this order.
+abbrev pub parts_of : Engine → List Want → (count : ℕ) → List Part
+parts_of _ _ zero = []
+parts_of engine wants (suc slot) =
+    parts_of engine wants slot
+      ++ cond (ltb slot (length wants)) (if_some (part_of (get_or wants slot nothing_wanted) slot engine)) []
+
+pub record IsPart (engine : Engine) (part : Part) : Type 0 where
+  pub one : Job
+  pub is_job : job_of part.slot engine ≡ Some one
+  pub from : part.from ≡ held_by part.slot engine
+  pub some : 0 < length part.tokens
+  pub fits : part.from + length part.tokens ≤ length (text_of part.slot engine)
+  pub tokens : part.tokens ≡ take (length part.tokens) (drop part.from (text_of part.slot engine))
+  -- Drafts only come after all that is known.
+  pub drafts : 0 < length part.drafts → length (text_of part.slot engine) ≤ part.from + length part.tokens
+  pub room : part.from + length part.tokens + length part.drafts < one.end
+
+pub record Planned (engine : Engine) (parts : List Part) : Type 0 where
+  pub each : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → IsPart engine part
+  pub ordered : (at at' : ℕ) (part part' : Part) → get_elem? parts at ≡ Some part → get_elem? parts at' ≡ Some part'
+      → at < at' → part.slot < part'.slot
+
+abbrev pub Reaches_end : Engine → Part → Type 0
+Reaches_end engine part = length (text_of part.slot engine) ≤ part.from + length part.tokens
+
+-- There is at least one token for each part that needs one.
+abbrev pub enough : Engine → List Part → (given : List (List ℕ)) → Type 0
+enough engine parts given =
+    (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → Reaches_end engine part → 0 < length (get_or given at [])
+
+abbrev pub nothing : Answer
+nothing = record { id = 0; tokens = []; reason = None }
+
+-- This slot is as before.
+pub record Untouched (slot : ℕ) (before after : Engine) : Type 0 where
+  pub text : text_of slot after ≡ text_of slot before
+  pub job : job_of slot after ≡ job_of slot before
+  pub tables : (table : ℕ) → table / 4 ≡ slot
+      → get_or after.memory.slots.pool.tables table [] ≡ get_or before.memory.slots.pool.tables table []
+  pub entries : (table : ℕ) → table / 4 ≡ slot
+      → get_or after.memory.slots.entries table 0 ≡ get_or before.memory.slots.entries table 0
+  pub parked : is_parked slot after.memory.parked ≡ is_parked slot before.memory.parked
+
+abbrev pub Same_size : (before after : Engine) → Type 0
+Same_size before after = (after.memory.count ≡ before.memory.count) × (before.memory.clock ≤ after.memory.clock)
+
+pub record Beside (slot : ℕ) (before after : Engine) : Type 0 where
+  pub others : (other : ℕ) → other ≢ slot → Untouched other before after
+  pub same_size : Same_size before after
+
+-- The tokens that a part gets, and why they end its text if they do.
+abbrev pub stop_of : Job → (text : List ℕ) → Stop
+stop_of job text = record { end = job.stop; left = job.end - length text }
+
+abbrev pub tokens_of : Job → Part → (text given : List ℕ) → List ℕ
+tokens_of job part text given = cond (ltb (part.from + length part.tokens) (length text)) []
+    (walked job.stop (job.end - length text) part.drafts given)
+
+-- Its request goes on. The slot keeps the rows whose input is part of the text now.
+pub record Goes_on (one : Job) (held slot : ℕ) (before after : Engine) : Type 0 where
+  pub job : job_of slot after ≡ Some one
+  pub holds : held_by slot after ≡ held
+  pub tables : (table : ℕ) → table / 4 ≡ slot
+      → get_or after.memory.slots.pool.tables table [] ≡ get_or before.memory.slots.pool.tables table []
+
+-- Its request ends, and the slot is parked or empty. It is parked if it should be and has something.
+pub record Ends (keep : Bool) (held slot : ℕ) (before after : Engine) : Type 0 where
+  pub job : job_of slot after ≡ None
+  pub leaves :
+      ((is_parked slot after.memory.parked ≡ true) × (keep ≡ true) × (held_by slot after ≡ held)
+        × Carries [] held slot slot before.memory.slots.pool.tables after.memory.slots.pool.tables)
+      ⊎ (((keep ≡ false) ⊎ (held ≡ 0) ⊎ (2 ^ 64 - 1 ≤ after.memory.clock)) × (held_by slot after ≡ 0)
+        × IsEmpty slot after.memory.slots.pool.tables)
+
+-- A request ends before its text does.
+pub record Cancelled (keep : Bool) (slot : ℕ) (before after : Engine) : Type 0 where
+  pub one : Job
+  pub is_job : job_of slot before ≡ Some one
+  pub text : text_of slot after ≡ text_of slot before
+  pub ends : Ends keep (held_by slot before) slot before after
+
+pub record Took (keep : Bool) (part : Part) (given : List ℕ) (answer : Answer) (before after : Engine) : Type 0 where
+  pub one : Job
+  pub is_job : job_of part.slot before ≡ Some one
+  pub same_id : answer.id ≡ one.id
+  pub tokens : answer.tokens ≡ tokens_of one part (text_of part.slot before) given
+  pub reason : answer.reason
+      ≡ cond (ltb (part.from + length part.tokens) (length (text_of part.slot before))) None
+        (reason (stop_of one (text_of part.slot before)) answer.tokens)
+  pub text : text_of part.slot after ≡ text_of part.slot before ++ answer.tokens
+  pub goes_on : answer.reason ≡ None
+      → Goes_on one (part.from + length part.tokens + (length answer.tokens - 1)) part.slot before after
+  pub ends : answer.reason ≢ None
+      → Ends keep (part.from + length part.tokens + (length answer.tokens - 1)) part.slot before after
+
+pub record Passed (keep : Bool) (parts : List Part) (given : List (List ℕ)) (answers : List Answer) (before after : Engine)
+    : Type 0 where
+  pub count : length answers ≡ length parts
+  pub took : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+      → Took keep part (get_or given at []) (get_or answers at nothing) before after
+  pub rest : (slot : ℕ) → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → slot ≢ part.slot)
+      → Untouched slot before after
+  pub same_size : Same_size before after
+
+-- ## The end
+
+-- The most rows that a slot's request can still need.
+abbrev pub left_for : (held : ℕ) → Option Job → ℕ
+left_for _ None = 0
+left_for held (Some job) = job.end - held
+
+-- And those of the first `count` slots. Each pass that runs a part makes it less, so without new requests there is an
+-- end to passes.
+abbrev pub work : Engine → (count : ℕ) → ℕ
+work _ zero = 0
+work engine (suc slot) = work engine slot + left_for (held_by slot engine) (job_of slot engine)

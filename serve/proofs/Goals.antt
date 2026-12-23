@@ -1,0 +1,200 @@
+-- The goals of the small functions.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.admit.types use memory-Start as Start
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.serve.crate.proofs.Lists use at-drop, beyond, drop-found, either, conj, neither, no-more, read, same-step, take-long, too-short, which
+from Rattle.serve.specs use is_sensible, sensible, shares, starts_same
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, length-append, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-Engine-text-returns : goal.impl-Engine-text-returns-goal
+impl-Engine-text-returns it =
+    it.as_slice.ensures.value ∙ read [] it.deref.ensures.value refl it.element-value.is
+
+pub impl-Engine-job-returns : goal.impl-Engine-job-returns-goal
+impl-Engine-job-returns it = read None it.deref.ensures.value refl it.element-value.is
+
+-- ## A new engine
+
+still-other : {A : Type 0} (all : List A) (other : A) → ((at : ℕ) → get_or all at other ≡ other)
+    → (at : ℕ) → get_or (all ++ [ other ]) at other ≡ other
+still-other [] _ _ zero = refl
+still-other [] _ _ (suc _) = refl
+still-other (_ ∷ _) _ none zero = none zero
+still-other (_ ∷ rest) other none (suc at) = still-other rest other (λ i. none (suc i)) at
+
+pub impl-Engine-new-loop-left-preserved : goal.impl-Engine-new-loop-left-preserved-goal
+impl-Engine-new-loop-left-preserved it =
+    let (texts, jobs, no_text, no_job) = it.loop-left.invariant in
+    let is : it.borrow-push.new ≡ it.loop-left.texts ++ [ [] ] =
+      it.push.ensures.value ∙ ap (λ one. it.loop-left.texts ++ [ one ]) it.new-3.ensures.value in
+    rw (is, it.push-2.ensures.value, it.left.is)
+      (omega only (texts, it.loop-left-test.is, length-append it.loop-left.texts [ [] ]),
+        omega only (jobs, it.loop-left-test.is, length-append it.loop-left.jobs [ None ]),
+        still-other it.loop-left.texts [] no_text, still-other it.loop-left.jobs None no_job)
+
+pub impl-Engine-new-returns-clause-empty : goal.impl-Engine-new-returns-clause-empty-goal
+impl-Engine-new-returns-clause-empty it slot =
+    let memory = it.new-memory.result in
+    let sound = it.new-memory.range-invariant.sound in
+    let (no_parked, no_active) = it.new-memory.ensures.nobody in
+    elim (either slot memory.count) [
+      | inl inside ↦ (sound.unused slot inside (rw (no_parked, no_active) refl)).1
+      | inr outside ↦ beyond memory.slots.entries (4 * slot + 3) 0 (omega only (outside, sound.size))
+    ]
+
+-- ## Choices
+
+sensible-append : (texts : List (List ℕ)) (prompt : List ℕ) (start : Start) (rest : List Start)
+    → sensible texts prompt (start ∷ rest) ≡ cond (is_sensible texts prompt start) [ start ] [] ++ sensible texts prompt rest
+sensible-append texts prompt start rest = on (is_sensible texts prompt start)
+  where
+    on : (test : Bool) {all : List Start} → cond test (start ∷ all) all ≡ cond test [ start ] [] ++ all
+    on true = refl
+    on false = refl
+
+pub impl-Engine-sensible-loop-at-preserved : goal.impl-Engine-sensible-loop-at-preserved-goal
+impl-Engine-sensible-loop-at-preserved it =
+    let (_, so_far) = it.loop-at.invariant in
+    let texts = it.args.self.now.texts in
+    let prompt = it.args.prompt.now in
+    let choices = it.args.choices.now in
+    let start = it.element-choices.value in
+    let is : it.match-choices.fits ≡ is_sensible texts prompt start = elim it.match-choices.branch [
+      | inl way ↦ way.fits-is ∙ ap (is_sensible texts prompt) (sym way.in-Cold.is)
+      | inr (inl way) ↦ way.fits-is ∙ way.shares-fits.ensures.value ∙ ap (is_sensible texts prompt) (sym way.in-Child.is)
+      | inr (inr way) ↦ way.fits-is ∙ way.shares-fits-in-Adopt.ensures.value ∙ ap (is_sensible texts prompt) (sym way.in-Adopt.is)
+    ] in
+    let next : sensible texts prompt (drop it.loop-at.at choices)
+        ≡ cond (is_sensible texts prompt start) [ start ] [] ++ sensible texts prompt (drop (it.loop-at.at + 1) choices) =
+      ap (sensible texts prompt) (drop-found choices it.loop-at.at it.element-choices.is)
+        ∙ sensible-append texts prompt start (drop (it.loop-at.at + 1) choices) in
+    let grown : it.if-fits.left ≡ it.loop-at.left ++ cond (is_sensible texts prompt start) [ start ] [] =
+      elim it.if-fits.branch [
+        | inl way ↦ way.left-is ∙ way.push.ensures.value
+            ∙ ap (λ test. it.loop-at.left ++ cond test [ start ] []) (sym way.if-fits.is ∙ is)
+        | inr way ↦ way.left-is ∙ sym (append-nil _)
+            ∙ ap (λ test. it.loop-at.left ++ cond test [ start ] []) (sym way.if-fits.is ∙ is)
+      ] in
+    rw it.at.is
+      (omega only (it.loop-at-test.is, it.len.ensures.value),
+        ap (◌++ sensible texts prompt (drop (it.loop-at.at + 1) choices)) grown
+          ∙ append_assoc it.loop-at.left (cond (is_sensible texts prompt start) [ start ] []) (sensible texts prompt (drop (it.loop-at.at + 1) choices))
+          ∙ ap (it.loop-at.left ++◌) (sym next) ∙ so_far)
+
+pub impl-Engine-sensible-returns : goal.impl-Engine-sensible-returns-goal
+impl-Engine-sensible-returns it =
+    let (_, so_far) = it.loop-at.invariant in
+    let texts = it.args.self.now.texts in
+    let prompt = it.args.prompt.now in
+    let choices = it.args.choices.now in
+    sym (append-nil it.loop-at.left)
+      ∙ ap (λ rest. it.loop-at.left ++ sensible texts prompt rest)
+        (sym (no-more choices (omega only (it.loop-at-test.is, it.len.ensures.value))))
+      ∙ so_far
+
+pub impl-Engine-shares-returns : goal.impl-Engine-shares-returns-goal
+impl-Engine-shares-returns it =
+    let texts = it.args.self.now.texts in
+    let prompt = it.args.prompt.now in
+    let slot = it.args.slot in
+    let tokens = it.args.tokens in
+    let text = get_or texts slot [] in
+    let less : it.args.tokens < it.len.result → ltb tokens (length prompt) ≡ true = λ is. grind only (is, it.len.ensures.value) in
+    elim it.after-if-tokens-len.branch [
+      | inl way ↦
+          let inside : ltb slot (length texts) ≡ true =
+            grind only (way.if-slot-len.is, way.len-then-tokens-len.ensures.value, it.slot.is) in
+          way.value-is ∙ sym (conj (less way.if-tokens-len.is) (conj inside
+            (ap (λ one. starts_same tokens one prompt)
+                (sym (way.as_slice.ensures.value ∙ read [] way.deref.ensures.value it.slot.is way.element-value.is))
+              ∙ sym way.starts_same.ensures.value ∙ way.if-starts_same.is)))
+      | inr way ↦ way.value-is ∙ elim way.not-then-tokens-len.branch [
+          | inl way ↦
+              let more : ltb tokens (length prompt) ≡ false = grind only (way.if-tokens-len.is, it.len.ensures.value) in
+              sym (ap (λ test. test && (ltb slot (length texts) && starts_same tokens text prompt)) more)
+          | inr (inl way) ↦
+              let outside : ltb slot (length texts) ≡ false =
+                grind only (way.if-slot-len.is, way.len-then-tokens-len.ensures.value, it.slot.is) in
+              sym (ap (λ test. ltb tokens (length prompt) && (test && starts_same tokens text prompt)) outside
+                ∙ neither (ltb tokens (length prompt)))
+          | inr (inr way) ↦
+              let differs : starts_same tokens text prompt ≡ false =
+                ap (λ one. starts_same tokens one prompt)
+                    (sym (way.as_slice.ensures.value ∙ read [] way.deref.ensures.value it.slot.is way.element-value.is))
+                  ∙ sym way.starts_same.ensures.value ∙ way.if-starts_same.is in
+              sym (ap (λ test. ltb tokens (length prompt) && (ltb slot (length texts) && test)) differs
+                ∙ ap (λ test. ltb tokens (length prompt) && test) (neither (ltb slot (length texts))) ∙ neither (ltb tokens (length prompt)))
+        ]
+    ]
+
+-- ## The first items
+
+pub starts_same-returns-then-len-count : goal.starts_same-returns-then-len-count-goal
+starts_same-returns-then-len-count it = sym (too-short it.args.count it.args.one.now it.args.other.now
+  (elim it.after-if-len-count-2.branch [
+    | inl way ↦ inl (omega only (way.if-len-count.is, it.len.ensures.value))
+    | inr way ↦ inr (omega only (way.if-len-count-else-len-count.is, way.len-else-len-count.ensures.value))
+  ]))
+
+pub starts_same-returns-then-one-other : goal.starts_same-returns-then-one-other-goal
+starts_same-returns-then-one-other it =
+    let one = it.args.one.now in
+    let other = it.args.other.now in
+    let count = it.args.count in
+    let at = it.loop-at.at in
+    let rest = starts_same (count - (at + 1)) (drop (at + 1) one) (drop (at + 1) other) in
+    let not_same : eqb it.element-one.value it.element-other.value ≡ false = grind only it.if-one-other.is in
+    sym (it.loop-at.invariant.1 ∙ same-step count at one other it.loop-at-test.is it.element-one.is it.element-other.is
+      ∙ ap (λ test. test && rest) not_same)
+
+pub starts_same-loop-at-preserved : goal.starts_same-loop-at-preserved-goal
+starts_same-loop-at-preserved it =
+    let one = it.args.one.now in
+    let other = it.args.other.now in
+    let count = it.args.count in
+    let at = it.loop-at.at in
+    let rest = starts_same (count - (at + 1)) (drop (at + 1) one) (drop (at + 1) other) in
+    let is_same : eqb it.element-one.value it.element-other.value ≡ true = grind only it.if-one-other.is in
+    rw it.at.is
+      (omega only it.loop-at-test.is,
+        it.loop-at.invariant.1 ∙ same-step count at one other it.loop-at-test.is it.element-one.is it.element-other.is
+          ∙ ap (λ test. test && rest) is_same)
+
+-- ## Copies
+
+pub copy_of-loop-at-preserved : goal.copy_of-loop-at-preserved-goal
+copy_of-loop-at-preserved it =
+    let rest = drop it.args.from it.args.all.now in
+    rw it.at.is
+      (omega only it.loop-at-test.is,
+        it.push.ensures.value ∙ ap (◌++ [ it.element-all.value ]) it.loop-at.invariant.1
+          ∙ sym (take_next rest it.loop-at.at (at-drop it.args.from it.loop-at.at it.args.all.now ∙ it.element-all.is)))
+
+pub append-loop-at-preserved : goal.append-loop-at-preserved-goal
+append-loop-at-preserved it =
+    let more = it.args.more.now in
+    rw it.at.is
+      (omega only (it.loop-at-test.is, it.len.ensures.value),
+        it.push.ensures.value ∙ ap (◌++ [ it.element-more.value ]) it.loop-at.invariant.1
+          ∙ append_assoc it.args.text.old (take it.loop-at.at more) [ it.element-more.value ]
+          ∙ ap (it.args.text.old ++◌) (sym (take_next more it.loop-at.at it.element-more.is)))
+
+pub append-loop-at-init : goal.append-loop-at-init-goal
+append-loop-at-init it = (omega, sym (append-nil _))
+
+pub append-returns : goal.append-returns-goal
+append-returns it =
+    let more = it.args.more.now in
+    let (few, is) = it.loop-at.invariant in
+    ap (λ it. it) it.end-text ∙ is
+      ∙ ap (it.args.text.old ++◌) (take-long more (omega only (few, it.loop-at-test.is, it.len.ensures.value)))
