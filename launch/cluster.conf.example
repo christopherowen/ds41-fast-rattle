@@ -1,10 +1,11 @@
 # Copy this to cluster.conf, put in your own nodes and addresses, and give it to start.sh and stop.sh with --config.
 # Hosts and addresses are in the order of the ranks. `launch/start.sh --help` has all settings, and what they are without a
-# file. The port doesn't have ds41-fast's others, like DS41_ENV and DS41_LIB, and an unknown name is an error. The Sparks need
-# a switch: a ring of cables (DS41_SPARKNET_MAP) isn't in the port yet.
+# file. The port doesn't have ds41-fast's others, like DS41_ENV and DS41_LIB, and an unknown name is an error.
 DS41_HOSTS=(spark-01 spark-02 spark-03 spark-04)
 DS41_PEERS=198.51.100.11:29610,198.51.100.12:29610,198.51.100.13:29610,198.51.100.14:29610
 DS41_VERBS=rocep1s0f0:3,roceP2p1s0f0:3
+# If cables connect the Sparks in a ring, without a switch. DS41_PEERS then has the addresses of another network.
+# DS41_SPARKNET_MAP=/home/me/nodes-ring4.json
 DS41_PORT=8199
 DS41_MAX_SLOTS=64
 DS41_KV_TOKENS=20971520

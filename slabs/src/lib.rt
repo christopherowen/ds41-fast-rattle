@@ -7,7 +7,8 @@
 //!
 //! Before a request is admitted, the caller asks for `wanted`, with what `Engine::lacks` says. If it is empty, the
 //! request is admitted, or parked slots go for it, or it has to wait. If not, the movers `Map` these slabs. When that
-//! is done, each goes to `add_slab`, and `got` is called. After `Full` the caller calls `refused`, and asks again.
+//! is done, each goes to `add_slab`, and `got` is called. After `Full` the caller calls `refused`, and asks again. When
+//! `wanted` has nothing left to try, `fewer` may, before parked slots go.
 //!
 //! Between two passes the caller asks for `spare`. Each of these slabs goes to `take_slab` first, from the last one on,
 //! and then the movers `Unmap` those that it let go of, and `lost` is called. It keeps a slab if the requests want so much
@@ -17,7 +18,7 @@
 
 ghost {
     from Rattle.slabs.specs use
-        allows, choose, empty_slabs, is_recent, mapped_slabs, spare_in, spare_slabs, wanted_in
+        allows, choose, empty_slabs, fewer_in, is_recent, mapped_slabs, spare_in, spare_slabs, wanted_in
 };
 ghost { from Rattle.pool.specs use pages_in };
 ghost { from native.List use length };
@@ -106,6 +107,27 @@ impl Slabs {
         let few = choose(backing, pages, lacks, 0);
         if self.allows(few.len(), free) {
             return few;
+        }
+        Vec::new()
+    }
+
+    /// The slabs to map if there is no memory for those of `wanted`, so that parked slots have to go for the request. `must`
+    /// says how many pages it lacks even without them.
+    ///
+    /// Half as many as were refused may work, and they save parked slots. But if `must` needs more, it's those.
+    #[total]
+    pub fn fewer(&self, backing: &Backing, pages: u32, must: usize, free: u64) -> Vec<u32>
+        ensures { result ≡ fewer_in self.now backing.now pages must free }
+    {
+        let half = match self.refused {
+            Some(last) => last.slabs / 2,
+            None => 0,
+        };
+        let least = choose(backing, pages, must, 0).len();
+        let more = if least < half as usize { half - least as u32 } else { 0 };
+        let some = choose(backing, pages, must, more);
+        if self.allows(some.len(), free) {
+            return some;
         }
         Vec::new()
     }

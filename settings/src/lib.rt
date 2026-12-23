@@ -22,6 +22,7 @@ pub const LEADER: [u8; 8] = *b"--leader";
 pub const CARD: [u8; 6] = *b"--card";
 pub const OTHER_CARD: [u8; 12] = *b"--other-card";
 pub const INDEX: [u8; 5] = *b"--gid";
+pub const MAP: [u8; 5] = *b"--map";
 pub const CPU: [u8; 5] = *b"--cpu";
 pub const PACK: [u8; 6] = *b"--pack";
 pub const TOKENIZER: [u8; 11] = *b"--tokenizer";
@@ -48,6 +49,9 @@ pub struct Settings {
     pub card: Vec<u8>,
     pub other_card: Vec<u8>,
     pub index: u8,
+    /// If cables connect the Sparks in a ring, and no switch: the file on each of them that says which card leads where.
+    /// Then nobody asks for the two cards above.
+    pub map: Option<Vec<u8>>,
     /// The &CPU that the mover's own thread stays on, or `none`.
     pub cpu: Option<u32>,
     pub pack: Vec<u8>,
@@ -97,6 +101,7 @@ pub fn read(args: &[Vec<u8>]) -> Result<Settings, Wrong>
     let card = text(args, &CARD)?;
     let other_card = text(args, &OTHER_CARD)?;
     let index = number(args, &INDEX, 0, 255)? as u8;
+    let map = path(args, &MAP)?;
     let cpu = maybe(args, &CPU, 1023)?;
     let pack = text(args, &PACK)?;
     let tokenizer = text(args, &TOKENIZER)?;
@@ -111,8 +116,8 @@ pub fn read(args: &[Vec<u8>]) -> Result<Settings, Wrong>
     let chain = number(args, &CHAIN, 0, 4294967295)? as u32;
     let checkpoints = number(args, &CHECKPOINTS, 0, 4294967295)? as u32;
     Ok(Settings {
-        rank, job, build, weights, table, leader, card, other_card, index, cpu, pack, tokenizer, port, slots, tokens, longest,
-        floor, chain, checkpoints,
+        rank, job, build, weights, table, leader, card, other_card, index, map, cpu, pack, tokenizer, port, slots, tokens,
+        longest, floor, chain, checkpoints,
     })
 }
 
@@ -155,8 +160,8 @@ fn is_known(name: &[u8]) -> bool
     ensures { result ≡ is_known name.now }
 {
     same(name, &RANK) || same(name, &JOB) || same(name, &BUILD) || same(name, &WEIGHTS) || same(name, &TABLE)
-        || same(name, &LEADER) || same(name, &CARD) || same(name, &OTHER_CARD) || same(name, &INDEX) || same(name, &CPU) || same(name, &PACK)
-        || same(name, &TOKENIZER) || same(name, &PORT) || same(name, &SLOTS) || same(name, &TOKENS) || same(name, &LONGEST)
+        || same(name, &LEADER) || same(name, &CARD) || same(name, &OTHER_CARD) || same(name, &INDEX) || same(name, &MAP) || same(name, &CPU)
+        || same(name, &PACK) || same(name, &TOKENIZER) || same(name, &PORT) || same(name, &SLOTS) || same(name, &TOKENS) || same(name, &LONGEST)
         || same(name, &FLOOR) || same(name, &CHAIN) || same(name, &CHECKPOINTS)
 }
 
@@ -217,6 +222,16 @@ fn number(args: &[Vec<u8>], name: &[u8], least: u64, most: u64) -> Result<u64, W
         Some(n) if n >= least => Ok(n),
         _ => Err(wrong(name, Why::Value)),
     }
+}
+
+/// A text, or `none`.
+#[total]
+fn path(args: &[Vec<u8>], name: &[u8]) -> Result<Option<Vec<u8>>, Wrong>
+    ensures none { result ≡ Ok None → Has args.now name.now [ 110, 111, 110, 101 ] }
+    ensures some { (text : _) → result ≡ Ok (Some text) → Has args.now name.now text × 0 < length text }
+{
+    let text = text(args, name)?;
+    if same(text.as_slice(), b"none") { Ok(None) } else { Ok(Some(text)) }
 }
 
 /// A number, or `none`.

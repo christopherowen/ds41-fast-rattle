@@ -1,0 +1,169 @@
+//! What a request wants, before the engine sees it.
+//!
+//! `read` finds the thing that a request is for, reads its JSON and checks its fields. Then there is an answer at once,
+//! or a request for the engine. A conversation stops halfway: its pictures have to be read before the prompt has its
+//! tokens (`Draft::settle`). Later a form for the answer can wait there too.
+//!
+//! Until then `response_format` is only told to the model, as the original does unless `DS41_JSON_SCHEMA` is 1.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod draft;
+pub mod plain;
+pub mod refuse;
+pub mod route;
+pub mod turns;
+
+ghost { from Rattle.intake.specs use IsTask, models_said, no_json };
+
+use ask::{Options, Params};
+use http::Request;
+use job::shape::Kind;
+use job::Wish;
+use json::message::{message_of, push_number};
+use json::read::parse_json;
+use json::Wrong;
+use refuse::{fine, nowhere, open_wrong, other_wrong};
+use route::{find, Route};
+use std::vec::Vec;
+use tokens::decode::Decoder;
+use tokens::prompt::Part;
+use tokens::vocabulary::Vocabulary;
+
+/// What an answer should be like.
+#[derive(Drop)]
+pub struct Aim {
+    pub params: Params,
+    pub options: Options,
+    pub streams: bool,
+    /// Whether the model may call tools.
+    pub tools: bool,
+    /// Texts that end the answer.
+    pub stops: Vec<Vec<char>>,
+}
+
+/// What the prompt means for reading the answer.
+#[derive(Drop)]
+pub struct Reads {
+    /// The prompt already began the thinking.
+    pub thinks: bool,
+    pub usage: bool,
+    pub echo: Vec<char>,
+    pub decoder: Decoder,
+}
+
+/// A conversation whose pictures aren't read yet.
+#[derive(Drop)]
+pub struct Draft {
+    pub kind: Kind,
+    pub parts: Vec<Part>,
+    /// The files of the pictures, as they came in the request.
+    pub pictures: Vec<Vec<u8>>,
+    /// The places of the pictures in the order in which the prompt shows them.
+    pub shown: Vec<usize>,
+    /// Nothing if the client only wants to know how many tokens the prompt has.
+    pub aim: Option<Aim>,
+}
+
+/// A request for the engine.
+#[derive(Drop)]
+pub struct Asking {
+    pub prompt: Vec<u32>,
+    /// Where the pictures begin in it.
+    pub starts: Vec<usize>,
+    /// The answer has so many tokens at most.
+    pub most: u32,
+    pub params: Params,
+    pub options: Options,
+    pub wish: Wish,
+    ghost short: { length prompt + most < 2 ^ 32 },
+}
+
+/// What has to be done for a request.
+#[derive(Drop)]
+pub enum Task {
+    /// The client gets this.
+    Say(Vec<u8>),
+    /// The pictures have to be read. If there are none, `Draft::settle` comes at once.
+    Look(Draft),
+    /// The engine has to make an answer.
+    Go(Asking),
+    /// The client wants to know if the engine works.
+    Health,
+    /// The same, but the engine has to make a token first.
+    Probe,
+    Metrics,
+}
+
+/// What is told about JSON that isn't any.
+#[total]
+fn no_json(route: Route, text: &[u8], wrong: Wrong) -> Vec<u8>
+    ensures { result ≡ no_json route text.now wrong }
+{
+    let mut message = Vec::new();
+    message.extend_from_copies(b"invalid JSON: ");
+    message.append(&mut message_of(text, wrong));
+    match route {
+        Route::Message => other_wrong(&message),
+        Route::Count => other_wrong(&message),
+        _ => open_wrong(&message),
+    }
+}
+
+/// The one model that is here, and that a prompt with its answer can have `most` tokens.
+#[total]
+fn models_said(most: u32) -> Vec<u8>
+    ensures { result ≡ models_said most }
+{
+    let mut body = Vec::new();
+    body.extend_from_copies(b"{\"object\":\"list\",\"data\":[{\"id\":\"deepseek-v4.1-flash-1214\",");
+    body.extend_from_copies(b"\"object\":\"model\",\"owned_by\":\"ds41\",\"max_model_len\":");
+    push_number(&mut body, most as u64);
+    body.extend_from_copies(b"}]}");
+    fine(&body)
+}
+
+#[total]
+fn looked(draft: Result<Draft, Vec<u8>>) -> Task
+    ensures { result ≡ specs.looked draft }
+{
+    match draft {
+        Ok(draft) => Task::Look(draft),
+        Err(said) => Task::Say(said),
+    }
+}
+
+/// What a request wants. `serve_owned_http_request` and `handle_http_with_backend` up to the engine.
+///
+/// `most` is how many tokens a prompt and its answer can have, `sees` says that the model has vision, and `remote` that
+/// the server is open to other machines.
+#[total]
+pub fn read(request: &Request, vocabulary: &Vocabulary, most: u32, sees: bool, remote: bool) -> Task
+    ensures { IsTask vocabulary.now most sees remote request.now result }
+{
+    let route = match find(&request.head, remote) {
+        Ok(route) => route,
+        Err(said) => return Task::Say(said),
+    };
+    match route {
+        Route::Health => return Task::Health,
+        Route::Probe => return Task::Probe,
+        Route::Metrics => return Task::Metrics,
+        Route::Models => return Task::Say(models_said(most)),
+        Route::Nowhere => return Task::Say(nowhere()),
+        _ => {}
+    }
+    let root = match parse_json(&request.body) {
+        Ok(root) => root,
+        Err(wrong) => return Task::Say(no_json(route, &request.body, wrong)),
+    };
+    match route {
+        Route::Chat => looked(draft::chat(&root, sees)),
+        Route::Message => looked(draft::message(&root, sees)),
+        Route::Count => looked(draft::count(&root, sees)),
+        Route::Text => plain::text(vocabulary, &root, most),
+        Route::Split => Task::Say(plain::split(vocabulary, &root, most)),
+        _ => Task::Say(plain::join(vocabulary, &root)),
+    }
+}

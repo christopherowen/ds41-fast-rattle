@@ -1,6 +1,6 @@
 -- Which slabs get memory, and which lose it. Start at `wanted_in` and `spare_in`.
 
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
 from Rattle.pool.specs use AddsSlab, TakesSlab, pages_in
 from Rattle.pool.types use Backing, Pool
 from Rattle.slabs.types use Refused, Slabs
@@ -36,6 +36,17 @@ wanted_in _ _ _ zero _ = []
 wanted_in slabs backing pages (suc lacks) free =
     let chosen : ℕ → List ℕ = choose backing.slab pages backing.mapped 0 (suc lacks) in
     if_allowed slabs.refused free (chosen slabs.config.more) (if_allowed slabs.refused free (chosen 0) [])
+
+-- Half of what was refused last.
+abbrev pub half_of : Option Refused → ℕ
+half_of None = 0
+half_of (Some last) = last.slabs / 2
+
+-- As many as `must` takes, and up to half of what was refused.
+abbrev pub fewer_in : Slabs → Backing → (pages must free : ℕ) → List ℕ
+fewer_in slabs backing pages must free =
+    let chosen : ℕ → List ℕ = choose backing.slab pages backing.mapped 0 must in
+    if_allowed slabs.refused free (chosen (half_of slabs.refused - length (chosen 0))) []
 
 -- ## Less memory
 

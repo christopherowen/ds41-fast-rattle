@@ -1,0 +1,303 @@
+-- What each event does to a connection.
+
+from Prim.Native.Nat use ℕ
+from Rattle.http.specs use Sound, finished, fresh as empty_reader, is_over, run, waits
+from Rattle.http.types use Reader, Request
+from Rattle.intake.types use Draft
+from Rattle.job.specs use begun, failed, opened, streams, taken
+from Rattle.job.types use Job, fault-Fault as Fault, shape-Kind as Kind, Then as Next
+from Rattle.seat.specs.Line use Flow, added, is_empty, is_stuck, later, took, view_line
+from Rattle.seat.specs.Said use comment, crowded, go_on, late, refused, unwell, well
+from Rattle.seat.types use
+    After, Answer, Asks, Done, Ends, Fails, Fresh, Limits, Length, Looks, Made, Open, Probe, Reads, Runs, Seat,
+    Stage, Stop, Whole, Work
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use Err, None, Ok, Option, Some, cond, leb, ⊤
+from native.Bool use ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- A connection without the bytes that are gone.
+pub record Place : Type 0 where
+  pub stage : Stage
+  pub line : Flow
+  pub until : ℕ
+
+abbrev pub view : Seat → Place
+view seat = record { stage = seat.stage; line = view_line seat.line; until = seat.until; }
+
+abbrev pub view_after : After → Option Place × Option ℕ
+view_after after = (elim after.seat [ Some seat ↦ Some (view seat) | None ↦ None ], after.cancel)
+
+abbrev pub IsSound : Stage → Type 0
+IsSound (Reads reader _) = Sound reader
+IsSound _ = ⊤
+
+abbrev pub number_in : Stage → Option ℕ
+number_in (Runs id _) = Some id
+number_in _ = None
+
+abbrev pub is_whole : Stage → Bool
+is_whole (Whole _) = true
+is_whole _ = false
+
+abbrev pub is_reading : Stage → Bool
+is_reading (Reads _ _) = true
+is_reading _ = false
+
+abbrev pub looks : Stage → Option Draft
+looks (Looks draft) = Some draft
+looks _ = None
+
+abbrev pub fresh : (now : ℕ) → Limits → Place
+fresh now limits = record {
+  stage = Reads (empty_reader limits.request) false;
+  line = record { left = []; patience = 0; alive = 0; };
+  until = later now limits.read;
+}
+
+abbrev pub stay : Stage → Flow → (until : ℕ) → Option Place × Option ℕ
+stay stage line until = (Some (record { stage = stage; line = line; until = until; }), None)
+
+abbrev pub add : (now : ℕ) → Limits → (bytes : List ℕ) → Flow → Flow
+add now limits bytes line = added now limits.write limits.alive bytes line
+
+abbrev pub end : Flow → (last : List ℕ) → (cancel : Option ℕ) → (now : ℕ) → Limits → Option Place × Option ℕ
+end line last cancel now limits =
+    let all = add now limits last line in
+    (cond (is_empty all.left) None (Some (record { stage = Ends; line = all; until = 0; })), cancel)
+
+abbrev pub full : (now : ℕ) → Limits → Place
+full now limits = record {
+  stage = Ends;
+  line = add now limits crowded (record { left = []; patience = 0; alive = 0; });
+  until = 0;
+}
+
+abbrev pub asks : Stage → Option Work
+asks (Asks work) = Some work
+asks _ = None
+
+-- ---- What the client does
+
+abbrev pub read_on : Reader → (told : Bool) → Flow → (until now : ℕ) → Limits → Option Place × Option ℕ
+read_on reader told line until now limits =
+    let tells = not told && waits reader in
+    stay (Reads reader (told || tells)) (cond tells (add now limits go_on line) line) until
+
+abbrev pub read_all : Reader → Flow → (until now : ℕ) → Limits → Option Place × Option ℕ
+read_all reader line until now limits = elim (finished reader) [
+  | Ok request ↦ stay (Whole request) line until
+  | Err why ↦ end line (refused why) None now limits
+]
+
+abbrev pub came_to : Reader → (told : Bool) → Flow → (until now : ℕ) → Limits → Option Place × Option ℕ
+came_to reader told line until now limits =
+    cond (is_over reader.stage) (read_all reader line until now limits) (read_on reader told line until now limits)
+
+abbrev pub came : Place → (bytes : List ℕ) (now : ℕ) → Limits → Option Place × Option ℕ
+came place bytes now limits = elim place.stage [
+  | Reads reader told ↦ came_to (run reader bytes) told place.line place.until now limits
+  | stage ↦ stay stage place.line place.until
+]
+
+abbrev pub ends_in : Stage → Bool
+ends_in Ends = true
+ends_in _ = false
+
+abbrev pub took_some : Place → (count now : ℕ) → Limits → Option Place × Option ℕ
+took_some place count now limits =
+    let line = took count (later now limits.write) place.line in
+    cond (ends_in place.stage && is_empty line.left) (None, None) (stay place.stage line place.until)
+
+-- ---- Who reads the request
+
+abbrev pub requested : Place → Place × Option Request
+requested place = elim place.stage [
+  | Whole request ↦ (record place { stage = Open; }, Some request)
+  | stage ↦ (record place { stage = stage; }, None)
+]
+
+abbrev pub drafted : Place → Place × Option Draft
+drafted place = elim place.stage [
+  | Looks draft ↦ (record place { stage = Open; }, Some draft)
+  | stage ↦ (record place { stage = stage; }, None)
+]
+
+abbrev pub looked : Place → Draft → Place
+looked place draft = elim place.stage [
+  | Open ↦ record place { stage = Looks draft; }
+  | stage ↦ record place { stage = stage; }
+]
+
+abbrev pub say : Place → (answer : List ℕ) (now : ℕ) → Limits → Option Place × Option ℕ
+say place answer now limits = elim place.stage [
+  | Open ↦ end place.line answer None now limits
+  | Looks _ ↦ end place.line answer None now limits
+  | Asks _ ↦ end place.line answer None now limits
+  | stage ↦ stay stage place.line place.until
+]
+
+abbrev pub asked : Place → Work → Place
+asked place work = elim place.stage [
+  | Open ↦ record place { stage = Asks work; }
+  | stage ↦ record place { stage = stage; }
+]
+
+-- ---- What the engine does
+
+abbrev pub job_in : Work → Option Job
+job_in Probe = None
+job_in (Fresh job) = Some job
+job_in (Answer job) = Some job
+
+abbrev pub time_in : Option Job → Limits → ℕ
+time_in None limits = limits.probe
+time_in (Some job) limits = cond (streams job) limits.stream limits.whole
+
+abbrev pub time_for : Work → Limits → ℕ
+time_for work limits = time_in (job_in work) limits
+
+-- A stream has its HTTP header as soon as the engine has the request.
+abbrev pub opened_by : Option Job → List ℕ
+opened_by None = []
+opened_by (Some job) = opened job
+
+abbrev pub first_out : Work → List ℕ
+first_out work = opened_by (job_in work)
+
+abbrev pub entered : Place → (id now : ℕ) → Limits → Place
+entered place id now limits = elim place.stage [
+  | Asks work ↦ record {
+      stage = Runs id work;
+      line = add now limits (first_out work) place.line;
+      until = later now (time_for work limits);
+    }
+  | stage ↦ record place { stage = stage; }
+]
+
+abbrev pub made_of : Next → (out : List ℕ) → Made
+made_of (Next.Goes job) out = record { out = out; work = Some (Answer job); }
+made_of (Next.Over _) out = record { out = out; work = None; }
+made_of (Next.Fails _) out = record { out = out; work = None; }
+
+abbrev pub broken : Made → Fault → Made
+broken made fault = elim made.work [
+  | None ↦ record { out = made.out; work = None; }
+  | Some Probe ↦ record { out = made.out; work = None; }
+  | Some (Fresh job) ↦ record { out = made.out ++ failed job fault; work = None; }
+  | Some (Answer job) ↦ record { out = made.out ++ failed job fault; work = None; }
+]
+
+abbrev pub taken_by : Vocabulary → Job → (tokens : List ℕ) → (code : Option ℕ) → Made
+taken_by vocabulary job tokens code =
+    made_of (taken vocabulary job tokens code).1 (taken vocabulary job tokens code).0
+
+abbrev pub before_fault : Vocabulary → Job → (tokens : List ℕ) → Made
+before_fault _ job [] = record { out = []; work = Some (Answer job); }
+before_fault vocabulary job (token ∷ rest) = taken_by vocabulary job (token ∷ rest) None
+
+-- The tokens of an answer in one step. A client has those that came before a fault.
+abbrev pub answered : Vocabulary → Job → (tokens : List ℕ) → Option Done → Made
+answered vocabulary job tokens None = taken_by vocabulary job tokens None
+answered vocabulary job tokens (Some Stop) = taken_by vocabulary job tokens (Some 1)
+answered vocabulary job tokens (Some Length) = taken_by vocabulary job tokens (Some 2)
+answered vocabulary job tokens (Some (Fails fault)) = broken (before_fault vocabulary job tokens) fault
+
+abbrev pub probed : (tokens : List ℕ) → Option Done → Made
+probed (_ ∷ _) _ = record { out = well; work = None; }
+probed [] (Some _) = record { out = unwell; work = None; }
+probed [] None = record { out = []; work = Some Probe; }
+
+-- The first news say how many tokens of the prompt were there already, and the client is told that first.
+abbrev pub first_made : Vocabulary → Job → (tokens : List ℕ) → Option Done → (cached : ℕ) → Made
+first_made vocabulary job tokens done cached =
+    let (told, job) = begun job cached in
+    let made = answered vocabulary job tokens done in
+    record { out = told ++ made.out; work = made.work; }
+
+abbrev pub made : Vocabulary → Work → (tokens : List ℕ) → Option Done → (cached : ℕ) → Made
+made vocabulary (Fresh job) tokens done cached = first_made vocabulary job tokens done cached
+made vocabulary (Answer job) tokens done _ = answered vocabulary job tokens done
+made _ Probe tokens done _ = probed tokens done
+
+-- A request that the engine has ended isn't cancelled.
+abbrev pub wanted : (id : ℕ) → Option Done → Option ℕ
+wanted id None = Some id
+wanted _ (Some _) = None
+
+abbrev pub made_known : (id : ℕ) → Made → Option Done → Flow → (until now : ℕ) → Limits → Option Place × Option ℕ
+made_known id made done line until now limits = elim made.work [
+  | Some work ↦ stay (Runs id work) (add now limits made.out line) until
+  | None ↦ end line made.out (wanted id done) now limits
+]
+
+abbrev pub news : Vocabulary → Place → (tokens : List ℕ) → Option Done → (cached now : ℕ) → Limits
+    → Option Place × Option ℕ
+news vocabulary place tokens done cached now limits = elim place.stage [
+  | Runs id work ↦ cond (ltb limits.waits (length place.line.left)) (None, wanted id done)
+      (made_known id (made vocabulary work tokens done cached) done place.line place.until now limits)
+  | stage ↦ stay stage place.line place.until
+]
+
+-- ---- Time
+
+abbrev pub failed_late : Job → List ℕ
+failed_late job = failed job Fault.Late
+
+abbrev pub too_late : Work → List ℕ
+too_late Probe = unwell
+too_late (Fresh job) = failed_late job
+too_late (Answer job) = failed_late job
+
+abbrev pub is_message : Kind → Bool
+is_message Kind.Message = true
+is_message _ = false
+
+abbrev pub comment_in : Option Job → List ℕ
+comment_in None = []
+comment_in (Some job) = cond (streams job) (comment (is_message job.kind)) []
+
+abbrev pub comment_for : Stage → List ℕ
+comment_for (Runs _ work) = comment_in (job_in work)
+comment_for _ = []
+
+abbrev pub quiet : Place → (now : ℕ) → Limits → Option Place × Option ℕ
+quiet place now limits =
+    let is_quiet = is_empty place.line.left && leb place.line.alive now in
+    stay place.stage (cond is_quiet (add now limits (comment_for place.stage) place.line) place.line) place.until
+
+abbrev pub overdue : Place → (now : ℕ) → Limits → Option Place × Option ℕ
+overdue place now limits = elim place.stage [
+  | Reads _ _ ↦ end place.line late None now limits
+  | Runs id work ↦ end place.line (too_late work) (Some id) now limits
+  | stage ↦ stay stage place.line place.until
+]
+
+abbrev pub ticked : Place → (now : ℕ) → Limits → Option Place × Option ℕ
+ticked place now limits =
+    cond (is_stuck now place.line) (None, number_in place.stage)
+      (cond (leb place.until now) (overdue place now limits) (quiet place now limits))
+
+-- When something is due.
+abbrev pub sooner : Option ℕ → Option ℕ → Option ℕ
+sooner None b = b
+sooner a None = a
+sooner (Some a) (Some b) = Some (cond (ltb a b) a b)
+
+abbrev pub is_before : (now : ℕ) → Option ℕ → Bool
+is_before _ None = true
+is_before now (Some time) = ltb now time
+
+abbrev pub ends_at : Stage → (until : ℕ) → Option ℕ
+ends_at (Reads _ _) until = Some until
+ends_at (Runs _ _) until = Some until
+ends_at _ _ = None
+
+abbrev pub due : Place → Option ℕ
+due place =
+    let ends = ends_at place.stage place.until in
+    cond (is_empty place.line.left)
+      (cond (is_empty (comment_for place.stage)) ends (sooner ends (Some place.line.alive)))
+      (sooner ends (Some place.line.patience))

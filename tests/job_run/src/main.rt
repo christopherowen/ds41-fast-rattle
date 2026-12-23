@@ -1,0 +1,178 @@
+//! Answers requests with given tokens, for a comparison with the server's Rust.
+//!
+//! The input is words of four bytes, the lowest first. A list has its length before it, and `one` has the order. The
+//! output has, for each request, the bytes for its client with their count before them, and then how it ended.
+
+#![targets("x86_64-linux")]
+
+use answers::Head;
+use calls::Letter;
+use job::fault::Fault;
+use job::shape::Kind;
+use job::{Job, Then, Wish};
+use std::io;
+use std::vec::Vec;
+use tokens::built_in::built_in;
+use tokens::decode::Decoder;
+use tokens::vocabulary::Vocabulary;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let Ok(vocabulary) = built_in() else {
+        return 2
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() {
+        one(&vocabulary, input.as_slice(), &mut at, &mut output);
+    }
+    write_output(output.as_slice())
+}
+
+fn one(vocabulary: &Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u8>) {
+    let kind = match next(input, at) {
+        0 => Kind::Chat,
+        1 => Kind::Message,
+        _ => Kind::Text,
+    };
+    let flags = next(input, at);
+    let (id, created) = (long(input, at), long(input, at));
+    let (prompt, cached) = (next(input, at), next(input, at));
+    let mut stops = Vec::new();
+    let mut count = next(input, at);
+    while 0 < count && *at < input.len() {
+        stops.push(characters(input, at));
+        count -= 1;
+    }
+    let mut echo = characters(input, at);
+    let mut decoder = Decoder::new();
+    let mut letters = Vec::new();
+    decoder.push(vocabulary, numbers(input, at).as_slice(), &mut letters);
+    for letter in &letters {
+        echo.push(letter.code);
+    }
+    let wish = Wish {
+        kind,
+        streams: flags % 2 == 1,
+        thinks: flags / 2 % 2 == 1,
+        tools: flags / 4 % 2 == 1,
+        stops,
+        usage: flags / 8 % 2 == 1,
+        echo,
+        decoder,
+    };
+    let mut job = Job::new(Head { id, created }, wish, prompt);
+    let mut out = Vec::new();
+    job.open(&mut out);
+    job.begin(cached as u64, &mut out);
+    let mut left = Some(job);
+    let mut ended = 0;
+    let mut count = next(input, at);
+    while 0 < count && *at < input.len() {
+        let (tokens, done) = (numbers(input, at), next(input, at));
+        count -= 1;
+        let Some(job) = left.take() else {
+            continue;
+        };
+        let done = match done {
+            0 => None,
+            256 => {
+                job.fail(Fault::Late, &mut out);
+                ended = 4;
+                continue;
+            }
+            257 => {
+                job.fail(Fault::Numbers, &mut out);
+                ended = 4;
+                continue;
+            }
+            258 => {
+                job.fail(Fault::Cancelled, &mut out);
+                ended = 4;
+                continue;
+            }
+            code => Some((code % 256) as u8),
+        };
+        match job.take(vocabulary, tokens.as_slice(), done, &mut out) {
+            Then::Goes(next) => left = Some(next),
+            Then::Over(runs) => ended = 1 + runs as u32,
+            Then::Fails(_) => ended = 3,
+        }
+    }
+    put(small(out.len()), output);
+    output.extend_from_copies(out.as_slice());
+    put(ended, output);
+}
+
+fn characters(input: &[u8], at: &mut usize) -> Vec<char> {
+    let mut list = Vec::new();
+    for &code in &numbers(input, at) {
+        list.push(char::from_u32(code).unwrap_or(' '));
+    }
+    list
+}
+
+fn numbers(input: &[u8], at: &mut usize) -> Vec<u32> {
+    let (mut list, mut count) = (Vec::new(), next(input, at));
+    while 0 < count && *at < input.len() {
+        list.push(next(input, at));
+        count -= 1;
+    }
+    list
+}
+
+fn long(input: &[u8], at: &mut usize) -> u64 {
+    let low = next(input, at) as u64;
+    low + next(input, at) as u64 * 4294967296
+}
+
+fn some<'a>(input: &'a [u8], at: &mut usize, len: usize) -> &'a [u8] {
+    if *at > input.len() {
+        return input.split_at(0).0;
+    }
+    let left = input.split_at(*at).1;
+    let count = if len < left.len() { len } else { left.len() };
+    *at += count;
+    left.split_at(count).0
+}
+
+fn next(input: &[u8], at: &mut usize) -> u32 {
+    if let [a, b, c, d] = some(input, at, 4) { u32::from_le_bytes([*a, *b, *c, *d]) } else { 0 }
+}
+
+fn small(count: usize) -> u32 {
+    if count < 0xffff_ffff { count as u32 } else { 0xffff_ffff }
+}
+
+fn put(number: u32, output: &mut Vec<u8>) {
+    output.extend_from_copies(&number.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

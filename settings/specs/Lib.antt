@@ -5,7 +5,7 @@ from Rattle.core.specs.Numbers.Decimal use ReadsAs
 from Rattle.links.specs.Peers use are_peers, peers_text
 from Rattle.links.types use peers-Peer as Peer
 from Rattle.settings.types use
-    BUILD, CARD, CHAIN, CHECKPOINTS, CPU, FLOOR, INDEX, JOB, LEADER, LONGEST, OTHER_CARD, PACK, PORT, RANK, SLOTS, Settings,
+    BUILD, CARD, CHAIN, CHECKPOINTS, CPU, FLOOR, INDEX, JOB, LEADER, LONGEST, MAP, OTHER_CARD, PACK, PORT, RANK, SLOTS, Settings,
     TABLE, TOKENIZER, TOKENS, WEIGHTS
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb
@@ -37,8 +37,8 @@ is_one_of name (one ∷ others) = same name one || is_one_of name others
 abbrev pub is_known : (name : List ℕ) → Bool
 is_known name =
     is_one_of name
-      [ RANK, JOB, BUILD, WEIGHTS, TABLE, LEADER, CARD, OTHER_CARD, INDEX, CPU, PACK, TOKENIZER, PORT, SLOTS, TOKENS,
-        LONGEST, FLOOR, CHAIN, CHECKPOINTS ]
+      [ RANK, JOB, BUILD, WEIGHTS, TABLE, LEADER, CARD, OTHER_CARD, INDEX, MAP, CPU, PACK, TOKENIZER, PORT, SLOTS,
+        TOKENS, LONGEST, FLOOR, CHAIN, CHECKPOINTS ]
 
 -- Each name is known, has a value, and doesn't come again.
 abbrev pub all_fine : List (List ℕ) → Bool
@@ -57,6 +57,11 @@ abbrev pub Maybe : (args : List (List ℕ)) (name : List ℕ) → Option ℕ →
 Maybe args name none = Has args name [ 110, 111, 110, 101 ]
 Maybe args name (some n) = Number args name n
 
+-- A text, or the word "none".
+abbrev pub MaybeText : (args : List (List ℕ)) (name : List ℕ) → Option (List ℕ) → Type 0
+MaybeText args name none = Has args name [ 110, 111, 110, 101 ]
+MaybeText args name (some text) = Has args name text × 0 < length text
+
 -- An address and a port, as `links` writes them.
 abbrev pub Place : (args : List (List ℕ)) → Peer → Type 0
 Place args peer =
@@ -72,6 +77,7 @@ pub record Means (args : List (List ℕ)) (it : Settings) : Type 0 where
   pub card : Has args CARD it.card
   pub other_card : Has args OTHER_CARD it.other_card
   pub index : Number args INDEX it.index
+  pub map : MaybeText args MAP it.map
   pub cpu : Maybe args CPU it.cpu
   pub pack : Has args PACK it.pack
   pub tokenizer : Has args TOKENIZER it.tokenizer

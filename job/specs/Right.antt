@@ -1,0 +1,103 @@
+-- What the client of a request has when its answer is over. It doesn't depend on how the tokens came in steps.
+
+from Prim.Native.Nat use ℕ
+from Rattle.answers.specs use frames, hear_all, nothing, Same, seen_of, tidy
+from Rattle.answers.types use Head, stream-Delta as Delta, usage-Counts as Counts
+from Rattle.calls.specs use gather, read, state_for
+from Rattle.calls.types use Event, Letter
+from Rattle.job.specs.Shape use all_voiced, last_frames
+from Rattle.job.specs.Text use heard, read_all
+from Rattle.job.specs.Way use all_said, taken, thought_of, voice_for
+from Rattle.job.types use Fails, Goes, Job, Over, Wish, shape-Kind as Kind
+from Rattle.stops.specs use run_for, sent, stop_of, takes
+from Rattle.stops.types use End, Run, Token
+from Rattle.tokens.specs.Decode use ended_letters
+from Rattle.tokens.specs.Words use Vocabulary
+from Rattle.tokens.types use utf8-Started as Started
+from RattleGenerated.Prelude use None, Option, Some
+from std.Bool use Bool
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ## What it should have
+
+abbrev pub all_of : (steps : List (List ℕ)) (last : List ℕ) → List ℕ
+all_of [] last = last
+all_of (step ∷ steps) last = step ++ all_of steps last
+
+-- The characters of these tokens, when no more come.
+abbrev pub visible : Vocabulary → Started → (tokens : List ℕ) → List Letter
+visible _ now [] = ended_letters now
+visible vocabulary now (token ∷ rest) =
+    let (letters, next) = heard vocabulary now token in letters ++ visible vocabulary next rest
+
+abbrev pub text_in : Vocabulary → Wish → (steps : List (List ℕ)) (last : List ℕ) → List Letter
+text_in vocabulary wish steps last = visible vocabulary wish.decoder.started (all_of steps last)
+
+-- What the model says up to the first stop sequence.
+abbrev pub meaning : Kind → (thinks tools : Bool) → List Letter → List Event
+meaning Kind.Text _ _ letters = all_said letters
+meaning _ thinks tools letters = read (state_for thinks tools) 0 letters
+
+abbrev pub events_in : Vocabulary → Wish → (steps : List (List ℕ)) (last : List ℕ) → List Event
+events_in vocabulary wish steps last =
+    meaning wish.kind wish.thinks wish.tools (sent wish.thinks wish.stops (text_in vocabulary wish steps last))
+
+-- Why the answer is over. The engine only gives a reason without a token if the request was cancelled.
+abbrev pub end_for : (stop : Option (List ℕ)) (last : List ℕ) (code : ℕ) → End
+end_for (Some stop) _ _ = End.Stop stop
+end_for None [] _ = End.Done 3
+end_for None (_ ∷ _) code = End.Done code
+
+abbrev pub end_in : Vocabulary → Wish → (steps : List (List ℕ)) (last : List ℕ) (code : ℕ) → End
+end_in vocabulary wish steps last code =
+    end_for (stop_of wish.thinks wish.stops (text_in vocabulary wish steps last)) last code
+
+-- `takes` counts the tokens.
+abbrev pub tokens_of : Vocabulary → Started → (steps : List (List ℕ)) (last : List ℕ) (code : ℕ) → List Token
+tokens_of vocabulary now [] last code = (read_all vocabulary now last (Some code)).0
+tokens_of vocabulary now (step ∷ steps) last code =
+    let (read, next) = read_all vocabulary now step None in read ++ tokens_of vocabulary next steps last code
+
+abbrev pub run_in : Vocabulary → Wish → (steps : List (List ℕ)) (last : List ℕ) (code : ℕ) → Run
+run_in vocabulary wish steps last code =
+    (takes (run_for wish.thinks wish.stops) (tokens_of vocabulary wish.decoder.started steps last code)).1
+
+abbrev pub counts_for : Kind → (prompt cached : ℕ) → Run → Counts
+counts_for kind prompt cached run = record {
+  prompt = prompt;
+  cached = cached;
+  written = run.used;
+  thought = thought_of kind run;
+}
+
+-- ## What it has
+
+abbrev pub before : List ℕ → Option (List ℕ) → Option (List ℕ)
+before _ None = None
+before out (Some more) = Some (out ++ more)
+
+-- All bytes for the client, if these tokens come in these steps. The last one comes with the reason `code`. There are
+-- none if the answer gets too long.
+abbrev pub client : Vocabulary → Job → (steps : List (List ℕ)) (last : List ℕ) (code : ℕ) → Option (List ℕ)
+client vocabulary job [] last code =
+    let (out, then) = taken vocabulary job last (Some code) in
+    elim then [ Goes _ ↦ Some out | Over _ ↦ Some out | Fails _ ↦ None ]
+client vocabulary job (step ∷ steps) last code =
+    let (out, then) = taken vocabulary job step None in
+    elim then [
+      | Goes next ↦ before out (client vocabulary next steps last code)
+      | Over _ ↦ Some out
+      | Fails _ ↦ None
+    ]
+
+-- A stream tells the same as the whole answer would. Its last events say why it is over, what calls it had and what it
+-- used.
+pub record Streamed (head : Head) (wish : Wish) (events : List Event) (end : End) (counts : Counts) (out : List ℕ)
+    : Type 0 where
+  pub deltas : List Delta
+  pub same : Same tidy (hear_all nothing deltas) (gather events)
+  pub bytes :
+    let (told, voice) = all_voiced head (voice_for wish.kind head wish.usage) deltas in
+    let seen = seen_of (gather events) in
+    out ≡ frames (told ++ last_frames head voice end seen.broken seen.calls counts)

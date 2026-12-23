@@ -13,7 +13,7 @@ ghost { from std.List use ◌∷◌ };
 
 use crate::ring::{self, Apart};
 use crate::{after, NEVER};
-use cards::Rails;
+use cards::Net;
 use crew::inbox::{Fed, Inbox};
 use crew::reply::decode;
 use crew::root::{News, Root, Sent};
@@ -88,7 +88,7 @@ impl Guide {
     /// has `limit` nanoseconds for each answer.
     #[partial]
     #[never_panics]
-    pub fn connect(self, rails: &Rails, cpu: Option<u32>, limit: u64) -> Result<(Guide, bool), Apart>
+    pub fn connect(self, net: &Net, cpu: Option<u32>, limit: u64) -> Result<(Guide, bool), Apart>
         ensures same {
             (guide : _) (messages : _) → result ≡ Ok (guide, messages) → Stays self guide × (guide.root ≡ self.root)
         }
@@ -96,7 +96,7 @@ impl Guide {
     {
         let Guide { links, pipes, root, inbox, limit: message, grace, due, own } = self;
         let mut links = links;
-        match ring::connect(&mut links, pipes, rails, cpu, limit) {
+        match ring::connect(&mut links, pipes, net, cpu, limit) {
             Ok(messages) => Ok((Guide { links, pipes, root, inbox, limit: message, grace, due, own }, messages)),
             Err(apart) => Err(apart),
         }

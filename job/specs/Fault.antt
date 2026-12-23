@@ -1,0 +1,54 @@
+-- What the client is told when its answer can't be finished.
+
+from Prim.Native.Nat use ℕ
+from Rattle.http.specs use answer, event_text, failed, one, open_failure, other_failure
+from Rattle.http.types use Internal, JsonText, Status, Unavailable
+from Rattle.job.types use
+    Cancelled, Late, Long, Numbers, Refused, fault-Fault as Fault, shape-Kind as Kind
+from Rattle.json.specs use ascii, written
+from Rattle.json.types use Entry-list-cons, Entry-list-nil, Json, Obj, Str, make
+from std.Bool use Bool, false, true
+from std.List use List
+
+abbrev pub code_of : Fault → List ℕ
+code_of Late = ascii "timeout"
+code_of Cancelled = ascii "cancelled"
+code_of Numbers = ascii "numerical_fault"
+code_of Long = ascii "too_long"
+code_of Refused = ascii "refused"
+
+abbrev pub message_of : Fault → List ℕ
+message_of Late = ascii "generation timed out before completion"
+message_of Cancelled = ascii "generation cancelled"
+message_of Numbers = ascii "numerical fault: non-finite values in this request's state; the request was stopped"
+message_of Long = ascii "the answer is too long; the request was stopped"
+message_of Refused = ascii "the engine has no room for this request"
+
+-- {"error":MESSAGE}
+abbrev pub plain_failure : (message : List ℕ) → Json
+plain_failure message = one (ascii "error") (Str message)
+
+-- {"error":{"message":MESSAGE,"type":"server_error","code":CODE}}
+abbrev pub text_failure : (code message : List ℕ) → Json
+text_failure code message =
+    one (ascii "error") (Obj (Entry-list-cons (make (ascii "message") (Str message))
+      (Entry-list-cons (make (ascii "type") (Str (ascii "server_error")))
+      (Entry-list-cons (make (ascii "code") (Str code)) Entry-list-nil))))
+
+abbrev pub fault_body : Kind → Fault → Json
+fault_body Kind.Chat Numbers = open_failure (ascii "server_error") (code_of Numbers) (message_of Numbers)
+fault_body Kind.Chat fault = plain_failure (message_of fault)
+fault_body Kind.Message fault = other_failure (ascii "api_error") (message_of fault)
+fault_body Kind.Text fault = text_failure (code_of fault) (message_of fault)
+
+abbrev pub status_of : Fault → Status
+status_of Refused = Unavailable
+status_of _ = Internal
+
+abbrev pub fault_event : Kind → Fault → Json
+fault_event Kind.Message fault = other_failure (ascii "api_error") (message_of fault)
+fault_event _ fault = open_failure (ascii "server_error") (code_of fault) (message_of fault)
+
+abbrev pub fault_said : Kind → (streams : Bool) → Fault → List ℕ
+fault_said kind true fault = event_text (failed (fault_event kind fault))
+fault_said kind false fault = answer (status_of fault) JsonText (written false (fault_body kind fault))

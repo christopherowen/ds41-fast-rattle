@@ -1,0 +1,50 @@
+//! Files that are read whole.
+//!
+//! `std::fs::read` asks Linux for the size first, with a call that Rattle's ARM64 backend doesn't have. This only reads.
+
+use crate::log::copy;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::os::unix::ffi::OsStringExt;
+use std::vec::Vec;
+
+fn open(path: &[u8]) -> Option<File>
+    always io { ⊤ }
+{
+    match File::open(OsString::from_vec(copy(path))) {
+        Ok(file) => Some(file),
+        Err(_) => None,
+    }
+}
+
+/// All that the file has. Nothing if some of it can't be read.
+pub fn read(path: &[u8]) -> Option<Vec<u8>>
+    always io { ⊤ }
+{
+    let mut file = open(path)?;
+    let mut all = Vec::new();
+    let mut buffer = [0; 65536];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return Some(all),
+            Ok(count) => all.extend_from_copies(front(&buffer, count)),
+            Err(_) => return None,
+        }
+    }
+}
+
+/// How many bytes it has.
+pub fn size(path: &[u8]) -> Option<u64>
+    always io { ⊤ }
+{
+    let mut file = open(path)?;
+    match file.seek(SeekFrom::End(0)) {
+        Ok(size) => Some(size),
+        Err(_) => None,
+    }
+}
+
+fn front(all: &[u8], count: usize) -> &[u8] {
+    if count < all.len() { all.split_at(count).0 } else { all }
+}

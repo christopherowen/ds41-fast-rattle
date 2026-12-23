@@ -14,7 +14,7 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
-use cards::Rails;
+use cards::{Net, Rails};
 use links::clock;
 use links::meet::Started;
 use links::wait;
@@ -78,8 +78,13 @@ fn main() -> u8
 fn connect(guide: Guide, settings: &Settings, time: u32) -> (Option<Guide>, Vec<u32>)
     always io { ⊤ }
 {
-    let rails = Rails { first: copy(settings.card.as_slice()), second: copy(settings.other_card.as_slice()), index: settings.index };
-    match guide.connect(&rails, settings.cpu, time as u64 * 1_000_000) {
+    let net = match &settings.map {
+        Some(map) => Net::Cables(copy(map.as_slice())),
+        None => Net::Switch(Rails {
+            first: copy(settings.card.as_slice()), second: copy(settings.other_card.as_slice()), index: settings.index,
+        }),
+    };
+    match guide.connect(&net, settings.cpu, time as u64 * 1_000_000) {
         Ok((guide, messages)) => (Some(guide), two(20, messages as u32)),
         Err(Apart::Trouble(troubles)) => {
             let mut all = one(22);
