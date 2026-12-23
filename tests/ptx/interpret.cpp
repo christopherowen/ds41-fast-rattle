@@ -140,7 +140,7 @@ static int width(T t) { return t == F16X2 || t == BF16X2 || t == U16X2 || t == S
 enum Op : u8 {
     O_NOP, O_MOV, O_ADD, O_SUB, O_MUL, O_MULHI, O_MULWIDE, O_MAD, O_MADHI, O_MADWIDE, O_DIV, O_REM, O_NEG, O_ABS, O_MIN, O_MAX,
     O_AND, O_OR, O_XOR, O_NOT, O_CNOT, O_SHL, O_SHR, O_SHFL, O_SHFR, O_PRMT, O_BFE, O_BFI, O_BFIND, O_BREV, O_POPC, O_CLZ, O_LOP3, O_SAD,
-    O_FMA, O_SQRT, O_RCP, O_RSQRT, O_EX2, O_LG2, O_SIN, O_COS, O_TANH, O_COPYSIGN, O_TESTP, O_CVT, O_SETP, O_SET, O_SELP, O_DP4A, O_DP2A,
+    O_FMA, O_SQRT, O_RCP, O_RSQRT, O_EX2, O_LG2, O_SIN, O_COS, O_TANH, O_COPYSIGN, O_TESTP, O_CVT, O_SETP, O_SET, O_SELP, O_ISSPACE, O_DP4A, O_DP2A,
     O_CVTA_TO, O_CVTA_FROM, O_LD, O_ST, O_LDP, O_STP, O_ATOM, O_BRA, O_BRX, O_RET, O_TRAP, O_BAR, O_BARRED, O_WARPBAR, O_SHFLSYNC, O_VOTE, O_REDUX,
     O_ACTIVE, O_MATCH, O_MMA, O_WMMA, O_WMMALD, O_WMMAST, O_LDMATRIX, O_STMATRIX, O_CPASYNC, O_CPBULK, O_CPTENSOR, O_MBAR, O_CLOCK, O_YIELD, O_DISCARD, O_CPCOMMIT, O_CPWAIT };
 enum Space : u8 { GENERIC, GLOBAL, SHARED, LOCAL, PARAM, CONSTANT };
@@ -494,7 +494,7 @@ struct Compiler {
         I.t = ts.empty() ? NONE : ts.back(); I.ftz = has("ftz"); I.sat = has("sat"); I.integral = has("rni") || has("rzi") || has("rmi") || has("rpi");
         for (auto x : w) { if (x == "rz" || x == "rzi") I.rnd = RZ; if (x == "rm" || x == "rmi") I.rnd = RM; if (x == "rp" || x == "rpi") I.rnd = RP; }
         I.soft = has("volatile") || has("relaxed") || has("acquire") || has("release") || has("seq_cst") || k == "atom" || k == "red" || k == "mbarrier";
-        for (auto x : w) { if (x == "global") I.sp = GLOBAL; else if (x == "shared") I.sp = SHARED; else if (x == "local") I.sp = LOCAL; else if (x == "param") I.sp = PARAM; else if (x == "const") I.sp = CONSTANT; }
+        for (auto x : w) { if (x == "global") I.sp = GLOBAL; else if (x == "shared" || x == "shared::cta") I.sp = SHARED; else if (x == "local") I.sp = LOCAL; else if (x == "param") I.sp = PARAM; else if (x == "const") I.sp = CONSTANT; }
         T dt = NONE;
         auto simple = [&](Op op, size_t from = 1) {
             I.op = op; auto ds = split(o[0], '|'); for (auto x : ds) I.d.push_back(dest(x, dt == NONE ? &dt : nullptr));
@@ -521,6 +521,7 @@ struct Compiler {
         if (k == "ex2") return simple(O_EX2); if (k == "lg2") return simple(O_LG2); if (k == "sin") return simple(O_SIN); if (k == "cos") return simple(O_COS); if (k == "tanh") return simple(O_TANH);
         if (k == "copysign") return simple(O_COPYSIGN); if (k == "dp4a") { I.t2 = ts[0]; return simple(O_DP4A); }
         if (k == "testp") { static const char* N[] = {"finite", "infinite", "number", "notanumber", "normal", "subnormal"}; for (int q = 0; q < 6; ++q) if (has(N[q])) I.sub = q; return simple(O_TESTP); }
+        if (k == "isspacep") { if (I.sp == GENERIC || I.sp == CONSTANT) fail("isspacep"); return simple(O_ISSPACE); }
         if (k == "cvt") { if (ts.size() < 2) fail("cvt"); I.t = ts[ts.size() - 2]; I.t2 = ts.back(); I.sub = has("satfinite") ? 1 : 0; I.bop = has("scaled::n2::ue8m0"); return simple(O_CVT); }
         if (k == "setp" || k == "set") {
             static const std::unordered_map<string_view, int> C = {{"eq", EQ}, {"ne", NE}, {"lt", LT}, {"le", LE}, {"gt", GT}, {"ge", GE}, {"lo", LT}, {"ls", LE}, {"hi", GT}, {"hs", GE}, {"equ", EQU}, {"neu", NEU}, {"ltu", LTU}, {"leu", LEU}, {"gtu", GTU}, {"geu", GEU}, {"num", NUM}, {"nan", NANS}};
@@ -898,6 +899,7 @@ void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
             else if (i.d.size() > 1) { u64* d1 = D(1); LANES(d1[l] = !v[l]); }
             LANES(d[l] = v[l]); return; }
         case O_SELP: { const u64 *a = S(0), *c = S(1), *e = S(2); u64* d = D(0); if (t == B128) { LANES(bool x = e[l] & 1; d[l] = x ? a[l] : c[l]; d[32 + l] = x ? a[32 + l] : c[32 + l]); return; } LANES(d[l] = (e[l] & 1 ? a[l] : c[l]) & mk); return; }
+        case O_ISSPACE: { const u64* a = S(0); u64* d = D(0); u64 tag = i.sp == SHARED ? TAG_SHARED : i.sp == LOCAL ? TAG_LOCAL : i.sp == PARAM ? TAG_PARAM : 0; LANES(d[l] = (a[l] & TAG_MASK) == tag); return; }
         case O_CVTA_TO: { const u64* a = S(0); u64* d = D(0); if (i.sp == SHARED) LANES(if ((a[l] & TAG_MASK) != TAG_SHARED) bad(i, b, w, l, "not a shared address"); d[l] = a[l] & ~TAG_MASK); else if (i.sp == LOCAL) LANES(d[l] = a[l] & ~TAG_MASK); else LANES(d[l] = a[l]); return; }
         case O_CVTA_FROM: { const u64* a = S(0); u64* d = D(0); u64 tag = i.sp == SHARED ? TAG_SHARED : i.sp == LOCAL ? TAG_LOCAL : i.sp == PARAM ? TAG_PARAM : 0; LANES(d[l] = a[l] | tag); return; }
         case O_LDP: { for (size_t k = 0; k < i.d.size(); ++k) { u64 v = 0; if (i.off + (k + 1) * n > params.size()) fail("outside of the parameters: " + i.text); memcpy(&v, &params[i.off + k * n], std::min(8, n)); if (sg) v = u64(sx(v, n)) & mask_of(i.dw); u64* d = D(k); LANES(d[l] = v); } return; }
