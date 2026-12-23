@@ -19,8 +19,8 @@ use crate::layers::{EPSILON, Rows};
 use crate::memory::{Buffer, Pinned, Plain, Read, Write};
 use crate::model::{ENGRAM_LAYERS, HIDDEN, RANKS};
 use crate::mover::Loaded;
-use crate::not_ported;
 use crate::orders::Answer;
+use crate::products::{self, Coded, Large, Part};
 use crate::weights::{self, Fp8, Weights};
 use early::{EARLY, Early};
 use ds41_common::Quad;
@@ -251,11 +251,11 @@ impl Engram {
             if many.shares && unlike <= SHARED {
                 let own = self.rank * MADE / RANKS..(self.rank + 1) * MADE / RANKS;
                 let to = stream.write(&mut rows.quarter, ..unlike * MADE / RANKS)?;
-                multiply(on, &engram.table, own, unlike, &rows.codes, &rows.scales, to)?;
+                multiply(on, &mut rows.large, &engram.table, own, unlike, &rows.codes, &rows.scales, to)?;
                 gather(on, unlike, rows)?;
             } else {
                 let to = stream.write(&mut rows.shared, ..unlike * MADE * size_of::<u16>())?;
-                multiply(on, &engram.table, 0..MADE, unlike, &rows.codes, &rows.scales, to)?;
+                multiply(on, &mut rows.large, &engram.table, 0..MADE, unlike, &rows.codes, &rows.scales, to)?;
             }
             let program = &kernels.attention.add_engram;
             program.add_engram(
@@ -345,19 +345,14 @@ fn quantize_some(
 
 /// `rows` rows in fp8 times some columns of a table, for prompts. `launch_linear_fp8_prequant` with
 /// `force_prefill_kernels`.
+#[allow(clippy::too_many_arguments)]
 fn multiply<T: Plain>(
-    on: On<'_>, table: &Fp8, columns: Range<usize>, rows: usize, codes: &Buffer<u8>, scales: &Buffer<u8>,
-    to: Write<'_, T>,
+    on: On<'_>, large: &mut Large, table: &Fp8, makes: Range<usize>, rows: usize, codes: &Buffer<u8>,
+    scales: &Buffer<u8>, to: Write<'_, T>,
 ) -> Result<()> {
-    match rows {
-        ..=128 => product!(on, coded_64x64_bf16, prepare_coded_64x64_bf16, 256, [64, 64],
-                           table, columns, rows, codes, scales, to),
-        ..=1024 => product!(on, coded_128x128_bf16, prepare_coded_128x128_bf16, 256, [128, 128],
-                            table, columns, rows, codes, scales, to),
-        // Here cuBLASLt multiplies. If it has no plan for that, the original goes on with a kernel of its own on this
-        // rank alone, and has other bits.
-        _ => not_ported!("a product of more than 1024 rows"),
-    }
+    let (codes, scales) = (on.stream.read(codes, ..rows * LOOKED)?, on.stream.read(scales, ..rows * LOOKED / 32)?);
+    let table = Part { of: table, makes, reads: 0..LOOKED, columns: LOOKED };
+    products::rounded(on, large, &Coded::new(codes, scales, LOOKED)?, &table, to)
 }
 
 /// The quarter of the columns that a rank makes for a decode pass. `launch_linear_fp8`.

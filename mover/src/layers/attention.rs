@@ -1,20 +1,40 @@
 //! The first half of a layer: each row reads the last 128 tokens of its slot, and compressed entries that stand for
 //! older ones. `src/runtime/25_attention.cuh`, and those parts of `23_cqsp_comm.cuh` and `24_engram_kv_write.cuh` that
-//! it calls. Nothing of it is here yet.
+//! it calls.
 
-use super::{Halves, Rows};
-use crate::device::{Device, Stream};
-use crate::error::Result;
+mod back;
+mod bounds;
+mod entries;
+mod index;
+mod search;
+mod shared;
+mod whole;
+
+pub use bounds::Certified;
+
+use super::{Form, Halves, Rows};
+use crate::device::{Device, Event, Stream};
+use crate::error::{Error, Result};
 use crate::kernels::On;
-use crate::long::{TOP, plan::Batch, search::Queries};
+use crate::long::mixes::of;
+use crate::long::{TOP, plan::Batch};
 use crate::memory::{Buffer, Fixed, Read};
-use crate::model::{RANKS, SOURCES};
+use crate::model::{HEADS, HEAD_WIDTH, QUERY, RANKS, SOURCES};
 use crate::not_ported;
-use crate::pass::Pass;
+use crate::pass::{Pass, Text};
 use crate::ring::Sent;
-use crate::slots::Slots;
-use crate::weights::{Layer, Weights};
+use crate::slots::{Slots, TABLE};
+use crate::weights::{Chooser, Layer, Weights};
+use index::Chosen;
+use search::{Asking, BLOCKS, Places, Search};
 use std::ops::Range;
+
+/// The numbers of a row that its queries are made of, those of all its queries or outputs, and what is halfway back to
+/// the row.
+const HEADS_ROW: usize = HEADS * HEAD_WIDTH;
+const JOINED: usize = 8192;
+/// What the scores are scaled by: one over the root of 512.
+const SCORE: f32 = f32::from_bits(0x3d3504f3);
 
 /// What attention has on the GPU for itself, such as `d_q_local` and `d_comp_topk`.
 pub struct Attention {
@@ -27,9 +47,102 @@ pub struct Attention {
     /// Where these entries are in `Slots::entries`, for the own rows of a long prompt. A source finds them once for all
     /// layers up to the next one. `d_cqsp64_topk_phys`.
     pub found: Buffer<i32>,
+    /// Which rows these are.
+    holds: Option<Holds>,
+    /// The blocks of eight entries that layer 20 has chosen for each row. `d_cand_blocks`.
+    blocks: Buffer<i32>,
+    /// Where these blocks are for the own rows of fourths, if no rank knows those of the others.
+    own_blocks: Option<(usize, To)>,
+    dealt: Dealt,
+    search: Search,
+    /// When a rank's keys of the window are ready, and when it has those of all.
+    ready: Event,
+    arrived: Event,
     /// How fast the pairs of numbers at the end of a query turn with the position: 32 for the first two layers, and 32
     /// for all others. `d_rope_freqs`.
     pub speeds: Fixed<f32>,
+}
+
+/// What a rank has for its own rows if it has every fourth one: the slots and the positions of these, and what they
+/// have chosen as long as the other ranks have rows of their own.
+struct Dealt {
+    /// `d_c4_slot_sp` and `d_c4_pos_sp`.
+    slots: Buffer<u32>,
+    positions: Buffer<u32>,
+    /// `d_c4_local_topk`, `d_c4_local_topk_n`, `d_c4_cblk_sp` and `d_c4_ccnt_sp`.
+    tops: Buffer<i32>,
+    chosen: Buffer<u32>,
+    blocks: Buffer<i32>,
+    candidates: Buffer<u32>,
+}
+
+impl Dealt {
+    fn new(device: &Device, most: usize) -> Result<Self> {
+        Ok(Self {
+            slots: device.zeros("d_c4_slot_sp", most)?,
+            positions: device.zeros("d_c4_pos_sp", most)?,
+            tops: device.zeros("d_c4_local_topk", most * TOP)?,
+            chosen: device.zeros("d_c4_local_topk_n", most)?,
+            blocks: device.zeros("d_c4_cblk_sp", most * BLOCKS)?,
+            candidates: device.zeros("d_c4_ccnt_sp", most)?,
+        })
+    }
+}
+
+/// From which row on some rows have what they choose: in the buffers for all rows of a pass, or in those of `Dealt`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum To {
+    Pass(usize),
+    Own(usize),
+}
+
+impl To {
+    fn after(self, rows: usize) -> Self {
+        match self {
+            Self::Pass(at) => Self::Pass(at + rows),
+            Self::Own(at) => Self::Own(at + rows),
+        }
+    }
+}
+
+/// Which rows know what they read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Spread {
+    /// Each rank knows it for all rows, by their number in the pass.
+    All,
+    /// Each knows it for a block, by the same numbers, or for every fourth row. These have numbers of their own: row
+    /// `n` of the pass is the one at `n / 4`. Their slots and positions are in `Dealt`, from the first row of a layer.
+    Blocks,
+    Fourths,
+}
+
+/// For which rows `Attention::found` holds, and where the numbers of these entries are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Holds {
+    spread: Spread,
+    rows: Range<usize>,
+    tops: To,
+    /// Whether `found` has room for that many rows.
+    is_found: bool,
+}
+
+/// Rows for which a layer chooses entries.
+struct Choosing<'a> {
+    chooser: &'a Chooser,
+    layer: usize,
+    /// How the rows that know their entries afterwards are counted, and which ones of these choose now.
+    spread: Spread,
+    rows: Range<usize>,
+    /// Which rows are of the same slot, counted from the first one, and the most entries that one of them can read.
+    texts: Vec<(usize, Range<usize>)>,
+    entries: usize,
+    /// Where the 1280 numbers of the queries are in `Rows::codes`, and which rows of `Rows::input` it is.
+    codes: usize,
+    input: usize,
+    /// This rank, if the others have the same rows.
+    together: Option<usize>,
+    tops: To,
+    blocks: To,
 }
 
 const SPEEDS: usize = 32;
@@ -61,52 +174,198 @@ impl Attention {
             tops: device.zeros("d_comp_topk", most * TOP)?,
             candidates: device.zeros("d_cand_count", most)?,
             found: device.zeros("d_cqsp64_topk_phys", most / RANKS * TOP)?,
+            holds: None,
+            blocks: device.zeros("d_cand_blocks", most * BLOCKS)?,
+            own_blocks: None,
+            dealt: Dealt::new(device, most / RANKS)?,
+            search: Search::new(device)?,
+            ready: device.event("pp_ev_kv_ready")?,
+            arrived: device.event("pp_ev_kv_done")?,
             speeds: device.fixed("d_rope_freqs", &speeds())?,
         })
     }
 
     /// The speeds of a layer.
     pub fn speeds_of(&self, on: &Stream, layer: usize) -> Result<Read<'_, f32>> {
-        on.read(&self.speeds, if layer < SOURCES[0] { 0..SPEEDS } else { SPEEDS..2 * SPEEDS })
+        speeds_of(&self.speeds, on, layer)
     }
 
-    /// A source layer of a long prompt makes entries of a batch, whose rows are in `rows.input`. Each rank makes those of
-    /// its own rows, and the ring takes them to the others on `side.comm`. `run_kv_source_write` of
+    /// Where the slots and the positions of rows are.
+    fn places<'a>(&'a self, spread: Spread, pass: &'a Pass) -> Places<'a> {
+        match spread {
+            Spread::Fourths => Places::Own { slots: &self.dealt.slots, positions: &self.dealt.positions },
+            _ => Places::Pass(pass),
+        }
+    }
+
+    /// Chooses up to 512 entries for each of some rows, and leaves their numbers at `Choosing::tops`.
+    fn choose(
+        &mut self, on: On<'_>, asks: &Choosing<'_>, slots: &mut Slots, pass: &Pass, rows: &mut Rows,
+    ) -> Result<()> {
+        let Self { chosen, tops, candidates, blocks, dealt, search, speeds, .. } = self;
+        let places = match asks.spread {
+            Spread::Fourths => Places::Own { slots: &dealt.slots, positions: &dealt.positions },
+            _ => Places::Pass(pass),
+        };
+        let (tops, counts, at) = match asks.tops {
+            To::Pass(at) => (tops, chosen, at),
+            To::Own(at) => (&mut dealt.tops, &mut dealt.chosen, at),
+        };
+        let (blocks, block_counts, blocks_at) = match asks.blocks {
+            To::Pass(at) => (blocks, candidates, at),
+            To::Own(at) => (&mut dealt.blocks, &mut dealt.candidates, at),
+        };
+        let mut to = Chosen { tops, counts, at, blocks, block_counts, blocks_at };
+        if asks.entries <= TOP {
+            return index::all_of(on, places.positions(on.stream, asks.rows.clone())?, asks.layer, &mut to);
+        }
+        let speeds = speeds_of(speeds, on.stream, asks.layer)?;
+        let queries = index::ask(on, asks, places, &speeds, rows)?;
+        let asking = Asking {
+            places,
+            rows: asks.rows.clone(),
+            texts: &asks.texts,
+            queries,
+            layer: asks.layer,
+            source: source_for(asks.layer).unwrap_or(0),
+            entries: asks.entries,
+            together: asks.together,
+        };
+        search.prompts(on, &asking, slots, rows, &mut to)
+    }
+
+    /// Finds the chosen entries of some rows in `Slots::entries`, for this layer and those after it, which know these
+    /// rows as `rows`.
+    #[allow(clippy::too_many_arguments)]
+    fn find(
+        &mut self, on: On<'_>, layer: usize, spread: Spread, which: Range<usize>, rows: Range<usize>, tops: To,
+        slots: &Slots, pass: &Pass,
+    ) -> Result<()> {
+        let room = which.len() * TOP;
+        let is_found = room <= self.found.len();
+        self.holds = Some(Holds { spread, rows, tops, is_found });
+        if is_found { self.find_at(on, layer, spread, which, tops, 0..room, slots, pass) } else { Ok(()) }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn find_at(
+        &mut self, on: On<'_>, layer: usize, spread: Spread, which: Range<usize>, tops: To, places: Range<usize>,
+        slots: &Slots, pass: &Pass,
+    ) -> Result<()> {
+        let On { kernels, stream, .. } = on;
+        let (m, to, program) = (which.len(), places, &kernels.attention.find_entries);
+        let Self { chosen, tops: all_tops, dealt, found, .. } = self;
+        let (all_tops, counts, at) = match tops {
+            To::Pass(at) => (&*all_tops, &*chosen, at..at + m),
+            To::Own(at) => (&dealt.tops, &dealt.chosen, at..at + m),
+        };
+        let places = match spread {
+            Spread::Fourths => Places::Own { slots: &dealt.slots, positions: &dealt.positions },
+            _ => Places::Pass(pass),
+        };
+        program.find_entries(
+            stream,
+            &*kernels.one(m, 256, |shape| program.prepare_find_entries(shape))?,
+            &*stream.read(all_tops, of(&at, TOP))?,
+            &*stream.read(counts, at)?.of()?,
+            &*places.slots(stream, which)?,
+            &*stream.read(&slots.tables, ..)?,
+            &mut *stream.write(found, to)?,
+            source_for(layer).unwrap_or(0) as u32,
+            TABLE as u32,
+        )?;
+        Ok(())
+    }
+
+    /// Where rows have the numbers of their entries, and the rows of `found` that have the entries themselves, if the
+    /// last rows that chose had them too, and were spread in the same way.
+    fn known(&self, spread: Spread, rows: &Range<usize>) -> (To, Option<Range<usize>>) {
+        let holds = self.holds.as_ref().filter(|holds| holds.spread == spread);
+        match holds.filter(|holds| holds.rows.start <= rows.start && rows.end <= holds.rows.end) {
+            Some(holds) => {
+                let first = rows.start - holds.rows.start;
+                (holds.tops.after(first), holds.is_found.then(|| first..first + rows.len()))
+            }
+            None => (To::Pass(rows.start), None),
+        }
+    }
+
+    /// The numbers of the entries of so many rows, and how many each has.
+    fn best(&self, on: &Stream, at: To, rows: usize) -> Result<(Read<'_, i32>, Read<'_, i32>)> {
+        let (tops, counts, at) = match at {
+            To::Pass(at) => (&self.tops, &self.chosen, at..at + rows),
+            To::Own(at) => (&self.dealt.tops, &self.dealt.chosen, at..at + rows),
+        };
+        Ok((on.read(tops, of(&at, TOP))?, on.read(counts, at)?.of()?))
+    }
+
+    /// A source layer of a long prompt makes entries of a batch, whose rows are in `rows.input`. Each rank makes those
+    /// of its own rows, and the ring takes them to the others on `side.comm`. `run_kv_source_write` of
     /// `24_engram_kv_write.cuh`.
     #[allow(clippy::too_many_arguments)]
     pub fn compress_batch(
-        &mut self, _on: On<'_>, _layer: &Layer, _number: usize, _batch: &Batch, _slots: &mut Slots, _pass: &Pass,
-        _rows: &mut Rows,
+        &self, on: On<'_>, layer: &Layer, number: usize, batch: &Batch, slots: &mut Slots, pass: &mut Pass,
+        rows: &mut Rows,
     ) -> Result<()> {
-        not_ported!("the compressed entries of a long prompt")
+        let (all, own) = (batch.rows.clone(), batch.own.start);
+        self.compress_shared(on, layer, number, all, batch.rank, own, true, slots, pass, rows)
     }
 
-    /// Searches among all entries of a slot for some rows of the pass, whose queries are in `rows.shared`, and leaves
-    /// the best 512 of each in `tops` and `chosen`. `launch_prefill_mxf4_full_indexer` of `23_cqsp_comm.cuh`.
+    /// The own rows of a batch of a long prompt choose their entries in a source layer, and find them. Nobody else
+    /// needs these. The part of `run_mb_cqsp64_attn_mhc_router_pack` for `is_index_source_layer`.
     #[allow(clippy::too_many_arguments)]
-    pub fn search(
-        &mut self, _on: On<'_>, _own: Range<usize>, _number: usize, _queries: &Queries, _slots: &Slots, _pass: &Pass,
-        _rows: &mut Rows,
+    pub fn choose_batch(
+        &mut self, on: On<'_>, chooser: &Chooser, number: usize, batch: &Batch, slots: &mut Slots, pass: &Pass,
+        rows: &mut Rows,
     ) -> Result<()> {
-        not_ported!("the search among all entries of a slot")
+        let (own, to) = (batch.own.clone(), To::Pass(batch.own.start));
+        let texts = pass.texts(own.clone());
+        let asks = Choosing {
+            chooser,
+            layer: number,
+            spread: Spread::Blocks,
+            rows: own.clone(),
+            entries: index::entries(&texts, number),
+            texts: from_zero(texts, own.start),
+            codes: batch.codes(QUERY).start,
+            input: own.start,
+            together: None,
+            tops: to,
+            blocks: to,
+        };
+        self.choose(on, &asks, slots, pass, rows)?;
+        // Both batches find theirs in the same buffer, and each knows where. No layer of another form reads them.
+        self.holds = None;
+        self.find_at(on, number, Spread::Blocks, own, to, of(&batch.packed, TOP), slots, pass)
     }
 
     /// Reads `rows.codes` with `rows.scales`, and leaves the sum over all ranks in `rows.output`.
     /// `run_attention_sublayer`.
     pub fn run(
-        &mut self, _on: On<'_>, _half: Halves, _weights: &Weights, _slots: &mut Slots, _pass: &mut Pass,
-        _rows: &mut Rows,
+        &mut self, on: On<'_>, half: Halves, weights: &Weights, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
     ) -> Result<()> {
-        not_ported!("attention")
+        match half.form {
+            Form::Many => self.run_whole(on, half, weights, slots, pass, rows),
+            Form::Blocks | Form::Fourths => self.run_shared(on, half, weights, slots, pass, rows),
+            form => Err(Error::new(format!("rows in {form:?} have attention of their own"))),
+        }
     }
 
-    /// Compresses the rows from `rows.start` to `rows.end` for all layers from `TRIMS` on, whatever these go on with.
-    /// This rank has its own ones in `input`: all, or a block if they are in blocks. `run_kv_source_write` of layer 20.
+    /// Compresses some rows of the pass for all layers from `TRIMS` on, whatever these go on with. This rank has its
+    /// own ones in `input`: all, or a block if they are in blocks. `run_kv_source_write` of layer 20.
+    #[allow(clippy::too_many_arguments)]
     pub fn compress(
-        &mut self, _on: On<'_>, _which: std::ops::Range<usize>, _form: super::Form, _weights: &Weights,
-        _slots: &mut Slots, _pass: &mut Pass, _input: &mut Rows,
+        &mut self, on: On<'_>, which: Range<usize>, form: Form, weights: &Weights, slots: &mut Slots, pass: &mut Pass,
+        rows: &mut Rows,
     ) -> Result<()> {
-        not_ported!("the entries that all layers from 20 on read")
+        const TRIMS: usize = super::plan::TRIMS;
+        let layer = &weights.layers[TRIMS];
+        if form != Form::Many {
+            let input = super::plan::own(form, weights.rank, which.start, which.end).start;
+            return self.compress_shared(on, layer, TRIMS, which, weights.rank, input, false, slots, pass, rows);
+        }
+        let input = which.start;
+        self.compress_whole(on, layer, TRIMS, which, input, slots, pass, rows)
     }
 
     /// The same for a few rows of slots that write. The sum is still on its way: `Sent` says how, so that the kernel
@@ -118,4 +377,18 @@ impl Attention {
         not_ported!("attention in decode passes")?;
         Sent::of(on.ring, half.rows(), false)
     }
+}
+
+/// The number of the last source up to a layer. The first layers have no compressed entries yet.
+fn source_for(layer: usize) -> Option<usize> {
+    SOURCES.iter().rposition(|&source| source <= layer)
+}
+
+/// Rows of slots, counted from a row of the pass.
+fn from_zero(texts: Vec<Text>, start: usize) -> Vec<(usize, Range<usize>)> {
+    texts.into_iter().map(|text| (text.slot, text.rows.start - start..text.rows.end - start)).collect()
+}
+
+fn speeds_of<'a>(speeds: &'a Fixed<f32>, on: &Stream, layer: usize) -> Result<Read<'a, f32>> {
+    on.read(speeds, if layer < SOURCES[0] { 0..SPEEDS } else { SPEEDS..2 * SPEEDS })
 }

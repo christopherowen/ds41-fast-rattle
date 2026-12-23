@@ -51,6 +51,30 @@ unsafe impl Plain for ds41_prefill::attention::Coded {}
 unsafe impl Plain for ds41_prefill::attention::Entry {}
 // SAFETY: words.
 unsafe impl Plain for ds41_attention::top_keys::Query {}
+// SAFETY: these are arrays of bytes, aligned as the array of the whole is.
+unsafe impl Plain for ds41_attention::key_scores::KeyPage {}
+
+/// Structs of attention's kernels that have only numbers in them, and how many bytes these take. If a struct is as
+/// large, it has no gaps.
+macro_rules! plain_structs {
+    ($($name:path: $bytes:expr;)+) => {$(
+        const _: () = assert!(size_of::<$name>() == $bytes);
+        // SAFETY: every pattern of bits is a number, and the line above says that there is nothing between them.
+        unsafe impl Plain for $name {}
+    )+};
+}
+plain_structs! {
+    ds41_attention::flash::Entry: 64 * 4 + 32;
+    ds41_attention::top_keys::Groups: 1 + 33;
+    ds41_attention::verify::Share: 3 * 8 + 2 * 4;
+    ds41_attention::verify::Candidate: 2 * 8 + 2 * 4;
+    ds41_attention::verify::Packet: 24 + 10 * 8 + 8;
+    ds41_attention::verify::Weights: 4 * 8 * 8 + 3 * 9 * 8 + 2 * 4;
+    ds41_attention::verify::Verdict: 6 * 4 + 3 * 9 * 8;
+    ds41_attention::verify::Support: 8 * 4 + 32 * 4 + 2 * 32 * 8;
+    ds41_attention::verify::ForkShare: 32 * 8 + 2 * 8 + 4 * 4;
+    ds41_attention::verify::Decision: 6 * 4 + 7 * 8;
+}
 // SAFETY: a word and two halves of one.
 unsafe impl Plain for ds41_prefill::routes::Work {}
 // SAFETY: a score, a token and a word that is zero, with a size of 16.

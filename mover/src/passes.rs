@@ -116,13 +116,13 @@ pub fn experts(all: &Loaded) -> Result<Answer> {
 ///
 /// Whatever a rank has found out about its own machine, and goes by when it launches, belongs into `own`.
 pub fn warm(all: &mut Loaded) -> Result<Answer> {
-    let Loaded { gpu, slots, pass, .. } = all;
-    let own = [pass.most(), slots.pages.count(), slots.pages.slab()];
-    let bytes: Vec<u8> = own.iter().flat_map(|&number| (number as u64).to_le_bytes()).collect();
+    let Loaded { gpu, slots, pass, layers, .. } = all;
+    let own = [pass.most() as u64, slots.pages.count() as u64, slots.pages.slab() as u64, layers.rows.large.chosen()];
+    let bytes: Vec<u8> = own.iter().flat_map(|number| number.to_le_bytes()).collect();
     let said = gpu.ring.gather_host(&bytes)?;
     check!(said.len() == RANKS * bytes.len(), "{} bytes from all ranks", said.len());
     for (rank, theirs) in said.chunks_exact(bytes.len()).enumerate() {
-        check!(theirs == bytes, "rank {rank} has other room for rows and pages than {own:?}");
+        check!(theirs == bytes, "rank {rank} has other room for rows and pages, or another cuBLASLt, than {own:?}");
     }
     gpu.stream.finish()?;
     gpu.ring.check()?;

@@ -76,7 +76,7 @@ impl Paused {
             stream.finish()?;
         }
         on.ring.check()?;
-        pass.go_on(self.pass);
+        pass.go_on(self.pass.clone());
         self.copy(on, weights.rank, layers, true)
     }
 

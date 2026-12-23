@@ -175,7 +175,7 @@ def second_step_at_once(l):
 # ---------------------------------------------------------------- the shared product
 @same.launch('rt_prefill_mxfp8_narrow_k64_s4_kernel')
 def project_shared_narrow(l):
-    assert l.template == ['(ds41::prefill_attn_opt::NarrowOut)2']
+    if l.template != ['(ds41::prefill_attn_opt::NarrowOut)2']: return same.narrow_product(l)
     x, scales, *of = l.arguments[0].strip('{}').split()
     w, (codes, code_scales, halves, arrived, m, inner) = of[:4], of[8:14]
     m = int(m)
