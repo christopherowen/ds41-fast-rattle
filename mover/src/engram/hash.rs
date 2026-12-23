@@ -96,10 +96,19 @@ impl ExactHash {
         self.digest
     }
 
+    fn table(&self, layer: usize) -> Option<&Table> {
+        ENGRAM_LAYERS.iter().position(|&n| n == layer).map(|i| &self.tables[i])
+    }
+
+    /// The sizes and order of the heads on disk must match the divisors used for lookup.
+    pub fn primes(&self, layer: usize) -> Option<&[u32; ROWS]> {
+        Some(&self.table(layer)?.primes)
+    }
+
     /// `layer` is the number that `Store::fetch` sees (1 or 14). Eight rows each for the last two, three and four
     /// tokens, in that order. No rank or shard enters the calculation.
     pub fn row_ids(&self, layer: usize, four: Four) -> Option<[u64; ROWS]> {
-        let table = &self.tables[ENGRAM_LAYERS.iter().position(|&n| n == layer)?];
+        let table = self.table(layer)?;
         let mut products = [0; 4];
         for i in 0..4 {
             products[i] = u64::from(*self.tokens.get(four[i] as usize)?) * table.multipliers[i];

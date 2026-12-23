@@ -213,8 +213,15 @@ token and the three before it, the nearest first, with 2 where there is none. Th
 of them make the same calls in the same order.
 
 `engram/hash.rs` reads `engram_hash_meta_1214.bin` and maps each `Four` to 24 global row numbers for layer 1 or 14,
-just as `ds41_engram_hash_exact.hpp` does. `tests/engram_hash_diff.rs` compares them without a GPU. Which rank has each
-row and how it gets the bytes are still to be ported.
+just as `ds41_engram_hash_exact.hpp` does. `tests/engram_hash_diff.rs` compares them without a GPU.
+
+`store::Packed::open` takes a device, the rank's shared mesh and the folder with this file and both balanced v2
+shards (`engram_L1_rank0.bin` and `engram_L14_rank0.bin` on rank 0). At each fetch, `engram/rows.rs` reads six heads
+per token from disk, gathers the four ranks' entries with `Hosts::compact`, and expands them to bf16. An event keeps
+the host from reusing the pinned rows before the copy ends, even when the next fetch is on another stream. There is
+no cache or read-ahead: `ahead`, `begin` and `end` have nothing to do. `main.rs` still needs the real ring to supply
+the mesh. To compare with C++ on Linux, run `tests/engram_rows.sh ORIG` with the ds41-fast tree, CUDA headers and a
+sparse filesystem. It uses four processes with the stand-ins for CUDA and verbs, not four GPUs.
 
 - `ahead(fours)` says that rows are needed soon, in both layers. A decode pass calls it before layer 0, and so does the
   order `Ahead`. It returns at once.

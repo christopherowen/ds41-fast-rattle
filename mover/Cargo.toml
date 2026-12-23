@@ -27,6 +27,8 @@ ds41-core = { path = "../kernels/core" }
 ds41-draft-body = { path = "../kernels/draft_body" }
 ds41-head = { path = "../kernels/head" }
 ds41-moe = { path = "../kernels/moe" }
+ds41-mover-disk = { path = "../mover-disk" }
+ds41-mover-ring = { path = "../mover-ring" }
 ds41-ring = { path = "../kernels/ring" }
 ds41-streams = { path = "../kernels/streams" }
 libc = "0.2"

@@ -557,15 +557,24 @@ impl Stream {
     ) -> Result<()> {
         let name = Rc::clone(&to.name);
         let from = from.view(self, range, false)?;
-        let to = self.write(to, at..at.saturating_add(from.len))?;
+        let mut to = self.write(to, at..at.saturating_add(from.len))?;
+        self.put_part(&mut to, from).during(name)
+    }
+
+    /// Like `put`, but the caller has already borrowed the destination on this stream.
+    pub(crate) fn put_into<T: Plain>(&self, to: &mut Write<'_, T>, from: &Pinned<T>) -> Result<()> {
+        self.put_part(to, from.view(self, ..to.len(), false)?).during(from.name())
+    }
+
+    fn put_part<T: Plain>(&self, to: &mut Write<'_, T>, from: PinnedPart<T>) -> Result<()> {
+        check!(from.len == to.len(), "a copy of {} elements to {}", from.len, to.len());
         if to.num_bytes() == 0 {
             return Ok(());
         }
         // SAFETY: both have these bytes. `from` stays as it is until the copy has ended, since `Pinned` asks `Order`
         // before the host writes it or it is freed.
-        unsafe { sys::cuMemcpyHtoDAsync_v2(to.cu_deviceptr(), from.start.cast(), to.num_bytes(), self.raw()) }
-            .result()
-            .during(name)
+        unsafe { sys::cuMemcpyHtoDAsync_v2(to.cu_deviceptr(), from.start.cast(), to.num_bytes(), self.raw()) }.result()?;
+        Ok(())
     }
 
     /// Copies to pinned memory while the host goes on. The host can't read `to` until it knows that the copy has ended.
