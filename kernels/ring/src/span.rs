@@ -1,7 +1,33 @@
 //! Checked views of memory. The kernels here copy most of their data 16 bytes at a time, between buffers whose elements
 //! are floats, bf16 or bytes.
 
-use cuda_device::{DisjointSlice, thread};
+use core::cell::UnsafeCell;
+use cuda_device::{DisjointSlice, ptx_asm, thread};
+use ds41_common::Quad;
+
+/// A word that other kernels, the CPU or the network card write, though not while a kernel reads it. What makes sure of
+/// that is a barrier, a flag or the order of the kernels, which `tests/ptx` and `tests/litmus` check.
+#[repr(transparent)]
+pub struct Word<T>(UnsafeCell<T>);
+
+// SAFETY: see above.
+unsafe impl<T> Sync for Word<T> {}
+
+impl<T: Copy> Word<T> {
+    /// Reads it.
+    #[inline(always)]
+    pub fn get(&self) -> T {
+        // SAFETY: nobody writes it meanwhile.
+        unsafe { *self.0.get() }
+    }
+
+    /// Writes it.
+    #[inline(always)]
+    pub fn set(&self, value: T) {
+        // SAFETY: nobody reads or writes it meanwhile.
+        unsafe { *self.0.get() = value }
+    }
+}
 
 /// A buffer to read, as elements of `T`. An index past the end stops the kernel, as it does with a slice.
 #[derive(Clone, Copy)]
@@ -86,6 +112,91 @@ impl<T: Copy> Sink<T> {
         assert!(i < self.len);
         // SAFETY: as above.
         unsafe { *self.at.add(i) = value }
+    }
+
+    /// Memory that others write too.
+    #[inline(always)]
+    pub fn shared(it: &[Word<T>]) -> Self {
+        Self { at: it.as_ptr().cast_mut().cast(), len: it.len() }
+    }
+
+    /// All but the first elements.
+    #[inline(always)]
+    pub fn from(self, first: usize) -> Self {
+        assert!(first <= self.len);
+        // SAFETY: the pointer stays within the slice, or at its end.
+        Self { at: unsafe { self.at.add(first) }, len: self.len - first }
+    }
+
+    /// The same memory, to read.
+    #[inline(always)]
+    pub fn read(self) -> Span<T> {
+        Span { at: self.at, len: self.len }
+    }
+}
+
+/// Elements that go to memory with `st.global.cg`, as `__stcg` stores them.
+pub trait Stored: Copy {
+    /// # Safety
+    /// The address must be aligned, and no other thread may use it.
+    unsafe fn store(to: *mut Self, value: Self);
+}
+
+impl Stored for Quad {
+    #[inline(always)]
+    unsafe fn store(to: *mut Self, it: Self) {
+        unsafe {
+            ptx_asm!("st.global.cg.v4.b32 [%0], {%1, %2, %3, %4};", in("l") to, in("r") it.0, in("r") it.1, in("r") it.2,
+                in("r") it.3, clobber("memory"))
+        }
+    }
+}
+
+impl Stored for u32 {
+    #[inline(always)]
+    unsafe fn store(to: *mut Self, it: Self) {
+        unsafe { ptx_asm!("st.global.cg.b32 [%0], %1;", in("l") to, in("r") it, clobber("memory")) }
+    }
+}
+
+impl Stored for u64 {
+    #[inline(always)]
+    unsafe fn store(to: *mut Self, it: Self) {
+        unsafe { ptx_asm!("st.global.cg.b64 [%0], %1;", in("l") to, in("l") it, clobber("memory")) }
+    }
+}
+
+impl Stored for u16 {
+    #[inline(always)]
+    unsafe fn store(to: *mut Self, it: Self) {
+        unsafe { ptx_asm!("st.global.cg.b16 [%0], %1;", in("l") to, in("r") it as u32, clobber("memory")) }
+    }
+}
+
+impl Stored for u8 {
+    #[inline(always)]
+    unsafe fn store(to: *mut Self, it: Self) {
+        unsafe { ptx_asm!("st.global.cg.b8 [%0], %1;", in("l") to, in("r") it as u32, clobber("memory")) }
+    }
+}
+
+impl<T: Stored> Sink<T> {
+    /// Writes one, past the first-level cache.
+    #[inline(always)]
+    pub fn store(self, i: usize, value: T) {
+        assert!(i < self.len);
+        // SAFETY: the element is in the slice that the view comes from.
+        unsafe { T::store(self.at.add(i), value) }
+    }
+
+    /// Copies the elements that are this thread's of `stride`, which take turns.
+    #[inline(always)]
+    pub fn copy(self, from: Span<T>, first: usize, count: usize, stride: usize) {
+        let mut i = first;
+        while i < count {
+            self.store(i, from.get(i));
+            i += stride;
+        }
     }
 }
 

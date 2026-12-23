@@ -6,18 +6,18 @@ include/ds41_gpu_direct_ring.hpp ds41_ring_reduce4_f32_vec_kernel todo 24 lines
 include/ds41_gpu_direct_ring.hpp ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel todo 14 lines
 include/ds41_gpu_direct_ring.hpp ds41_ring_reduce_rs_f32_to_bf16_direct_kernel todo 32 lines
 include/ds41_gpu_direct_ring.hpp ds41_ring_reduce_rs_f32_to_bf16_kernel todo 72 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_reserve_tx_slot_kernel todo 69 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_signal_ready_decoupled_kernel todo 20 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_signal_ready_kernel todo 9 lines
+include/ds41_gpu_direct_ring.hpp ds41_ring_reserve_tx_slot_kernel ported send::reserve
+include/ds41_gpu_direct_ring.hpp ds41_ring_signal_ready_decoupled_kernel ported send::signal_band
+include/ds41_gpu_direct_ring.hpp ds41_ring_signal_ready_kernel ported send::signal
 include/ds41_gpu_direct_ring.hpp ds41_ring_stage_and_signal_bf16_kernel todo 54 lines
 include/ds41_gpu_direct_ring.hpp ds41_ring_stage_and_signal_bytes_1cta_kernel todo 55 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_stage_and_signal_f32_kernel todo 53 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_stage_prefill_rs_f32_kernel todo 53 lines
+include/ds41_gpu_direct_ring.hpp ds41_ring_stage_and_signal_f32_kernel ported send::send_floats_512, send::send_floats_1024 for its two sizes of a block
+include/ds41_gpu_direct_ring.hpp ds41_ring_stage_prefill_rs_f32_kernel ported send::stage_quarters
 include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_alltoall_bytes_kernel todo 61 lines
 include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_bf16_kernel todo 40 lines
 include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_bytes_kernel todo 40 lines
 include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_bytes_wide_kernel todo 6 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_f32_kernel todo 38 lines
+include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_f32_kernel ported send::stage_floats
 include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_idx_q_a2a_kernel todo 50 lines
 include/ds41_gpu_direct_ring.hpp ds41_ring_stage_tx_idx_topk_a2a_kernel todo 50 lines
 include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_allgather_bf16_vec_kernel todo 21 lines
@@ -30,17 +30,17 @@ include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_idx_q_a2a_kernel todo 63 lines
 include/ds41_gpu_direct_ring.hpp ds41_ring_unpack_idx_topk_a2a_kernel todo 63 lines
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_reduce4_bf16_kernel never 55 lines
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_reduce4_f32_1cta_kernel todo 62 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_reduce4_f32_kernel todo 31 lines
+include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_reduce4_f32_kernel never compiled out
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_unpack_allgather_bf16_1cta_kernel todo 63 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_unpack_allgather_bf16_kernel todo 32 lines
+include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_unpack_allgather_bf16_kernel never compiled out
 include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_unpack_allgather_bytes_1cta_kernel todo 118 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_unpack_bf16ag_kernel todo 35 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_wait_bf16ag_1thread_kernel todo 0 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_wait_one_peer_kernel todo 38 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_wait_peer_flags_1thread_kernel todo 0 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_wait_ready_1thread_kernel todo 49 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_wait_ready_band_kernel todo 37 lines
-include/ds41_gpu_direct_ring.hpp ds41_ring_wait_send_credit_1thread_kernel todo 28 lines
+include/ds41_gpu_direct_ring.hpp ds41_ring_wait_and_unpack_bf16ag_kernel never compiled out
+include/ds41_gpu_direct_ring.hpp ds41_ring_wait_bf16ag_1thread_kernel ported wait::wait_for_quarters with 32 threads, wait::wait_for_quarters_and_fetch with 256
+include/ds41_gpu_direct_ring.hpp ds41_ring_wait_one_peer_kernel ported wait::wait_for_peer
+include/ds41_gpu_direct_ring.hpp ds41_ring_wait_peer_flags_1thread_kernel ported wait::wait_for_peers with 32 threads, wait::wait_for_peers_and_fetch with 256
+include/ds41_gpu_direct_ring.hpp ds41_ring_wait_ready_1thread_kernel ported wait::wait_for_floats
+include/ds41_gpu_direct_ring.hpp ds41_ring_wait_ready_band_kernel ported wait::wait_for_band
+include/ds41_gpu_direct_ring.hpp ds41_ring_wait_send_credit_1thread_kernel ported send::wait_for_credit
 include/ds41_sharded_reads.cuh rt_pack_qkv_shard_bf16 never
 include/ds41_sharded_reads.cuh rt_unpack_qkv_ag_bf16 ported shards::join_q_and_kv
 include/ds41_sharded_reads.cuh rt_unpack_rowshard_bf16 ported shards::join_rows
@@ -48,13 +48,13 @@ include/ds41_vision_roce_bcast.hpp ds41_vision_rx_begin_kernel todo 7 lines
 include/ds41_vision_roce_bcast.hpp ds41_vision_rx_commit_kernel todo 11 lines
 include/ds41_wormhole_roce.cuh __launch_bounds__ never 524 lines
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_2wave_unpack_kernel todo 119 lines
-include/ds41_wormhole_roce.cuh ds41_ring_wormhole_2wave_wait_1warp_kernel todo 74 lines
-include/ds41_wormhole_roce.cuh ds41_ring_wormhole_begin_op_kernel todo 43 lines
+include/ds41_wormhole_roce.cuh ds41_ring_wormhole_2wave_wait_1warp_kernel ported wait::wait_for_two_waves, and with _early for <true>, with _and_fetch for 256 threads
+include/ds41_wormhole_roce.cuh ds41_ring_wormhole_begin_op_kernel ported send::begin_waves <false>, send::begin_waves_early <true>
 include/ds41_wormhole_roce.cuh ds41_ring_wormhole_unpack_reduce_kernel todo 155 lines
-include/ds41_wormhole_roce.cuh ds41_ring_wormhole_wait_waves_1warp_kernel todo 69 lines
+include/ds41_wormhole_roce.cuh ds41_ring_wormhole_wait_waves_1warp_kernel ported wait::wait_for_four_waves, and with _early for <true>, with _and_fetch for 256 threads
 include/ds41_wormhole_roce.cuh ds41_wormhole_begin_op_kernel never 43 lines
-include/ds41_wormhole_roce.cuh ds41_wormhole_unpack_bf16_reduce_kernel todo 187 lines
-include/ds41_wormhole_roce.cuh ds41_wormhole_wait_waves_1warp_kernel todo 52 lines
+include/ds41_wormhole_roce.cuh ds41_wormhole_unpack_bf16_reduce_kernel never
+include/ds41_wormhole_roce.cuh ds41_wormhole_wait_waves_1warp_kernel never
 src/engine/02_comm_kernels.cuh ds41_ar_add4_and_bcast3_kernel ported link::add_four <false>, link::add_four_send_bf16 <true> off DS41_RING_DIRECT=0
 src/engine/02_comm_kernels.cuh ds41_ar_add_mapped_f32_kernel ported link::add_floats off DS41_RING_DIRECT=0
 src/engine/02_comm_kernels.cuh ds41_ar_add_mapped_f32_to_bf16_kernel ported link::add_floats_to_bf16 off DS41_RING_DIRECT=0

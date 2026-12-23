@@ -14,7 +14,7 @@ def library():
         os.replace(f'{made}.{os.getpid()}', made)
     lib = c.CDLL(made)
     for name in 'px_error px_find px_names px_params px_notes px_cover px_line'.split(): getattr(lib, name).restype = c.c_char_p
-    lib.px_open.restype = c.c_void_p
+    lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64
     return lib
 
 
@@ -37,6 +37,15 @@ class Slice:
 class At:
     """An address inside of a buffer, for a C++ kernel."""
     def __init__(self, name, offset=0): self.name, self.offset = name, offset
+
+
+class Struct:
+    """A struct by value, for a C++ kernel: its layout as `struct.pack` has it, and numbers, None, names of buffers and `At`s."""
+    def __init__(self, layout, *fields): self.layout, self.fields = layout, fields
+
+    def raw(self, buffers):
+        def field(it): return 0 if it is None else buffers[it].ctypes.data if isinstance(it, str) else buffers[it.name].ctypes.data + it.offset if isinstance(it, At) else it
+        return struct.pack('<' + self.layout, *map(field, self.fields))
 
 
 class Module:
@@ -79,6 +88,7 @@ class Module:
             elif isinstance(arg, At): put(struct.pack('<Q', buffers[arg.name].ctypes.data + arg.offset), p)
             elif arg is None: put(bytes(p[2]), p)
             elif isinstance(arg, bytes): put(arg, p)
+            elif isinstance(arg, Struct): put(arg.raw(buffers), p)
             elif isinstance(arg, np.generic): put(arg.tobytes(), p)
             elif isinstance(arg, bool): put(bytes([arg]) + bytes(p[2] - 1), p)
             elif isinstance(arg, float): put(struct.pack('<f' if p[2] == 4 else '<d', arg), p)
@@ -88,7 +98,7 @@ class Module:
         out = c.c_uint64()
         bad = LIB.px_run(self.handle, self.kernel(name), three(grid), three(block), bytes(data), c.c_uint64(len(data)), c.c_uint64(shared), (c.c_uint64 * len(flat))(*flat),
                          len(buffers), '\n'.join(buffers).encode(), jobs or int(os.environ.get('PTX_JOBS', '4')), c.c_uint64(limit), flip, int(reverse), int(races), c.c_uint64(seed), c.byref(out))
-        self.notes = LIB.px_notes().decode().strip()
+        self.notes = LIB.px_notes().decode().strip(); self.hinted = LIB.px_hinted()
         if bad: raise Wrong(f'{name}: {LIB.px_error().decode()}')
         return out.value
 
@@ -138,16 +148,18 @@ class Pair:
     def once(self, make, seed, flip=None, reverse=False, races=False, **sizes):
         rust_ran = 0
         buffers, cpp, port, *rest = make(np.random.default_rng(seed), **sizes); loose = rest[0] if rest else (); links = rest[1] if len(rest) > 1 else {}
-        cpp, port = ([it] if isinstance(it, Call) else it for it in (cpp, port)); sides = []
+        cpp, port = ([it] if isinstance(it, Call) else it for it in (cpp, port)); sides = []; hinted = []
         for module, calls in ((self.cuda, cpp), (self.rust, port)):
-            if flip and module is self.cuda and self.kept is not None: sides.append(self.kept); continue
-            mine = linked({n: fresh(b) for n, b in buffers.items()}, links)
+            if flip and module is self.cuda and self.kept is not None: sides.append(self.kept[0]); hinted.append(self.kept[1]); continue
+            hinted.append(0); mine = linked({n: fresh(b) for n, b in buffers.items()}, links)
             for it in calls:
                 ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000)
                 if module is self.rust: rust_ran = max(rust_ran, ran)
+                hinted[-1] += module.hinted
                 if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('race')}; self.notes |= {n for n in module.notes.split('\n') if n and not n.startswith('race')}
             sides.append(unlinked(mine, links))
-        self.kept = sides[0]; self.port = port; self.cpp = cpp
+        self.kept = sides[0], hinted[0]; self.port = port; self.cpp = cpp
+        if self.hints and (hinted[0] - hinted[1]) % 2 ** 64: return 'the two prefetch different lines'
         if not flip: self.longest = max(getattr(self, 'longest', 0), rust_ran)
         for n, b in buffers.items():
             if n not in loose and not np.array_equal(sides[0][n], sides[1][n]): return f'{n}: {differ(sides[0][n], sides[1][n], np.ascontiguousarray(b))}'
@@ -155,9 +167,9 @@ class Pair:
         self.changed = [n for n in buffers if not np.array_equal(sides[0][n], first[n])]
         return None
 
-    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None):
-        """`handover` says how blocks or warps order what looks like a race, if they do. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
-        start = time.time(); self.longest = 0; changes = False; self.races = [set(), set()]; self.notes = set()
+    def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False):
+        """`handover` says how blocks or warps order what looks like a race, if they do. With `hints`, prefetches count too. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
+        start = time.time(); self.longest = 0; self.hints = hints; changes = False; self.races = [set(), set()]; self.notes = set()
         try:
             for sizes in cases:
                 for seed in range(seeds):
