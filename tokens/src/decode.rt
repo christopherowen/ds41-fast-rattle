@@ -7,17 +7,10 @@ ghost { from Rattle.tokens.specs.Vocabulary use known };
 ghost { from Rattle.tokens.specs.Utf8 use Sound, nothing };
 ghost { from std.List use ◌++◌ };
 
+use calls::Letter;
 use crate::utf8::{read_from, Started, BAD, NOTHING};
 use crate::vocabulary::{known, same, Name, Vocabulary};
 use std::vec::Vec;
-
-/// A character of an answer. `control` says that it is from a control token, `｜DSML｜` or `</think>`. Other tokens can
-/// spell the same characters, and those mean nothing.
-#[derive(Clone, Copy)]
-pub struct Letter {
-    pub code: char,
-    pub control: bool,
-}
 
 pub(crate) const DSML: [char; 6] = ['｜', 'D', 'S', 'M', 'L', '｜'];
 pub(crate) const THINK_END: [char; 8] = ['<', '/', 't', 'h', 'i', 'n', 'k', '>'];

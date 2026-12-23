@@ -1,13 +1,14 @@
 -- From text to tokens and back.
 
 from Prim.Native.Nat use ℕ
+from Rattle.calls.types use Letter
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.tokens.specs.Decode use is_control, marked
 from Rattle.tokens.specs.Prompt use is_there
 from Rattle.tokens.specs.Utf8 use read
 from Rattle.tokens.specs.Vocabulary use find
 from Rattle.tokens.specs.Words use Vocabulary
-from Rattle.tokens.types use decode-Letter as Letter, prompt-Part as Part
+from Rattle.tokens.types use prompt-Part as Part
 from std.Bool use ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 
