@@ -7,6 +7,7 @@ from Rattle.core.specs.Text.Utf8 use encode_all
 from Rattle.core.crate.declarations use slice-RefSlice-Value
 from Rattle.tokens.crate.invariants.Lowest use lowest
 from Rattle.tokens.specs.Alphabet use bytes_of
+from Rattle.tokens.specs.BuiltIn use bytes_listed
 from Rattle.tokens.specs.Decode use all_tokens as joined_steps, marked, said_from
 from Rattle.tokens.specs.Kinds use kind, line_end, runs, space
 from Rattle.tokens.specs.Merge use encoded, joined, rank
@@ -295,4 +296,12 @@ abbrev pub prompt-push_image {𝓁} : given.prompt-push_image-given {𝓁, _}
 prompt-push_image = record {
   loop-left = λ now. now.tokens.old ++ many now.left ≡ now.args.tokens.old ++ many now.size;
   loop-left-measure = λ now. now.left;
+}
+
+-- ## The vocabulary of a server without one
+
+abbrev pub built_in-bytes_listed {𝓁} : given.built_in-bytes_listed-given {𝓁, _}
+built_in-bytes_listed = record {
+  loop-list = λ now. (length now.list ≤ 256) × (now.list ≡ bytes_listed (length now.list));
+  loop-list-measure = λ now. 256 - length now.list;
 }

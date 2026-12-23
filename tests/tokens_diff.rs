@@ -3,8 +3,8 @@
 //   rustc -O --crate-type lib --crate-name original WORK/original1214.rs
 //   rustc -O --extern original=liboriginal.rlib tests/tokens_diff.rs && ./tokens_diff COUNT SEED ./tokens_run
 //
-// Each case has a made-up vocabulary, prompts, and tokens to read. `COUNT` says how many. With 0, every character
-// stands beside others of each kind instead, so that the pieces show its own.
+// Each case has a made-up vocabulary, or the built-in one, prompts, and tokens to read. `COUNT` says how many. With 0,
+// every character stands beside others of each kind instead, so that the pieces show its own.
 use original::dsml_parser::MarkedText;
 use original::encoding1214::EncodedPrompt;
 use original::tokenizer1214::BpeTokenizer1214;
@@ -51,8 +51,9 @@ const SPECIALS: [&str; 20] = [
 ];
 
 const CHARACTERS: [&str; 60] = [
-    "a", "b", "e", "t", "h", "T", "Z", "n", " ", " ", " ", "  ", "\n", "\r", "\r\n", "\t", "\u{b}", "\u{c}", "\u{85}", "\u{a0}",
-    "\u{2028}", "\u{3000}", "0", "1", "9", "٣", "Ⅷ", "½", ".", ",", "!", "'", "\"", "{", "}", "<", ">", "｜", "|", "/", "_", "$", "+",
+    "a", "b", "e", "t", "h", "T", "Z", "n", " ", " ", " ", "  ", "\n", "\r", "\r\n", "\t", "\u{b}", "\u{c}", "\u{85}",
+    "\u{a0}", "\u{2028}", "\u{3000}", "0", "1", "9", "٣", "Ⅷ", "½", ".", ",", "!", "'", "\"", "{", "}", "<", ">", "｜",
+    "|", "/", "_", "$", "+",
     "€", "漢", "字", "語", "ひ", "カ", "ー", "한", "é", "e\u{301}", "\u{301}", "ß", "ж", "ا", "\u{200b}", "\u{200d}", "👩‍🚀",
 ];
 
@@ -199,7 +200,9 @@ fn put_vocabulary(input: &mut Vec<u8>, made: &Made) {
 }
 
 fn original(made: &Made) -> BpeTokenizer1214 {
-    let map = |list: &[(String, u32)]| list.iter().map(|(text, id)| (text.clone(), *id as i32)).collect::<HashMap<_, _>>();
+    let map = |list: &[(String, u32)]| -> HashMap<String, i32> {
+        list.iter().map(|(text, id)| (text.clone(), *id as i32)).collect()
+    };
     BpeTokenizer1214::from_parts(map(&made.texts), map(&made.specials), made.pairs.clone())
 }
 
@@ -231,7 +234,13 @@ fn put_head(expected: &mut Expected, original: &BpeTokenizer1214) {
 }
 
 // One prompt, given to both. The original wants text, so it gets U+FFFD for what isn't UTF-8.
-fn put_prompt(input: &mut Vec<u8>, expected: &mut Expected, original: &BpeTokenizer1214, parts: &[(bool, Vec<u8>)], sizes: &[u32]) {
+fn put_prompt(
+    input: &mut Vec<u8>,
+    expected: &mut Expected,
+    original: &BpeTokenizer1214,
+    parts: &[(bool, Vec<u8>)],
+    sizes: &[u32],
+) {
     let mut prompt = EncodedPrompt::new();
     number(input, parts.len());
     for (special, text) in parts {
@@ -262,14 +271,28 @@ fn put_prompt(input: &mut Vec<u8>, expected: &mut Expected, original: &BpeTokeni
     expected.put_marked(&mut original.decode_marked(&tokens));
 }
 
+// What `builtin_fallback` has, to know which IDs to ask for.
+fn built_in(letters: &[char]) -> Made {
+    let ids = [0, 1, 128803, 128804, 128798, 128799, 128815, 128816, 129269, 129270, 129271, 129272];
+    Made {
+        texts: (0..256usize).map(|byte| (spelled(letters, &[byte as u8]), byte as u32 + 10)).collect(),
+        specials: ids.map(|id| (String::new(), id)).to_vec(),
+        ..Made::default()
+    }
+}
+
 fn cases(count: usize, random: &mut Random, program: &str) {
     let letters = letters();
     let (mut prompts, mut merged, mut refused) = (0, 0, 0);
     for case in 0..count {
-        let made = vocabulary(random, &letters);
-        let original = original(&made);
+        let made = if case == 0 { built_in(&letters) } else { vocabulary(random, &letters) };
+        let original = if case == 0 { BpeTokenizer1214::builtin_fallback() } else { original(&made) };
         let (mut input, mut expected) = (Vec::new(), Expected::default());
-        put_vocabulary(&mut input, &made);
+        if case == 0 {
+            number(&mut input, u32::MAX as usize);
+        } else {
+            put_vocabulary(&mut input, &made);
+        }
         put_head(&mut expected, &original);
         let mut asked = 60;
         number(&mut input, asked);
@@ -286,7 +309,8 @@ fn cases(count: usize, random: &mut Random, program: &str) {
                 if !special && random.below(6) == 0 {
                     for _ in 0..1 + random.below(4) {
                         let place = random.below(text.len() + 1);
-                        text.insert(place, *random.of(&[0x80, 0xbf, 0xc0, 0xc3, 0xe0, 0xe6, 0xed, 0xf0, 0xf4, 0xff, 0xa0]));
+                        let bytes = [0x80, 0xbf, 0xc0, 0xc3, 0xe0, 0xe6, 0xed, 0xf0, 0xf4, 0xff, 0xa0];
+                        text.insert(place, *random.of(&bytes));
                     }
                 }
                 if !text.is_empty() {
@@ -328,7 +352,8 @@ fn cases(count: usize, random: &mut Random, program: &str) {
                 number(&mut input, step.len());
                 step.iter().for_each(|&id| number(&mut input, id as usize));
                 let mut out = MarkedText::default();
-                original.decode_marked_step(&step.iter().map(|&id| id as i32).collect::<Vec<_>>(), &mut pending, false, &mut out);
+                let step: Vec<i32> = step.iter().map(|&id| id as i32).collect();
+                original.decode_marked_step(&step, &mut pending, false, &mut out);
                 expected.put_marked(&mut out);
             }
             let mut out = MarkedText::default();
@@ -337,7 +362,8 @@ fn cases(count: usize, random: &mut Random, program: &str) {
         }
         let given = original.grammar_vocab();
         let given: HashMap<u32, &Vec<u8>> = given.0.iter().map(|(id, bytes)| (*id, bytes)).collect();
-        let asked: Vec<u32> = ids.iter().copied().chain(0..40).chain((0..40).map(|_| random.below(1 << 21) as u32)).collect();
+        let others = (0..40).map(|_| random.below(1 << 21) as u32);
+        let asked: Vec<u32> = ids.iter().copied().chain(0..40).chain(others).collect();
         number(&mut input, asked.len());
         for id in asked {
             number(&mut input, id as usize);
@@ -349,7 +375,10 @@ fn cases(count: usize, random: &mut Random, program: &str) {
         }
         check(&expected, &run(program, input));
     }
-    println!("{count} vocabularies, {prompts} prompts, all the same; {merged} with images, {refused} with a wrong count of them");
+    println!(
+        "{count} vocabularies, {prompts} prompts, all the same; {merged} with images, {refused} with a wrong count of \
+         them"
+    );
 }
 
 // Each character before and after one of each kind. The merges join the bytes on both sides of a place, so the tokens
@@ -383,7 +412,8 @@ fn characters(program: &str) {
         number(&mut input, list.len() * (2 * beside.len() + 1));
         for c in list {
             expected.case(format!("the character {c:?}"));
-            let texts = beside.iter().flat_map(|other| [format!("{other}{c}"), format!("{c}{other}")]).chain([format!("a{c}{c} {c}a")]);
+            let both = beside.iter().flat_map(|other| [format!("{other}{c}"), format!("{c}{other}")]);
+            let texts = both.chain([format!("a{c}{c} {c}a")]);
             for text in texts {
                 put_prompt(&mut input, &mut expected, &original, &[(false, text.into_bytes())], &[]);
             }

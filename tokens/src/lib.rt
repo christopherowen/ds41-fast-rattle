@@ -6,6 +6,7 @@
 #![total(derives)]
 
 mod alphabet;
+pub mod built_in;
 pub mod decode;
 mod kinds;
 mod merge;

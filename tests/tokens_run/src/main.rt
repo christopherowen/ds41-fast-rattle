@@ -1,13 +1,14 @@
 //! Makes tokens and texts with a vocabulary, for a comparison with the original.
 //!
-//! The input has a vocabulary: its tokens, its special tokens, and its merges. Then come prompts, tokens to read, and
-//! IDs to ask about. Each list has its length before it. Numbers have four bytes, the lowest first. The answers come in
-//! the same order.
+//! The input has a vocabulary: its tokens, its special tokens, and its merges, or 2^32 - 1 for the one that is built
+//! in. Then come prompts, tokens to read, and IDs to ask about. Each list has its length before it. Numbers have four
+//! bytes, the lowest first. The answers come in the same order.
 
 #![targets("x86_64-linux")]
 
 use std::io;
 use std::vec::Vec;
+use tokens::built_in::built_in;
 use tokens::decode::{Decoder, Letter};
 use tokens::prompt::{Misfit, Part};
 use tokens::trip::rehearse;
@@ -26,10 +27,7 @@ fn main() -> u8 {
 
 fn answer(input: &[u8], output: &mut Vec<u8>) {
     let mut at = 0;
-    let texts = listed(input, &mut at);
-    let specials = listed(input, &mut at);
-    let pairs = pairs(input, &mut at);
-    let vocabulary = match Vocabulary::load(texts.as_slice(), specials, pairs.as_slice()) {
+    let vocabulary = match load(input, &mut at) {
         Ok(vocabulary) => vocabulary,
         Err(wrong) => {
             match wrong {
@@ -66,6 +64,18 @@ fn answer(input: &[u8], output: &mut Vec<u8>) {
             None => put(0, output),
         }
     }
+}
+
+fn load(input: &[u8], at: &mut usize) -> Result<Vocabulary, Wrong> {
+    let mut start = *at;
+    if next(input, &mut start) == 0xffff_ffff {
+        *at = start;
+        return built_in();
+    }
+    let texts = listed(input, at);
+    let specials = listed(input, at);
+    let pairs = pairs(input, at);
+    Vocabulary::load(texts.as_slice(), specials, pairs.as_slice())
 }
 
 // The tokens of a prompt, those with images, and the text of the tokens.
