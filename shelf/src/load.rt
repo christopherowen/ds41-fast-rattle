@@ -1,0 +1,257 @@
+//! What a crash, or a stop, has left in the file.
+
+ghost {
+    from Rattle.shelf.specs.Calls use is_named, place_at
+};
+ghost { from Rattle.shelf.specs.Disk use Image, start };
+ghost {
+    from Rattle.shelf.specs.Load use
+        Finds, Reads, are_free, earlier, first_bits, first_full, first_marks, is_in, is_numbered, is_whole, known,
+        last_in, loaded, many, newest, opened, put, ranked, takes
+};
+ghost { from Rattle.shelf.specs.Safe use Right, Safe };
+ghost { from Rattle.shelf.specs.Sane use Sane };
+ghost { from Rattle.shelf.types use Record };
+ghost { from native.List use get_elem?, length };
+ghost { from std.Option use some };
+
+use crate::jobs::give;
+use crate::steps::fill;
+use crate::{BLOCK, ENTRIES, Found, Kept, Live, MOST, Mark, Owner, Place, Progress, Record, Shelf, Stage};
+use std::mem;
+use std::vec::Vec;
+
+/// `load_directory`: the shelf for a file that is there. `bits` is its bitmap, if it could be read, and `usage` its
+/// usage table. If two entries want the same block, the record with the higher number gets it. What can't stay is
+/// cleared and erased later.
+#[total]
+pub fn load(blocks: u32, ttl: u64, bits: Option<Vec<bool>>, mut found: Vec<Found>, usage: &[Live]) -> Shelf
+    requires { length found ≡ 512 }
+    ensures { result ≡ loaded blocks ttl bits found usage.now }
+    ensures sane { Sane result }
+    ensures safe {
+        (image : Image) (seq : ℕ) → Right image → Reads blocks bits found image
+            → ((entry : ℕ) (what : Record) → image.entries entry ≡ some what → what.meta.seq ≤ seq)
+            → Safe result (start (known seq image))
+    }
+    ensures finds { (image : Image) → Right image → Reads blocks bits found image → Finds found result.places }
+{
+    let mut shelf = open(blocks, ttl, bits, &found);
+    let mut left = ENTRIES;
+    while left > 0 {
+        if let Some(entry) = newest(&found)
+            && let Found::Valid(what) = mem::replace(&mut found[entry as usize], Found::Nothing)
+        {
+            let last = last_in(entry, &what, usage);
+            shelf.put(entry, what, last);
+        }
+        left -= 1;
+    }
+    shelf.rank();
+    shelf.late = false;
+    shelf.clock = 512;
+    shelf
+}
+
+#[total]
+fn open(blocks: u32, ttl: u64, bits: Option<Vec<bool>>, found: &[Found]) -> Shelf
+    ensures { result ≡ opened blocks ttl bits found.now }
+{
+    let mut places = Vec::new();
+    let mut left = ENTRIES;
+    while left > 0 {
+        places.push(Place::Empty);
+        left -= 1;
+    }
+    let mut marks = Vec::new();
+    for one in found {
+        marks.push(if let Found::Nothing = one { Mark::Clean } else { Mark::Stale });
+    }
+    let mut owners = Vec::new();
+    left = blocks;
+    while left > 0 {
+        owners.push(None);
+        left -= 1;
+    }
+    let (full, bits) = match bits {
+        Some(bits) if bits.len() == blocks as usize => (bits, Progress::Same),
+        _ => (all_full(blocks), Progress::Behind),
+    };
+    Shelf {
+        places,
+        marks,
+        owners,
+        full,
+        bits,
+        zeroed: Vec::new(),
+        stage: Stage::Idle,
+        doing: None,
+        late: false,
+        tidy: true,
+        next: 0,
+        seq: 0,
+        clock: 0,
+        ttl,
+    }
+}
+
+#[total]
+fn all_full(blocks: u32) -> Vec<bool>
+    ensures { result ≡ many blocks true }
+{
+    let mut full = Vec::new();
+    let mut left = blocks;
+    while left > 0 {
+        full.push(true);
+        left -= 1;
+    }
+    full
+}
+
+#[total]
+fn newest(found: &[Found]) -> Option<u32>
+    requires { length found.now ≡ 512 }
+    ensures { result ≡ newest 0 found.now None 0 }
+{
+    let (mut best, mut most) = (None, 0);
+    let mut entry: u32 = 0;
+    for one in found {
+        if let Found::Valid(what) = one && (best.is_none() || what.meta.seq > most) {
+            best = Some(entry);
+            most = what.meta.seq;
+        }
+        entry += 1;
+    }
+    best
+}
+
+#[total]
+fn last_in(entry: u32, what: &Record, usage: &[Live]) -> u64
+    ensures { result ≡ last_in (get_elem? usage.now entry) what.now }
+{
+    match usage.get(entry as usize) {
+        Some(live) if live.uid == what.meta.uid => live.last,
+        _ => what.meta.created,
+    }
+}
+
+/// Whether an entry can describe this record. `decode_entry` checks most of it.
+#[total]
+pub fn is_whole(what: &Record) -> bool
+    ensures { result ≡ is_whole what.now }
+{
+    let count = what.blocks.len();
+    what.meta.uid != 0
+        && (0 < count
+            && (count <= MOST as usize && (what.sums.len() == count && what.meta.bytes <= count as u64 * BLOCK)))
+}
+
+#[total]
+fn is_in(block: u32, blocks: &[u32]) -> bool
+    ensures { result ≡ is_in block blocks.now }
+{
+    for &one in blocks {
+        if one == block {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn are_free(blocks: &[u32], owners: &[Option<Owner>]) -> bool
+    ensures { result ≡ are_free blocks.now owners.now }
+{
+    let mut rest = blocks;
+    while let Some((&block, later)) = rest.split_first() {
+        if !((block as usize) < owners.len() && owners[block as usize].is_none()) || is_in(block, later) {
+            return false;
+        }
+        rest = later;
+    }
+    true
+}
+
+impl Shelf {
+    #[total]
+    fn is_numbered(&self, seq: u64) -> bool
+        ensures { result ≡ is_numbered seq self.now.places }
+    {
+        for place in &self.places {
+            let one = match place {
+                Place::Empty => continue,
+                Place::Stored(kept) => kept.what.meta.seq,
+                Place::Held(job) => job.what.meta.seq,
+            };
+            if one == seq {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[total]
+    fn takes(&self, what: &Record) -> bool
+        ensures { result ≡ takes what.now self.now }
+    {
+        is_whole(what)
+            && (!(self.is_named(what.meta.uid) || self.is_numbered(what.meta.seq))
+                && are_free(&what.blocks, &self.owners))
+    }
+
+    /// Takes a record that is on the disk.
+    #[total]
+    fn put(&mut self, entry: u32, what: Record, last: u64)
+        requires { Sane self.old }
+        requires here { entry < 512 }
+        ensures { self.new ≡ put entry what last self.old }
+    {
+        let takes = self.takes(&what);
+        if self.seq < what.meta.seq {
+            self.seq = what.meta.seq;
+        }
+        if !takes {
+            return;
+        }
+        give(&mut self.owners, entry, &what.blocks);
+        if !fill(&mut self.full, &what.blocks) {
+            self.bits = Progress::Behind;
+        }
+        self.marks[entry as usize] = Mark::Clean;
+        self.places[entry as usize] = Place::Stored(Kept { what, used: 0, last });
+    }
+
+    /// How many records were used before that.
+    #[total]
+    fn earlier(&self, last: u64, seq: u64) -> u64
+        requires { length self.now.places ≡ 512 }
+        ensures { result ≡ earlier last seq self.now.places }
+    {
+        let mut count: u64 = 0;
+        for place in &self.places {
+            if let Place::Stored(kept) = place
+                && (kept.last < last || (kept.last == last && kept.what.meta.seq < seq))
+            {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Puts the records in the order in which they were used.
+    #[total]
+    fn rank(&mut self)
+        requires { Sane self.old }
+        ensures { self.new ≡ ranked 512 0 self.old }
+    {
+        let mut entry: u32 = 0;
+        while entry < ENTRIES {
+            if let Place::Stored(kept) = &self.places[entry as usize] {
+                let last = kept.last;
+                let used = self.earlier(last, kept.what.meta.seq);
+                self.time(entry, used, last);
+            }
+            entry += 1;
+        }
+    }
+}

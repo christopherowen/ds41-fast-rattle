@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "label",
+    deps = [
+        "//digest",
+        "//shelf",
+        "//wire",
+        "@rattle//library/std",
+    ],
+)

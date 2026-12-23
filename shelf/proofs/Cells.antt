@@ -1,0 +1,130 @@
+-- What a change of the disk leaves possible.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Cells ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
+from Rattle.shelf.specs.Disk use
+    Cell, Content, Disk, Image, Junk, Last, Left, May, Of, Older, Synced, Tried, Unsure, Was, Wrote, Zeros, at
+from Rattle.shelf.specs.Safe use Apart, Has, Kept_on, Right, Sound, confirmed, synced_all, unsure_all
+from Rattle.shelf.specs.Sane use Fits
+from Rattle.shelf.types use Record, Sum
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## One cell
+
+pub at-here : {V : Type 0} (place : ℕ) (change : Cell V → Cell V) (cells : ℕ → Cell V) → at place change cells place
+    ≡ change (cells place)
+at-here place change cells = ap (λ test. cond test (change (cells place)) (cells place)) (same place)
+  where
+    same : (n : ℕ) → eqb n n ≡ true
+    same n = grind only
+
+pub at-other : {V : Type 0} (place : ℕ) (change : Cell V → Cell V) (cells : ℕ → Cell V) (other : ℕ) → other ≢ place
+    → at place change cells other ≡ cells other
+at-other place change cells other differs =
+    let isnt : eqb other place ≡ false = grind only differs in
+        ap (λ test. cond test (change (cells other)) (cells other)) isnt
+
+-- All that a crash may leave after was possible before.
+abbrev pub Within : {V : Type 0} → Cell V → Cell V → Type 0
+Within {V} after before = ((x : V) → May after x → May before x) × ((x : V) → Last after x → Last before x)
+
+pub within-same : {V : Type 0} (cell : Cell V) → Within cell cell
+within-same _ = (λ _ may. may, λ _ last. last)
+
+pub within-confirmed : {V : Type 0} (cell : Cell V) → Within (confirmed cell) cell
+within-confirmed (Was _) = (λ _ may. may, λ _ last. last)
+within-confirmed (Wrote _ _) = (λ _ may. may, λ _ last. last)
+within-confirmed (Tried _ _) =
+    (λ _ may. elim may [
+        | inl is ↦ inl (inl is)
+        | inr older ↦ elim older [ | inl last ↦ inl (inr last) | inr old ↦ inr old ]
+      ], λ _ last. inl last)
+within-confirmed (Synced _) = (λ _ may. may, λ _ last. last)
+within-confirmed (Unsure _) = (λ _ may. may, λ _ last. last)
+
+pub within-synced : {V : Type 0} (cell : Cell V) → Within (Synced cell) cell
+within-synced _ = (λ _ may. elim may [ | inl last ↦ inl last | inr never ↦ absurd never ], λ _ last. last)
+
+pub unsure-may : {V : Type 0} (cell : Cell V) (x : V) → May (Unsure cell) x → May cell x
+unsure-may _ _ may = elim may [ | inl last ↦ last | inr never ↦ absurd never ]
+
+pub synced-last : {V : Type 0} (cell : Cell V) (x : V) → May (Synced cell) x → Last cell x
+synced-last _ _ may = elim may [ | inl last ↦ last | inr never ↦ absurd never ]
+
+pub tried-may : {V : Type 0} (v : V) (cell : Cell V) (x : V) → May (Tried v cell) x → (x ≡ v) ⊎ May cell x
+tried-may _ _ _ may = elim may [
+  | inl last ↦ elim last [ | inl is ↦ inl is | inr last ↦ inr (inl last) ]
+  | inr old ↦ inr (inr old)
+]
+
+pub tried-new : {V : Type 0} (v : V) (cell : Cell V) → May (Tried v cell) v
+tried-new _ _ = inl (inl refl)
+
+pub wrote-may : {V : Type 0} (v : V) (cell : Cell V) (x : V) → May (Wrote v cell) x → (x ≡ v) ⊎ May cell x
+wrote-may _ _ _ may = elim may [ | inl is ↦ inl is | inr older ↦ inr older ]
+
+-- There is always something.
+pub last-some : {V : Type 0} (cell : Cell V) → (x : V) × Last cell x
+last-some (Was v) = (v, refl)
+last-some (Wrote v _) = (v, refl)
+last-some (Tried v _) = (v, inl refl)
+last-some (Synced cell) = last-some cell
+last-some (Unsure cell) = let (x, last) = last-some cell in (x, inl last)
+
+-- ## The whole disk
+
+pub record Shrinks (after before : Disk) : Type 0 where
+  pub entries : (entry : ℕ) (x : Option Record) → May (after.entries entry) x → May (before.entries entry) x
+  pub blocks : (block : ℕ) (x : Content) → May (after.blocks block) x → May (before.blocks block) x
+  pub bits : (block : ℕ) (x : Bool) → May (after.bits block) x → May (before.bits block) x
+
+pub sound-less : {after before : Disk} → Shrinks after before → Sound before → Sound after
+sound-less less sound = record {
+  whole = λ entry index block what sum may there that x is.
+      sound.whole entry index block what sum (less.entries entry (some what) may) there that x (less.blocks block x is);
+  fits = λ entry what may. sound.fits entry what (less.entries entry (some what) may);
+  marked = λ block x is not_zeros bit may. sound.marked block x (less.blocks block x is) not_zeros bit
+      (less.bits block bit may);
+  apart = λ one other what that this those. sound.apart one other what that (less.entries one (some what) this)
+      (less.entries other (some that) those);
+}
+
+-- ## After a crash
+
+pub left-right : {disk : Disk} {image : Image} → Sound disk → Left disk image → Right image
+left-right {disk} {image} sound left = record {
+  whole = λ entry index block what sum is there that.
+      sound.whole entry index block what sum (subst (May (disk.entries entry)) is (left.entries entry)) there that
+        (image.blocks block) (left.blocks block);
+  fits = λ entry what is. sound.fits entry what (subst (May (disk.entries entry)) is (left.entries entry));
+  marked = λ block not_zeros. sound.marked block (image.blocks block) (left.blocks block) not_zeros (image.bits block)
+      (left.bits block);
+  apart = λ one other what that this those.
+      sound.apart one other what that (subst (May (disk.entries one)) this (left.entries one))
+        (subst (May (disk.entries other)) those (left.entries other));
+}
+
+-- A block that may be anything is in no entry.
+pub junk-free : {disk : Disk} → Sound disk → (block : ℕ) → May (disk.blocks block) Junk
+    → (entry index : ℕ) (what : Record)
+    → May (disk.entries entry) (some what) → get_elem? what.blocks index ≢ some block
+junk-free {disk} sound block junk entry index what may there =
+    let (_, size) = sound.fits entry what may in
+    let (sum, that) = has_some what.sums index (rw size (at_bound what.blocks index there)) in
+    absurd (grind only (sound.whole entry index block what sum may there that Junk junk))
+
+pub apart-turned : {one other : Record} → Apart one other → Apart other one
+apart-turned apart = record {
+  names = λ same. apart.names (sym same);
+  numbers = λ same. apart.numbers (sym same);
+  blocks = λ here there block this that. apart.blocks there here block that this;
+}

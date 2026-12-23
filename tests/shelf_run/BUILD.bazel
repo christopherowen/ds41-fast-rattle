@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Keeps a shelf for tests/shelf_diff.cpp, which is its disk. The engine doesn't have it.
+rattle_binary(
+    name = "shelf_run",
+    deps = [
+        "//label",
+        "//shelf",
+        "@rattle//library/std",
+    ],
+)
