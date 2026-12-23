@@ -1,0 +1,172 @@
+-- Which texts a grammar accepts.
+--
+-- `Accepts g text` is the definition. Everything else in this file says what its parts are. As in `Texts`, a language is
+-- given what has to come after it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.grammar.specs.Names use has, with
+from Rattle.grammar.specs.Search use all_there, look, same_bytes
+from Rattle.grammar.specs.Step use below, is_digit, is_e, unused
+from Rattle.grammar.specs.Texts use Begins, Byte, Character, End, Gap, Lang, Never, is_space
+from Rattle.grammar.types use
+    node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers,
+    node-Object as Object, node-Texts as Texts, state-Used as Used
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- One of these words.
+abbrev pub OneOf : List (List ℕ) → Lang → Lang
+OneOf words K text = (i : ℕ) × (word : List ℕ) × (get_elem? words i ≡ some word) × Begins word K text
+
+-- ## Texts
+
+-- So many characters, and the quote. `K` gets what they add to `so_far`.
+mod _ {A : Type 0} (add : A → ℕ → A) where
+  abbrev pub Letters : (count : ℕ) → A → (A → Lang) → Lang
+  Letters zero so_far K = Byte 34 (K so_far)
+  Letters (suc count) so_far K = Character add so_far (λ it. Letters count it K)
+
+-- If only the count of characters matters.
+abbrev pub skip : Unit {0} → ℕ → Unit {0}
+skip it _ = it
+
+abbrev pub AtMost : Option ℕ → ℕ → Type 0
+AtMost none _ = Unit {0}
+AtMost (some most) count = count ≤ most
+
+-- After the first quote.
+abbrev pub TextOf : Texts → Lang → Lang
+TextOf Texts.Never _ _ = ⊥
+TextOf (Texts.Any least most) K text = (count : ℕ) × (least ≤ count × AtMost most count) × Letters skip count tt (λ _. K) text
+TextOf (Texts.These words) K text = OneOf words K text
+
+-- ## Numbers
+
+-- Any count of digits.
+abbrev pub Digits : Lang → Lang
+Digits K [] = K []
+Digits K (c ∷ rest) = K (c ∷ rest) ⊎ ((is_digit c ≡ true) × Digits K rest)
+
+abbrev pub Digits1 : Lang → Lang
+Digits1 _ [] = ⊥
+Digits1 K (c ∷ rest) = (is_digit c ≡ true) × Digits K rest
+
+-- After `e`.
+abbrev pub Power : Lang → Lang
+Power _ [] = ⊥
+Power K (c ∷ rest) = Digits1 K (c ∷ rest) ⊎ ((c ≡ 43 ⊎ c ≡ 45) × Digits1 K rest)
+
+abbrev pub MayPower : Lang → Lang
+MayPower K [] = K []
+MayPower K (c ∷ rest) = K (c ∷ rest) ⊎ ((is_e c ≡ true) × Power K rest)
+
+-- After the digits before the dot.
+abbrev pub MayFraction : Bool → Lang → Lang
+MayFraction false K text = K text
+MayFraction true K [] = K []
+MayFraction true K (c ∷ rest) = MayPower K (c ∷ rest) ⊎ ((c ≡ 46) × Digits1 (MayPower K) rest)
+
+-- After the minus.
+abbrev pub Whole : Bool → Lang → Lang
+Whole _ _ [] = ⊥
+Whole fractions K (c ∷ rest) =
+    ((c ≡ 48) × MayFraction fractions K rest)
+      ⊎ ((is_digit c ≡ true) × ¬ (c ≡ 48) × Digits (MayFraction fractions K) rest)
+
+abbrev pub Signed : Bool → Lang → Lang
+Signed _ _ [] = ⊥
+Signed fractions K (c ∷ rest) = Whole fractions K (c ∷ rest) ⊎ ((c ≡ 45) × Whole fractions K rest)
+
+-- A number at the very end of the text may have one space after it.
+abbrev pub AfterNumber : Lang → Lang
+AfterNumber K [] = K []
+AfterNumber K (c ∷ rest) = K (c ∷ rest) ⊎ ((is_space c ≡ true) × (rest ≡ []) × K [])
+
+abbrev pub NumberOf : Numbers → Lang → Lang
+NumberOf Numbers.Never _ _ = ⊥
+NumberOf (Numbers.Any fractions) K text = Signed fractions K text
+NumberOf (Numbers.These words) K text = OneOf words K text
+
+-- ## Objects and lists
+
+
+-- `Value which K` is a value with the node `which`.
+mod _ (Value : ℕ → Lang → Lang) where
+  -- After a name, a value that has the node `value`. Then `K`, which may begin with spaces.
+  abbrev pub Pair : (value : ℕ) → Lang → Lang
+  Pair value K = Gap 8 (Byte 58 (Gap 8 (Value value (Gap 8 K))))
+
+  -- What a name means. A name that isn't in the list may come again and again.
+  abbrev pub Named : List Name → (other : ℕ) → Used → (Used → Lang) → List ℕ → Lang
+  Named names other used K typed text =
+      ((i : ℕ) × (name : Name) × (get_elem? names i ≡ some name) × (name.name ≡ typed) × (has used i ≡ false)
+        × Pair name.value (K (with used i)) text)
+      ⊎ (((i : ℕ) (name : Name) → get_elem? names i ≡ some name → ¬ (name.name ≡ typed)) × Pair other (K used) text)
+
+
+  -- A name with its quotes, and its value.
+  abbrev pub Member : List Name → Option ℕ → Used → (Used → Lang) → Lang
+  Member names none used K = Byte 34 λ text.
+      (i : ℕ) × (name : Name) × (get_elem? names i ≡ some name) × (has used i ≡ false)
+        × Begins name.written (Pair name.value (K (with used i))) text
+  Member names (some other) used K = Byte 34 λ text.
+      (count : ℕ) × Letters (λ typed c. typed ++ [ c ]) count [] (Named names other used K) text
+
+  -- So many more names, each after a comma, and the end.
+  abbrev pub Members : (count : ℕ) → Object → Used → Lang → Lang
+  Members zero object used K text = (all_there object.names used ≡ true) × Byte 125 K text
+  Members (suc count) object used K text =
+      Byte 44 (Gap 8 (Member object.names object.others used λ used. Members count object used K)) text
+
+  -- After `{`.
+  abbrev pub ObjectOf : Object → Lang → Lang
+  ObjectOf object K = Gap 8 λ text.
+      Members zero object unused K text
+        ⊎ ((count : ℕ) × Member object.names object.others unused (λ used. Members count object used K) text)
+
+  -- So many more values, each after a comma, and the end.
+  abbrev pub Values : (count : ℕ) → Items → (there : ℕ) → Lang → Lang
+  Values zero list there K text = (list.least ≤ there) × Byte 93 K text
+  Values (suc count) list there K text =
+      (below list.most there ≡ true)
+      × Byte 44 (Gap 8 (Value list.items (Gap 8 (Values count list (suc there) K)))) text
+
+  -- After `[`.
+  abbrev pub ListOf : Items → Lang → Lang
+  ListOf list K = Gap 8 λ text.
+      Values zero list 0 K text
+        ⊎ ((count : ℕ) × (below list.most 0 ≡ true) × Value list.items (Gap 8 (Values count list 1 K)) text)
+
+-- ## Values
+
+abbrev pub Word : Bool → List ℕ → Lang → Lang
+Word may word K text = (may ≡ true) × Begins word K text
+
+abbrev pub InObject : Option Object → (Object → Lang) → Lang
+InObject none _ _ = ⊥
+InObject (some object) K text = K object text
+
+abbrev pub InList : Option Items → (Items → Lang) → Lang
+InList none _ _ = ⊥
+InList (some list) K text = K list text
+
+abbrev pub Plain : Node → Lang → Lang
+Plain node K text =
+    Word node.yes [ 116, 114, 117, 101 ] K text ⊎ Word node.no [ 102, 97, 108, 115, 101 ] K text
+      ⊎ Word node.null [ 110, 117, 108, 108 ] K text ⊎ Byte 34 (TextOf node.text K) text
+      ⊎ NumberOf node.number (AfterNumber K) text
+
+-- Any value with this node, with at most `room` objects and lists inside of each other.
+abbrev pub Value : List Node → (room which : ℕ) → Lang → Lang
+Value nodes zero which K text = Plain (look nodes which) K text
+Value nodes (suc room) which K text =
+    Plain (look nodes which) K text
+      ⊎ Byte 123 (InObject (look nodes which).object λ object. ObjectOf (Value nodes room) object K) text
+      ⊎ Byte 91 (InList (look nodes which).list λ list. ListOf (Value nodes room) list K) text
+
+abbrev pub Accepts : Grammar → Lang
+Accepts g = Gap 8 (Value g.nodes 12 g.root End)

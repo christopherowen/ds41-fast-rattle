@@ -6,5 +6,6 @@ from std.List use append-nil, append_assoc
 pub mod Characters
 pub mod Goals
 pub mod Search
+pub mod Through
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
