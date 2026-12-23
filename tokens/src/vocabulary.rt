@@ -2,7 +2,8 @@
 //!
 //! Ports of `from_parts`, `special_token_id`, `contains_token_id` and `grammar_vocab`.
 
-ghost { from Rattle.tokens.specs.Vocabulary use Holds, find, place_of, same };
+ghost { from Rattle.tokens.specs.Vocabulary use Holds, Whole, find, known, merge_of, named, place_of, put, resolve, same };
+ghost { from Rattle.tokens.specs.Vocabulary use with_special, with_text };
 ghost { from Rattle.tokens.types use vocabulary-Listed as Listed };
 ghost { from native.List use drop, length };
 ghost { from Prim.Native.Nat use ◌<◌ };
@@ -11,6 +12,8 @@ ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
 use crate::alphabet::{bytes_of, letter_of};
 use crate::merge::{Merge, Merges};
 use std::vec::Vec;
+
+ghost { from RattleGenerated.Prelude use Err, Ok };
 
 /// A token's ID must be less than this.
 pub const LIMIT: u32 = 1 << 20;
@@ -130,4 +133,120 @@ impl Texts {
         }
         None
     }
+}
+
+/// The tokens, and the merges between them. `Whole` in `specs` says what holds in each.
+#[derive(Drop)]
+pub struct Vocabulary {
+    /// By ID.
+    names: Vec<Name>,
+    specials: Vec<Listed>,
+    /// The token of each byte.
+    starts: Vec<u32>,
+    merges: Merges,
+    ghost whole: { Whole names specials starts merges },
+}
+
+#[total]
+fn known(names: &[Name], id: u32) -> &Name
+    ensures { result.now ≡ known names.now id }
+{
+    if id as usize >= names.len() {
+        return &Name::Free;
+    }
+    &names[id as usize]
+}
+
+/// Gives a token its name. New IDs before it are free.
+#[total]
+fn put(names: &mut Vec<Name>, id: u32, name: Name)
+    ensures { names.new ≡ put names.old id name }
+{
+    while names.len() <= id as usize {
+        names.push(Name::Free);
+    }
+    names[id as usize] = name;
+}
+
+#[total]
+fn add_special(names: &mut Vec<Name>, listed: &Listed) -> Result<(), Wrong>
+    ensures {
+        with_special names.old listed.now ≡ elim result [ Ok _ ↦ Ok names.new | Err wrong ↦ Err wrong ]
+    }
+{
+    let id = listed.id;
+    if id >= LIMIT {
+        return Err(Wrong::TooLarge(id));
+    }
+    let Name::Free = known(names, id) else { return Err(Wrong::Twice(id)) };
+    put(names, id, Name::Special(listed.text.clone()));
+    Ok(())
+}
+
+#[total]
+fn add_text(names: &mut Vec<Name>, listed: &Listed) -> Result<(), Wrong>
+    ensures {
+        with_text names.old listed.now ≡ elim result [ Ok _ ↦ Ok names.new | Err wrong ↦ Err wrong ]
+    }
+{
+    let id = listed.id;
+    if id >= LIMIT {
+        return Err(Wrong::TooLarge(id));
+    }
+    match known(names, id) {
+        Name::Free => {}
+        Name::Text(_) => return Err(Wrong::Twice(id)),
+        Name::Special(text) => return if same(text, &listed.text) { Ok(()) } else { Err(Wrong::Twice(id)) },
+    }
+    put(names, id, Name::Text(bytes_of(&listed.text)));
+    Ok(())
+}
+
+/// The token of a text that is no special token's.
+#[total]
+fn resolve(names: &[Name], list: &Texts, text: &[char]) -> Option<u32>
+    ensures { (texts : List Listed) → Holds list.now texts → result ≡ resolve names.now texts text.now }
+{
+    let id = list.find(text)?;
+    match known(names, id) {
+        Name::Text(_) => Some(id),
+        _ => None,
+    }
+}
+
+#[total]
+fn merge_of(names: &[Name], list: &Texts, pair: &Pair) -> Option<Merge>
+    ensures { (texts : List Listed) → Holds list.now texts → result ≡ merge_of names.now texts pair.now }
+{
+    let left = resolve(names, list, &pair.left)?;
+    let right = resolve(names, list, &pair.right)?;
+    let mut both = pair.left.clone();
+    both.extend_from_slice(&pair.right);
+    let result = resolve(names, list, &both)?;
+    Some(Merge { left, right, result })
+}
+
+#[total]
+fn names_of(specials: &[Listed], texts: &[Listed]) -> Result<(Vec<Name>, Texts), Wrong>
+    ensures {
+        elim result [
+          | Ok made ↦ (named specials.now texts.now ≡ Ok made.0) × Holds made.1 texts.now
+          | Err wrong ↦ named specials.now texts.now ≡ Err wrong
+        ]
+    }
+{
+    let mut names = Vec::new();
+    let mut at = 0;
+    while at < specials.len() {
+        add_special(&mut names, &specials[at])?;
+        at += 1;
+    }
+    let mut list = Texts::new(texts.len());
+    let mut next = 0;
+    while next < texts.len() {
+        add_text(&mut names, &texts[next])?;
+        list.add(Listed { text: texts[next].text.clone(), id: texts[next].id });
+        next += 1;
+    }
+    Ok((names, list))
 }

@@ -13,7 +13,7 @@ from Rattle.tokens.specs.Table use found
 from Rattle.tokens.specs.Tree use Sound as SoundTree, leaves, size
 from Rattle.tokens.specs.Utf8 use Sound, read_from
 from Rattle.tokens.types use merge-Entry as Entry, merge-Merge as Merge, tree-Tree as Tree, vocabulary-Listed as Listed
-from Rattle.tokens.specs.Vocabulary use Holds, find, hash, same
+from Rattle.tokens.specs.Vocabulary use Holds, find, hash, named, put, same, with_specials, with_texts
 from RattleGenerated.Prelude use Some
 from RattleOwnership.References use MutValue, RefValue
 from native.List use drop, get_elem?, length, take
@@ -157,4 +157,22 @@ vocabulary-impl-Texts-find = record {
   loop-at = λ now.
       (list : List Listed) → Holds now.self.now list → find (drop now.at now.some.now) now.text.now ≡ find list now.text.now;
   loop-at-measure = λ now. length now.some - now.at;
+}
+
+abbrev pub vocabulary-put {𝓁} : given.vocabulary-put-given {𝓁, _}
+vocabulary-put = record {
+  loop-names = λ now. put now.names.old now.id now.name ≡ put now.args.names.old now.id now.name;
+  loop-names-measure = λ now. now.id + 1 - length now.names;
+}
+
+abbrev pub vocabulary-names_of {𝓁} : given.vocabulary-names_of-given {𝓁, _}
+vocabulary-names_of = record {
+  loop-at = λ now.
+      (now.at ≤ length now.specials.now)
+      × (with_specials now.names (drop now.at now.specials.now) ≡ with_specials [] now.specials.now);
+  loop-at-measure = λ now. length now.specials - now.at;
+  loop-next = λ now.
+      (now.next ≤ length now.texts.now) × Holds now.list (take now.next now.texts.now)
+      × (with_texts now.names (drop now.next now.texts.now) ≡ named now.specials.now now.texts.now);
+  loop-next-measure = λ now. length now.texts - now.next;
 }

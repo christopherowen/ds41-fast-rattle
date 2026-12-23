@@ -1,12 +1,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Vocabulary {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌<◌
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, drop_next, same_or_not
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same, drop_next, same_or_not, take_next
 use Rattle.tokens.crate.needs {𝓁} as goal
-from Rattle.tokens.specs.Vocabulary use Holds, find, hash, place_of, placed, same
-from Rattle.tokens.types use vocabulary-Listed as Listed
-from RattleGenerated.Prelude use Some
-from native.List use drop, get_elem?, length, length-append, length-set, set
+from Rattle.core.specs.Traits.Clone use AreClones, Equal, all_equal
+from Rattle.core.specs.Traits.Clone use same as same_item
+from Rattle.tokens.specs.Vocabulary use Holds, find, hash, known, named, place_of, placed, put, same, with_special, with_specials, with_text, with_texts
+from Rattle.tokens.types use Free, vocabulary-Listed as Listed, vocabulary-Name as Name
+from RattleGenerated.Prelude use Err, Ok, Some
+from native.List use drop, drop_of_length-le, get_elem?, length, length-append, length-set, set, take, take_of_length-le
 from std.Bool use false
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
@@ -107,3 +109,92 @@ vocabulary-impl-Texts-add-returns it list holds =
                 grind only (other, it.place_of-at.ensures.value, it.len.ensures.value, it.deref.ensures.value) in
             grind only (before, after, none, len, append-nil (placed at (length old) list))
       ]
+
+-- ## Names
+
+copied : {one other : List ℕ} → AreClones Equal one other → other ≡ one
+copied are = all_equal same_item _ _ are
+
+-- Out of the list, all are free.
+known-past : (names : List Name) (id : ℕ) → length names ≤ id → known names id ≡ Free
+known-past [] id past = refl
+known-past (name ∷ rest) zero past = absurd (omega only (past))
+known-past (name ∷ rest) (suc id) past = known-past rest id (omega only (past))
+
+known-at : (names : List Name) (id : ℕ) (name : Name) → get_elem? names id ≡ Some name → known names id ≡ name
+known-at [] id name is = grind (is)
+known-at (first ∷ rest) zero name is = grind (is)
+known-at (first ∷ rest) (suc id) name is = known-at rest id name is
+
+pub vocabulary-known-returns-then-id-len : goal.vocabulary-known-returns-then-id-len-goal
+vocabulary-known-returns-then-id-len it =
+    sym (known-past it.args.names.now it.args.id (grind only (it.if-id-len.is, it.len.ensures.value)))
+
+pub vocabulary-known-returns : goal.vocabulary-known-returns-goal
+vocabulary-known-returns it = sym (known-at it.args.names.now it.args.id it.element-names.value it.element-names.is)
+
+put-free : (names : List Name) (id : ℕ) (name : Name) → length names ≤ id → put (names ++ [ Free ]) id name ≡ put names id name
+put-free [] zero name past = refl
+put-free [] (suc id) name past = refl
+put-free (first ∷ rest) zero name past = absurd (omega only (past))
+put-free (first ∷ rest) (suc id) name past = ap (λ it. first ∷ it) (put-free rest id name (omega only (past)))
+
+put-set : (names : List Name) (id : ℕ) (name : Name) → id < length names → put names id name ≡ set names id name
+put-set [] id name in_list = absurd (omega only (in_list))
+put-set (first ∷ rest) zero name in_list = refl
+put-set (first ∷ rest) (suc id) name in_list = ap (λ it. first ∷ it) (put-set rest id name (omega only (in_list)))
+
+pub vocabulary-put-loop-names-preserved : goal.vocabulary-put-loop-names-preserved-goal
+vocabulary-put-loop-names-preserved it =
+    grind (put-free it.loop-names.names it.args.id it.args.name, it.loop-names-test.is, it.loop-names.invariant,
+      it.push.ensures.value)
+
+pub vocabulary-put-returns : goal.vocabulary-put-returns-goal
+vocabulary-put-returns it =
+    grind (put-set it.loop-names.names it.args.id it.args.name, it.loop-names-test.is, it.loop-names.invariant)
+
+pub vocabulary-names_of-returns-in_err-add_special : goal.vocabulary-names_of-returns-in_err-add_special-goal
+vocabulary-names_of-returns-in_err-add_special it =
+    let step = drop_next it.args.specials.now it.loop-at.at it.element-specials.is in
+    let (_, same) = it.loop-at.invariant in
+    let wrong : with_special it.loop-at.names it.element-specials.value ≡ Err it.in_err-add_special.field-0 =
+        grind (it.add_special.ensures.value, it.in_err-add_special.is) in
+    grind only (step, same, wrong)
+
+pub vocabulary-names_of-loop-at-preserved : goal.vocabulary-names_of-loop-at-preserved-goal
+vocabulary-names_of-loop-at-preserved it =
+    let step = drop_next it.args.specials.now it.loop-at.at it.element-specials.is in
+    let (_, same) = it.loop-at.invariant in
+    let added : with_special it.loop-at.names it.element-specials.value ≡ Ok it.borrow-add_special.new =
+        grind (it.add_special.ensures.value, it.in_ok-add_special.is) in
+    (omega, grind only (step, same, added, it.at.is))
+
+pub vocabulary-names_of-returns-in_err-add_text : goal.vocabulary-names_of-returns-in_err-add_text-goal
+vocabulary-names_of-returns-in_err-add_text it =
+    let step = drop_next it.args.texts.now it.loop-next.next it.element-texts.is in
+    let (_, _, same) = it.loop-next.invariant in
+    let wrong : with_text it.loop-next.names it.element-texts.value ≡ Err it.in_err-add_text.field-0 =
+        grind (it.add_text.ensures.value, it.in_err-add_text.is) in
+    grind only (step, same, wrong)
+
+pub vocabulary-names_of-loop-next-preserved : goal.vocabulary-names_of-loop-next-preserved-goal
+vocabulary-names_of-loop-next-preserved it =
+    let step = drop_next it.args.texts.now it.loop-next.next it.element-texts.is in
+    let (_, holds, same) = it.loop-next.invariant in
+    let added : with_text it.loop-next.names it.element-texts.value ≡ Ok it.borrow-add_text.new =
+        grind (it.add_text.ensures.value, it.in_ok-add_text.is) in
+    let more = it.add.ensures.value (take it.loop-next.next it.args.texts.now) holds in
+    let so_far = take_next it.args.texts.now it.loop-next.next it.element-texts.is in
+    let new_list : take it.next.result it.args.texts.now
+          ≡ take it.loop-next.next it.args.texts.now ++ [ record { text = it.clone.result; id = it.element-texts.value.id; } ] =
+        grind only (so_far, it.next.is, copied it.clone.ensures.value) in
+    (omega, subst (Holds it.borrow-add.new) (sym new_list) more, grind only (step, same, added, it.next.is))
+
+pub vocabulary-names_of-returns : goal.vocabulary-names_of-returns-goal
+vocabulary-names_of-returns it =
+    let (_, holds, same) = it.loop-next.invariant in
+    let all : take it.loop-next.next it.args.texts.now ≡ it.args.texts.now =
+        take_of_length-le it.args.texts.now (grind only (it.loop-next-test.is, it.len-3.ensures.value)) in
+    let end : drop it.loop-next.next it.args.texts.now ≡ [] =
+        drop_of_length-le it.args.texts.now (grind only (it.loop-next-test.is, it.len-3.ensures.value)) in
+    (grind only (same, end), subst (Holds it.loop-next.list) all holds)
