@@ -1,0 +1,129 @@
+    if tokens % 32 == 0 { tokens / 32 } else { tokens / 32 + 1 }
+=>
+    tokens / 32
+----
+    row[at] |= 1 << (token % 32) as u32;
+=>
+    row[at] = 1 << (token % 32) as u32;
+----
+    let count = if width < row.len() { width } else { row.len() };
+=>
+    let count = row.len();
+----
+                self.states.truncate(entry.keep + 1);
+
+=>
+
+----
+read_on(&mut self.states, grammar, word(words, entry.token), entry.keep)
+=>
+read_on(&mut self.states, grammar, word(words, entry.token), 0)
+----
+            if entry.keep < self.states.len() {
+=>
+            if entry.keep + 1 < self.states.len() {
+----
+one[i] == other[i]
+=>
+one[i] <= other[i]
+----
+    all.as_mut_slice().sort_unstable();
+
+=>
+
+----
+        before = word;
+
+=>
+
+----
+        if word.len() > 0 && token != end as usize {
+=>
+        if token != end as usize {
+----
+        if token != end as usize {
+            allow(free
+=>
+        {
+            allow(free
+----
+        let mut any = grammar.complete(state) && allow(row.as_mut_slice(), end);
+=>
+        let mut any = grammar.complete(state);
+----
+        if any { Some(row) } else { None }
+=>
+        Some(row)
+----
+        let first = if self.end == 0 { 1 } else { 0 };
+=>
+        let first = 0;
+----
+        let state = if until.is_none() { Some(grammar.start()) } else { None };
+=>
+        let state = Some(grammar.start());
+----
+            if token == vocabulary.end() {
+                return Advance::DeadEnd;
+            }
+
+=>
+
+----
+            return if grammar.complete(&state) { Advance::Complete } else { Advance::DeadEnd };
+=>
+            return Advance::Complete;
+----
+        if is_over(&next) {
+            return Advance::Complete;
+        }
+
+=>
+
+----
+        if !vocabulary.goes_on(&grammar, &next) {
+            return Advance::DeadEnd;
+        }
+
+=>
+
+----
+            place = next;
+
+=>
+
+----
+        if is_over(&next) { None } else { Some(Some(next)) }
+=>
+        Some(Some(next))
+----
+    is_after && state.stack.is_empty()
+=>
+    is_after
+----
+    if word.is_empty() {
+        return None;
+    }
+
+=>
+
+----
+                None => words.extend_from_copies(zeros(self.width).as_slice()),
+=>
+                None => {}
+----
+        0 < count && count <= MOST_ROWS &&
+=>
+        count <= MOST_ROWS &&
+----
+        Some(rows + 4 * (known * width))
+=>
+        Some(rows + 4 * (rows * width))
+----
+        if flag > 1 || (flag == 1 && rest.len() < width) {
+=>
+        if flag == 1 && rest.len() < width {
+----
+    if staged.known() == sent.head.known as usize { Some(staged) } else { None }
+=>
+    Some(staged)
