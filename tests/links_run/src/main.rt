@@ -1,0 +1,278 @@
+//! One rank, which does what `tests/links_check.cpp` tells it.
+//!
+//! Both sides send messages in turn: a count, and then so many numbers, all of four bytes with the lowest first. Times are
+//! in milliseconds from now. The answer is a list too.
+//!
+//! 0, the letters of a list of ranks: 1 and for each its address and port in five numbers, or 0.
+//! 1, a time, the job in two numbers, the transport, the rank, the count of ranks and of layers, the address and port of
+//! rank 0 in five numbers, and the 16 of the agreement: 0 if all are there and agree, 1 and the ranks that a problem
+//! names, or 2.
+//! 2, a time, a vote: 1 for yes, 2 for no, 3 if the links are broken. 3 is the same for the barrier.
+//! 4, a time, words: 1 and the words of all ranks, or 0.
+//! 5, a time, a command: 1 if it is told, 2 if there is no such command, 0 if the links are broken.
+//! 6, two times: 1 and the command that came, 2 if none did, or 0.
+//! 7, a time, words: 1 if rank 0 got them. 8, a time, a count: 1 and the words of all workers, or 0.
+//! 9, a time: 1, and the links are closed.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use links::agree::Agreed;
+use links::clock;
+use links::commands::{Polled, Told};
+use links::meet::{self, Home, Started};
+use links::peers;
+use links::star::Links;
+use links::votes::{Verdict, Vote};
+use std::io;
+use std::vec::Vec;
+use wire::agreement;
+use wire::command;
+use wire::handshake::{Greeting, Transport};
+
+fn main() -> u8
+    always io { ⊤ }
+{
+    let mut links: Option<Links> = None;
+    while let Some(message) = read_message() {
+        let mut at = 0;
+        let kind = next(&message, &mut at);
+        let answer = if kind == 0 {
+            peers_in(&message)
+        } else if kind == 1 {
+            let (found, answer) = start(&message);
+            links = found;
+            answer
+        } else {
+            match links {
+                Some(ref mut links) => work(links, kind, &message),
+                None => one(0),
+            }
+        };
+        if !write_message(&answer) {
+            return 1;
+        }
+    }
+    0
+}
+
+fn next(message: &Vec<u32>, at: &mut usize) -> u32 {
+    let word = if *at < message.len() { message[*at] } else { 0 };
+    *at = at.wrapping_add(1);
+    word
+}
+
+fn one(word: u32) -> Vec<u32> {
+    let mut all = Vec::new();
+    all.push(word);
+    all
+}
+
+fn rest(message: &Vec<u32>, from: usize) -> Vec<u32> {
+    let (mut words, mut at) = (Vec::new(), from);
+    while at < message.len() {
+        words.push(message[at]);
+        at += 1;
+    }
+    words
+}
+
+/// A second has passed since the clock's zero, so a clock that doesn't work gives a time that is over.
+fn after(time: u32) -> u64
+    always io { ⊤ }
+{
+    match clock::now() {
+        Some(now) => now.saturating_add(time as u64 * 1_000_000),
+        None => 0,
+    }
+}
+
+fn peers_in(message: &Vec<u32>) -> Vec<u32> {
+    let (mut text, mut at) = (Vec::new(), 1);
+    while at < message.len() {
+        text.push((message[at] % 256) as u8);
+        at += 1;
+    }
+    if text.len() > 60_000 {
+        return one(0);
+    }
+    let Some(found) = peers::parse(text.as_slice()) else {
+        return one(0);
+    };
+    let mut answer = one(1);
+    for &peer in found.as_slice() {
+        let [a, b, c, d] = peer.address;
+        answer.push(a as u32);
+        answer.push(b as u32);
+        answer.push(c as u32);
+        answer.push(d as u32);
+        answer.push(peer.port as u32);
+    }
+    answer
+}
+
+fn start(message: &Vec<u32>) -> (Option<Links>, Vec<u32>)
+    always io { ⊤ }
+{
+    let mut at = 1;
+    let deadline = after(next(message, &mut at));
+    let (low, high) = (next(message, &mut at), next(message, &mut at));
+    let transport = if next(message, &mut at) == 0 { Transport::Roce } else { Transport::SparkNet };
+    let greeting = Greeting {
+        transport,
+        rank: next(message, &mut at),
+        ranks: next(message, &mut at),
+        layers: next(message, &mut at),
+    };
+    let address = [byte(message, &mut at), byte(message, &mut at), byte(message, &mut at), byte(message, &mut at)];
+    let port = (next(message, &mut at) % 65_536) as u16;
+    let home = Home { job: high as u64 * 4_294_967_296 + low as u64, greeting, address, port };
+    let Some(own) = agreement::decode(rest(message, at).as_slice()) else {
+        return (None, one(3));
+    };
+    match meet::start(&home, &own, deadline) {
+        Started::Ready(links) => (Some(links), one(0)),
+        Started::Differ(found) => {
+            let mut answer = one(1);
+            for problem in found.as_slice() {
+                answer.push((problem.rank % 65_536) as u32);
+            }
+            (None, answer)
+        }
+        Started::Failed => (None, one(2)),
+    }
+}
+
+fn byte(message: &Vec<u32>, at: &mut usize) -> u8 {
+    (next(message, at) % 256) as u8
+}
+
+fn work(links: &mut Links, kind: u32, message: &Vec<u32>) -> Vec<u32>
+    always io { ⊤ }
+{
+    let mut at = 1;
+    let time = next(message, &mut at);
+    let deadline = after(time);
+    if kind == 2 || kind == 3 {
+        let word = next(message, &mut at);
+        let vote = if word == 1 {
+            Vote::Yes
+        } else if word == 2 {
+            Vote::No
+        } else {
+            Vote::Fatal
+        };
+        let verdict = if kind == 2 { links.vote(vote, deadline) } else { links.meet(vote, deadline) };
+        return match verdict {
+            Verdict::Yes => one(1),
+            Verdict::No => one(2),
+            Verdict::Broken => one(3),
+        };
+    }
+    if kind == 4 {
+        let own = rest(message, 2);
+        if own.len() > 65_536 {
+            return one(0);
+        }
+        return with(links.gather(own.as_slice(), deadline));
+    }
+    if kind == 5 {
+        let Some((command, _)) = command::decode(rest(message, 2).as_slice()) else {
+            return one(3);
+        };
+        return match links.tell(&command, deadline) {
+            Told::Yes => one(1),
+            Told::NoSuch => one(2),
+            Told::Broken => one(0),
+        };
+    }
+    if kind == 6 {
+        let last = after(next(message, &mut at));
+        if links.rank() == 0 || deadline > last {
+            return one(4);
+        }
+        return match links.poll(deadline, last) {
+            Polled::Got(command) => match command::encode(&command) {
+                Some(words) => with(Some(words)),
+                None => one(5),
+            },
+            Polled::Nothing => one(2),
+            Polled::Broken => one(0),
+        };
+    }
+    if kind == 7 {
+        let body = rest(message, 2);
+        if body.len() > 65_536 || links.rank() == 0 {
+            return one(4);
+        }
+        return one(if links.answer(body.as_slice(), deadline) { 1 } else { 0 });
+    }
+    if kind == 8 {
+        let count = next(message, &mut at);
+        if count > 65_536 || links.rank() != 0 {
+            return one(4);
+        }
+        return with(links.answers(count, deadline));
+    }
+    links.stop(deadline);
+    one(1)
+}
+
+fn with(words: Option<Vec<u32>>) -> Vec<u32> {
+    match words {
+        Some(words) => {
+            let mut all = one(1);
+            all.extend_from_copies(words.as_slice());
+            all
+        }
+        None => one(0),
+    }
+}
+
+fn read_message() -> Option<Vec<u32>>
+    always io { ⊤ }
+{
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let words = words_of(&input);
+        if words.len() > 0 && words.len() - 1 >= words[0] as usize {
+            return Some(rest(&words, 1));
+        }
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return None;
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+fn words_of(input: &Vec<u8>) -> Vec<u32> {
+    let (mut words, mut at) = (Vec::new(), 0);
+    while at < input.len() / 4 {
+        words.push(u32::from_le_bytes([input[4 * at], input[4 * at + 1], input[4 * at + 2], input[4 * at + 3]]));
+        at += 1;
+    }
+    words
+}
+
+fn write_message(message: &Vec<u32>) -> bool
+    always io { ⊤ }
+{
+    let mut output = Vec::new();
+    output.extend_from_copies(&((message.len() % 4_294_967_296) as u32).to_le_bytes());
+    let mut at = 0;
+    while at < message.len() {
+        output.extend_from_copies(&message[at].to_le_bytes());
+        at += 1;
+    }
+    let mut rest = output.as_slice();
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return false;
+        };
+        rest = rest.split_at(count).1;
+    }
+    true
+}
