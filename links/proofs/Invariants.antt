@@ -2,7 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.links.crate.given as given
 from Rattle.wire.specs use AreWords, bytes
-from Rattle.links.specs.Talk use Talk
+from Rattle.links.specs.Round use Closes, Talks, heard, told
+from Rattle.links.specs.Talk use Talk, Timely
 from native.List use length
 from std.List use List, [], ◌++◌
 from std.Path use ◌≡◌
@@ -30,4 +31,25 @@ frame-whole_words = record {
       (bytes now.found ++ now.rest.now ≡ now.raw.now) × (length now.found * 4 + length now.rest.now ≡ length now.raw.now)
       × (length now.rest.now % 4 ≡ 0) × AreWords now.found;
   loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub star-hear_all {𝓁} : given.star-hear_all-given {𝓁, _}
+star-hear_all = record {
+  loop-socket = λ now.
+      (done : List ℕ) × (done ++ now.socket-iterator ≡ now.sockets.now) × (length now.all ≡ now.count * length done)
+      × Talks now.deadline now.io.old (heard now.turn now.kind now.count done now.all) now.io.now;
+}
+
+abbrev pub star-tell_all {𝓁} : given.star-tell_all-given {𝓁, _}
+star-tell_all = record {
+  loop-socket = λ now.
+      (done : List ℕ) × (done ++ now.socket-iterator ≡ now.sockets.now)
+      × Talks now.deadline now.io.old (told now.turn now.kind now.body.now done) now.io.now;
+}
+
+abbrev pub star-close_all {𝓁} : given.star-close_all-given {𝓁, _}
+star-close_all = record {
+  loop-socket = λ now.
+      Timely 0 now.io.old now.io.now
+      × ((after : _) → Closes now.socket-iterator now.io.now after → Closes now.sockets.now now.io.old after);
 }

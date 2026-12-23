@@ -45,11 +45,15 @@ takes socket size = request "recvfrom_no_address" [ socket, size, 0x40, 0 ] []
 abbrev pub waits : (entry span : List ℕ) → SystemRequest
 waits entry span = request "ppoll" [ 1, 1, 0 ] [ entry, span ]
 
+abbrev pub closes : (socket : ℕ) → SystemRequest
+closes socket = request "close" [ socket ] []
+
 -- The calls that never wait.
 pub data IsQuick : SystemRequest → Type 0 where
   looks_at_clock : IsQuick looks
   sends_some : {socket : ℕ} {bytes : List ℕ} → IsQuick (sends socket bytes)
   takes_some : {socket size : ℕ} → IsQuick (takes socket size)
+  closes_one : {socket : ℕ} → IsQuick (closes socket)
 
 -- The clock shows a time, and the wait right after it isn't longer than what is left then.
 pub record IsWait (deadline : ℕ) (clock call : Exchange) : Type 0 where

@@ -5,6 +5,7 @@ from Rattle.links.specs.Talk use
     EndsLate, EndsLost, IsQuick, IsWait, Talk, Timely, Waits, bytes_of, is_lost, looks, looks_at_clock, nothing_yet, quick, rested, sends,
     sends_some, silent, sent, takes, takes_some, took, too_late, waited, waits_once
 use Rattle.links.specs.Talk as talks
+from Rattle.links.specs.Round use Passed, Talks, and_then, nobody_yet
 from Rattle.links.types use talk-Came as Came
 from Rattle.std.specs.System.Io use Exchange, bytes_read, bytes_written, count_of
 from Rattle.std.specs.System.Linux use Appends
@@ -151,3 +152,8 @@ pub ends_lost : {asked : SystemRequest} {now after : List Exchange} {result : �
     → result ≤ℤ pos 0 → ¬ (result ≡ neg_ℤ (pos 11)) → ¬ (result ≡ neg_ℤ (pos 4)) → EndsLost after
 ends_lost {now} {result} made same small not_again not_interrupted =
     (now, made.call, made.is_next, subst (λ it. is_lost it ≡ true) same (is_over result small not_again not_interrupted))
+
+pub talks_timely : {deadline : ℕ} {before : List Exchange} {done : List Passed} {now : List Exchange}
+    → Talks deadline before done now → Timely deadline before now
+talks_timely nobody_yet = nothing_yet
+talks_timely (and_then _ earlier talk) = timely_then (talks_timely earlier) (timely talk)

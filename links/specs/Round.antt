@@ -1,0 +1,107 @@
+-- What a rank says and hears over all of its sockets.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.links.specs.Frame use IsStrange, MissedBy, frame_bytes
+from Rattle.links.specs.Talk use Talk, closes
+from Rattle.links.types use star-Links as Links
+from Rattle.std.specs.System.Io use Exchange
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use drop, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- All that passes over one socket, until the next one's turn.
+pub record Passed : Type 0 where
+  pub socket : ℕ
+  pub went : List ℕ
+  pub came : List ℕ
+
+pub data Talks (deadline : ℕ) (before : List Exchange) : List Passed → (now : List Exchange) → Type 0 where
+  nobody_yet : Talks deadline before [] before
+  and_then : {done : List Passed} {middle now : List Exchange} (next : Passed)
+      → Talks deadline before done middle → Talk next.socket deadline middle next.went next.came now
+      → Talks deadline before (done ++ [ next ]) now
+
+-- One message of `count` words from each socket. `all` has them one after another.
+abbrev pub heard : (turn kind count : ℕ) (sockets all : List ℕ) → List Passed
+heard _ _ _ [] _ = []
+heard turn kind count (socket ∷ rest) all =
+    record { socket = socket; went = []; came = frame_bytes turn kind (take count all) }
+      ∷ heard turn kind count rest (drop count all)
+
+-- The same message to each socket.
+abbrev pub told : (turn kind : ℕ) (body sockets : List ℕ) → List Passed
+told _ _ _ [] = []
+told turn kind body (socket ∷ rest) =
+    record { socket = socket; went = frame_bytes turn kind body; came = [] } ∷ told turn kind body rest
+
+-- The first sockets gave their messages, and the next one didn't.
+pub record HeardPart (deadline turn kind count : ℕ) (sockets : List ℕ) (before after : List Exchange) : Type 0 where
+  pub done : List ℕ
+  pub all : List ℕ
+  pub socket : ℕ
+  pub rest : List ℕ
+  pub came : List ℕ
+  pub are : done ++ socket ∷ rest ≡ sockets
+  pub talks : Talks deadline before
+      (heard turn kind count done all ++ [ record { socket = socket; went = []; came = came } ]) after
+  pub why : MissedBy deadline after
+      ⊎ IsStrange (record { turn = turn; kind = kind; fewest = count; most = count }) came
+
+-- The first sockets got the message, and the next one a part of it.
+pub record ToldPart (deadline turn kind : ℕ) (body sockets : List ℕ) (before after : List Exchange) : Type 0 where
+  pub done : List ℕ
+  pub socket : ℕ
+  pub rest : List ℕ
+  pub went : List ℕ
+  pub left : List ℕ
+  pub are : done ++ socket ∷ rest ≡ sockets
+  pub talks : Talks deadline before
+      (told turn kind body done ++ [ record { socket = socket; went = went; came = [] } ]) after
+  pub part : went ++ left ≡ frame_bytes turn kind body
+  pub why : MissedBy deadline after
+
+abbrev pub Closes : (sockets : List ℕ) (before after : List Exchange) → Type 0
+Closes [] before after = before ≡ after
+Closes (socket ∷ rest) before after =
+    (call : Exchange) × (call.request ≡ closes socket) × Closes rest (before ++ [ call ]) after
+
+-- ## The links of a rank
+
+-- Rank 0 has a socket for each worker, and a worker one for rank 0. Broken links have none.
+abbrev pub Fits : (rank ranks : ℕ) (sockets : List ℕ) → Type 0
+Fits rank ranks sockets =
+    (rank < ranks) × (1 < ranks) × (ranks ≤ 64)
+    × ((sockets ≡ []) ⊎ (length sockets ≡ cond (eqb rank 0) (ranks - 1) 1))
+
+abbrev pub next : (turn : ℕ) → ℕ
+next turn = (turn + 1) % 2 ^ 32
+
+abbrev pub broken : Links → Links
+broken links = record links { sockets = [] }
+
+abbrev pub after_turn : Links → Links
+after_turn links = record links { turn = next links.turn }
+
+-- Nothing happens if the links are broken. Otherwise they are closed after what went wrong.
+abbrev pub Breaks : Links → (Wrong : (before after : List Exchange) → Type 0) → (before after : List Exchange) → Type 0
+Breaks links Wrong before after =
+    ((links.sockets ≡ []) × (before ≡ after))
+    ⊎ ((middle : List Exchange) × Wrong before middle × Closes links.sockets middle after)
+
+abbrev pub Says : (deadline kind : ℕ) (body : List ℕ) (old new : Links) (before after : List Exchange) → Bool → Type 0
+Says deadline kind body old new before after true =
+    (new ≡ after_turn old) × Talks deadline before (told old.turn kind body old.sockets) after
+Says deadline kind body old new before after false =
+    (new ≡ broken old) × Breaks old (ToldPart deadline old.turn kind body old.sockets) before after
+
+abbrev pub Hears : (deadline kind count : ℕ) (old new : Links) (before after : List Exchange) → Option (List ℕ) → Type 0
+Hears deadline kind count old new before after (some all) =
+    (new ≡ after_turn old) × (length all ≡ count * length old.sockets)
+    × Talks deadline before (heard old.turn kind count old.sockets all) after
+Hears deadline kind count old new before after none =
+    (new ≡ broken old) × Breaks old (HeardPart deadline old.turn kind count old.sockets) before after
