@@ -71,12 +71,12 @@ const NOBODY: Choice = Choice {
 /// `DsparkStreamMailbox` (include/ds41_engram_draft_prefetch.hpp:179), from which the CPU reads the draft as it grows.
 #[repr(C, align(64))]
 pub struct Mailbox {
-    pub generation: u64,
-    pub drafts: i32,
-    pub depths: i32,
+    pub generation: Word<u64>,
+    pub drafts: Word<i32>,
+    pub depths: Word<i32>,
     /// How many tokens there are.
     pub steps: SystemAtomicU32,
-    pub space: [u32; 11],
+    pub space: [Word<u32>; 11],
     pub tokens: [Word<i32>; MAIL],
     pub seconds: [Word<i32>; MAIL],
     pub thirds: [Word<i32>; MAIL],
@@ -84,6 +84,7 @@ pub struct Mailbox {
 
 /// `DraftPublication` (include/ds41_dspark_fast_body.cuh:181), which a kernel writes before each draft.
 #[repr(C)]
+#[derive(Clone, Copy, DeviceCopy)]
 pub struct Publication {
     /// A choice for each step.
     pub choices: *const Word<Choice>,
