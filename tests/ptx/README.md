@@ -13,6 +13,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `original.sh` | Compiles ds41-fast's kernels to PTX |
 | `launched.py` | Finds the kernels that ds41-fast can launch, from its object files. The result is in `kernels/launched.txt` |
 | `lists.py` | Checks the lists in `kernels/*/kernels.txt` against that |
+| `fused.py` | Shows whether `ptxas` fuses the sums and products of a kernel |
 
 ```sh
 tests/ptx/original.sh ../ds41-fast /tmp/original                         # nvcc of CUDA 13.5, about 8 minutes
@@ -30,7 +31,8 @@ What a test does, for each of its cases:
   load or store that isn't plain, at a wider scope. The bytes would be the same here either way. `order='...'` says why it's fine.
 - `ptxas` may make one instruction of a multiply and the sum that uses it when neither names a rounding mode (`mul.f32`, not
   `mul.rn.f32`), which changes the last bit. If either kernel has such a pair, both run again with the pairs fused, with the
-  first and with the second product of a sum, and have to agree there too. `fused='...'` says why it's fine.
+  first and with the second product of a sum, and have to agree there too. If they don't, `fused.py` shows what `ptxas` makes of
+  the C++. If it fuses the pair, the port has to (`mul_add`). If not, `fused='...'` says so, with the counts and the version.
 - An asynchronous copy arrives as late as it may: at the wait for it. Until then its bytes are spoiled.
 - Memory outside of the buffers can't be read or written, and an access has to be aligned.
 - Then it spoils results of the Rust kernel's instructions, one at a time, and counts how many of them change the outcome. If few
