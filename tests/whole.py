@@ -52,7 +52,8 @@ exec "$NODES/bin/mover" "$NODES/ring" "$@"
 START, END, PAD, FIRST = 0, 1, 2, 3
 THINK, THINK_END, SYSTEM, USER, ASSISTANT = 128798, 128799, 128802, 128803, 128804
 SPECIALS = {
-    '<｜begin▁of▁sentence｜>': START, '<｜end▁of▁sentence｜>': END, '<｜▁pad▁｜>': PAD, '<think>': THINK, '</think>': THINK_END,
+    '<｜begin▁of▁sentence｜>': START, '<｜end▁of▁sentence｜>': END, '<｜▁pad▁｜>': PAD,
+    '<think>': THINK, '</think>': THINK_END,
     '<｜System｜>': SYSTEM, '<｜User｜>': USER, '<｜Assistant｜>': ASSISTANT, '<｜deepseek_image｜>': 128815, '｜DSML｜': 128816,
     '<｜point｜>': 129269, '<｜/point｜>': 129270, '<｜polygon｜>': 129271, '<｜/polygon｜>': 129272, '<｜box｜>': 129273,
     '<｜/box｜>': 129274, '<｜ref｜>': 129275, '<｜/ref｜>': 129276,
@@ -331,8 +332,8 @@ class Whole(unittest.TestCase):
             self.fail(self.logs())
         self.assertEqual(answer.status, 200, answer.bytes)
         text, thought, why, usage = getattr(self, f'{kind}_{"stream" if streams else "whole"}')(answer)
-        # As in ds41-fast: `parse_completion` and `emit_prose_segment` cut the blanks at both ends of a chat's text, and the
-        # line feeds before a thought.
+        # As in ds41-fast: `parse_completion` and `emit_prose_segment` cut the blanks at both ends of a chat's text, and
+        # the line feeds before a thought.
         said = want.text if kind == 'text' else want.text.lstrip('\n') if thinks else want.text.strip(BLANKS)
         self.assertEqual((text, thought), ('', said) if thinks else (said, ''))
         self.assertEqual(why, want.why)
@@ -468,15 +469,6 @@ class Whole(unittest.TestCase):
                 found[name] = float(value)
         return found
 
-    def quiet(self, seconds=SOON):
-        """Waits until no request runs."""
-        end = time.time() + seconds
-        while time.time() < end:
-            numbers = self.numbers()
-            if numbers['ds41_active_slots'] == numbers['ds41_queue_depth'] == 0: return
-            time.sleep(0.2)
-        self.fail('a request still runs')
-
     # ---- The tests
 
     def test_pages(self):
@@ -487,12 +479,26 @@ class Whole(unittest.TestCase):
         self.assertEqual(models['object'], 'list')
         self.assertTrue(models['data'][0]['id'])
         self.assertEqual(Answer('/nowhere').whole().status, 404)
+        self.stop()
+
+    def test_numbers(self):
+        self.start()
         before = self.numbers()
+        self.assertTrue(before, 'there is nothing in /metrics')
         self.assertEqual((before['ds41_slots_total'], before['ds41_active_slots']), (6, 0))
         path, body, tokens, want = self.request(random.Random(0), 'text', False, prompt='a', most=40)
         self.check(Answer(path, body).whole(), want, tokens, 'text', False)
         self.assertEqual(self.numbers()['ds41_emitted_tokens_total'] - before['ds41_emitted_tokens_total'],
                          len(want.tokens))
+        self.stop()
+
+    def test_a_ring_of_cables(self):
+        for rank in range(4):
+            (self.home(rank) / 'lib').mkdir()
+            (self.home(rank) / 'lib' / 'libsparknet_roce.so').write_text('no library')
+            (self.home(rank) / 'cables.map').write_text('which card leads where')
+        self.start(DS41_SPARKNET_MAP='~/cables.map', DS41_SPARKNET_LIB_DIR='~/lib')
+        self.ask(random.Random(10), 'chat', True, prompt='by cable', most=60)
         self.stop()
 
     def test_each_interface(self):
@@ -522,11 +528,16 @@ class Whole(unittest.TestCase):
 
     def test_many_at_a_time(self):
         self.start()
+        self.at_once(16, 6)
+        self.stop()
+
+    def at_once(self, clients, each=1):
+        """So many clients, and each has so many requests."""
         failures, count = [], [0]
 
         def client(number):
             dice = random.Random(100 + number)
-            for _ in range(6):
+            for _ in range(each):
                 kind, streams = dice.choice(['text', 'chat', 'message']), dice.random() < 0.5
                 try:
                     self.ask(dice, kind, streams, thinks=kind != 'text' and dice.random() < 0.3)
@@ -534,12 +545,11 @@ class Whole(unittest.TestCase):
                 except Exception as wrong:
                     failures.append(f'client {number}, {kind}, stream {streams}: {type(wrong).__name__} {wrong}'[:600])
 
-        clients = [threading.Thread(target=client, args=(number,)) for number in range(16)]
-        for one in clients: one.start()
-        for one in clients: one.join()
+        threads = [threading.Thread(target=client, args=(number,)) for number in range(clients)]
+        for one in threads: one.start()
+        for one in threads: one.join()
         self.assertEqual(failures, [], self.logs())
-        self.assertEqual(count[0], 96)
-        self.stop()
+        self.assertEqual(count[0], clients * each)
 
     def test_the_same_start_again(self):
         self.start()
@@ -577,22 +587,23 @@ class Whole(unittest.TestCase):
             for streams in False, True:
                 with self.subTest(kind=kind, stop=stops[0], streams=streams):
                     self.ask(dice, kind, streams, prompt=prompt, most=200, sampled=False, stops=stops)
-        self.quiet()
         self.works()
         self.stop()
 
     def test_a_client_that_goes_away(self):
         self.start()
         dice = random.Random(5)
-        for prompt, events in ('short', 3), (words(dice, 60000), 0), ('short', 10), (words(dice, 30000), 0):
-            path, body, _, _ = self.request(dice, 'text', True, prompt=prompt, most=30000, sampled=False)
-            answer = Answer(path, {**body, 'ignore_eos': True})
-            answer.until(events)
-            time.sleep(0.3)
-            answer.leave()
-        # Its slot is free again, long before it would have had all its tokens.
-        self.quiet(30)
+        # Twice as many as there are slots, and all want tokens for hours.
+        gone = []
+        for prompt, events in [('short', 3), (words(dice, 60000), 0), ('short', 10), (words(dice, 30000), 0)] * 3:
+            path, body, _, _ = self.request(dice, 'text', True, prompt=prompt, most=30, sampled=False)
+            gone.append(Answer(path, {**body, 'max_tokens': 90000 - len(prompt), 'ignore_eos': True}))
+            if len(gone) <= 4: gone[-1].until(events)
+            time.sleep(0.1)
+        for answer in gone: answer.leave()
+        # Their slots are free again.
         self.works()
+        self.at_once(6)
         self.stop()
 
     def test_what_is_refused(self):

@@ -8,8 +8,9 @@
 // what has to be added up over all ranks goes to rank 0 through it, and the sums come back. The pack of `Load` is the
 // text `toy WORDS FEW MEMORY BAD CHANCE`, as in `Mover::load`, or a file whose first line that is.
 //
-// `Open`, `Connect` and `Start` may come after `Load`, in this order. Then the ranks meet at `Connect`, and else when
-// they have to add something up. The offers have made-up addresses, but each says whose it is.
+// `Open` or the order with a map of the cables, `Connect` and `Start` may come after `Load`, in this order. Then the
+// ranks meet at `Connect`, and else when they have to add something up. The offers have made-up addresses, but each
+// says whose it is.
 //
 // The launcher gives a real mover two arguments: the Engram's hash file, and the folder of its tables. If they come
 // after RING, the files of this rank have to be there.
@@ -130,26 +131,31 @@ private:
 
 // ---- The set-up of the ring
 
-constexpr u32 kOpen = 33, kConnect = 34, kStart = 35, kNobody = ~0u;
+constexpr u32 kOpen = 33, kConnect = 34, kStart = 35, kCables = 36, kNobody = ~0u;
+// How many words a rank offers if all reach each other through a switch, and how many if cables connect them.
+constexpr size_t kBySwitch = 105, kByCables = 207;
 
 // An offer of a rank: its number, ten sizes, two addresses, and the keys of its buffers. `tests/ranks_check.py` has the
 // same.
-List offer_of(u32 rank) {
+List offer_of(u32 rank, size_t count) {
     List offer{rank};
     offer.insert(offer.end(), 10, 7);
     offer.insert(offer.end(), 2, 0);
     for (int rail = 0; rail < 2; ++rail) offer.insert(offer.end(), {10, 0, 0, rank});
-    offer.insert(offer.end(), 84, rank);
+    offer.resize(count, rank);
     return offer;
 }
+
+bool is_there(const std::string &path) { return (bool)std::ifstream(path); }
 
 class Rails {
 public:
     // The answer to an order of the set-up, or nothing if it is another one. All come once, right after `Load`.
     List obey(u32 rank, const List &order, Ring &ring) {
         const u32 kind = order[0];
-        if (kind < kOpen || kind > kStart) { over_ = over_ || kind != kLoad; return {}; }
-        need(!over_ && rank < kRanks && kind == next_, "the set-up of the ring comes in another order");
+        if (kind < kOpen || kind > kCables) { over_ = over_ || kind != kLoad; return {}; }
+        need(!over_ && rank < kRanks && (kind == kCables ? kOpen : kind) == next_,
+            "the set-up of the ring comes in another order");
         ++next_;
         Words from(order);
         from.at = 2;
@@ -158,11 +164,19 @@ public:
             const std::string first = from.letters(), second = from.letters();
             need(!first.empty() && !second.empty() && first != second, "two network cards that aren't two");
             from.end();
-            return message(kOpen, offer_of(rank));
+            return message(kOpen, offer_of(rank, offer_));
+        }
+        if (kind == kCables) {
+            const std::string map = from.letters();
+            need(is_there(map), "there is no map of the cables at " + map);
+            from.end();
+            offer_ = kByCables;
+            return message(kCables, offer_of(rank, offer_));
         }
         if (kind == kConnect) {
-            for (u32 other = 0; other < kRanks; ++other) for (u32 word : offer_of(other)) need(from.one() == word,
-                "rank " + std::to_string(other) + " has offered something else");
+            for (u32 other = 0; other < kRanks; ++other) for (u32 word : offer_of(other, offer_)) {
+                need(from.one() == word, "rank " + std::to_string(other) + " has offered something else");
+            }
             from.end();
             ring.join(rank);
             List heard;
@@ -177,6 +191,7 @@ public:
 
 private:
     u32 next_ = kOpen;
+    size_t offer_ = kBySwitch;
     bool over_ = false;
 };
 
@@ -197,8 +212,6 @@ List with_pack(List order) {
 }
 
 void answer_with(const List &answer) { give(1, answer.data(), 4 * answer.size()); }
-
-bool is_there(const std::string &path) { return (bool)std::ifstream(path); }
 
 // `hash` and `folder` are null if nobody has said them.
 void serve(Mover &mover, Ring &ring, const char *hash, const char *folder) {
