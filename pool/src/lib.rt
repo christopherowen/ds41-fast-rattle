@@ -8,7 +8,17 @@
 
 ghost { from native.List use get_or, set, take };
 
+mod slots;
+
+pub use slots::Slots;
 use std::vec::Vec;
+
+/// The caller has to copy page `from` to page `to` before anything writes to either.
+#[derive(Copy, Clone)]
+pub struct Copied {
+    pub from: u32,
+    pub to: u32,
+}
 
 /// What `own_last` did.
 #[derive(Copy, Clone)]

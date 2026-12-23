@@ -1,0 +1,116 @@
+-- One step for each of a slot's four tables.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Four ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs use empties
+from Rattle.pool.specs.Slots use Kept, Listed, Moves, Only, Others
+from Rattle.pool.types use Copied
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, set
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The tables of the first `source` sources have what they should, and no other one has changed.
+pub record Done {A : Type 0} (slot source : ℕ) (other : A) (Fits : ℕ → A → Type 0) (before now : List A)
+    : Type 0 where
+  pub rest : (table : ℕ) → (table / 4 ≢ slot) ⊎ (4 * slot + source ≤ table) → get_or now table other ≡ get_or before table other
+  pub done : (s : ℕ) → s < source → Fits s (get_or now (4 * slot + s) other)
+
+pub begin : {A : Type 0} {slot : ℕ} {other : A} {Fits : ℕ → A → Type 0} {before : List A}
+    → Done slot 0 other Fits before before
+begin = record { rest = λ _ _. refl; done = λ s below. absurd (omega only below) }
+
+pub next : {A : Type 0} {slot source : ℕ} {other : A} {Fits : ℕ → A → Type 0} {before now after : List A}
+    → source < 4
+    → Done slot source other Fits before now
+    → Others (4 * slot + source) other now after
+    → Fits source (get_or after (4 * slot + source) other)
+    → Done slot (source + 1) other Fits before after
+next {slot} {source} {other} {Fits} {after} below so_far same fits = record {
+  rest = λ table outside.
+      same table (λ is. elim outside [
+        | inl another ↦ another (omega only (is, below))
+        | inr later ↦ omega only (is, later)
+      ])
+      ∙ so_far.rest table (elim outside [ inl another ↦ inl another | inr later ↦ inr (omega only later) ]);
+  done = λ s earlier. elim (same_or_not s source) [
+    | inl is ↦ subst (λ it. Fits it (get_or after (4 * slot + it) other)) (sym is) fits
+    | inr differs ↦
+        subst (Fits s) (sym (same (4 * slot + s) (λ is. differs (omega only is))))
+          (so_far.done s (omega only (earlier, differs)))
+  ];
+}
+
+pub turn : {A : Type 0} {slot source : ℕ} {other : A} {Fits Fits' : ℕ → A → Type 0} {before now : List A}
+    → ((s : ℕ) (it : A) → Fits s it → Fits' s it)
+    → Done slot source other Fits before now
+    → Done slot source other Fits' before now
+turn {slot} {other} {now} also so_far = record {
+  rest = so_far.rest;
+  done = λ s below. also s (get_or now (4 * slot + s) other) (so_far.done s below);
+}
+
+pub only : {A : Type 0} {slot source : ℕ} {other : A} {Fits : ℕ → A → Type 0} {before now : List A}
+    → Done slot source other Fits before now → Only slot other before now
+only so_far table another = so_far.rest table (inl another)
+
+-- A step that sets one item.
+pub set-others : {A : Type 0} {at : ℕ} {other new : A} {now after : List A} → after ≡ set now at new → Others at other now after
+set-others {at} {other} {new} {now} is table differs =
+    ap (λ those. get_or those table other) is ∙ get_or-set-ne now at table new other (λ same. differs (sym same))
+
+pub set-here : {A : Type 0} {at : ℕ} (other : A) {new : A} {now after : List A} → at < length now → after ≡ set now at new
+    → get_or after at other ≡ new
+set-here {at} other {new} {now} inside is = ap (λ those. get_or those at other) is ∙ get_or-set_same now at new other inside
+
+-- More copies don't hurt.
+listed-more : (copy : Copied) (copies more : List Copied) → Listed copy copies → Listed copy (copies ++ more)
+listed-more copy [] more none = absurd none
+listed-more copy (_ ∷ _) more (inl here) = inl here
+listed-more copy (_ ∷ rest) more (inr there) = inr (listed-more copy rest more there)
+
+pub moves-more : {copies copies' more : List Copied} {count : ℕ} {before after : List ℕ} → copies' ≡ copies ++ more
+    → Moves copies count before after → Moves copies' count before after
+moves-more {copies} {more} {count} {before} {after} is moves =
+    subst (λ those. Moves those count before after) (sym is)
+      (λ i from to below was now. elim (moves i from to below was now) [
+        | inl same ↦ inl same
+        | inr listed ↦ inr (listed-more (record { from = from; to = to }) copies more listed)
+      ])
+
+-- ## The empty pool
+
+abbrev pub zeros : ℕ → List ℕ
+zeros zero = []
+zeros (suc n) = 0 ∷ zeros n
+
+pub one-more : (n : ℕ) → zeros n ++ [ 0 ] ≡ zeros (suc n)
+one-more zero = refl
+one-more (suc n) = ap (λ rest. 0 ∷ rest) (one-more n)
+
+pub length-zeros : (n : ℕ) → length (zeros n) ≡ n
+length-zeros zero = refl
+length-zeros (suc n) = omega only (length-zeros n)
+
+pub get-zeros : (n at : ℕ) → get_or (zeros n) at 0 ≡ 0
+get-zeros zero _ = refl
+get-zeros (suc _) zero = refl
+get-zeros (suc n) (suc at) = get-zeros n at
+
+pub length-empties : (n : ℕ) → length (empties n) ≡ n
+length-empties zero = refl
+length-empties (suc n) = omega only (length-empties n)
+
+pub get-empties : (n at : ℕ) → get_or (empties n) at [] ≡ []
+get-empties zero _ = refl
+get-empties (suc _) zero = refl
+get-empties (suc n) (suc at) = get-empties n at
+
+pub kept-empty : (n : ℕ) → Kept (empties n) (zeros n)
+kept-empty n = record {
+  same_size = length-zeros n ∙ sym (length-empties n);
+  has_room = λ table. omega only (get-zeros n table);
+  alone = λ page table at. grind (get-empties n);
+}

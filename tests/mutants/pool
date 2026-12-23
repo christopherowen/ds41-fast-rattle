@@ -55,3 +55,95 @@
         self.share(to, from, shared);
 =>
         self.share(to, from, 0);
+----
+    (if entries % 64 == 0 { full } else { full + 1 }) as usize
+=>
+    full as usize
+----
+    if source < 3 { tokens / 2 } else { tokens }
+=>
+    if source < 2 { tokens / 2 } else { tokens }
+----
+        self.pool.shrink(table, 0);
+        self.entries[table] = 0;
+=>
+        self.entries[table] = 0;
+----
+        self.pool.shrink(table, 0);
+        self.entries[table] = 0;
+=>
+        self.pool.shrink(table, 0);
+----
+        self.pool.grow(table, pages_for(entries))
+=>
+        self.pool.grow(table, (entries / 64) as usize)
+----
+            Own::Ours => {}
+            Own::Copy { from, to } => copies.push(Copied { from, to }),
+=>
+            Own::Ours => {}
+            Own::Copy { from, to } => copies.push(Copied { from: to, to: from }),
+----
+            Own::Ours => {}
+            Own::Copy { from, to } => copies.push(Copied { from, to }),
+=>
+            Own::Ours => {}
+            Own::Copy { .. } => {}
+----
+                self.pool.shrink(table, (entries / 64) as usize);
+                self.entries[table] = entries / 64 * 64;
+                return false;
+=>
+                self.entries[table] = entries;
+                return true;
+----
+        self.pool.shrink(table, pages_for(entries));
+        if entries % 64 == 0 {
+=>
+        if entries % 64 == 0 {
+----
+        if entries % 64 == 0 {
+            self.entries[table] = entries;
+            return true;
+        }
+        match
+=>
+        if entries % 64 != 0 {
+            self.entries[table] = entries;
+            return true;
+        }
+        match
+----
+        let whole = (entries / 64) as usize;
+=>
+        let whole = pages_for(entries);
+----
+self.pool.fork(to, from, whole, if held < wanted { wanted } else { held })
+=>
+self.pool.fork(to, from, whole, held)
+----
+            copies.push(Copied { from: self.pool.table(from)[whole], to: self.pool.table(to)[whole] });
+=>
+            copies.push(Copied { from: self.pool.table(to)[whole], to: self.pool.table(from)[whole] });
+----
+            if !self.cut_table(4 * slot + source, entries_of(tokens, source), &mut copies) {
+                self.reset(slot);
+                return None;
+=>
+            if !self.cut_table(4 * slot + source, entries_of(tokens, source), &mut copies) {
+                return None;
+----
+            if !self.fork_table(4 * to + source, 4 * from + source, held, wanted, &mut copies) {
+                self.reset(to);
+                return None;
+=>
+            if !self.fork_table(4 * to + source, 4 * from + source, held, wanted, &mut copies) {
+                return None;
+----
+            let (held, wanted) = (entries_of(tokens, source), entries_of(room, source));
+=>
+            let (held, wanted) = (entries_of(tokens, source), entries_of(tokens, source));
+----
+            self.advance_table(4 * slot + source, entries_of(tokens, source));
+=>
+            self.advance_table(4 * slot + source, entries_of(tokens, 3));

@@ -1,0 +1,297 @@
+-- Why no operation on one slot lets it write to a page that another one reads.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Alone ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.crate.proofs.Counts use count-append, count-other, in_uses, split_last, uses-set
+from Rattle.pool.specs use Forks, Grows, Owned, count, last, uses, without_last
+from Rattle.pool.types use Own
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use
+    drop, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-take_of_le, set, take, take-append-drop
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- `closed` says how many pages at the front of each table are never written again.
+abbrev pub Alone : (tables : List (List ℕ)) → (closed : ℕ → ℕ) → Type 0
+Alone tables closed =
+    (table page : ℕ) → 0 < count page (drop (closed table) (get_or tables table [])) → uses page tables ≡ 1
+
+pub count-split : (page n : ℕ) (list : List ℕ) → count page (take n list) + count page (drop n list) ≡ count page list
+count-split page n list =
+    sym (count-append page (take n list) (drop n list)) ∙ ap (count page) (take-append-drop n list)
+
+pub drop-in : (n : ℕ) (a b : List ℕ) → n ≤ length a → drop n (a ++ b) ≡ drop n a ++ b
+drop-in zero a b _ = grind
+drop-in (suc n) [] b short = absurd (omega only short)
+drop-in (suc n) (_ ∷ a) b long = grind (drop-in n a b (omega only long))
+
+pub drop-all : (n : ℕ) (list : List ℕ) → length list ≤ n → drop n list ≡ []
+drop-all zero [] _ = grind
+drop-all zero (_ ∷ _) long = absurd (omega only long)
+drop-all (suc n) [] _ = grind
+drop-all (suc n) (_ ∷ rest) short = grind (drop-all n rest (omega only short))
+
+-- What follows more pages is part of what follows fewer.
+pub count-drop : (page : ℕ) {less more : ℕ} (list : List ℕ) → less ≤ more
+    → count page (drop more list) ≤ count page (drop less list)
+count-drop page {less = zero} {more} list _ = omega only (count-split page more list, ap (count page) (drop-zero list))
+  where
+    drop-zero : (list : List ℕ) → drop zero list ≡ list
+    drop-zero [] = refl
+    drop-zero (_ ∷ _) = refl
+count-drop page {less = suc less} {more = zero} list wrong = absurd (omega only wrong)
+count-drop page {less = suc less} {more = suc more} [] _ = grind
+count-drop page {less = suc less} {more = suc more} (_ ∷ rest) below = grind (count-drop page {less = less} {more = more} rest (omega only below))
+
+-- A page that two tables have has two uses.
+pub in_both : (page : ℕ) (tables : List (List ℕ)) (a b : ℕ) → a ≢ b
+    → count page (get_or tables a []) + count page (get_or tables b []) ≤ uses page tables
+in_both _ [] _ _ _ = grind
+in_both _ (_ ∷ _) zero zero differ = absurd (differ refl)
+in_both page (_ ∷ rest) zero (suc b) _ = omega only (in_uses page rest b)
+in_both page (_ ∷ rest) (suc a) zero _ = omega only (in_uses page rest a)
+in_both page (_ ∷ rest) (suc a) (suc b) differ = omega only (in_both page rest a b (λ same. differ (ap suc same)))
+
+-- ## One page at the end
+
+some_or_none : (n : ℕ) → (0 < n) ⊎ (n ≡ 0)
+some_or_none zero = inr refl
+some_or_none (suc _) = inl omega
+
+count-most : (page to : ℕ) → count page [ to ] ≤ 1
+count-most page to = grind
+
+count-one : (page to : ℕ) → 0 < count page [ to ] → page ≡ to
+count-one page to here = elim (same_or_not page to) [
+  | inl same ↦ same
+  | inr differs ↦ absurd (omega only (here, count-other page to differs))
+]
+
+split-last : (page from : ℕ) (old : List ℕ) → last old ≡ some from
+    → count page old ≡ count page (without_last old) + count page [ from ]
+split-last page from old was = ap (count page) (sym (split_last old was)) ∙ count-append page (without_last old) [ from ]
+
+drop-to-last : (n : ℕ) (old : List ℕ) (to : ℕ) → n + 1 ≡ length old → drop n (without_last old ++ [ to ]) ≡ [ to ]
+drop-to-last n old to one =
+    let size : length (without_last old) ≡ n =
+      length-take_of_le (length old - 1) old (omega only (one)) ∙ omega only one in
+    drop-in n (without_last old) [ to ] (omega only size)
+      ∙ ap (◌++ [ to ]) (drop-all n (without_last old) (omega only size))
+
+at-last : (page n : ℕ) (list : List ℕ) → n + 1 ≡ length list → 0 < count page (drop n list) → get_elem? list n ≡ some page
+at-last _ _ [] one _ = absurd (omega only one)
+at-last page zero [ one ] _ here = grind (count-one page one here)
+at-last _ zero (_ ∷ _ ∷ _) one _ = absurd (omega only one)
+at-last page (suc n) (_ ∷ rest) one here = grind (at-last page n rest (omega only one) here)
+
+last-is : (page n : ℕ) (list : List ℕ) → n + 1 ≡ length list → 0 < count page (drop n list) → last list ≡ some page
+last-is page n list one here = ap (get_elem? list) (omega only one) ∙ at-last page n list one here
+
+-- More closed pages are always fine.
+pub closes_more : {tables : List (List ℕ)} {closed closed' : ℕ → ℕ} → ((table : ℕ) → closed table ≤ closed' table)
+    → Alone tables closed → Alone tables closed'
+closes_more {tables} more alone table page here =
+    alone table page (omega only (here, count-drop page (get_or tables table []) (more table)))
+
+pub grow-alone : {at pages : ℕ} {before after : List (List ℕ)} {closed : ℕ → ℕ} → at < length before
+    → closed at ≤ length (get_or before at []) → Alone before closed → Grows at pages before after
+    → Alone after closed
+grow-alone {at} {pages} {before} {after} {closed} inside room alone grows table page here =
+    let old = get_or before at [] in
+    let total : uses page after ≡ uses page before + count page grows.fresh =
+      ap (uses page) grows.extends
+        ∙ omega only (uses-set page before at (old ++ grows.fresh) inside, count-append page old grows.fresh) in
+    let unused = grows.were_unused page in
+    elim (same_or_not table at) [
+      | inl same ↦
+          let there : count page (drop (closed table) (get_or after table []))
+              ≡ count page (drop (closed at) old) + count page grows.fresh =
+            ap (λ it. count page (drop (closed it) (get_or after it []))) same
+              ∙ ap (λ those. count page (drop (closed at) (get_or those at []))) grows.extends
+              ∙ ap (λ those. count page (drop (closed at) those)) (get_or-set_same before at _ [] inside)
+              ∙ ap (count page) (drop-in (closed at) old grows.fresh room)
+              ∙ count-append page (drop (closed at) old) grows.fresh in
+          either there total unused (alone at page)
+      | inr differs ↦
+          let there : get_or after table [] ≡ get_or before table [] =
+            ap (λ those. get_or those table []) grows.extends
+              ∙ get_or-set-ne before at table _ [] (λ same. differs (sym same)) in
+          let was = alone table page (subst (λ those. 0 < count page (drop (closed table) those)) there here) in
+          grind only (total, unused, was)
+    ]
+  where
+    either : count page (drop (closed table) (get_or after table []))
+          ≡ count page (drop (closed at) (get_or before at [])) + count page grows.fresh
+        → uses page after ≡ uses page before + count page grows.fresh
+        → count page grows.fresh ≤ cond (eqb (uses page before) 0) 1 0
+        → (0 < count page (drop (closed at) (get_or before at [])) → uses page before ≡ 1)
+        → uses page after ≡ 1
+    either there total unused was =
+        elim (some_or_none (count page (drop (closed at) (get_or before at [])))) [
+          | inl any ↦ let one = was any in grind only (total, unused, one)
+          | inr none ↦ grind only (here, there, total, unused, none)
+        ]
+
+-- What another table is written at is not in this one, so taking pages off this one changes nothing for it.
+others-keep : {at table page : ℕ} {before after : List (List ℕ)} {closed : ℕ} → table ≢ at
+    → get_or after table [] ≡ get_or before table []
+    → uses page after ≤ uses page before
+    → (0 < count page (drop closed (get_or before table [])) → uses page before ≡ 1)
+    → 0 < count page (drop closed (get_or after table []))
+    → uses page after ≡ 1
+others-keep {table} {page} {before} {after} {closed} differs same fewer was here =
+    let there = subst (λ those. 0 < count page (drop closed those)) same here in
+    omega only (fewer, was there, in_uses page after table, count-split page closed (get_or after table []), here)
+
+pub shrink-alone : {at keep : ℕ} {before : List (List ℕ)} {closed closed' : ℕ → ℕ} → at < length before
+    → ((table : ℕ) → table ≢ at → closed' table ≡ closed table)
+    → keep ≤ closed' at
+    → Alone before closed
+    → Alone (set before at (take keep (get_or before at []))) closed'
+shrink-alone {at} {keep} {before} {closed} {closed'} inside same_closed short alone table page here =
+    let old = get_or before at [] in
+    let after = set before at (take keep old) in
+    let fewer : uses page after ≤ uses page before =
+      omega only (uses-set page before at (take keep old) inside, count-split page keep old) in
+    elim (same_or_not table at) [
+      | inl same ↦
+          let there : get_or after table [] ≡ take keep old =
+            ap (λ it. get_or after it []) same ∙ get_or-set_same before at _ [] inside in
+          let none : drop (closed' table) (get_or after table []) ≡ [] =
+            ap (λ those. drop (closed' table) those) there
+              ∙ drop-all (closed' table) (take keep old)
+                (omega only (take-short keep old, short, ap closed' same)) in
+          absurd (omega only (here, ap (count page) none, count-none page))
+      | inr differs ↦
+          others-keep {at = at} {table = table} {page = page} {before = before} {after = after} {closed = closed' table} differs
+            (get_or-set-ne before at table _ [] (λ same. differs (sym same))) fewer
+            (subst (λ n. 0 < count page (drop n (get_or before table [])) → uses page before ≡ 1)
+              (sym (same_closed table differs)) (alone table page))
+            here
+    ]
+  where
+    take-short : (n : ℕ) (list : List ℕ) → length (take n list) ≤ n
+    take-short zero list = grind
+    take-short (suc n) [] = grind
+    take-short (suc n) (_ ∷ rest) = grind (take-short n rest)
+    count-none : (page : ℕ) → count page [] ≡ 0
+    count-none _ = refl
+
+-- The page that follows the closed ones is the last, and it is this table's own now.
+pub own-alone : {at : ℕ} {own : Own} {before after : List (List ℕ)} {closed closed' : ℕ → ℕ}
+    → at < length before
+    → ((table : ℕ) → table ≢ at → closed' table ≡ closed table)
+    → closed' at + 1 ≡ length (get_or before at [])
+    → own ≢ Own.Full
+    → Alone before closed
+    → Owned own at before after
+    → Alone after closed'
+own-alone {own = Own.Full} _ _ _ not_full _ _ _ _ _ = absurd (not_full refl)
+own-alone {at} {own = Own.Ours} {before} {after} {closed} {closed'} inside same_closed one _ alone
+    (same_tables, ours) table page here =
+    let there = subst (λ those. 0 < count page (drop (closed' table) (get_or those table []))) same_tables here in
+    let was : uses page before ≡ 1 =
+      elim (same_or_not table at) [
+        | inl same ↦
+            let only_last : 0 < count page (drop (closed' at) (get_or before at [])) =
+              subst (λ it. 0 < count page (drop (closed' it) (get_or before it []))) same there in
+            ours page (last-is page (closed' at) (get_or before at []) one only_last)
+        | inr differs ↦
+            alone table page (subst (λ n. 0 < count page (drop n (get_or before table []))) (same_closed table differs) there)
+      ] in
+    ap (uses page) same_tables ∙ was
+own-alone {at} {own = Own.Copy from to} {before} {after} {closed} {closed'} inside same_closed one _ alone
+    (was_last, is_after, unused) table page here =
+    let old = get_or before at [] in
+    let new = without_last old ++ [ to ] in
+    let total : uses page after + count page old ≡ uses page before + (count page (without_last old) + count page [ to ]) =
+      ap (λ n. n + count page old) (ap (uses page) is_after)
+        ∙ uses-set page before at new inside
+        ∙ ap (λ n. uses page before + n) (count-append page (without_last old) [ to ]) in
+    let parts : count page old ≡ count page (without_last old) + count page [ from ] =
+      split-last page from old was_last in
+    elim (same_or_not table at) [
+      | inl same ↦
+          let there : get_or after table [] ≡ new =
+            ap (λ it. get_or after it []) same ∙ ap (λ those. get_or those at []) is_after
+              ∙ get_or-set_same before at new [] inside in
+          let tail : drop (closed' at) new ≡ [ to ] = drop-to-last (closed' at) old to one in
+          let is_to : 0 < count page [ to ] =
+            subst (λ those. 0 < count page those)
+              (ap (λ those. drop (closed' table) those) there ∙ ap (λ it. drop (closed' it) new) same ∙ tail) here in
+          let page_is : page ≡ to = count-one page to is_to in
+          let unused' : uses page before ≡ 0 = ap (λ it. uses it before) page_is ∙ unused in
+          omega only (total, parts, unused', in_uses page before at, count-most page to, is_to)
+      | inr differs ↦
+          let there : get_or after table [] ≡ get_or before table [] =
+            ap (λ those. get_or those table []) is_after
+              ∙ get_or-set-ne before at table new [] (λ same. differs (sym same)) in
+          let was : uses page before ≡ 1 =
+            alone table page
+              (subst (λ n. 0 < count page (drop n (get_or before table []))) (same_closed table differs)
+                (subst (λ those. 0 < count page (drop (closed' table) those)) there here)) in
+          let not_to : count page [ to ] ≡ 0 =
+            count-other page to (λ same. absurd (omega only (was, ap (λ it. uses it before) same, unused))) in
+          omega only (total, parts, was, not_to, in_uses page after table, here,
+            count-split page (closed' table) (get_or after table []))
+    ]
+
+-- A fork shares only pages that both tables have closed, and is given pages that no table has.
+pub fork-alone : {to from shared needed : ℕ} {before after : List (List ℕ)} {closed closed' : ℕ → ℕ}
+    → to < length before
+    → get_or before to [] ≡ []
+    → ((table : ℕ) → table ≢ to → closed' table ≡ closed table)
+    → closed' to ≡ shared
+    → shared ≤ closed from
+    → shared ≤ length (get_or before from [])
+    → ((page : ℕ) → count page (get_or before from []) ≤ 1)
+    → Alone before closed
+    → Forks to from shared needed before after
+    → Alone after closed'
+fork-alone {to} {from} {shared} {needed} {before} {after} {closed} {closed'} inside is_empty same_closed is_shared
+    is_closed are_there once alone forks table page here =
+    let old = get_or before from [] in
+    let new = take shared old ++ forks.fresh in
+    let total : uses page after ≡ uses page before + (count page (take shared old) + count page forks.fresh) =
+      ap (uses page) forks.extends
+        ∙ omega only (uses-set page before to new inside, ap (count page) is_empty,
+            count-append page (take shared old) forks.fresh) in
+    let unused = forks.were_unused page in
+    let split = count-split page shared old in
+    let in_from = in_uses page before from in
+    elim (same_or_not table to) [
+      | inl same ↦
+          let there : drop (closed' table) (get_or after table []) ≡ forks.fresh =
+            ap (λ it. drop (closed' it) (get_or after it [])) same
+              ∙ ap (λ n. drop n (get_or after to [])) is_shared
+              ∙ ap (λ those. drop shared (get_or those to [])) forks.extends
+              ∙ ap (drop shared) (get_or-set_same before to new [] inside)
+              ∙ drop-in shared (take shared old) forks.fresh (omega only (length-take_of_le shared old are_there))
+              ∙ ap (◌++ forks.fresh) (drop-all shared (take shared old)
+                  (omega only (length-take_of_le shared old are_there))) in
+          let is_fresh = subst (λ those. 0 < count page those) there here in
+          grind only (total, unused, split, in_from, is_fresh)
+      | inr differs ↦
+          let there : get_or after table [] ≡ get_or before table [] =
+            ap (λ those. get_or those table []) forks.extends
+              ∙ get_or-set-ne before to table new [] (λ same. differs (sym same)) in
+          let open_page : 0 < count page (drop (closed table) (get_or before table [])) =
+            subst (λ n. 0 < count page (drop n (get_or before table []))) (same_closed table differs)
+              (subst (λ those. 0 < count page (drop (closed' table) those)) there here) in
+          let was = alone table page open_page in
+          let not_shared : count page (take shared old) ≡ 0 =
+            elim (same_or_not table from) [
+              | inl same ↦
+                  let there = subst (λ it. 0 < count page (drop (closed it) (get_or before it []))) same open_page in
+                  omega only (split, once page, there, count-drop page old is_closed)
+              | inr others ↦
+                  omega only (split, was, in_both page before table from others, open_page,
+                    count-split page (closed table) (get_or before table []))
+            ] in
+          grind only (total, unused, was, not_shared)
+    ]

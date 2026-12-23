@@ -1,0 +1,266 @@
+//! Which entries each slot has, and where it writes the next ones.
+//!
+//! A port of the host side of `truncate_slot`, `reset_slot`, `ensure_compressed_capacity`, `share_prefix_pages`,
+//! `clone_prefix_pages` and `prepare_fork_slots`. The last three are one function here.
+
+ghost {
+    from Rattle.pool.specs.Slots use
+        Cut, Forked, ForkedSlot, HasLess, HasMore, HasRoom, Holds, IsEmpty, Kept, Only, Truncated, entries_of, pages
+};
+ghost { from native.List use get_or, set, take };
+
+use crate::{Copied, Own, Pool};
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub struct Slots {
+    pool: Pool,
+    /// How many entries each table has.
+    entries: Vec<u32>,
+    ghost kept: { Kept pool.tables entries },
+}
+
+#[total]
+fn pages_for(entries: u32) -> usize
+    ensures { result ≡ pages entries }
+{
+    let full = entries / 64;
+    (if entries % 64 == 0 { full } else { full + 1 }) as usize
+}
+
+#[total]
+fn entries_of(tokens: u32, source: usize) -> u32
+    ensures { result ≡ entries_of tokens source }
+{
+    if source < 3 { tokens / 2 } else { tokens }
+}
+
+impl Slots {
+    /// A pool of `pages` pages for this many slots, all empty.
+    #[total]
+    pub fn new(pages: u32, slots: usize) -> Slots
+        requires few { 4 * slots < 2 ^ 32 }
+        ensures empty { (slot : _) → IsEmpty slot result.pool.tables × Holds 0 slot result.entries }
+        ensures size { length result.entries ≡ 4 * slots }
+    {
+        let mut entries = Vec::new();
+        let mut left = 4 * slots;
+        while left > 0 {
+            entries.push(0);
+            left -= 1;
+        }
+        Slots { pool: Pool::new(pages, 4 * slots), entries }
+    }
+
+    /// The pages of one of a slot's tables, for the device's copy of it.
+    #[total]
+    pub fn row(&self, slot: usize, source: usize) -> &[u32]
+        requires here { (4 * slot + 4 ≤ length self.now.entries) × (source < 4) }
+        ensures { result.now ≡ get_or self.now.pool.tables (4 * slot + source) [] }
+    {
+        self.pool.table(4 * slot + source)
+    }
+
+    /// How many entries one of a slot's tables has.
+    #[total]
+    pub fn count(&self, slot: usize, source: usize) -> u32
+        requires here { (4 * slot + 4 ≤ length self.now.entries) × (source < 4) }
+        ensures { result ≡ get_or self.now.entries (4 * slot + source) 0 }
+    {
+        self.entries[4 * slot + source]
+    }
+
+    #[total]
+    pub fn free_pages(&self) -> usize
+        ensures { result ≡ length self.now.pool.free }
+    {
+        self.pool.free_pages()
+    }
+
+    /// Drops all that a slot has.
+    #[total]
+    pub fn reset(&mut self, slot: usize)
+        requires here { 4 * slot + 4 ≤ length self.old.entries }
+        ensures others { Only slot [] self.old.pool.tables self.new.pool.tables × Only slot 0 self.old.entries self.new.entries }
+        ensures empty { IsEmpty slot self.new.pool.tables × Holds 0 slot self.new.entries }
+        ensures size { length self.new.entries ≡ length self.old.entries }
+    {
+        let mut source = 0;
+        while source < 4 {
+            self.reset_table(4 * slot + source);
+            source += 1;
+        }
+    }
+
+    /// Makes room for this many tokens in all. If too few pages are free, it may have made some of it.
+    #[total]
+    pub fn reserve(&mut self, slot: usize, tokens: u32) -> bool
+        requires here { 4 * slot + 4 ≤ length self.old.entries }
+        ensures room { result ≡ true → HasRoom tokens slot self.new.pool.tables }
+        ensures others { Only slot [] self.old.pool.tables self.new.pool.tables }
+        ensures same { self.new.entries ≡ self.old.entries }
+    {
+        let mut source = 0;
+        while source < 4 {
+            if !self.reserve_table(4 * slot + source, entries_of(tokens, source)) {
+                return false;
+            }
+            source += 1;
+        }
+        true
+    }
+
+    /// Says that the slot has this many tokens now.
+    #[total]
+    pub fn advance(&mut self, slot: usize, tokens: u32)
+        requires here { 4 * slot + 4 ≤ length self.old.entries }
+        requires more { HasLess tokens slot self.old.entries }
+        requires has_room { HasRoom tokens slot self.old.pool.tables }
+        ensures holds { Holds tokens slot self.new.entries }
+        ensures others { Only slot 0 self.old.entries self.new.entries }
+        ensures same { self.new.pool.tables ≡ self.old.pool.tables }
+        ensures size { length self.new.entries ≡ length self.old.entries }
+    {
+        let mut source = 0;
+        while source < 4 {
+            self.advance_table(4 * slot + source, entries_of(tokens, source));
+            source += 1;
+        }
+    }
+
+    /// Drops a slot's tokens from `tokens` on, and says which pages the caller has to copy. If too few pages are
+    /// free for that, the slot is empty after it.
+    #[total]
+    pub fn truncate(&mut self, slot: usize, tokens: u32) -> Option<Vec<Copied>>
+        requires here { 4 * slot + 4 ≤ length self.old.entries }
+        requires are_there { HasMore tokens slot self.old.entries }
+        ensures truncated { Truncated result tokens slot self.old.pool.tables self.new.pool.tables self.new.entries }
+        ensures others { Only slot [] self.old.pool.tables self.new.pool.tables × Only slot 0 self.old.entries self.new.entries }
+        ensures size { length self.new.entries ≡ length self.old.entries }
+    {
+        let mut copies = Vec::new();
+        let mut source = 0;
+        while source < 4 {
+            if !self.cut_table(4 * slot + source, entries_of(tokens, source), &mut copies) {
+                self.reset(slot);
+                return None;
+            }
+            source += 1;
+        }
+        Some(copies)
+    }
+
+    /// Gives an empty slot the first tokens of another, and room for `room` tokens. Both share the whole pages of
+    /// these, and the caller has to copy the others. If too few pages are free, the slot is still empty after it.
+    #[total]
+    pub fn fork(&mut self, to: usize, from: usize, tokens: u32, room: u32) -> Option<Vec<Copied>>
+        requires here { (4 * to + 4 ≤ length self.old.entries) × (4 * from + 4 ≤ length self.old.entries) }
+        requires differ { to ≢ from }
+        requires is_empty { IsEmpty to self.old.pool.tables }
+        requires are_there { HasMore tokens from self.old.entries }
+        ensures forks { ForkedSlot result tokens room to from self.old.pool.tables self.new.pool.tables self.new.entries }
+        ensures others { Only to [] self.old.pool.tables self.new.pool.tables × Only to 0 self.old.entries self.new.entries }
+        ensures size { length self.new.entries ≡ length self.old.entries }
+    {
+        let mut copies = Vec::new();
+        let mut source = 0;
+        while source < 4 {
+            let (held, wanted) = (entries_of(tokens, source), entries_of(room, source));
+            if !self.fork_table(4 * to + source, 4 * from + source, held, wanted, &mut copies) {
+                self.reset(to);
+                return None;
+            }
+            source += 1;
+        }
+        Some(copies)
+    }
+
+    #[total]
+    fn reset_table(&mut self, table: usize)
+        requires here { table < length self.old.entries }
+        ensures empties { self.new.pool.tables ≡ set self.old.pool.tables table [] }
+        ensures counts { self.new.entries ≡ set self.old.entries table 0 }
+    {
+        self.pool.shrink(table, 0);
+        self.entries[table] = 0;
+    }
+
+    /// Makes room for this many entries in all.
+    #[total]
+    fn reserve_table(&mut self, table: usize, entries: u32) -> bool
+        requires here { table < length self.old.entries }
+        ensures grown { result ≡ true → specs.Grows table (pages entries) self.old.pool.tables self.new.pool.tables }
+        ensures refused { result ≡ false → self.new.pool.tables ≡ self.old.pool.tables }
+        ensures same { self.new.entries ≡ self.old.entries }
+    {
+        self.pool.grow(table, pages_for(entries))
+    }
+
+    /// Says that a table's next entries are written.
+    #[total]
+    fn advance_table(&mut self, table: usize, entries: u32)
+        requires here { table < length self.old.entries }
+        requires more { get_or self.old.entries table 0 ≤ entries }
+        requires has_room { entries ≤ 64 * length (get_or self.old.pool.tables table []) }
+        ensures counts { self.new.entries ≡ set self.old.entries table entries }
+        ensures same { self.new.pool.tables ≡ self.old.pool.tables }
+    {
+        self.entries[table] = entries;
+    }
+
+    /// Drops a table's entries from `entries` on. If the page of the next entry is another table's too, a free
+    /// one takes its place. If none is free, only the whole pages stay, and this is false.
+    #[total]
+    fn cut_table(&mut self, table: usize, entries: u32, copies: &mut Vec<Copied>) -> bool
+        requires here { table < length self.old.entries }
+        requires fewer { entries ≤ get_or self.old.entries table 0 }
+        ensures adds { (more : _) × (copies.new ≡ copies.old ++ more) }
+        ensures cut {
+            Cut result entries table copies.new self.old.pool.tables self.new.pool.tables self.old.entries self.new.entries
+        }
+    {
+        self.pool.shrink(table, pages_for(entries));
+        if entries % 64 == 0 {
+            self.entries[table] = entries;
+            return true;
+        }
+        match self.pool.own_last(table) {
+            Own::Full => {
+                self.pool.shrink(table, (entries / 64) as usize);
+                self.entries[table] = entries / 64 * 64;
+                return false;
+            }
+            Own::Ours => {}
+            Own::Copy { from, to } => copies.push(Copied { from, to }),
+        }
+        self.entries[table] = entries;
+        true
+    }
+
+    /// Gives an empty table the first entries of another, and room for `room`. It shares the whole pages, and the
+    /// entries after them are to be copied. It changes nothing if too few pages are free.
+    #[total]
+    fn fork_table(&mut self, to: usize, from: usize, entries: u32, room: u32, copies: &mut Vec<Copied>) -> bool
+        requires here { (to < length self.old.entries) × (from < length self.old.entries) }
+        requires is_empty { get_or self.old.pool.tables to [] ≡ [] }
+        requires are_there { entries ≤ get_or self.old.entries from 0 }
+        ensures adds { (more : _) × (copies.new ≡ copies.old ++ more) }
+        ensures forks {
+            result ≡ true → Forked entries room to from copies.new self.old.pool.tables self.new.pool.tables self.old.entries self.new.entries
+        }
+        ensures refused {
+            result ≡ false → (self.new.pool.tables ≡ self.old.pool.tables) × (self.new.entries ≡ self.old.entries)
+        }
+    {
+        let whole = (entries / 64) as usize;
+        let (held, wanted) = (pages_for(entries), pages_for(room));
+        if !self.pool.fork(to, from, whole, if held < wanted { wanted } else { held }) {
+            return false;
+        }
+        if entries % 64 != 0 {
+            copies.push(Copied { from: self.pool.table(from)[whole], to: self.pool.table(to)[whole] });
+        }
+        self.entries[to] = entries;
+        true
+    }
+}

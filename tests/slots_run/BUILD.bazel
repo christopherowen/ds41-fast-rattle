@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Replays operations on the page pool for tests/slots_diff.cu. The engine doesn't have it.
+rattle_binary(
+    name = "slots_run",
+    deps = [
+        "//pool",
+        "@rattle//library/std",
+    ],
+)

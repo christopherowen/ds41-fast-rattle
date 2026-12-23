@@ -1,0 +1,345 @@
+-- What growing, cutting and forking one table do to what all slots keep.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Keeps ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌%◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end, at_front, same_or_not
+from Rattle.pool.crate.proofs.Alone use Alone, closes_more, fork-alone, grow-alone, own-alone, shrink-alone
+from Rattle.pool.crate.proofs.Counts use last_split, split_last
+from Rattle.pool.specs use Forks, Grows, Owned, count, last, without_last
+from Rattle.pool.specs.Slots use Cut, Forked, Kept, Listed, Moves, Others, pages
+from Rattle.pool.types use Copied, Own
+from native.List use
+    get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, length-take_of_le, set, set-set,
+    take, take-take
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev closed : List ℕ → ℕ → ℕ
+closed entries table = get_or entries table 0 / 64
+
+others : {A : Type 0} (at : ℕ) (other new : A) (before : List A) → Others at other before (set before at new)
+others at other new before table differs = get_or-set-ne before at table new other (λ same. differs (sym same))
+
+closed-others : {at : ℕ} (count : ℕ) (entries : List ℕ) (table : ℕ) → table ≢ at
+    → closed (set entries at count) table ≡ closed entries table
+closed-others {at} count entries table differs = ap (λ n. n / 64) (others at 0 count entries table differs)
+
+closed-here : {at : ℕ} (count : ℕ) (entries : List ℕ) → at < length entries
+    → closed (set entries at count) at ≡ count / 64
+closed-here {at} count entries inside = ap (λ n. n / 64) (get_or-set_same entries at count 0 inside)
+
+-- One table has changed, and has this many entries now.
+keeps : {tables after : List (List ℕ)} {entries : List ℕ} {at count : ℕ}
+    → Kept tables entries
+    → at < length entries
+    → length after ≡ length tables
+    → Others at [] tables after
+    → count ≤ 64 * length (get_or after at [])
+    → Alone after (closed (set entries at count))
+    → Kept after (set entries at count)
+keeps {tables} {after} {entries} {at} {count} kept inside size same room alone = record {
+  same_size = length-set entries at count ∙ kept.same_size ∙ sym size;
+  has_room = λ table. elim (same_or_not table at) [
+    | inl here ↦
+        omega only (room, ap (λ it. get_or (set entries at count) it 0) here,
+          get_or-set_same entries at count 0 inside, ap (λ it. length (get_or after it [])) here)
+    | inr differs ↦
+        omega only (kept.has_room table, others at 0 count entries table differs, ap length (same table differs))
+  ];
+  alone = alone;
+}
+
+pub kept-grow : {at wanted : ℕ} {tables after : List (List ℕ)} {entries : List ℕ}
+    → Kept tables entries → at < length entries → Grows at wanted tables after → Kept after entries
+kept-grow {at} {wanted} {tables} {after} {entries} kept inside grows =
+    let here : at < length tables = omega only (inside, kept.same_size) in
+    let longer : length (get_or after at []) ≡ length (get_or tables at []) + length grows.fresh =
+      ap (λ those. length (get_or those at [])) grows.extends
+        ∙ ap length (get_or-set_same tables at _ [] here)
+        ∙ length-append (get_or tables at []) grows.fresh in
+    record {
+      same_size = kept.same_size ∙ sym (ap length grows.extends ∙ length-set tables at _);
+      has_room = λ table. elim (same_or_not table at) [
+        | inl same ↦
+            omega only (kept.has_room at, longer, ap (λ it. get_or entries it 0) same,
+              ap (λ it. length (get_or after it [])) same)
+        | inr differs ↦
+            omega only (kept.has_room table,
+              ap (λ those. length (get_or those table [])) grows.extends, ap length (others at [] _ tables table differs))
+      ];
+      alone = grow-alone {closed = closed entries} here (omega only (kept.has_room at)) kept.alone grows;
+    }
+
+pub kept-advance : {at count : ℕ} {tables : List (List ℕ)} {entries : List ℕ}
+    → Kept tables entries → at < length entries → get_or entries at 0 ≤ count → count ≤ 64 * length (get_or tables at [])
+    → Kept tables (set entries at count)
+kept-advance {at} {count} {tables} {entries} kept inside more room =
+    keeps kept inside refl (λ _ _. refl) room
+      (closes_more {closed = closed entries} (λ table. elim (same_or_not table at) [
+        | inl same ↦
+            omega only (more, ap (closed (set entries at count)) same, closed-here count entries inside,
+              ap (closed entries) same)
+        | inr differs ↦ omega only (closed-others count entries table differs)
+      ]) kept.alone)
+
+-- ## Cuts
+
+-- All pages that stay are full.
+pub kept-whole : {at count keep : ℕ} {tables after : List (List ℕ)} {entries : List ℕ}
+    → Kept tables entries → at < length entries → count ≤ get_or entries at 0
+    → keep * 64 ≡ count
+    → after ≡ set tables at (take keep (get_or tables at []))
+    → Kept after (set entries at count)
+kept-whole {at} {count} {keep} {tables} {after} {entries} kept inside fewer whole is_after =
+    let here : at < length tables = omega only (inside, kept.same_size) in
+    let size : length (take keep (get_or tables at [])) ≡ keep =
+      length-take_of_le keep (get_or tables at []) (omega only (kept.has_room at, fewer, whole)) in
+    subst (λ those. Kept those (set entries at count)) (sym is_after)
+      (keeps kept inside (length-set tables at _) (others at [] _ tables)
+        (omega only (size, whole, ap length (get_or-set_same tables at (take keep (get_or tables at [])) [] here)))
+        (shrink-alone {closed = closed entries} here (closed-others count entries)
+          (omega only (closed-here count entries inside, whole)) kept.alone))
+
+-- The last page has a place for the next entry, and is this table's own.
+pub kept-own : {at count : ℕ} {own : Own} {tables middle after : List (List ℕ)} {entries : List ℕ}
+    → Kept tables entries → at < length entries → count ≤ get_or entries at 0
+    → (count % 64 ≡ 0 → ⊥)
+    → middle ≡ set tables at (take (pages count) (get_or tables at []))
+    → own ≢ Own.Full
+    → Owned own at middle after
+    → (length (get_or after at []) ≡ pages count) × Kept after (set entries at count)
+kept-own {at} {count} {own} {tables} {middle} {after} {entries} kept inside fewer part is_middle not_full owned =
+    let here : at < length tables = omega only (inside, kept.same_size) in
+    let size : length (get_or middle at []) ≡ pages count =
+      ap (λ those. length (get_or those at [])) is_middle
+        ∙ ap length (get_or-set_same tables at _ [] here)
+        ∙ length-take_of_le (pages count) (get_or tables at []) (omega only (kept.has_room at, fewer)) in
+    let there : at < length middle = omega only (here, ap length is_middle, length-set tables at (take (pages count) (get_or tables at []))) in
+    -- Until the table owns its last page, count that as closed.
+    let before : Alone middle (closed (set entries at (64 * pages count))) =
+      subst (λ those. Alone those (closed (set entries at (64 * pages count)))) (sym is_middle)
+        (shrink-alone {closed = closed entries} here (closed-others (64 * pages count) entries)
+          (omega only (closed-here (64 * pages count) entries inside)) kept.alone) in
+    let alone : Alone after (closed (set entries at count)) =
+      own-alone {closed = closed (set entries at (64 * pages count))} there
+        (λ table differs. closed-others count entries table differs ∙ sym (closed-others (64 * pages count) entries table differs))
+        (omega only (closed-here count entries inside, size, part)) not_full before owned in
+    let (sizes, same, still) = changes own not_full owned there in
+    let same_as_first : Others at [] tables after =
+      λ table differs. same table differs ∙ ap (λ those. get_or those table []) is_middle ∙ others at [] _ tables table differs in
+    (still ∙ size,
+      keeps kept inside (sizes ∙ ap length is_middle ∙ length-set tables at _) same_as_first
+        (omega only (still, size)) alone)
+  where
+    changes : (own : Own) → own ≢ Own.Full → Owned own at middle after → at < length middle
+        → (length after ≡ length middle) × Others at [] middle after
+          × (length (get_or after at []) ≡ length (get_or middle at []))
+    changes Own.Full not_full _ _ = absurd (not_full refl)
+    changes Own.Ours _ (same, _) _ =
+        (ap length same, λ table _. ap (λ those. get_or those table []) same, ap (λ those. length (get_or those at [])) same)
+    changes (Own.Copy from to) _ (was, is_after, _) there =
+        let old = get_or middle at [] in
+        (ap length is_after ∙ length-set middle at _,
+          λ table differs. ap (λ those. get_or those table []) is_after ∙ others at [] _ middle table differs,
+          ap (λ those. length (get_or those at [])) is_after
+            ∙ ap length (get_or-set_same middle at _ [] there)
+            ∙ length-append (without_last old) [ to ]
+            ∙ sym (ap length (last_split old was) ∙ length-append (without_last old) [ from ]))
+
+-- ## Forks
+
+pub kept-fork : {to from count wanted : ℕ} {tables after : List (List ℕ)} {entries : List ℕ}
+    → Kept tables entries → to < length entries
+    → get_or tables to [] ≡ []
+    → count ≤ get_or entries from 0
+    → pages count ≤ wanted
+    → ((page : ℕ) → Rattle.pool.specs.count page (get_or tables from []) ≤ 1)
+    → Forks to from (count / 64) wanted tables after
+    → (length (get_or after to []) ≡ wanted) × Others to [] tables after × Kept after (set entries to count)
+kept-fork {to} {from} {count} {wanted} {tables} {after} {entries} kept inside is_empty there enough once forks =
+    let here : to < length tables = omega only (inside, kept.same_size) in
+    let old = get_or tables from [] in
+    let fits : count / 64 ≤ length old = omega only (kept.has_room from, there) in
+    let size : length (get_or after to []) ≡ wanted =
+      ap (λ those. length (get_or those to [])) forks.extends
+        ∙ ap length (get_or-set_same tables to _ [] here)
+        ∙ length-append (take (count / 64) old) forks.fresh
+        ∙ omega only (length-take_of_le (count / 64) old fits, forks.enough) in
+    let same : Others to [] tables after =
+      λ table differs. ap (λ those. get_or those table []) forks.extends ∙ others to [] _ tables table differs in
+    (size, same,
+      keeps kept inside (ap length forks.extends ∙ length-set tables to _) same (omega only (size, enough))
+        (fork-alone {closed = closed entries} here is_empty (closed-others count entries)
+          (closed-here count entries inside) (omega only there) fits once kept.alone forks))
+
+-- ## What the caller has to copy
+
+listed-last : (copies : List Copied) (copy : Copied) → Listed copy (copies ++ [ copy ])
+listed-last [] _ = inl refl
+listed-last (_ ∷ rest) copy = inr (listed-last rest copy)
+
+pub take-at : (n i : ℕ) (list : List ℕ) → i < n → get_elem? (take n list) i ≡ get_elem? list i
+take-at zero _ _ below = absurd (omega only below)
+take-at (suc n) _ [] _ = grind
+take-at (suc n) zero (_ ∷ _) _ = grind
+take-at (suc n) (suc i) (_ ∷ rest) below = grind (take-at n i rest (omega only below))
+
+same-item : {from to : ℕ} {a b : Option ℕ} → a ≡ some from → b ≡ some to → a ≡ b → from ≡ to
+same-item is_from is_to same = grind only (is_from, is_to, same)
+
+pub moves-none : (copies : List Copied) (count : ℕ) {keep : ℕ} (before : List ℕ) {after : List ℕ}
+    → pages count ≤ keep → after ≡ take keep before → Moves copies count before after
+moves-none copies count {keep} before enough is_after i from to below was is =
+    inl (same-item was is (sym (ap (λ those. get_elem? those i) is_after ∙ take-at keep i before (omega only (below, enough)))))
+
+-- The last page is a copy.
+pub moves-last : (copies : List Copied) (count : ℕ) (before : List ℕ) {after : List ℕ} {old new : ℕ}
+    → length (take (pages count) before) ≡ pages count
+    → last (take (pages count) before) ≡ some old
+    → after ≡ without_last (take (pages count) before) ++ [ new ]
+    → Moves (copies ++ [ record { from = old; to = new } ]) count before after
+moves-last copies count before {after} {old} {new} size was_last is_after i from to below was is =
+    let kept = take (pages count) before in
+    let first = without_last kept in
+    let shorter : length first ≡ pages count - 1 =
+      length-take_of_le (length kept - 1) kept (omega only) ∙ ap (λ n. n - 1) size in
+    let in_kept : get_elem? kept i ≡ some from = take-at (pages count) i before below ∙ was in
+    elim (same_or_not i (pages count - 1)) [
+      | inl same ↦
+          let is_old : old ≡ from =
+            same-item was_last in_kept (ap (get_elem? kept) (ap (λ n. n - 1) size ∙ sym same)) in
+          let is_new : new ≡ to =
+            same-item (at_end first new) is
+              (ap (get_elem? (first ++ [ new ])) (shorter ∙ sym same) ∙ ap (λ those. get_elem? those i) (sym is_after)) in
+          inr (subst (λ copy. Listed copy (copies ++ [ record { from = old; to = new } ]))
+            (ap (λ it. record { from = it; to = new }) is_old ∙ ap (λ it. record { from = from; to = it }) is_new)
+            (listed-last copies (record { from = old; to = new })))
+      | inr differs ↦
+          let early : i < length first = omega only (shorter, below, differs) in
+          let there : get_elem? after i ≡ get_elem? kept i =
+            ap (λ those. get_elem? those i) is_after ∙ at_front first [ new ] i early
+              ∙ take-at (length kept - 1) i kept (omega only (below, differs, size)) in
+          inl (same-item in_kept is (sym there))
+    ]
+
+pub moves-fork : (copies : List Copied) {count : ℕ} (before fresh : List ℕ) {after : List ℕ} {old new : ℕ}
+    → count / 64 ≤ length before
+    → after ≡ take (count / 64) before ++ fresh
+    → get_elem? before (count / 64) ≡ some old
+    → get_elem? after (count / 64) ≡ some new
+    → Moves (copies ++ [ record { from = old; to = new } ]) count before after
+moves-fork copies {count} before fresh {after} {old} {new} fits is_after is_old is_new i from to below was is =
+    elim (same_or_not i (count / 64)) [
+      | inl same ↦
+          inr (subst (λ copy. Listed copy (copies ++ [ record { from = old; to = new } ]))
+            (ap (λ it. record { from = it; to = new }) (same-item is_old was (ap (get_elem? before) (sym same)))
+              ∙ ap (λ it. record { from = from; to = it }) (same-item is_new is (ap (get_elem? after) (sym same))))
+            (listed-last copies (record { from = old; to = new })))
+      | inr differs ↦
+          let early : i < count / 64 = omega only (below, differs) in
+          let there : get_elem? after i ≡ get_elem? before i =
+            ap (λ those. get_elem? those i) is_after
+              ∙ at_front (take (count / 64) before) fresh i (omega only (early, length-take_of_le (count / 64) before fits))
+              ∙ take-at (count / 64) i before early in
+          inl (same-item was is (sym there))
+    ]
+
+-- ## A cut in all
+
+take-most : (n : ℕ) (list : List ℕ) → length (take n list) ≤ n
+take-most zero list = grind
+take-most (suc n) [] = grind
+take-most (suc n) (_ ∷ rest) = grind (take-most n rest)
+
+pub cut-none : {at count : ℕ} {copies : List Copied} {tables after : List (List ℕ)} {entries entries' : List ℕ}
+    → at < length tables
+    → after ≡ set tables at (take (pages count) (get_or tables at []))
+    → entries' ≡ set entries at count
+    → Cut true count at copies tables after entries entries'
+cut-none {at} {count} {copies} {tables} {after} inside is_after counted =
+    let here : get_or after at [] ≡ take (pages count) (get_or tables at []) =
+      ap (λ those. get_or those at []) is_after ∙ get_or-set_same tables at _ [] inside in
+    record {
+      others = λ table differs. ap (λ those. get_or those table []) is_after ∙ others at [] _ tables table differs;
+      counts = λ _. counted;
+      counts_less = λ wrong. absurd (grind only wrong);
+      no_more = omega only (ap length here, take-most (pages count) (get_or tables at []));
+      moves = λ _. moves-none copies count (get_or tables at []) (omega only) here;
+    }
+
+-- No page was free: only whole pages are left.
+pub cut-full : {at count : ℕ} {copies : List Copied} {tables after : List (List ℕ)} {entries entries' : List ℕ}
+    → at < length tables
+    → after ≡ set tables at (take (count / 64) (get_or tables at []))
+    → entries' ≡ set entries at (count / 64 * 64)
+    → Cut false count at copies tables after entries entries'
+cut-full {at} {count} {copies} {tables} {after} inside is_after counted =
+    let here : get_or after at [] ≡ take (count / 64) (get_or tables at []) =
+      ap (λ those. get_or those at []) is_after ∙ get_or-set_same tables at _ [] inside in
+    record {
+      others = λ table differs. ap (λ those. get_or those table []) is_after ∙ others at [] _ tables table differs;
+      counts = λ wrong. absurd (grind only wrong);
+      counts_less = λ _. counted;
+      no_more = omega only (ap length here, take-most (count / 64) (get_or tables at []));
+      moves = λ wrong. absurd (grind only wrong);
+    }
+
+pub cut-copy : {at count old new : ℕ} {copies : List Copied} {tables middle after : List (List ℕ)}
+    {entries entries' : List ℕ}
+    → at < length tables
+    → length (take (pages count) (get_or tables at [])) ≡ pages count
+    → middle ≡ set tables at (take (pages count) (get_or tables at []))
+    → Owned (Own.Copy old new) at middle after
+    → entries' ≡ set entries at count
+    → Cut true count at (copies ++ [ record { from = old; to = new } ]) tables after entries entries'
+cut-copy {at} {count} {old} {new} {copies} {tables} {middle} {after} inside size is_middle (was_last, is_after, _) counted =
+    let kept = take (pages count) (get_or tables at []) in
+    let middle_here : get_or middle at [] ≡ kept =
+      ap (λ those. get_or those at []) is_middle ∙ get_or-set_same tables at _ [] inside in
+    let there : at < length middle = omega only (inside, ap length is_middle, length-set tables at kept) in
+    let here : get_or after at [] ≡ without_last kept ++ [ new ] =
+      ap (λ those. get_or those at []) is_after ∙ get_or-set_same middle at _ [] there
+        ∙ ap (λ those. without_last those ++ [ new ]) middle_here in
+    let is_last : last kept ≡ some old = ap last (sym middle_here) ∙ was_last in
+    record {
+      others = λ table differs.
+          ap (λ those. get_or those table []) is_after ∙ others at [] _ middle table differs
+            ∙ ap (λ those. get_or those table []) is_middle ∙ others at [] _ tables table differs;
+      counts = λ _. counted;
+      counts_less = λ wrong. absurd (grind only wrong);
+      no_more =
+          omega only (ap length here, length-append (without_last kept) [ new ], ap length (last_split kept is_last),
+            length-append (without_last kept) [ old ], size);
+      moves = λ _. moves-last copies count (get_or tables at []) size is_last here;
+    }
+
+-- Cutting twice is cutting once.
+pub cut-again : {at less more : ℕ} {tables middle after : List (List ℕ)} → at < length tables → less ≤ more
+    → middle ≡ set tables at (take more (get_or tables at []))
+    → after ≡ set middle at (take less (get_or middle at []))
+    → after ≡ set tables at (take less (get_or tables at []))
+cut-again {at} {less} {more} {tables} {middle} {after} inside below is_middle is_after =
+    let old = get_or tables at [] in
+    let here : get_or middle at [] ≡ take more old =
+      ap (λ those. get_or those at []) is_middle ∙ get_or-set_same tables at _ [] inside in
+    is_after
+      ∙ ap (λ those. set middle at (take less those)) here
+      ∙ ap (λ those. set those at (take less (take more old))) is_middle
+      ∙ set-set tables at _ _
+      ∙ ap (set tables at) (take-take less more old ∙ ap (λ n. take n old) (omega only below))
+
+pub moves-whole : (copies : List Copied) {count : ℕ} (before fresh : List ℕ) {after : List ℕ}
+    → count / 64 ≤ length before
+    → pages count ≤ count / 64
+    → after ≡ take (count / 64) before ++ fresh
+    → Moves copies count before after
+moves-whole copies {count} before fresh {after} fits whole is_after i from to below was is =
+    let early : i < count / 64 = omega only (below, whole) in
+    inl (same-item was is (sym
+      (ap (λ those. get_elem? those i) is_after
+        ∙ at_front (take (count / 64) before) fresh i (omega only (early, length-take_of_le (count / 64) before fits))
+        ∙ take-at (count / 64) i before early)))

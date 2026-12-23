@@ -1,0 +1,290 @@
+-- The goals of the operations on one of a slot's tables.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Slots {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+use Rattle.pool.crate.needs {𝓁} as goal
+from Rattle.pool.crate.proofs.Keeps use
+    cut-again, cut-copy, cut-full, cut-none, kept-advance, kept-fork, kept-grow, kept-own, kept-whole, moves-fork, moves-whole
+from Rattle.pool.specs use Accounts, Forks, Owned
+from Rattle.pool.specs.Slots use Cut, Forked, Kept, Moves, Others, pages
+from Rattle.pool.types use Own
+from native.List use get_elem?, get_or, get_or-set_same, length, length-take_of_le, set, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+which : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+which true = inl refl
+which false = inr refl
+
+pub slots-impl-Slots-reserve_table-invariant_of-self : goal.slots-impl-Slots-reserve_table-invariant_of-self-goal
+slots-impl-Slots-reserve_table-invariant_of-self it =
+    let kept = it.ranges.self-invariant.kept in
+    record {
+      kept = elim (which it.grow.result) [
+        | inl grown ↦ kept-grow kept it.requires.here (it.grow.ensures.grown grown)
+        | inr refused ↦
+            subst (λ those. Kept those it.args.self.old.entries) (sym (it.grow.ensures.refused refused).0) kept
+      ]
+    }
+
+pub slots-impl-Slots-advance_table-invariant_of-self : goal.slots-impl-Slots-advance_table-invariant_of-self-goal
+slots-impl-Slots-advance_table-invariant_of-self it =
+    let kept = it.ranges.self-invariant.kept in
+    let is_new : it.borrow-deref_mut.new ≡ set it.args.self.old.entries it.args.table it.args.entries =
+      cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
+    record { kept = subst (Kept it.args.self.old.pool.tables) (sym is_new)
+      (kept-advance kept it.requires.here it.requires.more it.requires.has_room) }
+
+-- ## Cuts
+
+pub slots-impl-Slots-cut_table-invariant_of-self : goal.slots-impl-Slots-cut_table-invariant_of-self-goal
+slots-impl-Slots-cut_table-invariant_of-self it =
+    let old = it.args.self.old in
+    let is_new : it.borrow-deref_mut.new ≡ set old.entries it.args.table it.args.entries =
+      cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
+    record { kept = subst (Kept it.borrow-shrink.new.tables) (sym is_new)
+      (kept-whole it.ranges.self-invariant.kept it.requires.here it.requires.fewer
+        (omega only (it.pages_for.ensures.value, it.if-entries-eq0.is)) it.shrink.ensures.value) }
+
+pub slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-adds :
+    goal.slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-adds-goal
+slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-adds it = ([], it.end-copies ∙ sym (append-nil _))
+
+pub slots-impl-Slots-cut_table-returns-in-Full-clause-adds :
+    goal.slots-impl-Slots-cut_table-returns-in-Full-clause-adds-goal
+slots-impl-Slots-cut_table-returns-in-Full-clause-adds it = ([], it.end-copies ∙ sym (append-nil _))
+
+pub slots-impl-Slots-cut_table-returns-clause-adds : goal.slots-impl-Slots-cut_table-returns-clause-adds-goal
+slots-impl-Slots-cut_table-returns-clause-adds it = elim it.match-own_last.branch [
+  | inl way ↦ ([], way.end-copies ∙ sym (append-nil _))
+  | inr way ↦ (_, way.push.ensures.value)
+]
+
+pub slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-cut :
+    goal.slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-cut-goal
+slots-impl-Slots-cut_table-returns-then-entries-eq0-clause-cut it =
+    let old = it.args.self.old in
+    let keep = λ (n : ℕ). set old.pool.tables it.args.table (take n (get_or old.pool.tables it.args.table [])) in
+    let is_new : it.borrow-deref_mut.new ≡ set old.entries it.args.table it.args.entries =
+      cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
+    cut-none (omega only (it.requires.here, it.ranges.self-invariant.kept.same_size))
+      (ap (λ those. those.pool.tables) it.end-self ∙ it.shrink.ensures.value ∙ ap keep it.pages_for.ensures.value)
+      (ap (λ those. those.entries) it.end-self ∙ is_new)
+
+-- The table has all the pages that a cut keeps.
+stays : {tables middle : List (List ℕ)} {entries : List ℕ} {at count keep : ℕ} → Kept tables entries
+    → at < length entries → count ≤ get_or entries at 0 → keep ≡ pages count
+    → middle ≡ set tables at (take keep (get_or tables at []))
+    → (at < length tables) × (length (take (pages count) (get_or tables at [])) ≡ pages count)
+      × (middle ≡ set tables at (take (pages count) (get_or tables at [])))
+      × (length (get_or middle at []) ≡ pages count)
+stays {tables} {middle} {at} {count} kept inside fewer is_keep is_middle =
+    let here : at < length tables = omega only (inside, kept.same_size) in
+    let size : length (take (pages count) (get_or tables at [])) ≡ pages count =
+      length-take_of_le (pages count) (get_or tables at []) (omega only (kept.has_room at, fewer)) in
+    let is : middle ≡ set tables at (take (pages count) (get_or tables at [])) =
+      is_middle ∙ ap (λ n. set tables at (take n (get_or tables at []))) is_keep in
+    (here, size, is,
+      ap (λ those. length (get_or those at [])) is ∙ ap length (get_or-set_same tables at _ [] here) ∙ size)
+
+pub slots-impl-Slots-cut_table-own_last-requires-clause-some_page :
+    goal.slots-impl-Slots-cut_table-own_last-requires-clause-some_page-goal
+slots-impl-Slots-cut_table-own_last-requires-clause-some_page it =
+    let (_, _, _, size) = stays it.ranges.self-invariant.kept it.requires.here it.requires.fewer
+      it.pages_for.ensures.value it.shrink.ensures.value in
+    omega only (size, it.if-entries-eq0.is)
+
+pub slots-impl-Slots-cut_table-invariant_of-self-in-Full :
+    goal.slots-impl-Slots-cut_table-invariant_of-self-in-Full-goal
+slots-impl-Slots-cut_table-invariant_of-self-in-Full it =
+    let old = it.args.self.old in
+    let kept = it.ranges.self-invariant.kept in
+    let (here, _, is_middle, _) = stays kept it.requires.here it.requires.fewer
+      it.pages_for.ensures.value it.shrink.ensures.value in
+    let same : it.borrow-own_last.new.tables ≡ it.borrow-shrink.new.tables =
+      subst (λ own. Owned own it.args.table it.borrow-shrink.new.tables it.borrow-own_last.new.tables) it.in-Full.is
+        it.own_last.ensures.value in
+    let is_new : it.borrow-deref_mut-in-Full.new ≡ set old.entries it.args.table (it.args.entries / 64 * 64) =
+      cc only (it.deref_mut-in-Full.ensures.after, it.end-value, it.deref_mut-in-Full.ensures.before) in
+    record { kept = subst (Kept it.borrow-shrink-in-Full.new.tables) (sym is_new)
+      (kept-whole {keep = it.args.entries / 64} kept it.requires.here (omega only it.requires.fewer) refl
+        (cut-again here (omega only) (same ∙ is_middle) it.shrink-in-Full.ensures.value)) }
+
+pub slots-impl-Slots-cut_table-returns-in-Full-clause-cut :
+    goal.slots-impl-Slots-cut_table-returns-in-Full-clause-cut-goal
+slots-impl-Slots-cut_table-returns-in-Full-clause-cut it =
+    let old = it.args.self.old in
+    let (here, _, is_middle, _) = stays it.ranges.self-invariant.kept it.requires.here it.requires.fewer
+      it.pages_for.ensures.value it.shrink.ensures.value in
+    let same : it.borrow-own_last.new.tables ≡ it.borrow-shrink.new.tables =
+      subst (λ own. Owned own it.args.table it.borrow-shrink.new.tables it.borrow-own_last.new.tables) it.in-Full.is
+        it.own_last.ensures.value in
+    let is_new : it.borrow-deref_mut-in-Full.new ≡ set old.entries it.args.table (it.args.entries / 64 * 64) =
+      cc only (it.deref_mut-in-Full.ensures.after, it.end-value, it.deref_mut-in-Full.ensures.before) in
+    cut-full here
+      (ap (λ those. those.pool.tables) it.end-self
+        ∙ cut-again here (omega only) (same ∙ is_middle) it.shrink-in-Full.ensures.value)
+      (ap (λ those. those.entries) it.end-self ∙ is_new)
+
+pub slots-impl-Slots-cut_table-invariant_of-self-2 : goal.slots-impl-Slots-cut_table-invariant_of-self-2-goal
+slots-impl-Slots-cut_table-invariant_of-self-2 it =
+    let old = it.args.self.old in
+    let kept = it.ranges.self-invariant.kept in
+    let (_, _, is_middle, _) = stays kept it.requires.here it.requires.fewer
+      it.pages_for.ensures.value it.shrink.ensures.value in
+    let is_new : it.borrow-deref_mut-2.new ≡ set old.entries it.args.table it.args.entries =
+      cc only (it.deref_mut-2.ensures.after, it.end-value, it.deref_mut-2.ensures.before) in
+    let owned = λ (own : Own). Owned own it.args.table it.borrow-shrink.new.tables it.borrow-own_last.new.tables in
+    let holds = λ (own : Own) (is : it.own_last.result ≡ own) (not_full : own ≡ Own.Full → ⊥).
+      (kept-own kept it.requires.here it.requires.fewer it.if-entries-eq0.is is_middle not_full
+        (subst owned is it.own_last.ensures.value)).1 in
+    record { kept = subst (Kept it.borrow-own_last.new.tables) (sym is_new)
+      (elim it.match-own_last.branch [
+        | inl way ↦ holds Own.Ours way.in-Ours.is (λ wrong. grind only wrong)
+        | inr way ↦ holds (Own.Copy way.in-Copy.from way.in-Copy.to) way.in-Copy.is (λ wrong. grind only wrong)
+      ]) }
+
+pub slots-impl-Slots-cut_table-returns-clause-cut : goal.slots-impl-Slots-cut_table-returns-clause-cut-goal
+slots-impl-Slots-cut_table-returns-clause-cut it =
+    let old = it.args.self.old in
+    let (here, size, is_middle, _) = stays it.ranges.self-invariant.kept it.requires.here it.requires.fewer
+      it.pages_for.ensures.value it.shrink.ensures.value in
+    let is_new : it.args.self.new.entries ≡ set old.entries it.args.table it.args.entries =
+      ap (λ those. those.entries) it.end-self
+        ∙ cc only (it.deref_mut-2.ensures.after, it.end-value, it.deref_mut-2.ensures.before) in
+    let is_tables = ap (λ those. those.pool.tables) it.end-self in
+    let owned = λ (own : Own). Owned own it.args.table it.borrow-shrink.new.tables it.borrow-own_last.new.tables in
+    elim it.match-own_last.branch [
+      | inl way ↦
+          let (same, _) = subst owned way.in-Ours.is it.own_last.ensures.value in
+          cut-none here (is_tables ∙ same ∙ is_middle) is_new
+      | inr way ↦
+          let copied = subst owned way.in-Copy.is it.own_last.ensures.value in
+          rw (is_tables, way.push.ensures.value) (cut-copy here size is_middle copied is_new)
+    ]
+
+-- ## Forks
+
+pub slots-impl-Slots-fork_table-returns-then-not-fork-clause-adds :
+    goal.slots-impl-Slots-fork_table-returns-then-not-fork-clause-adds-goal
+slots-impl-Slots-fork_table-returns-then-not-fork-clause-adds it = ([], it.end-copies ∙ sym (append-nil _))
+
+pub slots-impl-Slots-fork_table-returns-clause-adds : goal.slots-impl-Slots-fork_table-returns-clause-adds-goal
+slots-impl-Slots-fork_table-returns-clause-adds it = elim it.if-entries-ne0.branch [
+  | inl way ↦ (_, way.push.ensures.value)
+  | inr way ↦ ([], way.end-copies ∙ sym (append-nil _))
+]
+
+-- What a fork leaves, from what the pool says of it.
+record Parted (tables after : List (List ℕ)) (entries : List ℕ) (to from count wanted : ℕ) : Type 0 where
+  pub forks : Forks to from (count / 64) wanted tables after
+  pub size : length (get_or after to []) ≡ wanted
+  pub others : Others to [] tables after
+  pub kept : Kept after (set entries to count)
+  pub fits : count / 64 ≤ length (get_or tables from [])
+  pub is_new : get_or after to [] ≡ take (count / 64) (get_or tables from []) ++ forks.fresh
+  -- The page to copy from is there, and it isn't the new table's.
+  pub part : (count % 64 ≡ 0 → ⊥) → (count / 64 < length (get_or tables from [])) × (from ≢ to)
+
+parted : {tables after : List (List ℕ)} {free holders entries : List ℕ} {to from count shared wanted : ℕ}
+    → Kept tables entries → Accounts free holders tables → to < length entries → get_or tables to [] ≡ []
+    → count ≤ get_or entries from 0 → shared ≡ count / 64 → pages count ≤ wanted
+    → Forks to from shared wanted tables after
+    → Parted tables after entries to from count wanted
+parted {tables} {after} {entries} {to} {from} {count} {wanted} kept accounts inside is_empty there is_shared enough forks' =
+    let forks : Forks to from (count / 64) wanted tables after =
+      subst (λ n. Forks to from n wanted tables after) is_shared forks' in
+    let (size, others, still) = kept-fork kept inside is_empty there enough (λ page. accounts.once page from) forks in
+    record {
+      forks = forks;
+      size = size;
+      others = others;
+      kept = still;
+      fits = omega only (there, kept.has_room from);
+      is_new = ap (λ those. get_or those to []) forks.extends
+        ∙ get_or-set_same tables to _ [] (omega only (inside, kept.same_size));
+      part = λ some_part.
+          (omega only (there, kept.has_room from, some_part),
+            λ same. some_part (omega only (there, kept.has_room from,
+              ap (λ it. length (get_or tables it [])) same, ap length is_empty)));
+    }
+
+pub slots-impl-Slots-fork_table-in_bounds-value : goal.slots-impl-Slots-fork_table-in_bounds-value-goal
+slots-impl-Slots-fork_table-in_bounds-value it =
+    let old = it.args.self.old in
+    let value : it.if-held-wanted.value ≡ max (pages it.args.entries) (pages it.args.room) =
+      elim it.if-held-wanted.branch [
+        | inl way ↦ omega only (way.if-held-wanted.is, way.value-is, it.pages_for.ensures.value, it.pages_for-2.ensures.value)
+        | inr way ↦ omega only (way.if-held-wanted.is, way.value-is, it.pages_for.ensures.value, it.pages_for-2.ensures.value)
+      ] in
+    let fork = parted it.ranges.self-invariant.kept it.ranges.self-pool-invariant.accounts it.requires.here.0
+      it.requires.is_empty it.requires.are_there it.whole.is (omega only value) (it.fork.ensures.forks it.if-not-fork.is) in
+    let (there, differs) = fork.part it.if-entries-ne0.is in
+    omega only (it.whole.is, there, ap length it.table.ensures.value, ap length (fork.others it.args.from differs))
+
+pub slots-impl-Slots-fork_table-in_bounds-value-2 : goal.slots-impl-Slots-fork_table-in_bounds-value-2-goal
+slots-impl-Slots-fork_table-in_bounds-value-2 it =
+    let old = it.args.self.old in
+    let value : it.if-held-wanted.value ≡ max (pages it.args.entries) (pages it.args.room) =
+      elim it.if-held-wanted.branch [
+        | inl way ↦ omega only (way.if-held-wanted.is, way.value-is, it.pages_for.ensures.value, it.pages_for-2.ensures.value)
+        | inr way ↦ omega only (way.if-held-wanted.is, way.value-is, it.pages_for.ensures.value, it.pages_for-2.ensures.value)
+      ] in
+    let fork = parted it.ranges.self-invariant.kept it.ranges.self-pool-invariant.accounts it.requires.here.0
+      it.requires.is_empty it.requires.are_there it.whole.is (omega only value) (it.fork.ensures.forks it.if-not-fork.is) in
+    omega only (it.whole.is, value, fork.size, ap length it.table-then-entries-ne0.ensures.value, it.if-entries-ne0.is)
+
+pub slots-impl-Slots-fork_table-invariant_of-self-2 : goal.slots-impl-Slots-fork_table-invariant_of-self-2-goal
+slots-impl-Slots-fork_table-invariant_of-self-2 it =
+    let old = it.args.self.old in
+    let value : it.if-held-wanted.value ≡ max (pages it.args.entries) (pages it.args.room) =
+      elim it.if-held-wanted.branch [
+        | inl way ↦ omega only (way.if-held-wanted.is, way.value-is, it.pages_for.ensures.value, it.pages_for-2.ensures.value)
+        | inr way ↦ omega only (way.if-held-wanted.is, way.value-is, it.pages_for.ensures.value, it.pages_for-2.ensures.value)
+      ] in
+    let fork = parted it.ranges.self-invariant.kept it.ranges.self-pool-invariant.accounts it.requires.here.0
+      it.requires.is_empty it.requires.are_there it.whole.is (omega only value) (it.fork.ensures.forks it.if-not-fork.is) in
+    let is_new : it.borrow-deref_mut.new ≡ set old.entries it.args.to it.args.entries =
+      cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
+    record { kept = subst (Kept it.borrow-fork.new.tables) (sym is_new) fork.kept }
+
+pub slots-impl-Slots-fork_table-returns-clause-forks : goal.slots-impl-Slots-fork_table-returns-clause-forks-goal
+slots-impl-Slots-fork_table-returns-clause-forks it _ =
+    let old = it.args.self.old in
+    let value : it.if-held-wanted.value ≡ max (pages it.args.entries) (pages it.args.room) =
+      elim it.if-held-wanted.branch [
+        | inl way ↦ omega only (way.if-held-wanted.is, way.value-is, it.pages_for.ensures.value, it.pages_for-2.ensures.value)
+        | inr way ↦ omega only (way.if-held-wanted.is, way.value-is, it.pages_for.ensures.value, it.pages_for-2.ensures.value)
+      ] in
+    let fork = parted it.ranges.self-invariant.kept it.ranges.self-pool-invariant.accounts it.requires.here.0
+      it.requires.is_empty it.requires.are_there it.whole.is (omega only value) (it.fork.ensures.forks it.if-not-fork.is) in
+    let is_new : it.args.self.new.entries ≡ set old.entries it.args.to it.args.entries =
+      ap (λ those. those.entries) it.end-self
+        ∙ cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
+    let source = get_or old.pool.tables it.args.from [] in
+    let moves : Moves it.args.copies.new it.args.entries source (get_or it.borrow-fork.new.tables it.args.to []) =
+      elim it.if-entries-ne0.branch [
+        | inl way ↦
+            let (_, differs) = fork.part way.if-entries-ne0.is in
+            subst (λ those. Moves those it.args.entries source (get_or it.borrow-fork.new.tables it.args.to []))
+              (sym way.push.ensures.value)
+              (moves-fork it.args.copies.old source fork.forks.fresh fork.fits fork.is_new
+                (ap (get_elem? source) (sym it.whole.is)
+                  ∙ ap (λ those. get_elem? those it.whole.result)
+                    (sym (way.table.ensures.value ∙ fork.others it.args.from differs))
+                  ∙ way.element-value.is)
+                (ap (get_elem? (get_or it.borrow-fork.new.tables it.args.to [])) (sym it.whole.is)
+                  ∙ ap (λ those. get_elem? those it.whole.result) (sym way.table-then-entries-ne0.ensures.value)
+                  ∙ way.element-value-2.is))
+        | inr way ↦
+            moves-whole it.args.copies.new source fork.forks.fresh fork.fits (omega only way.if-entries-ne0.is) fork.is_new
+      ] in
+    rw (ap (λ those. those.pool.tables) it.end-self) (record {
+      others = fork.others;
+      counts = is_new;
+      has_room = fork.size ∙ value;
+      moves = moves;
+    })

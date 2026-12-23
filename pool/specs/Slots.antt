@@ -1,0 +1,102 @@
+-- What a slot may write to. Start at `Kept`.
+
+from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.pool.specs use count, uses
+from Rattle.pool.types use Copied
+from native.List use drop, get_elem?, get_or, length, set
+from RattleGenerated.Prelude use None, Option, Some, cond, ltb
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- `entries` says how many entries each table has. More are written at the end of these, and never before it.
+pub record Kept (tables : List (List ℕ)) (entries : List ℕ) : Type 0 where
+  pub same_size : length entries ≡ length tables
+  pub has_room : (table : ℕ) → get_or entries table 0 ≤ 64 * length (get_or tables table [])
+  -- So every page that a slot still writes to is in no other table: nothing that one slot writes changes
+  -- what another one reads.
+  pub alone : (table page : ℕ) → 0 < count page (drop (get_or entries table 0 / 64) (get_or tables table []))
+      → uses page tables ≡ 1
+
+-- The pages that `count` entries need.
+abbrev pub pages : (count : ℕ) → ℕ
+pages count = (count + 63) / 64
+
+-- This copy is one of those that the caller has to make.
+abbrev pub Listed : Copied → List Copied → Type 0
+Listed _ [] = ⊥
+Listed copy (one ∷ rest) = (one ≡ copy) ⊎ Listed copy rest
+
+-- The first `count` entries of `before` are also the first ones of `after`, once the copies are made.
+abbrev pub Moves : List Copied → (count : ℕ) → (before after : List ℕ) → Type 0
+Moves copies count before after =
+    (i from to : ℕ) → i < pages count → get_elem? before i ≡ some from → get_elem? after i ≡ some to
+    → (from ≡ to) ⊎ Listed (record { from = from; to = to }) copies
+
+abbrev pub Others : {A : Type 0} → (at : ℕ) → (other : A) → (before after : List A) → Type 0
+Others at other before after = (table : ℕ) → table ≢ at → get_or after table other ≡ get_or before table other
+
+-- What a table has after a cut to `count` entries. If no page was free for the copy, it keeps whole pages only.
+pub record Cut (done : Bool) (count at : ℕ) (copies : List Copied) (before after : List (List ℕ))
+    (entries_before entries_after : List ℕ) : Type 0 where
+  pub others : Others at [] before after
+  pub counts : done ≡ true → entries_after ≡ set entries_before at count
+  pub counts_less : done ≡ false → entries_after ≡ set entries_before at (count / 64 * 64)
+  pub no_more : length (get_or after at []) ≤ pages count
+  pub moves : done ≡ true → Moves copies count (get_or before at []) (get_or after at [])
+
+-- Table `to` has the first `count` entries of table `from`, and room for `room`.
+pub record Forked (count room to from : ℕ) (copies : List Copied) (before after : List (List ℕ))
+    (entries_before entries_after : List ℕ) : Type 0 where
+  pub others : Others to [] before after
+  pub counts : entries_after ≡ set entries_before to count
+  pub has_room : length (get_or after to []) ≡ max (pages count) (pages room)
+  pub moves : Moves copies count (get_or before from []) (get_or after to [])
+
+-- ## A slot's four tables
+
+-- Three sources pair tokens, and the last has an entry for each.
+abbrev pub entries_of : (tokens source : ℕ) → ℕ
+entries_of tokens source = cond (ltb source 3) (tokens / 2) tokens
+
+-- Only these four tables have changed.
+abbrev pub Only : {A : Type 0} → (slot : ℕ) → (other : A) → (before after : List A) → Type 0
+Only slot other before after = (table : ℕ) → table / 4 ≢ slot → get_or after table other ≡ get_or before table other
+
+abbrev pub Holds : (tokens slot : ℕ) → (entries : List ℕ) → Type 0
+Holds tokens slot entries = (source : ℕ) → source < 4 → get_or entries (4 * slot + source) 0 ≡ entries_of tokens source
+
+abbrev pub HasMore : (tokens slot : ℕ) → (entries : List ℕ) → Type 0
+HasMore tokens slot entries =
+    (source : ℕ) → source < 4 → entries_of tokens source ≤ get_or entries (4 * slot + source) 0
+
+abbrev pub HasLess : (tokens slot : ℕ) → (entries : List ℕ) → Type 0
+HasLess tokens slot entries =
+    (source : ℕ) → source < 4 → get_or entries (4 * slot + source) 0 ≤ entries_of tokens source
+
+abbrev pub HasRoom : (tokens slot : ℕ) → (tables : List (List ℕ)) → Type 0
+HasRoom tokens slot tables =
+    (source : ℕ) → source < 4 → entries_of tokens source ≤ 64 * length (get_or tables (4 * slot + source) [])
+
+-- Slot `to` has the first `tokens` tokens that slot `from` had, once the copies are made.
+abbrev pub Carries : List Copied → (tokens to from : ℕ) → (before after : List (List ℕ)) → Type 0
+Carries copies tokens to from before after = (source : ℕ) → source < 4
+    → Moves copies (entries_of tokens source) (get_or before (4 * from + source) []) (get_or after (4 * to + source) [])
+
+abbrev pub IsEmpty : (slot : ℕ) → (tables : List (List ℕ)) → Type 0
+IsEmpty slot tables = (source : ℕ) → source < 4 → get_or tables (4 * slot + source) [] ≡ []
+
+-- No slot but this one is changed, and if this fails, the slot is empty.
+abbrev pub Truncated : Option (List Copied) → (tokens slot : ℕ) → (before after : List (List ℕ)) → (entries : List ℕ)
+    → Type 0
+Truncated None _ slot _ after entries = IsEmpty slot after × Holds 0 slot entries
+Truncated (Some copies) tokens slot before after entries =
+    Carries copies tokens slot slot before after × Holds tokens slot entries
+
+abbrev pub ForkedSlot : Option (List Copied) → (tokens room to from : ℕ) → (before after : List (List ℕ))
+    → (entries : List ℕ) → Type 0
+ForkedSlot None _ _ to _ _ after entries = IsEmpty to after × Holds 0 to entries
+ForkedSlot (Some copies) tokens room to from before after entries =
+    Carries copies tokens to from before after × Holds tokens to entries × HasRoom room to after

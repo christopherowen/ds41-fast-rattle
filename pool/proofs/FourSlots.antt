@@ -1,0 +1,167 @@
+-- The goals of the operations on a slot's four tables.
+
+from RattleGenerated.Prelude use ThisTarget
+mod FourSlots {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.pool.crate.needs {𝓁} as goal
+from Rattle.pool.crate.proofs.Four use
+    get-empties, get-zeros, kept-empty, moves-more, next, one-more, set-here, set-others, turn, zeros
+from Rattle.pool.crate.proofs.Keeps use kept-whole
+from Rattle.pool.specs.Slots use Kept, entries_of
+from RattleGenerated.Prelude use cond, ltb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-set, set, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+take-none : (list : List ℕ) → take 0 list ≡ []
+take-none [] = refl
+take-none (_ ∷ _) = refl
+
+none-of : (source : ℕ) → 0 ≡ entries_of 0 source
+none-of source = on (ltb source 3)
+  where
+    on : (small : Bool) → 0 ≡ cond small (0 / 2) 0
+    on true = refl
+    on false = refl
+
+pub slots-impl-Slots-new-loop-left-preserved : goal.slots-impl-Slots-new-loop-left-preserved-goal
+slots-impl-Slots-new-loop-left-preserved it =
+    let (are_zeros, all) = it.loop-left.invariant in
+    let old = it.loop-left.entries in
+    let size : length it.borrow-push.new ≡ length old + 1 =
+      ap length it.push.ensures.value ∙ length-append old [ 0 ] in
+    (it.push.ensures.value ∙ ap (λ those. those ++ [ 0 ]) are_zeros ∙ one-more (length old)
+        ∙ ap zeros {x = suc (length old)} (omega only size),
+      omega only (size, all, it.left-2.is, it.loop-left-test.is))
+
+all-zeros : {entries : List ℕ} {left count : ℕ} → entries ≡ zeros (length entries) → length entries + left ≡ count
+    → left ≤ 0 → entries ≡ zeros count
+all-zeros {entries} are_zeros all none = are_zeros ∙ ap zeros {x = length entries} (omega only (all, none))
+
+pub slots-impl-Slots-new-invariant_of-result : goal.slots-impl-Slots-new-invariant_of-result-goal
+slots-impl-Slots-new-invariant_of-result it =
+    let (are_zeros, all) = it.loop-left.invariant in
+    record { kept = rw (it.new.ensures.empty, all-zeros are_zeros all it.loop-left-test.is) (kept-empty (4 * it.args.slots)) }
+
+pub slots-impl-Slots-new-returns-clause-empty : goal.slots-impl-Slots-new-returns-clause-empty-goal
+slots-impl-Slots-new-returns-clause-empty it slot =
+    let (are_zeros, all) = it.loop-left.invariant in
+    (λ source _.
+        ap (λ those. get_or those (4 * slot + source) []) it.new.ensures.empty
+          ∙ get-empties (4 * it.args.slots) (4 * slot + source),
+      λ source _.
+        ap (λ those. get_or those (4 * slot + source) 0) (all-zeros are_zeros all it.loop-left-test.is)
+          ∙ get-zeros (4 * it.args.slots) (4 * slot + source) ∙ none-of source)
+
+pub slots-impl-Slots-count-returns : goal.slots-impl-Slots-count-returns-goal
+slots-impl-Slots-count-returns it =
+    let entries = it.args.self.now.entries in
+    let at = 4 * it.args.slot + it.args.source in
+    let there : get_elem? entries at ≡ some (get_or entries at 0) =
+      get_elem?-eq-get_or entries 0 {n = at} (omega only it.requires.here) in
+    grind only (there, it.element-value.is, it.deref.ensures.value)
+
+pub slots-impl-Slots-reset_table-invariant_of-self : goal.slots-impl-Slots-reset_table-invariant_of-self-goal
+slots-impl-Slots-reset_table-invariant_of-self it =
+    let is_new : it.borrow-deref_mut.new ≡ set it.args.self.old.entries it.args.table 0 =
+      cc only (it.deref_mut.ensures.after, it.end-value, it.deref_mut.ensures.before) in
+    record { kept = subst (Kept it.borrow-shrink.new.tables) (sym is_new)
+      (kept-whole {keep = 0} it.ranges.self-invariant.kept it.requires.here (omega only) refl it.shrink.ensures.value) }
+
+pub slots-impl-Slots-reset-loop-source-preserved : goal.slots-impl-Slots-reset-loop-source-preserved-goal
+slots-impl-Slots-reset-loop-source-preserved it =
+    let (_, size, tables, entries) = it.loop-source.invariant in
+    let below = it.loop-source-test.is in
+    let here : 4 * it.args.slot + it.loop-source.source < length it.loop-source.self.entries =
+      omega only (size, below, it.requires.here) in
+    let there : 4 * it.args.slot + it.loop-source.source < length it.loop-source.self.pool.tables =
+      omega only (here, it.ranges-loop-source.self-invariant.kept.same_size) in
+    rw it.source.is
+      (omega only below,
+        ap length it.reset_table.ensures.counts ∙ length-set _ _ _ ∙ size,
+        next below tables (set-others it.reset_table.ensures.empties) (set-here [] there it.reset_table.ensures.empties),
+        next below entries (set-others it.reset_table.ensures.counts)
+          (set-here 0 here it.reset_table.ensures.counts ∙ none-of it.loop-source.source))
+
+pub slots-impl-Slots-reserve-loop-source-preserved : goal.slots-impl-Slots-reserve-loop-source-preserved-goal
+slots-impl-Slots-reserve-loop-source-preserved it =
+    let (_, same, tables) = it.loop-source.invariant in
+    let below = it.loop-source-test.is in
+    let at = 4 * it.args.slot + it.loop-source.source in
+    let grows = it.reserve_table.ensures.grown it.if-not-reserve_table.is in
+    let there : at < length it.loop-source.self.pool.tables =
+      omega only (below, it.requires.here, ap length same, it.ranges-loop-source.self-invariant.kept.same_size) in
+    let size : length (get_or it.borrow-reserve_table.new.pool.tables at [])
+        ≡ length (get_or it.loop-source.self.pool.tables at []) + length grows.fresh =
+      ap length (set-here [] there grows.extends) ∙ length-append _ grows.fresh in
+    rw it.source.is
+      (omega only below,
+        it.reserve_table.ensures.same ∙ same,
+        next below tables (set-others grows.extends)
+          (omega only (size, grows.enough, it.entries_of.ensures.value)))
+
+pub slots-impl-Slots-advance-loop-source-preserved : goal.slots-impl-Slots-advance-loop-source-preserved-goal
+slots-impl-Slots-advance-loop-source-preserved it =
+    let (_, same, size, entries) = it.loop-source.invariant in
+    let below = it.loop-source-test.is in
+    let here : 4 * it.args.slot + it.loop-source.source < length it.loop-source.self.entries =
+      omega only (size, below, it.requires.here) in
+    rw it.source.is
+      (omega only below,
+        it.advance_table.ensures.same ∙ same,
+        ap length it.advance_table.ensures.counts ∙ length-set _ _ _ ∙ size,
+        next below entries (set-others it.advance_table.ensures.counts)
+          (set-here 0 here it.advance_table.ensures.counts ∙ it.entries_of.ensures.value))
+
+pub slots-impl-Slots-truncate-returns-then-not-cut_table-clause-others :
+    goal.slots-impl-Slots-truncate-returns-then-not-cut_table-clause-others-goal
+slots-impl-Slots-truncate-returns-then-not-cut_table-clause-others it =
+    let (_, _, tables, entries) = it.loop-source.invariant in
+    let below = it.loop-source-test.is in
+    let cut = it.cut_table.ensures.cut in
+    let (no_table, no_entry) = it.reset.ensures.others in
+    let differs : (table : ℕ) → table / 4 ≢ it.args.slot → table ≢ 4 * it.args.slot + it.loop-source.source =
+      λ _ another same. another (omega only (same, below)) in
+    (λ table another.
+        no_table table another ∙ cut.others table (differs table another) ∙ tables.rest table (inl another),
+      λ table another.
+        no_entry table another
+          ∙ set-others (cut.counts_less it.if-not-cut_table.is) table (differs table another)
+          ∙ entries.rest table (inl another))
+
+pub slots-impl-Slots-truncate-loop-source-preserved : goal.slots-impl-Slots-truncate-loop-source-preserved-goal
+slots-impl-Slots-truncate-loop-source-preserved it =
+    let (_, size, tables, entries) = it.loop-source.invariant in
+    let below = it.loop-source-test.is in
+    let at = 4 * it.args.slot + it.loop-source.source in
+    let cut = it.cut_table.ensures.cut in
+    let (_, adds) = it.cut_table.ensures.adds in
+    let here : at < length it.loop-source.self.entries = omega only (size, below, it.requires.here) in
+    let counts = cut.counts it.if-not-cut_table.is in
+    rw it.source.is
+      (omega only below,
+        ap length counts ∙ length-set _ _ _ ∙ size,
+        next below (turn (λ _ _ moves. moves-more adds moves) tables) cut.others
+          (rw (sym it.entries_of.ensures.value, sym (tables.rest at (inr (omega only)))) (cut.moves it.if-not-cut_table.is)),
+        next below entries (set-others counts) (set-here 0 here counts ∙ it.entries_of.ensures.value))
+
+pub slots-impl-Slots-fork-loop-source-preserved : goal.slots-impl-Slots-fork-loop-source-preserved-goal
+slots-impl-Slots-fork-loop-source-preserved it =
+    let (_, size, tables, entries) = it.loop-source.invariant in
+    let below = it.loop-source-test.is in
+    let to = 4 * it.args.to + it.loop-source.source in
+    let from = 4 * it.args.from + it.loop-source.source in
+    let forks = it.fork_table.ensures.forks it.if-not-fork_table.is in
+    let (_, adds) = it.fork_table.ensures.adds in
+    let here : to < length it.loop-source.self.entries = omega only (size, below, it.requires.here.0) in
+    let another : from / 4 ≢ it.args.to = λ same. it.requires.differ (omega only (same, below)) in
+    rw it.source.is
+      (omega only below,
+        ap length forks.counts ∙ length-set _ _ _ ∙ size,
+        next below (turn (λ _ _ (moves, room). (moves-more adds moves, room)) tables) forks.others
+          (rw (sym it.entries_of.ensures.value, sym (tables.rest from (inl another))) forks.moves,
+            omega only (forks.has_room, it.entries_of-2.ensures.value)),
+        next below entries (set-others forks.counts) (set-here 0 here forks.counts ∙ it.entries_of.ensures.value))

@@ -1,10 +1,15 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.pool.crate.given use
-    impl-Pool-grow-given, impl-Pool-new-given, impl-Pool-share-given, impl-Pool-shrink-given
+    impl-Pool-grow-given, impl-Pool-new-given, impl-Pool-share-given, impl-Pool-shrink-given,
+    slots-impl-Slots-advance-given, slots-impl-Slots-fork-given, slots-impl-Slots-new-given,
+    slots-impl-Slots-reserve-given,
+    slots-impl-Slots-reset-given, slots-impl-Slots-truncate-given
+from Rattle.pool.crate.proofs.Four use Done, zeros
+from Rattle.pool.specs.Slots use Moves, entries_of
 from Rattle.pool.crate.proofs.Counts use Growing, IsFilled
 from Rattle.pool.specs use empties
-from RattleGenerated.Prelude use min, ◌-◌, ◌≤◌, ◌≡◌
+from RattleGenerated.Prelude use min, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌≡◌
 from native.List use get_or, length, set, take
 from std.List use []
 
@@ -41,4 +46,64 @@ impl-Pool-share = record {
       × (now.at ≤ now.pages)
       × (now.self.old.free ≡ now.args.self.old.free);
   loop-at-measure = λ now. now.pages - now.at;
+}
+
+abbrev pub slots-impl-Slots-reset {𝓁} : slots-impl-Slots-reset-given {𝓁, _}
+slots-impl-Slots-reset = record {
+  loop-source = λ now.
+      (now.source ≤ 4) × (length now.self.old.entries ≡ length now.args.self.old.entries)
+      × Done now.slot now.source [] (λ _ table. table ≡ []) now.args.self.old.pool.tables now.self.old.pool.tables
+      × Done now.slot now.source 0 (λ source count. count ≡ entries_of 0 source) now.args.self.old.entries now.self.old.entries;
+  loop-source-measure = λ now. 4 - now.source;
+}
+
+abbrev pub slots-impl-Slots-reserve {𝓁} : slots-impl-Slots-reserve-given {𝓁, _}
+slots-impl-Slots-reserve = record {
+  loop-source = λ now.
+      (now.source ≤ 4) × (now.self.old.entries ≡ now.args.self.old.entries)
+      × Done now.slot now.source [] (λ source table. entries_of now.tokens source ≤ 64 * length table)
+          now.args.self.old.pool.tables now.self.old.pool.tables;
+  loop-source-measure = λ now. 4 - now.source;
+}
+
+abbrev pub slots-impl-Slots-advance {𝓁} : slots-impl-Slots-advance-given {𝓁, _}
+slots-impl-Slots-advance = record {
+  loop-source = λ now.
+      (now.source ≤ 4) × (now.self.old.pool.tables ≡ now.args.self.old.pool.tables)
+      × (length now.self.old.entries ≡ length now.args.self.old.entries)
+      × Done now.slot now.source 0 (λ source count. count ≡ entries_of now.tokens source)
+          now.args.self.old.entries now.self.old.entries;
+  loop-source-measure = λ now. 4 - now.source;
+}
+
+abbrev pub slots-impl-Slots-truncate {𝓁} : slots-impl-Slots-truncate-given {𝓁, _}
+slots-impl-Slots-truncate = record {
+  loop-source = λ now.
+      let before = now.args.self.old in
+      (now.source ≤ 4) × (length now.self.old.entries ≡ length before.entries)
+      × Done now.slot now.source []
+          (λ source table. Moves now.copies (entries_of now.tokens source) (get_or before.pool.tables (4 * now.slot + source) []) table)
+          before.pool.tables now.self.old.pool.tables
+      × Done now.slot now.source 0 (λ source count. count ≡ entries_of now.tokens source) before.entries now.self.old.entries;
+  loop-source-measure = λ now. 4 - now.source;
+}
+
+abbrev pub slots-impl-Slots-fork {𝓁} : slots-impl-Slots-fork-given {𝓁, _}
+slots-impl-Slots-fork = record {
+  loop-source = λ now.
+      let before = now.args.self.old in
+      (now.source ≤ 4) × (length now.self.old.entries ≡ length before.entries)
+      × Done now.to now.source []
+          (λ source table.
+            Moves now.copies (entries_of now.tokens source) (get_or before.pool.tables (4 * now.from + source) []) table
+            × (entries_of now.room source ≤ 64 * length table))
+          before.pool.tables now.self.old.pool.tables
+      × Done now.to now.source 0 (λ source count. count ≡ entries_of now.tokens source) before.entries now.self.old.entries;
+  loop-source-measure = λ now. 4 - now.source;
+}
+
+abbrev pub slots-impl-Slots-new {𝓁} : slots-impl-Slots-new-given {𝓁, _}
+slots-impl-Slots-new = record {
+  loop-left = λ now. (now.entries ≡ zeros (length now.entries)) × (length now.entries + now.left ≡ 4 * now.args.slots);
+  loop-left-measure = λ now. now.left;
 }

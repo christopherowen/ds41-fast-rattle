@@ -1,5 +1,6 @@
 -- What the pool's contracts mean.
 
+pub mod Slots
 from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.pool.types use Own
 from RattleGenerated.Prelude use cond

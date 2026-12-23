@@ -1,0 +1,169 @@
+//! Replays operations on the pages of slots, for a comparison with the C++.
+//!
+//! Its numbers have the lowest byte first. The input is a count of pages and one of slots, and then five
+//! numbers for each operation, all of four bytes: which one, a slot, the slot that it forks from, tokens, and the room for a fork.
+//! After each operation it writes 0 for a failure, 1 for success and 2 if its precondition doesn't hold, then the
+//! copies with their count, the count of free pages, and each table's entries, count of pages and pages,
+//! all of eight bytes.
+
+#![targets("x86_64-linux")]
+
+ghost { from Rattle.pool.specs.Slots use HasLess, HasMore, IsEmpty, entries_of };
+ghost { from native.List use get_or };
+
+use pool::{Copied, Slots};
+use std::io;
+use std::vec::Vec;
+
+const RESET: u32 = 0;
+const APPEND: u32 = 1;
+const TRUNCATE: u32 = 2;
+const FORK: u32 = 3;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let [a, b, c, d, e, f, g, h, operations @ ..] = input.as_slice() else {
+        return 2
+    };
+    let slots = u32::from_le_bytes([*e, *f, *g, *h]) as usize;
+    if slots >= 65536 {
+        return 2;
+    }
+    let mut output = Vec::new();
+    let mut state = Slots::new(u32::from_le_bytes([*a, *b, *c, *d]), slots);
+    let mut rest = operations;
+    while let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, later @ ..] = rest {
+        let kind = u32::from_le_bytes([*a, *b, *c, *d]);
+        let slot = u32::from_le_bytes([*e, *f, *g, *h]) as usize;
+        let from = u32::from_le_bytes([*i, *j, *k, *l]) as usize;
+        let tokens = u32::from_le_bytes([*m, *n, *o, *p]);
+        let room = u32::from_le_bytes([*q, *r, *s, *t]);
+        let (status, copies) = if slot < slots && from < slots {
+            step(&mut state, kind, slot, from, tokens, room)
+        } else {
+            (2, Vec::new())
+        };
+        put(&mut output, status as u64);
+        put(&mut output, copies.len() as u64);
+        let mut at = 0;
+        while at < copies.len() {
+            let copy: Copied = copies[at];
+            put(&mut output, copy.from as u64);
+            put(&mut output, copy.to as u64);
+            at += 1;
+        }
+        put(&mut output, state.free_pages() as u64);
+        write_tables(&mut output, &state, slots);
+        rest = later;
+    }
+    write_output(output.as_slice())
+}
+
+fn step(state: &mut Slots, kind: u32, slot: usize, from: usize, tokens: u32, room: u32) -> (u32, Vec<Copied>)
+    requires here { (4 * slot + 4 ≤ length state.old.entries) × (4 * from + 4 ≤ length state.old.entries) }
+    ensures size { length state.new.entries ≡ length state.old.entries }
+{
+    if kind == RESET {
+        state.reset(slot);
+        return (1, Vec::new());
+    }
+    if kind == APPEND && has_less(state, slot, tokens) {
+        if !state.reserve(slot, tokens) {
+            return (0, Vec::new());
+        }
+        state.advance(slot, tokens);
+        return (1, Vec::new());
+    }
+    if kind == TRUNCATE && has_more(state, slot, tokens) {
+        return answer(state.truncate(slot, tokens));
+    }
+    if kind == FORK && slot != from && is_empty(state, slot) && has_more(state, from, tokens) {
+        return answer(state.fork(slot, from, tokens, room));
+    }
+    (2, Vec::new())
+}
+
+fn answer(copies: Option<Vec<Copied>>) -> (u32, Vec<Copied>) {
+    match copies {
+        Some(copies) => (1, copies),
+        None => (0, Vec::new()),
+    }
+}
+
+fn has_less(state: &Slots, slot: usize, tokens: u32) -> bool
+    requires here { 4 * slot + 4 ≤ length state.now.entries }
+    ensures { result ≡ true → HasLess tokens slot state.now.entries }
+{
+    state.count(slot, 0) <= tokens / 2 && state.count(slot, 1) <= tokens / 2
+        && state.count(slot, 2) <= tokens / 2 && state.count(slot, 3) <= tokens
+}
+
+fn has_more(state: &Slots, slot: usize, tokens: u32) -> bool
+    requires here { 4 * slot + 4 ≤ length state.now.entries }
+    ensures { result ≡ true → HasMore tokens slot state.now.entries }
+{
+    tokens / 2 <= state.count(slot, 0) && tokens / 2 <= state.count(slot, 1)
+        && tokens / 2 <= state.count(slot, 2) && tokens <= state.count(slot, 3)
+}
+
+fn is_empty(state: &Slots, slot: usize) -> bool
+    requires here { 4 * slot + 4 ≤ length state.now.entries }
+    ensures { result ≡ true → IsEmpty slot state.now.pool.tables }
+{
+    state.row(slot, 0).len() == 0 && state.row(slot, 1).len() == 0
+        && state.row(slot, 2).len() == 0 && state.row(slot, 3).len() == 0
+}
+
+fn write_tables(output: &mut Vec<u8>, state: &Slots, slots: usize)
+    requires here { 4 * slots ≤ length state.now.entries }
+{
+    let mut slot = 0;
+    while slot < slots {
+        let mut source = 0;
+        while source < 4 {
+            put(output, state.count(slot, source) as u64);
+            let row = state.row(slot, source);
+            put(output, row.len() as u64);
+            let mut at = 0;
+            while at < row.len() {
+                put(output, row[at] as u64);
+                at += 1;
+            }
+            source += 1;
+        }
+        slot += 1;
+    }
+}
+
+fn put(output: &mut Vec<u8>, value: u64) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.slots_run.crate.given use main-given, write_tables-given
+from RattleGenerated.Prelude use ⊤, ◌*◌, ◌≡◌, ◌≤◌
+from native.List use length
+
+abbrev pub main {𝓁} : main-given {𝓁, _}
+main = record {
+  loop-rest = λ now. length now.state.entries ≡ 4 * now.slots;
+  loop-at = λ _. ⊤;
+}
+
+abbrev pub write_tables {𝓁} : write_tables-given {𝓁, _}
+write_tables = record {
+  loop-slot = λ _. ⊤;
+  loop-source = λ now. now.source ≤ 4;
+  loop-at = λ _. ⊤;
+}
