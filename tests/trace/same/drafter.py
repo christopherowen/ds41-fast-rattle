@@ -203,18 +203,21 @@ def keep_codes(l):
                           drafts, length, some]
 
 # ---------------------------------------------------------------- the experts
+# How many rows the last launch gave scores for.
+routed = [0]
+
 @same.launch('dspark_router_warp_pdl_kernel')
 def score_few(l):
     x, gate, scores, m, experts = l.arguments
     assert (l.template, experts) == ([str(ROW), 'true'], str(EXPERTS))
-    m = int(m)
+    m = routed[0] = int(m)
     return 'score_few_early', [x, m * ROW // 2, gate, EXPERTS * ROW // 2, scores, m * EXPERTS, m, experts]
 
 @same.launch('dspark_router_bf16_tc_kernel')
 def score_many(l):
     x, gate, scores, m, experts, row = l.arguments
     assert (l.template, experts, row) == (['2'], str(EXPERTS), str(ROW))
-    m = int(m)
+    m = routed[0] = int(m)
     return 'score_many', [x, m * ROW // 8, gate, EXPERTS * ROW // 8, scores, m * EXPERTS, m, experts]
 
 def chosen(l):
@@ -274,16 +277,14 @@ def last_layers(l):
     codes, scales, starts, active, count, *of, out, row, work, rows, slots, shared, turns, to = l.arguments
     assert (l.template[0], l.template[2:4], row) == (str(INNER), ['2', '3'], str(ROW))
     is_sent = l.template[4] == 'true'
-    # ds41-fast doesn't say how many rows there are if it sends nothing.
-    m = int(to.strip('{}').split()[5]) if is_sent else int(turns != '0') and MANY
+    # ds41-fast doesn't say how many rows there are if it sends nothing. They are those that just got their experts.
+    m = int(to.strip('{}').split()[5]) if is_sent else routed[0]
+    assert is_sent or turns != '0'
     memory, ends = sink(to) if is_sent else ([], [])
     return f'last_layers_{16 * int(l.template[1])}' + '_to_ring' * is_sent, [
         *both(CHOSEN * m, codes, scales, 16), starts, EXPERTS + 1, active, EXPERTS, count, 1, *tables(*of),
         *pairs(m, rows, slots), shared, m * ROW // 4, out, m * ROW // 4, turns, m * ROW // 64, work, 1, row, *memory,
         *ends]
-
-# The only draft with so many rows that they aren't sent has 32 slots.
-MANY = 160
 
 # ---------------------------------------------------------------- the heads
 def parts_of_head(view):

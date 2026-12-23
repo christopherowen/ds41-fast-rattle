@@ -149,7 +149,7 @@ impl Rollout {
                 first: at * drafts,
                 twin: depth + at.saturating_sub(1),
                 goes_on: at + 1 < depth,
-                publishes: true,
+                publishes: shape.is_mailed(),
             };
             self.step(on, weights, rows, batch, step)?;
         }

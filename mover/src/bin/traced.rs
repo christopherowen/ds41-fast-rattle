@@ -680,11 +680,9 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     }
     all.phase("decode_greedy");
     all.wide(6, GREEDY)?;
-    // Here ds41-fast also keeps the logits. There is no order for that yet, nor for the mask of `decode_grammar`, which
-    // has another name here.
+    // Here ds41-fast also keeps the logits. There is no order for that yet, nor for the mask of `decode_grammar`, the
+    // last phase of ds41-fast.
     all.phase("decode_logits");
-    all.wide(6, SAMPLE)?;
-    all.phase("decode_unmasked");
     all.wide(6, SAMPLE)?;
 
     all.phase("fork");

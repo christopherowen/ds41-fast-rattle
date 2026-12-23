@@ -89,10 +89,6 @@ same.anywhere('^copy-async d2d d_(comp_kv_fp4_pool|idx_k_packed_pool)', "the pag
 same.anywhere(r'^launch snapshot_win_ring |^copy-async d2d d_snap_carry|^copy-async h2d d_slot_snap_base\+36 |'
               r'^fill-async d_spec_even_pos\+864 ', "a slot has its branches before the pass that keeps what its "
               "drafts write over, and neither writes what the other reads", 'fork.*')
-for phase, row in ('fork', 6), ('fork_deep', 7), ('fork_whole', 8), ('fork_second', 7):
-    for buffer, size in ('taps', 30720), ('last_hidden', 10240):
-        same.only('rust', rf'^copy-async d2d d_slot_{buffer}\+{9 * size} <- d_batch_{buffer}\+{row * size} {size} ',
-                  "the engine of ds41-fast does this itself after `finish_fork_slots`", phase)
 
 # A slot that runs a part again: slot 8 from 3,840 to 4,096, whose first entries are those of slot 9.
 for source in range(4):
