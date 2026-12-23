@@ -9,6 +9,7 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
 
 - `start`: the mover itself starts, does nothing, and stops.
 - `exam`: `ringed` starts, uses the ring in every way that the mover does, and stops. The ring's kernels really run.
+  EXAM=gathers does only what begins with that, see `Exam::all`.
 - `broken`: a call of one rank fails, or its process dies, at COUNT places from SEED on. All four have to stop.
 - `misfit`: one rank says something that doesn't fit to the others. All have to stop with the same reason.
 
@@ -74,7 +75,8 @@ class Rank:
     def __init__(self, rank, place, program, how, settings):
         libraries = f'{folder}:{folder}/verbs'
         env = {'PATH': os.environ['PATH'], 'LD_LIBRARY_PATH': libraries, 'TRACE_MEMINFO': f'{folder}/meminfo',
-               'RING_SEA': f'{place}/sea', 'RING_RANK': str(rank), 'RING_SEED': '1', **settings}
+               'RING_SEA': f'{place}/sea', 'RING_RANK': str(rank), 'RING_SEED': '1',
+               'EXAM': os.environ.get('EXAM', ''), **settings}
         self.rank, self.said, self.decides = rank, open(f'{place}/said{rank}', 'w+'), Decides()
         self.run = subprocess.Popen([f'{folder}/{program}', *how], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=self.said, env=env, bufsize=0)

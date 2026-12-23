@@ -275,13 +275,13 @@ impl Exam {
             self.ring.gather(on, &mut on.write(&mut all, ..)?)?;
             self.same("gathered bytes", &all, |i| byte(self.turn, i / each, i % each))?;
         }
-        for each in [1, 100, 512, 4096, 40_000, slot + 65536] {
+        for each in [1, 100, 512, 4096, 7168, 40_000, slot + 65536] {
             self.turn += 1;
             let own = self.put(&self.bytes(self.rank, each))?;
             let mut all = self.put(&vec![0u8; RANKS * each])?;
             let on = &self.main;
             let (from, mut to) = (on.read(&own, ..)?, on.write(&mut all, ..)?);
-            if each <= 4096 {
+            if each <= 8192 {
                 self.ring.gather_small(on, &from, &mut to)?;
             } else {
                 self.ring.gather_from(on, &from, &mut to)?;
@@ -404,7 +404,9 @@ impl Exam {
             ("bands", Self::bands),
             ("what goes from CPU to CPU", Self::hosts),
         ];
-        for (name, part) in parts.iter().chain(&parts) {
+        // EXAM=gathers leaves the rest out.
+        let some = std::env::var("EXAM").unwrap_or_default();
+        for (name, part) in parts.iter().chain(&parts).filter(|(name, _)| name.starts_with(&some)) {
             part(self)?;
             eprintln!("rank {}: {name}, up to exchange {}", self.rank, self.turn);
         }

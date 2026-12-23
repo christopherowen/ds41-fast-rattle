@@ -260,7 +260,7 @@ impl Ring for Cluster {
     }
 
     fn gather_small(&self, on: &Stream, own: &Read<'_, u8>, all: &mut Write<'_, u8>) -> Result<()> {
-        check!(own.len() <= 4096, "{} bytes are too many for this", own.len());
+        check!(own.len() <= 8192, "{} bytes are too many for this", own.len());
         self.together(|| self.gather_bytes(on, Some(own), all))
     }
 
