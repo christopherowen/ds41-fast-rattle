@@ -6,7 +6,7 @@ ghost { from native.List use length };
 use accept::{accept, Reason, Stop};
 use begin::{starts, Pasts};
 use cut::Config;
-use crate::flying::{are_alone, asked_for, copy_parts, shortened};
+use crate::flying::{are_alone, asked_for, copy_parts, line_of, shortened};
 use forwards::flight::Flight;
 use lead::{Others, Span};
 use order::{Order as Rule, Shape as Turn};
@@ -36,7 +36,7 @@ pub struct Books {
     pub settings: Settings,
     pub others: Others,
     pub pasts: Pasts,
-    /// What there is to know of the request in each slot, beside its text.
+    /// Of each request that has a slot, and maybe of some that have ended.
     pub lines: Vec<Line>,
     /// Nobody may use more of a slot than this.
     pub limits: Vec<u32>,
@@ -49,7 +49,7 @@ pub struct Books {
     pub news: Vec<News>,
     /// The next request's number. No two have the same.
     pub next_id: u64,
-    ghost sizes: { (length lines ≡ settings.slots) × (length pasts.slots ≡ settings.slots) },
+    ghost sizes: { length pasts.slots ≡ settings.slots },
     ghost bounded: { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) },
 }
 
@@ -60,9 +60,8 @@ impl Books {
         requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
         ensures same { result.settings ≡ settings }
     {
-        let (mut lines, mut limits, mut left) = (Vec::new(), Vec::new(), settings.slots);
+        let (mut limits, mut left) = (Vec::new(), settings.slots);
         while left > 0 {
-            lines.push(Line { sample: Sample { seed: 0, temperature: 0, top_p: 0, top_k: 0 }, salt: 0 });
             limits.push(4294967295);
             left -= 1;
         }
@@ -71,7 +70,7 @@ impl Books {
             settings,
             others: Others::new(count),
             pasts: Pasts::new(rules, count),
-            lines,
+            lines: Vec::new(),
             limits,
             waiting: Vec::new(),
             unwanted: Vec::new(),
@@ -182,10 +181,10 @@ impl Books {
         let Some(job) = stepper.engine().job(slot) else {
             return;
         };
-        if slot as usize >= self.lines.len() {
+        let Some(line) = line_of(self.lines.as_slice(), job.id) else {
             return;
-        }
-        let salt = self.lines[slot as usize].salt;
+        };
+        let salt = line.salt;
         let ways = self.pasts.ways(stepper.engine(), stepper.engine().text(slot), job.prompt, salt, self.limits.as_slice());
         let Some(got) = stepper.restart(slot, starts(ways.as_slice()).as_slice()) else {
             return;
@@ -234,9 +233,9 @@ impl Books {
             let Some(got) = stepper.submit_text(id, text, prompt, most, stop, starts(ways.as_slice()).as_slice()) else {
                 return false;
             };
-            if (got.slot as usize) < self.lines.len() {
-                self.lines[got.slot as usize] = Line { sample, salt };
-            }
+            let mut lines = kept(self.lines.as_slice(), stepper.engine());
+            lines.push(Line { id, sample, salt });
+            self.lines = lines;
             self.others.copy(got.copies.as_slice());
             let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), salt);
             let (mut orders, hold) = (begun.orders, begun.hold);
@@ -346,6 +345,18 @@ fn slot_of(engine: &Engine, id: u64) -> Option<u32> {
         slot += 1;
     }
     None
+}
+
+/// Those whose requests have a slot.
+#[total]
+fn kept(lines: &[Line], engine: &Engine) -> Vec<Line> {
+    let mut all = Vec::new();
+    for &line in lines {
+        if let Some(_) = slot_of(engine, line.id) {
+            all.push(line);
+        }
+    }
+    all
 }
 
 #[total]
