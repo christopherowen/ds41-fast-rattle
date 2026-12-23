@@ -4,6 +4,7 @@
 use cuda_core::{DriverError, LaunchContractError};
 use cuda_host::EmbeddedModuleError;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// What went wrong, for a person to read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,10 +71,23 @@ macro_rules! check {
     };
 }
 
-/// Ends a function of which only the start is ported. The mover then stops, like at anything else that goes wrong.
+/// Stands where something isn't ported yet. The mover stops there, like at anything else that goes wrong. Only the
+/// traced program goes on without it, so that all the rest can be compared: see `leave_out_what_is_missing`.
 #[macro_export]
 macro_rules! not_ported {
     ($what:literal) => {
-        Err($crate::error::Error::new(concat!($what, " is not ported yet")))
+        $crate::error::missing($what)
     };
+}
+
+static LEFT_OUT: AtomicBool = AtomicBool::new(false);
+
+/// For `bin/traced.rs`, which only runs with stand-ins. The mover never calls it: its answers would be wrong.
+pub fn leave_out_what_is_missing() {
+    LEFT_OUT.store(true, Relaxed);
+}
+
+pub fn missing(what: &str) -> Result<()> {
+    crate::check!(LEFT_OUT.load(Relaxed), "{what} is not ported yet");
+    Ok(())
 }

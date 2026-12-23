@@ -1,0 +1,48 @@
+-- How fast the disk is written. Start at `Run`.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+from Rattle.recall.types use pace-Act as Act, pace-Speeds as Speeds, pace-Work as Work
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from std.Bool use Bool, not, ◌&&◌, ◌||◌
+
+abbrev pub is_busy : (now : ℕ) → Work → Bool
+is_busy now work = ltb now work.last || ltb (now - work.last) 200000000
+
+abbrev pub is_held : (now : ℕ) → Speeds → Work → Bool
+is_held now speeds work = work.paused || (is_busy now work && eqb speeds.busy 0)
+
+abbrev pub speed_of : (now : ℕ) → Speeds → Work → ℕ
+speed_of now speeds work = cond (is_busy now work) speeds.busy speeds.idle
+
+-- The time that these bytes take, rounded up.
+abbrev pub as_long_as : (bytes speed : ℕ) → ℕ
+as_long_as bytes speed =
+    let speed = cond (eqb speed 0) 1 speed in
+    cond (eqb (bytes * 1000000000 % speed) 0) (bytes * 1000000000 / speed) (bytes * 1000000000 / speed + 1)
+
+abbrev pub piece_of : (now left : ℕ) → Work → ℕ
+piece_of now left work = cond (is_busy now work && ltb 131072 left) 131072 left
+
+-- The end of a write that begins now.
+abbrev pub after_write : (due now bytes speed : ℕ) → ℕ
+after_write due now bytes speed = cond (ltb (due + 5000000) now) (now - 5000000) due + as_long_as bytes speed
+
+abbrev pub act : (due now left : ℕ) → Speeds → Work → Act
+act due now left speeds work =
+    cond (work.fast && not work.paused) (Act.Write left)
+      (cond (is_held now speeds work) (Act.Wait (now + 20000000))
+        (cond (ltb now due) (Act.Wait (cond (ltb due (now + 100000000)) due (now + 100000000)))
+          (Act.Write (piece_of now left work))))
+
+abbrev pub next_due : (due now left : ℕ) → Speeds → Work → ℕ
+next_due due now left speeds work =
+    cond (work.fast && not work.paused) now
+      (cond (is_held now speeds work) due
+        (cond (ltb now due) due (after_write due now (piece_of now left work) (speed_of now speeds work))))
+
+-- Writes at one speed, the first of them at `first`. So many bytes are written, and none more before `due`.
+pub data Run (speed first : ℕ) : (due bytes : ℕ) → Type 0 where
+  Begin : (due bytes : ℕ) → due ≤ first → Run speed first (after_write due first bytes speed) bytes
+  More : (due bytes now more : ℕ) → Run speed first due bytes → due ≤ now
+      → Run speed first (after_write due now more speed) (bytes + more)

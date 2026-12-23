@@ -246,7 +246,7 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
         lists.len() == ranks * drafts, ranks >= 1, ranks <= 4, step < 512,
     ))]
-    pub fn choose(
+    pub fn choose_drafts(
         lists: &[Found], seeds: &[u64], positions: &[u64], temperatures: &[f32], most_likely: &[f32], sure: &[f32],
         mut choices: DisjointSlice<Choice>, mut previous: DisjointSlice<i32>, mailbox: &[Mailbox],
         publication: &[Publication], weights: &[u16], context: &[f32], slope_below: f64, bias_below: f64,

@@ -1,0 +1,62 @@
+//! Words, bytes and zeros.
+
+ghost { from Rattle.label.specs use padded, same, time_words, zeros };
+
+use std::vec::Vec;
+use wire::words::push_wide;
+
+/// `UsageSlot::check_of` mixes this in.
+pub const MIX: u64 = 6_144_127_275_271_214_163;
+
+#[total]
+pub fn push_padded(words: &mut Vec<u32>, part: &[u32], count: usize)
+    ensures { words.new ≡ words.old ++ padded count part.now }
+{
+    words.extend_from_copies(part);
+    let mut have = part.len();
+    while have < count {
+        words.push(0);
+        have += 1;
+    }
+}
+
+#[total]
+pub fn push_zeros(bytes: &mut Vec<u8>, count: usize)
+    ensures { bytes.new ≡ bytes.old ++ zeros count }
+{
+    let mut left = count;
+    while 0 < left {
+        bytes.push(0);
+        left -= 1;
+    }
+}
+
+#[total]
+pub fn is_same(one: &[u8], other: &[u8]) -> bool
+    ensures { result ≡ same one.now other.now }
+    ensures yes { result ≡ true → one.now ≡ other.now }
+    ensures no { result ≡ false → one.now ≢ other.now }
+{
+    if one.len() != other.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < one.len() {
+        if one[at] != other[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// `UsageSlot`: a number, a time, and a check of both.
+#[total]
+pub fn push_time(words: &mut Vec<u32>, number: u64, time: u64)
+    ensures { words.new ≡ words.old ++ time_words number time }
+{
+    push_wide(words, number);
+    push_wide(words, time);
+    push_wide(words, number ^ time ^ MIX);
+    push_wide(words, 0);
+}

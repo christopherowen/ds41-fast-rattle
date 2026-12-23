@@ -1,0 +1,185 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.orders.crate.given as given
+use Rattle.orders.specs as specs
+from native.List use length
+from std.List use ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ## Whether each one fits
+
+abbrev pub member {𝓁} : given.member-given {𝓁, _}
+member = record { loop-other = λ now. specs.member now.slot now.other-iterator ≡ specs.member now.slot now.slots.now; }
+
+abbrev pub distinct {𝓁} : given.distinct-given {𝓁, _}
+distinct = record {
+  loop-rest = λ now. specs.distinct now.rest.now ≡ specs.distinct now.slots.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub above {𝓁} : given.above-given {𝓁, _}
+above = record {
+  loop-number = λ now. specs.above now.least now.number-iterator ≡ specs.above now.args.least now.numbers.now;
+}
+
+abbrev pub all_drafting_fit {𝓁} : given.all_drafting_fit-given {𝓁, _}
+all_drafting_fit = record {
+  loop-one = λ now.
+      specs.each_fits (specs.drafting_fits now.count) now.one-iterator
+      ≡ specs.each_fits (specs.drafting_fits now.count) now.all.now;
+}
+
+abbrev pub are_slots {𝓁} : given.are_slots-given {𝓁, _}
+are_slots = record {
+  loop-slot = λ now. specs.each_fits specs.slot_fits now.slot-iterator ≡ specs.each_fits specs.slot_fits now.slots.now;
+}
+
+abbrev pub path_fits {𝓁} : given.path_fits-given {𝓁, _}
+path_fits = record {
+  loop-byte = λ now. specs.each_fits specs.is_letter now.byte-iterator ≡ specs.each_fits specs.is_letter now.path.now;
+}
+
+abbrev pub all_asked_fit {𝓁} : given.all_asked_fit-given {𝓁, _}
+all_asked_fit = record {
+  loop-one = λ now. specs.each_fits specs.asked_fits now.one-iterator ≡ specs.each_fits specs.asked_fits now.all.now;
+}
+
+abbrev pub all_cuts_fit {𝓁} : given.all_cuts_fit-given {𝓁, _}
+all_cuts_fit = record {
+  loop-one = λ now. specs.each_fits specs.cut_fits now.one-iterator ≡ specs.each_fits specs.cut_fits now.all.now;
+}
+
+abbrev pub all_branches_fit {𝓁} : given.all_branches_fit-given {𝓁, _}
+all_branches_fit = record {
+  loop-one = λ now. specs.each_fits specs.branch_fits now.one-iterator ≡ specs.each_fits specs.branch_fits now.all.now;
+}
+
+abbrev pub all_sampling_fit {𝓁} : given.all_sampling_fit-given {𝓁, _}
+all_sampling_fit = record {
+  loop-one = λ now. specs.each_fits specs.sampling_fits now.one-iterator ≡ specs.each_fits specs.sampling_fits now.all.now;
+}
+
+abbrev pub tokens_fit {𝓁} : given.tokens_fit-given {𝓁, _}
+tokens_fit = record {
+  loop-token = λ now. specs.each_fits specs.is_token now.token-iterator ≡ specs.each_fits specs.is_token now.tokens.now;
+}
+
+abbrev pub are_tokens {𝓁} : given.are_tokens-given {𝓁, _}
+are_tokens = record {
+  loop-token = λ now. specs.each_fits specs.token_fits now.token-iterator ≡ specs.each_fits specs.token_fits now.tokens.now;
+}
+
+-- ## Their slots
+
+abbrev pub drafting_slots {𝓁} : given.drafting_slots-given {𝓁, _}
+drafting_slots = record {
+  loop-one = λ now. now.slots ++ specs.each_of specs.drafting_slot now.one-iterator ≡ specs.each_of specs.drafting_slot now.all.now;
+}
+
+abbrev pub cut_slots {𝓁} : given.cut_slots-given {𝓁, _}
+cut_slots = record {
+  loop-one = λ now. now.slots ++ specs.each_of specs.cut_slot now.one-iterator ≡ specs.each_of specs.cut_slot now.all.now;
+}
+
+abbrev pub sampling_slots {𝓁} : given.sampling_slots-given {𝓁, _}
+sampling_slots = record {
+  loop-one = λ now. now.slots ++ specs.each_of specs.sampling_slot now.one-iterator ≡ specs.each_of specs.sampling_slot now.all.now;
+}
+
+abbrev pub branch_slots {𝓁} : given.branch_slots-given {𝓁, _}
+branch_slots = record {
+  loop-one = λ now.
+      now.slots ++ specs.each_of specs.branch_slot now.one-iterator
+      ≡ now.slot ∷ specs.each_of specs.branch_slot now.all.now;
+}
+
+-- ## Writing
+
+abbrev pub push_text {𝓁} : given.push_text-given {𝓁, _}
+push_text = record {
+  loop-rest = λ now. now.words.old ++ specs.packed now.rest.now ≡ now.args.words.old ++ specs.text_words now.text.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub push_asked {𝓁} : given.push_asked-given {𝓁, _}
+push_asked = record {
+  loop-one = λ now.
+      now.words.old ++ specs.each_words specs.asked_words now.one-iterator
+      ≡ now.args.words.old ++ specs.each_words specs.asked_words now.all.now;
+}
+
+abbrev pub push_drafting {𝓁} : given.push_drafting-given {𝓁, _}
+push_drafting = record {
+  loop-one = λ now.
+      now.words.old ++ specs.each_words specs.drafting_words now.one-iterator
+      ≡ now.args.words.old ++ specs.each_words specs.drafting_words now.all.now;
+}
+
+abbrev pub push_cuts {𝓁} : given.push_cuts-given {𝓁, _}
+push_cuts = record {
+  loop-one = λ now.
+      now.words.old ++ specs.each_words specs.cut_words now.one-iterator
+      ≡ now.args.words.old ++ specs.each_words specs.cut_words now.all.now;
+}
+
+abbrev pub push_branches {𝓁} : given.push_branches-given {𝓁, _}
+push_branches = record {
+  loop-one = λ now.
+      now.words.old ++ specs.each_words specs.branch_words now.one-iterator
+      ≡ now.args.words.old ++ specs.each_words specs.branch_words now.all.now;
+}
+
+abbrev pub push_sampling {𝓁} : given.push_sampling-given {𝓁, _}
+push_sampling = record {
+  loop-one = λ now.
+      now.words.old ++ specs.each_words specs.sampling_words now.one-iterator
+      ≡ now.args.words.old ++ specs.each_words specs.sampling_words now.all.now;
+}
+
+-- ## Reading
+
+abbrev pub read_all_asked {𝓁} : given.read_all_asked-given {𝓁, _}
+read_all_asked = record {
+  loop-left = λ now.
+      now.all ++ specs.read_each specs.read_asked 6 now.left now.rest.now
+      ≡ specs.read_each specs.read_asked 6 now.count now.words.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub read_all_drafting {𝓁} : given.read_all_drafting-given {𝓁, _}
+read_all_drafting = record {
+  loop-left = λ now.
+      now.all ++ specs.read_each specs.read_drafting 9 now.left now.rest.now
+      ≡ specs.read_each specs.read_drafting 9 now.count now.words.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub read_all_cuts {𝓁} : given.read_all_cuts-given {𝓁, _}
+read_all_cuts = record {
+  loop-left = λ now.
+      now.all ++ specs.read_each specs.read_cut 3 now.left now.rest.now
+      ≡ specs.read_each specs.read_cut 3 now.count now.words.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub read_all_branches {𝓁} : given.read_all_branches-given {𝓁, _}
+read_all_branches = record {
+  loop-left = λ now.
+      now.all ++ specs.read_each specs.read_branch 3 now.left now.rest.now
+      ≡ specs.read_each specs.read_branch 3 now.count now.words.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub read_all_sampling {𝓁} : given.read_all_sampling-given {𝓁, _}
+read_all_sampling = record {
+  loop-left = λ now.
+      now.all ++ specs.read_each specs.read_sampling 7 now.left now.rest.now
+      ≡ specs.read_each specs.read_sampling 7 now.count now.words.now;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub each_rest {𝓁} : given.each_rest-given {𝓁, _}
+each_rest = record {
+  loop-left = λ now. specs.each_rest now.size now.left now.rest.now ≡ specs.each_rest now.size now.count now.words.now;
+  loop-left-measure = λ now. now.left;
+}

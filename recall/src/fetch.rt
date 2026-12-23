@@ -1,0 +1,249 @@
+//! How a record comes back from the disk: what to read next, to which place, and what the GPU may take then.
+//!
+//! `Reader::read` in `include/ds41_nvme_kv_tier.hpp`, without its threads. There are places for 32 blocks, in two
+//! halves. The GPU copies a half to its pages once all of its blocks are there and their sums are right. Meanwhile the
+//! other half is filled. A place gets another block only after the GPU is done with it.
+
+ghost {
+    from Rattle.recall.specs.Fetch use
+        Fits, IsRight, Sound, World, are_here, arrives, asks, begun, blamed, came, emptied, has_asked, is_copying,
+        is_quiet, landed, leaves, next, nothing_yet, set_copying
+};
+ghost { from Rattle.recall.types use fetch-Act as Act };
+ghost { from native.List use length };
+
+use std::vec::Vec;
+
+/// `Reader::kWindow`: the blocks of a half.
+pub const WINDOW: u32 = 16;
+/// The places for blocks in memory.
+pub const PLACES: u32 = 32;
+
+/// What a place has.
+#[derive(Clone, Copy)]
+pub enum Spot {
+    /// Nothing that is needed.
+    Free,
+    /// The disk writes to it.
+    Asked,
+    /// A block with the right sum.
+    Here,
+}
+
+/// Why a record can't be used.
+#[derive(Clone, Copy)]
+pub enum Why {
+    /// It took too long, and the other ranks wait.
+    Late,
+    Unreadable,
+    WrongSum,
+    /// The GPU couldn't copy.
+    NotCopied,
+}
+
+#[derive(Clone, Copy)]
+pub enum Act {
+    /// Read block `index` of the record to this place.
+    Read { index: u32, place: u32 },
+    /// Let the GPU copy `count` blocks of this half to where they belong. `first` is the first one's index.
+    Copy { half: u32, first: u32, count: u32 },
+    /// Nothing until a read or a copy ends, or it is too late.
+    Wait,
+    /// All of it is where it belongs.
+    Done,
+    /// The GPU doesn't copy any more, so the slot may be reset. The disk may still write to places.
+    Stop(Why),
+}
+
+#[derive(Drop)]
+pub struct Fetch {
+    /// The blocks of the record.
+    count: u32,
+    /// The blocks before this one were asked for.
+    asked: u32,
+    /// How many blocks came.
+    came: u32,
+    /// The halves before this one were given to the GPU, counted over all.
+    given: u32,
+    /// Whether the GPU copies from the first half, and from the second one.
+    first: bool,
+    second: bool,
+    spots: Vec<Spot>,
+    wrong: Option<Why>,
+}
+
+impl Fetch {
+    #[total]
+    pub fn new(count: u32) -> Fetch
+        requires { (0 < count) × (count ≤ 1024) }
+        ensures { result ≡ begun count }
+        ensures sound { Sound result }
+        ensures fits { (world : World) → nothing_yet world → Fits result world }
+    {
+        let mut spots = Vec::new();
+        let mut left = PLACES;
+        while 0 < left {
+            spots.push(Spot::Free);
+            left -= 1;
+        }
+        Fetch { count, asked: 0, came: 0, given: 0, first: false, second: false, spots, wrong: None }
+    }
+
+    /// What to do next. `late` says that the time is over.
+    #[total]
+    pub fn next(&mut self, late: bool) -> Act
+        requires { Sound self.old }
+        ensures { (self.new, result) ≡ next late self.old }
+        ensures sound { Sound self.new }
+        ensures right {
+            (world : World) → Fits self.old world
+                → IsRight self.old.count result world × Fits self.new (asks result world)
+        }
+        ensures waits { result ≡ Act.Wait → is_quiet self.new ≡ false }
+    {
+        if late && self.came < self.count && self.wrong.is_none() {
+            self.wrong = Some(Why::Late);
+        }
+        if let Some(why) = self.wrong {
+            return if self.first || self.second { Act::Wait } else { Act::Stop(why) };
+        }
+        let windows = (self.count + WINDOW - 1) / WINDOW;
+        if self.given < windows {
+            let first = self.given * WINDOW;
+            let count = if self.count - first < WINDOW { self.count - first } else { WINDOW };
+            let half = self.given % 2;
+            if !self.is_copying(half) && self.are_here(first, count) {
+                self.set_copying(half, true);
+                self.given += 1;
+                return Act::Copy { half, first, count };
+            }
+        }
+        let place = self.asked % PLACES;
+        if self.asked < self.count && let Spot::Free = self.spots[place as usize] {
+            let index = self.asked;
+            self.spots[place as usize] = Spot::Asked;
+            self.asked += 1;
+            return Act::Read { index, place };
+        }
+        if self.given == windows && !self.first && !self.second { Act::Done } else { Act::Wait }
+    }
+
+    /// A read has ended. Its sum was compared with the one of the entry.
+    #[total]
+    pub fn came(&mut self, place: u32, how: Result<(), Why>)
+        requires { Sound self.old }
+        ensures { self.new ≡ came place how self.old }
+        ensures sound { Sound self.new }
+        ensures fits { (world : World) → Fits self.old world → Fits self.new (arrives place how world) }
+    {
+        if place >= PLACES {
+            return;
+        }
+        let Spot::Asked = self.spots[place as usize] else {
+            return;
+        };
+        match how {
+            Ok(()) => {
+                self.spots[place as usize] = Spot::Here;
+                self.came += 1;
+            }
+            Err(why) => {
+                self.spots[place as usize] = Spot::Free;
+                self.blame(why);
+            }
+        }
+    }
+
+    /// The GPU is done with a half.
+    #[total]
+    pub fn landed(&mut self, half: u32, worked: bool)
+        requires { Sound self.old }
+        ensures { self.new ≡ landed half worked self.old }
+        ensures sound { Sound self.new }
+        ensures fits { (world : World) → Fits self.old world → Fits self.new (leaves half world) }
+    {
+        if half >= 2 || !self.is_copying(half) {
+            return;
+        }
+        self.set_copying(half, false);
+        self.empty(half * WINDOW);
+        if !worked {
+            self.blame(Why::NotCopied);
+        }
+    }
+
+    /// Nobody uses the places any more, so another record may be read.
+    #[total]
+    pub fn is_quiet(&self) -> bool
+        ensures { result ≡ is_quiet self.now }
+    {
+        !self.first && !self.second && !has_asked(&self.spots)
+    }
+
+    /// The first thing that went wrong counts.
+    #[total]
+    fn blame(&mut self, why: Why)
+        ensures { self.new ≡ blamed why self.old }
+    {
+        if self.wrong.is_none() {
+            self.wrong = Some(why);
+        }
+    }
+
+    #[total]
+    fn is_copying(&self, half: u32) -> bool
+        ensures { result ≡ is_copying half self.now }
+    {
+        if half == 0 { self.first } else { self.second }
+    }
+
+    #[total]
+    fn set_copying(&mut self, half: u32, does: bool)
+        ensures { self.new ≡ set_copying half does self.old }
+    {
+        if half == 0 { self.first = does; } else { self.second = does; }
+    }
+
+    /// Whether all of these blocks are there.
+    #[total]
+    fn are_here(&self, first: u32, count: u32) -> bool
+        requires { (first + count ≤ 1024 + 16) × (length self.now.spots ≡ 32) }
+        ensures { result ≡ are_here count first self.now.spots }
+    {
+        let (mut at, mut left) = (first, count);
+        while 0 < left {
+            let Spot::Here = self.spots[(at % PLACES) as usize] else {
+                return false;
+            };
+            at += 1;
+            left -= 1;
+        }
+        true
+    }
+
+    /// The places of a half may be used again.
+    #[total]
+    fn empty(&mut self, from: u32)
+        requires { (from ≤ 16) × (length self.old.spots ≡ 32) }
+        ensures { self.new ≡ record self.old { spots = emptied 16 from self.old.spots; } }
+    {
+        let (mut at, mut left) = (from, WINDOW);
+        while 0 < left {
+            self.spots[at as usize] = Spot::Free;
+            at += 1;
+            left -= 1;
+        }
+    }
+}
+
+#[total]
+fn has_asked(spots: &[Spot]) -> bool
+    ensures { result ≡ has_asked spots.now }
+{
+    for spot in spots {
+        if let Spot::Asked = spot {
+            return true;
+        }
+    }
+    false
+}

@@ -288,7 +288,17 @@ struct Module {
     string find(const string& want) const {
         // By name, by `name<args>`, or by the whole mangled name.
         vector<string> hits; string plain, args; size_t lt = want.find('<'); plain = want.substr(0, lt); if (lt != string::npos) args = want.substr(lt);
-        auto squeeze = [](string s) { std::erase_if(s, [](char c) { return c == ' '; }); return s; };
+        // Without spaces, the `u` of a number and the type of an enum's value: `<224u, (Layout)2>` is also `<224, 2>`.
+        auto squeeze = [](const string& s) {
+            string to;
+            for (size_t i = 0; i < s.size(); ++i) {
+                char before = to.empty() ? 0 : to.back(), after = i + 1 < s.size() ? s[i + 1] : 0;
+                if (s[i] == ' ' || s[i] == 'u' && isdigit(before) && (after == ',' || after == '>')) continue;
+                if (s[i] == '(' && (before == ',' || before == '<')) { i = std::min(s.find(')', i), s.size()); continue; }
+                to += s[i];
+            }
+            return to;
+        };
         for (size_t i = 0; i < names.size(); ++i) {
             if (names[i] == want) return want;
             string_view p = pretty[i]; size_t at = 0; bool hit = false;

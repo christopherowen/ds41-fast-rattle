@@ -1,0 +1,167 @@
+-- Which record a prompt should get back. Start at `Best`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.recall.specs.Hashes use chain_of, common, hash, seed
+from Rattle.recall.types use index-Best as Found, index-Entry as Entry, index-Offer as Offer
+from Rattle.resume.specs use Near
+from Rattle.resume.specs.Checkpoint use Goes
+from Rattle.resume.types use Case, Engine, Plan, checkpoint-Continuation as Continuation
+from RattleGenerated.Prelude use cond, leb, max, min
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub stored_len : (same_class checkpoint slot : ℕ) → ℕ
+stored_len same_class checkpoint slot = min slot (max same_class checkpoint)
+
+-- ## What an offer is worth
+
+abbrev pub case_of : (prompt : ℕ) → Offer → Case
+case_of prompt offer = record {
+  prompt = prompt; shared = min offer.shared offer.held; held = offer.held; same_class = offer.same_class;
+}
+
+-- The prompt ends at the checkpoint, which has what the first token is chosen from. No row is left to compute.
+abbrev pub Repeats : (engine : Engine) (prompt : ℕ) (offer : Offer) (rows : ℕ) → Type 0
+Repeats engine prompt offer rows =
+    (offer.checkpoint ≡ some prompt) × (0 < prompt) × (1024 < engine.chunk) × (rows ≡ 0)
+
+-- The prompt goes on from the checkpoint.
+pub record FromCheckpoint (engine : Engine) (prompt : ℕ) (offer : Offer) (rows : ℕ) : Type 0 where
+  pub place : ℕ
+  pub it : Continuation
+  pub is : offer.checkpoint ≡ some place
+  pub inside : (0 < place) × (place < prompt)
+  pub goes : Goes engine prompt place offer.same_class it
+  pub rows_are : rows ≡ prompt - place
+
+-- The prompt computes some of the shared rows again.
+pub record FromPlan (engine : Engine) (prompt : ℕ) (offer : Offer) (rows : ℕ) : Type 0 where
+  pub plan : Plan
+  pub near : Near engine (case_of prompt offer) plan
+  pub rows_are : rows ≡ prompt - plan.start
+
+abbrev pub Kept : Engine → (prompt : ℕ) → Offer → (rows : ℕ) → Type 0
+Kept engine prompt offer rows = Repeats engine prompt offer rows ⊎ FromCheckpoint engine prompt offer rows
+
+abbrev pub Way : Engine → (prompt : ℕ) → Offer → (rows : ℕ) → Type 0
+Way engine prompt offer rows = Kept engine prompt offer rows ⊎ FromPlan engine prompt offer rows
+
+-- The fewest rows of all ways, or all of the prompt's if there is no way.
+pub record FewestOf (prompt : ℕ) (Of : (rows : ℕ) → Type 0) (rows : ℕ) : Type 0 where
+  pub is_one : (rows ≡ prompt) ⊎ Of rows
+  pub least : (other : ℕ) → Of other → rows ≤ other
+  pub within : rows ≤ prompt
+
+abbrev pub Fewest : Engine → (prompt : ℕ) → Offer → (rows : ℕ) → Type 0
+Fewest engine prompt offer rows = FewestOf prompt (Way engine prompt offer) rows
+
+-- ## What a record offers
+
+abbrev pub checkpoint_counts : (prompt : List ℕ) → Entry → Bool
+checkpoint_counts prompt entry =
+    ltb 0 entry.checkpoint && leb entry.checkpoint (length prompt)
+      && leb (entry.checkpoint / 128) (common entry.chain (chain_of prompt))
+      && eqb (hash seed (take entry.checkpoint prompt)) entry.start
+
+abbrev pub offered : (prompt : List ℕ) → (space : ℕ) → Entry → Option Offer
+offered prompt space entry =
+    let steps = common entry.chain (chain_of prompt) in
+    cond (eqb entry.space space)
+      (cond (eqb steps 0) none
+        (some (record {
+          shared = 128 * steps;
+          held = entry.len;
+          checkpoint = cond (checkpoint_counts prompt entry) (some entry.checkpoint) none;
+          same_class = entry.same_class;
+        })))
+      none
+
+-- The record at this place leaves so many rows.
+pub record Leaves (engine : Engine) (prompt : List ℕ) (space : ℕ) (entry : Entry) (rows : ℕ) : Type 0 where
+  pub offer : Offer
+  pub is : offered prompt space entry ≡ some offer
+  pub fewest : Fewest engine (length prompt) offer rows
+
+-- Fewer rows, or as many and a shorter record.
+abbrev pub Sooner : (rows len other_rows other_len : ℕ) → Type 0
+Sooner rows len other_rows other_len = (rows < other_rows) ⊎ ((rows ≡ other_rows) × (len < other_len))
+
+pub record IsBest (engine : Engine) (prompt : List ℕ) (space : ℕ) (entries : List Entry) (best : Found) : Type 0 where
+  pub place : ℕ
+  pub entry : Entry
+  pub is : get_elem? entries place ≡ some entry
+  pub named : (best.uid ≡ entry.uid) × (best.len ≡ entry.len)
+  pub leaves : Leaves engine prompt space entry best.rows
+  pub saves : best.rows < length prompt
+  -- The ones before it are worse, and no later one is better.
+  pub first : (other : ℕ) (one : Entry) (rows : ℕ) → get_elem? entries other ≡ some one
+      → Leaves engine prompt space one rows
+      → other < place → Sooner best.rows best.len rows one.len
+  pub later : (other : ℕ) (one : Entry) (rows : ℕ) → get_elem? entries other ≡ some one
+      → Leaves engine prompt space one rows
+      → Sooner rows one.len best.rows best.len → ⊥
+
+abbrev pub Best : Engine → (prompt : List ℕ) → (space : ℕ) → List Entry → Option Found → Type 0
+Best engine prompt space entries none =
+    (place : ℕ) (entry : Entry) (rows : ℕ) → get_elem? entries place ≡ some entry
+        → Leaves engine prompt space entry rows
+      → length prompt ≤ rows
+Best engine prompt space entries (some best) = IsBest engine prompt space entries best
+
+abbrev pub is_better : (rows len prompt : ℕ) → Option Found → Bool
+is_better rows _ prompt none = ltb rows prompt
+is_better rows len _ (some best) = ltb rows best.rows || (eqb rows best.rows && ltb len best.len)
+
+-- ## The list
+
+abbrev pub without : (uid : ℕ) → List Entry → List Entry
+without _ [] = []
+without uid (entry ∷ rest) = cond (eqb entry.uid uid) (without uid rest) (entry ∷ without uid rest)
+
+abbrev pub replaced : Entry → List Entry → List Entry
+replaced entry entries = without entry.uid entries ++ [ entry ]
+
+abbrev pub is_among : (uid : ℕ) → List ℕ → Bool
+is_among _ [] = false
+is_among uid (one ∷ rest) = eqb one uid || is_among uid rest
+
+abbrev pub kept : (uids : List ℕ) → List Entry → List Entry
+kept _ [] = []
+kept uids (entry ∷ rest) = cond (is_among entry.uid uids) (entry ∷ kept uids rest) (kept uids rest)
+
+-- ## Records and slots of the same conversation
+
+-- A chain has a hash for each 128 tokens, so the last tokens of the shorter one aren't compared.
+abbrev pub is_in_line : (chain : List ℕ) → (len space : ℕ) → Entry → Bool
+is_in_line chain len space entry = eqb entry.space space && leb (min entry.len len / 128) (common entry.chain chain)
+
+abbrev pub line : (chain : List ℕ) → (len space : ℕ) → List Entry → List ℕ
+line _ _ _ [] = []
+line chain len space (entry ∷ rest) =
+    cond (is_in_line chain len space entry) (entry.uid ∷ line chain len space rest) (line chain len space rest)
+
+abbrev pub covers : (slot entry : Entry) → Bool
+covers slot entry =
+    eqb entry.space slot.space && leb slot.len entry.len && leb slot.same_class entry.same_class
+      && (ltb slot.len entry.len || leb slot.checkpoint entry.checkpoint)
+      && leb (slot.len / 128) (common entry.chain slot.chain)
+
+abbrev pub any_covers : (slot : Entry) → List Entry → Bool
+any_covers _ [] = false
+any_covers slot (entry ∷ rest) = covers slot entry || any_covers slot rest
+
+abbrev pub is_covered : (slot entry : Entry) → Bool
+is_covered slot entry =
+    eqb entry.space slot.space && leb entry.len slot.len && leb entry.same_class slot.same_class
+      && leb (entry.len / 128) (common entry.chain slot.chain)
+
+abbrev pub is_covered_by : (slot : Entry) → (most : ℕ) → List Entry → List ℕ
+is_covered_by _ _ [] = []
+is_covered_by slot most (entry ∷ rest) =
+    cond (ltb 0 most && is_covered slot entry) (entry.uid ∷ is_covered_by slot (most - 1) rest)
+      (is_covered_by slot most rest)

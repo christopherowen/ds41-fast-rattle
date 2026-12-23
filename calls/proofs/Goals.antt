@@ -1,0 +1,170 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.calls.crate.needs {𝓁} as goal
+from Rattle.calls.crate.proofs.Meaning use end-read, soon, step-read
+from Rattle.calls.crate.proofs.Order use all-in-order
+from Rattle.calls.crate.proofs.Written use written-found
+from Rattle.calls.specs use all_are, pass, plain, read, same_text, say, spelled, step
+from Rattle.calls.types use Letter, Segment
+from Rattle.core.specs.Text.Utf8 use encode
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Lists
+
+drop-found : {A : Type 0} (all : List A) (at : ℕ) {one : A} → get_elem? all at ≡ Some one
+    → drop at all ≡ one ∷ drop (suc at) all
+drop-found [] _ never = absurd (grind only never)
+drop-found (_ ∷ _) zero found = grind only found
+drop-found (_ ∷ rest) (suc at) found = drop-found rest at found
+
+not-long : (a b : List ℕ) → ¬ (length a ≡ length b) → same_text a b ≡ false
+not-long [] [] differs = absurd (differs refl)
+not-long [] (_ ∷ _) _ = refl
+not-long (_ ∷ _) [] _ = refl
+not-long (_ ∷ a) (_ ∷ b) differs = grind (not-long a b (λ same. differs (ap suc same)))
+
+front : {A : Type 0} (list more : List A) → take (length list) (list ++ more) ≡ list
+front [] _ = refl
+front (one ∷ list) more = ap (one ∷◌) (front list more)
+
+one-more : {A : Type 0} (list : List A) (last : A) → length (list ++ [ last ]) - 1 ≡ length list
+one-more list last = omega only (longer list)
+  where
+    longer : (list : List _) → length (list ++ [ last ]) ≡ suc (length list)
+    longer [] = refl
+    longer (_ ∷ list) = ap suc (longer list)
+
+without-last : {A : Type 0} (list : List A) (last : A) → take (length (list ++ [ last ]) - 1) (list ++ [ last ]) ≡ list
+without-last list last = ap (λ count. take count (list ++ [ last ])) (one-more list last) ∙ front list [ last ]
+
+pub same_text-returns-then-len-len : goal.same_text-returns-then-len-len-goal
+same_text-returns-then-len-len it = grind (not-long it.args.a.now it.args.b.now)
+
+pub same_text-returns-then-a-b : goal.same_text-returns-then-a-b-goal
+same_text-returns-then-a-b it =
+    grind (drop-found it.args.a.now it.loop-at.at it.element-a.is, drop-found it.args.b.now it.loop-at.at it.element-b.is,
+      it.loop-at.invariant, it.if-a-b.is)
+
+pub same_text-loop-at-preserved : goal.same_text-loop-at-preserved-goal
+same_text-loop-at-preserved it =
+    grind (drop-found it.args.a.now it.loop-at.at it.element-a.is, drop-found it.args.b.now it.loop-at.at it.element-b.is,
+      it.loop-at.invariant, it.if-a-b.is)
+
+-- ## A letter
+
+pub impl-Reader-new-returns-clause-in_order : goal.impl-Reader-new-returns-clause-in_order-goal
+impl-Reader-new-returns-clause-in_order it text = grind (all-in-order it.args.thinks it.args.tools text)
+
+pub impl-Reader-new-returns-clause-finds : goal.impl-Reader-new-returns-clause-finds-goal
+impl-Reader-new-returns-clause-finds it calls tools are = grind (tools, written-found it.args.thinks calls are)
+
+pub impl-Reader-letter-returns-clause-then : goal.impl-Reader-letter-returns-clause-then-goal
+impl-Reader-letter-returns-clause-then it = grind_qf (without-last it.args.self.old.held it.args.letter)
+
+pub impl-Reader-letter-returns-clause-held : goal.impl-Reader-letter-returns-clause-held-goal
+impl-Reader-letter-returns-clause-held it = grind_qf (without-last it.args.self.old.held it.args.letter)
+
+pub impl-Reader-letter-returns-clause-found : goal.impl-Reader-letter-returns-clause-found-goal
+impl-Reader-letter-returns-clause-found it =
+    let old = it.args.self.old in
+    let broken = pass old.state old.held in
+    grind_qf (without-last old.held it.args.letter, append_assoc it.args.out.old broken.0 (plain broken.1 it.args.letter).0, append-nil broken.0)
+
+pub impl-Reader-finish-returns : goal.impl-Reader-finish-returns-goal
+impl-Reader-finish-returns it = grind (end-read it.args.self.state it.args.self.held)
+
+pub impl-Reader-push-loop-letter-preserved : goal.impl-Reader-push-loop-letter-preserved-goal
+impl-Reader-push-loop-letter-preserved it rest =
+    let more = it.borrow-next.new ++ rest in
+    let now = it.loop-letter.self in
+    let letter = it.in-Some.field-0.now in
+    let next = step now.state now.held letter in
+    let iterates : it.loop-letter.letter-iterator ≡ letter ∷ it.borrow-next.new = grind in
+    let state : it.borrow-letter-2.new.state ≡ next.1 = grind in
+    let held : it.borrow-letter-2.new.held ≡ next.2 = grind in
+    let found : it.borrow-letter.new ≡ it.loop-letter.found ++ next.0 = grind in
+    it.loop-letter.invariant rest
+      ∙ ap (λ those. it.loop-letter.found ++ read now.state 0 (now.held ++ (those ++ rest))) iterates
+      ∙ ap (it.loop-letter.found ++◌) (step-read now.state now.held letter more it.ranges-loop-letter.self-invariant.waits)
+      ∙ sym (append_assoc it.loop-letter.found next.0 (read next.1 0 (next.2 ++ more)))
+      ∙ rw (state, held, found) refl
+
+pub impl-Reader-push-returns-clause-soon : goal.impl-Reader-push-returns-clause-soon-goal
+impl-Reader-push-returns-clause-soon it event all =
+    soon it.args.self.new.state it.args.self.new.held event (grind only (it.end-self, it.ranges-loop-letter.self-invariant.waits)) all
+
+-- ## Letters and whole answers
+
+spelled-more : (found : List Letter) (letter : Letter) → spelled (found ++ [ letter ]) ≡ spelled found ++ encode letter.code
+spelled-more [] letter = append-nil (encode letter.code)
+spelled-more (one ∷ found) letter =
+    ap (encode one.code ++◌) (spelled-more found letter) ∙ sym (append_assoc (encode one.code) (spelled found) (encode letter.code))
+
+all-more : (control : Bool) (found : List Letter) (letter : Letter) → all_are control found ≡ true → letter.control ≡ control
+    → all_are control (found ++ [ letter ]) ≡ true
+all-more true [] _ _ same = grind only same
+all-more false [] _ _ same = grind only same
+all-more control (one ∷ found) letter are same = grind (all-more control found letter, are, same)
+
+pub letters-loop-code-preserved : goal.letters-loop-code-preserved-goal
+letters-loop-code-preserved it =
+    let letter : Letter = record { code = it.in-Some.field-0; control = it.args.control } in
+    grind (spelled-more it.loop-code.found letter, all-more it.args.control it.loop-code.found letter,
+      append_assoc (spelled it.loop-code.found) (encode it.in-Some.field-0) it.borrow-next.new)
+
+split-last : {A : Type 0} (list : List A) (at : ℕ) {last : A} → length list ≡ suc at → get_elem? list at ≡ Some last
+    → list ≡ take at list ++ [ last ]
+split-last [] _ never _ = absurd (omega only never)
+split-last (_ ∷ []) zero _ is = grind only is
+split-last (_ ∷ []) (suc _) never _ = absurd (omega only never)
+split-last (_ ∷ (_ ∷ _)) zero never _ = absurd (omega only never)
+split-last (one ∷ (two ∷ list)) (suc at) {last = last} long is =
+    ap (one ∷◌) (split-last (two ∷ list) at {last = last} (omega only long) is)
+
+say-more : (before : List Segment) (text : List ℕ) (code : ℕ)
+    → say (before ++ [ Segment.Text text ]) code ≡ before ++ [ Segment.Text (text ++ [ code ]) ]
+say-more [] _ _ = refl
+say-more (_ ∷ []) _ _ = refl
+say-more (one ∷ (two ∷ before)) text code = ap (one ∷◌) (say-more (two ∷ before) text code)
+
+say-new : (before : List Segment) (at code : ℕ)
+    → say (before ++ [ Segment.Use at ]) code ≡ (before ++ [ Segment.Use at ]) ++ [ Segment.Text [ code ] ]
+say-new [] _ _ = refl
+say-new (_ ∷ []) _ _ = refl
+say-new (one ∷ (two ∷ before)) at code = ap (one ∷◌) (say-new (two ∷ before) at code)
+
+split-top : {A : Type 0} (list : List A) {last : A} → get_elem? list (length list - 1) ≡ Some last
+    → list ≡ take (length list - 1) list ++ [ last ]
+split-top [] never = absurd (grind only never)
+split-top (one ∷ rest) {last = last} is =
+    let same : suc (length rest) - 1 ≡ length rest = omega only in
+    subst (λ at. (one ∷ rest) ≡ take at (one ∷ rest) ++ [ last ]) (sym same)
+      (split-last (one ∷ rest) (length rest) {last = last} refl (subst (λ at. get_elem? (one ∷ rest) at ≡ Some last) same is))
+
+is-empty : {A : Type 0} (list : List A) → length list ≡ 0 → list ≡ []
+is-empty [] _ = refl
+is-empty (_ ∷ _) never = absurd (omega only never)
+
+pub say-returns : goal.say-returns-goal
+say-returns it = elim it.match-pop.branch [
+  | inl way ↦
+      let nothing = is-empty it.args.segments.old (it.pop.ensures.some way.in-None.is) in
+      grind (nothing, way)
+  | inr way ↦
+      let old = it.args.segments.old in
+      elim way.match-pop-in-Some.branch [
+        | inl text ↦
+            let whole = split-top old {last = Segment.Text text.in-Text.field-0} (grind) in
+            grind (whole, say-more it.borrow-pop.new text.in-Text.field-0 it.args.code, text, way)
+        | inr called ↦
+            let whole = split-top old {last = Segment.Use called.in-Use.field-0} (grind) in
+            grind (whole, say-new it.borrow-pop.new called.in-Use.field-0 it.args.code, called, way)
+      ]
+]

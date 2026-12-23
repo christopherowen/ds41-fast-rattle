@@ -1,0 +1,174 @@
+//! Takes the tokens of answers and looks for stop sequences, for a comparison with the server's Rust.
+//!
+//! The input and the output are words of four bytes, the lowest first. A text is its count of characters and then the
+//! characters. A character of a control token has 2^31 added.
+//!
+//! An answer in the input is 0 or 1 for `thinks`, a count and the stop sequences, and a count and the steps. A step is
+//! a count and the tokens. A token is 0, or 1 more than the reason why the request ends with it, and its text. The
+//! output has for each step the text that is sent and whether the answer is over. Then come the counts of tokens and of
+//! thinking, 0 to 2 for no end, a stop sequence or a reason, that text or reason, and whether the engine still runs. At
+//! last comes what is left of the whole text, and 0, or 1 and the stop sequence.
+
+#![targets("x86_64-linux")]
+
+use calls::Letter;
+use std::io;
+use std::vec::Vec;
+use stops::{cut_at_stop, End, Run, Token};
+
+const CONTROL: u32 = 2147483648;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        answer(&input, &mut at, &mut output);
+    }
+    write_output(output.as_slice())
+}
+
+fn answer(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let thinks = next(input, at) == 1;
+    let stops_at = *at;
+    let mut run = Run::new(thinks, stops(input, at));
+    let (mut whole, mut over) = (Vec::new(), false);
+    let mut left = next(input, at);
+    while 0 < left && *at < input.len() / 4 {
+        let tokens = tokens(input, at);
+        for token in tokens.as_slice() {
+            if !over {
+                whole.extend_from_copies(token.letters.as_slice());
+                over = token.done.is_some();
+            }
+        }
+        let mut sent = Vec::new();
+        if run.used < CONTROL as u64 && run.thought <= run.used && tokens.len() < CONTROL as usize {
+            run.step(tokens.as_slice(), &mut sent);
+        }
+        put_letters(output, sent.as_slice());
+        put(output, run.end.is_some() as u32);
+        left -= 1;
+    }
+    put(output, (run.used % 4294967296) as u32);
+    put(output, (run.thought % 4294967296) as u32);
+    match &run.end {
+        None => put(output, 0),
+        Some(End::Stop(stop)) => {
+            put(output, 1);
+            put_text(output, stop.as_slice());
+        }
+        Some(End::Done(reason)) => {
+            put(output, 2);
+            put(output, *reason as u32);
+        }
+    }
+    put(output, run.runs as u32);
+    let mut again = stops_at;
+    let (text, stop) = cut_at_stop(thinks, stops(input, &mut again), whole.as_slice());
+    put_letters(output, text.as_slice());
+    match stop {
+        None => put(output, 0),
+        Some(stop) => {
+            put(output, 1);
+            put_text(output, stop.as_slice());
+        }
+    }
+}
+
+fn stops(input: &Vec<u8>, at: &mut usize) -> Vec<Vec<char>> {
+    let (mut found, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        let mut stop = Vec::new();
+        for letter in letters(input, at).as_slice() {
+            stop.push(letter.code);
+        }
+        found.push(stop);
+        left -= 1;
+    }
+    found
+}
+
+fn tokens(input: &Vec<u8>, at: &mut usize) -> Vec<Token> {
+    let (mut found, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        let done = next(input, at);
+        let done = if done == 0 { None } else { Some(((done - 1) % 256) as u8) };
+        found.push(Token { letters: letters(input, at), done });
+        left -= 1;
+    }
+    found
+}
+
+fn letters(input: &Vec<u8>, at: &mut usize) -> Vec<Letter> {
+    let (mut found, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        let word = next(input, at);
+        if let Some(code) = char::from_u32(word % CONTROL) {
+            found.push(Letter { code, control: CONTROL <= word });
+        }
+        left -= 1;
+    }
+    found
+}
+
+fn put_letters(output: &mut Vec<u8>, letters: &[Letter]) {
+    put_count(output, letters.len());
+    for letter in letters {
+        put(output, letter.code as u32 + if letter.control { CONTROL } else { 0 });
+    }
+}
+
+fn put_text(output: &mut Vec<u8>, text: &[char]) {
+    put_count(output, text.len());
+    for code in text {
+        put(output, *code as u32);
+    }
+}
+
+fn put_count(output: &mut Vec<u8>, count: usize) {
+    put(output, (count as u64 % 4294967296) as u32);
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

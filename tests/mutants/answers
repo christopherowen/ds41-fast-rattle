@@ -1,0 +1,181 @@
+    if c == b'"' || c == b'\\' {
+=>
+    if c == b'"' {
+----
+    if c >= 0x20 {
+=>
+    if c >= 0x1f {
+----
+        out.push(as_hex(c / 16));
+=>
+        out.push(b'0');
+----
+    if (c as u32) < 0x80 {
+        push_escape(out, c as u8);
+=>
+    if (c as u32) < 0x80 {
+        out.push(c as u8);
+----
+    push_number(out, counts.cached.min(counts.prompt));
+=>
+    push_number(out, counts.cached);
+----
+    push_number(out, prompt - reused);
+=>
+    push_number(out, prompt);
+----
+            if broken {
+                b"length"
+            } else if calls {
+                b"tool_calls"
+=>
+            if calls {
+                b"tool_calls"
+            } else if broken {
+                b"length"
+----
+            } else if calls && *code != 3 {
+=>
+            } else if calls {
+----
+    out.extend_from_copies(b",\"arguments\":");
+    push_quoted(out, json.as_slice());
+    out.extend_from_copies(b"}}");
+=>
+    out.extend_from_copies(b",\"arguments\":");
+    out.extend_from_copies(json.as_slice());
+    out.extend_from_copies(b"}}");
+----
+        push_param::<T>(out, param);
+        first = false;
+=>
+        push_param::<T>(out, param);
+        first = param.name.len() == 0;
+----
+            if text.len() == 0 {
+                return first;
+            }
+
+=>
+
+----
+    if first {
+        push_text_block(out, &[]);
+    }
+=>
+
+----
+        (Delta::Args(at, mut one), Delta::Args(other, mut more)) => {
+            if at == other {
+=>
+        (Delta::Args(at, mut one), Delta::Args(other, mut more)) => {
+            if at <= other {
+----
+                self.started += 1;
+                self.some = false;
+=>
+                self.started += 1;
+----
+                if *whole {
+                    push_delta(out, Delta::Args(at, bytes(b"}")));
+                }
+=>
+                push_delta(out, Delta::Args(at, bytes(b"}")));
+----
+                push_delta(out, Delta::Args(at, json));
+                self.some = true;
+=>
+                push_delta(out, Delta::Args(at, json));
+----
+        push_chunk(out, self.head, self.begun, delta);
+        self.begun = true;
+=>
+        push_chunk(out, self.head, self.begun, delta);
+----
+        push_role_chunk(out, self.head, self.begun);
+=>
+        push_role_chunk(out, self.head, true);
+----
+    out.extend_from_copies(b"}\n\nevent: message_stop
+=>
+    out.extend_from_copies(b"}\nevent: message_stop
+----
+            Delta::Called(call, name) => {
+                self.close(out, id);
+
+=>
+            Delta::Called(call, name) => {
+
+----
+                        push_close(out, id, self.next.saturating_sub(1));
+                        self.kind = Kind::Nothing;
+=>
+                        push_close(out, id, self.next.saturating_sub(1));
+----
+        self.next += 1;
+        self.kind = Kind::Text;
+=>
+        self.kind = Kind::Text;
+----
+        if self.next == 0 {
+            push_say(out, id, 0);
+=>
+        if self.next <= 1 {
+            push_say(out, id, 0);
+----
+    if text.len() > 0 {
+        push_chunk(out, head, text);
+    }
+=>
+    push_chunk(out, head, text);
+----
+    if let Some(code) = done {
+        if code != 1 {
+            return Some(Status::Incomplete);
+        }
+    }
+    if broken {
+        return Some(Status::Failed(copied(b"server_error"), copied(b"The model produced a malformed tool call")));
+    }
+=>
+    if broken {
+        return Some(Status::Failed(copied(b"server_error"), copied(b"The model produced a malformed tool call")));
+    }
+    if let Some(code) = done {
+        if code != 1 {
+            return Some(Status::Incomplete);
+        }
+    }
+----
+        self.item = Item::Call(self.names + 2, copy, Vec::new());
+=>
+        self.item = Item::Call(self.names + 1, copy, Vec::new());
+----
+                push_more_said(out, self.sequence, id.as_slice(), index, text);
+                all.extend_from_copies(text);
+=>
+                push_more_said(out, self.sequence, id.as_slice(), index, text);
+----
+        if !good {
+            self.broken = true;
+=>
+        if !good {
+            self.broken = whole;
+----
+        push_about(out, b"response.in_progress", self.sequence + 1, json.as_slice());
+=>
+        push_about(out, b"response.in_progress", self.sequence, json.as_slice());
+----
+        Status::Completed => push_number(out, now),
+=>
+        Status::Completed | Status::Incomplete => push_number(out, now),
+----
+                Event::Nameless => self.broken = true,
+=>
+
+----
+                    if *whole {
+                        self.calls = true;
+=>
+                    self.calls = true;
+                    if *whole {
