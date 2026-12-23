@@ -35,7 +35,7 @@ below-more count more (_ ∷ places) less here = (omega only (here.0, less), bel
 
 -- ---- Pieces that show some of the first `count` pictures only
 
-In : (count : ℕ) → List Block → Type 0
+abbrev In : (count : ℕ) → List Block → Type 0
 In _ [] = ⊤
 In count (block ∷ rest) = Below count (shown_block block) × In count rest
 
@@ -52,7 +52,7 @@ in-back _ [] _ = tt
 in-back count (block ∷ rest) here = below-append count (shown_block block) (shown_blocks (Block-list-back rest)) here.0 (in-back count rest here.1)
 
 -- What is read shows pictures that are there, and no picture goes away.
-Good : (before : ℕ) → Stated → Type 0
+abbrev Good : (before : ℕ) → Stated → Type 0
 Good _ (Err _) = ⊤
 Good before (Ok (blocks, pictures)) = In (length pictures) blocks × (before ≤ length pictures)
 
@@ -84,16 +84,12 @@ mod _ (inner : Json → List (List ℕ) → Stated) (inner-good : (value : Json)
   good-item : (strip mark sees : Bool) (kind : List ℕ) (item : Json) (blocks : List Block) (pictures : List (List ℕ)) → In (length pictures) blocks
       → Good (length pictures) (with_item inner strip mark sees kind item (blocks, pictures))
   good-item strip mark sees kind item blocks pictures here =
-      either Fine (kind_is "text" kind) _ _ (in-text count strip (or_empty (text_of "text" item)) blocks here, omega only)
-        (either Fine (kind_is "thinking" kind || kind_is "redacted_thinking" kind) _ _ (here, omega only)
-          (either Fine (kind_is "image" kind || kind_is "image_url" kind) _ _ shows
-            (either Fine (kind_is "tool_result" kind) _ _ (good-results (or_empty (text_of "tool_use_id" item)) blocks count _ here (results (field_of "content" item)))
+      either (Good (length pictures)) (kind_is "text" kind) _ _ (in-text (length pictures) strip (or_empty (text_of "text" item)) blocks here, omega only)
+        (either (Good (length pictures)) (kind_is "thinking" kind || kind_is "redacted_thinking" kind) _ _ (here, omega only)
+          (either (Good (length pictures)) (kind_is "image" kind || kind_is "image_url" kind) _ _ shows
+            (either (Good (length pictures)) (kind_is "tool_result" kind) _ _ (good-results (or_empty (text_of "tool_use_id" item)) blocks (length pictures) _ here (results (field_of "content" item)))
               (other (text_of "text" item)))))
     where
-      count : ℕ
-      count = length pictures
-      Fine : Stated → Type 0
-      Fine = Good (length pictures)
       shows : Good (length pictures) (picture_item sees kind item (blocks, pictures))
       shows = either (Good (length pictures)) sees _ _
           (either (Good (length pictures)) (leb 16 (length pictures)) _ _ tt (good-picture (picture_of (kind_is "image_url" kind) item) blocks pictures here)) tt
@@ -128,7 +124,7 @@ good-blocks (suc levels) strip mark sees value pictures = good-value (blocks_of 
 
 -- ---- Messages
 
-Good-one : (before : ℕ) → Read-one → Type 0
+abbrev Good-one : (before : ℕ) → Read-one → Type 0
 Good-one _ (Err _) = ⊤
 Good-one before (Ok (m, pictures)) = In (length pictures) m.blocks × (before ≤ length pictures)
 
@@ -147,7 +143,7 @@ good-checked _ _ (Err _) _ = tt
 good-checked role before (Ok state) here = either (Good before) (is_blind role && ltb before (length state.1)) _ _ tt here
 
 -- Blocks that show nothing.
-Blind : Said (List Block) → Type 0
+abbrev Blind : Said (List Block) → Type 0
 Blind (Err _) = ⊤
 Blind (Ok blocks) = (count : ℕ) → In count blocks
 
@@ -191,15 +187,15 @@ good-message sees item pictures = go (text_of "role" item)
     go None = tt
     go (Some role) = from role _ (good-checked role (length pictures) _ (good-content role sees (field_of "content" item) pictures))
 
-In-all : (count : ℕ) → List Message → Type 0
+abbrev In-all : (count : ℕ) → List Message → Type 0
 In-all _ [] = ⊤
 In-all count (m ∷ rest) = In count m.blocks × In-all count rest
 
-In-last : (count : ℕ) → Option Message → Type 0
+abbrev In-last : (count : ℕ) → Option Message → Type 0
 In-last _ None = ⊤
 In-last count (Some m) = In count m.blocks
 
-In-both : (count : ℕ) → Joining → Type 0
+abbrev In-both : (count : ℕ) → Joining → Type 0
 In-both count joining = In-all count joining.0 × In-last count joining.1
 
 all-append : (count : ℕ) (one other : List Message) → In-all count one → In-all count other → In-all count (one ++ other)
@@ -237,7 +233,7 @@ in-join count joining m here there =
         either (In-both count) (is_role "user" last.role && is_free last.task) _ _ (here.0, in-append count last.blocks m.blocks here.1 there)
           (all-append count done [ last ] here.0 (here.1, tt), there)
 
-Good-reading : Reading → Type 0
+abbrev Good-reading : Reading → Type 0
 Good-reading (Err _) = ⊤
 Good-reading (Ok (joining, pictures)) = In-both (length pictures) joining
 
@@ -252,12 +248,13 @@ good-reading sees (item ∷ rest) (Ok (joining, pictures)) here =
     one (Err _) _ = tt
     one (Ok (m, after)) there = in-join (length after) joining m (both-more (length pictures) (length after) joining there.1 here) there.0
 
+abbrev Good-begun : Said Joining → Type 0
+Good-begun (Err _) = ⊤
+Good-begun (Ok joining) = In-both 0 joining
+
 good-all : (sees : Bool) (root : Json) → Good-reading (reading_of sees root)
 good-all sees root = from (begun sees (field_of "system" root)) (first (field_of "system" root))
   where
-    Good-begun : Said Joining → Type 0
-    Good-begun (Err _) = ⊤
-    Good-begun (Ok joining) = In-both 0 joining
     system : (blocks : List Block) → In 0 blocks → In-both 0 (system_message blocks)
     system [] _ = (tt, tt)
     system (_ ∷ _) here = (tt, here)
@@ -289,7 +286,7 @@ mod _ (count : ℕ) (ids : List (List ℕ)) where
   in-all-answers (suc left) at blocks here =
       in-append count (answers ids at blocks) (in_one (all_answers ids left (suc at) blocks)) (in-answers at blocks here) (in-all-answers left (suc at) blocks here)
 
-  In-slots : List (Option Block) → Type 0
+  abbrev In-slots : List (Option Block) → Type 0
   In-slots [] = ⊤
   In-slots (None ∷ rest) = In-slots rest
   In-slots (Some block ∷ rest) = Below count (shown_block block) × In-slots rest
@@ -323,7 +320,7 @@ in-messages count ids (m ∷ rest) here =
 
 -- ---- The tools
 
-Blind-tools : Made → Type 0
+abbrev Blind-tools : Made → Type 0
 Blind-tools (Err _) = ⊤
 Blind-tools (Ok None) = ⊤
 Blind-tools (Ok (Some block)) = (count : ℕ) → Below count (shown_block block)
@@ -386,7 +383,7 @@ in-shown count (m ∷ rest) here =
 
 -- ---- The whole request
 
-pub Shows : Said Talk → Type 0
+abbrev pub Shows : Said Talk → Type 0
 Shows (Err _) = ⊤
 Shows (Ok talk) = Below (length talk.pictures) talk.shown
 

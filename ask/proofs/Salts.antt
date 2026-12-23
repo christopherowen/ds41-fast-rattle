@@ -1,0 +1,251 @@
+-- Two salts never get the same number.
+from RattleGenerated.Prelude use ThisTarget
+mod Salts where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.ask.crate.proofs.Talks use same-eq
+from Rattle.ask.specs use Agrees, Among, Given, IsApart, Kept, Once, asked, noted, number_in, room_in
+from Rattle.core.specs.Traits.Cmp use list_eq, text_cmp
+from Rattle.json.specs use same
+from Rattle.std.specs.Collections.BTree use lookup
+from RattleGenerated.Prelude use Bool, None, Option, Some, cond, false, inl, inr, leb, true, ⊤, ◌⊎◌
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, length-append
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Names
+
+pub same-is : (a b : List ℕ) → same a b ≡ true → a ≡ b
+same-is a b is = go a b (same-eq a b ∙ is)
+  where
+    go : (a b : List ℕ) → list_eq eqb a b ≡ true → a ≡ b
+    go [] [] _ = refl
+    go [] (_ ∷ _) is = absurd (grind only (is))
+    go (_ ∷ _) [] is = absurd (grind only (is))
+    go (x ∷ a) (y ∷ b) is = grind (go a b)
+
+pub same-itself : (a : List ℕ) → same a a ≡ true
+same-itself a = sym (same-eq a a) ∙ go a
+  where
+    go : (a : List ℕ) → list_eq eqb a a ≡ true
+    go [] = refl
+    go (x ∷ a) = grind (go a)
+
+other-way : (a b : List ℕ) → same a b ≡ false → same b a ≡ false
+other-way a b is = go (same b a) refl
+  where
+    go : (turned : Bool) → same b a ≡ turned → same b a ≡ false
+    go false turned = turned
+    go true turned = let equal : b ≡ a = same-is b a turned in absurd (grind only (is, subst (λ b. same a b ≡ true) (sym equal) (same-itself a)))
+
+-- ---- The number of a salt
+
+pub number-at : (salt : List ℕ) (first : ℕ) (order : List (List ℕ)) (number : ℕ) → number_in salt first order ≡ Some number
+    → (at : ℕ) × (get_elem? order at ≡ Some salt) × (first + at ≡ number)
+number-at _ _ [] _ never = absurd (grind only (never))
+number-at salt first (one ∷ rest) number is = go (same salt one) refl (λ here. number-at salt (suc first) rest number (grind only (here, is)))
+  where
+    go : (here : Bool) → same salt one ≡ here → (same salt one ≡ false → (at : ℕ) × (get_elem? rest at ≡ Some salt) × (suc first + at ≡ number))
+        → (at : ℕ) × (get_elem? (one ∷ rest) at ≡ Some salt) × (first + at ≡ number)
+    go true here _ =
+        let equal : one ≡ salt = sym (same-is salt one here) in
+        let first-is : first ≡ number = grind only (here, is) in (0, ap Some equal, omega only (first-is))
+    go false here later = let (at, there, number-is) = later here in (suc at, there, omega only (number-is))
+
+pub none-from : (salt : List ℕ) (first other : ℕ) (order : List (List ℕ)) → number_in salt first order ≡ None → number_in salt other order ≡ None
+none-from _ _ _ [] _ = refl
+none-from salt first other (one ∷ rest) is = go (same salt one) refl (none-from salt (suc first) (suc other) rest)
+  where
+    go : (here : Bool) → same salt one ≡ here → (number_in salt (suc first) rest ≡ None → number_in salt (suc other) rest ≡ None)
+        → number_in salt other (one ∷ rest) ≡ None
+    go true here _ = absurd (grind only (here, is))
+    go false here later = grind only (here, later (grind only (here, is)))
+
+-- With one more salt at the end.
+pub number-end : (name salt : List ℕ) (first : ℕ) (order : List (List ℕ))
+    → number_in name first (order ++ [ salt ])
+      ≡ elim (number_in name first order) [ Some number ↦ Some number | None ↦ cond (same name salt) (Some (first + length order)) None ]
+number-end name salt first [] = let same-first : first + 0 ≡ first = omega only in grind only (same-first)
+number-end name salt first (one ∷ rest) =
+    let count : suc first + length rest ≡ first + suc (length rest) = omega only in grind only (number-end name salt (suc first) rest, count)
+
+pub number-last : (name salt : List ℕ) (first : ℕ) (order : List (List ℕ)) → number_in salt first order ≡ None
+    → cond (same name salt) (Some (first + length order)) (number_in name first order) ≡ number_in name first (order ++ [ salt ])
+number-last name salt first order none = go (same name salt) refl
+  where
+    go : (here : Bool) → same name salt ≡ here
+        → cond (same name salt) (Some (first + length order)) (number_in name first order) ≡ number_in name first (order ++ [ salt ])
+    go true here =
+        let not-there : number_in name first order ≡ None = subst (λ name. number_in name first order ≡ None) (sym (same-is name salt here)) none in
+        grind only (here, not-there, number-end name salt first order)
+    go false here = split (number_in name first order) refl
+      where
+        split : (found : Option ℕ) → number_in name first order ≡ found
+            → cond (same name salt) (Some (first + length order)) (number_in name first order) ≡ number_in name first (order ++ [ salt ])
+        split None is = grind only (here, is, number-end name salt first order)
+        split (Some _) is = grind only (here, is, number-end name salt first order)
+
+-- Without the oldest.
+pub number-first : (name oldest : List ℕ) (first : ℕ) (rest : List (List ℕ)) → Once (oldest ∷ rest)
+    → cond (same name oldest) None (number_in name first (oldest ∷ rest)) ≡ number_in name (suc first) rest
+number-first name oldest first rest once = go (same name oldest) refl
+  where
+    go : (here : Bool) → same name oldest ≡ here → cond (same name oldest) None (number_in name first (oldest ∷ rest)) ≡ number_in name (suc first) rest
+    go true here =
+        let none : number_in name (suc first) rest ≡ None
+              = subst (λ name. number_in name (suc first) rest ≡ None) (sym (same-is name oldest here)) (none-from oldest 0 (suc first) rest once.0) in
+        grind only (here, none)
+    go false here = grind only (here)
+
+pub once-end : (salt : List ℕ) (order : List (List ℕ)) → Once order → number_in salt 0 order ≡ None → Once (order ++ [ salt ])
+once-end _ [] _ _ = (refl, tt)
+once-end salt (one ∷ rest) once none = go (same salt one) refl (once-end salt rest once.1)
+  where
+    go : (here : Bool) → same salt one ≡ here → (number_in salt 0 rest ≡ None → Once (rest ++ [ salt ])) → Once ((one ∷ rest) ++ [ salt ])
+    go true here _ = absurd (grind only (here, none))
+    go false here later =
+        let after : number_in salt 1 rest ≡ None = grind only (here, none) in
+        let other : same one salt ≡ false = other-way salt one here in
+        (grind only (number-end one salt 0 rest, once.0, other), later (none-from salt 1 0 rest after))
+
+none-later : (salt one : List ℕ) (first : ℕ) (rest : List (List ℕ)) → number_in salt first (one ∷ rest) ≡ None → number_in salt (suc first) rest ≡ None
+none-later salt one first rest is = go (same salt one) refl
+  where
+    go : (here : Bool) → same salt one ≡ here → number_in salt (suc first) rest ≡ None
+    go true here = absurd (grind only (here, is))
+    go false here = grind only (here, is)
+
+-- ---- The map of the numbers
+
+-- What is known of the salts when there is room for one more.
+abbrev pub Roomy : (salt : List ℕ) (numbers : List (List ℕ × ℕ)) (next : ℕ) (order : List (List ℕ)) → Type 0
+Roomy salt numbers next order =
+    (length order < next) × (length order < 16384) × Once order × (number_in salt 0 order ≡ None)
+      × ((name : List ℕ) → lookup (text_cmp name) numbers ≡ number_in name (next - length order) order)
+
+pub roomy-first : (salt oldest : List ℕ) (numbers fewer : List (List ℕ × ℕ)) (next : ℕ) (order : List (List ℕ))
+    → length order < next → length order ≤ 16384 → Once order → number_in salt (next - length order) order ≡ None
+    → ((name : List ℕ) → lookup (text_cmp name) numbers ≡ number_in name (next - length order) order)
+    → get_elem? order 0 ≡ Some oldest
+    → ((name : List ℕ) → lookup (text_cmp name) fewer ≡ cond (same name oldest) None (lookup (text_cmp name) numbers))
+    → Roomy salt fewer next (drop 1 order)
+roomy-first _ _ _ _ _ [] _ _ _ _ _ never _ = absurd (grind only (never))
+roomy-first salt oldest numbers fewer next (one ∷ rest) less short once none finds is removed =
+    (omega only (less), omega only (short), once.1, none-from salt (suc (next - suc (length rest))) 0 rest (none-later salt one (next - suc (length rest)) rest none), found)
+  where
+    equal : one ≡ oldest
+    equal = grind only (is)
+    count : suc (next - suc (length rest)) ≡ next - length rest
+    count = omega only (less)
+    found : (name : List ℕ) → lookup (text_cmp name) fewer ≡ number_in name (next - length rest) rest
+    found name =
+        let step = number-first name one (next - suc (length rest)) rest once in
+        grind only (removed name, finds name, equal, step, count)
+
+pub roomy-last : (salt : List ℕ) (numbers more : List (List ℕ × ℕ)) (next : ℕ) (order : List (List ℕ)) → Roomy salt numbers next order
+    → ((name : List ℕ) → lookup (text_cmp name) more ≡ cond (same name salt) (Some next) (lookup (text_cmp name) numbers))
+    → (length (order ++ [ salt ]) < suc next) × (length (order ++ [ salt ]) ≤ 16384) × Once (order ++ [ salt ])
+      × ((name : List ℕ) → lookup (text_cmp name) more ≡ number_in name (suc next - length (order ++ [ salt ])) (order ++ [ salt ]))
+roomy-last salt numbers more next order (less, short, once, none, finds) added =
+    (omega only (count, less), omega only (count, short), once-end salt order once none, found)
+  where
+    count : length (order ++ [ salt ]) ≡ suc (length order)
+    count = length-append order [ salt ] ∙ omega only
+    first : suc next - length (order ++ [ salt ]) ≡ next - length order
+    first = omega only (count)
+    whole : next - length order + length order ≡ next
+    whole = omega only (less)
+    found : (name : List ℕ) → lookup (text_cmp name) more ≡ number_in name (suc next - length (order ++ [ salt ])) (order ++ [ salt ])
+    found name =
+        let step = number-last name salt (next - length order) order (none-from salt 0 (next - length order) order none) in
+        grind only (added name, finds name, step, first, whole)
+
+-- ---- Past numbers
+
+inside : (order : List (List ℕ)) (at : ℕ) (one : List ℕ) → get_elem? order at ≡ Some one → at < length order
+inside [] _ _ never = absurd (grind only (never))
+inside (_ ∷ _) zero _ _ = omega only
+inside (_ ∷ order) (suc at) one is = omega only (inside order at one is)
+
+at-end : (order : List (List ℕ)) (salt : List ℕ) (at : ℕ) (one : List ℕ) → get_elem? (order ++ [ salt ]) at ≡ Some one
+    → (get_elem? order at ≡ Some one) ⊎ ((at ≡ length order) × (one ≡ salt))
+at-end [] _ zero _ is = inr (refl, grind only (is))
+at-end [] _ (suc _) _ never = absurd (grind only (never))
+at-end (_ ∷ _) _ zero _ is = inl is
+at-end (_ ∷ order) salt (suc at) one is = elim (at-end order salt at one is) [ inl there ↦ inl there | inr last ↦ inr (omega only (last.0), last.1) ]
+
+room-at : (order : List (List ℕ)) (next at : ℕ) (one : List ℕ) → length order ≤ next → get_elem? (room_in order) at ≡ Some one
+    → (there : ℕ) × (get_elem? order there ≡ Some one) × (next - length order + there ≡ next - length (room_in order) + at)
+room-at order next at one short is = go (leb 16384 (length order)) refl
+  where
+    go : (full : Bool) → leb 16384 (length order) ≡ full
+        → (there : ℕ) × (get_elem? order there ≡ Some one) × (next - length order + there ≡ next - length (room_in order) + at)
+    go false full = let same : room_in order ≡ order = grind only (full) in (at, grind only (is, same), grind only (same))
+    go true full = split order short is full
+      where
+        split : (order : List (List ℕ)) → length order ≤ next → get_elem? (room_in order) at ≡ Some one → leb 16384 (length order) ≡ true
+            → (there : ℕ) × (get_elem? order there ≡ Some one) × (next - length order + there ≡ next - length (room_in order) + at)
+        split [] _ _ full = absurd (grind only (full))
+        split (oldest ∷ rest) short is full =
+            let same : room_in (oldest ∷ rest) ≡ rest = grind only (full) in
+            let count : next - suc (length rest) + suc at ≡ next - length rest + at = omega only (short) in
+            (suc at, grind only (is, same), grind only (same, count))
+
+pub room-short : (order : List (List ℕ)) → length (room_in order) ≤ length order
+room-short order = go (leb 16384 (length order)) refl order refl
+  where
+    go : (full : Bool) → leb 16384 (length order) ≡ full → (all : List (List ℕ)) → all ≡ order → length (room_in order) ≤ length order
+    go false full _ _ = grind only (full)
+    go true full [] is = absurd (grind only (full, is))
+    go true full (one ∷ rest) is = grind only (full, is)
+
+abbrev Both : (salt : List ℕ) (past : Given) → Option ℕ × Kept → Type 0
+Both salt past answer = IsApart past salt answer.0 × Agrees (noted salt answer.0 past) answer.1
+
+pub apart : (salt : List ℕ) (order : List (List ℕ)) (next : ℕ) → length order < next → (past : Given) → Agrees past (order, next)
+    → IsApart past salt (asked salt (order, next)).0 × Agrees (noted salt (asked salt (order, next)).0 past) (asked salt (order, next)).1
+apart salt order next short past is = go (number_in salt (next - length order) order) refl
+  where
+    new : eqb next 18446744073709551615 ≡ false → Both salt past (Some next, (room_in order ++ [ salt ], suc next))
+    new _ = (λ other among. absurd (omega only ((is other next among).0)), agrees)
+      where
+        count : length (room_in order ++ [ salt ]) ≡ suc (length (room_in order))
+        count = length-append (room_in order) [ salt ] ∙ omega only
+        less : length (room_in order) < next
+        less = omega only (room-short order, short)
+        first : suc next - length (room_in order ++ [ salt ]) ≡ next - length (room_in order)
+        first = omega only (count)
+        agrees : Agrees ((salt, next) ∷ past) (room_in order ++ [ salt ], suc next)
+        agrees other number (inl (salt-is, number-is)) = (omega only (number-is), λ at one here place.
+            elim (at-end (room_in order) salt at one here) [
+              | inl there ↦ absurd (omega only (inside (room_in order) at one there, less, first, place, number-is))
+              | inr last ↦ last.1 ∙ sym salt-is
+            ])
+        agrees other number (inr before) = (omega only ((is other number before).0), λ at one here place.
+            elim (at-end (room_in order) salt at one here) [
+              | inl there ↦
+                  let (old, found, same-place) = room-at order next at one (omega only (short)) there in
+                  (is other number before).1 old one found (omega only (same-place, first, place))
+              | inr last ↦ absurd (omega only (last.0, less, first, place, (is other number before).0))
+            ])
+    go : (found : Option ℕ) → number_in salt (next - length order) order ≡ found
+        → Both salt past (elim found [
+            | Some number ↦ (Some number, (order, next))
+            | None ↦ cond (eqb next 18446744073709551615) (None, (order, next)) (Some next, (room_in order ++ [ salt ], suc next))
+          ])
+    go (Some number) found =
+        let (at, there, number-is) = number-at salt (next - length order) order number found in
+        (λ other among. sym ((is other number among).1 at salt there number-is), agrees at there number-is)
+      where
+        agrees : (at : ℕ) → get_elem? order at ≡ Some salt → next - length order + at ≡ number → Agrees ((salt, number) ∷ past) (order, next)
+        agrees at there number-is other same-number (inl (salt-is, same)) =
+            (omega only (inside order at salt there, short, number-is, same), λ place one here place-is.
+              let equal : place ≡ at = omega only (place-is, number-is, same) in
+              let one-is : Some one ≡ Some salt = sym here ∙ (ap (get_elem? order) equal ∙ there) in grind only (one-is, salt-is))
+        agrees _ _ _ other same-number (inr before) = is other same-number before
+    go None _ = last (eqb next 18446744073709551615) refl
+      where
+        last : (over : Bool) → eqb next 18446744073709551615 ≡ over
+            → Both salt past (cond over (None, (order, next)) (Some next, (room_in order ++ [ salt ], suc next)))
+        last true _ = (tt, is)
+        last false over = new over

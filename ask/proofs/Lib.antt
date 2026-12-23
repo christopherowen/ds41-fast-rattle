@@ -10,6 +10,7 @@ pub mod Drops
 pub mod Goals
 pub mod Orders
 pub mod Places
+pub mod Salts
 pub mod Talks
 pub mod Texts
 pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le, Entry-list-view-back, Json-list-view-back,

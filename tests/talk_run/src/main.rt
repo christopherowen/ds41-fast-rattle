@@ -2,12 +2,13 @@
 //!
 //! The input is a list of orders. 0 is for a body, and says if the model has eyes. Its answer is a 0 if it isn't JSON, and otherwise a 1,
 //! if there are tools, if one has to be called, and then a 0 and the messages, or a 1 and what is wrong. 1 is for a number and 2 for a
-//! value, which come back as Python writes them.
+//! value, which come back as Python writes them. 3 is for a salt, and gives its number.
 
 #![targets("x86_64-linux")]
 
 use ask::message::talk_of;
 use ask::python::{number_text, python_text};
+use ask::salts::Salts;
 use ask::tool::{has_tools_on, must_call};
 use ask::{Block, Call, Message, Talk};
 use frames::{put_frame, put_number, write_output, Input};
@@ -106,8 +107,17 @@ fn main() {
         return;
     };
     let mut output = Vec::new();
+    let mut salts = Salts::new();
     while !input.is_over() {
         let order = input.number();
+        if order == 3 {
+            let number = match salts.number_of(&input.frame()) {
+                Some(number) => number as usize,
+                None => 0,
+            };
+            put_number(&mut output, number);
+            continue;
+        }
         if order == 1 {
             put_frame(&mut output, &number_text(&input.frame()));
             continue;

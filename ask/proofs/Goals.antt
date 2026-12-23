@@ -6,12 +6,19 @@ use Rattle.ask.crate.needs {𝓁} as goal
 from Rattle.ask.crate.proofs.Texts use base64-back, line-ends, line-goes-on, no-comma, parts-step, skip-blank, solid-blank, solid-solid, with-comma
 from Rattle.ask.crate.proofs.Drops use block-smaller
 from Rattle.ask.crate.proofs.Orders use put, beside, answers-other, answers-put, beside-done, beside-empties, empties, empties-end, empties-length, place-found, place-none, put-length
+from Rattle.ask.crate.proofs.Places use Shows, talk-shows
+from Rattle.ask.crate.proofs.Salts use Roomy, apart, none-from, roomy-first, roomy-last
 from Rattle.ask.crate.proofs.Talks use
     blocks-next, colons-short, entries-back, entry-next, has-value, items-back, place-first, place-is, pointed-long, put-set, same-eq, same-turned
 from Rattle.core.specs.Lemmas.Numbers.Decimal use value_grows
 from Rattle.ask.specs use
-    all_answers, entry_at, has, if_text, is_chosen, laid_out, or_empty, pointed, schema_of, slot, slots, blocks_of, with_items, with_value, without, text_in, text_of, with_schema, depth_block, is_answer, last_place, place, pythonic_entries, pythonic_items, trimmed_text
-from Rattle.json.specs use ascii
+    Agrees, IsApart, IsFine, Kept, asked, kept_of, noted, number_in, talk_of, all_answers, entry_at, has, if_text, is_chosen, laid_out, or_empty, pointed, schema_of, slot, slots, blocks_of, with_items, with_value, without, text_in, text_of, with_schema, depth_block, is_answer, last_place, place, pythonic_entries, pythonic_items, trimmed_text
+from Rattle.ask.types use Talk
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.json.specs use ascii, same
+from Rattle.std.specs.Collections.BTree use lookup
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted, lookup-removed
 from Rattle.json.types use Entry-list-back, Entry-list-view, Json-list-back, Json-list-view, Json-list-view-back, make
 from Rattle.http.specs use behind, front, isnt
 from RattleGenerated.Prelude use Err, None, Ok, Option, Some, cond, false, inl, inr, leb, true
@@ -380,3 +387,60 @@ tool-schemas_of-loop-tool-preserved it =
       | inr way ↦ let is : is_chosen forced name ≡ false = sym chosen ∙ way.if-is_chosen.is in grind only (is, way.lines-is, way.is_none-is)
     ] in
     grind (schema, next)
+
+-- ---- Salts
+
+pub salts-impl-Salts-number_of-returns-in-Some-clause-apart : goal.salts-impl-Salts-number_of-returns-in-Some-clause-apart-goal
+salts-impl-Salts-number_of-returns-in-Some-clause-apart it = λ past agrees.
+    let salt = it.args.salt.now in let old = it.args.self.old in let answer : Option ℕ × Kept = (Some it.in-Some.field-0.now, kept_of it.args.self.new) in
+    let is : answer ≡ asked salt (kept_of old) = grind in
+    subst (λ answer. IsApart past salt answer.0 × Agrees (noted salt answer.0 past) answer.1) (sym is)
+      (apart salt old.order old.next it.requires.0 past agrees)
+
+pub salts-impl-Salts-number_of-returns-clause-apart : goal.salts-impl-Salts-number_of-returns-clause-apart-goal
+salts-impl-Salts-number_of-returns-clause-apart it = λ past agrees.
+    let salt = it.args.salt.now in let old = it.args.self.old in let answer : Option ℕ × Kept = (Some old.next, kept_of it.args.self.new) in
+    let is : answer ≡ asked salt (kept_of old) = grind in
+    subst (λ answer. IsApart past salt answer.0 × Agrees (noted salt answer.0 past) answer.1) (sym is)
+      (apart salt old.order old.next it.requires.0 past agrees)
+
+pub salts-impl-Salts-number_of-returns-clause-fine : goal.salts-impl-Salts-number_of-returns-clause-fine-goal
+salts-impl-Salts-number_of-returns-clause-fine it =
+    let salt = it.args.salt.now in let old = it.args.self.old in let fine = it.requires in let room = it.if-len-ge16384 in
+    let own : it.words-own.result ≡ salt = grind only (it.words-own.ensures.value) in
+    let none : number_in salt (old.next - length old.order) old.order ≡ None = grind only (it.get.ensures.value, it.in-None.is, fine.3 salt, own) in
+    let roomy : Roomy salt room.self-numbers old.next room.self-order = elim room.branch [
+      | inl way ↦ elim way.after-match-pop_front.branch [
+          | inl first ↦
+              let oldest = first.in-Some-pop_front.field-0 in let removes = first.remove.ensures.removes.1 in
+              let there : get_elem? old.order 0 ≡ Some oldest = grind only (way.pop_front.ensures.first, first.in-Some-pop_front.is) in
+              let rest : room.self-order ≡ drop 1 old.order = grind only (way.pop_front.ensures.rest, way.self-order-is) in
+              let removed : (name : List ℕ) → lookup (text_cmp name) room.self-numbers ≡ cond (same name oldest) None (lookup (text_cmp name) old.numbers)
+                    = λ name. grind only (lookup-removed text_total oldest name old.numbers removes.0.0.ascends, removes.1, first.self-numbers-is, way.self-numbers-is) in
+              subst (Roomy salt room.self-numbers old.next) (sym rest)
+                (roomy-first salt oldest old.numbers room.self-numbers old.next old.order fine.0 fine.1 fine.2 none fine.3 there removed)
+          | inr first ↦ absurd (grind (first.in-None-pop_front.is, way.pop_front.ensures.first, way.if-len-ge16384.is))
+        ]
+      | inr way ↦
+          let small : length old.order < 16384 = grind in
+          let all : Roomy salt old.numbers old.next old.order = (fine.0, small, fine.2, none-from salt (old.next - length old.order) 0 old.order none, fine.3) in
+          subst (λ numbers. Roomy salt numbers old.next room.self-order) (sym way.self-numbers-is)
+            (subst (Roomy salt old.numbers old.next) (sym way.self-order-is) all)
+    ] in
+    let inserts = it.insert.ensures.value.1 in
+    let added : (name : List ℕ) → lookup (text_cmp name) it.borrow-insert.new ≡ cond (same name salt) (Some old.next) (lookup (text_cmp name) room.self-numbers)
+          = λ name. grind only (lookup-inserted text_total it.words-own.result old.next name room.self-numbers inserts.0.0.ascends, inserts.1, own) in
+    let all = roomy-last salt room.self-numbers it.borrow-insert.new old.next room.self-order roomy added in
+    let order : it.borrow-push_back.new ≡ room.self-order ++ [ salt ] = grind only (it.push_back.ensures.value, it.words.ensures.value) in
+    let next : old.next + 1 ≡ suc old.next = omega only in
+    let fine-new : IsFine (record { order = room.self-order ++ [ salt ]; numbers = it.borrow-insert.new; next = suc old.next; }) = all in
+    subst IsFine (sym it.end-self)
+      (subst (λ order. IsFine (record { order = order; numbers = it.borrow-insert.new; next = old.next + 1; })) (sym order)
+        (subst (λ next. IsFine (record { order = room.self-order ++ [ salt ]; numbers = it.borrow-insert.new; next = next; })) (sym next) fine-new))
+
+-- ---- Pictures that are shown
+
+pub message-talk_of-returns-clause-places : goal.message-talk_of-returns-clause-places-goal
+message-talk_of-returns-clause-places it =
+    let talk : Talk = record { messages = it.with_tools-messages.result; pictures = it.loop-item.pictures; shown = it.shown_in-shown.result; } in
+    let is : talk_of it.args.sees it.args.root.now ≡ Ok talk = grind in subst Shows is (talk-shows it.args.sees it.args.root.now)

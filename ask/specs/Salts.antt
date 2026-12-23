@@ -1,0 +1,71 @@
+-- Numbers for salts. Salts have numbers that follow each other, so the place of a salt says its number.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.ask.types use salts-Salts
+from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.json.specs use same
+from Rattle.std.specs.Collections.BTree use entries, lookup
+from RattleGenerated.Prelude use None, Option, Some, leb, ⊤, ◌⊎◌
+from native.Bool use eqb
+from native.List use drop, get_elem?, length
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- The salts that are kept, the oldest first, and the number that comes after the last one.
+abbrev pub Kept : Type 0
+Kept = List (List ℕ) × ℕ
+
+abbrev pub kept_of : salts-Salts → Kept
+kept_of salts = (salts.order, salts.next)
+
+-- `first` is the number of the first salt in the list.
+abbrev pub number_in : (salt : List ℕ) (first : ℕ) → List (List ℕ) → Option ℕ
+number_in _ _ [] = None
+number_in salt first (one ∷ rest) = cond (same salt one) (Some first) (number_in salt (suc first) rest)
+
+abbrev pub room_in : List (List ℕ) → List (List ℕ)
+room_in order = cond (leb 16384 (length order)) (drop 1 order) order
+
+-- A salt that is kept has its number. A new one gets the next number, and with 16384 of them the oldest goes.
+abbrev pub asked : (salt : List ℕ) → Kept → Option ℕ × Kept
+asked salt (order, next) =
+    elim (number_in salt (next - length order) order) [
+      | Some number ↦ (Some number, (order, next))
+      | None ↦ cond (eqb next 18446744073709551615) (None, (order, next)) (Some next, (room_in order ++ [ salt ], suc next))
+    ]
+
+-- No salt is there twice.
+abbrev pub Once : List (List ℕ) → Type 0
+Once [] = ⊤
+Once (one ∷ rest) = (number_in one 0 rest ≡ None) × Once rest
+
+-- The map finds the numbers of the salts that are kept, and nothing else.
+abbrev pub IsFine : salts-Salts → Type 0
+IsFine salts =
+    (length salts.order < salts.next) × (length salts.order ≤ 16384) × Once salts.order
+      × ((salt : List ℕ) → lookup (text_cmp salt) (entries salts.numbers) ≡ number_in salt (salts.next - length salts.order) salts.order)
+
+-- ---- What was given so far
+
+abbrev pub Given : Type 0
+Given = List (List ℕ × ℕ)
+
+abbrev pub Among : (salt : List ℕ) (number : ℕ) → Given → Type 0
+Among _ _ [] = ⊥
+Among salt number ((one, other) ∷ rest) = ((salt ≡ one) × (number ≡ other)) ⊎ Among salt number rest
+
+-- A number that was given is a past one, and if it is still kept, then for the same salt.
+abbrev pub Agrees : (past : Given) → Kept → Type 0
+Agrees past (order, next) =
+    (salt : List ℕ) (number : ℕ) → Among salt number past
+      → (number < next) × ((at : ℕ) (one : List ℕ) → get_elem? order at ≡ Some one → next - length order + at ≡ number → one ≡ salt)
+
+-- No other salt was ever given the number.
+abbrev pub IsApart : (past : Given) (salt : List ℕ) → Option ℕ → Type 0
+IsApart _ _ None = ⊤
+IsApart past salt (Some number) = (other : List ℕ) → Among other number past → other ≡ salt
+
+abbrev pub noted : (salt : List ℕ) → Option ℕ → Given → Given
+noted _ None past = past
+noted salt (Some number) past = (salt, number) ∷ past
