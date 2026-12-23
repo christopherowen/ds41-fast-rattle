@@ -337,6 +337,7 @@ struct Compiler {
     int symbol(string_view s, T* type = nullptr) {
         i64 plus = 0; size_t k = s.find('+'); string_view name = s;
         if (k != s.npos) { name = trim(s.substr(0, k)); plus = i64(number(trim(s.substr(k + 1)))); }
+        if (auto it = param_place.find(string(name)); it != param_place.end() && !local_param(string(name))) return constant((TAG_PARAM | it->second) + plus);
         const Var* v = var(name); if (!v) fail("unknown name " + string(s));
         u64 at = place(string(name), *v); if (type) *type = B64;
         if (at == ~0ull) { int c = p.slots++; p.constants.push_back({c, u64(plus)}); open_uses.push_back(int(p.constants.size()) - 1); return c; }
