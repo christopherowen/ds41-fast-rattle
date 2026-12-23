@@ -732,9 +732,12 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.order(Order::Follow { before: 0, token: 2000, wanted: 2 })?;
     all.phase("draft_follow_one");
     all.order(Order::Follow { before: 2, token: 2001, wanted: 1 })?;
+    // `more_slots` in ds41-fast's trace. It is compared as `prefill_24x64`.
+    all.phase("filled");
+    all.prompts(34..58, 64)?;
     for (count, depth) in [
-        (2, 3), (4, 3), (8, 3), (16, 3), (32, 3), (4, 7), (3, 7),
-        (6, 5), (8, 1), (12, 2), (12, 5), (20, 4), (24, 7), (32, 6),
+        (2, 3), (4, 3), (8, 3), (16, 3), (32, 3), (4, 7), (3, 7), (7, 3), (6, 5),
+        (8, 1), (12, 2), (12, 5), (20, 4), (24, 7), (32, 6), (44, 2), (56, 3),
     ] {
         all.phase(&format!("draft_{count}_of_{depth}"));
         all.draft(&(0..count).collect::<Vec<_>>(), depth)?;

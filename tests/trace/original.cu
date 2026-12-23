@@ -427,9 +427,15 @@ int main(int argc, char** argv) {
     for (int k : {1, 2, 3, 4, 5}) run("draft_1_of_" + std::to_string(k), [&] { draft({9}, k); });
     run("draft_follow", [] { follow(9, 0, 2000, 2); });
     run("draft_follow_one", [] { follow(9, 2, 2001, 1); });
+    // So that more slots have rows. This is `prefill_24x64` again, and has another name in the mover's trace.
+    run("more_slots", [] {
+        std::vector<int> slots;
+        for (int s = 34; s < 58; ++s) slots.push_back(s);
+        prefill_together(slots, 64);
+    });
     // The number of rows chooses the kernels, and many slots have shorter blocks.
-    const std::pair<int, int> shapes[] = {{2, 3}, {4, 3}, {8, 3}, {16, 3}, {32, 3}, {4, 7}, {3, 7},
-                                          {6, 5}, {8, 1}, {12, 2}, {12, 5}, {20, 4}, {24, 7}, {32, 6}};
+    const std::pair<int, int> shapes[] = {{2, 3}, {4, 3}, {8, 3}, {16, 3}, {32, 3}, {4, 7}, {3, 7}, {7, 3}, {6, 5},
+                                          {8, 1}, {12, 2}, {12, 5}, {20, 4}, {24, 7}, {32, 6}, {44, 2}, {56, 3}};
     for (const auto& shape : shapes) {
         const int slots = shape.first, k = shape.second;
         run("draft_" + std::to_string(slots) + "_of_" + std::to_string(k), [&] {

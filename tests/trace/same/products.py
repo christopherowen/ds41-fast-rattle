@@ -18,7 +18,9 @@ def is_sent(to):
     return set(to.strip('{}').split()) != {'0'}
 
 def turned(positions, turns, m):
-    return [positions, m, turns, 32, 512] if positions != '0' else [*same.nothing * 2, 0]
+    if positions == '0': return [*same.nothing * 2, 0]
+    # Those of the guesses that the drafter's last layer keeps, for which ds41-fast borrows a buffer.
+    return [positions.replace('d_dspark_seed_pos', 'd_dspark_kept_pos'), m, turns, 32, 512]
 
 # ---------------------------------------------------------------- matrices as they are
 def product(l, word=1):

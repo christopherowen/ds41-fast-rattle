@@ -165,14 +165,40 @@ def attend(l):
 @same.launch('dspark_inv_rope_tail64_quant_fp8_kernel')
 def turn_back(l):
     x, positions, turns, codes, scales, m, heads = l.arguments
-    m = int(m)
+    m, positions = int(m), kept(positions)
     return 'turn_back_and_quantize', [x, m * HEADS // 4, positions, m, turns, 32, *coded(codes, scales, m, HEADS, 4),
                                       heads]
 
 @same.launch('rt_rope_tail64_bf16_kernel')
 def turn(l):
     x, positions, turns, m, heads, width, first = l.arguments
-    return 'rotate_head', [x, '~', positions, m, turns, 32, m, heads, width, first]
+    return 'rotate_head', [x, '~', kept(positions), m, turns, 32, m, heads, width, first]
+
+# The last layer drops the guesses that nobody asked for.
+def kept(positions):
+    """ds41-fast borrows a buffer of the windows for what is left."""
+    return positions.replace('d_dspark_seed_pos', 'd_dspark_kept_pos')
+
+@same.launch('rt_dspark_compact_mtp2_h4_meta_kernel')
+def keep_streams(l):
+    streams, scale, positions, to, to_scale, to_positions, drafts, length, some, width = l.arguments
+    before, after = int(drafts) * int(length), int(drafts) * int(some)
+    assert int(width) == 4 * ROW
+    return 'keep_streams', [streams, before * ROW // 2, scale, before, positions, before, to, after * ROW // 2,
+                            to_scale, after, kept(to_positions), after, length, some]
+
+@same.launch('rt_dspark_compact_mtp2_rows_bf16_kernel')
+def keep_rows(l):
+    rows, to, drafts, length, some, width = l.arguments
+    each = int(drafts) * int(width) // 8
+    return 'keep_rows', [rows, each * int(length), to, each * int(some), drafts, length, some, int(width) // 8]
+
+@same.launch('rt_dspark_compact_mtp2_act_fp8_kernel')
+def keep_codes(l):
+    codes, scales, to, to_scales, drafts, length, some, width = l.arguments
+    before, after = (int(drafts) * int(each) for each in (length, some))
+    return 'keep_codes', [*coded(codes, scales, before, int(width)), *coded(to, to_scales, after, int(width)),
+                          drafts, length, some]
 
 # ---------------------------------------------------------------- the experts
 @same.launch('dspark_router_warp_pdl_kernel')
