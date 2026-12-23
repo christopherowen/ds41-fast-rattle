@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# The sockets of the server's clients, around `desk`.
+rattle_library(
+    name = "door",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//desk",
+        "//drive",
+        "//http",
+        "//links",
+        "//pace",
+        "//seat",
+        "//tokens",
+        "@rattle//library/std",
+    ],
+)
