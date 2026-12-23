@@ -1,0 +1,514 @@
+-- What the reader has taken is a request, as far as it goes.
+from RattleGenerated.Prelude use ThisTarget
+mod Holding where
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.http.crate.proofs.Heading use head-explains
+from Rattle.http.crate.proofs.Steps use run-over, taken-over
+from Rattle.http.crate.proofs.Words use all-append
+from Rattle.http.specs use
+    All, AreChunks, AreTrailers, Chunk, Explained, IsExtension, IsHead, IsRequest, Some-of, at_stage, begin_body, chunks_data, chunks_text, end_of_line,
+    finished, framing_of, fresh, head_of, hex_of, hex_value, is_blank, is_hex, is_over, is_value, matched, run, size_line, step, taken, trailers_text
+from Rattle.http.types use
+    AfterData, AfterDataCr, AfterLast, AfterSize, AfterTrailer, AtTrailer, Chunked, Done, Framing, Head, InBlanks, InBody, InData, InExtension,
+    InHead, InSize, InTrailer, Length, Reader, Refused, Stage, Why
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Result, Some, cond, false, inl, inr, leb, true, ◌&&◌, ◌⊎◌
+from native.Bool use eqb, ltb
+from native.List use length, length-append, take
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev MaybeHead : Type 0
+MaybeHead = RattleGenerated.Prelude.Option Head
+
+abbrev pub Digits : (any : Bool) → List ℕ → Type 0
+Digits false digits = digits ≡ []
+Digits true digits = Some-of is_hex digits
+
+-- The part of a chunked body behind its whole chunks.
+abbrev pub Part : Stage → (body : List ℕ) (sofar : List ℕ) (part : List ℕ) → Type 0
+Part (InSize any size) body sofar part = Digits any part × (hex_of 0 part ≡ size) × (body ≡ sofar)
+Part (InBlanks size) body sofar part =
+    (digits blanks : List ℕ) × (part ≡ digits ++ blanks) × Some-of is_hex digits × (hex_of 0 digits ≡ size) × All is_blank blanks × (body ≡ sofar)
+Part (InExtension size) body sofar part =
+    (digits blanks more : List ℕ) × (part ≡ digits ++ (blanks ++ (59 ∷ more))) × Some-of is_hex digits × (hex_of 0 digits ≡ size)
+      × All is_blank blanks × All is_value more × (body ≡ sofar)
+Part (AfterSize size) body sofar part =
+    (digits extension : List ℕ) × (part ≡ digits ++ (extension ++ [ 13 ])) × Some-of is_hex digits × (hex_of 0 digits ≡ size)
+      × IsExtension extension × (body ≡ sofar)
+Part (InData left) body sofar part =
+    (digits extension here : List ℕ) × (part ≡ size_line digits extension ++ here) × Some-of is_hex digits × (hex_of 0 digits ≡ length here + left)
+      × IsExtension extension × (0 < left) × (body ≡ sofar ++ here)
+Part AfterData body sofar part =
+    (digits extension here : List ℕ) × (part ≡ size_line digits extension ++ here) × Some-of is_hex digits × (hex_of 0 digits ≡ length here)
+      × IsExtension extension × (0 < length here) × (body ≡ sofar ++ here)
+Part AfterDataCr body sofar part =
+    (digits extension here : List ℕ) × (part ≡ size_line digits extension ++ (here ++ [ 13 ])) × Some-of is_hex digits × (hex_of 0 digits ≡ length here)
+      × IsExtension extension × (0 < length here) × (body ≡ sofar ++ here)
+Part AtTrailer body sofar part =
+    (digits extension : List ℕ) × (trailers : List (List ℕ)) × (part ≡ size_line digits extension ++ trailers_text trailers)
+      × Some-of is_hex digits × (hex_of 0 digits ≡ 0) × IsExtension extension × AreTrailers trailers × (body ≡ sofar)
+Part InTrailer body sofar part =
+    (digits extension line : List ℕ) × (trailers : List (List ℕ)) × (part ≡ size_line digits extension ++ (trailers_text trailers ++ line))
+      × Some-of is_hex digits × (hex_of 0 digits ≡ 0) × IsExtension extension × AreTrailers trailers × Some-of is_value line × (body ≡ sofar)
+Part AfterTrailer body sofar part =
+    (digits extension line : List ℕ) × (trailers : List (List ℕ)) × (part ≡ size_line digits extension ++ (trailers_text trailers ++ (line ++ [ 13 ])))
+      × Some-of is_hex digits × (hex_of 0 digits ≡ 0) × IsExtension extension × AreTrailers trailers × Some-of is_value line × (body ≡ sofar)
+Part AfterLast body sofar part =
+    (digits extension : List ℕ) × (trailers : List (List ℕ)) × (part ≡ size_line digits extension ++ (trailers_text trailers ++ [ 13 ]))
+      × Some-of is_hex digits × (hex_of 0 digits ≡ 0) × IsExtension extension × AreTrailers trailers × (body ≡ sofar)
+Part _ _ _ _ = ⊥
+
+abbrev pub InChunks : Stage → (head body : List ℕ) (found : MaybeHead) (used : List ℕ) → Type 0
+InChunks stage head body found used =
+    (is : Head) × (chunks : List Chunk) × (part : List ℕ) × (found ≡ Some is) × IsHead is head × (framing_of is.fields ≡ Ok Chunked)
+      × AreChunks chunks × (used ≡ head ++ (chunks_text chunks ++ part)) × Part stage body (chunks_data chunks) part
+
+abbrev pub HoldsAt : Stage → (head body : List ℕ) (found : MaybeHead) (used : List ℕ) → Type 0
+HoldsAt (InHead _) head body _ used = (used ≡ head) × (body ≡ [])
+HoldsAt (InBody left) head body found used =
+    (is : Head) × (n : ℕ) × (found ≡ Some is) × IsHead is head × (framing_of is.fields ≡ Ok (Length n)) × (used ≡ head ++ body)
+      × (length body + left ≡ n) × (0 < left)
+HoldsAt Done _ body found used = (is : Head) × (found ≡ Some is) × IsRequest used is body
+HoldsAt (Refused _) _ _ _ _ = Unit {0}
+HoldsAt stage head body found used = InChunks stage head body found used
+
+pub record Holds (reader : Reader) (used : List ℕ) : Type 0 where
+  pub holds : HoldsAt reader.stage reader.head reader.body reader.found used
+
+held : {reader : Reader} {used : List ℕ} → HoldsAt reader.stage reader.head reader.body reader.found used → Holds reader used
+held holds = record { holds = holds; }
+
+pub fresh-holds : (most : ℕ) → Holds (fresh most) []
+fresh-holds _ = held (refl, refl)
+
+-- ---- One way or the other
+
+one-left : (left : ℕ) → leb left 1 ≡ true → left ≤ 1
+one-left left says = grind only (says)
+
+either : {used : List ℕ} {says : Bool} {yes_then no_then : Reader} → (says ≡ true → Holds yes_then used) → (says ≡ false → Holds no_then used)
+    → Holds (cond says yes_then no_then) used
+either {says = true} one _ = one refl
+either {says = false} _ other = other refl
+
+-- ---- Lists that grow at their end
+
+is-byte : (c byte : ℕ) → eqb c byte ≡ true → c ≡ byte
+is-byte c byte says = grind only (says)
+
+hex-append : (earlier : ℕ) (digits : List ℕ) (c : ℕ) → hex_of earlier (digits ++ [ c ]) ≡ hex_of earlier digits * 16 + hex_value c
+hex-append _ [] _ = refl
+hex-append earlier (d ∷ digits) c = hex-append (earlier * 16 + hex_value d) digits c
+
+some-more : (is : ℕ → Bool) (list : List ℕ) (c : ℕ) → Some-of is list → is c ≡ true → Some-of is (list ++ [ c ])
+some-more _ [] _ never _ = absurd never
+some-more is (d ∷ list) c (first, all) yes_is = (first, all-append is list [ c ] all (yes_is, tt))
+
+digits-more : (any : Bool) (part : List ℕ) (c : ℕ) → Digits any part → is_hex c ≡ true → Digits true (part ++ [ c ])
+digits-more false part c none-yet yes_is = subst (λ part. Some-of is_hex (part ++ [ c ])) (sym none-yet) (yes_is, tt)
+digits-more true part c some-there yes_is = some-more is_hex part c some-there yes_is
+
+chunks-more : (chunks : List Chunk) (chunk : Chunk) → AreChunks chunks → Rattle.http.specs.IsChunk chunk → AreChunks (chunks ++ [ chunk ])
+chunks-more [] _ _ is = (is, tt)
+chunks-more (_ ∷ chunks) chunk (first, are) is = (first, chunks-more chunks chunk are is)
+
+text-more : (chunks : List Chunk) (chunk : Chunk)
+    → chunks_text (chunks ++ [ chunk ]) ≡ chunks_text chunks ++ (size_line chunk.digits chunk.extension ++ (chunk.bytes ++ end_of_line))
+text-more [] chunk = refl
+text-more (first ∷ chunks) chunk =
+    let later = size_line chunk.digits chunk.extension ++ (chunk.bytes ++ end_of_line) in
+    ap (λ rest. size_line first.digits first.extension ++ (first.bytes ++ (end_of_line ++ rest))) (text-more chunks chunk)
+      ∙ grind only (append_assoc (size_line first.digits first.extension) (first.bytes ++ (end_of_line ++ chunks_text chunks)) later,
+          append_assoc first.bytes (end_of_line ++ chunks_text chunks) later)
+
+data-more : (chunks : List Chunk) (chunk : Chunk) → chunks_data (chunks ++ [ chunk ]) ≡ chunks_data chunks ++ chunk.bytes
+data-more [] chunk = append-nil chunk.bytes
+data-more (first ∷ chunks) chunk = ap (λ rest. first.bytes ++ rest) (data-more chunks chunk) ∙ sym (append_assoc first.bytes (chunks_data chunks) chunk.bytes)
+
+trailers-more : (trailers : List (List ℕ)) (line : List ℕ) → AreTrailers trailers → Some-of is_value line → AreTrailers (trailers ++ [ line ])
+trailers-more [] _ _ is = (is, tt)
+trailers-more (_ ∷ trailers) line (first, are) is = (first, trailers-more trailers line are is)
+
+trailers-text : (trailers : List (List ℕ)) (line : List ℕ) → trailers_text (trailers ++ [ line ]) ≡ trailers_text trailers ++ (line ++ end_of_line)
+trailers-text [] line = refl
+trailers-text (first ∷ trailers) line =
+    ap (λ rest. first ++ (end_of_line ++ rest)) (trailers-text trailers line)
+      ∙ sym (append_assoc first (end_of_line ++ trailers_text trailers) (line ++ end_of_line))
+
+no-extension : IsExtension []
+no-extension = ([], [], refl, tt, inl refl)
+
+-- The same chunks, and one byte more behind them.
+grown : (head : List ℕ) (chunks : List Chunk) (part used : List ℕ) (c : ℕ) → used ≡ head ++ (chunks_text chunks ++ part)
+    → used ++ [ c ] ≡ head ++ (chunks_text chunks ++ (part ++ [ c ]))
+grown head chunks part used c is =
+    ap (λ used. used ++ [ c ]) is ∙ (append_assoc head (chunks_text chunks ++ part) [ c ] ∙ ap (λ rest. head ++ rest) (append_assoc (chunks_text chunks) part [ c ]))
+
+-- `line` has another byte.
+deeper : (a b : List ℕ) (part : List ℕ) (c : ℕ) → part ≡ a ++ b → part ++ [ c ] ≡ a ++ (b ++ [ c ])
+deeper a b part c is = ap (λ part. part ++ [ c ]) is ∙ append_assoc a b [ c ]
+
+deeper-two : (a b d : List ℕ) (part : List ℕ) (c : ℕ) → part ≡ a ++ (b ++ d) → part ++ [ c ] ≡ a ++ (b ++ (d ++ [ c ]))
+deeper-two a b d part c is = deeper a (b ++ d) part c is ∙ ap (λ rest. a ++ rest) (append_assoc b d [ c ])
+
+in-chunks : {head body : List ℕ} {found : MaybeHead} {used : List ℕ} (stage : Stage) → InChunks stage head body found used → HoldsAt stage head body found used
+in-chunks (InHead _) (_, _, _, _, _, _, _, _, never) = absurd never
+in-chunks (InBody _) (_, _, _, _, _, _, _, _, never) = absurd never
+in-chunks (InSize _ _) from = from
+in-chunks (InBlanks _) from = from
+in-chunks (InExtension _) from = from
+in-chunks (AfterSize _) from = from
+in-chunks (InData _) from = from
+in-chunks AfterData from = from
+in-chunks AfterDataCr from = from
+in-chunks AtTrailer from = from
+in-chunks InTrailer from = from
+in-chunks AfterTrailer from = from
+in-chunks AfterLast from = from
+in-chunks Done (_, _, _, _, _, _, _, _, never) = absurd never
+in-chunks (Refused _) _ = tt
+
+-- ---- One byte
+
+mod _ (most : ℕ) (head body : List ℕ) (found : MaybeHead) (used : List ℕ) (c : ℕ) where
+  abbrev reader-at : (stage : Stage) (extra line : ℕ) → Reader
+  reader-at stage extra line = record { most = most; stage = stage; head = head; body = body; found = found; extra = extra; line = line; }
+
+  refused : (extra line : ℕ) {why : Why} → Holds (reader-at (Refused why) extra line) (used ++ [ c ])
+  refused _ _ = held tt
+
+  chunk-on : (extra line : ℕ) (stage later : Stage) (from : InChunks stage head body found used)
+      → Part later body (chunks_data from.1) (from.2 ++ [ c ]) → Holds (reader-at later extra line) (used ++ [ c ])
+  chunk-on _ _ _ later (is, chunks, part, found-is, head-is, framing-is, are, used-is, _) next =
+      held (in-chunks later (is, chunks, part ++ [ c ], found-is, head-is, framing-is, are, grown head chunks part used c used-is, next))
+
+  behind-holds : (stage : Stage) (extra line size : ℕ) → (c ≡ 13 → Holds (reader-at (AfterSize size) extra line) (used ++ [ c ]))
+      → (is_blank c ≡ true → Holds (reader-at (InBlanks size) extra line) (used ++ [ c ]))
+      → (c ≡ 59 → Holds (reader-at (InExtension size) extra line) (used ++ [ c ]))
+      → Holds (Rattle.http.specs.behind_size c (reader-at stage extra line) size) (used ++ [ c ])
+  behind-holds stage extra line size end blank more =
+      either (λ says. end (is-byte c 13 says)) λ _.
+        either (λ says. either (λ _. refused extra line) λ _. blank says) λ _.
+          either (λ says. either (λ _. refused extra line) λ _. more (is-byte c 59 says)) λ _. refused extra line
+
+  trailer-holds : (stage : Stage) (extra line : ℕ) → (is_value c ≡ true → Holds (reader-at InTrailer extra line) (used ++ [ c ]))
+      → Holds (Rattle.http.specs.in_trailer c (reader-at stage extra line)) (used ++ [ c ])
+  trailer-holds stage extra line then =
+      either (λ says. either (λ _. refused extra line) (λ _. then says)) λ _. refused extra line
+
+  size-holds : (any : Bool) (size extra line : ℕ) → InChunks (InSize any size) head body found used
+      → Holds (step (reader-at (InSize any size) extra line) c) (used ++ [ c ])
+  size-holds any size extra line from =
+      either (λ _. refused extra line) λ _.
+        (either
+          digit-fits
+          λ _. rest any from)
+    where
+      part : List ℕ
+      part = from.2
+      here : Part (InSize any size) body (chunks_data from.1) part
+      here = from.8
+      digit : is_hex c ≡ true → Holds (reader-at (InSize true (size * 16 + hex_value c)) (suc extra) (suc line)) (used ++ [ c ])
+      digit hex = chunk-on (suc extra) (suc line) (InSize any size) (InSize true (size * 16 + hex_value c)) from
+          (digits-more any part c here.0 hex, hex-append 0 part c ∙ ap (λ size. size * 16 + hex_value c) here.1, here.2)
+      digit-fits : is_hex c ≡ true
+          → Holds (cond (ltb most (size * 16 + hex_value c)) (Rattle.http.specs.refuse (reader-at (InSize any size) (suc extra) (suc line)) Rattle.http.types.TooLarge)
+              (Rattle.http.specs.in_size_line (reader-at (InSize any size) (suc extra) (suc line)) (InSize true (size * 16 + hex_value c)))) (used ++ [ c ])
+      digit-fits hex = either (λ _. refused (suc extra) (suc line)) λ _.
+          either {says = ltb 8192 (suc line)} (λ _. refused (suc extra) (suc line) {why = Rattle.http.types.LongSize}) λ _. digit hex
+      rest : (any : Bool) → InChunks (InSize any size) head body found used
+          → Holds (cond any (Rattle.http.specs.behind_size c (reader-at (InSize any size) (suc extra) (suc line)) size)
+              (Rattle.http.specs.refuse (reader-at (InSize any size) (suc extra) (suc line)) Rattle.http.types.Size)) (used ++ [ c ])
+      rest false _ = refused (suc extra) (suc line)
+      rest true from = behind-holds (InSize true size) (suc extra) (suc line) size
+          (λ end. chunk-on (suc extra) (suc line) (InSize true size) (AfterSize size) from
+            (from.2, [], ap (λ c. from.2 ++ [ c ]) end, from.8.0, from.8.1, no-extension, from.8.2))
+          (λ blank. chunk-on (suc extra) (suc line) (InSize true size) (InBlanks size) from (from.2, [ c ], refl, from.8.0, from.8.1, (blank, tt), from.8.2))
+          (λ more. chunk-on (suc extra) (suc line) (InSize true size) (InExtension size) from
+            (from.2, [], [], ap (λ c. from.2 ++ [ c ]) more, from.8.0, from.8.1, tt, tt, from.8.2))
+
+  blanks-hold : (size extra line : ℕ) → InChunks (InBlanks size) head body found used
+      → Holds (step (reader-at (InBlanks size) extra line) c) (used ++ [ c ])
+  blanks-hold size extra line from = go from.8
+    where
+      go : Part (InBlanks size) body (chunks_data from.1) from.2 → Holds (step (reader-at (InBlanks size) extra line) c) (used ++ [ c ])
+      go (digits, blanks, is, hex, size-is, all, body-is) =
+          let longer = deeper digits blanks from.2 c is in
+          either (λ _. refused extra line) λ _.
+            (behind-holds (InBlanks size) (suc extra) (suc line) size
+              (λ end. chunk-on (suc extra) (suc line) (InBlanks size) (AfterSize size) from
+                (digits, blanks, longer ∙ ap (λ c. digits ++ (blanks ++ [ c ])) end, hex, size-is, (blanks, [], sym (append-nil blanks), all, inl refl), body-is))
+              (λ blank. chunk-on (suc extra) (suc line) (InBlanks size) (InBlanks size) from
+                (digits, blanks ++ [ c ], longer, hex, size-is, all-append is_blank blanks [ c ] all (blank, tt), body-is))
+              (λ more. chunk-on (suc extra) (suc line) (InBlanks size) (InExtension size) from
+                (digits, blanks, [], longer ∙ ap (λ c. digits ++ (blanks ++ [ c ])) more, hex, size-is, all, tt, body-is)))
+
+  extension-holds : (size extra line : ℕ) → InChunks (InExtension size) head body found used
+      → Holds (step (reader-at (InExtension size) extra line) c) (used ++ [ c ])
+  extension-holds size extra line from = go from.8
+    where
+      go : Part (InExtension size) body (chunks_data from.1) from.2
+          → Holds (step (reader-at (InExtension size) extra line) c) (used ++ [ c ])
+      go (digits, blanks, more, is, hex, size-is, all, values, body-is) =
+          let longer = deeper-two digits blanks (59 ∷ more) from.2 c is in
+          either (λ _. refused extra line) λ _.
+            (either
+              (λ says. chunk-on (suc extra) (suc line) (InExtension size) (AfterSize size) from
+                (digits, blanks ++ (59 ∷ more),
+                  longer ∙ (ap (λ c. digits ++ (blanks ++ (59 ∷ (more ++ [ c ])))) (is-byte c 13 says) ∙ ap (λ rest. digits ++ rest) (sym (append_assoc blanks (59 ∷ more) [ 13 ]))),
+                  hex, size-is, (blanks, 59 ∷ more, refl, all, inr (more, refl, values)), body-is))
+              λ _. either
+                (λ says. either (λ _. refused (suc extra) (suc line)) λ _.
+                  (chunk-on (suc extra) (suc line) (InExtension size) (InExtension size) from
+                    (digits, blanks, more ++ [ c ], longer, hex, size-is, all, all-append is_value more [ c ] values (says, tt), body-is)))
+                λ _. refused (suc extra) (suc line))
+
+  sized-holds : (size extra line : ℕ) → InChunks (AfterSize size) head body found used
+      → Holds (step (reader-at (AfterSize size) extra line) c) (used ++ [ c ])
+  sized-holds size extra line from = go from.8
+    where
+      go : Part (AfterSize size) body (chunks_data from.1) from.2 → Holds (step (reader-at (AfterSize size) extra line) c) (used ++ [ c ])
+      go (digits, extension, is, hex, size-is, extension-is, body-is) =
+          let longer : c ≡ 10 → from.2 ++ [ c ] ≡ size_line digits extension
+                = λ end. deeper-two digits extension [ 13 ] from.2 c is ∙ ap (λ c. digits ++ (extension ++ (13 ∷ [ c ]))) end in
+          either (λ _. refused extra line) λ _.
+            (either (λ says. begun size size-is (longer (is-byte c 10 says))) λ _. refused (suc extra) (suc line))
+        where
+          begun : (size' : ℕ) → hex_of 0 digits ≡ size' → from.2 ++ [ c ] ≡ size_line digits extension
+              → Holds (Rattle.http.specs.sized (reader-at (AfterSize size) (suc extra) (suc line)) size') (used ++ [ c ])
+          begun zero zero-is text =
+              chunk-on (suc extra) 0 (AfterSize size) AtTrailer from (digits, extension, [], text ∙ sym (append-nil (size_line digits extension)), hex, zero-is, extension-is, tt, body-is)
+          begun (suc more) some-there text =
+              either (λ _. refused (suc extra) (suc line)) λ _.
+                chunk-on (suc extra) (suc line) (AfterSize size) (InData (suc more)) from
+                  (digits, extension, [], text ∙ sym (append-nil (size_line digits extension)), hex, omega only some-there, extension-is, omega only, body-is ∙ sym (append-nil (chunks_data from.1)))
+
+  data-holds : (left extra line : ℕ) → InChunks (InData left) head body found used
+      → Holds (step (reader-at (InData left) extra line) c) (used ++ [ c ])
+  data-holds left extra line (is, chunks, part, found-is, head-is, framing-is, are, used-is, (digits, extension, here, part-is, hex, size-is, extension-is, there, body-is)) =
+      held (last (leb left 1) refl)
+    where
+      longer : part ++ [ c ] ≡ size_line digits extension ++ (here ++ [ c ])
+      longer = deeper (size_line digits extension) here part c part-is
+      body-longer : body ++ [ c ] ≡ chunks_data chunks ++ (here ++ [ c ])
+      body-longer = deeper (chunks_data chunks) here body c body-is
+      last : (says : Bool) → leb left 1 ≡ says
+          → HoldsAt (cond says AfterData (InData (left - 1))) head (body ++ [ c ]) found (used ++ [ c ])
+      last true says =
+          (is, chunks, part ++ [ c ], found-is, head-is, framing-is, are, grown head chunks part used c used-is,
+            (digits, extension, here ++ [ c ], longer, hex, omega only (size-is, there, one-left left says, length-append here [ c ]), extension-is, omega only (length-append here [ c ]), body-longer))
+      last false says =
+          (is, chunks, part ++ [ c ], found-is, head-is, framing-is, are, grown head chunks part used c used-is,
+            (digits, extension, here ++ [ c ], longer, hex, omega only (size-is, there, length-append here [ c ]), extension-is, grind only (says, there), body-longer))
+
+  -- The CR and the LF behind a chunk.
+  data-end : (extra line : ℕ) → InChunks AfterData head body found used
+      → Holds (step (reader-at AfterData extra line) c) (used ++ [ c ])
+  data-end extra line from = go from.8
+    where
+      go : Part AfterData body (chunks_data from.1) from.2 → Holds (step (reader-at AfterData extra line) c) (used ++ [ c ])
+      go (digits, extension, here, is, hex, size-is, extension-is, there, body-is) =
+          either (λ _. refused extra line) λ _.
+            (either
+              (λ says. chunk-on (suc extra) (suc line) AfterData AfterDataCr from
+                (digits, extension, here, deeper (size_line digits extension) here from.2 c is ∙ ap (λ c. size_line digits extension ++ (here ++ [ c ])) (is-byte c 13 says),
+                  hex, size-is, extension-is, there, body-is))
+              λ _. refused (suc extra) (suc line))
+
+  chunk-end : (extra line : ℕ) → InChunks AfterDataCr head body found used
+      → Holds (step (reader-at AfterDataCr extra line) c) (used ++ [ c ])
+  chunk-end extra line (is, chunks, part, found-is, head-is, framing-is, are, used-is, (digits, extension, here, part-is, hex, size-is, extension-is, there, body-is)) =
+      either (λ _. refused extra line) λ _.
+        (either
+          (λ says. held {reader = reader-at (InSize false 0) (suc extra) 0}
+            (is, chunks ++ [ chunk ], [], found-is, head-is, framing-is, chunks-more chunks chunk are (hex, extension-is, size-is, there),
+              grown head chunks part used c used-is ∙ ap (λ rest. head ++ rest) (whole (is-byte c 10 says)),
+              (refl, refl, body-is ∙ sym (data-more chunks chunk))))
+          λ _. refused (suc extra) (suc line))
+    where
+      chunk : Chunk
+      chunk = record { digits = digits; extension = extension; bytes = here; }
+      whole : c ≡ 10 → chunks_text chunks ++ (part ++ [ c ]) ≡ chunks_text (chunks ++ [ chunk ]) ++ []
+      whole end =
+          ap (λ rest. chunks_text chunks ++ rest)
+              (deeper-two (size_line digits extension) here [ 13 ] part c part-is ∙ ap (λ c. size_line digits extension ++ (here ++ (13 ∷ [ c ]))) end)
+            ∙ (sym (text-more chunks chunk) ∙ sym (append-nil (chunks_text (chunks ++ [ chunk ]))))
+
+  -- Behind the last chunk.
+  trailer-begins : (extra line : ℕ) → InChunks AtTrailer head body found used
+      → Holds (step (reader-at AtTrailer extra line) c) (used ++ [ c ])
+  trailer-begins extra line from = go from.8
+    where
+      go : Part AtTrailer body (chunks_data from.1) from.2 → Holds (step (reader-at AtTrailer extra line) c) (used ++ [ c ])
+      go (digits, extension, trailers, is, hex, zero-is, extension-is, trailers-are, body-is) =
+          let longer = deeper (size_line digits extension) (trailers_text trailers) from.2 c is in
+          either (λ _. refused extra line) λ _.
+            (either
+              (λ says. chunk-on (suc extra) (suc line) AtTrailer AfterLast from
+                (digits, extension, trailers, longer ∙ ap (λ c. size_line digits extension ++ (trailers_text trailers ++ [ c ])) (is-byte c 13 says),
+                  hex, zero-is, extension-is, trailers-are, body-is))
+              λ _. trailer-holds AtTrailer (suc extra) (suc line) λ value.
+                chunk-on (suc extra) (suc line) AtTrailer InTrailer from (digits, extension, [ c ], trailers, longer, hex, zero-is, extension-is, trailers-are, (value, tt), body-is))
+
+  trailer-goes : (extra line : ℕ) → InChunks InTrailer head body found used
+      → Holds (step (reader-at InTrailer extra line) c) (used ++ [ c ])
+  trailer-goes extra line from = go from.8
+    where
+      go : Part InTrailer body (chunks_data from.1) from.2 → Holds (step (reader-at InTrailer extra line) c) (used ++ [ c ])
+      go (digits, extension, text, trailers, is, hex, zero-is, extension-is, trailers-are, text-is, body-is) =
+          let longer = deeper-two (size_line digits extension) (trailers_text trailers) text from.2 c is in
+          either (λ _. refused extra line) λ _.
+            (either
+              (λ says. chunk-on (suc extra) (suc line) InTrailer AfterTrailer from
+                (digits, extension, text, trailers, longer ∙ ap (λ c. size_line digits extension ++ (trailers_text trailers ++ (text ++ [ c ]))) (is-byte c 13 says),
+                  hex, zero-is, extension-is, trailers-are, text-is, body-is))
+              λ _. trailer-holds InTrailer (suc extra) (suc line) λ value.
+                chunk-on (suc extra) (suc line) InTrailer InTrailer from
+                  (digits, extension, text ++ [ c ], trailers, longer, hex, zero-is, extension-is, trailers-are, some-more is_value text c text-is value, body-is))
+
+  trailer-ends : (extra line : ℕ) → InChunks AfterTrailer head body found used
+      → Holds (step (reader-at AfterTrailer extra line) c) (used ++ [ c ])
+  trailer-ends extra line from = go from.8
+    where
+      go : Part AfterTrailer body (chunks_data from.1) from.2 → Holds (step (reader-at AfterTrailer extra line) c) (used ++ [ c ])
+      go (digits, extension, text, trailers, is, hex, zero-is, extension-is, trailers-are, text-is, body-is) =
+          let longer = deeper-two (size_line digits extension) (trailers_text trailers) (text ++ [ 13 ]) from.2 c is in
+          either (λ _. refused extra line) λ _.
+            (either
+              (λ says. chunk-on (suc extra) 0 AfterTrailer AtTrailer from
+                (digits, extension, trailers ++ [ text ],
+                  longer ∙ ap (λ rest. size_line digits extension ++ rest)
+                    (ap (λ rest. trailers_text trailers ++ rest) (append_assoc text [ 13 ] [ c ] ∙ ap (λ c. text ++ (13 ∷ [ c ])) (is-byte c 10 says))
+                      ∙ sym (trailers-text trailers text)),
+                  hex, zero-is, extension-is, trailers-more trailers text trailers-are text-is, body-is))
+              λ _. refused (suc extra) (suc line))
+
+  last-ends : (extra line : ℕ) → InChunks AfterLast head body found used
+      → Holds (step (reader-at AfterLast extra line) c) (used ++ [ c ])
+  last-ends extra line (is, chunks, part, found-is, head-is, framing-is, are, used-is, (digits, extension, trailers, part-is, hex, zero-is, extension-is, trailers-are, body-is)) =
+      either (λ _. refused extra line) λ _.
+        (either
+          (λ says. held {reader = reader-at Done (suc extra) (suc line)}
+            (is, found-is, (head, chunks_text chunks ++ (part ++ [ c ]), Chunked, grown head chunks part used c used-is, head-is, framing-is,
+              (chunks, digits, extension, trailers, ap (λ rest. chunks_text chunks ++ rest) (whole (is-byte c 10 says)), are, hex, zero-is, extension-is, trailers-are, body-is))))
+          λ _. refused (suc extra) (suc line))
+    where
+      whole : c ≡ 10 → part ++ [ c ] ≡ size_line digits extension ++ (trailers_text trailers ++ end_of_line)
+      whole end = deeper-two (size_line digits extension) (trailers_text trailers) [ 13 ] part c part-is
+          ∙ ap (λ c. size_line digits extension ++ (trailers_text trailers ++ (13 ∷ [ c ]))) end
+
+  body-holds : (left extra line : ℕ) → HoldsAt (InBody left) head body found used
+      → Holds (step (reader-at (InBody left) extra line) c) (used ++ [ c ])
+  body-holds left extra line (is, n, found-is, head-is, framing-is, used-is, size-is, there) = held (last (leb left 1) refl)
+    where
+      longer : used ++ [ c ] ≡ head ++ (body ++ [ c ])
+      longer = deeper head body used c used-is
+      last : (says : Bool) → leb left 1 ≡ says → HoldsAt (cond says Done (InBody (left - 1))) head (body ++ [ c ]) found (used ++ [ c ])
+      last true says =
+          (is, found-is, (head, body ++ [ c ], Length n, longer, head-is, framing-is, (refl, omega only (size-is, there, one-left left says, length-append body [ c ]))))
+      last false says =
+          (is, n, found-is, head-is, framing-is, longer, omega only (size-is, there, length-append body [ c ]), grind only (says, there))
+
+abbrev body-stage : ℕ → Stage
+body-stage n = cond (eqb n 0) Done (InBody n)
+
+-- The head is there.
+begin-holds : (reader : Reader) → reader.body ≡ [] → Holds (begin_body reader) reader.head
+begin-holds reader none-yet = go (head_of reader.head) refl
+  where
+    lengths : (is : Head) → IsHead is reader.head → (n : ℕ) → framing_of is.fields ≡ Ok (Length n)
+        → HoldsAt (body-stage n) reader.head reader.body (Some is) reader.head
+    lengths is head-is zero framing-is =
+        (is, refl, (reader.head, [], Length 0, sym (append-nil reader.head), head-is, framing-is, (sym none-yet, ap length none-yet)))
+    lengths is head-is (suc n) framing-is =
+        let more : body-stage (suc n) ≡ InBody (suc n) = grind only in
+        subst (λ stage. HoldsAt stage reader.head reader.body (Some is) reader.head) (sym more)
+          (is, suc n, refl, head-is, framing-is, sym (ap (λ body. reader.head ++ body) none-yet ∙ append-nil reader.head), omega only (ap length none-yet), omega only)
+    framed : (is : Head) → IsHead is reader.head → (framing : Result Framing Why) → framing_of is.fields ≡ framing
+        → Holds (Rattle.http.specs.framed reader is framing) reader.head
+    framed is head-is (Err _) _ = held tt
+    framed is head-is (Ok Chunked) framing-is = held
+        (is, [], [], refl, head-is, framing-is, tt, sym (append-nil reader.head), (refl, refl, none-yet))
+    framed is head-is (Ok (Length n)) framing-is =
+        either {says = ltb reader.most (length reader.head + n)} {yes_then = Rattle.http.specs.refuse reader Rattle.http.types.TooLarge}
+          {no_then = record { most = reader.most; stage = body-stage n; head = reader.head; body = reader.body; found = Some is; extra = reader.extra; line = reader.line; }}
+          (λ _. held tt) λ _. held (lengths is head-is n framing-is)
+    go : (is : Option Head) → head_of reader.head ≡ is → Holds (begin_body reader) reader.head
+    go none says = subst (λ is. Holds (Rattle.http.specs.begun reader is) reader.head) (sym says) (held tt)
+    go (some is) says =
+        subst (λ is. Holds (Rattle.http.specs.begun reader is) reader.head) (sym says) (framed is (head-explains is reader.head says) (framing_of is.fields) refl)
+
+-- One byte, wherever the reader is.
+step-holds : (most : ℕ) (head body : List ℕ) (found : MaybeHead) (extra line : ℕ) (used : List ℕ) (c : ℕ) (stage : Stage) → is_over stage ≡ false
+    → HoldsAt stage head body found used → Holds (step (reader-at most head body found used c stage extra line) c) (used ++ [ c ])
+step-holds most head body found extra line used c (InHead before) _ (used-is, none-yet) =
+    let longer = ap (λ used. used ++ [ c ]) used-is in
+    let next = Rattle.http.specs.with_head (reader-at most head body found used c (InHead before) extra line) c (matched before c) in
+    either {says = ltb most (suc (length head))} {yes_then = Rattle.http.specs.refuse (reader-at most head body found used c (InHead before) extra line) Rattle.http.types.TooLarge}
+      {no_then = cond (eqb (matched before c) 4) (begin_body next) next} (λ _. held tt) λ _.
+      either {says = eqb (matched before c) 4} {yes_then = begin_body next} {no_then = next}
+        (λ _. subst (λ used. Holds (begin_body next) used) (sym longer) (begin-holds next none-yet))
+        (λ _. held (longer, none-yet))
+step-holds most head body found extra line used c (InBody left) _ from = body-holds most head body found used c left extra line from
+step-holds most head body found extra line used c (InSize any size) _ from = size-holds most head body found used c any size extra line from
+step-holds most head body found extra line used c (InBlanks size) _ from = blanks-hold most head body found used c size extra line from
+step-holds most head body found extra line used c (InExtension size) _ from = extension-holds most head body found used c size extra line from
+step-holds most head body found extra line used c (AfterSize size) _ from = sized-holds most head body found used c size extra line from
+step-holds most head body found extra line used c (InData left) _ from = data-holds most head body found used c left extra line from
+step-holds most head body found extra line used c AfterData _ from = data-end most head body found used c extra line from
+step-holds most head body found extra line used c AfterDataCr _ from = chunk-end most head body found used c extra line from
+step-holds most head body found extra line used c AtTrailer _ from = trailer-begins most head body found used c extra line from
+step-holds most head body found extra line used c InTrailer _ from = trailer-goes most head body found used c extra line from
+step-holds most head body found extra line used c AfterTrailer _ from = trailer-ends most head body found used c extra line from
+step-holds most head body found extra line used c AfterLast _ from = last-ends most head body found used c extra line from
+step-holds _ _ _ _ _ _ _ _ Done never _ = absurd (grind only never)
+step-holds _ _ _ _ _ _ _ _ (Refused _) never _ = absurd (grind only never)
+
+-- What the reader has taken of the bytes is what it holds.
+pub run-holds : (reader : Reader) (used bytes : List ℕ) → Holds reader used → Holds (run reader bytes) (used ++ take (taken reader bytes) bytes)
+run-holds reader used [] holds = subst (Holds reader) (sym (append-nil used)) holds
+run-holds reader used (c ∷ bytes) holds = go (is_over reader.stage) refl (λ next. run-holds (step reader c) (used ++ [ c ]) bytes next)
+  where
+    go : (over : Bool) → is_over reader.stage ≡ over
+        → (Holds (step reader c) (used ++ [ c ]) → Holds (run (step reader c) bytes) ((used ++ [ c ]) ++ take (taken (step reader c) bytes) bytes))
+        → Holds (run reader (c ∷ bytes)) (used ++ take (taken reader (c ∷ bytes)) (c ∷ bytes))
+    go true over _ =
+        let same = run-over reader (c ∷ bytes) over in
+        let nothing : used ++ take (taken reader (c ∷ bytes)) (c ∷ bytes) ≡ used
+              = ap (λ n. used ++ take n (c ∷ bytes)) (taken-over reader (c ∷ bytes) over) ∙ append-nil used in
+        subst (λ reader. Holds reader (used ++ take (taken reader-before (c ∷ bytes)) (c ∷ bytes))) (sym same) (subst (Holds reader) (sym nothing) holds)
+      where
+        reader-before : Reader
+        reader-before = reader
+    go false over then =
+        let later = then (step-holds reader.most reader.head reader.body reader.found reader.extra reader.line used c reader.stage over holds.holds) in
+        let count : taken reader (c ∷ bytes) ≡ suc (taken (step reader c) bytes) = grind only (over) in
+        subst (Holds (run (step reader c) bytes))
+          (append_assoc used [ c ] (take (taken (step reader c) bytes) bytes) ∙ ap (λ n. used ++ take n (c ∷ bytes)) (sym count)) later
+
+-- If the reader ends with a request, then the bytes that it took are this request.
+pub explains : (self : Reader) → Explained self (finished self)
+explains self bytes request is found = go self.stage refl self.found refl
+  where
+    holds : Holds self (take (taken (fresh self.most) bytes) bytes)
+    holds = subst (λ reader. Holds reader (take (taken (fresh self.most) bytes) bytes)) (sym is) (run-holds (fresh self.most) [] bytes (fresh-holds self.most))
+    done : (head : Head) → self.stage ≡ Done → self.found ≡ Some head → IsRequest (take (taken (fresh self.most) bytes) bytes) request.head request.body
+    done head stage-is found-is =
+        let same : record { head = head; body = self.body; } ≡ request = ends (is_utf8 self.head && is_utf8 self.body) refl in
+        let at-end : HoldsAt Done self.head self.body self.found (take (taken (fresh self.most) bytes) bytes)
+              = subst (λ stage. HoldsAt stage self.head self.body self.found (take (taken (fresh self.most) bytes) bytes)) stage-is holds.holds in
+        let its : at-end.0 ≡ head = grind only (at-end.1, found-is) in
+        subst (λ request. IsRequest (take (taken (fresh self.most) bytes) bytes) request.head request.body) same
+          (subst (λ head. IsRequest (take (taken (fresh self.most) bytes) bytes) head self.body) its at-end.2)
+      where
+        ends : (fine : Bool) → (is_utf8 self.head && is_utf8 self.body) ≡ fine → record { head = head; body = self.body; } ≡ request
+        ends true fine = grind only (stage-is, found-is, fine, found)
+        ends false fine = absurd (grind only (stage-is, found-is, fine, found))
+    go : (stage : Stage) → self.stage ≡ stage → (found-head : MaybeHead) → self.found ≡ found-head
+        → IsRequest (take (taken (fresh self.most) bytes) bytes) request.head request.body
+    go Done stage-is (Some head) found-is = done head stage-is found-is
+    go Done stage-is None found-is = absurd (grind only (stage-is, found-is, found))
+    go (Refused why) stage-is found-head found-is = absurd (grind only (stage-is, found-is, found))
+    go stage stage-is found-head found-is = absurd (grind only (stage-is, found-is, found))

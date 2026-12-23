@@ -1,0 +1,77 @@
+//! How long a request's body is.
+
+ghost { from Rattle.http.specs use framing, framing_of, length_of, named, same_length };
+
+use crate::bytes::is_named;
+use crate::{Field, Framing, Why};
+use std::vec::Vec;
+
+/// No request may be as long as this.
+pub const ENDLESS: usize = 576_460_752_303_423_488;
+
+/// The values of a name, which is given in small letters.
+#[total]
+pub fn values_of(fields: &Vec<Field>, word: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ named word.now fields.now }
+{
+    let mut found: Vec<Vec<u8>> = Vec::new();
+    for field in fields {
+        if is_named(word, &field.name) {
+            found.push(field.value.clone());
+        }
+    }
+    found
+}
+
+/// Reads a length: digits and nothing else.
+#[total]
+fn read_length(text: &[u8]) -> Result<usize, Why>
+    ensures { result ≡ length_of text.now }
+{
+    if text.len() == 0 {
+        return Err(Why::BadLength);
+    }
+    for &c in text {
+        if !c.is_ascii_digit() {
+            return Err(Why::BadLength);
+        }
+    }
+    let mut value = 0;
+    for &digit in text {
+        value = value * 10 + digit.saturating_sub(48) as usize;
+        if value > ENDLESS {
+            return Err(Why::TooLarge);
+        }
+    }
+    Ok(value)
+}
+
+/// Says how long the body is, or why nobody should say it.
+#[total]
+pub fn framing_from(fields: &Vec<Field>) -> Result<Framing, Why>
+    ensures { result ≡ framing_of fields.now }
+{
+    let codings = values_of(fields, b"transfer-encoding");
+    let lengths = values_of(fields, b"content-length");
+    if codings.len() > 0 {
+        if lengths.len() > 0 {
+            return Err(Why::Both);
+        }
+        if codings.len() > 1 || !is_named(b"chunked", &codings[0]) {
+            return Err(Why::Coding);
+        }
+        return Ok(Framing::Chunked);
+    }
+    if lengths.len() == 0 {
+        return Ok(Framing::Length(0));
+    }
+    let first = read_length(&lengths[0])?;
+    let mut at = 1;
+    while at < lengths.len() {
+        if read_length(&lengths[at])? != first {
+            return Err(Why::TwoLengths);
+        }
+        at += 1;
+    }
+    Ok(Framing::Length(first))
+}

@@ -1,0 +1,59 @@
+-- How long a request's body is, by its head.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.http.specs.Bytes use is_digit, is_word
+from Rattle.http.types use BadLength, Both, Chunked, Coding, Field, Framing, Length, TooLarge, TwoLengths, Why
+from RattleGenerated.Prelude use Err, Ok, Result, leb
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+
+-- The values of a name. `word` is the name in small letters.
+abbrev pub named : (word : List ℕ) → List Field → List (List ℕ)
+named _ [] = []
+named word (field ∷ rest) = cond (is_word word field.name) (field.value ∷ named word rest) (named word rest)
+
+abbrev pub all_digits : List ℕ → Bool
+all_digits [] = true
+all_digits (c ∷ rest) = is_digit c && all_digits rest
+
+-- No request may be as long as this.
+abbrev pub endless : ℕ
+endless = 576460752303423488
+
+abbrev pub length_of : List ℕ → Result ℕ Why
+length_of [] = Err BadLength
+length_of (c ∷ rest) =
+    cond (all_digits (c ∷ rest)) (cond (leb (value_after 0 (c ∷ rest)) endless) (Ok (value_after 0 (c ∷ rest))) (Err TooLarge)) (Err BadLength)
+
+-- The others say the same length.
+abbrev pub same_length : ℕ → List (List ℕ) → Result ℕ Why
+same_length n [] = Ok n
+same_length n (value ∷ rest) = elim (length_of value) [
+  | Err why ↦ Err why
+  | Ok other ↦ cond (eqb other n) (same_length n rest) (Err TwoLengths)
+]
+
+-- "content-length", "transfer-encoding" and "chunked"
+abbrev pub content_length : List ℕ
+content_length = [ 99, 111, 110, 116, 101, 110, 116, 45, 108, 101, 110, 103, 116, 104 ]
+
+abbrev pub transfer_encoding : List ℕ
+transfer_encoding = [ 116, 114, 97, 110, 115, 102, 101, 114, 45, 101, 110, 99, 111, 100, 105, 110, 103 ]
+
+abbrev pub chunked : List ℕ
+chunked = [ 99, 104, 117, 110, 107, 101, 100 ]
+
+abbrev pub framing : (lengths codings : List (List ℕ)) → Result Framing Why
+framing [] [] = Ok (Length 0)
+framing (first ∷ rest) [] = elim (length_of first) [
+  | Err why ↦ Err why
+  | Ok n ↦ elim (same_length n rest) [ Err why ↦ Err why | Ok _ ↦ Ok (Length n) ]
+]
+framing [] [ coding ] = cond (is_word chunked coding) (Ok Chunked) (Err Coding)
+framing [] (_ ∷ _ ∷ _) = Err Coding
+framing (_ ∷ _) (_ ∷ _) = Err Both
+
+abbrev pub framing_of : List Field → Result Framing Why
+framing_of fields = framing (named content_length fields) (named transfer_encoding fields)

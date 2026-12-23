@@ -31,12 +31,15 @@ struct Answers {
 
 impl Answers {
     fn of<'a>(program: &str, frames: impl Iterator<Item = &'a [u8]>) -> Answers {
-        use std::io::Write as _;
         let mut input = Vec::new();
         for frame in frames {
             input.extend_from_slice(&(frame.len() as u32).to_le_bytes());
             input.extend_from_slice(frame);
         }
+        Answers::to(program, input)
+    }
+    fn to(program: &str, input: Vec<u8>) -> Answers {
+        use std::io::Write as _;
         let mut child = std::process::Command::new(program)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())

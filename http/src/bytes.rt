@@ -1,0 +1,148 @@
+//! Bytes of a request's head, and runs of them.
+
+ghost { from Rattle.http.specs use All, behind, front, is_blank, is_digit, is_token, is_value, is_visible, is_word, lower, starts, trim, trim_end };
+
+use std::vec::Vec;
+
+/// The letters, digits and signs that names and methods are made of.
+#[total]
+pub fn is_token_byte(c: u8) -> bool
+    ensures { result ≡ is_token c }
+{
+    c.is_ascii_alphanumeric() || c == b'!' || c == b'#' || c == b'$' || c == b'%' || c == b'&' || c == b'\'' || c == b'*' || c == b'+'
+        || c == b'-' || c == b'.' || c == b'^' || c == b'_' || c == b'`' || c == b'|' || c == b'~'
+}
+
+/// A byte of a target: neither a blank nor a control character.
+#[total]
+pub fn is_visible_byte(c: u8) -> bool
+    ensures { result ≡ is_visible c }
+{
+    c > 32 && c != 127
+}
+
+/// A byte of a value: a tab, or no control character.
+#[total]
+pub fn is_value_byte(c: u8) -> bool
+    ensures { result ≡ is_value c }
+{
+    c == 9 || (c >= 32 && c != 127)
+}
+
+#[total]
+pub fn is_blank_byte(c: u8) -> bool
+    ensures { result ≡ is_blank c }
+{
+    c == 9 || c == 32
+}
+
+/// Where the bytes of a token end that begin at a place.
+#[total]
+pub fn token_end(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { drop result text.now ≡ behind is_token (drop at text.now) }
+    ensures run { drop at (take result text.now) ≡ front is_token (drop at text.now) }
+    ensures count { length (front is_token (drop at text.now)) ≡ result - at }
+    ensures range { at ≤ result × result ≤ length text.now }
+{
+    let mut end = at;
+    while end < text.len() && is_token_byte(text[end]) {
+        end += 1;
+    }
+    end
+}
+
+/// The same for the bytes of a target.
+#[total]
+pub fn visible_end(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { drop result text.now ≡ behind is_visible (drop at text.now) }
+    ensures run { drop at (take result text.now) ≡ front is_visible (drop at text.now) }
+    ensures count { length (front is_visible (drop at text.now)) ≡ result - at }
+    ensures range { at ≤ result × result ≤ length text.now }
+{
+    let mut end = at;
+    while end < text.len() && is_visible_byte(text[end]) {
+        end += 1;
+    }
+    end
+}
+
+/// The same for the bytes of a value.
+#[total]
+pub fn value_end(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { drop result text.now ≡ behind is_value (drop at text.now) }
+    ensures run { drop at (take result text.now) ≡ front is_value (drop at text.now) }
+    ensures count { length (front is_value (drop at text.now)) ≡ result - at }
+    ensures range { at ≤ result × result ≤ length text.now }
+{
+    let mut end = at;
+    while end < text.len() && is_value_byte(text[end]) {
+        end += 1;
+    }
+    end
+}
+
+/// If a word stands at a place.
+#[total]
+pub fn stands_at(text: &[u8], at: usize, word: &[u8]) -> bool
+    requires { at ≤ length text.now }
+    ensures { result ≡ starts word.now (drop at text.now) }
+    ensures fits { result ≡ true → at + length word.now ≤ length text.now }
+{
+    if text.len() - at < word.len() {
+        return false;
+    }
+    let mut same = 0;
+    while same < word.len() {
+        if text[at + same] != word[same] {
+            return false;
+        }
+        same += 1;
+    }
+    true
+}
+
+/// The bytes without the blanks around them.
+#[total]
+pub fn trimmed(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ trim text.now }
+{
+    let mut begin = 0;
+    while begin < text.len() && is_blank_byte(text[begin]) {
+        begin += 1;
+    }
+    let mut end = text.len();
+    while end > begin && is_blank_byte(text[end - 1]) {
+        end -= 1;
+    }
+    let mut out = Vec::new();
+    out.extend_from_copies(&text[begin..end]);
+    out
+}
+
+#[total]
+fn as_lower(c: u8) -> u8
+    ensures { result ≡ lower c }
+{
+    if b'A' <= c && c <= b'Z' { c + 32 } else { c }
+}
+
+/// If a name is this word, which has to be in small letters.
+#[total]
+pub fn is_named(word: &[u8], name: &[u8]) -> bool
+    ensures { result ≡ is_word word.now name.now }
+{
+    if word.len() != name.len() {
+        return false;
+    }
+    let mut same = 0;
+    while same < word.len() {
+        if as_lower(name[same]) != word[same] {
+            return false;
+        }
+        same += 1;
+    }
+    true
+}

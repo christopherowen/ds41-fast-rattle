@@ -1,0 +1,393 @@
+//! Reading a request from bytes as they come.
+
+ghost { from Rattle.core.specs.Text.Str use is_utf8 };
+ghost {
+    from Rattle.http.specs use
+        Complete, Explained, Sound, at_stage, behind_size, begin_body, endless, finished, fresh, has_word, hex_value, in_size_line, in_trailer, is_hex, is_over,
+        matched, new_line, refuse, run, sized, step, taken, waits
+};
+
+use crate::bytes::{is_blank_byte, is_named, is_value_byte};
+use crate::framing::{framing_from, values_of};
+use crate::head::read_head;
+use crate::{Framing, Head, Reader, Request, Stage, Why};
+use std::vec::Vec;
+
+/// The line with a chunk's size may have this many bytes, and one behind the last chunk that many.
+const LONGEST_SIZE: usize = 8192;
+const LONGEST_TRAILER: usize = 16384;
+
+#[total]
+fn is_text(bytes: &[u8]) -> bool
+    ensures { result ≡ is_utf8 bytes.now }
+{
+    match std::str::from_utf8(bytes) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+/// If one of the values is this word.
+#[total]
+pub fn any_is(values: &Vec<Vec<u8>>, word: &[u8]) -> bool
+    ensures { result ≡ has_word word.now values.now }
+{
+    for value in values {
+        if is_named(word, value) {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn hex_digit(c: u8) -> Option<usize>
+    ensures { elim result [ Some value ↦ (is_hex c ≡ true) × (value ≡ hex_value c) × (value < 16) | None ↦ is_hex c ≡ false ] }
+{
+    if b'0' <= c && c <= b'9' {
+        Some((c - b'0') as usize)
+    } else if b'a' <= c && c <= b'f' {
+        Some((c - b'a' + 10) as usize)
+    } else if b'A' <= c && c <= b'F' {
+        Some((c - b'A' + 10) as usize)
+    } else {
+        None
+    }
+}
+
+#[total]
+fn matched_after(before: u8, c: u8) -> u8
+    ensures { result ≡ matched before c }
+{
+    if c == b'\r' {
+        if before == 2 { 3 } else { 1 }
+    } else if c == b'\n' {
+        if before == 1 {
+            2
+        } else if before == 3 {
+            4
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+impl Reader {
+    /// A reader for a request with `most` bytes at most.
+    #[total]
+    pub fn new(most: usize) -> Reader
+        requires { most ≤ endless }
+        ensures { result ≡ fresh most }
+        ensures sound { Sound result }
+    {
+        Reader { most, stage: Stage::InHead(0), head: Vec::new(), body: Vec::new(), found: None, extra: 0, line: 0 }
+    }
+
+    /// If no more bytes are wanted.
+    #[total]
+    pub fn is_over(&self) -> bool
+        ensures { result ≡ is_over self.now.stage }
+    {
+        match self.stage {
+            Stage::Done => true,
+            Stage::Refused(_) => true,
+            _ => false,
+        }
+    }
+
+    /// The head is there: how long is the body?
+    #[total]
+    fn begin_body(&mut self)
+        requires { (self.old.most ≤ endless) × (length self.old.head ≤ self.old.most) }
+        ensures { self.new ≡ begin_body self.old }
+    {
+        let Some(head) = read_head(&self.head) else {
+            self.stage = Stage::Refused(Why::BadHead);
+            return;
+        };
+        match framing_from(&head.fields) {
+            Err(why) => self.stage = Stage::Refused(why),
+            Ok(Framing::Chunked) => {
+                self.stage = Stage::InSize(false, 0);
+                self.found = Some(head);
+                self.line = 0;
+            }
+            Ok(Framing::Length(n)) => {
+                if self.head.len() + n > self.most {
+                    self.stage = Stage::Refused(Why::TooLarge);
+                } else {
+                    self.stage = if n == 0 { Stage::Done } else { Stage::InBody(n) };
+                    self.found = Some(head);
+                }
+            }
+        }
+    }
+
+    #[total]
+    fn to_size_line(&mut self, stage: Stage)
+        ensures { self.new ≡ in_size_line self.old stage }
+    {
+        self.stage = if self.line > LONGEST_SIZE { Stage::Refused(Why::LongSize) } else { stage };
+    }
+
+    /// A byte behind a chunk's size.
+    #[total]
+    fn behind_size(&mut self, size: usize, c: u8)
+        ensures { self.new ≡ behind_size c self.old size }
+    {
+        if c == b'\r' {
+            self.stage = Stage::AfterSize(size);
+        } else if is_blank_byte(c) {
+            self.to_size_line(Stage::InBlanks(size));
+        } else if c == b';' {
+            self.to_size_line(Stage::InExtension(size));
+        } else {
+            self.stage = Stage::Refused(Why::Size);
+        }
+    }
+
+    #[total]
+    fn to_trailer(&mut self, c: u8)
+        ensures { self.new ≡ in_trailer c self.old }
+    {
+        self.stage = if !is_value_byte(c) {
+            Stage::Refused(Why::Trailer)
+        } else if self.line > LONGEST_TRAILER {
+            Stage::Refused(Why::LongTrailer)
+        } else {
+            Stage::InTrailer
+        };
+    }
+
+    /// The line with a chunk's size is over.
+    #[total]
+    fn sized(&mut self, size: usize)
+        requires { (self.old.most ≤ endless) × (size ≤ self.old.most) × (length self.old.head + length self.old.body ≤ self.old.most) }
+        ensures { self.new ≡ sized self.old size }
+    {
+        if size == 0 {
+            self.stage = Stage::AtTrailer;
+            self.line = 0;
+        } else if self.head.len() + self.body.len() + size > self.most {
+            self.stage = Stage::Refused(Why::TooLarge);
+        } else {
+            self.stage = Stage::InData(size);
+        }
+    }
+
+    /// Takes one byte.
+    #[total]
+    fn step(&mut self, c: u8)
+        requires { Sound self.old }
+        ensures { self.new ≡ step self.old c }
+        ensures sound { Sound self.new }
+    {
+        match self.stage {
+            Stage::Done => return,
+            Stage::Refused(_) => return,
+            Stage::InHead(before) => {
+                if self.head.len() >= self.most {
+                    self.stage = Stage::Refused(Why::TooLarge);
+                    return;
+                }
+                let matches = matched_after(before, c);
+                self.head.push(c);
+                self.stage = Stage::InHead(matches);
+                if matches == 4 {
+                    self.begin_body();
+                }
+                return;
+            }
+            Stage::InBody(left) => {
+                self.body.push(c);
+                self.stage = if left <= 1 { Stage::Done } else { Stage::InBody(left - 1) };
+                return;
+            }
+            Stage::InData(left) => {
+                self.body.push(c);
+                self.stage = if left <= 1 { Stage::AfterData } else { Stage::InData(left - 1) };
+                return;
+            }
+            _ => {}
+        }
+        let extra = if self.most > 4096 { self.most } else { 4096 };
+        if self.extra >= extra {
+            self.stage = Stage::Refused(Why::TooLarge);
+            return;
+        }
+        self.extra += 1;
+        self.line += 1;
+        match self.stage {
+            Stage::InSize(any, size) => match hex_digit(c) {
+                Some(digit) => {
+                    let more = size * 16 + digit;
+                    if more > self.most {
+                        self.stage = Stage::Refused(Why::TooLarge);
+                    } else {
+                        self.to_size_line(Stage::InSize(true, more));
+                    }
+                }
+                None => {
+                    if any {
+                        self.behind_size(size, c);
+                    } else {
+                        self.stage = Stage::Refused(Why::Size);
+                    }
+                }
+            },
+            Stage::InBlanks(size) => self.behind_size(size, c),
+            Stage::InExtension(size) => {
+                if c == b'\r' {
+                    self.stage = Stage::AfterSize(size);
+                } else if is_value_byte(c) {
+                    self.to_size_line(Stage::InExtension(size));
+                } else {
+                    self.stage = Stage::Refused(Why::Size);
+                }
+            }
+            Stage::AfterSize(size) => {
+                if c == b'\n' {
+                    self.sized(size);
+                } else {
+                    self.stage = Stage::Refused(Why::Size);
+                }
+            }
+            Stage::AfterData => {
+                self.stage = if c == b'\r' { Stage::AfterDataCr } else { Stage::Refused(Why::ChunkEnd) };
+            }
+            Stage::AfterDataCr => {
+                if c == b'\n' {
+                    self.stage = Stage::InSize(false, 0);
+                    self.line = 0;
+                } else {
+                    self.stage = Stage::Refused(Why::ChunkEnd);
+                }
+            }
+            Stage::AtTrailer => {
+                if c == b'\r' {
+                    self.stage = Stage::AfterLast;
+                } else {
+                    self.to_trailer(c);
+                }
+            }
+            Stage::InTrailer => {
+                if c == b'\r' {
+                    self.stage = Stage::AfterTrailer;
+                } else {
+                    self.to_trailer(c);
+                }
+            }
+            Stage::AfterTrailer => {
+                if c == b'\n' {
+                    self.stage = Stage::AtTrailer;
+                    self.line = 0;
+                } else {
+                    self.stage = Stage::Refused(Why::Trailer);
+                }
+            }
+            _ => {
+                self.stage = if c == b'\n' { Stage::Done } else { Stage::Refused(Why::Trailer) };
+            }
+        }
+    }
+
+    /// Takes some of the bytes at once.
+    #[total]
+    fn advance(&mut self, bytes: &[u8]) -> usize
+        requires { Sound self.old × (0 < length bytes.now) }
+        requires { is_over self.old.stage ≡ false }
+        ensures { self.new ≡ run self.old (take result bytes.now) }
+        ensures used { taken self.old (take result bytes.now) ≡ result }
+        ensures range { (0 < result) × (result ≤ length bytes.now) }
+        ensures sound { Sound self.new }
+    {
+        let len = bytes.len();
+        match self.stage {
+            Stage::InBody(left) => {
+                let n = if left < len { left } else { len };
+                self.body.extend_from_copies(&bytes[0..n]);
+                self.stage = if n == left { Stage::Done } else { Stage::InBody(left - n) };
+                return n;
+            }
+            Stage::InData(left) => {
+                let n = if left < len { left } else { len };
+                self.body.extend_from_copies(&bytes[0..n]);
+                self.stage = if n == left { Stage::AfterData } else { Stage::InData(left - n) };
+                return n;
+            }
+            _ => {}
+        }
+        self.step(bytes[0]);
+        1
+    }
+
+    /// Takes the bytes that came, and says how many of them belong to the request. The others are behind its end.
+    ///
+    /// It doesn't matter how the bytes are cut into pieces.
+    #[total]
+    pub fn feed(&mut self, bytes: &[u8]) -> usize
+        requires { Sound self.old }
+        ensures { self.new ≡ run self.old bytes.now }
+        ensures used { result ≡ taken self.old bytes.now }
+        ensures all { is_over self.new.stage ≡ false → result ≡ length bytes.now }
+        ensures sound { Sound self.new }
+    {
+        let mut at = 0;
+        while at < bytes.len() {
+            if self.is_over() {
+                return at;
+            }
+            at += self.advance(&bytes[at..bytes.len()]);
+        }
+        at
+    }
+
+    /// If the sender waits for `100 Continue` before it sends the rest. The caller asks after each piece and answers once.
+    #[total]
+    pub fn waits(&self) -> bool
+        ensures { result ≡ waits self.now }
+    {
+        let Some(head) = &self.found else {
+            return false;
+        };
+        if self.is_over() {
+            return false;
+        }
+        any_is(&values_of(&head.fields, b"expect"), b"100-continue")
+    }
+
+    #[total]
+    fn outcome(self) -> Result<Request, Why>
+        ensures { result ≡ finished self }
+    {
+        match self.stage {
+            Stage::Done => {}
+            Stage::Refused(why) => return Err(why),
+            _ => return Err(Why::Ended),
+        }
+        let Some(head) = self.found else {
+            return Err(Why::Ended);
+        };
+        if !is_text(&self.head) {
+            return Err(Why::NotUtf8);
+        }
+        if !is_text(&self.body) {
+            return Err(Why::NotUtf8);
+        }
+        Ok(Request { head, body: self.body })
+    }
+    /// The request, if all of it was read, or why there is none.
+    ///
+    /// If there is one, then the bytes that were taken are this request by the grammar, and no byte more. And every request that isn't
+    /// too long is found, whatever comes after it.
+    #[total]
+    pub fn finish(self) -> Result<Request, Why>
+        ensures { result ≡ finished self }
+        ensures explained { Explained self result }
+        ensures complete { Complete self result }
+    {
+        self.outcome()
+    }
+}

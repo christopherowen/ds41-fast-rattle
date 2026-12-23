@@ -1,0 +1,498 @@
+-- Every request that isn't too long is read as what it is, whatever comes after it.
+from RattleGenerated.Prelude use ThisTarget
+mod Reading where
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.http.crate.proofs.Heading use head-finds
+from Rattle.http.crate.proofs.Steps use is_refused, nothing-in, run-append, run-body-of, run-data-of, run-over, run-total, total
+from Rattle.http.crate.proofs.Words use all-append, some-all
+from Rattle.http.specs use
+    All, AreChunks, AreFields, AreTrailers, Chunk, Complete, Fits, IsChunk, IsExtension, IsField, IsHead, IsRequest, IsText, ShortChunks, ShortTrailers, Some-of,
+    begin_body, begun, chunks_data, chunks_text, end_of_line, finished, framed, framing_of, fresh, head_of, hex_of, hex_value, is_blank, is_hex, is_token, is_value,
+    is_visible, matched, run, size_line, sized, step, taken, trailers_text, version
+from Rattle.http.types use
+    AfterData, AfterDataCr, AfterLast, AfterSize, AfterTrailer, AtTrailer, Chunked, Done, Field, Framing, Head, InBlanks, InBody, InData, InExtension, InHead,
+    InSize, InTrailer, Length, Reader, Request, Stage
+from RattleGenerated.Prelude use Bool, None, Ok, Some, cond, false, inl, inr, true, ◌⊎◌
+from native.Bool use eqb
+from native.List use length, length-append
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev MaybeHead : Type 0
+MaybeHead = RattleGenerated.Prelude.Option Head
+
+hex_grows : (earlier : ℕ) (digits : List ℕ) → earlier ≤ hex_of earlier digits
+hex_grows _ [] = omega only
+hex_grows earlier (c ∷ rest) = omega only (hex_grows (earlier * 16 + hex_value c) rest)
+
+nothing-more : (n : ℕ) → n ≡ n + 0 - 0
+nothing-more _ = omega only
+
+plus-zero : (n : ℕ) → n ≡ n + 0
+plus-zero _ = omega only
+
+two-more : (n : ℕ) → suc (suc n) ≡ n + 2
+two-more _ = omega only
+
+over-line : (n m : ℕ) → suc n + (m + 2) ≡ n + (suc m + 2)
+over-line _ _ = omega only
+
+plus-one : (n m : ℕ) → suc n + m ≡ n + suc m
+plus-one _ _ = omega only
+
+-- ---- The head
+
+mod _ (most : ℕ) where
+  abbrev in-head : (before : ℕ) (head : List ℕ) → Reader
+  in-head before head = record { most = most; stage = InHead before; head = head; body = []; found = None; extra = 0; line = 0; }
+
+  head-step : (before c : ℕ) (head : List ℕ) → suc (length head) ≤ most → eqb (matched before c) 4 ≡ false
+      → step (in-head before head) c ≡ in-head (matched before c) (head ++ [ c ])
+  head-step before c head fits more = grind only (fits, more)
+
+  value-matches : (before c : ℕ) → is_value c ≡ true → matched before c ≡ 0
+  value-matches before c value = grind only (value)
+
+  value-step : (before c : ℕ) (head : List ℕ) → suc (length head) ≤ most → is_value c ≡ true → step (in-head before head) c ≡ in-head 0 (head ++ [ c ])
+  value-step before c head fits value =
+      let none-yet = value-matches before c value in
+      head-step before c head fits (ap (λ n. eqb n 4) none-yet) ∙ ap (λ n. in-head n (head ++ [ c ])) none-yet
+
+  values-on : (line head more : List ℕ) → All is_value line → length head + length line ≤ most
+      → run (in-head 0 head) (line ++ more) ≡ run (in-head 0 (head ++ line)) more
+  values-on [] head more _ _ = ap (λ head. run (in-head 0 head) more) (sym (append-nil head))
+  values-on (c ∷ line) head more (value, all) fits =
+      ap (λ reader. run reader (line ++ more)) (value-step 0 c head (omega only fits) value)
+        ∙ (values-on line (head ++ [ c ]) more all (omega only (fits, length-append head [ c ])) ∙ ap (λ head. run (in-head 0 head) more) (append_assoc head [ c ] line))
+
+  values-run : (before c : ℕ) (line head more : List ℕ) → All is_value (c ∷ line) → length head + length (c ∷ line) ≤ most
+      → run (in-head before head) ((c ∷ line) ++ more) ≡ run (in-head 0 (head ++ (c ∷ line))) more
+  values-run before c line head more (value, all) fits =
+      ap (λ reader. run reader (line ++ more)) (value-step before c head (omega only fits) value)
+        ∙ (values-on line (head ++ [ c ]) more all (omega only (fits, length-append head [ c ])) ∙ ap (λ head. run (in-head 0 head) more) (append_assoc head [ c ] line))
+
+  line-run : (before : ℕ) (line head more : List ℕ) → Some-of is_value line → length head + length line + 2 ≤ most
+      → run (in-head before head) (line ++ (end_of_line ++ more)) ≡ run (in-head 2 (head ++ (line ++ end_of_line))) more
+  line-run _ [] _ _ never _ = absurd never
+  line-run before (c ∷ line) head more all fits =
+      let there = head ++ (c ∷ line) in
+      let len = length-append head (c ∷ line) in
+      let first : step (in-head 0 there) 13 ≡ in-head 1 (there ++ [ 13 ]) = head-step 0 13 there (omega only (fits, len)) refl in
+      let second : step (in-head 1 (there ++ [ 13 ])) 10 ≡ in-head 2 ((there ++ [ 13 ]) ++ [ 10 ])
+            = head-step 1 10 (there ++ [ 13 ]) (omega only (fits, len, length-append there [ 13 ])) refl in
+      values-run before c line head (end_of_line ++ more) all (omega only fits)
+        ∙ (ap (λ reader. run (step reader 10) more) first ∙ (ap (λ reader. run reader more) second
+        ∙ ap (λ head. run (in-head 2 head) more) (append_assoc there [ 13 ] [ 10 ] ∙ append_assoc head (c ∷ line) end_of_line)))
+
+  last-step : (head : List ℕ) → suc (length head) ≤ most → step (in-head 3 head) 10 ≡ begin_body (in-head 4 (head ++ [ 10 ]))
+  last-step head fits = grind only (fits)
+
+  end-run : (head more : List ℕ) → length head + 2 ≤ most → run (in-head 2 head) (end_of_line ++ more) ≡ run (begin_body (in-head 4 (head ++ end_of_line))) more
+  end-run head more fits =
+      let first : step (in-head 2 head) 13 ≡ in-head 3 (head ++ [ 13 ]) = head-step 2 13 head (omega only fits) refl in
+      let second : step (in-head 3 (head ++ [ 13 ])) 10 ≡ begin_body (in-head 4 ((head ++ [ 13 ]) ++ [ 10 ]))
+            = last-step (head ++ [ 13 ]) (omega only (fits, length-append head [ 13 ])) in
+      ap (λ reader. run (step reader 10) more) first ∙ (ap (λ reader. run reader more) second
+        ∙ ap (λ head. run (begin_body (in-head 4 head)) more) (append_assoc head [ 13 ] [ 10 ]))
+
+  field-line : (field : Field) (line : List ℕ) → IsField field line → Some-of is_value line
+  field-line field line (before, after, is, name-is, before-is, after-is, value-is, _) =
+      subst (Some-of is_value) (sym is) (go field.name name-is (all-append is_value before (field.value ++ after) (blanks before before-is)
+        (all-append is_value field.value after value-is (blanks after after-is))))
+    where
+      blanks : (list : List ℕ) → All is_blank list → All is_value list
+      blanks [] _ = tt
+      blanks (c ∷ rest) (blank, all) = (grind only blank, blanks rest all)
+      tokens : (name rest : List ℕ) → All is_token name → All is_value rest → All is_value (name ++ (58 ∷ rest))
+      tokens [] _ _ all = (refl, all)
+      tokens (c ∷ name) rest (token, all) others = (grind only token, tokens name rest all others)
+      go : (name : List ℕ) → Some-of is_token name → All is_value (before ++ (field.value ++ after)) → Some-of is_value (name ++ (58 ∷ (before ++ (field.value ++ after))))
+      go [] never _ = absurd never
+      go (c ∷ name) (token, all) others = (grind only token, tokens name (before ++ (field.value ++ after)) all others)
+
+  fields-run : (fields : List Field) (text head more : List ℕ) → AreFields fields text → length head + length text ≤ most
+      → run (in-head 2 head) (text ++ more) ≡ run (begin_body (in-head 4 (head ++ text))) more
+  fields-run [] text head more is fits =
+      subst (λ text. run (in-head 2 head) (text ++ more) ≡ run (begin_body (in-head 4 (head ++ text))) more) (sym is) (end-run head more (omega only (fits, ap length is)))
+  fields-run (field ∷ rest) text head more (line, others, is, field-is, are) fits =
+      let len : length text ≡ length line + suc (suc (length others)) = ap length is ∙ length-append line (end_of_line ++ others) in
+      let there = head ++ (line ++ end_of_line) in
+      let longer : length there ≡ length head + (length line + 2) = length-append head (line ++ end_of_line) ∙ ap (λ n. length head + n) (length-append line end_of_line) in
+      let begins : text ++ more ≡ line ++ (end_of_line ++ (others ++ more)) = ap (λ text. text ++ more) is ∙ append_assoc line (end_of_line ++ others) more in
+      let ends : there ++ others ≡ head ++ text
+            = append_assoc head (line ++ end_of_line) others ∙ ap (λ rest. head ++ rest) (append_assoc line end_of_line others ∙ sym is) in
+      ap (run (in-head 2 head)) begins
+        ∙ (line-run 2 line head (others ++ more) (field-line field line field-is) (omega only (fits, len))
+        ∙ (fields-run rest others there more are (omega only (fits, len, longer)) ∙ ap (λ head. run (begin_body (in-head 4 head)) more) ends))
+
+  pub head-run : (head : Head) (text more : List ℕ) → IsHead head text → length text ≤ most
+      → run (fresh most) (text ++ more) ≡ run (begin_body (in-head 4 text)) more
+  head-run head text more (others, is, method-is, target-is, fields-are) fits =
+      let line = head.method ++ (32 ∷ (head.target ++ word head.newer)) in
+      let whole : text ≡ line ++ (end_of_line ++ others)
+            = is ∙ sym (append_assoc head.method (32 ∷ (head.target ++ word head.newer)) (end_of_line ++ others)
+                ∙ ap (λ rest. head.method ++ (32 ∷ rest)) (append_assoc head.target (word head.newer) (end_of_line ++ others))) in
+      let len : length text ≡ length line + suc (suc (length others)) = ap length whole ∙ length-append line (end_of_line ++ others) in
+      let begins : text ++ more ≡ line ++ (end_of_line ++ (others ++ more)) = ap (λ text. text ++ more) whole ∙ append_assoc line (end_of_line ++ others) more in
+      ap (run (fresh most)) begins
+        ∙ (line-run 0 line [] (others ++ more) (go head.method method-is) (omega only (fits, len))
+        ∙ (fields-run head.fields others (line ++ end_of_line) more fields-are (omega only (fits, len, length-append line end_of_line))
+        ∙ ap (λ head. run (begin_body (in-head 4 head)) more) (append_assoc line end_of_line others ∙ sym whole)))
+    where
+      word : Bool → List ℕ
+      word newer = [ 32, 72, 84, 84, 80, 47, 49, 46, cond newer 49 48 ]
+      word-is : (newer : Bool) → All is_value (word newer)
+      word-is true = (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt)))))))))
+      word-is false = (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt)))))))))
+      visible : (target : List ℕ) → All is_visible target → All is_value target
+      visible [] _ = tt
+      visible (c ∷ rest) (first, all) = (grind only first, visible rest all)
+      behind-method : All is_value (32 ∷ (head.target ++ word head.newer))
+      behind-method = (refl, all-append is_value head.target (word head.newer) (visible head.target (some-all is_visible head.target target-is)) (word-is head.newer))
+      tokens : (name : List ℕ) → All is_token name → All is_value (name ++ (32 ∷ (head.target ++ word head.newer)))
+      tokens [] _ = behind-method
+      tokens (c ∷ name) (first, all) = (grind only first, tokens name all)
+      go : (name : List ℕ) → Some-of is_token name → Some-of is_value (name ++ (32 ∷ (head.target ++ word head.newer)))
+      go [] never = absurd never
+      go (c ∷ name) all = tokens (c ∷ name) all
+
+-- ---- A body in chunks
+
+data-shorter : (chunks : List Chunk) → length (chunks_data chunks) ≤ length (chunks_text chunks)
+data-shorter [] = omega only
+data-shorter (chunk ∷ rest) =
+    omega only (data-shorter rest, length-append chunk.bytes (chunks_data rest),
+      length-append (size_line chunk.digits chunk.extension) (chunk.bytes ++ (end_of_line ++ chunks_text rest)),
+      length-append chunk.bytes (end_of_line ++ chunks_text rest))
+
+mod _ (most : ℕ) (head : List ℕ) (found : MaybeHead) where
+  abbrev in-body : Stage → (body : List ℕ) (extra line : ℕ) → Reader
+  in-body stage body extra line = record { most = most; stage = stage; head = head; body = body; found = found; extra = extra; line = line; }
+
+  -- Digits.
+  digit-step : (any : Bool) (size c : ℕ) (body : List ℕ) (extra line : ℕ) → is_hex c ≡ true → size * 16 + hex_value c ≤ most
+      → suc extra ≤ max most 4096 → suc line ≤ 8192
+      → step (in-body (InSize any size) body extra line) c ≡ in-body (InSize true (size * 16 + hex_value c)) body (suc extra) (suc line)
+  digit-step any size c body extra line hex small fits short = grind only (hex, small, fits, short)
+
+  digits-on : (size : ℕ) (digits body more : List ℕ) (extra line : ℕ) → All is_hex digits → hex_of size digits ≤ most
+      → extra + length digits ≤ max most 4096 → line + length digits ≤ 8192
+      → run (in-body (InSize true size) body extra line) (digits ++ more)
+          ≡ run (in-body (InSize true (hex_of size digits)) body (extra + length digits) (line + length digits)) more
+  digits-on size [] body more extra line _ _ _ _ =
+      ap (λ extra. run (in-body (InSize true size) body extra line) more) (plus-zero extra)
+        ∙ ap (λ line. run (in-body (InSize true size) body (extra + 0) line) more) (plus-zero line)
+  digits-on size (c ∷ digits) body more extra line (hex, all) small fits short =
+      ap (λ reader. run reader (digits ++ more))
+          (digit-step true size c body extra line hex (omega only (small, hex_grows (size * 16 + hex_value c) digits)) (omega only fits) (omega only short))
+        ∙ (digits-on (size * 16 + hex_value c) digits body more (suc extra) (suc line) all small (omega only fits) (omega only short)
+        ∙ (ap (λ extra. run (in-body (InSize true (hex_of size (c ∷ digits))) body extra (suc line + length digits)) more) (plus-one extra (length digits))
+        ∙ ap (λ line. run (in-body (InSize true (hex_of size (c ∷ digits))) body (extra + length (c ∷ digits)) line) more) (plus-one line (length digits))))
+
+  digits-run : (any : Bool) (size c : ℕ) (digits body more : List ℕ) (extra line : ℕ) → All is_hex (c ∷ digits) → hex_of size (c ∷ digits) ≤ most
+      → extra + length (c ∷ digits) ≤ max most 4096 → line + length (c ∷ digits) ≤ 8192
+      → run (in-body (InSize any size) body extra line) ((c ∷ digits) ++ more)
+          ≡ run (in-body (InSize true (hex_of size (c ∷ digits))) body (extra + length (c ∷ digits)) (line + length (c ∷ digits))) more
+  digits-run any size c digits body more extra line (hex, all) small fits short =
+      ap (λ reader. run reader (digits ++ more))
+          (digit-step any size c body extra line hex (omega only (small, hex_grows (size * 16 + hex_value c) digits)) (omega only fits) (omega only short))
+        ∙ (digits-on (size * 16 + hex_value c) digits body more (suc extra) (suc line) all small (omega only fits) (omega only short)
+        ∙ (ap (λ extra. run (in-body (InSize true (hex_of size (c ∷ digits))) body extra (suc line + length digits)) more) (plus-one extra (length digits))
+        ∙ ap (λ line. run (in-body (InSize true (hex_of size (c ∷ digits))) body (extra + length (c ∷ digits)) line) more) (plus-one line (length digits))))
+
+  -- Blanks and extensions. `stage` is behind the digits, with blanks or without.
+  abbrev Open : Stage → ℕ → Type 0
+  Open stage size = (stage ≡ InSize true size) ⊎ (stage ≡ InBlanks size)
+
+  open-end : (stage : Stage) (size : ℕ) (body : List ℕ) (extra line : ℕ) → Open stage size → suc extra ≤ max most 4096
+      → step (in-body stage body extra line) 13 ≡ in-body (AfterSize size) body (suc extra) (suc line)
+  open-end stage size body extra line (inl is) fits = grind only (is, fits)
+  open-end stage size body extra line (inr is) fits = grind only (is, fits)
+
+  open-blank : (stage : Stage) (size c : ℕ) (body : List ℕ) (extra line : ℕ) → Open stage size → is_blank c ≡ true → suc extra ≤ max most 4096 → suc line ≤ 8192
+      → step (in-body stage body extra line) c ≡ in-body (InBlanks size) body (suc extra) (suc line)
+  open-blank stage size c body extra line (inl is) blank fits short = grind only (is, blank, fits, short)
+  open-blank stage size c body extra line (inr is) blank fits short = grind only (is, blank, fits, short)
+
+  open-more : (stage : Stage) (size : ℕ) (body : List ℕ) (extra line : ℕ) → Open stage size → suc extra ≤ max most 4096 → suc line ≤ 8192
+      → step (in-body stage body extra line) 59 ≡ in-body (InExtension size) body (suc extra) (suc line)
+  open-more stage size body extra line (inl is) fits short = grind only (is, fits, short)
+  open-more stage size body extra line (inr is) fits short = grind only (is, fits, short)
+
+  extension-step : (size c : ℕ) (body : List ℕ) (extra line : ℕ) → is_value c ≡ true → suc extra ≤ max most 4096 → suc line ≤ 8192
+      → step (in-body (InExtension size) body extra line) c ≡ in-body (InExtension size) body (suc extra) (suc line)
+  extension-step size c body extra line value fits short = grind only (value, fits, short)
+
+  -- The end of the line.
+  line-end : (size : ℕ) (body more : List ℕ) (extra line : ℕ) → suc extra ≤ max most 4096
+      → run (in-body (AfterSize size) body extra line) (10 ∷ more) ≡ run (sized (in-body (AfterSize size) body (suc extra) (suc line)) size) more
+  line-end size body more extra line fits =
+      let one : step (in-body (AfterSize size) body extra line) 10 ≡ sized (in-body (AfterSize size) body (suc extra) (suc line)) size = grind only (fits) in
+      ap (λ reader. run reader more) one
+
+  abbrev Ends : (size : ℕ) (body more : List ℕ) (stage : Stage) (text : List ℕ) (extra line : ℕ) → Type 0
+  Ends size body more stage text extra line =
+      run (in-body stage body extra line) (text ++ (end_of_line ++ more))
+        ≡ run (sized (in-body (AfterSize size) body (extra + (length text + 2)) (line + (length text + 2))) size) more
+
+  ends-by : (size : ℕ) (body more : List ℕ) (stage later : Stage) (c : ℕ) (text : List ℕ) (extra line : ℕ)
+      → step (in-body stage body extra line) c ≡ in-body later body (suc extra) (suc line) → Ends size body more later text (suc extra) (suc line)
+      → Ends size body more stage (c ∷ text) extra line
+  ends-by size body more stage later c text extra line one rest =
+      let more-by : (n : ℕ) → suc n + (length text + 2) ≡ n + (length (c ∷ text) + 2) = λ n. omega only in
+      ap (λ reader. run reader (text ++ (end_of_line ++ more))) one ∙ (rest
+        ∙ (ap (λ extra. run (sized (in-body (AfterSize size) body extra (suc line + (length text + 2))) size) more) (more-by extra)
+        ∙ ap (λ line. run (sized (in-body (AfterSize size) body (extra + (length (c ∷ text) + 2)) line) size) more) (more-by line)))
+
+  ends-now : (size : ℕ) (body more : List ℕ) (stage : Stage) (extra line : ℕ)
+      → step (in-body stage body extra line) 13 ≡ in-body (AfterSize size) body (suc extra) (suc line) → extra + 2 ≤ max most 4096
+      → Ends size body more stage [] extra line
+  ends-now size body more stage extra line one fits =
+      let two : (n : ℕ) → suc (suc n) ≡ n + 2 = λ n. omega only in
+      ap (λ reader. run reader (10 ∷ more)) one ∙ (line-end size body more (suc extra) (suc line) (omega only fits)
+        ∙ (ap (λ extra. run (sized (in-body (AfterSize size) body extra (suc (suc line))) size) more) (two extra)
+        ∙ ap (λ line. run (sized (in-body (AfterSize size) body (extra + 2) line) size) more) (two line)))
+
+  values-end : (size : ℕ) (body more text : List ℕ) (extra line : ℕ) → All is_value text → extra + (length text + 2) ≤ max most 4096 → line + length text ≤ 8192
+      → Ends size body more (InExtension size) text extra line
+  values-end size body more [] extra line _ fits _ =
+      let one-more : suc extra ≤ max most 4096 = omega only fits in
+      let one : step (in-body (InExtension size) body extra line) 13 ≡ in-body (AfterSize size) body (suc extra) (suc line) = grind only (one-more) in
+      ends-now size body more (InExtension size) extra line one (omega only fits)
+  values-end size body more (c ∷ text) extra line (value, all) fits short =
+      ends-by size body more (InExtension size) (InExtension size) c text extra line
+        (extension-step size c body extra line value (omega only fits) (omega only short))
+        (values-end size body more text (suc extra) (suc line) all (omega only fits) (omega only short))
+
+  extension-ends : (size : ℕ) (body more : List ℕ) (stage : Stage) (blanks others : List ℕ) (extra line : ℕ) → Open stage size → All is_blank blanks
+      → ((others ≡ []) ⊎ ((rest : List ℕ) × (others ≡ 59 ∷ rest) × All is_value rest))
+      → extra + (length (blanks ++ others) + 2) ≤ max most 4096 → line + length (blanks ++ others) ≤ 8192
+      → Ends size body more stage (blanks ++ others) extra line
+  extension-ends size body more stage [] others extra line is-open _ (inl empty) fits short =
+      subst (λ text. Ends size body more stage text extra line) (sym empty)
+        (ends-now size body more stage extra line (open-end stage size body extra line is-open (omega only fits)) (omega only fits))
+  extension-ends size body more stage [] others extra line is-open _ (inr (rest, is, values)) fits short =
+      let len = ap length is in
+      subst (λ text. Ends size body more stage text extra line) (sym is)
+        (ends-by size body more stage (InExtension size) 59 rest extra line (open-more stage size body extra line is-open (omega only fits) (omega only (short, len)))
+          (values-end size body more rest (suc extra) (suc line) values (omega only (fits, len)) (omega only (short, len))))
+  extension-ends size body more stage (c ∷ blanks) others extra line is-open (blank, all) last fits short =
+      ends-by size body more stage (InBlanks size) c (blanks ++ others) extra line (open-blank stage size c body extra line is-open blank (omega only fits) (omega only short))
+        (extension-ends size body more (InBlanks size) blanks others (suc extra) (suc line) (inr refl) all last (omega only fits) (omega only short))
+
+  -- A whole line with a size.
+  pub size-run : (digits extension body more : List ℕ) (extra : ℕ) → Some-of is_hex digits → IsExtension extension → hex_of 0 digits ≤ most
+      → extra + length (size_line digits extension) ≤ max most 4096 → length digits + length extension ≤ 8192
+      → run (in-body (InSize false 0) body extra 0) (size_line digits extension ++ more)
+          ≡ run (sized (in-body (AfterSize (hex_of 0 digits)) body (extra + length (size_line digits extension)) (length (size_line digits extension))) (hex_of 0 digits)) more
+  size-run [] _ _ _ _ never _ _ _ _ = absurd never
+  size-run (c ∷ digits) extension body more extra all (blanks, others, is, blank, last) small fits short =
+      let size = hex_of 0 (c ∷ digits) in
+      let n = length (c ∷ digits) in
+      let len : length (size_line (c ∷ digits) extension) ≡ n + (length extension + 2)
+            = length-append (c ∷ digits) (extension ++ end_of_line) ∙ ap (λ m. n + m) (length-append extension end_of_line) in
+      let split : size_line (c ∷ digits) extension ++ more ≡ (c ∷ digits) ++ (extension ++ (end_of_line ++ more))
+            = append_assoc (c ∷ digits) (extension ++ end_of_line) more ∙ ap (λ rest. (c ∷ digits) ++ rest) (append_assoc extension end_of_line more) in
+      let ending : Ends size body more (InSize true size) extension (extra + n) (0 + n)
+            = subst (λ text. Ends size body more (InSize true size) text (extra + n) (0 + n)) (sym is)
+                (extension-ends size body more (InSize true size) blanks others (extra + n) (0 + n) (inl refl) blank last
+                  (omega only (fits, len, ap length is)) (omega only (short, ap length is))) in
+      let same-extra : (extra + n) + (length extension + 2) ≡ extra + length (size_line (c ∷ digits) extension) = omega only (len) in
+      let same-line : (0 + n) + (length extension + 2) ≡ length (size_line (c ∷ digits) extension) = omega only (len) in
+      ap (run (in-body (InSize false 0) body extra 0)) split
+        ∙ (digits-run false 0 c digits body (extension ++ (end_of_line ++ more)) extra 0 all small (omega only (fits, len)) (omega only short)
+        ∙ (ending
+        ∙ (ap (λ extra. run (sized (in-body (AfterSize size) body extra ((0 + n) + (length extension + 2))) size) more) same-extra
+        ∙ ap (λ line. run (sized (in-body (AfterSize size) body (extra + length (size_line (c ∷ digits) extension)) line) size) more) same-line)))
+
+  -- A chunk with its bytes.
+  pub chunk-run : (chunk : Chunk) (body more : List ℕ) (extra : ℕ) → IsChunk chunk → length chunk.digits + length chunk.extension ≤ 8192
+      → length head + length body + length chunk.bytes ≤ most → extra + (length (size_line chunk.digits chunk.extension) + 2) ≤ max most 4096
+      → run (in-body (InSize false 0) body extra 0) (size_line chunk.digits chunk.extension ++ (chunk.bytes ++ (end_of_line ++ more)))
+          ≡ run (in-body (InSize false 0) (body ++ chunk.bytes) (extra + (length (size_line chunk.digits chunk.extension) + 2)) 0) more
+  chunk-run chunk body more extra (hex, extension-is, size-is, some-there) short room fits =
+      let n = length (size_line chunk.digits chunk.extension) in
+      let size = hex_of 0 chunk.digits in
+      let begun : sized (in-body (AfterSize size) body (extra + n) n) size ≡ in-body (InData size) body (extra + n) n
+            = begins size (omega only (size-is, some-there)) (omega only (size-is, room)) in
+      let whole : run (in-body (InData size) body (extra + n) n) chunk.bytes ≡ in-body AfterData (body ++ chunk.bytes) (extra + n) n
+            = run-data-of (in-body (InData size) body (extra + n) n) size chunk.bytes refl some-there (omega only size-is) ∙ grind only (size-is) in
+      let room-one : suc (extra + n) ≤ max most 4096 = omega only fits in
+      let room-two : suc (suc (extra + n)) ≤ max most 4096 = omega only fits in
+      let sum : suc (suc (extra + n)) ≡ extra + (n + 2) = omega only in
+      let first : step (in-body AfterData (body ++ chunk.bytes) (extra + n) n) 13 ≡ in-body AfterDataCr (body ++ chunk.bytes) (suc (extra + n)) (suc n) = grind only (room-one) in
+      let second : step (in-body AfterDataCr (body ++ chunk.bytes) (suc (extra + n)) (suc n)) 10 ≡ in-body (InSize false 0) (body ++ chunk.bytes) (extra + (n + 2)) 0
+            = grind only (room-two, sum) in
+      size-run chunk.digits chunk.extension body (chunk.bytes ++ (end_of_line ++ more)) extra hex extension-is (omega only (size-is, room)) (omega only fits) short
+        ∙ (ap (λ reader. run reader (chunk.bytes ++ (end_of_line ++ more))) begun
+        ∙ (run-append (in-body (InData size) body (extra + n) n) chunk.bytes (end_of_line ++ more)
+        ∙ (ap (λ reader. run reader (end_of_line ++ more)) whole
+        ∙ (ap (λ reader. run (step reader 10) more) first ∙ ap (λ reader. run reader more) second))))
+    where
+      begins : (size : ℕ) {extra line : ℕ} → 0 < size → length head + length body + size ≤ most
+          → sized (in-body (AfterSize size) body extra line) size ≡ in-body (InData size) body extra line
+      begins zero never _ = absurd (omega only never)
+      begins (suc size) _ room = grind only (room)
+
+  pub chunks-run : (chunks : List Chunk) (body more : List ℕ) (extra : ℕ) → AreChunks chunks → ShortChunks chunks
+      → length head + length body + length (chunks_data chunks) ≤ most → extra + length (chunks_text chunks) ≤ length (chunks_data chunks) + max most 4096
+      → run (in-body (InSize false 0) body extra 0) (chunks_text chunks ++ more)
+          ≡ run (in-body (InSize false 0) (body ++ chunks_data chunks) (extra + length (chunks_text chunks) - length (chunks_data chunks)) 0) more
+  chunks-run [] body more extra _ _ _ _ =
+      ap (λ body. run (in-body (InSize false 0) body extra 0) more) (sym (append-nil body))
+        ∙ ap (λ extra. run (in-body (InSize false 0) (body ++ []) extra 0) more) (nothing-more extra)
+  chunks-run (chunk ∷ rest) body more extra (is, are) (short, shorts) room fits =
+      let line = size_line chunk.digits chunk.extension in
+      let n = length line in
+      let len : length (chunks_text (chunk ∷ rest)) ≡ n + (length chunk.bytes + suc (suc (length (chunks_text rest))))
+            = length-append line (chunk.bytes ++ (end_of_line ++ chunks_text rest)) ∙ ap (λ m. n + m) (length-append chunk.bytes (end_of_line ++ chunks_text rest)) in
+      let data-len = length-append chunk.bytes (chunks_data rest) in
+      let body-len = length-append body chunk.bytes in
+      let more-is : length (chunks_data rest) ≤ length (chunks_text rest) = data-shorter rest in
+      let sum : (extra + (n + 2)) + length (chunks_text rest) - length (chunks_data rest) ≡ extra + length (chunks_text (chunk ∷ rest)) - length (chunks_data (chunk ∷ rest))
+            = omega only (len, data-len, more-is) in
+      let split : chunks_text (chunk ∷ rest) ++ more ≡ line ++ (chunk.bytes ++ (end_of_line ++ (chunks_text rest ++ more)))
+            = append_assoc line (chunk.bytes ++ (end_of_line ++ chunks_text rest)) more ∙ ap (λ rest. line ++ rest) (append_assoc chunk.bytes (end_of_line ++ chunks_text rest) more) in
+      ap (run (in-body (InSize false 0) body extra 0)) split
+        ∙ (chunk-run chunk body (chunks_text rest ++ more) extra is short (omega only (room, data-len)) (omega only (fits, len, data-len, more-is))
+        ∙ (chunks-run rest (body ++ chunk.bytes) more (extra + (n + 2)) are shorts (omega only (room, data-len, body-len)) (omega only (fits, len, data-len))
+        ∙ (ap (λ body. run (in-body (InSize false 0) body (extra + (n + 2) + length (chunks_text rest) - length (chunks_data rest)) 0) more)
+            (append_assoc body chunk.bytes (chunks_data rest))
+        ∙ ap (λ extra. run (in-body (InSize false 0) (body ++ (chunk.bytes ++ chunks_data rest)) extra 0) more) sum)))
+
+  -- Lines behind the last chunk.
+  trailer-step : (c : ℕ) (body : List ℕ) (stage : Stage) (extra line : ℕ) → (stage ≡ AtTrailer) ⊎ (stage ≡ InTrailer) → is_value c ≡ true
+      → suc extra ≤ max most 4096 → suc line ≤ 16384 → step (in-body stage body extra line) c ≡ in-body InTrailer body (suc extra) (suc line)
+  trailer-step c body stage extra line (inl is) value fits short = grind only (is, value, fits, short)
+  trailer-step c body stage extra line (inr is) value fits short = grind only (is, value, fits, short)
+
+  trailer-return : (body : List ℕ) (extra line : ℕ) → suc extra ≤ max most 4096
+      → step (in-body InTrailer body extra line) 13 ≡ in-body AfterTrailer body (suc extra) (suc line)
+  trailer-return body extra line fits = grind only (fits)
+
+  trailer-feed : (body : List ℕ) (extra line : ℕ) → suc extra ≤ max most 4096 → step (in-body AfterTrailer body extra line) 10 ≡ in-body AtTrailer body (suc extra) 0
+  trailer-feed body extra line fits = grind only (fits)
+
+  trailer-on : (line body more : List ℕ) (extra n : ℕ) → All is_value line → extra + (length line + 2) ≤ max most 4096 → n + length line ≤ 16384
+      → run (in-body InTrailer body extra n) (line ++ (end_of_line ++ more)) ≡ run (in-body AtTrailer body (extra + (length line + 2)) 0) more
+  trailer-on [] body more extra n _ fits _ =
+      ap (λ reader. run (step reader 10) more) (trailer-return body extra n (omega only fits))
+        ∙ (ap (λ reader. run reader more) (trailer-feed body (suc extra) (suc n) (omega only fits)) ∙ ap (λ extra. run (in-body AtTrailer body extra 0) more) (two-more extra))
+  trailer-on (c ∷ line) body more extra n (value, all) fits short =
+      ap (λ reader. run reader (line ++ (end_of_line ++ more))) (trailer-step c body InTrailer extra n (inr refl) value (omega only fits) (omega only short))
+        ∙ (trailer-on line body more (suc extra) (suc n) all (omega only fits) (omega only short)
+        ∙ ap (λ extra. run (in-body AtTrailer body extra 0) more) (over-line extra (length line)))
+
+  trailer-line : (c : ℕ) (line body more : List ℕ) (extra : ℕ) → All is_value (c ∷ line) → extra + (length (c ∷ line) + 2) ≤ max most 4096 → length (c ∷ line) ≤ 16384
+      → run (in-body AtTrailer body extra 0) ((c ∷ line) ++ (end_of_line ++ more)) ≡ run (in-body AtTrailer body (extra + (length (c ∷ line) + 2)) 0) more
+  trailer-line c line body more extra (value, all) fits short =
+      ap (λ reader. run reader (line ++ (end_of_line ++ more))) (trailer-step c body AtTrailer extra 0 (inl refl) value (omega only fits) (omega only short))
+        ∙ (trailer-on line body more (suc extra) 1 all (omega only fits) (omega only short)
+        ∙ ap (λ extra. run (in-body AtTrailer body extra 0) more) (over-line extra (length line)))
+
+  pub trailers-run : (trailers : List (List ℕ)) (body more : List ℕ) (extra : ℕ) → AreTrailers trailers → ShortTrailers trailers
+      → extra + length (trailers_text trailers) ≤ max most 4096
+      → run (in-body AtTrailer body extra 0) (trailers_text trailers ++ more) ≡ run (in-body AtTrailer body (extra + length (trailers_text trailers)) 0) more
+  trailers-run [] body more extra _ _ _ = ap (λ extra. run (in-body AtTrailer body extra 0) more) (plus-zero extra)
+  trailers-run ([] ∷ _) _ _ _ (never, _) _ _ = absurd never
+  trailers-run ((c ∷ line) ∷ rest) body more extra (all, are) (short, shorts) fits =
+      let text = c ∷ line in
+      let len : length (trailers_text (text ∷ rest)) ≡ length text + suc (suc (length (trailers_text rest))) = length-append text (end_of_line ++ trailers_text rest) in
+      let sum : (extra + (length text + 2)) + length (trailers_text rest) ≡ extra + length (trailers_text (text ∷ rest)) = omega only len in
+      ap (run (in-body AtTrailer body extra 0)) (append_assoc text (end_of_line ++ trailers_text rest) more)
+        ∙ (trailer-line c line body (trailers_text rest ++ more) extra all (omega only (fits, len)) (omega only short)
+        ∙ (trailers-run rest body more (extra + (length text + 2)) are shorts (omega only (fits, len))
+        ∙ ap (λ extra. run (in-body AtTrailer body extra 0) more) sum))
+
+  pub last-run : (body more : List ℕ) (extra : ℕ) → extra + 2 ≤ max most 4096
+      → run (in-body AtTrailer body extra 0) (end_of_line ++ more) ≡ in-body Done body (suc (suc extra)) 2
+  last-run body more extra fits =
+      let room-one : suc extra ≤ max most 4096 = omega only fits in
+      let room-two : suc (suc extra) ≤ max most 4096 = omega only fits in
+      let first : step (in-body AtTrailer body extra 0) 13 ≡ in-body AfterLast body (suc extra) 1 = grind only (room-one) in
+      let second : step (in-body AfterLast body (suc extra) 1) 10 ≡ in-body Done body (suc (suc extra)) 2 = grind only (room-two) in
+      ap (λ reader. run (step reader 10) more) first ∙ (ap (λ reader. run reader more) second ∙ run-over (in-body Done body (suc (suc extra)) 2) more refl)
+
+-- ---- All of it
+
+-- The reader is done at the end of the request, and has counted every byte.
+reads-to : (most : ℕ) (bytes : List ℕ) (head : Head) (body : List ℕ) (is : IsRequest bytes head body) → Fits most bytes head body is → (more : List ℕ)
+    → (extra line : ℕ) × (run (fresh most) (bytes ++ more) ≡ in-body most is.0 (Some head) Done body extra line)
+      × (length is.0 + length body + extra ≡ length bytes)
+reads-to most bytes head body (text, rest, framing, is, head-is, framing-is, body-is) fits more =
+    let split : bytes ++ more ≡ text ++ (rest ++ more) = ap (λ bytes. bytes ++ more) is ∙ append_assoc text rest more in
+    let there : begin_body (in-head most 4 text) ≡ framed (in-head most 4 text) head (Ok framing)
+          = ap (begun (in-head most 4 text)) (head-finds head text head-is) ∙ ap (framed (in-head most 4 text) head) framing-is in
+    let behind = go framing body-is fits in
+    (behind.0, behind.1,
+      ap (run (fresh most)) split
+        ∙ (head-run most head text (rest ++ more) head-is (omega only (fits.0)) ∙ (ap (λ reader. run reader (rest ++ more)) there ∙ behind.2)),
+      behind.3 ∙ sym (ap length is ∙ length-append text rest))
+  where
+    go : (framing : Framing) (body-is : Rattle.http.specs.IsBody framing rest body)
+        → ((length text + length body ≤ most) × Rattle.http.specs.ShortBody most framing rest body body-is)
+        → (extra line : ℕ) × (run (framed (in-head most 4 text) head (Ok framing)) (rest ++ more) ≡ in-body most text (Some head) Done body extra line)
+          × (length text + length body + extra ≡ length text + length rest)
+    go (Length zero) (same, none-there) (room, _) =
+        let small : length text ≤ most = omega only room in
+        let empty : body ≡ [] = nothing-in body none-there in
+        let done : framed (in-head most 4 text) head (Ok (Length zero)) ≡ in-body most text (Some head) Done [] 0 0 = grind only (small) in
+        (0, 0,
+          ap (λ reader. run reader (rest ++ more)) done
+            ∙ (run-over (in-body most text (Some head) Done [] 0 0) (rest ++ more) refl ∙ ap (λ body. in-body most text (Some head) Done body 0 0) (sym empty)),
+          omega only (ap length same))
+    go (Length (suc n)) (same, len) (room, _) =
+        let small : length text + suc n ≤ most = omega only (room, len) in
+        let begins : framed (in-head most 4 text) head (Ok (Length (suc n))) ≡ in-body most text (Some head) (InBody (suc n)) [] 0 0 = grind only (small) in
+        let reads : run (in-body most text (Some head) (InBody (suc n)) [] 0 0) body ≡ in-body most text (Some head) Done body 0 0
+              = run-body-of (in-body most text (Some head) (InBody (suc n)) [] 0 0) (suc n) body refl (omega only len) (omega only len) ∙ grind only (len) in
+        (0, 0,
+          ap (λ reader. run reader (rest ++ more)) begins
+            ∙ (ap (λ rest. run (in-body most text (Some head) (InBody (suc n)) [] 0 0) (rest ++ more)) same
+            ∙ (run-append (in-body most text (Some head) (InBody (suc n)) [] 0 0) body more
+            ∙ (ap (λ reader. run reader more) reads ∙ run-over (in-body most text (Some head) Done body 0 0) more refl))),
+          omega only (ap length same))
+    go Chunked (chunks, digits, extension, trailers, is, are, hex, zero-is, extension-is, trailers-are, body-is) (room, (fits, shorts, short, shorter)) =
+        let last = size_line digits extension in
+        let tail = trailers_text trailers ++ end_of_line in
+        let len : length rest ≡ length (chunks_text chunks) + (length last + (length (trailers_text trailers) + 2))
+              = ap length is ∙ (length-append (chunks_text chunks) (last ++ tail) ∙ ap (λ n. length (chunks_text chunks) + n)
+                  (length-append last tail ∙ ap (λ n. length last + n) (length-append (trailers_text trailers) end_of_line))) in
+        let body-len = ap length body-is in
+        let shorter-is = data-shorter chunks in
+        let split : rest ++ more ≡ chunks_text chunks ++ (last ++ (trailers_text trailers ++ (end_of_line ++ more)))
+              = ap (λ rest. rest ++ more) is ∙ (append_assoc (chunks_text chunks) (last ++ tail) more ∙ ap (λ rest. chunks_text chunks ++ rest)
+                  (append_assoc last tail more ∙ ap (λ rest. last ++ rest) (append_assoc (trailers_text trailers) end_of_line more))) in
+        let extra = 0 + length (chunks_text chunks) - length (chunks_data chunks) in
+        let after : sized (in-body most text (Some head) (AfterSize (hex_of 0 digits)) (chunks_data chunks) (extra + length last) (length last)) (hex_of 0 digits)
+                ≡ in-body most text (Some head) AtTrailer (chunks_data chunks) (extra + length last) 0
+              = ap (λ size. sized (in-body most text (Some head) (AfterSize (hex_of 0 digits)) (chunks_data chunks) (extra + length last) (length last)) size) zero-is in
+        let read : run (in-body most text (Some head) (InSize false 0) [] 0 0) (rest ++ more)
+                ≡ in-body most text (Some head) Done (chunks_data chunks) (suc (suc (extra + length last + length (trailers_text trailers)))) 2
+              = ap (run (in-body most text (Some head) (InSize false 0) [] 0 0)) split
+                  ∙ (chunks-run most text (Some head) chunks [] (last ++ (trailers_text trailers ++ (end_of_line ++ more))) 0 are shorts (omega only (room, body-len))
+                      (omega only (fits, len, body-len))
+                  ∙ (size-run most text (Some head) digits extension (chunks_data chunks) (trailers_text trailers ++ (end_of_line ++ more)) extra hex extension-is
+                      (omega only (zero-is)) (omega only (fits, len, body-len, shorter-is)) short
+                  ∙ (ap (λ reader. run reader (trailers_text trailers ++ (end_of_line ++ more))) after
+                  ∙ (trailers-run most text (Some head) trailers (chunks_data chunks) (end_of_line ++ more) (extra + length last) trailers-are shorter (omega only (fits, len, body-len, shorter-is))
+                  ∙ last-run most text (Some head) (chunks_data chunks) more (extra + length last + length (trailers_text trailers)) (omega only (fits, len, body-len, shorter-is)))))) in
+        (suc (suc (extra + length last + length (trailers_text trailers))), 2,
+          read ∙ ap (λ body. in-body most text (Some head) Done body (suc (suc (extra + length last + length (trailers_text trailers)))) 2) (sym body-is),
+          omega only (len, body-len, data-shorter chunks))
+
+ends-done : (most : ℕ) (head body : List ℕ) (is : Head) (extra line : ℕ) → is_utf8 head ≡ true → is_utf8 body ≡ true
+    → finished (in-body most head (Some is) Done body extra line) ≡ Ok (record { head = is; body = body; })
+ends-done most head body is extra line one other = grind only (one, other)
+
+pub completes : (self : Reader) → Complete self (finished self)
+completes self bytes rest head body is fits texts self-is =
+    let there = reads-to self.most bytes head body is fits rest in
+    let at-end = in-body self.most is.0 (Some head) Done body there.0 there.1 in
+    let read : run (fresh self.most) (bytes ++ rest) ≡ at-end = there.2 in
+    let count : length is.0 + length body + there.0 ≡ total (fresh self.most) + taken (fresh self.most) (bytes ++ rest)
+          = ap total (sym read) ∙ run-total (fresh self.most) (bytes ++ rest) (ap (λ reader. is_refused reader.stage) read) in
+    (ap finished (self-is ∙ read) ∙ ends-done self.most is.0 body head there.0 there.1 texts.0 texts.1,
+      omega only (count, there.3))

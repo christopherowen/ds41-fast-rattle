@@ -1,0 +1,114 @@
+-- Which bytes are a request. No reader is needed to say it: a head, and then a body with its length or in chunks.
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.http.specs.Bytes use All, Some-of, is_blank, is_value
+from Rattle.http.specs.Heads use IsHead, end_of_line
+from Rattle.http.specs.Lengths use framing_of
+from Rattle.http.specs.Machine use fresh, hex_value, is_hex, longest_size, longest_trailer, run, taken
+from Rattle.http.types use Chunked, Framing, Head, Length, Reader, Request, Why
+from RattleGenerated.Prelude use Ok, Result
+from native.List use length, take
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- The value of digits with base 16.
+abbrev pub hex_of : (earlier : ℕ) → List ℕ → ℕ
+hex_of earlier [] = earlier
+hex_of earlier (c ∷ rest) = hex_of (earlier * 16 + hex_value c) rest
+
+-- Behind a size: blanks, and perhaps a `;` and anything but control characters.
+abbrev pub IsExtension : List ℕ → Type 0
+IsExtension text =
+    (blanks more : List ℕ) × (text ≡ blanks ++ more) × All is_blank blanks × ((more ≡ []) ⊎ ((rest : List ℕ) × (more ≡ 59 ∷ rest) × All is_value rest))
+
+pub record Chunk : Type 0 where
+  pub digits : List ℕ
+  pub extension : List ℕ
+  pub bytes : List ℕ
+
+abbrev pub size_line : (digits extension : List ℕ) → List ℕ
+size_line digits extension = digits ++ (extension ++ end_of_line)
+
+abbrev pub IsChunk : Chunk → Type 0
+IsChunk chunk =
+    Some-of is_hex chunk.digits × IsExtension chunk.extension × (hex_of 0 chunk.digits ≡ length chunk.bytes) × (0 < length chunk.bytes)
+
+abbrev pub AreChunks : List Chunk → Type 0
+AreChunks [] = Unit {0}
+AreChunks (chunk ∷ rest) = IsChunk chunk × AreChunks rest
+
+abbrev pub chunks_text : List Chunk → List ℕ
+chunks_text [] = []
+chunks_text (chunk ∷ rest) = size_line chunk.digits chunk.extension ++ (chunk.bytes ++ (end_of_line ++ chunks_text rest))
+
+abbrev pub chunks_data : List Chunk → List ℕ
+chunks_data [] = []
+chunks_data (chunk ∷ rest) = chunk.bytes ++ chunks_data rest
+
+-- Lines behind the last chunk. They say nothing about the request.
+abbrev pub AreTrailers : List (List ℕ) → Type 0
+AreTrailers [] = Unit {0}
+AreTrailers (line ∷ rest) = Some-of is_value line × AreTrailers rest
+
+abbrev pub trailers_text : List (List ℕ) → List ℕ
+trailers_text [] = []
+trailers_text (line ∷ rest) = line ++ (end_of_line ++ trailers_text rest)
+
+-- Chunks, one with the size 0, lines and an empty line.
+abbrev pub IsChunked : (text body : List ℕ) → Type 0
+IsChunked text body =
+    (chunks : List Chunk) × (digits extension : List ℕ) × (trailers : List (List ℕ))
+      × (text ≡ chunks_text chunks ++ (size_line digits extension ++ (trailers_text trailers ++ end_of_line)))
+      × AreChunks chunks × Some-of is_hex digits × (hex_of 0 digits ≡ 0) × IsExtension extension × AreTrailers trailers × (body ≡ chunks_data chunks)
+
+abbrev pub IsBody : Framing → (text body : List ℕ) → Type 0
+IsBody (Length n) text body = (text ≡ body) × (length body ≡ n)
+IsBody Chunked text body = IsChunked text body
+
+-- These bytes and no others are a request with this head and this body.
+abbrev pub IsRequest : (bytes : List ℕ) → Head → (body : List ℕ) → Type 0
+IsRequest bytes head body =
+    (head_text rest : List ℕ) × (framing : Framing) × (bytes ≡ head_text ++ rest) × IsHead head head_text × (framing_of head.fields ≡ Ok framing)
+      × IsBody framing rest body
+
+-- ---- Requests that aren't too long
+
+-- A line with a size may have 8192 bytes in front of its end, and one behind the last chunk 16384.
+abbrev pub ShortChunks : List Chunk → Type 0
+ShortChunks [] = Unit {0}
+ShortChunks (chunk ∷ rest) = (length chunk.digits + length chunk.extension ≤ longest_size) × ShortChunks rest
+
+abbrev pub ShortTrailers : List (List ℕ) → Type 0
+ShortTrailers [] = Unit {0}
+ShortTrailers (line ∷ rest) = (length line ≤ longest_trailer) × ShortTrailers rest
+
+-- What isn't the body's own bytes may be as long as a request, or 4096 bytes.
+abbrev pub ShortBody : (most : ℕ) (framing : Framing) (text body : List ℕ) → IsBody framing text body → Type 0
+ShortBody _ (Length _) _ _ _ = Unit {0}
+ShortBody most Chunked text body (chunks, digits, extension, trailers, _, _, _, _, _, _, _) =
+    (length text ≤ length body + max most 4096) × ShortChunks chunks × (length digits + length extension ≤ longest_size) × ShortTrailers trailers
+
+abbrev pub Fits : (most : ℕ) (bytes : List ℕ) (head : Head) (body : List ℕ) → IsRequest bytes head body → Type 0
+Fits most _ _ body (head_text, rest, framing, _, _, _, is) = (length head_text + length body ≤ most) × ShortBody most framing rest body is
+
+-- The head and the body are UTF-8.
+abbrev pub IsText : (bytes : List ℕ) (head : Head) (body : List ℕ) → IsRequest bytes head body → Type 0
+IsText _ _ body (head_text, _, _, _, _, _, _) = (is_utf8 head_text ≡ true) × (is_utf8 body ≡ true)
+
+-- ---- What a reader's answer means. `self` is the reader after some bytes.
+
+-- If there is a request, then the bytes that the reader took are this request, and no byte more.
+abbrev pub Explained : Reader → Result Request Why → Type 0
+Explained self result =
+    (bytes : List ℕ) (request : Request) → self ≡ run (fresh self.most) bytes → result ≡ Ok request
+      → IsRequest (take (taken (fresh self.most) bytes) bytes) request.head request.body
+
+-- Every request that isn't too long is found, and its end too, whatever comes after it.
+abbrev pub Complete : Reader → Result Request Why → Type 0
+Complete self result =
+    (bytes rest : List ℕ) (head : Head) (body : List ℕ) (is : IsRequest bytes head body) → Fits self.most bytes head body is → IsText bytes head body is
+      → self ≡ run (fresh self.most) (bytes ++ rest)
+      → (result ≡ Ok (record { head = head; body = body; })) × (taken (fresh self.most) (bytes ++ rest) ≡ length bytes)

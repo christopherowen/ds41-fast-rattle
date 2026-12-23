@@ -1,0 +1,186 @@
+-- A request as a machine that takes one byte after the other. What it makes of bytes doesn't depend on how they are cut.
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.http.specs.Bytes use is_blank, is_digit, is_value, is_word
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.http.specs.Lengths use endless, framing_of, named
+from Rattle.http.specs.Heads use head_of
+from Rattle.http.types use
+    AfterData, AfterDataCr, AfterLast, AfterSize, AfterTrailer, AtTrailer, BadHead, Chunked, ChunkEnd, Done, Framing, Head, InBlanks, InBody, InData,
+    InExtension, InHead, InSize, InTrailer, Length, LongSize, LongTrailer, NotUtf8, Ended, Reader, Refused, Request, Size, Stage, TooLarge, Trailer, Why
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some, leb
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub is_hex : ℕ → Bool
+is_hex c = is_digit c || ((leb 97 c && leb c 102) || (leb 65 c && leb c 70))
+
+abbrev pub hex_value : ℕ → ℕ
+hex_value c = cond (is_digit c) (c - 48) (cond (leb 97 c) (c - 87) (c - 55))
+
+abbrev pub longest_size : ℕ
+longest_size = 8192
+
+abbrev pub longest_trailer : ℕ
+longest_trailer = 16384
+
+abbrev pub at_stage : Reader → Stage → Reader
+at_stage reader stage = record { most = reader.most; stage = stage; head = reader.head; body = reader.body; found = reader.found; extra = reader.extra; line = reader.line; }
+
+abbrev pub refuse : Reader → Why → Reader
+refuse reader why = at_stage reader (Refused why)
+
+-- How much of "\r\n\r\n" is there after one more byte.
+abbrev pub matched : (before c : ℕ) → ℕ
+matched before c =
+    cond (eqb c 13) (cond (eqb before 2) 3 1)
+      (cond (eqb c 10) (cond (eqb before 1) 2 (cond (eqb before 3) 4 0)) 0)
+
+-- The head is there. Its length and the body's have to fit.
+abbrev pub framed : Reader → Head → Result Framing Why → Reader
+framed reader _ (Err why) = refuse reader why
+framed reader head (Ok Chunked) =
+    record { most = reader.most; stage = InSize false 0; head = reader.head; body = reader.body; found = Some head; extra = reader.extra; line = 0; }
+framed reader head (Ok (Length n)) =
+    cond (ltb reader.most (length reader.head + n)) (refuse reader TooLarge)
+      (record { most = reader.most; stage = cond (eqb n 0) Done (InBody n); head = reader.head; body = reader.body; found = Some head;
+        extra = reader.extra; line = reader.line; })
+
+abbrev pub begun : Reader → Option Head → Reader
+begun reader none = refuse reader BadHead
+begun reader (some head) = framed reader head (framing_of head.fields)
+
+abbrev pub begin_body : Reader → Reader
+begin_body reader = begun reader (head_of reader.head)
+
+-- One byte of a chunked body that isn't data. They are counted, those in a line apart.
+abbrev pub counted : Reader → (Reader → Reader) → Reader
+counted reader next =
+    cond (ltb (max reader.most 4096) (suc reader.extra)) (refuse reader TooLarge)
+      (next (record { most = reader.most; stage = reader.stage; head = reader.head; body = reader.body; found = reader.found;
+        extra = suc reader.extra; line = suc reader.line; }))
+
+abbrev pub new_line : Reader → Stage → Reader
+new_line reader stage =
+    record { most = reader.most; stage = stage; head = reader.head; body = reader.body; found = reader.found; extra = reader.extra; line = 0; }
+
+abbrev pub in_size_line : Reader → Stage → Reader
+in_size_line reader stage = cond (ltb longest_size reader.line) (refuse reader LongSize) (at_stage reader stage)
+
+-- The size of a chunk is there.
+abbrev pub sized : Reader → (size : ℕ) → Reader
+sized reader zero = new_line reader AtTrailer
+sized reader (suc more) =
+    cond (ltb reader.most (length reader.head + length reader.body + suc more)) (refuse reader TooLarge) (at_stage reader (InData (suc more)))
+
+-- A byte behind a chunk's size.
+abbrev pub behind_size : (c : ℕ) → Reader → (size : ℕ) → Reader
+behind_size c reader size =
+    cond (eqb c 13) (at_stage reader (AfterSize size))
+      (cond (is_blank c) (in_size_line reader (InBlanks size)) (cond (eqb c 59) (in_size_line reader (InExtension size)) (refuse reader Size)))
+
+abbrev pub in_trailer : (c : ℕ) → Reader → Reader
+in_trailer c reader =
+    cond (is_value c) (cond (ltb longest_trailer reader.line) (refuse reader LongTrailer) (at_stage reader InTrailer)) (refuse reader Trailer)
+
+abbrev pub with_byte : Reader → ℕ → Stage → Reader
+with_byte reader c stage =
+    record { most = reader.most; stage = stage; head = reader.head; body = reader.body ++ [ c ]; found = reader.found; extra = reader.extra; line = reader.line; }
+
+abbrev pub with_head : Reader → ℕ → (matches : ℕ) → Reader
+with_head reader c matches =
+    record { most = reader.most; stage = InHead matches; head = reader.head ++ [ c ]; body = reader.body; found = reader.found; extra = reader.extra;
+      line = reader.line; }
+
+abbrev pub step : Reader → ℕ → Reader
+step reader c = go reader.stage
+  where
+    go : Stage → Reader
+    go (InHead before) =
+        cond (ltb reader.most (suc (length reader.head))) (refuse reader TooLarge)
+          (cond (eqb (matched before c) 4) (begin_body (with_head reader c (matched before c))) (with_head reader c (matched before c)))
+    go (InBody left) = with_byte reader c (cond (leb left 1) Done (InBody (left - 1)))
+    go (InData left) = with_byte reader c (cond (leb left 1) AfterData (InData (left - 1)))
+    go (InSize any size) = counted reader λ reader.
+        cond (is_hex c)
+          (cond (ltb reader.most (size * 16 + hex_value c)) (refuse reader TooLarge) (in_size_line reader (InSize true (size * 16 + hex_value c))))
+          (cond any (behind_size c reader size) (refuse reader Size))
+    go (InBlanks size) = counted reader λ reader. behind_size c reader size
+    go (InExtension size) = counted reader λ reader.
+        cond (eqb c 13) (at_stage reader (AfterSize size)) (cond (is_value c) (in_size_line reader (InExtension size)) (refuse reader Size))
+    go (AfterSize size) = counted reader λ reader. cond (eqb c 10) (sized reader size) (refuse reader Size)
+    go AfterData = counted reader λ reader. cond (eqb c 13) (at_stage reader AfterDataCr) (refuse reader ChunkEnd)
+    go AfterDataCr = counted reader λ reader. cond (eqb c 10) (new_line reader (InSize false 0)) (refuse reader ChunkEnd)
+    go AtTrailer = counted reader λ reader. cond (eqb c 13) (at_stage reader AfterLast) (in_trailer c reader)
+    go InTrailer = counted reader λ reader. cond (eqb c 13) (at_stage reader AfterTrailer) (in_trailer c reader)
+    go AfterTrailer = counted reader λ reader. cond (eqb c 10) (new_line reader AtTrailer) (refuse reader Trailer)
+    go AfterLast = counted reader λ reader. cond (eqb c 10) (at_stage reader Done) (refuse reader Trailer)
+    go Done = reader
+    go (Refused _) = reader
+
+abbrev pub run : Reader → List ℕ → Reader
+run reader [] = reader
+run reader (c ∷ rest) = run (step reader c) rest
+
+abbrev pub fresh : (most : ℕ) → Reader
+fresh most = record { most = most; stage = InHead 0; head = []; body = []; found = None; extra = 0; line = 0; }
+
+abbrev pub is_over : Stage → Bool
+is_over Done = true
+is_over (Refused _) = true
+is_over _ = false
+
+-- How many of the bytes it takes. The others are behind the request's end.
+abbrev pub taken : Reader → List ℕ → ℕ
+taken _ [] = 0
+taken reader (c ∷ rest) = cond (is_over reader.stage) 0 (suc (taken (step reader c) rest))
+
+-- What the reader gives in the end.
+abbrev pub finished : Reader → Result Request Why
+finished reader = go reader.stage reader.found
+  where
+    go : Stage → RattleGenerated.Prelude.Option Head → Result Request Why
+    go Done (Some head) = cond (is_utf8 reader.head && is_utf8 reader.body) (Ok (record { head = head; body = reader.body; })) (Err NotUtf8)
+    go (Refused why) _ = Err why
+    go _ _ = Err Ended
+
+abbrev pub request_of : (most : ℕ) (bytes : List ℕ) → Result Request Why
+request_of most bytes = finished (run (fresh most) bytes)
+
+-- "expect" and "100-continue"
+abbrev pub expect : List ℕ
+expect = [ 101, 120, 112, 101, 99, 116 ]
+
+abbrev pub hundred : List ℕ
+hundred = [ 49, 48, 48, 45, 99, 111, 110, 116, 105, 110, 117, 101 ]
+
+abbrev pub has_word : (word : List ℕ) → List (List ℕ) → Bool
+has_word _ [] = false
+has_word word (value ∷ rest) = is_word word value || has_word word rest
+
+-- The head is there, the body isn't yet, and the sender waits for a word before it sends the body.
+abbrev pub waits : Reader → Bool
+waits reader = go reader.found
+  where
+    go : RattleGenerated.Prelude.Option Head → Bool
+    go (Some head) = not (is_over reader.stage) && has_word hundred (named expect head.fields)
+    go None = false
+
+-- What the reader's numbers are held to.
+abbrev pub Sound : Reader → Type 0
+Sound reader = (reader.most ≤ endless) × (length reader.head ≤ reader.most) × (reader.extra ≤ max reader.most 4096) × (reader.line ≤ reader.extra)
+    × go reader.stage
+  where
+    go : Stage → Type 0
+    go (InHead before) = (before ≤ 3) × (reader.body ≡ []) × (reader.extra ≡ 0)
+    go (InBody left) = (1 ≤ left) × (length reader.head + length reader.body + left ≤ reader.most)
+    go (InData left) = (1 ≤ left) × (length reader.head + length reader.body + left ≤ reader.most)
+    go (InSize _ size) = (size ≤ reader.most) × (length reader.head + length reader.body ≤ reader.most)
+    go (InBlanks size) = (size ≤ reader.most) × (length reader.head + length reader.body ≤ reader.most)
+    go (InExtension size) = (size ≤ reader.most) × (length reader.head + length reader.body ≤ reader.most)
+    go (AfterSize size) = (size ≤ reader.most) × (length reader.head + length reader.body ≤ reader.most)
+    go _ = length reader.head + length reader.body ≤ reader.most
