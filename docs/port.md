@@ -40,6 +40,13 @@ nothing is assumed of that row or of the later ones of its part. For a part that
 say if any of its rows was like that. A pass is a type of its own, so nothing can be submitted or finished
 between a plan and its answers.
 
+A request that runs alone may also try other tokens in place of its drafts, each in a slot that nobody uses. `branch`
+says which of them run, and which free pages they get for this pass. `Ran_with` in `serve/specs/Forks.antt` is what is
+assumed then: that a branch which finds the right entries before its own, and whose earlier drafts have good rows, gets
+right ones too, and that it writes only to its own pages, which nobody has. `Joined` is what the mover's `Join` has to
+do before anything else runs or is copied: the rows that stay go from the branch that won to the slot. Then the request has
+its tokens as if the branch had been its drafts, and all that is proved of a pass without branches holds.
+
 A long chunk of a prompt may stop before most layers (`ds41_prefill_slice.hpp`), and its pass goes on later. For `serve`
 that is one pass, begun early: what it has written may be anything until the pass ends. `weave` proves that no request
 that comes, ends or runs meanwhile touches the chunk's entries. So what a piece leaves for the next one is still there.
@@ -101,6 +108,10 @@ Not in it yet:
   [bug 12](ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could).
 - **`accept` and `serve`, tokens before a row whose numbers aren't any.** The request gets them, and then its error. The C++
   drops all tokens of that step, except with a grammar. The tokens are the model's either way.
+- **`serve`, the pages of branches.** They stay free while the branches use them, so nothing has to be given back. The C++
+  gives them to the slots of the branches, and takes them back after the pass.
+- **`serve`, a branch without a slot or pages.** Only that one is left out. The C++ drops all branches of the pass if one
+  gets no pages. It also gives up parked slots to have more branches, and here a parked slot stays.
 - **`cut`, an end without the last 20 layers.** The C++ counts a tenth of a layer for it when it asks if the chunk should
   wait, and nothing elsewhere. Here it is nothing everywhere.
 - **`cut`, what it leaves out.** The older rule without `DS41_PREFILL_SLICE_ADAPTIVE`, the fixed stops for tests, and

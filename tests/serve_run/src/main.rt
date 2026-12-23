@@ -11,17 +11,21 @@
 //! each with its kind, slot and tokens. The answer is 0, or 1, the slot, the choice, and a list of the pages to copy, each
 //! from and to.
 //!
-//! 1, whether to keep slots of requests that end, whether the chunk that was begun ends, and for each slot the rows that it
-//! may run and a list of drafts. The answer is a list of parts, each with its slot, the rows it has, its tokens, its
-//! drafts, and the pages of its four tables. The next message is how long it took, and the list of what the model gave for
-//! each part, each a list, where the largest number stands for nothing. The answer to that is a list, for each part its id,
-//! its tokens, and 0, or 1 at the token that ends a text, 2 at its length, or 3 if the next token isn't there.
+//! 1, whether to keep slots of requests that end, whether the chunk that was begun ends, the branches to try, and for each
+//! slot the rows that it may run and a list of drafts. The branches are a list, each with how many drafts come before it,
+//! its token, and its drafts. The answer is a list of parts, each with its slot, the rows it has, its tokens, its drafts,
+//! and the pages of its four tables. Then come the branches that run, a list like that of the parts, but each begins with
+//! how many drafts come before it, and ends with the pages to copy. The next message is how long it took, the list of what
+//! the model gave for each part, each a list, where the largest number stands for nothing, and the same for the branches.
+//! The answer to that is a list, for each part its id, its tokens, and 0, or 1 at the token that ends a text, 2 at its
+//! length, or 3 if the next token isn't there. Then 0, or 1 and the slot of the branch that won and how many of its rows
+//! to copy.
 //!
-//! 2, whether to keep slots, the time, the time until a token is late, and whether the server says so. Then the drafts of
-//! each slot. `step` decides what runs. The answer is 0, and 0 for a turn of all, 1 for only those that make tokens, or 2
-//! for the end of a chunk, then the layer from which it runs, and the parts and the rest as before. Or it is 1, the
-//! first layer of the chunk that runs, the layer it stops before, and a list with the chunk's part. The next message is how
-//! long that took, and the answer to it is empty.
+//! 2, whether to keep slots, the time, the time until a token is late, whether the server says so, and the branches to
+//! try. Then the drafts of each slot. `step` decides what runs. The answer is 0, and 0 for a turn of all, 1 for only those
+//! that make tokens, or 2 for the end of a chunk, then the layer from which it runs, and the parts and the rest as before.
+//! Or it is 1, the first layer of the chunk that runs, the layer it stops before, and a list with the chunk's part. The
+//! next message is how long that took, and the answer to it is empty.
 //!
 //! 3, a slot whose request ends now, and whether to keep it. The answer is 1, or 0 if it ran none.
 //!
@@ -38,7 +42,7 @@
 //! After an answer with parts or a chunk's part comes one more message, which is for the other ranks. They run this
 //! program too: 2 for who decides, and then only the count of slots matters. It gets those messages, and answers with 1,
 //! the kind of pass, its first layer and the one it stops before, the pages to copy, and the parts, or with 0 if it can't
-//! read the message.
+//! read the message. Branches aren't in it yet.
 
 #![targets("x86_64-linux")]
 #![never_panics]
@@ -53,7 +57,7 @@ use cut::Config;
 use lead::{Others, Span};
 use order::{Order, Shape};
 use pool::Copied;
-use serve::{Answer, Engine, Part, Want};
+use serve::{Answer, Engine, Fork, Part, Try, Want, Won};
 use share::{Rows, Tables};
 use std::io;
 use std::vec::Vec;
@@ -117,26 +121,41 @@ fn main() -> u8
             match machine {
                 Machine::Any(inner) => {
                     let ends = next(&message, &mut at) != 0;
+                    let tries = read_tries(&message, &mut at);
                     let step = inner.plan(read_wants(&message, &mut at), ends);
                     write_parts(&mut answer, step.engine(), step.parts());
+                    let forks = step.branch(tries.as_slice());
+                    write_forks(&mut answer, forks.as_slice());
                     let Some(told) = say(&mut others, step.engine(), &Span { kind: 0, from: 0, to: 0 }, step.parts()) else {
                         return 5;
                     };
                     if !write_message(&answer) || !write_message(&told) {
                         return 3;
                     }
-                    let Some((_, given)) = read_given(step.parts().len()) else {
+                    let Some((_, given, forked)) = read_given(step.parts().len(), forks.len()) else {
                         return 4;
                     };
-                    let (after, answers) = step.take(given.as_slice(), keep);
-                    machine = Machine::Any(after);
-                    if !write_answers(answers.as_slice()) {
-                        return 3;
+                    if forks.len() > 0 {
+                        let [own] = given.as_slice() else {
+                            return 4;
+                        };
+                        let (after, one, won) = step.take_branched(forks.as_slice(), own.as_slice(), forked.as_slice(), keep);
+                        machine = Machine::Any(after);
+                        if !write_answers(&[one], &won) {
+                            return 3;
+                        }
+                    } else {
+                        let (after, answers) = step.take(given.as_slice(), keep);
+                        machine = Machine::Any(after);
+                        if !write_answers(answers.as_slice(), &None) {
+                            return 3;
+                        }
                     }
                 }
                 Machine::Turns(stepper) => {
                     let (now, slack) = (next(&message, &mut at) as u64, next(&message, &mut at));
                     let times = Times { now, slack, paced: next(&message, &mut at) != 0 };
+                    let tries = read_tries(&message, &mut at);
                     let firsts = read_list(&message, &mut at);
                     let drafts = read_all(&message, &mut at);
                     match stepper.next(&order, &shape, drafts.as_slice(), firsts.as_slice(), &times) {
@@ -174,19 +193,33 @@ fn main() -> u8
                             answer.push(kind);
                             answer.push(from);
                             write_parts(&mut answer, run.engine(), run.parts());
+                            let forks = run.branch(tries.as_slice());
+                            write_forks(&mut answer, forks.as_slice());
                             let Some(told) = say(&mut others, run.engine(), &Span { kind, from, to: 0 }, run.parts()) else {
                                 return 5;
                             };
                             if !write_message(&answer) || !write_message(&told) {
                                 return 3;
                             }
-                            let Some((us, given)) = read_given(run.parts().len()) else {
+                            let Some((us, given, forked)) = read_given(run.parts().len(), forks.len()) else {
                                 return 4;
                             };
-                            let (after, answers) = run.take(given.as_slice(), keep, us);
-                            machine = Machine::Turns(after);
-                            if !write_answers(answers.as_slice()) {
-                                return 3;
+                            if forks.len() > 0 {
+                                let [own] = given.as_slice() else {
+                                    return 4;
+                                };
+                                let (after, one, won) =
+                                    run.take_branched(forks.as_slice(), own.as_slice(), forked.as_slice(), keep, us);
+                                machine = Machine::Turns(after);
+                                if !write_answers(&[one], &won) {
+                                    return 3;
+                                }
+                            } else {
+                                let (after, answers) = run.take(given.as_slice(), keep, us);
+                                machine = Machine::Turns(after);
+                                if !write_answers(answers.as_slice(), &None) {
+                                    return 3;
+                                }
                             }
                         }
                     }
@@ -337,27 +370,33 @@ fn submit(machine: &mut Machine, others: &mut Others, message: &Vec<u32>, at: &m
     write_admitted(answer, others, &got);
 }
 
-// How long a pass took, and what the model gave for each of so many parts.
-fn read_given(parts: usize) -> Option<(u32, Vec<Vec<Option<u32>>>)>
+// How long a pass took, and what the model gave for each of so many parts and branches.
+fn read_given(parts: usize, forks: usize) -> Option<(u32, Vec<Vec<Option<u32>>>, Vec<Vec<Option<u32>>>)>
     requires io { UsesOnlyStreams io.old }
     always io { Own UsesOnlyStreams io.log }
     ensures io { UsesOnlyStreams io.new }
-    ensures each { (given : _) → result ≡ Some given → length given.1 ≡ parts }
+    ensures each { (given : _) → result ≡ Some given → (length given.1 ≡ parts) × (length given.2 ≡ forks) }
 {
     let Some(message) = read_message() else {
         return None;
     };
     let mut at = 0;
     let us = next(&message, &mut at);
-    let (mut given, mut left) = (Vec::new(), next(&message, &mut at));
-    while left > 0 && at < message.len() {
-        given.push(read_tokens(&message, &mut at));
-        left -= 1;
-    }
-    if given.len() != parts {
+    let given = read_answers(&message, &mut at);
+    let forked = read_answers(&message, &mut at);
+    if given.len() != parts || forked.len() != forks {
         return None;
     }
-    Some((us, given))
+    Some((us, given, forked))
+}
+
+fn read_answers(message: &Vec<u32>, at: &mut usize) -> Vec<Vec<Option<u32>>> {
+    let (mut given, mut left) = (Vec::new(), next(message, at));
+    while left > 0 && *at < message.len() {
+        given.push(read_tokens(message, at));
+        left -= 1;
+    }
+    given
 }
 
 // A list where the largest number stands for nothing.
@@ -410,6 +449,16 @@ fn read_wants(message: &Vec<u32>, at: &mut usize) -> Vec<Want> {
         wants.push(Want { rows, drafts: read_list(message, at) });
     }
     wants
+}
+
+fn read_tries(message: &Vec<u32>, at: &mut usize) -> Vec<Try> {
+    let (mut tries, mut left) = (Vec::new(), next(message, at));
+    while left > 0 && *at < message.len() {
+        let (depth, token) = (next(message, at), next(message, at));
+        tries.push(Try { depth, token, drafts: read_list(message, at) });
+        left -= 1;
+    }
+    tries
 }
 
 fn read_choices(message: &Vec<u32>, at: &mut usize) -> Vec<Start> {
@@ -470,6 +519,21 @@ fn write_part(answer: &mut Vec<u32>, engine: &Engine, part: &Option<Part>) {
     }
 }
 
+fn write_forks(answer: &mut Vec<u32>, forks: &[Fork]) {
+    answer.push(low(forks.len() as u64));
+    for fork in forks {
+        answer.push(fork.depth);
+        answer.push(fork.part.slot);
+        answer.push(fork.part.from);
+        write_list(answer, fork.part.tokens.as_slice());
+        write_list(answer, fork.part.drafts.as_slice());
+        for table in fork.tables.as_slice() {
+            write_list(answer, table.as_slice());
+        }
+        write_copies(answer, fork.copies.as_slice());
+    }
+}
+
 fn write_one(answer: &mut Vec<u32>, engine: &Engine, part: &Part) {
     answer.push(part.slot);
     answer.push(part.from);
@@ -484,7 +548,7 @@ fn write_one(answer: &mut Vec<u32>, engine: &Engine, part: &Part) {
     }
 }
 
-fn write_answers(answers: &[Answer]) -> bool
+fn write_answers(answers: &[Answer], won: &Option<Won>) -> bool
     requires io { UsesOnlyStreams io.old }
     always io { Own UsesOnlyStreams io.log }
     ensures io { UsesOnlyStreams io.new }
@@ -503,6 +567,10 @@ fn write_answers(answers: &[Answer]) -> bool
             Some(Reason::Fault) => 3,
         });
         at += 1;
+    }
+    match won {
+        Some(won) => answer.extend_from_copies(&[1, won.slot, won.kept]),
+        None => answer.push(0),
     }
     write_message(&answer)
 }
