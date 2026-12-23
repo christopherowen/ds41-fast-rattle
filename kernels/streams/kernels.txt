@@ -1,8 +1,8 @@
 # FILE KERNEL STATE, where STATE is: ported RUST_KERNEL | off SWITCH (launched only with it) | never (nothing launches it) | todo
-include/ds41_c1_gpu_pipeline.cuh publish_draft todo 4 lines
-include/ds41_c1_gpu_pipeline.cuh publish_verified todo 6 lines
-include/ds41_c1_gpu_pipeline.cuh rollback todo 3 lines
-include/ds41_c1_gpu_pipeline.cuh verify_and_seed todo 7 lines
+include/ds41_c1_gpu_pipeline.cuh publish_draft ported ahead::tell_drafted off DS41_C1_GPU_PIPELINE=1
+include/ds41_c1_gpu_pipeline.cuh publish_verified ported ahead::tell_verified off DS41_C1_GPU_PIPELINE=1
+include/ds41_c1_gpu_pipeline.cuh rollback ported ahead::take_back off DS41_C1_GPU_PIPELINE=1
+include/ds41_c1_gpu_pipeline.cuh verify_and_seed ported ahead::check_draft off DS41_C1_GPU_PIPELINE=1
 include/ds41_decode_fused.cuh rt_csa2_flash_split_merge_ring_p12_kernel never 61 lines
 include/ds41_decode_fused.cuh rt_csa2_flash_split_merge_ring_pdl_p15i_kernel never launched
 include/ds41_decode_fused.cuh rt_csa2_swa_flash_attn_tc_p12_kernel never 270 lines
@@ -108,11 +108,11 @@ vision/ds41_vision_kernels.cu rope_cos_sin_2d_1214_kernel ported vision::patch_a
 vision/ds41_vision_kernels.cu swiglu_bf16_kernel ported vision::swiglu
 vision/ds41_vision_kernels.cu swiglu_split_bf16_kernel ported vision::swiglu_split
 src/runtime/36_debug.cuh p17c_l2_flush_kernel never launched
-include/ds41_pdl_fused_epilogue.cuh ds41_ring_reduce4_f32_fused_mhc_epilogue_kernel todo
-include/ds41_pdl_fused_epilogue.cuh ds41_ring_reduce4_f32_fused_mhc_epilogue_mcta_kernel todo
-include/ds41_pdl_fused_epilogue.cuh ds41_ring_unpack_bf16ag_fused_mhc_epilogue_kernel todo
-include/ds41_pdl_fused_epilogue.cuh ds41_ring_unpack_bf16ag_fused_mhc_epilogue_mcta_kernel todo
-include/ds41_pdl_fused_epilogue.cuh ds41_ring_wait_reduce4_f32_fused_mhc_1cta_kernel todo
+include/ds41_pdl_fused_epilogue.cuh ds41_ring_reduce4_f32_fused_mhc_epilogue_kernel ported ends::end_floats (<false, *>; no launch reaches <true, *>)
+include/ds41_pdl_fused_epilogue.cuh ds41_ring_reduce4_f32_fused_mhc_epilogue_mcta_kernel ported ends::end_floats_in_{10,5}
+include/ds41_pdl_fused_epilogue.cuh ds41_ring_unpack_bf16ag_fused_mhc_epilogue_kernel ported ends::end_quarters (<false, *, *, false>; no launch reaches <true, ...> and <..., true>)
+include/ds41_pdl_fused_epilogue.cuh ds41_ring_unpack_bf16ag_fused_mhc_epilogue_mcta_kernel ported ends::end_quarters_in_{10,5} and ends::end_striped_in_{10,5} (DS41_C1_RDMA_STRIPE=1)
+include/ds41_pdl_fused_epilogue.cuh ds41_ring_wait_reduce4_f32_fused_mhc_1cta_kernel ported ends::end_after_wait
 include/ds41_decode_fused.cuh rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel ported shared::shared_and_router_{8,16,32,48}
 include/ds41_decode_fused.cuh rt_fused_qkv_shard_mxfp8_p12_kernel ported dense::project_queries_*
 include/ds41_decode_fused.cuh rt_linear_mxfp8_tc_decode_p12_kernel ported dense::{floats,turned,coarse,coded,sent}_*

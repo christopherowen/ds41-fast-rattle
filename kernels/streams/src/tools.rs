@@ -507,3 +507,16 @@ pub fn sin_cos(x: f32) -> (f32, f32) {
 pub fn turned_by((x, y): (f32, f32), (sine, cosine): (f32, f32)) -> u32 {
     convert::cvt_bf16x2_f32(cosine.mul_add(x, -(sine * y)), cosine.mul_add(y, sine * x))
 }
+
+/// A barrier that says if any thread of the block came with `yes`.
+#[inline(always)]
+pub fn sync_any(yes: bool) -> bool {
+    let any: u32;
+    unsafe {
+        ptx_asm!(
+            "{ .reg .pred p, q; setp.ne.b32 p, %1, 0; bar.red.or.pred q, 0, p; selp.b32 %0, 1, 0, q; }",
+            out("=r") any, in("r") yes as u32, clobber("memory")
+        );
+    }
+    any != 0
+}

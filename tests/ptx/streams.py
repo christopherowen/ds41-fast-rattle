@@ -1,4 +1,5 @@
 """The model's four streams, the embedding and the vision encoder, kernels/streams."""
+import struct
 from inputs import *
 from ptx import TESTS, At, Call, Slice, Struct, main, test
 from ring import CONTROL, OPS, SLAB, STATE, Ring
@@ -558,6 +559,90 @@ for name_, registers_ in ('norm_projections', True), ('norm_projections_shared',
         given = 'gathered' if way == 'gathered' else None; ring = way == 'ring'
         return r.sides(b, Call(f'rt_fused_qkv_post_norms_pdl_p15i_kernel<{low(early)}, {low(registers)}>', (2, m + 1), 256, [given, 'queries', 'values', 'qn', 1, 'vn', int(kind != 'F32'), 'positions', 'speeds', 'codes', 'shifts', m, 1e-6, 'control' if ring else None, 'state' if ring else None]),
                        Call(name, (2, m + 1), 256, [part('gathered', way == 'gathered'), Slice('state', int(ring)), SLAB, Slice('queries'), Slice('values'), Slice('qn')] + either('vn', kind) + [Slice('positions'), Slice('speeds'), Slice('codes'), Slice('shifts'), m, 1e-6, int(early)]))
+
+
+# ---------------------------------------------------------------- ends.rs
+def ended(rng, m, keep=True, spread=False, op='four_scatter', split=0, **how):
+    """What the ranks sent for some rows, and all that a row's end reads and writes. A pair of bf16 also makes a good float."""
+    names = 'x post mix pre norm after rms out codes scales'; r = Ring(rng, send=m * 20480, receive=2 * m * 10240 + 256, aux=m * 5120, data=bf16, **how); r.begin(OPS[op], rows=m, split=split)
+    meeting = junk(rng, 31872, np.uint8); meeting[31104:31488] = 0; meeting[31488:] = raw(rng, 384); given = [n if n != 'out' or keep else None for n in names.split()]
+    return r, r.buffers(meeting=meeting) | row_inputs(rng, m, names, spread), given, [Slice('out', None if keep else 0) if n == 'out' else own(n, m) for n in names.split()]
+
+
+# The ways in which the parts come: the name here, the C++ kernel, its template arguments, and what the last collective was.
+WAYS = {'floats': ('floats', 0, 'reduce4_f32', 'false', dict(op='sum')), 'floats in waves': ('floats', 1, 'reduce4_f32', 'true', dict(op='four_sum')),
+        'quarters': ('quarters', 0, 'unpack_bf16ag', 'false, false, false', dict(op='scatter')), 'quarters in four waves': ('quarters', 1, 'unpack_bf16ag', 'true, false, false', dict()),
+        'quarters in two waves': ('quarters', 2, 'unpack_bf16ag', 'false, true, false', dict(op='two', split=2560)), 'striped': ('striped', 0, 'unpack_bf16ag', 'false, true, true', dict(op='two', split=3840))}
+ENDS = [dict(m=2, rank=0), dict(m=1, rank=1, last=2, keep=False), dict(m=3, rank=2, last=3), dict(m=1, rank=3, spread=True), dict(m=1, failed=1)]
+for way_ in WAYS:
+    for parts_ in 1, 10, 5:
+        for early_ in (False, True) if parts_ > 1 else (False,):  # A block has a row only if there are more than 28, which never start early or come striped.
+            if parts_ == 1 and way_ == 'striped': continue
+            @test(f"end_{way_}{f' in {parts_}' if parts_ > 1 else ''}{' early' if early_ else ''}", seeds=1, handover=LAST if parts_ > 1 else None, cases=ENDS + [dict(m=2, split=k) for k in (4096, 3840, 2560) if 'two' in way_ or way_ == 'striped'])
+            def _(rng, m, way=way_, parts=parts_, early=early_, **how):
+                name, number, theirs, template, last = WAYS[way]; r, b, given, mine = ended(rng, m, **last | how); floats_ = [None] if name == 'floats' else []
+                grid, block, suffix, some = (m + 1, 256, '', []) if parts == 1 else ((parts + 1, m + 1), 640 // parts, '_mcta', ['meeting'])
+                return r.sides(b, Call(f"ds41_ring_{theirs}_fused_mhc_epilogue{suffix}_kernel<{low(early)}, {f'{parts}, ' if some else ''}{template}>", grid, block, ['control', 'state', 0] + floats_ + given + some + [m, HIDDEN, 1e-6]),
+                               Call(f"end_{name}{f'_in_{parts}' if some else ''}", grid, block, [STATE, SLAB] + mine + [Slice('meeting', 1)] * len(some) + [number, 1e-6] + [int(early)] * len(some)))
+
+
+for waves_ in False, True:
+    @test('end_after_wait' + ' for waves' * waves_, module='engine', seeds=1, hints=True, cases=[dict(rank=k, last=k + 1) for k in range(4)] + [dict(flags=2, keep=False), dict(settled=False), dict(failed=1), dict(fault=2), dict(land=dict(but=(1, 0))), dict(land=dict(but=(2, 1)), flags=2), dict(direct=0, land=dict(done=0)), dict(direct=0, land=dict(done=7)), dict(op='gather_bytes'), dict(op=5, land=dict(done=0))])
+    def _(rng, waves=waves_, flags=1, op=None, land={}, **how):
+        r, b, given, mine = ended(rng, 1, **how); op = op or ('four_sum' if waves else 'sum'); r.begin(OPS.get(op, op), rows=1, flags=flags); r.land(**land)
+        return r.sides(b, Call(f'ds41_ring_wait_reduce4_f32_fused_mhc_1cta_kernel<true, {low(waves)}>', 2, 256, ['control', 'state', 0, None] + given + [HIDDEN, 1e-6, 40]), Call('end_after_wait', 2, 256, [CONTROL, STATE, SLAB] + mine + [1e-6, int(waves), 40]))
+
+
+# ---------------------------------------------------------------- ahead.rs
+def drafted(rng, base=130, primary=6, forks=((2, 3), (4, 1)), right=2, hit=None, follow=0, remaining=9, window=127, end=None, slot=1):
+    """A plan, and the model's tokens. `forks` has the depth and the length of each. The first `right` drafted tokens are right, and then the fork `hit` has the next one and `follow` more. The model's token `end` ends the text."""
+    rows = primary + sum(n for _, n in forks); tokens = rng.integers(2, 129280, 14); depth, places, lengths, at = [9] * 4, [0] * 4, [0] * 4, primary; model = rng.integers(2, 129280, 14)
+    for k, (d, n) in enumerate(forks): depth[k], places[k], lengths[k] = d, at, n; at += n
+    model[:right] = tokens[1:right + 1]
+    if hit is not None: first = places[hit]; model[right] = tokens[first]; model[first:first + follow] = tokens[first + 1:first + 1 + follow]
+    if end is not None: model[end] = 1
+    span = max([primary] + [d + n + 1 for d, n in forks]); of_forks = [k for k in range(6) if k != slot][:4]
+    plan = struct.pack('<40iQff', slot, base, remaining, 5, window, primary, rows, *tokens, 40, len(forks), span, *depth, *of_forks, *places, *lengths, int(rng.integers(1, 2 ** 63)), 0.7, 0.95)
+    it = np.zeros(14, [('score', 'f8'), ('token', 'i4'), ('unused', 'i4')]); it['token'] = model; it['score'] = rng.normal(size=14)
+    return plan, dict(winners=it.view(np.uint8), step=junk(rng, 6784, np.uint8)), span, of_forks
+
+
+CHECKED = [dict(), dict(right=5), dict(right=2, hit=0, follow=2), dict(right=2, hit=0), dict(right=4, hit=1), dict(right=4, hit=1, remaining=3), dict(right=3, end=1), dict(right=0, forks=(), window=20, base=20, primary=2), dict(right=1, window=100, primary=8, forks=((1, 1), (0, 1), (6, 1), (1, 1)), hit=0), dict(right=2, hit=0, follow=2, end=7)]
+@test('check_draft', cases=CHECKED + [dict(blk=7, protect=True), dict(blk=5, protect=True, right=5)])
+def _(rng, blk=5, protect=False, **how):
+    plan, b, *_ = drafted(rng, **how)
+    return b, Call('verify_and_seed<ds41::runtime::DistributedArgmaxCandidate>', 2, 1, [plan, 'winners', blk, 128815, protect, 'step']), Call('check_draft', 2, 1, [plan, Slice('winners'), blk, 128815, int(protect), Slice('step', 1)])
+
+
+TAKEN = [it | dict(base=base) for base in (130, 189) for it in (dict(), dict(right=5), dict(right=2, hit=0, follow=2), dict(right=2, hit=0, follow=1), dict(right=2, hit=0), dict(right=4, hit=1), dict(right=2, hit=0, follow=2, remaining=5), dict(right=4, remaining=3))]
+@test('take_back', seeds=1, cases=TAKEN + [dict(right=2, hit=0, follow=2, less=True), dict(right=4, forks=()), dict(right=2, hit=0, follow=2, wrong='pages'), dict(right=2, hit=0, follow=2, wrong='carry'), dict(right=2, hit=0, follow=1, base=131, wrong='even'), dict(right=2, hit=0, follow=2, base=191, wrong='stride')])
+def _(rng, less=False, wrong=None, layers=2, **how):
+    plan, b, span, of_forks = drafted(rng, **how); slots, stride = 6, 4; base = how.get('base', 130); right, primary = how.get('right', 2), 6; n = slots * 3
+    start = lambda slot: base if slot == 1 else base + right + 1
+    even_at = np.array([(start(k // 3) + 1) // 2 * 2 + 2 * j for k in range(n) for j in range(8)], np.int32); length = base + min(right + 1 + (how.get('follow', 0) + 1 if how.get('hit') is not None else 0), how.get('remaining', 9)); carry_at = np.full(n, length - 1, np.int32)
+    pages = rng.permutation(slots * 4 * stride).astype(np.int32); given = 2 if wrong == 'stride' else stride
+    if wrong == 'pages': pages[(of_forks[0] * 4 + 3) * stride + base // 64] = -1
+    if wrong == 'carry': carry_at[of_forks[0] * 3 + 1] = 5
+    if wrong == 'even': even_at[(of_forks[0] * 3 + 2) * 8:][:8] = 5
+    m = len(pages)
+    b |= dict(ring=raw(rng, slots * layers * 65536, np.uint16), before=raw(rng, slots * layers * 9 * 512, np.uint16), carry=raw(rng, n * 512, np.uint32), score=raw(rng, n * 512, np.uint32), even=raw(rng, n * 4096, np.uint32), even_score=raw(rng, n * 4096, np.uint32),
+              carry_at=carry_at, even_at=even_at, pages=pages, whole=raw(rng, 1 if less else m * 32768, np.uint16), index=raw(rng, 1 if less else m * 8192, np.uint16), packed=raw(rng, m * 64 * 288), packed_index=raw(rng, m * 4352))
+    maybe = lambda it: None if less else it; some = lambda it: Slice(it, 0 if less else None); grid = span * layers + 7
+    view = Struct('QQi4xQQQQQQQi4xQQQQ', 'ring', 'before', layers, 'carry', 'score', 'even', 'even_score', 'carry_at', 'even_at', 'pages', given, maybe('whole'), maybe('index'), 'packed', 'packed_index')
+    return b, [Call('verify_and_seed<ds41::runtime::DistributedArgmaxCandidate>', 1, 1, [plan, 'winners', 5, 7, False, 'step']), Call('rollback<__nv_bfloat16>', grid, 256, [plan, 'step', view])], \
+        [Call('check_draft', 1, 1, [plan, Slice('winners'), 5, 7, 0, Slice('step', 1)]), Call('take_back', grid, 256, [plan, Slice('step', 1), Slice('ring'), Slice('before'), layers, Slice('carry'), Slice('score'), Slice('even'), Slice('even_score'), Slice('carry_at'), Slice('even_at'), Slice('pages'), given, some('whole'), some('index'), Slice('packed'), Slice('packed_index')])]
+
+
+@test('tell_verified')
+def _(rng):
+    b = dict(step=junk(rng, 6784, np.uint8), told=junk(rng, 1024, np.uint8))
+    return b, Call('publish_verified<0>', 2, 1, ['step', 'told', 2 ** 40 + 7]), Call('tell_verified', 2, 1, [Slice('step', 1), Slice('told', 1), 2 ** 40 + 7]), (), dict(step={})
+
+
+@test('tell_drafted', cases=[dict(first=5, all=7), dict(first=0, all=10), dict(first=5, all=5)])
+def _(rng, first, all):
+    b = dict(proposals=raw(rng, 480), told=junk(rng, 1024, np.uint8))
+    return b, Call('publish_draft<0>', 2, 1, ['proposals', first, all, 'told', 2 ** 40 + 7]), Call('tell_drafted', 2, 1, [Slice('proposals', all), first, Slice('told', 1), 2 ** 40 + 7])
 
 
 # ---------------------------------------------------------------- shared.rs

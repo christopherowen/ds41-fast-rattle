@@ -12,7 +12,7 @@ use crate::tools::{either, load_cg, place, start_next_kernel};
 use crate::wire::last_of;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32, DeviceAtomicU32, SystemAtomicU32};
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, device, fence, kernel, launch_bounds, launch_contract, thread,
+    DisjointSlice, SharedArray, cuda_module, device, fence, kernel, launch_bounds, launch_contract, thread,
     warp,
 };
 use ds41_common::{put, wait_for_the_kernel_before};

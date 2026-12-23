@@ -15,7 +15,7 @@ use cuda_device::{
 use ds41_common::{put, wait_for_the_kernel_before};
 
 /// Words of 16 bytes in a stream of a row.
-const STREAM: usize = 640;
+pub const STREAM: usize = 640;
 
 /// The sum of the squares of a pair, which with `exact` are taken in f64.
 #[inline(always)]
@@ -26,7 +26,7 @@ fn squares(exact: bool, (x, y): (f32, f32)) -> f64 {
 /// Eight new values of each stream, the values that `premix` mixes from them, and the sums of squares of both.
 #[device]
 #[inline(always)]
-fn step(
+pub fn step(
     exact: bool, by: [[f32; 5]; 4], premix: [f32; 4], old: [[u32; 4]; 4], sub: [u32; 4],
 ) -> ([[u32; 4]; 4], [u32; 4], f64, f64) {
     let new = [update(by[0], old, sub), update(by[1], old, sub), update(by[2], old, sub), update(by[3], old, sub)];
@@ -73,7 +73,7 @@ fn narrowed(from: &[u128], at: usize) -> [u32; 4] {
 /// Adds up two numbers over a warp. The first lane has the totals.
 #[device]
 #[inline(always)]
-fn add_warp(mut a: f64, mut b: f64) -> (f64, f64) {
+pub fn add_warp(mut a: f64, mut b: f64) -> (f64, f64) {
     #[unroll]
     for step in 0..5u32 {
         a += warp::shuffle_down_f64(a, 16 >> step);
@@ -89,6 +89,7 @@ macro_rules! eight {
         $of[at] + $of[at + 1] + $of[at + 2] + $of[at + 3] + $of[at + 4] + $of[at + 5] + $of[at + 6] + $of[at + 7]
     }};
 }
+pub(crate) use eight;
 
 /// One over the root mean square of `$count` values with this sum of squares.
 macro_rules! inverse {
@@ -96,6 +97,7 @@ macro_rules! inverse {
         (1.0 / ($squares / $count + $epsilon as f64).sqrt()) as f32
     };
 }
+pub(crate) use inverse;
 
 /// The four old streams at word `$from`.
 macro_rules! four_streams {
@@ -103,6 +105,7 @@ macro_rules! four_streams {
         [words($of[$from]), words($of[$from + STREAM]), words($of[$from + 2 * STREAM]), words($of[$from + 3 * STREAM])]
     };
 }
+pub(crate) use four_streams;
 
 /// Stores the four new streams at word `$to`.
 macro_rules! put_streams {
@@ -113,6 +116,7 @@ macro_rules! put_streams {
         put!($after, $to + 3 * STREAM, whole($new[3]));
     };
 }
+pub(crate) use put_streams;
 
 /// Normalizes and quantizes the four values of a thread at `$at` in units of four, and stores them, their codes, and
 /// the scale of the eight threads' 32 values.
