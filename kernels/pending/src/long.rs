@@ -1,4 +1,4 @@
-//! For `mover/src/long.rs`: the layers of a long prompt. All but the last six are in `kernels/prefill`.
+//! For `mover/src/long.rs`: the layers of a long prompt. They are in `kernels/prefill`, or it says where.
 //!
 //! The ports of `up_96`, `up_by_sm` and `down` take the experts' matrices as tables of slices and of descriptions, such
 //! as `&[&[u8]]`, and `down` takes the ring's memory as plain elements. The mover has the addresses of the matrices as
@@ -456,6 +456,55 @@ pub mod kernels {
         experts: &[u128], post: &[f32], mix: &[f32], band: u32, stride: u32,
     ) {
         let _ = (launch, streams, attention, first_post, first_mix, experts, post, mix, band, stride);
+        panic!();
+    }
+
+    /// `rt_prefill_rope_tail64_bf16_kernel` (include/ds41_prefill_opt.cuh:2865), in `kernels/prefill`: turns the last 64
+    /// numbers of each head by the row's position.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (32, 8, 1), requires = (speeds.len() == 32))]
+    pub fn turn_heads(
+        x: DisjointSlice<u32, Grid>, positions: &[i32], speeds: &[f32], rows: u32, heads: u32, dim: u32,
+    ) {
+        let _ = (launch, x, positions, speeds, rows, heads, dim);
+        panic!();
+    }
+
+    /// `lctx_pack_iq_bf16_to_mxf4_kernel` (include/ds41_csa2_longctx.cuh), in `kernels/attention`: the index's queries
+    /// as e2m1 codes with four scales for each head. The port has a type of its own for a row of `packed`.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(128)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
+        values.len() == 512 * packed.len(),
+    ))]
+    pub fn pack_queries(values: &[Quad], packed: DisjointSlice<[Quad; 136]>, rounded: DisjointSlice<Quad>) {
+        let _ = (launch, values, packed, rounded);
+        panic!();
+    }
+
+    /// `lctx_scale_index_weights_kernel` (include/ds41_csa2_longctx.cuh:785), in `kernels/attention`: rounds how much
+    /// each head counts to bf16, and divides it by 64.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1))]
+    pub fn scale_weights(weights: DisjointSlice<f32>) {
+        let _ = (launch, weights);
+        panic!();
+    }
+
+    /// `lctx_resolve_topk_phys_rows_kernel` (include/ds41_csa2_longctx.cuh:687), in `kernels/attention`: where the
+    /// entries that a row has chosen are in memory, or -1.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        source < 4, slots.len() == top_counts.len(), tops.len() == 512 * top_counts.len(), entries.len() == tops.len(),
+    ))]
+    pub fn find_entries(
+        tops: &[i32], top_counts: &[i32], slots: &[i32], pages: &[i32], entries: DisjointSlice<i32>, source: u32,
+        pages_per_slot: u32,
+    ) {
+        let _ = (launch, tops, top_counts, slots, pages, entries, source, pages_per_slot);
         panic!();
     }
 }

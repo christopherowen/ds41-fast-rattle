@@ -6,7 +6,7 @@ use super::{Halves, Rows};
 use crate::device::{Device, Stream};
 use crate::error::Result;
 use crate::kernels::On;
-use crate::long::{TOP, plan::Batch};
+use crate::long::{TOP, plan::Batch, search::Queries};
 use crate::memory::{Buffer, Fixed, Read};
 use crate::model::{RANKS, SOURCES};
 use crate::not_ported;
@@ -14,12 +14,15 @@ use crate::pass::Pass;
 use crate::ring::Sent;
 use crate::slots::Slots;
 use crate::weights::{Layer, Weights};
+use std::ops::Range;
 
 /// What attention has on the GPU for itself, such as `d_q_local` and `d_comp_topk`.
 pub struct Attention {
     /// How many entries each row has chosen, and among how many. They start at zero with the row's token.
     /// `d_comp_topk_n` and `d_cand_count`.
     pub chosen: Buffer<u32>,
+    /// These entries, by their number in the slot. `d_comp_topk`.
+    pub tops: Buffer<i32>,
     pub candidates: Buffer<u32>,
     /// Where these entries are in `Slots::entries`, for the own rows of a long prompt. A source finds them once for all
     /// layers up to the next one. `d_cqsp64_topk_phys`.
@@ -55,6 +58,7 @@ impl Attention {
         let most = (most + 3).next_multiple_of(4);
         Ok(Self {
             chosen: device.zeros("d_comp_topk_n", most)?,
+            tops: device.zeros("d_comp_topk", most * TOP)?,
             candidates: device.zeros("d_cand_count", most)?,
             found: device.zeros("d_cqsp64_topk_phys", most / RANKS * TOP)?,
             speeds: device.fixed("d_rope_freqs", &speeds())?,
@@ -66,8 +70,9 @@ impl Attention {
         on.read(&self.speeds, if layer < SOURCES[0] { 0..SPEEDS } else { SPEEDS..2 * SPEEDS })
     }
 
-    /// A source layer of a long prompt makes entries of the keys of a batch, in `rows.input`, and all ranks get those
-    /// of all. `run_mb_write_kv_and_index` of `28_prefill_pingpong.cuh`.
+    /// A source layer of a long prompt makes entries of a batch, whose rows are in `rows.input`. Each rank makes those of
+    /// its own rows, and the ring takes them to the others on `side.comm`. `run_kv_source_write` of
+    /// `24_engram_kv_write.cuh`.
     #[allow(clippy::too_many_arguments)]
     pub fn compress_batch(
         &mut self, _on: On<'_>, _layer: &Layer, _number: usize, _batch: &Batch, _slots: &mut Slots, _pass: &Pass,
@@ -76,14 +81,14 @@ impl Attention {
         not_ported!("the compressed entries of a long prompt")
     }
 
-    /// Then it searches among the entries for each own row of the batch, and leaves what it has chosen in `found` and
-    /// `chosen`. `run_mb_indexer` and `lctx_resolve_topk_phys_rows_kernel`.
+    /// Searches among all entries of a slot for some rows of the pass, whose queries are in `rows.shared`, and leaves
+    /// the best 512 of each in `tops` and `chosen`. `launch_prefill_mxf4_full_indexer` of `23_cqsp_comm.cuh`.
     #[allow(clippy::too_many_arguments)]
-    pub fn choose_batch(
-        &mut self, _on: On<'_>, _layer: &Layer, _number: usize, _batch: &Batch, _slots: &mut Slots, _pass: &Pass,
+    pub fn search(
+        &mut self, _on: On<'_>, _own: Range<usize>, _number: usize, _queries: &Queries, _slots: &Slots, _pass: &Pass,
         _rows: &mut Rows,
     ) -> Result<()> {
-        not_ported!("the search of a long prompt's rows")
+        not_ported!("the search among all entries of a slot")
     }
 
     /// Reads `rows.codes` with `rows.scales`, and leaves the sum over all ranks in `rows.output`.

@@ -14,6 +14,7 @@ mod bands;
 pub mod experts;
 mod mixes;
 pub mod plan;
+pub mod search;
 
 use crate::check;
 use crate::device::{Device, Event};
