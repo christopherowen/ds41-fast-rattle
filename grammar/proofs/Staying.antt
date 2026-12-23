@@ -1,0 +1,495 @@
+-- A step leads from a state that is right to another one.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.grammar.crate.proofs.Characters use FineChar, FineRead, stays
+from Rattle.grammar.crate.proofs.Fine use Fine, FineList, FineObject, FineOuter, FinePlace, NameLeft
+from Rattle.grammar.crate.proofs.Naming use FineLike, grow-all
+from Rattle.grammar.crate.proofs.Opening use some-word
+from Rattle.grammar.crate.proofs.Reading use last-of, last-one, not-zero, popped, pushed, room-is
+from Rattle.grammar.crate.proofs.Search use found, nowhere
+from Rattle.grammar.crate.proofs.Words use found-word, goes-on-is, is-none, is-some, take-length, take-more
+from Rattle.grammar.specs use
+    AtMost, GoodList, GoodNames, GoodNodes, GoodNumbers, GoodObject, GoodTexts, after_item, after_name, after_number, after_open, any_left, at,
+    at_place, below, closes, ended, find_left, find_word, first_of, from_of, goes_on, has, in_number, in_number_of, in_text_of, is_left, is_space, is_some, look, names_from,
+    next_count, opens, opens_list, opens_number, opens_object, opens_text, opens_word, quote, room_in, spaced, stage_next, step, step_after, step_any_name,
+    step_at, step_char, step_colon, step_list, step_name, step_next, step_number, step_number_of, step_object, step_text, step_text_of,
+    step_value, step_word, unused, with, word_length, in_text, in_texts, letter, found_text, more_names, all_there, GoodOthers, add_all, bytes_of, end_name, found_name, in_any_name, in_list, in_object, is_between,
+    known_name, first_name, whole_name, stage_ends, in_numbers, in_stage, has_word, found_number
+from Rattle.grammar.types use
+    chars-Char as Char, chars-Read as Read, node-Grammar as Grammar, node-List as Items, node-Name as Name, node-Node as Node, node-Numbers as Numbers,
+    node-Object as Object, node-Texts as Texts, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage,
+    state-State as State, state-Used as Used, state-Word as Word
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, length-append, length-reverse, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append_assoc, reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (nodes : List Node) (good : GoodNodes nodes) where
+  abbrev pub FineNext : Option State → Type 0
+  FineNext none = Unit {0}
+  FineNext (some state) = Fine nodes state
+
+  abbrev pub FineNextPlace : (deep : ℕ) → Option Place → Type 0
+  FineNextPlace _ none = Unit {0}
+  FineNextPlace deep (some place) = FinePlace nodes deep place
+
+  -- Either none, or this one.
+  either : (may : Bool) (state : State) → (may ≡ true → Fine nodes state) → FineNext (cond may (some state) none)
+  either true state fine = fine refl
+  either false _ _ = tt
+
+  either-place : (deep : ℕ) (may : Bool) (place : Place) → (may ≡ true → FinePlace nodes deep place)
+      → FineNextPlace deep (cond may (some place) none)
+  either-place deep true place fine = fine refl
+  either-place deep false _ _ = tt
+
+  mod _ (stack : List Open) (outer : FineOuter nodes (reverse stack)) where
+    deep : ℕ
+    deep = length stack
+
+    placed : (place : Option Place) → FineNextPlace (length stack) place → FineNext (at_place stack place)
+    placed none _ = tt
+    placed (some place) fine = (outer, fine)
+
+    spaced-stays : (place : Place) (most : ℕ) → FinePlace nodes (length stack) place → FineNext (spaced stack place most)
+    spaced-stays place zero _ = tt
+    spaced-stays place (suc most) fine = rw (not-zero most) (outer, fine)
+
+    with-spaces-stays : (place : Place) (most c : ℕ) (other : Option State) → FinePlace nodes (length stack) place → FineNext other
+        → FineNext (cond (is_space c) (spaced stack place most) other)
+    with-spaces-stays place most c other fine then = go (is_space c)
+      where
+        go : (space : Bool) → FineNext (cond space (spaced stack place most) other)
+        go true = spaced-stays place most fine
+        go false = then
+
+    pushed-stays : (it : Open) (place : Place) → FineOuter nodes (it ∷ reverse stack) → FinePlace nodes (suc (length stack)) place
+        → Fine nodes (at (stack ++ [ it ]) place)
+    pushed-stays it place fine there =
+        let long : length (stack ++ [ it ]) ≡ suc (length stack) = omega only (length-append stack [ it ]) in
+        rw (pushed nodes stack it, long) (fine, there)
+
+    -- ## Values
+
+    text-opens-stays : (which : ℕ) (texts : Texts) → (look nodes which).text ≡ texts → GoodTexts texts
+        → FineNextPlace (length stack) (opens_text which texts)
+    text-opens-stays which Texts.Never _ _ = tt
+    text-opens-stays which (Texts.Any least most) _ fine = ((tt, none-yet most), fine)
+      where
+        none-yet : (most : Option ℕ) → AtMost most 0
+        none-yet none = tt
+        none-yet (some _) = omega
+    text-opens-stays which (Texts.These words) is fine = go (get_elem? words 0) refl
+      where
+        go : (it : Option (List ℕ)) → get_elem? words 0 ≡ it → FinePlace nodes (length stack) (Place.TextOf which 0 0)
+        go none nobody = absurd (some-word words fine.0 nobody)
+        go (some []) there = absurd (fine.1 0 there)
+        go (some (c ∷ word)) there = (words, c ∷ word, is, there, omega)
+
+    in-number : (fractions : Bool) (stage : Option Stage) → FineNextPlace (length stack) (in_number fractions stage)
+    in-number fractions none = tt
+    in-number fractions (some _) = tt
+
+    number-opens-stays : (which c : ℕ) (numbers : Numbers) → (look nodes which).number ≡ numbers
+        → FineNextPlace (length stack) (opens_number which numbers c)
+    number-opens-stays which c Numbers.Never _ = tt
+    number-opens-stays which c (Numbers.Any fractions) _ = in-number fractions (stage_next fractions Stage.Start c)
+    number-opens-stays which c (Numbers.These []) _ = tt
+    number-opens-stays which c (Numbers.These (word ∷ words)) is = go (find_word word 0 c (word ∷ words)) refl
+      where
+        go : (next : Option ℕ) → find_word word 0 c (word ∷ words) ≡ next → FineNextPlace (length stack) (in_number_of which 1 next)
+        go none _ = tt
+        go (some next) here =
+            let (other, there, _, long) = found-word (word ∷ words) word 0 c next omega here in (word ∷ words, other, is, there, long)
+
+    object-opens-stays : (which : ℕ) (object : Option Object) → (look nodes which).object ≡ object → GoodObject nodes object
+        → FineNextPlace (length stack) (opens_object which (12 - length stack) object)
+    object-opens-stays which none _ _ = tt
+    object-opens-stays which (some object) is fine =
+        either-place (length stack) (leb object.from (12 - length stack)) (Place.Object which) λ fits.
+          let small : object.from ≤ 12 - length stack = grind_qf only fits in
+          (omega only (small, fine.0), (object, is, omega only (small, fine.0), tt))
+
+    list-opens-stays : (which : ℕ) (list : Option Items) → (look nodes which).list ≡ list → GoodList nodes list
+        → FineNextPlace (length stack) (opens_list which (12 - length stack) list)
+    list-opens-stays which none _ _ = tt
+    list-opens-stays which (some list) is fine =
+        either-place (length stack) (leb list.from (12 - length stack)) (Place.List which) λ fits.
+          let small : list.from ≤ 12 - length stack = grind_qf only fits in
+          let deep : length stack < 12 = grind_qf only (small, fine.0) in
+          (deep, (list, is, needed (eqb list.least 0) refl small, tt))
+      where
+        needed : (none_needed : Bool) → none_needed ≡ eqb list.least 0 → list.from ≤ 12 - length stack
+            → list.least ≤ 0 ⊎ from_of nodes list.items ≤ 11 - length stack
+        needed true none_needed _ = inl (grind_qf only none_needed)
+        needed false some_needed small = inr (grind_qf only (some_needed, small, fine.0))
+
+    word-opens-stays : (may : Bool) (word : Word) → FineNextPlace (length stack) (opens_word may word)
+    word-opens-stays false _ = tt
+    word-opens-stays true Word.True = (omega, omega)
+    word-opens-stays true Word.False = (omega, omega)
+    word-opens-stays true Word.Null = (omega, omega)
+
+    pub value-stays : (which most c : ℕ) → FinePlace nodes (length stack) (Place.Value which)
+        → FineNext (step_value nodes stack which most c)
+    value-stays which most c fine =
+        with-spaces-stays (Place.Value which) most c _ fine (go (leb (length stack) 12))
+      where
+        node : Node
+        node = look nodes which
+
+        opened : (a b d e f g : Bool)
+            → FineNextPlace (length stack) (cond a (opens_text which node.text) (cond b (opens_object which (12 - length stack) node.object)
+                  (cond d (opens_list which (12 - length stack) node.list) (cond e (opens_word node.yes Word.True)
+                    (cond f (opens_word node.no Word.False) (cond g (opens_word node.null Word.Null) (opens_number which node.number c)))))))
+        opened true _ _ _ _ _ = text-opens-stays which node.text refl (good which).1
+        opened false true _ _ _ _ = object-opens-stays which node.object refl (good which).3
+        opened false false true _ _ _ = list-opens-stays which node.list refl (good which).4
+        opened false false false true _ _ = word-opens-stays node.yes Word.True
+        opened false false false false true _ = word-opens-stays node.no Word.False
+        opened false false false false false true = word-opens-stays node.null Word.Null
+        opened false false false false false false = number-opens-stays which c node.number refl
+
+        go : (fits : Bool) → FineNext (cond fits (at_place stack (opens (look nodes which) which (12 - length stack) c)) none)
+        go false = tt
+        go true = placed (opens (look nodes which) which (12 - length stack) c)
+            (opened (eqb c 34) (eqb c 123) (eqb c 91) (eqb c 116) (eqb c 102) (eqb c 110))
+
+    -- ## Words and texts
+
+    pub word-stays : (word : Word) (i c : ℕ) → FinePlace nodes (length stack) (Place.Word word i) → FineNext (step_word stack word i c)
+    word-stays word i c (begun, short) = go (eqb c (letter word i)) (leb (word_length word - 1) i) refl
+      where
+        go : (right over : Bool) → over ≡ leb (word_length word - 1) i
+            → FineNext (cond right (cond over (some (ended stack)) (some (at stack (Place.Word word (i + 1))))) none)
+        go false _ _ = tt
+        go true true _ = (outer, tt)
+        go true false over = let more : i < word_length word - 1 = grind_qf only over in (outer, (omega, omega only more))
+
+    in-text-stays : (least : ℕ) (most : Option ℕ) (count : ℕ) (read : Option Read) → FineRead read → AtMost most count → AtMost most least
+        → FineNext (in_text stack least most count read)
+    in-text-stays least most count none _ _ _ = tt
+    in-text-stays least most count (some read) fine few enough = (outer, ((fine, few), enough))
+
+    counted-stays : (least : ℕ) (most : Option ℕ) (count : ℕ) → below most count ≡ true → AtMost most (next_count least most count)
+    counted-stays least none count _ = tt
+    counted-stays least (some most) count may = grind_qf only may
+
+    pub text-stays : (least : ℕ) (most : Option ℕ) (count : ℕ) (char : Char) (c : ℕ)
+        → FinePlace nodes (length stack) (Place.Text least most count char) → FineNext (step_text stack least most count char c)
+    text-stays least most count char c ((fine, few), enough) = go char (stays char c fine)
+      where
+        between : (quoted closing may : Bool) → may ≡ below most count → (read : Option Read) → FineRead read
+            → FineNext (cond quoted (cond closing (some (ended stack)) none)
+                (cond may (in_text stack least most (next_count least most count) read) none))
+        between true true _ _ _ _ = (outer, tt)
+        between true false _ _ _ _ = tt
+        between false _ true may read fine = in-text-stays least most (next_count least most count) read fine
+            (counted-stays least most count (sym may)) enough
+        between false _ false _ _ _ = tt
+
+        go : (char : Char) → FineRead (step_char char c) → FineNext (step_text stack least most count char c)
+        go Char.Between fine = between (eqb c 34) (leb least count) (below most count) refl (step_char Char.Between c) fine
+        go (Char.Raw left low high) fine = in-text-stays least most count (step_char (Char.Raw left low high) c) fine few enough
+        go Char.Escape fine = in-text-stays least most count (step_char Char.Escape c) fine few enough
+        go (Char.Hex left value) fine = in-text-stays least most count (step_char (Char.Hex left value) c) fine few enough
+        go (Char.Pair high) fine = in-text-stays least most count (step_char (Char.Pair high) c) fine few enough
+        go (Char.PairEscape high) fine = in-text-stays least most count (step_char (Char.PairEscape high) c) fine few enough
+        go (Char.PairHex high left value) fine = in-text-stays least most count (step_char (Char.PairHex high left value) c) fine few enough
+
+    pub text-of-stays : (which like i c : ℕ) → FinePlace nodes (length stack) (Place.TextOf which like i)
+        → FineNext (in_texts (look nodes which).text λ words. step_text_of stack which words like i c)
+    text-of-stays which like i c (words, word, is, there, short) = rw (is, there) (go (find_word word i c words) refl)
+      where
+        go : (next : Option ℕ) → find_word word i c words ≡ next → FineNext (found_text stack which words i next)
+        go none _ = tt
+        go (some next) here =
+            let (other, there', _, long) = found-word words word i c next (omega only short) here in
+            rw (there') (over next other there' (leb (length other) (i + 1)) refl)
+          where
+            over : (next : ℕ) (other : List ℕ) → get_elem? words next ≡ some other → (whole : Bool) → whole ≡ leb (length other) (i + 1)
+                → Fine nodes (cond whole (ended stack) (at stack (Place.TextOf which next (i + 1))))
+            over next other there' true _ = (outer, tt)
+            over next other there' false more = (outer, (words, other, is, there', grind_qf only more))
+
+    -- ## After a value
+
+    closes-stays : (names : List Name) (used : Used) → FineNext (closes stack names used)
+    closes-stays names used = either (all_there names used) (ended stack) (λ _. (outer, tt))
+
+    name-left : (object : Object) (used : Used) → more_names nodes object used (room_in stack) ≡ true
+        → NameLeft nodes object.others object.names used (11 - length stack)
+    name-left object used = go object.others
+      where
+        go : (others : Option ℕ) → elim others [ none ↦ any_left nodes object.names used (room_in stack) | some _ ↦ true ] ≡ true
+            → NameLeft nodes others object.names used (11 - length stack)
+        go none left = subst (λ room. any_left nodes object.names used room ≡ true) (room-is nodes stack ∙ ap (λ n. 11 - n) (length-reverse stack)) left
+        go (some _) _ = tt
+
+    after-name-stays : (which : ℕ) (object : Object) (used : Used) (c : ℕ) → (look nodes which).object ≡ some object → length stack < 12
+        → names_from nodes object.names ≤ 11 - length stack → FineNext (after_name nodes stack which object used c)
+    after-name-stays which object used c is small fits = go (eqb c 125) (eqb c 44) (more_names nodes object used (room_in stack)) refl
+      where
+        go : (closing comma left : Bool) → left ≡ more_names nodes object used (room_in stack)
+            → FineNext (cond closing (closes stack object.names used) (cond (comma && left) (some (at stack (Place.Next which used))) none))
+        go true _ _ _ = closes-stays object.names used
+        go false true true left = (outer, (small, (object, is, fits, name-left object used (sym left))))
+        go false true false _ = tt
+        go false false _ _ = tt
+
+    after-item-stays : (which : ℕ) (list : Items) (count c : ℕ) → (look nodes which).list ≡ some list → length stack < 12
+        → from_of nodes list.items ≤ 11 - length stack → FineNext (after_item stack which list count c)
+    after-item-stays which list count c is small fits = go (eqb c 93) (leb list.least count) (eqb c 44) (below list.most count) refl
+      where
+        go : (closing enough comma may : Bool) → may ≡ below list.most count
+            → FineNext (cond closing (cond enough (some (ended stack)) none)
+                (cond (comma && may)
+                  (some (at (stack ++ [ Open.List which (next_count list.least list.most count) ]) (Place.Value list.items))) none))
+        go true true _ _ _ = (outer, tt)
+        go true false _ _ _ = tt
+        go false _ true true may =
+            let same : length (reverse stack) ≡ length stack = length-reverse stack in
+            pushed-stays (Open.List which (next_count list.least list.most count)) (Place.Value list.items)
+              ((omega only (small, same), (list, is, omega only (fits, same), counted-stays list.least list.most count (sym may)), outer))
+              (omega only small, omega only (fits, small))
+        go false _ true false _ = tt
+        go false _ false _ _ = tt
+
+    -- ## Names
+
+    left-fits : (i : ℕ) (name : Name) (used : Used) → is_left nodes used (room_in stack) i name ≡ true
+        → has used i ≡ false × from_of nodes name.value ≤ 11 - length stack
+    left-fits i name used left =
+        let same : room_in stack ≡ 11 - length stack = room-is nodes stack ∙ ap (λ n. 11 - n) (length-reverse stack) in
+        grind_qf only (left, same)
+
+    quote-stays : (which : ℕ) (object : Object) (used : Used) → (look nodes which).object ≡ some object → length stack < 12
+        → names_from nodes object.names ≤ 11 - length stack → FineNext (quote nodes stack which object used)
+    quote-stays which object used is small fits = go object.others refl ((subst (GoodObject nodes) is ((good which).3)).3)
+      where
+        go : (others : Option ℕ) → object.others ≡ others → GoodNames others object.names → FineNext (elim others [
+              | none ↦ cond (any_left nodes object.names used (room_in stack)) (some (at stack (Place.Name which used 0 0))) none
+              | some _ ↦ some (at stack (Place.AnyName which used Char.Between (first_name object.names)))
+            ])
+        go none others names = either (any_left nodes object.names used (room_in stack)) (at stack (Place.Name which used 0 0)) λ left.
+            let (i, here) = is-some (first_of (is_left nodes used (room_in stack)) 0 object.names) left in
+            let (name, there, good_one) = found (is_left nodes used (room_in stack)) object.names here in
+            let (free, room) = left-fits i name used good_one in
+            let (first, first_there) = at-first object.names i name there in
+            (outer, (small, (object, is, fits,
+              (first, others, first_there, names.1 0 first first_there, (i, name, name.written, there, refl, free, room)))))
+          where
+            at-first : (names : List Name) (i : ℕ) (name : Name) → get_elem? names i ≡ some name
+                → (first : Name) × (get_elem? names 0 ≡ some first)
+            at-first [] i name never = absurd (grind only never)
+            at-first (first ∷ _) _ _ _ = (first, refl)
+        go (some other) others names = (outer, (small, (object, is, fits, (other, [], others, tt, right object.names))))
+          where
+            right : (names : List Name) → FineLike names [] (first_name names)
+            right [] = λ i name more there _. grind only there
+            right (name ∷ _) = (name, refl, omega, refl)
+
+    pub object-stays : (which most c : ℕ) → FinePlace nodes (length stack) (Place.Object which)
+        → FineNext (in_object (look nodes which).object λ object. step_object nodes stack which object most c)
+    object-stays which most c (small, (object, is, fits, _)) =
+        rw (is) (with-spaces-stays (Place.Object which) most c _ (small, (object, is, fits, tt)) (go (eqb c 125) (eqb c 34)))
+      where
+        go : (closing quoted : Bool)
+            → FineNext (cond closing (closes stack object.names unused) (cond quoted (quote nodes stack which object unused) none))
+        go true _ = closes-stays object.names unused
+        go false true = quote-stays which object unused is small fits
+        go false false = tt
+
+    pub next-stays : (which : ℕ) (used : Used) (most c : ℕ) → FinePlace nodes (length stack) (Place.Next which used)
+        → FineNext (in_object (look nodes which).object λ object. step_next nodes stack which object used most c)
+    next-stays which used most c (small, (object, is, fits, left)) =
+        rw (is) (with-spaces-stays (Place.Next which used) most c _ (small, (object, is, fits, left)) (go (eqb c 34)))
+      where
+        go : (quoted : Bool) → FineNext (cond quoted (quote nodes stack which object used) none)
+        go true = quote-stays which object used is small fits
+        go false = tt
+
+    pub colon-stays : (which : ℕ) (used : Used) (value most c : ℕ) → FinePlace nodes (length stack) (Place.Colon which used value)
+        → FineNext (step_colon stack which used value most c)
+    colon-stays which used value most c (small, (object, is, fits, room)) =
+        with-spaces-stays (Place.Colon which used value) most c _ (small, (object, is, fits, room))
+          (either (eqb c 58) (at (stack ++ [ Open.Object which used ]) (Place.Value value)) λ _.
+            let same : length (reverse stack) ≡ length stack = length-reverse stack in
+            pushed-stays (Open.Object which used) (Place.Value value)
+              ((omega only (small, same), (object, is, omega only (fits, same), tt), outer)) (omega only small, omega only (room, small)))
+
+    pub name-stays : (which : ℕ) (used : Used) (like i c : ℕ) → FinePlace nodes (length stack) (Place.Name which used like i)
+        → FineNext (in_object (look nodes which).object λ object. step_name nodes stack which object.names used like i c)
+    name-stays which used like i c (small, (object, is, fits, (name, others, there, short, _))) =
+        rw (is, there) (go (find_left nodes object.names used (room_in stack) name.written i c) refl)
+      where
+        search : find_left nodes object.names used (room_in stack) name.written i c
+            ≡ first_of (λ j other. goes_on (take i name.written) c other.written && is_left nodes used (room_in stack) j other) 0 object.names
+        search = grind_qf only short
+
+        go : (next : Option ℕ) → find_left nodes object.names used (room_in stack) name.written i c ≡ next
+            → FineNext (found_name object.names stack which used i next)
+        go none _ = tt
+        go (some next) here =
+            let (other, there', both_fit) = found
+                (λ j other. goes_on (take i name.written) c other.written && is_left nodes used (room_in stack) j other) object.names
+                (sym search ∙ here) in
+            let (more, split) = goes-on-is (take i name.written) c other.written (grind_qf only both_fit) in
+            let (free, room) = left-fits next other used (grind_qf only both_fit) in
+            let same = take-more (take i name.written) i c more other.written (take-length i name.written (omega only short)) split in
+            let after : other.written ≡ take (i + 1) other.written ++ more =
+                split ∙ sym (append_assoc (take i name.written) [ c ] more) ∙ ap (λ typed. typed ++ more) (sym same) in
+            rw (there') (over next other more there' after free room (leb (length other.written) (i + 1)) refl)
+          where
+            over : (next : ℕ) (other : Name) (more : List ℕ) → get_elem? object.names next ≡ some other
+                → other.written ≡ take (i + 1) other.written ++ more → has used next ≡ false → from_of nodes other.value ≤ 11 - length stack
+                → (whole : Bool) → whole ≡ leb (length other.written) (i + 1)
+                → Fine nodes (at stack (cond whole (Place.Colon which (with used next) other.value) (Place.Name which used next (i + 1))))
+            over next other more there' after free room true _ = (outer, (small, (object, is, fits, room)))
+            over next other more there' after free room false longer =
+                (outer, (small, (object, is, fits, (other, others, there', grind_qf only longer, (next, other, more, there', after, free, room)))))
+
+    pub any-name-stays : (which : ℕ) (used : Used) (char : Char) (like : Option Like) (c : ℕ)
+        → FinePlace nodes (length stack) (Place.AnyName which used char like)
+        → FineNext (in_object (look nodes which).object λ object. step_any_name nodes stack which object used char like c)
+    any-name-stays which used char like c (small, (object, is, fits, (other, typed, others, fine, right))) =
+        rw (is) (go (is_between char && eqb c 34) (whole_name object.names like) (step_char char c) (stays char c fine))
+      where
+        object_good : GoodObject nodes (some object)
+        object_good = subst (GoodObject nodes) is ((good which).3)
+
+        other_from : from_of nodes other ≡ 0
+        other_from = subst (GoodOthers nodes) others (object_good.2)
+
+        names_good : GoodNames (some other) object.names
+        names_good = subst (λ others. GoodNames others object.names) others (object_good.3)
+
+        ends : (it : Option ℕ) → FineNext (end_name nodes stack which object used it)
+        ends none = go object.others others
+          where
+            go : (it : Option ℕ) → it ≡ some other
+                → FineNext (elim it [ none ↦ none | some value ↦ some (at stack (Place.Colon which used value)) ])
+            go none _ = tt
+            go (some value) same = (outer, (small, (object, is, fits, grind_qf only (same, other_from))))
+        ends (some i) = known (get_elem? object.names i)
+          where
+            known : (it : Option Name) → FineNext (known_name nodes stack which used i it)
+            known none = tt
+            known (some name) = free (has used i || not (leb (from_of nodes name.value) (room_in stack))) refl
+              where
+                free : (blocked : Bool) → blocked ≡ (has used i || not (leb (from_of nodes name.value) (room_in stack)))
+                    → FineNext (cond blocked none (some (at stack (Place.Colon which (with used i) name.value))))
+                free true _ = tt
+                free false open_is =
+                    let same : room_in stack ≡ 11 - length stack = room-is nodes stack ∙ ap (λ n. 11 - n) (length-reverse stack) in
+                    (outer, (small, (object, is, fits, grind_qf only (open_is, same))))
+
+        go : (over : Bool) (whole : Option ℕ) (read : Option Read) → FineRead read
+            → FineNext (cond over (end_name nodes stack which object used whole) (in_any_name stack which object.names used like read))
+        go true whole _ _ = ends whole
+        go false _ none _ = tt
+        go false _ (some read) fine_next =
+            (outer, (small, (object, is, fits, (other, add_all (λ typed c. typed ++ [ c ]) typed (bytes_of read.means), others, fine_next,
+              grow-all nodes good stack which object is used other others names_good typed like (bytes_of read.means) right))))
+
+  -- ## Lists, and what comes after a value
+
+  pub list-stays : (stack : List Open) → FineOuter nodes (reverse stack) → (which most c : ℕ) → FinePlace nodes (length stack) (Place.List which)
+      → FineNext (in_list (look nodes which).list λ list. step_list nodes stack which list most c)
+  list-stays stack outer which most c (small, (list, is, fits, _)) =
+      rw (is) (with-spaces-stays stack outer (Place.List which) most c _ (small, (list, is, fits, tt))
+        (go (eqb c 93) (eqb list.least 0) (below list.most 0) refl (leb (from_of nodes list.items) (room_in stack)) refl))
+    where
+      go : (closing enough may : Bool) → may ≡ below list.most 0 → (deep_enough : Bool)
+          → deep_enough ≡ leb (from_of nodes list.items) (room_in stack)
+          → FineNext (cond closing (cond enough (some (ended stack)) none) (cond (may && deep_enough)
+              (step_value nodes (stack ++ [ Open.List which (next_count list.least list.most 0) ]) list.items 0 c) none))
+      go true true _ _ _ _ = (outer, tt)
+      go true false _ _ _ _ = tt
+      go false _ true may true deep_enough =
+          let it = Open.List which (next_count list.least list.most 0) in
+          let same : length (reverse stack) ≡ length stack = length-reverse stack in
+          let long : length (stack ++ [ it ]) ≡ suc (length stack) = omega only (length-append stack [ it ]) in
+          let room : from_of nodes list.items ≤ 11 - length stack = grind_qf only (deep_enough, room-is nodes stack, same) in
+          let outer' : FineOuter nodes (reverse (stack ++ [ it ])) =
+              rw (pushed nodes stack it)
+                ((omega only (small, same), (list, is, omega only (room, same), counted-stays stack outer list.least list.most 0 (sym may)), outer)) in
+          value-stays (stack ++ [ it ]) outer' list.items 0 c (omega only (long, small), omega only (long, small, room))
+      go false _ true _ false _ = tt
+      go false _ false _ _ _ = tt
+
+  pub after-stays : (stack : List Open) → FineOuter nodes (reverse stack) → (most c : ℕ) → FineNext (step_after nodes stack most c)
+  after-stays stack outer most c =
+      with-spaces-stays stack outer Place.After most c _ tt (go (last-of nodes stack))
+    where
+      opened : (front : List Open) (it : Open) → FineOuter nodes (it ∷ reverse front) → FineNext (after_open nodes front (some it) c)
+      opened front (Open.Object which used) (small, (object, is, fits, _), outer) =
+          let same : length (reverse front) ≡ length front = length-reverse front in
+          rw (is) (after-name-stays front outer which object used c is (omega only (small, same)) (omega only (fits, same)))
+      opened front (Open.List which count) (small, (list, is, fits, _), outer) =
+          let same : length (reverse front) ≡ length front = length-reverse front in
+          rw (is) (after-item-stays front outer which list count c is (omega only (small, same)) (omega only (fits, same)))
+
+      go : ((stack ≡ []) ⊎ ((front : List Open) × (it : Open) × (stack ≡ front ++ [ it ])))
+          → FineNext (after_open nodes (take (length stack - 1) stack) (get_elem? stack (length stack - 1)) c)
+      go (inl is) = rw (is) tt
+      go (inr (front, it, is)) =
+          rw (is, popped nodes front it, last-one nodes front it)
+            (opened front it (subst (FineOuter nodes) (ap reverse is ∙ pushed nodes front it) outer))
+
+  after-number-stays : (stack : List Open) → FineOuter nodes (reverse stack) → (c : ℕ) → FineNext (after_number nodes stack c)
+  after-number-stays stack outer c = go (eqb (length stack) 0) (is_space c)
+    where
+      go : (at_root space : Bool) → FineNext (cond at_root (cond space (some (ended stack)) none) (step_after nodes stack 8 c))
+      go true true = (outer, tt)
+      go true false = tt
+      go false _ = after-stays stack outer 8 c
+
+  number-stays : (stack : List Open) → FineOuter nodes (reverse stack) → (fractions : Bool) (stage : Stage) (c : ℕ)
+      → FineNext (step_number nodes stack fractions stage c)
+  number-stays stack outer fractions stage c = go (stage_next fractions stage c)
+    where
+      over : (may : Bool) → FineNext (cond may (after_number nodes stack c) none)
+      over true = after-number-stays stack outer c
+      over false = tt
+
+      go : (next : Option Stage) → FineNext (in_stage nodes stack fractions stage next c)
+      go none = over (stage_ends stage)
+      go (some _) = (outer, tt)
+
+  number-of-stays : (stack : List Open) → FineOuter nodes (reverse stack) → (which like i c : ℕ)
+      → FinePlace nodes (length stack) (Place.NumberOf which like i)
+      → FineNext (in_numbers (look nodes which).number λ words. step_number_of nodes stack which words like i c)
+  number-of-stays stack outer which like i c (words, word, is, there, fits) =
+      rw (is, there) (go (find_word word i c words) refl (has_word word i words))
+    where
+      go : (next : Option ℕ) → find_word word i c words ≡ next → (whole : Bool) → FineNext (found_number nodes stack which i whole next c)
+      go none _ true = after-number-stays stack outer c
+      go none _ false = tt
+      go (some next) here _ =
+          let (other, there', _, long) = found-word words word i c next fits here in
+          (outer, (words, other, is, there', long))
+
+  stays-at : (stack : List Open) (place : Place) (most c : ℕ) → FineOuter nodes (reverse stack) → FinePlace nodes (length stack) place
+      → FineNext (step_at nodes stack place most c)
+  stays-at stack (Place.Value which) most c outer fine = value-stays stack outer which most c fine
+  stays-at stack Place.After most c outer fine = after-stays stack outer most c
+  stays-at stack (Place.Word word i) most c outer fine = word-stays stack outer word i c fine
+  stays-at stack (Place.Text least most count char) _ c outer fine = text-stays stack outer least most count char c fine
+  stays-at stack (Place.TextOf which like i) most c outer fine = text-of-stays stack outer which like i c fine
+  stays-at stack (Place.Number fractions stage) most c outer fine = number-stays stack outer fractions stage c
+  stays-at stack (Place.NumberOf which like i) most c outer fine = number-of-stays stack outer which like i c fine
+  stays-at stack (Place.Object which) most c outer fine = object-stays stack outer which most c fine
+  stays-at stack (Place.Next which used) most c outer fine = next-stays stack outer which used most c fine
+  stays-at stack (Place.Name which used like i) most c outer fine = name-stays stack outer which used like i c fine
+  stays-at stack (Place.AnyName which used char like) most c outer fine = any-name-stays stack outer which used char like c fine
+  stays-at stack (Place.Colon which used value) most c outer fine = colon-stays stack outer which used value most c fine
+  stays-at stack (Place.List which) most c outer fine = list-stays stack outer which most c fine
+
+pub step-stays : (g : Grammar) (good : GoodNodes g.nodes) (state : State) → Fine g.nodes state → (c : ℕ)
+    → FineNext g.nodes good (step g state c)
+step-stays g good state (outer, fine) c = stays-at g.nodes good state.stack state.place state.gap c outer fine

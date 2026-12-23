@@ -27,7 +27,7 @@ from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-some-word : (words : List (List ℕ)) → 0 < length words → get_elem? words 0 ≡ none → ⊥
+pub some-word : (words : List (List ℕ)) → 0 < length words → get_elem? words 0 ≡ none → ⊥
 some-word [] some_there _ = omega only some_there
 some-word (_ ∷ _) _ never = grind_qf only never
 

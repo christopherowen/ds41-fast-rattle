@@ -189,7 +189,7 @@ mod _ (nodes : List Node) (good : GoodNodes nodes) (stack : List Open) (which : 
               take-more (take like.at name.name) like.at c more name'.name size split ∙ ap (λ typed. typed ++ [ c ]) same
             )
 
-    grow-all : (typed : List ℕ) (like : Option Like) (bytes : List ℕ) → Right typed like
+    pub grow-all : (typed : List ℕ) (like : Option Like) (bytes : List ℕ) → Right typed like
         → Right (add_all add typed bytes) (grow_all names like bytes)
     grow-all typed like [] right = right
     grow-all typed like (c ∷ bytes) right = grow-all (typed ++ [ c ]) (grow names like c) bytes (grow-is typed like c right)

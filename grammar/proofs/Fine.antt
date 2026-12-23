@@ -16,7 +16,7 @@ from Rattle.grammar.types use
     node-Texts as Texts, state-Like as Like, state-Open as Open, state-Place as Place, state-Stage as Stage, state-State as State,
     state-Used as Used, state-Word as Word
 from native.Bool use eqb, ltb
-from native.List use get_elem?, length, length-reverse
+from native.List use get_elem?, length, length-reverse, take
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], reverse, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
@@ -38,12 +38,20 @@ mod _ (nodes : List Node) where
   FineOuter (Open.Object which used ∷ outer) =
       (length outer < 12) × FineObject which (11 - length outer) (λ _. Unit {0}) × FineOuter outer
   FineOuter (Open.List which count ∷ outer) =
-      (length outer < 12) × FineList which (11 - length outer) count (λ list. AtMost list.most count) × FineOuter outer
+      (length outer < 12)
+        × ((list : Items) × ((look nodes which).list ≡ some list) × (from_of nodes list.items ≤ 11 - length outer) × AtMost list.most count)
+        × FineOuter outer
 
   -- Whether a name can follow.
   abbrev pub NameLeft : Option ℕ → List Name → Used → (room : ℕ) → Type 0
   NameLeft none names used room = any_left nodes names used room ≡ true
   NameLeft (some _) _ _ _ = Unit {0}
+
+  -- Whether a name that begins like this can follow.
+  abbrev pub OneLeft : List Name → Used → (typed : List ℕ) → (room : ℕ) → Type 0
+  OneLeft names used typed room =
+      (i : ℕ) × (name : Name) × (more : List ℕ) × (get_elem? names i ≡ some name) × (name.written ≡ typed ++ more) × (has used i ≡ false)
+        × (from_of nodes name.value ≤ room)
 
   abbrev pub FinePlace : (deep : ℕ) → Place → Type 0
   FinePlace deep (Place.Value which) = (deep ≤ 12) × (from_of nodes which ≤ 12 - deep)
@@ -63,7 +71,7 @@ mod _ (nodes : List Node) where
   FinePlace deep (Place.Name which used like i) =
       (deep < 12) × FineObject which (11 - deep) (λ object.
         (name : Name) × (object.others ≡ none) × (get_elem? object.names like ≡ some name) × (i < length name.written)
-          × (has used like ≡ false) × (from_of nodes name.value ≤ 11 - deep))
+          × OneLeft object.names used (take i name.written) (11 - deep))
   FinePlace deep (Place.AnyName which used char like) =
       (deep < 12) × FineObject which (11 - deep) (λ object.
         (other : ℕ) × (typed : List ℕ) × (object.others ≡ some other) × FineChar char × FineLike object.names typed like)
@@ -97,7 +105,7 @@ mod _ (nodes : List Node) (good : GoodNodes nodes) where
       also (rw (is) (λ it. it, λ it. it)) (object-means nodes good stack which object most c rest is)
   steps-at stack (Place.Next which used) most c rest (_, (object, is, _, _)) =
       also (rw (is) (λ it. it, λ it. it)) (next-means nodes good stack which object used most c rest is)
-  steps-at stack (Place.Name which used like i) most c rest (_, (object, is, _, (name, others, there, short, _, _))) =
+  steps-at stack (Place.Name which used like i) most c rest (_, (object, is, _, (name, others, there, short, _))) =
       let names = subst (λ others. GoodNames others object.names) others ((subst (GoodObject nodes) is ((good which).3)).3) in
       let one = name-means nodes good stack which object is used names like name i c rest there short in
       also (rw (is) (λ it. it, λ it. it)) (also one (rw (is, there) (λ it. it, λ it. it)))

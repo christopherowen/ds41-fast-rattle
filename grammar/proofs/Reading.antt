@@ -82,7 +82,7 @@ mod _ (nodes : List Node) where
 
   -- ## The stack
 
-  last-of : (stack : List Open) → (stack ≡ []) ⊎ ((front : List Open) × (it : Open) × (stack ≡ front ++ [ it ]))
+  pub last-of : (stack : List Open) → (stack ≡ []) ⊎ ((front : List Open) × (it : Open) × (stack ≡ front ++ [ it ]))
   last-of [] = inl refl
   last-of (it ∷ rest) = elim (last-of rest) [
     | inl is ↦ inr ([], it, ap (λ rest. it ∷ rest) is)
@@ -92,14 +92,14 @@ mod _ (nodes : List Node) where
   front-size : (front : List Open) (it : Open) → length (front ++ [ it ]) - 1 ≡ length front
   front-size front it = omega only (length-append front [ it ])
 
-  popped : (front : List Open) (it : Open) → take (length (front ++ [ it ]) - 1) (front ++ [ it ]) ≡ front
+  pub popped : (front : List Open) (it : Open) → take (length (front ++ [ it ]) - 1) (front ++ [ it ]) ≡ front
   popped front it = rw (front-size front it) (go front)
     where
       go : (front : List Open) → take (length front) (front ++ [ it ]) ≡ front
       go [] = refl
       go (other ∷ front) = ap (λ rest. other ∷ rest) (go front)
 
-  last-one : (front : List Open) (it : Open) → get_elem? (front ++ [ it ]) (length (front ++ [ it ]) - 1) ≡ some it
+  pub last-one : (front : List Open) (it : Open) → get_elem? (front ++ [ it ]) (length (front ++ [ it ]) - 1) ≡ some it
   last-one front it = rw (front-size front it) (at_end front it)
 
   pub ended-means : (stack : List Open) (rest : List ℕ) → MeansOf nodes (ended stack) rest ↔ Held nodes (reverse stack) rest
