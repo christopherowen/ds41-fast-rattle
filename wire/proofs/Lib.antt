@@ -5,7 +5,9 @@ from native.List use drop_of_length-le, get_or-eq_default, take_of_length-le
 from std.List use append-nil, append_assoc
 
 pub mod Agreements
+pub mod Blocks
 pub mod Commands
+pub mod Images
 pub mod Logits
 pub mod Messages
 pub mod Order

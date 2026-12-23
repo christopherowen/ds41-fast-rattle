@@ -1,7 +1,9 @@
 -- A message is the same again after it is written and read.
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌≤◌
-from Rattle.wire.crate.proofs.Logits use continuation_again, drafted_again, gathered_again, scored_again
+from Rattle.wire.crate.proofs.Blocks use block_again
+from Rattle.wire.crate.proofs.Images use encoding_again, picture_again
+from Rattle.wire.crate.proofs.Logits use continuation_again, drafted_again, gathered_again, masks_again, scored_again
 from Rattle.wire.crate.proofs.Parts use
     ahead_again, cut, map_again, options_again, options_long, samples_again, samples_long, snapshot_again, storage_again, whole
 from Rattle.wire.crate.proofs.Trips use fork_again, items_again, number-word, trailer_again
@@ -226,3 +228,7 @@ command_again (Command.WeighDrafts drafted) rest fits = ap Command.WeighDrafts (
 command_again (Command.Gather gathered) rest fits = ap Command.Gather (gathered_again gathered rest fits)
 command_again (Command.Continue continuation) rest _ = ap Command.Continue (continuation_again continuation rest)
 command_again (Command.Score scored) rest _ = ap Command.Score (scored_again scored rest)
+command_again (Command.Verify block) rest fits = ap Command.Verify (block_again block rest fits)
+command_again (Command.Show picture) rest fits = ap Command.Show (picture_again picture rest fits)
+command_again (Command.Mask masks) rest fits = ap Command.Mask (masks_again masks rest fits)
+command_again (Command.Encode encoding) rest fits = ap Command.Encode (encoding_again encoding rest fits)

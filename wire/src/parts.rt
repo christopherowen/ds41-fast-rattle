@@ -250,7 +250,7 @@ pub fn push_storage(words: &mut Vec<u32>, storage: &Storage)
 }
 
 #[total]
-fn number_at(numbers: &[u64], index: usize) -> u64
+pub fn number_at(numbers: &[u64], index: usize) -> u64
     ensures { result ≡ get_or numbers.now index 0 }
 {
     if index < numbers.len() { numbers[index] } else { 0 }
@@ -314,6 +314,23 @@ pub fn push_wides(words: &mut Vec<u32>, numbers: &[u64])
 {
     for &number in numbers {
         push_wide(words, number);
+    }
+}
+
+/// The first `size` numbers, and zeros in the place of those that aren't there.
+#[total]
+pub fn push_padded_wides(words: &mut Vec<u32>, numbers: &[u64], size: usize)
+    ensures { words.new ≡ words.old ++ wides_words (specs.padded size 0 numbers.now) }
+{
+    let (mut rest, mut left) = (numbers, size);
+    while 0 < left {
+        if let [first, later @ ..] = rest {
+            push_wide(words, *first);
+            rest = later;
+        } else {
+            push_wide(words, 0);
+        }
+        left -= 1;
     }
 }
 

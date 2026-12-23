@@ -10,9 +10,13 @@ ghost { from Rattle.wire.specs.Trailer use trailer_fits };
 
 use crate::draft::{draft_fits, push_draft, read_draft, Draft};
 use crate::forward::{forward_fits, push_forward, read_forward, Forward};
+use crate::images::{
+    encoding_fits, picture_fits, push_encoding, push_picture, read_encoding, read_picture, Content, Encoding, Picture
+};
 use crate::logits::{
-    continuation_fits, drafted_fits, gathered_fits, push_continuation, push_drafted, push_gathered, read_continuation,
-    read_drafted, read_gathered, read_scored, scored_fits, Continuation, Drafted, Gathered, Scored
+    continuation_fits, count_of, drafted_fits, gathered_fits, masks_fit, push_continuation, push_drafted, push_gathered,
+    push_masks, read_continuation, read_drafted, read_gathered, read_masks, read_scored, scored_fits, Continuation,
+    Drafted, Gathered, Masks, Scored
 };
 use crate::parts::{
     map_fits, push_map, push_sample, push_samples, push_snapshot, push_storage, read_map, read_sample, read_samples,
@@ -21,6 +25,7 @@ use crate::parts::{
 use crate::trailer::{
     fork_fits, push_fork, push_items, read_fork, read_items, trailer_fits, Fork, Trailer
 };
+use crate::verify::{block_fits, block_flags, push_block, read_block, Block};
 use crate::words::{after, are_slots, at, copy, is_small, number, starts_with, word, LIMIT};
 use std::vec::Vec;
 
@@ -52,7 +57,7 @@ pub struct Donor {
     pub slot: Option<u32>,
 }
 
-/// `StepCmdOp`, without the messages for images, grammars and checks of a block.
+/// `StepCmdOp`.
 #[derive(Drop)]
 pub enum Command {
     Rest,
@@ -85,6 +90,11 @@ pub enum Command {
     Continue(Continuation),
     /// How likely the prompt's own tokens are.
     Score(Scored),
+    Verify(Block),
+    /// The forward pass after this one uses these states.
+    Show(Picture),
+    Mask(Masks),
+    Encode(Encoding),
 }
 
 #[total]
@@ -142,6 +152,10 @@ pub fn command_fits(command: &Command) -> bool
         Command::Gather(gathered) => gathered_fits(gathered),
         Command::Continue(continuation) => continuation_fits(continuation),
         Command::Score(scored) => scored_fits(scored),
+        Command::Verify(block) => block_fits(block),
+        Command::Show(picture) => picture_fits(picture),
+        Command::Mask(masks) => masks_fit(masks),
+        Command::Encode(encoding) => encoding_fits(encoding),
     }
 }
 
@@ -250,6 +264,35 @@ fn command_words(command: &Command) -> Vec<u32>
             words.extend_from_copies(scored.targets.as_slice());
             words
         }
+        Command::Verify(block) => {
+            let mut words = header(11, block.checks.len() as u32, block_flags(block), 0);
+            push_block(&mut words, block);
+            words
+        }
+        Command::Show(picture) => {
+            let mark: u32 = match &picture.states {
+                Content::Here(_) => 0,
+                Content::Ring { .. } => 1_448_231_729,
+            };
+            let mut words = header(18, picture.positions.len() as u32, picture.generation, mark);
+            push_picture(&mut words, picture);
+            words
+        }
+        Command::Mask(masks) => {
+            let mut words = header(24, masks.rows.len() as u32, masks.width, count_of(masks.rows.as_slice()));
+            push_masks(&mut words, masks);
+            words
+        }
+        Command::Encode(encoding) => {
+            let mark: u32 = match &encoding.patches {
+                Content::Here(_) => 0,
+                Content::Ring { .. } => 1,
+            };
+            let bytes = 1176 * (encoding.height * encoding.width);
+            let mut words = header(25, encoding.generation, mark, bytes);
+            push_encoding(&mut words, encoding);
+            words
+        }
     }
 }
 
@@ -303,12 +346,14 @@ fn read_command(words: &[u32]) -> Command
         }
         9 => Command::Evict { slot: count, has_vote: flags == 2, change: total },
         10 => Command::SampleOne { slot: count, position: at(rest, 0), sample: read_sample(after(rest, 1)) },
+        11 => Command::Verify(read_block(rest, count, flags)),
         12 => Command::PrepareFork(read_fork(rest)),
         13 => Command::FinishFork(read_fork(rest)),
         14 => Command::Await { count, wants_answer: flags == 1 },
         15 => Command::WeighDrafts(read_drafted(rest, count)),
         16 => Command::Gather(read_gathered(rest, count as usize)),
         17 => Command::Continue(read_continuation(rest)),
+        18 => Command::Show(read_picture(rest, count, flags, total == 0)),
         19 => Command::Store(read_storage(rest)),
         20 => Command::Resume { generation: count, cuts: flags },
         21 => Command::MapSlabs(read_map(rest)),
@@ -320,6 +365,8 @@ fn read_command(words: &[u32]) -> Command
             Command::SampleAll(Resampled { slots, positions, samples: read_samples(rest, count) })
         }
         23 => Command::Score(read_scored(rest, count as usize, flags, total)),
+        24 => Command::Mask(read_masks(rest, count, flags, total)),
+        25 => Command::Encode(read_encoding(rest)),
         _ => Command::Rest,
     }
 }

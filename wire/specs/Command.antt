@@ -4,14 +4,19 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
 from Rattle.wire.specs use are_slots, is_small, number, word
 from Rattle.wire.specs.Draft use draft_body, draft_fits, read_draft
 from Rattle.wire.specs.Forward use forward_body, forward_fits, read_forward
+from Rattle.wire.specs.Images use
+    encoding_bytes, encoding_fits, encoding_words, patches_mark, picture_fits, picture_words, read_encoding,
+    read_picture, states_mark
 from Rattle.wire.specs.Logits use
-    continuation_fits, continuation_words, drafted_fits, drafted_words, gathered_fits, gathered_words,
-    read_continuation, read_drafted, read_gathered, read_scored, scored_fits, scored_flags
+    continuation_fits, continuation_words, count_of, drafted_fits, drafted_words, gathered_fits, gathered_words,
+    masks_fit, masks_words, read_continuation, read_drafted, read_gathered, read_masks, read_scored, scored_fits,
+    scored_flags
 from Rattle.wire.specs.Parts use
     map_fits, map_words, read_map, read_sample, read_samples, read_snapshot, read_storage, sample_words, samples_words,
     snapshot_fits, snapshot_words, storage_fits, storage_words
 from Rattle.wire.specs.Trailer use
     fork_fits, fork_words, items_words, read_fork, read_items, trailer_fits
+from Rattle.wire.specs.Verify use block_body, block_fits, block_flags, read_block
 from Rattle.wire.types use
     command-Adoption as Adoption, command-Command as Command, command-Donor as Donor, command-Resampled as Resampled,
     trailer-Fork as Fork, trailer-Trailer as Trailer
@@ -63,6 +68,10 @@ command_fits (Command.WeighDrafts drafted) = drafted_fits drafted
 command_fits (Command.Gather gathered) = gathered_fits gathered
 command_fits (Command.Continue continuation) = continuation_fits continuation
 command_fits (Command.Score scored) = scored_fits scored
+command_fits (Command.Verify block) = block_fits block
+command_fits (Command.Show picture) = picture_fits picture
+command_fits (Command.Mask masks) = masks_fit masks
+command_fits (Command.Encode encoding) = encoding_fits encoding
 
 -- ## Their words
 
@@ -111,6 +120,13 @@ command_words (Command.Continue continuation) =
     header 17 continuation.count continuation.depth 0 ++ continuation_words continuation
 command_words (Command.Score scored) =
     header 23 (length scored.targets) (scored_flags scored) scored.slot ++ scored.targets
+command_words (Command.Verify block) = header 11 (length block.checks) (block_flags block) 0 ++ block_body block
+command_words (Command.Show picture) =
+    header 18 (length picture.positions) picture.generation (states_mark picture.states) ++ picture_words picture
+command_words (Command.Mask masks) =
+    header 24 (length masks.rows) masks.width (count_of masks.rows) ++ masks_words masks
+command_words (Command.Encode encoding) =
+    header 25 encoding.generation (patches_mark encoding.patches) (encoding_bytes encoding) ++ encoding_words encoding
 
 -- ## Reading them
 
@@ -155,15 +171,19 @@ read_command words =
     (cond (eqb op 8) (Command.Adopt (read_adoption flags count rest))
     (cond (eqb op 9) (Command.Evict count (eqb flags 2) total)
     (cond (eqb op 10) (Command.SampleOne count (get_or rest 0 0) (read_sample (drop 1 rest)))
+    (cond (eqb op 11) (Command.Verify (read_block count flags rest))
     (cond (eqb op 12) (Command.PrepareFork (read_fork rest))
     (cond (eqb op 13) (Command.FinishFork (read_fork rest))
     (cond (eqb op 14) (Command.Await count (eqb flags 1))
     (cond (eqb op 15) (Command.WeighDrafts (read_drafted count rest))
     (cond (eqb op 16) (Command.Gather (read_gathered count rest))
     (cond (eqb op 17) (Command.Continue (read_continuation rest))
+    (cond (eqb op 18) (Command.Show (read_picture count flags (eqb total 0) rest))
     (cond (eqb op 19) (Command.Store (read_storage rest))
     (cond (eqb op 20) (Command.Resume count flags)
     (cond (eqb op 21) (Command.MapSlabs (read_map rest))
     (cond (eqb op 22) (Command.SampleAll (read_resampled count rest))
     (cond (eqb op 23) (Command.Score (read_scored count flags total rest))
-      Command.Rest))))))))))))))))))))
+    (cond (eqb op 24) (Command.Mask (read_masks count flags total rest))
+    (cond (eqb op 25) (Command.Encode (read_encoding rest))
+      Command.Rest))))))))))))))))))))))))

@@ -1,19 +1,20 @@
 -- What rank 0 asks about the logits is the same again after it is written and read.
 
-from Prim.Native.Nat use ℕ, ◌+◌
-from Rattle.wire.crate.proofs.Parts use cut, whole, wides_again
-from Rattle.wire.specs use has
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌
+from Rattle.wire.crate.proofs.Parts use are_bytes, cut, packed_long, read_packed_again, whole, wides_again
+from Rattle.wire.specs use has, packed, read_packed
 from Rattle.wire.specs.Logits use
-    continuation_words, drafted_fits, drafted_words, gathered_fits, gathered_words, read_continuation, read_drafted,
-    read_gathered, read_scored, scored_flags
+    continuation_words, count_of, drafted_fits, drafted_words, flag_bytes, gathered_fits, gathered_words, masks_fit,
+    masks_words, read_continuation, read_drafted, read_flags, read_gathered, read_masks, read_scored, scored_flags
 from Rattle.wire.specs.Parts use read_wides, wides_words
 from Rattle.wire.types use
-    logits-Continuation as Continuation, logits-Drafted as Drafted, logits-Gathered as Gathered, logits-Scored as Scored
+    logits-Continuation as Continuation, logits-Drafted as Drafted, logits-Gathered as Gathered, logits-Masks as Masks,
+    logits-Scored as Scored
 from RattleGenerated.Prelude use min
 from native.List use length
-from std.Bool use false, true
-from std.List use List, append_assoc, ◌++◌
-from std.Path use ap, refl, sym, ◌≡◌
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub drafted_again : (drafted : Drafted) (rest : List ℕ)
     → drafted_fits drafted ≡ true → read_drafted (length drafted.rows) (drafted_words drafted ++ rest) ≡ drafted
@@ -57,3 +58,37 @@ scored_again record { samples_last = true; scores_last = false; targets = target
     grind only (cut (length targets) targets rest refl)
 scored_again record { samples_last = true; scores_last = true; targets = targets; .. } rest =
     grind only (cut (length targets) targets rest refl)
+
+-- ## A grammar's masks
+
+flags_again : (flags : List Bool) → read_flags (flag_bytes flags) ≡ flags
+flags_again [] = refl
+flags_again (true ∷ flags) = ap (true ∷◌) (flags_again flags)
+flags_again (false ∷ flags) = ap (false ∷◌) (flags_again flags)
+
+flags_long : (flags : List Bool) → length (flag_bytes flags) ≡ length flags
+flags_long [] = refl
+flags_long (_ ∷ flags) = omega (flags_long flags)
+
+flags_small : (flags : List Bool) → are_bytes (flag_bytes flags) ≡ true
+flags_small [] = refl
+flags_small (true ∷ flags) = flags_small flags
+flags_small (false ∷ flags) = flags_small flags
+
+pub masks_again : (masks : Masks) (rest : List ℕ)
+    → masks_fit masks ≡ true
+    → read_masks (length masks.rows) masks.width (count_of masks.rows) (masks_words masks ++ rest) ≡ masks
+masks_again masks rest fits =
+    let count = length masks.rows in
+    let size = (count + 3) / 4 in
+    let few : min count 512 ≡ count = grind only fits in
+    let flags = flag_bytes masks.rows in
+    let after_rows = masks.masks ++ rest in
+    let opened : masks_words masks ++ rest ≡ packed size flags ++ after_rows = simp append_assoc in
+    let packs = cut size (packed size flags) after_rows (packed_long size flags) in
+    let long = flags_long masks.rows in
+    let again : read_packed count (packed size flags ++ after_rows) ≡ flags =
+      subst (λ those. read_packed those (packed size flags ++ after_rows) ≡ flags) long
+        (read_packed_again size flags after_rows (omega only long) (flags_small masks.rows)) in
+    let numbers = cut (masks.width * count_of masks.rows) masks.masks rest (grind only fits) in
+    grind only (few, opened, packs, again, numbers, flags_again masks.rows)

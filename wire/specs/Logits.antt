@@ -1,10 +1,11 @@
--- The words of what rank 0 asks about the logits.
+-- The words of what rank 0 asks about the logits, and of a grammar's masks.
 
-from Prim.Native.Nat use ℕ, ◌+◌
-from Rattle.wire.specs use has
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌
+from Rattle.wire.specs use has, packed, read_packed
 from Rattle.wire.specs.Parts use read_sample, read_wides, sample_words, wides_words
 from Rattle.wire.types use
-    logits-Continuation as Continuation, logits-Drafted as Drafted, logits-Gathered as Gathered, logits-Scored as Scored
+    logits-Continuation as Continuation, logits-Drafted as Drafted, logits-Gathered as Gathered, logits-Masks as Masks,
+    logits-Scored as Scored
 from RattleGenerated.Prelude use cond, leb, min
 from native.Bool use eqb, ltb
 from native.List use drop, get_or, length, take
@@ -73,3 +74,34 @@ read_scored count flags slot words = record {
   scores_last = has 2 flags;
   targets = take count words;
 }
+
+-- ## A grammar's masks
+
+abbrev pub count_of : List Bool → ℕ
+count_of [] = 0
+count_of (has_mask ∷ rest) = cond has_mask 1 0 + count_of rest
+
+abbrev pub flag_bytes : List Bool → List ℕ
+flag_bytes [] = []
+flag_bytes (flag ∷ rest) = cond flag 1 0 ∷ flag_bytes rest
+
+abbrev pub read_flags : List ℕ → List Bool
+read_flags [] = []
+read_flags (byte ∷ rest) = eqb byte 1 ∷ read_flags rest
+
+abbrev pub masks_fit : Masks → Bool
+masks_fit masks =
+    ltb 0 (length masks.rows) && leb (length masks.rows) 512 && ltb 0 masks.width && leb masks.width 4104
+      && eqb (length masks.masks) (masks.width * count_of masks.rows)
+
+abbrev pub masks_words : Masks → List ℕ
+masks_words masks = packed ((length masks.rows + 3) / 4) (flag_bytes masks.rows) ++ masks.masks
+
+abbrev pub read_masks : (count width active : ℕ) → List ℕ → Masks
+read_masks all width active words =
+    let count = min all 512 in
+    record {
+      width = width;
+      rows = read_flags (read_packed count words);
+      masks = take (width * active) (drop ((count + 3) / 4) words);
+    }
