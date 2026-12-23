@@ -1,0 +1,53 @@
+//! `/v1/chat/completions`
+
+use crate::reason::push_chat_reason;
+use crate::tools::{has_calls, push_openai_calls, Tidy};
+use crate::usage::{push_openai_usage, Counts};
+use crate::write::{push_name, push_number, push_quoted_text};
+use crate::Head;
+use calls::{Answer, Call};
+use std::vec::Vec;
+use stops::End;
+
+ghost { from Rattle.answers.specs use calls_field, chat_answer, chat_message, laters };
+
+#[total]
+fn push_calls_field<T: Tidy>(out: &mut Vec<u8>, id: u64, calls: &[Call])
+    ensures { out.new ≡ out.old ++ laters (calls_field T-Tidy.tidied id calls.now) }
+{
+    if calls.len() > 0 {
+        out.extend_from_copies(b",\"tool_calls\":");
+        push_openai_calls::<T>(out, id, calls);
+    }
+}
+
+#[total]
+fn push_message<T: Tidy>(out: &mut Vec<u8>, id: u64, answer: &Answer)
+    ensures { out.new ≡ out.old ++ chat_message T-Tidy.tidied id answer.now }
+{
+    out.extend_from_copies(b"{\"role\":\"assistant\",\"content\":");
+    push_quoted_text(out, answer.said.as_slice());
+    out.extend_from_copies(b",\"reasoning_content\":");
+    push_quoted_text(out, answer.thought.as_slice());
+    push_calls_field::<T>(out, id, answer.calls.as_slice());
+    out.push(b'}');
+}
+
+/// The body of `format_openai_chat_response_with_stop`.
+#[total]
+pub fn push_answer<T: Tidy>(out: &mut Vec<u8>, head: Head, answer: &Answer, end: &End, counts: &Counts)
+    requires { counts.now.prompt + counts.now.written < 2 ^ 64 }
+    ensures { out.new ≡ out.old ++ chat_answer T-Tidy.tidied head answer.now end.now counts.now }
+{
+    out.extend_from_copies(b"{\"id\":");
+    push_name(out, b"chatcmpl-ds41-", head.id);
+    out.extend_from_copies(b",\"object\":\"chat.completion\",\"created\":");
+    push_number(out, head.created);
+    out.extend_from_copies(b",\"model\":\"deepseek-v4.1-flash-1214\",\"choices\":[{\"index\":0,\"message\":");
+    push_message::<T>(out, head.id, answer);
+    out.extend_from_copies(b",\"finish_reason\":");
+    push_chat_reason(out, end, answer.broken, has_calls(answer));
+    out.extend_from_copies(b"}],\"usage\":");
+    push_openai_usage(out, counts);
+    out.push(b'}');
+}

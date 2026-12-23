@@ -1,0 +1,484 @@
+-- What the functions of `/v1/responses` owe.
+
+from RattleGenerated.Prelude use ThisTarget
+mod ResponseGoals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.answers.crate.needs {𝓁} as goal
+from Rattle.answers.crate.proofs.Frames use apart
+from Rattle.answers.crate.proofs.Items use
+    args-few, closed-few, closed-items, closed-sequence, done-append, frames-numbered, lines-close, lines-tells,
+    no-args-item, no-call-item, no-item, plain-begin, plain-close, plain-end, plain-response, plain-tells, said-few,
+    said-items, said-names, said-sequence, status-plain, thought-few, thought-items, thought-names, thought-sequence
+from Rattle.answers.crate.proofs.Writing use laters-append
+from Rattle.answers.specs.ResponseStream use
+    after, begin_events, beginning_said, beginning_thought, completed, end_event, call_item, call_over, called, calling,
+    closed, closing, counted, delta_after, delta_told, more_text, new_call, new_said, new_thought, numbered,
+    opening_said, opening_thought, said_item, tells_of, thought_item, told_frame, with_args, with_said, with_text,
+    with_thought
+from Rattle.answers.specs.Responses use
+    chosen_members, first_members, last_members, response, response_error, response_usage, status_after, status_name
+from Rattle.answers.types use responses-Status as Status
+from RattleGenerated.Prelude use None
+from native.List use length, length-append
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub response_stream-thought_json-returns : goal.response_stream-thought_json-returns-goal
+unfolding thought_item
+response_stream-thought_json-returns it =
+    simp (it.new-out.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted.ensures.value,
+      it.extend_from_copies-2.ensures.value, it.push_quoted-2.ensures.value, it.extend_from_copies-3.ensures.value,
+      it.push_thought_part.ensures.value, it.extend_from_copies-4.ensures.value, append_assoc)
+
+pub response_stream-said_json-returns : goal.response_stream-said_json-returns-goal
+unfolding said_item
+response_stream-said_json-returns it =
+    simp (it.new-out.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted.ensures.value,
+      it.extend_from_copies-2.ensures.value, it.push_quoted-2.ensures.value, it.extend_from_copies-3.ensures.value,
+      it.push_said_part.ensures.value, it.extend_from_copies-4.ensures.value, append_assoc)
+
+pub response_stream-call_json-returns : goal.response_stream-call_json-returns-goal
+unfolding call_item
+response_stream-call_json-returns it =
+    simp (it.new-out.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted.ensures.value,
+      it.extend_from_copies-2.ensures.value, it.push_quoted-2.ensures.value, it.extend_from_copies-3.ensures.value,
+      it.push_quoted_text.ensures.value, it.extend_from_copies-4.ensures.value, it.push_quoted-3.ensures.value,
+      it.push.ensures.value, append_assoc)
+
+pub response_stream-new_thought_json-returns : goal.response_stream-new_thought_json-returns-goal
+unfolding new_thought
+response_stream-new_thought_json-returns it =
+    simp (it.new-out.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted.ensures.value,
+      it.extend_from_copies-2.ensures.value, append_assoc)
+
+pub response_stream-new_said_json-returns : goal.response_stream-new_said_json-returns-goal
+unfolding new_said
+response_stream-new_said_json-returns it =
+    simp (it.new-out.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted.ensures.value,
+      it.extend_from_copies-2.ensures.value, append_assoc)
+
+pub response_stream-new_call_json-returns : goal.response_stream-new_call_json-returns-goal
+unfolding new_call
+response_stream-new_call_json-returns it =
+    simp (it.new-out.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted.ensures.value,
+      it.extend_from_copies-2.ensures.value, it.push_quoted-2.ensures.value, it.extend_from_copies-3.ensures.value,
+      it.push_quoted_text.ensures.value, it.extend_from_copies-4.ensures.value, append_assoc)
+
+pub response_stream-push_added-returns : goal.response_stream-push_added-returns-goal
+unfolding told_frame counted
+response_stream-push_added-returns it =
+    simp (it.push_start.ensures.value, it.extend_from_copies.ensures.value, it.push_number.ensures.value,
+      it.extend_from_copies-2.ensures.value, it.extend_from_copies-3.ensures.value,
+      it.extend_from_copies-4.ensures.value, append_assoc)
+
+pub response_stream-push_done-returns : goal.response_stream-push_done-returns-goal
+unfolding told_frame counted
+response_stream-push_done-returns it =
+    simp (it.push_start.ensures.value, it.extend_from_copies.ensures.value, it.push_number.ensures.value,
+      it.extend_from_copies-2.ensures.value, it.extend_from_copies-3.ensures.value,
+      it.extend_from_copies-4.ensures.value, append_assoc)
+
+pub response_stream-push_thought_added-returns : goal.response_stream-push_thought_added-returns-goal
+unfolding told_frame counted
+response_stream-push_thought_added-returns it =
+    simp (it.push_part_start.ensures.value, it.extend_from_copies.ensures.value, append_assoc)
+
+pub response_stream-push_said_added-returns : goal.response_stream-push_said_added-returns-goal
+unfolding told_frame counted
+response_stream-push_said_added-returns it =
+    simp (it.push_part_start.ensures.value, it.extend_from_copies.ensures.value, append_assoc)
+
+pub response_stream-push_more_thought-returns : goal.response_stream-push_more_thought-returns-goal
+unfolding told_frame counted
+response_stream-push_more_thought-returns it =
+    simp (it.push_part_start.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted_text.ensures.value,
+      it.extend_from_copies-2.ensures.value, append_assoc)
+
+pub response_stream-push_more_said-returns : goal.response_stream-push_more_said-returns-goal
+unfolding told_frame counted
+response_stream-push_more_said-returns it =
+    simp (it.push_part_start.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted_text.ensures.value,
+      it.extend_from_copies-2.ensures.value, append_assoc)
+
+pub response_stream-push_more_args-returns : goal.response_stream-push_more_args-returns-goal
+unfolding told_frame counted
+response_stream-push_more_args-returns it =
+    simp (it.push_part_start.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted.ensures.value,
+      it.extend_from_copies-2.ensures.value, append_assoc)
+
+pub response_stream-push_all_thought-returns : goal.response_stream-push_all_thought-returns-goal
+unfolding told_frame counted
+response_stream-push_all_thought-returns it =
+    simp (it.push_part_start.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted_text.ensures.value,
+      it.extend_from_copies-2.ensures.value, append_assoc)
+
+pub response_stream-push_all_said-returns : goal.response_stream-push_all_said-returns-goal
+unfolding told_frame counted
+response_stream-push_all_said-returns it =
+    simp (it.push_part_start.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted_text.ensures.value,
+      it.extend_from_copies-2.ensures.value, append_assoc)
+
+pub response_stream-push_all_args-returns : goal.response_stream-push_all_args-returns-goal
+unfolding told_frame counted
+response_stream-push_all_args-returns it =
+    simp (it.push_part_start.ensures.value, it.extend_from_copies.ensures.value, it.push_quoted_text.ensures.value,
+      it.extend_from_copies-2.ensures.value, it.push_quoted.ensures.value, it.extend_from_copies-3.ensures.value,
+      append_assoc)
+
+pub response_stream-push_thought_done-returns : goal.response_stream-push_thought_done-returns-goal
+unfolding told_frame counted
+response_stream-push_thought_done-returns it =
+    simp (it.push_part_start.ensures.value, it.extend_from_copies.ensures.value, it.push_thought_part.ensures.value,
+      it.extend_from_copies-2.ensures.value, append_assoc)
+
+pub response_stream-push_said_done-returns : goal.response_stream-push_said_done-returns-goal
+unfolding told_frame counted
+response_stream-push_said_done-returns it =
+    simp (it.push_part_start.ensures.value, it.extend_from_copies.ensures.value, it.push_said_part.ensures.value,
+      it.extend_from_copies-2.ensures.value, append_assoc)
+
+pub response_stream-push_about-returns : goal.response_stream-push_about-returns-goal
+unfolding counted
+response_stream-push_about-returns it =
+    simp (it.push_start.ensures.value, it.extend_from_copies.ensures.value, it.extend_from_copies-2.ensures.value,
+      it.extend_from_copies-3.ensures.value, append_assoc)
+
+pub responses-push_first-returns : goal.responses-push_first-returns-goal
+unfolding first_members
+responses-push_first-returns it =
+    simp (it.new-name.ensures.value, it.extend_from_copies.ensures.value, it.as_slice.ensures.value,
+      it.extend_from_copies-2.ensures.value, it.extend_from_copies-3.ensures.value, it.as_slice-2.ensures.value,
+      it.push_quoted.ensures.value, it.extend_from_copies-4.ensures.value, it.push_number.ensures.value,
+      it.extend_from_copies-5.ensures.value, it.push_completed_at.ensures.value, it.extend_from_copies-6.ensures.value,
+      it.push_status_name.ensures.value, it.extend_from_copies-7.ensures.value, it.push_error_member.ensures.value,
+      it.extend_from_copies-8.ensures.value, it.push_incomplete_member.ensures.value, status-plain it.args.status.now,
+          append-nil, append_assoc)
+
+pub responses-push_chosen-returns : goal.responses-push_chosen-returns-goal
+unfolding chosen_members
+responses-push_chosen-returns it =
+    simp (it.extend_from_copies.ensures.value, it.as_slice.ensures.value, it.extend_from_copies-2.ensures.value,
+      it.extend_from_copies-3.ensures.value, it.push_number.ensures.value, it.extend_from_copies-4.ensures.value,
+      it.as_slice-2.ensures.value, it.extend_from_copies-5.ensures.value, it.extend_from_copies-6.ensures.value,
+      it.push_yes_no.ensures.value, it.extend_from_copies-7.ensures.value, it.as_slice-3.ensures.value,
+      it.extend_from_copies-8.ensures.value, it.extend_from_copies-9.ensures.value, it.as_slice-4.ensures.value,
+      it.extend_from_copies-10.ensures.value, it.extend_from_copies-11.ensures.value, it.as_slice-5.ensures.value,
+      it.extend_from_copies-12.ensures.value, it.extend_from_copies-13.ensures.value, it.as_slice-6.ensures.value,
+      it.extend_from_copies-14.ensures.value, it.extend_from_copies-15.ensures.value, it.as_slice-7.ensures.value,
+      it.extend_from_copies-16.ensures.value, it.extend_from_copies-17.ensures.value, it.as_slice-8.ensures.value,
+      it.extend_from_copies-18.ensures.value, it.extend_from_copies-19.ensures.value, it.as_slice-9.ensures.value,
+      it.extend_from_copies-20.ensures.value, it.extend_from_copies-21.ensures.value, append_assoc)
+
+pub responses-push_last-returns : goal.responses-push_last-returns-goal
+unfolding last_members
+responses-push_last-returns it =
+    simp (it.extend_from_copies.ensures.value, it.push_yes_no.ensures.value, it.extend_from_copies-2.ensures.value,
+      it.push_items.ensures.value, it.extend_from_copies-3.ensures.value, it.push_usage_or_null.ensures.value,
+      it.extend_from_copies-4.ensures.value, it.push_number.ensures.value, it.extend_from_copies-5.ensures.value,
+      it.as_slice.ensures.value, it.push_names.ensures.value, it.extend_from_copies-6.ensures.value,
+      it.as_slice-2.ensures.value, it.push_names-2.ensures.value, it.extend_from_copies-7.ensures.value, append_assoc)
+
+pub responses-status-returns-then-stopped : goal.responses-status-returns-then-stopped-goal
+unfolding status_after
+responses-status-returns-then-stopped it = grind
+
+pub responses-status-returns-then-code-ne1 : goal.responses-status-returns-then-code-ne1-goal
+unfolding status_after
+responses-status-returns-then-code-ne1 it = grind
+
+pub responses-status-returns-then-broken : goal.responses-status-returns-then-broken-goal
+unfolding status_after
+responses-status-returns-then-broken it = grind
+
+pub responses-status-returns : goal.responses-status-returns-goal
+unfolding status_after
+responses-status-returns it = grind
+
+pub responses-push_usage-returns : goal.responses-push_usage-returns-goal
+unfolding response_usage
+responses-push_usage-returns it =
+    simp (it.extend_from_copies.ensures.value, it.push_number.ensures.value, it.extend_from_copies-2.ensures.value,
+      it.min-reused.ensures.value, it.push_number-2.ensures.value, it.extend_from_copies-3.ensures.value,
+      it.push_number-3.ensures.value, it.extend_from_copies-4.ensures.value, it.or_zero-thought.ensures.value,
+      it.push_number-4.ensures.value, it.extend_from_copies-5.ensures.value, it.push_number-5.ensures.value,
+      it.push.ensures.value, append-nil, append_assoc)
+
+pub responses-push_status_name-returns : goal.responses-push_status_name-returns-goal
+unfolding status_name
+responses-push_status_name-returns it = grind
+
+pub responses-push_response-returns : goal.responses-push_response-returns-goal
+unfolding response first_members
+responses-push_response-returns it =
+    simp (it.push.ensures.value, it.push_first.ensures.value, it.push_chosen.ensures.value, it.push_last.ensures.value,
+      it.push-2.ensures.value, laters-append, append_assoc)
+
+pub responses-push_error-returns : goal.responses-push_error-returns-goal
+unfolding response_error
+responses-push_error-returns it =
+    simp (it.extend_from_copies.ensures.value, it.push_quoted.ensures.value, it.extend_from_copies-2.ensures.value,
+      it.push_quoted-2.ensures.value, it.extend_from_copies-3.ensures.value, it.push_quoted_or_null.ensures.value,
+      it.extend_from_copies-4.ensures.value, it.push_quoted_or_null-2.ensures.value,
+      it.extend_from_copies-5.ensures.value, append_assoc)
+
+pub response_stream-impl-Output-close-returns-clause-then :
+    goal.response_stream-impl-Output-close-returns-clause-then-goal
+unfolding closed
+response_stream-impl-Output-close-returns-clause-then it = elim it.match-item.branch [
+  | inl way ↦ grind (way, append-nil)
+  | inr (inl way) ↦ grind (way, append-nil)
+  | inr (inr way) ↦ grind (way, append-nil)
+]
+
+pub response_stream-impl-Output-close-returns-clause-tells :
+    goal.response_stream-impl-Output-close-returns-clause-tells-goal
+unfolding closing
+response_stream-impl-Output-close-returns-clause-tells it = elim it.match-item.branch [
+  | inl way ↦ grind (way, append-nil)
+  | inr (inl way) ↦ grind (way, append-nil)
+  | inr (inr way) ↦ grind (way, append-nil)
+]
+
+pub response_stream-impl-Output-close-returns-clause-items :
+    goal.response_stream-impl-Output-close-returns-clause-items-goal
+unfolding closing
+response_stream-impl-Output-close-returns-clause-items it = elim it.match-item.branch [
+  | inl way ↦ grind (way, append-nil)
+  | inr (inl way) ↦ grind (way, append-nil)
+  | inr (inr way) ↦ grind (way, append-nil)
+]
+
+pub response_stream-impl-Output-close-returns-clause-apart :
+    goal.response_stream-impl-Output-close-returns-clause-apart-goal
+response_stream-impl-Output-close-returns-clause-apart it =
+    apart (numbered it.args.self.old.sequence (closing it.args.status.now it.args.self.old))
+      (plain-close it.args.self.old.sequence it.args.status.now it.args.self.old)
+
+pub response_stream-impl-Output-open_thought-returns-in-Thought-clause-then :
+    goal.response_stream-impl-Output-open_thought-returns-in-Thought-clause-then-goal
+unfolding with_thought
+response_stream-impl-Output-open_thought-returns-in-Thought-clause-then it = grind
+
+pub response_stream-impl-Output-open_thought-returns-in-Thought-clause-tells :
+    goal.response_stream-impl-Output-open_thought-returns-in-Thought-clause-tells-goal
+unfolding opening_thought
+response_stream-impl-Output-open_thought-returns-in-Thought-clause-tells it = grind (append-nil)
+
+pub response_stream-impl-Output-open_thought-begin_thought-requires :
+    goal.response_stream-impl-Output-open_thought-begin_thought-requires-goal
+unfolding closed
+response_stream-impl-Output-open_thought-begin_thought-requires it = record { unnamed-1 = grind; unnamed-2 = grind }
+
+pub response_stream-impl-Output-open_thought-returns-clause-then :
+    goal.response_stream-impl-Output-open_thought-returns-clause-then-goal
+unfolding with_thought
+response_stream-impl-Output-open_thought-returns-clause-then it = grind
+
+pub response_stream-impl-Output-open_thought-returns-clause-tells :
+    goal.response_stream-impl-Output-open_thought-returns-clause-tells-goal
+unfolding opening_thought closed closing
+response_stream-impl-Output-open_thought-returns-clause-tells it =
+    grind (append_assoc, frames-numbered it.args.self.old.sequence (closing completed it.args.self.old)
+      (beginning_thought (closed completed it.args.self.old)))
+
+pub response_stream-impl-Output-open_said-returns-in-Said-clause-then :
+    goal.response_stream-impl-Output-open_said-returns-in-Said-clause-then-goal
+unfolding with_said
+response_stream-impl-Output-open_said-returns-in-Said-clause-then it = grind
+
+pub response_stream-impl-Output-open_said-returns-in-Said-clause-tells :
+    goal.response_stream-impl-Output-open_said-returns-in-Said-clause-tells-goal
+unfolding opening_said
+response_stream-impl-Output-open_said-returns-in-Said-clause-tells it = grind (append-nil)
+
+pub response_stream-impl-Output-open_said-begin_said-requires :
+    goal.response_stream-impl-Output-open_said-begin_said-requires-goal
+unfolding closed
+response_stream-impl-Output-open_said-begin_said-requires it = record { unnamed-1 = grind; unnamed-2 = grind }
+
+pub response_stream-impl-Output-open_said-returns-clause-then :
+    goal.response_stream-impl-Output-open_said-returns-clause-then-goal
+unfolding with_said
+response_stream-impl-Output-open_said-returns-clause-then it = grind
+
+pub response_stream-impl-Output-open_said-returns-clause-tells :
+    goal.response_stream-impl-Output-open_said-returns-clause-tells-goal
+unfolding opening_said closed closing
+response_stream-impl-Output-open_said-returns-clause-tells it =
+    grind (append_assoc, frames-numbered it.args.self.old.sequence (closing completed it.args.self.old)
+      (beginning_said (closed completed it.args.self.old)))
+
+pub response_stream-impl-Output-add_text-returns-clause-then :
+    goal.response_stream-impl-Output-add_text-returns-clause-then-goal
+unfolding with_text
+response_stream-impl-Output-add_text-returns-clause-then it = elim it.match-item.branch [
+  | inl way ↦ grind (way)
+  | inr (inl way) ↦ grind (way)
+  | inr (inr way) ↦ grind (way)
+]
+
+pub response_stream-impl-Output-add_text-returns-clause-tells :
+    goal.response_stream-impl-Output-add_text-returns-clause-tells-goal
+unfolding more_text
+response_stream-impl-Output-add_text-returns-clause-tells it = elim it.match-item.branch [
+  | inl way ↦ grind (way, append-nil)
+  | inr (inl way) ↦ grind (way, append-nil)
+  | inr (inr way) ↦ grind (way, append-nil)
+]
+
+pub response_stream-impl-Output-begin_call-returns-clause-then :
+    goal.response_stream-impl-Output-begin_call-returns-clause-then-goal
+unfolding called
+response_stream-impl-Output-begin_call-returns-clause-then it = grind
+
+pub response_stream-impl-Output-begin_call-returns-clause-tells :
+    goal.response_stream-impl-Output-begin_call-returns-clause-tells-goal
+unfolding calling
+response_stream-impl-Output-begin_call-returns-clause-tells it = grind (append-nil)
+
+pub response_stream-impl-Output-add_args-returns-clause-then :
+    goal.response_stream-impl-Output-add_args-returns-clause-then-goal
+unfolding with_args
+response_stream-impl-Output-add_args-returns-clause-then it = grind
+
+pub response_stream-impl-Output-end_call-returns-clause-then :
+    goal.response_stream-impl-Output-end_call-returns-clause-then-goal
+unfolding call_over
+response_stream-impl-Output-end_call-returns-clause-then it = grind (append-nil)
+
+pub response_stream-impl-Output-close-returns-clause-lines :
+    goal.response_stream-impl-Output-close-returns-clause-lines-goal
+response_stream-impl-Output-close-returns-clause-lines it are =
+    grind only (response_stream-impl-Output-close-returns-clause-items it,
+        lines-close it.args.status.now it.args.self.old are)
+
+pub response_stream-impl-Output-push-returns-then-broken-clause-then :
+    goal.response_stream-impl-Output-push-returns-then-broken-clause-then-goal
+unfolding after
+response_stream-impl-Output-push-returns-then-broken-clause-then it =
+    elim it.after-if-stopped-2.branch [ | inl way ↦ grind (way) | inr way ↦ grind (way) ]
+
+pub response_stream-impl-Output-push-returns-then-broken-clause-tells :
+    goal.response_stream-impl-Output-push-returns-then-broken-clause-tells-goal
+unfolding tells_of
+response_stream-impl-Output-push-returns-then-broken-clause-tells it =
+    elim it.after-if-stopped-2.branch [ | inl way ↦ grind (way, append-nil) | inr way ↦ grind (way, append-nil) ]
+
+pub response_stream-impl-Output-push-returns-then-broken-clause-items :
+    goal.response_stream-impl-Output-push-returns-then-broken-clause-items-goal
+unfolding tells_of
+response_stream-impl-Output-push-returns-then-broken-clause-items it =
+    elim it.after-if-stopped-2.branch [ | inl way ↦ grind (way, append-nil) | inr way ↦ grind (way, append-nil) ]
+
+pub response_stream-impl-Output-push-returns-then-broken-clause-apart :
+    goal.response_stream-impl-Output-push-returns-then-broken-clause-apart-goal
+response_stream-impl-Output-push-returns-then-broken-clause-apart it =
+    apart (numbered it.args.self.old.sequence (tells_of it.args.self.old it.args.delta.now))
+      (plain-tells it.args.self.old.sequence it.args.self.old it.args.delta.now)
+
+pub response_stream-impl-Output-push-begin_call-requires :
+    goal.response_stream-impl-Output-push-begin_call-requires-goal
+unfolding closed
+response_stream-impl-Output-push-begin_call-requires it = record {
+  unnamed-1 = grind (closed-few completed it.args.self.old);
+  unnamed-2 = grind;
+}
+
+pub response_stream-impl-Output-push-returns-clause-then :
+    goal.response_stream-impl-Output-push-returns-clause-then-goal
+unfolding after delta_after
+response_stream-impl-Output-push-returns-clause-then it = elim it.match-delta.branch [
+  | inl way ↦ grind (way)
+  | inr (inl way) ↦ grind (way)
+  | inr (inr (inl way)) ↦ grind (way)
+  | inr (inr (inr (inl way))) ↦ grind (way)
+  | inr (inr (inr (inr way))) ↦ grind (way)
+]
+
+pub response_stream-impl-Output-push-returns-clause-few : goal.response_stream-impl-Output-push-returns-clause-few-goal
+unfolding with_text called with_args call_over
+response_stream-impl-Output-push-returns-clause-few it = elim it.match-delta.branch [
+  | inl way ↦ grind (way, thought-few it.args.self.old)
+  | inr (inl way) ↦ grind (way, said-few it.args.self.old)
+  | inr (inr (inl way)) ↦ grind (way, closed-few completed it.args.self.old)
+  | inr (inr (inr (inl way))) ↦ grind (way,
+      args-few it.args.self.old.seed (length it.args.self.old.items) way.in-Args.field-1 it.args.self.old.item)
+  | inr (inr (inr (inr way))) ↦ grind (way)
+]
+
+pub response_stream-impl-Output-push-returns-clause-names :
+    goal.response_stream-impl-Output-push-returns-clause-names-goal
+unfolding with_text called closed with_args call_over
+response_stream-impl-Output-push-returns-clause-names it = elim it.match-delta.branch [
+  | inl way ↦ grind (way, thought-names it.args.self.old)
+  | inr (inl way) ↦ grind (way, said-names it.args.self.old)
+  | inr (inr (inl way)) ↦ grind (way)
+  | inr (inr (inr (inl way))) ↦ grind (way)
+  | inr (inr (inr (inr way))) ↦ grind (way)
+]
+
+pub response_stream-impl-Output-push-returns-clause-tells :
+    goal.response_stream-impl-Output-push-returns-clause-tells-goal
+unfolding tells_of delta_told
+response_stream-impl-Output-push-returns-clause-tells it = elim it.match-delta.branch [
+  | inl way ↦ grind (way, append_assoc, thought-sequence it.args.self.old,
+      frames-numbered it.args.self.old.sequence (opening_thought it.args.self.old)
+        (more_text way.in-Thought.field-0 (with_thought it.args.self.old)))
+  | inr (inl way) ↦ grind (way, append_assoc, said-sequence it.args.self.old,
+      frames-numbered it.args.self.old.sequence (opening_said it.args.self.old)
+        (more_text way.in-Said.field-0 (with_said it.args.self.old)))
+  | inr (inr (inl way)) ↦ grind (way, append_assoc, closed-sequence completed it.args.self.old,
+      frames-numbered it.args.self.old.sequence (closing completed it.args.self.old)
+        
+        (calling way.in-Called.field-1 (closed completed it.args.self.old)))
+  | inr (inr (inr (inl way))) ↦ grind (way)
+  | inr (inr (inr (inr way))) ↦ grind (way)
+]
+
+pub response_stream-impl-Output-push-returns-clause-items :
+    goal.response_stream-impl-Output-push-returns-clause-items-goal
+unfolding tells_of delta_told with_text called with_args call_over
+response_stream-impl-Output-push-returns-clause-items it = elim it.match-delta.branch [
+  | inl way ↦ grind (way, append-nil, thought-items it.args.self.old,
+      no-item way.in-Thought.field-0 (with_thought it.args.self.old),
+      done-append (opening_thought it.args.self.old) (more_text way.in-Thought.field-0 (with_thought it.args.self.old)))
+  | inr (inl way) ↦ grind (way, append-nil, said-items it.args.self.old,
+      no-item way.in-Said.field-0 (with_said it.args.self.old),
+      done-append (opening_said it.args.self.old) (more_text way.in-Said.field-0 (with_said it.args.self.old)))
+  | inr (inr (inl way)) ↦ grind (way, append-nil, closed-items completed it.args.self.old,
+      no-call-item way.in-Called.field-1 (closed completed it.args.self.old),
+      done-append (closing completed it.args.self.old)
+        (calling way.in-Called.field-1 (closed completed it.args.self.old)))
+  | inr (inr (inr (inl way))) ↦ grind (way, append-nil,
+      no-args-item it.args.self.old.seed (length it.args.self.old.items) way.in-Args.field-1 it.args.self.old.item)
+  | inr (inr (inr (inr way))) ↦ grind (way)
+]
+
+pub response_stream-impl-Output-push-returns-clause-apart :
+    goal.response_stream-impl-Output-push-returns-clause-apart-goal
+response_stream-impl-Output-push-returns-clause-apart it =
+    apart (numbered it.args.self.old.sequence (tells_of it.args.self.old it.args.delta.now))
+      (plain-tells it.args.self.old.sequence it.args.self.old it.args.delta.now)
+
+pub response_stream-impl-Output-push-returns-clause-lines :
+    goal.response_stream-impl-Output-push-returns-clause-lines-goal
+response_stream-impl-Output-push-returns-clause-lines it are =
+    grind only (response_stream-impl-Output-push-returns-clause-items it,
+        lines-tells it.args.self.old it.args.delta.now are)
+
+pub response_stream-impl-Output-begin-returns-clause-apart :
+    goal.response_stream-impl-Output-begin-returns-clause-apart-goal
+response_stream-impl-Output-begin-returns-clause-apart it clean =
+    apart (begin_events it.args.self.old.sequence (response it.args.envelope.now Status.InProgress 0 [] None))
+      (plain-begin it.args.self.old.sequence (response it.args.envelope.now Status.InProgress 0 [] None)
+        (plain-response it.args.envelope.now Status.InProgress 0 [] None clean refl))
+
+pub response_stream-impl-Output-finish-returns-clause-apart :
+    goal.response_stream-impl-Output-finish-returns-clause-apart-goal
+response_stream-impl-Output-finish-returns-clause-apart it clean are =
+    let known = plain-response it.args.envelope.now it.args.status.now it.args.now it.args.self.now.items
+      it.args.counts.now clean are in
+    apart [ end_event (status_name it.args.status.now) it.args.self.now.sequence
+        (response it.args.envelope.now it.args.status.now it.args.now it.args.self.now.items it.args.counts.now) ]
+      (plain-end it.args.status.now it.args.self.now.sequence
+        (response it.args.envelope.now it.args.status.now it.args.now it.args.self.now.items it.args.counts.now) known)
