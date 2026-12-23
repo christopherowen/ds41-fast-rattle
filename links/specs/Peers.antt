@@ -1,0 +1,69 @@
+-- The list of ranks in a rank's settings: "10.0.0.1:29600,10.0.0.2:29600".
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.links.types use peers-Peer as Peer
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use ltb
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ## How it is written
+
+abbrev pub digit_if : (shown : Bool) (digit : ℕ) → List ℕ
+digit_if shown digit = cond shown [ 48 + digit ] []
+
+-- At most five digits, and no zeros before the number.
+abbrev pub decimal : ℕ → List ℕ
+decimal number =
+    digit_if (leb 10000 number) (number / 10000) ++ digit_if (leb 1000 number) (number / 1000 % 10)
+      ++ digit_if (leb 100 number) (number / 100 % 10) ++ digit_if (leb 10 number) (number / 10 % 10)
+      ++ [ 48 + number % 10 ]
+
+-- With dots between them.
+abbrev pub address_text : List ℕ → List ℕ
+address_text [ a, b, c, d ] = decimal a ++ [ 46 ] ++ decimal b ++ [ 46 ] ++ decimal c ++ [ 46 ] ++ decimal d
+address_text _ = []
+
+-- With a colon before the port, and a comma after it.
+abbrev pub peer_text : Peer → List ℕ
+peer_text peer = address_text peer.address ++ [ 58 ] ++ decimal peer.port ++ [ 44 ]
+
+-- The last one has a comma after it here too, which the settings don't have.
+abbrev pub peers_text : List Peer → List ℕ
+peers_text [] = []
+peers_text (peer ∷ rest) = peer_text peer ++ peers_text rest
+
+-- ## Which ones are right
+
+-- 0.0.0.0 is no rank's address, and 0 is no port.
+abbrev pub is_peer : Peer → Bool
+is_peer peer = has_address peer.address && ltb 0 peer.port
+  where
+    has_address : List ℕ → Bool
+    has_address [ a, b, c, d ] = ltb 0 a || ltb 0 b || ltb 0 c || ltb 0 d
+    has_address _ = false
+
+abbrev pub are_peers : List Peer → Bool
+are_peers [] = true
+are_peers (peer ∷ rest) = is_peer peer && are_peers rest
+
+-- Four bytes for the address, and two for the port.
+abbrev pub IsPeer : Peer → Type 0
+IsPeer peer =
+    (a : ℕ) × (b : ℕ) × (c : ℕ) × (d : ℕ) × (peer.address ≡ [ a, b, c, d ])
+    × (a < 256) × (b < 256) × (c < 256) × (d < 256) × (peer.port < 65536)
+
+abbrev pub ArePeers : List Peer → Type 0
+ArePeers [] = Unit {0}
+ArePeers (peer ∷ rest) = IsPeer peer × ArePeers rest
+
+-- ## How it is read
+
+-- The number that comes first, after `value` with its digits, and what is left after the letter that ends it.
+abbrev pub number_from : (value : ℕ) (text : List ℕ) → ℕ × List ℕ
+number_from value [] = (value, [])
+number_from value (letter ∷ rest) =
+    cond (leb 48 letter && leb letter 57 && leb value 65535)
+      (number_from (value * 10 + (letter - 48)) rest)
+      (value, rest)

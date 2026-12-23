@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Clock {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.links.crate.proofs.Calls use one_more
+use Rattle.links.crate.needs {𝓁} as goal
+from Rattle.links.specs.Talk use looks, looks_at_clock, moment, nothing_yet
+from Rattle.std.specs.Lemmas.Io use filled_with
+from Rattle.std.specs.System.Io use Exchange
+from Rattle.std.specs.System.Linux use IsCall
+from RattleLinuxSignatures.Signatures use named
+from RattleSpecs.SystemCalls use IsAnswer
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use get_or, length, length-replicate, length-take, take, take-length
+from std.List use List, []
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub clock-now-clock_gettime-always : goal.clock-now-clock_gettime-always-goal
+clock-now-clock_gettime-always it = own_steps λ _. one_more nothing_yet looks_at_clock
+
+-- A clock that answers fills its whole buffer.
+pub shown : {call : Exchange} {old new : List ℕ}
+    → IsCall looks call → call.result ≡ pos 0 → length old ≡ 16 → length new ≡ length old
+    → take (length (get_or call.received 0 [])) new ≡ get_or call.received 0 []
+    → new ≡ get_or call.received 0 []
+shown {call} {old} {new} is succeeded size same start =
+    let got = get_or call.received 0 [] in
+    let long : 16 ≤ length got = is_long call.result succeeded is.1 in
+    let all : length got ≡ length new = omega only (long, size, same, ap length start, length-take (length got) new) in
+    sym (take-length new) ∙ ap (λ count. take count new) (sym all) ∙ start
+  where
+    is_long : (result : ℤ) → result ≡ pos 0 → IsAnswer (named "clock_gettime") call result
+        → 16 ≤ length (get_or call.received 0 [])
+    is_long (pos _) _ answer = answer.1.0
+    is_long (negsuc _) same _ = absurd (grind only same)
+
+pub clock-now-returns : goal.clock-now-returns-goal
+clock-now-returns it =
+    let (made, (same, ((length_same, start), _))) = it.clock_gettime.ensures.io in
+    let raw_is = shown {call = made.call} made.is_call (sym same ∙ it.if-clock_gettime-ne0.is) (length-replicate {A = ℕ} 16 0) length_same start in
+    let found_is : it.moment.result ≡ moment (get_or made.call.received 0 []) = it.moment.ensures.value ∙ ap moment raw_is in
+    record {
+      plain = tt;
+      io = (made.call, made.is_next, made.is_call.0,
+          (λ now is. (sym same ∙ it.if-clock_gettime-ne0.is, sym found_is ∙ is)),
+          λ is now _ shows. absurd (none_is_not_some (sym is ∙ found_is ∙ shows)));
+    }
+  where
+    none_is_not_some : {now : ℕ} → let nothing : Option ℕ = none in nothing ≡ some now → ⊥
+    none_is_not_some same = grind only same

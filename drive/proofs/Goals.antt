@@ -1,0 +1,126 @@
+-- The goals that the tactic leaves.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.accept.specs use ends, reason
+from Rattle.accept.types use Stop
+from Rattle.begin.specs use has_job, nobody, past_after, slots_after
+from Rattle.begin.types use Past
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.orders.types use Asked
+from Rattle.resume.types use Engine as Rules
+from Rattle.drive.specs use Asks, cached_by
+from Rattle.drive.types use books-Books as Books, books-Settings as Settings
+from Rattle.serve.specs use held_by, job_of, text_of
+from Rattle.serve.types use Engine, Part
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use leb
+from native.List use drop, get_elem?, get_or, length, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub books-impl-Books-restart-ways-ways-requires-clause-fits : goal.books-impl-Books-restart-ways-ways-requires-clause-fits-goal
+books-impl-Books-restart-ways-ways-requires-clause-fits it =
+    let (_, _, more, few) = it.job-job.ensures.known it.in-Some.field-0 it.in-Some.is in
+    let same = it.engine-3.ensures.value ∙ sym it.engine.ensures.value in
+    let same-2 = it.engine.ensures.value ∙ sym it.engine-2.ensures.value in
+    (omega only (ap length it.text.ensures.value, ap (λ engine. length (text_of it.args.slot engine)) same, more, few),
+      omega only (ap (λ (engine : Engine). engine.memory.capacity) same-2, it.job-job.ensures.few))
+
+pub books-impl-Books-admit-begins-begun-requires-clause-there : goal.books-impl-Books-admit-begins-begun-requires-clause-there-goal
+books-impl-Books-admit-begins-begun-requires-clause-there it =
+    let got = it.in-Some-submit_text.field-0 in
+    (_, ap (job_of got.slot) it.engine-5.ensures.value ∙ it.submit_text-got.ensures.there got it.in-Some-submit_text.is)
+
+-- At the end of the loop there is nothing left to ask for.
+pub flying-asked_for-returns-clause-own : goal.flying-asked_for-returns-clause-own-goal
+flying-asked_for-returns-clause-own it all is =
+    let asks : List ℕ → List Asked → Type 0 = Asks it.args.engine.now it.args.lines.now it.args.kind it.args.parts.now in
+    let done : it.loop-at.at-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
+    let every = it.loop-at.invariant.1 [] (subst (λ rest. asks rest []) (sym done) refl) in
+    subst (asks it.args.which.now) (grind (is, append-nil it.loop-at.all)) every
+
+-- A token that doesn't end the text isn't the last one that the request gets.
+goes-on : (stop : Stop) (tokens : List ℕ) → length tokens ≡ 1 → reason stop tokens ≡ None → 1 < stop.left
+goes-on stop tokens one none = grind (one, none)
+
+-- The slots stay as many, whatever a pass did.
+slots-length : (rules : Rules) (engine : Engine) (parts : List Part) (alone : List Bool) (slots : List Past)
+    → length (slots_after rules engine parts alone slots) ≡ length slots
+slots-length _ _ [] _ _ = refl
+slots-length rules engine (part ∷ rest) alone slots =
+    let next = past_after rules (has_job (job_of part.slot engine)) (held_by part.slot engine) (get_or alone 0 false) part
+      (get_or slots part.slot nobody) in
+    slots-length rules engine rest (drop 1 alone) (set slots part.slot next) ∙ length-set slots part.slot next
+
+pub books-impl-Books-land-ran-orders-requires-clause-inside : goal.books-impl-Books-land-ran-orders-requires-clause-inside-goal
+books-impl-Books-land-ran-orders-requires-clause-inside it at part is =
+    let same = it.as_slice-4.ensures.value ∙ it.copy_parts-parts.ensures.value in
+    let (there, few) = it.parts.ensures.inside at part (sym (ap (λ parts. get_elem? parts at) same) ∙ is) in
+    let count = ap (λ (engine : Engine). engine.memory.count) it.engine-2.ensures.value
+      ∙ it.take-stepper.ensures.passed.same_size.0 in
+    (omega only (there, count), omega only few)
+
+pub books-impl-Books-land-invariant_of-self : goal.books-impl-Books-land-invariant_of-self-goal
+books-impl-Books-land-invariant_of-self it =
+    let goes = it.ran-orders.ensures.goes_by in
+    let old = it.args.self.old in
+    let slots = it.ranges.self-invariant.sizes in
+    record {
+      sizes = goes.sweeps.0
+        ∙ slots-length old.pasts.rules it.engine-2.result.now it.as_slice-4.result.now it.as_slice-5.result.now old.pasts.slots ∙ slots;
+      limited = it.ranges.self-invariant.limited;
+      bounded = it.ranges.self-invariant.bounded;
+      some = it.ranges.self-invariant.some;
+    }
+
+-- The same after the parked slots that are too many were emptied.
+abbrev sizes_of : Books → Type 0
+sizes_of books = length books.pasts.slots ≡ books.settings.slots
+
+abbrev limits_of : Books → Type 0
+limits_of books = length books.limits ≡ books.settings.slots
+
+pub books-impl-Books-land-invariant_of-self-2 : goal.books-impl-Books-land-invariant_of-self-2-goal
+books-impl-Books-land-invariant_of-self-2 it =
+    let goes = it.ran-orders.ensures.goes_by in
+    let old = it.args.self.old in
+    let slots = it.ranges.self-invariant.sizes in
+    let Bounded : Books → Type 0 = λ books. (books.settings.slots ≤ 64) × (books.settings.pages < 2 ^ 31) in
+    let Some_pages : Books → Type 0 = λ books. 0 < books.settings.slab in
+    elim it.if-len-gt0-2.branch [
+      | inl way ↦ record {
+          sizes = subst sizes_of (sym way.self-is) way.ranges-returned-self-2.self-invariant.sizes;
+          limited = subst limits_of (sym way.self-is) way.ranges-returned-self-2.self-invariant.limited;
+          bounded = subst Bounded (sym way.self-is) way.ranges-returned-self-2.self-invariant.bounded;
+          some = subst Some_pages (sym way.self-is) way.ranges-returned-self-2.self-invariant.some;
+        }
+      | inr way ↦
+          let same = it.blame.ensures.same in
+          record {
+            sizes = subst sizes_of (sym way.self-is)
+              (ap length it.blame.ensures.slots ∙ goes.sweeps.0
+                ∙ slots-length old.pasts.rules it.engine-2.result.now it.as_slice-4.result.now it.as_slice-5.result.now old.pasts.slots
+                ∙ slots ∙ sym (ap (λ (settings : Settings). settings.slots) same));
+            limited = subst limits_of (sym way.self-is)
+              (ap length it.blame.ensures.limits ∙ it.ranges.self-invariant.limited
+                ∙ sym (ap (λ (settings : Settings). settings.slots) same));
+            bounded = subst Bounded (sym way.self-is)
+              (subst (λ (settings : Settings). (settings.slots ≤ 64) × (settings.pages < 2 ^ 31)) (sym same)
+                it.ranges.self-invariant.bounded);
+            some = subst Some_pages (sym way.self-is)
+              (subst (λ (settings : Settings). 0 < settings.slab) (sym same) it.ranges.self-invariant.some);
+          }
+    ]
+
+none-there : {A : Type 0} (all : List A) (at : ℕ) → length all ≤ at → get_elem? all at ≡ None
+none-there [] _ _ = refl
+none-there (_ ∷ all) zero few = absurd (omega only few)
+none-there (_ ∷ all) (suc at) few = none-there all at (omega only few)
+
+pub books-cached-returns-then-choice-len : goal.books-cached-returns-then-choice-len-goal
+books-cached-returns-then-choice-len it =
+    ap cached_by (sym (none-there it.args.ways.now it.args.choice (omega only (it.len.ensures.value, it.if-choice-len.is))))

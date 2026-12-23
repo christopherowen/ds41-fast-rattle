@@ -20,6 +20,17 @@ bugs = [bug.split("\n=>\n") for bug in (root / "tests/mutants" / package).read_t
 some = slice(*(int(part) if part else None for part in os.environ.get("BUGS", ":").split(":")))
 bugs = bugs[some]
 caught = 0
+
+
+def trial():
+    run = subprocess.run(["bazel", *startup, "run", *options, f"//{package}:{package}.dev"], cwd=root, capture_output=True, text=True)
+    return run, [line.strip() for line in (run.stdout + run.stderr).splitlines() if line.startswith(("error", "    goal"))]
+
+
+# Otherwise every bug would count as caught.
+run, said = trial()
+if run.returncode != 0:
+    sys.exit(f"{package} fails without any bug: {said[0] if said else run.stderr[-500:]}")
 try:
     source = None
     for old, new in bugs:
@@ -29,8 +40,7 @@ try:
         source = max(counts, key=counts.get)
         text = source.read_text()
         source.write_text(text.replace(old, new))
-        run = subprocess.run(["bazel", *startup, "run", *options, f"//{package}:{package}.dev"], cwd=root, capture_output=True, text=True)
-        said = [line.strip() for line in (run.stdout + run.stderr).splitlines() if line.startswith(("error", "    goal"))]
+        run, said = trial()
         # Only a trial that ran and refused the proofs counts, and not one that couldn't start.
         source.write_text(text)
         # Nor one where the proofs only miss a step that the bug took away: write that bug so that its steps keep their names.

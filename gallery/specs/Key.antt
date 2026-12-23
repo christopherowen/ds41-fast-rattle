@@ -1,0 +1,25 @@
+-- The bytes that a key is the hash of.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.digest.specs use sha256
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+-- "ds41-vision-1214/stb+pil-bicubic/v1" and a 0.
+abbrev pub version : List ℕ
+version = [ 100, 115, 52, 49, 45, 118, 105, 115, 105, 111, 110, 45, 49, 50, 49, 52, 47, 115, 116, 98, 43, 112, 105, 108, 45, 98,
+    105, 99, 117, 98, 105, 99, 47, 118, 49, 0 ]
+
+-- The length of the weights' name comes before it. So no two images or names have the same message: see `one-message`.
+abbrev pub message : (weights file : List ℕ) → List ℕ
+message weights file = version ++ little_endian 8 (length weights) ++ weights ++ file
+
+-- Two different messages with the same hash. Nobody knows any.
+pub record Collision : Type 0 where
+  pub one : List ℕ
+  pub other : List ℕ
+  pub differ : one ≢ other
+  pub hashes : sha256 one ≡ sha256 other

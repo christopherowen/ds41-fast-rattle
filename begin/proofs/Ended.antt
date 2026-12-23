@@ -1,0 +1,42 @@
+-- The goals of `sweep` and `ended`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Ended {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.admit.specs.Memory use is_parked
+use Rattle.begin.crate.needs {𝓁} as goal
+from Rattle.begin.crate.proofs.Inside use parked-ends
+from Rattle.begin.crate.proofs.Lists use both
+from Rattle.begin.crate.proofs.Sweep use after-forget, clean-swept, fits-left, fits-swept, obeys-sweep
+from Rattle.begin.specs use Fits, Numbered, forget, left_over, past_at
+from Rattle.begin.specs.Mover use Obeys, after
+from RattleGenerated.Prelude use None
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-Pasts-sweep-returns-clause-ended : goal.impl-Pasts-sweep-returns-clause-ended-goal
+impl-Pasts-sweep-returns-clause-ended it slot is =
+    parked-ends {engine = it.args.engine.now} {memory = it.memory.result.now} it.memory.range-invariant.sound
+      it.memory.ensures.value it.ranges.engine-invariant.sane slot is
+
+pub impl-Pasts-ended-returns-clause-right : goal.impl-Pasts-ended-returns-clause-right-goal
+impl-Pasts-ended-returns-clause-right it before world world' fits goes closed =
+    let engine = it.args.engine.now in
+    let old = it.args.self.old in
+    let gone = left_over old.slots engine None engine.memory.count in
+    let left = fits-left {pasts = old} {before = before} {after = engine} {world = world}
+        {world' = world'} fits goes closed
+      (λ slot _ is. (it.sweep.ensures.ended slot (both {a = is_parked slot engine.memory.parked} is).0).1) in
+    let numbers : (slot : ℕ) → slot < engine.memory.count → Numbered (past_at slot old).kept (world'.checks slot)
+          = λ slot below. (left.slots slot below).number in
+    (subst (λ orders. Obeys orders world') (sym it.sweep.ensures.orders)
+        (obeys-sweep old.slots engine None world' numbers),
+      subst (λ those. Fits it.args.self.new engine those)
+        (sym (ap (λ orders. after orders world') it.sweep.ensures.orders ∙ after-forget gone world'))
+        (fits-swept {pasts = old} {after = it.args.self.new} {engine = engine} {world = world'} left
+          it.sweep.ensures.rules it.sweep.ensures.sweeps))
+
+pub impl-Pasts-ended-returns-clause-clean : goal.impl-Pasts-ended-returns-clause-clean-goal
+impl-Pasts-ended-returns-clause-clean it =
+    clean-swept {slots = it.args.self.old.slots} {after = it.args.self.new}
+        {engine = it.args.engine.now} it.requires.size
+      it.sweep.ensures.sweeps

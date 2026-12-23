@@ -1,0 +1,107 @@
+-- One slab after the other.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.slabs.specs use empty_slabs, is_empty, mapped_slabs, spare_slabs
+from RattleGenerated.Prelude use Option, Some, cond
+from native.Bool use ltb
+from native.List use drop, get_elem?, get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub next-of : (list : List Bool) (at : ℕ) → at < length list → drop at list ≡ get_or list at false ∷ drop (suc at) list
+next-of [] _ below = absurd (omega only below)
+next-of (_ ∷ _) zero _ = grind
+next-of (_ ∷ rest) (suc at) below = next-of rest at (omega only below)
+
+pub first-of : (list : List Bool) (at : ℕ) → get_or (drop at list) 0 false ≡ get_or list at false
+first-of [] zero = refl
+first-of [] (suc _) = refl
+first-of (_ ∷ _) zero = refl
+first-of (_ ∷ rest) (suc at) = first-of rest at
+
+pub drop-one : (list : List Bool) (at : ℕ) → drop 1 (drop at list) ≡ drop (suc at) list
+drop-one [] zero = refl
+drop-one [] (suc _) = refl
+drop-one (_ ∷ _) zero = grind
+drop-one (_ ∷ rest) (suc at) = drop-one rest at
+
+pub empty-few : (mapped used : List Bool) → empty_slabs mapped used ≤ mapped_slabs mapped
+empty-few [] _ = omega
+empty-few (one ∷ rest) used = on one (empty-few rest (drop 1 used))
+  where
+    on : (one : Bool) → empty_slabs rest (drop 1 used) ≤ mapped_slabs rest
+        → cond (is_empty one used) 1 0 + empty_slabs rest (drop 1 used) ≤ cond one 1 0 + mapped_slabs rest
+    on true less = grind only less
+    on false less = grind only less
+
+pub at-elem : (list : List Bool) (at : ℕ) {value : Bool} → get_elem? list at ≡ Some value → get_or list at false ≡ value
+at-elem [] _ never = absurd (grind only never)
+at-elem (_ ∷ _) zero found = grind only found
+at-elem (_ ∷ rest) (suc at) found = at-elem rest at found
+
+pub if-some : {A : Type 0} {a b : A} (stay : ℕ) → 0 < stay → cond (ltb 0 stay) a b ≡ a
+if-some {a} {b} stay some =
+    let test : ltb 0 stay ≡ true = grind only some in
+    ap (λ test. cond test a b) test
+
+-- The next empty slab stays, and one fewer after it.
+pub one-stays : {other : List ℕ} (rest-of : ℕ → List ℕ) (stay : ℕ) → cond (ltb 0 (suc stay)) (rest-of (suc stay - 1)) other ≡ rest-of stay
+one-stays rest-of stay = if-some (suc stay) omega ∙ ap rest-of {x = suc stay - 1} {y = stay} omega
+
+pub if-none : {A : Type 0} {a b : A} (stay : ℕ) → stay ≤ 0 → cond (ltb 0 stay) a b ≡ b
+if-none {a} {b} stay none =
+    let test : ltb 0 stay ≡ false = grind only none in
+    ap (λ test. cond test a b) test
+
+few : (has here : Bool) → (cond (has && not here) 1 0 ≤ cond has 1 0) × (cond has 1 0 ≤ 1)
+few true true = (omega, omega)
+few true false = (omega, omega)
+few false _ = (omega, omega)
+
+-- What the slab at this place adds, if it has memory, and if a slot has a page of it.
+mod _ (mapped used : List Bool) {at next : ℕ} (below : at < length mapped) (is : next ≡ at + 1) (has here : Bool)
+    (has-is : get_or mapped at false ≡ has) (here-is : get_or used at false ≡ here) where
+  next-is : next ≡ suc at
+  next-is = omega only is
+
+  starts : drop at mapped ≡ has ∷ drop next mapped
+  starts = rw next-is (next-of mapped at below ∙ ap (λ one. one ∷ drop (suc at) mapped) has-is)
+
+  used-first : get_or (drop at used) 0 false ≡ here
+  used-first = first-of used at ∙ here-is
+
+  used-rest : drop 1 (drop at used) ≡ drop next used
+  used-rest = rw next-is (drop-one used at)
+
+  mapped-one : mapped_slabs (drop at mapped) ≡ cond has 1 0 + mapped_slabs (drop next mapped)
+  mapped-one = ap mapped_slabs starts
+
+  empty-one : empty_slabs (drop at mapped) (drop at used) ≡ cond (has && not here) 1 0 + empty_slabs (drop next mapped) (drop next used)
+  empty-one = ap (λ list. empty_slabs list (drop at used)) starts
+      ∙ ap (λ one. cond (has && not one) 1 0 + empty_slabs (drop next mapped) (drop 1 (drop at used))) used-first
+      ∙ ap (λ list. cond (has && not here) 1 0 + empty_slabs (drop next mapped) list) used-rest
+
+  pub counted : {all empty all' empty' : ℕ} → all' ≡ all + cond has 1 0 → empty' ≡ empty + cond (has && not here) 1 0
+      → (all + mapped_slabs (drop at mapped) ≡ mapped_slabs mapped)
+        × (empty + empty_slabs (drop at mapped) (drop at used) ≡ empty_slabs mapped used) × (empty ≤ all) × (all ≤ at) × (at ≤ length mapped)
+      → (all' + mapped_slabs (drop next mapped) ≡ mapped_slabs mapped)
+        × (empty' + empty_slabs (drop next mapped) (drop next used) ≡ empty_slabs mapped used) × (empty' ≤ all') × (all' ≤ next)
+        × (next ≤ length mapped)
+  counted all-is empty-is (so_far, empty_far, less, most, _) =
+      (omega only (all-is, so_far, mapped-one), omega only (empty-is, empty_far, empty-one),
+        omega only (all-is, empty-is, less, few has here), omega only (all-is, most, is, few has here), omega only (below, is))
+
+  pub spare-one : (stay : ℕ) → spare_slabs (drop at mapped) (drop at used) at stay
+      ≡ cond (has && not here)
+        (cond (ltb 0 stay) (spare_slabs (drop next mapped) (drop next used) next (stay - 1))
+          (at ∷ spare_slabs (drop next mapped) (drop next used) next 0))
+        (spare_slabs (drop next mapped) (drop next used) next stay)
+  spare-one stay = rw next-is (ap (λ list. spare_slabs list (drop at used) at stay) (starts ∙ ap (λ n. has ∷ drop n mapped) next-is)
+      ∙ ap (λ one. cond (has && not one)
+          (cond (ltb 0 stay) (spare_slabs (drop (suc at) mapped) (drop 1 (drop at used)) (suc at) (stay - 1))
+            (at ∷ spare_slabs (drop (suc at) mapped) (drop 1 (drop at used)) (suc at) 0))
+          (spare_slabs (drop (suc at) mapped) (drop 1 (drop at used)) (suc at) stay)) used-first
+      ∙ ap (λ list. cond (has && not here)
+          (cond (ltb 0 stay) (spare_slabs (drop (suc at) mapped) list (suc at) (stay - 1)) (at ∷ spare_slabs (drop (suc at) mapped) list (suc at) 0))
+          (spare_slabs (drop (suc at) mapped) list (suc at) stay)) (drop-one used at))

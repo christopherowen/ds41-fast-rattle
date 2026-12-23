@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Joining ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌
+from Rattle.forwards.specs use
+    all_fine, all_parts, all_plain, all_write, any_ends, is_fine, is_plain, nothing, rows_in, those
+from Rattle.forwards.types use Forward, Shape
+from RattleGenerated.Prelude use cond
+from native.List use drop, drop-eq-get_or-cons, get_or, length
+from std.Bool use Bool, not, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- What one more at the end changes.
+
+pub all_parts-last : (forwards : List Forward) (one : Forward)
+    → all_parts (forwards ++ [ one ]) ≡ all_parts forwards ++ one.parts
+all_parts-last [] _ = grind (append-nil)
+all_parts-last (_ ∷ rest) one = grind (append_assoc, all_parts-last rest one)
+
+pub all_fine-last : (shapes : List Shape) (forwards : List Forward) (one : Forward)
+    → all_fine shapes (forwards ++ [ one ]) ≡ (all_fine shapes forwards && is_fine shapes one)
+all_fine-last _ [] _ = grind
+all_fine-last shapes (_ ∷ rest) one = grind (all_fine-last shapes rest one)
+
+pub all_plain-last : (shapes : List Shape) (parts : List ℕ) (at : ℕ)
+    → all_plain shapes (parts ++ [ at ])
+      ≡ (all_plain shapes parts && is_plain (get_or shapes at nothing))
+all_plain-last _ [] _ = grind
+all_plain-last shapes (_ ∷ rest) at = grind (all_plain-last shapes rest at)
+
+pub all_write-last : (shapes : List Shape) (parts : List ℕ) (at : ℕ)
+    → all_write shapes (parts ++ [ at ]) ≡ (all_write shapes parts && (get_or shapes at nothing).writes)
+all_write-last _ [] _ = grind
+all_write-last shapes (_ ∷ rest) at = grind (all_write-last shapes rest at)
+
+pub any_ends-last : (shapes : List Shape) (parts : List ℕ) (at : ℕ)
+    → any_ends shapes (parts ++ [ at ]) ≡ (any_ends shapes parts || (get_or shapes at nothing).ends)
+any_ends-last _ [] _ = grind
+any_ends-last shapes (_ ∷ rest) at = grind (any_ends-last shapes rest at)
+
+pub rows_in-last : (shapes : List Shape) (parts : List ℕ) (at : ℕ)
+    → rows_in shapes (parts ++ [ at ]) ≡ rows_in shapes parts + (get_or shapes at nothing).rows
+rows_in-last _ [] _ = grind
+rows_in-last shapes (_ ∷ rest) at = grind (rows_in-last shapes rest at)
+
+-- The next shape is one of those or not.
+pub those-next : (writes : Bool) (at : ℕ) (shapes : List Shape) → at < length shapes
+    → those writes at (drop at shapes)
+      ≡ cond (cond writes (get_or shapes at nothing).writes (not (get_or shapes at nothing).writes))
+          (at ∷ those writes (suc at) (drop (suc at) shapes)) (those writes (suc at) (drop (suc at) shapes))
+those-next writes at shapes inside = rw (drop-eq-get_or-cons shapes at nothing inside) refl

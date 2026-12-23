@@ -1,0 +1,16 @@
+-- The lowest rank of the pairs in a list of tokens.
+
+from Prim.Native.Nat use min, ℕ
+from Rattle.tokens.specs.Merge use rank
+from Rattle.tokens.types use merge-Merge as Merge
+from native.List use length
+from std.List use List, [], ◌∷◌
+
+abbrev pub lowest_from : List Merge → (one : ℕ) → List ℕ → ℕ
+lowest_from merges one [] = length merges
+lowest_from merges one (next ∷ rest) = min (rank merges one next) (lowest_from merges next rest)
+
+-- It is the rank of the first merge that has a place, or the list's length.
+abbrev pub lowest : List Merge → List ℕ → ℕ
+lowest merges [] = length merges
+lowest merges (one ∷ rest) = lowest_from merges one rest

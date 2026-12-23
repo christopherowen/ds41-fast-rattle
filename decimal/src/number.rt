@@ -1,0 +1,114 @@
+//! Reading a number's text.
+
+ghost { from Prim.Native.Nat use min };
+ghost { from Rattle.decimal.specs use Sees, behind, begins, front, number, with_exponent };
+ghost { from native.Bool use eqb };
+ghost { from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after };
+
+use std::vec::Vec;
+
+/// An exponent beyond it is as good as any other.
+pub const MOST: u64 = 1_000_000_000_000_000;
+
+/// A number that was read. It is `digits * 10 ^ (exponent - places)`, with the exponent's sign.
+#[derive(Drop)]
+#[total]
+pub struct Number {
+    pub negative: bool,
+    /// The digits before the exponent, as bytes.
+    pub digits: Vec<u8>,
+    /// How many of them are behind the point.
+    pub places: usize,
+    /// If the exponent is below 0.
+    pub falls: bool,
+    /// The exponent without its sign, or `MOST` if it is more.
+    pub exponent: u64,
+}
+
+/// Where the digits end that begin at a place.
+#[total]
+fn digits_end(text: &[u8], at: usize) -> usize
+    requires { at ≤ length text.now }
+    ensures { drop result text.now ≡ behind (drop at text.now) }
+    ensures digits { take (result - at) (drop at text.now) ≡ front (drop at text.now) }
+    ensures count { length (front (drop at text.now)) ≡ result - at }
+    ensures range { at ≤ result × result ≤ length text.now }
+{
+    let mut end = at;
+    while end < text.len() && text[end].is_ascii_digit() {
+        end += 1;
+    }
+    end
+}
+
+#[total]
+fn is_at(text: &[u8], at: usize, wanted: u8) -> bool
+    ensures { result ≡ begins (λ c. eqb c wanted) (drop at text.now) }
+{
+    at < text.len() && text[at] == wanted
+}
+
+/// The value of digits, or `MOST` if it is more.
+#[total]
+fn small_value(digits: &[u8]) -> u64
+    ensures { result ≡ min (value_after 0 digits.now) 1000000000000000 }
+{
+    let mut value = 0;
+    for &digit in digits {
+        value = value * 10 + digit.saturating_sub(48) as u64;
+        if value > MOST {
+            value = MOST;
+        }
+    }
+    value
+}
+
+/// Reads what follows the digits: nothing or an exponent.
+#[total]
+fn read_exponent(text: &[u8], at: usize, negative: bool, digits: Vec<u8>, places: usize) -> Option<Number>
+    requires { at ≤ length text.now }
+    ensures { Sees (with_exponent negative digits places (drop at text.now)) result }
+    ensures same { (n : _) → result ≡ Some n → (n.digits ≡ digits) × (n.places ≡ places) }
+{
+    if at == text.len() {
+        return Some(Number { negative, digits, places, falls: false, exponent: 0 });
+    }
+    if text[at] != b'e' && text[at] != b'E' {
+        return None;
+    }
+    let sign = at + 1;
+    let falls = is_at(text, sign, b'-');
+    let first = if falls || is_at(text, sign, b'+') { sign + 1 } else { sign };
+    let end = digits_end(text, first);
+    if end == first || end != text.len() {
+        return None;
+    }
+    let exponent = small_value(&text[first..end]);
+    Some(Number { negative, digits, places, falls, exponent })
+}
+
+/// Reads all of a text as a number: a `-` or nothing, digits, perhaps a point and digits, and perhaps an exponent.
+#[total]
+pub fn read(text: &[u8]) -> Option<Number>
+    ensures { Sees (number text.now) result }
+    ensures digits { (n : _) → result ≡ Some n → AreDigits n.digits × n.places ≤ length text.now }
+{
+    let negative = is_at(text, 0, b'-');
+    let begin = if negative { 1 } else { 0 };
+    let after = digits_end(text, begin);
+    if after == begin {
+        return None;
+    }
+    let mut digits = Vec::new();
+    digits.extend_from_copies(&text[begin..after]);
+    if !is_at(text, after, b'.') {
+        return read_exponent(text, after, negative, digits, 0);
+    }
+    let first = after + 1;
+    let end = digits_end(text, first);
+    if end == first {
+        return None;
+    }
+    digits.extend_from_copies(&text[first..end]);
+    read_exponent(text, end, negative, digits, end - first)
+}

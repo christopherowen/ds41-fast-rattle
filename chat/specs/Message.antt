@@ -1,0 +1,46 @@
+-- The names of roles and tasks.
+
+from Prim.Native.Nat use ℕ
+from Rattle.chat.specs.Parts use utf8
+from Rattle.chat.types use message-Role as Role, message-Task as Task
+from Rattle.tokens.specs.Vocabulary use same
+from std.Bool use cond
+from std.List use List
+
+abbrev pub role_of : List ℕ → Role
+role_of name =
+    cond (same name (utf8 "system")) Role.System (
+    cond (same name (utf8 "developer")) Role.Developer (
+    cond (same name (utf8 "user")) Role.User (
+    cond (same name (utf8 "assistant")) Role.Assistant (
+    cond (same name (utf8 "tool")) Role.Tool (
+    cond (same name (utf8 "latest_reminder")) Role.Reminder (
+    Role.Other name))))))
+
+abbrev pub role_name : Role → List ℕ
+role_name Role.System = utf8 "system"
+role_name Role.Developer = utf8 "developer"
+role_name Role.User = utf8 "user"
+role_name Role.Assistant = utf8 "assistant"
+role_name Role.Tool = utf8 "tool"
+role_name Role.Reminder = utf8 "latest_reminder"
+role_name (Role.Other name) = name
+
+abbrev pub task_of : List ℕ → Task
+task_of name =
+    cond (same name (utf8 "action")) Task.Action (
+    cond (same name (utf8 "query")) Task.Query (
+    cond (same name (utf8 "authority")) Task.Authority (
+    cond (same name (utf8 "domain")) Task.Domain (
+    cond (same name (utf8 "title")) Task.Title (
+    cond (same name (utf8 "read_url")) Task.ReadUrl (
+    Task.Other name))))))
+
+abbrev pub task_name : Task → List ℕ
+task_name Task.Action = utf8 "action"
+task_name Task.Query = utf8 "query"
+task_name Task.Authority = utf8 "authority"
+task_name Task.Domain = utf8 "domain"
+task_name Task.Title = utf8 "title"
+task_name Task.ReadUrl = utf8 "read_url"
+task_name (Task.Other name) = name

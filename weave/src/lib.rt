@@ -10,14 +10,18 @@
 
 ghost { from Rattle.weave.specs use begun_part, chunk, is_begun, wants_with };
 ghost { from Rattle.accept.specs use Model, run };
+ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost {
     from Rattle.serve.specs use
-        Beside, Cancelled, IsPart, Passed, Refused, Restarted, Submitted, enough, job_of, nothing, nothing_wanted, part_of, parts_of, text_of, work
+        Beside, Cancelled, IsPart, Passed, Refused, Restarted, Submitted, job_of, nothing, nothing_wanted, part_of, parts_of, text_of, work
 };
-ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right };
+ghost { from Rattle.serve.specs use backing_of };
+ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Says };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Logic use ◌≢◌ };
+
+mod slabs;
 
 use admit::{Admitted, Start};
 use serve::{Answer, Engine, Part, Pass, Want};
@@ -52,7 +56,9 @@ impl Loop {
     #[total]
     pub fn new(count: u32, capacity: u32) -> Loop
         requires few { count ≤ 2 ^ 16 }
+        requires bounded { capacity < 2 ^ 31 }
         ensures nobody { (slot : _) → job_of slot result.engine ≡ None }
+        ensures size { result.engine.memory.count ≡ count }
         ensures nothing { result.begun ≡ None }
     {
         Loop { engine: Engine::new(count, capacity), begun: None }
@@ -157,8 +163,61 @@ impl Loop {
             → Made got.copies before after → Right model rows after self.new.engine
         }
         ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+        ensures backing { backing_of self.new.engine ≡ backing_of self.old.engine }
     {
         self.engine.submit(id, prompt, most, stop, choices)
+    }
+
+    /// As `Engine::submit_text`: the text is the prompt, and tokens that the request has already.
+    #[total]
+    pub fn submit_text(
+        &mut self, id: u64, text: Vec<u32>, prompt: u32, most: u32, stop: Option<u32>, choices: &[Start],
+    ) -> Option<Admitted>
+        requires some { (0 < prompt) × (prompt ≤ length text) }
+        requires fits { (length text < prompt + most) × (prompt + most < 2 ^ 32) }
+        ensures refused { result ≡ None → (self.new ≡ self.old) × Refused (prompt + most) self.old.engine }
+        ensures admitted {
+            (got : _) → result ≡ Some got
+            → Submitted (record { id = id; prompt = prompt; end = prompt + most; stop = stop; })
+                text choices.now got self.old.engine self.new.engine
+        }
+        ensures right {
+            (got : _) → result ≡ Some got
+            → (model : Model) (rows : Rows _) (before after : Cells _) → Says model prompt text
+            → Right model rows before self.old.engine → Made got.copies before after → Right model rows after self.new.engine
+        }
+        ensures there { (got : _) → result ≡ Some got → job_of got.slot self.new.engine ≡ Some (record { id = id; prompt = prompt; end = prompt + most; stop = stop; }) }
+        ensures size { self.new.engine.memory.count ≡ self.old.engine.memory.count }
+        ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+        ensures backing { backing_of self.new.engine ≡ backing_of self.old.engine }
+    {
+        self.engine.submit_text(id, text, prompt, most, stop, choices)
+    }
+
+    /// As `Engine::evict`.
+    #[total]
+    pub fn evict(&mut self, slot: u32) -> bool
+        ensures not_parked {
+            result ≡ false → (self.new ≡ self.old)
+                × (is_begun slot self.old.begun ≡ false → is_parked slot self.old.engine.memory.parked ≡ false)
+        }
+        ensures evicted {
+            result ≡ true → (is_parked slot self.old.engine.memory.parked ≡ true)
+                × Evicted slot self.old.engine.memory self.new.engine.memory
+        }
+        ensures same { (self.new.engine.texts ≡ self.old.engine.texts) × (self.new.engine.jobs ≡ self.old.engine.jobs) }
+        ensures others { Beside slot self.old.engine self.new.engine }
+        ensures right {
+            (model : Model) (rows : Rows _) (cells : Cells _) → Right model rows cells self.old.engine
+            → Right model rows cells self.new.engine
+        }
+        ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+        ensures backing { backing_of self.new.engine ≡ backing_of self.old.engine }
+    {
+        if self.is_begun(slot) {
+            return false;
+        }
+        self.engine.evict(slot)
     }
 
     /// As `Engine::restart`.
@@ -175,7 +234,12 @@ impl Loop {
             → (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.old.engine
             → Made got.copies before after → Right model rows after self.new.engine
         }
+        ensures there {
+            (got : _) (job : _) → result ≡ Some got → job_of slot self.old.engine ≡ Some job → job_of got.slot self.new.engine ≡ Some job
+        }
+        ensures size { self.new.engine.memory.count ≡ self.old.engine.memory.count }
         ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+        ensures backing { backing_of self.new.engine ≡ backing_of self.old.engine }
     {
         if self.is_begun(slot) {
             return None;
@@ -197,6 +261,7 @@ impl Loop {
             → Right model rows cells self.new.engine
         }
         ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+        ensures backing { backing_of self.new.engine ≡ backing_of self.old.engine }
     {
         if self.is_begun(slot) {
             return false;
@@ -248,6 +313,10 @@ impl Step {
     #[total]
     pub fn parts(&self) -> &[Part]
         ensures is { result.now ≡ self.now.pass.parts }
+        ensures inside {
+            (at : ℕ) (part : _) → get_elem? result.now at ≡ Some part
+            → (part.slot < self.now.pass.engine.memory.count) × (part.from + length part.tokens < 2 ^ 31)
+        }
         ensures apart { Apart self.now.pass.engine.memory.slots.pool.tables result.now }
     {
         self.pass.parts()
@@ -255,9 +324,8 @@ impl Step {
 
     /// Ends the pass, as `Pass::take`.
     #[total]
-    pub fn take(self, given: &[Vec<u32>], keep: bool) -> (Loop, Vec<Answer>)
+    pub fn take(self, given: &[Vec<Option<u32>>], keep: bool) -> (Loop, Vec<Answer>)
         requires all { length given.now ≡ length self.pass.parts }
-        requires some { enough self.pass.engine self.pass.parts given.now }
         ensures passed { Passed keep self.pass.parts given.now result.1 self.pass.engine result.0.engine }
         ensures nearer {
             0 < length self.pass.parts
@@ -276,6 +344,7 @@ impl Step {
                 × ((one : _) → self.begun ≡ Some one
                   → part_of (chunk one.rows) one.slot result.0.engine ≡ part_of (chunk one.rows) one.slot self.pass.engine)
         }
+        ensures backing { backing_of result.0.engine ≡ backing_of self.pass.engine }
     {
         let Step { pass, begun } = self;
         let (engine, answers) = pass.take(given, keep);

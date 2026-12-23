@@ -1,0 +1,307 @@
+//! Which features are kept. The mover has their bytes, and here is only the number by which it knows them.
+//!
+//! The original keeps a pointer to the features of a hit for as long as a request uses them. Here a number is good
+//! until a call puts it into `forget`. The mover gets the orders one after another, so an order that uses the number
+//! has to be given before the one that forgets it.
+
+ghost {
+    from Rattle.gallery.specs use
+        Accounted, Right, Says,
+        admitted, bytes_of, eldest, emptied, entered, entry_place, evicted, forgotten, found, given, kept, left_out, looked, lost,
+        names, need_of, needed, number_of, place_of, pushed_out, room_for, target_of, trimmed, trimmed_off
+};
+ghost { from Rattle.gallery.specs.Sane use Sane };
+ghost { from Rattle.images.types use grid-Grid as Plan };
+
+use crate::key::Key;
+use images::grid::Grid;
+use images::limits::feature_bytes;
+use std::vec::Vec;
+
+/// `MAX_ENTRIES`
+pub const MOST_PICTURES: usize = 4096;
+/// The most that `DS41_VISION_CACHE_MIB` may be, in bytes.
+pub const MOST_KEPT: u64 = 4_294_967_296;
+
+/// What is known of an image. `Entry`.
+#[derive(Clone, Copy)]
+pub struct Picture {
+    pub key: Key,
+    pub grid: Grid,
+    /// When it was last asked for. A larger one is later.
+    pub used: u64,
+    /// The number of its features, if they are kept.
+    pub features: Option<u64>,
+}
+
+/// `FeatureCache`
+#[derive(Drop)]
+pub struct Gallery {
+    pictures: Vec<Picture>,
+    /// How many calls there were.
+    clock: u64,
+    /// The number that the next features get. None is given twice.
+    next: u64,
+    /// The bytes of all features that are kept.
+    held: u64,
+    /// The most bytes that may ever be kept.
+    most: u64,
+    /// So much memory is left to others.
+    reserve: u64,
+}
+
+/// `Lookup`
+#[derive(Clone, Copy)]
+pub enum Found {
+    Unknown,
+    /// The plan of the image, but its features aren't there.
+    Known(Grid),
+    /// Its features have this number.
+    Kept(Grid, u64),
+}
+
+/// How many bytes the features of a picture take now.
+#[total]
+fn held_by(picture: &Picture) -> u64
+    ensures { result ≡ bytes_of picture.now }
+{
+    if picture.features.is_some() { feature_bytes(picture.grid.tokens) } else { 0 }
+}
+
+impl Gallery {
+    /// An empty one. `most` is `DS41_VISION_CACHE_MIB` in bytes, and `reserve` is `DS41_VISION_CACHE_RESERVE_MIB`.
+    #[total]
+    pub fn new(most: u64, reserve: u64) -> Gallery
+        ensures { (result.pictures ≡ []) × (result.held ≡ 0) × (result.most ≡ min most 4294967296) × (result.reserve ≡ reserve) }
+        ensures sane { Sane result }
+        ensures right { (whose : ℕ → List ℕ) (plan : List ℕ → Plan) → Right whose plan result.pictures }
+    {
+        let most = if most < MOST_KEPT { most } else { MOST_KEPT };
+        Gallery { pictures: Vec::new(), clock: 0, next: 0, held: 0, most, reserve }
+    }
+
+    /// `target`: how many bytes may be kept, if `held` are and the machine has `available` more. If that isn't known,
+    /// only the limit counts.
+    #[total]
+    fn target(&self, held: u64, available: Option<u64>) -> u64
+        ensures { result ≡ target_of self.now.most self.now.reserve available held }
+    {
+        let Some(available) = available else {
+            return self.most;
+        };
+        let may = (held as u128 + available as u128).saturating_sub(self.reserve as u128);
+        if may < self.most as u128 { may as u64 } else { self.most }
+    }
+
+    /// Where the picture with this key is, and the count of pictures if there is none.
+    #[total]
+    fn place(&self, key: &Key) -> usize
+        ensures { result ≡ place_of key.now.hash self.now.pictures }
+        ensures range { result ≤ length self.now.pictures }
+    {
+        let mut at = 0;
+        while at < self.pictures.len() {
+            if key.is(&self.pictures[at].key) {
+                return at;
+            }
+            at += 1;
+        }
+        at
+    }
+
+    /// `lookup`: what is known of an image. It also counts as used now.
+    #[total]
+    pub fn look_up(&mut self, key: &Key) -> Found
+        requires { Sane self.old }
+        ensures { (result ≡ found key.now.hash self.old.pictures) × (self.new ≡ looked key.now.hash self.old) }
+        ensures sane { Sane self.new }
+        ensures right {
+            (whose : ℕ → List ℕ) (plan : List ℕ → Plan) → Right whose plan self.old.pictures
+                → Right whose plan self.new.pictures × Says whose plan key.now.hash result
+        }
+    {
+        self.clock = self.clock.saturating_add(1);
+        let at = self.place(key);
+        if at == self.pictures.len() {
+            return Found::Unknown;
+        }
+        let one = self.pictures[at];
+        self.pictures[at] = Picture { key: one.key, grid: one.grid, used: self.clock, features: one.features };
+        match one.features {
+            Some(number) => Found::Kept(one.grid, number),
+            None => Found::Known(one.grid),
+        }
+    }
+
+    /// The first of the pictures that weren't used for the longest time, of all or of those with features.
+    #[total]
+    fn oldest(&self, kept: bool) -> Option<usize>
+        ensures { result ≡ eldest kept 0 self.now.pictures None 0 }
+    {
+        let mut best = None;
+        let mut age = 0;
+        let mut at = 0;
+        while at < self.pictures.len() {
+            let one = self.pictures[at];
+            if (!kept || one.features.is_some()) && (best.is_none() || one.used < age) {
+                best = Some(at);
+                age = one.used;
+            }
+            at += 1;
+        }
+        best
+    }
+
+    /// Forgets the features of a picture.
+    #[total]
+    fn empty(&mut self, at: usize, forget: &mut Vec<u64>)
+        requires { Sane self.old × at < length self.old.pictures }
+        ensures { self.new ≡ emptied at self.old }
+        ensures names { forget.new ≡ forget.old ++ names at self.old.pictures }
+        ensures sane { Sane self.new }
+    {
+        let one = self.pictures[at];
+        self.held -= held_by(&one);
+        if let Some(number) = one.features {
+            forget.push(number);
+        }
+        self.pictures[at] = Picture { key: one.key, grid: one.grid, used: one.used, features: None };
+    }
+
+    /// `evict_to`: forgets the features that weren't used for the longest time, until no more than `target` bytes are
+    /// left.
+    #[total]
+    fn evict(&mut self, target: u64, forget: &mut Vec<u64>)
+        requires { Sane self.old }
+        ensures { self.new ≡ evicted (length self.old.pictures) target self.old }
+        ensures names { forget.new ≡ forget.old ++ forgotten (length self.old.pictures) target self.old }
+        ensures sane { Sane self.new }
+        ensures fits { self.new.held ≤ target }
+    {
+        let mut left = self.pictures.len();
+        while left > 0 && self.held > target {
+            let Some(at) = self.oldest(true) else {
+                return;
+            };
+            self.empty(at, forget);
+            left -= 1;
+        }
+    }
+
+    /// Notes that a picture is used now, and says where it is. If there are too many, the oldest one leaves.
+    #[total]
+    fn enter(&mut self, key: &Key, grid: Grid, forget: &mut Vec<u64>) -> usize
+        requires { Sane self.old }
+        ensures { (self.new ≡ entered key.now grid self.old) × (result ≡ entry_place key.now.hash self.old) }
+        ensures names { forget.new ≡ forget.old ++ left_out key.now.hash self.old }
+        ensures sane { Sane self.new × result < length self.new.pictures }
+    {
+        let used = self.clock.saturating_add(1);
+        self.clock = used;
+        let at = self.place(key);
+        if at < self.pictures.len() {
+            let one = self.pictures[at];
+            self.pictures[at] = Picture { key: one.key, grid: one.grid, used, features: one.features };
+            return at;
+        }
+        let new = Picture { key: *key, grid, used, features: None };
+        if at < MOST_PICTURES {
+            self.pictures.push(new);
+            return at;
+        }
+        let oldest = self.oldest(false).unwrap_or(0);
+        self.empty(oldest, forget);
+        self.pictures[oldest] = new;
+        oldest
+    }
+
+    /// Keeps new features for a picture, if there is room, and says their number.
+    #[total]
+    fn keep(&mut self, at: usize, available: Option<u64>, forget: &mut Vec<u64>) -> Option<u64>
+        requires { Sane self.old × at < length self.old.pictures }
+        ensures { (self.new ≡ kept at available self.old) × (result ≡ number_of at available self.old) }
+        ensures names { forget.new ≡ forget.old ++ pushed_out at available self.old }
+        ensures sane { Sane self.new }
+        ensures fits { self.new.held ≤ room_for at available self.old }
+    {
+        let one = self.pictures[at];
+        let need = feature_bytes(one.grid.tokens);
+        let target = self.target(self.held + need, available);
+        if one.features.is_some() || need > target || self.next == u64::MAX {
+            self.evict(target, forget);
+            return None;
+        }
+        self.evict(target - need, forget);
+        let number = self.next;
+        self.held += need;
+        self.pictures[at] = Picture { key: one.key, grid: one.grid, used: one.used, features: Some(number) };
+        self.next = number + 1;
+        Some(number)
+    }
+
+    /// `output_buffer`: whether features of so many tokens would be kept. If not, nobody has to copy them.
+    #[total]
+    pub fn has_room(&self, tokens: u32, available: Option<u64>) -> bool
+        ensures { result ≡ leb (tokens * 10240) (target_of self.now.most self.now.reserve available self.now.held) }
+    {
+        feature_bytes(tokens) <= self.target(self.held, available)
+    }
+
+    /// `admit`: notes the plan of an image of a request that runs. `with_features` says that the mover has its features
+    /// too, in memory that isn't available any more. If they are to be kept, this is their number. `forget` gets the
+    /// numbers of those that aren't kept any more.
+    #[total]
+    pub fn admit(
+        &mut self, key: &Key, grid: Grid, with_features: bool, available: Option<u64>, forget: &mut Vec<u64>,
+    ) -> Option<u64>
+        requires { Sane self.old }
+        ensures { self.new ≡ admitted key.now grid with_features available self.old }
+        ensures number { result ≡ given key.now grid with_features available self.old }
+        ensures names { forget.new ≡ forget.old ++ lost key.now grid with_features available self.old }
+        ensures sane { Sane self.new }
+        ensures fits {
+            self.new.held ≤ target_of self.old.most self.old.reserve available
+                (self.old.held + needed key.now grid with_features self.old)
+        }
+        ensures right {
+            (whose : ℕ → List ℕ) (plan : List ℕ → Plan) → Right whose plan self.old.pictures → plan key.now.hash ≡ grid
+                → ((n : ℕ) → result ≡ Some n → whose n ≡ key.now.hash) → Right whose plan self.new.pictures
+        }
+        ensures accounted {
+            Accounted self.old.pictures result self.new.pictures (lost key.now grid with_features available self.old)
+        }
+    {
+        let at = self.enter(key, grid, forget);
+        if with_features {
+            return self.keep(at, available, forget);
+        }
+        self.trim(available, forget);
+        None
+    }
+
+    /// `trim`: makes room for others, since the memory that is available changes. The original does that every two
+    /// seconds.
+    #[total]
+    pub fn trim(&mut self, available: Option<u64>, forget: &mut Vec<u64>)
+        requires { Sane self.old }
+        ensures { self.new ≡ trimmed available self.old }
+        ensures names { forget.new ≡ forget.old ++ trimmed_off available self.old }
+        ensures sane { Sane self.new }
+        ensures right {
+            (whose : ℕ → List ℕ) (plan : List ℕ → Plan) → Right whose plan self.old.pictures → Right whose plan self.new.pictures
+        }
+        ensures accounted { Accounted self.old.pictures None self.new.pictures (trimmed_off available self.old) }
+        ensures fits { self.new.held ≤ target_of self.old.most self.old.reserve available self.old.held }
+    {
+        let target = self.target(self.held, available);
+        self.evict(target, forget);
+    }
+
+    /// The bytes that are kept.
+    #[total]
+    pub fn held(&self) -> u64
+        ensures { result ≡ self.now.held }
+    {
+        self.held
+    }
+}

@@ -1,0 +1,47 @@
+-- The numbers in a request.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.ask.types use Absent, Float, NoFloat, Read, Whole
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.decimal.specs use BothOf, number
+from Rattle.decimal.types use Both
+from Rattle.http.specs use all_digits
+from Rattle.json.types use Json, Null, Num
+from RattleGenerated.Prelude use None, Option, Some, leb
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- Digits of a number below 2 ^ 64.
+abbrev pub size_of : List ℕ → Option ℕ
+size_of [] = None
+size_of (c ∷ rest) =
+    cond (all_digits (c ∷ rest) && leb (value_after 0 (c ∷ rest)) 18446744073709551615)
+      (Some (value_after 0 (c ∷ rest))) None
+
+abbrev pub signed : (negative : Bool) → Option ℕ → Option Whole
+signed _ None = None
+signed negative (Some size) = Some (record { negative = negative; size = size; })
+
+abbrev pub whole_of : List ℕ → Option Whole
+whole_of [] = None
+whole_of (c ∷ rest) = cond (eqb c 45) (signed true (size_of rest)) (signed false (size_of (c ∷ rest)))
+
+-- The bits of 1 and of infinity.
+abbrev pub one : ℕ
+one = 4607182418800017408
+
+abbrev pub infinite : ℕ
+infinite = 9218868437227405312
+
+abbrev pub finite : Option Both → Float
+finite None = NoFloat
+finite (Some both) = cond (ltb both.double infinite) (Read both) NoFloat
+
+-- What a field says as a number. Null is as good as nothing.
+abbrev pub IsFloat : Option Json → Float → Type 0
+IsFloat None found = found ≡ Absent
+IsFloat (Some Null) found = found ≡ Absent
+IsFloat (Some (Num text)) found = (read : Option Both) × BothOf text (number text) read × (found ≡ finite read)
+IsFloat (Some _) found = found ≡ NoFloat

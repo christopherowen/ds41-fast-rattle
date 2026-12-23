@@ -1,0 +1,169 @@
+-- Each change keeps a gallery sane.
+from RattleGenerated.Prelude use ThisTarget
+mod States where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.gallery.crate.proofs.Lists use
+    any-found, at-more, at-set, bytes-have, bytes-more, bytes-set, count-set, eldest-is, eldest-none, either, none-kept
+from Rattle.gallery.specs use
+    bytes_of, eldest, emptied, entered, evicted, features_at, filled, forgotten, is_kept, is_new, kept_bytes, kept_count, leaving, names, oldest_kept, picture_at, target_of
+from Rattle.gallery.specs.Sane use Sane
+from Rattle.gallery.types use cache-Gallery as Gallery, cache-Picture as Picture, key-Key as Key
+from Rattle.images.types use grid-Grid as Grid
+from RattleGenerated.Prelude use None, Option, Some, leb, not, ◌&&◌
+from native.Bool use eqb, ltb
+from native.List use length, length-append, length-set, set
+from std.Bool use cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A picture whose features and plan stay, at any time.
+pub sane-seen : (old : Gallery) (at now used' : ℕ) → Sane old → at < length old.pictures
+    → Sane (record old { clock = now; pictures = set old.pictures at (record (picture_at at old.pictures) { used = used'; }) })
+sane-seen old at now used' sane within =
+    let new : Picture = record (picture_at at old.pictures) { used = used'; } in
+    let same : (other : ℕ) → features_at other (set old.pictures at new) ≡ features_at other old.pictures =
+        λ other. grind (at-set at other new old.pictures within) in
+    record {
+      counted = grind only (bytes-set at new old.pictures within, sane.counted);
+      fits = sane.fits;
+      most = sane.most;
+      few = grind only (sane.few, length-set old.pictures at new);
+      past = λ other n is. sane.past other n (grind only (same other, is));
+      single = λ one other n is too. sane.single one other n (grind only (same one, is)) (grind only (same other, too));
+    }
+
+-- A picture that loses its features, whatever else changes.
+pub sane-emptied : (old : Gallery) (at now : ℕ) (new : Picture) → Sane old → at < length old.pictures → new.features ≡ None
+    → Sane (record old {
+        clock = now;
+        held = old.held - bytes_of (picture_at at old.pictures);
+        pictures = set old.pictures at new;
+      })
+sane-emptied old at now new sane within none =
+    let same : (other n : ℕ) → features_at other (set old.pictures at new) ≡ Some n → features_at other old.pictures ≡ Some n =
+        λ other n is. grind (at-set at other new old.pictures within, none, is) in
+    record {
+      counted = grind (bytes-set at new old.pictures within, bytes-have at old.pictures within, sane.counted, none);
+      fits = omega only (sane.fits);
+      most = sane.most;
+      few = grind only (sane.few, length-set old.pictures at new);
+      past = λ other n is. sane.past other n (same other n is);
+      single = λ one other n is too. sane.single one other n (same one n is) (same other n too);
+    }
+
+pub sane-more : (old : Gallery) (now : ℕ) (new : Picture) → Sane old → length old.pictures < 4096 → new.features ≡ None
+    → Sane (record old { clock = now; pictures = old.pictures ++ new ∷ []; })
+sane-more old now new sane room none =
+    let same : (other n : ℕ) → features_at other (old.pictures ++ new ∷ []) ≡ Some n → features_at other old.pictures ≡ Some n =
+        λ other n is. grind (at-more other new old.pictures, none, is) in
+    record {
+      counted = grind (bytes-more old.pictures new, sane.counted, none);
+      fits = sane.fits;
+      most = sane.most;
+      few = grind only (length-append old.pictures (new ∷ []), room);
+      past = λ other n is. sane.past other n (same other n is);
+      single = λ one other n is too. sane.single one other n (same one n is) (same other n too);
+    }
+
+pub sane-filled : (old : Gallery) (at : ℕ) → Sane old → at < length old.pictures → features_at at old.pictures ≡ None
+    → old.held + (picture_at at old.pictures).grid.tokens * 10240 ≤ old.most
+    → Sane (filled at ((picture_at at old.pictures).grid.tokens * 10240) old)
+sane-filled old at sane within none room =
+    let new : Picture = record (picture_at at old.pictures) { features = Some old.next; } in
+    let there = λ (other : ℕ). at-set at other new old.pictures within in
+    record {
+      counted = grind (bytes-set at new old.pictures within, sane.counted, none);
+      fits = room;
+      most = sane.most;
+      few = grind only (sane.few, length-set old.pictures at new);
+      past = λ other n is. grind (there other, is, sane.past other n);
+      single = λ one other n is too.
+          grind (there one, there other, is, too, sane.past one n, sane.past other n, sane.single one other n);
+    }
+
+-- ---- One round of the eviction
+
+pub some-kept : (found : Option ℕ) → is_kept found ≡ true → (at : ℕ) × (found ≡ Some at)
+some-kept None never = absurd (grind only (never))
+some-kept (Some at) _ = (at, refl)
+
+pub oldest-there : (old : Gallery) (at : ℕ) → oldest_kept old.pictures ≡ Some at
+    → (at < length old.pictures) × (is_kept (features_at at old.pictures) ≡ true)
+oldest-there old at is =
+    elim (eldest-is true 0 old.pictures None 0 at is) [
+      | inl never ↦ absurd (grind only (never))
+      | inr (n, there, within, fine) ↦ (grind only (there, within), grind only (there, fine))
+    ]
+
+pub evicted-next : (left target : ℕ) (old : Gallery) (at : ℕ) → 0 < left → target < old.held → oldest_kept old.pictures ≡ Some at
+    → (evicted left target old ≡ evicted (left - 1) target (emptied at old))
+      × (forgotten left target old ≡ names at old.pictures ++ forgotten (left - 1) target (emptied at old))
+evicted-next zero target old at some _ _ = absurd (grind only (some))
+evicted-next (suc left) target old at _ more is = (grind only (more, is), grind only (more, is))
+
+pub evicted-done : (left target : ℕ) (old : Gallery) → old.held ≤ target → (evicted left target old ≡ old) × (forgotten left target old ≡ [])
+evicted-done zero target old _ = (refl, refl)
+evicted-done (suc left) target old less = (grind only (less), grind only (less))
+
+-- If there is nothing more to forget, no bytes are held.
+pub nothing-left : (old : Gallery) → Sane old → is_kept (oldest_kept old.pictures) ≡ false → old.held ≡ 0
+nothing-left old sane is =
+    sane.counted ∙ none-kept old.pictures (grind only (eldest-none 0 old.pictures 0 is))
+
+pub count-emptied : (old : Gallery) (at : ℕ) → oldest_kept old.pictures ≡ Some at
+    → kept_count (emptied at old).pictures + 1 ≡ kept_count old.pictures
+count-emptied old at is =
+    let (within, full) = oldest-there old at is in
+    grind (count-set at (record (picture_at at old.pictures) { features = None; }) old.pictures within, full)
+
+-- ---- What the eviction leaves alone
+
+-- A picture without features stays as it is, and so do the limits.
+pub evicted-keeps : (left target : ℕ) (old : Gallery) (at : ℕ) → features_at at old.pictures ≡ None
+    → (picture_at at (evicted left target old).pictures ≡ picture_at at old.pictures)
+      × (length (evicted left target old).pictures ≡ length old.pictures)
+      × ((evicted left target old).most ≡ old.most) × ((evicted left target old).reserve ≡ old.reserve)
+      × ((evicted left target old).next ≡ old.next)
+evicted-keeps zero target old at none = (refl, refl, refl, refl, refl)
+evicted-keeps (suc left) target old at none =
+    elim (either (not (leb old.held target) && is_kept (oldest_kept old.pictures))) [
+      | inl so ↦
+          let (found, is) = some-kept (oldest_kept old.pictures) (grind only (so)) in
+          let (within, full) = oldest-there old found is in
+          let same : picture_at at (emptied found old).pictures ≡ picture_at at old.pictures =
+              grind (at-set found at (record (picture_at found old.pictures) { features = None; }) old.pictures within, full, none) in
+          let long : length (emptied found old).pictures ≡ length old.pictures =
+              length-set old.pictures found (record (picture_at found old.pictures) { features = None; }) in
+          let (a, b, c, d, e) = evicted-keeps left target (emptied found old) at (ap (λ one. one.features) same ∙ none) in
+          (grind only (so, is, a, same), grind only (so, is, b, long), grind only (so, is, c), grind only (so, is, d),
+            grind only (so, is, e))
+      | inr so ↦ (grind only (so), grind only (so), grind only (so), grind only (so), grind only (so))
+    ]
+
+-- The place of the picture that leaves.
+pub leaving-there : (pictures : List Picture) → 0 < length pictures
+    → (eldest false 0 pictures None 0 ≡ Some (leaving pictures)) × leaving pictures < length pictures
+leaving-there pictures some =
+    let (at, is) = some-kept (eldest false 0 pictures None 0) (any-found 0 pictures 0 some) in
+    elim (eldest-is false 0 pictures None 0 at is) [
+      | inl never ↦ absurd (grind only (never))
+      | inr (n, there, within, _) ↦ (grind only (is), grind only (is, there, within))
+    ]
+
+-- A new picture takes no bytes, and one that leaves gives some back.
+pub entered-held : (key : Key) (grid : Grid) (old : Gallery)
+    → ((entered key grid old).held ≤ old.held) × ((entered key grid old).most ≡ old.most) × ((entered key grid old).reserve ≡ old.reserve)
+entered-held key grid old =
+    elim (either (is_new key.hash old.pictures)) [
+      | inl so ↦ elim (either (ltb (length old.pictures) 4096)) [
+          | inl room ↦ (grind only (so, room), grind only (so, room), grind only (so, room))
+          | inr full ↦ (grind only (so, full), grind only (so, full), grind only (so, full))
+        ]
+      | inr so ↦ (grind only (so), grind only (so), grind only (so))
+    ]
+
+pub target-more : (most reserve less more : ℕ) (available : Option ℕ) → less ≤ more
+    → target_of most reserve available less ≤ target_of most reserve available more
+target-more most reserve less more None _ = omega only
+target-more most reserve less more (Some available) up = omega only (up)

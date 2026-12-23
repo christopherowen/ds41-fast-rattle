@@ -1,0 +1,296 @@
+//! What the engine does next: it gets requests and the mover's answers, and gives orders and the requests' tokens.
+//!
+//! `docs/engine.md` has the plan. Nothing here makes a system call. There is one order at a time: `next` gives one, and
+//! `heard` takes its answer. Between a turn's last pass and the next one, requests come in and go. What each part
+//! decides is in the packages below: `begin` says what a prompt starts from, `slabs` which pages need memory, `step` what
+//! runs, `forwards` in which passes, and `lead` writes the message. `stage` follows what the mover has, and no order goes
+//! out that it wouldn't take.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from Rattle.drive.specs use slots_of };
+
+pub mod books;
+pub mod flying;
+pub mod request;
+
+use crate::books::{number, Books, Now, Settings};
+use crate::flying::shapes_of;
+use forwards::flight::Flight;
+use forwards::{PROMPT, PROMPT_END};
+use lead::Span;
+use orders::{Answer, Order};
+use crate::request::{News, Request};
+use resume::Engine as Rules;
+use stage::{Stage, LAYERS};
+use std::vec::Vec;
+use step::{Kind, Next as Then, Piece, Running, Stepper, Times};
+
+/// Why the engine can't go on.
+#[derive(Clone, Copy, Drop)]
+pub enum Fault {
+    /// The mover wouldn't take what comes next.
+    Order,
+    /// The mover's answer doesn't fit the order.
+    Answer,
+    /// Requests are left, and nothing runs.
+    Stall,
+}
+
+#[derive(Drop)]
+pub enum Next {
+    /// The mover gets this, and then `heard` its answer.
+    Order(Drive, Order),
+    /// There is nothing to do until a request comes in.
+    Rest(Drive),
+    Fault(Fault),
+}
+
+/// What the GPU has been given.
+#[derive(Drop)]
+pub enum Doing {
+    /// Nothing.
+    Rests(Stepper),
+    /// Some layers of a chunk.
+    Layers(Stepper, Piece),
+    /// The passes of a turn, which have taken so many microseconds until now.
+    Turn(Running, Flight, u64),
+}
+
+/// The order that has no answer yet.
+#[derive(Clone, Copy)]
+pub enum Sent {
+    Nothing,
+    /// The answer has nothing in it.
+    Plain,
+    /// The answer may also be that there is no memory.
+    Map,
+    Run,
+    /// The first token of the first request that waits.
+    First,
+}
+
+#[derive(Drop)]
+pub struct Drive {
+    books: Books,
+    doing: Doing,
+    stage: Stage,
+    sent: Sent,
+    ghost size: { slots_of doing ≡ books.settings.slots },
+}
+
+impl Drive {
+    /// The movers are loaded, and take passes of `most` rows. No page has memory yet. After the first orders the engine
+    /// is ready for requests.
+    #[total]
+    pub fn new(settings: Settings, rules: Rules, most: u32) -> Drive
+        requires some { 0 < settings.slab }
+        requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
+        requires chunk { (0 < rules.chunk) × (rules.chunk < 2 ^ 31) }
+    {
+        let (slab, stepper) = (settings.slab, Stepper::bare(settings.slots, settings.pages, settings.slab, settings.cuts));
+        let backing = stepper.engine().memory().backing();
+        let mut books = Books::new(settings, rules);
+        books.open(&stepper);
+        let stage = Stage::new(most, books.pages, slab, number(backing.mapped.len()));
+        Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing }
+    }
+
+    /// A new request, and its number. Nothing if it could never run.
+    #[total]
+    pub fn enter(&mut self, request: Request) -> Option<u64> {
+        self.books.enter(request)
+    }
+
+    /// Nobody wants this request any more. It gets nothing after its last news, which says so.
+    #[total]
+    pub fn cancel(&mut self, id: u64) {
+        self.books.unwanted.push(id);
+    }
+
+    /// What the requests got since the last time.
+    #[total]
+    pub fn news(&mut self) -> Vec<News> {
+        let mut news = Vec::new();
+        news.append(&mut self.books.news);
+        news
+    }
+
+    /// What the mover gets next. The last order has its answer. `free` is the least memory that any rank has, in MiB, and
+    /// 0 if nobody knows. If the engine rests, it should be asked again within a second, to give memory back.
+    #[total]
+    pub fn next(self, times: &Times, free: u64) -> Next {
+        let Drive { mut books, doing, stage, sent } = self;
+        if let Sent::Nothing = sent {
+        } else {
+            return Next::Fault(Fault::Answer);
+        }
+        books.now = Now { time: times.now, free };
+        let stepper = match doing {
+            Doing::Turn(run, flight, us) => return fly(books, run, flight, us, stage),
+            Doing::Layers(_, _) => return Next::Fault(Fault::Answer),
+            Doing::Rests(stepper) => stepper,
+        };
+        let mut stepper = stepper;
+        if books.orders.len() == 0 {
+            books.prepare(&mut stepper);
+        }
+        begin(books, stepper, stage, times)
+    }
+
+    /// The mover's answer to the last order, after so many microseconds.
+    #[total]
+    pub fn heard(self, answer: &Answer, us: u32) -> Result<Drive, Fault> {
+        let Drive { mut books, doing, stage, sent } = self;
+        match (sent, answer) {
+            (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, stage, sent: Sent::Nothing }),
+            (Sent::Map, Answer::Done) => match doing {
+                Doing::Rests(stepper) => {
+                    let mut stepper = stepper;
+                    books.mapped(&mut stepper, us);
+                    Ok(Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing })
+                }
+                _ => Err(Fault::Answer),
+            },
+            (Sent::Map, Answer::Full) => {
+                let order = Order::Unmap { slabs: books.refused() };
+                match stage.give(&order) {
+                    Some(stage) => Ok(Drive { books, doing, stage, sent: Sent::Nothing }),
+                    None => Err(Fault::Order),
+                }
+            }
+            (Sent::First, Answer::Tokens { tokens }) => {
+                if tokens.len() != 1 {
+                    return Err(Fault::Answer);
+                }
+                books.first(tokens[0]);
+                Ok(Drive { books, doing, stage, sent: Sent::Nothing })
+            }
+            (Sent::Run, Answer::Tokens { tokens }) => match doing {
+                Doing::Rests(_) => Err(Fault::Answer),
+                Doing::Layers(stepper, piece) => {
+                    if tokens.len() > 0 {
+                        return Err(Fault::Answer);
+                    }
+                    let mut stepper = stepper;
+                    stepper.took(&piece, us);
+                    Ok(Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing })
+                }
+                Doing::Turn(run, flight, before) => {
+                    let Some(flight) = flight.heard(tokens.as_slice()) else {
+                        return Err(Fault::Answer);
+                    };
+                    let us = more(before, us);
+                    let doing = if let Some(_) = flight.forward() {
+                        Doing::Turn(run, flight, us)
+                    } else {
+                        let Some(stepper) = books.land(run, flight, us) else {
+                            return Err(Fault::Answer);
+                        };
+                        Doing::Rests(stepper)
+                    };
+                    Ok(Drive { books, doing, stage, sent: Sent::Nothing })
+                }
+            },
+            _ => Err(Fault::Answer),
+        }
+    }
+}
+
+/// The next order that is ready, or else the next pass.
+#[total]
+fn begin(books: Books, stepper: Stepper, stage: Stage, times: &Times) -> Next
+    requires size { stepper.inner.engine.memory.count ≡ books.settings.slots }
+{
+    let mut books = books;
+    if books.orders.len() > 0 {
+        let order = books.orders.remove(0);
+        return say(books, Doing::Rests(stepper), stage, order);
+    }
+    if !runs_any(&stepper) {
+        return Next::Rest(Drive { books, doing: Doing::Rests(stepper), stage, sent: Sent::Nothing });
+    }
+    let firsts = books.pasts.firsts(stepper.engine());
+    match stepper.next(&books.settings.rule, &books.settings.turn, &[], firsts.as_slice(), times) {
+        Then::Layers(stepper, piece) => slice(books, stepper, piece, stage),
+        Then::Pass(run) => {
+            let rows = books.pasts.rows(run.engine(), run.parts());
+            let shapes = shapes_of(run.engine(), &books.pasts, rows.as_slice());
+            let flight = Flight::new(rows, shapes.as_slice());
+            fly(books, run, flight, 0, stage)
+        }
+    }
+}
+
+/// An order that isn't a pass.
+#[total]
+fn say(books: Books, doing: Doing, stage: Stage, order: Order) -> Next
+    requires size { slots_of doing ≡ books.settings.slots }
+{
+    let sent = match &order {
+        Order::Choose { .. } => Sent::First,
+        Order::Map { .. } => Sent::Map,
+        _ => Sent::Plain,
+    };
+    match stage.give(&order) {
+        Some(stage) => Next::Order(Drive { books, doing, stage, sent }, order),
+        None => Next::Fault(Fault::Order),
+    }
+}
+
+/// The next pass of a turn.
+#[total]
+fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage) -> Next
+    requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
+{
+    let from = match run.kind() {
+        Kind::End(_, from) => from,
+        _ => 0,
+    };
+    let Some(forward) = flight.forward() else {
+        return Next::Fault(Fault::Stall);
+    };
+    let span = Span { kind: forward.kind, from, to: LAYERS };
+    let mut books = books;
+    let sent = books.pass(run.engine(), &span, forward.as_many, flight.parts.as_slice(), forward.parts.as_slice(), stage);
+    match sent {
+        Some((stage, order)) => Next::Order(Drive { books, doing: Doing::Turn(run, flight, us), stage, sent: Sent::Run }, order),
+        None => Next::Fault(Fault::Order),
+    }
+}
+
+/// Some layers of a chunk.
+#[total]
+fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage) -> Next
+    requires size { stepper.inner.engine.memory.count ≡ books.settings.slots }
+{
+    let Some(part) = stepper.part() else {
+        return Next::Fault(Fault::Stall);
+    };
+    let mut parts = Vec::new();
+    parts.push(part);
+    let rows = books.pasts.rows(stepper.engine(), parts.as_slice());
+    let shapes = shapes_of(stepper.engine(), &books.pasts, rows.as_slice());
+    if shapes.len() == 0 {
+        return Next::Fault(Fault::Stall);
+    }
+    let kind = if shapes[0].ends { PROMPT_END } else { PROMPT };
+    let span = Span { kind, from: piece.from, to: piece.to };
+    let mut books = books;
+    match books.pass(stepper.engine(), &span, shapes[0].alone, rows.as_slice(), &[0], stage) {
+        Some((stage, order)) => Next::Order(Drive { books, doing: Doing::Layers(stepper, piece), stage, sent: Sent::Run }, order),
+        None => Next::Fault(Fault::Order),
+    }
+}
+
+/// Whether any slot has a request.
+#[total]
+fn runs_any(stepper: &Stepper) -> bool {
+    stepper.engine().memory().active().len() > 0
+}
+
+#[total]
+fn more(before: u64, us: u32) -> u64 {
+    if before > 18446744069414584320 { before } else { before + us as u64 }
+}

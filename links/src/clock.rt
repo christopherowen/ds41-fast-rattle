@@ -1,0 +1,46 @@
+//! The time since some fixed moment, in nanoseconds.
+
+ghost { from Rattle.links.specs.Talk use Looks, Timely, moment, time_in };
+ghost { from Rattle.std.specs.System.Io use Own };
+
+use std::os::linux;
+
+pub const SECOND: u64 = 1_000_000_000;
+
+/// The clock has seconds and nanoseconds. Nothing if they are no such time, or one after 272 years.
+#[total]
+fn moment(raw: &[u8; 16]) -> Option<u64>
+    ensures { result ≡ moment raw.now }
+{
+    let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] = *raw;
+    let seconds = u64::from_le_bytes([a, b, c, d, e, f, g, h]);
+    let rest = u64::from_le_bytes([i, j, k, l, m, n, o, p]);
+    if seconds >= 8_589_934_592 || rest >= SECOND {
+        return None;
+    }
+    Some(seconds * SECOND + rest)
+}
+
+/// A length of time as `ppoll` takes it.
+#[total]
+pub(crate) fn span(time: u64) -> [u8; 16]
+    ensures { time_in result ≡ time }
+{
+    let [a, b, c, d, e, f, g, h] = (time / SECOND).to_le_bytes();
+    let [i, j, k, l, m, n, o, p] = (time % SECOND).to_le_bytes();
+    [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p]
+}
+
+/// `CLOCK_MONOTONIC`, or nothing if there is no such clock.
+#[partial]
+#[never_panics]
+pub fn now() -> Option<u64>
+    always io { Own (Timely 0 io.old) io.log }
+    ensures io { Looks result io.old io.new }
+{
+    let mut raw = [0; 16];
+    if linux::clock_gettime(1, &mut raw) != 0 {
+        return None;
+    }
+    moment(&raw)
+}

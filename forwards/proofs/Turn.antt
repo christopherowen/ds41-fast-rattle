@@ -1,0 +1,261 @@
+-- Passes one after another do what one pass with all their parts does.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Turn ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.accept.specs use Follows, Model
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.forwards.specs use nobody
+from Rattle.forwards.specs.Turn use In_turn, Once, distinct, has, joined, those_of
+from Rattle.pool.specs.Cells use Cells, Reads, Rows, page_of
+from Rattle.pool.specs.Slots use entries_of
+from Rattle.serve.specs.Right use Apart, Ran, Touches, Writes, all_rows, good_rows
+from Rattle.serve.types use Part
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-take, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Lists of places
+
+pub either : (it : Bool) → (it ≡ true) ⊎ (it ≡ false)
+either true = inl refl
+either false = inr refl
+
+pub has-or : (at : ℕ) (all : List ℕ) → (has at all ≡ true) ⊎ (has at all ≡ false)
+has-or at all = either (has at all)
+
+pub has-joined : (at : ℕ) (one rest : List ℕ) → has at (one ++ rest) ≡ true → has at one ≡ false → has at rest ≡ true
+has-joined _ [] _ there _ = there
+has-joined at (first ∷ more) rest there never = has-joined at more rest (grind (there, never)) (grind (never))
+
+pub has-front : (at : ℕ) (one rest : List ℕ) → has at one ≡ true → has at (one ++ rest) ≡ true
+has-front _ [] _ there = absurd (grind (there))
+has-front at (first ∷ more) rest there = elim (same_or_not first at) [
+  | inl same ↦ grind (same)
+  | inr differs ↦ grind (has-front at more rest (grind (there, differs)))
+]
+
+pub has-back : (at : ℕ) (one rest : List ℕ) → has at rest ≡ true → has at (one ++ rest) ≡ true
+has-back _ [] _ there = there
+has-back at (first ∷ more) rest there = grind (has-back at more rest there)
+
+distinct-front : (one rest : List ℕ) → distinct (one ++ rest) ≡ true → distinct one ≡ true
+distinct-front [] _ _ = refl
+distinct-front (first ∷ more) rest all = elim (has-or first more) [
+  | inl twice ↦ absurd (grind (all, has-front first more rest twice))
+  | inr once ↦ grind (once, distinct-front more rest (grind (all)))
+]
+
+distinct-back : (one rest : List ℕ) → distinct (one ++ rest) ≡ true → distinct rest ≡ true
+distinct-back [] _ all = all
+distinct-back (first ∷ more) rest all = distinct-back more rest (grind (all))
+
+-- What is in the first list isn't in the others.
+apart-lists : (at : ℕ) (one rest : List ℕ) → distinct (one ++ rest) ≡ true → has at one ≡ true → has at rest ≡ false
+apart-lists _ [] _ _ there = absurd (grind (there))
+apart-lists at (first ∷ more) rest all there = elim (same_or_not first at) [
+  | inl same ↦ elim (has-or at rest) [
+    | inl twice ↦ absurd (grind (all, same, has-back at more rest twice))
+    | inr never ↦ never
+  ]
+  | inr differs ↦ apart-lists at more rest (grind (all)) (grind (there, differs))
+]
+
+-- Where it is.
+spot : (at : ℕ) (which : List ℕ) → has at which ≡ true → (k : ℕ) × (k < length which) × (get_or which k 0 ≡ at)
+spot _ [] there = absurd (grind (there))
+spot at (one ∷ rest) there = elim (same_or_not one at) [
+  | inl same ↦ (0, omega, same)
+  | inr differs ↦
+      let (k, below, is) = spot at rest (grind (there, differs)) in
+      (suc k, omega only below, is)
+]
+
+item : {A : Type 0} (other : A) (items : List A) (which : List ℕ) (k : ℕ) → k < length which
+    → get_elem? (those_of other items which) k ≡ Some (get_or items (get_or which k 0) other)
+item _ _ [] _ below = absurd (omega only below)
+item _ _ (_ ∷ _) zero _ = refl
+item other items (_ ∷ rest) (suc k) below = item other items rest k (omega only below)
+
+item_or : {A : Type 0} (other : A) (items : List A) (which : List ℕ) (k : ℕ) → k < length which
+    → get_or (those_of other items which) k other ≡ get_or items (get_or which k 0) other
+item_or _ _ [] _ below = absurd (omega only below)
+item_or _ _ (_ ∷ _) zero _ = refl
+item_or other items (_ ∷ rest) (suc k) below = item_or other items rest k (omega only below)
+
+-- Whose the item at a place is.
+owner : (parts : List Part) (which : List ℕ) (k : ℕ) (part : Part) → get_elem? (those_of nobody parts which) k ≡ Some part
+    → (has (get_or which k 0) which ≡ true) × (part ≡ get_or parts (get_or which k 0) nobody)
+owner _ [] _ _ here = absurd (grind (here))
+owner _ (_ ∷ _) zero _ here = (grind, grind (here))
+owner parts (_ ∷ rest) (suc k) part here =
+    let (there, is) = owner parts rest k part here in
+    (grind (there), is)
+
+is-there : (which : List ℕ) (k : ℕ) → k < length which → has (get_or which k 0) which ≡ true
+is-there [] _ below = absurd (omega only below)
+is-there (_ ∷ _) zero _ = grind
+is-there (_ ∷ rest) (suc k) below = grind (is-there rest k (omega only below))
+
+one-place : (which : List ℕ) (k k' : ℕ) → distinct which ≡ true → k < length which → k' < length which
+    → get_or which k 0 ≡ get_or which k' 0 → k ≡ k'
+one-place [] _ _ _ below _ _ = absurd (omega only below)
+one-place (_ ∷ _) zero zero _ _ _ _ = refl
+one-place (one ∷ rest) zero (suc k') all _ below same =
+    absurd (grind (all, subst (λ it. has it rest ≡ true) (sym same) (is-there rest k' (omega only below))))
+one-place (one ∷ rest) (suc k) zero all below _ same =
+    absurd (grind (all, subst (λ it. has it rest ≡ true) same (is-there rest k (omega only below))))
+one-place (_ ∷ rest) (suc k) (suc k') all below below' same =
+    ap suc (one-place rest k k' (grind (all)) (omega only below) (omega only below') same)
+
+at-part : (parts : List Part) (at : ℕ) (part : Part) → at < length parts → part ≡ get_or parts at nobody
+    → get_elem? parts at ≡ Some part
+at-part parts at part here is = get_elem?-eq-get_or parts nobody here ∙ ap Some (sym is)
+
+part-at : (parts : List Part) (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+    → (at < length parts) × (part ≡ get_or parts at nobody)
+part-at [] _ _ is = absurd (grind (is))
+part-at (_ ∷ _) zero _ is = (omega, grind (is))
+part-at (_ ∷ rest) (suc at) part is =
+    let (here, same) = part-at rest at part (grind (is)) in
+    (omega only here, same)
+
+within : (parts : List Part) (which : List ℕ) (k : ℕ) (part : Part) → get_elem? (those_of nobody parts which) k ≡ Some part
+    → k < length which
+within _ [] _ _ here = absurd (grind (here))
+within _ (_ ∷ _) zero _ _ = omega
+within parts (_ ∷ rest) (suc k) part here = omega only (within parts rest k part here)
+
+not-front : (at : ℕ) (one rest : List ℕ) → has at (one ++ rest) ≡ false → has at one ≡ false
+not-front at one rest never = elim (has-or at one) [
+  | inl there ↦ absurd (grind (never, has-front at one rest there))
+  | inr so ↦ so
+]
+
+not-back : (at : ℕ) (one rest : List ℕ) → has at (one ++ rest) ≡ false → has at rest ≡ false
+not-back at one rest never = elim (has-or at rest) [
+  | inl there ↦ absurd (grind (never, has-back at one rest there))
+  | inr so ↦ so
+]
+
+entries-more : (few many source : ℕ) → few ≤ many → entries_of few source ≤ entries_of many source
+entries-more few many source more = grind (more)
+
+apart-picked : {tables : List (List ℕ)} (parts : List Part) (which : List ℕ) → distinct which ≡ true
+    → ((at : ℕ) → has at which ≡ true → at < length parts) → Apart tables parts → Apart tables (those_of nobody parts which)
+apart-picked parts which all inside apart k k' part part' source source' i i' here here' writes touches page entry =
+    let (there, is) = owner parts which k part here in
+    let (there', is') = owner parts which k' part' here' in
+    let (same, sources, entries) =
+      apart (get_or which k 0) (get_or which k' 0) part part' source source' i i'
+        (at-part parts (get_or which k 0) part (inside _ there) is) (at-part parts (get_or which k' 0) part' (inside _ there') is')
+        writes touches page entry in
+    (one-place which k k' all (within parts which k part here) (within parts which k' part' here') same, sources, entries)
+
+-- ## What a pass leaves alone
+
+mod _ {model : Model} {rows : Rows ℕ} {tables : List (List ℕ)} (parts : List Part) (given : List (List (Option ℕ)))
+    (apart : Apart tables parts) where
+  -- The entries that a part needs stay as they are while others run.
+  abbrev Same_for : Part → (before after : Cells ℕ) → Type 0
+  Same_for part before after = (source i : ℕ) → Touches part source i
+      → after (page_of tables part.slot source i) (i % 64) ≡ before (page_of tables part.slot source i) (i % 64)
+
+  one-leaves : (at : ℕ) (which : List ℕ) {before after : Cells ℕ} → at < length parts → has at which ≡ false
+      → ((at' : ℕ) → has at' which ≡ true → at' < length parts)
+      → Ran model rows tables (those_of nobody parts which) (those_of [] given which) before after
+      → Same_for (get_or parts at nobody) before after
+  one-leaves at which here never inside ran source i touches = ran.keeps _ _ λ k other source' i' that writes page entry.
+      let (there, is) = owner parts which k other that in
+      let (same, _, _) =
+        apart (get_or which k 0) at other (get_or parts at nobody) source' source i' i
+          (at-part parts (get_or which k 0) other (inside _ there) is) (at-part parts at (get_or parts at nobody) here refl)
+          writes touches page entry in
+      absurd (grind (never, subst (λ it. has it which ≡ true) same there))
+
+  all-leave : (at : ℕ) (passes : List (List ℕ)) {before after : Cells ℕ} → at < length parts → has at (joined passes) ≡ false
+      → ((at' : ℕ) → has at' (joined passes) ≡ true → at' < length parts)
+      → In_turn model rows tables parts given passes before after → Same_for (get_or parts at nobody) before after
+  all-leave _ [] _ _ _ same source i _ = same _ _
+  all-leave at (which ∷ rest) here never inside (mid, ran, later) source i touches =
+      all-leave at rest here (not-back at which (joined rest) never) (λ at' there. inside at' (has-back at' which (joined rest) there))
+        later source i touches
+      ∙ one-leaves at which here (not-front at which (joined rest) never) (λ at' there. inside at' (has-front at' which (joined rest) there))
+        ran source i touches
+
+  -- So what it reads is as right as before.
+  still-reads : (part : Part) (history : List ℕ) {before after : Cells ℕ} → length history ≤ all_rows part
+      → Same_for part before after → Reads rows before tables part.slot history → Reads rows after tables part.slot history
+  still-reads part history few same reads source i below inside =
+      same source i (below, omega only (inside, entries-more (length history) (all_rows part) source few)) ∙ reads source i below inside
+
+  -- What a slot has after a part, up to a row that has numbers that aren't any.
+  abbrev front : Part → (given : List (Option ℕ)) → (history : List ℕ) → List ℕ
+  front part own history = take (part.from + good_rows part own) (history ++ (part.tokens ++ part.drafts))
+
+  front-few : (part : Part) (own : List (Option ℕ)) (history : List ℕ) → length history ≡ part.from
+      → length (front part own history) ≤ all_rows part
+  front-few part own history long = omega only (long, length-take (part.from + good_rows part own) (history ++ (part.tokens ++ part.drafts)),
+      length-append history (part.tokens ++ part.drafts), length-append part.tokens part.drafts)
+
+  -- ## All passes
+
+  turn-keeps : (passes : List (List ℕ)) {before after : Cells ℕ}
+      → ((at : ℕ) → has at (joined passes) ≡ true → at < length parts)
+      → In_turn model rows tables parts given passes before after → (page entry : ℕ)
+      → ((at : ℕ) (part : Part) (source i : ℕ) → get_elem? parts at ≡ Some part → Writes part source i
+        → page_of tables part.slot source i ≡ page → i % 64 ≡ entry → ⊥)
+      → after page entry ≡ before page entry
+  turn-keeps [] _ same page entry _ = same page entry
+  turn-keeps (which ∷ rest) inside (mid, ran, later) page entry nobody_writes =
+      turn-keeps rest (λ at there. inside at (has-back at which (joined rest) there)) later page entry nobody_writes
+      ∙ ran.keeps page entry λ k part source i here writes at_page at_entry.
+          let (there, is) = owner parts which k part here in
+          nobody_writes (get_or which k 0) part source i
+            (at-part parts (get_or which k 0) part (inside _ (has-front _ which (joined rest) there)) is) writes at_page at_entry
+
+  turn-right : (at : ℕ) (passes : List (List ℕ)) {before after : Cells ℕ} (history : List ℕ)
+      → at < length parts → has at (joined passes) ≡ true → distinct (joined passes) ≡ true
+      → ((at' : ℕ) → has at' (joined passes) ≡ true → at' < length parts)
+      → In_turn model rows tables parts given passes before after
+      → let part = get_or parts at nobody in
+        length history ≡ part.from → Reads rows before tables part.slot history
+      → Reads rows after tables part.slot (front part (get_or given at []) history)
+        × Follows model (history ++ part.tokens) part.drafts (get_or given at [])
+  turn-right _ [] _ _ there _ _ _ _ _ = absurd (grind (there))
+  turn-right at (which ∷ rest) {before} {after} history here there all inside (mid, ran, later) long reads =
+      let part = get_or parts at nobody in
+      let inside-front = λ (at' : ℕ) (it : has at' which ≡ true). inside at' (has-front at' which (joined rest) it) in
+      let inside-back = λ (at' : ℕ) (it : has at' (joined rest) ≡ true). inside at' (has-back at' which (joined rest) it) in
+      elim (has-or at which) [
+        | inl now ↦
+            let (k, below, is) = spot at which now in
+            let same = item_or [] given which k below ∙ ap (λ it. get_or given it []) is in
+            let (reads', follows) =
+              ran.right (apart-picked parts which (distinct-front which (joined rest) all) inside-front apart) k part history
+                (item nobody parts which k below ∙ ap (λ it. Some (get_or parts it nobody)) is) long reads in
+            (still-reads part (front part (get_or given at []) history) {before = mid} {after = after}
+              (front-few part (get_or given at []) history long)
+              (all-leave at rest here (apart-lists at which (joined rest) all now) inside-back later)
+              (subst (λ it. Reads rows mid tables part.slot (front part it history)) same reads'),
+              subst (Follows model (history ++ part.tokens) part.drafts) same follows)
+        | inr never ↦
+            turn-right at rest history here (has-joined at which (joined rest) there never) (distinct-back which (joined rest) all) inside-back later long
+              (still-reads part history {before = before} {after = mid} (omega only (long)) (one-leaves at which here never inside-front ran) reads)
+      ]
+
+-- What passes do one after another is what one pass with all parts does, if each part is in exactly one of them.
+pub turn-ran : {model : Model} {rows : Rows ℕ} {tables : List (List ℕ)} (parts : List Part) (given : List (List (Option ℕ)))
+    (passes : List (List ℕ)) {before after : Cells ℕ} → Once (length parts) (joined passes) → Apart tables parts
+    → In_turn model rows tables parts given passes before after → Ran model rows tables parts given before after
+turn-ran {tables} parts given passes once apart turn = record {
+  keeps = turn-keeps parts given apart passes once.no_other turn;
+  right = λ _ at part history is long reads.
+      let (here, same) = part-at parts at part is in
+      rw same (turn-right parts given apart at passes history here (once.all_there at here) once.distinct once.no_other turn
+        (rw (sym same) long) (rw (sym same) reads));
+}

@@ -1,0 +1,127 @@
+//! What a step leaves for the next one. At its end, rank 0 tells the others how much of each slot stays. That may wait
+//! for the next draft or forward pass and go with it, which saves a message in most steps. Any other message has to
+//! come after it, so then it goes alone first.
+//!
+//! The contracts say that the workers do the same things in the same order as if nothing had waited.
+
+ghost { from Rattle.wire.specs.Command use command_fits };
+ghost { from Rattle.wire.specs.Defer use alone, attach, attach_draft, attach_forward, done, may_wait, waits_well };
+ghost { from Rattle.wire.specs.Trailer use trailer_fits };
+
+use crate::command::Command;
+use crate::draft::{self, Draft};
+use crate::forward::{self, Forward};
+use crate::trailer::Trailer;
+use crate::words::has;
+
+/// What is left at the end of a step.
+#[derive(Clone, Copy)]
+pub struct StepEnd {
+    /// `DS41_CTRL_COALESCE_TRUNC`.
+    pub is_on: bool,
+    /// The requests that go on.
+    pub requests: usize,
+    /// A request ended in this step, or is about to.
+    pub has_finished: bool,
+    pub has_finishing: bool,
+    pub has_cancelled: bool,
+    /// A request still has some of its prompt left.
+    pub has_prompt: bool,
+    /// A request's whole prompt was there already.
+    pub has_hit: bool,
+}
+
+/// `should_defer_truncate_broadcast`: whether the next step surely starts with a draft or a forward pass.
+#[total]
+pub fn may_wait(end: StepEnd) -> bool
+    ensures { result ≡ may_wait end }
+{
+    let is_quiet = !end.has_finished && !end.has_finishing && !end.has_cancelled && !end.has_prompt && !end.has_hit;
+    end.is_on && 0 < end.requests && is_quiet
+}
+
+/// `CoalescedTruncateState`.
+#[derive(Drop)]
+pub struct Deferral {
+    pub waiting: Option<Trailer>,
+}
+
+/// What to send for a command.
+#[derive(Drop)]
+pub struct Sending {
+    /// This goes first, alone, as a `Command::Truncate`.
+    pub first: Option<Trailer>,
+    pub command: Command,
+}
+
+#[total]
+fn attach_draft(trailer: Trailer, mut draft: Draft) -> Sending
+    ensures { result ≡ attach_draft trailer draft }
+{
+    if has(draft.flags, draft::HAS_TRAILER) {
+        return Sending { first: Some(trailer), command: Command::Draft(draft) };
+    }
+    draft.flags += draft::HAS_TRAILER;
+    draft.trailer = Some(trailer);
+    Sending { first: None, command: Command::Draft(draft) }
+}
+
+#[total]
+fn attach_forward(trailer: Trailer, mut forward: Forward) -> Sending
+    ensures { result ≡ attach_forward trailer forward }
+{
+    if has(forward.flags, forward::HAS_TRAILER) {
+        return Sending { first: Some(trailer), command: Command::Forward(forward) };
+    }
+    forward.flags += forward::HAS_TRAILER;
+    forward.trailer = Some(trailer);
+    Sending { first: None, command: Command::Forward(forward) }
+}
+
+impl Deferral {
+    #[total]
+    pub fn new() -> Deferral
+        ensures { result ≡ record { waiting = None } }
+    {
+        Deferral { waiting: None }
+    }
+
+    /// `stage_deferred_truncate`. If one waits already, it has to go now, and this gives it.
+    #[total]
+    pub fn put_off(&mut self, trailer: Trailer) -> Option<Trailer>
+        requires { (waits_well self.old.waiting ≡ true) × (trailer_fits trailer ≡ true) }
+        ensures value { (result ≡ self.old.waiting) × (self.new.waiting ≡ Some trailer) }
+        ensures fits { (waits_well result ≡ true) × (waits_well self.new.waiting ≡ true) }
+    {
+        let old = self.waiting.take();
+        self.waiting = Some(trailer);
+        old
+    }
+
+    /// `flush_pending_truncate`. What waits goes alone, before the ranks rest or stop.
+    #[total]
+    pub fn flush(&mut self) -> Option<Trailer>
+        requires { waits_well self.old.waiting ≡ true }
+        ensures value { (result ≡ self.old.waiting) × (self.new.waiting ≡ None) }
+        ensures fits { waits_well result ≡ true }
+    {
+        self.waiting.take()
+    }
+
+    /// Before any command, what waits goes with it or ahead of it.
+    #[total]
+    pub fn send(&mut self, command: Command) -> Sending
+        requires { (waits_well self.old.waiting ≡ true) × (command_fits command ≡ true) }
+        ensures value { (result ≡ attach self.old.waiting command) × (self.new.waiting ≡ None) }
+        ensures fits { (waits_well result.first ≡ true) × (command_fits result.command ≡ true) }
+        /// The workers do what waited, and then the command.
+        ensures order { alone result.first ++ done result.command ≡ alone self.old.waiting ++ done command }
+    {
+        let Some(trailer) = self.waiting.take() else { return Sending { first: None, command }; };
+        match command {
+            Command::Draft(draft) => attach_draft(trailer, draft),
+            Command::Forward(forward) => attach_forward(trailer, forward),
+            command => Sending { first: Some(trailer), command },
+        }
+    }
+}

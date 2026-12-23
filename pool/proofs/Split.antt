@@ -1,0 +1,231 @@
+-- The pages of one slab, and how many they are.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Split ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.crate.proofs.Counts use count-append, unused_by_empty
+from Rattle.pool.specs use Accounts, Apart, all_away, count, empties, has_memory, in_slab, other_slabs, pages_in, slab_of, uses
+from Rattle.pool.specs.Slots use sum
+from Rattle.pool.specs.Sums use sum-all, sum-most, sum-same
+from Rattle.pool.types use Backing
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.List use get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length, length-append, set
+from native.Nat use div-eq_of_lt, div-mul-le_self, lt-div-mul-add, mul-le-mul_right
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub count-in : (size slab page : ℕ) (list : List ℕ)
+    → count page (in_slab size slab list) ≡ cond (eqb (slab_of page size) slab) (count page list) 0
+count-in size slab page [] = grind
+count-in size slab page (one ∷ rest) = elim (same_or_not one page) [
+  | inl same ↦ rw same (grind (count-in size slab page rest))
+  | inr differs ↦ grind (count-in size slab page rest, differs)
+]
+
+pub count-others : (size slab page : ℕ) (list : List ℕ)
+    → count page (other_slabs size slab list) ≡ cond (eqb (slab_of page size) slab) 0 (count page list)
+count-others size slab page [] = grind
+count-others size slab page (one ∷ rest) = elim (same_or_not one page) [
+  | inl same ↦ rw same (grind (count-others size slab page rest))
+  | inr differs ↦ grind (count-others size slab page rest, differs)
+]
+
+pub length-parts : (size slab : ℕ) (list : List ℕ)
+    → length (in_slab size slab list) + length (other_slabs size slab list) ≡ length list
+length-parts _ _ [] = refl
+length-parts size slab (one ∷ rest) = on (eqb (slab_of one size) slab) (length-parts size slab rest)
+  where
+    on : (test : Bool) → length (in_slab size slab rest) + length (other_slabs size slab rest) ≡ length rest → length (cond test (one ∷ in_slab size slab rest) (in_slab size slab rest))
+        + length (cond test (other_slabs size slab rest) (one ∷ other_slabs size slab rest)) ≡ suc (length rest)
+    on true rest-parts = omega only rest-parts
+    on false rest-parts = omega only rest-parts
+
+below-or : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+below-or _ zero = inr omega
+below-or zero (suc _) = inl omega
+below-or (suc a) (suc b) = elim (below-or a b) [ inl less ↦ inl (omega only less) | inr more ↦ inr (omega only more) ]
+
+-- How many of the first pages are in a slab.
+pub in-range : (size slab : ℕ) → 0 < size → (n : ℕ) → sum n (λ page. cond (eqb (slab_of page size) slab) 1 0) ≡ pages_in slab size n
+in-range size slab some zero = omega
+in-range size slab some (suc n) = elim (same_or_not (n / size) slab) [
+  | inl same ↦
+      let start : slab * size ≤ n = subst (λ s. s * size ≤ n) same (div-mul-le_self n size) in
+      let end : n < slab * size + size = subst (λ s. n < s * size + size) same (lt-div-mul-add {a = n} {b = size} some) in
+      omega only (in-range size slab some n, one same, start, end)
+  | inr differs ↦ elim (below-or (n / size) slab) [
+      | inl less ↦
+          let end : (n / size + 1) * size ≤ slab * size = mul-le-mul_right size (omega only less) in
+          omega only (in-range size slab some n, none differs, lt-div-mul-add {a = n} {b = size} some, end)
+      | inr more ↦
+          let start : (slab + 1) * size ≤ n / size * size = mul-le-mul_right size (omega only (more, differs)) in
+          omega only (in-range size slab some n, none differs, div-mul-le_self n size, start)
+    ]
+]
+  where
+    one : n / size ≡ slab → ◌≡◌ {A = ℕ} (cond (eqb (slab_of n size) slab) 1 0) 1
+    one same = grind only same
+    none : n / size ≢ slab → ◌≡◌ {A = ℕ} (cond (eqb (slab_of n size) slab) 1 0) 0
+    none differs = grind only differs
+
+-- A list with each page of a slab once, and no other.
+pub whole-slab : {size slab n : ℕ} (list : List ℕ) → 0 < size
+    → ((page : ℕ) → count page list ≡ cond (ltb page n && eqb (slab_of page size) slab) 1 0)
+    → length list ≡ pages_in slab size n
+whole-slab {size} {slab} {n} list some is =
+    sym (sum-all n list λ page there. inside page (ltb page n) refl (omega only (is page, there)))
+      ∙ sum-same n (λ page below. is page ∙ grind only below)
+      ∙ in-range size slab some n
+  where
+    inside : (page : ℕ) (test : Bool) → ltb page n ≡ test → 0 < cond (ltb page n && eqb (slab_of page size) slab) 1 0 → page < n
+    inside page true less _ = grind only less
+    inside page false isnt there = absurd (grind only (isnt, there))
+
+-- ## What has memory
+
+abbrev pub with-parts : Backing → (mapped : List Bool) → (away : List ℕ) → Backing
+with-parts backing mapped away = record { slab = backing.slab; mapped = mapped; away = away }
+
+mod _ {backing : Backing} {free holders : List ℕ} {tables : List (List ℕ)}
+    (accounts : Accounts (backing.away ++ free) holders tables) (apart : Apart backing (length holders)) where
+  parts : (page : ℕ) → count page backing.away + count page free
+      ≡ cond (ltb page (length holders) && eqb (uses page tables) 0) 1 0
+  parts page = sym (count-append page backing.away free) ∙ accounts.unused page
+
+  -- Exactly the pages with memory that no table has are free, and each once.
+  pub free-are : (page : ℕ) → count page free
+      ≡ cond (ltb page (length holders) && (has_memory page backing && eqb (uses page tables) 0)) 1 0
+  free-are page = grind (parts page, apart page)
+
+  -- What a table has is memory.
+  pub used-has : (page : ℕ) → 0 < uses page tables → has_memory page backing ≡ true
+  used-has page some =
+      let held : 0 < get_or holders page 0 = omega only (accounts.held page, some) in
+      let known : page < length holders = grind (held, get_or-eq_default) in
+      on (has_memory page backing) refl known
+    where
+      on : (test : Bool) → has_memory page backing ≡ test → page < length holders → test ≡ true
+      on true _ _ = refl
+      on false none known = absurd (grind only (parts page, apart page, none, known, some))
+
+  mod _ (slab : ℕ) (here : slab < length backing.mapped) (some : 0 < backing.slab) where
+    -- ### More memory
+    mod _ (was : get_or backing.mapped slab false ≡ false) where
+      abbrev pub more-backing : Backing
+      more-backing = with-parts backing (set backing.mapped slab true) (other_slabs backing.slab slab backing.away)
+
+      pub more-accounts : Accounts (more-backing.away ++ (in_slab backing.slab slab backing.away ++ free)) holders tables
+      more-accounts = record {
+        held = accounts.held;
+        unused = λ page. moved page ∙ accounts.unused page;
+        once = accounts.once;
+        few = accounts.few;
+      }
+        where
+          moved : (page : ℕ) → count page (more-backing.away ++ (in_slab backing.slab slab backing.away ++ free))
+              ≡ count page (backing.away ++ free)
+          moved page = grind only (count-append page more-backing.away (in_slab backing.slab slab backing.away ++ free),
+            count-append page (in_slab backing.slab slab backing.away) free, count-append page backing.away free,
+            count-in backing.slab slab page backing.away, count-others backing.slab slab page backing.away)
+
+      pub more-apart : Apart more-backing (length holders)
+      more-apart page = elim (same_or_not (slab_of page backing.slab) slab) [
+        | inl same ↦ grind only (count-others backing.slab slab page backing.away, same, get_or-set_same backing.mapped slab true false here)
+        | inr differs ↦ grind only (count-others backing.slab slab page backing.away, differs, apart page,
+            get_or-set-ne backing.mapped slab (slab_of page backing.slab) true false λ same. differs (sym same))
+      ]
+
+      pub more-size : length (in_slab backing.slab slab backing.away) ≡ pages_in slab backing.slab (length holders)
+      more-size = whole-slab {size = backing.slab} {slab = slab} (in_slab backing.slab slab backing.away) some λ page.
+          elim (same_or_not (slab_of page backing.slab) slab) [
+            | inl same ↦ grind only (count-in backing.slab slab page backing.away, same, was, apart page)
+            | inr differs ↦ grind only (count-in backing.slab slab page backing.away, differs)
+          ]
+
+    -- ### Less memory
+    mod _ (was : get_or backing.mapped slab false ≡ true) (unused : (page : ℕ) → slab_of page backing.slab ≡ slab → uses page tables ≡ 0) where
+      abbrev pub less-backing : Backing
+      less-backing = with-parts backing (set backing.mapped slab false) (backing.away ++ in_slab backing.slab slab free)
+
+      pub less-accounts : Accounts (less-backing.away ++ other_slabs backing.slab slab free) holders tables
+      less-accounts = record {
+        held = accounts.held;
+        unused = λ page. moved page ∙ accounts.unused page;
+        once = accounts.once;
+        few = accounts.few;
+      }
+        where
+          moved : (page : ℕ) → count page (less-backing.away ++ other_slabs backing.slab slab free) ≡ count page (backing.away ++ free)
+          moved page = grind only (count-append page less-backing.away (other_slabs backing.slab slab free),
+            count-append page backing.away (in_slab backing.slab slab free), count-append page backing.away free,
+            count-in backing.slab slab page free, count-others backing.slab slab page free)
+
+      pub less-apart : Apart less-backing (length holders)
+      less-apart page = elim (same_or_not (slab_of page backing.slab) slab) [
+        | inl same ↦ grind only (count-append page backing.away (in_slab backing.slab slab free), count-in backing.slab slab page free,
+            same, get_or-set_same backing.mapped slab false false here, was, unused page same, free-are page, apart page)
+        | inr differs ↦ grind only (count-append page backing.away (in_slab backing.slab slab free), count-in backing.slab slab page free,
+            differs, apart page, get_or-set-ne backing.mapped slab (slab_of page backing.slab) false false λ same. differs (sym same))
+      ]
+
+      pub less-size : length (in_slab backing.slab slab free) ≡ pages_in slab backing.slab (length holders)
+      less-size = whole-slab {size = backing.slab} {slab = slab} (in_slab backing.slab slab free) some λ page.
+          elim (same_or_not (slab_of page backing.slab) slab) [
+            | inl same ↦ grind only (count-in backing.slab slab page free, same, was, unused page same, free-are page)
+            | inr differs ↦ grind only (count-in backing.slab slab page free, differs)
+          ]
+
+  -- What is free is memory.
+  pub free-has : (page : ℕ) → 0 < count page free → has_memory page backing ≡ true
+  free-has page some = on (has_memory page backing) refl
+    where
+      on : (test : Bool) → has_memory page backing ≡ test → test ≡ true
+      on true _ = refl
+      on false none = absurd (grind only (free-are page, none, some))
+
+  -- No more pages are away than there are.
+  pub away-few : length backing.away ≤ length holders
+  away-few =
+      omega only (sum-all (length holders) backing.away (λ page there. inside page (ltb page (length holders)) refl (omega only (apart page, there))),
+        sum-most (length holders) (λ page. count page backing.away) (λ page. few page (ltb page (length holders) && not (has_memory page backing)) (apart page)))
+    where
+      inside : (page : ℕ) (test : Bool) → ltb page (length holders) ≡ test
+          → 0 < cond (ltb page (length holders) && not (has_memory page backing)) 1 0 → page < length holders
+      inside page true less _ = grind only less
+      inside page false isnt there = absurd (grind only (isnt, there))
+      few : (page : ℕ) (test : Bool) → count page backing.away ≡ cond test 1 0 → count page backing.away ≤ 1
+      few _ true is = omega only is
+      few _ false is = omega only is
+
+-- ## New pools
+
+-- One slab that has them all, and memory.
+pub all-there : {pages most : ℕ} → pages ≤ most → Apart (record { slab = most; mapped = [ true ]; away = [] }) pages
+all-there {pages} {most} few page = on (ltb page pages) refl
+  where
+    below : ltb page pages ≡ true → page < pages
+    below less = grind only less
+    on : (test : Bool) → ltb page pages ≡ test → ◌≡◌ {A = ℕ} 0 (cond (test && not (get_or [ true ] (page / most) false)) 1 0)
+    on false _ = refl
+    on true holds =
+        let first : page / most ≡ 0 = div-eq_of_lt (omega only (few, below holds)) in
+        grind only first
+
+pub never-mapped : (slabs at : ℕ) → get_or (all_away slabs) at false ≡ false
+never-mapped zero _ = grind
+never-mapped (suc _) zero = refl
+never-mapped (suc slabs) (suc at) = never-mapped slabs at
+
+pub one-more-away : (slabs : ℕ) → all_away slabs ++ [ false ] ≡ all_away (suc slabs)
+one-more-away zero = refl
+one-more-away (suc slabs) = ap (false ∷◌) (one-more-away slabs)
+
+-- If each page is free once, and none has memory, all are away.
+pub none-there : {free holders : List ℕ} {tables size slabs : ℕ} → Accounts free holders (empties tables)
+    → Apart (record { slab = size; mapped = all_away slabs; away = free }) (length holders)
+none-there {free} {holders} {tables} {size} {slabs} accounts page =
+    grind only (accounts.unused page, unused_by_empty page tables, never-mapped slabs (page / size))

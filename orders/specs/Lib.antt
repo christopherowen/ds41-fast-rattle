@@ -1,7 +1,7 @@
 -- The words of each order and each answer, and which the two sides take.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌
-from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, Order, Sample, Sampling
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, Likely, Order, Sample, Sampling
 from Rattle.wire.specs use AreWords, bytes, number, options_words, read_options, wide, wide_words, word
 from RattleGenerated.Prelude use cond, leb, ⊤
 from native.Bool use eqb, ltb
@@ -116,7 +116,8 @@ drafting_slot one = one.slot
 
 abbrev pub drafting_fits : (count : ℕ) → Drafting → Bool
 drafting_fits count one =
-    is_token one.token && (ltb one.position 1048576 && (leb one.depth count && sample_fits one.sample))
+    is_token one.token && ((ltb 0 one.position && ltb one.position 1048576)
+      && ((ltb 0 one.depth && leb one.depth count) && sample_fits one.sample))
 
 abbrev pub cut_slot : Cut → ℕ
 cut_slot one = one.slot
@@ -170,6 +171,9 @@ order_fits (Order.Choose slots) =
 order_fits (Order.Ahead slot from_ tokens) =
     slot_fits slot && (short (length tokens) && (leb (from_ + length tokens) 1048576 && tokens_fit tokens))
 order_fits Order.Stop = true
+order_fits Order.Experts = true
+order_fits (Order.Follow before token wanted) =
+    leb 1 wanted && (leb wanted 2 && (ltb before 8 && (leb (before + 1 + wanted) 8 && is_token token)))
 
 -- ## Their words
 
@@ -191,6 +195,8 @@ kind (Order.Replay _ _ _) = 14
 kind (Order.Choose _) = 15
 kind (Order.Ahead _ _ _) = 16
 kind Order.Stop = 17
+kind Order.Experts = 32
+kind (Order.Follow _ _ _) = 56
 
 abbrev pub sample_words : Sample → List ℕ
 sample_words sample = wide_words sample.seed ++ [ sample.temperature, sample.top_p, sample.top_k ]
@@ -231,6 +237,8 @@ body (Order.Replay slot from_ kept) = [ slot, from_, kept ]
 body (Order.Choose slots) = length slots ∷ each_words sampling_words slots
 body (Order.Ahead slot from_ tokens) = [ slot, from_ ] ++ list_words tokens
 body Order.Stop = []
+body Order.Experts = []
+body (Order.Follow before token wanted) = [ before, token, wanted ]
 
 abbrev pub message_fits : Order → Bool
 message_fits order = order_fits order && leb (length (body order)) 16777216
@@ -293,7 +301,9 @@ read_order kind words =
     (cond (eqb kind 14) (Order.Replay one two three)
     (cond (eqb kind 15) (Order.Choose (read_each read_sampling 7 one (drop 1 words)))
     (cond (eqb kind 16) (Order.Ahead one two (read_list (drop 2 words)))
-      Order.Stop)))))))))))))))
+    (cond (eqb kind 32) Order.Experts
+    (cond (eqb kind 56) (Order.Follow one two three)
+      Order.Stop)))))))))))))))))
 
 -- ## Answers
 
@@ -301,31 +311,83 @@ abbrev pub token_fits : Option ℕ → Bool
 token_fits none = true
 token_fits (some token) = is_token token
 
+abbrev pub likely_fits : Likely → Bool
+likely_fits one = token_fits one.token
+
+abbrev pub likely_words : Likely → List ℕ
+likely_words one = [ word one.token, one.chance ]
+
+abbrev pub read_likely : List ℕ → List Likely
+read_likely [] = []
+read_likely [ _ ] = []
+read_likely (token ∷ chance ∷ rest) = record { token = number token; chance = chance; } ∷ read_likely rest
+
+abbrev pub short_twice : (count : ℕ) → Bool
+short_twice count = ltb count 2147483648
+
+abbrev pub expert_fits : Option ℕ → Bool
+expert_fits none = true
+expert_fits (some expert) = ltb expert 384
+
+-- 24 numbers for each of 1 to 64 rows.
+abbrev pub experts_fit : (count : ℕ) → Bool
+experts_fit count = ltb 0 count && (leb count 1536 && eqb (count % 24) 0)
+
 abbrev pub lists_short : Answer → Bool
 lists_short Answer.Done = true
 lists_short Answer.Full = true
 lists_short (Answer.Tokens tokens) = short (length tokens)
-lists_short (Answer.Drafts tokens sure) = short (length tokens) && short (length sure)
+lists_short (Answer.Drafts tokens sure seen others after) =
+    short (length tokens) && (short (length sure) && (short (length seen)
+      && (short_twice (length others) && short_twice (length after))))
 lists_short (Answer.Failed why) = short (length why)
+lists_short (Answer.Experts experts) = experts_fit (length experts)
+
+abbrev pub half : Option ℕ → ℕ
+half none = 65535
+half (some expert) = expert
+
+-- Two experts in a word, the first one in the low half.
+abbrev pub paired : List (Option ℕ) → List ℕ
+paired [] = []
+paired [ _ ] = []
+paired (first ∷ second ∷ rest) = (half first + 65536 * half second) ∷ paired rest
+
+abbrev pub expert_of : (half : ℕ) → Option ℕ
+expert_of half = cond (eqb half 65535) none (some half)
+
+abbrev pub read_pairs : List ℕ → List (Option ℕ)
+read_pairs [] = []
+read_pairs (word ∷ rest) = expert_of (word % 65536) ∷ expert_of (word / 65536) ∷ read_pairs rest
 
 abbrev pub answer_words : Answer → List ℕ
 answer_words Answer.Done = []
 answer_words Answer.Full = []
 answer_words (Answer.Tokens tokens) = length tokens ∷ options_words tokens
-answer_words (Answer.Drafts tokens sure) = list_words tokens ++ list_words sure
+answer_words (Answer.Drafts tokens sure seen others after) =
+    (length tokens ∷ options_words tokens) ++ (list_words sure ++ (list_words seen
+      ++ (list_words (each_words likely_words others) ++ list_words (each_words likely_words after))))
 answer_words (Answer.Failed why) = text_words why
+answer_words (Answer.Experts experts) = (length experts / 2) ∷ paired experts
 
 abbrev pub in_vocabulary : Answer → Bool
 in_vocabulary (Answer.Tokens tokens) = each_fits token_fits tokens
-in_vocabulary (Answer.Drafts tokens _) = tokens_fit tokens
+in_vocabulary (Answer.Drafts tokens _ _ others after) =
+    each_fits token_fits tokens && (each_fits likely_fits others && each_fits likely_fits after)
+in_vocabulary (Answer.Experts experts) = each_fits expert_fits experts
 in_vocabulary _ = true
 
 abbrev pub answer_fits : Answer → Bool
 answer_fits answer = lists_short answer && (in_vocabulary answer && leb (length (answer_words answer)) 16777216)
 
+abbrev pub Are_likely : List Likely → Type 0
+Are_likely [] = ⊤
+Are_likely (one ∷ rest) = (one.chance < 4294967296) × Are_likely rest
+
 -- What the types of the fields say: words have 32 bits, and bytes 8.
 abbrev pub Sized : Answer → Type 0
-Sized (Answer.Drafts _ sure) = AreWords sure
+Sized (Answer.Drafts _ sure seen others after) =
+    AreWords sure × AreWords seen × Are_likely others × Are_likely after
 Sized (Answer.Failed why) = AreBytes why
 Sized _ = ⊤
 
@@ -333,25 +395,37 @@ abbrev pub answer_kind : Answer → ℕ
 answer_kind Answer.Done = 1
 answer_kind Answer.Full = 2
 answer_kind (Answer.Tokens _) = 3
-answer_kind (Answer.Drafts _ _) = 4
+answer_kind (Answer.Drafts _ _ _ _ _) = 4
 answer_kind (Answer.Failed _) = 5
+answer_kind (Answer.Experts _) = 32
 
 abbrev pub answer_message : Answer → List ℕ
 answer_message answer = answer_kind answer ∷ length (answer_words answer) ∷ answer_words answer
+
+abbrev pub read_drafts : List ℕ → Answer
+read_drafts words =
+    let second = list_rest words in
+    let third = list_rest second in
+    let fourth = list_rest third in
+    Answer.Drafts (read_options (take (get_or words 0 0) (drop 1 words))) (read_list second) (read_list third)
+      (read_likely (read_list fourth)) (read_likely (read_list (list_rest fourth)))
 
 abbrev pub read_answer : (kind : ℕ) → List ℕ → Answer
 read_answer kind words =
     cond (eqb kind 2) Answer.Full
     (cond (eqb kind 3) (Answer.Tokens (read_options (take (get_or words 0 0) (drop 1 words))))
-    (cond (eqb kind 4) (Answer.Drafts (read_list words) (read_list (list_rest words)))
+    (cond (eqb kind 4) (read_drafts words)
     (cond (eqb kind 5) (Answer.Failed (read_text words))
-      Answer.Done)))
+    (cond (eqb kind 32) (Answer.Experts (read_pairs (read_list words)))
+      Answer.Done))))
 
-abbrev pub gives_tokens : Order → Bool
-gives_tokens (Order.Run _ _ _) = true
-gives_tokens (Order.Draft _ _) = true
-gives_tokens (Order.Choose _) = true
-gives_tokens _ = false
+abbrev pub gives_more : Order → Bool
+gives_more (Order.Run _ _ _) = true
+gives_more (Order.Draft _ _) = true
+gives_more (Order.Choose _) = true
+gives_more Order.Experts = true
+gives_more (Order.Follow _ _ _) = true
+gives_more _ = false
 
 abbrev pub may_be_full : Order → Bool
 may_be_full (Order.Map _) = true
@@ -362,14 +436,43 @@ tokens_suit (Order.Run _ _ _) _ = true
 tokens_suit (Order.Choose slots) count = eqb count (length slots)
 tokens_suit _ _ = false
 
-abbrev pub drafts_suit : Order → (tokens sure : ℕ) → Bool
-drafts_suit (Order.Draft count slots) tokens sure =
-    eqb sure tokens && (leb (length slots) 64 && (leb count 8 && eqb tokens (count * length slots)))
+abbrev pub is_some : Option ℕ → Bool
+is_some none = false
+is_some (some _) = true
+
+abbrev pub has_second : List Likely → Bool
+has_second [] = false
+has_second (first ∷ _) = is_some first.token
+
+-- How many tokens come after the second choice for the first draft: one less than there are drafts, and at most two.
+abbrev pub goes_on : (count : ℕ) → List Likely → ℕ
+goes_on count others = cond (has_second others) (cond (ltb 2 count) 2 (count - 1)) 0
+
+-- How long the five lists are.
+abbrev pub sizes : (tokens sure seen others after : ℕ) → Answer → Bool
+sizes tokens sure seen others after (Answer.Drafts tokens' sure' seen' others' after') =
+    eqb (length tokens') tokens && (eqb (length sure') sure && (eqb (length seen') seen
+      && (eqb (length others') others && eqb (length after') after)))
+sizes _ _ _ _ _ _ = false
+
+abbrev pub drafts_suit : Order → List Likely → Answer → Bool
+drafts_suit (Order.Draft count slots) others answer =
+    let all = count * length slots in
+    leb (length slots) 64 && (leb count 8
+      && cond (eqb (length slots) 1) (sizes all all all (2 * all) (goes_on count others) answer)
+        (sizes all all all 0 0 answer))
+drafts_suit (Order.Follow _ _ wanted) _ answer = sizes wanted 0 wanted 0 0 answer
 drafts_suit _ _ _ = false
 
+abbrev pub asks_experts : Order → Bool
+asks_experts Order.Experts = true
+asks_experts _ = false
+
 abbrev pub suits : Order → Answer → Bool
-suits order Answer.Done = not (gives_tokens order)
+suits order Answer.Done = not (gives_more order)
 suits order Answer.Full = may_be_full order
 suits order (Answer.Tokens tokens) = tokens_suit order (length tokens)
-suits order (Answer.Drafts tokens sure) = drafts_suit order (length tokens) (length sure)
+suits order (Answer.Drafts tokens sure seen others after) =
+    drafts_suit order others (Answer.Drafts tokens sure seen others after)
 suits _ (Answer.Failed _) = true
+suits order (Answer.Experts _) = asks_experts order

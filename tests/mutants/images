@@ -1,0 +1,231 @@
+if twice > den || twice == den && whole % 2 == 1 { whole + 1 }
+=>
+if twice >= den { whole + 1 }
+----
+if twice > den || twice == den && whole % 2 == 1 { whole + 1 }
+=>
+if twice > den { whole + 1 }
+----
+    while scaled < den * LEAST {
+=>
+    while scaled <= den * LEAST {
+----
+    while scaled < den * LEAST {
+=>
+    while scaled < den * LEAST / 2 {
+----
+    while num / step >= MOST {
+=>
+    while num / step > MOST {
+----
+    if rest == 2 {
+        parts *= 2;
+        scaled *= 2;
+    }
+
+=>
+
+----
+    while scaled < LEAST * LEAST {
+=>
+    while scaled < LEAST * LEAST / 4 {
+----
+    let whole = if scaled - low * low > low { low + 1 } else { low };
+=>
+    let whole = low;
+----
+        if (low + gap) * (low + gap) <= scaled {
+=>
+        if (low + gap) * (low + gap) < scaled {
+----
+    if whole == 0 { 1 } else { whole }
+=>
+    whole
+----
+    (patches + (JOINED - 1)) / JOINED
+=>
+    patches / JOINED + 1
+----
+    joined(patches.height) * (joined(patches.width) + 1) + 2
+=>
+    (joined(patches.height) + 1) * joined(patches.width) + 2
+----
+    if pixels >= FEWEST_PIXELS {
+=>
+    if pixels > FEWEST_PIXELS {
+
+----
+        height: at_least_one(rounded(image.height * factor.whole, factor.parts)),
+=>
+        height: at_least_one(rounded(image.width * factor.whole, factor.parts)),
+----
+    at_least_one(Double { whole: count.whole, parts: count.parts * size.parts })
+=>
+    at_least_one(Double { whole: size.whole, parts: 14 * size.parts })
+----
+    let ratio = quotient(image.height, image.width);
+=>
+    let ratio = quotient(image.width, image.height);
+----
+quotient(4 * inverse.whole + inverse.parts, 4 * inverse.parts)
+=>
+quotient(inverse.whole, inverse.parts)
+----
+(2 * edge.whole).saturating_sub(edge.parts)
+=>
+2 * edge.whole
+----
+    if across < half {
+=>
+    if across <= half {
+----
+        return Sides { width: 3, height: 1533 };
+=>
+        return Sides { width: 3, height: 1530 };
+----
+    if down.whole < down.parts {
+        return Sides { width: 3063, height: 3 };
+    }
+
+=>
+
+----
+if one.whole * other.parts <= other.whole * one.parts { one }
+=>
+if one.whole * other.parts >= other.whole * one.parts { one }
+----
+quotient(down.whole / down.parts * 42, image.height)
+=>
+quotient(across / half * 42, image.height)
+----
+if tokens_of(whole) > MOST_TOKENS { shrunk(image) }
+=>
+if tokens_of(whole) >= MOST_TOKENS { shrunk(image) }
+----
+        width: joined(patches.width) as u32,
+=>
+        width: joined(patches.height) as u32,
+----
+    if width > LONGEST || height > LONGEST {
+        return Err(NoPlan::TooLarge);
+    }
+
+=>
+
+----
+    if at < file.len() { file[at] } else { 0 }
+=>
+    if at < file.len() { file[at] } else { 255 }
+----
+byte_at(file, at) as u32 * 256 + byte_at(file, at + 1) as u32
+=>
+byte_at(file, at + 1) as u32 * 256 + byte_at(file, at) as u32
+----
+width as u64 * height as u64 > MOST_PIXELS
+=>
+width as u64 * height as u64 >= MOST_PIXELS
+----
+depth == 16 && color != 3
+=>
+depth == 16
+----
+byte_at(file, at + 20) <= 1
+=>
+byte_at(file, at + 20) == 0
+----
+    checked(four_at(file, at + 8), four_at(file, at + 12))
+=>
+    checked(four_at(file, at + 12), four_at(file, at + 8))
+----
+        at += four_at(file, at) as usize + 12;
+=>
+        at += four_at(file, at) as usize + 8;
+----
+byte_at(file, at + 2) != 8 || planes != 1 && planes != 3 ||
+=>
+planes != 1 && planes != 3 ||
+----
+    checked(two_at(file, at + 5), two_at(file, at + 3))
+=>
+    checked(two_at(file, at + 3), two_at(file, at + 5))
+----
+    marker >= 0xc0 && marker <= 0xc2
+=>
+    marker >= 0xc0 && marker <= 0xc4
+----
+marker == 0xc4 || marker == 0xdb || marker == 0xdd;
+=>
+marker == 0xc4 || marker == 0xdb;
+----
+            at += length as usize + 2;
+=>
+            at += length as usize;
+----
+    two_at(file, 0) == 0xffd8 && byte_at(file, 2) == 0xff
+=>
+    two_at(file, 0) == 0xffd8
+----
+    if file.len() > MOST_BYTES {
+=>
+    if file.len() >= MOST_BYTES {
+----
+    if passed < span.count { passed } else { span.count }
+=>
+    passed
+----
+        if tokens[at] != PLACEHOLDER {
+            return false;
+        }
+
+=>
+
+----
+    if spans.len() > MOST_IMAGES {
+=>
+    if spans.len() >= MOST_IMAGES {
+----
+start < from || span.count == 0 ||
+=>
+start <= from || span.count == 0 ||
+----
+start < from || span.count == 0 ||
+=>
+span.count == 0 ||
+----
+end > prompt.len() || span.count > MOST_ROWS - rows
+=>
+end > prompt.len() || span.count > MOST_ROWS
+----
+        from = end;
+=>
+        from = start;
+----
+span.count as u64 > kept as u64
+=>
+span.count as u64 >= kept as u64
+----
+        if needs(span, kept) {
+            rows += rows_of(span, at);
+        }
+=>
+        rows += rows_of(span, at);
+----
+    Rows { first, count: rows_before(spans, kept, high) - first }
+=>
+    Rows { first: low, count: rows_before(spans, kept, high) - first }
+----
+        if bytes > MOST_HELD - self.bytes {
+=>
+        if bytes > MOST_HELD {
+----
+        Some(Share { bytes })
+=>
+        Some(Share { bytes: 0 })
+----
+        self.bytes -= bytes;
+=>
+        self.bytes = 0;
+----
+    tokens as u64 * 10240
+=>
+    tokens as u64 * 5120

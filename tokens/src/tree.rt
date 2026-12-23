@@ -1,0 +1,186 @@
+//! Joining the tokens of a long piece, in a time that grows only a little faster than their number.
+//!
+//! `encode_chunk_heap` has a heap of pairs and a list with links. Here the tokens are the leaves of a tree, in which
+//! each fork knows the lowest rank below it. So the way to the next pair is as long as the tree is high.
+
+ghost { from Prim.Native.Nat use min };
+ghost { from Rattle.tokens.specs.Merge use encoded, joined };
+ghost { from Rattle.tokens.specs.Tree use Sound, best_of, best_with, start_of, end_of, leaves, tail_of, with_last };
+ghost { from Rattle.tokens.types use merge-Merge as Merge };
+ghost { from native.List use get_elem?, length };
+ghost { from std.List use ◌++◌ };
+
+use crate::merge::Merges;
+use std::mem::replace;
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub(crate) enum Tree {
+    Leaf(u32),
+    /// The first and the last token, the lowest rank, and the two halves.
+    Fork(u32, u32, u32, Box<Tree>, Box<Tree>),
+}
+
+#[total]
+fn first(tree: &Tree) -> u32
+    ensures { result ≡ start_of tree.now }
+{
+    match tree {
+        Tree::Leaf(token) => *token,
+        Tree::Fork(first, _, _, _, _) => *first,
+    }
+}
+
+#[total]
+fn last(tree: &Tree) -> u32
+    ensures { result ≡ end_of tree.now }
+{
+    match tree {
+        Tree::Leaf(token) => *token,
+        Tree::Fork(_, last, _, _, _) => *last,
+    }
+}
+
+#[total]
+fn smaller(one: u32, other: u32) -> u32
+    ensures { result ≡ min one other }
+{
+    if one <= other { one } else { other }
+}
+
+/// The lowest rank of a pair in the tree, or the number of merges.
+#[total]
+fn best(merges: &Merges, tree: &Tree) -> u32
+    ensures { result ≡ best_of merges.now tree.now }
+{
+    match tree {
+        Tree::Leaf(_) => merges.count(),
+        Tree::Fork(_, _, best, _, _) => *best,
+    }
+}
+
+#[total]
+fn best_with(merges: &Merges, left: &Tree, right: &Tree) -> u32
+    ensures { result ≡ best_with merges.now left.now right.now }
+{
+    smaller(best(merges, left), smaller(merges.rank(last(left), first(right)), best(merges, right)))
+}
+
+#[total]
+fn planted(merges: &Merges, tokens: &[u32]) -> Tree
+    requires { 0 < length tokens.now }
+    ensures sound { Sound merges.now result }
+    ensures leaves { leaves result ≡ tokens.now }
+{
+    if tokens.len() == 1 {
+        return Tree::Leaf(tokens[0]);
+    }
+    let (left, right) = tokens.split_at(tokens.len() / 2);
+    let (left, right) = (planted(merges, left), planted(merges, right));
+    let best = best_with(merges, &left, &right);
+    Tree::Fork(first(&left), last(&right), best, Box::new(left), Box::new(right))
+}
+
+#[total]
+fn set_last(merges: &Merges, tree: &mut Tree, token: u32)
+    requires { Sound merges.now tree.old }
+    ensures sound { Sound merges.now tree.new }
+    ensures leaves { leaves tree.new ≡ with_last token (leaves tree.old) }
+    ensures last { end_of tree.new ≡ token }
+{
+    match tree {
+        Tree::Leaf(old) => *old = token,
+        Tree::Fork(_, last, best, left, right) => {
+            set_last(merges, right, token);
+            *last = token;
+            *best = best_with(merges, left, right);
+        }
+    }
+}
+
+/// If nothing is left without the first token, the tree stays as it was.
+#[total]
+fn remove_first(merges: &Merges, tree: &mut Tree) -> bool
+    requires { Sound merges.now tree.old }
+    ensures sound { Sound merges.now tree.new }
+    ensures leaves { result ≡ true → leaves tree.new ≡ tail_of (leaves tree.old) }
+    ensures none { result ≡ false → tail_of (leaves tree.old) ≡ [] }
+{
+    match tree {
+        Tree::Leaf(_) => false,
+        Tree::Fork(head, _, best, left, right) => {
+            if remove_first(merges, left) {
+                *head = first(left);
+                *best = best_with(merges, left, right);
+            } else {
+                let rest = replace(&mut **right, Tree::Leaf(0));
+                *tree = rest;
+            }
+            true
+        }
+    }
+}
+
+/// Joins the leftmost pair with the lowest rank.
+#[total]
+fn join_best(merges: &Merges, tree: &mut Tree)
+    requires sound { Sound merges.now tree.old }
+    requires some { best_of merges.now tree.old < length merges.now }
+    ensures sound { Sound merges.now tree.new }
+    ensures leaves {
+        (merge : Merge) → get_elem? merges.now (best_of merges.now tree.old) ≡ Some merge
+          → leaves tree.new ≡ joined merge (leaves tree.old)
+    }
+{
+    match tree {
+        Tree::Leaf(_) => {}
+        Tree::Fork(head, end, low, left, right) => {
+            let rank = *low;
+            if best(merges, left) == rank {
+                join_best(merges, left);
+            } else if merges.rank(last(left), first(right)) == rank {
+                set_last(merges, left, merges.result(rank));
+                if !remove_first(merges, right) {
+                    let rest = replace(&mut **left, Tree::Leaf(0));
+                    *tree = rest;
+                    return;
+                }
+            } else {
+                join_best(merges, right);
+            }
+            *head = first(left);
+            *end = last(right);
+            *low = best_with(merges, left, right);
+        }
+    }
+}
+
+/// Adds the leaves to the list.
+#[total]
+fn gather(tree: &Tree, tokens: &mut Vec<u32>)
+    ensures { tokens.new ≡ tokens.old ++ leaves tree.now }
+{
+    match tree {
+        Tree::Leaf(token) => tokens.push(*token),
+        Tree::Fork(_, _, _, left, right) => {
+            gather(left, tokens);
+            gather(right, tokens);
+        }
+    }
+}
+
+/// Joins the tokens of a long piece.
+#[total]
+pub(crate) fn join_many(merges: &Merges, tokens: &mut Vec<u32>)
+    ensures { tokens.new ≡ encoded merges.now tokens.old }
+{
+    if tokens.len() == 0 {
+        return;
+    }
+    let mut tree = planted(merges, tokens);
+    while best(merges, &tree) < merges.count() {
+        join_best(merges, &mut tree);
+    }
+    tokens.clear();
+    gather(&tree, tokens);
+}

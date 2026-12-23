@@ -1,0 +1,63 @@
+//! The vocabulary of a server without one.
+
+ghost { from Rattle.tokens.specs.BuiltIn use bytes_listed, specials };
+ghost { from Rattle.tokens.specs.Utf8 use read };
+ghost { from Rattle.tokens.specs.Vocabulary use load };
+ghost { from native.List use length };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
+
+use crate::alphabet::letter_of;
+use crate::utf8::characters;
+use crate::vocabulary::{Listed, Vocabulary, Wrong};
+use std::vec::Vec;
+
+/// `builtin_fallback`: a token for each byte, some special ones, and no merges. The contract doesn't say that it is never
+/// refused. There is no input, so one run shows that, and `tests/tokens_diff.rs` has it.
+#[total]
+pub fn built_in() -> Result<Vocabulary, Wrong>
+    ensures { result ≡ load (bytes_listed 256) specials [] }
+{
+    Vocabulary::load(&bytes_listed(), specials(), &[])
+}
+
+#[total]
+fn bytes_listed() -> Vec<Listed>
+    ensures { result ≡ bytes_listed 256 }
+{
+    let mut list = Vec::new();
+    while list.len() < 256 {
+        let byte = list.len() as u8;
+        let mut text = Vec::new();
+        text.push(letter_of(byte));
+        list.push(Listed { text, id: byte as u32 + 10 });
+    }
+    list
+}
+
+#[total]
+fn specials() -> Vec<Listed>
+    ensures { result ≡ specials }
+{
+    let mut list = Vec::new();
+    add(&mut list, "<｜begin▁of▁sentence｜>", 0);
+    add(&mut list, "<｜end▁of▁sentence｜>", 1);
+    add(&mut list, "<｜User｜>", 128803);
+    add(&mut list, "<｜Assistant｜>", 128804);
+    add(&mut list, "<think>", 128798);
+    add(&mut list, "</think>", 128799);
+    add(&mut list, "<｜deepseek_image｜>", 128815);
+    add(&mut list, "｜DSML｜", 128816);
+    add(&mut list, "<｜point｜>", 129269);
+    add(&mut list, "<｜/point｜>", 129270);
+    add(&mut list, "<｜polygon｜>", 129271);
+    add(&mut list, "<｜/polygon｜>", 129272);
+    list
+}
+
+#[total]
+fn add(list: &mut Vec<Listed>, text: &str, id: u32)
+    ensures { list.new ≡ list.old ++ [ record { text = read text.now; id = id; } ] }
+{
+    list.push(Listed { text: characters(text.as_bytes()), id });
+}

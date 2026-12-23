@@ -16,3 +16,4 @@
 __pycache__/
 /kernel_parity.inc
 /mover-*/target/
+/pictures/target/

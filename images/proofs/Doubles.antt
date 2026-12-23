@@ -1,0 +1,67 @@
+-- Powers of two, and what stays right if both sides of a fraction get the same factor.
+from RattleGenerated.Prelude use ThisTarget
+mod Doubles where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.images.specs use IsNearest, IsPower, IsRoot, Nearest
+from Rattle.images.types use double-Double as Double
+from RattleGenerated.Prelude use inl, inr, ◌⊎◌
+from native.Nat use mul-le-mul, mul-le-mul_right, mul-lt-mul_of_pos_right
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub power-some : (n : ℕ) → IsPower n → 0 < n
+power-some n (zero, is) = omega only (is)
+power-some n (suc k, is) = omega only (is, power-some (2 ^ k) (k, refl))
+
+pub doubled : (n : ℕ) → IsPower n → IsPower (n * 2)
+doubled n (k, is) = (suc k, omega only (is))
+
+pub halved : (n : ℕ) → IsPower n → 2 ≤ n → IsPower (n / 2) × (n / 2 * 2 ≡ n)
+halved n (zero, is) more = absurd (omega only (is, more))
+halved n (suc k, is) more = ((k, omega only (is)), omega only (is))
+
+pub quartered : (n : ℕ) → IsPower n → 4 ≤ n → IsPower (n / 4) × (n / 4 * 4 ≡ n)
+quartered n (zero, is) more = absurd (omega only (is, more))
+quartered n (suc zero, is) more = absurd (omega only (is, more))
+quartered n (suc (suc k), is) more = ((k, omega only (is)), omega only (is))
+
+pub one-or-two : (n : ℕ) → IsPower n → n < 4 → (n ≡ 1) ⊎ (n ≡ 2)
+one-or-two n (zero, is) _ = inl (omega only (is))
+one-or-two n (suc zero, is) _ = inr (omega only (is))
+one-or-two n (suc (suc k), is) less = absurd (omega only (is, less, power-some (2 ^ k) (k, refl)))
+
+pub nearest-scaled : (num den by m : ℕ) → 0 < by → Nearest num den m → Nearest (num * by) (den * by) m
+nearest-scaled num den by m some (above, below) =
+    let odd : m % 2 * 1 ≤ m % 2 * by = mul-le-mul {n₁ = m % 2} {m₁ = 1} {n₂ = m % 2} {m₂ = by} (omega only) (omega only (some)) in
+    let one = mul-le-mul_right by above in
+    let other = mul-le-mul_right by below in
+    (omega only (odd, one), omega only (odd, other))
+
+pub rounded-is : (num parts step left m : ℕ) → IsPower left → step * left ≡ parts → 2 ^ 52 * step ≤ num → num < 2 ^ 53 * step
+    → Nearest num step m → IsNearest num parts (record { whole = m; parts = left })
+rounded-is num parts step left m power all least most near =
+    let some = power-some left power in
+    let low = mul-le-mul_right left least in
+    let high = mul-lt-mul_of_pos_right {k = left} most some in
+    (power, omega only (low, all), omega only (high, all), subst (λ den. Nearest (num * left) den m) all (nearest-scaled num step left m some near))
+
+pub root-is : (num den parts scaled low m : ℕ) → IsPower parts → 0 < den → num * parts * parts ≡ scaled * den
+    → 2 ^ 104 ≤ scaled → scaled < 2 ^ 106 → low * low ≤ scaled → scaled < (low + 1) * (low + 1)
+    → ((low < scaled - low * low) × (m ≡ low + 1)) ⊎ ((scaled - low * low ≤ low) × (m ≡ low))
+    → IsRoot num den (record { whole = m; parts = parts })
+root-is num den parts scaled low m power some all least most below above way =
+    let first = mul-le-mul_right den least in
+    let second = mul-lt-mul_of_pos_right {k = den} most some in
+    let here : 0 < low = elim (some-or low) [ | inl more ↦ more | inr none ↦ absurd (omega only (above, least, ap (λ n. (n + 1) * (n + 1)) none)) ] in
+    let near : (4 * m * m + 1 ≤ 4 * scaled + 4 * m) × (4 * scaled < (2 * m + 1) * (2 * m + 1)) = elim way [
+      | inl (more, is) ↦ subst (λ m. (4 * m * m + 1 ≤ 4 * scaled + 4 * m) × (4 * scaled < (2 * m + 1) * (2 * m + 1))) (sym is)
+          (omega only (more, above, below), omega only (above))
+      | inr (none, is) ↦ subst (λ m. (4 * m * m + 1 ≤ 4 * scaled + 4 * m) × (4 * scaled < (2 * m + 1) * (2 * m + 1))) (sym is)
+          (omega only (below, here), omega only (none, below))
+    ] in
+    let third = mul-le-mul_right den near.0 in
+    let fourth = mul-lt-mul_of_pos_right {k = den} near.1 some in
+    (power, omega only (first, all), omega only (second, all), omega only (third, all), omega only (fourth, all))
+  where
+    some-or : (n : ℕ) → (0 < n) ⊎ (n ≡ 0)
+    some-or zero = inr refl
+    some-or (suc n) = inl (omega only)
