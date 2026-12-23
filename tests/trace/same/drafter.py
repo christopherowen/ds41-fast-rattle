@@ -347,9 +347,10 @@ def start_second(l):
 def publish(l):
     choices, are_choices, first, m, step, mail = l.arguments
     assert are_choices == '1'
-    records = (int(first) + int(m)) * 14
-    return 'publish_tokens', [choices, records, *(it for part in range(3) for it in (f'{mail}+{16 + 2048 * part}', 512)),
-                              f'{mail}+8', 1, 14, 0, first, m, step]
+    # A choice has 12 words. The mailbox has 64 bytes, of which the fifth word counts the steps, and then the tokens.
+    words = (int(first) + int(m)) * 12
+    return 'publish_tokens', [choices, words, *(it for part in range(3) for it in (f'{mail}+{64 + 2048 * part}', 512)),
+                              f'{mail}+16', 1, 12, 0, first, m, step]
 
 # ---------------------------------------------------------------- the rows in its windows
 @same.launch('rt_gather_slot_taps_kernel')

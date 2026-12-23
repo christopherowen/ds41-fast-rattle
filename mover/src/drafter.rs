@@ -67,7 +67,7 @@ pub fn draft(all: &mut Loaded, count: u32, slots: &[Drafting]) -> Result<Answer>
     check!(0 < depth && depth <= DEEPEST && !slots.is_empty(), "{count} guesses for {} slots", slots.len());
     // The original has kernels for up to 256 rows, and goes on with others if there are more. Nobody has seen whether
     // they work, so here such a batch is more than one.
-    let most = ROWS / Shape { drafts: 1, depth }.length();
+    let most = ROWS / Shape { drafts: slots.len(), depth }.length();
     let mut drafts = Drafts::default();
     for some in slots.chunks(most) {
         let shape = Shape { drafts: some.len(), depth };

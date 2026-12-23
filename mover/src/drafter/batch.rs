@@ -14,6 +14,9 @@ use std::sync::atomic::Ordering;
 
 /// The drafter makes at least so many guesses at once, even if fewer are asked for. `dspark_blk_effective_`.
 pub const LEAST: usize = 5;
+/// Or so many, if there are `MANY` slots and none asks for more. `kUnifyC16ShortBlk` and `kC16ShortBlkMinBatch`.
+const SHORT: usize = 3;
+const MANY: usize = 8;
 /// And no slot may ask for more. `kMaxSpecK`.
 pub const DEEPEST: usize = 16;
 /// The rows that a batch of drafts can have. `kMaxVerifyRows`.
@@ -43,9 +46,9 @@ pub struct Shape {
 }
 
 impl Shape {
-    /// The guesses that the body makes for each slot. `blk`.
+    /// The guesses that the body makes for each slot. `resolve_dspark_body_blk`.
     pub fn length(self) -> usize {
-        self.depth.max(LEAST)
+        if self.drafts >= MANY && self.depth <= SHORT { SHORT } else { self.depth.max(LEAST) }
     }
 
     pub fn rows(self) -> usize {
@@ -259,6 +262,14 @@ mod tests {
         assert_eq!(it.positions[..11], [300, 301, 302, 303, 304, 40, 41, 42, 43, 44, -7]);
         assert_eq!((it.steps[..2].to_vec(), it.seeds[1]), (vec![300, 40], 1 << 40));
         assert_eq!((it.temperatures[1], it.most_likely[1]), (0.5, 0.9));
+    }
+
+    #[test]
+    fn many_slots_with_few_guesses_have_short_blocks() {
+        let length = |drafts, depth| Shape { drafts, depth }.length();
+        assert_eq!([length(7, 3), length(8, 1), length(8, 3), length(64, 3), length(8, 4)], [5, 3, 3, 3, 5]);
+        assert_eq!([length(1, 7), length(32, 7)], [7, 7]);
+        assert!(Shape { drafts: DRAFTS, depth: SHORT }.rows() <= ROWS);
     }
 
     #[test]
