@@ -96,12 +96,12 @@ pub struct Publication {
 unsafe impl Sync for Publication {}
 
 /// `Top8SwitchParams` (include/ds41_gumbel_top8_switch.hpp:199): another token than the best one needs
-/// `slope * d + bias` more noise if its logit is `d` lower, and `d` has to be below `most`.
+/// `slope * d + bias` more noise if its logit is `d` lower, and `d` has to be below `limit`.
 #[derive(Clone, Copy)]
 struct Rule {
     slope: f64,
     bias: f64,
-    most: f64,
+    limit: f64,
 }
 
 #[inline(always)]
@@ -249,7 +249,7 @@ mod kernels {
         lists: &[Found], seeds: &[u64], positions: &[u64], temperatures: &[f32], most_likely: &[f32], sure: &[f32],
         mut choices: DisjointSlice<Choice>, mut previous: DisjointSlice<i32>, mailbox: &[Mailbox],
         publication: &[Publication], weights: &[u16], context: &[f32], slope_below: f64, bias_below: f64,
-        most_below: f64, slope: f64, bias: f64, most: f64, spread: f64, shares: bool, learned: bool, race: bool,
+        limit_below: f64, slope: f64, bias: f64, limit: f64, spread: f64, shares: bool, learned: bool, race: bool,
         two: bool, ranks: u32, drafts: u32, step: u32, first: u32, stride: u32, apart: i32,
     ) {
         static mut TAKEN: SharedArray<Place, TOKENS> = SharedArray::UNINIT;
@@ -289,7 +289,7 @@ mod kernels {
         let sync = || warp::sync_mask(ALL);
 
         let temperature = if temperatures.len() > 0 { temperatures[draft] } else { 0.0 };
-        let limit = if most_likely.len() > 0 { most_likely[draft] } else { 1.0 };
+        let likely = if most_likely.len() > 0 { most_likely[draft] } else { 1.0 };
         let sure = if sure.len() > 0 { sure[draft] } else { -1.0 };
         let shares = shares && warm(temperature);
         let race = race && shares;
@@ -343,7 +343,7 @@ mod kernels {
             sync();
             let mut double = false;
             let mut k = 0;
-            while k < lane + 32 {
+            while k < POOL.min(lane + 32) {
                 let its = unsafe { LISTED[k] }.token;
                 double |= k < lane && mine[0].token >= 0 && its == mine[0].token;
                 double |= mine[1].token >= 0 && its == mine[1].token;
@@ -381,13 +381,10 @@ mod kernels {
                     };
                     let mine = [exponent(mine[0]), exponent(mine[1])];
                     let mut most = if mine[0] > mine[1] { mine[0] } else { mine[1] };
-                    let mut other = 16;
-                    #[unroll]
-                    while other > 0 {
-                        let its = warp::shuffle_xor_f64(most, other);
+                    each!(OTHER in [16 8 4 2 1] {
+                        let its = warp::shuffle_xor_f64(most, OTHER as u32);
                         most = if its > most { its } else { most };
-                        other /= 2;
-                    }
+                    });
                     if finite_f64(most) {
                         let of = |it: f64| if finite_f64(it) { exp_or_zero(it - most) } else { 0.0 };
                         unsafe {
@@ -702,16 +699,16 @@ mod kernels {
                     k += 1;
                 }
                 let score = |k: usize| unsafe { SCORES[k % TOKENS] };
-                let rule = if finite(limit) && limit > 0.0 && limit < 1.0 {
-                    Rule { slope: slope_below, bias: bias_below, most: most_below }
+                let rule = if finite(likely) && likely > 0.0 && likely < 1.0 {
+                    Rule { slope: slope_below, bias: bias_below, limit: limit_below }
                 } else {
-                    Rule { slope, bias, most }
+                    Rule { slope, bias, limit }
                 };
                 let (mut margin, mut best) = (0.0f64, 0usize);
                 let mut k = 1;
                 while k < if two { 2 } else { count } {
                     let lower = token(0).value as f64 - token(k).value as f64;
-                    if lower < rule.most {
+                    if lower < rule.limit {
                         let more = unsafe { NOISE[k] - NOISE[0] };
                         let its = more - product_f64(rule.slope.mul_add(lower, rule.bias), by);
                         if its > margin || its == margin && its > 0.0 && token(k).token < token(best).token {
