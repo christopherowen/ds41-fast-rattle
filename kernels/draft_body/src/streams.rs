@@ -586,7 +586,7 @@ macro_rules! update {
                 thread::sync_threads();
                 if thread == 0 && !scales.is_empty() {
                     let by = inverse_root!(SQUARES, (4 * HIDDEN), epsilon);
-            put!(scales, row, by);
+                    put!(scales, row, by);
                 } else if thread == 32 {
                     let by = inverse_root!(MIXED_SQUARES, HIDDEN, epsilon);
                     unsafe { SCALE[0] = by };
@@ -630,14 +630,16 @@ update! {
     update_streams_from_quarters, (state: [State], slab: [Word<Quad>]), state[0].parts(slab, true),
     |parts, rows, at| {
         let quarter = rows * EIGHTS / 4;
-        let which = if at >= 2 * quarter {
-            if at >= 3 * quarter { 3 } else { 2 }
+        let (part, first) = if at >= 3 * quarter {
+            (parts[3], 3 * quarter)
+        } else if at >= 2 * quarter {
+            (parts[2], 2 * quarter)
         } else if at >= quarter {
-            1
+            (parts[1], quarter)
         } else {
-            0
+            (parts[0], 0)
         };
-        let it = fresh(&slab[parts[which] + at - which * quarter]);
+        let it = fresh(&slab[part + at - first]);
         [it.0, it.1, it.2, it.3]
     }
 }
