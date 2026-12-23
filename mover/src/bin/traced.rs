@@ -1,5 +1,6 @@
 //! Runs parts of the mover with the stand-ins of `tests/trace` in place of the GPU, and writes what it asked of CUDA:
-//! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work.
+//! `traced PACK OUT`. `tests/trace/compare.py` compares that with what ds41-fast asks for the same work. `DS41_RANK` says
+//! which rank this is, as for ds41-fast.
 
 use cuda_core::DeviceBuffer;
 use ds41_ring::state::{BALANCE, op};
@@ -616,7 +617,8 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     });
     let mut all = Engine::new(recorder, Mover::new(Some(names), connect));
     all.phase("load");
-    all.order(Order::Load { rank: 0, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
+    let rank = std::env::var("DS41_RANK").ok().and_then(|rank| rank.parse().ok()).unwrap_or(0);
+    all.order(Order::Load { rank, rows: ROWS as u32, pages: PAGES, slab: SLAB, checks: false, pack: pack.into() })?;
     all.order(Order::Map { slabs: vec![0, 1, 2, 3] })?;
     all.phase("warm");
     all.order(Order::Warm)?;
