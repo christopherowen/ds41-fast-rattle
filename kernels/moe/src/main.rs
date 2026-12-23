@@ -9,6 +9,7 @@ mod decode;
 mod engine;
 mod experts;
 mod linear;
+mod mapped;
 mod packed;
 mod prefill;
 mod router;

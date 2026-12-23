@@ -219,9 +219,9 @@ def packed_rows(rng, rows, count):
 
 class Experts:
     """Rows and the six experts that each picks, listed by expert, and the experts' weights. Some experts share theirs, since a test needs only a few."""
-    def __init__(self, rng, m, inner, width, pool=9, kinds=(False, True, True), odd=0):
+    def __init__(self, rng, m, inner, width, pool=9, kinds=(False, True, True), odd=0, most=384):
         self.b, self.links, self.rng, self.kinds, self.m, self.inner, self.width = {}, {}, rng, kinds, m, inner, width
-        ids = np.sort(rng.choice(384, pool, replace=False)); weight = 1 / (1 + rng.permutation(pool)) ** 1.3
+        ids = np.sort(rng.choice(most, pool, replace=False)); weight = 1 / (1 + rng.permutation(pool)) ** 1.3
         picks = np.array([np.sort(rng.choice(ids, 6, replace=False, p=weight / weight.sum())) for _ in range(m)])
         pairs = sorted((int(e), row, slot) for row in range(m) for slot, e in enumerate(picks[row])); active = sorted({e for e, _, _ in pairs}); self.n = len(active)
         starts = [sum(p[0] < e for p in pairs) for e in active] + [len(pairs)]; self.ids = [int(e) for e in ids]; self.odd = odd
@@ -657,6 +657,33 @@ for rows, m in (64, 75), (128, 150):
         theirs, mine = it.tables('w', 's', 'o'); common = ['codes', 'scales', 'rows', 'slots', 'starts', 'active', *tiles]; room = {64: 49152, 128: 65536}[rows]; tail = [width, first, across, stride, base, within]
         return b, Call(f'rt_moe_prefill_w2_c4_k128_kernel<{rows}>', grid, 512, [*common, *theirs, 'shared' if shared else None, 'band', 'turns', 'y', 'counts', *tail], room), \
             port(b, f'down_wide_{rows}', grid, 512, [*map(Slice, common), *mine, *([Slice('shared')] if shared else EMPTY), *map(Slice, ('band', 'turns', 'y', 'counts')), *tail], room, codes=16, shared=16, band=16, y=16), (), it.links
+
+
+# ---------------------------------------------------------------- mapped.rs
+class Mapped(Experts):
+    """The weights are copied by the tensor-memory unit: by a map for each expert, or by one for all, whose weights then follow each other."""
+    def __init__(self, rng, m, inner, width, stacked, **more): super().__init__(rng, m, inner, width, most=12 if stacked else 384, **more); self.stacked = stacked
+
+    def mapped(self, w, s, o, rows, columns, box, swizzle):
+        """A layer like `layer`. Returns what C++ gets: the map as an argument, and an address of the experts' maps."""
+        self.layer(w, s, o, rows, columns); line = columns // 2; del self.b[w + '_of'], self.b[s + '_starts'], self.links[w + '_of']
+        if self.stacked:
+            self.b[w] = raw(self.rng, (12 * rows, line)); its = tensor_map(12 * rows, line, box, swizzle); self.b[w + '_map'] = its.copy(); self.links[w + '_map'] = {8: (w, 0)}; its = np.frombuffer(its.tobytes(), np.uint64).tolist()
+            return Struct('16Q', its[0], w, *its[2:]), None
+        self.b[w + '_map'] = maps = np.zeros((384, 128), np.uint8); links = self.links[w + '_map'] = {}
+        for k, e in enumerate(self.ids): maps[e] = tensor_map(rows, line, box, swizzle); links[128 * e + 8] = (w, k % len(self.kinds) * rows * line)
+        return Struct('16Q', *[0] * 16), w + '_map'
+
+
+@test('up_mapped', cases=[dict(m=21), dict(m=75, pool=7, inner=96, halved=True), dict(m=9, stacked=True, odd=3, parts=5), dict(m=70, pool=7, inner=96, stacked=True, halved=True, parts=70)], seeds=1, flips=16)
+def _(rng, m, inner=192, stacked=False, halved=False, parts=0, **more):
+    it = Mapped(rng, m, inner, HIDDEN, stacked, **more); pairs = 6 * m; one, ones = it.mapped('w1', 's1', 'o1', inner, HIDDEN, (64, 96), 64); three, threes = it.mapped('w3', 's3', 'o3', inner, HIDDEN, (64, 96), 64)
+    tiles, n = tiles_of(it, 128 if halved else 64); it.b['starts'][it.n:] = pairs; b = it.b | dict(codes=junk(rng, (pairs, inner), np.uint8), scales=junk(rng, (pairs, inner // 32), np.uint8)); x, xs = fp8(rng, (m, HIDDEN)), scales(rng, (m, 160))
+    if parts: whole = np.concatenate([x, xs], 1); b |= dict(x=whole[:parts]) | (dict(xb=whole[parts:]) if parts < m else {})
+    else: b |= dict(x=x, xs=xs)
+    theirs, mine = it.tables('s1', 'o1', 's3', 'o3'); second = 'xb' if 'xb' in b else None; small = None if parts else 'xs'; stride = 5280 if parts else 0; common = ['rows', 'shares', 'starts', 'active', *tiles]; grid = (inner // 96, (n + 1) * (1 + halved))
+    return b, Call(f'rt_prefill_moe_w1w3_tma_64x96_kernel<{1 + halved}, {flag(stacked)}>', grid, 192, ['x', small, *common, one, three, ones, *theirs[:2], threes, *theirs[2:], 'codes', 'scales', HIDDEN, inner, second, parts, stride], 43648), \
+        port(b, 'up_mapped', grid, 192, [Slice('x'), *([Slice('xb')] if second else EMPTY), *([Slice('xs')] if small else EMPTY), parts, stride, *map(Slice, common), Slice('w1_map'), *mine[:2], Slice('w3_map'), *mine[2:], stacked, halved, Slice('codes'), Slice('scales'), inner], 43648, x=16, xb=16, xs=16, w1_map=128, w3_map=128, codes=2), (), it.links
 
 
 # ---------------------------------------------------------------- engine.rs
