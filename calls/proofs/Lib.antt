@@ -5,4 +5,5 @@ from std.List use append-nil, append_assoc
 
 pub mod Goals
 pub mod Meaning
+pub mod Order
 pub ruleset default_tactic = (auto, append-nil, append_assoc)

@@ -10,8 +10,8 @@ ghost { from native.List use length };
 ghost { from Rattle.calls.types use Letter };
 ghost {
     from Rattle.calls.specs use
-        begins, could, could_be, fault, find, first, has_name, is_broken, means, pass, plain, same, same_text, sign_at, signs, state_for, step,
-        text_of, Waits
+        begins, could, could_be, fault, find, first, has_name, InOrder, is_broken, means, pass, plain, same, same_text, sign_at, signs,
+        state_for, step, text_of, Waits
 };
 
 use std::vec::Vec;
@@ -488,9 +488,13 @@ pub struct Reader {
 
 impl Reader {
     /// `thinks` says that the prompt already began the model's thinking.
+    ///
+    /// `in_order` holds for all that comes until the end: a call's parameters come only in that call, a value's characters only
+    /// in that value, and each call that begins is over before anything else comes.
     #[total]
     pub fn new(thinks: bool, tools: bool) -> Reader
-        ensures { (text : List Letter) → means result text ≡ specs.read (state_for thinks tools) 0 text }
+        ensures reads { (text : List Letter) → means result text ≡ specs.read (state_for thinks tools) 0 text }
+        ensures in_order { (text : List Letter) → InOrder (means result text) }
     {
         let place = if thinks { Place::InThought } else { Place::InText };
         let state = State { tools, place, started: false, spaces: Vec::new(), names: Vec::new(), word: Vec::new() };
@@ -674,7 +678,8 @@ fn say(segments: &mut Vec<Segment>, code: char)
 /// Reads an answer that comes in these pieces. However it is cut, the result is what the whole text means.
 #[total]
 pub fn rehearse(thinks: bool, tools: bool, pieces: &[Vec<Letter>]) -> Vec<Event>
-    ensures { result ≡ specs.read (state_for thinks tools) 0 (specs.joined pieces.now) }
+    ensures reads { result ≡ specs.read (state_for thinks tools) 0 (specs.joined pieces.now) }
+    ensures in_order { InOrder result }
 {
     let mut reader = Reader::new(thinks, tools);
     let mut found = Vec::new();

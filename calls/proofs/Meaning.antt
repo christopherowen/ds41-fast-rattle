@@ -13,7 +13,7 @@ from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-true_or_not : (is : Bool) → (is ≡ true) ⊎ (is ≡ false)
+pub true_or_not : (is : Bool) → (is ≡ true) ⊎ (is ≡ false)
 true_or_not true = inl refl
 true_or_not false = inr refl
 

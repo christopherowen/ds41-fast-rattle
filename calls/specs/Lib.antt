@@ -308,3 +308,35 @@ gather_all answer open_one (event ∷ rest) =
 abbrev pub gather : List Event → Answer
 gather events =
     gather_all (record { thought = []; said = []; calls = []; segments = []; broken = false }) (no_call []) events
+
+-- ## The order of what is found
+
+pub data Depth : Type 0 where
+  NoCall : Depth
+  InsideCall : Depth
+  InsideValue : Depth
+
+-- What may come next, and where that leads. A call's parts come only in a call, and a value's only in a value.
+abbrev pub follow : Depth → Event → Option Depth
+follow Depth.NoCall (Event.Thought _) = Some Depth.NoCall
+follow Depth.NoCall (Event.Said _) = Some Depth.NoCall
+follow Depth.NoCall Event.Nameless = Some Depth.NoCall
+follow Depth.NoCall (Event.Called _) = Some Depth.InsideCall
+follow Depth.InsideCall (Event.Given _ _) = Some Depth.InsideValue
+follow Depth.InsideCall (Event.Ended _) = Some Depth.NoCall
+follow Depth.InsideValue (Event.Part _) = Some Depth.InsideValue
+follow Depth.InsideValue Event.Whole = Some Depth.InsideCall
+follow Depth.InsideValue (Event.Ended false) = Some Depth.NoCall
+follow _ _ = None
+
+abbrev pub goes_on : Option Depth → (Depth → Option Depth) → Option Depth
+goes_on None _ = None
+goes_on (Some depth) next = next depth
+
+abbrev pub follows : Depth → List Event → Option Depth
+follows depth [] = Some depth
+follows depth (event ∷ rest) = goes_on (follow depth event) (λ next. follows next rest)
+
+-- All calls are over in the end, and nothing is where it can't be.
+abbrev pub InOrder : List Event → Type 0
+InOrder events = follows Depth.NoCall events ≡ Some Depth.NoCall
