@@ -6,7 +6,7 @@ ghost { from Prim.Native.Nat use ◌%◌, ◌*◌ };
 ghost { from Rattle.tokens.specs.Merge use encoded, joined, next_merge, rank };
 ghost { from Rattle.tokens.specs.Table use Tabled, place };
 ghost { from Rattle.tokens.types use merge-Merge as Merge };
-ghost { from native.List use drop, length, take };
+ghost { from native.List use drop, get_elem?, length, take };
 ghost { from std.List use List, [] };
 ghost { from std.Option use none, some };
 
@@ -81,6 +81,15 @@ impl Merges {
         ensures { result ≡ length self.now }
     {
         self.list.len() as u32
+    }
+
+    /// What the pair of a merge becomes.
+    #[total]
+    pub(crate) fn result(&self, rank: u32) -> u32
+        requires { rank < length self.now }
+        ensures { (merge : Merge) → get_elem? self.now rank ≡ Some merge → result ≡ merge.result }
+    {
+        self.list[rank as usize].result
     }
 
     /// The place in the list of the first merge of this pair, or the list's length.

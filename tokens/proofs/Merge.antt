@@ -100,12 +100,12 @@ next-is-lowest : (merges : List Merge) (one : ℕ) (rest : List ℕ)
 next-is-lowest [] one rest = refl
 next-is-lowest (merge ∷ later) one rest = grind (next-is-lowest later one rest, lowest-later merge later one rest)
 
-rank-fits : (merges : List Merge) (one next : ℕ) {merge : Merge}
+pub rank-fits : (merges : List Merge) (one next : ℕ) {merge : Merge}
     → get_elem? merges (rank merges one next) ≡ Some merge → fits merge one next ≡ true
 rank-fits [] one next is = grind only (is)
 rank-fits (first ∷ later) one next is = grind (rank-fits later one next)
 
-fits-rank : (merges : List Merge) (at one next : ℕ) {merge : Merge}
+pub fits-rank : (merges : List Merge) (at one next : ℕ) {merge : Merge}
     → get_elem? merges at ≡ Some merge → fits merge one next ≡ true → rank merges one next ≤ at
 fits-rank [] at one next is fit = grind only (is)
 fits-rank (first ∷ later) zero one next is fit = grind
@@ -141,14 +141,14 @@ lowest-left : (merges : List Merge) (tokens : List ℕ) (at : ℕ) {one next : �
 lowest-left merges tokens at first second =
     grind only (drop_next tokens at first, drop_next tokens (at + 1) second)
 
-lowest-bound : (merges : List Merge) (tokens : List ℕ) → lowest merges tokens ≤ length merges
+pub lowest-bound : (merges : List Merge) (tokens : List ℕ) → lowest merges tokens ≤ length merges
 lowest-bound merges [] = omega
 lowest-bound merges (one ∷ rest) = go one rest where
   go : (one : ℕ) (rest : List ℕ) → lowest_from merges one rest ≤ length merges
   go one [] = omega
   go one (next ∷ rest) = grind only (go next rest)
 
-next-lowest : (merges : List Merge) (tokens : List ℕ) → next_merge merges tokens ≡ get_elem? merges (lowest merges tokens)
+pub next-lowest : (merges : List Merge) (tokens : List ℕ) → next_merge merges tokens ≡ get_elem? merges (lowest merges tokens)
 next-lowest merges [] = none-fit merges where
   none-fit : (merges : List Merge) → next_merge merges [] ≡ get_elem? merges (length merges)
   none-fit [] = refl
@@ -211,7 +211,7 @@ all-seen : {right best : ℕ} (merges : List Merge) (tokens : List ℕ) → righ
     → best ≡ lowest merges (drop (right - 1) tokens) → best ≡ lowest merges tokens
 all-seen merges tokens start is = grind only (start, is)
 
-past : (merges : List Merge) → get_elem? merges (length merges) ≡ none
+pub past : (merges : List Merge) → get_elem? merges (length merges) ≡ none
 past [] = refl
 past (merge ∷ later) = grind only (past later)
 
@@ -249,7 +249,11 @@ merge-impl-Merges-next-returns-clause-some it at token is =
 
 -- ## Joining until nothing is left to join
 
-encoded-step : (merges : List Merge) (tokens rest : List ℕ) (merge : Merge) → next_merge merges tokens ≡ Some merge
+pub rank-bound : (merges : List Merge) (one next : ℕ) → rank merges one next ≤ length merges
+rank-bound [] one next = omega
+rank-bound (merge ∷ later) one next = grind (rank-bound later one next)
+
+pub encoded-step : (merges : List Merge) (tokens rest : List ℕ) (merge : Merge) → next_merge merges tokens ≡ Some merge
     → rest ≡ joined merge tokens → length tokens ≡ length rest + 1 → encoded merges tokens ≡ encoded merges rest
 encoded-step merges tokens rest merge is same len = grind (is, same, len)
 

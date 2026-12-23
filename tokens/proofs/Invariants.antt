@@ -9,7 +9,7 @@ from Rattle.tokens.specs.Kinds use line_end, runs, space
 from Rattle.tokens.specs.Merge use encoded, joined, rank
 from Rattle.tokens.specs.Split use run, upto_last
 from Rattle.tokens.specs.Table use found
-from Rattle.tokens.specs.Tree use size
+from Rattle.tokens.specs.Tree use Sound, leaves, size
 from Rattle.tokens.types use merge-Entry as Entry, merge-Merge as Merge, tree-Tree as Tree
 from RattleGenerated.Prelude use Some
 from RattleOwnership.References use MutValue, RefValue
@@ -91,3 +91,17 @@ tree-set_last-size merges tree token = size tree.old
 
 abbrev pub tree-remove_first-size : RefValue (List Merge) → MutValue Tree → ℕ
 tree-remove_first-size merges tree = size tree.old
+
+abbrev pub tree-join_best-size : RefValue (List Merge) → MutValue Tree → ℕ
+tree-join_best-size merges tree = size tree.old
+
+abbrev pub tree-gather-size : RefValue Tree → MutValue (List ℕ) → ℕ
+tree-gather-size tree tokens = size tree.now
+
+abbrev pub tree-join_many {𝓁} : given.tree-join_many-given {𝓁, _}
+tree-join_many = record {
+  loop-merges = λ now.
+      Sound now.merges.now now.tree
+      × (encoded now.merges.now (leaves now.tree) ≡ encoded now.merges.now now.args.tokens.old);
+  loop-merges-measure = λ now. length (leaves now.tree);
+}

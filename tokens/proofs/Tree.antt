@@ -3,14 +3,16 @@ mod Tree {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 use Rattle.tokens.crate.needs {𝓁} as goal
 from Rattle.tokens.crate.invariants.Lowest use lowest, lowest_from
-from Rattle.tokens.specs.Merge use encoded, fits, joined, joined_from, next_merge, occurs, occurs_from, rank
+from Rattle.tokens.crate.proofs.Merge {𝓁} use encoded-step, fits-rank, lowest-bound, next-lowest, past, rank-bound, rank-fits
+from Rattle.tokens.specs.Merge use encoded, fits, joined, joined_from, merge_all, next_merge, occurs, occurs_from, rank
 from Rattle.tokens.specs.Tree use Sound, best_of, best_with, end_of, leaves, size, start_of, tail_of, with_last
 from Rattle.tokens.types use merge-Merge as Merge, tree-Tree as Tree, Fork, Leaf
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
 from RattleGenerated.Prelude use Some
 from native.List use drop, get_elem?, length, take, take-append-drop
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- A tree has a first leaf.
@@ -32,6 +34,66 @@ with_last-fork token left right =
 
 tail-fork : (left right : Tree) → tail_of (leaves left ++ leaves right) ≡ tail_of (leaves left) ++ leaves right
 tail-fork left right = let (first, rest, is) = some-leaf left in grind only (is)
+
+-- ## What a sound tree knows
+
+abbrev final : (first : ℕ) (rest : List ℕ) → ℕ
+final first [] = first
+final first (next ∷ rest) = final next rest
+
+final-append : (first : ℕ) (rest : List ℕ) (next : ℕ) (tail : List ℕ) → final first (rest ++ next ∷ tail) ≡ final next tail
+final-append first [] next tail = refl
+final-append first (second ∷ rest) next tail = final-append second rest next tail
+
+lowest-append : (merges : List Merge) (first : ℕ) (rest : List ℕ) (next : ℕ) (tail : List ℕ)
+    → lowest_from merges first (rest ++ next ∷ tail)
+      ≡ min (lowest_from merges first rest) (min (rank merges (final first rest) next) (lowest_from merges next tail))
+lowest-append merges first [] next tail = grind only (rank-bound merges first next)
+lowest-append merges first (second ∷ rest) next tail = grind (lowest-append merges second rest next tail)
+
+record Known (merges : List Merge) (tree : Tree) : Type 0 where
+  first : ℕ
+  rest : List ℕ
+  are : leaves tree ≡ first ∷ rest
+  start : start_of tree ≡ first
+  end : end_of tree ≡ final first rest
+  best : best_of merges tree ≡ lowest_from merges first rest
+
+known : (merges : List Merge) (tree : Tree) → Sound merges tree → Known merges tree
+known merges (Leaf token) sound =
+    record { first = token; rest = []; are = refl; start = refl; end = refl; best = refl; }
+known merges (Fork first last best left right) (is_first, is_last, is_best, sound_left, sound_right) =
+    let one = known merges left sound_left in
+    let other = known merges right sound_right in
+    record {
+      first = one.first;
+      rest = one.rest ++ other.first ∷ other.rest;
+      are = grind only (one.are, other.are);
+      start = is_first ∙ one.start;
+      end = is_last ∙ other.end ∙ sym (final-append one.first one.rest other.first other.rest);
+      best = grind only (is_best, one.best, other.best, one.end, other.start,
+        lowest-append merges one.first one.rest other.first other.rest);
+    }
+
+-- ## Where the leftmost pair is
+
+-- In the left half, if the lowest rank is there.
+joined-left : (merges : List Merge) (at : ℕ) (merge : Merge) (first : ℕ) (rest tail : List ℕ)
+    → get_elem? merges at ≡ Some merge → lowest_from merges first rest ≡ at
+    → joined_from merge first (rest ++ tail) ≡ joined_from merge first rest ++ tail
+joined-left merges at merge first [] tail is low = grind (past merges)
+joined-left merges at merge first (second ∷ rest) tail is low =
+    grind (joined-left merges at merge second rest tail is, rank-fits merges first second)
+
+-- Else between the halves, or in the right one.
+joined-later : (merges : List Merge) (at : ℕ) (merge : Merge) (first : ℕ) (rest : List ℕ) (next : ℕ) (tail : List ℕ)
+    → get_elem? merges at ≡ Some merge → at < lowest_from merges first rest
+    → joined_from merge first (rest ++ next ∷ tail)
+      ≡ cond (fits merge (final first rest) next) (with_last merge.result (first ∷ rest) ++ tail)
+          ((first ∷ rest) ++ joined_from merge next tail)
+joined-later merges at merge first [] next tail is less = refl
+joined-later merges at merge first (second ∷ rest) next tail is less =
+    grind (joined-later merges at merge second rest next tail is, fits-rank merges at first second is)
 
 pub tree-planted-returns-clause-leaves : goal.tree-planted-returns-clause-leaves-goal
 tree-planted-returns-clause-leaves it =
@@ -81,3 +143,181 @@ tree-remove_first-returns-clause-leaves it is = elim it.match-tree.branch [
               tail-fork fork.in-Fork.field-3 fork.in-Fork.field-4)
       ]
   ]
+
+mod _ (merges : List Merge) (left right : Tree) (low : ℕ) (merge : Merge)
+    (sound_left : Sound merges left) (sound_right : Sound merges right)
+    (is_low : low ≡ best_with merges left right) (is : get_elem? merges low ≡ Some merge) where
+  abbrev one : Known merges left
+  one = known merges left sound_left
+
+  abbrev other : Known merges right
+  other = known merges right sound_right
+
+  in-left : best_of merges left ≡ low → joined merge (leaves left ++ leaves right) ≡ joined merge (leaves left) ++ leaves right
+  in-left here =
+      grind only (one.are, joined-left merges low merge one.first one.rest (leaves right) is (sym one.best ∙ here))
+
+  later : best_of merges left ≢ low
+      → joined merge (leaves left ++ leaves right)
+        ≡ cond (fits merge (end_of left) (start_of right)) (with_last merge.result (leaves left) ++ tail_of (leaves right))
+            (leaves left ++ joined merge (leaves right))
+  later not_left =
+      let less : low < lowest_from merges one.first one.rest = grind only (not_left, is_low, one.best) in
+      grind only (one.are, other.are, one.end, other.start,
+        joined-later merges low merge one.first one.rest other.first other.rest is less)
+
+  between : best_of merges left ≢ low → rank merges (end_of left) (start_of right) ≡ low
+      → joined merge (leaves left ++ leaves right) ≡ with_last merge.result (leaves left) ++ tail_of (leaves right)
+  between not_left here =
+      grind only (later not_left, rank-fits merges (end_of left) (start_of right) (ap (get_elem? merges) here ∙ is))
+
+  in-right : best_of merges left ≢ low → rank merges (end_of left) (start_of right) ≢ low
+      → joined merge (leaves left ++ leaves right) ≡ leaves left ++ joined merge (leaves right)
+  in-right not_left not_here =
+      grind only (later not_left, fits-rank merges low (end_of left) (start_of right) is, is_low, not_here)
+
+only-right : (merges : List Merge) (left right : Tree) (low : ℕ) → Sound merges left → Sound merges right
+    → low ≡ best_with merges left right → best_of merges left ≢ low
+    → rank merges (end_of left) (start_of right) ≢ low → best_of merges right ≡ low
+only-right merges left right low _ _ is_low not_left not_here = grind only (is_low, not_left, not_here)
+
+pub tree-join_best-returns-then-not-remove_first-clause-leaves :
+  goal.tree-join_best-returns-then-not-remove_first-clause-leaves-goal
+tree-join_best-returns-then-not-remove_first-clause-leaves it merge is =
+    let merges = it.args.merges.now in
+    let left = it.in-Fork.field-3 in
+    let right = it.in-Fork.field-4 in
+    let low = it.in-Fork.field-2 in
+    let (_, _, is_low, sound_left, sound_right) = subst (Sound merges) it.in-Fork.is it.requires.sound in
+    let is_merge : get_elem? merges low ≡ Some merge = grind only (is, it.in-Fork.is) in
+    let old_is : leaves it.args.tree.old ≡ leaves left ++ leaves right = ap leaves it.in-Fork.is in
+    let left_not : best_of merges left ≢ low =
+        λ no. it.if-best-rank.is (grind only (it.best.ensures.value, it.deref-left.ensures.value, no)) in
+    let middle : rank merges (end_of left) (start_of right) ≡ low =
+        grind (it.if-rank-rank.is, it.rank.ensures.value) in
+    let set_left : leaves it.deref_mut-left-then-rank-rank.result.new ≡ with_last merge.result (leaves left) =
+        grind (it.set_last.ensures.leaves, it.result.ensures.value merge is_merge, it.deref_mut-left-then-rank-rank.ensures) in
+    let no_right : tail_of (leaves right) ≡ [] =
+        grind (it.remove_first.ensures.none it.if-not-remove_first.is, it.deref_mut-right.ensures) in
+    let new_is : leaves it.args.tree.new ≡ with_last merge.result (leaves left) =
+        grind (it.end-tree, set_left, it.replace-rest.ensures, it.deref_mut-left-then-not-remove_first.ensures,
+          it.deref_mut-left-then-rank-rank.ensures) in
+    grind only (new_is, old_is, no_right, append-nil (with_last merge.result (leaves left)),
+      between merges left right low merge sound_left sound_right is_low is_merge left_not middle)
+
+pub tree-join_best-returns-clause-leaves : goal.tree-join_best-returns-clause-leaves-goal
+tree-join_best-returns-clause-leaves it merge is = elim it.match-tree.branch [
+    | inl leaf ↦ grind (leaf, is, past it.args.merges.now)
+    | inr fork ↦
+        let merges = it.args.merges.now in
+        let left = fork.in-Fork.field-3 in
+        let right = fork.in-Fork.field-4 in
+        let low = fork.in-Fork.field-2 in
+        let (_, _, is_low, sound_left, sound_right) =
+            subst (Sound merges) fork.in-Fork.is it.requires.sound in
+        let is_merge : get_elem? merges low ≡ Some merge = grind only (is, fork.in-Fork.is) in
+        let old_is : leaves it.args.tree.old ≡ leaves left ++ leaves right = ap leaves fork.in-Fork.is in
+        let new_is : leaves it.args.tree.new ≡ leaves fork.if-best-rank.left ++ leaves fork.if-best-rank.right =
+            grind only (ap leaves (it.end-tree ∙ fork.tree-is), fork.end-left, fork.end-right) in
+        let best_left : fork.best.result ≡ best_of merges left = grind (fork.best.ensures.value, fork.deref-left.ensures.value) in
+        elim fork.if-best-rank.branch [
+          | inl here ↦
+              let joined_left : leaves here.borrow-deref_mut.new ≡ joined merge (leaves left) =
+                  grind (here.join_best.ensures.leaves merge, here.deref_mut-left.ensures, best_left, is_merge,
+                    here.if-best-rank.is) in
+              grind only (new_is, old_is, here.left-is, here.right-is, joined_left,
+                in-left merges left right low merge sound_left sound_right is_low is_merge
+                  (sym best_left ∙ here.if-best-rank.is))
+          | inr not_left ↦
+              let left_not : best_of merges left ≢ low = λ no. not_left.if-best-rank.is (best_left ∙ no) in
+              elim not_left.if-rank-rank.branch [
+                | inl here ↦
+                    let set_left : leaves here.deref_mut-left-then-rank-rank.result.new
+                          ≡ with_last merge.result (leaves left) =
+                        grind (here.set_last.ensures.leaves, here.result.ensures.value merge is_merge,
+                          here.deref_mut-left-then-rank-rank.ensures) in
+                    let cut_right : leaves here.deref_mut-right.result.new ≡ tail_of (leaves right) =
+                        grind (here.remove_first.ensures.leaves here.if-not-remove_first.is, here.deref_mut-right.ensures) in
+                    let middle : rank merges (end_of left) (start_of right) ≡ low =
+                        grind (here.if-rank-rank.is, not_left.rank.ensures.value) in
+                    grind (new_is, old_is, not_left.left-is, not_left.right-is, here.left-is, here.right-is, set_left, cut_right,
+                      here.deref_mut-left-then-rank-rank.ensures, here.deref_mut-right.ensures,
+                      between merges left right low merge sound_left sound_right is_low is_merge left_not middle)
+                | inr in_right ↦
+                    let not_here : rank merges (end_of left) (start_of right) ≢ low =
+                        λ no. in_right.if-rank-rank.is (grind only (no, not_left.rank.ensures.value, not_left.last.ensures.value,
+                          not_left.first.ensures.value, not_left.deref-left-else-best-rank.ensures.value,
+                          not_left.deref-right.ensures.value)) in
+                    let is_best : best_of merges right ≡ low =
+                        only-right merges left right low sound_left sound_right is_low left_not not_here in
+                    let joined_right : leaves in_right.deref_mut-right-else-rank-rank.result.new ≡ joined merge (leaves right) =
+                        grind (in_right.join_best-else-rank-rank.ensures.leaves merge,
+                          in_right.deref_mut-right-else-rank-rank.ensures, is_best, is_merge) in
+                    grind (new_is, old_is, not_left.left-is, not_left.right-is, in_right.left-is, in_right.right-is, joined_right,
+                      in_right.deref_mut-right-else-rank-rank.ensures,
+                      in-right merges left right low merge sound_left sound_right is_low is_merge left_not not_here)
+              ]
+        ]
+  ]
+
+-- ## Until no pair is left
+
+joined-shorter : (merges : List Merge) (at : ℕ) (merge : Merge) (first : ℕ) (rest : List ℕ)
+    → get_elem? merges at ≡ Some merge → lowest_from merges first rest ≡ at
+    → length (joined_from merge first rest) + 1 ≡ length (first ∷ rest)
+joined-shorter merges at merge first [] is low = grind (past merges)
+joined-shorter merges at merge first (second ∷ rest) is low =
+    grind (joined-shorter merges at merge second rest is, rank-fits merges first second)
+
+-- One step of the tree is one step of the rule.
+one-step : (merges : List Merge) (old new : Tree) → Sound merges old → best_of merges old < length merges
+    → ((merge : Merge) → get_elem? merges (best_of merges old) ≡ Some merge → leaves new ≡ joined merge (leaves old))
+    → (encoded merges (leaves old) ≡ encoded merges (leaves new)) × (length (leaves old) ≡ length (leaves new) + 1)
+one-step merges old new sound some steps =
+    let (merge, is) = has_some merges (best_of merges old) some in
+    let tree = known merges old sound in
+    let shorter : length (leaves old) ≡ length (leaves new) + 1 =
+        grind only (steps merge is, tree.are, joined-shorter merges (best_of merges old) merge tree.first tree.rest is
+          (sym tree.best)) in
+    let is_next : next_merge merges (leaves old) ≡ Some merge =
+        grind only (next-lowest merges (leaves old), tree.are, tree.best, is) in
+    (encoded-step merges (leaves old) (leaves new) merge is_next (steps merge is) shorter, shorter)
+
+stays : (most : ℕ) (merges : List Merge) (tokens : List ℕ) → next_merge merges tokens ≡ std.Option.none
+    → merge_all most merges tokens ≡ tokens
+stays zero merges tokens none = refl
+stays (suc most) merges tokens none = grind only (none)
+
+nothing-left : (merges : List Merge) (tree : Tree) → Sound merges tree → length merges ≤ best_of merges tree
+    → encoded merges (leaves tree) ≡ leaves tree
+nothing-left merges tree sound none =
+    let it = known merges tree sound in
+    let no_next : next_merge merges (leaves tree) ≡ std.Option.none =
+        grind (next-lowest merges (leaves tree), it.are, it.best, none, past merges, lowest-bound merges (leaves tree)) in
+    stays (length (leaves tree)) merges (leaves tree) no_next
+
+pub tree-join_many-loop-merges-preserved : goal.tree-join_many-loop-merges-preserved-goal
+tree-join_many-loop-merges-preserved it =
+    let (sound, same) = it.loop-merges.invariant in
+    let some : best_of it.args.merges.now it.loop-merges.tree < length it.args.merges.now =
+        grind only (it.best.ensures.value, it.count.ensures.value, it.loop-merges-test.is) in
+    let step = one-step it.args.merges.now it.loop-merges.tree it.borrow-join_best.new sound some
+        it.join_best.ensures.leaves in
+    (it.join_best.ensures.sound, sym step.0 ∙ same)
+
+pub tree-join_many-loop-merges-smaller : goal.tree-join_many-loop-merges-smaller-goal
+tree-join_many-loop-merges-smaller it =
+    let (sound, same) = it.loop-merges.invariant in
+    let some : best_of it.args.merges.now it.loop-merges.tree < length it.args.merges.now =
+        grind only (it.best.ensures.value, it.count.ensures.value, it.loop-merges-test.is) in
+    let step = one-step it.args.merges.now it.loop-merges.tree it.borrow-join_best.new sound some
+        it.join_best.ensures.leaves in
+    omega only (step.1)
+
+pub tree-join_many-returns : goal.tree-join_many-returns-goal
+tree-join_many-returns it =
+    let (sound, same) = it.loop-merges.invariant in
+    let none : length it.args.merges.now ≤ best_of it.args.merges.now it.loop-merges.tree =
+        grind only (it.best.ensures.value, it.count.ensures.value, it.loop-merges-test.is) in
+    grind only (it.gather.ensures.value, it.clear.ensures.empties, same,
+      nothing-left it.args.merges.now it.loop-merges.tree sound none)

@@ -4,9 +4,10 @@
 //! fork knows the lowest rank below it. So the way to the next pair is as long as the tree is high.
 
 ghost { from Prim.Native.Nat use min };
-ghost { from Rattle.tokens.specs.Merge use encoded };
+ghost { from Rattle.tokens.specs.Merge use encoded, joined };
 ghost { from Rattle.tokens.specs.Tree use Sound, best_of, best_with, start_of, end_of, leaves, tail_of, with_last };
-ghost { from native.List use length };
+ghost { from Rattle.tokens.types use merge-Merge as Merge };
+ghost { from native.List use get_elem?, length };
 ghost { from std.List use ◌++◌ };
 
 use crate::merge::Merges;
@@ -118,4 +119,68 @@ fn remove_first(merges: &Merges, tree: &mut Tree) -> bool
             true
         }
     }
+}
+
+/// Joins the leftmost pair with the lowest rank.
+#[total]
+fn join_best(merges: &Merges, tree: &mut Tree)
+    requires sound { Sound merges.now tree.old }
+    requires some { best_of merges.now tree.old < length merges.now }
+    ensures sound { Sound merges.now tree.new }
+    ensures leaves {
+        (merge : Merge) → get_elem? merges.now (best_of merges.now tree.old) ≡ Some merge
+          → leaves tree.new ≡ joined merge (leaves tree.old)
+    }
+{
+    match tree {
+        Tree::Leaf(_) => {}
+        Tree::Fork(head, end, low, left, right) => {
+            let rank = *low;
+            if best(merges, left) == rank {
+                join_best(merges, left);
+            } else if merges.rank(last(left), first(right)) == rank {
+                set_last(merges, left, merges.result(rank));
+                if !remove_first(merges, right) {
+                    let rest = replace(&mut **left, Tree::Leaf(0));
+                    *tree = rest;
+                    return;
+                }
+            } else {
+                join_best(merges, right);
+            }
+            *head = first(left);
+            *end = last(right);
+            *low = best_with(merges, left, right);
+        }
+    }
+}
+
+/// Adds the leaves to the list.
+#[total]
+fn gather(tree: &Tree, tokens: &mut Vec<u32>)
+    ensures { tokens.new ≡ tokens.old ++ leaves tree.now }
+{
+    match tree {
+        Tree::Leaf(token) => tokens.push(*token),
+        Tree::Fork(_, _, _, left, right) => {
+            gather(left, tokens);
+            gather(right, tokens);
+        }
+    }
+}
+
+/// Joins the tokens of a long piece.
+#[total]
+pub(crate) fn join_many(merges: &Merges, tokens: &mut Vec<u32>)
+    ensures { tokens.new ≡ encoded merges.now tokens.old }
+{
+    if tokens.len() == 0 {
+        return;
+    }
+    let mut tree = planted(merges, tokens);
+    while best(merges, &tree) < merges.count() {
+        join_best(merges, &mut tree);
+    }
+    tokens.clear();
+    gather(&tree, tokens);
 }
