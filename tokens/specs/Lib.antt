@@ -1,5 +1,6 @@
 -- What the tokens of a text are, and the text of tokens.
 
+pub mod Alphabet
 pub mod Kinds
 pub mod Split
 pub mod Merge

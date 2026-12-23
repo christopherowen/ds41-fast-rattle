@@ -5,6 +5,7 @@ use Rattle.tokens.crate.given as given
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.crate.declarations use slice-RefSlice-Value
 from Rattle.tokens.crate.invariants.Lowest use lowest
+from Rattle.tokens.specs.Alphabet use bytes_of
 from Rattle.tokens.specs.Kinds use line_end, runs, space
 from Rattle.tokens.specs.Merge use encoded, joined, rank
 from Rattle.tokens.specs.Split use run, upto_last
@@ -115,4 +116,11 @@ utf8-read_from = record {
       (now.at ≤ length now.bytes.now) × Sound now.started
       × (now.out.old ++ rest.0 ≡ now.args.out.old ++ whole.0) × (rest.1 ≡ whole.1);
   loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub alphabet-bytes_of {𝓁} : given.alphabet-bytes_of-given {𝓁, _}
+alphabet-bytes_of = record {
+  loop-at = λ now.
+      (now.at ≤ length now.spelled.now) × (now.bytes ++ bytes_of (drop now.at now.spelled.now) ≡ bytes_of now.spelled.now);
+  loop-at-measure = λ now. length now.spelled - now.at;
 }

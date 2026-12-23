@@ -3,9 +3,11 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from std.List use append-nil, append_assoc
 
+pub mod Alphabet
 pub mod Kinds
 pub mod Merge
 pub mod Split
+pub mod Steps
 pub mod Tree
 pub mod Utf8
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
