@@ -6,6 +6,7 @@
 use crate::{Check, Quad, bf16, float, join, of_e4m3};
 use cuda_core::{CudaContext, DeviceBuffer, DeviceCopy, LaunchConfig1D, LaunchConfig2D};
 use cuda_device::{SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp};
+use ds41_common::{let_the_next_kernel_start, wait_for_the_kernel_before};
 use std::error::Error;
 use std::sync::Arc;
 
@@ -22,6 +23,25 @@ const EVEN: usize = 8;
 #[repr(C)]
 #[derive(Clone, Copy, DeviceCopy)]
 pub struct Candidate(pub u64, pub u32, pub u32);
+
+/// The body of `pack_candidates`.
+macro_rules! pack_candidates {
+    ($scores:ident, $ids:ident, $out:ident, $fault:ident, $cleared:ident, $faults:ident, $fault_at:ident, $cleared_at:ident, $slots:ident, $positions:ident) => {{
+        let row = thread::blockIdx_x() as usize * 32 + thread::threadIdx_x() as usize;
+        if row < $out.len() {
+            let mut bad = $fault.len() > 0 && $fault[0] > $cleared;
+            if !bad && row < $slots.len() {
+                let slot = $slots[row] as usize;
+                if slot < $faults.len() && slot < $cleared_at.len() && $faults[slot] > $cleared_at[slot] {
+                    let position = if row < $positions.len() { $positions[row] } else { u32::MAX };
+                    bad = slot >= $fault_at.len() || position > i32::MAX as u32 || $fault_at[slot] <= position;
+                }
+            }
+            let score = if bad { 0x7FF0_0000_0000_0000 } else { $scores[row] };
+            $out[row] = Candidate(score, $ids[row], 0);
+        }
+    }};
+}
 
 #[cuda_module]
 mod kernels {
@@ -434,8 +454,8 @@ mod kernels {
         }
     }
 
-    /// `rt_lm_head_pack_arg_cands_kernel` (16_lm_head.cuh:123) without its programmatic dependent launch. An empty
-    /// slice stands for a null pointer.
+    /// `rt_lm_head_pack_arg_cands_kernel` (16_lm_head.cuh:123). An empty slice stands for a null
+    /// pointer.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
@@ -448,20 +468,29 @@ mod kernels {
         faults: &[u32], fault_at: &[u32], cleared_at: &[u32], slots: &[u32], positions: &[u32],
     ) {
         let _ = launch;
-        let row = thread::blockIdx_x() as usize * 32 + thread::threadIdx_x() as usize;
-        if row >= out.len() {
-            return;
-        }
-        let mut bad = fault.len() > 0 && fault[0] > cleared;
-        if !bad && row < slots.len() {
-            let slot = slots[row] as usize;
-            if slot < faults.len() && slot < cleared_at.len() && faults[slot] > cleared_at[slot] {
-                let position = if row < positions.len() { positions[row] } else { u32::MAX };
-                bad = slot >= fault_at.len() || position > i32::MAX as u32 || fault_at[slot] <= position;
-            }
-        }
-        let score = if bad { 0x7FF0_0000_0000_0000 } else { scores[row] };
-        out[row] = Candidate(score, ids[row], 0);
+        pack_candidates!(scores, ids, out, fault, cleared, faults, fault_at, cleared_at, slots, positions);
+    }
+
+    /// `pack_candidates` for a launch while the kernel before still runs. It waits for that, and lets the next one start.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(32)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
+        scores.len() == out.len(), ids.len() == out.len(),
+    ))]
+    #[verify(
+        no_oob_idx(scores, ids, fault, faults, fault_at, cleared_at, slots, positions, out),
+        disjoint_writes(out),
+        uniform_barriers,
+    )]
+    pub fn pack_candidates_early(
+        scores: &[u64], ids: &[u32], out: &mut [Candidate],
+        fault: &[u32], cleared: u32,
+        faults: &[u32], fault_at: &[u32], cleared_at: &[u32], slots: &[u32], positions: &[u32],
+    ) {
+        let _ = launch;
+        wait_for_the_kernel_before();
+        pack_candidates!(scores, ids, out, fault, cleared, faults, fault_at, cleared_at, slots, positions);
+        let_the_next_kernel_start();
     }
 }
 

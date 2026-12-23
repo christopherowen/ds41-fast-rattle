@@ -143,7 +143,7 @@ enum Op : u8 {
     O_AND, O_OR, O_XOR, O_NOT, O_CNOT, O_SHL, O_SHR, O_SHFL, O_SHFR, O_PRMT, O_BFE, O_BFI, O_BFIND, O_BREV, O_POPC, O_CLZ, O_LOP3, O_SAD,
     O_FMA, O_SQRT, O_RCP, O_RSQRT, O_EX2, O_LG2, O_SIN, O_COS, O_TANH, O_COPYSIGN, O_TESTP, O_CVT, O_SETP, O_SET, O_SELP, O_ISSPACE, O_DP4A, O_DP2A,
     O_CVTA_TO, O_CVTA_FROM, O_LD, O_ST, O_LDP, O_STP, O_ATOM, O_BRA, O_BRX, O_RET, O_TRAP, O_BAR, O_BARRED, O_WARPBAR, O_SHFLSYNC, O_VOTE, O_REDUX,
-    O_ACTIVE, O_MATCH, O_MMA, O_WMMA, O_WMMALD, O_WMMAST, O_LDMATRIX, O_STMATRIX, O_CPASYNC, O_CPBULK, O_CPTENSOR, O_MBAR, O_CLOCK, O_YIELD, O_DISCARD, O_CPCOMMIT, O_CPWAIT, O_PREFETCH, O_CARRY };
+    O_ACTIVE, O_MATCH, O_MMA, O_WMMA, O_WMMALD, O_WMMAST, O_LDMATRIX, O_STMATRIX, O_CPASYNC, O_CPBULK, O_CPTENSOR, O_MBAR, O_CLOCK, O_YIELD, O_DISCARD, O_CPCOMMIT, O_CPWAIT, O_PREFETCH, O_CARRY, O_BEFORE, O_NEXT };
 enum Space : u8 { GENERIC, GLOBAL, SHARED, LOCAL, PARAM, CONSTANT };
 enum Cmp : u8 { EQ, NE, LT, LE, GT, GE, EQU, NEU, LTU, LEU, GTU, GEU, NUM, NANS };
 enum Rmw : u8 { A_ADD, A_MIN, A_MAX, A_AND, A_OR, A_XOR, A_EXCH, A_CAS, A_INC, A_DEC };
@@ -604,7 +604,8 @@ struct Compiler {
         if (k == "nanosleep") { I.op = O_YIELD; emit(I); return; }
         if (k == "discard") { I.op = O_DISCARD; I.extra = {address(o[0], I.off, GLOBAL)}; I.s = {source(o[1])}; emit(I); return; }
         if (k == "prefetch") { I.op = O_PREFETCH; I.extra = {address(o[0], I.off, GENERIC)}; I.s = {constant(1)}; emit(I); return; }
-        if (k == "membar" || k == "fence" || k == "griddepcontrol" || k == "prefetchu" || k == "setmaxnreg" || k == "nop") { I.op = O_NOP; emit(I); return; }
+        if (k == "griddepcontrol") { I.op = has("wait") ? O_BEFORE : O_NEXT; emit(I); return; }
+        if (k == "membar" || k == "fence" || k == "prefetchu" || k == "setmaxnreg" || k == "nop") { I.op = O_NOP; emit(I); return; }
         if (k == "createpolicy") { I.op = O_MOV; I.t = B64; I.d = {dest(o[0], &dt)}; I.dw = 8; I.s = {constant(0)}; emit(I); return; }
         fail("unknown instruction " + string(opc));
     }
@@ -634,11 +635,11 @@ Program& Module::program(const string& name) {
 }
 
 // ---------------------------------------------------------------- running
-struct Buffer { u64 at, size; bool writable; string name; u64 *wrote = nullptr, *read = nullptr; };
+struct Buffer { u64 at, size; bool writable; string name; u64 *wrote = nullptr, *read = nullptr; int early = 0; };  // `early`: 1 if a lane read it before it waited for the kernel before, 2 if one wrote to it
 struct Group { int pc; u32 mask; };
 struct Copy { u64 to, from; u32 size, have; int group; const Ins* by; int lane; };
 struct Warp {
-    vector<Copy> copies; int groups[32] = {}; u32 carry = 0;
+    vector<Copy> copies; int groups[32] = {}; u32 carry = 0; u32 waited = 0;  // `waited` has the lanes that waited for the kernel before
     vector<u64> r; vector<u8> local; u32 alive = 0; vector<Group> run, parked, barred; int id = 0; int turn = 0;
     struct Red { int slot, op; }; vector<std::pair<const Ins*, u32>> reds;
 };
@@ -651,6 +652,7 @@ struct Run {
     int threads_in_block = 0; vector<Module*> mods; std::atomic<bool> progress{false};
     vector<int> only;  // the blocks to run, or none for all
     explicit Run(Program& p) : p(p) {}
+    std::atomic<bool> waits{false}, goes{false};  // Some lane waited for the kernel before (`griddepcontrol.wait`), or let the next one start.
     std::atomic<u64> hinted{0};  // A sum over the cache lines that were prefetched, whose order doesn't matter.
     void hint(u64 a, u64 n) {
         for (u64 line = a / 128; line * 128 < a + n; ++line) {
@@ -687,13 +689,15 @@ struct Run {
         u8* to = check ? mem(i, b, w, c.lane, SHARED, c.to, c.size, true) : b.shared.data() + c.to; memset(to, 0, c.size);
         if (c.have) memcpy(to, mem(i, b, w, c.lane, GLOBAL, c.from, c.have, false), c.have);
     }
+    static void early(Buffer& q, const Warp& w, int lane, bool write) { if (!(w.waited >> lane & 1)) { int bit = write ? 2 : 1; if (!(__atomic_load_n(&q.early, __ATOMIC_RELAXED) & bit)) __atomic_fetch_or(&q.early, bit, __ATOMIC_RELAXED); } }
+    void asks(const Warp& w, int lane, u64 a) { for (auto& q : bufs) if (a >= q.at && a < q.at + q.size) { early(q, w, lane, false); return; } }  // an asynchronous copy
     u8* mem(Ins& i, Block& b, Warp& w, int lane, Space sp, u64 a, u64 n, bool write) {
         if (sp == SHARED) a = u32(a); else if (sp == LOCAL) a = u32(a);
         if (sp == GENERIC || sp == GLOBAL) { u64 tag = a & TAG_MASK; if (tag == TAG_SHARED) { sp = SHARED; a &= ~TAG_MASK; } else if (tag == TAG_LOCAL) { sp = LOCAL; a &= ~TAG_MASK; } else if (tag == TAG_PARAM) { a &= ~TAG_MASK; if (a + n > params.size() || write) bad(i, b, w, lane, "outside of the parameters"); return params.data() + a; } }
         u64 al = std::min<u64>(n, 16); if (a % al) bad(i, b, w, lane, "misaligned address " + std::to_string(a));
         if (sp == SHARED) { if (a + n > b.shared.size()) bad(i, b, w, lane, "shared memory has " + std::to_string(b.shared.size()) + " bytes, not " + std::to_string(a + n)); if (races && !i.soft) touch(i, b, w, lane, b.wrote.data(), b.read.data(), a, n, write, "shared"); return b.shared.data() + a; }
         if (sp == LOCAL) { if (a + n > p.local_bytes) bad(i, b, w, lane, "outside of local memory"); return w.local.data() + lane * p.local_bytes + a; }
-        auto seen = [&](Buffer& q) { if (races && !i.soft && q.wrote) touch(i, b, w, lane, q.wrote, q.read, a - q.at, n, write, q.name); return reinterpret_cast<u8*>(a); };
+        auto seen = [&](Buffer& q) { early(q, w, lane, write); if (races && !i.soft && q.wrote) touch(i, b, w, lane, q.wrote, q.read, a - q.at, n, write, q.name); return reinterpret_cast<u8*>(a); };
         int c = i.cache.load(std::memory_order_relaxed);
         if (c < int(bufs.size()) && a >= bufs[c].at && a + n <= bufs[c].at + bufs[c].size && (!write || bufs[c].writable)) return seen(bufs[c]);
         for (size_t q = 0; q < bufs.size(); ++q) if (a >= bufs[q].at && a + n <= bufs[q].at + bufs[q].size) { if (write && !bufs[q].writable) bad(i, b, w, lane, "writes to " + bufs[q].name); i.cache.store(int(q), std::memory_order_relaxed); return seen(bufs[q]); }
@@ -865,6 +869,8 @@ void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
     }
     switch (i.op) {
         case O_NOP: return;
+        case O_NEXT: goes.store(true, std::memory_order_relaxed); return;
+        case O_BEFORE: w.waited |= m; waits.store(true, std::memory_order_relaxed); return;
         case O_PREFETCH: { const u64 *a = &w.r[size_t(i.extra[0]) * 32], *c = S(0); LANES(hint(a[l] + u64(i.off), c[l])); return; }
         case O_MOV: {
             if (i.sub == 2) { const u64* a = S(0); for (int k = 0; k < 2; ++k) { u64* d = D(k); LANES(d[l] = a[32 * k + l]); } return; }
@@ -982,7 +988,7 @@ void Run::step(Block& b, Warp& w, Ins& i, u32 m) {
         case O_ACTIVE: { u64* d = D(0); LANES(d[l] = m); return; }
         case O_SHFLSYNC: sync(b, w, i, m); return;
         case O_CPASYNC: { const u64 *a = &w.r[size_t(i.extra[0]) * 32], *c = &w.r[size_t(i.extra[1]) * 32], *z = &w.r[size_t(i.extra[2]) * 32], *e = i.extra.size() > 3 ? &w.r[size_t(i.extra[3]) * 32] : z;
-            LANES(u64 k = u32(z[l]), have = u32(e[l]); if (have > k) bad(i, b, w, l, "copies more than there is room for"); fill(i, b, w, l, a[l] + i.targets[0], k); w.copies.push_back({u32(a[l] + i.targets[0]), c[l] + i.targets[1], u32(k), u32(have), -1, &i, l})); return; }
+            LANES(u64 k = u32(z[l]), have = u32(e[l]); if (have > k) bad(i, b, w, l, "copies more than there is room for"); fill(i, b, w, l, a[l] + i.targets[0], k); if (have) asks(w, l, c[l] + i.targets[1]); w.copies.push_back({u32(a[l] + i.targets[0]), c[l] + i.targets[1], u32(k), u32(have), -1, &i, l})); return; }
         // What a lane asked for is in shared memory only after it waits. Until then its bytes are spoiled.
         case O_CPCOMMIT: { LANES(++w.groups[l]); for (auto& c : w.copies) if (c.group < 0 && (m >> c.lane & 1)) c.group = w.groups[c.lane]; return; }
         case O_CPWAIT: { vector<Copy> left; for (auto& c : w.copies) if ((m >> c.lane & 1) && (i.off < 0 || (c.group >= 0 && c.group <= w.groups[c.lane] - i.off))) finish(i, b, w, c, true); else left.push_back(c); w.copies = left; return; }
@@ -1082,6 +1088,7 @@ void Run::sync(Block& b, Warp& w, Ins& i, u32 m) {
 // ---------------------------------------------------------------- for Python
 static thread_local string g_error, g_text;
 static thread_local u64 g_hinted = 0;
+static thread_local string g_early;
 extern "C" {
 const char* px_error() { return g_error.c_str(); }
 void* px_open(const char* path) { try { return new Module(path); } catch (std::exception& e) { g_error = e.what(); return nullptr; } }
@@ -1109,11 +1116,13 @@ int px_run(void* m, const char* kernel, const int* grid, const int* block, const
         for (auto& [k, v] : M.vars) if (v.sp != SHARED && !v.init.empty()) r.bufs.push_back({u64(reinterpret_cast<uintptr_t>(v.init.data())), v.init.size(), v.sp == GLOBAL, k});
         struct Shadow { vector<u64*> all; ~Shadow() { for (auto* q : all) free(q); } } shadow;
         if (races) for (auto& q : r.bufs) if (q.writable) { q.wrote = static_cast<u64*>(calloc(q.size, 8)); q.read = static_cast<u64*>(calloc(q.size, 8)); shadow.all.push_back(q.wrote); shadow.all.push_back(q.read); }
-        r.go(); *out = r.done_ins; g_hinted = r.hinted; g_text.clear(); for (auto& s : r.notes) g_text += s + "\n";
+        r.go(); *out = r.done_ins; g_hinted = r.hinted; g_early = string(r.waits ? "w" : "-") + (r.goes ? "g" : "-"); for (int q = 0; q < nbufs; ++q) g_early += char('0' + r.bufs[q].early); g_text.clear(); for (auto& s : r.notes) g_text += s + "\n";
         if (!r.error.empty()) { g_error = r.error; return 1; } return 0;
     } catch (std::exception& e) { g_error = e.what(); return 1; }
 }
 unsigned long long px_hinted() { return g_hinted; }
+// `w` if the kernel waited for the one before it, and `g` if it let the next one start early. Then for each buffer, 1 if a lane read it before it waited for the kernel before, 2 if one wrote to it, 3 if both.
+const char* px_early() { return g_early.c_str(); }
 const char* px_notes() { return g_text.c_str(); }
 // Which instructions ran: a character for each, and with `reset` a new count.
 const char* px_cover(void* m, const char* kernel, int reset) { auto& p = static_cast<Module*>(m)->program(kernel); g_text.clear(); for (auto& i : p.code) { g_text += i.hits.load() ? '1' : '0'; if (reset) i.hits = 0; } return g_text.c_str(); }
