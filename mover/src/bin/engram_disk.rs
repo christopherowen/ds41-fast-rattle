@@ -5,6 +5,10 @@
 
 #[path = "../../../mover-engram/src/bin/engram_rank/links.rs"]
 mod links;
+#[path = "../../../mover-ring/src/bin/ring_rank/net.rs"]
+mod net;
+#[path = "../../../mover-ring/src/bin/ring_rank/sockets.rs"]
+mod sockets;
 
 use mover::check;
 use mover::device::{Device, Side};
@@ -55,7 +59,7 @@ fn main() {
 
 fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<usize> {
     let me = me.parse::<u32>().map_err(error)?;
-    let mesh = links::connect(me, port.parse().map_err(error)?).map_err(error)?;
+    let (mesh, sockets) = links::connect(me, port.parse().map_err(error)?).map_err(error)?;
     let mesh = Rc::new(RefCell::new(mesh));
     let device = Device::new(None)?;
     let kernels = Kernels::load(&device)?;
@@ -64,7 +68,7 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
     let side = Side::new(&device)?;
     let hash = folder.join("engram_hash_meta_1214.bin");
     let store = Disk::open(&device, Rc::clone(&mesh), &hash, folder, MOST, all_but(700)?)?;
-    links::meet(&mesh.borrow()).map_err(error)?;
+    links::meet(&sockets).map_err(error)?;
     let mut looked = device.zeros::<u16>("d_engram_rows", BLOCK * LOOKED)?;
     device.settle()?;
     let bytes = std::fs::read(folder.join("fours")).map_err(error)?;
@@ -115,6 +119,6 @@ fn run(me: &str, port: &str, folder: &Path, script: &str, out: &str) -> Result<u
     out.flush().map_err(error)?;
     drop(store);
     let mesh = Rc::into_inner(mesh).ok_or_else(|| Error::new("somebody still has the links"))?;
-    links::leave(mesh.into_inner()).map_err(error)?;
+    links::leave(mesh.into_inner(), &sockets).map_err(error)?;
     Ok(fetched)
 }
