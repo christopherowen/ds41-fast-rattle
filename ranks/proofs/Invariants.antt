@@ -15,6 +15,12 @@ follow-run = record {
       × Goes now.args.pipes.orders now.args.follower.old now.follower.old now.io.old now.io.now [];
 }
 
+abbrev pub ring-connect {𝓁} : given.ring-connect-given {𝓁, _}
+ring-connect = record {
+  loop-pipes = λ now.
+    (now.links.old.rank ≡ now.args.links.old.rank) × (now.links.old.ranks ≡ now.args.links.old.ranks);
+}
+
 abbrev pub guide-impl-Guide-hears {𝓁} : given.guide-impl-Guide-hears-given {𝓁, _}
 guide-impl-Guide-hears = record {
   loop-rank = λ now.

@@ -3,7 +3,7 @@
 //! `cards` decides, and `links` carries what each mover says to all ranks. Every rank does the same here, after `Load` is
 //! done on all of them.
 
-ghost { from Rattle.links.specs.Silent use Silent };
+ghost { from Rattle.core.types use result-Result as Result };
 
 use cards::{self, Front, Meeting, Rails, Step, Trouble};
 use crate::after;
@@ -28,7 +28,10 @@ pub enum Apart {
 #[partial]
 #[never_panics]
 pub fn connect(links: &mut Links, pipes: Pipes, rails: &Rails, cpu: Option<u32>, limit: u64) -> Result<bool, Apart>
-    ensures rank { links.new.rank ≡ links.old.rank }
+    ensures those {
+        (messages : _) → result ≡ Result.Ok messages
+        → (links.new.rank ≡ links.old.rank) × (links.new.ranks ≡ links.old.ranks)
+    }
     always io { ⊤ }
 {
     let Some(first) = cards::open(rails) else {

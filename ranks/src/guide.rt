@@ -4,6 +4,7 @@
 //! until `due` at most, and tells `hears` which are ready.
 
 ghost { from Rattle.ranks.specs.Guide use Leads, Led, Stays, Writes, Writing, breaks, given_of, went_well };
+ghost { from Rattle.core.types use result-Result as Result };
 ghost { from Rattle.std.specs.System.Io use Own };
 ghost { from RattleGenerated.Prelude use cond };
 ghost { from native.List use length };
@@ -80,11 +81,18 @@ impl Guide {
     /// has `limit` nanoseconds for each answer.
     #[partial]
     #[never_panics]
-    pub fn connect(&mut self, rails: &Rails, cpu: Option<u32>, limit: u64) -> Result<bool, Apart>
-        ensures same { Stays self.old self.new × (self.new.root ≡ self.old.root) }
+    pub fn connect(self, rails: &Rails, cpu: Option<u32>, limit: u64) -> Result<(Guide, bool), Apart>
+        ensures same {
+            (guide : _) (messages : _) → result ≡ Result.Ok (guide, messages) → Stays self guide × (guide.root ≡ self.root)
+        }
         always io { ⊤ }
     {
-        ring::connect(&mut self.links, self.pipes, rails, cpu, limit)
+        let Guide { links, pipes, root, inbox, limit: message, grace, due } = self;
+        let mut links = links;
+        match ring::connect(&mut links, pipes, rails, cpu, limit) {
+            Ok(messages) => Ok((Guide { links, pipes, root, inbox, limit: message, grace, due }, messages)),
+            Err(apart) => Err(apart),
+        }
     }
 
     /// Gives all ranks a new order. That needs an answer to the last one. `grace` is how many nanoseconds the other
