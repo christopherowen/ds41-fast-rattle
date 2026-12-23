@@ -32,14 +32,6 @@ def matrix(weight, scale, columns, word=16):
 def tiles(experts, rows, count, most=4096):
     return [experts, most, rows, most, count, 1]
 
-# The output of the shared product is at the start of what attention and the experts take turns with. In passes of one
-# batch the counts, or the outputs of the pairs, have their place behind it, as there may be 16388 rows.
-same.name('d_shared_up', 'd_q_local')
-
-def behind(place):
-    assert place == 'd_q_local'
-    return f'{place}+{16388 * 4 * ROW}'
-
 # ---------------------------------------------------------------- which experts
 @same.launch('rt_router_topk6_pack_csr_fused_kernel')
 def pick_and_list(l):
@@ -84,17 +76,17 @@ COUNTS = 48 * EXPERTS
 @same.launch('rt_moe_pack_csr_hist_kernel')
 def count_experts(l):
     ids, all, counts = l.arguments
-    return 'count_experts', [ids, all, behind(counts), COUNTS, -(-int(all) // 48)]
+    return 'count_experts', [ids, all, counts, COUNTS, -(-int(all) // 48)]
 
 @same.launch('rt_moe_pack_csr_scan_kernel')
 def place_experts(l):
     counts, active, starts, count, tile, *made = l.arguments
-    return 'place_experts', [behind(counts), COUNTS, *lists(active, starts, count), *tiles(*made), tile]
+    return 'place_experts', [counts, COUNTS, *lists(active, starts, count), *tiles(*made), tile]
 
 @same.launch('rt_moe_pack_csr_scatter_kernel')
 def scatter_pairs(l):
     ids, weights, all, counts, *made = l.arguments
-    return 'scatter_pairs', [ids, all, weights, all, behind(counts), COUNTS, *(it for name in made for it in (name, all))]
+    return 'scatter_pairs', [ids, all, weights, all, counts, COUNTS, *(it for name in made for it in (name, all))]
 
 @same.launch('rt_moe_split_sparse_dense_w1w3_kernel')
 def split_experts(l):
@@ -165,7 +157,7 @@ def second_step_in_waves(l):
     return 'last_16_waves', [*middle(codes, scales, CHOSEN * m, 16), starts, EXPERTS + 1, active, EXPERTS, count, 1,
                              *tables(w, s, o), out, m * ROW // 4, stride, work, 1, *pairs(m, of, slots),
                              shared, m * ROW // 4, turns, m * ROW // 64, m, control, 1, state, 1, waves, 1,
-                             'ring_control', '~', halves, 0]
+                             'ring_control', '~', halves, 'false']
 
 @same.launch('rt_moe_decode_w2_lpt_redasync_kernel')
 def second_step_at_once(l):
@@ -175,8 +167,8 @@ def second_step_at_once(l):
     m, words = int(end[2]), o.strip('{}').split()[0]
     name = 'down_early_' + ('8' if l.template[1] == 'false' else '32' if l.template[2] == 'true' else '16')
     return name, [*middle(codes, scales, CHOSEN * m, 16), starts, EXPERTS + 1, active, EXPERTS, count, 1,
-                  *tables(w, s, words + '_at'), 1,
-                  *pairs(m, of, slots), shared, m * ROW // 4, behind(apart), CHOSEN * m * ROW // 4, out, m * ROW // 4,
+                  *tables(w, s, words + '_at'), 'true',
+                  *pairs(m, of, slots), shared, m * ROW // 4, apart, CHOSEN * m * ROW // 4, out, m * ROW // 4,
                   turns, m * ROW // 64, counts, 784, ROW, *mode, *end, spins]
 
 # ---------------------------------------------------------------- the shared product

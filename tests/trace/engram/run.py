@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Lets four processes fetch rows of the Engram from made-up tables, and compares them with what ds41-fast would give.
 
-    run.py PROGRAMS FOLDER KIND [COUNT] [SEED]      STANDIN=... for `mover`
+    run.py PROGRAMS FOLDER KIND [COUNT] [SEED]
 
 PROGRAMS holds `libibverbs.so.1` (tests/trace/verbs), `libdisk.so` (tests/trace/disk), `files` (files.cpp) and
 `engram_rank` of `mover-engram`. FOLDER gets the tables, which take 300 MB for each of the two kinds. `right` runs
 COUNT scripts that should end well: with other tables, sizes of the cache and delays, and the disk by way of `pread` or
 of the stand-in for `io_uring`. `broken` lets something go wrong in one rank, and looks at how all of them end.
-`mover` is like `right` with `engram_disk` of `mover`, which has the memory of the GPU too. STANDIN is the folder with
-the stand-in for CUDA (tests/trace/build.sh), and `libkernel.so` does what the kernel would do."""
+`mover` is like `right` with `engram_disk` of `mover`, which has the memory of the GPU too. `libcuda.so.1` stands in for
+CUDA, and `libkernel.so` does what the kernel would do."""
 import os, random, re, shutil, struct, subprocess, sys, time
 
 programs, top, kind = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), sys.argv[3]
@@ -89,7 +89,6 @@ def ring(folder, lines, seed, settings={}, each={}, folders={}, wait=300):
         env = dict(os.environ, RING_SEA=f"{place}/sea", RING_RANK=str(rank), RING_SEED=str(seed),
             LD_LIBRARY_PATH=programs, DISK_ROOT=f"{top}/", DISK_SEED=str(seed + rank), **settings)
         env |= each.get(rank, {})
-        if kind == "mover": env["LD_LIBRARY_PATH"] += ":" + os.environ["STANDIN"]
         out = open(f"{place}/said{rank}", "w")
         running.append(subprocess.Popen([f"{programs}/{program}", str(rank), str(port), folders.get(rank, folder),
             f"{place}/script", f"{place}/out{rank}"], stdout=out, stderr=subprocess.STDOUT, env=env))
@@ -122,8 +121,8 @@ def first_difference(wrote, should, lines):
             end = at + 12 + head[2] * 24 * row
             if mine[at:end] != theirs[at:end]:
                 got = struct.unpack_from("<3I", mine, at) if at + 12 <= len(mine) else None
-                rows = [i for i in range(24 * head[2]) if mine[at + 12 + row * i:][:row] != theirs[at + 12 + row * i:][
-                    :row]]
+                places = range(at + 12, end, row)
+                rows = [i for i, place in enumerate(places) if mine[place:place + row] != theirs[place:place + row]]
                 return (f"rank {rank} has other rows for `{lines[head[0]]}`: line, first token and count are {got} and "
                     f"not {head}, and {len(rows)} rows differ, the first ones are {rows[:5]}")
             at = end
@@ -141,11 +140,13 @@ folders = {version: make(version) for version in (1, 2)}
 disk = {"LD_PRELOAD": f"{programs}/libdisk.so"}
 if kind in ("right", "mover"):
     rows = 0
-    if kind == "mover": disk["LD_PRELOAD"] += f" {programs}/libkernel.so"
+    # `libkernel.so` finds the stand-in for CUDA only if that is there from the start.
+    kernel = f"{programs}/libcuda.so.1 {programs}/libkernel.so" if kind == "mover" else ""
+    if kernel: disk["LD_PRELOAD"] += " " + kernel
     for seed in range(seed0, seed0 + count):
         folder, lines = folders[seed % 2 + 1], script(seed, long=seed % 3 == 0)
         settings = {"RING_DELAY": str([0, 5, 30][seed % 3]), "ENGRAM_MIB": str([16, 0, 1, 200][seed % 4])}
-        if kind == "mover": settings["LD_PRELOAD"] = f"{programs}/libkernel.so"
+        if kernel: settings["LD_PRELOAD"] = kernel
         if seed // 2 % 2: settings |= disk | {"DISK_SLOW": str(seed % 2)}
         should = expected(folder, lines)
         said, codes, wrote, _ = ring(folder, lines, seed, settings)
