@@ -4,6 +4,7 @@ pub mod Begin
 pub mod Cancel
 pub mod Evict
 pub mod Exact
+pub mod Fail
 pub mod Goals
 pub mod Lists
 pub mod Part

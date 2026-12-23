@@ -18,7 +18,7 @@ ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.cut.specs use Legal, at_first, has_tail, with_piece, with_stop };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost {
-    from Rattle.serve.specs use Beside, Cancelled, Passed, Reaches_end, Refused, Restarted, Submitted, enough, held_by,
+    from Rattle.serve.specs use Beside, Cancelled, Passed, Reaches_end, Refused, Restarted, Submitted, held_by,
         job_of, nothing, nothing_wanted, part_of, text_of
 };
 ghost { from Rattle.serve.specs.Right use Apart, Ran, Right, Says };
@@ -528,9 +528,8 @@ impl Running {
 
     /// Ends the pass, as `Pass::take`. It took so many microseconds.
     #[total]
-    pub fn take(self, given: &[Vec<u32>], keep: bool, us: u32) -> (Stepper, Vec<Answer>)
+    pub fn take(self, given: &[Vec<Option<u32>>], keep: bool, us: u32) -> (Stepper, Vec<Answer>)
         requires all { length given.now ≡ length self.step.pass.parts }
-        requires some { enough self.step.pass.engine self.step.pass.parts given.now }
         ensures passed { Passed keep self.step.pass.parts given.now result.1 self.step.pass.engine result.0.inner.engine }
         ensures nearer {
             0 < length self.step.pass.parts → left result.0.inner result.0.layer < left_before self.step.pass.engine

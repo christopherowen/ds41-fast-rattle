@@ -17,7 +17,7 @@ from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-mod _ {before after : Engine} {keep : Bool} {parts : List Part} {given : List (List ℕ)} {answers : List Answer}
+mod _ {before after : Engine} {keep : Bool} {parts : List Part} {given : List (List (Option ℕ))} {answers : List Answer}
     (sane : Sane before.memory before.texts before.jobs) (plan : Planned before parts)
     (done : Passed keep parts given answers before after) where
   abbrev left : Engine → ℕ → ℕ

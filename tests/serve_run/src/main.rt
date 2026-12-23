@@ -14,8 +14,8 @@
 //! 1, whether to keep slots of requests that end, whether the chunk that was begun ends, and for each slot the rows that it
 //! may run and a list of drafts. The answer is a list of parts, each with its slot, the rows it has, its tokens, its
 //! drafts, and the pages of its four tables. The next message is how long it took, and the list of what the model gave for
-//! each part, each a list. The answer to that is a list, for each part its id, its tokens, and 0, or 1 at the token that
-//! ends a text, or 2 at its length.
+//! each part, each a list, where the largest number stands for nothing. The answer to that is a list, for each part its id,
+//! its tokens, and 0, or 1 at the token that ends a text, 2 at its length, or 3 if the next token isn't there.
 //!
 //! 2, whether to keep slots, the time, the time until a token is late, and whether the server says so. Then the drafts of
 //! each slot. `step` decides what runs. The answer is 0, and 0 for a turn of all, 1 for only those that make tokens, or 2
@@ -43,7 +43,7 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
-ghost { from Rattle.serve_run.specs use Each, UsesOnlyStreams };
+ghost { from Rattle.serve_run.specs use UsesOnlyStreams };
 ghost { from Rattle.std.specs.System.Io use Own };
 ghost { from native.List use length };
 
@@ -337,37 +337,38 @@ fn submit(machine: &mut Machine, others: &mut Others, message: &Vec<u32>, at: &m
     write_admitted(answer, others, &got);
 }
 
-// How long a pass took, and what the model gave for each of so many parts, which is something for each.
-fn read_given(parts: usize) -> Option<(u32, Vec<Vec<u32>>)>
+// How long a pass took, and what the model gave for each of so many parts.
+fn read_given(parts: usize) -> Option<(u32, Vec<Vec<Option<u32>>>)>
     requires io { UsesOnlyStreams io.old }
     always io { Own UsesOnlyStreams io.log }
     ensures io { UsesOnlyStreams io.new }
-    ensures each { (given : _) → result ≡ Some given → (length given.1 ≡ parts) × Each given.1 }
+    ensures each { (given : _) → result ≡ Some given → length given.1 ≡ parts }
 {
     let Some(message) = read_message() else {
         return None;
     };
     let mut at = 0;
     let us = next(&message, &mut at);
-    let given = read_lists(&message, &mut at);
-    if given.len() != parts || !each_some(given.as_slice()) {
+    let (mut given, mut left) = (Vec::new(), next(&message, &mut at));
+    while left > 0 && at < message.len() {
+        given.push(read_tokens(&message, &mut at));
+        left -= 1;
+    }
+    if given.len() != parts {
         return None;
     }
     Some((us, given))
 }
 
-// Whether no list is empty.
-fn each_some(lists: &[Vec<u32>]) -> bool
-    ensures { result ≡ true → Each lists.now }
-{
-    let mut at = 0;
-    while at < lists.len() {
-        if lists[at].len() == 0 {
-            return false;
-        }
-        at += 1;
+// A list where the largest number stands for nothing.
+fn read_tokens(message: &Vec<u32>, at: &mut usize) -> Vec<Option<u32>> {
+    let (mut list, mut left) = (Vec::new(), next(message, at));
+    while left > 0 && *at < message.len() {
+        let token = next(message, at);
+        list.push(if token == 4294967295 { None } else { Some(token) });
+        left -= 1;
     }
-    true
+    list
 }
 
 // All numbers here are small. A larger one would be sent as the largest.
@@ -392,15 +393,6 @@ fn read_list(message: &Vec<u32>, at: &mut usize) -> Vec<u32> {
         left -= 1;
     }
     list
-}
-
-fn read_lists(message: &Vec<u32>, at: &mut usize) -> Vec<Vec<u32>> {
-    let (mut lists, mut left) = (Vec::new(), next(message, at));
-    while left > 0 && *at < message.len() {
-        lists.push(read_list(message, at));
-        left -= 1;
-    }
-    lists
 }
 
 fn read_all(message: &Vec<u32>, at: &mut usize) -> Vec<Vec<u32>> {
@@ -508,6 +500,7 @@ fn write_answers(answers: &[Answer]) -> bool
             None => 0,
             Some(Reason::End) => 1,
             Some(Reason::Length) => 2,
+            Some(Reason::Fault) => 3,
         });
         at += 1;
     }

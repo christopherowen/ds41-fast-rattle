@@ -1,14 +1,15 @@
 -- What a request gets is what the model says. Start at `Right`. `Ran` is what is assumed of the GPU.
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.accept.specs use Follows, Model, run
 from Rattle.admit.specs.Memory use tokens_in
 from Rattle.pool.specs.Cells use Cells, Reads, Rows, page_of
 from Rattle.pool.specs.Slots use entries_of
+from Rattle.serve.specs use is_bad
 from Rattle.serve.types use Engine, Job, Part
-from RattleGenerated.Prelude use None, Some
+from RattleGenerated.Prelude use None, Option, Some, cond
 from native.List use get_elem?, get_or, length, take
-from std.List use List, [], ◌++◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
 -- What comes after the first `prompt` tokens of a text is what the model says after these.
@@ -55,16 +56,28 @@ Partly tables part before after = (page entry : ℕ)
     → ((source i : ℕ) → Writes part source i → page_of tables part.slot source i ≡ page → i % 64 ≡ entry → ⊥)
     → after page entry ≡ before page entry
 
+-- How many rows have numbers until the first one that hasn't.
+abbrev pub healthy : (given : List (Option ℕ)) → ℕ
+healthy [] = 0
+healthy (None ∷ _) = 0
+healthy (Some _ ∷ rest) = suc (healthy rest)
+
+-- So many rows of a part are good. The first thing that is given for it speaks for all of its tokens, and each other one
+-- for a draft.
+abbrev pub good_rows : Part → (given : List (Option ℕ)) → ℕ
+good_rows part given = cond (is_bad given) 0 (length part.tokens + (healthy given - 1))
+
 -- What a pass does.
-pub record Ran (model : Model) (rows : Rows ℕ) (tables : List (List ℕ)) (parts : List Part) (given : List (List ℕ))
+pub record Ran (model : Model) (rows : Rows ℕ) (tables : List (List ℕ)) (parts : List Part) (given : List (List (Option ℕ)))
     (before after : Cells ℕ) : Type 0 where
   -- It writes the new entries of its parts, and nothing else.
   pub keeps : (page entry : ℕ)
       → ((at : ℕ) (part : Part) (source i : ℕ) → get_elem? parts at ≡ Some part → Writes part source i
         → page_of tables part.slot source i ≡ page → i % 64 ≡ entry → ⊥)
       → after page entry ≡ before page entry
-  -- If the entries before a part are right, its own ones are, and so is each token.
+  -- If the entries before a part are right, its own ones are until a row has numbers that aren't any, and so is each token
+  -- until then.
   pub right : Apart tables parts → (at : ℕ) (part : Part) (history : List ℕ) → get_elem? parts at ≡ Some part
       → length history ≡ part.from → Reads rows before tables part.slot history
-      → Reads rows after tables part.slot (history ++ (part.tokens ++ part.drafts))
+      → Reads rows after tables part.slot (take (part.from + good_rows part (get_or given at [])) (history ++ (part.tokens ++ part.drafts)))
         × Follows model (history ++ part.tokens) part.drafts (get_or given at [])

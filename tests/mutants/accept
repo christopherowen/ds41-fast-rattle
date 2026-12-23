@@ -1,4 +1,4 @@
-    if let None = reason(tokens.as_slice(), stop) {
+    if let None = reason(lacks, tokens.as_slice(), stop) {
 =>
     {
 ----
@@ -10,20 +10,20 @@ find(branches, rows, tokens[rows - 1])
 =>
 
 ----
-        if tokens.len() >= stop.left || is_end(*token, stop) {
+        if tokens.len() >= stop.left || is_end(token, stop) {
 =>
-        if is_end(*token, stop) {
+        if is_end(token, stop) {
 ----
-        if tokens.len() >= stop.left || is_end(*token, stop) {
+        if tokens.len() >= stop.left || is_end(token, stop) {
 =>
         if tokens.len() >= stop.left {
 ----
-        if tokens.len() >= stop.left || is_end(*token, stop) {
+        if tokens.len() >= stop.left || is_end(token, stop) {
 =>
-        if tokens.len() > stop.left || is_end(*token, stop) {
+        if tokens.len() > stop.left || is_end(token, stop) {
 ----
-        if *draft != *token {
-            return;
+        if *draft != token {
+            return false;
         }
 =>
 
@@ -36,9 +36,9 @@ find(branches, rows, tokens[rows - 1])
 =>
         None => token == 1,
 ----
-    if is_end(tokens[tokens.len() - 1], stop) {
+if is_end(tokens[tokens.len() - 1], stop) {
 =>
-    if is_end(tokens[0], stop) {
+if is_end(tokens[0], stop) {
 ----
     } else if tokens.len() >= stop.left {
 =>
@@ -51,3 +51,44 @@ find(branches, rows, tokens[rows - 1])
         if branch.depth == depth && branch.token == token {
 =>
         if branch.token == token {
+----
+            return true;
+        };
+        tokens.push(token);
+=>
+            return false;
+        };
+        tokens.push(token);
+----
+        given = later;
+    }
+    true
+=>
+        given = later;
+    }
+    false
+----
+            return false;
+        };
+        if *draft
+=>
+            return true;
+        };
+        if *draft
+----
+            lacks = walk(other.drafts
+=>
+            walk(other.drafts
+----
+        Some(Reason::Fault)
+=>
+        Some(Reason::End)
+----
+        let Some(token) = *first else {
+            return true;
+        };
+=>
+        let Some(token) = *first else {
+            given = later;
+            continue;
+        };
