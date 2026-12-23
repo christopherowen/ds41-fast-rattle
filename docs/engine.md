@@ -52,8 +52,8 @@ engine does the same in `ranks::ring`, after all movers have answered `Load`. On
 the others an empty message then. All words of a message count here, also the first two.
 
 ```
-let mut meeting = cards::Meeting::new(cpu);             // DS41_PIN_CPU, as ds41-fast reads it
-let mut order = cards::open(&rails)?;                   // DS41_VERBS. Nothing if these aren't names of two cards
+let mut meeting = cards::Meeting::new(cpu, cables);     // DS41_PIN_CPU, as ds41-fast reads it
+let mut order = cards::open(&net)?;                     // DS41_VERBS or DS41_SPARKNET_MAP. Nothing if these can't be right
 loop {
     // Write `order` to the mover. `cards::front` finds the answer in the bytes from its pipe.
     // If the mover ends or is silent, `answer` is empty. The others have to hear of that too.
@@ -72,6 +72,10 @@ loop {
 | 1 | `Open`: which two network cards, and which address of theirs | `Opened`: its addresses, keys and sizes | that each says the rank that it is, that the slabs have the same layout, that all cut what they send at the same places, and that no two have the same address |
 | 2 | `Connect`: what all four said | `Connected`: which ranks it can exchange messages with | whether every rank can with every other one. Else none uses messages |
 | 3 | `Start`: whether there are messages, and the CPU of its main thread | `Started`, once it has heard from all others over the ring | nothing more |
+
+If cables connect the ranks in a ring, without a switch, the order `OpenCables` takes the place of `Open`. It names a file
+that says which card leads where, and the answer has 207 words in place of 105: the library SparkNet, which knows the way
+around the ring, tells the others some things of its own. All else is the same.
 
 All ranks hear the same words and decide by the same function, `hears` in `cards/specs`. So they are always at the same step,
 and if one can't go on, all stop, with the same reasons. `cards/proofs/Together.antt` has what follows from that.
@@ -215,7 +219,8 @@ at most one answer for each request that it sent.
 - `launch/start.sh` checks the four nodes, starts a mover and an engine on each, and waits until rank 0 answers. On each node
   a process stays with the two: when one ends, so does the other, and both end when too little memory is free.
   `launch/stop.sh` tells that process on each node to stop. It holds the other end of the engine's standard input. So rank 0
-  stops too if that process is killed. The engine takes no signals: the ARM64 backend of Rattle doesn't have their calls.
+  stops too if that process is killed. If the engine ends while requests are open, each gets an error, whatever the reason
+  is (`Door::breaks`, not written yet). The engine takes no signals: the ARM64 backend of Rattle doesn't have their calls.
 
 Its settings are arguments, `--name value`, and `settings` reads them. Each has to be there, once: only the launcher has
 defaults. It gives all ranks the same but for `--rank`, and the ranks compare what they have to share when they meet

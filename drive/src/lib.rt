@@ -85,6 +85,9 @@ pub struct Drive {
 impl Drive {
     /// The movers are loaded, and take passes of `most` rows. No page has memory yet. After the first orders the engine
     /// is ready for requests.
+    ///
+    /// `settings.cuts.min_rows` should be 640 or more: only chunks of so many rows can stop between two layers. With less,
+    /// `next` can give `Fault::Order`.
     #[total]
     pub fn new(settings: Settings, rules: Rules, most: u32) -> Drive
         requires some { 0 < settings.slab }
